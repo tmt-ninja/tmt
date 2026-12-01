@@ -37,6 +37,7 @@ func TestResumeMoveMatchesNative(t *testing.T) {
 	buildPrivateFixture(t, ctx, launcher, "../../cmd/tmt-go")
 	claudeFake := filepath.Join(bin, "claude")
 	buildPrivateFixture(t, ctx, claudeFake, "../../test/fixtures/fakeclaude")
+	buildPrivateFixture(t, ctx, filepath.Join(bin, "codex"), "../../test/fixtures/fakeprovider")
 	tmuxPath, err := exec.LookPath("tmux")
 	if err != nil {
 		t.Fatal(err)
@@ -49,7 +50,7 @@ func TestResumeMoveMatchesNative(t *testing.T) {
 	if native := os.Getenv("TMT_GO_PARITY_NATIVE"); flavor.NativeCompatible && native != "" {
 		runtimes = append(runtimes, runtimeCase{"native", native, "TMT_HOME"})
 	}
-	modes := []string{"move", "same", "marker", "pane-process", "stale", "foreign"}
+	modes := []string{"move", "same", "marker", "pane-process", "stale", "foreign", "switch", "handoff-changed"}
 	results := map[string]map[string]string{}
 	for _, rt := range runtimes {
 		results[rt.name] = map[string]string{}
@@ -63,7 +64,14 @@ func TestResumeMoveMatchesNative(t *testing.T) {
 		}
 	}
 	want := map[string][]string{
-		"move": {"move=0 ", "pane=B resumed=true", "markerA=none"},
+		"move": {"move=0 ", "pane=B resumed=true", "markerA=none", "replied=false"},
+		// GO1-15 5b: a switch from another pane asks the old agent once to
+		// save its notes (it answers through the runtime under test), then
+		// moves and launches the selected driver here.
+		"switch": {"move=0 ", "pane=B resumed=false", "markerA=none", "replied=true", "codex=launched"},
+		// The old attachment changed while the handoff waited: no stop.
+		"handoff-changed": {"move=5 ", "The old attachment changed during handoff; no stop was requested. No new agent was launched",
+			"pane=A", "markerA=owned", "replied=true", "codex=none"},
 		// Another identity's marker in the old pane: its ownership cannot be
 		// verified, and the marker is never cleared.
 		"foreign": {"move=5 ", "The old binding's ownership could not be verified. No new agent was launched", "pane=A", "markerA=foreign"},
@@ -99,12 +107,23 @@ func resumeMoveOutcome(t *testing.T, ctx context.Context, executable, rootKey, o
 	world := t.TempDir()
 	root := storagetest.Seed(t, filepath.Join(world, "state"))
 	claudeDir := filepath.Join(world, "claude-fixture")
-	if err := os.Mkdir(claudeDir, 0o700); err != nil {
-		t.Fatal(err)
+	codexDir, codexHome := filepath.Join(world, "codex-fixture"), filepath.Join(world, "codex-home")
+	for _, dir := range []string{claudeDir, codexDir, codexHome} {
+		if err := os.Mkdir(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
 	}
-	env := append(tmuxtest.GuardEnv(), "HOME="+world, rootKey+"="+root.Dir, flavor.EnvHome+"="+root.Dir,
+	installPrivateCodexStop(t, codexHome, executable)
+	env := append(tmuxtest.GuardEnv(), "CODEX_HOME="+codexHome, "TMT_GO_CODEX_HOOK_FIXTURE="+codexDir, "HOME="+world, rootKey+"="+root.Dir, flavor.EnvHome+"="+root.Dir,
 		"PATH="+bin+":"+clitest.ToolPath, "TMT_EXECUTABLE="+executable,
 		"CLAUDE_CONFIG_DIR="+filepath.Join(world, "claude-config"), "TMT_FAKE_CLAUDE="+claudeDir)
+	switch mode {
+	case "switch":
+		// The old fake answers the handoff request (opt-in).
+		env = append(env, "TMT_FAKE_CLAUDE_REPLY=1")
+	case "handoff-changed":
+		env = append(env, "TMT_FAKE_CLAUDE_REPLY=hold")
+	}
 	panePath, err := providerblock.Guard(bin + ":" + clitest.ToolPath)
 	if err != nil {
 		t.Fatal(err)
@@ -137,7 +156,10 @@ PATH="$5"; export PATH
 /bin/stty -echo || exit
 until [ -e "$4.go-b" ]; do /bin/sleep 0.02; done
 if [ "$6" = marker ]; then "$1" name Other > /dev/null 2> "$4.name.err" || { printf 'name\n' > "$4.move"; exit 1; }; fi
-"$1" resume --move -- Worker 2> "$4.move.err"; printf '%s\n' "$?" > "$4.move.tmp" && /bin/mv "$4.move.tmp" "$4.move"
+mode=--move
+case "$6" in switch|handoff-changed) mode="--driver codex" ;; esac
+# $mode is split on purpose: --move, or --driver codex.
+"$1" resume $mode -- Worker 2> "$4.move.err"; printf '%s\n' "$?" > "$4.move.tmp" && /bin/mv "$4.move.tmp" "$4.move"
 IFS= read -r keep
 `, "fixture", executable, claudeFake, "", steps, panePath, mode},
 			Env: clitest.RequireEnvironment(t, env)}})
@@ -209,8 +231,15 @@ IFS= read -r keep
 	}
 	movedFile := steps + ".move"
 	switch mode {
-	case "move", "marker":
+	case "move", "marker", "switch":
 		release("b")
+	case "handoff-changed":
+		release("b")
+		poll("handoff request", exists(filepath.Join(claudeDir, "request")))
+		edit(`UPDATE bindings SET launch_owner_pid = launch_owner_pid + 1`)
+		if err := os.WriteFile(filepath.Join(claudeDir, "go-reply"), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
 	case "same":
 		send(paneA.PaneID, "exit")
 		poll("pane A run exit", exists(steps+".a"))
@@ -236,15 +265,25 @@ IFS= read -r keep
 		}
 		release("b")
 	}
+	launched := filepath.Join(claudeDir, "ready")
+	if mode == "switch" {
+		launched = filepath.Join(codexDir, "provider-ready")
+	}
 	poll("move ready or exit", func() bool {
-		return exists(filepath.Join(claudeDir, "ready"))() || exists(movedFile)()
+		return exists(launched)() || exists(movedFile)()
 	})
+	codex := map[bool]string{true: "launched", false: "none"}[exists(filepath.Join(codexDir, "provider-ready"))()]
+	replied, _ := os.ReadFile(filepath.Join(claudeDir, "replied"))
 	argv, _ := os.ReadFile(filepath.Join(claudeDir, "argv"))
 	resumed := strings.Contains(string(argv), "--resume\x0055555555-5555-4555-8555-555555555555")
-	if exists(filepath.Join(claudeDir, "ready"))() {
+	if exists(launched)() {
 		// The old agent got its TERM: pane A's launcher has exited.
 		poll("pane A launcher exit after the stop", exists(steps+".a"))
-		send(paneB.PaneID, "exit")
+		if mode == "switch" {
+			send(paneB.PaneID, "quit")
+		} else {
+			send(paneB.PaneID, "exit")
+		}
 	}
 	poll("move exit", exists(movedFile))
 	paneAState := "alive"
@@ -265,7 +304,7 @@ IFS= read -r keep
 		_ = db.Close()
 		pane = map[string]string{paneA.PaneID: "A", paneB.PaneID: "B"}[id]
 	}
-	if mode == "marker" {
+	if mode == "marker" || mode == "handoff-changed" {
 		// Leave pane A's agent as found, then end it.
 		send(paneA.PaneID, "exit")
 		poll("pane A run exit", exists(steps+".a"))
@@ -289,5 +328,6 @@ IFS= read -r keep
 		markerA = "foreign"
 	}
 	return "move=" + strings.TrimSpace(string(status)) + " " + text + " pane=" + pane +
-		" resumed=" + map[bool]string{true: "true", false: "false"}[resumed] + " paneA=" + paneAState + " markerA=" + markerA
+		" resumed=" + map[bool]string{true: "true", false: "false"}[resumed] + " paneA=" + paneAState + " markerA=" + markerA +
+		" replied=" + map[bool]string{true: "true", false: "false"}[strings.HasPrefix(string(replied), "req_")] + " codex=" + codex
 }

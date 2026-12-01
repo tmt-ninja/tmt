@@ -45,6 +45,11 @@ func run() error {
 	if err := report(fixture, "ready", nil); err != nil {
 		return err
 	}
+	if os.Getenv("TMT_FAKE_CLAUDE_REPLY") != "" {
+		// A real idle Claude shows its input prompt; the reply mode draws it
+		// so screen-reading delivery sees an idle agent.
+		fmt.Print("\n❯\n")
+	}
 	steps := bufio.NewScanner(os.Stdin)
 	for steps.Scan() {
 		switch step := steps.Text(); step {
@@ -78,6 +83,36 @@ func run() error {
 			}
 		case "exit":
 			return nil
+		default:
+			// Opt in with TMT_FAKE_CLAUDE_REPLY: a pasted request's
+			// receipt-bound reply command is answered once, through the
+			// pinned runtime under test, and the request is reported.
+			if os.Getenv("TMT_FAKE_CLAUDE_REPLY") == "" {
+				continue
+			}
+			request, receipt := pastedReply(step)
+			if request == "" {
+				continue
+			}
+			if os.Getenv("TMT_FAKE_CLAUDE_REPLY") == "hold" {
+				// The test changes state while the request waits, then
+				// releases the reply.
+				if err := report(fixture, "request", []byte(request)); err != nil {
+					return err
+				}
+				for _, err := os.Stat(filepath.Join(fixture, "go-reply")); err != nil; _, err = os.Stat(filepath.Join(fixture, "go-reply")) {
+					time.Sleep(20 * time.Millisecond)
+				}
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			out, err := exec.CommandContext(ctx, binary, "reply", request, "--receipt", receipt, "--message", "notes saved").CombinedOutput()
+			cancel()
+			if err != nil {
+				return fmt.Errorf("reply failed: %w: %s", err, out)
+			}
+			if err := report(fixture, "replied", []byte(request)); err != nil {
+				return err
+			}
 		}
 	}
 	return steps.Err()
@@ -160,4 +195,16 @@ func report(fixture, name string, data []byte) error {
 		return err
 	}
 	return os.Rename(path+".temporary", path)
+}
+
+// pastedReply finds "<binary> reply <request> --receipt <receipt>" in a
+// pasted line.
+func pastedReply(line string) (request, receipt string) {
+	words := strings.Fields(line)
+	for i := 0; i+3 < len(words); i++ {
+		if words[i] == "reply" && strings.HasPrefix(words[i+1], "req_") && words[i+2] == "--receipt" {
+			return strings.Trim(words[i+1], "`'\""), strings.Trim(words[i+3], "`'\"")
+		}
+	}
+	return "", ""
 }

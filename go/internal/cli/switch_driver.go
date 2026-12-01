@@ -4,11 +4,14 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"time"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/output"
+	"github.com/tmt-ninja/tmt/go/internal/ports"
 )
 
 // switchRequest is the part of a handoff launch (resume --driver, or
@@ -194,4 +197,43 @@ func (app application) handoffContext(ctx context.Context, root home.Root, ident
 		text.WriteString("[More open requests; inspect " + flavor.Binary + " inbox.]\n")
 	}
 	return text.String(), nil
+}
+
+// handoffBudget is native request_handoff's 30 second timeout and deadline.
+const handoffBudget = 30 * time.Second
+
+// requestHandoff is native switch_driver::request with
+// talk_command::request_handoff: one urgent fyi talk to the old agent asking
+// it to save its notes, fenced on the attachment it was written for and the
+// launcher's time budget. Its answer, refusal or timeout is only fallback
+// context, never permission to resend; only an interruption propagates.
+func (app application) requestHandoff(ctx context.Context, root home.Root, store ports.Store, identity core.Identity,
+	binding core.Binding, now func() time.Time,
+) *output.Failure {
+	message := fmt.Sprintf("TMT is switching the agent behind this identity. Write your current work, exact next steps and "+
+		"open request references into your identity notebook now, then submit the receipt-bound reply when the notes are saved. "+
+		"Do not stop yourself or launch another agent. This request is made once and the launcher waits at most 30 seconds. "+
+		"Identity UUID: %s.", identity.ID)
+	plan, failure := prepareTalk(root, invocation{operands: []string{string(identity.Name), message},
+		options: map[string]string{"urgent": "", "kind": string(core.DigestKindFyi)}})
+	if failure != nil {
+		return nil
+	}
+	if now == nil {
+		now = time.Now
+	}
+	plan.timeout, plan.deadline, plan.now, plan.expectedBinding = handoffBudget, now().Add(handoffBudget), now, &binding
+	plan.poll = min(plan.poll, plan.timeout)
+	app.store = store
+	if app.requests == nil {
+		opened, ok := store.(*storage.Storage)
+		if !ok {
+			return nil
+		}
+		app.requests = storage.NewRequestService(opened, wallClock{})
+	}
+	if failure, ok := app.talk(ctx, plan).(*output.Failure); ok && failure.Code == "INTERRUPTED" {
+		return failure
+	}
+	return nil
 }

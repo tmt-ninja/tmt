@@ -56,12 +56,8 @@ func (app application) runResumeSwitch(ctx context.Context, root home.Root, inv 
 	if choice == nil {
 		return fail(resumeConflict())
 	}
-	if prior := choice.PriorBinding; prior != nil &&
-		(prior.Server.Socket != claim.pane.Server || prior.PaneID != claim.pane.PaneID) {
-		// Native move_binding rebinds a switch from another pane; that host
-		// effect is CLI-01's (GO1-15 handoff).
-		return fail(bindingUnavailable("resume --driver from another pane"))
-	}
+	prior := choice.PriorBinding
+	elsewhere := prior != nil && (prior.Server.Socket != claim.pane.Server || prior.PaneID != claim.pane.PaneID)
 	request.name = string(choice.Identity.Name)
 	prepare := app.prepareRecordedSwitch
 	if choice.Selected == nil {
@@ -71,8 +67,35 @@ func (app application) runResumeSwitch(ctx context.Context, root home.Root, inv 
 	if failure != nil {
 		return fail(failure)
 	}
-	// run.rs:454: a same-pane switch found the old agent ended (OldEnded).
+	var moving *core.ProcessIncarnation
+	if !elsewhere {
+		// move_session.rs:131-140 (run.rs:425): a same-pane switch refuses
+		// while the old runtime may live (check_process), whichever session
+		// it recorded.
+		if failure := preflightResume(ctx, bindings.process, *choice); failure != nil {
+			return fail(failure)
+		}
+	} else {
+		// run.rs:416-450: from another pane the switch is a move that first
+		// asks the old agent, once, to save its notes.
+		remembered, failure := readResumeSnapshot(ctx, store, identitySelection{explicit: new(string(choice.Identity.ID))}, false)
+		if failure != nil {
+			return fail(failure)
+		}
+		handoff := func(old core.Binding) *output.Failure {
+			return app.requestHandoff(ctx, root, store, choice.Identity, old, nil)
+		}
+		if moving, failure = app.moveBinding(ctx, bindings, store, claim, *remembered, &effect, handoff); failure != nil {
+			return fail(failure)
+		}
+	}
+	// run.rs:452-458: a switch that moved is bound here; a same-pane switch
+	// found the old agent ended.
 	effect = effectOldEnded
+	if moving != nil {
+		effect = effectBoundHere
+	}
+	plan.binding.moving = moving
 	return app.launchSwitch(ctx, root, store, bindings, claim, choice, driver, request, plan, closeStore, fail, wrap, &effect, stdout, stderr)
 }
 
@@ -105,11 +128,6 @@ func (app application) prepareRecordedSwitch(ctx context.Context, root home.Root
 	if selected.Channel != nil && *selected.Channel {
 		return runPlan{}, switchChannelRefusal(request, &name)
 	}
-	// move_session.rs:131-140 (run.rs:425): a same-pane switch refuses while
-	// the old runtime may live (check_process), whichever session it recorded.
-	if failure := preflightResume(ctx, bindings.process, *choice); failure != nil {
-		return runPlan{}, failure
-	}
 	if app.launch == nil {
 		return runPlan{}, switchLaunchUnavailable()
 	}
@@ -141,9 +159,6 @@ func (app application) prepareSwitchRelaunch(ctx context.Context, root home.Root
 	plan.binding = bindingSelection{id: choice.Identity.ID}
 	if requestedChannelMode(inv) == channelRequired {
 		return runPlan{}, switchChannelRefusal(request, &name)
-	}
-	if failure := preflightResume(ctx, bindings.process, *choice); failure != nil {
-		return runPlan{}, failure
 	}
 	if app.launch == nil {
 		return runPlan{}, switchLaunchUnavailable()

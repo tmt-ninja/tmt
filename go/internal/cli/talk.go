@@ -8,6 +8,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/adapters/channel"
 	"io"
 	"math"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -41,6 +42,12 @@ type talkPlan struct {
 	// piRequest is the receipt window reserved for an enrolled Pi
 	// recipient before the claim (native talk_command.rs receipt_window).
 	piRequest *channel.PiRequest
+	// expectedBinding and deadline are native talk_command.rs Input for a
+	// switch handoff: the recipient's attachment it was written for and the
+	// launcher's time budget, both rechecked before anything is sent.
+	expectedBinding *core.Binding
+	deadline        time.Time
+	now             func() time.Time
 }
 
 func prepareTalk(root home.Root, inv invocation) (talkPlan, *output.Failure) {
@@ -284,6 +291,11 @@ func (app application) talk(ctx context.Context, plan talkPlan) output.Report {
 	// A name miss ends before any caller discovery or host observation.
 	if !directPane && recipient == nil {
 		return identityMissing(plan.target)
+	}
+	if plan.expectedBinding != nil {
+		if failure := app.recheckHandoff(ctx, plan, recipient, binding); failure != nil {
+			return failure
+		}
 	}
 	originator, senderName, failure := app.talkOriginator(ctx, plan.sender, directPane)
 	if failure != nil {
@@ -538,4 +550,33 @@ func talkUUID() string {
 	data[6] = data[6]&0x0f | 0x40
 	data[8] = data[8]&0x3f | 0x80
 	return fmt.Sprintf("%x-%x-%x-%x-%x", data[:4], data[4:6], data[6:8], data[8:10], data[10:])
+}
+
+// recheckHandoff is native talk_command/preparation.rs:99-143: the stored
+// attachment, the resolved recipient and its binding are still the ones the
+// handoff was written for, and the launcher's time budget has not ended.
+func (app application) recheckHandoff(ctx context.Context, plan talkPlan, recipient *core.Identity, observed *core.Binding) *output.Failure {
+	expected := plan.expectedBinding
+	var current *core.Binding
+	if err := app.store.Read(ctx, func(tx ports.StoreTx) error {
+		var err error
+		current, err = tx.Bindings().FindByIdentity(expected.IdentityID)
+		return err
+	}); err != nil {
+		return bindingFailure("IDENTITY_ERROR", "Could not recheck the handoff attachment.", 1)
+	}
+	matches := current != nil && current.ID == expected.ID && current.Server == expected.Server &&
+		current.PaneID == expected.PaneID && current.PanePID == expected.PanePID &&
+		reflect.DeepEqual(current.Session.Runtime, expected.Session.Runtime) &&
+		reflect.DeepEqual(current.Session.ProviderSessionID, expected.Session.ProviderSessionID) &&
+		reflect.DeepEqual(current.Session.LaunchOwner, expected.Session.LaunchOwner)
+	recipientMatches := recipient != nil && recipient.ID == expected.IdentityID && observed != nil && observed.ID == expected.ID
+	now := time.Now
+	if plan.now != nil {
+		now = plan.now
+	}
+	if !matches || !recipientMatches || (!plan.deadline.IsZero() && !now().Before(plan.deadline)) {
+		return bindingFailure("IDENTITY_CONFLICT", "The handoff attachment changed or its time budget ended; nothing was sent.", 5)
+	}
+	return nil
 }

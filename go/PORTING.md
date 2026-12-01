@@ -366,8 +366,21 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
     replaces the old binding and clears its marker.
     `TestResumeMoveMatchesNative` pairs the move and the same-pane, marker,
     pane-process (nothing signalled), stale-session and foreign-marker (unverified, never cleared) refusals.
-    (5) CLI-01 host effects: another pane (move_binding with a marked-pane
-    refusal and request_handoff's 30 s notes request), `--move`, `--new`.
+    (5b) Landed (go-2, 12-02): `resume --driver` from another pane moves
+    like native run.rs:416-458: switch_driver::request through
+    talk_command::request_handoff (`requestHandoff`; talk rechecks the
+    expected attachment and the 30 s budget, preparation.rs:99-143), one
+    retry of the move without a handoff after the identity reread, then the
+    moving bind; check_process stays for the same pane only. Paired in
+    `TestResumeMoveMatchesNative` (switch, handoff-changed) with the opt-in
+    fakeclaude reply step; `TestTalkHandoffRechecksAttachmentAndDeadlineLikeNative`
+    pins the recheck. Known gap (CLI-02 talk delivery, go-2 next):
+    `liveDriverForInput` classifies a Claude screen before every paste, so a
+    blank screen is DriverUnknown and Go refuses DELIVERY_PREPARATION_FAILED,
+    while native host::driver::send (host/driver.rs:293-325) verifies only
+    presence and the recorded runtime; the reply fixture draws Claude's idle
+    prompt meanwhile.
+    (5) CLI-01 host effects still open: `--new` (5c).
     (6) Found by `TestInboxLimitBoundsMatchNative` (which pins `inbox
     --limit 0` and `201`: both runtimes refuse with the same text, and Go's
     parser keeps unset and 0 apart): an option value that starts with `-`,
