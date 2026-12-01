@@ -773,7 +773,7 @@ member-row admission; no selected member exposes only context actions. Workspace
 
 `checklist::{controller,forms,surface,load}` owns one centered square modal and its
 room chooser, independent filters, item selection, authored fields and exact
-confirmation. A visible selected squad or its member in Agents/Digest freezes
+confirmation. A visible selected squad or its member in Agents/Activity freezes
 the acquired room UUID; Common pool and hidden/missing targets require an explicit
 room choice. Closing retains workspace UUID selection and focus without legacy
 row-index restoration. Lists and their assignment-filtered choices contain only open,

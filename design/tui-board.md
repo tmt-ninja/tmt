@@ -71,7 +71,7 @@ readable state words. Conversation selection follows its own source owner. Secti
 and composer/read reservations are not selected content. Repeated UUIDs retain
 occurrence identity; only the selected occurrence expands or composes.
 
-Focus is drawn on the pane, not the row. A framed pane (the Digest tab's Digest and Details, the
+Focus is drawn on the pane, not the row. A framed pane (the Activity tab's panes, the
 narrow conversation, the squad and Common pool pane) has all four sides heavy in the bright
 neutral with a bold `▸` title when it has focus, and light dim lines with a secondary title
 otherwise; content keeps full contrast. Where the layout has no boxes (the two Agents columns),

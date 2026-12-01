@@ -208,7 +208,7 @@ only a key that actually resolves to `all-timers`.
 Agents list Enter opens Talk; reader factory defaults resolve Enter to `reply`. The internal
 reader context inherits reader scrolling before the existing authored
 key merge. Authored global, host and section overrides keep their meaning;
-Agents/Digest reader defaults remain independent. The filled input advertises the
+Agents/Activity reader defaults remain independent. The filled input advertises the
 effective admitted Reply/Talk start key, and pointer focus uses that same action.
 `workspace.digest_panels` stores `hidden` and `details` over IDs
 `subscriptions`, `chart`, `list`; Digest sections have fixed positions. Retired
