@@ -66,6 +66,10 @@ func TestIndependentAgyPTYRunningCallbacksMatchNative(t *testing.T) {
 	checkIndependentAgyPTY(t, []string{"running child", "running pane"}, true)
 }
 
+func TestIndependentAgyPTYRememberedRebindMatchesNative(t *testing.T) {
+	checkIndependentAgyPTY(t, []string{"rebind child", "rebind pane"}, false)
+}
+
 func checkIndependentAgyPTY(t *testing.T, scenarios []string, adopt bool) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
@@ -221,19 +225,32 @@ func independentAgyPTY(t *testing.T, ctx context.Context, executable, fake, scen
 		return value
 	}
 	write("PRAGMA busy_timeout=1000")
-	write(`INSERT INTO bindings(id,identity_id,transport,pane_id,server_id,socket_path,server_pid,server_start_time,
+	rebind := strings.HasPrefix(scenario, "rebind ")
+	if !rebind {
+		write(`INSERT INTO bindings(id,identity_id,transport,pane_id,server_id,socket_path,server_pid,server_start_time,
 		pane_pid,pane_incarnation,bound_at,last_verified_at) VALUES (?,?,'pty',?,?,?,?,?,?,?,'2100','2100')`,
-		binding.ID, identity.ID, pane, serverID, socket, server.ServerPID, server.ServerStartTime,
-		binding.PanePID, *binding.PaneIncarnation)
-	if scenario == "foreign" {
-		write("INSERT INTO identity_session_preferences(identity_id,preferred_harness,channel) VALUES (?,'codex',1)", identity.ID)
-	}
-	applied, err := member.PublishBinding(ctx, root, binding, identity, nil)
-	if err != nil || !applied {
-		t.Fatalf("publish private independent marker = %t: %v", applied, err)
+			binding.ID, identity.ID, pane, serverID, socket, server.ServerPID, server.ServerStartTime,
+			binding.PanePID, *binding.PaneIncarnation)
+		if scenario == "foreign" {
+			write("INSERT INTO identity_session_preferences(identity_id,preferred_harness,channel) VALUES (?,'codex',1)", identity.ID)
+		}
+		applied, err := member.PublishBinding(ctx, root, binding, identity, nil)
+		if err != nil || !applied {
+			t.Fatalf("publish private independent marker = %t: %v", applied, err)
+		}
 	}
 	send := func(stage string) {
 		t.Helper()
+		if rebind {
+			current, err := pty.ObservePane(ctx, root, pane)
+			if err != nil || !current.Running || current.Supervisor != member.Supervisor || current.Pane != member.Program {
+				t.Fatalf("private unmarked endpoint = %+v: %v", current, err)
+			}
+			if outcome, err := pty.DeliverPane(ctx, root, current, stage, 0); err != nil || outcome != ports.DeliveryDelivered {
+				t.Fatalf("unmarked private stage %s = %v: %v", stage, outcome, err)
+			}
+			return
+		}
 		if outcome, err := pty.DeliverMember(ctx, root, identity, binding, stage, 0); err != nil || outcome != ports.DeliveryDelivered {
 			t.Fatalf("deliver fake Agy stage %s = %v: %v", stage, outcome, err)
 		}
@@ -267,7 +284,116 @@ func independentAgyPTY(t *testing.T, ctx context.Context, executable, fake, scen
 		}
 	}
 	var out, result string
-	if adopt {
+	if rebind {
+		hint := func(stage string) {
+			t.Helper()
+			out, diagnostic := callback(stage)
+			if !strings.Contains(out, unboundContextHint) || diagnostic != "" {
+				t.Fatalf("%s lookup = %q, %q", stage, out, diagnostic)
+			}
+		}
+		checkEmpty := func() {
+			t.Helper()
+			current, err := pty.ObservePane(ctx, root, pane)
+			if err != nil || current.Marker != nil || row("SELECT count(*) FROM bindings") != "0" ||
+				row("SELECT count(*) FROM binding_reservations") != "0" {
+				t.Fatalf("lookup published a marker or binding: %+v: %v", current, err)
+			}
+		}
+		write("DELETE FROM host_servers WHERE server_id=?", serverID)
+		if out, _ := callback("bind-unregistered"); out != "{}" || row("SELECT count(*) FROM host_servers") != "0" {
+			t.Fatalf("unregistered callback provisioned a server or returned %q", out)
+		}
+		checkEmpty()
+		write("INSERT INTO host_servers(server_id,host,socket_path,server_pid,server_start_time,first_seen_at_ms) VALUES (?,'pty',?,?,?,?)",
+			serverID, socket, server.ServerPID, server.ServerStartTime, now)
+		hint("bind-missing")
+		write(`INSERT INTO identity_resume_records(identity_id,harness,runtime_mode,provider_session_id)
+			VALUES (?,'agy','default','agy-fixture-session')`, identity.ID)
+		hint("bind-retained")
+		write(`INSERT INTO identity_session_preferences(identity_id,preferred_harness,remembered_harness,runtime_mode,provider_session_id)
+			VALUES (?,'agy','agy','default','agy-fixture-session')`, identity.ID)
+		write("UPDATE identities SET lifetime='temporary' WHERE id=?", identity.ID)
+		hint("bind-temporary")
+		write("UPDATE identities SET lifetime='saved',retired_at_ms=2000 WHERE id=?", identity.ID)
+		hint("bind-retired")
+		write("UPDATE identities SET retired_at_ms=NULL WHERE id=?", identity.ID)
+		const second = "66666666-6666-4666-8666-666666666666"
+		if err := store.Write(ctx, func(tx ports.StoreTx) error {
+			return tx.Identities().Insert(core.Identity{ID: second, Name: "Second", CanonicalName: "second", Lifetime: core.LifetimeSaved}, now)
+		}); err != nil {
+			t.Fatal(err)
+		}
+		write(`INSERT INTO identity_session_preferences(identity_id,preferred_harness,remembered_harness,runtime_mode,provider_session_id)
+			VALUES (?,'agy','agy','default','agy-fixture-session')`, second)
+		hint("bind-duplicate")
+		write("UPDATE identities SET retired_at_ms=2000 WHERE id=?", second)
+		checkEmpty()
+
+		foreign := identity
+		foreign.ID = second
+		foreignBinding := binding
+		foreignBinding.IdentityID = second
+		if applied, err := member.PublishBinding(ctx, root, foreignBinding, foreign, nil); err != nil || !applied {
+			t.Fatalf("publish foreign marker: %t, %v", applied, err)
+		}
+		if out, _ := callback("bind-marked"); out != "{}" || row("SELECT count(*) FROM bindings") != "0" {
+			t.Fatalf("marked orphan callback changed binding or returned %q", out)
+		}
+		current, err := pty.ObservePane(ctx, root, pane)
+		if err != nil || current.Marker == nil || current.Marker.IdentityID != second {
+			t.Fatalf("foreign marker changed: %+v: %v", current, err)
+		}
+		if applied, err := member.ClearBinding(ctx, root, foreignBinding); err != nil || !applied {
+			t.Fatalf("clear foreign fixture marker: %t, %v", applied, err)
+		}
+		const oldPane = "pty_11111111111111111111111111111111"
+		write(`INSERT INTO bindings(id,identity_id,transport,pane_id,server_id,socket_path,server_pid,server_start_time,
+			pane_pid,pane_incarnation,bound_at,last_verified_at) VALUES (?,?,'pty',?,?,?,?,?,?,?,'2100','2100')`,
+			binding.ID, identity.ID, oldPane, serverID, filepath.Join(filepath.Dir(socket), oldPane+".sock"),
+			server.ServerPID, server.ServerStartTime, binding.PanePID, *binding.PaneIncarnation)
+		hint("bind-active")
+		if row("SELECT pane_id FROM bindings") != oldPane {
+			t.Fatal("an inconclusive prior attachment was replaced")
+		}
+		// Reuse the observed supervisor PID with a valid, different old start.
+		write("UPDATE bindings SET server_start_time='ps-v1:Mon Jan 1 00:00:00 2001'")
+		if !native {
+			write(`CREATE TRIGGER drift_agy_selection AFTER INSERT ON binding_reservations BEGIN
+				UPDATE identity_session_preferences SET provider_session_id='drift' WHERE identity_id=NEW.identity_id;
+			END`)
+			hint("bind-admitted")
+			current, err := pty.ObservePane(ctx, root, pane)
+			if err != nil || current.Marker != nil || row("SELECT pane_id FROM bindings") != oldPane ||
+				row("SELECT count(*) FROM binding_reservations") != "0" {
+				t.Fatalf("activation refusal left a marker or reservation: %+v: %v", current, err)
+			}
+			write("DROP TRIGGER drift_agy_selection")
+			write("UPDATE identity_session_preferences SET provider_session_id='agy-fixture-session' WHERE identity_id=?", identity.ID)
+		}
+		since := hookNowMs()
+		var diagnostic string
+		out, diagnostic = callback("bind-admitted")
+		current, err = pty.ObservePane(ctx, root, pane)
+		if err != nil || current.Marker == nil || current.Marker.IdentityID != identity.ID ||
+			current.Marker.BindingID == binding.ID || current.Marker.ServerID != serverID ||
+			row("SELECT id FROM bindings") != string(current.Marker.BindingID) ||
+			row("SELECT pane_id FROM bindings") != pane || row("SELECT count(*) FROM binding_reservations") != "0" {
+			t.Fatalf("remembered PTY was not rebound exactly: %+v: %v", current, err)
+		}
+		binding.ID = current.Marker.BindingID
+		result = row(`SELECT json_array(runtime_state,last_transition,runtime_pid=?,runtime_start_identity=?,
+			observed_provider_session_id,launch_owner_pid) FROM bindings`, fakePID, child.Incarnation.Start)
+		if execPane {
+			assertAgyStartRefusal(t, ctx, db, diagnostic, "pane_process", since)
+			if out != "{}" || result != `["unknown",null,null,null,null,null]` {
+				t.Fatalf("pane process learned a session: %q %s", out, result)
+			}
+		} else if !strings.Contains(out, string(identity.ID)) || diagnostic != "" ||
+			result != `["running","started",1,1,"agy-fixture-session",null]` {
+			t.Fatalf("remembered child did not learn: %q %q %s", out, diagnostic, result)
+		}
+	} else if adopt {
 		result = independentAgyPTYAdoptionEvidence(t, ctx, db, root, world, executable, scenario,
 			identity, binding, child.Incarnation, native, callback, refused, row, write)
 	} else {

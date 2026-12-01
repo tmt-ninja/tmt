@@ -92,6 +92,28 @@ func TestObserveMemberCallerPinsExactOwnedProcess(t *testing.T) {
 	if result.err != nil || err != nil || marker == nil || marker.BindingID != binding.ID || marker.IdentityID != identity.ID {
 		t.Fatalf("parent launch receipt: %+v, %v, %v", result.value, result.err, err)
 	}
+	if applied, err := stale.ClearBinding(ctx, root, binding); applied || !errors.Is(err, ErrTerminalUnverified) {
+		t.Fatalf("stale launcher cleared: %t %v", applied, err)
+	}
+	replacement := binding
+	replacement.ID = "replacement"
+	if applied, err := got.PublishBinding(ctx, root, replacement, identity, &binding.ID); !applied || err != nil {
+		t.Fatalf("replacement marker: %t %v", applied, err)
+	}
+	if applied, err := got.ClearBinding(ctx, root, binding); applied || err != nil {
+		t.Fatalf("cleared replacement marker: %t %v", applied, err)
+	}
+	foreign := replacement
+	foreign.IdentityID = "foreign"
+	if applied, err := got.ClearBinding(ctx, root, foreign); applied || err != nil {
+		t.Fatalf("cleared foreign marker: %t %v", applied, err)
+	}
+	if applied, err := got.ClearBinding(ctx, root, replacement); !applied || err != nil {
+		t.Fatalf("exact marker clear: %t %v", applied, err)
+	}
+	if applied, err := got.PublishBinding(ctx, root, binding, identity, nil); !applied || err != nil {
+		t.Fatalf("restore fixture marker: %t %v", applied, err)
+	}
 	client := connectMemberService(t, address)
 	sendMemberFrame(t, client, ptyprotocol.ClientMessage{Tag: ptyprotocol.ClientInput, Data: []byte("\r")})
 	waitRelaunchExit(t, client, 7)

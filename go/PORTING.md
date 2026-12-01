@@ -2082,8 +2082,15 @@ remove or keep (lead final gap review).
   prompts, forms, duplicate/continued finals, and interrupts.
   `TestAgyPTYToolActivityFencesPaneAndOwner` pins the pane start, owner and
   preference fence. SessionStart remains empty-only and refuses the pane.
-  Next: unmarked remembered rebind, remaining replacement and other/nested
-  hosts. Keep Digest in CLI-49f and consented transcript/usage in CLI-29c.
+  Independent SessionStart on an unmarked PTY rebinds the sole current
+  saved Agy/default identity through native `bind_remembered` and
+  `publish_reserved`. The recorded supervisor UUID is read-only, marker
+  publication expects an empty slot, and an unproved old attachment stays.
+  `TestIndependentAgyPTYRememberedRebindMatchesNative` compares child and
+  pane startup after PID reuse and pins the unregistered, ambiguous and
+  marked refusals. Activation drift clears only the exact published marker.
+  Next: remaining replacement and other/nested hosts. Keep Digest in
+  CLI-49f and consented transcript/usage in CLI-29c.
 - [ ] `CLI-29c`. Agy Stop transcript fallback and usage observations.
   Port the consented bounded transcript and usage-coordinates handoff for
   ordinary and BeforeDigest capture. Reuse GO1-43's queued usage worker.

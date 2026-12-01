@@ -134,7 +134,7 @@ func (c *TerminalConnection) observeCaller(ctx context.Context, id, socket strin
 
 // WaitLauncher waits until the parent launcher is listening for the result.
 func (e MemberCallerEvidence) WaitLauncher(ctx context.Context, root home.Root) error {
-	return e.withCurrentCaller(ctx, root, func(connection *TerminalConnection) error {
+	return e.withCurrentCaller(ctx, root, func(connection *TerminalConnection, _ *MemberCallerEvidence) error {
 		reply, err := connection.control(ptyprotocol.Control{Tag: ptyprotocol.ControlWaitLauncher})
 		if err != nil {
 			return err
@@ -153,9 +153,7 @@ func (e MemberCallerEvidence) PublishBinding(ctx context.Context, root home.Root
 	name, err := core.ValidateExistingName(string(identity.Name))
 	if err != nil || name.CanonicalName() != identity.CanonicalName || binding.IdentityID != identity.ID ||
 		identity.ID == "" || binding.ID == "" || !core.ValidUUID(binding.Server.ID) ||
-		binding.Server.Host != "pty" || binding.PaneID != e.PaneID || binding.Server.Socket != e.Socket ||
-		binding.Server.PID != e.Supervisor.PID || binding.Server.StartTime != e.Supervisor.StartIdentity ||
-		binding.PanePID != e.Program.PID || binding.PaneIncarnation == nil || *binding.PaneIncarnation != e.Program.StartIdentity ||
+		!e.matchesBindingEndpoint(binding) ||
 		expected != nil && *expected == "" {
 		return false, ErrTerminalUnverified
 	}
@@ -173,7 +171,7 @@ func (e MemberCallerEvidence) PublishBinding(ctx context.Context, root home.Root
 		request.ExpectedKey = &key
 	}
 	var applied bool
-	err = e.withCurrentCaller(ctx, root, func(connection *TerminalConnection) error {
+	err = e.withCurrentCaller(ctx, root, func(connection *TerminalConnection, _ *MemberCallerEvidence) error {
 		reply, err := connection.control(request)
 		if err != nil {
 			return err
@@ -187,7 +185,40 @@ func (e MemberCallerEvidence) PublishBinding(ctx context.Context, root home.Root
 	return applied, err
 }
 
-func (e MemberCallerEvidence) withCurrentCaller(ctx context.Context, root home.Root, action func(*TerminalConnection) error) error {
+// ClearBinding compensates publication only while the authenticated member
+// still advertises the exact binding. The supervisor compares the key again.
+func (e MemberCallerEvidence) ClearBinding(ctx context.Context, root home.Root, binding core.Binding) (bool, error) {
+	if e.Relaunching || binding.ID == "" || binding.IdentityID == "" || !core.ValidUUID(binding.Server.ID) ||
+		!e.matchesBindingEndpoint(binding) {
+		return false, ErrTerminalUnverified
+	}
+	var applied bool
+	err := e.withCurrentCaller(ctx, root, func(connection *TerminalConnection, current *MemberCallerEvidence) error {
+		marker := current.Marker
+		if marker == nil || marker.BindingID != binding.ID || marker.IdentityID != binding.IdentityID ||
+			marker.ServerID != binding.Server.ID || marker.PanePID != binding.PanePID {
+			return nil
+		}
+		reply, err := connection.control(ptyprotocol.Control{Tag: ptyprotocol.ControlClear, Key: string(binding.ID)})
+		if err != nil {
+			return err
+		}
+		if reply.Tag != ptyprotocol.ReplyApplied {
+			return ErrTerminalUnverified
+		}
+		applied = reply.Applied
+		return nil
+	})
+	return applied, err
+}
+
+func (e MemberCallerEvidence) matchesBindingEndpoint(binding core.Binding) bool {
+	return binding.Server.Host == "pty" && binding.PaneID == e.PaneID && binding.Server.Socket == e.Socket &&
+		binding.Server.PID == e.Supervisor.PID && binding.Server.StartTime == e.Supervisor.StartIdentity &&
+		binding.PanePID == e.Program.PID && binding.PaneIncarnation != nil && *binding.PaneIncarnation == e.Program.StartIdentity
+}
+
+func (e MemberCallerEvidence) withCurrentCaller(ctx context.Context, root home.Root, action func(*TerminalConnection, *MemberCallerEvidence) error) error {
 	if !exactMemberPath(root, e.PaneID, e.Socket) || e.Supervisor.PID == 0 || e.processID <= 0 {
 		return ErrTerminalUnverified
 	}
@@ -210,6 +241,6 @@ func (e MemberCallerEvidence) withCurrentCaller(ctx context.Context, root home.R
 			current.Relaunching != e.Relaunching {
 			return ErrTerminalUnverified
 		}
-		return action(client)
+		return action(client, current)
 	})
 }
