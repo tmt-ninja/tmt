@@ -183,9 +183,9 @@ func prepareCaptureEvent(r records, p ports.HookCapturePreparation) (*core.HookC
 		return nil, nil
 	}
 	if agy {
-		ownedPTY := binding.Server.Host == "pty" && p.Owner != (core.ProcessIncarnation{}) &&
-			p.Runtime.PID != p.Owner.PID
-		if (binding.Server.Host != "tmux" && !ownedPTY) || session.PlainProgram != nil ||
+		ptyScope := binding.Server.Host == "pty" &&
+			(p.Owner == (core.ProcessIncarnation{}) || p.Runtime.PID != p.Owner.PID)
+		if (binding.Server.Host != "tmux" && !ptyScope) || session.PlainProgram != nil ||
 			p.Runtime.PID == binding.PanePID && (p.Owner != (core.ProcessIncarnation{}) ||
 				binding.PaneIncarnation == nil || *binding.PaneIncarnation != p.Runtime.StartIdentity) {
 			return nil, nil

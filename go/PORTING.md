@@ -2048,9 +2048,8 @@ remove or keep (lead final gap review).
   that child settles its continued Running session. The paired
   `TestManagedAgyPTYPromptAndToolsMatchNative` covers prompt capture and
   context, continuation, and the separate Waiting/form writes. The storage
-  test refuses pre-admission managed prompts. Initial independent adoption
-  on an empty PTY binding remains open, even when native receives a launch
-  locator. Native refusal diagnostics remain in CLI-29e.
+  test refuses pre-admission managed prompts. Native refusal diagnostics
+  remain in CLI-29e.
   Ordinary managed PTY Stop now follows native `observe_turn`: the
   same scoped owner and child are proved before continuation and exact
   capture preparation. `TestManagedAgyPTYStopMatchesNative` compares
@@ -2067,7 +2066,17 @@ remove or keep (lead final gap review).
   foreign-driver outcomes and rejects registry, marker and start drift.
   `TestAgyIndependentPTYStartupOnlyAdmitsEmptyBinding` pins the empty
   binding fence, including refusal to reuse a learned key in this slice.
-  Next: independent PTY prompt and Stop adoption, then remaining unmarked,
+  Independent PreInvocation and non-interrupted Stop also use native
+  `adopt_initial_session` on the default empty PTY binding, including an
+  exact provider pane process. They preserve the preferred driver and
+  channel, and reread the unowned session before the separate operation.
+  `TestIndependentAgyPTYInitialAdoptionMatchesNative` compares prompt
+  context, promptless and later prompts, rollback after learning, and
+  batchless no-start Stop receipts. Empty interrupt and setup observer-owned
+  activity refuse before adoption, and PTY tools still require a launch
+  owner. `TestAgyInitialAdoptionRejectsOccupiedOrChangedSnapshots` covers
+  both hosts and pins the binding and current/retained preferences CAS.
+  Next: already-admitted unowned PTY callbacks, then unmarked rebind,
   replacement and other/nested host cases. Keep Digest in CLI-49f and
   consented transcript/usage in CLI-29c.
 - [ ] `CLI-29c`. Agy Stop transcript fallback and usage observations.

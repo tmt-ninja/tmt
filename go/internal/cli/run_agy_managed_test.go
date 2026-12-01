@@ -54,32 +54,42 @@ func TestManagedAgyPTYStopMatchesNative(t *testing.T) {
 }
 
 func TestIndependentAgyPTYSessionStartMatchesNative(t *testing.T) {
+	checkIndependentAgyPTY(t, []string{"child", "pane", "foreign"}, false)
+}
+
+func TestIndependentAgyPTYInitialAdoptionMatchesNative(t *testing.T) {
+	checkIndependentAgyPTY(t, []string{"prompt child", "prompt pane", "promptless", "later", "failed prompt",
+		"Stop child", "Stop pane", "Stop activity only", "Stop observer", "empty interrupt"}, true)
+}
+
+func checkIndependentAgyPTY(t *testing.T, scenarios []string, adopt bool) {
+	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
 	defer cancel()
 	binaries := t.TempDir()
 	goBinary, fake := filepath.Join(binaries, flavor.Binary), filepath.Join(binaries, "agy")
 	buildPrivateFixture(t, ctx, goBinary, "../../cmd/tmt-go")
 	buildPrivateFixture(t, ctx, fake, "../../test/fixtures/fakeprovider")
-	for _, scenario := range []string{"child", "pane", "foreign"} {
+	for _, scenario := range scenarios {
 		t.Run(scenario, func(t *testing.T) {
 			var goEvidence string
 			t.Run("Go", func(t *testing.T) {
-				goEvidence = independentAgyPTYStart(t, ctx, goBinary, fake, scenario, false)
+				goEvidence = independentAgyPTY(t, ctx, goBinary, fake, scenario, adopt, false)
 			})
 			t.Run("Rust", func(t *testing.T) {
 				native := os.Getenv("TMT_GO_PARITY_NATIVE")
 				if !flavor.NativeCompatible || native == "" {
 					t.Skip("nativecompat and configured native oracle required")
 				}
-				if rust := independentAgyPTYStart(t, ctx, native, fake, scenario, true); rust != goEvidence {
-					t.Fatalf("independent PTY SessionStart differs\nGo:   %s\nRust: %s", goEvidence, rust)
+				if rust := independentAgyPTY(t, ctx, native, fake, scenario, adopt, true); rust != goEvidence {
+					t.Fatalf("independent PTY callback differs\nGo:   %s\nRust: %s", goEvidence, rust)
 				}
 			})
 		})
 	}
 }
 
-func independentAgyPTYStart(t *testing.T, ctx context.Context, executable, fake, scenario string, native bool) string {
+func independentAgyPTY(t *testing.T, ctx context.Context, executable, fake, scenario string, adopt, native bool) string {
 	t.Helper()
 	t.Setenv("TMPDIR", "/tmp")
 	world, err := os.MkdirTemp("", "g1-ai-")
@@ -95,7 +105,8 @@ func independentAgyPTYStart(t *testing.T, ctx context.Context, executable, fake,
 	const pane = "pty_0123456789abcdef0123456789abcdef"
 	socket := filepath.Join(root.Dir, "pty", pane+".sock")
 	program := []string{fake}
-	if scenario != "pane" {
+	execPane := scenario == "pane" || strings.HasSuffix(scenario, " pane")
+	if !execPane {
 		// Keep the shell as the program and make Agy a separate child on
 		// both macOS and Linux. The explicit exit prevents a tail exec.
 		program = []string{"/bin/sh", "-c", `"$1"; status=$?; exit "$status"`, "agy-fixture", fake}
@@ -151,7 +162,7 @@ func independentAgyPTYStart(t *testing.T, ctx context.Context, executable, fake,
 		t.Fatalf("independent Agy executable = %q, want %q: %v, %v", executed, wantExecutable, err, wantErr)
 	}
 	var fakePID int
-	if _, err := fmt.Sscan(read("provider-ready"), &fakePID); err != nil || (fakePID == programPID) != (scenario == "pane") {
+	if _, err := fmt.Sscan(read("provider-ready"), &fakePID); err != nil || (fakePID == programPID) != execPane {
 		t.Fatalf("Agy PID %d, member PID %d, scenario %s: %v", fakePID, programPID, scenario, err)
 	}
 	child, err := (runtime.Observer{Process: process.Runner{}}).Observe(ctx, fakePID)
@@ -250,55 +261,62 @@ func independentAgyPTYStart(t *testing.T, ctx context.Context, executable, fake,
 			t.Fatalf("refused %s returned %q or changed rows: %s -> %s", stage, out, before, after)
 		}
 	}
-	if scenario == "child" {
-		if !native {
-			refused("pty-mixed")
-		}
-		refused("pty-wrong-socket")
-		mismatchedID := "77777777-7777-4777-8777-777777777777"
-		write("UPDATE host_servers SET server_id=? WHERE server_id=?", mismatchedID, serverID)
-		refused("startup")
-		write("UPDATE host_servers SET server_id=? WHERE server_id=?", serverID, mismatchedID)
-		write("DELETE FROM host_servers WHERE server_id=?", serverID)
-		refused("startup")
-		write("INSERT INTO host_servers(server_id,host,socket_path,server_pid,server_start_time,first_seen_at_ms) VALUES (?,'pty',?,?,?,?)",
-			serverID, socket, server.ServerPID, server.ServerStartTime, now)
-		for _, column := range []string{"id", "server_start_time", "pane_incarnation"} {
-			original := row("SELECT " + column + " FROM bindings")
-			replacement := "fixture-drift"
-			if column == "id" {
-				replacement = "66666666-6666-4666-8666-666666666666"
+	var out, result string
+	if adopt {
+		result = independentAgyPTYAdoptionEvidence(t, ctx, db, root, world, executable, scenario,
+			identity, binding, child.Incarnation, native, callback, refused, row, write)
+	} else {
+		if scenario == "child" {
+			if !native {
+				refused("pty-mixed")
 			}
-			write("UPDATE bindings SET "+column+"=?", replacement)
+			refused("pty-wrong-socket")
+			mismatchedID := "77777777-7777-4777-8777-777777777777"
+			write("UPDATE host_servers SET server_id=? WHERE server_id=?", mismatchedID, serverID)
 			refused("startup")
-			write("UPDATE bindings SET "+column+"=?", original)
+			write("UPDATE host_servers SET server_id=? WHERE server_id=?", serverID, mismatchedID)
+			write("DELETE FROM host_servers WHERE server_id=?", serverID)
+			refused("startup")
+			write("INSERT INTO host_servers(server_id,host,socket_path,server_pid,server_start_time,first_seen_at_ms) VALUES (?,'pty',?,?,?,?)",
+				serverID, socket, server.ServerPID, server.ServerStartTime, now)
+			for _, column := range []string{"id", "server_start_time", "pane_incarnation"} {
+				original := row("SELECT " + column + " FROM bindings")
+				replacement := "fixture-drift"
+				if column == "id" {
+					replacement = "66666666-6666-4666-8666-666666666666"
+				}
+				write("UPDATE bindings SET "+column+"=?", replacement)
+				refused("startup")
+				write("UPDATE bindings SET "+column+"=?", original)
+			}
 		}
-	}
-	since := hookNowMs()
-	out, diagnostic := callback("startup")
-	result := row(`SELECT json_array(b.runtime_state,b.last_transition,b.runtime_pid=?,b.runtime_start_identity=?,
+		since := hookNowMs()
+		var diagnostic string
+		out, diagnostic = callback("startup")
+		result = row(`SELECT json_array(b.runtime_state,b.last_transition,b.runtime_pid=?,b.runtime_start_identity=?,
 		b.launch_owner_pid,b.launch_owner_start_identity,b.observed_provider_session_id,
 		p.preferred_harness,p.channel,p.remembered_harness,p.runtime_mode,p.provider_session_id,p.driver_state_version,
 		json_remove(p.driver_state,'$.observed.observedAtMs'),(SELECT count(*) FROM launch_observations),
 		(SELECT count(*) FROM capture_batches),(SELECT count(*) FROM host_servers))
 		FROM bindings b LEFT JOIN identity_session_preferences p ON p.identity_id=b.identity_id`, fakePID, child.Incarnation.Start)
-	switch scenario {
-	case "child":
-		const want = `["running","started",1,1,null,null,"agy-fixture-session","agy",null,"agy","default","agy-fixture-session",5,{"model":"gemini-2.5-pro-high","observed":{"model":"gemini-2.5-pro-high"}},0,0,1]`
-		if result != want || !strings.Contains(out, `"systemMessage"`) || !strings.Contains(out, string(identity.ID)) || diagnostic != "" {
-			t.Fatalf("independent member did not learn exactly: %s; stdout %q, stderr %q", result, out, diagnostic)
-		}
-		if !native {
-			refused("startup")
-		}
-	case "pane", "foreign":
-		reason := "pane_process"
-		if scenario == "foreign" {
-			reason = "driver_mismatch"
-		}
-		assertAgyStartRefusal(t, ctx, db, diagnostic, reason, since)
-		if out != "{}" || row(`SELECT runtime_pid IS NULL AND launch_owner_pid IS NULL AND observed_provider_session_id IS NULL FROM bindings`) != "1" {
-			t.Fatalf("refusal %s admitted a runtime: %q %s", reason, out, result)
+		switch scenario {
+		case "child":
+			const want = `["running","started",1,1,null,null,"agy-fixture-session","agy",null,"agy","default","agy-fixture-session",5,{"model":"gemini-2.5-pro-high","observed":{"model":"gemini-2.5-pro-high"}},0,0,1]`
+			if result != want || !strings.Contains(out, `"systemMessage"`) || !strings.Contains(out, string(identity.ID)) || diagnostic != "" {
+				t.Fatalf("independent member did not learn exactly: %s; stdout %q, stderr %q", result, out, diagnostic)
+			}
+			if !native {
+				refused("startup")
+			}
+		case "pane", "foreign":
+			reason := "pane_process"
+			if scenario == "foreign" {
+				reason = "driver_mismatch"
+			}
+			assertAgyStartRefusal(t, ctx, db, diagnostic, reason, since)
+			if out != "{}" || row(`SELECT runtime_pid IS NULL AND launch_owner_pid IS NULL AND observed_provider_session_id IS NULL FROM bindings`) != "1" {
+				t.Fatalf("refusal %s admitted a runtime: %q %s", reason, out, result)
+			}
 		}
 	}
 	send("quit")
@@ -316,6 +334,123 @@ func independentAgyPTYStart(t *testing.T, ctx context.Context, executable, fake,
 		t.Fatalf("independent supervisor exit: %v, stderr: %s", err, diagnostics.String())
 	}
 	return out + "\n" + result
+}
+
+func independentAgyPTYAdoptionEvidence(t *testing.T, ctx context.Context, db *sql.DB,
+	root home.Root, world, executable, scenario string, identity core.Identity, binding core.Binding,
+	child runtime.Incarnation, native bool, callback func(string) (string, string), refused func(string),
+	row func(string, ...any) string, write func(string, ...any),
+) string {
+	t.Helper()
+	channel := new(false)
+	switch scenario {
+	case "promptless":
+		channel = new(true)
+	case "later":
+		channel = nil
+	}
+	preferred := new("codex")
+	write("INSERT INTO identity_session_preferences(identity_id,preferred_harness,channel) VALUES (?,?,?)",
+		identity.ID, preferred, channel)
+	switch scenario {
+	case "Stop child", "Stop pane", "Stop activity only", "Stop observer", "empty interrupt":
+		stage := "adopt-stop"
+		if scenario == "Stop activity only" || scenario == "Stop observer" {
+			stage = "adopt-stop-only"
+		}
+		if scenario == "Stop observer" {
+			installManagedAgyStopObserver(t, world, executable)
+		}
+		if scenario == "empty interrupt" {
+			stage = "adopt-stop-interrupt"
+		}
+		if out, _ := callback(stage); out != "{}" {
+			t.Fatalf("initial Stop returned context: %q", out)
+		}
+		waitPrivateHookCaptures(t, ctx, root)
+		waitForPrivateFake(t, ctx, func() (bool, error) {
+			logs, err := filepath.Glob(filepath.Join(root.Dir, "hook-flush-*.log"))
+			return len(logs) == 0, err
+		})
+		f := agyAdoptionFixture{stop: stage, preferred: preferred, channel: channel,
+			skipStop: scenario == "Stop observer" || scenario == "empty interrupt"}
+		return f.stopRows(t, ctx, db, fmt.Sprint(child.PID))
+	}
+	if scenario == "prompt child" {
+		if !native {
+			refused("pty-mixed-prompt")
+		}
+		refused("pty-wrong-prompt-socket")
+		write("UPDATE bindings SET pane_incarnation='fixture-member-drift'")
+		refused("adopt-first")
+		write("UPDATE bindings SET pane_incarnation=?", *binding.PaneIncarnation)
+		write("UPDATE bindings SET server_start_time='fixture-peer-drift'")
+		refused("adopt-first")
+		write("UPDATE bindings SET server_start_time=?", binding.Server.StartTime)
+		write("UPDATE bindings SET id='66666666-6666-4666-8666-666666666666'")
+		refused("adopt-first")
+		write("UPDATE bindings SET id=?", binding.ID)
+		write(`UPDATE identity_session_preferences SET remembered_harness='codex',
+			runtime_mode='embedded',provider_session_id='prior'`)
+		refused("adopt-first")
+		write(`UPDATE identity_session_preferences SET remembered_harness=NULL,runtime_mode=NULL,provider_session_id=NULL`)
+		write(`INSERT INTO identity_resume_records(identity_id,harness,runtime_mode,provider_session_id)
+			VALUES (?,'codex','embedded','retained')`, identity.ID)
+		refused("adopt-first")
+		write("DELETE FROM identity_resume_records")
+	}
+	now := hookNowMs()
+	write(`INSERT INTO request_attempts(attempt_id,request_id,route_kind,recipient_identity_id,
+		wait_active,status,inject_preamble,cadence_reserved,prepared_at_ms,expires_at_ms,retention_expires_at_ms,
+		message_text,message_bytes,message_expires_at_ms,wake_state,recipient_attention_revision)
+		VALUES ('33333333-3333-4333-8333-333333333333','req_22222222-2222-4222-8222-222222222222',
+		'inbox',?,0,'queued',0,0,?,?,?,?,?,?,'sent',1)`,
+		identity.ID, now, now+60_000, now+60_000, "hello agy", 9, now+60_000)
+	stage := "adopt-first"
+	switch scenario {
+	case "failed prompt":
+		write(`CREATE TRIGGER fail_pty_adoption_prompt BEFORE INSERT ON capture_batches
+			BEGIN SELECT RAISE(ABORT,'fixture: prompt write failed'); END`)
+	case "promptless":
+		stage = "adopt-promptless"
+	case "later":
+		stage = "adopt-later"
+	}
+	out, _ := callback(stage)
+	wantContext := fmt.Sprintf(`{"injectSteps":[{"ephemeralMessage":"Incoming X items: 1 unacknowledged; pull with %s inbox --identity '%s' --json\n"}]}`, flavor.Binary, identity.ID)
+	if scenario == "failed prompt" {
+		wantContext = "{}"
+	}
+	if out != wantContext {
+		t.Fatalf("independent PTY prompt context = %q, want %q", out, wantContext)
+	}
+	rows := row(`SELECT json_array(b.runtime_state,b.last_transition,b.runtime_pid=? AND b.runtime_start_identity=?,
+		b.launch_owner_pid,b.launch_owner_start_identity,b.observed_provider_session_id,
+		p.preferred_harness,p.channel,p.remembered_harness,p.runtime_mode,p.provider_session_id,p.driver_state_version,
+		json_remove(p.driver_state,'$.activity.pid','$.activity.start','$.activity.sinceMs','$.activity.lastActivityMs',
+			'$.observed.observedAtMs'),(SELECT count(*) FROM capture_batches),(SELECT count(*) FROM capture_entries WHERE kind='input'))
+		FROM bindings b JOIN identity_session_preferences p ON p.identity_id=b.identity_id`, child.PID, child.Start)
+	channelValue := "null"
+	if channel != nil {
+		if *channel {
+			channelValue = "1"
+		} else {
+			channelValue = "0"
+		}
+	}
+	tail := `5,{"activity":{"session":"agy-fixture-session","state":"working","turn":null},"observed":{"model":"gemini-2.5-pro-high"}},1,1]`
+	switch scenario {
+	case "later", "failed prompt":
+		tail = "null,null,0,0]"
+	case "promptless":
+		tail = strings.TrimSuffix(tail, ",1]") + ",0]"
+	}
+	want := `["running","started",1,null,null,"agy-fixture-session","codex",` + channelValue +
+		`,"agy","default","agy-fixture-session",` + tail
+	if rows != want {
+		t.Fatalf("independent PTY prompt rows = %s, want %s", rows, want)
+	}
+	return out + "\n" + rows
 }
 
 func checkManagedAgyPTYCallbacks(t *testing.T, scenarios []string) {

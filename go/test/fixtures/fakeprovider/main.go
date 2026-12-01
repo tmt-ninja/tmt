@@ -167,7 +167,7 @@ func runAgyDigestFixture(dir, executable string) error {
 			body = `{"conversationId":"` + session + `","terminationReason":"USER_CANCELED","finalModelOutput":"never retain this"}`
 		case "adopt-session-start", "refuse-start":
 			body = `{"conversationId":"` + session + `","hookEventName":"SessionStart"}`
-		case "adopt-first", "adopt-repeat":
+		case "adopt-first", "adopt-repeat", "pty-mixed-prompt", "pty-wrong-prompt-socket":
 			body = `{"conversationId":"` + session + `","invocationNum":1,"lastUserInput":"hello agy","modelName":"Gemini 2.5 Pro (High)"}`
 		case "adopt-promptless":
 			body = `{"conversationId":"` + session + `","invocationNum":1,"modelName":"Gemini 2.5 Pro (High)"}`
@@ -269,9 +269,9 @@ func runAgyDigestFixture(dir, executable string) error {
 		switch kind {
 		case "pty-missing-socket":
 			command.Env = append(os.Environ(), "TMT_PTY_SOCKET=")
-		case "pty-wrong-socket":
+		case "pty-wrong-socket", "pty-wrong-prompt-socket":
 			command.Env = append(os.Environ(), "TMT_PTY_SOCKET="+filepath.Join(dir, "wrong.sock"))
-		case "pty-mixed", "pty-mixed-stop":
+		case "pty-mixed", "pty-mixed-stop", "pty-mixed-prompt":
 			command.Env = append(os.Environ(), "TMUX_PANE=%91")
 		case "pty-unscoped-stop":
 			command.Env = append(os.Environ(), os.Getenv("TMT_GO_AGY_MANAGED_SCOPE")+"=")

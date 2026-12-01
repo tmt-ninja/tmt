@@ -59,11 +59,12 @@ func (app application) runAgyHook(ctx context.Context, root home.Root, body []by
 		return hookReport{}
 	}
 	independentStart := launch == nil && !isPrompt && !isStop && !isTool
-	claim, probe, failure := app.observeAgyCaller(ctx, root, launch != nil || independentStart)
+	allowPTY := launch != nil || independentStart || isPrompt || isStop && !stop.Interrupted
+	claim, probe, failure := app.observeAgyCaller(ctx, root, allowPTY)
 	if failure != nil {
 		return hookReport{}
 	}
-	independentPTY := independentStart && probe.Server.Host == "pty"
+	independentPTY := launch == nil && probe.Server.Host == "pty"
 	if independentPTY {
 		// Native host/pty.rs::resolve uses the recorded supervisor UUID,
 		// even when the marker already advertises one.
@@ -125,7 +126,9 @@ func (app application) runAgyHook(ctx context.Context, root home.Root, body []by
 	}
 	if independentPTY {
 		session := binding.Session
-		session.StartRefusal = nil
+		if independentStart {
+			session.StartRefusal = nil
+		}
 		if session != (core.BindingSessionState{RuntimeState: "unknown"}) {
 			return hookReport{}
 		}
@@ -212,6 +215,9 @@ func (app application) runAgyHook(ctx context.Context, root home.Root, body []by
 		if owner == nil && binding.Session == (core.BindingSessionState{RuntimeState: "unknown"}) {
 			if adopted := adoptAgySession(ctx, store, *target, incarnation, prompt.Session); adopted != nil {
 				return publishAgyPrompt(ctx, root, store, *adopted, probe, nil, incarnation, prompt)
+			}
+			if independentPTY {
+				return hookReport{}
 			}
 		}
 		if owner == nil && prompt.Invocation == 1 {

@@ -247,7 +247,7 @@ func TestAgyIndependentPTYStartupOnlyAdmitsEmptyBinding(t *testing.T) {
 	requireNoNoticeWrites(t, store, before)
 }
 
-func TestAgyPTYStopCaptureRequiresExactOwnedScope(t *testing.T) {
+func TestAgyPTYStopCaptureRequiresExactScope(t *testing.T) {
 	store, key, input := agyActiveCaptureFixture(t)
 	ctx := t.Context()
 	key.Host = "pty"
@@ -282,10 +282,29 @@ func TestAgyPTYStopCaptureRequiresExactOwnedScope(t *testing.T) {
 	}
 	editResumeFixture(t, store, "UPDATE bindings SET transport='pty'")
 	refresh()
-	refused(input)
+	before := noticeChanges(t, store)
+	if event, err := store.PrepareHookCapture(ctx, input); err != nil || event == nil ||
+		event.Capture == nil || event.Capture.Admitted != core.HookCaptureCommitted {
+		t.Fatalf("exact unowned PTY Stop did not prepare capture: %+v, %v", event, err)
+	}
+	writeBindingTest(t, store, func(tx ports.StoreTx) error {
+		target, err := tx.Bindings().ReadAgyHookTarget(key)
+		if err != nil || target == nil {
+			t.Fatalf("unowned PTY tool target = %+v: %v", target, err)
+		}
+		period, err := tx.Bindings().ObserveAgyToolActivity(ports.AgyToolActivityObservation{
+			Target: *target, Runtime: input.Runtime, Session: input.ProviderSession,
+			Kind: ports.AgyApprovalPrompt, ObservedAtMs: input.ObservedAtMs,
+		})
+		if err != nil || period != nil {
+			t.Fatalf("unowned PTY service tool period = %v: %v", period, err)
+		}
+		return nil
+	})
+	requireNoNoticeWrites(t, store, before)
 	editResumeFixture(t, store, "UPDATE bindings SET launch_owner_pid=99,launch_owner_start_identity='pty-owner'")
 	refresh()
-	before := noticeChanges(t, store)
+	before = noticeChanges(t, store)
 	event, err := store.PrepareHookCapture(ctx, input)
 	if err != nil || event == nil || event.Capture == nil || event.Capture.Admitted != core.HookCaptureCommitted ||
 		event.Capture.Response == nil || event.Capture.Turn != nil {
@@ -573,6 +592,8 @@ func TestAgyInitialAdoptionRejectsOccupiedOrChangedSnapshots(t *testing.T) {
 		{name: "concurrent current selection", afterRead: `INSERT INTO identity_session_preferences(identity_id,preferred_harness,channel)
 			SELECT identity_id,'codex',1 FROM bindings`},
 		{name: "concurrent retained selection", afterRead: retained},
+		{name: "recorded owner", beforeRead: `UPDATE bindings SET runtime_pid=120,runtime_start_identity='agy-runtime',
+			launch_owner_pid=121,launch_owner_start_identity='owner'`},
 		{name: "owner", edit: func(p *ports.AgyStartupObservation) {
 			p.Owner = &core.ProcessIncarnation{PID: 121, StartIdentity: "owner"}
 		}},
@@ -584,38 +605,44 @@ func TestAgyInitialAdoptionRejectsOccupiedOrChangedSnapshots(t *testing.T) {
 			p.Runtime = core.ProcessIncarnation{PID: p.Target.Binding.PanePID, StartIdentity: *p.Target.Binding.PaneIncarnation}
 		}},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
-			store, key := piHookFixture(t)
-			if tc.beforeRead != "" {
-				editResumeFixture(t, store, tc.beforeRead)
-			}
-			var target *ports.AgyHookTarget
-			if err := store.Read(t.Context(), func(tx ports.StoreTx) error {
-				var err error
-				target, err = tx.Bindings().ReadAgyHookTarget(key)
-				return err
-			}); err != nil || target == nil {
-				t.Fatalf("adoption target = %+v: %v", target, err)
-			}
-			if tc.afterRead != "" {
-				editResumeFixture(t, store, tc.afterRead)
-			}
-			before, cursor := agyStartupRows(t, store), roomFixtureCursor(t, store)
-			input := ports.AgyStartupObservation{Target: *target, InitialAdoption: true,
-				Runtime: core.ProcessIncarnation{PID: 120, StartIdentity: "agy-runtime"},
-				Session: "same-session", ObservedAtMs: 10000}
-			if tc.edit != nil {
-				tc.edit(&input)
-			}
-			writeBindingTest(t, store, func(tx ports.StoreTx) error {
-				got, err := tx.Bindings().ObserveAgyStartup(input)
-				requireBindingChange(t, got, err, false)
-				return nil
+		for _, host := range []string{"tmux", "pty"} {
+			t.Run(host+"/"+tc.name, func(t *testing.T) {
+				store, key := piHookFixture(t)
+				key.Host = host
+				if host == "pty" {
+					editResumeFixture(t, store, "UPDATE bindings SET transport='pty'")
+				}
+				if tc.beforeRead != "" {
+					editResumeFixture(t, store, tc.beforeRead)
+				}
+				var target *ports.AgyHookTarget
+				if err := store.Read(t.Context(), func(tx ports.StoreTx) error {
+					var err error
+					target, err = tx.Bindings().ReadAgyHookTarget(key)
+					return err
+				}); err != nil || target == nil {
+					t.Fatalf("adoption target = %+v: %v", target, err)
+				}
+				if tc.afterRead != "" {
+					editResumeFixture(t, store, tc.afterRead)
+				}
+				before, cursor := agyStartupRows(t, store), roomFixtureCursor(t, store)
+				input := ports.AgyStartupObservation{Target: *target, InitialAdoption: true,
+					Runtime: core.ProcessIncarnation{PID: 120, StartIdentity: "agy-runtime"},
+					Session: "same-session", ObservedAtMs: 10000}
+				if tc.edit != nil {
+					tc.edit(&input)
+				}
+				writeBindingTest(t, store, func(tx ports.StoreTx) error {
+					got, err := tx.Bindings().ObserveAgyStartup(input)
+					requireBindingChange(t, got, err, false)
+					return nil
+				})
+				if got := agyStartupRows(t, store); got != before || roomFixtureCursor(t, store) != cursor {
+					t.Fatalf("refused adoption changed durable rows: %s, prior %s", got, before)
+				}
 			})
-			if got := agyStartupRows(t, store); got != before || roomFixtureCursor(t, store) != cursor {
-				t.Fatalf("refused adoption changed durable rows: %s, prior %s", got, before)
-			}
-		})
+		}
 	}
 }
 

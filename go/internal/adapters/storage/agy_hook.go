@@ -98,7 +98,7 @@ func (r bindingRows) ObserveAgyStartup(event ports.AgyStartupObservation) (bool,
 	emptyPTYStart := event.Owner == nil && !event.FirstPreInvocation &&
 		session == (core.BindingSessionState{RuntimeState: "unknown"})
 	ptyStartup := expected.Server.Host == "pty" && (event.Owner != nil || emptyPTYStart) &&
-		!event.InitialAdoption && event.IncumbentEvidence == ports.RuntimeIncumbentUnproved
+		event.IncumbentEvidence == ports.RuntimeIncumbentUnproved
 	if (expected.Server.Host != "tmux" && !ptyStartup) || !event.IncumbentEvidence.Valid() ||
 		event.Runtime.PID == expected.PanePID && (!allowPaneProcess || expected.PaneIncarnation == nil ||
 			*expected.PaneIncarnation != event.Runtime.StartIdentity) ||
@@ -375,8 +375,7 @@ func (r bindingRows) readAgyActivity(target ports.AgyHookTarget, owner *core.Pro
 ) (*agyActivityState, error) {
 	expected := &target.Binding
 	session := expected.Session
-	scopedPTY := expected.Server.Host == "pty" && owner != nil
-	if (expected.Server.Host != "tmux" && !scopedPTY) || session.RuntimeState != "running" || !sameOptionalIncarnation(session.LaunchOwner, owner) ||
+	if (expected.Server.Host != "tmux" && expected.Server.Host != "pty") || session.RuntimeState != "running" || !sameOptionalIncarnation(session.LaunchOwner, owner) ||
 		session.PlainProgram != nil || session.Runtime == nil || *session.Runtime != runtime ||
 		session.ProviderSessionID == nil || *session.ProviderSessionID != providerSession ||
 		runtime.PID == expected.PanePID && (owner != nil || expected.PaneIncarnation == nil || *expected.PaneIncarnation != runtime.StartIdentity) ||
@@ -471,6 +470,7 @@ func (r bindingRows) ObserveAgyPreInvocation(event ports.AgyPreInvocationObserva
 
 func (r bindingRows) ObserveAgyToolActivity(event ports.AgyToolActivityObservation) (*uint64, error) {
 	if event.Runtime.PID == event.Target.Binding.PanePID ||
+		event.Target.Binding.Server.Host == "pty" && event.Owner == nil ||
 		event.Kind != ports.AgyApprovalPrompt && event.Kind != ports.AgyToolFinished {
 		return nil, nil
 	}
