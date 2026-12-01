@@ -257,3 +257,42 @@ func TestAgyPreInvocationMatchesNativePromptShape(t *testing.T) {
 		})
 	}
 }
+
+func TestAgyToolActivityMatchesNativeFormShape(t *testing.T) {
+	const head = `{"conversationId":"c1","hookEventName":"PreToolUse","toolCall":`
+	got, ok := DecodeToolActivity([]byte(head + `{"id":"call_1","name":"ask_question","args":{"questions":[
+		{"question":"Which?","options":["A","B"]},{"question":"Which ones?","is_multi_select":true,"options":[]}]}}}`))
+	if !ok || got.Session != "c1" || got.ToolUseID == nil || *got.ToolUseID != "call_1" || got.Form == nil ||
+		got.Form.Kind != core.FormQuestion || got.Form.Truncated || len(got.Form.Questions) != 2 ||
+		got.Form.Questions[0].Text != "Which?" || got.Form.Questions[0].Choice != core.FormSingle ||
+		got.Form.Questions[0].Options[0].Label != "A" || !got.Form.Questions[0].FreeText ||
+		got.Form.Questions[1].Choice != core.FormMultiple || got.Form.Questions[1].Options == nil || !got.Form.Questions[1].FreeText {
+		t.Fatalf("question = %+v, %t", got, ok)
+	}
+	question := `{"question":"` + strings.Repeat("界", 900) + `","options":["` + strings.Repeat("界", 100) + `"` + strings.Repeat(`,"x"`, 8) + `]}`
+	many := head + `{"id":"` + strings.Repeat("x", 257) + `","name":"ask_question","args":{"questions":[` + question + strings.Repeat(","+question, 3) + `,false]}}}`
+	got, ok = DecodeToolActivity([]byte(many))
+	if !ok || got.ToolUseID != nil || !got.Form.Truncated || len(got.Form.Questions) != 4 ||
+		len(got.Form.Questions[0].Text) != 2046 || len(got.Form.Questions[0].Options) != 8 ||
+		len(got.Form.Questions[0].Options[0].Label) != 255 {
+		t.Fatalf("bounded question = %+v, %t", got, ok)
+	}
+	for _, suffix := range []string{`"toolCall":null`, `"toolCall":{"name":"run_command"}`} {
+		got, ok := DecodeToolActivity([]byte(`{"conversationId":"c1","hookEventName":"PostToolUse",` + suffix + `}`))
+		if !ok || got.Form != nil || got.Session != "c1" {
+			t.Fatalf("tool completion = %+v, %t", got, ok)
+		}
+	}
+	for _, data := range []string{
+		head + `{"name":"run_command"}}`, head + `{"name":"ask_question","args":{"questions":[]}}}`,
+		head + `{"name":"ask_question","args":{"questions":[{"question":"q","options":[null]}]}}}`,
+		head + `{"name":"ask_question","args":{"questions":[{"question":"q","options":[]}]}},"isBattleMode":true}`,
+		head + `{"name":"ask_question","args":{"questions":[{"question":"q","options":[]}]}},"parentConversationId":"p"}`,
+		`{"conversationId":"c1","hookEventName":"PostToolUse"}`,
+		many + strings.Repeat(" ", digestHookInputLimit),
+	} {
+		if _, ok := DecodeToolActivity([]byte(data)); ok {
+			t.Fatalf("admitted excluded tool callback of %d bytes", len(data))
+		}
+	}
+}

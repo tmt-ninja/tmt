@@ -326,3 +326,107 @@ func EncodeDigestTurn(reason string) []byte {
 	}
 	return data
 }
+
+// ToolActivity is a bounded main provider tool callback. A question form
+// carries native tool-use correlation separately from the public form shape.
+type ToolActivity struct {
+	Session   string
+	Model     *string
+	Form      *core.ProviderForm
+	ToolUseID *string
+}
+
+// DecodeToolActivity follows native decode_activity and decode_agy. The
+// setup matcher selects ask_question, but PostToolUse itself uses presence.
+func DecodeToolActivity(input []byte) (ToolActivity, bool) {
+	event := decodeMainPayload(input)
+	if event == nil || event.event == nil || !event.tool {
+		return ToolActivity{}, false
+	}
+	observation := ToolActivity{Session: event.conversationID, Model: concreteModel(event.modelName)}
+	switch *event.event {
+	case "PostToolUse":
+		return observation, true
+	case "PreToolUse":
+		observation.Form, observation.ToolUseID = decodeQuestionTool(input)
+		if observation.Form != nil {
+			return observation, true
+		}
+	}
+	return ToolActivity{}, false
+}
+
+func decodeQuestionTool(input []byte) (*core.ProviderForm, *string) {
+	var envelope struct {
+		Tool map[string]jsontext.Value `json:"toolCall"`
+	}
+	// The outer main parser refuses duplicate known fields. Native's inner
+	// serde Value uses the last occurrence of a question/tool argument.
+	dups := jsontext.AllowDuplicateNames(true)
+	if json.Unmarshal(input, &envelope, dups) != nil {
+		return nil, nil
+	}
+	var name string
+	if json.Unmarshal(envelope.Tool["name"], &name) != nil || name != "ask_question" {
+		return nil, nil
+	}
+	var args struct {
+		Questions []jsontext.Value `json:"questions"`
+	}
+	if json.Unmarshal(envelope.Tool["args"], &args, dups) != nil || len(args.Questions) == 0 {
+		return nil, nil
+	}
+	form := &core.ProviderForm{Kind: core.FormQuestion, Truncated: len(args.Questions) > 4}
+	for _, raw := range args.Questions[:min(4, len(args.Questions))] {
+		var question map[string]jsontext.Value
+		if json.Unmarshal(raw, &question, dups) != nil {
+			return nil, nil
+		}
+		row, ok := decodeToolQuestion(question, &form.Truncated)
+		if !ok {
+			return nil, nil
+		}
+		form.Questions = append(form.Questions, row)
+	}
+	var toolID string
+	if json.Unmarshal(envelope.Tool["id"], &toolID) == nil && toolID != "" && len(toolID) <= 256 {
+		return form, &toolID
+	}
+	return form, nil
+}
+
+func decodeToolQuestion(question map[string]jsontext.Value, truncated *bool) (core.FormQuestionRow, bool) {
+	var text string
+	var offered []jsontext.Value
+	if question["question"].Kind() != '"' || json.Unmarshal(question["question"], &text) != nil ||
+		question["options"].Kind() != '[' || json.Unmarshal(question["options"], &offered, jsontext.AllowDuplicateNames(true)) != nil {
+		return core.FormQuestionRow{}, false
+	}
+	row := core.FormQuestionRow{
+		Text: boundFormText(text, 2048, truncated), Choice: core.FormSingle,
+		Options: make([]core.FormOption, 0, min(8, len(offered))), FreeText: true,
+	}
+	if question["is_multi_select"].Kind() == 't' {
+		row.Choice = core.FormMultiple
+	}
+	*truncated = *truncated || len(offered) > 8
+	for _, value := range offered[:min(8, len(offered))] {
+		var label string
+		if value.Kind() != '"' || json.Unmarshal(value, &label) != nil {
+			return core.FormQuestionRow{}, false
+		}
+		row.Options = append(row.Options, core.FormOption{Label: boundFormText(label, 256, truncated)})
+	}
+	return row, true
+}
+
+func boundFormText(text string, limit int, truncated *bool) string {
+	if len(text) <= limit {
+		return text
+	}
+	for !utf8.RuneStart(text[limit]) {
+		limit--
+	}
+	*truncated = true
+	return text[:limit]
+}
