@@ -3867,9 +3867,13 @@ function createShellTopBar(root, bar, navigation, railSearch, layerHost, onRemot
 			slot: {
 				title,
 				actions,
-				status: statusSlot
+				status: statusSlot,
+				setSurface(surface) {
+					if (header.parentNode === bar) bar.toggleAttribute("data-flat-topbar", surface === "flat");
+				}
 			},
 			dispose() {
+				bar.removeAttribute("data-flat-topbar");
 				searchRound += 1;
 				searchExpanded(void 0);
 				document.removeEventListener("keydown", shortcut);
@@ -6916,7 +6920,7 @@ function startShellHost(root, routes, options = {}) {
 			area,
 			focus,
 			nodes: areas().map((place) => [place, [...place.childNodes].filter((node) => !node.matches?.(".tmt-ui-topbar"))]),
-			topBar: !!bar.querySelector(":scope > .tmt-ui-topbar"),
+			topBar: bar.querySelector(":scope > .tmt-ui-topbar") ? bar.hasAttribute("data-flat-topbar") ? "flat" : "standard" : void 0,
 			menu,
 			select,
 			title: document.title,
@@ -6936,7 +6940,7 @@ function startShellHost(root, routes, options = {}) {
 			mounted: held.mounted,
 			generation: held.generation
 		};
-		if (held.topBar && controls.topBarReady()) controls.setTopBar();
+		if (held.topBar && controls.topBarReady()) controls.setTopBar().setSurface?.(held.topBar);
 		else bar.replaceChildren();
 		for (const [place, nodes] of held.nodes) if (place === bar) bar.append(...nodes);
 		else place.replaceChildren(...nodes);

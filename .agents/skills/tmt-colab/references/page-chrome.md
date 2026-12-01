@@ -70,8 +70,15 @@ projects; opens the picker below), Pin to top / Unpin (below 640px, once the own
 non-archived page the viewer can write), Agent status (writers only; the read-only presence
 observations return focus to More on close), Files (count; while the page holds a file or the viewer can add
 one), Source, Export page, a rule, then Manage page, Theme: Light/Dark/System and About this page.
-The page's own projects (`page-projects.tsx`) follow the title as one writer-only group button:
-up to three 22px pills, a count of the rest, and Plus; an empty header shows Plus and Project.
+Mounted Structured pages opt into the [shared flat bar surface](../../../../design/browser-ui/README.md#shared-top-bar). The pill leads
+the crumbs. The title metadata carries the existing computed state and live to-do count,
+then quiet project labels. The state word opens status details. More → Projects… opens the
+existing project picker when the viewer can write. Section counts sit beside their headings;
+progress marks remain in the outline.
+
+On headers with a project group (`page-projects.tsx`), the group follows the title as one
+writer-only button: up to three 22px pills, a count of the rest, and Plus; an empty group
+shows Plus and Project.
 Below 640px only the header group reduces to Plus. List rows show the first pill, a count of the
 rest and Plus at both widths; empty rows show Plus alone. The group opens the existing
 `PageProjectsMenu` (up to eight projects, New project… names one and puts this page in it).

@@ -735,6 +735,13 @@ export function ShellSection() {
       </UiTheme>
       <FramePair title="Shared common top bar · React adapter" frame="topbar" height={400} />
       <FramePair
+        title="Shared common top bar · flat surface"
+        note="The same sticky bar and controls, with the page surface showing through and no bottom rule."
+        frame="topbar"
+        params={{ surface: 'flat' }}
+        height={400}
+      />
+      <FramePair
         title="Shared common top bar · native renderer"
         frame="topbar"
         params={{ renderer: 'native' }}

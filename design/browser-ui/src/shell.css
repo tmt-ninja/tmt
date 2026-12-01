@@ -879,5 +879,12 @@ nav.tmt-ui-rail .tmt-ui-rail-group-action:disabled {
   background: var(--tmt-ui-color-secondary);
 }
 /* BEGIN app shell */
-/* The app and its stages draw the same menu; nothing here is the app's alone. */
+/* The page surface shows through a flat route bar. */
+.tmt-ui-shell-bar[data-flat-topbar],
+.tmt-ui-shell-bar[data-flat-topbar] > .tmt-ui-topbar {
+  background: transparent;
+}
+.tmt-ui-shell-bar[data-flat-topbar]::after {
+  content: none;
+}
 /* END app shell */

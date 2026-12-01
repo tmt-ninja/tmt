@@ -100,6 +100,10 @@
     border-block: 1px solid var(--tmt-ui-surface-rule);
     background: var(--tmt-ui-surface-sheet);
   }
+  .structured-layout > .page-outline {
+    border-block: 0;
+    background: transparent;
+  }
   .page-outline-toggle {
     min-height: 40px;
   }

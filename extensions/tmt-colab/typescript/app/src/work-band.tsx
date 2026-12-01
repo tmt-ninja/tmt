@@ -209,9 +209,10 @@ export interface PageMeta {
   author?: string;
   updatedAtMs?: number | null;
   nowMs: number;
+  status?: ReactNode;
 }
 
-function PageMetaLine({ author, updatedAtMs, nowMs }: PageMeta) {
+function PageMetaLine({ author, updatedAtMs, nowMs, status }: PageMeta) {
   const updated =
     updatedAtMs === undefined || updatedAtMs === null
       ? undefined
@@ -223,7 +224,7 @@ function PageMetaLine({ author, updatedAtMs, nowMs }: PageMeta) {
   // The line keeps its row while the author and the time load, so the page below never moves (a
   // restored scroll position stays where it was).
   return (
-    <p className="page-meta-line">
+    <div className="page-meta-line">
       {author && (
         <span className="page-meta-author">
           <BrowserAvatar name={author} size="s" decorative />
@@ -236,7 +237,13 @@ function PageMetaLine({ author, updatedAtMs, nowMs }: PageMeta) {
         </span>
       )}
       {updated && <span>{updated}</span>}
-    </p>
+      {(author || updated) && status && (
+        <span className="page-meta-separator" aria-hidden="true">
+          ·
+        </span>
+      )}
+      {status}
+    </div>
   );
 }
 

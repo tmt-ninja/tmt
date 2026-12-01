@@ -2343,45 +2343,7 @@ function OpenPage({
   const renderer = useRef<Awaited<ReturnType<typeof mountRenderer>> | null>(null);
   const host = useRef<HTMLDivElement>(null);
   const structuredStage = useRef<HTMLDivElement>(null);
-  const [structuredColumn, setStructuredColumn] = useState<HTMLDivElement | null>(null);
-  const setStructuredStage = useCallback((node: HTMLDivElement | null) => {
-    structuredStage.current = node;
-    setStructuredColumn(node);
-  }, []);
-  const mountedBlockPage = !design && !embedded && view.pageType === 'blocks' && !!view.blocks;
-  useLayoutEffect(() => {
-    if (!mountedBlockPage || compactBar || !railCollapsed) return;
-    const stage = structuredColumn;
-    const header = toolbar.current;
-    const bar = header?.matches('.tmt-ui-topbar')
-      ? header
-      : header?.querySelector<HTMLElement>('.tmt-ui-topbar');
-    const title = bar?.querySelector<HTMLElement>('.tmt-ui-topbar-title');
-    const shell = stage?.closest<HTMLElement>('.tmt-ui-shell');
-    if (!stage || !bar || !title || !shell) return;
-    const property = '--colab-column-start';
-    const previousMargin = title.style.marginInlineStart;
-    const align = () => {
-      const inset = parseFloat(getComputedStyle(stage).getPropertyValue('--colab-block-inset'));
-      const start = `${stage.getBoundingClientRect().left + inset}px`;
-      if (shell.style.getPropertyValue(property) !== start)
-        shell.style.setProperty(property, start);
-      const margin = parseFloat(getComputedStyle(title).marginInlineStart) || 0;
-      const naturalStart = title.getBoundingClientRect().left - margin;
-      // Align the title slot alone. Search and the shell's controls keep their own placement.
-      const aligned = `max(0px, calc(var(${property}) - ${naturalStart}px))`;
-      if (title.style.marginInlineStart !== aligned) title.style.marginInlineStart = aligned;
-    };
-    const observer = new ResizeObserver(align);
-    observer.observe(stage);
-    observer.observe(bar);
-    align();
-    return () => {
-      observer.disconnect();
-      title.style.marginInlineStart = previousMargin;
-      shell.style.removeProperty(property);
-    };
-  }, [structuredColumn, mountedBlockPage, compactBar, railCollapsed]);
+  const mountedBlockPage = !design && !embedded && view.pageType === 'blocks';
   const selectionLayer = useRef<HTMLDivElement>(null);
   /** The blocks Selection mode reaches by Tab, in page order. */
   const annotationBlocks = () => [
@@ -3156,7 +3118,7 @@ function OpenPage({
     observer.observe(heading);
     return () => observer.disconnect();
   }, [snapshot.id, view.title, renaming]);
-  // The page's to-dos for the bar's status (#6997, Ben's D3), live from the blocks it draws.
+  // The page summary counts its to-dos from the visible block projection.
   const pageTodos = useMemo(
     () => (view.pageType === 'blocks' ? pageTodoCount(drawnBlocks ?? structuredBlocks) : undefined),
     [view.pageType, drawnBlocks, structuredBlocks],
@@ -3584,19 +3546,19 @@ function OpenPage({
                   {text.templates.templateChip}
                 </span>
               )}
-              {/* The page's number, title, status and labels stay in the bar while it scrolls
-                  (#6611); #6520 had left only the product and the author there. */}
-              <PageBarSummary
-                facts={ownFacts}
-                todos={pageTodos}
-                status={barStatus}
-                subpages={
-                  viewerSubpages ? workBand(false, undefined, { defaultOpen: false }) : undefined
-                }
-                labels={barLabels}
-                details={workControls ? barDetails : undefined}
-                onLabels={openProjects}
-              />
+              {(!mountedBlockPage || viewerSubpages) && (
+                <PageBarSummary
+                  facts={ownFacts}
+                  todos={pageTodos}
+                  status={barStatus}
+                  subpages={
+                    viewerSubpages ? workBand(false, undefined, { defaultOpen: false }) : undefined
+                  }
+                  labels={mountedBlockPage ? [] : barLabels}
+                  details={workControls ? barDetails : undefined}
+                  onLabels={openProjects}
+                />
+              )}
             </>
           }
           crumb={
@@ -3606,6 +3568,7 @@ function OpenPage({
           }
           barRef={toolbar}
           page
+          structuredPage={mountedBlockPage}
           titleIcon={view.icon}
           onTitleIcon={canSetIcon ? setPageIcon : undefined}
           titleAway={headingInView}
@@ -4099,6 +4062,16 @@ function OpenPage({
                 author: view.creator?.agent.name ?? view.originalAuthor,
                 updatedAtMs: view.workFacts?.lastActivityAtMs ?? snapshot.lastUpdateAtMs,
                 nowMs: view.workFacts?.asOfMs ?? Date.now(),
+                status: mountedBlockPage && (barStatus || barLabels.length > 0) && (
+                  <PageBarSummary
+                    placement="meta"
+                    facts={ownFacts}
+                    todos={pageTodos}
+                    status={barStatus}
+                    labels={barLabels}
+                    details={barDetails}
+                  />
+                ),
               }}
             />
             {/* The project picker and the Add sub-page window, opened from the bar, its sheet and
@@ -4231,7 +4204,7 @@ function OpenPage({
                 <div
                   className="structured-page-stage"
                   data-shell-content-column={!embedded || undefined}
-                  ref={setStructuredStage}
+                  ref={structuredStage}
                   onKeyDownCapture={(event) => {
                     // Selection mode: Tab moves from block to block, never into a block's own
                     // controls (a to-do's checkbox), and past the last block to the mode's button

@@ -49,6 +49,7 @@ function keepEditing(event: Event) {
 export function PageBarSummary({
   facts,
   manual,
+  placement = 'bar',
   status,
   labels,
   details,
@@ -63,6 +64,8 @@ export function PageBarSummary({
   /** A link reader's status (#6679), used without `facts`: "Blocked" when the page has a blocked
    * reason, otherwise its manual state, named as the page state. */
   manual?: ManualStatus;
+  /** The mounted structured page puts its state and count in its title metadata. */
+  placement?: 'bar' | 'meta';
   /** What the status chip opens (#6652): a popover, or on a phone a sheet that also lists the
    * page's projects (`sheet` true). `close` shuts it, for a control inside that opens a window. */
   details?(sheet: boolean, close: () => void): ReactNode;
@@ -115,9 +118,12 @@ export function PageBarSummary({
     event.preventDefault();
     menu.closest('dialog')?.close();
   };
-  const viewerSubpages = !status && !sheet ? subpages : undefined;
+  const inMeta = placement === 'meta';
+  const viewerSubpages = !inMeta && !status && !sheet ? subpages : undefined;
   if (!status && !viewerSubpages && shown.length === 0) return null;
-  const chip = (
+  const shownState = inMeta ? (
+    label
+  ) : (
     <>
       <span
         className={ui.stateMark}
@@ -136,25 +142,27 @@ export function PageBarSummary({
       )}
     </>
   );
+  const stateClass = inMeta ? 'page-meta-state' : `page-bar-status ${ui.countChip}`;
   const trigger = (
     <button
       type="button"
-      className={`page-bar-status ${ui.countChip}`}
+      className={stateClass}
       title={label}
       data-state={state}
       aria-label={named}
       aria-description={described}
     >
-      {chip}
+      {shownState}
     </button>
   );
   const Labels = onLabels ? 'button' : 'span';
   // A phone's bar has no room beside the title (#6997, Ben's D3): the status and the labels take a
   // second row under it, which scrolls with the bar.
   const summary = (
-    <span className="page-bar-summary">
+    <span className={inMeta ? 'page-meta-summary' : 'page-bar-summary'}>
       {/* The done share along the bar's bottom edge (#6997), drawn in the bar itself. */}
-      {progress &&
+      {!inMeta &&
+        progress &&
         status &&
         topbar &&
         createPortal(
@@ -201,11 +209,39 @@ export function PageBarSummary({
             )}
           </UiTheme>
         ) : (
-          <span className={`page-bar-status ${ui.countChip}`} title={label} data-state={state}>
-            {chip}
+          <span className={stateClass} title={label} data-state={state}>
+            {shownState}
           </span>
         ))}
-      {shown.length > 0 && (
+      {inMeta && status && progress && (
+        <>
+          <span aria-hidden="true">·</span>
+          <span className="page-meta-count">
+            {progress.done}/{progress.total}
+          </span>
+        </>
+      )}
+      {inMeta && shown.length > 0 && (
+        <>
+          {status && <span aria-hidden="true">·</span>}
+          <span className="page-meta-labels" title={labels.join(', ')}>
+            {shown.map((name) => (
+              <span className={`page-meta-label ${ui.chip}`} key={name}>
+                <span className={ui.chipLabel}>#{name}</span>
+              </span>
+            ))}
+            {labels.length > shown.length && (
+              <span
+                className={`page-meta-label ${ui.chip}`}
+                aria-label={text.pageBar.moreLabels(labels.length - shown.length)}
+              >
+                <span className={ui.chipLabel}>+{labels.length - shown.length}</span>
+              </span>
+            )}
+          </span>
+        </>
+      )}
+      {!inMeta && shown.length > 0 && (
         <Labels
           className="page-bar-labels"
           title={labels.join(', ')}
@@ -237,7 +273,7 @@ export function PageBarSummary({
       )}
     </span>
   );
-  if (phone && topbar && (status || shown.length > 0))
+  if (!inMeta && phone && topbar && (status || shown.length > 0))
     return createPortal(<div className="page-bar-subrow">{summary}</div>, topbar);
   return summary;
 }

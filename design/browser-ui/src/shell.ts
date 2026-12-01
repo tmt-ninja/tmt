@@ -14,7 +14,12 @@ import {
   type ShellTopBar,
 } from './topbar.js';
 import { applyTheme, setStoredTheme, type ThemeChoice } from './theme.js';
-export type { ShellCommonControls, ShellRemoteStatus, ShellTopBar } from './topbar.js';
+export type {
+  ShellCommonControls,
+  ShellRemoteStatus,
+  ShellTopBar,
+  ShellTopBarSurface,
+} from './topbar.js';
 
 /**
  * The one TMT web shell (#3937, Colab page c5ccd17a): a full-width global rail,

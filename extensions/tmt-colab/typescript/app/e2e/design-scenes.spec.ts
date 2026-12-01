@@ -227,7 +227,7 @@ test('the Browser overlays page draws every scene and opens its drawer', async (
   await expect(drawer).toHaveCount(0);
 });
 
-test('Shell and rail draws all 18 previews in the Design frame', async ({ page }) => {
+test('Shell and rail draws all 20 previews in the Design frame', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await servePageRuntime(page);
   await page.goto('/');
@@ -235,10 +235,17 @@ test('Shell and rail draws all 18 previews in the Design frame', async ({ page }
   await design(page, 'browser/shell', 760);
   const frame = page.frameLocator('#design-scene iframe');
   const stages = frame.locator('[data-preview-frame]');
-  await expect(stages).toHaveCount(18);
+  await expect(stages).toHaveCount(20);
   await expect(
     stages.filter({ has: frame.locator('.tmt-ui-shell, .tmt-ui-topbar, .tmt-ui-rail') }),
-  ).toHaveCount(18);
+  ).toHaveCount(20);
+  const flat = frame.locator('.tmt-ui-shell-bar[data-flat-topbar]');
+  await expect(flat).toHaveCount(2);
+  for (const bar of await flat.all()) {
+    await expect(bar).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+    await expect(bar.locator('.tmt-ui-topbar')).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+    expect(await bar.evaluate((node) => getComputedStyle(node, '::after').content)).toBe('none');
+  }
   await expect(frame.getByText(/^Unknown preview/)).toHaveCount(0);
 });
 

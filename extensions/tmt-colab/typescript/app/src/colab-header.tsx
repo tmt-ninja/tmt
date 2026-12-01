@@ -137,6 +137,7 @@ export function ColabHeader({
   titleIcon,
   onTitleIcon,
   titleAway = false,
+  structuredPage = false,
 }: {
   title: string;
   /** Shown in the title's place in a phone's shared bar while a passing state lasts (Reconnecting…,
@@ -177,6 +178,8 @@ export function ColabHeader({
   /** The page's own heading is in view (#6997, Ben's D3): a wide bar leaves the title to it and
    * names the page only once the heading scrolls under the bar. */
   titleAway?: boolean;
+  /** Mounted block pages let content scroll beneath their transparent shared bar. */
+  structuredPage?: boolean;
 }) {
   const remoteAvailable = useRemoteHeaderAvailable();
   const deviceName = remote?.deviceName?.trim();
@@ -270,6 +273,7 @@ export function ColabHeader({
     // Routes with a content heading use a short bar label; other routes keep their heading here.
     return (
       <BrowserTopBar
+        surface={structuredPage ? 'flat' : undefined}
         title={
           // The connection identity names the title's group for assistive technology, as the
           // module's own header names itself; nothing of it shows.
@@ -293,7 +297,7 @@ export function ColabHeader({
                   </span>
                 )
               )}
-              {onTitleIcon && (
+              {onTitleIcon && (!structuredPage || !titleAway) && (
                 <PageIconButton icon={titleIcon} onChange={onTitleIcon} placement="bar" />
               )}
               <span className="tmt-ui-topbar-title-current" title={title}>

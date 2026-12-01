@@ -24,7 +24,9 @@ async function panelTheme(page: Page, chip: Locator, theme: string) {
 
 /** The page's details open from the bar's status chip (#6652): a popover, or a sheet on a phone. */
 async function openDetails(page: Page) {
-  await page.locator('.tmt-ui-topbar:visible .page-bar-status').click();
+  await page
+    .locator('.tmt-ui-topbar:visible .page-bar-status, .page-mobile-title:visible .page-meta-state')
+    .click();
   const details = page.locator('.page-status-details:visible');
   await expect(details).toBeVisible();
   return details;
@@ -452,10 +454,15 @@ test('CLI work fields and to-do numbers appear on the owner page', async () => {
     await page.evaluate(() => window.scrollTo(0, 0));
     await page.setViewportSize(size);
     await expect(page.getByRole('banner').locator('.colab-work-number:visible')).toHaveCount(0);
-    // The fields are read in the bar's status details (#6652); the projects are the bar's labels.
-    await expect(
-      page.getByRole('button', { name: 'Projects: Colab. Edit projects' }),
-    ).toBeVisible();
+    // The page metadata names the project; More still opens the editable picker.
+    await expect(page.locator('.page-mobile-title:visible .page-meta-label')).toHaveText('#Colab');
+    await page.getByRole('button', { name: 'More', exact: true }).click();
+    await page.getByRole('menuitem', { name: 'Projects…' }).click();
+    await expect(page.getByRole('menuitemcheckbox', { name: 'Colab' })).toHaveAttribute(
+      'aria-checked',
+      'true',
+    );
+    await page.keyboard.press('Escape');
     const fields = await openDetails(page);
     await expect(field(fields, 'Priority')).toHaveText('↑ High');
     await expect(field(fields, 'Owner')).toHaveText(/release-coordination-agent$/);

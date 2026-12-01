@@ -12,12 +12,7 @@ import {
   type KeyboardEvent,
   type ReactNode,
 } from 'react';
-import {
-  BrowserAction,
-  BrowserIconAction,
-  BrowserNotice,
-  BrowserProgressBar,
-} from '@tmt/browser-ui/react';
+import { BrowserAction, BrowserIconAction, BrowserNotice } from '@tmt/browser-ui/react';
 import { MessageSquare, Plus, TriangleAlert } from 'lucide-react';
 import {
   Block,
@@ -1875,17 +1870,13 @@ function Content({
       const section = rest.sections?.get(block.id);
       if (!section) return heading;
       const view = sectionProgress(section);
-      // The section's progress is one line under the heading (#6953), never in its text or its
-      // editor: one continuous bar of its checked to-dos (#6997) and its count.
+      // The visible count is beside the heading and outside its editor.
       return (
-        <div className="structured-section-heading" data-level={headingLevel(block)}>
+        <div className="structured-section-heading">
           {heading}
-          <div className="structured-section-progress" contentEditable={false}>
-            {section.total > 0 && <BrowserProgressBar share={view.share} tone={view.tone} />}
-            <span className="structured-section-count" data-tone={view.tone}>
-              {view.count}
-            </span>
-          </div>
+          <span className="structured-section-count" contentEditable={false} data-tone={view.tone}>
+            {view.count}
+          </span>
         </div>
       );
     }

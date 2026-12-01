@@ -14,6 +14,7 @@ import {
   type ShellView,
   type ShellCommonControls,
   type ShellTopBar,
+  type ShellTopBarSurface,
 } from './shell.js';
 import { createPortal } from 'react-dom';
 import type { ShellSlot } from './shell-host.js';
@@ -38,19 +39,23 @@ export function useTopBarReady(): boolean {
 const TopBar = createContext<(() => ShellTopBar) | null>(null);
 
 export interface BrowserTopBarProps {
+  /** Flat keeps the normal bar geometry with a transparent surface and no rule. */
+  surface?: ShellTopBarSurface;
   title?: ReactNode;
   actions?: ReactNode;
   status?: ReactNode;
 }
 
 /** Route presentation portals into the one native shell renderer; common controls stay root-owned. */
-export function BrowserTopBar({ title, actions, status }: BrowserTopBarProps) {
+export function BrowserTopBar({ surface, title, actions, status }: BrowserTopBarProps) {
   const adopt = useContext(TopBar);
   const [slot, setSlot] = useState<ShellTopBar | null>(null);
   useLayoutEffect(() => {
     if (!adopt) throw new Error('BrowserTopBar requires a shell');
-    setSlot(adopt());
-  }, [adopt]);
+    const next = adopt();
+    next.setSurface?.(surface);
+    setSlot(next);
+  }, [adopt, surface]);
   return slot ? (
     <>
       {createPortal(title, slot.title)}

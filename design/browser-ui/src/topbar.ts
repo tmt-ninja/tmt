@@ -13,11 +13,15 @@ export interface ShellCommonControls {
   remote: ShellRemoteStatus;
 }
 
+export type ShellTopBarSurface = 'standard' | 'flat';
+
 /** Route-owned presentation slots, never the common-control owner. */
 export interface ShellTopBar {
   readonly title: HTMLElement;
   readonly actions: HTMLElement;
   readonly status: HTMLElement;
+  /** Optional for host bundles which predate the flat surface. */
+  setSurface?(surface?: ShellTopBarSurface): void;
 }
 
 /** Internal renderer shared by native and React shells. */
@@ -151,8 +155,17 @@ export function createShellTopBar(
     root.dataset.topbar = '';
     bar.replaceChildren(header);
     return {
-      slot: { title, actions, status: statusSlot },
+      slot: {
+        title,
+        actions,
+        status: statusSlot,
+        setSurface(surface?: ShellTopBarSurface) {
+          if (header.parentNode === bar)
+            bar.toggleAttribute('data-flat-topbar', surface === 'flat');
+        },
+      },
       dispose() {
+        bar.removeAttribute('data-flat-topbar');
         searchRound += 1;
         searchExpanded(undefined);
         document.removeEventListener('keydown', shortcut);
