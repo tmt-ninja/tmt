@@ -41,7 +41,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
-          node-version: 26.12.1
+          node-version: 26.14.0
       - name: Require current same-repository main opt-in
         id: guard
         env:
@@ -76,7 +76,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
-          node-version: 26.12.1
+          node-version: 26.14.0
       - uses: actions/download-artifact@v4
         with:
           name: native-release-cli-bundle-main
@@ -115,7 +115,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
-          node-version: 26.12.1
+          node-version: 26.14.0
       - uses: actions/download-artifact@v4
         with:
           name: native-release-cli-bundle-main
