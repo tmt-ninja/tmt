@@ -1,6 +1,6 @@
 ---
 source: site/src/chapters/squad.mdx
-sourceRevision: 70f2cf154cd581848a21770679f00b6f37b15258
+sourceRevision: 2feb91e47e61975e5ef52066810803fdb0d4bb99
 title: Ops：lead、成員與工作區
 ---
 
@@ -9,7 +9,7 @@ import { Caption, Lede } from "../../components/marks";
 import { components as Mdx } from "../../components/mdx";
 
 <Lede>
-  Squad 讓 lead 與成員在同一處協調工作。Ops 顯示對話、工作與清單；由 lead 決定誰負責什麼。
+  Squad 讓 lead 與成員在同一處協調工作。Ops 顯示對話、清單與用量；由 lead 決定誰負責什麼。
 </Lede>
 
 <Mdx.h3 id="start-a-squad">建立 squad</Mdx.h3>
@@ -30,7 +30,7 @@ Ops board 使用你設定的使用者身分。`tmt ops squad me` 顯示該身分
 
 <Mdx.h3 id="the-workspace">工作區</Mdx.h3>
 
-**Agents** 在 squad／成員樹狀清單與所選對話上方，顯示橫跨整個寬度的 Usage 區域。選擇 squad 可查看成員；選擇成員可查看 **Talk**、**Measure** 與 **Checklist**。Common pool 收錄未加入任何 Ops squad 的身分；其中的成員沒有 squad 對話清單。**Work** 顯示 Colab 的工作清單。**Digest** 另外顯示訊息批次處理與用量。**Orchestration** 顯示 Core 的計畫及生效政策；請見 [Orchestration](/working/orchestration)。
+**Agents** 在 squad／成員樹狀清單與所選對話上方，顯示橫跨整個寬度的 Usage 區域。選擇 squad 可查看成員；選擇成員可查看 **Talk**、**Measure** 與 **Checklist**。Common pool 收錄未加入任何 Ops squad 的身分；其中的成員沒有 squad 對話清單。第二個分頁 **Activity** 收錄用量、Digest、Core 的路由規則與 squad 排程工作；政策模型請見 [Orchestration](/working/orchestration)。
 
 <Code>{`
 OPS / UI · Agents
@@ -44,26 +44,28 @@ Common pool            │ Message to builder
 
 <Caption>Agents 視圖示意圖。寬終端機會並排顯示，較窄時會上下堆疊或只顯示聚焦窗格。</Caption>
 
-board 在背景更新資訊。缺少讀數表示未知，不代表閒置或零。切換視圖時，注意事項摘要仍會顯示。
+board 在背景更新資訊。缺少讀數表示未知，不代表閒置或零。頁首顯示目前上線的 agent 數；證據不完整時會標為下限或未知。
 
-| 預設按鍵              | 工作區中的動作                                                 |
-| --------------------- | -------------------------------------------------------------- |
-| `1` / `2` / `3` / `4` | Agents / Work / Digest / Orchestration；編輯器未攔截按鍵時生效 |
-| `T` / `M` / `C`       | Talk / Measure / 所選成員的 Checklist                          |
-| Enter                 | 聚焦所選對話的輸入框                                           |
-| Tab / Shift+Tab       | 移動窗格焦點；啟用中的編輯器或對話框會優先處理自己的按鍵       |
-| `r`                   | 重新命名所選成員或 squad                                       |
-| `l`                   | 為成員選擇私人 board 標籤                                      |
-| `,` / `?`             | 設定 / 目前生效的操作說明                                      |
-| Ctrl+R                | 重新整理                                                       |
+| 預設按鍵        | 工作區中的動作                                                                         |
+| --------------- | -------------------------------------------------------------------------------------- |
+| `1` / `2`       | Agents / Activity；編輯器未攔截按鍵時生效                                              |
+| `T` / `M` / `C` | 在 Agents 中：Talk / Measure / 所選成員的 Checklist                                    |
+| Enter           | 在 Agents 中聚焦所選對話的輸入框；在 Activity 中對聚焦的區塊執行操作                   |
+| Tab / Shift+Tab | 移動窗格焦點，或在 Activity 的區塊之間移動；啟用中的編輯器或對話框會優先處理自己的按鍵 |
+| `r`             | 重新命名所選成員或 squad                                                               |
+| `l`             | 為成員選擇私人 board 標籤                                                              |
+| `,` / `?`       | 設定 / 目前生效的操作說明                                                              |
+| Ctrl+R          | 重新整理                                                                               |
 
 查看頁尾與 `?`，了解所選目標可用的按鍵。你設定的按鍵綁定優先。點擊窗格可聚焦；目前操作的控制項標有 `▸`。
 
-<Mdx.h3 id="colab-work-on-the-board">在 board 查看 Colab 工作</Mdx.h3>
+<Mdx.h3 id="activity-usage-rules-and-jobs">Activity：用量、規則與排程工作</Mdx.h3>
 
-在 **Work** 中，按 `p` 選擇專案、`d` 選擇 Done 的時間範圍、`c` 顯示最近完成的工作。有連結時，Enter 會開啟所選頁面。在選定專案中，`m` 可移動符合條件的編號工作，確認後才會執行。若其他地方已變更順序，board 會顯示目前順序，不會重試移動。Work 需要 Colab 0.1.0-alpha.478 或更新版本；排序需要 alpha.481 或更新版本。
+Activity 沒有對話窗格。它依序排列用量與額度、agent 用量表、含生效設定的 **Rules**、路由矩陣，以及 **Jobs** 動態。終端機較窄時，有些區塊只在聚焦時顯示。Tab 與 Shift+Tab 在區塊之間移動，頁尾列出聚焦區塊可用的操作。
 
-工作項目的負責人可解析為 squad 成員時，按 `t` 可在 Work 上方開啟 Talk。Esc 返回 Work；Tab 開啟完整對話。
+**Rules** 與 **Traffic** 是路由矩陣的兩種檢視，範圍可設為某個 squad 或各 lead。Rules 依序顯示傳送者 → 接收者的決定，**Why**（`w`）說明接收端的決定從何而來；Traffic 計算每一對之間的訊息數。New、Edit 與 Toggle 計畫會先顯示 Core 的預覽，確認後才套用；若預覽在期間內已變動，則會拒絕且不儲存。Jobs 在你有權變更時，為聚焦的工作提供暫停、執行與編輯。
+
+Digest 行以 `● on` 或 `○ off` 顯示全域開關，近期沒有 tick 時會顯示警告。其中的 `all` 列是唯讀的：請用 `tmt digest global` 變更全域開關，或選擇某個 agent 設定它的 Digest 模式。
 
 <Mdx.h3 id="talk-without-losing-your-place">對話不中斷工作位置</Mdx.h3>
 
@@ -118,20 +120,18 @@ $ tmt ops squad checklist ls --room 44444444-4444-4444-8444-444444444444 --membe
 
 Agents 樹狀清單只有一個 **TOK** 欄位。**Range** 依序切換 5m、10m、1h、3h、6h、1d、7d；Settings 中的 **TOK range** 也可選擇同樣的時間範圍。近期觀測到增加時，數值會以粗體顯示。輸入加輸出只會把快取輸入計算一次。缺少讀數不代表零，token 總量也不等於費用。點擊 **TOK** 欄位標題或數值，可在 token 數與按未快取輸入牌價計算的估計費用之間切換；估計費用不是帳單。
 
-Digest 的 **Est. ctx avoided** 是透過批次處理省下多少上下文輸入的估計，不是實測的計費 token、輪次或金額節省。它的範圍與 Agents 的 token 時間範圍獨立。讀取任何總量時，都要一起看涵蓋範圍。
+Activity 的 **Est. ctx avoided** 是透過批次處理省下多少上下文輸入的估計，不是實測的計費 token、輪次或金額節省。它的 Day、Week、Month 範圍以完整的小時或日為單位，與 Agents 的 token 時間範圍獨立。圖表只顯示已用與省下的 token，不顯示金額。讀取任何總量時，都要一起看涵蓋範圍；按 `]` 可查看金額估計所依據的牌價。
 
-Digest 的 **Saved** 詳細資訊也會顯示所選時間範圍內已結算的訊息數與批次數。涵蓋不完整或資料過時會在旁邊標明。
-
-Digest 的瀏覽器頁面提供額度可持續時間預測、依模型與 seat 劃分的 **Usage share**，以及用量趨勢。預測依近期讀數推算到重設時間，並非保證。API 等值費用使用附生效日期的牌價，分別計算未快取輸入、快取讀取、快取寫入及輸出。缺少價格的資料維持無法取得，不完整的估算會標為下限。這些數字與訂閱額度及帳單不同。執行 `tmt digest usage report --since 7d --json` 可從指令列讀取報告。
+瀏覽器的 Digest 頁面提供額度可持續時間預測、依模型與 seat 劃分的 **Usage share**，以及用量趨勢。預測依近期讀數推算到重設時間，並非保證。API 等值費用使用附生效日期的牌價，分別計算未快取輸入、快取讀取、快取寫入及輸出。缺少價格的資料維持無法取得，不完整的估算會標為下限。這些數字與訂閱額度及帳單不同。執行 `tmt digest usage report --since 7d --json` 可從指令列讀取報告。
 
 <Mdx.h3 id="make-it-yours">依你的方式設定</Mdx.h3>
 
-按 `,` 開啟 Settings。**New member** 與 **Edit** 讓你在套用前檢閱預計執行的命令或變更。
+按 `,` 開啟 Settings。**New member** 以及成員與 squad 的編輯表單讓你在套用前檢閱預計執行的命令或變更。
 
 <Cmd>{`
 $ tmt ops ui --squad product --squad infra
 $ tmt ops ui --view popup --popup
-$ tmt ops ui --tab digest
+$ tmt ops ui --tab activity
 $ tmt ops squad config show --squad product
 `}</Cmd>
 
