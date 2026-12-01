@@ -1477,8 +1477,9 @@ test('an owner draw failure reaches the CLI diagram writer once for the same sou
     await page.goto(link);
     await expect(block.getByRole('alert')).toBeVisible({ timeout: 30_000 });
     const firstDraw = await (await first).json();
+    // Mermaid reports the unterminated node at EOF, on the following line.
     expect(firstDraw.notices).toEqual([
-      expect.objectContaining({ blockId, agent: writer.id, line: 2, reason: expect.any(String) }),
+      expect.objectContaining({ blockId, agent: writer.id, line: 3, reason: expect.any(String) }),
     ]);
     await until(
       () => writer.received().length === 1,
@@ -1486,7 +1487,7 @@ test('an owner draw failure reaches the CLI diagram writer once for the same sou
     );
     expect(writer.received()[0]).toMatchObject({
       identityId: writer.id,
-      message: expect.stringContaining(`Diagram block ${blockId} could not be drawn at line 2.`),
+      message: expect.stringContaining(`Diagram block ${blockId} could not be drawn at line 3.`),
     });
     expect(writer.received()[0]!.message).toContain(firstDraw.notices[0].reason);
 
