@@ -1,8 +1,7 @@
 package cli
 
 import (
-	"encoding/json"
-	"encoding/json/jsontext"
+	json "encoding/json/v2"
 	"errors"
 	"io"
 
@@ -38,12 +37,8 @@ func runTickStatus(root home.Root, inv invocation, stdout, stderr io.Writer) int
 		if err != nil {
 			return publish(stdout, stderr, bindingFailure("OUTPUT_ERROR", "Could not encode clock status.", 1), false)
 		}
-		// Native's compact holder representation sorts object keys.
-		canonical := jsontext.Value(data)
-		if err := canonical.Canonicalize(); err != nil {
-			return publish(stdout, stderr, bindingFailure("OUTPUT_ERROR", "Could not encode clock status.", 1), false)
-		}
-		holder = string(canonical)
+		// Match the native holder's declaration order.
+		holder = string(data)
 	}
 	return publish(stdout, stderr, clockReport{value: status, fields: []clistyle.DetailField{
 		{Label: "state", Value: status.State}, {Label: "holder", Value: holder},

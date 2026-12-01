@@ -1915,12 +1915,21 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   Handoff. Orchestration CLI is delegated to go-4. Consume only approved shared dispatch and identity seams from this CLI section.
 - [ ] `CLI-34` Compose `workspace` save, inspect, listing, restore and removal with go-4.
   Handoff. Workspace CLI is delegated to go-4. Built-in re-entry is available. Require the exact readiness check recorded in CLI-52.
-- [ ] `CLI-35` Compose `tick` runs, status and timer controls.
-  Finite and foreground clock lifetimes, read-only status and owned
-  launchd/systemd preview, status, install and remove are composed.
-  Next pair the public routes with native and verify bare timer preview,
-  clock-holder output order and lifecycle/manager boundaries on private
-  roots. Timer status and mutations use an injected fake manager in tests.
+- [x] `CLI-35` Compose `tick` runs, status and timer controls.
+  Bare timer matches native preview, help remains read-only and preview
+  refuses consent flags. Human holder JSON follows native declaration order.
+  `TestPrivateTickReadOnlyRoutesMatchNative` verifies stopped, running,
+  unconfirmed and stale holders without opening Core.
+  `TestPrivateTickForegroundReceiptAndCancellationMatchNative` compares
+  native-style competing clocks, the exact accepted job receipt and lease
+  release after interruption. The finite-minute clock uses the existing
+  deterministic clock fixture. User timer status and mutations are tested
+  exclusively with injected fake managers, with exact owned files and
+  consent ordering.
+- [ ] `CLI-35a`. Apply the native 8192-byte clock component stderr cap.
+  Preserve the separate 1 MiB stdout limit and existing cleanup fence.
+- [ ] `CLI-35b`. Verify remaining clock cleanup and error rendering against
+  native `tick::clock::run` and `tick_command::tick_failure`.
 - [x] `CLI-36` Compose explicit native provider `setup` and read-only status.
   Claude, Codex and Agy publish consented hook settings and Pi records
   per-launch consent. Native `driver/descriptor.rs::GEMINI` has no hooks.

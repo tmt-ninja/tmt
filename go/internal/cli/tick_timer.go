@@ -27,11 +27,6 @@ func registerTickTimerGrammar() {
 const timerConsentHint = "Review " + flavor.Binary + " tick timer preview, then explicitly approve install or remove with --yes or at an interactive terminal."
 
 func (app application) runTickTimer(ctx context.Context, root home.Root, userHome string, inv invocation, stdout, stderr io.Writer) int {
-	if len(inv.path) != 3 {
-		command := flavor.Binary + " tick timer"
-		return publish(stdout, stderr, talkUsage("error: '"+command+"' requires a subcommand but one was not provided\n"+
-			"  [subcommands: preview, status, install, remove]\n\nUsage: "+command+" [OPTIONS] <COMMAND>\n"), inv.json)
-	}
 	fail := func(code, message string) int {
 		return publish(stdout, stderr, bindingFailure(code, message, 1), inv.json)
 	}
@@ -44,7 +39,10 @@ func (app application) runTickTimer(ctx context.Context, root home.Root, userHom
 	if err != nil {
 		return inspect()
 	}
-	action := inv.path[2]
+	action := "preview"
+	if len(inv.path) == 3 {
+		action = inv.path[2]
+	}
 	if action == "preview" {
 		if err := writeTickTimer(stdout, inv.json, plan.Preview()); err != nil {
 			return inspect()
