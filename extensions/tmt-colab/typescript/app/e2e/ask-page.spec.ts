@@ -1485,7 +1485,7 @@ for (const width of [1440, 390])
     await run(page, 'mount', { structuredOutline: true, structuredKind: 'table' });
     const outline = page.getByRole('navigation', { name: 'Page outline' });
     await expect(outline).toBeVisible();
-    const strip = outline.getByRole('button', { name: 'Outline, 1/3 done', exact: true });
+    const strip = outline.getByRole('button', { name: 'Outline', exact: true });
     if (width === 390) {
       await expect(strip).toHaveCount(0);
       const phoneBar = outline.locator('.page-outline-toggle');
@@ -1710,11 +1710,16 @@ for (const width of [1440, 1280] as const)
   }) => {
     await page.setViewportSize({ width, height: 860 });
     await page.emulateMedia({ colorScheme: 'light', reducedMotion: 'reduce' });
-    await page.goto('/test/ask-page-browser.html');
+    await page.goto('/');
     await run(page, 'mount', { structuredOutline: true, structuredKind: 'table' });
     const outline = page.getByRole('navigation', { name: 'Page outline' });
     const strip = outline.locator('.page-outline-strip');
     await expect(strip).toBeVisible();
+    if (process.env.COLAB_CAPTURE_DIR && width === 1440) {
+      await page.screenshot({
+        path: `${process.env.COLAB_CAPTURE_DIR}/7108-strip-top-1440-light.png`,
+      });
+    }
     // Strip first tick and popover top align with the title row within 4px; no total-count element.
     const titleRowTop = (await page.locator('.page-mobile-title .page-title-row').boundingBox())!.y;
     const firstTickTop = (await strip.locator('.page-outline-bar').first().boundingBox())!.y;
@@ -1723,6 +1728,11 @@ for (const width of [1440, 1280] as const)
     const float = outline.locator('.page-outline-float');
     await expect(float).toBeVisible();
     expect(Math.abs((await float.boundingBox())!.y - titleRowTop)).toBeLessThanOrEqual(4);
+    if (process.env.COLAB_CAPTURE_DIR && width === 1440) {
+      await page.screenshot({
+        path: `${process.env.COLAB_CAPTURE_DIR}/7108-popover-1440-light.png`,
+      });
+    }
     await expect(outline.locator('.page-outline-strip-total')).toHaveCount(0);
     await expect(outline.locator('.page-outline-progress')).toHaveCount(0);
     await expect(outline.locator('.page-outline-meter')).toHaveCount(0);
@@ -1740,6 +1750,17 @@ for (const width of [1440, 1280] as const)
     if (process.env.COLAB_CAPTURE_DIR) {
       await page.screenshot({
         path: `${process.env.COLAB_CAPTURE_DIR}/7108-pinned-${width}-light.png`,
+      });
+      await page.emulateMedia({ colorScheme: 'dark', reducedMotion: 'reduce' });
+      await page.evaluate(() => {
+        document.documentElement.dataset.theme = 'dark';
+      });
+      await page.screenshot({
+        path: `${process.env.COLAB_CAPTURE_DIR}/7108-pinned-${width}-dark.png`,
+      });
+      await page.emulateMedia({ colorScheme: 'light', reducedMotion: 'reduce' });
+      await page.evaluate(() => {
+        document.documentElement.dataset.theme = 'light';
       });
     }
 
@@ -1779,7 +1800,7 @@ test('a 40+ section page self-scrolls the strip, popover, and pinned column to k
 }) => {
   await page.setViewportSize({ width: 1440, height: 860 });
   await page.emulateMedia({ colorScheme: 'light', reducedMotion: 'reduce' });
-  await page.goto('/test/ask-page-browser.html');
+  await page.goto('/');
   await run(page, 'mount', { structuredOutline: true, outlineSections: 44, outlineTodos: true });
   const outline = page.getByRole('navigation', { name: 'Page outline' });
   const strip = outline.locator('.page-outline-strip');
