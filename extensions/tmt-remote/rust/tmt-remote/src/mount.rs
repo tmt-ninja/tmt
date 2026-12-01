@@ -8,6 +8,7 @@ use crate::{
     canonical,
     http::{self, Head, Reply, Request},
     limits,
+    members::Role,
     reads::{Reads, Target},
     shell::{Description, Shell, Source},
 };
@@ -174,6 +175,10 @@ impl DeviceContext {
 pub trait Sessions: Send + Sync {
     /// `cookie` is the request's raw `Cookie` header.
     fn context(&self, cookie: Option<&str>) -> Option<Admitted>;
+    /// Recheck the live session and, when known, its browser member role for the shell.
+    fn shell_context(&self, cookie: Option<&str>) -> Option<(Admitted, Option<Role>)> {
+        self.context(cookie).map(|admitted| (admitted, None))
+    }
     /// Authenticate a diagnostic observation without extending the session's idle lifetime.
     fn observation_context(&self, cookie: Option<&str>) -> Option<Admitted> {
         self.context(cookie)
@@ -203,6 +208,12 @@ impl Sessions for NoSessions {
 pub struct Admitted {
     pub context: DeviceContext,
     pub session: Arc<SessionState>,
+}
+fn same_live_device(admitted: &Admitted, current: &Admitted) -> bool {
+    !admitted.session.ended()
+        && current.context.device_id == admitted.context.device_id
+        && current.context.grant_revision == admitted.context.grant_revision
+        && !current.session.ended()
 }
 /// The owner session an upgrade was admitted under, retained for as long as the tunnel
 /// lives so the session can be checked again; it proves nothing by itself.
@@ -962,11 +973,7 @@ impl Mounts {
             && self
                 .sessions
                 .context(request.cookie.as_deref())
-                .is_some_and(|current| {
-                    current.context.device_id == admitted.context.device_id
-                        && current.context.grant_revision == admitted.context.grant_revision
-                        && !current.session.ended()
-                })
+                .is_some_and(|current| same_live_device(admitted, &current))
     }
     /// `x/-/limits`, `x/-/digest/<range>` or `x/-/digest/savings/<range>`, only when
     /// reads are configured.
@@ -1047,10 +1054,20 @@ impl Mounts {
         let Some(admitted) = self.sessions.context(request.cookie.as_deref()) else {
             return Reply::empty(404);
         };
-        let value = self.shell_snapshot();
+        let mut value = self.shell_snapshot();
+        let settings = crate::settings::read_or_default(&self.root);
         // Recheck the admitted session after waiting; cached display data never bypasses revocation.
-        if !self.still_admitted(&admitted, request) {
+        let Some((current, role)) = self.sessions.shell_context(request.cookie.as_deref()) else {
             return Reply::empty(404);
+        };
+        if !same_live_device(&admitted, &current) {
+            return Reply::empty(404);
+        }
+        if let Some(name) = settings.remote_name() {
+            value["machineName"] = json!(name);
+        }
+        if let Some(role) = role {
+            value["role"] = json!(role);
         }
         let mut reply = Reply::empty(200);
         reply

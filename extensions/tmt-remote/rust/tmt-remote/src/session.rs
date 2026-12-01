@@ -1036,11 +1036,20 @@ impl Sessions for DoorSessions {
         self.context_for(cookie, None)
     }
     fn context_for(&self, cookie: Option<&str>, requested: Option<&str>) -> Option<Admitted> {
-        self.mounted_context(cookie, requested, true)
+        self.mounted_context(cookie, requested, true, false)
+            .map(|(admitted, _)| admitted)
+    }
+
+    fn shell_context(
+        &self,
+        cookie: Option<&str>,
+    ) -> Option<(Admitted, Option<crate::members::Role>)> {
+        self.mounted_context(cookie, None, true, true)
     }
 
     fn observation_context(&self, cookie: Option<&str>) -> Option<Admitted> {
-        self.mounted_context(cookie, None, false)
+        self.mounted_context(cookie, None, false, false)
+            .map(|(admitted, _)| admitted)
     }
 }
 
@@ -1050,7 +1059,8 @@ impl DoorSessions {
         cookie: Option<&str>,
         requested: Option<&str>,
         touch: bool,
-    ) -> Option<Admitted> {
+        include_role: bool,
+    ) -> Option<(Admitted, Option<crate::members::Role>)> {
         let token = cookie_token(cookie?)?;
         let hash = <[u8; 32]>::from(Sha256::digest(token));
         let (client_id, revision, state) = {
@@ -1077,17 +1087,30 @@ impl DoorSessions {
                 Arc::clone(&session.state),
             )
         };
-        let grant = self.store.lock().ok()?.grant(&client_id).ok().flatten();
+        let store = self.store.lock().ok()?;
+        let grant = store.grant(&client_id).ok().flatten();
         let now = now_ms().ok()?;
         let Some(grant) = grant.filter(|grant| grant.live_at(now) && grant.revision == revision)
         else {
+            drop(store);
             self.end_device(&client_id);
             return None;
         };
+        let role = if include_role && grant.kind == "browser" {
+            store
+                .member_for_client(&client_id)
+                .ok()
+                .flatten()
+                .filter(|member| member.revoked_at_ms.is_none())
+                .map(|member| member.role)
+        } else {
+            None
+        };
+        drop(store);
         if touch {
             state.touch();
         }
-        Some(Admitted {
+        let admitted = Admitted {
             context: DeviceContext {
                 device_id: grant.client_id,
                 kind: grant.kind,
@@ -1097,7 +1120,8 @@ impl DoorSessions {
                 grant_revision: grant.revision,
             },
             session: state,
-        })
+        };
+        Some((admitted, role))
     }
 }
 /// Exactly `{"clientNonce":"<32 lowercase hex>"}`.

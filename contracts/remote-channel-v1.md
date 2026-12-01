@@ -2197,12 +2197,18 @@ under the same CSP and Origin policy. Pairing, cookie scope and mounted content
 admission remain unchanged.
 
 The composed answer is `{version:1, modules:[{extension, module?, rail, menu, settings,
-needsYou?, home?, homePage?, entry?, rootAppFamily?}]}`. The primary has no `module` field; an extra has the
+needsYou?, home?, homePage?, entry?, rootAppFamily?}], machineName?, role?}`.
+The optional `machineName` is the configured Remote display name, with the invite's
+same nonblank, control-free, 64 UTF-8 byte bound. The optional `role` is the admitted
+browser's current member role (`owner` or `user`), read at the session recheck.
+Unknown fields are omitted individually. Both are display data confined to the
+admitted shell answer. Public pairing and bootstrap responses carry neither field.
+The primary has no `module` field; an extra has the
 same `extension` and `module` equal to its `id`. The pair is unique. Remote adds
 its own primary and sorts by rail order, extension name, then primary before extra.
 Only the declared navigation exception above leaves the same extension mount. Extras share their extension's
 one callback, cache age and socket-incarnation fence; removal or expiry removes
-both. Primary-only composition stays byte-identical. Extension-wide consumers
+both. Primary-only module composition stays byte-identical. Extension-wide consumers
 (Needs-you, Home cards, search transport and primary Colab discovery) select the primary,
 never an extra. An extra root route loads only its described extra's script, confined using
 that extension's primary mount, without a primary-script fallback.
