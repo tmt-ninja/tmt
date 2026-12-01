@@ -3,13 +3,14 @@ package cli
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"io/fs"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
-	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -311,6 +312,29 @@ func TestPrivateTickForegroundReceiptAndCancellationMatchNative(t *testing.T) {
 			if err != nil || added.Job == nil {
 				t.Fatalf("job fixture %+v, %v", added, err)
 			}
+			if err := store.Close(); err != nil {
+				t.Fatal(err)
+			}
+			// The closed current-schema image is shared by both flavors,
+			// but the native child always opens its own filename.
+			if bin.name == "Rust" && home.DatabaseName != "tmt.db" {
+				nativeDatabase := filepath.Join(root.Dir, "tmt.db")
+				if err := os.Rename(root.Database, nativeDatabase); err != nil {
+					t.Fatal(err)
+				}
+				root.Database = nativeDatabase
+			}
+			dsn := url.URL{Scheme: "file", Path: root.Database,
+				RawQuery: url.Values{"mode": {"ro"}, "_pragma": {"busy_timeout(5000)"}}.Encode()}
+			db, err := sql.Open("sqlite", dsn.String())
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() {
+				if err := db.Close(); err != nil {
+					t.Error(err)
+				}
+			}()
 			check := func(state string) tick.ClockStatus {
 				t.Helper()
 				report := invokePrivateTick(t, ctx, bin.path, env, "tick", "status", "--json")
@@ -335,15 +359,18 @@ func TestPrivateTickForegroundReceiptAndCancellationMatchNative(t *testing.T) {
 					_ = cmd.Wait()
 				}
 			}()
-			var accepted core.OrchJobRun
+			var slot int64
+			var operation core.DispatchOperationID
+			var accepted []byte
 			waitForPrivateFake(t, ctx, func() (bool, error) {
-				page, err := store.ReadJobs(ctx, core.OrchJobQuery{JobID: &added.Job.ID, Limit: 1, NowMs: hookNowMs()})
-				runs := page.RecentRuns[added.Job.ID]
-				if err != nil || len(runs) == 0 {
-					return false, err
+				err := db.QueryRowContext(ctx, `SELECT r.slot_ms,r.operation_id,d.receipt
+					FROM orchestration_job_runs r JOIN office_dispatch_operations d ON d.operation_id=r.operation_id
+					WHERE r.job_id=? AND r.manual=0 ORDER BY r.id DESC LIMIT 1`, added.Job.ID).
+					Scan(&slot, &operation, &accepted)
+				if errors.Is(err, sql.ErrNoRows) {
+					return false, nil
 				}
-				accepted = runs[0]
-				return true, nil
+				return err == nil, err
 			})
 			holder := check("running").Holder
 			if holder == nil || holder.PID != uint32(cmd.Process.Pid) {
@@ -377,13 +404,15 @@ func TestPrivateTickForegroundReceiptAndCancellationMatchNative(t *testing.T) {
 			if _, err := os.Lstat(filepath.Join(root.Dir, "tick", "clock.json")); !os.IsNotExist(err) {
 				t.Fatalf("cancelled clock left its holder file: %v", err)
 			}
-			wantOperation := core.OrchJobOperationID(*added.Job, accepted.SlotMs)
-			receipt, err := storage.NewRequestService(store, wallClock{}).ReadDispatchReceipt(ctx, wantOperation)
-			if err != nil || receipt == nil || receipt.OperationID != wantOperation ||
-				!reflect.DeepEqual(*receipt, accepted.Receipt) || len(receipt.Items) != 1 ||
-				receipt.Items[0].RecipientID != owner.ID || receipt.Items[0].RequestID == "" ||
-				receipt.Items[0].Acceptance != core.DispatchQueued {
-				t.Fatalf("clock slot %d receipt %+v, ledger %+v, error %v", accepted.SlotMs, accepted.Receipt, receipt, err)
+			wantOperation := core.OrchJobOperationID(*added.Job, slot)
+			var retained []byte
+			err = db.QueryRowContext(ctx, "SELECT receipt FROM office_dispatch_operations WHERE operation_id=?", wantOperation).Scan(&retained)
+			var receipt core.DispatchReceipt
+			if err != nil || operation != wantOperation || !bytes.Equal(accepted, retained) ||
+				json.Unmarshal(retained, &receipt) != nil || receipt.OperationID != wantOperation ||
+				len(receipt.Items) != 1 || receipt.Items[0].RecipientID != owner.ID ||
+				receipt.Items[0].RequestID == "" || receipt.Items[0].Acceptance != core.DispatchQueued {
+				t.Fatalf("clock slot %d operation %q, accepted %s, ledger %s, error %v", slot, operation, accepted, retained, err)
 			}
 			lease, err := tick.Acquire(root, "once", "release-check", nil, hookNowMs())
 			if err != nil {
