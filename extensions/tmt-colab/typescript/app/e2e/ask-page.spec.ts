@@ -1063,7 +1063,8 @@ for (const width of [900, 390])
       const title = (await page.locator('.page-mobile-title h1').boundingBox())!;
       // Sections are progress (#6619): each counted heading keeps its mark and count; total count
       // and page meter are removed (#7108).
-      await expect(toggle).toHaveText('Outline');
+      await expect(toggle.locator('.page-outline-progress')).toHaveCount(0);
+      await expect(outline.locator('.page-outline-meter')).toHaveCount(0);
       // Each counted row has one continuous bar and its count (#6997), the word for a screen reader
       // when it says more; the waiting section keeps its real count beside its "? 1".
       await expect(outline.locator('.page-outline-section-count')).toHaveText([
@@ -1091,7 +1092,9 @@ for (const width of [900, 390])
       );
       await change(901, { checked: false });
       await change(105, { progress: null });
-      await expect(toggle).toContainText('Outline · 1/3 done');
+      await expect(outline.locator('.page-outline-section-count').first()).toHaveText(
+        '3/4, In progress',
+      );
       // A long section title keeps two lines in the outline, then an ellipsis; the row names it whole.
       const long = 'Decisions on the hosted reader, the pairing door and every rollout step';
       await run(page, 'setStructuredProps', { block: 105, props: {}, text: long });
@@ -1801,12 +1804,12 @@ test('a 40+ section page self-scrolls the strip, popover, and pinned column to k
   await page.setViewportSize({ width: 1440, height: 860 });
   await page.emulateMedia({ colorScheme: 'light', reducedMotion: 'reduce' });
   await page.goto('/');
-  await run(page, 'mount', { structuredOutline: true, outlineSections: 44, outlineTodos: true });
+  await run(page, 'mount', { structuredOutline: true, outlineSections: 72, outlineTodos: true });
   const outline = page.getByRole('navigation', { name: 'Page outline' });
   const strip = outline.locator('.page-outline-strip');
   const ticks = outline.locator('.page-outline-strip-ticks');
   await expect(strip).toBeVisible();
-  await expect(outline.locator('.page-outline-bar')).toHaveCount(44);
+  await expect(outline.locator('.page-outline-bar')).toHaveCount(72);
   await expect(ticks).toHaveAttribute('data-more-bottom', 'true');
 
   // Scroll to the last section; the active tick stays inside both the strip and viewport.
@@ -1818,6 +1821,7 @@ test('a 40+ section page self-scrolls the strip, popover, and pinned column to k
     const box = node.getBoundingClientRect();
     const container = node.closest('.page-outline-strip-ticks')!.getBoundingClientRect();
     return (
+      box.height >= 2 &&
       box.top >= container.top - 1 &&
       box.bottom <= container.bottom + 1 &&
       box.top >= 0 &&

@@ -298,6 +298,7 @@
   --page-outline-share: 0%;
   position: relative;
   display: block;
+  flex: none;
   width: 20px;
   height: 4px;
   margin-block: 6px;
