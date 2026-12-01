@@ -12,27 +12,69 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
 	"github.com/tmt-ninja/tmt/go/internal/core"
+	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/output"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 )
 
-const hookLaunchEnv = "TMT_GO_HOOK_LAUNCH"
+// hookLaunchEnv is native session_learning.rs ENVIRONMENT in the
+// nativecompat build, so either runtime's hooks read the other's launches.
+const hookLaunchEnv = flavor.EnvLaunchObservation
 const hookBudget = 2 * time.Second
 
 type hookCoordinates struct {
-	IdentityID   core.IdentityID         `json:"identity_id"`
-	BindingID    core.BindingID          `json:"binding_id"`
-	Owner        core.ProcessIncarnation `json:"owner"`
-	StartupInput bool                    `json:"startup_input,omitempty"`
+	IdentityID   core.IdentityID
+	BindingID    core.BindingID
+	Owner        core.ProcessIncarnation
+	StartupInput bool
 }
 
+// hookLaunchWire is native runtime/hook_protocol.rs HookLaunch: the field
+// order and names serde writes, deny_unknown_fields, startup_input only
+// when true.
+type hookLaunchWire struct {
+	IdentityID   string `json:"identity_id"`
+	BindingID    string `json:"binding_id"`
+	OwnerPID     uint64 `json:"owner_pid"`
+	OwnerStart   string `json:"owner_start"`
+	StartupInput bool   `json:"startup_input,omitzero"`
+}
+
+func (launch hookCoordinates) MarshalJSON() ([]byte, error) {
+	return json.Marshal(hookLaunchWire{IdentityID: string(launch.IdentityID), BindingID: string(launch.BindingID),
+		OwnerPID: launch.Owner.PID, OwnerStart: launch.Owner.StartIdentity, StartupInput: launch.StartupInput})
+}
+
+// decodeHookCoordinates is native SessionLearning::capture: at most 1024
+// bytes of HookLaunch with canonical ids and a valid owner.
 func decodeHookCoordinates(value string) (hookCoordinates, bool) {
-	var launch hookCoordinates
-	if len(value) == 0 || len(value) > 2048 || json.Unmarshal([]byte(value), &launch, json.RejectUnknownMembers(true)) != nil {
+	var wire hookLaunchWire
+	if len(value) == 0 || len(value) > 1024 || json.Unmarshal([]byte(value), &wire, json.RejectUnknownMembers(true)) != nil {
 		return hookCoordinates{}, false
 	}
-	return launch, launch.IdentityID != "" && launch.BindingID != "" && validHookIncarnation(launch.Owner)
+	launch := hookCoordinates{IdentityID: core.IdentityID(wire.IdentityID), BindingID: core.BindingID(wire.BindingID),
+		Owner: core.ProcessIncarnation{PID: wire.OwnerPID, StartIdentity: wire.OwnerStart}, StartupInput: wire.StartupInput}
+	return launch, canonicalHookID(wire.IdentityID) && canonicalHookID(wire.BindingID) && validHookIncarnation(launch.Owner)
+}
+
+// canonicalHookID is native dispatch.rs canonical_id: a lowercase hyphenated
+// UUID of any version that is not nil.
+func canonicalHookID(value string) bool {
+	if len(value) != 36 || value == "00000000-0000-0000-0000-000000000000" {
+		return false
+	}
+	for i := range len(value) {
+		c := value[i]
+		if i == 8 || i == 13 || i == 18 || i == 23 {
+			if c != '-' {
+				return false
+			}
+		} else if !('0' <= c && c <= '9' || 'a' <= c && c <= 'f') {
+			return false
+		}
+	}
+	return true
 }
 
 // openExistingHookStore keeps native's writer reserve and never creates or

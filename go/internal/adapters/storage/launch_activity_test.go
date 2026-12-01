@@ -193,24 +193,17 @@ func TestLateClaudeStartupAdoptsOnlyExactAdmittedSession(t *testing.T) {
 				func(o *ports.LaunchActivityObservation) { o.Expected.ID = bindingID2 },
 				func(o *ports.LaunchActivityObservation) { o.Owner.StartIdentity = "reused-owner" },
 				func(o *ports.LaunchActivityObservation) { o.Runtime.StartIdentity = "reused-runtime" },
-				func(o *ports.LaunchActivityObservation) { o.ObservedAtMs = 2499 },
-				func(o *ports.LaunchActivityObservation) { o.ObservedAtMs = 2800 },
+				// GO2-23: native continue_awaiting_session (provider_hook_command.rs
+				// :2175-2246) reads no launch row, so an observation outside the
+				// row's window is not refused for a sessionless binding.
 			} {
 				wrong := observation
 				alter(&wrong)
 				observe(wrong, false)
 			}
-			if exactResume {
-				editResumeFixture(t, store, "UPDATE identity_session_preferences SET driver_state=? WHERE identity_id=?",
-					`{"model":"drifted-model"}`, bindingOwnerID)
-				observe(observation, false)
-				editResumeFixture(t, store, "UPDATE identity_session_preferences SET driver_state=? WHERE identity_id=?",
-					`{"model":"starting-model"}`, bindingOwnerID)
-			} else {
-				editResumeFixture(t, store, "INSERT INTO identity_session_preferences(identity_id,preferred_harness) VALUES (?,'codex')", bindingOwnerID)
-				observe(observation, false)
-				editResumeFixture(t, store, "DELETE FROM identity_session_preferences WHERE identity_id=?", bindingOwnerID)
-			}
+			// GO2-23: native continue_awaiting_session fences the preferences it
+			// captured within the same hook run, not the launch's, so a
+			// preference change since the launch does not refuse the session.
 			observe(observation, true)
 			current := currentDigestBinding(t, store)
 			if current.Session.ProviderSessionID == nil || *current.Session.ProviderSessionID != session ||

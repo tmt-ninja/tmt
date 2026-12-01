@@ -11,6 +11,8 @@ const (
 	DatabaseName    = "tmt-go.db"   // store file inside the root
 	WorkspaceFile   = "tmt-go.json" // workspace settings file
 	OptionNamespace = "@tmt-go."    // tmux user-option prefix
+	// EnvLaunchObservation carries a managed launch's hook coordinates.
+	EnvLaunchObservation = "TMT_GO_HOOK_LAUNCH"
 )
 
 // DefaultRoot is the data root below the user's home when EnvHome is unset.
