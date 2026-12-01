@@ -1977,8 +1977,12 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   previous key also confirms its continuation.
   `TestManagedAgyAwaitingContinuationMatchesNative` compares the paired
   callback paths and `TestAgyContinuationFencesScopeAndRemembersWithoutSelecting`
-  pins the writer. Remaining: use this continuation before ordinary Stop
-  and BeforeDigest, then same-process plain exec.
+  pins the writer. Ordinary managed Stop also continues the exact session
+  before capture. `TestManagedAgyAwaitingStopMatchesNative` compares same
+  and changed keys, interrupt, installed-observer refusal and publication
+  failure after continuation. Native's definite-unpublished diagnostic
+  receipt remains in CLI-29e.
+  Remaining: BeforeDigest continuation and same-process plain exec.
 - [ ] `CLI-29b`. Agy built-in PTY and remaining host callbacks.
   Match the native caller and owner proofs for startup, prompts, tools and
   Stop. Keep Digest handoff admission in CLI-49f.

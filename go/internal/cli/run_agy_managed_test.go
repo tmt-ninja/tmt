@@ -37,6 +37,13 @@ func TestManagedAgyAwaitingContinuationMatchesNative(t *testing.T) {
 	})
 }
 
+func TestManagedAgyAwaitingStopMatchesNative(t *testing.T) {
+	checkManagedAgyLaunches(t, []string{
+		"await stop same", "await stop next", "await stop interrupt",
+		"await stop capture failure", "await stop observer owns capture",
+	})
+}
+
 func checkManagedAgyLaunches(t *testing.T, scenarios []string) {
 	t.Helper()
 	world := t.TempDir()
@@ -322,6 +329,9 @@ func managedAgyLaunch(t *testing.T, ctx context.Context, world, executable, root
 	}
 	if replay {
 		return managedAgyReplayEvidence(t, ctx, db, scenario, normalize, callback, preset, write)
+	}
+	if strings.HasPrefix(scenario, "await stop ") {
+		return managedAgyAwaitingStopEvidence(t, ctx, db, root, private, executable, scenario, native, callback, preset, write)
 	}
 	if strings.HasPrefix(scenario, "await ") {
 		return managedAgyAwaitingEvidence(t, ctx, db, scenario, callback, preset, write)
@@ -714,9 +724,7 @@ func managedAgyToolEvidence(t *testing.T, ctx context.Context, db *sql.DB, nativ
 	return evidence.String()
 }
 
-func managedAgyStopEvidence(t *testing.T, ctx context.Context, db *sql.DB, root home.Root,
-	private, executable string, native bool, callback func(string) string,
-) string {
+func installManagedAgyStopObserver(t *testing.T, private, executable string) string {
 	t.Helper()
 	config := filepath.Join(private, "home", ".gemini", "config", "hooks.json")
 	if err := os.MkdirAll(filepath.Dir(config), 0700); err != nil {
@@ -727,6 +735,123 @@ func managedAgyStopEvidence(t *testing.T, ctx context.Context, db *sql.DB, root 
 	if err := os.WriteFile(config, []byte(hooks), 0600); err != nil {
 		t.Fatal(err)
 	}
+	return config
+}
+
+func managedAgyAwaitingStopEvidence(t *testing.T, ctx context.Context, db *sql.DB, root home.Root,
+	private, executable, scenario string, native bool, callback func(string) string, preset func() string, write func(string, ...any),
+) string {
+	t.Helper()
+	const session = "agy-fixture-session"
+	old, stage := session, "stop-final"
+	switch scenario {
+	case "await stop next":
+		old = "prior-session"
+	case "await stop interrupt":
+		stage = "stop-interrupt"
+	case "await stop observer owns capture":
+		stage = "stop-activity-owned"
+		installManagedAgyStopObserver(t, private, executable)
+	}
+	write(`UPDATE bindings SET runtime_state='unknown',last_transition='ended',observed_provider_session_id=?`, old)
+	write(`UPDATE identity_session_preferences SET provider_session_id=?,stale_at_ms=11,resume_pending_at_ms=12`, old)
+	write("UPDATE capture_batches SET id='before-stop',session_id=?", old)
+	now := hookNowMs()
+	write(`INSERT INTO focus_checklists(id,identity_id,attempt_token,through_sequence,state,created_at_ms,
+		projection,opportunity,sealed_count,settled_at_ms)
+		SELECT 'await-stop',id,'await-stop',1,'delivered',?,'full','turn_boundary',1,? FROM identities`, now, now)
+	row := func(query string) string {
+		t.Helper()
+		var value string
+		if err := db.QueryRowContext(ctx, query).Scan(&value); err != nil {
+			t.Fatal(err)
+		}
+		return value
+	}
+	owner := func() string {
+		return row(`SELECT json_array(runtime_pid,runtime_start_identity,launch_owner_pid,launch_owner_start_identity) FROM bindings`)
+	}
+	state := func() string {
+		return row(`SELECT json_array(b.runtime_state,b.last_transition,b.observed_provider_session_id,
+			p.provider_session_id,p.stale_at_ms,p.resume_pending_at_ms,json_extract(p.driver_state,'$.activity.state'),
+			(SELECT closed_ms IS NOT NULL FROM capture_batches WHERE id='before-stop'),
+			(SELECT count(*) FROM capture_batches WHERE id<>'before-stop'),
+			(SELECT confirmed_at_ms IS NOT NULL FROM focus_checklists WHERE id='await-stop'),
+			json((SELECT json_group_array(text) FROM recent_responses)),
+			(SELECT count(*) FROM hook_capture_receipts WHERE batch_id IS NOT NULL AND outcome='committed'))
+			FROM bindings b JOIN identity_session_preferences p ON p.identity_id=b.identity_id`)
+	}
+	drain := func() {
+		t.Helper()
+		waitPrivateHookCaptures(t, ctx, root)
+		waitForPrivateFake(t, ctx, func() (bool, error) {
+			logs, err := filepath.Glob(filepath.Join(root.Dir, "hook-flush-*.log"))
+			return len(logs) == 0, err
+		})
+	}
+	before, exactOwner, beforePreset := state(), owner(), preset()
+	if out := callback("managed-forged-stop"); out != "{}" || state() != before || owner() != exactOwner {
+		t.Fatalf("forged Stop changed awaiting session: %q %s", out, state())
+	}
+	failedCapture := scenario == "await stop capture failure"
+	if failedCapture {
+		// The private queue cannot be opened as SQLite. This is an I/O
+		// failure rather than the missing-queue direct capture fallback.
+		path := filepath.Join(root.Dir, "hook-writes.db")
+		backup := path + ".fixture"
+		if err := os.Rename(path, backup); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Mkdir(path, 0700); err != nil {
+			t.Fatal(err)
+		}
+		defer func() {
+			if err := os.Remove(path); err != nil {
+				t.Error(err)
+			} else if err := os.Rename(backup, path); err != nil {
+				t.Error(err)
+			}
+		}()
+	}
+	if out := callback(stage); out != "{}" || owner() != exactOwner || preset() != beforePreset {
+		t.Fatalf("managed Stop changed owner/preset, or returned context: %q", out)
+	}
+	if !failedCapture {
+		drain()
+	}
+	tail := `"idle",0,0,0,["ordinary final"],1`
+	switch scenario {
+	case "await stop next":
+		tail = `"idle",1,1,1,["ordinary final"],1`
+	case "await stop interrupt":
+		tail = `"idle",1,0,0,[],1`
+	case "await stop capture failure":
+		tail = `"working",0,0,0,[],0`
+		// Native also records the definite-unpublished failure diagnostic.
+		// Go's separate publication diagnostics remain tracked in CLI-29e.
+		failed := row(`SELECT count(*) FROM hook_capture_receipts
+			WHERE batch_id='before-stop' AND outcome='not_applicable'`)
+		if native && failed != "1" || !native && failed != "0" {
+			t.Fatalf("unpublished capture diagnostic receipts = %s", failed)
+		}
+	case "await stop observer owns capture":
+		if after := state(); after != before {
+			t.Fatalf("activity-only observer guard continued the runtime: %s", after)
+		}
+		return before
+	}
+	want := fmt.Sprintf(`["running","ended",%q,%q,null,null,%s]`, session, session, tail)
+	if after := state(); after != want {
+		t.Fatalf("Stop continuation rows = %s, want %s", after, want)
+	}
+	return want
+}
+
+func managedAgyStopEvidence(t *testing.T, ctx context.Context, db *sql.DB, root home.Root,
+	private, executable string, native bool, callback func(string) string,
+) string {
+	t.Helper()
+	config := installManagedAgyStopObserver(t, private, executable)
 	type stopState struct {
 		phase, finals  string
 		open, receipts int

@@ -161,11 +161,14 @@ func (app application) runAgyHook(ctx context.Context, root home.Root, body []by
 		}
 	}
 	if isStop {
-		if owner == nil && !stop.Interrupted && binding.Session == (core.BindingSessionState{RuntimeState: "unknown"}) {
+		switch {
+		case owner != nil && agyAwaitingSession(binding.Session):
+			target = continueAgyHookSession(ctx, store, *target, probe, *owner, incarnation, stop.Session)
+		case owner == nil && !stop.Interrupted && binding.Session == (core.BindingSessionState{RuntimeState: "unknown"}):
 			target = adoptAgySession(ctx, store, *target, incarnation, stop.Session)
-			if target == nil {
-				return hookReport{}
-			}
+		}
+		if target == nil {
+			return hookReport{}
 		}
 		app.captureAgyStop(ctx, root, store, *target, owner, incarnation, stop, activityOnly)
 		return hookReport{}
