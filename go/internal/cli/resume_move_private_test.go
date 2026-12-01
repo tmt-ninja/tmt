@@ -1,0 +1,293 @@
+//go:build darwin || linux
+
+package cli
+
+import (
+	"context"
+	"database/sql"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/tmt-ninja/tmt/go/internal/adapters/tmux"
+	"github.com/tmt-ninja/tmt/go/internal/flavor"
+	"github.com/tmt-ninja/tmt/go/internal/ports"
+	"github.com/tmt-ninja/tmt/go/test/clitest"
+	"github.com/tmt-ninja/tmt/go/test/providerblock"
+	"github.com/tmt-ninja/tmt/go/test/storagetest"
+	"github.com/tmt-ninja/tmt/go/test/tmuxtest"
+)
+
+// GO1-15 step 5a: native run.rs resume --move with move_session::move_binding.
+// Worker's fake Claude runs in pane A; resume --move from pane B stops it with
+// one TERM through the verified stop, moves the binding and resumes the same
+// session in B. The refusals: the identity's own pane, a destination with an
+// ownership marker, an old agent that is the pane process (nothing is
+// signalled), an old binding whose recorded session is stale, and an old
+// pane carrying another identity's marker (never cleared). Go and
+// native report the same status, stderr and binding.
+func TestResumeMoveMatchesNative(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 180*time.Second)
+	defer cancel()
+	bin := t.TempDir()
+	launcher := filepath.Join(bin, flavor.Binary)
+	buildPrivateFixture(t, ctx, launcher, "../../cmd/tmt-go")
+	claudeFake := filepath.Join(bin, "claude")
+	buildPrivateFixture(t, ctx, claudeFake, "../../test/fixtures/fakeclaude")
+	tmuxPath, err := exec.LookPath("tmux")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(tmuxPath, filepath.Join(bin, "tmux")); err != nil {
+		t.Fatal(err)
+	}
+	type runtimeCase struct{ name, executable, rootKey string }
+	runtimes := []runtimeCase{{"go", launcher, flavor.EnvHome}}
+	if native := os.Getenv("TMT_GO_PARITY_NATIVE"); flavor.NativeCompatible && native != "" {
+		runtimes = append(runtimes, runtimeCase{"native", native, "TMT_HOME"})
+	}
+	modes := []string{"move", "same", "marker", "pane-process", "stale", "foreign"}
+	results := map[string]map[string]string{}
+	for _, rt := range runtimes {
+		results[rt.name] = map[string]string{}
+		for _, mode := range modes {
+			option := tmux.AgentOption
+			if rt.name == "native" {
+				option = "@tmt.agent"
+			}
+			results[rt.name][mode] = resumeMoveOutcome(t, ctx, rt.executable, rt.rootKey, option, bin, claudeFake, mode)
+			t.Logf("%s %s: %s", rt.name, mode, results[rt.name][mode])
+		}
+	}
+	want := map[string][]string{
+		"move": {"move=0 ", "pane=B resumed=true", "markerA=none"},
+		// Another identity's marker in the old pane: its ownership cannot be
+		// verified, and the marker is never cleared.
+		"foreign": {"move=5 ", "The old binding's ownership could not be verified. No new agent was launched", "pane=A", "markerA=foreign"},
+		"same":    {"move=5 ", "The identity is already bound to this pane; use ordinary resume here. No new agent was launched", "pane=A"},
+		"marker":  {"move=5 ", "The destination pane has an ownership marker. No new agent was launched", "pane=A"},
+		"pane-process": {"move=5 ", "The agent is the pane process; stopping it would close the pane. No new agent was launched",
+			"pane=A", "paneA=alive"},
+		"stale": {"move=1 ", "The old binding has no exact recorded agent session. No new agent was launched", "pane=A", "markerA=owned"},
+	}
+	for mode, parts := range want {
+		got := results["go"][mode]
+		for _, part := range parts {
+			if !strings.Contains(got, part) {
+				t.Fatalf("Go resume --move %s = %s; missing %q", mode, got, part)
+			}
+		}
+		if mode != "move" && strings.Contains(got, "resumed=true") {
+			t.Fatalf("Go resume --move %s launched: %s", mode, got)
+		}
+	}
+	if native, ok := results["native"]; ok {
+		for _, mode := range modes {
+			if native[mode] != results["go"][mode] {
+				t.Fatalf("resume --move %s\nGo:     %s\nnative: %s", mode, results["go"][mode], native[mode])
+			}
+		}
+	}
+}
+
+func resumeMoveOutcome(t *testing.T, ctx context.Context, executable, rootKey, option, bin, claudeFake, mode string) string {
+	t.Helper()
+	server := tmuxtest.Start(t)
+	world := t.TempDir()
+	root := storagetest.Seed(t, filepath.Join(world, "state"))
+	claudeDir := filepath.Join(world, "claude-fixture")
+	if err := os.Mkdir(claudeDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	env := append(tmuxtest.GuardEnv(), "HOME="+world, rootKey+"="+root.Dir, flavor.EnvHome+"="+root.Dir,
+		"PATH="+bin+":"+clitest.ToolPath, "TMT_EXECUTABLE="+executable,
+		"CLAUDE_CONFIG_DIR="+filepath.Join(world, "claude-config"), "TMT_FAKE_CLAUDE="+claudeDir)
+	panePath, err := providerblock.Guard(bin + ":" + clitest.ToolPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	steps := filepath.Join(world, "step")
+	host, err := newTmuxClient()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Pane A runs Worker, then (mode "same") moves it into its own pane.
+	paneA, err := host.Launch(ctx, ports.LaunchSpec{Server: server.Socket, Session: "t", Window: "move-a", Dir: world,
+		Command: ports.ProcessSpec{Path: "/bin/sh", Args: []string{"-c", `
+PATH="$5"; export PATH
+# Every provider lookup must find the fake, never a real CLI.
+[ "$(command -v claude)" = "$2" ] || { printf '97\n' > "$4.a"; exit 97; }
+/bin/stty -echo || exit
+"$1" run --save Worker claude 2> "$4.a.err"; printf '%s\n' "$?" > "$4.a.tmp" && /bin/mv "$4.a.tmp" "$4.a"
+until [ -e "$4.go-same" ]; do /bin/sleep 0.02; done
+"$1" resume --move -- Worker 2> "$4.move.err"; printf '%s\n' "$?" > "$4.move.tmp" && /bin/mv "$4.move.tmp" "$4.move"
+IFS= read -r keep
+`, "fixture", executable, claudeFake, "", steps, panePath},
+			Env: clitest.RequireEnvironment(t, env)}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Pane B is the destination; mode "marker" first binds it to Other.
+	paneB, err := host.Launch(ctx, ports.LaunchSpec{Server: server.Socket, Session: "t", Window: "move-b", Dir: world,
+		Command: ports.ProcessSpec{Path: "/bin/sh", Args: []string{"-c", `
+PATH="$5"; export PATH
+/bin/stty -echo || exit
+until [ -e "$4.go-b" ]; do /bin/sleep 0.02; done
+if [ "$6" = marker ]; then "$1" name Other > /dev/null 2> "$4.name.err" || { printf 'name\n' > "$4.move"; exit 1; }; fi
+"$1" resume --move -- Worker 2> "$4.move.err"; printf '%s\n' "$?" > "$4.move.tmp" && /bin/mv "$4.move.tmp" "$4.move"
+IFS= read -r keep
+`, "fixture", executable, claudeFake, "", steps, panePath, mode},
+			Env: clitest.RequireEnvironment(t, env)}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if t.Failed() {
+			t.Log(server.Run("capture-pane", "-p", "-t", paneA.PaneID))
+			t.Log(server.Run("capture-pane", "-p", "-t", paneB.PaneID))
+		}
+	})
+	poll := func(what string, ready func() bool) {
+		t.Helper()
+		for !ready() {
+			select {
+			case <-ctx.Done():
+				stderr, _ := os.ReadFile(steps + ".move.err")
+				t.Fatalf("%s %s: %s: %v; move stderr %q", filepath.Base(executable), mode, what, ctx.Err(), stderr)
+			case <-time.After(25 * time.Millisecond):
+			}
+		}
+	}
+	exists := func(path string) func() bool {
+		return func() bool { _, err := os.Stat(path); return err == nil }
+	}
+	send := func(pane, text string) {
+		server.Run("send-keys", "-t", pane, "-l", text)
+		server.Run("send-keys", "-t", pane, "Enter")
+	}
+	release := func(name string) {
+		if err := os.WriteFile(steps+".go-"+name, nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	edit := func(statement string) {
+		db, err := sql.Open("sqlite", "file:"+root.Database+"?_pragma=busy_timeout(5000)")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer db.Close()
+		if result, err := db.ExecContext(ctx, statement); err != nil {
+			t.Fatal(err)
+		} else if changed, _ := result.RowsAffected(); changed != 1 {
+			t.Fatalf("%s fixture changed %d rows", mode, changed)
+		}
+	}
+	// Worker's Claude in pane A: admitted, started, its session remembered.
+	poll("claude ready", exists(filepath.Join(claudeDir, "ready")))
+	poll("claude admitted", func() bool { return claudeWorkerRunning(t, ctx, root) })
+	send(paneA.PaneID, "startup")
+	poll("claude startup", exists(filepath.Join(claudeDir, "startup")))
+	poll("claude remembered", func() bool { return rememberedDriverSession(t, ctx, root, "claude") })
+	for _, name := range []string{"ready", "argv", "startup"} {
+		if err := os.Remove(filepath.Join(claudeDir, name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var workerID string
+	{
+		db, err := sql.Open("sqlite", piSnapshotDSN(root))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := db.QueryRowContext(ctx, "SELECT id FROM identities WHERE canonical_name = 'worker'").Scan(&workerID); err != nil {
+			t.Fatal(err)
+		}
+		_ = db.Close()
+	}
+	movedFile := steps + ".move"
+	switch mode {
+	case "move", "marker":
+		release("b")
+	case "same":
+		send(paneA.PaneID, "exit")
+		poll("pane A run exit", exists(steps+".a"))
+		release("same")
+	case "pane-process", "stale", "foreign":
+		send(paneA.PaneID, "exit")
+		poll("pane A run exit", exists(steps+".a"))
+		switch mode {
+		case "pane-process":
+			// The recorded agent is pane A's own live shell.
+			edit(`UPDATE bindings SET runtime_pid = pane_pid, runtime_start_identity = pane_incarnation`)
+		case "foreign":
+			// Pane A's marker now names another identity (private server only).
+			marker := strings.TrimSpace(server.Run("show-options", "-q", "-p", "-t", paneA.PaneID, "-v", option))
+			if workerID == "" || !strings.Contains(marker, workerID) {
+				t.Fatalf("pane A marker %q does not name Worker %s", marker, workerID)
+			}
+			server.Run("set-option", "-p", "-t", paneA.PaneID, option,
+				strings.ReplaceAll(marker, workerID, "77777777-7777-4777-8777-777777777777"))
+		default:
+			// The old binding's recorded session is not the remembered one.
+			edit(`UPDATE bindings SET observed_provider_session_id = '66666666-6666-4666-8666-666666666666'`)
+		}
+		release("b")
+	}
+	poll("move ready or exit", func() bool {
+		return exists(filepath.Join(claudeDir, "ready"))() || exists(movedFile)()
+	})
+	argv, _ := os.ReadFile(filepath.Join(claudeDir, "argv"))
+	resumed := strings.Contains(string(argv), "--resume\x0055555555-5555-4555-8555-555555555555")
+	if exists(filepath.Join(claudeDir, "ready"))() {
+		// The old agent got its TERM: pane A's launcher has exited.
+		poll("pane A launcher exit after the stop", exists(steps+".a"))
+		send(paneB.PaneID, "exit")
+	}
+	poll("move exit", exists(movedFile))
+	paneAState := "alive"
+	if strings.TrimSpace(server.Run("display-message", "-p", "-t", paneA.PaneID, "#{pane_dead}")) != "0" {
+		paneAState = "dead"
+	}
+	var pane string
+	{
+		db, err := sql.Open("sqlite", piSnapshotDSN(root))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var id string
+		if err := db.QueryRowContext(ctx, `SELECT b.pane_id FROM bindings b JOIN identities i ON i.id = b.identity_id
+			WHERE i.canonical_name = 'worker'`).Scan(&id); err != nil {
+			t.Fatal(err)
+		}
+		_ = db.Close()
+		pane = map[string]string{paneA.PaneID: "A", paneB.PaneID: "B"}[id]
+	}
+	if mode == "marker" {
+		// Leave pane A's agent as found, then end it.
+		send(paneA.PaneID, "exit")
+		poll("pane A run exit", exists(steps+".a"))
+	}
+	status, _ := os.ReadFile(movedFile)
+	stderr, _ := os.ReadFile(steps + ".move.err")
+	var lines []string
+	for line := range strings.Lines(string(stderr)) {
+		if !strings.Contains(line, "pane borders are off") {
+			lines = append(lines, strings.TrimSpace(line))
+		}
+	}
+	text := strings.Join(lines, " ")
+	text = strings.ReplaceAll(text, filepath.Base(executable)+" ", "<tmt> ")
+	text = strings.ReplaceAll(text, filepath.Base(executable)+":", "<tmt>:")
+	text = strings.ReplaceAll(text, paneA.PaneID, "<paneA>")
+	markerA := "none"
+	if marker := strings.TrimSpace(server.Run("show-options", "-q", "-p", "-t", paneA.PaneID, "-v", option)); strings.Contains(marker, workerID) {
+		markerA = "owned"
+	} else if strings.Contains(marker, "globalIdentity") && !strings.Contains(marker, `"globalIdentity":null`) {
+		markerA = "foreign"
+	}
+	return "move=" + strings.TrimSpace(string(status)) + " " + text + " pane=" + pane +
+		" resumed=" + map[bool]string{true: "true", false: "false"}[resumed] + " paneA=" + paneAState + " markerA=" + markerA
+}

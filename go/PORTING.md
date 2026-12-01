@@ -355,7 +355,17 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
     `TestLaunchForegroundRoutesSwitchRefusals` drives the real
     launchForeground. A post-spawn end-to-end refusal has no deterministic
     trigger: a failed admission leaves no observable state, so a fake cannot
-    know to stay alive until it happens; a FIFO-held fake follow-up is next.
+    know to stay alive until it happens. The post-spawn Launched path is
+    therefore pinned at the unit and routing level only (lead decision 12-02).
+    (5a) Landed (go-2, 12-02): `resume --move` (cli/resume_move.go) is
+    native run.rs with move_session::move_binding without a handoff: the
+    destination checks, verified_stop prove and request (one TERM to the
+    exact proven incarnation through adapters/verifiedstop, under the
+    binding writer's recheck), the refreshed attachment check, then the
+    moving bind (bindingSelection.moving, native move_identity) that
+    replaces the old binding and clears its marker.
+    `TestResumeMoveMatchesNative` pairs the move and the same-pane, marker,
+    pane-process (nothing signalled), stale-session and foreign-marker (unverified, never cleared) refusals.
     (5) CLI-01 host effects: another pane (move_binding with a marked-pane
     refusal and request_handoff's 30 s notes request), `--move`, `--new`.
     (6) Found by `TestInboxLimitBoundsMatchNative` (which pins `inbox

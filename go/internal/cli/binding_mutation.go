@@ -39,6 +39,10 @@ type bindingSelection struct {
 	guardedName    bool
 	explicitLegacy bool
 	orphan         *orphanBindingRecovery
+	// moving is native move_identity (binding/operations.rs:262): the old
+	// agent incarnation a verified stop ended, whose binding may still be
+	// active on another pane and is replaced by this one.
+	moving *core.ProcessIncarnation
 }
 
 type orphanBindingRecovery struct {
@@ -241,7 +245,7 @@ func (b bindingCLI) bind(ctx context.Context, ref ports.PaneRef, caller callerCl
 			selected.orphan.stale = publishedReservation
 		}
 	}
-	if existing.binding != nil {
+	if existing.binding != nil && !movedBinding(existing.binding, selected.moving) {
 		switch state, _ := core.EvaluateBinding(*existing.identity, existing.binding, b.recordedProbe(ctx, *existing.binding)); state {
 		case core.BindingActive:
 			return bindingEntry{}, bindingFailure("NAME_ALREADY_ACTIVE", "Name is already active on another pane.", 5)
@@ -365,7 +369,8 @@ func (b bindingCLI) reserveBinding(ctx context.Context, selected bindingSelectio
 		if selected.guardedName && current.identity != nil {
 			return bindingNameTaken(selected.name.DisplayName())
 		}
-		if !sameBindingEntryForCLI(existing, current) || (selected.autoNamed && current.identity != nil) {
+		if !sameBindingEntryForCLI(existing, current) && !sameMovedEntry(existing, current, selected.moving) ||
+			(selected.autoNamed && current.identity != nil) {
 			return bindingUnverified()
 		}
 		identity = current.identity
@@ -509,8 +514,30 @@ func (b bindingCLI) publishReservedBinding(ctx context.Context, identity core.Id
 	result, failure := b.activatePublishedBinding(ctx, identity, reservation, old, selected)
 	if failure != nil {
 		b.compensatePublication(ctx, reservation, identity, true, endpoint)
+	} else if selected.moving != nil && old != nil {
+		// Native publish_reserved: after activation the old pane's unchanged
+		// marker is orphaned; clearing it is best effort.
+		_, _ = endpoint.clear(ctx, *old, identity)
 	}
 	return result, failure
+}
+
+// movedBinding reports the old binding a move replaces: its recorded agent
+// is exactly the incarnation the verified stop ended.
+func movedBinding(binding *core.Binding, stopped *core.ProcessIncarnation) bool {
+	return stopped != nil && binding != nil && binding.Session.Runtime != nil && *binding.Session.Runtime == *stopped
+}
+
+// sameMovedEntry is native move_entry_matches: the moved entry unchanged, or
+// its old launcher has since recorded that agent's exit.
+func sameMovedEntry(expected, current bindingEntry, stopped *core.ProcessIncarnation) bool {
+	if !movedBinding(expected.binding, stopped) || current.binding == nil || !reflect.DeepEqual(expected.identity, current.identity) {
+		return false
+	}
+	settled := *expected.binding
+	ended := "ended"
+	settled.Session.RuntimeState, settled.Session.LastTransition, settled.Session.PlainProgram = ended, &ended, nil
+	return reflect.DeepEqual(current.binding, &settled)
 }
 
 func (b bindingCLI) activatePublishedBinding(ctx context.Context, identity core.Identity, reservation core.BindingReservation,
