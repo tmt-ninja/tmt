@@ -67,6 +67,12 @@ pub fn execute(
         let Some(session) = lifecycle.decode_digest_turn(input.as_bytes()) else {
             return Ok(());
         };
+        // A driver that captures replies answers one typed request per turn: its Digest items
+        // are typed at its next idle prompt, never handed over as a Stop continuation whose
+        // prompt no capture could bind (#7126).
+        if tmt_core::driver::descriptor::named(provider).is_some_and(|d| d.captures_replies) {
+            return Ok(());
+        }
         if worker {
             crate::provider_hook_command::capture_before_digest(
                 provider,

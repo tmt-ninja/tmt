@@ -113,6 +113,25 @@ impl<R: RequestRepository, C: Fn() -> u64> RequestService<'_, R, C> {
         request_id: &str,
         prompt: &str,
     ) -> Result<bool, RequestError<R::Error>> {
+        self.start_capture_for(request_id, prompt, true)
+    }
+
+    /// [`Self::start_reply_capture`] for the one replyable item of a Digest checklist typed to
+    /// a driver that captures replies: the checklist, not the item's wake, was claimed.
+    pub fn start_checklist_reply_capture(
+        &mut self,
+        request_id: &str,
+        prompt: &str,
+    ) -> Result<bool, RequestError<R::Error>> {
+        self.start_capture_for(request_id, prompt, false)
+    }
+
+    fn start_capture_for(
+        &mut self,
+        request_id: &str,
+        prompt: &str,
+        wake_claimed: bool,
+    ) -> Result<bool, RequestError<R::Error>> {
         nonempty(request_id)?;
         nonempty(prompt)?;
         let clock = &self.clock;
@@ -123,7 +142,8 @@ impl<R: RequestRepository, C: Fn() -> u64> RequestService<'_, R, C> {
             };
             if attempt.kind != RequestKind::Request
                 || attempt.response_submitted_at_ms.is_some()
-                || records.wake_state(request_id, now)? != Some(WakeState::Claimed)
+                || (wake_claimed
+                    && records.wake_state(request_id, now)? != Some(WakeState::Claimed))
                 || records.delivery_policy(request_id)?.mode
                     != super::super::digest::DeliveryMode::Request
             {

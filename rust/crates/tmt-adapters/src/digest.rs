@@ -333,6 +333,7 @@ pub(crate) fn live_request_text_at(
 fn item_block(
     storage: &mut Storage,
     item: &DigestItem,
+    captured: bool,
 ) -> Result<Block, RequestError<StorageError>> {
     let plain = |text: String| Block {
         text,
@@ -396,7 +397,11 @@ fn item_block(
             &prompt.message,
             sender_name,
             &item.request_id,
-            Guidance::Shared,
+            if captured {
+                Guidance::Captured
+            } else {
+                Guidance::Shared
+            },
         )?
     } else {
         // Not replyable any more: the original text stays readable with a truthful
@@ -445,17 +450,26 @@ pub fn text(
         0,
         MAX_ITEMS,
     )?;
+    let captured = captures_replies(storage, &batch.identity_id)?;
     let mut text = String::from(HEADER);
     let mut replyable = false;
     for (index, item) in items.0.iter().enumerate() {
         if index > 0 {
             text.push_str(SEPARATOR);
         }
-        let block = item_block(storage, item)?;
+        let block = item_block(storage, item, captured)?;
         replyable |= block.replyable;
         text.push_str(&block.text);
     }
-    if replyable {
+    if captured {
+        // The captured request speaks for itself; what this paste left held is counted.
+        let more = RequestService::new(&mut *storage, wall_time_ms)
+            .digest_claimable_items(&batch.identity_id, DigestOpportunity::Idle, MAX_ITEMS)?
+            .len();
+        if more > 0 {
+            text.push_str(&format!("{SEPARATOR}+{more} more waiting"));
+        }
+    } else if replyable {
         text.push_str(&shared_guidance());
     }
     Ok(text)
@@ -486,6 +500,40 @@ pub fn fitting_through(
     Ok(through.or_else(|| pending.then_some(0)))
 }
 
+/// Notes (results and other non-replyable items) one paste to a driver that captures replies
+/// carries beside its one replyable request (#7126).
+const CAPTURED_NOTES: usize = 5;
+
+/// Whether `identity`'s verified driver records its turn's final as the reply (#7126).
+fn captures_replies(
+    storage: &mut Storage,
+    identity: &str,
+) -> Result<bool, RequestError<StorageError>> {
+    Ok(storage
+        .reply_capturing_driver(identity)
+        .map_err(RequestError::Repository)?
+        .is_some())
+}
+
+/// The one replyable request in a checklist typed to a driver that captures replies.
+fn captured_request(
+    storage: &mut Storage,
+    batch: &DigestChecklist,
+) -> Result<Option<String>, RequestError<StorageError>> {
+    let items = RequestService::new(&mut *storage, wall_time_ms).digest_checklist_items(
+        &batch.identity_id,
+        Some(&batch.id),
+        0,
+        MAX_ITEMS,
+    )?;
+    for item in &items.0 {
+        if item_block(storage, item, true)?.replyable {
+            return Ok(Some(item.request_id.clone()));
+        }
+    }
+    Ok(None)
+}
+
 /// The longest ordered prefix whose paste, as `measure` counts it, stays within `bound`.
 fn fitting(
     storage: &mut Storage,
@@ -503,8 +551,26 @@ fn fitting(
     // The shared closing line is counted whether or not this prefix needs it.
     let mut size = measure(HEADER) + measure(&shared_guidance());
     let mut through = None;
+    let captured = captures_replies(storage, identity)?;
+    let (mut replyable, mut plain) = (0, 0);
     for item in &items {
-        let block = item_block(storage, item)?.text;
+        let block = item_block(storage, item, captured)?;
+        // A driver that captures replies answers one request per turn (#7126): a paste carries
+        // at most one replyable item and a bounded number of notes; the rest wait.
+        if captured {
+            if block.replyable {
+                if replyable == 1 {
+                    break;
+                }
+                replyable += 1;
+            } else {
+                if plain == CAPTURED_NOTES {
+                    break;
+                }
+                plain += 1;
+            }
+        }
+        let block = block.text;
         let added = measure(&block)
             + if through.is_some() {
                 measure(SEPARATOR)
@@ -940,7 +1006,11 @@ pub fn flush(
                 None => claim_full(storage, identity, DigestOpportunity::Idle)?,
             },
         },
-        None if may_claim_summary => claim(storage, identity, DigestOpportunity::Idle)?,
+        // A count-only summary asks the agent to run `tmt inbox`; a driver that captures
+        // replies gets its items typed instead (#7126).
+        None if may_claim_summary && !captures_replies(storage, identity)? => {
+            claim(storage, identity, DigestOpportunity::Idle)?
+        }
         None => claim_full(storage, identity, DigestOpportunity::Idle)?,
     };
     let Some((batch, text)) = claimed else {
@@ -979,6 +1049,15 @@ fn send_claim(
     } else {
         ready_entry(storage, identity, readiness)?.as_ref() == Some(entry)
     };
+    // The paste's one replyable request is answered by the turn this exact text starts.
+    if verified
+        && batch.projection == DigestProjection::Full
+        && captures_replies(storage, identity)?
+        && let Some(request) = captured_request(storage, batch)?
+    {
+        RequestService::new(&mut *storage, wall_time_ms)
+            .start_checklist_reply_capture(&request, text)?;
+    }
     let attempt = if verified {
         Some(delivery::send_digest(storage, entry, text, delay)?)
     } else {
