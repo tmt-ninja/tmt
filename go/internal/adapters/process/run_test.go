@@ -150,3 +150,88 @@ func TestRunCanceledBeforeStart(t *testing.T) {
 		t.Fatalf("child marker stat returned %v", err)
 	}
 }
+
+func TestRunObservesOnlyOrderedInBudgetStderr(t *testing.T) {
+	spec := shell("printf 1234; printf '%010000d' 0 >&2; printf end >&2")
+	spec.MaxOut = 4
+	spec.MaxStderr = 10003
+	var observed bytes.Buffer
+	var calls int
+	spec.ObserveStderr = func(chunk []byte) {
+		calls++
+		observed.Write(chunk)
+	}
+	got, err := (Runner{}).Run(t.Context(), spec)
+	if err != nil || got.ExitCode != 0 || string(got.Stdout) != "1234" || len(got.Stderr) != spec.MaxStderr ||
+		!bytes.Equal(observed.Bytes(), got.Stderr) || !bytes.HasSuffix(got.Stderr, []byte("end")) || calls < 2 {
+		t.Fatalf("independent caps: stdout %q, stderr %d, observed %d in %d reads, err %v",
+			got.Stdout, len(got.Stderr), observed.Len(), calls, err)
+	}
+	// An extra byte trips only the stderr cap and never reaches the callback.
+	observed.Reset()
+	spec.MaxStderr--
+	got, err = (Runner{}).Run(t.Context(), spec)
+	if !errors.Is(err, ErrOutputLimit) || !got.Truncated || got.Stdout != nil || got.Stderr != nil ||
+		observed.Len() != spec.MaxStderr || observed.Bytes()[observed.Len()-1] != 'n' {
+		t.Fatalf("stderr excess: %+v, observed len %d, err %v", got, observed.Len(), err)
+	}
+	spec = shell("printf 12345")
+	spec.MaxOut, spec.MaxStderr = 4, 10000
+	got, err = (Runner{}).Run(t.Context(), spec)
+	if !got.Truncated || err == nil || err.Error() != "stdout: "+ErrOutputLimit.Error() {
+		t.Fatalf("larger stderr cap changed stdout: %+v, %v", got, err)
+	}
+}
+
+func TestRunTimesOutWhileStderrObserverIsStillRunning(t *testing.T) {
+	spec := shell("printf '%04096d' 0 >&2; exec /bin/sleep 30")
+	spec.Timeout = time.Second
+	started := make(chan struct{})
+	release := make(chan struct{})
+	finished := make(chan struct{})
+	entered := false
+	defer func() {
+		close(release)
+		if entered {
+			select {
+			case <-finished:
+			case <-time.After(3 * time.Second):
+				t.Error("released observer did not finish")
+			}
+		}
+	}()
+	spec.ObserveStderr = func([]byte) {
+		close(started)
+		<-release
+		close(finished)
+	}
+	type result struct {
+		out ports.Bounded
+		err error
+	}
+	done := make(chan result, 1)
+	go func() {
+		out, err := (Runner{}).Run(t.Context(), spec)
+		done <- result{out: out, err: err}
+	}()
+	select {
+	case <-started:
+		entered = true
+	case <-time.After(3 * time.Second):
+		t.Fatal("fixture never entered the observer")
+	}
+	select {
+	case got := <-done:
+		if !errors.Is(got.err, context.DeadlineExceeded) || errors.Is(got.err, ErrChildCleanupUnconfirmed) ||
+			got.out.Stderr != nil || got.out.Stdout != nil {
+			t.Fatalf("paused observer: %+v, %v", got.out, got.err)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("observer prevented the runner from timing out and reaping its child")
+	}
+	select {
+	case <-finished:
+		t.Fatal("observer finished before release")
+	default:
+	}
+}

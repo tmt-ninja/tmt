@@ -44,7 +44,9 @@ func readExtensionUpgradeChildPlan(ctx context.Context, runner ports.Process, ac
 		if progress {
 			args = append(args, "--progress")
 		}
-		return runExtensionUpgradeChild(ctx, runner, active, env, args, approved, extensionUpgradeChildBudget)
+		return runExtensionUpgradeChild(ctx, runner, active, ports.ProcessSpec{
+			Args: args, Env: env, Stdin: approved, Timeout: extensionUpgradeChildBudget,
+		})
 	}
 
 	progress := true
@@ -104,12 +106,24 @@ func applyExtensionUpgradeChildPlan(ctx context.Context, runner ports.Process, e
 			break
 		}
 	}
-	args := []string{"__native-upgrade-extensions", "--json", "--yes"}
-	out, err := runExtensionUpgradeChild(ctx, runner, revalidated.active, env, args, input, budget)
+	spec := ports.ProcessSpec{
+		Args: []string{"__native-upgrade-extensions", "--json", "--yes"}, Env: env, Stdin: input, Timeout: budget,
+	}
+	var progress extensionProgressDecoder
+	if revalidated.progress {
+		spec.Args = append(spec.Args, "--progress")
+		spec.MaxStderr = extensionProgressLimit
+		spec.ObserveStderr = func(chunk []byte) {
+			progress.feed(chunk, func(extensionProgressRecord) {})
+		}
+	}
+	out, err := runExtensionUpgradeChild(ctx, runner, revalidated.active, spec)
 	if err != nil {
 		return nil, err
 	}
-	if !validExtensionUpgradeChildResult(out, pending) {
+	// The successful runner joins the stderr reader before returning.
+	if revalidated.progress && (!progress.complete() || progress.received != len(out.Stderr)) ||
+		!validExtensionUpgradeChildResult(out, pending, revalidated.progress) {
 		return nil, errInvalidExtensionUpgradeReport
 	}
 	return bytes.Clone(out.Stdout), nil
@@ -134,11 +148,11 @@ func extensionUpgradePlanTargets(plan *extensionUpgradePlan) map[string]extensio
 	return targets
 }
 
-func validExtensionUpgradeChildResult(out ports.Bounded, pending []extensionUpgradePlanPending) bool {
+func validExtensionUpgradeChildResult(out ports.Bounded, pending []extensionUpgradePlanPending, observed bool) bool {
 	var doc map[string]jsontext.Value
 	var rows []map[string]jsontext.Value
 	duplicateKeys := jsontext.AllowDuplicateNames(true)
-	if (out.ExitCode != 0 && out.ExitCode != 1) || len(out.Stderr) != 0 ||
+	if (out.ExitCode != 0 && out.ExitCode != 1) || !observed && len(out.Stderr) != 0 ||
 		jsonv2.Unmarshal(out.Stdout, &doc, duplicateKeys) != nil || len(doc) != 1 ||
 		doc["products"].Kind() != '[' || jsonv2.Unmarshal(doc["products"], &rows, duplicateKeys) != nil ||
 		len(rows) != len(pending) {
@@ -164,24 +178,28 @@ func validExtensionUpgradeChildResult(out ports.Bounded, pending []extensionUpgr
 }
 
 func runExtensionUpgradeChild(ctx context.Context, runner ports.Process, active install.NativeInstallation,
-	env, args []string, input []byte, budget time.Duration) (ports.Bounded, error) {
+	spec ports.ProcessSpec) (ports.Bounded, error) {
 	if err := ctx.Err(); err != nil {
 		return ports.Bounded{}, err
 	}
 	if err := active.ConfirmActive(); err != nil {
 		return ports.Bounded{}, err
 	}
-	out, err := runner.Run(ctx, ports.ProcessSpec{
-		Path: active.Executable(), Args: args, Env: env, Stdin: bytes.Clone(input),
-		Timeout: budget, MaxOut: extensionUpgradePlanLimit,
-	})
+	spec.Path = active.Executable()
+	spec.Stdin = bytes.Clone(spec.Stdin)
+	spec.MaxOut = extensionUpgradePlanLimit
+	out, err := runner.Run(ctx, spec)
 	if err != nil {
 		return ports.Bounded{}, err
 	}
 	if err := ctx.Err(); err != nil {
 		return ports.Bounded{}, err
 	}
-	if out.Truncated || len(out.Stdout) > extensionUpgradePlanLimit || len(out.Stderr) > extensionUpgradePlanLimit {
+	stderrLimit := spec.MaxStderr
+	if stderrLimit == 0 {
+		stderrLimit = spec.MaxOut
+	}
+	if out.Truncated || len(out.Stdout) > spec.MaxOut || len(out.Stderr) > stderrLimit {
 		return ports.Bounded{}, errInvalidExtensionUpgradeReport
 	}
 	return out, nil

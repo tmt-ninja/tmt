@@ -2211,8 +2211,13 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   progress decoder matches native version-1 shapes, accepts arbitrary
   chunks within the 1 MiB stream and 1 KiB line bounds, and stops delivery
   permanently on invalid data. Native sender vectors and chunk fuzzing pin
-  it. Process streaming, observed parent apply, public wiring, prefetch,
-  worker skill publication and completion protocol remain separate.
+  it. Observed parent apply feeds bounded stderr chunks synchronously
+  into that decoder and requires a complete stream and correlated result.
+  stdout remains bounded at 64 KiB and stderr at 1 MiB. Legacy calls retain
+  their previous caps. A slow observer cannot delay the runner's deadline
+  or child cleanup, and uncertain or refused applies never replay.
+  Public wiring, prefetch, worker skill publication and completion protocol
+  remain separate.
   Native extension superseded-generation cleanup is pending Ben authorization (release pruning).
   `retention.rs::prune` keeps the active and exact previous verified generations,
   deletes older verified generations, and preserves damaged, foreign and linked

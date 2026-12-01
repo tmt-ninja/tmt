@@ -80,7 +80,7 @@ func (r Runner) Run(ctx context.Context, spec ports.ProcessSpec) (ports.Bounded,
 	if spec.Dir != "" && !filepath.IsAbs(spec.Dir) {
 		return ports.Bounded{}, errors.New("child working directory must be absolute")
 	}
-	if spec.Timeout <= 0 || spec.MaxOut < 0 {
+	if spec.Timeout <= 0 || spec.MaxOut < 0 || spec.MaxStderr < 0 {
 		return ports.Bounded{}, errors.New("child requires a positive timeout and a nonnegative output limit")
 	}
 	ctx, cancel := context.WithTimeout(ctx, spec.Timeout)
@@ -144,8 +144,12 @@ func (r Runner) Run(ctx context.Context, spec ports.ProcessSpec) (ports.Bounded,
 			_, _ = io.Copy(input, bytes.NewReader(spec.Stdin))
 		}()
 	}
-	out := readStream(stdout, "stdout", spec.MaxOut)
-	diagnostics := readStream(stderr, "stderr", spec.MaxOut)
+	out := readStream(stdout, "stdout", spec.MaxOut, nil, ctx)
+	stderrLimit := spec.MaxStderr
+	if stderrLimit == 0 {
+		stderrLimit = spec.MaxOut
+	}
+	diagnostics := readStream(stderr, "stderr", stderrLimit, spec.ObserveStderr, ctx)
 	var result ports.Bounded
 	for out != nil || diagnostics != nil || inputDone != nil {
 		select {
@@ -185,11 +189,15 @@ type streamResult struct {
 	err  error
 }
 
-func readStream(reader *os.File, name string, limit int) <-chan streamResult {
+func readStream(reader *os.File, name string, limit int, observe func([]byte), ctx context.Context) <-chan streamResult {
 	done := make(chan streamResult, 1)
 	go func() {
 		capped := &io.LimitedReader{R: reader, N: int64(limit)}
-		data, err := io.ReadAll(capped)
+		var source io.Reader = capped
+		if observe != nil {
+			source = observedStream{source: capped, ctx: ctx, observe: observe}
+		}
+		data, err := io.ReadAll(source)
 		if err == nil && capped.N == 0 {
 			var extra [1]byte
 			n, readErr := reader.Read(extra[:])
@@ -206,6 +214,22 @@ func readStream(reader *os.File, name string, limit int) <-chan streamResult {
 		done <- streamResult{data: data}
 	}()
 	return done
+}
+
+// Observations run on the reader, never on the goroutine responsible for
+// enforcing the deadline and reaping the child. Only in-budget bytes arrive.
+type observedStream struct {
+	source  io.Reader
+	ctx     context.Context
+	observe func([]byte)
+}
+
+func (s observedStream) Read(p []byte) (int, error) {
+	n, err := s.source.Read(p)
+	if n != 0 && s.ctx.Err() == nil {
+		s.observe(p[:n:n])
+	}
+	return n, err
 }
 
 func (r Runner) stop(child *os.Process, cause error) error {

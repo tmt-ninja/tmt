@@ -206,26 +206,79 @@ func TestApplyExtensionUpgradeChildPlanUsesExactPrivateWorker(t *testing.T) {
 	expectedInput := `{"products":[],"pending":[` + ops + `]}`
 	plan := extensionUpgradeChildPlan{active: active, plan: decodeExtensionUpgradePlan(revalidation)}
 	before := snapshotInstallFixture(t, world)
-	calls := 0
-	guarded := extensionTestRunner(func(ctx context.Context, spec ports.ProcessSpec) (ports.Bounded, error) {
-		calls++
-		relative, err := filepath.Rel(prefix, spec.Path)
-		resolved, resolveErr := filepath.EvalSymlinks(spec.Path)
-		if err != nil || resolveErr != nil || relative == "." || !filepath.IsLocal(relative) ||
-			spec.Path != resolved || spec.Path != active.Executable() || spec.Path == launcher ||
-			!slices.Equal(spec.Args, []string{"__native-upgrade-extensions", "--json", "--yes"}) ||
-			string(spec.Stdin) != expectedInput || !slices.Equal(spec.Env, env) ||
-			spec.Timeout != 180*time.Second || spec.MaxOut != 64<<10 {
-			t.Fatalf("apply fixture escaped its exact path or request: %q %v", spec.Path, spec.Args)
+	for _, progress := range []bool{false, true} {
+		plan.progress = progress
+		calls := 0
+		wantArgs := []string{"__native-upgrade-extensions", "--json", "--yes"}
+		if progress {
+			wantArgs = append(wantArgs, "--progress")
 		}
-		spec.Dir = world
-		return clitest.RunSpec(ctx, spec)
-	})
-	result, err := applyExtensionUpgradeChildPlan(t.Context(), guarded, env, approved, plan)
-	if err != nil || calls != 1 || !bytes.Contains(result, []byte("EXTENSION_UPGRADE_PLAN_INVALID")) ||
-		!reflect.DeepEqual(before, snapshotInstallFixture(t, world)) {
-		t.Fatalf("verified stale apply = %s, %v, calls %d", result, err, calls)
+		guarded := extensionTestRunner(func(ctx context.Context, spec ports.ProcessSpec) (ports.Bounded, error) {
+			calls++
+			relative, err := filepath.Rel(prefix, spec.Path)
+			resolved, resolveErr := filepath.EvalSymlinks(spec.Path)
+			if err != nil || resolveErr != nil || relative == "." || !filepath.IsLocal(relative) ||
+				spec.Path != resolved || spec.Path != active.Executable() || spec.Path == launcher ||
+				!slices.Equal(spec.Args, wantArgs) || string(spec.Stdin) != expectedInput || !slices.Equal(spec.Env, env) ||
+				spec.Timeout != 180*time.Second || spec.MaxOut != 64<<10 {
+				t.Fatalf("apply fixture escaped its exact path or request: %q %v", spec.Path, spec.Args)
+			}
+			spec.Dir = world
+			if progress && (spec.MaxStderr != 1<<20 || spec.ObserveStderr == nil) ||
+				!progress && (spec.MaxStderr != 0 || spec.ObserveStderr != nil) {
+				t.Fatal("incorrect stderr stream admission")
+			}
+			out, err := clitest.RunSpec(ctx, spec)
+			if progress && string(out.Stderr) != `{"version":1,"product":"ops","event":{"kind":"failed"}}`+"\n" {
+				t.Fatalf("private stale worker progress = %q", out.Stderr)
+			}
+			return out, err
+		})
+		result, err := applyExtensionUpgradeChildPlan(t.Context(), guarded, env, approved, plan)
+		if err != nil || calls != 1 || !bytes.Contains(result, []byte("EXTENSION_UPGRADE_PLAN_INVALID")) ||
+			!reflect.DeepEqual(before, snapshotInstallFixture(t, world)) {
+			t.Fatalf("progress=%v: verified stale apply = %s, %v, calls %d", progress, result, err, calls)
+		}
 	}
+
+	t.Run("observed-result-validation", func(t *testing.T) {
+		plan.progress = true
+		const progress = `{"version":1,"product":"ops","event":{"kind":"settled","warning":false}}` + "\n"
+		const result = `{"products":[{"product":"ops","status":"changed","version":"1.2.3-alpha.9"}]}`
+		for _, tc := range []struct {
+			name, stderr string
+			deliver      bool
+			valid        bool
+			truncated    bool
+			err          error
+		}{
+			{name: "split progress", stderr: progress, deliver: true, valid: true},
+			{name: "malformed progress", stderr: "{bad}\n", deliver: true},
+			{name: "partial progress", stderr: strings.TrimSuffix(progress, "\n"), deliver: true},
+			{name: "unobserved progress", stderr: progress},
+			{name: "stdout limit", stderr: progress, deliver: true, truncated: true, err: process.ErrOutputLimit},
+			{name: "timeout", stderr: progress, deliver: true, err: context.DeadlineExceeded},
+			{name: "uncertain cleanup", stderr: progress, deliver: true, err: process.ErrChildCleanupUnconfirmed},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				calls := 0
+				runner := extensionTestRunner(func(_ context.Context, spec ports.ProcessSpec) (ports.Bounded, error) {
+					calls++
+					if tc.deliver {
+						for _, b := range []byte(tc.stderr) {
+							spec.ObserveStderr([]byte{b})
+						}
+					}
+					return ports.Bounded{Stdout: []byte(result), Stderr: []byte(tc.stderr), Truncated: tc.truncated}, tc.err
+				})
+				body, err := applyExtensionUpgradeChildPlan(t.Context(), runner, env, approved, plan)
+				if calls != 1 || (err == nil) != tc.valid || tc.valid && string(body) != result ||
+					!tc.valid && body != nil || tc.err != nil && !errors.Is(err, tc.err) {
+					t.Fatalf("observed result = %s, %v, calls %d", body, err, calls)
+				}
+			})
+		}
+	})
 
 	t.Run("remote-budget-and-no-replay", func(t *testing.T) {
 		const pendingOnly = `{"products":[],"pending":[` + remote + "," + ops + `]}`
@@ -310,11 +363,11 @@ func TestExtensionUpgradeChildResultCorrelatesPendingProducts(t *testing.T) {
 		{`{"product":"ops","status":"skippedPinned","version":"1.0.0"},{"product":"digest","status":"failed","error":{"code":"REFUSED"}}`, 1, false},
 	} {
 		out := ports.Bounded{ExitCode: tc.status, Stdout: []byte(`{"products":[` + tc.products + `]}`)}
-		if got := validExtensionUpgradeChildResult(out, pending); got != tc.valid {
+		if got := validExtensionUpgradeChildResult(out, pending, false); got != tc.valid {
 			t.Errorf("result %s (exit %d) accepted=%v, want %v", out.Stdout, tc.status, got, tc.valid)
 		}
 		out.Stderr = []byte(extensionProgressCapability)
-		if validExtensionUpgradeChildResult(out, pending) {
+		if validExtensionUpgradeChildResult(out, pending, false) {
 			t.Errorf("legacy apply accepted stderr: %s", out.Stdout)
 		}
 	}

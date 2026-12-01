@@ -46,13 +46,19 @@ type StoreTx interface {
 
 // ProcessSpec is one bounded child process.
 type ProcessSpec struct {
-	Path    string   // absolute executable
-	Args    []string // argv after Path
-	Dir     string
-	Env     []string // full environment; callers build it, never inherit implicitly
-	Stdin   []byte
-	Timeout time.Duration
-	MaxOut  int // stdout and stderr byte caps each
+	Path      string   // absolute executable
+	Args      []string // argv after Path
+	Dir       string
+	Env       []string // full environment; callers build it, never inherit implicitly
+	Stdin     []byte
+	Timeout   time.Duration
+	MaxOut    int // stdout cap and default stderr cap
+	MaxStderr int // positive overrides the stderr cap; zero uses MaxOut
+
+	// ObserveStderr receives read-only chunks in order on the stderr reader.
+	// It must return promptly and copy any bytes it retains. A callback
+	// already in flight may finish after cancellation or a failed run.
+	ObserveStderr func([]byte)
 }
 
 // Bounded is a finished process with capped output.
