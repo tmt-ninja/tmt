@@ -499,17 +499,18 @@ test('the collapsed desktop board uses one centered column for all block types a
           .toBeLessThanOrEqual(1);
       near(track.right - track.left, 960, 'stage width');
       near((track.left + track.right) / 2, center, 'stage center');
-      const content = { left: track.left + 56, right: track.right };
+      // The title keeps the full stage. Each block’s content ends before the 28 px comment lane.
+      const content = { left: track.left + 56, right: track.right - 28 };
       for (const [type, box] of Object.entries(blocks)) {
         near(box.left, content.left, `${type} left`);
         near(box.right, content.right, `${type} right`);
       }
       near(titleRow.left, content.left, 'title row start');
-      near(titleRow.right, content.right, 'title row end');
+      near(titleRow.right, track.right, 'title row end');
       near(tile.left, content.left, 'icon tile start');
       near(tile.right - tile.left, 64, 'icon tile width');
       near(title.left, tile.right + 16, 'H1 start after the icon tile');
-      near(title.right, content.right, 'H1 end');
+      near(title.right, track.right, 'H1 end');
       // A projectless top-level page renders no crumb prefix (#7113); the exact pill-to-crumb gap
       // (#7084) is asserted below on a page in a project.
       expect.soft(crumbPrefixCount, `${width}px no crumb prefix`).toBe(0);
@@ -2799,6 +2800,11 @@ for (const width of [1440, 1280]) {
       await expect(marker).toBeAttached();
       await page.keyboard.press('Escape');
       await expect(composer).toHaveCount(0);
+      // The first Escape closes the comment window. Close its pushing panel before comparing
+      // with the original closed-panel geometry.
+      await expect(commentsRegion(page)).toBeVisible();
+      await page.keyboard.press('Escape');
+      await expect(commentsRegion(page)).toHaveCount(0);
       await page.mouse.move(origin.x, origin.y);
       await expect(slot).toHaveCSS('opacity', '1');
       const markerBox = (await marker.boundingBox())!;
@@ -2951,9 +2957,13 @@ test('whole-block comments open from the gutter and grip without selecting text'
           });
           expect(quote).toBe(paragraphText);
         }
-        const [body, control] = await Promise.all([block(id).boundingBox(), button.boundingBox()]);
+        const [body, control, rightInset] = await Promise.all([
+          block(id).boundingBox(),
+          button.boundingBox(),
+          block(id).evaluate((node) => parseFloat(getComputedStyle(node).paddingInlineEnd)),
+        ]);
         expect(body?.width).toBe(before?.width);
-        expect(control!.x - body!.x - body!.width).toBeCloseTo(10, 0);
+        expect(control!.x - (body!.x + body!.width - rightInset)).toBeCloseTo(4, 0);
         await shot(`6917-${kind}-1440-${colorScheme}.png`);
         if (kind === 'paragraph' && colorScheme === 'light') {
           await button.hover();
