@@ -626,3 +626,29 @@ func TestCodexCorrelatedTurnStartAndCaptureShareTheLaunchFence(t *testing.T) {
 		})
 	}
 }
+
+// GO2-23: the resumed hook for another thread may land before the foreground
+// admission; native admission learns the staged thread (preferences_match
+// only), so the admitted key is that thread.
+func TestCodexHookStagedForeignThreadIsAdmittedLikeNative(t *testing.T) {
+	store, intent, observed := codexHookFixture(t)
+	if _, err := store.db.ExecContext(t.Context(), `INSERT INTO identity_session_preferences
+		(identity_id,preferred_harness,remembered_harness,runtime_mode,provider_session_id)
+		VALUES (?,'codex','codex','embedded',?)`, bindingOwnerID, codexFixtureThread); err != nil {
+		t.Fatal(err)
+	}
+	pinned := resumeFixtureSnapshot(t, store, bindingOwnerID)
+	intent.Resume = &core.ResumeExpectation{
+		IdentityID: bindingOwnerID, Driver: core.DriverCodex, ProviderSession: codexFixtureThread, Fence: pinned.Fence,
+	}
+	createCodexHookIntent(t, store, intent)
+	other := observed
+	other.Kind, other.Session = core.CodexHookResumed, "564b7b21-df75-4cc5-af03-454dbcab7401"
+	observeCodexFixture(t, store, other, true)
+	got := admitCodexFixture(t, store, intent, other.Runtime)
+	assertCodexHookBinding(t, got, other, "running", "resumed")
+	if snapshot := resumeFixtureSnapshot(t, store, bindingOwnerID); snapshot.Selected == nil ||
+		snapshot.Selected.ProviderSession != other.Session {
+		t.Fatalf("remembered after the staged foreign thread = %+v", snapshot.Selected)
+	}
+}

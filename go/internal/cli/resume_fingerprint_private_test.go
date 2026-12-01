@@ -149,6 +149,9 @@ IFS= read -r keep
 		t.Fatal(err)
 	}
 	poll("resumed codex ready", exists(filepath.Join(codexDir, "provider-ready")))
+	// GO2-24: a hook whose captured binding is overtaken by the admission is
+	// refused in both runtimes, so the step follows the visible admission.
+	poll("resumed codex admitted", func() bool { return resumedWorkerRunning(t, ctx, root) })
 	send("resume")
 	poll("foreign resume hook", exists(filepath.Join(codexDir, "resume")))
 	during := read()

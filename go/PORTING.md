@@ -398,9 +398,13 @@ selectLaunchChannel only) stores launchPreferencesFingerprint on every row
 and matches by it; the in-process admission fence stays unpersisted.
 Replaced as Go-only discriminators (lead option A): the fresh-replay
 admission, the opposite-channel-plan admission and the wrong-retry-plan
-settlement asserts in storage resume_test.go. Still failing, by lead
-ruling not to be rewritten from reasoning: TestCodexHookExactResumeRefuses
-DifferentSavedThread, TestLateClaudeStartupAdoptsOnlyExactAdmittedSession,
+settlement asserts in storage resume_test.go. Resolved by a paired native
+case (TestCodexResumeHookForAnotherThreadMatchesNative, x30 green): native
+learns a resumed Codex hook for another thread, so ObserveCodexHook's
+pending exact-thread branch and AdmitLaunch's staged-thread drift check are
+gone (lead grants) and the storage tests now pin learning it, admitted
+first or staged first. Still failing, by lead ruling not to be rewritten
+from reasoning: TestLateClaudeStartupAdoptsOnlyExactAdmittedSession,
 the "unrelated-session" observation in TestResumeFenceSurvivesActivation
 AndAdmissionRequiresIt and the wrong-mode Codex hook in
 TestResumeChannelPlanFencesLeaseAndLifecycleMode: a hook observation of a
@@ -413,6 +417,14 @@ codex_hook.go (needs a grant); only if native accepts change the
 expectation. Then pin byte identity both directions (native writes a
 fresh row in a private root, Go recomputes the same bytes, and the
 reverse) and cross-runtime resume confirmation both ways.
+
+GO2-24 (shared native behavior, not a Go gap): a Codex hook whose
+captured binding is overtaken by the launcher's admission is refused in
+both runtimes (native provider_hook_command.rs commit_session :2304 and
+continue_awaiting_session :2232-2246 compare the captured binding inside
+the transaction; Go codex_hook.go matchBinding). Parity kept; candidate
+upstream fix for later. The paired GO2-23 test steps the hook after the
+visible admission for that reason.
 
 orch_job_wake advisory wake has no native counterpart; decide whether to
 remove or keep (lead final gap review).
