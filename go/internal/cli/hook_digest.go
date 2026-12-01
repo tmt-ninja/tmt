@@ -39,7 +39,22 @@ func (app application) openDigestStore(ctx context.Context, root home.Root) (hoo
 // runDigestHook is the hidden provider callback. Only a supervised worker
 // reads and claims the checklist. Only its parent can publish to the provider.
 func (app application) runDigestHook(ctx context.Context, root home.Root, inv invocation, stdout io.Writer) int {
-	if len(inv.operands) != 1 || (inv.operands[0] != "claude" && inv.operands[0] != "codex") || app.stdin == nil {
+	if len(inv.operands) != 1 {
+		return 0
+	}
+	switch inv.operands[0] {
+	case "agy":
+		// Native Agy's empty_hook_output is a provider response, not a
+		// supervised handoff. CLI-49a still owns admitted Agy delivery.
+		if !inv.has("worker") {
+			_, _ = io.WriteString(stdout, "{}")
+		}
+		return 0
+	case "claude", "codex":
+		if app.stdin == nil {
+			return 0
+		}
+	default:
 		return 0
 	}
 	out, ok := stdout.(*os.File)

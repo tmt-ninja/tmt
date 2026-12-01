@@ -42,15 +42,16 @@ func finishQueuedHookFollowUp(ctx context.Context, root home.Root, reader *stora
 			return errHookFlushUsage
 		}
 	}
+	// Native flush_capture_follow_up treats each supported follow-up as
+	// best effort after capture commit. The queue may acknowledge that
+	// retained capture even if one of its supported observations fails.
 	if event.FollowUp.Learning != nil {
-		if err := finishQueuedHookLearning(ctx, root, reader, event, outcome); err != nil {
-			return err
-		}
+		_ = finishQueuedHookLearning(ctx, root, reader, event, outcome)
 	}
-	if collect == nil {
-		return nil
+	if collect != nil {
+		_ = finishQueuedHookUsage(ctx, root, reader, event, collect)
 	}
-	return finishQueuedHookUsage(ctx, root, reader, event, collect)
+	return nil
 }
 
 func finishQueuedHookUsage(ctx context.Context, root home.Root, reader ports.HookUsageStore, event core.HookCaptureEvent, collect queuedUsageCollector) error {

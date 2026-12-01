@@ -2,6 +2,7 @@ package cli
 
 import (
 	"database/sql"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -15,6 +16,13 @@ import (
 )
 
 func TestHookFlusherDispatchesQueuedUsageAgainstExactPrivateSource(t *testing.T) {
+	t.Run("sample and learning", func(t *testing.T) { verifyHookFlusherFollowUp(t, "") })
+	t.Run("learning failure still samples", func(t *testing.T) { verifyHookFlusherFollowUp(t, "learning") })
+	t.Run("sample failure keeps learning", func(t *testing.T) { verifyHookFlusherFollowUp(t, "usage") })
+}
+
+func verifyHookFlusherFollowUp(t *testing.T, failing string) {
+	t.Helper()
 	ctx := t.Context()
 	root, queue := hookFlushFixture(t)
 	config := t.TempDir()
@@ -93,6 +101,21 @@ func TestHookFlusherDispatchesQueuedUsageAgainstExactPrivateSource(t *testing.T)
 	if err != nil || event == nil || event.Capture.Admitted != core.HookCaptureCommitted {
 		t.Fatalf("prepare exact fixture = %+v, %v", event, err)
 	}
+	// Abort just the supported follow-up writer; capture and queue
+	// acknowledgement use their ordinary transactions.
+	var fault string
+	switch failing {
+	case "learning":
+		fault = "BEFORE UPDATE OF detail ON launch_observations"
+	case "usage":
+		fault = "BEFORE INSERT ON consumption_sources"
+	}
+	if fault != "" {
+		if _, err := db.ExecContext(ctx, "CREATE TRIGGER reject_fixture_follow_up "+fault+
+			" BEGIN SELECT RAISE(ABORT, 'fixture follow-up failed'); END"); err != nil {
+			t.Fatal(err)
+		}
+	}
 	enqueueHookFlushTestEvent(t, queue, *event)
 	if err := runHookFlushDatabase(ctx, root); err != nil {
 		t.Fatal(err)
@@ -100,10 +123,31 @@ func TestHookFlusherDispatchesQueuedUsageAgainstExactPrivateSource(t *testing.T)
 	if entry, err := queue.Next(ctx); err != nil || entry != nil {
 		t.Fatalf("supported sample left queue row = %+v, %v", entry, err)
 	}
-	var detail string
+	var outcome, final string
+	if err := db.QueryRowContext(ctx, `SELECT outcome,
+		(SELECT text FROM recent_responses WHERE identity_id=?2)
+		FROM hook_capture_receipts WHERE event_id=?1`, event.ID, identity).
+		Scan(&outcome, &final); err != nil || outcome != string(core.HookCaptureCommitted) || final != "fixture final" {
+		t.Fatalf("retained capture = %q, %q, %v", outcome, final, err)
+	}
+	var detail *string
 	if err := db.QueryRowContext(ctx, "SELECT detail FROM launch_observations WHERE binding_id=?", binding).
-		Scan(&detail); err != nil || detail != "refused:turn:Stop" {
-		t.Fatalf("mixed learning diagnostic = %q, %v", detail, err)
+		Scan(&detail); err != nil || (detail == nil) != (failing == "learning") ||
+		detail != nil && *detail != "refused:turn:Stop" {
+		t.Fatalf("mixed learning diagnostic = %v, %v", detail, err)
+	}
+	if failing == "usage" {
+		var ended *uint64
+		if err := db.QueryRowContext(ctx, "SELECT ended_ms FROM wake_turns WHERE identity_id=?", identity).
+			Scan(&ended); err != nil || ended != nil {
+			t.Fatalf("failed usage transaction changed the wake: %v (%v)", ended, err)
+		}
+		var locator string
+		if err := db.QueryRowContext(ctx, "SELECT locator FROM consumption_sources WHERE identity_id=?", identity).
+			Scan(&locator); !errors.Is(err, sql.ErrNoRows) {
+			t.Fatalf("failed usage transaction retained a sample: %q (%v)", locator, err)
+		}
+		return
 	}
 	var driver, session, locator, latest string
 	var sampledAt uint64

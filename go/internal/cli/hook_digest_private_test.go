@@ -21,6 +21,46 @@ import (
 	"github.com/tmt-ninja/tmt/go/test/tmuxtest"
 )
 
+func TestAgyDigestEmptyResponseMatchesNative(t *testing.T) {
+	goCore := cachedFixtureBuild(t.Context(), "../../cmd/tmt-go")
+	if goCore.err != nil {
+		t.Fatal(goCore.err)
+	}
+	for _, binary := range []struct{ name, path string }{
+		{"Go", goCore.path}, {"Rust", os.Getenv("TMT_GO_PARITY_NATIVE")},
+	} {
+		t.Run(binary.name, func(t *testing.T) {
+			if binary.path == "" {
+				t.Skip("native oracle not configured")
+			}
+			world := t.TempDir()
+			nativeRoot, goRoot := filepath.Join(world, "native"), filepath.Join(world, "go")
+			environment := []string{"HOME=" + world, "TMT_HOME=" + nativeRoot, "TMT_GO_HOME=" + goRoot,
+				"TMUX_TMPDIR=" + filepath.Join(world, "tmux"), "PATH=" + clitest.ToolPath}
+			for _, command := range []string{"__digest-hook", "__focus-hook"} {
+				for _, worker := range []bool{false, true} {
+					args, expected := []string{command, "agy", "--discover-launch"}, "{}"
+					if worker {
+						args, expected = append(args, "--worker"), ""
+					}
+					out, err := clitest.RunSpec(t.Context(), ports.ProcessSpec{
+						Path: binary.path, Dir: world, Env: environment, Args: args,
+						Stdin: []byte("{}"), Timeout: 4 * time.Second, MaxOut: 4096,
+					})
+					if err != nil || out.ExitCode != 0 || out.Truncated || string(out.Stdout) != expected || len(out.Stderr) != 0 {
+						t.Fatalf("%v: status %d, stdout %q, stderr %q, err %v, want stdout %q", args, out.ExitCode, out.Stdout, out.Stderr, err, expected)
+					}
+				}
+			}
+			for _, root := range []string{nativeRoot, goRoot} {
+				if _, err := os.Lstat(root); !os.IsNotExist(err) {
+					t.Fatalf("empty callback provisioned root %q: %v", root, err)
+				}
+			}
+		})
+	}
+}
+
 func TestPrivateClaudeStopPublishesAndClosesExactContinuation(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
 	defer cancel()
