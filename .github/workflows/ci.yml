@@ -155,8 +155,10 @@ jobs:
           tar -xzf "$RUNNER_TEMP/wasm-bindgen.tar.gz" -C "$RUNNER_TEMP"
           export PATH="$RUNNER_TEMP/wasm-bindgen-0.2.128-x86_64-unknown-linux-musl:$PATH"
           test "$(wasm-bindgen --version)" = "wasm-bindgen 0.2.128"
-          cargo test --locked -p tmt-tui-wasm
-          cargo build --locked -p tmt-tui-wasm --example vector
+          # Share unoptimized native dependencies between the tests and the parity example.
+          native_profile='profile.dev.package."*".opt-level=0'
+          cargo test --locked --config "$native_profile" -p tmt-tui-wasm
+          cargo build --locked --config "$native_profile" -p tmt-tui-wasm --example vector
           CARGO_PATH="${CARGO_HOME:-$HOME/.cargo}"
           RUSTFLAGS="--remap-path-prefix=$CARGO_PATH=/cargo --remap-path-prefix=$PWD=/workspace" cargo rustc --locked --release -p tmt-tui-wasm --target wasm32-unknown-unknown --crate-type cdylib,rlib
           cargo tree --locked -p tmt-tui-wasm --target wasm32-unknown-unknown --edges normal --prefix none > "$RUNNER_TEMP/tmt-renderer-wasm-graph"
