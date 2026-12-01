@@ -58,8 +58,8 @@ func (app application) runAgyHook(ctx context.Context, root home.Root, body []by
 	if isStop && activityOnly && agy.HasSetupStopObserver() {
 		return hookReport{}
 	}
-	managedStart := launch != nil && !isStop && !isPrompt && !isTool
-	claim, probe, failure := app.observeAgyCaller(ctx, root, managedStart)
+	managedPTY := launch != nil && !isStop
+	claim, probe, failure := app.observeAgyCaller(ctx, root, managedPTY)
 	if failure != nil {
 		return hookReport{}
 	}
@@ -246,8 +246,9 @@ func (app application) runAgyHook(ctx context.Context, root home.Root, body []by
 }
 
 // observeAgyCaller mirrors native observed_hook_pane for a scoped PTY
-// SessionStart. Other PTY events and mixed claims cannot select tmux here.
-func (app application) observeAgyCaller(ctx context.Context, root home.Root, managedStart bool) (callerClaim, core.EndpointProbe, *output.Failure) {
+// SessionStart, PreInvocation, or tool event. Other PTY events and mixed
+// claims cannot select tmux here.
+func (app application) observeAgyCaller(ctx context.Context, root home.Root, managedPTY bool) (callerClaim, core.EndpointProbe, *output.Failure) {
 	if app.caller.lookup == nil {
 		return callerClaim{}, core.EndpointProbe{}, identityRequired()
 	}
@@ -262,7 +263,7 @@ func (app application) observeAgyCaller(ctx context.Context, root home.Root, man
 	}
 	tmuxSocket, _ := app.caller.lookup("TMUX")
 	tmuxPane, _ := app.caller.lookup("TMUX_PANE")
-	if !managedStart || id == "" || socket == "" || tmuxSocket != "" || tmuxPane != "" ||
+	if !managedPTY || id == "" || socket == "" || tmuxSocket != "" || tmuxPane != "" ||
 		host.ReadExternalApprovals(root).NamesExternalCaller(app.caller.lookup) {
 		return callerClaim{}, core.EndpointProbe{}, callerPaneMissing()
 	}

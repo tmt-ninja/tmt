@@ -2008,9 +2008,18 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   binding, late startup with context, exact v6 state and launch exit.
   `TestManagedAgyStartupStagesAndFencesExactForeground` pins early stage
   consumption and refuses a mismatched child and unscoped PTY startup.
-  Native refusal diagnostics remain in CLI-29e. Next: match PTY callback
-  proofs for prompts, tools and Stop, then independent PTY and other or
-  nested hosts. Keep Digest handoff admission in CLI-49f.
+  Managed PTY PreInvocation and tool callbacks now reuse that proof and
+  the native `observe_bound_main_event_with` writer boundaries. The first
+  admitted prompt learns a session before a separate prompt transaction.
+  Awaiting callbacks continue only the exact owner and child, and reaping
+  that child settles its continued Running session. The paired
+  `TestManagedAgyPTYPromptAndToolsMatchNative` covers prompt capture and
+  context, continuation, and the separate Waiting/form writes. The storage
+  test refuses pre-admission managed prompts. Initial independent adoption
+  on an empty PTY binding remains open, even when native receives a launch
+  locator. Native refusal diagnostics remain in CLI-29e.
+  Next: managed PTY Stop, then independent PTY and other or nested hosts.
+  Keep Digest handoff admission in CLI-49f.
 - [ ] `CLI-29c`. Agy Stop transcript fallback and usage observations.
   Port the consented bounded transcript and usage-coordinates handoff for
   ordinary and BeforeDigest capture. Reuse GO1-43's queued usage worker.

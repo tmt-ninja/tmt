@@ -13,7 +13,7 @@ import (
 func TestManagedAgyStartupStagesAndFencesExactForeground(t *testing.T) {
 	parallelStorageFixture(t)
 	for _, name := range []string{"early", "conflicting stage", "stale foreground", "late", "first prompt", "reaped",
-		"pty early", "pty stale foreground", "pty late"} {
+		"pty early", "pty stale foreground", "pty late", "pty first prompt"} {
 		t.Run(name, func(t *testing.T) {
 			store, key := piHookFixture(t)
 			scenario, builtin := strings.CutPrefix(name, "pty ")

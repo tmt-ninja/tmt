@@ -466,6 +466,49 @@ func TestReapedCodexSettlesExactLifecycleChanges(t *testing.T) {
 	}
 }
 
+func TestReapedAgySettlesExactContinuedChild(t *testing.T) {
+	owner := core.ProcessIncarnation{PID: 420, StartIdentity: "owner"}
+	child := core.ProcessIncarnation{PID: 421, StartIdentity: "child"}
+	original := core.Binding{
+		ID: "binding", IdentityID: "member", PaneID: "pty_frozen", PanePID: owner.PID,
+		Server: core.ServerEvidence{Host: "pty", ID: "server", Socket: "socket"},
+		Session: core.BindingSessionState{RuntimeState: "running", LaunchOwner: &owner, Runtime: &child,
+			ProviderSessionID: new("previous-session"), LastTransition: new("started")},
+	}
+	for _, tc := range []struct {
+		name, transition string
+		drift            func(*core.Binding)
+	}{
+		{name: "continued clear", transition: "cleared"},
+		{name: "continued end", transition: "ended"},
+		{name: "reused child", transition: "cleared", drift: func(b *core.Binding) {
+			b.Session.Runtime = &core.ProcessIncarnation{PID: child.PID, StartIdentity: "reused"}
+		}},
+		{name: "replaced owner", transition: "ended", drift: func(b *core.Binding) {
+			b.Session.LaunchOwner = &core.ProcessIncarnation{PID: owner.PID, StartIdentity: "replaced"}
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			current := original
+			current.Session.ProviderSessionID = new("next-session")
+			current.Session.LastTransition = &tc.transition
+			want := current
+			if tc.drift != nil {
+				tc.drift(&current)
+				want = original
+			}
+			store := &foregroundEndFixture{current: current}
+			if err := settleReapedForeground(t.Context(), store, original, core.DriverAgy, int(child.PID), nil); err != nil {
+				t.Fatal(err)
+			}
+			if len(store.ends) != 1 || !reflect.DeepEqual(store.ends[0].Expected, want) ||
+				store.ends[0].Owner != owner || store.ends[0].Runtime != child {
+				t.Fatalf("exit proof = %+v, want exact owner and child on %+v", store.ends, want)
+			}
+		})
+	}
+}
+
 func TestPrepareExplicitPiPreservesNativeLaunchOrder(t *testing.T) {
 	world := t.TempDir()
 	executable := filepath.Join(world, "pi")

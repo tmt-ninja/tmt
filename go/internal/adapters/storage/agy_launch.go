@@ -113,7 +113,7 @@ func (r bindingRows) observeManagedAgyStartup(event ports.AgyStartupObservation,
 func (r bindingRows) ContinueAgySession(event ports.AgySessionContinuation) (bool, error) {
 	expected := &event.Target.Binding
 	state := expected.Session
-	if expected.Server.Host != "tmux" || state.RuntimeState != "unknown" || state.LastTransition == nil ||
+	if (expected.Server.Host != "tmux" && expected.Server.Host != "pty") || state.RuntimeState != "unknown" || state.LastTransition == nil ||
 		state.Runtime == nil || *state.Runtime != event.Runtime || state.LaunchOwner == nil || *state.LaunchOwner != event.Owner ||
 		event.Runtime.PID == expected.PanePID || event.Runtime.PID == event.Owner.PID ||
 		!safeTime(event.Owner.PID) || !validStart(event.Owner.StartIdentity) ||

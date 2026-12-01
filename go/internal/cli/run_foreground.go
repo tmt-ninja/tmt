@@ -523,7 +523,8 @@ func settleForeground(ctx context.Context, store ports.Store, binding core.Bindi
 		repo := tx.Bindings()
 		expected := binding
 		codexLifecycle := driver == core.DriverCodex
-		if session.PlainProgram == nil && (codexLifecycle || session.ProviderSessionID == nil) {
+		agyLifecycle := driver == core.DriverAgy
+		if session.PlainProgram == nil && (codexLifecycle || agyLifecycle || session.ProviderSessionID == nil) {
 			current, err := repo.FindByIdentity(binding.IdentityID)
 			if err != nil {
 				return err
@@ -537,6 +538,11 @@ func settleForeground(ctx context.Context, store ports.Store, binding core.Bindi
 					case core.CodexHookCleared, core.CodexHookCompacted, core.CodexHookForked:
 						runningTransition = true
 					}
+				}
+				// Native run_command/run.rs::finish ends the exact owned
+				// child after Agy continues into Running, keeping its key.
+				if agyLifecycle && (transition == "cleared" || transition == "ended") {
+					runningTransition = true
 				}
 				// SessionEnd leaves the exact provider process attached until Wait reaps it.
 				codexEnded := codexLifecycle && observed.RuntimeState == "unknown" && transition == "ended"

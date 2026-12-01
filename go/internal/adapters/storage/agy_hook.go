@@ -91,7 +91,7 @@ func (r bindingRows) ObserveAgyStartup(event ports.AgyStartupObservation) (bool,
 	samePlain := event.Owner == nil && !event.InitialAdoption && !event.FirstPreInvocation &&
 		event.IncumbentEvidence == ports.RuntimeIncumbentUnproved && expected.MatchesSessionlessPlainRuntime(event.Runtime)
 	allowPaneProcess := samePlain || event.InitialAdoption || event.FirstPreInvocation && sameStart
-	scopedPTY := expected.Server.Host == "pty" && event.Owner != nil && !event.FirstPreInvocation &&
+	scopedPTY := expected.Server.Host == "pty" && event.Owner != nil &&
 		!event.InitialAdoption && event.IncumbentEvidence == ports.RuntimeIncumbentUnproved
 	if (expected.Server.Host != "tmux" && !scopedPTY) || !event.IncumbentEvidence.Valid() ||
 		event.Runtime.PID == expected.PanePID && (!allowPaneProcess || expected.PaneIncarnation == nil ||
@@ -370,7 +370,8 @@ func (r bindingRows) readAgyActivity(target ports.AgyHookTarget, owner *core.Pro
 ) (*agyActivityState, error) {
 	expected := &target.Binding
 	session := expected.Session
-	if expected.Server.Host != "tmux" || session.RuntimeState != "running" || !sameOptionalIncarnation(session.LaunchOwner, owner) ||
+	scopedPTY := expected.Server.Host == "pty" && owner != nil
+	if (expected.Server.Host != "tmux" && !scopedPTY) || session.RuntimeState != "running" || !sameOptionalIncarnation(session.LaunchOwner, owner) ||
 		session.PlainProgram != nil || session.Runtime == nil || *session.Runtime != runtime ||
 		session.ProviderSessionID == nil || *session.ProviderSessionID != providerSession ||
 		runtime.PID == expected.PanePID && (owner != nil || expected.PaneIncarnation == nil || *expected.PaneIncarnation != runtime.StartIdentity) ||

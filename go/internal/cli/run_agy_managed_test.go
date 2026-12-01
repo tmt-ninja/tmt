@@ -38,28 +38,42 @@ func TestManagedAgySessionStartReplayMatchesNative(t *testing.T) {
 }
 
 func TestManagedAgyPTYSessionStartMatchesNative(t *testing.T) {
+	checkManagedAgyPTYCallbacks(t, []string{"startup"})
+}
+
+func TestManagedAgyPTYPromptAndToolsMatchNative(t *testing.T) {
+	checkManagedAgyPTYCallbacks(t, []string{"prompt and tools", "failed prompt",
+		"await cleared same", "await resumed next", "await tool form"})
+}
+
+func checkManagedAgyPTYCallbacks(t *testing.T, scenarios []string) {
+	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
 	defer cancel()
 	binaries := t.TempDir()
 	goBinary, fake := filepath.Join(binaries, flavor.Binary), filepath.Join(binaries, "agy")
 	buildPrivateFixture(t, ctx, goBinary, "../../cmd/tmt-go")
 	buildPrivateFixture(t, ctx, fake, "../../test/fixtures/fakeprovider")
-	var goRows string
-	t.Run("Go", func(t *testing.T) {
-		goRows = managedAgyPTYStartup(t, ctx, goBinary, hookLaunchEnv, fake)
-	})
-	t.Run("Rust", func(t *testing.T) {
-		native := os.Getenv("TMT_GO_PARITY_NATIVE")
-		if !flavor.NativeCompatible || native == "" {
-			t.Skip("nativecompat and configured native oracle required")
-		}
-		if rustRows := managedAgyPTYStartup(t, ctx, native, "TMT_LAUNCH_OBSERVATION", fake); rustRows != goRows {
-			t.Fatalf("built-in Antigravity rows differ\nGo:   %s\nRust: %s", goRows, rustRows)
-		}
-	})
+	for _, scenario := range scenarios {
+		t.Run(scenario, func(t *testing.T) {
+			var goRows string
+			t.Run("Go", func(t *testing.T) {
+				goRows = managedAgyPTYCallbacks(t, ctx, goBinary, hookLaunchEnv, fake, scenario)
+			})
+			t.Run("Rust", func(t *testing.T) {
+				native := os.Getenv("TMT_GO_PARITY_NATIVE")
+				if !flavor.NativeCompatible || native == "" {
+					t.Skip("nativecompat and configured native oracle required")
+				}
+				if rustRows := managedAgyPTYCallbacks(t, ctx, native, "TMT_LAUNCH_OBSERVATION", fake, scenario); rustRows != goRows {
+					t.Fatalf("built-in Antigravity rows differ\nGo:   %s\nRust: %s", goRows, rustRows)
+				}
+			})
+		})
+	}
 }
 
-func managedAgyPTYStartup(t *testing.T, ctx context.Context, executable, scope, fake string) string {
+func managedAgyPTYCallbacks(t *testing.T, ctx context.Context, executable, scope, fake, scenario string) string {
 	t.Helper()
 	// Keep Unix socket paths within the native limit on macOS as well.
 	t.Setenv("TMPDIR", "/tmp")
@@ -179,30 +193,27 @@ func managedAgyPTYStartup(t *testing.T, ctx context.Context, executable, scope, 
 			b.launch_owner_start_identity,b.observed_provider_session_id,b.runtime_start_refusal,
 			p.preferred_harness,p.channel,p.remembered_harness,p.provider_session_id,p.driver_state,
 			l.status,l.provider_pid,l.provider_start,l.provider_session,
+			(SELECT count(*) FROM capture_batches),(SELECT count(*) FROM provider_forms),
 			CASE WHEN ? THEN l.step END,CASE WHEN ? THEN l.reason END)
 			FROM bindings b JOIN launch_observations l ON l.binding_id=b.id
 			LEFT JOIN identity_session_preferences p ON p.identity_id=b.identity_id`, scope == hookLaunchEnv, scope == hookLaunchEnv)
 	}
-	refused := func(stage string) {
+	callback := func(stage string) string {
 		t.Helper()
-		before := rawState()
 		send(stage)
 		out := strings.TrimSpace(read(stage))
 		if err := os.Remove(filepath.Join(world, stage)); err != nil {
 			t.Fatal(err)
 		}
+		return out
+	}
+	refused := func(stage string) {
+		t.Helper()
+		before := rawState()
+		out := callback(stage)
 		if got := rawState(); out != "{}" || got != before {
 			t.Fatalf("refused stage %q returned %q or changed durable state: %s", stage, out, got)
 		}
-	}
-	for _, stage := range []string{"managed-forged", "pty-missing-socket", "pty-wrong-socket"} {
-		refused(stage)
-	}
-	columns := []string{"server_start_time", "pane_incarnation"}
-	if scope == hookLaunchEnv {
-		// Native resolves nested host claims. This slice refuses them.
-		refused("pty-mixed")
-		columns = append(columns, "runtime_start_identity")
 	}
 	write := func(query string, args ...any) {
 		t.Helper()
@@ -210,46 +221,52 @@ func managedAgyPTYStartup(t *testing.T, ctx context.Context, executable, scope, 
 			t.Fatal(err)
 		}
 	}
-	for _, column := range columns {
-		original := row("SELECT " + column + " FROM bindings")
-		write("UPDATE bindings SET " + column + "='fixture-drift'")
-		refused("startup")
-		write("UPDATE bindings SET "+column+"=?", original)
-	}
-	// Exercise pre-admission deterministically against the same authenticated
-	// live member and intent. The writer test separately consumes this stage
-	// through AdmitLaunch, including its mismatched-child refusal.
-	write(`UPDATE bindings SET runtime_state='unknown',last_transition=NULL,runtime_pid=NULL,
+	var evidence string
+	if scenario == "startup" {
+		for _, stage := range []string{"managed-forged", "pty-missing-socket", "pty-wrong-socket"} {
+			refused(stage)
+		}
+		columns := []string{"server_start_time", "pane_incarnation"}
+		if scope == hookLaunchEnv {
+			// Native resolves nested host claims. This slice refuses them.
+			refused("pty-mixed")
+			columns = append(columns, "runtime_start_identity")
+		}
+		for _, column := range columns {
+			original := row("SELECT " + column + " FROM bindings")
+			write("UPDATE bindings SET " + column + "='fixture-drift'")
+			refused("startup")
+			write("UPDATE bindings SET "+column+"=?", original)
+		}
+		// Exercise pre-admission deterministically against the same authenticated
+		// live member and intent. The writer test separately consumes this stage
+		// through AdmitLaunch, including its mismatched-child refusal.
+		write(`UPDATE bindings SET runtime_state='unknown',last_transition=NULL,runtime_pid=NULL,
 		runtime_start_identity=NULL,launch_owner_pid=NULL,launch_owner_start_identity=NULL`)
-	send("startup")
-	if got := strings.TrimSpace(read("startup")); got != "{}" {
-		t.Fatalf("staged PTY startup returned context: %q", got)
-	}
-	if err := os.Remove(filepath.Join(world, "startup")); err != nil {
-		t.Fatal(err)
-	}
-	early := row(`SELECT json_array(b.runtime_state,b.runtime_pid,b.launch_owner_pid,b.observed_provider_session_id,
+		if got := callback("startup"); got != "{}" {
+			t.Fatalf("staged PTY startup returned context: %q", got)
+		}
+		early := row(`SELECT json_array(b.runtime_state,b.runtime_pid,b.launch_owner_pid,b.observed_provider_session_id,
 		p.provider_session_id,l.status,l.provider_pid=? AND l.provider_start=?,l.provider_session,
 		l.runtime_mode,l.provider_transition,l.driver_state_version,l.step,l.reason)
 		FROM bindings b JOIN launch_observations l ON l.binding_id=b.id
 		LEFT JOIN identity_session_preferences p ON p.identity_id=b.identity_id`,
-		binding.Session.Runtime.PID, binding.Session.Runtime.StartIdentity)
-	if early != `["unknown",null,null,null,null,"pending",1,"agy-fixture-session","default","started",6,"storage","not_admitted"]` {
-		t.Fatalf("early PTY stage = %s", early)
-	}
-	write(`UPDATE bindings SET runtime_state='running',last_transition='started',runtime_pid=?,runtime_start_identity=?,
+			binding.Session.Runtime.PID, binding.Session.Runtime.StartIdentity)
+		if early != `["unknown",null,null,null,null,"pending",1,"agy-fixture-session","default","started",6,"storage","not_admitted"]` {
+			t.Fatalf("early PTY stage = %s", early)
+		}
+		write(`UPDATE bindings SET runtime_state='running',last_transition='started',runtime_pid=?,runtime_start_identity=?,
 		launch_owner_pid=?,launch_owner_start_identity=?`,
-		binding.Session.Runtime.PID, binding.Session.Runtime.StartIdentity, binding.PanePID, *binding.PaneIncarnation)
-	write(`UPDATE launch_observations SET status='intent',provider_pid=NULL,provider_start=NULL,provider_session=NULL,
+			binding.Session.Runtime.PID, binding.Session.Runtime.StartIdentity, binding.PanePID, *binding.PaneIncarnation)
+		write(`UPDATE launch_observations SET status='intent',provider_pid=NULL,provider_start=NULL,provider_session=NULL,
 		runtime_mode=NULL,provider_transition=NULL,observed_at_ms=NULL,driver_state=NULL,driver_state_version=NULL,
 		step=NULL,reason=NULL,detail=NULL`)
-	send("startup")
-	out := strings.TrimSpace(read("startup"))
-	if !strings.Contains(out, `"injectSteps":[{"systemMessage":{"systemMessage":`) {
-		t.Fatalf("late startup did not return context: %q", out)
-	}
-	out = strings.ReplaceAll(out, string(entry.identity.ID), "fixture-identity")
-	admitted := row(`SELECT json_array(b.runtime_state,b.last_transition,b.runtime_pid=? AND b.runtime_start_identity=?,
+		out := callback("startup")
+		if !strings.Contains(out, `"injectSteps":[{"systemMessage":{"systemMessage":`) {
+			t.Fatalf("late startup did not return context: %q", out)
+		}
+		out = strings.ReplaceAll(out, string(entry.identity.ID), "fixture-identity")
+		admitted := row(`SELECT json_array(b.runtime_state,b.last_transition,b.runtime_pid=? AND b.runtime_start_identity=?,
 		b.launch_owner_pid=? AND b.launch_owner_start_identity=?,b.observed_provider_session_id,
 		p.preferred_harness,p.channel,p.remembered_harness,p.runtime_mode,p.provider_session_id,p.driver_state_version,
 		json_extract(p.driver_state,'$.noStartupIdle.pid')=? AND json_extract(p.driver_state,'$.noStartupIdle.start')=?,
@@ -258,11 +275,16 @@ func managedAgyPTYStartup(t *testing.T, ctx context.Context, executable, scope, 
 		FROM bindings b JOIN identity_session_preferences p ON p.identity_id=b.identity_id
 		JOIN launch_observations l ON l.binding_id=b.id AND l.owner_pid=b.launch_owner_pid
 		AND l.owner_start=b.launch_owner_start_identity`,
-		binding.Session.Runtime.PID, binding.Session.Runtime.StartIdentity, binding.PanePID, *binding.PaneIncarnation,
-		binding.Session.Runtime.PID, binding.Session.Runtime.StartIdentity)
-	const expected = `["running","started",1,1,"agy-fixture-session","agy",0,"agy","default","agy-fixture-session",6,1,{"model":"gemini-2.5-pro-high","noStartupIdle":{"session":"agy-fixture-session"},"observed":{"model":"gemini-2.5-pro-high"}},"admitted",null,null,null]`
-	if admitted != expected {
-		t.Fatalf("late startup rows = %s, want %s", admitted, expected)
+			binding.Session.Runtime.PID, binding.Session.Runtime.StartIdentity, binding.PanePID, *binding.PaneIncarnation,
+			binding.Session.Runtime.PID, binding.Session.Runtime.StartIdentity)
+		const expected = `["running","started",1,1,"agy-fixture-session","agy",0,"agy","default","agy-fixture-session",6,1,{"model":"gemini-2.5-pro-high","noStartupIdle":{"session":"agy-fixture-session"},"observed":{"model":"gemini-2.5-pro-high"}},"admitted",null,null,null]`
+		if admitted != expected {
+			t.Fatalf("late startup rows = %s, want %s", admitted, expected)
+		}
+		evidence = early + "\n" + out + "\n" + admitted
+	} else {
+		evidence = managedAgyPTYActivityEvidence(t, ctx, db, *entry.identity, *binding, scenario, scope != hookLaunchEnv,
+			callback, refused, rawState, row, write)
 	}
 	send("quit")
 	waitForPrivateFake(t, ctx, func() (bool, error) {
@@ -290,7 +312,97 @@ func managedAgyPTYStartup(t *testing.T, ctx context.Context, executable, scope, 
 	if err := supervisor.Wait(); err != nil {
 		t.Fatalf("Agy supervisor exit: %v, stderr: %s", err, diagnostics.String())
 	}
-	return early + "\n" + out + "\n" + admitted + "\n" + ended
+	return evidence + "\n" + ended
+}
+
+func managedAgyPTYActivityEvidence(t *testing.T, ctx context.Context, db *sql.DB,
+	identity core.Identity, binding core.Binding, scenario string, native bool,
+	callback func(string) string, refused func(string), rawState func() string,
+	row func(string, ...any) string, write func(string, ...any),
+) string {
+	t.Helper()
+	if scenario == "prompt and tools" {
+		if !native {
+			// The managed path cannot learn before admission. On native an
+			// entirely empty binding can independently adopt a prompt, which
+			// remains outside this scoped PTY slice.
+			write(`UPDATE bindings SET runtime_state='unknown',last_transition=NULL,runtime_pid=NULL,
+				runtime_start_identity=NULL,launch_owner_pid=NULL,launch_owner_start_identity=NULL`)
+			refused("managed-first")
+			write(`UPDATE bindings SET runtime_state='running',last_transition='started',runtime_pid=?,runtime_start_identity=?,
+				launch_owner_pid=?,launch_owner_start_identity=?`,
+				binding.Session.Runtime.PID, binding.Session.Runtime.StartIdentity, binding.PanePID, *binding.PaneIncarnation)
+		}
+		write("UPDATE bindings SET pane_incarnation='fixture-drift'")
+		refused("managed-first")
+		write("UPDATE bindings SET pane_incarnation=?", *binding.PaneIncarnation)
+		refused("managed-forged-prompt")
+		refused("later-noop")
+	}
+	if scenario == "failed prompt" {
+		write(`CREATE TRIGGER fail_pty_prompt BEFORE INSERT ON capture_batches
+			BEGIN SELECT RAISE(ABORT,'fixture: PTY prompt write failed'); END`)
+	}
+	normalize := func(text string) string { return strings.ReplaceAll(text, string(identity.ID), "fixture-identity") }
+	first := normalize(callback("managed-first"))
+	start := row(`SELECT json_array(b.runtime_state,b.last_transition,b.runtime_pid=? AND b.runtime_start_identity=?,
+		b.launch_owner_pid=? AND b.launch_owner_start_identity=?,b.observed_provider_session_id,
+		p.preferred_harness,p.channel,p.remembered_harness,p.runtime_mode,p.provider_session_id,
+		p.driver_state_version,json_extract(p.driver_state,'$.activity.state'),
+		l.status,(SELECT COUNT(*) FROM capture_batches))
+		FROM bindings b JOIN identity_session_preferences p ON p.identity_id=b.identity_id
+		JOIN launch_observations l ON l.binding_id=b.id AND l.owner_pid=b.launch_owner_pid AND l.owner_start=b.launch_owner_start_identity`,
+		binding.Session.Runtime.PID, binding.Session.Runtime.StartIdentity, binding.PanePID, *binding.PaneIncarnation)
+	if scenario == "failed prompt" {
+		if first != "{}" || start != `["running","resumed",1,1,"agy-fixture-session","agy",0,"agy","default","agy-fixture-session",6,null,"admitted",0]` {
+			t.Fatalf("failed separate prompt returned %q or rolled back the exact learning: %s", first, start)
+		}
+		return first + "\n" + start
+	}
+	if !strings.Contains(first, `"systemMessage"`) || !strings.Contains(first, "fixture-identity") ||
+		start != `["running","resumed",1,1,"agy-fixture-session","agy",0,"agy","default","agy-fixture-session",6,"working","admitted",1]` {
+		t.Fatalf("first prompt output = %q, state = %s", first, start)
+	}
+	captures := func() string {
+		return row(`SELECT json_group_array(json_array(driver,session_id,runtime_pid=?,runtime_start=?,
+			provider_turn,closed_ms IS NULL)) FROM (SELECT * FROM capture_batches ORDER BY closed_ms IS NULL, id)`,
+			binding.Session.Runtime.PID, binding.Session.Runtime.StartIdentity)
+	}
+	if got := captures(); got != `[["agy","agy-fixture-session",1,1,null,1]]` {
+		t.Fatalf("first prompt did not open an exact capture batch: %s", got)
+	}
+	if strings.HasPrefix(scenario, "await ") {
+		preset := func() string { return row("SELECT value FROM identity_metadata WHERE key='resume.launch'") }
+		return first + "\n" + start + "\n" + managedAgyAwaitingEvidence(t, ctx, db, scenario, callback, preset, write)
+	}
+	refused("foreign")
+	now := hookNowMs()
+	write(`INSERT INTO request_attempts(attempt_id,request_id,route_kind,recipient_identity_id,
+		wait_active,status,inject_preamble,cadence_reserved,prepared_at_ms,expires_at_ms,retention_expires_at_ms,
+		message_text,message_bytes,message_expires_at_ms,wake_state,recipient_attention_revision)
+		VALUES ('33333333-3333-4333-8333-333333333333','req_22222222-2222-4222-8222-222222222222','inbox',?,
+		0,'queued',0,0,?,?,?,'pending note',12,?,'sent',1)`, identity.ID, now, now+60_000, now+60_000, now+60_000)
+	promptless := normalize(callback("managed-promptless"))
+	if !strings.Contains(promptless, `"ephemeralMessage"`) || !strings.Contains(promptless, "fixture-identity") ||
+		captures() != `[["agy","agy-fixture-session",1,1,null,0],["agy","agy-fixture-session",1,1,null,1]]` {
+		t.Fatalf("named promptless output or capture = %q %s", promptless, captures())
+	}
+	working := rawState()
+	if out := normalize(callback("later-context")); out != promptless || rawState() != working {
+		t.Fatalf("later Working prompt returned %q or changed rows: %s", out, rawState())
+	}
+	write(`UPDATE identity_session_preferences SET driver_state=json_set(driver_state,'$.activity.state','waiting')`)
+	refused("managed-foreign-later")
+	if !native {
+		refused("managed-forged-later")
+	}
+	if out := normalize(callback("later-waiting")); out != promptless ||
+		row(`SELECT json_extract(driver_state,'$.activity.state') FROM identity_session_preferences`) != "working" ||
+		row("SELECT count(*) FROM capture_batches") != "2" {
+		t.Fatalf("later Waiting prompt returned %q or opened another turn: %s", out, rawState())
+	}
+	return first + "\n" + start + "\n" + promptless + "\n" + captures() + "\n" +
+		managedAgyToolEvidence(t, ctx, db, native, callback, write)
 }
 
 func TestManagedAgyAwaitingContinuationMatchesNative(t *testing.T) {
