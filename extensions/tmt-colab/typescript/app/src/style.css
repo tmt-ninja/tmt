@@ -1992,25 +1992,32 @@ button.discussion-quote:focus-visible {
 /* Comments' caption under the panel's tabs (#7026, mock 1): the thread's position and the bordered
    filter, then the arrows and the thread's Resolve actions at the row's end. */
 .discussion-caption {
+  --colab-discussion-caption-tight-gap: calc(var(--tmt-ui-space-xs) / 2);
+  --colab-discussion-caption-gap: calc(
+    var(--tmt-ui-space-xs) + var(--colab-discussion-caption-tight-gap)
+  );
+  --colab-discussion-caption-height: calc(var(--tmt-ui-space-xl) + 2 * var(--tmt-ui-rule-width));
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 6px;
-  min-height: 26px;
-  --tmt-ui-host-icon-action-size: 26px;
-  --tmt-ui-header-icon-size: 16px;
+  gap: var(--colab-discussion-caption-gap);
+  min-height: var(--colab-discussion-caption-height);
+  --tmt-ui-host-icon-action-size: var(--colab-discussion-caption-height);
+  --tmt-ui-header-icon-size: var(--tmt-ui-space-l);
 }
 .discussion-caption .tmt-ui-menu-trigger {
   min-height: 0;
-  gap: 2px;
-  padding: 3px 6px 3px var(--tmt-ui-space-s);
+  gap: var(--colab-discussion-caption-tight-gap);
+  padding: calc(var(--tmt-ui-space-xs) - var(--tmt-ui-rule-width))
+    var(--colab-discussion-caption-gap) calc(var(--tmt-ui-space-xs) - var(--tmt-ui-rule-width))
+    var(--tmt-ui-space-s);
   border: var(--tmt-ui-rule-width) solid var(--tmt-ui-surface-rule);
-  font-size: 11px;
+  font-size: var(--tmt-ui-caption-size);
   line-height: 1.4;
 }
 .discussion-caption .tmt-ui-menu-trigger > svg {
-  width: 12px;
-  height: 12px;
+  width: var(--tmt-ui-space-m);
+  height: var(--tmt-ui-space-m);
 }
 .discussion-caption-actions {
   display: flex;
@@ -2018,10 +2025,10 @@ button.discussion-quote:focus-visible {
   margin-inline-start: auto;
 }
 .discussion-caption-actions .tmt-ui-action {
-  --tmt-ui-host-action-padding: 2px var(--tmt-ui-space-xs);
-  --tmt-ui-host-action-gap: 2px;
-  --tmt-ui-host-action-size: 11px;
-  --tmt-ui-host-action-min-height: 26px;
+  --tmt-ui-host-action-padding: var(--colab-discussion-caption-tight-gap) var(--tmt-ui-space-xs);
+  --tmt-ui-host-action-gap: var(--colab-discussion-caption-tight-gap);
+  --tmt-ui-host-action-size: var(--tmt-ui-caption-size);
+  --tmt-ui-host-action-min-height: var(--colab-discussion-caption-height);
 }
 .discussion-caption-actions .tmt-ui-icon-action-control {
   color: var(--tmt-ui-color-secondary);
@@ -2030,15 +2037,15 @@ button.discussion-quote:focus-visible {
   opacity: 0.35;
 }
 .discussion-caption-actions .tmt-ui-icon-action-icon > svg {
-  stroke-width: 1.75;
+  stroke-width: var(--tmt-ui-header-icon-stroke);
   stroke-linecap: round;
   stroke-linejoin: round;
 }
 .discussion-separator {
   flex: none;
-  width: 1px;
-  height: 16px;
-  margin: 0 3px;
+  width: var(--tmt-ui-rule-width);
+  height: var(--tmt-ui-space-l);
+  margin: 0 calc(var(--tmt-ui-space-xs) - var(--tmt-ui-rule-width));
   background: var(--tmt-ui-surface-rule);
 }
 
