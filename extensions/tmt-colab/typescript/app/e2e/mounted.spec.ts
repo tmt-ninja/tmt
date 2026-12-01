@@ -827,6 +827,8 @@ test('trusted home manages retention, archive and verified or awaiting deletion'
   const management: { operation: string; pageId: string }[] = [];
   let withheld = false,
     requests = 0;
+  let holdNextListContext = false;
+  let closeStaleListContext: (() => void) | undefined;
   await page.route(`**${mount}api/pages`, (route) =>
     route.fulfill({
       json: {
@@ -845,6 +847,11 @@ test('trusted home manages retention, archive and verified or awaiting deletion'
       const hello = JSON.parse(String(message));
       if (hello.type !== 'hello') return;
       contexts.push(hello.page);
+      if (holdNextListContext && hello.page === other) {
+        holdNextListContext = false;
+        closeStaleListContext = () => socket.close({ code: 1008, reason: 'DENIED' });
+        return;
+      }
       if (!states.has(hello.page) || withheld) {
         socket.close({ code: 1008, reason: 'DENIED' });
         return;
@@ -903,6 +910,7 @@ test('trusted home manages retention, archive and verified or awaiting deletion'
         },
       },
     });
+    if (operation === 'page.delete' && selected.pageId === other) closeStaleListContext?.();
   });
   await page.goto(mount);
   await expect(homeList(page)).toBeVisible();
@@ -1027,6 +1035,11 @@ test('trusted home manages retention, archive and verified or awaiting deletion'
     .click();
   await page.getByRole('menuitem', { name: 'Manage…' }).click();
   await dialog.getByRole('button', { name: 'Delete page…', exact: true }).click();
+  // The list's pending summary refresh picks the last live page. Its membership socket then
+  // loses admission while the delete is acknowledged and the dialog looks for a surviving page.
+  holdNextListContext = true;
+  await page.clock.runFor(2000);
+  await expect.poll(() => !!closeStaleListContext).toBe(true);
   await dialog.getByRole('button', { name: 'Delete page', exact: true }).click();
   await expect(dialog.getByRole('alert')).toContainText(
     'Your machine accepted the deletion, but it is not confirmed yet',

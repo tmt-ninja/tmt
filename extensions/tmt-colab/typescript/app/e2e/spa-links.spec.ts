@@ -483,16 +483,15 @@ test.describe('the door serving the TMT app', () => {
       await expect(page.locator('.colab-route')).toBeVisible();
     });
 
-    test('a Recent card on Home opens its page in the same document', async ({ page }) => {
-      const id = await door!.createPage('Recent page', '<h1>Recent content</h1>');
+    test('a page on the claimed Work Home opens in the same document', async ({ page }) => {
+      const id = await door!.createPage('Work fixture page', '<h1>Work fixture content</h1>');
       await door!.pair(page);
-      const card = page.locator('#home-recent').getByRole('link', { name: 'Recent page' });
-      // Colab records titles in the background after a page-list read; Home lists them then.
-      await page.goto(`${door!.origin}/colab/`);
-      await showAllPages(page);
-      await expect(page.getByText('Recent page').first()).toBeVisible();
+      const home = page.locator('[data-work-home]');
+      const card = home.getByRole('link', { name: 'Work fixture page', exact: true });
+      // Colab claims the shell's Home. Re-read it until the owner has folded the new page summary.
       await expect(async () => {
         await page.goto(`${door!.origin}/`);
+        await expect.poll(() => here(page), { timeout: 2000 }).toBe('/colab/work');
         await expect(card).toBeVisible({ timeout: 1000 });
       }).toPass({ timeout: 20000 });
       // Module links stay stable; the active module adds its own nested pages. The closed menu keeps
