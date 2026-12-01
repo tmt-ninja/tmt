@@ -2110,7 +2110,13 @@ o = "run touch ${marker}"
           .filter((key) => !['colors', 'digest'].includes(key))
           .sort()
       );
-      expect(skill).toContain('- A row has the optional `colors` key');
+      const views = readFileSync(
+        fileURLToPath(
+          new URL('../../../extensions/tmt-ops/skills/tmt-ops/references/views.md', import.meta.url)
+        ),
+        'utf8'
+      );
+      expect(views).toContain('- A row has the optional `colors` key');
       expect(skill).toContain('- A row has the optional `digest` object');
       expect(Object.keys(rows[0].digest).sort()).toEqual([
         'active',

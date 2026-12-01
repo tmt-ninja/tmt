@@ -30,7 +30,7 @@
     "extensions/tmt-ops/rust/tmt-ops/src/board/conversation_checklist/tests/overlay.rs": 1,
     "extensions/tmt-ops/rust/tmt-ops/src/board/discovery/surface.rs": 2,
     "extensions/tmt-ops/rust/tmt-ops/src/board/overview/capture.rs": 1,
-    "extensions/tmt-ops/skills/tmt-ops/SKILL.md": 2,
+    "extensions/tmt-ops/skills/tmt-ops/references/appearance.md": 2,
     "extensions/tmt-remote/rust/tmt-remote/src/reads/tests.rs": 2,
     "rust/Cargo.toml": 1,
     "rust/archive/NATIVE-INSTALL.md": 2,

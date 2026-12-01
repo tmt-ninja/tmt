@@ -51,7 +51,7 @@ in-place reload carries both, including a cleared scope. Noninteractive `ui`
 reuses the existing listing documents: one unique requested squad gives its
 single document, several give `{squads:[...],you}`. Independent `ls --tab`
 projections remain available.
-See [the migration table](../../docs/ui-migration.md) for old-to-new controls.
+See [the migration table](../../../docs/ui-migration.md) for old-to-new controls.
 
 Ordinary canvas, content and chrome inherit the terminal background. The board
 uses shared TMT tokens: `text` for shown tab names, primary counts and
