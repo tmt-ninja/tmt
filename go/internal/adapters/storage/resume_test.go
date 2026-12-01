@@ -158,12 +158,20 @@ func TestResumeFenceSurvivesActivationAndAdmissionRequiresIt(t *testing.T) {
 		editResumeFixture(t, store, "UPDATE identity_metadata SET value=? WHERE identity_id=? AND key='resume.launch'",
 			document, bindingOwnerID)
 	}
+	// Native fences session preferences and resume records only
+	// (binding/session.rs:112 SessionPreferences, launch_observations.rs:251):
+	// a preset-only change is not drift, and the launch replays the preset
+	// current at that time.
 	driftedPreset := strings.Replace(preset, "saved-wrapper", "changed-wrapper", 1)
 	replacePreset(driftedPreset)
-	err := store.Write(t.Context(), func(tx ports.StoreTx) error {
+	if err := store.Write(t.Context(), func(tx ports.StoreTx) error {
 		return tx.Bindings().VerifyResume(*original, core.ResumePlan{})
-	})
-	requireResumeFailure(t, err, "RUNTIME_CONFLICT", "resume_drift")
+	}); err != nil {
+		t.Fatalf("preset-only change refused the resume: %v", err)
+	}
+	if replay := resumeFixtureSnapshot(t, store, bindingOwnerID).ReplayPreset; replay == nil || replay.Executable != "changed-wrapper" {
+		t.Fatalf("replay after a preset-only change = %+v", replay)
+	}
 	replacePreset(preset)
 	reservation := reservationFixture(bindingID1, bindingOwnerID, "%1")
 	var binding *core.Binding
@@ -200,31 +208,14 @@ func TestResumeFenceSurvivesActivationAndAdmissionRequiresIt(t *testing.T) {
 		},
 	}
 	replacePreset(driftedPreset)
-	err = store.Write(t.Context(), func(tx ports.StoreTx) error {
-		_, err := tx.Bindings().CreateLaunchIntent(intent)
-		return err
-	})
-	requireResumeFailure(t, err, "RUNTIME_CONFLICT", "resume_drift")
-	replacePreset(preset)
 	writeBindingTest(t, store, func(tx ports.StoreTx) error {
 		ok, err := tx.Bindings().CreateLaunchIntent(intent)
 		requireBindingChange(t, ok, err, true)
 		return nil
 	})
 	child := core.ProcessIncarnation{PID: 602, StartIdentity: "child"}
-	replacePreset(driftedPreset)
-	err = store.Write(t.Context(), func(tx ports.StoreTx) error {
-		repo := tx.Bindings()
-		observation := ports.LaunchActivityObservation{
-			Expected: *binding, Owner: intent.Owner, Runtime: child, ProviderSession: savedResumeSession,
-			Transition: core.LaunchTransitionResumed, ObservedAtMs: 2600,
-		}
-		ok, err := repo.ObserveLaunchActivity(observation)
-		requireBindingChange(t, ok, err, false)
-		_, err = repo.AdmitLaunch(ports.LaunchAdmission{Intent: intent, Runtime: child, ObservedAtMs: 2600})
-		return err
-	})
-	requireResumeFailure(t, err, "RUNTIME_CONFLICT", "resume_drift")
+	// The launcher records its preset after the spawn (run.rs:747-813), so
+	// admission may follow a preset write; it is not drift.
 	replacePreset(preset)
 	writeBindingTest(t, store, func(tx ports.StoreTx) error {
 		replayedFresh := intent
@@ -236,13 +227,15 @@ func TestResumeFenceSurvivesActivationAndAdmissionRequiresIt(t *testing.T) {
 		return nil
 	})
 	editResumeFixture(t, store, `UPDATE identity_session_preferences SET driver_state='new state' WHERE identity_id=?`, bindingOwnerID)
-	err = store.Write(t.Context(), func(tx ports.StoreTx) error {
+	err := store.Write(t.Context(), func(tx ports.StoreTx) error {
 		_, err := tx.Bindings().AdmitLaunch(ports.LaunchAdmission{Intent: intent, Runtime: child, ObservedAtMs: 2600})
 		return err
 	})
 	requireResumeFailure(t, err, "RUNTIME_CONFLICT", "resume_drift")
 	editResumeFixture(t, store, `UPDATE identity_session_preferences SET driver_state='{"state":"saved"}' WHERE identity_id=?`, bindingOwnerID)
 
+	// The exact resume admits after the launcher rewrote its preset.
+	replacePreset(driftedPreset)
 	writeBindingTest(t, store, func(tx ports.StoreTx) error {
 		repo := tx.Bindings()
 		observation := ports.LaunchActivityObservation{
@@ -281,7 +274,7 @@ func TestResumePresetProjectionAndFence(t *testing.T) {
 	projected := current.LaunchPreset
 	if projected == nil || projected.Executable != "fixture-provider" || projected.Model == nil || *projected.Model != "sonnet" ||
 		projected.Effort != nil || !projected.Associated || len(projected.Env) != 1 || projected.Env["CLAUDE_MINI_PCT"] != "5" ||
-		!current.Selected.HasMatchingPreset || current.Fence == old.Fence ||
+		!current.Selected.HasMatchingPreset || current.Fence != old.Fence ||
 		current.ReplayPreset == nil || current.ReplayPreset.Executable != "fixture-provider" ||
 		current.ReplayPreset.Model == nil || *current.ReplayPreset.Model != "opus" ||
 		current.ResumeModel == nil || *current.ResumeModel != "sonnet" {
@@ -297,7 +290,7 @@ func TestResumePresetProjectionAndFence(t *testing.T) {
 	editResumeFixture(t, store, "UPDATE identity_metadata SET value=? WHERE identity_id=? AND key='resume.launch'",
 		strings.Replace(preset, "CLAUDE_MINI_PCT", "UNSUPPORTED_ENV", 1), bindingOwnerID)
 	rejected := resumeFixtureSnapshot(t, store, bindingOwnerID)
-	if rejected.LaunchPreset != nil || !rejected.Selected.HasMatchingPreset || rejected.Fence == current.Fence ||
+	if rejected.LaunchPreset != nil || !rejected.Selected.HasMatchingPreset || rejected.Fence != current.Fence ||
 		rejected.ReplayPreset == nil || rejected.ReplayPreset.Executable != "retained-wrapper" {
 		t.Fatalf("disallowed env projection = %+v", rejected)
 	}
@@ -306,7 +299,7 @@ func TestResumePresetProjectionAndFence(t *testing.T) {
 		strings.Replace(retainedPreset, savedResumeSession, "unrelated-session", 1), bindingOwnerID)
 	unmatched := resumeFixtureSnapshot(t, store, bindingOwnerID)
 	if unmatched.LaunchPreset != nil || unmatched.ReplayPreset != nil || unmatched.Selected.HasMatchingPreset ||
-		unmatched.Fence == rejected.Fence {
+		unmatched.Fence != rejected.Fence {
 		t.Fatalf("unrelated retained preset = %+v", unmatched)
 	}
 

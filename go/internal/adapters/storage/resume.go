@@ -17,7 +17,9 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 )
 
-const resumeFenceVersion = 1
+// resumeFenceVersion 2 hashes no launch preset rows; a version 1 fence from
+// an older binary is refused as invalid rather than compared.
+const resumeFenceVersion = 2
 
 var errInvalidResumeRow = errors.New("invalid stored resume evidence")
 
@@ -361,8 +363,13 @@ func (r bindingRows) resumeFenceRows(id core.IdentityID, preferencesQuery string
 	return values, nil
 }
 
+// hashResumeFence is native launch_observations.rs:251 preferences_fingerprint
+// scope: identity_session_preferences and identity_resume_records only. The
+// launch preset rows (values[2]) feed the projection but are no part of
+// SessionPreferences (binding/session.rs:112), and the launcher rewrites them
+// after the spawn, so they must not fence admission.
 func hashResumeFence(values [3][][]any) (core.ResumeFence, error) {
-	encoded, err := json.Marshal([]any{"tmt-resume-fence", resumeFenceVersion, values})
+	encoded, err := json.Marshal([]any{"tmt-resume-fence", resumeFenceVersion, values[:2]})
 	if err != nil {
 		return core.ResumeFence{}, err
 	}
