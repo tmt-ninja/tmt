@@ -343,23 +343,58 @@ pub(in crate::storage) fn settle_turn(
 
 /// A capture-only reply's answer is the request's own final (#7126), stored in this
 /// transaction with its retention, flow and attention. The full text is the reply; the capture
-/// keeps its bounded copy as for any capture. The first final wins.
+/// keeps its bounded copy as for any capture. The first final wins. A final that cannot be kept
+/// never undoes the capture's settlement: its writes roll back to a savepoint and the capture
+/// records why, which the request's delivery state shows.
 fn record_replies(
     db: &Connection,
     answered: &[Bound],
     text: &str,
     now: u64,
 ) -> Result<(), StorageError> {
-    let mut records = super::RequestRows(db, None, None, None);
+    use tmt_core::request::CapturedReply;
     for bound in answered.iter().filter(|bound| bound.records_reply) {
-        tmt_core::request::record_captured_final(&mut records, &bound.request, text, now).map_err(
-            |error| match error {
-                tmt_core::request::RequestError::Repository(error) => error,
-                _ => StorageError::new(StorageErrorCode::Unknown, "Captured reply not recorded"),
-            },
-        )?;
+        db.execute_batch("SAVEPOINT captured_reply")
+            .map_err(|error| classify(error, "Open the captured reply savepoint"))?;
+        let mut records = super::RequestRows(db, None, None, None);
+        let outcome =
+            tmt_core::request::record_captured_final(&mut records, &bound.request, text, now);
+        let refusal = match outcome {
+            Ok(CapturedReply::Recorded | CapturedReply::AlreadyAnswered) => None,
+            Ok(CapturedReply::NotRecorded(reason)) => Some(reason),
+            Err(_) => Some("error"),
+        };
+        let close = if refusal.is_some() {
+            "ROLLBACK TO captured_reply; RELEASE captured_reply"
+        } else {
+            "RELEASE captured_reply"
+        };
+        db.execute_batch(close)
+            .map_err(|error| classify(error, "Close the captured reply savepoint"))?;
+        if let Some(reason) = refusal {
+            db.execute(
+                "UPDATE request_passthrough SET reply_refusal=?2 WHERE request_id=?1 AND records_reply=1",
+                params![bound.request, reason],
+            )
+            .map_err(|error| classify(error, "Record why the captured reply was not kept"))?;
+        }
     }
     Ok(())
+}
+
+/// Why an answered capture-only reply's final was not kept as the request's reply (#7126).
+pub(in crate::storage) fn reply_refusal(
+    db: &Connection,
+    request_id: &str,
+) -> Result<Option<String>, StorageError> {
+    db.query_row(
+        "SELECT reply_refusal FROM request_passthrough WHERE request_id=?1",
+        [request_id],
+        |row| row.get(0),
+    )
+    .optional()
+    .map(Option::flatten)
+    .map_err(|error| classify(error, "Read the captured reply refusal"))
 }
 
 /// A capture a turn end is about to settle.

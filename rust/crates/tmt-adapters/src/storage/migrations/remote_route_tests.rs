@@ -25,12 +25,13 @@ const CHILDREN: [&str; 4] = [
 ];
 
 /// Columns later migrations added to those tables: this test is about the schema-65 rebuild.
-const ADDED_LATER: [&str; 5] = [
+const ADDED_LATER: [&str; 6] = [
     "folded",
     "answer_response",
     "phase_at_arrival",
     "prompt_text",
     "records_reply",
+    "reply_refusal",
 ];
 
 const SEED: &str = "

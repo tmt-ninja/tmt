@@ -2061,3 +2061,40 @@ fn a_reply_that_came_first_wins_and_a_turn_without_a_final_leaves_the_request_op
     );
     storage.close().unwrap();
 }
+
+#[test]
+fn a_final_that_cannot_be_kept_still_settles_the_capture_and_says_why() {
+    let (_directory, path, id) = fixture();
+    let mut storage = Storage::open(&path).unwrap();
+    typed_request(&storage, &id, "late", "too late", 1_000);
+    // The request is withdrawn while its turn runs: the final can no longer be its reply.
+    storage
+        .connection()
+        .unwrap()
+        .execute(
+            "UPDATE request_attempts SET withdrawn_at_ms=?2,withdrawal_reason='withdrawn' WHERE request_id=?1",
+            rusqlite::params!["late", now() as i64],
+        )
+        .unwrap();
+    whole_turn(
+        &mut storage,
+        &path,
+        &id,
+        "t1",
+        "too late",
+        Some("an answer"),
+    );
+    assert_eq!(capture(&storage, "late").state, CaptureState::Answered);
+    assert_eq!(reply(&storage, "late"), None);
+    let refusal: Option<String> = storage
+        .connection()
+        .unwrap()
+        .query_row(
+            "SELECT reply_refusal FROM request_passthrough WHERE request_id='late'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(refusal.as_deref(), Some("closed"));
+    storage.close().unwrap();
+}

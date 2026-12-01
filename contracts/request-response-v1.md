@@ -744,6 +744,9 @@ your final message is recorded as the reply. Do not run tmt reply.</tmt-request>
   answered records nothing.
 - `no_answer` leaves the request open. Its capture state says why, and nothing is typed again
   on its own.
+- A final that cannot be kept as the reply (too large for a reply, or the request was closed
+  meanwhile) still settles the capture, and its writes are undone. The request stays open with
+  the delivery reason `reply_not_recorded`.
 - The reply comes from the driver's turn-end hook. If that hook is not installed, `talk`
   refuses with `REPLY_CAPTURE_UNAVAILABLE` before anything is stored, and names the command the
   person runs (`tmt setup <driver>`). TMT never installs it from this path.
@@ -962,6 +965,7 @@ expired unresumed (`talk_hold_expired`). A talk-limit hold (`held_at_talk_limit`
 | `answered_by_folded_turn`   | `answered`    | answered together with the earlier message: it was typed into the running turn                      |
 | `no_turn_started`           | `unconfirmed` | no answer captured: no turn started with this text, the agent may have taken it into a running turn |
 | `turn_ended_without_answer` | `unconfirmed` | no answer captured: the agent's turn ended without a final message                                  |
+| `reply_not_recorded`        | `unconfirmed` | no reply recorded: the agent's turn ended, but its final could not be kept as the reply             |
 | `turn_ended_without_reply`  | `unconfirmed` | no reply yet: the agent's turn ended without one                                                    |
 
 A delivered message has reason `session_not_bound` when its current binding records

@@ -461,6 +461,9 @@ fn what_came_back_outranks_how_the_hand_over_went() {
     // No answer was captured: unconfirmed, and never `working`, however busy the agent is now.
     typed.answer = ReturnedAnswer::NoCapture { bound: false };
     assert_eq!(shown(&typed), ("unconfirmed", "no_turn_started", false));
+    // A capture-only reply whose final could not be kept leaves the request open (#7126).
+    typed.answer = ReturnedAnswer::ReplyNotRecorded;
+    assert_eq!(shown(&typed), ("unconfirmed", "reply_not_recorded", false));
     typed.answer = ReturnedAnswer::NoCapture { bound: true };
     assert_eq!(
         shown(&typed),

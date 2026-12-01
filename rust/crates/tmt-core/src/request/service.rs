@@ -9,7 +9,7 @@ mod history;
 mod lifecycle;
 mod notification;
 mod responses;
-pub use responses::record_captured_final;
+pub use responses::{CapturedReply, record_captured_final};
 mod send_now;
 mod wake;
 mod withdrawal;

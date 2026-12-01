@@ -11,7 +11,7 @@ pub mod inbox;
 pub mod notification;
 pub mod passthrough;
 mod service;
-pub use service::{RequestService, raise_attention, record_captured_final};
+pub use service::{CapturedReply, RequestService, raise_attention, record_captured_final};
 
 use crate::endpoint::ServerEvidence;
 use std::{error::Error, fmt};
