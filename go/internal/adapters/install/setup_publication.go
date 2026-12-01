@@ -31,6 +31,10 @@ func prepareSetupFile(provider guidanceProvider, launcher string, removing, keep
 	if err != nil {
 		return setupFilePlan{}, err
 	}
+	return prepareSetupFileFrom(provider, launcher, removing, keepUsage, before, target)
+}
+
+func prepareSetupFileFrom(provider guidanceProvider, launcher string, removing, keepUsage bool, before []byte, target string) (setupFilePlan, error) {
 	after, stopBefore, err := planSetupDocument(before, provider.agent, launcher, removing, keepUsage)
 	if err != nil {
 		return setupFilePlan{}, err

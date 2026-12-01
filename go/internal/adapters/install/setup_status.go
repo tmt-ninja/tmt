@@ -125,6 +125,10 @@ func readSetupSettings(provider guidanceProvider) ([]byte, error) {
 }
 
 func readSetupSettingsEvidence(provider guidanceProvider) ([]byte, string, error) {
+	return readSetupSettingsForTarget(provider, nil)
+}
+
+func readSetupSettingsForTarget(provider guidanceProvider, checkTarget func(string) error) ([]byte, string, error) {
 	path := provider.settings
 	if info, err := os.Lstat(path); err == nil && info.Mode()&os.ModeSymlink != 0 {
 		link, err := os.Readlink(path)
@@ -137,6 +141,11 @@ func readSetupSettingsEvidence(provider guidanceProvider) ([]byte, string, error
 		resolved, err := filepath.EvalSymlinks(path)
 		if err != nil {
 			return nil, "", fmt.Errorf("Provider settings %s is a symlink to %s, which could not be resolved: %w", path, link, err)
+		}
+		if checkTarget != nil {
+			if err := checkTarget(resolved); err != nil {
+				return nil, "", err
+			}
 		}
 		if info, err := os.Lstat(resolved); err != nil || !info.Mode().IsRegular() || !sys.FileOwnedByEffectiveUser(info) {
 			return nil, "", fmt.Errorf("Provider settings %s resolves to %s, which must be a regular file owned by the current user.", path, resolved)

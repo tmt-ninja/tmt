@@ -2246,7 +2246,15 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   prove the owned bundle digest and required target links before omitting a
   skill offer. Private tests pin prefix drift, frozen and pinned paths,
   linked-path refusal, and equality with the native frozen product plan.
-  Provider offer preparation, negotiation, emission, and apply are pending.
+  Read-only provider offers follow `setup_command/guided/upgrade.rs::plans_with`.
+  They reuse native setup detection paths, the bounded settings reader and
+  the core guide generation digest. Offers include only missing unrecorded
+  guide targets and unrecorded file hooks with exact before/after SHA-256.
+  Occupied or unreadable targets need manual approval. A linked Agy input
+  is inspected only when its destination is another `hooks.json`; other
+  leaves need manual review before any input is read. Private fake homes
+  pin scope order, shared roots, recorded targets, and matching native
+  hook digests. Negotiation, emission, and apply are pending.
   The installed worker shares explicit upgrade's owned-skill
   settlement, following `list_upgrade.rs` and `skills.rs::settle_publication`.
   It pins the elected executable and receipt and holds the product lock

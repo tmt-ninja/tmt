@@ -279,7 +279,7 @@ func OwnedSkillsCurrent(root home.Root, owner string, input []OwnedSkill) (bool,
 		return false, err
 	}
 	roots := detectedOwnedSkillRoots(userHome, cwd)
-	registered, err := readOwnedSkillRootIntent(global)
+	registered, err := readGuideIntentAt(global)
 	if err != nil {
 		return false, err
 	}
@@ -307,7 +307,7 @@ func OwnedSkillsCurrent(root home.Root, owner string, input []OwnedSkill) (bool,
 	return true, nil
 }
 
-func readOwnedSkillRootIntent(global string) ([]string, error) {
+func readGuideIntentAt(global string) ([]string, error) {
 	root, err := openUnlinkedSetupRoot(global)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, nil

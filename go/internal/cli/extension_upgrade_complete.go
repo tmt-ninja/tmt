@@ -92,6 +92,41 @@ func (p *completeExtensionUpgradePlan) frozenMissingVersion(_ context.Context, p
 	return "", errors.New("Installation changed after approval; run tmt upgrade again.")
 }
 
+// prepareCompleteExtensionProviders projects only frozen scope and diagnostics.
+// It shares the setup planner's bounded readers and digest computation.
+func prepareCompleteExtensionProviders(root home.Root, prefix string) []map[string]any {
+	offers, err := install.ReadSetupUpgradeOffers(root, prefix)
+	if err != nil {
+		return []map[string]any{{"provider": "providers", "status": "needsApproval", "selected": false,
+			"message": err.Error(), "hint": "tmt setup"}}
+	}
+	rows := make([]map[string]any, 0, len(offers))
+	for _, offer := range offers {
+		pending := offer.Status == "pending"
+		row := map[string]any{"provider": offer.Provider, "status": offer.Status, "selected": pending, "hint": offer.Hint}
+		if pending {
+			guidance := make([]any, 0, len(offer.Skills))
+			for _, skill := range offer.Skills {
+				guidance = append(guidance, map[string]any{"name": skill.Name, "path": skill.Path})
+			}
+			hooks := make([]any, 0, len(offer.Hooks))
+			for _, hook := range offer.Hooks {
+				var before any
+				if hook.Before != nil {
+					before = *hook.Before
+				}
+				hooks = append(hooks, map[string]any{"path": hook.Path, "launcher": hook.Launcher,
+					"before": before, "after": hook.After, "events": hook.Events, "usage": hook.Usage})
+			}
+			row["skills"], row["hooks"] = guidance, hooks
+		} else {
+			row["message"] = offer.Message
+		}
+		rows = append(rows, row)
+	}
+	return rows
+}
+
 // decodeCompleteExtensionUpgradePlan follows upgrade_all/complete.rs::Plan::parse.
 // The installed part keeps its legacy decoder and v2 adds bounded offer rows.
 func decodeCompleteExtensionUpgradePlan(input []byte) *completeExtensionUpgradePlan {

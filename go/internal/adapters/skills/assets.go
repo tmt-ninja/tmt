@@ -93,6 +93,15 @@ func Install(root home.Root) (string, error) {
 	return path, nil
 }
 
+// BundledSourceRoot returns the current guide generation without materializing it.
+func BundledSourceRoot(root home.Root) (string, error) {
+	generation, _, err := bundledGeneration()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(root.Dir, assets, generation), nil
+}
+
 func bundledGeneration() (string, [len(names)][]byte, error) {
 	digest := sha256.New()
 	var content [len(names)][]byte

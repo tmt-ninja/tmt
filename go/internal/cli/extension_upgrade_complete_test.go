@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -15,6 +16,7 @@ import (
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/install"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/release"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/skills"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/home"
@@ -363,5 +365,185 @@ func TestPrepareCompleteExtensionProductsObservesPrefixOnce(t *testing.T) {
 	if len(plan.installed.Products) != 0 || len(plan.installed.Pending) != 0 || len(plan.missing) != 4 ||
 		plan.missing[0]["product"] != "ops" || plan.missing[0]["status"] != "pending" {
 		t.Fatalf("v2 offers mixed two inventories: %+v", plan)
+	}
+}
+
+func TestPrepareCompleteExtensionProvidersPrivateScope(t *testing.T) {
+	world, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	env := installProviderFixture(t, world)
+	root := home.Root{Dir: filepath.Join(env["HOME"], "state")}
+	for key, value := range env {
+		t.Setenv(key, value)
+	}
+	makeFile := func(path, body string, mode os.FileMode) {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(body), mode); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, name := range []string{"claude", "codex"} {
+		makeFile(filepath.Join(env["PATH"], name), "#!/bin/sh\nexit 99\n", 0755)
+	}
+	makeFile(filepath.Join(env["PATH"], "opencode"), "not executable", 0644)
+	claude := filepath.Join(env["CLAUDE_CONFIG_DIR"], "settings.json")
+	codex := filepath.Join(env["CODEX_HOME"], "hooks.json")
+	const existing = "{\n  \"permissions\": {\"allow\": [\"Bash\"]}\n}\n"
+	makeFile(claude, existing, 0600)
+	if err := os.MkdirAll(filepath.Join(env["HOME"], ".gemini"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(env["PI_CODING_AGENT_DIR"], 0700); err != nil {
+		t.Fatal(err)
+	}
+	prefix := env["PREFIX"]
+	launcher := filepath.Join(prefix, "bin", flavor.Binary)
+
+	// The registered missing target is outside this new scope. The exact
+	// current link is already satisfied even without a registry entry.
+	claudeSkills := filepath.Join(env["CLAUDE_CONFIG_DIR"], "skills")
+	registered := filepath.Join(claudeSkills, "tmt-inbox")
+	makeFile(filepath.Join(root.Dir, "skill-installations.json"), fmt.Sprintf(`{"version":1,"targets":[%q]}`, registered), 0600)
+	source, err := skills.BundledSourceRoot(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(claudeSkills, 0700); err != nil {
+		t.Fatal(err)
+	}
+	coreLink := filepath.Join(claudeSkills, "tmt")
+	if err := os.Symlink(filepath.Join(source, "tmt"), coreLink); err != nil {
+		t.Fatal(err)
+	}
+	prepare := func() []map[string]any {
+		t.Helper()
+		before := snapshotInstallFixture(t, world)
+		got := prepareCompleteExtensionProviders(root, prefix)
+		if !reflect.DeepEqual(before, snapshotInstallFixture(t, world)) {
+			t.Fatal("provider preview changed the private fixture")
+		}
+		return got
+	}
+	before := prepare()
+	var providers []any
+	for _, row := range before {
+		providers = append(providers, row["provider"])
+	}
+	if !reflect.DeepEqual(providers, []any{"claude", "codex", "pi", "opencode"}) {
+		t.Fatalf("provider ordering, detection or shared scope deduplication: %+v", before)
+	}
+	if len(before[0]["skills"].([]any)) != 0 || len(before[1]["skills"].([]any)) != 2 ||
+		len(before[2]["skills"].([]any)) != 2 || len(before[2]["hooks"].([]any)) != 0 ||
+		before[3]["status"] != "skipped" || before[3]["message"] != "it is not executable" {
+		t.Fatalf("unexpected skill-only and occupied scopes: %+v", before)
+	}
+	for i, settings := range []string{claude, codex} {
+		hooks := before[i]["hooks"].([]any)
+		if len(hooks) != 1 {
+			t.Fatalf("provider has no exact hook scope: %+v", before[i])
+		}
+		hook := hooks[0].(map[string]any)
+		if hook["path"] != settings || hook["launcher"] != launcher || hook["usage"] != true ||
+			len(hook["after"].(string)) != 64 || !strings.Contains(hook["events"].(string), "Stop (context usage") {
+			t.Fatalf("unexpected hook scope: %+v", hook)
+		}
+		if i == 0 && hook["before"] != fmt.Sprintf("%x", sha256.Sum256([]byte(existing))) || i == 1 && hook["before"] != nil {
+			t.Fatalf("unexpected before digest: %+v", hook)
+		}
+	}
+
+	compareNative := func(want []map[string]any) {
+		t.Helper()
+		if native := os.Getenv("TMT_GO_PARITY_NATIVE"); flavor.NativeCompatible && native != "" {
+			executable, err := os.ReadFile(native)
+			if err != nil {
+				t.Fatal(err)
+			}
+			core := launcher
+			if _, err := os.Lstat(core); os.IsNotExist(err) {
+				core = writeExtensionPlanRelease(t, prefix, "cli", flavor.Binary, "", executable)
+			}
+			env["TMT_HOME"] = root.Dir
+			for _, name := range []string{"HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy"} {
+				env[name] = "http://127.0.0.1:1"
+			}
+			env["NO_PROXY"], env["no_proxy"] = "", ""
+			environment := tmuxtest.GuardEnv()
+			for key, value := range env {
+				environment = append(environment, key+"="+value)
+			}
+			state := snapshotInstallFixture(t, world)
+			got, err := clitest.RunSpec(t.Context(), ports.ProcessSpec{
+				Path: core, Dir: world, Env: environment,
+				Args:  []string{"__native-upgrade-extensions", "--complete", "--plan", "--progress", "--json"},
+				Stdin: []byte(completePlanFixture(emptyExtensionPlan, "", "")), Timeout: 8 * time.Second, MaxOut: extensionUpgradePlanLimit,
+			})
+			if err != nil || got.ExitCode != 0 || got.Truncated || string(got.Stderr) != "{\"upgradePlan\":2}\n" {
+				t.Fatalf("native provider plan = %s %s (%v, exit %d)", got.Stdout, got.Stderr, err, got.ExitCode)
+			}
+			plan := decodeCompleteExtensionUpgradePlan(got.Stdout)
+			if plan == nil || !reflect.DeepEqual(plan.providers, want) || !reflect.DeepEqual(state, snapshotInstallFixture(t, world)) {
+				t.Fatalf("Go provider scope = %+v\nNative provider scope = %s", want, got.Stdout)
+			}
+		}
+	}
+	compareNative(before)
+
+	record := filepath.Join(root.Dir, "setup-record.json")
+	makeFile(record, fmt.Sprintf(`{"version":1,"hooks":[{"driver":"claude","settings":%q,"launcher":%q,"usage":false}]}`, claude, launcher), 0600)
+	rows := prepare()
+	if len(rows) != 3 || rows[0]["provider"] != "codex" {
+		t.Fatalf("already-recorded Claude appeared as new scope: %+v", rows)
+	}
+	if err := os.Remove(coreLink); err != nil {
+		t.Fatal(err)
+	}
+	makeFile(coreLink, "private foreign entry", 0600)
+	makeFile(codex, "{invalid", 0600)
+	rows = prepare()
+	if len(rows) != 5 || rows[0]["status"] != "needsApproval" ||
+		rows[0]["message"] != "An unrecorded provider skill target is occupied; review setup manually." ||
+		rows[1]["status"] != "needsApproval" || rows[1]["hooks"] != nil || rows[1]["skills"] != nil ||
+		rows[2]["provider"] != "gemini" || rows[2]["status"] != "pending" || len(rows[2]["hooks"].([]any)) != 0 {
+		t.Fatalf("manual approval and config-only guidance lost exact ownership: %+v", rows)
+	}
+
+	makeFile(filepath.Join(env["PATH"], "agy"), "#!/bin/sh\nexit 99\n", 0755)
+	agySettings := filepath.Join(env["HOME"], ".gemini", "config", "hooks.json")
+	if err := os.MkdirAll(filepath.Dir(agySettings), 0700); err != nil {
+		t.Fatal(err)
+	}
+	const shared = "{\"fixture\":true}\n"
+	sharedHooks := filepath.Join(world, "shared", "hooks.json")
+	makeFile(sharedHooks, shared, 0600)
+	if err := os.Symlink(sharedHooks, agySettings); err != nil {
+		t.Fatal(err)
+	}
+	rows = prepare()
+	if len(rows) != 6 || rows[3]["provider"] != "agy" || rows[3]["status"] != "pending" {
+		t.Fatalf("native Agy hook scope missing: %+v", rows)
+	}
+	hook := rows[3]["hooks"].([]any)[0].(map[string]any)
+	if hook["path"] != agySettings || hook["before"] != fmt.Sprintf("%x", sha256.Sum256([]byte(shared))) {
+		t.Fatalf("Agy settings scope or source digest changed: %+v", hook)
+	}
+	compareNative(rows)
+	if err := os.Remove(agySettings); err != nil {
+		t.Fatal(err)
+	}
+	offScope := filepath.Join(world, "auth.json")
+	makeFile(offScope, "synthetic-credential-fixture", 0600)
+	if err := os.Symlink(offScope, agySettings); err != nil {
+		t.Fatal(err)
+	}
+	rows = prepare()
+	if len(rows) != 6 || rows[3]["provider"] != "agy" || rows[3]["status"] != "needsApproval" ||
+		rows[3]["message"] != "The linked settings target is outside the upgrade preview scope; review setup manually." {
+		t.Fatalf("unexpected output for off-scope linked input: %+v", rows)
 	}
 }
