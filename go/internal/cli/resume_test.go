@@ -425,7 +425,7 @@ func TestResumePreparationReplaysSavedSettingsWithoutChangingParent(t *testing.T
 	}
 	run := func(inv invocation, path string, args []string) ports.ProcessSpec {
 		t.Helper()
-		plan, failure := prepareExactResume(t.Context(), root, inv, &snapshot, core.ResumePlan{})
+		plan, failure := prepareExactResume(t.Context(), root, inv, &snapshot, core.ResumePlan{}, io.Discard)
 		if failure != nil || plan.command.Path != path || !slices.Equal(plan.command.Args, args) {
 			t.Fatalf("resume launch = %+v, failure = %+v", plan.command, failure)
 		}
@@ -452,7 +452,7 @@ func TestResumePreparationReplaysSavedSettingsWithoutChangingParent(t *testing.T
 	snapshot.ReplayPreset.Executable = "./fixture-wrapper"
 	run(invocation{}, dir+"/./fixture-wrapper", []string{"--resume", session, "--model", presetModel, "--effort", effort})
 	snapshot.ReplayPreset.Executable = "./missing-wrapper"
-	if _, failure := prepareExactResume(t.Context(), root, invocation{}, &snapshot, core.ResumePlan{}); failure == nil || failure.Code != "LAUNCH_FAILED" {
+	if _, failure := prepareExactResume(t.Context(), root, invocation{}, &snapshot, core.ResumePlan{}, io.Discard); failure == nil || failure.Code != "LAUNCH_FAILED" {
 		t.Fatalf("missing saved executable fallback: %+v", failure)
 	}
 	snapshot.LaunchPreset = &core.ResumeLaunchPreset{

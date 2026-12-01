@@ -9,7 +9,6 @@ import (
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
 	"github.com/tmt-ninja/tmt/go/internal/core"
-	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/output"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
@@ -100,14 +99,10 @@ func (app application) prepareRecordedSwitch(ctx context.Context, root home.Root
 	if failure != nil {
 		return runPlan{}, failure
 	}
-	if choice.ReplayPreset == nil {
-		// run.rs:318, before the channel and the move.
-		_ = warn(stderr, flavor.Binary+": no launch preset is associated with this session; using its registered driver command.")
-	}
 	// run.rs:400-413: the channel preflight runs before the move; its failure
 	// keeps resumeChannelFailure's remedy, and only a channel that would be
 	// used is refused, since a handoff cannot travel through it.
-	plan, failure := prepareExactResume(ctx, root, inv, choice, selected)
+	plan, failure := prepareExactResume(ctx, root, inv, choice, selected, stderr)
 	if failure != nil {
 		return runPlan{}, failure
 	}

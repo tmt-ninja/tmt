@@ -53,9 +53,10 @@ func TestResumeChannelPolicyMatchesNative(t *testing.T) {
 	results := map[string]map[string]string{}
 	for _, rt := range runtimes {
 		results[rt.name] = map[string]string{
-			"claude":       resumeChannelOutcome(t, ctx, rt.executable, rt.rootKey, bin, claudeFake, "", ""),
-			"codex":        resumeChannelOutcome(t, ctx, rt.executable, rt.rootKey, bin, codexFake, "--no-channel", ""),
-			"codex exited": resumeChannelOutcome(t, ctx, rt.executable, rt.rootKey, bin, codexFake, "--no-channel", "1"),
+			"claude":              resumeChannelOutcome(t, ctx, rt.executable, rt.rootKey, bin, claudeFake, "", ""),
+			"codex":               resumeChannelOutcome(t, ctx, rt.executable, rt.rootKey, bin, codexFake, "--no-channel", ""),
+			"codex exited":        resumeChannelOutcome(t, ctx, rt.executable, rt.rootKey, bin, codexFake, "--no-channel", "1"),
+			"claude unassociated": resumeChannelOutcome(t, ctx, rt.executable, rt.rootKey, bin, claudeFake, "--no-channel", "forget"),
 		}
 		t.Logf("%s: %v", rt.name, results[rt.name])
 	}
@@ -71,6 +72,11 @@ func TestResumeChannelPolicyMatchesNative(t *testing.T) {
 	if got := results["go"]["codex exited"]; !strings.HasPrefix(got, "status=0 ") || !strings.HasSuffix(got, " channel=0") {
 		t.Fatalf("Go --no-channel resume whose provider exits at once = %s", got)
 	}
+	// GO1-15 step 3: a resumed session with no launch preset launches the
+	// registered driver command with native's run.rs:312-319 warning.
+	if got := results["go"]["claude unassociated"]; got != "status=0 warning: <tmt>: no launch preset is associated with this session; using its registered driver command. channel=0" {
+		t.Fatalf("Go resume of a Claude session without its launch preset = %s", got)
+	}
 	if native, ok := results["native"]; ok {
 		for provider, got := range results["go"] {
 			if native[provider] != got {
@@ -85,7 +91,8 @@ func TestResumeChannelPolicyMatchesNative(t *testing.T) {
 // flags and returns the resume status, stderr and recorded choice.
 //
 // exitAtResume "1" makes the fake exit as soon as it is resumed, so the
-// resumed launch ends before admission.
+// resumed launch ends before admission; "forget" first removes the launch
+// preset with the runtime's own resume --forget-launch.
 func resumeChannelOutcome(t *testing.T, ctx context.Context, executable, rootKey, bin, fake, flags, exitAtResume string) string {
 	t.Helper()
 	provider := filepath.Base(fake)
@@ -213,13 +220,20 @@ IFS= read -r keep
 		}
 	}
 	prepareSavedResumeChannel(t, ctx, root, env, executable)
+	if exitAtResume == "forget" {
+		cmd := exec.CommandContext(ctx, executable, "resume", "--forget-launch", "Worker")
+		cmd.Env = clitest.RequireEnvironment(t, env)
+		if out, err := clitest.Output(cmd); err != nil {
+			t.Fatalf("forget the launch preset: %v %s", err, out)
+		}
+	}
 	if err := os.Remove(filepath.Join(fixture, ready)); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(gate, nil, 0600); err != nil {
 		t.Fatal(err)
 	}
-	if flags != "" && exitAtResume == "" {
+	if flags != "" && exitAtResume != "1" {
 		// The plain resumed provider starts; once its foreground is admitted
 		// (where an explicit choice is recorded), end it like the first run.
 		wait(filepath.Join(fixture, ready))
