@@ -12,7 +12,6 @@ import (
 	"unicode/utf8"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/install"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
 	"github.com/tmt-ninja/tmt/go/internal/clistyle"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
@@ -123,14 +122,14 @@ type upgradeSkillsReport struct {
 	Warning map[string]string `json:"warning,omitempty"`
 }
 
-func observeUpgradeSkills(ctx context.Context, active string) *upgradeSkillsReport {
+func observeUpgradeSkills(ctx context.Context, runner ports.Process, active string) *upgradeSkillsReport {
 	root, failure := adapterRoot()
 	if failure != nil {
 		report := emptyUpgradeSkills()
 		report.setWarning(failure.Message)
 		return report
 	}
-	return runUpgradeSkills(ctx, process.Runner{}, root, active)
+	return runUpgradeSkills(ctx, runner, root, active)
 }
 
 func emptyUpgradeSkills() *upgradeSkillsReport {

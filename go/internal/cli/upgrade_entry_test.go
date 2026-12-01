@@ -3,16 +3,21 @@ package cli
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/install"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/release"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
@@ -416,5 +421,249 @@ func TestNativeSchemaExport(t *testing.T) {
 		if _, err := os.Lstat(filepath.Join(world, name)); !errors.Is(err, os.ErrNotExist) {
 			t.Errorf("export touched %s: %v", name, err)
 		}
+	}
+}
+
+type fixtureCoreUpgradeSource struct {
+	metadata func() (release.NativeUpgradeMetadata, error)
+	acquire  func() (release.NativeCandidate, error)
+}
+
+func (s fixtureCoreUpgradeSource) Metadata(context.Context, release.NativeChannel, string, string) (release.NativeUpgradeMetadata, error) {
+	return s.metadata()
+}
+
+func (s fixtureCoreUpgradeSource) Acquire(context.Context, release.NativeUpgradeMetadata, func(release.NativeProgress)) (release.NativeCandidate, error) {
+	return s.acquire()
+}
+
+func TestPublicUpgradeComposesOnlyConsentedInstalledExtensions(t *testing.T) {
+	if flavor.Trial {
+		t.Skip("the trial refuses before installation inspection")
+	}
+	blockPublishedExtensionTransportForTests()
+	original := defaultCoreUpgradeSource
+	defaultCoreUpgradeSource = func() *release.NativeSource { panic("test entered default Core acquisition") }
+	t.Cleanup(func() { defaultCoreUpgradeSource = original })
+
+	const previous, selected = "1.2.3-alpha.4", "1.2.3-alpha.5"
+	executable := buildExtensionPlanCore(t)
+	target, ok := release.NativeTarget(runtime.GOOS, runtime.GOARCH)
+	if !ok {
+		t.Fatal("unsupported fixture target")
+	}
+	archiveName := "tmt-cli-" + target + ".tar.gz"
+	world, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	manifest, archive := privateExtensionArchive(t, "cli", archiveName, target, selected, "", map[string]string{"tmt": string(executable)})
+	manifestPath := filepath.Join(world, "dist-manifest.json")
+	archivePath := filepath.Join(world, archiveName)
+	for path, data := range map[string][]byte{manifestPath: manifest, archivePath: archive} {
+		if err := os.WriteFile(path, data, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	candidate, err := release.VerifyNativeTransfer(archivePath, manifestPath, release.NativeReleaseEvidence{
+		Version: selected, Channel: release.NativeAlpha, Target: target, ArchiveName: archiveName, ReleaseID: 52,
+		ArchiveSHA256: fmt.Sprintf("%x", sha256.Sum256(archive)), ManifestSHA256: fmt.Sprintf("%x", sha256.Sum256(manifest)),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for _, tc := range []struct {
+		name, product, status           string
+		yes, drift, failCore, uncertain bool
+	}{
+		{name: "noninteractive refusal", product: "ops", status: "consentRequired"},
+		{name: "installed apply", product: "ops", status: "changed", yes: true},
+		{name: "target drift", product: "extensions", status: "failed", yes: true, drift: true},
+		{name: "Core acquisition failure", yes: true, failCore: true},
+		{name: "uncertain apply", product: "ops", status: "failed", yes: true, uncertain: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			stage := t.TempDir()
+			stage, err := filepath.EvalSymlinks(stage)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for key, value := range installProviderFixture(t, stage) {
+				t.Setenv(key, value)
+			}
+			t.Setenv("TMPDIR", stage)
+			prefix := filepath.Join(stage, "managed")
+			launcher := writeExtensionPlanRelease(t, prefix, "cli", flavor.Binary, "", executable)
+			ops := writeExtensionPlanRelease(t, prefix, "ops", "tmt-ops", "", []byte("private predecessor"))
+			old, err := install.InspectNativeInstallation(launcher)
+			if err != nil {
+				t.Fatal(err)
+			}
+			opsTree := filepath.Join(prefix, "lib", "tmt-ops")
+			opsBefore := snapshotInstallFixture(t, opsTree)
+			var calls []string
+			var plan []byte
+			child := application{
+				extensionLatest: func(_ context.Context, product string, channel release.NativeChannel) (string, error) {
+					calls = append(calls, "extension metadata")
+					if product != "ops" || channel != release.NativeAlpha {
+						t.Fatalf("extension discovery %s %s", product, channel)
+					}
+					return selected, nil
+				},
+				extensionAcquire: func(_ context.Context, product string, channel release.NativeChannel, exact, gotTarget string,
+					_ func(release.NativeProgress), checks release.ExtensionArchiveChecks) (release.NativeReleaseEvidence, error) {
+					calls = append(calls, "extension acquire")
+					if product != "ops" || channel != release.NativeAlpha || exact != selected || gotTarget != target {
+						t.Fatalf("extension acquisition %s %s %s %s", product, channel, exact, gotTarget)
+					}
+					name := "tmt-ops-" + target + ".tar.gz"
+					manifest, archive := privateOpsExtensionArchive(t, name, target, selected, "")
+					evidence := release.NativeReleaseEvidence{Version: exact, Channel: channel, Target: gotTarget, ArchiveName: name, ReleaseID: 53,
+						ArchiveSHA256: fmt.Sprintf("%x", sha256.Sum256(archive)), ManifestSHA256: fmt.Sprintf("%x", sha256.Sum256(manifest))}
+					return evidence, checks.Verify(evidence, manifest, archive)
+				},
+			}
+			app := application{
+				hookFlusherExecutable: launcher,
+				upgradeSource: fixtureCoreUpgradeSource{
+					metadata: func() (release.NativeUpgradeMetadata, error) {
+						calls = append(calls, "Core metadata")
+						return release.NativeUpgradeMetadata{Version: selected, Channel: release.NativeAlpha}, nil
+					},
+					acquire: func() (release.NativeCandidate, error) {
+						calls = append(calls, "Core acquire")
+						if tc.failCore {
+							return release.NativeCandidate{}, errors.New("private acquisition refusal")
+						}
+						return candidate, nil
+					},
+				},
+				upgradeRunner: extensionTestRunner(func(ctx context.Context, spec ports.ProcessSpec) (ports.Bounded, error) {
+					if spec.Args[0] == "__native-install" {
+						rel, err := filepath.Rel(stage, spec.Path)
+						if err != nil || !filepath.IsLocal(rel) || !strings.HasPrefix(rel, "tmt-upgrade-") ||
+							filepath.Base(spec.Path) != "tmt" || filepath.Base(filepath.Dir(spec.Path)) != "candidate" {
+							t.Fatalf("handoff escaped private stage: %s", spec.Path)
+						}
+						return clitest.RunSpec(ctx, spec)
+					}
+					if spec.Args[0] != "__native-upgrade-extensions" {
+						active, err := filepath.EvalSymlinks(launcher)
+						if err != nil || spec.Path != active || active == old.Executable() {
+							t.Fatalf("advisory worker did not use the activated Core: %s (%v)", spec.Path, err)
+						}
+						return clitest.RunSpec(ctx, spec)
+					}
+					switch {
+					case len(spec.Stdin) == 0:
+						calls = append(calls, "preview")
+						if spec.Path != old.Executable() || !slices.Contains(spec.Args, "--plan") {
+							t.Fatalf("preview worker: %q %v", spec.Path, spec.Args)
+						}
+					case slices.Contains(spec.Args, "--plan"):
+						calls = append(calls, "revalidate")
+						if !bytes.Equal(spec.Stdin, plan) {
+							t.Fatalf("revalidation received a changed plan: %s", spec.Stdin)
+						}
+					default:
+						calls = append(calls, "apply")
+						if !slices.Contains(spec.Args, "--yes") {
+							t.Fatalf("apply missing consent: %v", spec.Args)
+						}
+						if tc.uncertain {
+							return ports.Bounded{}, errors.New("private worker completion unknown")
+						}
+					}
+					active, err := filepath.EvalSymlinks(launcher)
+					if err != nil || spec.Path != active || len(spec.Stdin) != 0 && spec.Path == old.Executable() {
+						t.Fatalf("extension worker did not use the elected Core: %s (%v)", spec.Path, err)
+					}
+					input, err := os.CreateTemp(stage, "worker-input-")
+					if err != nil {
+						t.Fatal(err)
+					}
+					defer os.Remove(input.Name())
+					defer input.Close()
+					if _, err := input.Write(spec.Stdin); err != nil {
+						t.Fatal(err)
+					}
+					if _, err := input.Seek(0, io.SeekStart); err != nil {
+						t.Fatal(err)
+					}
+					child.stdin, child.hookFlusherExecutable = input, active
+					var stdout, stderr bytes.Buffer
+					exit := child.run(ctx, spec.Args, &stdout, &stderr)
+					if len(spec.Stdin) == 0 {
+						plan = bytes.Clone(stdout.Bytes())
+					} else if tc.drift && slices.Contains(spec.Args, "--plan") {
+						return ports.Bounded{
+							Stdout: bytes.Replace(stdout.Bytes(), []byte(selected), []byte("1.2.3-alpha.6"), 1),
+							Stderr: stderr.Bytes(), ExitCode: exit,
+						}, nil
+					}
+					if spec.ObserveStderr != nil {
+						spec.ObserveStderr(stderr.Bytes())
+					}
+					return ports.Bounded{Stdout: stdout.Bytes(), Stderr: stderr.Bytes(), ExitCode: exit}, nil
+				}),
+			}
+			args := []string{"upgrade", "--json"}
+			if tc.yes {
+				args = append(args, "--yes")
+			}
+			var stdout, stderr bytes.Buffer
+			status := app.run(t.Context(), args, &stdout, &stderr)
+			var result struct {
+				Version  string
+				Changed  bool
+				Products []struct {
+					Product, Status, Version, AvailableVersion, Hint string
+					Error                                            *upgradeFailure
+				}
+			}
+			if err := json.Unmarshal(stdout.Bytes(), &result); err != nil || stderr.Len() != 0 {
+				t.Fatalf("upgrade exit %d, stdout %s, stderr %s: %v", status, &stdout, &stderr, err)
+			}
+			wantCalls := []string{"Core metadata", "preview", "extension metadata", "Core acquire"}
+			if tc.yes && !tc.failCore {
+				wantCalls = append(wantCalls, "revalidate")
+				if !tc.drift {
+					wantCalls = append(wantCalls, "apply")
+					if !tc.uncertain {
+						wantCalls = append(wantCalls, "extension acquire")
+					}
+				}
+			}
+			if !slices.Equal(calls, wantCalls) {
+				t.Fatalf("upgrade order %v, want %v, report %s", calls, wantCalls, &stdout)
+			}
+			if tc.failCore {
+				if status != 1 || result.Changed || len(result.Products) != 1 || result.Products[0].Status != "failed" {
+					t.Fatalf("failed Core result: %d %s", status, &stdout)
+				}
+			} else {
+				if status != 0 || !result.Changed || result.Version != selected || len(result.Products) != 2 {
+					t.Fatalf("successful Core result: %d %s", status, &stdout)
+				}
+				row := result.Products[1]
+				if row.Product != tc.product || row.Status != tc.status ||
+					tc.status == "consentRequired" && (row.Version != previous || row.AvailableVersion != selected || row.Hint != flavor.Binary+" upgrade --yes") ||
+					tc.status == "failed" && (row.Error == nil || row.Error.Code != "EXTENSION_UPGRADE_FAILED") ||
+					tc.status == "changed" && row.Version != selected {
+					t.Fatalf("unexpected extension result: %s", &stdout)
+				}
+			}
+			if tc.status == "changed" {
+				active, err := filepath.EvalSymlinks(ops)
+				evidence, readErr := os.ReadFile(filepath.Join(filepath.Dir(active), "receipt.json"))
+				if err != nil || readErr != nil || !bytes.Contains(evidence, []byte(selected)) || !bytes.Contains(evidence, []byte("github-release")) {
+					t.Fatalf("extension was not activated from selected archive: %s (%v, %v)", evidence, err, readErr)
+				}
+			} else if !reflect.DeepEqual(opsBefore, snapshotInstallFixture(t, opsTree)) {
+				t.Fatal("extension changed without a confirmed successful apply")
+			}
+		})
 	}
 }

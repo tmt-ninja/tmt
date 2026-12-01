@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -26,6 +27,7 @@ type upgradeReport struct {
 	integrations       *install.IntegrationRefreshReport
 	databaseRename     *upgradeRenameReport
 	databaseCompaction *upgradeCompactionReport
+	extensions         []json.RawMessage
 	failure            *upgradeFailure
 	exitStatus         int
 }
@@ -129,10 +131,14 @@ func (r upgradeReport) status() string {
 
 func (r upgradeReport) JSON() any {
 	product := map[string]any{"product": "cli", "status": r.status(), "version": nil, "error": r.failure, "skills": r.skills}
+	products := []any{product}
+	for _, row := range r.extensions {
+		products = append(products, row)
+	}
 	doc := map[string]any{
 		"changed": r.changed, "providerSetup": []string{}, "skills": r.skills,
 		"integrations": nil, "integrationRefreshWarning": nil,
-		"pathWarning": r.pathWarning(), "products": []any{product},
+		"pathWarning": r.pathWarning(), "products": products,
 	}
 	if r.integrations != nil {
 		doc["integrations"] = r.integrations.Integrations
@@ -199,6 +205,37 @@ func (r upgradeReport) Human(w io.Writer) error {
 		if err := clistyle.WriteWarning(w, terminal, r.skills.Warning["message"], ""); err != nil {
 			return err
 		}
+	}
+	updates := 0
+	if r.changed {
+		updates = 1
+	}
+	for _, data := range r.extensions {
+		var row struct {
+			extensionUpgradePlanRow
+			AvailableVersion string
+		}
+		if json.Unmarshal(data, &row) != nil {
+			continue
+		}
+		switch row.Status {
+		case "failed":
+			if err := clistyle.WriteWarning(w, terminal, row.Error.Message, row.Hint); err != nil {
+				return err
+			}
+		case "consentRequired":
+			if _, err := fmt.Fprintf(w, "  tmt-%s  %s → %s  (%s)\n", row.Product, row.Version, row.AvailableVersion, row.Hint); err != nil {
+				return err
+			}
+		case "changed":
+			updates++
+			if _, err := fmt.Fprintf(w, "  tmt-%s  %s  updated\n", row.Product, row.Version); err != nil {
+				return err
+			}
+		}
+	}
+	if updates > 0 {
+		summary = fmt.Sprintf("Updated %d", updates)
 	}
 	if err := writeUpgradeIntegrations(w, terminal, r.integrations); err != nil {
 		return err

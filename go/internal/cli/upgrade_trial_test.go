@@ -4,12 +4,16 @@ package cli
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/tmt-ninja/tmt/go/internal/adapters/release"
+	"github.com/tmt-ninja/tmt/go/internal/ports"
 )
 
 func TestTrialUpgradePreservesEveryPrivateInstallEntry(t *testing.T) {
@@ -21,14 +25,14 @@ func TestTrialUpgradePreservesEveryPrivateInstallEntry(t *testing.T) {
 	prefix := filepath.Join(world, "prefix")
 	namespace := filepath.Join(prefix, "lib", "tmt")
 	id := "8faaf368-2d20-4720-aa0f-7731aa7dbf54"
-	release := filepath.Join(namespace, "releases", id)
-	executable := filepath.Join(release, "tmt")
+	releaseDir := filepath.Join(namespace, "releases", id)
+	executable := filepath.Join(releaseDir, "tmt")
 	launcher := filepath.Join(prefix, "bin", "tmt")
 	for path, body := range map[string]string{
-		executable:                               "private native binary sentinel",
-		filepath.Join(release, "receipt.json"):   "private native receipt sentinel",
-		filepath.Join(release, "LICENSE"):        "private license",
-		filepath.Join(namespace, "install.lock"): "private installation lock",
+		executable: "private native binary sentinel",
+		filepath.Join(releaseDir, "receipt.json"):                                "private native receipt sentinel",
+		filepath.Join(releaseDir, "LICENSE"):                                     "private license",
+		filepath.Join(namespace, "install.lock"):                                 "private installation lock",
 		filepath.Join(namespace, "releases", ".candidate", "dist-manifest.json"): "private staged manifest",
 		filepath.Join(namespace, "releases", ".candidate", "archive.tar.gz"):     "private staged archive",
 		filepath.Join(env["TMT_HOME"], "setup-record.json"):                      "private setup record sentinel",
@@ -61,7 +65,16 @@ func TestTrialUpgradePreservesEveryPrivateInstallEntry(t *testing.T) {
 
 	// Invalid sentinel bytes cannot reach release acquisition if the guard
 	// regresses. The required trial refusal must precede installation checks.
-	app := application{hookFlusherExecutable: launcher}
+	app := application{
+		hookFlusherExecutable: launcher,
+		upgradeRunner: extensionTestRunner(func(context.Context, ports.ProcessSpec) (ports.Bounded, error) {
+			panic("trial launched an upgrade worker")
+		}),
+		upgradeSource: fixtureCoreUpgradeSource{
+			metadata: func() (release.NativeUpgradeMetadata, error) { panic("trial read Core metadata") },
+			acquire:  func() (release.NativeCandidate, error) { panic("trial acquired a Core release") },
+		},
+	}
 	for _, tc := range []struct {
 		args []string
 		code string

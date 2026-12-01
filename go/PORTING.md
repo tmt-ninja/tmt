@@ -2216,8 +2216,17 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   stdout remains bounded at 64 KiB and stderr at 1 MiB. Legacy calls retain
   their previous caps. A slow observer cannot delay the runner's deadline
   or child cleanup, and uncertain or refused applies never replay.
-  Public wiring, prefetch, worker skill publication and completion protocol
-  remain separate.
+  Public upgrade freezes the installed-only plan before consent and Core
+  acquisition. Noninteractive Core upgrade needs `--yes` to apply extensions.
+  A successful Core step revalidates the frozen targets through the exact
+  active executable and invokes apply at most once. Drift or a refused worker
+  is advisory. Core failure never reaches extension apply. Trial refuses
+  before inspection. `TestPublicUpgradeComposesOnlyConsentedInstalledExtensions`
+  uses private managed releases and injected acquisition to pin worker and
+  acquisition order, explicit consent, target drift and uncertain apply with
+  no replay. The trial fixture refuses even when both execution and acquisition
+  are injected. New offers, prefetch, worker skill publication, completion
+  protocol and progress presentation remain separate.
   Native extension superseded-generation cleanup is pending Ben authorization (release pruning).
   `retention.rs::prune` keeps the active and exact previous verified generations,
   deletes older verified generations, and preserves damaged, foreign and linked

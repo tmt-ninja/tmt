@@ -204,3 +204,68 @@ func runExtensionUpgradeChild(ctx context.Context, runner ports.Process, active 
 	}
 	return out, nil
 }
+
+// finishInstalledExtensionUpgrade keeps installed products advisory. Revalidation
+// and the single apply run only through the newly elected Core.
+func finishInstalledExtensionUpgrade(ctx context.Context, runner ports.Process, env []string, executable string,
+	frozen extensionUpgradeChildPlan, previewErr error, consent bool) []json.RawMessage {
+	phaseFailure := func(err error) []json.RawMessage {
+		return []json.RawMessage{extensionUpgradePhaseFailure("extensions", err)}
+	}
+	if previewErr != nil {
+		return phaseFailure(previewErr)
+	}
+	if !consent || len(frozen.plan.Pending) == 0 {
+		rows := extensionUpgradeProductRows(frozen.document)
+		for _, row := range frozen.plan.Pending {
+			body, _ := json.Marshal(map[string]string{
+				"product": row.Product, "status": "consentRequired", "version": row.Version,
+				"availableVersion": row.Selected, "hint": flavor.Binary + " upgrade --yes",
+			})
+			rows = append(rows, body)
+		}
+		return rows
+	}
+	active, err := install.InspectNativeInstallation(executable)
+	if err != nil {
+		return phaseFailure(err)
+	}
+	if active.Prefix() != frozen.active.Prefix() {
+		return phaseFailure(errExtensionUpgradeTargetsChanged)
+	}
+	revalidated, err := readExtensionUpgradeChildPlan(ctx, runner, active, env, frozen.document)
+	if err != nil {
+		return phaseFailure(err)
+	}
+	if !maps.Equal(extensionUpgradePlanTargets(frozen.plan), extensionUpgradePlanTargets(revalidated.plan)) {
+		return phaseFailure(errExtensionUpgradeTargetsChanged)
+	}
+	rows := extensionUpgradeProductRows(revalidated.document)
+	body, err := applyExtensionUpgradeChildPlan(ctx, runner, env, frozen.document, revalidated)
+	if err != nil {
+		for _, row := range revalidated.plan.Pending {
+			rows = append(rows, extensionUpgradePhaseFailure(row.Product, err))
+		}
+		return rows
+	}
+	return append(rows, extensionUpgradeProductRows(body)...)
+}
+
+func extensionUpgradeProductRows(document []byte) []json.RawMessage {
+	var report struct{ Products []json.RawMessage }
+	// Both planning and application validate the document before returning it.
+	_ = json.Unmarshal(document, &report)
+	return report.Products
+}
+
+func extensionUpgradePhaseFailure(product string, err error) json.RawMessage {
+	command := flavor.Binary + " upgrade"
+	body, _ := json.Marshal(extensionUpgradePlanRow{
+		Product: product, Status: "failed", Hint: command,
+		Error: &extensionUpgradePlanError{
+			Code:    "EXTENSION_UPGRADE_FAILED",
+			Message: fmt.Sprintf("The installed executable could not complete extension upgrades: %v Run %s again; no fallback to the previous executable was attempted.", err, command),
+		},
+	})
+	return body
+}

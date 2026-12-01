@@ -146,7 +146,11 @@ func privateOpsExtensionArchive(t *testing.T, name, target, version, requiresCLI
 
 func privateExtensionArchive(t *testing.T, product, name, target, version, declaration string, overrides ...map[string]string) (manifest, archive []byte) {
 	t.Helper()
-	binary := "tmt-" + product
+	appName := "tmt-" + product
+	binary := appName
+	if product == "cli" {
+		binary = "tmt"
+	}
 	archiveRoot := strings.TrimSuffix(name, ".tar.gz")
 	var payload bytes.Buffer
 	gz := gzip.NewWriter(&payload)
@@ -202,7 +206,7 @@ func privateExtensionArchive(t *testing.T, product, name, target, version, decla
 			"kind": "executable-zip", "name": name, "target_triples": []string{target},
 			"checksums": map[string]string{"sha256": fmt.Sprintf("%x", sha256.Sum256(payload.Bytes()))}, "assets": assets,
 		}},
-		"releases": []map[string]any{{"app_name": binary, "app_version": version, "artifacts": []string{name}}},
+		"releases": []map[string]any{{"app_name": appName, "app_version": version, "artifacts": []string{name}}},
 	})
 	if err != nil {
 		t.Fatal(err)

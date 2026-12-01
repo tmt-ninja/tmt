@@ -68,6 +68,8 @@ type application struct {
 	extensionLatest       extensionLatestVersion
 	extensionAcquire      release.ExtensionArchiveAcquirer
 	extensionRemoteRunner ports.Process
+	upgradeSource         coreUpgradeSource
+	upgradeRunner         ports.Process
 }
 
 func (app application) run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
