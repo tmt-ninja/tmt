@@ -1162,6 +1162,26 @@
           "tests": ["typescript/test/tooling/plan-release-builds.test.ts"]
         }
       ]
+    },
+    "7082": {
+      "release": {
+        "workflow": "native-release-smoke.yml",
+        "job": "smoke",
+        "step": "name:Install from the public release"
+      },
+      "preMerge": [
+        {
+          "workflow": "ci.yml",
+          "job": "unit-tooling",
+          "selection": {
+            "kind": "ci-scope",
+            "output": "native_scope",
+            "value": "full"
+          },
+          "coverage": "policy",
+          "tests": ["typescript/test/tooling/verify-public-install.test.ts"]
+        }
+      ]
     }
   }
 }
