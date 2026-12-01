@@ -98,7 +98,7 @@ export function LiveStructuredPage({
   annotationMode?: boolean;
   sections?: StructuredPageProps['sections'];
   onAnnotateBlock?(text: string | undefined, block: HTMLElement, whole: boolean): void;
-  annotations?: ReadonlyMap<string, readonly { id: string; ordinal: number; open: boolean }[]>;
+  annotations?: import('./structured-page.js').StructuredPageProps['annotations'];
   onOpenAnnotation?(id: string): void;
   /** The page as this tab draws it, its own changes on their way included (#6687): what the page
    * counts its sections from, so a checked to-do shows in the outline at once. */

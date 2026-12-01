@@ -1,3 +1,10 @@
+import {
+  FRAME_MARKER_GAP,
+  FRAME_MARKER_LANE,
+  FRAME_MARKER_TARGET,
+  placeStructuredComments,
+  type StructuredAnnotation,
+} from './frame-geometry.js';
 import { ticketLinks, type TicketLinks } from './ticket-links.js';
 // The parts draw on the design system's UI layer (buttons, selects, chips), as the router's do.
 import '@tmt/browser-ui/ui.css';
@@ -10,6 +17,7 @@ import {
   useLayoutEffect,
   useRef,
   useState,
+  type CSSProperties,
   type KeyboardEvent,
   type ReactNode,
 } from 'react';
@@ -187,7 +195,7 @@ export interface StructuredPageProps {
   sections?: ReadonlyMap<string, SectionSummary>;
   /** `whole` when no text in the block was selected: the block itself is annotated. */
   onAnnotateBlock?(text: string | undefined, block: HTMLElement, whole: boolean): void;
-  annotations?: ReadonlyMap<string, readonly { id: string; ordinal: number; open: boolean }[]>;
+  annotations?: ReadonlyMap<string, readonly StructuredAnnotation[]>;
   onOpenAnnotation?(id: string): void;
   /** The focused text block's (or table cell's, by row and `column`) text while it is edited, and
    * where its caret goes on a page change. */
@@ -330,7 +338,6 @@ interface Pointer {
   drag?: Drag;
   startDrag(id: string, event: React.PointerEvent<HTMLButtonElement>): void;
   wasDrag(): boolean;
-  observeComment(node: HTMLSpanElement | null): (() => void) | undefined;
   commentTooltipHost: HTMLDivElement | null;
   /** Whether a redraw may focus the selected block (#6611). */
   focus: FocusRestore;
@@ -417,59 +424,34 @@ export function StructuredPage(props: StructuredPageProps) {
     };
   }, [focus]);
   if (!props.selectionFocus) focus.applied = undefined;
-  const commentSlots = useRef(new Map<HTMLSpanElement, Element | null>());
-  const commentObserver = useRef<ResizeObserver>(undefined);
-  const observeComment = useCallback((node: HTMLSpanElement | null) => {
-    if (!node) return;
-    const block = node.parentElement;
-    const column = node.closest('.structured-page-stage');
-    const canvas = node.closest('.canvas-structured');
-    if (!block || !column || !canvas) return;
-    const markers = block.querySelector(':scope > .structured-annotation-markers');
-    const slots = commentSlots.current;
-    slots.set(node, markers);
-    const observer = (commentObserver.current ??= new ResizeObserver(() => {
-      const available = canvas.getBoundingClientRect();
-      const layout = [...slots].map(([slot, markers]) => {
-        // Where the action stands beside its row, whichever placement it has now: the row's
-        // border box and the slot's width do not change with the inside placement's end padding,
-        // so that placement never feeds back into this decision (#6957).
-        const row = slot.parentElement!.getBoundingClientRect();
-        const { width } = slot.getBoundingClientRect();
-        const left =
-          row.right +
-          (parseFloat(getComputedStyle(slot).getPropertyValue('--colab-comment-gap')) || 0);
-        const right = left + width;
-        const marker = markers?.getBoundingClientRect();
-        return {
-          slot,
-          shown: width > 0,
-          beside:
-            left >= available.left &&
-            right <= available.right &&
-            (!marker || marker.width === 0 || right <= marker.left || left >= marker.right),
-        };
+  const commentInput = useRef({ tree: props.tree, annotations: props.annotations });
+  commentInput.current = { tree: props.tree, annotations: props.annotations };
+  useLayoutEffect(() => {
+    const documentBox = root.current;
+    if (!documentBox) return;
+    const layout = () => {
+      const { annotations, tree } = commentInput.current;
+      placeStructuredComments(documentBox, annotations, (id) => tree.get(id)?.text);
+    };
+    let frame = 0;
+    const schedule = () => {
+      if (frame) return;
+      frame = requestAnimationFrame(() => {
+        frame = 0;
+        layout();
       });
-      // A gutter too narrow for the action puts it inside its row's end (#6957).
-      for (const { slot, shown, beside } of layout) {
-        slot.toggleAttribute('data-fits', shown);
-        slot.toggleAttribute('data-inside', shown && !beside);
-      }
-    }));
-    observer.observe(column);
-    observer.observe(canvas);
-    observer.observe(node);
-    observer.observe(block);
-    if (markers) observer.observe(markers);
+    };
+    const resize = new ResizeObserver(schedule);
+    const mutations = new MutationObserver(schedule);
+    resize.observe(documentBox);
+    mutations.observe(documentBox, { childList: true, subtree: true, characterData: true });
+    documentBox.ownerDocument.fonts.addEventListener('loadingdone', schedule);
+    layout();
     return () => {
-      slots.delete(node);
-      observer.unobserve(node);
-      observer.unobserve(block);
-      if (markers) observer.unobserve(markers);
-      if (!slots.size) {
-        observer.disconnect();
-        commentObserver.current = undefined;
-      }
+      cancelAnimationFrame(frame);
+      resize.disconnect();
+      mutations.disconnect();
+      documentBox.ownerDocument.fonts.removeEventListener('loadingdone', schedule);
     };
   }, []);
   const [commentTooltipHost, setCommentTooltipHost] = useState<HTMLDivElement | null>(null);
@@ -479,7 +461,6 @@ export function StructuredPage(props: StructuredPageProps) {
     startDrag: start,
     wasDrag,
     focus,
-    observeComment,
     commentTooltipHost,
   };
   const act = (action: BlockMenuAction, id: string) => {
@@ -521,6 +502,14 @@ export function StructuredPage(props: StructuredPageProps) {
       )}
       <BlockDocument
         ref={root}
+        data-comment-lane=""
+        style={
+          {
+            '--colab-comment-lane': `${FRAME_MARKER_LANE}px`,
+            '--colab-comment-gap': `${FRAME_MARKER_GAP}px`,
+            '--colab-comment-target': `${FRAME_MARKER_TARGET}px`,
+          } as CSSProperties
+        }
         // The page takes the gutter away at phone width: the design system then draws the handle
         // at the block's end (#6742).
         data-narrow={narrow ? '' : undefined}
@@ -883,7 +872,7 @@ function Blocks({
           rest.onFocus?.(block.id, clickedAt(event, block.text));
       }}
     >
-      {(rest.onAnnotateBlock || rest.annotations?.get(block.id)?.some((item) => item.open)) && (
+      {rest.annotations?.get(block.id)?.some((item) => item.open) && (
         <div className="structured-annotation-markers">
           {rest.annotations
             ?.get(block.id)
@@ -894,6 +883,7 @@ function Blocks({
                 type="button"
                 className="annotation-number"
                 data-colab-thread=""
+                data-structured-marker={item.id}
                 aria-label={`Open comment ${item.ordinal}`}
                 onClick={(event) => {
                   if (event.isTrusted) rest.onOpenAnnotation?.(item.id);
@@ -906,7 +896,6 @@ function Blocks({
       )}
       {rest.onAnnotateBlock && pointer.commentTooltipHost && !rest.drafts?.has(block.id) && (
         <BlockCommentAction
-          observe={pointer.observeComment}
           tooltipHost={pointer.commentTooltipHost}
           shown={!drag && pointer.hovered === block.id}
           activate={() => rest.onAction?.('comment', block.id)}
@@ -1011,16 +1000,14 @@ function Blocks({
 function BlockCommentAction({
   shown,
   activate,
-  observe,
   tooltipHost,
 }: {
   shown: boolean;
   activate(): void;
-  observe: Pointer['observeComment'];
   tooltipHost: HTMLElement;
 }) {
   return (
-    <span ref={observe} className="structured-comment-action" data-shown={shown || undefined}>
+    <span className="structured-comment-action" data-shown={shown || undefined}>
       <BrowserIconAction
         type="button"
         label={strings.blockActions.commentOnBlock}

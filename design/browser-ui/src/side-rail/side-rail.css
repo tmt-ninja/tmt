@@ -2,6 +2,9 @@
    buttons along the bottom on a phone. The shell keeps its bar and page clear of the column, and,
    from 1280px, of an open panel too, so the panel pushes the page instead of covering it. */
 .tmt-side-rail {
+  --tmt-side-rail-tight-gap: calc(var(--tmt-ui-space-xs) / 2);
+  --tmt-side-rail-count-size: 14px;
+  --tmt-side-rail-callout-max: 280px;
   position: fixed;
   z-index: 40;
   inset: 0 0 0 auto;
@@ -48,22 +51,18 @@
 .tmt-side-rail-label {
   display: none;
 }
-/* On a phone's bar, the icon's distance to its name under it; no space token is this small. */
-.tmt-side-rail {
-  --tmt-side-rail-name-gap: 2px;
-}
 .tmt-side-rail-count {
   position: absolute;
-  top: 2px;
-  right: 2px;
-  min-width: 14px;
-  height: 14px;
+  top: var(--tmt-side-rail-tight-gap);
+  right: var(--tmt-side-rail-tight-gap);
+  min-width: var(--tmt-side-rail-count-size);
+  height: var(--tmt-side-rail-count-size);
   box-sizing: border-box;
   padding: 0 var(--tmt-ui-space-xs);
   border-radius: var(--tmt-ui-radius-pill);
   background: var(--tmt-ui-color-text);
   color: var(--tmt-ui-surface-sheet);
-  font: 600 var(--tmt-ui-caption-size) / 14px var(--tmt-ui-font-body);
+  font: 600 var(--tmt-ui-caption-size) / var(--tmt-side-rail-count-size) var(--tmt-ui-font-body);
   font-variant-numeric: tabular-nums;
   text-align: center;
 }
@@ -77,7 +76,7 @@
   top: 50%;
   right: calc(100% + var(--tmt-ui-space-s));
   width: max-content;
-  max-width: 280px;
+  max-width: var(--tmt-side-rail-callout-max);
   padding: var(--tmt-ui-space-xs) var(--tmt-ui-space-s);
   border-radius: var(--tmt-ui-radius-field);
   background: var(--tmt-ui-color-text);
@@ -169,7 +168,9 @@
   padding: var(--tmt-ui-space-s) var(--tmt-ui-space-m) var(--tmt-ui-space-m);
 }
 
-/* The phone bar's height with its margin, which its scope keeps clear (one definition). */
+/* BrowserSideRail owns data-side-rail while mounted and removes it on teardown. The attribute
+   belongs to its explicit host scope, or to the nearest shell when no scope is supplied. These
+   rules reserve the rail's space on that host, so the selector also covers non-shell drawers. */
 [data-side-rail] {
   --tmt-ui-side-rail-bar-height: calc(
     var(--tmt-ui-floating-action-size) + 2 * var(--tmt-ui-space-l)
@@ -232,7 +233,7 @@
   .tmt-side-rail .tmt-ui-icon-action-icon {
     position: relative;
     flex-direction: column;
-    gap: var(--tmt-side-rail-name-gap);
+    gap: var(--tmt-side-rail-tight-gap);
     width: auto;
     height: auto;
   }
@@ -333,7 +334,7 @@
   [data-tmt-ds-scope] .tmt-side-rail .tmt-ui-icon-action-icon {
     position: relative;
     flex-direction: column;
-    gap: var(--tmt-side-rail-name-gap);
+    gap: var(--tmt-side-rail-tight-gap);
     width: auto;
     height: auto;
   }

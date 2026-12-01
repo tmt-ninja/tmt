@@ -446,6 +446,10 @@ test('the collapsed desktop board uses one centered column for all block types a
     const previewFrame = stage.locator('.tmt-block-mockup-viewport iframe');
     const previewSurface = previewFrame.contentFrame().locator('#release-preview');
     const fullSize = stage.getByRole('button', { name: 'Open at full size', exact: true });
+    for (const id of Object.values(ids))
+      await expect(
+        stage.locator(`[data-block-id="${id}"] > .structured-comment-action button`),
+      ).toBeAttached();
 
     for (const width of [1440, 1280, 1512, 1920]) {
       await page.setViewportSize({ width, height: 1000 });
@@ -468,6 +472,9 @@ test('the collapsed desktop board uses one centered column for all block types a
               {
                 left: rect.left + parseFloat(style.paddingLeft),
                 right: rect.right - parseFloat(style.paddingRight),
+                commentLeft: edges(
+                  node.querySelector(':scope > .structured-comment-action button')!,
+                ).left,
               },
             ];
           }),
@@ -502,17 +509,19 @@ test('the collapsed desktop board uses one centered column for all block types a
           .toBeLessThanOrEqual(1);
       near(track.right - track.left, 960, 'stage width');
       near((track.left + track.right) / 2, center, 'stage center');
-      const content = { left: track.left + 56, right: track.right };
+      // The title keeps the full stage. Each block’s content ends before the 28 px comment lane.
+      const content = { left: track.left + 56, right: track.right - 28 };
       for (const [type, box] of Object.entries(blocks)) {
         near(box.left, content.left, `${type} left`);
         near(box.right, content.right, `${type} right`);
+        near(box.commentLeft, content.right + 4, `${type} comment lane start`);
       }
       near(titleRow.left, content.left, 'title row start');
-      near(titleRow.right, content.right, 'title row end');
+      near(titleRow.right, track.right, 'title row end');
       near(tile.left, content.left, 'icon tile start');
       near(tile.right - tile.left, 64, 'icon tile width');
       near(title.left, tile.right + 16, 'H1 start after the icon tile');
-      near(title.right, content.right, 'H1 end');
+      near(title.right, track.right, 'H1 end');
       // A projectless top-level page renders no crumb prefix (#7113); the exact pill-to-crumb gap
       // (#7084) is asserted below on a page in a project.
       expect.soft(crumbPrefixCount, `${width}px no crumb prefix`).toBe(0);
@@ -2770,13 +2779,11 @@ for (const width of [1440, 1280]) {
       await expect(slot).toHaveCSS('opacity', '1');
       await expect(action).toBeVisible();
       const target = (await action.boundingBox())!;
-      const row = (await block.boundingBox())!;
-      // Beside the collapsed rail the outline is a strip, so the gutter holds the action at both
-      // widths and it stands beside the row (#6957, #6997).
-      await expect(slot).not.toHaveAttribute('data-inside');
-      const gap = target.x - row.x - row.width;
-      expect.soft(gap, 'Comment button clears the highlighted row').toBeGreaterThanOrEqual(0);
-      expect.soft(gap, 'Comment button stays beside the highlighted row').toBeLessThanOrEqual(16);
+      const textEnd = await block.evaluate((node) => {
+        const box = node.getBoundingClientRect();
+        return box.right - parseFloat(getComputedStyle(node).paddingInlineEnd);
+      });
+      expect(target.x - textEnd, 'Comment starts 4 px after the text').toBeCloseTo(4, 0);
       if (process.env.COLAB_CAPTURE_DIR)
         await page.screenshot({
           path: capturePath(`6952-todo-${width}.png`),
@@ -2796,53 +2803,56 @@ for (const width of [1440, 1280]) {
           .getByRole('dialog', { name: 'Annotate selection' })
           .getByText('Annotate the block', { exact: true }),
       ).toBeVisible();
-      // A row whose own comment marker takes the gutter keeps the action inside its end (#6957):
-      // send the comment the crossing opened, then point at the row again.
+      // Publishing a marker keeps the text measure and moves the next action below the marker.
       const composer = page.getByRole('dialog', { name: 'Annotate selection' });
       await composer.getByRole('combobox', { name: 'Message' }).fill('Gutter check');
       await composer.getByRole('button', { name: /^Send(?: · to .+)?$/, exact: true }).click();
-      await expect(block.getByRole('button', { name: 'Open comment 1' })).toBeAttached();
+      const marker = block.getByRole('button', { name: 'Open comment 1' });
+      await expect(marker).toBeAttached();
       await page.keyboard.press('Escape');
       await expect(composer).toHaveCount(0);
+      // The first Escape closes the comment window. Close the pushing panel through its own action
+      // before comparing with the original closed-panel geometry.
+      await expect(commentsRegion(page)).toBeVisible();
+      await commentsClose(page, 'discussion').click();
+      await expect(commentsRegion(page)).toHaveCount(0);
       await page.mouse.move(origin.x, origin.y);
-      await expect(slot).toHaveAttribute('data-inside', '');
-      await expect(action).toBeVisible();
-      const inside = (await action.boundingBox())!;
-      const marked = (await block.boundingBox())!;
-      const end = marked.x + marked.width - inside.x - inside.width;
-      expect(end, 'Comment button stays inside the row').toBeGreaterThanOrEqual(0);
-      expect(end, 'Comment button keeps to the row end').toBeLessThanOrEqual(16);
-      await expect(block).toHaveCSS('padding-inline-end', '32px');
+      await expect(slot).toHaveCSS('opacity', '1');
+      // The panel can leave the DOM before the lane finishes measuring the restored column.
+      await expect.poll(async () => (await marker.boundingBox())?.x).toBeCloseTo(target.x, 0);
+      const markerBox = (await marker.boundingBox())!;
+      await expect
+        .poll(async () => (await action.boundingBox())?.y)
+        .toBeCloseTo(markerBox.y + markerBox.height, 0);
+      expect((await action.boundingBox())!.x).toBeCloseTo(target.x, 0);
+      const markedTextEnd = await block.evaluate((node) => {
+        const box = node.getBoundingClientRect();
+        return box.right - parseFloat(getComputedStyle(node).paddingInlineEnd);
+      });
+      expect(markedTextEnd).toBeCloseTo(textEnd, 0);
       if (width !== 1280) return;
-      // The placement never feeds back into its own decision (#6957): from 900 to 1600px the
-      // unmarked row's action changes once, from no gutter on the drawer's page to beside the row
-      // once the closed menu (#7026) leaves the gutter, steady over three frames at every width,
-      // with no ResizeObserver loop.
-      await page.mouse.move(0, 0);
+      // No geometry feedback during width changes: the lane remains stable across animation frames.
       const plain = page.locator('.tmt-block').filter({ hasText: 'Update the release notes.' });
-      await plain.hover();
-      const placements: string[] = [];
-      for (let at = 900; at <= 1600; at += 10) {
+      await expect(plain).toBeAttached();
+      const plainAction = plain.locator('.structured-comment-action');
+      const laneOffset = (node: HTMLElement) => {
+        const row = node.parentElement!;
+        const contentEnd =
+          row.getBoundingClientRect().right - parseFloat(getComputedStyle(row).paddingInlineEnd);
+        return node.getBoundingClientRect().left - contentEnd;
+      };
+      for (const at of [901, 1024, 1280, 1440, 1600]) {
         await page.setViewportSize({ width: at, height: 900 });
-        const frames = await plain.locator('.structured-comment-action').evaluate(async (node) => {
-          const seen: string[] = [];
-          for (let frame = 0; frame < 4; frame += 1) {
-            await new Promise(requestAnimationFrame);
-            seen.push(
-              node.hasAttribute('data-fits')
-                ? node.hasAttribute('data-inside')
-                  ? 'inside'
-                  : 'beside'
-                : 'none',
-            );
-          }
-          return seen.slice(1);
-        });
-        expect(new Set(frames).size, `steady at ${at}px: ${frames}`).toBe(1);
-        placements.push(frames[0]!);
+        // Wait for the ResizeObserver-owned lane to apply the new measure, then check that it
+        // stays there on successive animation frames.
+        await expect.poll(() => plainAction.evaluate(laneOffset)).toBeCloseTo(4, 0);
+        const frames: number[] = [];
+        for (let frame = 0; frame < 4; frame++) {
+          await page.evaluate(() => new Promise(requestAnimationFrame));
+          frames.push(await plainAction.evaluate(laneOffset));
+        }
+        for (const offset of frames) expect(offset, `lane at ${at}px`).toBeCloseTo(4, 0);
       }
-      const runs = placements.filter((value, index) => value !== placements[index - 1]);
-      expect(runs).toEqual(['none', 'beside']);
       expect(
         await page.evaluate(() => (window as unknown as { resizeLoops: string[] }).resizeLoops),
       ).toEqual([]);
@@ -2923,7 +2933,7 @@ test('whole-block comments open from the gutter and grip without selecting text'
     const image = await insertImage('Release sketch', 1200, 160);
     const preview = page.getByRole('img', { name: 'Release sketch' });
     await expect(preview).toBeVisible();
-    await expect.poll(async () => (await preview.boundingBox())?.width).toBeCloseTo(904, 0);
+    await expect.poll(async () => (await preview.boundingBox())?.width).toBeCloseTo(876, 0);
 
     const block = (id: string) => page.locator(`[data-block-id="${id}"]`);
     const action = (id: string) =>
@@ -2962,9 +2972,14 @@ test('whole-block comments open from the gutter and grip without selecting text'
           });
           expect(quote).toBe(paragraphText);
         }
-        const [body, control] = await Promise.all([block(id).boundingBox(), button.boundingBox()]);
+        const [body, control, column] = await Promise.all([
+          block(id).boundingBox(),
+          button.boundingBox(),
+          page.locator('.tmt-block-doc[data-comment-lane]').boundingBox(),
+        ]);
         expect(body?.width).toBe(before?.width);
-        expect(control!.x - body!.x - body!.width).toBeCloseTo(10, 0);
+        // Unlike a full-width paragraph, a table or image row may end before the shared lane.
+        expect(control!.x).toBeCloseTo(column!.x + column!.width - 24, 0);
         await shot(`6917-${kind}-1440-${colorScheme}.png`);
         if (kind === 'paragraph' && colorScheme === 'light') {
           await button.hover();

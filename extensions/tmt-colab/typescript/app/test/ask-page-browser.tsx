@@ -365,6 +365,8 @@ export async function mount(
     structuredOutline?: boolean;
     /** Enable the owner’s keyboard block selection without allowing a fixture write. */
     selectOutlineBlocks?: boolean;
+    /** Include a list row and a unique late quote for the shared comment-lane measurements. */
+    commentMeasureQuote?: string;
     /** The page's sections: fewer than three, or more than the window holds after the first three. */
     outlineSections?: number;
     /** The same sections' blocks without their headings: a page with no outline (#6951). */
@@ -460,9 +462,29 @@ export async function mount(
                     parent: 'root',
                     pos: outlinePos(index, 1),
                     props: {},
-                    text: { s: `${title} section. `.repeat(100), marks: [] },
+                    text: {
+                      s:
+                        options.commentMeasureQuote && index === 0
+                          ? `${`${title} section. `.repeat(60)}${options.commentMeasureQuote}`
+                          : `${title} section. `.repeat(100),
+                      marks: [],
+                    },
                   },
                 ],
+                ...(options.commentMeasureQuote && index === 0
+                  ? [
+                      [
+                        id(108),
+                        {
+                          type: 'list',
+                          parent: 'root',
+                          pos: `${outlinePos(index, 1)}Z`,
+                          props: { style: 'bullet' },
+                          text: { s: 'Measure this list item.', marks: [] },
+                        },
+                      ] as const,
+                    ]
+                  : []),
                 // The page counts its sections from these (#6687), as `workFacts.sections` says.
                 ...(
                   OUTLINE_WORK[index] ??
@@ -1928,12 +1950,19 @@ function largeThread(index: number, comments = 1): ThreadView {
   }
   return thread;
 }
-export function seedStructuredDiscussion() {
+export function seedStructuredDiscussion(options?: { quote?: string; resolved?: boolean }) {
   current = {
     ...current,
     threads: [102, 106].map((block, index) => ({
       ...largeThread(index),
-      anchor: { block: id(block) },
+      anchor: {
+        block: id(block),
+        ...(index === 0 &&
+          options?.quote && {
+            quote: { exact: options.quote, prefix: '', suffix: '' },
+          }),
+      },
+      resolved: options?.resolved ?? false,
     })),
   };
   emit();

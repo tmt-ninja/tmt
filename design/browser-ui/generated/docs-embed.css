@@ -2645,6 +2645,9 @@ a.tmt-block-mention:focus-visible {
 @scope (.tmt-design-docs) {
 
 .tmt-side-rail {
+  --tmt-side-rail-tight-gap: calc(var(--tmt-ui-space-xs) / 2);
+  --tmt-side-rail-count-size: 14px;
+  --tmt-side-rail-callout-max: 280px;
   position: fixed;
   z-index: 40;
   inset: 0 0 0 auto;
@@ -2689,22 +2692,18 @@ a.tmt-block-mention:focus-visible {
 .tmt-side-rail-label {
   display: none;
 }
-
-.tmt-side-rail {
-  --tmt-side-rail-name-gap: 2px;
-}
 .tmt-side-rail-count {
   position: absolute;
-  top: 2px;
-  right: 2px;
-  min-width: 14px;
-  height: 14px;
+  top: var(--tmt-side-rail-tight-gap);
+  right: var(--tmt-side-rail-tight-gap);
+  min-width: var(--tmt-side-rail-count-size);
+  height: var(--tmt-side-rail-count-size);
   box-sizing: border-box;
   padding: 0 var(--tmt-ui-space-xs);
   border-radius: var(--tmt-ui-radius-pill);
   background: var(--tmt-ui-color-text);
   color: var(--tmt-ui-surface-sheet);
-  font: 600 var(--tmt-ui-caption-size) / 14px var(--tmt-ui-font-body);
+  font: 600 var(--tmt-ui-caption-size) / var(--tmt-side-rail-count-size) var(--tmt-ui-font-body);
   font-variant-numeric: tabular-nums;
   text-align: center;
 }
@@ -2718,7 +2717,7 @@ a.tmt-block-mention:focus-visible {
   top: 50%;
   right: calc(100% + var(--tmt-ui-space-s));
   width: max-content;
-  max-width: 280px;
+  max-width: var(--tmt-side-rail-callout-max);
   padding: var(--tmt-ui-space-xs) var(--tmt-ui-space-s);
   border-radius: var(--tmt-ui-radius-field);
   background: var(--tmt-ui-color-text);
@@ -2869,7 +2868,7 @@ a.tmt-block-mention:focus-visible {
   .tmt-side-rail .tmt-ui-icon-action-icon {
     position: relative;
     flex-direction: column;
-    gap: var(--tmt-side-rail-name-gap);
+    gap: var(--tmt-side-rail-tight-gap);
     width: auto;
     height: auto;
   }
@@ -2970,7 +2969,7 @@ a.tmt-block-mention:focus-visible {
   [data-tmt-ds-scope] .tmt-side-rail .tmt-ui-icon-action-icon {
     position: relative;
     flex-direction: column;
-    gap: var(--tmt-side-rail-name-gap);
+    gap: var(--tmt-side-rail-tight-gap);
     width: auto;
     height: auto;
   }

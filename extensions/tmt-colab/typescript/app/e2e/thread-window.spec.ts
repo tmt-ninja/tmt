@@ -25,12 +25,12 @@ test('the rail opens one discussion directly, with a static position and explici
   page,
 }) => {
   const panel = await open(page);
-  const dock = page.locator('.tmt-side-rail').getByRole('button');
-  await expect(dock).toHaveCount(3);
+  const railButtons = page.locator('.tmt-side-rail').getByRole('button');
+  await expect(railButtons).toHaveCount(3);
   // The rail's order (#7026): Chat, Comments, Selection mode.
-  await expect(dock.nth(0)).toHaveAccessibleName('Chat');
-  await expect(dock.nth(1)).toHaveAccessibleName('Comments (2)');
-  await expect(dock.nth(2)).toHaveAccessibleName('Selection mode');
+  await expect(railButtons.nth(0)).toHaveAccessibleName('Chat');
+  await expect(railButtons.nth(1)).toHaveAccessibleName('Comments (2)');
+  await expect(railButtons.nth(2)).toHaveAccessibleName('Selection mode');
   await expect(panel.getByTestId('annotation-row')).toHaveCount(0);
   await expect(panel.getByTestId('comment-thread')).toBeVisible();
   await expect(panel.locator('.discussion-position')).toHaveText('1 / 2');
@@ -379,7 +379,7 @@ for (const width of [390, 1440])
       await expect(panel.getByTestId('comments-empty')).toBeVisible();
       await page.screenshot({ path: info.outputPath('empty.png') });
       await commentsClose(page, 'discussion').click();
-      await page.screenshot({ path: info.outputPath('dock.png') });
+      await page.screenshot({ path: info.outputPath('side-rail.png') });
       await chatAction(page.locator('#ask-page-fixture')).click();
       await expect(page.getByTestId('chat-panel')).toBeVisible();
       await page.screenshot({ path: info.outputPath('chat.png') });

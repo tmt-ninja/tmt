@@ -466,7 +466,6 @@ body:has(.needs-you-header-menu):not(:has(.tmt-ui-shell)) {
    every page, beside an open or closed outline or before the strip's lane, and do not move when a
    heading is added or removed. */
 .structured-page-stage {
-  --colab-comment-gap: 10px;
   box-sizing: border-box;
   max-width: 1280px;
   padding-block-start: 16px;
@@ -644,54 +643,47 @@ body:has(.needs-you-header-menu):not(:has(.tmt-ui-shell)) {
 .structured-page-stage[data-annotation-mode] .tmt-block iframe {
   pointer-events: none;
 }
-.structured-annotation-markers {
+.tmt-block-doc[data-comment-lane] {
+  /* Keep the narrow editing handle inside the text edge. */
+  --tmt-block-handle-end: 8px;
+}
+.tmt-block-doc[data-comment-lane] > .tmt-block-doc-body {
+  padding-inline-end: var(--colab-comment-lane);
+}
+.structured-annotation-markers,
+.structured-comment-action {
   position: absolute;
-  inset-inline-start: 100%;
-  top: 0;
-  display: flex;
-  gap: 2px;
+  inset-inline-start: var(--colab-comment-inline, calc(100% - 8px + var(--colab-comment-gap)));
   z-index: 1;
 }
+.structured-annotation-markers {
+  inset-block-start: 0;
+}
 .structured-annotation-markers button {
+  position: absolute;
+  inset-block-start: var(--colab-comment-top, 0px);
+  inset-inline-start: 0;
   cursor: pointer;
 }
 .structured-comment-action {
-  --tmt-ui-host-icon-action-size: 24px;
-  position: absolute;
-  inset-block-start: 0;
-  inset-inline-start: calc(100% + var(--colab-comment-gap));
-  z-index: 1;
+  --tmt-ui-host-icon-action-size: var(--colab-comment-target);
+  inset-block-start: var(--colab-comment-top, 0px);
   display: flex;
-  visibility: hidden;
-}
-.structured-comment-action[data-fits] {
-  visibility: visible;
   opacity: 0;
   pointer-events: none;
 }
-.structured-comment-action[data-fits][data-shown],
-.structured-comment-action[data-fits]:focus-within {
+.structured-comment-action[data-shown],
+.structured-comment-action:focus-within {
   opacity: 1;
   pointer-events: auto;
 }
-/* Keep the shown action in the block document's pointer path across the empty gutter. */
-.structured-comment-action[data-fits]:not([data-inside])[data-shown]::before {
+/* Keep the pointer in the row on the way to its action, including from a nested card. */
+.structured-comment-action[data-shown]::before {
   content: '';
   position: absolute;
   inset-block: 0;
   inset-inline-end: 100%;
-  inline-size: var(--colab-comment-gap);
-}
-/* Where the gutter beside the row cannot hold the action (a column beside an open outline, about
-   901-1295px wide with the side menu open), it sits inside its row's end (#6957): the row keeps that
-   end free for as long as the gutter is too narrow, so its text never reflows on hover, and the
-   pointer never leaves the row to reach it. */
-.tmt-block:has(> .structured-comment-action[data-inside]) {
-  padding-inline-end: 32px;
-}
-.structured-comment-action[data-inside] {
-  inset-inline-start: auto;
-  inset-inline-end: 4px;
+  inline-size: var(--colab-comment-bridge, 0px);
 }
 @media (max-width: 900px) {
   .structured-comment-action {
@@ -699,15 +691,6 @@ body:has(.needs-you-header-menu):not(:has(.tmt-ui-shell)) {
   }
 }
 @media (max-width: 640px) {
-  .structured-annotation-markers {
-    inset-inline-start: auto;
-    inset-inline-end: 0;
-  }
-  /* Comment markers keep the block's end; the design system's narrow handle goes before them. */
-  .tmt-block:has(> .structured-annotation-markers > [data-colab-thread]) {
-    --tmt-block-handle-end: 32px;
-    padding-inline-end: 32px;
-  }
   :is(.tmt-ui-shell, .workspace):has(.structured-page-stage) {
     --colab-block-inset: 8px;
   }
@@ -2009,25 +1992,32 @@ button.discussion-quote:focus-visible {
 /* Comments' caption under the panel's tabs (#7026, mock 1): the thread's position and the bordered
    filter, then the arrows and the thread's Resolve actions at the row's end. */
 .discussion-caption {
+  --colab-discussion-caption-tight-gap: calc(var(--tmt-ui-space-xs) / 2);
+  --colab-discussion-caption-gap: calc(
+    var(--tmt-ui-space-xs) + var(--colab-discussion-caption-tight-gap)
+  );
+  --colab-discussion-caption-height: calc(var(--tmt-ui-space-xl) + 2 * var(--tmt-ui-rule-width));
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 6px;
-  min-height: 26px;
-  --tmt-ui-host-icon-action-size: 26px;
-  --tmt-ui-header-icon-size: 16px;
+  gap: var(--colab-discussion-caption-gap);
+  min-height: var(--colab-discussion-caption-height);
+  --tmt-ui-host-icon-action-size: var(--colab-discussion-caption-height);
+  --tmt-ui-header-icon-size: var(--tmt-ui-space-l);
 }
 .discussion-caption .tmt-ui-menu-trigger {
   min-height: 0;
-  gap: 2px;
-  padding: 3px 6px 3px var(--tmt-ui-space-s);
+  gap: var(--colab-discussion-caption-tight-gap);
+  padding: calc(var(--tmt-ui-space-xs) - var(--tmt-ui-rule-width))
+    var(--colab-discussion-caption-gap) calc(var(--tmt-ui-space-xs) - var(--tmt-ui-rule-width))
+    var(--tmt-ui-space-s);
   border: var(--tmt-ui-rule-width) solid var(--tmt-ui-surface-rule);
-  font-size: 11px;
+  font-size: var(--tmt-ui-caption-size);
   line-height: 1.4;
 }
 .discussion-caption .tmt-ui-menu-trigger > svg {
-  width: 12px;
-  height: 12px;
+  width: var(--tmt-ui-space-m);
+  height: var(--tmt-ui-space-m);
 }
 .discussion-caption-actions {
   display: flex;
@@ -2035,10 +2025,10 @@ button.discussion-quote:focus-visible {
   margin-inline-start: auto;
 }
 .discussion-caption-actions .tmt-ui-action {
-  --tmt-ui-host-action-padding: 2px var(--tmt-ui-space-xs);
-  --tmt-ui-host-action-gap: 2px;
-  --tmt-ui-host-action-size: 11px;
-  --tmt-ui-host-action-min-height: 26px;
+  --tmt-ui-host-action-padding: var(--colab-discussion-caption-tight-gap) var(--tmt-ui-space-xs);
+  --tmt-ui-host-action-gap: var(--colab-discussion-caption-tight-gap);
+  --tmt-ui-host-action-size: var(--tmt-ui-caption-size);
+  --tmt-ui-host-action-min-height: var(--colab-discussion-caption-height);
 }
 .discussion-caption-actions .tmt-ui-icon-action-control {
   color: var(--tmt-ui-color-secondary);
@@ -2047,15 +2037,15 @@ button.discussion-quote:focus-visible {
   opacity: 0.35;
 }
 .discussion-caption-actions .tmt-ui-icon-action-icon > svg {
-  stroke-width: 1.75;
+  stroke-width: var(--tmt-ui-header-icon-stroke);
   stroke-linecap: round;
   stroke-linejoin: round;
 }
 .discussion-separator {
   flex: none;
-  width: 1px;
-  height: 16px;
-  margin: 0 3px;
+  width: var(--tmt-ui-rule-width);
+  height: var(--tmt-ui-space-l);
+  margin: 0 calc(var(--tmt-ui-space-xs) - var(--tmt-ui-rule-width));
   background: var(--tmt-ui-surface-rule);
 }
 
