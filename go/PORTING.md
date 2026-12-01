@@ -1762,7 +1762,13 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   Pi parity inputs. Seed a private current-schema root and launch an explicit fake executable named `pi` with `run --host tmux --no-channel --save -- Member <fake>`, once with no extra arguments and once with `-- "initial prompt"`. Use `pi --version` output `1.5.2`, independent private provider homes, a fake-only provider PATH and a guarded private tmux socket. Strip inherited launch scopes before run. The fake records its argv and child PID, then sends `session_start` with `reason:"startup"` and `startup_ready:true` through the exact fixture Core. Mutate only the launcher start token for the first callback (native `TMT_LAUNCH_OBSERVATION.owner_start`, Go `TMT_GO_HOOK_LAUNCH.owner.StartIdentity`). Check no session after forgery, exact late session and PID on the real callback, idle only without an initial prompt, and the same stored PID/session with runtime ended after exit 0.
 - [x] `CLI-28` Return the native shell status for a signaled foreground. The Ctrl-C status 130 and lease cleanup assertions in `typescript/test/e2e/codex-channel.e2e.test.ts` are covered by `TestFreshCodexOptInGetsOneDurableChannelReply` with the shared private fake.
 - [ ] `CLI-29` Complete lifecycle callback activity, provider context and Digest continuation.
-  Handoff. Existing Claude, Codex and Pi hook entry points are wired. Finish provider-specific activity and Digest continuation with go-2’s callback contracts.
+  Existing Claude, Codex and Pi hook entry points are wired. The Antigravity
+  startup decoder shares the bounded main payload parser with Digest.
+  `TestAgyStartupMatchesNativeShapeAndModel` pins unnamed SessionStart,
+  first-invocation Resumed decoding, native model normalization and shape
+  exclusions. Native dispatch still routes PreInvocation through the prompt
+  handler before its lifecycle fallback. Exact bound-only SessionStart
+  admission and provider context are next.
 - [ ] `CLI-30` Compose `api` over its stdio server and typed operations.
   Handoff. API is delegated to go-4. Use that section for pending wire operations and keep CLI registration shared.
 - [x] `CLI-32` Compose durable `room send` and `room broadcast` over the frozen roster and immutable receipt.

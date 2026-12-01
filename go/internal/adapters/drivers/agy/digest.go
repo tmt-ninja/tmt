@@ -16,29 +16,30 @@ const digestHookInputLimit = 64 * 1024
 const digestOutputLimit = 32 * 1024
 const finalTextLimit = 16 * 1024
 
-type stopHookPayload struct {
+type mainHookPayload struct {
 	conversationID                   string
 	parent, termination, event       *string
 	transcript, legacyTranscript     *string
 	invocation                       *uint64
 	idle                             *bool
 	battle, continuation, final      jsontext.Value
+	modelName                        jsontext.Value
 	tool, model, thinking, execution digestFieldPresent
 }
 
 type digestFieldPresent bool
 
-// parseStopHookPayload mirrors the native serde struct's named and indexed
+// parseMainHookPayload mirrors the native serde struct's named and indexed
 // fields. Unknown object fields are ignored, but each known field occurs at
 // most once. Presence-only values are recorded even when explicitly null.
-func parseStopHookPayload(input []byte, event *stopHookPayload) bool {
+func parseMainHookPayload(input []byte, event *mainHookPayload) bool {
 	var userInput *string
 	fields := [...]struct {
 		name   string
 		target any
 	}{
 		{"conversationId", &event.conversationID},
-		{"modelName", nil},
+		{"modelName", &event.modelName},
 		{"transcriptPath", &event.transcript},
 		{"transcript_path", &event.legacyTranscript},
 		{"lastUserInput", &userInput},
@@ -112,10 +113,6 @@ func readDigestHookField(value jsontext.Value, target any) bool {
 		}
 		*out = value.Clone()
 		return true
-	case nil:
-		// Native serde_json::Value validates strings and accepts arbitrary
-		// precision numbers, even when Digest does not use the field.
-		return value.IsValid(jsontext.AllowDuplicateNames(true))
 	default:
 		return json.Unmarshal(value, target) == nil
 	}
@@ -172,12 +169,22 @@ func DecodeStopCapture(input []byte) (StopCapture, bool) {
 	return capture, true
 }
 
-func decodeMainStop(input []byte) *stopHookPayload {
+func decodeMainStop(input []byte) *mainHookPayload {
+	event := decodeMainPayload(input)
+	if event == nil || (event.event != nil && *event.event != "Stop") ||
+		(event.termination == nil && !event.execution && event.idle == nil) ||
+		event.invocation != nil || event.tool || event.model || event.thinking {
+		return nil
+	}
+	return event
+}
+
+func decodeMainPayload(input []byte) *mainHookPayload {
 	if len(input) > digestHookInputLimit || !utf8.Valid(input) {
 		return nil
 	}
-	var event stopHookPayload
-	if !parseStopHookPayload(input, &event) {
+	var event mainHookPayload
+	if !parseMainHookPayload(input, &event) {
 		return nil
 	}
 	session := event.conversationID
@@ -188,17 +195,86 @@ func decodeMainStop(input []byte) *stopHookPayload {
 		(event.parent != nil && *event.parent != "") {
 		return nil
 	}
-	if (event.event != nil && *event.event != "Stop") ||
-		(event.termination == nil && !event.execution && event.idle == nil) ||
-		event.invocation != nil || event.tool || event.model || event.thinking {
-		return nil
-	}
 	return &event
 }
 
-func (p *stopHookPayload) isContinuation() bool { return string(p.continuation) == "true" }
+// StartupTransition distinguishes a SessionStart from the first invocation
+// of a resumed conversation. The latter remains a prompt at CLI dispatch.
+type StartupTransition string
 
-func (p *stopHookPayload) isInterrupted() bool {
+const (
+	StartupStarted StartupTransition = "started"
+	StartupResumed StartupTransition = "resumed"
+)
+
+type Startup struct {
+	Session    string
+	Model      *string
+	Transition StartupTransition
+}
+
+// DecodeStartup follows native drivers/agy.rs::decode_hook. Presence-only
+// execution, tool, output and thinking fields exclude either startup shape.
+func DecodeStartup(input []byte) (Startup, bool) {
+	event := decodeMainPayload(input)
+	if event == nil || event.tool || event.model || event.thinking || event.execution ||
+		event.termination != nil || event.idle != nil {
+		return Startup{}, false
+	}
+	var transition StartupTransition
+	switch {
+	case event.invocation == nil && (event.event == nil || *event.event == "SessionStart"):
+		transition = StartupStarted
+	case event.invocation != nil && *event.invocation == 1 && (event.event == nil || *event.event == "PreInvocation"):
+		transition = StartupResumed
+	default:
+		return Startup{}, false
+	}
+	return Startup{Session: event.conversationID, Model: startupModel(event.modelName), Transition: transition}, true
+}
+
+func startupModel(value jsontext.Value) *string {
+	if value.Kind() != '"' {
+		return nil
+	}
+	var raw string
+	if json.Unmarshal(value, &raw) != nil {
+		return nil
+	}
+	raw = strings.TrimSpace(raw)
+	if raw == "" || strings.EqualFold(raw, "auto") {
+		return nil
+	}
+	if validStartupModel(raw) {
+		return &raw
+	}
+	family, _, hasSpace := strings.Cut(raw, " ")
+	if !hasSpace || !(strings.EqualFold(family, "Gemini") || strings.EqualFold(family, "Claude")) ||
+		strings.ContainsFunc(raw, func(c rune) bool { return !asciiAlphanumeric(c) && !strings.ContainsRune(" ._()-", c) }) {
+		return nil
+	}
+	words := strings.FieldsFunc(raw, func(c rune) bool { return c == ' ' || c == '(' || c == ')' })
+	slug := strings.ToLower(strings.Join(words, "-"))
+	if validStartupModel(slug) {
+		return &slug
+	}
+	return nil
+}
+
+func validStartupModel(model string) bool {
+	return len(model) > 0 && len(model) <= 128 && model[0] != '-' &&
+		!strings.ContainsFunc(model, func(c rune) bool {
+			return !asciiAlphanumeric(c) && !strings.ContainsRune("-._:/[]@", c)
+		})
+}
+
+func asciiAlphanumeric(c rune) bool {
+	return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9'
+}
+
+func (p *mainHookPayload) isContinuation() bool { return string(p.continuation) == "true" }
+
+func (p *mainHookPayload) isInterrupted() bool {
 	return p.termination != nil && *p.termination == "USER_CANCELED"
 }
 

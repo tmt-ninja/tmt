@@ -166,3 +166,51 @@ func TestAgyStopCaptureBoundsFinalOnScalarBoundary(t *testing.T) {
 		}
 	}
 }
+
+// Native drivers/agy.rs::session_start_and_pre_invocation_and_stop_decode_cleanly
+// and the provider's concrete_model rules share this main-event boundary.
+func TestAgyStartupMatchesNativeShapeAndModel(t *testing.T) {
+	const session = "50fec1a2-581c-4adc-924d-15c31cef4da4"
+	for _, tc := range []struct {
+		name, fields, model string
+		transition          StartupTransition
+	}{
+		{"unnamed", `,"modelName":"claude-opus-4-6","transcriptPath":"/unused"`, "claude-opus-4-6", StartupStarted},
+		{"named", `,"hookEventName":"SessionStart","modelName":" Gemini 2.5 Pro (High) "`, "gemini-2.5-pro-high", StartupStarted},
+		{"concrete preserved", `,"modelName":"Claude/Model[1m]@latest"`, "Claude/Model[1m]@latest", StartupStarted},
+		{"malformed display", `,"modelName":"Claude [High]"`, "", StartupStarted},
+		{"non-string model", `,"modelName":{"name":"some-model"}`, "", StartupStarted},
+		{"null optionals", `,"invocationNum":null,"fullyIdle":null,"terminationReason":null`, "", StartupStarted},
+		{"first invocation", `,"invocationNum":1,"modelName":"auto","lastUserInput":"hello world"`, "", StartupResumed},
+		{"named first invocation", `,"hookEventName":"PreInvocation","invocationNum":1,"modelName":"gemini-2.5-pro"`, "gemini-2.5-pro", StartupResumed},
+		{"later invocation", `,"invocationNum":2`, "", ""},
+		{"zero invocation", `,"invocationNum":0`, "", ""},
+		{"wrong named invocation", `,"hookEventName":"SessionStart","invocationNum":1`, "", ""},
+		{"stop", `,"terminationReason":"NO_TOOL_CALL","executionNum":1,"fullyIdle":true`, "", ""},
+		{"stop event", `,"hookEventName":"Stop"`, "", ""},
+		{"execution present", `,"executionNum":null`, "", ""},
+		{"thinking present", `,"modelThinking":null`, "", ""},
+		{"output present", `,"modelOutput":null`, "", ""},
+		{"tool present", `,"toolCall":null`, "", ""},
+		{"subagent", `,"parentConversationId":"parent"`, "", ""},
+		{"battle", `,"isBattleMode":true`, "", ""},
+		{"duplicate model", `,"modelName":"one","modelName":"two"`, "", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, ok := DecodeStartup([]byte(`{"conversationId":"` + session + `"` + tc.fields + `}`))
+			var want Startup
+			if tc.transition != "" {
+				want.Session, want.Transition = session, tc.transition
+				if tc.model != "" {
+					want.Model = &tc.model
+				}
+			}
+			if ok != (tc.transition != "") || !reflect.DeepEqual(got, want) {
+				t.Fatalf("startup = %+v, %t, want %+v", got, ok, want)
+			}
+		})
+	}
+	if _, ok := DecodeStartup([]byte(`{"conversationId":"` + session + `"}` + strings.Repeat(" ", digestHookInputLimit))); ok {
+		t.Fatal("oversized startup accepted")
+	}
+}
