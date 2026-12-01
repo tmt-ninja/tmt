@@ -84,9 +84,13 @@ func HasWaitingAgyToolSession(ctx context.Context, root home.Root, session strin
 func (r bindingRows) ObserveAgyStartup(event ports.AgyStartupObservation) (bool, error) {
 	target := event.Target
 	expected := &target.Binding
+	old := expected.Session
+	sameStart := event.Owner == nil && !event.InitialAdoption && !event.FirstPreInvocation &&
+		old.LaunchOwner == nil && old.PlainProgram == nil && old.Runtime != nil && *old.Runtime == event.Runtime &&
+		old.ProviderSessionID != nil
 	paneProcess := event.Runtime.PID == expected.PanePID
 	if expected.Server.Host != "tmux" || !event.IncumbentEvidence.Valid() ||
-		paneProcess && (!event.InitialAdoption || expected.PaneIncarnation == nil || *expected.PaneIncarnation != event.Runtime.StartIdentity) ||
+		paneProcess && ((!event.InitialAdoption && !sameStart) || expected.PaneIncarnation == nil || *expected.PaneIncarnation != event.Runtime.StartIdentity) ||
 		!safeTime(event.Runtime.PID) || !validStart(event.Runtime.StartIdentity) ||
 		!validStart(event.Session) || !safeTime(event.ObservedAtMs) || event.Model != nil && !validHookModel(*event.Model) {
 		return false, nil
@@ -98,11 +102,11 @@ func (r bindingRows) ObserveAgyStartup(event ports.AgyStartupObservation) (bool,
 	if replacement && !validAgyReplacement(event) {
 		return false, nil
 	}
-	session := expected.Session
+	session := old
 	if !event.InitialAdoption {
 		session.StartRefusal = nil
 	}
-	if event.Owner == nil && !replacement && session != (core.BindingSessionState{RuntimeState: "unknown"}) {
+	if event.Owner == nil && !replacement && !sameStart && session != (core.BindingSessionState{RuntimeState: "unknown"}) {
 		return false, nil
 	}
 	current, err := r.FindByIdentity(expected.IdentityID)
@@ -121,15 +125,26 @@ func (r bindingRows) ObserveAgyStartup(event ports.AgyStartupObservation) (bool,
 		return false, err
 	}
 	var previous *decodedDriverState
+	sessionChanged := false
 	if remembered := preferences.Selected; remembered != nil {
-		exactSession := remembered.ProviderSession == event.Session
-		if event.InitialAdoption || remembered.Driver != agyDriver || remembered.Mode != "default" ||
-			!exactSession && (!replacement || event.FirstPreInvocation) {
+		if event.InitialAdoption || remembered.Driver != agyDriver || remembered.Mode != "default" {
+			return false, nil
+		}
+		if sameStart {
+			sessionChanged = *old.ProviderSessionID != event.Session
+			// Native AgyObservation::propose can replace the key of the
+			// same process only at an observed conversation boundary.
+			turnover := old.RuntimeState == "unknown" && old.LastTransition != nil && *old.LastTransition == "ended"
+			if old.RuntimeState == "ended" || sessionChanged && !turnover ||
+				remembered.ProviderSession != *old.ProviderSessionID {
+				return false, nil
+			}
+		} else if remembered.ProviderSession != event.Session && (!replacement || event.FirstPreInvocation) {
 			return false, nil
 		}
 		previous = readDriverState(remembered.State)
 	} else {
-		if replacement || event.FirstPreInvocation ||
+		if sameStart || replacement || event.FirstPreInvocation ||
 			!event.InitialAdoption && preferences.PreferredDriver != nil && *preferences.PreferredDriver != agyDriver {
 			return false, nil
 		}
@@ -155,13 +170,13 @@ func (r bindingRows) ObserveAgyStartup(event ports.AgyStartupObservation) (bool,
 		return false, err
 	}
 	// Native set_state confirms the old run's open Digest continuation
-	// when run_replaced sees a different incarnation.
-	if replacement {
+	// when run_replaced sees a different incarnation or a changed session.
+	if replacement || sessionChanged {
 		if err := endDigestContinuation(r.records, expected.IdentityID, event.ObservedAtMs); err != nil {
 			return false, err
 		}
 	}
-	if replacement || event.InitialAdoption || event.FirstPreInvocation {
+	if replacement || sessionChanged || event.InitialAdoption || event.FirstPreInvocation {
 		if err := r.closeBindingCapture(expected.ID, event.ObservedAtMs); err != nil {
 			return false, err
 		}

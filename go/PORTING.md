@@ -1925,9 +1925,15 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   installed observer owns Stop is pinned separately with the deferred
   hook-supervision diagnostics.
 - [ ] `CLI-29a`. Agy same-process turnover and remaining independent admission.
-  Port native same-incarnation lifecycle transitions and the plain-program,
-  unremembered and retained-selection replacement branches. Keep the exact
-  incumbent, binding and preference fences.
+  Independent tmux SessionStart refreshes the exact Agy/default session of
+  an unowned process and can change the key only after a provider Ended
+  boundary in Unknown. `TestPrivateAgyInitialPromptAdoptionMatchesNative`
+  compares the same-key refresh, conflicting key refusal, ended-process
+  refusal and turnover, including capture and continuation state.
+  `TestAgySameIncarnationTurnoverFencesAndRollsBack` pins binding and
+  preference drift and rollback in the same transaction.
+  Remaining: first PreInvocation and managed same-incarnation paths,
+  plain-program, unremembered and retained-selection replacement.
 - [ ] `CLI-29b`. Agy built-in PTY and remaining host callbacks.
   Match the native caller and owner proofs for startup, prompts, tools and
   Stop. Keep Digest handoff admission in CLI-49f.

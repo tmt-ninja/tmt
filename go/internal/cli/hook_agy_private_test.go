@@ -506,6 +506,9 @@ func TestPrivateAgyInitialPromptAdoptionMatchesNative(t *testing.T) {
 		{name: "refuse live Running replacement", replacement: &agyReplacementFixture{old: "live", callback: "startup"}},
 		{name: "refuse suspended replacement", replacement: &agyReplacementFixture{old: "suspended", callback: "startup"}},
 		{name: "refuse live incumbent at remembered prompt", replacement: &agyReplacementFixture{old: "live", callback: "adopt-first"}},
+		{name: "refresh same Agy session", replacement: &agyReplacementFixture{old: "same-running", callback: "startup", want: "started"}},
+		{name: "refuse conflicting same Agy session", replacement: &agyReplacementFixture{old: "same-conflict", callback: "startup"}},
+		{name: "turn over same Agy incarnation", replacement: &agyReplacementFixture{old: "same-turnover", callback: "startup", want: "started"}},
 		{name: "refuse ended incarnation at SessionStart", replacement: &agyReplacementFixture{old: "same-ended", callback: "startup"}},
 		{name: "replacement survives failed prompt", replacement: &agyReplacementFixture{old: "gone", callback: "adopt-first", want: "resumed", failPrompt: true}},
 		{name: "child Stop", stop: "adopt-stop", preferred: new("codex"), channel: new(false)},
@@ -1003,17 +1006,27 @@ func (f agyReplacementFixture) run(t *testing.T, ctx context.Context, server *tm
 	if err != nil || candidate.State != runtime.Alive || !candidate.Incarnation.Valid() {
 		t.Fatalf("private Agy candidate = %+v: %v", candidate, err)
 	}
-	if f.old == "same-ended" {
+	same := strings.HasPrefix(f.old, "same-")
+	var ownerPID any = binding.PanePID
+	var ownerStart any = *binding.PaneIncarnation
+	if same {
 		old = candidate.Incarnation
-		start, state, transition = old.Start, "ended", "ended"
+		start = old.Start
+		ownerPID, ownerStart = nil, nil
+	}
+	switch f.old {
+	case "same-ended":
+		state, transition = "ended", "ended"
+	case "same-turnover":
+		state, transition = "unknown", "ended"
 	}
 	remembered := "agy-fixture-session"
-	if f.callback == "startup" {
+	if f.callback == "startup" && f.old != "same-running" {
 		remembered = "older-agy-session"
 	}
 	write(`UPDATE bindings SET runtime_state=?,last_transition=?,runtime_pid=?,runtime_start_identity=?,
 		observed_provider_session_id=?,launch_owner_pid=?,launch_owner_start_identity=? WHERE id=?`,
-		state, transition, old.PID, start, remembered, binding.PanePID, *binding.PaneIncarnation, binding.ID)
+		state, transition, old.PID, start, remembered, ownerPID, ownerStart, binding.ID)
 	write(`INSERT INTO identity_session_preferences(identity_id,preferred_harness,channel,remembered_harness,
 		runtime_mode,provider_session_id,stale_at_ms,resume_pending_at_ms)
 		VALUES (?,'agy',1,'agy','default',?,1,2)`, binding.IdentityID, remembered)
@@ -1039,7 +1052,7 @@ func (f agyReplacementFixture) run(t *testing.T, ctx context.Context, server *tm
 		t.Fatal(err)
 	}
 	wantContinuation := fmt.Sprintf(`["prior-continuation","%s","prior-attempt",1,"delivered",1,"full","turn_boundary",1,1]`, binding.IdentityID)
-	wantConfirmed := f.want != "" || state != "running"
+	wantConfirmed := f.want != "" && f.old != "same-running" || state != "running"
 	if continuation != wantContinuation || !wantConfirmed && confirmed != nil ||
 		wantConfirmed && (confirmed == nil || *confirmed < startedAt || *confirmed > hookNowMs()) {
 		t.Fatalf("replacement continuation = %s, confirmed at %v", continuation, confirmed)
@@ -1049,7 +1062,7 @@ func (f agyReplacementFixture) run(t *testing.T, ctx context.Context, server *tm
 		switch f.old {
 		case "suspended":
 			reason = "previous_session_unknown"
-		case "same-ended":
+		case "same-ended", "same-conflict":
 			reason = "admission_refused"
 		}
 		assertAgyStartRefusal(t, ctx, db, read(f.callback+"-stderr"), reason, startedAt)
@@ -1082,11 +1095,15 @@ func (f agyReplacementFixture) run(t *testing.T, ctx context.Context, server *tm
 	}
 	if f.want == "" {
 		var sameCandidate, closedBatch int
-		if f.old == "same-ended" {
-			sameCandidate, closedBatch = 1, 1
+		owner := "1,1"
+		if same {
+			sameCandidate, owner = 1, "null,null"
 		}
-		want := fmt.Sprintf(`["%s","%s",%d,1,"%s",1,1,"agy",1,"agy","default","%s",1,2,null,null,%d,%d]`,
-			state, transition, sameCandidate, remembered, remembered, 1-closedBatch, closedBatch)
+		if f.old == "same-ended" {
+			closedBatch = 1
+		}
+		want := fmt.Sprintf(`["%s","%s",%d,1,"%s",%s,"agy",1,"agy","default","%s",1,2,null,null,%d,%d]`,
+			state, transition, sameCandidate, remembered, owner, remembered, 1-closedBatch, closedBatch)
 		if rows != want {
 			t.Fatalf("refused replacement rows = %s, want %s", rows, want)
 		}
@@ -1098,8 +1115,16 @@ func (f agyReplacementFixture) run(t *testing.T, ctx context.Context, server *tm
 		document = `{"model":"gemini-2.5-pro-high","activity":{"session":"agy-fixture-session","state":"working","turn":null},"observed":{"model":"gemini-2.5-pro-high"}}`
 		open = 1
 	}
-	want := fmt.Sprintf(`["running","%s",1,0,"agy-fixture-session",null,null,"agy",1,"agy","default","agy-fixture-session",null,null,5,%s,%d,1]`,
-		f.want, document, open)
+	var sameCandidate int
+	closed := 1
+	if same {
+		sameCandidate = 1
+	}
+	if f.old == "same-running" {
+		open, closed = 1, 0
+	}
+	want := fmt.Sprintf(`["running","%s",1,%d,"agy-fixture-session",null,null,"agy",1,"agy","default","agy-fixture-session",null,null,5,%s,%d,%d]`,
+		f.want, sameCandidate, document, open, closed)
 	if rows != want {
 		t.Fatalf("replacement rows = %s, want %s", rows, want)
 	}

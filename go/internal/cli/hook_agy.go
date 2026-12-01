@@ -217,7 +217,7 @@ func (app application) runAgyHook(ctx context.Context, root home.Root, body []by
 		return hookReport{}
 	}
 	var expected *core.BindingSessionState
-	if evidence != ports.RuntimeIncumbentUnproved {
+	if owner == nil && binding.Session.Runtime != nil {
 		expected = &core.BindingSessionState{RuntimeState: "running", Runtime: &incarnation,
 			ProviderSessionID: &startup.Session, LastTransition: new(string(core.LaunchTransitionStarted))}
 	}
@@ -284,7 +284,15 @@ func classifyAgyStart(ctx context.Context, store ports.Store, observer runtime.O
 		if old.RuntimeState == "ended" {
 			return false, evidence, ports.AgyStartAdmissionRefused
 		}
-		return // Other same-process lifecycle transitions remain separate.
+		if firstPrompt || old.LaunchOwner != nil || old.ProviderSessionID == nil ||
+			remembered == nil || remembered.Mode != "default" || remembered.ProviderSession != *old.ProviderSessionID {
+			return
+		}
+		turnover := old.RuntimeState == "unknown" && old.LastTransition != nil && *old.LastTransition == "ended"
+		if *old.ProviderSessionID != session && !turnover {
+			return false, evidence, ports.AgyStartAdmissionRefused
+		}
+		return true, evidence, ""
 	}
 	if candidate.PID == binding.PanePID {
 		return false, evidence, ports.AgyStartPaneProcess
