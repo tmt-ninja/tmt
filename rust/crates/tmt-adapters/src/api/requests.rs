@@ -261,6 +261,7 @@ pub enum KeptOperation {
     List(KeptList),
     Show(String),
     Remove(String),
+    Add(String),
 }
 
 #[derive(Debug, serde::Deserialize)]
@@ -306,6 +307,7 @@ pub(super) fn decode_kept(operation: &str, input: &[u8]) -> Result<KeptOperation
     match operation {
         "keptReplies.show" => Ok(KeptOperation::Show(key)),
         "keptReplies.remove" => Ok(KeptOperation::Remove(key)),
+        "keptReplies.add" => Ok(KeptOperation::Add(key)),
         _ => Err(invalid()),
     }
 }
@@ -345,6 +347,34 @@ pub(super) fn kept(
                 return Err(missing());
             }
             serde_json::json!({"key": key, "removed": true})
+        }
+        KeptOperation::Add(key) => {
+            use crate::storage::KeptAdd;
+            match storage
+                .add_kept_reply(&person, &key, crate::request_runtime::wall_time_ms())
+                .map_err(|_| Fault::unavailable())?
+            {
+                KeptAdd::Kept(item) => item,
+                KeptAdd::NotFound => return Err(missing()),
+                KeptAdd::NotYours => {
+                    return Err(Fault::new(
+                        "KEPT_REPLY_NOT_YOURS",
+                        "This reply answers a message someone else sent.",
+                    ));
+                }
+                KeptAdd::NoAnswer => {
+                    return Err(Fault::new(
+                        "KEPT_REPLY_NO_ANSWER",
+                        "This message has no answer to keep yet.",
+                    ));
+                }
+                KeptAdd::Full => {
+                    return Err(Fault::new(
+                        "KEEP_REPLY_LIMIT",
+                        "Kept replies are full. Remove a kept reply before marking another.",
+                    ));
+                }
+            }
         }
     };
     serde_json::to_vec(&value).map_err(|_| Fault::unavailable())

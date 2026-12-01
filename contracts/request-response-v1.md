@@ -743,7 +743,9 @@ sources. A mark that ends without an answer releases its slot. Kept finals are
 exempt from ordinary deletion until removal. Their original retention still
 governs ordinary history, including expiry, bounds and dropped coverage. No
 body is copied and no retention clock is renewed. Removing a keep neither
-acknowledges the exchange nor allows a replay to restore the keep.
+acknowledges the exchange nor allows a replay to restore the keep. The person
+can also keep an answer already received, under the same rules; that explicit
+keep may follow a removal while the answer is still retained.
 [Kept-reply operations](extension-api.md#kept-replies) read and remove exact
 pins, including those of retired agents.
 

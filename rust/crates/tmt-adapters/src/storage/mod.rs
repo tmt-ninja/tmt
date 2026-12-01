@@ -25,7 +25,7 @@ mod provider_forms;
 mod requests;
 pub use requests::kept::has_keep_prefix;
 pub(crate) use requests::kept::{
-    Cursor as KeptReplyCursor, capture_sequence as kept_capture_sequence,
+    Cursor as KeptReplyCursor, KeptAdd, capture_sequence as kept_capture_sequence,
 };
 mod responses;
 mod room;

@@ -1729,3 +1729,195 @@ fn an_abandoned_claim_binds_nothing_once_its_window_has_passed() {
     );
     storage.close().unwrap();
 }
+
+/// One unmarked turn `name` of `agent` that ends with `text`; returns its final's kept key.
+fn answered_turn(
+    storage: &mut Storage,
+    path: &std::path::Path,
+    agent: &str,
+    person: &str,
+    name: &str,
+    prompt: &str,
+    text: &str,
+) -> String {
+    for (boundary, response) in [
+        (
+            TurnBoundary::Started {
+                turn: Some(name),
+                prompt,
+                keep_owner: Some(person),
+            },
+            None,
+        ),
+        (
+            TurnBoundary::Ended {
+                turn: Some(name),
+                continuation: false,
+            },
+            Some(text),
+        ),
+    ] {
+        assert!(event(
+            storage,
+            path,
+            agent,
+            SESSION,
+            Some(boundary),
+            response,
+            true
+        ));
+    }
+    let sequence: i64 = storage
+        .connection()
+        .unwrap()
+        .query_row(
+            "SELECT sequence FROM recent_responses WHERE text=?1",
+            [text],
+            |row| row.get(0),
+        )
+        .unwrap();
+    format!("rsp_{sequence}")
+}
+
+#[test]
+fn an_answer_already_received_is_kept_later_through_its_own_exchange() {
+    use crate::storage::KeptAdd;
+    let (_directory, path, mut storage, agent, person) = kept_fixture();
+    let other = tmt_core::identity::create_or_resolve(
+        &mut storage,
+        "Other",
+        tmt_core::identity::Lifetime::Saved,
+    )
+    .unwrap()
+    .identity
+    .id;
+    let from = |storage: &Storage, request: &str, sender: &str| {
+        storage
+            .connection()
+            .unwrap()
+            .execute(
+                "UPDATE request_attempts SET originator_kind='explicit',originator_identity_id=?2
+                 WHERE request_id=?1",
+                params![request, sender],
+            )
+            .unwrap();
+    };
+    let at = now();
+
+    // The person's passthrough, answered without a keep mark, is kept as its request.
+    typed(&storage, &agent, "plain", "Explain Z", 100);
+    from(&storage, "plain", &person);
+    let answer = answered_turn(
+        &mut storage,
+        &path,
+        &agent,
+        &person,
+        "plain",
+        "Explain Z",
+        "Z is the last letter.",
+    );
+    assert_eq!(kept_texts(&storage, &person, &agent, "plain"), (0, None));
+    assert_eq!(
+        storage.add_kept_reply(&other, &answer, at).unwrap(),
+        KeptAdd::NotYours
+    );
+    let KeptAdd::Kept(item) = storage.add_kept_reply(&person, &answer, at).unwrap() else {
+        panic!("the person's answered passthrough is kept");
+    };
+    assert_eq!(
+        item,
+        serde_json::json!({"key": "plain", "memberId": agent, "source": "passthrough",
+            "atMs": item["atMs"], "excerpt": "Z is the last letter."})
+    );
+    assert_eq!(
+        storage.add_kept_reply(&person, "plain", at).unwrap(),
+        KeptAdd::Kept(item.clone()),
+        "keeping it again changes nothing"
+    );
+    assert_eq!(
+        kept_texts(&storage, &person, &agent, "plain"),
+        (1, Some("Z is the last letter.".into()))
+    );
+
+    // Direct typing is kept as the terminal final, and again after an unpin.
+    let typed_answer = answered_turn(
+        &mut storage,
+        &path,
+        &agent,
+        &person,
+        "typed",
+        "What time is it?",
+        "Noon.",
+    );
+    let KeptAdd::Kept(terminal) = storage.add_kept_reply(&person, &typed_answer, at).unwrap()
+    else {
+        panic!("a directly typed answer is kept");
+    };
+    assert_eq!(
+        (&terminal["key"], &terminal["source"]),
+        (
+            &serde_json::json!(typed_answer),
+            &serde_json::json!("terminal")
+        )
+    );
+    assert!(storage.remove_kept_reply(&person, &typed_answer).unwrap());
+    assert_eq!(
+        storage.add_kept_reply(&person, &typed_answer, at).unwrap(),
+        KeptAdd::Kept(terminal)
+    );
+
+    // An answer to someone else's message is not the person's, linked or folded.
+    typed(&storage, &agent, "foreign", "Do W", 100);
+    from(&storage, "foreign", &other);
+    let foreign = answered_turn(
+        &mut storage,
+        &path,
+        &agent,
+        &person,
+        "foreign",
+        "Do W",
+        "W done.",
+    );
+    assert_eq!(
+        storage.add_kept_reply(&person, &foreign, at).unwrap(),
+        KeptAdd::NotYours
+    );
+    storage
+        .connection()
+        .unwrap()
+        .execute(
+            "UPDATE request_passthrough SET folded=1 WHERE request_id='foreign'",
+            [],
+        )
+        .unwrap();
+    assert_eq!(
+        storage.add_kept_reply(&person, &foreign, at).unwrap(),
+        KeptAdd::NotYours
+    );
+    let late: i64 = storage
+        .connection()
+        .unwrap()
+        .query_row(
+            "SELECT expires_ms FROM recent_responses WHERE text='W done.'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(
+        storage
+            .add_kept_reply(&person, &foreign, late as u64)
+            .unwrap(),
+        KeptAdd::NotFound,
+        "past its ordinary expiry nothing is kept"
+    );
+    assert_eq!(
+        storage
+            .list_kept_replies(&person, Some(&agent), None, 10)
+            .unwrap()["items"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+    storage.close().unwrap();
+}
