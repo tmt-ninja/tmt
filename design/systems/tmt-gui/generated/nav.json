@@ -198,6 +198,10 @@
      "path": "components/sheet"
     },
     {
+     "title": "Side rail and panel",
+     "path": "components/side-rail"
+    },
+    {
      "title": "Skeleton",
      "path": "components/skeleton"
     },

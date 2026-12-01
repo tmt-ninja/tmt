@@ -394,6 +394,28 @@
     "usage": "import { Sheet, SheetTrigger, SheetContent } from '@tmt/browser-ui/ui';\n\n<Sheet>\n  <SheetTrigger asChild><Button type=\"button\">Open</Button></SheetTrigger>\n  <SheetContent side=\"right\">…</SheetContent>\n</Sheet>"
    },
    {
+    "slug": "side-rail",
+    "title": "Side rail and panel",
+    "html": "<div class=\"tmt-design-docs\"><tmt-ui-component-docs page=\"components/side-rail\"></tmt-ui-component-docs></div>",
+    "path": "components/side-rail",
+    "description": "A page’s own tools along the window’s end, and the Chat and Comments panel they open: it pushes the page from 1280px, lies over it narrower, and is a sheet above a bottom bar on a phone.",
+    "usage": "import { BrowserSidePanel, BrowserSideRail } from '@tmt/browser-ui/side-rail';",
+    "dos": [
+     [
+      "do",
+      "Keep the rail’s order: Chat, Comments, Select, Tidy to-dos."
+     ],
+     [
+      "do",
+      "Let the panel push the page from 1280px, so nothing on the page is covered."
+     ],
+     [
+      "dont",
+      "Put the outline in the panel: the outline strip stays its own control."
+     ]
+    ]
+   },
+   {
     "slug": "skeleton",
     "title": "Skeleton",
     "html": "<div class=\"tmt-design-docs\"><tmt-ui-component-docs page=\"components/skeleton\"></tmt-ui-component-docs></div>",

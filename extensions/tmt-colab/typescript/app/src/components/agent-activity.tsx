@@ -1,4 +1,5 @@
 import { BusyMark } from '@tmt/browser-ui/react';
+import { BrowserChatTyping } from '@tmt/browser-ui/chat';
 import { CircleDashed } from 'lucide-react';
 import { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
 import { activityAt, type ActivityObservation } from '../agent-activity.js';
@@ -22,6 +23,40 @@ const ActivityPresentation = createContext<{
 }>({
   now: 0,
 });
+
+type Presentation = { observation?: ActivityObservation; messages?: MessageStates; now: number };
+
+/** The observer's reading, for a list that asks `agentWorking` of each of its records. */
+export function useActivityPresentation(): Presentation {
+  return useContext(ActivityPresentation);
+}
+
+/** How long the record's agent has been working on it, while it is: Core's state of the message
+ * when Core has one, the agent's own activity otherwise. Undefined while it is not working. */
+export function agentWorking(presentation: Presentation, record: PageAsk): number | undefined {
+  if (record.reply !== undefined || record.state !== 'accepted' || record.resultUnavailable)
+    return undefined;
+  const activity = activityAt(presentation.observation, record, presentation.now);
+  const shared = presentation.messages?.[record.operationId];
+  if (shared ? shared.state !== 'working' || shared.sendNow?.phase === 'sending' : false)
+    return undefined;
+  if (!shared && activity?.kind !== 'working') return undefined;
+  return activity?.kind === 'working' ? activity.elapsedMs : 0;
+}
+
+/** Chat's one sign that the agent is on it (#7026, m11 ②): the shared typing bubble on the agent's
+ * side, in place of the line under the person's message. */
+export function AgentTyping({ record, elapsedMs }: { record: PageAsk; elapsedMs: number }) {
+  const name = record.agentName || text.askAgentLabel;
+  const elapsed = elapsedMs > 0 ? duration(elapsedMs, true) : '';
+  return (
+    <BrowserChatTyping
+      name={name}
+      activity={elapsed ? `${text.agentWorking} · ${elapsed}` : text.agentWorking}
+      status={text.agentTypingStatus(name)}
+    />
+  );
+}
 
 /** Core's state of each sent message, as the observer last read it; none outside the provider. */
 export function useMessageStates(): MessageStates | undefined {

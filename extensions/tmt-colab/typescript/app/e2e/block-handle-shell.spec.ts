@@ -231,7 +231,7 @@ test('at 390px the page tools step aside while a block’s actions sheet is open
   page,
 }) => {
   await mountShell(page, 390);
-  const tools = page.locator('.selection-mode');
+  const tools = page.locator('.tmt-side-rail');
   await expect(tools).toBeVisible();
   const block = page.locator('.structured-page-stage [data-block-id="two"]');
   await block.click();

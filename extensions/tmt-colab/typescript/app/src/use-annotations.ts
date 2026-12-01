@@ -19,9 +19,9 @@ export interface Annotation {
   restored?: ComposerEdit;
 }
 
-/** What the annotation window needs from the page's panels: it closes and selects threads. */
+/** What the annotation window needs from the page's panels: Comments, where every window opens. */
 interface AnnotationPanels {
-  clear(): void;
+  showNewThread(): void;
   showThread(id: string): void;
 }
 
@@ -180,7 +180,7 @@ export function useAnnotations({
       setVisibleKey(key);
     }
     setRectangle(null);
-    panelsRef.current.clear();
+    panelsRef.current.showNewThread();
   }, []);
   const annotationKey = (value: NonNullable<typeof annotation>) =>
     value.thread ? `${value.thread.writer}:${value.thread.id}` : JSON.stringify(value.selector);
@@ -268,7 +268,7 @@ export function useAnnotations({
     setSelectionMode(false);
     setVisibleKey(key);
     setRectangle(null);
-    panelsRef.current.clear();
+    panelsRef.current.showNewThread();
   }
   /** An annotation's send recorded its message; its delivery may still be running. */
   function annotationRecorded(key: string) {
@@ -292,7 +292,8 @@ export function useAnnotations({
       if (
         target instanceof Element &&
         !popover.current?.contains(target) &&
-        !target.closest('[role="listbox"]')
+        // The window sits in the side panel (#7026): its tabs, Close and the rail keep it.
+        !target.closest('[role="listbox"], .tmt-side-panel, .tmt-side-rail')
       )
         closeRef.current(false);
     };

@@ -40,8 +40,8 @@ export function mount(surface: 'annotation' | 'chat') {
   document.getElementById('root')!.hidden = true;
   const host = document.createElement('div');
   host.id = 'scale-fixture';
-  host.className =
-    surface === 'annotation' ? 'annotation-popover comments-panel' : 'comments-panel';
+  // The annotation window's production container is Comments' window slot (#7026).
+  host.className = surface === 'annotation' ? 'discussion-annotation' : 'comments-panel';
   // Only position/viewport containment is supplied; production components own all scale styles.
   host.style.cssText =
     'position:fixed;top:70px;left:12px;width:min(520px,calc(100vw - 24px));max-height:calc(100dvh - 82px);display:flex;flex-direction:column;';
@@ -130,7 +130,7 @@ export function mount(surface: 'annotation' | 'chat') {
           ask={binding}
           asks={asks}
           title="Scale audit"
-          layout="anchored"
+          layout="panel"
           initialEdit={initialEdit}
           observationUnavailable
           blocked={false}

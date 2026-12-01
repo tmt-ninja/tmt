@@ -13,7 +13,7 @@ export interface ChatActivation {
  * Which of the page's panels is open (at most one), whether Chat has been opened on this page, the
  * Chat activation waiting for its composer, and the thread the Comments panel has selected. The
  * header, the keys, a notification and a thread link all open or close panels, so they say what they
- * mean here (`show`, `showThread`, `openChat`, `clear`) instead of setting the pieces. Everything
+ * mean here (`show`, `showThread`, `showNewThread`, `openChat`) instead of setting the pieces. Everything
  * clears when the page changes, and a pending activation when Chat closes or the binding changes.
  */
 export function usePagePanels(pageId: string, binding: unknown) {
@@ -49,10 +49,11 @@ export function usePagePanels(pageId: string, binding: unknown) {
       closeIf(...these: PagePanel[]) {
         setPanel((current) => (current && these.includes(current) ? null : current));
       },
-      /** No panel and no selected thread. */
-      clear() {
-        setActiveThread(null);
-        setPanel(null);
+      /** Comments led by a new or unsent thread's window (#7026, m3). The selected thread stays
+       * selected under it, so its view (and its composer's agent directory read) is not mounted
+       * again for every new thread. */
+      showNewThread() {
+        setPanel('comments');
       },
       /** Comments, with this thread selected. */
       showThread(id: string) {

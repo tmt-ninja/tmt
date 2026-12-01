@@ -439,6 +439,8 @@ body:has(.needs-you-header-menu):not(:has(.tmt-ui-shell)) {
    the root, so the page and what sits outside .canvas beside it (the page title) read one value. */
 :root {
   --colab-lane: 28px;
+  /* The HTML outline strip's width (#7026); the router reads it to tell whether the strip fits. */
+  --colab-outline-strip: 36px;
 }
 .canvas {
   position: relative;
@@ -480,7 +482,7 @@ body:has(.needs-you-header-menu):not(:has(.tmt-ui-shell)) {
   margin-inline: 0;
 }
 .structured-page-stage [data-block-id] {
-  scroll-margin-top: calc(var(--page-bar-size) + 24px);
+  scroll-margin-top: calc(var(--page-bar-size) + var(--colab-anchor-gap));
 }
 /* HTML owns the full frame width: the outline is the compact menu over the page or the strip at its
    right edge, never a grid column. */
@@ -553,7 +555,7 @@ body:has(.needs-you-header-menu):not(:has(.tmt-ui-shell)) {
   .html-outline {
     z-index: 52;
   }
-  body:has(.tmt-ui-panel:not([hidden])) .html-outline {
+  body:has(.tmt-side-panel:not([hidden])) .html-outline {
     z-index: 2;
   }
   .html-outline[data-compact] .page-outline {
@@ -1233,31 +1235,9 @@ body:has(.needs-you-header-menu):not(:has(.tmt-ui-shell)) {
   gap: 8px;
 }
 
-.selection-control,
-.annotation-popover {
+.selection-control {
   position: fixed;
   z-index: 40;
-}
-.annotation-popover {
-  height: auto;
-  display: flex;
-  width: min(440px, calc(100vw - 24px));
-  /* The rounded edge clips what is inside it; the window's own menus are top-layer popovers. */
-  overflow: clip;
-  padding: 0;
-  /* A panel that floats over page content has the one-pixel rule edge every shared drawer and
-     dialog already has. Ben chose --tmt-ui-surface-rule over the darker edge role knowingly
-     (about 1.5:1, below the 3:1 floor of #3959): a deliberate exception for floating panels. */
-  border: 1px solid var(--tmt-ui-surface-rule);
-  border-radius: var(--tmt-ui-radius-menu);
-  background: var(--tmt-ui-surface-annotation-panel);
-  box-shadow: var(--tmt-ui-shadow-overlay);
-}
-.annotation-popover blockquote {
-  margin: 0 0 10px;
-  color: var(--c-muted);
-  border-left: 2px solid var(--c-rule);
-  padding-left: 8px;
 }
 .selection-control {
   display: flex;
@@ -1313,14 +1293,6 @@ body:has(.needs-you-header-menu):not(:has(.tmt-ui-shell)) {
   min-width: 0;
 }
 
-.tmt-ui-panel[data-panel='chat'] .tmt-ui-drawer-body {
-  /* Chat fills the drawer edge to edge in one row, not the body's spaced stack. */
-  display: flex;
-  flex-direction: row;
-  gap: 0;
-  padding: 0;
-  overflow: hidden;
-}
 /* Chat, existing threads and the first annotation share one presentation shell. */
 .conversation-window,
 .conversation-turn,
@@ -1427,16 +1399,12 @@ body:has(.needs-you-header-menu):not(:has(.tmt-ui-shell)) {
   z-index: 1;
   background: var(--c-paper);
 }
-/* The floating Comments composer uses the sheet surface. */
-.tmt-ui-panel .comments-panel .conversation-composer {
+/* In the side panel the Comments composer is on the panel's sheet surface. */
+.tmt-side-panel .comments-panel .conversation-composer {
   background: var(--tmt-ui-surface-sheet);
 }
 .comments-panel .conversation-composer:has(> .annotation-compose[data-connection='ended']) {
   position: static;
-}
-/* Pinned flush with the panel's bottom edge, so it does not shift at the end of the scroll. */
-.tmt-ui-drawer-body:has(.comments-panel .conversation-composer) {
-  padding-bottom: 0;
 }
 /* Ended guidance can exceed an anchored window; keep its action scroll-reachable. */
 .conversation-composer:has(> .annotation-compose[data-connection='ended']) {
@@ -1444,10 +1412,10 @@ body:has(.needs-you-header-menu):not(:has(.tmt-ui-shell)) {
   overflow: auto;
 }
 /* A tall failure card can leave only a few lines below it, even in a tall viewport. */
-.annotation-popover .conversation-window:has(.annotation-compose[data-connection='ended']) {
+.discussion-annotation .conversation-window:has(.annotation-compose[data-connection='ended']) {
   overflow: auto;
 }
-.annotation-popover .conversation-composer:has(> .annotation-compose[data-connection='ended']) {
+.discussion-annotation .conversation-composer:has(> .annotation-compose[data-connection='ended']) {
   flex-shrink: 0;
   overflow: visible;
 }
@@ -1695,16 +1663,6 @@ body:has(.needs-you-header-menu):not(:has(.tmt-ui-shell)) {
 /* A window whose send still runs stays mounted but hidden (#5816). */
 .annotation-new[hidden] {
   display: none;
-}
-.comment-thread[data-layout='anchored'] {
-  display: flex;
-  flex-direction: column;
-  min-height: 0;
-  max-height: 100%;
-  width: 100%;
-  margin: 0;
-  padding: 0;
-  border: 0;
 }
 .annotation-reply-label {
   display: none;
@@ -1987,7 +1945,6 @@ button.discussion-quote:focus-visible {
 /* Position is static; filter and arrows own navigation. */
 .discussion-position {
   color: var(--tmt-ui-color-secondary);
-  font-size: 12px;
   white-space: nowrap;
 }
 .discussion-header-slot {
@@ -2049,107 +2006,50 @@ button.discussion-quote:focus-visible {
 .comment-thread[data-layout='discussion'] .conversation-composer {
   border-top: 0;
 }
-/* Mock 1: the Discussion header is one compact row with a bordered filter. */
-.tmt-ui-panel[data-panel='comments'] .tmt-ui-drawer-header {
+/* Comments' caption under the panel's tabs (#7026, mock 1): the thread's position and the bordered
+   filter, then the arrows and the thread's Resolve actions at the row's end. */
+.discussion-caption {
+  display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 0;
-  padding: 8px 6px 8px 14px;
+  gap: 6px;
+  min-height: 26px;
   --tmt-ui-host-icon-action-size: 26px;
   --tmt-ui-header-icon-size: 16px;
 }
-.tmt-ui-panel[data-panel='comments'] .tmt-ui-drawer-header::after {
-  display: none;
-}
-@media (max-height: 560px) {
-  .tmt-ui-panel[data-panel='comments'] .tmt-ui-drawer-header {
-    padding-block: 0;
-  }
-}
-.tmt-ui-panel[data-panel='comments'] .tmt-ui-drawer-heading {
-  display: flex;
-  flex: 1 1 180px;
-  align-items: center;
-  justify-content: flex-start;
-  min-width: 0;
-  gap: 0;
-}
-.tmt-ui-panel[data-panel='comments'] .tmt-ui-drawer-heading h2 {
-  flex: none;
-  min-width: 0;
-  overflow: hidden;
-  font-size: 13px;
-  font-weight: 620;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.tmt-ui-panel[data-panel='comments'] .tmt-ui-drawer-caption {
-  display: inline-flex;
-  flex: none;
-  align-items: center;
-  gap: 6px;
-  margin-left: 6px;
-}
-.tmt-ui-panel[data-panel='comments'] .discussion-position {
-  font-size: 11px;
-}
-.tmt-ui-panel[data-panel='comments'] .tmt-ui-menu-trigger {
+.discussion-caption .tmt-ui-menu-trigger {
   min-height: 0;
   gap: 2px;
-  padding: 3px 6px 3px 8px;
-  border: 1px solid var(--tmt-ui-surface-rule);
+  padding: 3px 6px 3px var(--tmt-ui-space-s);
+  border: var(--tmt-ui-rule-width) solid var(--tmt-ui-surface-rule);
   font-size: 11px;
   line-height: 1.4;
 }
-.tmt-ui-panel[data-panel='comments'] .tmt-ui-menu-trigger > svg {
+.discussion-caption .tmt-ui-menu-trigger > svg {
   width: 12px;
   height: 12px;
 }
-.tmt-ui-panel[data-panel='comments'] .tmt-ui-drawer-header-actions {
+.discussion-caption-actions {
   display: flex;
   align-items: center;
-  gap: 0;
+  margin-inline-start: auto;
 }
-.tmt-ui-panel[data-panel='comments'] .tmt-ui-drawer-header-actions .tmt-ui-action {
-  --tmt-ui-host-action-padding: 2px 4px;
+.discussion-caption-actions .tmt-ui-action {
+  --tmt-ui-host-action-padding: 2px var(--tmt-ui-space-xs);
   --tmt-ui-host-action-gap: 2px;
   --tmt-ui-host-action-size: 11px;
   --tmt-ui-host-action-min-height: 26px;
 }
-.tmt-ui-panel[data-panel='comments'] .tmt-ui-drawer-header .tmt-ui-icon-action-control {
+.discussion-caption-actions .tmt-ui-icon-action-control {
   color: var(--tmt-ui-color-secondary);
 }
-.tmt-ui-panel[data-panel='comments'] .tmt-ui-drawer-header .tmt-ui-icon-action-control:disabled {
+.discussion-caption-actions .tmt-ui-icon-action-control:disabled {
   opacity: 0.35;
 }
-.tmt-ui-panel[data-panel='comments'] .tmt-ui-drawer-header .tmt-ui-icon-action-icon > svg {
+.discussion-caption-actions .tmt-ui-icon-action-icon > svg {
   stroke-width: 1.75;
   stroke-linecap: round;
   stroke-linejoin: round;
-}
-.tmt-ui-panel[data-panel='comments'] .tmt-ui-drawer-header .tmt-ui-icon-action-tooltip {
-  overflow: visible;
-}
-.tmt-ui-panel[data-panel='comments'] .tmt-ui-drawer-header .tmt-ui-icon-action-tooltip-label {
-  position: relative;
-  padding: 7px 8px;
-  border: 0;
-  background: var(--tmt-ui-surface-sheet);
-  color: var(--tmt-ui-color-text);
-  font-size: 11px;
-  line-height: 1;
-}
-.tmt-ui-panel[data-panel='comments']
-  .tmt-ui-drawer-header
-  .tmt-ui-icon-action-tooltip-label::before {
-  position: absolute;
-  top: -4px;
-  right: 16px;
-  width: 8px;
-  height: 8px;
-  background: var(--tmt-ui-surface-sheet);
-  content: '';
-  transform: rotate(45deg);
 }
 .discussion-separator {
   flex: none;
@@ -2159,12 +2059,12 @@ button.discussion-quote:focus-visible {
   background: var(--tmt-ui-surface-rule);
 }
 
-/* The annotation window is the website's: a sans title with its close, the quoted selection under an
-   accent rule, and the field on the field surface with the radius. */
-.annotation-popover .comment-thread .conversation-window-bar {
+/* A selection's window at the top of Comments (#7026): a sans title with its close, the quoted
+   selection under an accent rule, and the field on the field surface with the radius. */
+.discussion-annotation .comment-thread .conversation-window-bar {
   padding: 14px var(--conversation-inset);
 }
-.annotation-popover .annotation-quote {
+.discussion-annotation .annotation-quote {
   display: -webkit-box;
   overflow: hidden;
   margin: var(--conversation-gap) var(--conversation-inset);
@@ -2178,7 +2078,7 @@ button.discussion-quote:focus-visible {
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 3;
 }
-.annotation-popover .annotation-quote q {
+.discussion-annotation .annotation-quote q {
   quotes: none;
 }
 .comment-thread[data-layout='discussion'] .conversation-composer {
@@ -2375,132 +2275,12 @@ p.question-history,
   font-weight: 600;
 }
 
-/* Parent-owned selection mode clears drawers and anchored composers. */
-.selection-mode {
-  position: fixed;
-  z-index: 35;
-  display: flex;
-  flex-direction: column;
-  align-items: flex-end;
-  gap: 8px;
-}
-/* A block's phone sheet takes the bottom of the window over its scrim: the page's floating tools
-   step aside until it closes, so they never cover its last row (#6749). The tools' own inline
-   visibility says only whether they are placed yet, so the sheet's rule wins over it. */
-:root:has(.tmt-block-insert[data-sheet]) .selection-mode {
-  visibility: hidden !important;
-}
-/* One capsule owns the dock surface; every action keeps the same token-sized hit target. */
-.page-floating-actions {
-  --tmt-ui-host-icon-action-size: var(--tmt-ui-floating-action-size);
-  display: flex;
-  align-items: stretch;
-  gap: var(--tmt-ui-space-xs);
-  padding: var(--tmt-ui-space-xs);
-  background: var(--tmt-ui-surface-sheet);
-  border: var(--tmt-ui-rule-width) solid var(--tmt-ui-surface-rule);
-  border-radius: var(--tmt-ui-radius-pill);
-  box-shadow: var(--tmt-ui-shadow-overlay);
-}
-.page-floating-actions .tmt-ui-icon-action-control {
-  width: var(--tmt-ui-floating-action-size);
-  height: var(--tmt-ui-floating-action-size);
-  min-height: var(--tmt-ui-floating-action-size);
-  padding: 0;
-  border: 0;
-  border-radius: var(--tmt-ui-radius-pill);
-  background: transparent;
-}
-.page-tidy-action {
-  display: contents;
-}
-.page-tidy-action .tmt-ui-icon-action-tooltip-label {
-  white-space: pre-line;
-  color: var(--tmt-ui-surface-paper);
-  background: var(--tmt-ui-color-text);
-  border-color: transparent;
-}
-.page-tidy-action .tmt-ui-icon-action-tooltip-label::first-line {
-  font-weight: 600;
-}
-.dock-count {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--tmt-ui-space-xs);
-  /* A count beside an icon, in the body face with even digits (#6731). */
-  font: var(--tmt-ui-type-caption-size) var(--tmt-ui-font-body);
-  font-variant-numeric: tabular-nums;
-}
-.dock-count[data-pending] {
-  min-width: 1ch;
-}
-/* Keep the closing floating panel rendered for its motion back to the dock. */
-.tmt-ui-panel[data-floating-discussion] {
-  transition: display var(--tmt-ui-motion-base) allow-discrete;
-}
-
-.selection-mode .tmt-ui-icon-action-control[aria-pressed='true'] {
-  width: auto;
-  padding: 0 14px;
-  background: var(--tmt-ui-surface-selection);
-  color: var(--tmt-ui-color-text-action);
-}
-.selection-mode .tmt-ui-icon-action-icon {
-  width: auto;
-  height: auto;
-  gap: var(--tmt-ui-space-xs);
-}
-.selection-mode .tmt-ui-icon-action-icon > svg {
-  width: var(--tmt-ui-header-icon-size);
-  height: var(--tmt-ui-header-icon-size);
-  stroke-width: var(--tmt-ui-header-icon-stroke);
-  stroke-linecap: round;
-  stroke-linejoin: round;
-}
-.page-floating-actions .tmt-ui-icon-action-control[aria-expanded='true'] {
-  background: var(--tmt-ui-surface-selection);
-  color: var(--tmt-ui-color-accent-strong);
-}
-.selection-mode-hint {
-  margin: 0;
-  max-width: min(440px, calc(100vw - 32px));
-  padding: 4px 8px;
-  border-radius: var(--tmt-ui-radius-card);
-  color: var(--c-muted);
-  background: var(--c-sheet);
-  font-size: 12px;
-}
-
-.archive-unsent-draft pre {
-  font: inherit;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
-
-.archive-unsent-draft .tmt-ui-action {
-  padding-inline: 0;
-}
-
-.selection-mode kbd {
-  font: inherit;
-  border: 1px solid currentColor;
-  border-radius: var(--tmt-ui-radius-field);
-  padding: 0 3px;
-}
 @media (max-height: 500px) {
-  .selection-mode [aria-pressed] .tmt-ui-icon-action-icon > span,
-  .selection-mode kbd {
-    display: none;
-  }
-  .selection-mode .tmt-ui-icon-action-control[aria-pressed='true'] {
-    width: 40px;
-    padding: 0;
-  }
   /* Tiny windows cannot fit history and composer together; keep both scroll-reachable. */
-  .annotation-popover .conversation-window {
+  .discussion-annotation .conversation-window {
     overflow: auto;
   }
-  .annotation-popover .conversation-history {
+  .discussion-annotation .conversation-history {
     flex-shrink: 0;
     min-height: 120px;
   }
@@ -2619,7 +2399,7 @@ p.question-history,
    specificity of the global `button` rule above, which it follows, so any control that owns its look
    (the leaf's actions, tabs and menus, the list row's rule, the send button) wins with its own class
    and needs no entry here. */
-:where(.tmt-ui-drawer, .tmt-ui-panel) button {
+:where(.tmt-ui-drawer, .tmt-side-panel) button {
   background: transparent;
   border: 0;
   box-shadow: none;
@@ -3084,11 +2864,13 @@ p.question-history,
   }
 }
 .html-outline:has(> .page-outline[data-strip]) {
-  inset: 0 var(--colab-lane) 0 auto;
+  /* The strip takes the frame's end, over the marker lane a framed page leaves empty: that page's
+     markers stand right after its column, in the gutter the strip would otherwise cover (#7064). */
+  inset: 0 0 0 auto;
   /* The strip starts under the bar, so it never needs the compact menu's place over the title band;
-     at the page's level the dock's actions stay above its lower bars (#7026). */
+     at the page's level the side rail and its panel stay above its lower bars (#7026). */
   z-index: 2;
-  width: 40px;
+  width: var(--colab-outline-strip);
 }
 .html-outline .page-outline[data-strip] {
   width: auto;
@@ -3097,9 +2879,22 @@ p.question-history,
   background: none;
 }
 .html-outline .page-outline-strip {
+  /* Beside the side rail (#7026) the strip gives up 4px of its outer gap, so at 1440 it still fits
+     beside the intact 1280px column and its markers; its counts take the narrower end padding. */
+  width: var(--colab-outline-strip);
+  padding-inline-end: 6px;
   background: var(--tmt-ui-surface-sheet);
+}
+.html-outline .page-outline-strip-total {
+  margin-inline-end: -6px;
 }
 /* Plain headings still need a visible tick on the page-themed sheet. */
 .html-outline .page-outline-bar[data-plain] {
   background: var(--tmt-ui-color-secondary);
+}
+
+/* A block's phone sheet takes the bottom of the window over its scrim: the page's side rail steps
+   aside until it closes, so its bar never covers the sheet's last row (#6749, #7026). */
+:root:has(.tmt-block-insert[data-sheet]) .tmt-side-rail {
+  visibility: hidden;
 }

@@ -3,7 +3,7 @@ import { capturePath } from './captures.js';
 import { readFileSync } from 'node:fs';
 
 /**
- * The lean page actions in the shared top bar: Search (the bar's own) and the Discussion dock stay; a
+ * The lean page actions in the shared top bar: Search (the bar's own) stays, the side rail holds Chat and Comments; a
  * needs-you count and an attention mark show only while their state holds; everything else is in More.
  */
 const fixture = '/test/ask-page-browser.tsx';

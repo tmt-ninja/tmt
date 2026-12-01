@@ -1,15 +1,15 @@
 import { expect, type Locator, type Page } from '@playwright/test';
-import { commentsRegion } from './comments-region.js';
+import { chatRegion, commentsClose, commentsRegion } from './comments-region.js';
 
-/** The dock's Comments action: its name carries the open-thread count and, while a thread has news,
+/** The rail's Comments action (#7026): its name carries the open-thread count and, while a thread has news,
  * the word that says so (`Comments (2) · New`). */
 export const COMMENTS_NAME = /^Comments(?: \(\d+\))?(?: · .*)?$/;
 export const CHAT_NAME = /^Chat(?: · Unread)?$/;
 export function commentsAction(host: Page | Locator) {
-  return host.locator('.page-floating-actions').getByRole('button', { name: COMMENTS_NAME });
+  return host.locator('.tmt-side-rail').getByRole('button', { name: COMMENTS_NAME });
 }
 export function chatAction(host: Page | Locator) {
-  return host.locator('.page-floating-actions').getByRole('button', { name: CHAT_NAME });
+  return host.locator('.tmt-side-rail').getByRole('button', { name: CHAT_NAME });
 }
 
 /** Start the browser fixture with the current All filter selected. */
@@ -28,16 +28,11 @@ export async function dismissOpen(host: Page | Locator): Promise<boolean> {
   const page = 'page' in host ? host.page() : host;
   const drawer = page.locator('.tmt-ui-drawer[open]');
   const comments = commentsRegion(page);
-  const chat = page.locator('.tmt-ui-panel[data-panel=chat]:not([hidden])');
+  const chat = chatRegion(page);
   const dismissDrawer = async () => {
-    if (await comments.isVisible()) {
-      await comments.getByRole('button', { name: 'Close (Esc)' }).click();
-      await comments.waitFor({ state: 'hidden' });
-      return;
-    }
-    if (await chat.isVisible()) {
-      await chat.getByRole('button', { name: 'Close Chat' }).click();
-      await chat.waitFor({ state: 'hidden' });
+    if ((await comments.isVisible()) || (await chat.isVisible())) {
+      await commentsClose(page, 'empty').click();
+      await page.locator('.tmt-side-panel:not([hidden])').waitFor({ state: 'detached' });
       return;
     }
     // The first covered-header press dismisses only; the action needs a second press.
@@ -53,7 +48,7 @@ export async function dismissOpen(host: Page | Locator): Promise<boolean> {
   return true;
 }
 
-/** Resolve page actions: Comments and Chat are in the dock; page tools are in More. */
+/** Resolve page actions: Comments and Chat are on the rail; page tools are in More. */
 export async function pageAction(host: Page | Locator, name: string): Promise<Locator> {
   const directName =
     name === 'Files' ? /^Files(?: \(\d+\)| \d+)?$/ : name === 'Agents' ? 'Agent status' : name;

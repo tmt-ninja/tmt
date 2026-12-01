@@ -157,7 +157,7 @@ test('three tabs on two pages sync edits and annotations, then all lose a revoke
     // The dock hides its actions while the anchored thread C just posted in stays open.
     const anchored = c.getByRole('dialog', { name: 'Annotate selection' });
     if (await anchored.isVisible())
-      await anchored.getByRole('button', { name: 'Collapse thread', exact: true }).click();
+      await anchored.getByRole('button', { name: 'Close thread', exact: true }).click();
     if (!(await commentsRegion(c).isVisible())) await (await pageAction(c, 'Comments')).click();
     await expect(c.getByTestId('comment-thread')).toHaveCount(1);
     await expect(c.getByTestId('comment-thread')).toContainText('Quote B.');

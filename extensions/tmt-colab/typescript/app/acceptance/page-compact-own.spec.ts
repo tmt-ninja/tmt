@@ -48,7 +48,10 @@ test("the owner browser combines its own stream's changes into one checkpoint an
     const before = usage(created.pageId);
     expect(before.otherDeviceUpdates).toBeGreaterThanOrEqual(questions.length);
 
-    await page.getByRole('button', { name: 'Close Chat', exact: true }).click();
+    await page
+      .locator('.tmt-side-panel')
+      .getByRole('button', { name: 'Close (Esc)', exact: true })
+      .click();
     await (await pageAction(page, 'About this page')).click();
     const section = page.locator('.page-size');
     await expect(section.getByRole('heading', { name: 'Page size' })).toBeVisible();

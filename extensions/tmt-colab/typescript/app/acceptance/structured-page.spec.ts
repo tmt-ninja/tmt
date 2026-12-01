@@ -16,7 +16,7 @@ import {
 import { disposeActiveWorlds, withWorld } from './harness/with-world.js';
 import { until } from './harness/process.js';
 import { text } from '../src/strings.js';
-import { commentsClose } from '../test/comments-region.js';
+import { commentsClose, commentsRegion } from '../test/comments-region.js';
 import { capturePath } from '../e2e/captures.js';
 import { backToPageList, showAllPages } from '../test/home-list.js';
 
@@ -2536,7 +2536,7 @@ test('a comment on a structured block survives reopening', async () => {
     await expect(block).not.toHaveAttribute('data-selected');
     await expect(page.locator('[contenteditable="true"]')).toHaveCount(0);
     await page.getByRole('button', { name: 'Annotate', exact: true }).click();
-    const dragged = page.locator('.annotation-popover');
+    const dragged = page.getByRole('dialog', { name: 'Annotate selection' });
     await expect(dragged.getByText('Annotate the selection', { exact: true })).toBeVisible();
     expect(
       await page.evaluate(() =>
@@ -2552,7 +2552,7 @@ test('a comment on a structured block survives reopening', async () => {
     await page.keyboard.press(textEnd);
     for (const _ of 'launch.') await page.keyboard.press('Shift+ArrowLeft');
     await page.getByRole('button', { name: 'Annotate', exact: true }).click();
-    const annotation = page.locator('.annotation-popover');
+    const annotation = page.getByRole('dialog', { name: 'Annotate selection' });
     // Titled and marked as an HTML page's selection: the quoted text stays marked while it is open.
     await expect(annotation.getByText('Annotate the selection', { exact: true })).toBeVisible();
     expect(
@@ -2589,7 +2589,7 @@ test('a comment on a structured block survives reopening', async () => {
     // In Selection mode the same drag quotes the dragged text at a phone width too (#6636).
     await page.setViewportSize({ width: 390, height: 844 });
     await dragAcross('release before');
-    const narrow = page.locator('.annotation-popover');
+    const narrow = page.getByRole('dialog', { name: 'Annotate selection' });
     await expect(narrow.getByText('Annotate the selection', { exact: true })).toBeVisible();
     await expect(narrow.locator('.annotation-quote')).toHaveText('release before');
     await page.keyboard.press('Escape');
@@ -2600,7 +2600,7 @@ test('a comment on a structured block survives reopening', async () => {
     if ((await mode.getAttribute('aria-pressed')) !== 'true') await mode.click();
     const preview = page.locator(`[data-block-id="${mockup}"]`);
     await preview.locator('.tmt-block-mockup-viewport').click();
-    const mockupComment = page.locator('.annotation-popover');
+    const mockupComment = page.getByRole('dialog', { name: 'Annotate selection' });
     await expect(mockupComment.getByText('Annotate the block', { exact: true })).toBeVisible();
     await mockupComment.getByRole('combobox', { name: 'Message' }).fill('Review this mockup.');
     await mockupComment.getByRole('button', { name: /^Send(?: · to .+)?$/, exact: true }).click();
@@ -2628,7 +2628,8 @@ test('a comment on a structured block survives reopening', async () => {
     run(world, colab, ['page', 'convert', created.pageId, '--revert', '--yes', '--json']);
     await page.reload();
     await expect(page.locator('iframe')).toBeVisible();
-    await page.getByRole('button', { name: /^Comments/ }).click();
+    // The reload restores Comments on the thread the address names (#t=), as it did above.
+    await expect(commentsRegion(page)).toBeVisible();
     await expect(page.getByText('Review this mockup.', { exact: true })).toBeVisible();
     const after = JSON.parse(run(world, colab, ['threads', created.pageId, '--json'])) as {
       threads: { id: string; anchor: { block?: string } | null; resolved: boolean }[];
@@ -2738,11 +2739,13 @@ for (const width of [1440, 1280]) {
       await page.mouse.down();
       await page.mouse.up();
       await expect(
-        page.locator('.annotation-popover').getByText('Annotate the block', { exact: true }),
+        page
+          .getByRole('dialog', { name: 'Annotate selection' })
+          .getByText('Annotate the block', { exact: true }),
       ).toBeVisible();
       // A row whose own comment marker takes the gutter keeps the action inside its end (#6957):
       // send the comment the crossing opened, then point at the row again.
-      const composer = page.locator('.annotation-popover');
+      const composer = page.getByRole('dialog', { name: 'Annotate selection' });
       await composer.getByRole('combobox', { name: 'Message' }).fill('Gutter check');
       await composer.getByRole('button', { name: /^Send(?: · to .+)?$/, exact: true }).click();
       await expect(block.getByRole('button', { name: 'Open comment 1' })).toBeAttached();
@@ -2876,7 +2879,7 @@ test('whole-block comments open from the gutter and grip without selecting text'
       block(id).getByRole('button', { name: 'Block actions', exact: true });
     const menu = page.getByRole('menu', { name: 'Block actions' });
     const comment = menu.getByRole('menuitem', { name: 'Comment', exact: true });
-    const composer = page.locator('.annotation-popover');
+    const composer = page.getByRole('dialog', { name: 'Annotate selection' });
     const shot = async (name: string) => {
       if (process.env.COLAB_CAPTURE_DIR)
         await page.screenshot({ path: capturePath(name), animations: 'disabled' });
@@ -2935,7 +2938,8 @@ test('whole-block comments open from the gutter and grip without selecting text'
     await page.mouse.down();
     await page.mouse.up();
     await expect(composer.getByText('Annotate the block', { exact: true })).toBeVisible();
-    await composer.getByRole('button', { name: text.threadCollapse, exact: true }).click();
+    // A new thread's window closes by its own label (#7026).
+    await composer.getByRole('button', { name: text.annotationClose, exact: true }).click();
     await expect(composer).toHaveCount(0);
     async function send(body: string, id: string, ordinal: number) {
       await expect(composer.getByText('Annotate the block', { exact: true })).toBeVisible();
@@ -2967,8 +2971,12 @@ test('whole-block comments open from the gutter and grip without selecting text'
     await expect(action(image)).toBeFocused();
     await page.keyboard.press('Enter');
     await expect(composer.getByText('Annotate the block', { exact: true })).toBeVisible();
-    await composer.getByRole('button', { name: text.threadCollapse, exact: true }).click();
+    // A new thread's window closes by its own label (#7026).
+    await composer.getByRole('button', { name: text.annotationClose, exact: true }).click();
     await expect(composer).toHaveCount(0);
+    // Comments stays open once the window goes (#7026); a phone's sheet would lie over the page.
+    await commentsClose(page, 'discussion').click();
+    await expect(commentsRegion(page)).toHaveCount(0);
 
     await page.setViewportSize({ width: 390, height: 844 });
     await expect(action(image)).toHaveCount(0);
@@ -2983,8 +2991,10 @@ test('whole-block comments open from the gutter and grip without selecting text'
       await shot(`6917-composer-390-${colorScheme}.png`);
       if (colorScheme === 'dark') await send('Image review', image, 3);
       else {
-        await composer.getByRole('button', { name: text.threadCollapse, exact: true }).click();
+        await composer.getByRole('button', { name: text.annotationClose, exact: true }).click();
         await expect(composer).toHaveCount(0);
+        await commentsClose(page, 'discussion').click();
+        await expect(commentsRegion(page)).toHaveCount(0);
       }
     }
 
@@ -3020,7 +3030,8 @@ test('whole-block comments open from the gutter and grip without selecting text'
     await expect(dotComment.locator('xpath=../..')).toHaveCSS('opacity', '1');
     await dotComment.click();
     await expect(composer.getByText('Annotate the block', { exact: true })).toBeVisible();
-    await composer.getByRole('button', { name: text.threadCollapse, exact: true }).click();
+    // A new thread's window closes by its own label (#7026).
+    await composer.getByRole('button', { name: text.annotationClose, exact: true }).click();
     await expect(composer).toHaveCount(0);
   });
 });
@@ -3086,7 +3097,10 @@ test('an agent edit keeps focus in Chat and never moves it into the page', async
     await expect(page.locator('[data-block-id]')).toHaveText(['Second block.']);
     // Focus the person left on the empty page is not taken by the selected block either: a key
     // after the agent's next edit changes nothing on the page.
-    await page.getByRole('button', { name: 'Close Chat', exact: true }).click();
+    await page
+      .locator('.tmt-side-panel')
+      .getByRole('button', { name: 'Close (Esc)', exact: true })
+      .click();
     await block.getByText('Second block.').click();
     await page.keyboard.press('Escape');
     await expect(block).toBeFocused();
@@ -4219,9 +4233,10 @@ test('the agent picked in the question editor receives the answer, and the creat
     await page.keyboard.press('Home');
     await expect(menu).toHaveAttribute('aria-activedescendant', 'block-action-comment');
     await page.keyboard.press('Enter');
-    const composer = page.locator('.annotation-popover');
+    const composer = page.getByRole('dialog', { name: 'Annotate selection' });
     await expect(composer.getByText('Annotate the block', { exact: true })).toBeVisible();
-    await composer.getByRole('button', { name: text.threadCollapse, exact: true }).click();
+    // A new thread's window closes by its own label (#7026).
+    await composer.getByRole('button', { name: text.annotationClose, exact: true }).click();
     await expect(composer).toHaveCount(0);
 
     await selectBlockByFocus(block);
@@ -4343,7 +4358,7 @@ test('a comment that asks an agent becomes a to-do the agent checks', async () =
     await page.setViewportSize({ width: 1440, height: 900 });
     await block.hover();
     await block.getByRole('button', { name: 'Comment on block', exact: true }).click();
-    const annotation = page.locator('.annotation-popover');
+    const annotation = page.getByRole('dialog', { name: 'Annotate selection' });
     const input = annotation.getByRole('combobox', { name: 'Message' });
     await input.fill('@');
     await page
@@ -4533,8 +4548,13 @@ for (const task of ['heading actions', 'annotation'] as const)
         await tabTo(page, select);
         await page.keyboard.press('Enter');
         await expect(page.locator('[data-selected]')).toHaveCount(0);
-        // Back from the button: the last block, then block by block, a to-do one stop (#6675).
+        // The blocks come right before the rail (Chat, Comments, Selection mode; #7026): back from
+        // its first tool is the last block, then block by block, a to-do one stop (#6675).
         await expect(select).toBeFocused();
+        const chat = page.locator('.tmt-side-rail').getByRole('button', { name: /^Chat/ });
+        await page.keyboard.press('Shift+Tab');
+        await page.keyboard.press('Shift+Tab');
+        await expect(chat).toBeFocused();
         await page.keyboard.press('Shift+Tab');
         await expect(page.locator(`[data-block-id="${todo}"]`)).toBeFocused();
         await page.keyboard.press('Shift+Tab');
@@ -4542,7 +4562,7 @@ for (const task of ['heading actions', 'annotation'] as const)
         await expect(block).toBeFocused();
         await page.keyboard.press('Tab');
         await page.keyboard.press('Tab');
-        await expect(select).toBeFocused();
+        await expect(chat).toBeFocused();
         await page.keyboard.press('Shift+Tab');
         await page.keyboard.press('Shift+Tab');
         await expect(block).toBeFocused();
@@ -4552,7 +4572,13 @@ for (const task of ['heading actions', 'annotation'] as const)
         await expect(dialog.locator('.annotation-quote')).toContainText('Review the checklist.');
         await page.keyboard.press('Escape');
         await expect(block).toBeFocused();
-        // Selection mode stays on after the window closes (#6725): a second Escape leaves it.
+        // Selection mode stays on after the window closes (#6725). The window opened in Comments,
+        // which stays open (#7026): the next Escape closes it, as Escape closes an open panel first,
+        // and one more leaves the mode.
+        await expect(commentsRegion(page)).toBeVisible();
+        await page.keyboard.press('Escape');
+        await expect(commentsRegion(page)).toHaveCount(0);
+        await expect(select).toHaveAttribute('aria-pressed', 'true');
         await page.keyboard.press('Escape');
         await expect(select).toHaveAttribute('aria-pressed', 'false');
         await expect(block).toBeFocused();

@@ -150,7 +150,7 @@ test('a page converts in place and restores retained HTML after counted confirma
     await expect(annotation.getByTestId('comment-entry').locator('.comment-body')).toHaveText(
       'Keep this discussion.',
     );
-    await annotation.getByRole('button', { name: 'Collapse thread', exact: true }).click();
+    await annotation.getByRole('button', { name: 'Close thread', exact: true }).click();
     const attachment = colab(['attachment', 'attach', created.pageId, originalFile]).attachment
       .attachmentId as string;
     const convertAction = await pageAction(page, 'Convert to structured page…');

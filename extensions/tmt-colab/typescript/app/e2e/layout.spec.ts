@@ -1,12 +1,30 @@
-import { expectAvailableDockWindow } from '../test/floating-panel.js';
 import { commentsClose, commentsRegion } from '../test/comments-region.js';
 import { chatAction, commentsAction, pageAction } from '../test/page-actions.js';
 import { expect, test } from '@playwright/test';
-import type { Page } from '@playwright/test';
+import type { Locator, Page } from '@playwright/test';
 import { mkdirSync } from 'node:fs';
 import { headerHeight } from './tokens.js';
 
 /** The rail is the only column left of the page on a wide screen. */
+
+type Box = { x: number; y: number; width: number; height: number };
+
+/** The side panel's placement (#7026): from 1280px it pushes the page, so the page's frame ends where
+ * the panel starts; on a phone it is a sheet over the page, which keeps its frame. */
+async function expectSidePanel(page: Page, frame: Locator, before: Box) {
+  const { width, height } = page.viewportSize()!;
+  const side = (await page.locator('.tmt-side-panel:not([hidden])').boundingBox())!;
+  const after = (await frame.boundingBox())!;
+  if (width <= 760) {
+    expect(side).toMatchObject({ x: 0, width });
+    expect(side.y + side.height).toBeCloseTo(height, 0);
+    expect(after.width).toBe(before.width);
+    expect(after.height).toBe(before.height);
+  } else {
+    expect(side).toMatchObject({ x: width - 56 - 384, y: 0, width: 384, height });
+    expect(after.x + after.width).toBeLessThanOrEqual(side.x + 0.5);
+  }
+}
 
 function source(long: boolean) {
   return `<!doctype html><style>
@@ -59,8 +77,15 @@ for (const width of [1440, 390])
       expect(rect?.x).toBe(column.x);
       expect(rect?.x).toBe(0);
       expect(rect?.width).toBe(column.width);
+      // The shell keeps the page clear of the page tools: the rail's column at the window's end, or
+      // the phone's bar along the bottom (#7026).
+      const reserve = await page.evaluate(() => {
+        const style = getComputedStyle(document.querySelector('.tmt-ui-shell')!);
+        return { end: parseFloat(style.paddingInlineEnd), bottom: parseFloat(style.paddingBottom) };
+      });
+      expect(reserve).toEqual(width <= 760 ? { end: 0, bottom: 72 } : { end: 56, bottom: 0 });
       expect(rect?.width).toBe(
-        (await page.evaluate(() => document.documentElement.clientWidth)) - column.x,
+        (await page.evaluate(() => document.documentElement.clientWidth)) - column.x - reserve.end,
       );
       const header = (await bar.boundingBox())!;
       const phoneTitle = page.locator('.page-mobile-title:visible');
@@ -78,7 +103,7 @@ for (const width of [1440, 390])
           const bottom = Math.max(900, Math.round(box.y + box.height));
           return (await page.evaluate(() => document.documentElement.scrollHeight)) - bottom;
         })
-        .toBe(0);
+        .toBe(reserve.bottom);
       await expect(frame).toHaveAttribute('scrolling', 'no');
       await expect(frame).toHaveAttribute('data-scroll-mode', 'window');
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
@@ -107,7 +132,7 @@ for (const width of [1440, 390])
       // The connection words stay in the document for assistive technology; nothing shows.
       await expect(bar.locator('.page-connection')).toHaveText('Private · Live');
       await expect(bar.locator('.page-attention')).toHaveCount(0);
-      // More alone at every width (Comments and Chat are the dock's); Agent status is a writer-only
+      // More alone at every width (Comments and Chat are the rail's); Agent status is a writer-only
       // More entry.
       await expect(bar.locator('.page-header-actions button')).toHaveCount(1);
       await page.getByRole('button', { name: 'More', exact: true }).click();
@@ -149,28 +174,7 @@ for (const width of [1440, 390])
       const comments = commentsRegion(page);
       await expect(comments).toBeVisible();
       expect(await page.evaluate(() => window.scrollY)).toBe(scrollBeforePanel);
-      if (width === 1440) {
-        // The wide card floats above the dock and does not reflow the page.
-        await expect(comments).toHaveAttribute('data-mode', 'card');
-        expect((await frame.boundingBox())?.width).toBe(beforePanel!.width);
-        expect((await frame.boundingBox())?.height).toBe(beforePanel!.height);
-        const card = (await comments.boundingBox())!;
-        const dock = (await page.locator('.page-floating-actions:visible').boundingBox())!;
-        expect(card.width).toBe(360);
-        await expectAvailableDockWindow(page, comments);
-        expect(Math.abs(dock.y - card.y - card.height - 16)).toBeLessThanOrEqual(1);
-      } else {
-        // The phone card floats above the dock with 12px side gutters; the page does not reflow.
-        await expect(comments).toHaveAttribute('data-mode', 'sheet');
-        expect((await frame.boundingBox())?.width).toBe(beforePanel?.width);
-        expect((await frame.boundingBox())?.height).toBe(beforePanel?.height);
-        const box = (await comments.boundingBox())!;
-        const dock = (await page.locator('.page-floating-actions:visible').boundingBox())!;
-        expect(box.x).toBe(12);
-        expect(box.width).toBe(width - 24);
-        await expectAvailableDockWindow(page, comments);
-        expect(Math.abs(dock.y - box.y - box.height - 16)).toBeLessThanOrEqual(1);
-      }
+      await expectSidePanel(page, frame, beforePanel!);
       await page.screenshot({
         path: test.info().outputPath(`1586-${width}-${theme}-comments.png`),
       });
@@ -178,9 +182,12 @@ for (const width of [1440, 390])
       await expect(comments).not.toBeVisible();
       await expect(commentsAction(page)).toBeFocused();
       await (await pageAction(page, 'Chat')).click();
-      const asks = page.locator('.tmt-ui-panel[data-panel=chat]');
+      const asks = page.locator('.tmt-side-panel .discussion-region[data-panel="chat"]');
       await expect(asks.getByTestId('chat-panel')).toBeVisible();
-      await page.getByRole('button', { name: 'Close Chat', exact: true }).focus();
+      await page
+        .locator('.tmt-side-panel')
+        .getByRole('button', { name: 'Close (Esc)', exact: true })
+        .focus();
       await page.keyboard.press('Escape');
       await expect(asks).not.toBeVisible();
       await (await pageAction(page, 'Source')).click();
@@ -233,7 +240,7 @@ for (const width of [1440, 390])
     });
     await expect(page.frameLocator('#ask-page-fixture iframe').locator('#selected')).toBeVisible();
     const actions = page.getByRole('navigation', { name: 'Page actions' });
-    // The header holds More alone at every width (Comments and Chat are the dock's); Agent status,
+    // The header holds More alone at every width (Comments and Chat are the rail's); Agent status,
     // Files, Source and Export live in More.
     const names = [/^More$/];
     for (const name of names) {
@@ -253,16 +260,20 @@ for (const width of [1440, 390])
       await expect(tooltip).toBeHidden();
       await expect(button).toBeFocused();
     }
-    // The dock opens Chat; Escape closes it and focus returns to the action that opened it.
+    // The rail opens Chat; Escape closes it and focus returns to the action that opened it.
     const dockChat = chatAction(page);
     await dockChat.press('Enter');
-    const drawer = page.locator('.tmt-ui-panel[data-panel=chat]:not([hidden])');
+    const drawer = page.locator(
+      '.tmt-side-panel:not([hidden]) [role="tabpanel"]:not([hidden]):has(.discussion-region[data-panel="chat"])',
+    );
     await expect(drawer).toBeVisible();
-    const close = drawer.getByRole('button', { name: 'Close Chat', exact: true });
+    const close = page
+      .locator('.tmt-side-panel:not([hidden])')
+      .getByRole('button', { name: 'Close (Esc)', exact: true });
     await close.focus();
     const closeTooltip = close.locator('..').locator('.tmt-ui-icon-action-tooltip');
     await expect(closeTooltip).toBeVisible();
-    // One Escape dismisses the tooltip and closes its containing drawer.
+    // One Escape dismisses the tooltip and closes the panel.
     await page.keyboard.press('Escape');
     await expect(drawer).toHaveCount(0);
     await expect(dockChat).toBeFocused();
@@ -330,7 +341,6 @@ for (const width of [1440, 390])
       await (await pageAction(page, 'Comments')).click();
       const panel = commentsRegion(page);
       await expect(panel).toBeVisible();
-      const edge = (await panel.boundingBox())!;
       // After close, the original page marker is reachable again.
       const frameAt = async () => {
         const box = await marker.boundingBox();
@@ -342,32 +352,7 @@ for (const width of [1440, 390])
           })
         );
       };
-      if (width === 1440) {
-        // The card has its own edge, stays above the dock and leaves the page width intact.
-        await expect(panel).toHaveAttribute('data-mode', 'card');
-        const dock = (await page
-          .locator('#ask-page-fixture .page-floating-actions')
-          .boundingBox())!;
-        expect(edge.width).toBe(360);
-        await expectAvailableDockWindow(page, panel);
-        expect(Math.abs(dock.y - edge.y - edge.height - 16)).toBeLessThanOrEqual(1);
-        await expect(panel).toHaveCSS('border-left-width', '1px');
-        await expect(panel).toHaveCSS('border-right-width', '1px');
-        expect((await frame.boundingBox())?.width).toBe(before!.width);
-      } else {
-        // The phone card keeps its side gutters and floats above the dock, over the page.
-        await expect(panel).toHaveAttribute('data-mode', 'sheet');
-        const dock = (await page
-          .locator('#ask-page-fixture .page-floating-actions')
-          .boundingBox())!;
-        expect(edge.x).toBe(12);
-        expect(edge.x + edge.width).toBe(width - 12);
-        await expectAvailableDockWindow(page, panel);
-        expect(Math.abs(dock.y - edge.y - edge.height - 16)).toBeLessThanOrEqual(1);
-        await expect(panel).toHaveCSS('border-right-width', '1px');
-        expect((await frame.boundingBox())?.width).toBe(before?.width);
-        expect((await frame.boundingBox())?.height).toBe(before?.height);
-      }
+      await expectSidePanel(page, frame, before!);
       await expect(page.locator('.frame-host:visible')).toHaveCSS('clip-path', 'none');
       const capture = process.env.COLAB_DRAWER_CAPTURE_DIR;
       if (capture) {

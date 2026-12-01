@@ -66,6 +66,12 @@
   color: var(--tmt-ui-color-secondary);
   font-size: var(--tmt-ui-ref-size-3);
 }
+/* Comments' caption under the panel's tabs: counter, filter, then the thread's actions. */
+.reader-caption {
+  display: flex;
+  align-items: center;
+  gap: var(--tmt-ui-space-xs);
+}
 .reader-grow {
   flex: 1;
 }

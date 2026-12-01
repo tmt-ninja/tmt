@@ -158,13 +158,3 @@ button.page-bar-status {
 .workspace > .page-mobile-title {
   margin-top: var(--colab-bar-subrow);
 }
-/* A phone's panel sheet stops below the second row, as it stops below the bar. */
-:root:has(.page-bar-subrow) .tmt-ui-panel[data-mode='sheet'] {
-  max-height: min(
-    var(--tmt-ui-panel-sheet-max-height),
-    calc(
-      100dvh - var(--tmt-ui-header-height) - var(--colab-bar-subrow) - 2 *
-        var(--tmt-ui-panel-sheet-gap)
-    )
-  );
-}

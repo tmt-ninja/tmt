@@ -1014,7 +1014,7 @@ for (const surface of ['chat', 'thread'] as const)
       }
       const panel =
         surface === 'chat'
-          ? page.locator('.tmt-ui-panel[data-panel=chat]')
+          ? page.locator('.tmt-side-panel .discussion-region[data-panel="chat"]')
           : page.getByTestId('comment-thread').first();
       const input = await annotationInput(panel);
       await input.fill('A posted image at the message edge.');
@@ -1065,10 +1065,11 @@ for (const surface of ['chat', 'thread'] as const)
             panel.querySelector('.conversation-turn .comment-body')!,
           ].map((node) => Math.abs(node.getBoundingClientRect().left - text));
         });
-        // The pending item shares the input text's edge. A Chat bubble's text sits 32px in past the
-        // avatar; a thread's field is a box on the message column, so its text sits 13px in.
+        // The pending item shares the input text's edge. A thread's field is a box on the message
+        // column, so its text sits 13px in; Chat's own message is a bubble at the panel's end, not on
+        // that column (#7026).
         expect(edges[0]).toBeLessThanOrEqual(1);
-        expect(Math.abs(edges[1] - (surface === 'chat' ? 32 : 13))).toBeLessThanOrEqual(1);
+        if (surface !== 'chat') expect(Math.abs(edges[1] - 13)).toBeLessThanOrEqual(1);
         await page.mouse.move(0, 0);
         await capture('pending', width, theme);
       }

@@ -49,6 +49,12 @@ const REVEAL_MS = 3000;
 /** A reveal whose target lies below the height the frame has so far finishes its scroll only when
  * the frame grows within this time, and never after the reader has scrolled. */
 const PENDING_SCROLL_MS = 2000;
+/** A revealed thread's line sits `--colab-anchor-gap` below the sticky chrome, as a block page's
+ * anchor does, so its marker, taller than the line, is never under it. */
+const anchorGap = () =>
+  Number.parseFloat(
+    getComputedStyle(document.documentElement).getPropertyValue('--colab-anchor-gap'),
+  ) || 0;
 const GROWTH_REPORT_LIMIT = 5;
 /** A design-system page's parts paint over several frames (#5981): until the frame reports them
  * settled, and for at most this long after bind, its growth does not count toward the limit. */
@@ -304,6 +310,9 @@ export async function mountRenderer(
     frameLead?(): number;
     /** Height of the trusted phone outline that stays above a revealed heading. */
     outlineInset?(): number;
+    /** The trusted chrome a revealed anchor lands under (the bar, a phone's outline band): while a
+     * reveal settles, it re-aligns whenever one of them resizes. Absent is none. */
+    revealChrome?(): Element[];
     /** Window space at the bottom that trusted chrome covers (the Chat FAB group), so a page's
      * modal keeps its buttons above it (#6090). Absent is none. */
     viewportBottom?(): number;
@@ -432,6 +441,8 @@ export async function mountRenderer(
   let designUpdates = 0;
   let updateHeightPending = false;
   let pendingScroll: { top: number; until: number; scrollY: number } | undefined;
+  /** The anchor reveal still holding its place while the page settles; a new reveal ends it. */
+  let anchorReveal: { align(): void; end(): void } | undefined;
   let imageResolver: DocumentImages | undefined;
   const images = (input: DocumentImageInput) => {
     imageInput = input;
@@ -492,6 +503,9 @@ export async function mountRenderer(
   let waitingSlots: InlineSlot[] | undefined;
   const inset = () => Math.max(0, Math.min(window.innerHeight, options.viewportInset?.() ?? 0));
   const lead = () => Math.max(0, options.frameLead?.() ?? 0);
+  /** A phone's outline band, sticky under the bar: a scroll target lands below it too. */
+  const outlineInset = () =>
+    Math.max(0, Math.min(window.innerHeight, options.outlineInset?.() ?? 0));
   const viewportHeight = () => Math.max(1, window.innerHeight - inset() - lead());
   /** The least height the frame takes while it follows its page (window scrolling). */
   const floorHeight = () => (options.fitContent ? 1 : viewportHeight());
@@ -630,6 +644,7 @@ export async function mountRenderer(
     pendingUpdate?.settle('superseded');
     pendingDesign?.settle('superseded');
     pendingScroll = undefined;
+    anchorReveal?.end();
     readyWaiters.splice(0).forEach((resume) => resume());
     imageResolver?.close();
     if (ready) {
@@ -797,16 +812,12 @@ export async function mountRenderer(
           box.scrollTo({ top: Math.max(0, within), behavior: 'instant' });
           return;
         }
-        const outlineInset = Math.max(
-          0,
-          Math.min(window.innerHeight, options.outlineInset?.() ?? 0),
-        );
         const top =
           frame.getBoundingClientRect().top +
           window.scrollY +
           (innerScroll ? 0 : value.top) -
           inset() -
-          outlineInset;
+          outlineInset();
         const limit = document.documentElement.scrollHeight - window.innerHeight;
         window.scrollTo({ top: Math.max(0, Math.min(limit, top)), behavior: 'instant' });
         // The frame may not have its full height yet: finish the scroll once it grows.
@@ -857,9 +868,13 @@ export async function mountRenderer(
       ready &&
       Object.keys(value).length === 2 &&
       value.renderId === snapshot.renderId &&
-      (value.type === 'colab.render.annotate' || value.type === 'colab.render.toggle-selection')
+      (value.type === 'colab.render.annotate' ||
+        value.type === 'colab.render.toggle-selection' ||
+        value.type === 'colab.render.input')
     ) {
-      if (value.type === 'colab.render.toggle-selection') options.onToggleSelectionMode?.();
+      // The reader's own input inside the frame ends a reveal, as it does on the page.
+      if (value.type === 'colab.render.input') anchorReveal?.end();
+      else if (value.type === 'colab.render.toggle-selection') options.onToggleSelectionMode?.();
       else options.onAnnotate?.();
       return;
     }
@@ -1449,6 +1464,7 @@ export async function mountRenderer(
         }
         positions.set(position.id, { top: position.top, rect: structuredClone(position.rect) });
       }
+      anchorReveal?.align();
     }
     options.onAnchors?.([...value.resolved] as string[], true);
   };
@@ -1872,12 +1888,56 @@ export async function mountRenderer(
         requestId,
         id,
       });
-    window.scrollTo({
-      top: Math.max(
+    // Where the anchor's line sits `--colab-anchor-gap` below the sticky chrome, read live: the bar,
+    // a phone's second row and its outline band, and the anchor itself, can still change as the
+    // page lays out after a resize (a band that appears, a font that loads).
+    const target = () => {
+      const now = positions.get(id)?.top ?? top;
+      return Math.max(
         0,
-        frame.getBoundingClientRect().top + window.scrollY + (innerScroll ? 0 : top) - inset(),
-      ),
-      behavior: 'instant',
+        frame.getBoundingClientRect().top +
+          window.scrollY +
+          (innerScroll ? 0 : now) -
+          inset() -
+          outlineInset() -
+          anchorGap(),
+      );
+    };
+    anchorReveal?.end();
+    // The reveal holds its place while the chrome or the frame resizes, or the anchor moves. It ends
+    // on the reader's own input (wheel, touch, key or pointer, on the page or in the frame, which
+    // forwards it as `colab.render.input`), on another reveal, or on the first
+    // frame with no resize once the fonts are ready. A scroll offset that moved is not the reader's:
+    // a reveal that starts before the frame has grown is clamped by the short page, and the
+    // browser's scroll anchoring then adds the growth, so the next resize places the line again.
+    let moved = false;
+    const align = () => {
+      if (stopped || anchorReveal !== reveal) return;
+      moved = true;
+      const next = target();
+      if (Math.abs(next - window.scrollY) >= 1) window.scrollTo({ top: next, behavior: 'instant' });
+    };
+    const observer = new ResizeObserver(align);
+    const input = ['wheel', 'touchstart', 'keydown', 'pointerdown'] as const;
+    const end = () => {
+      observer.disconnect();
+      for (const type of input) window.removeEventListener(type, end, true);
+      if (anchorReveal === reveal) anchorReveal = undefined;
+    };
+    const reveal = { align, end };
+    anchorReveal = reveal;
+    align();
+    for (const element of [frame, ...(options.revealChrome?.() ?? [])]) observer.observe(element);
+    for (const type of input) window.addEventListener(type, end, { capture: true, passive: true });
+    const quiet = () => {
+      if (anchorReveal !== reveal) return;
+      if (!moved) return end();
+      moved = false;
+      requestAnimationFrame(quiet);
+    };
+    void document.fonts.ready.then(() => {
+      moved = false;
+      requestAnimationFrame(quiet);
     });
   };
   const focusThread = (id: string) => {

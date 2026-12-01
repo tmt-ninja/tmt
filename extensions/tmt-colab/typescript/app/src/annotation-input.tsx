@@ -3,6 +3,7 @@ import type { ComposerConnectionPresentation } from './router.js';
 import { ConversationPresentation } from './components/conversation-presentation.js';
 import { attachmentInputHandlers, useAttachmentDropTarget } from './attachment-drop.js';
 import { BrowserAction, BrowserIconAction, type BrowserActionProps } from '@tmt/browser-ui/react';
+import { BrowserChatComposer } from '@tmt/browser-ui/chat';
 import { ArrowUp } from 'lucide-react';
 import {
   Fragment,
@@ -13,6 +14,7 @@ import {
   useRef,
   useState,
   useSyncExternalStore,
+  type ReactNode,
 } from 'react';
 import { useCreatorDefault } from './creator-default.js';
 import { AttachmentDraft } from './attachment-draft.js';
@@ -685,6 +687,36 @@ export function AnnotationInput({
       if (event.isTrusted) void send();
     },
   } satisfies BrowserActionProps;
+  /* Sent files leave with the echo; a failed row holds them until Edit. */
+  const pendingAttachments = discussion?.attachments && !echoing && !unsent && (
+    <PendingAttachments
+      draft={files}
+      disabled={!attachable}
+      onRemoved={() => {
+        section.current
+          ?.querySelector<HTMLElement>('[role="combobox"]')
+          ?.focus({ preventScroll: true });
+      }}
+    />
+  );
+  const toolbar = (sendAction?: ReactNode) => (
+    <MessageToolbar
+      attach={discussion?.attachments && <AttachButton draft={files} disabled={!attachable} />}
+      send={sendAction}
+      asked={asked}
+      candidates={agents}
+      creator={
+        creator
+          ? {
+              name: creator.agentName,
+              enabled: creatorPreference.enabled,
+              toggle: creatorPreference.toggle,
+            }
+          : undefined
+      }
+      disabled={inFlight || inert}
+    />
+  );
   return (
     <section
       className="annotation-compose"
@@ -772,38 +804,30 @@ export function AnnotationInput({
           </div>
         }
         accessory={
-          <>
-            {/* Sent files leave with the echo; a failed row holds them until Edit. */}
-            {discussion?.attachments && !echoing && !unsent && (
-              <PendingAttachments
-                draft={files}
-                disabled={!attachable}
-                onRemoved={() => {
-                  section.current
-                    ?.querySelector<HTMLElement>('[role="combobox"]')
-                    ?.focus({ preventScroll: true });
-                }}
-              />
-            )}
-            <MessageToolbar
-              attach={
-                discussion?.attachments && <AttachButton draft={files} disabled={!attachable} />
-              }
-              send={<BrowserIconAction {...sendActionProps} icon={<ArrowUp />} />}
-              asked={asked}
-              candidates={agents}
-              creator={
-                creator
-                  ? {
-                      name: creator.agentName,
-                      enabled: creatorPreference.enabled,
-                      toggle: creatorPreference.toggle,
-                    }
-                  : undefined
-              }
-              disabled={inFlight || inert}
-            />
-          </>
+          !chat && (
+            <>
+              {pendingAttachments}
+              {toolbar(<BrowserIconAction {...sendActionProps} icon={<ArrowUp />} />)}
+            </>
+          )
+        }
+        // Chat's field is the shared chat composer (#7026): the recipient line over it, files,
+        // tools and Send under the text. It renders inside the editor, so its tools edit this draft.
+        frame={
+          chat
+            ? (field) => (
+                <BrowserChatComposer
+                  label={text.messageLabel}
+                  recipientHint={recipientHint}
+                  editor={field}
+                  attachments={pendingAttachments || undefined}
+                  tools={toolbar()}
+                  sendLabel={text.askSend}
+                  sendDisabled={sendActionProps.disabled || inFlight || inert}
+                  onSend={() => void send()}
+                />
+              )
+            : undefined
         }
         describedBy={statusId}
         resetKey={resetKey}
@@ -830,7 +854,7 @@ export function AnnotationInput({
         }}
       />
       <div className="annotation-helper">
-        {recipientHint}
+        {!chat && recipientHint}
         {binding &&
           !busy &&
           !recoveryRequired &&

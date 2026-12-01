@@ -172,9 +172,9 @@ test('unchanged scroll geometry does not render the page, dock or Chat turns', a
     expect(after[name] - before[name], name).toBe(0);
 });
 
-test('dock geometry still updates without rebuilding Chat turns, and new messages render', async ({
-  page,
-}) => {
+// A new Chat message renders its own exchange only: the turns already in Chat are not rebuilt (#7064
+// review: kept from the dock-era check, which also moved the dock).
+test('a new Chat message renders without rebuilding unchanged turns', async ({ page }) => {
   await countRenders(page);
   await page.goto('/');
   await run(page, 'mount', { statusAgents: true });
@@ -182,18 +182,9 @@ test('dock geometry still updates without rebuilding Chat turns, and new message
   await (await pageAction(page, 'Chat')).click();
   const chat = page.getByTestId('chat-panel');
   await expect(chat).toBeVisible();
-  const dock = page.locator('#ask-page-fixture .selection-mode');
+  const turns = await chat.locator('.tmt-chat-bubble-body').count();
+  expect(turns).toBeGreaterThan(2);
   const before = await quiet(page);
-  const position = await dock.boundingBox();
-  await page.locator('#ask-page-fixture .frame-host').evaluate((host: HTMLElement) => {
-    host.style.width = '70%';
-    window.dispatchEvent(new Event('scroll'));
-  });
-  await expect.poll(async () => (await dock.boundingBox())!.x).toBeLessThan(position!.x);
-  const after = await quiet(page);
-  expect(after.OpenPage - before.OpenPage).toBeGreaterThan(0);
-  expect(after.ChatPanel - before.ChatPanel).toBeGreaterThan(0);
-  expect(after.CommentExchange - before.CommentExchange).toBe(0);
   await run(page, 'conversation', {
     surface: 'chat',
     state: 'replied',
@@ -202,8 +193,11 @@ test('dock geometry still updates without rebuilding Chat turns, and new message
   });
   await expect(chat).toContainText('A new admitted Chat message');
   await expect(chat).toContainText('A fresh reply');
-  const updated = await quiet(page);
-  expect(updated.CommentExchange - after.CommentExchange).toBeGreaterThan(0);
+  const after = await quiet(page);
+  const rendered = after.CommentExchange - before.CommentExchange;
+  // The new exchange renders (its message, then its reply); none of the earlier turns does.
+  expect(rendered).toBeGreaterThan(0);
+  expect(rendered).toBeLessThanOrEqual(2);
 });
 
 test('cached Chat history follows read-only and connection changes while theme stays in CSS', async ({
@@ -220,7 +214,7 @@ test('cached Chat history follows read-only and connection changes while theme s
   const chat = page.getByTestId('chat-panel');
   const actions = chat.getByRole('button', { name: 'Message actions', exact: true });
   await expect(actions).toHaveCount(1);
-  const body = chat.locator('.conversation-body').first();
+  const body = chat.locator('.tmt-chat-bubble-body').first();
   const light = await body.evaluate((node) => getComputedStyle(node).color);
   const before = await quiet(page);
   await page.evaluate(() => {
@@ -231,7 +225,7 @@ test('cached Chat history follows read-only and connection changes while theme s
   expect(themed.CommentExchange - before.CommentExchange).toBe(0);
   await run(page, 'archive');
   await expect(actions).toHaveCount(0);
-  await expect(chat.locator('.conversation-body')).toHaveCount(3);
+  await expect(chat.locator('.tmt-chat-bubble-body')).toHaveCount(3);
   await run(page, 'restore');
   await expect(actions).toHaveCount(1);
   await actions.click();
@@ -239,7 +233,7 @@ test('cached Chat history follows read-only and connection changes while theme s
   await page.keyboard.press('Escape');
   await run(page, 'block');
   await expect(actions).toBeDisabled();
-  await expect(chat.locator('.conversation-body')).toHaveCount(3);
+  await expect(chat.locator('.tmt-chat-bubble-body')).toHaveCount(3);
 });
 
 test('a placement render after midnight refreshes Today without new Chat records', async ({

@@ -871,9 +871,7 @@ export function useBlockEditing(
     else
       requestAnimationFrame(() =>
         document
-          .querySelector<HTMLElement>(
-            '[data-slot="block-document"] button, .page-floating-actions button',
-          )
+          .querySelector<HTMLElement>('[data-slot="block-document"] button, .tmt-side-rail button')
           ?.focus(),
       );
   };

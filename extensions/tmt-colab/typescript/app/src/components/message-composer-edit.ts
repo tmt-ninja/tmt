@@ -32,6 +32,9 @@ export type MessageComposerProps = {
   header?: ReactNode;
   /** Optional presentation below text inside the shared input. */
   accessory?: ReactNode;
+  /** A host frame around the whole field, such as Chat's shared composer (#7026). It renders
+   * inside the editor, so tools in it edit the same draft and mentions. */
+  frame?: (field: ReactNode) => ReactNode;
   placeholder?: string;
   disabled: boolean;
   /** `disabled` only because a write is in flight; see RichInputControlProps. */

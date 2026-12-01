@@ -18,6 +18,7 @@ const sources = [
   '../src/data-table/page-list.css',
   '../src/blocks/blocks.css',
   '../src/chat/chat.css',
+  '../src/side-rail/side-rail.css',
   '../docs/docs.css',
   '../docs/mock-colab.css',
   '../docs/mock-reader.css',

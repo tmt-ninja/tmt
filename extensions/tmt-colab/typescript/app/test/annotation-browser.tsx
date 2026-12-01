@@ -552,6 +552,20 @@ let statusCalls = 0;
 let finishStatus: ((failed: boolean) => void) | undefined;
 let finishWrite: ((failed: boolean) => void) | undefined;
 /** Presentation-only writer binding double, with no status store or dispatch adapter. */
+/** Stands a fixture host in for the side panel's Comments window slot (#7026): the production
+ * container class and the panel's width, at a fixed place on the page. Only position and size are
+ * supplied; the components own every other style. */
+export function panelSlot(host: HTMLElement, className = 'discussion-annotation') {
+  host.className = className;
+  Object.assign(host.style, {
+    position: 'fixed',
+    top: '80px',
+    left: '12px',
+    width: 'min(var(--tmt-ui-side-panel-width), calc(100vw - 24px))',
+    maxHeight: 'calc(100dvh - 92px)',
+  });
+}
+
 export function mountWindow(mode = 'ready') {
   root?.unmount();
   document.getElementById('annotation-fixture')?.remove();
@@ -560,9 +574,8 @@ export function mountWindow(mode = 'ready') {
   const host = document.createElement(capture ? 'div' : 'main');
   host.id = 'annotation-fixture';
   if (capture) {
-    host.className = 'annotation-popover comments-panel';
+    panelSlot(host, 'discussion-annotation comments-panel');
     host.style.top = '96px';
-    host.style.left = '12px';
   }
   document.body.append(host);
   statusCalls = closes = 0;
@@ -646,7 +659,7 @@ export function mountWindow(mode = 'ready') {
         selection={null}
         asks={[]}
         title="Annotated page"
-        layout={capture ? 'anchored' : 'panel'}
+        layout="panel"
         blocked={mode === 'blocked' || mode === 'capture-disabled'}
         close={() => {
           closes++;

@@ -228,14 +228,9 @@ for (const width of [1440, 390]) {
         }),
       );
       await page.screenshot({ path: `${captureDir}/annotation-${width}-${theme}-updated.png` });
+      // The window leads Comments at every width, so its top stays put as it grows (#7026, m3).
       expect(Math.abs(after.x - position.x)).toBeLessThan(2);
-      expect(
-        Math.abs(
-          width === 390
-            ? after.y + after.height - position.y - position.height
-            : after.y - position.y,
-        ),
-      ).toBeLessThan(2);
+      expect(Math.abs(after.y - position.y)).toBeLessThan(2);
       expect(Math.abs((await page.evaluate(() => window.scrollY)) - scroll)).toBeLessThan(2);
       expect((await run(page, 'proof')).sends).toEqual([]);
       await input.press('Enter');
@@ -261,7 +256,7 @@ for (const width of [1440, 390]) {
         page.frameLocator('#ask-page-fixture iframe').locator('[data-colab-thread]'),
       ).toHaveCount(1);
       expect(Math.abs((await page.evaluate(() => window.scrollY)) - threadScroll)).toBeLessThan(2);
-      await thread.getByRole('button', { name: text.threadCollapse, exact: true }).click();
+      await thread.getByRole('button', { name: text.threadClose, exact: true }).click();
       await panel(page, 'chat');
       const chat = await annotationInput(page.getByTestId('chat-panel'), 'Agent 1');
       const chatDraft = '@Agent 1 A Chat draft during another edit.';
@@ -271,7 +266,7 @@ for (const width of [1440, 390]) {
       await expect.poll(() => messageText(chat)).toBe(continuedChatDraft);
       expect(Math.abs((await page.evaluate(() => window.scrollY)) - chatScroll)).toBeLessThan(2);
       await page.screenshot({ path: `${captureDir}/chat-${width}-${theme}-updated.png` });
-      await page.getByRole('button', { name: 'Close Chat', exact: true }).click();
+      await commentsClose(page, 'empty').click();
       await panel(page, 'comments');
       await selectDiscussion(page, 'Exact selected text');
       await expect.poll(() => messageText(reply)).toBe(continuedThreadDraft);
@@ -285,7 +280,7 @@ for (const width of [1440, 390]) {
       await change(page, source);
       await select(page);
       await input.fill('@Agent 1 This belongs to the previous page only.');
-      await page.getByRole('button', { name: 'Collapse thread', exact: true }).click();
+      await page.getByRole('button', { name: 'Close annotation', exact: true }).click();
       await page.evaluate(() => (location.hash = '/pages/notes'));
       await expect(
         page.frameLocator('#ask-page-fixture iframe').locator('#other-page'),
@@ -325,18 +320,28 @@ for (const width of [1440, 390]) {
       await expect(notice).toContainText(text.notConnected);
       await expect(notice).toContainText(text.failurePageGone);
       await expect(notice).not.toContainText(text.limit);
+      // The retained draft stays in Comments under the panel's own ended notice and fits the
+      // viewport. A wide window keeps the page's notice clear of the panel; a phone's sheet lies over
+      // the page (#7026).
+      const ended = commentsRegion(page).locator('.panel-notice');
+      await expect(ended).toBeVisible();
       await expect
         .poll(async () => {
-          const card = await notice.boundingBox();
-          const draft = await composer.boundingBox();
-          if (!card || !draft) return false;
-          // A tall notice can leave more usable room above it on a phone. The retained
-          // draft must fit the viewport and stay clear of the notice in either placement.
-          const separate = draft.y >= card.y + card.height || draft.y + draft.height <= card.y;
+          const [card, said, draft] = await Promise.all([
+            notice.boundingBox(),
+            ended.boundingBox(),
+            composer.boundingBox(),
+          ]);
+          if (!card || !said || !draft) return false;
+          const apart =
+            draft.x >= card.x + card.width ||
+            draft.x + draft.width <= card.x ||
+            draft.y >= card.y + card.height ||
+            draft.y + draft.height <= card.y;
           return (
-            separate &&
+            (width <= 760 || apart) &&
+            draft.y >= said.y + said.height &&
             draft.height > 0 &&
-            draft.y >= 0 &&
             draft.y + draft.height <= (page.viewportSize()?.height ?? 0)
           );
         })
@@ -385,15 +390,15 @@ for (const width of [1440, 390]) {
           (node) => (window as unknown as { anchoredInput: Element }).anchoredInput === node,
         ),
       ).toBe(true);
-      await expect(openPanel(page)).toHaveCount(0);
+      // The window is the thread now, in place at the top of Comments (#7026, m3).
+      await expect(openPanel(page)).toHaveCount(1);
+      await expect(
+        commentsRegion(page).getByRole('dialog', { name: 'Annotate selection' }),
+      ).toBeVisible();
       expect((await run(page, 'proof')).sends).toHaveLength(0);
       expect(Math.abs((await dialog.boundingBox())!.x - before.x)).toBeLessThan(2);
       const sent = (await dialog.boundingBox())!;
-      expect(
-        Math.abs(
-          width === 390 ? sent.y + sent.height - before.y - before.height : sent.y - before.y,
-        ),
-      ).toBeLessThan(2);
+      expect(Math.abs(sent.y - before.y)).toBeLessThan(2);
       expect(Math.abs((await page.evaluate(() => window.scrollY)) - scroll)).toBeLessThan(2);
       await annotationInput(dialog, 'Agent 1');
       await input.fill('@Agent 1 Second turn from the same window.');
@@ -480,6 +485,8 @@ for (const width of [1440, 390]) {
       const marker = page
         .frameLocator('#ask-page-fixture iframe')
         .locator(`[data-colab-thread$="${threadId}"]`);
+      // A phone's Comments sheet lies over the page: the reader closes it to reach the marker (#7026).
+      if (width === 390) await commentsClose(page, 'discussion').click();
       await marker.click();
       const drawer = commentsRegion(page);
       const discussion = drawer.getByTestId('comment-thread');
@@ -514,7 +521,7 @@ for (const width of [1440, 390]) {
       const state = page.getByTestId('discussion-state');
       // Resolve stands in the panel's header; an open thread has no state line.
       const headerActions = page.locator(
-        '.tmt-ui-panel[data-panel="comments"]:not([hidden]) .tmt-ui-drawer-header-actions',
+        '.tmt-side-panel:not([hidden]) [role="tabpanel"]:not([hidden]):has(.discussion-region[data-panel="comments"]) .discussion-caption',
       );
       await headerActions.getByRole('button', { name: 'Resolve', exact: true }).click();
       await expect(state).toContainText(text.threadResolved);

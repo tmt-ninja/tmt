@@ -201,6 +201,8 @@ export function finishQuestionDirectory() {
 }
 let presentationAgents: AgentDestination[] = [];
 let presentationReads = 0;
+/** Agent directory reads: one per composer that mounts. */
+let directoryReads = 0;
 let presentationGate: Promise<void> | undefined;
 let releasePresentation: (() => void) | undefined;
 let rejectPresentation = false;
@@ -319,6 +321,8 @@ export async function mount(
     exportAttachmentName?: string;
     /** An admitted reply already present in the initial loader snapshot. */
     pastReplies?: boolean;
+    /** The earlier reply's text, such as one citing this page's blocks (#7056). */
+    pastReply?: string;
     /** Restore saved question history before the first loader/binding view. */
     restoreQuestionPage?: boolean;
     /** Retain the committed answer until the test releases the verified projection. */
@@ -384,6 +388,7 @@ export async function mount(
   sends = new RemoteDouble();
   dispatched = [];
   actions = [];
+  directoryReads = 0;
   projectRequests = [];
   pinRequests = [];
   spaceHomeReads = 0;
@@ -406,7 +411,7 @@ export async function mount(
           message: 'An earlier question',
           state: 'accepted',
           canTrack: true,
-          reply: 'A reply from before this page opened.',
+          reply: options.pastReply ?? 'A reply from before this page opened.',
         },
       ]
     : [];
@@ -658,6 +663,7 @@ export async function mount(
       return { kind: 'ready', checkedAt: Date.now(), destinations: agents };
     },
     async destinations() {
+      directoryReads++;
       await questionDirectory;
       if (options.agentsUnavailable) throw new Error('Fixture directory unavailable');
       if (options.checking)
@@ -1538,6 +1544,10 @@ export function seenProof() {
 }
 export function proof() {
   return { sends: dispatched.flatMap((remote) => remote.sends), actions };
+}
+/** How often composers read the agent directory since mount. */
+export function directoryProof() {
+  return { reads: directoryReads };
 }
 /** Leave the mounted page through its real router. */
 export async function navigateHome() {

@@ -23,39 +23,42 @@ async function open(page: Page, width: number, height = 900) {
   await expect(page.locator('#ask-page-fixture .status')).toContainText('Live');
 }
 
-// The mode follows the viewport at the card/sheet breakpoint.
-for (const [width, mode] of [
-  [1600, 'card'],
-  [1180, 'card'],
-  [1179, 'card'],
-  [761, 'card'],
-  [760, 'sheet'],
-  [390, 'sheet'],
-] as const)
-  test(`the Comments panel is a ${mode} at ${width}px`, async ({ page }) => {
+/** How the side panel meets the page at a window width (#7026): from 1280px it pushes the page and
+ * its bar, narrower it lies over the page, and on a phone it is a sheet along the bottom. */
+async function expectPlacement(page: Page, width: number) {
+  const side = page.locator('#ask-page-fixture .tmt-side-panel');
+  const shell = page.locator('#ask-page-fixture .tmt-ui-shell');
+  const box = (await side.boundingBox())!;
+  if (width <= 760) {
+    expect(box).toMatchObject({ x: 0, width });
+    expect(box.y + box.height).toBeCloseTo(900, 0);
+    return;
+  }
+  expect(box).toMatchObject({ x: width - 56 - 384, y: 0, width: 384, height: 900 });
+  await expect(shell).toHaveCSS('padding-inline-end', `${width >= 1280 ? 56 + 384 : 56}px`);
+}
+
+// The placement follows the viewport at the 1280 and 760 breakpoints.
+for (const width of [1600, 1280, 1279, 761, 760, 390])
+  test(`the side panel's placement at ${width}px`, async ({ page }) => {
     await open(page, width);
     await (await pageAction(page, 'Comments')).click();
-    const panel = commentsRegion(page);
-    await expect(panel).toBeVisible();
-    await expect(panel).toHaveAttribute('data-mode', mode);
-    // Every currently supported mode floats over the page without a grid track.
-    await expect(panel).toHaveCSS('position', 'fixed');
-    const workspace = panel.locator('xpath=..');
-    await expect(workspace).not.toHaveAttribute('data-panel-column', /.*/);
+    await expect(commentsRegion(page)).toBeVisible();
+    await expectPlacement(page, width);
   });
 
-// Resizing across a width moves the open panel to the other mode without closing it.
-test('the open Comments panel changes mode as the viewport crosses a width', async ({ page }) => {
+// Resizing across a breakpoint moves the open panel to the other placement without closing it.
+test('the open Comments panel changes placement as the viewport crosses a width', async ({
+  page,
+}) => {
   await open(page, 1440);
   await (await pageAction(page, 'Comments')).click();
   const panel = commentsRegion(page);
-  await expect(panel).toHaveAttribute('data-mode', 'card');
-  await page.setViewportSize({ width: 1000, height: 900 });
-  await expect(panel).toHaveAttribute('data-mode', 'card');
-  await page.setViewportSize({ width: 600, height: 900 });
-  await expect(panel).toHaveAttribute('data-mode', 'sheet');
-  await page.setViewportSize({ width: 1440, height: 900 });
-  await expect(panel).toHaveAttribute('data-mode', 'card');
+  for (const width of [1440, 1000, 600, 1440]) {
+    await page.setViewportSize({ width, height: 900 });
+    await expect(panel).toBeVisible();
+    await expectPlacement(page, width);
+  }
 });
 
 for (const width of [1440, 1024, 390])
@@ -90,7 +93,7 @@ for (const width of [1440, 390])
     await panel.getByRole('button', { name: /^Show in the page/ }).click();
     await expect.poll(() => page.evaluate(() => window.scrollY)).toBeGreaterThan(300);
     await expect(panel).toBeVisible();
-    await expect(panel.getByRole('heading', { level: 2 })).toHaveText('Discussion');
+    await expect(panel.getByTestId('comments-panel')).toHaveAttribute('data-view', 'discussion');
   });
 
 // Escape closes the panel from the page or from within the panel.
@@ -103,7 +106,7 @@ test('Escape closes the Comments panel from the page and from inside it', async 
   await page.keyboard.press('Escape');
   await expect(panel).toBeHidden();
   await (await pageAction(page, 'Comments')).click();
-  await panel.getByRole('heading', { level: 2 }).focus();
+  await panel.getByRole('button', { name: /^Show in the page/ }).focus();
   await page.keyboard.press('Escape');
   await expect(panel).toBeHidden();
 });

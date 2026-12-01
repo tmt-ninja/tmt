@@ -1,4 +1,4 @@
-import { commentsRegion } from '../test/comments-region.js';
+import { commentsClose, commentsRegion } from '../test/comments-region.js';
 import { pageAction, commentsAction } from '../test/page-actions.js';
 import { expect, test, type Page } from '@playwright/test';
 import { execFileSync } from 'node:child_process';
@@ -30,11 +30,16 @@ async function annotate(page: Page, body: string, selector = '#quote') {
   const window = compose.getByTestId('comment-thread');
   await expect(window).toBeVisible();
   const id = (await window.getAttribute('data-thread-id'))!;
-  await window.getByRole('button', { name: text.threadCollapse, exact: true }).click();
+  await window.getByRole('button', { name: text.threadClose, exact: true }).click();
+  // The window goes and Comments stays open on its list (#7026); close it to return to the page.
+  await expect(window).toBeHidden();
+  await expect(commentsRegion(page)).toBeVisible();
+  await commentsClose(page, 'discussion').click();
+  await expect(commentsRegion(page)).toBeHidden();
   return id;
 }
 async function reopenSelected(page: Page) {
-  await threadAction(page, 'Close (Esc)').click();
+  await commentsClose(page, 'discussion').click();
   await commentsAction(page).click();
 }
 
@@ -188,14 +193,14 @@ test('status states captured for the UX look', async () => {
     await shoot(first, 'person-resolved-not-notified');
     await shoot(second, 'person-resolved');
     await threadAction(first, text.threadReopen).click();
-    await threadAction(first, 'Close (Esc)').click();
+    await commentsClose(first, 'discussion').click();
     await annotate(first, 'A second, open discussion.', '#quote2');
     await expect(commentsAction(second)).toHaveAccessibleName('Comments (2)');
     JSON.parse(colab(['threads', 'resolve', created.pageId, threadId, '--json']));
     await expect(state(second)).toContainText(text.threadResolvedBy(agent.name));
     await expect(commentsAction(second)).toHaveAccessibleName('Comments (1) · New');
     await shoot(second, 'agent-unseen');
-    await threadAction(second, 'Close (Esc)').click();
+    await commentsClose(second, 'discussion').click();
     await shoot(second, 'agent-unseen-dock');
     await commentsAction(second).click();
     await expect(commentsAction(second)).toHaveAccessibleName('Comments (1)');
@@ -431,7 +436,7 @@ test('a thread change after a thread was opened leaves Chat open and focused (#6
     // Opening a thread from Comments writes it into the address.
     await comments(page);
     await expect(page).toHaveURL(/#t=/);
-    await threadAction(page, 'Close (Esc)').click();
+    await commentsClose(page, 'discussion').click();
     await expect(commentsRegion(page)).toBeHidden();
     await openChat(page);
     const input = page.getByTestId('chat-panel').getByRole('combobox', { name: 'Message' });

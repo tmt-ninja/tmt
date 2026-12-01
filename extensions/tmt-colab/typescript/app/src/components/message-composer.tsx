@@ -40,7 +40,7 @@ export function MessageComposer(props: MessageComposerProps) {
     <MessageMentionContext value={{ candidates: props.candidates, disabled: props.disabled }}>
       <RichInputChipView value={MessageMentionView}>
         <RichInputCore {...props} document={messageDocument}>
-          <MessageField {...props} />
+          {props.frame ? props.frame(<MessageField {...props} />) : <MessageField {...props} />}
         </RichInputCore>
       </RichInputChipView>
     </MessageMentionContext>
@@ -78,11 +78,13 @@ function MessageField(props: MessageComposerProps) {
       if (!root) return;
       if (frame !== undefined) cancelAnimationFrame(frame);
       frame = requestAnimationFrame(() => {
-        // Wait until the containing drawer or floating panel is open and ready for focus.
+        // Wait until the containing drawer or side panel tab is open and ready for focus.
         const admitted = () =>
           !cancelled &&
           root.isConnected &&
-          !!root.closest('dialog[open], .tmt-ui-panel:not([hidden])') &&
+          !!root.closest(
+            'dialog[open], .tmt-side-panel:not([hidden]) [role="tabpanel"]:not([hidden])',
+          ) &&
           !current.current.disabled &&
           current.current.activation?.id === activationId;
         if (!admitted()) return;

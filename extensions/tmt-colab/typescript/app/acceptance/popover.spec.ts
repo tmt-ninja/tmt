@@ -2,7 +2,7 @@ import { expect, test, type Page } from '@playwright/test';
 import { pairBrowser, startDoor } from './harness/browser.js';
 import { createPage, freePort, openPage, run, selectInRenderer } from './harness/ask.js';
 import { disposeActiveWorlds, withWorld } from './harness/with-world.js';
-import { openPanel } from '../test/comments-region.js';
+import { chatRegion, commentsClose, commentsRegion } from '../test/comments-region.js';
 
 /** A real touch: CDP dispatches touch events, which the browser turns into touch pointer events. */
 async function tap(
@@ -33,7 +33,7 @@ const clearSelection = (page: Page) =>
     .evaluate((node) => node.ownerDocument.getSelection()?.removeAllRanges());
 
 test.afterEach(disposeActiveWorlds);
-test('the annotation popover closes by its × , Escape anywhere in it, an outside press or a cleared selection, and keeps a typed draft', async () => {
+test('the annotation window closes by its × , Escape anywhere in it, an outside press or a cleared selection, and keeps a typed draft', async () => {
   await withWorld(async (world) => {
     const door = await startDoor(world, await freePort());
     const agent = await world.startAgent('popover-agent');
@@ -42,14 +42,26 @@ test('the annotation popover closes by its × , Escape anywhere in it, an outsid
       '<style>body{margin:0;padding:24px;font:16px/1.6 sans-serif}</style><h1>Popover page</h1><p id="quote">A quote to annotate.</p><p id="other">Another sentence.</p>';
     const page = await openPage(door, browser, createPage(world, 'Popover page', html, agent.pane));
     const popover = page.getByRole('dialog', { name: 'Annotate selection' });
-    const close = popover.getByRole('button', { name: 'Collapse thread', exact: true });
+    // The window is the Comments tab's new thread (#7026); it is a thread once its send is recorded.
+    const close = popover.getByRole('button', { name: 'Close annotation', exact: true });
     const input = popover.getByRole('combobox', { name: 'Message' });
+    // Closing the window leaves Comments open; the reader closes it before the next selection, as
+    // a phone's sheet lies over the page.
+    const uncover = async (touch: boolean) => {
+      await expect(commentsRegion(page)).toBeVisible();
+      if (touch) await tap(page, commentsClose(page, 'discussion'));
+      else await commentsClose(page, 'discussion').click();
+      await expect(commentsRegion(page)).toHaveCount(0);
+    };
     const open = async (touch: boolean) => {
       await selectInRenderer(page, '#quote');
       const bubble = page.getByTestId('selection-ask');
       if (touch) await tap(page, bubble);
       else await bubble.click();
       await expect(popover).toBeVisible();
+      await expect(
+        commentsRegion(page).getByRole('dialog', { name: 'Annotate selection' }),
+      ).toHaveCount(1);
       await expect(input).toHaveText(`@${agent.name} `, { useInnerText: true });
     };
     for (const width of [1440, 390]) {
@@ -67,6 +79,7 @@ test('the annotation popover closes by its × , Escape anywhere in it, an outsid
         else await close.click();
         await expect(popover).toHaveCount(0);
         await expect(page.locator('iframe')).toBeFocused();
+        await uncover(touch);
         await expect(page.getByTestId('selection-ask')).toBeVisible();
         await clearSelection(page);
         await expect(page.getByTestId('selection-ask')).toBeHidden();
@@ -77,6 +90,7 @@ test('the annotation popover closes by its × , Escape anywhere in it, an outsid
         await page.keyboard.press('Escape');
         await expect(popover).toHaveCount(0);
         await expect(page.locator('iframe')).toBeFocused();
+        await uncover(touch);
 
         // A press outside the popover.
         await open(touch);
@@ -86,12 +100,14 @@ test('the annotation popover closes by its × , Escape anywhere in it, an outsid
         if (touch) await tap(page, bar, corner);
         else await bar.click({ position: corner });
         await expect(popover).toHaveCount(0);
+        await uncover(touch);
 
         // A cleared selection closes an untouched composer, including its automatic creator seed.
         await open(touch);
         await clearSelection(page);
         await expect(popover).toHaveCount(0);
         await expect(page.getByTestId('selection-ask')).toBeHidden();
+        await uncover(touch);
       }
     }
     // A typed draft is never lost: a page click that clears the selection leaves it open, every
@@ -161,7 +177,11 @@ test('the annotation popover closes by its × , Escape anywhere in it, an outsid
     await expect.poll(() => agent.rows().find((row) => row.event === 'replied')?.body).toBeTruthy();
     const reply = agent.rows().find((row) => row.event === 'replied')!.body as string;
     await expect(popover.getByTestId('ask-reply')).toHaveText(reply);
-    await expect(openPanel(page)).toHaveCount(0);
+    // The thread stays the Comments tab's window; Chat stays closed.
+    await expect(
+      commentsRegion(page).getByRole('dialog', { name: 'Annotate selection' }),
+    ).toHaveCount(1);
+    await expect(chatRegion(page)).toHaveCount(0);
     // Sending clears the old body; the next fresh message is seeded with the same recipient.
     await expect(input).toHaveText(`@${agent.name} `, { useInnerText: true });
     await expect(input.locator('.agent-chip[data-variant="chip"]')).toHaveCount(1);
@@ -182,7 +202,7 @@ test('the annotation popover closes by its × , Escape anywhere in it, an outsid
     expect(world.coreCalls().filter((call) => call.operation === 'dispatch.create')).toHaveLength(
       2,
     );
-    await popover.getByRole('button', { name: 'Collapse thread', exact: true }).click();
+    await popover.getByRole('button', { name: 'Close thread', exact: true }).click();
     await expect(popover).toHaveCount(0);
   });
 });
@@ -218,7 +238,10 @@ for (const [width, theme] of [
       await input.press('Escape');
       await input.fill('An unsent served draft');
       await input.evaluate((node) => node.setAttribute('data-editor-lifetime', 'retained'));
-      await page.getByRole('button', { name: 'Close Chat', exact: true }).focus();
+      await page
+        .locator('.tmt-side-panel')
+        .getByRole('button', { name: 'Close (Esc)', exact: true })
+        .focus();
       await page.keyboard.press('Shift+@');
       await expect(input).toBeFocused();
       await expect(input).toHaveText('An unsent served draft');
@@ -307,3 +330,51 @@ for (const ending of [
       );
     });
   });
+
+// Ben's colab 547 report: a selection at the right end of a wide line opened its window far to the
+// left, detached from the text. The window now lives at the top of Comments (#7026, m3), so wherever
+// the selection is, its thread opens there with the quote and nothing floats over the page.
+test('a selection at the right end of a wide line opens its thread in Comments with the quote', async () => {
+  await withWorld(async (world) => {
+    const door = await startDoor(world, await freePort());
+    const agent = await world.startAgent('edge-agent');
+    const browser = await pairBrowser(world, 'edge-reader', { talk: true });
+    const html =
+      '<style>body{margin:0;padding:24px;font:16px/1.6 sans-serif}</style><h1>Edge page</h1>' +
+      '<p id="line" style="text-align:right">The plan for the restyle moves the tools onto the <span id="edge">right rail, with the new Chat look)</span></p>';
+    const page = await openPage(door, browser, createPage(world, 'Edge page', html, agent.pane));
+    for (const width of [1440, 1024]) {
+      await page.setViewportSize({ width, height: 900 });
+      await selectInRenderer(page, '#edge');
+      // The selection really sits at the line's right end.
+      const [span, line] = await Promise.all([
+        page.frameLocator('iframe').locator('#edge').boundingBox(),
+        page.frameLocator('iframe').locator('#line').boundingBox(),
+      ]);
+      expect(Math.abs(span!.x + span!.width - (line!.x + line!.width))).toBeLessThanOrEqual(1);
+      await page.getByTestId('selection-ask').click();
+      const comments = commentsRegion(page);
+      await expect(comments).toBeVisible();
+      const window = comments.getByRole('dialog', { name: 'Annotate selection' });
+      await expect(window).toBeVisible();
+      await expect(window.locator('.annotation-quote')).toContainText(
+        'right rail, with the new Chat look)',
+      );
+      await expect(window.getByRole('combobox', { name: 'Message' })).toBeFocused();
+      // Nothing is drawn over the page: every dialog that shows is inside the side panel.
+      const floating = await page.evaluate(
+        () =>
+          [...document.querySelectorAll('[role="dialog"]')].filter(
+            (node) => node.getClientRects().length > 0 && !node.closest('.tmt-side-panel'),
+          ).length,
+      );
+      expect(floating).toBe(0);
+      // Escape in its field puts the new thread away first; the next one closes the panel.
+      await page.keyboard.press('Escape');
+      await expect(window).toBeHidden();
+      await page.keyboard.press('Escape');
+      await expect(page.locator('.tmt-side-panel')).toBeHidden();
+      await clearSelection(page);
+    }
+  });
+});

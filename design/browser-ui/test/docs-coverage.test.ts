@@ -13,6 +13,7 @@ const catalog =
   read('docs/catalog.tsx') +
   read('docs/catalog-more.tsx') +
   read('docs/catalog-chat.tsx') +
+  read('docs/catalog-side-rail.tsx') +
   read('docs/catalog-blocks.tsx') +
   read('docs/blocks-catalog.tsx');
 const browserCatalog = read('docs/browser-catalog.tsx');
@@ -73,6 +74,7 @@ const entries: Record<string, string> = {
   './search': 'search query parsing for hosts, not a visual part',
   './list-table': 'Browser entry list',
   './chat': 'Components entry chat',
+  './side-rail': 'Components entry side-rail',
   './rich-input': 'Components entry rich-input',
   './rich-input-control': 'Components entry rich-input (Core for host inputs)',
   './rich-input.css': 'Styles for the rich-input entry',
@@ -103,6 +105,7 @@ it('names every ui export in a component entry', () => {
       ...names('src/ui/index.ts'),
       ...names('src/rich-input/index.ts'),
       ...names('src/chat/index.ts'),
+      ...names('src/side-rail/index.ts'),
       ...names('src/data-table/index.ts'),
       ...names('src/blocks/index.ts'),
     ]),

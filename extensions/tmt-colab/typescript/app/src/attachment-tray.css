@@ -204,6 +204,11 @@
   padding: 0;
   list-style: none;
 }
+/* A Chat bubble indents its text lists; a message's files are not one (#7026). */
+.tmt-chat-bubble-body :is(.attachment-images, .attachment-files) {
+  margin: 0;
+  padding: 0;
+}
 .attachment-images {
   display: grid;
   align-items: start;

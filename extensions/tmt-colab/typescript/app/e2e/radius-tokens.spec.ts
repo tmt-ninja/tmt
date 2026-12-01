@@ -50,11 +50,11 @@ for (const width of [1440, 390])
     expect(await radius(list.locator('.tmt-listbox-option').first())).toEqual(all('10px'));
   });
 
-test('the selection hint and its Esc key are rounded', async ({ page }) => {
+test("the Selection callout is rounded like the rail's tooltips", async ({ page }) => {
   await mount(page);
   await page.getByRole('button', { name: 'Selection mode', exact: true }).click();
-  expect(await radius(page.locator('.selection-mode-hint'))).toEqual(all('14px'));
-  expect(await radius(page.locator('.selection-mode kbd'))).toEqual(all('10px'));
+  // The hint is a callout beside the pressed button (#7026): the field radius tooltips use.
+  expect(await radius(page.locator('.tmt-side-rail-callout'))).toEqual(all('10px'));
 });
 
 test('the New messages chip is rounded', async ({ page }) => {

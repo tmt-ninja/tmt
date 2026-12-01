@@ -67,7 +67,7 @@ async function annotate(page: Page, body: string, selector: string, held = false
   if (held) return;
   const window = compose.getByTestId('comment-thread');
   await expect(window).toBeVisible();
-  await window.getByRole('button', { name: text.threadCollapse, exact: true }).click();
+  await window.getByRole('button', { name: text.threadClose, exact: true }).click();
 }
 
 const quantile = (values: number[], q: number) =>
@@ -142,7 +142,10 @@ for (const [size, rows] of [
       await expect(commentsAction(page)).toHaveAccessibleName(/^Comments \(30\)/);
       await openChat(page);
       await typeMeasured(page, `${size} idle`);
-      await page.getByRole('button', { name: 'Close Chat', exact: true }).click();
+      await page
+        .locator('.tmt-side-panel')
+        .getByRole('button', { name: 'Close (Esc)', exact: true })
+        .click();
       // A held annotation send, then Resolve all while it is held; it is released mid-typing.
       world.armNextBarrier('after');
       await annotate(page, '@busy-agent Held comment.', '#held', true);

@@ -40,6 +40,17 @@ it('projects same-page citations, using only the current block text or type', ()
   ]);
 });
 
+it('names a citation inside a sentence in place, and still lists it as a chip', () => {
+  const result = project(`See ${token(1)} and ${token(2)}.`, block(1, 'heading', 'Overview'));
+  expect(result.body).toEqual(
+    parseMarkdown('See Overview and Deleted block.', 'https://colab.example'),
+  );
+  expect(result.references).toEqual([
+    { blockId: id(1), label: 'Overview', state: 'live' },
+    { blockId: id(2), label: 'Deleted block', state: 'deleted' },
+  ]);
+});
+
 it('keeps a reference inert when its block disappears and reads its current label after restore', () => {
   const original = project(token(1), block(1, 'heading', 'Before'));
   expect(original.references).toEqual([{ blockId: id(1), label: 'Before', state: 'live' }]);

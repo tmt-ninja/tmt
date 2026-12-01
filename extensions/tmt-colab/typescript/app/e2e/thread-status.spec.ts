@@ -27,7 +27,9 @@ async function open(page: Page) {
 }
 /** Resolve, or Reopen, stands in the Comments panel's header, beside the thread arrows. */
 const headerActions = (page: Page) =>
-  page.locator('.tmt-ui-panel[data-panel="comments"]:not([hidden]) .tmt-ui-drawer-header-actions');
+  page.locator(
+    '.tmt-side-panel:not([hidden]) [role="tabpanel"]:not([hidden]):has(.discussion-region[data-panel="comments"]) .discussion-caption',
+  );
 const statusActions = async (page: Page) =>
   ((await run(page, 'proof')).actions as string[]).filter((value) => value.startsWith('status:'));
 
@@ -73,6 +75,21 @@ test('an agent resolution stays unseen until the person reopens the selected dis
   await expect(toggle).not.toHaveAccessibleName(/New/);
   expect(await run(page, 'seenProof')).toBe(2);
   await expect(page.getByTestId('comment-thread')).toHaveAttribute('data-anchor', 'resolved');
+});
+
+test('Chat and back to Comments acknowledges the thread its view shows again', async ({ page }) => {
+  await showResolvedOn(page);
+  const { toggle, state } = await open(page);
+  await run(page, 'agentResolves');
+  await expect(toggle).toHaveAccessibleName(/New/);
+  expect(await run(page, 'seenProof')).toBe(1);
+  // The panel's tabs: Chat, then Comments, which shows the same thread's view again (#7064).
+  const tabs = page.locator('.tmt-side-panel:not([hidden])').getByRole('tablist');
+  await tabs.getByRole('tab', { name: /^Chat/ }).click();
+  await tabs.getByRole('tab', { name: /^Comments/ }).click();
+  await expect(state).toHaveText('Resolved by Atlas · just now');
+  await expect(toggle).not.toHaveAccessibleName(/New/);
+  expect(await run(page, 'seenProof')).toBe(2);
 });
 
 test('a device without owner-member provenance sees disabled status controls with an explanation', async ({

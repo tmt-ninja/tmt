@@ -1,0 +1,384 @@
+/* The page's tools along the window's end (#7026): a 56px column from 761px, a bar of labelled
+   buttons along the bottom on a phone. The shell keeps its bar and page clear of the column, and,
+   from 1280px, of an open panel too, so the panel pushes the page instead of covering it. */
+.tmt-side-rail {
+  position: fixed;
+  z-index: 40;
+  inset: 0 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--tmt-ui-space-xs);
+  box-sizing: border-box;
+  width: var(--tmt-ui-side-rail-width);
+  padding: var(--tmt-ui-space-m) 0;
+  background: var(--tmt-ui-surface-sheet);
+}
+/* The column and the panel each start with a rule; the phone's rounded bar and sheet draw a whole
+   border instead, so this edge line never meets a rounded corner. */
+.tmt-side-rail::before,
+.tmt-side-panel::before {
+  content: '';
+  position: absolute;
+  inset-block: 0;
+  inset-inline-start: 0;
+  width: var(--tmt-ui-rule-width);
+  background: var(--tmt-ui-surface-rule);
+  pointer-events: none;
+}
+.tmt-side-rail-item {
+  position: relative;
+  display: flex;
+}
+.tmt-side-rail .tmt-ui-icon-action-control {
+  position: relative;
+  width: var(--tmt-ui-floating-action-size);
+  height: var(--tmt-ui-floating-action-size);
+  min-height: var(--tmt-ui-floating-action-size);
+  padding: 0;
+  border-radius: var(--tmt-ui-radius-field);
+}
+/* The open panel's tab and a pressed mode are the rail's one ink control each; a disabled one, such
+   as an open panel's opener once the page stops being usable, reads as disabled like any action. */
+.tmt-side-rail
+  .tmt-ui-icon-action-control:is([aria-expanded='true'], [aria-pressed='true']):not(:disabled) {
+  background: var(--tmt-ui-color-text);
+  color: var(--tmt-ui-surface-sheet);
+}
+.tmt-side-rail-label {
+  display: none;
+}
+/* On a phone's bar, the icon's distance to its name under it; no space token is this small. */
+.tmt-side-rail {
+  --tmt-side-rail-name-gap: 2px;
+}
+.tmt-side-rail-count {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  min-width: 14px;
+  height: 14px;
+  box-sizing: border-box;
+  padding: 0 var(--tmt-ui-space-xs);
+  border-radius: var(--tmt-ui-radius-pill);
+  background: var(--tmt-ui-color-text);
+  color: var(--tmt-ui-surface-sheet);
+  font: 600 var(--tmt-ui-caption-size) / 14px var(--tmt-ui-font-body);
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
+.tmt-side-rail-dot[data-placement='overlay'] {
+  top: var(--tmt-ui-space-xs);
+  right: var(--tmt-ui-space-xs);
+}
+/* A host note beside its item, toward the page, such as Selection's hint while it is pressed. */
+.tmt-side-rail-callout {
+  position: absolute;
+  top: 50%;
+  right: calc(100% + var(--tmt-ui-space-s));
+  width: max-content;
+  max-width: 280px;
+  padding: var(--tmt-ui-space-xs) var(--tmt-ui-space-s);
+  border-radius: var(--tmt-ui-radius-field);
+  background: var(--tmt-ui-color-text);
+  color: var(--tmt-ui-surface-sheet);
+  font: var(--tmt-ui-caption-size) / 1.4 var(--tmt-ui-font-body);
+  transform: translateY(-50%);
+  pointer-events: none;
+}
+
+/* The panel: Chat and comments as tabs, beside the rail. From 761 to 1279px it lies over the page
+   and the end of its bar, so it stands level with the bar and after it; floating layers, which come
+   later still, open over both. */
+.tmt-side-panel {
+  position: fixed;
+  z-index: 50;
+  inset: 0 var(--tmt-ui-side-rail-width) 0 auto;
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+  width: var(--tmt-ui-side-panel-width);
+  background: var(--tmt-ui-surface-sheet);
+}
+.tmt-side-panel[hidden] {
+  display: none;
+}
+.tmt-side-panel-grip {
+  display: none;
+  flex: none;
+  /* A sheet's drag handle; no size token is this small, so it is named once here. */
+  width: 36px;
+  height: 4px;
+  margin: var(--tmt-ui-space-s) auto 0;
+  border-radius: var(--tmt-ui-radius-pill);
+  background: var(--tmt-ui-surface-rule);
+}
+/* The two tabs and Close share one row in the panel's 384px, where the tabs' narrow container rule
+   would put Close on a row of its own (#7026). */
+.tmt-side-panel .tmt-ui-tabs-header {
+  flex-wrap: nowrap;
+}
+.tmt-side-panel .tmt-ui-tab-list {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.tmt-side-panel .tmt-ui-tabs-status {
+  flex: none;
+}
+.tmt-side-panel > .tmt-ui-tabs {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+  border: 0;
+  border-radius: 0;
+  background: none;
+}
+.tmt-side-panel > .tmt-ui-tabs > .tmt-ui-tabs-header {
+  flex: none;
+  padding: var(--tmt-ui-space-s) var(--tmt-ui-space-s) var(--tmt-ui-space-s) var(--tmt-ui-space-m);
+  border-bottom: var(--tmt-ui-rule-width) solid var(--tmt-ui-surface-rule);
+}
+.tmt-side-panel > .tmt-ui-tabs > .tmt-ui-tab-panel:not([hidden]) {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  padding: 0;
+}
+.tmt-side-panel-region {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+.tmt-side-panel-caption {
+  flex: none;
+  padding: var(--tmt-ui-space-s) var(--tmt-ui-space-m) 0;
+  color: var(--tmt-ui-color-secondary);
+  font: var(--tmt-ui-caption-size) / 1.4 var(--tmt-ui-font-body);
+}
+.tmt-side-panel-body {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: var(--tmt-ui-space-m);
+}
+.tmt-side-panel-footer {
+  flex: none;
+  padding: var(--tmt-ui-space-s) var(--tmt-ui-space-m) var(--tmt-ui-space-m);
+}
+
+/* The phone bar's height with its margin, which its scope keeps clear (one definition). */
+[data-side-rail] {
+  --tmt-ui-side-rail-bar-height: calc(
+    var(--tmt-ui-floating-action-size) + 2 * var(--tmt-ui-space-l)
+  );
+}
+/* Wide: the shell keeps its bar and page clear of the column, and of a pushing panel. A host's own
+   box (a page in a drawer) keeps its content clear of the column; its panel lies over it. */
+@media (min-width: 761px) {
+  [data-side-rail] {
+    padding-inline-end: var(--tmt-ui-side-rail-width);
+  }
+}
+@media (min-width: 1280px) {
+  .tmt-ui-shell[data-side-rail][data-side-panel] {
+    padding-inline-end: calc(var(--tmt-ui-side-rail-width) + var(--tmt-ui-side-panel-width));
+  }
+}
+/* Notifications stand toward the page, clear of the rail, so they never cover the page tools. */
+@media (min-width: 761px) {
+  :root:has(.tmt-ui-shell[data-side-rail]) .tmt-ui-notifications {
+    inset-inline-end: calc(var(--tmt-ui-side-rail-width) + var(--tmt-ui-space-s));
+  }
+}
+/* Narrower, the panel lies over the page, lifted from it. */
+@media (min-width: 761px) and (max-width: 1279px) {
+  .tmt-side-panel {
+    box-shadow: var(--tmt-ui-shadow-elevation-2);
+  }
+}
+/* A phone: a bar of four labelled buttons along the bottom, and the panel as a sheet above it. */
+@media (max-width: 760px) {
+  .tmt-side-rail::before,
+  .tmt-side-panel::before {
+    display: none;
+  }
+  .tmt-side-rail {
+    inset: auto var(--tmt-ui-space-m) var(--tmt-ui-space-m);
+    flex-direction: row;
+    justify-content: space-around;
+    width: auto;
+    padding: var(--tmt-ui-space-xs);
+    border: var(--tmt-ui-rule-width) solid var(--tmt-ui-surface-rule);
+    border-radius: var(--tmt-ui-radius-card);
+    box-shadow: var(--tmt-ui-shadow-elevation-2);
+  }
+  .tmt-side-rail-item {
+    flex: 1;
+    justify-content: center;
+  }
+  /* Each button takes its item's whole width, so a phone's target is the bar's share, not the icon. */
+  .tmt-side-rail .tmt-ui-icon-action,
+  .tmt-side-rail .tmt-ui-icon-action-control {
+    width: 100%;
+  }
+  .tmt-side-rail .tmt-ui-icon-action-control {
+    height: auto;
+    padding: var(--tmt-ui-space-xs) 0;
+  }
+  /* The count and the dot stay on the icon and its name, not the wide button's corner. */
+  .tmt-side-rail .tmt-ui-icon-action-icon {
+    position: relative;
+    flex-direction: column;
+    gap: var(--tmt-side-rail-name-gap);
+    width: auto;
+    height: auto;
+  }
+  .tmt-side-rail .tmt-ui-icon-action-icon > svg {
+    width: var(--tmt-ui-header-icon-size);
+    height: var(--tmt-ui-header-icon-size);
+  }
+  /* Centered over its name, the icon's end corner is half an icon from the group's middle. */
+  .tmt-side-rail-count {
+    top: calc(-1 * var(--tmt-ui-space-xs));
+    right: auto;
+    left: calc(50% + var(--tmt-ui-header-icon-size) / 2 - var(--tmt-ui-space-xs));
+  }
+  .tmt-side-rail-dot[data-placement='overlay'] {
+    top: 0;
+    right: auto;
+    left: calc(50% + var(--tmt-ui-header-icon-size) / 2 - var(--tmt-ui-attention-dot-size));
+  }
+  .tmt-side-rail-label {
+    display: block;
+    font: var(--tmt-ui-caption-size) / 1.2 var(--tmt-ui-font-body);
+  }
+  .tmt-side-rail-callout {
+    top: auto;
+    right: auto;
+    bottom: calc(100% + var(--tmt-ui-space-s));
+    left: 50%;
+    max-width: calc(100vw - 2 * var(--tmt-ui-space-m));
+    transform: translateX(-50%);
+  }
+  /* The page keeps clear of the bar; a host's own bottom-bound surface subtracts the same height. */
+  [data-side-rail] {
+    --tmt-ui-side-rail-bottom: var(--tmt-ui-side-rail-bar-height);
+    padding-bottom: var(--tmt-ui-side-rail-bottom);
+  }
+  .tmt-side-panel {
+    z-index: 41;
+    inset: auto 0 0;
+    width: auto;
+    max-height: 85dvh;
+    height: 85dvh;
+    border: var(--tmt-ui-rule-width) solid var(--tmt-ui-surface-rule);
+    border-radius: var(--tmt-ui-radius-menu) var(--tmt-ui-radius-menu) 0 0;
+    box-shadow: var(--tmt-ui-shadow-elevation-2);
+  }
+  .tmt-side-panel-grip {
+    display: block;
+  }
+}
+
+/* A design-system stage answers to its own width, not the window's (ds-scope.css). */
+@container tmt-ds-scope (min-width: 761px) {
+  [data-tmt-ds-scope] .tmt-ui-shell[data-side-rail] {
+    padding-inline-end: var(--tmt-ui-side-rail-width);
+    padding-bottom: 0;
+  }
+}
+@container tmt-ds-scope (min-width: 1280px) {
+  [data-tmt-ds-scope] .tmt-ui-shell[data-side-rail][data-side-panel] {
+    padding-inline-end: calc(var(--tmt-ui-side-rail-width) + var(--tmt-ui-side-panel-width));
+  }
+}
+@container tmt-ds-scope (max-width: 1279px) {
+  [data-tmt-ds-scope] .tmt-side-panel {
+    box-shadow: var(--tmt-ui-shadow-elevation-2);
+  }
+}
+@container tmt-ds-scope (max-width: 760px) {
+  [data-tmt-ds-scope] .tmt-side-rail::before,
+  [data-tmt-ds-scope] .tmt-side-panel::before {
+    display: none;
+  }
+  [data-tmt-ds-scope] .tmt-ui-shell[data-side-rail] {
+    padding-inline-end: 0;
+  }
+  [data-tmt-ds-scope] .tmt-side-rail {
+    inset: auto var(--tmt-ui-space-m) var(--tmt-ui-space-m);
+    flex-direction: row;
+    justify-content: space-around;
+    width: auto;
+    padding: var(--tmt-ui-space-xs);
+    border: var(--tmt-ui-rule-width) solid var(--tmt-ui-surface-rule);
+    border-radius: var(--tmt-ui-radius-card);
+    box-shadow: var(--tmt-ui-shadow-elevation-2);
+  }
+  [data-tmt-ds-scope] .tmt-side-rail-item {
+    flex: 1;
+    justify-content: center;
+  }
+  [data-tmt-ds-scope] .tmt-side-rail .tmt-ui-icon-action,
+  [data-tmt-ds-scope] .tmt-side-rail .tmt-ui-icon-action-control {
+    width: 100%;
+  }
+  [data-tmt-ds-scope] .tmt-side-rail .tmt-ui-icon-action-control {
+    height: auto;
+    padding: var(--tmt-ui-space-xs) 0;
+  }
+  [data-tmt-ds-scope] .tmt-side-rail .tmt-ui-icon-action-icon {
+    position: relative;
+    flex-direction: column;
+    gap: var(--tmt-side-rail-name-gap);
+    width: auto;
+    height: auto;
+  }
+  [data-tmt-ds-scope] .tmt-side-rail .tmt-ui-icon-action-icon > svg {
+    width: var(--tmt-ui-header-icon-size);
+    height: var(--tmt-ui-header-icon-size);
+  }
+  /* Centered over its name, the icon's end corner is half an icon from the group's middle. */
+  [data-tmt-ds-scope] .tmt-side-rail-count {
+    top: calc(-1 * var(--tmt-ui-space-xs));
+    right: auto;
+    left: calc(50% + var(--tmt-ui-header-icon-size) / 2 - var(--tmt-ui-space-xs));
+  }
+  [data-tmt-ds-scope] .tmt-side-rail-dot[data-placement='overlay'] {
+    top: 0;
+    right: auto;
+    left: calc(50% + var(--tmt-ui-header-icon-size) / 2 - var(--tmt-ui-attention-dot-size));
+  }
+  [data-tmt-ds-scope] .tmt-side-rail-label {
+    display: block;
+    font: var(--tmt-ui-caption-size) / 1.2 var(--tmt-ui-font-body);
+  }
+  [data-tmt-ds-scope] .tmt-side-rail-callout {
+    top: auto;
+    right: auto;
+    bottom: calc(100% + var(--tmt-ui-space-s));
+    left: 50%;
+    max-width: calc(100cqw - 2 * var(--tmt-ui-space-m));
+    transform: translateX(-50%);
+  }
+  [data-tmt-ds-scope] [data-side-rail] {
+    --tmt-ui-side-rail-bottom: var(--tmt-ui-side-rail-bar-height);
+    padding-bottom: var(--tmt-ui-side-rail-bottom);
+  }
+  [data-tmt-ds-scope] .tmt-side-panel {
+    z-index: 41;
+    inset: auto 0 0;
+    width: auto;
+    max-height: 85cqh;
+    height: 85cqh;
+    border: var(--tmt-ui-rule-width) solid var(--tmt-ui-surface-rule);
+    border-radius: var(--tmt-ui-radius-menu) var(--tmt-ui-radius-menu) 0 0;
+    box-shadow: var(--tmt-ui-shadow-elevation-2);
+  }
+  [data-tmt-ds-scope] .tmt-side-panel-grip {
+    display: block;
+  }
+}

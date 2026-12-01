@@ -415,12 +415,16 @@ export const text = {
   messageMentionRemove: (description: string) => `Remove mention: ${description}`,
   newMessages: 'New messages',
   selectionMode: 'Selection mode',
+  /** The phone bar's visible name under the icon. */
+  selectionModeShort: 'Select',
   tidyChecklists: '整理待辦',
   tidyChecklistsHelp: '請這頁的 agent 照原則整理 checklist',
   tidyChecklistsPrompt:
     '請照 Colab 原則整理這頁的 checklist：每個章節（標題）底下放它自己的待辦，不要散在別處；要問我的事用問答元件放在那個章節裡。保留每項待辦的文字、勾選、負責人和期限。',
   selecting: 'Selecting',
   selectionModeHint: 'Click an element or select text to comment · Esc or C to stop',
+  /** The side rail's name: the page's own tools along the window's end (#7026). */
+  pageTools: 'Page tools',
   annotationTitle: 'Annotate',
   annotateSelection: 'Annotate the selection',
   annotateBlock: 'Annotate the block',
@@ -639,8 +643,6 @@ export const text = {
   threadUnseen: 'New',
   threadNotNotified: 'Not notified:',
   threadClose: 'Close thread',
-  threadResolveAction: 'Resolve thread',
-  threadCollapse: 'Collapse thread',
   allComments: 'All comments',
   discussionReply: 'Reply',
   discussionPrevious: 'Previous',
@@ -648,9 +650,9 @@ export const text = {
   discussionClose: 'Close (Esc)',
   discussionPosition: (number: number, total: number) => `${number} / ${total}`,
   threadShowInPage: 'Show in the page',
-  threadCollapseHelp: 'Collapse · Esc',
   /** The text equivalent of the dot an agent chip shows while its agent works. */
   agentWorking: 'working',
+  agentTypingStatus: (name: string) => `${name} is working on a reply`,
   recoveryRequired: 'Reconnect to resume live updates.',
   reconnecting: 'Reconnecting…',
   /** A page of blocks while it reconnects (#6795): typing goes on and is kept. */

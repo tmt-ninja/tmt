@@ -1,8 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
 import { capturePath } from './captures.js';
 import { text } from '../src/strings.js';
-import { commentsClose } from '../test/comments-region.js';
-import { pageAction } from '../test/page-actions.js';
+import { commentsClose, commentsRegion } from '../test/comments-region.js';
 
 // #5816: an annotation's send belongs to that annotation, so its window closes while the send
 // runs, another annotation opens beside it, and a failure after closing is never lost.
@@ -213,7 +212,8 @@ test('discarding the kept draft of a send that failed after closing releases its
   await expect(page.locator('.page-unsent').getByRole('listitem')).toHaveCount(1);
   await expect.poll(() => paint(page, 'failed')).toBe(1);
   // The failed comment's draft is listed with the page's kept drafts; Discard there drops it all.
-  await (await pageAction(page.locator('#ask-page-fixture'), 'Comments')).click();
+  // The window lived in Comments, which stays open once Escape puts it away (#7026).
+  await expect(commentsRegion(page)).toBeVisible();
   const saved = page.getByTestId('saved-draft');
   await expect(saved).toHaveCount(1);
   await expect(saved.locator('.saved-draft-text')).toHaveText('Discard this one.');

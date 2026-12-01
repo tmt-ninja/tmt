@@ -1,4 +1,4 @@
-import { commentsClose, commentsRegion, openPanel } from '../test/comments-region.js';
+import { chatRegion, commentsClose, commentsRegion } from '../test/comments-region.js';
 import {
   pageAction,
   selectThread,
@@ -42,11 +42,11 @@ async function comments(page: Page) {
   // An open anchored window replaces the dock; collapse it to reach the Comments action.
   const anchored = page.getByRole('dialog', { name: 'Annotate selection' });
   if (await anchored.isVisible())
-    await anchored.getByRole('button', { name: 'Collapse thread', exact: true }).click();
+    await anchored.getByRole('button', { name: 'Close thread', exact: true }).click();
   // The dock's Comments action precedes verified threads after reload. Its count is absent until
   // that projection is ready; do not toggle before it and lose the action.
   await expect(
-    page.locator('.page-floating-actions').getByRole('button', { name: /^Comments \(\d+\)/ }),
+    page.locator('.tmt-side-rail').getByRole('button', { name: /^Comments \(\d+\)/ }),
   ).toBeVisible();
   const panel = commentsRegion(page);
   if (!(await panel.isVisible())) await (await pageAction(page, 'Comments')).click();
@@ -54,6 +54,34 @@ async function comments(page: Page) {
 }
 
 test.afterEach(disposeActiveWorlds);
+
+/** Whether the page shows all of `target`, inside the frame: no bar, band or rail over any corner
+ * or its center. */
+async function uncovered(page: Page, target: Locator) {
+  const box = await target.boundingBox();
+  if (!box) return false;
+  return page.evaluate(
+    ({ x, y, width, height }) =>
+      [
+        [x + 1, y + 1],
+        [x + width - 1, y + 1],
+        [x + width / 2, y + height / 2],
+        [x + 1, y + height - 1],
+        [x + width - 1, y + height - 1],
+      ].every(([px, py]) => document.elementFromPoint(px!, py!)?.tagName === 'IFRAME'),
+    box,
+  );
+}
+
+/** A selection's window, before and after its first send, is the Comments tab's new thread: nothing
+ * is drawn over the page and Chat stays closed (#7026). */
+async function windowInComments(page: Page) {
+  await expect(page.getByRole('dialog', { name: 'Annotate selection' })).toHaveCount(1);
+  await expect(
+    commentsRegion(page).getByRole('dialog', { name: 'Annotate selection' }),
+  ).toHaveCount(1);
+  await expect(chatRegion(page)).toHaveCount(0);
+}
 test('a same-request annotation reply recovers from a visible transient read failure without another send', async () => {
   await withWorld(async (world) => {
     const door = await startDoor(world, await freePort());
@@ -117,7 +145,7 @@ test('a same-request annotation reply recovers from a visible transient read fai
       window.getByText(text.askObservationUnavailable, { exact: true }),
     ).toBeInViewport();
     expect(failedReads).toBeGreaterThan(0);
-    await expect(openPanel(page)).toHaveCount(0);
+    await windowInComments(page);
     const failureCaptures = process.env.COLAB_DISCUSSION_CAPTURE_DIR;
     if (failureCaptures) {
       mkdirSync(failureCaptures, { recursive: true });
@@ -261,7 +289,7 @@ test('paired writers retain anchored annotation conversations, direct exact send
             return after.toString() === '';
           }),
         ).toBe(true);
-        await expect(commentsRegion(first)).toHaveCount(0);
+        await windowInComments(first);
         await first.screenshot({ path: `${captureDir}/1587-native-${width}-${theme}-popover.png` });
         await prefilled.fill('@');
         await expect(first.getByRole('listbox')).toBeVisible();
@@ -276,6 +304,9 @@ test('paired writers retain anchored annotation conversations, direct exact send
         await expect(popover).toHaveCount(0);
         await expect(first.getByTestId('selection-ask')).toBeVisible();
         expect(agent.received()).toHaveLength(0);
+        // The next Escape closes the panel (#7026), whose phone sheet lies over the page.
+        await first.keyboard.press('Escape');
+        await expect(commentsRegion(first)).toHaveCount(0);
       }
     }
     await first.setViewportSize({ width: 1440, height: 900 });
@@ -338,7 +369,7 @@ test('paired writers retain anchored annotation conversations, direct exact send
     expect(agent.received()[0].message).toContain(opening);
     expect(agent.received()[0].message).toContain(quote!);
     const t1 = first.getByTestId('comment-thread').first();
-    await expect(openPanel(first)).toHaveCount(0);
+    await windowInComments(first);
     expect(
       await input.evaluate(
         (node) =>
@@ -480,6 +511,9 @@ test('paired writers retain anchored annotation conversations, direct exact send
       await expect(t1).toHaveAttribute('data-anchor', 'attached');
       await commentsClose(first, 'discussion').click();
       await first.screenshot({ path: `${captureDir}/1587-native-${width}-light-markers.png` });
+      // Focus comes back to the marker clear of the bar, a phone's second bar row and its outline
+      // band: nothing covers it (#7064).
+      await expect.poll(() => uncovered(first, marker)).toBe(true);
       await marker.click();
       await expect(commentsRegion(first)).toBeVisible();
       await expect(first.locator('.tmt-ui-drawer[open]')).toHaveCount(0);
@@ -489,12 +523,13 @@ test('paired writers retain anchored annotation conversations, direct exact send
         await first.evaluate((theme) => {
           document.documentElement.dataset.theme = theme;
         }, theme);
-        // Blur the field for capture; Escape now correctly dismisses the whole Discussion.
-        await commentsRegion(first)
-          .getByRole('heading', { name: 'Discussion', exact: true })
+        // Blur the field for capture on the panel's Comments tab; Escape would close the panel.
+        await first
+          .locator('.tmt-side-panel:not([hidden])')
+          .getByRole('tab', { name: /^Comments/ })
           .click();
         await commentsRegion(first)
-          .locator('.tmt-ui-drawer-body')
+          .locator('.discussion-region')
           .evaluate((node) => {
             node.scrollTop = 0;
           });
@@ -502,7 +537,7 @@ test('paired writers retain anchored annotation conversations, direct exact send
         await selectThread(first, threadId);
         await expect(t1).toHaveAttribute('data-anchor', 'attached');
         await commentsRegion(first)
-          .locator('.tmt-ui-drawer-body')
+          .locator('.discussion-region')
           .evaluate((node) => {
             node.scrollTop = 0;
           });
@@ -571,7 +606,7 @@ test('paired writers retain anchored annotation conversations, direct exact send
     await secondInput.fill('A second discussion.');
     await secondCompose.getByRole('button', { name: /^Send(?: · to .+)?$/, exact: true }).click();
     await expect(secondCompose.getByTestId('comment-thread')).toContainText('A second discussion.');
-    await secondCompose.getByRole('button', { name: 'Collapse thread', exact: true }).click();
+    await secondCompose.getByRole('button', { name: 'Close thread', exact: true }).click();
     await comments(first);
     await expect(commentsRegion(first).locator('.discussion-position')).toContainText('/ 2');
     await first.reload();
@@ -652,10 +687,10 @@ test('composer records plain annotations and replies without a recipient, then s
       compose.getByRole('button', { name: /^Send(?: · to .+)?$/, exact: true }),
     ).toBeEnabled();
     await compose.getByRole('button', { name: /^Send(?: · to .+)?$/, exact: true }).click();
-    // A plain turn becomes the same anchored window, without opening Comments or requesting an agent.
+    // A plain turn becomes the same window in Comments, without opening Chat or requesting an agent.
     const thread = compose.getByTestId('comment-thread');
     await expect(thread).toBeVisible();
-    await expect(openPanel(page)).toHaveCount(0);
+    await windowInComments(page);
     const original = thread
       .getByTestId('comment-entry')
       .filter({ hasText: 'Plain annotation without a recipient.' });

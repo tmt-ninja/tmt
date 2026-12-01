@@ -156,12 +156,14 @@ test('Send rests quiet while empty; Enter sends and Shift+Enter breaks the line'
 });
 
 for (const surface of ['annotation', 'reply', 'chat'])
-  test(`${surface}: focus draws a ring and an edge without changing the field's size`, async ({
-    page,
-  }) => {
+  test(`${surface}: focus marks the field's edge without changing its size`, async ({ page }) => {
     const input = await mount(page, surface);
     await page.locator('body').click({ position: { x: 2, y: 2 } });
-    const box = page.locator('.annotation-compose .rich-input-surface');
+    // Chat's field is the shared chat composer's frame (#7026).
+    const chat = surface === 'chat';
+    const box = page.locator(
+      chat ? '.tmt-chat-composer-field' : '.annotation-compose .rich-input-surface',
+    );
     const resting = await box.evaluate((node) => {
       // Read before the editor's focus-restoration callback can reclaim focus.
       if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
@@ -176,8 +178,10 @@ for (const surface of ['annotation', 'reply', 'chat'])
     const focused = (await box.boundingBox())!;
     expect([focused.width, focused.height]).toEqual([resting.width, resting.height]);
     await expect(box).not.toHaveCSS('border-top-color', resting.edge);
-    expect(await box.evaluate((node) => getComputedStyle(node).boxShadow)).toMatch(
-      /0px 0px 0px 3px/,
-    );
+    // A thread's field adds a ring that takes no room; Chat's frame marks focus with its edge
+    // alone, as the design system's chat composer does.
+    const shadow = await box.evaluate((node) => getComputedStyle(node).boxShadow);
+    if (chat) expect(shadow).toBe('none');
+    else expect(shadow).toMatch(/0px 0px 0px 3px/);
     await expect(box).toHaveCSS('border-top-width', '1px');
   });

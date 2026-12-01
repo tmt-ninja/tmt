@@ -40,7 +40,11 @@ for (const close of ['×', 'Escape', 'another panel'] as const)
     page,
   }) => {
     await sendHeld(page, 'Held while Chat closes.');
-    if (close === '×') await page.getByRole('button', { name: 'Close Chat', exact: true }).click();
+    if (close === '×')
+      await page
+        .locator('.tmt-side-panel')
+        .getByRole('button', { name: 'Close (Esc)', exact: true })
+        .click();
     else if (close === 'Escape') await page.keyboard.press('Escape');
     else await (await pageAction(host(page), 'Comments')).click();
     await expect(chat(page)).toBeHidden();
