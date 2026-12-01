@@ -2540,15 +2540,17 @@ function OpenPage({
   const statusCoordinator =
     archived || liveError?.message === managementChanged ? undefined : snapshot.binding?.status;
   const [state, setState] = useState<RenderState | 'loading'>('loading');
-  // The owner renames a ready page that is not archived, here or from More (#6709).
-  const canRename =
+  // Metadata admission precedes the body renderer's readiness. The icon tile belongs to the
+  // admitted title row, so a history restore does not first lay the row out without it.
+  const canSetIcon =
     !design &&
     !!snapshot.binding?.canMetadata?.() &&
     !!snapshot.binding?.metadata &&
     !!snapshot.binding?.metadataRevision &&
-    state === 'ready' &&
     !archived &&
     !liveError;
+  // The owner renames a ready page, here or from More (#6709).
+  const canRename = canSetIcon && state === 'ready';
   // The list's Rename… opened this page: its title starts in edit once it can be renamed.
   useEffect(() => {
     if (!canRename || renameOnOpen.page !== snapshot.id) return;
@@ -3605,7 +3607,7 @@ function OpenPage({
           barRef={toolbar}
           page
           titleIcon={view.icon}
-          onTitleIcon={canRename ? setPageIcon : undefined}
+          onTitleIcon={canSetIcon ? setPageIcon : undefined}
           titleAway={headingInView}
           title={view.title || snapshot.title || text.unknownPageTitle}
           // The page's heading is its own title below; the bar repeats it without a second h1.
@@ -4092,7 +4094,7 @@ function OpenPage({
                   : undefined
               }
               icon={view.icon}
-              onIcon={canRename ? setPageIcon : undefined}
+              onIcon={canSetIcon ? setPageIcon : undefined}
               meta={{
                 author: view.creator?.agent.name ?? view.originalAuthor,
                 updatedAtMs: view.workFacts?.lastActivityAtMs ?? snapshot.lastUpdateAtMs,
