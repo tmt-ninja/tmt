@@ -2586,6 +2586,26 @@ describe('CI diff and command integration', () => {
     }
   }, 5000);
 
+  function withLockfileDiff(
+    before: string,
+    after: string,
+    inspect: (root: string, base: string, head: string) => void
+  ) {
+    const root = mkdtempSync(path.join(tmpdir(), 'tmt-ci-scope-lock-'));
+    const { git, commit } = fixtureGit(root);
+    try {
+      git(['init', '--quiet']);
+      mkdirSync(path.join(root, 'typescript'));
+      const lockPath = path.join(root, 'typescript/pnpm-lock.yaml');
+      writeFileSync(lockPath, before);
+      const base = commit();
+      writeFileSync(lockPath, after);
+      inspect(root, base, commit());
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  }
+
   it.each([
     ['false', 'an unrelated importer changes', lockFixture(), lockFixture('2.0.0')],
     [
@@ -2597,28 +2617,88 @@ describe('CI diff and command integration', () => {
   ])(
     'sets colab_app=%s when %s in a Git lockfile diff',
     (expected, _change, before, after) => {
-      const root = mkdtempSync(path.join(tmpdir(), 'tmt-ci-scope-lock-'));
-      const { git, commit } = fixtureGit(root);
-      try {
-        git(['init', '--quiet']);
-        mkdirSync(path.join(root, 'typescript'));
-        const lockPath = path.join(root, 'typescript/pnpm-lock.yaml');
-        writeFileSync(lockPath, before);
-        const base = commit();
-        writeFileSync(lockPath, after);
-        const head = commit();
+      withLockfileDiff(before, after, (root, base, head) => {
         const stdout = capture();
-        runCiScope([base, head], { cwd: root, stdout, stderr: capture() });
+        const stderr = capture();
+        runCiScope([base, head], { cwd: root, stdout, stderr });
+        const fallback = stderr
+          .text()
+          .split('\n')
+          .find((line) => line.startsWith('Colab app lockfile fallback'));
+        expect(fallback, fallback ?? 'Expected a real lockfile comparison').toBeUndefined();
         expect(outputs(stdout.text())).toMatchObject({
           colab_app: expected,
           colab_chrome: 'true',
           colab_harness: 'true',
         });
-      } finally {
-        rmSync(root, { recursive: true, force: true });
-      }
+      });
     },
     5000
+  );
+
+  it.each([
+    [
+      'timeout',
+      { status: null, signal: 'SIGKILL', error: Object.assign(new Error(), { code: 'ETIMEDOUT' }) },
+      /Ruby parser timed out \(ETIMEDOUT\) after \d+ ms \(status none, signal SIGKILL\)/,
+    ],
+    [
+      'spawn error',
+      { status: null, error: Object.assign(new Error(), { code: 'ENOENT' }) },
+      /Ruby parser spawn error ENOENT after \d+ ms \(status none, signal none\)/,
+    ],
+    [
+      'exit status',
+      { status: 1, stderr: 'Psych parse error' },
+      /Ruby parser did not exit successfully after \d+ ms \(status 1, signal none\); stderr: Psych parse error/,
+    ],
+    [
+      'untrusted stderr',
+      { stderr: '\u001b[31m::warning::\u001b[0m\n<script>' + 'x'.repeat(350) },
+      /Ruby parser wrote stderr after \d+ ms \(status 0, signal none\); stderr: &#58;&#58;warning&#58;&#58; &#60;script&#62;x+\.\.\./,
+    ],
+    [
+      'closure error',
+      { stdout: '[{},{}]' },
+      /Lockfile parse or closure failed: Expected a lockfile scalar/,
+    ],
+  ] as const)(
+    'records the %s lockfile fallback without changing stdout',
+    (_kind, result, reason) => {
+      withLockfileDiff(lockFixture(), lockFixture('2.0.0'), (root, base, head) => {
+        const stdout = capture();
+        const stderr = capture();
+        const summaryFile = path.join(root, 'summary.md');
+        let calls = 0;
+        runCiScope([base, head], {
+          cwd: root,
+          stdout,
+          stderr,
+          summaryFile,
+          parseLockfiles: () => {
+            calls += 1;
+            return { status: 0, signal: null, stdout: '', stderr: '', ...result };
+          },
+        });
+        expect(calls).toBe(1);
+        expect(outputs(stdout.text())).toMatchObject({
+          colab_app: 'true',
+          colab_chrome: 'true',
+          colab_harness: 'true',
+        });
+        expect(stdout.text()).not.toContain('fallback');
+        const diagnostic = stderr
+          .text()
+          .split('\n')
+          .filter((line) => line.startsWith('Colab app lockfile fallback'));
+        expect(diagnostic).toHaveLength(1);
+        expect(diagnostic[0]).toMatch(reason);
+        expect(diagnostic[0].length).toBeLessThan(400);
+        expect(diagnostic[0]).not.toContain('::warning::');
+        expect(diagnostic[0]).not.toContain('<script>');
+        expect(readFileSync(summaryFile, 'utf8')).toBe(stderr.text());
+      });
+    }
   );
 
   it.each([
