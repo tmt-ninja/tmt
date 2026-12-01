@@ -1813,8 +1813,17 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   `TestManagedAgyStartupStagesAndFencesExactForeground` and
   `TestManagedAgyLaunchMatchesNative`, including the native v6
   `noStartupIdle` document and launch-row settlement on exit.
-  First-PreInvocation learning without SessionStart, launch preset
-  association, resume and managed prompt/Stop capture remain open.
+  The exact unnamed owned foreground now learns Agy's first PreInvocation
+  as Resumed before a fresh snapshot admits its first working turn and input
+  batch. A failed second transaction keeps the learned session and emits no
+  context. Named owned first prompts take the ordinary ephemeral context path.
+  `TestManagedAgyLaunchMatchesNative` compares context and durable session and
+  capture rows through exit, including a promptless batch, keep and repeated
+  uncorrelated turns. Native's advisory `input/not_admitted` on a foreign
+  prompt and `input/worker_error` after a failed turn write are pinned
+  separately. Port those diagnostics with hook supervision. Launch preset
+  association, resume, later managed prompt activity and managed Stop capture
+  remain open.
 - [ ] `CLI-30` Compose `api` over its stdio server and typed operations.
   Handoff. API is delegated to go-4. Use that section for pending wire operations and keep CLI registration shared.
 - [x] `CLI-32` Compose durable `room send` and `room broadcast` over the frozen roster and immutable receipt.

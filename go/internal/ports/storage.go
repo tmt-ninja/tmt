@@ -121,21 +121,24 @@ type AgyHookTarget struct {
 	CaptureSelectionFingerprint string
 }
 
-// AgyStartupObservation carries a proved Antigravity SessionStart.
+// AgyStartupObservation carries a proved Antigravity session start.
 // Owner is present only for a verified managed launch.
-// The caller submits it in Store.Write and false leaves storage unchanged.
+// FirstPreInvocation can name only an already-admitted, sessionless owned runtime.
 type AgyStartupObservation struct {
-	Target       AgyHookTarget
-	Owner        *core.ProcessIncarnation
-	Runtime      core.ProcessIncarnation
-	Session      string
-	Model        *string
-	ObservedAtMs uint64
+	Target             AgyHookTarget
+	Owner              *core.ProcessIncarnation
+	Runtime            core.ProcessIncarnation
+	Session            string
+	Model              *string
+	ObservedAtMs       uint64
+	FirstPreInvocation bool
 }
 
-// AgyPreInvocationObservation carries the admitted independent turn boundary.
+// AgyPreInvocationObservation carries a verified turn boundary. Owner is
+// present only for invocation 1 on the exact admitted managed session.
 // True covers an exact no-op as well as a committed activity transition.
 type AgyPreInvocationObservation struct {
+	Owner        *core.ProcessIncarnation
 	Target       AgyHookTarget
 	Runtime      core.ProcessIncarnation
 	Session      string

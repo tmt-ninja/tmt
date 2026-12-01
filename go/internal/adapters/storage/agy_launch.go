@@ -19,6 +19,9 @@ func (r bindingRows) observeManagedAgyStartup(event ports.AgyStartupObservation,
 	}
 	session := binding.Session
 	early := session.RuntimeState != "running" && (session.Runtime == nil || *session.Runtime != event.Runtime)
+	if early && event.FirstPreInvocation {
+		return false, nil
+	}
 	if early && intent.status == "pending" {
 		if matchesAgyPending(*intent, event.Runtime) && *intent.session == event.Session {
 			return true, nil
@@ -53,8 +56,16 @@ func (r bindingRows) observeManagedAgyStartup(event ports.AgyStartupObservation,
 			WHERE binding_id=? AND owner_pid=? AND owner_start=?`, event.Runtime.PID,
 			event.Runtime.StartIdentity, event.Session, event.ObservedAtMs, state, version, binding.ID, owner.PID, owner.StartIdentity))
 	}
-	ok, err := affectedOne(r.exec(`UPDATE bindings SET observed_provider_session_id=?,runtime_start_refusal=NULL WHERE id=?`, event.Session, binding.ID))
+	transition := core.LaunchTransitionStarted
+	if event.FirstPreInvocation {
+		transition = core.LaunchTransitionResumed
+	}
+	ok, err := affectedOne(r.exec(`UPDATE bindings SET observed_provider_session_id=?,last_transition=?,
+		runtime_start_refusal=NULL WHERE id=?`, event.Session, transition, binding.ID))
 	if err := requiredMutation(ok, err, "Antigravity foreground changed during session learning"); err != nil {
+		return false, err
+	}
+	if err := r.closeBindingCapture(binding.ID, event.ObservedAtMs); err != nil {
 		return false, err
 	}
 	if err := r.rememberDriverSession(binding.IdentityID, agyDriver, "default", event.Session, state, version); err != nil {

@@ -28,26 +28,33 @@ func TestManagedAgyLaunchMatchesNative(t *testing.T) {
 	fake := filepath.Join(world, "agy")
 	buildPrivateFixture(t, ctx, goBinary, "../../cmd/tmt-go")
 	buildPrivateFixture(t, ctx, fake, "../../test/fixtures/fakeprovider")
-	var goRows string
-	t.Run("Go", func(t *testing.T) {
-		goRows = managedAgyLaunch(t, ctx, world, goBinary, flavor.EnvHome, hookLaunchEnv, fake)
-	})
-	t.Run("Rust", func(t *testing.T) {
-		native := os.Getenv("TMT_GO_PARITY_NATIVE")
-		if !flavor.NativeCompatible || native == "" {
-			t.Skip("nativecompat and configured native oracle required")
-		}
-		nativeRows := managedAgyLaunch(t, ctx, world, native, "TMT_HOME", "TMT_LAUNCH_OBSERVATION", fake)
-		if goRows != nativeRows {
-			t.Fatalf("managed startup rows differ\nGo:   %s\nRust: %s", goRows, nativeRows)
-		}
-	})
+	native := os.Getenv("TMT_GO_PARITY_NATIVE")
+	for _, scenario := range []string{"startup", "prompt", "promptless", "keep", "failed turn"} {
+		t.Run(scenario, func(t *testing.T) {
+			var goRows string
+			t.Run("Go", func(t *testing.T) {
+				goRows = managedAgyLaunch(t, ctx, world, goBinary, flavor.EnvHome, hookLaunchEnv, fake, scenario)
+			})
+			t.Run("Rust", func(t *testing.T) {
+				if !flavor.NativeCompatible || native == "" {
+					t.Skip("nativecompat and configured native oracle required")
+				}
+				nativeRows := managedAgyLaunch(t, ctx, world, native, "TMT_HOME", "TMT_LAUNCH_OBSERVATION", fake, scenario)
+				if goRows != nativeRows {
+					t.Fatalf("managed startup rows differ\nGo:   %s\nRust: %s", goRows, nativeRows)
+				}
+			})
+		})
+	}
 }
 
-func managedAgyLaunch(t *testing.T, ctx context.Context, world, executable, rootKey, scope, fake string) string {
+func managedAgyLaunch(t *testing.T, ctx context.Context, world, executable, rootKey, scope, fake, scenario string) string {
 	t.Helper()
 	private := t.TempDir()
 	root := storagetest.Seed(t, filepath.Join(private, "state"))
+	if scenario == "keep" {
+		seedConfiguredPerson(root, nil)
+	}
 	server := tmuxtest.Start(t)
 	env := append(tmuxtest.GuardEnv(), "HOME="+filepath.Join(private, "home"),
 		"XDG_CONFIG_HOME="+filepath.Join(private, "config"), rootKey+"="+root.Dir,
@@ -98,6 +105,25 @@ func managedAgyLaunch(t *testing.T, ctx context.Context, world, executable, root
 		server.Run("send-keys", "-t", pane, "-l", stage)
 		server.Run("send-keys", "-t", pane, "Enter")
 	}
+	// Keep cleanup tied to the exact private launcher, including a failed assertion.
+	t.Cleanup(func() {
+		if _, err := os.Stat(status); err == nil {
+			return
+		}
+		if _, err := os.Stat(filepath.Join(fixture, "provider-ready")); err != nil {
+			return
+		}
+		send("quit")
+		cleanup, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		waitForPrivateFake(t, cleanup, func() (bool, error) {
+			_, err := os.Stat(status)
+			if os.IsNotExist(err) {
+				return false, nil
+			}
+			return err == nil, err
+		})
+	})
 	pid := read("provider-ready")
 	var args []string
 	wantPath, err := filepath.EvalSymlinks(fake)
@@ -123,6 +149,17 @@ func managedAgyLaunch(t *testing.T, ctx context.Context, world, executable, root
 	if _, err := db.ExecContext(ctx, "PRAGMA busy_timeout=1000"); err != nil {
 		t.Fatal(err)
 	}
+	// Native hook supervision updates advisory launch diagnostics on some
+	// refusals. Assert those separately from the binding and turn rows.
+	diagnostic := func() string {
+		t.Helper()
+		var value string
+		if err := db.QueryRowContext(ctx, "SELECT json_array(step,reason) FROM launch_observations").Scan(&value); err != nil {
+			t.Fatal(err)
+		}
+		return value
+	}
+	native := scope == "TMT_LAUNCH_OBSERVATION"
 	snapshot := func() string {
 		t.Helper()
 		var rows string
@@ -131,10 +168,15 @@ func managedAgyLaunch(t *testing.T, ctx context.Context, world, executable, root
 			CAST(b.runtime_pid AS TEXT)=?,b.runtime_start_identity IS NOT NULL,
 			b.launch_owner_pid IS NOT NULL,b.launch_owner_start_identity IS NOT NULL,
 			p.preferred_harness,p.channel,p.remembered_harness,p.runtime_mode,p.provider_session_id,
-			p.driver_state_version,json_remove(p.driver_state,'$.observed.observedAtMs','$.noStartupIdle.pid','$.noStartupIdle.start'),
+			p.driver_state_version,json_remove(p.driver_state,'$.observed.observedAtMs','$.noStartupIdle.pid','$.noStartupIdle.start',
+			'$.activity.pid','$.activity.start','$.activity.sinceMs','$.activity.lastActivityMs'),
 			COALESCE(json_extract(p.driver_state,'$.noStartupIdle.pid')=b.runtime_pid AND
 			json_extract(p.driver_state,'$.noStartupIdle.start')=b.runtime_start_identity,0),
-			l.status,l.step,l.reason,l.provider_pid,l.provider_session)
+			l.status,l.provider_pid,l.provider_session,
+			json((SELECT json_group_array(json_array(c.driver,c.session_id,c.runtime_pid=b.runtime_pid,
+				c.runtime_start=b.runtime_start_identity,c.provider_turn,c.closed_ms IS NULL,k.name))
+			 FROM (SELECT * FROM capture_batches ORDER BY closed_ms IS NULL,created_ms,id) c
+			 LEFT JOIN identities k ON k.id=c.kept_owner_identity_id)))
 			FROM identities i JOIN bindings b ON b.identity_id=i.id
 			JOIN launch_observations l ON l.binding_id=b.id
 			LEFT JOIN identity_session_preferences p ON p.identity_id=i.id`, pid).Scan(&rows)
@@ -146,24 +188,129 @@ func managedAgyLaunch(t *testing.T, ctx context.Context, world, executable, root
 		}
 		return rows
 	}
-	const sessionless = `["running","started",null,1,1,1,1,"agy",0,null,null,null,null,null,0,"intent","input","not_admitted",null,null]`
+	const sessionless = `["running","started",null,1,1,1,1,"agy",0,null,null,null,null,null,0,"intent",null,null,[]]`
 	waitForPrivateFake(t, ctx, func() (bool, error) {
-		return snapshot() == sessionless, nil
+		return strings.HasPrefix(snapshot(), `["running","started",null,1,1,1,1,"agy",0,`), nil
 	})
+	if got := snapshot(); got != sessionless {
+		t.Fatalf("sessionless foreground rows = %s, want %s", got, sessionless)
+	}
 	send("managed-forged")
 	if got := read("managed-forged"); got != "{}" || snapshot() != sessionless {
 		t.Fatalf("forged scope changed sessionless foreground: %q %s", got, snapshot())
 	}
-	send("startup")
-	if got := read("startup"); !strings.Contains(got, "systemMessage") || !strings.Contains(got, "Member") {
-		t.Fatalf("late Antigravity startup context = %q", got)
+	callback := func(stage string) string {
+		t.Helper()
+		send(stage)
+		return read(stage)
 	}
+	assertRefusal := func(stage string) {
+		t.Helper()
+		if got := callback(stage); got != "{}" || snapshot() != sessionless {
+			t.Fatalf("%s changed sessionless foreground: %q %s", stage, got, snapshot())
+		}
+	}
+	assertRefusal("managed-forged-prompt")
+	assertRefusal("later-noop")
+	if got := diagnostic(); got != `["input","not_admitted"]` {
+		t.Fatalf("sessionless diagnostic = %s", got)
+	}
+	var member string
+	if err := db.QueryRowContext(ctx, "SELECT id FROM identities WHERE name='Member'").Scan(&member); err != nil {
+		t.Fatal(err)
+	}
+	normalize := func(text string) string { return strings.ReplaceAll(text, member, "member-uuid") }
+	write := func(query string, args ...any) {
+		t.Helper()
+		if _, err := db.ExecContext(ctx, query, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	stage := "managed-first"
+	switch scenario {
+	case "startup":
+		stage = "startup"
+	case "promptless":
+		stage = "managed-promptless"
+	case "keep":
+		stage = "managed-keep"
+	case "failed turn":
+		write(`CREATE TRIGGER fail_managed_prompt BEFORE INSERT ON capture_batches
+			BEGIN SELECT RAISE(ABORT,'fixture: turn write failed'); END`)
+	}
+	response := normalize(callback(stage))
 	running := snapshot()
-	if !strings.Contains(running, `"running","started","agy-fixture-session",1,1,1,1,"agy",0,"agy","default","agy-fixture-session",6`) ||
-		!strings.Contains(running, `"noStartupIdle":{"session":"agy-fixture-session"}`) ||
-		!strings.Contains(running, `1,"admitted",null,null,null,null`) ||
-		strings.Contains(running, "activity") {
-		t.Fatalf("learned Antigravity rows or initial activity = %s", running)
+	transition := "resumed"
+	if scenario == "startup" {
+		transition = "started"
+	}
+	if scenario == "failed turn" {
+		if response != "{}" {
+			t.Fatalf("failed second writer published context %q", response)
+		}
+	}
+	wantDiagnostic := `[null,null]`
+	if scenario == "failed turn" && native {
+		wantDiagnostic = `["input","worker_error"]`
+	}
+	if got := diagnostic(); got != wantDiagnostic {
+		t.Fatalf("learned launch diagnostic = %s, want %s", got, wantDiagnostic)
+	}
+	if scenario != "failed turn" && (!strings.Contains(response, "systemMessage") || !strings.Contains(response, "member-uuid")) {
+		t.Fatalf("Antigravity startup context = %q", response)
+	}
+	noTurn := scenario == "startup" || scenario == "failed turn"
+	if !strings.Contains(running, `"running","`+transition+`","agy-fixture-session",1,1,1,1,"agy",0,"agy","default","agy-fixture-session",`) ||
+		!strings.Contains(running, `"admitted",null,null`) ||
+		!strings.Contains(running, `"noStartupIdle":{"session":"agy-fixture-session"}`) && noTurn ||
+		strings.Contains(running, `"state":"working"`) == noTurn {
+		t.Fatalf("learned Antigravity rows or activity = %s", running)
+	}
+	if noTurn && !strings.HasSuffix(running, `,[]]`) {
+		t.Fatalf("startup created a turn without admitted prompt: %s", running)
+	}
+	if !noTurn {
+		keep := "null"
+		if scenario == "keep" {
+			keep = `"Ben"`
+		}
+		if !strings.HasSuffix(running, `,[["agy","agy-fixture-session",1,1,null,1,`+keep+`]]]`) {
+			t.Fatalf("owned first prompt batch = %s", running)
+		}
+	}
+	evidence := sessionless + "\n" + running + "\n" + response
+	if scenario == "startup" || scenario == "prompt" {
+		now := hookNowMs()
+		write(`INSERT INTO request_attempts(attempt_id,request_id,route_kind,recipient_identity_id,
+			wait_active,status,inject_preamble,cadence_reserved,prepared_at_ms,expires_at_ms,retention_expires_at_ms,
+			message_text,message_bytes,message_expires_at_ms,wake_state,recipient_attention_revision)
+			VALUES ('33333333-3333-4333-8333-333333333333','req_22222222-2222-4222-8222-222222222222',
+			'inbox',?,0,'queued',0,0,?,?,?,?,?,?,'sent',1)`,
+			member, now, now+60_000, now+60_000, "hello agy", 9, now+60_000)
+		before := snapshot()
+		if got := callback("foreign"); got != "{}" || snapshot() != before {
+			t.Fatalf("wrong session changed owned prompt: %q %s", got, snapshot())
+		}
+		wantDiagnostic := `[null,null]`
+		if native {
+			wantDiagnostic = `["input","not_admitted"]`
+		}
+		if got := diagnostic(); got != wantDiagnostic {
+			t.Fatalf("foreign-session diagnostic = %s, want %s", got, wantDiagnostic)
+		}
+		next := normalize(callback("managed-repeat"))
+		if !strings.Contains(next, "ephemeralMessage") || !strings.Contains(next, "member-uuid") {
+			t.Fatalf("named first prompt context = %q", next)
+		}
+		running = snapshot()
+		batches := `,[["agy","agy-fixture-session",1,1,null,1,null]]]`
+		if scenario == "prompt" {
+			batches = `,[["agy","agy-fixture-session",1,1,null,0,null],["agy","agy-fixture-session",1,1,null,1,null]]]`
+		}
+		if !strings.HasSuffix(running, batches) {
+			t.Fatalf("named first prompt must start one uncorrelated batch: %s", running)
+		}
+		evidence += "\n" + next + "\n" + running
 	}
 	send("quit")
 	waitForPrivateFake(t, ctx, func() (bool, error) {
@@ -176,10 +323,14 @@ func managedAgyLaunch(t *testing.T, ctx context.Context, world, executable, root
 		}
 		return err == nil, err
 	})
+	if got := diagnostic(); got != `[null,null]` {
+		t.Fatalf("ended launch diagnostic = %s", got)
+	}
 	ended := snapshot()
-	wantEnded := strings.NewReplacer(`"running","started"`, `"ended","ended"`, `"admitted"`, `"settled"`).Replace(running)
+	wantEnded := strings.NewReplacer(`"running","`+transition+`"`, `"ended","ended"`, `"admitted"`, `"settled"`).Replace(running)
+	wantEnded = strings.Replace(wantEnded, `"agy-fixture-session",1,1,null,1,`, `"agy-fixture-session",1,1,null,0,`, 1)
 	if ended != wantEnded {
 		t.Fatalf("Antigravity exit changed the wrong rows: %s", ended)
 	}
-	return sessionless + "\n" + running + "\n" + ended
+	return evidence + "\n" + ended
 }

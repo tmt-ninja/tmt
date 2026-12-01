@@ -10,7 +10,7 @@ import (
 
 func TestManagedAgyStartupStagesAndFencesExactForeground(t *testing.T) {
 	parallelStorageFixture(t)
-	for _, scenario := range []string{"early", "conflicting stage", "stale foreground", "late", "reaped"} {
+	for _, scenario := range []string{"early", "conflicting stage", "stale foreground", "late", "first prompt", "reaped"} {
 		t.Run(scenario, func(t *testing.T) {
 			store, key := piHookFixture(t)
 			target := func() ports.AgyHookTarget {
@@ -61,7 +61,16 @@ func TestManagedAgyStartupStagesAndFencesExactForeground(t *testing.T) {
 			before := noticeChanges(t, store)
 			observe(wrong, false)
 			requireNoNoticeWrites(t, store, before)
-			if scenario != "late" {
+			if scenario == "first prompt" {
+				first := start
+				first.FirstPreInvocation = true
+				before := noticeChanges(t, store)
+				observe(first, false)
+				first.Owner = nil
+				observe(first, false)
+				requireNoNoticeWrites(t, store, before)
+			}
+			if scenario != "late" && scenario != "first prompt" {
 				observe(start, true)
 				if got := target().Binding.Session; got.Runtime != nil || got.ProviderSessionID != nil || got.LaunchOwner != nil {
 					t.Fatalf("early staging learned a session: %+v", got)
@@ -109,22 +118,34 @@ func TestManagedAgyStartupStagesAndFencesExactForeground(t *testing.T) {
 				}
 				return
 			}
-			if scenario == "late" {
+			if scenario == "late" || scenario == "first prompt" {
 				if binding.Session.ProviderSessionID != nil {
 					t.Fatalf("sessionless launch invented a session: %+v", binding.Session)
 				}
 				wrong := start
 				wrong.Target, wrong.ObservedAtMs = target(), 12000
+				wrong.FirstPreInvocation = scenario == "first prompt"
 				wrong.Runtime.StartIdentity = "reused-child"
 				before := noticeChanges(t, store)
 				observe(wrong, false)
 				requireNoNoticeWrites(t, store, before)
 				wrong.Runtime = child
+				stale := wrong
+				stale.Target.PreferencesFingerprint = "stale"
+				observe(stale, false)
+				requireNoNoticeWrites(t, store, before)
 				observe(wrong, true)
+				if scenario == "first prompt" {
+					testOwnedAgyPromptFence(t, store, target(), wrong)
+				}
 			}
 			got := target().Binding
 			if got.Session.ProviderSessionID == nil || *got.Session.ProviderSessionID != start.Session {
 				t.Fatalf("exact Antigravity session not learned: %+v", got)
+			}
+			if scenario == "first prompt" && (got.Session.LastTransition == nil ||
+				*got.Session.LastTransition != string(core.LaunchTransitionResumed)) {
+				t.Fatalf("first prompt did not name the owned launch as Resumed: %+v", got.Session)
 			}
 			var document string
 			var version int
@@ -134,5 +155,32 @@ func TestManagedAgyStartupStagesAndFencesExactForeground(t *testing.T) {
 				t.Fatalf("managed Antigravity state = %d %s: %v", version, document, err)
 			}
 		})
+	}
+}
+
+func testOwnedAgyPromptFence(t *testing.T, store *Storage, target ports.AgyHookTarget, startup ports.AgyStartupObservation) {
+	t.Helper()
+	valid := ports.AgyPreInvocationObservation{Target: target, Runtime: startup.Runtime, Owner: startup.Owner,
+		Session: startup.Session, Invocation: 1, ObservedAtMs: startup.ObservedAtMs + 1}
+	for _, edit := range []func(*ports.AgyPreInvocationObservation){
+		func(p *ports.AgyPreInvocationObservation) { p.Invocation = 2 },
+		func(p *ports.AgyPreInvocationObservation) { p.Runtime.StartIdentity = "reused-child" },
+		func(p *ports.AgyPreInvocationObservation) { p.Session = "foreign" },
+		func(p *ports.AgyPreInvocationObservation) { p.Target.PreferencesFingerprint = "stale" },
+		func(p *ports.AgyPreInvocationObservation) { p.Target.Binding.PanePID++ },
+		func(p *ports.AgyPreInvocationObservation) { p.Owner = nil },
+		func(p *ports.AgyPreInvocationObservation) {
+			p.Owner = &core.ProcessIncarnation{PID: startup.Owner.PID, StartIdentity: "reused-owner"}
+		},
+	} {
+		event := valid
+		edit(&event)
+		before := noticeChanges(t, store)
+		writeBindingTest(t, store, func(tx ports.StoreTx) error {
+			got, err := tx.Bindings().ObserveAgyPreInvocation(event)
+			requireBindingChange(t, got, err, false)
+			return nil
+		})
+		requireNoNoticeWrites(t, store, before)
 	}
 }

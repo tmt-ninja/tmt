@@ -151,6 +151,12 @@ func runAgyDigestFixture(dir, executable string) error {
 			body = `{"conversationId":"` + session + `","hookEventName":"SessionStart"}`
 		case "startup", "managed-forged":
 			body = `{"conversationId":"` + session + `","hookEventName":"SessionStart","modelName":"Gemini 2.5 Pro (High)"}`
+		case "managed-first", "managed-repeat", "managed-forged-prompt":
+			body = `{"conversationId":"` + session + `","invocationNum":1,"lastUserInput":"hello agy","modelName":"Gemini 2.5 Pro (High)"}`
+		case "managed-keep":
+			body = `{"conversationId":"` + session + `","invocationNum":1,"lastUserInput":"/keep What changed?","modelName":"Gemini 2.5 Pro (High)"}`
+		case "managed-promptless":
+			body = `{"conversationId":"` + session + `","invocationNum":1,"modelName":"Gemini 2.5 Pro (High)"}`
 		case "first":
 			body = `{"conversationId":"` + session + `","hookEventName":"PreInvocation","invocationNum":1,"lastUserInput":"hello agy"}`
 		case "promptless":
@@ -200,7 +206,7 @@ func runAgyDigestFixture(dir, executable string) error {
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
 		command := exec.CommandContext(ctx, binary, args...)
-		if kind == "managed-forged" {
+		if kind == "managed-forged" || kind == "managed-forged-prompt" {
 			scope := os.Getenv("TMT_GO_AGY_MANAGED_SCOPE")
 			var data map[string]any
 			if err := json.Unmarshal([]byte(os.Getenv(scope)), &data); err != nil {

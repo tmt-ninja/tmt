@@ -112,10 +112,19 @@ func hookStartContext(ctx context.Context, root home.Root, binding core.Binding,
 func hookStartContextText(ctx context.Context, root home.Root, binding core.Binding, session string,
 	probe core.EndpointProbe, compacted bool,
 ) (string, bool) {
+	return hookStartContextTextWithSession(ctx, root, binding, session, probe, compacted, nil)
+}
+
+// A managed prompt admits its session before committing the turn. Its startup
+// context still belongs to the exact binding session the first write produced.
+func hookStartContextTextWithSession(ctx context.Context, root home.Root, binding core.Binding, session string,
+	probe core.EndpointProbe, compacted bool, expected *core.BindingSessionState,
+) (string, bool) {
 	read := func() (*core.CallerContextSnapshot, bool) {
 		snapshot, err := storage.ReadCallerContext(ctx, root, binding.EndpointKey(), uint64(wallClock{}.NowMs()))
 		if err != nil || snapshot == nil || snapshot.Binding.ID != binding.ID ||
-			snapshot.Binding.Session.ProviderSessionID == nil || *snapshot.Binding.Session.ProviderSessionID != session {
+			snapshot.Binding.Session.ProviderSessionID == nil || *snapshot.Binding.Session.ProviderSessionID != session ||
+			expected != nil && !reflect.DeepEqual(snapshot.Binding.Session, *expected) {
 			return nil, false
 		}
 		if state, _ := core.EvaluateBinding(snapshot.Identity, &snapshot.Binding, probe); state != core.BindingActive {

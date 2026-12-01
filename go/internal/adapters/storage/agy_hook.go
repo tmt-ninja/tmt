@@ -88,7 +88,7 @@ func (r bindingRows) ObserveAgyStartup(event ports.AgyStartupObservation) (bool,
 		!validStart(event.Session) || !safeTime(event.ObservedAtMs) || event.Model != nil && !validHookModel(*event.Model) {
 		return false, nil
 	}
-	if event.Owner == nil && expected.Session != (core.BindingSessionState{RuntimeState: "unknown"}) {
+	if event.Owner == nil && (event.FirstPreInvocation || expected.Session != (core.BindingSessionState{RuntimeState: "unknown"})) {
 		return false, nil
 	}
 	current, err := r.FindByIdentity(expected.IdentityID)
@@ -189,14 +189,14 @@ type agyActivityState struct {
 	previous *launchActivity
 }
 
-// readAgyActivity fences the exact already-admitted independent session and
+// readAgyActivity fences the exact already-admitted session and
 // both preference sets inside the caller's write transaction.
-func (r bindingRows) readAgyActivity(target ports.AgyHookTarget, runtime core.ProcessIncarnation,
+func (r bindingRows) readAgyActivity(target ports.AgyHookTarget, owner *core.ProcessIncarnation, runtime core.ProcessIncarnation,
 	providerSession string, model *string, now uint64,
 ) (*agyActivityState, error) {
 	expected := &target.Binding
 	session := expected.Session
-	if expected.Server.Host != "tmux" || session.RuntimeState != "running" || session.LaunchOwner != nil ||
+	if expected.Server.Host != "tmux" || session.RuntimeState != "running" || !sameOptionalIncarnation(session.LaunchOwner, owner) ||
 		session.PlainProgram != nil || session.Runtime == nil || *session.Runtime != runtime ||
 		session.ProviderSessionID == nil || *session.ProviderSessionID != providerSession ||
 		runtime.PID == expected.PanePID || !safeTime(runtime.PID) || !validStart(runtime.StartIdentity) ||
@@ -256,11 +256,11 @@ func (r bindingRows) writeAgyActivity(identity core.IdentityID, state *agyActivi
 }
 
 func (r bindingRows) ObserveAgyPreInvocation(event ports.AgyPreInvocationObservation) (bool, error) {
-	if event.Invocation == 0 || event.Prompt != nil && (event.Invocation != 1 || *event.Prompt == "" ||
+	if event.Invocation == 0 || event.Owner != nil && event.Invocation != 1 || event.Prompt != nil && (event.Invocation != 1 || *event.Prompt == "" ||
 		len(*event.Prompt) > 64*1024 || !utf8.ValidString(*event.Prompt)) {
 		return false, nil
 	}
-	state, err := r.readAgyActivity(event.Target, event.Runtime, event.Session, event.Model, event.ObservedAtMs)
+	state, err := r.readAgyActivity(event.Target, event.Owner, event.Runtime, event.Session, event.Model, event.ObservedAtMs)
 	if err != nil || state == nil {
 		return false, err
 	}
@@ -292,7 +292,7 @@ func (r bindingRows) ObserveAgyToolActivity(event ports.AgyToolActivityObservati
 	if event.Kind != ports.AgyApprovalPrompt && event.Kind != ports.AgyToolFinished {
 		return nil, nil
 	}
-	state, err := r.readAgyActivity(event.Target, event.Runtime, event.Session, event.Model, event.ObservedAtMs)
+	state, err := r.readAgyActivity(event.Target, nil, event.Runtime, event.Session, event.Model, event.ObservedAtMs)
 	if err != nil || state == nil || state.previous == nil || state.previous.Turn != nil {
 		return nil, err
 	}

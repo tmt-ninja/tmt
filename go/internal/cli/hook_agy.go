@@ -47,7 +47,7 @@ func (app application) runAgyHook(ctx context.Context, root home.Root, body []by
 			}
 		}
 	}
-	if launch != nil && (isStop || isPrompt || isTool) {
+	if launch != nil && (isStop || isTool || isPrompt && prompt.Invocation != 1) {
 		return hookReport{}
 	}
 	// Like native observe_activity_event, this shortcut only rules out
@@ -137,25 +137,67 @@ func (app application) runAgyHook(ctx context.Context, root home.Root, body []by
 		return hookReport{}
 	}
 	if isPrompt {
-		return publishAgyPrompt(ctx, root, store, *target, probe, incarnation, prompt)
+		if owner != nil && binding.Session.ProviderSessionID == nil {
+			return startAgyPrompt(ctx, root, store, *target, probe, *owner, incarnation, prompt)
+		}
+		return publishAgyPrompt(ctx, root, store, *target, probe, owner, incarnation, prompt)
 	}
 	if isTool {
 		recordAgyToolActivity(ctx, store, *target, incarnation, tool)
 		return hookReport{}
 	}
-	var admitted bool
-	err = hookCommit(ctx, store, func(tx ports.StoreTx) error {
-		var err error
-		admitted, err = tx.Bindings().ObserveAgyStartup(ports.AgyStartupObservation{
-			Target: *target, Owner: owner, Runtime: incarnation,
-			Session: startup.Session, Model: startup.Model, ObservedAtMs: hookNowMs(),
-		})
-		return err
+	admitted := commitAgyStartup(ctx, store, ports.AgyStartupObservation{
+		Target: *target, Owner: owner, Runtime: incarnation,
+		Session: startup.Session, Model: startup.Model, ObservedAtMs: hookNowMs(),
 	})
-	if err != nil || !admitted || owner != nil && binding.Session.RuntimeState != "running" {
+	if !admitted || owner != nil && binding.Session.RuntimeState != "running" {
 		return hookReport{}
 	}
 	text, ok := hookStartContextText(ctx, root, binding, startup.Session, probe, false)
+	if !ok {
+		return hookReport{}
+	}
+	return hookReport{context: encodeAgyContext("systemMessage", map[string]string{"systemMessage": text}, text)}
+}
+
+func commitAgyStartup(ctx context.Context, store ports.Store, event ports.AgyStartupObservation) bool {
+	var admitted bool
+	err := hookCommit(ctx, store, func(tx ports.StoreTx) error {
+		var err error
+		admitted, err = tx.Bindings().ObserveAgyStartup(event)
+		return err
+	})
+	return err == nil && admitted
+}
+
+// Native observe_bound_main_event_with admits the session as Resumed, then
+// commits the prompt against the new snapshot in a separate transaction.
+func startAgyPrompt(ctx context.Context, root home.Root, store ports.Store, target ports.AgyHookTarget,
+	probe core.EndpointProbe, owner, runtime core.ProcessIncarnation, event agy.PreInvocation,
+) hookReport {
+	if !commitAgyStartup(ctx, store, ports.AgyStartupObservation{
+		Target: target, Owner: &owner, Runtime: runtime, FirstPreInvocation: true,
+		Session: event.Session, Model: event.Model, ObservedAtMs: hookNowMs(),
+	}) {
+		return hookReport{}
+	}
+	binding := target.Binding
+	expected := binding.Session
+	expected.ProviderSessionID = &event.Session
+	expected.LastTransition = new(string(core.LaunchTransitionResumed))
+	expected.StartRefusal = nil
+	fresh, identity, err := readAgyHookTarget(ctx, store, binding.EndpointKey())
+	if err != nil || fresh == nil || identity == nil || fresh.Binding.ID != binding.ID ||
+		!reflect.DeepEqual(fresh.Binding.Session, expected) {
+		return hookReport{}
+	}
+	if state, _ := core.EvaluateBinding(*identity, &fresh.Binding, probe); state != core.BindingActive {
+		return hookReport{}
+	}
+	if !commitAgyPrompt(ctx, root, store, *fresh, &owner, runtime, event) {
+		return hookReport{}
+	}
+	text, ok := hookStartContextTextWithSession(ctx, root, fresh.Binding, event.Session, probe, false, &expected)
 	if !ok {
 		return hookReport{}
 	}
@@ -296,11 +338,11 @@ func encodeAgyContext(kind string, value any, text string) string {
 }
 
 func publishAgyPrompt(ctx context.Context, root home.Root, store ports.Store, target ports.AgyHookTarget,
-	probe core.EndpointProbe, runtime core.ProcessIncarnation, event agy.PreInvocation,
+	probe core.EndpointProbe, owner *core.ProcessIncarnation, runtime core.ProcessIncarnation, event agy.PreInvocation,
 ) hookReport {
 	binding := target.Binding
 	state := binding.Session
-	if state.RuntimeState != "running" || state.LaunchOwner != nil || state.PlainProgram != nil ||
+	if state.RuntimeState != "running" || !reflect.DeepEqual(state.LaunchOwner, owner) || state.PlainProgram != nil ||
 		state.Runtime == nil || *state.Runtime != runtime || state.ProviderSessionID == nil || *state.ProviderSessionID != event.Session {
 		return hookReport{}
 	}
@@ -334,8 +376,17 @@ func publishAgyPrompt(ctx context.Context, root home.Root, store ports.Store, ta
 	if status, _ := core.EvaluateBinding(*identity, &current.Binding, probe); status != core.BindingActive {
 		return hookReport{}
 	}
+	if !commitAgyPrompt(ctx, root, store, target, owner, runtime, event) || text == "" {
+		return hookReport{}
+	}
+	return hookReport{context: encodeAgyContext("ephemeralMessage", text, text)}
+}
+
+func commitAgyPrompt(ctx context.Context, root home.Root, store ports.Store, target ports.AgyHookTarget,
+	owner *core.ProcessIncarnation, runtime core.ProcessIncarnation, event agy.PreInvocation,
+) bool {
 	observation := ports.AgyPreInvocationObservation{
-		Target: target, Runtime: runtime, Session: event.Session, Invocation: event.Invocation, Model: event.Model,
+		Target: target, Owner: owner, Runtime: runtime, Session: event.Session, Invocation: event.Invocation, Model: event.Model,
 		Prompt: event.Prompt, ObservedAtMs: hookNowMs(),
 	}
 	if event.Prompt != nil && core.HasKeepPromptPrefix(*event.Prompt) {
@@ -346,15 +397,12 @@ func publishAgyPrompt(ctx context.Context, root home.Root, store ports.Store, ta
 		}
 	}
 	var admitted bool
-	err = hookCommit(ctx, store, func(tx ports.StoreTx) error {
+	err := hookCommit(ctx, store, func(tx ports.StoreTx) error {
 		var err error
 		admitted, err = tx.Bindings().ObserveAgyPreInvocation(observation)
 		return err
 	})
-	if err != nil || !admitted || text == "" {
-		return hookReport{}
-	}
-	return hookReport{context: encodeAgyContext("ephemeralMessage", text, text)}
+	return err == nil && admitted
 }
 
 func agyPromptContext(snapshot core.CallerContextSnapshot, contributions []exthooks.ContextContribution) string {
