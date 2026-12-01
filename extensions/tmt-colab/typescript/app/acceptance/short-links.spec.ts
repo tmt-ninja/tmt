@@ -42,7 +42,7 @@ test('real Colab keeps public short entries across admission, reload and history
     await compose
       .getByRole('combobox', { name: 'Message', exact: true })
       .fill('Short thread proof');
-    await compose.getByRole('button', { name: 'Send', exact: true }).click();
+    await compose.getByRole('button', { name: 'Comment', exact: true }).click();
     const thread = compose.getByTestId('comment-thread');
     await expect(thread.locator('.comment-body')).toHaveText('Short thread proof');
     const threadId = await thread.getAttribute('data-thread-id');

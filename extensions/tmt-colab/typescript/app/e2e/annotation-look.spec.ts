@@ -120,10 +120,12 @@ for (const width of [1440, 390])
       await expectCommentsEdge(commentsRegion(page), theme);
       const editor = window.getByRole('combobox', { name: 'Message', exact: true });
       await editor.fill('Could @Atlas check this at 390px?');
-      // Who is asked is the pill in the field's toolbar, a small round-edged tag that names the agent.
-      const pill = window.getByRole('button', { name: /^Who is asked/ });
-      await expect(pill).toHaveText('Ask Atlas');
-      await expect(pill).toHaveCSS('border-top-left-radius', '999px');
+      // Who is asked is the control in the line under the field, naming the agent (m11, #7089).
+      const pill = window
+        .locator('.annotation-hint[role="status"]')
+        .getByRole('button', { name: /^Who is asked/ });
+      await expect(pill).toHaveText('Atlas');
+      await expect(window.locator('.message-toolbar .recipient-control')).toHaveCount(0);
       await pill.focus();
       await expect(pill).toHaveCSS('outline-style', 'solid');
       await editor.focus();
@@ -194,7 +196,10 @@ for (const width of [1440, 390])
       const panel = page.getByTestId('comments-panel');
       await expectCommentsEdge(commentsRegion(page), theme);
       await chooseThreadFilter(page, 'All');
-      await expect(commentsRegion(page).locator('.discussion-position')).toHaveText('1 / 5');
+      // Comments opens to its cards (#7089): All lists the five threads.
+      await expect(
+        commentsRegion(page).getByTestId('comments-list').locator('.tmt-thread-card'),
+      ).toHaveCount(5);
       await selectDiscussion(page, 'old decision text');
       const resolved = panel.getByTestId('comment-thread');
       await expect(resolved.locator('.conversation-history')).toBeVisible();
@@ -293,9 +298,12 @@ test('number metrics wait for a replacement marker to be styled and laid out', a
   await expect(frame.locator('body')).toHaveAttribute('data-replacements', '1');
 });
 
-/** Replies and the annotation window send with the same field: one box on the sheet surface
-    with its toolbar inside it and the round arrow Send at the toolbar's end. */
-async function sharedComposer(window: Locator) {
+/** A thread's replies send with one box on the sheet surface, its toolbar inside it and the round
+    arrow Send at the toolbar's end. */
+async function sharedComposer(
+  window: Locator,
+  frame: { padding: string; rule: string } = { padding: '12px 16px 16px', rule: '1px' },
+) {
   const compose = window.locator('.annotation-compose');
   await expect(compose).toHaveCount(1);
   await expect(compose.locator('.rich-input-field')).toHaveCount(1);
@@ -325,12 +333,31 @@ async function sharedComposer(window: Locator) {
   expect(Math.abs(geometry.left - 7)).toBeLessThanOrEqual(1);
   expect(Math.abs(geometry.right - 7)).toBeLessThanOrEqual(1);
   expect(Math.abs(geometry.square)).toBeLessThanOrEqual(1);
-  expect(geometry).toMatchObject({
-    border: '1px',
-    padding: '12px 16px 16px',
-    rule: '1px',
-  });
+  expect(geometry).toMatchObject({ border: '1px', ...frame });
   expect(geometry.background).not.toBe('rgba(0, 0, 0, 0)');
+}
+/** A new thread's window is m3's card (#7089): no title row, a rule around the sheet surface, and
+    the field's row ends with Cancel, then Comment as the primary action. */
+async function cardComposer(window: Locator) {
+  await expect(window.getByRole('button', { name: 'Close annotation' })).toHaveCount(0);
+  await expect(window.locator('.annotation-compose .message-toolbar-end button')).toHaveText([
+    'Cancel',
+    'Comment',
+  ]);
+  const look = await window.evaluate((node) => {
+    const card = getComputedStyle(node);
+    const comment = [...node.querySelectorAll('.message-toolbar-end button')].at(-1)!;
+    return {
+      border: card.borderTopWidth,
+      radius: card.borderTopLeftRadius,
+      background: card.backgroundColor,
+      comment: getComputedStyle(comment).backgroundColor,
+    };
+  });
+  expect(look.border).toBe('1px');
+  expect(look.radius).not.toBe('0px');
+  expect(look.background).not.toBe('rgba(0, 0, 0, 0)');
+  expect(look.comment).not.toBe('rgba(0, 0, 0, 0)');
 }
 /**
  * The agent byline is the shared chip's name with no boxed role badge. A turn leads with the shared
@@ -407,7 +434,7 @@ for (const width of [1440, 1024, 390])
       await expect(
         annotationWindow.getByRole('combobox', { name: 'Message', exact: true }),
       ).toBeFocused();
-      await sharedComposer(annotationWindow);
+      await cardComposer(annotationWindow);
       // Escape puts the window away and the next closes the panel; nothing floats in its place.
       await page.keyboard.press('Escape');
       await expect(page.getByTestId('annotation-window')).toBeHidden();
@@ -419,6 +446,8 @@ for (const width of [1440, 1024, 390])
       await marker.click();
       const thread = page.getByTestId('comment-thread');
       await expect(thread).toBeVisible();
+      // In Comments the thread's composer keeps the panel's inset and draws no rule of its own.
+      await sharedComposer(thread, { padding: '12px 0px 16px', rule: '0px' });
       const circle = thread.locator('.annotation-number');
       const metrics = await numberMetrics(marker);
       const panelMetrics = await numberMetrics(circle);
@@ -496,7 +525,7 @@ for (const width of [390, 1440])
       const input = dialog.getByRole('combobox', { name: 'Message', exact: true });
       await input.pressSequentially('@alpha Keep this turn in place.');
       await run(page, 'holdReply');
-      await dialog.getByRole('button', { name: /^Send(?: · to .+)?$/ }).click();
+      await dialog.getByRole('button', { name: /^(?:Send(?: · to .+)?|Comment)$/ }).click();
       await expect(dialog.getByTestId('comment-echo')).toBeVisible();
       const before = (await dialog.getByTestId('comment-echo').boundingBox())!;
       const composer = (await dialog.locator('.annotation-compose').boundingBox())!;

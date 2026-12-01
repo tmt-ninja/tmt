@@ -2033,7 +2033,7 @@ button.discussion-quote:focus-visible {
   color: var(--tmt-ui-color-secondary);
 }
 .discussion-caption-actions .tmt-ui-icon-action-control:disabled {
-  opacity: 0.35;
+  color: var(--tmt-ui-color-disabled-text);
 }
 .discussion-caption-actions .tmt-ui-icon-action-icon > svg {
   stroke-width: var(--tmt-ui-header-icon-stroke);

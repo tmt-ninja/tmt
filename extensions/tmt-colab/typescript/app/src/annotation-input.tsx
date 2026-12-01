@@ -98,6 +98,7 @@ export function AnnotationInput({
   archived = false,
   cancel,
   showCancel = false,
+  card = false,
   committed,
 }: {
   binding?: AskBinding;
@@ -133,6 +134,8 @@ export function AnnotationInput({
   archived?: boolean;
   cancel(): void;
   showCancel?: boolean;
+  /** A new thread's window (m3, #7089): Cancel and Comment end the field's row instead of Send. */
+  card?: boolean;
   committed(ref: DiscussionRef, nextDraft?: ComposerEdit): void;
 }) {
   const presentation = useContext(ConversationPresentation);
@@ -186,6 +189,8 @@ export function AnnotationInput({
   );
   const value = edit.value;
   const statusId = useId();
+  // The recipient line's control renders here from inside the editor (m11, #7089).
+  const [recipientSlot, setRecipientSlot] = useState<HTMLElement | null>(null);
   const initialized = useRef(initialEdit !== undefined || !!initialValue || !!creator);
   const [failures, setFailures] = useState<MessageSendFailure[]>([]);
   function recordFailure(failure: MessageSendFailure) {
@@ -335,7 +340,8 @@ export function AnnotationInput({
       ))}
     </>
   );
-  const status = decision.tooMany ? (
+  // What stops or shapes a send, said after the line's control (#7089).
+  const problem: ReactNode = decision.tooMany ? (
     text.messageRecipientLimit
   ) : decision.ambiguous.length ? (
     agentSentence(text.messageAmbiguous, decision.ambiguous[0])
@@ -349,17 +355,13 @@ export function AnnotationInput({
     ) : (
       `${text.messageUnknown(decision.unknown[0])} ${text.messageUnknownComment}`
     )
-  ) : audience ? (
-    agentsSentence(text.messageAsksSend, audience)
   ) : agents?.length === 0 ? (
     chat ? (
       text.messageComment
     ) : (
       text.messageAgentsEmpty
     )
-  ) : (
-    text.messageCommentSend
-  );
+  ) : undefined;
   const nextDraft = useRef(freshEdit);
   nextDraft.current = freshEdit;
   function clearDraft() {
@@ -613,6 +615,21 @@ export function AnnotationInput({
     !archived && !!discussion?.attachments && !busy && !blocked && !recorded && !unsent;
   const drop = useAttachmentDropTarget(files, attachable);
   const fileHandlers = attachmentInputHandlers(files, attachable, !!drop);
+  const lineMessage: ReactNode | undefined =
+    retention === 'failed'
+      ? text.draftsNotSaved
+      : unsent
+        ? text.messageUnsentFirst
+        : recoveryRequired
+          ? text.sendOnHold
+          : binding && directory.state === 'loading'
+            ? text.messageAgentsChecking
+            : binding && directory.state === 'failed'
+              ? `${text.messageAgentsUnavailable} ${text.messageCommentAvailable}`
+              : diagramReport && !decision.agents.length
+                ? text.diagram.chooseRecipient
+                : problem;
+  const asking = lineMessage === undefined && !!audience;
   const recipientHint = (
     <div
       id={statusId}
@@ -621,21 +638,25 @@ export function AnnotationInput({
       data-unsent={(!connectionPresentation && unsent) || undefined}
       tabIndex={connectionPresentation?.phase === 'ended' ? 0 : undefined}
     >
-      {connectionPresentation
-        ? connectionPresentation.body
-        : retention === 'failed'
-          ? text.draftsNotSaved
-          : unsent
-            ? text.messageUnsentFirst
-            : recoveryRequired
-              ? text.sendOnHold
-              : binding && directory.state === 'loading'
-                ? text.messageAgentsChecking
-                : binding && directory.state === 'failed'
-                  ? `${text.messageAgentsUnavailable} ${text.messageCommentAvailable}`
-                  : diagramReport && !decision.agents.length
-                    ? text.diagram.chooseRecipient
-                    : status}
+      {connectionPresentation ? (
+        connectionPresentation.body
+      ) : (
+        // Who is asked is the line's control (m11, #7089): it leads every form of the line from one
+        // slot, so the open list never remounts as the directory resolves or a first agent is
+        // chosen. Asking reads "Send to {agents} · Enter to send"; otherwise the state follows it.
+        <>
+          {asking ? <span className="recipient-prefix">{`${text.messageSendTo} `}</span> : null}
+          <span className="recipient-slot" ref={setRecipientSlot} />
+          <span className="recipient-message">
+            {lineMessage !== undefined
+              ? ` · `
+              : asking
+                ? ` ${text.messageEnterSend}`
+                : text.messageNoAgentEnterSend}
+            {lineMessage}
+          </span>
+        </>
+      )}
       {!busy &&
         !recoveryRequired &&
         !connectionPresentation &&
@@ -727,6 +748,8 @@ export function AnnotationInput({
           : undefined
       }
       disabled={inFlight || inert}
+      recipientSlot={recipientSlot}
+      recipientContent={audience || undefined}
     />
   );
   return (
@@ -819,7 +842,27 @@ export function AnnotationInput({
           !chat && (
             <>
               {pendingAttachments}
-              {toolbar(<BrowserIconAction {...sendActionProps} icon={<ArrowUp />} />)}
+              {toolbar(
+                // From the first send (its echo, or its failed row) the window is a thread: Send, as
+                // the record has.
+                card && !echoing && !unsent ? (
+                  <>
+                    <BrowserAction
+                      type="button"
+                      variant="text"
+                      label={text.commentCancel}
+                      disabled={busy}
+                      onActivate={(event) => {
+                        if (event.isTrusted && !sending.current) cancel();
+                      }}
+                    />
+                    {/* The recipient line says who is asked; the button's name stays (m3). */}
+                    <BrowserAction {...sendActionProps} label={text.annotationComment} />
+                  </>
+                ) : (
+                  <BrowserIconAction {...sendActionProps} icon={<ArrowUp />} />
+                ),
+              )}
             </>
           )
         }

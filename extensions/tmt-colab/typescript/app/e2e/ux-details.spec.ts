@@ -44,7 +44,7 @@ for (const width of [1440, 390])
       const input = page.getByRole('combobox', { name: 'Message', exact: true });
       await input.fill('Review this page.');
       await expect(
-        page.getByRole('button', { name: /^Send(?: · to .+)?$/, exact: true }),
+        page.getByRole('button', { name: /^(?:Send(?: · to .+)?|Comment)$/, exact: true }),
       ).toBeEnabled();
       await shot('1-ready-send');
 
@@ -136,7 +136,9 @@ for (const width of [1440, 390])
         mimeType: 'image/webp',
         buffer: Buffer.from('UklGRiIAAABXRUJQVlA4IBYAAAAwAQCdASoBAAEADsD+JaQAA3AAAAAA', 'base64'),
       });
-      await page.getByRole('button', { name: /^Send(?: · to .+)?$/, exact: true }).click();
+      await page
+        .getByRole('button', { name: /^(?:Send(?: · to .+)?|Comment)$/, exact: true })
+        .click();
       const row = page.getByTestId('message-attachment');
       await expect(row).toBeVisible();
       if (phase === 'after') {

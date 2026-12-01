@@ -1,6 +1,7 @@
 import { BrowserEmojiPicker, type EmojiEntry } from '../src/emoji-picker/index.js';
 import { chatDoc } from './catalog-chat.js';
 import { sideRailDoc } from './catalog-side-rail.js';
+import { threadListDoc } from './catalog-thread-list.js';
 import { blockComponents } from './catalog-blocks.js';
 import { blockComponents as partBComponents } from './blocks-catalog.js';
 import { moreComponents, moreVariants } from './catalog-more.js';
@@ -631,6 +632,7 @@ export const components: ComponentDoc[] = [
   chatDoc,
   sideRailDoc,
   emojiPickerDoc,
+  threadListDoc,
   ...blockComponents,
   ...partBComponents,
 ];

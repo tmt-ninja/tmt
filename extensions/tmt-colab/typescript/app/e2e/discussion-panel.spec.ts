@@ -1,6 +1,6 @@
 import { mkdirSync } from 'node:fs';
 import { expect, test, type Page } from '@playwright/test';
-import { chatRegion, commentsClose, commentsRegion } from '../test/comments-region.js';
+import { chatRegion, commentsClose, commentsRegion, openCard } from '../test/comments-region.js';
 import {
   chatAction,
   commentsAction,
@@ -31,13 +31,20 @@ async function openFirst(page: Page, width = 1440) {
   await expect(panel.getByTestId('comments-panel')).toHaveAttribute('data-view', 'discussion');
   return { frame, panel };
 }
-// A selection's window leads Comments over the selected thread, which stays mounted under it: each
-// new window reads the agent directory once, and the thread's view is never mounted again, so
-// annotating passage after passage costs one read each (the Resolve-all scale case, #5871).
-test('new threads in Comments read the agent directory once each', async ({ page }) => {
+// A selection's window leads Comments over the selected thread, which stays mounted under it, and
+// every composer shares the binding's one agent directory read (#7087): annotating passage after
+// passage reads nothing more (the Resolve-all scale case, #5871).
+test('new threads in Comments share the agent directory read', async ({ page }) => {
   const { frame, panel } = await openFirst(page);
   await expect(panel.getByRole('combobox', { name: 'Message', exact: true })).toBeVisible();
   const reads = async () => ((await run(page, 'directoryProof')) as { reads: number }).reads;
+  const settled = () =>
+    page.evaluate(
+      () =>
+        new Promise<void>((resolve) =>
+          requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+        ),
+    );
   await expect.poll(reads).toBeGreaterThan(0);
   const before = await reads();
   const window = page.getByRole('dialog', { name: 'Annotate selection' });
@@ -51,12 +58,15 @@ test('new threads in Comments read the agent directory once each', async ({ page
     });
     await page.getByTestId('selection-ask').click();
     await expect(window.getByRole('combobox', { name: 'Message', exact: true })).toBeFocused();
-    await expect.poll(reads).toBe(before + count);
+    // A mount starts its read in an effect: once two frames have drawn, any read has started.
+    await settled();
+    expect(await reads()).toBe(before);
     await page.keyboard.press('Escape');
     await expect(window).toHaveCount(0);
     // The selected thread shows again, the same mounted view.
     await expect(panel.getByTestId('comments-panel')).toHaveAttribute('data-view', 'discussion');
-    expect(await reads()).toBe(before + count);
+    await settled();
+    expect(await reads()).toBe(before);
   }
 });
 
@@ -337,8 +347,9 @@ for (const width of [1440, 390])
       await panel.getByRole('button', { name: 'Next', exact: true }).click();
     await expect(panel.locator('.discussion-quote q')).toHaveText('old decision text');
     await expect(panel.getByTestId('discussion-state')).toContainText('Resolved');
+    // The resolved fifth thread leaves Open, so Comments shows the four open cards (#7089).
     await chooseThreadFilter(page, 'Open');
-    await expect(position).toHaveText('1 / 4');
+    await expect(panel.getByTestId('comments-list').locator('.tmt-thread-card')).toHaveCount(4);
     await expect(commentsAction(page)).toHaveAccessibleName('Comments (4)');
   });
 
@@ -355,28 +366,33 @@ test('the All preference survives remount and does not depend on successful brow
     await fixture.mount({ creator: true });
     await fixture.annotationLook();
   });
+  // Comments opens to its cards (#7089): All lists the resolved fifth thread too.
   await (await pageAction(page, 'Comments')).click();
-  await expect(commentsRegion(page).locator('.discussion-position')).toHaveText('1 / 5');
+  const cards = commentsRegion(page).getByTestId('comments-list').locator('.tmt-thread-card');
+  await expect(cards).toHaveCount(5);
   await page.evaluate(() => {
     Storage.prototype.setItem = () => {
       throw new Error('quota');
     };
   });
   await chooseThreadFilter(page, 'Open');
-  await expect(commentsRegion(page).locator('.discussion-position')).toHaveText('1 / 4');
+  await expect(cards).toHaveCount(4);
 });
 
 test('resolving the final open thread removes it from Open immediately', async ({ page }) => {
   const { panel } = await openFirst(page);
   const resolve = panel.getByRole('button', { name: 'Resolve', exact: true });
+  const cards = panel.getByTestId('comments-list').locator('.tmt-thread-card');
   for (let left = 4; left > 0; left--) {
     await resolve.click();
     await expect(commentsAction(page)).toHaveAccessibleName(`Comments (${left - 1})`);
-    if (left > 1) await expect(panel.getByTestId('comment-entry').first()).toBeVisible();
+    // A resolved thread leaves Open, so Comments shows the cards left (#7089).
+    await expect(cards).toHaveCount(left - 1);
+    if (left > 1) await openCard(page);
   }
   await expect(panel.getByTestId('comments-empty')).toContainText('Nothing waiting here.');
   await chooseThreadFilter(page, 'All');
-  await expect(panel.locator('.discussion-position')).toHaveText('1 / 5');
+  await expect(cards).toHaveCount(5);
 });
 
 test('closing Discussion clears its selected passage by button and Escape from the page', async ({
@@ -462,7 +478,8 @@ test('Escape returns focus to the grouped marker that opened Discussion', async 
   const group = page.frameLocator('#ask-page-fixture iframe').locator('[data-colab-group]');
   await group.click();
   await expect(commentsRegion(page)).toBeVisible();
-  await expect(commentsRegion(page).getByTestId('comment-thread')).toBeVisible();
+  // A grouped marker opens Comments to its cards (#7089).
+  await expect(commentsRegion(page).getByTestId('comments-list')).toBeVisible();
   await page.keyboard.press('Escape');
   await expect(commentsRegion(page)).toHaveCount(0);
   await expect(group).toBeFocused();

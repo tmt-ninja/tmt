@@ -22,7 +22,10 @@ test('a directory read Remote refused keeps the generic line and shows its code 
   const status = page.getByRole('status');
   const retry = page.getByRole('button', { name: 'Try again', exact: true });
   // An unattributed failure shows no reference.
-  await expect(status).toHaveText('Agents are unavailable. You can still post a comment.');
+  // The line's control leads it (no agent asked: Comment only); the state follows (#7089).
+  await expect(status).toHaveText(
+    'Comment only · Agents are unavailable. You can still post a comment.',
+  );
   await expect(status.locator('[data-failure-reference]')).toHaveCount(0);
   await run(page, 'setDirectory', 'refuse');
   await retry.click();

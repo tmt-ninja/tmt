@@ -165,7 +165,7 @@ test('a device revoked while its Chat drawer is open shows the ended notice in t
       drawer.getByRole('combobox', { name: 'Message', exact: true }),
     ).not.toHaveAttribute('contenteditable', 'true');
     await expect(
-      drawer.getByRole('button', { name: /^Send(?: · to .+)?$/, exact: true }),
+      drawer.getByRole('button', { name: /^(?:Send(?: · to .+)?|Comment)$/, exact: true }),
     ).toBeDisabled();
     for (const [width, theme] of [
       [1440, 'light'],

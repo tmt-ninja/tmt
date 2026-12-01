@@ -1,4 +1,4 @@
-/* The row inside the field under the text: tools at the start; who is asked and Send at the end. */
+/* The row inside the field under the text: tools at the start, Send at the end. */
 .message-toolbar {
   display: flex;
   align-items: center;
@@ -24,55 +24,73 @@
   border-radius: var(--tmt-ui-radius-card);
   color: var(--tmt-ui-color-secondary);
 }
-/* The agent list's trigger is a pill, not the listbox's full-width block. */
-.message-toolbar .tmt-listbox {
+/* The recipient line is one row (#7089): the control never shrinks; the state after it ends in an
+   ellipsis on a narrow panel, and its whole text stays in the status for assistive technology. */
+.annotation-hint:has(> .recipient-slot) {
   display: flex;
+  align-items: baseline;
+  min-width: 0;
+}
+.annotation-hint > .recipient-prefix,
+.annotation-hint > .recipient-slot {
+  flex: none;
+  white-space: pre;
+}
+.annotation-hint > .recipient-message {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: pre;
+}
+/* Who is asked is a control inside the recipient line (m11, #7089): the names, then a chevron, in the
+   line's own type; its list is the same agent list the pill opened. */
+.recipient-slot,
+.recipient-slot .tmt-listbox {
+  display: inline-flex;
   width: auto;
   min-width: 0;
   margin: 0;
+  vertical-align: baseline;
 }
-.recipient-pill {
+.recipient-control {
+  /* Component-local, named once: the chevron sits closer to the names it opens than the smallest
+     space token, and is drawn at 12px, between the caption size and an icon action's glyph. */
+  --recipient-control-gap: 2px;
+  --recipient-control-chevron: 12px;
   display: inline-flex;
   align-items: center;
-  gap: 4px;
-  max-width: 100%;
+  gap: var(--recipient-control-gap);
   min-width: 0;
-  padding: 3px 8px;
-  border: var(--tmt-ui-rule-width) solid var(--tmt-ui-surface-rule);
-  border-radius: var(--tmt-ui-radius-pill);
+  max-width: 100%;
+  padding: 0;
+  border: 0;
+  border-radius: var(--tmt-ui-radius-field);
   background: transparent;
-  color: var(--tmt-ui-color-secondary);
-  font: 400 var(--tmt-ui-caption-size) / 1.4 var(--tmt-ui-font-body);
+  color: var(--tmt-ui-color-text);
+  font: inherit;
+  font-weight: 600;
   cursor: pointer;
 }
-.recipient-pill > span {
+.recipient-control > span {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.recipient-pill > svg {
+.recipient-control > svg {
   flex: none;
-  width: 11px;
-  height: 11px;
+  width: var(--recipient-control-chevron);
+  height: var(--recipient-control-chevron);
 }
-.recipient-pill[data-asking] {
-  border-color: transparent;
-  background: color-mix(in srgb, var(--tmt-ui-color-accent) 13%, transparent);
-  color: var(--tmt-ui-color-text-action);
-  font-weight: 600;
+.recipient-control:hover:not(:disabled) > span {
+  text-decoration: underline;
 }
-.recipient-pill:hover:not(:disabled) {
-  background: var(--tmt-ui-surface-hover);
-}
-.recipient-pill[data-asking]:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--tmt-ui-color-accent) 20%, transparent);
-}
-.recipient-pill:focus-visible {
+.recipient-control:focus-visible {
   outline: var(--tmt-ui-focus-width) solid var(--tmt-ui-color-focus);
   outline-offset: 1px;
 }
-.recipient-pill:disabled {
+.recipient-control:disabled {
   color: var(--tmt-ui-color-disabled-text);
   cursor: default;
 }
@@ -145,4 +163,12 @@
   margin-top: 4px;
   border-top: var(--tmt-ui-rule-width) solid var(--tmt-ui-surface-rule);
   border-radius: 0 0 var(--tmt-ui-radius-card) var(--tmt-ui-radius-card);
+}
+/* A new thread's card ends its row with Cancel (m3, #7089); while a send runs it reads as disabled. */
+.message-toolbar-end > .tmt-ui-action[data-variant='text'] {
+  color: var(--tmt-ui-color-secondary);
+}
+.message-toolbar-end > .tmt-ui-action[data-variant='text']:disabled {
+  color: var(--tmt-ui-color-disabled-text);
+  cursor: default;
 }

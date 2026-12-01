@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { commentsClose, commentsRegion } from '../test/comments-region.js';
+import { commentsClose, commentsRegion, openCard } from '../test/comments-region.js';
 import { pageAction } from '../test/page-actions.js';
 
 const fixture = '/test/ask-page-browser.tsx';
@@ -86,7 +86,9 @@ for (const width of [1440, 390])
     await open(page, width);
     await (await pageAction(page, 'Comments')).click();
     const panel = commentsRegion(page);
-    // Selecting the row already brings the passage into view; the reader then scrolls away.
+    // Comments opens to its cards (#7089); opening one brings its passage into view, and the
+    // reader then scrolls away.
+    await openCard(page);
 
     await page.evaluate(() => window.scrollTo(0, 0));
     expect(await page.evaluate(() => window.scrollY)).toBe(0);
@@ -106,7 +108,11 @@ test('Escape closes the Comments panel from the page and from inside it', async 
   await page.keyboard.press('Escape');
   await expect(panel).toBeHidden();
   await (await pageAction(page, 'Comments')).click();
+  await openCard(page);
   await panel.getByRole('button', { name: /^Show in the page/ }).focus();
+  // A card's thread goes back to the list first (#7089); the list's Escape closes the panel.
+  await page.keyboard.press('Escape');
+  await expect(panel.getByTestId('comments-list')).toBeVisible();
   await page.keyboard.press('Escape');
   await expect(panel).toBeHidden();
 });
@@ -130,12 +136,15 @@ test('an unsent reply survives closing and reopening the Comments panel', async 
   await open(page, 1440);
   await (await pageAction(page, 'Comments')).click();
   const panel = commentsRegion(page);
+  await openCard(page);
 
   const input = panel.getByRole('combobox', { name: 'Message', exact: true });
   await input.fill('Kept across a close.');
   await commentsClose(page, 'discussion').click();
   await expect(panel).toBeHidden();
+  // Comments reopens to its cards (#7089); the same thread's view brings the reply back.
   await (await pageAction(page, 'Comments')).click();
+  await openCard(page);
   await expect(panel.getByRole('combobox', { name: 'Message', exact: true })).toHaveText(
     'Kept across a close.',
     { useInnerText: true },
@@ -147,6 +156,7 @@ test('a focused reply field stays on screen in a sheet over a short viewport', a
   await open(page, 390, 420);
   await (await pageAction(page, 'Comments')).click();
   const panel = commentsRegion(page);
+  await openCard(page);
 
   const input = panel.getByRole('combobox', { name: 'Message', exact: true });
   await input.click();

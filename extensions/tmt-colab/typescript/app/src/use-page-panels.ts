@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { PageHeaderAction } from './page-header-actions.js';
 
 type PagePanel = PageHeaderAction | 'reference';
@@ -21,6 +21,11 @@ export function usePagePanels(pageId: string, binding: unknown) {
   const [chatOpened, setChatOpened] = useState(false);
   const [chatActivation, setChatActivation] = useState<ChatActivation>();
   const [activeThread, setActiveThread] = useState<string | null>(null);
+  // Comments shows its cards over the last thread's view, which stays mounted and hidden, so a
+  // draft, a send in flight or a failed row survives a trip to the list (#7089).
+  const [listing, setListing] = useState(false);
+  const shown = useRef(panel);
+  shown.current = panel;
   useEffect(() => {
     if (panel !== 'chat') setChatActivation(undefined);
   }, [panel]);
@@ -51,12 +56,20 @@ export function usePagePanels(pageId: string, binding: unknown) {
       },
       /** Comments led by a new or unsent thread's window (#7026, m3). The selected thread stays
        * selected under it, so its view (and its composer's agent directory read) is not mounted
-       * again for every new thread. */
+       * again for every new thread. The window returns to where the person came from (#7089):
+       * an open Comments stays as it was, and a window opened from the page leaves the cards. */
       showNewThread() {
+        if (shown.current !== 'comments') setListing(true);
+        setPanel('comments');
+      },
+      /** Comments on its list of threads (m3, #7089). */
+      showList() {
+        setListing(true);
         setPanel('comments');
       },
       /** Comments, with this thread selected. */
       showThread(id: string) {
+        setListing(false);
         setActiveThread(id);
         setPanel('comments');
       },
@@ -74,5 +87,5 @@ export function usePagePanels(pageId: string, binding: unknown) {
     }),
     [],
   );
-  return { panel, chatOpened, chatActivation, activeThread, ...actions };
+  return { panel, chatOpened, chatActivation, activeThread, listing, ...actions };
 }

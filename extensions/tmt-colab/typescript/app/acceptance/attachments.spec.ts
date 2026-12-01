@@ -158,7 +158,9 @@ test('files attached in Chat reach a second paired device, preview and download 
     await openChat(second);
     await expect(second.getByTestId('chat-panel').getByTestId('chat-thread')).toHaveCount(0);
 
-    await panel.getByRole('button', { name: /^Send(?: · to .+)?$/, exact: true }).click();
+    await panel
+      .getByRole('button', { name: /^(?:Send(?: · to .+)?|Comment)$/, exact: true })
+      .click();
     await expect(panel.getByTestId('message-attachment')).toHaveCount(3, { timeout: 30_000 });
     await expect(panel.getByTestId('attachment-chip')).toHaveCount(0);
 
@@ -570,7 +572,9 @@ test('a foreign write during an upload leaves a message attachment valid; a memb
       const chooser = first.waitForEvent('filechooser');
       await mine.getByRole('button', { name: text.messageAttach }).click();
       await (await chooser).setFiles([big]);
-      await mine.getByRole('button', { name: /^Send(?: · to .+)?$/, exact: true }).click();
+      await mine
+        .getByRole('button', { name: /^(?:Send(?: · to .+)?|Comment)$/, exact: true })
+        .click();
       await expect.poll(() => heldPart?.arrived).toBe(true);
       await expect(mine.locator('[data-testid=comment-echo][data-echo=pending]')).toContainText(
         message,
@@ -645,7 +649,9 @@ test('export and attachment read return the same bytes as the browser, and say w
       const pick = first.waitForEvent('filechooser');
       await panel.getByRole('button', { name: text.messageAttach }).click();
       await (await pick).setFiles([chat]);
-      await panel.getByRole('button', { name: /^Send(?: · to .+)?$/, exact: true }).click();
+      await panel
+        .getByRole('button', { name: /^(?:Send(?: · to .+)?|Comment)$/, exact: true })
+        .click();
       // Only a verified record is durable enough for export; the local echo is provisional.
       await expect(
         panel.getByTestId('comment-entry').getByTestId('message-attachment'),
@@ -1010,7 +1016,9 @@ for (const surface of ['chat', 'thread'] as const)
         await page.getByTestId('selection-ask').click();
         const fresh = page.locator('.annotation-new');
         await (await annotationInput(fresh)).fill('Start this thread.');
-        await fresh.getByRole('button', { name: /^Send(?: · to .+)?$/, exact: true }).click();
+        await fresh
+          .getByRole('button', { name: /^(?:Send(?: · to .+)?|Comment)$/, exact: true })
+          .click();
       }
       const panel =
         surface === 'chat'
@@ -1024,7 +1032,9 @@ for (const surface of ['chat', 'thread'] as const)
       await (
         await posted
       ).setFiles([{ name: 'posted.png', mimeType: 'image/png', buffer: picture }]);
-      await panel.getByRole('button', { name: /^Send(?: · to .+)?$/, exact: true }).click();
+      await panel
+        .getByRole('button', { name: /^(?:Send(?: · to .+)?|Comment)$/, exact: true })
+        .click();
       // The native verified read has a 30-second bound, including object-channel reads.
       await expect(panel.locator('.attachment-thumbnail img')).toBeVisible({ timeout: 30_000 });
       await input.fill('Pending files remain local until Send.');

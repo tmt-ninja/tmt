@@ -209,7 +209,7 @@ for (const width of [1440, 390]) {
           (node) => (window as unknown as { retainedComposer: Element }).retainedComposer === node,
         ),
       ).toBe(true);
-      await expect(composer.locator('.thread-state')).toHaveAttribute(
+      await expect(composer.locator('.annotation-quote')).toHaveAttribute(
         'title',
         'Exact selected text',
       );
@@ -280,7 +280,10 @@ for (const width of [1440, 390]) {
       await change(page, source);
       await select(page);
       await input.fill('@Agent 1 This belongs to the previous page only.');
-      await page.getByRole('button', { name: 'Close annotation', exact: true }).click();
+      await page
+        .getByRole('dialog', { name: 'Annotate selection' })
+        .getByRole('button', { name: 'Cancel', exact: true })
+        .click();
       await page.evaluate(() => (location.hash = '/pages/notes'));
       await expect(
         page.frameLocator('#ask-page-fixture iframe').locator('#other-page'),
@@ -309,7 +312,7 @@ for (const width of [1440, 390]) {
       });
       await expect(input).toHaveAttribute('contenteditable', 'false');
       await expect(composer).toBeVisible();
-      await expect(composer.locator('.thread-state')).toHaveAttribute(
+      await expect(composer.locator('.annotation-quote')).toHaveAttribute(
         'title',
         'Exact selected text',
       );
@@ -396,9 +399,12 @@ for (const width of [1440, 390]) {
         commentsRegion(page).getByRole('dialog', { name: 'Annotate selection' }),
       ).toBeVisible();
       expect((await run(page, 'proof')).sends).toHaveLength(0);
-      expect(Math.abs((await dialog.boundingBox())!.x - before.x)).toBeLessThan(2);
+      // From its first send the window leaves m3's card inset and takes the region (#7089).
+      const region = (await commentsRegion(page).locator('.discussion-region').boundingBox())!;
       const sent = (await dialog.boundingBox())!;
-      expect(Math.abs(sent.y - before.y)).toBeLessThan(2);
+      expect(sent.x).toBeLessThan(before.x);
+      expect(Math.abs(sent.x - region.x)).toBeLessThan(2);
+      expect(Math.abs(sent.y - region.y)).toBeLessThan(2);
       expect(Math.abs((await page.evaluate(() => window.scrollY)) - scroll)).toBeLessThan(2);
       await annotationInput(dialog, 'Agent 1');
       await input.fill('@Agent 1 Second turn from the same window.');
@@ -497,7 +503,7 @@ for (const width of [1440, 390]) {
         useInnerText: true,
       });
       await expect(discussion.locator('.annotation-hint[role="status"]')).toContainText(
-        'Asks Agent 1 · Enter to send',
+        'Send to Agent 1 · Enter to send',
       );
       await expect
         .poll(() =>

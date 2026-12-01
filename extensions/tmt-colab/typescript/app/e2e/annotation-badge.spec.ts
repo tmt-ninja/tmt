@@ -1,7 +1,7 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { destination } from '../test/ask-fixtures.js';
 import { capturePath } from './captures.js';
-import { commentsRegion } from '../test/comments-region.js';
+import { commentsRegion, openCard } from '../test/comments-region.js';
 import { pageAction, showResolvedOn } from '../test/page-actions.js';
 
 const fixture = '/test/ask-page-browser.tsx';
@@ -52,6 +52,8 @@ for (const width of [1440, 390])
         .first();
       await expect(pageBadge).toBeVisible();
       await (await pageAction(app, 'Comments')).click();
+      // Comments opens to its cards (#7089); the first opens its thread's view.
+      await openCard(page);
       const panel = page.getByTestId('comments-panel');
       const row = panel.locator('.discussion-quote').first();
       const badge = row.locator('.annotation-number');
@@ -94,6 +96,8 @@ test('the rail opens the thread in Comments: caption, title passage, turns, repl
   await run(page, 'seedThread');
   await (await pageAction(page.locator('#ask-page-fixture'), 'Comments')).click();
   const drawer = commentsRegion(page);
+  // Comments opens to its cards (#7089); the thread's card opens its view.
+  await openCard(page);
 
   // The list is replaced; the panel shows the Comments tab with the thread's position (#7026).
   const tab = page

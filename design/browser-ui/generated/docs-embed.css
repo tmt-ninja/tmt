@@ -3197,6 +3197,76 @@ a.tmt-block-mention:focus-visible {
 
 }
 
+/* src/thread-list/thread-list.css */
+
+@scope (.tmt-design-docs) {
+
+.tmt-thread-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--tmt-ui-space-s);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.tmt-thread-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: var(--tmt-ui-space-xs);
+  box-sizing: border-box;
+  width: 100%;
+  padding: var(--tmt-ui-space-m);
+  border: var(--tmt-ui-rule-width) solid var(--tmt-ui-surface-rule);
+  border-radius: var(--tmt-ui-radius-card);
+  background: var(--tmt-ui-surface-sheet);
+  color: var(--tmt-ui-color-text);
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+.tmt-thread-card:hover {
+  background: var(--tmt-ui-surface-hover);
+}
+.tmt-thread-card:focus-visible {
+  outline: var(--tmt-ui-focus-width) solid var(--tmt-ui-color-focus);
+  outline-offset: calc(var(--tmt-ui-focus-width) * -1);
+}
+.tmt-thread-card-quote {
+  display: -webkit-box;
+  overflow: hidden;
+  
+  --tmt-thread-card-quote-rule: 2px;
+  padding-inline-start: var(--tmt-ui-space-s);
+  border-inline-start: var(--tmt-thread-card-quote-rule) solid var(--tmt-ui-color-annotation-rule);
+  color: var(--tmt-ui-color-secondary);
+  font-size: var(--tmt-ui-caption-size);
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+.tmt-thread-card-message {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.tmt-thread-card-meta {
+  color: var(--tmt-ui-color-secondary);
+  font-size: var(--tmt-ui-caption-size);
+}
+.tmt-thread-card[data-resolved] :is(.tmt-thread-card-quote, .tmt-thread-card-message) {
+  color: var(--tmt-ui-color-secondary);
+}
+.tmt-thread-card[data-resolved] .tmt-thread-card-quote {
+  border-inline-start-color: var(--tmt-ui-surface-rule);
+}
+.tmt-thread-card-dot[data-placement='overlay'] {
+  top: var(--tmt-ui-space-m);
+  right: var(--tmt-ui-space-m);
+}
+
+}
+
 /* docs/docs.css */
 
 @scope (.tmt-design-docs) {
@@ -4113,6 +4183,14 @@ code {
 }
 .docs-side-rail-shell {
   min-height: 100%;
+}
+
+
+.docs-thread-list-frame {
+  box-sizing: border-box;
+  max-width: 100%;
+  padding: var(--tmt-ui-space-m);
+  background: var(--tmt-ui-surface-sheet);
 }
 
 }

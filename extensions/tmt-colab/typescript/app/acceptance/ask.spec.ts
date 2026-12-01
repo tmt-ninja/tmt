@@ -259,7 +259,7 @@ test.describe('Ask agent real-binary acceptance (#1110)', () => {
               : s.askerPage.getByRole('dialog', { name: 'Annotate selection' });
           const input = container.getByRole('combobox', { name: 'Message', exact: true });
           const action = container.getByRole('button', {
-            name: /^Send(?: · to .+)?$/,
+            name: /^(?:Send(?: · to .+)?|Comment)$/,
             exact: true,
           });
           await s.door.remote.kill();
@@ -313,7 +313,10 @@ test.describe('Ask agent real-binary acceptance (#1110)', () => {
           }
           if (surface === 'annotation')
             await expect(
-              container.getByRole('button', { name: /^Send(?: · to .+)?$/, exact: true }),
+              container.getByRole('button', {
+                name: /^(?:Send(?: · to .+)?|Comment)$/,
+                exact: true,
+              }),
             ).toBeDisabled();
           // Door still down: the owner keeps retrying behind the draft, with no card in the way.
           await expect(
@@ -375,8 +378,10 @@ test.describe('Ask agent real-binary acceptance (#1110)', () => {
               ),
             )
             .toBe(true);
+          // The line's control leads it; the state follows (#7089). The typed @name is not an
+          // agent until the directory answers, so the control reads Comment only.
           await expect(container.locator('.annotation-hint[role="status"]')).toHaveText(
-            'Checking for agents…',
+            'Comment only · Checking for agents…',
           );
           await expect(action).toBeDisabled();
           for (const theme of ['light', 'dark']) {
@@ -431,7 +436,7 @@ test.describe('Ask agent real-binary acceptance (#1110)', () => {
           });
           await expect(action).toBeEnabled();
           await expect(container.locator('.annotation-hint[role="status"]')).toHaveText(
-            `Asks ${s.recipient.name} · Enter to send`,
+            `Send to ${s.recipient.name} · Enter to send`,
           );
           await expect(entry).toHaveAttribute('data-ledger-state', 'accepted');
           await expect(entry.getByTestId('ask-reply')).toHaveText(replyBody(initial.delivered()));
@@ -452,7 +457,7 @@ test.describe('Ask agent real-binary acceptance (#1110)', () => {
           });
           if (surface === 'annotation') {
             const post = container.getByRole('button', {
-              name: /^Send(?: · to .+)?$/,
+              name: /^(?:Send(?: · to .+)?|Comment)$/,
               exact: true,
             });
             await expect(post).toBeEnabled();
@@ -549,7 +554,7 @@ test.describe('Ask agent real-binary acceptance (#1110)', () => {
       );
       await expect(
         askEntry(s.askerPage, ask.operationId).getByRole('button', {
-          name: /^Send(?: · to .+)?$/,
+          name: /^(?:Send(?: · to .+)?|Comment)$/,
           exact: true,
         }),
       ).toHaveCount(0);
@@ -561,7 +566,7 @@ test.describe('Ask agent real-binary acceptance (#1110)', () => {
       await expect(
         s.askerPage
           .getByTestId('chat-panel')
-          .getByRole('button', { name: /^Send(?: · to .+)?$/, exact: true }),
+          .getByRole('button', { name: /^(?:Send(?: · to .+)?|Comment)$/, exact: true }),
       ).toBeDisabled();
       await s.askerPage.getByRole('button', { name: 'Abandon tracking' }).click();
       await expect(askState(s.askerPage, ask.operationId)).toHaveAttribute(
@@ -649,7 +654,7 @@ test.describe('Ask agent real-binary acceptance (#1110)', () => {
           );
           await input.fill(`@${s.recipient.name} Reply to this annotation`);
           await s.askerPage
-            .getByRole('button', { name: /^Send(?: · to .+)?$/, exact: true })
+            .getByRole('button', { name: /^(?:Send(?: · to .+)?|Comment)$/, exact: true })
             .click();
         }
         await until(() => s.recipient.received().length === 1, 'one original delivery');

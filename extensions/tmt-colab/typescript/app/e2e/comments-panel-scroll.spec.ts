@@ -1,4 +1,5 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
+import { openCard } from '../test/comments-region.js';
 import { capturePath } from './captures.js';
 import { pageAction } from '../test/page-actions.js';
 
@@ -24,6 +25,8 @@ async function openLongThread(page: Page, width: number, theme: 'light' | 'dark'
   await run(page, 'scrollHistory');
   const app = page.locator('#ask-page-fixture');
   await (await pageAction(app, 'Comments')).click();
+  // Comments opens to its cards (#7089); the long thread's card opens its view.
+  await openCard(page);
   const panel = app.getByTestId('comments-panel');
 
   const entries = panel.getByTestId('comment-entry');

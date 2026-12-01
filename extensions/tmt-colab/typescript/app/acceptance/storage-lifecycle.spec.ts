@@ -2,6 +2,7 @@
 // Each case states what it adds to the matrix in references/acceptance.md; the backend contract
 // and the native lifecycle policy are cited there, not repeated.
 import { pageAction } from '../test/page-actions.js';
+import { openCard } from '../test/comments-region.js';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -101,6 +102,8 @@ test('annotation attachments: PNG, JPEG and WebP preview, video is download-only
     await input.press('Enter');
 
     await (await pageAction(second, 'Comments')).click();
+    // Comments opens to its cards (#7089); the thread's card opens it.
+    await openCard(second);
 
     const thread = second.getByTestId('comment-thread').first();
     const rows = thread.getByTestId('message-attachment');
@@ -303,7 +306,9 @@ test('cross-resource refusal and deletion: another page, a forged hash and a del
       const pick = first.waitForEvent('filechooser');
       await chatPanel.getByRole('button', { name: text.messageAttach }).click();
       await (await pick).setFiles([chat]);
-      await chatPanel.getByRole('button', { name: /^Send(?: · to .+)?$/, exact: true }).click();
+      await chatPanel
+        .getByRole('button', { name: /^(?:Send(?: · to .+)?|Comment)$/, exact: true })
+        .click();
       // Only a verified record is durable enough for export; the local echo is provisional.
       await expect(
         chatPanel.getByTestId('comment-entry').getByTestId('message-attachment'),

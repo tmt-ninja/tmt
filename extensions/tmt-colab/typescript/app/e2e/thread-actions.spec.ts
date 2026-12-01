@@ -89,7 +89,7 @@ for (const width of [1440, 390])
           ).toHaveCount(0);
           if (state !== 'deleted')
             await expect(
-              page.getByRole('button', { name: /^Send(?: · to .+)?$/, exact: true }),
+              page.getByRole('button', { name: /^(?:Send(?: · to .+)?|Comment)$/, exact: true }),
             ).toHaveAttribute('data-variant', 'primary');
         }
         if (state === 'deleted') {

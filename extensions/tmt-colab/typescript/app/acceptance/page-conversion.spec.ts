@@ -146,7 +146,9 @@ test('a page converts in place and restores retained HTML after counted confirma
     await annotation
       .getByRole('combobox', { name: 'Message', exact: true })
       .fill('Keep this discussion.');
-    await annotation.getByRole('button', { name: /^Send(?: · to .+)?$/, exact: true }).click();
+    await annotation
+      .getByRole('button', { name: /^(?:Send(?: · to .+)?|Comment)$/, exact: true })
+      .click();
     await expect(annotation.getByTestId('comment-entry').locator('.comment-body')).toHaveText(
       'Keep this discussion.',
     );

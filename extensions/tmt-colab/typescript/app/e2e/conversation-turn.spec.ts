@@ -146,8 +146,11 @@ async function flat(message: Locator) {
 }
 async function shell(window: Locator) {
   // Chat and the Discussion view sit in the side panel (#7026): its tab row is their header and holds
-  // the one Close. A selection's window at the top of Comments draws its own bar.
-  const own = (await window.getAttribute('data-layout')) === 'panel';
+  // the one Close. A selection's window at the top of Comments draws its own bar once it is a thread;
+  // unsent, it is m3's card with no title row (#7089).
+  const own =
+    (await window.getAttribute('data-layout')) === 'panel' &&
+    (await window.getAttribute('data-testid')) === 'comment-thread';
   const side = window.page().locator('.tmt-side-panel:not([hidden])');
   await expect(side).toHaveCount(1);
   await expect(window.locator(':scope > .conversation-window-bar')).toHaveCount(own ? 1 : 0);
@@ -627,9 +630,15 @@ async function windowGeometry(window: Locator) {
       node.querySelector(selector)!.getBoundingClientRect().toJSON();
     const history = node.querySelector<HTMLElement>('.conversation-messages')!;
     const quote = node.querySelector('.annotation-quote')!;
+    // m3's unsent card keeps the panel's inset inside the region and draws its own rule (#7089).
+    const holder = node.closest('.discussion-annotation');
     return {
+      cardInset: holder ? parseFloat(getComputedStyle(holder).paddingLeft) : 0,
+      cardRule: parseFloat(getComputedStyle(node).borderLeftWidth),
       window: node.getBoundingClientRect().toJSON(),
-      header: rect('.conversation-window-bar'),
+      // An unsent window is m3's card, with no title row (#7089).
+      header:
+        node.querySelector('.conversation-window-bar')?.getBoundingClientRect().toJSON() ?? null,
       quote: rect('.annotation-quote'),
       composer: rect('.conversation-composer'),
       field: rect('[role="combobox"]'),
@@ -668,10 +677,11 @@ async function windowStyles(window: Locator) {
         '[role="combobox"]',
         '.message-toolbar-end [data-variant="primary"]',
       ].map((selector) => {
-        const style = getComputedStyle(node.querySelector(selector)!);
+        const element = node.querySelector(selector);
+        const style = element && getComputedStyle(element);
         return [
           selector,
-          Object.fromEntries(properties.map((key) => [key, style.getPropertyValue(key)])),
+          style && Object.fromEntries(properties.map((key) => [key, style.getPropertyValue(key)])),
         ];
       }),
     );
@@ -734,7 +744,10 @@ for (const width of [1440, 390])
       const longQuote = 'This selected passage must scroll inside the annotation window. '
         .repeat(50)
         .trim();
-      await page.getByRole('button', { name: 'Close annotation', exact: true }).click();
+      await page
+        .getByRole('dialog', { name: 'Annotate selection' })
+        .getByRole('button', { name: 'Cancel', exact: true })
+        .click();
       // A script-free edit reaches the open frame in place (#5022).
       await run(
         page,
@@ -770,20 +783,31 @@ for (const width of [1440, 390])
 
       // The thread an annotation window continues into keeps that window's own look; an existing
       // thread opens as the Discussion view in the drawer, which is its own layout.
-      expect(continuedStyles).toEqual(annotationStyles);
+      // Its field and the line under it stay; the unsent card's frame and its Cancel and Comment are
+      // m3's, so the bar and Send only appear from the first send (#7089).
+      for (const selector of ['[role="combobox"]', '.annotation-helper'])
+        expect(continuedStyles[selector]).toEqual(annotationStyles[selector]);
+      expect(annotationStyles['.conversation-window-bar']).toBeNull();
       // The quote is a compact footer hint; it never duplicates the long source in history.
       expect(short.history.height).toBe(0);
       // Unsent, the window fits its content at the top of Comments; from its first send it takes the
       // region like a selected thread (#7026, #4144): its box is the region's.
-      expect(short.window.top).toBeCloseTo(region.top, 0);
+      // The unsent card keeps the panel's inset from the region's edges (m3, #7089).
+      expect(short.cardInset).toBeGreaterThan(0);
+      expect(short.window.top).toBeCloseTo(region.top + short.cardInset, 0);
       expect(short.window.bottom).toBeLessThan(region.bottom);
       expect(firstSend.window.top).toBeCloseTo(region.top, 0);
       expect(firstSend.window.bottom).toBeCloseTo(region.bottom, 0);
       expect(firstSend.history.height).toBeGreaterThanOrEqual(newTurn.height + turnSpacing);
-      expect(firstSend.field.width).toBe(short.field.width);
+      // The field widens by the card's inset and rule once the window takes the region (#7089).
+      expect(firstSend.field.width).toBeCloseTo(
+        short.field.width + 2 * (short.cardInset + short.cardRule),
+        0,
+      );
       expect(firstSend.field.height).toBe(short.field.height);
       expect(long.scrollHeight).toBeLessThanOrEqual(long.clientHeight + 1);
-      expect(long.window.top).toBeCloseTo(region.top, 0);
+      // A long quote's unsent card keeps the same inset and stays inside the region (#7089).
+      expect(long.window.top).toBeCloseTo(region.top + long.cardInset, 0);
       expect(long.window.bottom).toBeLessThanOrEqual(region.bottom + 0.5);
       for (const bounds of [long.field, long.send]) {
         expect(bounds.top).toBeGreaterThanOrEqual(long.window.top);
@@ -855,11 +879,15 @@ for (const width of [1440, 390])
       }
       // It leads Comments (#7026, m3), on a phone's sheet too: unsent it fits its content at the
       // region's top; from its first send it takes the whole region (#4144).
-      expect(before.window.top).toBeCloseTo(region.top, 0);
+      expect(before.cardInset).toBeGreaterThan(0);
+      expect(before.window.top).toBeCloseTo(region.top + before.cardInset, 0);
       expect(before.window.bottom).toBeLessThan(region.bottom);
-      expect(after.window.top).toBe(before.window.top);
+      expect(after.window.top).toBeCloseTo(region.top, 0);
       expect(after.window.bottom).toBeCloseTo(region.bottom, 0);
-      expect(after.field.width).toBe(before.field.width);
+      expect(after.field.width).toBeCloseTo(
+        before.field.width + 2 * (before.cardInset + before.cardRule),
+        0,
+      );
       expect(after.field.height).toBe(before.field.height);
       expect(after.pageScroll).toBe(before.pageScroll);
     });
@@ -1027,7 +1055,7 @@ for (const [width, theme] of [
     const input = panel.getByRole('combobox', { name: 'Message', exact: true });
     await input.fill('A comment without a recipient.');
     await expect(panel.locator('.annotation-hint[role="status"]')).toContainText(
-      text.messageCommentSend,
+      `${text.recipientCommentOnly}${text.messageNoAgentEnterSend}`,
     );
     await capture(page, panel, `chat-polish-comment-${width}-${theme}`);
     // Lexical admits the selection through trusted editing keys.
@@ -1036,9 +1064,9 @@ for (const [width, theme] of [
     await expect(input).toHaveText('');
     await input.pressSequentially('@A');
     await page.getByRole('option').first().click();
-    await expect(panel.locator('.annotation-hint[role="status"]')).toContainText('Asks ');
+    await expect(panel.locator('.annotation-hint[role="status"]')).toContainText('Send to ');
     await expect(panel.locator('.annotation-hint[role="status"]')).not.toContainText(
-      text.messageCommentSend,
+      `${text.recipientCommentOnly}${text.messageNoAgentEnterSend}`,
     );
     await capture(page, panel, `chat-polish-recipient-${width}-${theme}`);
     await panel.getByTestId('attachment-input').setInputFiles([

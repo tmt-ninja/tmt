@@ -230,7 +230,8 @@ for (const surface of ['chat', 'thread'] as const)
       await (
         surface === 'chat'
           ? panel.locator('.conversation-messages')
-          : panel.locator('.conversation-window-bar')
+          : // The new thread's card has no title row; its quote is the old child (#7089).
+            panel.locator('.annotation-quote')
       ).dispatchEvent('dragleave', { dataTransfer: drag });
       await expect(overlay).toBeVisible();
       await input.dispatchEvent('drop', { dataTransfer: drag });
@@ -322,7 +323,7 @@ for (const surface of ['chat', 'thread'] as const)
       'Keep my unsent text and local file.',
     );
     await expect(
-      panel.getByRole('button', { name: /^Send(?: · to .+)?$/, exact: true }),
+      panel.getByRole('button', { name: /^(?:Send(?: · to .+)?|Comment)$/, exact: true }),
     ).toHaveCount(0);
     await expect(panel.getByRole('button', { name: 'Attach', exact: true })).toHaveCount(0);
     const drag = await page.evaluateHandle(() => {

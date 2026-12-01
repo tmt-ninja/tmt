@@ -62,7 +62,7 @@ async function proof(page: Page) {
   });
 }
 
-// The creator preference is the last row of the recipient pill's agent list.
+// The creator preference is the last row of the agent list the recipient line's control opens.
 const pill = (page: Page) => page.getByRole('button', { name: /^Who is asked/ });
 async function toggleCreator(page: Page, name: string) {
   await pill(page).click();
@@ -125,7 +125,10 @@ for (const width of [1440, 390])
           mkdirSync(captures, { recursive: true });
           await page.screenshot({ path: `${captures}/${width}-${theme}-${state}.png` });
         }
-        const send = page.getByRole('button', { name: /^Send(?: · to .+)?$/, exact: true });
+        const send = page.getByRole('button', {
+          name: /^(?:Send(?: · to .+)?|Comment)$/,
+          exact: true,
+        });
         if (state === 'not-found') {
           await expect(send).toBeDisabled();
           await input.press('Enter');
@@ -195,7 +198,7 @@ test('keyboard activation removes a chip without sending, and a missing director
     'unknown',
   );
   await expect(
-    page.getByRole('button', { name: /^Send(?: · to .+)?$/, exact: true }),
+    page.getByRole('button', { name: /^(?:Send(?: · to .+)?|Comment)$/, exact: true }),
   ).toBeDisabled();
   const remove = page.getByRole('button', { name: /^Remove mention:/ });
   await remove.focus();
@@ -220,7 +223,7 @@ test('same-name choices keep the chosen machine UUID; chip controls do not enter
   await input.press('ControlOrMeta+A');
   await input.press('ControlOrMeta+C');
   expect(await page.evaluate(() => navigator.clipboard.readText())).toBe('@astra ');
-  await page.getByRole('button', { name: /^Send(?: · to .+)?$/, exact: true }).click();
+  await page.getByRole('button', { name: /^(?:Send(?: · to .+)?|Comment)$/, exact: true }).click();
   await expect.poll(async () => (await proof(page)).preparations).toBe(1);
   const { captured } = await proof(page);
   expect(captured[1]).toMatchObject({
@@ -246,9 +249,10 @@ test('a failed first directory read keeps the metadata seed; retry cannot rewrit
   });
   const input = page.getByRole('combobox', { name: 'Message', exact: true });
   await expect(input.locator('.agent-chip')).toHaveCount(1);
+  // The control still leads the line while it reports the failed read (#7089).
   await expect(pill(page)).toBeEnabled();
   await expect(
-    page.getByRole('button', { name: /^Send(?: · to .+)?$/, exact: true }),
+    page.getByRole('button', { name: /^(?:Send(?: · to .+)?|Comment)$/, exact: true }),
   ).toBeDisabled();
   await input.fill('Kept draft');
   expect(await proof(page)).toMatchObject({ writes: 0, preparations: 0, sends: [] });
@@ -267,7 +271,7 @@ test('a failed first directory read keeps the metadata seed; retry cannot rewrit
     'title',
     '@astra · My machine · Online',
   );
-  await page.getByRole('button', { name: /^Send(?: · to .+)?$/, exact: true }).click();
+  await page.getByRole('button', { name: /^(?:Send(?: · to .+)?|Comment)$/, exact: true }).click();
   await expect.poll(async () => (await proof(page)).preparations).toBe(1);
   expect((await proof(page)).captured[1]).toMatchObject({
     comment: '@astra Kept draft',

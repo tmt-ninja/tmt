@@ -300,7 +300,9 @@ test('Clear all persists exact viewer acknowledgements without answering or deci
     await noteInput.fill(note);
     await expect(noteInput).toHaveText(note, { useInnerText: true });
     await expect(chat.getByRole('button', { name: /^Who is asked/ })).toHaveText('Comment only');
-    await chat.getByRole('button', { name: /^Send(?: · to .+)?$/, exact: true }).click();
+    await chat
+      .getByRole('button', { name: /^(?:Send(?: · to .+)?|Comment)$/, exact: true })
+      .click();
     await expect(chat.getByTestId('comment-entry').filter({ hasText: note })).toHaveCount(1);
     await expect(chat.getByTestId('comment-echo')).toHaveCount(0);
     await page.reload();

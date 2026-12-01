@@ -36,6 +36,7 @@
     "./emoji-picker/catalogue": "./src/emoji-picker/catalogue.ts",
     "./chat": "./src/chat/index.ts",
     "./side-rail": "./src/side-rail/index.ts",
+    "./thread-list": "./src/thread-list/index.ts",
     "./rich-input": "./src/rich-input/index.ts",
     "./rich-input-control": "./src/rich-input-control/index.ts",
     "./blocks": "./src/blocks/index.ts",

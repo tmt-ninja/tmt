@@ -920,3 +920,11 @@ code {
 .docs-side-rail-shell {
   min-height: 100%;
 }
+
+/* A thread list in a panel-wide column, as Comments shows it. */
+.docs-thread-list-frame {
+  box-sizing: border-box;
+  max-width: 100%;
+  padding: var(--tmt-ui-space-m);
+  background: var(--tmt-ui-surface-sheet);
+}

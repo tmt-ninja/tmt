@@ -39,6 +39,10 @@ export interface AskBinding {
   /** Status-only read; never the effect-bearing Ask destination admission path. */
   observeDestinations?(): Promise<AgentDirectoryObservation>;
   destinations(): Promise<(AskDestination & { presence?: RemoteAgent['presence'] })[]>;
+  /** Whether the last `destinations()` read still stands; absent counts as fresh (#7087). */
+  destinationsFresh?(): boolean;
+  /** Called when the agents differ from the last `destinations()` read (#7087). */
+  onDestinationsChanged?(listener: () => void): () => void;
   prepare(input: {
     quote: string;
     comment: string;

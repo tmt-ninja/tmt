@@ -25,45 +25,52 @@ async function mount(page: Page, surface = 'chat', agents = [alpha, beta, gamma,
   await expect(page.locator('.annotation-hint[role="status"]')).not.toContainText('Checking');
   return input;
 }
-const pill = (page: Page) => page.getByRole('button', { name: /^Who is asked/ });
+// Who is asked is a control inside the line under the field (m11, #7089); the field has no pill.
+const control = (page: Page) => hint(page).getByRole('button', { name: /^Who is asked/ });
+const hint = (page: Page) => page.locator('.annotation-hint[role="status"]');
 const chips = (page: Page) => page.locator('.agent-chip[data-variant="chip"]');
 const send = (page: Page) => page.getByRole('button', { name: 'Send', exact: true });
-const hint = (page: Page) => page.locator('.annotation-hint[role="status"]');
 
 for (const surface of ['annotation', 'reply', 'chat'])
-  test(`${surface}: the pill says who is asked and follows the mention chips`, async ({ page }) => {
+  test(`${surface}: the line's control says who is asked and follows the mention chips`, async ({
+    page,
+  }) => {
     const input = await mount(page, surface);
-    await expect(pill(page)).toHaveText('Comment only');
+    await expect(
+      page.locator('.message-toolbar').getByRole('button', { name: /^Who is asked/ }),
+    ).toHaveCount(0);
+    await expect(control(page)).toHaveText('Comment only');
     await expect(hint(page)).toHaveText('Comment only, no agent is asked · Enter to send');
     await input.pressSequentially('@alpha ');
     await expect(chips(page)).toHaveCount(1);
-    await expect(pill(page)).toHaveText('Ask alpha');
-    await expect(hint(page)).toHaveText('Asks alpha · Enter to send');
+    await expect(control(page)).toHaveText('alpha');
+    await expect(control(page)).toHaveAccessibleName('Who is asked: Ask alpha');
+    await expect(hint(page)).toHaveText('Send to alpha · Enter to send');
     await input.pressSequentially('@beta ');
-    await expect(pill(page)).toHaveText('Ask alpha, beta');
-    await expect(hint(page)).toHaveText('Asks alpha, beta · Enter to send');
+    await expect(control(page)).toHaveText('alpha, beta');
+    await expect(hint(page)).toHaveText('Send to alpha, beta · Enter to send');
     await input.pressSequentially('@gamma ');
-    // Two names, then how many more.
-    await expect(pill(page)).toHaveText('Ask alpha, beta +1');
-    await expect(hint(page)).toHaveText('Asks alpha, beta, gamma · Enter to send');
-    // The remove control takes the chip and the pill follows.
+    // Its name gives two names, then how many more; its text names them all.
+    await expect(control(page)).toHaveAccessibleName('Who is asked: Ask alpha, beta +1');
+    await expect(hint(page)).toHaveText('Send to alpha, beta, gamma · Enter to send');
+    // The remove control takes the chip and the line follows.
     await chips(page).first().hover();
     await page.getByRole('button', { name: /^Remove mention: @alpha/ }).click();
-    await expect(pill(page)).toHaveText('Ask beta, gamma');
+    await expect(control(page)).toHaveText('beta, gamma');
     // Backspace right after a chip takes the whole chip.
     await caretAtEnd(input);
     await input.press('Backspace');
     await input.press('Backspace');
     await expect(chips(page)).toHaveCount(1);
-    await expect(pill(page)).toHaveText('Ask beta');
+    await expect(control(page)).toHaveText('beta');
   });
 
-test('the pill opens the agent list; a choice adds or takes off the mention chip and keeps the text', async ({
+test('the control opens the agent list; a choice adds or takes off the mention chip and keeps the text', async ({
   page,
 }) => {
   const input = await mount(page);
   await input.pressSequentially('Please look');
-  await pill(page).click();
+  await control(page).click();
   const list = page.getByRole('listbox');
   await expect(list).toBeVisible();
   // One row per agent with its presence; an agent that cannot be asked cannot be added.
@@ -74,34 +81,34 @@ test('the pill opens the agent list; a choice adds or takes off the mention chip
   await page.getByRole('option', { name: /@beta/ }).click();
   await expect(list).toHaveCount(0);
   await expect(input).toHaveText('@beta Please look', { useInnerText: true });
-  await expect(pill(page)).toHaveText('Ask beta');
+  await expect(control(page)).toHaveText('beta');
   // The writer carries on typing.
   await expect(input).toBeFocused();
-  await pill(page).click();
+  await control(page).click();
   await expect(page.getByRole('option', { name: /@beta/ })).toHaveAttribute(
     'aria-selected',
     'true',
   );
   await page.getByRole('option', { name: /@beta/ }).click();
   await expect(input).toHaveText('Please look', { useInnerText: true });
-  await expect(pill(page)).toHaveText('Comment only');
+  await expect(control(page)).toHaveText('Comment only');
   expect(await run(page, 'proof')).toMatchObject({ writes: 0, preparations: 0, commits: 0 });
 });
 
-test('the pill list is keyboard operable: open, move, choose, close', async ({ page }) => {
+test("the control's list is keyboard operable: open, move, choose, close", async ({ page }) => {
   await mount(page);
-  await pill(page).focus();
-  await pill(page).press('Enter');
+  await control(page).focus();
+  await control(page).press('Enter');
   await expect(page.getByRole('listbox')).toBeVisible();
-  await expect(pill(page)).toHaveAttribute('aria-expanded', 'true');
-  await pill(page).press('ArrowDown');
-  await pill(page).press('Enter');
+  await expect(control(page)).toHaveAttribute('aria-expanded', 'true');
+  await control(page).press('ArrowDown');
+  await control(page).press('Enter');
   await expect(chips(page)).toHaveCount(1);
-  await expect(pill(page)).toHaveText('Ask beta');
-  await pill(page).focus();
-  await pill(page).press('Enter');
+  await expect(control(page)).toHaveText('beta');
+  await control(page).focus();
+  await control(page).press('Enter');
   await expect(page.getByRole('listbox')).toBeVisible();
-  await pill(page).press('Escape');
+  await control(page).press('Escape');
   await expect(page.getByRole('listbox')).toHaveCount(0);
   await expect(chips(page)).toHaveCount(1);
 });
@@ -116,19 +123,20 @@ test('the Mention button types the @ that opens the same list at the caret', asy
   await input.press('ArrowDown');
   await input.press('Enter');
   await expect(input).toHaveText('Hi @beta ', { useInnerText: true });
-  await expect(pill(page)).toHaveText('Ask beta');
+  await expect(control(page)).toHaveText('beta');
   await page.getByRole('button', { name: 'Mention an agent', exact: true }).click();
   await input.press('Escape');
   await expect(page.getByRole('listbox')).toHaveCount(0);
 });
 
-test('a name that matches no agent is an unfilled dashed tag, and the pill stays comment only', async ({
+test('a name that matches no agent is an unfilled dashed tag, and the control stays comment only', async ({
   page,
 }) => {
   const input = await mount(page);
   await input.pressSequentially('@nobody check this');
   await expect(chips(page)).toHaveCount(0);
-  await expect(pill(page)).toHaveText('Comment only');
+  // The control still leads the line; the state after it names the missing agent (#7089).
+  await expect(control(page)).toHaveText('Comment only');
   await expect(hint(page)).toContainText('No agent named @nobody');
   await expect(hint(page)).toContainText('This posts as a comment.');
   await input.press('Enter');

@@ -1361,7 +1361,7 @@ result:async()=>({state:'replied',requestId:'${requestId}',message:${JSON.string
   draft += ' Still editable.';
   await input.fill(draft);
   await expect(
-    page.getByRole('button', { name: /^Send(?: · to .+)?$/, exact: true }),
+    page.getByRole('button', { name: /^(?:Send(?: · to .+)?|Comment)$/, exact: true }),
   ).toBeDisabled();
   await expect(
     page
@@ -1406,7 +1406,7 @@ result:async()=>({state:'replied',requestId:'${requestId}',message:${JSON.string
   await expect(input).toHaveText(draft);
   await input.fill('A new draft after verified recovery.');
   await expect(
-    page.getByRole('button', { name: /^Send(?: · to .+)?$/, exact: true }),
+    page.getByRole('button', { name: /^(?:Send(?: · to .+)?|Comment)$/, exact: true }),
   ).toBeEnabled();
   expect(sends).toBe(1);
   await f.settled();
@@ -1430,8 +1430,14 @@ result:async()=>({state:'replied',requestId:'${requestId}',message:${JSON.string
   const annotation = page.getByRole('dialog', { name: 'Annotate selection' });
   const annotationInput = annotation.getByRole('combobox', { name: 'Message', exact: true });
   await annotationInput.fill('Keep this anchored draft. @Wire agent');
-  const post = annotation.getByRole('button', { name: /^Send(?: · to .+)?$/, exact: true });
-  const askAction = annotation.getByRole('button', { name: /^Send(?: · to .+)?$/, exact: true });
+  const post = annotation.getByRole('button', {
+    name: /^(?:Send(?: · to .+)?|Comment)$/,
+    exact: true,
+  });
+  const askAction = annotation.getByRole('button', {
+    name: /^(?:Send(?: · to .+)?|Comment)$/,
+    exact: true,
+  });
   await expect(post).toBeEnabled();
   await expect(askAction).toBeEnabled();
   // Successful mounted-session replacement rebinds this same draft to the new
@@ -1685,16 +1691,20 @@ for (const width of [1440, 390])
             : page.getByRole('dialog', { name: 'Annotate selection' });
         const input = container.getByRole('combobox', { name: 'Message', exact: true });
         const action = container.getByRole('button', {
-          name: /^Send(?: · to .+)?$/,
+          name: /^(?:Send(?: · to .+)?|Comment)$/,
           exact: true,
           includeHidden: true,
         });
         // Page rendering does not settle the mounted composer's separate directory read.
         // Exercise that ordering explicitly, then edit only after its ready presentation.
         const hint = container.locator('.annotation-hint');
-        await expect(hint).toHaveText(copy.messageAgentsChecking);
+        await expect(hint).toHaveText(
+          `${copy.recipientCommentOnly} · ${copy.messageAgentsChecking}`,
+        );
         f.releaseDirectory();
-        await expect(hint).toHaveText(copy.messageCommentSend);
+        await expect(hint).toHaveText(
+          `${copy.recipientCommentOnly}${copy.messageNoAgentEnterSend}`,
+        );
         await input.pressSequentially('@');
         await page.getByRole('option').filter({ hasText: '@Draft agent ·' }).click();
         const draft = 'Keep this exact recovery draft. @Draft agent';
@@ -1742,7 +1752,7 @@ for (const width of [1440, 390])
         await expect(action).toBeDisabled();
         if (surface === 'annotation')
           await expect(
-            container.getByRole('button', { name: /^Send(?: · to .+)?$/, exact: true }),
+            container.getByRole('button', { name: /^(?:Send(?: · to .+)?|Comment)$/, exact: true }),
           ).toBeDisabled();
         // The next automatic attempt is admitted by a fresh replacement, held while we look.
         f.resume();
@@ -1778,7 +1788,10 @@ for (const width of [1440, 390])
         const edited = draft.slice(0, 5) + 'X' + draft.slice(selected ? 9 : 5);
         await expect(input).toHaveText(edited);
         if (surface === 'annotation') {
-          const post = container.getByRole('button', { name: /^Send(?: · to .+)?$/, exact: true });
+          const post = container.getByRole('button', {
+            name: /^(?:Send(?: · to .+)?|Comment)$/,
+            exact: true,
+          });
           await expect(post).toBeEnabled();
           const plain = edited.replace(' @Draft agent', '');
           await input.fill(plain);
@@ -1856,7 +1869,7 @@ for (const surface of ['Chat', 'annotation'] as const) {
     await expect(status).not.toContainText(copy.messageAgentsUnavailable);
     await expect(status).not.toContainText(copy.sendOnHold);
     await expect(
-      container.getByRole('button', { name: /^Send(?: · to .+)?$/, exact: true }),
+      container.getByRole('button', { name: /^(?:Send(?: · to .+)?|Comment)$/, exact: true }),
     ).toBeDisabled();
     await expect(input).toHaveText(draft);
     expect(f.sends).toBe(0);
@@ -1879,7 +1892,8 @@ for (const surface of ['Chat', 'annotation'] as const) {
         await scroll.evaluate((node) => {
           node.scrollTop = 0;
         });
-        await container.getByRole('button', { name: copy.annotationClose, exact: true }).focus();
+        await // A new thread's card ends its field's row with Cancel (m3, #7089).
+        container.getByRole('button', { name: copy.commentCancel, exact: true }).focus();
         await page.keyboard.press('Tab');
         await expect(status).toBeFocused();
         // Focus alignment varies by browser; keyboard scrolling must expose the action.
@@ -1983,7 +1997,7 @@ for (const surface of ['Chat', 'annotation'] as const)
     await expect(status.getByRole('link', { name: copy.remoteSettings })).toBeVisible();
     await expect(status).not.toContainText(copy.failureGeneric);
     await expect(
-      container.getByRole('button', { name: /^Send(?: · to .+)?$/, exact: true }),
+      container.getByRole('button', { name: /^(?:Send(?: · to .+)?|Comment)$/, exact: true }),
     ).toBeDisabled();
     await expect(input).toHaveText(draft);
     expect(f.sends).toBe(0);
@@ -1992,7 +2006,8 @@ for (const surface of ['Chat', 'annotation'] as const)
     const shot = (name: string) =>
       page.screenshot({ path: capturePath(`2625-limit-${surface}-${name}.png`) });
     const focusStatus = async () => {
-      await container.getByRole('button', { name: copy.annotationClose, exact: true }).focus();
+      await // A new thread's card ends its field's row with Cancel (m3, #7089).
+      container.getByRole('button', { name: copy.commentCancel, exact: true }).focus();
       await page.keyboard.press('Tab');
       await expect(status).toBeFocused({ timeout: 1000 });
     };
@@ -2126,7 +2141,9 @@ test('an upgraded server shows the update row in the shell bar without covering 
     const panel = page.getByTestId('chat-panel');
     await expect(panel).toBeVisible();
     if (width === 1440) await besideRow();
-    await expectUncovered(panel.getByRole('button', { name: /^Send(?: · to .+)?$/, exact: true }));
+    await expectUncovered(
+      panel.getByRole('button', { name: /^(?:Send(?: · to .+)?|Comment)$/, exact: true }),
+    );
     for (const theme of ['light', 'dark']) {
       await page.evaluate((value) => (document.documentElement.dataset.theme = value), theme);
       await page.screenshot({ path: testInfo.outputPath(`update-chat-${theme}-${width}.png`) });
@@ -2147,7 +2164,9 @@ test('an upgraded server shows the update row in the shell bar without covering 
     const dialog = page.getByRole('dialog', { name: 'Annotate selection' });
     await expect(dialog).toBeVisible();
     if (width === 1440) await besideRow();
-    await expectUncovered(dialog.getByRole('button', { name: /^Send(?: · to .+)?$/, exact: true }));
+    await expectUncovered(
+      dialog.getByRole('button', { name: /^(?:Send(?: · to .+)?|Comment)$/, exact: true }),
+    );
     for (const theme of ['light', 'dark']) {
       await page.evaluate((value) => (document.documentElement.dataset.theme = value), theme);
       await page.screenshot({ path: testInfo.outputPath(`update-annotate-${theme}-${width}.png`) });
@@ -2408,7 +2427,8 @@ test('paired checkpoints precede an authenticated interleaved tail, preserve edi
   await expect(
     page.locator('.page-mobile-title').getByRole('heading', { name: 'Checkpoint', exact: true }),
   ).toBeVisible();
-  await expect(page.getByTestId('comments-panel')).toContainText('No comments yet.');
+  // Comments opens to its cards (#7089); with none, the list says so.
+  await expect(page.getByTestId('comments-list')).toContainText('No comments yet.');
   // No thread yet: the comments mark, not the caught-up check, and a hint the page can follow;
   // the dock draws no 0 while its name still says it (#6731).
   await expect(page.getByTestId('comments-empty')).toContainText(

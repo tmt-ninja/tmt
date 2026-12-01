@@ -107,7 +107,7 @@ async function readSendReceive(s: OpenOwner, label: string) {
   await expect(
     s.page
       .getByTestId('chat-panel')
-      .getByRole('button', { name: /^Send(?: · to .+)?$/, exact: true }),
+      .getByRole('button', { name: /^(?:Send(?: · to .+)?|Comment)$/, exact: true }),
   ).toBeEnabled();
   const ask = await sendChat(s.page, composed);
   await expect.poll(() => s.agent.received().length, { timeout: 60_000 }).toBe(receivedBefore + 1);
@@ -455,7 +455,7 @@ test('connection soak: explicit revoke ends access and cannot dispatch a retaine
       s.page.locator('.tmt-side-panel .discussion-region[data-panel="chat"]'),
     ).toContainText(text.failurePairingRemoved, { timeout: 90_000 });
     await expect(
-      panel.getByRole('button', { name: /^Send(?: · to .+)?$/, exact: true }),
+      panel.getByRole('button', { name: /^(?:Send(?: · to .+)?|Comment)$/, exact: true }),
     ).toBeDisabled();
     await expect(input).toHaveAttribute('contenteditable', 'false');
     await input.press('Enter');

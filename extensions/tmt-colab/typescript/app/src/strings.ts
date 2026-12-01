@@ -402,7 +402,7 @@ export const text = {
     'Names are publisher-provided labels, not proof of identity or permission.',
   messageLabel: 'Message',
   messageCreator: 'Creator',
-  /** The recipient pill: who this message will ask; it opens the agent list to change that. */
+  /** The recipient line's control: who this message will ask; it opens the agent list (m11). */
   recipientCommentOnly: 'Comment only',
   /** Up to two names, then how many more. */
   recipientAsks: (names: readonly string[]) =>
@@ -438,6 +438,8 @@ export const text = {
   annotateBlock: 'Annotate the block',
   threadHeading: 'Thread',
   annotationClose: 'Close annotation',
+  /** A new thread window's send (m3, #7089). */
+  annotationComment: 'Comment',
   messagePlaceholder: 'Write a message…',
   messageUnavailable: 'Sending is unavailable right now.',
   messageAgentsUnavailable: 'Agents are unavailable.',
@@ -449,9 +451,11 @@ export const text = {
   messageComment: 'Posts as a comment.',
   messageCommentOnly: 'Posts as a comment. No agent will be asked.',
   messageAsks: 'Asks {agents}.',
-  /** The helper line under the field: who is asked, or that nobody is, and how to send. */
-  messageAsksSend: 'Asks {agents} · Enter to send',
-  messageCommentSend: 'Comment only, no agent is asked · Enter to send',
+  /** The helper line under the field: who is asked, as a control that changes it, or that nobody
+   * is, and how to send (m11, #7089). */
+  messageSendTo: 'Send to',
+  messageEnterSend: '· Enter to send',
+  messageNoAgentEnterSend: ', no agent is asked · Enter to send',
   messageUnknown: (name: string) => `No agent named @${name}.`,
   messageUnknownComment: 'This posts as a comment.',
   messageAmbiguous: 'Several agents are named {agent}. Choose one.',
@@ -657,6 +661,17 @@ export const text = {
   discussionNext: 'Next',
   discussionClose: 'Close (Esc)',
   discussionPosition: (number: number, total: number) => `${number} / ${total}`,
+  /** Leaves a thread's view for the Comments list (#7089). */
+  discussionBack: 'Back to comments',
+  /** The Comments list as cards (m3, #7089). */
+  threadList: 'Comment threads',
+  threadCardNew: 'New',
+  threadCardBlock: 'A block',
+  threadCardCount: (count: number) => (count === 1 ? '1 message' : `${count} messages`),
+  threadCardReplied: (name: string, count: number) =>
+    `${name} replied · ${count === 1 ? '1 message' : `${count} messages`}`,
+  threadCardResolved: (count: number) =>
+    `Resolved · ${count === 1 ? '1 message' : `${count} messages`}`,
   threadShowInPage: 'Show in the page',
   /** The text equivalent of the dot an agent chip shows while its agent works. */
   agentWorking: 'working',
