@@ -3321,13 +3321,9 @@ fn a_page_of_one_and_a_half_mib_is_replaced_whole_three_times_offline_and_servin
             "--json",
         ]);
         let id = created["pageId"].as_str().unwrap();
-        assert_eq!(pilot.call(&["page", "read", id, "--json"])["source"], first);
-        let mut revisions = vec![
-            pilot.call(&["page", "read", id, "--json"])["revision"]
-                .as_str()
-                .unwrap()
-                .to_owned(),
-        ];
+        let read = pilot.call(&["page", "read", id, "--json"]);
+        assert_eq!(read["source"], first);
+        let mut revisions = vec![read["revision"].as_str().unwrap().to_owned()];
         for seed in 2..=4 {
             let source = varied_source(seed, SIZE);
             fs::write(&file, &source).unwrap();
@@ -13816,43 +13812,56 @@ fn capacity_recovery_accepts_one_local_edit_and_replays_its_receipt() {
         },
         store::Store,
     };
-    for serving in [false, true] {
-        let mut pilot = Pilot::new(None);
+    let offline = Pilot::new(None);
+    let file = offline.root.join("auto-reclaim.html");
+    fs::write(&file, "<p>First source</p>").unwrap();
+    let created = offline.call(&[
+        "page",
+        "create",
+        "--html",
+        "--reason",
+        "Exercise HTML history recovery",
+        "--title",
+        "Automatic reclaim",
+        "--layout",
+        "column",
+        "--file",
+        file.to_str().unwrap(),
+        "--json",
+    ]);
+    let page = created["pageId"].as_str().unwrap();
+    let seed_layout = Layout::existing(&offline.root.join("selected"))
+        .unwrap()
+        .unwrap();
+    // Build a realistic compressed history near the cap with the ordinary offline CLI.
+    let mut random = 0x4567_89ab_cdef_0123_u64;
+    let mut source = String::new();
+    // The first 14 replacements are under 5,000,000 compressed bytes. The next one crosses it.
+    for _ in 0..14 {
+        source = format!("<p>{}</p>", recovery_fixture_text(&mut random, 450_000));
+        fs::write(&file, &source).unwrap();
+        let result = offline.patch_call(page, &["--file", file.to_str().unwrap(), "--json"]);
+        assert!(
+            result["historyReclaimedAtMs"].is_null(),
+            "recovery ran early: {result}"
+        );
+    }
+    let next = format!("<p>{}</p>", recovery_fixture_text(&mut random, 450_000));
+    // The offline CLI processes have exited. Copy the closed database and its
+    // owner key before either mode can mutate them.
+    let live = Pilot::new(None);
+    let live_layout = Layout::open(&live.root.join("selected")).unwrap();
+    for file in ["owner.key", "space.db"] {
+        fs::copy(
+            seed_layout.directory.join(file),
+            live_layout.directory.join(file),
+        )
+        .unwrap();
+    }
+
+    for (serving, mut pilot, layout) in [(false, offline, seed_layout), (true, live, live_layout)] {
         let file = pilot.root.join("auto-reclaim.html");
-        fs::write(&file, "<p>First source</p>").unwrap();
-        let created = pilot.call(&[
-            "page",
-            "create",
-            "--html",
-            "--reason",
-            "Exercise HTML history recovery",
-            "--title",
-            "Automatic reclaim",
-            "--layout",
-            "column",
-            "--file",
-            file.to_str().unwrap(),
-            "--json",
-        ]);
-        let page = created["pageId"].as_str().unwrap();
-        let layout = Layout::existing(&pilot.root.join("selected"))
-            .unwrap()
-            .unwrap();
         let key = Keyring::read(&layout).unwrap();
-        // Build a realistic compressed history near the cap with the ordinary offline CLI.
-        let mut random = 0x4567_89ab_cdef_0123_u64;
-        let mut source = String::new();
-        // The first 14 replacements are under 5,000,000 compressed bytes. The next one crosses it.
-        for _ in 0..14 {
-            source = format!("<p>{}</p>", recovery_fixture_text(&mut random, 450_000));
-            fs::write(&file, &source).unwrap();
-            let result = pilot.patch_call(page, &["--file", file.to_str().unwrap(), "--json"]);
-            assert!(
-                result["historyReclaimedAtMs"].is_null(),
-                "recovery ran early: {result}"
-            );
-        }
-        let next = format!("<p>{}</p>", recovery_fixture_text(&mut random, 450_000));
         if serving {
             // Startup can finish a lossless combine and write the refreshed title on a
             // separate connection. Let that write finish before sampling the recovery fence.
@@ -13860,6 +13869,7 @@ fn capacity_recovery_accepts_one_local_edit_and_replays_its_receipt() {
             wait_for_title_rows(&layout.directory.join("space.db"), 1);
         }
         let before = pilot.call(&["page", "read", page, "--json"]);
+        assert_eq!(before["source"], source);
         let old_revision = before["revision"].as_str().unwrap();
         let intent = || RecoveryIntent {
             space: key.space_id.clone(),
