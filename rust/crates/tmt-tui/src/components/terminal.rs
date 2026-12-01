@@ -119,7 +119,8 @@ pub struct Screen {
     parser: vt100::Parser,
 }
 
-fn dimensions(cols: u16, rows: u16) -> (NonZeroU16, NonZeroU16) {
+/// Converts dimensions in vt100's row-first order, clamping each to at least one.
+fn dimensions(rows: u16, cols: u16) -> (NonZeroU16, NonZeroU16) {
     let rows = NonZeroU16::new(rows).unwrap_or(NonZeroU16::MIN);
     let cols = NonZeroU16::new(cols).unwrap_or(NonZeroU16::MIN);
     (rows, cols)
@@ -128,7 +129,7 @@ fn dimensions(cols: u16, rows: u16) -> (NonZeroU16, NonZeroU16) {
 impl Screen {
     /// An empty screen of `cols` by `rows`; each is at least one.
     pub fn new(cols: u16, rows: u16) -> Self {
-        let (rows, cols) = dimensions(cols, rows);
+        let (rows, cols) = dimensions(rows, cols);
         Self {
             parser: vt100::Parser::new(rows, cols, 0),
         }
@@ -149,7 +150,7 @@ impl Screen {
 
     /// The size in force changed: later output is laid out at this size.
     pub fn resize(&mut self, cols: u16, rows: u16) {
-        let (rows, cols) = dimensions(cols, rows);
+        let (rows, cols) = dimensions(rows, cols);
         self.parser.screen_mut().set_size(rows, cols);
     }
 
