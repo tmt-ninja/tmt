@@ -101,6 +101,17 @@ func compactionReminder(document callerContextDocument, notesBytes *uint64) stri
 func hookStartContext(ctx context.Context, root home.Root, binding core.Binding, session string,
 	probe core.EndpointProbe, compacted bool,
 ) (string, bool) {
+	text, ok := hookStartContextText(ctx, root, binding, session, probe, compacted)
+	if !ok {
+		return "", false
+	}
+	encoded := encodeHookContext(text)
+	return encoded, encoded != ""
+}
+
+func hookStartContextText(ctx context.Context, root home.Root, binding core.Binding, session string,
+	probe core.EndpointProbe, compacted bool,
+) (string, bool) {
 	read := func() (*core.CallerContextSnapshot, bool) {
 		snapshot, err := storage.ReadCallerContext(ctx, root, binding.EndpointKey(), uint64(wallClock{}.NowMs()))
 		if err != nil || snapshot == nil || snapshot.Binding.ID != binding.ID ||
@@ -126,8 +137,7 @@ func hookStartContext(ctx context.Context, root home.Root, binding core.Binding,
 	if !ok || after.Binding.ID != before.Binding.ID || !reflect.DeepEqual(after.Binding.Session, before.Binding.Session) {
 		return "", false
 	}
-	encoded := encodeHookContext(text)
-	return encoded, encoded != ""
+	return text, true
 }
 
 // unboundHookContext is native context_command::unbound_text, encoded.

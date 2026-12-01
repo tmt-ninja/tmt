@@ -69,6 +69,8 @@ type BindingRepo interface {
 	CanClosePane(expected core.Binding, observedAtMs uint64) (bool, error)
 	ObserveLaunchActivity(LaunchActivityObservation) (bool, error)
 	ObserveCodexHook(CodexHookObservation) (bool, error)
+	ReadAgyHookTarget(core.EndpointKey) (*AgyHookTarget, error)
+	ObserveAgyStartup(AgyStartupObservation) (bool, error)
 	ReadPiHookTarget(core.EndpointKey) (*PiHookTarget, error)
 	ObservePiHook(PiHookObservation) (bool, error)
 	ObservePiActivity(PiActivityObservation) (bool, error)
@@ -106,6 +108,23 @@ type CodexHookObservation struct {
 	Kind                 core.CodexHookKind
 	Mode                 core.ResumeRuntimeMode
 	ObservedAtMs         uint64
+}
+
+// AgyHookTarget freezes the full binding and current and retained preferences
+// before the caller verifies the independent tmux provider process.
+type AgyHookTarget struct {
+	Binding                core.Binding
+	PreferencesFingerprint string
+}
+
+// AgyStartupObservation is an independently proved first bound SessionStart.
+// The caller submits it in Store.Write and false leaves storage unchanged.
+type AgyStartupObservation struct {
+	Target       AgyHookTarget
+	Runtime      core.ProcessIncarnation
+	Session      string
+	Model        *string
+	ObservedAtMs uint64
 }
 
 // PiHookTarget captures the binding and its current and retained preferences

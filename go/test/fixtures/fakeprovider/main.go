@@ -116,20 +116,32 @@ func runAgyDigestFixture(dir, executable string) error {
 	input := bufio.NewScanner(os.Stdin)
 	for input.Scan() {
 		stage := input.Text()
+		binary := executable
+		args := []string{"__digest-hook", "agy", "--discover-launch"}
+		const session = "agy-fixture-session"
+		var body string
 		switch stage {
 		case "quit":
 			return nil
-		case "digest", "repeat", "drift":
+		case "startup", "native-startup":
+			if stage == "native-startup" {
+				binary = os.Getenv("TMT_GO_AGY_NATIVE_ORACLE")
+				if !privateReplyExecutable(binary) {
+					return errors.New("fake Antigravity requires an explicit native oracle")
+				}
+			}
+			args = []string{"__hook", "agy"}
+			body = `{"conversationId":"` + session + `","hookEventName":"SessionStart","modelName":"Gemini 2.5 Pro (High)"}`
+		case "digest", "repeat":
+			body = `{"conversationId":"` + session + `","executionNum":1,"fullyIdle":true}`
+		case "drift":
+			body = `{"conversationId":"other-session","executionNum":1,"fullyIdle":true}`
 		default:
 			return fmt.Errorf("unknown fake Antigravity stage %q", stage)
 		}
-		session := "agy-fixture-session"
-		if stage == "drift" {
-			session = "other-session"
-		}
 		ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
-		command := exec.CommandContext(ctx, executable, "__digest-hook", "agy", "--discover-launch")
-		command.Stdin = strings.NewReader(fmt.Sprintf(`{"conversationId":%q,"executionNum":1,"fullyIdle":true}`, session))
+		command := exec.CommandContext(ctx, binary, args...)
+		command.Stdin = strings.NewReader(body)
 		output, err := command.CombinedOutput()
 		cancel()
 		if err != nil {

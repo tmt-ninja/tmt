@@ -76,7 +76,7 @@ func (app application) runHook(ctx context.Context, root home.Root, inv invocati
 		return hookReport{}
 	}
 	provider := inv.operands[0]
-	if provider != "claude" && provider != "codex" && provider != "pi" {
+	if provider != "claude" && provider != "codex" && provider != "pi" && provider != "agy" {
 		return hookReport{}
 	}
 	raw, _ := app.caller.lookup(hookLaunchEnv)
@@ -116,6 +116,9 @@ func (app application) dispatchHook(ctx context.Context, root home.Root, inv inv
 			return codexHookReport{}
 		}
 		return hookReport{}
+	}
+	if provider == "agy" {
+		return app.runAgyStartupHook(ctx, root, body, ok)
 	}
 	if provider == "pi" {
 		var scope *hookCoordinates

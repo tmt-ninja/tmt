@@ -383,6 +383,10 @@ func (r bindingRows) rememberLaunch(identity core.IdentityID, driver core.Driver
 	if stored.session == nil || stored.mode == nil {
 		return errors.New("pending launch is missing its session")
 	}
+	return r.rememberDriverSession(identity, driver, *stored.mode, *stored.session, stored.driverState, stored.version)
+}
+
+func (r bindingRows) rememberDriverSession(identity core.IdentityID, driver core.DriverName, mode, session string, document *string, version *uint16) error {
 	if err := r.retainOtherLaunchDriver(identity, driver); err != nil {
 		return err
 	}
@@ -398,7 +402,7 @@ func (r bindingRows) rememberLaunch(identity core.IdentityID, driver core.Driver
 			preferred_harness = excluded.preferred_harness, remembered_harness = excluded.remembered_harness,
 			runtime_mode = excluded.runtime_mode, provider_session_id = excluded.provider_session_id,
 			driver_state = excluded.driver_state, driver_state_version = excluded.driver_state_version,
-			stale_at_ms = NULL, resume_pending_at_ms = NULL`, identity, driver, *stored.mode, *stored.session, stored.driverState, stored.version)
+			stale_at_ms = NULL, resume_pending_at_ms = NULL`, identity, driver, mode, session, document, version)
 	return err
 }
 

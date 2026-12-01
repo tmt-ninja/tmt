@@ -1147,7 +1147,7 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
     subprocess and debug build run slower than Go's in-process callback, so
     under heavy load native can spend its budget first. Rerun 3/3 pass under
     race. Same one-rerun rule.
-  - Handed to CLI-29: Agy has no Go `__hook` entry; native first rebinds a
+  - Handed to CLI-29: Agy now has bound-only Go `__hook` startup; native first rebinds a
     saved identity that remembers the started session (`bind_remembered`
     via `context_by_remembered_session`) before the hint, which Go does not
     port; callback stderr diagnostics still differ for unverified callers.
@@ -1767,8 +1767,15 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   `TestAgyStartupMatchesNativeShapeAndModel` pins unnamed SessionStart,
   first-invocation Resumed decoding, native model normalization and shape
   exclusions. Native dispatch still routes PreInvocation through the prompt
-  handler before its lifecycle fallback. Exact bound-only SessionStart
-  admission and provider context are next.
+  handler before its lifecycle fallback. For an existing empty, unowned
+  tmux binding, `__hook agy` now proves the actual main provider ancestry
+  and rechecks its placement and incarnation before the IMMEDIATE binding
+  and current/retained preference CAS. `TestPrivateAgyStartupMatchesNative`
+  pairs the native `injectSteps` context and stored binding and preference
+  bytes on the same private pane, normalizing only the observed timestamp.
+  Forged ancestry and stale binding/current/retained fences grant no write.
+  Managed and replacement startup, unbound remembered rebinding and hint,
+  PreInvocation, ordinary Stop, tools/forms and PTY remain open.
 - [ ] `CLI-30` Compose `api` over its stdio server and typed operations.
   Handoff. API is delegated to go-4. Use that section for pending wire operations and keep CLI registration shared.
 - [x] `CLI-32` Compose durable `room send` and `room broadcast` over the frozen roster and immutable receipt.
