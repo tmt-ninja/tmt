@@ -160,7 +160,20 @@ func (app application) runExtensionUpgrade(ctx context.Context, inv invocation, 
 	if inv.has("to") && (unpin || exact == "") {
 		return fail("USAGE_ERROR", "Select a valid exact version or unpin, not both.", 1)
 	}
-	accepted, failure := app.extensionWriteConsent(inv, stderr, "Update the "+name+" extension")
+	prefix := inv.options["prefix"]
+	if !inv.has("prefix") {
+		var err error
+		prefix, err = remoteInstallPrefix()
+		if err != nil {
+			return fail("EXTENSION_UPGRADE_FAILED", err.Error(), 1)
+		}
+	}
+	var affects []install.ExtensionAffectedUse
+	if exact != "" {
+		affects = extensionAffects(prefix, name, exact)
+	}
+	question := "Update the " + name + " extension" + extensionAffectsWarning(affects)
+	accepted, failure := app.extensionWriteConsent(inv, stderr, question)
 	if failure != nil {
 		return publish(stdout, stderr, failure, inv.json)
 	}
@@ -169,14 +182,6 @@ func (app application) runExtensionUpgrade(ctx context.Context, inv invocation, 
 	}
 	if err := ctx.Err(); err != nil {
 		return fail("EXTENSION_UPGRADE_FAILED", "Extension update interrupted before activation.", 130)
-	}
-	prefix := inv.options["prefix"]
-	if !inv.has("prefix") {
-		var err error
-		prefix, err = remoteInstallPrefix()
-		if err != nil {
-			return fail("EXTENSION_UPGRADE_FAILED", err.Error(), 1)
-		}
 	}
 	channel := release.NativeChannel(strings.ToLower(inv.options["channel"]))
 	if inv.has("channel") && channel != release.NativeAlpha && channel != release.NativeStable {
@@ -204,8 +209,27 @@ func (app application) runExtensionUpgrade(ctx context.Context, inv invocation, 
 		return fail(code, err.Error()+" Inspect with: "+flavor.Binary+" extension ls", 1)
 	}
 	report := localExtensionInstallReport{product: name, executable: result.Executable, version: result.Version,
-		upgrade: true, changed: result.Changed, pinnedUpgrade: result.SkippedPinned}
+		upgrade: true, changed: result.Changed, pinnedUpgrade: result.SkippedPinned, affects: affects}
 	return publish(stdout, stderr, report, inv.json)
+}
+
+func extensionAffects(prefix, target, replacement string) []install.ExtensionAffectedUse {
+	var affects []install.ExtensionAffectedUse
+	for _, owner := range officialExtensions {
+		affects = append(affects, install.AffectedExtensionUses(prefix, owner.name, target, replacement)...)
+	}
+	return affects
+}
+
+func extensionAffectsWarning(affects []install.ExtensionAffectedUse) string {
+	if len(affects) == 0 {
+		return ""
+	}
+	names := make([]string, 0, len(affects))
+	for _, use := range affects {
+		names = append(names, use.Extension+"'s "+use.Label)
+	}
+	return ". This stops " + strings.Join(names, ", ") + " from working"
 }
 
 type localExtensionInstallReport struct {
@@ -213,14 +237,19 @@ type localExtensionInstallReport struct {
 	retained                                  *string
 	product, executable, version, offer, hint string
 	skills                                    []string
+	affects                                   []install.ExtensionAffectedUse
 }
 
 func (r localExtensionInstallReport) ExitStatus() int            { return 0 }
 func (r localExtensionInstallReport) HumanStream() output.Stream { return output.Stdout }
 func (r localExtensionInstallReport) JSON() any {
 	if r.upgrade {
-		return map[string]any{"extension": r.product, "installed": true, "changed": r.changed,
+		document := map[string]any{"extension": r.product, "installed": true, "changed": r.changed,
 			"version": r.version, "executable": r.executable, "skippedPinned": r.pinnedUpgrade}
+		if len(r.affects) != 0 {
+			document["affects"] = r.affects
+		}
+		return document
 	}
 	if r.repair {
 		return map[string]any{"extension": r.product, "installed": true, "changed": r.changed, "version": r.version,

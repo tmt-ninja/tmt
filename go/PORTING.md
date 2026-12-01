@@ -1890,9 +1890,14 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   refuses rather than creating any new entry. Trial refuses before touching
   the prefix. Private tests pin repeat and partial-missing removal, foreign
   and substituted entries, contention, and the retained tree. The guarded
-  native fixture confirms matched deactivation and replay. CLI rm, including
-  owned skill removal and affects reporting, and post-upgrade notices remain
-  open.
+  native fixture confirms matched deactivation and replay. Native
+  `uses.rs::affected` maps to the shared verified declaration and availability
+  readers, iterated in CLI product and declaration order. The read-only
+  projection powers the exact-upgrade consent warning and is ready for CLI rm.
+  `TestExtensionAffectsNamesOnlyCurrentlyWorkingFeatures` ports the missing,
+  removal and exact-minimum cases and compares ordered affects with native rm
+  on a private prefix. CLI rm and owned skill removal, and post-upgrade notices
+  remain open.
 - [ ] `CLI-42` Compose driver approval, removal and registry verification for `driver ls` and host routing.
   Read-only `driver ls` inventories recorded host and runtime approvals and
   checks the fixed path and digest. Native `driver_command.rs::list_approved`

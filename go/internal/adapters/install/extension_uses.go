@@ -167,6 +167,42 @@ func CheckExtensionUse(prefix, caller, feature string) (ExtensionUseStatus, erro
 	return ExtensionUseStatus{}, &ExtensionUseUndeclared{fmt.Sprintf("%s declares no optional use named %s.", caller, feature)}
 }
 
+// ExtensionAffectedUse identifies one currently working optional feature
+// that would stop working after the selected change.
+type ExtensionAffectedUse struct {
+	Extension string `json:"extension"`
+	Feature   string `json:"feature"`
+	Label     string `json:"label"`
+}
+
+// AffectedExtensionUses ports native uses.rs::affected for one declaring
+// extension. An empty replacement denotes removal.
+func AffectedExtensionUses(prefix, owner, target, replacement string) []ExtensionAffectedUse {
+	if owner == target || !officialExtension(owner) || !officialExtension(target) {
+		return nil
+	}
+	var next extensionVersion
+	if replacement != "" {
+		version, ok := parseExtensionVersion(replacement)
+		if !ok {
+			return nil
+		}
+		next = version
+	}
+	receipt, err := inspectExtensionReceipt(prefix, owner)
+	if err != nil {
+		return nil
+	}
+	var affected []ExtensionAffectedUse
+	for _, use := range receipt.declaration.Uses {
+		if use.Extension == target && (replacement == "" || next.compareMinimum(use.minimum) < 0) &&
+			installedExtensionUse(prefix, use).Available {
+			affected = append(affected, ExtensionAffectedUse{Extension: owner, Feature: use.Feature, Label: use.Label})
+		}
+	}
+	return affected
+}
+
 type extensionVersion struct {
 	numbers [3]uint64
 	pre     []string

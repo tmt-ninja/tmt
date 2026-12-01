@@ -21,6 +21,8 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/adapters/install"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/release"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
+	"github.com/tmt-ninja/tmt/go/internal/ports"
+	"github.com/tmt-ninja/tmt/go/test/clitest"
 )
 
 func blockPublishedExtensionTransportForTests() {
@@ -131,22 +133,32 @@ func TestFreshLocalExtensionInstallRequiresConsentBeforeAcquisition(t *testing.T
 
 func privateOpsExtensionArchive(t *testing.T, name, target, version, requiresCLI string) (manifest, archive []byte) {
 	t.Helper()
+	var declaration string
+	if requiresCLI != "" {
+		declaration = fmt.Sprintf(`{"version":1,"uses":[],"requiresCli":%q}`, requiresCLI)
+	}
+	return privateExtensionArchive(t, "ops", name, target, version, declaration)
+}
+
+func privateExtensionArchive(t *testing.T, product, name, target, version, declaration string) (manifest, archive []byte) {
+	t.Helper()
+	binary := "tmt-" + product
 	archiveRoot := strings.TrimSuffix(name, ".tar.gz")
 	var payload bytes.Buffer
 	gz := gzip.NewWriter(&payload)
 	tarball := tar.NewWriter(gz)
 	assets := []map[string]string{}
-	leaves := []string{"tmt-ops", "LICENSE", "NATIVE-INSTALL.md", "THIRD-PARTY-NOTICES.txt"}
-	if requiresCLI != "" {
+	leaves := []string{binary, "LICENSE", "NATIVE-INSTALL.md", "THIRD-PARTY-NOTICES.txt"}
+	if declaration != "" {
 		leaves = append(leaves, "TMT-USES.json")
 	}
 	for _, leaf := range leaves {
 		body, mode := []byte("private extension fixture"), int64(0644)
 		switch leaf {
-		case "tmt-ops":
+		case binary:
 			body, mode = []byte("#!/bin/sh\nexit 49\n"), 0755
 		case "TMT-USES.json":
-			body = []byte(fmt.Sprintf(`{"version":1,"uses":[],"requiresCli":%q}`, requiresCLI))
+			body = []byte(declaration)
 		}
 		if err := tarball.WriteHeader(&tar.Header{Name: archiveRoot + "/" + leaf, Size: int64(len(body)), Mode: mode}); err != nil {
 			t.Fatal(err)
@@ -167,7 +179,7 @@ func privateOpsExtensionArchive(t *testing.T, name, target, version, requiresCLI
 			"kind": "executable-zip", "name": name, "target_triples": []string{target},
 			"checksums": map[string]string{"sha256": fmt.Sprintf("%x", sha256.Sum256(payload.Bytes()))}, "assets": assets,
 		}},
-		"releases": []map[string]any{{"app_name": "tmt-ops", "app_version": version, "artifacts": []string{name}}},
+		"releases": []map[string]any{{"app_name": binary, "app_version": version, "artifacts": []string{name}}},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -811,4 +823,108 @@ func TestPublishedExtensionRepairRequiresExactRecordedSource(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestExtensionAffectsNamesOnlyCurrentlyWorkingFeatures(t *testing.T) {
+	if flavor.Trial {
+		t.Skip("trial refuses extension publication")
+	}
+	world := t.TempDir()
+	prefix := filepath.Join(world, "prefix")
+	target, ok := release.NativeTarget(runtime.GOOS, runtime.GOARCH)
+	if !ok {
+		t.Fatal("unsupported fixture target")
+	}
+	publishFixture := func(product, version, declaration string) {
+		t.Helper()
+		inputs := t.TempDir()
+		name := "tmt-" + product + "-" + target + ".tar.gz"
+		manifest, archive := privateExtensionArchive(t, product, name, target, version, declaration)
+		manifestPath, archivePath := filepath.Join(inputs, "manifest.json"), filepath.Join(inputs, name)
+		for path, body := range map[string][]byte{manifestPath: manifest, archivePath: archive} {
+			if err := os.WriteFile(path, body, 0600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if _, err := install.InstallLocalExtension(t.Context(), product, prefix, archivePath, manifestPath, release.NativeAlpha, Version); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// Native uses_tests::removal_and_exact_versions_name_only_features_that_stop_working,
+	// extended to pin product/declaration order and ignore an already unavailable use.
+	publishFixture("colab", "0.1.0-alpha.2", `{"version":1,"uses":[
+		{"feature":"browser-access","label":"Browser access","extension":"remote","requires":">=0.1.0-alpha.1"}
+	]}`)
+	if got := extensionAffects(prefix, "remote", ""); len(got) != 0 {
+		t.Fatalf("missing Remote affects = %+v", got)
+	}
+	publishFixture("remote", "0.1.0-alpha.2", "")
+	want := []install.ExtensionAffectedUse{{Extension: "colab", Feature: "browser-access", Label: "Browser access"}}
+	for _, tc := range []struct {
+		target, replacement string
+		want                []install.ExtensionAffectedUse
+	}{
+		{"remote", "", want},
+		{"remote", "0.1.0-alpha.0", want},
+		{"remote", "0.1.0-alpha.1", nil},
+		{"remote", "0.1.0", nil},
+		{"remote", "bad-version", nil},
+		{"ops", "", nil},
+	} {
+		if got := extensionAffects(prefix, tc.target, tc.replacement); !slices.Equal(got, tc.want) {
+			t.Fatalf("affects %q %q = %+v, want %+v", tc.target, tc.replacement, got, tc.want)
+		}
+	}
+	publishFixture("ops", "0.1.0-alpha.2", `{"version":1,"uses":[
+		{"feature":"second-by-name","label":"First declaration","extension":"remote","requires":">=0.1.0-alpha.1"},
+		{"feature":"first-by-name","label":"Second declaration","extension":"remote","requires":">=0.1.0-alpha.1"},
+		{"feature":"unavailable","label":"Unavailable","extension":"remote","requires":">=0.1.0-alpha.3"}
+	]}`)
+	ordered := append([]install.ExtensionAffectedUse{
+		{Extension: "ops", Feature: "second-by-name", Label: "First declaration"},
+		{Extension: "ops", Feature: "first-by-name", Label: "Second declaration"},
+	}, want...)
+	if got := extensionAffects(prefix, "remote", ""); !slices.Equal(got, ordered) {
+		t.Fatalf("ordered affects = %+v, want %+v", got, ordered)
+	}
+	pointer := filepath.Join(prefix, "lib", "tmt-remote", "current")
+	before, err := os.Lstat(pointer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	app := application{}
+	var stdout, stderr bytes.Buffer
+	args := []string{"extension", "upgrade", "remote", "--prefix", prefix, "--to=0.1.0-alpha.0", "--json"}
+	code := app.run(t.Context(), args, &stdout, &stderr)
+	wantWarning := "Update the remote extension. This stops ops's First declaration, ops's Second declaration, colab's Browser access from working"
+	if code != 1 || !strings.Contains(stdout.String(), "EXTENSION_CONSENT_REQUIRED") ||
+		!strings.Contains(stdout.String(), wantWarning) || stderr.Len() != 0 {
+		t.Fatalf("exact upgrade consent = %d %s %s", code, &stdout, &stderr)
+	}
+	if live, err := os.Lstat(pointer); err != nil || !os.SameFile(before, live) {
+		t.Fatalf("impact preview changed the activation (%v)", err)
+	}
+
+	t.Run("native removal projection", func(t *testing.T) {
+		native := os.Getenv("TMT_GO_PARITY_NATIVE")
+		if native == "" {
+			t.Skip("no explicit native tmt parity executable")
+		}
+		out, err := clitest.RunSpec(t.Context(), ports.ProcessSpec{
+			Path: native, Dir: world, Timeout: 8 * time.Second, MaxOut: 32 << 10,
+			Args: []string{"extension", "rm", "remote", "--prefix", prefix, "--yes", "--json"},
+			Env: []string{"HOME=" + filepath.Join(world, "home"), "TMT_HOME=" + filepath.Join(world, "core"),
+				"TMT_GO_HOME=" + filepath.Join(world, "go"), "TMUX_TMPDIR=" + filepath.Join(world, "tmux")},
+		})
+		var report struct {
+			Affects []install.ExtensionAffectedUse
+		}
+		if err != nil || out.ExitCode != 0 || json.Unmarshal(out.Stdout, &report) != nil || !slices.Equal(report.Affects, ordered) {
+			t.Fatalf("native removal affects = %d %s %s (%v)", out.ExitCode, out.Stdout, out.Stderr, err)
+		}
+		if got := extensionAffects(prefix, "remote", ""); len(got) != 0 {
+			t.Fatalf("removed Remote affects = %+v", got)
+		}
+	})
 }
