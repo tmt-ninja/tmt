@@ -409,7 +409,7 @@ fn reply_capture(
     Err(correlation
         .error(
             "REPLY_CAPTURE_UNAVAILABLE",
-            &format!(
+            format!(
                 "{} runs {driver}, whose reply TMT records from its turn-end hook, and that hook is not installed. Nothing was sent.",
                 correlation.target
             ),
