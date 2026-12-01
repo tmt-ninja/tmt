@@ -60,7 +60,9 @@ func InspectExtensionUpgradePrefetch(prefix, product, previous, selected string)
 	if flavor.Trial || !officialExtension(product) || prefix == "" {
 		return release.ExtensionArchiveRequest{}, nil
 	}
-	current, err := observeExtensionSlot(prefix, product, "tmt-"+product, extensionSlotOptions{missingLockOK: true})
+	current, err := observeExtensionSlot(prefix, product, "tmt-"+product, extensionSlotOptions{
+		missingCommandOK: true, missingLockOK: true,
+	})
 	if err != nil || current.receipt.versionText != previous || current.receipt.pinned != nil {
 		return release.ExtensionArchiveRequest{}, nil
 	}
@@ -101,14 +103,22 @@ func upgradePublishedExtension(ctx context.Context, product, prefix, exact strin
 	binary := "tmt-" + product
 	command := filepath.Join(prefix, "bin", binary)
 	current := filepath.Join(prefix, "lib", binary, "current")
-	if target, err := os.Readlink(command); err != nil || target != localExtensionCommandTarget(binary) {
+	link, linkErr := os.Readlink(command)
+	missingCommand := frozen != nil && errors.Is(linkErr, os.ErrNotExist)
+	if missingCommand {
+		if _, err := os.Lstat(current); errors.Is(err, os.ErrNotExist) {
+			return result, ErrExtensionNotInstalled
+		}
+	} else if linkErr != nil || link != localExtensionCommandTarget(binary) {
 		if err := requireFreshExtensionSlot(current, command); err != nil {
 			return result, err
 		}
 		return result, ErrExtensionNotInstalled
 	}
 	// Verified pinned or lagging releases do not need a writer lock.
-	expected, err := observeExtensionSlot(prefix, product, binary, extensionSlotOptions{missingLockOK: true})
+	expected, err := observeExtensionSlot(prefix, product, binary, extensionSlotOptions{
+		missingCommandOK: missingCommand, missingLockOK: true,
+	})
 	if err != nil {
 		return result, &LocalExtensionSlotConflict{err.Error()}
 	}

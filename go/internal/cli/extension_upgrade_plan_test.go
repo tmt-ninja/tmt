@@ -557,6 +557,10 @@ func TestExtensionUpgradeApplyBindsPredecessorAndFrozenTarget(t *testing.T) {
 		t.Fatalf("same-byte receipt replacement did not fence publication: %s", got)
 	}
 	drift = nil
+	// The approved worker can recover this exact command leaf after planning.
+	if err := os.Remove(command); err != nil {
+		t.Fatal(err)
+	}
 	got := run(approved, 0, "--progress")
 	// Native native_progress.rs::child serializes this complete apply sequence.
 	size := len(archive)

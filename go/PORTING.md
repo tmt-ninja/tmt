@@ -2352,13 +2352,16 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   Handoff. Legacy protocol 1/2 and PR handoffs, Pi and Herdr refresh
   follow-ups and former-skill retirement remain. Review legacy name and global
   root resolution with the home owner before adding ordinary-open fallback.
-- [ ] `CLI-48a` Recover a missing extension command link for a matching
-  installed-upgrade predecessor. The current shared updater refuses the
-  partial install. Native `native_install/publication.rs::check_links`
-  admits an absent command link and `ensure_links` restores it during
-  activation. The hidden v2 worker already maps stale or pinned retained
-  receipts to the native refusal. Next, review exact link publication
-  under the existing product lock, with a private native comparison.
+- [x] `CLI-48a`. The frozen installed-upgrade worker verifies the exact
+  unpinned predecessor even when its command leaf is absent. It rechecks
+  the predecessor and leaf under the product lock, then inserts only the
+  managed relative symlink and syncs the bin directory in activation
+  finalization. Native publication.rs check_links and ensure_links supply
+  the model. TestFrozenExtensionUpgradeRestoresOnlyExactMissingCommand
+  pins equal and newer versions, a foreign leaf, and lock-time drift.
+  A private Rust install_product probe with the same synthetic Ops
+  versions checked link target, generation count, and retained bytes.
+  The ordinary inventory still identifies partial installs as such.
 - [ ] `CLI-49` Compose internal allowance, consumption, flush and Digest callbacks.
   Claude `__allowance` follows native `allowance_command.rs` and
   `drivers/claude/allowance.rs::push`. The owned Stop and setup opt-out

@@ -507,6 +507,7 @@ func activateExtensionReplacement(ctx context.Context, expected *localExtensionS
 	var result LocalExtensionInstallation
 	namespace := filepath.Join(expected.prefix, "lib", binary)
 	path := filepath.Join(expected.prefix, "bin", binary)
+	command := expected.entries[path]
 	root, err := os.OpenRoot(expected.prefix)
 	if err != nil {
 		return result, err
@@ -533,7 +534,9 @@ func activateExtensionReplacement(ctx context.Context, expected *localExtensionS
 	lockPath := filepath.Join(namespace, "install.lock")
 	flags := os.O_RDWR
 	if expected.entries[lockPath] == nil {
-		live, err := observeExtensionSlot(expected.prefix, product, binary, extensionSlotOptions{missingLockOK: true})
+		live, err := observeExtensionSlot(expected.prefix, product, binary, extensionSlotOptions{
+			missingCommandOK: command == nil, missingLockOK: true,
+		})
 		if err != nil || !expected.matches(live) {
 			return result, errNativeReleaseChanged
 		}
@@ -557,7 +560,7 @@ func activateExtensionReplacement(ctx context.Context, expected *localExtensionS
 		return result, errNativeReleaseChanged
 	}
 	confirm := func() error {
-		live, err := observeLocalExtensionSelection(expected.prefix, product, binary)
+		live, err := observeExtensionSlot(expected.prefix, product, binary, extensionSlotOptions{missingCommandOK: command == nil})
 		if err != nil {
 			return err
 		}
@@ -587,8 +590,19 @@ func activateExtensionReplacement(ctx context.Context, expected *localExtensionS
 			return errNativeReleaseChanged
 		}
 		live, err := os.Lstat(filepath.Dir(path))
-		if err != nil || !os.SameFile(live, held) || !sameNativeStageEntry(bin, binary, expected.entries[path]) {
+		if err != nil || !os.SameFile(live, held) {
 			return errNativeReleaseChanged
+		}
+		target := localExtensionCommandTarget(binary)
+		if err := confirmExtensionLink(bin, binary, target, command); err != nil {
+			return err
+		}
+		// Native ensure_links creates an absent leaf in place. Symlink is
+		// exclusive, so an entry that arrives after the check stays intact.
+		if command == nil {
+			if err := bin.Symlink(target, binary); err != nil {
+				return err
+			}
 		}
 		return syncNativeDirectory(bin, ".")
 	}
