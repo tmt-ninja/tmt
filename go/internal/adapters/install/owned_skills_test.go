@@ -5,7 +5,9 @@ package install
 import (
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/skills"
@@ -89,5 +91,35 @@ func TestOwnedSkillForceBacksUpTheLinkAndRemovalKeepsChangedEntries(t *testing.T
 	}
 	if body, err := os.ReadFile(outside); err != nil || string(body) != "private fixture" {
 		t.Fatalf("linked ledger body = %q, %v", body, err)
+	}
+}
+
+func TestSkillPublicationRootsContainmentIsReadOnly(t *testing.T) {
+	world := t.TempDir()
+	user := filepath.Join(world, "home")
+	if err := os.Mkdir(user, 0700); err != nil {
+		t.Fatal(err)
+	}
+	alias := filepath.Join(world, "alias")
+	if err := os.Symlink(user, alias); err != nil {
+		t.Fatal(err)
+	}
+	before := snapshotExtensionPrefix(t, world)
+	for _, tc := range []struct {
+		global string
+		refuse bool
+	}{
+		{global: user},
+		{global: filepath.Join(user, "absent", "state")},
+		{global: filepath.Join(alias, "absent", "state")},
+		{global: filepath.Join(world, "home-other", "state"), refuse: true},
+	} {
+		err := EnsureSkillPublicationRoots(tc.global, user)
+		if (err != nil) != tc.refuse || err != nil && !strings.Contains(err.Error(), "outside HOME") {
+			t.Fatalf("root %s refusal = %v, want %v", tc.global, err, tc.refuse)
+		}
+	}
+	if after := snapshotExtensionPrefix(t, world); !reflect.DeepEqual(before, after) {
+		t.Fatal("root preflight changed private files")
 	}
 }

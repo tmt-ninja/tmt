@@ -143,7 +143,7 @@ func privateOpsExtensionArchive(t *testing.T, name, target, version, requiresCLI
 	return privateExtensionArchive(t, "ops", name, target, version, declaration)
 }
 
-func privateExtensionArchive(t *testing.T, product, name, target, version, declaration string) (manifest, archive []byte) {
+func privateExtensionArchive(t *testing.T, product, name, target, version, declaration string, skillTrees ...map[string]string) (manifest, archive []byte) {
 	t.Helper()
 	binary := "tmt-" + product
 	archiveRoot := strings.TrimSuffix(name, ".tar.gz")
@@ -155,6 +155,14 @@ func privateExtensionArchive(t *testing.T, product, name, target, version, decla
 	if declaration != "" {
 		leaves = append(leaves, "TMT-USES.json")
 	}
+	contents := map[string]string{}
+	for _, tree := range skillTrees {
+		maps.Copy(contents, tree)
+	}
+	leaves = append(leaves, slices.Sorted(maps.Keys(contents))...)
+	if len(contents) != 0 {
+		assets = append(assets, map[string]string{"path": "skills"})
+	}
 	for _, leaf := range leaves {
 		body, mode := []byte("private extension fixture"), int64(0644)
 		switch leaf {
@@ -162,6 +170,10 @@ func privateExtensionArchive(t *testing.T, product, name, target, version, decla
 			body, mode = []byte("#!/bin/sh\nexit 49\n"), 0755
 		case "TMT-USES.json":
 			body = []byte(declaration)
+		default:
+			if content, exists := contents[leaf]; exists {
+				body = []byte(content)
+			}
 		}
 		if err := tarball.WriteHeader(&tar.Header{Name: archiveRoot + "/" + leaf, Size: int64(len(body)), Mode: mode}); err != nil {
 			t.Fatal(err)
@@ -169,7 +181,9 @@ func privateExtensionArchive(t *testing.T, product, name, target, version, decla
 		if _, err := tarball.Write(body); err != nil {
 			t.Fatal(err)
 		}
-		assets = append(assets, map[string]string{"path": leaf})
+		if !strings.HasPrefix(leaf, "skills/") {
+			assets = append(assets, map[string]string{"path": leaf})
+		}
 	}
 	if err := tarball.Close(); err != nil {
 		t.Fatal(err)
@@ -1188,4 +1202,157 @@ func snapshotInstallFixture(t *testing.T, world string) map[string]installFixtur
 		t.Fatal(err)
 	}
 	return entries
+}
+
+func TestExtensionExplicitSkillsUsesOwnedPublisher(t *testing.T) {
+	if flavor.Trial {
+		t.Skip("trial extension installation is covered separately")
+	}
+	for _, test := range []string{"exact", "no consent", "split roots", "unmanaged target"} {
+		t.Run(test, func(t *testing.T) {
+			world, err := filepath.EvalSymlinks(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			env := installProviderFixture(t, world)
+			env["TMT_HOME"] = filepath.Join(world, "native-state")
+			env["TMT_GO_HOME"] = filepath.Join(world, "go-state")
+			global := filepath.Join(env["HOME"], "state")
+			if test == "split roots" {
+				global = filepath.Join(world, "outside-state")
+			}
+			env[flavor.EnvHome] = global
+			for key, value := range env {
+				t.Setenv(key, value)
+			}
+			prefix := filepath.Join(world, "fresh-prefix")
+			target, ok := release.NativeTarget(runtime.GOOS, runtime.GOARCH)
+			if !ok {
+				t.Fatal("unsupported archive target")
+			}
+			name := "tmt-ops-" + target + ".tar.gz"
+			manifest, archive := privateExtensionArchive(t, "ops", name, target, "1.2.3-alpha.4", "",
+				map[string]string{"skills/ops-test/SKILL.md": "private bundled skill\n"})
+			manifestPath, archivePath := filepath.Join(world, "manifest.json"), filepath.Join(world, name)
+			for path, bytes := range map[string][]byte{manifestPath: manifest, archivePath: archive} {
+				if err := os.WriteFile(path, bytes, 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			skill := filepath.Join(env["HOME"], ".agents", "skills", "ops-test")
+			if test == "unmanaged target" {
+				if err := os.MkdirAll(skill, 0700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(skill, "SKILL.md"), []byte("private unmanaged skill"), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			app := application{}
+			args := []string{"extension", "install", "ops", "--prefix", prefix, "--archive", archivePath, "--manifest", manifestPath, "--skills", "--json"}
+			if test != "no consent" {
+				args = append(args, "--yes")
+			}
+			var stdout, stderr bytes.Buffer
+			code := app.run(t.Context(), args, &stdout, &stderr)
+			if test == "no consent" || test == "split roots" {
+				want := "EXTENSION_CONSENT_REQUIRED"
+				if test == "split roots" {
+					want = "outside HOME"
+				}
+				if code != 1 || !strings.Contains(stdout.String(), want) {
+					t.Fatalf("publication refused = %d %s %s", code, &stdout, &stderr)
+				}
+				for _, path := range []string{prefix, global, skill} {
+					if _, err := os.Lstat(path); !os.IsNotExist(err) {
+						t.Fatalf("preflight created %s (%v)", path, err)
+					}
+				}
+				return
+			}
+			type explicitSkillReport struct {
+				Changed bool
+				Skills  struct {
+					Status             string
+					Available, Removed []string
+					Published          []install.OwnedPublication
+					Warning            *struct{ Code, Message string }
+				}
+			}
+			var report explicitSkillReport
+			if code != 0 || stderr.Len() != 0 || json.Unmarshal(stdout.Bytes(), &report) != nil ||
+				!report.Changed || !slices.Equal(report.Skills.Available, []string{"ops-test"}) || report.Skills.Removed == nil {
+				t.Fatalf("installation = %d %s %s", code, &stdout, &stderr)
+			}
+			if test == "unmanaged target" {
+				if report.Skills.Status != "warning" || report.Skills.Warning == nil || report.Skills.Warning.Code != "EXTENSION_SKILLS_FAILED" ||
+					len(report.Skills.Published) != 0 {
+					t.Fatalf("unmanaged target report = %s", &stdout)
+				}
+				if data, err := os.ReadFile(filepath.Join(skill, "SKILL.md")); err != nil || string(data) != "private unmanaged skill" {
+					t.Fatalf("unmanaged skill changed (%v)", err)
+				}
+				if _, err := os.Lstat(filepath.Join(global, skills.OwnersFile)); !os.IsNotExist(err) {
+					t.Fatalf("unmanaged skill was claimed (%v)", err)
+				}
+				return
+			}
+			if report.Skills.Status != "current" || report.Skills.Warning != nil || len(report.Skills.Published) != 1 ||
+				!report.Skills.Published[0].Changed || report.Skills.Published[0].Target != skill || report.Skills.Published[0].Backup != nil {
+				t.Fatalf("published skill report = %s", &stdout)
+			}
+			if data, err := os.ReadFile(filepath.Join(skill, "SKILL.md")); err != nil || string(data) != "private bundled skill\n" {
+				t.Fatalf("published wrong verified bytes %q (%v)", data, err)
+			}
+			owners, err := skills.ReadOwners(global)
+			if err != nil || owners["ops-test"].Owner != "ops" {
+				t.Fatalf("owned publication = %+v (%v)", owners, err)
+			}
+			t.Run("native verified publication", func(t *testing.T) {
+				native := os.Getenv("TMT_GO_PARITY_NATIVE")
+				if native == "" {
+					t.Skip("no explicit native tmt parity executable")
+				}
+				nativeWorld, err := filepath.EvalSymlinks(t.TempDir())
+				if err != nil {
+					t.Fatal(err)
+				}
+				nativeEnv := installProviderFixture(t, nativeWorld)
+				nativeEnv["TMT_HOME"] = filepath.Join(nativeEnv["HOME"], "state")
+				nativeEnv["TMT_GO_HOME"] = filepath.Join(nativeWorld, "unused-go-state")
+				nativeEnv["TMUX_TMPDIR"] = filepath.Join(nativeWorld, "tmux")
+				var processEnv []string
+				for key, value := range nativeEnv {
+					processEnv = append(processEnv, key+"="+value)
+				}
+				out, err := clitest.RunSpec(t.Context(), ports.ProcessSpec{
+					Path: native, Dir: nativeWorld, Timeout: 8 * time.Second, MaxOut: 32 << 10, Env: processEnv,
+					Args: []string{"extension", "install", "ops", "--prefix", nativeEnv["PREFIX"], "--archive", archivePath,
+						"--manifest", manifestPath, "--skills", "--yes", "--json"},
+				})
+				var nativeReport explicitSkillReport
+				if err != nil || out.ExitCode != 0 || json.Unmarshal(out.Stdout, &nativeReport) != nil ||
+					nativeReport.Changed != report.Changed || nativeReport.Skills.Status != report.Skills.Status ||
+					!slices.Equal(nativeReport.Skills.Available, report.Skills.Available) ||
+					len(nativeReport.Skills.Published) != 1 || !nativeReport.Skills.Published[0].Changed || nativeReport.Skills.Published[0].Backup != nil {
+					t.Fatalf("native verified publication = %d %s %s (%v)", out.ExitCode, out.Stdout, out.Stderr, err)
+				}
+				nativeSkill := filepath.Join(nativeEnv["HOME"], ".agents", "skills", "ops-test")
+				if nativeSkill != nativeReport.Skills.Published[0].Target {
+					t.Fatalf("unexpected native skill target %s", nativeReport.Skills.Published[0].Target)
+				}
+				if data, err := os.ReadFile(filepath.Join(nativeSkill, "SKILL.md")); err != nil || string(data) != "private bundled skill\n" {
+					t.Fatalf("native published wrong skill bytes %q (%v)", data, err)
+				}
+			})
+
+			stdout.Reset()
+			stderr.Reset()
+			args = append(args, "--repair")
+			if code := app.run(t.Context(), args, &stdout, &stderr); code != 0 || json.Unmarshal(stdout.Bytes(), &report) != nil ||
+				report.Changed || report.Skills.Status != "current" || len(report.Skills.Published) != 1 || report.Skills.Published[0].Changed {
+				t.Fatalf("repair replay = %d %s %s", code, &stdout, &stderr)
+			}
+		})
+	}
 }

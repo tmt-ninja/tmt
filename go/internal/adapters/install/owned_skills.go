@@ -116,6 +116,35 @@ func validOwnedFile(path string) bool {
 		})
 }
 
+// EnsureSkillPublicationRoots follows native ensure_publication_roots.
+// Resolve aliases even when the store's final directories do not yet exist.
+func EnsureSkillPublicationRoots(global, userHome string) error {
+	global, err := filepath.Abs(global)
+	if err != nil {
+		return err
+	}
+	userHome, err = filepath.Abs(userHome)
+	if err != nil {
+		return err
+	}
+	if containsPath(userHome, global) {
+		return nil
+	}
+	resolvedGlobal, err := resolveExistingAncestors(global)
+	if err != nil {
+		return err
+	}
+	resolvedHome, err := resolveExistingAncestors(userHome)
+	if err != nil {
+		return err
+	}
+	if containsPath(resolvedHome, resolvedGlobal) {
+		return nil
+	}
+	return fmt.Errorf("the skill store %s is outside HOME %s, so links published under HOME would point into it. Make them agree: set HOME to a directory containing the store, or unset TMT_HOME and XDG_CONFIG_HOME",
+		global, userHome)
+}
+
 // InstallOwnedSkills publishes the native optional roots under the installation lock.
 // It never reads or writes provider settings or opens identity storage.
 func InstallOwnedSkills(root home.Root, owner string, input []OwnedSkill, force bool) ([]OwnedPublication, error) {

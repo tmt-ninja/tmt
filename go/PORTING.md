@@ -1907,7 +1907,15 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   rehashes their bytes, and refuses the whole result on receipt or activation
   drift. `TestReadExtensionReleaseSkillsReadsExactActiveTree` pins sorted exact
   and empty output, changed, linked and oversized files, and lock refusal.
-  Extension skill publication and refresh, and post-upgrade notices remain open.
+  Explicit `extension install --skills` follows native split-root admission
+  before activation, and reads the verified release before passing its skills
+  to the existing owned-skill publisher without force. A publication warning
+  preserves successful activation. Native release publication can recursively
+  replace an unmanaged skill directory. Go refuses that target using the
+  approved writer, pending Ben authorization (release skill replacement).
+  Private tests pin same-root and alias admission, outside-root no-write refusal,
+  guarded native publication, unmanaged retention and repair replay. Upgrade
+  skill refresh and post-upgrade notices remain open.
 - [ ] `CLI-42` Compose driver approval, removal and registry verification for `driver ls` and host routing.
   Read-only `driver ls` inventories recorded host and runtime approvals and
   checks the fixed path and digest. Native `driver_command.rs::list_approved`
