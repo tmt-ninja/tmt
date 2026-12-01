@@ -2831,20 +2831,23 @@ for (const width of [1440, 1280]) {
       // No geometry feedback during width changes: the lane remains stable across animation frames.
       const plain = page.locator('.tmt-block').filter({ hasText: 'Update the release notes.' });
       await expect(plain).toBeAttached();
+      const plainAction = plain.locator('.structured-comment-action');
+      const laneOffset = (node: HTMLElement) => {
+        const row = node.parentElement!;
+        const contentEnd =
+          row.getBoundingClientRect().right - parseFloat(getComputedStyle(row).paddingInlineEnd);
+        return node.getBoundingClientRect().left - contentEnd;
+      };
       for (const at of [901, 1024, 1280, 1440, 1600]) {
         await page.setViewportSize({ width: at, height: 900 });
-        const frames = await plain.locator('.structured-comment-action').evaluate(async (node) => {
-          const offsets: number[] = [];
-          for (let frame = 0; frame < 4; frame++) {
-            await new Promise(requestAnimationFrame);
-            const row = node.parentElement!;
-            const contentEnd =
-              row.getBoundingClientRect().right -
-              parseFloat(getComputedStyle(row).paddingInlineEnd);
-            offsets.push(node.getBoundingClientRect().left - contentEnd);
-          }
-          return offsets.slice(1);
-        });
+        // Wait for the ResizeObserver-owned lane to apply the new measure, then check that it
+        // stays there on successive animation frames.
+        await expect.poll(() => plainAction.evaluate(laneOffset)).toBeCloseTo(4, 0);
+        const frames: number[] = [];
+        for (let frame = 0; frame < 4; frame++) {
+          await page.evaluate(() => new Promise(requestAnimationFrame));
+          frames.push(await plainAction.evaluate(laneOffset));
+        }
         for (const offset of frames) expect(offset, `lane at ${at}px`).toBeCloseTo(4, 0);
       }
       expect(
