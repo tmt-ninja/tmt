@@ -312,7 +312,11 @@ func TestPlainClaudeInputKeepsApprovalAndExactProof(t *testing.T) {
 		channel, verified, changed, passthrough bool
 	}{
 		{name: "verified plain child accepts host input", verified: true},
-		{name: "approval", verified: true, screen: "Do you want to proceed?", code: "DELIVERY_AWAITING_APPROVAL"},
+		// Native tmux host send reads no screen (host/driver.rs:293-325): a
+		// visible approval prompt still receives input. Only an external
+		// host's Blocked answer refuses (external/session.rs:772), kept at
+		// talk_live.go ErrExternalAwaitingApproval.
+		{name: "approval screen is not read", verified: true, screen: "Do you want to proceed?"},
 		{name: "unproved child", code: "DELIVERY_PREPARATION_FAILED"},
 		{name: "changed binding", verified: true, changed: true, code: "DELIVERY_PREPARATION_FAILED"},
 		{name: "channel preferred", verified: true, channel: true, code: "DELIVERY_PREPARATION_FAILED"},

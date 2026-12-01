@@ -63,9 +63,15 @@ func run() error {
 		return err
 	}
 	if os.Getenv("TMT_FAKE_CLAUDE_REPLY") != "" {
-		// A real idle Claude shows its input prompt; the reply mode draws it
-		// so screen-reading delivery sees an idle agent.
-		fmt.Print("\n❯\n")
+		// The reply mode draws a screen: a real idle Claude's input prompt by
+		// default, or (TMT_FAKE_CLAUDE_SCREEN) nothing or an approval prompt.
+		switch os.Getenv("TMT_FAKE_CLAUDE_SCREEN") {
+		case "blank":
+		case "approval":
+			fmt.Print("\nDo you want to proceed?\n❯ 1. Yes\n  2. No\n")
+		default:
+			fmt.Print("\n❯\n")
+		}
 	}
 	steps := bufio.NewScanner(os.Stdin)
 	for steps.Scan() {

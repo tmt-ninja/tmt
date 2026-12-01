@@ -140,15 +140,23 @@ func (host liveTalkHost) tryCodexChannel(ctx context.Context, root home.Root, ta
 	}
 }
 
+// liveDriver is the orch job advisory wake's screen-gated driver. It has no
+// native counterpart (see PORTING); the send path never reads the screen.
 func (app application) liveDriver(ctx context.Context, recipient core.Identity, binding core.Binding, pane ports.PaneRef) (ports.Driver, *output.Failure) {
-	return app.liveDriverForInput(ctx, recipient, binding, pane, false)
+	return app.liveDriverForInput(ctx, recipient, binding, pane, false, true)
 }
 
-func (app application) liveDriverForInput(ctx context.Context, recipient core.Identity, binding core.Binding, pane ports.PaneRef, passthrough bool) (ports.Driver, *output.Failure) {
+// liveDriverForInput proves the recipient's endpoint and runtime and picks the
+// driver whose submit plan types the message. Like native host::driver::send
+// (host/driver.rs:293-325), delivery checks presence and the recorded
+// runtime only; screen classifies only when the caller asks for it.
+func (app application) liveDriverForInput(ctx context.Context, recipient core.Identity, binding core.Binding, pane ports.PaneRef,
+	passthrough, classify bool,
+) (ports.Driver, *output.Failure) {
 	unready := &output.Failure{
 		Code: "DELIVERY_PREPARATION_FAILED", Message: "Recipient readiness could not be verified; the request was not delivered live.", Status: 1,
 	}
-	if app.caller.probe == nil || app.live.driver == nil || app.live.capture == nil || app.live.deliver == nil {
+	if app.caller.probe == nil || app.live.driver == nil || classify && app.live.capture == nil || app.live.deliver == nil {
 		return nil, unready
 	}
 	probe, err := app.caller.probe(ctx, pane)
@@ -172,6 +180,9 @@ func (app application) liveDriverForInput(ctx context.Context, recipient core.Id
 	}
 	if driver == nil {
 		return nil, unready
+	}
+	if !classify {
+		return driver, nil
 	}
 	screen, err := app.live.capture(ctx, pane, ports.CaptureOpts{})
 	if err != nil || screen.Pane != pane {
@@ -217,7 +228,7 @@ func (app application) liveSubmitPlan(ctx context.Context, recipient core.Identi
 	if session.RuntimeState == "unknown" && session.Runtime == nil && session.LaunchOwner == nil && session.PlainProgram == nil {
 		return nil, nil
 	}
-	driver, failure := app.liveDriverForInput(ctx, recipient, binding, pane, passthrough)
+	driver, failure := app.liveDriverForInput(ctx, recipient, binding, pane, passthrough, false)
 	if failure != nil {
 		return nil, failure
 	}

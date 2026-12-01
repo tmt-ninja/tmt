@@ -375,12 +375,19 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
     moving bind; check_process stays for the same pane only. Paired in
     `TestResumeMoveMatchesNative` (switch, handoff-changed) with the opt-in
     fakeclaude reply step; `TestTalkHandoffRechecksAttachmentAndDeadlineLikeNative`
-    pins the recheck. Known gap (CLI-02 talk delivery, go-2 next):
-    `liveDriverForInput` classifies a Claude screen before every paste, so a
-    blank screen is DriverUnknown and Go refuses DELIVERY_PREPARATION_FAILED,
-    while native host::driver::send (host/driver.rs:293-325) verifies only
-    presence and the recorded runtime; the reply fixture draws Claude's idle
-    prompt meanwhile.
+    pins the recheck. (A, landed go-2 12-02) The talk send path no longer
+    reads the screen: like native host::driver::send (host/driver.rs:293-325)
+    `liveSubmitPlan` checks presence and the recorded runtime only, so a blank
+    or approval-prompt Claude screen still receives the talk (paired
+    `talk-blank`/`talk-approval` modes in `TestResumeMoveMatchesNative`,
+    opt-in fakeclaude TMT_FAKE_CLAUDE_SCREEN). `liveDriver`, used only by
+    the Go orch job advisory wake, still classifies the screen; that wake
+    has no native counterpart. Native pastes into a visible Claude approval
+    prompt on tmux; parity kept; candidate upstream safety fix.
+    Suspected flake (12-02, not A's): TestWorkspaceBuiltinRevivesPrivateSavedMember
+    /go/tmux-saved failed once (workspace restore exit=1) in the default-flavor
+    gate on 909d85eb4d and passed x3 isolated; full log kept at go-2's
+    /private/tmp/claude-501/-Users-benhsieh-dev-wt-go-2/cf01cb95-fa33-4dc9-8bac-15b7181d44e1/scratchpad/workspace-flake-full33-0741.log.
     (5) CLI-01 host effects still open: `--new` (5c).
 
 GO2-23 resume launch fingerprint and GO2-25 launch observation: landed

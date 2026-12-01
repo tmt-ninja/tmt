@@ -50,7 +50,7 @@ func TestResumeMoveMatchesNative(t *testing.T) {
 	if native := os.Getenv("TMT_GO_PARITY_NATIVE"); flavor.NativeCompatible && native != "" {
 		runtimes = append(runtimes, runtimeCase{"native", native, "TMT_HOME"})
 	}
-	modes := []string{"move", "same", "marker", "pane-process", "stale", "foreign", "switch", "handoff-changed"}
+	modes := []string{"move", "same", "marker", "pane-process", "stale", "foreign", "switch", "handoff-changed", "talk-blank", "talk-approval"}
 	results := map[string]map[string]string{}
 	for _, rt := range runtimes {
 		results[rt.name] = map[string]string{}
@@ -69,6 +69,10 @@ func TestResumeMoveMatchesNative(t *testing.T) {
 		// save its notes (it answers through the runtime under test), then
 		// moves and launches the selected driver here.
 		"switch": {"move=0 ", "pane=B resumed=false", "markerA=none", "replied=true", "codex=launched"},
+		// Native host send reads no screen: a talk reaches a fake Claude whose
+		// screen is blank or shows an approval prompt, which answers it.
+		"talk-blank":    {"move=0 ", "pane=A", "replied=true", "codex=none"},
+		"talk-approval": {"move=0 ", "pane=A", "replied=true", "codex=none"},
 		// The old attachment changed while the handoff waited: no stop.
 		"handoff-changed": {"move=5 ", "The old attachment changed during handoff; no stop was requested. No new agent was launched",
 			"pane=A", "markerA=owned", "replied=true", "codex=none"},
@@ -123,6 +127,8 @@ func resumeMoveOutcome(t *testing.T, ctx context.Context, executable, rootKey, o
 		env = append(env, "TMT_FAKE_CLAUDE_REPLY=1")
 	case "handoff-changed":
 		env = append(env, "TMT_FAKE_CLAUDE_REPLY=hold")
+	case "talk-blank", "talk-approval":
+		env = append(env, "TMT_FAKE_CLAUDE_REPLY=1", "TMT_FAKE_CLAUDE_SCREEN="+strings.TrimPrefix(mode, "talk-"))
 	}
 	panePath, err := providerblock.Guard(bin + ":" + clitest.ToolPath)
 	if err != nil {
@@ -159,7 +165,11 @@ if [ "$6" = marker ]; then "$1" name Other > /dev/null 2> "$4.name.err" || { pri
 mode=--move
 case "$6" in switch|handoff-changed) mode="--driver codex" ;; esac
 # $mode is split on purpose: --move, or --driver codex.
-"$1" resume $mode -- Worker 2> "$4.move.err"; printf '%s\n' "$?" > "$4.move.tmp" && /bin/mv "$4.move.tmp" "$4.move"
+case "$6" in
+talk-*) "$1" talk Worker "Reply when you read this." --timeout 20 > /dev/null 2> "$4.move.err" ;;
+*) "$1" resume $mode -- Worker 2> "$4.move.err" ;;
+esac
+printf '%s\n' "$?" > "$4.move.tmp" && /bin/mv "$4.move.tmp" "$4.move"
 IFS= read -r keep
 `, "fixture", executable, claudeFake, "", steps, panePath, mode},
 			Env: clitest.RequireEnvironment(t, env)}})
@@ -231,7 +241,7 @@ IFS= read -r keep
 	}
 	movedFile := steps + ".move"
 	switch mode {
-	case "move", "marker", "switch":
+	case "move", "marker", "switch", "talk-blank", "talk-approval":
 		release("b")
 	case "handoff-changed":
 		release("b")
@@ -304,7 +314,7 @@ IFS= read -r keep
 		_ = db.Close()
 		pane = map[string]string{paneA.PaneID: "A", paneB.PaneID: "B"}[id]
 	}
-	if mode == "marker" || mode == "handoff-changed" {
+	if mode == "marker" || mode == "handoff-changed" || strings.HasPrefix(mode, "talk-") {
 		// Leave pane A's agent as found, then end it.
 		send(paneA.PaneID, "exit")
 		poll("pane A run exit", exists(steps+".a"))
