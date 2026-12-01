@@ -1765,7 +1765,8 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   Handoff. Explicit tmux Pi launch is wired through the versioned private bridge and pre-Wait exact owned-child admission. Native empty and prompted managed startup, forged-owner refusal, late admission and exit were replayed on main Rust and both Go flavors using fixture inputs at 53a36640a2; `TestPrepareExplicitPiPreservesNativeLaunchOrder` and the Pi variants in `TestPrepareHookLaunchScopesHooksAndRecordsIntentBeforeSpawn` pin CLI composition. Next port native plain programs and remaining managed drivers with exact ownership and delivery gating. Built-in Pi callback context and its private replay are covered under CLI-25.
   Pi parity inputs. Seed a private current-schema root and launch an explicit fake executable named `pi` with `run --host tmux --no-channel --save -- Member <fake>`, once with no extra arguments and once with `-- "initial prompt"`. Use `pi --version` output `1.5.2`, independent private provider homes, a fake-only provider PATH and a guarded private tmux socket. Strip inherited launch scopes before run. The fake records its argv and child PID, then sends `session_start` with `reason:"startup"` and `startup_ready:true` through the exact fixture Core. Mutate only the launcher start token for the first callback (native `TMT_LAUNCH_OBSERVATION.owner_start`, Go `TMT_GO_HOOK_LAUNCH.owner.StartIdentity`). Check no session after forgery, exact late session and PID on the real callback, idle only without an initial prompt, and the same stored PID/session with runtime ended after exit 0.
 - [x] `CLI-28` Return the native shell status for a signaled foreground. The Ctrl-C status 130 and lease cleanup assertions in `typescript/test/e2e/codex-channel.e2e.test.ts` are covered by `TestFreshCodexOptInGetsOneDurableChannelReply` with the shared private fake.
-- [ ] `CLI-29` Complete lifecycle callback activity, provider context and Digest continuation.
+- [x] `CLI-29` Compose the verified tmux lifecycle, provider context and
+  Digest continuation paths. The remaining lifecycle slices are named below.
   Existing Claude, Codex and Pi hook entry points are wired. The Antigravity
   startup decoder shares the bounded main payload parser with Digest.
   `TestAgyStartupMatchesNativeShapeAndModel` pins unnamed SessionStart,
@@ -1778,7 +1779,7 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   pairs the native `injectSteps` context and stored binding and preference
   bytes on the same private pane, normalizing only the observed timestamp.
   Forged ancestry and stale binding/current/retained fences grant no write.
-  PTY startup remains open. The pure PreInvocation
+  The pure PreInvocation
   decoder pins first versus later invocation and first-only prompt text
   in `TestAgyPreInvocationMatchesNativePromptShape`. An exact unowned
   running tmux session now renders native incoming-only ephemeral context,
@@ -1810,8 +1811,7 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   emitting lifecycle system context. The same paired fixture pins preference
   reselection, stale and pending clearing, closure of a previous batch,
   rollback of the prompt alone, and ordinary context on replay. A later
-  invocation or pane process cannot admit the session. Other hosts and
-  sampling remain open.
+  invocation or pane process cannot admit the session.
   Independently proved movable tmux children can replace a different
   incumbent with a current Agy/default selection. Native
   `AgyObservation::propose` requires the exact incumbent to be Gone,
@@ -1826,8 +1826,7 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   session, and prompt rollback leaves the replacement admitted.
   The private Go/Rust fixture pins admitted rows, output and refusal
   boundaries. The Go storage test pins no-write evidence drift and
-  unrelated authority. Same-process turnover, plain program and
-  unremembered or retained-only replacement remain open.
+  unrelated authority.
   Independent bound Agy SessionStart and exact remembered first-prompt
   fallback now use native `refused_start` precedence and write the
   `encode_refusal` bytes under the full binding and preference CAS.
@@ -1838,22 +1837,20 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   closes capture and confirms the open Digest continuation atomically, with
   no change to runtime, owner, preferences or launch rows. Storage tests pin
   rollback and unchanged rows on binding or preference drift.
-  Managed, unbound and other-host refusal diagnostics remain open.
   Ordinary Stop now queues bounded supplied text and model for an exact
   unowned running Agy tmux binding using the native selection fence.
   `TestPrivateAgyStartupMatchesNative` pairs the empty provider output,
   activity-only observer arbitration, supplied final, duplicate, successive
   continuation ends, and interrupt with no final or usage. The storage
   pins keep a historical final with its original batch and leave newer
-  activity untouched. Managed Stop, transcript fallback and usage
-  follow-up remain open.
+  activity untouched.
   Main Agy tool callbacks now apply exact unowned tmux activity:
   `PreToolUse` with a bounded `ask_question` moves Working to Waiting,
   and `PostToolUse` moves Waiting to Working. The separate native form
   writer keeps the first tool-ID row and its sent mark, prunes only the
   binding's earlier periods or other sessions, and leaves Waiting visible
   when it fails. The paired fixture checks form document bytes, terminal-only
-  API visibility, and retired waiting periods. Managed/PTY tools are open.
+  API visibility, and retired waiting periods.
   Verified unmarked tmux SessionStart now uses the sole current saved
   Antigravity session and the existing binding reservation/publication path.
   It fences the exact candidate at reserve and activation, then reproves
@@ -1891,8 +1888,26 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   observer ownership, bounded supplied finals, duplicates, continuation,
   activity-only Stop and interrupt. Native's learning-only receipt when an
   installed observer owns Stop is pinned separately with the deferred
-  hook-supervision diagnostics. Launch preset association, resume, transcript
-  fallback, usage and PTY capture remain open.
+  hook-supervision diagnostics.
+- [ ] `CLI-29a`. Agy same-process turnover and remaining independent admission.
+  Port native same-incarnation lifecycle transitions and the plain-program,
+  unremembered and retained-selection replacement branches. Keep the exact
+  incumbent, binding and preference fences.
+- [ ] `CLI-29b`. Agy built-in PTY and remaining host callbacks.
+  Match the native caller and owner proofs for startup, prompts, tools and
+  Stop. Keep Digest handoff admission in CLI-49f.
+- [ ] `CLI-29c`. Agy Stop transcript fallback and usage observations.
+  Port the consented bounded transcript and usage-coordinates handoff for
+  ordinary and BeforeDigest capture. Reuse GO1-43's queued usage worker.
+- [ ] `CLI-29d`. Agy remembered managed launch and preset association.
+  Port explicit managed resume separately. Add the exact owned-start
+  association after go-2's GO1-15 preset helper lands.
+- [ ] `CLI-29e`. Agy managed, unbound and other-host hook diagnostics.
+  Port native hook supervision and exact learning-only receipts, including
+  observer-owned Stop and prompt failures, without applying them to
+  independent adoption.
+- [ ] `CLI-29f`. Review the recorded native/Go stale pane-start divergence
+  in independent Agy Stop adoption. The paired test already pins both sides.
 - [ ] `CLI-30` Compose `api` over its stdio server and typed operations.
   Handoff. API is delegated to go-4. Use that section for pending wire operations and keep CLI registration shared.
 - [x] `CLI-32` Compose durable `room send` and `room broadcast` over the frozen roster and immutable receipt.
@@ -1901,7 +1916,11 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
 - [ ] `CLI-34` Compose `workspace` save, inspect, listing, restore and removal with go-4.
   Handoff. Workspace CLI is delegated to go-4. Built-in re-entry is available. Require the exact readiness check recorded in CLI-52.
 - [ ] `CLI-35` Compose `tick` runs, status and timer controls.
-  Handoff. Tick CLI is delegated to go-4. Keep argument registration and shared help aligned with its adapter.
+  Finite and foreground clock lifetimes, read-only status and owned
+  launchd/systemd preview, status, install and remove are composed.
+  Next pair the public routes with native and verify bare timer preview,
+  clock-holder output order and lifecycle/manager boundaries on private
+  roots. Timer status and mutations use an injected fake manager in tests.
 - [x] `CLI-36` Compose explicit native provider `setup` and read-only status.
   Claude, Codex and Agy publish consented hook settings and Pi records
   per-launch consent. Native `driver/descriptor.rs::GEMINI` has no hooks.
@@ -2523,7 +2542,9 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   `native_install/mod.rs` attempts retirement only after a later changed
   current-layout activation. Keep the exact current-then-former locks,
   recheck reference blockers, and preserve the old layout on uncertainty.
-- [ ] `CLI-49` Compose internal allowance, consumption, flush and Digest callbacks.
+- [x] `CLI-49` Compose internal allowance, consumption, flush and the
+  delivered Digest callback paths. Remaining provider and launch-proof
+  extensions are tracked in CLI-49f through CLI-49h.
   Claude `__allowance` follows native `allowance_command.rs` and
   `drivers/claude/allowance.rs::push`. The owned Stop and setup opt-out
   precede bounded stdin. The selected account UUID and existing pushed store
@@ -2543,7 +2564,7 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   follow-ups queued. The Claude/Codex Digest worker shares a 600 ms
   publication reserve and an exact claim/supervisor handoff. The private
   Claude continuation, publication classification and budget tests passed.
-- [ ] `CLI-49a`. Antigravity Digest Stop delivery. Native
+- [x] `CLI-49a`. Antigravity Digest Stop delivery on verified tmux. Native
   `drivers/agy.rs::decode_digest_turn` and `encode_digest_turn` support an
   eligible, idle main Stop. Go now matches the exact empty response for
   `__digest-hook` and `__focus-hook`. `TestAgyDigestEmptyResponseMatchesNative`
@@ -2568,8 +2589,8 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   `{}` only when no provider write was attempted.
   `TestPrivateAgyStopPublishesExactDigestOnce` pins exact continue bytes,
   a mismatched session with no claim, and no delivery on repeat.
-  Ordinary hook dispatch, PTY evidence, transcript and usage follow-up,
-  and legacy notices remain open.
+  Ordinary managed and independent tmux Stop dispatch is covered under
+  CLI-29. PTY evidence and consented follow-up are tracked below.
 - [x] `CLI-49b`. Decode private Digest worker reports. Native
   `digest_hook_command.rs::empty_report` and `worker_refusal` map to one
   typed supervisor result. Only the 44 exact native failed-worker tokens
@@ -2584,7 +2605,7 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   each writer to fail on a private root and verifies the exact final,
   receipt, other observation and acknowledgement. Unsupported follow-ups
   still stay queued and unacknowledged per GO1-42.
-- [ ] `CLI-49d`. Digest outcome evidence and exact launch-learning
+- [x] `CLI-49d`. Digest outcome evidence and exact launch-learning
   persistence. Claude and Codex workers emit fixed tokens for observed
   capture, open, ingest, fitting, claim, render and handoff failures, and
   native `digest.rs::empty_boundary` evidence after the existing claim path.
@@ -2607,9 +2628,9 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   `storage/digest_hook.rs::LaunchClaim`. The original request failure and
   one-shot claim behavior are preserved. After Codex process proof,
   the Digest worker and parent recheck distinguish binding ownership and
-  admitted session-key drift. Next recover remaining launch verification
-  refusals where the existing probes can establish an exact cause.
-- [ ] `CLI-49e`. Legacy `__focus-hook` restart notice. Claude and Codex
+  admitted session-key drift. Remaining exact launch refusal reasons
+  are tracked in CLI-49g.
+- [x] `CLI-49e`. Claude and Codex legacy `__focus-hook` restart notices. They
   preserve the exact legacy spelling through dispatch and claim one
   native-format private marker after a clean empty worker and exact launch
   proof. The private Claude Stop fixture pins current-hook silence and
@@ -2617,8 +2638,19 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   attempt recheck, a successful legacy Digest can include the notice in
   the single provider write, settling against the chosen payload length.
   A winning marker claim also sweeps only private, owned, empty native
-  markers strictly older than 30 days within the same deadline. Agy
-  admission remains separate.
+  markers strictly older than 30 days within the same deadline.
+- [ ] `CLI-49f`. Antigravity off-tmux and remaining launch-scoped Digest
+  admission. Match native `verified_digest_launch` for built-in PTY and
+  remaining exact owned/continuation states, reusing CLI-29b caller
+  evidence and CLI-29c consented BeforeDigest capture follow-ups.
+- [ ] `CLI-49g`. Remaining exact Digest launch refusal diagnostics.
+  Compare the Claude, Codex and Agy worker and parent probes with native
+  `verified_digest_launch` and `continuation_refusal`. Wire only proved
+  caller/config/host/pane/storage/process, owner and continuation failures
+  into the existing typed report and launch row. Keep claims unchanged.
+- [ ] `CLI-49h`. Antigravity legacy `__focus-hook` restart notice.
+  Match `AgyLifecycle::encode_hook_notice` for verified empty and merged
+  continue payloads and use the existing one-shot marker and write boundary.
 
 - [x] `CLI-50` Fix intermittent parallel private-tmux deadlines via GO2-01 (8d7b740d72). `TestPrivateDiscoveryAndMarkedPaneWithoutMetadata` expired its 1 s process read in the old pane's exact Discover after re-marking. `TestDiscoverAndMarkedOnPrivateTmux` returned an empty, truncated initial inventory under load. `TestPrivateFocusAndSwapExactInvokingClient` reached the 12 s fixture limit in its last focus action. A separate adapter trace pinned the 4 s swap deadline in a post-swap batched `ps` read with 368 ms left, following reads up to 944 ms. `TestFocusSwapGeometryMatchesNative` reported generic reconciliation in left and right without identifying a stage. Native start observations and one ancestry snapshot per proof replace the repeated subprocess work. All original deadlines and exact pre/post checks remain, and all four fixtures passed uncached with package parallelism in both flavors. The separate `TestMarkedKeepsFrozenPaneAcrossMarkMoveAndRefusesVanishedPane` cleanup race was fixed in `3f7e4f7d09` by waiting for the exact private pane processes before temporary HOME cleanup, with ten race runs per flavor.
 
