@@ -753,7 +753,7 @@ function Blocks({
     lists.has(block.id) && (
       <div
         key={`list-${block.id}`}
-        className="structured-list-owner"
+        data-list-owner=""
         role="list"
         aria-owns={lists.get(block.id)!.join(' ')}
       />

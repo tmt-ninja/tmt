@@ -16137,7 +16137,7 @@ fn a_page_of_blocks_exports_blocks_json_and_rendered_html_offline_and_serving() 
         let directory = PathBuf::from(exported["directory"].as_str().unwrap());
         assert_eq!(
             fs::read_to_string(directory.join("page.html")).unwrap(),
-            "<style>@layer tmt-starter{section{margin:0 0 16px}section>:last-child{margin-bottom:0}li.todo{list-style-type:\"\\2610  \"}li.done{list-style-type:\"\\2611  \"}}</style>\n<h2>Roadmap</h2>\n<p>Ship &lt;it&gt; &amp; go</p>\n"
+            "<style>@layer tmt-starter{section{margin:0 0 16px}section>:last-child{margin-bottom:0}li.list-indent-gap{list-style:none}li.todo{list-style-type:\"\\2610  \"}li.done{list-style-type:\"\\2611  \"}}</style>\n<h2>Roadmap</h2>\n<p>Ship &lt;it&gt; &amp; go</p>\n"
         );
         let blocks: Value =
             serde_json::from_slice(&fs::read(directory.join("blocks.json")).unwrap()).unwrap();

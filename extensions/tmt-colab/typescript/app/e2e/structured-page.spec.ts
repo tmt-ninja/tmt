@@ -1502,7 +1502,7 @@ for (const width of [1440, 390]) {
     await expect(sibling!.locator('.tmt-block-list-marker')).toHaveText('2.');
     await expect(child!).toHaveAttribute('role', 'listitem');
     const owners = await host
-      .locator('.structured-list-owner')
+      .locator('[data-list-owner]')
       .evaluateAll((lists) =>
         lists.map((node) => node.getAttribute('aria-owns')?.split(' ') ?? []),
       );
