@@ -527,7 +527,8 @@ test('the list keeps its filter in the address and restores it on reload', async
 
 test('Work List keeps the page list and applies an old /all link’s search', async ({ page }) => {
   await mount(page);
-  await expect(app(page).locator('.tmt-ui-topbar-title-current')).toHaveText('List');
+  await expect(app(page).locator('.tmt-ui-topbar-title-current')).toHaveCount(0);
+  await expect(app(page).locator('.colab-catalog-title')).toHaveText('All pages');
   await expect(app(page).getByRole('navigation', { name: 'Home views' })).toHaveCount(0);
   await expect(
     app(page).getByRole('heading', { name: /^Good (morning|afternoon|evening)$/ }),
@@ -1616,7 +1617,12 @@ test('rename is one request for every page in the project, archived included, an
   // The renamed project keeps every page in the project filter.
   await scopeTo(page, 'current');
   await expect(app(page).locator('[data-page-list-count]')).toHaveCount(0);
-  await expect(app(page).getByRole('tab', { name: 'All, 130', exact: true })).toBeVisible();
+  await expect(app(page).getByRole('tab', { name: 'All, 99+', exact: true })).toBeVisible();
+  const list = app(page).locator('[data-page-list]');
+  for (const expected of [100, 130]) {
+    await list.evaluate((node) => (node.scrollTop = node.scrollHeight));
+    await expect(rows(page)).toHaveCount(expected);
+  }
 });
 
 test('renaming onto an existing project says it merges', async ({ page }) => {
@@ -1812,7 +1818,7 @@ async function insideViewport(page: Page) {
   const report = await page.evaluate(() => {
     const width = document.documentElement.clientWidth;
     const column = document
-      .querySelector('#list-fixture .page-list-controls')!
+      .querySelector('#list-fixture .page-stage-tabs [data-slot="tabs"]')!
       .getBoundingClientRect();
     const outside = [...document.querySelectorAll('#list-fixture *, [role="listbox"]')]
       // Tab strips (the list's views, the phone module menu) scroll inside; their tabs may pass the

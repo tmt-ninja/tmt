@@ -237,9 +237,9 @@ for (const width of [1440, 390, 320])
           });
           expect(current.height).toBe(headerHeight);
           if (shelled) {
-            // Top views of a module (Work List: pages/archived) omit the top-bar crumb (#7113)
-            // and keep a visually hidden h1 landmark; other screens show their bar title.
-            const topView = screen === 'pages' || screen === 'archived';
+            // Top views of a module (Work List: pages/archived/empty) omit the top-bar crumb
+            // (#7113) and keep a visually hidden h1 landmark; other screens show their bar title.
+            const topView = screen === 'pages' || screen === 'archived' || screen === 'empty';
             if (topView) {
               await expect(
                 page.locator('.tmt-ui-topbar:visible .tmt-ui-topbar-title-current'),

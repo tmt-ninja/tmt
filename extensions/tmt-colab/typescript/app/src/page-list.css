@@ -121,9 +121,13 @@
     grid-row: 1;
     margin-block: 0;
   }
+  .home:not([data-compact]) .page-stage-tabs .page-list-controls {
+    margin-inline: 0;
+    padding-inline: 0;
+  }
   .home .page-stage-tabs .page-list-controls .page-list-search {
-    flex: 0 1 190px;
-    min-width: 150px;
+    flex: 0 1 180px;
+    min-width: 136px;
   }
   .home[data-compact] .page-stage-tabs .page-list-controls {
     grid-column: 1 / -1;
@@ -141,16 +145,23 @@
     grid-column: 1 / -1;
   }
 }
+.home .tmt-data-table-sub {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
 .page-list-subpages {
-  display: inline-block;
-  max-width: 100%;
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
-  vertical-align: bottom;
+  white-space: nowrap;
 }
 .work-field-details + .page-list-subpages::before,
 .page-list-todos + .page-list-subpages::before {
-  content: ' · ';
+  content: '\00a0·\00a0';
+}
+.page-list-todos:has(+ .page-list-subpages) {
+  margin-inline-end: 0;
 }
 
 .page-list-controls {
@@ -890,6 +901,7 @@
 /* Its to-dos (#6997): one continuous bar and the count. */
 .page-list-todos {
   display: inline-flex;
+  flex: none;
   align-items: center;
   gap: 6px;
   margin-inline-end: var(--tmt-ui-space-s);

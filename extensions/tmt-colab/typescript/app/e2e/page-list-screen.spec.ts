@@ -85,6 +85,30 @@ for (const width of [1440, 390])
           expect(placeholder.height, `width ${checkWidth}`).toBeLessThanOrEqual(
             placeholder.lineHeight * 1.25,
           );
+          // At both 1440 and 1024, stage tabs + search + Filter + Sort stay on one non-overlapping
+          // row with no horizontal page overflow (tabs scroll inside their scroller if needed).
+          const row = await app(page)
+            .locator('.page-stage-tabs')
+            .evaluate((node) => {
+              const tabsBox = node
+                .querySelector('.tmt-page-list-tabs-row')!
+                .getBoundingClientRect();
+              const controlsBox = node
+                .querySelector('.page-list-controls')!
+                .getBoundingClientRect();
+              return {
+                sameRow: Math.abs(tabsBox.y - controlsBox.y) <= 12,
+                clear: controlsBox.left >= tabsBox.right - 1,
+                controlsInside: controlsBox.right <= document.documentElement.clientWidth + 0.5,
+                docOverflow: document.documentElement.scrollWidth <= window.innerWidth,
+              };
+            });
+          expect(row, `width ${checkWidth}`).toEqual({
+            sameRow: true,
+            clear: true,
+            controlsInside: true,
+            docOverflow: true,
+          });
         }
         await page.setViewportSize({ width, height: 900 });
       } else {

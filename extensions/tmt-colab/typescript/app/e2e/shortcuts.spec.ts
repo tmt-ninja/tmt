@@ -1012,7 +1012,7 @@ for (const width of [390, 1440])
           .locator('#list-fixture .page-stage-tabs [role="tablist"]')
           .boundingBox())!;
         // Search shares the row with stage tabs at 1440 (#7113).
-        expect(searchBox.width).toBeGreaterThanOrEqual(150);
+        expect(searchBox.width).toBeGreaterThanOrEqual(136);
         expect(Math.abs(searchBox.y - tabsBox.y)).toBeLessThanOrEqual(12);
       }
       await page.screenshot({ path: info.outputPath('list-filter.png') });
