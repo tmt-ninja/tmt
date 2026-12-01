@@ -50,16 +50,22 @@ fn number(value: usize) -> String {
     result
 }
 
-pub(in crate::board) fn label(text: &str) -> Option<String> {
+fn fold_count(text: &str) -> Option<(usize, &'static str)> {
     let (chars, lines) = counts(text);
-    (chars > PASTE_THRESHOLD.0 || lines > PASTE_THRESHOLD.1).then(|| {
-        let (count, unit) = if lines > PASTE_THRESHOLD.1 {
-            (lines, "lines")
-        } else {
-            (chars, "chars")
-        };
-        format!("⧉ Pasted · {} {unit}", number(count))
-    })
+    if lines > PASTE_THRESHOLD.1 {
+        Some((lines, "lines"))
+    } else {
+        (chars > PASTE_THRESHOLD.0).then_some((chars, "chars"))
+    }
+}
+
+pub(in crate::board) fn should_fold(text: &str) -> bool {
+    fold_count(text).is_some()
+}
+
+pub(in crate::board) fn label(text: &str) -> Option<String> {
+    let (count, unit) = fold_count(text)?;
+    Some(format!("⧉ Pasted · {} {unit}", number(count)))
 }
 
 #[derive(Clone)]
