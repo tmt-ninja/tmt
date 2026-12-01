@@ -65,14 +65,15 @@ func TestNativeUpgradeMetadataChecksPointerRecordAndManifestWithoutArchive(t *te
 	hash := func(body []byte) string { return fmt.Sprintf("%x", sha256.Sum256(body)) }
 	payload := []byte("fixture archive bytes")
 	candidateChecksum := hash(payload)
-	manifest := []byte(fmt.Sprintf(`{"artifacts":{"%[1]s":{"kind":"executable-zip","name":"%[1]s","target_triples":["%[2]s"],"checksums":{"sha256":"%[3]s"}}},"releases":[{"app_name":"tmt-cli","app_version":"%[4]s","artifacts":["%[1]s"]}]}`,
-		archiveName, target, candidateChecksum, version))
+	sourceSHA := strings.Repeat("f", 40)
+	manifest := []byte(fmt.Sprintf(`{"artifacts":{"%[1]s":{"kind":"executable-zip","name":"%[1]s","target_triples":["%[2]s"],"checksums":{"sha256":"%[3]s"}}},"releases":[{"app_name":"tmt-cli","app_version":"%[4]s","artifacts":["%[1]s"]}],"tmt_application_schema":{"schema_version":1,"product":"cli","source_sha":"%[5]s","databases":[{"domain":"tmt-core-db","version":101}],"source_files":[{"path":"storage/schema.sql","sha256":"%[6]s"}]}}`,
+		archiveName, target, candidateChecksum, version, sourceSHA, hash([]byte("private schema fixture"))))
 	identity := nativeIdentity{SchemaVersion: 1, Product: "cli", Tag: tag, Version: version}
 	asset := func(repo, name string, body []byte) nativeAsset {
 		return nativeAsset{Name: name, URL: nativeReleaseURL(repo, tag+"/"+name), Size: len(body), SHA256: hash(body)}
 	}
 	record := nativeRecord{
-		nativeIdentity: identity, ReleaseID: 123, SourceSHA: strings.Repeat("f", 40),
+		nativeIdentity: identity, ReleaseID: 123, SourceSHA: sourceSHA,
 		Manifest: asset(previousNativeRepository, nativeManifestName, manifest),
 		Archives: make(map[string]nativeAsset),
 	}
@@ -167,11 +168,35 @@ func TestNativeUpgradeMetadataChecksPointerRecordAndManifestWithoutArchive(t *te
 					got.archive.URL != nativeReleaseURL(repository, tag+"/"+archiveName) {
 					t.Fatalf("metadata = %+v (%v)", got, err)
 				}
+				if version, ok := got.CoreSchemaVersion(); !ok || version != 101 {
+					t.Fatalf("authenticated Core schema = %d, %t", version, ok)
+				}
 			}
 			mu.Lock()
 			defer mu.Unlock()
 			if !reflect.DeepEqual(gotPaths, scenario.wantRequests) {
 				t.Fatalf("unexpected acquisition, including any archive request: %v, want %v", gotPaths, scenario.wantRequests)
+			}
+		})
+	}
+}
+
+func TestNativeUpgradePreviewSchemaRejectsUnprovedManifestEvidence(t *testing.T) {
+	sourceSHA := strings.Repeat("a", 40)
+	base := fmt.Sprintf(`{"tmt_application_schema":{"schema_version":1,"product":"cli","source_sha":"%s","databases":[{"domain":"tmt-core-db","version":101}],"source_files":[{"path":"storage/schema.sql","sha256":"%s"}]}}`, sourceSHA, strings.Repeat("b", 64))
+	for _, tc := range []struct{ name, old, replacement string }{
+		{"source mismatch", sourceSHA, strings.Repeat("c", 40)},
+		{"unknown field", `"schema_version":1`, `"schema_version":1,"extra":true`},
+		{"missing version", `,"version":101`, ""},
+		{"extra local domain", `"version":101}`, `"version":101},{"domain":"tmt-remote-db","version":1}`},
+		{"parent traversal", "storage/schema.sql", "storage/../schema.sql"},
+		{"malformed digest", strings.Repeat("b", 64), "bad"},
+		{"duplicate key", `"version":101`, `"version":101,"version":102`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			manifest := strings.Replace(base, tc.old, tc.replacement, 1)
+			if got := nativeManifestCoreSchema([]byte(manifest), sourceSHA); got != nil {
+				t.Fatalf("unproved schema accepted: %d", *got)
 			}
 		})
 	}

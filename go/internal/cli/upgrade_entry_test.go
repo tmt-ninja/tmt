@@ -106,6 +106,80 @@ func TestUpgradeHumanTerminalEligibility(t *testing.T) {
 	})
 }
 
+func TestUpgradePreviewTextMatchesNative(t *testing.T) {
+	// Extracted row and write_rows from native_upgrade_command/preview.rs
+	// and ran them with tmt_cli_style::Terminal::PLAIN on the native preview
+	// test's plan. It includes the restart hint from native rows().
+	plan := &extensionUpgradePlan{
+		Products: []extensionUpgradePlanRow{
+			{Product: "ops", Status: "unchanged", Version: "0.1.0-alpha.1"},
+			{Product: "remote", Status: "skippedPinned", Version: "0.1.0-alpha.2"},
+		},
+		Pending: []extensionUpgradePlanPending{
+			{Product: "colab", Version: "0.1.0-alpha.1", Selected: "0.1.0-alpha.2"},
+		},
+	}
+	var buf bytes.Buffer
+	preview := upgradePreview{current: "5.0.0-alpha.1", selected: "5.0.0-alpha.2", migration: "migration needed (data kept)"}
+	if err := writeUpgradePreview(&buf, clistyle.Terminal{}, preview, plan); err != nil {
+		t.Fatal(err)
+	}
+	const want = `
+  Upgrade
+
+  tmt     5.0.0-alpha.1 → 5.0.0-alpha.2  migration needed (data kept)
+  colab   0.1.0-alpha.1 → 0.1.0-alpha.2  migration unknown; If Colab serve is running, restart it to use colab 0.1.0-alpha.2.
+  ops     0.1.0-alpha.1                  up to date
+  remote  0.1.0-alpha.2                  pinned
+
+  Application data is kept.
+  Bundled agent skills are included.
+
+`
+	if buf.String() != want {
+		t.Fatalf("Go preview differs from Rust:\ngot  %q\nwant %q", buf.String(), want)
+	}
+}
+
+func TestUpgradeChooserReviewsExactScopeBeforeOneConfirmation(t *testing.T) {
+	plan := &completeExtensionUpgradePlan{
+		installed: &extensionUpgradePlan{},
+		missing: []map[string]any{
+			{"product": "remote", "action": "install", "version": "1.2.3-alpha.5", "status": "pending", "selected": true},
+			{"product": "colab", "action": "install", "version": "1.2.3-alpha.5", "status": "pending", "selected": true},
+		},
+		providers: []map[string]any{
+			{"provider": "codex", "status": "pending", "hint": "tmt setup codex", "selected": true,
+				"skills": []any{map[string]any{"path": "/fixture/codex/tmt"}},
+				"hooks":  []any{map[string]any{"path": "/fixture/codex/hooks.json", "events": "Stop", "usage": true}}},
+		},
+	}
+	input := strings.NewReader(" \x1bOB \r\nleftover")
+	var stdout, stderr bytes.Buffer
+	entered, restored := 0, 0
+	screen := upgradeTerminal{input: input, enterRaw: func() (func() error, error) {
+		entered++
+		return func() error { restored++; return nil }, nil
+	}}
+	preview := upgradePreview{current: "1.2.3-alpha.4", selected: "1.2.3-alpha.5", migration: "migration unknown", human: true}
+	proceed, consent, err := approveUpgradePlan(t.Context(), screen, preview, plan, &stdout, &stderr)
+	if !proceed || !consent || err != nil || entered != 1 || restored != 1 || input.Len() != len("leftover") ||
+		stderr.String() != "  Upgrade? [Y/n] " {
+		t.Fatalf("approval = %v %v (%v), terminal = %d/%d, remaining = %d, stderr = %q", proceed, consent, err, entered, restored, input.Len(), stderr.String())
+	}
+	for _, row := range slices.Concat(plan.missing, plan.providers) {
+		if row["selected"] != true {
+			t.Fatalf("lost reviewed selection: %v", row)
+		}
+	}
+	for _, line := range []string{"Colab was unchecked because it needs Remote.", "Remote was checked because Colab needs it.",
+		setupUsageNote, "  skill: /fixture/codex/tmt", "  /fixture/codex/hooks.json: Stop"} {
+		if !strings.Contains(stdout.String(), line) {
+			t.Fatalf("missing %q in %q", line, stdout.String())
+		}
+	}
+}
+
 func TestUpgradeAliasAndSelectionMatchNativeParser(t *testing.T) {
 	for _, alias := range []string{"upgrade", "update"} {
 		t.Run(alias, func(t *testing.T) {
@@ -516,7 +590,7 @@ func (s fixtureCoreUpgradeSource) Acquire(context.Context, release.NativeUpgrade
 	return s.acquire()
 }
 
-func TestPublicUpgradeComposesCompleteNoninteractivePlan(t *testing.T) {
+func TestPublicUpgradeComposesCompletePlan(t *testing.T) {
 	if flavor.Trial {
 		t.Skip("the trial refuses before installation inspection")
 	}
@@ -553,11 +627,17 @@ func TestPublicUpgradeComposesCompleteNoninteractivePlan(t *testing.T) {
 	}
 
 	for _, tc := range []struct {
-		name, opsStatus, digestStatus                                               string
-		yes, drift, providerDrift, failCore, uncertain, interrupted, legacy, pinned bool
+		name, opsStatus, digestStatus                                                               string
+		interaction                                                                                 string
+		yes, drift, providerDrift, failCore, uncertain, interrupted, legacy, pinned, acceptProvider bool
 	}{
 		{name: "no consent", opsStatus: "consentRequired", digestStatus: "consentRequired"},
 		{name: "v2 installed and missing apply", opsStatus: "changed", digestStatus: "changed", yes: true},
+		{name: "human accepts frozen plan", interaction: "\x1b[A \r\n"},
+		{name: "human accepts exact provider scope", interaction: "\r\n", acceptProvider: true},
+		{name: "human yes keeps provider consent off", yes: true, interaction: "unread"},
+		{name: "human decline has no effects", interaction: "\rn\n"},
+		{name: "human cancel has no effects", interaction: "\x03"},
 		{name: "target drift", opsStatus: "failed", digestStatus: "failed", yes: true, drift: true},
 		{name: "provider scope drift during Core acquisition", opsStatus: "failed", digestStatus: "failed", yes: true, providerDrift: true},
 		{name: "Core acquisition failure", yes: true, failCore: true},
@@ -688,7 +768,7 @@ func TestPublicUpgradeComposesCompleteNoninteractivePlan(t *testing.T) {
 					case planning && complete:
 						calls = append(calls, "revalidate")
 						decoded := decodeCompleteExtensionUpgradePlan(spec.Stdin)
-						if decoded == nil || len(decoded.providers) != 1 || decoded.providers[0]["selected"] != false ||
+						if decoded == nil || len(decoded.providers) != 1 || decoded.providers[0]["selected"] != tc.acceptProvider ||
 							len(decoded.installed.Pending) != 1 || decoded.installed.Pending[0].Selected != selected {
 							t.Fatalf("probe lost frozen consent or scope: %s", spec.Stdin)
 						}
@@ -745,11 +825,74 @@ func TestPublicUpgradeComposesCompleteNoninteractivePlan(t *testing.T) {
 				}),
 			}
 			args := []string{"upgrade", "--json"}
+			var raw, restored int
+			var terminalInput *strings.Reader
+			if tc.interaction != "" {
+				args = []string{"upgrade"}
+				terminalInput = strings.NewReader(tc.interaction)
+				app.upgradeTerminal = &upgradeTerminal{
+					interaction: clistyle.Interaction{Stdin: true, Stdout: true, Stderr: true},
+					input:       terminalInput,
+					enterRaw: func() (func() error, error) {
+						raw++
+						return func() error { restored++; return nil }, nil
+					},
+				}
+				app.caller = callerSelector{
+					lookup: func(string) (string, bool) { return "", false },
+					ancestry: extensionTestRunner(func(context.Context, ports.ProcessSpec) (ports.Bounded, error) {
+						return ports.Bounded{Stdout: []byte(fmt.Sprintf("%d 1 tmt\n", os.Getpid()))}, nil
+					}),
+				}
+			}
 			if tc.yes {
 				args = append(args, "--yes")
 			}
 			var stdout, stderr bytes.Buffer
 			status := app.run(t.Context(), args, &stdout, &stderr)
+			if tc.interaction != "" {
+				wantCalls := []string{"Core metadata", "Core acquire", "revalidate", "apply", "acquire ops", "acquire digest"}
+				wantQuestionCount, wantRaw := 1, 1
+				wantExecutable := selected
+				switch tc.interaction {
+				case "\rn\n", "\x03":
+					wantCalls, wantExecutable = []string{"Core metadata"}, previous
+					if tc.interaction == "\x03" {
+						wantQuestionCount = 0
+					}
+					if got := stdout.String() + stderr.String(); strings.Count(got, "No components were changed.") != 1 {
+						t.Fatalf("missing cancellation message: %q", got)
+					}
+				case "unread":
+					wantQuestionCount, wantRaw = 0, 0
+					if terminalInput.Len() != len(tc.interaction) ||
+						!strings.Contains(stdout.String(), "New provider scope requires interactive approval: tmt setup codex") {
+						t.Fatalf("--yes changed the consent screen: %q", stdout.String())
+					}
+				}
+				active, inspectErr := install.InspectNativeInstallation(launcher)
+				if status != 0 || inspectErr != nil || active.State().Version != wantExecutable ||
+					!slices.Equal(calls, wantCalls) || raw != wantRaw || restored != wantRaw ||
+					strings.Count(stderr.String(), "Upgrade? [Y/n] ") != wantQuestionCount {
+					t.Fatalf("interactive upgrade status=%d active=%s (%v), calls=%v, raw=%d/%d, stdout=%q, stderr=%q",
+						status, active.State().Version, inspectErr, calls, raw, restored, stdout.String(), stderr.String())
+				}
+				gotSettings, settingsErr := os.ReadFile(providerSettings)
+				if tc.acceptProvider {
+					if settingsErr != nil || !json.Valid(gotSettings) || !bytes.Contains(gotSettings, []byte("Stop")) ||
+						!strings.Contains(stdout.String(), "  "+providerSettings+": ") {
+						t.Fatalf("provider scope not reviewed and installed: %q (%v), output %q", gotSettings, settingsErr, stdout.String())
+					}
+				} else if settingsErr != nil || string(gotSettings) != fakeSettings {
+					t.Fatalf("unapproved provider write: %q (%v)", gotSettings, settingsErr)
+				}
+				if len(wantCalls) == 1 {
+					if active.Executable() != old.Executable() || !reflect.DeepEqual(snapshotInstallFixture(t, opsTree), opsBefore) {
+						t.Fatal("canceled upgrade changed an installation")
+					}
+				}
+				return
+			}
 			type productRow struct {
 				Product, Status, Version, AvailableVersion, Hint, Message string
 				Selected                                                  *bool

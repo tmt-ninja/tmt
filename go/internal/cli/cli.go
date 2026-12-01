@@ -70,6 +70,7 @@ type application struct {
 	extensionRemoteRunner ports.Process
 	upgradeSource         coreUpgradeSource
 	upgradeRunner         ports.Process
+	upgradeTerminal       *upgradeTerminal
 }
 
 func (app application) run(ctx context.Context, args []string, stdout, stderr io.Writer) int {

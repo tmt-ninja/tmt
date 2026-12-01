@@ -450,17 +450,25 @@ func (app application) applyInstalledExtensionUpgrade(ctx context.Context, prefi
 		}
 		warning = details.publication.warning != nil
 		if result.Changed {
-			switch row.Product {
-			case "ops":
-				details.restartHint = fmt.Sprintf("If an Ops board is open, restart it to use ops %s.", result.Version)
-			case "colab":
-				details.restartHint = fmt.Sprintf("If Colab serve is running, restart it to use colab %s.", result.Version)
+			if hint := extensionUpgradeRestartHint(row.Product, result.Version); hint != "" {
+				details.restartHint = hint
 			}
 		}
 		applied.Details = details.JSON()
 	}
 	sender.settle(err != nil, warning)
 	return applied, err
+}
+
+func extensionUpgradeRestartHint(product, version string) string {
+	switch product {
+	case "ops":
+		return fmt.Sprintf("If an Ops board is open, restart it to use ops %s.", version)
+	case "colab":
+		return fmt.Sprintf("If Colab serve is running, restart it to use colab %s.", version)
+	default:
+		return ""
+	}
 }
 
 func extensionUpgradeApplyError(product string, err error, restartHint string) *extensionUpgradePlanError {

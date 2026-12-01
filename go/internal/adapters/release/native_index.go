@@ -8,6 +8,7 @@ import (
 	jsonv2 "encoding/json/v2"
 	"errors"
 	"fmt"
+	"math"
 	"slices"
 	"strconv"
 	"strings"
@@ -125,6 +126,16 @@ type NativeUpgradeMetadata struct {
 	releaseID    uint64
 	manifestSHA  string
 	version      string
+	coreSchema   *uint32
+}
+
+// CoreSchemaVersion reports the authenticated manifest's Core schema when
+// it provides all the evidence needed for the native local migration preview.
+func (m NativeUpgradeMetadata) CoreSchemaVersion() (uint32, bool) {
+	if m.coreSchema == nil {
+		return 0, false
+	}
+	return *m.coreSchema, true
 }
 
 type nativeReleaseGet func(ctx context.Context, url, accept string, limit int, observe nativeDownloadObserver) ([]byte, error)
@@ -380,7 +391,55 @@ func (s *NativeSource) Metadata(ctx context.Context, channel NativeChannel, exac
 		Channel: channel, Version: record.Version, ArchiveName: archive.Name, ArchiveBytes: uint64(archive.Size),
 		Fingerprint: fmt.Sprintf("%x", sha256.Sum256(fingerprint)), archive: archive, manifest: body, target: target,
 		releaseID: record.ReleaseID, manifestSHA: record.Manifest.SHA256, version: record.Version,
+		coreSchema: nativeManifestCoreSchema(body, record.SourceSHA),
 	}, nil
+}
+
+// nativeManifestCoreSchema mirrors manifest_application_schema for the CLI
+// preview. The local reader supplies only tmt-core-db, so additional domains
+// cannot prove a migration here. Incomplete evidence never blocks acquisition.
+func nativeManifestCoreSchema(body []byte, sourceSHA string) *uint32 {
+	var manifest map[string]jsontext.Value
+	if jsonv2.Unmarshal(body, &manifest) != nil {
+		return nil
+	}
+	var schema struct {
+		SchemaVersion uint32 `json:"schema_version"`
+		Product       string `json:"product"`
+		SourceSHA     string `json:"source_sha"`
+		Databases     []struct {
+			Domain  string  `json:"domain"`
+			Version *uint32 `json:"version"`
+		} `json:"databases"`
+		SourceFiles []struct {
+			Path   string `json:"path"`
+			SHA256 string `json:"sha256"`
+		} `json:"source_files"`
+	}
+	if jsonv2.Unmarshal(manifest["tmt_application_schema"], &schema, jsonv2.RejectUnknownMembers(true)) != nil ||
+		schema.SchemaVersion != 1 || schema.Product != "cli" || schema.SourceSHA != sourceSHA ||
+		!lowerHex(sourceSHA, 40) || len(schema.Databases) != 1 || len(schema.SourceFiles) == 0 || len(schema.SourceFiles) > 256 {
+		return nil
+	}
+	database := schema.Databases[0]
+	if database.Domain != "tmt-core-db" || database.Version == nil || *database.Version > math.MaxInt32 {
+		return nil
+	}
+	previous := ""
+	for _, source := range schema.SourceFiles {
+		if source.Path <= previous || len(source.Path) > 256 || !lowerHex(source.SHA256, 64) {
+			return nil
+		}
+		for part := range strings.SplitSeq(source.Path, "/") {
+			if part == "" || part == "." || part == ".." || strings.ContainsFunc(part, func(r rune) bool {
+				return !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || strings.ContainsRune("_.-", r))
+			}) {
+				return nil
+			}
+		}
+		previous = source.Path
+	}
+	return database.Version
 }
 
 func checkNativeManifest(body []byte, target, version string, archive nativeAsset) error {

@@ -2300,7 +2300,15 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   `TMT_AGENT`, native session markers and exact executable ancestors.
   Incomplete process evidence follows the noninteractive path. Tests
   inject the environment and bounded process table. The interactive
-  chooser is pending.
+  preview uses the native authenticated manifest schema, the existing
+  read-only local schema observation, and the shared CLI table.
+  `TestUpgradePreviewTextMatchesNative` pins the plain Rust renderer bytes
+  for `preview.rs`'s Core, Colab, Ops and Remote fixture. The chooser uses
+  `Plan::select`'s raw keys and toggles, restores terminal mode before
+  one native default-yes confirmation, and passes only the reviewed
+  scope to the same activated-child path. Injected terminals and private
+  installations pin cancellation and decline before acquisition, exact
+  scoped apply, and that `--yes` never selects a provider scope.
   The installed worker shares explicit upgrade's owned-skill
   settlement, following `list_upgrade.rs` and `skills.rs::settle_publication`.
   It pins the elected executable and receipt and holds the product lock

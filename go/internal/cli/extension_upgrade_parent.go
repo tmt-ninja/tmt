@@ -433,65 +433,10 @@ func runExtensionUpgradeChild(ctx context.Context, runner ports.Process, active 
 	return out, nil
 }
 
-// finishInstalledExtensionUpgrade keeps installed products advisory. Revalidation
-// and the single apply run only through the newly elected Core.
-func finishInstalledExtensionUpgrade(ctx context.Context, runner ports.Process, env []string, executable string,
-	frozen extensionUpgradeChildPlan, previewErr error, consent bool, stdout, stderr io.Writer, asJSON bool) []json.RawMessage {
-	phaseFailure := func(err error) []json.RawMessage {
-		return []json.RawMessage{extensionUpgradePhaseFailure("extensions", err)}
-	}
-	if previewErr != nil {
-		return phaseFailure(previewErr)
-	}
-	if !consent || len(frozen.plan.Pending) == 0 {
-		rows := extensionUpgradeProductRows(frozen.document)
-		for _, row := range frozen.plan.Pending {
-			body, _ := json.Marshal(map[string]string{
-				"product": row.Product, "status": "consentRequired", "version": row.Version,
-				"availableVersion": row.Selected, "hint": flavor.Binary + " upgrade --yes",
-			})
-			rows = append(rows, body)
-		}
-		return rows
-	}
-	active, err := install.InspectNativeInstallation(executable)
-	if err != nil {
-		return phaseFailure(err)
-	}
-	if active.Prefix() != frozen.active.Prefix() {
-		return phaseFailure(errExtensionUpgradeTargetsChanged)
-	}
-	revalidated, err := readExtensionUpgradeChildPlan(ctx, runner, active, env, frozen.document)
-	if err != nil {
-		return phaseFailure(err)
-	}
-	if !maps.Equal(extensionUpgradePlanTargets(frozen.plan), extensionUpgradePlanTargets(revalidated.plan)) {
-		return phaseFailure(errExtensionUpgradeTargetsChanged)
-	}
-	rows := extensionUpgradeProductRows(revalidated.document)
-	if !revalidated.progress && !asJSON {
-		diagnostic, _ := stderr.(*os.File)
-		interaction := clistyle.DetectInteraction(false, nil, nil, diagnostic)
-		if interaction.Stderr && slices.ContainsFunc(revalidated.plan.Pending, func(row extensionUpgradePlanPending) bool {
-			return row.Product == "remote"
-		}) {
-			_, _ = fmt.Fprintln(stderr, "Upgrading Remote…")
-		}
-	}
-	body, err := applyExtensionUpgradeChildPlan(ctx, runner, env, frozen.document, revalidated, newExtensionUpgradeProgress(stdout, asJSON))
-	if err != nil {
-		for _, row := range revalidated.plan.Pending {
-			rows = append(rows, extensionUpgradePhaseFailure(row.Product, err))
-		}
-		return rows
-	}
-	return append(rows, extensionUpgradeProductRows(body)...)
-}
-
-// finishCompleteExtensionUpgrade owns the noninteractive post-activation
-// phase. Only the read-only protocol probe may select the installed-only path.
+// finishCompleteExtensionUpgrade owns the post-activation phase. Only the
+// read-only protocol probe may select the installed-only path.
 func finishCompleteExtensionUpgrade(ctx context.Context, runner ports.Process, env []string, executable, prefix string,
-	approved *completeExtensionUpgradePlan, consent bool, stdout io.Writer, asJSON bool) completeExtensionChildOutcome {
+	approved *completeExtensionUpgradePlan, consent bool, stdout, stderr io.Writer, asJSON bool) completeExtensionChildOutcome {
 	if ctx.Err() != nil {
 		return failedCompleteUpgrade(approved, "Upgrade interrupted before extension apply; no later item was changed.", true)
 	}
@@ -514,7 +459,7 @@ func finishCompleteExtensionUpgrade(ctx context.Context, runner ports.Process, e
 		return failedCompleteUpgrade(approved, message, ctx.Err() != nil)
 	}
 	if revalidated.legacy != nil {
-		return finishCompleteUpgradeLegacy(ctx, runner, env, approved, *revalidated.legacy, stdout, asJSON)
+		return finishCompleteUpgradeLegacy(ctx, runner, env, approved, *revalidated.legacy, stdout, stderr, asJSON)
 	}
 	result, err := applyCompleteExtensionChildPlan(ctx, runner, env, revalidated, newExtensionUpgradeProgress(stdout, asJSON))
 	if err != nil {
@@ -537,8 +482,16 @@ func completeUpgradeHasActions(approved *completeExtensionUpgradePlan) bool {
 }
 
 func finishCompleteUpgradeLegacy(ctx context.Context, runner ports.Process, env []string,
-	approved *completeExtensionUpgradePlan, legacy extensionUpgradeChildPlan, stdout io.Writer, asJSON bool) completeExtensionChildOutcome {
+	approved *completeExtensionUpgradePlan, legacy extensionUpgradeChildPlan, stdout, stderr io.Writer, asJSON bool) completeExtensionChildOutcome {
 	products := extensionUpgradeProductRows(legacy.document)
+	if !legacy.progress && !asJSON {
+		diagnostic, _ := stderr.(*os.File)
+		if clistyle.DetectInteraction(false, nil, nil, diagnostic).Stderr && slices.ContainsFunc(legacy.plan.Pending, func(row extensionUpgradePlanPending) bool {
+			return row.Product == "remote"
+		}) {
+			_, _ = fmt.Fprintln(stderr, "Upgrading Remote…")
+		}
+	}
 	input, err := jsonv2.Marshal(approved.installedDocument())
 	if err == nil {
 		var body []byte

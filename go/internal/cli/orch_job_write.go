@@ -234,10 +234,16 @@ func askOrchWriteConsent(stdin *os.File, stderr io.Writer, question, declined st
 }
 
 func readOrchWriteAnswer(input io.Reader) (bool, error) {
+	return readConsentAnswer(input, false)
+}
+
+// readConsentAnswer consumes one bounded line and drains a rejected overlong line.
+func readConsentAnswer(input io.Reader, defaultYes bool) (bool, error) {
 	const answerLimit = 256
 	const drainLimit = 4096
 	answer := make([]byte, 0, answerLimit)
 	var token [1]byte
+	var enter bool
 	for i := 0; i < answerLimit+drainLimit; i++ {
 		if _, err := io.ReadFull(input, token[:]); err != nil {
 			if !errors.Is(err, io.EOF) {
@@ -246,6 +252,7 @@ func readOrchWriteAnswer(input io.Reader) (bool, error) {
 			break
 		}
 		if token[0] == '\n' {
+			enter = i < answerLimit
 			break
 		}
 		if i < answerLimit {
@@ -256,5 +263,5 @@ func readOrchWriteAnswer(input io.Reader) (bool, error) {
 		return false, nil
 	}
 	text := strings.ToLower(strings.TrimSpace(string(answer)))
-	return text == "y" || text == "yes", nil
+	return text == "y" || text == "yes" || (text == "" && defaultYes && enter), nil
 }
