@@ -398,7 +398,7 @@ test.describe('route identities in the shared top bar', () => {
         const cases = [
           ['/', null],
           ['/remote/', 'My Remotes'],
-          ['/remote/overview', 'Overview'],
+          ['/remote/overview', null],
           ['/remote/members', 'People'],
           ['/remote/my-devices', 'My devices'],
           ['/remote/service', 'Service & upgrade'],
@@ -424,6 +424,12 @@ test.describe('route identities in the shared top bar', () => {
             'border-radius',
             '50%',
           );
+          // The top bar stays flat (no hairline) at rest on every route (#7113).
+          const barAfter = await page
+            .locator('.tmt-ui-shell-bar')
+            .first()
+            .evaluate((node) => getComputedStyle(node, '::after').content);
+          expect(barAfter).toBe('none');
           for (const [path, current] of cases) {
             await page.evaluate((path) => {
               history.pushState(null, '', path);
@@ -471,6 +477,14 @@ test.describe('route identities in the shared top bar', () => {
                   `digest-${width}-${colorScheme}.png`,
                 ),
               });
+            }
+            if (path === '/remote/overview') {
+              await expect(page.locator('#remote-overview-head')).toBeVisible();
+              await expect(page.locator('#remote-overview-head h2')).toHaveText('Remote');
+              await expect(page.locator('#remote-overview-subtitle')).not.toBeEmpty();
+              const stateBox = (await page.locator('#state-label').boundingBox())!;
+              const headingBox = (await page.locator('#heading').boundingBox())!;
+              expect(Math.abs(stateBox.x - headingBox.x)).toBeLessThanOrEqual(1);
             }
             if (path === '/remote/') {
               await expect(page.locator('.tmt-ui-topbar-actions .remote-head-actions')).toHaveCount(
@@ -732,7 +746,14 @@ test.describe('the app in a browser', () => {
       .toEqual([view.id === 'overview' ? 'remote' : view.id === 'service' ? 'settings' : view.id]);
     if (view.id !== 'remotes')
       await expect(page.locator(`#remote-tab-${view.id}`)).toHaveAttribute('aria-selected', 'true');
-    await expect(page.locator('.tmt-ui-topbar-title-current'), view.id).toHaveText(view.h1);
+    if (view.id === 'overview') {
+      await expect(page.locator('.tmt-ui-topbar-title-current'), view.id).toHaveCount(0);
+      await expect(page.locator('.tmt-ui-topbar-navigation h1'), view.id).toHaveClass(
+        /\btmt-ui-visually-hidden\b/,
+      );
+    } else {
+      await expect(page.locator('.tmt-ui-topbar-title-current'), view.id).toHaveText(view.h1);
+    }
     await expect(page.locator(view.shown), view.id).toBeVisible();
     await expect(page.locator(view.hidden), view.id).toBeHidden();
     await expect(page, view.id).toHaveTitle(`${view.h1} · TMT`);

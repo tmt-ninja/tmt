@@ -357,6 +357,8 @@ for (const width of [1440, 390])
       const rail = branch.locator('nav.tmt-ui-rail');
       // The drawer, or a wide screen's menu floated from the pill (#6997).
       await openModuleNavigation(page, branch);
+      await expect(rail.locator('.tmt-ui-shell-brand-machine')).toBeVisible();
+      await expect(rail.locator('.tmt-ui-shell-brand-machine')).toHaveText('· studio-mac');
       await expect(rail.locator('[data-id="all"]')).toBeVisible();
       await expect(rail.locator('[data-id="all"]')).toHaveAttribute('aria-current', 'page');
       await expect(rail.locator('[aria-current="page"]')).toHaveCount(1);
@@ -375,8 +377,8 @@ for (const width of [1440, 390])
       await expect(rail).toBeHidden();
       await opener.evaluate((button) => (button as HTMLElement).blur());
       const bar = branch.locator('.tmt-ui-topbar:visible');
-      await expect(bar.locator('.tmt-ui-topbar-title-current')).toHaveText('List');
-      // The pill names the module; the crumb never repeats Work / (#7113).
+      // Work List is a top view of the Work module and shows no crumb in the bar (#7113).
+      await expect(bar.locator('.tmt-ui-topbar-title-current')).toHaveCount(0);
       await expect(bar.locator('.tmt-ui-topbar-title-prefix')).toHaveCount(0);
       await expect(opener.locator('.tmt-ui-shell-open-mark')).toHaveCSS('border-radius', '50%');
       await expect(opener.locator('.tmt-ui-shell-open-mark > .tmt-brand-mark')).toHaveCSS(
@@ -384,8 +386,16 @@ for (const width of [1440, 390])
         '50%',
       );
       const search = branch.locator('.page-list-search-box');
+      const stageTabs = branch.locator('.page-stage-tabs [role="tablist"]');
       await expect(search).toBeVisible();
-      expect((await tabs.boundingBox())!.x).toBeCloseTo((await search.boundingBox())!.x, 0);
+      expect((await tabs.boundingBox())!.x).toBeCloseTo((await stageTabs.boundingBox())!.x, 0);
+      if (width < 761) {
+        expect((await tabs.boundingBox())!.x).toBeCloseTo((await search.boundingBox())!.x, 0);
+      } else {
+        expect(
+          Math.abs((await stageTabs.boundingBox())!.y - (await search.boundingBox())!.y),
+        ).toBeLessThanOrEqual(12);
+      }
       expect((await tabs.boundingBox())!.y).toBeGreaterThan(
         (await bar.boundingBox())!.y + (await bar.boundingBox())!.height,
       );

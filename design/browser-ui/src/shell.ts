@@ -162,7 +162,7 @@ export interface ShellMenu {
 }
 export interface ShellView {
   /** `paired`: this browser reads the owner's composed answer, so the menu shows it paired. */
-  rail: { main: ShellItem[]; bottom: ShellItem[]; paired?: boolean };
+  rail: { main: ShellItem[]; bottom: ShellItem[]; paired?: boolean; machineName?: string };
   menu?: ShellMenu;
 }
 export interface ShellPlace {
@@ -384,7 +384,12 @@ export function shellRail(
       current: settings,
     },
   ];
-  return { main, bottom, paired: answer !== undefined };
+  return {
+    main,
+    bottom,
+    paired: answer !== undefined,
+    ...(answer?.machineName ? { machineName: answer.machineName } : {}),
+  };
 }
 
 /** A described module's own menu: entries in order, grouped, then its settings pages. */
@@ -542,13 +547,16 @@ export function mountShell(
   const word = document.createElement('span');
   word.className = 'tmt-ui-shell-brand-word';
   word.textContent = 'tmt';
+  const machine = document.createElement('span');
+  machine.className = 'tmt-ui-shell-brand-machine';
+  machine.hidden = true;
   const shut = document.createElement('button');
   shut.type = 'button';
   shut.className = 'tmt-ui-shell-close';
   shut.setAttribute('aria-label', 'Close menu');
   shut.title = 'Close menu';
   shut.append(icon(document, 'panel-left-close'));
-  brand.append(word, shut);
+  brand.append(word, machine, shut);
   const rail = document.createElement('nav');
   rail.className = 'tmt-ui-rail';
   rail.id = `tmt-ui-shell-menu-${++menuIds}`;
@@ -1135,6 +1143,9 @@ export function mountShell(
     latest = next;
     const here = [...next.rail.main, ...next.rail.bottom].find((item) => item.current);
     openModule.textContent = here?.label ?? 'Home';
+    const machineName = next.rail.machineName?.trim();
+    machine.textContent = machineName ? `· ${machineName}` : '';
+    machine.hidden = !machineName;
     syncPairing();
     // Callback identity is not view state, but adding/removing a reorder affordance is.
     const key = JSON.stringify(

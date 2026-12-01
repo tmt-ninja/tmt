@@ -37,13 +37,13 @@
   min-height: var(--tmt-ui-header-height);
   background: var(--tmt-ui-surface-paper);
 }
-/* The rule is drawn over the row's last pixel, where a host header draws its own. */
+/* The top bar is flat with no bottom hairline at rest (#7113). */
 .tmt-ui-shell-bar::after {
   position: absolute;
   inset: auto 0 0;
   height: var(--tmt-ui-rule-width);
   background: var(--tmt-ui-surface-rule);
-  content: '';
+  content: none;
 }
 /* The menu's head: the TMT mark, the wordmark and the close button. It stays as the rows scroll. */
 .tmt-ui-shell-brand {
@@ -77,6 +77,16 @@
 }
 .tmt-ui-shell-brand-word {
   font: 700 var(--tmt-ui-header-title-size) / 1 var(--tmt-ui-font-display);
+}
+.tmt-ui-shell-brand-machine {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--tmt-ui-color-secondary);
+  font: 400 var(--tmt-ui-rail-item-size) / 1 var(--tmt-ui-font-body);
+  text-overflow: ellipsis;
+}
+.tmt-ui-shell-brand-machine[hidden] {
+  display: none;
 }
 /* Hosts' headers become the bar's sticky row: the page's title and its actions. The rail names
    the module; the brand sits only at the rail's head. */

@@ -1615,7 +1615,8 @@ test('rename is one request for every page in the project, archived included, an
   await dialog.getByRole('button', { name: 'Close Manage projects' }).click();
   // The renamed project keeps every page in the project filter.
   await scopeTo(page, 'current');
-  await expect(app(page).locator('[data-page-list-count]')).toHaveText('130 pages in this view');
+  await expect(app(page).locator('[data-page-list-count]')).toHaveCount(0);
+  await expect(app(page).getByRole('tab', { name: 'All, 130', exact: true })).toBeVisible();
 });
 
 test('renaming onto an existing project says it merges', async ({ page }) => {

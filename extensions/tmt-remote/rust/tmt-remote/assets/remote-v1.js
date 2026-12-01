@@ -4246,7 +4246,8 @@ function shellRail(answer, place, host) {
 			href: `${place.origin}/settings/`,
 			current: settings
 		}],
-		paired: answer !== void 0
+		paired: answer !== void 0,
+		...answer?.machineName ? { machineName: answer.machineName } : {}
 	};
 }
 var SVG$1 = "http://www.w3.org/2000/svg";
@@ -4338,13 +4339,16 @@ function mountShell(root, view, select, layerHost) {
 	const word = document.createElement("span");
 	word.className = "tmt-ui-shell-brand-word";
 	word.textContent = "tmt";
+	const machine = document.createElement("span");
+	machine.className = "tmt-ui-shell-brand-machine";
+	machine.hidden = true;
 	const shut = document.createElement("button");
 	shut.type = "button";
 	shut.className = "tmt-ui-shell-close";
 	shut.setAttribute("aria-label", "Close menu");
 	shut.title = "Close menu";
 	shut.append(icon(document, "panel-left-close"));
-	brand.append(word, shut);
+	brand.append(word, machine, shut);
 	const rail = document.createElement("nav");
 	rail.className = "tmt-ui-rail";
 	rail.id = `tmt-ui-shell-menu-${++menuIds}`;
@@ -4799,6 +4803,9 @@ function mountShell(root, view, select, layerHost) {
 		latest = next;
 		const here = [...next.rail.main, ...next.rail.bottom].find((item) => item.current);
 		openModule.textContent = here?.label ?? "Home";
+		const machineName = next.rail.machineName?.trim();
+		machine.textContent = machineName ? `· ${machineName}` : "";
+		machine.hidden = !machineName;
 		syncPairing();
 		const key = JSON.stringify([next, next.menu?.groups.map((group) => Boolean(group.reorder))], (_key, value) => value instanceof Element ? value.outerHTML : value instanceof Node ? value.textContent : value);
 		if (key === shown) return;
@@ -10631,6 +10638,17 @@ async function remoteApp(shell, main, bar, settingsStyles, pages) {
 	frame.id = "remote-context";
 	frame.className = `tmt-page remote-context ${browserUiClasses.tabs}`;
 	frame.dataset.shellContentColumn = "padded";
+	const overviewHead = document.createElement("div");
+	overviewHead.id = "remote-overview-head";
+	overviewHead.className = "remote-overview-head";
+	const overviewTitle = document.createElement("h2");
+	overviewTitle.id = "remote-overview-title";
+	overviewTitle.className = "tmt-ui-page-title";
+	overviewTitle.textContent = "Remote";
+	const overviewSubtitle = document.createElement("p");
+	overviewSubtitle.id = "remote-overview-subtitle";
+	overviewSubtitle.className = "tmt-ui-page-subtitle";
+	overviewHead.append(overviewTitle, overviewSubtitle);
 	const needsYou = document.createElement("p");
 	needsYou.id = "remote-needs-you";
 	needsYou.hidden = true;
@@ -10703,7 +10721,7 @@ async function remoteApp(shell, main, bar, settingsStyles, pages) {
 	const request = document.createElement("div");
 	locked.append(lockTitle, lockReason, request);
 	let requestText = "";
-	frame.append(designation, needsYou, strip);
+	frame.append(overviewHead, designation, needsYou, strip);
 	main.prepend(frame, globalPanel, ...panels.values());
 	function keepTabVisible() {
 		const button = shown && buttons.get(shown.id);
@@ -10733,7 +10751,10 @@ async function remoteApp(shell, main, bar, settingsStyles, pages) {
 			"join"
 		].includes(shown.id);
 		frame.hidden = global;
-		shell.setTitle(shown.title, global ? [] : [`${observed?.current.name ?? "This machine"} · ${observed?.current.roleLabel ?? "Role unknown"}`]);
+		overviewHead.hidden = shown.id !== "overview";
+		overviewSubtitle.textContent = `${observed?.current.name ?? "This machine"} · ${observed?.current.roleLabel ?? "Role unknown"}`;
+		if (shown.id === "overview") shell.setTitle("", [], shown.title);
+		else shell.setTitle(shown.title, global ? [] : [`${observed?.current.name ?? "This machine"} · ${observed?.current.roleLabel ?? "Role unknown"}`]);
 		designation.textContent = role === "owner" ? "This browser manages this Remote." : role === "user" ? "Read-only in this browser. Ask the admin to make changes." : "Access is not confirmed. Check again before making changes.";
 		for (const item of tabs) {
 			const button = buttons.get(item.id);

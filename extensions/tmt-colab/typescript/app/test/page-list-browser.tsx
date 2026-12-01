@@ -1010,6 +1010,7 @@ export async function mountPageList(
     'tmt-shell-answer-v1',
     JSON.stringify({
       version: 1,
+      machineName: 'studio-mac',
       modules: [
         {
           extension: 'colab',

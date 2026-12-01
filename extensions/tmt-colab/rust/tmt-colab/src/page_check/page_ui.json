@@ -228,6 +228,7 @@
   "tmt-ui-shell",
   "tmt-ui-shell-bar",
   "tmt-ui-shell-brand",
+  "tmt-ui-shell-brand-machine",
   "tmt-ui-shell-brand-word",
   "tmt-ui-shell-close",
   "tmt-ui-shell-content",

@@ -75,6 +75,12 @@
   content: attr(data-placeholder);
   pointer-events: none;
 }
+.tmt-rich-input[data-shape='single'][data-empty] .tmt-rich-input-text::before {
+  inset-inline: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
 .tmt-rich-input .tmt-rich-input-chip-host {
   display: inline-block;
   max-width: 100%;

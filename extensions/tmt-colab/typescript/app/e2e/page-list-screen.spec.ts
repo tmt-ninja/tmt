@@ -22,7 +22,8 @@ for (const width of [1440, 390])
       page,
     }) => {
       await mount(page, width, theme);
-      await expect(app(page).locator('.tmt-ui-topbar-title-current')).toHaveText('List');
+      // Work List is a top view of the Work module and shows no crumb in the bar (#7113).
+      await expect(app(page).locator('.tmt-ui-topbar-title-current')).toHaveCount(0);
       const stages = app(page).getByRole('tablist', { name: 'Page views' });
       await expect(stages.getByRole('tab')).toHaveCount(6);
       for (const name of [
@@ -41,8 +42,7 @@ for (const width of [1440, 390])
       await expect(app(page).getByRole('tablist', { name: 'Page views' })).toBeVisible();
       await expect(app(page).getByRole('button', { name: 'New page' })).toBeVisible();
       await expect(rows(page)).toHaveCount(50);
-      const count = app(page).locator('[data-page-list-count]');
-      await expect(count).toHaveText('75 pages in this view');
+      await expect(app(page).locator('[data-page-list-count]')).toHaveCount(0);
 
       const top = async () => {
         const box = (selector: string) =>
@@ -59,9 +59,38 @@ for (const width of [1440, 390])
         return { search, tabs, list };
       };
       const before = await top();
-      // The tabs row (tabs plus the list actions) keeps #5818's space-l above the search row.
+      // Stage tabs and Filter share one row on wide viewports; Filter wraps below on narrow ones (#7113).
       const tabsRow = (await app(page).locator('.tmt-page-list-tabs-row').first().boundingBox())!;
-      expect(before.search.y).toBeGreaterThanOrEqual(tabsRow.y + tabsRow.height);
+      if (width >= 900) {
+        expect(Math.abs(before.search.y - before.tabs.y)).toBeLessThanOrEqual(12);
+        expect(before.search.x).toBeGreaterThanOrEqual(tabsRow.x + tabsRow.width - 1);
+        // Empty search placeholder stays on one line with ellipsis at 1440 and 1024 (#7113).
+        for (const checkWidth of [width, 1024]) {
+          if (checkWidth !== width) await page.setViewportSize({ width: checkWidth, height: 900 });
+          const placeholder = await app(page)
+            .locator('.page-list-search .tmt-rich-input[data-empty] .tmt-rich-input-text')
+            .evaluate((node) => {
+              const style = getComputedStyle(node, '::before');
+              return {
+                whiteSpace: style.whiteSpace,
+                overflow: style.overflow,
+                textOverflow: style.textOverflow,
+                height: parseFloat(style.height),
+                lineHeight: parseFloat(style.lineHeight),
+              };
+            });
+          expect(placeholder.whiteSpace, `width ${checkWidth}`).toBe('nowrap');
+          expect(placeholder.overflow, `width ${checkWidth}`).toBe('hidden');
+          expect(placeholder.textOverflow, `width ${checkWidth}`).toBe('ellipsis');
+          expect(placeholder.height, `width ${checkWidth}`).toBeLessThanOrEqual(
+            placeholder.lineHeight * 1.25,
+          );
+        }
+        await page.setViewportSize({ width, height: 900 });
+      } else {
+        expect(before.search.y).toBeGreaterThanOrEqual(before.tabs.y + before.tabs.height - 1);
+      }
+      expect(before.list.y).toBeGreaterThanOrEqual(tabsRow.y + tabsRow.height);
       expect(before.list.y).toBeGreaterThanOrEqual(before.search.y + before.search.height);
       expect(before.search.height).toBeGreaterThan(0);
 
@@ -81,7 +110,6 @@ for (const width of [1440, 390])
       const list = app(page).locator('[data-page-list]');
       await list.evaluate((node) => (node.scrollTop = node.scrollHeight));
       await expect(rows(page)).toHaveCount(75);
-      await expect(count).toHaveText('75 pages in this view');
       await list.evaluate((node) => (node.scrollTop = node.scrollHeight / 2));
       expect((await top()).search.y).toBeLessThan(before.search.y);
       expect(
