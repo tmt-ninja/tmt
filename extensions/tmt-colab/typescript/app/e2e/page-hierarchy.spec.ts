@@ -579,13 +579,19 @@ for (const width of [1440, 390])
       await page.screenshot({
         path: await capturePath(`7065-page-icon-${width}-${colorScheme}.png`),
       });
+      await tile.click();
+      const picker = page.getByRole('dialog', { name: 'Page icon', exact: true });
+      const search = picker.getByRole('searchbox', { name: 'Search emoji' });
+      await expect(search).toBeFocused();
+      await expect(picker.getByRole('button', { name: /^🚀 rocket$/i })).toBeVisible();
+      if (width === 390) await expect(picker).toHaveAttribute('data-side', 'bottom');
+      await page.screenshot({
+        path: await capturePath(`7106-emoji-picker-${width}-${colorScheme}.png`),
+        animations: 'disabled',
+      });
+      await search.press('Escape');
+      await expect(tile).toBeFocused();
       if (width === 390) {
-        await tile.click();
-        const sheet = page.getByRole('dialog', { name: 'Page icon', exact: true });
-        await expect(sheet).toHaveAttribute('data-side', 'bottom');
-        await expect(sheet.getByRole('searchbox')).toBeFocused();
-        await sheet.getByRole('searchbox').press('Escape');
-        await expect(tile).toBeFocused();
         await tile.click();
         await page
           .getByRole('dialog', { name: 'Page icon', exact: true })
