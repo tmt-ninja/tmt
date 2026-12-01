@@ -8,41 +8,45 @@ import (
 	"strings"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/tmt-ninja/tmt/go/internal/core"
 )
 
 const digestHookInputLimit = 64 * 1024
 const digestOutputLimit = 32 * 1024
+const finalTextLimit = 16 * 1024
 
-type digestHookPayload struct {
+type stopHookPayload struct {
 	conversationID                   string
 	parent, termination, event       *string
+	transcript, legacyTranscript     *string
 	invocation                       *uint64
 	idle                             *bool
-	battle, continuation             jsontext.Value
+	battle, continuation, final      jsontext.Value
 	tool, model, thinking, execution digestFieldPresent
 }
 
 type digestFieldPresent bool
 
-// parseDigestHookPayload mirrors the native serde struct's named and indexed
+// parseStopHookPayload mirrors the native serde struct's named and indexed
 // fields. Unknown object fields are ignored, but each known field occurs at
 // most once. Presence-only values are recorded even when explicitly null.
-func parseDigestHookPayload(input []byte, event *digestHookPayload) bool {
-	var transcript, legacyTranscript, userInput *string
+func parseStopHookPayload(input []byte, event *stopHookPayload) bool {
+	var userInput *string
 	fields := [...]struct {
 		name   string
 		target any
 	}{
 		{"conversationId", &event.conversationID},
 		{"modelName", nil},
-		{"transcriptPath", &transcript},
-		{"transcript_path", &legacyTranscript},
+		{"transcriptPath", &event.transcript},
+		{"transcript_path", &event.legacyTranscript},
 		{"lastUserInput", &userInput},
 		{"parentConversationId", &event.parent},
 		{"isBattleMode", &event.battle},
 		{"invocationNum", &event.invocation},
 		{"terminationReason", &event.termination},
-		{"finalModelOutput", nil},
+		{"finalModelOutput", &event.final},
 		{"toolCall", &event.tool},
 		{"modelOutput", &event.model},
 		{"modelThinking", &event.thinking},
@@ -121,31 +125,81 @@ func readDigestHookField(value jsontext.Value, target any) bool {
 // drivers/agy.rs::decode_digest_turn. It selects no binding and grants no
 // permission to capture, claim or deliver.
 func DigestHookSession(input []byte) string {
-	if len(input) > digestHookInputLimit || !utf8.Valid(input) {
+	event := decodeMainStop(input)
+	if event == nil || event.isContinuation() || event.isInterrupted() || (event.idle != nil && !*event.idle) {
 		return ""
 	}
-	var event digestHookPayload
-	if !parseDigestHookPayload(input, &event) {
-		return ""
+	return event.conversationID
+}
+
+// StopCapture is the decoded main Stop and its optional capture coordinates.
+// Transcript is an opaque payload value and does not authorize a file read.
+type StopCapture struct {
+	Session      string
+	Interrupted  bool
+	Continuation bool
+	Final        *core.HookFinalText
+	Transcript   *string
+}
+
+// DecodeStopCapture follows native drivers/agy.rs::decode_turn and the Stop
+// arm of decode_activity, including interrupted and continued turns.
+func DecodeStopCapture(input []byte) (StopCapture, bool) {
+	event := decodeMainStop(input)
+	if event == nil {
+		return StopCapture{}, false
+	}
+	capture := StopCapture{
+		Session: event.conversationID, Interrupted: event.isInterrupted(), Continuation: event.isContinuation(),
+	}
+	if capture.Interrupted {
+		return capture, true
+	}
+	capture.Transcript = event.transcript
+	if capture.Transcript == nil {
+		capture.Transcript = event.legacyTranscript
+	}
+	if event.final.Kind() == '"' {
+		var answer string
+		if json.Unmarshal(event.final, &answer) == nil && answer != "" {
+			end := min(len(answer), finalTextLimit)
+			for end < len(answer) && !utf8.RuneStart(answer[end]) {
+				end--
+			}
+			capture.Final = &core.HookFinalText{Text: answer[:end], OriginalBytes: uint64(len(answer))}
+		}
+	}
+	return capture, true
+}
+
+func decodeMainStop(input []byte) *stopHookPayload {
+	if len(input) > digestHookInputLimit || !utf8.Valid(input) {
+		return nil
+	}
+	var event stopHookPayload
+	if !parseStopHookPayload(input, &event) {
+		return nil
 	}
 	session := event.conversationID
 	if len(session) > 256 || strings.TrimSpace(session) == "" || strings.ContainsFunc(session, unicode.IsControl) {
-		return ""
+		return nil
 	}
 	if (len(event.battle) != 0 && string(event.battle) != "false") ||
 		(event.parent != nil && *event.parent != "") {
-		return ""
+		return nil
 	}
 	if (event.event != nil && *event.event != "Stop") ||
 		(event.termination == nil && !event.execution && event.idle == nil) ||
 		event.invocation != nil || event.tool || event.model || event.thinking {
-		return ""
+		return nil
 	}
-	if string(event.continuation) == "true" || (event.termination != nil && *event.termination == "USER_CANCELED") ||
-		(event.idle != nil && !*event.idle) {
-		return ""
-	}
-	return session
+	return &event
+}
+
+func (p *stopHookPayload) isContinuation() bool { return string(p.continuation) == "true" }
+
+func (p *stopHookPayload) isInterrupted() bool {
+	return p.termination != nil && *p.termination == "USER_CANCELED"
 }
 
 // EncodeDigestTurn returns native Antigravity's bounded continue decision.

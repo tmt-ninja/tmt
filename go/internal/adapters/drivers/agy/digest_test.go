@@ -1,8 +1,11 @@
 package agy
 
 import (
+	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/tmt-ninja/tmt/go/internal/core"
 )
 
 // Match native drivers/agy.rs's Stop, continuation and canceled vectors, plus
@@ -101,6 +104,65 @@ func TestAgyDigestTurnEncodesNativeContinueBytes(t *testing.T) {
 	for _, reason := range []string{"", boundary + "x", "\xff"} {
 		if got := EncodeDigestTurn(reason); got != nil {
 			t.Fatalf("invalid reason of length %d produced %d bytes", len(reason), len(got))
+		}
+	}
+}
+
+// Mirrors native decode_turn and the continuation detection in decode_activity.
+func TestAgyStopCaptureMatchesNativeTurnEvidence(t *testing.T) {
+	const session = "thread"
+	const base = "{" + `"conversationId":"thread","executionNum":null`
+	answer := &core.HookFinalText{Text: "Done!", OriginalBytes: 5}
+	for _, tc := range []struct {
+		name, fields string
+		want         StopCapture
+	}{
+		{"camelCase takes precedence", `,"transcriptPath":"new.jsonl","transcript_path":"old.jsonl","finalModelOutput":"Done!"`,
+			StopCapture{Session: session, Final: answer, Transcript: new("new.jsonl")}},
+		{"empty camelCase still takes precedence", `,"transcriptPath":"","transcript_path":"old.jsonl"`,
+			StopCapture{Session: session, Transcript: new("")}},
+		{"null camelCase falls back", `,"transcriptPath":null,"transcript_path":"old.jsonl"`,
+			StopCapture{Session: session, Transcript: new("old.jsonl")}},
+		{"non-string final", `,"finalModelOutput":{"text":"ignored"}`, StopCapture{Session: session}},
+		{"empty final", `,"finalModelOutput":""`, StopCapture{Session: session}},
+		{"continuation retains capture", `,"continuationActive":true,"finalModelOutput":"Done!"`,
+			StopCapture{Session: session, Continuation: true, Final: answer}},
+		{"string is not continuation", `,"continuationActive":"true"`, StopCapture{Session: session}},
+		{"nonidle still captures", `,"fullyIdle":false,"finalModelOutput":"Done!"`, StopCapture{Session: session, Final: answer}},
+		{"interruption drops final and transcript", `,"terminationReason":"USER_CANCELED","continuationActive":true,"finalModelOutput":"Done!","transcriptPath":"new.jsonl"`,
+			StopCapture{Session: session, Interrupted: true, Continuation: true}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, ok := DecodeStopCapture([]byte(base + tc.fields + "}"))
+			if !ok || !reflect.DeepEqual(got, tc.want) {
+				t.Fatalf("capture = %+v, %t, want %+v", got, ok, tc.want)
+			}
+		})
+	}
+	for _, fields := range []string{
+		`,"parentConversationId":"parent"`, `,"isBattleMode":true`,
+		`,"hookEventName":"SessionStart"`, `,"transcriptPath":42`, `,"toolCall":null`,
+	} {
+		if got, ok := DecodeStopCapture([]byte(base + fields + "}")); ok || got != (StopCapture{}) {
+			t.Fatalf("non-main or malformed Stop %q returned %+v", fields, got)
+		}
+	}
+}
+
+func TestAgyStopCaptureBoundsFinalOnScalarBoundary(t *testing.T) {
+	const limit = 16 * 1024
+	for _, tc := range []struct{ answer, kept string }{
+		{strings.Repeat("x", limit-2) + "🦀tail", strings.Repeat("x", limit-2)},
+		{strings.Repeat("x", limit-4) + "🦀", strings.Repeat("x", limit-4) + "🦀"},
+	} {
+		raw := `{"conversationId":"thread","fullyIdle":true,"finalModelOutput":"` + tc.answer + `"}`
+		got, ok := DecodeStopCapture([]byte(raw))
+		want := core.HookFinalText{Text: tc.kept, OriginalBytes: uint64(len(tc.answer))}
+		if !ok || got.Final == nil || *got.Final != want {
+			t.Fatalf("final text bound for %d original bytes did not match %d retained bytes", len(tc.answer), len(tc.kept))
+		}
+		if got, ok := DecodeStopCapture([]byte(raw + strings.Repeat(" ", digestHookInputLimit))); ok || got != (StopCapture{}) {
+			t.Fatal("over-limit Stop payload produced evidence")
 		}
 	}
 }

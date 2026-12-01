@@ -2424,7 +2424,9 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   ancestry, admitted runtime and live original owner without a PID
   environment override. The read-only CLI proof joins the exact endpoint
   binding and remembered Agy conversation in one snapshot before observing
-  the actual callback process. Capture, claim, delivery and notices remain
+  the actual callback process. The pure Stop capture decoder retains
+  interruption and continuation, bounded final text and the transcript
+  coordinate. Capture publication, claim, delivery and notices remain
   gated.
 - [x] `CLI-49b`. Decode private Digest worker reports. Native
   `digest_hook_command.rs::empty_report` and `worker_refusal` map to one
