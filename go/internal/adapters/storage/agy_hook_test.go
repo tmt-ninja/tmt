@@ -190,7 +190,7 @@ func agyActiveCaptureFixture(t *testing.T) (*Storage, core.EndpointKey, ports.Ho
 	}
 }
 
-func TestAgyIndependentPTYStartupOnlyAdmitsEmptyBinding(t *testing.T) {
+func TestAgyIndependentPTYStartupRefusesUnprovedOrSameIncarnation(t *testing.T) {
 	store, key := piHookFixture(t)
 	key.Host = "pty"
 	editResumeFixture(t, store, "UPDATE bindings SET transport='pty'")
@@ -239,7 +239,7 @@ func TestAgyIndependentPTYStartupOnlyAdmitsEmptyBinding(t *testing.T) {
 	observe(event, false)
 	writeBindingTest(t, store, func(tx ports.StoreTx) error {
 		got, err := tx.Bindings().RecordAgyStartRefusal(ports.AgyStartRefusalObservation{
-			Target: named, Reason: ports.AgyStartPaneProcess, Session: event.Session, ObservedAtMs: 11_000,
+			Target: initial, Reason: ports.AgyStartPaneProcess, Session: event.Session, ObservedAtMs: 11_000,
 		})
 		requireBindingChange(t, got, err, false)
 		return nil
@@ -849,6 +849,8 @@ func TestAgyReplacementFencesExactIncumbentAndKeepsOtherAuthority(t *testing.T) 
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			store, key := piHookFixture(t)
+			key.Host = "pty"
+			editResumeFixture(t, store, "UPDATE bindings SET transport='pty'")
 			driver := tc.driver
 			if driver == "" {
 				driver = "agy"

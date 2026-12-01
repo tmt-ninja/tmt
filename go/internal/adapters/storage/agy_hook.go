@@ -97,8 +97,10 @@ func (r bindingRows) ObserveAgyStartup(event ports.AgyStartupObservation) (bool,
 	allowPaneProcess := samePlain || event.InitialAdoption || event.FirstPreInvocation && sameStart
 	emptyPTYStart := event.Owner == nil && !event.FirstPreInvocation &&
 		session == (core.BindingSessionState{RuntimeState: "unknown"})
-	ptyStartup := expected.Server.Host == "pty" && (event.Owner != nil || emptyPTYStart) &&
-		event.IncumbentEvidence == ports.RuntimeIncumbentUnproved
+	replacement := event.IncumbentEvidence != ports.RuntimeIncumbentUnproved
+	ptyStartup := expected.Server.Host == "pty" &&
+		(!replacement && (event.Owner != nil || emptyPTYStart) ||
+			replacement && !event.FirstPreInvocation && expected.PaneIncarnation != nil)
 	if (expected.Server.Host != "tmux" && !ptyStartup) || !event.IncumbentEvidence.Valid() ||
 		event.Runtime.PID == expected.PanePID && (!allowPaneProcess || expected.PaneIncarnation == nil ||
 			*expected.PaneIncarnation != event.Runtime.StartIdentity) ||
@@ -109,7 +111,6 @@ func (r bindingRows) ObserveAgyStartup(event ports.AgyStartupObservation) (bool,
 	if event.InitialAdoption && (event.Owner != nil || event.FirstPreInvocation || event.Model != nil) {
 		return false, nil
 	}
-	replacement := event.IncumbentEvidence != ports.RuntimeIncumbentUnproved
 	if replacement && !validAgyReplacement(event) {
 		return false, nil
 	}
@@ -265,8 +266,9 @@ func (r bindingRows) RecordAgyStartRefusal(event ports.AgyStartRefusalObservatio
 	expected := &event.Target.Binding
 	session := expected.Session
 	session.StartRefusal = nil
-	emptyPTY := expected.Server.Host == "pty" && session == (core.BindingSessionState{RuntimeState: "unknown"})
-	if (expected.Server.Host != "tmux" && !emptyPTY) || expected.PaneIncarnation == nil ||
+	ptyStartup := expected.Server.Host == "pty" &&
+		(session.Runtime != nil || session == (core.BindingSessionState{RuntimeState: "unknown"}))
+	if (expected.Server.Host != "tmux" && !ptyStartup) || expected.PaneIncarnation == nil ||
 		!event.Reason.Valid() || !validStart(event.Session) || !safeTime(event.ObservedAtMs) {
 		return false, nil
 	}

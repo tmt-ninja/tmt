@@ -2071,8 +2071,8 @@ remove or keep (lead final gap review).
   per native `host/pty.rs::resolve` and `AgyObservation::propose`.
   `TestIndependentAgyPTYSessionStartMatchesNative` pins the child, pane and
   foreign-driver outcomes and rejects registry, marker and start drift.
-  `TestAgyIndependentPTYStartupOnlyAdmitsEmptyBinding` pins the empty
-  binding fence, including refusal to reuse a learned key in this slice.
+  `TestAgyIndependentPTYStartupRefusesUnprovedOrSameIncarnation`
+  pins refusal without replacement evidence and same-incarnation replay.
   Independent PreInvocation and non-interrupted Stop also use native
   `adopt_initial_session` on the default empty PTY binding, including an
   exact provider pane process. They preserve the preferred driver and
@@ -2096,8 +2096,16 @@ remove or keep (lead final gap review).
   `TestIndependentAgyPTYRememberedRebindMatchesNative` compares child and
   pane startup after PID reuse and pins the unregistered, ambiguous and
   marked refusals. Activation drift clears only the exact published marker.
-  Next: remaining replacement and other/nested hosts. Keep Digest in
-  CLI-49f and consented transcript/usage in CLI-29c.
+  An occupied independent PTY now admits a different proved Agy child
+  only when native `AgyObservation::propose` would. The incumbent must
+  be gone, including exact PID reuse or an unreaped zombie, or alive with
+  a recorded Ended transition. Native's pane-process, live Running, and
+  unknown diagnostics leave admission and preferences intact.
+  `TestIndependentAgyPTYStartupReplacementMatchesNative` compares the
+  durable results on both binaries. The storage CAS also fences binding
+  and preference drift and ends the replaced run's capture and continuation.
+  Next: same-incarnation startup turnover and other/nested hosts. Keep
+  Digest in CLI-49f and consented transcript/usage in CLI-29c.
 - [ ] `CLI-29c`. Agy Stop transcript fallback and usage observations.
   Port the consented bounded transcript and usage-coordinates handoff for
   ordinary and BeforeDigest capture. Reuse GO1-43's queued usage worker.

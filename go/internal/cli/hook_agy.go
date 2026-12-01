@@ -118,17 +118,10 @@ func (app application) runAgyHook(ctx context.Context, root home.Root, body []by
 		recordAgyStartRefusal(ctx, store, *target, session, reason)
 		return app.hookFailed("agy", body, false)
 	}
-	if independentPTY {
+	if independentPTY && !independentStart {
 		session := binding.Session
-		if independentStart {
-			session.StartRefusal = nil
-		}
 		empty := session == (core.BindingSessionState{RuntimeState: "unknown"})
 		switch {
-		case independentStart:
-			if !empty {
-				return hookReport{}
-			}
 		case empty:
 			if isTool || isStop && stop.Interrupted {
 				return hookReport{}
@@ -148,7 +141,7 @@ func (app application) runAgyHook(ctx context.Context, root home.Root, body []by
 	}
 	proved, err := observer.MainInPane(ctx, callerPID, int(binding.PanePID), "agy")
 	if err != nil || !proved.Valid() {
-		if independentStart && binding.Session.PlainProgram == nil {
+		if independentStart && binding.Session.PlainProgram == nil && (!independentPTY || binding.Session.Runtime == nil) {
 			return refuse(startup.Session, ports.AgyStartProcessUnverified)
 		}
 		if launch == nil && isPrompt {
@@ -174,8 +167,17 @@ func (app application) runAgyHook(ctx context.Context, root home.Root, body []by
 		}
 	}
 	incarnation := core.ProcessIncarnation{PID: uint64(proved.PID), StartIdentity: proved.Start}
-	if recorded := binding.Session.Runtime; independentPTY && recorded != nil && *recorded != incarnation {
-		return hookReport{}
+	if independentPTY {
+		session := binding.Session
+		if independentStart {
+			session.StartRefusal = nil
+			empty := session == (core.BindingSessionState{RuntimeState: "unknown"})
+			if !empty && (session.Runtime == nil || *session.Runtime == incarnation) {
+				return hookReport{}
+			}
+		} else if session.Runtime != nil && *session.Runtime != incarnation {
+			return hookReport{}
+		}
 	}
 	var owner *core.ProcessIncarnation
 	if launch != nil {
@@ -422,6 +424,8 @@ func classifyAgyStart(ctx context.Context, store ports.Store, observer runtime.O
 		if err != nil {
 			return
 		}
+		// Observe folds unreaped zombies into Gone, like native
+		// observe_runtime_process for recorded incumbents.
 		switch observed.Match(expected) {
 		case runtime.Gone:
 			evidence = ports.RuntimeIncumbentGone

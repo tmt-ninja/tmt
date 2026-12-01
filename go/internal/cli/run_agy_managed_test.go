@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -68,6 +69,19 @@ func TestIndependentAgyPTYRunningCallbacksMatchNative(t *testing.T) {
 
 func TestIndependentAgyPTYRememberedRebindMatchesNative(t *testing.T) {
 	checkIndependentAgyPTY(t, []string{"rebind child", "rebind pane"}, false)
+}
+
+func TestIndependentAgyPTYStartupReplacementMatchesNative(t *testing.T) {
+	for _, arg := range os.Args {
+		if arg == "agy-pty-incumbent" {
+			if _, err := io.Copy(io.Discard, os.Stdin); err != nil {
+				t.Fatal(err)
+			}
+			return
+		}
+	}
+	checkIndependentAgyPTY(t, []string{"replace gone", "replace reused", "replace zombie",
+		"replace ended", "replace live", "replace unknown", "replace pane"}, false)
 }
 
 func checkIndependentAgyPTY(t *testing.T, scenarios []string, adopt bool) {
@@ -284,7 +298,9 @@ func independentAgyPTY(t *testing.T, ctx context.Context, executable, fake, scen
 		}
 	}
 	var out, result string
-	if rebind {
+	if kind, replace := strings.CutPrefix(scenario, "replace "); replace {
+		out, result = checkAgyPTYStartupReplacement(t, ctx, db, kind, binding, child.Incarnation, supervisor.Env, callback, row, write)
+	} else if rebind {
 		hint := func(stage string) {
 			t.Helper()
 			out, diagnostic := callback(stage)
@@ -465,6 +481,121 @@ func independentAgyPTY(t *testing.T, ctx context.Context, executable, fake, scen
 		t.Fatalf("independent supervisor exit: %v, stderr: %s", err, diagnostics.String())
 	}
 	return out + "\n" + result
+}
+
+func checkAgyPTYStartupReplacement(t *testing.T, ctx context.Context, db *sql.DB, kind string, binding core.Binding,
+	candidate runtime.Incarnation, env []string, callback func(string) (string, string), row func(string, ...any) string,
+	write func(string, ...any),
+) (string, string) {
+	t.Helper()
+	// Keep the exact child blocked on a private pipe. EOF makes it exit, and
+	// the parent owns Wait so the zombie stays unreaped throughout the hook.
+	incumbent := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestIndependentAgyPTYStartupReplacementMatchesNative$", "--", "agy-pty-incumbent")
+	incumbent.Env = env
+	input, err := incumbent.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := clitest.Start(incumbent); err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		_ = input.Close()
+		if incumbent.ProcessState == nil {
+			_ = incumbent.Process.Kill()
+			_ = incumbent.Wait()
+		}
+	}()
+	observer := runtime.Observer{Process: process.Runner{}}
+	var old runtime.Incarnation
+	waitForPrivateFake(t, ctx, func() (bool, error) {
+		got, err := observer.Observe(ctx, incumbent.Process.Pid)
+		if err == nil && got.State == runtime.Alive && got.Incarnation.Valid() {
+			old = got.Incarnation
+		}
+		return old.Valid(), err
+	})
+	state, transition, reason := "running", "started", ""
+	switch kind {
+	case "gone":
+		if err := input.Close(); err != nil {
+			t.Fatal(err)
+		}
+		if err := incumbent.Wait(); err != nil {
+			t.Fatal(err)
+		}
+	case "reused":
+		old.Start = "ps-v1:Mon Jan 1 00:00:00 2001"
+	case "zombie":
+		if err := input.Close(); err != nil {
+			t.Fatal(err)
+		}
+		waitForPrivateFake(t, ctx, func() (bool, error) {
+			got, err := observer.ObserveOwnedChild(ctx, incumbent.Process)
+			return got.State == runtime.UnreapedZombie && got.Incarnation == old, err
+		})
+	case "ended":
+		state, transition = "unknown", "ended"
+	case "live":
+		reason = "previous_session_live"
+	case "unknown":
+		result, err := clitest.RunSpec(ctx, ports.ProcessSpec{
+			Path: "/bin/kill", Args: []string{"-STOP", fmt.Sprint(old.PID)},
+			Env: env, Dir: t.TempDir(), Timeout: time.Second, MaxOut: 4096,
+		})
+		if err != nil || result.ExitCode != 0 {
+			t.Fatalf("suspend private incumbent: exit %d, stderr %q, error %v", result.ExitCode, result.Stderr, err)
+		}
+		waitForPrivateFake(t, ctx, func() (bool, error) {
+			got, err := observer.Observe(ctx, old.PID)
+			return got.State == runtime.Suspended && got.Incarnation == old, err
+		})
+		reason = "previous_session_unknown"
+	case "pane":
+		reason = "pane_process"
+	}
+
+	const oldSession = "earlier-agy-session"
+	write(`UPDATE bindings SET runtime_state=?,last_transition=?,runtime_pid=?,runtime_start_identity=?,
+		observed_provider_session_id=?,launch_owner_pid=?,launch_owner_start_identity=? WHERE id=?`,
+		state, transition, old.PID, old.Start, oldSession, binding.PanePID, *binding.PaneIncarnation, binding.ID)
+	write(`INSERT INTO identity_session_preferences(identity_id,preferred_harness,remembered_harness,runtime_mode,provider_session_id,channel)
+		VALUES (?,'agy','agy','default',?,0)`, binding.IdentityID, oldSession)
+
+	since := hookNowMs()
+	out, diagnostic := callback("startup")
+	if kind == "zombie" {
+		got, err := observer.ObserveOwnedChild(ctx, incumbent.Process)
+		if err != nil || got.State != runtime.UnreapedZombie || got.Incarnation != old {
+			t.Fatalf("startup did not leave the incumbent unreaped: %+v, %v", got, err)
+		}
+		if err := incumbent.Wait(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	result := row(`SELECT json_array(b.runtime_state,b.last_transition,b.runtime_pid=? AND b.runtime_start_identity=?,
+		b.launch_owner_pid IS NULL,b.launch_owner_start_identity IS NULL,b.observed_provider_session_id,
+		p.preferred_harness,p.channel,p.remembered_harness,p.runtime_mode,p.provider_session_id,
+		p.driver_state_version,json_remove(p.driver_state,'$.observed.observedAtMs'))
+		FROM bindings b JOIN identity_session_preferences p ON p.identity_id=b.identity_id`,
+		candidate.PID, candidate.Start)
+	if reason != "" {
+		assertAgyStartRefusal(t, ctx, db, diagnostic, reason, since)
+		if out != "{}" || result != `["running","started",0,0,0,"earlier-agy-session","agy",0,"agy","default","earlier-agy-session",null,null]` {
+			t.Fatalf("refused replacement %s changed authority: %q, %s", kind, out, result)
+		}
+		if exact := row(`SELECT runtime_pid=? AND runtime_start_identity=? AND launch_owner_pid=? AND launch_owner_start_identity=? FROM bindings`,
+			old.PID, old.Start, binding.PanePID, *binding.PaneIncarnation); exact != "1" {
+			t.Fatal("refusal changed the exact incumbent or owner")
+		}
+	} else {
+		const admitted = `["running","started",1,1,1,"agy-fixture-session","agy",0,"agy","default","agy-fixture-session",5,{"model":"gemini-2.5-pro-high","observed":{"model":"gemini-2.5-pro-high"}}]`
+		if !strings.Contains(out, string(binding.IdentityID)) || diagnostic != "" || result != admitted ||
+			row("SELECT runtime_start_refusal IS NULL FROM bindings") != "1" {
+			t.Fatalf("replacement %s: %q, %q, %s", kind, out, diagnostic, result)
+		}
+	}
+	return out, result
 }
 
 func independentAgyPTYAdoptionEvidence(t *testing.T, ctx context.Context, db *sql.DB,
