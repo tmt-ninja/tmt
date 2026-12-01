@@ -588,8 +588,8 @@ for (const width of [1440, 390])
       await page.screenshot({
         path: await capturePath(`7065-page-icon-${width}-${colorScheme}.png`),
       });
-      const dock = page.locator('#work-page-fixture .page-floating-actions');
-      if (width === 390) await expect(dock).toBeVisible();
+      const rail = page.locator('#work-page-fixture .tmt-side-rail');
+      if (width === 390) await expect(rail).toBeVisible();
       await tile.click();
       const picker = page.getByRole('dialog', { name: 'Page icon', exact: true });
       const search = picker.getByRole('searchbox', { name: 'Search emoji' });
@@ -603,7 +603,7 @@ for (const width of [1440, 390])
       ).toBeVisible();
       if (width === 390) {
         await expect(picker).toHaveAttribute('data-side', 'bottom');
-        await expect(dock).toBeHidden();
+        await expect(rail).toBeHidden();
         await expect(picker.getByText('Default', { exact: true })).toBeHidden();
       }
       await page.screenshot({
