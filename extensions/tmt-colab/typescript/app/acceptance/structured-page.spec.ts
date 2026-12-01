@@ -2800,10 +2800,10 @@ for (const width of [1440, 1280]) {
       await expect(marker).toBeAttached();
       await page.keyboard.press('Escape');
       await expect(composer).toHaveCount(0);
-      // The first Escape closes the comment window. Close its pushing panel before comparing
-      // with the original closed-panel geometry.
+      // The first Escape closes the comment window. Close the pushing panel through its own action
+      // before comparing with the original closed-panel geometry.
       await expect(commentsRegion(page)).toBeVisible();
-      await page.keyboard.press('Escape');
+      await commentsClose(page, 'discussion').click();
       await expect(commentsRegion(page)).toHaveCount(0);
       await page.mouse.move(origin.x, origin.y);
       await expect(slot).toHaveCSS('opacity', '1');
@@ -2957,13 +2957,14 @@ test('whole-block comments open from the gutter and grip without selecting text'
           });
           expect(quote).toBe(paragraphText);
         }
-        const [body, control, rightInset] = await Promise.all([
+        const [body, control, column] = await Promise.all([
           block(id).boundingBox(),
           button.boundingBox(),
-          block(id).evaluate((node) => parseFloat(getComputedStyle(node).paddingInlineEnd)),
+          page.locator('.tmt-block-doc[data-comment-lane]').boundingBox(),
         ]);
         expect(body?.width).toBe(before?.width);
-        expect(control!.x - (body!.x + body!.width - rightInset)).toBeCloseTo(4, 0);
+        // Unlike a full-width paragraph, a table or image row may end before the shared lane.
+        expect(control!.x).toBeCloseTo(column!.x + column!.width - 24, 0);
         await shot(`6917-${kind}-1440-${colorScheme}.png`);
         if (kind === 'paragraph' && colorScheme === 'light') {
           await button.hover();
