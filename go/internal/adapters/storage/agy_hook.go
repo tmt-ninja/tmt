@@ -96,32 +96,55 @@ func (r bindingRows) ObserveAgyStartup(event ports.AgyStartupObservation) (bool,
 	if err != nil || fingerprint != target.PreferencesFingerprint {
 		return false, err
 	}
-	// A first independent start has no remembered or retained session. A
-	// preferred Agy with no session may already have a saved channel choice.
-	var admissible bool
-	err = r.one(`SELECT NOT EXISTS(SELECT 1 FROM identity_session_preferences WHERE identity_id=?1
-		AND (remembered_harness IS NOT NULL OR (preferred_harness IS NOT NULL AND preferred_harness<>'agy')))
-		AND NOT EXISTS(SELECT 1 FROM identity_resume_records WHERE identity_id=?1)`, expected.IdentityID).Scan(&admissible)
-	if err != nil || !admissible {
+	preferences, err := r.readResumeSelection(core.Identity{ID: expected.IdentityID})
+	if err != nil {
 		return false, err
 	}
+	var model *string
+	if remembered := preferences.Selected; remembered != nil {
+		if remembered.Driver != agyDriver || remembered.Mode != "default" || remembered.ProviderSession != event.Session {
+			return false, nil
+		}
+		if prior := readDriverState(remembered.State); prior != nil {
+			model = prior.model
+		}
+	} else {
+		if preferences.PreferredDriver != nil && *preferences.PreferredDriver != agyDriver {
+			return false, nil
+		}
+		var retained bool
+		err = r.one("SELECT EXISTS(SELECT 1 FROM identity_resume_records WHERE identity_id=?)", expected.IdentityID).Scan(&retained)
+		if err != nil || retained {
+			return false, err
+		}
+	}
+	// Native after_start keeps a readable launch model on an unreported
+	// start. Old observed model, activity and usage do not cross the start.
 	var state *string
 	var version *uint16
 	if event.Model != nil {
+		model = event.Model
+	}
+	if model != nil {
 		document := map[string]json.RawMessage{}
-		if err := recordHookModel(document, *event.Model, event.ObservedAtMs); err != nil {
-			return false, err
+		if event.Model != nil {
+			if err := recordHookModel(document, *event.Model, event.ObservedAtMs); err != nil {
+				return false, err
+			}
 		}
-		model, err := json.Marshal(*event.Model)
+		value, err := json.Marshal(*model)
 		if err != nil {
 			return false, err
 		}
-		document["model"] = model
+		document["model"] = value
 		raw, err := json.Marshal(document)
 		if err != nil {
 			return false, err
 		}
-		text, v := string(raw), uint16(5)
+		text, v := string(raw), uint16(1)
+		if event.Model != nil {
+			v = 5
+		}
 		state, version = &text, &v
 	}
 	ok, err := affectedOne(r.exec(`UPDATE bindings SET runtime_state='running',last_transition='started',

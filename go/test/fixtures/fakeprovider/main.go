@@ -130,6 +130,11 @@ func runAgyDigestFixture(dir, executable string) error {
 		switch kind {
 		case "quit":
 			return nil
+		case "bind-prompt":
+			body = `{"conversationId":"` + session + `","invocationNum":1}`
+		case "bind-unregistered", "bind-missing", "bind-retained", "bind-temporary", "bind-retired",
+			"bind-duplicate", "bind-legacy", "bind-marked", "bind-active", "bind-admitted":
+			body = `{"conversationId":"` + session + `","hookEventName":"SessionStart"}`
 		case "startup":
 			body = `{"conversationId":"` + session + `","hookEventName":"SessionStart","modelName":"Gemini 2.5 Pro (High)"}`
 		case "first":
@@ -182,7 +187,13 @@ func runAgyDigestFixture(dir, executable string) error {
 		ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
 		command := exec.CommandContext(ctx, binary, args...)
 		command.Stdin = strings.NewReader(body)
-		output, err := command.CombinedOutput()
+		var output []byte
+		var err error
+		if strings.HasPrefix(kind, "bind-") {
+			output, err = command.Output()
+		} else {
+			output, err = command.CombinedOutput()
+		}
 		cancel()
 		if err != nil {
 			return fmt.Errorf("fake Antigravity callback: %w: %s", err, output)

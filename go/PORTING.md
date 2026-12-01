@@ -1147,10 +1147,8 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
     subprocess and debug build run slower than Go's in-process callback, so
     under heavy load native can spend its budget first. Rerun 3/3 pass under
     race. Same one-rerun rule.
-  - Handed to CLI-29: Agy now has bound-only Go `__hook` startup; native first rebinds a
-    saved identity that remembers the started session (`bind_remembered`
-    via `context_by_remembered_session`) before the hint, which Go does not
-    port; callback stderr diagnostics still differ for unverified callers.
+  - Agy startup and saved-session rebinding are covered under CLI-29.
+    Callback stderr diagnostics still differ for unverified callers.
 - [x] GO2-21: Native Pi `__hook` lifecycle, activity and capture.
   Handoff: independent lifecycle, exact replacement, UI activity, before-agent prompt admission and supplied final capture are wired. Managed tmux proof e1e94d74af, private bridge 09eab8f267 and CLI direct admission fa3daaa9c1 passed paired startup and exit. Built-in PTY callbacks reuse authenticated member evidence under CLI-25. Provider context output for Pi is ported under GO2-22. Legacy final fallback is tracked separately below.
   Resume: `preparePiResume` is native `PiRuntime::resume` plus
@@ -1774,8 +1772,7 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   pairs the native `injectSteps` context and stored binding and preference
   bytes on the same private pane, normalizing only the observed timestamp.
   Forged ancestry and stale binding/current/retained fences grant no write.
-  Managed and replacement startup, unbound remembered rebinding and hint,
-  and PTY remain open. The pure PreInvocation
+  Managed and replacement startup and PTY remain open. The pure PreInvocation
   decoder pins first versus later invocation and first-only prompt text
   in `TestAgyPreInvocationMatchesNativePromptShape`. An exact unowned
   running tmux session now renders native incoming-only ephemeral context,
@@ -1800,6 +1797,13 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   binding's earlier periods or other sessions, and leaves Waiting visible
   when it fails. The paired fixture checks form document bytes, terminal-only
   API visibility, and retired waiting periods. Managed/PTY tools are open.
+  Verified unmarked tmux SessionStart now uses the sole current saved
+  Antigravity session and the existing binding reservation/publication path.
+  It fences the exact candidate at reserve and activation, then reproves
+  the published binding and runtime. The private Go/Rust fixture pins
+  fixed naming hints, active and lost prior attachments, excluded
+  identities, marker preservation, stale-candidate compensation, and
+  native startup model/channel bytes.
 - [ ] `CLI-30` Compose `api` over its stdio server and typed operations.
   Handoff. API is delegated to go-4. Use that section for pending wire operations and keep CLI registration shared.
 - [x] `CLI-32` Compose durable `room send` and `room broadcast` over the frozen roster and immutable receipt.

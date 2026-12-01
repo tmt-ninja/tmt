@@ -33,6 +33,7 @@ type bindingSelection struct {
 	renameAuto     bool
 	resume         *core.ResumeSnapshot
 	freshResume    *core.ResumeSnapshot
+	agyStart       *core.ResumeSnapshot
 	resumePlan     core.ResumePlan
 	frozen         *tmux.PaneSnapshot
 	guardedName    bool
@@ -122,6 +123,11 @@ func (b bindingCLI) callerPaneExists(ctx context.Context, ref ports.PaneRef, cal
 // bind is shared by add/name and the run composition. The supplied reference
 // is an exact pane on an explicit socket. caller pins the server and any ancestry evidence.
 func (b bindingCLI) bind(ctx context.Context, ref ports.PaneRef, caller callerClaim, selected bindingSelection) (bindingEntry, *output.Failure) {
+	if selected.agyStart != nil && (selected.id != selected.agyStart.Identity.ID || selected.id == "" ||
+		selected.save || selected.autoNamed || selected.renameAuto || selected.explicitLegacy || selected.orphan != nil ||
+		caller.process.PID == 0 || caller.server.ID == "") {
+		return bindingEntry{}, bindingUnverified()
+	}
 	if selected.resume != nil && (selected.id != selected.resume.Identity.ID || selected.save || selected.renameAuto || selected.autoNamed) {
 		return bindingEntry{}, bindingUnverified()
 	}
@@ -131,9 +137,13 @@ func (b bindingCLI) bind(ctx context.Context, ref ports.PaneRef, caller callerCl
 		}
 		return bindingEntry{}, bindingPaneMissing(ref.PaneID)
 	}
-	serverID, err := b.host.EnsureServerID(ctx, ref.Server)
-	if err != nil {
-		return bindingEntry{}, bindingUnverified()
+	serverID := caller.server.ID
+	if selected.agyStart == nil {
+		var err error
+		serverID, err = b.host.EnsureServerID(ctx, ref.Server)
+		if err != nil {
+			return bindingEntry{}, bindingUnverified()
+		}
 	}
 	probe, err := b.host.ProbeBinding(ctx, ref)
 	pane := bindingPane(probe, ref)
@@ -142,6 +152,9 @@ func (b bindingCLI) bind(ctx context.Context, ref ports.PaneRef, caller callerCl
 		return bindingEntry{}, bindingUnverified()
 	}
 	if selected.frozen != nil && !b.stillFrozen(ctx, *selected.frozen, probe.Server, pane) {
+		return bindingEntry{}, bindingUnverified()
+	}
+	if selected.agyStart != nil && (serverID == "" || pane.Marker != nil) {
 		return bindingEntry{}, bindingUnverified()
 	}
 	var legacy string
@@ -409,6 +422,20 @@ func (b bindingCLI) reserveBinding(ctx context.Context, selected bindingSelectio
 }
 
 func verifyBindingLaunchSelection(tx ports.StoreTx, selected bindingSelection) error {
+	if selected.agyStart != nil {
+		expected := selected.agyStart
+		if selected.id != expected.Identity.ID || expected.Selected == nil {
+			return bindingUnverified()
+		}
+		current, err := tx.Bindings().ReadAgyRememberedStart(expected.Selected.ProviderSession)
+		if err != nil {
+			return err
+		}
+		if !reflect.DeepEqual(current, expected) {
+			return bindingUnverified()
+		}
+		return nil
+	}
 	if selected.freshResume == nil {
 		return verifyBindingResume(tx, selected.resume, selected.resumePlan)
 	}
