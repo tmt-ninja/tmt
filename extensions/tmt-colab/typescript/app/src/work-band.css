@@ -416,13 +416,6 @@ a.work-row-title:hover {
   flex-wrap: wrap;
   gap: var(--tmt-ui-space-xs);
 }
-.page-meta-label {
-  min-inline-size: 0;
-  padding-inline: var(--tmt-ui-space-s);
-  border-radius: var(--tmt-ui-radius-pill);
-  background: var(--tmt-ui-surface-hover);
-  font-size: var(--tmt-ui-ref-size-2);
-}
 button.page-meta-state {
   padding: 0;
   border: 0;

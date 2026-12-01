@@ -273,6 +273,7 @@ export function ColabHeader({
     // Routes with a content heading use a short bar label; other routes keep their heading here.
     return (
       <BrowserTopBar
+        surface={structuredPage ? 'flat' : undefined}
         title={
           // The connection identity names the title's group for assistive technology, as the
           // module's own header names itself; nothing of it shows.
@@ -281,7 +282,6 @@ export function ColabHeader({
             role="group"
             aria-label={`${identity ?? text.product} · ${accessibleTitle ?? title}`}
             data-title-away={titleAway ? '' : undefined}
-            data-structured-page={structuredPage ? '' : undefined}
           >
             <TitleElement
               className={accessibleTitle ? 'colab-topbar-label' : undefined}

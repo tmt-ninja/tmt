@@ -226,16 +226,16 @@ export function PageBarSummary({
           {status && <span aria-hidden="true">·</span>}
           <span className="page-meta-labels" title={labels.join(', ')}>
             {shown.map((name) => (
-              <span className="page-meta-label" key={name}>
-                #{name}
+              <span className={`page-meta-label ${ui.chip}`} key={name}>
+                <span className={ui.chipLabel}>#{name}</span>
               </span>
             ))}
             {labels.length > shown.length && (
               <span
-                className="page-meta-label"
+                className={`page-meta-label ${ui.chip}`}
                 aria-label={text.pageBar.moreLabels(labels.length - shown.length)}
               >
-                +{labels.length - shown.length}
+                <span className={ui.chipLabel}>+{labels.length - shown.length}</span>
               </span>
             )}
           </span>

@@ -14,6 +14,7 @@ import {
   type ShellView,
   type ShellCommonControls,
   type ShellTopBar,
+  type ShellTopBarSurface,
 } from './shell.js';
 import { createPortal } from 'react-dom';
 import type { ShellSlot } from './shell-host.js';
@@ -35,22 +36,24 @@ export function useTopBarReady(): boolean {
   return useContext(TopBarReady)?.() ?? false;
 }
 
-const TopBar = createContext<(() => ShellTopBar) | null>(null);
+const TopBar = createContext<((surface?: ShellTopBarSurface) => ShellTopBar) | null>(null);
 
 export interface BrowserTopBarProps {
+  /** Flat keeps the normal bar geometry with a transparent surface and no rule. */
+  surface?: ShellTopBarSurface;
   title?: ReactNode;
   actions?: ReactNode;
   status?: ReactNode;
 }
 
 /** Route presentation portals into the one native shell renderer; common controls stay root-owned. */
-export function BrowserTopBar({ title, actions, status }: BrowserTopBarProps) {
+export function BrowserTopBar({ surface, title, actions, status }: BrowserTopBarProps) {
   const adopt = useContext(TopBar);
   const [slot, setSlot] = useState<ShellTopBar | null>(null);
   useLayoutEffect(() => {
     if (!adopt) throw new Error('BrowserTopBar requires a shell');
-    setSlot(adopt());
-  }, [adopt]);
+    setSlot(adopt(surface));
+  }, [adopt, surface]);
   return slot ? (
     <>
       {createPortal(title, slot.title)}
@@ -102,7 +105,10 @@ export function BrowserShell({ view, select, children, commonControls }: Browser
   useLayoutEffect(() => {
     controls.current?.setCommonControls(commonControls);
   }, [commonControls]);
-  const adopt = useMemo(() => () => controls.current!.setTopBar(), []);
+  const adopt = useMemo(
+    () => (surface?: ShellTopBarSurface) => controls.current!.setTopBar(surface),
+    [],
+  );
   const ready = useMemo(() => () => controls.current?.topBarReady() ?? false, []);
   return (
     <div ref={root} className="tmt-ui-shell">

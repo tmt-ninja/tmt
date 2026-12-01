@@ -70,7 +70,7 @@ projects; opens the picker below), Pin to top / Unpin (below 640px, once the own
 non-archived page the viewer can write), Agent status (writers only; the read-only presence
 observations return focus to More on close), Files (count; while the page holds a file or the viewer can add
 one), Source, Export page, a rule, then Manage page, Theme: Light/Dark/System and About this page.
-Mounted Structured pages use a transparent shared bar without a bottom rule. The pill leads
+Mounted Structured pages opt into the [shared flat bar surface](../../../../design/browser-ui/README.md#shared-top-bar). The pill leads
 the crumbs. The title metadata carries the existing computed state and live to-do count,
 then quiet project labels. The state word opens status details. More → Projects… opens the
 existing project picker when the viewer can write. Section counts sit beside their headings;

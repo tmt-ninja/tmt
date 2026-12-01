@@ -14,6 +14,7 @@ import {
   type ShellModule,
   type ShellCommonControls,
   type ShellTopBar,
+  type ShellTopBarSurface,
 } from './shell.js';
 import { createBusyMark } from './static.js';
 
@@ -28,7 +29,7 @@ export interface ShellSlot {
   /** True while this route is current and the root has installed common controls. */
   topBarReady(): boolean;
   /** Adopt the root's common bar; only this route's action slot is exposed. */
-  setTopBar(): ShellTopBar;
+  setTopBar(surface?: ShellTopBarSurface): ShellTopBar;
   /** The content area; the module owns its children until it unmounts. */
   readonly main: HTMLElement;
   /** The header slot (`.tmt-ui-shell-bar`); the module renders its one header here. */
@@ -349,7 +350,7 @@ export function startShellHost(
       focus?: HTMLElement;
       nodes: [HTMLElement, Node[]][];
       /** It had adopted the common top bar, which the host adopts again before its nodes return. */
-      topBar: boolean;
+      topBar?: ShellTopBarSurface;
       menu: ShellMenu | undefined;
       select: ((id: string, href: string) => boolean) | undefined;
       title: string;
@@ -428,14 +429,14 @@ export function startShellHost(
     main,
     bar,
     topBarReady: () => !disposed && current?.generation === mine && controls.topBarReady(),
-    setTopBar: () => {
+    setTopBar: (surface) => {
       if (current?.generation !== mine)
         return {
           title: document.createElement('div'),
           actions: document.createElement('div'),
           status: document.createElement('div'),
         };
-      const top = controls.setTopBar();
+      const top = controls.setTopBar(surface);
       // The title the host drew while the module loaded gives way to the module's own.
       top.title.querySelector(':scope > [data-shell-placeholder]')?.remove();
       return top;
@@ -563,7 +564,11 @@ export function startShellHost(
         place,
         [...place.childNodes].filter((node) => !(node as Element).matches?.('.tmt-ui-topbar')),
       ]),
-      topBar: !!bar.querySelector(':scope > .tmt-ui-topbar'),
+      topBar: bar.querySelector(':scope > .tmt-ui-topbar')
+        ? bar.hasAttribute('data-flat-topbar')
+          ? 'flat'
+          : 'standard'
+        : undefined,
       menu,
       select,
       title: document.title,
@@ -581,7 +586,7 @@ export function startShellHost(
     current = { route, mounted: held.mounted, generation: held.generation };
     // Adopting the top bar replaces the bar's children, so it comes first and the module's own
     // header nodes follow it, as when the module adopted it while mounting.
-    if (held.topBar && controls.topBarReady()) controls.setTopBar();
+    if (held.topBar && controls.topBarReady()) controls.setTopBar(held.topBar);
     else bar.replaceChildren();
     for (const [place, nodes] of held.nodes)
       if (place === bar) bar.append(...nodes);

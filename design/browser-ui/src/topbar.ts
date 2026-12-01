@@ -13,6 +13,8 @@ export interface ShellCommonControls {
   remote: ShellRemoteStatus;
 }
 
+export type ShellTopBarSurface = 'standard' | 'flat';
+
 /** Route-owned presentation slots, never the common-control owner. */
 export interface ShellTopBar {
   readonly title: HTMLElement;
@@ -153,6 +155,7 @@ export function createShellTopBar(
     return {
       slot: { title, actions, status: statusSlot },
       dispose() {
+        bar.removeAttribute('data-flat-topbar');
         searchRound += 1;
         searchExpanded(undefined);
         document.removeEventListener('keydown', shortcut);
@@ -176,11 +179,12 @@ export function createShellTopBar(
         railSearch!.replaceChildren(sidebarSearch);
     },
     topBarReady: () => !disposed && options !== undefined,
-    setTopBar(): ShellTopBar {
+    setTopBar(surface: ShellTopBarSurface = 'standard'): ShellTopBar {
       if (disposed) throw new Error('The shell has been disposed');
       if (!options)
         throw new Error('The root must install common controls before adopting the top bar');
       active ??= mount();
+      bar.toggleAttribute('data-flat-topbar', surface === 'flat');
       return active.slot;
     },
     clear,

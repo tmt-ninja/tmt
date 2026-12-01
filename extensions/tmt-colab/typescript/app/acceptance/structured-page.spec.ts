@@ -215,7 +215,8 @@ test('Structured page chrome keeps the live count and title readable at desktop 
     await expect(meta.locator('.page-meta-author')).toContainText(author.name);
     await expect(meta.locator('.page-meta-count')).toHaveText('2/18');
     await expect(meta.locator('.page-meta-state')).toBeVisible();
-    await expect(meta.locator('.page-meta-label')).toHaveText('#spec');
+    await expect(meta.locator('.page-meta-label.tmt-ui-chip')).toHaveText('#spec');
+    await expect(shellBar).toHaveAttribute('data-flat-topbar', '');
     await expect(stage.locator('.structured-section-count')).toHaveText(['2/6', '0/6', '0/6']);
     await expect(stage.locator('.structured-section-heading .tmt-ui-progress-bar')).toHaveCount(0);
     await expect(
@@ -281,6 +282,22 @@ test('Structured page chrome keeps the live count and title readable at desktop 
           });
       }
     }
+
+    // A native host route uses the standard surface, even after leaving a flat Colab route.
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await shellBar.evaluate((node) => node.setAttribute('data-surface-test', 'same-shell'));
+    await shellBar.locator('.tmt-ui-shell-open').click();
+    await page.getByRole('link', { name: 'TMT settings', exact: true }).click();
+    await expect(page.locator('#tmt-settings-page')).toBeVisible();
+    await expect(shellBar).toHaveAttribute('data-surface-test', 'same-shell');
+    await expect(shellBar).not.toHaveAttribute('data-flat-topbar');
+    await expect(shellBar).not.toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+    expect(await shellBar.evaluate((node) => getComputedStyle(node, '::after').content)).toBe('""');
+
+    await page.goBack();
+    await expect(titleRow).toBeVisible();
+    await expect(shellBar).toHaveAttribute('data-surface-test', 'same-shell');
+    await expect(shellBar).toHaveAttribute('data-flat-topbar', '');
   });
 });
 

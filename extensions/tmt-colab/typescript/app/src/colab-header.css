@@ -424,11 +424,3 @@ button.colab-work-number:focus-visible {
     display: inline;
   }
 }
-
-.tmt-ui-shell-bar:has(.colab-topbar-identity[data-structured-page]),
-.tmt-ui-topbar:has(.colab-topbar-identity[data-structured-page]) {
-  background: transparent;
-}
-.tmt-ui-shell-bar:has(.colab-topbar-identity[data-structured-page])::after {
-  content: none;
-}

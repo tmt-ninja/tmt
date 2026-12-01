@@ -288,6 +288,28 @@ test('the phone drawer preview opens its own drawer and no other', async ({ page
   await expect(openers.and(page.locator('[aria-expanded="true"]'))).toHaveCount(2);
 });
 
+test('the Shell example can opt into a flat top bar in both themes', async ({ page }) => {
+  await page.goto(`${docs}/ds/gui/browser/shell`);
+  const pair = (name: string) =>
+    page.locator('.gallery-pair').filter({ has: page.getByRole('heading', { name, exact: true }) });
+  const flat = pair('Shared common top bar · flat surface').locator('.tmt-ui-shell-bar');
+  const standard = pair('Shared common top bar · React adapter').locator('.tmt-ui-shell-bar');
+  await expect(flat).toHaveCount(2);
+  await expect(standard).toHaveCount(2);
+  for (let i = 0; i < 2; i++) {
+    const bar = flat.nth(i);
+    const defaultBar = standard.nth(i);
+    await expect(bar).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+    await expect(bar.locator('.tmt-ui-topbar')).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+    expect(await bar.evaluate((node) => getComputedStyle(node, '::after').content)).toBe('none');
+    expect(await defaultBar.evaluate((node) => getComputedStyle(node, '::after').content)).toBe(
+      '""',
+    );
+    expect((await bar.boundingBox())?.height).toBe((await defaultBar.boundingBox())?.height);
+    await expect(bar.getByRole('button', { name: 'Module action' })).toBeVisible();
+  }
+});
+
 test('a wide shell preview stays wide inside a phone viewport', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 900 });
   await page.goto(`${docs}/ds/gui/browser/shell`);

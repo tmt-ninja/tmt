@@ -182,7 +182,7 @@ export async function mount(slot: ShellSlot): Promise<ShellMounted | (() => void
     // While suspended the host's slot is no longer current and would answer false; an update
     // drawn meanwhile must still choose the shared bar the tree was drawn with.
     topBarReady: () => readyWhenSuspended ?? latest.topBarReady(),
-    setTopBar: () => latest.setTopBar(),
+    setTopBar: (surface) => latest.setTopBar(surface),
     answer: () => latest.answer(),
     setMenu: (menu, select) => latest.setMenu(menu, select),
     setTitle: (title) => latest.setTitle(title),

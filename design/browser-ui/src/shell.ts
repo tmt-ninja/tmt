@@ -12,9 +12,15 @@ import {
   type ShellCommonControls,
   type ShellRemoteStatus,
   type ShellTopBar,
+  type ShellTopBarSurface,
 } from './topbar.js';
 import { applyTheme, setStoredTheme, type ThemeChoice } from './theme.js';
-export type { ShellCommonControls, ShellRemoteStatus, ShellTopBar } from './topbar.js';
+export type {
+  ShellCommonControls,
+  ShellRemoteStatus,
+  ShellTopBar,
+  ShellTopBarSurface,
+} from './topbar.js';
 
 /**
  * The one TMT web shell (#3937, Colab page c5ccd17a): a full-width global rail,
@@ -456,7 +462,7 @@ export interface ShellControls {
   setCommonControls(options: ShellCommonControls | undefined): void;
   /** True while common controls are installed and the shell is not disposed. */
   topBarReady(): boolean;
-  setTopBar(): ShellTopBar;
+  setTopBar(surface?: ShellTopBarSurface): ShellTopBar;
   /** The route owner releases the active action slot and transient common UI. */
   clearTopBar(): void;
   update(view: ShellView): void;
