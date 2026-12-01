@@ -96,14 +96,33 @@ for (const width of [1440, 1100, 800, 390])
     await expect(counts.first()).toHaveCSS('font-size', '12px');
     await expect(counts.last()).not.toHaveAttribute('data-tone');
     await expect(sections.locator('.tmt-ui-progress-bar, .tmt-ui-segments')).toHaveCount(0);
-    const beside = await sections.first().evaluate((node) => {
-      const heading = node.querySelector('h2, h3')!.getBoundingClientRect();
-      const count = node.querySelector('.structured-section-count')!.getBoundingClientRect();
-      return (
-        count.left > heading.right && count.top >= heading.top && count.bottom <= heading.bottom
-      );
+    const { baselineOffset, gap } = await sections.first().evaluate((node) => {
+      function measureText(element: Element) {
+        const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
+        const text = walker.nextNode() as Text;
+        const range = document.createRange();
+        range.selectNodeContents(text);
+        const textRight = range.getClientRects()[0]!.right;
+        // A zero-height inline block's bottom sits on the surrounding text baseline.
+        const probe = document.createElement('span');
+        probe.style.cssText = 'display:inline-block;width:0;height:0;vertical-align:baseline';
+        text.before(probe);
+        try {
+          return { baseline: probe.getBoundingClientRect().bottom, textRight };
+        } finally {
+          probe.remove();
+        }
+      }
+      const heading = measureText(node.querySelector('h2, h3')!);
+      const count = node.querySelector('.structured-section-count')!;
+      const gap = count.getBoundingClientRect().left - heading.textRight;
+      return {
+        baselineOffset: Math.abs(measureText(count).baseline - heading.baseline),
+        gap,
+      };
     });
-    expect(beside).toBe(true);
+    expect(baselineOffset).toBeLessThanOrEqual(1);
+    expect(Math.abs(gap - 8)).toBeLessThanOrEqual(1);
     const title = page.locator('.page-mobile-title:visible h1');
     expect((await title.boundingBox())!.width).toBeGreaterThan(40);
     const details = await openDetails(page);
@@ -427,13 +446,13 @@ test('the title row carries the ticket chip, the page icon and the meta line', a
   });
   const markOpener = page.locator('.tmt-ui-topbar .page-icon-bar');
   const trailingDivider = page.locator(
-    '.tmt-ui-topbar .colab-crumb-group > .colab-title-divider:last-child',
+    '.tmt-ui-topbar .colab-topbar-label .colab-crumb-group > .colab-title-divider:last-child:visible',
   );
   await expect(markOpener).toHaveCount(0);
-  await expect(trailingDivider).toBeHidden();
+  await expect(trailingDivider).toHaveCount(0);
   await page.evaluate(() => window.scrollTo(0, 600));
   await expect(markOpener).toHaveAccessibleName('Add page icon');
-  await expect(trailingDivider).toBeVisible();
+  await expect(trailingDivider).toHaveCount(1);
   await markOpener.click();
   await expect(picker).toBeVisible();
   await picker.getByRole('button', { name: '🧭', exact: true }).click();
