@@ -443,7 +443,10 @@ test('the title row carries the ticket chip, the page icon and the meta line', a
   await tile.press('Enter');
   const picker = page.getByRole('dialog', { name: 'Page icon', exact: true });
   await expect(picker).toBeVisible();
-  await picker.getByRole('button', { name: '🚀', exact: true }).click();
+  await picker
+    .getByRole('grid', { name: 'Suggested' })
+    .getByRole('button', { name: /^🚀(?: |$)/ })
+    .click();
   await expect(picker).toBeHidden();
   const calls = () => page.evaluate(() => window.__workPage!.calls);
   expect((await calls()).filter((call) => call.action === 'page.icon')).toEqual([
@@ -461,12 +464,45 @@ test('the title row carries the ticket chip, the page icon and the meta line', a
   expect(Math.abs(tileBox.y + tileBox.height - (await titleLine()).bottom)).toBeLessThanOrEqual(
     1.5,
   );
-  // Text that is not one emoji is refused in the picker and never sent.
+  // Search can only select catalogue entries.
   await changedTile.click();
-  await picker.getByRole('textbox', { name: 'Any emoji' }).fill('ok');
-  await picker.getByRole('button', { name: 'Use', exact: true }).click();
-  await expect(picker.getByRole('alert')).toHaveText('Use one emoji.');
+  const search = picker.getByRole('searchbox', { name: 'Search emoji', exact: true });
+  await expect(search).toBeFocused();
+  await expect(picker.getByRole('textbox', { name: 'Any emoji' })).toHaveCount(0);
+  await search.fill('xyz-invalid-emoji');
+  await expect(picker.getByText('No emoji found.')).toBeVisible();
+  await search.press('Enter');
   expect((await calls()).filter((call) => call.action === 'page.icon')).toHaveLength(1);
+  await search.fill('火箭');
+  const results = picker.getByRole('grid', { name: 'Emoji results' });
+  await expect(results.getByRole('button').first()).toHaveAccessibleName('🚀 rocket');
+  await search.fill('compass');
+  const compass = picker.getByRole('button', { name: /^🧭 compass$/i });
+  await expect(compass).toBeVisible();
+  await search.press('ArrowDown');
+  await expect(compass).toBeFocused();
+  await compass.press('Enter');
+  await expect(changedTile).toBeFocused();
+  await expect(changedTile).toHaveText('🧭');
+  expect((await calls()).filter((call) => call.action === 'page.icon').at(-1)).toMatchObject({
+    body: { icon: '🧭' },
+  });
+  await changedTile.click();
+  await picker.getByRole('button', { name: 'Recent', exact: true }).click();
+  await expect(
+    picker
+      .getByRole('grid', { name: 'Recent', exact: true })
+      .getByRole('button', { name: /^🚀 rocket$/i }),
+  ).toBeVisible();
+  await picker.getByRole('button', { name: 'Flags', exact: true }).click();
+  await expect(picker.getByRole('grid', { name: 'Flags', exact: true })).toBeVisible();
+  await search.fill('waving hand');
+  await picker.getByRole('combobox', { name: /^Skin tone:/ }).click();
+  await page.getByRole('option', { name: /Medium-dark/ }).click();
+  await expect(picker.getByRole('button', { name: /^👋🏾 waving hand$/i })).toBeVisible();
+  await search.press('Escape');
+  await expect(changedTile).toBeFocused();
+  await changedTile.click();
   await picker.getByRole('button', { name: 'Remove icon', exact: true }).click();
   await expect(tile).toHaveCSS('border-top-style', 'dashed');
   await expect(tile).toBeFocused();
@@ -475,7 +511,11 @@ test('the title row carries the ticket chip, the page icon and the meta line', a
     body: { icon: null },
   });
   await tile.click();
-  await picker.getByRole('button', { name: /^🧭(?: |$)/ }).click();
+  await expect(picker).toBeVisible();
+  await picker
+    .getByRole('grid', { name: 'Suggested' })
+    .getByRole('button', { name: /^🧭(?: |$)/ })
+    .click();
   await expect(changedTile).toHaveText('🧭');
   await expect(changedTile).toBeFocused();
 
@@ -548,13 +588,78 @@ for (const width of [1440, 390])
       await page.screenshot({
         path: await capturePath(`7065-page-icon-${width}-${colorScheme}.png`),
       });
+      const rail = page.locator('#work-page-fixture .tmt-side-rail');
+      if (width === 390) await expect(rail).toBeVisible();
+      await tile.click();
+      const picker = page.getByRole('dialog', { name: 'Page icon', exact: true });
+      const search = picker.getByRole('searchbox', { name: 'Search emoji' });
+      await expect(search).toBeFocused();
+      await expect(picker.getByRole('button', { name: 'Recent', exact: true })).toHaveCount(0);
+      await expect(picker.getByRole('region', { name: 'Recent', exact: true })).toHaveCount(0);
+      await expect(
+        picker
+          .getByRole('grid', { name: 'Suggested' })
+          .getByRole('button', { name: /^🚀 rocket$/i }),
+      ).toBeVisible();
       if (width === 390) {
-        await tile.click();
-        await page
-          .getByRole('dialog', { name: 'Page icon', exact: true })
-          .getByRole('button', { name: '🚀', exact: true })
-          .click();
-        const changedTile = row.getByRole('button', { name: 'Change page icon', exact: true });
+        await expect(picker).toHaveAttribute('data-side', 'bottom');
+        await expect(rail).toBeHidden();
+        await expect(picker.getByText('Default', { exact: true })).toBeHidden();
+      }
+      await page.screenshot({
+        path: await capturePath(`7106-emoji-picker-${width}-${colorScheme}.png`),
+        animations: 'disabled',
+      });
+      const capture = (state: string) =>
+        page.screenshot({
+          path: capturePath(`7106-emoji-picker-${state}-${width}-${colorScheme}.png`),
+          animations: 'disabled',
+        });
+      await search.fill('火箭');
+      const results = picker.getByRole('grid', { name: 'Emoji results' });
+      await expect(results.getByRole('button').first()).toHaveAccessibleName('🚀 rocket');
+      await expect(picker.getByRole('button', { name: 'Clear search' })).toBeVisible();
+      await capture('search');
+      await picker.getByRole('button', { name: 'Flags', exact: true }).click();
+      const flags = picker.getByRole('button', { name: 'Flags', exact: true });
+      await expect(flags).toHaveAttribute('aria-current', 'true');
+      const ink = await flags.evaluate((button) => {
+        const probe = document.createElement('span');
+        probe.style.backgroundColor = 'var(--tmt-ui-color-accent-fill)';
+        probe.style.color = 'var(--tmt-ui-color-on-accent)';
+        button.append(probe);
+        const { backgroundColor, color } = getComputedStyle(probe);
+        probe.remove();
+        return { backgroundColor, color };
+      });
+      await expect(flags).toHaveCSS('background-color', ink.backgroundColor);
+      await expect(flags).toHaveCSS('color', ink.color);
+      await expect(
+        picker
+          .getByRole('region', { name: 'Flags', exact: true })
+          .locator('.tmt-emoji-picker-heading'),
+      ).toBeInViewport();
+      await capture('category');
+      await picker.getByRole('button', { name: 'Suggested', exact: true }).click();
+      await picker
+        .getByRole('grid', { name: 'Suggested' })
+        .getByRole('button', { name: /^🚀 rocket$/i })
+        .click();
+      const changedTile = row.getByRole('button', { name: 'Change page icon', exact: true });
+      await expect(changedTile).toBeFocused();
+      await changedTile.click();
+      await picker.getByRole('button', { name: 'Recent', exact: true }).click();
+      await expect(
+        picker.getByRole('grid', { name: 'Recent' }).getByRole('button', { name: /^🚀 rocket$/i }),
+      ).toBeVisible();
+      await capture('recents');
+      await picker.getByRole('combobox', { name: /^Skin tone:/ }).click();
+      await expect(page.getByRole('option', { name: /Medium-dark/ })).toBeVisible();
+      await capture('skin-tone');
+      await page.getByRole('option', { name: /Medium-dark/ }).click();
+      await search.press('Escape');
+      await expect(changedTile).toBeFocused();
+      if (width === 390) {
         await expect(changedTile).toHaveText('🚀');
         await expect(changedTile).toHaveCSS('width', size);
         await expect(changedTile).toHaveCSS('height', size);
@@ -581,7 +686,8 @@ for (const width of [1440, 390])
       await page.locator('.page-mobile-title .page-icon-tile').click();
       await page
         .getByRole('dialog', { name: 'Page icon', exact: true })
-        .getByRole('button', { name: /^🚀(?: |$)/ })
+        .getByRole('grid', { name: 'Suggested', exact: true })
+        .getByRole('button', { name: '🚀 rocket', exact: true })
         .click();
       await expect(page.locator('.page-mobile-title .page-icon-tile')).toHaveText('🚀');
       const frame = (state: string) =>

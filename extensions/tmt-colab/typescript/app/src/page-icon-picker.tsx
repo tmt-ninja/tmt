@@ -1,13 +1,23 @@
-import { useId, useRef, useState, useSyncExternalStore } from 'react';
+import { useRef, useState, useSyncExternalStore } from 'react';
 import { SmilePlus } from 'lucide-react';
-import { BrowserAction } from '@tmt/browser-ui/react';
-import { Popover, PopoverContent, PopoverTrigger, UiTheme } from '@tmt/browser-ui/ui';
+import { BrowserEmojiPicker } from '@tmt/browser-ui/emoji-picker';
+import { loadEmojiCatalogue } from '@tmt/browser-ui/emoji-picker/catalogue';
+import {
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+  Sheet,
+  SheetContent,
+  SheetTitle,
+  SheetTrigger,
+  UiTheme,
+} from '@tmt/browser-ui/ui';
 import { validPageIcon } from './page-icon.js';
 import { getTheme, subscribeTheme } from './theme.js';
 import { text } from './strings.js';
 import './page-icon-picker.css';
 
-/** The picker's first choices: marks a work page often wants. Any other emoji can be pasted. */
+/** Suggested marks for a work page. */
 export const PAGE_ICON_CHOICES = [
   '🚀',
   '✅',
@@ -56,6 +66,14 @@ export function PageIconTile({ icon, onChange }: { icon?: string; onChange?: Pag
   ) : null;
 }
 
+const PHONE = '(max-width: 640px)';
+function subscribePhone(listener: () => void) {
+  const media = matchMedia(PHONE);
+  media.addEventListener('change', listener);
+  return () => media.removeEventListener('change', listener);
+}
+const isPhone = () => matchMedia(PHONE).matches;
+
 export function PageIconButton({
   icon,
   onChange,
@@ -69,119 +87,88 @@ export function PageIconButton({
   const trigger = useRef<HTMLButtonElement>(null);
   const theme = useSyncExternalStore(subscribeTheme, getTheme, () => 'light' as const);
   const [open, setOpen] = useState(false);
-  const [custom, setCustom] = useState('');
+  const search = useRef<HTMLInputElement>(null);
+  const phone = useSyncExternalStore(subscribePhone, isPhone, () => false);
   const [error, setError] = useState<string>();
   const [busy, setBusy] = useState(false);
-  const errorId = useId();
+  const changeOpen = (next: boolean) => {
+    setOpen(next);
+    if (!next) setError(undefined);
+  };
   const save = async (next: string | null) => {
-    if (busy) return;
-    if (next !== null && !validPageIcon(next)) {
-      setError(text.pageIcon.invalid);
-      return;
-    }
+    if (busy || (next !== null && !validPageIcon(next))) return false;
     if (next === (icon ?? null)) {
-      setOpen(false);
-      return;
+      changeOpen(false);
+      return true;
     }
     setBusy(true);
-    const reason = await onChange(next);
-    setBusy(false);
-    if (reason === undefined) {
-      setOpen(false);
-      setCustom('');
-      setError(undefined);
-    } else setError(reason);
+    try {
+      const reason = await onChange(next);
+      if (reason === undefined) {
+        changeOpen(false);
+        return true;
+      }
+      setError(reason);
+      return false;
+    } finally {
+      setBusy(false);
+    }
   };
+  const opener = (
+    <button
+      ref={trigger}
+      type="button"
+      className={placement === 'tile' ? 'page-icon-tile' : 'page-icon-bar'}
+      data-placeholder={icon ? undefined : ''}
+      aria-label={label}
+      title={label}
+    >
+      {icon ?? <SmilePlus aria-hidden="true" />}
+    </button>
+  );
+  const picker = (
+    <BrowserEmojiPicker
+      loadCatalogue={loadEmojiCatalogue}
+      value={icon}
+      suggested={PAGE_ICON_CHOICES}
+      accepts={validPageIcon}
+      busy={busy}
+      error={error}
+      searchRef={search}
+      removeLabel={text.pageIcon.remove}
+      onSelect={save}
+      onRemove={() => void save(null)}
+    />
+  );
+  const focus = { initialFocus: () => search.current, returnFocus: () => trigger.current };
   return (
     <UiTheme theme={theme}>
-      <Popover
-        open={open}
-        onOpenChange={(next) => {
-          setOpen(next);
-          if (!next) {
-            setCustom('');
-            setError(undefined);
-          }
-        }}
-      >
-        <PopoverTrigger asChild>
-          <button
-            ref={trigger}
-            type="button"
-            className={placement === 'tile' ? 'page-icon-tile' : 'page-icon-bar'}
-            data-placeholder={icon ? undefined : ''}
-            aria-label={label}
-            title={label}
+      {phone ? (
+        <Sheet open={open} onOpenChange={changeOpen}>
+          <SheetTrigger asChild>{opener}</SheetTrigger>
+          <SheetContent
+            side="bottom"
+            className="page-icon-sheet"
+            aria-describedby={undefined}
+            {...focus}
           >
-            {icon ?? <SmilePlus aria-hidden="true" />}
-          </button>
-        </PopoverTrigger>
-        <PopoverContent
-          className="page-icon-picker"
-          align="start"
-          aria-label={text.pageIcon.title}
-          returnFocus={() => trigger.current}
-        >
-          <div className="page-icon-choices" role="group" aria-label={text.pageIcon.choices}>
-            {PAGE_ICON_CHOICES.map((choice) => (
-              <button
-                key={choice}
-                type="button"
-                className="page-icon-choice"
-                aria-pressed={choice === icon}
-                disabled={busy}
-                onClick={() => void save(choice)}
-              >
-                {choice}
-              </button>
-            ))}
-          </div>
-          <form
-            className="page-icon-custom"
-            onSubmit={(event) => {
-              event.preventDefault();
-              void save(custom.trim());
-            }}
+            <SheetTitle>{text.pageIcon.title}</SheetTitle>
+            {picker}
+          </SheetContent>
+        </Sheet>
+      ) : (
+        <Popover open={open} onOpenChange={changeOpen}>
+          <PopoverTrigger asChild>{opener}</PopoverTrigger>
+          <PopoverContent
+            className="page-icon-picker"
+            align="start"
+            aria-label={text.pageIcon.title}
+            {...focus}
           >
-            <input
-              aria-label={text.pageIcon.custom}
-              placeholder={text.pageIcon.custom}
-              value={custom}
-              readOnly={busy}
-              aria-invalid={error !== undefined}
-              aria-describedby={error === undefined ? undefined : errorId}
-              onChange={(event) => {
-                setCustom(event.target.value);
-                setError(undefined);
-              }}
-            />
-            <BrowserAction
-              type="submit"
-              variant="secondary"
-              presentation="compact"
-              label={text.pageIcon.use}
-              disabled={busy || custom.trim() === ''}
-              // The form's submit saves it.
-              onActivate={() => undefined}
-            />
-          </form>
-          {error !== undefined && (
-            <p className="page-icon-error" id={errorId} role="alert">
-              {error}
-            </p>
-          )}
-          {icon && (
-            <BrowserAction
-              type="button"
-              variant="text"
-              presentation="compact"
-              label={text.pageIcon.remove}
-              disabled={busy}
-              onActivate={() => void save(null)}
-            />
-          )}
-        </PopoverContent>
-      </Popover>
+            {picker}
+          </PopoverContent>
+        </Popover>
+      )}
     </UiTheme>
   );
 }

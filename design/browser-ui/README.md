@@ -10,6 +10,13 @@ release readiness are separate consumer work.
 
 ## Entries and generation
 
+The emoji chooser is available from `@tmt/browser-ui/emoji-picker`. The host owns
+its overlay and save flow and passes `loadEmojiCatalogue` from
+`@tmt/browser-ui/emoji-picker/catalogue` to load the data on mount. The picker
+stores recents and tone on the current browser. The [generator](scripts/generate-emoji-data.py) pins the source URLs
+and checksums. The [Unicode licence](src/emoji-picker/LICENSE.unicode) ships
+with its data.
+
 There is no root entry. `@tmt/browser-ui/static.css` exports checked
 `generated/static.css`; `@tmt/browser-ui/editorial.css` exports the [editorial layer](#editorial-layer)
 (`generated/editorial.css`), which needs `static.css` for its tokens; `@tmt/browser-ui/static` exports the frozen

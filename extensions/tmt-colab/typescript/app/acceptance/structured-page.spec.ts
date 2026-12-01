@@ -4998,10 +4998,9 @@ test('a page icon reaches the page, the bar and the list, and the owner changes 
     const bar = page.locator('.tmt-ui-topbar');
     await expect(bar.getByRole('button', { name: 'Change page icon' })).toHaveCount(0);
     await tile.click();
-    await page
-      .locator('.page-icon-picker')
-      .getByRole('button', { name: /^🧭(?: |$)/ })
-      .click();
+    const picker = page.locator('.page-icon-picker');
+    await picker.getByRole('searchbox', { name: 'Search emoji', exact: true }).fill('compass');
+    await picker.getByRole('button', { name: '🧭 compass', exact: true }).click();
     await expect(tile).toHaveText('🧭');
     await expect(tile).toBeFocused();
     await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));

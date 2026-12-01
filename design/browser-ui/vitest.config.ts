@@ -5,6 +5,7 @@ export default defineConfig({
   fmt: {
     // The checked distribution is minified by its generator; source CSS remains formatted.
     ignorePatterns: [
+      'src/emoji-picker/emoji-data.json',
       'generated/static.css',
       'generated/editorial.css',
       'generated/work.css',

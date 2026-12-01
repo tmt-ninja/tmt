@@ -130,6 +130,10 @@
      "path": "components/ds-scope"
     },
     {
+     "title": "Emoji picker",
+     "path": "components/emoji-picker"
+    },
+    {
      "title": "Empty",
      "path": "components/empty"
     },

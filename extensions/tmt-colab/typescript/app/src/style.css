@@ -34,9 +34,11 @@ button {
 /* The shell's rail and module menu, and list-row titles, keep the design system's neutral hover. */
 button:not(.tmt-ui-action):not(.tmt-ui-toggle):not(.tmt-ui-command-copy):not(.tmt-ui-tab):not(
     .question-line
-  ):not(.needs-filter-button):not(.work-row-button):not(.tmt-ui-rail *, .tmt-ui-shell-open):not(
-    :disabled
-  ):hover,
+  ):not(.needs-filter-button):not(.work-row-button):not(
+    .tmt-ui-rail *,
+    .tmt-ui-shell-open,
+    .tmt-emoji-picker *
+  ):not(:disabled):hover,
 a:not(
     .tmt-ui-action,
     .tmt-ui-rail *,
@@ -2895,8 +2897,7 @@ p.question-history,
   background: var(--tmt-ui-color-secondary);
 }
 
-/* A block's phone sheet takes the bottom of the window over its scrim: the page's side rail steps
-   aside until it closes, so its bar never covers the sheet's last row (#6749, #7026). */
-:root:has(.tmt-block-insert[data-sheet]) .tmt-side-rail {
+/* The block and page-icon phone sheets need the rail's space while open (#6749, #7026, #7106). */
+:root:has(.tmt-block-insert[data-sheet], .page-icon-sheet) .tmt-side-rail {
   visibility: hidden;
 }
