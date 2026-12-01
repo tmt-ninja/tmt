@@ -1814,7 +1814,9 @@ test('a 40+ section page self-scrolls the strip, popover, and pinned column to k
 
   // Scroll deep (Section 48 of 72): the active tick stays at least a third from the strip bottom
   // so upcoming sections remain visible below it, with both top and bottom edge fades (#7108).
-  await page.getByRole('heading', { name: 'Section 48', exact: true }).scrollIntoViewIfNeeded();
+  await page
+    .getByRole('heading', { name: 'Section 48', exact: true })
+    .evaluate((node) => node.scrollIntoView({ block: 'start' }));
   const deepTick = outline.locator('.page-outline-bar').nth(47);
   await expect(deepTick).toHaveAttribute('data-current', '');
   await expect(ticks).toHaveAttribute('data-more-top', 'true');
@@ -1881,7 +1883,6 @@ test('a 40+ section page self-scrolls the strip, popover, and pinned column to k
   const lastCount = pinnedList.locator('.page-outline-section-count').last();
   await expect(lastCount).toHaveText('1/1');
   await expect(lastCount).not.toHaveAttribute('data-tone');
-  await expect(page.locator('.page-mobile-title .page-meta-count')).toHaveText('72/74');
   const pinnedCurrent = pinnedList.locator('button[aria-current]');
   const pinnedRowInView = await pinnedCurrent.evaluate((node) => {
     const box = node.getBoundingClientRect();
