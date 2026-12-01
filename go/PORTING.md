@@ -2453,8 +2453,10 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   in the worker and parent recheck. The atomic claim now distinguishes
   binding and remembered-session drift, following native
   `storage/digest_hook.rs::LaunchClaim`. The original request failure and
-  one-shot claim behavior are preserved. Next recover later launch
-  verification refusals and Codex evidence.
+  one-shot claim behavior are preserved. After Codex process proof,
+  the Digest worker and parent recheck distinguish binding ownership and
+  admitted session-key drift. Next recover remaining launch verification
+  refusals where the existing probes can establish an exact cause.
 - [ ] `CLI-49e`. Legacy `__focus-hook` restart notice. Preserve the original
   alias through dispatch and claim native's one bounded notice for the
   proved session, including optional merge with a successful Digest.

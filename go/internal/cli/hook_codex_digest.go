@@ -56,6 +56,7 @@ func (app application) runCodexDigest(ctx context.Context, root home.Root, out *
 		Batch: core.DigestChecklist{IdentityID: handoff.Launch.IdentityID, ID: handoff.ChecklistID, AttemptToken: handoff.AttemptToken},
 		Text:  handoff.Digest,
 	}
+	var proofRefusal hookDigestRefusal
 	recheck := func(ctx context.Context) bool {
 		proved := false
 		err := proofApp.withCodexDigestLaunch(ctx, root, session, &handoff.Launch, process.Runner{},
@@ -63,12 +64,16 @@ func (app application) runCodexDigest(ctx context.Context, root home.Root, out *
 				proved = evidence.main == *handoff.Runtime
 				return nil
 			})
+		_ = errors.As(err, &proofRefusal)
 		return err == nil && proved
 	}
 	write := func(ctx context.Context, body []byte) (int, error) {
 		return process.WriteHandoff(ctx, out, body)
 	}
 	learning, _ = publishStopDigest(ctx, store, claim, recheck, write, hookNowMs)
+	if proofRefusal != "" {
+		learning = core.DigestLearningOutcome{Kind: core.DigestLearningRefused, Name: string(proofRefusal)}
+	}
 	return 0
 }
 
@@ -140,19 +145,35 @@ func (app application) withCodexDigestLaunch(ctx context.Context, root home.Root
 	}
 	return app.withCodexHookEvidence(ctx, root, coordinates, codex.LifecycleHook{Session: session}, false, runner,
 		func(_ ports.Store, evidence codexHookEvidence) error {
-			if !exactCodexActivitySession(evidence, session) {
-				return nil
-			}
-			launch := core.HookCaptureLaunch{
-				IdentityID: evidence.expected.IdentityID, BindingID: evidence.expected.ID,
-				OwnerPID: evidence.owner.PID, OwnerStart: evidence.owner.StartIdentity,
-			}
-			if scope != nil {
-				launch.StartupInput = scope.StartupInput
-				if launch != *scope {
-					return nil
-				}
-			}
-			return apply(launch, evidence)
+			return applyCodexDigestEvidence(evidence, session, scope, apply)
 		})
+}
+
+// applyCodexDigestEvidence names only checks made after the host and provider
+// process have been proved. Follow native verified_digest_launch by checking
+// ownership before comparing the admitted session key.
+func applyCodexDigestEvidence(evidence codexHookEvidence, session string, scope *core.HookCaptureLaunch,
+	apply func(core.HookCaptureLaunch, codexHookEvidence) error,
+) error {
+	binding := evidence.expected
+	state := binding.Session
+	if state.PlainProgram != nil {
+		return nil
+	}
+	launch := core.HookCaptureLaunch{
+		IdentityID: binding.IdentityID, BindingID: binding.ID,
+		OwnerPID: evidence.owner.PID, OwnerStart: evidence.owner.StartIdentity,
+	}
+	if scope != nil {
+		launch.StartupInput = scope.StartupInput
+	}
+	if (scope != nil && launch != *scope) || state.RuntimeState != "running" ||
+		state.LaunchOwner == nil || *state.LaunchOwner != evidence.owner {
+		return hookDigestRefusal("launch:binding")
+	}
+	if state.ProviderSessionID == nil || *state.ProviderSessionID != session ||
+		state.Runtime == nil || *state.Runtime != evidence.main {
+		return hookDigestRefusal("launch:session")
+	}
+	return apply(launch, evidence)
 }

@@ -130,3 +130,79 @@ func TestClaudeDigestNamesOnlyProvedCallerAndBindingRefusals(t *testing.T) {
 		})
 	}
 }
+
+// Native verified_digest_launch checks the verified binding and owner before
+// comparing the exact provider session and runtime incarnation.
+func TestCodexDigestNamesProvedBindingAndSessionRefusals(t *testing.T) {
+	owner := core.ProcessIncarnation{PID: 42, StartIdentity: hookStart}
+	runtime := core.ProcessIncarnation{PID: 43, StartIdentity: hookStart}
+	const session = "exact-thread"
+	launch := core.HookCaptureLaunch{
+		IdentityID: "identity", BindingID: "binding", OwnerPID: owner.PID, OwnerStart: owner.StartIdentity, StartupInput: true,
+	}
+	verified := codexHookEvidence{
+		expected: core.Binding{ID: launch.BindingID, IdentityID: launch.IdentityID, Session: core.BindingSessionState{
+			RuntimeState: "running", LaunchOwner: &owner, ProviderSessionID: new(session), Runtime: &runtime,
+		}},
+		main: runtime, owner: owner,
+	}
+	for _, tc := range []struct {
+		name   string
+		change func(*codexHookEvidence, *core.HookCaptureLaunch)
+		want   hookDigestRefusal
+	}{
+		{name: "exact"},
+		{name: "scope drift", change: func(_ *codexHookEvidence, s *core.HookCaptureLaunch) {
+			s.BindingID = "old-binding"
+		}, want: "launch:binding"},
+		{name: "owner drift", change: func(e *codexHookEvidence, _ *core.HookCaptureLaunch) {
+			e.expected.Session.LaunchOwner = &core.ProcessIncarnation{PID: owner.PID, StartIdentity: "old"}
+		}, want: "launch:binding"},
+		{name: "ended binding", change: func(e *codexHookEvidence, _ *core.HookCaptureLaunch) {
+			e.expected.Session.RuntimeState = "ended"
+		}, want: "launch:binding"},
+		{name: "session drift", change: func(e *codexHookEvidence, _ *core.HookCaptureLaunch) {
+			e.expected.Session.ProviderSessionID = new("old-thread")
+		}, want: "launch:session"},
+		{name: "runtime drift", change: func(e *codexHookEvidence, _ *core.HookCaptureLaunch) {
+			e.expected.Session.Runtime = &core.ProcessIncarnation{PID: runtime.PID, StartIdentity: "old"}
+		}, want: "launch:session"},
+		{name: "both fences drift", change: func(e *codexHookEvidence, s *core.HookCaptureLaunch) {
+			s.OwnerPID++
+			e.expected.Session.Runtime = nil
+		}, want: "launch:binding"},
+		{name: "plain program stays unnamed", change: func(e *codexHookEvidence, _ *core.HookCaptureLaunch) {
+			e.expected.Session.PlainProgram = new("codex")
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			evidence, scope := verified, launch
+			if tc.change != nil {
+				tc.change(&evidence, &scope)
+			}
+			calls := 0
+			accepted := errors.New("accepted evidence")
+			err := applyCodexDigestEvidence(evidence, session, &scope,
+				func(got core.HookCaptureLaunch, proof codexHookEvidence) error {
+					calls++
+					if got != scope || proof.main != runtime {
+						t.Fatalf("accepted launch = %+v, proof = %+v", got, proof)
+					}
+					return accepted
+				})
+			if tc.change == nil {
+				if calls != 1 || err != accepted {
+					t.Fatalf("valid evidence called %d times with outcome %v", calls, err)
+				}
+				return
+			}
+			var stderr bytes.Buffer
+			if err != nil {
+				reportDigestWorkerFailure(&stderr, err)
+			}
+			if calls != 0 || (err != nil) != (tc.want != "") || stderr.String() != string(tc.want) {
+				t.Fatalf("refused evidence called %d times with error %v and stderr %q, want %q", calls, err, stderr.String(), tc.want)
+			}
+		})
+	}
+}
