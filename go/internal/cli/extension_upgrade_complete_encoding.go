@@ -219,6 +219,17 @@ func (row orderedCompleteObject) get(name string) any {
 	return nil
 }
 
+// set replaces a field in place, or appends a new field in native order.
+func (row orderedCompleteObject) set(name string, value any) orderedCompleteObject {
+	for i, field := range row {
+		if field.name == name {
+			row[i].value = value
+			return row
+		}
+	}
+	return append(row, orderedCompleteField{name, value})
+}
+
 func (row orderedCompleteObject) requireConsent() {
 	for i, field := range row {
 		if field.name == "status" && field.value == "pending" {

@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	jsonv2 "encoding/json/v2"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -662,5 +663,142 @@ func TestCompleteExtensionUpgradePlanSelectionDependencies(t *testing.T) {
 	if hint := selected.toggleSelection(1); hint != "Remote needs attention before Colab can be installed." ||
 		selected.missing[1]["selected"] != false {
 		t.Fatalf("Colab without eligible Remote: %s %+v", hint, selected.missing)
+	}
+}
+
+func TestApplyCompleteProductOffersPrivate(t *testing.T) {
+	const previous, selected = "1.2.3-alpha.4", "1.2.3-alpha.5"
+	ops := strings.Replace(completePlanMissingOps, previous, selected, 1)
+	colab := strings.Replace(ops, "ops", "colab", 1)
+	digest := strings.Replace(ops, "ops", "digest", 1)
+	skillsOps := strings.Replace(strings.Replace(completePlanMissingDigest, "digest", "ops", 1), `"selected":false`, `"selected":true`, 1)
+	target, ok := release.NativeTarget(runtime.GOOS, runtime.GOARCH)
+	if !ok {
+		t.Fatal("unsupported fixture target")
+	}
+	name := "tmt-ops-" + target + ".tar.gz"
+	manifest, archive := privateExtensionArchive(t, "ops", name, target, selected, "",
+		map[string]string{"skills/ops-fixture/SKILL.md": "approved skills"})
+	for _, tc := range []struct {
+		name, offers, first, message, second string
+		acquisitions                         int
+	}{
+		{name: "exact missing release", offers: ops, first: "changed", acquisitions: 1},
+		{name: "declined", offers: strings.Replace(ops, `"selected":true`, `"selected":false`, 1), first: "consentRequired"},
+		{name: "occupied before apply", offers: ops, first: "failed", message: "Installation changed after approval; run tmt upgrade again."},
+		{name: "concurrent activation", offers: ops, first: "failed", acquisitions: 1},
+		{name: "colab requires remote", offers: colab, first: "failed", message: "Remote is not ready; Colab needs Remote."},
+		{name: "already interrupted", offers: ops + "," + digest, first: "failed", message: "Upgrade interrupted; no later item was changed.", second: "failed"},
+		{name: "interrupted in acquisition", offers: ops + "," + digest, first: "failed", second: "failed", acquisitions: 1},
+		{name: "skill only", offers: skillsOps, first: "unchanged"},
+		{name: "skill drift", offers: strings.Replace(skillsOps, previous, selected, 1), first: "failed", message: "Installation changed after approval; run tmt upgrade again."},
+		{name: "pinned skill release", offers: skillsOps, first: "failed", message: "Installation changed after approval; run tmt upgrade again."},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			world, err := filepath.EvalSymlinks(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			env := installProviderFixture(t, world)
+			for name, value := range env {
+				t.Setenv(name, value)
+			}
+			prefix := env["PREFIX"]
+			root := home.Root{Dir: filepath.Join(env["HOME"], "state")}
+			plan := decodeCompleteExtensionUpgradePlan([]byte(completePlanFixture(emptyExtensionPlan, tc.offers, completePlanClaude)))
+			if plan == nil {
+				t.Fatal("offer fixture refused")
+			}
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			acquisitions := 0
+			seed := func(pin string) {
+				t.Helper()
+				if pin == "" {
+					manifest, archive := privateExtensionArchive(t, "ops", name, target, previous, "",
+						map[string]string{"skills/ops-fixture/SKILL.md": "approved skills"})
+					for file, content := range map[string][]byte{name: archive, "manifest.json": manifest} {
+						if err := os.WriteFile(filepath.Join(world, file), content, 0600); err != nil {
+							t.Fatal(err)
+						}
+					}
+					if _, err := install.InstallLocalExtension(t.Context(), "ops", prefix, filepath.Join(world, name),
+						filepath.Join(world, "manifest.json"), release.NativeAlpha, Version, nil); err != nil {
+						t.Fatal(err)
+					}
+					return
+				}
+				writeExtensionPlanRelease(t, prefix, "ops", "tmt-ops", pin, []byte("#!/bin/sh\nexit 49\n"))
+			}
+			if !flavor.Trial {
+				switch tc.name {
+				case "occupied before apply", "skill only", "skill drift":
+					seed("")
+				case "pinned skill release":
+					seed(previous)
+				case "already interrupted":
+					cancel()
+				}
+			}
+			before := snapshotInstallFixture(t, world)
+			app := application{extensionAcquire: func(ctx context.Context, product string, channel release.NativeChannel, exact, gotTarget string,
+				observe func(release.NativeProgress), checks release.ExtensionArchiveChecks) (release.NativeReleaseEvidence, error) {
+				acquisitions++
+				if product != "ops" || channel != release.NativeAlpha || exact != selected || gotTarget != target {
+					t.Fatalf("unexpected selection: %s %s %s %s", product, channel, exact, gotTarget)
+				}
+				if tc.name == "concurrent activation" {
+					seed(previous)
+					before = snapshotInstallFixture(t, world)
+				}
+				if tc.name == "interrupted in acquisition" {
+					cancel()
+				}
+				evidence := release.NativeReleaseEvidence{Version: exact, Channel: channel, Target: target, ReleaseID: 42, ArchiveName: name,
+					ArchiveSHA256: fmt.Sprintf("%x", sha256.Sum256(archive)), ManifestSHA256: fmt.Sprintf("%x", sha256.Sum256(manifest))}
+				return evidence, checks.Verify(evidence, manifest, archive)
+			}}
+			var progress strings.Builder
+			rows, interrupted, err := app.applyCompleteProductOffers(ctx, root, env["HOME"], prefix, plan, &progress)
+			if flavor.Trial {
+				if !errors.Is(err, install.ErrTrialInstallation) || acquisitions != 0 || rows != nil || interrupted ||
+					!reflect.DeepEqual(before, snapshotInstallFixture(t, world)) {
+					t.Fatalf("trial effects: %v %v %t acquisitions=%d", rows, err, interrupted, acquisitions)
+				}
+				return
+			}
+			wantInterrupted := tc.name == "already interrupted" || tc.name == "interrupted in acquisition"
+			if err != nil || len(rows) == 0 || rows[0].get("status") != tc.first || acquisitions != tc.acquisitions ||
+				interrupted != wantInterrupted || tc.message != "" && rows[0].get("message") != tc.message {
+				t.Fatalf("apply %v, interrupted=%t acquisitions=%d error=%v", rows, interrupted, acquisitions, err)
+			}
+			if tc.name == "interrupted in acquisition" &&
+				(rows[0].get("interrupted") != true ||
+					rows[0].get("error").(extensionUpgradePlanError).Message != "Extension installation interrupted before activation. Inspect with: tmt extension ls") {
+				t.Fatalf("interrupted acquisition row: %v", rows[0])
+			}
+			if tc.second != "" && (len(rows) != 2 || rows[1].get("status") != tc.second ||
+				rows[1].get("message") != "Upgrade interrupted; no later item was changed.") {
+				t.Fatalf("unexpected later offer: %v", rows)
+			}
+			if tc.first == "changed" || tc.first == "unchanged" {
+				observed := install.ReadExtensionInstallation(prefix, "ops", Version)
+				want := selected
+				if tc.name == "skill only" {
+					want = previous
+				}
+				installedSkill := filepath.Join(env["HOME"], ".agents", "skills", "ops-fixture", "SKILL.md")
+				content, err := os.ReadFile(installedSkill)
+				if observed.Version == nil || *observed.Version != want || observed.Pinned != nil ||
+					string(content) != "approved skills" || err != nil || !strings.Contains(progress.String(), `"kind":"settled","warning":false`) {
+					t.Fatalf("release=%+v skill=%q err=%v progress=%s", observed, content, err, &progress)
+				}
+			} else if !reflect.DeepEqual(before, snapshotInstallFixture(t, world)) {
+				t.Fatal("refused offer changed files")
+			}
+			if plan.providers[0]["selected"] != true || plan.providers[0]["status"] != "pending" {
+				t.Fatal("product apply touched provider consent")
+			}
+		})
 	}
 }

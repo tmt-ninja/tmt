@@ -2260,7 +2260,14 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   `Plan::select`, leaving all provider scopes unselected under `--yes` and
   preserving the Remote dependency for Colab. `Plan::without_consent`
   projects pending offers without changing the approved plan.
-  Negotiation, worker emission, and apply are pending.
+  Product offers follow `complete.rs::apply_with` and `setup.rs::apply_at`.
+  They preserve declined and failed rows, verify Remote before Colab, and
+  recheck the exact fresh slot or unpinned release before effects. The
+  shared publisher installs a frozen alpha without pinning it and fences
+  against a concurrent install. Skill-only offers reuse exact owned-skill
+  settlement with no acquisition. Private injected archives pin those
+  boundaries, interruption, and trial refusal.
+  Provider apply, worker emission and negotiation are pending.
   The installed worker shares explicit upgrade's owned-skill
   settlement, following `list_upgrade.rs` and `skills.rs::settle_publication`.
   It pins the elected executable and receipt and holds the product lock

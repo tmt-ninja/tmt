@@ -133,6 +133,28 @@ func admitLocalExtensionCLI(product, running string, candidate localExtensionArc
 // policy. The caller owns consent.
 func InstallPublishedExtension(ctx context.Context, product, prefix, exact string, channel release.NativeChannel,
 	running string, acquire release.ExtensionArchiveAcquirer, remote *RemoteUpgradeHooks) (LocalExtensionInstallation, error) {
+	return installPublishedExtension(ctx, product, prefix, exact, channel, running, acquire, remote, false, nil)
+}
+
+// InstallApprovedMissingExtension installs the exact alpha release from a
+// consented offer. A concurrent installation cannot turn it into an upgrade.
+func InstallApprovedMissingExtension(ctx context.Context, product, prefix, exact, running string,
+	acquire release.ExtensionArchiveAcquirer, observe func(release.NativeProgress)) (LocalExtensionInstallation, error) {
+	if flavor.Trial {
+		return LocalExtensionInstallation{}, ErrTrialInstallation
+	}
+	if exact == "" {
+		return LocalExtensionInstallation{}, errors.New("Missing-item installation requires an approved exact release.")
+	}
+	if err := admitExtensionChannel(exact, release.NativeAlpha); err != nil {
+		return LocalExtensionInstallation{}, err
+	}
+	return installPublishedExtension(ctx, product, prefix, exact, release.NativeAlpha, running, acquire, nil, true, observe)
+}
+
+func installPublishedExtension(ctx context.Context, product, prefix, exact string, channel release.NativeChannel,
+	running string, acquire release.ExtensionArchiveAcquirer, remote *RemoteUpgradeHooks, approvedMissing bool,
+	observe func(release.NativeProgress)) (LocalExtensionInstallation, error) {
 	var result LocalExtensionInstallation
 	if flavor.Trial {
 		return result, ErrTrialInstallation
@@ -148,7 +170,7 @@ func InstallPublishedExtension(ctx context.Context, product, prefix, exact strin
 	}
 	binary := "tmt-" + product
 	command := filepath.Join(prefix, "bin", binary)
-	if link, err := os.Readlink(command); err == nil && link == localExtensionCommandTarget(binary) {
+	if link, err := os.Readlink(command); err == nil && link == localExtensionCommandTarget(binary) && !approvedMissing {
 		upgrade, err := UpgradePublishedExtension(ctx, product, prefix, exact, channel, false, running, acquire, remote)
 		return upgrade.LocalExtensionInstallation, err
 	}
@@ -169,7 +191,7 @@ func InstallPublishedExtension(ctx context.Context, product, prefix, exact strin
 		return result, errors.New("Published extension acquisition is unavailable.")
 	}
 
-	candidate, err := acquirePublishedExtension(ctx, acquire, product, channel, exact, target, nil, nil)
+	candidate, err := acquirePublishedExtension(ctx, acquire, product, channel, exact, target, observe, nil)
 	if err != nil {
 		return result, err
 	}
@@ -177,10 +199,24 @@ func InstallPublishedExtension(ctx context.Context, product, prefix, exact strin
 		return result, err
 	}
 	var pin *string
-	if exact != "" {
+	if exact != "" && !approvedMissing {
 		pin = &exact
 	}
-	return publishFreshExtension(ctx, product, prefix, channel, pin, candidate)
+	if approvedMissing {
+		// Refuse a slot occupied during acquisition before preparing the
+		// release directory. The activation still rechecks under its lock.
+		if err := requireFreshExtensionSlot(filepath.Join(prefix, "lib", binary, "current"), command); err != nil {
+			return result, err
+		}
+	}
+	if observe != nil {
+		observe(release.NativeProgress{Kind: "activating"})
+	}
+	result, err = publishFreshExtension(ctx, product, prefix, channel, pin, candidate)
+	if err == nil && observe != nil {
+		observe(release.NativeProgress{Kind: "activated"})
+	}
+	return result, err
 }
 
 func publishFreshExtension(ctx context.Context, product, prefix string, channel release.NativeChannel,

@@ -7,6 +7,7 @@ import (
 	"encoding/json/jsontext"
 	jsonv2 "encoding/json/v2"
 	"errors"
+	"io"
 	"maps"
 	"reflect"
 	"slices"
@@ -16,6 +17,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/adapters/install"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/release"
 	"github.com/tmt-ninja/tmt/go/internal/core"
+	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/home"
 )
 
@@ -309,4 +311,125 @@ func equalCompleteScopeFields(a, b map[string]any, fields ...string) bool {
 		}
 	}
 	return true
+}
+
+// applyCompleteProductOffers settles the missing/skill offer part of
+// complete.rs::apply_with, after whole-plan approval and revalidation.
+// The complete worker will own ordering relative to providers and installed upgrades.
+func (app application) applyCompleteProductOffers(ctx context.Context, root home.Root, userHome, prefix string,
+	plan *completeExtensionUpgradePlan, progress io.Writer) ([]orderedCompleteObject, bool, error) {
+	if flavor.Trial {
+		return nil, false, install.ErrTrialInstallation
+	}
+	offers := orderedCompleteOffers(plan.missing, plan.wire["missing"], "product",
+		"product", "action", "version", "channel", "status", "selected", "message", "hint")
+	interrupted := false
+	for i, row := range offers {
+		if row.get("status") != "pending" {
+			continue
+		}
+		if row.get("selected") != true {
+			row.requireConsent()
+			continue
+		}
+		product := row.get("product").(string)
+		interrupted = interrupted || ctx.Err() != nil
+		if interrupted {
+			offers[i] = skippedCompleteProduct(product, "Upgrade interrupted; no later item was changed.")
+			continue
+		}
+		if product == "colab" && install.ReadExtensionInstallation(prefix, "remote", Version).Version == nil {
+			offers[i] = skippedCompleteProduct(product, "Remote is not ready; Colab needs Remote.")
+			continue
+		}
+		installed := install.ReadExtensionInstallation(prefix, product, Version)
+		version := row.get("version").(string)
+		fresh := row.get("action") == "install"
+		if fresh && !installed.Missing || !fresh && (installed.Version == nil || *installed.Version != version || installed.Pinned != nil) {
+			row.set("status", "failed")
+			offers[i] = row.set("message", "Installation changed after approval; run tmt upgrade again.")
+			continue
+		}
+
+		sender := extensionProgressSender{output: progress, product: product}
+		var observe func(release.NativeProgress)
+		if progress != nil {
+			observe = sender.observe
+		}
+		details, changed, warning, err := app.applyCompleteProductOffer(ctx, root, userHome, prefix, product, version, fresh, installed, observe)
+		sender.settle(err != nil, warning)
+		if err != nil {
+			interrupted = errors.Is(err, context.Canceled) || ctx.Err() != nil
+			offers[i] = orderedCompleteObject{
+				{"product", product}, {"status", "failed"},
+				{"error", completeProductApplyError(err, fresh)},
+				{"interrupted", interrupted},
+			}
+			continue
+		}
+		status := "unchanged"
+		if changed {
+			status = "changed"
+		}
+		row.set("status", status)
+		offers[i] = row.set("details", details)
+	}
+	return offers, interrupted || ctx.Err() != nil, nil
+}
+
+func completeProductApplyError(err error, fresh bool) extensionUpgradePlanError {
+	failure := extensionUpgradePlanError{Code: "EXTENSION_INSTALLATION_INVALID"}
+	if fresh {
+		failure.Code = "EXTENSION_INSTALL_FAILED"
+	}
+	var required *install.LocalExtensionCLIRequired
+	switch {
+	case errors.As(err, &required):
+		failure.Message, failure.Suggestion = err.Error(), "tmt upgrade"
+	case errors.Is(err, context.Canceled) && fresh:
+		failure.Message = "Extension installation interrupted before activation. Inspect with: tmt extension ls"
+	default:
+		failure.Message = err.Error() + " Inspect with: tmt extension ls"
+	}
+	return failure
+}
+
+func skippedCompleteProduct(product, message string) orderedCompleteObject {
+	return orderedCompleteObject{{"product", product}, {"status", "failed"}, {"message", message}, {"hint", "tmt upgrade"}}
+}
+
+func (app application) applyCompleteProductOffer(ctx context.Context, root home.Root, userHome, prefix, product, version string,
+	fresh bool, installed install.ExtensionInstallation, observe func(release.NativeProgress)) (map[string]any, bool, bool, error) {
+	selected := installed.SelectedRelease()
+	if fresh {
+		var err error
+		selected, err = install.InstallApprovedMissingExtension(ctx, product, prefix, version, Version, app.publishedExtensionAcquirer(), observe)
+		if err != nil {
+			return nil, false, false, err
+		}
+	} else {
+		var current bool
+		var skillErr error
+		if err := installed.WithActiveSkills(prefix, product, func(bundle []install.OwnedSkill) {
+			current, skillErr = install.OwnedSkillsCurrent(root, product, bundle)
+		}); err != nil {
+			return nil, false, false, err
+		}
+		if skillErr != nil {
+			return nil, false, false, skillErr
+		}
+		if current {
+			details := localExtensionInstallReport{product: product, executable: selected.Executable, version: selected.Version}
+			doc := details.installationDocument()
+			doc["skills"] = map[string]any{"status": "current"}
+			return doc, false, false, nil
+		}
+	}
+	if err := ctx.Err(); err != nil && !selected.Changed {
+		return nil, false, false, err
+	}
+	publication := settleExtensionSkills(prefix, product, root, userHome, selected, false)
+	details := localExtensionInstallReport{product: product, executable: selected.Executable, version: selected.Version,
+		changed: selected.Changed, publication: publication}
+	return details.installationDocument(), selected.Changed, publication.warning != nil, nil
 }

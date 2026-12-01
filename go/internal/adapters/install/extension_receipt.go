@@ -109,7 +109,10 @@ func ReadExtensionInstallation(prefix, product, running string) ExtensionInstall
 	}
 	result := ExtensionInstallation{
 		Version: &receipt.versionText, Channel: &receipt.channel, Pinned: receipt.pinned,
-		managed: LocalExtensionInstallation{activeExecutable: receipt.activeExecutable, activeReceipt: receipt.fingerprint},
+		managed: LocalExtensionInstallation{
+			Executable: command, Version: receipt.versionText, Skills: extensionSkillNames(maps.Keys(receipt.fileDigests)),
+			activeExecutable: receipt.activeExecutable, activeReceipt: receipt.fingerprint,
+		},
 	}
 	if requirement := receipt.declaration.RequiresCLI; requirement != "" {
 		minimum, _ := parseExtensionMinimum(requirement)
@@ -122,6 +125,9 @@ func ReadExtensionInstallation(prefix, product, running string) ExtensionInstall
 	}
 	return result
 }
+
+// SelectedRelease returns the receipt-bound release of a verified inventory row.
+func (i ExtensionInstallation) SelectedRelease() LocalExtensionInstallation { return i.managed }
 
 // WithActiveSkills reads the exact release selected by the inventory entry.
 func (i ExtensionInstallation) WithActiveSkills(prefix, product string, use func([]OwnedSkill)) error {
