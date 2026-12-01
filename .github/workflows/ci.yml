@@ -190,6 +190,8 @@ jobs:
         run: exit 1
       - name: Run code quality checks
         working-directory: typescript
+        env:
+          TMT_CHECK_GUIDE_BYTE_NEUTRALITY: ${{ github.event_name == 'pull_request' || github.event_name == 'merge_group' }}
         run: |
           pnpm check:tooling
           pnpm exec vp test run --config vitest.config.ts test/tooling/ci-scope.test.ts test/tooling/colab-component-shards.test.ts test/tooling/workspace-nextest.test.ts test/tooling/pinned-archive.test.ts test/tooling/component-skills.test.ts test/tooling/release-cut.test.ts test/tooling/release-cut-live.test.ts test/tooling/release-source-at-ref.test.ts test/tooling/release-version-injection.test.ts test/tooling/release-workflow.test.ts test/tooling/release-parity.test.ts test/tooling/release-rehearsal.test.ts test/tooling/guide-budget.test.ts test/tooling/markdown-links.test.ts test/tooling/pr-agent-check.test.ts test/tooling/pr-commit-email-check.test.ts test/tooling/previous-repository-links.test.ts test/tooling/docker-workspace.test.ts
