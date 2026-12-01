@@ -12,9 +12,15 @@ import (
 
 func TestManagedAgyStartupStagesAndFencesExactForeground(t *testing.T) {
 	parallelStorageFixture(t)
-	for _, scenario := range []string{"early", "conflicting stage", "stale foreground", "late", "first prompt", "reaped"} {
-		t.Run(scenario, func(t *testing.T) {
+	for _, name := range []string{"early", "conflicting stage", "stale foreground", "late", "first prompt", "reaped",
+		"pty early", "pty stale foreground", "pty late"} {
+		t.Run(name, func(t *testing.T) {
 			store, key := piHookFixture(t)
+			scenario, builtin := strings.CutPrefix(name, "pty ")
+			if builtin {
+				key.Host = "pty"
+				editResumeFixture(t, store, "UPDATE bindings SET transport='pty'")
+			}
 			target := func() ports.AgyHookTarget {
 				t.Helper()
 				var found *ports.AgyHookTarget
@@ -63,6 +69,17 @@ func TestManagedAgyStartupStagesAndFencesExactForeground(t *testing.T) {
 			before := noticeChanges(t, store)
 			observe(wrong, false)
 			requireNoNoticeWrites(t, store, before)
+			if builtin {
+				invalid := start
+				invalid.Owner = nil
+				observe(invalid, false)
+				invalid = start
+				invalid.FirstPreInvocation = true
+				observe(invalid, false)
+				invalid.FirstPreInvocation, invalid.InitialAdoption = false, true
+				observe(invalid, false)
+				requireNoNoticeWrites(t, store, before)
+			}
 			if scenario == "first prompt" {
 				first := start
 				first.FirstPreInvocation = true

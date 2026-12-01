@@ -14,7 +14,7 @@ import (
 const agyDriver = core.DriverAgy
 
 func (r bindingRows) ReadAgyHookTarget(endpoint core.EndpointKey) (*ports.AgyHookTarget, error) {
-	if endpoint.Host != "tmux" {
+	if endpoint.Host != "tmux" && endpoint.Host != "pty" {
 		return nil, nil
 	}
 	binding, err := r.FindByEndpoint(endpoint)
@@ -91,7 +91,9 @@ func (r bindingRows) ObserveAgyStartup(event ports.AgyStartupObservation) (bool,
 	samePlain := event.Owner == nil && !event.InitialAdoption && !event.FirstPreInvocation &&
 		event.IncumbentEvidence == ports.RuntimeIncumbentUnproved && expected.MatchesSessionlessPlainRuntime(event.Runtime)
 	allowPaneProcess := samePlain || event.InitialAdoption || event.FirstPreInvocation && sameStart
-	if expected.Server.Host != "tmux" || !event.IncumbentEvidence.Valid() ||
+	scopedPTY := expected.Server.Host == "pty" && event.Owner != nil && !event.FirstPreInvocation &&
+		!event.InitialAdoption && event.IncumbentEvidence == ports.RuntimeIncumbentUnproved
+	if (expected.Server.Host != "tmux" && !scopedPTY) || !event.IncumbentEvidence.Valid() ||
 		event.Runtime.PID == expected.PanePID && (!allowPaneProcess || expected.PaneIncarnation == nil ||
 			*expected.PaneIncarnation != event.Runtime.StartIdentity) ||
 		!safeTime(event.Runtime.PID) || !validStart(event.Runtime.StartIdentity) ||

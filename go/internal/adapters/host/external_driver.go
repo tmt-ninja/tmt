@@ -417,6 +417,19 @@ func ReadExternalApprovals(root home.Root) ExternalApprovals {
 	return approvals
 }
 
+// NamesExternalCaller checks the approved caller locators without running a driver.
+func (a ExternalApprovals) NamesExternalCaller(lookup func(string) (string, bool)) bool {
+	for _, approval := range a.records {
+		if approval.reason == "" && slices.ContainsFunc(approval.caps.CallerEnv, func(key string) bool {
+			_, set := lookup(key)
+			return set
+		}) {
+			return true
+		}
+	}
+	return false
+}
+
 // Targets registers syntax from the invocation's approval snapshot. Native
 // host/external.rs::register retains recorded path syntax even when the
 // executable drifts. Driver calls have their own fresh executable proof.

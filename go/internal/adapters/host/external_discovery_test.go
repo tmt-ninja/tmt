@@ -269,6 +269,28 @@ func fixtureHostAnswer(t *testing.T, answer any) ports.Bounded {
 	return ports.Bounded{Stdout: data}
 }
 
+func TestExternalApprovalNamesOnlyRecordedCallerLocators(t *testing.T) {
+	root, record := fixtureDriverApproval(t)
+	approvals := ReadExternalApprovals(root)
+	if !approvals.NamesExternalCaller(func(key string) (string, bool) {
+		return "", key == "FIXTURE_PANE"
+	}) {
+		t.Fatal("a present empty approved locator still names the external host")
+	}
+	if approvals.NamesExternalCaller(func(key string) (string, bool) {
+		return "other", key == "OTHER_HOST_PANE"
+	}) {
+		t.Fatal("an unrecorded locator named an external host")
+	}
+	record.Source = "firstParty"
+	writeFixtureApproval(t, root, record)
+	if ReadExternalApprovals(root).NamesExternalCaller(func(key string) (string, bool) {
+		return "other", key == "FIXTURE_PANE"
+	}) {
+		t.Fatal("an unavailable first-party approval named an external host")
+	}
+}
+
 func TestDiscoveryReportsApprovalGapBesideTmuxWithoutRunningDriver(t *testing.T) {
 	root, record := fixtureDriverApproval(t)
 	record.Source = "firstParty"

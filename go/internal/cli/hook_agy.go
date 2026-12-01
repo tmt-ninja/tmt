@@ -14,7 +14,9 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/adapters/api"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/drivers/agy"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/exthooks"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/host"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pty"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
 	"github.com/tmt-ninja/tmt/go/internal/core"
@@ -56,8 +58,9 @@ func (app application) runAgyHook(ctx context.Context, root home.Root, body []by
 	if isStop && activityOnly && agy.HasSetupStopObserver() {
 		return hookReport{}
 	}
-	claim, probe, failure := app.caller.observeHook(ctx)
-	if failure != nil || probe.Server.Host != "tmux" {
+	managedStart := launch != nil && !isStop && !isPrompt && !isTool
+	claim, probe, failure := app.observeAgyCaller(ctx, root, managedStart)
+	if failure != nil {
 		return hookReport{}
 	}
 	store := app.store
@@ -240,6 +243,41 @@ func (app application) runAgyHook(ctx context.Context, root home.Root, body []by
 		return hookReport{}
 	}
 	return hookReport{context: encodeAgyContext("systemMessage", map[string]string{"systemMessage": text}, text)}
+}
+
+// observeAgyCaller mirrors native observed_hook_pane for a scoped PTY
+// SessionStart. Other PTY events and mixed claims cannot select tmux here.
+func (app application) observeAgyCaller(ctx context.Context, root home.Root, managedStart bool) (callerClaim, core.EndpointProbe, *output.Failure) {
+	if app.caller.lookup == nil {
+		return callerClaim{}, core.EndpointProbe{}, identityRequired()
+	}
+	id, idSet := app.caller.lookup("TMT_PTY_PANE")
+	socket, socketSet := app.caller.lookup("TMT_PTY_SOCKET")
+	if !idSet && !socketSet {
+		claim, probe, failure := app.caller.observeHook(ctx)
+		if failure == nil && probe.Server.Host != "tmux" {
+			return callerClaim{}, core.EndpointProbe{}, callerPaneMissing()
+		}
+		return claim, probe, failure
+	}
+	tmuxSocket, _ := app.caller.lookup("TMUX")
+	tmuxPane, _ := app.caller.lookup("TMUX_PANE")
+	if !managedStart || id == "" || socket == "" || tmuxSocket != "" || tmuxPane != "" ||
+		host.ReadExternalApprovals(root).NamesExternalCaller(app.caller.lookup) {
+		return callerClaim{}, core.EndpointProbe{}, callerPaneMissing()
+	}
+	member, err := pty.ObserveMemberCaller(ctx, root, id, socket, os.Getpid())
+	if err != nil || member == nil || member.Marker == nil || member.Relaunching ||
+		member.Marker.PanePID != member.Program.PID || !core.ValidUUID(member.Marker.ServerID) {
+		return callerClaim{}, core.EndpointProbe{}, callerPaneMissing()
+	}
+	server := core.ServerEvidence{Host: "pty", ID: member.Marker.ServerID, Socket: member.Socket,
+		PID: member.Supervisor.PID, StartTime: member.Supervisor.StartIdentity}
+	claim := callerClaim{pane: ports.PaneRef{Server: member.Socket, PaneID: member.PaneID}}
+	probe := core.EndpointProbe{State: core.EndpointProbeLive, Server: server, Panes: []core.PaneObservation{{
+		ID: member.PaneID, PID: member.Program.PID, Incarnation: &member.Program.StartIdentity, Marker: member.Marker,
+	}}}
+	return claim, probe, nil
 }
 
 func agyAwaitingSession(state core.BindingSessionState) bool {

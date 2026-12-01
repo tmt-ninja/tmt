@@ -145,7 +145,7 @@ func (c hookLaunchCoordinator) prepare(ctx context.Context, root home.Root, bind
 		hooksInstalled = true
 		overlay = append(overlay, hookLaunchEnv+"="+string(data))
 	case core.DriverAgy:
-		if binding.Server.Host != "tmux" || expectation != nil {
+		if (binding.Server.Host != "tmux" && binding.Server.Host != "pty") || expectation != nil {
 			return ports.ProcessSpec{}, nil, false, errors.New("unsupported Antigravity launch coordinates")
 		}
 		data, err := json.Marshal(hookCoordinates{IdentityID: binding.IdentityID, BindingID: binding.ID, Owner: owner})

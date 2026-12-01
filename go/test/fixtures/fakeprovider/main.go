@@ -150,7 +150,7 @@ func runAgyDigestFixture(dir, executable string) error {
 		case "bind-unregistered", "bind-missing", "bind-retained", "bind-temporary", "bind-retired",
 			"bind-duplicate", "bind-legacy", "bind-marked", "bind-active", "bind-admitted":
 			body = `{"conversationId":"` + session + `","hookEventName":"SessionStart"}`
-		case "startup", "managed-forged":
+		case "startup", "managed-forged", "pty-missing-socket", "pty-wrong-socket", "pty-mixed":
 			body = `{"conversationId":"` + session + `","hookEventName":"SessionStart","modelName":"Gemini 2.5 Pro (High)"}`
 		case "managed-start-replay", "managed-foreign-start", "managed-forged-replay", "managed-ended-replay":
 			thread := session
@@ -265,6 +265,14 @@ func runAgyDigestFixture(dir, executable string) error {
 				return err
 			}
 			command.Env = append(os.Environ(), scope+"="+string(encoded))
+		}
+		switch kind {
+		case "pty-missing-socket":
+			command.Env = append(os.Environ(), "TMT_PTY_SOCKET=")
+		case "pty-wrong-socket":
+			command.Env = append(os.Environ(), "TMT_PTY_SOCKET="+filepath.Join(dir, "wrong.sock"))
+		case "pty-mixed":
+			command.Env = append(os.Environ(), "TMUX_PANE=%91")
 		}
 		command.Stdin = strings.NewReader(body)
 		var output []byte

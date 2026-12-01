@@ -110,7 +110,7 @@ func prepareAgentRun(ctx context.Context, root home.Root, inv invocation) (runPl
 		if inv.has("channel") {
 			return runPlan{}, bindingFailure("CHANNEL_UNSUPPORTED", "This command has no message channel support.", 1)
 		}
-		if inv.options["host"] == "pty" || launch.Effort != "" {
+		if launch.Effort != "" {
 			return runPlan{}, bindingUnavailable("this Antigravity launch")
 		}
 		command, err := drivers.Command(provider, executable, launch, agy.WithLaunchModel(launch.Extra, launch.Model))
@@ -174,9 +174,6 @@ func prepareAgentRun(ctx context.Context, root home.Root, inv invocation) (runPl
 func (app application) runProvider(ctx context.Context, root home.Root, inv invocation, stdout, stderr io.Writer) int {
 	if inv.has("resume") {
 		return app.runResume(ctx, root, inv, stdout, stderr)
-	}
-	if inv.options["host"] == "pty" && len(inv.operands) >= 2 && filepath.Base(inv.operands[1]) == "agy" {
-		return publish(stdout, stderr, bindingUnavailable("Antigravity on the built-in host"), false)
 	}
 	var member *pty.MemberCallerEvidence
 	if inv.options["host"] == "pty" && len(inv.operands) >= 2 {

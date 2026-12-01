@@ -3,21 +3,27 @@
 package cli
 
 import (
+	"bufio"
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pty"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/home"
+	"github.com/tmt-ninja/tmt/go/internal/ports"
+	"github.com/tmt-ninja/tmt/go/internal/ptyprotocol"
 	"github.com/tmt-ninja/tmt/go/test/clitest"
 	"github.com/tmt-ninja/tmt/go/test/storagetest"
 	"github.com/tmt-ninja/tmt/go/test/tmuxtest"
@@ -29,6 +35,262 @@ func TestManagedAgyLaunchMatchesNative(t *testing.T) {
 
 func TestManagedAgySessionStartReplayMatchesNative(t *testing.T) {
 	checkManagedAgyLaunches(t, []string{"replay working", "replay expired", "replay missing"})
+}
+
+func TestManagedAgyPTYSessionStartMatchesNative(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
+	defer cancel()
+	binaries := t.TempDir()
+	goBinary, fake := filepath.Join(binaries, flavor.Binary), filepath.Join(binaries, "agy")
+	buildPrivateFixture(t, ctx, goBinary, "../../cmd/tmt-go")
+	buildPrivateFixture(t, ctx, fake, "../../test/fixtures/fakeprovider")
+	var goRows string
+	t.Run("Go", func(t *testing.T) {
+		goRows = managedAgyPTYStartup(t, ctx, goBinary, hookLaunchEnv, fake)
+	})
+	t.Run("Rust", func(t *testing.T) {
+		native := os.Getenv("TMT_GO_PARITY_NATIVE")
+		if !flavor.NativeCompatible || native == "" {
+			t.Skip("nativecompat and configured native oracle required")
+		}
+		if rustRows := managedAgyPTYStartup(t, ctx, native, "TMT_LAUNCH_OBSERVATION", fake); rustRows != goRows {
+			t.Fatalf("built-in Antigravity rows differ\nGo:   %s\nRust: %s", goRows, rustRows)
+		}
+	})
+}
+
+func managedAgyPTYStartup(t *testing.T, ctx context.Context, executable, scope, fake string) string {
+	t.Helper()
+	// Keep Unix socket paths within the native limit on macOS as well.
+	t.Setenv("TMPDIR", "/tmp")
+	world, err := os.MkdirTemp("", "g1-ap-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := os.RemoveAll(world); err != nil {
+			t.Error(err)
+		}
+	})
+	root := storagetest.Seed(t, filepath.Join(world, "state"))
+	const pane = "pty_0123456789abcdef0123456789abcdef"
+	args := []string{"__pty-serve", filepath.Join(root.Dir, "pty"), pane, "80", "24", executable,
+		"run", "--host", "pty", "--no-channel", "--save", "--", "Member", fake}
+	supervisor := exec.CommandContext(ctx, executable, args...)
+	supervisor.Dir = world
+	supervisor.Env = append(tmuxtest.GuardEnv(),
+		"HOME="+filepath.Join(world, "home"), "XDG_CONFIG_HOME="+filepath.Join(world, "config"),
+		flavor.EnvHome+"="+root.Dir, "PATH="+filepath.Dir(fake)+":"+clitest.ToolPath,
+		"TMT_EXECUTABLE="+executable, "TMT_GO_AGY_DIGEST_FIXTURE="+world,
+		"TMT_GO_AGY_MANAGED_SCOPE="+scope, "ANTIGRAVITY_APP_DATA_DIR="+filepath.Join(world, "agy-home"))
+	stdout, err := supervisor.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var diagnostics focusTerminalOutput
+	supervisor.Stderr = &diagnostics
+	if err := clitest.Start(supervisor); err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if supervisor.ProcessState == nil {
+			_ = supervisor.Process.Kill()
+			_ = supervisor.Wait()
+		}
+	}()
+	ready, err := bufio.NewReader(stdout).ReadString('\n')
+	if err != nil || !strings.HasPrefix(ready, "ready ") {
+		t.Fatalf("Agy supervisor readiness = %q: %v, stderr: %s", ready, err, diagnostics.String())
+	}
+	result, err := pty.AwaitMemberLaunch(ctx, root, pane, uint64(supervisor.Process.Pid))
+	if err != nil || result.Exited != nil || result.Marker == "" {
+		t.Fatalf("Agy member launch = %+v: %v, stderr: %s", result, err, diagnostics.String())
+	}
+	store, err := storage.Open(ctx, root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	read := func(name string) string {
+		t.Helper()
+		var data []byte
+		waitForPrivateFake(t, ctx, func() (bool, error) {
+			var err error
+			data, err = os.ReadFile(filepath.Join(world, name))
+			if os.IsNotExist(err) {
+				return false, nil
+			}
+			return err == nil, err
+		})
+		return string(data)
+	}
+	var argv []string
+	if err := json.Unmarshal([]byte(read("argv")), &argv); err != nil || len(argv) == 0 {
+		t.Fatalf("Agy argv = %q: %v", argv, err)
+	}
+	wantExecutable, err := filepath.EvalSymlinks(fake)
+	if err != nil {
+		t.Fatal(err)
+	}
+	actualExecutable, err := filepath.EvalSymlinks(argv[0])
+	if err != nil || actualExecutable != wantExecutable {
+		t.Fatalf("executed Agy path = %q: %v, want %q", actualExecutable, err, wantExecutable)
+	}
+	provider := read("provider-ready")
+	entry := readPrivatePTYEntry(t, ctx, store)
+	binding := entry.binding
+	if binding == nil || entry.identity == nil || binding.PaneID != pane || binding.Server.Host != "pty" ||
+		binding.Server.PID != uint64(supervisor.Process.Pid) || binding.PaneIncarnation == nil ||
+		binding.Session.RuntimeState != "running" || binding.Session.ProviderSessionID != nil ||
+		binding.Session.Runtime == nil || fmt.Sprint(binding.Session.Runtime.PID) != provider ||
+		binding.Session.LaunchOwner == nil || *binding.Session.LaunchOwner != (core.ProcessIncarnation{
+		PID: binding.PanePID, StartIdentity: *binding.PaneIncarnation,
+	}) {
+		t.Fatalf("late-start fixture has no exact sessionless foreground: %+v", binding)
+	}
+	send := func(stage string) {
+		t.Helper()
+		got, err := pty.DeliverMember(ctx, root, *entry.identity, *binding, stage, 0)
+		if err != nil || got != ports.DeliveryDelivered {
+			t.Fatalf("send Agy fixture stage %q = %v: %v", stage, got, err)
+		}
+	}
+	db, err := sql.Open("sqlite", root.Database)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	db.SetMaxOpenConns(1)
+	if _, err := db.ExecContext(ctx, "PRAGMA busy_timeout=1000"); err != nil {
+		t.Fatal(err)
+	}
+	row := func(query string, args ...any) string {
+		t.Helper()
+		var value string
+		if err := db.QueryRowContext(ctx, query, args...).Scan(&value); err != nil {
+			t.Fatal(err)
+		}
+		return value
+	}
+	rawState := func() string {
+		// CLI-29e owns native's diagnostic-only worker steps on refused calls.
+		// The Go refusal must leave even those observation fields untouched.
+		return row(`SELECT json_array(b.runtime_state,b.runtime_pid,b.runtime_start_identity,b.launch_owner_pid,
+			b.launch_owner_start_identity,b.observed_provider_session_id,b.runtime_start_refusal,
+			p.preferred_harness,p.channel,p.remembered_harness,p.provider_session_id,p.driver_state,
+			l.status,l.provider_pid,l.provider_start,l.provider_session,
+			CASE WHEN ? THEN l.step END,CASE WHEN ? THEN l.reason END)
+			FROM bindings b JOIN launch_observations l ON l.binding_id=b.id
+			LEFT JOIN identity_session_preferences p ON p.identity_id=b.identity_id`, scope == hookLaunchEnv, scope == hookLaunchEnv)
+	}
+	refused := func(stage string) {
+		t.Helper()
+		before := rawState()
+		send(stage)
+		out := strings.TrimSpace(read(stage))
+		if err := os.Remove(filepath.Join(world, stage)); err != nil {
+			t.Fatal(err)
+		}
+		if got := rawState(); out != "{}" || got != before {
+			t.Fatalf("refused stage %q returned %q or changed durable state: %s", stage, out, got)
+		}
+	}
+	for _, stage := range []string{"managed-forged", "pty-missing-socket", "pty-wrong-socket"} {
+		refused(stage)
+	}
+	columns := []string{"server_start_time", "pane_incarnation"}
+	if scope == hookLaunchEnv {
+		// Native resolves nested host claims. This slice refuses them.
+		refused("pty-mixed")
+		columns = append(columns, "runtime_start_identity")
+	}
+	write := func(query string, args ...any) {
+		t.Helper()
+		if _, err := db.ExecContext(ctx, query, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, column := range columns {
+		original := row("SELECT " + column + " FROM bindings")
+		write("UPDATE bindings SET " + column + "='fixture-drift'")
+		refused("startup")
+		write("UPDATE bindings SET "+column+"=?", original)
+	}
+	// Exercise pre-admission deterministically against the same authenticated
+	// live member and intent. The writer test separately consumes this stage
+	// through AdmitLaunch, including its mismatched-child refusal.
+	write(`UPDATE bindings SET runtime_state='unknown',last_transition=NULL,runtime_pid=NULL,
+		runtime_start_identity=NULL,launch_owner_pid=NULL,launch_owner_start_identity=NULL`)
+	send("startup")
+	if got := strings.TrimSpace(read("startup")); got != "{}" {
+		t.Fatalf("staged PTY startup returned context: %q", got)
+	}
+	if err := os.Remove(filepath.Join(world, "startup")); err != nil {
+		t.Fatal(err)
+	}
+	early := row(`SELECT json_array(b.runtime_state,b.runtime_pid,b.launch_owner_pid,b.observed_provider_session_id,
+		p.provider_session_id,l.status,l.provider_pid=? AND l.provider_start=?,l.provider_session,
+		l.runtime_mode,l.provider_transition,l.driver_state_version,l.step,l.reason)
+		FROM bindings b JOIN launch_observations l ON l.binding_id=b.id
+		LEFT JOIN identity_session_preferences p ON p.identity_id=b.identity_id`,
+		binding.Session.Runtime.PID, binding.Session.Runtime.StartIdentity)
+	if early != `["unknown",null,null,null,null,"pending",1,"agy-fixture-session","default","started",6,"storage","not_admitted"]` {
+		t.Fatalf("early PTY stage = %s", early)
+	}
+	write(`UPDATE bindings SET runtime_state='running',last_transition='started',runtime_pid=?,runtime_start_identity=?,
+		launch_owner_pid=?,launch_owner_start_identity=?`,
+		binding.Session.Runtime.PID, binding.Session.Runtime.StartIdentity, binding.PanePID, *binding.PaneIncarnation)
+	write(`UPDATE launch_observations SET status='intent',provider_pid=NULL,provider_start=NULL,provider_session=NULL,
+		runtime_mode=NULL,provider_transition=NULL,observed_at_ms=NULL,driver_state=NULL,driver_state_version=NULL,
+		step=NULL,reason=NULL,detail=NULL`)
+	send("startup")
+	out := strings.TrimSpace(read("startup"))
+	if !strings.Contains(out, `"injectSteps":[{"systemMessage":{"systemMessage":`) {
+		t.Fatalf("late startup did not return context: %q", out)
+	}
+	out = strings.ReplaceAll(out, string(entry.identity.ID), "fixture-identity")
+	admitted := row(`SELECT json_array(b.runtime_state,b.last_transition,b.runtime_pid=? AND b.runtime_start_identity=?,
+		b.launch_owner_pid=? AND b.launch_owner_start_identity=?,b.observed_provider_session_id,
+		p.preferred_harness,p.channel,p.remembered_harness,p.runtime_mode,p.provider_session_id,p.driver_state_version,
+		json_extract(p.driver_state,'$.noStartupIdle.pid')=? AND json_extract(p.driver_state,'$.noStartupIdle.start')=?,
+		json_remove(p.driver_state,'$.noStartupIdle.pid','$.noStartupIdle.start','$.observed.observedAtMs'),
+		l.status,l.step,l.reason,l.provider_session)
+		FROM bindings b JOIN identity_session_preferences p ON p.identity_id=b.identity_id
+		JOIN launch_observations l ON l.binding_id=b.id AND l.owner_pid=b.launch_owner_pid
+		AND l.owner_start=b.launch_owner_start_identity`,
+		binding.Session.Runtime.PID, binding.Session.Runtime.StartIdentity, binding.PanePID, *binding.PaneIncarnation,
+		binding.Session.Runtime.PID, binding.Session.Runtime.StartIdentity)
+	const expected = `["running","started",1,1,"agy-fixture-session","agy",0,"agy","default","agy-fixture-session",6,1,{"model":"gemini-2.5-pro-high","noStartupIdle":{"session":"agy-fixture-session"},"observed":{"model":"gemini-2.5-pro-high"}},"admitted",null,null,null]`
+	if admitted != expected {
+		t.Fatalf("late startup rows = %s, want %s", admitted, expected)
+	}
+	send("quit")
+	waitForPrivateFake(t, ctx, func() (bool, error) {
+		ended := readPrivatePTYEntry(t, ctx, store).binding
+		return ended != nil && ended.Session.RuntimeState == "ended", nil
+	})
+	var ended string
+	waitForPrivateFake(t, ctx, func() (bool, error) {
+		state, err := pty.ReadTerminalState(ctx, root, *entry.identity, *binding)
+		if errors.Is(err, pty.ErrTerminalUnverified) {
+			return false, nil
+		}
+		if err == nil && state.Ended != nil && state.Ended.Kind == ptyprotocol.ExitCode && state.Ended.Value == 0 {
+			ended = row(`SELECT json_array(b.runtime_state,b.last_transition,b.observed_provider_session_id,l.status)
+				FROM bindings b JOIN launch_observations l ON l.binding_id=b.id`)
+		}
+		return ended != "", err
+	})
+	if ended != `["ended","ended","agy-fixture-session","settled"]` {
+		t.Fatalf("exact Agy exit rows = %s", ended)
+	}
+	if err := pty.CloseVerifiedMember(ctx, root, *entry.identity, *binding); err != nil {
+		t.Fatal(err)
+	}
+	if err := supervisor.Wait(); err != nil {
+		t.Fatalf("Agy supervisor exit: %v, stderr: %s", err, diagnostics.String())
+	}
+	return early + "\n" + out + "\n" + admitted + "\n" + ended
 }
 
 func TestManagedAgyAwaitingContinuationMatchesNative(t *testing.T) {

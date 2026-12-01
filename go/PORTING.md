@@ -1999,8 +1999,18 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   pins the pane exception, and `TestAgyPlainStartupFencesSelectionAndRollsBack`
   pins drift and rollback.
 - [ ] `CLI-29b`. Agy built-in PTY and remaining host callbacks.
-  Match the native caller and owner proofs for startup, prompts, tools and
-  Stop. Keep Digest handoff admission in CLI-49f.
+  Fresh managed plain Agy SessionStart now uses the verified PTY member
+  and exact launch owner, following native `observed_hook_pane`,
+  `host/pty.rs::caller` and `Learning::defer`. The callback requires a
+  matching live supervisor, member and marker; malformed or mixed claims
+  cannot select the tmux path. `TestManagedAgyPTYSessionStartMatchesNative`
+  checks the fake executable, pre-admission staging with a frozen private
+  binding, late startup with context, exact v6 state and launch exit.
+  `TestManagedAgyStartupStagesAndFencesExactForeground` pins early stage
+  consumption and refuses a mismatched child and unscoped PTY startup.
+  Native refusal diagnostics remain in CLI-29e. Next: match PTY callback
+  proofs for prompts, tools and Stop, then independent PTY and other or
+  nested hosts. Keep Digest handoff admission in CLI-49f.
 - [ ] `CLI-29c`. Agy Stop transcript fallback and usage observations.
   Port the consented bounded transcript and usage-coordinates handoff for
   ordinary and BeforeDigest capture. Reuse GO1-43's queued usage worker.

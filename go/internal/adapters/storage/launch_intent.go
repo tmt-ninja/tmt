@@ -61,7 +61,7 @@ func validLaunchIntent(in ports.LaunchIntent) bool {
 	// Native run_command/run.rs marks the exact resume pending for every
 	// resumed harness, Pi included (mark_resume_pending before the spawn).
 	validDriver := in.Driver.Valid() || in.Driver == piDriver ||
-		in.Driver == agyDriver && in.Resume == nil && in.Expected.Server.Host == "tmux"
+		in.Driver == agyDriver && in.Resume == nil && (in.Expected.Server.Host == "tmux" || in.Expected.Server.Host == "pty")
 	return validDriver && safeTime(in.Owner.PID) && validStart(in.Owner.StartIdentity) &&
 		safeTime(in.CreatedAtMs) && safeTime(in.ExpiresAtMs) && in.ExpiresAtMs > in.CreatedAtMs &&
 		in.ExpiresAtMs-in.CreatedAtMs <= launchMaximumLeaseMs
