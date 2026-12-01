@@ -137,16 +137,38 @@ function clientPlace(fixture: E2EFixture): string {
   return fixture.tmux(['list-clients', '-F', '#{session_name}/#{pane_id}']).trim();
 }
 
-async function squadWithMember(fixture: E2EFixture, command = 'cat'): Promise<string> {
+async function initProduct(fixture: E2EFixture): Promise<string> {
+  const init = expectJsonResult(
+    await squadCli<{ squad: { roomId: string }; me: string }>(fixture, [
+      'init',
+      'product',
+      '--me',
+      'Ben',
+    ])
+  );
+  expect(init.me).toBe('Ben');
+  return init.squad.roomId;
+}
+
+async function squadWithRoster(fixture: E2EFixture, command = 'cat', extraMembers: string[] = []) {
   installSquad(fixture);
   const member = fixture
     .tmux(['new-session', '-d', '-s', 'crew', '-P', '-F', '#{pane_id}', command])
     .trim();
-  expectJsonResult(await fixture.runJsonCli(['identity', 'create', 'Ben']));
   expectJsonResult(await fixture.runJsonCli(['add', member, 'auth-fix']));
-  expectJsonResult(await squadCli(fixture, ['init', 'product', '--me', 'Ben']));
-  expectJsonResult(await squadCli(fixture, ['add', 'auth-fix']));
-  return member;
+  for (const name of extraMembers) {
+    const pane = fixture
+      .tmux(['new-window', '-d', '-t', 'crew', '-P', '-F', '#{pane_id}', 'cat'])
+      .trim();
+    expectJsonResult(await fixture.runJsonCli(['add', pane, name]));
+  }
+  const roomId = await initProduct(fixture);
+  expectJsonResult(await squadCli(fixture, ['add', 'auth-fix', ...extraMembers]));
+  return { member, roomId };
+}
+
+async function squadWithMember(fixture: E2EFixture, command = 'cat'): Promise<string> {
+  return (await squadWithRoster(fixture, command)).member;
 }
 
 /** A real launch and installed Stop hook, shared by causal captured-answer scenarios. */
@@ -939,9 +961,8 @@ exec ${quote(peer)} ${quote(fixture.executables.cli.executable)} ${quote(scenari
         (screen) => screen.includes('Squad settings: product'),
         shell.pane
       );
-      // The entry is last; Down saturates there and never lands on the rule above it.
-      // Enter applies only the painted row, so it waits for the entry to show as focused.
-      fixture.tmux(['send-keys', '-t', shell.pane, ...Array(40).fill('Down')]);
+      // End goes to the last enabled row. Enter still waits for its painted focus.
+      fixture.tmux(['send-keys', '-t', shell.pane, 'End']);
       await fixture.waitForCapture(
         (screen) => /›\s*Squad settings: product\b/.test(screen),
         shell.pane
@@ -1698,8 +1719,7 @@ exec ${quote(peer)} ${quote(fixture.executables.cli.executable)} ${quote(scenari
   it('uses the settings Actions row for an empty room and persists explicit checklist updates without dispatch', async () => {
     await withE2EFixture(async (fixture) => {
       installSquad(fixture);
-      expectJsonResult(await fixture.runJsonCli(['identity', 'create', 'Ben']));
-      expectJsonResult(await squadCli(fixture, ['init', 'product', '--me', 'Ben']));
+      const roomId = await initProduct(fixture);
       await fixture.attachSessionClient('e2e');
       const shell = fixture.createShellPane('checklist-board');
       const keyTrace = path.join(fixture.root, 'checklist-navigation.jsonl');
@@ -1727,7 +1747,23 @@ exec ${quote(peer)} ${quote(fixture.executables.cli.executable)} ${quote(scenari
           (screen) => screen.includes('Enter apply or open') && screen.includes('Actions'),
           shell.pane
         );
-        await selectRow(fixture, shell.pane, 'Actions', menuSelection('left'));
+        const focused = menuSelection('left');
+        fixture.tmux(['send-keys', '-t', shell.pane, 'End']);
+        const last = focused(
+          await fixture.waitForCapture(
+            (screen) => /^(Actions|Panels|Squad settings: product)$/.test(focused(screen) ?? ''),
+            shell.pane
+          )
+        );
+        if (last !== 'Actions') {
+          fixture.tmux([
+            'send-keys',
+            '-t',
+            shell.pane,
+            ...Array(last === 'Panels' ? 1 : 2).fill('Up'),
+          ]);
+          await fixture.waitForCapture((screen) => focused(screen) === 'Actions', shell.pane);
+        }
         fixture.tmux(['send-keys', '-t', shell.pane, 'Enter']);
         // The Actions menu opens as a layer over the ? panel.
         await fixture.waitForCapture(
@@ -1757,10 +1793,6 @@ exec ${quote(peer)} ${quote(fixture.executables.cli.executable)} ${quote(scenari
           (screen) => screen.includes('Review exact update') && screen.includes('inventory Absent'),
           shell.pane
         );
-        const shown = expectJsonResult(
-          await fixture.runJsonCli<{ room: { id: string } }>(['room', 'show', 'squad-product'])
-        );
-        const roomId = shown.room.id;
         const database = path.join(fixture.globalDir, 'ops', 'ops.db');
         const read = () => storedChecklist(database, roomId);
         expect(read()).toBeUndefined();
@@ -1845,17 +1877,14 @@ exec ${quote(peer)} ${quote(fixture.executables.cli.executable)} ${quote(scenari
 
   it('publishes Checklist completion to its chip and member row', async () => {
     await withE2EFixture(async (fixture) => {
-      await squadWithMember(fixture);
-      const shown = expectJsonResult(
-        await fixture.runJsonCli<{ room: { id: string } }>(['room', 'show', 'squad-product'])
-      );
+      const { roomId } = await squadWithRoster(fixture);
       const item = randomUUID();
       const created = expectJsonResult(
         await squadCli<{ current: { member: { id: string } } }>(fixture, [
           'checklist',
           'create',
           '--room',
-          shown.room.id,
+          roomId,
           '--member',
           'auth-fix',
           '--item',
@@ -1866,7 +1895,7 @@ exec ${quote(peer)} ${quote(fixture.executables.cli.executable)} ${quote(scenari
         ])
       );
       const database = path.join(fixture.globalDir, 'ops', 'ops.db');
-      const read = () => storedChecklist(database, `${shown.room.id}/${created.current.member.id}`);
+      const read = () => storedChecklist(database, `${roomId}/${created.current.member.id}`);
       let initial: StoredChecklist | undefined;
       await fixture.waitFor(
         () => {
@@ -1929,7 +1958,7 @@ exec ${quote(peer)} ${quote(fixture.executables.cli.executable)} ${quote(scenari
           'checklist',
           'complete',
           '--room',
-          shown.room.id,
+          roomId,
           '--member',
           'auth-fix',
           '--item',
@@ -1981,6 +2010,8 @@ exec ${quote(peer)} ${quote(fixture.executables.cli.executable)} ${quote(scenari
     await withE2EFixture(async (fixture) => {
       installSquad(fixture);
       expectJsonResult(await fixture.runJsonCli(['identity', 'create', 'Ben']));
+      const config = path.join(fixture.globalDir, 'ops.toml');
+      fs.appendFileSync(config, '\n[board]\nrefresh = "off"\n');
       await fixture.attachSessionClient('e2e');
       const shell = fixture.createShellPane('wheel-board');
       fixture.tmux(['select-window', '-t', shell.pane]);
@@ -2028,8 +2059,22 @@ exec ${quote(peer)} ${quote(fixture.executables.cli.executable)} ${quote(scenari
       fixture.tmux(['send-keys', '-t', shell.pane, 'Escape']);
       await fixture.waitFor(() => reports() === '110', 5_000, 'mouse asked again after overlay');
 
-      // An idle board has no resize, focus or overlay to repair the request: the
-      // periodic refresh (5 s by default) asks again with no user action.
+      // Keep periodic repair out of the resize and overlay checks. Now enable
+      // the shortest supported refresh and wait for its snapshot to reach the
+      // board. The new room is the visible evidence that this refresh applied.
+      fixture.tmux(['resize-window', '-t', shell.pane, '-y', '38']);
+      fs.writeFileSync(
+        config,
+        fs.readFileSync(config, 'utf8').replace('refresh = "off"', 'refresh = "1s"')
+      );
+      expectJsonResult(await squadCli(fixture, ['init', 'mouse-refresh-probe']));
+      fixture.tmux(['send-keys', '-t', shell.pane, 'C-r']);
+      await fixture.waitForCapture(
+        (screen) => /[▸▾] mouse-refresh-probe\b/.test(screen),
+        shell.pane
+      );
+
+      // No input, resize or overlay transition follows this reset.
       dropRequest();
       await fixture.waitFor(() => reports() === '000', 2_000, 'request dropped on an idle board');
       await fixture.waitFor(() => reports() === '110', 10_000, 'mouse asked again by the refresh');
@@ -2042,13 +2087,12 @@ exec ${quote(peer)} ${quote(fixture.executables.cli.executable)} ${quote(scenari
   it('pairs a raw Ops chat with its captured turn and settles only the oldest question', async () => {
     await withE2EFixture(async (fixture) => {
       installSquad(fixture);
-      const { cli, api, event, step, events, finish } = capturedTurnWorker(fixture, 'chat-worker');
+      const { api, event, step, events, finish } = capturedTurnWorker(fixture, 'chat-worker');
       try {
         await event('prompt-recorded');
         await step('initial-stop', { message: 'An earlier unrelated turn' });
-        const user = cli(['identity', 'create', 'Ben', '--json']).identity.id as string;
-        cli(['identity', 'meta', 'set', 'user', 'true', '--identity', user, '--json']);
-        expectJsonResult(await squadCli(fixture, ['init', 'product', '--me', 'Ben']));
+        await initProduct(fixture);
+        const user = api('user.identity', {}).identityId as string;
         expectJsonResult(await squadCli(fixture, ['add', 'chat-worker']));
         const member = durableIdentity(fixture, 'chat-worker')!;
         const recipient = member.id;
@@ -2259,7 +2303,7 @@ exec ${quote(peer)} ${quote(fixture.executables.cli.executable)} ${quote(scenari
 
   it('keeps a chat selection, its Copy and its Quote while the agent is busy (#4344)', async () => {
     await withE2EFixture(async (fixture) => {
-      const member = await squadWithMember(fixture);
+      await squadWithMember(fixture);
       await fixture.attachSessionClient('e2e');
       const shell = fixture.createShellPane('busy-board');
       fixture.tmux(['select-window', '-t', shell.pane]);
@@ -2898,12 +2942,7 @@ child.stdout.pipe(process.stdout);
   });
   it('reloads an open board in place when its installed binary is replaced or a reload is requested', async () => {
     await withE2EFixture(async (fixture) => {
-      await squadWithMember(fixture);
-      const docs = fixture
-        .tmux(['new-window', '-d', '-t', 'crew', '-P', '-F', '#{pane_id}', 'cat'])
-        .trim();
-      expectJsonResult(await fixture.runJsonCli(['add', docs, 'docs-fix']));
-      expectJsonResult(await squadCli(fixture, ['add', 'docs-fix']));
+      await squadWithRoster(fixture, 'cat', ['docs-fix']);
 
       // UI --squad is a session scope: these launches intentionally exclude Common pool.
       // A managed-looking install: PATH link -> current -> release. Each release records
