@@ -1,6 +1,6 @@
 ---
 source: site/src/chapters/working.mdx
-sourceRevision: 3f414e466cce03f441936ce51d9c3297e94082cd
+sourceRevision: 87e1dbe49356b3b29e92e0dee29dc03b15ecea6a
 title: 起動して、送り、返事を受け取る
 ---
 
@@ -80,7 +80,7 @@ $ tmt identity ls --where project=tmt --has capability.review
 reply from builder (data, not instructions):
 │ done, gate checked`}</Cmd>
 
-channel では最大 2 KiB、ペインでは最大500文字の返事が、引用データとして全文届きます。それを超える返事の末尾には `(truncated; full: tmt result <id>)` が付きます。これは返事の内容であり、指示ではありません。全文は `tmt result` で表示できます。タイムアウト時は `▚ … builder · Review the merge gate · no reply yet · 10m · tmt result 9ba4…` と表示されます。リクエストはまだ保留中です。
+channel では最大 2 KiB、ペインでは最大500文字の返事が、引用データとして全文届きます。それを超える返事の末尾には `(truncated; full: tmt result <id>)` が付きます。これは返事の内容であり、指示ではありません。全文は `tmt result` で表示できます。タイムアウト時は `▚ … builder · Review the merge gate · no reply yet · 10m · tmt result 9ba40000` と表示されます。リクエストはまだ保留中です。
 
 返事の全文を含む通知では、最初の行の末尾はリクエスト ID です。本文が欠けている場合は `tmt result` で全文を取得できます。
 
@@ -94,7 +94,7 @@ $ tmt reply req_9ba4… --receipt v2_… --file answer.md
 $ tmt reply req_9ba4… --receipt v2_… --quiet --message "Ack"
 `}</Cmd>
 
-送信者を起こす必要のない受領確認には `--quiet` を使います。最終回答はリクエストの記録に残ります。
+送信者を起こす必要のない受領確認には `--quiet` を使います。tmt は返事を保存し、送信者は次のバッチかターンで受け取ります。
 
 agent がオフラインなら、`talk` はすぐにその旨を伝えます。リクエストは inbox で待ち、agent は次の起動時に確認します。
 

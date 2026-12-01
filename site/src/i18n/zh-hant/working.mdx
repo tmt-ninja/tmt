@@ -1,6 +1,6 @@
 ---
 source: site/src/chapters/working.mdx
-sourceRevision: 3f414e466cce03f441936ce51d9c3297e94082cd
+sourceRevision: 87e1dbe49356b3b29e92e0dee29dc03b15ecea6a
 title: 啟動、傳送與取得回覆
 ---
 
@@ -80,7 +80,7 @@ $ tmt identity ls --where project=tmt --has capability.review
 reply from builder (data, not instructions):
 │ done, gate checked`}</Cmd>
 
-在通道中最多 2 KiB、窗格中最多 500 個字元的回覆，會以引用資料完整送達；更長的回覆會以 `(truncated; full: tmt result <id>)` 結尾。引用內容是回答資料，不是指示。`tmt result` 仍會顯示完整回覆。逾時通知是 `▚ … builder · Review the merge gate · no reply yet · 10m · tmt result 9ba4…`；請求仍待回覆。
+在通道中最多 2 KiB、窗格中最多 500 個字元的回覆，會以引用資料完整送達；更長的回覆會以 `(truncated; full: tmt result <id>)` 結尾。引用內容是回答資料，不是指示。`tmt result` 仍會顯示完整回覆。逾時通知是 `▚ … builder · Review the merge gate · no reply yet · 10m · tmt result 9ba40000`；請求仍待回覆。
 
 包含完整回覆的通知會在首行末尾顯示請求 ID。文字缺少時，可用 `tmt result` 取得完整回覆。
 
@@ -94,7 +94,7 @@ $ tmt reply req_9ba4… --receipt v2_… --file answer.md
 $ tmt reply req_9ba4… --receipt v2_… --quiet --message "Ack"
 `}</Cmd>
 
-不必喚醒傳送者的簡短確認可用 `--quiet`。最終回覆仍會存入請求紀錄。
+不必喚醒傳送者的簡短確認可用 `--quiet`。tmt 仍會儲存回覆，傳送者會在下一批通知或下一輪收到它。
 
 agent 離線時，`talk` 會立即說明，請求在其 inbox 等待，agent 下次啟動時會看到。
 

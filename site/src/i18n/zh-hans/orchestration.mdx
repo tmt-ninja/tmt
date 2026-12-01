@@ -1,6 +1,6 @@
 ---
 source: site/src/chapters/orchestration.mdx
-sourceRevision: 4fabcfe3e52e5c950c1899c34ee6f710da79f3a5
+sourceRevision: baba60b403460048b2788974d2a22a6443e7d8da
 title: Orchestration：计划、消息与任务
 ---
 
@@ -56,7 +56,7 @@ $ tmt orch focus worker-1 off
 
 <Mdx.h3 id="receiving-and-wake-up">接收与唤醒</Mdx.h3>
 
-保留的请求仍在 inbox 中。限制解除后，Digest 可以唤醒符合条件的 agent。对于未使用 channel 且处于空闲状态的 Claude Code 或 Codex，prompt hook 会将输入的 `▚ TMT Digest · <n> items waiting · <id>` 展开成清单。在该轮读取清单，并使用原有 receipt。由 sleep 切到 focus 可以放行紧急消息，同时继续保留普通消息。唤醒至少间隔一秒。要持续保留和放行请求，请保持 Digest tick 运行。
+保留的请求仍在 inbox 中。限制解除后，Digest 可以唤醒符合条件的 agent。对于未使用 channel 且处于空闲状态的 Claude Code 或 Codex，prompt hook 会将输入的 `▚ TMT Digest · <n> items waiting · <id>` 展开成清单。在该轮读取清单，并使用原有 receipt。由 sleep 切到 focus 可以放行紧急消息，同时继续保留普通消息。唤醒至少间隔一秒。agent 离线、忙碌或等待批准而无法接收时，请求继续等待投递。唤醒提示本身不会回复请求。要持续保留和放行请求，请保持 Digest tick 运行。
 
 <Callout title="计划不是中断指令。">
   保存计划不会停止正在进行的工作，也不会让忙碌的 agent

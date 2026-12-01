@@ -1,6 +1,6 @@
 ---
 source: site/src/chapters/orchestration.mdx
-sourceRevision: 4fabcfe3e52e5c950c1899c34ee6f710da79f3a5
+sourceRevision: baba60b403460048b2788974d2a22a6443e7d8da
 title: Orchestration：計畫、訊息與工作
 ---
 
@@ -56,7 +56,7 @@ $ tmt orch focus worker-1 off
 
 <Mdx.h3 id="receiving-and-wake-up">接收與喚醒</Mdx.h3>
 
-被保留的請求仍在 inbox 中。限制解除後，Digest 可以喚醒符合條件的 agent。對未使用 channel 且閒置的 Claude Code 或 Codex，prompt hook 會將輸入的 `▚ TMT Digest · <n> items waiting · <id>` 展開為清單。在該輪讀取清單，並使用原本的 receipt。從 sleep 切換到 focus 時，可以放行緊急訊息並繼續保留一般訊息。喚醒至少間隔一秒。請保持 Digest tick 執行，才能持續保留及放行請求。
+被保留的請求仍在 inbox 中。限制解除後，Digest 可以喚醒符合條件的 agent。對未使用 channel 且閒置的 Claude Code 或 Codex，prompt hook 會將輸入的 `▚ TMT Digest · <n> items waiting · <id>` 展開為清單。在該輪讀取清單，並使用原本的 receipt。從 sleep 切換到 focus 時，可以放行緊急訊息並繼續保留一般訊息。喚醒至少間隔一秒。agent 離線、忙碌或等待核准而無法接收時，請求會繼續等待傳送。喚醒提示本身不會回覆請求。請保持 Digest tick 執行，才能持續保留及放行請求。
 
 <Callout title="計畫不是中斷指令。">
   保存計畫不會停止正在進行的工作，也不會讓忙碌的 agent

@@ -1,6 +1,6 @@
 ---
 source: site/src/chapters/squad.mdx
-sourceRevision: edd0df2126128ca45bc128890ee5fef0795df336
+sourceRevision: 3b10f7f5c378b335886736a71bdb1bbd17fdeb0e
 title: Ops：lead、成員與工作區
 ---
 
@@ -69,7 +69,7 @@ Activity 沒有對話窗格。它依序排列用量與額度、agent 用量表�
 
 Digest 行以 `● on` 或 `○ off` 顯示全域開關，近期沒有 tick 時會顯示警告。其中的 `all` 列是唯讀的：請用 `tmt digest global` 變更全域開關，或選擇某個 agent 設定它的 Digest 模式。
 
-在 Agents 點選保留訊息指示，可查看該成員的 Digest 批次。筆數、最早一筆的等待時間和下一批時間取決於目前的觀測資料。
+在 Agents 點選保留訊息指示，可查看該成員的 Digest 批次。
 
 <Mdx.h3 id="talk-without-losing-your-place">對話不中斷工作位置</Mdx.h3>
 
@@ -79,7 +79,7 @@ Digest 行以 `● on` 或 `○ off` 顯示全域開關，近期沒有 tick 時�
 
 在 Talk 提交 `!command`，可在該成員已驗證的目錄中執行 shell 命令。`!!` 是別名。輸出即時顯示在 **Run command**。執行結束後按 `s`，會把命令、狀態和擷取的最後最多 200 行輸出，另以一則 Talk 訊息傳給原成員。草稿留在編輯器中。命令的 **Run…** 操作會開啟同一視窗並填入命令。
 
-在一對一 Talk 中，可以在撰寫時選擇 **Keep reply**，或按 `K` 選取已有的回覆。Core 支援此功能時，可在該成員的 Talk 檢視中查看保留的回覆。
+在一對一 Talk 中，可以在撰寫時選擇 **Keep reply**，或按 `K` 選取已有的回覆。保留的回覆可在該成員的 Talk 檢視中查看。
 
 成員有待回答的 provider 表單時，會顯示 **◆ form**。按 `f` 或選擇 **Answer form**，可回答 Core 支援的完整表單。只有人可以回答這些表單。遭截斷、過時或只能在終端機回答的表單保持唯讀；終端機專用表單請到成員的終端機回答。送出未獲確認時，請先在該終端機檢查；Ops 不會重送。
 

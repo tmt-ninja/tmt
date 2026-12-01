@@ -1,6 +1,6 @@
 ---
 source: site/src/chapters/orchestration.mdx
-sourceRevision: 4fabcfe3e52e5c950c1899c34ee6f710da79f3a5
+sourceRevision: baba60b403460048b2788974d2a22a6443e7d8da
 title: Orchestration：プラン、メッセージ、ジョブ
 ---
 
@@ -56,7 +56,7 @@ $ tmt orch focus worker-1 off
 
 <Mdx.h3 id="receiving-and-wake-up">受信と通知</Mdx.h3>
 
-保留されたリクエストは inbox に残ります。制限が解除されると、Digest は条件を満たす agent を起こせます。channel を使っていない待機中の Claude Code や Codex では、入力された `▚ TMT Digest · <n> items waiting · <id>` を prompt hook が展開し、チェックリストを渡します。そこで項目を読み、元の receipt を使います。sleep から focus に変わると、通常のメッセージを保留したまま緊急のものを解放できます。起動通知の間隔は最低1秒です。保留と解放を継続するには Digest の tick を動かしてください。
+保留されたリクエストは inbox に残ります。制限が解除されると、Digest は条件を満たす agent を起こせます。channel を使っていない待機中の Claude Code や Codex では、入力された `▚ TMT Digest · <n> items waiting · <id>` を prompt hook が展開し、チェックリストを渡します。そこで項目を読み、元の receipt を使います。sleep から focus に変わると、通常のメッセージを保留したまま緊急のものを解放できます。起動通知の間隔は最低1秒です。agent がオフライン、処理中、承認待ちなどで配信できないとき、リクエストは保留のままです。起動通知だけではリクエストに回答したことにはなりません。保留と解放を継続するには Digest の tick を動かしてください。
 
 <Callout title="プランは割り込みではありません。">
   プランを保存しても実行中の仕事は止まらず、処理中の agent
