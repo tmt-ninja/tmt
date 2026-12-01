@@ -76,23 +76,38 @@ func (app application) runResumeSwitch(ctx context.Context, root home.Root, inv 
 		// effect is CLI-01's (GO1-15 handoff).
 		return fail(bindingUnavailable("resume --driver from another pane"))
 	}
-	if choice.Selected == nil {
-		// Native select_command (resume.rs:261-271) relaunches D fresh through
-		// registry.relaunch; an open GO1-15 step.
-		return fail(bindingUnavailable("resume --driver without a remembered session for that driver"))
-	}
 	request.name = string(choice.Identity.Name)
+	prepare := app.prepareRecordedSwitch
+	if choice.Selected == nil {
+		prepare = app.prepareSwitchRelaunch
+	}
+	plan, failure := prepare(ctx, root, inv, bindings, choice, request, name, stderr)
+	if failure != nil {
+		return fail(failure)
+	}
+	// run.rs: a same-pane switch found the old agent ended (OldEnded).
+	ended = true
+	return app.launchSwitch(ctx, root, store, bindings, claim, choice, driver, plan, closeStore, fail, stdout, stderr)
+}
+
+// prepareRecordedSwitch is select_command on D's remembered record
+// (resume.rs:280-330) through check_process: the stale remedy, the resume
+// plan, the no-preset warning (run.rs:318), the channel refusal (run.rs:413)
+// and move_session.rs:131-140.
+func (app application) prepareRecordedSwitch(ctx context.Context, root home.Root, inv invocation, bindings bindingCLI,
+	choice *core.ResumeSnapshot, request switchRequest, name string, stderr io.Writer,
+) (runPlan, *output.Failure) {
 	if choice.Selected.StaleAtMs != nil && !inv.has("retry") {
 		// resume.rs:297-314: the stale switch target suggests retrying that record.
 		failure := bindingFailure("RESUME_UNAVAILABLE", fmt.Sprintf(
 			"%s's remembered %s session looked gone when it was last resumed. No new agent was launched.",
 			choice.Identity.Name, choice.Selected.Driver), 1)
 		failure.Suggestion, failure.Reason = switchStaleSuggestion(request, name), "session_stale"
-		return fail(failure)
+		return runPlan{}, failure
 	}
 	selected, failure := resolveResumePlan(root, choice, inv.has("retry"), requestedChannelMode(inv))
 	if failure != nil {
-		return fail(failure)
+		return runPlan{}, failure
 	}
 	if choice.ReplayPreset == nil {
 		// run.rs:318, before the channel and the move.
@@ -100,22 +115,62 @@ func (app application) runResumeSwitch(ctx context.Context, root home.Root, inv 
 	}
 	if selected.Channel != nil && *selected.Channel {
 		// run.rs:413: a handoff launch cannot carry its input through a channel.
-		return fail(switchChannelRefusal(request, &name))
+		return runPlan{}, switchChannelRefusal(request, &name)
 	}
 	// move_session.rs:131-140 (run.rs:425): a same-pane switch refuses while
 	// the old runtime may live (check_process), whichever session it recorded.
 	if failure := preflightResume(ctx, bindings.process, *choice); failure != nil {
-		return fail(failure)
+		return runPlan{}, failure
 	}
-	// run.rs: a same-pane switch found the old agent ended (OldEnded).
-	ended = true
 	if app.launch == nil {
-		return fail(bindingFailure("RUN_LAUNCH_FAILED", "Could not prepare the foreground launch. No agent was launched.", 1))
+		return runPlan{}, switchLaunchUnavailable()
 	}
-	plan, failure := prepareExactResume(ctx, root, inv, choice, selected)
+	return prepareExactResume(ctx, root, inv, choice, selected)
+}
+
+// prepareSwitchRelaunch is select_command for a driver with no remembered
+// record (resume.rs:261-271): registry.relaunch(D) is D's bare registered
+// executable, resumed nothing, so no preset warning follows. D then applies
+// --model/--effort (run.rs:338-350), a channel stays off unless requested
+// (no channel is enabled by default; a requested one is refused at
+// run.rs:413), and the same check_process guards the old runtime.
+func (app application) prepareSwitchRelaunch(ctx context.Context, root home.Root, inv invocation, bindings bindingCLI,
+	choice *core.ResumeSnapshot, request switchRequest, name string, _ io.Writer,
+) (runPlan, *output.Failure) {
+	fresh := invocation{options: map[string]string{}, operands: []string{string(choice.Identity.Name), name}}
+	for _, option := range []string{"model", "effort", "host"} {
+		if value, ok := inv.options[option]; ok {
+			fresh.options[option] = value
+		}
+	}
+	plan, failure := prepareRun(ctx, root, fresh)
 	if failure != nil {
-		return fail(failure)
+		return runPlan{}, failure
 	}
+	plan.binding = bindingSelection{id: choice.Identity.ID}
+	if requestedChannelMode(inv) == channelRequired {
+		return runPlan{}, switchChannelRefusal(request, &name)
+	}
+	if failure := preflightResume(ctx, bindings.process, *choice); failure != nil {
+		return runPlan{}, failure
+	}
+	if app.launch == nil {
+		return runPlan{}, switchLaunchUnavailable()
+	}
+	return plan, nil
+}
+
+func switchLaunchUnavailable() *output.Failure {
+	return bindingFailure("RUN_LAUNCH_FAILED", "Could not prepare the foreground launch. No agent was launched.", 1)
+}
+
+// launchSwitch is run.rs:463-589 for a same-pane switch whose old agent
+// ended: the handoff context as D's initial message, the bind, then
+// switch_driver::activate before the launch.
+func (app application) launchSwitch(ctx context.Context, root home.Root, store ports.Store, bindings bindingCLI,
+	claim callerClaim, choice *core.ResumeSnapshot, driver core.DriverName, plan runPlan, closeStore func() error,
+	fail func(*output.Failure) int, stdout, stderr io.Writer,
+) int {
 	if app.requests == nil {
 		opened, ok := store.(*storage.Storage)
 		if !ok {
@@ -127,7 +182,7 @@ func (app application) runResumeSwitch(ctx context.Context, root home.Root, inv 
 	if failure != nil {
 		return fail(failure)
 	}
-	args, ok := initialHandoffMessage(choice.Selected.Driver, plan.command.Args, handoff)
+	args, ok := initialHandoffMessage(driver, plan.command.Args, handoff)
 	if !ok {
 		return fail(bindingFailure("RESUME_UNSUPPORTED", "The driver refused the handoff; no new agent was launched.", 1))
 	}
@@ -145,18 +200,20 @@ func (app application) runResumeSwitch(ctx context.Context, root home.Root, inv 
 		return fail(resumeConflict())
 	}
 	var activated *core.ResumeSnapshot
-	err = store.Write(ctx, func(tx ports.StoreTx) error {
+	err := store.Write(ctx, func(tx ports.StoreTx) error {
 		var err error
 		activated, err = tx.Bindings().ActivateResumeDriver(*choice, *entry.binding, driver)
 		return err
 	})
-	if err != nil || activated == nil || activated.Selected == nil ||
-		activated.Selected.ProviderSession != choice.Selected.ProviderSession {
+	if err != nil || activated == nil || (choice.Selected == nil) != (activated.Selected == nil) ||
+		(choice.Selected != nil && activated.Selected.ProviderSession != choice.Selected.ProviderSession) {
 		return fail(bindingFailure("IDENTITY_CONFLICT",
 			"The binding or selected driver's resume record changed before launch; no new agent was launched.", 5))
 	}
-	plan.resume.Fence = activated.Fence
-	plan.binding.resume = activated
+	if plan.resume != nil {
+		plan.resume.Fence = activated.Fence
+		plan.binding.resume = activated
+	}
 	return app.launch(ctx, root, store, entry, plan, stdout, stderr)
 }
 

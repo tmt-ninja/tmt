@@ -315,10 +315,12 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
     stderr) and the same switch over a live recorded runtime (RUNTIME_CONFLICT
     5 with the --move remedy, nothing changed).
   - Handoff (go-2, parked 12-01 09:00 JST), open GO1-15 steps in order:
-    (1) `resume --driver D` when D has no remembered record: native
-    select_command (resume.rs:261-271) relaunches D fresh through
-    registry.relaunch with the handoff; Go refuses it for now
-    (resume_switch.go). (2) The channel preflight variant: native run.rs:407
+    (1) Landed (go-2, 12-01 night): `resume --driver D` when D has no
+    remembered record relaunches bare D with the handoff (native
+    select_command resume.rs:261-271, registry.relaunch; no preset warning;
+    `prepareSwitchRelaunch`), paired by the fresh case of
+    `TestResumeDriverSwitchMatchesNative`. A requested channel there is
+    refused with channel_refusal without native's channel preflight (step 2). (2) The channel preflight variant: native run.rs:407
     gives a flagless Required preflight failure the channel_retry
     suggestion; Go refuses any required channel on a switch with
     switchChannelRefusal before the preflight. (3) Ordinary `tmt resume`
