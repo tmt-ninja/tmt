@@ -2430,8 +2430,16 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   with the exact proved binding, owner, runtime and session, without
   transcript follow-up. The BeforeDigest capture helper requires the
   setup-owned Stop observer and uses the existing prepared-event queue.
-  Only an unavailable queue permits direct capture. Hidden dispatch,
-  optional follow-up, claim, delivery and notices remain gated.
+  Only an unavailable queue permits direct capture. The hidden worker and
+  parent now deliver for independently verified tmux callers. The worker
+  captures before the identity-scoped drain and claims only the fitted
+  turn-boundary prefix. The parent reproves the launch, runtime, session
+  and active attempt before its single output attempt. It emits the native
+  `{}` only when no provider write was attempted.
+  `TestPrivateAgyStopPublishesExactDigestOnce` pins exact continue bytes,
+  a mismatched session with no claim, and no delivery on repeat.
+  Ordinary hook dispatch, PTY evidence, transcript and usage follow-up,
+  and legacy notices remain open.
 - [x] `CLI-49b`. Decode private Digest worker reports. Native
   `digest_hook_command.rs::empty_report` and `worker_refusal` map to one
   typed supervisor result. Only the 44 exact native failed-worker tokens

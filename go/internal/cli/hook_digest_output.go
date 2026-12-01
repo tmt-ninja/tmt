@@ -21,6 +21,14 @@ func publishStopDigest(ctx context.Context, store ports.DigestStore, claim diges
 	recheck func(context.Context) bool, decorate func(context.Context, []byte) []byte,
 	write func(context.Context, []byte) (int, error), now func() uint64,
 ) (core.DigestLearningOutcome, error) {
+	return publishProviderStopDigest(ctx, store, claim, claude.EncodeStopContinuation, recheck, decorate, write, now)
+}
+
+func publishProviderStopDigest(ctx context.Context, store ports.DigestStore, claim digest.ClaimedChecklist,
+	encode func(string) []byte,
+	recheck func(context.Context) bool, decorate func(context.Context, []byte) []byte,
+	write func(context.Context, []byte) (int, error), now func() uint64,
+) (core.DigestLearningOutcome, error) {
 	var learning core.DigestLearningOutcome
 	batch := claim.Batch
 	settle := func(outcome core.DigestState) error {
@@ -30,7 +38,7 @@ func publishStopDigest(ctx context.Context, store ports.DigestStore, claim diges
 		})
 		return err
 	}
-	payload := claude.EncodeStopContinuation(claim.Text)
+	payload := encode(claim.Text)
 	if len(payload) == 0 || !recheck(ctx) {
 		return learning, settle(core.DigestStateDefinitelyUnsent)
 	}

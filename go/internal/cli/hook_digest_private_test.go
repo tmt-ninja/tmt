@@ -3,15 +3,19 @@
 package cli
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
@@ -59,6 +63,140 @@ func TestAgyDigestEmptyResponseMatchesNative(t *testing.T) {
 			}
 		})
 	}
+}
+
+// The fake provider remains the real, independently verified ancestor of
+// both the CLI parent and worker. Seed only the already-admitted coordinates:
+// the ordinary Antigravity callback and launch paths are separate slices.
+func TestPrivateAgyStopPublishesExactDigestOnce(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
+	defer cancel()
+	world := t.TempDir()
+	fake, launcher := filepath.Join(world, "agy"), filepath.Join(world, flavor.Binary)
+	buildPrivateFixture(t, ctx, launcher, "../../cmd/tmt-go")
+	buildPrivateFixture(t, ctx, fake, "../../test/fixtures/fakeprovider")
+	root := storagetest.Seed(t, filepath.Join(world, "state"))
+	server := tmuxtest.Start(t)
+	host, err := newTmuxClient()
+	if err != nil {
+		t.Fatal(err)
+	}
+	pane, err := host.Launch(ctx, ports.LaunchSpec{
+		Server: server.Socket, Session: "t", Window: "agy-stop", Dir: world,
+		Command: ports.ProcessSpec{Path: "/bin/sh",
+			Args: []string{"-c", `/bin/stty -echo && "$1"; printf '\nfixture-agy-exit=%s\n' "$?"; IFS= read -r keep`, "fixture", fake},
+			Env: clitest.RequireEnvironment(t, append(tmuxtest.GuardEnv(), "HOME="+world,
+				flavor.EnvHome+"="+root.Dir, "PATH="+clitest.ToolPath,
+				"TMT_EXECUTABLE="+launcher, "TMT_GO_AGY_DIGEST_FIXTURE="+world))},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	read := func(name string) string {
+		t.Helper()
+		var result []byte
+		waitForPrivateFake(t, ctx, func() (bool, error) {
+			raw, err := os.ReadFile(filepath.Join(world, name))
+			if os.IsNotExist(err) {
+				return false, nil
+			}
+			result = raw
+			return err == nil, err
+		})
+		return string(result)
+	}
+	pid, err := strconv.Atoi(read("provider-ready"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	main, err := (runtime.Observer{Process: process.Runner{}}).Observe(ctx, pid)
+	if err != nil || main.State != runtime.Alive {
+		t.Fatalf("fake provider incarnation = %+v, %v", main, err)
+	}
+	if _, err := host.EnsureServerID(ctx, pane.Server); err != nil {
+		t.Fatal(err)
+	}
+	probe, err := host.ProbeBinding(ctx, pane)
+	if err != nil || probe.State != core.EndpointProbeLive || len(probe.Panes) != 1 || probe.Panes[0].Incarnation == nil {
+		t.Fatalf("fake pane probe = %+v, %v", probe, err)
+	}
+	const session = "agy-fixture-session"
+	identity := core.Identity{ID: "44444444-4444-4444-8444-444444444444", Name: "Worker", CanonicalName: "worker", Lifetime: core.LifetimeSaved}
+	binding := core.Binding{ID: "77777777-7777-4777-8777-777777777777", IdentityID: identity.ID,
+		Server: probe.Server, PaneID: pane.PaneID, PanePID: probe.Panes[0].PID, PaneIncarnation: probe.Panes[0].Incarnation}
+	store, err := storage.Open(ctx, root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	if err := store.Write(ctx, func(tx ports.StoreTx) error {
+		return tx.Identities().Insert(identity, hookNowMs())
+	}); err != nil {
+		t.Fatal(err)
+	}
+	db, err := sql.Open("sqlite", root.Database)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.ExecContext(ctx, `INSERT INTO bindings(id, identity_id, transport, pane_id,
+		server_id, socket_path, server_pid, server_start_time, pane_pid, pane_incarnation, bound_at, last_verified_at,
+		runtime_state, runtime_pid, runtime_start_identity, launch_owner_pid, launch_owner_start_identity, observed_provider_session_id)
+		VALUES (?,?,'tmux',?,?,?,?,?,?,?,datetime('now'),datetime('now'),'running',?,?,?,?,?)`,
+		binding.ID, identity.ID, pane.PaneID, binding.Server.ID, binding.Server.Socket, binding.Server.PID, binding.Server.StartTime,
+		binding.PanePID, *binding.PaneIncarnation, pid, main.Incarnation.Start, binding.PanePID, *binding.PaneIncarnation, session); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.ExecContext(ctx, `INSERT INTO identity_session_preferences
+		(identity_id, preferred_harness, remembered_harness, runtime_mode, provider_session_id)
+		VALUES (?,'agy','agy','default',?)`, identity.ID, session); err != nil {
+		t.Fatal(err)
+	}
+	if published, err := host.PublishBinding(ctx, binding, identity); err != nil || !published {
+		t.Fatalf("private binding marker = %t, %v", published, err)
+	}
+	seedPrivateDigestItem(t, ctx, store, db, identity.ID)
+	stage := func(name string) string {
+		t.Helper()
+		server.Run("send-keys", "-t", pane.PaneID, "-l", name)
+		server.Run("send-keys", "-t", pane.PaneID, "Enter")
+		return read(name)
+	}
+	if got := stage("drift"); got != "{}" {
+		t.Fatalf("mismatched session produced %q", got)
+	}
+	var checklists int
+	if err := db.QueryRowContext(ctx, "SELECT count(*) FROM focus_checklists").Scan(&checklists); err != nil || checklists != 0 {
+		t.Fatalf("mismatched session claimed %d checklists: %v", checklists, err)
+	}
+	raw := stage("digest")
+	var handoff struct {
+		Decision string `json:"decision"`
+		Reason   string `json:"reason"`
+	}
+	if err := json.Unmarshal([]byte(raw), &handoff); err != nil || handoff.Decision != "continue" ||
+		!strings.Contains(handoff.Reason, "Private pending Digest item") {
+		t.Fatalf("Antigravity handoff = %q, %v", raw, err)
+	}
+	var exact bytes.Buffer
+	encoder := json.NewEncoder(&exact)
+	encoder.SetEscapeHTML(false)
+	if err := encoder.Encode(handoff); err != nil || raw != strings.TrimSuffix(exact.String(), "\n") {
+		t.Fatalf("Antigravity handoff bytes = %q, want %q, %v", raw, exact.String(), err)
+	}
+	if got := stage("repeat"); got != "{}" {
+		t.Fatalf("repeat callback produced %q", got)
+	}
+	var state string
+	if err := db.QueryRowContext(ctx, "SELECT count(*), min(state) FROM focus_checklists WHERE identity_id=?", identity.ID).
+		Scan(&checklists, &state); err != nil || checklists != 1 || state != "delivered" {
+		t.Fatalf("settled checklists = %d/%q, %v", checklists, state, err)
+	}
+	server.Run("send-keys", "-t", pane.PaneID, "-l", "quit")
+	server.Run("send-keys", "-t", pane.PaneID, "Enter")
+	waitForPrivateFake(t, ctx, func() (bool, error) {
+		return strings.Contains(server.Run("capture-pane", "-p", "-t", pane.PaneID), "fixture-agy-exit=0\n"), nil
+	})
 }
 
 func TestPrivateClaudeStopPublishesAndClosesExactContinuation(t *testing.T) {

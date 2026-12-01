@@ -4,15 +4,135 @@ package cli
 
 import (
 	"context"
+	"io"
 	"os"
 	"reflect"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/digest"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/drivers/agy"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/home"
+	"github.com/tmt-ninja/tmt/go/internal/invoke"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 )
+
+func (app application) runAgyDigest(ctx context.Context, root home.Root, out *os.File, stderr io.Writer,
+	body []byte, scope *core.HookCaptureLaunch, worker bool,
+) (status int, attempted bool) {
+	session := agy.DigestHookSession(body)
+	if session == "" {
+		return 0, false
+	}
+	if worker {
+		stop, ok := agy.DecodeStopCapture(body)
+		if !ok || stop.Session != session {
+			return 0, false
+		}
+		if err := app.prepareAgyDigestHandoff(ctx, root, out, stop, scope); err != nil {
+			return reportDigestWorkerFailure(stderr, err), false
+		}
+		return 0, false
+	}
+	executable, err := os.Executable()
+	if err != nil {
+		return 0, false
+	}
+	env := invoke.OverlayEnv(os.Environ(), []string{home.EnvHome + "=" + root.Dir})
+	runner := process.Runner{}
+	report := runProviderDigestWorker(ctx, runner, executable, "agy", env, body, scope)
+	learning := report.learningOutcome()
+	defer func() { app.recordDigestOutcome(ctx, root, "agy", scope, learning) }()
+	handoff := report.handoff
+	if handoff == nil || handoff.Runtime == nil || !validHookIncarnation(*handoff.Runtime) || handoff.Session != session {
+		return 0, false
+	}
+	store, closeStore, err := app.openDigestStore(ctx, root)
+	if err != nil || store == nil {
+		return 0, false
+	}
+	defer closeStore()
+	claim := digest.ClaimedChecklist{
+		Batch: core.DigestChecklist{IdentityID: handoff.Launch.IdentityID, ID: handoff.ChecklistID, AttemptToken: handoff.AttemptToken},
+		Text:  handoff.Digest,
+	}
+	recheck := func(ctx context.Context) bool {
+		evidence, err := app.observeAgyDigestLaunch(ctx, store, session, &handoff.Launch, runner)
+		return err == nil && evidence != nil && evidence.runtime == *handoff.Runtime
+	}
+	write := func(ctx context.Context, payload []byte) (int, error) {
+		attempted = true
+		return process.WriteHandoff(ctx, out, payload)
+	}
+	learning, _ = publishProviderStopDigest(ctx, store, claim, agy.EncodeDigestTurn, recheck, nil, write, hookNowMs)
+	return 0, attempted
+}
+
+func (app application) prepareAgyDigestHandoff(ctx context.Context, root home.Root, out *os.File,
+	stop agy.StopCapture, scope *core.HookCaptureLaunch,
+) error {
+	runner, err := process.SupervisedProbes()
+	if err != nil {
+		return err
+	}
+	if app.tmux == nil {
+		return nil
+	}
+	client, err := app.tmux()
+	if err != nil {
+		return err
+	}
+	client.Process = runner
+	app.caller.probe = client.ProbeBinding
+	store, closeStore, err := app.openDigestStore(ctx, root)
+	if err != nil {
+		return digestWorkerStageFailure("open", err)
+	}
+	if store == nil {
+		return nil
+	}
+	defer closeStore()
+	evidence, err := app.observeAgyDigestLaunch(ctx, store, stop.Session, scope, runner)
+	if err != nil || evidence == nil {
+		return err
+	}
+	if err := app.captureAgyBeforeDigest(ctx, root, store, evidence, stop, hookNowMs()); err != nil {
+		return err
+	}
+	if err := app.drainHookCapturesForDigest(ctx, root, store, evidence.launch.IdentityID); err != nil {
+		return digestWorkerStageFailure("ingest", err)
+	}
+	claim, err := claimDigestWorkerChecklist(ctx, out, store, closeStore, digest.ClaimInput{
+		IdentityID: evidence.launch.IdentityID, Opportunity: core.DigestOpportunityTurnBoundary,
+		Launch:          &core.DigestLaunchFence{Expected: evidence.binding, ProviderSession: stop.Session, Driver: "agy"},
+		RequireFirstFit: true, NowMs: hookNowMs(),
+	})
+	if err != nil || claim == nil {
+		return err
+	}
+	return writeDigestWorkerHandoff(ctx, out, closeStore, hookDigestHandoff{
+		Launch: evidence.launch, Runtime: &evidence.runtime, Session: stop.Session,
+		ChecklistID: claim.Batch.ID, AttemptToken: claim.Batch.AttemptToken, Digest: claim.Text,
+	})
+}
+
+func (app application) observeAgyDigestLaunch(ctx context.Context, store ports.Store, session string,
+	scope *core.HookCaptureLaunch, runner ports.Process,
+) (*agyDigestLaunchEvidence, error) {
+	claim, probe, failure, probed := app.caller.observeCaller(ctx)
+	if failure != nil {
+		if probed && ctx.Err() == context.DeadlineExceeded {
+			return nil, hookDigestRefusal("launch:deadline")
+		}
+		return nil, nil
+	}
+	if probe.Server.Host != "tmux" {
+		return nil, nil
+	}
+	endpoint := core.EndpointKey{Host: probe.Server.Host, ServerID: probe.Server.ID, PaneID: claim.pane.PaneID}
+	return proveAgyDigestLaunch(ctx, store, endpoint, probe, session, scope, runner)
+}
 
 type agyDigestLaunchEvidence struct {
 	launch  core.HookCaptureLaunch

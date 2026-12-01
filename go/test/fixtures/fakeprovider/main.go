@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -30,7 +31,9 @@ func main() {
 	}
 	path := os.Getenv("TMT_EXECUTABLE")
 	var err error
-	if dir := os.Getenv("TMT_GO_CODEX_HOOK_FIXTURE"); dir != "" {
+	if dir := os.Getenv("TMT_GO_AGY_DIGEST_FIXTURE"); dir != "" {
+		err = runAgyDigestFixture(dir, path)
+	} else if dir := os.Getenv("TMT_GO_CODEX_HOOK_FIXTURE"); dir != "" {
 		err = runCodexHookFixture(dir, path)
 	} else if dir := os.Getenv("TMT_GO_CODEX_FIXTURE"); dir != "" {
 		err = runCodexChannel(dir, path)
@@ -97,4 +100,48 @@ func readFrame(input io.Reader) (request, receipt, body string, err error) {
 		return "", "", "", err
 	}
 	return "", "", "", errors.New("fake provider received no complete submitted request")
+}
+
+func runAgyDigestFixture(dir, executable string) error {
+	if filepath.Base(os.Args[0]) != "agy" || !privateReplyExecutable(executable) || !filepath.IsAbs(dir) {
+		return errors.New("fake Antigravity requires a private fixture and explicit launcher")
+	}
+	ready := filepath.Join(dir, "provider-ready")
+	if err := os.WriteFile(ready+".tmp", []byte(strconv.Itoa(os.Getpid())), 0600); err != nil {
+		return err
+	}
+	if err := os.Rename(ready+".tmp", ready); err != nil {
+		return err
+	}
+	input := bufio.NewScanner(os.Stdin)
+	for input.Scan() {
+		stage := input.Text()
+		switch stage {
+		case "quit":
+			return nil
+		case "digest", "repeat", "drift":
+		default:
+			return fmt.Errorf("unknown fake Antigravity stage %q", stage)
+		}
+		session := "agy-fixture-session"
+		if stage == "drift" {
+			session = "other-session"
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
+		command := exec.CommandContext(ctx, executable, "__digest-hook", "agy", "--discover-launch")
+		command.Stdin = strings.NewReader(fmt.Sprintf(`{"conversationId":%q,"executionNum":1,"fullyIdle":true}`, session))
+		output, err := command.CombinedOutput()
+		cancel()
+		if err != nil {
+			return fmt.Errorf("fake Antigravity callback: %w: %s", err, output)
+		}
+		path := filepath.Join(dir, stage)
+		if err := os.WriteFile(path+".tmp", output, 0600); err != nil {
+			return err
+		}
+		if err := os.Rename(path+".tmp", path); err != nil {
+			return err
+		}
+	}
+	return input.Err()
 }

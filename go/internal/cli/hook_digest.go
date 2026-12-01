@@ -43,19 +43,22 @@ func (app application) runDigestHook(ctx context.Context, root home.Root, inv in
 	if len(inv.operands) != 1 {
 		return 0
 	}
-	switch inv.operands[0] {
+	provider, worker := inv.operands[0], inv.has("worker")
+	agyOutputAttempted := false
+	switch provider {
 	case "agy":
-		// Native Agy's empty_hook_output is a provider response, not a
-		// supervised handoff. CLI-49a still owns admitted Agy delivery.
-		if !inv.has("worker") {
-			_, _ = io.WriteString(stdout, "{}")
+		if !worker {
+			defer func() {
+				if !agyOutputAttempted {
+					_, _ = io.WriteString(stdout, "{}")
+				}
+			}()
 		}
-		return 0
 	case "claude", "codex":
-		if app.stdin == nil {
-			return 0
-		}
 	default:
+		return 0
+	}
+	if app.stdin == nil {
 		return 0
 	}
 	out, ok := stdout.(*os.File)
@@ -74,14 +77,19 @@ func (app application) runDigestHook(ctx context.Context, root home.Root, inv in
 	if err != nil || ctx.Err() != nil {
 		return 0
 	}
-	if inv.operands[0] == "codex" {
-		return app.runCodexDigest(ctx, root, out, stderr, body, launch, inv.has("worker"), inv.legacyDigest)
+	switch provider {
+	case "agy":
+		var status int
+		status, agyOutputAttempted = app.runAgyDigest(ctx, root, out, stderr, body, launch, worker)
+		return status
+	case "codex":
+		return app.runCodexDigest(ctx, root, out, stderr, body, launch, worker, inv.legacyDigest)
 	}
 	stop, ok := claude.DecodeStop(body)
 	if !ok || !stop.CanOfferDigest {
 		return 0
 	}
-	if inv.has("worker") {
+	if worker {
 		if err := app.prepareClaudeDigestHandoff(ctx, root, out, stop, launch); err != nil {
 			return reportDigestWorkerFailure(stderr, err)
 		}
