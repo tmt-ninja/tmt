@@ -36,7 +36,7 @@ export function useTopBarReady(): boolean {
   return useContext(TopBarReady)?.() ?? false;
 }
 
-const TopBar = createContext<((surface?: ShellTopBarSurface) => ShellTopBar) | null>(null);
+const TopBar = createContext<(() => ShellTopBar) | null>(null);
 
 export interface BrowserTopBarProps {
   /** Flat keeps the normal bar geometry with a transparent surface and no rule. */
@@ -52,7 +52,9 @@ export function BrowserTopBar({ surface, title, actions, status }: BrowserTopBar
   const [slot, setSlot] = useState<ShellTopBar | null>(null);
   useLayoutEffect(() => {
     if (!adopt) throw new Error('BrowserTopBar requires a shell');
-    setSlot(adopt(surface));
+    const next = adopt();
+    next.setSurface?.(surface);
+    setSlot(next);
   }, [adopt, surface]);
   return slot ? (
     <>
@@ -105,10 +107,7 @@ export function BrowserShell({ view, select, children, commonControls }: Browser
   useLayoutEffect(() => {
     controls.current?.setCommonControls(commonControls);
   }, [commonControls]);
-  const adopt = useMemo(
-    () => (surface?: ShellTopBarSurface) => controls.current!.setTopBar(surface),
-    [],
-  );
+  const adopt = useMemo(() => () => controls.current!.setTopBar(), []);
   const ready = useMemo(() => () => controls.current?.topBarReady() ?? false, []);
   return (
     <div ref={root} className="tmt-ui-shell">

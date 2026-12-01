@@ -384,7 +384,7 @@ and `./react` entries. The root installs `ShellControls.setCommonControls({ open
 belong to the root, never a route module. A route calls `ShellSlot.setTopBar()` and receives
 `readonly title`, `readonly status` and `readonly actions` elements; React's
 `BrowserTopBar({ title, status, actions, surface })` portals into those slots. The status precedes the page actions at the far right.
-Use `surface="flat"` in React or `setTopBar('flat')` through a native slot to let
+Use `surface="flat"` in React or `setTopBar().setSurface?.('flat')` through a native slot to let
 the page show through the bar without its bottom rule. The standard surface is
 the default. Both options keep the same sticky geometry and controls.
 Global Search is the menu's field, above Home (#7026); the dialog it opens returns focus to the

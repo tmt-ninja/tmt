@@ -3867,7 +3867,10 @@ function createShellTopBar(root, bar, navigation, railSearch, layerHost, onRemot
 			slot: {
 				title,
 				actions,
-				status: statusSlot
+				status: statusSlot,
+				setSurface(surface) {
+					if (header.parentNode === bar) bar.toggleAttribute("data-flat-topbar", surface === "flat");
+				}
 			},
 			dispose() {
 				bar.removeAttribute("data-flat-topbar");
@@ -3892,11 +3895,10 @@ function createShellTopBar(root, bar, navigation, railSearch, layerHost, onRemot
 			else if (sidebarSearch && sidebarSearch.parentNode !== railSearch) railSearch.replaceChildren(sidebarSearch);
 		},
 		topBarReady: () => !disposed && options !== void 0,
-		setTopBar(surface = "standard") {
+		setTopBar() {
 			if (disposed) throw new Error("The shell has been disposed");
 			if (!options) throw new Error("The root must install common controls before adopting the top bar");
 			active ??= mount();
-			bar.toggleAttribute("data-flat-topbar", surface === "flat");
 			return active.slot;
 		},
 		clear,
@@ -6810,13 +6812,13 @@ function startShellHost(root, routes, options = {}) {
 		main,
 		bar,
 		topBarReady: () => !disposed && current?.generation === mine && controls.topBarReady(),
-		setTopBar: (surface) => {
+		setTopBar: () => {
 			if (current?.generation !== mine) return {
 				title: document.createElement("div"),
 				actions: document.createElement("div"),
 				status: document.createElement("div")
 			};
-			const top = controls.setTopBar(surface);
+			const top = controls.setTopBar();
 			top.title.querySelector(":scope > [data-shell-placeholder]")?.remove();
 			return top;
 		},
@@ -6938,7 +6940,7 @@ function startShellHost(root, routes, options = {}) {
 			mounted: held.mounted,
 			generation: held.generation
 		};
-		if (held.topBar && controls.topBarReady()) controls.setTopBar(held.topBar);
+		if (held.topBar && controls.topBarReady()) controls.setTopBar().setSurface?.(held.topBar);
 		else bar.replaceChildren();
 		for (const [place, nodes] of held.nodes) if (place === bar) bar.append(...nodes);
 		else place.replaceChildren(...nodes);

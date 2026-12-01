@@ -12,7 +12,6 @@ import {
   type ShellCommonControls,
   type ShellRemoteStatus,
   type ShellTopBar,
-  type ShellTopBarSurface,
 } from './topbar.js';
 import { applyTheme, setStoredTheme, type ThemeChoice } from './theme.js';
 export type {
@@ -462,7 +461,7 @@ export interface ShellControls {
   setCommonControls(options: ShellCommonControls | undefined): void;
   /** True while common controls are installed and the shell is not disposed. */
   topBarReady(): boolean;
-  setTopBar(surface?: ShellTopBarSurface): ShellTopBar;
+  setTopBar(): ShellTopBar;
   /** The route owner releases the active action slot and transient common UI. */
   clearTopBar(): void;
   update(view: ShellView): void;

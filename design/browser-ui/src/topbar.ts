@@ -20,6 +20,8 @@ export interface ShellTopBar {
   readonly title: HTMLElement;
   readonly actions: HTMLElement;
   readonly status: HTMLElement;
+  /** Optional for host bundles which predate the flat surface. */
+  setSurface?(surface?: ShellTopBarSurface): void;
 }
 
 /** Internal renderer shared by native and React shells. */
@@ -153,7 +155,15 @@ export function createShellTopBar(
     root.dataset.topbar = '';
     bar.replaceChildren(header);
     return {
-      slot: { title, actions, status: statusSlot },
+      slot: {
+        title,
+        actions,
+        status: statusSlot,
+        setSurface(surface?: ShellTopBarSurface) {
+          if (header.parentNode === bar)
+            bar.toggleAttribute('data-flat-topbar', surface === 'flat');
+        },
+      },
       dispose() {
         bar.removeAttribute('data-flat-topbar');
         searchRound += 1;
@@ -179,12 +189,11 @@ export function createShellTopBar(
         railSearch!.replaceChildren(sidebarSearch);
     },
     topBarReady: () => !disposed && options !== undefined,
-    setTopBar(surface: ShellTopBarSurface = 'standard'): ShellTopBar {
+    setTopBar(): ShellTopBar {
       if (disposed) throw new Error('The shell has been disposed');
       if (!options)
         throw new Error('The root must install common controls before adopting the top bar');
       active ??= mount();
-      bar.toggleAttribute('data-flat-topbar', surface === 'flat');
       return active.slot;
     },
     clear,

@@ -29,7 +29,7 @@ export interface ShellSlot {
   /** True while this route is current and the root has installed common controls. */
   topBarReady(): boolean;
   /** Adopt the root's common bar; only this route's action slot is exposed. */
-  setTopBar(surface?: ShellTopBarSurface): ShellTopBar;
+  setTopBar(): ShellTopBar;
   /** The content area; the module owns its children until it unmounts. */
   readonly main: HTMLElement;
   /** The header slot (`.tmt-ui-shell-bar`); the module renders its one header here. */
@@ -429,14 +429,14 @@ export function startShellHost(
     main,
     bar,
     topBarReady: () => !disposed && current?.generation === mine && controls.topBarReady(),
-    setTopBar: (surface) => {
+    setTopBar: () => {
       if (current?.generation !== mine)
         return {
           title: document.createElement('div'),
           actions: document.createElement('div'),
           status: document.createElement('div'),
         };
-      const top = controls.setTopBar(surface);
+      const top = controls.setTopBar();
       // The title the host drew while the module loaded gives way to the module's own.
       top.title.querySelector(':scope > [data-shell-placeholder]')?.remove();
       return top;
@@ -586,7 +586,7 @@ export function startShellHost(
     current = { route, mounted: held.mounted, generation: held.generation };
     // Adopting the top bar replaces the bar's children, so it comes first and the module's own
     // header nodes follow it, as when the module adopted it while mounting.
-    if (held.topBar && controls.topBarReady()) controls.setTopBar(held.topBar);
+    if (held.topBar && controls.topBarReady()) controls.setTopBar().setSurface?.(held.topBar);
     else bar.replaceChildren();
     for (const [place, nodes] of held.nodes)
       if (place === bar) bar.append(...nodes);
