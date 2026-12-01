@@ -144,13 +144,17 @@ func (app application) runAgyHook(ctx context.Context, root home.Root, body []by
 			if prompt.Invocation != 1 {
 				return hookReport{}
 			}
-			return startAgyPrompt(ctx, root, store, *target, probe, *owner, incarnation, prompt)
+			return startAgyPrompt(ctx, root, store, *target, probe, owner, incarnation, prompt)
 		}
 		if owner == nil && binding.Session == (core.BindingSessionState{RuntimeState: "unknown"}) {
-			target = adoptAgySession(ctx, store, *target, incarnation, prompt.Session)
-			if target == nil {
+			adopted := adoptAgySession(ctx, store, *target, incarnation, prompt.Session)
+			if adopted == nil {
+				if prompt.Invocation == 1 && incarnation.PID != binding.PanePID {
+					return startAgyPrompt(ctx, root, store, *target, probe, nil, incarnation, prompt)
+				}
 				return hookReport{}
 			}
+			target = adopted
 		}
 		return publishAgyPrompt(ctx, root, store, *target, probe, owner, incarnation, prompt)
 	}
@@ -185,16 +189,20 @@ func commitAgyStartup(ctx context.Context, store ports.Store, event ports.AgySta
 // Native observe_bound_main_event_with admits the session as Resumed, then
 // commits the prompt against the new snapshot in a separate transaction.
 func startAgyPrompt(ctx context.Context, root home.Root, store ports.Store, target ports.AgyHookTarget,
-	probe core.EndpointProbe, owner, runtime core.ProcessIncarnation, event agy.PreInvocation,
+	probe core.EndpointProbe, owner *core.ProcessIncarnation, runtime core.ProcessIncarnation, event agy.PreInvocation,
 ) hookReport {
 	if !commitAgyStartup(ctx, store, ports.AgyStartupObservation{
-		Target: target, Owner: &owner, Runtime: runtime, FirstPreInvocation: true,
+		Target: target, Owner: owner, Runtime: runtime, FirstPreInvocation: true,
 		Session: event.Session, Model: event.Model, ObservedAtMs: hookNowMs(),
 	}) {
 		return hookReport{}
 	}
 	binding := target.Binding
 	expected := binding.Session
+	if owner == nil {
+		expected.RuntimeState = "running"
+		expected.Runtime = &runtime
+	}
 	expected.ProviderSessionID = &event.Session
 	expected.LastTransition = new(string(core.LaunchTransitionResumed))
 	expected.StartRefusal = nil
@@ -206,7 +214,7 @@ func startAgyPrompt(ctx context.Context, root home.Root, store ports.Store, targ
 	if state, _ := core.EvaluateBinding(*identity, &fresh.Binding, probe); state != core.BindingActive {
 		return hookReport{}
 	}
-	if !commitAgyPrompt(ctx, root, store, *fresh, &owner, runtime, event) {
+	if !commitAgyPrompt(ctx, root, store, *fresh, owner, runtime, event) {
 		return hookReport{}
 	}
 	text, ok := hookStartContextTextWithSession(ctx, root, fresh.Binding, event.Session, probe, false, &expected)

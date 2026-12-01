@@ -93,7 +93,7 @@ func (r bindingRows) ObserveAgyStartup(event ports.AgyStartupObservation) (bool,
 	if event.InitialAdoption && (event.Owner != nil || event.FirstPreInvocation || event.Model != nil) {
 		return false, nil
 	}
-	if event.Owner == nil && (event.FirstPreInvocation || expected.Session != (core.BindingSessionState{RuntimeState: "unknown"})) {
+	if event.Owner == nil && expected.Session != (core.BindingSessionState{RuntimeState: "unknown"}) {
 		return false, nil
 	}
 	current, err := r.FindByIdentity(expected.IdentityID)
@@ -118,7 +118,7 @@ func (r bindingRows) ObserveAgyStartup(event ports.AgyStartupObservation) (bool,
 		}
 		previous = readDriverState(remembered.State)
 	} else {
-		if !event.InitialAdoption && preferences.PreferredDriver != nil && *preferences.PreferredDriver != agyDriver {
+		if event.FirstPreInvocation || !event.InitialAdoption && preferences.PreferredDriver != nil && *preferences.PreferredDriver != agyDriver {
 			return false, nil
 		}
 		var retained bool
@@ -131,18 +131,24 @@ func (r bindingRows) ObserveAgyStartup(event ports.AgyStartupObservation) (bool,
 	if err != nil {
 		return false, err
 	}
-	ok, err := affectedOne(r.exec(`UPDATE bindings SET runtime_state='running',last_transition='started',
+	transition := core.LaunchTransitionStarted
+	if event.FirstPreInvocation {
+		transition = core.LaunchTransitionResumed
+	}
+	ok, err := affectedOne(r.exec(`UPDATE bindings SET runtime_state='running',last_transition=?,
 		runtime_pid=?,runtime_start_identity=?,observed_provider_session_id=? WHERE id=?`,
-		event.Runtime.PID, event.Runtime.StartIdentity, event.Session, expected.ID))
+		transition, event.Runtime.PID, event.Runtime.StartIdentity, event.Session, expected.ID))
 	if err := requiredMutation(ok, err, "binding changed during Antigravity startup"); err != nil {
 		return false, err
+	}
+	if event.InitialAdoption || event.FirstPreInvocation {
+		if err := r.closeBindingCapture(expected.ID, event.ObservedAtMs); err != nil {
+			return false, err
+		}
 	}
 	if event.InitialAdoption {
 		// Native commit_initial_session remembers coordinates while keeping
 		// the preferred driver and nullable channel of the empty selection.
-		if err := r.closeBindingCapture(expected.ID, event.ObservedAtMs); err != nil {
-			return false, err
-		}
 		ok, err := affectedOne(r.exec(`INSERT INTO identity_session_preferences
 			(identity_id,remembered_harness,runtime_mode,provider_session_id)
 			VALUES (?,'agy','default',?)

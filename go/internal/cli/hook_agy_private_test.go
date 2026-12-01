@@ -474,6 +474,10 @@ func TestPrivateAgyInitialPromptAdoptionMatchesNative(t *testing.T) {
 		{name: "promptless", preferred: new("codex"), channel: new(true)},
 		{name: "later"},
 		{name: "failed prompt", preferred: new("codex"), channel: new(false)},
+		{name: "remembered resume", remembered: true, preferred: new("codex"), channel: new(true)},
+		{name: "remembered resume with failed prompt", remembered: true, preferred: new("agy"), channel: new(false)},
+		{name: "remembered later invocation", remembered: true, preferred: new("agy"), channel: new(false)},
+		{name: "remembered pane process", remembered: true, execPane: true, preferred: new("agy")},
 		{name: "child Stop", stop: "adopt-stop", preferred: new("codex"), channel: new(false)},
 		{name: "exec pane Stop", stop: "adopt-stop", execPane: true},
 		{name: "activity-only Stop", stop: "adopt-stop-only"},
@@ -507,7 +511,7 @@ func TestPrivateAgyInitialPromptAdoptionMatchesNative(t *testing.T) {
 
 type agyAdoptionFixture struct {
 	name                                                           string
-	execPane                                                       bool
+	execPane, remembered                                           bool
 	preferred                                                      *string
 	channel                                                        *bool
 	stop                                                           string
@@ -661,7 +665,15 @@ func (f agyAdoptionFixture) run(t *testing.T, ctx context.Context, world, execut
 		// from the default binding that adopt_initial_session requires.
 		write("UPDATE bindings SET runtime_start_refusal=NULL WHERE id=?", binding.ID)
 	}
-	if f.preferred != nil {
+	if f.remembered {
+		write(`INSERT INTO identity_session_preferences(identity_id,preferred_harness,channel,remembered_harness,
+			runtime_mode,provider_session_id,stale_at_ms,resume_pending_at_ms)
+			VALUES (?,?,?,'agy','default','agy-fixture-session',1,2)`, member, f.preferred, f.channel)
+		if !f.execPane {
+			write(`INSERT INTO capture_batches(id,identity_id,binding_id,driver,session_id,runtime_pid,runtime_start,created_ms)
+				VALUES ('prior',?,?,'agy','agy-fixture-session',123,'prior',?)`, member, binding.ID, hookNowMs())
+		}
+	} else if f.preferred != nil {
 		write("INSERT INTO identity_session_preferences(identity_id,preferred_harness,channel) VALUES (?,?,?)", member, f.preferred, f.channel)
 	}
 
@@ -711,16 +723,24 @@ func (f agyAdoptionFixture) run(t *testing.T, ctx context.Context, world, execut
 	switch f.name {
 	case "promptless":
 		stage = "adopt-promptless"
-	case "later":
+	case "later", "remembered later invocation":
 		stage, hasTurn = "adopt-later", false
-	case "failed prompt":
+	case "failed prompt", "remembered resume with failed prompt":
 		hasTurn = false
 		write(`CREATE TRIGGER fail_adoption_prompt BEFORE INSERT ON capture_batches
 			BEGIN SELECT RAISE(ABORT,'fixture: prompt write failed'); END`)
 	}
 	response := callback(stage)
 	expected := fmt.Sprintf(`{"injectSteps":[{"ephemeralMessage":"Incoming X items: 1 unacknowledged; pull with %s inbox --identity '%s' --json\n"}]}`, flavor.Binary, member)
-	if f.name == "failed prompt" {
+	refused := f.name == "remembered later invocation" || f.name == "remembered pane process"
+	if f.remembered && hasTurn && !refused {
+		if !strings.HasPrefix(response, `{"injectSteps":[{"systemMessage":{"systemMessage":`) ||
+			!strings.Contains(response, "Incoming X items: 1 unacknowledged") {
+			t.Fatalf("resumed lifecycle context = %q", response)
+		}
+		expected = response // Compare the complete encoded context with Rust.
+	}
+	if f.name == "failed prompt" || f.name == "remembered resume with failed prompt" || refused {
 		expected = "{}"
 	}
 	if response != expected {
@@ -728,14 +748,15 @@ func (f agyAdoptionFixture) run(t *testing.T, ctx context.Context, world, execut
 	}
 	var rows string
 	if err := db.QueryRowContext(ctx, `SELECT json_array(
-		b.runtime_state,b.last_transition,b.observed_provider_session_id,CAST(b.runtime_pid AS TEXT)=?,
+		b.runtime_state,b.last_transition,b.observed_provider_session_id,COALESCE(CAST(b.runtime_pid AS TEXT)=?,0),
 		b.runtime_start_identity IS NOT NULL,b.launch_owner_pid,b.launch_owner_start_identity,
 		p.preferred_harness,p.channel,p.remembered_harness,p.runtime_mode,p.provider_session_id,
 		p.driver_state_version,json_remove(p.driver_state,'$.activity.pid','$.activity.start','$.activity.sinceMs',
 			'$.activity.lastActivityMs','$.observed.observedAtMs'),
 		COALESCE(json_extract(p.driver_state,'$.activity.pid')=b.runtime_pid AND
 			json_extract(p.driver_state,'$.activity.start')=b.runtime_start_identity,0),
-		(SELECT COUNT(*) FROM capture_batches),(SELECT COUNT(*) FROM capture_entries WHERE kind='input'))
+		(SELECT COUNT(*) FROM capture_batches WHERE id<>'prior'),(SELECT COUNT(*) FROM capture_entries WHERE kind='input'),
+		(SELECT closed_ms IS NOT NULL FROM capture_batches WHERE id='prior'),p.stale_at_ms,p.resume_pending_at_ms)
 		FROM bindings b JOIN identity_session_preferences p ON p.identity_id=b.identity_id`, ready).Scan(&rows); err != nil {
 		t.Fatal(err)
 	}
@@ -749,16 +770,41 @@ func (f agyAdoptionFixture) run(t *testing.T, ctx context.Context, world, execut
 	}
 	prefix := `["running","started","agy-fixture-session",1,1,null,null,` + string(pref) + "," + channel +
 		`,"agy","default","agy-fixture-session",`
-	suffix := "null,null,0,0,0]"
+	suffix := "null,null,0,0,0,null,null,null]"
 	if hasTurn {
 		inputs := 1
 		if f.name == "promptless" {
 			inputs = 0
 		}
-		suffix = fmt.Sprintf(`5,{"activity":{"session":"agy-fixture-session","state":"working","turn":null},"observed":{"model":"gemini-2.5-pro-high"}},1,1,%d]`, inputs)
+		suffix = fmt.Sprintf(`5,{"activity":{"session":"agy-fixture-session","state":"working","turn":null},"observed":{"model":"gemini-2.5-pro-high"}},1,1,%d,null,null,null]`, inputs)
+	}
+	if f.remembered {
+		prefix = `["running","resumed","agy-fixture-session",1,1,null,null,"agy",` + channel +
+			`,"agy","default","agy-fixture-session",`
+		switch {
+		case refused:
+			prefix = `["unknown",null,null,0,0,null,null,` + string(pref) + "," + channel +
+				`,"agy","default","agy-fixture-session",`
+			suffix = "null,null,0,0,0,0,1,2]"
+			if f.execPane {
+				suffix = "null,null,0,0,0,null,1,2]"
+			}
+		case hasTurn:
+			prefix = `["running","resumed","agy-fixture-session",1,1,null,null,"agy",null,"agy","default","agy-fixture-session",`
+			suffix = `5,{"model":"gemini-2.5-pro-high","activity":{"session":"agy-fixture-session","state":"working","turn":null},"observed":{"model":"gemini-2.5-pro-high"}},1,1,1,1,null,null]`
+		default:
+			suffix = `5,{"model":"gemini-2.5-pro-high","observed":{"model":"gemini-2.5-pro-high"}},0,0,0,1,null,null]`
+		}
 	}
 	if rows != prefix+suffix {
 		t.Fatalf("adopted rows = %s, want %s", rows, prefix+suffix)
+	}
+	if f.remembered && hasTurn && !refused {
+		replay := callback("adopt-repeat")
+		if !strings.HasPrefix(replay, `{"injectSteps":[{"ephemeralMessage":`) {
+			t.Fatalf("already admitted prompt returned %q", replay)
+		}
+		return response + "\n" + rows + "\n" + replay
 	}
 	return response + "\n" + rows
 }

@@ -1798,7 +1798,17 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   accepts stored pane-start drift with an intact marker; Go refuses.**
   `TestPrivateAgyInitialPromptAdoptionMatchesNative` pins both stored outcomes
   with the same private child fixture and unchanged marker.
-  Remembered-session prompt fallback and sampling remain open.
+  First PreInvocation on an exact default unowned tmux binding with a
+  current matching remembered Agy session follows native
+  `observe_bound_main_event_with` into the Resumed lifecycle writer.
+  It reuses the independent movable-child proof and full binding/preference
+  fence, then commits prompt activity against the admitted reread before
+  emitting lifecycle system context. The same paired fixture pins preference
+  reselection, stale and pending clearing, closure of a previous batch,
+  rollback of the prompt alone, and ordinary context on replay. A later
+  invocation or pane process cannot admit the session. Native refusal
+  diagnostics and their housekeeping, incumbent replacement, other hosts
+  and sampling remain open.
   Ordinary Stop now queues bounded supplied text and model for an exact
   unowned running Agy tmux binding using the native selection fence.
   `TestPrivateAgyStartupMatchesNative` pairs the empty provider output,

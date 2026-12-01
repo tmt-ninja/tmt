@@ -550,3 +550,56 @@ func TestAgyPaneStopCaptureRequiresIndependentExactSelection(t *testing.T) {
 	owned.Owner = *owned.Expected.Session.LaunchOwner
 	refused(owned)
 }
+
+// Native observe_bound_main_event_with falls back only for a matching current
+// remembered session, under the same binding and preference CAS as startup.
+func TestAgyRememberedPromptRefusesDriftWithoutWrites(t *testing.T) {
+	parallelStorageFixture(t)
+	const remembered = `INSERT INTO identity_session_preferences(identity_id,preferred_harness,remembered_harness,runtime_mode,provider_session_id)
+		SELECT identity_id,'agy','agy','default','same-session' FROM bindings`
+	const retained = `INSERT INTO identity_resume_records(identity_id,harness,runtime_mode,provider_session_id)
+		SELECT identity_id,'agy','default','same-session' FROM bindings`
+	for _, tc := range []struct {
+		name, selection, drift, callbackSession string
+	}{
+		{name: "foreign session", selection: remembered, callbackSession: "foreign"},
+		{name: "retained only", selection: retained},
+		{name: "binding drift", selection: remembered, drift: "UPDATE bindings SET pane_incarnation='replaced'"},
+		{name: "current preference drift", selection: remembered, drift: "UPDATE identity_session_preferences SET channel=1"},
+		{name: "retained preference drift", selection: remembered, drift: `INSERT INTO identity_resume_records(identity_id,harness,runtime_mode,provider_session_id)
+			SELECT identity_id,'codex','embedded','other-session' FROM bindings`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			store, key := piHookFixture(t)
+			editResumeFixture(t, store, tc.selection)
+			var target *ports.AgyHookTarget
+			err := store.Read(t.Context(), func(tx ports.StoreTx) error {
+				var err error
+				target, err = tx.Bindings().ReadAgyHookTarget(key)
+				return err
+			})
+			if err != nil || target == nil {
+				t.Fatalf("remembered prompt target = %+v: %v", target, err)
+			}
+			if tc.drift != "" {
+				editResumeFixture(t, store, tc.drift)
+			}
+			session := tc.callbackSession
+			if session == "" {
+				session = "same-session"
+			}
+			before, cursor := agyStartupRows(t, store), roomFixtureCursor(t, store)
+			writeBindingTest(t, store, func(tx ports.StoreTx) error {
+				ok, err := tx.Bindings().ObserveAgyStartup(ports.AgyStartupObservation{
+					Target: *target, FirstPreInvocation: true, Session: session, ObservedAtMs: 10000,
+					Runtime: core.ProcessIncarnation{PID: 120, StartIdentity: "agy-runtime"},
+				})
+				requireBindingChange(t, ok, err, false)
+				return nil
+			})
+			if after := agyStartupRows(t, store); after != before || roomFixtureCursor(t, store) != cursor {
+				t.Fatalf("refused remembered prompt changed durable rows: %s, prior %s", after, before)
+			}
+		})
+	}
+}
