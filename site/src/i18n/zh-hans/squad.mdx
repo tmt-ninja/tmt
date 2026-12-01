@@ -1,6 +1,6 @@
 ---
 source: site/src/chapters/squad.mdx
-sourceRevision: 2feb91e47e61975e5ef52066810803fdb0d4bb99
+sourceRevision: edd0df2126128ca45bc128890ee5fef0795df336
 title: Ops：lead、成员与工作区
 ---
 
@@ -27,6 +27,8 @@ $ tmt ops ui
 选择 lead 时，也会提供将当前 Ops leads 发布到 Core orchestration 设置的选项。请单独审阅并确认该预览；拒绝发布不会撤销 squad 的变更。看板的 **New member** 表单可在你审阅命令后，通过可用的 host 启动 agent。使用 `squad add` 加入现有成员不会启动它。
 
 Ops 看板使用你配置的用户身份。`tmt ops squad me` 显示该身份；`tmt ops squad me ben` 设置的全局名称与 `tmt config set user.name ben --global` 相同。这与哪个 agent 担任 squad lead 无关。
+
+在 Agents 中按 `m` 选中要移动的成员。用方向键选择位置或 squad，跨 squad 移动需先查看预览再应用。在 squad 行按 `x` 可预览删除。确认后，agent 移入 Common pool 并继续运行。
 
 <Mdx.h3 id="the-workspace">工作区</Mdx.h3>
 
@@ -67,13 +69,17 @@ Activity 没有对话窗格。它依次排列用量与额度、agent 用量表�
 
 Digest 行以 `● on` 或 `○ off` 显示全局开关，近期没有 tick 时会显示警告。其中的 `all` 行是只读的：请用 `tmt digest global` 更改全局开关，或选择某个 agent 设置它的 Digest 模式。
 
+在 Agents 中，点击保留消息指示可查看该成员的 Digest 批次。条数、最早一条的等待时间和下一批时间取决于当前观测数据。
+
 <Mdx.h3 id="talk-without-losing-your-place">对话不中断工作位置</Mdx.h3>
 
 在输入框按 Enter 发送消息。Alt+Enter 或 Ctrl+J 插入换行；终端支持增强按键回报时，也可用 Shift+Enter。Esc 离开编辑器并保留草稿。切换视图不会丢失草稿，但重启看板会清除草稿。
 
 阅读较早的输出会暂停自动跟随。**Jump to latest** 或 End 可回到最新消息。回复与窗格输出会分别标注。若送达状态不确定，请先检查请求再决定是否重发。
 
-在 Talk 提交 `!command`，可在该成员已验证的目录中运行 shell 命令。`!!` 是别名。输出实时显示在 **Run command** 中，绝不会附加到下一条消息。对话记录中命令的 **Run…** 操作会打开同一窗口并填入命令；执行前请检查目标。
+在 Talk 中提交 `!command` 可在该成员经过验证的目录中运行 shell 命令。`!!` 是别名。输出实时显示在 **Run command** 中。运行结束后按 `s`，将命令、状态和捕获的最后最多 200 行输出作为单独的 Talk 消息发送给原成员。草稿留在编辑器中。命令的 **Run…** 操作会打开同一窗口并填入命令。
+
+在一对一 Talk 中，可在撰写时选择 **Keep reply**，或按 `K` 选择已有回复。在支持该功能的 Core 上，保留的回复可在该成员的 Talk 视图中查看。
 
 成员有待回答的提供方表单时，会显示 **◆ form**。按 `f` 或选择 **Answer form**，可回答 Core 支持的完整表单。只有人可以回答这些表单。被截断、过时或只能在终端回答的表单保持只读；终端专用表单请到成员的终端回答。发送未获确认时，请先在该终端检查；Ops 不会重发。
 
@@ -124,6 +130,8 @@ Activity 的 **Est. ctx avoided** 是通过批处理省下多少上下文输入�
 
 浏览器的 Digest 页面提供额度可持续时间预测、按模型和 seat 划分的 **Usage share**，以及用量趋势。预测根据近期读数推算到重置时间，并非保证。API 等价费用使用带生效日期的标价，分别计算未缓存输入、缓存读取、缓存写入和输出。缺少价格的数据保持不可用，不完整的估算会标为下限。这些数字与订阅额度及账单不同。运行 `tmt digest usage report --since 7d --json` 可从命令行读取报告。
 
+要从最近 32 天内的某一时刻起查看按计费提供方划分的标价折算金额，请运行 `tmt digest usage report --from <RFC3339> --json`。报告会标记覆盖不完整的情况，无法为观测数据定价时，合计金额保持不可用。
+
 <Mdx.h3 id="make-it-yours">按你的方式配置</Mdx.h3>
 
 按 `,` 打开 Settings。**New member** 以及成员与 squad 的编辑表单会让你在应用前查看准备执行的命令或变更。
@@ -136,6 +144,8 @@ $ tmt ops squad config show --squad product
 `}</Cmd>
 
 重复指定 `--squad` 可限制本次看板会话的范围，不会改写已保存的隐藏 squad 设置。命名的 `--view` 各自保留目的地、选中项、搜索与窗格布局。**Reset view** 清除此视图层，不会移除 squad 成员或其工作。原地重新加载会保留当前视图与位置。
+
+在线数旁的终端标签显示终端和返回键。点击可查看或修改 Terminal keys。如果尚未配置，首次启动时会提示设置。
 
 <Mdx.h3 id="layout-rows-lines-and-panes">布局：行、显示行与窗格</Mdx.h3>
 

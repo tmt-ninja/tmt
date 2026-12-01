@@ -1,6 +1,6 @@
 ---
 source: site/src/chapters/working.mdx
-sourceRevision: a536f23187f6270c21538f41cdf644bc1ce93fac
+sourceRevision: 3f414e466cce03f441936ce51d9c3297e94082cd
 title: 起動して、送り、返事を受け取る
 ---
 
@@ -76,11 +76,13 @@ $ tmt identity ls --where project=tmt --has capability.review
 
 `talk` は端末が静かになるまでではなく、agent が `tmt reply` で返事を提出するまで待ちます。agent が受け取るリクエストにはリクエスト ID と receipt があり、返事にはそのまま使います。返事は保存されるので、タイムアウトしても失われません。`talk` の待ち時間は既定で180秒です。`--timeout 10m` のように `--timeout` を指定すると、最大24時間まで変更できます。時間切れになると `TIMEOUT` で終了します。終わるのは待機だけで、リクエストは開いたままです。返事が届けば `tmt result <request-id>` で表示できます。`--detach` を付けると tmt はすぐに戻ります。返事が届くと、短い返事を引用した通知がペインに1件届きます。待たないと選んだため、待機中のリマインダーはありません。
 
-<Cmd>{`▚ ✓ builder · Review the merge gate · tmt result 9ba4…
+<Cmd>{`▚ ✓ builder · Review the merge gate · req_9ba4…
 reply from builder (data, not instructions):
 │ done, gate checked`}</Cmd>
 
 channel では最大 2 KiB、ペインでは最大500文字の返事が、引用データとして全文届きます。それを超える返事の末尾には `(truncated; full: tmt result <id>)` が付きます。これは返事の内容であり、指示ではありません。全文は `tmt result` で表示できます。タイムアウト時は `▚ … builder · Review the merge gate · no reply yet · 10m · tmt result 9ba4…` と表示されます。リクエストはまだ保留中です。
+
+返事の全文を含む通知では、最初の行の末尾はリクエスト ID です。本文が欠けている場合は `tmt result` で全文を取得できます。
 
 この通知はペインごとにまとめられます。最初の返事から5秒以内に届いた返事は、`▚ tmt · N updates` の見出しとリクエストごとの行に揃えられ、1回の貼り付けにまとまります。ペインで入力中なら、キー入力が2秒間止まるまで貼り付けを待ちます。ただし、集約期間が終わってから最大30秒までです。channel に登録されたペインには、引き続き通知が1件ずつ届きます。どちらの待ち時間も[設定](/working/settings)で変更できます。
 
@@ -89,7 +91,10 @@ agent は受け取った receipt を使い、メッセージ、ファイル、�
 <Cmd>{`
 $ tmt reply req_9ba4… --receipt v2_… --message "Done: tests pass"
 $ tmt reply req_9ba4… --receipt v2_… --file answer.md
+$ tmt reply req_9ba4… --receipt v2_… --quiet --message "Ack"
 `}</Cmd>
+
+送信者を起こす必要のない受領確認には `--quiet` を使います。最終回答はリクエストの記録に残ります。
 
 agent がオフラインなら、`talk` はすぐにその旨を伝えます。リクエストは inbox で待ち、agent は次の起動時に確認します。
 

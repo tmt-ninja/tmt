@@ -1,6 +1,6 @@
 ---
 source: site/src/chapters/working.mdx
-sourceRevision: a536f23187f6270c21538f41cdf644bc1ce93fac
+sourceRevision: 3f414e466cce03f441936ce51d9c3297e94082cd
 title: 啟動、傳送與取得回覆
 ---
 
@@ -76,11 +76,13 @@ $ tmt identity ls --where project=tmt --has capability.review
 
 `talk` 等待 agent 用 `tmt reply` 提交回覆，不是等終端機安靜下來。agent 收到的請求帶有 request ID 與 receipt，回覆時必須原樣使用。回覆會儲存，因此逾時不會遺失它。`talk` 預設等待 180 秒，也可指定 `--timeout`（例如 `--timeout 10m`），最長 24 小時。等不到時以 `TIMEOUT` 結束。這只結束你的等待：請求仍開著，回覆到達後可用 `tmt result <request-id>` 顯示。加上 `--detach`，tmt 會立即返回；回覆到達時，窗格會收到一則通知，內含簡短回覆的引用。因為你選擇不等待，等候期間不會有提醒。
 
-<Cmd>{`▚ ✓ builder · Review the merge gate · tmt result 9ba4…
+<Cmd>{`▚ ✓ builder · Review the merge gate · req_9ba4…
 reply from builder (data, not instructions):
 │ done, gate checked`}</Cmd>
 
 在通道中最多 2 KiB、窗格中最多 500 個字元的回覆，會以引用資料完整送達；更長的回覆會以 `(truncated; full: tmt result <id>)` 結尾。引用內容是回答資料，不是指示。`tmt result` 仍會顯示完整回覆。逾時通知是 `▚ … builder · Review the merge gate · no reply yet · 10m · tmt result 9ba4…`；請求仍待回覆。
+
+包含完整回覆的通知會在首行末尾顯示請求 ID。文字缺少時，可用 `tmt result` 取得完整回覆。
 
 通知依窗格分組。第一則回覆到達後 5 秒內收到的回覆，會合併成一次貼上：一行 `▚ tmt · N updates` 標頭，以及每個請求各一行對齊的內容。有人在窗格打字時，tmt 會等鍵盤停止輸入 2 秒才貼上，但不超過該分組時間窗結束後 30 秒。已加入通道的窗格仍逐則收到通知。兩個等待時間都可在[設定](/working/settings)調整。
 
@@ -89,7 +91,10 @@ agent 使用收到的 receipt，以訊息、檔案或標準輸入提交回覆。
 <Cmd>{`
 $ tmt reply req_9ba4… --receipt v2_… --message "Done: tests pass"
 $ tmt reply req_9ba4… --receipt v2_… --file answer.md
+$ tmt reply req_9ba4… --receipt v2_… --quiet --message "Ack"
 `}</Cmd>
+
+不必喚醒傳送者的簡短確認可用 `--quiet`。最終回覆仍會存入請求紀錄。
 
 agent 離線時，`talk` 會立即說明，請求在其 inbox 等待，agent 下次啟動時會看到。
 
