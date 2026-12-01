@@ -925,6 +925,106 @@ for (const [width, theme, headings] of [
     await expect(discussion.getByText('Comment on paragraph 1.', { exact: true })).toBeVisible();
   });
 
+for (const width of [1440, 1024, 390]) {
+  test(`structured rows share a stable comment measure at ${width}px`, async ({ page }) => {
+    const quote = 'Measure the release quote.';
+    await page.setViewportSize({ width, height: 900 });
+    if (width === 1024)
+      await page.addInitScript(() => localStorage.setItem('tmt:colab:outline-pin', 'pinned'));
+    await page.goto('/');
+    await run(page, 'mount', {
+      structuredOutline: true,
+      commentOnly: true,
+      commentMeasureQuote: quote,
+    });
+    const stage = page.locator('.structured-page-stage');
+    const paragraph = stage.locator(`[data-block-id="${id(102)}"]`);
+    await expect(paragraph).toContainText(quote);
+    await expect(page.locator('.tmt-side-rail')).toBeVisible();
+    if (width === 1024) {
+      const outline = page.getByRole('navigation', { name: 'Page outline' });
+      await expect(
+        outline.getByRole('button', { name: 'Unpin outline', exact: true }),
+      ).toBeVisible();
+    }
+    const rows = stage.locator('.tmt-block-doc-body > .tmt-block[data-kind]');
+    const measureRows = () =>
+      rows.evaluateAll((blocks) =>
+        blocks.map((block) => {
+          const box = block.getBoundingClientRect();
+          const style = getComputedStyle(block);
+          return {
+            id: (block as HTMLElement).dataset.blockId,
+            kind: (block as HTMLElement).dataset.kind,
+            start: box.left + parseFloat(style.borderLeftWidth) + parseFloat(style.paddingLeft),
+            end: box.right - parseFloat(style.borderRightWidth) - parseFloat(style.paddingRight),
+          };
+        }),
+      );
+    const measureQuote = () =>
+      paragraph.evaluate((block, exact) => {
+        const walker = document.createTreeWalker(block, NodeFilter.SHOW_TEXT);
+        for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+          const start = node.textContent?.indexOf(exact) ?? -1;
+          if (start < 0) continue;
+          const range = document.createRange();
+          range.setStart(node, start);
+          range.setEnd(node, start + exact.length);
+          const first = range.getClientRects()[0]!;
+          return { x: first.x, line: first.y - block.getBoundingClientRect().y };
+        }
+        throw new Error('The exact quote has no rendered line');
+      }, quote);
+    const before = await measureRows();
+    expect(new Set(before.map(({ kind }) => kind))).toEqual(
+      new Set(['text', 'heading', 'list-item', 'todo', 'question']),
+    );
+    const anchor = await measureQuote();
+    expect(anchor.line).toBeGreaterThan(24);
+    await paragraph.hover({ position: { x: 40, y: 12 } });
+    expect.soft(await measureRows(), 'hover preserves all row measures').toEqual(before);
+    expect.soft(await measureQuote(), 'hover preserves the anchored line').toEqual(anchor);
+
+    await run(page, 'seedStructuredDiscussion', { quote });
+    const marker = paragraph.getByRole('button', { name: 'Open comment 1', exact: true });
+    const fallbackBlock = stage.locator(`[data-block-id="${id(106)}"]`);
+    const fallback = fallbackBlock.getByRole('button', { name: 'Open comment 2', exact: true });
+    await expect(marker).toBeAttached();
+    await expect(fallback).toBeAttached();
+    const marked = await measureRows();
+    expect.soft(marked, 'adding markers preserves all row measures').toEqual(before);
+    const common = marked[0]!;
+    for (const row of marked) {
+      expect.soft(Math.abs(row.start - common.start), `${row.kind} start`).toBeLessThanOrEqual(0.5);
+      expect.soft(Math.abs(row.end - common.end), `${row.kind} end`).toBeLessThanOrEqual(0.5);
+    }
+    const markedQuote = await measureQuote();
+    expect.soft(markedQuote, 'adding a marker preserves the anchored line').toEqual(anchor);
+    const markerBox = (await marker.boundingBox())!;
+    const fallbackBox = (await fallback.boundingBox())!;
+    const quotedRow = (await paragraph.boundingBox())!;
+    const fallbackRow = (await fallbackBlock.boundingBox())!;
+    expect
+      .soft(Math.abs(markerBox.x - fallbackBox.x), 'markers share one lane')
+      .toBeLessThanOrEqual(1);
+    expect
+      .soft(markerBox.x, 'the lane is outside the text measure')
+      .toBeGreaterThanOrEqual(common.end);
+    expect
+      .soft(Math.abs(markerBox.y - quotedRow.y - markedQuote.line), 'quote line')
+      .toBeLessThanOrEqual(2);
+    expect
+      .soft(Math.abs(fallbackBox.y - fallbackRow.y), 'whole-block fallback')
+      .toBeLessThanOrEqual(2);
+
+    await run(page, 'seedStructuredDiscussion', { quote, resolved: true });
+    await expect(marker).toHaveCount(0);
+    await expect(fallback).toHaveCount(0);
+    expect(await measureRows(), 'resolving preserves all row measures').toEqual(before);
+    expect(await measureQuote(), 'resolving preserves the anchored line').toEqual(anchor);
+  });
+}
+
 // The column outline with its toggle lives below the wide breakpoint: from 901px the always-collapsed
 // side menu (#6997) turns it into the strip.
 for (const width of [900, 390])
