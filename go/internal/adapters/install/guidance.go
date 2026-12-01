@@ -189,7 +189,7 @@ func publishGuidanceDirectory(report *GuidanceReport, directory checkedGuidanceT
 			return err
 		}
 		target := filepath.Join(directory.directory, name)
-		changed, err := publishGuide(destination, name, filepath.Join(generation, name), true)
+		changed, err := publishGuide(destination, name, filepath.Join(generation, name), replaceGuideDirectory)
 		if err != nil {
 			return fmt.Errorf("Could not publish skill at %s: %w", target, err)
 		}
@@ -312,7 +312,19 @@ func replaceSkillRecord(state *os.Root, name string, body []byte) error {
 	return state.Rename(stage, name)
 }
 
-func publishGuide(directory *os.Root, name, source string, replaceDirectory bool) (bool, error) {
+type guidePublishMode uint8
+
+const (
+	replaceGuideLeaf guidePublishMode = iota
+	replaceGuideDirectory
+	linkAbsentGuide
+)
+
+func publishGuide(directory *os.Root, name, source string, mode guidePublishMode) (bool, error) {
+	if mode == linkAbsentGuide {
+		err := directory.Symlink(source, name)
+		return err == nil, err
+	}
 	if current, err := directory.Readlink(name); err == nil && current == source {
 		return false, nil
 	}
@@ -325,11 +337,67 @@ func publishGuide(directory *os.Root, name, source string, replaceDirectory bool
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return false, err
 	}
-	if err == nil && info.IsDir() && replaceDirectory {
+	if err == nil && info.IsDir() && mode == replaceGuideDirectory {
 		if err := directory.RemoveAll(name); err != nil {
 			return false, err
 		}
 	}
 	err = directory.Rename(stage, name)
 	return err == nil, err
+}
+
+// publishMissingSetupGuidance uses the same bundled generation, lock, intent
+// and link writer as setup, but the approved target must still be absent.
+func publishMissingSetupGuidance(root home.Root, guides []SetupUpgradeSkill) error {
+	source, err := skills.BundledSourceRoot(root)
+	if err != nil {
+		return err
+	}
+	for _, guide := range guides {
+		if !slices.Contains(skills.Names(), guide.Name) || !filepath.IsAbs(guide.Path) ||
+			filepath.Base(guide.Path) != guide.Name || !utf8.ValidString(guide.Path) ||
+			containsPath(guide.Path, source) || containsPath(source, guide.Path) {
+			return errors.New("New skill scope is not an absent bundled target.")
+		}
+	}
+	return withSkillInstallLock(root.Dir, func(state *os.Root, dir *os.File) error {
+		intent, err := readGuideIntent(dir)
+		if err != nil {
+			return err
+		}
+		targets := make([]string, 0, len(guides))
+		for _, guide := range guides {
+			parent, err := openUnlinkedSetupRoot(filepath.Dir(guide.Path))
+			if err == nil {
+				_, err = parent.Lstat(guide.Name)
+				parent.Close()
+				if err == nil {
+					return errors.New("A new provider skill target changed after approval; run setup again.")
+				}
+			}
+			if !errors.Is(err, fs.ErrNotExist) {
+				return err
+			}
+			targets = append(targets, guide.Path)
+		}
+		generation, err := skills.Install(root)
+		if err != nil {
+			return err
+		}
+		if err := rememberGuideIntent(state, intent, targets); err != nil {
+			return err
+		}
+		for _, guide := range guides {
+			parent, err := openOrCreateUnlinkedSetupRoot(filepath.Dir(guide.Path))
+			if err != nil {
+				return err
+			}
+			_, err = publishGuide(parent, guide.Name, filepath.Join(generation, guide.Name), linkAbsentGuide)
+			parent.Close()
+			if err != nil {
+				return err
+			}
+		}
+		return nil
+	})
 }

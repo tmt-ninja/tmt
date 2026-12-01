@@ -478,7 +478,7 @@ func publishOwnedSkill(item ownedTarget, source, assets string) (OwnedPublicatio
 		err = destination.Symlink(source, out.Name)
 		out.Changed = err == nil
 	} else {
-		out.Changed, err = publishGuide(destination, out.Name, source, false)
+		out.Changed, err = publishGuide(destination, out.Name, source, replaceGuideLeaf)
 	}
 	if err != nil {
 		message := fmt.Sprintf("Could not publish skill at %s: %v", out.Target, err)

@@ -2267,7 +2267,14 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   against a concurrent install. Skill-only offers reuse exact owned-skill
   settlement with no acquisition. Private injected archives pin those
   boundaries, interruption, and trial refusal.
-  Provider apply, worker emission and negotiation are pending.
+  Provider apply follows `guided/upgrade.rs::apply`. It freezes all provider
+  plans before the first write, keeps shared guide paths deduplicated, and
+  compares the selected scope with the frozen hooks and guide targets.
+  New guides use absent-only linking under the existing skill lock, and
+  hooks use the setup file and record writers with a before-byte check.
+  Private fake homes pin decline, drift, interruption, shared roots and
+  native outcome rows. Provider commands, mods and per-launch choices are
+  outside this scope. Worker emission and negotiation are pending.
   The installed worker shares explicit upgrade's owned-skill
   settlement, following `list_upgrade.rs` and `skills.rs::settle_publication`.
   It pins the elected executable and receipt and holds the product lock

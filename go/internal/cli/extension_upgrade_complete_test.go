@@ -18,6 +18,7 @@ import (
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/install"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/release"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime/usage"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/skills"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
@@ -800,5 +801,222 @@ func TestApplyCompleteProductOffersPrivate(t *testing.T) {
 				t.Fatal("product apply touched provider consent")
 			}
 		})
+	}
+}
+
+func TestApplyCompleteProviderOffersPrivate(t *testing.T) {
+	for _, tc := range []struct {
+		name, native, wantStatus string
+	}{
+		{name: "selected shared roots", wantStatus: "changed"},
+		{name: "declined", wantStatus: "consentRequired"},
+		{name: "drift", wantStatus: "failed"},
+		{name: "interrupted", wantStatus: "failed"},
+		{name: "native selected shared roots", native: os.Getenv("TMT_GO_PARITY_NATIVE"), wantStatus: "changed"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if tc.name == "native selected shared roots" && (!flavor.NativeCompatible || flavor.Trial || tc.native == "") {
+				t.Skip("private Rust oracle not configured")
+			}
+			world, err := filepath.EvalSymlinks(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Chdir(world)
+			env := installProviderFixture(t, world)
+			for _, key := range []string{"HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy"} {
+				env[key] = "http://127.0.0.1:1"
+			}
+			env["NO_PROXY"], env["no_proxy"] = "", ""
+			for key, value := range env {
+				t.Setenv(key, value)
+			}
+			prefix := env["PREFIX"]
+			root := home.Root{Dir: env["TMT_HOME"]}
+			marker := filepath.Join(world, "provider-ran")
+			write := func(path, text string, mode os.FileMode) {
+				t.Helper()
+				if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(path, []byte(text), mode); err != nil {
+					t.Fatal(err)
+				}
+			}
+			for _, name := range []string{"claude", "codex", "gemini"} {
+				write(filepath.Join(env["PATH"], name), fmt.Sprintf("#!/bin/sh\n: > %q\nexit 99\n", marker), 0755)
+			}
+			claude := filepath.Join(env["CLAUDE_CONFIG_DIR"], "settings.json")
+			codex := filepath.Join(env["CODEX_HOME"], "hooks.json")
+			const settings = "{\"permissions\":{\"allow\":[\"Bash\"]}}\n"
+			write(claude, settings, 0600)
+			write(codex, "{}\n", 0600)
+			credential := filepath.Join(env["CLAUDE_CONFIG_DIR"], "auth.json")
+			const fakeCredential = "synthetic fixture; unrelated to hooks"
+			write(credential, fakeCredential, 0600)
+			plan := decodeCompleteExtensionUpgradePlan([]byte(completePlanFixture(emptyExtensionPlan, "", "")))
+			plan.wire = nil
+			plan.providers = prepareCompleteExtensionProviders(root, prefix)
+			if len(plan.providers) != 2 || plan.providers[0]["provider"] != "claude" ||
+				plan.providers[1]["provider"] != "codex" || len(plan.providers[1]["skills"].([]any)) != 2 {
+				t.Fatalf("shared guide scope was duplicated or omitted: %+v", plan.providers)
+			}
+			if tc.name == "declined" {
+				plan = plan.withDefaults(true)
+			}
+			if tc.name == "drift" {
+				write(claude, "{\"newSettings\":true}\n", 0600)
+				write(codex, "{\"newSettings\":true}\n", 0600)
+			}
+
+			_, _, expected := plan.orderedRows()
+			for i, row := range expected {
+				if tc.wantStatus == "failed" {
+					message := "Provider scope changed after approval; review setup again."
+					if tc.name == "interrupted" {
+						message = "Setup interrupted; no later provider was changed."
+					}
+					expected[i] = failedCompleteProvider(row, message)
+				} else {
+					row.set("status", tc.wantStatus)
+				}
+			}
+			want, err := jsonv2.Marshal(expected)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			before := snapshotInstallFixture(t, world)
+			if tc.native != "" {
+				executable, err := os.ReadFile(tc.native)
+				if err != nil {
+					t.Fatal(err)
+				}
+				launcher := writeExtensionPlanRelease(t, prefix, "cli", flavor.Binary, "", executable)
+				environment := tmuxtest.GuardEnv()
+				for key, value := range env {
+					environment = append(environment, key+"="+value)
+				}
+				wire, err := encodeCompleteExtensionUpgradePlan(plan)
+				if err != nil {
+					t.Fatal(err)
+				}
+				result, err := clitest.RunSpec(t.Context(), ports.ProcessSpec{
+					Path: launcher, Dir: world, Env: environment,
+					Args: []string{"__native-upgrade-extensions", "--complete", "--yes", "--json"}, Stdin: wire,
+					Timeout: 8 * time.Second, MaxOut: extensionUpgradePlanLimit,
+				})
+				var doc struct {
+					Providers   json.RawMessage
+					Interrupted bool
+				}
+				if err != nil || result.ExitCode != 0 || result.Truncated ||
+					json.Unmarshal(result.Stdout, &doc) != nil || doc.Interrupted || string(doc.Providers) != string(want) {
+					t.Fatalf("native apply = %s %s (%v, exit %d), want providers %s", result.Stdout, result.Stderr, err, result.ExitCode, want)
+				}
+			} else {
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				if tc.name == "interrupted" {
+					cancel()
+				}
+				rows, interrupted, err := applyCompleteProviderOffers(ctx, root, prefix, plan)
+				if flavor.Trial {
+					if !errors.Is(err, install.ErrTrialInstallation) || rows != nil || interrupted ||
+						!reflect.DeepEqual(before, snapshotInstallFixture(t, world)) {
+						t.Fatalf("trial apply changed files or returned an effect: %v %t %v", rows, interrupted, err)
+					}
+					return
+				}
+				got, encodeErr := jsonv2.Marshal(rows)
+				if err != nil || encodeErr != nil || interrupted != (tc.name == "interrupted") || string(got) != string(want) {
+					t.Fatalf("Go apply = %s (interrupted=%t, %v, %v), want %s", got, interrupted, err, encodeErr, want)
+				}
+			}
+			if tc.wantStatus != "changed" {
+				if !reflect.DeepEqual(before, snapshotInstallFixture(t, world)) {
+					t.Fatal("refused provider apply changed the fixture")
+				}
+				return
+			}
+			for i, path := range []string{claude, codex} {
+				body, err := os.ReadFile(path)
+				hook := plan.providers[i]["hooks"].([]any)[0].(map[string]any)
+				if err != nil || fmt.Sprintf("%x", sha256.Sum256(body)) != hook["after"] {
+					t.Fatalf("settings do not match the approved bytes: %s (%v)", path, err)
+				}
+			}
+			record, err := usage.ReadSetupRecord(root)
+			if err != nil || len(record.Hooks) != 2 || len(record.PerLaunch) != 0 {
+				t.Fatalf("setup record = %+v (%v)", record, err)
+			}
+			for i, hook := range record.Hooks {
+				want := plan.providers[i]["hooks"].([]any)[0].(map[string]any)
+				if hook.Settings != want["path"] || hook.Launcher != want["launcher"] || hook.Usage == nil || !*hook.Usage {
+					t.Fatalf("setup record did not preserve approved scope: %+v", hook)
+				}
+			}
+			for _, row := range plan.providers {
+				for _, item := range row["skills"].([]any) {
+					path := item.(map[string]any)["path"].(string)
+					if info, err := os.Lstat(path); err != nil || info.Mode()&os.ModeSymlink == 0 {
+						t.Fatalf("approved guide not linked: %s (%v)", path, err)
+					}
+				}
+			}
+			body, err := os.ReadFile(credential)
+			if err != nil || string(body) != fakeCredential {
+				t.Fatal("unrelated file changed")
+			}
+			for _, path := range []string{marker, filepath.Join(env["CLAUDE_CONFIG_DIR"], "skills", "tmt-allowance")} {
+				if _, err := os.Lstat(path); !os.IsNotExist(err) {
+					t.Fatalf("unexpected provider execution or mod: %s (%v)", path, err)
+				}
+			}
+		})
+	}
+}
+
+func TestFrozenProviderApplyPreservesLateGuide(t *testing.T) {
+	if flavor.Trial {
+		t.Skip("trial refuses provider apply before publication")
+	}
+	world, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(world)
+	env := installProviderFixture(t, world)
+	for name, value := range env {
+		t.Setenv(name, value)
+	}
+	// Config-only Gemini offers the shared guide targets without hooks.
+	if err := os.Mkdir(filepath.Join(env["HOME"], ".gemini"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	root := home.Root{Dir: env["TMT_HOME"]}
+	plans, err := install.ReadSetupUpgradePlans(root, env["PREFIX"])
+	if err != nil || len(plans) != 1 || len(plans[0].Offer.Skills) != 2 || len(plans[0].Offer.Hooks) != 0 {
+		t.Fatalf("frozen provider plan: %+v (%v)", plans, err)
+	}
+	conflict := plans[0].Offer.Skills[1].Path
+	if err := os.MkdirAll(conflict, 0700); err != nil {
+		t.Fatal(err)
+	}
+	foreign := filepath.Join(conflict, "SKILL.md")
+	if err := os.WriteFile(foreign, []byte("foreign guide"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	err = plans[0].Apply(t.Context())
+	body, readErr := os.ReadFile(foreign)
+	if err == nil || !strings.Contains(err.Error(), "A new provider skill target changed after approval") ||
+		readErr != nil || string(body) != "foreign guide" {
+		t.Fatalf("late target = %q (%v), apply %v", body, readErr, err)
+	}
+	for _, missing := range []string{plans[0].Offer.Skills[0].Path, filepath.Join(root.Dir, "skill-installations.json"),
+		filepath.Join(root.Dir, "skill-assets")} {
+		if _, err := os.Lstat(missing); !os.IsNotExist(err) {
+			t.Fatalf("conflicted scope published %s (%v)", missing, err)
+		}
 	}
 }

@@ -98,7 +98,7 @@ func retireFormerEntry(state *os.Root, root home.Root, path, assetRoot, current,
 	changed := false
 	priorSource, _ := resolveExistingAncestors(absoluteFrom(directoryPath, prior))
 	if priorSource != current {
-		changed, err = publishGuide(directory, main, current, false)
+		changed, err = publishGuide(directory, main, current, replaceGuideLeaf)
 		if err != nil {
 			return retained, "", err
 		}

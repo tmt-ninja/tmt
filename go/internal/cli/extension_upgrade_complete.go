@@ -105,29 +105,94 @@ func prepareCompleteExtensionProviders(root home.Root, prefix string) []map[stri
 	}
 	rows := make([]map[string]any, 0, len(offers))
 	for _, offer := range offers {
-		pending := offer.Status == "pending"
-		row := map[string]any{"provider": offer.Provider, "status": offer.Status, "selected": pending, "hint": offer.Hint}
-		if pending {
-			guidance := make([]any, 0, len(offer.Skills))
-			for _, skill := range offer.Skills {
-				guidance = append(guidance, map[string]any{"name": skill.Name, "path": skill.Path})
-			}
-			hooks := make([]any, 0, len(offer.Hooks))
-			for _, hook := range offer.Hooks {
-				var before any
-				if hook.Before != nil {
-					before = *hook.Before
-				}
-				hooks = append(hooks, map[string]any{"path": hook.Path, "launcher": hook.Launcher,
-					"before": before, "after": hook.After, "events": hook.Events, "usage": hook.Usage})
-			}
-			row["skills"], row["hooks"] = guidance, hooks
-		} else {
-			row["message"] = offer.Message
-		}
-		rows = append(rows, row)
+		rows = append(rows, completeExtensionProviderRow(offer))
 	}
 	return rows
+}
+
+func completeExtensionProviderRow(offer install.SetupUpgradeOffer) map[string]any {
+	pending := offer.Status == "pending"
+	row := map[string]any{"provider": offer.Provider, "status": offer.Status, "selected": pending, "hint": offer.Hint}
+	if pending {
+		guidance := make([]any, 0, len(offer.Skills))
+		for _, skill := range offer.Skills {
+			guidance = append(guidance, map[string]any{"name": skill.Name, "path": skill.Path})
+		}
+		hooks := make([]any, 0, len(offer.Hooks))
+		for _, hook := range offer.Hooks {
+			var before any
+			if hook.Before != nil {
+				before = *hook.Before
+			}
+			hooks = append(hooks, map[string]any{"path": hook.Path, "launcher": hook.Launcher,
+				"before": before, "after": hook.After, "events": hook.Events, "usage": hook.Usage})
+		}
+		row["skills"], row["hooks"] = guidance, hooks
+	} else {
+		row["message"] = offer.Message
+	}
+	return row
+}
+
+// applyCompleteProviderOffers follows guided/upgrade.rs::apply. An independent
+// snapshot supplies every write plan before an approved scope is published.
+func applyCompleteProviderOffers(ctx context.Context, root home.Root, prefix string,
+	approved *completeExtensionUpgradePlan) ([]orderedCompleteObject, bool, error) {
+	if flavor.Trial {
+		return nil, false, install.ErrTrialInstallation
+	}
+	rows := orderedCompleteOffers(approved.providers, approved.wire["providers"], "provider",
+		"provider", "status", "selected", "skills", "hooks", "message", "hint")
+	if !slices.ContainsFunc(rows, func(row orderedCompleteObject) bool { return row.get("selected") == true }) {
+		for _, row := range rows {
+			row.requireConsent()
+		}
+		return rows, false, nil
+	}
+	current, err := install.ReadSetupUpgradePlans(root, prefix)
+	if err != nil {
+		for i, row := range rows {
+			rows[i] = failedCompleteProvider(row, err.Error())
+		}
+		return rows, false, nil
+	}
+
+	interrupted := false
+	for i, row := range rows {
+		if row.get("selected") != true || row.get("status") != "pending" {
+			row.requireConsent()
+			continue
+		}
+		interrupted = interrupted || ctx.Err() != nil
+		if interrupted {
+			rows[i] = failedCompleteProvider(row, "Setup interrupted; no later provider was changed.")
+			continue
+		}
+		index := slices.IndexFunc(current, func(plan install.SetupUpgradePlan) bool {
+			return plan.Offer.Provider == row.get("provider")
+		})
+		if index < 0 || !equalCompleteScopeFields(approved.providers[i], completeExtensionProviderRow(current[index].Offer),
+			"provider", "status", "skills", "hooks") {
+			rows[i] = failedCompleteProvider(row, "Provider scope changed after approval; review setup again.")
+			continue
+		}
+		frozen := current[index]
+		current = slices.Delete(current, index, index+1)
+		if err := frozen.Apply(ctx); err != nil {
+			interrupted = errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)
+			rows[i] = failedCompleteProvider(row, err.Error())
+			continue
+		}
+		row.set("status", "changed")
+	}
+	return rows, interrupted || ctx.Err() != nil, nil
+}
+
+func failedCompleteProvider(row orderedCompleteObject, message string) orderedCompleteObject {
+	return orderedCompleteObject{
+		{"provider", row.get("provider")}, {"status", "failed"}, {"selected", row.get("selected")},
+		{"message", message}, {"hint", row.get("hint")},
+	}
 }
 
 // decodeCompleteExtensionUpgradePlan follows upgrade_all/complete.rs::Plan::parse.

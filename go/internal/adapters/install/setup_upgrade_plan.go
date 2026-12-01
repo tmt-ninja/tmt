@@ -1,6 +1,7 @@
 package install
 
 import (
+	"context"
 	"crypto/sha256"
 	"errors"
 	"fmt"
@@ -8,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime/usage"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/skills"
@@ -33,11 +35,34 @@ type SetupUpgradeHook struct {
 	Usage                         bool
 }
 
+// SetupUpgradePlan holds an independently observed provider scope and the
+// exact local inputs to publish if its offer still matches approval.
+type SetupUpgradePlan struct {
+	Offer  SetupUpgradeOffer
+	root   home.Root
+	hook   *SetupPlan
+	guides []SetupUpgradeSkill
+}
+
 var occupiedUpgradeSkill = errors.New("An unrecorded provider skill target is occupied; review setup manually.")
 
 // ReadSetupUpgradeOffers mirrors guided/upgrade.rs::plans_with for new scope.
 // It uses filesystem-only detection and never invokes a provider or publishes.
 func ReadSetupUpgradeOffers(root home.Root, prefix string) ([]SetupUpgradeOffer, error) {
+	plans, err := ReadSetupUpgradePlans(root, prefix)
+	if err != nil {
+		return nil, err
+	}
+	offers := make([]SetupUpgradeOffer, 0, len(plans))
+	for _, plan := range plans {
+		offers = append(offers, plan.Offer)
+	}
+	return offers, nil
+}
+
+// ReadSetupUpgradePlans freezes the whole inventory in native provider order.
+// Each shared guide path is allocated at most once before any apply.
+func ReadSetupUpgradePlans(root home.Root, prefix string) ([]SetupUpgradePlan, error) {
 	userHome, err := invoke.UserHomeDir()
 	if err != nil {
 		return nil, err
@@ -67,29 +92,31 @@ func ReadSetupUpgradeOffers(root home.Root, prefix string) ([]SetupUpgradeOffer,
 	providers, _ := providerGuidanceTargets(userHome, cwd, invoke.Getenv)
 	path := filepath.SplitList(invoke.Getenv("PATH"))
 	seen := make(map[string]bool)
-	var offers []SetupUpgradeOffer
+	var plans []SetupUpgradePlan
 	for _, provider := range providers {
-		offer := SetupUpgradeOffer{Provider: provider.agent, Hint: "tmt setup"}
+		plan := SetupUpgradePlan{root: root, Offer: SetupUpgradeOffer{Provider: provider.agent, Hint: "tmt setup"}}
+		offer := &plan.Offer
 		executable := findProviderCommand(cwd, path, provider.agent)
 		switch {
 		case executable != "" && !invoke.IsExecutable(executable):
 			offer.Status, offer.Message = "skipped", "it is not executable"
-			offers = append(offers, offer)
+			plans = append(plans, plan)
 			continue
 		case executable == "" && !setupProviderConfigExists(provider):
 			continue
 		}
 		var err error
+		var hook *SetupPlan
 		if executable != "" && provider.settings != "" {
 			offer.Hint += " " + provider.agent
-			offer.Hooks, err = readUpgradeHookScope(provider, launcher, record.Hooks)
+			offer.Hooks, hook, err = readUpgradeHookScope(root, provider, launcher, record.Hooks)
 		}
 		if err == nil {
 			offer.Skills, err = readUpgradeSkillScope(provider.directory, source, registered)
 		}
 		if err != nil {
 			offer.Status, offer.Message = "needsApproval", err.Error()
-			offers = append(offers, offer)
+			plans = append(plans, plan)
 			continue
 		}
 		offer.Skills = slices.DeleteFunc(offer.Skills, func(skill SetupUpgradeSkill) bool {
@@ -99,10 +126,11 @@ func ReadSetupUpgradeOffers(root home.Root, prefix string) ([]SetupUpgradeOffer,
 		})
 		if len(offer.Skills) != 0 || len(offer.Hooks) != 0 {
 			offer.Status = "pending"
-			offers = append(offers, offer)
+			plan.guides, plan.hook = slices.Clone(offer.Skills), hook
+			plans = append(plans, plan)
 		}
 	}
-	return offers, nil
+	return plans, nil
 }
 
 func setupProviderConfigExists(provider guidanceProvider) bool {
@@ -144,17 +172,24 @@ func readUpgradeSkillScope(directory, source string, registered []string) ([]Set
 	return missing, nil
 }
 
-func readUpgradeHookScope(provider guidanceProvider, launcher string, recorded []usage.SetupHookConsent) ([]SetupUpgradeHook, error) {
+func readUpgradeHookScope(root home.Root, provider guidanceProvider, launcher string, recorded []usage.SetupHookConsent) ([]SetupUpgradeHook, *SetupPlan, error) {
+	parent, err := openUnlinkedSetupRoot(filepath.Dir(provider.settings))
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return nil, nil, err
+	}
+	if parent != nil {
+		parent.Close()
+	}
 	// Native Agy allows a linked hooks file. An automatic offer may inspect
 	// linked hooks.json only, leaving other targets for explicit setup review.
-	before, target, err := readSetupSettingsForTarget(provider, func(target string) error {
+	before, target, err := readUpgradeSetupSettings(provider, func(target string) error {
 		if filepath.Base(target) != setupSettingsName(provider.agent) {
 			return errors.New("The linked settings target is outside the upgrade preview scope; review setup manually.")
 		}
 		return nil
 	})
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	saved := slices.IndexFunc(recorded, func(entry usage.SetupHookConsent) bool {
 		return entry.Driver == provider.agent && entry.Settings == provider.settings
@@ -162,12 +197,13 @@ func readUpgradeHookScope(provider guidanceProvider, launcher string, recorded [
 	keep := saved >= 0 && recorded[saved].Usage == nil
 	file, err := prepareSetupFileFrom(provider, launcher, false, keep, before, target)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if saved >= 0 {
-		return nil, nil
+		return nil, nil, nil
 	}
-	plan := SetupPlan{file: file, usageAfter: true, launcher: launcher}
+	file.newScope = true
+	plan := SetupPlan{root: root, file: file, usageAfter: true, launcher: launcher}
 	hook := SetupUpgradeHook{
 		Path: provider.settings, Launcher: launcher, Usage: true,
 		After: fmt.Sprintf("%x", sha256.Sum256(file.after)), Events: plan.Events(),
@@ -175,5 +211,35 @@ func readUpgradeHookScope(provider guidanceProvider, launcher string, recorded [
 	if file.before != nil {
 		hook.Before = new(fmt.Sprintf("%x", sha256.Sum256(file.before)))
 	}
-	return []SetupUpgradeHook{hook}, nil
+	return []SetupUpgradeHook{hook}, &plan, nil
+}
+
+// Apply publishes only the scope captured by ReadSetupUpgradePlans. The caller
+// compares Offer against the exact selected row before calling it.
+func (p SetupUpgradePlan) Apply(ctx context.Context) error {
+	if flavor.Trial {
+		return ErrTrialInstallation
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if len(p.guides) == 0 && p.hook == nil {
+		return errors.New("Provider setup needs separate approval.")
+	}
+
+	var failures []string
+	if len(p.guides) != 0 {
+		if err := publishMissingSetupGuidance(p.root, p.guides); err != nil {
+			failures = append(failures, "Core agent skills could not be set up: "+err.Error())
+		}
+	}
+	if p.hook != nil {
+		if _, err := p.hook.Apply(); err != nil {
+			failures = append(failures, p.Offer.Provider+" hooks could not be set up: "+err.Error())
+		}
+	}
+	if len(failures) != 0 {
+		return errors.New(strings.Join(failures, "; "))
+	}
+	return nil
 }

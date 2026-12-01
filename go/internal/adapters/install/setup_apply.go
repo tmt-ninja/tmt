@@ -318,31 +318,53 @@ func (p SetupPlan) Apply() (SetupChange, error) {
 			return SetupChange{}, errors.New("The Claude allowance module changed after planning; run setup again.")
 		}
 	}
-	backup, err := p.file.apply()
-	if err != nil {
-		return SetupChange{}, err
-	}
-	if backup != "" {
-		result.Backup = &backup
-	}
 	entry := usage.SetupHookConsent{Driver: result.Provider, Settings: result.SettingsPath,
 		Launcher: result.Launcher, Usage: &result.Usage}
-	err = updateSetupRecord(p.root, func(record *usage.SetupRecord) {
+	remember := func(record *usage.SetupRecord) {
 		record.Hooks = slices.DeleteFunc(record.Hooks, func(h usage.SetupHookConsent) bool {
 			return h.Driver == entry.Driver && h.Settings == entry.Settings
 		})
 		if !p.removing {
 			record.Hooks = append(record.Hooks, entry)
 		}
-	})
-	if err != nil {
-		return SetupChange{}, &SetupRecordUpdateError{Err: err}
+	}
+	applySettings := func() error {
+		backup, err := p.file.apply()
+		if backup != "" {
+			result.Backup = &backup
+		}
+		return err
+	}
+	if p.file.newScope {
+		err := changeSetupRecord(p.root, func(record *usage.SetupRecord) error {
+			if slices.ContainsFunc(record.Hooks, func(h usage.SetupHookConsent) bool {
+				return sameIntegration(h, entry)
+			}) {
+				return errors.New("Provider scope changed after approval; review setup again.")
+			}
+			if err := applySettings(); err != nil {
+				return err
+			}
+			remember(record)
+			return nil
+		})
+		if err != nil {
+			return SetupChange{}, err
+		}
+	} else {
+		if err := applySettings(); err != nil {
+			return SetupChange{}, err
+		}
+		if err := updateSetupRecord(p.root, remember); err != nil {
+			return SetupChange{}, &SetupRecordUpdateError{Err: err}
+		}
 	}
 	if p.allowance != nil {
-		result.Mod, err = p.applyAllowance()
+		mod, err := p.applyAllowance()
 		if err != nil {
 			return SetupChange{}, fmt.Errorf("The claude hooks were updated, but the mod could not be: %w", err)
 		}
+		result.Mod = mod
 	}
 	if warning := setupBackupWarning(result.SettingsPath); warning != "" {
 		result.Warnings = []string{warning}
@@ -375,12 +397,21 @@ func sortSetupLaunchChoices(entries []usage.SetupLaunchConsent) {
 }
 
 func updateSetupRecord(root home.Root, change func(*usage.SetupRecord)) error {
+	return changeSetupRecord(root, func(record *usage.SetupRecord) error {
+		change(record)
+		return nil
+	})
+}
+
+func changeSetupRecord(root home.Root, change func(*usage.SetupRecord) error) error {
 	if err := os.MkdirAll(root.Dir, 0700); err != nil {
 		return err
 	}
 	return withSetupRecordLock(root, func(state *os.Root, dir *os.File, record usage.SetupRecord) error {
 		before := usage.SetupRecord{Hooks: slices.Clone(record.Hooks), PerLaunch: slices.Clone(record.PerLaunch)}
-		change(&record)
+		if err := change(&record); err != nil {
+			return err
+		}
 		sortSetupHooks(record.Hooks)
 		sortSetupLaunchChoices(record.PerLaunch)
 		if slices.EqualFunc(before.Hooks, record.Hooks, sameSetupHook) && slices.Equal(before.PerLaunch, record.PerLaunch) {

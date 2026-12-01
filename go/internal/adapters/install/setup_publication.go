@@ -24,6 +24,7 @@ type setupFilePlan struct {
 	stopBefore  bool
 	strictPaths bool
 	recorded    bool
+	newScope    bool
 }
 
 func prepareSetupFile(provider guidanceProvider, launcher string, removing, keepUsage bool) (setupFilePlan, error) {
@@ -48,7 +49,18 @@ func (p setupFilePlan) confirm() error {
 			return err
 		}
 	}
-	current, target, err := readSetupSettingsEvidence(p.provider)
+	read := readSetupSettingsEvidence
+	if p.newScope {
+		read = func(provider guidanceProvider) ([]byte, string, error) {
+			return readUpgradeSetupSettings(provider, func(target string) error {
+				if target != p.target {
+					return setupInputChanged
+				}
+				return nil
+			})
+		}
+	}
+	current, target, err := read(p.provider)
 	if err != nil {
 		return err
 	}
@@ -66,14 +78,18 @@ func (p setupFilePlan) confirm() error {
 
 // apply publishes the approved bytes under the provider's native setup lock.
 func (p setupFilePlan) apply() (backup string, err error) {
-	if bytes.Equal(p.before, p.after) {
+	unchanged := bytes.Equal(p.before, p.after)
+	if unchanged && !p.newScope {
 		return "", nil
 	}
 	parent := filepath.Dir(p.provider.settings)
 	var root *os.Root
-	if p.recorded {
+	switch {
+	case p.recorded:
 		root, err = openUnlinkedSetupRoot(parent)
-	} else {
+	case p.newScope:
+		root, err = openOrCreateUnlinkedSetupRoot(parent)
+	default:
 		if err := os.MkdirAll(parent, 0755); err != nil {
 			return "", err
 		}
@@ -108,6 +124,14 @@ func (p setupFilePlan) apply() (backup string, err error) {
 		return "", errors.New("Cannot acquire publication lock; another installer may be running.")
 	}
 	confirm := p.confirm
+	if p.newScope {
+		confirm = func() error {
+			if err := confirmUnlinkedSetupRoot(root, parent); err != nil {
+				return err
+			}
+			return p.confirm()
+		}
+	}
 	if p.recorded {
 		confirm = func() error {
 			if err := confirmUnlinkedSetupRoot(root, parent); err != nil {
@@ -125,6 +149,9 @@ func (p setupFilePlan) apply() (backup string, err error) {
 	}
 	if err := confirm(); err != nil {
 		return "", err
+	}
+	if unchanged {
+		return "", nil
 	}
 
 	targetParent := filepath.Dir(p.target)
@@ -183,6 +210,24 @@ func (p setupFilePlan) apply() (backup string, err error) {
 		return backup, err
 	}
 	return backup, errors.Join(written.Sync(), written.Close())
+}
+
+// openOrCreateUnlinkedSetupRoot creates only missing components below a
+// verified parent. A linked or substituted component cannot become a destination.
+func openOrCreateUnlinkedSetupRoot(path string) (*os.Root, error) {
+	root, err := openUnlinkedSetupRoot(path)
+	if !errors.Is(err, fs.ErrNotExist) {
+		return root, err
+	}
+	parent, err := openOrCreateUnlinkedSetupRoot(filepath.Dir(path))
+	if err != nil {
+		return nil, err
+	}
+	defer parent.Close()
+	if err := confirmUnlinkedSetupRoot(parent, filepath.Dir(path)); err != nil {
+		return nil, err
+	}
+	return openNativeChildDirectory(parent, filepath.Base(path), 0755)
 }
 
 func backupSetupSettings(root *os.Root, parent *os.File, before []byte) (string, error) {

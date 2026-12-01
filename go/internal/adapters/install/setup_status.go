@@ -129,6 +129,30 @@ func readSetupSettingsEvidence(provider guidanceProvider) ([]byte, string, error
 }
 
 func readSetupSettingsForTarget(provider guidanceProvider, checkTarget func(string) error) ([]byte, string, error) {
+	return readSetupSettingsWith(provider, checkTarget, readSetupInput)
+}
+
+func readUpgradeSetupSettings(provider guidanceProvider, checkTarget func(string) error) ([]byte, string, error) {
+	return readSetupSettingsWith(provider, checkTarget, func(path string, limit int) ([]byte, error) {
+		root, err := openUnlinkedSetupRoot(filepath.Dir(path))
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil, nil
+		}
+		if err != nil {
+			return nil, err
+		}
+		defer root.Close()
+		dir, err := root.Open(".")
+		if err != nil {
+			return nil, err
+		}
+		defer dir.Close()
+		return readSetupInputEntry(dir, filepath.Base(path), limit, true)
+	})
+}
+
+func readSetupSettingsWith(provider guidanceProvider, checkTarget func(string) error,
+	readInput func(string, int) ([]byte, error)) ([]byte, string, error) {
 	path := provider.settings
 	if info, err := os.Lstat(path); err == nil && info.Mode()&os.ModeSymlink != 0 {
 		link, err := os.Readlink(path)
@@ -152,7 +176,7 @@ func readSetupSettingsForTarget(provider guidanceProvider, checkTarget func(stri
 		}
 		path = resolved
 	}
-	body, err := readSetupInput(path, setupSettingsLimit)
+	body, err := readInput(path, setupSettingsLimit)
 	if err != nil {
 		return nil, "", err
 	}
