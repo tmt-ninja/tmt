@@ -1875,8 +1875,15 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   pins no stage creation, no lock on the lagging return, equal-version
   integrity and receipt preservation, exact pin and unpin, and refusal when
   the command link changes during acquisition. All earlier generations stay
-  in place. Online repair, removal, post-upgrade notices and global skills
-  remain open.
+  in place. Published repair maps native `repair.rs::repair_with` and
+  `repair_using` to the shared repair observation and activation. It resolves
+  only the recorded release, checks GitHub release ID and manifest SHA before
+  strict verification, and compares the exact archive and file digests. Healthy,
+  local-archive and unsupported PR cases make no online source calls.
+  `TestPublishedExtensionRepairRequiresExactRecordedSource` pins those cases,
+  consent, CLI compatibility and locked drift refusal, and checks that success
+  preserves the pin and the damaged generation. Removal, post-upgrade notices
+  and global skills remain open.
 - [ ] `CLI-42` Compose driver approval, removal and registry verification for `driver ls` and host routing.
   Read-only `driver ls` inventories recorded host and runtime approvals and
   checks the fixed path and digest. Native `driver_command.rs::list_approved`

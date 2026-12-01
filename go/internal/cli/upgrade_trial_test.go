@@ -71,6 +71,7 @@ func TestTrialUpgradePreservesEveryPrivateInstallEntry(t *testing.T) {
 		{[]string{"extension", "install", "ops", "--prefix", filepath.Join(world, "published-absent"), "--yes", "--json"}, "NATIVE_INSTALL_TRIAL_REFUSED"},
 		{[]string{"extension", "install", "ops", "--prefix", prefix, "--to", "1.2.3", "--channel", "stable", "--yes", "--json"}, "NATIVE_INSTALL_TRIAL_REFUSED"},
 		{[]string{"extension", "install", "ops", "--prefix", prefix, "--yes", "--json"}, "NATIVE_INSTALL_TRIAL_REFUSED"},
+		{[]string{"extension", "install", "colab", "--repair", "--prefix", filepath.Join(world, "absent"), "--yes", "--json"}, "NATIVE_INSTALL_TRIAL_REFUSED"},
 		{[]string{"extension", "install", "colab", "--repair", "--prefix", filepath.Join(world, "absent"), "--archive", filepath.Join(world, "private.tar.gz"), "--manifest", filepath.Join(world, "manifest.json"), "--channel", "alpha", "--skills", "--yes", "--json"}, "NATIVE_INSTALL_TRIAL_REFUSED"},
 		{[]string{"upgrade", "--json"}, "NATIVE_UPGRADE_TRIAL_REFUSED"},
 		{[]string{"update", "--yes", "--json"}, "NATIVE_UPGRADE_TRIAL_REFUSED"},

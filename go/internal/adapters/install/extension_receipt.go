@@ -50,6 +50,7 @@ type installedExtensionReceipt struct {
 	declaration                        extensionDeclaration
 	archiveName, archiveSHA256, target string
 	fileDigests                        map[string]string
+	publishedSource                    *nativeInstallSource
 	fingerprint                        [sha256.Size]byte
 }
 
@@ -225,7 +226,7 @@ func readExtensionReceipt(active *os.File, prefix, id, product, binary string) (
 	receipt.installation.fileDigests = digests
 	receipt.installation.fingerprint = sha256.Sum256(body)
 	if err := verifyExtensionInventory(active, "", tree, digests, binary); err != nil {
-		return receipt.installation, extensionDamage(err, receipt.fields["source"])
+		return receipt.installation, extensionDamage(err, receipt.installation.publishedSource == nil)
 	}
 	var declaration extensionDeclaration
 	if expected, present := digests[extensionUsesFile]; present {
@@ -236,11 +237,11 @@ func readExtensionReceipt(active *os.File, prefix, id, product, binary string) (
 		}
 		declaration, err = parseExtensionDeclaration(product, body)
 		if err != nil {
-			return receipt.installation, &extensionReceiptDamage{detail: err.Error(), requiresArchive: extensionReceiptText(receipt.fields["source"]) == "local-archive"}
+			return receipt.installation, &extensionReceiptDamage{detail: err.Error(), requiresArchive: receipt.installation.publishedSource == nil}
 		}
 	}
 	if declaration.RequiresCLI != required {
-		return receipt.installation, extensionDamage(errExtensionRequirementChanged, receipt.fields["source"])
+		return receipt.installation, extensionDamage(errExtensionRequirementChanged, receipt.installation.publishedSource == nil)
 	}
 	receipt.installation.declaration = declaration
 	return receipt.installation, nil
@@ -339,7 +340,8 @@ func decodeExtensionReceipt(body []byte, prefix, id string) (extensionReceiptMet
 		(pinned != nil && *pinned != versionText) {
 		return receipt, errors.New("Installed version, channel and pin disagree.")
 	}
-	if !validExtensionSource(fields["source"]) {
+	source, valid := decodeExtensionSource(fields["source"])
+	if !valid {
 		var source nativeInstallSource
 		if json.Unmarshal(fields["source"], &source) == nil && source.Kind == "github-actions" {
 			return receipt, errors.New("Invalid native PR provenance.")
@@ -349,7 +351,7 @@ func decodeExtensionReceipt(body []byte, prefix, id string) (extensionReceiptMet
 	if pr {
 		return receipt, errors.New("Native PR channel requires matching Actions provenance.")
 	}
-	receipt.installation = installedExtensionReceipt{versionText: versionText, channel: channel, pinned: pinned, version: version}
+	receipt.installation = installedExtensionReceipt{versionText: versionText, channel: channel, pinned: pinned, version: version, publishedSource: source}
 	return receipt, nil
 }
 
@@ -361,16 +363,18 @@ func extensionReceiptText(raw jsontext.Value) string {
 	return text
 }
 
-func validExtensionSource(raw jsontext.Value) bool {
-	var local string
-	if json.Unmarshal(raw, &local) == nil && local == "local-archive" {
-		return true
+func decodeExtensionSource(raw jsontext.Value) (*nativeInstallSource, bool) {
+	if extensionReceiptText(raw) == "local-archive" {
+		return nil, true
 	}
 	// Native PR receipts admit only the CLI product.
 	var source nativeInstallSource
-	return json.Unmarshal(raw, &source, json.RejectUnknownMembers(true)) == nil && source.Kind == "github-release" &&
-		(source.Repository == "tmt-ninja/tmt" || source.Repository == "pj-tmt/tmt" || source.Repository == "wkh237/tmt") &&
-		source.ReleaseID != 0 && nativeInstallDigest(source.ManifestSHA256)
+	if err := json.Unmarshal(raw, &source, json.RejectUnknownMembers(true)); err != nil || source.Kind != "github-release" ||
+		(source.Repository != "tmt-ninja/tmt" && source.Repository != "pj-tmt/tmt" && source.Repository != "wkh237/tmt") ||
+		source.ReleaseID == 0 || !nativeInstallDigest(source.ManifestSHA256) {
+		return nil, false
+	}
+	return &source, true
 }
 
 func extensionInventory(hashes map[string]jsontext.Value, product, binary string) (map[string]map[string]bool, map[string]string, error) {
@@ -544,15 +548,13 @@ func verifyExtensionDirectory(parent *os.File, name, path string, tree map[strin
 	return verifyExtensionInventory(directory, path, tree, hashes, binary)
 }
 
-func extensionDamage(err error, source jsontext.Value) error {
+func extensionDamage(err error, requiresArchive bool) error {
 	if err != errExtensionInventoryChanged && err != errExtensionFileMode &&
 		err != errNativeFileDigest && err != errExtensionRequirementChanged && !errors.Is(err, fs.ErrNotExist) {
 		// A read failure, including a bound refusal, gives no repair authority.
 		return err
 	}
-	var provenance string
-	_ = json.Unmarshal(source, &provenance)
-	return &extensionReceiptDamage{detail: err.Error(), requiresArchive: provenance == "local-archive"}
+	return &extensionReceiptDamage{detail: err.Error(), requiresArchive: requiresArchive}
 }
 
 // extensionRepairLayoutSafe maps native repair.rs::safe_layout. It checks

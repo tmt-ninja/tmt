@@ -976,7 +976,7 @@ func checkLocalArchiveRepair(t *testing.T, prefix, binary, archive, manifest str
 func checkStaleLocalRepair(t *testing.T, prefix, product, binary, archive, manifest, target string) {
 	t.Helper()
 	var observed *localExtensionSelection
-	err := withLocalRepairLock(prefix, product, binary, func(_ *os.Root, _ *os.File, live *localExtensionSelection) error {
+	err := withExtensionRepairLock(prefix, product, binary, func(_ *os.Root, _ *os.File, live *localExtensionSelection) error {
 		observed = live
 		return nil
 	})
@@ -996,8 +996,8 @@ func checkStaleLocalRepair(t *testing.T, prefix, product, binary, archive, manif
 		t.Fatal(err)
 	}
 	before := snapshotExtensionPrefix(t, prefix)
-	result, err := publishLocalRepair(t.Context(), prefix, product, binary, observed, candidate)
-	if result.Changed || !errors.Is(err, errLocalExtensionRepairDrift) || !reflect.DeepEqual(before, snapshotExtensionPrefix(t, prefix)) {
+	result, err := publishExtensionRepair(t.Context(), prefix, product, binary, observed, candidate)
+	if result.Changed || !errors.Is(err, errExtensionRepairDrift) || !reflect.DeepEqual(before, snapshotExtensionPrefix(t, prefix)) {
 		t.Fatalf("stale repair = %+v (%v)", result, err)
 	}
 }

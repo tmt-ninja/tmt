@@ -13,15 +13,50 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
 )
 
-type LocalExtensionRepair struct {
+type ExtensionRepairResult struct {
 	LocalExtensionInstallation
 	RetainedRelease *string
 }
 
 // RepairLocalExtension verifies the existing managed release and, if damaged,
 // stages only the exact original local archive. The caller owns consent.
-func RepairLocalExtension(ctx context.Context, product, prefix, archive, manifest, running string) (LocalExtensionRepair, error) {
-	var result LocalExtensionRepair
+func RepairLocalExtension(ctx context.Context, product, prefix, archive, manifest, running string) (ExtensionRepairResult, error) {
+	return repairExtension(ctx, product, prefix, running, func(old installedExtensionReceipt) (localExtensionArchive, error) {
+		if old.publishedSource != nil {
+			return localExtensionArchive{}, errors.New("GitHub-provenance repair must acquire the original GitHub release, not a local archive.")
+		}
+		return verifyLocalExtensionArchive(product, manifest, archive, old.target)
+	})
+}
+
+// RepairPublishedExtension retrieves only the exact release recorded by a
+// damaged installation. The caller owns consent.
+func RepairPublishedExtension(ctx context.Context, product, prefix, running string, acquire release.ExtensionArchiveAcquirer) (ExtensionRepairResult, error) {
+	return repairExtension(ctx, product, prefix, running, func(old installedExtensionReceipt) (localExtensionArchive, error) {
+		source := old.publishedSource
+		if source == nil {
+			return localExtensionArchive{}, errors.New("Local-archive repair requires the original archive and matching manifest.")
+		}
+		if acquire == nil {
+			return localExtensionArchive{}, errors.New("Published extension acquisition is unavailable.")
+		}
+		// Native repair_with checks immutable publication evidence before
+		// decoding or verifying the downloaded archive.
+		return acquirePublishedExtension(ctx, acquire, product, release.NativeChannel(old.channel), old.versionText, old.target,
+			func(evidence release.NativeReleaseEvidence) (bool, error) {
+				if evidence.ReleaseID != source.ReleaseID || evidence.ManifestSHA256 != source.ManifestSHA256 {
+					return false, errors.New("The original release provenance does not match its receipt; repair was refused.")
+				}
+				return false, nil
+			})
+	})
+}
+
+// repairExtension observes the existing release under lock, acquires outside
+// the lock and uses the same writer to recheck and publish either source.
+func repairExtension(ctx context.Context, product, prefix, running string,
+	acquire func(installedExtensionReceipt) (localExtensionArchive, error)) (ExtensionRepairResult, error) {
+	var result ExtensionRepairResult
 	if flavor.Trial {
 		return result, ErrTrialInstallation
 	}
@@ -36,7 +71,7 @@ func RepairLocalExtension(ctx context.Context, product, prefix, archive, manifes
 	}
 	binary := "tmt-" + product
 	var observed *localExtensionSelection
-	if err := withLocalRepairLock(prefix, product, binary, func(_ *os.Root, _ *os.File, selected *localExtensionSelection) error {
+	if err := withExtensionRepairLock(prefix, product, binary, func(_ *os.Root, _ *os.File, selected *localExtensionSelection) error {
 		observed = selected
 		return nil
 	}); err != nil {
@@ -48,33 +83,30 @@ func RepairLocalExtension(ctx context.Context, product, prefix, archive, manifes
 	if observed.damage == nil {
 		return result, nil
 	}
-	if !observed.damage.requiresArchive {
-		return LocalExtensionRepair{}, errors.New("GitHub-provenance repair must acquire the original GitHub release, not a local archive.")
-	}
-	candidate, err := verifyLocalExtensionArchive(product, manifest, archive, old.target)
+	candidate, err := acquire(old)
 	if err != nil {
-		return LocalExtensionRepair{}, err
+		return ExtensionRepairResult{}, err
 	}
 	if candidate.version != old.versionText || !sameLocalExtensionArtifact(old, candidate) {
-		return LocalExtensionRepair{}, errors.New("The original release artifact does not match its receipt; repair was refused.")
+		return ExtensionRepairResult{}, errors.New("The original release artifact does not match its receipt; repair was refused.")
 	}
 	if err := admitLocalExtensionCLI(product, running, candidate); err != nil {
-		return LocalExtensionRepair{}, err
+		return ExtensionRepairResult{}, err
 	}
 	if err := ctx.Err(); err != nil {
-		return LocalExtensionRepair{}, err
+		return ExtensionRepairResult{}, err
 	}
 
-	return publishLocalRepair(ctx, prefix, product, binary, observed, candidate)
+	return publishExtensionRepair(ctx, prefix, product, binary, observed, candidate)
 }
 
-func publishLocalRepair(ctx context.Context, prefix, product, binary string, observed *localExtensionSelection,
-	candidate localExtensionArchive) (LocalExtensionRepair, error) {
-	var result LocalExtensionRepair
+func publishExtensionRepair(ctx context.Context, prefix, product, binary string, observed *localExtensionSelection,
+	candidate localExtensionArchive) (ExtensionRepairResult, error) {
+	var result ExtensionRepairResult
 	old := observed.receipt
-	err := withLocalRepairLock(prefix, product, binary, func(control *os.Root, directory *os.File, selected *localExtensionSelection) error {
+	err := withExtensionRepairLock(prefix, product, binary, func(control *os.Root, directory *os.File, selected *localExtensionSelection) error {
 		if !observed.matches(selected) {
-			return errLocalExtensionRepairDrift
+			return errExtensionRepairDrift
 		}
 		confirm := func() error {
 			live, err := observeLocalExtension(prefix, product, binary, true)
@@ -82,11 +114,11 @@ func publishLocalRepair(ctx context.Context, prefix, product, binary string, obs
 				return err
 			}
 			if !observed.matches(live) {
-				return errLocalExtensionRepairDrift
+				return errExtensionRepairDrift
 			}
 			return nil
 		}
-		finalize := func() error { return finalizeLocalRepairCommand(observed, binary) }
+		finalize := func() error { return finalizeExtensionRepairCommand(observed, binary) }
 		var err error
 		result.LocalExtensionInstallation, err = publishLocalExtensionCandidate(ctx, control, directory, observed.prefix,
 			product, binary, release.NativeChannel(old.channel), old.pinned, candidate, confirm, finalize)
@@ -99,9 +131,9 @@ func publishLocalRepair(ctx context.Context, prefix, product, binary string, obs
 	return result, err
 }
 
-var errLocalExtensionRepairDrift = errors.New("The installed release or receipt changed while downloading; repair was refused.")
+var errExtensionRepairDrift = errors.New("The installed release or receipt changed while downloading; repair was refused.")
 
-func withLocalRepairLock(prefix, product, binary string,
+func withExtensionRepairLock(prefix, product, binary string,
 	run func(*os.Root, *os.File, *localExtensionSelection) error) error {
 	prefix, err := filepath.Abs(prefix)
 	if err != nil {
@@ -117,7 +149,7 @@ func withLocalRepairLock(prefix, product, binary string,
 	}
 	defer root.Close()
 	if pinned, err := root.Stat("."); err != nil || !os.SameFile(pinned, original) {
-		return errLocalExtensionRepairDrift
+		return errExtensionRepairDrift
 	}
 	lib, err := openNativeChildDirectory(root, "lib", 0)
 	if err != nil {
@@ -145,15 +177,15 @@ func withLocalRepairLock(prefix, product, binary string,
 	}
 	namespace := filepath.Join(selected.prefix, "lib", binary)
 	if pinned, err := directory.Stat(); err != nil || !os.SameFile(pinned, selected.entries[namespace]) {
-		return errLocalExtensionRepairDrift
+		return errExtensionRepairDrift
 	}
 	if pinned, err := lock.Stat(); err != nil || !os.SameFile(pinned, selected.entries[filepath.Join(namespace, "install.lock")]) {
-		return errLocalExtensionRepairDrift
+		return errExtensionRepairDrift
 	}
 	return run(control, directory, selected)
 }
 
-func finalizeLocalRepairCommand(observed *localExtensionSelection, binary string) error {
+func finalizeExtensionRepairCommand(observed *localExtensionSelection, binary string) error {
 	root, err := os.OpenRoot(observed.prefix)
 	if err != nil {
 		return err
@@ -167,7 +199,7 @@ func finalizeLocalRepairCommand(observed *localExtensionSelection, binary string
 	binPath := filepath.Join(observed.prefix, "bin")
 	path := filepath.Join(binPath, binary)
 	if held, err := bin.Stat("."); err != nil || !os.SameFile(held, observed.entries[binPath]) {
-		return errLocalExtensionRepairDrift
+		return errExtensionRepairDrift
 	}
 	link := localExtensionCommandTarget(binary)
 	if observed.entries[path] == nil {
@@ -175,7 +207,7 @@ func finalizeLocalRepairCommand(observed *localExtensionSelection, binary string
 			return err
 		}
 	} else if !sameNativeStageEntry(bin, binary, observed.entries[path]) {
-		return errLocalExtensionRepairDrift
+		return errExtensionRepairDrift
 	}
 	got, err := bin.Readlink(binary)
 	if err != nil || got != link {

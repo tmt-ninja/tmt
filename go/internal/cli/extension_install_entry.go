@@ -24,6 +24,13 @@ func acquireDefaultPublishedExtension(ctx context.Context, product string, chann
 	return defaultPublishedExtensionSource().AcquireExtension(ctx, product, channel, exact, target, observe, checks)
 }
 
+func (app application) publishedExtensionAcquirer() release.ExtensionArchiveAcquirer {
+	if app.extensionAcquire != nil {
+		return app.extensionAcquire
+	}
+	return acquireDefaultPublishedExtension
+}
+
 func (app application) runExtensionInstall(ctx context.Context, inv invocation, stdout, stderr io.Writer) int {
 	fail := func(code, message string, status int) int {
 		return publish(stdout, stderr, bindingFailure(code, message, status), inv.json)
@@ -37,13 +44,13 @@ func (app application) runExtensionInstall(ctx context.Context, inv invocation, 
 	}
 	repair := inv.has("repair")
 	local := inv.has("archive") || inv.has("manifest")
-	if inv.has("skills") || repair && !local {
-		return fail("UNSUPPORTED", "Go extension install supports local repair without global skill publication.", 1)
+	if inv.has("skills") {
+		return fail("UNSUPPORTED", "Go extension install does not publish global agent skills.", 1)
 	}
 	if local && (!inv.has("archive") || !inv.has("manifest")) {
 		return fail("USAGE_ERROR", "Archive and manifest must be supplied together.", 1)
 	}
-	if inv.has("to") && (local || inv.options["to"] == "") {
+	if inv.has("to") && (repair || local || inv.options["to"] == "") {
 		return fail("USAGE_ERROR", "Select a valid exact published version with --to.", 1)
 	}
 	var channel release.NativeChannel
@@ -81,17 +88,17 @@ func (app application) runExtensionInstall(ctx context.Context, inv invocation, 
 	code := "EXTENSION_INSTALL_FAILED"
 	if repair {
 		code = "EXTENSION_INSTALLATION_INVALID"
-		var repaired install.LocalExtensionRepair
-		repaired, err = install.RepairLocalExtension(ctx, name, prefix, inv.options["archive"], inv.options["manifest"], Version)
+		var repaired install.ExtensionRepairResult
+		if local {
+			repaired, err = install.RepairLocalExtension(ctx, name, prefix, inv.options["archive"], inv.options["manifest"], Version)
+		} else {
+			repaired, err = install.RepairPublishedExtension(ctx, name, prefix, Version, app.publishedExtensionAcquirer())
+		}
 		result, retained = repaired.LocalExtensionInstallation, repaired.RetainedRelease
 	} else if local {
 		result, err = install.InstallLocalExtension(ctx, name, prefix, inv.options["archive"], inv.options["manifest"], channel, Version)
 	} else {
-		acquire := app.extensionAcquire
-		if acquire == nil {
-			acquire = acquireDefaultPublishedExtension
-		}
-		result, err = install.InstallPublishedExtension(ctx, name, prefix, inv.options["to"], channel, Version, acquire)
+		result, err = install.InstallPublishedExtension(ctx, name, prefix, inv.options["to"], channel, Version, app.publishedExtensionAcquirer())
 	}
 	if err != nil {
 		var required *install.LocalExtensionCLIRequired
@@ -175,11 +182,7 @@ func (app application) runExtensionUpgrade(ctx context.Context, inv invocation, 
 	if inv.has("channel") && channel != release.NativeAlpha && channel != release.NativeStable {
 		return fail("USAGE_ERROR", "Published release channel required.", 1)
 	}
-	acquire := app.extensionAcquire
-	if acquire == nil {
-		acquire = acquireDefaultPublishedExtension
-	}
-	result, err := install.UpgradePublishedExtension(ctx, name, prefix, exact, channel, unpin, Version, acquire)
+	result, err := install.UpgradePublishedExtension(ctx, name, prefix, exact, channel, unpin, Version, app.publishedExtensionAcquirer())
 	if err != nil {
 		if errors.Is(err, install.ErrExtensionNotInstalled) {
 			return fail("EXTENSION_NOT_INSTALLED", fmt.Sprintf("%s is not installed. Install it with: %s extension install %s", name, flavor.Binary, name), 1)

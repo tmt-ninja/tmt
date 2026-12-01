@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -17,6 +18,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/install"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/release"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
 )
@@ -607,5 +609,206 @@ func TestPublishedExtensionUpgradeActivationAndLaggingPointer(t *testing.T) {
 	}
 	if live, err := os.Lstat(held); err != nil || !os.SameFile(live, commandInfo) {
 		t.Fatalf("a successful replacement changed the command link (%v)", err)
+	}
+}
+
+func TestPublishedExtensionRepairRequiresExactRecordedSource(t *testing.T) {
+	if flavor.Trial {
+		t.Skip("the trial has an unconditional published repair refusal test")
+	}
+	target, ok := release.NativeTarget(runtime.GOOS, runtime.GOARCH)
+	if !ok {
+		t.Fatal("unsupported fixture target")
+	}
+	const version = "1.2.3-alpha.4"
+	name := "tmt-ops-" + target + ".tar.gz"
+	for _, tc := range []struct {
+		name, refusal   string
+		calls, verifies int
+	}{
+		{name: "healthy"},
+		{name: "no consent", refusal: "EXTENSION_CONSENT_REQUIRED"},
+		{name: "exact repair", calls: 1, verifies: 1},
+		{name: "local source", refusal: "requires the original archive and matching manifest"},
+		{name: "PR source", refusal: "Invalid native PR provenance"},
+		{name: "wrong release ID", refusal: "original release provenance does not match", calls: 1},
+		{name: "wrong manifest", refusal: "original release provenance does not match", calls: 1},
+		{name: "bad archive", refusal: "checksum mismatch", calls: 1, verifies: 1},
+		{name: "wrong recorded artifact", refusal: "original release artifact does not match", calls: 1, verifies: 1},
+		{name: "CLI floor", refusal: "ops requires tmt 999.0.0 or newer", calls: 1, verifies: 1},
+		{name: "receipt drift", refusal: "installed release or receipt changed", calls: 1, verifies: 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			prefix := filepath.Join(t.TempDir(), "prefix")
+			control := filepath.Join(prefix, "lib", "tmt-ops")
+			pointer := filepath.Join(control, "current")
+			releases := filepath.Join(control, "releases")
+			requirement := ""
+			if tc.name == "CLI floor" {
+				requirement = ">=999.0.0"
+			}
+			manifest, archive := privateOpsExtensionArchive(t, name, target, version, requirement)
+			evidence := release.NativeReleaseEvidence{
+				Channel: release.NativeAlpha, Version: version, Target: target, ArchiveName: name, ReleaseID: 42,
+				ArchiveSHA256: fmt.Sprintf("%x", sha256.Sum256(archive)), ManifestSHA256: fmt.Sprintf("%x", sha256.Sum256(manifest)),
+			}
+			calls, verifies := 0, 0
+			var mutate func()
+			source := func(_ context.Context, product string, channel release.NativeChannel, exact, gotTarget string,
+				_ func(release.NativeProgress), checks release.ExtensionArchiveChecks) (release.NativeReleaseEvidence, error) {
+				calls++
+				if product != "ops" || channel != release.NativeAlpha || exact != version || gotTarget != target {
+					t.Fatalf("repair requested %s %s %s %s", product, channel, exact, gotTarget)
+				}
+				if mutate != nil {
+					mutate()
+				}
+				if checks.SkipVerification != nil {
+					skip, err := checks.SkipVerification(evidence)
+					if skip {
+						t.Fatal("repair skipped strict verification")
+					}
+					if err != nil {
+						return release.NativeReleaseEvidence{}, err
+					}
+				}
+				verifies++
+				return evidence, checks.Verify(evidence, manifest, archive)
+			}
+			if _, err := install.InstallPublishedExtension(t.Context(), "ops", prefix, version, release.NativeAlpha, "1000.0.0", source); err != nil {
+				t.Fatal(err)
+			}
+			calls, verifies = 0, 0
+			relative, err := os.Readlink(pointer)
+			if err != nil {
+				t.Fatal(err)
+			}
+			old := filepath.Join(control, relative)
+			receiptPath := filepath.Join(old, "receipt.json")
+			payload := filepath.Join(old, "tmt-ops")
+			read := func(path string) []byte {
+				t.Helper()
+				body, err := os.ReadFile(path)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return body
+			}
+			originalPayload := read(payload)
+			receipt := read(receiptPath)
+			if tc.name != "healthy" {
+				if err := os.WriteFile(payload, []byte("damaged private payload"), 0755); err != nil {
+					t.Fatal(err)
+				}
+			}
+			switch tc.name {
+			case "local source", "PR source", "wrong recorded artifact":
+				var fields map[string]json.RawMessage
+				if err := json.Unmarshal(receipt, &fields); err != nil {
+					t.Fatal(err)
+				}
+				switch tc.name {
+				case "local source":
+					fields["source"] = json.RawMessage(`"local-archive"`)
+				case "PR source":
+					fields["source"] = json.RawMessage(`{"kind":"github-actions"}`)
+				case "wrong recorded artifact":
+					fields["archive_sha256"] = json.RawMessage(fmt.Sprintf("%q", strings.Repeat("a", 64)))
+				}
+				receipt, err = json.Marshal(fields)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(receiptPath, receipt, 0600); err != nil {
+					t.Fatal(err)
+				}
+			case "wrong release ID":
+				evidence.ReleaseID++
+			case "wrong manifest":
+				evidence.ManifestSHA256 = strings.Repeat("a", 64)
+				archive = []byte("strict verification must not reach these bytes")
+			case "bad archive":
+				archive = []byte("damaged archive")
+			case "receipt drift":
+				mutate = func() {
+					receipt = append(receipt, '\n')
+					if err := os.WriteFile(receiptPath, receipt, 0600); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+			// With an old mtime, even a stage created and removed is visible.
+			stamp := time.Unix(1_000, 0)
+			if err := os.Chtimes(releases, stamp, stamp); err != nil {
+				t.Fatal(err)
+			}
+			args := []string{"extension", "install", "ops", "--repair", "--prefix", prefix, "--json"}
+			if tc.name != "no consent" {
+				args = append(args, "--yes")
+			}
+			app := application{extensionAcquire: source}
+			var stdout, stderr bytes.Buffer
+			code := app.run(t.Context(), args, &stdout, &stderr)
+			if calls != tc.calls || verifies != tc.verifies {
+				t.Fatalf("acquisitions=%d verifications=%d, want %d / %d: %s", calls, verifies, tc.calls, tc.verifies, &stdout)
+			}
+			if tc.refusal != "" {
+				if code != 1 || !strings.Contains(stdout.String(), tc.refusal) {
+					t.Fatalf("repair refusal = %d %s %s", code, &stdout, &stderr)
+				}
+			} else {
+				var report struct {
+					Changed, Installed bool
+					Version            string
+					RetainedRelease    *string
+				}
+				if code != 0 || stderr.Len() != 0 || json.Unmarshal(stdout.Bytes(), &report) != nil || !report.Installed ||
+					report.Version != version || report.Changed != (tc.name == "exact repair") ||
+					(report.RetainedRelease != nil) != report.Changed {
+					t.Fatalf("repair = %d %s %s", code, &stdout, &stderr)
+				}
+				if report.Changed {
+					canonicalOld, err := filepath.EvalSymlinks(old)
+					if err != nil || *report.RetainedRelease != canonicalOld {
+						t.Fatalf("retained=%q, want %q (%v)", *report.RetainedRelease, canonicalOld, err)
+					}
+				}
+			}
+			live, err := os.Readlink(pointer)
+			if err != nil || (live != relative) != (tc.name == "exact repair") {
+				t.Fatalf("current = %q, was %q (%v)", live, relative, err)
+			}
+			if !bytes.Equal(read(receiptPath), receipt) {
+				t.Fatal("repair rewrote the old receipt")
+			}
+			if tc.name != "healthy" && string(read(payload)) != "damaged private payload" {
+				t.Fatal("repair changed the retained damaged bytes")
+			}
+			if tc.name != "exact repair" {
+				info, err := os.Stat(releases)
+				if err != nil || !info.ModTime().Equal(stamp) {
+					t.Fatalf("repair staged a release (%v)", err)
+				}
+				return
+			}
+			var oldFields, newFields map[string]json.RawMessage
+			if json.Unmarshal(receipt, &oldFields) != nil ||
+				json.Unmarshal(read(filepath.Join(control, live, "receipt.json")), &newFields) != nil {
+				t.Fatal("could not decode retained or replacement receipt")
+			}
+			for _, key := range []string{"version", "channel", "pinned_version", "source", "archive_sha256"} {
+				if !bytes.Equal(oldFields[key], newFields[key]) {
+					t.Fatalf("replacement changed %s: %s -> %s", key, oldFields[key], newFields[key])
+				}
+			}
+			var oldDigests, newDigests map[string]string
+			if json.Unmarshal(oldFields["file_sha256"], &oldDigests) != nil ||
+				json.Unmarshal(newFields["file_sha256"], &newDigests) != nil || len(oldDigests) == 0 || !maps.Equal(oldDigests, newDigests) {
+				t.Fatal("replacement changed the recorded file digests")
+			}
+			if !bytes.Equal(read(filepath.Join(control, live, "tmt-ops")), originalPayload) {
+				t.Fatal("replacement payload differs from original publication")
+			}
+		})
 	}
 }
