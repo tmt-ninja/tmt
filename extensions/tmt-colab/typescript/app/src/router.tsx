@@ -2871,6 +2871,14 @@ function OpenPage({
       ),
     [structuredBlocks],
   );
+  // Display-only counts for headings past liveSections's 64-section contract cap (#7108).
+  const outlineExtraCounts = useMemo(
+    () =>
+      view.pageType === 'blocks'
+        ? outlineSectionCounts(drawnBlocks ?? structuredBlocks)
+        : undefined,
+    [view.pageType, drawnBlocks, structuredBlocks],
+  );
   const locateBlockQuote = (quote: QuoteSelector) => {
     const candidates = structuredBlocks.filter((block) => {
       const value = block.text?.replace(/\s+/gu, ' ').trim() ?? '';
@@ -3971,7 +3979,7 @@ function OpenPage({
                   headings={outlineHeadings}
                   locate={locateStructuredHeading}
                   sections={pageSections}
-                  sectionCounts={outlineSectionCounts(drawnBlocks ?? structuredBlocks)}
+                  sectionCounts={outlineExtraCounts}
                   collapsedRail={railCollapsed}
                   inlinePinFits={structuredPinFits}
                   waiting={waitingQuestions.size}
