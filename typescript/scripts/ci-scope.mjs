@@ -3,7 +3,7 @@ import { spawnSync } from 'node:child_process';
 import { appendFileSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { posix, resolve } from 'node:path';
-import { isDeepStrictEqual } from 'node:util';
+import { isDeepStrictEqual, stripVTControlCharacters } from 'node:util';
 import { isMinimumReleaseVersion } from './release-versions.mjs';
 import { e2eShardFiles } from './e2e-shards.mjs';
 import { runPackedCommand } from './packed-command.mjs';
@@ -676,25 +676,71 @@ function appClosure(lock) {
   return closure;
 }
 
+function lockfileDiagnosticExcerpt(value) {
+  const line = stripVTControlCharacters(String(value))
+    .replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\s]+/gu, ' ')
+    .trim();
+  return (line.length > 240 ? `${line.slice(0, 237)}...` : line).replace(
+    /[&<>`:#\[\]()*_~\\]/g,
+    (char) => `&#${char.charCodeAt(0)};`
+  );
+}
+
+function parseColabLockfiles(texts) {
+  return spawnSync('ruby', ['-rpsych', '-rjson', '-e', PARSE_LOCKFILES], {
+    input: JSON.stringify(texts),
+    encoding: 'utf8',
+    timeout: 5_000,
+    killSignal: 'SIGKILL',
+    maxBuffer: 8 * 1024 * 1024,
+  });
+}
+
+function compareColabAppLockfiles(texts, reportFallback, parse = parseColabLockfiles) {
+  const fallback = (reason) => {
+    reportFallback(reason);
+    return true;
+  };
+  if (texts.length < 2 || texts.some((text) => !text || text.length > 2 * 1024 * 1024))
+    return fallback('Lockfile input count or size is outside the comparison bounds.');
+
+  const started = performance.now();
+  let parsed;
+  try {
+    parsed = parse(texts);
+  } catch (error) {
+    return fallback(`Ruby parser threw: ${lockfileDiagnosticExcerpt(error?.message ?? error)}`);
+  }
+  if (parsed.status !== 0 || parsed.error || parsed.stderr) {
+    const elapsed = Math.round(performance.now() - started);
+    const status = `status ${parsed.status ?? 'none'}, signal ${parsed.signal ?? 'none'}`;
+    const failure =
+      parsed.error?.code === 'ETIMEDOUT'
+        ? 'Ruby parser timed out (ETIMEDOUT)'
+        : parsed.error
+          ? `Ruby parser spawn error ${lockfileDiagnosticExcerpt(parsed.error.code ?? 'unknown')}`
+          : parsed.status !== 0
+            ? 'Ruby parser did not exit successfully'
+            : 'Ruby parser wrote stderr';
+    const excerpt = parsed.stderr ? `; stderr: ${lockfileDiagnosticExcerpt(parsed.stderr)}` : '';
+    return fallback(`${failure} after ${elapsed} ms (${status})${excerpt}.`);
+  }
+  try {
+    const locks = JSON.parse(parsed.stdout);
+    if (!Array.isArray(locks) || locks.length !== texts.length)
+      throw new Error('Ruby parser returned an unexpected lockfile count.');
+    const closures = locks.map(appClosure);
+    return closures.slice(1).some((current) => !isDeepStrictEqual(closures[0], current));
+  } catch (error) {
+    return fallback(
+      `Lockfile parse or closure failed: ${lockfileDiagnosticExcerpt(error?.message ?? error)}`
+    );
+  }
+}
+
 /** A skip requires positive evidence that all supplied lockfiles resolve the same app closure. */
 export function colabAppLockfilesDiffer(...texts) {
-  try {
-    if (texts.length < 2 || texts.some((text) => !text || text.length > 2 * 1024 * 1024)) {
-      return true;
-    }
-    const parsed = spawnSync('ruby', ['-rpsych', '-rjson', '-e', PARSE_LOCKFILES], {
-      input: JSON.stringify(texts),
-      encoding: 'utf8',
-      timeout: 5_000,
-      killSignal: 'SIGKILL',
-      maxBuffer: 8 * 1024 * 1024,
-    });
-    if (parsed.status !== 0 || parsed.error || parsed.stderr) return true;
-    const closures = JSON.parse(parsed.stdout).map(appClosure);
-    return closures.slice(1).some((current) => !isDeepStrictEqual(closures[0], current));
-  } catch {
-    return true;
-  }
+  return compareColabAppLockfiles(texts, () => {});
 }
 
 const COLAB_APP_OWNERS = new Set(['colab-app', 'colab-client', 'browser-ui']);
@@ -1338,26 +1384,36 @@ export function readChangedCiAreas(base, head, cwd) {
   return readChangedCiSelection(base, head, cwd).areas;
 }
 
-function colabAppLockfileAffectsSelection(base, head, cwd) {
+function colabAppLockfileAffectsSelection(base, head, cwd, reportFallback, parse) {
+  let lockfiles;
   try {
     const mergeBase = runPackedCommand('git', ['merge-base', '--all', base, head], { cwd }).trim();
-    if (!/^[a-f0-9]{40}$/.test(mergeBase)) return true;
+    if (!/^[a-f0-9]{40}$/.test(mergeBase)) {
+      reportFallback('Git did not provide one exact lockfile merge base.');
+      return true;
+    }
     // The PR diff starts at the merge base, but the workflow builds against
     // the actual event base. A relevant change on either side keeps the suite.
-    const lockfiles = [...new Set([mergeBase, base, head])].map((rev) =>
+    lockfiles = [...new Set([mergeBase, base, head])].map((rev) =>
       runPackedCommand('git', ['show', `${rev}:${PNPM_LOCKFILE}`], { cwd })
     );
-    return colabAppLockfilesDiffer(...lockfiles);
-  } catch {
+  } catch (error) {
+    reportFallback(
+      `Git lockfile read failed: ${lockfileDiagnosticExcerpt(error?.message ?? error)}`
+    );
     return true;
   }
+  return compareColabAppLockfiles(lockfiles, reportFallback, parse);
 }
 
 /**
  * Standard output is the step's `$GITHUB_OUTPUT`, so it carries only the
  * selection outputs; the evidence table goes to standard error and the step summary.
  */
-export function runCiScope(args, { cwd, stdout, stderr, summaryFile, env = process.env, request }) {
+export function runCiScope(
+  args,
+  { cwd, stdout, stderr, summaryFile, env = process.env, request, parseLockfiles }
+) {
   if (['main-admit', 'gate-main', 'notify-main-failure'].includes(args[0])) {
     if (args.length !== 1) throw new Error('Unexpected main verification arguments.');
     const context = {
@@ -1491,12 +1547,21 @@ export function runCiScope(args, { cwd, stdout, stderr, summaryFile, env = proce
   selection ??= { paths: [], areas: selectCiAreas([]), nativeScope: selectNativeScope([]) };
   if (full) selection.areas = { native: true };
   const colabHarness = !queue && !seed && !full && selectColabHarness(selection.paths);
+  let colabLockfileFallback;
   const colabApp =
     !queue &&
     !seed &&
     !full &&
     selectColabApp(selection.paths, undefined, () =>
-      colabAppLockfileAffectsSelection(base, head, cwd)
+      colabAppLockfileAffectsSelection(
+        base,
+        head,
+        cwd,
+        (reason) => {
+          colabLockfileFallback = reason;
+        },
+        parseLockfiles
+      )
     );
   const colabHosted = !queue && !seed && !full && selectColabHosted(selection.paths);
   const colabHostedEmulator =
@@ -1529,6 +1594,9 @@ export function runCiScope(args, { cwd, stdout, stderr, summaryFile, env = proce
       : renderSelectionEvidence({ base, head, range, ...selection })) +
     `\nColab browser PR selection (client, model, vectors or harness workflow): ${colabHarness}.\n` +
     `\nColab app component suite PR selection (app, client, browser UI, workflow or relevant lockfile): ${colabApp}.\n` +
+    (colabLockfileFallback
+      ? `\nColab app lockfile fallback (keeping the suite selected): ${colabLockfileFallback}\n`
+      : '') +
     `\nColab served/hosted PR selection (serve surface, Firebase pin/build config, hosting generator, hosted build or spec): ${colabHosted}.\n` +
     `\nColab cross-screen chrome spec selection (app suite inputs or native fallback chrome; required through Native package matrix): ${colabChrome}.\n` +
     `\nBrowser UI gallery audits selection (leaf, tokens or closed build inputs; required through Native package matrix): ${browserUi}.\n` +

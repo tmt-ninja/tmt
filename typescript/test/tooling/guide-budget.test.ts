@@ -1,4 +1,6 @@
+import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vite-plus/test';
 
 // The shared guides hold only cross-cutting material. Per-area procedures belong in
@@ -19,6 +21,83 @@ export function withinBudget(text: string, budget: number): boolean {
 
 export function withinByteBudget(text: string, budget: number): boolean {
   return Buffer.byteLength(text, 'utf8') <= budget;
+}
+
+const SHA = /^[0-9a-f]{40}$/;
+const QUEUE_COMMITS = 40;
+const repository = fileURLToPath(new URL('../../../', import.meta.url));
+type Git = (args: string[]) => string;
+type ReviewEvent = {
+  pull_request?: { base?: { sha?: string }; head?: { sha?: string } };
+  merge_group?: { head_sha?: string };
+};
+
+function verifiedSha(value: string | undefined, description: string): string {
+  if (!value || !SHA.test(value)) throw new Error(`Missing or invalid ${description}.`);
+  return value;
+}
+
+function guideBytes(git: Git, revision: string): number {
+  const entry = git(['ls-tree', '--long', revision, '--', 'AGENTS.md']);
+  const match = /^100(?:644|755) blob [a-f0-9]{40} +([0-9]+)\tAGENTS\.md$/.exec(entry);
+  if (!match) throw new Error(`Missing regular AGENTS.md blob at ${revision}.`);
+  return Number(match[1]);
+}
+
+function checkAgentsByteNeutrality(
+  eventName: string,
+  event: ReviewEvent,
+  checked: string,
+  git: Git
+) {
+  const head = verifiedSha(checked, 'tested commit');
+  if (git(['rev-parse', 'HEAD']) !== head)
+    throw new Error('AGENTS.md check found a stale checkout.');
+
+  let base: string;
+  let revisions: string[];
+  if (eventName === 'pull_request') {
+    base = verifiedSha(event.pull_request?.base?.sha, 'PR base');
+    const author = verifiedSha(event.pull_request?.head?.sha, 'PR head');
+    if (git(['rev-list', '--parents', '-n', '1', head]) !== `${head} ${base} ${author}`)
+      throw new Error('AGENTS.md check could not verify the tested PR merge parents.');
+    revisions = [head];
+  } else if (eventName === 'merge_group') {
+    if (event.merge_group?.head_sha !== head) throw new Error('Missing verified merge-group head.');
+    base = verifiedSha(
+      git(['merge-base', '--all', 'refs/remotes/origin/main', head]),
+      'cumulative merge-group base'
+    );
+    // Compare each pending squash with its first parent. A shrink in a different PR cannot
+    // pay for growth in this one. Read exactly one bounded queue range as the title gate does.
+    revisions = git([
+      'rev-list',
+      '--reverse',
+      '--first-parent',
+      `--max-count=${QUEUE_COMMITS + 1}`,
+      `${base}..${head}`,
+    ]).split('\n');
+    if (
+      revisions.length > QUEUE_COMMITS ||
+      !revisions.every((revision) => SHA.test(revision)) ||
+      revisions.at(-1) !== head ||
+      git(['rev-parse', `${revisions[0]}^1`]) !== base
+    )
+      throw new Error('Missing or oversized pending queue range for AGENTS.md.');
+  } else {
+    throw new Error('The AGENTS.md byte-neutral check needs a pull request or merge group.');
+  }
+
+  let previousBytes = guideBytes(git, base);
+  for (const revision of revisions) {
+    const bytes = guideBytes(git, revision);
+    if (bytes > previousBytes) {
+      throw new Error(
+        `AGENTS.md grew by ${bytes - previousBytes} B (${previousBytes} → ${bytes} B) at ${revision}. Remove at least as many bytes as the PR adds.`
+      );
+    }
+    previousBytes = bytes;
+  }
 }
 
 describe('shared guide budgets', () => {
@@ -84,4 +163,81 @@ describe('shared guide budgets', () => {
       expect(withinByteBudget(`${text}a`, budget)).toBe(false);
     }
   });
+
+  const base = 'a'.repeat(40);
+  const author = 'b'.repeat(40);
+  const head = 'c'.repeat(40);
+  const first = 'd'.repeat(40);
+  const tree = (text: string) => `100644 blob ${author} ${Buffer.byteLength(text)}\tAGENTS.md`;
+  const fixtureGit = (extra: Record<string, string>): Git => {
+    const values: Record<string, string> = {
+      'rev-parse HEAD': head,
+      [`ls-tree --long ${base} -- AGENTS.md`]: tree('abc\n'),
+      ...extra,
+    };
+    return (args) => {
+      const command = args.join(' ');
+      if (!Object.hasOwn(values, command)) throw new Error(`Unexpected Git call: ${command}`);
+      return values[command];
+    };
+  };
+
+  it.each([
+    ['éx\n', false],
+    ['éé\n', true],
+  ] as const)('compares the tested PR merge with its base using bytes (%j)', (text, grows) => {
+    const check = () =>
+      checkAgentsByteNeutrality(
+        'pull_request',
+        { pull_request: { base: { sha: base }, head: { sha: author } } },
+        head,
+        fixtureGit({
+          [`rev-list --parents -n 1 ${head}`]: `${head} ${base} ${author}`,
+          [`ls-tree --long ${head} -- AGENTS.md`]: tree(text),
+        })
+      );
+    if (grows) expect(check).toThrow('AGENTS.md grew by 1 B');
+    else expect(check).not.toThrow();
+  });
+
+  it('rejects growth in one queued PR even when another shrinks AGENTS.md', () => {
+    expect(() =>
+      checkAgentsByteNeutrality(
+        'merge_group',
+        { merge_group: { head_sha: head } },
+        head,
+        fixtureGit({
+          [`merge-base --all refs/remotes/origin/main ${head}`]: base,
+          [`rev-list --reverse --first-parent --max-count=41 ${base}..${head}`]: `${first}\n${head}`,
+          [`rev-parse ${first}^1`]: base,
+          [`ls-tree --long ${first} -- AGENTS.md`]: tree('abcd\n'),
+          [`ls-tree --long ${head} -- AGENTS.md`]: tree('a\n'),
+        })
+      )
+    ).toThrow(`AGENTS.md grew by 1 B (4 → 5 B) at ${first}`);
+  });
+
+  it('fails closed when the tested PR does not contain the recorded base and head', () => {
+    expect(() =>
+      checkAgentsByteNeutrality(
+        'pull_request',
+        { pull_request: { base: { sha: base }, head: { sha: author } } },
+        head,
+        fixtureGit({ [`rev-list --parents -n 1 ${head}`]: `${head} ${first} ${author}` })
+      )
+    ).toThrow('could not verify the tested PR merge parents');
+  });
+
+  if (process.env.TMT_CHECK_GUIDE_BYTE_NEUTRALITY === 'true') {
+    it('keeps each tested PR byte-neutral in AGENTS.md', () => {
+      const event = JSON.parse(readFileSync(process.env.GITHUB_EVENT_PATH ?? '', 'utf8'));
+      checkAgentsByteNeutrality(
+        process.env.GITHUB_EVENT_NAME ?? '',
+        event,
+        process.env.GITHUB_SHA ?? '',
+        (args) =>
+          execFileSync('git', args, { cwd: repository, encoding: 'utf8', timeout: 2000 }).trim()
+      );
+    });
+  }
 });

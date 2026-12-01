@@ -179,6 +179,12 @@ export function runCiScope(
     readonly summaryFile?: string;
     readonly env?: Readonly<Record<string, string | undefined>>;
     readonly request?: MainVerificationRequest;
+    readonly parseLockfiles?: (
+      texts: readonly string[]
+    ) => Pick<
+      import('node:child_process').SpawnSyncReturns<string>,
+      'status' | 'signal' | 'stdout' | 'stderr' | 'error'
+    >;
   }
 ): void;
 export function ciGatePasses(selected: string, results: readonly string[]): boolean;
