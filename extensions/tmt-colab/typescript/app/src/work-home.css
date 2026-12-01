@@ -1,11 +1,5 @@
 .colab-work-tabs > .tmt-ui-tabs > .tmt-ui-tabs-header {
-  box-sizing: border-box;
-  padding: var(--tmt-ui-ref-space-5) var(--tmt-ui-ref-space-5) 0;
-}
-.colab-work-tabs[data-work-view='home'] > .tmt-ui-tabs > .tmt-ui-tabs-header {
-  max-width: min(calc(100% - 2 * var(--tmt-ui-page-padding-inline)), 1120px);
-  margin-inline: auto;
-  padding-inline: 40px;
+  padding-block: var(--colab-catalog-gutter) 0;
 }
 .colab-work-tabs > .tmt-ui-tabs > .tmt-ui-tab-panel {
   padding-block-start: 0;
@@ -23,23 +17,13 @@
 .colab-work-tabs[data-work-view='list'] .home[data-page-list] {
   height: 100%;
 }
-@media (max-width: 760px) {
-  .colab-work-tabs > .tmt-ui-tabs > .tmt-ui-tabs-header {
-    padding: var(--tmt-ui-ref-space-4) var(--tmt-ui-ref-space-4) 0;
-  }
-  .colab-work-tabs[data-work-view='home'] > .tmt-ui-tabs > .tmt-ui-tabs-header {
-    max-width: min(calc(100% - 2 * var(--tmt-ui-page-compact-padding-inline)), 1120px);
-    padding-inline: 16px;
-  }
-}
-
 /* Work home (#6474): the page's layout around the browser-ui Work home parts, as the spec's Work
    mockup lays it out. The parts own their own look. */
+.work-home.tmt-ui-page {
+  padding-inline: 0;
+}
 .work-home-body {
-  box-sizing: border-box;
-  max-width: 1120px;
-  margin: 0 auto;
-  padding: 18px 40px 64px;
+  padding-block: var(--tmt-ui-space-l) 64px;
   color: var(--tmt-ui-color-text);
 }
 .work-home-head {
@@ -48,11 +32,6 @@
   gap: 16px;
   align-items: flex-end;
   justify-content: space-between;
-}
-.work-home-title {
-  margin: 0;
-  font: 650 28px / 1.2 var(--tmt-ui-font-display);
-  letter-spacing: -0.01em;
 }
 .work-home-projects {
   display: flex;
@@ -243,11 +222,22 @@
 .work-home-more {
   align-self: flex-start;
 }
-.work-home-page-group {
+.work-home-project-grid:not(:empty) {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 400px), 1fr));
+  align-items: start;
+  gap: var(--tmt-ui-space-m);
   margin-block: var(--tmt-ui-space-m);
 }
+.work-home-page-group {
+  min-inline-size: 0;
+  padding: var(--tmt-ui-space-m);
+  border: var(--tmt-ui-rule-width) solid var(--tmt-ui-surface-rule);
+  border-radius: var(--tmt-ui-radius-card);
+  background: var(--tmt-ui-surface-sheet);
+}
 .work-home-page-group .work-home-section-head {
-  padding-block: var(--tmt-ui-space-s);
+  padding-block-end: var(--tmt-ui-space-s);
 }
 .work-home-page-group .work-home-rows > .tmt-ui-work-row:first-child {
   border-top: var(--tmt-ui-rule-width) solid var(--tmt-ui-surface-rule-soft);
@@ -419,15 +409,18 @@
 }
 @media (max-width: 760px) {
   .work-home-body {
-    padding: 24px 16px 48px;
+    padding-block: 24px 48px;
   }
   .work-home-head {
-    flex-direction: column;
-    align-items: stretch;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
   }
-  .work-home-projects {
-    flex-wrap: nowrap;
-    overflow-x: auto;
+  .work-home-project {
+    max-inline-size: 100%;
+    height: auto;
+    min-height: 30px;
+    white-space: normal;
+    overflow-wrap: anywhere;
   }
   .work-home-card {
     padding: 16px 14px;
@@ -511,26 +504,12 @@
 
 .work-home-page-row {
   grid-template:
-    'dot title number sections owner time'
-    '. next next sections owner time' / 14px minmax(0, 1fr) max-content minmax(70px, 120px) minmax(
-      72px,
-      120px
-    ) 56px;
-  gap: var(--tmt-ui-space-xs) var(--tmt-ui-space-m);
+    'dot title title title'
+    '. next next next'
+    '. sections sections sections'
+    '. number owner time' / 14px auto minmax(0, 1fr) auto;
+  gap: var(--tmt-ui-space-xs) var(--tmt-ui-space-s);
   padding: var(--tmt-ui-space-s);
-}
-.work-home-inline-number {
-  margin-inline-start: var(--tmt-ui-space-s);
-  color: var(--tmt-ui-color-secondary);
-  font: 12.5px var(--tmt-ui-font-mono);
-}
-@media (min-width: 761px) {
-  .work-home-page-row > .tmt-ui-work-number {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    clip-path: inset(50%);
-  }
 }
 .work-home-page-row .tmt-ui-work-next {
   white-space: nowrap;
@@ -563,22 +542,6 @@
   background: var(--tmt-ui-color-text);
 }
 @media (max-width: 760px) {
-  .work-home-page-row {
-    grid-template:
-      'dot title title title'
-      '. next next next'
-      '. sections sections sections'
-      '. number owner time' / 14px auto minmax(0, 1fr) auto;
-  }
-  .work-home-page-row .tmt-ui-work-title {
-    white-space: nowrap;
-  }
-  .work-home-inline-number {
-    display: none;
-  }
-  .work-home-page-row .work-home-sections {
-    max-width: 150px;
-  }
   .work-home-overview {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }

@@ -152,6 +152,16 @@ for (const width of [390, 1440])
     const home = page.locator('#list-fixture');
     const rows = home.locator('.tmt-ui-work-row');
     await expect(rows).toHaveCount(8);
+    if (width === 390) {
+      await expect
+        .poll(() =>
+          page.evaluate(() => {
+            const { scrollWidth, clientWidth } = document.documentElement;
+            return { scrollWidth, clientWidth };
+          }),
+        )
+        .toEqual({ scrollWidth: 390, clientWidth: 390 });
+    }
     await home.getByRole('button', { name: '3 In progress' }).click();
     await home.getByRole('button', { name: '30 days' }).click();
     await expect(rows).toHaveCount(3);

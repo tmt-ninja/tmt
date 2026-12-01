@@ -324,7 +324,9 @@ export function Home({ routeId }: { routeId: '/' | '/work/list' }) {
     root.addEventListener('scroll', measure, { passive: true });
     const resize = new ResizeObserver(measure);
     resize.observe(root);
-    for (const node of root.querySelectorAll('.tmt-page-list-pins, .tmt-ui-tabs-header'))
+    for (const node of root.querySelectorAll(
+      '.colab-catalog-head, .tmt-page-list-pins, .tmt-ui-tabs-header',
+    ))
       resize.observe(node);
     observer.observe(boundary);
     return () => {
@@ -1247,7 +1249,10 @@ export function Home({ routeId }: { routeId: '/' | '/work/list' }) {
           )
         }
       />
-      {!port && <UiTheme theme={theme}>{listActions}</UiTheme>}
+      <header className="colab-catalog-head">
+        <h2 className="colab-catalog-title">{listScope ?? t.allPages}</h2>
+        <UiTheme theme={theme}>{listActions}</UiTheme>
+      </header>
       {shortcutDialog && shortcuts.store && (
         <ShortcutDialog
           key={`${spaceId}:${shortcutDialog}`}
@@ -1342,7 +1347,6 @@ export function Home({ routeId }: { routeId: '/' | '/work/list' }) {
           <UiTheme theme={theme}>
             <PageListTabs
               label={t.views}
-              actions={listActions}
               views={viewTabs}
               formatCount={countText}
               value={view}

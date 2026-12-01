@@ -4871,6 +4871,27 @@ tmt-tui-frame,
 .docs-hero .docs-canvas {
   gap: 0.5rem;
 }
+
+.docs-article {
+  max-inline-size: 960px;
+}
+.docs-cards {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr));
+}
+.docs-card,
+.docs-canvas {
+  border-radius: var(--tmt-ui-radius-card);
+}
+.docs-card {
+  background: var(--tmt-ui-surface-sheet);
+}
+.docs-card:is(:hover, :focus-visible) {
+  background: var(--tmt-ui-surface-hover);
+}
+.docs-segment {
+  min-inline-size: 0;
+  overflow-x: auto;
+}
 :scope[data-chrome='hosted'] .docs {
   --docs-viewport: calc(100dvh - var(--design-header-height, var(--tmt-ui-header-height)));
 }
