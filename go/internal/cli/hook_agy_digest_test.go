@@ -11,6 +11,7 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/drivers/agy"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 )
@@ -135,6 +136,63 @@ func TestAgyDigestAdmissionUsesOneExactReadBeforeProcessProof(t *testing.T) {
 			}
 			if tc.wantProof && (queries != 3 || got.launch != launch || got.runtime != main || !reflect.DeepEqual(got.binding, binding)) {
 				t.Fatalf("proved evidence = %+v after %d queries", got, queries)
+			}
+		})
+	}
+}
+
+func TestAgyStopCapturePreparationUsesExactProvedLaunch(t *testing.T) {
+	const token = "ps-v1:Mon Jan 1 00:00:00 2024"
+	const session = "exact-session"
+	const observedAt = 77
+	owner := core.ProcessIncarnation{PID: 41, StartIdentity: token}
+	main := core.ProcessIncarnation{PID: 42, StartIdentity: token}
+	binding := core.Binding{ID: "binding", IdentityID: "identity", Session: core.BindingSessionState{
+		RuntimeState: "running", Runtime: &main, LaunchOwner: &owner, ProviderSessionID: new(session),
+	}}
+	proved := agyDigestLaunchEvidence{binding: binding, runtime: main, launch: core.HookCaptureLaunch{
+		IdentityID: binding.IdentityID, BindingID: binding.ID, OwnerPID: owner.PID, OwnerStart: owner.StartIdentity,
+	}}
+	stop, ok := agy.DecodeStopCapture([]byte(`{"conversationId":"exact-session","fullyIdle":true,"finalModelOutput":"Done!","transcriptPath":"must-not-open"}`))
+	if !ok {
+		t.Fatal("invalid private Stop fixture")
+	}
+	for _, tc := range []struct {
+		name   string
+		update func(*agyDigestLaunchEvidence, *agy.StopCapture)
+		want   bool
+	}{
+		{name: "exact", want: true},
+		{name: "continued", update: func(_ *agyDigestLaunchEvidence, s *agy.StopCapture) { s.Continuation = true }, want: true},
+		{name: "interrupted drops final", update: func(_ *agyDigestLaunchEvidence, s *agy.StopCapture) { s.Interrupted = true }, want: true},
+		{name: "wrong session", update: func(_ *agyDigestLaunchEvidence, s *agy.StopCapture) { s.Session = "other" }},
+		{name: "wrong identity", update: func(e *agyDigestLaunchEvidence, _ *agy.StopCapture) { e.launch.IdentityID = "other" }},
+		{name: "wrong binding", update: func(e *agyDigestLaunchEvidence, _ *agy.StopCapture) { e.launch.BindingID = "other" }},
+		{name: "wrong owner start", update: func(e *agyDigestLaunchEvidence, _ *agy.StopCapture) { e.launch.OwnerStart = "old" }},
+		{name: "wrong runtime", update: func(e *agyDigestLaunchEvidence, _ *agy.StopCapture) { e.runtime.PID++ }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			evidence, decoded := proved, stop
+			if tc.update != nil {
+				tc.update(&evidence, &decoded)
+			}
+			event := &core.HookCaptureEvent{ID: "prepared-event"}
+			store := &hookCaptureFixture{event: event}
+			got, err := prepareAgyStopCapture(t.Context(), store, &evidence, decoded, observedAt)
+			if !tc.want {
+				if err != nil || got != nil || store.input.Expected.ID != "" || store.commit != nil {
+					t.Fatalf("refused preparation = %+v, %v, store = %+v", got, err, store)
+				}
+				return
+			}
+			want := ports.HookCapturePreparation{Expected: binding, Owner: owner, Runtime: main, Driver: "agy",
+				ProviderSession: session, Final: stop.Final, ObservedAtMs: observedAt,
+				Interrupted: decoded.Interrupted, Continuation: decoded.Continuation}
+			if decoded.Interrupted {
+				want.Final = nil
+			}
+			if err != nil || got != event || !reflect.DeepEqual(store.input, want) || store.commit != nil {
+				t.Fatalf("preparation = %+v, %v, input = %+v, want %+v", got, err, store.input, want)
 			}
 		})
 	}

@@ -69,3 +69,31 @@ func proveAgyDigestLaunch(ctx context.Context, store ports.Store, endpoint core.
 	}
 	return &agyDigestLaunchEvidence{launch: launch, binding: binding, runtime: main}, nil
 }
+
+// prepareAgyStopCapture follows native CaptureEvent::prepare for the proved
+// independent launch. The transcript coordinate is left to a separately
+// consented follow-up.
+func prepareAgyStopCapture(ctx context.Context, store ports.CaptureStore, evidence *agyDigestLaunchEvidence,
+	stop agy.StopCapture, observedAtMs uint64,
+) (*core.HookCaptureEvent, error) {
+	if evidence == nil || stop.Session == "" {
+		return nil, nil
+	}
+	launch, binding := evidence.launch, evidence.binding
+	session := binding.Session
+	owner := core.ProcessIncarnation{PID: launch.OwnerPID, StartIdentity: launch.OwnerStart}
+	if launch.BindingID == "" || launch.IdentityID == "" || binding.ID != launch.BindingID || binding.IdentityID != launch.IdentityID ||
+		session.RuntimeState != "running" || session.PlainProgram != nil || session.ProviderSessionID == nil || *session.ProviderSessionID != stop.Session ||
+		session.LaunchOwner == nil || *session.LaunchOwner != owner || !validHookIncarnation(owner) ||
+		session.Runtime == nil || *session.Runtime != evidence.runtime || !validHookIncarnation(evidence.runtime) {
+		return nil, nil
+	}
+	final := stop.Final
+	if stop.Interrupted {
+		final = nil
+	}
+	return store.PrepareHookCapture(ctx, ports.HookCapturePreparation{
+		Expected: binding, Owner: owner, Runtime: evidence.runtime, Driver: "agy", ProviderSession: stop.Session,
+		Continuation: stop.Continuation, Interrupted: stop.Interrupted, Final: final, ObservedAtMs: observedAtMs,
+	})
+}
