@@ -236,6 +236,8 @@ export interface StructuredPageProps {
    * renderer, with HTML pages' admission); absent draws the mockup unavailable. */
   mountMockup?: MountMockup;
   fillMockupPreview?: boolean;
+  diagramTellLabel?: string;
+  onTellDiagram?(id: string, message: string, trigger: HTMLElement): void;
   /** The page's question registry and discussion, for question blocks to answer through. */
   questionPage?: QuestionPage;
   /** The page's attachment list and authorized read, for image blocks; absent draws each image in
@@ -1990,6 +1992,12 @@ function Content({
           title={typeof block.props.title === 'string' ? block.props.title : undefined}
           source={block.text ?? ''}
           editing={typing}
+          tellLabel={rest.diagramTellLabel}
+          onTell={
+            rest.onTellDiagram
+              ? (message, trigger) => rest.onTellDiagram?.(block.id, message, trigger)
+              : undefined
+          }
         >
           {text}
         </DiagramBlock>

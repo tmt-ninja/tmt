@@ -2250,6 +2250,11 @@ function OpenPage({
   }, [showThread, state, snapshot.id, view.threads]);
 
   const tidyCreator = creatorTarget(view);
+  // Legacy page creation records the recipient ID and its display byline separately.
+  const diagramCreator = tidyCreator && {
+    ...tidyCreator,
+    label: tidyCreator.label ?? view.originalAuthor,
+  };
   const tidyAvailable =
     !discussionBlocked && !recoveryRequired && !!pageBinding?.discussion && !!pageBinding.ask;
   const tidyRequestCurrent =
@@ -4051,6 +4056,21 @@ function OpenPage({
                       );
                       if (thread) openThread(thread.ref, { revealInPage: false });
                     }}
+                    diagramTellLabel={text.diagram.tell(diagramCreator?.label)}
+                    onTellDiagram={
+                      tidyAvailable
+                        ? (id, report, trigger) => {
+                            const block = trigger.closest<HTMLElement>('[data-block-id]');
+                            if (block?.dataset.blockId !== id) return;
+                            blockQuote.current = null;
+                            if (!selectBlock(undefined, block, block.getBoundingClientRect()))
+                              return;
+                            if (currentSelector.current)
+                              wholeBlocks.current.add(JSON.stringify(currentSelector.current));
+                            annotate(report);
+                          }
+                        : undefined
+                    }
                     onAnnotateBlock={
                       canSelect
                         ? (value, block, whole) => {
@@ -4302,7 +4322,7 @@ function OpenPage({
                     <AnnotationInput
                       connectionPresentation={connectionPresentation}
                       archived={archived}
-                      creationRecipient={creatorTarget(view)}
+                      creationRecipient={item.diagramReport ? diagramCreator : tidyCreator}
                       binding={pageBinding.ask}
                       discussion={pageBinding.discussion}
                       anchor={itemThread ? itemThread.anchor : item.selector}
@@ -4312,6 +4332,12 @@ function OpenPage({
                       blocked={discussionBlocked || changingStatus || !!itemThread?.deleted}
                       recoveryRequired={recoveryRequired && !changingStatus && !itemThread?.deleted}
                       initialEdit={item.restored}
+                      diagramReport={item.diagramReport}
+                      activation={
+                        item.diagramReport && !diagramCreator && !item.restored && shown
+                          ? { id: item.key, insertMention: true, consumed() {} }
+                          : undefined
+                      }
                       onDraft={(_value, edit) => {
                         // A hidden window's composer still owns its draft (a failed row's text).
                         if (annotationRef.current?.key === item.key) annotationDraft.current = edit;

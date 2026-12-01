@@ -2320,6 +2320,20 @@ test("a diagram's source is edited in place: Enter is a line feed, and a fixed s
   await expect(hint).toHaveCount(0);
 });
 
+test('a refused diagram shows its reason without loading Mermaid (#7025)', async ({ page }) => {
+  const drawer = /diagram-draw|mermaid|dompurify/;
+  const loaded: string[] = [];
+  page.on('request', (request) => {
+    if (drawer.test(request.url())) loaded.push(request.url());
+  });
+  const host = await mountFixture(page, 'unsupported-diagram');
+  const diagram = host.locator('[data-block-id="other"]');
+  await expect(diagram.getByRole('status')).toHaveText(text.diagram.kind);
+  await expect(diagram.locator('.structured-diagram')).toHaveAttribute('data-state', 'refused');
+  await expect(diagram.locator('svg')).toHaveCount(0);
+  expect(loaded).toEqual([]);
+});
+
 test('a page without a diagram never loads the diagram drawer (#6746)', async ({ page }) => {
   const loaded: string[] = [];
   page.on('request', (request) => {

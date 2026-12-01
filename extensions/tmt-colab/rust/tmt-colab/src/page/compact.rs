@@ -889,7 +889,7 @@ fn prepare_recovery_edit(
                 decoder,
             )
         }
-        RecoveryEdit::Blocks { ops, agent } => {
+        RecoveryEdit::Blocks { ops, agent, .. } => {
             let mut attribution =
                 serde_json::json!({"writerId":key.local_writer()?.0,"timeMs":now});
             if let Some(agent) = agent {
@@ -908,9 +908,10 @@ fn prepare_recovery_edit(
                     page,
                     &action,
                     (&r.candidate, &r.input),
+                    true,
                     decoder,
                 ),
-                None => snap.prepare_structured_batch(key, page, &action, decoder),
+                None => snap.prepare_structured_batch(key, page, &action, true, decoder),
             }
         }
     }

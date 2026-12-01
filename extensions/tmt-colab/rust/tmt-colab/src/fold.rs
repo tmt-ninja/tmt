@@ -1081,12 +1081,13 @@ impl Snapshot {
         key: &Keyring,
         page: &str,
         edit: &crate::decoder::StructuredEdit,
+        complete_diagrams: bool,
         decoder: &mut Decoder,
     ) -> Result<crate::decoder::PreparedContent> {
         let input =
             self.materialization_input(key, page, decoder, &BTreeMap::new(), None, Opening::Fresh)?;
         let base = input.materialize(page, decoder, None)?;
-        self.prepare_structured_from(key, page, edit, (&base, &input), decoder)
+        self.prepare_structured_from(key, page, edit, (&base, &input), complete_diagrams, decoder)
     }
     pub(crate) fn prepare_structured_from(
         &self,
@@ -1094,6 +1095,7 @@ impl Snapshot {
         page: &str,
         edit: &crate::decoder::StructuredEdit,
         (base, input): (&View, &MaterializationInput),
+        complete_diagrams: bool,
         decoder: &mut Decoder,
     ) -> Result<crate::decoder::PreparedContent> {
         use crate::decoder::StructuredKind;
@@ -1113,6 +1115,10 @@ impl Snapshot {
             // The mockups it adds or changes must pass the page check.
             crate::blocks::mockups::check(before, &applied.next)
                 .map_err(crate::page::Fault::from)?;
+            // CLI batches supply complete sources. A browser editor can save partial drafts.
+            if complete_diagrams {
+                crate::blocks::diagram::check_changes(before, &applied)?;
+            }
             // A question block registers in the same publication, within the registry's bound.
             crate::blocks::questions::register(
                 &base.meta,

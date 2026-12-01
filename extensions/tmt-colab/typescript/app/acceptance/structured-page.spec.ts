@@ -1321,7 +1321,7 @@ test('the served app draws the five kinds from its slimmed Mermaid and refuses t
     );
     const gantt = insert('Gantt', 'gantt\n  dateFormat YYYY-MM-DD\n  Design :a1, 2026-12-01, 3d');
     const classes = insert('Classes', 'classDiagram\n  Animal <|-- Duck');
-    const pie = insert('Pie', 'pie\n  "A": 1');
+    expect(() => insert('Pie', 'pie\n  "A": 1')).toThrow(/"code":"diagram-kind"/);
     const math = insert('Math', 'flowchart LR\n  A["$$x^2$$"] --> B[Done]');
     const page = await browser.context.newPage();
     const { link } = JSON.parse(run(world, colab, ['open', pageId, '--json'])) as { link: string };
@@ -1353,11 +1353,8 @@ test('the served app draws the five kinds from its slimmed Mermaid and refuses t
     await expect(drawing(state)).toContainText('自動切到 Chat 看回覆');
     await expect(drawing(gantt)).toContainText('Design');
     await expect(drawing(classes)).toContainText('Duck');
-    // Labels are SVG text, so a math label shows as typed and never needs the KaTeX the build leaves
-    // out; another diagram type is refused before Mermaid is asked.
+    // The math label stays literal SVG text in the served bundle without KaTeX.
     await expect(drawing(math)).toContainText('$$x^2$$');
-    await expect(page.locator(`[data-block-id="${pie}"]`)).toContainText(text.diagram.kind);
-    await expect(drawing(pie)).toHaveCount(0);
 
     for (const theme of ['light', 'dark'] as const) {
       await page.emulateMedia({ colorScheme: theme, reducedMotion: 'reduce' });
@@ -1421,6 +1418,105 @@ test('the served app draws the five kinds from its slimmed Mermaid and refuses t
     }
     if (process.env.COLAB_CAPTURE_DIR)
       console.log('MERMAID_STYLE_CSP', JSON.stringify(styleViolations.slice(0, 5)));
+  });
+});
+
+test('a diagram report shows the recipient and waits for a trusted Send (#7025)', async () => {
+  await withWorld(async (world) => {
+    const door = await startDoor(world, await freePort());
+    const creator = await world.startAgent('diagram-creator');
+    const other = await world.startAgent('diagram-other');
+    const browser = await pairBrowser(world, 'diagram-report-owner', { talk: true });
+    const cli = (args: string[], pane?: string) =>
+      JSON.parse(run(world, world.binaries.colab, [...args, '--json'], '', pane));
+
+    for (const authored of [true, false]) {
+      const created = cli(
+        [
+          'page',
+          'create',
+          '--title',
+          authored ? 'Creator report' : 'Unassigned report',
+          '--no-open',
+        ],
+        authored ? creator.pane : undefined,
+      );
+      const {
+        blockIds: [id],
+      } = cli([
+        'block',
+        'insert',
+        created.pageId,
+        '--type',
+        'diagram',
+        '--text',
+        'flowchart LR\n  A[',
+      ]);
+      const page = await browser.context.newPage();
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await page.emulateMedia({ colorScheme: 'light' });
+      await page.goto(new URL(created.path, `${door.address}/`).href);
+      const block = page.locator(`[data-block-id="${id}"]`);
+      const tell = block.getByRole('button', {
+        name: authored ? 'Tell diagram-creator' : 'Tell an agent',
+        exact: true,
+      });
+      await expect(tell).toBeVisible({ timeout: 30_000 });
+      const problem = block.getByRole('alert');
+      await expect(problem).toContainText('Line 2: the diagram ends before this is closed.');
+      await expect(problem.locator('.structured-diagram-message').first()).toContainText('^');
+      await expect(tell).toHaveAttribute('data-variant', 'secondary');
+      await expect(tell).toHaveAttribute('data-presentation', 'compact');
+      const leftDelta = await tell.evaluate((button) => {
+        const heading = button.closest('[role="alert"]')!.querySelector('strong')!;
+        return Math.abs(button.getBoundingClientRect().left - heading.getBoundingClientRect().left);
+      });
+      expect(leftDelta).toBeLessThanOrEqual(1);
+      if (authored && process.env.COLAB_CAPTURE_DIR) {
+        for (const theme of ['light', 'dark'] as const) {
+          await page.emulateMedia({ colorScheme: theme, reducedMotion: 'reduce' });
+          await page.reload();
+          await expect(problem).toContainText('Line 2: the diagram ends before this is closed.');
+          await block.screenshot({ path: capturePath(`diagram-report-1440-${theme}.png`) });
+        }
+      }
+      const window = page.getByRole('dialog', { name: 'Annotate selection' });
+      await tell.dispatchEvent('click');
+      await expect(window).toHaveCount(0);
+      expect(creator.received()).toHaveLength(authored ? 0 : 1);
+      expect(other.received()).toHaveLength(0);
+
+      await tell.click();
+      await expect(window).toBeVisible();
+      const input = window.getByRole('combobox', { name: 'Message' });
+      await expect(input).toContainText('This diagram could not be drawn');
+      const send = window.getByRole('button', { name: 'Send', exact: true });
+      if (authored) {
+        await expect(input).toContainText('@diagram-creator');
+        await expect(send).toBeEnabled();
+      } else {
+        await expect(send).toBeDisabled();
+        await expect(input).not.toContainText('@diagram-creator');
+        await page
+          .getByRole('option', { name: /diagram-other/ })
+          .first()
+          .click();
+        await expect(input).toContainText('@diagram-other');
+        await expect(send).toBeEnabled();
+      }
+      expect(creator.received()).toHaveLength(authored ? 0 : 1);
+      expect(other.received()).toHaveLength(0);
+      await send.click();
+      const recipient = authored ? creator : other;
+      await until(() => recipient.received().length === 1, 'the report reached the chosen agent');
+      expect(recipient.received()[0]).toMatchObject({
+        identityId: recipient.id,
+        message: expect.stringContaining('This diagram could not be drawn'),
+      });
+      await page.close();
+    }
+    expect(creator.received()).toHaveLength(1);
+    expect(other.received()).toHaveLength(1);
   });
 });
 

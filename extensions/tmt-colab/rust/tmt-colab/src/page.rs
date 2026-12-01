@@ -1151,7 +1151,9 @@ fn prepare_structured(
         body: action.body.clone(),
         attribution,
     };
-    let prepared = s.prepare_structured_batch(key, page, &edit, decoder)?;
+    // The browser brings its operation ID and may save a partial diagram draft.
+    let prepared =
+        s.prepare_structured_batch(key, page, &edit, action.operation_id.is_none(), decoder)?;
     let receipt = prepared.receipt.clone();
     let ContentBatch::Updates(updates) = prepared.batch else {
         return Ok((

@@ -82,6 +82,7 @@ export function AnnotationInput({
   title,
   creationRecipient,
   initialValue,
+  diagramReport,
   initialEdit,
   activation,
   quickChatSend,
@@ -109,6 +110,8 @@ export function AnnotationInput({
   creationRecipient?: CreatorTarget & { label?: string };
   /** A draft kept from an earlier close of the same selection. */
   initialValue?: string;
+  /** A diagnostic draft must resolve an agent before either send affordance is enabled. */
+  diagramReport?: string;
   initialEdit?: ComposerEdit;
   activation?: ComposerActivation;
   quickChatSend?: QuickChatSend;
@@ -163,10 +166,11 @@ export function AnnotationInput({
         }
       : undefined;
   function freshEdit(): ComposerEdit {
-    if (!creator || !creatorPreference.enabled) return { value: '', edited: false };
+    if (!creator || (!creatorPreference.enabled && !diagramReport))
+      return { value: diagramReport ?? '', edited: false };
     const token = `@${creator.agentName}`;
     return {
-      value: `${token} `,
+      value: `${token} ${diagramReport ?? ''}`,
       edited: false,
       mentions: [
         {
@@ -294,8 +298,12 @@ export function AnnotationInput({
   useEffect(() => {
     if (initialized.current || !creator) return;
     initialized.current = true;
-    setEdit((previous) => (previous.value || previous.edited ? previous : freshEdit()));
-  }, [creationRecipient, directory, creatorPreference.enabled]); // eslint-disable-line react-hooks/exhaustive-deps
+    setEdit((previous) =>
+      previous.edited || (previous.value && previous.value !== diagramReport)
+        ? previous
+        : freshEdit(),
+    );
+  }, [creationRecipient, directory, creatorPreference.enabled, diagramReport]); // eslint-disable-line react-hooks/exhaustive-deps
   const decide = (current: ComposerEdit) =>
     messageRecipient({
       writable: !archived && !blocked && !!discussion,
@@ -416,6 +424,7 @@ export function AnnotationInput({
     };
     try {
       const admitted = decide(current);
+      if (diagramReport && !admitted.agents.length) return;
       const refusal = messageSendRefusal(
         sendGate(current, admitted.allowed, !!admitted.agents.length),
       );
@@ -624,7 +633,9 @@ export function AnnotationInput({
                 ? text.messageAgentsChecking
                 : binding && directory.state === 'failed'
                   ? `${text.messageAgentsUnavailable} ${text.messageCommentAvailable}`
-                  : status}
+                  : diagramReport && !decision.agents.length
+                    ? text.diagram.chooseRecipient
+                    : status}
       {!busy &&
         !recoveryRequired &&
         !connectionPresentation &&
@@ -677,6 +688,7 @@ export function AnnotationInput({
     variant: 'primary',
     busy: inFlight,
     disabled:
+      (!!diagramReport && !decision.agents.length) ||
       !!messageSendRefusal({
         ...sendGate(edit, decision.allowed, !!decision.agents.length),
         sending: busy && retention !== 'pending',

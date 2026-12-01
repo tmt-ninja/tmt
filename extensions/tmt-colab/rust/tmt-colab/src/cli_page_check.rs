@@ -82,6 +82,9 @@ fn kib(bytes: usize) -> usize {
 
 /// The sentence for one reason code. The code is the stable part; this wording may improve.
 fn message(code: &str, tag: &str) -> String {
+    if let Some(message) = tmt_colab::blocks::diagram::message(code, None) {
+        return message;
+    }
     if let Some(text) = tmt_colab::page_check::design_message(code, tag) {
         return text;
     }

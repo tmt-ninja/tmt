@@ -16489,6 +16489,126 @@ fn a_question_block_registers_with_its_publication_offline_and_serving() {
 }
 
 #[test]
+fn diagram_text_admission_reports_findings_and_keeps_the_whole_batch_atomic() {
+    for serving in [false, true] {
+        let mut pilot = Pilot::new(None);
+        if serving {
+            pilot.start();
+        }
+        let run = |args: &[&str], success| {
+            let out = pilot
+                .command()
+                .env("TMT_AGENT", "1")
+                .args(args)
+                .output()
+                .unwrap();
+            assert_eq!(out.status.success(), success, "{args:?}: {out:?}");
+            serde_json::from_slice::<Value>(&out.stdout).unwrap()
+        };
+        let created = run(
+            &["page", "create", "--title", "Plan", "--no-open", "--json"],
+            true,
+        );
+        let page = created["pageId"].as_str().unwrap();
+        let good = "flowchart LR\n  A --> B";
+        let inserted = run(
+            &[
+                "block", "insert", page, "--type", "diagram", "--text", good, "--json",
+            ],
+            true,
+        );
+        let id = inserted["blockIds"][0].as_str().unwrap();
+
+        let assert_refusal = |args: &[&str], operation, line, reason| {
+            let refused = run(args, false);
+            assert_eq!(refused["error"]["code"], "COLAB_INPUT_INVALID", "{refused}");
+            let rows = refused["findings"]
+                .as_array()
+                .unwrap_or_else(|| panic!("{args:?}: {refused}"));
+            assert_eq!(rows.len(), 1, "{refused}");
+            assert_eq!(rows[0]["operation"], operation, "{refused}");
+            assert_eq!(rows[0]["line"], line, "{refused}");
+            assert_eq!(rows[0]["code"], reason, "{refused}");
+        };
+
+        assert_refusal(
+            &["block", "insert", page, "--type", "diagram", "--json"],
+            1,
+            1,
+            "diagram-empty",
+        );
+        assert_refusal(
+            &[
+                "block",
+                "text",
+                page,
+                id,
+                "--find",
+                "flowchart LR",
+                "--replace",
+                "%% comment\npie",
+                "--json",
+            ],
+            1,
+            2,
+            "diagram-kind",
+        );
+
+        let (base, replacement, ops) = (
+            pilot.root.join("diagram-base.txt"),
+            pilot.root.join("diagram-next.txt"),
+            pilot.root.join("diagram-ops.json"),
+        );
+        fs::write(&base, good).unwrap();
+        fs::write(&replacement, "").unwrap();
+        assert_refusal(
+            &[
+                "block",
+                "text",
+                page,
+                id,
+                "--base-file",
+                base.to_str().unwrap(),
+                "--file",
+                replacement.to_str().unwrap(),
+                "--json",
+            ],
+            1,
+            1,
+            "diagram-empty",
+        );
+
+        fs::write(
+            &ops,
+            json!([
+                {"op": "insert", "id": "10000000-0000-4000-8000-000000000001", "type": "paragraph", "text": "Must not be written"},
+                {"op": "text", "id": id, "base": good, "set": "%% comment\n%%{init}\nflowchart LR"}
+            ])
+            .to_string(),
+        )
+        .unwrap();
+        assert_refusal(
+            &[
+                "block",
+                "batch",
+                page,
+                "--file",
+                ops.to_str().unwrap(),
+                "--json",
+            ],
+            2,
+            2,
+            "diagram-directive",
+        );
+
+        let all = run(&["block", "ls", page, "--json"], true);
+        assert_eq!(all["blocks"].as_array().unwrap().len(), 1, "{all}");
+        let saved = run(&["block", "get", page, id, "--json"], true);
+        assert_eq!(saved["block"]["base"], good);
+    }
+}
+
+#[test]
 fn block_cli_builds_and_edits_a_structured_page_offline_and_serving() {
     fn output(pilot: &Pilot, args: &[&str]) -> std::process::Output {
         pilot

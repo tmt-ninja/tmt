@@ -168,6 +168,51 @@ fn the_vector_limits_equal_the_named_constants() {
     }
 }
 
+fn diagram_vectors() -> Vec<Value> {
+    serde_json::from_str(include_str!(
+        "../../../contracts/vectors/diagram-admission-v1.json"
+    ))
+    .unwrap()
+}
+
+#[test]
+fn diagram_admission_and_page_check_match_the_browser_vectors() {
+    for case in diagram_vectors() {
+        let mut source = case["source"].as_str().unwrap().to_owned();
+        if let Some(segment) = case["repeat"].as_str() {
+            source.push_str(&segment.repeat(case["count"].as_u64().unwrap() as usize));
+        }
+        source.push_str(case["suffix"].as_str().unwrap_or_default());
+        let expected = case["reason"]
+            .as_str()
+            .map(|reason| format!("diagram-{reason}"));
+        let native = tmt_colab::blocks::diagram::check(&source);
+        assert_eq!(
+            native.map(|finding| finding.code),
+            expected.as_deref(),
+            "{case}"
+        );
+        if let Some(finding) = native {
+            assert_eq!(json!(finding.line), case["line"], "{case}");
+            assert_eq!(json!(finding.limit), case["limit"], "{case}");
+        }
+        let escaped = source
+            .replace('&', "&amp;")
+            .replace('<', "&lt;")
+            .replace('>', "&gt;");
+        let html = format!(
+            r#"<figure data-diagram><pre><code class="language-mermaid">{escaped}</code></pre></figure>"#
+        );
+        let report = page_check::check(&html).unwrap();
+        let codes: Vec<_> = report.findings.iter().map(|finding| finding.code).collect();
+        assert_eq!(
+            codes,
+            expected.as_deref().into_iter().collect::<Vec<_>>(),
+            "{case}"
+        );
+    }
+}
+
 #[test]
 fn every_reason_code_has_a_case_and_no_case_names_an_unknown_code() {
     let vectors = vectors();
@@ -182,6 +227,12 @@ fn every_reason_code_has_a_case_and_no_case_names_an_unknown_code() {
     // Resolution needs the page's attachments, not a source alone, and the two image sizes need
     // payloads of tens of KiB that do not belong in a contract file: the `page_check` unit tests
     // (and, for resolution, the acceptance suite) pin those four.
+    let diagrams = diagram_vectors();
+    let diagram_codes: BTreeSet<_> = diagrams
+        .iter()
+        .filter_map(|case| case["reason"].as_str())
+        .map(|reason| format!("diagram-{reason}"))
+        .collect();
     let resolved = [
         "attachment-ref-unresolved",
         "attachment-ref-ambiguous",
@@ -191,7 +242,7 @@ fn every_reason_code_has_a_case_and_no_case_names_an_unknown_code() {
     let unknown: Vec<_> = used.difference(&known).collect();
     let uncovered: Vec<_> = known
         .difference(&used)
-        .filter(|code| !resolved.contains(code))
+        .filter(|code| !resolved.contains(code) && !diagram_codes.contains(**code))
         .collect();
     assert!(
         unknown.is_empty(),
