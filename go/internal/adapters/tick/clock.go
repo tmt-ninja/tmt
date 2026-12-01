@@ -208,7 +208,10 @@ func (c clockWork) runMinuteWork(ctx context.Context, window *Window, within fun
 }
 
 func (c clockWork) componentSpec(args []string, input []byte, timeout time.Duration) ports.ProcessSpec {
-	return ports.ProcessSpec{Path: c.executable, Env: c.env, Args: args, Stdin: input, Timeout: timeout, MaxOut: 1024 * 1024}
+	return ports.ProcessSpec{
+		Path: c.executable, Env: c.env, Args: args, Stdin: input, Timeout: timeout,
+		MaxOut: 1024 * 1024, MaxStderr: 8192,
+	}
 }
 
 type minuteProcess struct {

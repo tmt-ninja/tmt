@@ -1961,8 +1961,9 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   deterministic clock fixture. User timer status and mutations are tested
   exclusively with injected fake managers, with exact owned files and
   consent ordering.
-- [ ] `CLI-35a`. Apply the native 8192-byte clock component stderr cap.
-  Preserve the separate 1 MiB stdout limit and existing cleanup fence.
+- [x] `CLI-35a`. Apply the native 8192-byte clock component stderr cap.
+  `TestFiniteClockAdmitsOneMinuteAndJoinsBothComponents` pins that cap for
+  both the Digest and workspace child, with a separate 1 MiB stdout limit.
 - [ ] `CLI-35b`. Verify remaining clock cleanup and error rendering against
   native `tick::clock::run` and `tick_command::tick_failure`.
 - [x] `CLI-36` Compose explicit native provider `setup` and read-only status.

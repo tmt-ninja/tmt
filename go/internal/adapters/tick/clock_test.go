@@ -95,7 +95,7 @@ func TestFiniteClockAdmitsOneMinuteAndJoinsBothComponents(t *testing.T) {
 	}
 	for range 2 {
 		spec := <-calls
-		if spec.Path != run.executable || !slices.Equal(spec.Env, run.env) || spec.MaxOut != 1024*1024 {
+		if spec.Path != run.executable || !slices.Equal(spec.Env, run.env) || spec.MaxOut != 1024*1024 || spec.MaxStderr != 8192 {
 			t.Fatalf("component outside clock scope: %+v", spec)
 		}
 		switch spec.Args[0] {
