@@ -170,6 +170,8 @@ pub(in crate::board) fn keep_capture(scene: &str, look: crate::look::Look) -> Ap
             keep_setup(incident(), &[])
         };
         app.view.as_mut().unwrap().look = look;
+        // The recorded clock text is the same on every host.
+        app.local_zone = Some(jiff::tz::TimeZone::get("Asia/Tokyo").unwrap());
         draw(&app, 160);
         match scene {
             "kept-reply-keep-hover" => app.kept_replies.hover = Some("rsp_A".into()),
