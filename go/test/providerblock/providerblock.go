@@ -34,7 +34,17 @@ var (
 	mu      sync.Mutex
 	stubs   = map[string]string{}
 	created []string
+	baseDir string
 )
+
+// UseParentDir makes this process create its blocker directories inside dir,
+// a directory its parent test process owns and removes. A re-executed child
+// that is killed before its own cleanup then leaves nothing behind.
+func UseParentDir(dir string) {
+	mu.Lock()
+	defer mu.Unlock()
+	baseDir = dir
+}
 
 // Guard returns path with a blocker directory inserted before its first
 // non-private entry, or path unchanged when no real provider would resolve.
@@ -88,10 +98,13 @@ func stubDir(names []string, inherited []string) (string, error) {
 			return dir, nil
 		}
 	}
-	dir, err := os.MkdirTemp("", dirPrefix)
+	dir, err := os.MkdirTemp(baseDir, dirPrefix)
 	if err != nil {
 		return "", err
 	}
+	// Record the creating process so a dir left by a process that never ran
+	// its guard cleanup can be traced (not an executable, so never resolved).
+	_ = os.WriteFile(filepath.Join(dir, ".creator"), []byte(fmt.Sprintf("%s pid=%d ppid=%d\n", os.Args[0], os.Getpid(), os.Getppid())), 0o600)
 	for _, name := range names {
 		script := fmt.Sprintf("#!/bin/sh\necho 'tmt-go test guard: blocked real provider %s' >&2\nexit %d\n", name, ExitCode)
 		if err := os.WriteFile(filepath.Join(dir, name), []byte(script), 0o700); err != nil {
@@ -105,7 +118,16 @@ func stubDir(names []string, inherited []string) (string, error) {
 
 func hasExactStubs(dir string, names []string) bool {
 	entries, err := os.ReadDir(dir)
-	if err != nil || len(entries) != len(names) {
+	if err != nil {
+		return false
+	}
+	stubCount := 0
+	for _, entry := range entries {
+		if entry.Name() != ".creator" {
+			stubCount++
+		}
+	}
+	if stubCount != len(names) {
 		return false
 	}
 	for _, name := range names {

@@ -340,6 +340,12 @@ func PinProcessRoots(input []string) error {
 
 // RunGuarded supplies private Core, provider, and tmux roots before any test runs.
 func RunGuarded(m *testing.M, reexec bool) int {
+	// A re-executed child may be killed before its cleanup runs, so its
+	// blocker directories go inside the parent's tmux guard namespace, which
+	// the parent removes.
+	if marker := os.Getenv(invoke.TmuxGuardEnv); reexec && filepath.IsAbs(marker) {
+		providerblock.UseParentDir(filepath.Dir(marker))
+	}
 	// In-process launches inherit this process PATH, so it gets the provider
 	// blocker too.
 	guardedPath, err := providerblock.Guard(os.Getenv("PATH"))
