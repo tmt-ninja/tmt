@@ -1921,3 +1921,180 @@ fn an_answer_already_received_is_kept_later_through_its_own_exchange() {
     );
     storage.close().unwrap();
 }
+
+/// A request typed to a driver that captures replies (#7126): an ordinary request whose
+/// capture binds by the exact typed text and records its turn's final as the reply.
+fn typed_request(storage: &Storage, agent: &str, request: &str, typed_text: &str, ago: u64) {
+    typed(storage, agent, request, "the message alone", ago);
+    let db = storage.connection().unwrap();
+    db.execute(
+        "UPDATE request_passthrough SET prompt_text=?2,records_reply=1 WHERE request_id=?1",
+        rusqlite::params![request, typed_text],
+    )
+    .unwrap();
+    db.execute(
+        "UPDATE request_attempts SET originator_kind='explicit',originator_identity_id=?2 WHERE request_id=?1",
+        rusqlite::params![request, agent],
+    )
+    .unwrap();
+}
+
+fn reply(storage: &Storage, request: &str) -> Option<String> {
+    storage
+        .connection()
+        .unwrap()
+        .query_row(
+            "SELECT body FROM request_responses WHERE request_id=?",
+            [request],
+            |row| row.get(0),
+        )
+        .optional()
+        .unwrap()
+}
+
+fn whole_turn(
+    storage: &mut Storage,
+    path: &std::path::Path,
+    id: &str,
+    name: &str,
+    prompt: &str,
+    final_text: Option<&str>,
+) {
+    let started = TurnBoundary::Started {
+        keep_owner: None,
+        turn: Some(name),
+        prompt,
+    };
+    assert!(event(storage, path, id, SESSION, Some(started), None, true));
+    let ended = TurnBoundary::Ended {
+        turn: Some(name),
+        continuation: false,
+    };
+    event(storage, path, id, SESSION, Some(ended), final_text, true);
+}
+
+#[test]
+fn a_captured_request_is_answered_only_by_the_turn_its_exact_text_started() {
+    let (_directory, path, id) = fixture();
+    let mut storage = Storage::open(&path).unwrap();
+    typed_request(&storage, &id, "r1", "Check CI!\n\n<tmt-request>", 1_000);
+    // The person types into the same CLI first: that turn binds nothing, and its final is no
+    // reply, even though it ends while the request waits.
+    whole_turn(
+        &mut storage,
+        &path,
+        &id,
+        "ben",
+        "what are you doing?",
+        Some("Ben's answer."),
+    );
+    assert_eq!(capture(&storage, "r1").state, CaptureState::Pending);
+    assert_eq!(reply(&storage, "r1"), None);
+
+    // The provider reports the typed text with the pane's `！` rewrite.
+    whole_turn(
+        &mut storage,
+        &path,
+        &id,
+        "t1",
+        "Check CI！\n\n<tmt-request>",
+        Some("CI is green."),
+    );
+    let answered = capture(&storage, "r1");
+    assert_eq!(answered.state, CaptureState::Answered);
+    assert_eq!(reply(&storage, "r1").as_deref(), Some("CI is green."));
+    assert_eq!(
+        revision(&storage, "r1"),
+        1,
+        "one ordinary final raises once"
+    );
+
+    // A later turn with the same text never rewrites the recorded reply.
+    whole_turn(
+        &mut storage,
+        &path,
+        &id,
+        "t2",
+        "Check CI！\n\n<tmt-request>",
+        Some("Again."),
+    );
+    assert_eq!(reply(&storage, "r1").as_deref(), Some("CI is green."));
+    assert_eq!(capture(&storage, "r1"), answered);
+    storage.close().unwrap();
+}
+
+#[test]
+fn a_reply_that_came_first_wins_and_a_turn_without_a_final_leaves_the_request_open() {
+    let (_directory, path, id) = fixture();
+    let mut storage = Storage::open(&path).unwrap();
+    typed_request(&storage, &id, "first", "one", 2_000);
+    typed_request(&storage, &id, "open", "two", 1_000);
+    storage
+        .connection()
+        .unwrap()
+        .execute(
+            "INSERT INTO request_responses(request_id,attempt_id,route_kind,route_recipient_identity_id,body,body_bytes,submitted_at_ms,response_expires_at_ms)
+             VALUES('first','attempt-first','inbox',?1,'submitted by tmt reply',22,?2,?3)",
+            rusqlite::params![id, now() as i64, (now() + 3_600_000) as i64],
+        )
+        .unwrap();
+    whole_turn(
+        &mut storage,
+        &path,
+        &id,
+        "t1",
+        "one",
+        Some("captured later"),
+    );
+    assert_eq!(capture(&storage, "first").state, CaptureState::Answered);
+    assert_eq!(
+        reply(&storage, "first").as_deref(),
+        Some("submitted by tmt reply")
+    );
+
+    whole_turn(&mut storage, &path, &id, "t2", "two", None);
+    assert_eq!(capture(&storage, "open").state, CaptureState::NoAnswer);
+    assert_eq!(
+        reply(&storage, "open"),
+        None,
+        "no final, no reply: the request stays open"
+    );
+    storage.close().unwrap();
+}
+
+#[test]
+fn a_final_that_cannot_be_kept_still_settles_the_capture_and_says_why() {
+    let (_directory, path, id) = fixture();
+    let mut storage = Storage::open(&path).unwrap();
+    typed_request(&storage, &id, "late", "too late", 1_000);
+    // The request is withdrawn while its turn runs: the final can no longer be its reply.
+    storage
+        .connection()
+        .unwrap()
+        .execute(
+            "UPDATE request_attempts SET withdrawn_at_ms=?2,withdrawal_reason='withdrawn' WHERE request_id=?1",
+            rusqlite::params!["late", now() as i64],
+        )
+        .unwrap();
+    whole_turn(
+        &mut storage,
+        &path,
+        &id,
+        "t1",
+        "too late",
+        Some("an answer"),
+    );
+    assert_eq!(capture(&storage, "late").state, CaptureState::Answered);
+    assert_eq!(reply(&storage, "late"), None);
+    let refusal: Option<String> = storage
+        .connection()
+        .unwrap()
+        .query_row(
+            "SELECT reply_refusal FROM request_passthrough WHERE request_id='late'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(refusal.as_deref(), Some("closed"));
+    storage.close().unwrap();
+}

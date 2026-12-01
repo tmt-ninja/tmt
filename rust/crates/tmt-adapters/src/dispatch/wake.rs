@@ -51,6 +51,13 @@ fn wake_item(
 ) -> WakeState {
     let delay =
         std::time::Duration::from_secs_f64(settings.paste_enter_delay_ms.min(500.0) / 1000.0);
+    // Unknown whether the recipient captures replies (#7126): typing a reply command to one that
+    // does would break its replies, so nothing is typed and the wake is retried later.
+    let captures = match storage.reply_capturing_driver(&item.recipient_id) {
+        Ok(driver) => driver.is_some(),
+        Err(_) if !input.passthrough => return WakeState::Claimed,
+        Err(_) => false,
+    };
     if input.passthrough {
         crate::delivery::deliver_request(
             storage,
@@ -59,6 +66,20 @@ fn wake_item(
             input.text,
             delay,
         )
+    } else if captures {
+        // A driver that captures replies gets the whole request typed alone, with no reply
+        // command; its capture starts before the text is typed (#7126).
+        match crate::delivery::deliver_released(
+            storage,
+            &item.request_id,
+            &item.recipient_id,
+            delay,
+        ) {
+            Ok(crate::delivery::Released::Typed(delivery)) => delivery.wake_state(),
+            Ok(crate::delivery::Released::NotClaimed(state)) => state,
+            Ok(crate::delivery::Released::Closed) => WakeState::Unavailable,
+            Err(_) => WakeState::Claimed,
+        }
     } else {
         // A short request arrives whole with its reply command; a longer one, or one
         // that can no longer be answered, gets the pointer to the retained request.

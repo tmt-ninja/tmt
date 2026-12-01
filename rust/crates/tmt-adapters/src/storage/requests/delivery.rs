@@ -184,6 +184,12 @@ fn answer(
     }
     Ok(match passthrough::capture(db, &attempt.request_id)? {
         Some(capture) => match capture.state_at(now) {
+            // A capture-only reply whose final could not be kept leaves the request open.
+            CaptureState::Answered
+                if passthrough::reply_refusal(db, &attempt.request_id)?.is_some() =>
+            {
+                ReturnedAnswer::ReplyNotRecorded
+            }
             CaptureState::Answered => ReturnedAnswer::Turn {
                 folded: capture.folded,
             },

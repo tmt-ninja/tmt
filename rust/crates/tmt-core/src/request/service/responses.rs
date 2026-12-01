@@ -357,6 +357,43 @@ fn validate_proof<E>(
 
 /// Record the first final of an open request and give its originator the attention
 /// revision. The caller has already decided that the request accepts a final.
+/// What became of a captured final offered as a request's reply (#7126).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CapturedReply {
+    /// Stored as the request's ordinary final.
+    Recorded,
+    /// The request already had a final; the first one is kept.
+    AlreadyAnswered,
+    /// The final could not be kept as the reply; the code says why.
+    NotRecorded(&'static str),
+}
+
+/// A capture-only reply (#7126): the final of the turn a request's exact typed text started is
+/// that request's reply, stored as an ordinary final in the capture's own transaction. The first
+/// final wins: a reply already submitted (by `tmt reply`, or an earlier capture) is kept. A final
+/// too large for a reply, or a request that can no longer be answered, records nothing and says
+/// why, so the caller can keep that reason where the person sees it.
+pub fn record_captured_final<E>(
+    records: &mut dyn RequestRecords<Error = E>,
+    request_id: &str,
+    body: &str,
+    now: u64,
+) -> Result<CapturedReply, RequestError<E>> {
+    if records.find_response(request_id)?.is_some() {
+        return Ok(CapturedReply::AlreadyAnswered);
+    }
+    let Some(attempt) = records.find_request(request_id)? else {
+        return Ok(CapturedReply::NotRecorded("closed"));
+    };
+    if validate_exact_text(body.as_bytes()).is_err() {
+        return Ok(CapturedReply::NotRecorded("too_large"));
+    }
+    if answer_refusal(records, &attempt, now)?.is_some() {
+        return Ok(CapturedReply::NotRecorded("closed"));
+    }
+    store_final(records, &attempt, body.to_owned(), now).map(|_| CapturedReply::Recorded)
+}
+
 pub(super) fn store_final<E>(
     records: &mut dyn RequestRecords<Error = E>,
     attempt: &RequestAttempt,

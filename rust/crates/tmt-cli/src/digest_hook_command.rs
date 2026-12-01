@@ -74,6 +74,12 @@ pub fn execute(
                 deadline,
             )
             .map_err(&mut refuse)?;
+            // A driver that captures replies answers one typed request per turn: its final is
+            // captured above, and its Digest items are typed at its next idle prompt, never
+            // handed over as a Stop continuation whose prompt no capture could bind (#7126).
+            if tmt_core::driver::descriptor::named(provider).is_some_and(|d| d.captures_replies) {
+                return Ok(());
+            }
             let paths = ConfigPaths::discover().map_err(|_| refuse(DigestStop::WorkerConfig))?;
             let mut storage = Storage::open_hook(&paths.database, deadline).map_err(|error| {
                 refuse(worker_storage_failure(WorkerStorageStage::Open, &error))

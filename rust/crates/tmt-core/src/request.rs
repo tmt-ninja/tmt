@@ -11,7 +11,7 @@ pub mod inbox;
 pub mod notification;
 pub mod passthrough;
 mod service;
-pub use service::{RequestService, raise_attention};
+pub use service::{CapturedReply, RequestService, raise_attention, record_captured_final};
 
 use crate::endpoint::ServerEvidence;
 use std::{error::Error, fmt};
@@ -422,6 +422,15 @@ pub trait RequestRecords {
     fn start_passthrough_capture(
         &mut self,
         request_id: &str,
+        claimed_at_ms: u64,
+    ) -> Result<(), Self::Error>;
+    /// Starts the `pending` capture of a request typed to a driver that captures replies
+    /// (#7126): it binds only a turn whose prompt is exactly `prompt`, and its answer is
+    /// recorded as the request's reply.
+    fn start_reply_capture(
+        &mut self,
+        request_id: &str,
+        prompt: &str,
         claimed_at_ms: u64,
     ) -> Result<(), Self::Error>;
     /// The typed text joined `turn`, already running when the send began: a capture still
