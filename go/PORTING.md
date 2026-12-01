@@ -2418,8 +2418,10 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   eligible, idle main Stop. Go now matches the exact empty response for
   `__digest-hook` and `__focus-hook`. `TestAgyDigestEmptyResponseMatchesNative`
   pins `{}` on the provider stream, no private worker output and no root
-  provisioning on either binary. Port activity and capture proof through
-  the approved provider owner before enabling delivery.
+  provisioning on either binary. The pure Agy codec recognizes native's
+  bounded eligible main Stop and produces the exact continue payload.
+  Port activity and capture proof through the approved provider owner
+  before enabling delivery or notices.
 - [x] `CLI-49b`. Decode private Digest worker reports. Native
   `digest_hook_command.rs::empty_report` and `worker_refusal` map to one
   typed supervisor result. Only the 44 exact native failed-worker tokens
