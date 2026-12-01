@@ -69,6 +69,58 @@ func switchRetry(request switchRequest, driver string) string {
 	return switchRerun(request, &driver)
 }
 
+// launchEffect is native run_command.rs LaunchEffect: what a resume that
+// moves or switches has done to the old and new agents when it fails.
+type launchEffect int
+
+const (
+	effectNotLaunched launchEffect = iota
+	effectOldStopped
+	effectBoundHere
+	effectOldEnded
+	effectLaunched
+)
+
+// moveLaunchFailure is native move_session::launch_failure: the effect
+// sentence, and the exact command to retry once the refusal is resolved.
+func moveLaunchFailure(failure *output.Failure, name string, effect launchEffect) *output.Failure {
+	word := core.CommandWord(name)
+	var command string
+	switch effect {
+	case effectNotLaunched:
+		failure.Message += " No new agent was launched."
+		command = flavor.Binary + " resume --move -- " + word
+	case effectOldStopped:
+		failure.Message += " The old agent was stopped. No new agent was launched."
+		failure.Suggestion = "To resume in this pane, run: " + flavor.Binary + " resume -- " + word
+		return failure
+	case effectOldEnded:
+		failure.Message += " The old agent has ended. No new agent was launched."
+		command = flavor.Binary + " resume --move -- " + word
+	case effectBoundHere:
+		failure.Message += " The identity is now bound here. No new agent was launched."
+		command = flavor.Binary + " resume -- " + word
+	case effectLaunched:
+		failure.Message += " A new agent was launched; inspect its pane before trying again."
+		command = flavor.Binary + " resume -- " + word
+	}
+	failure.Suggestion = "After resolving this refusal, retry: " + command
+	return failure
+}
+
+// switchLaunchFailure is native run_command.rs launch_failure for a
+// resume --driver: the effect sentence, keeping the refusal's own remedy,
+// else suggesting the same switch after inspecting the panes.
+func switchLaunchFailure(failure *output.Failure, request switchRequest, driver string, effect launchEffect) *output.Failure {
+	remedy := failure.Suggestion
+	failure = moveLaunchFailure(failure, request.name, effect)
+	if remedy == "" {
+		remedy = "Inspect the old and caller panes before retrying: " + switchRetry(request, driver)
+	}
+	failure.Suggestion = remedy
+	return failure
+}
+
 // switchChannelRetry is native switch_driver::channel_retry: driver is the
 // switch target; nil is a fresh start (--new).
 func switchChannelRetry(request switchRequest, driver *string) string {

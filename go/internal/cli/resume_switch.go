@@ -33,15 +33,11 @@ func (app application) runResumeSwitch(ctx context.Context, root home.Root, inv 
 	// run_command.rs launch_failure: every refusal of a switch says what
 	// happened to the old agent and keeps its own remedy, else suggests
 	// inspecting the panes and retrying the same switch.
-	ended := false
-	fail := func(report *output.Failure) int {
-		report.Message += map[bool]string{false: " No new agent was launched.",
-			true: " The old agent has ended. No new agent was launched."}[ended]
-		if report.Suggestion == "" {
-			report.Suggestion = "Inspect the old and caller panes before retrying: " + switchRetry(request, name)
-		}
-		return publish(stdout, stderr, report, false)
+	effect := effectNotLaunched
+	wrap := func(report *output.Failure, effect launchEffect) *output.Failure {
+		return switchLaunchFailure(report, request, name, effect)
 	}
+	fail := func(report *output.Failure) int { return publish(stdout, stderr, wrap(report, effect), false) }
 	if !harnessName.MatchString(name) {
 		return fail(bindingFailure("RESUME_UNSUPPORTED", "Invalid driver name; no new agent was launched.", 1))
 	}
@@ -76,9 +72,9 @@ func (app application) runResumeSwitch(ctx context.Context, root home.Root, inv 
 	if failure != nil {
 		return fail(failure)
 	}
-	// run.rs: a same-pane switch found the old agent ended (OldEnded).
-	ended = true
-	return app.launchSwitch(ctx, root, store, bindings, claim, choice, driver, plan, closeStore, fail, stdout, stderr)
+	// run.rs:454: a same-pane switch found the old agent ended (OldEnded).
+	effect = effectOldEnded
+	return app.launchSwitch(ctx, root, store, bindings, claim, choice, driver, plan, closeStore, fail, wrap, &effect, stdout, stderr)
 }
 
 // prepareRecordedSwitch is select_command on D's remembered record
@@ -169,7 +165,8 @@ func switchLaunchUnavailable() *output.Failure {
 // switch_driver::activate before the launch.
 func (app application) launchSwitch(ctx context.Context, root home.Root, store ports.Store, bindings bindingCLI,
 	claim callerClaim, choice *core.ResumeSnapshot, driver core.DriverName, plan runPlan, closeStore func() error,
-	fail func(*output.Failure) int, stdout, stderr io.Writer,
+	fail func(*output.Failure) int, wrap func(*output.Failure, launchEffect) *output.Failure, effect *launchEffect,
+	stdout, stderr io.Writer,
 ) int {
 	if app.requests == nil {
 		opened, ok := store.(*storage.Storage)
@@ -199,6 +196,8 @@ func (app application) launchSwitch(ctx context.Context, root home.Root, store p
 	if entry.binding == nil {
 		return fail(resumeConflict())
 	}
+	// run.rs:497: a switch is a move, so once bound its refusals say so.
+	*effect = effectBoundHere
 	var activated *core.ResumeSnapshot
 	err := store.Write(ctx, func(tx ports.StoreTx) error {
 		var err error
@@ -214,6 +213,9 @@ func (app application) launchSwitch(ctx context.Context, root home.Root, store p
 		plan.resume.Fence = activated.Fence
 		plan.binding.resume = activated
 	}
+	plan.launchFailure = func(failure *output.Failure, spawned bool) *output.Failure {
+		return wrap(failure, switchLaunchEffect(spawned))
+	}
 	return app.launch(ctx, root, store, entry, plan, stdout, stderr)
 }
 
@@ -225,4 +227,13 @@ func resumeDriverFailure(err error) *output.Failure {
 		return &output.Failure{Code: failure.Code, Message: failure.Message, Status: failure.Status, Reason: failure.Reason}
 	}
 	return resumeOutputFailure(err)
+}
+
+// switchLaunchEffect is the effect of a switch refused inside its launch: it
+// is bound here (run.rs:497) until the spawn, then Launched (run.rs:800).
+func switchLaunchEffect(spawned bool) launchEffect {
+	if spawned {
+		return effectLaunched
+	}
+	return effectBoundHere
 }

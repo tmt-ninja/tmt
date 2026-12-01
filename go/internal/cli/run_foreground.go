@@ -37,8 +37,17 @@ func (app application) launchForeground(ctx context.Context, root home.Root, sto
 	entry bindingEntry, plan runPlan, stdout, stderr io.Writer,
 ) int {
 	app.store = store
+	var processSpawned, processReaped, launchStoreClosed bool
+	// A switch reports each refusal with what it did (native run_command.rs
+	// launch_failure); every other launch publishes the refusal unchanged.
+	refuse := func(failure *output.Failure) int {
+		if plan.launchFailure != nil {
+			failure = plan.launchFailure(failure, processSpawned)
+		}
+		return publish(stdout, stderr, failure, false)
+	}
 	if entry.binding == nil || entry.identity == nil {
-		return publish(stdout, stderr, bindingUnverified(), false)
+		return refuse(bindingUnverified())
 	}
 	builtin := entry.binding.Server.Host == "pty"
 	var runner ports.Process = process.Runner{}
@@ -49,11 +58,11 @@ func (app application) launchForeground(ctx context.Context, root home.Root, sto
 		}
 	} else {
 		if app.tmux == nil {
-			return publish(stdout, stderr, bindingUnverified(), false)
+			return refuse(bindingUnverified())
 		}
 		client, err := app.tmux()
 		if err != nil {
-			return publish(stdout, stderr, bindingUnverified(), false)
+			return refuse(bindingUnverified())
 		}
 		runner, probeBinding = client.Process, client.ProbeBinding
 	}
@@ -61,31 +70,30 @@ func (app application) launchForeground(ctx context.Context, root home.Root, sto
 	pane := ports.PaneRef{Server: entry.binding.Server.Socket, PaneID: entry.binding.PaneID}
 	probe, err := probeBinding(ctx, pane)
 	if state, _ := core.EvaluateBinding(*entry.identity, entry.binding, probe); err != nil || state != core.BindingActive {
-		return publish(stdout, stderr, bindingUnverified(), false)
+		return refuse(bindingUnverified())
 	}
 
 	command, intent, hooksInstalled, err := app.prepareHookLaunchWithResume(ctx, root, *entry.binding, plan.provider, plan.command, !plan.claudeChannel, plan.resume)
 	if err != nil || intent == nil {
 		var typed *core.RequestFailure
 		if errors.As(err, &typed) && typed != nil {
-			return publish(stdout, stderr, resumeOutputFailure(typed), false)
+			return refuse(resumeOutputFailure(typed))
 		}
 		if plan.resume != nil && (err == nil || errors.Is(err, errHookLaunchChanged)) {
-			return publish(stdout, stderr, resumeConflict(), false)
+			return refuse(resumeConflict())
 		}
 		failure := bindingFailure("RUN_LAUNCH_FAILED", "Could not prepare the provider launch intent. No agent was launched.", 1)
-		return publish(stdout, stderr, failure, false)
+		return refuse(failure)
 	}
 	var lease *channel.CodexLaunchLease
 	var claudeLease *channel.ClaudeLease
 	var piLease *channel.PiLease
 	var foreground core.ProcessIncarnation
-	var processSpawned, processReaped, launchStoreClosed bool
 	observer := runtime.Observer{Process: runner}
 	if plan.codexChannel != nil {
 		lease, err = enrollCodexLaunch(ctx, runner, root, entry, probe, intent, *plan.codexChannel)
 		if err != nil {
-			return publish(stdout, stderr, channelLaunchFailure(err), false)
+			return refuse(channelLaunchFailure(err))
 		}
 		defer func() {
 			if !processSpawned || processReaped {
@@ -107,7 +115,7 @@ func (app application) launchForeground(ctx context.Context, root home.Root, sto
 	if plan.claudeChannel {
 		claudeLease, err = enrollClaudeLaunch(ctx, runner, root, entry, probe, intent, command)
 		if err != nil {
-			return publish(stdout, stderr, channelLaunchFailure(err), false)
+			return refuse(channelLaunchFailure(err))
 		}
 		defer func() {
 			if processSpawned && !processReaped {
@@ -124,7 +132,7 @@ func (app application) launchForeground(ctx context.Context, root home.Root, sto
 	if plan.piChannel {
 		piLease, err = enrollPiLaunch(ctx, runner, root, entry, probe, intent, command)
 		if err != nil {
-			return publish(stdout, stderr, piChannelFailure(err), false)
+			return refuse(piChannelFailure(err))
 		}
 		defer func() {
 			if processSpawned && !processReaped {
@@ -161,14 +169,14 @@ func (app application) launchForeground(ctx context.Context, root home.Root, sto
 		app.refreshBoundWorkspace(ctx, root, entry.binding.Server)
 	}
 	if err := ctx.Err(); err != nil {
-		return publish(stdout, stderr, bindingFailure("INTERRUPTED", "Interrupted before launching the agent.", 1), false)
+		return refuse(bindingFailure("INTERRUPTED", "Interrupted before launching the agent.", 1))
 	}
 	child := exec.Command(command.Path, command.Args...)
 	child.Dir, child.Env = command.Dir, command.Env
 	child.Stdin, child.Stdout, child.Stderr = app.stdin, stdout, stderr
 	if err := child.Start(); err != nil {
 		failure := bindingFailure("RUN_LAUNCH_FAILED", "Could not start the requested provider. No agent was launched.", 1)
-		return publish(stdout, stderr, failure, false)
+		return refuse(failure)
 	}
 	processSpawned = true
 	startup, cancel := context.WithTimeout(ctx, foregroundStartupBudget)
@@ -362,7 +370,7 @@ observeLaunch:
 		}
 	}
 	if admissionFailure != nil {
-		return publish(stdout, stderr, admissionFailure, false)
+		return refuse(admissionFailure)
 	}
 	if admitted != nil && child.ProcessState != nil {
 		if err := finishLaunchState(ctx, root, store, launchStoreClosed, *admitted, intent.Driver, child.Process.Pid, observer.Observe); err != nil {

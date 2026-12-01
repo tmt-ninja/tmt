@@ -330,7 +330,20 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
     (3) Ordinary `tmt resume`
     without a replay preset lacks native's "no launch preset is associated
     with this session" warning (run.rs:318); only the switch path prints it.
-    (4) Failures after `app.launch` starts are not wrapped by launch_failure.
+    (4) Landed (go-2, 12-02): native launch_failure by LaunchEffect
+    (run_command.rs:219, move_session.rs:28-66) is `switchLaunchFailure` /
+    `moveLaunchFailure`; a switch is BoundHere after its bind (run.rs:497)
+    and Launched after the spawn (run.rs:800), and launchForeground routes
+    every refusal through `runPlan.launchFailure` (nil outside a switch).
+    Native's effect table and switch_driver.rs:293-316 are ported as
+    `TestMoveLaunchFailureReportsEffectLikeNative` and
+    `TestSwitchLaunchFailureKeepsRemedyLikeNative`;
+    `TestLaunchForegroundRoutesSwitchRefusals` drives the real
+    launchForeground. A post-spawn end-to-end refusal has no deterministic
+    trigger: a failed admission leaves no observable state, so a fake cannot
+    know to stay alive until it happens. (3) is blocked on step 3a, launch
+    preset capture, association and retention (WIP
+    origin/go-2/go1-15-preset-wip).
     (5) CLI-01 host effects: another pane (move_binding with a marked-pane
     refusal and request_handoff's 30 s notes request), `--move`, `--new`.
     (6) Found by `TestInboxLimitBoundsMatchNative` (which pins `inbox

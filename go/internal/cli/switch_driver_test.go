@@ -13,6 +13,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/home"
+	"github.com/tmt-ninja/tmt/go/internal/output"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 )
 
@@ -224,5 +225,87 @@ func TestHandoffContextMatchesNative(t *testing.T) {
 	if _, failure := app.handoffContext(t.Context(), root, saved, 61_500); failure == nil || failure.Code != "REQUEST_STATE_ERROR" ||
 		failure.Message != "Could not read handoff request metadata; no new agent was launched." || failure.Status != 1 {
 		t.Fatalf("failed request read = %+v", failure)
+	}
+}
+
+// Native run_command.rs move_errors_report_the_observed_launch_effect_and_exact_retry:
+// move_session::launch_failure names what happened and the exact retry.
+func TestMoveLaunchFailureReportsEffectLikeNative(t *testing.T) {
+	for _, test := range []struct {
+		effect         launchEffect
+		message, retry string
+	}{
+		{effectNotLaunched, "No new agent was launched", flavor.Binary + " resume --move -- '-Saved agent'"},
+		{effectOldEnded, "The old agent has ended. No new agent was launched", flavor.Binary + " resume --move -- '-Saved agent'"},
+		{effectOldStopped, "The old agent was stopped. No new agent was launched", flavor.Binary + " resume -- '-Saved agent'"},
+		{effectBoundHere, "No new agent was launched", flavor.Binary + " resume -- '-Saved agent'"},
+		{effectLaunched, "A new agent was launched", flavor.Binary + " resume -- '-Saved agent'"},
+	} {
+		failure := moveLaunchFailure(&output.Failure{Code: "PROCESS_ERROR", Message: "Observation failed.", Status: 1}, "-Saved agent", test.effect)
+		want := "After resolving this refusal, retry: " + test.retry
+		if test.effect == effectOldStopped {
+			want = "To resume in this pane, run: " + test.retry
+		}
+		if failure.Code != "PROCESS_ERROR" || failure.Status != 1 || !strings.Contains(failure.Message, test.message) || failure.Suggestion != want {
+			t.Fatalf("effect %d = %+v", test.effect, failure)
+		}
+	}
+}
+
+// Native switch_driver.rs (the launch_failure half of
+// switch_refusals_preserve_the_selected_drivers_options): a switch keeps its
+// refusal's own remedy, else suggests the same switch.
+func TestSwitchLaunchFailureKeepsRemedyLikeNative(t *testing.T) {
+	model, effort := "model name", "high"
+	request := switchRequest{name: "-Saved agent", retry: true, model: &model, effort: &effort, channel: channelRequired}
+	refusal := switchLaunchFailure(switchChannelRefusal(request, new("codex")), request, "codex", effectNotLaunched)
+	if refusal.Code != "CHANNEL_UNSUPPORTED" ||
+		refusal.Suggestion != "Retry without the channel: "+flavor.Binary+" resume --driver codex --retry --model 'model name' --effort high --no-channel -- '-Saved agent'" {
+		t.Fatalf("channel refusal = %+v", refusal)
+	}
+	for _, mode := range []channelMode{channelDefault, channelDisabled} {
+		request := request
+		request.channel = mode
+		refusal := switchLaunchFailure(&output.Failure{Code: "PROCESS_ERROR", Message: "Observation failed.", Status: 1}, request, "codex", effectOldStopped)
+		if !strings.Contains(refusal.Message, "The old agent was stopped") || !strings.HasSuffix(refusal.Suggestion, switchRetry(request, "codex")) {
+			t.Fatalf("channel mode %d refusal = %+v", mode, refusal)
+		}
+	}
+}
+
+// GO1-15 step 4: launchForeground reports its refusals through the plan's
+// launchFailure (a switch), with the spawn state; without one (every other
+// launch) the refusal is unchanged. A switch is bound before the spawn
+// (run.rs:497) and Launched after it (run.rs:800).
+func TestLaunchForegroundRoutesSwitchRefusals(t *testing.T) {
+	request := switchRequest{name: "Worker", channel: channelDisabled}
+	wrap := func(failure *output.Failure, spawned bool) *output.Failure {
+		return switchLaunchFailure(failure, request, "claude", switchLaunchEffect(spawned))
+	}
+	rendered := func(failure *output.Failure) string {
+		var stdout, stderr strings.Builder
+		publish(&stdout, &stderr, failure, false)
+		return stderr.String()
+	}
+	for _, test := range []struct {
+		name, stderr, sentence string
+		plan                   runPlan
+	}{
+		{"plain", rendered(bindingUnverified()), "", runPlan{}},
+		{"switch", rendered(wrap(bindingUnverified(), false)), ". The identity is now bound here. No new agent was launched",
+			runPlan{launchFailure: wrap}},
+	} {
+		var stdout, stderr strings.Builder
+		status := systemApplication().launchForeground(t.Context(), home.Root{}, nil, bindingEntry{}, test.plan, &stdout, &stderr)
+		if status != bindingUnverified().Status || stdout.Len() != 0 || stderr.String() != test.stderr ||
+			!strings.Contains(stderr.String(), "binding change is claimed"+test.sentence) {
+			t.Fatalf("%s launch refusal = %d %q %q", test.name, status, stdout.String(), stderr.String())
+		}
+	}
+	launched := switchLaunchFailure(&output.Failure{Code: "RUN_LAUNCH_FAILED", Message: "The foreground command started but its runtime could not be recorded. Inspect its pane before retrying.", Status: 1},
+		request, "claude", switchLaunchEffect(true))
+	if launched.Message != "The foreground command started but its runtime could not be recorded. Inspect its pane before retrying. A new agent was launched; inspect its pane before trying again." ||
+		launched.Suggestion != "Inspect the old and caller panes before retrying: "+flavor.Binary+" resume --driver claude --no-channel -- Worker" {
+		t.Fatalf("refusal after the spawn = %+v", launched)
 	}
 }

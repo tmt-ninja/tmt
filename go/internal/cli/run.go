@@ -38,6 +38,9 @@ type runPlan struct {
 	channelChoice *bool
 	channelNote   string
 	closeStore    func() error
+	// launchFailure reports a refusal of a resume --driver with its launch
+	// effect (spawned: the new agent started); nil for every other launch.
+	launchFailure func(failure *output.Failure, spawned bool) *output.Failure
 }
 
 func prepareRun(ctx context.Context, root home.Root, inv invocation) (runPlan, *output.Failure) {
