@@ -18,7 +18,17 @@ tmt digest worker default
 
 MEMBER is a saved identity name or UUID. A duration such as `30s`, `5m` or `1h` saves an interval. `auto` holds messages while the member is busy and delivers them as one digest ([below](#run-the-minute-tick)); `off` delivers messages normally. `default` removes the member setting and inherits the global default; explicit `auto` remains a member override.
 
-The global default is `auto`. Set it with `tmt digest global auto` (or a duration); it records who set it and turns Digest on. One switch turns Digest off for everyone and back on: `tmt digest global off` sends every message one by one and leaves all member settings and the default stored, `tmt digest global on` restores them (the minute tick keeps running while it is off, and a tick starts at once so the change needs no wait). The Ops Digest tab shows `Digest: on (auto)` or `Digest: off` and flips it with `D` on the `all` row; only the recorded user may from the board. While on, it also shows `! No tick for N min` when the minute tick has stopped for more than three minutes, or `! No tick yet` when no tick is recorded. The switch is `enabled = false` in `digest.toml`. That person's messages pass the ordinary Base hold of every member that inherits the default. A person never has to run it to be reachable: an identity marked with `tmt identity meta set user true --identity <name>` passes every hold of every member, is never merged into a checklist and is shown as `(user)` if it was held before the mark. `tmt digest status --json` marks a row `ownerBypass: false` when no setter is recorded for it, which describes ordinary Base holds; orchestration Focus/Sleep can override receiving. `flushCount` is configured in `digest.toml` beside the global configuration file shown by `tmt config show --json`. The shipped flush count is 10; it must be a positive integer and applies only to interval mode.
+The global default is `auto`. Set it with `tmt digest global auto` (or a duration); it records who set it and turns Digest on. That person's messages pass the ordinary Base hold of every member that inherits the default.
+
+One switch turns Digest off for everyone and back on. `tmt digest global off` sends every message one by one and leaves all member settings and the default stored; `tmt digest global on` restores them. The minute tick keeps running while it is off, and a tick starts at once, so the change needs no wait. The switch is `enabled = false` in `digest.toml`.
+
+Ops Activity (`2`) shows the switch in its Digest line as `● on` or `○ off`. The `all` row there is read-only; change the switch with `tmt digest global`. While Digest is on, Activity also shows `! No tick for N min` when the minute tick has stopped for more than three minutes, or `! No tick yet` when no tick is recorded.
+
+A person never has to run it to be reachable. An identity marked with `tmt identity meta set user true --identity <name>` passes every hold of every member, is never merged into a checklist and is shown as `(user)` if it was held before the mark.
+
+`tmt digest status --json` marks a row `ownerBypass: false` when no setter is recorded for it, which describes ordinary Base holds; orchestration Focus/Sleep can override receiving.
+
+`flushCount` is configured in `digest.toml` beside the global configuration file shown by `tmt config show --json`. The shipped flush count is 10; it must be a positive integer and applies only to interval mode.
 
 ```toml
 default = "auto"
