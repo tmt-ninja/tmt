@@ -27,6 +27,8 @@ export type { ShellCommonControls, ShellRemoteStatus, ShellTopBar } from './topb
 export interface ShellAnswer {
   version: 1;
   modules: ShellModule[];
+  machineName?: string;
+  role?: 'owner' | 'user';
 }
 export interface ShellModule {
   extension: string;
