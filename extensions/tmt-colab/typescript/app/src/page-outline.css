@@ -92,9 +92,21 @@
 .page-outline-toggle[data-pointer]:focus-visible {
   outline: none;
 }
-/* More headings below the visible part fade out at the bottom edge. */
-.page-outline-list[data-more] {
+/* More headings above/below the visible part fade out at the top/bottom edges (#7108). */
+.page-outline-list[data-more-bottom] {
   mask-image: linear-gradient(to bottom, #000 calc(100% - 40px), transparent);
+}
+.page-outline-list[data-more-top] {
+  mask-image: linear-gradient(to bottom, transparent, #000 32px);
+}
+.page-outline-list[data-more-top][data-more-bottom] {
+  mask-image: linear-gradient(
+    to bottom,
+    transparent,
+    #000 32px,
+    #000 calc(100% - 40px),
+    transparent
+  );
 }
 /* The phone bar: these follow the base rules above, so they win at the same specificity. */
 @media (max-width: 640px) {
@@ -190,14 +202,97 @@
   display: flex;
   flex-direction: column;
   align-items: flex-end;
-  gap: 4px;
   box-sizing: border-box;
   width: 40px;
-  padding: 0 10px var(--tmt-ui-space-s) 4px;
+  max-height: calc(
+    100dvh - var(--colab-outline-bar-top, var(--page-bar-size)) - 2 * var(--tmt-ui-space-l)
+  );
+  padding: 0;
   border: 0;
   border-radius: var(--tmt-ui-radius-field);
   background: none;
   cursor: pointer;
+}
+.page-outline-strip-ticks {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 4px;
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 0;
+  overflow-y: auto;
+  scrollbar-width: none;
+  padding: 0 10px var(--tmt-ui-space-s) 12px;
+}
+.page-outline-strip-ticks::-webkit-scrollbar {
+  display: none;
+}
+.page-outline-strip-ticks[data-more-bottom] {
+  mask-image: linear-gradient(to bottom, #000 calc(100% - 32px), transparent);
+}
+.page-outline-strip-ticks[data-more-top] {
+  mask-image: linear-gradient(to bottom, transparent, #000 32px);
+}
+.page-outline-strip-ticks[data-more-top][data-more-bottom] {
+  mask-image: linear-gradient(
+    to bottom,
+    transparent,
+    #000 32px,
+    #000 calc(100% - 32px),
+    transparent
+  );
+}
+/* Pinned inline column (#7108): plain list beside the content, no card, border or shadow. */
+.page-outline[data-inline-pinned] {
+  --page-outline-row-inset: 10px;
+  width: var(--colab-outline-pinned-width, 240px);
+  overflow: hidden;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+}
+.page-outline-inline-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--tmt-ui-space-s);
+  margin: 0 0 var(--tmt-ui-space-xs);
+  padding-inline-start: var(--page-outline-row-inset);
+  font-weight: 600;
+}
+.page-outline-inline-head .tmt-ui-icon-action-control[aria-pressed='true']:not(:disabled) {
+  border-color: var(--tmt-ui-color-text);
+  background: var(--tmt-ui-color-text);
+  color: var(--tmt-ui-surface-sheet);
+}
+.page-outline-inline-head .tmt-ui-icon-action-control[aria-pressed='true']:not(:disabled) svg {
+  fill: currentColor;
+}
+.page-outline[data-inline-pinned] .page-outline-list {
+  margin: 0;
+  border-inline-start: 0;
+}
+.page-outline[data-inline-pinned] .page-outline-list button {
+  position: relative;
+  padding: 6px var(--tmt-ui-space-xs) 6px var(--page-outline-row-inset);
+  border-inline-start: 0;
+  border-radius: var(--tmt-ui-radius-field);
+}
+.page-outline[data-inline-pinned] .page-outline-list [data-level='3'] button {
+  padding-inline-start: calc(var(--page-outline-row-inset) + 14px);
+}
+.page-outline[data-inline-pinned] .page-outline-list button[aria-current] {
+  background: var(--tmt-ui-surface-hover);
+}
+.page-outline[data-inline-pinned] .page-outline-list button[aria-current]::before {
+  position: absolute;
+  inset-block: 7px;
+  inset-inline-start: 2px;
+  width: 3px;
+  border-radius: 0;
+  background: var(--tmt-ui-color-text);
+  content: '';
 }
 .page-outline-bar {
   --page-outline-share: 0%;

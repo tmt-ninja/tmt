@@ -191,6 +191,7 @@ import {
   FRAME_AUTHOR_COLUMN,
   FRAME_MARKER_FOOTPRINT,
   FRAME_MARKER_LANE,
+  pinnedOutlineFits,
   type StructuredAnnotation,
 } from './frame-geometry.js';
 import type { ConnectionState, EndedAction } from './connection-model.js';
@@ -2725,6 +2726,17 @@ function OpenPage({
   // never reached since #7026: a wide full page always has the strip's room first, Design pages
   // draw no HTML outline, and the shell panel and phones are too narrow for the column.
   const [htmlStripGutter, setHtmlStripGutter] = useState(false);
+  const [structuredPinFits, setStructuredPinFits] = useState(false);
+  useEffect(() => {
+    const node = workspace.current;
+    if (!node) return;
+    const kind = embedded ? 'structured-embedded' : 'structured-shell';
+    const measure = () => setStructuredPinFits(pinnedOutlineFits(node.clientWidth, kind));
+    const observer = new ResizeObserver(measure);
+    observer.observe(node);
+    measure();
+    return () => observer.disconnect();
+  }, [embedded]);
   useEffect(() => {
     const node = host.current;
     if (!node) return;
@@ -3954,6 +3966,7 @@ function OpenPage({
                   locate={locateStructuredHeading}
                   sections={pageSections}
                   collapsedRail={railCollapsed}
+                  inlinePinFits={structuredPinFits}
                   waiting={waitingQuestions.size}
                 />
                 <div

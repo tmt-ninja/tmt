@@ -2746,11 +2746,16 @@ p.question-history,
 .structured-layout:has(> .page-outline[data-strip]) {
   grid-template-columns: minmax(0, 1fr) 40px;
 }
-.structured-layout > .page-outline[data-strip] {
+.structured-layout:has(> .page-outline[data-inline-pinned]) {
+  grid-template-columns: minmax(0, 1fr) var(--colab-outline-pinned-width, 240px);
+}
+.structured-layout > .page-outline[data-strip],
+.structured-layout > .page-outline[data-inline-pinned] {
   grid-column: 2;
   grid-row: 1;
 }
-.structured-layout:has(> .page-outline[data-strip]) > .structured-page-stage {
+.structured-layout:has(> .page-outline[data-strip]) > .structured-page-stage,
+.structured-layout:has(> .page-outline[data-inline-pinned]) > .structured-page-stage {
   grid-column: 1;
   grid-row: 1;
   justify-self: center;
@@ -2807,10 +2812,23 @@ p.question-history,
       var(--colab-layout-end) + var(--colab-outline-strip-width) + var(--colab-outline-gap)
     );
   }
+  .tmt-ui-shell:has(.structured-layout > .page-outline[data-inline-pinned]) {
+    --colab-outline-pinned-width: 240px;
+    --colab-track-start: calc(80px + var(--colab-outline-gap));
+    --colab-track-end: calc(
+      var(--colab-layout-end) + var(--colab-outline-pinned-width) + var(--colab-outline-gap)
+    );
+  }
   .structured-layout:has(> .page-outline[data-strip]):has(
       > .structured-page-stage[data-shell-content-column]
     ) {
     grid-template-columns: minmax(0, 1fr) var(--colab-outline-strip-width, 40px);
+    margin-inline-start: var(--colab-track-start, var(--tmt-ui-header-padding-inline));
+  }
+  .structured-layout:has(> .page-outline[data-inline-pinned]):has(
+      > .structured-page-stage[data-shell-content-column]
+    ) {
+    grid-template-columns: minmax(0, 1fr) var(--colab-outline-pinned-width, 240px);
     margin-inline-start: var(--colab-track-start, var(--tmt-ui-header-padding-inline));
   }
   .tmt-ui-shell

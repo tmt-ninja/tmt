@@ -5,10 +5,19 @@ import {
   FRAME_MARKER_FOOTPRINT,
   FRAME_MARKER_LANE,
   OUTLINE_DEFAULT_BAR_HEIGHT,
+  OUTLINE_GAP,
+  OUTLINE_PINNED_COLUMN,
+  OUTLINE_STRIP_WIDTH,
   OUTLINE_TITLE_GAP,
+  SIDE_PANEL_WIDTH,
+  SIDE_RAIL_WIDTH,
+  centeredScrollTop,
   outlineBarTop,
   outlineContentTop,
   outlineMaxHeight,
+  pinnedOutlineFits,
+  pinnedOutlineMinWidth,
+  scrollEdgeFade,
 } from '../src/frame-geometry.js';
 
 // The page reads the frame's geometry from one module (#7064); the frame owns the numbers.
@@ -45,4 +54,63 @@ it('derives the outline offset and height from the shell live bar height (#7108)
   expect(outlineMaxHeight(900, 56, 48)).toBe(796);
   expect(outlineMaxHeight(860, 48, 0)).toBe(812);
   expect(outlineMaxHeight(40, 56, 0)).toBe(0);
+});
+
+it('derives the pinned inline outline room rule and self-scroll math from named constants (#7108)', () => {
+  const style = read('../src/style.css');
+  expect(style).toContain(`--colab-outline-strip-width: ${OUTLINE_STRIP_WIDTH}px;`);
+  expect(style).toContain(`--colab-outline-pinned-width: ${OUTLINE_PINNED_COLUMN}px;`);
+  expect(style).toContain(`--colab-outline-gap: ${OUTLINE_GAP}px;`);
+
+  // Structured shell: 120 + 640 + 40 + 240 + 40 = 1080px workspace width.
+  expect(pinnedOutlineMinWidth('structured-shell')).toBe(1080);
+  // 1440 and 1280 fit with the side rail (56px) and panel closed.
+  expect(pinnedOutlineFits(1440 - SIDE_RAIL_WIDTH, 'structured-shell')).toBe(true);
+  expect(pinnedOutlineFits(1280 - SIDE_RAIL_WIDTH, 'structured-shell')).toBe(true);
+  // Opening the 384px Chat/Comments panel at 1440 or 1280 drops to the strip; 1600 still fits.
+  expect(pinnedOutlineFits(1440 - SIDE_RAIL_WIDTH - SIDE_PANEL_WIDTH, 'structured-shell')).toBe(
+    false,
+  );
+  expect(pinnedOutlineFits(1280 - SIDE_RAIL_WIDTH - SIDE_PANEL_WIDTH, 'structured-shell')).toBe(
+    false,
+  );
+  expect(pinnedOutlineFits(1600 - SIDE_RAIL_WIDTH - SIDE_PANEL_WIDTH, 'structured-shell')).toBe(
+    true,
+  );
+  // 1024 and phone widths drop to the strip.
+  expect(pinnedOutlineFits(1024 - SIDE_RAIL_WIDTH, 'structured-shell')).toBe(false);
+  expect(pinnedOutlineFits(390, 'structured-shell')).toBe(false);
+  expect(pinnedOutlineFits(0, 'structured-shell')).toBe(false);
+
+  // Self-scroll centers the active tick/row and clamps to bounds.
+  expect(
+    centeredScrollTop({ itemOffsetTop: 500, itemHeight: 20, clientHeight: 300, scrollHeight: 900 }),
+  ).toBe(360);
+  expect(
+    centeredScrollTop({ itemOffsetTop: 10, itemHeight: 20, clientHeight: 300, scrollHeight: 900 }),
+  ).toBe(0);
+  expect(
+    centeredScrollTop({ itemOffsetTop: 880, itemHeight: 20, clientHeight: 300, scrollHeight: 900 }),
+  ).toBe(600);
+  expect(
+    centeredScrollTop({ itemOffsetTop: 50, itemHeight: 20, clientHeight: 300, scrollHeight: 200 }),
+  ).toBe(0);
+
+  // Top and bottom edge fades reflect scroll position.
+  expect(scrollEdgeFade({ scrollTop: 0, clientHeight: 300, scrollHeight: 900 })).toEqual({
+    moreTop: false,
+    moreBottom: true,
+  });
+  expect(scrollEdgeFade({ scrollTop: 300, clientHeight: 300, scrollHeight: 900 })).toEqual({
+    moreTop: true,
+    moreBottom: true,
+  });
+  expect(scrollEdgeFade({ scrollTop: 600, clientHeight: 300, scrollHeight: 900 })).toEqual({
+    moreTop: true,
+    moreBottom: false,
+  });
+  expect(scrollEdgeFade({ scrollTop: 0, clientHeight: 300, scrollHeight: 200 })).toEqual({
+    moreTop: false,
+    moreBottom: false,
+  });
 });

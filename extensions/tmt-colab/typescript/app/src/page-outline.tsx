@@ -6,7 +6,12 @@ import { text } from './strings.js';
 import { useMedia } from './use-media.js';
 import type { SectionSummary } from './bootstrap.js';
 import { sectionProgress } from './section-view.js';
-import { OUTLINE_DEFAULT_BAR_HEIGHT, outlineBarTop } from './frame-geometry.js';
+import {
+  OUTLINE_DEFAULT_BAR_HEIGHT,
+  centeredScrollTop,
+  outlineBarTop,
+  scrollEdgeFade,
+} from './frame-geometry.js';
 
 /** A page's visible headings (structured blocks or HTML), kept in the trusted parent; the page view
  * and the shared reader (#6470) render it. */
@@ -16,17 +21,21 @@ export function PageOutline({
   compact = false,
   sections,
   collapsedRail = false,
+  inlinePinFits = false,
   waiting = 0,
 }: {
   headings: readonly { id: string; title: string; level: number }[];
   locate(id: string): { top(): number; scrollTo(keyboard: boolean): void } | undefined;
   compact?: boolean;
-  /** The page's counted sections by heading ID (#6619): a mark and count beside each, and the
-   * total in the title row. A heading without one is an explanatory heading and gets no mark. */
+  /** The page's counted sections by heading ID (#6619): a mark and count beside each. A heading
+   * without one is an explanatory heading and gets no mark. */
   sections?: readonly SectionSummary[];
   /** The shell around the page has its side menu collapsed (#6833): on a wide screen the outline is
    * a strip of bars at the right edge that floats the whole list while a pointer is over it. */
   collapsedRail?: boolean;
+  /** Whether the container has room beside the content and marker lane for a pinned inline column
+   * (#7108). When false, a pinned outline falls back to the strip without losing the pin preference. */
+  inlinePinFits?: boolean;
   /** The page's question blocks still waiting for an answer (#6997): the panel says how many. */
   waiting?: number;
 }) {
@@ -80,9 +89,11 @@ export function PageOutline({
     }
   };
   const stripButton = useRef<HTMLButtonElement>(null);
+  const stripTicks = useRef<HTMLSpanElement>(null);
+  const inlinePinned = strip && pinned && inlinePinFits;
   useEffect(() => {
-    if (!strip) setFloating(false);
-  }, [strip]);
+    if (!strip || inlinePinned) setFloating(false);
+  }, [strip, inlinePinned]);
   const [preference, setPreference] = useState<boolean | undefined>(() => {
     try {
       const saved = localStorage.getItem('tmt:colab:outline');
@@ -131,13 +142,21 @@ export function PageOutline({
   useEffect(() => () => window.clearTimeout(jump.current?.timer), []);
   // A click leaves the toggle focused without a frame, until the keyboard is used on it.
   const [pointer, setPointer] = useState(false);
-  // Whether more of a long list is below its visible part, which the bottom edge fades.
+  // Whether more of a long list or strip is above/below its visible part (#7108).
   const list = useRef<HTMLOListElement>(null);
-  const [more, setMore] = useState(false);
+  const [listFade, setListFade] = useState({ moreTop: false, moreBottom: false });
+  const [stripFade, setStripFade] = useState({ moreTop: false, moreBottom: false });
   useEffect(() => {
     const node = list.current;
     if (!node) return;
-    const measure = () => setMore(node.scrollTop + node.clientHeight < node.scrollHeight - 1);
+    const measure = () =>
+      setListFade(
+        scrollEdgeFade({
+          scrollTop: node.scrollTop,
+          clientHeight: node.clientHeight,
+          scrollHeight: node.scrollHeight,
+        }),
+      );
     const observer = new ResizeObserver(measure);
     observer.observe(node);
     node.addEventListener('scroll', measure, { passive: true });
@@ -146,7 +165,68 @@ export function PageOutline({
       observer.disconnect();
       node.removeEventListener('scroll', measure);
     };
-  }, [expanded, floating, headings]);
+  }, [expanded, floating, inlinePinned, headings]);
+  useEffect(() => {
+    const node = stripTicks.current;
+    if (!node) return;
+    const measure = () =>
+      setStripFade(
+        scrollEdgeFade({
+          scrollTop: node.scrollTop,
+          clientHeight: node.clientHeight,
+          scrollHeight: node.scrollHeight,
+        }),
+      );
+    const observer = new ResizeObserver(measure);
+    observer.observe(node);
+    node.addEventListener('scroll', measure, { passive: true });
+    measure();
+    return () => {
+      observer.disconnect();
+      node.removeEventListener('scroll', measure);
+    };
+  }, [strip, inlinePinned, headings]);
+  // Keep the current tick centered inside a long scrollable strip (#7108).
+  useEffect(() => {
+    const container = stripTicks.current;
+    if (!container) return;
+    const active = container.querySelector<HTMLElement>('.page-outline-bar[data-current]');
+    if (!active) return;
+    container.scrollTop = centeredScrollTop({
+      itemOffsetTop: active.offsetTop,
+      itemHeight: active.offsetHeight,
+      clientHeight: container.clientHeight,
+      scrollHeight: container.scrollHeight,
+    });
+    setStripFade(
+      scrollEdgeFade({
+        scrollTop: container.scrollTop,
+        clientHeight: container.clientHeight,
+        scrollHeight: container.scrollHeight,
+      }),
+    );
+  }, [current, strip, inlinePinned, headings]);
+  // Keep the current section row centered when the popover opens or inside the pinned column (#7108).
+  useEffect(() => {
+    const container = list.current;
+    if (!container || (!floating && !inlinePinned)) return;
+    const active = container.querySelector<HTMLElement>('button[aria-current]');
+    if (!active) return;
+    const item = active.closest('li') ?? active;
+    container.scrollTop = centeredScrollTop({
+      itemOffsetTop: item.offsetTop,
+      itemHeight: item.offsetHeight,
+      clientHeight: container.clientHeight,
+      scrollHeight: container.scrollHeight,
+    });
+    setListFade(
+      scrollEdgeFade({
+        scrollTop: container.scrollTop,
+        clientHeight: container.clientHeight,
+        scrollHeight: container.scrollHeight,
+      }),
+    );
+  }, [current, floating, inlinePinned, headings]);
   useEffect(() => {
     if (!headings.length) return;
     const update = () => {
@@ -247,7 +327,13 @@ export function PageOutline({
   // One list of headings: in the column, the phone bar, the compact menu and the strip's float.
   function rows() {
     return (
-      <ol className="page-outline-list" ref={list} data-more={more || undefined}>
+      <ol
+        className="page-outline-list"
+        ref={list}
+        data-more={listFade.moreBottom || undefined}
+        data-more-top={listFade.moreTop || undefined}
+        data-more-bottom={listFade.moreBottom || undefined}
+      >
         {headings.map((heading, index) => (
           <li key={heading.id} data-level={heading.level}>
             <button
@@ -272,8 +358,9 @@ export function PageOutline({
                   target.scrollTo(keyboard);
                 };
                 if (strip) {
-                  // A pinned panel stays open beside the section it jumped to (#6997).
-                  if (!pinned) {
+                  // An inline pinned column stays beside the section it jumped to; a transient
+                  // popover closes on pick (#7108).
+                  if (!inlinePinned) {
                     setFloating(false);
                     if (keyboard) stripButton.current?.focus();
                   }
@@ -301,12 +388,38 @@ export function PageOutline({
       </ol>
     );
   }
+  if (inlinePinned) {
+    return (
+      <nav
+        className="page-outline"
+        style={outlineStyle}
+        data-inline-pinned=""
+        data-pinned=""
+        aria-label={text.pageOutline}
+        ref={nav}
+      >
+        <div className="page-outline-inline-head">
+          <span className="page-outline-float-title">{text.outline}</span>
+          <BrowserIconAction
+            type="button"
+            variant="text"
+            label={text.outlineUnpin}
+            pressed
+            icon={<Pin aria-hidden="true" />}
+            onActivate={() => pin(false)}
+          />
+        </div>
+        <WaitingLine count={waiting} />
+        {rows()}
+      </nav>
+    );
+  }
   if (strip) {
     const close = (refocus: boolean) => {
       setFloating(false);
       if (refocus) stripButton.current?.focus();
     };
-    const open = floating || pinned;
+    const open = floating;
     return (
       <nav
         className="page-outline"
@@ -335,7 +448,7 @@ export function PageOutline({
           if (!nav.current?.contains(event.relatedTarget as Node | null)) setFloating(false);
         }}
         onKeyDown={(event) => {
-          if (event.key === 'Escape' && floating && !pinned) close(true);
+          if (event.key === 'Escape' && floating) close(true);
         }}
       >
         <button
@@ -347,14 +460,21 @@ export function PageOutline({
           // A pointer's hover has opened it already; a key toggles it.
           onClick={(event) => setFloating(event.detail === 0 ? !floating : true)}
         >
-          {headings.map((heading, index) => (
-            <OutlineBar
-              key={heading.id}
-              level={heading.level}
-              section={bySection.get(heading.id)}
-              current={index === current}
-            />
-          ))}
+          <span
+            ref={stripTicks}
+            className="page-outline-strip-ticks"
+            data-more-top={stripFade.moreTop || undefined}
+            data-more-bottom={stripFade.moreBottom || undefined}
+          >
+            {headings.map((heading, index) => (
+              <OutlineBar
+                key={heading.id}
+                level={heading.level}
+                section={bySection.get(heading.id)}
+                current={index === current}
+              />
+            ))}
+          </span>
         </button>
         {open && (
           <div className="page-outline-float">
