@@ -1560,17 +1560,52 @@ for (const width of [1440, 390]) {
   }) => {
     await page.setViewportSize({ width, height: 900 });
     const host = await mountFixture(page, 'lists');
-    await expect(host.locator('.tmt-block-list-marker')).toHaveText([
-      '•',
-      '◦',
-      '▪',
-      '1.',
-      'a.',
-      'i.',
-      'b.',
-      '2.',
-      'a.',
-    ]);
+    const numbers = host.locator('[data-marker="number"] .tmt-block-list-marker');
+    await expect(numbers).toHaveText(['1.', 'a.', 'i.', 'b.', '2.', 'a.']);
+    const color = await numbers.first().evaluate((marker) => getComputedStyle(marker).color);
+    const bullets = await host
+      .locator('[data-marker="bullet"] .tmt-block-list-marker')
+      .evaluateAll((markers) =>
+        markers.map((marker) => {
+          const shape = getComputedStyle(marker, '::before');
+          return {
+            color: shape.color,
+            width: shape.width,
+            height: shape.height,
+            radius: shape.borderTopLeftRadius,
+            fill: shape.backgroundColor,
+            borderColor: shape.borderTopColor,
+            stroke: parseFloat(shape.borderTopWidth),
+          };
+        }),
+      );
+    const [solid, hollow, square] = bullets;
+    expect(bullets).toHaveLength(3);
+    expect(solid).toMatchObject({
+      color,
+      width: '6px',
+      height: '6px',
+      radius: '50%',
+      fill: color,
+      stroke: 0,
+    });
+    expect(hollow).toMatchObject({
+      color,
+      width: '7px',
+      height: '7px',
+      radius: '50%',
+      fill: 'rgba(0, 0, 0, 0)',
+      borderColor: color,
+    });
+    expect(hollow!.stroke).toBeGreaterThanOrEqual(1);
+    expect(square).toMatchObject({
+      color,
+      width: '5px',
+      height: '5px',
+      radius: '0px',
+      fill: color,
+      stroke: 0,
+    });
 
     const checkboxStart = async (name: string) =>
       (await host.getByRole('checkbox', { name, exact: true }).boundingBox())!.x;

@@ -80,7 +80,6 @@ export interface ListItemBlockProps {
   children?: ReactNode;
 }
 
-const bulletMarkers = ['•', '◦', '▪'] as const;
 const romanDigits = [
   ['', 'i', 'ii', 'iii', 'iv', 'v', 'vi', 'vii', 'viii', 'ix'],
   ['', 'x', 'xx', 'xxx', 'xl', 'l', 'lx', 'lxx', 'lxxx', 'xc'],
@@ -113,7 +112,7 @@ export function ListItemBlock({
   return (
     <div data-slot="list-item" className="tmt-block-list" data-marker={marker} data-indent={indent}>
       <span className="tmt-block-list-marker" aria-hidden="true">
-        {marker === 'number' ? `${numberedMarker(number, indent)}.` : bulletMarkers[indent]}
+        {marker === 'number' ? `${numberedMarker(number, indent)}.` : null}
       </span>
       <div className="tmt-block-list-text">{children}</div>
     </div>
