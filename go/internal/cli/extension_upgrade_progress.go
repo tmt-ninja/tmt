@@ -1,8 +1,13 @@
 package cli
 
 import (
+	"bytes"
 	"encoding/json"
+	"encoding/json/jsontext"
+	jsonv2 "encoding/json/v2"
 	"io"
+	"slices"
+	"strconv"
 	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/release"
@@ -105,4 +110,104 @@ func (s *extensionProgressSender) send(event extensionProgressEvent) {
 		}
 	}
 	s.disabled = err != nil || n != len(data)
+}
+
+// extensionProgressDecoder mirrors native_progress.rs::child::Decoder. A
+// malformed frame or bound violation permanently disables delivery.
+type extensionProgressDecoder struct {
+	pending  []byte
+	received int
+	invalid  bool
+}
+
+func (d *extensionProgressDecoder) feed(chunk []byte, observe func(extensionProgressRecord)) {
+	if d.invalid {
+		return
+	}
+	if len(chunk) > extensionProgressLimit-d.received {
+		d.invalid = true
+		return
+	}
+	d.received += len(chunk)
+	for len(chunk) != 0 {
+		line, tail, complete := bytes.Cut(chunk, []byte{'\n'})
+		size := len(d.pending) + len(line)
+		if complete {
+			size++ // The native line bound includes the delimiter.
+		}
+		if size > extensionProgressLineLimit {
+			d.invalid = true
+			return
+		}
+		d.pending = append(d.pending, line...)
+		if !complete {
+			return
+		}
+		record, valid := decodeExtensionProgressRecord(d.pending)
+		if !valid {
+			d.invalid = true
+			return
+		}
+		d.pending = d.pending[:0]
+		observe(record)
+		chunk = tail
+	}
+}
+
+func (d *extensionProgressDecoder) complete() bool {
+	return !d.invalid && len(d.pending) == 0
+}
+
+func decodeExtensionProgressRecord(data []byte) (extensionProgressRecord, bool) {
+	var fields, eventFields map[string]jsontext.Value
+	// Native reads a serde_json::Value. An object keeps the last member with
+	// a given key before the protocol checks its field count and types.
+	duplicateKeys := jsontext.AllowDuplicateNames(true)
+	if jsonv2.Unmarshal(data, &fields, duplicateKeys) != nil || len(fields) != 3 ||
+		string(fields["version"]) != "1" || fields["event"].Kind() != '{' ||
+		jsonv2.Unmarshal(fields["event"], &eventFields, duplicateKeys) != nil {
+		return extensionProgressRecord{}, false
+	}
+	product := extensionPlanString(fields["product"])
+	if !slices.ContainsFunc(officialExtensions, func(ext extensionProduct) bool { return ext.name == product }) {
+		return extensionProgressRecord{}, false
+	}
+	event, valid := decodeExtensionProgressEvent(eventFields)
+	return extensionProgressRecord{Version: 1, Product: product, Event: event}, valid
+}
+
+func decodeExtensionProgressEvent(fields map[string]jsontext.Value) (extensionProgressEvent, bool) {
+	event := extensionProgressEvent{Kind: extensionPlanString(fields["kind"])}
+	switch event.Kind {
+	case "selected":
+		event.Version = extensionPlanString(fields["version"])
+		event.ArchiveBytes = extensionProgressUint(fields["archive_bytes"])
+		return event, len(fields) == 3 && len(event.Version) > 0 && len(event.Version) <= 128 && event.ArchiveBytes != nil
+	case "download":
+		event.ReceivedBytes = extensionProgressUint(fields["received_bytes"])
+		raw := fields["total_bytes"]
+		total := extensionProgressUint(raw)
+		event.TotalBytes = &total
+		return event, len(fields) == 3 && event.ReceivedBytes != nil && (raw.Kind() == 'n' || total != nil)
+	case "settled":
+		raw := fields["warning"]
+		warning := raw.Kind() == 't'
+		event.Warning = &warning
+		return event, len(fields) == 2 && (raw.Kind() == 't' || raw.Kind() == 'f')
+	case "downloaded", "verifying", "verified", "activating", "activated", "failed":
+		return event, len(fields) == 1
+	default:
+		return extensionProgressEvent{}, false
+	}
+}
+
+func extensionProgressUint(raw jsontext.Value) *uint64 {
+	if raw.Kind() != '0' {
+		return nil
+	}
+	value, err := strconv.ParseUint(string(raw), 10, 64)
+	if err != nil {
+		return nil
+	}
+	return &value
 }

@@ -525,15 +525,7 @@ func TestExtensionUpgradeApplyBindsPredecessorAndFrozenTarget(t *testing.T) {
 	got := run(approved, 0, "--progress")
 	// Native native_progress.rs::child serializes this complete apply sequence.
 	size := len(archive)
-	wantProgress := fmt.Sprintf(`{"version":1,"product":"ops","event":{"kind":"selected","version":"%s","archive_bytes":%d}}
-{"version":1,"product":"ops","event":{"kind":"download","received_bytes":%d,"total_bytes":%d}}
-{"version":1,"product":"ops","event":{"kind":"downloaded"}}
-{"version":1,"product":"ops","event":{"kind":"verifying"}}
-{"version":1,"product":"ops","event":{"kind":"verified"}}
-{"version":1,"product":"ops","event":{"kind":"activating"}}
-{"version":1,"product":"ops","event":{"kind":"activated"}}
-{"version":1,"product":"ops","event":{"kind":"settled","warning":false}}
-`, selected, size, size, size)
+	wantProgress := fmt.Sprintf(extensionProgressSuccessFrames, selected, size, size, size)
 	if progress != wantProgress {
 		t.Fatalf("activation progress = %s, want %s", progress, wantProgress)
 	}

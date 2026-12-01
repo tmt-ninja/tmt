@@ -2207,9 +2207,12 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   180 seconds plus the native Remote restart bound when needed, and accepts
   a bounded result only when every pending product, result version and
   failure exit are correlated. Private and injected fixtures pin target
-  drift, partial failure, no replay and exact worker path. Observed parent
-  apply, public wiring, prefetch, worker skill publication and completion
-  protocol remain separate.
+  drift, partial failure, no replay and exact worker path. The pure parent
+  progress decoder matches native version-1 shapes, accepts arbitrary
+  chunks within the 1 MiB stream and 1 KiB line bounds, and stops delivery
+  permanently on invalid data. Native sender vectors and chunk fuzzing pin
+  it. Process streaming, observed parent apply, public wiring, prefetch,
+  worker skill publication and completion protocol remain separate.
   Native extension superseded-generation cleanup is pending Ben authorization (release pruning).
   `retention.rs::prune` keeps the active and exact previous verified generations,
   deletes older verified generations, and preserves damaged, foreign and linked
