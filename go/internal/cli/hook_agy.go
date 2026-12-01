@@ -47,7 +47,7 @@ func (app application) runAgyHook(ctx context.Context, root home.Root, body []by
 			}
 		}
 	}
-	if launch != nil && (isStop || isTool) {
+	if launch != nil && isStop {
 		return hookReport{}
 	}
 	// Like native observe_activity_event, this shortcut only rules out
@@ -146,7 +146,7 @@ func (app application) runAgyHook(ctx context.Context, root home.Root, body []by
 		return publishAgyPrompt(ctx, root, store, *target, probe, owner, incarnation, prompt)
 	}
 	if isTool {
-		recordAgyToolActivity(ctx, store, *target, incarnation, tool)
+		recordAgyToolActivity(ctx, store, *target, owner, incarnation, tool)
 		return hookReport{}
 	}
 	admitted := commitAgyStartup(ctx, store, ports.AgyStartupObservation{
@@ -230,7 +230,7 @@ func (app application) captureAgyStop(ctx context.Context, root home.Root, store
 }
 
 func recordAgyToolActivity(ctx context.Context, store ports.Store, target ports.AgyHookTarget,
-	runtime core.ProcessIncarnation, event agy.ToolActivity,
+	owner *core.ProcessIncarnation, runtime core.ProcessIncarnation, event agy.ToolActivity,
 ) {
 	kind := ports.AgyToolFinished
 	if event.Form != nil {
@@ -240,7 +240,7 @@ func recordAgyToolActivity(ctx context.Context, store ports.Store, target ports.
 	err := hookCommit(ctx, store, func(tx ports.StoreTx) error {
 		var err error
 		waitingSince, err = tx.Bindings().ObserveAgyToolActivity(ports.AgyToolActivityObservation{
-			Target: target, Runtime: runtime, Session: event.Session, Kind: kind,
+			Target: target, Owner: owner, Runtime: runtime, Session: event.Session, Kind: kind,
 			Model: event.Model, ObservedAtMs: hookNowMs(),
 		})
 		return err

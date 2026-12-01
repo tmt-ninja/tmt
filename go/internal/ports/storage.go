@@ -156,9 +156,11 @@ const (
 	AgyToolFinished   AgyToolActivityKind = "toolFinished"
 )
 
-// AgyToolActivityObservation carries exact independent tool activity evidence.
+// AgyToolActivityObservation carries exact tool activity evidence. Owner is
+// present only for the exact current managed launch.
 // Only a current approval prompt can return a waiting-period timestamp.
 type AgyToolActivityObservation struct {
+	Owner        *core.ProcessIncarnation
 	Target       AgyHookTarget
 	Runtime      core.ProcessIncarnation
 	Session      string

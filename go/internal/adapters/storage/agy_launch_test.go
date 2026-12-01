@@ -135,9 +135,6 @@ func TestManagedAgyStartupStagesAndFencesExactForeground(t *testing.T) {
 				observe(stale, false)
 				requireNoNoticeWrites(t, store, before)
 				observe(wrong, true)
-				if scenario == "first prompt" {
-					testOwnedAgyPromptFence(t, store, target(), wrong)
-				}
 			}
 			got := target().Binding
 			if got.Session.ProviderSessionID == nil || *got.Session.ProviderSessionID != start.Session {
@@ -154,14 +151,38 @@ func TestManagedAgyStartupStagesAndFencesExactForeground(t *testing.T) {
 				strings.Contains(document, `"activity"`) {
 				t.Fatalf("managed Antigravity state = %d %s: %v", version, document, err)
 			}
+			if scenario == "first prompt" {
+				start.ObservedAtMs = 12000
+				testOwnedAgyActivityFence(t, store, target, start)
+			}
 		})
 	}
 }
 
-func testOwnedAgyPromptFence(t *testing.T, store *Storage, target ports.AgyHookTarget, startup ports.AgyStartupObservation) {
+func testOwnedAgyActivityFence(t *testing.T, store *Storage, target func() ports.AgyHookTarget, startup ports.AgyStartupObservation) {
 	t.Helper()
-	valid := ports.AgyPreInvocationObservation{Target: target, Runtime: startup.Runtime, Owner: startup.Owner,
-		Session: startup.Session, Invocation: 2, ObservedAtMs: startup.ObservedAtMs + 1}
+	valid := ports.AgyPreInvocationObservation{Target: target(), Runtime: startup.Runtime, Owner: startup.Owner,
+		Session: startup.Session, Invocation: 1, ObservedAtMs: startup.ObservedAtMs + 1}
+	writeBindingTest(t, store, func(tx ports.StoreTx) error {
+		got, err := tx.Bindings().ObserveAgyPreInvocation(valid)
+		requireBindingChange(t, got, err, true)
+		return nil
+	})
+	valid.Target, valid.Invocation = target(), 2
+	valid.ObservedAtMs++
+	observeTool := func(event ports.AgyPreInvocationObservation, allowed bool) {
+		t.Helper()
+		writeBindingTest(t, store, func(tx ports.StoreTx) error {
+			got, err := tx.Bindings().ObserveAgyToolActivity(ports.AgyToolActivityObservation{
+				Target: event.Target, Owner: event.Owner, Runtime: event.Runtime, Session: event.Session,
+				Kind: ports.AgyApprovalPrompt, ObservedAtMs: event.ObservedAtMs,
+			})
+			if err != nil || (got != nil) != allowed || got != nil && *got != event.ObservedAtMs {
+				t.Fatalf("tool waiting period = %v, %v, allowed %t", got, err, allowed)
+			}
+			return nil
+		})
+	}
 	for _, edit := range []func(*ports.AgyPreInvocationObservation){
 		func(p *ports.AgyPreInvocationObservation) { p.Prompt = new("must not be captured") },
 		func(p *ports.AgyPreInvocationObservation) { p.Runtime.StartIdentity = "reused-child" },
@@ -182,5 +203,11 @@ func testOwnedAgyPromptFence(t *testing.T, store *Storage, target ports.AgyHookT
 			return nil
 		})
 		requireNoNoticeWrites(t, store, before)
+		if event.Prompt != nil {
+			continue // Tool observations have no prompt text.
+		}
+		observeTool(event, false)
+		requireNoNoticeWrites(t, store, before)
 	}
+	observeTool(valid, true)
 }

@@ -186,7 +186,7 @@ func runAgyDigestFixture(dir, executable string) error {
 			body = `{"conversationId":"` + session + `","hookEventName":"PreToolUse","toolCall":{"name":"other"}}`
 		case "tool-post":
 			body = `{"conversationId":"` + session + `","hookEventName":"PostToolUse","toolCall":null}`
-		case "tool-idle", "tool-foreign", "tool-pre", "tool-replay", "tool-form-failure", "tool-recover":
+		case "tool-idle", "tool-foreign", "tool-pre", "tool-replay", "tool-form-failure", "tool-recover", "managed-forged-tool":
 			thread, id, question := session, "tool-one", "First question?"
 			switch kind {
 			case "tool-foreign":

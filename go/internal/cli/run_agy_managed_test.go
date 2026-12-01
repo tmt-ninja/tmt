@@ -29,7 +29,7 @@ func TestManagedAgyLaunchMatchesNative(t *testing.T) {
 	buildPrivateFixture(t, ctx, goBinary, "../../cmd/tmt-go")
 	buildPrivateFixture(t, ctx, fake, "../../test/fixtures/fakeprovider")
 	native := os.Getenv("TMT_GO_PARITY_NATIVE")
-	for _, scenario := range []string{"startup", "prompt", "promptless", "keep", "failed turn"} {
+	for _, scenario := range []string{"startup", "prompt", "promptless", "keep", "failed turn", "tools"} {
 		t.Run(scenario, func(t *testing.T) {
 			var goRows string
 			t.Run("Go", func(t *testing.T) {
@@ -363,6 +363,13 @@ func managedAgyLaunch(t *testing.T, ctx context.Context, world, executable, root
 			evidence += "\n" + noOp + "\n" + before + "\n" + later + "\n" + running
 		}
 	}
+	if scenario == "tools" {
+		evidence += "\n" + managedAgyToolEvidence(t, ctx, db, native, callback, write)
+		running = snapshot()
+		if !strings.HasSuffix(running, `,[["agy","agy-fixture-session",1,1,null,1,null]]]`) {
+			t.Fatalf("managed tool callbacks changed the input batch: %s", running)
+		}
+	}
 	send("quit")
 	waitForPrivateFake(t, ctx, func() (bool, error) {
 		raw, err := os.ReadFile(status)
@@ -384,4 +391,82 @@ func managedAgyLaunch(t *testing.T, ctx context.Context, world, executable, root
 		t.Fatalf("Antigravity exit changed the wrong rows: %s", ended)
 	}
 	return evidence + "\n" + ended
+}
+
+// Native commits the activity before best-effort form storage. Compare form
+// documents across the two runtimes and pin replay identity and timestamps
+// independently for each private run.
+func managedAgyToolEvidence(t *testing.T, ctx context.Context, db *sql.DB, native bool,
+	callback func(string) string, write func(string, ...any),
+) string {
+	t.Helper()
+	type toolState struct {
+		driverState, phase, rows, coordinates string
+	}
+	read := func() toolState {
+		t.Helper()
+		var out toolState
+		if err := db.QueryRowContext(ctx, `SELECT driver_state,json_extract(driver_state,'$.activity.state')
+			FROM identity_session_preferences`).Scan(&out.driverState, &out.phase); err != nil {
+			t.Fatal(err)
+		}
+		if err := db.QueryRowContext(ctx, `SELECT
+			json_group_array(json_array(kind,document,provider_session,provider_version,sent_ms IS NOT NULL)),
+			json_group_array(json_array(form_id,opened_ms,sent_ms))
+			FROM (SELECT * FROM provider_forms ORDER BY opened_ms,form_id)`).Scan(&out.rows, &out.coordinates); err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	run := func(stage string) toolState {
+		t.Helper()
+		if got := callback(stage); got != "{}" {
+			t.Fatalf("%s published tool context: %q", stage, got)
+		}
+		return read()
+	}
+	working := read()
+	if working.phase != "working" || working.rows != "[]" {
+		t.Fatalf("tool fixture must start in Working: %+v", working)
+	}
+	if got := run("tool-foreign"); got != working {
+		t.Fatalf("foreign tool event changed managed state: %+v", got)
+	}
+	if !native {
+		if got := run("managed-forged-tool"); got != working {
+			t.Fatalf("forged tool owner changed managed state: %+v", got)
+		}
+	}
+	waiting := run("tool-pre")
+	if waiting.phase != "waiting" || !strings.Contains(waiting.rows, `First question?`) ||
+		!strings.Contains(waiting.rows, `"agy-fixture-session",null,0]]`) {
+		t.Fatalf("approval did not open the exact form in Waiting: %+v", waiting)
+	}
+	write("UPDATE provider_forms SET sent_ms=opened_ms")
+	sent := read()
+	if got := run("tool-replay"); got != sent || sent.driverState != waiting.driverState ||
+		strings.Contains(got.rows, "Different replay?") {
+		t.Fatalf("replay changed the form or waiting period: %+v, expected %+v", got, sent)
+	}
+	finished := run("tool-post")
+	if finished.phase != "working" || finished.rows != sent.rows || finished.coordinates != sent.coordinates {
+		t.Fatalf("tool completion changed the wrong state: %+v", finished)
+	}
+	write(`CREATE TRIGGER fail_managed_form BEFORE INSERT ON provider_forms
+		BEGIN SELECT RAISE(ABORT,'fixture: form write failed'); END`)
+	failed := run("tool-form-failure")
+	write("DROP TRIGGER fail_managed_form")
+	if failed.phase != "waiting" || failed.rows != sent.rows || failed.coordinates != sent.coordinates {
+		t.Fatalf("failed form write did not retain Waiting and the earlier rows: %+v", failed)
+	}
+	recovered := run("tool-recover")
+	if recovered.phase != "waiting" || recovered.driverState != failed.driverState ||
+		!strings.Contains(recovered.rows, "Next question?") || strings.Contains(recovered.rows, "First question?") {
+		t.Fatalf("form recovery changed the waiting period or kept stale form rows: %+v", recovered)
+	}
+	var evidence strings.Builder
+	for _, state := range []toolState{waiting, sent, finished, failed, recovered} {
+		evidence.WriteString(state.phase + "\n" + state.rows + "\n")
+	}
+	return evidence.String()
 }

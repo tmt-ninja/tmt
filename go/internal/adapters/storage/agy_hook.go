@@ -292,7 +292,7 @@ func (r bindingRows) ObserveAgyToolActivity(event ports.AgyToolActivityObservati
 	if event.Kind != ports.AgyApprovalPrompt && event.Kind != ports.AgyToolFinished {
 		return nil, nil
 	}
-	state, err := r.readAgyActivity(event.Target, nil, event.Runtime, event.Session, event.Model, event.ObservedAtMs)
+	state, err := r.readAgyActivity(event.Target, event.Owner, event.Runtime, event.Session, event.Model, event.ObservedAtMs)
 	if err != nil || state == nil || state.previous == nil || state.previous.Turn != nil {
 		return nil, err
 	}

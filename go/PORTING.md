@@ -1825,8 +1825,11 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   PreInvocation uses the exact current owned session and native ToolFinished
   transition. Only Waiting advances to Working and records its observed model.
   The paired fixture pins unchanged Working, ephemeral context, absent prompt
-  capture, and the unchanged batch set. Launch preset association, resume,
-  managed tool activity and managed Stop capture remain open.
+  capture, and the unchanged batch set. Managed question-tool callbacks reuse
+  the same owner and runtime fence. The paired launch fixture pins the
+  original waiting period and exact form bytes on replay, Waiting-to-Working
+  on tool completion, and Waiting remaining after a failed form insert.
+  Launch preset association, resume and managed Stop capture remain open.
 - [ ] `CLI-30` Compose `api` over its stdio server and typed operations.
   Handoff. API is delegated to go-4. Use that section for pending wire operations and keep CLI registration shared.
 - [x] `CLI-32` Compose durable `room send` and `room broadcast` over the frozen roster and immutable receipt.
