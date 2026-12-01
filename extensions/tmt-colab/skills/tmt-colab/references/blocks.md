@@ -36,6 +36,26 @@ URLs: a link mark and a file's `href` take `https://`, `http://` or `mailto:`, a
 digits or a full attachment ID). A `javascript:` or `data:` URL, a relative one or one with a space
 refuses the whole batch.
 
+## Lists
+
+Use `--type list` for a list item. Set `style` to `bullet` or `number`. Set `indent` to 0 for a
+top-level item, 1 for a nested item or 2 for a third-level item. To-do blocks (`--type todo`)
+use the same `indent` values. Never type bullets or numbers into paragraph text to make a list.
+
+```sh
+tmt colab block insert PAGE --type list --props '{"style":"bullet","indent":1}' --text 'Verify links' --after BLOCK --json
+```
+
+For a two-level list, save this batch as `ops.json` and run `tmt colab block batch PAGE --file ops.json --json`.
+Use fresh block IDs. The second item follows the first and nests by `indent`.
+
+```json
+[
+  {"op":"insert","id":"36492dc7-7f41-4c3f-86df-10db9c260160","type":"list","props":{"style":"bullet","indent":0},"text":"Release checks"},
+  {"op":"insert","id":"1fd30c49-6326-499f-9641-531719a85c4a","type":"list","after":"36492dc7-7f41-4c3f-86df-10db9c260160","props":{"style":"bullet","indent":1},"text":"Verify links"}
+]
+```
+
 ## Inline tickets and their progress
 
 Start each inline ticket with its own level 2 heading. Put its to-dos under that heading before
