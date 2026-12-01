@@ -68,6 +68,7 @@ const OPS: &[&str] = &[
     "keptReplies.list",
     "keptReplies.show",
     "keptReplies.remove",
+    "keptReplies.add",
     "requests.sendNow",
     "requests.ack",
     "responses.recent",
@@ -542,7 +543,7 @@ pub fn decode(body: &str) -> Result<Request, Fault> {
         op if op.starts_with("digest.") => digest::decode(op, input)?,
         "requests.list" => Request::History(requests::decode_list(input)?),
         "requests.show" => Request::Detail(requests::decode_show(input)?),
-        "keptReplies.list" | "keptReplies.show" | "keptReplies.remove" => {
+        "keptReplies.list" | "keptReplies.show" | "keptReplies.remove" | "keptReplies.add" => {
             Request::KeptReplies(requests::decode_kept(&wire.operation, input)?)
         }
         "requests.sendNow" => Request::SendNow {

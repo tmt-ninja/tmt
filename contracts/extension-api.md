@@ -149,6 +149,7 @@ remain independent of storage access.
 | `keptReplies.list`       | Optional `memberId`, `limit`, `before`                                                                                                                                        | `items`, `nextBefore` ([Kept replies](#kept-replies))                                                                                                                                                                                                                                  |
 | `keptReplies.show`       | `key`                                                                                                                                                                         | The exact retained reply ([Kept replies](#kept-replies))                                                                                                                                                                                                                               |
 | `keptReplies.remove`     | `key`                                                                                                                                                                         | `key`, `removed: true` ([Kept replies](#kept-replies))                                                                                                                                                                                                                                 |
+| `keptReplies.add`        | `key`                                                                                                                                                                         | The kept item: `key`, `memberId`, `source`, `atMs`, `excerpt` ([Kept replies](#kept-replies))                                                                                                                                                                                          |
 | `requests.sendNow`       | `requestId`; the envelope names the caller (originator or the user)                                                                                                           | `status` (`sent`/`already`), `requestId`, `state`; a refusal is a `SEND_NOW_*` or `DELIVERY_*` fault ([Send now](request-response-v1.md#send-now))                                                                                                                                     |
 | `requests.ack`           | `items`: 1–50 of `{requestId, revision}`; the envelope names the originator                                                                                                   | `items`: per request `{requestId, revision, status}`; `status` is `acknowledged`, `already`, `conflict` (with `current`) or `notFound`                                                                                                                                                 |
 | `workspace.capture`      | Empty object                                                                                                                                                                  | Bounded `attempted`, `published`, `skipped` counts and, when a record did not publish, a closed-token `reasons` count object for recorded sockets only (see [Workspace recovery](workspace-v1.md#capture-triggers-and-public-backstop))                                                |
@@ -2502,7 +2503,7 @@ history before schema 94 has none.
 
 ## Kept replies
 
-`keptReplies.list`, `keptReplies.show` and `keptReplies.remove` use the
+`keptReplies.list`, `keptReplies.show`, `keptReplies.remove` and `keptReplies.add` use the
 configured-person admission of `requests.list` with `view:"conversation"`.
 The envelope names neither an identity nor an anonymous originator.
 A kept reply for a retired agent stays under that agent's UUID and remains
@@ -2518,6 +2519,26 @@ request ID for a dispatched request and an opaque capture key for direct typing.
 Show reads the item by `key` and returns `key`, `memberId`, `source`, `atMs`,
 `text`, and `truncated`. Remove by `key` drops only the keep and returns
 `{key,removed:true}`. Both return `KEPT_REPLY_NOT_FOUND` when that key is
-unavailable to the person. None of these operations acknowledges a message.
+unavailable to the person.
+
+Add keeps an answer the person already received, by `key`, and returns the
+kept item as List shows it. A request ID keeps that request's answer when the
+person sent the request. A capture key for the answer to a linked passthrough
+keeps that request instead, and the item carries its request ID, so one
+exchange holds one keep. Any other capture key keeps the terminal final unless
+it answers a message someone else sent. What is pinned, the retention and the
+64 limit are those of a keep marked when sent. Adding an item already kept
+returns it unchanged. After Remove, an explicit Add keeps the answer again
+while it is still retained.
+
+| Code                   | When                                                            |
+| ---------------------- | --------------------------------------------------------------- |
+| `KEPT_REPLY_NOT_FOUND` | Show, Remove, Add: the key is unknown or its answer has expired |
+| `KEPT_REPLY_NOT_YOURS` | Add: the answer belongs to a message someone else sent          |
+| `KEPT_REPLY_NO_ANSWER` | Add: the request has no answer yet                              |
+| `KEEP_REPLY_LIMIT`     | Add: the person already keeps 64 kept or pending replies        |
+
+An older Core answers `keptReplies.add` with `API_INPUT_INVALID`. None of
+these operations acknowledges a message.
 The [request lifecycle](request-response-v1.md#kept-replies) defines what
 can be pinned and how long it stays.
