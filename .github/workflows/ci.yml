@@ -66,7 +66,7 @@ jobs:
           fetch-depth: 0
       - uses: actions/setup-node@v4
         with:
-          node-version: 26.12.1
+          node-version: 26.14.0
       - name: Admit only the pending current main commit
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         id: main
@@ -257,7 +257,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
-          node-version: 26.12.1
+          node-version: 26.14.0
       - name: Install pinned Rust toolchain
         run: sh scripts/install-ci-rust.sh 1.97.0 --profile minimal
       - name: Restore Rust dependencies
@@ -532,7 +532,7 @@ jobs:
         if: needs.changes.outputs.native_scope == 'full'
         uses: actions/setup-node@v4
         with:
-          node-version: 26.12.1
+          node-version: 26.14.0
       - name: Lint Remote emulator proof targets
         if: needs.changes.outputs.native_scope == 'full'
         run: node typescript/scripts/remote-emulator-lint.mjs
@@ -760,7 +760,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
-          node-version: 26.12.1
+          node-version: 26.14.0
       - name: Require the process build and every selected shard
         env:
           NATIVE_SCOPE: ${{ needs.changes.outputs.native_scope }}
@@ -812,7 +812,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
-          node-version: 26.12.1
+          node-version: 26.14.0
       - name: Require every selected Rust worker
         env:
           NATIVE_SCOPE: ${{ needs.changes.outputs.native_scope }}
@@ -1036,7 +1036,7 @@ jobs:
       - name: Set up Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: 26.12.1
+          node-version: 26.14.0
       - name: Name exact native E2E dependencies
         id: e2e-dependency-key
         run: node typescript/scripts/e2e-dependency-cache.mjs key >> "$GITHUB_OUTPUT"
@@ -1108,7 +1108,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
-          node-version: 26.12.1
+          node-version: 26.14.0
       - name: Require every selected Docker E2E shard
         env:
           NATIVE_SCOPE: ${{ needs.changes.outputs.native_scope }}
@@ -1255,7 +1255,7 @@ jobs:
       - name: Set up Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: 26.12.1
+          node-version: 26.14.0
           architecture: ${{ matrix.target == 'x86_64-apple-darwin' && 'x64' || '' }}
       - name: Download the matching native executable
         uses: ./.github/actions/download-artifact-retry
@@ -1347,7 +1347,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
-          node-version: 26.12.1
+          node-version: 26.14.0
       - name: Require every selected native gate
         env:
           NATIVE_SCOPE: ${{ needs.changes.outputs.native_scope }}
@@ -1415,7 +1415,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
-          node-version: 26.12.1
+          node-version: 26.14.0
       - name: Require the complete trusted-main inventory
         env:
           MAIN_FULL_NEEDS: ${{ toJSON(needs) }}
@@ -1437,7 +1437,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
-          node-version: 26.12.1
+          node-version: 26.14.0
       - name: Notify Infra of failed complete main verification
         env:
           GH_TOKEN: ${{ github.token }}

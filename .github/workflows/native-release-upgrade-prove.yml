@@ -224,7 +224,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
-          node-version: 26.12.1
+          node-version: 26.14.0
       # The logs were written by the release commit's own scripts; this job runs this
       # repository's code and reads them as data, so what it outputs is one bounded line.
       # #5743: one bounded retry; a second download failure remains visible.

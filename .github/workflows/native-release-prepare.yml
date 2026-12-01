@@ -55,7 +55,7 @@ jobs:
           ref: ${{ github.sha }}
       - uses: actions/setup-node@v4
         with:
-          node-version: 26.12.1
+          node-version: 26.14.0
       - name: Resolve once from captured source and published CLI ancestry
         id: capture
         env:
@@ -532,7 +532,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
-          node-version: 26.12.1
+          node-version: 26.14.0
       # #5743: one bounded retry; a second download failure remains visible.
       - uses: ./.github/actions/download-artifact-retry
         timeout-minutes: 10

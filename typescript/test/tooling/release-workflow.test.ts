@@ -249,7 +249,7 @@ describe('compiled CLI schema preparation order', () => {
     );
     expect(candidate).toContain('            pnpm install --frozen-lockfile --ignore-scripts');
     const activation = read('.github/actions/setup-tooling/action.yml');
-    expect(activation).toContain('default: 26.12.1');
+    expect(activation).toContain('default: 26.14.0');
     expect(activation).toContain('default: 10.33.0');
     const provision = activation.indexOf(
       '"$GITHUB_WORKSPACE/scripts/retry-command.sh" 3 5 npm pack corepack@0.36.0 --pack-destination "$corepack_dir" --silent'
@@ -542,7 +542,7 @@ describe('release version gate workflow boundaries', () => {
       'native-release-upgrade-prove.yml:prove',
       'release-version-injection.yml:injection',
     ]);
-    expect(read('.github/actions/setup-tooling/action.yml')).toContain('default: 26.12.1');
+    expect(read('.github/actions/setup-tooling/action.yml')).toContain('default: 26.14.0');
   });
   it('keeps native injection on pinned heads and all four hosts outside PRs, with no publishing privileges', () => {
     const injection = read('.github/workflows/release-version-injection.yml');
@@ -1946,7 +1946,7 @@ describe('owner-authorized release index bootstrap', () => {
     expect(backfill).toContain('environment: release');
     expect(backfill).toContain('timeout-minutes: 15');
     expect(backfill).toContain('persist-credentials: false');
-    expect(backfill).toContain('node-version: 26.12.1');
+    expect(backfill).toContain('node-version: 26.14.0');
     expect(backfill).not.toMatch(/^\s+(if|ref):|continue-on-error|--force|git push/m);
     for (const [ref, status] of [
       ['refs/heads/main', 0],
@@ -2192,7 +2192,7 @@ describe('Node 26 userland Corepack acquisition', () => {
       /FROM node:|corepack/
     );
     expect(read('typescript/test/native/runtime.Dockerfile')).toMatch(
-      /FROM node:26\.12\.1-alpine@sha256:[a-f0-9]{64}/
+      /FROM node:26\.14\.0-alpine@sha256:[a-f0-9]{64}/
     );
   });
 });
