@@ -309,3 +309,159 @@ IFS= read -r keep
 	status, _ := os.ReadFile(steps + ".final")
 	return "during: " + during + " | status=" + strings.TrimSpace(string(status)) + " | after: " + read()
 }
+
+// GO2-23: the trial runs provider hooks through native tmt while tmt-go
+// launches, and the reverse. Each runtime must confirm the other's launch
+// rows, fresh and resume: the hook recomputes its own preferences
+// fingerprint and compares it with the stored one, so this pins byte
+// identity of the two encoders in both directions.
+func TestLaunchRowsConfirmAcrossRuntimes(t *testing.T) {
+	native := os.Getenv("TMT_GO_PARITY_NATIVE")
+	if !flavor.NativeCompatible || native == "" {
+		t.Skip("needs the nativecompat flavor and TMT_GO_PARITY_NATIVE")
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 180*time.Second)
+	defer cancel()
+	bin := t.TempDir()
+	goBinary := filepath.Join(bin, flavor.Binary)
+	buildPrivateFixture(t, ctx, goBinary, "../../cmd/tmt-go")
+	claudeFake := filepath.Join(bin, "claude")
+	buildPrivateFixture(t, ctx, claudeFake, "../../test/fixtures/fakeclaude")
+	tmuxPath, err := exec.LookPath("tmux")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(tmuxPath, filepath.Join(bin, "tmux")); err != nil {
+		t.Fatal(err)
+	}
+	results := map[string]string{}
+	for _, pair := range []struct{ name, launcher, hooks string }{
+		{"go/go", goBinary, goBinary}, {"native/native", native, native},
+		{"native launch, go hooks", native, goBinary}, {"go launch, native hooks", goBinary, native},
+	} {
+		results[pair.name] = crossRuntimeOutcome(t, ctx, pair.launcher, pair.hooks, native, bin, claudeFake)
+		t.Logf("%s: %s", pair.name, results[pair.name])
+	}
+	for name, got := range results {
+		if got != results["native/native"] {
+			t.Fatalf("%s\ngot:    %s\nnative: %s", name, got, results["native/native"])
+		}
+	}
+}
+
+func crossRuntimeOutcome(t *testing.T, ctx context.Context, launcher, hooks, native, bin, claudeFake string) string {
+	t.Helper()
+	server := tmuxtest.Start(t)
+	world := t.TempDir()
+	root := storagetest.Seed(t, filepath.Join(world, "state"))
+	claudeDir := filepath.Join(world, "claude-fixture")
+	if err := os.Mkdir(claudeDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	env := append(tmuxtest.GuardEnv(), "HOME="+world, "TMT_HOME="+root.Dir, flavor.EnvHome+"="+root.Dir,
+		"PATH="+bin+":"+clitest.ToolPath, "TMT_EXECUTABLE="+launcher, "TMT_GO_PARITY_NATIVE="+native,
+		"TMT_FAKE_CLAUDE_HOOK_EXECUTABLE="+hooks,
+		"CLAUDE_CONFIG_DIR="+filepath.Join(world, "claude-config"), "TMT_FAKE_CLAUDE="+claudeDir)
+	panePath, err := providerblock.Guard(bin + ":" + clitest.ToolPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	steps := filepath.Join(world, "step")
+	host, err := newTmuxClient()
+	if err != nil {
+		t.Fatal(err)
+	}
+	pane, err := host.Launch(ctx, ports.LaunchSpec{Server: server.Socket, Session: "t", Window: "cross", Dir: world,
+		Command: ports.ProcessSpec{Path: "/bin/sh", Args: []string{"-c", `
+PATH="$4"; export PATH
+[ "$(command -v claude)" = "$2" ] || { printf '97\n' > "$3.final"; exit 97; }
+/bin/stty -echo || exit
+"$1" run --save Worker claude; printf '%s\n' "$?" > "$3.run.tmp" && /bin/mv "$3.run.tmp" "$3.run"
+until [ -e "$3.go-resume" ]; do /bin/sleep 0.02; done
+"$1" resume -- Worker 2> "$3.err"; printf '%s\n' "$?" > "$3.final.tmp" && /bin/mv "$3.final.tmp" "$3.final"
+printf '0\n' > "$3.settled.tmp" && /bin/mv "$3.settled.tmp" "$3.settled"
+IFS= read -r keep
+`, "fixture", launcher, claudeFake, steps, panePath},
+			Env: clitest.RequireEnvironment(t, env)}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if t.Failed() {
+			t.Log(server.Run("capture-pane", "-p", "-t", pane.PaneID))
+		}
+	})
+	t.Cleanup(func() { waitPrivateLaunchSettled(t, steps+".settled", root) })
+	poll := func(what string, ready func() bool) {
+		t.Helper()
+		for !ready() {
+			select {
+			case <-ctx.Done():
+				stderr, _ := os.ReadFile(steps + ".err")
+				t.Fatalf("%s/%s: %s: %v; stderr %q", launcher, hooks, what, ctx.Err(), stderr)
+			case <-time.After(25 * time.Millisecond):
+			}
+		}
+	}
+	exists := func(path string) func() bool {
+		return func() bool { _, err := os.Stat(path); return err == nil }
+	}
+	send := func(text string) {
+		server.Run("send-keys", "-t", pane.PaneID, "-l", text)
+		server.Run("send-keys", "-t", pane.PaneID, "Enter")
+	}
+	read := func() string {
+		db, err := sql.Open("sqlite", piSnapshotDSN(root))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer db.Close()
+		var remembered, bound, state sql.NullString
+		var pending sql.NullInt64
+		_ = db.QueryRowContext(ctx, `SELECT p.provider_session_id, p.resume_pending_at_ms FROM identity_session_preferences p
+			JOIN identities i ON i.id = p.identity_id WHERE i.canonical_name = 'worker'`).Scan(&remembered, &pending)
+		_ = db.QueryRowContext(ctx, `SELECT b.observed_provider_session_id, b.runtime_state FROM bindings b
+			JOIN identities i ON i.id = b.identity_id WHERE i.canonical_name = 'worker'`).Scan(&bound, &state)
+		return "remembered=" + remembered.String + " bound=" + bound.String + " state=" + state.String +
+			" pending=" + map[bool]string{true: "set", false: "clear"}[pending.Valid]
+	}
+	confirmed := func() bool {
+		db, err := sql.Open("sqlite", piSnapshotDSN(root))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer db.Close()
+		var learned bool
+		_ = db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM bindings b JOIN identities i ON i.id = b.identity_id
+			JOIN identity_session_preferences p ON p.identity_id = i.id
+			WHERE i.canonical_name = 'worker' AND b.observed_provider_session_id IS NOT NULL
+			AND p.resume_pending_at_ms IS NULL)`).Scan(&learned)
+		return learned
+	}
+	// Fresh: the launcher's row is confirmed by the other runtime's startup hook.
+	poll("claude ready", exists(filepath.Join(claudeDir, "ready")))
+	poll("claude admitted", func() bool { return claudeWorkerRunning(t, ctx, root) })
+	send("startup")
+	poll("fresh startup", exists(filepath.Join(claudeDir, "startup")))
+	poll("fresh confirmed", confirmed)
+	fresh := read()
+	send("exit")
+	poll("run exit", exists(steps+".run"))
+	for _, name := range []string{"ready", "argv", "startup"} {
+		_ = os.Remove(filepath.Join(claudeDir, name))
+	}
+	// Resume: the pending resume row is confirmed the same way.
+	if err := os.WriteFile(steps+".go-resume", nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	poll("resumed ready", exists(filepath.Join(claudeDir, "ready")))
+	poll("resumed admitted", func() bool { return resumedWorkerRunning(t, ctx, root) })
+	send("startup")
+	poll("resumed startup", exists(filepath.Join(claudeDir, "startup")))
+	poll("resume confirmed", confirmed)
+	resumed := read()
+	send("exit")
+	poll("resume exit", exists(steps+".final"))
+	status, _ := os.ReadFile(steps + ".final")
+	return "fresh: " + fresh + " | resumed: " + resumed + " | status=" + strings.TrimSpace(string(status))
+}

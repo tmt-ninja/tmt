@@ -1480,10 +1480,13 @@ func TestResumeChannelPlanFencesLeaseAndLifecycleMode(t *testing.T) {
 					t.Fatalf("foreground proof learned mode before hook: %+v", snapshot.Selected)
 				}
 				event.Expected, event.ObservedAtMs = *got, 2650
-				wrongMode := event
-				wrongMode.Mode = tc.remembered
-				ok, err := repo.ObserveCodexHook(wrongMode)
-				requireBindingChange(t, ok, err, false)
+				// GO2-23: the hook's mode is host evidence in both runtimes and
+				// is learned, never compared with the launch plan (native
+				// drivers/codex.rs:1059-1083); the later hook's mode wins.
+				otherMode := event
+				otherMode.Mode = tc.remembered
+				ok, err := repo.ObserveCodexHook(otherMode)
+				requireBindingChange(t, ok, err, true)
 				ok, err = repo.ObserveCodexHook(event)
 				requireBindingChange(t, ok, err, true)
 				return nil

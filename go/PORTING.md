@@ -418,6 +418,12 @@ expectation. Then pin byte identity both directions (native writes a
 fresh row in a private root, Go recomputes the same bytes, and the
 reverse) and cross-runtime resume confirmation both ways.
 
+GO2-23 follow-up (later): the Codex hook mode is host evidence and is
+learned, never compared with the launch plan (native drivers/codex.rs
+:1059-1083); the storage test pins that, and an end-to-end pair needs a
+shared Codex app-server fixture whose hook host evidence disagrees with the
+launch plan.
+
 GO2-24 (shared native behavior, not a Go gap): a Codex hook whose
 captured binding is overtaken by the launcher's admission is refused in
 both runtimes (native provider_hook_command.rs commit_session :2304 and
