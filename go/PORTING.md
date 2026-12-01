@@ -1829,7 +1829,13 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   the same owner and runtime fence. The paired launch fixture pins the
   original waiting period and exact form bytes on replay, Waiting-to-Working
   on tool completion, and Waiting remaining after a failed form insert.
-  Launch preset association, resume and managed Stop capture remain open.
+  Ordinary managed Stop and BeforeDigest now carry the same frozen Agy
+  capture selection into preparation. The paired launch fixture pins
+  observer ownership, bounded supplied finals, duplicates, continuation,
+  activity-only Stop and interrupt. Native's learning-only receipt when an
+  installed observer owns Stop is pinned separately with the deferred
+  hook-supervision diagnostics. Launch preset association, resume, transcript
+  fallback, usage and PTY capture remain open.
 - [ ] `CLI-30` Compose `api` over its stdio server and typed operations.
   Handoff. API is delegated to go-4. Use that section for pending wire operations and keep CLI registration shared.
 - [x] `CLI-32` Compose durable `room send` and `room broadcast` over the frozen roster and immutable receipt.

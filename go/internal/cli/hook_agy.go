@@ -47,9 +47,6 @@ func (app application) runAgyHook(ctx context.Context, root home.Root, body []by
 			}
 		}
 	}
-	if launch != nil && isStop {
-		return hookReport{}
-	}
 	// Like native observe_activity_event, this shortcut only rules out
 	// completion when there is no sole matching Waiting provider session.
 	if isTool && tool.Form == nil && !storage.HasWaitingAgyToolSession(ctx, root, tool.Session) {
@@ -133,7 +130,7 @@ func (app application) runAgyHook(ctx context.Context, root home.Root, body []by
 		}
 	}
 	if isStop {
-		app.captureAgyStop(ctx, root, store, *target, incarnation, stop, activityOnly)
+		app.captureAgyStop(ctx, root, store, *target, owner, incarnation, stop, activityOnly)
 		return hookReport{}
 	}
 	if isPrompt {
@@ -208,7 +205,7 @@ func startAgyPrompt(ctx context.Context, root home.Root, store ports.Store, targ
 }
 
 func (app application) captureAgyStop(ctx context.Context, root home.Root, store ports.Store,
-	target ports.AgyHookTarget, incarnation core.ProcessIncarnation, stop agy.StopCapture, activityOnly bool,
+	target ports.AgyHookTarget, owner *core.ProcessIncarnation, incarnation core.ProcessIncarnation, stop agy.StopCapture, activityOnly bool,
 ) {
 	capture, ok := store.(ports.CaptureStore)
 	if !ok {
@@ -218,6 +215,9 @@ func (app application) captureAgyStop(ctx context.Context, root home.Root, store
 		Expected: target.Binding, CaptureSelectionFingerprint: target.CaptureSelectionFingerprint,
 		Driver: "agy", Runtime: incarnation, ProviderSession: stop.Session, Model: stop.Model,
 		Continuation: stop.Continuation, Interrupted: stop.Interrupted, ObservedAtMs: hookNowMs(),
+	}
+	if owner != nil {
+		input.Owner = *owner
 	}
 	if !stop.Interrupted && !activityOnly {
 		input.Final = stop.Final

@@ -190,7 +190,7 @@ func agyActiveCaptureFixture(t *testing.T) (*Storage, core.EndpointKey, ports.Ho
 	}
 }
 
-func TestUnownedAgyStopCaptureRequiresExactSelection(t *testing.T) {
+func TestAgyStopCaptureRequiresExactSelection(t *testing.T) {
 	store, _, valid := agyActiveCaptureFixture(t)
 	ctx := t.Context()
 	event, err := store.PrepareHookCapture(ctx, valid)
@@ -227,6 +227,35 @@ func TestUnownedAgyStopCaptureRequiresExactSelection(t *testing.T) {
 	if event, err := store.PrepareHookCapture(ctx, valid); err != nil || event != nil {
 		t.Fatalf("zero owner used an owned Agy binding: %+v, %v", event, err)
 	}
+	owned := valid
+	owned.Owner = *valid.Expected.Session.LaunchOwner
+	if event, err := store.PrepareHookCapture(ctx, owned); err != nil || event == nil ||
+		event.Capture == nil || event.Capture.Admitted != core.HookCaptureCommitted || event.Capture.Response == nil {
+		t.Fatalf("exact owned Agy capture: %+v, %v", event, err)
+	}
+	interrupted := owned
+	interrupted.Interrupted = true
+	if event, err := store.PrepareHookCapture(ctx, interrupted); err != nil || event == nil ||
+		event.Capture == nil || event.Capture.Response != nil {
+		t.Fatalf("owned Agy interrupt retained a final: %+v, %v", event, err)
+	}
+	for _, mutate := range []func(*ports.HookCapturePreparation){
+		func(p *ports.HookCapturePreparation) { p.Owner.StartIdentity = "wrong-owner" },
+		func(p *ports.HookCapturePreparation) { p.Runtime.StartIdentity = "wrong-child" },
+		func(p *ports.HookCapturePreparation) { p.ProviderSession = "wrong-session" },
+		func(p *ports.HookCapturePreparation) { p.CaptureSelectionFingerprint = "" },
+	} {
+		input := owned
+		mutate(&input)
+		if event, err := store.PrepareHookCapture(ctx, input); err != nil || event != nil {
+			t.Fatalf("stale owned Agy evidence prepared a capture: %+v, %v", event, err)
+		}
+	}
+	editResumeFixture(t, store, `UPDATE identity_session_preferences SET channel=1 WHERE identity_id=?`, valid.Expected.IdentityID)
+	if event, err := store.PrepareHookCapture(ctx, owned); err != nil || event != nil {
+		t.Fatalf("stale owned Agy selection prepared a capture: %+v, %v", event, err)
+	}
+	editResumeFixture(t, store, `UPDATE identity_session_preferences SET channel=NULL WHERE identity_id=?`, valid.Expected.IdentityID)
 	editResumeFixture(t, store, `UPDATE bindings SET launch_owner_pid=NULL,launch_owner_start_identity=NULL WHERE id=?`, valid.Expected.ID)
 	valid.Expected.Session.LaunchOwner = nil
 	editResumeFixture(t, store, `UPDATE bindings SET plain_program='sh' WHERE id=?`, valid.Expected.ID)

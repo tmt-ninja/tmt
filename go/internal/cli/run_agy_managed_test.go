@@ -6,6 +6,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -15,6 +16,7 @@ import (
 
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
+	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/test/clitest"
 	"github.com/tmt-ninja/tmt/go/test/storagetest"
 	"github.com/tmt-ninja/tmt/go/test/tmuxtest"
@@ -29,7 +31,7 @@ func TestManagedAgyLaunchMatchesNative(t *testing.T) {
 	buildPrivateFixture(t, ctx, goBinary, "../../cmd/tmt-go")
 	buildPrivateFixture(t, ctx, fake, "../../test/fixtures/fakeprovider")
 	native := os.Getenv("TMT_GO_PARITY_NATIVE")
-	for _, scenario := range []string{"startup", "prompt", "promptless", "keep", "failed turn", "tools"} {
+	for _, scenario := range []string{"startup", "prompt", "promptless", "keep", "failed turn", "tools", "stop"} {
 		t.Run(scenario, func(t *testing.T) {
 			var goRows string
 			t.Run("Go", func(t *testing.T) {
@@ -370,6 +372,10 @@ func managedAgyLaunch(t *testing.T, ctx context.Context, world, executable, root
 			t.Fatalf("managed tool callbacks changed the input batch: %s", running)
 		}
 	}
+	if scenario == "stop" {
+		evidence += "\n" + managedAgyStopEvidence(t, ctx, db, root, private, executable, native, callback)
+		running = snapshot()
+	}
 	send("quit")
 	waitForPrivateFake(t, ctx, func() (bool, error) {
 		raw, err := os.ReadFile(status)
@@ -467,6 +473,98 @@ func managedAgyToolEvidence(t *testing.T, ctx context.Context, db *sql.DB, nativ
 	var evidence strings.Builder
 	for _, state := range []toolState{waiting, sent, finished, failed, recovered} {
 		evidence.WriteString(state.phase + "\n" + state.rows + "\n")
+	}
+	return evidence.String()
+}
+
+func managedAgyStopEvidence(t *testing.T, ctx context.Context, db *sql.DB, root home.Root,
+	private, executable string, native bool, callback func(string) string,
+) string {
+	t.Helper()
+	config := filepath.Join(private, "home", ".gemini", "config", "hooks.json")
+	if err := os.MkdirAll(filepath.Dir(config), 0700); err != nil {
+		t.Fatal(err)
+	}
+	command := "'" + strings.ReplaceAll(executable, "'", "'\\''") + "' __hook agy"
+	hooks := fmt.Sprintf(`{"tmt":{"Stop":[{"type":"command","command":%q,"timeout":3}]}}`, command)
+	if err := os.WriteFile(config, []byte(hooks), 0600); err != nil {
+		t.Fatal(err)
+	}
+	type stopState struct {
+		phase, finals  string
+		open, receipts int
+	}
+	read := func() stopState {
+		t.Helper()
+		var result stopState
+		if err := db.QueryRowContext(ctx, `SELECT
+			json_extract(driver_state,'$.activity.state'),
+			(SELECT json_group_array(json_array(length(CAST(text AS BLOB)),original_bytes,truncated,substr(text,1,18)))
+			 FROM (SELECT * FROM recent_responses ORDER BY sequence)),
+			(SELECT COUNT(*) FROM capture_batches WHERE closed_ms IS NULL),
+			(SELECT COUNT(*) FROM hook_capture_receipts WHERE batch_id IS NOT NULL)
+			FROM identity_session_preferences`).Scan(&result.phase, &result.finals, &result.open, &result.receipts); err != nil {
+			t.Fatal(err)
+		}
+		return result
+	}
+	run := func(stage string) stopState {
+		t.Helper()
+		if got := callback(stage); got != "{}" {
+			t.Fatalf("%s returned nonempty callback context: %q", stage, got)
+		}
+		waitPrivateHookCaptures(t, ctx, root)
+		waitForPrivateFake(t, ctx, func() (bool, error) {
+			logs, err := filepath.Glob(filepath.Join(root.Dir, "hook-flush-*.log"))
+			return len(logs) == 0, err
+		})
+		return read()
+	}
+	// Native also queues a learning-only receipt when the installed observer
+	// owns Stop. It must have no batch and cannot count as a final capture.
+	working := stopState{"working", "[]", 1, 0}
+	if got := run("stop-activity-owned"); got != working {
+		t.Fatalf("installed observer lost Stop authority: %+v", got)
+	}
+	var advisory int
+	if err := db.QueryRowContext(ctx, "SELECT COUNT(*) FROM hook_capture_receipts WHERE batch_id IS NULL AND outcome='not_applicable'").Scan(&advisory); err != nil ||
+		native && advisory != 1 || !native && advisory != 0 {
+		t.Fatalf("installed-observer learning receipts = %d: %v", advisory, err)
+	}
+	if err := os.Remove(config); err != nil {
+		t.Fatal(err)
+	}
+	if got := run("managed-stop-foreign"); got != working {
+		t.Fatalf("foreign Stop changed managed state: %+v", got)
+	}
+	if !native {
+		if got := run("managed-forged-stop"); got != working {
+			t.Fatalf("forged Stop owner changed managed state: %+v", got)
+		}
+	}
+	const ordinary = `[14,14,0,"ordinary final"]`
+	const continued = `[15,15,0,"continued final"]`
+	finals := "[" + ordinary + "," + continued + "]"
+	var evidence strings.Builder
+	for _, tc := range []struct {
+		stage string
+		want  stopState
+	}{
+		{"stop-activity", stopState{"idle", "[]", 1, 1}},
+		{"stop-final", stopState{"idle", "[" + ordinary + "]", 1, 2}},
+		{"stop-repeat", stopState{"idle", "[" + ordinary + "]", 1, 3}},
+		{"stop-continued", stopState{"idle", finals, 1, 4}},
+		{"before-interrupt", stopState{"working", finals, 1, 4}},
+		{"stop-interrupt", stopState{"idle", finals, 0, 5}},
+		{"stop-interrupt-repeat", stopState{"idle", finals, 0, 5}},
+		{"managed-stop-restart", stopState{"working", finals, 1, 5}},
+		{"managed-stop-bounded", stopState{"idle", "[" + ordinary + "," + continued + `,[16383,16390,1,"xxxxxxxxxxxxxxxxxx"]]`, 1, 6}},
+	} {
+		got := run(tc.stage)
+		if got != tc.want {
+			t.Fatalf("%s managed Stop = %+v, want %+v", tc.stage, got, tc.want)
+		}
+		fmt.Fprintf(&evidence, "%s %s %d %d\n", got.phase, got.finals, got.open, got.receipts)
 	}
 	return evidence.String()
 }

@@ -135,9 +135,10 @@ func (app application) observeAgyDigestLaunch(ctx context.Context, store ports.S
 }
 
 type agyDigestLaunchEvidence struct {
-	launch  core.HookCaptureLaunch
-	binding core.Binding
-	runtime core.ProcessIncarnation
+	launch    core.HookCaptureLaunch
+	binding   core.Binding
+	runtime   core.ProcessIncarnation
+	selection string
 }
 
 // proveAgyDigestLaunch freezes the endpoint binding and remembered pair in
@@ -150,19 +151,21 @@ func proveAgyDigestLaunch(ctx context.Context, store ports.Store, endpoint core.
 		return nil, nil
 	}
 	var selected *core.ResumeSnapshot
+	var selection string
 	err := store.Read(ctx, func(tx ports.StoreTx) error {
 		repo := tx.Bindings()
-		binding, err := repo.FindByEndpoint(endpoint)
-		if err != nil || binding == nil || binding.EndpointKey() != endpoint {
+		target, err := repo.ReadAgyHookTarget(endpoint)
+		if err != nil || target == nil || target.Binding.EndpointKey() != endpoint || target.CaptureSelectionFingerprint == "" {
 			return err
 		}
+		binding := &target.Binding
 		remembered, err := repo.ReadResume(binding.IdentityID)
 		if err != nil || remembered == nil || remembered.Identity.ID != binding.IdentityID ||
 			!reflect.DeepEqual(remembered.PriorBinding, binding) || remembered.Selected == nil ||
 			remembered.Selected.Driver != "agy" || remembered.Selected.ProviderSession != session {
 			return err
 		}
-		selected = remembered
+		selected, selection = remembered, target.CaptureSelectionFingerprint
 		return nil
 	})
 	if err != nil || selected == nil {
@@ -188,7 +191,7 @@ func proveAgyDigestLaunch(ctx context.Context, store ports.Store, endpoint core.
 	if err != nil || main.PID == 0 {
 		return nil, err
 	}
-	return &agyDigestLaunchEvidence{launch: launch, binding: binding, runtime: main}, nil
+	return &agyDigestLaunchEvidence{launch: launch, binding: binding, runtime: main, selection: selection}, nil
 }
 
 // prepareAgyStopCapture follows native CaptureEvent::prepare for the proved
@@ -197,7 +200,7 @@ func proveAgyDigestLaunch(ctx context.Context, store ports.Store, endpoint core.
 func prepareAgyStopCapture(ctx context.Context, store ports.CaptureStore, evidence *agyDigestLaunchEvidence,
 	stop agy.StopCapture, observedAtMs uint64,
 ) (*core.HookCaptureEvent, error) {
-	if evidence == nil || stop.Session == "" {
+	if evidence == nil || evidence.selection == "" || stop.Session == "" {
 		return nil, nil
 	}
 	launch, binding := evidence.launch, evidence.binding
@@ -215,7 +218,8 @@ func prepareAgyStopCapture(ctx context.Context, store ports.CaptureStore, eviden
 	}
 	return store.PrepareHookCapture(ctx, ports.HookCapturePreparation{
 		Expected: binding, Owner: owner, Runtime: evidence.runtime, Driver: "agy", ProviderSession: stop.Session,
-		Continuation: stop.Continuation, Interrupted: stop.Interrupted, Final: final, ObservedAtMs: observedAtMs,
+		CaptureSelectionFingerprint: evidence.selection,
+		Continuation:                stop.Continuation, Interrupted: stop.Interrupted, Final: final, ObservedAtMs: observedAtMs,
 	})
 }
 

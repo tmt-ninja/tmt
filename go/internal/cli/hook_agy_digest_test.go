@@ -43,12 +43,15 @@ func (f *agyDigestSnapshotFixture) Read(_ context.Context, fn func(ports.StoreTx
 
 func (f *agyDigestSnapshotFixture) Bindings() ports.BindingRepo { return f }
 
-func (f *agyDigestSnapshotFixture) FindByEndpoint(key core.EndpointKey) (*core.Binding, error) {
+func (f *agyDigestSnapshotFixture) ReadAgyHookTarget(key core.EndpointKey) (*ports.AgyHookTarget, error) {
 	if !f.inRead || key != f.endpoint {
 		return nil, errors.New("unexpected endpoint lookup")
 	}
 	f.queries = append(f.queries, "endpoint")
-	return f.binding, nil
+	if f.binding == nil {
+		return nil, nil
+	}
+	return &ports.AgyHookTarget{Binding: *f.binding, CaptureSelectionFingerprint: "exact-selection"}, nil
 }
 
 func (f *agyDigestSnapshotFixture) ReadResume(id core.IdentityID) (*core.ResumeSnapshot, error) {
@@ -138,7 +141,7 @@ func TestAgyDigestAdmissionUsesOneExactReadBeforeProcessProof(t *testing.T) {
 				(got != nil) != tc.wantProof {
 				t.Fatalf("admission = %+v, %v, snapshots = %d, queries = %v", got, err, f.reads, f.queries)
 			}
-			if tc.wantProof && (queries != 3 || got.launch != launch || got.runtime != main || !reflect.DeepEqual(got.binding, binding)) {
+			if tc.wantProof && (queries != 3 || got.launch != launch || got.runtime != main || got.selection != "exact-selection" || !reflect.DeepEqual(got.binding, binding)) {
 				t.Fatalf("proved evidence = %+v after %d queries", got, queries)
 			}
 		})
@@ -154,7 +157,7 @@ func TestAgyStopCapturePreparationUsesExactProvedLaunch(t *testing.T) {
 	binding := core.Binding{ID: "binding", IdentityID: "identity", Session: core.BindingSessionState{
 		RuntimeState: "running", Runtime: &main, LaunchOwner: &owner, ProviderSessionID: new(session),
 	}}
-	proved := agyDigestLaunchEvidence{binding: binding, runtime: main, launch: core.HookCaptureLaunch{
+	proved := agyDigestLaunchEvidence{binding: binding, runtime: main, selection: "exact-selection", launch: core.HookCaptureLaunch{
 		IdentityID: binding.IdentityID, BindingID: binding.ID, OwnerPID: owner.PID, OwnerStart: owner.StartIdentity,
 	}}
 	stop, ok := agy.DecodeStopCapture([]byte(`{"conversationId":"exact-session","fullyIdle":true,"finalModelOutput":"Done!","transcriptPath":"must-not-open"}`))
@@ -169,6 +172,7 @@ func TestAgyStopCapturePreparationUsesExactProvedLaunch(t *testing.T) {
 		{name: "exact", want: true},
 		{name: "continued", update: func(_ *agyDigestLaunchEvidence, s *agy.StopCapture) { s.Continuation = true }, want: true},
 		{name: "interrupted drops final", update: func(_ *agyDigestLaunchEvidence, s *agy.StopCapture) { s.Interrupted = true }, want: true},
+		{name: "missing selection", update: func(e *agyDigestLaunchEvidence, _ *agy.StopCapture) { e.selection = "" }},
 		{name: "wrong session", update: func(_ *agyDigestLaunchEvidence, s *agy.StopCapture) { s.Session = "other" }},
 		{name: "wrong identity", update: func(e *agyDigestLaunchEvidence, _ *agy.StopCapture) { e.launch.IdentityID = "other" }},
 		{name: "wrong binding", update: func(e *agyDigestLaunchEvidence, _ *agy.StopCapture) { e.launch.BindingID = "other" }},
@@ -190,7 +194,8 @@ func TestAgyStopCapturePreparationUsesExactProvedLaunch(t *testing.T) {
 				return
 			}
 			want := ports.HookCapturePreparation{Expected: binding, Owner: owner, Runtime: main, Driver: "agy",
-				ProviderSession: session, Final: stop.Final, ObservedAtMs: observedAt,
+				CaptureSelectionFingerprint: "exact-selection",
+				ProviderSession:             session, Final: stop.Final, ObservedAtMs: observedAt,
 				Interrupted: decoded.Interrupted, Continuation: decoded.Continuation}
 			if decoded.Interrupted {
 				want.Final = nil
@@ -300,7 +305,7 @@ func TestAgyBeforeDigestCaptureRequiresSetupAndPreservesPreparedEvent(t *testing
 				binding: core.Binding{ID: bindingID, IdentityID: id, Session: core.BindingSessionState{
 					RuntimeState: "running", Runtime: &main, LaunchOwner: &owner, ProviderSessionID: new(session),
 				}},
-				runtime: main,
+				runtime: main, selection: "exact-selection",
 			}
 			fake := &agyBeforeDigestStore{prepareErr: tc.prepareErr, commitErr: tc.commitErr}
 			if tc.admitted != "" {

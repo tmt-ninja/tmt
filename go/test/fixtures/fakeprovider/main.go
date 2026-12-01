@@ -170,7 +170,14 @@ func runAgyDigestFixture(dir, executable string) error {
 		case "stop-activity", "stop-activity-owned":
 			args = append(args, "--activity-only")
 			body = `{"conversationId":"` + session + `","executionNum":1,"fullyIdle":true,"finalModelOutput":"activity only"}`
-		case "stop-final", "stop-repeat":
+		case "managed-stop-foreign":
+			body = `{"conversationId":"other-session","executionNum":1,"fullyIdle":true,"finalModelOutput":"foreign final"}`
+		case "managed-stop-restart":
+			body = `{"conversationId":"` + session + `","invocationNum":1}`
+		case "managed-stop-bounded":
+			body = fmt.Sprintf(`{"conversationId":%q,"executionNum":1,"fullyIdle":true,"finalModelOutput":%q}`,
+				session, strings.Repeat("x", 16383)+"界TAIL")
+		case "stop-final", "stop-repeat", "managed-forged-stop":
 			body = `{"conversationId":"` + session + `","executionNum":1,"fullyIdle":true,"finalModelOutput":"ordinary final"}`
 		case "stop-continued":
 			body = `{"conversationId":"` + session + `","executionNum":1,"fullyIdle":true,"continuationActive":true,"modelName":"gemini-next","finalModelOutput":"continued final"}`

@@ -165,8 +165,9 @@ func (s *Storage) readCaptureSnapshot(ctx context.Context, read func(records) er
 }
 
 func prepareCaptureEvent(r records, p ports.HookCapturePreparation) (*core.HookCaptureEvent, error) {
-	pi := p.Driver == piDriver
-	if pi && (p.CaptureSelectionFingerprint == "" || p.Turn != nil || p.Continuation) {
+	pi, agy := p.Driver == piDriver, p.Driver == agyDriver
+	if (pi || agy) && (p.CaptureSelectionFingerprint == "" || p.Turn != nil) ||
+		pi && p.Continuation || agy && p.FollowUp != (core.HookCaptureFollowUp{}) {
 		return nil, nil
 	}
 	binding, err := r.Bindings().FindByIdentity(p.Expected.IdentityID)
@@ -174,28 +175,23 @@ func prepareCaptureEvent(r records, p ports.HookCapturePreparation) (*core.HookC
 		return nil, err
 	}
 	session := binding.Session
-	agyUnowned := p.Driver == agyDriver && p.Owner == (core.ProcessIncarnation{})
-	if agyUnowned {
-		admitted, err := r.admitsUnownedAgyCapture(*binding, p)
-		if err != nil || !admitted {
-			return nil, err
-		}
-	} else {
-		ownerMatches := session.LaunchOwner != nil && *session.LaunchOwner == p.Owner ||
-			pi && session.LaunchOwner == nil && p.Owner == (core.ProcessIncarnation{})
-		if !matchBinding(binding, &p.Expected, false) || session.RuntimeState != "running" || !ownerMatches ||
-			session.Runtime == nil || *session.Runtime != p.Runtime ||
-			session.ProviderSessionID == nil || *session.ProviderSessionID != p.ProviderSession {
-			return nil, nil
-		}
+	ownerMatches := session.LaunchOwner != nil && *session.LaunchOwner == p.Owner ||
+		(pi || agy) && session.LaunchOwner == nil && p.Owner == (core.ProcessIncarnation{})
+	if !matchBinding(binding, &p.Expected, false) || session.RuntimeState != "running" || !ownerMatches ||
+		session.Runtime == nil || *session.Runtime != p.Runtime ||
+		session.ProviderSessionID == nil || *session.ProviderSessionID != p.ProviderSession {
+		return nil, nil
 	}
-	if pi {
+	if agy && (binding.Server.Host != "tmux" || session.PlainProgram != nil || p.Runtime.PID == binding.PanePID) {
+		return nil, nil
+	}
+	if pi || agy {
 		fence, err := captureSelectionFingerprint(r, binding.ID)
 		if err != nil || fence != p.CaptureSelectionFingerprint {
 			return nil, err
 		}
 	}
-	if (pi || agyUnowned) && p.Interrupted {
+	if (pi || agy) && p.Interrupted {
 		p.Final = nil
 		p.FollowUp.Usage, p.FollowUp.Transcript = false, nil
 	}
@@ -206,7 +202,7 @@ func prepareCaptureEvent(r records, p ports.HookCapturePreparation) (*core.HookC
 		FROM identity_session_preferences WHERE identity_id=?`, binding.IdentityID).
 		Scan(&remembered, &providerSession, &mode, &document, &version)
 	if isNoRows(err) || err == nil && (remembered == nil || providerSession == nil ||
-		*remembered != string(p.Driver) || *providerSession != p.ProviderSession || (pi || agyUnowned) && (mode == nil || *mode != "default")) {
+		*remembered != string(p.Driver) || *providerSession != p.ProviderSession || (pi || agy) && (mode == nil || *mode != "default")) {
 		return nil, nil
 	}
 	if err != nil {
@@ -253,22 +249,6 @@ func prepareCaptureEvent(r records, p ports.HookCapturePreparation) (*core.HookC
 		return nil, errors.New("invalid hook capture preparation")
 	}
 	return &event, nil
-}
-
-// Agy's independent Stop proof cannot borrow the owned or Pi capture paths.
-// The current driver state is free to advance before this read.
-func (r records) admitsUnownedAgyCapture(binding core.Binding, p ports.HookCapturePreparation) (bool, error) {
-	session := binding.Session
-	if p.Driver != agyDriver || p.Owner != (core.ProcessIncarnation{}) || binding.Server.Host != "tmux" ||
-		!matchBinding(&binding, &p.Expected, false) || session.RuntimeState != "running" ||
-		session.LaunchOwner != nil || session.PlainProgram != nil || p.Turn != nil ||
-		session.Runtime == nil || *session.Runtime != p.Runtime || p.Runtime.PID == binding.PanePID ||
-		session.ProviderSessionID == nil || *session.ProviderSessionID != p.ProviderSession ||
-		p.CaptureSelectionFingerprint == "" || p.FollowUp != (core.HookCaptureFollowUp{}) {
-		return false, nil
-	}
-	fence, err := captureSelectionFingerprint(r, binding.ID)
-	return err == nil && fence == p.CaptureSelectionFingerprint, err
 }
 
 func captureAdmission(activity *launchActivity, p ports.HookCapturePreparation, hasBatch bool) core.HookCaptureOutcome {
