@@ -2767,13 +2767,11 @@ for (const width of [1440, 1280]) {
       await expect(slot).toHaveCSS('opacity', '1');
       await expect(action).toBeVisible();
       const target = (await action.boundingBox())!;
-      const row = (await block.boundingBox())!;
-      // Beside the collapsed rail the outline is a strip, so the gutter holds the action at both
-      // widths and it stands beside the row (#6957, #6997).
-      await expect(slot).not.toHaveAttribute('data-inside');
-      const gap = target.x - row.x - row.width;
-      expect.soft(gap, 'Comment button clears the highlighted row').toBeGreaterThanOrEqual(0);
-      expect.soft(gap, 'Comment button stays beside the highlighted row').toBeLessThanOrEqual(16);
+      const textEnd = await block.evaluate((node) => {
+        const box = node.getBoundingClientRect();
+        return box.right - parseFloat(getComputedStyle(node).paddingInlineEnd);
+      });
+      expect(target.x - textEnd, 'Comment starts 4 px after the text').toBeCloseTo(4, 0);
       if (process.env.COLAB_CAPTURE_DIR)
         await page.screenshot({
           path: capturePath(`6952-todo-${width}.png`),
@@ -2793,53 +2791,47 @@ for (const width of [1440, 1280]) {
           .getByRole('dialog', { name: 'Annotate selection' })
           .getByText('Annotate the block', { exact: true }),
       ).toBeVisible();
-      // A row whose own comment marker takes the gutter keeps the action inside its end (#6957):
-      // send the comment the crossing opened, then point at the row again.
+      // Publishing a marker keeps the text measure and moves the next action below the marker.
       const composer = page.getByRole('dialog', { name: 'Annotate selection' });
       await composer.getByRole('combobox', { name: 'Message' }).fill('Gutter check');
       await composer.getByRole('button', { name: /^Send(?: · to .+)?$/, exact: true }).click();
-      await expect(block.getByRole('button', { name: 'Open comment 1' })).toBeAttached();
+      const marker = block.getByRole('button', { name: 'Open comment 1' });
+      await expect(marker).toBeAttached();
       await page.keyboard.press('Escape');
       await expect(composer).toHaveCount(0);
       await page.mouse.move(origin.x, origin.y);
-      await expect(slot).toHaveAttribute('data-inside', '');
-      await expect(action).toBeVisible();
-      const inside = (await action.boundingBox())!;
-      const marked = (await block.boundingBox())!;
-      const end = marked.x + marked.width - inside.x - inside.width;
-      expect(end, 'Comment button stays inside the row').toBeGreaterThanOrEqual(0);
-      expect(end, 'Comment button keeps to the row end').toBeLessThanOrEqual(16);
-      await expect(block).toHaveCSS('padding-inline-end', '32px');
+      await expect(slot).toHaveCSS('opacity', '1');
+      const markerBox = (await marker.boundingBox())!;
+      expect(markerBox.x).toBeCloseTo(target.x, 0);
+      await expect
+        .poll(async () => (await action.boundingBox())?.y)
+        .toBeCloseTo(markerBox.y + markerBox.height, 0);
+      expect((await action.boundingBox())!.x).toBeCloseTo(target.x, 0);
+      const markedTextEnd = await block.evaluate((node) => {
+        const box = node.getBoundingClientRect();
+        return box.right - parseFloat(getComputedStyle(node).paddingInlineEnd);
+      });
+      expect(markedTextEnd).toBeCloseTo(textEnd, 0);
       if (width !== 1280) return;
-      // The placement never feeds back into its own decision (#6957): from 900 to 1600px the
-      // unmarked row's action changes once, from no gutter on the drawer's page to beside the row
-      // once the closed menu (#7026) leaves the gutter, steady over three frames at every width,
-      // with no ResizeObserver loop.
-      await page.mouse.move(0, 0);
+      // No geometry feedback during width changes: the lane remains stable across animation frames.
       const plain = page.locator('.tmt-block').filter({ hasText: 'Update the release notes.' });
-      await plain.hover();
-      const placements: string[] = [];
-      for (let at = 900; at <= 1600; at += 10) {
+      await expect(plain).toBeAttached();
+      for (const at of [901, 1024, 1280, 1440, 1600]) {
         await page.setViewportSize({ width: at, height: 900 });
         const frames = await plain.locator('.structured-comment-action').evaluate(async (node) => {
-          const seen: string[] = [];
-          for (let frame = 0; frame < 4; frame += 1) {
+          const offsets: number[] = [];
+          for (let frame = 0; frame < 4; frame++) {
             await new Promise(requestAnimationFrame);
-            seen.push(
-              node.hasAttribute('data-fits')
-                ? node.hasAttribute('data-inside')
-                  ? 'inside'
-                  : 'beside'
-                : 'none',
-            );
+            const row = node.parentElement!;
+            const contentEnd =
+              row.getBoundingClientRect().right -
+              parseFloat(getComputedStyle(row).paddingInlineEnd);
+            offsets.push(node.getBoundingClientRect().left - contentEnd);
           }
-          return seen.slice(1);
+          return offsets.slice(1);
         });
-        expect(new Set(frames).size, `steady at ${at}px: ${frames}`).toBe(1);
-        placements.push(frames[0]!);
+        for (const offset of frames) expect(offset, `lane at ${at}px`).toBeCloseTo(4, 0);
       }
-      const runs = placements.filter((value, index) => value !== placements[index - 1]);
-      expect(runs).toEqual(['none', 'beside']);
       expect(
         await page.evaluate(() => (window as unknown as { resizeLoops: string[] }).resizeLoops),
       ).toEqual([]);
@@ -2920,7 +2912,7 @@ test('whole-block comments open from the gutter and grip without selecting text'
     const image = await insertImage('Release sketch', 1200, 160);
     const preview = page.getByRole('img', { name: 'Release sketch' });
     await expect(preview).toBeVisible();
-    await expect.poll(async () => (await preview.boundingBox())?.width).toBeCloseTo(904, 0);
+    await expect.poll(async () => (await preview.boundingBox())?.width).toBeCloseTo(876, 0);
 
     const block = (id: string) => page.locator(`[data-block-id="${id}"]`);
     const action = (id: string) =>

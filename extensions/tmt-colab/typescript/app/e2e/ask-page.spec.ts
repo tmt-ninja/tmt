@@ -991,6 +991,12 @@ for (const width of [1440, 1024, 390]) {
     const fallback = fallbackBlock.getByRole('button', { name: 'Open comment 2', exact: true });
     await expect(marker).toBeAttached();
     await expect(fallback).toBeAttached();
+    await page.evaluate(
+      () =>
+        new Promise<void>((resolve) =>
+          requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+        ),
+    );
     const marked = await measureRows();
     expect.soft(marked, 'adding markers preserves all row measures').toEqual(before);
     const common = marked[0]!;
@@ -1016,6 +1022,14 @@ for (const width of [1440, 1024, 390]) {
     expect
       .soft(Math.abs(fallbackBox.y - fallbackRow.y), 'whole-block fallback')
       .toBeLessThanOrEqual(2);
+
+    if (process.env.COLAB_CAPTURE_DIR) {
+      await page.evaluate(
+        (y) => window.scrollBy(0, y - innerHeight / 3),
+        quotedRow.y + markedQuote.line,
+      );
+      await page.screenshot({ path: capturePath(`7099-comment-lane-${width}.png`) });
+    }
 
     await run(page, 'seedStructuredDiscussion', { quote, resolved: true });
     await expect(marker).toHaveCount(0);

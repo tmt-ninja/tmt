@@ -3220,6 +3220,13 @@ Detached threads retain their quote and require a fresh selection plus explicit
 parent confirmation to reattach. Re-resolve against every fresh render and epoch;
 absent own history is never recreated automatically.
 
+Structured documents reserve one 28 px comment lane at their inline end from first paint. A
+24 px target starts 4 px beyond the text measure. Hover, publishing and resolving a comment
+leave every row's text measure unchanged. A structured marker follows the first rendered line
+of its exact quote within the anchored block. Whole-block comments and missing or ambiguous quote
+matches use the block start. Targets that would overlap are spaced down the lane, and the desktop
+Comment action uses the first available target position.
+
 ### Structured pages (#6004)
 
 A structured page keeps its content as blocks, not authored HTML. Each addition to this section

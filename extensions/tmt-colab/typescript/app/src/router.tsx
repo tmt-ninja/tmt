@@ -191,6 +191,7 @@ import {
   FRAME_AUTHOR_COLUMN,
   FRAME_MARKER_FOOTPRINT,
   FRAME_MARKER_LANE,
+  type StructuredAnnotation,
 } from './frame-geometry.js';
 import type { ConnectionState, EndedAction } from './connection-model.js';
 import { useConnection } from './use-connection.js';
@@ -2905,7 +2906,7 @@ function OpenPage({
   }
 
   const blockAnchors = (() => {
-    const found = new Map<string, { id: string; ordinal: number; open: boolean }[]>();
+    const found = new Map<string, StructuredAnnotation[]>();
     if (view.pageType !== 'blocks' || !view.blocks) return found;
     for (const thread of view.threads ?? []) {
       if (thread.deleted || isChatThread(thread) || !thread.anchor) continue;
@@ -2915,7 +2916,7 @@ function OpenPage({
       const ordinal = numbers.get(id);
       if (ordinal === undefined) continue;
       const list = found.get(blockId) ?? [];
-      list.push({ id, ordinal, open: !thread.resolved });
+      list.push({ id, ordinal, open: !thread.resolved, quote: anchorQuote(thread.anchor) });
       found.set(blockId, list);
     }
     return found;
