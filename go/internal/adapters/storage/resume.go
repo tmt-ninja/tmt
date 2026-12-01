@@ -742,9 +742,11 @@ func (r bindingRows) matchingResumeObservation(id core.IdentityID, driver core.D
 	if selected == nil || selected.Driver != driver || selected.ProviderSession != session {
 		return false, nil
 	}
-	// Native ties a resume to its launch row by resume_pending_at_ms: only the
-	// row whose launch wrote the pending mark confirms the remembered session.
-	if selected.PendingAtMs == nil || !allowPending || *selected.PendingAtMs != starts {
+	// A resume confirms a pending remembered session. Native does not tie the
+	// pending mark to the row's created_at (a native launcher writes them at
+	// different instants); the fingerprint below already covers
+	// resume_pending_at_ms, so only that row's launch can match it.
+	if selected.PendingAtMs == nil || !allowPending {
 		return false, nil
 	}
 	binding, err := r.FindByIdentity(id)
