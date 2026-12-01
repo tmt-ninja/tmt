@@ -241,6 +241,8 @@ fn framed_for(
     Ok(match guidance {
         Guidance::Own => framed_request(&message, sender, request_id, &receipt),
         Guidance::Shared => request_with_reply(&message, sender, request_id, &receipt),
+        // The recipient's driver records its turn's final as the reply (#7126).
+        Guidance::Captured => crate::request_frame::captured_request(&message, sender),
     })
 }
 
@@ -250,6 +252,8 @@ fn framed_for(
 enum Guidance {
     Own,
     Shared,
+    /// No reply command: typed alone to a driver that captures replies (#7126).
+    Captured,
 }
 
 /// A held request exactly as its live delivery reads, for a send-now that types it alone.
@@ -299,6 +303,18 @@ pub(crate) fn live_request_text_at(
     if !safe_id {
         return Ok(None);
     }
+    let guidance = match &attempt.route {
+        tmt_core::request::RequestRoute::Inbox {
+            recipient_identity_id,
+        } if storage
+            .reply_capturing_driver(recipient_identity_id)
+            .map_err(RequestError::Repository)?
+            .is_some() =>
+        {
+            Guidance::Captured
+        }
+        _ => Guidance::Own,
+    };
     framed_for(
         storage,
         clock,
@@ -306,7 +322,7 @@ pub(crate) fn live_request_text_at(
         &prompt.message,
         sender.name.as_deref().unwrap_or("unknown"),
         request_id,
-        Guidance::Own,
+        guidance,
     )
     .map(|text| Some((attempt.attempt_id.clone(), text)))
 }

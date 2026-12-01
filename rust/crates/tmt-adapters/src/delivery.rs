@@ -223,6 +223,22 @@ pub fn deliver_released(
     } else {
         None
     };
+    // A driver that captures replies gets the request without a reply command; its capture
+    // starts before that exact text is typed (#7126).
+    let captured = storage
+        .reply_capturing_driver(recipient_id)
+        .map_err(RequestError::Repository)?
+        .is_some();
+    let text = match text {
+        Some((_, text))
+            if captured
+                && !RequestService::new(&mut *storage, wall_time_ms)
+                    .start_reply_capture(request_id, &text)? =>
+        {
+            None
+        }
+        text => text,
+    };
     let Some((attempt, text)) = text else {
         RequestService::new(&mut *storage, wall_time_ms)
             .settle_request_delivery(request_id, WakeState::Unavailable)?;
