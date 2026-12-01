@@ -17,15 +17,16 @@ it('keeps app shell enhancements out of frame and export styles while styling au
       'utf8',
     ),
   ) as { classes: string[] };
-  // Every shell rule is shared now (#7026): a page's authored shell, such as the tmt GUI system's
-  // `<tmt-ui-shell open>`, draws the same pill and menu as the app. The app's own section is empty,
-  // so nothing app-only can reach a frame or an export, and the frame and export styles carry the
-  // pill and menu rules an authored shell needs.
+  // A page's authored shell keeps the app's pill and menu (#7026). The route-owned flat surface
+  // lives in the app-only section and must never reach an authored frame or standalone export.
   const start = '/* App shell rules */';
   const end = '/* App shell end */';
-  expect(shared.slice(shared.indexOf(start) + start.length, shared.indexOf(end)).trim()).toBe('');
+  const flatBar = '.tmt-ui-shell-bar[data-flat-topbar]';
+  const appOnly = shared.slice(shared.indexOf(start) + start.length, shared.indexOf(end));
+  expect(appOnly).toContain(flatBar);
   for (const css of [staticCss, pageUiStyle]) {
     expect(css).not.toContain(start);
+    expect(css).not.toContain('data-flat-topbar');
     for (const rule of [
       '.tmt-ui-shell-open',
       '--tmt-ui-shell-open-width',
