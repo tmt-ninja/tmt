@@ -540,7 +540,11 @@ drew, is synchronized (`?2026`), and turns autowrap off while rows draw, so a ro
 a terminal draws wider than measured (ambiguous-width glyphs) is clipped instead
 of wrapping onto another block. An unchanged frame is not written. A finished
 block leaves the region and is never redrawn. Output during progress prints
-above the region through it.
+above the region through it. Blocks keep the plan's order, whatever order the
+products start in. The region never moves above the top of the screen: when the
+blocks do not fit the terminal's height, each draws as one row (mark, title and
+the step it has reached); when even those rows do not fit, or the height is
+unknown, the run appends one line per step reached instead of redrawing.
 
 ### Narrow widths
 
