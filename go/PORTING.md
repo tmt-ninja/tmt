@@ -518,6 +518,20 @@ remove or keep (lead final gap review).
       tests pin those two arms.
     - [ ] `tmt run --host pty NAME PROGRAM...` for a plain program or basic
       driver (CLI-27 pty, run.go "run --host pty with a plain program").
+    - [ ] `tmt stop NAME [--close]` on an ended plain member (tmux and pty;
+      lead assigns): native refuses before stopping, exit 1 "The member has
+      no recorded agent session, so its process cannot be proven; no agent
+      was stopped" (kept terminal left open); Go claims the stop and keeps
+      the pane ("Member's agent was stopped, but its pane was left open: its
+      host cannot close a pane", exit 1 with --close). Probe 12-03 (go-2,
+      native-only private pty member): scratchpad native-close-probe.log.
+    - [ ] `tmt rm NAME --force` on an ended built-in member with a kept
+      terminal: native exit 0 "Removed identity 'Member'; exchanges are
+      retained" and closes the kept terminal; Go exit 5 "Member's host could
+      not be observed, so TMT cannot tell whether its agent ended. Nothing
+      was removed; retry once the host is reachable" and keeps it (seen for
+      a plain member; any kept pty terminal unchecked). 12-03 go-2 log
+      scratchpad pty-plain-leak-56464.log.
     - [ ] `tmt run NAME agy --effort E` (run.go, "this Antigravity launch").
     - [ ] `tmt run --host herdr ...` (CLI-25, HOST_NOT_AVAILABLE status 3).
     - [ ] `tmt __hook PROVIDER --worker` (native's detached hook worker,

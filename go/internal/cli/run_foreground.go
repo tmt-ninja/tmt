@@ -647,6 +647,26 @@ func (app application) launchPlainForeground(ctx context.Context, root home.Root
 		return refuse(bindingFailure("LAUNCH_FAILED", "Could not start the requested command.", 1))
 	}
 	app.recordLaunchPreset(ctx, store, *entry.binding, owner, plan, stderr)
+	builtin := entry.binding.Server.Host == "pty"
+	// Native run.rs startup_live: a built-in launch first gives the owned
+	// child one second (child.startup_exit) to exit during startup, observed
+	// without reaping it; any other host counts as live.
+	startupLive := true
+	if builtin {
+		early, stop := context.WithTimeout(ctx, time.Second)
+		for early.Err() == nil {
+			observed, _ := observer.ObserveOwnedChild(early, child.Process)
+			if observed.State == runtime.UnreapedZombie || observed.State == runtime.Gone {
+				startupLive = false
+				break
+			}
+			select {
+			case <-early.Done():
+			case <-time.After(25 * time.Millisecond):
+			}
+		}
+		stop()
+	}
 	// Native observe_runtime: the owned child before Wait can reap it,
 	// within one three-second deadline.
 	startup, cancel := context.WithTimeout(ctx, foregroundStartupBudget)
@@ -677,11 +697,26 @@ func (app application) launchPlainForeground(ctx context.Context, root home.Root
 		stop()
 		if err != nil {
 			admitted = nil
-			_ = warn(stderr, "could not commit foreground admission: "+err.Error())
+			_ = warn(stderr, flavor.Binary+": could not commit foreground admission: "+err.Error())
 		}
+	}
+	// Native diagnostic() names tmt as the source of each warning.
+	if admitted == nil && startupLive {
+		_ = warn(stderr, flavor.Binary+": command started, but runtime ownership could not be recorded; automatic delivery is not established.")
 	}
 	if admitted != nil {
 		app.refreshRuntimePaneBadge(ctx, root, *admitted)
+	}
+	// Native host.notify_launch_ready: a live built-in member becomes ready,
+	// then recoverable through the built-in workspace event.
+	if builtin && startupLive {
+		if admitted == nil {
+			// Native still notifies; Go's receipt needs the admitted binding.
+		} else if err := pty.ConfirmMemberLaunch(ctx, root, *admitted, *entry.identity); err != nil {
+			_ = warn(stderr, flavor.Binary+": the agent was launched, but its background readiness receipt failed: "+err.Error())
+		} else {
+			_, _ = workspace.CaptureBuiltinEvent(ctx, root)
+		}
 	}
 	waited := child.Wait()
 	if admitted != nil && outcome == ports.PlainStopped && child.ProcessState != nil {

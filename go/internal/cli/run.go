@@ -302,11 +302,6 @@ func (app application) runProvider(ctx context.Context, root home.Root, inv invo
 		return app.runResume(ctx, root, inv, stdout, stderr)
 	}
 	var member *pty.MemberCallerEvidence
-	if inv.options["host"] == "pty" && len(inv.operands) >= 2 && !strings.HasPrefix(inv.operands[1], "-") &&
-		!freshRelaunchable(core.DriverName(filepath.Base(inv.operands[1]))) && executableFound(inv.operands[1]) {
-		// NOT PORTED (CLI-27 pty): A plain program or basic driver in a built-in member.
-		return publish(stdout, stderr, bindingUnavailable("run --host pty with a plain program"), false)
-	}
 	if inv.options["host"] == "pty" && len(inv.operands) >= 1 {
 		var failure *output.Failure
 		member, failure = app.ptyLaunchCaller(ctx, root)
@@ -407,10 +402,4 @@ func (app application) captureCallerWorkspace(ctx context.Context, root home.Roo
 		return
 	}
 	_, _ = workspace.RefreshTmuxCaller(ctx, root, claim.pane.Server, claim.pane.PaneID, os.Getpid(), *commandAt, client)
-}
-
-// executableFound leaves a missing executable to the member's own refusal.
-func executableFound(name string) bool {
-	_, err := exec.LookPath(name)
-	return err == nil
 }
