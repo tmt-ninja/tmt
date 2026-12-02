@@ -48,6 +48,19 @@ func TestManagedAgyUnboundPreInvocationMatchesNative(t *testing.T) {
 	checkManagedAgyLaunches(t, []string{"preinvocation unbound"})
 }
 
+func TestManagedAgyUnobservedPreInvocationNative(t *testing.T) {
+	native := os.Getenv("TMT_GO_PARITY_NATIVE")
+	if !flavor.NativeCompatible || native == "" {
+		t.Skip("nativecompat and configured native oracle required")
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
+	defer cancel()
+	world := t.TempDir()
+	fake := filepath.Join(world, "agy")
+	buildPrivateFixture(t, ctx, fake, "../../test/fixtures/fakeprovider")
+	managedAgyLaunch(t, ctx, world, native, "TMT_HOME", "TMT_LAUNCH_OBSERVATION", fake, "preinvocation unobserved")
+}
+
 func TestManagedAgySessionStartReplayMatchesNative(t *testing.T) {
 	checkManagedAgyLaunches(t, []string{"replay working", "replay expired", "replay missing"})
 }
@@ -3398,14 +3411,14 @@ func managedAgyLaunch(t *testing.T, ctx context.Context, world, executable, root
 		write("UPDATE bindings SET pane_id=?,pane_pid=?,pane_incarnation=? WHERE pane_id=?",
 			pane, originalPID, originalStart, otherPane)
 	}
-	if scenario == "stop unobserved" {
+	if scenario == "stop unobserved" || scenario == "preinvocation unobserved" {
 		// The provider stays live under its original pane. The second private
 		// server answers discovery but contains no pane in the caller's tree.
 		other := tmuxtest.Start(t)
 		original := strings.TrimSpace(server.Run("display-message", "-p", "-t", pane, "#{socket_path}"))
 		socket := strings.TrimSpace(other.Run("display-message", "-p", "-t", "t", "#{socket_path}"))
 		if original != server.Socket || socket != other.Socket || socket == original {
-			t.Fatalf("unobserved Stop needs distinct private sockets: %q, %q", original, socket)
+			t.Fatalf("unobserved callback needs distinct private sockets: %q, %q", original, socket)
 		}
 		var otherPID int
 		if _, err := fmt.Sscan(other.Run("display-message", "-p", "-t", "t", "#{pid}"), &otherPID); err != nil || otherPID <= 0 {
@@ -3415,11 +3428,11 @@ func managedAgyLaunch(t *testing.T, ctx context.Context, world, executable, root
 			fmt.Appendf(nil, "%s,%d,0", socket, otherPID), 0600); err != nil {
 			t.Fatal(err)
 		}
-		type stopRows struct {
+		type diagnosticRows struct {
 			diagnostic, receipts string
 			finals               int
 		}
-		readStopRows := func() (rows stopRows) {
+		readRows := func() (rows diagnosticRows) {
 			t.Helper()
 			if err := db.QueryRowContext(ctx, `SELECT json_array(status,step,reason,detail),
 			(SELECT json_group_array(json_array(identity_id=?,batch_id,outcome)) FROM hook_capture_receipts),
@@ -3429,10 +3442,21 @@ func managedAgyLaunch(t *testing.T, ctx context.Context, world, executable, root
 			}
 			return rows
 		}
-		runStop := func(stage string) stopRows {
+		stage := "managed-stop-unobserved"
+		want := diagnosticRows{`["admitted","input","not_admitted","stopped:turn:Stop:unbound_session"]`, `[[1,null,"not_applicable"]]`, 0}
+		if scenario == "preinvocation unobserved" {
+			stage = "managed-preinvocation-unobserved"
+			want = diagnosticRows{`["admitted","input","not_admitted","stopped:unknown:unbound_session"]`, "[]", 0}
+		}
+		runCallback := func(stage string) diagnosticRows {
 			t.Helper()
 			if got := callback(stage); got != "{}" {
 				t.Fatalf("%s output = %q", stage, got)
+			}
+			if stage == "managed-preinvocation-unobserved" {
+				if got := readRows(); got != want {
+					t.Fatalf("unobserved PreInvocation before drain = %+v, want %+v", got, want)
+				}
 			}
 			waitPrivateHookCaptures(t, ctx, root)
 			waitForPrivateFake(t, ctx, func() (bool, error) {
@@ -3442,17 +3466,16 @@ func managedAgyLaunch(t *testing.T, ctx context.Context, world, executable, root
 			if got := snapshot(); got != running {
 				t.Fatalf("%s changed activity: %s", stage, got)
 			}
-			return readStopRows()
+			return readRows()
 		}
 		if !native {
-			if before, after := readStopRows(), runStop("managed-forged-stop-unobserved"); after != before {
+			if before, after := readRows(), runCallback("managed-forged-stop-unobserved"); after != before {
 				t.Fatalf("forged unobserved Stop changed durable rows: %+v -> %+v", before, after)
 			}
 		}
-		got := runStop("managed-stop-unobserved")
-		want := stopRows{`["admitted","input","not_admitted","stopped:turn:Stop:unbound_session"]`, `[[1,null,"not_applicable"]]`, 0}
+		got := runCallback(stage)
 		if got != want {
-			t.Fatalf("unobserved Stop = %+v, want %+v", got, want)
+			t.Fatalf("%s = %+v, want %+v", scenario, got, want)
 		}
 		evidence += "\n" + got.diagnostic + "\n" + got.receipts
 	}

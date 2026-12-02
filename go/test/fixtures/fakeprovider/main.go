@@ -199,7 +199,7 @@ func runAgyDigestFixture(dir, executable string) error {
 			body = `{"conversationId":"` + session + `","invocationNum":1,"lastUserInput":"/keep What changed?","modelName":"Gemini 2.5 Pro (High)"}`
 		case "managed-promptless":
 			body = `{"conversationId":"` + session + `","invocationNum":1,"modelName":"Gemini 2.5 Pro (High)"}`
-		case "first":
+		case "first", "managed-preinvocation-unobserved":
 			body = `{"conversationId":"` + session + `","hookEventName":"PreInvocation","invocationNum":1,"lastUserInput":"hello agy"}`
 		case "promptless":
 			body = `{"conversationId":"` + session + `","invocationNum":1,"lastUserInput":""}`
@@ -309,7 +309,7 @@ func runAgyDigestFixture(dir, executable string) error {
 			command.Env = append(os.Environ(), scope+"="+string(encoded))
 		}
 		switch kind {
-		case "managed-stop-unobserved", "managed-forged-stop-unobserved":
+		case "managed-stop-unobserved", "managed-forged-stop-unobserved", "managed-preinvocation-unobserved":
 			locator, err := os.ReadFile(filepath.Join(dir, "unobserved-tmux"))
 			if err != nil || len(locator) == 0 {
 				cancel()
