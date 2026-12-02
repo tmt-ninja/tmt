@@ -3688,12 +3688,28 @@ func managedAgyAwaitingStopEvidence(t *testing.T, ctx context.Context, db *sql.D
 		tail = `"idle",1,0,0,[],1`
 	case "await stop capture failure":
 		tail = `"working",0,0,0,[],0`
-		// Native also records the definite-unpublished failure diagnostic.
-		// Go's separate publication diagnostics remain tracked in CLI-29e.
-		failed := row(`SELECT count(*) FROM hook_capture_receipts
-			WHERE batch_id='before-stop' AND outcome='not_applicable'`)
-		if native && failed != "1" || !native && failed != "0" {
-			t.Fatalf("unpublished capture diagnostic receipts = %s", failed)
+		// Native record_failure writes one diagnostic and one receipt for the
+		// prepared batch. The Go writer is tracked separately in CLI-29e.
+		failures := row(`SELECT json_group_array(json_array(e.identity_id=b.identity_id,e.batch_id,e.kind,
+			e.failure,e.source,e.delivery,e.request_id,e.response_sequence,e.checklist_id))
+			FROM capture_entries e LEFT JOIN capture_batches b ON b.id=e.batch_id WHERE e.kind='failure'`)
+		receipts := row(`SELECT json_group_array(json_array(r.identity_id=b.identity_id,r.batch_id,r.outcome))
+			FROM hook_capture_receipts r LEFT JOIN capture_batches b ON b.id=r.batch_id`)
+		wantFailures, wantReceipts := "[]", "[]"
+		if native {
+			wantFailures = `[[1,"before-stop","failure","storage_error","incoming","delivered",null,null,null]]`
+			wantReceipts = `[[1,"before-stop","not_applicable"]]`
+			var event string
+			var created, committed uint64
+			err := db.QueryRowContext(ctx, `SELECT r.event_id,e.created_ms,r.committed_ms
+				FROM capture_entries e JOIN hook_capture_receipts r ON r.identity_id=e.identity_id AND r.batch_id=e.batch_id
+				WHERE e.kind='failure'`).Scan(&event, &created, &committed)
+			if err != nil || !core.ValidUUID(event) || created < now || committed < created || committed > hookNowMs() {
+				t.Fatalf("native failure receipt event=%q, created=%d, committed=%d: %v", event, created, committed, err)
+			}
+		}
+		if failures != wantFailures || receipts != wantReceipts {
+			t.Fatalf("unpublished Stop failures=%s, receipts=%s, want %s and %s", failures, receipts, wantFailures, wantReceipts)
 		}
 	case "await stop observer owns capture":
 		if after := state(); after != before {
