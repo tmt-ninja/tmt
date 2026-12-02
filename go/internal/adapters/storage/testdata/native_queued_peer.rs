@@ -27,6 +27,20 @@ use tmt_core::{
 fn main() {
     let mut args = std::env::args().skip(1);
     let worker = args.next().unwrap();
+    if worker == "diagnostic" {
+        let database = args.next().unwrap();
+        let learning: CaptureLearning = serde_json::from_str(&args.next().unwrap()).unwrap();
+        let follow_up = CaptureFollowUp {
+            usage: false,
+            transcript: None,
+            learning: Some(learning),
+        };
+        match CaptureEvent::diagnostic(Path::new(&database), follow_up) {
+            Ok(event) => println!("{}", serde_json::to_string(&event).unwrap()),
+            Err(_) => println!("refused"),
+        }
+        return;
+    }
     let root = args.next().unwrap();
     let root = Path::new(&root);
     assert!(

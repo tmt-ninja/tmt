@@ -186,16 +186,28 @@ func openCaptureBatch(r records, c *core.HookPendingCapture) (*string, error) {
 				AND p.remembered_harness='pi' AND p.runtime_mode='default' AND p.provider_session_id=b.session_id`,
 			c.Identity, c.Binding, c.Session, c.PID, c.Start).Scan(&id)
 	} else if c.Provider == string(agyDriver) {
-		// Native capture_batches::current uses the currently remembered key.
-		err = r.one(`SELECT b.id FROM capture_batches b
-			JOIN identity_session_preferences p ON p.identity_id=b.identity_id
-			JOIN bindings live ON live.identity_id=b.identity_id
-			WHERE b.identity_id=? AND b.closed_ms IS NULL AND b.binding_id=live.id
-			  AND b.driver=p.remembered_harness AND b.session_id=p.provider_session_id
-			  AND b.runtime_pid=live.runtime_pid AND b.runtime_start=live.runtime_start_identity`, c.Identity).Scan(&id)
+		return currentRememberedCaptureBatch(r, c.Identity)
 	} else {
 		err = r.one("SELECT id FROM capture_batches WHERE identity_id=? AND closed_ms IS NULL", c.Identity).Scan(&id)
 	}
+	if isNoRows(err) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &id, nil
+}
+
+// Native capture_batches::current selects the batch of the remembered key.
+func currentRememberedCaptureBatch(r records, identity core.IdentityID) (*string, error) {
+	var id string
+	err := r.one(`SELECT b.id FROM capture_batches b
+		JOIN identity_session_preferences p ON p.identity_id=b.identity_id
+		JOIN bindings live ON live.identity_id=b.identity_id
+		WHERE b.identity_id=? AND b.closed_ms IS NULL AND b.binding_id=live.id
+		  AND b.driver=p.remembered_harness AND b.session_id=p.provider_session_id
+		  AND b.runtime_pid=live.runtime_pid AND b.runtime_start=live.runtime_start_identity`, identity).Scan(&id)
 	if isNoRows(err) {
 		return nil, nil
 	}

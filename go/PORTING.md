@@ -2290,9 +2290,16 @@ remove or keep (lead final gap review).
   `TestManagedAgyLaunchMatchesNative/startup` compares the `resume.launch`
   row for `run --save` after verifying the exact binding and launch owner.
 - [ ] `CLI-29e`. Agy managed, unbound and other-host hook diagnostics.
-  Port native hook supervision and exact learning-only receipts, including
-  observer-owned Stop and prompt failures, without applying them to
-  independent adoption.
+  `storage.PrepareHookDiagnostic` mirrors native `CaptureEvent::diagnostic`:
+  one zero-wait, current-schema snapshot of the exact active binding,
+  launch owner and driver, and optional current remembered batch. The
+  read publishes nothing. `TestPrepareHookDiagnosticMatchesNative` pairs
+  event fields and refusals against the GO1-43/44 native queue peer (see
+  its build recipe above). Set `TMT_GO_HOOK_DIAGNOSTIC_ORACLE` to the built
+  peer's absolute path when running that storage test.
+  Next: wire the observer-owned Stop callback and the same batch fence at
+  learning application. Missing-queue direct diagnostics, prompt failures
+  and other supervision stages remain open.
 - [ ] `CLI-29f`. Final gap review for Agy stale pane-start fences.
   Independent Stop adoption has a separate recorded divergence pinned by
   the paired test. For ordinary PreInvocation after nested tmux wins external

@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/tmt-ninja/tmt/go/internal/core"
+	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 )
 
@@ -15,6 +16,52 @@ var (
 )
 
 var errHookLearningEvidence = errors.New("invalid queued hook learning evidence")
+
+// PrepareHookDiagnostic mirrors native CaptureEvent::diagnostic. It freezes
+// the current batch in the read-only capture snapshot without publishing.
+func PrepareHookDiagnostic(ctx context.Context, root home.Root, learning core.HookCaptureLearning) (*core.HookCaptureEvent, error) {
+	id, err := newStorageUUID()
+	if err != nil {
+		return nil, err
+	}
+	event := core.HookCaptureEvent{Version: 1, ID: core.HookEventID(id), DiagnosticFence: &core.HookDiagnosticFence{},
+		FollowUp: core.HookCaptureFollowUp{Learning: &learning}}
+	if !event.Valid() {
+		return nil, errHookLearningEvidence
+	}
+	launch := learning.Launch
+	var prepared bool
+	reader := Storage{path: root.Database}
+	err = reader.readCaptureSnapshot(ctx, func(r records) error {
+		binding, err := r.Bindings().FindByIdentity(launch.IdentityID)
+		if err != nil {
+			return err
+		}
+		if binding == nil || binding.ID != launch.BindingID {
+			return errHookLearningEvidence
+		}
+		var present bool
+		err = r.one(`SELECT EXISTS(SELECT 1 FROM launch_observations
+			WHERE binding_id=? AND owner_pid=? AND owner_start=? AND driver=?)`,
+			binding.ID, launch.OwnerPID, launch.OwnerStart, learning.Provider).Scan(&present)
+		if err != nil {
+			return err
+		}
+		if !present {
+			return errHookLearningEvidence
+		}
+		event.DiagnosticFence.Batch, err = currentRememberedCaptureBatch(r, launch.IdentityID)
+		prepared = err == nil
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	if !prepared || !event.Valid() {
+		return nil, errHookLearningEvidence
+	}
+	return &event, nil
+}
 
 // RecordDigestOutcome follows native session_learning.rs::digest_outcome.
 // A pre-existing launch row is the only authority for this diagnostic write.

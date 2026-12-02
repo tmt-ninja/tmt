@@ -1,13 +1,21 @@
 package storage
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/core"
+	"github.com/tmt-ninja/tmt/go/internal/flavor"
+	"github.com/tmt-ninja/tmt/go/internal/home"
+	"github.com/tmt-ninja/tmt/go/internal/ports"
+	"github.com/tmt-ninja/tmt/go/test/clitest"
 )
 
 func hookLearningFixture(t *testing.T) (*Storage, core.HookCaptureLearning, core.ProcessIncarnation) {
@@ -83,6 +91,123 @@ func TestQueuedHookLearningMatchesNativeDiagnosticBytes(t *testing.T) {
 			t.Fatalf("replay case %d wrote a diagnostic: %v, %v", i, changed, err)
 		}
 	}
+}
+
+func TestPrepareHookDiagnosticMatchesNative(t *testing.T) {
+	store, learning, _ := hookLearningFixture(t)
+	root := home.Root{Dir: filepath.Dir(store.path), Database: store.path}
+	const detail = "stopped:turn:Stop:observer_owns_stop"
+	learning.Provider, learning.Detail = "agy", new(detail)
+	editResumeFixture(t, store, "UPDATE launch_observations SET driver='agy'")
+	editResumeFixture(t, store, "UPDATE identity_session_preferences SET preferred_harness='agy',remembered_harness='agy'")
+	peer := os.Getenv("TMT_GO_HOOK_DIAGNOSTIC_ORACLE")
+	if peer == "" {
+		t.Log("native diagnostic oracle not configured; checking the Go projection")
+	}
+	fixtureHome := t.TempDir()
+	readVersion := func() int {
+		t.Helper()
+		var found int
+		if err := store.db.QueryRowContext(t.Context(), "PRAGMA data_version").Scan(&found); err != nil {
+			t.Fatal(err)
+		}
+		return found
+	}
+	check := func(t *testing.T, root home.Root, input core.HookCaptureLearning, batch *string, refused bool) {
+		t.Helper()
+		dataVersion, before := readVersion(), hookLearningRow(t, store)
+		event, err := PrepareHookDiagnostic(t.Context(), root, input)
+		if refused {
+			if err == nil || event != nil {
+				t.Fatalf("diagnostic refusal = %+v, %v", event, err)
+			}
+		} else if err != nil || event == nil || !event.Valid() || event.Capture != nil ||
+			event.FollowUp.Usage || event.FollowUp.Transcript != nil || !reflect.DeepEqual(event.FollowUp.Learning, &input) ||
+			!equalOptionalText(event.DiagnosticFence.Batch, batch) {
+			t.Fatalf("diagnostic event = %+v, %v, expected batch %v", event, err, batch)
+		}
+		if peer != "" {
+			body, err := json.Marshal(input)
+			if err != nil {
+				t.Fatal(err)
+			}
+			result, err := clitest.RunSpec(t.Context(), ports.ProcessSpec{
+				Path: peer, Args: []string{"diagnostic", root.Database, string(body)}, Dir: fixtureHome,
+				Env: []string{"HOME=" + fixtureHome, "XDG_CONFIG_HOME=" + fixtureHome,
+					flavor.EnvHome + "=" + filepath.Join(fixtureHome, "state")},
+				Timeout: 3 * time.Second, MaxOut: 4096,
+			})
+			if err != nil || result.ExitCode != 0 {
+				t.Fatalf("native diagnostic probe = %+v, %v", result, err)
+			}
+			if refused {
+				if string(result.Stdout) != "refused\n" {
+					t.Fatalf("native accepted a refused diagnostic: %q", result.Stdout)
+				}
+			} else {
+				var native, got map[string]any
+				if err := json.Unmarshal(result.Stdout, &native); err != nil {
+					t.Fatalf("native event = %q: %v", result.Stdout, err)
+				}
+				if id, _ := native["id"].(string); !core.ValidUUID(id) {
+					t.Fatalf("native event ID = %v", native["id"])
+				}
+				output, err := json.Marshal(event)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := json.Unmarshal(output, &got); err != nil {
+					t.Fatal(err)
+				}
+				delete(native, "id")
+				delete(got, "id")
+				if !reflect.DeepEqual(native, got) {
+					t.Fatalf("diagnostic event differs: Go %s, native %s", output, result.Stdout)
+				}
+			}
+		}
+		if readVersion() != dataVersion || hookLearningRow(t, store) != before {
+			t.Fatal("diagnostic preparation changed stored state")
+		}
+	}
+	t.Run("no current batch", func(t *testing.T) { check(t, root, learning, nil, false) })
+	editResumeFixture(t, store, `INSERT INTO capture_batches
+		(id,identity_id,binding_id,driver,session_id,runtime_pid,runtime_start,created_ms)
+		VALUES(?,?,?,'agy','fixture-session',13,'old-runtime',6500)`, hookUsageBatch, bindingOwnerID, bindingID1)
+	t.Run("historical open batch is not current", func(t *testing.T) { check(t, root, learning, nil, false) })
+	editResumeFixture(t, store, "UPDATE capture_batches SET runtime_start='runtime'")
+	t.Run("current batch", func(t *testing.T) { check(t, root, learning, new(hookUsageBatch), false) })
+	for _, tc := range []struct {
+		name string
+		edit func(*core.HookCaptureLearning)
+	}{
+		{"invalid ID", func(l *core.HookCaptureLearning) { l.Launch.IdentityID = "alias" }},
+		{"unknown identity", func(l *core.HookCaptureLearning) { l.Launch.IdentityID = "11111111-1111-4111-8111-111111111111" }},
+		{"wrong binding", func(l *core.HookCaptureLearning) { l.Launch.BindingID = "22222222-2222-4222-8222-222222222222" }},
+		{"wrong driver", func(l *core.HookCaptureLearning) { l.Provider = "codex" }},
+		{"reused owner", func(l *core.HookCaptureLearning) { l.Launch.OwnerStart = "reused" }},
+		{"unknown owner", func(l *core.HookCaptureLearning) { l.Launch.OwnerPID++ }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			input := learning
+			tc.edit(&input)
+			check(t, root, input, nil, true)
+		})
+	}
+	t.Run("missing database", func(t *testing.T) {
+		dir := filepath.Join(t.TempDir(), "absent")
+		check(t, home.Root{Dir: dir, Database: filepath.Join(dir, flavor.DatabaseName)}, learning, nil, true)
+		if _, err := os.Stat(dir); !os.IsNotExist(err) {
+			t.Fatalf("read provisioned an absent root: %v", err)
+		}
+	})
+	t.Run("future schema", func(t *testing.T) {
+		editResumeFixture(t, store, "INSERT INTO _migrations(version,name,applied_at) VALUES (?, 'future', '1000')", SchemaVersion+1)
+		defer editResumeFixture(t, store, "DELETE FROM _migrations WHERE version=?", SchemaVersion+1)
+		check(t, root, learning, nil, true)
+	})
+	editResumeFixture(t, store, "UPDATE identities SET retired_at_ms=7000 WHERE id=?", bindingOwnerID)
+	t.Run("retired identity", func(t *testing.T) { check(t, root, learning, nil, true) })
 }
 
 func TestQueuedHookLearningRequiresExactReceiptDiagnosticBatchAndOwner(t *testing.T) {
