@@ -460,6 +460,13 @@ func TestIndependentAgyPTYStartupReplacementMatchesNative(t *testing.T) {
 		"replace ended", "replace live", "replace unknown", "replace pane"}, false)
 }
 
+func TestIndependentAgyPTYSameIncarnationStartupMatchesNative(t *testing.T) {
+	checkIndependentAgyPTY(t, []string{
+		"same refresh child", "same refresh pane", "same turnover child", "same turnover pane",
+		"same conflict child", "same conflict pane", "same ended child", "same ended pane",
+	}, false)
+}
+
 func checkIndependentAgyPTY(t *testing.T, scenarios []string, adopt bool) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
@@ -681,7 +688,10 @@ func independentAgyPTY(t *testing.T, ctx context.Context, executable, fake, scen
 		}
 	}
 	var out, result string
-	if kind, replace := strings.CutPrefix(scenario, "replace "); replace {
+	if strings.HasPrefix(scenario, "same ") {
+		kind := strings.Fields(scenario)[1]
+		out, result = checkAgyPTYSameIncarnationStartup(t, ctx, db, kind, binding, child.Incarnation, callback, row, write)
+	} else if kind, replace := strings.CutPrefix(scenario, "replace "); replace {
 		out, result = checkAgyPTYStartupReplacement(t, ctx, db, kind, binding, child.Incarnation, supervisor.Env, callback, row, write)
 	} else if rebind {
 		hint := func(stage string) {
@@ -847,9 +857,6 @@ func independentAgyPTY(t *testing.T, ctx context.Context, executable, fake, scen
 			if result != want || !strings.Contains(out, `"systemMessage"`) || !strings.Contains(out, string(identity.ID)) || diagnostic != "" {
 				t.Fatalf("independent member did not learn exactly: %s; stdout %q, stderr %q", result, out, diagnostic)
 			}
-			if !native {
-				refused("startup")
-			}
 		case "pane", "foreign":
 			reason := "pane_process"
 			if scenario == "foreign" {
@@ -999,6 +1006,64 @@ func checkAgyNestedTmuxStartup(t *testing.T, ctx context.Context, store ports.St
 		return current.Match(child.Incarnation) == runtime.Gone, err
 	})
 	return out + "\n" + result
+}
+
+func checkAgyPTYSameIncarnationStartup(t *testing.T, ctx context.Context, db *sql.DB, kind string, binding core.Binding,
+	runtime runtime.Incarnation, callback func(string) (string, string), row func(string, ...any) string, write func(string, ...any),
+) (string, string) {
+	t.Helper()
+	const incoming = "agy-fixture-session"
+	state, transition, oldSession := "running", "started", "earlier-agy-session"
+	switch kind {
+	case "refresh":
+		oldSession = incoming
+	case "turnover":
+		state, transition = "unknown", "ended"
+	case "ended":
+		state, transition = "ended", "ended"
+	}
+	write(`UPDATE bindings SET runtime_state=?,last_transition=?,runtime_pid=?,runtime_start_identity=?,
+		observed_provider_session_id=? WHERE id=?`, state, transition, runtime.PID, runtime.Start, oldSession, binding.ID)
+	write(`INSERT INTO identity_session_preferences(identity_id,preferred_harness,remembered_harness,runtime_mode,
+		provider_session_id,channel,driver_state_version,driver_state) VALUES (?,'agy','agy','default',?,1,5,?)`,
+		binding.IdentityID, oldSession, `{"model":"old-model","observed":{"model":"old-model","observedAtMs":100}}`)
+	const prior = uint64(100)
+	write(`INSERT INTO capture_batches(id,identity_id,binding_id,driver,session_id,runtime_pid,runtime_start,created_ms)
+		VALUES ('prior',?,?,'agy',?,?,?,?)`, binding.IdentityID, binding.ID, oldSession, runtime.PID, runtime.Start, prior)
+	write(`INSERT INTO focus_checklists(id,identity_id,attempt_token,through_sequence,state,created_at_ms,
+		projection,opportunity,sealed_count,settled_at_ms)
+		VALUES ('prior-continuation',?,'prior-attempt',1,'delivered',?,'full','turn_boundary',1,?)`, binding.IdentityID, prior, prior)
+
+	since := hookNowMs()
+	out, diagnostic := callback("startup")
+	admitted := kind == "refresh" || kind == "turnover"
+	session, model, closeOld := oldSession, "old-model", 0
+	if admitted {
+		state, transition, session, model = "running", "started", incoming, "gemini-2.5-pro-high"
+		if !strings.Contains(out, string(binding.IdentityID)) || diagnostic != "" {
+			t.Fatalf("same startup %s = %q, stderr %q", kind, out, diagnostic)
+		}
+	} else {
+		assertAgyStartRefusal(t, ctx, db, diagnostic, "admission_refused", since)
+		if out != "{}" {
+			t.Fatalf("refused same startup %s returned %q", kind, out)
+		}
+	}
+	if kind == "turnover" || kind == "ended" {
+		closeOld = 1
+	}
+	result := row(`SELECT json_array(b.runtime_state,b.last_transition,b.runtime_pid=? AND b.runtime_start_identity=?,
+		b.launch_owner_pid,b.observed_provider_session_id,p.provider_session_id,p.channel,
+		json_extract(p.driver_state,'$.model'),json_extract(p.driver_state,'$.observed.model'),
+		(SELECT closed_ms IS NOT NULL FROM capture_batches WHERE id='prior' AND session_id=?),
+		(SELECT confirmed_at_ms IS NOT NULL FROM focus_checklists WHERE id='prior-continuation'))
+		FROM bindings b JOIN identity_session_preferences p ON p.identity_id=b.identity_id`,
+		runtime.PID, runtime.Start, oldSession)
+	want := fmt.Sprintf(`[%q,%q,1,null,%q,%q,1,%q,%q,%d,%d]`, state, transition, session, session, model, model, closeOld, closeOld)
+	if result != want {
+		t.Fatalf("same startup %s rows = %s, want %s", kind, result, want)
+	}
+	return out, result
 }
 
 func checkAgyPTYStartupReplacement(t *testing.T, ctx context.Context, db *sql.DB, kind string, binding core.Binding,

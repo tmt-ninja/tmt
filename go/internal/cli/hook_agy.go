@@ -173,7 +173,8 @@ func (app application) runAgyHook(ctx context.Context, root home.Root, body []by
 		if independentStart {
 			session.StartRefusal = nil
 			empty := session == (core.BindingSessionState{RuntimeState: "unknown"})
-			if !empty && (session.Runtime == nil || *session.Runtime == incarnation) {
+			if !empty && (session.Runtime == nil || *session.Runtime == incarnation &&
+				(session.LaunchOwner != nil || session.PlainProgram != nil || session.ProviderSessionID == nil)) {
 				return hookReport{}
 			}
 		} else if session.Runtime != nil && *session.Runtime != incarnation {
@@ -642,7 +643,14 @@ func classifyAgyStart(ctx context.Context, store ports.Store, observer runtime.O
 	if !plain && recorded != nil && *recorded != core.DriverAgy {
 		return false, evidence, ports.AgyStartDriverMismatch
 	}
-	if candidate.PID == binding.PanePID && !samePlain && (!firstPrompt || !sameProcess) {
+	samePTYStart := binding.Server.Host == "pty" && sameProcess && !firstPrompt && !samePlain
+	if samePTYStart && (old.LaunchOwner != nil || old.ProviderSessionID == nil || remembered == nil ||
+		remembered.Mode != "default" || remembered.ProviderSession != *old.ProviderSessionID) {
+		return
+	}
+	// Native refused_start reaches the pane-process check only for a new
+	// runtime. Here the admitted same-process exception is scoped to PTY.
+	if candidate.PID == binding.PanePID && !samePlain && !samePTYStart && (!firstPrompt || !sameProcess) {
 		return false, evidence, ports.AgyStartPaneProcess
 	}
 	if sameProcess {

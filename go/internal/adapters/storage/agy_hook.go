@@ -91,12 +91,13 @@ func (r bindingRows) ObserveAgyStartup(event ports.AgyStartupObservation) (bool,
 		old.ProviderSessionID != nil
 	samePlain := event.Owner == nil && !event.InitialAdoption && !event.FirstPreInvocation &&
 		event.IncumbentEvidence == ports.RuntimeIncumbentUnproved && expected.MatchesSessionlessPlainRuntime(event.Runtime)
-	allowPaneProcess := samePlain || event.InitialAdoption || event.FirstPreInvocation && sameStart
+	ptySameStart := expected.Server.Host == "pty" && sameStart && !event.FirstPreInvocation && expected.PaneIncarnation != nil
+	allowPaneProcess := samePlain || event.InitialAdoption || event.FirstPreInvocation && sameStart || ptySameStart
 	emptyPTYStart := event.Owner == nil && !event.FirstPreInvocation &&
 		session == (core.BindingSessionState{RuntimeState: "unknown"})
 	replacement := event.IncumbentEvidence != ports.RuntimeIncumbentUnproved
 	ptyStartup := expected.Server.Host == "pty" &&
-		(!replacement && (event.Owner != nil || emptyPTYStart) ||
+		(!replacement && (event.Owner != nil || emptyPTYStart || ptySameStart) ||
 			replacement && !event.FirstPreInvocation && expected.PaneIncarnation != nil)
 	externalStartup := externalAgyBinding(expected) && event.Owner == nil && !event.InitialAdoption && !event.FirstPreInvocation
 	if (expected.Server.Host != "tmux" && !ptyStartup && !externalStartup) || !event.IncumbentEvidence.Valid() ||

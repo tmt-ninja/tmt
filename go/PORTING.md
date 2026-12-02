@@ -2071,8 +2071,8 @@ remove or keep (lead final gap review).
   per native `host/pty.rs::resolve` and `AgyObservation::propose`.
   `TestIndependentAgyPTYSessionStartMatchesNative` pins the child, pane and
   foreign-driver outcomes and rejects registry, marker and start drift.
-  `TestAgyIndependentPTYStartupRefusesUnprovedOrSameIncarnation`
-  pins refusal without replacement evidence and same-incarnation replay.
+  `TestAgyIndependentPTYStartupFencesIncarnation` pins exact current
+  binding and refusal of unproved replacement.
   Independent PreInvocation and non-interrupted Stop also use native
   `adopt_initial_session` on the default empty PTY binding, including an
   exact provider pane process. They preserve the preferred driver and
@@ -2088,7 +2088,7 @@ remove or keep (lead final gap review).
   `TestIndependentAgyPTYRunningCallbacksMatchNative` compares child and pane
   prompts, forms, duplicate/continued finals, and interrupts.
   `TestAgyPTYToolActivityFencesPaneAndOwner` pins the pane start, owner and
-  preference fence. SessionStart remains empty-only and refuses the pane.
+  preference fence. Fresh SessionStart refuses the pane process.
   Independent SessionStart on an unmarked PTY rebinds the sole current
   saved Agy/default identity through native `bind_remembered` and
   `publish_reserved`. The recorded supervisor UUID is read-only, marker
@@ -2120,8 +2120,16 @@ remove or keep (lead final gap review).
   `TestIndependentAgyExternalStartupMatchesNative` checks both winners,
   locator classification, driver call order, failure without fallback,
   and the unregistered, changed and unmarked cases. External rebind and
-  other callbacks still need separate host-proof wiring. Same-incarnation
-  PTY startup turnover remains open. Keep Digest in CLI-49f and consented
+  other callbacks still need separate host-proof wiring.
+  A named unowned PTY runtime with the exact current Agy/default session
+  now accepts a model refresh for the same key. The already-admitted pane
+  process qualifies with the exact start, per native `refused_start`.
+  `AgyObservation::propose` permits a different key from Unknown with last
+  transition Ended, while refusing a conflicting live key and terminal
+  Ended. `TestIndependentAgyPTYSameIncarnationStartupMatchesNative` pins
+  both pane and child results, capture and Digest closure on turnover, and
+  their preservation on refresh. The binding/preference and rollback
+  tests cover both tmux and PTY. Keep Digest in CLI-49f and consented
   transcript/usage in CLI-29c.
 - [ ] `CLI-29c`. Agy Stop transcript fallback and usage observations.
   Port the consented bounded transcript and usage-coordinates handoff for
