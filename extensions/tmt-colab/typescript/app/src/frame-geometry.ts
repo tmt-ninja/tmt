@@ -154,7 +154,6 @@ export function placeStructuredComments(
 }
 
 export const OUTLINE_STRIP_WIDTH = 40;
-export const OUTLINE_HTML_STRIP_WIDTH = 36;
 export const OUTLINE_PINNED_COLUMN = 240;
 export const OUTLINE_GAP = 40;
 export const OUTLINE_SHELL_START_LANE = 80;
@@ -165,7 +164,7 @@ export const OUTLINE_MIN_CONTENT = 640;
 /** Right-edge clearance reserved for the comment marker lane plus its outer pad. */
 export const OUTLINE_LAYOUT_END = FRAME_MARKER_LANE + OUTLINE_LAYOUT_END_PAD;
 
-export type PinnedOutlineKind = 'structured-shell' | 'structured-embedded' | 'html-column';
+export type PinnedOutlineKind = 'structured-shell' | 'structured-embedded';
 
 /**
  * Minimum workspace width (inside the shell, after the side rail and any open panel) needed to show
@@ -173,9 +172,6 @@ export type PinnedOutlineKind = 'structured-shell' | 'structured-embedded' | 'ht
  * (#7108).
  */
 export function pinnedOutlineMinWidth(kind: PinnedOutlineKind): number {
-  if (kind === 'html-column') {
-    return FRAME_AUTHOR_COLUMN + FRAME_MARKER_LANE + 2 * OUTLINE_PINNED_COLUMN;
-  }
   const trackStart =
     kind === 'structured-shell'
       ? OUTLINE_SHELL_START_LANE + OUTLINE_GAP

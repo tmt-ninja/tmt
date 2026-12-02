@@ -1227,7 +1227,7 @@ for (const outline of ['open', 'closed'] as const)
     }
   });
 
-for (const width of [1440, 1280])
+for (const width of [1280, 1440, 1920, 2560])
   test(`a long page title aligns with the column beside the outline strip at ${width}`, async ({
     page,
   }) => {
@@ -1251,7 +1251,10 @@ for (const width of [1440, 1280])
     const column = (await page.locator('.structured-page-stage').boundingBox())!;
     expect(box.x + box.width).toBe(column.x + column.width);
     const stripBox = (await strip.boundingBox())!;
-    expect(stripBox.x + stripBox.width).toBeLessThan(column.x);
+    const pill = (await page.locator('.tmt-ui-shell-open:visible').boundingBox())!;
+    expect(stripBox.x).toBeCloseTo(pill.x, 0);
+    expect(column.x + column.width / 2).toBeCloseTo(width / 2, 0);
+    expect(column.x - (stripBox.x + stripBox.width)).toBeGreaterThanOrEqual(16);
   });
 
 for (const width of [390, 900])
@@ -1565,12 +1568,12 @@ for (const width of [1440, 390])
       });
     const title = (await page.locator('.page-mobile-title h1').boundingBox())!;
     expect(Math.abs(title.x - text)).toBeLessThanOrEqual(1);
-    // A pointer over the strip floats the list beside it; a pick jumps and closes it.
+    // The pointer opens the outline at the strip edge; a pick keeps it open.
     await strip.hover();
     const float = outline.locator('.page-outline-float');
     await expect(float).toBeVisible();
     await expect(strip).toHaveAttribute('aria-expanded', 'true');
-    expect((await float.boundingBox())!.x).toBeCloseTo(stripBox.x + stripBox.width, 0);
+    expect((await float.boundingBox())!.x).toBeCloseTo(stripBox.x, 0);
     // W3 (#6997): the panel says how many questions wait, the waiting row carries "? 1" beside a
     // continuous bar, and nothing is drawn as one segment per to-do.
     await expect(float.locator('.page-outline-waiting')).toHaveText(/1 question waits on you/);
@@ -1604,7 +1607,11 @@ for (const width of [1440, 390])
     // Details, not the last heading: the page cannot scroll the last section up to the bar, so the
     // outline's scroll position never marks it (as in the expanded outline).
     await float.getByRole('button', { name: /^Details/ }).click();
-    await expect(float).toBeHidden();
+    await expect(float).toBeVisible();
+    await expect(float.getByRole('button', { name: /^Details/ })).toHaveAttribute(
+      'aria-current',
+      'location',
+    );
     await expect(
       page.locator('.structured-page-stage').getByRole('heading', { name: 'Details' }),
     ).toBeInViewport();
@@ -1617,9 +1624,12 @@ for (const width of [1440, 390])
       props: {},
       text: 'Decisions section. '.repeat(50),
     });
-    await strip.hover();
     await float.getByRole('button', { name: /^Decisions/ }).click();
-    await expect(float).toBeHidden();
+    await expect(float).toBeVisible();
+    await expect(float.getByRole('button', { name: /^Decisions/ })).toHaveAttribute(
+      'aria-current',
+      'location',
+    );
     // Once the jump has settled at the page's end (the scroll, not the click, decides).
     const settled = () =>
       page.evaluate(
@@ -1641,6 +1651,8 @@ for (const width of [1440, 390])
     await expect(bars.nth(1)).not.toHaveAttribute('data-current');
     // The pin (#6997): its icon sits in the middle of its button; pinned, the panel stays open when
     // the pointer leaves and when a row jumps, and the jump reaches its section.
+    await page.mouse.move(700, 450);
+    await expect(float).toBeHidden();
     await strip.hover();
     const pinButton = float.getByRole('button', { name: 'Pin outline', exact: true });
     const centred = await pinButton.evaluate((button) => {
@@ -1674,7 +1686,8 @@ for (const width of [1440, 390])
     const pinnedBox = (await outline.boundingBox())!;
     const pinnedStage = (await page.locator('.structured-page-stage').boundingBox())!;
     expect(pinnedBox.width).toBe(240);
-    expect(pinnedStage.x - (pinnedBox.x + pinnedBox.width)).toBeCloseTo(40, 0);
+    expect(pinnedBox.x).toBeCloseTo(16, 0);
+    expect(pinnedStage.x).toBeCloseTo(Math.max((width - 960) / 2, 16 + 240 + 16), 0);
     const unpin = outline.getByRole('button', { name: 'Unpin outline', exact: true });
     await expect(unpin).toHaveAttribute('aria-pressed', 'true');
     expect(await paint(unpin)).toEqual({ filled: true, solid: true });
@@ -1713,6 +1726,10 @@ for (const width of [1440, 390])
     await page.keyboard.press('Escape');
     await expect(float).toBeHidden();
     await expect(strip).toBeFocused();
+    await page.keyboard.press('Enter');
+    await expect(float).toBeVisible();
+    await page.locator('.page-mobile-title h1').click();
+    await expect(float).toBeHidden();
     // No total-count element appears on a long 14-section strip (#7108).
     await run(page, 'mount', { structuredOutline: true, outlineSections: 14, outlineTodos: true });
     await expect(page.locator('.page-outline-strip-total')).toHaveCount(0);
@@ -1777,7 +1794,8 @@ for (const width of [1440, 1280] as const)
     const columnBox = (await outline.boundingBox())!;
     const stageBox = (await page.locator('.structured-page-stage').boundingBox())!;
     expect(Math.round(columnBox.width)).toBe(240);
-    expect(stageBox.x - (columnBox.x + columnBox.width)).toBeCloseTo(40, 0);
+    expect(columnBox.x).toBeCloseTo(16, 0);
+    expect(stageBox.x).toBeCloseTo(Math.max((width - 960) / 2, 16 + 240 + 16), 0);
     await expect(outline).toHaveCSS('box-shadow', 'none');
     await expect(outline).toHaveCSS('border-top-width', '0px');
     if (process.env.COLAB_CAPTURE_DIR) {
@@ -1959,7 +1977,8 @@ for (const width of [1440, 390])
       };
       await capture('rest');
 
-      await trigger.click();
+      if (desktop) await trigger.hover();
+      else await trigger.click();
       await expect(trigger).toHaveAttribute('aria-expanded', 'true');
       if (desktop) {
         const panel = outline.locator('.page-outline-float');
@@ -1987,63 +2006,79 @@ for (const width of [1440, 390])
       await capture(desktop ? 'pinned' : 'expanded');
     });
 
-test('a collapsed HTML page uses a left outline when the gutter fits', async ({ page }) => {
+test('the wide HTML outline stays at the shell edge and clears the framed column', async ({
+  page,
+}) => {
   await page.addInitScript(() => {
     window.addEventListener('error', (event) => {
       if (event.message.startsWith('ResizeObserver loop'))
         document.documentElement.dataset.fixtureResizeObserverLoop = event.message;
     });
   });
-  // A 1360px main area: the window less the page tools' 56px rail (#7026).
-  await page.setViewportSize({ width: 1360 + 56, height: 900 });
+  await page.setViewportSize({ width: 1200, height: 900 });
   await page.goto('/');
-  // As above: the pointer over the page, never resting on the rail's edge zone.
   await page.mouse.move(720, 450);
   await run(page, 'mount');
   await run(page, 'setLayout', { layout: 'column' });
-  await run(page, 'authored', '<h2>First</h2><h3>Second</h3><h2>Third</h2>');
+  await run(
+    page,
+    'authored',
+    '<h2>First</h2><p style="height:1000px">One</p><h3>Second</h3><p style="height:1000px">Two</p><h2>Third</h2>',
+  );
   const outline = page.getByRole('navigation', { name: 'Page outline' });
-  const first = page
-    .frameLocator('#ask-page-fixture iframe')
-    .getByRole('heading', { name: 'First', exact: true });
-  // In a 1360px main area less than 40px is left beside the intact HTML reading column (its 1280px
-  // and the 28px marker lane); the menu floats and reserves nothing (#7026).
-  await expect(outline.locator('.page-outline-toggle')).toBeVisible();
+  const frame = page.frameLocator('#ask-page-fixture iframe');
+  const first = frame.getByRole('heading', { name: 'First', exact: true });
+  const third = frame.getByRole('heading', { name: 'Third', exact: true });
   await expect(outline.locator('.page-outline-toggle')).toHaveAttribute('aria-expanded', 'false');
   await expect(outline).not.toHaveAttribute('data-strip');
-  await expect.poll(async () => (await first.boundingBox())?.width).toBe(1280);
 
-  // A 1384px main area (1440 less the rail) fits the 36px strip beside the column and its markers.
-  await page.setViewportSize({ width: 1440, height: 900 });
-  await expect(outline).toHaveAttribute('data-strip', '');
-  const strip = outline.getByRole('button', { name: 'Outline', exact: true });
-  await expect(strip).toBeVisible();
-  await expect.poll(async () => (await first.boundingBox())?.width).toBe(1280);
-  // Headings without sections are thin rules (#6953).
-  await expect(strip.locator('.page-outline-bar[data-plain]')).toHaveCount(3);
-  const stripBox = (await strip.boundingBox())!;
-  const content = (await first.boundingBox())!;
-  expect(stripBox.x + stripBox.width).toBeLessThanOrEqual(content.x);
-  await strip.hover();
-  const panel = outline.locator('.page-outline-float');
-  await expect(panel).toBeVisible();
-  expect((await panel.boundingBox())!.x).toBeCloseTo(stripBox.x + stripBox.width, 0);
-  await outline.getByRole('button', { name: 'Third', exact: true }).click();
-  await expect(panel).toBeHidden();
-
-  // The saved pin stays floating at 1440 with the full authored column. A wider left gutter
-  // can hold the pinned 240px column without taking any width from the authored document.
-  await strip.click();
-  await panel.getByRole('button', { name: 'Pin outline', exact: true }).click();
-  await expect(outline).toHaveAttribute('data-pinned', '');
-  await expect(outline).not.toHaveAttribute('data-inline-pinned');
-  await page.setViewportSize({ width: 1920, height: 900 });
-  await expect(outline).toHaveAttribute('data-inline-pinned', '');
-  const pinned = (await outline.boundingBox())!;
-  const wideContent = (await first.boundingBox())!;
-  expect(pinned.width).toBe(240);
-  expect(pinned.x + pinned.width).toBeCloseTo(wideContent.x, 0);
-  expect(wideContent.width).toBe(1280);
+  for (const width of [1280, 1440, 1920, 2560]) {
+    await page.setViewportSize({ width, height: 900 });
+    await expect(outline).toHaveAttribute('data-strip', '');
+    const strip = outline.locator('.page-outline-strip');
+    await expect(strip).toHaveAccessibleName('Outline');
+    const stripBox = (await strip.boundingBox())!;
+    expect(stripBox.x).toBeCloseTo(16, 0);
+    expect(stripBox.width).toBe(36);
+    await expect
+      .poll(async () => {
+        const box = (await first.boundingBox())!;
+        return box.x + box.width / 2;
+      })
+      .toBeCloseTo(width / 2, 0);
+    const content = (await first.boundingBox())!;
+    expect(content.x - (stripBox.x + stripBox.width)).toBeGreaterThanOrEqual(16);
+    expect(content.width).toBe(Math.min(1280, width - 2 * (56 + 28 + 16)));
+    await expect(strip.locator('.page-outline-bar[data-plain]')).toHaveCount(3);
+    await strip.hover();
+    const panel = outline.locator('.page-outline-float');
+    await expect(panel).toBeVisible();
+    expect((await panel.boundingBox())!.x).toBeCloseTo(stripBox.x, 0);
+    if (width === 1440) {
+      await expect(third).not.toBeInViewport();
+      const row = panel.getByRole('button', { name: 'Third', exact: true });
+      await row.click();
+      await expect(third).toBeInViewport();
+      await expect(panel).toBeVisible();
+      await expect(row).toHaveAttribute('aria-current', 'location');
+      await page.keyboard.press('Escape');
+      await expect(panel).toBeHidden();
+      await expect(strip).toBeFocused();
+      await page.mouse.move(700, 450);
+      await strip.hover();
+    }
+    await panel.getByRole('button', { name: 'Pin outline', exact: true }).click();
+    await expect(outline).toHaveAttribute('data-inline-pinned', '');
+    const pinned = (await outline.boundingBox())!;
+    expect(pinned.x).toBeCloseTo(stripBox.x, 0);
+    expect(pinned.width).toBe(240);
+    await expect
+      .poll(async () => (await first.boundingBox())!.x)
+      .toBeCloseTo(Math.max((width - 1280) / 2, 16 + 240 + 16), 0);
+    if (width >= 1920) expect((await first.boundingBox())!.width).toBe(1280);
+    await outline.getByRole('button', { name: 'Unpin outline', exact: true }).click();
+    await expect(outline).toHaveAttribute('data-strip', '');
+  }
   await expect(page.locator('html')).not.toHaveAttribute('data-fixture-resize-observer-loop');
 });
 

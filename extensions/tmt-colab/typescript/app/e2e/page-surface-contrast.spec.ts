@@ -198,10 +198,9 @@ for (const width of [1440, 390])
         });
 
 for (const [width, theme, painted] of [
-  [1360, 'light', 'dark'],
-  [1360, 'dark', 'light'],
-  // From 1436px the 36px strip fits beside the reading column and the 56px side rail (#7026), so
-  // 1440, Ben's width, uses it.
+  [1200, 'light', 'dark'],
+  [1200, 'dark', 'light'],
+  // Wide framed pages put their outline at the screen edge (#7155).
   [1440, 'light', 'dark'],
   [1512, 'light', 'dark'],
   [1512, 'dark', 'light'],
@@ -249,9 +248,8 @@ for (const [width, theme, painted] of [
       await expect(outline).toHaveCSS('background-color', sheet);
       await expect(outline).toHaveCSS('border-top-color', rule);
       await expect(row).toHaveCSS('color', ink);
-    } else if (width === 1360) {
-      // Under 1436 px the gutter beside the intact reading column and the side rail cannot hold the 36 px strip, so
-      // the outline is the compact toggle (#7026: the menu floats and reserves nothing).
+    } else if (width === 1200) {
+      // Below the desktop edge presentation the HTML outline uses the compact toggle.
       const toggle = outline.locator('.page-outline-toggle');
       const panel = outline.locator('.page-outline-list');
       await expect(toggle).toHaveAttribute('aria-expanded', 'false');

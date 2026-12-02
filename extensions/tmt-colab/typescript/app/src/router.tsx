@@ -194,12 +194,7 @@ import { framedLayout } from './page-layout.js';
 import type { RenderState, SelectionRect } from './renderer.js';
 import { localTime } from './expiry.js';
 import { text } from './strings.js';
-import {
-  FRAME_AUTHOR_COLUMN,
-  FRAME_MARKER_LANE,
-  pinnedOutlineFits,
-  type StructuredAnnotation,
-} from './frame-geometry.js';
+import { pinnedOutlineFits, type StructuredAnnotation } from './frame-geometry.js';
 import type { ConnectionState, EndedAction } from './connection-model.js';
 import { useConnection } from './use-connection.js';
 import { terminalFailure } from './terminal-failure.js';
@@ -1568,6 +1563,7 @@ function OpenPage({
   // A phone viewer's sub-pages, opened from the page menu (#6652).
   const [viewerSheet, setViewerSheet] = useState(false);
   const compactBar = useMedia('(max-width: 900px)');
+  const wideOutline = useMedia('(min-width: 1280px)');
   // A wide screen's menu floats over the page (#6833, #7026): the bar leads with the way back and
   // the outline becomes a strip, only for the route's own page, not one hosted in a panel or Design.
   const railCollapsed = !compactBar && !embedded;
@@ -2781,7 +2777,7 @@ function OpenPage({
       },
     };
   }, []);
-  const [htmlOutlineFit, setHtmlOutlineFit] = useState({ strip: false, pin: false });
+  const [htmlOutlineFits, setHtmlOutlineFits] = useState(false);
   const [structuredPinFits, setStructuredPinFits] = useState(false);
   useEffect(() => {
     const node = workspace.current;
@@ -2794,26 +2790,16 @@ function OpenPage({
     return () => observer.disconnect();
   }, [embedded]);
   useEffect(() => {
-    const node = host.current;
-    if (!node) return;
-    // The frame stays full width. The outline only occupies the unused space before its column.
-    const measure = () => {
-      const width = node.clientWidth;
-      const strip = parseFloat(getComputedStyle(node).getPropertyValue('--colab-outline-strip'));
-      const gutter = (width - FRAME_MARKER_LANE - FRAME_AUTHOR_COLUMN) / 2;
-      const fit = {
-        strip: view.layout === 'column' && gutter >= strip,
-        pin: view.layout === 'column' && pinnedOutlineFits(width, 'html-column'),
-      };
-      setHtmlOutlineFit((current) =>
-        current.strip === fit.strip && current.pin === fit.pin ? current : fit,
-      );
-    };
+    const canvas = host.current?.parentElement;
+    if (!canvas) return;
+    // Measure the canvas, which does not shrink when the frame makes room for the outline.
+    const measure = () => setHtmlOutlineFits(wideOutline && canvas.clientWidth >= 1200);
     const observer = new ResizeObserver(measure);
-    observer.observe(node);
+    observer.observe(canvas);
     measure();
     return () => observer.disconnect();
-  }, [host, view.layout]);
+  }, [host, wideOutline]);
+  const htmlOutlineAtEdge = railCollapsed && view.layout === 'column' && htmlOutlineFits;
   // Resolving hides the margin marker; Reopen restores it. Resolved history stays in Comments.
   // A reply or a status change elsewhere leaves this list as it was, so the document is not told
   // to highlight again.
@@ -3917,15 +3903,15 @@ function OpenPage({
               ref={htmlOutline}
               className="html-outline"
               data-theme={pageScheme}
-              data-compact={!(railCollapsed && htmlOutlineFit.strip) || undefined}
+              data-compact={!htmlOutlineAtEdge || undefined}
             >
               <PageOutline
                 headings={htmlHeadings}
                 locate={locateHtmlHeading}
                 compact
                 sections={htmlSections}
-                collapsedRail={railCollapsed && htmlOutlineFit.strip}
-                inlinePinFits={htmlOutlineFit.pin}
+                collapsedRail={htmlOutlineAtEdge}
+                inlinePinFits={htmlOutlineAtEdge}
                 waiting={waitingQuestions.size}
               />
             </div>

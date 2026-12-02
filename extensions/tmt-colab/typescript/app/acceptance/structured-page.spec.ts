@@ -14,12 +14,7 @@ import {
 } from './harness/ask.js';
 import { disposeActiveWorlds, withWorld } from './harness/with-world.js';
 import { until } from './harness/process.js';
-import {
-  OUTLINE_GAP,
-  OUTLINE_LAYOUT_END,
-  OUTLINE_SHELL_START_LANE,
-  OUTLINE_STRIP_WIDTH,
-} from '../src/frame-geometry.js';
+import { OUTLINE_STRIP_WIDTH } from '../src/frame-geometry.js';
 import { text } from '../src/strings.js';
 import { commentsClose, commentsRegion } from '../test/comments-region.js';
 import { capturePath } from '../e2e/captures.js';
@@ -491,7 +486,7 @@ test('the collapsed desktop board uses one centered column for all block types a
         stage.locator(`[data-block-id="${id}"] > .structured-comment-action button`),
       ).toBeAttached();
 
-    for (const width of [1440, 1280, 1512, 1920]) {
+    for (const width of [1440, 1280, 1512, 1920, 2560]) {
       await page.setViewportSize({ width, height: 1000 });
       await expect(shell.locator('.page-outline[data-strip]')).toBeVisible();
       const rects = await page.evaluate(async (ids) => {
@@ -551,12 +546,6 @@ test('the collapsed desktop board uses one centered column for all block types a
         image,
         blocks,
       } = rects;
-      // The left strip no longer marks the track boundary. Its reading track starts after the
-      // collapsed shell lane, the strip width and the two gaps, and ends before the Comment lane.
-      const trackStart =
-        workspace.left + OUTLINE_SHELL_START_LANE + OUTLINE_STRIP_WIDTH + 2 * OUTLINE_GAP;
-      const trackEnd = workspace.right - OUTLINE_LAYOUT_END;
-      const center = (trackStart + trackEnd) / 2;
       const near = (actual: number, target: number, what: string) =>
         expect
           .soft(Math.abs(actual - target), `${width}px ${what}: ${actual} vs ${target}`)
@@ -564,7 +553,7 @@ test('the collapsed desktop board uses one centered column for all block types a
       near(strip.left, workspace.left + 16, 'strip left padding');
       near(strip.right - strip.left, OUTLINE_STRIP_WIDTH, 'strip width');
       near(track.right - track.left, 960, 'stage width');
-      near((track.left + track.right) / 2, center, 'stage center');
+      near((track.left + track.right) / 2, width / 2, 'stage center');
       // The title keeps the full stage. Each block’s content ends before the 28 px comment lane.
       const content = { left: track.left + 56, right: track.right - 28 };
       for (const [type, box] of Object.entries(blocks)) {
@@ -4800,7 +4789,7 @@ for (const task of ['heading actions', 'annotation'] as const)
         // stay keyboard-only.
         const showOutline = async (view: typeof page) => {
           const strip = view.locator('.page-outline-strip');
-          await strip.click();
+          if ((await strip.getAttribute('aria-expanded')) !== 'true') await strip.hover();
           await expect(strip).toHaveAttribute('aria-expanded', 'true');
         };
         for (const view of [page, other]) {
