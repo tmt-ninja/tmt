@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"io"
 	"os"
 	"strconv"
@@ -25,15 +26,10 @@ func init() {
 }
 
 func (app application) runMCP(ctx context.Context, root home.Root, inv invocation, stdout, stderr io.Writer) int {
-	selector, supplied := inv.options["identity"]
-	if !supplied || selector == "" {
-		return publish(stdout, stderr, bindingFailure("USAGE_ERROR", "MCP requires --identity.", 2), false)
-	}
-	file, ok := stdout.(*os.File)
-	if !ok || app.stdin == nil {
-		return publish(stdout, stderr, mcpUnavailable(), false)
-	}
-
+	// The parser requires --identity; an empty value is a selector that the
+	// identity lookup refuses, as native's (status 3, not found), before
+	// the server checks its stdio.
+	selector := inv.options["identity"]
 	store, err := storage.Open(ctx, root)
 	if err != nil {
 		return publish(stdout, stderr, mcpUnavailable(), false)
@@ -44,6 +40,10 @@ func (app application) runMCP(ctx context.Context, root home.Root, inv invocatio
 		return publish(stdout, stderr, failure, false)
 	}
 	if closeErr != nil {
+		return publish(stdout, stderr, mcpUnavailable(), false)
+	}
+	file, ok := stdout.(*os.File)
+	if !ok || app.stdin == nil {
 		return publish(stdout, stderr, mcpUnavailable(), false)
 	}
 	pinned := identity.ID
@@ -73,8 +73,12 @@ func readMCPIdentity(ctx context.Context, store ports.Store, selector string, pi
 		}
 		return err
 	})
+	// Native resolves any selector and answers one that names no identity
+	// as not found, including an empty, pane-like or over-long name.
+	invalidName := errors.Is(err, core.ErrNameEmptyOrControl) || errors.Is(err, core.ErrNamePaneTarget) ||
+		errors.Is(err, core.ErrNameTooLong)
 	switch {
-	case err != nil:
+	case err != nil && !invalidName:
 		return nil, mcpUnavailable()
 	case identity == nil:
 		return nil, identityMissing(selector)
