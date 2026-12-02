@@ -444,6 +444,7 @@ body:has(.needs-you-header-menu):not(:has(.tmt-ui-shell)) {
   --colab-outline-pinned-width: 240px;
   /* The HTML outline strip's width (#7026); the router reads it to tell whether the strip fits. */
   --colab-outline-strip: 36px;
+  --colab-outline-strip-width: 40px;
 }
 .canvas {
   position: relative;
@@ -466,7 +467,7 @@ body:has(.needs-you-header-menu):not(:has(.tmt-ui-shell)) {
 }
 /* A page of blocks always keeps the outline's place (#6951): its outline from the first heading, and
    an empty place on a page with none, so the block column and the title start in the same place on
-   every page, beside an open or closed outline or before the strip's lane, and do not move when a
+   every page, beside an open or closed outline or after the strip's lane, and do not move when a
    heading is added or removed. */
 .structured-page-stage {
   box-sizing: border-box;
@@ -486,8 +487,7 @@ body:has(.needs-you-header-menu):not(:has(.tmt-ui-shell)) {
 .structured-page-stage [data-block-id] {
   scroll-margin-top: calc(var(--page-bar-size) + var(--colab-anchor-gap));
 }
-/* HTML owns the full frame width: the outline is the compact menu or the strip at its right edge,
-   never a grid column, starting under the bar (#7023, #7026). */
+/* The compact HTML outline starts under the bar. A wide outline uses the frame’s left gutter. */
 .html-outline {
   /* The shared button hover resolves this alias against the overlay, not the app root. */
   --c-accent: var(--tmt-ui-color-link);
@@ -2742,45 +2742,58 @@ p.question-history,
   font-size: var(--tmt-ui-caption-size);
 }
 
-/* With the wide screen's side menu collapsed (#6833), the outline's strip takes a narrow column at
-   the page's right edge, and a page of blocks reads in a centred column as wide as it had beside the
-   side menu and the outline (about 900px at 1440), so nothing reflows much. An HTML page lays the
-   strip over the frame's right gutter. */
-.structured-layout:has(> .page-outline[data-strip]) {
-  grid-template-columns: minmax(0, 1fr) 40px;
-}
-.structured-layout:has(> .page-outline[data-inline-pinned]) {
-  grid-template-columns: minmax(0, 1fr) var(--colab-outline-pinned-width);
-}
-.structured-layout > .page-outline[data-strip],
-.structured-layout > .page-outline[data-inline-pinned] {
-  grid-column: 2;
-  grid-row: 1;
-}
-.structured-layout:has(> .page-outline[data-strip]) > .structured-page-stage,
-.structured-layout:has(> .page-outline[data-inline-pinned]) > .structured-page-stage {
-  grid-column: 1;
-  grid-row: 1;
-  justify-self: center;
-  width: 100%;
-  max-width: 960px;
-}
-/* The title shares the centred column's measure: it starts with the column's text, after the
-   layout's start margin and half of what the column leaves of its track (the track is the width less
-   the end lane, the gap and the strip), and it ends where the column does, so a long title wraps
-   well before the strip (#6959). */
-.workspace:has(.structured-layout > .page-outline[data-strip]) > .page-mobile-title {
-  --colab-title-centre: max(
+/* Centre the outline and the reading column together within the available track. */
+.workspace:has(.structured-layout > .page-outline:is([data-strip], [data-inline-pinned])) {
+  --colab-wide-outline-width: var(--colab-outline-strip-width);
+  --colab-wide-start: var(--tmt-ui-header-padding-inline);
+  --colab-wide-end: calc(var(--colab-lane) + 12px);
+  --colab-wide-track-start: calc(var(--colab-wide-start) + var(--colab-wide-outline-width) + 40px);
+  --colab-wide-slack: max(
     0px,
-    (100% - var(--tmt-ui-header-padding-inline) - var(--colab-lane) - 92px - 960px) / 2
+    (100% - var(--colab-wide-track-start) - var(--colab-wide-end) - 960px) / 2
   );
+}
+.workspace:has(.structured-layout > .page-outline[data-inline-pinned]) {
+  --colab-wide-outline-width: var(--colab-outline-pinned-width);
+}
+.structured-layout:has(> .page-outline:is([data-strip], [data-inline-pinned])) {
+  grid-template-columns: var(--colab-wide-outline-width) minmax(0, 1fr);
+  margin-inline: calc(var(--colab-wide-start) + var(--colab-wide-slack))
+    calc(var(--colab-wide-end) + var(--colab-wide-slack));
+}
+/* Put the strip at the left padding and divide the remaining column slack equally on the two
+   sides of the reading track. The title uses that same slack outside the grid. */
+.structured-layout:has(> .page-outline[data-strip]) {
+  --colab-strip-inset: var(--tmt-ui-space-l);
+  grid-template-columns:
+    var(--colab-wide-outline-width)
+    calc(var(--colab-wide-track-start) - var(--colab-strip-inset) - var(--colab-wide-outline-width))
+    minmax(0, 1fr)
+    minmax(0, 960px)
+    minmax(0, 1fr);
+  column-gap: 0;
+  margin-inline: var(--colab-strip-inset) var(--colab-wide-end);
+}
+.structured-layout > .page-outline[data-strip] .page-outline-float {
+  inline-size: calc(var(--colab-outline-pinned-width) + 2 * var(--tmt-ui-space-l));
+}
+.structured-layout:has(> .page-outline[data-strip]) > .structured-page-stage {
+  grid-column: 4;
+  grid-row: 1;
+}
+.structured-layout:has(> .page-outline:is([data-strip], [data-inline-pinned]))
+  > .structured-page-stage {
+  width: 100%;
+}
+.workspace:has(.structured-layout > .page-outline:is([data-strip], [data-inline-pinned]))
+  > .page-mobile-title {
   padding-inline: calc(
-      var(--tmt-ui-header-padding-inline) + var(--colab-block-inset) + var(--colab-title-centre)
+      var(--colab-wide-track-start) + var(--colab-block-inset) + var(--colab-wide-slack)
     )
-    calc(var(--colab-lane) + 92px + var(--colab-title-centre));
+    calc(var(--colab-wide-end) + var(--colab-wide-slack));
 }
 /* The mounted desktop page has one column for blocks and its title. The working track
-   keeps an equal gap next to the collapsed menu lane and outline strip. */
+   starts after the left outline and leaves the right Comment lane clear. */
 @media (min-width: 901px) {
   .tmt-ui-shell:has(.structured-layout > .structured-page-stage[data-shell-content-column]) {
     --colab-column-max: 960px;
@@ -2805,33 +2818,18 @@ p.question-history,
   ) {
     --colab-outline-width: 34px;
   }
-  /* Beside the strip the track starts where it did beside the old wide-screen pill (an 80px lane),
-     so the column stays put as the navigation moves into the bar (#7026); the column's own work
-     (#6993) owns that start. */
-  .tmt-ui-shell:has(.structured-layout > .page-outline[data-strip]) {
-    --colab-outline-strip-width: 40px;
-    --colab-track-start: calc(80px + var(--colab-outline-gap));
-    --colab-track-end: calc(
-      var(--colab-layout-end) + var(--colab-outline-strip-width) + var(--colab-outline-gap)
-    );
-  }
-  .tmt-ui-shell:has(.structured-layout > .page-outline[data-inline-pinned]) {
-    --colab-track-start: calc(80px + var(--colab-outline-gap));
-    --colab-track-end: calc(
-      var(--colab-layout-end) + var(--colab-outline-pinned-width) + var(--colab-outline-gap)
-    );
-  }
-  .structured-layout:has(> .page-outline[data-strip]):has(
-      > .structured-page-stage[data-shell-content-column]
+  .tmt-ui-shell
+    .workspace:has(.structured-layout > .structured-page-stage[data-shell-content-column]):has(
+      .structured-layout > .page-outline:is([data-strip], [data-inline-pinned])
     ) {
-    grid-template-columns: minmax(0, 1fr) var(--colab-outline-strip-width, 40px);
-    margin-inline-start: var(--colab-track-start, var(--tmt-ui-header-padding-inline));
-  }
-  .structured-layout:has(> .page-outline[data-inline-pinned]):has(
-      > .structured-page-stage[data-shell-content-column]
-    ) {
-    grid-template-columns: minmax(0, 1fr) var(--colab-outline-pinned-width);
-    margin-inline-start: var(--colab-track-start, var(--tmt-ui-header-padding-inline));
+    --colab-wide-start: calc(80px + var(--colab-outline-gap));
+    --colab-wide-track-start: calc(
+      var(--colab-wide-start) + var(--colab-wide-outline-width) + var(--colab-outline-gap)
+    );
+    --colab-column-slack: var(--colab-wide-slack);
+    --colab-column-title-start: calc(
+      var(--colab-wide-track-start) + var(--colab-wide-slack) + var(--colab-block-inset)
+    );
   }
   .tmt-ui-shell
     .structured-layout:has(> .structured-page-stage[data-shell-content-column])
@@ -2873,27 +2871,33 @@ p.question-history,
     block-size: auto;
   }
 }
+.html-outline:has(> .page-outline:is([data-strip], [data-inline-pinned])) {
+  /* The iframe centres its 1280px column before the end marker lane. Keep the outline immediately
+     outside that column, including when the frame has room for the full pinned outline. */
+  inset-inline: auto calc(100% - (100% - var(--colab-lane) - 1280px) / 2);
+}
 .html-outline:has(> .page-outline[data-strip]) {
-  /* The strip takes the frame's end, over the marker lane a framed page leaves empty: that page's
-     markers stand right after its column, in the gutter the strip would otherwise cover (#7064). */
-  inset: 0 0 0 auto;
-  /* The strip starts under the bar, so it never needs the compact menu's place over the title band;
-     at the page's level the side rail and its panel stay above its lower bars (#7026). */
-  z-index: 2;
-  width: var(--colab-outline-strip);
+  inset-inline: min(
+      var(--tmt-ui-space-l),
+      (100% - var(--colab-lane) - 1280px) / 2 - var(--colab-outline-strip)
+    )
+    auto;
 }
 .html-outline .page-outline[data-strip] {
-  width: auto;
+  width: var(--colab-outline-strip);
   max-width: none;
   padding-inline: 0;
   background: none;
 }
+.html-outline .page-outline[data-inline-pinned] {
+  background: transparent;
+}
 .html-outline .page-outline-strip {
-  /* Beside the side rail (#7026) the strip gives up 4px of its outer gap, so at 1440 it still fits
-     beside the intact 1280px column and its markers; its counts take the narrower end padding. */
   width: var(--colab-outline-strip);
-  padding-inline-end: 6px;
   background: var(--tmt-ui-surface-sheet);
+}
+.html-outline .page-outline-bar:not([data-level='3']) {
+  width: 16px;
 }
 /* Plain headings still need a visible tick on the page-themed sheet. */
 .html-outline .page-outline-bar[data-plain] {
