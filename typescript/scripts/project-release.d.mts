@@ -29,6 +29,7 @@ export interface Project {
   releasedId: string;
   options: Record<string, string>;
   pages: number;
+  totalItems: number;
   items: Map<string, ProjectItem>;
 }
 export interface Change extends IssueEvidence {
@@ -43,9 +44,8 @@ export interface Plan {
   changes: Change[];
 }
 export interface Api {
-  counts: { graphql: number; rest: number };
+  counts: { graphql: number };
   points: { cost: number; remaining: number | null };
-  rest(path: string): unknown;
   graphql(query: string): unknown;
   reserve(requests: number): void;
 }
@@ -67,32 +67,37 @@ export interface Closing {
   prs: Map<string, ClosingPr>;
 }
 export interface GitEvidence {
-  validateTags(tags: string[]): void;
   paths(sha: string): string[];
   containingTags(sha: string): Set<string>;
 }
 export interface Reconciliation {
   dryRun: boolean;
-  releases: string[];
   issues: number;
+  projectItems: number;
+  recordedIssues: number;
   rows: Change[];
   changed: Change[];
   requests: Api['counts'];
   points: Api['points'];
 }
 export const PROJECT_ID: string;
-export const LIMITS: { graphql: number; rest: number; pages: number; prs: number; batch: number };
+export const LIMITS: {
+  graphql: number;
+  projectItems: number;
+  closingPages: number;
+  prs: number;
+  batch: number;
+  releaseBatches: number;
+};
 export function releaseIdentity(
   tag: string
 ): { product: string; version: string; label: string } | undefined;
 export function githubApi(options: {
   appToken?: string;
-  readToken?: string;
   repository: string;
   sleep?: (milliseconds: number) => void;
   spawn?: typeof import('node:child_process').spawnSync;
 }): Api;
-export function readReleases(api: Api): Release[];
 export function readProject(api: Api, projectId?: string): Project;
 export function readClosingPrs(api: Api, items: ProjectItem[], repository: string): Closing;
 export function gitEvidence(options?: {
@@ -107,7 +112,7 @@ export function affectedProducts(
 export function deriveEvidence(
   items: ProjectItem[],
   closing: Closing,
-  releases: Release[],
+  lookup: (tags: string[]) => (number | null)[],
   git: GitEvidence,
   map: ComponentMap,
   workspace?: CargoWorkspace
