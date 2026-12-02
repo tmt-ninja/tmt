@@ -65,6 +65,15 @@ it('derives the pinned inline outline room rule and self-scroll math from named 
   expect(pinnedOutlineFits(1600 - SIDE_RAIL_WIDTH - SIDE_PANEL_WIDTH, 'structured-shell')).toBe(
     true,
   );
+  // Next to the right panel, the outline yields only after the reading width reaches 560px.
+  expect(pinnedOutlineMinWidth('structured-with-panel')).toBe(956);
+  expect(pinnedOutlineMinWidth('html-with-panel')).toBe(876);
+  for (const kind of ['structured-with-panel', 'html-with-panel'] as const) {
+    expect(pinnedOutlineFits(pinnedOutlineMinWidth(kind), kind)).toBe(true);
+    expect(pinnedOutlineFits(pinnedOutlineMinWidth(kind) - 1, kind)).toBe(false);
+    expect(pinnedOutlineFits(1440 - SIDE_RAIL_WIDTH - SIDE_PANEL_WIDTH, kind)).toBe(true);
+    expect(pinnedOutlineFits(1280 - SIDE_RAIL_WIDTH - SIDE_PANEL_WIDTH, kind)).toBe(false);
+  }
   // 1024 and phone widths drop to the strip.
   expect(pinnedOutlineFits(1024 - SIDE_RAIL_WIDTH, 'structured-shell')).toBe(false);
   expect(pinnedOutlineFits(390, 'structured-shell')).toBe(false);

@@ -2777,29 +2777,35 @@ function OpenPage({
       },
     };
   }, []);
-  const [htmlOutlineFits, setHtmlOutlineFits] = useState(false);
+  const [htmlCanvasWidth, setHtmlCanvasWidth] = useState(0);
   const [structuredPinFits, setStructuredPinFits] = useState(false);
   useEffect(() => {
     const node = workspace.current;
     if (!node) return;
-    const kind = embedded ? 'structured-embedded' : 'structured-shell';
+    const kind = embedded
+      ? 'structured-embedded'
+      : wideOutline && sidePanelOpen
+        ? 'structured-with-panel'
+        : 'structured-shell';
     const measure = () => setStructuredPinFits(pinnedOutlineFits(node.clientWidth, kind));
     const observer = new ResizeObserver(measure);
     observer.observe(node);
     measure();
     return () => observer.disconnect();
-  }, [embedded]);
+  }, [embedded, sidePanelOpen, wideOutline]);
   useEffect(() => {
     const canvas = host.current?.parentElement;
     if (!canvas) return;
     // Measure the canvas, which does not shrink when the frame makes room for the outline.
-    const measure = () => setHtmlOutlineFits(wideOutline && canvas.clientWidth >= 1200);
+    const measure = () => setHtmlCanvasWidth(canvas.clientWidth);
     const observer = new ResizeObserver(measure);
     observer.observe(canvas);
     measure();
     return () => observer.disconnect();
-  }, [host, wideOutline]);
-  const htmlOutlineAtEdge = railCollapsed && view.layout === 'column' && htmlOutlineFits;
+  }, [host]);
+  const htmlOutlineAtEdge = railCollapsed && view.layout === 'column' && wideOutline;
+  const htmlStripFits = htmlOutlineAtEdge && htmlCanvasWidth >= 1200;
+  const htmlPinnedNextToPanel = htmlOutlineAtEdge && sidePanelOpen;
   // Resolving hides the margin marker; Reopen restores it. Resolved history stays in Comments.
   // A reply or a status change elsewhere leaves this list as it was, so the document is not told
   // to highlight again.
@@ -3899,19 +3905,19 @@ function OpenPage({
             </ul>
           )}
           {!design && view.pageType !== 'blocks' && hasHtmlOutline && (
-            <div
-              ref={htmlOutline}
-              className="html-outline"
-              data-theme={pageScheme}
-              data-compact={!htmlOutlineAtEdge || undefined}
-            >
+            <div ref={htmlOutline} className="html-outline" data-theme={pageScheme}>
               <PageOutline
                 headings={htmlHeadings}
                 locate={locateHtmlHeading}
                 compact
                 sections={htmlSections}
-                collapsedRail={htmlOutlineAtEdge}
-                inlinePinFits={htmlOutlineAtEdge}
+                collapsedRail={htmlStripFits}
+                stripWhenPinned={htmlPinnedNextToPanel}
+                inlinePinFits={
+                  htmlPinnedNextToPanel
+                    ? pinnedOutlineFits(htmlCanvasWidth, 'html-with-panel')
+                    : htmlStripFits
+                }
                 waiting={waitingQuestions.size}
               />
             </div>

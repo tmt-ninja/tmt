@@ -492,7 +492,7 @@ body:has(.needs-you-header-menu):not(:has(.tmt-ui-shell)) {
   pointer-events: auto;
   background: var(--tmt-ui-surface-sheet);
 }
-.html-outline[data-compact] .page-outline {
+.html-outline .page-outline[data-compact] {
   width: max-content;
   max-width: 188px;
   padding: var(--tmt-ui-space-s);
@@ -542,7 +542,7 @@ body:has(.needs-you-header-menu):not(:has(.tmt-ui-shell)) {
       opacity: 0;
     }
   }
-  .html-outline[data-compact] .page-outline {
+  .html-outline .page-outline[data-compact] {
     align-items: flex-end;
     width: auto;
     max-width: none;
@@ -550,14 +550,14 @@ body:has(.needs-you-header-menu):not(:has(.tmt-ui-shell)) {
     background: transparent;
     pointer-events: none;
   }
-  .html-outline[data-compact] .page-outline-toggle {
+  .html-outline .page-outline[data-compact] .page-outline-toggle {
     width: 34px;
     min-height: 34px;
     justify-content: center;
     background: var(--tmt-ui-surface-sheet);
     pointer-events: auto;
   }
-  .html-outline[data-compact] .page-outline-list {
+  .html-outline .page-outline[data-compact] .page-outline-list {
     position: absolute;
     top: calc(var(--tmt-ui-space-l) + 34px + var(--tmt-ui-space-xs));
     inset-inline-end: 6px;
@@ -576,11 +576,11 @@ body:has(.needs-you-header-menu):not(:has(.tmt-ui-shell)) {
     box-shadow: var(--tmt-ui-shadow-overlay);
     pointer-events: auto;
   }
-  .html-outline[data-compact] .page-outline-desktop,
-  .html-outline[data-compact] .page-outline-chevron {
+  .html-outline .page-outline[data-compact] .page-outline-desktop,
+  .html-outline .page-outline[data-compact] .page-outline-chevron {
     display: none;
   }
-  .html-outline[data-compact] .page-outline-icon {
+  .html-outline .page-outline[data-compact] .page-outline-icon {
     display: block;
   }
 }
@@ -597,7 +597,7 @@ body:has(.needs-you-header-menu):not(:has(.tmt-ui-shell)) {
   .html-outline .page-outline {
     position: static;
   }
-  .html-outline[data-compact] .page-outline {
+  .html-outline .page-outline[data-compact] {
     width: auto;
     max-width: none;
     padding: 0 var(--tmt-ui-header-padding-inline);

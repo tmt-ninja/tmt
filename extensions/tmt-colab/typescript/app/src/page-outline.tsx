@@ -17,6 +17,7 @@ export function PageOutline({
   sections,
   sectionCounts,
   collapsedRail = false,
+  stripWhenPinned = false,
   inlinePinFits = false,
   waiting = 0,
 }: {
@@ -30,8 +31,10 @@ export function PageOutline({
    * cap still draw a plain bar and `done/total` without computed-state colour. */
   sectionCounts?: readonly OutlineSectionCount[];
   /** The shell around the page has its side menu collapsed (#6833): on a wide screen the outline is
-   * a strip of bars at the right edge that floats the whole list while a pointer is over it. */
+   * a strip of bars that floats the whole list while a pointer is over it. */
   collapsedRail?: boolean;
+  /** Keep a saved pin on the strip when the right panel squeezes a framed reading column. */
+  stripWhenPinned?: boolean;
   /** Whether the container has room beside the content and marker lane for a pinned inline column
    * (#7108). When false, a pinned outline falls back to the strip without losing the pin preference. */
   inlinePinFits?: boolean;
@@ -43,7 +46,6 @@ export function PageOutline({
   const hasSections = Boolean(sections?.length || sectionCounts?.length);
   const phone = useMedia('(max-width: 640px)');
   const wide = useMedia('(min-width: 901px)');
-  const strip = collapsedRail && wide;
   const [floating, setFloating] = useState(false);
   // A pinned panel (#6997) stays open until it is unpinned: a pointer leaving, a click outside and a
   // jump to a section leave it. The choice is remembered for the next page.
@@ -54,6 +56,7 @@ export function PageOutline({
       return false;
     }
   });
+  const strip = wide && (collapsedRail || (pinned && stripWhenPinned));
   const pin = (next: boolean) => {
     setPinned(next);
     try {
@@ -512,7 +515,12 @@ export function PageOutline({
     );
   }
   return (
-    <nav className="page-outline" aria-label={text.pageOutline} ref={nav}>
+    <nav
+      className="page-outline"
+      data-compact={compact || undefined}
+      aria-label={text.pageOutline}
+      ref={nav}
+    >
       <button
         ref={toggle}
         type="button"

@@ -1815,12 +1815,15 @@ for (const width of [1440, 1280] as const)
       });
     }
 
-    // Opening Chat at 1440 or 1280 drops the pinned outline to the strip without losing the pin;
-    // closing Chat restores the inline column.
+    // Chat leaves enough reading width at 1440, but at 1280 the pin falls back to the strip.
     const chatButton = page.locator('.tmt-side-rail').getByRole('button', { name: /^Chat/ });
     await chatButton.click();
-    await expect(outline).toHaveAttribute('data-strip', '');
-    await expect(outline).not.toHaveAttribute('data-inline-pinned');
+    if (width === 1280) {
+      await expect(outline).toHaveAttribute('data-strip', '');
+      await expect(outline).not.toHaveAttribute('data-inline-pinned');
+    } else {
+      await expect(outline).toHaveAttribute('data-inline-pinned', '');
+    }
     expect(await page.evaluate(() => localStorage.getItem('tmt:colab:outline-pin'))).toBe('pinned');
     await chatButton.click();
     await expect(outline).toHaveAttribute('data-inline-pinned', '');
@@ -2082,6 +2085,100 @@ test('the wide HTML outline stays at the shell edge and clears the framed column
   await expect(page.locator('html')).not.toHaveAttribute('data-fixture-resize-observer-loop');
 });
 
+for (const kind of ['blocks', 'html'] as const) {
+  test(`the pinned ${kind} outline shares space with Chat and Comments down to a 560px reading column`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1920, height: 900 });
+    await page.emulateMedia({ colorScheme: 'light', reducedMotion: 'reduce' });
+    await page.goto('/');
+    if (kind === 'blocks') {
+      await run(page, 'mount', { structuredOutline: true, structuredKind: 'table' });
+    } else {
+      await run(page, 'mount');
+      await run(page, 'setLayout', { layout: 'column' });
+      await run(
+        page,
+        'authored',
+        '<h2>Overview</h2><p>Leave room for the outline and the panel.</p><h2>Decisions</h2><h2>Next steps</h2>',
+      );
+    }
+    const frame = page.frameLocator('#ask-page-fixture iframe');
+    const outline = page.getByRole('navigation', { name: 'Page outline' });
+    const strip = outline.locator('.page-outline-strip');
+    const rail = page.locator('.tmt-side-rail');
+    const panel = page.locator('.tmt-side-panel:not([hidden])');
+    const contentBox = async () => {
+      if (kind === 'html') {
+        const box = (await frame
+          .getByRole('heading', { name: 'Overview', exact: true })
+          .boundingBox())!;
+        return { left: box.x, right: box.x + box.width, width: box.width };
+      }
+      return page.locator('.structured-page-stage .tmt-block-doc-body').evaluate((node) => {
+        const box = node.getBoundingClientRect();
+        const css = getComputedStyle(node);
+        const left = box.left + parseFloat(css.paddingLeft);
+        const right = box.right - parseFloat(css.paddingRight);
+        return { left, right, width: right - left };
+      });
+    };
+    await strip.hover();
+    await outline.getByRole('button', { name: 'Pin outline', exact: true }).click();
+    await expect(outline).toHaveAttribute('data-inline-pinned', '');
+    await rail.getByRole('button', { name: /^Chat/ }).click();
+    await expect(page.getByTestId('chat-panel')).toBeVisible();
+
+    const boundary = kind === 'blocks' ? 1396 : 1316;
+    const check = async (width: number, pinned: boolean, expectedWidth?: number) => {
+      await page.setViewportSize({ width, height: 900 });
+      await expect(panel).toBeVisible();
+      await expect(outline).toHaveAttribute('data-pinned', '');
+      if (pinned) await expect(outline).toHaveAttribute('data-inline-pinned', '');
+      else {
+        await expect(outline).not.toHaveAttribute('data-inline-pinned');
+        await expect(strip).toBeVisible();
+      }
+      const left = (await (pinned ? outline : strip).boundingBox())!;
+      const right = (await panel.boundingBox())!;
+      expect(left.x).toBe(16);
+      expect(left.width).toBe(pinned ? 240 : kind === 'blocks' ? 40 : 36);
+      expect(right.x).toBe(width - 440);
+      const reading = await contentBox();
+      expect(reading.left - (left.x + left.width)).toBeGreaterThanOrEqual(16);
+      expect(right.x - reading.right).toBeGreaterThanOrEqual(16);
+      expect(reading.width).toBeGreaterThanOrEqual(560);
+      if (expectedWidth !== undefined) expect(reading.width).toBe(expectedWidth);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
+      if (kind === 'html') {
+        expect(await frame.locator('html').evaluate((node) => node.scrollWidth)).toBe(
+          await frame.locator('html').evaluate((node) => node.clientWidth),
+        );
+      }
+      expect(await page.evaluate(() => localStorage.getItem('tmt:colab:outline-pin'))).toBe(
+        'pinned',
+      );
+      if (process.env.COLAB_CAPTURE_DIR && [1280, 1440, 1920].includes(width)) {
+        await page.screenshot({
+          path: `${process.env.COLAB_CAPTURE_DIR}/pin-chat-${kind}-${width}.png`,
+        });
+      }
+    };
+    await check(1920, true, kind === 'blocks' ? 876 : 1164);
+    await check(1440, true, kind === 'blocks' ? 604 : 684);
+    await check(boundary, true, 560);
+    await check(boundary - 1, false);
+    await check(1280, false);
+    await check(1440, true, kind === 'blocks' ? 604 : 684);
+    await rail.getByRole('button', { name: /^Comments/ }).click();
+    await expect(panel.getByRole('tab', { name: 'Comments' })).toHaveAttribute(
+      'aria-selected',
+      'true',
+    );
+    await check(1440, true, kind === 'blocks' ? 604 : 684);
+  });
+}
+
 // A wide HTML column leaves a gutter for the outline. A full page uses the compact trigger.
 test('HTML outline uses the strip beside a column page and takes no width from a full page', async ({
   page,
@@ -2155,7 +2252,7 @@ test('HTML compact outline sits at the right edge below the bar and never covers
   // 1440px with side panel (Chat) open: compact trigger sits at the right edge below the bar.
   await (await pageAction(page.locator('#ask-page-fixture'), 'Chat')).click();
   await expect(page.locator('.tmt-side-panel:not([hidden])')).toBeVisible();
-  await expect(page.locator('.html-outline[data-compact]')).toBeVisible();
+  await expect(page.locator('.html-outline .page-outline[data-compact]')).toBeVisible();
   const panelAt1440 = await assertBelowBarAndClear(toggle, frame);
   if (process.env.COLAB_CAPTURE_DIR) {
     await page.screenshot({
@@ -2194,7 +2291,7 @@ test('HTML compact outline sits at the right edge below the bar and never covers
   }
   await expect(page.locator('.tmt-side-panel:not([hidden])')).toHaveCount(0);
   await page.setViewportSize({ width: 1024, height: 900 });
-  await expect(page.locator('.html-outline[data-compact]')).toBeVisible();
+  await expect(page.locator('.html-outline .page-outline[data-compact]')).toBeVisible();
   const at1024 = await assertBelowBarAndClear(toggle, frame);
   if (process.env.COLAB_CAPTURE_DIR) {
     await page.screenshot({

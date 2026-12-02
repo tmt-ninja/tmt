@@ -164,7 +164,16 @@ export const OUTLINE_MIN_CONTENT = 640;
 /** Right-edge clearance reserved for the comment marker lane plus its outer pad. */
 export const OUTLINE_LAYOUT_END = FRAME_MARKER_LANE + OUTLINE_LAYOUT_END_PAD;
 
-export type PinnedOutlineKind = 'structured-shell' | 'structured-embedded';
+const OUTLINE_SCREEN_INSET = 16;
+const OUTLINE_MIN_READING_WIDTH = 560;
+const STRUCTURED_READING_INSET = 56;
+const FRAME_READING_GUTTER = 16;
+
+export type PinnedOutlineKind =
+  | 'structured-shell'
+  | 'structured-embedded'
+  | 'structured-with-panel'
+  | 'html-with-panel';
 
 /**
  * Minimum workspace width (inside the shell, after the side rail and any open panel) needed to show
@@ -172,6 +181,17 @@ export type PinnedOutlineKind = 'structured-shell' | 'structured-embedded';
  * (#7108).
  */
 export function pinnedOutlineMinWidth(kind: PinnedOutlineKind): number {
+  if (kind === 'structured-with-panel' || kind === 'html-with-panel') {
+    // The side panel is already excluded from the measured workspace. Preserve the left gap,
+    // reading width, and the renderer's separate annotation lane and right gutter.
+    const readingInsets =
+      kind === 'structured-with-panel'
+        ? STRUCTURED_READING_INSET + FRAME_MARKER_LANE + OUTLINE_LAYOUT_END
+        : FRAME_MARKER_LANE + FRAME_READING_GUTTER;
+    return (
+      OUTLINE_SCREEN_INSET * 2 + OUTLINE_PINNED_COLUMN + OUTLINE_MIN_READING_WIDTH + readingInsets
+    );
+  }
   const trackStart =
     kind === 'structured-shell'
       ? OUTLINE_SHELL_START_LANE + OUTLINE_GAP
