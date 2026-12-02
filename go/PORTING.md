@@ -2202,9 +2202,17 @@ remove or keep (lead final gap review).
   identity. Native `bind_with_origin` still reconciles before any
   retirement or promotion. The saved-identity slice leaves that
   lifetime transition open. Generated names skip pre-bind reconciliation.
-- [ ] `CLI-29b2` follow-up: ordinary `add` of an existing name
+- [x] `CLI-29b2` follow-up: ordinary tmux `add` of an existing saved name
   (`binding_command.rs::operation` → `bind_identity_with_creation`).
-  Guarded `add --expect` uses the separate native `bind_guarded` operation.
+  Reuse the frozen name and binding verification after target and legacy
+  preflight. `TestOrdinaryAddReconcilesPriorBindingMatchesNative` pins
+  active touch and lost or marker-mismatch detach surviving a later
+  refusal, unknown evidence, and exact rebind with an empty or legacy
+  destination marker. Guarded `add --expect` uses native's separate
+  `bind_guarded` operation.
+- [ ] `CLI-29b2` follow-up: ordinary `add` of a temporary identity.
+  Native reconciles before any retirement or promotion. The
+  saved-identity slice leaves that lifetime transition open.
 - [ ] `CLI-29b2` follow-up: `name` of an existing identity when
   `name_auto_identity` does not take the request. The fallback is
   `bind_identity_with_creation` and still needs the separate write.

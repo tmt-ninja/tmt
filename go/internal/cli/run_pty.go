@@ -330,7 +330,7 @@ func (b bindingCLI) bindPTY(ctx context.Context, root home.Root, evidence pty.Me
 		PID: evidence.Supervisor.PID, StartTime: evidence.Supervisor.StartIdentity}
 	snapshot := selected.resume
 	resumePrior := snapshot != nil && snapshot.PriorBinding != nil
-	namedSaved := selected.namedRun && existing.identity != nil && existing.identity.Lifetime == core.LifetimeSaved
+	namedSaved := selected.reconcileSavedName && existing.identity != nil && existing.identity.Lifetime == core.LifetimeSaved
 	if !evidence.Relaunching && (resumePrior || namedSaved && existing.binding != nil) {
 		fresh, err := pty.ObserveMemberCaller(ctx, root, evidence.PaneID, evidence.Socket, os.Getpid())
 		if err != nil || fresh == nil || fresh.Relaunching || fresh.Supervisor != evidence.Supervisor ||
@@ -346,11 +346,11 @@ func (b bindingCLI) bindPTY(ctx context.Context, root home.Root, evidence pty.Me
 		}
 	}
 	if namedSaved && !evidence.Relaunching {
-		selected, err = b.reconcileNamedRunBinding(ctx, root, selected, existing)
+		selected, err = b.reconcileSavedNameBinding(ctx, root, selected, existing)
 		if err != nil {
 			return bindingEntry{}, bindingRejected(err)
 		}
-		existing = *selected.namedRunEntry
+		existing = *selected.savedNameEntry
 	}
 	var expected *core.BindingID
 	if evidence.Relaunching {

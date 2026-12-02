@@ -219,7 +219,7 @@ func (app application) runProvider(ctx context.Context, root home.Root, inv invo
 	defer app.finishObservedRun(ctx, root, member == nil, plan.closeStore, stderr,
 		"could not close launch state cleanly; inspect identity status before retrying")
 	bindings.store, bindings.root = store, root
-	plan.binding.namedRun = true
+	plan.binding.reconcileSavedName = true
 	var entry bindingEntry
 	if member == nil {
 		entry, failure = bindings.bind(ctx, claim.pane, claim, plan.binding)

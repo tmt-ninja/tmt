@@ -29,21 +29,21 @@ import (
 const bindingLeaseMs = 10_000
 
 type bindingSelection struct {
-	name           core.ValidatedName
-	id             core.IdentityID
-	save           bool
-	autoNamed      bool
-	renameAuto     bool
-	namedRun       bool
-	namedRunEntry  *bindingEntry
-	resume         *core.ResumeSnapshot
-	freshResume    *core.ResumeSnapshot
-	agyStart       *core.ResumeSnapshot
-	resumePlan     core.ResumePlan
-	frozen         *tmux.PaneSnapshot
-	guardedName    bool
-	explicitLegacy bool
-	orphan         *orphanBindingRecovery
+	name               core.ValidatedName
+	id                 core.IdentityID
+	save               bool
+	autoNamed          bool
+	renameAuto         bool
+	reconcileSavedName bool
+	savedNameEntry     *bindingEntry
+	resume             *core.ResumeSnapshot
+	freshResume        *core.ResumeSnapshot
+	agyStart           *core.ResumeSnapshot
+	resumePlan         core.ResumePlan
+	frozen             *tmux.PaneSnapshot
+	guardedName        bool
+	explicitLegacy     bool
+	orphan             *orphanBindingRecovery
 	// moving is native move_identity (binding/operations.rs:262): the old
 	// agent incarnation a verified stop ended, whose binding may still be
 	// active on another pane and is replaced by this one.
@@ -91,7 +91,8 @@ func (b bindingCLI) bindCommand(ctx context.Context, inv invocation) output.Repo
 	// Only ordinary, user-directed add and name can claim legacy metadata.
 	// Guarded add is dispatched before bindCommand. Run, resume, restore and
 	// marked use the default refusal below.
-	selection.explicitLegacy = inv.path[0] == "add" && !inv.has("expect") || inv.path[0] == "name"
+	selection.reconcileSavedName = inv.path[0] == "add" && !inv.has("expect")
+	selection.explicitLegacy = selection.reconcileSavedName || inv.path[0] == "name"
 	entry, failure := b.bind(ctx, ref, caller, selection)
 	if failure != nil {
 		return failure
@@ -182,7 +183,7 @@ func (b bindingCLI) bind(ctx context.Context, ref ports.PaneRef, caller callerCl
 			return bindingEntry{}, bindingFailure("NAME_ALREADY_ACTIVE", "Name is already active on another pane.", 5)
 		}
 	}
-	if selected.namedRun {
+	if selected.reconcileSavedName {
 		var prior bindingEntry
 		err = b.store.Read(ctx, func(tx ports.StoreTx) error {
 			var err error
@@ -192,12 +193,12 @@ func (b bindingCLI) bind(ctx context.Context, ref ports.PaneRef, caller callerCl
 		if err != nil {
 			return bindingEntry{}, bindingRejected(err)
 		}
-		selected, err = b.reconcileNamedRunBinding(ctx, b.root, selected, prior)
+		selected, err = b.reconcileSavedNameBinding(ctx, b.root, selected, prior)
 		if err != nil {
 			return bindingEntry{}, bindingRejected(err)
 		}
 	}
-	recheckDestination := selected.namedRunEntry != nil
+	recheckDestination := selected.savedNameEntry != nil
 	if snapshot := selected.resume; snapshot != nil && snapshot.PriorBinding != nil {
 		selected.resume, err = b.reconcilePriorBinding(ctx, selected, snapshot, b.probePriorBinding(ctx, b.root, *snapshot.PriorBinding))
 		if err != nil {
@@ -490,11 +491,11 @@ func (b bindingCLI) reconcilePriorBinding(ctx context.Context, selection binding
 	return &successor, nil
 }
 
-func (b bindingCLI) reconcileNamedRunBinding(ctx context.Context, root home.Root, selection bindingSelection, prior bindingEntry) (bindingSelection, error) {
+func (b bindingCLI) reconcileSavedNameBinding(ctx context.Context, root home.Root, selection bindingSelection, prior bindingEntry) (bindingSelection, error) {
 	if prior.identity == nil || prior.identity.Lifetime != core.LifetimeSaved {
 		return selection, nil
 	}
-	selection.namedRunEntry = &prior
+	selection.savedNameEntry = &prior
 	if prior.binding == nil {
 		return selection, nil
 	}
@@ -502,7 +503,7 @@ func (b bindingCLI) reconcileNamedRunBinding(ctx context.Context, root home.Root
 	if err != nil {
 		return bindingSelection{}, err
 	}
-	selection.namedRunEntry = &current
+	selection.savedNameEntry = &current
 	return selection, nil
 }
 
@@ -568,12 +569,12 @@ func (b bindingCLI) probePriorBinding(ctx context.Context, root home.Root, old c
 }
 
 func verifyBindingLaunchSelection(tx ports.StoreTx, selected bindingSelection) error {
-	if selected.namedRunEntry != nil {
+	if selected.savedNameEntry != nil {
 		current, err := readBindingSelection(tx, selected)
 		if err != nil {
 			return err
 		}
-		if !sameBindingEntryForCLI(*selected.namedRunEntry, current) {
+		if !sameBindingEntryForCLI(*selected.savedNameEntry, current) {
 			return bindingUnverified()
 		}
 	}
