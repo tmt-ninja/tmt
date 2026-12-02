@@ -2530,8 +2530,17 @@ remove or keep (lead final gap review).
   Trace the first PreInvocation from a recorded plain runtime and later
   independent callbacks that match a retained owner after SessionStart.
   Reuse the exact current binding and runtime proof without inferring scope.
-- [ ] `CLI-30` Compose `api` over its stdio server and typed operations.
-  Handoff. API is delegated to go-4. Use that section for pending wire operations and keep CLI registration shared.
+- [ ] `CLI-30` Compose `api` over its stdio server and typed operations (go-3 from 12-03).
+  All 60 operations of native `api.rs` are registered in Go. Batch A (12-03):
+  the ten `typescript/test/native/api.test.ts` cases that the TS-parity
+  manifest lacked pass as paired native/Go tests in
+  `internal/adapters/api/api_native_parity_test.go` (outside `internal/cli`,
+  whose nativecompat run is near its time budget), with no Go change needed.
+  Batch B, scoped separately: an admission and response audit against native
+  decode for the operations with no TS coverage (terminal.*, keptReplies.*,
+  user.*, identity.stop/remove, rooms.retire, skills.list, shell.run,
+  drivers.models, digest.wakeTurns, consumption.limits/retired,
+  requests.sendNow). The go-4 section keeps the earlier API handoff.
 - [x] `CLI-32` Compose durable `room send` and `room broadcast` over the frozen roster and immutable receipt.
 - [ ] `CLI-33` Compose `orch` jobs, plans, previews, lead and route mutations, retained talks and focus with go-4.
   Handoff. Orchestration CLI is delegated to go-4. Consume only approved shared dispatch and identity seams from this CLI section.

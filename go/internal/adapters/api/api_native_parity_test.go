@@ -1,0 +1,713 @@
+package api
+
+import (
+	"context"
+	"crypto/rand"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"reflect"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/tmt-ninja/tmt/go/internal/flavor"
+	"github.com/tmt-ninja/tmt/go/internal/home"
+	"github.com/tmt-ninja/tmt/go/internal/ports"
+	"github.com/tmt-ninja/tmt/go/test/clitest"
+	"github.com/tmt-ninja/tmt/go/test/tmuxtest"
+)
+
+// Paired ports of typescript/test/native/api.test.ts cases. Each subtest
+// runs the unchanged assertions on tmt-go and, with TMT_GO_PARITY_NATIVE, on
+// main-derived native tmt, in a private sandbox like cli-process.ts
+// withSandbox, with a task-owned tmux tripwire first on PATH.
+
+type apiRuntime struct{ name, executable, homeKey, database string }
+
+type apiWorld struct {
+	t        *testing.T
+	ctx      context.Context
+	rt       apiRuntime
+	sandbox  string
+	root     string // sandbox.globalDir
+	database string
+	tripwire string
+	env      map[string]string
+}
+
+func forEachAPIRuntime(t *testing.T, test func(t *testing.T, w *apiWorld)) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), 90*time.Second)
+	t.Cleanup(cancel)
+	core := filepath.Join(t.TempDir(), flavor.Binary)
+	args := []string{"-o", core}
+	if flavor.NativeCompatible {
+		args = append(args, "-tags", "nativecompat")
+	}
+	if body, err := clitest.FixtureBuild(ctx, append(args, "../../../cmd/tmt-go")...).CombinedOutput(); err != nil {
+		t.Fatalf("build private Core: %v\n%s", err, body)
+	}
+	for _, rt := range []apiRuntime{
+		{"go", core, flavor.EnvHome, home.DatabaseName},
+		{"native", os.Getenv("TMT_GO_PARITY_NATIVE"), "TMT_HOME", "tmt.db"},
+	} {
+		t.Run(rt.name, func(t *testing.T) {
+			if rt.executable == "" {
+				t.Skip("set TMT_GO_PARITY_NATIVE to a rebuilt native tmt")
+			}
+			sandbox := t.TempDir()
+			// clitest refuses the default XDG_CONFIG_HOME/tmt root that
+			// cli-process.ts uses as globalDir, so the root is explicit.
+			root := filepath.Join(sandbox, "state")
+			tripwireDir := filepath.Join(sandbox, "task-owned-tripwire")
+			homeDir := filepath.Join(sandbox, "home")
+			for _, dir := range []string{tripwireDir, homeDir} {
+				if err := os.Mkdir(dir, 0700); err != nil {
+					t.Fatal(err)
+				}
+			}
+			script := "#!/bin/sh\nprintf \"%s\\n\" \"$*\" >> \"$TMT_TEST_TMUX_LOG\"\nexit 97\n"
+			if err := os.WriteFile(filepath.Join(tripwireDir, "tmux"), []byte(script), 0700); err != nil {
+				t.Fatal(err)
+			}
+			w := &apiWorld{t: t, ctx: ctx, rt: rt, sandbox: sandbox, root: root,
+				database: filepath.Join(root, rt.database), tripwire: filepath.Join(sandbox, "tmux-invocations.log"),
+				env: map[string]string{
+					"HOME": homeDir, "XDG_CONFIG_HOME": filepath.Join(sandbox, "config"), rt.homeKey: root,
+					"CODEX_HOME": filepath.Join(homeDir, ".codex"), "TMT_AGENT": "1", "SHELL": "/bin/sh",
+					"PATH": tripwireDir + ":" + clitest.ToolPath, "TMT_TEST_TMUX_LOG": filepath.Join(sandbox, "tmux-invocations.log"),
+				}}
+			for _, entry := range tmuxtest.GuardEnv() {
+				key, value, _ := strings.Cut(entry, "=")
+				w.env[key] = value
+			}
+			test(t, w)
+			if data, err := os.ReadFile(w.tripwire); !errors.Is(err, fs.ErrNotExist) {
+				t.Fatalf("tmux was invoked: %q (%v)", data, err)
+			}
+		})
+	}
+}
+
+// runCli is cli-process.ts runCli.
+func (w *apiWorld) runCli(stdin []byte, args ...string) ports.Bounded {
+	w.t.Helper()
+	env := make([]string, 0, len(w.env))
+	for key, value := range w.env {
+		env = append(env, key+"="+value)
+	}
+	slices.Sort(env)
+	res, err := clitest.RunSpec(w.ctx, ports.ProcessSpec{Path: w.rt.executable, Args: args, Dir: w.sandbox, Env: env,
+		Stdin: stdin, Timeout: 20 * time.Second, MaxOut: 4 << 20})
+	if err != nil {
+		w.t.Fatalf("%v: %v", args, err)
+	}
+	return res
+}
+
+type apiResult struct {
+	status int
+	body   map[string]any
+	stdout []byte
+}
+
+// api is api.test.ts api(): one envelope on stdin, an empty stderr and a
+// JSON body.
+func (w *apiWorld) api(operation string, input any, identity ...string) apiResult {
+	w.t.Helper()
+	envelope := map[string]any{"version": 1, "operation": operation, "input": input}
+	if len(identity) != 0 {
+		envelope["identity"] = identity[0]
+	}
+	data, err := json.Marshal(envelope)
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	res := w.runCli(data, "api")
+	if len(res.Stderr) != 0 {
+		w.t.Fatalf("%s stderr = %q", operation, res.Stderr)
+	}
+	var body map[string]any
+	if err := json.Unmarshal(res.Stdout, &body); err != nil {
+		w.t.Fatalf("%s stdout = %q (%v)", operation, res.Stdout, err)
+	}
+	return apiResult{status: res.ExitCode, body: body, stdout: res.Stdout}
+}
+
+// identity is api.test.ts identity(): identity create NAME --json.
+func (w *apiWorld) identity(name string) string {
+	w.t.Helper()
+	res := w.runCli(nil, "identity", "create", name, "--json")
+	var body struct{ Identity struct{ ID string } }
+	if res.ExitCode != 0 || json.Unmarshal(res.Stdout, &body) != nil || body.Identity.ID == "" {
+		w.t.Fatalf("identity create %s = %d %q %q", name, res.ExitCode, res.Stdout, res.Stderr)
+	}
+	return body.Identity.ID
+}
+
+func (w *apiWorld) requireOK(res ports.Bounded, label string) {
+	w.t.Helper()
+	if res.ExitCode != 0 {
+		w.t.Fatalf("%s = %d %q %q", label, res.ExitCode, res.Stdout, res.Stderr)
+	}
+}
+
+// everyTable is api.test.ts everyTable: every user table's rows, read
+// without the implementation.
+func (w *apiWorld) everyTable() map[string][]map[string]any {
+	w.t.Helper()
+	db, err := sql.Open("sqlite", "file:"+w.database+"?mode=ro")
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	defer db.Close()
+	tables := w.query(db, "SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name")
+	out := make(map[string][]map[string]any, len(tables))
+	for _, table := range tables {
+		name := table["name"].(string)
+		out[name] = w.query(db, `SELECT * FROM "`+strings.ReplaceAll(name, `"`, `""`)+`"`)
+	}
+	return out
+}
+
+func (w *apiWorld) query(db *sql.DB, statement string, args ...any) []map[string]any {
+	w.t.Helper()
+	rows, err := db.QueryContext(w.ctx, statement, args...)
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	defer rows.Close()
+	columns, err := rows.Columns()
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	var out []map[string]any
+	for rows.Next() {
+		values := make([]any, len(columns))
+		pointers := make([]any, len(columns))
+		for i := range values {
+			pointers[i] = &values[i]
+		}
+		if err := rows.Scan(pointers...); err != nil {
+			w.t.Fatal(err)
+		}
+		row := make(map[string]any, len(columns))
+		for i, column := range columns {
+			if data, ok := values[i].([]byte); ok {
+				values[i] = string(data)
+			}
+			row[column] = values[i]
+		}
+		out = append(out, row)
+	}
+	if err := rows.Err(); err != nil {
+		w.t.Fatal(err)
+	}
+	return out
+}
+
+func randomUUID(t *testing.T) string {
+	var b [16]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		t.Fatal(err)
+	}
+	b[6], b[8] = b[6]&0x0f|0x40, b[8]&0x3f|0x80
+	return fmt.Sprintf("%x-%x-%x-%x-%x", b[0:4], b[4:6], b[6:8], b[8:10], b[10:16])
+}
+
+func errorCode(body map[string]any) any {
+	failure, _ := body["error"].(map[string]any)
+	return failure["code"]
+}
+
+// The pane.screen and terminal.stream cases share one shape.
+func missingTargetCase(t *testing.T, operation, unboundCode string) {
+	forEachAPIRuntime(t, func(t *testing.T, w *apiWorld) {
+		unboundName := "No Pane"
+		if operation == "terminal.stream" {
+			unboundName = "No Member"
+		}
+		unbound := w.identity(unboundName)
+		retired := w.identity("Gone")
+		w.requireOK(w.runCli(nil, "rm", "Gone", "--force", "--json"), "rm Gone")
+		capabilities := w.api("capabilities", map[string]any{})
+		operations, _ := capabilities.body["operations"].([]any)
+		if !slices.Contains(operations, any(operation)) {
+			t.Fatalf("capabilities lack %s: %v", operation, operations)
+		}
+		before := w.everyTable()
+		code := func(input any) any {
+			t.Helper()
+			result := w.api(operation, input)
+			if result.status != 1 {
+				t.Fatalf("%s %v status = %d %s", operation, input, result.status, result.stdout)
+			}
+			return errorCode(result.body)
+		}
+		for _, row := range []struct {
+			input any
+			want  string
+		}{
+			{map[string]any{"identityId": unbound}, unboundCode},
+			{map[string]any{"identityId": retired}, "NAME_NOT_FOUND"},
+			{map[string]any{"identityId": randomUUID(t)}, "NAME_NOT_FOUND"},
+			{map[string]any{}, "API_INPUT_INVALID"},
+			{map[string]any{"identityId": unboundName}, "API_INPUT_INVALID"},
+			{map[string]any{"identityId": unbound, "lines": 5}, "API_INPUT_INVALID"},
+		} {
+			if got := code(row.input); got != row.want {
+				t.Fatalf("%s %v = %v, want %s", operation, row.input, got, row.want)
+			}
+		}
+		if named := w.api(operation, map[string]any{"identityId": unbound}, unboundName); errorCode(named.body) != "API_INPUT_INVALID" {
+			t.Fatalf("%s with identity = %s", operation, named.stdout)
+		}
+		if after := w.everyTable(); !reflect.DeepEqual(after, before) {
+			t.Fatalf("%s changed durable state", operation)
+		}
+	})
+}
+
+func TestAPINamesAMissingIdentityOrPaneForPaneScreenAndChangesNothing(t *testing.T) {
+	missingTargetCase(t, "pane.screen", "PANE_NOT_FOUND")
+}
+
+func TestAPINamesAMissingIdentityOrAnUnavailableStreamForTerminalStreamAndChangesNothing(t *testing.T) {
+	missingTargetCase(t, "terminal.stream", "TERMINAL_STREAM_UNAVAILABLE")
+}
+
+func (w *apiWorld) rawAPI(body string) apiResult {
+	w.t.Helper()
+	res := w.runCli([]byte(body), "api")
+	var value map[string]any
+	_ = json.Unmarshal(res.Stdout, &value)
+	return apiResult{status: res.ExitCode, body: value, stdout: res.Stdout}
+}
+
+func (w *apiWorld) rootExists() bool {
+	_, err := os.Lstat(w.root)
+	return !errors.Is(err, fs.ErrNotExist)
+}
+
+func TestAPIRejectsReadAttributionBeforeCreatingStateAndPreservesExistingRecords(t *testing.T) {
+	forEachAPIRuntime(t, func(t *testing.T, w *apiWorld) {
+		reads := []string{"capabilities", "storage.root", "changes.cursor"}
+		refuseAttribution := func() {
+			t.Helper()
+			for _, operation := range reads {
+				for _, attribution := range []map[string]any{
+					{"identity": "Ada"}, {"originator": "anonymous"}, {"identity": "Ada", "originator": "anonymous"},
+				} {
+					envelope := map[string]any{"version": 1, "operation": operation, "input": map[string]any{}}
+					for key, value := range attribution {
+						envelope[key] = value
+					}
+					data, _ := json.Marshal(envelope)
+					res := w.runCli(data, "api")
+					want := `{"error":{"code":"API_INPUT_INVALID","message":"Invalid operation, fields or bounded input."}}`
+					var got, expected any
+					_ = json.Unmarshal(res.Stdout, &got)
+					_ = json.Unmarshal([]byte(want), &expected)
+					if res.ExitCode != 1 || len(res.Stderr) != 0 || !reflect.DeepEqual(got, expected) {
+						t.Fatalf("%s %v = %d %q %q", operation, attribution, res.ExitCode, res.Stdout, res.Stderr)
+					}
+				}
+			}
+		}
+		for _, operation := range []string{"capabilities", "storage.root"} {
+			if result := w.api(operation, map[string]any{}); result.status != 0 {
+				t.Fatalf("%s = %s", operation, result.stdout)
+			}
+		}
+		refuseAttribution()
+		if w.rootExists() {
+			t.Fatal("attribution refusal created state")
+		}
+		if result := w.api("changes.cursor", map[string]any{}); result.status != 0 {
+			t.Fatalf("changes.cursor = %s", result.stdout)
+		}
+		before := w.everyTable()
+		refuseAttribution()
+		if !reflect.DeepEqual(w.everyTable(), before) {
+			t.Fatal("attribution refusal changed records")
+		}
+	})
+}
+
+func TestAPIDiscoversCapabilitiesThroughTheExternalDigestRootCommandWithoutCreatingState(t *testing.T) {
+	forEachAPIRuntime(t, func(t *testing.T, w *apiWorld) {
+		bin := filepath.Join(w.sandbox, "bin")
+		if err := os.Mkdir(bin, 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(bin, "tmt-digest"), []byte("#!/bin/sh\nexec \"$TMT_EXECUTABLE\" api\n"), 0700); err != nil {
+			t.Fatal(err)
+		}
+		w.env["PATH"] = bin + string(os.PathListSeparator) + w.env["PATH"]
+		request := []byte(`{"version":1,"operation":"capabilities","input":{}}`)
+		res := w.runCli(request, "digest")
+		var body map[string]any
+		if res.ExitCode != 0 || len(res.Stderr) != 0 || json.Unmarshal(res.Stdout, &body) != nil {
+			t.Fatalf("digest capabilities = %d %q %q", res.ExitCode, res.Stdout, res.Stderr)
+		}
+		supported, _ := body["supported"].(map[string]any)
+		operations, _ := body["operations"].([]any)
+		if body["version"] != float64(1) || supported["min"] != float64(1) || supported["max"] != float64(1) ||
+			!slices.Contains(operations, any("requests.list")) || !slices.Contains(operations, any("dispatch.create")) ||
+			!slices.Contains(operations, any("rooms.write")) {
+			t.Fatalf("capabilities = %s", res.Stdout)
+		}
+		for _, raw := range []string{
+			"{",
+			`{"version":1,"operation":"capabilities","input":{},"extra":true}`,
+			`{"version":1,"version":1,"operation":"capabilities","input":{}}`,
+			`{"version":1,"operation":"dispatch.create","input":{}}`,
+		} {
+			if invalid := w.rawAPI(raw); invalid.status != 1 || errorCode(invalid.body) != "API_INPUT_INVALID" {
+				t.Fatalf("%s = %d %s", raw, invalid.status, invalid.stdout)
+			}
+		}
+		unsupported := w.rawAPI(`{"version":99,"operation":"capabilities","input":{}}`)
+		failure, _ := unsupported.body["error"].(map[string]any)
+		limits, _ := failure["supported"].(map[string]any)
+		if unsupported.status != 1 || failure["code"] != "API_VERSION_UNSUPPORTED" || limits["min"] != float64(1) || limits["max"] != float64(1) {
+			t.Fatalf("version 99 = %d %s", unsupported.status, unsupported.stdout)
+		}
+		if w.rootExists() {
+			t.Fatal("capability discovery created state")
+		}
+	})
+}
+
+func (w *apiWorld) cursor() any {
+	w.t.Helper()
+	result := w.api("changes.cursor", map[string]any{})
+	if result.status != 0 {
+		w.t.Fatalf("changes.cursor = %s", result.stdout)
+	}
+	return result.body["cursor"]
+}
+
+func TestAPIReportsOneChangeCursorThatWritesAdvanceAndReadsLeaveAlone(t *testing.T) {
+	forEachAPIRuntime(t, func(t *testing.T, w *apiWorld) {
+		cursor := func() any {
+			t.Helper()
+			result := w.api("changes.cursor", map[string]any{})
+			var keys []string
+			dec := json.NewDecoder(strings.NewReader(string(result.stdout)))
+			if tok, _ := dec.Token(); tok == json.Delim('{') {
+				for dec.More() {
+					key, _ := dec.Token()
+					keys = append(keys, key.(string))
+					var skip json.RawMessage
+					_ = dec.Decode(&skip)
+				}
+			}
+			if result.status != 0 || !slices.Equal(keys, []string{"cursor", "usage"}) {
+				t.Fatalf("changes.cursor = %d %s", result.status, result.stdout)
+			}
+			return result.body["cursor"]
+		}
+		start := cursor()
+		ada := w.identity("Ada")
+		created := cursor()
+		if created == start {
+			t.Fatal("identity create did not advance the cursor")
+		}
+		for _, args := range [][]string{{"list", "--json"}, {"room", "list", "--json"}, {"inbox", "--identity", "Ada", "--json"}} {
+			w.requireOK(w.runCli(nil, args...), strings.Join(args, " "))
+		}
+		w.api("identities.status", map[string]any{"identityIds": []string{ada}})
+		w.api("requests.list", map[string]any{"recipientId": ada})
+		if got := cursor(); got != created {
+			t.Fatalf("reads moved the cursor: %v -> %v", created, got)
+		}
+		sent := w.api("dispatch.create", map[string]any{"operationId": randomUUID(t), "recipientIds": []string{ada}, "message": "hello"}, ada)
+		if sent.status != 0 {
+			t.Fatalf("dispatch.create = %s", sent.stdout)
+		}
+		if cursor() == created {
+			t.Fatal("dispatch did not advance the cursor")
+		}
+	})
+}
+
+func TestAPIAdvancesTheChangeCursorForEveryChangeToTheIdentityRosterAndNeverForListingIt(t *testing.T) {
+	forEachAPIRuntime(t, func(t *testing.T, w *apiWorld) {
+		roster := func() []string {
+			t.Helper()
+			listed := w.runCli(nil, "identity", "ls", "--json")
+			var body struct{ Identities []struct{ Name string } }
+			if listed.ExitCode != 0 || json.Unmarshal(listed.Stdout, &body) != nil {
+				t.Fatalf("identity ls = %d %q", listed.ExitCode, listed.Stdout)
+			}
+			names := []string{}
+			for _, row := range body.Identities {
+				names = append(names, row.Name)
+			}
+			return names
+		}
+		start := w.cursor()
+		ada := w.identity("Ada")
+		created := w.cursor()
+		if created == start || !slices.Equal(roster(), []string{"Ada"}) {
+			t.Fatalf("create: cursor %v -> %v, roster %v", start, created, roster())
+		}
+		w.requireOK(w.runCli(nil, "identity", "show", "Ada", "--json"), "identity show")
+		if w.cursor() != created {
+			t.Fatal("identity show moved the cursor")
+		}
+		w.requireOK(w.runCli(nil, "identity", "mv", "Ada", "Grace", "--json"), "identity mv")
+		renamed := w.cursor()
+		if renamed == created || !slices.Equal(roster(), []string{"Grace"}) {
+			t.Fatalf("rename: cursor %v -> %v, roster %v", created, renamed, roster())
+		}
+		w.requireOK(w.runCli(nil, "rm", "Grace", "--force", "--json"), "rm")
+		retired := w.cursor()
+		if retired == renamed || len(roster()) != 0 || w.cursor() != retired {
+			t.Fatalf("retire: cursor %v -> %v, roster %v", renamed, retired, roster())
+		}
+		if len(ada) != 36 {
+			t.Fatalf("identity id = %q", ada)
+		}
+	})
+}
+
+func TestAPIPinsConsumptionHistoryBatchesOfOneRefreshToOneCutAndRefusesStaleFutureOrUnalignedCuts(t *testing.T) {
+	forEachAPIRuntime(t, func(t *testing.T, w *apiWorld) {
+		first, second := w.identity("Meter A"), w.identity("Meter B")
+		ask := func(identityID string, extra map[string]any) apiResult {
+			input := map[string]any{"identityIds": []string{identityID}, "windowsMs": []int{60000}}
+			for key, value := range extra {
+				input[key] = value
+			}
+			return w.api("consumption.history", input)
+		}
+		window := func(body map[string]any) map[string]any {
+			identities, _ := body["identities"].([]any)
+			identity, _ := identities[0].(map[string]any)
+			windows, _ := identity["windows"].([]any)
+			value, _ := windows[0].(map[string]any)
+			return value
+		}
+		// The first batch reports the cut it used, a multiple of five seconds.
+		unpinned := ask(first, nil)
+		cut, _ := unpinned.body["throughMs"].(float64)
+		if unpinned.status != 0 || int64(cut)%5000 != 0 || unpinned.body["asOfMs"].(float64) < cut {
+			t.Fatalf("unpinned = %s", unpinned.stdout)
+		}
+		// Later batches of the same refresh end at that cut, whatever the clock says.
+		pinned := ask(second, map[string]any{"throughMs": cut})
+		got := window(pinned.body)
+		if pinned.status != 0 || pinned.body["throughMs"] != cut || pinned.body["asOfMs"].(float64) < unpinned.body["asOfMs"].(float64) ||
+			got["windowMs"] != float64(60000) || got["toMs"] != cut || got["fromMs"] != cut-60000 ||
+			got["toMs"] != window(unpinned.body)["toMs"] {
+			t.Fatalf("pinned = %s", pinned.stdout)
+		}
+		// An earlier cut within a minute is a cut like any other.
+		if earlier := ask(second, map[string]any{"throughMs": cut - 5000}); earlier.status != 0 || earlier.body["throughMs"] != cut-5000 {
+			t.Fatalf("earlier = %s", earlier.stdout)
+		}
+		// A pin is one refresh's cut, not a historical query or a future one.
+		for _, bad := range []any{cut + 3_600_000, cut - 70_000, cut - 1, cut + 1, -5000, 1.5, "5000", nil} {
+			if refused := ask(second, map[string]any{"throughMs": bad}); refused.status != 1 || errorCode(refused.body) != "API_INPUT_INVALID" {
+				t.Fatalf("throughMs %v = %d %s", bad, refused.status, refused.stdout)
+			}
+		}
+	})
+}
+
+func (w *apiWorld) jsonCLI(args ...string) map[string]any {
+	w.t.Helper()
+	res := w.runCli(nil, append(args, "--json")...)
+	var body map[string]any
+	if res.ExitCode != 0 || json.Unmarshal(res.Stdout, &body) != nil {
+		w.t.Fatalf("%v = %d %q %q", args, res.ExitCode, res.Stdout, res.Stderr)
+	}
+	return body
+}
+
+func TestAPIProjectsOneRoomRosterExactlyLikeTheOrdinaryReadsWithoutMutation(t *testing.T) {
+	forEachAPIRuntime(t, func(t *testing.T, w *apiWorld) {
+		alice, bob, outsider := w.identity("Alice"), w.identity("Bob"), w.identity("Carol")
+		w.jsonCLI("room", "create", "Squad")
+		for _, member := range []string{alice, bob} {
+			w.jsonCLI("room", "join", "Squad", "--identity", member)
+		}
+		w.jsonCLI("identity", "meta", "set", "squad.a.state", "review", "--identity", alice)
+		w.jsonCLI("identity", "meta", "set", "squad.ab.state", "other", "--identity", alice)
+		w.jsonCLI("identity", "meta", "set", "squad.a.state", "hidden", "--identity", outsider)
+		w.jsonCLI("identity", "status", "set", "Reviewing", "--identity", alice)
+		w.jsonCLI("identity", "status", "set", "Parked", "--identity", bob, "--for", "1s")
+		// Bounded poll for the one-second minimum expiry; reads never renew status.
+		for deadline := time.Now().Add(5 * time.Second); ; {
+			status, _ := w.jsonCLI("identity", "status", "show", "--identity", bob)["status"].(map[string]any)
+			if status["stale"] == true {
+				break
+			}
+			if time.Now().After(deadline) {
+				t.Fatal("Bob's status never went stale")
+			}
+			time.Sleep(100 * time.Millisecond)
+		}
+		before := w.everyTable()
+		roster := w.api("rooms.roster", map[string]any{"room": "Squad", "metadataPrefix": "squad.a."})
+		room, _ := roster.body["room"].(map[string]any)
+		if roster.status != 0 || !reflect.DeepEqual(room, w.jsonCLI("room", "show", "Squad")["room"]) {
+			t.Fatalf("roster room = %s", roster.stdout)
+		}
+		members, _ := roster.body["members"].([]any)
+		var ids []any
+		byID := map[any]map[string]any{}
+		for _, raw := range members {
+			member := raw.(map[string]any)
+			ids = append(ids, member["id"])
+			byID[member["id"]] = member
+			summary := map[string]any{}
+			for key, value := range member {
+				if key != "metadata" && key != "status" {
+					summary[key] = value
+				}
+			}
+			id := member["id"].(string)
+			if !reflect.DeepEqual(summary, w.jsonCLI("identity", "show", id)["identity"]) {
+				t.Fatalf("member %s summary differs from identity show", id)
+			}
+			all, _ := w.jsonCLI("identity", "meta", "list", "--identity", id)["metadata"].(map[string]any)
+			want := map[string]any{}
+			for key, value := range all {
+				if strings.HasPrefix(key, "squad.a.") {
+					want[key] = value
+				}
+			}
+			if !reflect.DeepEqual(member["metadata"], want) {
+				t.Fatalf("member %s metadata = %v, want %v", id, member["metadata"], want)
+			}
+			if !reflect.DeepEqual(member["status"], w.jsonCLI("identity", "status", "show", "--identity", id)["status"]) {
+				t.Fatalf("member %s status differs", id)
+			}
+		}
+		if !reflect.DeepEqual(ids, room["memberIds"]) {
+			t.Fatalf("member order %v, room %v", ids, room["memberIds"])
+		}
+		if !reflect.DeepEqual(byID[alice]["metadata"], map[string]any{"squad.a.state": "review"}) {
+			t.Fatalf("alice = %v", byID[alice])
+		}
+		bobStatus, _ := byID[bob]["status"].(map[string]any)
+		if !reflect.DeepEqual(byID[bob]["metadata"], map[string]any{}) || bobStatus["stale"] != true {
+			t.Fatalf("bob = %v", byID[bob])
+		}
+		if missing := w.api("rooms.roster", map[string]any{"room": "Absent"}); missing.status != 1 || errorCode(missing.body) != "ROOM_NOT_FOUND" {
+			t.Fatalf("absent room = %s", missing.stdout)
+		}
+		if !reflect.DeepEqual(w.everyTable(), before) {
+			t.Fatal("roster reads changed durable state")
+		}
+	})
+}
+
+func TestAPIReadsOnlySavedIdentityNotebooksWithoutCreatingMissingFiles(t *testing.T) {
+	forEachAPIRuntime(t, func(t *testing.T, w *apiWorld) {
+		owner := w.identity("Writer")
+		file := filepath.Join(w.root, "notes", owner, "notes.md")
+		if missing := w.api("notes.read", map[string]any{"identityId": owner}); errorCode(missing.body) != "NOTEBOOK_NOT_FOUND" {
+			t.Fatalf("missing notebook = %s", missing.stdout)
+		}
+		if _, err := os.Lstat(file); !errors.Is(err, fs.ErrNotExist) {
+			t.Fatalf("notes.read created the notebook: %v", err)
+		}
+		w.requireOK(w.runCli(nil, "notes", "path", "--identity", owner, "--json"), "notes path")
+		content := "Exact notes\r\nsecond line\n"
+		if err := os.WriteFile(file, []byte(content), 0600); err != nil {
+			t.Fatal(err)
+		}
+		note := w.api("notes.read", map[string]any{"identityId": owner})
+		if note.status != 0 || !reflect.DeepEqual(note.body, map[string]any{"identityId": owner, "name": "Writer", "content": content}) {
+			t.Fatalf("notes.read = %s", note.stdout)
+		}
+		if traversal := w.api("notes.read", map[string]any{"identityId": "../notes.md"}); traversal.status != 1 {
+			t.Fatalf("traversal = %s", traversal.stdout)
+		}
+		if err := os.WriteFile(file, []byte(strings.Repeat("x", 1_048_577)), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if large := w.api("notes.read", map[string]any{"identityId": owner}); errorCode(large.body) != "NOTEBOOK_TOO_LARGE" {
+			t.Fatalf("large notebook = %s", large.stdout)
+		}
+	})
+}
+
+func (w *apiWorld) exec(statement string, args ...any) {
+	w.t.Helper()
+	db, err := sql.Open("sqlite", w.database)
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	_, err = db.ExecContext(w.ctx, statement, args...)
+	if err := errors.Join(err, db.Close()); err != nil {
+		w.t.Fatal(err)
+	}
+}
+
+func TestAPICollectsContentFreeSettledChecklistEvidenceWithAnImmutableMonotonicCursor(t *testing.T) {
+	forEachAPIRuntime(t, func(t *testing.T, w *apiWorld) {
+		receiver, sender := w.identity("History receiver"), w.identity("History sender")
+		checklistID, token := randomUUID(t), randomUUID(t)
+		// Independent fixture: a claim made by a pre-history Core, with unknown
+		// claim inputs (api.test.ts:442-446, verbatim).
+		w.exec(`INSERT INTO focus_checklists
+          (id,identity_id,attempt_token,through_sequence,state,created_at_ms)
+          VALUES (?,?,?,1,'claimed',1000)`, checklistID, receiver, token)
+		empty := w.api("digest.checklist.history", map[string]any{"identityId": receiver})
+		if empty.status != 0 || !reflect.DeepEqual(empty.body["checklists"], []any{}) {
+			t.Fatalf("empty history = %s", empty.stdout)
+		}
+		settle := map[string]any{"identityId": receiver, "checklistId": checklistID, "attemptToken": token, "outcome": "delivered"}
+		if settled := w.api("digest.checklist.settle", settle); settled.status != 0 {
+			t.Fatalf("settle = %s", settled.stdout)
+		}
+		before := w.everyTable()
+		page := w.api("digest.checklist.history", map[string]any{"identityId": receiver, "after": empty.body["throughSequence"], "limit": 1})
+		checklists, _ := page.body["checklists"].([]any)
+		if page.status != 0 || len(checklists) != 1 {
+			t.Fatalf("page = %s", page.stdout)
+		}
+		row := checklists[0].(map[string]any)
+		sequence, sequenceOK := row["settlementSequence"].(float64)
+		_, settledOK := row["settledAtMs"].(float64)
+		want := map[string]any{"checklistId": checklistID, "settlementSequence": row["settlementSequence"], "claimedAtMs": float64(1000),
+			"settledAtMs": row["settledAtMs"], "outcome": "delivered", "opportunity": nil, "sealedCount": nil, "retainedCount": float64(0),
+			"membershipComplete": false, "items": []any{}, "nextItemAfter": nil}
+		if !sequenceOK || !settledOK || !reflect.DeepEqual(row, want) || sequence <= empty.body["throughSequence"].(float64) ||
+			page.body["deliveredDigests"] != float64(1) || page.body["nextAfter"] != nil {
+			t.Fatalf("page row = %s", page.stdout)
+		}
+		if !reflect.DeepEqual(w.everyTable(), before) {
+			t.Fatal("history read changed durable state")
+		}
+		if repeated := w.api("digest.checklist.settle", settle); repeated.body["changed"] != false {
+			t.Fatalf("repeated settle = %s", repeated.stdout)
+		}
+		if !reflect.DeepEqual(w.everyTable(), before) {
+			t.Fatal("repeated settle changed durable state")
+		}
+		if detail := w.api("digest.checklist.history", map[string]any{"identityId": receiver, "checklistId": checklistID}); !reflect.DeepEqual(detail.body["checklists"], []any{row}) {
+			t.Fatalf("detail = %s", detail.stdout)
+		}
+		if next := w.api("digest.checklist.history", map[string]any{"identityId": receiver, "after": page.body["throughSequence"]}); !reflect.DeepEqual(next.body["checklists"], []any{}) {
+			t.Fatalf("next = %s", next.stdout)
+		}
+		if wrong := w.api("digest.checklist.history", map[string]any{"identityId": sender, "checklistId": checklistID}); wrong.status != 1 {
+			t.Fatalf("wrong owner = %s", wrong.stdout)
+		}
+		if invalid := w.api("digest.checklist.history", map[string]any{"identityId": receiver, "limit": 129}); errorCode(invalid.body) != "API_INPUT_INVALID" {
+			t.Fatalf("limit 129 = %s", invalid.stdout)
+		}
+	})
+}
