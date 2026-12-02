@@ -7,7 +7,9 @@ use tmt_core::workspace::SnapshotName;
 pub(in crate::grammar) fn workspace() -> Command {
     base(spec!("workspace", "Inspect and restore remembered workspace recovery", [
         "Preview a remembered workspace" => "tmt workspace show",
-    ])).subcommand(storage(spec!("show", "Preview layout and pane recovery without changing state", details = "A name already in use is added to or restored beside, never overwritten. Unknown live state grants no restore authority; each launch must recheck its identity and remembered session. Select the original socket explicitly when its pane is gone.", [
+    ]))
+    .subcommand_required(true)
+    .subcommand(storage(spec!("show", "Preview layout and pane recovery without changing state", details = "A name already in use is added to or restored beside, never overwritten. Unknown live state grants no restore authority; each launch must recheck its identity and remembered session. Select the original socket explicitly when its pane is gone.", [
         "Preview this server's snapshot" => "tmt workspace show",
         "Select a snapshot after its server is gone" => "tmt workspace show --socket /tmp/workspace.sock --json",
     ])).arg(socket()).arg(host()).arg(selection()))

@@ -355,8 +355,6 @@ fn validate_proof<E>(
     Ok(())
 }
 
-/// Record the first final of an open request and give its originator the attention
-/// revision. The caller has already decided that the request accepts a final.
 /// What became of a captured final offered as a request's reply (#7126).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CapturedReply {
@@ -394,6 +392,8 @@ pub fn record_captured_final<E>(
     store_final(records, &attempt, body.to_owned(), now).map(|_| CapturedReply::Recorded)
 }
 
+/// Record the first final of an open request and give its originator the attention
+/// revision. The caller has already decided that the request accepts a final.
 pub(super) fn store_final<E>(
     records: &mut dyn RequestRecords<Error = E>,
     attempt: &RequestAttempt,
