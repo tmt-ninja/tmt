@@ -105,12 +105,12 @@ func TestRecordUnpublishedCaptureMatchesNativeDisposition(t *testing.T) {
 	if failureRows() != wantFailures || receiptRow(drift) != wantReceipt {
 		t.Fatalf("drift disposition: failure=%s receipt=%s", failureRows(), receiptRow(drift))
 	}
-	t.Run("native attribution drift", func(t *testing.T) {
+	runNativeFailure := func(t *testing.T, event core.HookCaptureEvent) {
+		t.Helper()
 		peer := os.Getenv("TMT_GO_UNPUBLISHED_CAPTURE_ORACLE")
 		if peer == "" {
 			t.Skip("native unpublished capture oracle not configured")
 		}
-		event := fresh()
 		body, err := json.Marshal(event)
 		if err != nil {
 			t.Fatal(err)
@@ -123,8 +123,12 @@ func TestRecordUnpublishedCaptureMatchesNativeDisposition(t *testing.T) {
 			Timeout: 3 * time.Second, MaxOut: 4096,
 		})
 		if err != nil || result.ExitCode != 0 || string(result.Stdout) != "recorded\n" {
-			t.Fatalf("native drift probe = %+v, %v", result, err)
+			t.Fatalf("native publication failure probe = %+v, %v", result, err)
 		}
+	}
+	t.Run("native attribution drift", func(t *testing.T) {
+		event := fresh()
+		runNativeFailure(t, event)
 		if receiptRow(event) != receiptRow(drift) || failureRows() != wantFailures {
 			t.Fatalf("native drift receipt=%s, Go=%s, failures=%s", receiptRow(event), receiptRow(drift), failureRows())
 		}
@@ -173,6 +177,17 @@ func TestRecordUnpublishedCaptureMatchesNativeDisposition(t *testing.T) {
 		t.Fatal(err)
 	}
 	requireNoNoticeWrites(t, store, before)
+	t.Run("native committed receipt wins after direct error", func(t *testing.T) {
+		receipt := func() string {
+			return row(`SELECT json_array(event_id,identity_id,batch_id,outcome,committed_ms)
+				FROM hook_capture_receipts WHERE event_id=?`, committed.ID)
+		}
+		original := receipt()
+		runNativeFailure(t, committed)
+		if after := receipt(); after != original || failureRows() != wantFailures {
+			t.Fatalf("native replaced the direct receipt: before=%s after=%s failures=%s", original, after, failureRows())
+		}
+	})
 	duplicate := fresh()
 	if err := record(duplicate, publication, os.ErrPermission); err != nil {
 		t.Fatal(err)

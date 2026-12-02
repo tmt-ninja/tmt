@@ -54,7 +54,7 @@ func TestManagedAgyPTYPromptAndToolsMatchNative(t *testing.T) {
 
 func TestManagedAgyPTYStopMatchesNative(t *testing.T) {
 	checkManagedAgyPTYCallbacks(t, []string{"stop", "await stop same", "await stop next",
-		"await stop interrupt", "await stop capture failure", "await stop observer owns capture"})
+		"await stop interrupt", "await stop capture failure", "await stop direct failure", "await stop observer owns capture"})
 }
 
 func TestIndependentAgyPTYSessionStartMatchesNative(t *testing.T) {
@@ -2438,7 +2438,7 @@ func managedAgyPTYActivityEvidence(t *testing.T, ctx context.Context, db *sql.DB
 		}
 		return evidence + agyStopEvidence(t, ctx, db, root, private, executable, native, true, callback)
 	case strings.HasPrefix(scenario, "await stop "):
-		result := managedAgyAwaitingStopEvidence(t, ctx, db, root, private, executable, scenario, callback, preset, write)
+		result := managedAgyAwaitingStopEvidence(t, ctx, db, root, private, executable, scenario, native, callback, preset, write)
 		if scenario == "await stop observer owns capture" {
 			// The guarded Stop leaves the session awaiting. Continue using
 			// a proved prompt before the common running-child exit check.
@@ -2506,7 +2506,7 @@ func TestManagedAgyAwaitingContinuationMatchesNative(t *testing.T) {
 func TestManagedAgyAwaitingStopMatchesNative(t *testing.T) {
 	checkManagedAgyLaunches(t, []string{
 		"await stop same", "await stop next", "await stop interrupt",
-		"await stop capture failure", "await stop observer owns capture",
+		"await stop capture failure", "await stop direct failure", "await stop observer owns capture",
 	})
 }
 
@@ -3031,7 +3031,7 @@ func managedAgyLaunch(t *testing.T, ctx context.Context, world, executable, root
 		return managedAgyAwaitingDigestEvidence(t, ctx, db, root, private, executable, scenario, member, callback, write)
 	}
 	if strings.HasPrefix(scenario, "await stop ") {
-		return managedAgyAwaitingStopEvidence(t, ctx, db, root, private, executable, scenario, callback, preset, write)
+		return managedAgyAwaitingStopEvidence(t, ctx, db, root, private, executable, scenario, native, callback, preset, write)
 	}
 	if strings.HasPrefix(scenario, "await ") {
 		return managedAgyAwaitingEvidence(t, ctx, db, scenario, callback, preset, write)
@@ -3600,7 +3600,7 @@ func installManagedAgyStopObserver(t *testing.T, private, executable string) str
 }
 
 func managedAgyAwaitingStopEvidence(t *testing.T, ctx context.Context, db *sql.DB, root home.Root,
-	private, executable, scenario string, callback func(string) string, preset func() string, write func(string, ...any),
+	private, executable, scenario string, native bool, callback func(string) string, preset func() string, write func(string, ...any),
 ) string {
 	t.Helper()
 	const session = "agy-fixture-session"
@@ -3655,6 +3655,7 @@ func managedAgyAwaitingStopEvidence(t *testing.T, ctx context.Context, db *sql.D
 		t.Fatalf("forged Stop changed awaiting session: %q %s", out, state())
 	}
 	failedCapture := scenario == "await stop capture failure"
+	directFailure := scenario == "await stop direct failure"
 	if failedCapture {
 		// The private queue cannot be opened as SQLite. This is an I/O
 		// failure rather than the missing-queue direct capture fallback.
@@ -3674,10 +3675,31 @@ func managedAgyAwaitingStopEvidence(t *testing.T, ctx context.Context, db *sql.D
 			}
 		}()
 	}
+	if directFailure {
+		queue, err := sql.Open("sqlite", filepath.Join(root.Dir, "hook-writes.db"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer queue.Close()
+		var version int
+		if err := queue.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := queue.ExecContext(ctx, "PRAGMA user_version=999"); err != nil {
+			t.Fatal(err)
+		}
+		defer func() {
+			if _, err := queue.ExecContext(ctx, fmt.Sprintf("PRAGMA user_version=%d", version)); err != nil {
+				t.Error(err)
+			}
+		}()
+		write(`CREATE TRIGGER refuse_direct_final BEFORE INSERT ON recent_responses
+			BEGIN SELECT RAISE(ABORT,'private fixture direct final refusal'); END`)
+	}
 	if out := callback(stage); out != "{}" || owner() != exactOwner || preset() != beforePreset {
 		t.Fatalf("managed Stop changed owner/preset, or returned context: %q", out)
 	}
-	if !failedCapture {
+	if !failedCapture && !directFailure {
 		drain()
 	}
 	tail := `"idle",0,0,0,["ordinary final"],1`
@@ -3686,7 +3708,7 @@ func managedAgyAwaitingStopEvidence(t *testing.T, ctx context.Context, db *sql.D
 		tail = `"idle",1,1,1,["ordinary final"],1`
 	case "await stop interrupt":
 		tail = `"idle",1,0,0,[],1`
-	case "await stop capture failure":
+	case "await stop capture failure", "await stop direct failure":
 		tail = `"working",0,0,0,[],0`
 		// Native record_failure writes one diagnostic and one receipt for the
 		// prepared batch.
@@ -3695,18 +3717,23 @@ func managedAgyAwaitingStopEvidence(t *testing.T, ctx context.Context, db *sql.D
 			FROM capture_entries e LEFT JOIN capture_batches b ON b.id=e.batch_id WHERE e.kind='failure'`)
 		receipts := row(`SELECT json_group_array(json_array(r.identity_id=b.identity_id,r.batch_id,r.outcome))
 			FROM hook_capture_receipts r LEFT JOIN capture_batches b ON b.id=r.batch_id`)
-		const wantFailures = `[[1,"before-stop","failure","storage_error","incoming","delivered",null,null,null]]`
-		const wantReceipts = `[[1,"before-stop","not_applicable"]]`
+		wantFailures := `[[1,"before-stop","failure","storage_error","incoming","delivered",null,null,null]]`
+		wantReceipts := `[[1,"before-stop","not_applicable"]]`
+		if directFailure && !native {
+			wantFailures, wantReceipts = "[]", "[]"
+		}
 		if failures != wantFailures || receipts != wantReceipts {
 			t.Fatalf("unpublished Stop failures=%s, receipts=%s, want %s and %s", failures, receipts, wantFailures, wantReceipts)
 		}
-		var event string
-		var created, committed uint64
-		err := db.QueryRowContext(ctx, `SELECT r.event_id,e.created_ms,r.committed_ms
-			FROM capture_entries e JOIN hook_capture_receipts r ON r.identity_id=e.identity_id AND r.batch_id=e.batch_id
-			WHERE e.kind='failure'`).Scan(&event, &created, &committed)
-		if err != nil || !core.ValidUUID(event) || created < now || committed < created || committed > hookNowMs() {
-			t.Fatalf("failure receipt event=%q, created=%d, committed=%d: %v", event, created, committed, err)
+		if wantReceipts != "[]" {
+			var event string
+			var created, committed uint64
+			err := db.QueryRowContext(ctx, `SELECT r.event_id,e.created_ms,r.committed_ms
+				FROM capture_entries e JOIN hook_capture_receipts r ON r.identity_id=e.identity_id AND r.batch_id=e.batch_id
+				WHERE e.kind='failure'`).Scan(&event, &created, &committed)
+			if err != nil || !core.ValidUUID(event) || created < now || committed < created || committed > hookNowMs() {
+				t.Fatalf("failure receipt event=%q, created=%d, committed=%d: %v", event, created, committed, err)
+			}
 		}
 	case "await stop observer owns capture":
 		if after := state(); after != before {
