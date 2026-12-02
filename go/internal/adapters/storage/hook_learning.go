@@ -80,6 +80,14 @@ func (s *Storage) RecordHookNotCurrent(ctx context.Context, launch core.HookCapt
 	})
 }
 
+// RecordHookUnbound applies native observe_main_event's non-deferred note
+// when caller verification finds no binding for an Agy PreInvocation.
+func (s *Storage) RecordHookUnbound(ctx context.Context, launch core.HookCaptureLaunch, driver core.DriverName) (bool, error) {
+	return s.recordDirectHookLearning(ctx, core.HookCaptureLearning{
+		Provider: string(driver), Launch: launch, Detail: new("stopped:unknown:unbound_session"),
+	})
+}
+
 func (s *Storage) recordDirectHookLearning(ctx context.Context, learning core.HookCaptureLearning) (bool, error) {
 	launch := learning.Launch
 	if learning.Provider == "" || !core.ValidUUID(string(launch.IdentityID)) || !core.ValidUUID(string(launch.BindingID)) ||

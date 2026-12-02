@@ -95,7 +95,7 @@ func (app application) runAgyHook(ctx context.Context, root home.Root, body []by
 	}
 	observer := runtime.Observer{Process: process.Runner{}}
 	callerPID := os.Getpid()
-	if target == nil && managedStop {
+	if target == nil && launch != nil && (managedStop || isPrompt) {
 		var pane core.ProcessIncarnation
 		if probe.Server.Host == "pty" && caller.member != nil {
 			// Native's recorded host lookup must succeed even when no
@@ -108,7 +108,13 @@ func (app application) runAgyHook(ctx context.Context, root home.Root, body []by
 		} else if observed := bindingPane(probe, caller.pane); observed != nil {
 			pane = core.ProcessIncarnation{PID: observed.PID, StartIdentity: *observed.Incarnation}
 		}
-		app.recordAgyUnboundStop(ctx, root, *launch, pane, callerPID, observer, stop.Named)
+		if proveAgyUnboundCaller(ctx, observer, launch.Owner, pane, callerPID) {
+			if managedStop {
+				app.recordAgyStopNote(ctx, root, *launch, stop.Named, "unbound_session")
+			} else {
+				recordAgyPromptNote(ctx, root, *launch, true)
+			}
+		}
 		return hookReport{}
 	}
 	var original runtime.Incarnation
@@ -271,7 +277,7 @@ func (app application) runAgyHook(ctx context.Context, root home.Root, body []by
 	}
 	if isPrompt {
 		if managedAgySessionMismatch(binding.Session, owner, incarnation, prompt.Session) {
-			recordAgyPromptNotCurrent(ctx, root, *launch)
+			recordAgyPromptNote(ctx, root, *launch, false)
 			return hookReport{}
 		}
 		if owner != nil && binding.Session.ProviderSessionID == nil {
@@ -855,22 +861,17 @@ func proveAgyHookOwner(ctx context.Context, observer runtime.Observer, owner cor
 
 // Native verified_caller proves an Agy process in the observed pane before
 // returning Unbound. The retained launch gives only diagnostic authority.
-func (app application) recordAgyUnboundStop(ctx context.Context, root home.Root, launch hookCoordinates,
-	pane core.ProcessIncarnation, callerPID int, observer runtime.Observer, named bool,
-) {
+func proveAgyUnboundCaller(ctx context.Context, observer runtime.Observer, owner, pane core.ProcessIncarnation, callerPID int) bool {
 	if !validHookIncarnation(pane) {
-		return
+		return false
 	}
 	panePID := int(pane.PID)
 	livePane, err := observer.Observe(ctx, panePID)
 	if err != nil || livePane.Match(runtime.Incarnation{PID: panePID, Start: pane.StartIdentity}) != runtime.Alive {
-		return
+		return false
 	}
 	child, err := observer.MainInPane(ctx, callerPID, panePID, "agy")
-	if err != nil || !child.Valid() || child.PID == panePID || !proveAgyHookOwner(ctx, observer, launch.Owner, child, panePID) {
-		return
-	}
-	app.recordAgyStopNote(ctx, root, launch, named, "unbound_session")
+	return err == nil && child.Valid() && child.PID != panePID && proveAgyHookOwner(ctx, observer, owner, child, panePID)
 }
 
 // With no observed pane, the owner must still be on the callback's exact
@@ -892,9 +893,9 @@ func proveAgyUnobservedStopOwner(ctx context.Context, owner core.ProcessIncarnat
 	return false
 }
 
-// Native observe_bound_main_event_with notes NotCurrent before rendering
-// context or recording a turn. Prompt diagnostics use the ordinary hook wait.
-func recordAgyPromptNotCurrent(ctx context.Context, root home.Root, launch hookCoordinates) {
+// Native observe_main_event and observe_bound_main_event_with note Unbound or
+// NotCurrent directly. Prompt diagnostics use the ordinary hook wait.
+func recordAgyPromptNote(ctx context.Context, root home.Root, launch hookCoordinates, unbound bool) {
 	if !proveHookLearningOwner(ctx, launch.Owner) {
 		return
 	}
@@ -903,7 +904,11 @@ func recordAgyPromptNotCurrent(ctx context.Context, root home.Root, launch hookC
 		return
 	}
 	defer writer.Close()
-	_, _ = writer.RecordHookNotCurrent(ctx, core.HookCaptureLaunch{
+	record := writer.RecordHookNotCurrent
+	if unbound {
+		record = writer.RecordHookUnbound
+	}
+	_, _ = record(ctx, core.HookCaptureLaunch{
 		IdentityID: launch.IdentityID, BindingID: launch.BindingID, OwnerPID: launch.Owner.PID, OwnerStart: launch.Owner.StartIdentity,
 	}, core.DriverAgy)
 }

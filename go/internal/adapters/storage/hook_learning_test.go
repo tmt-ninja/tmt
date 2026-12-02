@@ -253,7 +253,7 @@ func TestDirectHookLearningUpdatesOnlyExactExistingLaunch(t *testing.T) {
 		t.Helper()
 		before := hookLearningRow(t, store)
 		for _, record := range []func(context.Context, core.HookCaptureLaunch, core.DriverName) (bool, error){
-			store.RecordHookWorkerFailure, store.RecordHookNotCurrent,
+			store.RecordHookWorkerFailure, store.RecordHookNotCurrent, store.RecordHookUnbound,
 		} {
 			if changed, err := record(ctx, launch, driver); err != nil || changed || hookLearningRow(t, store) != before {
 				t.Fatalf("refused direct diagnostic changed launch: %v, %v", changed, err)
@@ -286,6 +286,12 @@ func TestDirectHookLearningUpdatesOnlyExactExistingLaunch(t *testing.T) {
 	}
 	if got := hookLearningRow(t, store); got != `["admitted","input","not_admitted","stopped:unknown:not_current"]` {
 		t.Fatalf("NotCurrent row = %s", got)
+	}
+	if changed, err := store.RecordHookUnbound(ctx, learning.Launch, core.DriverAgy); err != nil || !changed {
+		t.Fatalf("exact Agy UnboundSession note = %v, %v", changed, err)
+	}
+	if got := hookLearningRow(t, store); got != `["admitted","input","not_admitted","stopped:unknown:unbound_session"]` {
+		t.Fatalf("UnboundSession row = %s", got)
 	}
 	var receipts int
 	if err := store.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM hook_capture_receipts").Scan(&receipts); err != nil || receipts != 0 {

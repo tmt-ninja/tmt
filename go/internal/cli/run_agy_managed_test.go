@@ -44,17 +44,8 @@ func TestManagedAgyUnobservedStopMatchesNative(t *testing.T) {
 	checkManagedAgyLaunches(t, []string{"stop unobserved"})
 }
 
-func TestManagedAgyUnboundPreInvocationNative(t *testing.T) {
-	native := os.Getenv("TMT_GO_PARITY_NATIVE")
-	if !flavor.NativeCompatible || native == "" {
-		t.Skip("nativecompat and configured native oracle required")
-	}
-	ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
-	defer cancel()
-	world := t.TempDir()
-	fake := filepath.Join(world, "agy")
-	buildPrivateFixture(t, ctx, fake, "../../test/fixtures/fakeprovider")
-	managedAgyLaunch(t, ctx, world, native, "TMT_HOME", "TMT_LAUNCH_OBSERVATION", fake, "preinvocation unbound")
+func TestManagedAgyUnboundPreInvocationMatchesNative(t *testing.T) {
+	checkManagedAgyLaunches(t, []string{"preinvocation unbound"})
 }
 
 func TestManagedAgySessionStartReplayMatchesNative(t *testing.T) {
@@ -77,6 +68,10 @@ func TestManagedAgyPTYStopMatchesNative(t *testing.T) {
 
 func TestManagedAgyPTYUnboundStopMatchesNative(t *testing.T) {
 	checkManagedAgyPTYCallbacks(t, []string{"stop unbound"})
+}
+
+func TestManagedAgyPTYUnboundPreInvocationMatchesNative(t *testing.T) {
+	checkManagedAgyPTYCallbacks(t, []string{"preinvocation unbound"})
 }
 
 func TestIndependentAgyPTYSessionStartMatchesNative(t *testing.T) {
@@ -2459,7 +2454,7 @@ func managedAgyPTYActivityEvidence(t *testing.T, ctx context.Context, db *sql.DB
 			}
 		}
 		return evidence + agyStopEvidence(t, ctx, db, root, private, executable, native, true, callback)
-	case scenario == "stop unbound":
+	case scenario == "stop unbound" || scenario == "preinvocation unbound":
 		// Keep the recorded supervisor, live pane, marker and launch intact.
 		// Changing only the binding's pane ID makes the original lookup miss.
 		const otherPane = "pty_fedcba9876543210fedcba9876543210"
@@ -2471,6 +2466,14 @@ func managedAgyPTYActivityEvidence(t *testing.T, ctx context.Context, db *sql.DB
 			return row(`SELECT json_group_array(json_array(identity_id=?,batch_id,outcome))
 				FROM hook_capture_receipts`, identity.ID)
 		}
+		stage := "managed-stop-unbound"
+		want := `["admitted","input","not_admitted","stopped:turn:Stop:unbound_session"]`
+		wantReceipts := `[[1,null,"not_applicable"]]`
+		if scenario == "preinvocation unbound" {
+			stage = "first"
+			want = `["admitted","input","not_admitted","stopped:unknown:unbound_session"]`
+			wantReceipts = "[]"
+		}
 		if !native {
 			refuseUnbound := func(stage, reason string) {
 				t.Helper()
@@ -2478,32 +2481,41 @@ func managedAgyPTYActivityEvidence(t *testing.T, ctx context.Context, db *sql.DB
 				out := callback(stage)
 				waitPrivateHookCaptures(t, ctx, root)
 				if after, receipts := rawState(true), readReceipts(); out != "{}" || after != before || receipts != "[]" {
-					t.Fatalf("PTY Stop with %s: output=%q, state %s -> %s, receipts=%s", reason, out, before, after, receipts)
+					t.Fatalf("PTY %s with %s: output=%q, state %s -> %s, receipts=%s", scenario, reason, out, before, after, receipts)
 				}
 			}
-			refuseUnbound("pty-wrong-unbound-stop-socket", "wrong socket")
-			refuseUnbound("managed-stop-unbound-no-scope", "missing scope")
-			refuseUnbound("managed-forged-stop-unbound", "forged owner start")
+			if scenario == "stop unbound" {
+				refuseUnbound("pty-wrong-unbound-stop-socket", "wrong socket")
+				refuseUnbound("managed-stop-unbound-no-scope", "missing scope")
+				refuseUnbound("managed-forged-stop-unbound", "forged owner start")
+			} else {
+				refuseUnbound("managed-forged-prompt", "forged owner start")
+			}
 			write("UPDATE host_servers SET server_start_time='fixture-drift' WHERE server_id=?", binding.Server.ID)
-			refuseUnbound("managed-stop-unbound", "drifted supervisor start")
+			refuseUnbound(stage, "drifted supervisor start")
 			write("UPDATE host_servers SET server_start_time=? WHERE server_id=?", binding.Server.StartTime, binding.Server.ID)
 		}
 		before, batch := rawState(false), captures()
-		if got := callback("managed-stop-unbound"); got != "{}" {
-			t.Fatalf("unbound PTY Stop output = %q", got)
+		if got := callback(stage); got != "{}" {
+			t.Fatalf("PTY %s output = %q", scenario, got)
+		}
+		const diagnosticRow = "SELECT json_array(status,step,reason,detail) FROM launch_observations"
+		if scenario == "preinvocation unbound" {
+			if got := row(diagnosticRow); got != want {
+				t.Fatalf("unbound PTY PreInvocation diagnostic before drain = %s, want %s", got, want)
+			}
 		}
 		waitPrivateHookCaptures(t, ctx, root)
 		waitForPrivateFake(t, ctx, func() (bool, error) {
 			logs, err := filepath.Glob(filepath.Join(root.Dir, "hook-flush-*.log"))
 			return len(logs) == 0, err
 		})
-		diagnostic := row("SELECT json_array(status,step,reason,detail) FROM launch_observations")
+		diagnostic := row(diagnosticRow)
 		receipts := readReceipts()
 		finals := row("SELECT COUNT(*) FROM recent_responses")
-		if diagnostic != `["admitted","input","not_admitted","stopped:turn:Stop:unbound_session"]` ||
-			receipts != `[[1,null,"not_applicable"]]` || finals != "0" || rawState(false) != before || captures() != batch {
-			t.Fatalf("unbound PTY Stop diagnostic=%s receipts=%s finals=%s; state %s -> %s, batches %s -> %s",
-				diagnostic, receipts, finals, before, rawState(false), batch, captures())
+		if diagnostic != want || receipts != wantReceipts || finals != "0" || rawState(false) != before || captures() != batch {
+			t.Fatalf("PTY %s diagnostic=%s receipts=%s finals=%s; state %s -> %s, batches %s -> %s",
+				scenario, diagnostic, receipts, finals, before, rawState(false), batch, captures())
 		}
 		write("UPDATE bindings SET pane_id=? WHERE id=? AND pane_id=?", binding.PaneID, binding.ID, otherPane)
 		return evidence + diagnostic + "\n" + receipts
@@ -3329,6 +3341,32 @@ func managedAgyLaunch(t *testing.T, ctx context.Context, world, executable, root
 			stage = "first"
 			want = `["admitted","input","not_admitted","stopped:unknown:unbound_session"]`
 			wantReceipts = "[]"
+		}
+		if !native && scenario == "preinvocation unbound" {
+			refuse := func(stage string) {
+				t.Helper()
+				out := callback(stage)
+				var detail string
+				var count int
+				if err := db.QueryRowContext(ctx, diagnosticRow).Scan(&detail); err != nil {
+					t.Fatal(err)
+				}
+				if err := db.QueryRowContext(ctx, "SELECT count(*) FROM hook_capture_receipts").Scan(&count); err != nil {
+					t.Fatal(err)
+				}
+				if out != "{}" || detail != before || count != 0 || snapshot() != running {
+					t.Fatalf("refused PreInvocation %s output=%q, diagnostic=%s, receipts=%d, state=%s",
+						stage, out, detail, count, snapshot())
+				}
+			}
+			refuse("managed-forged-later")
+			var ownerStart string
+			if err := db.QueryRowContext(ctx, "SELECT owner_start FROM launch_observations").Scan(&ownerStart); err != nil {
+				t.Fatal(err)
+			}
+			write("UPDATE launch_observations SET owner_start='fixture-drift'")
+			refuse("later-context")
+			write("UPDATE launch_observations SET owner_start=?", ownerStart)
 		}
 		if got := callback(stage); got != "{}" || snapshot() != running {
 			t.Fatalf("%s changed activity or output: %q %s", scenario, got, snapshot())
