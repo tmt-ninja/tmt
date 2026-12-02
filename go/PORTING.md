@@ -2376,7 +2376,14 @@ remove or keep (lead final gap review).
   compare both rows. `TestRecordUnpublishedCaptureMatchesNativeDisposition`
   also pairs the receipt-only attribution drift with the GO1-43/44 peer
   compiled above, selected by `TMT_GO_UNPUBLISHED_CAPTURE_ORACLE`.
-  The distinct incompatible-queue direct-writer failure remains open.
+  A missing or incompatible queue that selects the direct writer uses the
+  same disposition if the Agy final commit fails. A private Core trigger
+  pins the paired rows, and the native peer preserves the original event
+  ID and commit timestamp when the event already has a receipt.
+  Open: `provider_hook_command.rs::observe_turn` also tries
+  `CapturePublication::record_failure` if the separately opened direct
+  capture writer fails to close. Go's direct callback does not receive
+  that close error. Native keeps the original receipt after a commit.
   Other prompt refusals, budget expiry and broader supervision remain open.
 - [ ] `CLI-29f`. Final gap review for Agy stale pane-start fences.
   Independent Stop adoption has a separate recorded divergence pinned by

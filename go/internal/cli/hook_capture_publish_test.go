@@ -86,6 +86,42 @@ func TestPreparedProviderCaptureReplaysOnlyUnavailableQueue(t *testing.T) {
 	}
 }
 
+func TestPreparedProviderCaptureReportsDirectErrorToSelectedFailureRecorder(t *testing.T) {
+	event := hookFlushTestEvent()
+	publication := core.HookPublication{Status: core.HookPublicationUnpublished}
+	directError := errors.New("private direct capture failure")
+	for _, selected := range []bool{true, false} {
+		attempts, failures := 0, 0
+		var recordFailure func(core.HookPublication, error)
+		if selected {
+			recordFailure = func(got core.HookPublication, cause error) {
+				failures++
+				if got != publication || cause != directError {
+					t.Fatalf("failure recorder received %+v, %v", got, cause)
+				}
+			}
+		}
+		accepted, err := settlePreparedProviderCapture(t.Context(), event,
+			func(context.Context, core.HookCaptureEvent) (core.HookPublication, error) {
+				return publication, storage.ErrHookQueueUnavailable
+			},
+			func(_ context.Context, got core.HookCaptureEvent) (core.HookCaptureReceipt, error) {
+				attempts++
+				if got.ID != event.ID || got.Capture != event.Capture {
+					t.Fatal("direct commit changed the prepared event")
+				}
+				return core.HookCaptureReceipt{}, directError
+			}, recordFailure)
+		wantFailures := 0
+		if selected {
+			wantFailures = 1
+		}
+		if accepted || err != directError || attempts != 1 || failures != wantFailures {
+			t.Fatalf("selected=%t: accepted=%t err=%v attempts=%d failures=%d", selected, accepted, err, attempts, failures)
+		}
+	}
+}
+
 func TestPreparedProviderCaptureQueuesOnceAndDrainsByIdentity(t *testing.T) {
 	root, queue := hookFlushFixture(t)
 	ctx := t.Context()

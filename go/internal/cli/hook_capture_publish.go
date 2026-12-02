@@ -57,6 +57,9 @@ func settlePreparedProviderCapture(ctx context.Context, event core.HookCaptureEv
 	case core.HookPublicationUnpublished:
 		if errors.Is(err, storage.ErrHookQueueUnavailable) {
 			receipt, err := commit(ctx, event)
+			if recordFailure != nil && err != nil {
+				recordFailure(publication, err)
+			}
 			return err == nil && acceptedCaptureOutcome(receipt.Outcome), err
 		}
 		if recordFailure != nil && err != nil {

@@ -2438,7 +2438,7 @@ func managedAgyPTYActivityEvidence(t *testing.T, ctx context.Context, db *sql.DB
 		}
 		return evidence + agyStopEvidence(t, ctx, db, root, private, executable, native, true, callback)
 	case strings.HasPrefix(scenario, "await stop "):
-		result := managedAgyAwaitingStopEvidence(t, ctx, db, root, private, executable, scenario, native, callback, preset, write)
+		result := managedAgyAwaitingStopEvidence(t, ctx, db, root, private, executable, scenario, callback, preset, write)
 		if scenario == "await stop observer owns capture" {
 			// The guarded Stop leaves the session awaiting. Continue using
 			// a proved prompt before the common running-child exit check.
@@ -3031,7 +3031,7 @@ func managedAgyLaunch(t *testing.T, ctx context.Context, world, executable, root
 		return managedAgyAwaitingDigestEvidence(t, ctx, db, root, private, executable, scenario, member, callback, write)
 	}
 	if strings.HasPrefix(scenario, "await stop ") {
-		return managedAgyAwaitingStopEvidence(t, ctx, db, root, private, executable, scenario, native, callback, preset, write)
+		return managedAgyAwaitingStopEvidence(t, ctx, db, root, private, executable, scenario, callback, preset, write)
 	}
 	if strings.HasPrefix(scenario, "await ") {
 		return managedAgyAwaitingEvidence(t, ctx, db, scenario, callback, preset, write)
@@ -3600,7 +3600,7 @@ func installManagedAgyStopObserver(t *testing.T, private, executable string) str
 }
 
 func managedAgyAwaitingStopEvidence(t *testing.T, ctx context.Context, db *sql.DB, root home.Root,
-	private, executable, scenario string, native bool, callback func(string) string, preset func() string, write func(string, ...any),
+	private, executable, scenario string, callback func(string) string, preset func() string, write func(string, ...any),
 ) string {
 	t.Helper()
 	const session = "agy-fixture-session"
@@ -3689,6 +3689,11 @@ func managedAgyAwaitingStopEvidence(t *testing.T, ctx context.Context, db *sql.D
 			t.Fatal(err)
 		}
 		defer func() {
+			var beforeRestore string
+			if err := queue.QueryRowContext(ctx, `SELECT json_array(user_version,(SELECT COUNT(*) FROM hook_writes))
+				FROM pragma_user_version`).Scan(&beforeRestore); err != nil || beforeRestore != "[999,0]" {
+				t.Errorf("incompatible queue changed: %s, %v", beforeRestore, err)
+			}
 			if _, err := queue.ExecContext(ctx, fmt.Sprintf("PRAGMA user_version=%d", version)); err != nil {
 				t.Error(err)
 			}
@@ -3717,23 +3722,18 @@ func managedAgyAwaitingStopEvidence(t *testing.T, ctx context.Context, db *sql.D
 			FROM capture_entries e LEFT JOIN capture_batches b ON b.id=e.batch_id WHERE e.kind='failure'`)
 		receipts := row(`SELECT json_group_array(json_array(r.identity_id=b.identity_id,r.batch_id,r.outcome))
 			FROM hook_capture_receipts r LEFT JOIN capture_batches b ON b.id=r.batch_id`)
-		wantFailures := `[[1,"before-stop","failure","storage_error","incoming","delivered",null,null,null]]`
-		wantReceipts := `[[1,"before-stop","not_applicable"]]`
-		if directFailure && !native {
-			wantFailures, wantReceipts = "[]", "[]"
-		}
+		const wantFailures = `[[1,"before-stop","failure","storage_error","incoming","delivered",null,null,null]]`
+		const wantReceipts = `[[1,"before-stop","not_applicable"]]`
 		if failures != wantFailures || receipts != wantReceipts {
 			t.Fatalf("unpublished Stop failures=%s, receipts=%s, want %s and %s", failures, receipts, wantFailures, wantReceipts)
 		}
-		if wantReceipts != "[]" {
-			var event string
-			var created, committed uint64
-			err := db.QueryRowContext(ctx, `SELECT r.event_id,e.created_ms,r.committed_ms
-				FROM capture_entries e JOIN hook_capture_receipts r ON r.identity_id=e.identity_id AND r.batch_id=e.batch_id
-				WHERE e.kind='failure'`).Scan(&event, &created, &committed)
-			if err != nil || !core.ValidUUID(event) || created < now || committed < created || committed > hookNowMs() {
-				t.Fatalf("failure receipt event=%q, created=%d, committed=%d: %v", event, created, committed, err)
-			}
+		var event string
+		var created, committed uint64
+		err := db.QueryRowContext(ctx, `SELECT r.event_id,e.created_ms,r.committed_ms
+			FROM capture_entries e JOIN hook_capture_receipts r ON r.identity_id=e.identity_id AND r.batch_id=e.batch_id
+			WHERE e.kind='failure'`).Scan(&event, &created, &committed)
+		if err != nil || !core.ValidUUID(event) || created < now || committed < created || committed > hookNowMs() {
+			t.Fatalf("failure receipt event=%q, created=%d, committed=%d: %v", event, created, committed, err)
 		}
 	case "await stop observer owns capture":
 		if after := state(); after != before {
