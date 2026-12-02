@@ -62,16 +62,22 @@ func (s *requestSession) respondOpsResponseTimeline(ctx context.Context, request
 	for _, row := range page.Responses {
 		responses = append(responses, projectOpsRecentResponse(row))
 	}
-	doc := map[string]any{
-		"identityId": query.IdentityID, "entries": entries, "responses": responses,
-		"coverage": opsResponseCoverage{OlderDropped: page.OlderDropped},
-	}
+	// Field order follows native capture_batches/read.rs, then the API's
+	// appended capture status.
+	doc := struct {
+		IdentityID core.IdentityID         `json:"identityId"`
+		Entries    []map[string]any        `json:"entries"`
+		Responses  []opsRecentResponseItem `json:"responses"`
+		Coverage   opsResponseCoverage     `json:"coverage"`
+		NextBefore *string                 `json:"nextBefore,omitempty"`
+		Capture    *opsResponseCapture     `json:"capture,omitempty"`
+	}{IdentityID: query.IdentityID, Entries: entries, Responses: responses,
+		Coverage: opsResponseCoverage{OlderDropped: page.OlderDropped}}
 	if page.NextBefore != nil {
-		doc["nextBefore"] = timelineEntryID(*page.NextBefore)
+		next := timelineEntryID(*page.NextBefore)
+		doc.NextBefore = &next
 	}
-	if capture := opsCaptureStatus(page.RememberedDriver); capture != nil {
-		doc["capture"] = capture
-	}
+	doc.Capture = opsCaptureStatus(page.RememberedDriver)
 	return doc, nil
 }
 

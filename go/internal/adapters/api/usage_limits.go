@@ -27,5 +27,9 @@ func consumptionLimitsDocument(root home.Root, now uint64) (any, *Fault) {
 	for _, limit := range limits {
 		accounts = append(accounts, row{Driver: core.DriverClaude, AccountLimit: limit})
 	}
-	return map[string]any{"observedAtMs": now, "accounts": accounts}, nil
+	// Field order follows native api/consumption.rs limits.
+	return struct {
+		ObservedAtMs uint64 `json:"observedAtMs"`
+		Accounts     []row  `json:"accounts"`
+	}{now, accounts}, nil
 }

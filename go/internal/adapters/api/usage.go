@@ -16,8 +16,6 @@ const (
 	maxResponseBuckets = 23_040
 )
 
-var usageOperations = []string{consumptionChanges, "consumption.history", consumptionLimits, "consumption.retired", "digest.wakeTurns"}
-
 type usageAction func(context.Context, ports.UsageStore) (any, error)
 
 func decodeUsage(operation string, input jsontext.Value, now uint64) usageAction {

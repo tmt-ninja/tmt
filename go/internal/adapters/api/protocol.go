@@ -661,9 +661,29 @@ func encodeFault(fault *Fault) (SessionResponse, error) {
 	return SessionResponse{Body: body, Status: status, Stale: fault.Code == sessionStaleCode}, err
 }
 
+// nativeOperationOrder is native api.rs's operation list, in the order its
+// capabilities answer advertises it.
+var nativeOperationOrder = []string{
+	"orchestration.read", "orchestration.write", "orchestration.job.run", "tick.status",
+	"digest.receiving.sync", "digest.wake.step", "digest.policy.set", "digest.policy.clear",
+	"digest.policy.show", "digest.checklist.dueNow", "digest.checklist.flush", "digest.stats.show",
+	"digest.checklist.read", "digest.checklist.history", "digest.checklist.claim", "digest.checklist.settle",
+	"digest.wakeTurns", "capabilities", "storage.root", "workspace.capture", "changes.cursor", "requests.list",
+	"requests.show", "keptReplies.list", "keptReplies.show", "keptReplies.remove", "requests.sendNow",
+	"requests.ack", "responses.recent", "responses.timeline", "pane.screen", "terminal.stream",
+	"terminal.resume", "terminal.relaunch", "terminal.open", "terminal.run", "terminal.list", "terminal.close",
+	"terminal.command.target", "terminal.command.run", "terminal.command.keep", "terminal.saved.list",
+	"terminal.saved.get", "terminal.saved.move", "terminal.saved.remove", "terminal.saved.openShell",
+	"shell.run", "forms.list", "forms.answer", "dispatch.show", "dispatch.create", "rooms.write",
+	"rooms.retire", "rooms.roster", "notes.read", "identityHooks.register", "identityHooks.pending",
+	"identityHooks.attempt", "identityHooks.ack", "skills.install", "skills.remove", "skills.list",
+	"references.resolve", "identities.status", "identity.meta.apply", "identity.rename", "identity.stop",
+	"identity.remove", "user.identity", "user.person", "consumption.history", "consumption.changes",
+	"consumption.retired", "consumption.limits", "drivers.models", "extensions.uses",
+}
+
 func supportedOperations() []string {
-	operations := append([]string{"capabilities", "storage.root", "tick.status", "workspace.capture", "digest.wake.step", dispatchShow, dispatchCreate, orchestrationRead, orchestrationWrite, orchestrationJobRun, opsRoomsRoster, opsRoomsWrite, opsRoomsRetire, opsIdentityMetadataApply, opsIdentityRename, opsIdentitiesStatus, opsIdentityStop, opsIdentityRemove, opsIdentityHooksRegister, opsIdentityHooksPending, opsIdentityHooksAttempt, opsIdentityHooksAck, opsUserIdentity, opsUserPerson, opsChangesCursor, opsReferencesResolve, opsPaneScreen, opsTerminalStream, opsTerminalResume, opsTerminalRelaunch, opsTerminalOpen, opsTerminalList, opsTerminalClose, opsTerminalRun, opsTerminalCommandTarget, opsTerminalCommandRun, opsTerminalCommandKeep, opsTerminalSavedList, opsTerminalSavedGet, opsTerminalSavedMove, opsTerminalSavedOpenShell, opsTerminalSavedRemove, opsShellRun, opsNotesRead, opsResponsesRecent, opsResponsesTimeline, opsRequestsList, opsRequestsShow, opsRequestsSendNow, opsRequestsAck, opsKeptList, opsKeptShow, opsKeptRemove, opsDriverModels, opsFormsList, opsFormsAnswer, opsSkillsList, opsSkillsInstall, opsSkillsRemove, extensionUses}, digestOperations...)
-	return append(operations, usageOperations...)
+	return nativeOperationOrder
 }
 
 // SupportsOperation reports whether this executable advertises an API operation.
@@ -671,13 +691,23 @@ func SupportsOperation(name string) bool {
 	return slices.Contains(supportedOperations(), name)
 }
 
+// capabilities follows native api.rs's capabilities json! field order.
 func capabilities() any {
-	return map[string]any{
-		"version":    ProtocolVersion,
-		"supported":  supported,
-		"operations": supportedOperations(),
-		"limits":     map[string]int{"inputBytes": InputLimit, "outputBytes": OutputLimit},
-		"commands":   []string{"identity", "list", "room", "x", "reply", "result", "notes"},
-		"session":    map[string]any{"framing": "ndjson", "terminalCommandOutput": true},
+	type limits struct {
+		InputBytes  int `json:"inputBytes"`
+		OutputBytes int `json:"outputBytes"`
 	}
+	type session struct {
+		Framing               string `json:"framing"`
+		TerminalCommandOutput bool   `json:"terminalCommandOutput"`
+	}
+	return struct {
+		Version    any      `json:"version"`
+		Supported  any      `json:"supported"`
+		Operations []string `json:"operations"`
+		Limits     limits   `json:"limits"`
+		Commands   []string `json:"commands"`
+		Session    session  `json:"session"`
+	}{ProtocolVersion, supported, supportedOperations(), limits{InputLimit, OutputLimit},
+		[]string{"identity", "list", "room", "x", "reply", "result", "notes"}, session{"ndjson", true}}
 }

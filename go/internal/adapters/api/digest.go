@@ -15,20 +15,6 @@ import (
 
 type digestAction func(context.Context, ports.DigestStore) (any, error)
 
-var digestOperations = []string{
-	digestReceivingSync,
-	"digest.policy.set",
-	"digest.policy.clear",
-	"digest.policy.show",
-	"digest.checklist.dueNow",
-	"digest.stats.show",
-	"digest.checklist.history",
-	"digest.checklist.read",
-	"digest.checklist.claim",
-	"digest.checklist.flush",
-	"digest.checklist.settle",
-}
-
 func decodeDigest(operation string, input jsontext.Value, now uint64) digestAction {
 	switch operation {
 	case "digest.policy.set", "digest.policy.clear":

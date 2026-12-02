@@ -71,10 +71,13 @@ func Inventory(global string, driver *string, directory string, ifStamp *string,
 	observed := now()
 	assetRoot := filepath.Join(global, assets)
 	stamp := inventoryStamp(roots, sigil, driver, assetRoot)
-	result := map[string]any{"rootsStamp": stamp, "observedAtMs": observed}
+	// Field order follows native api/agent_skills.rs respond json! literals.
 	if ifStamp != nil && *ifStamp == stamp {
-		result["unchanged"] = true
-		return result, nil
+		return struct {
+			Unchanged    bool   `json:"unchanged"`
+			RootsStamp   string `json:"rootsStamp"`
+			ObservedAtMs uint64 `json:"observedAtMs"`
+		}{true, stamp, observed}, nil
 	}
 	syntax := map[string]string{"kind": "unsupported"}
 	if sigil != "" {
@@ -96,9 +99,14 @@ func Inventory(global string, driver *string, directory string, ifStamp *string,
 		return cmp.Compare(a.Name, b.Name)
 	})
 	items = slices.CompactFunc(items, func(a, b inventoryEntry) bool { return a.Name == b.Name && a.Source == b.Source })
-	result["syntax"], result["driver"] = syntax, driver
-	result["skills"], result["truncated"] = items[:min(len(items), inventoryListLimit)], clipped || len(items) > inventoryListLimit
-	return result, nil
+	return struct {
+		Syntax       map[string]string `json:"syntax"`
+		Driver       *string           `json:"driver"`
+		Skills       []inventoryEntry  `json:"skills"`
+		Truncated    bool              `json:"truncated"`
+		RootsStamp   string            `json:"rootsStamp"`
+		ObservedAtMs uint64            `json:"observedAtMs"`
+	}{syntax, driver, items[:min(len(items), inventoryListLimit)], clipped || len(items) > inventoryListLimit, stamp, observed}, nil
 }
 
 // Match the stamp byte recipe in native runtime/skills.rs.

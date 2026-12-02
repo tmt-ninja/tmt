@@ -2541,6 +2541,21 @@ remove or keep (lead final gap review).
   user.*, identity.stop/remove, rooms.retire, skills.list, shell.run,
   drivers.models, digest.wakeTurns, consumption.limits/retired,
   requests.sendNow). The go-4 section keeps the earlier API handoff.
+  Batch B started (12-03): `TestAPIAdmissionAnswersMatchNativeBytesForEveryOperation`
+  sends every advertised operation eight admission inputs on both runtimes
+  and requires identical stdout, stderr and status bytes, masking only
+  observedAtMs values, the path-derived skills rootsStamp, the sandbox root,
+  the created identity and user.* generated ids. Fixed to native order:
+  the capabilities operation list and fields, `consumption.limits`,
+  `responses.timeline` top-level fields and the skills inventory.
+  - [ ] Divergence for the final gap review (#7163): native serde admits an
+    empty JSON array as the input of `forms.list`, `references.resolve` and
+    `terminal.saved.list`; Go refuses it with API_INPUT_INVALID until Core
+    says positional arrays are intended. The admission test pins both answers.
+  - [ ] Open: `responses.timeline` entries are Go maps (sorted keys) while
+    native capture_batches/read.rs builds each entry in insertion order
+    (entryId, kind, inputBatchId, then per-kind fields); port the entry
+    order and pair a non-empty timeline.
 - [x] `CLI-32` Compose durable `room send` and `room broadcast` over the frozen roster and immutable receipt.
 - [ ] `CLI-33` Compose `orch` jobs, plans, previews, lead and route mutations, retained talks and focus with go-4.
   Handoff. Orchestration CLI is delegated to go-4. Consume only approved shared dispatch and identity seams from this CLI section.

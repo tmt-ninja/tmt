@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -710,4 +711,80 @@ func TestAPICollectsContentFreeSettledChecklistEvidenceWithAnImmutableMonotonicC
 			t.Fatalf("limit 129 = %s", invalid.stdout)
 		}
 	})
+}
+
+// admissionInputs are the probe's input shapes, sent to every operation.
+var admissionInputs = []string{"{}", "null", "[]", "1", `"x"`, `{"unknown":1}`,
+	`{"identityId":"not-a-uuid"}`, `{"identityId":"00000000-0000-4000-8000-000000000000"}`}
+
+// arrayAsObject lists the operations where native serde admits an empty JSON
+// array as the input struct (#7163); Go stays strict, a recorded divergence.
+var arrayAsObject = map[string]string{
+	"forms.list":          `{"forms":[]}`,
+	"references.resolve":  `{"identities":[],"rooms":[]}`,
+	"terminal.saved.list": `{"terminals":[]}`,
+}
+
+var (
+	observedAtMs = regexp.MustCompile(`"observedAtMs":\d+`)
+	rootsStamp   = regexp.MustCompile(`"rootsStamp":"[0-9a-f]{64}"`)
+	uuidValue    = regexp.MustCompile(`[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}`)
+)
+
+// Every capability gets the same admission inputs on main Rust and Go, and
+// the answers must match byte for byte (stdout, stderr and status). The
+// normalizer masks only what differs by construction: observedAtMs values,
+// the path-derived skills rootsStamp, the sandbox root, the identity this
+// test creates, and the user identity's generated id in user.* answers.
+func TestAPIAdmissionAnswersMatchNativeBytesForEveryOperation(t *testing.T) {
+	answers := map[string]map[string]string{}
+	var operations = map[string][]any{}
+	forEachAPIRuntime(t, func(t *testing.T, w *apiWorld) {
+		ada := w.identity("Ada")
+		capabilities := w.api("capabilities", map[string]any{})
+		ops, _ := capabilities.body["operations"].([]any)
+		operations[w.rt.name] = ops
+		got := map[string]string{}
+		for _, raw := range ops {
+			op := raw.(string)
+			for _, input := range admissionInputs {
+				res := w.runCli([]byte(`{"version":1,"operation":"`+op+`","input":`+input+`}`), "api")
+				if input == "[]" && arrayAsObject[op] != "" {
+					wantStatus, wantBody := 1, `{"error":{"code":"API_INPUT_INVALID","message":"Invalid operation, fields or bounded input."}}`
+					if w.rt.name == "native" {
+						wantStatus, wantBody = 0, arrayAsObject[op]
+					}
+					if res.ExitCode != wantStatus || strings.TrimSpace(string(res.Stdout)) != wantBody {
+						t.Fatalf("%s [] = %d %s, want the recorded %s answer", op, res.ExitCode, res.Stdout, w.rt.name)
+					}
+					continue
+				}
+				text := strings.ReplaceAll(string(res.Stdout), w.root, "<root>")
+				text = strings.ReplaceAll(text, ada, "<ada>")
+				text = observedAtMs.ReplaceAllString(text, `"observedAtMs":0`)
+				text = rootsStamp.ReplaceAllString(text, `"rootsStamp":"<stamp>"`)
+				if strings.HasPrefix(op, "user.") {
+					text = uuidValue.ReplaceAllString(text, "<user>")
+				}
+				got[op+" "+input] = fmt.Sprintf("%s|%s|%d", text, res.Stderr, res.ExitCode)
+			}
+		}
+		answers[w.rt.name] = got
+	})
+	if answers["native"] == nil {
+		return
+	}
+	if !reflect.DeepEqual(operations["go"], operations["native"]) {
+		t.Fatalf("capabilities differ:\n go %v\nnative %v", operations["go"], operations["native"])
+	}
+	keys := make([]string, 0, len(answers["go"]))
+	for key := range answers["go"] {
+		keys = append(keys, key)
+	}
+	slices.Sort(keys)
+	for _, key := range keys {
+		if answers["go"][key] != answers["native"][key] {
+			t.Errorf("%s\n    go: %s\nnative: %s", key, answers["go"][key], answers["native"][key])
+		}
+	}
 }
