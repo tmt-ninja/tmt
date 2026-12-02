@@ -2189,9 +2189,19 @@ remove or keep (lead final gap review).
   native falls through to `bind_existing_identity` after selection and any
   stop. A completed native move uses its own operation. Kept PTY relaunch
   also retains its separate binding path. Coordinate with GO1-15.
-- [ ] `CLI-29b2` follow-up: named fresh `run` against an existing identity
-  (`run_bound` → `bind_runtime_identity_with_creation`). Wire the Go
-  tmux and PTY routes through the native pre-reservation observation.
+- [x] `CLI-29b2` follow-up: explicitly named fresh `run` of an existing
+  saved identity on tmux and PTY (`run_bound` →
+  `bind_runtime_identity_with_creation`). After command and destination
+  preflight, freeze the exact name and binding. The shared writer checks
+  them before committing a touch or detach, and reserve consumes only
+  the resulting entry. `TestNamedRunReconcilesPriorBindingMatchesNative`
+  pins the three writes surviving destination refusal, unknown and
+  drift refusals, and one fresh launch. The `run_detached` PTY re-entry
+  fixture requires detach before reservation.
+- [ ] `CLI-29b2` follow-up: explicitly named fresh `run` of a temporary
+  identity. Native `bind_with_origin` still reconciles before any
+  retirement or promotion. The saved-identity slice leaves that
+  lifetime transition open. Generated names skip pre-bind reconciliation.
 - [ ] `CLI-29b2` follow-up: ordinary `add` of an existing name
   (`binding_command.rs::operation` → `bind_identity_with_creation`).
   Guarded `add --expect` uses the separate native `bind_guarded` operation.

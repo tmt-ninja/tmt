@@ -34,6 +34,8 @@ type bindingSelection struct {
 	save           bool
 	autoNamed      bool
 	renameAuto     bool
+	namedRun       bool
+	namedRunEntry  *bindingEntry
 	resume         *core.ResumeSnapshot
 	freshResume    *core.ResumeSnapshot
 	agyStart       *core.ResumeSnapshot
@@ -180,11 +182,30 @@ func (b bindingCLI) bind(ctx context.Context, ref ports.PaneRef, caller callerCl
 			return bindingEntry{}, bindingFailure("NAME_ALREADY_ACTIVE", "Name is already active on another pane.", 5)
 		}
 	}
+	if selected.namedRun {
+		var prior bindingEntry
+		err = b.store.Read(ctx, func(tx ports.StoreTx) error {
+			var err error
+			prior, err = readBindingSelection(tx, selected)
+			return err
+		})
+		if err != nil {
+			return bindingEntry{}, bindingRejected(err)
+		}
+		selected, err = b.reconcileNamedRunBinding(ctx, b.root, selected, prior)
+		if err != nil {
+			return bindingEntry{}, bindingRejected(err)
+		}
+	}
+	recheckDestination := selected.namedRunEntry != nil
 	if snapshot := selected.resume; snapshot != nil && snapshot.PriorBinding != nil {
 		selected.resume, err = b.reconcilePriorBinding(ctx, selected, snapshot, b.probePriorBinding(ctx, b.root, *snapshot.PriorBinding))
 		if err != nil {
 			return bindingEntry{}, bindingRejected(err)
 		}
+		recheckDestination = true
+	}
+	if recheckDestination {
 		fresh, err := b.host.ProbeBinding(ctx, ref)
 		current := bindingPane(fresh, ref)
 		if err != nil || fresh.Server != probe.Server || !reflect.DeepEqual(current, pane) {
@@ -459,30 +480,53 @@ func (b bindingCLI) reserveBinding(ctx context.Context, selected bindingSelectio
 // the exact pre-probe selection can be touched or detached. Reconciliation
 // commits independently of the later reservation and marker publication.
 func (b bindingCLI) reconcilePriorBinding(ctx context.Context, selection bindingSelection, candidate *core.ResumeSnapshot, probe core.EndpointProbe) (*core.ResumeSnapshot, error) {
-	state, _ := core.EvaluateBinding(candidate.Identity, candidate.PriorBinding, probe)
-	if state == core.BindingUnknown ||
-		state != core.BindingActive && candidate.Identity.Lifetime != core.LifetimeSaved {
-		return nil, bindingUnverified()
+	prior := bindingEntry{identity: &candidate.Identity, binding: candidate.PriorBinding}
+	current, err := b.reconcilePriorEntry(ctx, selection, prior, probe)
+	if err != nil {
+		return nil, err
 	}
 	successor := *candidate
+	successor.PriorBinding = current.binding
+	return &successor, nil
+}
+
+func (b bindingCLI) reconcileNamedRunBinding(ctx context.Context, root home.Root, selection bindingSelection, prior bindingEntry) (bindingSelection, error) {
+	if prior.identity == nil || prior.identity.Lifetime != core.LifetimeSaved {
+		return selection, nil
+	}
+	selection.namedRunEntry = &prior
+	if prior.binding == nil {
+		return selection, nil
+	}
+	current, err := b.reconcilePriorEntry(ctx, selection, prior, b.probePriorBinding(ctx, root, *prior.binding))
+	if err != nil {
+		return bindingSelection{}, err
+	}
+	selection.namedRunEntry = &current
+	return selection, nil
+}
+
+func (b bindingCLI) reconcilePriorEntry(ctx context.Context, selection bindingSelection, prior bindingEntry, probe core.EndpointProbe) (bindingEntry, error) {
+	state, _ := core.EvaluateBinding(*prior.identity, prior.binding, probe)
+	if state == core.BindingUnknown || state != core.BindingActive && prior.identity.Lifetime != core.LifetimeSaved {
+		return bindingEntry{}, bindingUnverified()
+	}
+	var successor bindingEntry
 	err := b.store.Write(ctx, func(tx ports.StoreTx) error {
 		if err := verifyBindingLaunchSelection(tx, selection); err != nil {
 			return err
 		}
-		result, err := reconcileBindingEntry(tx, bindingEntry{identity: &candidate.Identity, binding: candidate.PriorBinding}, state, b.now())
+		result, err := reconcileBindingEntry(tx, prior, state, b.now())
 		if err != nil {
 			return err
 		}
 		if result.state != state {
 			return bindingUnverified()
 		}
-		successor.PriorBinding = result.entry.binding
+		successor = result.entry
 		return nil
 	})
-	if err != nil {
-		return nil, err
-	}
-	return &successor, nil
+	return successor, err
 }
 
 func (b bindingCLI) probePriorBinding(ctx context.Context, root home.Root, old core.Binding) core.EndpointProbe {
@@ -524,6 +568,15 @@ func (b bindingCLI) probePriorBinding(ctx context.Context, root home.Root, old c
 }
 
 func verifyBindingLaunchSelection(tx ports.StoreTx, selected bindingSelection) error {
+	if selected.namedRunEntry != nil {
+		current, err := readBindingSelection(tx, selected)
+		if err != nil {
+			return err
+		}
+		if !sameBindingEntryForCLI(*selected.namedRunEntry, current) {
+			return bindingUnverified()
+		}
+	}
 	if selected.agyStart != nil {
 		expected := selected.agyStart
 		if selected.id != expected.Identity.ID || expected.Selected == nil {
@@ -726,7 +779,7 @@ func (b bindingCLI) reuseBinding(ctx context.Context, observed bindingEntry, sel
 	identity := observed.identity
 	now := b.now()
 	err := b.store.Write(ctx, func(tx ports.StoreTx) error {
-		if err := verifyBindingResume(tx, selected.resume, selected.resumePlan); err != nil {
+		if err := verifyBindingLaunchSelection(tx, selected); err != nil {
 			return err
 		}
 		current, err := tx.Identities().FindByID(identity.ID)

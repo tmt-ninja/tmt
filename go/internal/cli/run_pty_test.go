@@ -124,7 +124,7 @@ func TestPTYStartReportsReentryFailureAndClosesPrivateSocket(t *testing.T) {
 }
 
 func TestPTYServeReentryConfirmsCommittedRuntime(t *testing.T) {
-	for _, resume := range []string{"run", "resume", "resume detached", "new", "kept", "send-now", "talk", "native-talk", "direct-talk", "native-direct-talk", "unbound-talk", "native-unbound-talk", "channel-drift", "focus", "pi", "pi-channel"} {
+	for _, resume := range []string{"run", "run detached", "resume", "resume detached", "new", "kept", "send-now", "talk", "native-talk", "direct-talk", "native-direct-talk", "unbound-talk", "native-unbound-talk", "channel-drift", "focus", "pi", "pi-channel"} {
 		t.Run(resume, func(t *testing.T) {
 			verifyPTYReentry(t, resume)
 		})
@@ -184,17 +184,23 @@ func verifyPTYReentry(t *testing.T, launch string) {
 		}
 		reentry = []string{"run", "--host", "pty", "--channel", "--save", "--", "Member", provider}
 	}
+	if launch == "run detached" || launch == "resume detached" {
+		tmux, err := exec.LookPath("tmux")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(tmux, filepath.Join(world, "tmux")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if launch == "run detached" {
+		identity := privatePTYResumeIdentity(t, ctx, root, session)
+		seedUnmarkedPriorForPTYRun(t, ctx, root, identity)
+	}
 	if launch == "resume" || launch == "resume detached" || launch == "new" {
 		identity := privatePTYResumeIdentity(t, ctx, root, session)
 		if launch == "resume detached" {
-			tmux, err := exec.LookPath("tmux")
-			if err != nil {
-				t.Fatal(err)
-			}
-			if err := os.Symlink(tmux, filepath.Join(world, "tmux")); err != nil {
-				t.Fatal(err)
-			}
-			seedUnmarkedPriorForPTYResume(t, ctx, root, identity)
+			seedUnmarkedPriorForPTYRun(t, ctx, root, identity)
 		}
 		reentry = []string{"resume", "--host", "pty"}
 		if launch == "new" {
@@ -780,7 +786,7 @@ func verifyPTYChannelRefresh(t *testing.T, ctx context.Context, root home.Root, 
 	})
 }
 
-func seedUnmarkedPriorForPTYResume(t *testing.T, ctx context.Context, root home.Root, identity core.IdentityID) {
+func seedUnmarkedPriorForPTYRun(t *testing.T, ctx context.Context, root home.Root, identity core.IdentityID) {
 	t.Helper()
 	server := tmuxtest.Start(t)
 	client, err := newTmuxClient()

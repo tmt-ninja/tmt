@@ -194,6 +194,15 @@ IFS= read -r ignored`, "fixture", binary, string(identity), statusPath, diagnost
 // Native run_bound calls bind_existing_identity after the resume preflights.
 // A refused destination therefore leaves the prior touch or detach committed.
 func TestExactResumeReconcilesPriorBindingMatchesNative(t *testing.T) {
+	checkRunReconcilesPriorBinding(t, false)
+}
+
+func TestNamedRunReconcilesPriorBindingMatchesNative(t *testing.T) {
+	checkRunReconcilesPriorBinding(t, true)
+}
+
+func checkRunReconcilesPriorBinding(t *testing.T, named bool) {
+	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 90*time.Second)
 	defer cancel()
 	bin := t.TempDir()
@@ -202,6 +211,15 @@ func TestExactResumeReconcilesPriorBindingMatchesNative(t *testing.T) {
 	fake := filepath.Join(bin, "codex")
 	if err := os.WriteFile(fake, []byte(`#!/bin/sh
 if [ "$1" = --version ]; then printf 'codex-cli 0.160.0\n'; exit 0; fi
+if [ "$1" != resume ]; then
+  for argument do
+    if [ "$argument" = fixture-fresh ]; then
+      printf 'fresh %s\n' "$argument" >> "$TMT_GO_RESUME_ARGV"
+      exit
+    fi
+  done
+  exit 98
+fi
 verb=$1
 shift
 previous=
@@ -218,16 +236,20 @@ printf '%s %s %s\n' "$verb" "$previous" "$last" >> "$TMT_GO_RESUME_ARGV"
 			if runtime.name == "Rust" && (!flavor.NativeCompatible || native == "") {
 				t.Skip("nativecompat and configured native oracle required")
 			}
-			for _, scenario := range []string{"active", "lost", "marker mismatch", "unknown", "accepted retry"} {
+			scenarios := []string{"active", "lost", "marker mismatch", "unknown", "accepted"}
+			if named && runtime.name == "Go" {
+				scenarios = append(scenarios, "name drift", "binding drift")
+			}
+			for _, scenario := range scenarios {
 				t.Run(scenario, func(t *testing.T) {
-					checkExactResumePriorBinding(t, ctx, runtime.executable, bin, scenario)
+					checkRunPriorBinding(t, ctx, runtime.executable, bin, scenario, named)
 				})
 			}
 		})
 	}
 }
 
-func checkExactResumePriorBinding(t *testing.T, ctx context.Context, executable, bin, scenario string) {
+func checkRunPriorBinding(t *testing.T, ctx context.Context, executable, bin, scenario string, named bool) {
 	t.Helper()
 	server := tmuxtest.Start(t)
 	world := t.TempDir()
@@ -284,15 +306,22 @@ func checkExactResumePriorBinding(t *testing.T, ctx context.Context, executable,
 	env := append(tmuxtest.GuardEnv(), "HOME="+world, flavor.EnvHome+"="+root.Dir,
 		"PATH="+bin+":"+clitest.ToolPath, "CODEX_HOME="+filepath.Join(world, "codex-home"),
 		"TMT_GO_RESUME_ARGV="+argvPath)
-	destination, err := host.Launch(ctx, ports.LaunchSpec{Server: server.Socket, Session: "t", Window: "resume-destination", Dir: world,
+	action := "retry"
+	if named {
+		action = "named"
+	}
+	destination, err := host.Launch(ctx, ports.LaunchSpec{Server: server.Socket, Session: "t", Window: "run-destination", Dir: world,
 		Command: ports.ProcessSpec{Path: "/bin/sh", Args: []string{"-c", `
 PATH="$4"; export PATH
 [ "$(command -v codex)" = "$5" ] || exit 97
 IFS= read -r gate || exit
-"$1" resume --retry -- Worker > "$3" 2>&1
+case "$6" in
+  named) "$1" run -- Worker codex fixture-fresh > "$3" 2>&1 ;;
+  retry) "$1" resume --retry -- Worker > "$3" 2>&1 ;;
+esac
 printf '%s\n' "$?" > "$2.tmp" && /bin/mv "$2.tmp" "$2"
 IFS= read -r keep
-`, "fixture", executable, statusPath, statusPath + ".output", bin + ":" + clitest.ToolPath, filepath.Join(bin, "codex")},
+`, "fixture", executable, statusPath, statusPath + ".output", bin + ":" + clitest.ToolPath, filepath.Join(bin, "codex"), action},
 			Env: clitest.RequireEnvironment(t, env)}})
 	if err != nil {
 		t.Fatal(err)
@@ -320,11 +349,46 @@ IFS= read -r keep
 			binding.Server.StartTime, binding.PanePID, *binding.PaneIncarnation)
 	}
 	const old = core.BindingID("44444444-4444-4444-8444-444444444444")
-	seedBinding(previous, old, worker, scenario == "active", scenario == "unknown")
-	if scenario == "lost" || scenario == "accepted retry" {
+	drift := scenario == "name drift" || scenario == "binding drift"
+	seedBinding(previous, old, worker, scenario == "active" || drift, scenario == "unknown")
+	if drift {
+		store, err := storage.Open(ctx, root)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer store.Close()
+		name, err := core.ValidateName("Worker")
+		if err != nil {
+			t.Fatal(err)
+		}
+		selection := bindingSelection{name: name, namedRun: true}
+		var prior bindingEntry
+		if err := store.Read(ctx, func(tx ports.StoreTx) error {
+			var err error
+			prior, err = readBindingSelection(tx, selection)
+			return err
+		}); err != nil || prior.identity == nil || prior.binding == nil {
+			t.Fatalf("prior saved binding: %+v, %v", prior, err)
+		}
+		if scenario == "name drift" {
+			write("UPDATE identities SET name='Renamed',canonical_name='renamed' WHERE id=?", worker.ID)
+		} else {
+			write("UPDATE bindings SET pane_incarnation='replacement-pane' WHERE id=?", old)
+		}
+		binder := newBindingCLI(store, nil)
+		if _, err := binder.reconcileNamedRunBinding(ctx, root, selection, prior); err == nil {
+			t.Fatal("changed name or binding accepted a stale host proof")
+		}
+		if read("SELECT last_verified_at FROM bindings WHERE id=?", old) != "2100" ||
+			read("SELECT count(*) FROM binding_reservations") != "0" {
+			t.Fatal("refused proof changed the prior binding or reserved the destination")
+		}
+		return
+	}
+	if scenario == "lost" || scenario == "accepted" {
 		server.Run("kill-pane", "-t", previous.PaneID)
 	}
-	if scenario != "accepted retry" {
+	if scenario != "accepted" {
 		seedBinding(destination, "55555555-5555-4555-8555-555555555555", other, true, false)
 	}
 	server.Run("send-keys", "-t", destination.PaneID, "Enter")
@@ -338,11 +402,15 @@ IFS= read -r keep
 		return err == nil, err
 	})
 	argv, argvErr := os.ReadFile(argvPath)
-	if scenario == "accepted retry" {
-		if status != "0" || argvErr != nil || string(argv) != "resume "+session+" --no-daemon\n" ||
+	if scenario == "accepted" {
+		want := "resume " + session + " --no-daemon\n"
+		if named {
+			want = "fresh fixture-fresh\n"
+		}
+		if status != "0" || argvErr != nil || string(argv) != want ||
 			read("SELECT pane_id FROM bindings WHERE identity_id=?", worker.ID) != destination.PaneID {
 			output, _ := os.ReadFile(statusPath + ".output")
-			t.Fatalf("exact retry: status=%q, argv=%q (%v), output=%q", status, argv, argvErr, output)
+			t.Fatalf("%s launch: status=%q, argv=%q (%v), output=%q", action, status, argv, argvErr, output)
 		}
 	} else {
 		if status == "0" || !os.IsNotExist(argvErr) {
