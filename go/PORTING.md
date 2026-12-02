@@ -2566,10 +2566,25 @@ remove or keep (lead final gap review).
   branch starts over a crashed server's inode only after a tmux exit that is
   not a permission denial, a socket path and an ECONNREFUSED connect
   (`TestWorkspaceRestoreNeverTakesALiveOrUnprovenSocketAsStale` pins live,
-  permission, file and datagram refusals). Deferred: Go prints raw tmux
-  diagnostics where native says "Could not access the tmux socket (tmux exit
-  1). Full report: ..." (shared tmux error rendering). Batch C (12 capture
-  cases) is next. A bare `tmt workspace` keeps clap's usage error (#7153).
+  permission, file and datagram refusals). Batch C: the 10 workspace-only
+  capture cases pass as paired tests in the same file. Topology capture now
+  reads native's 26 raw formats joined by `__TMT_FIELD_4f1c__` and split on
+  newlines (tmux/workspace.rs capture and parse), so a newline or the
+  separator inside a value refuses the capture and keeps latest.json; rows
+  pin both. The two capture-cost probes (340, 448) wait for CLI-30; case 891
+  (run, resume and hook capture) is next, with gaps reported to the lead.
+  A bare `tmt workspace` keeps clap's usage error (#7153).
+  - [ ] Open (owner to be assigned by the lead): tmux failure text. Go
+    renders a failed tmux call as the raw diagnostic ("tmux display-message
+    exited with status 1: error connecting to ... (Permission denied)"), while
+    native tmux/mod.rs:100-115 (TmuxError::command) renders "Could not access
+    the tmux socket (tmux exit 1)" for a socket permission denial and "Could
+    not execute tmux operation (tmux exit N)" otherwise, and workspace restore
+    then appends ". Full report: <path>". Seen in
+    `TestWorkspaceRestoreNeverTakesALiveOrUnprovenSocketAsStale`, which
+    compares only exit status and error code.
+  - [ ] Open (owner to be assigned by the lead): `tmux/command_directory.go:14` wraps `pane_current_path` in the escaping `fields()` chain, while native `tmux/evidence.rs:35` `endpoint_format` reads it raw.
+  - [ ] Divergence for the final gap review: Go's restore guard (`tmux/workspace_restore.go` `guardAt`) is stricter than native `guard`; besides the server it observes the target pane's process and adds `pane_id`, `pane_pid` and `window_id` to the `if-shell` condition, where native checks only the server `pid` and `start_time` (plus the caller's extra conditions).
   - [ ] Divergence for the final gap review, fixing a native latent race (#7162): restore's cwd check (`adapters/workspace/restore.go` `settleDirectory`) re-reads, until the restore deadline, only while the pane reports the tmux server's own cwd, because split-window and new-window return before the pane's chdir; native `verify_cwd` reads once.
 - [x] `CLI-35` Compose `tick` runs, status and timer controls.
   Bare timer matches native preview, help remains read-only and preview

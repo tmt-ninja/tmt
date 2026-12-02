@@ -12,6 +12,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	goruntime "runtime"
 	"slices"
@@ -68,6 +69,7 @@ type restoreWorld struct {
 	globalDir   string // fixture.globalDir
 	wrapperDir  string // fixture.wrapperDir
 	server      *tmuxtest.Server
+	paneEnv     string
 	socket      string
 	serverPID   int
 	incarnation string
@@ -77,6 +79,7 @@ type restoreWorld struct {
 type restoreRun struct {
 	outside bool
 	locale  string
+	pane    string // caller pane; empty is fixture.pane
 }
 
 // withRestoreWorld is withRestoreFixture: after the case, it records the
@@ -107,6 +110,7 @@ func withRestoreWorld(t *testing.T, test func(t *testing.T, w *restoreWorld)) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			w.paneEnv = paneEnv
 			w.server.Run("set-environment", "-g", "PATH", paneEnv)
 			w.server.Run("new-session", "-d", "-s", "e2e", "-x", "160", "-y", "50", "-c", w.workspace, "-e", "PATH="+paneEnv)
 			w.server.Run("kill-session", "-t", "=t")
@@ -228,8 +232,12 @@ func (w *restoreWorld) env(opts restoreRun) []string {
 		env = append(env, "LC_ALL="+opts.locale)
 	}
 	if !opts.outside {
-		session := strings.TrimPrefix(w.tmuxTrim("display-message", "-p", "-t", w.pane, "#{session_id}"), "$")
-		env = append(env, "TMUX="+w.socket+","+strconv.Itoa(w.serverPID)+","+session, "TMUX_PANE="+w.pane)
+		pane := opts.pane
+		if pane == "" {
+			pane = w.pane
+		}
+		session := strings.TrimPrefix(w.tmuxTrim("display-message", "-p", "-t", pane, "#{session_id}"), "$")
+		env = append(env, "TMUX="+w.socket+","+strconv.Itoa(w.serverPID)+","+session, "TMUX_PANE="+pane)
 	}
 	return env
 }
@@ -629,6 +637,7 @@ type config struct {
 	ReplaceMarker, ReplaceTarget  string
 	ReplaceBody                   string
 	TraceOutput bool
+	Respawn, Socket string
 }
 
 var octal = regexp.MustCompile(` + "`" + `\\([0-3][0-7]{2})` + "`" + `)
@@ -654,13 +663,37 @@ func main() {
 			_ = os.WriteFile(c.ReplaceMarker, []byte("replaced"), 0600)
 		}
 	}
+	if c.Respawn != "" {
+		respawned := false
+		for _, arg := range args {
+			if strings.HasPrefix(decode(arg), "\"respawn-pane\"") {
+				respawned = true
+			}
+		}
+		if _, err := os.Stat(c.Respawn); respawned && os.IsNotExist(err) {
+			pane := ""
+			for i := 0; i+1 < len(args); i++ {
+				if args[i] == "-t" {
+					pane = args[i+1]
+					break
+				}
+			}
+			if exec.Command(c.Real, "-u", "-S", c.Socket, "respawn-pane", "-k", "-t", pane, "/bin/sleep", "30").Run() != nil {
+				os.Exit(97)
+			}
+			out, err := exec.Command(c.Real, "-u", "-S", c.Socket, "display-message", "-p", "-t", pane, "#{pane_pid}").Output()
+			pid, convErr := strconv.Atoi(strings.TrimSpace(string(out)))
+			if err != nil || convErr != nil {
+				os.Exit(97)
+			}
+			record, _ := json.Marshal(map[string]any{"pane": pane, "pid": pid})
+			_ = os.WriteFile(c.Respawn, record, 0600)
+		}
+	}
 	var branch string
 	if c.Fault != "" {
 		for _, arg := range args {
-			decoded := octal.ReplaceAllStringFunc(arg, func(m string) string {
-				value, _ := strconv.ParseUint(m[1:], 8, 8)
-				return string(rune(value))
-			})
+			decoded := decode(arg)
 			if strings.HasPrefix(decoded, "\"link-window\"") ||
 				strings.HasPrefix(decoded, "\"display-message\"") && strings.Contains(decoded, "pane_tty") {
 				branch = decoded
@@ -729,6 +762,13 @@ func main() {
 	}
 }
 
+func decode(arg string) string {
+	return octal.ReplaceAllStringFunc(arg, func(m string) string {
+		value, _ := strconv.ParseUint(m[1:], 8, 8)
+		return string(rune(value))
+	})
+}
+
 func appendLine(path, line string) {
 	file, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0600)
 	if err == nil {
@@ -781,18 +821,32 @@ type restoreTmuxConfig struct {
 	ReplaceMarker, ReplaceTarget   string
 	ReplaceBody                    string
 	TraceOutput                    bool
+	Respawn, Socket                string
 }
 
 // tmuxWrapper places a delegating tmux first on Core's private PATH.
 func (w *restoreWorld) tmuxWrapper(config restoreTmuxConfig) {
 	w.t.Helper()
-	wrapper := w.restoreProgram("tmux", restoreTmuxWrapperSource)
 	real, err := lookPath("tmux", clitest.ToolPath)
 	if err != nil {
 		w.t.Fatal(err)
 	}
 	config.Real = real
-	w.install(wrapper, "tmux", config)
+	if config.Fault == "" && config.ReplaceMarker == "" && config.Respawn == "" && !config.TraceOutput {
+		// tmux-trace.ts is a shell script; a fresh Go binary's first exec on
+		// macOS can outlast the 200 ms host read a preview allows.
+		script := "#!/bin/sh\nprintf '%s' \"$*\" | tr '\\n' ' ' >> " + shellWord(config.Trace) +
+			"\nprintf '\\n' >> " + shellWord(config.Trace) + "\nexec " + shellWord(real) + " \"$@\"\n"
+		if err := os.WriteFile(filepath.Join(w.wrapperDir, "tmux"), []byte(script), 0700); err != nil {
+			w.t.Fatal(err)
+		}
+		return
+	}
+	w.install(w.restoreProgram("tmux", restoreTmuxWrapperSource), "tmux", config)
+}
+
+func shellWord(value string) string {
+	return "'" + strings.ReplaceAll(value, "'", `'\''`) + "'"
 }
 
 func lookPath(name, path string) (string, error) {
@@ -1731,4 +1785,815 @@ func TestWorkspaceRestoreStartsExactResumeAndLiteralBoardArgvLeavesMissingStaleC
 			})
 		}
 	})
+}
+
+// restartServer is fixture.restartServer: end this fixture's exact server,
+// then start a fresh private one on the same socket with the same pane shell
+// and PATH as tmuxtest.Start configures.
+func (w *restoreWorld) restartServer() {
+	w.t.Helper()
+	old, ok := sys.ReadProcessStarts(w.ctx, []int{w.serverPID})
+	if !ok || len(old) != 1 {
+		w.t.Fatalf("cannot observe server %d", w.serverPID)
+	}
+	oldPID := w.serverPID
+	w.killServer()
+	w.waitFor(2*time.Second, "private tmux server to exit before restart", func() bool {
+		return !processLive(w.ctx, oldPID, old[0])
+	})
+	w.server.Run("new-session", "-d", "-s", "e2e", "-x", "160", "-y", "50", "-c", w.workspace, "-e", "PATH="+w.paneEnv, "/bin/sh")
+	w.server.Run("set-option", "-g", "default-shell", "/bin/sh")
+	w.server.Run("set-option", "-g", "default-command", "exec /bin/sh")
+	w.server.Run("set-environment", "-g", "PATH", w.paneEnv)
+	w.server.Run("set-option", "-gw", "pane-border-status", "top")
+	w.adoptServer()
+	w.pane = w.tmuxTrim("display-message", "-p", "-t", "e2e:0.0", "#{pane_id}")
+}
+
+// createMockPane stands in for fixture.createMockPane: the TS mock agent only
+// gives the pane a live foreground, which an interactive shell also does.
+func (w *restoreWorld) createMockPane(name string) string {
+	w.t.Helper()
+	return w.tmuxTrim("new-window", "-d", "-P", "-F", "#{pane_id}", "-t", "e2e", "-n", name, "-c", w.workspace, "/bin/sh -i")
+}
+
+// traceCommands is tmux-trace.ts commands(): each call's tmux command name.
+func traceCommands(data []byte) []string {
+	commands := []string{}
+	for _, line := range strings.Split(strings.TrimSpace(string(data)), "\n") {
+		if line == "" {
+			continue
+		}
+		words := strings.Fields(line)
+		for i := 0; i < len(words); i++ {
+			word := words[i]
+			if word == "-S" || word == "-L" || word == "-f" || word == "-c" || word == "-T" {
+				i++
+				continue
+			}
+			if strings.HasPrefix(word, "-") {
+				continue
+			}
+			commands = append(commands, word)
+			break
+		}
+	}
+	return commands
+}
+
+// tableRows reads whole rows, for the TS durable-state comparisons.
+func (w *restoreWorld) tableRows(query string, args ...any) []map[string]any {
+	w.t.Helper()
+	db, err := sql.Open("sqlite", "file:"+w.database()+"?mode=ro")
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	defer db.Close()
+	rows, err := db.QueryContext(w.ctx, query, args...)
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	defer rows.Close()
+	columns, err := rows.Columns()
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	var out []map[string]any
+	for rows.Next() {
+		values := make([]any, len(columns))
+		pointers := make([]any, len(columns))
+		for i := range values {
+			pointers[i] = &values[i]
+		}
+		if err := rows.Scan(pointers...); err != nil {
+			w.t.Fatal(err)
+		}
+		row := make(map[string]any, len(columns))
+		for i, column := range columns {
+			if data, ok := values[i].([]byte); ok {
+				values[i] = string(data)
+			}
+			row[column] = values[i]
+		}
+		out = append(out, row)
+	}
+	if err := rows.Err(); err != nil {
+		w.t.Fatal(err)
+	}
+	return out
+}
+
+func (w *restoreWorld) exec(statement string, args ...any) {
+	w.t.Helper()
+	db, err := sql.Open("sqlite", w.database())
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	_, err = db.ExecContext(w.ctx, statement, args...)
+	if err := errors.Join(err, db.Close()); err != nil {
+		w.t.Fatal(err)
+	}
+}
+
+func jsonEqual(t *testing.T, label string, got, want any) {
+	t.Helper()
+	gotText, err := json.Marshal(got)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantText, err := json.Marshal(want)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var a, b any
+	_ = json.Unmarshal(gotText, &a)
+	_ = json.Unmarshal(wantText, &b)
+	if !reflect.DeepEqual(a, b) {
+		t.Fatalf("%s:\n got %s\nwant %s", label, gotText, wantText)
+	}
+}
+
+func TestWorkspaceCaptureRetainsThePreCrashGenerationAfterRestartAndRestoresThatProtectedLayoutByDefault(t *testing.T) {
+	withRestoreWorld(t, func(t *testing.T, w *restoreWorld) {
+		panes := []string{w.pane}
+		for index := 1; index < 4; index++ {
+			panes = append(panes, w.createMockPane(fmt.Sprintf("recovery-%d", index)))
+		}
+		w.tmux("rename-session", "-t", "e2e", "pre-crash")
+		for index, pane := range panes {
+			w.requireOK(w.runJSON(restoreRun{pane: pane}, nil, "name", fmt.Sprintf("Recovery %d", index), "-s"), "name")
+		}
+		rich := w.readSnapshot()
+		var agents int
+		for _, pane := range asMaps(rich["panes"]) {
+			if pane["identity"] != nil {
+				agents++
+			}
+		}
+		if len(asMaps(rich["panes"])) != 4 || agents != 4 {
+			t.Fatalf("rich snapshot panes=%d agents=%d", len(asMaps(rich["panes"])), agents)
+		}
+		richBytes := w.readFile(w.snapshotPath())
+		digest := digestHex(richBytes)
+		richFile := filepath.Join(filepath.Dir(w.snapshotPath()), "auto-"+digest+".json")
+		if !bytes.Equal(w.readFile(richFile), richBytes) {
+			t.Fatal("automatic generation differs from latest")
+		}
+		oldPID := w.serverPID
+		w.restartServer()
+		if w.serverPID == oldPID {
+			t.Fatal("server not restarted")
+		}
+		w.requireOK(w.runJSON(restoreRun{}, nil, "name", "After Restart", "-s"), "name after restart")
+		if n := len(asMaps(w.readSnapshot()["panes"])); n != 1 {
+			t.Fatalf("latest panes after restart = %d", n)
+		}
+		var listing struct{ Snapshots []map[string]any }
+		w.requireOK(w.runJSON(restoreRun{}, &listing, "workspace", "ls", "--socket", w.socket), "ls")
+		first := listing.Snapshots[0]
+		if first["panes"] != float64(1) || first["agents"] != float64(1) || first["shrink"] != true || first["protected"] != false {
+			t.Fatalf("newest generation = %v", first)
+		}
+		var protected map[string]any
+		for _, entry := range listing.Snapshots {
+			if entry["generation"] == "g:"+digest {
+				protected = entry
+			}
+		}
+		if protected == nil || protected["panes"] != float64(4) || protected["agents"] != float64(4) ||
+			protected["protected"] != true || protected["shrink"] != false {
+			t.Fatalf("protected generation = %v", protected)
+		}
+		if !bytes.Equal(w.readFile(richFile), richBytes) {
+			t.Fatal("protected generation changed")
+		}
+		var preview struct {
+			Generation string
+			Snapshot   map[string]any
+		}
+		w.requireOK(w.runJSON(restoreRun{outside: true}, &preview, "workspace", "show", "--socket", w.socket), "show")
+		if preview.Generation != "g:"+digest {
+			t.Fatalf("preview generation = %q", preview.Generation)
+		}
+		jsonEqual(t, "preview snapshot", preview.Snapshot, rich)
+		var restored struct {
+			layoutRestore
+			Generation string
+		}
+		w.requireOK(w.runJSON(restoreRun{outside: true}, &restored, "workspace", "restore", "--layout-only", "--socket", w.socket), "restore")
+		index := restored.session("pre-crash")
+		if restored.Generation != "g:"+digest || index < 0 || restored.Sessions[index].Action != "created" {
+			t.Fatalf("restore = %+v", restored)
+		}
+		var count int
+		for _, name := range strings.Split(w.tmuxTrim("list-panes", "-t", "pre-crash", "-a", "-F", "#{session_name}"), "\n") {
+			if name == "pre-crash" {
+				count++
+			}
+		}
+		if count != 4 {
+			t.Fatalf("pre-crash panes = %d", count)
+		}
+		if !bytes.Equal(w.readFile(richFile), richBytes) {
+			t.Fatal("protected generation changed by restore")
+		}
+	})
+}
+
+func TestWorkspaceCapturePreviewsCurrentDurableResumeStateWithoutChangingLayoutSnapshotOrIdentityData(t *testing.T) {
+	withRestoreWorld(t, func(t *testing.T, w *restoreWorld) {
+		var bound struct{ ID string }
+		w.requireOK(w.runJSON(restoreRun{}, &bound, "name", "Preview Old Name", "-s"), "name")
+		original := w.readSnapshot()
+		synthetic := w.readSnapshot()
+		sessions := synthetic["sessions"].([]any)
+		synthetic["sessions"] = append(sessions, map[string]any{"id": "$999999", "name": "Preview Missing Session",
+			"windows": asMaps(original["sessions"])[0]["windows"]})
+		w.requireOK(w.runJSON(restoreRun{}, nil, "rename", "Preview Old Name", "Preview Current Name"), "rename")
+		// The recovery input intentionally predates the current name/preferences.
+		w.recoveryInput(synthetic)
+		// workspace-snapshot.e2e.test.ts:505-509, verbatim.
+		w.exec(`INSERT INTO identity_session_preferences
+          (identity_id, preferred_harness, remembered_harness, runtime_mode, provider_session_id, resume_pending_at_ms, channel)
+          VALUES (?, 'codex', 'codex', 'independent', 'current-conversation', 2, 1)
+          ON CONFLICT(identity_id) DO UPDATE SET preferred_harness='codex', remembered_harness='codex', runtime_mode='independent',
+          provider_session_id='current-conversation', resume_pending_at_ms=2, channel=1`, bound.ID)
+		preferences := func() []map[string]any {
+			return w.tableRows("SELECT * FROM identity_session_preferences WHERE identity_id=?", bound.ID)
+		}
+		before := preferences()
+		snapshotBytes := w.readFile(w.snapshotPath())
+		topologyFormat := []string{"list-panes", "-a", "-F", "#{session_id}:#{window_id}:#{window_layout}:#{pane_id}:#{pane_pid}:#{pane_current_path}"}
+		beforeTopology := w.tmux(topologyFormat...)
+		trace := filepath.Join(w.root, "tmux-command-trace.log")
+		if err := os.WriteFile(trace, nil, 0600); err != nil {
+			t.Fatal(err)
+		}
+		w.tmuxWrapper(restoreTmuxConfig{Trace: trace})
+		var result struct {
+			Snapshot map[string]any
+			Sessions []map[string]any
+			Panes    []map[string]any
+		}
+		w.requireOK(w.runJSON(restoreRun{outside: true}, &result, "workspace", "show", "--socket", w.socket), "show")
+		jsonEqual(t, "preview snapshot", result.Snapshot, synthetic)
+		var wantSessions []any
+		for _, session := range asMaps(original["sessions"]) {
+			wantSessions = append(wantSessions, map[string]any{"session": session["id"], "action": "name_in_use"})
+		}
+		wantSessions = append(wantSessions, map[string]any{"session": "$999999", "action": "create"})
+		jsonEqual(t, "preview sessions", result.Sessions, wantSessions)
+		var pane map[string]any
+		for _, entry := range result.Panes {
+			if entry["pane"] == w.pane {
+				pane = entry
+			}
+		}
+		identity, _ := pane["identity"].(map[string]any)
+		resume, _ := pane["resume"].(map[string]any)
+		if pane == nil || pane["action"] != "resumable" || identity["id"] != bound.ID || identity["name"] != "Preview Current Name" ||
+			identity["channel"] != true || resume["session"] != "current-conversation" || resume["resumePendingAtMs"] != float64(2) {
+			t.Fatalf("preview pane = %v", pane)
+		}
+		if commands := traceCommands(w.readFile(trace)); !slices.Equal(commands, []string{"list-sessions"}) {
+			t.Fatalf("tmux commands = %q", commands)
+		}
+		if !bytes.Equal(w.readFile(w.snapshotPath()), snapshotBytes) || w.tmux(topologyFormat...) != beforeTopology {
+			t.Fatal("preview changed the snapshot or layout")
+		}
+		jsonEqual(t, "preferences", preferences(), before)
+		w.exec("UPDATE identity_session_preferences SET stale_at_ms=3 WHERE identity_id=?", bound.ID)
+		human := w.run(restoreRun{}, "workspace", "show", "--socket", w.socket)
+		w.requireOK(human, "human show")
+		if !strings.Contains(string(human.Stdout), "stale remembered session") || strings.Contains(string(human.Stdout), "--retry") {
+			t.Fatalf("human show = %q", human.Stdout)
+		}
+		if !bytes.Equal(w.readFile(w.snapshotPath()), snapshotBytes) {
+			t.Fatal("human preview changed the snapshot")
+		}
+	})
+}
+
+func TestWorkspaceCaptureUnicodeTopologyUnderCAndPreservesRecoveryStateOnMultilineRefusal(t *testing.T) {
+	withRestoreWorld(t, func(t *testing.T, w *restoreWorld) {
+		session, window := "日本語 café", "窓 λ"
+		cwd := filepath.Join(w.workspace, "雪 café")
+		if err := os.Mkdir(cwd, 0700); err != nil {
+			t.Fatal(err)
+		}
+		pane := w.tmuxTrim("-u", "new-session", "-d", "-P", "-F", "#{pane_id}", "-s", session, "-n", window, "-c", cwd, "sleep", "300")
+		var bound struct{ ID string }
+		w.requireOK(w.runJSON(restoreRun{locale: "C"}, &bound, "name", "C Locale Seat 雪", "-s"), "name")
+		snapshot := w.readSnapshot()
+		var own, recorded map[string]any
+		for _, value := range asMaps(snapshot["panes"]) {
+			switch value["id"] {
+			case w.pane:
+				own = value
+			case pane:
+				recorded = value
+			}
+		}
+		identity, _ := own["identity"].(map[string]any)
+		if identity["id"] != bound.ID || identity["name"] != "C Locale Seat 雪" {
+			t.Fatalf("own identity = %v", own)
+		}
+		var saved map[string]any
+		for _, value := range asMaps(snapshot["sessions"]) {
+			if value["name"] == session {
+				saved = value
+			}
+		}
+		if saved == nil {
+			t.Fatal("Unicode session not captured")
+		}
+		link := asMaps(saved["windows"])[0]
+		var windowName any
+		for _, value := range asMaps(snapshot["windows"]) {
+			if value["id"] == link["window"] {
+				windowName = value["name"]
+			}
+		}
+		if windowName != window || recorded == nil || recorded["cwd"] != cwd {
+			t.Fatalf("window %v, pane %v", windowName, recorded)
+		}
+		snapshotBytes := w.readFile(w.snapshotPath())
+		durable := func() map[string][]map[string]any {
+			return map[string][]map[string]any{
+				"identities":  w.tableRows("SELECT * FROM identities ORDER BY id"),
+				"bindings":    w.tableRows("SELECT * FROM bindings ORDER BY id"),
+				"preferences": w.tableRows("SELECT * FROM identity_session_preferences ORDER BY identity_id"),
+			}
+		}
+		before := durable()
+		var preview struct{ Sessions []map[string]any }
+		w.requireOK(w.runJSON(restoreRun{outside: true, locale: "C"}, &preview, "workspace", "show", "--socket", w.socket), "show")
+		var want []any
+		for _, value := range asMaps(snapshot["sessions"]) {
+			want = append(want, map[string]any{"session": value["id"], "action": "name_in_use"})
+		}
+		jsonEqual(t, "preview sessions", preview.Sessions, want)
+		if !bytes.Equal(w.readFile(w.snapshotPath()), snapshotBytes) {
+			t.Fatal("preview changed the snapshot")
+		}
+		jsonEqual(t, "durable state", durable(), before)
+		multiline := filepath.Join(w.workspace, "unsupported\npath")
+		if err := os.Mkdir(multiline, 0700); err != nil {
+			t.Fatal(err)
+		}
+		w.tmux("new-window", "-d", "-t", saved["id"].(string), "-c", multiline, "sleep", "300")
+		// An admitted idempotent binding event attempts capture. Literal multiline
+		// topology is unsupported; it must preserve the previous recovery document.
+		w.requireOK(w.runJSON(restoreRun{locale: "C"}, nil, "name", "C Locale Seat 雪", "-s"), "repeat name")
+		if !bytes.Equal(w.readFile(w.snapshotPath()), snapshotBytes) {
+			t.Fatal("multiline capture replaced the snapshot")
+		}
+		after := durable()
+		jsonEqual(t, "identities", after["identities"], before["identities"])
+		jsonEqual(t, "preferences", after["preferences"], before["preferences"])
+		// The successful binding event owns a verification timestamp touch;
+		// unsupported capture must not change binding identity/runtime fields.
+		withoutVerification := func(rows []map[string]any) []map[string]any {
+			for _, row := range rows {
+				delete(row, "last_verified_at")
+			}
+			return rows
+		}
+		jsonEqual(t, "bindings", withoutVerification(after["bindings"]), withoutVerification(before["bindings"]))
+	})
+}
+
+func TestWorkspaceCaptureLinkedLayoutsAndExactIdentitiesThenReflectsCommittedUnbind(t *testing.T) {
+	withRestoreWorld(t, func(t *testing.T, w *restoreWorld) {
+		w.tmux("new-session", "-d", "-s", "linked")
+		w.tmux("link-window", "-s", "e2e:0", "-t", "linked:9")
+		var bound struct{ ID string }
+		w.requireOK(w.runJSON(restoreRun{}, &bound, "name", "Snapshot Seat", "-s"), "name")
+		snapshot := w.readSnapshot()
+		server := snapshot["server"].(map[string]any)
+		process := server["process"].(map[string]any)
+		if snapshot["version"] != float64(1) || server["socket"] != w.socket || process["pid"] != float64(w.serverPID) || process["start"] == "" {
+			t.Fatalf("snapshot server = %v", server)
+		}
+		var pane map[string]any
+		for _, value := range asMaps(snapshot["panes"]) {
+			if value["id"] == w.pane {
+				pane = value
+			}
+		}
+		identity, _ := pane["identity"].(map[string]any)
+		if identity["id"] != bound.ID || identity["name"] != "Snapshot Seat" || identity["lifetime"] != "saved" ||
+			pane["cwd"] != w.workspace || pane["command"] != nil {
+			t.Fatalf("pane = %v", pane)
+		}
+		active := make(map[any]bool)
+		for _, window := range asMaps(snapshot["windows"]) {
+			if window["activePane"] == w.pane {
+				active[window["id"]] = true
+			}
+			if window["layout"] == "" || window["visibleLayout"] == "" || window["width"].(float64) <= 0 || window["height"].(float64) <= 0 {
+				t.Fatalf("window = %v", window)
+			}
+		}
+		var links []map[string]any
+		for _, session := range asMaps(snapshot["sessions"]) {
+			for _, link := range asMaps(session["windows"]) {
+				if active[link["window"]] {
+					links = append(links, link)
+				}
+			}
+		}
+		if len(links) != 2 || links[0]["window"] != links[1]["window"] || len(active) != 1 {
+			t.Fatalf("links = %v", links)
+		}
+		if info, err := os.Stat(w.snapshotPath()); err != nil || info.Mode().Perm() != 0600 {
+			t.Fatalf("snapshot mode: %v %v", info, err)
+		}
+		w.requireOK(w.runJSON(restoreRun{}, nil, "unbind"), "unbind")
+		for _, value := range asMaps(w.readSnapshot()["panes"]) {
+			if value["id"] == w.pane && value["identity"] != nil {
+				t.Fatalf("identity kept after unbind: %v", value)
+			}
+		}
+		var shown struct{ Identity map[string]any }
+		w.requireOK(w.runJSON(restoreRun{}, &shown, "identity", "show", "Snapshot Seat"), "identity show")
+		if shown.Identity["id"] != bound.ID || shown.Identity["lifetime"] != "saved" {
+			t.Fatalf("identity = %v", shown.Identity)
+		}
+	})
+}
+
+func TestWorkspaceCaptureKeepsBytesWhileDisabledAndCapturesEventsEvenWithIntervalZero(t *testing.T) {
+	withRestoreWorld(t, func(t *testing.T, w *restoreWorld) {
+		w.requireOK(w.runJSON(restoreRun{}, nil, "name", "Snapshot Policy", "-s"), "name")
+		before := w.readFile(w.snapshotPath())
+		w.requireOK(w.runJSON(restoreRun{}, nil, "config", "set", "--global", "workspace.snapshotEnabled", "false"), "disable")
+		w.requireOK(w.runJSON(restoreRun{}, nil, "unbind"), "unbind")
+		if !bytes.Equal(w.readFile(w.snapshotPath()), before) {
+			t.Fatal("disabled capture changed the snapshot")
+		}
+		w.requireOK(w.runJSON(restoreRun{}, nil, "config", "set", "--global", "workspace.snapshotIntervalMs", "0"), "interval")
+		w.requireOK(w.runJSON(restoreRun{}, nil, "config", "set", "--global", "workspace.snapshotEnabled", "true"), "enable")
+		w.requireOK(w.runJSON(restoreRun{}, nil, "name", "Snapshot Policy"), "rename")
+		w.requireOK(w.runJSON(restoreRun{}, nil, "unbind"), "unbind again")
+		for _, value := range asMaps(w.readSnapshot()["panes"]) {
+			if value["id"] == w.pane && value["identity"] != nil {
+				t.Fatalf("identity kept after unbind: %v", value)
+			}
+		}
+	})
+}
+
+// submitForeground types one Core command into an explicit fixture pane and
+// records its exit status, as workspace-snapshot.e2e.test.ts submitForeground.
+func (w *restoreWorld) submitForeground(pane string, args []string, status string, env ...string) {
+	w.t.Helper()
+	words := []string{"env", w.rt.homeKey + "=" + w.globalDir}
+	words = append(words, env...)
+	words = append(words, w.rt.executable)
+	words = append(words, args...)
+	quoted := make([]string, len(words))
+	for i, word := range words {
+		quoted[i] = shellWord(word)
+	}
+	w.tmux("send-keys", "-t", pane, "-l", strings.Join(quoted, " ")+"; printf '%s' \"$?\" > "+shellWord(status))
+	w.tmux("send-keys", "-t", pane, "Enter")
+}
+
+// waitForFileContent is wait-for-file.js: the first non-empty content.
+func (w *restoreWorld) waitForFileContent(path, label string) string {
+	w.t.Helper()
+	var content []byte
+	w.waitFor(10*time.Second, label, func() bool {
+		data, err := os.ReadFile(path)
+		content = data
+		return err == nil && len(data) != 0
+	})
+	return string(content)
+}
+
+func (w *restoreWorld) snapshotPane(id string) map[string]any {
+	w.t.Helper()
+	for _, pane := range asMaps(w.readSnapshot()["panes"]) {
+		if pane["id"] == id {
+			return pane
+		}
+	}
+	return nil
+}
+
+// macOS /bin/sh runs bash in sh mode, which tmux reports as bash.
+func shCommandName() string {
+	if goruntime.GOOS == "darwin" {
+		return "bash"
+	}
+	return "sh"
+}
+
+func TestWorkspaceCaptureRecordsArbitraryForegroundExtensionsWithLiteralArgsAndExcludesAnEndedOwner(t *testing.T) {
+	withRestoreWorld(t, func(t *testing.T, w *restoreWorld) {
+		w.requireOK(w.runJSON(restoreRun{}, nil, "name", "Before Dispatch"), "name")
+		directory := filepath.Join(w.root, "extension-bin")
+		if err := os.Mkdir(directory, 0700); err != nil {
+			t.Fatal(err)
+		}
+		gateDir, err := os.MkdirTemp("", "g3x-")
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = os.RemoveAll(gateDir) })
+		gate := restoreGate{report: filepath.Join(w.root, "extension-ready"), gate: filepath.Join(gateDir, "x"),
+			done: filepath.Join(w.root, "extension-ended")}
+		fake := w.restoreProgram("fake", restoreGatedFakeSource)
+		data, err := os.ReadFile(fake)
+		if err == nil {
+			err = os.WriteFile(filepath.Join(directory, "tmt-workspace-example"), data, 0700)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		config, _ := json.Marshal(map[string]string{"Gate": gate.gate, "Report": gate.report, "Done": gate.done})
+		if err := os.WriteFile(filepath.Join(directory, "tmt-workspace-example.json"), config, 0600); err != nil {
+			t.Fatal(err)
+		}
+		words := []string{"env", "PATH=" + directory + ":" + w.paneEnv, w.rt.homeKey + "=" + w.globalDir, w.rt.executable,
+			"workspace-example", "ui", "--tabs=agents,requests", "literal $(data)"}
+		for i, word := range words {
+			words[i] = shellWord(word)
+		}
+		previous := w.readFile(w.snapshotPath())
+		pane := w.tmuxTrim("new-window", "-d", "-P", "-F", "#{pane_id}", "-t", "e2e", "-n", "external", "-c", w.workspace,
+			strings.Join(words, " ")+"; exec /bin/sh")
+		// Keep a live shell after the extension exits. A dead remain-on-exit
+		// pane has no current cwd and cannot form a valid recovery snapshot.
+		panePID := w.tmuxTrim("display-message", "-p", "-t", pane, "#{pane_pid}")
+		w.waitFor(5*time.Second, "external foreground ready", func() bool {
+			_, err := os.Stat(gate.report)
+			return err == nil
+		})
+		owner := w.readReport(gate.report).PID
+		ownerStart, ok := sys.ReadProcessStarts(w.ctx, []int{owner})
+		if !ok || len(ownerStart) != 1 {
+			t.Fatalf("cannot observe extension owner %d", owner)
+		}
+		// Dispatch writes only an advisory marker. Snapshot IO waits for the next
+		// eligible event, which independently verifies native owner evidence.
+		if !bytes.Equal(w.readFile(w.snapshotPath()), previous) {
+			t.Fatal("dispatch rewrote the snapshot")
+		}
+		// Repeating this exact binding is an admitted native event.
+		w.requireOK(w.runJSON(restoreRun{}, nil, "name", "Before Dispatch"), "repeat name")
+		command, _ := w.snapshotPane(pane)["command"].(map[string]any)
+		ownerRecord, _ := command["owner"].(map[string]any)
+		jsonEqual(t, "recorded argv", command["argv"], []any{"tmt", "workspace-example", "ui", "--tabs=agents,requests", "literal $(data)"})
+		if ownerRecord["pid"] != float64(owner) {
+			t.Fatalf("recorded owner = %v, want %d", ownerRecord, owner)
+		}
+		if err := gate.release(); err != nil {
+			t.Fatal(err)
+		}
+		if got := w.waitForFileContent(gate.done, "extension ended"); got != "done" {
+			t.Fatalf("done = %q", got)
+		}
+		w.waitFor(5*time.Second, "external owner ended", func() bool { return !processLive(w.ctx, owner, ownerStart[0]) })
+		want := panePID + "|0|" + shCommandName() + "|" + w.workspace
+		w.waitFor(5*time.Second, "surviving shell owns the same recoverable pane", func() bool {
+			return w.tmuxTrim("display-message", "-p", "-t", pane, "#{pane_pid}|#{pane_dead}|#{pane_current_command}|#{pane_current_path}") == want
+		})
+		w.requireOK(w.runJSON(restoreRun{}, nil, "unbind"), "unbind")
+		refreshed := w.readSnapshot()
+		for _, value := range asMaps(refreshed["panes"]) {
+			if value["id"] == w.pane && value["identity"] != nil {
+				t.Fatalf("identity kept after unbind: %v", value)
+			}
+			if value["id"] == pane && value["cwd"] != w.workspace {
+				t.Fatalf("extension pane cwd = %v", value["cwd"])
+			}
+			if command, ok := value["command"].(map[string]any); ok && command["owner"].(map[string]any)["pid"] == float64(owner) {
+				t.Fatalf("ended owner still recorded: %v", value)
+			}
+		}
+	})
+}
+
+func TestWorkspaceCaptureClearsTheExactExternalMarkerAfterFailedExecAndPreservesTheBoundIdentity(t *testing.T) {
+	withRestoreWorld(t, func(t *testing.T, w *restoreWorld) {
+		pane := w.createShellPane("snapshot-exec-failure")
+		var bound struct{ ID string }
+		w.requireOK(w.runJSON(restoreRun{pane: pane}, &bound, "name", "Snapshot Failure", "-s"), "name")
+		directory := filepath.Join(w.root, "broken-extension")
+		if err := os.Mkdir(directory, 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(directory, "tmt-workspace-broken"), []byte("#!/nonexistent-workspace-interpreter\n"), 0700); err != nil {
+			t.Fatal(err)
+		}
+		// Absence cannot pass if marker preparation silently skipped: failed exec
+		// can clear only the exact marker it replaced this old value with.
+		w.tmux("set-option", "-p", "-t", pane, w.option("workspace-command"), "previous-dispatch")
+		status := filepath.Join(w.root, "failed-exec.status")
+		w.submitForeground(pane, []string{"workspace-broken", "literal argument"}, status, "PATH="+directory+":"+w.paneEnv)
+		if got := w.waitForFileContent(status, "failed extension exec settled"); got != "1" {
+			t.Fatalf("status = %q", got)
+		}
+		if got := w.tmuxTrim("show-options", "-p", "-qv", "-t", pane, w.option("workspace-command")); got != "" {
+			t.Fatalf("marker = %q", got)
+		}
+		recorded := w.snapshotPane(pane)
+		identity, _ := recorded["identity"].(map[string]any)
+		if recorded["command"] != nil || identity["id"] != bound.ID || identity["name"] != "Snapshot Failure" {
+			t.Fatalf("recorded pane = %v", recorded)
+		}
+		var whoami map[string]any
+		w.requireOK(w.runJSON(restoreRun{pane: pane}, &whoami, "whoami"), "whoami")
+		if whoami["id"] != bound.ID {
+			t.Fatalf("whoami = %v", whoami)
+		}
+	})
+}
+
+func TestWorkspaceRefreshCapturesAManualLayoutEditOnlyAfterTheConfiguredIntervalWithZeroRetainingEventOnlyMode(t *testing.T) {
+	withRestoreWorld(t, func(t *testing.T, w *restoreWorld) {
+		w.requireOK(w.run(restoreRun{}, "name", "Refresh Seat", "-s"), "name")
+		shell := w.createShellPane("refresh-command-shell")
+		// A large server is where a capture costs a caller real time.
+		for index := range 60 {
+			w.createShellPane(fmt.Sprintf("refresh-bulk-%d", index))
+		}
+		initial := w.readSnapshot()
+		originalWindow := w.snapshotPane(w.pane)["window"].(string)
+		w.tmux("rename-window", "-t", originalWindow, "manual-edit")
+		// Controlled timestamp avoids waiting for a real clock interval.
+		initial["capturedAtMs"] = time.Now().UnixMilli() + 60_000
+		fresh := w.recoveryInput(initial)
+		sequence := 0
+		// A changing command and a talk-to-pane command keep the snapshot fresh.
+		refreshing := []string{"check", w.pane, "1", "--json"}
+		// Pure reads are extensions' hot paths and never wait for a capture.
+		reads := [][]string{{"identity", "list", "--json"}, {"room", "list", "--json"}, {"ls", "--json"}}
+		run := func(args []string) {
+			t.Helper()
+			status := filepath.Join(w.root, fmt.Sprintf("refresh-status-%d", sequence))
+			sequence++
+			w.submitForeground(shell, args, status)
+			if got := w.waitForFileContent(status, "inspection command settled"); got != "0" {
+				t.Fatalf("%v status = %q", args, got)
+			}
+		}
+		run(refreshing)
+		if !bytes.Equal(w.readFile(w.snapshotPath()), fresh) {
+			t.Fatal("a fresh snapshot was replaced before its interval")
+		}
+		initial["capturedAtMs"] = 1
+		stale := w.recoveryInput(initial)
+		for _, read := range reads {
+			run(read)
+			if !bytes.Equal(w.readFile(w.snapshotPath()), stale) {
+				t.Fatalf("%v refreshed the snapshot", read)
+			}
+		}
+		run(refreshing)
+		updated := w.readSnapshot()
+		var windowName any
+		for _, window := range asMaps(updated["windows"]) {
+			if window["id"] == originalWindow {
+				windowName = window["name"]
+			}
+		}
+		identity, _ := w.snapshotPane(w.pane)["identity"].(map[string]any)
+		if updated["capturedAtMs"].(float64) <= 1 || len(asMaps(updated["panes"])) < len(asMaps(initial["panes"]))+60 ||
+			windowName != "manual-edit" || identity["name"] != "Refresh Seat" {
+			t.Fatalf("refreshed snapshot: captured=%v panes=%d window=%v identity=%v", updated["capturedAtMs"],
+				len(asMaps(updated["panes"])), windowName, identity)
+		}
+		w.requireOK(w.run(restoreRun{}, "config", "set", "--global", "workspace.snapshotIntervalMs", "0"), "interval")
+		updated["capturedAtMs"] = 1
+		eventOnly := w.recoveryInput(updated)
+		w.tmux("rename-window", "-t", originalWindow, "event-only-edit")
+		run(refreshing)
+		if !bytes.Equal(w.readFile(w.snapshotPath()), eventOnly) {
+			t.Fatal("interval zero refreshed on a command")
+		}
+		w.requireOK(w.run(restoreRun{}, "unbind"), "unbind")
+		windowName = nil
+		for _, window := range asMaps(w.readSnapshot()["windows"]) {
+			if window["id"] == originalWindow {
+				windowName = window["name"]
+			}
+		}
+		if windowName != "event-only-edit" {
+			t.Fatalf("event capture window name = %v", windowName)
+		}
+	})
+}
+
+func TestWorkspaceRefreshDoesNotTrustInheritedPaneCoordinatesFromAProcessOutsideItsNativeAncestry(t *testing.T) {
+	withRestoreWorld(t, func(t *testing.T, w *restoreWorld) {
+		w.requireOK(w.run(restoreRun{}, "name", "Ancestor Seat", "-s"), "name")
+		prior := w.readSnapshot()
+		prior["capturedAtMs"] = 1
+		snapshotBytes := w.recoveryInput(prior)
+		result := w.runJSON(restoreRun{}, nil, "identity", "list")
+		if result.ExitCode != 0 || len(result.Stderr) != 0 {
+			t.Fatalf("identity list = %d %q", result.ExitCode, result.Stderr)
+		}
+		if !bytes.Equal(w.readFile(w.snapshotPath()), snapshotBytes) {
+			t.Fatal("a process outside the pane ancestry refreshed the snapshot")
+		}
+	})
+}
+
+func TestWorkspaceRestoreRefusesStartupAfterItsCreatedShellIsReplacedAndPreservesThatLiveProcess(t *testing.T) {
+	withRestoreWorld(t, func(t *testing.T, w *restoreWorld) {
+		w.requireOK(w.runJSON(restoreRun{}, nil, "name", "Startup Guard Anchor", "-s"), "name")
+		saved := w.readSnapshot()
+		for _, session := range asMaps(saved["sessions"]) {
+			session["name"] = "guard-" + session["name"].(string)
+		}
+		panes := asMaps(saved["panes"])
+		for _, pane := range panes {
+			pane["identity"], pane["command"] = nil, nil
+		}
+		panes[0]["command"] = map[string]any{"argv": []any{"tmt", "workspace-refused", "ui"}, "owner": saved["server"].(map[string]any)["process"]}
+		launched := filepath.Join(w.root, "unexpected-launch")
+		if err := os.WriteFile(filepath.Join(w.wrapperDir, "tmt-workspace-refused"), []byte("#!/bin/sh\nprintf started > "+shellWord(launched)+"\n"), 0700); err != nil {
+			t.Fatal(err)
+		}
+		replacement := filepath.Join(w.root, "replacement.json")
+		w.tmuxWrapper(restoreTmuxConfig{Respawn: replacement, Socket: w.socket})
+		w.recoveryInput(saved)
+		var replaced struct {
+			Pane string
+			PID  int
+		}
+		var start sys.ProcessStart
+		defer func() {
+			if replaced.Pane == "" {
+				if data, err := os.ReadFile(replacement); err == nil {
+					_ = json.Unmarshal(data, &replaced)
+				}
+			}
+			if replaced.Pane != "" {
+				w.tmux("kill-pane", "-t", replaced.Pane)
+				if start.Seconds != 0 {
+					w.waitFor(2*time.Second, "owned replacement process cleaned up", func() bool { return !processLive(w.ctx, replaced.PID, start) })
+				}
+			}
+		}()
+		var result fullRestore
+		res := w.runJSON(restoreRun{outside: true}, &result, "workspace", "restore", "--socket", w.socket)
+		if res.ExitCode != 1 || result.Status != "partial" || len(result.Revival) == 0 || result.Revival[0]["status"] != "needs_you" {
+			t.Fatalf("restore = %d %s %s", res.ExitCode, res.Stdout, res.Stderr)
+		}
+		if err := json.Unmarshal(w.readFile(replacement), &replaced); err != nil {
+			t.Fatal(err)
+		}
+		observed, ok := sys.ReadProcessStarts(w.ctx, []int{replaced.PID})
+		if !ok || len(observed) != 1 || observed[0].State == 'X' || observed[0].State == 'Z' {
+			t.Fatalf("replacement process %d is not running", replaced.PID)
+		}
+		start = observed[0]
+		if got := w.tmuxTrim("display-message", "-p", "-t", replaced.Pane, "#{pane_pid}"); got != strconv.Itoa(replaced.PID) {
+			t.Fatalf("replacement pane pid = %q, want %d", got, replaced.PID)
+		}
+		if _, err := os.Stat(launched); !errors.Is(err, fs.ErrNotExist) {
+			t.Fatalf("refused command launched: %v", err)
+		}
+	})
+}
+
+// Native reads topology as raw formats joined by __TMT_FIELD_4f1c__ and split
+// on newlines, so a value holding either refuses the capture and the previous
+// latest.json stays byte-identical.
+func TestWorkspaceCaptureRefusesAValueThatBreaksTheRawTopologyRow(t *testing.T) {
+	for _, row := range []struct {
+		name     string
+		breakRow func(w *restoreWorld)
+	}{
+		{"newline-cwd", func(w *restoreWorld) {
+			directory := filepath.Join(w.workspace, "line\nbreak")
+			if err := os.Mkdir(directory, 0700); err != nil {
+				w.t.Fatal(err)
+			}
+			w.tmux("new-window", "-d", "-t", "e2e", "-c", directory, "sleep", "300")
+		}},
+		{"separator-window-name", func(w *restoreWorld) {
+			w.tmux("new-window", "-d", "-t", "e2e", "-n", "left__TMT_FIELD_4f1c__right", "-c", w.workspace, "sleep", "300")
+		}},
+	} {
+		t.Run(row.name, func(t *testing.T) {
+			withRestoreWorld(t, func(t *testing.T, w *restoreWorld) {
+				w.requireOK(w.runJSON(restoreRun{}, nil, "name", "Raw Row Seat", "-s"), "name")
+				before := w.readFile(w.snapshotPath())
+				if len(asMaps(w.readSnapshot()["windows"])) != 1 {
+					t.Fatal("unexpected starting topology")
+				}
+				row.breakRow(w)
+				w.requireOK(w.runJSON(restoreRun{}, nil, "name", "Raw Row Seat", "-s"), "repeat name")
+				if !bytes.Equal(w.readFile(w.snapshotPath()), before) {
+					t.Fatalf("capture replaced latest.json:\n%s", w.readFile(w.snapshotPath()))
+				}
+			})
+		})
+	}
 }

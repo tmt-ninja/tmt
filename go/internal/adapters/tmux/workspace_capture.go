@@ -16,13 +16,37 @@ const workspaceCommandOption = flavor.OptionNamespace + "workspace-command"
 
 var errWorkspaceTopology = errors.New("tmux workspace topology is incomplete or ambiguous")
 
-var workspaceTopologyFormat = fields(
+// workspaceTopologyFormat is native tmux/workspace.rs capture: the 26 raw
+// formats joined by the field separator. Values are not escaped, so a value
+// holding a newline or the separator breaks its row and refuses the capture.
+var workspaceTopologyFormat = rawFields(
 	ServerIDOption, "socket_path", "pid", "start_time",
 	"session_id", "session_name", "window_id", "window_index", "window_active",
 	"window_name", "window_layout", "window_visible_layout", "window_width", "window_height",
 	"pane_id", "pane_index", "pane_active", "pane_left", "pane_top", "pane_width", "pane_height",
 	"pane_current_path", "pane_pid", AgentOption, workspaceCommandOption, "pane_tty",
 )
+
+func rawFields(names ...string) string {
+	formats := make([]string, len(names))
+	for i, name := range names {
+		formats[i] = "#{" + name + "}"
+	}
+	return strings.Join(formats, workspaceSessionSeparator)
+}
+
+// nativeLines is Rust str::lines: split on newline, drop one trailing empty
+// line and strip a carriage return before each newline.
+func nativeLines(text string) []string {
+	lines := strings.Split(text, "\n")
+	if lines[len(lines)-1] == "" {
+		lines = lines[:len(lines)-1]
+	}
+	for i, line := range lines {
+		lines[i] = strings.TrimSuffix(line, "\r")
+	}
+	return lines
+}
 
 type WorkspaceTopology struct {
 	Server core.ServerEvidence
@@ -103,9 +127,9 @@ func parseWorkspaceTopology(text, socket string) (WorkspaceTopology, error) {
 		return result, errWorkspaceTopology
 	}
 	var server []string
-	for line := range strings.SplitSeq(strings.TrimSuffix(text, "\n"), "\n") {
-		row, valid := decodeRow(line, 26)
-		if !valid {
+	for _, line := range nativeLines(text) {
+		row := strings.Split(line, workspaceSessionSeparator)
+		if len(row) != 26 {
 			return WorkspaceTopology{}, errWorkspaceTopology
 		}
 		if server == nil {
