@@ -33,6 +33,7 @@ type argumentScan struct {
 	problem          string
 	problemHint      string
 	used             []string
+	chain            []*commandSpec
 	rootExternalAt   int
 	rootExternalJSON bool
 }
@@ -75,7 +76,7 @@ func (s *argumentScan) option(chain []*commandSpec, opt *optionSpec, value strin
 	}
 	if !opt.value {
 		if supplied {
-			s.reject("Option '--%s' does not take a value.", opt.name)
+			s.tooManyValues(chain, opt, value)
 			return 0
 		}
 		s.options[opt.name] = ""
@@ -191,8 +192,10 @@ func scanArguments(args []string) (argumentScan, *commandSpec) {
 					scan.rootExternalAt = i
 					scan.rootExternalJSON = scan.has("json")
 				}
-				if command == &grammar || len(command.children) > 0 && len(command.operands) == 0 {
+				if command == &grammar {
 					scan.reject("Unrecognized subcommand '%s'.", token)
+				} else if len(command.children) > 0 && len(command.operands) == 0 {
+					scan.unrecognizedSubcommand(chain, token)
 				}
 			}
 			if command.name == "focus" && len(scan.operands) == 0 {
@@ -210,6 +213,7 @@ func scanArguments(args []string) (argumentScan, *commandSpec) {
 		}
 	}
 	scan.json = scan.has("json")
+	scan.chain = chain
 	return scan, command
 }
 
@@ -232,6 +236,11 @@ func parse(args []string) (invocation, *output.Failure) {
 			failure.Suggestion = scan.problemHint
 		}
 		return parsed, failure
+	}
+	if !scan.helpFound {
+		if problem := missingSubcommand(scan.chain); problem != "" {
+			return fail("USAGE_ERROR", problem)
+		}
 	}
 	if parsed.has("wait") {
 		return fail("USAGE_ERROR", "The --wait option is retired. talk waits for a durable reply by default; use --timeout or --detach.")
@@ -386,17 +395,6 @@ func validateOperands(parsed invocation) string {
 	switch parsed.path[0] {
 	case "channel":
 		return channelUsage(parsed)
-	case "extension", "driver", "host", "room":
-		if len(parsed.path) == 1 {
-			subcommands := map[string]string{
-				"extension": "hooks, install, upgrade, rm, uninstall, ls, list",
-				"driver":    "install, ls, list, rm",
-				"host":      "templates",
-				"room":      "create, ls, list, rm, retire, show, join, leave, send, broadcast",
-			}
-			name := parsed.path[0]
-			return fmt.Sprintf("error: '"+flavor.Binary+" %s' requires a subcommand but one was not provided\n  [subcommands: %s]\n\nUsage: "+flavor.Binary+" %s [OPTIONS] <COMMAND>\n", name, subcommands[name], name)
-		}
 	case "completion", "__completion-script":
 		if len(parsed.operands) == 1 && !slices.Contains(completionShells, parsed.operands[0]) {
 			return fmt.Sprintf("Invalid value '%s' for '<shell>'.", parsed.operands[0])

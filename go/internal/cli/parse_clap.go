@@ -133,7 +133,14 @@ func clapHelpUsage(chain []*commandSpec) (path, rest string) {
 	page := helpStyleCodes.Replace(helpPages[key])
 	for line := range strings.SplitSeq(page, "\n") {
 		if after, ok := strings.CutPrefix(line, "Usage: "+path); ok {
-			return path, strings.TrimSpace(after)
+			// The help page is the public projection; the parsing command
+			// also has the inherited visible --json, so clap's options tag
+			// is always there (workspace, mcp).
+			rest = strings.TrimSpace(after)
+			if !strings.HasPrefix(rest, "[OPTIONS]") {
+				rest = strings.TrimSpace("[OPTIONS] " + rest)
+			}
+			return path, rest
 		}
 	}
 	return path, "[OPTIONS]"
@@ -308,4 +315,71 @@ func clapSubcommandFlag(chain []*commandSpec, name string, remaining []string) s
 		best, tip = position, "'"+child.name+" --"+candidates[len(candidates)-1]+"' exists"
 	}
 	return tip
+}
+
+// tooManyValues is clap's UnneededAttachedValue for a flag given "=value":
+// the usage lists the present visible arguments and the flag itself.
+func (s *argumentScan) tooManyValues(chain []*commandSpec, opt *optionSpec, value string) {
+	if s.problem != "" {
+		return
+	}
+	used := slices.Clone(s.used)
+	if !opt.hidden && !slices.Contains(used, opt.name) {
+		used = append(used, opt.name)
+	}
+	s.problem = "error: unexpected value '" + value + "' for '--" + opt.name + "' found; no more were expected\n\n" +
+		clapUsage(chain, used, len(s.operands)) + "\n"
+}
+
+// clapSubcommandNames is clap all_subcommand_names in native declaration
+// order: the help page's command rows, each followed by its aliases.
+func clapSubcommandNames(chain []*commandSpec) []string {
+	leaf := chain[len(chain)-1]
+	page := helpStyleCodes.Replace(helpPages[strings.Join(chainNames(chain), " ")])
+	_, rows, _ := strings.Cut(page, "\nCommands:\n")
+	rows, _, _ = strings.Cut(rows, "\n\n")
+	var names []string
+	for line := range strings.SplitSeq(rows, "\n") {
+		fields := strings.Fields(line)
+		if len(fields) == 0 {
+			continue
+		}
+		names = append(names, fields[0])
+		if child := leaf.child(fields[0]); child != nil {
+			names = append(names, child.aliases...)
+		}
+	}
+	return names
+}
+
+// unrecognizedSubcommand is clap's InvalidSubcommand for a nested command:
+// similar subcommands as a tip, and the command's help usage.
+func (s *argumentScan) unrecognizedSubcommand(chain []*commandSpec, token string) {
+	if s.problem != "" {
+		return
+	}
+	message := "error: unrecognized subcommand '" + token + "'"
+	switch candidates := clapSimilar(token, clapSubcommandNames(chain)); len(candidates) {
+	case 0:
+	case 1:
+		message += "\n\n  tip: a similar subcommand exists: '" + candidates[0] + "'"
+	default:
+		message += "\n\n  tip: some similar subcommands exist: '" + strings.Join(candidates, "', '") + "'"
+	}
+	s.problem = message + "\n\n" + clapUsage(chain, nil, 0) + "\n"
+}
+
+// missingSubcommand is clap's MissingSubcommand for a command whose native
+// usage requires one ("<COMMAND>").
+func missingSubcommand(chain []*commandSpec) string {
+	if len(chain) < 2 || len(chain[len(chain)-1].children) == 0 {
+		return ""
+	}
+	usage := clapUsage(chain, nil, 0)
+	if !strings.HasSuffix(usage, "<COMMAND>") {
+		return ""
+	}
+	path := strings.Join(append([]string{flavor.Binary}, chainNames(chain)...), " ")
+	return "error: '" + path + "' requires a subcommand but one was not provided\n  [subcommands: " +
+		strings.Join(clapSubcommandNames(chain), ", ") + "]\n\n" + usage + "\n"
 }

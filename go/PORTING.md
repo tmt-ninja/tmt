@@ -457,9 +457,15 @@ remove or keep (lead final gap review).
       long or subcommand flag, the "-- " tip, smart or help usage from the
       embedded native help pages, a recorded table for hidden commands) and
       EmptyValue; the hint follows in human output only. 73 paired rows.
-      Other clap error kinds (conflicts, missing required arguments,
-      repeated options) keep Go's own text: a follow-up if a probe shows
-      they differ.
+    - [x] (5) clap's TooManyValues (a flag given "=value"), MissingSubcommand
+      (the 16 parents whose native usage ends in <COMMAND>, subcommands in
+      the help page's order with their aliases) and nested InvalidSubcommand
+      (similar-subcommand tip) — repeated options already matched.
+    - [ ] (6) clap's ArgumentConflict, MissingRequiredArgument (including
+      requires and required_unless) and InvalidValue (possible values),
+      from the native grammar's constraints.
+      Native finding: `tmt workspace` with no subcommand panics (status
+      101, parser.rs:997 unreachable); Go keeps its own behavior there.
   - Handoff. Driver selection, retry and exit fences are in. Compose tmux move, new and explicit driver launch through the exact selection and verified stop. CLI-01 owns those host effects.
   - Native `binding/session.rs::switching_drivers_retains_each_exact_session_and_its_channel`
     and `run_command/switch_driver.rs::activate` map to
