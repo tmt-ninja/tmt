@@ -187,6 +187,52 @@ export function pageTodoCount(blocks: readonly BlockRecord[]): { done: number; t
   return { done, total };
 }
 
+/** One heading's own to-dos for the Tidy panel (#7157); `id` is absent for those before any heading.
+ * `level` nests a subsection under the heading above it, as the page does. */
+export interface TodoGroup {
+  readonly id?: string;
+  readonly title?: string;
+  readonly level: number;
+  readonly todos: readonly {
+    readonly id: string;
+    readonly text: string;
+    readonly checked: boolean;
+  }[];
+}
+
+/** A page of blocks' to-dos under the nearest heading above each, in document order (#7157). Each
+ * to-do appears once; a heading is listed when it or a subsection under it holds a to-do. */
+export function pageTodoGroups(blocks: readonly BlockRecord[]): TodoGroup[] {
+  const groups: {
+    id?: string;
+    title?: string;
+    level: number;
+    todos: TodoGroup['todos'][number][];
+    kept: boolean;
+  }[] = [];
+  const open: (typeof groups)[number][] = [];
+  let current: (typeof groups)[number] = { level: 0, todos: [], kept: false };
+  groups.push(current);
+  for (const block of blocks) {
+    if (block.type === 'heading') {
+      const level = typeof block.props.level === 'number' ? block.props.level : 2;
+      while (open.length && open.at(-1)!.level >= level) open.pop();
+      current = { id: block.id, title: cutTitle(block.text ?? ''), level, todos: [], kept: false };
+      groups.push(current);
+      open.push(current);
+    } else if (block.type === 'todo') {
+      current.todos.push({
+        id: block.id,
+        text: block.text ?? '',
+        checked: block.props.checked === true,
+      });
+      current.kept = true;
+      for (const section of open) section.kept = true;
+    }
+  }
+  return groups.filter((group) => group.kept).map(({ kept: _kept, ...group }) => group);
+}
+
 interface ScannedSection {
   id: string;
   title: string;
@@ -255,6 +301,18 @@ export function outlineSectionCounts(blocks: readonly BlockRecord[]): OutlineSec
   return scanSections(blocks, new Set())
     .filter((section) => !section.excluded && section.total > 0)
     .map(({ id, done, total }) => ({ id, done, total }));
+}
+
+/** Each heading's progress as the page outline names it (#7157): its live section's own count,
+ * else the uncapped outline count past the section cap (#7108). A heading with progress off has
+ * neither, so it gets none. */
+export function sectionCountLabels(
+  sections: Iterable<SectionSummary>,
+  counts: readonly OutlineSectionCount[],
+): Map<string, string> {
+  const labels = new Map(counts.map(({ id, done, total }) => [id, t.count(done, total)]));
+  for (const section of sections) labels.set(section.id, sectionProgress(section).count);
+  return labels;
 }
 
 export function liveSections(

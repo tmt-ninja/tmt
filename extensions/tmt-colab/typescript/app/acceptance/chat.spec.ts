@@ -327,7 +327,7 @@ test('page-visible device Chat threads send exact bytes once, preserve drafts, k
   });
 });
 
-test('one trusted Tidy checklists click sends the fixed Chat message to the page creator', async () => {
+test('Tidy opens the To-dos tab, and only its trusted Send sends the fixed Chat message to the page creator', async () => {
   await withWorld(async (world) => {
     const door = await startDoor(world, await freePort());
     const creator = await world.startAgent('board-agent', { gated: true });
@@ -354,6 +354,16 @@ test('one trusted Tidy checklists click sends the fixed Chat message to the page
       'Review release notes',
       '--json',
     ]);
+    run(world, world.binaries.colab, [
+      'block',
+      'insert',
+      created.pageId,
+      '--type',
+      'todo',
+      '--text',
+      'Draft the upgrade notes',
+      '--json',
+    ]);
     const page = await openPage(door, browser, created);
     await page.setViewportSize({ width: 1440, height: 900 });
     await expect(
@@ -369,27 +379,18 @@ test('one trusted Tidy checklists click sends the fixed Chat message to the page
       .getByRole('button', { name: 'Close (Esc)', exact: true })
       .click();
 
-    const tidy = page.getByRole('button', {
-      name: '整理待辦',
-      exact: true,
-    });
+    const tidy = page.getByRole('button', { name: 'Tidy to-dos', exact: true });
     await expect(tidy).toBeVisible();
     await expect(tidy).toBeEnabled();
-    await tidy.dispatchEvent('click');
-    await expect(panel).not.toBeVisible();
-    expect(creator.received()).toHaveLength(0);
-
     const prompt =
-      '請照 Colab 原則整理這頁的 checklist：每個章節（標題）底下放它自己的待辦，不要散在別處；要問我的事用問答元件放在那個章節裡。保留每項待辦的文字、勾選、負責人和期限。';
+      "Tidy this page's checklists by the Colab rules: put each section's to-dos under its own heading, not scattered elsewhere, and put any question for me in that section as a question block. Keep each to-do's text, check state, assignee and due date.";
     const captureDirectory = process.env.COLAB_6996_CAPTURE_DIR;
     await tidy.hover();
     const help = page.locator(
       '.tmt-side-rail-item[data-id="tidy"] .tmt-ui-icon-action-tooltip-label',
     );
     await expect(help).toBeVisible();
-    await expect(help).toHaveText('整理待辦\n請這頁的 agent 照原則整理 checklist', {
-      useInnerText: true,
-    });
+    await expect(help).toHaveText("Tidy to-dos\nShow this page's to-dos", { useInnerText: true });
     if (captureDirectory) {
       fs.mkdirSync(captureDirectory, { recursive: true });
       await page.screenshot({
@@ -397,7 +398,24 @@ test('one trusted Tidy checklists click sends the fixed Chat message to the page
         animations: 'disabled',
       });
     }
+    // The rail only opens and closes the To-dos tab (#7157): pressing it again and again sends nothing.
+    const sidePanel = page.locator('.tmt-side-panel');
+    const todos = sidePanel.getByRole('region', { name: 'Review release notes', exact: true });
+    for (let press = 0; press < 3; press += 1) {
+      await tidy.click();
+      await expect(tidy).toHaveAttribute('aria-expanded', 'true');
+      await expect(todos).toContainText('Draft the upgrade notes');
+      await tidy.click();
+      await expect(tidy).toHaveAttribute('aria-expanded', 'false');
+    }
     await tidy.click();
+    const send = sidePanel.getByRole('button', { name: /^Send to / });
+    await expect(send).toBeEnabled();
+    // An untrusted press is ignored; the trusted-click gate stays (#7040).
+    await send.dispatchEvent('click');
+    await expect(todos).toBeVisible();
+    expect(creator.received()).toHaveLength(0);
+    await send.click();
     await expect(panel).toBeVisible();
     await expect(input).toHaveText(draft);
     await expect(panel.getByText(prompt, { exact: false })).toHaveCount(1);

@@ -52,6 +52,7 @@ export function LiveStructuredPage({
   mountMockup,
   fillMockupPreview,
   diagramTellLabel,
+  diagramTellBlocked,
   onTellDiagram,
   imageSource,
   onDownloadFile,
@@ -88,6 +89,7 @@ export function LiveStructuredPage({
   mountMockup?: MountMockup;
   fillMockupPreview?: boolean;
   diagramTellLabel?: StructuredPageProps['diagramTellLabel'];
+  diagramTellBlocked?: StructuredPageProps['diagramTellBlocked'];
   onTellDiagram?: StructuredPageProps['onTellDiagram'];
   /** The page's attachment list and authorized read, for image blocks. */
   imageSource?: BlockImageSource;
@@ -515,6 +517,7 @@ export function LiveStructuredPage({
       mountMockup={mountMockup}
       fillMockupPreview={fillMockupPreview}
       diagramTellLabel={diagramTellLabel}
+      diagramTellBlocked={diagramTellBlocked}
       onTellDiagram={onTellDiagram}
       menu={menu}
       onPick={(entry) => void pick(entry)}

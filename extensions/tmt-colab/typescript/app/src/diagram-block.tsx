@@ -2,6 +2,7 @@ import { BrowserAction } from '@tmt/browser-ui/react';
 import { CodeTextBlock } from '@tmt/browser-ui/blocks';
 import {
   useEffect,
+  useId,
   useLayoutEffect,
   useRef,
   useState,
@@ -69,6 +70,8 @@ export interface DiagramBlockProps {
   editing?: boolean;
   children?: ReactNode;
   tellLabel?: string;
+  /** Why Tell waits (the page's agent is busy, #7157): Tell stays, disabled with this reason. */
+  tellBlocked?: string;
   onTell?(message: string, trigger: HTMLElement): void;
 }
 
@@ -86,8 +89,10 @@ export function DiagramBlock({
   editing,
   children,
   tellLabel,
+  tellBlocked,
   onTell,
 }: DiagramBlockProps): ReactNode {
+  const tellReason = useId();
   const dark = useSyncExternalStore(subscribeTheme, getTheme) === 'dark';
   const admitted = admitDiagram(source);
   const key = `${dark}\n${source}`;
@@ -177,9 +182,16 @@ export function DiagramBlock({
                 variant="secondary"
                 presentation="compact"
                 label={tellLabel}
+                disabled={tellBlocked !== undefined}
+                disabledReason={tellBlocked}
+                disabledReasonId={tellReason}
                 onActivate={(event) => {
                   event.stopPropagation();
-                  if (event.isTrusted && event.currentTarget instanceof HTMLElement)
+                  if (
+                    event.isTrusted &&
+                    tellBlocked === undefined &&
+                    event.currentTarget instanceof HTMLElement
+                  )
                     onTell(
                       error
                         ? strings.diagram.report(line, error.detail ?? error.excerpt)

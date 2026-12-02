@@ -3864,6 +3864,42 @@ function createShellTopBar(root, bar, navigation, railSearch, layerHost, onRemot
 		summary.append(dot, status, count, meter);
 		pill.append(icon, ticket, pillTitle, summary);
 		const openerLabel = navigation.getAttribute("aria-label");
+		const agentMark = document.createElement("span");
+		agentMark.className = "tmt-ui-shell-pill-agent";
+		const agentDot = document.createElement("span");
+		agentDot.className = "tmt-ui-state-mark";
+		agentDot.dataset.shape = "dot";
+		agentDot.setAttribute("aria-hidden", "true");
+		const agentLabel = document.createElement("span");
+		agentLabel.className = "tmt-ui-shell-pill-agent-label";
+		agentLabel.setAttribute("aria-hidden", "true");
+		const agentSpoken = document.createElement("span");
+		agentSpoken.className = "tmt-ui-visually-hidden";
+		agentMark.append(agentDot, agentLabel, agentSpoken);
+		let identityLabel;
+		let agentPhrase;
+		const relabel = () => {
+			const base = identityLabel ?? openerLabel;
+			if (base === null) navigation.removeAttribute("aria-label");
+			else navigation.setAttribute("aria-label", [base, agentPhrase].filter(Boolean).join(" · "));
+		};
+		const setPillAgent = (agent) => {
+			if (header.parentNode !== bar) return;
+			if (!agent) {
+				agentMark.remove();
+				agentPhrase = void 0;
+			} else {
+				const working = agent.state === "working";
+				agentMark.dataset.state = agent.state;
+				agentDot.dataset.tone = working ? "working" : "muted";
+				agentLabel.textContent = working ? "Working" : "Idle";
+				agentPhrase = `${agent.name} ${working ? "is working" : "is idle"}`;
+				agentMark.title = agentPhrase;
+				agentSpoken.textContent = ` · ${agentPhrase}`;
+				if (agentMark.parentNode !== navigation) navigation.append(agentMark);
+			}
+			relabel();
+		};
 		const setPillTitle = (identity) => {
 			if (header.parentNode !== bar) return;
 			if (identity && title.contains(document.activeElement)) navigation.focus({ preventScroll: true });
@@ -3888,19 +3924,19 @@ function createShellTopBar(root, bar, navigation, railSearch, layerHost, onRemot
 				count.textContent = hasProgress ? `${progress.done}/${progress.total}` : "";
 				meter.hidden = !hasProgress;
 				fill.style.width = hasProgress ? `${Math.max(0, Math.min(100, progress.done / progress.total * 100))}%` : "0%";
-				if (pill.parentNode !== navigation) navigation.append(pill);
-				navigation.setAttribute("aria-label", [
+				if (pill.parentNode !== navigation) navigation.insertBefore(pill, agentMark.parentNode === navigation ? agentMark : null);
+				identityLabel = [
 					"TMT menu",
 					identity.ticket,
 					identity.title,
 					state?.label,
 					count.textContent
-				].filter(Boolean).join(" · "));
+				].filter(Boolean).join(" · ");
 			} else {
 				pill.remove();
-				if (openerLabel === null) navigation.removeAttribute("aria-label");
-				else navigation.setAttribute("aria-label", openerLabel);
+				identityLabel = void 0;
 			}
+			relabel();
 		};
 		const right = document.createElement("div");
 		right.className = "tmt-ui-topbar-controls";
@@ -3946,6 +3982,7 @@ function createShellTopBar(root, bar, navigation, railSearch, layerHost, onRemot
 				actions,
 				status: statusSlot,
 				setPillTitle,
+				setPillAgent,
 				setSurface(surface) {
 					if (header.parentNode !== bar) return;
 					if (surface === "flat") bar.setAttribute("data-flat-topbar", surface);
@@ -3954,6 +3991,7 @@ function createShellTopBar(root, bar, navigation, railSearch, layerHost, onRemot
 			},
 			dispose() {
 				setPillTitle();
+				setPillAgent();
 				bar.removeAttribute("data-flat-topbar");
 				searchRound += 1;
 				searchExpanded(void 0);

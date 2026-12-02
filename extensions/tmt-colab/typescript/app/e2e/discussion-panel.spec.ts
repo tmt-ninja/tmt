@@ -419,7 +419,8 @@ test('closing Discussion clears its selected passage by button and Escape from t
 
 test('the Comments caption keeps control order and icon geometry', async ({ page }) => {
   const { panel } = await openFirst(page, 1440);
-  await expect(sidePanel(page)).toHaveAccessibleName('Discussion');
+  // The rail's panel holds Chat, Comments and To-dos (#7157).
+  await expect(sidePanel(page)).toHaveAccessibleName('Page panel');
   const caption = panel.locator('.discussion-caption');
   const position = caption.locator('.discussion-position');
   const filter = caption.getByRole('button', { name: 'Thread filter' });

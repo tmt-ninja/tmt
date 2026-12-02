@@ -375,7 +375,7 @@ export async function mount(
     outlineTodos?: boolean;
     /** The page's title, when it is not the fixture's short one. */
     pageTitle?: string;
-    structuredKind?: 'duplicate' | 'image' | 'mockup' | 'table';
+    structuredKind?: 'diagram' | 'duplicate' | 'image' | 'mockup' | 'table';
   } = {},
 ) {
   resumeAttachmentUploads();
@@ -613,6 +613,21 @@ export async function mount(
             },
           ]),
         ),
+      },
+    };
+  } else if (options.structuredKind === 'diagram') {
+    // A diagram the page cannot draw, so its block offers Tell (#7040).
+    current = {
+      ...current,
+      blocks: {
+        ...current.blocks,
+        [id(99)]: {
+          type: 'diagram',
+          parent: 'root',
+          pos: 'W',
+          props: {},
+          text: { s: 'flowchart LR\n  A[', marks: [] },
+        },
       },
     };
   } else if (options.structuredKind) {
@@ -2145,6 +2160,18 @@ export function resizeHistory() {
     ],
   };
   emit();
+}
+
+/** The page creator's agent row in the directory reads (#7157): its agent-wide activity, or none. */
+export function setCreatorActivity(state: 'working' | 'idle' | null) {
+  presentationAgents = [
+    {
+      ...destination(),
+      agentName: 'Board agent',
+      presence: 'active',
+      ...(state ? { activity: { state, sinceMs: 0 } } : {}),
+    },
+  ];
 }
 
 /** Trusted admitted-observation seam. Publishing a new operation uses the production trigger;

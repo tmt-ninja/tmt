@@ -5715,10 +5715,30 @@ tmt-tui-frame,
   border-radius: inherit;
   background: var(--tmt-ui-color-text);
 }
+
+.tmt-ui-shell-pill-agent {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: var(--tmt-ui-space-xs);
+  padding-inline-start: var(--tmt-ui-space-s);
+  border-inline-start: var(--tmt-ui-rule-width) solid var(--tmt-ui-surface-rule);
+  color: var(--tmt-ui-color-secondary);
+  font-size: var(--tmt-ui-caption-size);
+}
+.tmt-ui-shell-pill-agent[data-state='working'] {
+  color: var(--tmt-ui-color-text);
+  font-weight: 600;
+}
+.tmt-ui-shell-pill-agent .tmt-ui-state-mark {
+  inline-size: var(--tmt-ui-space-s);
+  block-size: var(--tmt-ui-space-s);
+}
 .tmt-ui-shell-pill-identity [hidden] {
   display: none;
 }
 @media (max-width: 640px) {
+  .tmt-ui-shell-pill-agent-label,
   .tmt-ui-shell-pill-status,
   .tmt-ui-shell-pill-meter,
   .tmt-ui-shell-pill-status:not([hidden]) + .tmt-ui-shell-pill-count:not([hidden])::before {

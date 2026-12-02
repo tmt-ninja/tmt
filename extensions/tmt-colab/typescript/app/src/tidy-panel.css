@@ -1,0 +1,67 @@
+/* The rail's To-dos tab (#7157): sections as quiet labels, each to-do on its own line. */
+.tidy-todos {
+  display: grid;
+  gap: var(--tmt-ui-space-l);
+  padding: var(--tmt-ui-space-m) var(--tmt-ui-space-l);
+}
+/* A subsection sits under its heading, as on the page. */
+.tidy-group[data-level] {
+  margin-inline-start: var(--tmt-ui-space-l);
+}
+.tidy-group h3 {
+  display: flex;
+  gap: var(--tmt-ui-space-s);
+  align-items: baseline;
+  margin: 0 0 var(--tmt-ui-space-s);
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--c-muted);
+}
+.tidy-group-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.tidy-group-count {
+  flex: none;
+  font-variant-numeric: tabular-nums;
+}
+.tidy-group ul {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.tidy-group li {
+  display: flex;
+  gap: var(--tmt-ui-space-s);
+  align-items: flex-start;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--tmt-ui-color-text);
+}
+.tidy-group li[data-checked] .tidy-text {
+  color: var(--c-muted);
+  text-decoration: line-through;
+}
+.tidy-mark {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  margin-top: 2px;
+  border: var(--tmt-ui-rule-width) solid var(--tmt-ui-surface-rule);
+  border-radius: var(--tmt-ui-radius-field);
+}
+.tidy-mark > svg {
+  width: 12px;
+  height: 12px;
+}
+.tidy-send {
+  display: grid;
+  padding: var(--tmt-ui-space-m) var(--tmt-ui-space-l);
+}

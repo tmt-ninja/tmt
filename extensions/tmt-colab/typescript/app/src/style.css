@@ -2065,26 +2065,31 @@ button.discussion-quote:focus-visible {
 .comments-panel[data-view='discussion'] .conversation-main .comment-byline time {
   margin-inline-start: auto;
 }
-.comments-empty {
+.comments-empty,
+.tidy-empty {
   padding: 40px 10px;
   text-align: center;
   color: var(--c-muted);
 }
-.comments-empty > svg {
+.comments-empty > svg,
+.tidy-empty > svg {
   width: 25px;
   height: 25px;
   margin: 0 auto 14px;
   color: var(--tmt-ui-color-accent);
 }
-.comments-empty > svg[data-none] {
+.comments-empty > svg[data-none],
+.tidy-empty > svg {
   color: var(--tmt-ui-color-secondary);
 }
-.comments-empty h3 {
+.comments-empty h3,
+.tidy-empty h3 {
   margin: 0;
   font-size: 14px;
   font-weight: 500;
 }
-.comments-empty p {
+.comments-empty p,
+.tidy-empty p {
   margin: 9px 0 0;
   font-size: 12px;
   line-height: 1.6;

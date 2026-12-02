@@ -31,6 +31,7 @@ import { SharedTopBar } from './shared-top-bar.js';
 export type PageHeaderAction =
   | 'chat'
   | 'comments'
+  | 'tidy'
   | 'agents'
   | 'files'
   | 'source'

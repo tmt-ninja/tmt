@@ -9,6 +9,8 @@ import {
   htmlOutlineSections,
   liveSections,
   outlineSectionCounts,
+  pageTodoGroups,
+  sectionCountLabels,
   pageTodoCount,
   sectionTotals,
 } from './section-view.js';
@@ -228,6 +230,8 @@ import { isChatThread, threadNumbers } from './thread-records.js';
 import { PageSizeSection, usePageSize } from './page-size.js';
 import { SourceDraft } from './use-page-editor.js';
 import { PageSource } from './page-source.js';
+import { useOwnerActivity } from './owner-activity.js';
+import { TidySend, TidyTodos } from './tidy-panel.js';
 import { usePagePanels } from './use-page-panels.js';
 import { useTicketLinks, type TicketTarget } from './use-ticket-links.js';
 import { TicketDrawer } from './ticket-drawer.js';
@@ -282,7 +286,8 @@ function PageFloatingActions({
   unseen: boolean;
   commentsButton: Ref<HTMLButtonElement>;
   toggleComments(): void;
-  tidy?: { disabled: boolean; send(button: HTMLButtonElement): void };
+  /** The To-dos tab's opener (#7157): it opens and closes the tab and never sends. */
+  tidy?: { toggle(): void; button: Ref<HTMLButtonElement> };
   canSelect: boolean;
   /** The page is visible, but discussion has not finished verifying. */
   selectPending: boolean;
@@ -351,9 +356,12 @@ function PageFloatingActions({
       label: text.tidyChecklists,
       help: text.tidyChecklistsHelp,
       icon: <ListChecks />,
-      disabled: tidy.disabled,
+      controls: panelId,
+      expanded: panel === 'tidy',
+      disabled: !usable,
+      buttonRef: tidy.button,
       onActivate: (event) => {
-        if (event.isTrusted) tidy.send(event.currentTarget);
+        if (event.isTrusted) tidy.toggle();
       },
     });
   return (
@@ -366,7 +374,7 @@ function PageFloatingActions({
       callout={{
         item: 'select',
         content:
-          panel === 'chat' || panel === 'comments'
+          panel === 'chat' || panel === 'comments' || panel === 'tidy'
             ? undefined
             : selectQueued
               ? text.discussionPending
@@ -1610,6 +1618,7 @@ function OpenPage({
     if (panel !== 'chat') chatOpener.current = null;
   }, [panel]);
   const floatingComments = useRef<HTMLButtonElement>(null);
+  const floatingTidy = useRef<HTMLButtonElement>(null);
   const discussionMarkerOpener = useRef<string | null>(null);
   useEffect(() => {
     if (panel !== 'comments') discussionMarkerOpener.current = null;
@@ -2186,7 +2195,7 @@ function OpenPage({
   }, [canRename, snapshot.id]);
   // Read once, so the annotation windows below keep its narrowing.
   const pageBinding = snapshot.binding;
-  const sidePanelOpen = panel === 'comments' || panel === 'chat';
+  const sidePanelOpen = panel === 'comments' || panel === 'chat' || panel === 'tidy';
   // Closing the panel puts its window away with its draft kept; nothing floats in its place. A window
   // whose Resolve is still in flight cannot close yet, so it goes once that settles: the panel never
   // leaves an invisible window, its highlight and a hidden Annotate behind (#7064).
@@ -2262,6 +2271,50 @@ function OpenPage({
   useEffect(() => {
     if (tidySend && !tidyRequestCurrent) setTidySend(undefined);
   }, [tidySend, tidyRequestCurrent]);
+  // The rail's Tidy opens the To-dos tab; only the tab's Send asks the page's agent (#7157).
+  const tidyOffered = view.pageType === 'blocks' && !!tidyCreator && !archived;
+  // A To-dos tab withdrawn while it shows (the page is archived, or its creator is gone) closes its
+  // panel rather than leaving a selected tab that no longer exists.
+  useEffect(() => {
+    if (!tidyOffered) closeIf('tidy');
+  }, [tidyOffered, closeIf]);
+  // One owner busy state for every action that asks the page's agent (#7157): restrictive only.
+  const ownerActivity = useOwnerActivity(
+    liveError || archived ? undefined : pageBinding?.ask,
+    tidyCreator,
+    view.agentActivity,
+  );
+  // The recorded creator's name, else the name its agent row gives it.
+  const ownerName = diagramCreator?.label ?? ownerActivity?.name;
+  const ownerBusy = ownerActivity?.state === 'working' ? text.ownerBusy(ownerName) : undefined;
+  const tidyBlocked = !tidyAvailable
+    ? text.tidy.unavailable
+    : ownerBusy
+      ? ownerBusy
+      : tidySend
+        ? text.tidy.sending
+        : chatUnsent
+          ? text.tidy.unsent
+          : !draftsReady
+            ? text.tidy.unavailable
+            : undefined;
+  const sendTidy = (button: HTMLButtonElement) => {
+    if (chatBusy.current || tidyBlocked !== undefined || !tidyCreator) return;
+    chatOpener.current = floatingTidy.current ?? button;
+    const id = crypto.randomUUID();
+    setTidySend({
+      pageId: snapshot.id,
+      binding: pageBinding,
+      request: {
+        id,
+        body: text.tidyChecklistsPrompt,
+        creator: tidyCreator,
+        consumed: () =>
+          setTidySend((current) => (current?.request.id === id ? undefined : current)),
+      },
+    });
+    openChat();
+  };
   // Selecting is offered once the threads are verified; until then its button holds its place.
   const selectPending = selectable && discussionPending && !archived && !liveError;
   activateChat.current = () => {
@@ -2851,6 +2904,10 @@ function OpenPage({
     () => (view.pageType === 'blocks' ? pageTodoCount(drawnBlocks ?? structuredBlocks) : undefined),
     [view.pageType, drawnBlocks, structuredBlocks],
   );
+  const todoGroups = useMemo(
+    () => (view.pageType === 'blocks' ? pageTodoGroups(drawnBlocks ?? structuredBlocks) : []),
+    [view.pageType, drawnBlocks, structuredBlocks],
+  );
   const pageSections = useMemo(
     () =>
       view.pageType === 'blocks'
@@ -2878,6 +2935,11 @@ function OpenPage({
         ? outlineSectionCounts(drawnBlocks ?? structuredBlocks)
         : undefined,
     [view.pageType, drawnBlocks, structuredBlocks],
+  );
+  // The To-dos tab names each heading's progress as the page outline does (#7157): one count.
+  const todoCounts = useMemo(
+    () => sectionCountLabels(sectionsById.values(), outlineExtraCounts ?? []),
+    [sectionsById, outlineExtraCounts],
   );
   const locateBlockQuote = (quote: QuoteSelector) => {
     const candidates = structuredBlocks.filter((block) => {
@@ -3256,6 +3318,10 @@ function OpenPage({
     />
   );
   // The rail's Chat and Comments buttons, and the panel's tabs, open the same way (#7026).
+  const toggleTidy = () => {
+    if (selectionRequested) setSelectionMode(false);
+    toggle('tidy');
+  };
   const toggleChat = () => {
     if (selectionRequested) setSelectionMode(false);
     if (ensureDiscussion && !snapshot.binding?.discussion) {
@@ -3336,6 +3402,11 @@ function OpenPage({
           page
           pageRoute
           structuredPage={mountedBlockPage}
+          pillAgent={
+            ownerActivity
+              ? { name: ownerName ?? text.pageAgent, state: ownerActivity.state }
+              : undefined
+          }
           pillSummary={
             barStatus ? { status: pageStatusIdentity(ownFacts), progress: pageTodos } : undefined
           }
@@ -3946,6 +4017,7 @@ function OpenPage({
                       if (thread) openReferenced.current(thread.ref, { revealInPage: false });
                     }}
                     diagramTellLabel={text.diagram.tell(diagramCreator?.label)}
+                    diagramTellBlocked={ownerBusy}
                     onTellDiagram={
                       tidyAvailable
                         ? (id, report, trigger) => {
@@ -4181,34 +4253,7 @@ function OpenPage({
         unseen={unseenThreads}
         commentsButton={floatingComments}
         toggleComments={toggleComments}
-        tidy={
-          view.pageType === 'blocks' && tidyCreator && !archived
-            ? {
-                disabled: !tidyAvailable || !draftsReady || !!tidySend || chatUnsent,
-                send(button) {
-                  if (chatBusy.current || !tidyAvailable || !draftsReady || tidySend || chatUnsent)
-                    return;
-                  if (selectionRequested) setSelectionMode(false);
-                  chatOpener.current = button;
-                  const id = crypto.randomUUID();
-                  setTidySend({
-                    pageId: snapshot.id,
-                    binding: pageBinding,
-                    request: {
-                      id,
-                      body: text.tidyChecklistsPrompt,
-                      creator: tidyCreator,
-                      consumed: () =>
-                        setTidySend((current) =>
-                          current?.request.id === id ? undefined : current,
-                        ),
-                    },
-                  });
-                  openChat();
-                },
-              }
-            : undefined
-        }
+        tidy={tidyOffered ? { toggle: toggleTidy, button: floatingTidy } : undefined}
         canSelect={canSelect}
         selectPending={selectPending}
         selectQueued={selectPending && selectionRequested}
@@ -4404,8 +4449,8 @@ function OpenPage({
       )}
       <BrowserSidePanel
         id={sidePanelId}
-        open={panel === 'chat' || panel === 'comments'}
-        label={text.discussion}
+        open={panel === 'chat' || panel === 'comments' || panel === 'tidy'}
+        label={text.tidy.panel}
         tabs={[
           {
             id: 'chat',
@@ -4420,313 +4465,346 @@ function OpenPage({
             tabId: `${sidePanelId}-comments`,
             panelId: `${sidePanelId}-comments-panel`,
           },
+          ...(tidyOffered
+            ? [
+                {
+                  id: 'tidy',
+                  label: text.tidy.tab,
+                  tabId: `${sidePanelId}-tidy`,
+                  panelId: `${sidePanelId}-tidy-panel`,
+                },
+              ]
+            : []),
         ]}
-        current={panel === 'comments' ? 'comments' : 'chat'}
+        current={panel === 'comments' || panel === 'tidy' ? panel : 'chat'}
         onTab={(next) => {
           if (next === panel) return;
           if (next === 'chat') toggleChat();
+          else if (next === 'tidy') toggleTidy();
           else toggleComments();
         }}
         closeLabel={text.discussionClose}
         scope={environment.toolsScope}
         focusFallback={() =>
-          (panel === 'comments' ? floatingComments.current : floatingChat.current) ??
-          environment.focusFallback()
+          (panel === 'comments'
+            ? floatingComments.current
+            : panel === 'tidy'
+              ? floatingTidy.current
+              : floatingChat.current) ?? environment.focusFallback()
         }
         onDismiss={(reason) => {
-          if (reason === 'escape') escapeAnnotation.current();
+          if (panel === 'tidy') close();
+          else if (reason === 'escape') escapeAnnotation.current();
           else if (panel === 'comments') closeComments();
           else closeChat();
         }}
       >
         {(tab) =>
-          tab.id === 'chat'
+          tab.id === 'tidy'
             ? {
-                caption: text.chatVisible,
-                body: (
-                  <AttachmentDropPanel
-                    key={`chat-drop:${snapshot.id}`}
-                    target="chat"
-                    active={panel === 'chat'}
-                  >
-                    <AttachmentDropRegion className="discussion-region" data-panel="chat">
-                      {archived && endedNotice && <div className="panel-notice">{endedNotice}</div>}
-                      {chatOpened && discussionPending && !liveError && (
-                        <p role="status" className="discussion-pending">
-                          {text.discussionPending}
-                        </p>
-                      )}
-                      {chatOpened && !discussionPending && (
-                        <ChatPanel
-                          connectionPresentation={connectionPresentation}
-                          archived={archived}
-                          creationRecipient={creatorTarget(view)}
-                          key={`chat:${snapshot.id}:${draftsReady}`}
-                          initialEdit={drafts.current.get(CHAT_DRAFT)}
-                          activation={
-                            panel === 'chat' &&
-                            draftsReady &&
-                            chatActivation &&
-                            !discussionBlocked &&
-                            !chatBusy.current
-                              ? {
-                                  ...chatActivation,
-                                  consumed: () => settleChatActivation(chatActivation.id),
-                                }
-                              : undefined
-                          }
-                          onBusy={(busy) => {
-                            chatBusy.current = busy;
-                          }}
-                          quickChatSend={tidyRequestCurrent ? tidySend.request : undefined}
-                          onUnsent={setChatUnsent}
-                          recovered={chatRecovery}
-                          onDraft={(edit) => keepDraft(CHAT_DRAFT, edit)}
-                          unsaved={draftsUnsaved}
-                          recovery={
-                            unconfirmedDrafts(drafts.current, 'chat').length ? (
-                              <SavedDrafts
-                                drafts={unconfirmedDrafts(drafts.current, 'chat')}
-                                discard={discardDraft}
-                                archived={archived}
-                                restore={
-                                  archived
-                                    ? undefined
-                                    : (key) => {
-                                        const edit = drafts.current.get(key);
-                                        if (!edit) return;
-                                        setChatRecovery({
-                                          id: key,
-                                          edit: structuredClone(edit),
-                                          consumed: () => {
-                                            discardDraft(key);
-                                            setChatRecovery(undefined);
-                                          },
-                                        });
-                                      }
-                                }
-                                restoreDisabled={chatUnsent}
-                              />
-                            ) : undefined
-                          }
-                          observationUnavailable={view.askUnavailable}
-                          threads={view.threads ?? []}
-                          asks={view.asks ?? []}
-                          binding={
-                            liveError?.message === managementChanged
-                              ? undefined
-                              : snapshot.binding?.ask
-                          }
-                          discussion={
-                            liveError?.message === managementChanged
-                              ? undefined
-                              : snapshot.binding?.discussion
-                          }
-                          title={view.title || snapshot.title}
-                          blocked={discussionBlocked}
-                          recoveryRequired={recoveryRequired}
-                          close={closeChat}
-                          escape={() => escapeAnnotation.current()}
-                        />
-                      )}
-                    </AttachmentDropRegion>
-                  </AttachmentDropPanel>
+                body: <TidyTodos groups={todoGroups} counts={todoCounts} />,
+                // Nothing to tidy offers no Send (Ben's board, #7157): the empty state stands alone.
+                footer: todoGroups.length > 0 && (
+                  <TidySend
+                    owner={ownerName}
+                    disabled={tidyBlocked !== undefined}
+                    reason={tidyBlocked}
+                    send={sendTidy}
+                  />
                 ),
               }
-            : {
-                caption: (
-                  <div className="discussion-caption">
-                    {/* A thread's view goes back to the list (m3, #7089). */}
-                    {discussedThread && (
-                      <BrowserIconAction
-                        type="button"
-                        variant="text"
-                        label={text.discussionBack}
-                        icon={<ArrowLeft />}
-                        onActivate={(event) => {
-                          if (event.isTrusted) backToList();
-                        }}
-                      />
-                    )}
-                    {discussedThread && position >= 0 && (
-                      <span className="discussion-position">
-                        {text.discussionPosition(position + 1, listed.length)}
-                      </span>
-                    )}
-                    {threadFilterMenu}
-                    {discussedThread && numbers.get(activeThread!) !== undefined ? (
-                      <span className="discussion-caption-actions">
-                        <BrowserIconAction
-                          type="button"
-                          variant="text"
-                          label={text.discussionPrevious}
-                          icon={<ChevronLeft />}
-                          disabled={!neighbour(-1)}
-                          onActivate={(event) => {
-                            if (event.isTrusted) openNeighbour(-1);
-                          }}
-                        />
-                        <BrowserIconAction
-                          type="button"
-                          variant="text"
-                          label={text.discussionNext}
-                          icon={<ChevronRight />}
-                          disabled={!neighbour(1)}
-                          onActivate={(event) => {
-                            if (event.isTrusted) openNeighbour(1);
-                          }}
-                        />
-                        <span className="discussion-separator" aria-hidden="true" />
-                        <span className="discussion-header-slot" ref={setResolveSlot} />
-                        <span className="discussion-header-slot" ref={setResolveAllSlot} />
-                      </span>
-                    ) : (
-                      // The list resolves every open thread from the same caption (#7089).
-                      <span className="discussion-caption-actions">
-                        <span className="discussion-header-slot" ref={setResolveAllSlot} />
-                      </span>
-                    )}
-                  </div>
-                ),
-                body: (
-                  <div
-                    className="discussion-region"
-                    data-panel="comments"
-                    data-discussion={discussedThread || undefined}
-                  >
-                    {endedNotice && <div className="panel-notice">{endedNotice}</div>}
-                    <div ref={setAnnotationSlot} className="discussion-annotation" />
-                    {discussionPending && !liveError && (
-                      <p role="status" className="discussion-pending">
-                        {text.discussionPending}
-                      </p>
-                    )}
-                    <SavedDrafts
-                      archived={archived}
-                      drafts={
-                        discussionPending
-                          ? []
-                          : [
-                              ...savedDrafts(drafts.current, view.threads),
-                              ...unconfirmedDrafts(drafts.current, 'comment'),
-                            ]
-                      }
-                      discard={discardDraft}
-                      canRestore={(key) => !!commentRecovery(key)}
-                      restore={(key) => {
-                        const recovery = commentRecovery(key);
-                        if (!recovery) return;
-                        keepDraft(recovery.targetKey, recovery.edit);
-                        discardDraft(key);
-                        if (recovery.thread) {
-                          if (activeThread === recovery.targetKey)
-                            setCommentRecoveryRevision((revision) => revision + 1);
-                          else openThread(recovery.thread.ref, { revealInPage: false });
-                        }
-                      }}
-                    />
-                    {draftsUnsaved && (
-                      <p role="status" className="annotation-hint saved-drafts-notice">
-                        {text.draftsNotSaved}
-                      </p>
-                    )}
-                    {!discussionPending && (
-                      <>
-                        {agentResolutionNotice && <p role="status">{agentResolutionNotice}</p>}
-                        <AskTodoContext.Provider value={askTodos}>
-                          <ThreadPanel
+            : tab.id === 'chat'
+              ? {
+                  caption: text.chatVisible,
+                  body: (
+                    <AttachmentDropPanel
+                      key={`chat-drop:${snapshot.id}`}
+                      target="chat"
+                      active={panel === 'chat'}
+                    >
+                      <AttachmentDropRegion className="discussion-region" data-panel="chat">
+                        {archived && endedNotice && (
+                          <div className="panel-notice">{endedNotice}</div>
+                        )}
+                        {chatOpened && discussionPending && !liveError && (
+                          <p role="status" className="discussion-pending">
+                            {text.discussionPending}
+                          </p>
+                        )}
+                        {chatOpened && !discussionPending && (
+                          <ChatPanel
                             connectionPresentation={connectionPresentation}
                             archived={archived}
                             creationRecipient={creatorTarget(view)}
-                            hideHeader
-                            numbers={numbers}
-                            key={`discussion:${snapshot.id}:${draftsReady}:${commentRecoveryRevision}`}
-                            threads={(view.threads ?? []).filter((thread) => !isChatThread(thread))}
-                            resolved={resolved}
-                            anchorsChecked={anchorsChecked}
-                            selection={anchorQuote(selector) ?? null}
-                            binding={
-                              liveError?.message === managementChanged
-                                ? undefined
-                                : snapshot.binding?.discussion
+                            key={`chat:${snapshot.id}:${draftsReady}`}
+                            initialEdit={drafts.current.get(CHAT_DRAFT)}
+                            activation={
+                              panel === 'chat' &&
+                              draftsReady &&
+                              chatActivation &&
+                              !discussionBlocked &&
+                              !chatBusy.current
+                                ? {
+                                    ...chatActivation,
+                                    consumed: () => settleChatActivation(chatActivation.id),
+                                  }
+                                : undefined
                             }
-                            ask={
+                            onBusy={(busy) => {
+                              chatBusy.current = busy;
+                            }}
+                            quickChatSend={tidyRequestCurrent ? tidySend.request : undefined}
+                            onUnsent={setChatUnsent}
+                            recovered={chatRecovery}
+                            onDraft={(edit) => keepDraft(CHAT_DRAFT, edit)}
+                            unsaved={draftsUnsaved}
+                            recovery={
+                              unconfirmedDrafts(drafts.current, 'chat').length ? (
+                                <SavedDrafts
+                                  drafts={unconfirmedDrafts(drafts.current, 'chat')}
+                                  discard={discardDraft}
+                                  archived={archived}
+                                  restore={
+                                    archived
+                                      ? undefined
+                                      : (key) => {
+                                          const edit = drafts.current.get(key);
+                                          if (!edit) return;
+                                          setChatRecovery({
+                                            id: key,
+                                            edit: structuredClone(edit),
+                                            consumed: () => {
+                                              discardDraft(key);
+                                              setChatRecovery(undefined);
+                                            },
+                                          });
+                                        }
+                                  }
+                                  restoreDisabled={chatUnsent}
+                                />
+                              ) : undefined
+                            }
+                            observationUnavailable={view.askUnavailable}
+                            threads={view.threads ?? []}
+                            asks={view.asks ?? []}
+                            binding={
                               liveError?.message === managementChanged
                                 ? undefined
                                 : snapshot.binding?.ask
                             }
-                            title={view.title || snapshot.title}
-                            asks={view.asks ?? []}
-                            active={activeThread}
-                            concealed={!!annotation || listing}
-                            listed={cardOrder(listed, view.asks)}
-                            onOpen={(thread) => {
-                              cardThread.current = threadKey(thread);
-                              openThread(thread.ref, { revealInPage: false });
-                            }}
-                            blockText={(id) => {
-                              const block = replyBlockScope?.blocks.get(id);
-                              return block && blockLabel(block);
-                            }}
-                            // Escape in a card's thread goes back to the list (#7089).
-                            close={fromCard ? backToList : closeComments}
-                            headerSlot={resolveSlot}
-                            batchStatus={
-                              batchStatus?.generation === batchGeneration
-                                ? batchStatus.content
-                                : null
+                            discussion={
+                              liveError?.message === managementChanged
+                                ? undefined
+                                : snapshot.binding?.discussion
                             }
-                            showInPage={(ref) => {
-                              // The panel stays: it is beside or over the page, not a modal that hides it.
-                              const thread = view.threads?.find(
-                                (item) => item.ref.writer === ref.writer && item.ref.id === ref.id,
-                              );
-                              const block = thread?.anchor && locateBlockAnchor(thread.anchor);
-                              if (block)
-                                structuredStage.current
-                                  ?.querySelector<HTMLElement>(
-                                    `[data-block-id="${CSS.escape(block)}"]`,
-                                  )
-                                  ?.scrollIntoView({ block: 'start' });
-                              else renderer.current?.scrollAnchor(`${ref.writer}:${ref.id}`);
+                            title={view.title || snapshot.title}
+                            blocked={discussionBlocked}
+                            recoveryRequired={recoveryRequired}
+                            close={closeChat}
+                            escape={() => escapeAnnotation.current()}
+                          />
+                        )}
+                      </AttachmentDropRegion>
+                    </AttachmentDropPanel>
+                  ),
+                }
+              : {
+                  caption: (
+                    <div className="discussion-caption">
+                      {/* A thread's view goes back to the list (m3, #7089). */}
+                      {discussedThread && (
+                        <BrowserIconAction
+                          type="button"
+                          variant="text"
+                          label={text.discussionBack}
+                          icon={<ArrowLeft />}
+                          onActivate={(event) => {
+                            if (event.isTrusted) backToList();
+                          }}
+                        />
+                      )}
+                      {discussedThread && position >= 0 && (
+                        <span className="discussion-position">
+                          {text.discussionPosition(position + 1, listed.length)}
+                        </span>
+                      )}
+                      {threadFilterMenu}
+                      {discussedThread && numbers.get(activeThread!) !== undefined ? (
+                        <span className="discussion-caption-actions">
+                          <BrowserIconAction
+                            type="button"
+                            variant="text"
+                            label={text.discussionPrevious}
+                            icon={<ChevronLeft />}
+                            disabled={!neighbour(-1)}
+                            onActivate={(event) => {
+                              if (event.isTrusted) openNeighbour(-1);
                             }}
-                            presentations={view.threadPresentations}
-                            onStatusChange={
-                              statusCoordinator
-                                ? (thread, resolved) => statusCoordinator.change(thread, resolved)
+                          />
+                          <BrowserIconAction
+                            type="button"
+                            variant="text"
+                            label={text.discussionNext}
+                            icon={<ChevronRight />}
+                            disabled={!neighbour(1)}
+                            onActivate={(event) => {
+                              if (event.isTrusted) openNeighbour(1);
+                            }}
+                          />
+                          <span className="discussion-separator" aria-hidden="true" />
+                          <span className="discussion-header-slot" ref={setResolveSlot} />
+                          <span className="discussion-header-slot" ref={setResolveAllSlot} />
+                        </span>
+                      ) : (
+                        // The list resolves every open thread from the same caption (#7089).
+                        <span className="discussion-caption-actions">
+                          <span className="discussion-header-slot" ref={setResolveAllSlot} />
+                        </span>
+                      )}
+                    </div>
+                  ),
+                  body: (
+                    <div
+                      className="discussion-region"
+                      data-panel="comments"
+                      data-discussion={discussedThread || undefined}
+                    >
+                      {endedNotice && <div className="panel-notice">{endedNotice}</div>}
+                      <div ref={setAnnotationSlot} className="discussion-annotation" />
+                      {discussionPending && !liveError && (
+                        <p role="status" className="discussion-pending">
+                          {text.discussionPending}
+                        </p>
+                      )}
+                      <SavedDrafts
+                        archived={archived}
+                        drafts={
+                          discussionPending
+                            ? []
+                            : [
+                                ...savedDrafts(drafts.current, view.threads),
+                                ...unconfirmedDrafts(drafts.current, 'comment'),
+                              ]
+                        }
+                        discard={discardDraft}
+                        canRestore={(key) => !!commentRecovery(key)}
+                        restore={(key) => {
+                          const recovery = commentRecovery(key);
+                          if (!recovery) return;
+                          keepDraft(recovery.targetKey, recovery.edit);
+                          discardDraft(key);
+                          if (recovery.thread) {
+                            if (activeThread === recovery.targetKey)
+                              setCommentRecoveryRevision((revision) => revision + 1);
+                            else openThread(recovery.thread.ref, { revealInPage: false });
+                          }
+                        }}
+                      />
+                      {draftsUnsaved && (
+                        <p role="status" className="annotation-hint saved-drafts-notice">
+                          {text.draftsNotSaved}
+                        </p>
+                      )}
+                      {!discussionPending && (
+                        <>
+                          {agentResolutionNotice && <p role="status">{agentResolutionNotice}</p>}
+                          <AskTodoContext.Provider value={askTodos}>
+                            <ThreadPanel
+                              connectionPresentation={connectionPresentation}
+                              archived={archived}
+                              creationRecipient={creatorTarget(view)}
+                              hideHeader
+                              numbers={numbers}
+                              key={`discussion:${snapshot.id}:${draftsReady}:${commentRecoveryRevision}`}
+                              threads={(view.threads ?? []).filter(
+                                (thread) => !isChatThread(thread),
+                              )}
+                              resolved={resolved}
+                              anchorsChecked={anchorsChecked}
+                              selection={anchorQuote(selector) ?? null}
+                              binding={
+                                liveError?.message === managementChanged
+                                  ? undefined
+                                  : snapshot.binding?.discussion
+                              }
+                              ask={
+                                liveError?.message === managementChanged
+                                  ? undefined
+                                  : snapshot.binding?.ask
+                              }
+                              title={view.title || snapshot.title}
+                              asks={view.asks ?? []}
+                              active={activeThread}
+                              concealed={!!annotation || listing}
+                              listed={cardOrder(listed, view.asks)}
+                              onOpen={(thread) => {
+                                cardThread.current = threadKey(thread);
+                                openThread(thread.ref, { revealInPage: false });
+                              }}
+                              blockText={(id) => {
+                                const block = replyBlockScope?.blocks.get(id);
+                                return block && blockLabel(block);
+                              }}
+                              // Escape in a card's thread goes back to the list (#7089).
+                              close={fromCard ? backToList : closeComments}
+                              headerSlot={resolveSlot}
+                              batchStatus={
+                                batchStatus?.generation === batchGeneration
+                                  ? batchStatus.content
+                                  : null
+                              }
+                              showInPage={(ref) => {
+                                // The panel stays: it is beside or over the page, not a modal that hides it.
+                                const thread = view.threads?.find(
+                                  (item) =>
+                                    item.ref.writer === ref.writer && item.ref.id === ref.id,
+                                );
+                                const block = thread?.anchor && locateBlockAnchor(thread.anchor);
+                                if (block)
+                                  structuredStage.current
+                                    ?.querySelector<HTMLElement>(
+                                      `[data-block-id="${CSS.escape(block)}"]`,
+                                    )
+                                    ?.scrollIntoView({ block: 'start' });
+                                else renderer.current?.scrollAnchor(`${ref.writer}:${ref.id}`);
+                              }}
+                              presentations={view.threadPresentations}
+                              onStatusChange={
+                                statusCoordinator
+                                  ? (thread, resolved) => statusCoordinator.change(thread, resolved)
+                                  : undefined
+                              }
+                              onBusy={(busy) => {
+                                statusBusy.current = busy;
+                                setChangingStatus(busy);
+                              }}
+                              draft={(ref) => drafts.current.get(`${ref.writer}:${ref.id}`)}
+                              onDraft={(ref, edit) => keepDraft(`${ref.writer}:${ref.id}`, edit)}
+                              blocked={discussionBlocked}
+                            />
+                          </AskTodoContext.Provider>
+                          <ResolveAllThreads
+                            headerSlot={resolveAllSlot}
+                            threads={(view.threads ?? []).filter(isOpenThread)}
+                            coordinator={
+                              (view.threadPresentations ?? []).some(
+                                (value) => value.status.controllable,
+                              )
+                                ? statusCoordinator
                                 : undefined
                             }
-                            onBusy={(busy) => {
-                              statusBusy.current = busy;
-                              setChangingStatus(busy);
-                            }}
-                            draft={(ref) => drafts.current.get(`${ref.writer}:${ref.id}`)}
-                            onDraft={(ref, edit) => keepDraft(`${ref.writer}:${ref.id}`, edit)}
-                            blocked={discussionBlocked}
+                            blocked={discussionBlocked || changingStatus}
+                            onReport={(content) =>
+                              setBatchStatus(
+                                content === null ? null : { generation: batchGeneration, content },
+                              )
+                            }
                           />
-                        </AskTodoContext.Provider>
-                        <ResolveAllThreads
-                          headerSlot={resolveAllSlot}
-                          threads={(view.threads ?? []).filter(isOpenThread)}
-                          coordinator={
-                            (view.threadPresentations ?? []).some(
-                              (value) => value.status.controllable,
-                            )
-                              ? statusCoordinator
-                              : undefined
-                          }
-                          blocked={discussionBlocked || changingStatus}
-                          onReport={(content) =>
-                            setBatchStatus(
-                              content === null ? null : { generation: batchGeneration, content },
-                            )
-                          }
-                        />
-                      </>
-                    )}
-                  </div>
-                ),
-              }
+                        </>
+                      )}
+                    </div>
+                  ),
+                }
         }
       </BrowserSidePanel>
     </section>

@@ -2300,7 +2300,7 @@ for (const kind of ['duplicate', 'image', 'mockup'] as const)
       await run(page, 'retypeStructuredBlock', { block: id(99), type: 'code', props: {} });
       await expect(page.getByRole('group', { name: 'code: Edited block text' })).toBeVisible();
       await chosen.getByRole('button', { name: 'Open comment 1' }).click();
-      const discussion = page.getByRole('complementary', { name: 'Discussion' }).first();
+      const discussion = page.getByRole('complementary', { name: 'Page panel', exact: true });
       await expect(discussion.getByText('Review this block', { exact: true })).toBeVisible();
       await discussion.getByRole('button', { name: 'Close (Esc)' }).click();
       await expect(discussion).toHaveCount(0);
@@ -3072,4 +3072,179 @@ for (const width of [1440, 390])
         path: capturePath(`ticket-reader-${width}-${colorScheme}.png`),
         animations: 'disabled',
       });
+    });
+
+test('Tidy to-dos only opens the To-dos tab; its Send waits while the creator agent works (#7157)', async ({
+  page,
+}) => {
+  await page.clock.install();
+  await page.goto('/');
+  await run(page, 'mount', {
+    structuredOutline: true,
+    structuredKind: 'diagram',
+    creator: true,
+    presentation: ['Board agent'],
+  });
+  await expect(page.locator('#ask-page-fixture .status')).toContainText('Live');
+  await run(page, 'setCreatorActivity', 'idle');
+  // The owner read runs at the Ask observation's floor while the page is visible.
+  await page.clock.runFor(60_000);
+  const pill = page.locator('.tmt-ui-topbar:visible .tmt-ui-shell-open');
+  await expect(pill).toHaveAccessibleName(/ · Board agent is idle$/);
+  await expect(pill.locator('.tmt-ui-shell-pill-agent')).toHaveAttribute('data-state', 'idle');
+  const tidy = page
+    .locator('.tmt-side-rail')
+    .getByRole('button', { name: 'Tidy to-dos', exact: true });
+  const panel = page.locator('.tmt-side-panel');
+  const overview = panel.getByRole('region', { name: 'Overview', exact: true });
+  // The rail opens and closes the tab; pressing it again and again sends nothing.
+  for (let press = 0; press < 3; press += 1) {
+    await tidy.click();
+    await expect(tidy).toHaveAttribute('aria-expanded', 'true');
+    await expect(panel.getByRole('tab', { name: 'To-dos', exact: true })).toHaveAttribute(
+      'aria-selected',
+      'true',
+    );
+    await tidy.click();
+    await expect(tidy).toHaveAttribute('aria-expanded', 'false');
+  }
+  expect((await run(page, 'proof')).sends).toEqual([]);
+  await tidy.click();
+  // Each to-do once, under its nearest heading, with the heading's count.
+  await expect(overview.getByRole('listitem')).toHaveText([
+    'Done: Write the outline',
+    'Review the outline',
+  ]);
+  // Each heading's progress is the page heading's own (one count), and a subsection is nested.
+  for (const name of ['Overview', 'Details', 'Decisions']) {
+    const onPage = page
+      .locator('.structured-section-heading')
+      .filter({ hasText: name })
+      .locator('.structured-section-count');
+    await expect(onPage).toHaveCount(1);
+    await expect(panel.getByRole('region', { name, exact: true }).getByRole('heading')).toHaveText(
+      `${name}${await onPage.textContent()}`,
+    );
+  }
+  await expect(overview.getByRole('heading')).toHaveText('Overview3/4');
+  await expect(panel.getByRole('region', { name: 'Details', exact: true })).toHaveAttribute(
+    'data-level',
+    '3',
+  );
+  await expect(
+    panel.getByRole('region', { name: 'Details', exact: true }).getByRole('listitem'),
+  ).toHaveText(['Done: List the details', 'Done: Check the details']);
+  await expect(
+    panel.getByRole('region', { name: 'Decisions', exact: true }).getByRole('listitem'),
+  ).toHaveText(['Decide the release']);
+  const send = panel.getByRole('button', { name: /^Send to / });
+  await expect(send).toBeEnabled();
+
+  // While the creator's agent works, Send waits with its reason, and the pill says so.
+  await run(page, 'setCreatorActivity', 'working');
+  await page.clock.runFor(60_000);
+  await expect(send).toBeDisabled();
+  await expect(send).toHaveAccessibleDescription(/is working on a request/);
+  await expect(pill).toHaveAccessibleName(/ · Board agent is working$/);
+  await expect(pill.locator('.tmt-ui-shell-pill-agent')).toHaveAttribute('data-state', 'working');
+  await send.dispatchEvent('click');
+  expect((await run(page, 'proof')).sends).toEqual([]);
+  // The same busy state holds back a diagram's Tell, with the same reason (#7040).
+  const tell = page.locator('.structured-diagram').getByRole('button', { name: /^Tell / });
+  await expect(tell).toBeVisible({ timeout: 30_000 });
+  await expect(tell).toBeDisabled();
+  await expect(tell).toHaveAccessibleDescription(/is working on a request/);
+  await page.screenshot({ path: capturePath('tidy-busy-1440.png'), animations: 'disabled' });
+
+  // Unknown telemetry holds nothing back and shows nothing.
+  await run(page, 'setCreatorActivity', null);
+  await page.clock.runFor(60_000);
+  await expect(send).toBeEnabled();
+  await expect(tell).toBeEnabled();
+  await expect(pill.locator('.tmt-ui-shell-pill-agent')).toHaveCount(0);
+  await run(page, 'setCreatorActivity', 'idle');
+  await page.clock.runFor(60_000);
+  await expect(send).toBeEnabled();
+  await send.click();
+  await expect(page.getByTestId('chat-panel')).toBeVisible();
+  await expect.poll(async () => (await run(page, 'proof')).sends.length).toBe(1);
+  expect((await run(page, 'proof')).sends[0].message).toContain("Tidy this page's checklists");
+  // Archiving withdraws the To-dos tab, and the panel showing it closes with it.
+  await tidy.click();
+  await expect(panel.getByRole('tab', { name: 'To-dos', exact: true })).toHaveAttribute(
+    'aria-selected',
+    'true',
+  );
+  await run(page, 'archive');
+  await expect(page.getByRole('complementary', { name: 'Page panel', exact: true })).toHaveCount(0);
+  await expect(tidy).toHaveCount(0);
+});
+
+test('the To-dos tab of a page without to-dos shows its empty state (#7157)', async ({ page }) => {
+  await page.goto('/');
+  await run(page, 'mount', { structured: true, creator: true });
+  await expect(page.locator('#ask-page-fixture .status')).toContainText('Live');
+  await page
+    .locator('.tmt-side-rail')
+    .getByRole('button', { name: 'Tidy to-dos', exact: true })
+    .click();
+  const empty = page.locator('.tmt-side-panel').getByTestId('tidy-empty');
+  await expect(empty).toBeVisible();
+  await expect(empty).toContainText('No to-dos on this page');
+  await expect(
+    page.locator('.tmt-side-panel').getByRole('button', { name: /^Send to / }),
+  ).toHaveCount(0);
+  await expect(page.locator('.tmt-side-panel').getByRole('listitem')).toHaveCount(0);
+});
+
+// Exact-head visual review evidence for #7157: the To-dos tab idle, busy and empty, and the pill's
+// owner mark, at both widths and themes. Captures only run with COLAB_TIDY_CAPTURES set.
+for (const width of [1440, 390])
+  for (const theme of ['light', 'dark'] as const)
+    test(`Tidy to-dos captures ${width} ${theme} (#7157)`, async ({ page }) => {
+      test.skip(!process.env.COLAB_TIDY_CAPTURES, 'Set COLAB_TIDY_CAPTURES for the visual review.');
+      const shot = (name: string) => capturePath(`7157-${name}-${width}-${theme}.png`);
+      await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
+      await page.addInitScript((value) => localStorage.setItem('tmt-ui-theme', value), theme);
+      await page.emulateMedia({ colorScheme: theme, reducedMotion: 'reduce' });
+      await page.clock.install();
+      await page.goto('/');
+      await run(page, 'mount', {
+        structuredOutline: true,
+        creator: true,
+        presentation: ['Board agent'],
+      });
+      await expect(page.locator('#ask-page-fixture .status')).toContainText('Live');
+      // The theme took before load: a dark capture has a dark page behind it.
+      const darkBody = await page.evaluate(() => {
+        const [r, g, b] = getComputedStyle(document.body)
+          .backgroundColor.match(/\d+/g)!
+          .map(Number);
+        return r! + g! + b! < 300;
+      });
+      expect(darkBody).toBe(theme === 'dark');
+      const pill = page.locator('.tmt-ui-topbar:visible .tmt-ui-shell-open');
+      const mark = pill.locator('.tmt-ui-shell-pill-agent');
+      await run(page, 'setCreatorActivity', 'idle');
+      await page.clock.runFor(60_000);
+      await expect(mark).toHaveAttribute('data-state', 'idle');
+      await pill.screenshot({ path: shot('pill-idle'), animations: 'disabled' });
+      const tidy = page
+        .locator('.tmt-side-rail')
+        .getByRole('button', { name: 'Tidy to-dos', exact: true });
+      await tidy.click();
+      const panel = page.locator('.tmt-side-panel');
+      await expect(panel.getByRole('region', { name: 'Overview', exact: true })).toBeVisible();
+      await page.screenshot({ path: shot('panel-idle'), animations: 'disabled' });
+      await run(page, 'setCreatorActivity', 'working');
+      await page.clock.runFor(60_000);
+      await expect(panel.getByRole('button', { name: /^Send to / })).toBeDisabled();
+      await expect(mark).toHaveAttribute('data-state', 'working');
+      await pill.screenshot({ path: shot('pill-working'), animations: 'disabled' });
+      await page.screenshot({ path: shot('panel-busy'), animations: 'disabled' });
+      await run(page, 'mount', { structured: true, creator: true });
+      await expect(page.locator('#ask-page-fixture .status')).toContainText('Live');
+      await tidy.click();
+      await expect(panel.getByTestId('tidy-empty')).toBeVisible();
+      await page.screenshot({ path: shot('panel-empty'), animations: 'disabled' });
     });

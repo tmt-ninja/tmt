@@ -2509,7 +2509,7 @@ controller, read steps are capped at three seconds (two, then three seconds).
 Reads never extend this active window. It is ephemeral per controller; a Session
 replacement restarts observation from the fast step without carrying the window.
 Polling pauses hidden pages and stops after the unchanged two-hour operation
-horizon. Annotations and Chat then keep a static status, the accepted ledger state and read-only re-check action; activity is presentation only, as defined below.
+horizon. Annotations and Chat then keep a static status, the accepted ledger state and read-only re-check action; activity is presentation only, apart from the restrictive owner busy state defined below.
 Closing the asking browser delays page publication until it
 reopens; it never cancels work. Synchronization and other viewers cannot perform
 result reads as the asking Remote device.
@@ -2582,6 +2582,15 @@ their existing unknown behavior. Sending shows a wordless pending mark that foll
 uncertain and failed outcomes keep their existing delivery actions. A verified reply,
 including an empty reply, replaces the line. Presence and runningDriver never prove
 working, delivery, completion or admission, and no activity observation dispatches.
+
+The page creator's agent row is also the page's one owner busy state (#7157). While its
+`activity.state` reads `working`, actions that would ask that agent again (the rail panel's
+To-dos Send and a diagram block's Tell) stay disabled, with the reason, and the shell pill shows
+the agent as working; `idle` shows it idle. Unknown, ended, missing, refused or unread telemetry
+shows nothing and holds nothing back. The state only restricts: it never admits, sends or retries,
+and an action it held back needs a new trusted press once the agent is idle. Between Asks, one
+read of the agent rows runs while the page is visible, no more often than the Ask observation's
+activity floor (60 s); during an Ask the observation's own read is used when it is newer.
 
 Phase times belong to the owner's wall clock. The anchor for an explicit Send is
 `observedAtMs` from the latest pre-Send directory read if it is younger than twice
