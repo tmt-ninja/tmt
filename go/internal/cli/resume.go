@@ -55,8 +55,11 @@ func (app application) runResume(ctx context.Context, root home.Root, inv invoca
 		}
 	}
 	if host := inv.options["host"]; host != "" && host != "tmux" && host != "pty" {
-		// NOT PORTED (CLI-25): Resume in built-in or external hosts.
-		return fail(bindingFailure("HOST_NOT_AVAILABLE", "The requested launch host is not available in "+flavor.Binary+".", 3))
+		if app.callerInHerdr(ctx, root) {
+			// NOT PORTED (CLI-25 slice 2): A resume in the caller's herdr pane.
+			return fail(bindingFailure("HOST_NOT_AVAILABLE", "The requested launch host is not available in "+flavor.Binary+".", 3))
+		}
+		return fail(externalHostRefused(host))
 	}
 	for _, option := range []string{"model", "effort"} {
 		if inv.has(option) && !validResumeSetting(inv.options[option]) {

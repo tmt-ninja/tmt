@@ -40,7 +40,7 @@ func TestPiChannelPreflightRefusesBeforeLaunchingAnything(t *testing.T) {
 		if failure != nil {
 			t.Fatal(failure)
 		}
-		plan, failure := prepareRun(t.Context(), root, inv)
+		plan, failure := prepareRun(t.Context(), root, inv, nil)
 		if failure != nil {
 			return plan, failure.Code, failure.Message
 		}

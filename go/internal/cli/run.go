@@ -61,8 +61,8 @@ type runPlan struct {
 	plainProgram *string
 }
 
-func prepareRun(ctx context.Context, root home.Root, inv invocation) (runPlan, *output.Failure) {
-	plan, failure := prepareAgentRun(ctx, root, inv)
+func prepareRun(ctx context.Context, root home.Root, inv invocation, herdrCaller func() bool) (runPlan, *output.Failure) {
+	plan, failure := prepareAgentRun(ctx, root, inv, herdrCaller)
 	if failure == nil {
 		plan.launcher = inv.operands[1]
 	}
@@ -157,6 +157,21 @@ func (app application) runIdentityPreference(ctx context.Context, root home.Root
 	return found, nil
 }
 
+// externalHostRefused is native run_command.rs execute for an explicit
+// external host the caller is not in.
+func externalHostRefused(host string) *output.Failure {
+	return &output.Failure{Code: "HOST_NOT_AVAILABLE", Status: 3,
+		Message:    "The caller is not in the requested " + host + " host; no member was launched and no fallback was used.",
+		Suggestion: "Run the same command in a pane of the requested host, or select the built-in host."}
+}
+
+// callerInHerdr is native Host::for_caller: the nearest verified pane of an
+// approved external driver named herdr, after nested tmux precedence.
+func (app application) callerInHerdr(ctx context.Context, root home.Root) bool {
+	selection, failure := app.externalFocusSelection(ctx, root)
+	return failure == nil && selection.Caller != nil && selection.Caller.Server.Host == "herdr"
+}
+
 // launchCallerUnverified is native run_command.rs execute when a run or
 // resume names no built-in member and the caller pane cannot be resolved.
 func launchCallerUnverified() *output.Failure {
@@ -214,7 +229,9 @@ func preparePlainRun(root home.Root, name core.ValidatedName, executable string,
 	return plan, nil
 }
 
-func prepareAgentRun(ctx context.Context, root home.Root, inv invocation) (runPlan, *output.Failure) {
+// prepareAgentRun prepares a run. herdrCaller reports whether the caller is in
+// a herdr pane (native Host::for_caller); nil means it is not.
+func prepareAgentRun(ctx context.Context, root home.Root, inv invocation, herdrCaller func() bool) (runPlan, *output.Failure) {
 	if inv.has("channel") {
 		settings, err := loadSettings(root)
 		if err != nil {
@@ -223,10 +240,6 @@ func prepareAgentRun(ctx context.Context, root home.Root, inv invocation) (runPl
 		if settings["experimental.channel"].value != true {
 			return runPlan{}, bindingFailure("CHANNEL_DISABLED", "Message channels require experimental.channel=true.", 1)
 		}
-	}
-	if host := inv.options["host"]; host != "" && host != "tmux" && host != "pty" {
-		// NOT PORTED (CLI-25): External launch hosts.
-		return runPlan{}, bindingFailure("HOST_NOT_AVAILABLE", "The requested launch host is not available in "+flavor.Binary+".", 3)
 	}
 	if len(inv.operands) < 2 {
 		// selectRunCommand always names the command a run launches.
@@ -238,6 +251,13 @@ func prepareAgentRun(ctx context.Context, root home.Root, inv invocation) (runPl
 	}
 	if !admitLaunchSettings(filepath.Base(inv.operands[1]), inv.options["model"], inv.options["effort"]) {
 		return runPlan{}, settingsRefused()
+	}
+	if host := inv.options["host"]; host != "" && host != "tmux" && host != "pty" {
+		if herdrCaller != nil && herdrCaller() {
+			// NOT PORTED (CLI-25 slice 2): A launch in the caller's herdr pane.
+			return runPlan{}, bindingFailure("HOST_NOT_AVAILABLE", "The requested launch host is not available in "+flavor.Binary+".", 3)
+		}
+		return runPlan{}, externalHostRefused(host)
 	}
 	executable, err := exec.LookPath(inv.operands[1])
 	if err != nil {
@@ -351,7 +371,7 @@ func (app application) runProvider(ctx context.Context, root home.Root, inv invo
 	if failure != nil {
 		return publish(stdout, stderr, failure, false)
 	}
-	plan, failure := prepareRun(ctx, root, inv)
+	plan, failure := prepareRun(ctx, root, inv, func() bool { return app.callerInHerdr(ctx, root) })
 	if failure != nil {
 		return publish(stdout, stderr, failure, false)
 	}

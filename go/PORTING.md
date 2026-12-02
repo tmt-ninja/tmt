@@ -527,7 +527,11 @@ remove or keep (lead final gap review).
       native's PANE_NOT_FOUND "The caller pane could not be verified; ..."
       (binding commands keep native's "Not running inside a resolvable tmux
       pane").
-    - [ ] `tmt run --host herdr ...` (CLI-25, HOST_NOT_AVAILABLE status 3).
+    - [ ] `tmt run --host herdr ...` and `tmt resume --host herdr ...` inside
+      a herdr pane (CLI-25 slice 2, Go keeps HOST_NOT_AVAILABLE "not available
+      in tmt-go" 3, TestRunInHerdrStaysUnported). Outside herdr Go answers
+      native's "The caller is not in the requested herdr host; ..." with its
+      suggestion, after the settings (TestRunLaunchSettingsAdmissionMatchesNative).
     - [ ] `tmt __hook PROVIDER --worker` (native's detached hook worker,
       provider_hook_command.rs; cli.go). Go-only pinned row.
     - [ ] `tmt __native-install --archive A --manifest M --prefix P --channel C`

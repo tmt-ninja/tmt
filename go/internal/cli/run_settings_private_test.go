@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
+	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/test/clitest"
 	"github.com/tmt-ninja/tmt/go/test/providerblock"
 	"github.com/tmt-ninja/tmt/go/test/storagetest"
@@ -56,6 +57,10 @@ func TestRunLaunchSettingsAdmissionMatchesNative(t *testing.T) {
 		"host-gemini":        {args: []string{"--host", "tmux", "--model", "m", "Member", "gemini"}, fakes: []string{"gemini"}},
 		// Accepted settings pass on to the caller pane check.
 		"host-claude-model": {args: []string{"--host", "tmux", "--model", "m", "Member", "claude"}, fakes: []string{"claude"}},
+		// An explicit herdr host the caller is not in, after the settings.
+		"herdr-run":           {args: []string{"--host", "herdr", "Member", "claude"}, fakes: []string{"claude"}},
+		"herdr-resume":        {args: []string{"--host", "herdr", "Member"}, resume: true},
+		"herdr-refused-model": {args: []string{"--host", "herdr", "--model", "bad!", "Member", "claude"}, fakes: []string{"claude"}},
 		// The same caller pane refusal for a resume outside tmux.
 		"resume-host-tmux": {args: []string{"--host", "tmux", "Member"}, resume: true},
 	}
@@ -126,6 +131,11 @@ func TestRunLaunchSettingsAdmissionMatchesNative(t *testing.T) {
 			if got != "exit=1 error: Message channels require experimental.channel=true identities=0 bindings=0 ran=false" {
 				t.Fatalf("Go %s = %s", name, got)
 			}
+		case "herdr-run", "herdr-resume":
+			if got != "exit=3 error: The caller is not in the requested herdr host; no member was launched and no fallback was used "+
+				"hint: Run the same command in a pane of the requested host, or select the built-in host identities=0 bindings=0 ran=false" {
+				t.Fatalf("Go %s = %s", name, got)
+			}
 		case "host-claude-model", "resume-host-tmux":
 			if got != "exit=3 error: The caller pane could not be verified; no member was launched and no fallback was used identities=0 bindings=0 ran=false" {
 				t.Fatalf("Go %s = %s", name, got)
@@ -142,5 +152,17 @@ func TestRunLaunchSettingsAdmissionMatchesNative(t *testing.T) {
 				t.Fatalf("run %s\nGo:     %s\nnative: %s", name, results["go"][name], native[name])
 			}
 		}
+	}
+}
+
+// TestRunInHerdrStaysUnported pins the CLI-25 slice 2 gap (Go only): a caller
+// in a herdr pane keeps the not-available refusal until the external launch
+// is ported, so nothing proceeds half-ported.
+func TestRunInHerdrStaysUnported(t *testing.T) {
+	inv := invocation{path: []string{"run"}, options: map[string]string{"host": "herdr"}, operands: []string{"Member", "claude"}}
+	_, failure := prepareAgentRun(t.Context(), home.Root{Dir: t.TempDir()}, inv, func() bool { return true })
+	if failure == nil || failure.Code != "HOST_NOT_AVAILABLE" || failure.Status != 3 ||
+		failure.Message != "The requested launch host is not available in "+flavor.Binary+"." {
+		t.Fatalf("herdr caller = %+v", failure)
 	}
 }

@@ -214,7 +214,7 @@ func TestClaudeChannelPathTooLongMatchesNative(t *testing.T) {
 	if failure != nil {
 		t.Fatal(failure)
 	}
-	_, failure = prepareRun(t.Context(), root, inv)
+	_, failure = prepareRun(t.Context(), root, inv, nil)
 	if failure == nil || failure.Code != "CHANNEL_UNAVAILABLE" || failure.Message != "The channel socket path is too long for a Unix socket." {
 		t.Fatalf("long channel path = %+v", failure)
 	}

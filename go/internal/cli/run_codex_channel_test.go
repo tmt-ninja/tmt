@@ -27,13 +27,13 @@ func TestCodexChannelRequiresConfigBeforeLaunchingAnything(t *testing.T) {
 	if failure != nil {
 		t.Fatal(failure)
 	}
-	if _, failure := prepareRun(t.Context(), root, inv); failure == nil || failure.Code != "CHANNEL_DISABLED" {
+	if _, failure := prepareRun(t.Context(), root, inv, nil); failure == nil || failure.Code != "CHANNEL_DISABLED" {
 		t.Fatalf("channel disabled: %v", failure)
 	}
 	if err := os.WriteFile(root.Config, []byte(`{"experimental":{"channel":true}}`), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if _, failure := prepareRun(t.Context(), root, inv); failure == nil || failure.Code != "CHANNEL_UNSUPPORTED" {
+	if _, failure := prepareRun(t.Context(), root, inv, nil); failure == nil || failure.Code != "CHANNEL_UNSUPPORTED" {
 		t.Fatalf("unsupported arguments: %v", failure)
 	}
 	if _, err := os.Stat(called); !errors.Is(err, os.ErrNotExist) {

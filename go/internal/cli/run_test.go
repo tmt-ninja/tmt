@@ -522,7 +522,7 @@ func TestPrepareExplicitPiPreservesNativeLaunchOrder(t *testing.T) {
 	if failure != nil {
 		t.Fatal(failure)
 	}
-	plan, failure := prepareRun(t.Context(), home.Root{Dir: world}, inv)
+	plan, failure := prepareRun(t.Context(), home.Root{Dir: world}, inv, nil)
 	if failure != nil {
 		t.Fatal(failure)
 	}
