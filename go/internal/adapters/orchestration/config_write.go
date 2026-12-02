@@ -16,7 +16,9 @@ import (
 // changed_snapshot branch it applies at the preview instant.
 type ConfigMutation interface {
 	valid() bool
-	change(before core.OrchSnapshot, at uint64) (core.OrchSnapshot, error)
+	// change returns the normalized document (native write.rs normalized)
+	// and the changed snapshot.
+	change(before core.OrchSnapshot, at uint64) (ConfigMutation, core.OrchSnapshot, error)
 }
 
 // FocusSet is native focus.set.
@@ -31,8 +33,9 @@ func (m FocusSet) valid() bool {
 	return m.Kind == "focus.set" && canonicalOrchID(string(m.IdentityID)) && core.ValidOrchFocusWindow(m.StartMs, m.EndMs)
 }
 
-func (m FocusSet) change(before core.OrchSnapshot, _ uint64) (core.OrchSnapshot, error) {
-	return core.ChangeOrchFocus(before, m.IdentityID, &core.OrchTimeSlot{StartMs: m.StartMs, EndMs: m.EndMs})
+func (m FocusSet) change(before core.OrchSnapshot, _ uint64) (ConfigMutation, core.OrchSnapshot, error) {
+	after, err := core.ChangeOrchFocus(before, m.IdentityID, &core.OrchTimeSlot{StartMs: m.StartMs, EndMs: m.EndMs})
+	return m, after, err
 }
 
 // FocusClear is native focus.clear.
@@ -45,8 +48,9 @@ func (m FocusClear) valid() bool {
 	return m.Kind == "focus.clear" && canonicalOrchID(string(m.IdentityID))
 }
 
-func (m FocusClear) change(before core.OrchSnapshot, _ uint64) (core.OrchSnapshot, error) {
-	return core.ChangeOrchFocus(before, m.IdentityID, nil)
+func (m FocusClear) change(before core.OrchSnapshot, _ uint64) (ConfigMutation, core.OrchSnapshot, error) {
+	after, err := core.ChangeOrchFocus(before, m.IdentityID, nil)
+	return m, after, err
 }
 
 // LeadsSet is native leads.set; an empty list clears the leads.
@@ -62,8 +66,80 @@ func (m LeadsSet) valid() bool {
 		(m.ActorID == nil || canonicalOrchID(string(*m.ActorID)))
 }
 
-func (m LeadsSet) change(before core.OrchSnapshot, _ uint64) (core.OrchSnapshot, error) {
-	return core.ChangeOrchLeads(before, m.ActorID, m.IdentityIDs)
+func (m LeadsSet) change(before core.OrchSnapshot, _ uint64) (ConfigMutation, core.OrchSnapshot, error) {
+	after, err := core.ChangeOrchLeads(before, m.ActorID, m.IdentityIDs)
+	return m, after, err
+}
+
+// PlanAdd is native plan.add.
+type PlanAdd struct {
+	Kind      string       `json:"kind"`
+	Candidate PlanDocument `json:"candidate"`
+	plan      core.OrchPlan
+}
+
+// NewPlanAdd adds a candidate decoded from its file (orch_candidate_file).
+func NewPlanAdd(plan core.OrchPlan) (PlanAdd, error) {
+	document, err := PlanWireDocument(plan)
+	return PlanAdd{Kind: "plan.add", Candidate: document, plan: plan}, err
+}
+
+func (m PlanAdd) valid() bool { return m.Kind == "plan.add" }
+
+func (m PlanAdd) change(before core.OrchSnapshot, _ uint64) (ConfigMutation, core.OrchSnapshot, error) {
+	after, err := core.AddOrchPlan(before, m.plan)
+	return m, after, err
+}
+
+// PlanSet is native plan.set; Plan selects by UUID or exact name and is
+// normalized to the selected plan's ID.
+type PlanSet struct {
+	Kind      string       `json:"kind"`
+	Plan      string       `json:"plan"`
+	Candidate PlanDocument `json:"candidate"`
+	plan      core.OrchPlan
+}
+
+func NewPlanSet(selector string, plan core.OrchPlan) (PlanSet, error) {
+	document, err := PlanWireDocument(plan)
+	return PlanSet{Kind: "plan.set", Plan: selector, Candidate: document, plan: plan}, err
+}
+
+func (m PlanSet) valid() bool { return m.Kind == "plan.set" }
+
+func (m PlanSet) change(before core.OrchSnapshot, _ uint64) (ConfigMutation, core.OrchSnapshot, error) {
+	selected, failure := selectPlans(before.Plans, &m.Plan)
+	if failure != nil {
+		return nil, core.OrchSnapshot{}, failure
+	}
+	current := selected[0]
+	if m.plan.ID != current.ID {
+		return nil, core.OrchSnapshot{}, core.ErrOrchInput
+	}
+	if m.plan.Revision != current.Revision {
+		return nil, core.OrchSnapshot{}, core.ErrOrchConflict
+	}
+	m.Plan = current.ID
+	after, err := core.SetOrchPlan(before, current.Revision, m.plan)
+	return m, after, err
+}
+
+// PlanRemove is native plan.rm, normalized like PlanSet.
+type PlanRemove struct {
+	Kind string `json:"kind"`
+	Plan string `json:"plan"`
+}
+
+func (m PlanRemove) valid() bool { return m.Kind == "plan.rm" }
+
+func (m PlanRemove) change(before core.OrchSnapshot, _ uint64) (ConfigMutation, core.OrchSnapshot, error) {
+	selected, failure := selectPlans(before.Plans, &m.Plan)
+	if failure != nil {
+		return nil, core.OrchSnapshot{}, failure
+	}
+	m.Plan = selected[0].ID
+	after, err := core.RemoveOrchPlan(before, selected[0].ID, selected[0].Revision)
+	return m, after, err
 }
 
 // ConfigPreview is native orchestration_write's Preview document, the same
@@ -170,7 +246,7 @@ func prepareConfig(page core.OrchSnapshotPage, calendar Calendar, m ConfigMutati
 	if !m.valid() || at == 0 || !core.ValidJSSafeInteger(at) {
 		return ConfigPreview{}, core.OrchSnapshot{}, readFailure(core.ErrOrchInput)
 	}
-	candidate, err := m.change(page.Policy, at)
+	normalized, candidate, err := m.change(page.Policy, at)
 	if err != nil {
 		return ConfigPreview{}, core.OrchSnapshot{}, readFailure(err)
 	}
@@ -193,7 +269,7 @@ func prepareConfig(page core.OrchSnapshotPage, calendar Calendar, m ConfigMutati
 		after.EmptyState = new(hint)
 	}
 	preview := ConfigPreview{SchemaVersion: 1, ConfigurationRevision: current.Revision, PreviewAtMs: at,
-		TimeZone: calendar.Name(), Mutation: m, Before: before, After: after,
+		TimeZone: calendar.Name(), Mutation: normalized, Before: before, After: after,
 		Changes: changedMembers(before.Members, after.Members), RequiresConsent: true}
 	for _, members := range [][]OverviewMember{before.Members, after.Members} {
 		for _, member := range members {

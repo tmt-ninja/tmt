@@ -62,6 +62,18 @@ func TestOrchConfigWriteMatchesNative(t *testing.T) {
 		{"orch", "leads", "set", "Nobody", "--json"},
 		{"orch", "leads", "set", "--yes", "--json"},
 		{"orch", "leads", "set", "Bob", "--yes"},
+		{"orch", "plan", "add", "--file", "quiet.json", "--json"},
+		{"orch", "plan", "add", "--file", "quiet.json", "--yes", "--json"},
+		{"orch", "plan", "add", "--file", "quiet.json", "--yes", "--json"},
+		{"orch", "plan", "add", "--file", "rival.json", "--json"},
+		{"orch", "plan", "set", "Quiet", "--file", "quiet-off.json", "--yes", "--json"},
+		{"orch", "plan", "set", "Quiet", "--file", "quiet-off.json", "--yes", "--json"},
+		{"orch", "plan", "set", "Nope", "--file", "quiet-off.json", "--json"},
+		{"orch", "plan", "add", "--file", "bad.json", "--json"},
+		{"orch", "plan", "add", "--file", "missing.json", "--json"},
+		{"orch", "plan", "rm", "Quiet", "--json"},
+		{"orch", "plan", "rm", "Quiet", "--yes"},
+		{"orch", "plan", "rm", "Quiet", "--yes", "--json"},
 		{"orch", "route", "allow", "Alice", "Bob", "--until", "30m", "--json"},
 		{"orch", "route", "allow", "Alice", "Bob", "--until", "30m", "--yes", "--json"},
 		{"orch", "route", "allow", "Alice", "Nobody", "--json"},
@@ -91,6 +103,16 @@ func TestOrchConfigWriteMatchesNative(t *testing.T) {
 				t.Fatal(err)
 			}
 			return 0, string(out)
+		}
+		for name, body := range map[string]string{
+			"quiet.json":     orchPlanFixture(1, true, "Quiet", 10),
+			"quiet-off.json": orchPlanFixture(1, false, "Quiet", 10),
+			"rival.json":     strings.Replace(orchPlanFixture(1, true, "Rival", 10), "2222", "3333", 1),
+			"bad.json":       `{"id":"x"}`,
+		} {
+			if err := os.WriteFile(filepath.Join(world, name), []byte(body), 0o600); err != nil {
+				t.Fatal(err)
+			}
 		}
 		names := map[string]string{}
 		for _, name := range []string{"Alice", "Bob"} {
@@ -150,6 +172,23 @@ func TestOrchConfigWriteMatchesNative(t *testing.T) {
 			t.Fatalf("Go %v resolved a caller: %s", steps[i], got)
 		}
 	}
+	byStep := map[string]string{
+		"orch plan add --file quiet.json --yes --json":           `"changed":true`,
+		"orch plan add --file rival.json --json":                 "ORCH_CONFLICT",
+		"orch plan set Quiet --file quiet-off.json --yes --json": "",
+		"orch plan set Nope --file quiet-off.json --json":        "ORCH_PLAN_NOT_FOUND",
+		"orch plan add --file bad.json --json":                   "ORCH_INPUT_INVALID",
+		"orch plan rm Quiet --json":                              `"kind":"plan.rm","plan":"22222222-2222-4222-8222-222222222222"`,
+		"orch plan rm Quiet --yes --json":                        "ORCH_PLAN_NOT_FOUND",
+	}
+	// Each expectation holds for the step's first occurrence.
+	for i, step := range steps {
+		key := strings.Join(step, " ")
+		if want := byStep[key]; want != "" && !strings.Contains(results["go"][i], want) {
+			t.Fatalf("Go %v = %s; missing %q", step, results["go"][i], want)
+		}
+		delete(byStep, key)
+	}
 	for i, want := range map[int]string{
 		1: "ORCH_RECEIVING_UNAVAILABLE", 3: `"changed":true`, 4: `"changed":true`, 5: `"changed":true`,
 		6: `"changed":false`, 7: "status=1 ", 9: "status=3 ", 12: `"changed":true`, 15: `"identityIds":[]`,
@@ -158,4 +197,11 @@ func TestOrchConfigWriteMatchesNative(t *testing.T) {
 			t.Fatalf("Go %v = %s; missing %q", steps[i], results["go"][i], want)
 		}
 	}
+}
+
+// orchPlanFixture is a native plan candidate document.
+func orchPlanFixture(revision int, enabled bool, name string, priority int) string {
+	return `{"id":"22222222-2222-4222-8222-222222222222","name":"` + name + `","revision":` + strconv.Itoa(revision) +
+		`,"priority":` + strconv.Itoa(priority) + `,"enabled":` + strconv.FormatBool(enabled) +
+		`,"targets":[{"kind":"all"}],"schedule":{"kind":"always"},"fields":{"state":"focus"}}`
 }

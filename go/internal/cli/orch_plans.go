@@ -19,11 +19,14 @@ func registerPlanGrammar(plan *commandSpec) {
 	show := plan.child("show")
 	show.summary = "Read one plan by UUID or unique exact name"
 	show.operands = []operandSpec{required("plan-name")}
-	// The writes are not ported yet, but their native arguments parse so a
-	// refusal matches clap's (grammar/orchestration.rs consent(file(...))).
-	plan.child("add").options = []string{"yes", "file"}
+	// The writes: grammar/orchestration.rs consent(file(...)) and consent(...).
+	add := plan.child("add")
+	add.summary, add.options = "Preview a new plan and save only with consent", []string{"yes", "file"}
 	set := plan.child("set")
 	set.operands, set.options = []operandSpec{required("plan-name")}, []string{"yes", "file"}
+	rm := plan.child("rm")
+	rm.summary = "Preview removal of a selected plan"
+	rm.operands, rm.options = []operandSpec{required("plan-name")}, []string{"yes"}
 }
 
 type plansReport struct{ view orchestration.PlansView }

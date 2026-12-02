@@ -78,3 +78,67 @@ func TestOrchLeadsAreCanonicalAndRefuseUnknownMembersLikeNative(t *testing.T) {
 		t.Fatalf("lead cleared leads = %+v, %v", cleared, err)
 	}
 }
+
+const orchMutationPlanID = "20000000-0000-4000-8000-000000000001"
+
+func orchMutationPlan() OrchPlan {
+	sleep := OrchState("sleep")
+	return OrchPlan{ID: orchMutationPlanID, Name: "Quiet", Revision: 1, Priority: 10, Enabled: true,
+		Targets: []OrchTarget{{Kind: "all"}}, Schedule: OrchPlanSchedule{Kind: "always"},
+		Fields: OrchPolicyFields{State: &sleep}, Members: map[IdentityID]OrchPolicyFields{}}
+}
+
+// Native mutation/tests.rs plan_changes_are_candidates_and_revisions_advance_once_only_for_changes.
+func TestOrchPlanChangesAdvanceRevisionsOnlyForChangesLikeNative(t *testing.T) {
+	original := orchMutationSnapshot()
+	added, err := AddOrchPlan(original, orchMutationPlan())
+	if err != nil || len(original.Plans) != 0 || original.Revision != 0 || added.Revision != 1 {
+		t.Fatalf("added = %+v, %v", added, err)
+	}
+	if same, err := SetOrchPlan(added, 1, orchMutationPlan()); err != nil || !reflect.DeepEqual(same, added) {
+		t.Fatalf("unchanged set = %+v, %v", same, err)
+	}
+	edited := orchMutationPlan()
+	edited.Enabled = false
+	set, err := SetOrchPlan(added, 1, edited)
+	if err != nil || set.Revision != 2 || set.Plans[0].Revision != 2 || set.Plans[0].Enabled {
+		t.Fatalf("set = %+v, %v", set, err)
+	}
+	removed, err := RemoveOrchPlan(set, orchMutationPlanID, 2)
+	if err != nil || removed.Revision != 3 || len(removed.Plans) != 0 {
+		t.Fatalf("removed = %+v, %v", removed, err)
+	}
+}
+
+// Native mutation/tests.rs conflicts_never_mutate_the_captured_snapshot and
+// revision_overflow_is_refused_before_publication.
+func TestOrchPlanConflictsNeverMutateTheSnapshotLikeNative(t *testing.T) {
+	added, err := AddOrchPlan(orchMutationSnapshot(), orchMutationPlan())
+	if err != nil {
+		t.Fatal(err)
+	}
+	before := added
+	before.Plans = slices.Clone(added.Plans)
+	collision := orchMutationPlan()
+	collision.ID = "20000000-0000-4000-8000-000000000002"
+	other := collision
+	other.Name = "Other"
+	for name, change := range map[string]func() (OrchSnapshot, error){
+		"same id":       func() (OrchSnapshot, error) { return AddOrchPlan(added, orchMutationPlan()) },
+		"same name":     func() (OrchSnapshot, error) { return AddOrchPlan(added, collision) },
+		"same priority": func() (OrchSnapshot, error) { return AddOrchPlan(added, other) },
+		"stale remove":  func() (OrchSnapshot, error) { return RemoveOrchPlan(added, orchMutationPlanID, 2) },
+	} {
+		if _, err := change(); err != ErrOrchConflict {
+			t.Fatalf("%s = %v, want conflict", name, err)
+		}
+	}
+	if !reflect.DeepEqual(added, before) {
+		t.Fatalf("captured snapshot changed: %+v", added)
+	}
+	full := orchMutationSnapshot()
+	full.Revision = MaxJSSafeInteger
+	if _, err := AddOrchPlan(full, orchMutationPlan()); !errors.Is(err, ErrOrchLimit) || len(full.Plans) != 0 {
+		t.Fatalf("overflow = %v", err)
+	}
+}

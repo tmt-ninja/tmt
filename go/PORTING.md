@@ -489,9 +489,13 @@ remove or keep (lead final gap review).
       cli orch_config_write.go; TestOrchConfigWriteMatchesNative,
       TestOrchFocusIsBoundedAndClearIsExplicitLikeNative,
       TestOrchLeadsAreCanonicalAndRefuseUnknownMembersLikeNative).
-    - [ ] `tmt orch plan add --file F` (orch_entry.go default).
-    - [ ] `tmt orch plan set P --file F` (orch_entry.go default).
-    - [ ] `tmt orch plan rm P` (orch_entry.go default).
+    - [x] `tmt orch plan add --file F`, `plan set P --file F` and `plan rm P`
+      (CLI-33 slice 2: core AddOrchPlan/SetOrchPlan/RemoveOrchPlan,
+      adapters/orchestration PlanAdd/PlanSet/PlanRemove with native
+      normalization, cli orch_config_write.go;
+      TestOrchConfigWriteMatchesNative plan rows,
+      TestOrchPlanChangesAdvanceRevisionsOnlyForChangesLikeNative,
+      TestOrchPlanConflictsNeverMutateTheSnapshotLikeNative).
     - [x] `tmt orch route allow` and `tmt orch talks resume` were already
       dispatched by cli.go (the 12-02 grep listing was wrong); their CLI rows
       are now paired in TestOrchConfigWriteMatchesNative (route allow JSON and

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -34,7 +35,8 @@ func registerConfigWriteGrammar(orch *commandSpec) {
 
 func orchConfigWriteCommand(inv invocation) bool {
 	return len(inv.path) == 2 && inv.path[1] == "focus" ||
-		len(inv.path) == 3 && inv.path[1] == "leads" && inv.path[2] == "set"
+		len(inv.path) == 3 && inv.path[1] == "leads" && inv.path[2] == "set" ||
+		len(inv.path) == 3 && inv.path[1] == "plan" && slices.Contains([]string{"add", "set", "rm"}, inv.path[2])
 }
 
 // orchFocusDuration is native parser.rs focus_duration: off, or a positive
@@ -114,7 +116,13 @@ func (app application) runOrchConfigWrite(ctx context.Context, root home.Root, i
 	}
 	report := withOrchStore(ctx, root, func(store orchStore, now uint64) output.Report {
 		var mutation orchestration.ConfigMutation
-		if inv.path[1] == "focus" {
+		if inv.path[1] == "plan" {
+			var failure *output.Failure
+			mutation, failure = orchPlanMutation(inv)
+			if failure != nil {
+				return failure
+			}
+		} else if inv.path[1] == "focus" {
 			id, failure := orchMember(ctx, store, inv.operands[0])
 			if failure != nil {
 				return failure
@@ -196,4 +204,27 @@ func orchMember(ctx context.Context, store ports.Store, name string) (core.Ident
 		return "", bindingFailure("ORCH_STORAGE_UNAVAILABLE", "Could not read orchestration storage.", 1)
 	}
 	return id, nil
+}
+
+// orchPlanMutation is native write.rs mutation for plan add, set and rm: a
+// candidate from orch_candidate_file, read after storage opens.
+func orchPlanMutation(inv invocation) (orchestration.ConfigMutation, *output.Failure) {
+	if inv.path[2] == "rm" {
+		return orchestration.PlanRemove{Kind: "plan.rm", Plan: inv.operands[0]}, nil
+	}
+	plan, problem := orchestration.ReadCandidateFile(inv.options["file"])
+	if problem != nil {
+		return nil, bindingFailure(problem.Code, problem.Message, problem.Status)
+	}
+	var mutation orchestration.ConfigMutation
+	var err error
+	if inv.path[2] == "add" {
+		mutation, err = orchestration.NewPlanAdd(plan)
+	} else {
+		mutation, err = orchestration.NewPlanSet(inv.operands[0], plan)
+	}
+	if err != nil {
+		return nil, bindingFailure("ORCH_INPUT_INVALID", "Invalid orchestration input or calendar selection.", 1)
+	}
+	return mutation, nil
 }
