@@ -2934,8 +2934,15 @@ p.question-history,
 .html-outline .page-outline-strip[aria-expanded='true'] {
   background: var(--tmt-ui-surface-hover);
 }
+.html-outline .page-outline-strip-ticks {
+  --colab-html-tick-width: 16px;
+  padding: calc((var(--colab-outline-strip) - var(--colab-html-tick-width)) / 2);
+}
 .html-outline .page-outline-bar:not([data-level='3']) {
-  width: 16px;
+  width: var(--colab-html-tick-width);
+}
+.html-outline .page-outline-bar:last-child {
+  margin-block-end: 0;
 }
 /* Plain headings still need a visible tick on the page-themed sheet. */
 .html-outline .page-outline-bar[data-plain] {

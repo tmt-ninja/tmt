@@ -265,7 +265,18 @@ for (const [width, theme, painted] of [
       const strip = outline.locator('.page-outline-strip');
       const panel = outline.locator('.page-outline-float');
       await expect(strip).toHaveAttribute('aria-expanded', 'false');
-      await expect(strip.locator('.page-outline-bar')).toHaveCount(3);
+      const ticks = strip.locator('.page-outline-bar');
+      await expect(ticks).toHaveCount(3);
+      const box = (await strip.boundingBox())!;
+      const first = (await ticks.first().boundingBox())!;
+      const last = (await ticks.last().boundingBox())!;
+      expect(first.y - box.y).toBeCloseTo(10, 0);
+      expect(box.y + box.height - last.y - last.height).toBeCloseTo(10, 0);
+      for (const tick of await ticks.all()) {
+        const bar = (await tick.boundingBox())!;
+        expect(bar.x - box.x).toBeCloseTo(10, 0);
+        expect(box.x + box.width - bar.x - bar.width).toBeCloseTo(10, 0);
+      }
       await capture('strip');
       const restingSurface = await strip.evaluate((node) => getComputedStyle(node).backgroundColor);
       await strip.hover();
