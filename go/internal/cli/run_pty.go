@@ -196,9 +196,10 @@ func (app application) startPTYLaunch(ctx context.Context, root home.Root, inv i
 		return reportPTYLaunchError(stdout, stderr, err, wrap)
 	}
 	if started.CleanupWarning != "" {
-		_ = warn(stderr, started.CleanupWarning)
+		_ = warn(stderr, flavor.Binary+": "+started.CleanupWarning)
 	}
-	_ = warn(stderr, fmt.Sprintf("started %s on host pty (%s)", started.Name, started.Pane))
+	// Native pty.rs diagnostic() names tmt as the source of each warning.
+	_ = warn(stderr, fmt.Sprintf("%s: started %s on host pty (%s)", flavor.Binary, started.Name, started.Pane))
 	out, _ := stdout.(*os.File)
 	diagnostics, _ := stderr.(*os.File)
 	if !resume && clistyle.DetectInteraction(false, app.stdin, out, diagnostics).View() == clistyle.Interactive {
@@ -294,7 +295,7 @@ func reportPTYLaunchError(stdout, stderr io.Writer, err error, wrap func(*output
 			message += "\n" + tail
 		}
 		if code == 0 {
-			_ = warn(stderr, message)
+			_ = warn(stderr, flavor.Binary+": "+message)
 			return 0
 		}
 		return publish(stdout, stderr, wrap(bindingFailure("COMMAND_EXITED", message, code)), false)

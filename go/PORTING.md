@@ -516,8 +516,9 @@ remove or keep (lead final gap review).
       and stopped admissions race their one observation in native as in
       Go, so the paired rows compare only the settled state there; storage
       tests pin those two arms.
-    - [ ] `tmt run --host pty NAME PROGRAM...` for a plain program or basic
-      driver (CLI-27 pty, run.go "run --host pty with a plain program").
+    - [x] `tmt run --host pty NAME PROGRAM...` for a plain program or basic
+      driver (CLI-27 pty, TestRunPTYPlainProgramMatchesNative; rm --force
+      closes the kept member, TestRemoveKeptBuiltinMemberMatchesNative).
     - [x] `tmt run NAME agy --effort E`: native settings_refused before the
       channel (TestRunAgyEffortRefusalMatchesNative).
     - [x] `tmt run` admits --model/--effort before the host and the PATH
@@ -1964,8 +1965,8 @@ remove or keep (lead final gap review).
 - [ ] `CLI-26` Support bare provider launches, automatic names and remembered or configured launch selection.
   Handoff. Explicit managed command launch is wired. Port native bare driver, auto-name and remembered/configured command selection before binding.
 - [ ] `CLI-27` Launch arbitrary foreground programs and remaining managed drivers.
-  Plain programs and basic drivers on tmux landed (go-2, 12-02; see the run
-  checklist above); the built-in member host for them stays open.
+  Plain programs and basic drivers landed on tmux (go-2, 12-02) and in a
+  built-in member (go-2, 12-03); see the run checklist above.
   CLI stop checks the remembered session in the bound identity snapshot
   before host or process proof, following native `verified_stop/identity.rs`.
   `TestRunPlainProgramMatchesNative` pairs running and ended plain refusals

@@ -49,8 +49,7 @@ func TestRemoveKeptBuiltinMemberMatchesNative(t *testing.T) {
 	if native := os.Getenv("TMT_GO_PARITY_NATIVE"); flavor.NativeCompatible && native != "" {
 		runtimes = append(runtimes, runtimeCase{"native", native, "TMT_HOME"})
 	}
-	// The plain rows join once a built-in member runs a plain program (CLI-27).
-	modes := []string{"claude-ended", "claude-running"}
+	modes := []string{"plain-ended", "claude-ended", "plain-running", "claude-running"}
 	results := map[string]map[string]string{}
 	for _, rt := range runtimes {
 		results[rt.name] = map[string]string{}
