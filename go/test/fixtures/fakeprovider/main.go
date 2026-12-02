@@ -251,6 +251,11 @@ func runAgyDigestFixture(dir, executable string) error {
 				args = []string{"__digest-hook", "agy", "--launch", string(scope)}
 			}
 			body = `{"conversationId":"` + session + `","executionNum":1,"fullyIdle":true,"finalModelOutput":"digest final evidence"}`
+			if _, err := os.Stat(filepath.Join(dir, "digest-transcript-only")); err == nil {
+				body = `{"conversationId":"` + session + `","executionNum":1,"fullyIdle":true}`
+			} else if !os.IsNotExist(err) {
+				return err
+			}
 		case "digest", "repeat":
 			args = []string{"__digest-hook", "agy", "--discover-launch"}
 			body = `{"conversationId":"` + session + `","executionNum":1,"fullyIdle":true}`

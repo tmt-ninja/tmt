@@ -2345,6 +2345,15 @@ func TestManagedAgyAwaitingDigestMatchesNative(t *testing.T) {
 	checkManagedAgyLaunches(t, []string{"digest awaiting discovered", "digest awaiting scoped", "digest running", "digest running refused"})
 }
 
+func TestManagedAgyBeforeDigestTranscriptMatchesNative(t *testing.T) {
+	checkManagedAgyLaunches(t, []string{
+		"digest running transcript",
+		"digest running transcript tool-only",
+		"digest running transcript refused",
+		"digest running transcript drift refused",
+	})
+}
+
 func checkManagedAgyLaunches(t *testing.T, scenarios []string) {
 	t.Helper()
 	world := t.TempDir()
@@ -3036,6 +3045,27 @@ func managedAgyAwaitingDigestEvidence(t *testing.T, ctx context.Context, db *sql
 	t.Helper()
 	installManagedAgyStopObserver(t, private, executable)
 	const session = "agy-fixture-session"
+	wantRunningFinal := `["digest final evidence"]`
+	transcriptOnly := strings.HasPrefix(scenario, "digest running transcript")
+	if transcriptOnly {
+		transcript := filepath.Join(private, "agy-home", "brain", session, ".system_generated", "logs", "transcript.jsonl")
+		if err := os.MkdirAll(filepath.Dir(transcript), 0700); err != nil {
+			t.Fatal(err)
+		}
+		body := `{"type":"PLANNER_RESPONSE","source":"MODEL","content":"older response"}` + "\n" +
+			`{"type":"PLANNER_RESPONSE","source":"MODEL","content":"transcript final evidence"}` + "\n"
+		wantRunningFinal = `["transcript final evidence"]`
+		if strings.HasSuffix(scenario, "tool-only") {
+			body += `{"type":"PLANNER_RESPONSE","source":"MODEL","tool_calls":[{}]}` + "\n"
+			wantRunningFinal = "[]"
+		}
+		if err := os.WriteFile(transcript, []byte(body), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(private, "fixture", "digest-transcript-only"), nil, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
 	old, stage := session, "digest-continue-discovered"
 	if scenario == "digest awaiting scoped" {
 		old, stage = "prior-session", "digest-continue-scoped"
@@ -3092,7 +3122,11 @@ func managedAgyAwaitingDigestEvidence(t *testing.T, ctx context.Context, db *sql
 			t.Fatalf("wrong supplied owner changed awaiting Digest state: %q %s", out, sessionState())
 		}
 	}
-	if scenario == "digest running refused" {
+	if strings.HasSuffix(scenario, " refused") {
+		if scenario == "digest running transcript drift refused" {
+			write("UPDATE identity_session_preferences SET provider_session_id='newer-selection'")
+			wantRunningFinal = "[]"
+		}
 		before := sessionState()
 		if got := callback("digest-continue-wrong-owner"); got != "{}" || sessionState() != before {
 			t.Fatalf("wrong supplied owner changed the Running launch: %q %s", got, sessionState())
@@ -3103,7 +3137,7 @@ func managedAgyAwaitingDigestEvidence(t *testing.T, ctx context.Context, db *sql
 			return len(logs) == 0, err
 		})
 		finals := row(`SELECT json_group_array(text) FROM recent_responses`)
-		if finals != `["digest final evidence"]` || row("SELECT count(*) FROM focus_checklists") != "0" {
+		if finals != wantRunningFinal || row("SELECT count(*) FROM focus_checklists") != "0" {
 			t.Fatalf("capture did not precede scoped refusal: finals = %s", finals)
 		}
 		return before + "\n" + finals
@@ -3117,6 +3151,13 @@ func managedAgyAwaitingDigestEvidence(t *testing.T, ctx context.Context, db *sql
 		!strings.Contains(handoff.Reason, "Private pending Digest item") {
 		t.Fatalf("continued Digest output = %q: %v", raw, err)
 	}
+	if transcriptOnly {
+		finals := row(`SELECT json_group_array(text) FROM recent_responses`)
+		receipts := row("SELECT count(*) FROM hook_capture_receipts WHERE outcome='committed'")
+		if finals != wantRunningFinal || receipts != "1" {
+			t.Fatalf("handoff preceded capture: finals=%s, receipts=%s", finals, receipts)
+		}
+	}
 	waitPrivateHookCaptures(t, ctx, root)
 	waitForPrivateFake(t, ctx, func() (bool, error) {
 		logs, err := filepath.Glob(filepath.Join(root.Dir, "hook-flush-*.log"))
@@ -3126,8 +3167,8 @@ func managedAgyAwaitingDigestEvidence(t *testing.T, ctx context.Context, db *sql
 	switch scenario {
 	case "digest awaiting scoped":
 		open = "0"
-	case "digest running":
-		transition, finals, captures = "resumed", `["digest final evidence"]`, "1"
+	case "digest running", "digest running transcript", "digest running transcript tool-only":
+		transition, finals, captures = "resumed", wantRunningFinal, "1"
 	}
 	wantSession := fmt.Sprintf(`["running",%q,%q,%q]`, transition, session, session)
 	finalState := row(`SELECT json_group_array(text) FROM recent_responses`)

@@ -303,6 +303,21 @@ func (app application) captureAgyBeforeDigest(ctx context.Context, root home.Roo
 	if err != nil || event == nil {
 		return nil
 	}
+	if stop.Final == nil && !stop.Interrupted {
+		// Native observe_turn uses the same consented fallback in
+		// BeforeDigest and defers usage collection to the ordinary Stop.
+		final, err := agy.ResolveStopFinal(ctx, root, stop)
+		if err != nil {
+			return nil
+		}
+		if final != nil {
+			stop.Final = final
+			event, err = prepareAgyStopCapture(ctx, store, evidence, stop, observedAtMs)
+			if err != nil || event == nil {
+				return nil
+			}
+		}
+	}
 	if _, err := app.publishPreparedProviderCapture(ctx, root, store, *event); err != nil {
 		return hookDigestRefusal("capture_failed")
 	}

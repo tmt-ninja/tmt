@@ -55,29 +55,50 @@ func TestAgyStopFallbackRechecksFrozenSelection(t *testing.T) {
 		}
 	}
 	event := hookFlushTestEvent()
-	event.Capture.Provider, event.Capture.Session = "agy", session
-	fixture := &agyStopSelectionDrift{hookCaptureFixture: hookCaptureFixture{event: &event}}
+	event.Capture.Provider, event.Capture.Session, event.Capture.Start = "agy", session, hookStart
 	target := ports.AgyHookTarget{
 		Binding:                     core.Binding{ID: event.Capture.Binding, IdentityID: event.Capture.Identity},
 		CaptureSelectionFingerprint: "frozen-selection",
 	}
 	runtime := core.ProcessIncarnation{PID: event.Capture.PID, StartIdentity: event.Capture.Start}
-	(application{}).captureAgyStop(t.Context(), root, fixture, target, nil, runtime, agy.StopCapture{Session: session}, false)
-	if len(fixture.inputs) != 2 {
-		t.Fatalf("Stop made %d preparations, want 2", len(fixture.inputs))
-	}
-	first, second := fixture.inputs[0], fixture.inputs[1]
-	if first.Expected.ID != target.Binding.ID || first.CaptureSelectionFingerprint != target.CaptureSelectionFingerprint ||
-		first.ProviderSession != session || first.Runtime != runtime || first.Final != nil ||
-		second.Final == nil || second.Final.Text != "final" {
-		t.Fatalf("unexpected preparations: %+v and %+v", first, second)
-	}
-	second.Final = nil
-	if !reflect.DeepEqual(first, second) {
-		t.Fatalf("fallback changed the capture fence: %+v -> %+v", first, second)
-	}
-	if entry, err := queue.Next(t.Context()); err != nil || entry != nil || fixture.commit != nil {
-		t.Fatalf("drift published a capture: queued=%+v, committed=%+v, err=%v", entry, fixture.commit, err)
+	stop := agy.StopCapture{Session: session}
+	for _, name := range []string{"ordinary Stop", "BeforeDigest"} {
+		t.Run(name, func(t *testing.T) {
+			fixture := &agyStopSelectionDrift{hookCaptureFixture: hookCaptureFixture{event: &event}}
+			app := application{}
+			if name == "ordinary Stop" {
+				app.captureAgyStop(t.Context(), root, fixture, target, nil, runtime, stop, false)
+			} else {
+				owner := core.ProcessIncarnation{PID: runtime.PID + 1, StartIdentity: runtime.StartIdentity}
+				binding := target.Binding
+				binding.Session = core.BindingSessionState{RuntimeState: "running", LaunchOwner: &owner,
+					Runtime: &runtime, ProviderSessionID: new(session)}
+				evidence := &agyDigestLaunchEvidence{
+					launch: core.HookCaptureLaunch{IdentityID: binding.IdentityID, BindingID: binding.ID,
+						OwnerPID: owner.PID, OwnerStart: owner.StartIdentity},
+					binding: binding, runtime: runtime, selection: target.CaptureSelectionFingerprint,
+				}
+				if err := app.captureAgyBeforeDigest(t.Context(), root, fixture, evidence, stop, 77); err != nil {
+					t.Fatalf("selection drift should be ordinary non-capture: %v", err)
+				}
+			}
+			if len(fixture.inputs) != 2 {
+				t.Fatalf("Stop made %d preparations, want 2", len(fixture.inputs))
+			}
+			first, second := fixture.inputs[0], fixture.inputs[1]
+			if first.Expected.ID != target.Binding.ID || first.CaptureSelectionFingerprint != target.CaptureSelectionFingerprint ||
+				first.ProviderSession != session || first.Runtime != runtime || first.Final != nil ||
+				first.FollowUp != (core.HookCaptureFollowUp{}) || second.Final == nil || second.Final.Text != "final" {
+				t.Fatalf("unexpected preparations: %+v and %+v", first, second)
+			}
+			second.Final = nil
+			if !reflect.DeepEqual(first, second) {
+				t.Fatalf("fallback changed the capture fence: %+v -> %+v", first, second)
+			}
+			if entry, err := queue.Next(t.Context()); err != nil || entry != nil || fixture.commit != nil {
+				t.Fatalf("drift published a capture: queued=%+v, committed=%+v, err=%v", entry, fixture.commit, err)
+			}
+		})
 	}
 }
 

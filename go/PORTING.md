@@ -2253,8 +2253,12 @@ remove or keep (lead final gap review).
   callback rows on private files, including tool-only masking, scope
   bounds, UTF-8 truncation, and an activity-only Stop that leaves both
   activity and finals unchanged even with newer text in the transcript.
-  Next: wire the fallback into BeforeDigest. Usage coordinates and state
-  handoff remain open with GO1-43's queued usage worker.
+  BeforeDigest reuses the fallback under its independent launch proof,
+  with no usage follow-up, matching native `capture_before_digest`.
+  `TestManagedAgyBeforeDigestTranscriptMatchesNative` checks final and
+  tool-only captures before handoff, capture before a later scope refusal,
+  and no capture after retained-session drift. Next: ordinary Stop usage
+  coordinates and state handoff through GO1-43's queued usage worker.
 - [ ] `CLI-29d`. Agy remembered managed launch.
   Port explicit managed resume. The exact owned startup associates the preset
   in the remembering transaction (native `provider_hook_command.rs:1798`).
