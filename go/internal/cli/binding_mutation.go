@@ -169,6 +169,15 @@ func (b bindingCLI) bind(ctx context.Context, ref ports.PaneRef, caller callerCl
 			return bindingEntry{}, bindingUnverified()
 		}
 	}
+	if snapshot := selected.agyStart; snapshot != nil && snapshot.PriorBinding != nil {
+		selected.agyStart, err = b.reconcileAgyRememberedBinding(ctx, snapshot, b.probeAgyPriorAttachment(ctx, b.root, *snapshot.PriorBinding))
+		if err != nil {
+			return bindingEntry{}, bindingRejected(err)
+		}
+		if selected.agyStart.PriorBinding != nil {
+			return bindingEntry{}, bindingFailure("NAME_ALREADY_ACTIVE", "Name is already active on another pane.", 5)
+		}
+	}
 	key := core.EndpointKey{Host: "tmux", ServerID: probe.Server.ID, PaneID: ref.PaneID}
 	var existing bindingEntry
 	var occupant bindingEntry

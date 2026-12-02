@@ -924,14 +924,16 @@ func (app application) bindAgyRememberedStart(ctx context.Context, root home.Roo
 func (b bindingCLI) bindAgyRememberedPane(ctx context.Context, root home.Root, claim callerClaim,
 	candidate *core.ResumeSnapshot, endpoint bindingPublication,
 ) *core.EndpointProbe {
-	old := candidate.PriorBinding
-	external := claim.server.Host != "pty"
-	if old != nil && !b.agyPriorAttachmentLost(ctx, root, candidate.Identity, *old, external) {
-		return nil
+	if old := candidate.PriorBinding; old != nil {
+		var err error
+		candidate, err = b.reconcileAgyRememberedBinding(ctx, candidate, b.probeAgyPriorAttachment(ctx, root, *old))
+		if err != nil || candidate.PriorBinding != nil {
+			return nil
+		}
 	}
 
 	selected := bindingSelection{id: candidate.Identity.ID, agyStart: candidate}
-	existing := bindingEntry{identity: &candidate.Identity, binding: old}
+	existing := bindingEntry{identity: &candidate.Identity}
 	target := core.Binding{ID: core.BindingID(talkUUID()), Server: claim.server, PaneID: claim.pane.PaneID,
 		PanePID: claim.process.PID, PaneIncarnation: &claim.process.StartIdentity}
 	identity, reservation, failure := b.reserveBinding(ctx, selected, existing, target)
@@ -950,7 +952,7 @@ func (b bindingCLI) bindAgyRememberedPane(ctx context.Context, root home.Root, c
 		}
 		return current, nil
 	}
-	entry, failure := b.publishReservedBinding(ctx, *identity, reservation, old, selected, endpoint)
+	entry, failure := b.publishReservedBinding(ctx, *identity, reservation, nil, selected, endpoint)
 	if failure != nil || entry.identity == nil || entry.binding == nil || entry.identity.ID != candidate.Identity.ID {
 		return nil
 	}
@@ -961,37 +963,71 @@ func (b bindingCLI) bindAgyRememberedPane(ctx context.Context, root home.Root, c
 	return &fresh
 }
 
-// agyPriorAttachmentLost checks the recorded host. PID reuse proves loss.
-// With a matching PTY supervisor, an ended member remains attached and
-// only a verified changed live pane proves loss.
-func (b bindingCLI) agyPriorAttachmentLost(ctx context.Context, root home.Root, identity core.Identity, old core.Binding, allowExternal bool) bool {
-	if old.Server.Host == "tmux" {
-		state, _ := core.EvaluateBinding(identity, &old, b.recordedProbe(ctx, old))
-		return state == core.BindingEndpointLost
+// reconcileAgyRememberedBinding mirrors native reconcile_before_bind. Only
+// the exact pre-probe selection can be touched or detached. Reconciliation
+// commits independently of the later reservation and marker publication.
+func (b bindingCLI) reconcileAgyRememberedBinding(ctx context.Context, candidate *core.ResumeSnapshot, probe core.EndpointProbe) (*core.ResumeSnapshot, error) {
+	selection := bindingSelection{id: candidate.Identity.ID, agyStart: candidate}
+	state, _ := core.EvaluateBinding(candidate.Identity, candidate.PriorBinding, probe)
+	if state == core.BindingUnknown {
+		return nil, bindingUnverified()
 	}
-	if old.Server.Host != "pty" && !allowExternal || old.Server.PID == 0 || old.Server.PID > 1<<31-1 {
-		return false
+	successor := *candidate
+	err := b.store.Write(ctx, func(tx ports.StoreTx) error {
+		if err := verifyBindingLaunchSelection(tx, selection); err != nil {
+			return err
+		}
+		result, err := reconcileBindingEntry(tx, bindingEntry{identity: &candidate.Identity, binding: candidate.PriorBinding}, state, b.now())
+		if err != nil {
+			return err
+		}
+		if result.state != state {
+			return bindingUnverified()
+		}
+		successor.PriorBinding = result.entry.binding
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return &successor, nil
+}
+
+func (b bindingCLI) probeAgyPriorAttachment(ctx context.Context, root home.Root, old core.Binding) core.EndpointProbe {
+	if old.Server.Host == "tmux" {
+		return b.recordedProbe(ctx, old)
+	}
+	if old.Server.PID == 0 || old.Server.PID > 1<<31-1 {
+		return core.EndpointProbe{}
 	}
 	recorded := runtime.Incarnation{PID: int(old.Server.PID), Start: old.Server.StartTime}
 	observed, err := b.process(ctx, recorded.PID)
 	if err != nil {
-		return false
+		return core.EndpointProbe{}
 	}
 	switch observed.Match(recorded) {
 	case runtime.Gone:
-		return true
+		return core.EndpointProbe{State: core.EndpointProbeDead}
 	case runtime.Alive:
 		if old.Server.Host != "pty" {
 			probe, err := host.ProbeExternalBindingForRebind(ctx, root, process.Runner{}, old)
-			state, _ := core.EvaluateBinding(identity, &old, probe)
-			return err == nil && state == core.BindingEndpointLost
+			if err == nil {
+				return probe
+			}
+			return core.EndpointProbe{}
 		}
 		pane, err := pty.ObservePane(ctx, root, old.PaneID)
-		return err == nil && pane.Running && pane.Socket == old.Server.Socket &&
-			pane.Supervisor.PID == old.Server.PID && pane.Supervisor.StartIdentity == old.Server.StartTime &&
-			(pane.Pane.PID != old.PanePID || core.IncarnationsDiffer(old.PaneIncarnation, &pane.Pane.StartIdentity))
+		if err != nil || pane.Socket != old.Server.Socket || pane.Supervisor.PID != old.Server.PID ||
+			pane.Supervisor.StartIdentity != old.Server.StartTime {
+			return core.EndpointProbe{}
+		}
+		current := core.PaneObservation{ID: pane.PaneID, PID: pane.ReportedPanePID, Marker: pane.Marker}
+		if pane.Running {
+			current.Incarnation = &pane.Pane.StartIdentity
+		}
+		return core.EndpointProbe{State: core.EndpointProbeLive, Server: old.Server, Panes: []core.PaneObservation{current}}
 	default:
-		return false
+		return core.EndpointProbe{}
 	}
 }
 

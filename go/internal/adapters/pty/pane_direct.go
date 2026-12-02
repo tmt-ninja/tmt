@@ -26,12 +26,15 @@ var ErrPaneNotFound = errors.New("the built-in pane was not found")
 // host/pty.rs resolve and snapshot_from observe it. Pane is zero while the
 // supervisor keeps a terminal whose program has ended.
 type PaneEvidence struct {
-	Socket     string
-	PaneID     string
-	Supervisor core.ProcessIncarnation
-	Pane       core.ProcessIncarnation
-	Running    bool
-	Marker     *core.BindingMarker
+	// ReportedPanePID is the supervisor's pane PID, including for a kept pane
+	// whose process has exited. Use Pane for a verified running incarnation.
+	ReportedPanePID uint64
+	Socket          string
+	PaneID          string
+	Supervisor      core.ProcessIncarnation
+	Pane            core.ProcessIncarnation
+	Running         bool
+	Marker          *core.BindingMarker
 }
 
 // ObservePane reads the supervisor's state for paneID under root and verifies
@@ -131,7 +134,7 @@ func inspectPane(ctx context.Context, client *TerminalConnection, path, paneID s
 	if err != nil || starts[pids[0]].Start == "" {
 		return PaneEvidence{}, ErrTerminalUnverified
 	}
-	evidence := PaneEvidence{Socket: path, PaneID: paneID, Running: running, Marker: marker,
+	evidence := PaneEvidence{Socket: path, PaneID: paneID, Running: running, Marker: marker, ReportedPanePID: uint64(state.PanePID),
 		Supervisor: core.ProcessIncarnation{PID: uint64(state.SupervisorPID), StartIdentity: starts[pids[0]].Start}}
 	if running {
 		if starts[pids[1]].Start == "" {

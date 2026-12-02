@@ -466,6 +466,8 @@ func checkAgyExternalActivity(t *testing.T, ctx context.Context, db *sql.DB, ext
 				out, _ := call("external-activity-" + route + "-" + event)
 				return out
 			}
+			wantContext := fmt.Sprintf(`{"injectSteps":[{"ephemeralMessage":"Incoming X items: 1 unacknowledged; pull with %s inbox --identity '%s' --json\n"}]}`,
+				flavor.Binary, binding.IdentityID)
 			state := func() string {
 				return row(`SELECT json_array(b.runtime_state,b.runtime_pid,b.runtime_start_identity,b.observed_provider_session_id,
 					b.launch_owner_pid,b.launch_owner_start_identity,p.provider_session_id,p.driver_state,
@@ -497,13 +499,11 @@ func checkAgyExternalActivity(t *testing.T, ctx context.Context, db *sql.DB, ext
 			} {
 				write("UPDATE bindings SET "+drift.column+"=? WHERE id=?", drift.bad, binding.ID)
 				if native && route == "tmux" && drift.column == "pane_incarnation" {
-					// Native's tmux context read can still resolve the bound pane
-					// after this fixture changes its stored start. Only the external
-					// snapshot supplies the same start proof on both runtimes.
+					// Native can still render context for this synthetic nested
+					// tmux pane-start drift. It must leave the stored state intact.
 					before := state()
-					run("adopt-later")
-					if state() != before {
-						t.Fatalf("changed pane start wrote rows: %s -> %s", before, state())
+					if out := run("adopt-later"); out != wantContext || state() != before {
+						t.Fatalf("native stale pane context=%q, rows %s -> %s", out, before, state())
 					}
 				} else {
 					refuse("adopt-later")
@@ -529,8 +529,6 @@ func checkAgyExternalActivity(t *testing.T, ctx context.Context, db *sql.DB, ext
 			writeFile("caller", `{"error":{"code":"failed","message":"fixture cannot prove caller"}}`)
 			refuse("adopt-later")
 			writeFile("caller", callerAnswer)
-			wantContext := fmt.Sprintf(`{"injectSteps":[{"ephemeralMessage":"Incoming X items: 1 unacknowledged; pull with %s inbox --identity '%s' --json\n"}]}`,
-				flavor.Binary, binding.IdentityID)
 			facts := func() string {
 				return row(`SELECT json_array(json_extract(driver_state,'$.activity.state'),json_extract(driver_state,'$.observed.model'),
 					(SELECT count(*) FROM capture_batches),(SELECT count(*) FROM capture_entries WHERE kind='input'))
@@ -574,6 +572,8 @@ func checkAgyExternalRebind(t *testing.T, ctx context.Context, db *sql.DB, world
 		{name: "active prior", stage: "external-hook-alone", remembered: true, registered: true, previous: "active"},
 		{name: "inconclusive prior", stage: "external-hook-alone", remembered: true, registered: true, previous: "unknown"},
 		{name: "conditional refusal", stage: "external-hook-alone", remembered: true, registered: true, refused: true},
+		{name: "lost prior and conditional refusal", stage: "external-hook-alone", remembered: true, registered: true, previous: "lost", refused: true},
+		{name: "marker mismatch and conditional refusal", stage: "external-hook-alone", remembered: true, registered: true, previous: "marker mismatch", refused: true},
 		{name: "proved lost prior", stage: "external-hook-nearer", remembered: true, registered: true, previous: "lost", admit: true},
 		{name: "no prior", stage: "external-hook-alone", remembered: true, registered: true, admit: true},
 	} {
@@ -592,6 +592,8 @@ func checkAgyExternalRebind(t *testing.T, ctx context.Context, db *sql.DB, world
 			switch scenario.previous {
 			case "active":
 				writeFile("snapshot-old", oldSnapshot)
+			case "marker mismatch":
+				writeFile("snapshot-old", strings.Replace(oldSnapshot, oldMarker, "null", 1))
 			case "unknown":
 				writeFile("snapshot-old", `{"error":{"code":"failed","message":"fixture cannot inspect prior"}}`)
 			default:
@@ -653,8 +655,18 @@ func checkAgyExternalRebind(t *testing.T, ctx context.Context, db *sql.DB, world
 				}
 			} else {
 				wantPane := ""
-				if scenario.previous != "" {
+				if scenario.previous == "active" || scenario.previous == "unknown" {
 					wantPane = "fake-2"
+					touched := "0"
+					if scenario.previous == "active" {
+						touched = "1"
+					}
+					if got := row("SELECT last_verified_at <> '2100' FROM bindings WHERE identity_id=?", target.IdentityID); got != touched {
+						t.Fatalf("prior %s touch = %q, want %q", scenario.previous, got, touched)
+					}
+				}
+				if scenario.remembered && row("SELECT count(*) FROM identity_session_preferences WHERE identity_id=? AND provider_session_id='agy-fixture-session'", target.IdentityID) != "1" {
+					t.Fatal("refused rebind changed the remembered session")
 				}
 				if bound != wantPane || read("marker") != expectedMarker {
 					t.Fatalf("refused rebind changed binding %q or marker %q", bound, read("marker"))
@@ -1112,9 +1124,9 @@ func independentAgyPTY(t *testing.T, ctx context.Context, executable, fake, scen
 			END`)
 			hint("bind-admitted")
 			current, err := pty.ObservePane(ctx, root, pane)
-			if err != nil || current.Marker != nil || row("SELECT pane_id FROM bindings") != oldPane ||
+			if err != nil || current.Marker != nil || row("SELECT count(*) FROM bindings") != "0" ||
 				row("SELECT count(*) FROM binding_reservations") != "0" {
-				t.Fatalf("activation refusal left a marker or reservation: %+v: %v", current, err)
+				t.Fatalf("activation refusal left a marker, a lost binding or a reservation: %+v: %v", current, err)
 			}
 			write("DROP TRIGGER drift_agy_selection")
 			write("UPDATE identity_session_preferences SET provider_session_id='agy-fixture-session' WHERE identity_id=?", identity.ID)

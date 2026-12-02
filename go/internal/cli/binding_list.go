@@ -522,7 +522,13 @@ func reconcileListedBinding(tx ports.StoreTx, previous bindingEntry, probe core.
 		return reconciledBinding{entry: current}, nil
 	}
 
+	return reconcileBindingEntry(tx, current, state, now)
+}
+
+func reconcileBindingEntry(tx ports.StoreTx, current bindingEntry, state core.BindingEvidence, now uint64) (reconciledBinding, error) {
+	bindings := tx.Bindings()
 	var changed bool
+	var err error
 	switch {
 	case state == core.BindingActive:
 		changed, err = bindings.Touch(*current.binding, now)

@@ -249,6 +249,7 @@ func testPrivateAgyRebind(t *testing.T, native string) {
 		t.Fatalf("prior private marker = %t, %v", ok, err)
 	}
 	expectHint("active")
+	exactCount("SELECT count(*) FROM bindings WHERE last_verified_at <> '2100' AND id='77777777-7777-4777-8777-777777777777'", 1)
 	exactCount("SELECT count(*) FROM bindings WHERE id='77777777-7777-4777-8777-777777777777'", 1)
 	if got := metadata(); got != "" {
 		t.Fatalf("active owner displaced onto new pane: %q", got)
@@ -257,6 +258,25 @@ func testPrivateAgyRebind(t *testing.T, native string) {
 		t.Fatal(err)
 	} else if state, _ := core.EvaluateBinding(owner, &old, fresh); state != core.BindingActive {
 		t.Fatal("active prior attachment lost its marker")
+	}
+	if native == "" {
+		var candidate *core.ResumeSnapshot
+		if err := store.Read(ctx, func(tx ports.StoreTx) error {
+			var err error
+			candidate, err = tx.Bindings().ReadAgyRememberedStart(session)
+			return err
+		}); err != nil || candidate == nil || candidate.PriorBinding == nil {
+			t.Fatalf("prior candidate = %+v: %v", candidate, err)
+		}
+		// The original pane is proved lost, but its saved row changed
+		// after the remembered-session selection.
+		execSQL("UPDATE bindings SET pane_incarnation='replacement-start',last_verified_at='2101' WHERE id=?", old.ID)
+		binder := newBindingCLI(store, nil)
+		if _, err := binder.reconcileAgyRememberedBinding(ctx, candidate, core.EndpointProbe{State: core.EndpointProbeDead}); err == nil {
+			t.Fatal("stale observation detached a changed binding")
+		}
+		exactCount("SELECT count(*) FROM bindings WHERE pane_incarnation='replacement-start' AND last_verified_at='2101'", 1)
+		execSQL("UPDATE bindings SET pane_incarnation=? WHERE id=?", *old.PaneIncarnation, old.ID)
 	}
 	server.Run("kill-pane", "-t", oldPaneID)
 	waitForPrivateFake(t, ctx, func() (bool, error) {

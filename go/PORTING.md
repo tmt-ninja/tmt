@@ -2122,9 +2122,8 @@ remove or keep (lead final gap review).
   and the unregistered, changed and unmarked cases. Unmarked external
   remembered rebind uses the existing registered UUID, conditional
   empty-marker publication, exact prior-attachment loss and the same
-  reserve/activate transaction as PTY. Go detaches a proved-lost prior
-  binding on activation. Native reconciles before publication, so its
-  reconciliation writes on failed rebind remain a parity gap.
+  reserve/activate transaction as PTY. CLI-29b2 covers the prior binding's
+  separate pre-reservation reconciliation.
   Inconclusive publication keeps the reservation until exact compensation
   can confirm the marker is absent or clear the invocation's binding ID.
   `TestIndependentAgyExternalRebindMatchesNative` pins the provider proof,
@@ -2153,12 +2152,15 @@ remove or keep (lead final gap review).
   Native `host/external/session.rs::publish_if` publishes unconditionally
   for drivers without `conditionalPublish`. Go refuses before publication
   until this path is ported. This is a stricter-than-native parity gap.
-- [ ] `CLI-29b2`. Port native `reconcile_before_bind` for remembered
-  rebinds. Native `observation.rs::reconcile` touches an active binding
-  or detaches a lost or marker-mismatched saved binding before reservation.
-  Go defers a proved-lost detach to activation. Reuse any exact Go
-  observation writer from add/run or doctor and compare the native rows
-  even when publication later refuses.
+- [x] `CLI-29b2`. Agy remembered rebind uses native
+  `binding/operations.rs::reconcile_before_bind` before reservation.
+  It reuses the binding presence writer to touch an active attachment or
+  detach a lost or marker-mismatched saved binding. The write compares
+  the frozen binding and remembered selection. Paired private tmux and
+  external fixtures pin active touches, unknown refusals and detaches
+  that survive a later conditional publication refusal. The PTY fixture
+  pins detach surviving a later activation conflict. A kept PTY reports
+  its supervisor's pane PID without claiming a live child incarnation.
 - [ ] `CLI-29c`. Agy Stop transcript fallback and usage observations.
   Port the consented bounded transcript and usage-coordinates handoff for
   ordinary and BeforeDigest capture. Reuse GO1-43's queued usage worker.
@@ -2171,8 +2173,16 @@ remove or keep (lead final gap review).
   Port native hook supervision and exact learning-only receipts, including
   observer-owned Stop and prompt failures, without applying them to
   independent adoption.
-- [ ] `CLI-29f`. Review the recorded native/Go stale pane-start divergence
-  in independent Agy Stop adoption. The paired test already pins both sides.
+- [ ] `CLI-29f`. Final gap review for Agy stale pane-start fences.
+  Independent Stop adoption has a separate recorded divergence pinned by
+  the paired test. For ordinary PreInvocation after nested tmux wins external
+  caller selection, `provider_hook_command.rs::observe_bound_main_event_with`
+  can render read-only context when the fixture changes only the stored
+  `pane_incarnation` and the runtime/session, endpoint PID and marker remain
+  exact. Native emits an `ephemeralMessage` with the incoming count. Go
+  emits `{}` because its hook requires the exact pane start. Neither writes.
+  Keep Go's hook-time fence for now. Evidence:
+  `TestIndependentAgyExternalPromptAndToolsMatchNative`, nested tmux case.
 - [ ] `CLI-29g`. Agy plain-exec prompts and unscoped owned activity.
   Trace the first PreInvocation from a recorded plain runtime and later
   independent callbacks that match a retained owner after SessionStart.
