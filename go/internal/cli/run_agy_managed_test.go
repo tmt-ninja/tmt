@@ -44,6 +44,19 @@ func TestManagedAgyUnobservedStopMatchesNative(t *testing.T) {
 	checkManagedAgyLaunches(t, []string{"stop unobserved"})
 }
 
+func TestManagedAgyUnboundPreInvocationNative(t *testing.T) {
+	native := os.Getenv("TMT_GO_PARITY_NATIVE")
+	if !flavor.NativeCompatible || native == "" {
+		t.Skip("nativecompat and configured native oracle required")
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
+	defer cancel()
+	world := t.TempDir()
+	fake := filepath.Join(world, "agy")
+	buildPrivateFixture(t, ctx, fake, "../../test/fixtures/fakeprovider")
+	managedAgyLaunch(t, ctx, world, native, "TMT_HOME", "TMT_LAUNCH_OBSERVATION", fake, "preinvocation unbound")
+}
+
 func TestManagedAgySessionStartReplayMatchesNative(t *testing.T) {
 	checkManagedAgyLaunches(t, []string{"replay working", "replay expired", "replay missing"})
 }
@@ -3214,7 +3227,7 @@ func managedAgyLaunch(t *testing.T, ctx context.Context, world, executable, root
 		evidence += "\n" + agyStopEvidence(t, ctx, db, root, private, executable, native, true, callback)
 		running = snapshot()
 	}
-	if scenario == "stop unbound" || scenario == "stop unbound unnamed" {
+	if scenario == "stop unbound" || scenario == "stop unbound unnamed" || scenario == "preinvocation unbound" {
 		// Keep the scope and exact live provider in the original private pane.
 		// Move only the recorded endpoint to the fixture's other live pane.
 		var otherPane string
@@ -3227,7 +3240,7 @@ func managedAgyLaunch(t *testing.T, ctx context.Context, world, executable, root
 		var otherPID, originalPID int
 		var originalStart string
 		if otherPane == "" {
-			t.Fatal("unbound Stop fixture needs a second private pane")
+			t.Fatal("unbound callback fixture needs a second private pane")
 		}
 		if _, err := fmt.Sscan(server.Run("display-message", "-p", "-t", otherPane, "#{pane_pid}"), &otherPID); err != nil {
 			t.Fatal(err)
@@ -3307,12 +3320,23 @@ func managedAgyLaunch(t *testing.T, ctx context.Context, world, executable, root
 		}
 		stage := "managed-stop-unbound"
 		want := `["admitted","input","not_admitted","stopped:turn:Stop:unbound_session"]`
-		if scenario == "stop unbound unnamed" {
+		wantReceipts := `[[1,null,"not_applicable"]]`
+		switch scenario {
+		case "stop unbound unnamed":
 			stage = "managed-stop-unbound-unnamed"
 			want = `["admitted","input","not_admitted","stopped:unknown:unbound_session"]`
+		case "preinvocation unbound":
+			stage = "first"
+			want = `["admitted","input","not_admitted","stopped:unknown:unbound_session"]`
+			wantReceipts = "[]"
 		}
 		if got := callback(stage); got != "{}" || snapshot() != running {
-			t.Fatalf("unbound Stop changed activity or output: %q %s", got, snapshot())
+			t.Fatalf("%s changed activity or output: %q %s", scenario, got, snapshot())
+		}
+		if scenario == "preinvocation unbound" {
+			if err := db.QueryRowContext(ctx, diagnosticRow).Scan(&after); err != nil || after != want {
+				t.Fatalf("unbound PreInvocation diagnostic before drain = %s, want %s: %v", after, want, err)
+			}
 		}
 		waitPrivateHookCaptures(t, ctx, root)
 		waitForPrivateFake(t, ctx, func() (bool, error) {
@@ -3328,11 +3352,10 @@ func managedAgyLaunch(t *testing.T, ctx context.Context, world, executable, root
 		}
 		var finals int
 		if err := db.QueryRowContext(ctx, "SELECT COUNT(*) FROM recent_responses").Scan(&finals); err != nil || finals != 0 {
-			t.Fatalf("unbound Stop retained %d finals: %v", finals, err)
+			t.Fatalf("%s retained %d finals: %v", scenario, finals, err)
 		}
-		const wantReceipts = `[[1,null,"not_applicable"]]`
 		if after != want || receipts != wantReceipts || snapshot() != running {
-			t.Fatalf("unbound Stop diagnostic=%s receipts=%s, want %s and %s", after, receipts, want, wantReceipts)
+			t.Fatalf("%s diagnostic=%s receipts=%s, want %s and %s", scenario, after, receipts, want, wantReceipts)
 		}
 		write("UPDATE bindings SET pane_id=?,pane_pid=?,pane_incarnation=? WHERE pane_id=?",
 			pane, originalPID, originalStart, otherPane)

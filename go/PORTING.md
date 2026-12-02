@@ -2440,8 +2440,14 @@ remove or keep (lead final gap review).
     launcher on its callback ancestry consumes this absence. The adapter
     tests refuse malformed, ambiguous, mismatched or empty inventories and
     failed lookup or process probes.
+  - [ ] Match the verified-unbound managed PreInvocation diagnostic.
+    `TestManagedAgyUnboundPreInvocationNative` moves only the recorded
+    endpoint to another live private tmux pane. Native `observe_main_event`
+    returns `{}` and records `stopped:unknown:unbound_session` before
+    any queue drain, with zero capture receipts or finals and unchanged
+    working activity and open batch.
   Other prompt refusals, budget expiry and broader supervision remain open.
-  Handoff (go-1): unobserved managed Stop shipped in `8fe6770692`; next pin native verified-unbound managed PreInvocation on private tmux, then take the direct diagnostic scope to the lead.
+  Handoff (go-1): native-only PreInvocation probe is green; at the 11:00 JST resume, take the direct diagnostic scope to the lead before production edits.
 - [ ] `CLI-29f`. Final gap review for Agy stale pane-start fences.
   Independent Stop adoption has a separate recorded divergence pinned by
   the paired test. For ordinary PreInvocation after nested tmux wins external
