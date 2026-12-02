@@ -116,7 +116,7 @@ func TestClaudeDigestNamesOnlyProvedCallerAndBindingRefusals(t *testing.T) {
 				identityTxFake: identityTxFake{records: identities.records},
 				bindings:       callerBindingRepo{row: tc.binding},
 			}}
-			_, main, err := app.proveClaudeStop(ctx, store, claude.Stop{Session: "session"}, tc.scope, nil)
+			_, main, err := app.proveClaudeStop(ctx, home.Root{}, store, claude.Stop{Session: "session"}, tc.scope, nil)
 			var stderr bytes.Buffer
 			if err != nil {
 				if status := reportDigestWorkerFailure(&stderr, err); status != 1 {

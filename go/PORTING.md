@@ -1949,8 +1949,13 @@ remove or keep (lead final gap review).
   rejects a forged owner and verifies persisted late startup and clean exit.
   Set `TMT_GO_PI_BRIDGE_NODE` to an absolute Node executable to run the actual
   rendered extension for the successful startup in that fixture.
-  Handoff. Fresh, saved and kept built-in re-entry and Pi callbacks are wired.
-  Port external launch and the other providers' built-in callback contexts.
+  Claude callbacks inside a built-in member observe the caller through the
+  member (native host/external/caller.rs adds host::pty::caller when
+  TMT_PTY_PANE or TMT_PTY_SOCKET is set), shared with Pi in
+  hook_builtin_caller.go; `TestClaudeBuiltinHooksMatchNative` pins startup
+  admission, the digest hook and exit against native.
+  Handoff. Fresh, saved and kept built-in re-entry, Pi and Claude callbacks
+  are wired. Port external launch and Codex's built-in callback context.
 - [x] Shared retained thread previews in live request frames. The output fixture ports `request_frame.rs::the_thread_line_is_one_display_normalized_bounded_line` and verifies the frame preserves the exact child bytes after the one-line prefix.
 - [ ] `CLI-26` Support bare provider launches, automatic names and remembered or configured launch selection.
   Handoff. Explicit managed command launch is wired. Port native bare driver, auto-name and remembered/configured command selection before binding.

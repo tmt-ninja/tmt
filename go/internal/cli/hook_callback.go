@@ -206,7 +206,10 @@ func (app application) dispatchHook(ctx context.Context, root home.Root, inv inv
 	if !ok || inv.has("activity-only") || !prompt && !claude.IsStartupHook(body) {
 		return hookReport{}
 	}
-	claim, probe, failure := app.caller.observeHook(ctx)
+	claim, probe, failure, builtin := app.observeBuiltinHookCaller(ctx, root)
+	if !builtin {
+		claim, probe, failure = app.caller.observeHook(ctx)
+	}
 	if failure != nil {
 		return hookReport{}
 	}

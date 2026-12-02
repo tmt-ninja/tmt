@@ -10,7 +10,6 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/adapters/api"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/drivers/pi"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/pty"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime/usage"
 	"github.com/tmt-ninja/tmt/go/internal/core"
@@ -55,29 +54,13 @@ func (app application) runPiHook(ctx context.Context, root home.Root, body []byt
 
 var errPiContextUnavailable = errors.New("pi lifecycle context unavailable")
 
-// observePiCaller authenticates the built-in endpoint and the callback's
-// ancestry before trusting its marker. A failed PTY claim grants no tmux fallback.
+// observePiCaller observes a Pi callback on its built-in member or, without
+// one, on tmux.
 func (app application) observePiCaller(ctx context.Context, root home.Root) (callerClaim, core.EndpointProbe, *output.Failure) {
-	if app.caller.lookup == nil {
-		return callerClaim{}, core.EndpointProbe{}, identityRequired()
+	if claim, probe, failure, builtin := app.observeBuiltinHookCaller(ctx, root); builtin {
+		return claim, probe, failure
 	}
-	id, _ := app.caller.lookup("TMT_PTY_PANE")
-	socket, _ := app.caller.lookup("TMT_PTY_SOCKET")
-	if id == "" && socket == "" {
-		return app.caller.observeHook(ctx)
-	}
-	member, err := pty.ObserveMemberCaller(ctx, root, id, socket, os.Getpid())
-	if err != nil || member == nil || member.Marker == nil || member.Relaunching ||
-		member.Marker.PanePID != member.Program.PID || !core.ValidUUID(member.Marker.ServerID) {
-		return callerClaim{}, core.EndpointProbe{}, callerPaneMissing()
-	}
-	server := core.ServerEvidence{Host: "pty", ID: member.Marker.ServerID, Socket: member.Socket,
-		PID: member.Supervisor.PID, StartTime: member.Supervisor.StartIdentity}
-	claim := callerClaim{pane: ports.PaneRef{Server: member.Socket, PaneID: member.PaneID}}
-	probe := core.EndpointProbe{State: core.EndpointProbeLive, Server: server, Panes: []core.PaneObservation{{
-		ID: member.PaneID, PID: member.Program.PID, Incarnation: &member.Program.StartIdentity, Marker: member.Marker,
-	}}}
-	return claim, probe, nil
+	return app.caller.observeHook(ctx)
 }
 
 func (app application) observePiHook(ctx context.Context, root home.Root, store ports.Store, observer runtime.Observer, claim callerClaim,
