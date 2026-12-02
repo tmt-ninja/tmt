@@ -56,6 +56,9 @@ func (app application) runAgyHook(ctx context.Context, root home.Root, body []by
 	// Like native observe_activity_event, this shortcut only rules out
 	// completion when there is no sole matching Waiting provider session.
 	if isTool && tool.Form == nil && !storage.HasWaitingAgyToolSession(ctx, root, tool.Session) {
+		if launch != nil && proveAgyCallbackOwner(ctx, launch.Owner) {
+			recordAgyToolNotWaiting(ctx, root, *launch, tool.Session)
+		}
 		return hookReport{}
 	}
 	if isStop && activityOnly && agy.HasSetupStopObserver() {
@@ -70,7 +73,7 @@ func (app application) runAgyHook(ctx context.Context, root home.Root, body []by
 	caller, probe, failure := app.observeAgyCaller(ctx, root, independentStart, independentActivity, launch == nil)
 	if failure != nil {
 		if launch != nil && (managedStop || isPrompt) && caller.unobservedTmux &&
-			proveAgyUnobservedOwner(ctx, launch.Owner) {
+			proveAgyCallbackOwner(ctx, launch.Owner) {
 			if managedStop {
 				app.recordAgyStopNote(ctx, root, *launch, stop.Named, "unbound_session")
 			} else {
@@ -879,9 +882,9 @@ func proveAgyUnboundCaller(ctx context.Context, observer runtime.Observer, owner
 	return err == nil && child.Valid() && child.PID != panePID && proveAgyHookOwner(ctx, observer, owner, child, panePID)
 }
 
-// With no observed pane, the owner must still be on the callback's exact
-// process ancestry before the retained launch can receive a diagnostic.
-func proveAgyUnobservedOwner(ctx context.Context, owner core.ProcessIncarnation) bool {
+// Without pane admission, prove the exact live owner on the callback's
+// ancestry before giving the retained launch diagnostic authority.
+func proveAgyCallbackOwner(ctx context.Context, owner core.ProcessIncarnation) bool {
 	if !validHookIncarnation(owner) {
 		return false
 	}
@@ -896,6 +899,17 @@ func proveAgyUnobservedOwner(ctx context.Context, owner core.ProcessIncarnation)
 		}
 	}
 	return false
+}
+
+func recordAgyToolNotWaiting(ctx context.Context, root home.Root, launch hookCoordinates, session string) {
+	writer, err := openExistingHookStore(ctx, root)
+	if err != nil || writer == nil {
+		return
+	}
+	defer writer.Close()
+	_, _ = writer.RecordAgyToolNotWaiting(ctx, core.HookCaptureLaunch{
+		IdentityID: launch.IdentityID, BindingID: launch.BindingID, OwnerPID: launch.Owner.PID, OwnerStart: launch.Owner.StartIdentity,
+	}, session)
 }
 
 // Native observe_main_event and observe_bound_main_event_with note Unbound or

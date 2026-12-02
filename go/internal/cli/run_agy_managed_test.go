@@ -52,17 +52,8 @@ func TestManagedAgyUnobservedPreInvocationMatchesNative(t *testing.T) {
 	checkManagedAgyLaunches(t, []string{"preinvocation unobserved"})
 }
 
-func TestManagedAgyPostToolUseNotWaitingNative(t *testing.T) {
-	native := os.Getenv("TMT_GO_PARITY_NATIVE")
-	if !flavor.NativeCompatible || native == "" {
-		t.Skip("nativecompat and configured native oracle required")
-	}
-	ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
-	defer cancel()
-	world := t.TempDir()
-	fake := filepath.Join(world, "agy")
-	buildPrivateFixture(t, ctx, fake, "../../test/fixtures/fakeprovider")
-	managedAgyLaunch(t, ctx, world, native, "TMT_HOME", "TMT_LAUNCH_OBSERVATION", fake, "tool not waiting")
+func TestManagedAgyPostToolUseNotWaitingMatchesNative(t *testing.T) {
+	checkManagedAgyLaunches(t, []string{"tool not waiting"})
 }
 
 func TestManagedAgySessionStartReplayMatchesNative(t *testing.T) {
@@ -3270,6 +3261,31 @@ func managedAgyLaunch(t *testing.T, ctx context.Context, world, executable, root
 		before, state := readToolState()
 		if before != `["admitted",null,null,null]` || !strings.HasPrefix(state, `["working",`) || !strings.HasSuffix(state, `,0,0,0]`) {
 			t.Fatalf("PostToolUse fixture starts with diagnostic=%s, state=%s", before, state)
+		}
+		if !native {
+			refuse := func(stage string) {
+				t.Helper()
+				diagnostic, state := readToolState()
+				binding := snapshot()
+				out := callback(stage)
+				if after, saved := readToolState(); out != "{}" || after != diagnostic || saved != state || snapshot() != binding {
+					t.Fatalf("refused PostToolUse %s: output=%q, diagnostic=%s, state=%s", stage, out, after, saved)
+				}
+			}
+			refuse("managed-forged-tool-post")
+			var ownerStart, driverState string
+			if err := db.QueryRowContext(ctx, "SELECT owner_start FROM launch_observations").Scan(&ownerStart); err != nil {
+				t.Fatal(err)
+			}
+			if err := db.QueryRowContext(ctx, "SELECT driver_state FROM identity_session_preferences").Scan(&driverState); err != nil {
+				t.Fatal(err)
+			}
+			write("UPDATE launch_observations SET owner_start='fixture-drift'")
+			refuse("tool-post-launch-drift")
+			write("UPDATE launch_observations SET owner_start=?", ownerStart)
+			write("UPDATE identity_session_preferences SET driver_state=json_set(driver_state,'$.activity.start','fixture-drift')")
+			refuse("tool-post-activity-drift")
+			write("UPDATE identity_session_preferences SET driver_state=?", driverState)
 		}
 		if got := callback("tool-post"); got != "{}" {
 			t.Fatalf("PostToolUse without Waiting returned %q", got)

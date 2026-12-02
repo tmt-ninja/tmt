@@ -55,27 +55,42 @@ func (r bindingRows) ReadAgyRememberedStart(session string) (*core.ResumeSnapsho
 func HasWaitingAgyToolSession(ctx context.Context, root home.Root, session string) bool {
 	waiting := false
 	err := withCurrentReadOnlyDatabase(ctx, root, "Antigravity tool activity", callerContextWaitMs, func(r records) error {
-		states, err := scanRows(r, `SELECT p.driver_state,p.driver_state_version
-			FROM bindings b JOIN identities i ON i.id=b.identity_id
-			JOIN identity_session_preferences p ON p.identity_id=b.identity_id
-			WHERE i.retired_at_ms IS NULL AND b.observed_provider_session_id=?1
-			  AND p.provider_session_id=?1 AND p.remembered_harness='agy' LIMIT 2`,
-			func(row scanner) (*core.ResumeDriverState, error) {
-				var raw *string
-				var version *uint16
-				if err := row.Scan(&raw, &version); err != nil || raw == nil || version == nil {
-					return nil, err
-				}
-				return &core.ResumeDriverState{JSON: *raw, Version: *version}, nil
-			}, session)
-		if err != nil || len(states) != 1 {
-			return err
-		}
-		state := readDriverState(states[0])
-		waiting = state != nil && state.activity != nil && state.activity.Session == session && state.activity.State == "waiting"
-		return nil
+		_, activity, err := readAgyToolActivity(r, session)
+		waiting = activity != nil && activity.State == "waiting"
+		return err
 	})
 	return err == nil && waiting
+}
+
+func readAgyToolActivity(r records, session string) (core.BindingID, *launchActivity, error) {
+	type toolSession struct {
+		binding core.BindingID
+		state   *core.ResumeDriverState
+	}
+	sessions, err := scanRows(r, `SELECT b.id,p.driver_state,p.driver_state_version
+		FROM bindings b JOIN identities i ON i.id=b.identity_id
+		JOIN identity_session_preferences p ON p.identity_id=b.identity_id
+		WHERE i.retired_at_ms IS NULL AND b.observed_provider_session_id=?1
+		  AND p.provider_session_id=?1 AND p.remembered_harness='agy' LIMIT 2`,
+		func(row scanner) (toolSession, error) {
+			var found toolSession
+			var raw *string
+			var version *uint16
+			err := row.Scan(&found.binding, &raw, &version)
+			if err == nil && raw != nil && version != nil {
+				found.state = &core.ResumeDriverState{JSON: *raw, Version: *version}
+			}
+			return found, err
+		}, session)
+	if err != nil || len(sessions) != 1 {
+		return "", nil, err
+	}
+	found := sessions[0]
+	state := readDriverState(found.state)
+	if state == nil || state.activity == nil || state.activity.Session != session {
+		return "", nil, nil
+	}
+	return found.binding, state.activity, nil
 }
 
 func (r bindingRows) ObserveAgyStartup(event ports.AgyStartupObservation) (bool, error) {

@@ -69,7 +69,7 @@ func PrepareHookDiagnostic(ctx context.Context, root home.Root, learning core.Ho
 func (s *Storage) RecordHookWorkerFailure(ctx context.Context, launch core.HookCaptureLaunch, driver core.DriverName) (bool, error) {
 	return s.recordDirectHookLearning(ctx, core.HookCaptureLearning{
 		Provider: string(driver), Launch: launch, Failure: new("worker_error"),
-	})
+	}, "")
 }
 
 // RecordHookNotCurrent applies the native non-deferred note for an Agy
@@ -77,7 +77,7 @@ func (s *Storage) RecordHookWorkerFailure(ctx context.Context, launch core.HookC
 func (s *Storage) RecordHookNotCurrent(ctx context.Context, launch core.HookCaptureLaunch, driver core.DriverName) (bool, error) {
 	return s.recordDirectHookLearning(ctx, core.HookCaptureLearning{
 		Provider: string(driver), Launch: launch, Detail: new("stopped:unknown:not_current"),
-	})
+	}, "")
 }
 
 // RecordHookUnbound applies native observe_main_event's non-deferred note
@@ -85,10 +85,21 @@ func (s *Storage) RecordHookNotCurrent(ctx context.Context, launch core.HookCapt
 func (s *Storage) RecordHookUnbound(ctx context.Context, launch core.HookCaptureLaunch, driver core.DriverName) (bool, error) {
 	return s.recordDirectHookLearning(ctx, core.HookCaptureLearning{
 		Provider: string(driver), Launch: launch, Detail: new("stopped:unknown:unbound_session"),
-	})
+	}, "")
 }
 
-func (s *Storage) recordDirectHookLearning(ctx context.Context, learning core.HookCaptureLearning) (bool, error) {
+// RecordAgyToolNotWaiting notes a named PostToolUse on the exact managed
+// Working session. The read-only Waiting shortcut alone confers no authority.
+func (s *Storage) RecordAgyToolNotWaiting(ctx context.Context, launch core.HookCaptureLaunch, session string) (bool, error) {
+	if session == "" {
+		return false, nil
+	}
+	return s.recordDirectHookLearning(ctx, core.HookCaptureLearning{
+		Provider: string(core.DriverAgy), Launch: launch, Detail: new("stopped:activity_session:PostToolUse:not_waiting"),
+	}, session)
+}
+
+func (s *Storage) recordDirectHookLearning(ctx context.Context, learning core.HookCaptureLearning, workingSession string) (bool, error) {
 	launch := learning.Launch
 	if learning.Provider == "" || !core.ValidUUID(string(launch.IdentityID)) || !core.ValidUUID(string(launch.BindingID)) ||
 		launch.OwnerPID == 0 || !safeTime(launch.OwnerPID) || !validStart(launch.OwnerStart) {
@@ -97,6 +108,21 @@ func (s *Storage) recordDirectHookLearning(ctx context.Context, learning core.Ho
 	owner := core.ProcessIncarnation{PID: launch.OwnerPID, StartIdentity: launch.OwnerStart}
 	var changed bool
 	err := s.transact(ctx, false, func(r records) error {
+		if workingSession != "" {
+			bindingID, activity, err := readAgyToolActivity(r, workingSession)
+			if err != nil || bindingID != launch.BindingID || activity == nil || activity.State != "working" {
+				return err
+			}
+			binding, err := r.Bindings().FindByIdentity(launch.IdentityID)
+			if err != nil || binding == nil || binding.ID != bindingID {
+				return err
+			}
+			current := binding.Session
+			if current.RuntimeState != "running" || current.LaunchOwner == nil || *current.LaunchOwner != owner ||
+				current.Runtime == nil || current.Runtime.PID != activity.PID || current.Runtime.StartIdentity != activity.Start {
+				return nil
+			}
+		}
 		var err error
 		changed, err = writeHookLearning(r, learning, owner, core.HookCaptureNotApplicable)
 		return err
