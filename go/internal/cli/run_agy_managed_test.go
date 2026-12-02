@@ -3190,6 +3190,64 @@ func managedAgyLaunch(t *testing.T, ctx context.Context, world, executable, root
 		if err := db.QueryRowContext(ctx, diagnosticRow).Scan(&before); err != nil {
 			t.Fatal(err)
 		}
+		if !native {
+			refused := func(stage string) {
+				t.Helper()
+				if got := callback(stage); got != "{}" || snapshot() != running {
+					t.Fatalf("unbound refusal %s changed activity or output: %q %s", stage, got, snapshot())
+				}
+				waitPrivateHookCaptures(t, ctx, root)
+				var got, receipts string
+				if err := db.QueryRowContext(ctx, diagnosticRow).Scan(&got); err != nil {
+					t.Fatal(err)
+				}
+				if err := db.QueryRowContext(ctx, "SELECT count(*) FROM hook_capture_receipts").Scan(&receipts); err != nil {
+					t.Fatal(err)
+				}
+				if got != before || receipts != "0" {
+					t.Fatalf("unbound refusal %s wrote diagnostic=%s, receipts=%s", stage, got, receipts)
+				}
+			}
+			offChain := strings.TrimSpace(server.Run("new-window", "-d", "-t", "=t:", "-P", "-F", "#{pane_id}"))
+			if offChain == "" || offChain == pane || offChain == otherPane {
+				t.Fatalf("off-ancestry private pane = %q", offChain)
+			}
+			if err := os.WriteFile(filepath.Join(fixture, "unproved-pane"), []byte(offChain), 0600); err != nil {
+				t.Fatal(err)
+			}
+			for _, stage := range []string{"managed-stop-unbound-missing-pane", "managed-stop-unbound-mixed",
+				"managed-stop-unbound-no-scope", "managed-forged-stop-unbound", "managed-stop-unbound-unproved"} {
+				refused(stage)
+			}
+			// The original endpoint decodes with a storage error while the
+			// retained launch binding stays readable for diagnostic preparation.
+			const corruptIdentity = "99999999-9999-4999-8999-999999999991"
+			write(`INSERT INTO identities(id,name,canonical_name,lifetime,created_at,updated_at)
+				VALUES(?,'Fixture corrupt','fixture-corrupt','saved','1','1')`, corruptIdentity)
+			write(`INSERT INTO bindings(id,identity_id,transport,server_id,socket_path,server_pid,server_start_time,
+				pane_id,pane_pid,pane_incarnation,bound_at,last_verified_at,runtime_pid,runtime_start_identity)
+				SELECT '99999999-9999-4999-8999-999999999992',?,transport,server_id,socket_path,server_pid,server_start_time,
+					?,?,?,'1','1',runtime_pid,'' FROM bindings WHERE pane_id=?`,
+				corruptIdentity, pane, originalPID, originalStart, otherPane)
+			var serverID string
+			if err := db.QueryRowContext(ctx, "SELECT server_id FROM bindings WHERE identity_id=?", member).Scan(&serverID); err != nil {
+				t.Fatal(err)
+			}
+			lookup, err := storage.OpenExistingCapture(ctx, root, 0)
+			if err != nil || lookup == nil {
+				t.Fatalf("open private corrupt lookup = %v, %v", lookup, err)
+			}
+			target, _, lookupErr := readAgyHookTarget(ctx, lookup, core.EndpointKey{Host: "tmux", ServerID: serverID, PaneID: pane})
+			if err := lookup.Close(); err != nil {
+				t.Fatal(err)
+			}
+			if lookupErr == nil || target != nil {
+				t.Fatalf("fixture did not produce an endpoint read error: %+v, %v", target, lookupErr)
+			}
+			refused("managed-stop-unbound-storage-error")
+			write("DELETE FROM bindings WHERE identity_id=?", corruptIdentity)
+			write("DELETE FROM identities WHERE id=?", corruptIdentity)
+		}
 		if got := callback("managed-stop-unbound"); got != "{}" || snapshot() != running {
 			t.Fatalf("unbound Stop changed activity or output: %q %s", got, snapshot())
 		}
@@ -3201,19 +3259,16 @@ func managedAgyLaunch(t *testing.T, ctx context.Context, world, executable, root
 		if err := db.QueryRowContext(ctx, diagnosticRow).Scan(&after); err != nil {
 			t.Fatal(err)
 		}
-		if err := db.QueryRowContext(ctx, `SELECT json_group_array(json_array(identity_id=(SELECT identity_id FROM bindings),batch_id,outcome))
-			FROM hook_capture_receipts`).Scan(&receipts); err != nil {
+		if err := db.QueryRowContext(ctx, `SELECT json_group_array(json_array(identity_id=?,batch_id,outcome))
+			FROM hook_capture_receipts`, member).Scan(&receipts); err != nil {
 			t.Fatal(err)
 		}
 		var finals int
 		if err := db.QueryRowContext(ctx, "SELECT COUNT(*) FROM recent_responses").Scan(&finals); err != nil || finals != 0 {
 			t.Fatalf("unbound Stop retained %d finals: %v", finals, err)
 		}
-		want, wantReceipts := before, "[]"
-		if native {
-			want = `["admitted","input","not_admitted","stopped:turn:Stop:unbound_session"]`
-			wantReceipts = `[[1,null,"not_applicable"]]`
-		}
+		const want = `["admitted","input","not_admitted","stopped:turn:Stop:unbound_session"]`
+		const wantReceipts = `[[1,null,"not_applicable"]]`
 		if after != want || receipts != wantReceipts || snapshot() != running {
 			t.Fatalf("unbound Stop diagnostic=%s receipts=%s, want %s and %s", after, receipts, want, wantReceipts)
 		}

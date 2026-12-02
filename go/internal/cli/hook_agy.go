@@ -90,6 +90,10 @@ func (app application) runAgyHook(ctx context.Context, root home.Root, body []by
 	}
 	observer := runtime.Observer{Process: process.Runner{}}
 	callerPID := os.Getpid()
+	if target == nil && isStop && stop.Named && !stop.Interrupted && !activityOnly && launch != nil {
+		app.recordAgyUnboundStop(ctx, root, *launch, bindingPane(probe, caller.pane), callerPID, observer)
+		return hookReport{}
+	}
 	var original runtime.Incarnation
 	if target == nil && independentStart {
 		pane := bindingPane(probe, caller.pane)
@@ -213,22 +217,10 @@ func (app application) runAgyHook(ctx context.Context, root home.Root, body []by
 	var owner *core.ProcessIncarnation
 	if launch != nil {
 		if launch.IdentityID != binding.IdentityID || launch.BindingID != binding.ID ||
-			!validHookIncarnation(launch.Owner) || launch.Owner.PID == incarnation.PID {
+			!proveAgyHookOwner(ctx, observer, launch.Owner, proved, int(binding.PanePID)) {
 			return hookReport{}
 		}
 		owner = &launch.Owner
-		inTree, err := observer.InProcessTree(ctx, proved.PID, int(owner.PID), int(binding.PanePID))
-		if err != nil || !inTree {
-			return hookReport{}
-		}
-		liveOwner, err := observer.Observe(ctx, int(owner.PID))
-		if err != nil || liveOwner.Match(runtime.Incarnation{PID: int(owner.PID), Start: owner.StartIdentity}) != runtime.Alive {
-			return hookReport{}
-		}
-		fresh, err := observer.Observe(ctx, proved.PID)
-		if err != nil || fresh.Match(proved) != runtime.Alive {
-			return hookReport{}
-		}
 	}
 	if isStop {
 		if managedAgySessionMismatch(binding.Session, owner, incarnation, stop.Session) {
@@ -818,6 +810,43 @@ func managedAgySessionMismatch(session core.BindingSessionState, owner *core.Pro
 		session.LaunchOwner != nil && *session.LaunchOwner == *owner &&
 		session.Runtime != nil && *session.Runtime == runtime &&
 		session.ProviderSessionID != nil && *session.ProviderSessionID != "" && *session.ProviderSessionID != reported
+}
+
+func proveAgyHookOwner(ctx context.Context, observer runtime.Observer, owner core.ProcessIncarnation, child runtime.Incarnation, panePID int) bool {
+	if !validHookIncarnation(owner) || owner.PID == uint64(child.PID) {
+		return false
+	}
+	inTree, err := observer.InProcessTree(ctx, child.PID, int(owner.PID), panePID)
+	if err != nil || !inTree {
+		return false
+	}
+	liveOwner, err := observer.Observe(ctx, int(owner.PID))
+	if err != nil || liveOwner.Match(runtime.Incarnation{PID: int(owner.PID), Start: owner.StartIdentity}) != runtime.Alive {
+		return false
+	}
+	fresh, err := observer.Observe(ctx, child.PID)
+	return err == nil && fresh.Match(child) == runtime.Alive
+}
+
+// Native verified_caller proves an Agy process in the observed pane before
+// returning Unbound. The retained launch gives only diagnostic authority.
+func (app application) recordAgyUnboundStop(ctx context.Context, root home.Root, launch hookCoordinates,
+	pane *core.PaneObservation, callerPID int, observer runtime.Observer,
+) {
+	if pane == nil || pane.Incarnation == nil ||
+		!validHookIncarnation(core.ProcessIncarnation{PID: pane.PID, StartIdentity: *pane.Incarnation}) {
+		return
+	}
+	panePID := int(pane.PID)
+	livePane, err := observer.Observe(ctx, panePID)
+	if err != nil || livePane.Match(runtime.Incarnation{PID: panePID, Start: *pane.Incarnation}) != runtime.Alive {
+		return
+	}
+	child, err := observer.MainInPane(ctx, callerPID, panePID, "agy")
+	if err != nil || !child.Valid() || child.PID == panePID || !proveAgyHookOwner(ctx, observer, launch.Owner, child, panePID) {
+		return
+	}
+	app.recordAgyStopNote(ctx, root, launch, true, "unbound_session")
 }
 
 // Native observe_bound_main_event_with notes NotCurrent before rendering

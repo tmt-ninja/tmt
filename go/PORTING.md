@@ -2384,6 +2384,17 @@ remove or keep (lead final gap review).
   `CapturePublication::record_failure` if the separately opened direct
   capture writer fails to close. Go's direct callback does not receive
   that close error. Native keeps the original receipt after a commit.
+  Named ordinary tmux Stop records native
+  `stopped:turn:Stop:unbound_session` only after the exact caller pane and
+  Agy process are verified, endpoint lookup proves it is unbound, and the
+  live managed launcher is on the same pane ancestry. The paired fixture
+  moves only the recorded endpoint to another private pane and pins the
+  original caller's note, diagnostic-only receipt and unchanged activity.
+  Missing or mixed panes, lookup errors, missing scope, forged owners and
+  failed process proof leave both diagnostic and receipts untouched.
+  - [ ] Verify the managed PTY unbound Stop diagnostic against native.
+  - [ ] Trace native Stop diagnostics for an unobserved caller.
+  - [ ] Pin the unnamed verified-unbound Stop token.
   Other prompt refusals, budget expiry and broader supervision remain open.
 - [ ] `CLI-29f`. Final gap review for Agy stale pane-start fences.
   Independent Stop adoption has a separate recorded divergence pinned by

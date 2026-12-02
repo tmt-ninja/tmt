@@ -228,7 +228,9 @@ func runAgyDigestFixture(dir, executable string) error {
 		case "managed-stop-bounded":
 			body = fmt.Sprintf(`{"conversationId":%q,"executionNum":1,"fullyIdle":true,"finalModelOutput":%q}`,
 				session, strings.Repeat("x", 16383)+"界TAIL")
-		case "managed-stop-unbound":
+		case "managed-stop-unbound", "managed-stop-unbound-missing-pane", "managed-stop-unbound-mixed",
+			"managed-stop-unbound-no-scope", "managed-forged-stop-unbound", "managed-stop-unbound-unproved",
+			"managed-stop-unbound-storage-error":
 			body = `{"conversationId":"` + session + `","hookEventName":"Stop","executionNum":1,"fullyIdle":true,"finalModelOutput":"unbound final"}`
 		case "stop-final", "stop-repeat", "managed-forged-stop", "pty-mixed-stop", "pty-unscoped-stop":
 			body = `{"conversationId":"` + session + `","executionNum":1,"fullyIdle":true,"finalModelOutput":"ordinary final"}`
@@ -303,6 +305,20 @@ func runAgyDigestFixture(dir, executable string) error {
 			command.Env = append(os.Environ(), scope+"="+string(encoded))
 		}
 		switch kind {
+		case "managed-stop-unbound-missing-pane":
+			command.Env = append(os.Environ(), "TMUX_PANE=%99999999")
+		case "managed-stop-unbound-mixed":
+			command.Env = append(os.Environ(), "TMT_PTY_PANE=pty_0123456789abcdef0123456789abcdef",
+				"TMT_PTY_SOCKET="+filepath.Join(dir, "mixed.sock"))
+		case "managed-stop-unbound-no-scope":
+			command.Env = append(os.Environ(), os.Getenv("TMT_GO_AGY_MANAGED_SCOPE")+"=")
+		case "managed-stop-unbound-unproved":
+			pane, err := os.ReadFile(filepath.Join(dir, "unproved-pane"))
+			if err != nil || len(pane) == 0 {
+				cancel()
+				return fmt.Errorf("fixture off-ancestry pane = %q: %w", pane, err)
+			}
+			command.Env = append(os.Environ(), "TMUX_PANE="+string(pane))
 		case "pty-missing-socket":
 			command.Env = append(os.Environ(), "TMT_PTY_SOCKET=")
 		case "pty-wrong-socket", "pty-wrong-prompt-socket":
