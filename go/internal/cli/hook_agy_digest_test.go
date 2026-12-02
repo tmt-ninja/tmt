@@ -21,6 +21,66 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 )
 
+type agyStopSelectionDrift struct {
+	ports.Store
+	hookCaptureFixture
+	inputs []ports.HookCapturePreparation
+}
+
+func (f *agyStopSelectionDrift) PrepareHookCapture(_ context.Context, input ports.HookCapturePreparation) (*core.HookCaptureEvent, error) {
+	f.inputs = append(f.inputs, input)
+	if len(f.inputs) == 1 {
+		return f.event, nil
+	}
+	// The selection changed while the provider source was read.
+	return nil, nil
+}
+
+func TestAgyStopFallbackRechecksFrozenSelection(t *testing.T) {
+	root, queue := hookFlushFixture(t)
+	fakeHome := t.TempDir()
+	appData := filepath.Join(fakeHome, "app-data")
+	t.Setenv("HOME", fakeHome)
+	t.Setenv("ANTIGRAVITY_APP_DATA_DIR", appData)
+	const session = "exact-session"
+	for path, body := range map[string]string{
+		filepath.Join(fakeHome, ".gemini", "config", "hooks.json"):                                `{"tmt":{"Stop":[{"type":"command","command":"'/private/fixture/tmt' __hook agy","timeout":3}]}}`,
+		filepath.Join(appData, "brain", session, ".system_generated", "logs", "transcript.jsonl"): `{"type":"PLANNER_RESPONSE","source":"MODEL","content":"final"}`,
+	} {
+		if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(body), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	event := hookFlushTestEvent()
+	event.Capture.Provider, event.Capture.Session = "agy", session
+	fixture := &agyStopSelectionDrift{hookCaptureFixture: hookCaptureFixture{event: &event}}
+	target := ports.AgyHookTarget{
+		Binding:                     core.Binding{ID: event.Capture.Binding, IdentityID: event.Capture.Identity},
+		CaptureSelectionFingerprint: "frozen-selection",
+	}
+	runtime := core.ProcessIncarnation{PID: event.Capture.PID, StartIdentity: event.Capture.Start}
+	(application{}).captureAgyStop(t.Context(), root, fixture, target, nil, runtime, agy.StopCapture{Session: session}, false)
+	if len(fixture.inputs) != 2 {
+		t.Fatalf("Stop made %d preparations, want 2", len(fixture.inputs))
+	}
+	first, second := fixture.inputs[0], fixture.inputs[1]
+	if first.Expected.ID != target.Binding.ID || first.CaptureSelectionFingerprint != target.CaptureSelectionFingerprint ||
+		first.ProviderSession != session || first.Runtime != runtime || first.Final != nil ||
+		second.Final == nil || second.Final.Text != "final" {
+		t.Fatalf("unexpected preparations: %+v and %+v", first, second)
+	}
+	second.Final = nil
+	if !reflect.DeepEqual(first, second) {
+		t.Fatalf("fallback changed the capture fence: %+v -> %+v", first, second)
+	}
+	if entry, err := queue.Next(t.Context()); err != nil || entry != nil || fixture.commit != nil {
+		t.Fatalf("drift published a capture: queued=%+v, committed=%+v, err=%v", entry, fixture.commit, err)
+	}
+}
+
 type agyDigestSnapshotFixture struct {
 	ports.Store
 	ports.StoreTx

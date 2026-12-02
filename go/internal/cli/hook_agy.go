@@ -835,7 +835,28 @@ func (app application) captureAgyStop(ctx context.Context, root home.Root, store
 		input.Final = stop.Final
 	}
 	prepared, err := capture.PrepareHookCapture(ctx, input)
-	if err != nil || prepared == nil || !hookCommitAllowed(ctx) {
+	if err != nil || prepared == nil {
+		return
+	}
+	if input.Final == nil && !input.Interrupted && !activityOnly {
+		if !hookCommitAllowed(ctx) {
+			return
+		}
+		// Native observe_turn reads a missing final only after proving
+		// the current session. Recheck the selection after provider I/O.
+		final, err := agy.ResolveStopFinal(ctx, root, stop)
+		if err != nil {
+			return
+		}
+		if final != nil {
+			input.Final = final
+			prepared, err = capture.PrepareHookCapture(ctx, input)
+			if err != nil || prepared == nil {
+				return
+			}
+		}
+	}
+	if !hookCommitAllowed(ctx) {
 		return
 	}
 	_, _ = app.publishPreparedProviderCapture(ctx, root, capture, *prepared)

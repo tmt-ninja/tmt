@@ -2246,12 +2246,15 @@ remove or keep (lead final gap review).
   `runtime/transcript.rs::latest_pair` for the final projection. It uses
   existing setup consent, a canonical or supplied scoped locator, and the
   no-follow 1 MiB tail. Payload text wins and interrupts skip the read.
-  `TestAgyStopFinalFallbackMatchesNative` compares the adapter's result
-  with the native Stop on the same private transcript bytes, including a
-  tool-only step masking older text, selection bounds and UTF-8 truncation.
-  Ordinary and BeforeDigest capture still need to call the adapter.
-  Usage coordinates and state handoff remain open with GO1-43's queued
-  usage worker as the existing owner.
+  Ordinary `captureAgyStop` uses the reader after read-only preparation
+  and prepares again against the same exact selection when it finds text.
+  `TestAgyStopFallbackRechecksFrozenSelection` pins refusal on drift.
+  `TestAgyStopFinalFallbackMatchesNative` compares full Go and native
+  callback rows on private files, including tool-only masking, scope
+  bounds, UTF-8 truncation, and an activity-only Stop that leaves both
+  activity and finals unchanged even with newer text in the transcript.
+  Next: wire the fallback into BeforeDigest. Usage coordinates and state
+  handoff remain open with GO1-43's queued usage worker.
 - [ ] `CLI-29d`. Agy remembered managed launch.
   Port explicit managed resume. The exact owned startup associates the preset
   in the remembering transaction (native `provider_hook_command.rs:1798`).
