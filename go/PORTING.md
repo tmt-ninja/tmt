@@ -2441,6 +2441,7 @@ remove or keep (lead final gap review).
     tests refuse malformed, ambiguous, mismatched or empty inventories and
     failed lookup or process probes.
   Other prompt refusals, budget expiry and broader supervision remain open.
+  Handoff (go-1): unobserved managed Stop shipped in `8fe6770692`; next pin native verified-unbound managed PreInvocation on private tmux, then take the direct diagnostic scope to the lead.
 - [ ] `CLI-29f`. Final gap review for Agy stale pane-start fences.
   Independent Stop adoption has a separate recorded divergence pinned by
   the paired test. For ordinary PreInvocation after nested tmux wins external
