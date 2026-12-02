@@ -36,7 +36,8 @@ import (
 )
 
 func TestManagedAgyLaunchMatchesNative(t *testing.T) {
-	checkManagedAgyLaunches(t, []string{"startup", "prompt", "promptless", "keep", "failed turn", "tools", "stop", "stop unbound"})
+	checkManagedAgyLaunches(t, []string{"startup", "prompt", "promptless", "keep", "failed turn", "tools", "stop",
+		"stop unbound", "stop unbound unnamed"})
 }
 
 func TestManagedAgySessionStartReplayMatchesNative(t *testing.T) {
@@ -3157,7 +3158,7 @@ func managedAgyLaunch(t *testing.T, ctx context.Context, world, executable, root
 		evidence += "\n" + agyStopEvidence(t, ctx, db, root, private, executable, native, true, callback)
 		running = snapshot()
 	}
-	if scenario == "stop unbound" {
+	if scenario == "stop unbound" || scenario == "stop unbound unnamed" {
 		// Keep the scope and exact live provider in the original private pane.
 		// Move only the recorded endpoint to the fixture's other live pane.
 		var otherPane string
@@ -3190,7 +3191,7 @@ func managedAgyLaunch(t *testing.T, ctx context.Context, world, executable, root
 		if err := db.QueryRowContext(ctx, diagnosticRow).Scan(&before); err != nil {
 			t.Fatal(err)
 		}
-		if !native {
+		if !native && scenario == "stop unbound" {
 			refused := func(stage string) {
 				t.Helper()
 				if got := callback(stage); got != "{}" || snapshot() != running {
@@ -3248,7 +3249,13 @@ func managedAgyLaunch(t *testing.T, ctx context.Context, world, executable, root
 			write("DELETE FROM bindings WHERE identity_id=?", corruptIdentity)
 			write("DELETE FROM identities WHERE id=?", corruptIdentity)
 		}
-		if got := callback("managed-stop-unbound"); got != "{}" || snapshot() != running {
+		stage := "managed-stop-unbound"
+		want := `["admitted","input","not_admitted","stopped:turn:Stop:unbound_session"]`
+		if scenario == "stop unbound unnamed" {
+			stage = "managed-stop-unbound-unnamed"
+			want = `["admitted","input","not_admitted","stopped:unknown:unbound_session"]`
+		}
+		if got := callback(stage); got != "{}" || snapshot() != running {
 			t.Fatalf("unbound Stop changed activity or output: %q %s", got, snapshot())
 		}
 		waitPrivateHookCaptures(t, ctx, root)
@@ -3267,7 +3274,6 @@ func managedAgyLaunch(t *testing.T, ctx context.Context, world, executable, root
 		if err := db.QueryRowContext(ctx, "SELECT COUNT(*) FROM recent_responses").Scan(&finals); err != nil || finals != 0 {
 			t.Fatalf("unbound Stop retained %d finals: %v", finals, err)
 		}
-		const want = `["admitted","input","not_admitted","stopped:turn:Stop:unbound_session"]`
 		const wantReceipts = `[[1,null,"not_applicable"]]`
 		if after != want || receipts != wantReceipts || snapshot() != running {
 			t.Fatalf("unbound Stop diagnostic=%s receipts=%s, want %s and %s", after, receipts, want, wantReceipts)
