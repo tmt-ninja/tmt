@@ -2398,6 +2398,11 @@ func managedAgyPTYActivityEvidence(t *testing.T, ctx context.Context, db *sql.DB
 		if first != "{}" || start != `["running","resumed",1,1,"agy-fixture-session","agy",0,"agy","default","agy-fixture-session",6,null,"admitted",0]` {
 			t.Fatalf("failed separate prompt returned %q or rolled back the exact learning: %s", first, start)
 		}
+		diagnostic := row(`SELECT json_array(step,reason,detail,(SELECT COUNT(*) FROM hook_capture_receipts))
+			FROM launch_observations`)
+		if diagnostic != `["input","worker_error",null,0]` {
+			t.Fatalf("failed managed PTY prompt diagnostic = %s", diagnostic)
+		}
 		return first + "\n" + start
 	}
 	if !strings.Contains(first, `"systemMessage"`) || !strings.Contains(first, "fixture-identity") ||
@@ -2974,7 +2979,7 @@ func managedAgyLaunch(t *testing.T, ctx context.Context, world, executable, root
 		}
 	}
 	wantDiagnostic := `[null,null]`
-	if scenario == "failed turn" && native {
+	if scenario == "failed turn" {
 		wantDiagnostic = `["input","worker_error"]`
 	}
 	if got := diagnostic(); got != wantDiagnostic {

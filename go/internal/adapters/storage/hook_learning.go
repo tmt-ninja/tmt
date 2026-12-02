@@ -63,6 +63,25 @@ func PrepareHookDiagnostic(ctx context.Context, root home.Root, learning core.Ho
 	return &event, nil
 }
 
+// RecordHookWorkerFailure matches the non-deferred failure update in native
+// session_learning.rs::diagnostic_fenced. The caller proves the owner and
+// opens the existing database with zero wait before calling this writer.
+func (s *Storage) RecordHookWorkerFailure(ctx context.Context, launch core.HookCaptureLaunch, driver core.DriverName) (bool, error) {
+	if driver == "" || !core.ValidUUID(string(launch.IdentityID)) || !core.ValidUUID(string(launch.BindingID)) ||
+		launch.OwnerPID == 0 || !safeTime(launch.OwnerPID) || !validStart(launch.OwnerStart) {
+		return false, nil
+	}
+	owner := core.ProcessIncarnation{PID: launch.OwnerPID, StartIdentity: launch.OwnerStart}
+	learning := core.HookCaptureLearning{Provider: string(driver), Launch: launch, Failure: new("worker_error")}
+	var changed bool
+	err := s.transact(ctx, false, func(r records) error {
+		var err error
+		changed, err = writeHookLearning(r, learning, owner, core.HookCaptureNotApplicable)
+		return err
+	})
+	return changed && err == nil, err
+}
+
 // RecordDigestOutcome follows native session_learning.rs::digest_outcome.
 // A pre-existing launch row is the only authority for this diagnostic write.
 func (s *Storage) RecordDigestOutcome(ctx context.Context, launch core.HookCaptureLaunch, driver core.DriverName,

@@ -245,6 +245,40 @@ func TestQueuedHookLearningRequiresExactReceiptDiagnosticBatchAndOwner(t *testin
 	}
 }
 
+func TestHookWorkerFailureUpdatesOnlyExactExistingLaunch(t *testing.T) {
+	store, learning, _ := hookLearningFixture(t)
+	ctx := t.Context()
+	refuses := func(launch core.HookCaptureLaunch, driver core.DriverName) {
+		t.Helper()
+		before := hookLearningRow(t, store)
+		if changed, err := store.RecordHookWorkerFailure(ctx, launch, driver); err != nil || changed || hookLearningRow(t, store) != before {
+			t.Fatalf("refused failure changed launch: %v, %v", changed, err)
+		}
+	}
+	wrong := learning.Launch
+	wrong.OwnerStart = "reused PID"
+	refuses(wrong, core.DriverClaude)
+	refuses(learning.Launch, core.DriverAgy)
+
+	editResumeFixture(t, store, "UPDATE launch_observations SET status='settled'")
+	refuses(learning.Launch, core.DriverClaude)
+	editResumeFixture(t, store, `UPDATE launch_observations SET status='admitted', step='context',
+		reason='in_progress', detail='digest_empty:due_unclaimable'`)
+	refuses(learning.Launch, core.DriverClaude)
+	editResumeFixture(t, store, "UPDATE launch_observations SET driver='agy',step=NULL,reason=NULL,detail=NULL")
+	if changed, err := store.RecordHookWorkerFailure(ctx, learning.Launch, core.DriverAgy); err != nil || !changed {
+		t.Fatalf("exact Agy worker failure = %v, %v", changed, err)
+	}
+	if got := hookLearningRow(t, store); got != `["admitted","input","worker_error",null]` {
+		t.Fatalf("worker failure row = %s", got)
+	}
+	refuses(learning.Launch, core.DriverAgy)
+	var receipts int
+	if err := store.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM hook_capture_receipts").Scan(&receipts); err != nil || receipts != 0 {
+		t.Fatalf("worker failure created %d capture receipts: %v", receipts, err)
+	}
+}
+
 func TestUnqueuedHookDiagnosticRequiresExactOwnerBindingAndBatchWithoutReceipt(t *testing.T) {
 	store, learning, owner := hookLearningFixture(t)
 	ctx := t.Context()

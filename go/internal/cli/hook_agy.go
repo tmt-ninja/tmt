@@ -786,9 +786,13 @@ func startAgyPrompt(ctx context.Context, root home.Root, store ports.Store, targ
 	if state, _ := core.EvaluateBinding(*identity, &fresh.Binding, probe); state != core.BindingActive {
 		return hookReport{}
 	}
-	if !commitAgyPrompt(ctx, root, store, *fresh, owner, runtime, event) {
+	admitted, err := commitAgyPrompt(ctx, root, store, *fresh, owner, runtime, event)
+	if err != nil || !admitted {
 		if owner == nil {
 			return hookBudgetReport{empty: "{}"}
+		}
+		if err != nil && ctx.Err() == nil && !errors.Is(err, errHookCommitBudget) {
+			recordAgyPromptWorkerFailure(ctx, root, fresh.Binding, *owner)
 		}
 		return hookReport{}
 	}
@@ -797,6 +801,20 @@ func startAgyPrompt(ctx context.Context, root home.Root, store ports.Store, targ
 		return hookReport{}
 	}
 	return hookReport{context: encodeAgyContext("systemMessage", map[string]string{"systemMessage": text}, text)}
+}
+
+func recordAgyPromptWorkerFailure(ctx context.Context, root home.Root, binding core.Binding, owner core.ProcessIncarnation) {
+	if !proveHookLearningOwner(ctx, owner) {
+		return
+	}
+	writer, err := storage.OpenExistingCapture(ctx, root, 0)
+	if err != nil || writer == nil {
+		return
+	}
+	defer writer.Close()
+	_, _ = writer.RecordHookWorkerFailure(ctx, core.HookCaptureLaunch{
+		IdentityID: binding.IdentityID, BindingID: binding.ID, OwnerPID: owner.PID, OwnerStart: owner.StartIdentity,
+	}, core.DriverAgy)
 }
 
 // Native adopt_initial_session learns coordinates before processing the
@@ -1094,7 +1112,8 @@ func publishAgyPrompt(ctx context.Context, root home.Root, store ports.Store, ta
 	if status, _ := core.EvaluateBinding(*identity, &current.Binding, probe); status != core.BindingActive {
 		return hookReport{}
 	}
-	if !commitAgyPrompt(ctx, root, store, target, owner, runtime, event) || text == "" {
+	admitted, err := commitAgyPrompt(ctx, root, store, target, owner, runtime, event)
+	if err != nil || !admitted || text == "" {
 		return hookReport{}
 	}
 	return hookReport{context: encodeAgyContext("ephemeralMessage", text, text)}
@@ -1102,7 +1121,7 @@ func publishAgyPrompt(ctx context.Context, root home.Root, store ports.Store, ta
 
 func commitAgyPrompt(ctx context.Context, root home.Root, store ports.Store, target ports.AgyHookTarget,
 	owner *core.ProcessIncarnation, runtime core.ProcessIncarnation, event agy.PreInvocation,
-) bool {
+) (bool, error) {
 	observation := ports.AgyPreInvocationObservation{
 		Target: target, Owner: owner, Runtime: runtime, Session: event.Session, Invocation: event.Invocation, Model: event.Model,
 		Prompt: event.Prompt, ObservedAtMs: hookNowMs(),
@@ -1120,7 +1139,7 @@ func commitAgyPrompt(ctx context.Context, root home.Root, store ports.Store, tar
 		admitted, err = tx.Bindings().ObserveAgyPreInvocation(observation)
 		return err
 	})
-	return err == nil && admitted
+	return admitted, err
 }
 
 func agyPromptContext(snapshot core.CallerContextSnapshot, contributions []exthooks.ContextContribution) string {
