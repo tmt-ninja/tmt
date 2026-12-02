@@ -1,7 +1,7 @@
 import { pageAction, showResolvedOn } from '../test/page-actions.js';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { expect, test, type Locator, type Page } from '@playwright/test';
-import { captureDirectory } from './captures.js';
+import { captureDirectory, capturePath } from './captures.js';
 import { text } from '../src/strings.js';
 import { commentsRegion } from '../test/comments-region.js';
 const fixture = '/test/ask-page-browser.tsx';
@@ -1516,6 +1516,49 @@ test('the ticking clocks of a state line are hidden from the live region', async
   await expect(typing.getByRole('status')).toHaveText('Atlas is working on a reply');
   await expect(typing.locator('.tmt-chat-bubble-meta')).toContainText(/· \d+:\d\d$/);
 });
+
+// Every Chat bubble kind keeps the panel's inline inset (Ben, 12-02): the typing bubble once sat
+// against the panel's start edge.
+for (const width of [1440, 390])
+  test(`every Chat bubble keeps the panel's inline inset at ${width}`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 900 });
+    await mount(page, 'chat');
+    const window = page.getByTestId('chat-panel');
+    await run(page, 'conversationActivity', { kind: 'working', ageMs: 8_000 });
+    await run(page, 'conversationMessageState', {
+      state: core('working', 'agent_working', 'the agent has started on it'),
+    });
+    await expect(
+      window.locator('.tmt-chat-bubble[data-side="agent"]:has(.tmt-chat-typing)'),
+    ).toBeVisible();
+    const bubbles = await window.locator('.conversation-messages').evaluate((list) => {
+      const box = list.getBoundingClientRect();
+      const turn = list.querySelector('.conversation-turn')!;
+      const inset = parseFloat(getComputedStyle(turn).paddingInlineStart);
+      return {
+        inset,
+        bubbles: [...list.querySelectorAll('.tmt-chat-bubble')].map((bubble) => {
+          const rect = bubble.getBoundingClientRect();
+          return {
+            kind: bubble.querySelector('.tmt-chat-typing')
+              ? 'typing'
+              : (bubble.getAttribute('data-side') ?? ''),
+            start: rect.left - box.left,
+            end: box.left + list.clientWidth - rect.right,
+          };
+        }),
+      };
+    });
+    expect(bubbles.inset).toBeGreaterThan(0);
+    expect(bubbles.bubbles.map((bubble) => bubble.kind)).toEqual(
+      expect.arrayContaining(['own', 'typing']),
+    );
+    for (const bubble of bubbles.bubbles) {
+      expect(bubble.start, `${bubble.kind} start`).toBeGreaterThanOrEqual(bubbles.inset - 0.5);
+      expect(bubble.end, `${bubble.kind} end`).toBeGreaterThanOrEqual(bubbles.inset - 0.5);
+    }
+    await page.screenshot({ path: capturePath(`chat-typing-inset-${width}.png`) });
+  });
 
 // A batched message with Send now keeps a 44 px target at 390, and sits after the countdown.
 for (const surface of ['chat', 'thread'] as const)

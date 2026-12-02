@@ -1773,7 +1773,6 @@ export const text = {
     showLess: 'Show less',
   },
   sourceAndExport: 'Source and export',
-  home: 'Space home',
   intro: 'A place for pages you share.',
   open: 'Open page',
   empty: 'No pages in this space yet. Create one on your machine with ',

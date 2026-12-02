@@ -13,7 +13,7 @@ export interface ShellCommonControls {
   remote: ShellRemoteStatus;
 }
 
-export type ShellTopBarSurface = 'standard' | 'flat' | 'flat-backed';
+export type ShellTopBarSurface = 'standard' | 'flat';
 
 /** Route identity shown inside the shell's existing menu pill. */
 export interface ShellPillTitle {
@@ -247,7 +247,7 @@ export function createShellTopBar(
         setPillTitle,
         setSurface(surface?: ShellTopBarSurface) {
           if (header.parentNode !== bar) return;
-          if (surface === 'flat' || surface === 'flat-backed') {
+          if (surface === 'flat') {
             bar.setAttribute('data-flat-topbar', surface);
           } else {
             bar.removeAttribute('data-flat-topbar');

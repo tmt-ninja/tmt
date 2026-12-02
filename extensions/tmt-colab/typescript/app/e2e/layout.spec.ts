@@ -1,5 +1,5 @@
 import { commentsClose, commentsRegion } from '../test/comments-region.js';
-import { chatAction, commentsAction, pageAction } from '../test/page-actions.js';
+import { chatAction, commentsAction, moreAction, pageAction } from '../test/page-actions.js';
 import { expect, test } from '@playwright/test';
 import type { Locator, Page } from '@playwright/test';
 import { mkdirSync } from 'node:fs';
@@ -132,9 +132,10 @@ for (const width of [1440, 390])
       // The connection words stay in the document for assistive technology; nothing shows.
       await expect(bar.locator('.page-connection')).toHaveText('Private · Live');
       await expect(bar.locator('.page-attention')).toHaveCount(0);
-      // More alone at every width (Comments and Chat are the rail's); Agent status is a writer-only
-      // More entry.
-      await expect(bar.locator('.page-header-actions button')).toHaveCount(1);
+      // More is the rail's last control at every width, after Comments and Chat (Ben, 12-02); the
+      // bar keeps none. Agent status is a writer-only More entry.
+      await expect(bar.locator('.page-header-actions')).toHaveCount(0);
+      await expect(moreAction(page)).toBeVisible();
       await page.getByRole('button', { name: 'More', exact: true }).click();
       // Theme is the shared bar's: More keeps no copy of it.
       await expect(page.getByRole('menuitemradio')).toHaveCount(0);
@@ -508,7 +509,9 @@ test('one-row fitting retains full labels, stable content and compact action aut
     const visibleHeading = heading;
     await expect(visibleHeading).toBeVisible();
     await expect(visibleHeading).toHaveText(title);
-    const actions = bar.getByRole('navigation', { name: 'Page actions' });
+    // More is the rail's last control (Ben, 12-02), not the bar's.
+    await expect(bar.getByRole('navigation', { name: 'Page actions' })).toHaveCount(0);
+    const actions = page.getByRole('navigation', { name: 'Page actions' });
     await expect(actions.getByRole('button')).toHaveCount(1);
     const more = actions.getByRole('button', { name: 'More', exact: true });
     await more.press('ArrowDown');

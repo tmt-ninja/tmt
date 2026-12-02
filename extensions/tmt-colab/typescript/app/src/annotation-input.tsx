@@ -720,18 +720,22 @@ export function AnnotationInput({
       if (event.isTrusted) void send();
     },
   } satisfies BrowserActionProps;
-  /* Sent files leave with the echo; a failed row holds them until Edit. */
-  const pendingAttachments = discussion?.attachments && !echoing && !unsent && (
-    <PendingAttachments
-      draft={files}
-      disabled={!attachable}
-      onRemoved={() => {
-        section.current
-          ?.querySelector<HTMLElement>('[role="combobox"]')
-          ?.focus({ preventScroll: true });
-      }}
-    />
-  );
+  /* Sent files leave with the echo; a failed row holds them until Edit. With nothing staged there is
+     no tray at all, so Chat's composer reserves no band above its text (Ben, 12-02). */
+  const pendingAttachments = discussion?.attachments &&
+    !echoing &&
+    !unsent &&
+    (staged.chips.length > 0 || staged.notices.length > 0) && (
+      <PendingAttachments
+        draft={files}
+        disabled={!attachable}
+        onRemoved={() => {
+          section.current
+            ?.querySelector<HTMLElement>('[role="combobox"]')
+            ?.focus({ preventScroll: true });
+        }}
+      />
+    );
   const toolbar = (sendAction?: ReactNode) => (
     <MessageToolbar
       attach={discussion?.attachments && <AttachButton draft={files} disabled={!attachable} />}

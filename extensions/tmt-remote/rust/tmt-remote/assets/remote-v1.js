@@ -3948,7 +3948,7 @@ function createShellTopBar(root, bar, navigation, railSearch, layerHost, onRemot
 				setPillTitle,
 				setSurface(surface) {
 					if (header.parentNode !== bar) return;
-					if (surface === "flat" || surface === "flat-backed") bar.setAttribute("data-flat-topbar", surface);
+					if (surface === "flat") bar.setAttribute("data-flat-topbar", surface);
 					else bar.removeAttribute("data-flat-topbar");
 				}
 			},

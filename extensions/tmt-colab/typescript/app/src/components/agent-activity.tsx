@@ -49,12 +49,15 @@ export function agentWorking(presentation: Presentation, record: PageAsk): numbe
 export function AgentTyping({ record, elapsedMs }: { record: PageAsk; elapsedMs: number }) {
   const name = record.agentName || text.askAgentLabel;
   const elapsed = elapsedMs > 0 ? duration(elapsedMs, true) : '';
+  // It takes a turn's row, so it keeps the panel's inline inset as every message bubble does.
   return (
-    <BrowserChatTyping
-      name={name}
-      activity={elapsed ? `${text.agentWorking} · ${elapsed}` : text.agentWorking}
-      status={text.agentTypingStatus(name)}
-    />
+    <div className="conversation-turn" data-turn-role="agent">
+      <BrowserChatTyping
+        name={name}
+        activity={elapsed ? `${text.agentWorking} · ${elapsed}` : text.agentWorking}
+        status={text.agentTypingStatus(name)}
+      />
+    </div>
   );
 }
 

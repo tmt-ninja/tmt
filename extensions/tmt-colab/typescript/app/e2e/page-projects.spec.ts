@@ -2,7 +2,7 @@ import { expect, test, type Page } from '@playwright/test';
 import { text } from '../src/strings.js';
 import { capturePath } from './captures.js';
 import { backToPageList } from '../test/home-list.js';
-import { pageAction } from '../test/page-actions.js';
+import { moreAction, pageAction } from '../test/page-actions.js';
 
 /**
  * The page's own projects (#4116): since #6652 the top bar's labels are the one button that opens
@@ -190,20 +190,25 @@ for (const current of [['alpha'], ['alpha', 'beta', 'gamma', 'delta']])
   });
 
 for (const width of [1440, 390])
-  test(`the picker opened from More → Projects… sits right-aligned under More at ${width}`, async ({
+  test(`the picker opened from More → Projects… sits right-aligned beside More at ${width}`, async ({
     page,
   }) => {
     await open(page, width, 'light');
     await (await pageAction(page.locator('#ask-page-fixture'), 'Projects…')).click();
     const picker = page.locator('dialog[open]:has([role="menuitemcheckbox"])');
     await expect(picker).toBeVisible();
-    const more = (await page
-      .locator('.tmt-ui-topbar:visible')
-      .getByRole('button', { name: 'More', exact: true })
-      .boundingBox())!;
+    // More is the side rail's last control (Ben, 12-02): at the column's foot, or the phone bar's
+    // end, the picker opens above it, flush with its right edge, and stays in the window.
+    const more = (await moreAction(page).boundingBox())!;
+    // The menu places itself after it shows: wait for it to settle above the trigger.
+    await expect
+      .poll(async () => {
+        const placed = (await picker.boundingBox())!;
+        return placed.y + placed.height;
+      })
+      .toBeLessThanOrEqual(more.y + 2);
     const box = (await picker.boundingBox())!;
-    // Under the More button, flush with its right edge, never floating under the title.
-    expect(box.y).toBeGreaterThanOrEqual(more.y + more.height - 2);
+    expect(box.y).toBeGreaterThanOrEqual(0);
     expect(box.x + box.width).toBeLessThanOrEqual(more.x + more.width + 2);
     expect(box.x + box.width).toBeGreaterThanOrEqual(more.x + more.width - 12);
     await capture(page, `projects-picker-from-more-${width}-light.png`);

@@ -1,6 +1,7 @@
 import { useId, useState } from 'react';
-import { ListChecks, MessageCircle, MessagesSquare, MousePointer2 } from 'lucide-react';
+import { Ellipsis, ListChecks, MessageCircle, MessagesSquare, MousePointer2 } from 'lucide-react';
 import { BrowserChatBubble } from '../src/chat/index.js';
+import { BrowserMenu } from '../src/menu.js';
 import { BrowserSidePanel, BrowserSideRail } from '../src/side-rail/index.js';
 import { DsScope } from '../src/ui/index.js';
 import type { ComponentDoc } from './catalog.js';
@@ -49,6 +50,25 @@ function SideRailExample({
           </div>
           <BrowserSideRail
             label="Page tools"
+            end={
+              <BrowserMenu
+                label="More"
+                icon={
+                  <>
+                    <Ellipsis aria-hidden="true" />
+                    <span className="tmt-side-rail-label" aria-hidden="true">
+                      More
+                    </span>
+                  </>
+                }
+                items={[
+                  { key: 'share', label: 'Share…' },
+                  { key: 'source', label: 'Source' },
+                  { key: 'export', label: 'Export page' },
+                ]}
+                onSelect={() => {}}
+              />
+            }
             callout={
               selection
                 ? { item: 'select', content: 'Click an element or select text to comment' }
@@ -158,6 +178,10 @@ export const sideRailDoc: ComponentDoc = {
   ],
   dos: [
     ['do', 'Keep the rail’s order: Chat, Comments, Select, Tidy to-dos.'],
+    [
+      'do',
+      'Put the page’s More menu in `end`: the column’s foot on a wide window, the phone bar’s last item.',
+    ],
     ['do', 'Let the panel push the page from 1280px, so nothing on the page is covered.'],
     ['dont', 'Put the outline in the panel: the outline strip stays its own control.'],
   ],

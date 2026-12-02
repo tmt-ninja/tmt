@@ -895,13 +895,11 @@ nav.tmt-ui-rail .tmt-ui-rail-group-action:disabled {
   background: var(--tmt-ui-color-secondary);
 }
 /* BEGIN app shell */
-/* At rest the flat bar shares the page canvas; when backed it covers scrolling content. */
+/* The flat bar shares the page canvas, at rest and scrolled: content passes under the bare bar
+   area, and only the pill keeps its own fill. */
 .tmt-ui-shell-bar[data-flat-topbar='flat'],
 .tmt-ui-shell-bar[data-flat-topbar='flat'] > .tmt-ui-topbar {
   background: transparent;
-}
-.tmt-ui-shell-bar[data-flat-topbar='flat-backed'] > .tmt-ui-topbar {
-  background: var(--tmt-ui-surface-paper);
 }
 .tmt-ui-shell-bar[data-flat-topbar]::after {
   content: none;

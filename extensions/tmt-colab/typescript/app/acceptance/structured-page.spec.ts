@@ -4,7 +4,6 @@ import path from 'node:path';
 import { expect, test, type Locator } from '@playwright/test';
 import { pairBrowser, restartColab, startDoor } from './harness/browser.js';
 import { recordBlocksResults } from './harness/blocks-results.js';
-import { captureResponsive } from './harness/captures.js';
 import {
   createPage,
   freePort,
@@ -85,6 +84,9 @@ test('the mounted page bar uses the shell padding and the collapsed outline show
       choices: ['Approve', 'Revisit'],
       other: false,
     });
+    // Room to scroll the heading past the bar at 1000×900: without it the page ends a pixel short
+    // on macOS fonts (979px, the heading's foot one pixel below the bar's), so the pill never joins.
+    for (let note = 1; note <= 6; note++) insert('paragraph', `Closing note ${note}.`);
     const page = await browser.context.newPage();
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.emulateMedia({ reducedMotion: 'reduce' });
@@ -242,6 +244,9 @@ test('Structured page chrome keeps the live count and title readable at desktop 
     await expect(meta.locator('.page-meta-state')).toBeVisible();
     await expect(meta.locator('.page-meta-label.tmt-ui-chip')).toHaveText('#spec');
     await expect(shellBar).toHaveAttribute('data-flat-topbar', 'flat');
+    // The meta row's chip names the project; the bar has no project crumb (Ben, 12-02).
+    const crumb = shellBar.locator('.colab-crumb-group, .colab-path-project');
+    await expect(crumb).toHaveCount(0);
     const ticket = await titleRow.locator('.colab-work-number').allTextContents();
     const state = await meta.locator('.page-meta-state').getAttribute('title');
     const joinedName = ['TMT menu', ...ticket, title, state, '2/18'].filter(Boolean).join(' · ');
@@ -307,10 +312,31 @@ test('Structured page chrome keeps the live count and title readable at desktop 
         await expect(pill.locator('.tmt-ui-shell-pill-title')).toHaveText(title);
         await expect(pill.locator('.tmt-ui-shell-pill-count')).toHaveText('2/18');
         await expect(shellBar.locator('.tmt-ui-topbar-title')).toBeHidden();
-        await expect(shellBar).toHaveAttribute('data-flat-topbar', 'flat-backed');
+        // Scrolled, the bar stays bare (Ben, 12-02): content passes under it, and only the pill
+        // keeps its own opaque fill.
+        await expect(shellBar).toHaveAttribute('data-flat-topbar', 'flat');
+        await expect(shellBar).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+        await expect(shellBar.locator('.tmt-ui-topbar')).toHaveCSS(
+          'background-color',
+          'rgba(0, 0, 0, 0)',
+        );
+        await expect(shellBar.locator('.tmt-ui-shell-open')).toHaveCSS(
+          'background-color',
+          /^rgb\(/u,
+        );
+        await expect(crumb).toHaveCount(0);
+        // Nothing else hangs from the scrolled bar either: no phone sub-row, no edge meter.
+        await expect(page.locator('.page-bar-subrow')).toBeHidden();
+        await expect(page.locator('.page-bar-edge')).toHaveCount(0);
+        // The page's More menu is the rail's last control, the phone bar's too (Ben, 12-02).
+        await expect(shellBar.getByRole('button', { name: text.more, exact: true })).toHaveCount(0);
+        await expect(
+          page
+            .getByRole('group', { name: text.pageTools, exact: true })
+            .getByRole('button', { name: text.more, exact: true }),
+        ).toBeVisible();
         const paper = await shell.evaluate((node) => getComputedStyle(node).backgroundColor);
         expect(paper).toMatch(/^rgb\(/u);
-        await expect(shellBar).toHaveCSS('background-color', paper);
         if (width === 390)
           await expect(page.locator('.structured-layout > .page-outline')).toHaveCSS(
             'background-color',
@@ -836,114 +862,102 @@ test('a phone block image viewer fits the viewport and its controls can be click
   });
 });
 
-test('the Work crumb returns to the last active tab and defaults to Home', async () => {
+// Ben (12-02): a Colab page reserves no bar background and names no project in the bar, on HTML
+// pages as on block pages; scrolled, the title joins the pill; the page's More menu is the side
+// rail's last control.
+test('an HTML page in a project has a bare bar, no project crumb and More on the rail', async () => {
   await withWorld(async (world) => {
     const door = await startDoor(world, await freePort());
-    const browser = await pairBrowser(world, 'work-crumb-owner');
+    const browser = await pairBrowser(world, 'bare-bar-owner');
     const created = JSON.parse(
-      run(world, world.binaries.colab, [
-        'page',
-        'create',
-        '--title',
-        'Work crumb page',
-        '--no-open',
-        '--json',
-      ]),
-    ) as { pageId: string; path: string };
-    run(world, world.binaries.colab, ['project', 'add', created.pageId, 'Launch', '--json']);
-    const pageUrl = new URL(created.path, door.origin).href;
-    const homeUrl = new URL('/colab/work', door.origin).href;
-    const listUrl = new URL('/colab/work/list', door.origin).href;
+      run(
+        world,
+        world.binaries.colab,
+        [
+          'page',
+          'create',
+          '--html',
+          '--reason',
+          'Exercise the HTML page bar',
+          '--title',
+          'Bare bar page',
+          '--layout',
+          'column',
+          '--project',
+          'Launch',
+          '--file',
+          '-',
+          '--no-open',
+          '--json',
+        ],
+        `<h1>Bare bar page</h1>${'<p>A line of reading text.</p>'.repeat(120)}`,
+      ),
+    ) as { path: string };
     const page = await browser.context.newPage();
-    await page.setViewportSize({ width: 1440, height: 900 });
-    await page.emulateMedia({ reducedMotion: 'reduce' });
-    await page.goto(pageUrl);
-    const shell = page.locator('.tmt-ui-shell');
-    await expect(shell).not.toHaveAttribute('data-nav-open');
-    const key = 'tmt-colab-work-tab';
-    await page.evaluate((name) => localStorage.removeItem(name), key);
-    await page.reload();
-
-    const preference = () => page.evaluate((name) => localStorage.getItem(name), key);
-    // The pill names the module; the crumb starts at the project (#7113) and follows the remembered
-    // Work tab. Wait for the hydrated project crumb before checking the topbar geometry.
-    const project = page.locator('.colab-scope-crumb', { hasText: /^Launch$/ });
-    await expect(project).toBeVisible();
-    await expect(
-      page.locator('.tmt-ui-topbar').getByRole('link', { name: 'Work', exact: true }),
-    ).toHaveCount(0);
-    // Exact #7084 pill-to-crumb gap on a page that has a project crumb (#7113).
-    for (const width of [1440, 1280, 1512, 1920]) {
-      await page.setViewportSize({ width, height: 900 });
-      const gap = await page.evaluate(() => {
-        const pill = document
-          .querySelector('.tmt-ui-topbar-navigation .tmt-ui-shell-open')!
-          .getBoundingClientRect();
-        const crumb = document
-          .querySelector('.tmt-ui-topbar-title-prefix .colab-crumb-group')!
-          .getBoundingClientRect();
-        return crumb.left - pill.right;
-      });
-      expect(gap, `${width}px pill-to-crumb gap`).toBeGreaterThanOrEqual(0);
-      expect(gap, `${width}px pill-to-crumb gap`).toBeLessThanOrEqual(32);
-    }
-    await page.setViewportSize({ width: 1440, height: 900 });
-    const tabs = page.getByRole('tablist', { name: 'Work', exact: true });
-    const tab = (name: string) => tabs.getByRole('tab', { name, exact: true });
-    const active = async (name: 'Home' | 'List') => {
-      await expect(tab(name)).toHaveAttribute('aria-selected', 'true');
-      await expect.poll(preference).toBe(name.toLowerCase());
+    const shellBar = page.locator('.tmt-ui-shell-bar');
+    const rail = page.getByRole('group', { name: text.pageTools, exact: true });
+    const expectBare = async () => {
+      await expect(shellBar).toHaveAttribute('data-flat-topbar', 'flat');
+      await expect(shellBar).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+      await expect(shellBar.locator('.tmt-ui-topbar')).toHaveCSS(
+        'background-color',
+        'rgba(0, 0, 0, 0)',
+      );
+      expect(await shellBar.evaluate((node) => getComputedStyle(node, '::after').content)).toBe(
+        'none',
+      );
+      await expect(shellBar.locator('.tmt-ui-shell-open')).toHaveCSS('background-color', /^rgb\(/u);
+      await expect(shellBar.locator('.colab-crumb-group, .colab-path-project')).toHaveCount(0);
+      await expect(shellBar.getByRole('button', { name: text.more, exact: true })).toHaveCount(0);
+      await expect(rail.getByRole('button', { name: text.more, exact: true })).toBeVisible();
     };
-    await expect(project).toHaveAttribute('href', '/colab/work?project=Launch');
-    expect(await preference()).toBeNull();
-    await project.click();
-    await active('Home');
-    await captureResponsive(page, 'work-crumb-first-target');
-
-    await tab('List').click();
-    await active('List');
-    await page.goto(pageUrl);
-    await page.reload();
-    await expect(project).toHaveAttribute('href', '/colab/work/list?project=%5B%22Launch%22%5D');
-    await project.click();
-    await active('List');
-
-    await tab('Home').click();
-    await active('Home');
-    await page.goto(pageUrl);
-    await expect(project).toHaveAttribute('href', '/colab/work?project=Launch');
-    await project.click();
-    await active('Home');
-    await expect(page).toHaveURL(/\/colab\/work\?project=Launch/);
-
-    await page.goto(listUrl);
-    await active('List');
-    await page.goto(pageUrl);
-    await expect(project).toHaveAttribute('href', '/colab/work/list?project=%5B%22Launch%22%5D');
-    await page.goto(homeUrl);
-    await active('Home');
-    await page.goto(pageUrl);
-    await expect(project).toHaveAttribute('href', '/colab/work?project=Launch');
-
-    // Simulate storage that refuses this preference without disturbing device pairing.
-    await page.goto(listUrl);
-    await active('List');
-    await page.addInitScript((key) => {
-      const read = Storage.prototype.getItem;
-      const write = Storage.prototype.setItem;
-      Storage.prototype.getItem = function (name) {
-        if (name === key) throw new DOMException('Storage blocked', 'SecurityError');
-        return read.call(this, name);
-      };
-      Storage.prototype.setItem = function (name, value) {
-        if (name === key) throw new DOMException('Storage blocked', 'SecurityError');
-        write.call(this, name, value);
-      };
-    }, key);
-    await page.goto(pageUrl);
-    await expect(project).toHaveAttribute('href', '/colab/work?project=Launch');
-    await project.click();
-    await expect(tab('Home')).toHaveAttribute('aria-selected', 'true');
+    for (const width of [1440, 390])
+      for (const colorScheme of ['light', 'dark'] as const) {
+        await page.setViewportSize({ width, height: 900 });
+        await page.emulateMedia({ colorScheme, reducedMotion: 'reduce' });
+        await page.goto(new URL(created.path, door.origin).href);
+        await expect(page.frameLocator('iframe').first().locator('h1')).toHaveText('Bare bar page');
+        await expectBare();
+        const pillTitle = shellBar.locator('.tmt-ui-shell-pill-title');
+        await expect(pillTitle).toHaveCount(0);
+        // At rest a phone's second bar row names the status and the #label under the title row.
+        const subrow = page.locator('.page-bar-subrow');
+        if (width === 390) await expect(subrow).toBeVisible();
+        if (process.env.COLAB_CAPTURE_DIR)
+          await page.screenshot({ path: capturePath(`bare-bar-html-${width}-${colorScheme}.png`) });
+        // A settled scroll, once the frame has grown to its content: a wheel's smooth scroll would
+        // still be moving at the capture.
+        await expect
+          .poll(() =>
+            page.evaluate(() => {
+              window.scrollTo(0, 900);
+              return window.scrollY;
+            }),
+          )
+          .toBe(900);
+        await expectBare();
+        // Scrolled, the title joins the opaque pill as on a block page (lead, 12-02): the bar's own
+        // title row, which has no backing, leaves, so nothing unbacked sits over the page.
+        await expect(pillTitle).toHaveText('Bare bar page');
+        await expect(shellBar.locator('.tmt-ui-topbar-title')).toBeHidden();
+        // Scrolled, that row and the edge meter step away too (lead, 12-02): the pill's status dot
+        // stands for them, and the chrome ends at the bar's own foot.
+        await expect(subrow).toBeHidden();
+        await expect(page.locator('.page-bar-edge')).toHaveCount(0);
+        await expect
+          .poll(() =>
+            page.evaluate(() =>
+              getComputedStyle(document.documentElement)
+                .getPropertyValue('--colab-bar-subrow')
+                .trim(),
+            ),
+          )
+          .toBe('0px');
+        if (process.env.COLAB_CAPTURE_DIR)
+          await page.screenshot({
+            path: capturePath(`bare-bar-html-scrolled-${width}-${colorScheme}.png`),
+          });
+      }
   });
 });
 

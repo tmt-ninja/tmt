@@ -2675,6 +2675,10 @@ a.tmt-block-mention:focus-visible {
   position: relative;
   display: flex;
 }
+
+.tmt-side-rail-end {
+  margin-block-start: auto;
+}
 .tmt-side-rail .tmt-ui-icon-action-control {
   position: relative;
   width: var(--tmt-ui-floating-action-size);
@@ -2854,6 +2858,9 @@ a.tmt-block-mention:focus-visible {
   .tmt-side-rail-item {
     flex: 1;
     justify-content: center;
+  }
+  .tmt-side-rail-end {
+    margin-block-start: 0;
   }
   
   .tmt-side-rail .tmt-ui-icon-action,
@@ -5627,9 +5634,6 @@ tmt-tui-frame,
 .tmt-ui-shell-bar[data-flat-topbar='flat'],
 .tmt-ui-shell-bar[data-flat-topbar='flat'] > .tmt-ui-topbar {
   background: transparent;
-}
-.tmt-ui-shell-bar[data-flat-topbar='flat-backed'] > .tmt-ui-topbar {
-  background: var(--tmt-ui-surface-paper);
 }
 .tmt-ui-shell-bar[data-flat-topbar]::after {
   content: none;

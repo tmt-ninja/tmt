@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { mount, openChat, attach, send, actions } from '../test/attachment-page.js';
+import { capturePath } from './captures.js';
 const captures = process.env.COLAB_2554_COMPOSER_CAPTURE_DIR;
 for (const surface of ['chat', 'thread'] as const)
   for (const width of [1440, 390])
@@ -147,6 +148,46 @@ for (const surface of ['chat', 'thread'] as const)
         await expect(chips).toHaveCount(0);
         expect(await actions(page)).toContain('message:Pending images follow this input text.:2');
       });
+
+// With nothing attached, Chat's composer reserves no band (Ben, 12-02): no tray, and the text field
+// starts right at the frame's top padding; the tray appears only with a file and leaves with it.
+for (const width of [1440, 390])
+  for (const scheme of ['light', 'dark'] as const)
+    test(`Chat's composer reserves no tray band until a file is attached ${width} ${scheme}`, async ({
+      page,
+    }) => {
+      await page.setViewportSize({ width, height: 900 });
+      await page.emulateMedia({ colorScheme: scheme });
+      await mount(page);
+      const { panel, input } = await openChat(page);
+      const field = panel.locator('.tmt-chat-composer-field');
+      const tray = field.locator('.tmt-chat-composer-attachments');
+      const editorInset = () =>
+        field.evaluate((node) => {
+          const text = node.querySelector('.rich-input-field')!;
+          return {
+            gap: text.getBoundingClientRect().top - node.getBoundingClientRect().top,
+            padding:
+              parseFloat(getComputedStyle(node).paddingTop) +
+              parseFloat(getComputedStyle(node).borderTopWidth),
+          };
+        });
+      await expect(input).toBeVisible();
+      await expect(tray).toHaveCount(0);
+      const empty = await editorInset();
+      expect(Math.abs(empty.gap - empty.padding)).toBeLessThanOrEqual(0.5);
+      await page.screenshot({ path: capturePath(`chat-composer-empty-${width}-${scheme}.png`) });
+      await attach(page, [
+        { name: 'notes.txt', mimeType: 'text/plain', buffer: Buffer.from('Notes') },
+      ]);
+      await expect(tray).toBeVisible();
+      await expect(tray.getByTestId('attachment-chip')).toHaveCount(1);
+      expect((await editorInset()).gap).toBeGreaterThan(empty.gap);
+      await page.screenshot({ path: capturePath(`chat-composer-one-file-${width}-${scheme}.png`) });
+      await tray.getByRole('button', { name: 'Remove notes.txt', exact: true }).click();
+      await expect(tray).toHaveCount(0);
+      expect(await editorInset()).toEqual(empty);
+    });
 
 test('many pending files wrap into rows that scroll inside the tray, never sideways', async ({
   page,

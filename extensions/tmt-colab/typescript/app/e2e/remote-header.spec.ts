@@ -1,4 +1,4 @@
-import { pageAction } from '../test/page-actions.js';
+import { moreAction, pageAction } from '../test/page-actions.js';
 import { expect, test, type Page } from '@playwright/test';
 import { mkdirSync } from 'node:fs';
 
@@ -167,8 +167,8 @@ test('page-action lookup finds an entry of the modal More that is already open',
 }) => {
   await page.setViewportSize({ width: 390, height: 900 });
   await fixture(page);
-  const bar = page.locator('#remote-header-fixture .tmt-ui-topbar');
-  const more = bar.getByRole('button', { name: 'More', exact: true });
+  // More is the side rail's last control (Ben, 12-02).
+  const more = moreAction(page.locator('#remote-header-fixture'));
   await more.click();
   await expect(await pageAction(page, 'Source')).toBeVisible();
   await expect(
@@ -199,7 +199,8 @@ for (const width of [1440, 390])
     const bar = page.locator('#remote-header-fixture .tmt-ui-topbar');
     await expect(pairing(page)).toHaveText('Paired · 3 live sessions');
     await expect(bar.locator('.page-attention')).toHaveCount(0);
-    await bar.getByRole('button', { name: 'More', exact: true }).click();
+    await expect(bar.getByRole('button', { name: 'More', exact: true })).toHaveCount(0);
+    await moreAction(page.locator('#remote-header-fixture')).click();
     const items = page.getByRole('menuitem');
     await expect(items.nth(0)).toHaveText(/^Share…/);
     await expect(items.nth(1)).toHaveText('Questions…');

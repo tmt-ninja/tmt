@@ -1402,24 +1402,24 @@ test('a scoped project with no page says so, and the scope names it', async ({ p
   await expect(app(page).getByText('No pages in backlog yet.')).toBeVisible();
 });
 
-test('a page opened from a scoped list shows the project it came from and links back to it', async ({
+test('a page opened from a scoped list has no project crumb, and Back returns to that list', async ({
   page,
 }) => {
   await mount(page);
   await scopeTo(page, 'design');
   await rows(page).first().getByRole('link', { name: 'Alpha plan' }).click();
-  const crumb = app(page).locator('.colab-scope-crumb', { hasText: /^design$/ });
-  await expect(crumb).toBeVisible();
-  await crumb.click();
+  // The bar names no project (Ben, 12-02): the page's own meta row shows its project chips.
+  await expect(app(page).locator('.page-mobile-title h1')).toHaveText('Alpha plan');
+  await expect(app(page).locator('.colab-crumb-group, .colab-path-project')).toHaveCount(0);
+  await page.goBack();
   await expect(scopeTrigger(page, 'design')).toBeVisible();
   expect(addressProjects(page)).toBe('["design"]');
   await showAll(page);
   await expect(titles(page)).toHaveText(['Alpha plan', 'Beta review']);
-  // From the unscoped list, or by a copied link, the bar's path names the page's own first project
-  // (#6997, Ben's D3), and the page link stays clean.
+  // From the unscoped list, or by a copied link, the page link stays clean.
   await scopeTo(page, 'All pages');
   await rows(page).first().getByRole('link', { name: 'Alpha plan' }).click();
-  await expect(app(page).locator('.colab-scope-crumb', { hasText: /^design$/ })).toBeVisible();
+  await expect(app(page).locator('.colab-crumb-group, .colab-path-project')).toHaveCount(0);
   expect(new URL(page.url()).search).toBe('');
 });
 
@@ -1707,15 +1707,12 @@ for (const width of [1440, 390])
       expect(await flat()).toBe(true);
       await page.screenshot({ path: await capturePath(`3747-scoped-list-${width}-${theme}.png`) });
       await rows(page).first().getByRole('link', { name: 'Alpha plan' }).click();
-      // The scope leads the page's title in the bar; a phone keeps only the title.
-      const crumb = app(page).locator('.colab-scope-crumb', { hasText: /^design$/ });
-      if (width > 900) await expect(crumb).toBeVisible();
-      else await expect(crumb).toBeHidden();
+      // The bar names no project (Ben, 12-02); the page's title row names the page.
+      await expect(app(page).locator('.colab-crumb-group, .colab-path-project')).toHaveCount(0);
       await expect(app(page).locator('.page-mobile-title h1')).toHaveText('Alpha plan');
       expect(await flat()).toBe(true);
       await page.screenshot({ path: await capturePath(`3747-page-crumb-${width}-${theme}.png`) });
-      if (width > 900) await crumb.click();
-      else await page.goBack();
+      await page.goBack();
       await showAll(page);
       await scopeTo(page, 'All pages');
       await expect(titles(page)).toHaveCount(4);
@@ -1891,7 +1888,7 @@ for (const width of [1440, 390, 320])
 
 for (const width of [1440, 390, 320])
   for (const theme of ['light', 'dark'] as const)
-    test(`the project crumb, its menu and the page crumb stay inside ${width}px ${theme} with the longest names`, async ({
+    test(`the project filter, its menu and a page opened from it stay inside ${width}px ${theme} with the longest names`, async ({
       page,
     }) => {
       await page.setViewportSize({ width, height: 900 });
@@ -1933,11 +1930,8 @@ for (const width of [1440, 390, 320])
         await expect(scopeTrigger(page, long)).toBeVisible();
         expect(await inside()).toEqual({ scroll: 0, crumbInside: true, railOverflow: 0 });
         await rows(page).first().getByRole('link', { name: 'Long names' }).click();
-        // The bar's title keeps the crumb, ellipsized at its own cap, beside a long title; a phone
-        // keeps only the title, ellipsized.
-        const crumb = app(page).locator('.colab-scope-crumb', { hasText: long });
-        if (width > 900) await expect(crumb).toBeVisible();
-        else await expect(crumb).toBeHidden();
+        // The bar names no project (Ben, 12-02), however long its name.
+        await expect(app(page).locator('.colab-crumb-group, .colab-path-project')).toHaveCount(0);
         const pageTitle = app(page).locator('.page-mobile-title h1');
         await expect(pageTitle).toBeVisible();
         await expect(pageTitle).toHaveText('Long names');
@@ -1950,8 +1944,7 @@ for (const width of [1440, 390, 320])
           await page.screenshot({
             path: await capturePath(`3747-page-crumb-long-${width}-${theme}.png`),
           });
-        if (width > 900) await crumb.click();
-        else await page.goBack();
+        await page.goBack();
         await showAll(page);
         await expect(scopeTrigger(page, long)).toBeVisible();
         // Projects add up; the next name is checked on its own.

@@ -1,10 +1,11 @@
 import { expect, type Locator, type Page } from '@playwright/test';
 import { dismissOpen } from './page-actions.js';
 
-/** The bar's `tmt · <module>` pill: it opens the whole menu at every width (#7026). */
+/** The bar's `tmt · <module>` pill: it opens the whole menu at every width (#7026). A scrolled page
+ * joins its identity into it (#7121, #7148), which names it `TMT menu · <page> · …`. */
 export function shellPill(page: Page) {
   return page
-    .getByRole('button', { name: /^tmt · / })
+    .getByRole('button', { name: /^(?:tmt|TMT menu) · / })
     .locator('visible=true')
     .first();
 }
