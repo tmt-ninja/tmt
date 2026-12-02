@@ -2683,12 +2683,11 @@ remove or keep (lead final gap review).
   resolution before consent, and the first-install tmux offer and published
   install progress in extension_install_command. Use private prefixes and
   fixture-only acquisition.
-- [ ] `CLI-41c`. NOT PORTED, pending Ben authorization (release pruning).
+- [ ] `CLI-41c`. Release pruning. Ben authorized on 12-02 (Colab 4a0ea428 questions): port native exactly, effective only in the merged build (never in the trial build). Owner go-1.
   Match native `retention.rs::prune` after activation: keep the active and
   exact previous verified generations, and preserve foreign, damaged and
   linked entries. Current fixtures keep all generations.
-- [ ] `CLI-41d`. NOT PORTED, pending Ben authorization (release skill
-  replacement). Native `extension install --skills` may replace an unmanaged
+- [ ] `CLI-41d`. Release skill replacement. Ben authorized on 12-02 (Colab 4a0ea428 questions): port native exactly, effective only in the merged build (never in the trial build). Owner go-1. Native `extension install --skills` may replace an unmanaged
   skill directory after consent. Go's approved publisher preserves it.
 - [ ] `CLI-41e`. Retired Squad extension inventory and command removal.
   Match native `require_installable`'s frozen refusal for install/upgrade,
@@ -3123,8 +3122,7 @@ remove or keep (lead final gap review).
   Coordinate native `discover_with_move_report` and ordinary fallback with
   the home owner before admitting former data roots. Existing SQLite
   filename rename is covered by CLI-48.
-- [ ] `CLI-48j`. NOT PORTED, pending Ben authorization (recursive
-  former-prefix removal). The read-only audit ships. Native
+- [ ] `CLI-48j`. Recursive former-prefix removal. Ben authorized on 12-02 (Colab 4a0ea428 questions): port native exactly, effective only in the merged build (never in the trial build). Owner go-1. The read-only audit ships. Native
   `native_install/mod.rs` attempts retirement only after a later changed
   current-layout activation. Keep the exact current-then-former locks,
   recheck reference blockers, and preserve the old layout on uncertainty.
