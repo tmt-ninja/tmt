@@ -156,14 +156,20 @@ func (app application) runIdentityPreference(ctx context.Context, root home.Root
 	return found, nil
 }
 
+// settingsRefused is native run.rs settings_refused: --model or --effort
+// that the command's driver cannot apply (new_launch_settings_admitted).
+func settingsRefused() *output.Failure {
+	return bindingFailure("RESUME_SETTINGS_INVALID",
+		"--model and --effort need a known agent whose driver can apply them; pass other flags after the command instead. No agent was launched.", 1)
+}
+
 // preparePlainRun is native run.rs for a command no driver claims: a plain
 // program, or a basic driver (opencode, muse, cursor-agent) that runs without
 // a driver session. It runs verbatim; --model and --effort are refused
 // (settings_refused) and so is --channel (channel.rs prepare).
 func preparePlainRun(root home.Root, name core.ValidatedName, executable string, inv invocation) (runPlan, *output.Failure) {
 	if inv.options["model"] != "" || inv.options["effort"] != "" {
-		return runPlan{}, bindingFailure("RESUME_SETTINGS_INVALID",
-			"--model and --effort need a known agent whose driver can apply them; pass other flags after the command instead. No agent was launched.", 1)
+		return runPlan{}, settingsRefused()
 	}
 	if inv.has("channel") {
 		return runPlan{}, bindingFailure("CHANNEL_UNSUPPORTED", "This command has no message channel support.", 1)
@@ -233,11 +239,13 @@ func prepareAgentRun(ctx context.Context, root home.Root, inv invocation) (runPl
 		Model: inv.options["model"], Effort: inv.options["effort"], Extra: inv.operands[2:],
 	}
 	if provider == "agy" {
+		// Native AgyLifecycle::resume_settings refuses any effort, before
+		// the channel is prepared.
+		if launch.Effort != "" {
+			return runPlan{}, settingsRefused()
+		}
 		if inv.has("channel") {
 			return runPlan{}, bindingFailure("CHANNEL_UNSUPPORTED", "This command has no message channel support.", 1)
-		}
-		if launch.Effort != "" {
-			return runPlan{}, bindingUnavailable("this Antigravity launch")
 		}
 		command, err := drivers.Command(provider, executable, launch, agy.WithLaunchModel(launch.Extra, launch.Model))
 		if err != nil {

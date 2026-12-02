@@ -518,7 +518,13 @@ remove or keep (lead final gap review).
       tests pin those two arms.
     - [ ] `tmt run --host pty NAME PROGRAM...` for a plain program or basic
       driver (CLI-27 pty, run.go "run --host pty with a plain program").
-    - [ ] `tmt run NAME agy --effort E` (run.go, "this Antigravity launch").
+    - [x] `tmt run NAME agy --effort E`: native settings_refused before the
+      channel (TestRunAgyEffortRefusalMatchesNative).
+    - [ ] `tmt run` checks --model/--effort before the PATH lookup (native
+      new_launch_settings_admitted claims by name): a missing agy with
+      --effort, or an unclaimed program with --model, answers
+      RESUME_SETTINGS_INVALID in native but "Could not find the requested
+      executable" in Go (run.go, go-2 next slice).
     - [ ] `tmt run --host herdr ...` (CLI-25, HOST_NOT_AVAILABLE status 3).
     - [ ] `tmt __hook PROVIDER --worker` (native's detached hook worker,
       provider_hook_command.rs; cli.go). Go-only pinned row.
