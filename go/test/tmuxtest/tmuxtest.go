@@ -76,6 +76,7 @@ func Start(t *testing.T) *Server {
 	safe := mustGuard(SystemPath)
 	s.Run("-f", config, "new-session", "-d", "-s", "t", "-x", "120", "-y", "40", "-e", "PATH="+safe)
 	s.Run("set-environment", "-g", "PATH", safe)
+	s.watchOwner(os.Getpid())
 	t.Cleanup(func() {
 		cmd, err := s.cmd("kill-server")
 		if err != nil {
@@ -85,6 +86,49 @@ func Start(t *testing.T) *Server {
 		_, _ = cmd.CombinedOutput()
 	})
 	return s
+}
+
+// Existing addresses a private server that another test process started,
+// for example a re-executed child. It never starts or owns the server.
+func Existing(t *testing.T, socket string) *Server {
+	t.Helper()
+	if sameFile(socket, HostDefaultSocket()) || sameFile(socket, "/private/tmp/tmux-"+strconv.Itoa(os.Getuid())+"/default") {
+		t.Fatalf("refusing host default socket %s", socket)
+	}
+	return &Server{Socket: socket, t: t}
+}
+
+// Alive reports whether the private server still answers.
+func (s *Server) Alive() bool {
+	s.t.Helper()
+	cmd, err := s.cmd("list-sessions")
+	if err != nil {
+		s.t.Fatal(err)
+	}
+	return cmd.Run() == nil
+}
+
+// watchOwner ties the server's lifetime to the test process. t.Cleanup never
+// runs when the test binary is killed (a go test -timeout, a SIGKILL), and the
+// detached server would outlive it as an orphan. A background job inside the
+// server ends its own server, by its exact private socket, once the owner
+// process is gone.
+func (s *Server) watchOwner(pid int) {
+	s.t.Helper()
+	tmux, err := exec.LookPath("tmux")
+	if err != nil {
+		s.t.Fatal(err)
+	}
+	if tmux, err = filepath.Abs(tmux); err != nil {
+		s.t.Fatal(err)
+	}
+	script := "while /bin/kill -0 " + strconv.Itoa(pid) + " 2>/dev/null; do /bin/sleep 1; done; exec " +
+		shellQuote(tmux) + " -S " + shellQuote(s.Socket) + " kill-server"
+	s.Run("run-shell", "-b", script)
+}
+
+func shellQuote(value string) string {
+	return "'" + strings.ReplaceAll(value, "'", `'"'"'`) + "'"
 }
 
 // Namespace is the empty private TMUX_TMPDIR shared by this test process. A
