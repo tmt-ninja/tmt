@@ -58,6 +58,18 @@ func TestManagedAgyPTYStopMatchesNative(t *testing.T) {
 		"await stop interrupt", "await stop capture failure", "await stop direct failure", "await stop observer owns capture"})
 }
 
+func TestManagedAgyPTYUnboundStopNative(t *testing.T) {
+	native := os.Getenv("TMT_GO_PARITY_NATIVE")
+	if !flavor.NativeCompatible || native == "" {
+		t.Skip("nativecompat and configured native oracle required")
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
+	defer cancel()
+	fake := filepath.Join(t.TempDir(), "agy")
+	buildPrivateFixture(t, ctx, fake, "../../test/fixtures/fakeprovider")
+	managedAgyPTYCallbacks(t, ctx, native, "TMT_LAUNCH_OBSERVATION", fake, "stop unbound", true)
+}
+
 func TestIndependentAgyPTYSessionStartMatchesNative(t *testing.T) {
 	checkIndependentAgyPTY(t, []string{"child", "pane", "foreign"}, false)
 }
@@ -2438,6 +2450,34 @@ func managedAgyPTYActivityEvidence(t *testing.T, ctx context.Context, db *sql.DB
 			}
 		}
 		return evidence + agyStopEvidence(t, ctx, db, root, private, executable, native, true, callback)
+	case scenario == "stop unbound":
+		// Keep the recorded supervisor, live pane, marker and launch intact.
+		// Changing only the binding's pane ID makes the original lookup miss.
+		const otherPane = "pty_fedcba9876543210fedcba9876543210"
+		write("UPDATE bindings SET pane_id=? WHERE id=? AND pane_id=?", otherPane, binding.ID, binding.PaneID)
+		if got := row("SELECT pane_id FROM bindings WHERE id=?", binding.ID); got != otherPane {
+			t.Fatalf("relocated binding pane = %q", got)
+		}
+		before, batch := rawState(false), captures()
+		if got := callback("managed-stop-unbound"); got != "{}" {
+			t.Fatalf("unbound PTY Stop output = %q", got)
+		}
+		waitPrivateHookCaptures(t, ctx, root)
+		waitForPrivateFake(t, ctx, func() (bool, error) {
+			logs, err := filepath.Glob(filepath.Join(root.Dir, "hook-flush-*.log"))
+			return len(logs) == 0, err
+		})
+		diagnostic := row("SELECT json_array(status,step,reason,detail) FROM launch_observations")
+		receipts := row(`SELECT json_group_array(json_array(identity_id=?,batch_id,outcome))
+			FROM hook_capture_receipts`, identity.ID)
+		finals := row("SELECT COUNT(*) FROM recent_responses")
+		if diagnostic != `["admitted","input","not_admitted","stopped:turn:Stop:unbound_session"]` ||
+			receipts != `[[1,null,"not_applicable"]]` || finals != "0" || rawState(false) != before || captures() != batch {
+			t.Fatalf("unbound PTY Stop diagnostic=%s receipts=%s finals=%s; state %s -> %s, batches %s -> %s",
+				diagnostic, receipts, finals, before, rawState(false), batch, captures())
+		}
+		write("UPDATE bindings SET pane_id=? WHERE id=? AND pane_id=?", binding.PaneID, binding.ID, otherPane)
+		return evidence + diagnostic + "\n" + receipts
 	case strings.HasPrefix(scenario, "await stop "):
 		result := managedAgyAwaitingStopEvidence(t, ctx, db, root, private, executable, scenario, callback, preset, write)
 		if scenario == "await stop observer owns capture" {
