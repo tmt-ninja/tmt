@@ -47,7 +47,7 @@ func TestPreparedProviderCaptureReplaysOnlyUnavailableQueue(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			event := core.HookCaptureEvent{ID: "fixture",
 				Capture: &core.HookPendingCapture{Admitted: test.admitted, Interrupted: test.interrupted}}
-			published, applied := 0, 0
+			published, applied, failures := 0, 0, 0
 			result, err := settlePreparedProviderCapture(t.Context(), event,
 				func(_ context.Context, seen core.HookCaptureEvent) (core.HookPublication, error) {
 					published++
@@ -62,14 +62,25 @@ func TestPreparedProviderCaptureReplaysOnlyUnavailableQueue(t *testing.T) {
 						t.Fatal("fallback changed the prepared capture")
 					}
 					return *receipt(core.HookCaptureCommitted), nil
+				},
+				func(publication core.HookPublication, cause error) {
+					failures++
+					if publication.Status != core.HookPublicationUnpublished || !errors.Is(cause, test.failure) {
+						t.Fatalf("failure callback received %+v, %v", publication, cause)
+					}
 				})
 			var wantErr error
+			wantFailures := 0
 			if test.publication.Status == core.HookPublicationUnpublished && test.commit == 0 ||
 				test.publication.Status == core.HookPublicationUnknown {
 				wantErr = test.failure
 			}
-			if !errors.Is(err, wantErr) || result != test.accepted || published != test.publish || applied != test.commit {
-				t.Fatalf("accepted = %t, %v; calls = %d, %d", result, err, published, applied)
+			if test.publication.Status == core.HookPublicationUnpublished && test.commit == 0 && test.failure != nil {
+				wantFailures = 1
+			}
+			if !errors.Is(err, wantErr) || result != test.accepted || published != test.publish ||
+				applied != test.commit || failures != wantFailures {
+				t.Fatalf("accepted = %t, %v; publish=%d, fallback=%d, failures=%d", result, err, published, applied, failures)
 			}
 		})
 	}

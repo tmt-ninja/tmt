@@ -14,8 +14,11 @@ use tmt_adapters::{
     request_runtime::wall_time_ms,
     runtime::hook_protocol::{ActivityObservation, HookLaunch},
     storage::{
-        ResponseCapture, Storage, TurnCapture,
-        hook_queue::{CaptureEvent, CaptureFollowUp, CaptureLearning, CaptureResult, HookQueue},
+        ResponseCapture, Storage, StorageError, StorageErrorCode, TurnCapture,
+        hook_queue::{
+            CaptureEvent, CaptureFollowUp, CaptureLearning, CapturePublication, CaptureResult,
+            HookQueue,
+        },
     },
 };
 use tmt_core::{
@@ -27,6 +30,23 @@ use tmt_core::{
 fn main() {
     let mut args = std::env::args().skip(1);
     let worker = args.next().unwrap();
+    if worker == "unpublished-capture" {
+        let database = args.next().unwrap();
+        let event: CaptureEvent = serde_json::from_str(&args.next().unwrap()).unwrap();
+        assert!(args.next().is_none());
+        CapturePublication::Unpublished(StorageError::new(
+            StorageErrorCode::Permission,
+            "private fixture queue refusal",
+        ))
+        .record_failure(
+            Path::new(&database),
+            &event,
+            Instant::now() + Duration::from_secs(2),
+        )
+        .unwrap();
+        println!("recorded");
+        return;
+    }
     if worker == "diagnostic" {
         let database = args.next().unwrap();
         let learning: CaptureLearning = serde_json::from_str(&args.next().unwrap()).unwrap();

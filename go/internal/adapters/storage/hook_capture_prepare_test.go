@@ -2,6 +2,7 @@ package storage
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -9,9 +10,178 @@ import (
 	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/core"
+	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
+	"github.com/tmt-ninja/tmt/go/test/clitest"
 )
+
+func TestRecordUnpublishedCaptureMatchesNativeDisposition(t *testing.T) {
+	store, _, input := agyActiveCaptureFixture(t)
+	input.ObservedAtMs = uint64(time.Now().UnixMilli())
+	prepared, err := store.PrepareHookCapture(t.Context(), input)
+	if err != nil || prepared == nil || prepared.Capture == nil || prepared.Capture.Batch == nil ||
+		prepared.Capture.Provisional || prepared.Capture.Admitted != core.HookCaptureCommitted {
+		t.Fatalf("prepared Agy final = %+v, %v", prepared, err)
+	}
+	batch := *prepared.Capture.Batch
+	fresh := func() core.HookCaptureEvent {
+		t.Helper()
+		id, err := newStorageUUID()
+		if err != nil {
+			t.Fatal(err)
+		}
+		event, capture := *prepared, *prepared.Capture
+		event.ID, event.Capture = core.HookEventID(id), &capture
+		return event
+	}
+	publication := core.HookPublication{Status: core.HookPublicationUnpublished}
+	record := func(event core.HookCaptureEvent, result core.HookPublication, cause error) error {
+		ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+		defer cancel()
+		return store.RecordUnpublishedCapture(ctx, event, result, cause)
+	}
+	row := func(query string, args ...any) string {
+		t.Helper()
+		var value string
+		if err := store.db.QueryRowContext(t.Context(), query, args...).Scan(&value); err != nil {
+			t.Fatal(err)
+		}
+		return value
+	}
+	failureRows := func() string {
+		return row(`SELECT json_group_array(json_array(batch_id,failure)) FROM
+			(SELECT batch_id,failure FROM capture_entries WHERE kind='failure' ORDER BY sequence)`)
+	}
+	receiptRow := func(event core.HookCaptureEvent) string {
+		return row(`SELECT COALESCE((SELECT json_array(identity_id,batch_id,outcome)
+			FROM hook_capture_receipts WHERE event_id=?),'null')`, event.ID)
+	}
+	before := noticeChanges(t, store)
+	for _, status := range []core.HookPublicationStatus{
+		core.HookPublicationQueued, core.HookPublicationRecorded, core.HookPublicationUnknown,
+	} {
+		if err := record(fresh(), core.HookPublication{Status: status}, os.ErrPermission); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, cause := range []error{nil, ErrHookQueueUnavailable} {
+		if err := record(fresh(), publication, cause); err != nil {
+			t.Fatal(err)
+		}
+	}
+	noFinal, interrupted := fresh(), fresh()
+	noFinal.Capture.Response = nil
+	interrupted.Capture.Interrupted = true
+	for _, event := range []core.HookCaptureEvent{noFinal, interrupted} {
+		if err := record(event, publication, os.ErrPermission); err != nil {
+			t.Fatal(err)
+		}
+	}
+	requireNoNoticeWrites(t, store, before)
+
+	busy := fresh()
+	if err := record(busy, publication, &BusyError{cause: os.ErrPermission}); err != nil {
+		t.Fatal(err)
+	}
+	wantFailures := row("SELECT json_array(json_array(?,'budget_timeout'))", batch)
+	wantReceipt := row("SELECT json_array(?,?,'not_applicable')", busy.Capture.Identity, batch)
+	if failureRows() != wantFailures || receiptRow(busy) != wantReceipt {
+		t.Fatalf("busy disposition: failure=%s receipt=%s", failureRows(), receiptRow(busy))
+	}
+	before = noticeChanges(t, store)
+	if err := record(busy, publication, os.ErrPermission); err != nil {
+		t.Fatal(err)
+	}
+	requireNoNoticeWrites(t, store, before)
+
+	// After preparation, the recorded batch no longer matches the runtime.
+	// Native consumes the event receipt even though it cannot attribute an entry.
+	editResumeFixture(t, store, "UPDATE capture_batches SET runtime_start='drifted' WHERE id=?", batch)
+	drift := fresh()
+	if err := record(drift, publication, os.ErrPermission); err != nil {
+		t.Fatal(err)
+	}
+	if failureRows() != wantFailures || receiptRow(drift) != wantReceipt {
+		t.Fatalf("drift disposition: failure=%s receipt=%s", failureRows(), receiptRow(drift))
+	}
+	t.Run("native attribution drift", func(t *testing.T) {
+		peer := os.Getenv("TMT_GO_UNPUBLISHED_CAPTURE_ORACLE")
+		if peer == "" {
+			t.Skip("native unpublished capture oracle not configured")
+		}
+		event := fresh()
+		body, err := json.Marshal(event)
+		if err != nil {
+			t.Fatal(err)
+		}
+		fixtureHome := t.TempDir()
+		result, err := clitest.RunSpec(t.Context(), ports.ProcessSpec{
+			Path: peer, Args: []string{"unpublished-capture", store.path, string(body)}, Dir: fixtureHome,
+			Env: []string{"HOME=" + fixtureHome, "XDG_CONFIG_HOME=" + fixtureHome,
+				flavor.EnvHome + "=" + filepath.Join(fixtureHome, "state")},
+			Timeout: 3 * time.Second, MaxOut: 4096,
+		})
+		if err != nil || result.ExitCode != 0 || string(result.Stdout) != "recorded\n" {
+			t.Fatalf("native drift probe = %+v, %v", result, err)
+		}
+		if receiptRow(event) != receiptRow(drift) || failureRows() != wantFailures {
+			t.Fatalf("native drift receipt=%s, Go=%s, failures=%s", receiptRow(event), receiptRow(drift), failureRows())
+		}
+	})
+	editResumeFixture(t, store, "UPDATE capture_batches SET runtime_start=? WHERE id=?", prepared.Capture.Start, batch)
+
+	unbatched := fresh()
+	unbatched.Capture.Provisional = true
+	if err := record(unbatched, publication, os.ErrPermission); err != nil {
+		t.Fatal(err)
+	}
+	wantFailures = row("SELECT json_insert(?,'$[#]',json_array(NULL,'storage_error'))", wantFailures)
+	wantUnbatched := row("SELECT json_array(?,NULL,'not_applicable')", unbatched.Capture.Identity)
+	if failureRows() != wantFailures || receiptRow(unbatched) != wantUnbatched {
+		t.Fatalf("unbatched disposition: failure=%s receipt=%s", failureRows(), receiptRow(unbatched))
+	}
+	stale := fresh()
+	stale.Capture.Batch = nil
+	stale.Capture.Start = "old runtime"
+	if err := record(stale, publication, os.ErrPermission); err != nil {
+		t.Fatal(err)
+	}
+	if failureRows() != wantFailures || receiptRow(stale) != wantUnbatched {
+		t.Fatalf("unbatched drift: failure=%s receipt=%s", failureRows(), receiptRow(stale))
+	}
+
+	rollback := fresh()
+	editResumeFixture(t, store, `CREATE TRIGGER fail_unpublished_receipt BEFORE INSERT ON hook_capture_receipts
+		BEGIN SELECT RAISE(ABORT,'fixture receipt failure'); END`)
+	if err := record(rollback, publication, os.ErrPermission); err == nil {
+		t.Fatal("receipt trigger accepted the disposition")
+	}
+	editResumeFixture(t, store, "DROP TRIGGER fail_unpublished_receipt")
+	if failureRows() != wantFailures || receiptRow(rollback) != "null" {
+		t.Fatalf("receipt refusal left durable changes: failure=%s receipt=%s", failureRows(), receiptRow(rollback))
+	}
+
+	committed := fresh()
+	got, err := store.CommitCapture(t.Context(), committed)
+	if err != nil || got.Outcome != core.HookCaptureCommitted {
+		t.Fatalf("retained final seed = %+v, %v", got, err)
+	}
+	committedRow := receiptRow(committed)
+	before = noticeChanges(t, store)
+	if err := record(committed, publication, os.ErrPermission); err != nil {
+		t.Fatal(err)
+	}
+	requireNoNoticeWrites(t, store, before)
+	duplicate := fresh()
+	if err := record(duplicate, publication, os.ErrPermission); err != nil {
+		t.Fatal(err)
+	}
+	if receiptRow(committed) != committedRow || receiptRow(duplicate) != wantReceipt || failureRows() != wantFailures {
+		t.Fatalf("retained duplicate: original=%s duplicate=%s failures=%s",
+			receiptRow(committed), receiptRow(duplicate), failureRows())
+	}
+}
 
 func capturePreparationFixture(t testing.TB) (*Storage, ports.HookCapturePreparation) {
 	t.Helper()

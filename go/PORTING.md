@@ -2053,8 +2053,8 @@ remove or keep (lead final gap review).
   pins the writer. Ordinary managed Stop also continues the exact session
   before capture. `TestManagedAgyAwaitingStopMatchesNative` compares same
   and changed keys, interrupt, installed-observer refusal and publication
-  failure after continuation. Native's definite-unpublished diagnostic
-  receipt remains in CLI-29e.
+  failure after continuation, including the definite-unpublished failure
+  entry and receipt described in CLI-29e.
   BeforeDigest capture runs before launch continuation and never captures a
   Stop retroactively. The worker and parent require the exact proved owner,
   child and reread session, including the handed-off runtime in the parent.
@@ -2360,6 +2360,17 @@ remove or keep (lead final gap review).
   uses the ordinary hook wait and shares the direct launch-row update with
   worker failure. Private tmux and PTY pairs pin the row, zero receipts,
   unchanged activity and provider output, and the forged-owner refusal.
+  An ordinary Agy Stop whose prepared final is definitely unpublished
+  records native `CapturePublication::record_failure` and
+  `responses/capture.rs::finish_capture_disposition` in one transaction.
+  The exact event receipt wins on replay. The recorded batch or current
+  unbatched authority fences the failure entry, and a retained duplicate
+  suppresses it. Typed SQLite contention records `budget_timeout`; other
+  eligible errors record `storage_error`. Blocked-queue tmux and PTY pairs
+  compare both rows. `TestRecordUnpublishedCaptureMatchesNativeDisposition`
+  also pairs the receipt-only attribution drift with the GO1-43/44 peer
+  compiled above, selected by `TMT_GO_UNPUBLISHED_CAPTURE_ORACLE`.
+  The distinct incompatible-queue direct-writer failure remains open.
   Other prompt refusals, budget expiry and broader supervision remain open.
 - [ ] `CLI-29f`. Final gap review for Agy stale pane-start fences.
   Independent Stop adoption has a separate recorded divergence pinned by

@@ -947,7 +947,17 @@ func (app application) captureAgyStop(ctx context.Context, root home.Root, store
 	if !hookCommitAllowed(ctx) {
 		return
 	}
-	_, _ = app.publishPreparedProviderCapture(ctx, root, capture, *prepared)
+	_, _ = app.publishPreparedProviderCaptureWithFailure(ctx, root, capture, *prepared, func(publication core.HookPublication, cause error) {
+		if prepared.Capture == nil || prepared.Capture.Interrupted || prepared.Capture.Response == nil {
+			return
+		}
+		writer, err := openExistingHookStore(ctx, root)
+		if err != nil || writer == nil {
+			return
+		}
+		defer writer.Close()
+		_ = writer.RecordUnpublishedCapture(ctx, *prepared, publication, cause)
+	})
 }
 
 func recordAgyToolActivity(ctx context.Context, store ports.Store, target ports.AgyHookTarget,

@@ -14,6 +14,12 @@ import (
 // publishPreparedProviderCapture preserves the prepared event across the
 // durable queue and the native missing/incompatible-queue fallback.
 func (app application) publishPreparedProviderCapture(ctx context.Context, root home.Root, store ports.CaptureStore, event core.HookCaptureEvent) (bool, error) {
+	return app.publishPreparedProviderCaptureWithFailure(ctx, root, store, event, nil)
+}
+
+func (app application) publishPreparedProviderCaptureWithFailure(ctx context.Context, root home.Root,
+	store ports.CaptureStore, event core.HookCaptureEvent, recordFailure func(core.HookPublication, error),
+) (bool, error) {
 	commit := store.CommitCapture
 	if reader, ok := store.(ports.HookUsageStore); ok && event.FollowUp.Usage &&
 		event.Capture != nil && event.Capture.Provider == "agy" && !event.Capture.Interrupted {
@@ -29,12 +35,13 @@ func (app application) publishPreparedProviderCapture(ctx context.Context, root 
 	}
 	return settlePreparedProviderCapture(ctx, event, func(ctx context.Context, event core.HookCaptureEvent) (core.HookPublication, error) {
 		return app.publishHookCapture(ctx, root, event)
-	}, commit)
+	}, commit, recordFailure)
 }
 
 func settlePreparedProviderCapture(ctx context.Context, event core.HookCaptureEvent,
 	publish func(context.Context, core.HookCaptureEvent) (core.HookPublication, error),
 	commit func(context.Context, core.HookCaptureEvent) (core.HookCaptureReceipt, error),
+	recordFailure func(core.HookPublication, error),
 ) (bool, error) {
 	if event.Capture != nil && event.Capture.Interrupted && event.Capture.Admitted != core.HookCaptureCommitted {
 		return false, nil
@@ -51,6 +58,9 @@ func settlePreparedProviderCapture(ctx context.Context, event core.HookCaptureEv
 		if errors.Is(err, storage.ErrHookQueueUnavailable) {
 			receipt, err := commit(ctx, event)
 			return err == nil && acceptedCaptureOutcome(receipt.Outcome), err
+		}
+		if recordFailure != nil && err != nil {
+			recordFailure(publication, err)
 		}
 	}
 	return false, err

@@ -29,6 +29,89 @@ func readHookReceipt(r records, id core.HookEventID) (*core.HookCaptureReceipt, 
 	return optional(&receipt, err)
 }
 
+func writeHookReceipt(r records, receipt core.HookCaptureReceipt) error {
+	_, err := r.exec("INSERT INTO hook_capture_receipts(event_id,identity_id,batch_id,outcome,committed_ms) VALUES(?,?,?,?,?)",
+		receipt.EventID, receipt.IdentityID, receipt.BatchID, receipt.Outcome, receipt.CommittedAtMs)
+	return err
+}
+
+// RecordUnpublishedCapture matches native CapturePublication::record_failure.
+// A receipt consumes the failed event even if its failure entry cannot be
+// attributed. An existing receipt wins inside the same writer.
+func (s *Storage) RecordUnpublishedCapture(ctx context.Context, event core.HookCaptureEvent, publication core.HookPublication, cause error) error {
+	if publication.Status != core.HookPublicationUnpublished || cause == nil || errors.Is(cause, ErrHookQueueUnavailable) {
+		return nil
+	}
+	if !event.Valid() {
+		return errors.New("invalid unpublished hook capture event")
+	}
+	if event.Capture == nil || event.Capture.Interrupted || event.Capture.Response == nil {
+		return nil
+	}
+	deadline, ok := ctx.Deadline()
+	if !ok {
+		return errors.New("unpublished hook capture requires a deadline")
+	}
+	capture := *event.Capture
+	if capture.Provisional {
+		capture.Batch = nil // Native recorded_batch excludes provisional IDs.
+	}
+	reason := "storage_error"
+	if IsBusy(cause) {
+		reason = "budget_timeout"
+	}
+	return s.transact(ctx, false, func(r records) error {
+		if !time.Now().Before(deadline) {
+			return context.DeadlineExceeded
+		}
+		existing, err := readHookReceipt(r, event.ID)
+		if err != nil || existing != nil {
+			return err
+		}
+		attributable, err := unpublishedCaptureAttributable(r, &capture, uint64(time.Now().UnixMilli()))
+		if err != nil {
+			return err
+		}
+		if attributable {
+			if _, err := r.exec("INSERT INTO capture_entries(identity_id,batch_id,kind,failure,created_ms) VALUES(?,?,'failure',?,?)",
+				capture.Identity, capture.Batch, reason, capture.NowMs); err != nil {
+				return err
+			}
+		}
+		return writeHookReceipt(r, core.HookCaptureReceipt{
+			EventID: event.ID, IdentityID: &capture.Identity, BatchID: capture.Batch,
+			Outcome: core.HookCaptureNotApplicable, CommittedAtMs: uint64(time.Now().UnixMilli()),
+		})
+	})
+}
+
+// Native finish_capture_disposition accepts a historically recorded batch
+// with exact coordinates. An unbatched failure needs current runtime authority.
+func unpublishedCaptureAttributable(r records, capture *core.HookPendingCapture, now uint64) (bool, error) {
+	var attributable bool
+	if capture.Batch != nil {
+		err := r.one(`SELECT EXISTS(SELECT 1 FROM capture_batches b
+			JOIN identities i ON i.id=b.identity_id AND i.retired_at_ms IS NULL
+			JOIN bindings live ON live.identity_id=i.id AND live.id=b.binding_id
+			WHERE b.id=? AND b.identity_id=? AND b.binding_id=? AND b.driver=? AND b.session_id=?
+				AND b.runtime_pid=? AND b.runtime_start=?)`, capture.Batch, capture.Identity, capture.Binding,
+			capture.Provider, capture.Session, capture.PID, capture.Start).Scan(&attributable)
+		if err != nil || !attributable {
+			return false, err
+		}
+		duplicate, err := sameHookFinal(r, capture, now)
+		return !duplicate && err == nil, err
+	}
+	err := r.one(`SELECT EXISTS(SELECT 1 FROM bindings b
+		JOIN identities i ON i.id=b.identity_id AND i.retired_at_ms IS NULL
+		JOIN identity_session_preferences p ON p.identity_id=b.identity_id
+		WHERE b.identity_id=? AND b.id=? AND b.runtime_state='running' AND b.runtime_pid=?
+			AND b.runtime_start_identity=? AND b.observed_provider_session_id=?
+			AND p.remembered_harness=? AND p.provider_session_id=?)`, capture.Identity, capture.Binding, capture.PID,
+		capture.Start, capture.Session, capture.Provider, capture.Session).Scan(&attributable)
+	return attributable, err
+}
+
 func (s *Storage) CommitCapture(ctx context.Context, event core.HookCaptureEvent) (core.HookCaptureReceipt, error) {
 	return commitCapture(ctx, event, s.transact)
 }
@@ -93,8 +176,7 @@ func commitCapture(ctx context.Context, event core.HookCaptureEvent, transact fu
 					return err
 				}
 			}
-			_, err = r.exec("INSERT INTO hook_capture_receipts(event_id,identity_id,batch_id,outcome,committed_ms) VALUES(?,?,?,?,?)",
-				next.EventID, next.IdentityID, next.BatchID, next.Outcome, next.CommittedAtMs)
+			err = writeHookReceipt(r, next)
 			receipt = &next
 			return err
 		})
