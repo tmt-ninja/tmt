@@ -218,5 +218,5 @@ func PrepareLayout(document Document) (PreparedLayout, error) {
 
 // Counts reports the exact selected snapshot's panes and agents.
 func (r PreparedLayout) Counts() (panes, agents int) {
-	return len(r.document.Snapshot.Panes), r.document.Snapshot.agentCount()
+	return r.document.Counts()
 }

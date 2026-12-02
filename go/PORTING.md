@@ -2518,8 +2518,23 @@ remove or keep (lead final gap review).
 - [x] `CLI-32` Compose durable `room send` and `room broadcast` over the frozen roster and immutable receipt.
 - [ ] `CLI-33` Compose `orch` jobs, plans, previews, lead and route mutations, retained talks and focus with go-4.
   Handoff. Orchestration CLI is delegated to go-4. Consume only approved shared dispatch and identity seams from this CLI section.
-- [ ] `CLI-34` Compose `workspace` save, inspect, listing, restore and removal with go-4.
-  Handoff. Workspace CLI is delegated to go-4. Built-in re-entry is available. Require the exact readiness check recorded in CLI-52.
+- [ ] `CLI-34` Compose `workspace` save, inspect, listing, restore and removal (go-3 from 12-03).
+  Method: each TS case is ported 1:1 as a paired native/Go test named after it
+  (`internal/cli/workspace_show_parity_test.go`). The fake tmux tripwire comes
+  first on the private PATH and logs into the test's temp dir, and the data
+  root is explicit because clitest refuses the default XDG_CONFIG_HOME/tmt.
+  Batch A landed (12-03): all six `test/native/workspace-show.test.ts` cases and
+  both `workspace-refresh.test.ts` cases pass on main Rust and Go. Fixed: native
+  grammar/workspace.rs value parsers (SnapshotName, SnapshotSelector, --expect
+  digest, --host) now fail like clap, with exit 1 and its invalid-value text,
+  before selection (`TestWorkspaceValueParsersMatchNative` compares both).
+  Smaller-workspace consent now precedes layout preparation, with document
+  counts, as in workspace_restore_command.rs. Open: native clap `--fresh`
+  requires `--host` and `--layout-only` conflicts with `--host`, but Go still
+  answers exit 2 from workspace_entry.go (needs the parse.go constraint table,
+  lead). Batch B (9 restore cases of
+  `test/e2e/workspace-snapshot.e2e.test.ts`) and batch C (12 capture cases)
+  are next. A bare `tmt workspace` keeps clap's usage error (#7153).
 - [x] `CLI-35` Compose `tick` runs, status and timer controls.
   Bare timer matches native preview, help remains read-only and preview
   refuses consent flags. Human holder JSON follows native declaration order.

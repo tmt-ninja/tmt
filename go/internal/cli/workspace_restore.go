@@ -39,20 +39,28 @@ func (app application) prepareWorkspaceRestore(root home.Root, inv invocation, s
 			"No saved workspace records any agents. Nothing was restored. To restore only the layout, pick one from "+flavor.Binary+
 				" workspace ls and run "+flavor.Binary+" workspace restore g:<generation> --layout-only.", 1)
 	}
+	// Native workspace_restore_command.rs asks for smaller-workspace consent
+	// from the frozen document before any layout preparation.
+	if document.RequiresConfirmation {
+		if failure := app.confirmSmallerWorkspace(inv, document, selector, socket, stderr); failure != nil {
+			return workspace.PreparedLayout{}, failure
+		}
+	}
 	prepared, err := workspace.PrepareLayout(document)
 	if err != nil {
 		return workspace.PreparedLayout{}, bindingFailure("WORKSPACE_RESTORE_UNAVAILABLE",
 			"Could not restore workspace layout: The saved workspace layout is not one "+flavor.Binary+
 				" can recreate, so nothing was restored. Restore a different saved workspace, or save the current one again", 1)
 	}
-	if !document.RequiresConfirmation {
-		return prepared, nil
-	}
+	return prepared, nil
+}
+
+func (app application) confirmSmallerWorkspace(inv invocation, document workspace.Document, selector, socket string, stderr io.Writer) *output.Failure {
 	if selector == "" && document.Generation != nil {
 		selector = document.Generation.ID
 	}
 	baseline := document.Baseline
-	panes, agents := prepared.Counts()
+	panes, agents := document.Counts()
 	var layoutFlag string
 	if inv.has("layout-only") {
 		layoutFlag = " --layout-only"
@@ -65,17 +73,17 @@ func (app application) prepareWorkspaceRestore(root home.Root, inv invocation, s
 	diagnostic, terminal := stderr.(*os.File)
 	if inv.json || app.stdin == nil || !terminal ||
 		clistyle.DetectInteraction(false, app.stdin, nil, diagnostic).Prompt() != clistyle.Interactive {
-		return workspace.PreparedLayout{}, bindingFailure("WORKSPACE_SMALLER_CONSENT_REQUIRED", retry, 1)
+		return bindingFailure("WORKSPACE_SMALLER_CONSENT_REQUIRED", retry, 1)
 	}
 	question := fmt.Sprintf("Restore this smaller workspace (%d panes, %d agents)", panes, agents)
 	approved, err := askOrchWriteConsent(app.stdin, stderr, question, "Nothing was restored.")
 	if err != nil {
-		return workspace.PreparedLayout{}, bindingFailure("WORKSPACE_RESTORE_UNAVAILABLE", err.Error(), 1)
+		return bindingFailure("WORKSPACE_RESTORE_UNAVAILABLE", err.Error(), 1)
 	}
 	if !approved {
-		return workspace.PreparedLayout{}, bindingFailure("WORKSPACE_RESTORE_DECLINED", "Nothing was restored.", 1)
+		return bindingFailure("WORKSPACE_RESTORE_DECLINED", "Nothing was restored.", 1)
 	}
-	return prepared, nil
+	return nil
 }
 
 type workspaceRestoreReport struct {

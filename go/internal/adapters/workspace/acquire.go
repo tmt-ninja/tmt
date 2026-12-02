@@ -135,6 +135,17 @@ func digestHex(data []byte) string {
 	return hex.EncodeToString(sum[:])
 }
 
+// Counts is native WorkspaceSnapshot panes.len() and agent_count().
+func (d Document) Counts() (panes, agents int) {
+	return len(d.Snapshot.Panes), d.Snapshot.agentCount()
+}
+
+// ValidSnapshotName is native SnapshotName::from_str.
+func ValidSnapshotName(name string) bool { return validSnapshotName(name) }
+
+// ValidGenerationID is native GenerationId::from_str.
+func ValidGenerationID(id string) bool { return validGenerationID(id) }
+
 func validSnapshotName(name string) bool {
 	if name == "" || len(name) > 64 || name == "latest" {
 		return false
