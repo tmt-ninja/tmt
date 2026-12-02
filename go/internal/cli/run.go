@@ -19,6 +19,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/adapters/drivers/codex"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/drivers/gemini"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/pty"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime/usage"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/workspace"
 	"github.com/tmt-ninja/tmt/go/internal/core"
@@ -163,14 +164,30 @@ func settingsRefused() *output.Failure {
 		"--model and --effort need a known agent whose driver can apply them; pass other flags after the command instead. No agent was launched.", 1)
 }
 
+// admitLaunchSettings is native run.rs new_launch_settings_admitted, before
+// any lookup: --model and --effort need a driver with a runtime (claude,
+// codex, pi, agy) whose resume_settings accepts each value (valid_model);
+// Antigravity accepts no effort. Any other command accepts neither.
+func admitLaunchSettings(provider, model, effort string) bool {
+	if model == "" && effort == "" {
+		return true
+	}
+	switch provider {
+	case "claude", "codex", "pi", "agy":
+	default:
+		return false
+	}
+	if provider == "agy" && effort != "" {
+		return false
+	}
+	return (model == "" || usage.ValidModel(model)) && (effort == "" || usage.ValidModel(effort))
+}
+
 // preparePlainRun is native run.rs for a command no driver claims: a plain
 // program, or a basic driver (opencode, muse, cursor-agent) that runs without
-// a driver session. It runs verbatim; --model and --effort are refused
-// (settings_refused) and so is --channel (channel.rs prepare).
+// a driver session. It runs verbatim; admitLaunchSettings already refused
+// --model and --effort, and --channel is refused here (channel.rs prepare).
 func preparePlainRun(root home.Root, name core.ValidatedName, executable string, inv invocation) (runPlan, *output.Failure) {
-	if inv.options["model"] != "" || inv.options["effort"] != "" {
-		return runPlan{}, settingsRefused()
-	}
 	if inv.has("channel") {
 		return runPlan{}, bindingFailure("CHANNEL_UNSUPPORTED", "This command has no message channel support.", 1)
 	}
@@ -212,6 +229,9 @@ func prepareAgentRun(ctx context.Context, root home.Root, inv invocation) (runPl
 	if err != nil {
 		return runPlan{}, bindingRejected(err)
 	}
+	if !admitLaunchSettings(filepath.Base(inv.operands[1]), inv.options["model"], inv.options["effort"]) {
+		return runPlan{}, settingsRefused()
+	}
 	executable, err := exec.LookPath(inv.operands[1])
 	if err != nil {
 		return runPlan{}, bindingFailure("RUN_LAUNCH_FAILED", "Could not find the requested executable. No agent was launched.", 1)
@@ -239,11 +259,6 @@ func prepareAgentRun(ctx context.Context, root home.Root, inv invocation) (runPl
 		Model: inv.options["model"], Effort: inv.options["effort"], Extra: inv.operands[2:],
 	}
 	if provider == "agy" {
-		// Native AgyLifecycle::resume_settings refuses any effort, before
-		// the channel is prepared.
-		if launch.Effort != "" {
-			return runPlan{}, settingsRefused()
-		}
 		if inv.has("channel") {
 			return runPlan{}, bindingFailure("CHANNEL_UNSUPPORTED", "This command has no message channel support.", 1)
 		}
