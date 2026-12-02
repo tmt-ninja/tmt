@@ -2533,10 +2533,9 @@ remove or keep (lead final gap review).
   digest, --host) now fail like clap, with exit 1 and its invalid-value text,
   before selection (`TestWorkspaceValueParsersMatchNative` compares both).
   Smaller-workspace consent now precedes layout preparation, with document
-  counts, as in workspace_restore_command.rs. Open: native clap `--fresh`
-  requires `--host` and `--layout-only` conflicts with `--host`, but Go still
-  answers exit 2 from workspace_entry.go (needs the parse.go constraint table,
-  lead). Batch B (9 restore cases of
+  counts, as in workspace_restore_command.rs. Native clap `--fresh` requires
+  `--host` and `--layout-only` conflicts with `--host` now sit in the parse.go
+  constraint table (lead grant 12-03), pinned in the same comparison. Batch B (9 restore cases of
   `test/e2e/workspace-snapshot.e2e.test.ts`) and batch C (12 capture cases)
   are next. A bare `tmt workspace` keeps clap's usage error (#7153).
 - [x] `CLI-35` Compose `tick` runs, status and timer controls.

@@ -160,8 +160,8 @@ func TestWorkspaceBuiltinManagementAndImplicitSelection(t *testing.T) {
 	if _, err := os.Stat(*restored.Report); err != nil {
 		t.Fatalf("restore report not written: %v", err)
 	}
-	run(2, "workspace", "restore", "--fresh", "--json")
-	run(2, "workspace", "restore", "--host", "pty", "--layout-only", "--json")
+	run(1, "workspace", "restore", "--fresh", "--json")
+	run(1, "workspace", "restore", "--host", "pty", "--layout-only", "--json")
 	compare("workspace", "rm", "archive", "--json")
 	if _, err := os.Lstat(named); !os.IsNotExist(err) {
 		t.Fatalf("built-in rm left exact entry: %v", err)

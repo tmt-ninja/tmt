@@ -380,6 +380,10 @@ var (
 	clapRanges     = map[string][]string{"range": {"1d", "7d", "30d"}}
 	clapLaunchHost = []string{"tmux", "herdr", "pty"}
 	clapWorkspace  = clapRules{conflicts: map[string][]string{"host": {"socket"}}}
+	// Native grammar/workspace.rs restore: --layout-only conflicts_with host,
+	// --fresh requires host.
+	clapWorkspaceRestore = clapRules{conflicts: map[string][]string{"host": {"socket"}, "layout-only": {"host"}},
+		requires: map[string][]string{"fresh": {"host"}}}
 )
 
 // clapConstraints is the native constraint table, keyed by command path.
@@ -457,7 +461,7 @@ var clapConstraints = map[string]clapRules{
 	"orch plan add":     {required: []string{"file"}},
 	"orch plan set":     {required: []string{"file"}},
 	"workspace show":    clapWorkspace,
-	"workspace restore": clapWorkspace,
+	"workspace restore": clapWorkspaceRestore,
 	"workspace save":    clapWorkspace,
 	"workspace ls":      clapWorkspace,
 	"workspace rm":      clapWorkspace,

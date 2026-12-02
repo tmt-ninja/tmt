@@ -696,6 +696,7 @@ func TestWorkspaceValueParsersMatchNative(t *testing.T) {
 		{"save", "../escape"}, {"save", "latest"}, {"rm", "Bad"}, {"rm", "-x"},
 		{"show", "bad!"}, {"show", "g:zz"}, {"restore", "g:zz"}, {"restore", ""},
 		{"restore", "--expect", "invalid"}, {"show", "--host", "tmux"}, {"ls", "--host", "tmux"},
+		{"restore", "--fresh"}, {"restore", "--layout-only", "--host", "pty"}, {"restore", "--host", "pty", "--socket", "/tmp/x"},
 	}
 	results := make(map[string][]string)
 	forEachWorkspaceRuntime(t, func(t *testing.T, w *workspaceWorld) {

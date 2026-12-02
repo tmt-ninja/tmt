@@ -54,9 +54,6 @@ func (app application) workspaceCommand(ctx context.Context, root home.Root, inv
 		}
 		return app.runWorkspacePreview(ctx, root, inv)
 	case "restore":
-		if inv.has("fresh") && !hostSet || hostSet && inv.has("layout-only") {
-			return bindingFailure("USAGE_ERROR", "--fresh requires --host pty and --layout-only cannot be used with --host pty.", 2)
-		}
 		if builtin && !inv.has("layout-only") {
 			return app.runBuiltinWorkspaceRestore(ctx, root, inv, stderr)
 		}
