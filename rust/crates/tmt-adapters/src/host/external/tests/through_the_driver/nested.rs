@@ -680,15 +680,15 @@ fn a_failed_cleanup_is_an_error_of_its_own() {
     }
 }
 
-/// The host an ordinary command picks for the caller in `world`: the fake
-/// host's variable, whose driver answers `pane`, and the tmux variables `env`.
-/// A selection read that fails to clean up is an error and chooses no host.
 /// A selection budget no loaded test runner exhausts (#7151). These cases spawn the fake
 /// driver for real, and an ordinary command reads a spent budget as doubt, which keeps tmux:
 /// under the 1 s production budget a slow runner turned an expected Herdr answer into tmux.
 /// The budget itself is tested by its own cases ("the 1 s budget", the passed deadline).
 const SELECTION: Duration = Duration::from_secs(60);
 
+/// The host an ordinary command picks for the caller in `world`: the fake
+/// host's variable, whose driver answers `pane`, and the tmux variables `env`.
+/// A selection read that fails to clean up is an error and chooses no host.
 fn ordinary_result(world: &World, pane: Pane, env: TmuxEnv) -> Result<HostKind, HostError> {
     with_caller(pane, env, CALLER, false, |environment, records| {
         let deadline = Instant::now() + SELECTION;
