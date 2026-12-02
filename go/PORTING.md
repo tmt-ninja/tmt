@@ -384,10 +384,15 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
     the Go orch job advisory wake, still classifies the screen; that wake
     has no native counterpart. Native pastes into a visible Claude approval
     prompt on tmux; parity kept; candidate upstream safety fix.
-    Suspected flake (12-02, not A's): TestWorkspaceBuiltinRevivesPrivateSavedMember
-    /go/tmux-saved failed once (workspace restore exit=1) in the default-flavor
-    gate on 909d85eb4d and passed x3 isolated; full log kept at go-2's
-    /private/tmp/claude-501/-Users-benhsieh-dev-wt-go-2/cf01cb95-fa33-4dc9-8bac-15b7181d44e1/scratchpad/workspace-flake-full33-0741.log.
+    - [ ] Tracked flake (owner go-3, workspace):
+      TestWorkspaceBuiltinRevivesPrivateSavedMember/go/tmux-saved, workspace
+      restore exits 1. (1) 12-02 default-flavor gate on 909d85eb4d, passed x3
+      isolated; log go-2's scratchpad workspace-flake-full33-0741.log.
+      (2) 12-02 nativecompat gate on 7c6c3fbe81: WORKSPACE_RESTORE_UNAVAILABLE
+      "Could not restore workspace layout: database is locked (261)"
+      (SQLITE_BUSY_RECOVERY), passed x3 isolated and in the full flavor rerun;
+      log go-2's scratchpad workspace-flake-native-7c6c3fbe81.log. Scratchpad:
+      /private/tmp/claude-501/-Users-benhsieh-dev-wt-go-2/cf01cb95-fa33-4dc9-8bac-15b7181d44e1/scratchpad/.
     (5c) Landed (go-2, 12-02): `resume --new` on tmux (`resume_fresh.go`
     runResumeFresh) and inside a built-in member (runFreshPTYResume, same
     preparation) follow native run.rs fresh with resume.rs fresh_command:
