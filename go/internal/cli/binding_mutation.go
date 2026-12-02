@@ -964,8 +964,14 @@ func (b bindingCLI) remove(ctx context.Context, selector string, force bool) out
 	var active bool
 	if binding != nil {
 		probe := b.recordedProbe(ctx, *binding)
+		if binding.Server.Host == "pty" {
+			// Native remove observes a binding on its own host
+			// (Host::for_server): a built-in member through its supervisor.
+			probe = b.probePriorBinding(ctx, b.root, *binding)
+		}
 		state, _ := core.EvaluateBinding(identity, binding, probe)
 		active = state == core.BindingActive
+		fmt.Fprintf(os.Stderr, "G2DEBUG state=%v probe=%+v\n", state, probe) // TEMP, not committed
 		if state == core.BindingUnknown || state == core.BindingMarkerMismatch {
 			return bindingFailure("AGENT_RUNNING", fmt.Sprintf("%s's host could not be observed, so TMT cannot tell whether its agent ended. Nothing was removed; retry once the host is reachable.", identity.Name), 5)
 		}
@@ -977,6 +983,11 @@ func (b bindingCLI) remove(ctx context.Context, selector string, force bool) out
 		return bindingRejected(err)
 	}
 	left := pty.CloseOwnedAuxiliaries(ctx, b.root, identity.ID)
+	if binding != nil && binding.Server.Host == "pty" {
+		// Native close_kept_terminal: host::close_removed_member closes the
+		// removed member's kept terminal, advisory.
+		_ = pty.CloseVerifiedMember(ctx, b.root, identity, endedCloseBinding(*binding))
+	}
 	return removedBindingReport{id: identity.ID, bindingReport: bindingReport{
 		server: workspaceBindingServer(binding), badge: &paneBadgeUpdate{binding: binding, identity: identity, ended: true},
 		document: struct {
