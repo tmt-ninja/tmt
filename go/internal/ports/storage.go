@@ -72,6 +72,10 @@ type BindingRepo interface {
 	BeginResumeLaunch(LaunchIntent) (*LaunchIntent, error)
 	SettleResumeLaunch(ResumeLaunchExit) (markedStale bool, err error)
 	AdmitLaunch(LaunchAdmission) (*core.Binding, error)
+	// AdmitPlainLaunch records a launch no driver claims; it returns the
+	// admitted binding, or nil without a write when the binding or its
+	// session changed since Expected was read.
+	AdmitPlainLaunch(PlainAdmission) (*core.Binding, error)
 	EndLaunch(LaunchEnd) (bool, error)
 	// CanClosePane checks the exact ended binding and outstanding launches in
 	// a read snapshot. Release the transaction before the verified host close.
@@ -363,6 +367,36 @@ type LaunchAdmission struct {
 	// AlreadyExited is a fresh plain direct child proved before Wait and then reaped.
 	// It records Ended without learning a provider session or publishing delivery readiness.
 	AlreadyExited bool
+}
+
+// PlainOutcome is what the exact child of a launch no driver claims was
+// observed doing at admission. The zero value is invalid and refused.
+type PlainOutcome uint8
+
+const (
+	// PlainRunning is native BindingSessionState::admit_launched.
+	PlainRunning PlainOutcome = iota + 1
+	// PlainExited is native RuntimeLifecycle::client_exit, which is
+	// record_launched_exit for a launch without a driver (NoLifecycle).
+	PlainExited
+	// PlainStopped is native BindingSessionState::record_stopped_launch.
+	PlainStopped
+)
+
+// PlainAdmission is native admission.rs admit_foreground for a launch no
+// driver claims, so no launch observation exists: admit_launched,
+// client_exit or record_stopped_launch on the exact child, then
+// plain_program, as a compare-and-set on the session as read.
+type PlainAdmission struct {
+	// Expected is the binding, session included, as read before the spawn.
+	Expected core.Binding
+	// Owner is the launching process; Runtime is its exact spawned child.
+	Owner, Runtime core.ProcessIncarnation
+	// PlainProgram is native session::plain_program_name of the executable,
+	// nil when a driver descriptor names it (a basic driver).
+	PlainProgram *string
+	Outcome      PlainOutcome
+	ObservedAtMs uint64
 }
 
 // LaunchEnd carries verified exit evidence for one admitted foreground

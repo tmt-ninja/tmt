@@ -492,8 +492,15 @@ remove or keep (lead final gap review).
       native reads no configured default), and a bare provider (automatic
       name), with the collision and leading-'-' refusals (CLI-26;
       TestRunCommandSelectionMatchesNative).
-    - [ ] `tmt run NAME PROGRAM...` for a plain program or another managed
-      driver (CLI-27, run.go).
+    - [x] `tmt run NAME PROGRAM...` for a plain program or a basic driver
+      (opencode, muse, cursor-agent) on tmux (CLI-27: run.go preparePlainRun,
+      run_foreground.go launchPlainForeground, storage AdmitPlainLaunch;
+      TestRunPlainProgramMatchesNative, TestAdmitPlainLaunch*). The exited
+      and stopped admissions race their one observation in native as in
+      Go, so the paired rows compare only the settled state there; storage
+      tests pin those two arms.
+    - [ ] `tmt run --host pty NAME PROGRAM...` for a plain program or basic
+      driver (CLI-27 pty, run.go "run --host pty with a plain program").
     - [ ] `tmt run NAME agy --effort E` (run.go, "this Antigravity launch").
     - [ ] `tmt run --host herdr ...` (CLI-25, HOST_NOT_AVAILABLE status 3).
     - [ ] `tmt __hook PROVIDER --worker` (native's detached hook worker,
@@ -1923,6 +1930,8 @@ remove or keep (lead final gap review).
 - [ ] `CLI-26` Support bare provider launches, automatic names and remembered or configured launch selection.
   Handoff. Explicit managed command launch is wired. Port native bare driver, auto-name and remembered/configured command selection before binding.
 - [ ] `CLI-27` Launch arbitrary foreground programs and remaining managed drivers.
+  Plain programs and basic drivers on tmux landed (go-2, 12-02; see the run
+  checklist above); the built-in member host for them stays open.
   Handoff. Explicit tmux Pi launch is wired through the versioned private bridge and pre-Wait exact owned-child admission. Native empty and prompted managed startup, forged-owner refusal, late admission and exit were replayed on main Rust and both Go flavors using fixture inputs at 53a36640a2; `TestPrepareExplicitPiPreservesNativeLaunchOrder` and the Pi variants in `TestPrepareHookLaunchScopesHooksAndRecordsIntentBeforeSpawn` pin CLI composition. Next port native plain programs and remaining managed drivers with exact ownership and delivery gating. Built-in Pi callback context and its private replay are covered under CLI-25.
   Pi parity inputs. Seed a private current-schema root and launch an explicit fake executable named `pi` with `run --host tmux --no-channel --save -- Member <fake>`, once with no extra arguments and once with `-- "initial prompt"`. Use `pi --version` output `1.5.2`, independent private provider homes, a fake-only provider PATH and a guarded private tmux socket. Strip inherited launch scopes before run. The fake records its argv and child PID, then sends `session_start` with `reason:"startup"` and `startup_ready:true` through the exact fixture Core. Mutate only the launcher start token for the first callback (native `TMT_LAUNCH_OBSERVATION.owner_start`, Go `TMT_GO_HOOK_LAUNCH.owner.StartIdentity`). Check no session after forgery, exact late session and PID on the real callback, idle only without an initial prompt, and the same stored PID/session with runtime ended after exit 0.
 - [x] `CLI-28` Return the native shell status for a signaled foreground. The Ctrl-C status 130 and lease cleanup assertions in `typescript/test/e2e/codex-channel.e2e.test.ts` are covered by `TestFreshCodexOptInGetsOneDurableChannelReply` with the shared private fake.

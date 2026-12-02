@@ -1,5 +1,10 @@
 package core
 
+import (
+	"strings"
+	"unicode"
+)
+
 type EndpointKey struct {
 	Host     string
 	ServerID string
@@ -175,3 +180,31 @@ const (
 	LaunchTransitionStarted LaunchTransition = "started"
 	LaunchTransitionResumed LaunchTransition = "resumed"
 )
+
+// PlainProgramName is native session::plain_program_name: the last
+// non-empty path segment of argv0 without control characters, at most 64
+// characters, or nil when nothing remains.
+func PlainProgramName(argv0 string) *string {
+	parts := strings.Split(argv0, "/")
+	base := ""
+	for i := len(parts) - 1; i >= 0; i-- {
+		if parts[i] != "" {
+			base = parts[i]
+			break
+		}
+	}
+	var name []rune
+	for _, r := range base {
+		if len(name) == 64 {
+			break
+		}
+		if !unicode.IsControl(r) {
+			name = append(name, r)
+		}
+	}
+	if len(name) == 0 {
+		return nil
+	}
+	value := string(name)
+	return &value
+}

@@ -73,6 +73,9 @@ func (app application) launchForeground(ctx context.Context, root home.Root, sto
 		return refuse(bindingUnverified())
 	}
 
+	if plan.plain {
+		return app.launchPlainForeground(ctx, root, store, entry, plan, refuse, stdout, stderr)
+	}
 	command, intent, hooksInstalled, err := app.prepareHookLaunchWithResume(ctx, root, *entry.binding, plan.provider, plan.command, !plan.claudeChannel, plan.resume)
 	if err != nil || intent == nil {
 		var typed *core.RequestFailure
@@ -603,4 +606,103 @@ func (app application) observeForeground(ctx context.Context, observer runtime.O
 		return core.ProcessIncarnation{}
 	}
 	return launcher
+}
+
+// launchPlainForeground is native run.rs for a command no driver claims
+// (claim None, NoLifecycle): no launch observation, hook coordinates or
+// channel; the exact owned child is admitted with its plain_program
+// (admission.rs admit_foreground), the preset is captured like any fresh
+// launch, and after Wait the exact child is settled ended (run.rs finish).
+func (app application) launchPlainForeground(ctx context.Context, root home.Root, store ports.Store,
+	entry bindingEntry, plan runPlan, refuse func(*output.Failure) int, stdout, stderr io.Writer,
+) int {
+	observer := runtime.Observer{Process: process.Runner{}}
+	self, err := observer.Observe(ctx, os.Getpid())
+	if err != nil || self.State != runtime.Alive || self.Incarnation.PID != os.Getpid() || !self.Incarnation.Valid() {
+		return refuse(bindingFailure("RUN_LAUNCH_FAILED", "Could not prepare the provider launch intent. No agent was launched.", 1))
+	}
+	owner := core.ProcessIncarnation{PID: uint64(self.Incarnation.PID), StartIdentity: self.Incarnation.Start}
+	interrupts := make(chan os.Signal, 1)
+	signal.Notify(interrupts, os.Interrupt)
+	defer signal.Stop(interrupts)
+	if entry.binding.Server.Host == "tmux" {
+		update := paneBadgeUpdate{binding: entry.binding, identity: *entry.identity, hint: true}
+		if hint, err := app.updatePaneBadge(ctx, root, &update); err != nil {
+			_ = warn(stderr, "identity bound, but its cosmetic badge could not be updated")
+		} else if hint {
+			writePaneBorderHint(stderr, entry.binding)
+		}
+		app.refreshBoundWorkspace(ctx, root, entry.binding.Server)
+	}
+	if plan.autoNameNotice != "" {
+		_, _ = fmt.Fprintln(stderr, flavor.Binary+": "+plan.autoNameNotice)
+	}
+	if err := ctx.Err(); err != nil {
+		return refuse(bindingFailure("INTERRUPTED", "Interrupted before launching the agent.", 1))
+	}
+	child := exec.Command(plan.command.Path, plan.command.Args...)
+	child.Dir, child.Env = plan.command.Dir, plan.command.Env
+	child.Stdin, child.Stdout, child.Stderr = app.stdin, stdout, stderr
+	if err := child.Start(); err != nil {
+		return refuse(bindingFailure("LAUNCH_FAILED", "Could not start the requested command.", 1))
+	}
+	app.recordLaunchPreset(ctx, store, *entry.binding, owner, plan, stderr)
+	// Native observe_runtime: the owned child before Wait can reap it,
+	// within one three-second deadline.
+	startup, cancel := context.WithTimeout(ctx, foregroundStartupBudget)
+	var owned runtime.Observation
+	for {
+		owned, _ = observer.ObserveOwnedChild(startup, child.Process)
+		if owned.State != runtime.Unknown || startup.Err() != nil {
+			break
+		}
+		select {
+		case <-startup.Done():
+		case <-time.After(25 * time.Millisecond):
+		}
+	}
+	cancel()
+	var admitted *core.Binding
+	outcome := map[runtime.State]ports.PlainOutcome{runtime.Alive: ports.PlainRunning,
+		runtime.Suspended: ports.PlainStopped, runtime.UnreapedZombie: ports.PlainExited}[owned.State]
+	runtimeChild := core.ProcessIncarnation{PID: uint64(owned.Incarnation.PID), StartIdentity: owned.Incarnation.Start}
+	if outcome != 0 && owned.Incarnation.PID == child.Process.Pid && owned.Incarnation.Valid() {
+		admit, stop := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
+		err := store.Write(admit, func(tx ports.StoreTx) error {
+			var err error
+			admitted, err = tx.Bindings().AdmitPlainLaunch(ports.PlainAdmission{Expected: *entry.binding, Owner: owner,
+				Runtime: runtimeChild, PlainProgram: plan.plainProgram, Outcome: outcome, ObservedAtMs: uint64(wallClock{}.NowMs())})
+			return err
+		})
+		stop()
+		if err != nil {
+			admitted = nil
+			_ = warn(stderr, "could not commit foreground admission: "+err.Error())
+		}
+	}
+	if admitted != nil {
+		app.refreshRuntimePaneBadge(ctx, root, *admitted)
+	}
+	waited := child.Wait()
+	if admitted != nil && outcome == ports.PlainStopped && child.ProcessState != nil {
+		// Native finish ends a stopped launch through record_launched_exit,
+		// which clears plain_program: the exited admission without one.
+		end, stop := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
+		err := store.Write(end, func(tx ports.StoreTx) error {
+			_, err := tx.Bindings().AdmitPlainLaunch(ports.PlainAdmission{Expected: *admitted, Owner: owner,
+				Runtime: runtimeChild, Outcome: ports.PlainExited, ObservedAtMs: uint64(wallClock{}.NowMs())})
+			return err
+		})
+		stop()
+		if err != nil {
+			_ = warn(stderr, "could not settle the exited runtime; inspect identity status before retrying")
+		}
+		app.refreshRuntimePaneBadge(context.WithoutCancel(ctx), root, *admitted)
+	} else if admitted != nil && outcome == ports.PlainRunning && child.ProcessState != nil {
+		if err := settleForeground(ctx, store, *admitted, ""); err != nil {
+			_ = warn(stderr, "could not settle the exited runtime; inspect identity status before retrying")
+		}
+		app.refreshRuntimePaneBadge(context.WithoutCancel(ctx), root, *admitted)
+	}
+	return process.ForegroundExit(waited)
 }

@@ -24,6 +24,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/home"
+	"github.com/tmt-ninja/tmt/go/internal/invoke"
 	"github.com/tmt-ninja/tmt/go/internal/output"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 )
@@ -53,6 +54,10 @@ type runPlan struct {
 	// autoNameNotice is native run.rs's automatic-name line, printed by the
 	// launch just before it spawns.
 	autoNameNotice string
+	// plain is a command no driver claims (native run.rs claim None);
+	// plainProgram is its admitted plain_program, nil for a basic driver.
+	plain        bool
+	plainProgram *string
 }
 
 func prepareRun(ctx context.Context, root home.Root, inv invocation) (runPlan, *output.Failure) {
@@ -151,6 +156,34 @@ func (app application) runIdentityPreference(ctx context.Context, root home.Root
 	return found, nil
 }
 
+// preparePlainRun is native run.rs for a command no driver claims: a plain
+// program, or a basic driver (opencode, muse, cursor-agent) that runs without
+// a driver session. It runs verbatim; --model and --effort are refused
+// (settings_refused) and so is --channel (channel.rs prepare).
+func preparePlainRun(root home.Root, name core.ValidatedName, executable string, inv invocation) (runPlan, *output.Failure) {
+	if inv.options["model"] != "" || inv.options["effort"] != "" {
+		return runPlan{}, bindingFailure("RESUME_SETTINGS_INVALID",
+			"--model and --effort need a known agent whose driver can apply them; pass other flags after the command instead. No agent was launched.", 1)
+	}
+	if inv.has("channel") {
+		return runPlan{}, bindingFailure("CHANNEL_UNSUPPORTED", "This command has no message channel support.", 1)
+	}
+	dir, err := os.Getwd()
+	if err != nil {
+		return runPlan{}, bindingFailure("RUN_LAUNCH_FAILED", "Could not resolve the working directory. No agent was launched.", 1)
+	}
+	plan := runPlan{binding: bindingSelection{name: name, save: inv.has("save")}, plain: true,
+		command: ports.ProcessSpec{Path: executable, Args: inv.operands[2:], Dir: dir,
+			Env: invoke.OverlayEnv(os.Environ(), []string{home.EnvHome + "=" + root.Dir, "TMT_AGENT=1"})}}
+	// Native admission keeps plain_program only when no descriptor names the
+	// executable's basename.
+	program, nativeExecutables := core.PlainProgramName(inv.operands[1]), drivers.NativeExecutables()
+	if program != nil && !slices.Contains(nativeExecutables[:], *program) {
+		plan.plainProgram = program
+	}
+	return plan, nil
+}
+
 func prepareAgentRun(ctx context.Context, root home.Root, inv invocation) (runPlan, *output.Failure) {
 	if inv.has("channel") {
 		settings, err := loadSettings(root)
@@ -189,8 +222,7 @@ func prepareAgentRun(ctx context.Context, root home.Root, inv invocation) (runPl
 	case "pi", "agy":
 		// These explicit commands are composed below.
 	default:
-		// NOT PORTED (CLI-27): Arbitrary foreground programs and other managed drivers.
-		return runPlan{}, bindingUnavailable("run with an unported agent or plain program")
+		return preparePlainRun(root, name, executable, inv)
 	}
 	dir, err := os.Getwd()
 	if err != nil {
@@ -270,6 +302,11 @@ func (app application) runProvider(ctx context.Context, root home.Root, inv invo
 		return app.runResume(ctx, root, inv, stdout, stderr)
 	}
 	var member *pty.MemberCallerEvidence
+	if inv.options["host"] == "pty" && len(inv.operands) >= 2 && !strings.HasPrefix(inv.operands[1], "-") &&
+		!freshRelaunchable(core.DriverName(filepath.Base(inv.operands[1]))) && executableFound(inv.operands[1]) {
+		// NOT PORTED (CLI-27 pty): A plain program or basic driver in a built-in member.
+		return publish(stdout, stderr, bindingUnavailable("run --host pty with a plain program"), false)
+	}
 	if inv.options["host"] == "pty" && len(inv.operands) >= 1 {
 		var failure *output.Failure
 		member, failure = app.ptyLaunchCaller(ctx, root)
@@ -370,4 +407,10 @@ func (app application) captureCallerWorkspace(ctx context.Context, root home.Roo
 		return
 	}
 	_, _ = workspace.RefreshTmuxCaller(ctx, root, claim.pane.Server, claim.pane.PaneID, os.Getpid(), *commandAt, client)
+}
+
+// executableFound leaves a missing executable to the member's own refusal.
+func executableFound(name string) bool {
+	_, err := exec.LookPath(name)
+	return err == nil
 }
