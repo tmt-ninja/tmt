@@ -196,7 +196,6 @@ import { localTime } from './expiry.js';
 import { text } from './strings.js';
 import {
   FRAME_AUTHOR_COLUMN,
-  FRAME_MARKER_FOOTPRINT,
   FRAME_MARKER_LANE,
   pinnedOutlineFits,
   type StructuredAnnotation,
@@ -2764,11 +2763,7 @@ function OpenPage({
       },
     };
   }, []);
-  // An HTML page's outline is the strip when its 40px fits beside the intact reading column
-  // (#6833), else the compact menu under its bar button. A column of its own beside the page is
-  // never reached since #7026: a wide full page always has the strip's room first, Design pages
-  // draw no HTML outline, and the shell panel and phones are too narrow for the column.
-  const [htmlStripGutter, setHtmlStripGutter] = useState(false);
+  const [htmlOutlineFit, setHtmlOutlineFit] = useState({ strip: false, pin: false });
   const [structuredPinFits, setStructuredPinFits] = useState(false);
   useEffect(() => {
     const node = workspace.current;
@@ -2783,14 +2778,17 @@ function OpenPage({
   useEffect(() => {
     const node = host.current;
     if (!node) return;
-    // The strip takes the frame's end, over the marker lane a framed page leaves empty, so it fits
-    // when the gutter beside the column holds the page's markers and the strip (#7064). Its width is
-    // style.css's `--colab-outline-strip`.
+    // The frame stays full width. The outline only occupies the unused space before its column.
     const measure = () => {
+      const width = node.clientWidth;
       const strip = parseFloat(getComputedStyle(node).getPropertyValue('--colab-outline-strip'));
-      const gutter = (node.clientWidth - FRAME_MARKER_LANE - FRAME_AUTHOR_COLUMN) / 2;
-      setHtmlStripGutter(
-        view.layout === 'column' && gutter + FRAME_MARKER_LANE >= FRAME_MARKER_FOOTPRINT + strip,
+      const gutter = (width - FRAME_MARKER_LANE - FRAME_AUTHOR_COLUMN) / 2;
+      const fit = {
+        strip: view.layout === 'column' && gutter >= strip,
+        pin: view.layout === 'column' && pinnedOutlineFits(width, 'html-column'),
+      };
+      setHtmlOutlineFit((current) =>
+        current.strip === fit.strip && current.pin === fit.pin ? current : fit,
       );
     };
     const observer = new ResizeObserver(measure);
@@ -3987,14 +3985,15 @@ function OpenPage({
               ref={htmlOutline}
               className="html-outline"
               data-theme={pageScheme}
-              data-compact={!(railCollapsed && htmlStripGutter) || undefined}
+              data-compact={!(railCollapsed && htmlOutlineFit.strip) || undefined}
             >
               <PageOutline
                 headings={htmlHeadings}
                 locate={locateHtmlHeading}
                 compact
                 sections={htmlSections}
-                collapsedRail={railCollapsed && htmlStripGutter}
+                collapsedRail={railCollapsed && htmlOutlineFit.strip}
+                inlinePinFits={htmlOutlineFit.pin}
                 waiting={waitingQuestions.size}
               />
             </div>

@@ -190,21 +190,21 @@
   color: var(--tmt-ui-color-blocked);
 }
 
-/* With the wide screen's side menu collapsed (#6833), the outline is a strip at the right edge:
+/* With the wide screen's side menu collapsed (#6833), the outline is a strip at the left edge:
    a short bar per heading (#6953), filled to its section's share in ink, in the blocked tone when
    it is blocked, with a "?" beside it while it waits on the reader (#6997), a thin rule for a plain
    heading, the section being read marked beside it. A pointer over it floats the whole list; the
    panel's pin keeps it open (#6997). */
 .page-outline[data-strip] {
-  align-items: flex-end;
+  align-items: flex-start;
   overflow: visible;
 }
 .page-outline-strip {
   display: flex;
   flex-direction: column;
-  align-items: flex-end;
+  align-items: flex-start;
   box-sizing: border-box;
-  width: 40px;
+  width: var(--colab-outline-strip-width);
   max-height: calc(100dvh - var(--colab-outline-bar-top) - 2 * var(--tmt-ui-space-l));
   padding: 0;
   border: 0;
@@ -215,7 +215,7 @@
 .page-outline-strip-ticks {
   display: flex;
   flex-direction: column;
-  align-items: flex-end;
+  align-items: flex-start;
   gap: 4px;
   box-sizing: border-box;
   width: 100%;
@@ -329,7 +329,7 @@
 .page-outline-float {
   position: absolute;
   top: var(--tmt-ui-space-l);
-  right: 100%;
+  inset-inline-start: 100%;
   display: flex;
   flex-direction: column;
   box-sizing: border-box;
@@ -415,7 +415,7 @@
 }
 .page-outline-bar > .page-outline-ask {
   position: absolute;
-  inset-inline-end: calc(100% + 11px);
+  inset-inline-start: calc(100% + 3px);
   top: 50%;
   transform: translateY(-50%);
 }

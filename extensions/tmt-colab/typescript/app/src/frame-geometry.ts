@@ -174,9 +174,7 @@ export type PinnedOutlineKind = 'structured-shell' | 'structured-embedded' | 'ht
  */
 export function pinnedOutlineMinWidth(kind: PinnedOutlineKind): number {
   if (kind === 'html-column') {
-    return (
-      FRAME_AUTHOR_COLUMN + 2 * (FRAME_MARKER_FOOTPRINT + OUTLINE_PINNED_COLUMN) - FRAME_MARKER_LANE
-    );
+    return FRAME_AUTHOR_COLUMN + FRAME_MARKER_LANE + 2 * OUTLINE_PINNED_COLUMN;
   }
   const trackStart =
     kind === 'structured-shell'
