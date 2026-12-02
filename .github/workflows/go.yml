@@ -365,6 +365,16 @@ jobs:
                   ("test/e2e/workspace-snapshot.e2e.test.ts", "retains the bootstrap after failed linking and leaves existing panes untouched"),
                   ("test/e2e/workspace-snapshot.e2e.test.ts", "retains the bootstrap after fresh pid mismatch and leaves existing panes untouched"),
                   ("test/e2e/workspace-snapshot.e2e.test.ts", "preserves named bytes across capture, refuses changed latest before effects and restores frozen input after replacement"),
+                  ("test/e2e/workspace-snapshot.e2e.test.ts", "retains the pre-crash generation after restart and restores that protected layout by default"),
+                  ("test/e2e/workspace-snapshot.e2e.test.ts", "previews current durable resume state without changing layout, snapshot or identity data"),
+                  ("test/e2e/workspace-snapshot.e2e.test.ts", "captures Unicode topology under C and preserves recovery state on multiline refusal"),
+                  ("test/e2e/workspace-snapshot.e2e.test.ts", "captures linked layouts and exact identities, then reflects committed unbind"),
+                  ("test/e2e/workspace-snapshot.e2e.test.ts", "keeps bytes while disabled and captures events even with interval zero"),
+                  ("test/e2e/workspace-snapshot.e2e.test.ts", "records arbitrary foreground extensions with literal args and excludes an ended owner"),
+                  ("test/e2e/workspace-snapshot.e2e.test.ts", "clears the exact external marker after failed exec and preserves the bound identity"),
+                  ("test/e2e/workspace-snapshot.e2e.test.ts", "captures a manual layout edit only after the configured interval, with zero retaining event-only mode"),
+                  ("test/e2e/workspace-snapshot.e2e.test.ts", "does not trust inherited pane coordinates from a process outside its native ancestry"),
+                  ("test/e2e/workspace-snapshot.e2e.test.ts", "refuses startup after its created shell is replaced and preserves that live process"),
               ],
           }
           project = "/workspace/typescript"
