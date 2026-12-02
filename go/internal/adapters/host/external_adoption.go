@@ -41,6 +41,15 @@ func (a ExternalApprovals) OpenAdoption(ctx context.Context, runner ports.Proces
 	if err != nil {
 		return nil, err
 	}
+	return openExternalAdoption(driver, pane)
+}
+
+// OpenAdoption reuses the elected caller's approved executable and pane.
+func (c *ExternalHookCaller) OpenAdoption() (*ExternalAdoption, error) {
+	return openExternalAdoption(c.driver, c.pane.ID)
+}
+
+func openExternalAdoption(driver *externalDriver, pane string) (*ExternalAdoption, error) {
 	if driver == nil || !driver.grammar.IsPaneID(pane) || !driver.caps.ConditionalPublish ||
 		!driver.supports(driverprotocol.OpPublish) || !driver.supports(driverprotocol.OpClear) ||
 		!driver.supports(driverprotocol.OpServer) || !driver.supports(driverprotocol.OpSnapshot) {

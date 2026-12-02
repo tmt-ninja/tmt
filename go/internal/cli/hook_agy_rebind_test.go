@@ -6,6 +6,7 @@ import (
 	"context"
 	"database/sql"
 	json "encoding/json/v2"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -14,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/tmux"
 	"github.com/tmt-ninja/tmt/go/internal/core"
@@ -291,4 +293,117 @@ func testPrivateAgyRebind(t *testing.T, native string) {
 	waitForPrivateFake(t, ctx, func() (bool, error) {
 		return strings.Contains(server.Run("capture-pane", "-p", "-t", pane.PaneID), "fixture-agy-exit=0\n"), nil
 	})
+}
+
+func TestAgyExternalRememberedRebindCompensation(t *testing.T) {
+	for _, scenario := range []struct {
+		name                                        string
+		publishErr, probeErr                        error
+		drift, replacement, ownMarker, clearRefusal bool
+		probes, clears, reservations                int
+	}{
+		{name: "known refusal"},
+		{name: "unknown publication absent", publishErr: errors.New("publication outcome unknown"), probes: 1},
+		{name: "unknown publication unproved", publishErr: errors.New("publication outcome unknown"), probeErr: errors.New("pane unavailable"), probes: 1, reservations: 1},
+		{name: "driver cleanup unconfirmed", publishErr: process.ErrChildCleanupUnconfirmed, reservations: 1},
+		{name: "unknown publication replaced", publishErr: errors.New("publication outcome unknown"), replacement: true, probes: 1},
+		{name: "activation drift clears only its marker", drift: true, ownMarker: true, probes: 2, clears: 1},
+		{name: "unproved clear retains reservation", publishErr: errors.New("publication outcome unknown"), ownMarker: true, clearRefusal: true, probes: 1, clears: 1, reservations: 1},
+	} {
+		t.Run(scenario.name, func(t *testing.T) {
+			ctx := t.Context()
+			root := storagetest.Seed(t, filepath.Join(t.TempDir(), "state"))
+			store, err := storage.Open(ctx, root)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer store.Close()
+			identity := core.Identity{ID: "11111111-1111-4111-8111-111111111111", Name: "Member", CanonicalName: "member", Lifetime: core.LifetimeSaved}
+			if err := store.Write(ctx, func(tx ports.StoreTx) error { return tx.Identities().Insert(identity, hookNowMs()) }); err != nil {
+				t.Fatal(err)
+			}
+			db, err := sql.Open("sqlite", root.Database)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer db.Close()
+			execute := func(query string, args ...any) {
+				t.Helper()
+				if _, err := db.ExecContext(ctx, query, args...); err != nil {
+					t.Fatal(err)
+				}
+			}
+			execute(`INSERT INTO identity_session_preferences(identity_id,preferred_harness,remembered_harness,runtime_mode,provider_session_id)
+				VALUES (?,'agy','agy','default','exact-session')`, identity.ID)
+			var candidate *core.ResumeSnapshot
+			if err := store.Read(ctx, func(tx ports.StoreTx) error {
+				var err error
+				candidate, err = tx.Bindings().ReadAgyRememberedStart("exact-session")
+				return err
+			}); err != nil || candidate == nil {
+				t.Fatalf("candidate = %+v: %v", candidate, err)
+			}
+			server := core.ServerEvidence{Host: "fake", ID: "22222222-2222-4222-8222-222222222222", Socket: filepath.Join(root.Dir, "fake.sock"), PID: 22, StartTime: "server-start"}
+			claim := callerClaim{pane: ports.PaneRef{Server: server.Socket, PaneID: "fake-1"}, server: server,
+				process: core.ProcessIncarnation{PID: 23, StartIdentity: "pane-start"}}
+			const replacementID = core.BindingID("33333333-3333-4333-8333-333333333333")
+			var marker *core.BindingMarker
+			var probes, clears, publishes int
+			endpoint := bindingPublication{
+				publish: func(_ context.Context, binding core.Binding, identity core.Identity) (bool, error) {
+					publishes++
+					if scenario.ownMarker || scenario.replacement {
+						current := binding.Marker(identity)
+						marker = &current
+						if scenario.replacement {
+							marker.BindingID = replacementID
+						}
+					}
+					if scenario.drift {
+						execute("UPDATE identity_session_preferences SET provider_session_id='new-selection'")
+					}
+					return scenario.drift, scenario.publishErr
+				},
+				probe: func(context.Context, core.Binding) (core.EndpointProbe, error) {
+					probes++
+					return core.EndpointProbe{State: core.EndpointProbeLive, Server: server, Panes: []core.PaneObservation{
+						{ID: claim.pane.PaneID, PID: claim.process.PID, Incarnation: &claim.process.StartIdentity, Marker: marker},
+					}}, scenario.probeErr
+				},
+				clear: func(_ context.Context, binding core.Binding, identity core.Identity) (bool, error) {
+					clears++
+					if marker == nil || *marker != binding.Marker(identity) {
+						t.Fatalf("clear was not scoped to the exact marker: %+v", marker)
+					}
+					if scenario.clearRefusal {
+						return false, nil
+					}
+					marker = nil
+					return true, nil
+				},
+			}
+			binder := newBindingCLI(store, nil)
+			if probe := binder.bindAgyRememberedPane(ctx, root, claim, candidate, endpoint); probe != nil {
+				t.Fatalf("failed publication activated: %+v", probe)
+			}
+			var bindings, reservations int
+			var remembered string
+			if err := db.QueryRowContext(ctx, `SELECT (SELECT count(*) FROM bindings),
+				(SELECT count(*) FROM binding_reservations),provider_session_id FROM identity_session_preferences`).
+				Scan(&bindings, &reservations, &remembered); err != nil {
+				t.Fatal(err)
+			}
+			wantSession := "exact-session"
+			if scenario.drift {
+				wantSession = "new-selection"
+			}
+			if bindings != 0 || reservations != scenario.reservations || remembered != wantSession ||
+				probes != scenario.probes || clears != scenario.clears || publishes != 1 {
+				t.Fatalf("bindings=%d reservations=%d remembered=%q publication=%d/%d/%d", bindings, reservations, remembered, publishes, probes, clears)
+			}
+			if scenario.replacement && (marker == nil || marker.BindingID != replacementID) {
+				t.Fatalf("replacement marker changed: %+v", marker)
+			}
+		})
+	}
 }

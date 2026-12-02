@@ -279,6 +279,16 @@ func ProbeExternalBinding(ctx context.Context, root home.Root, runner ports.Proc
 	return driver.observePanes(ctx, binding.Server, []string{binding.PaneID})
 }
 
+// ProbeExternalBindingForRebind distinguishes a scoped absence from a
+// returned pane whose process start could not be verified.
+func ProbeExternalBindingForRebind(ctx context.Context, root home.Root, runner ports.Process, binding core.Binding) (core.EndpointProbe, error) {
+	driver, err := externalBindingDriver(ctx, root, runner, binding, driverprotocol.OpSnapshot)
+	if err != nil {
+		return core.EndpointProbe{}, err
+	}
+	return driver.observeScopedPanes(ctx, binding.Server, []string{binding.PaneID}, nil, true)
+}
+
 // ClearExternalBinding retires only the recorded marker via the host CAS.
 func ClearExternalBinding(ctx context.Context, root home.Root, runner ports.Process, binding core.Binding) error {
 	driver, err := externalBindingDriver(ctx, root, runner, binding, driverprotocol.OpClear)
@@ -305,6 +315,10 @@ func externalBindingDriver(ctx context.Context, root home.Root, runner ports.Pro
 }
 
 func (d *externalDriver) observePanesWithDirectory(ctx context.Context, server core.ServerEvidence, panes []string, cwd *string) (core.EndpointProbe, error) {
+	return d.observeScopedPanes(ctx, server, panes, cwd, false)
+}
+
+func (d *externalDriver) observeScopedPanes(ctx context.Context, server core.ServerEvidence, panes []string, cwd *string, requireStarts bool) (core.EndpointProbe, error) {
 	// Native external/session.rs::observe uses a scoped snapshot and local
 	// process starts. The driver's own server tokens are not evidence.
 	result := core.EndpointProbe{Server: server}
@@ -332,6 +346,9 @@ func (d *externalDriver) observePanesWithDirectory(ctx context.Context, server c
 		start := starts[int(pane.PanePID)]
 		delete(starts, int(pane.PanePID))
 		if !start.Valid() {
+			if requireStarts {
+				return core.EndpointProbe{}, ErrExternalFocusChanged
+			}
 			continue
 		}
 		if cwd != nil && len(panes) == 1 && pane.ID == panes[0] && pane.Cwd != nil {

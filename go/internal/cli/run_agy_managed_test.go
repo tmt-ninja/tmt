@@ -25,6 +25,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/tmux"
 	"github.com/tmt-ninja/tmt/go/internal/core"
+	"github.com/tmt-ninja/tmt/go/internal/driverprotocol"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
@@ -74,23 +75,40 @@ func TestIndependentAgyPTYRememberedRebindMatchesNative(t *testing.T) {
 }
 
 func TestIndependentAgyExternalStartupMatchesNative(t *testing.T) {
+	checkAgyExternalFixtures(t, false)
+}
+
+func TestIndependentAgyExternalRebindMatchesNative(t *testing.T) {
+	checkAgyExternalFixtures(t, true)
+}
+
+func checkAgyExternalFixtures(t *testing.T, rebind bool) {
+	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
 	defer cancel()
 	binaries := t.TempDir()
 	executable, fake := filepath.Join(binaries, flavor.Binary), filepath.Join(binaries, "agy")
 	buildPrivateFixture(t, ctx, executable, "../../cmd/tmt-go")
 	buildPrivateFixture(t, ctx, fake, "../../test/fixtures/fakeprovider")
-	t.Run("Go", func(t *testing.T) { checkAgyExternalStartup(t, ctx, executable, fake) })
+	run := func(t *testing.T, binary string) {
+		if rebind {
+			t.Run("child", func(t *testing.T) { checkAgyExternalStartup(t, ctx, binary, fake, true, false) })
+			t.Run("pane", func(t *testing.T) { checkAgyExternalStartup(t, ctx, binary, fake, true, true) })
+			return
+		}
+		checkAgyExternalStartup(t, ctx, binary, fake, false, false)
+	}
+	t.Run("Go", func(t *testing.T) { run(t, executable) })
 	t.Run("Rust", func(t *testing.T) {
 		native := os.Getenv("TMT_GO_PARITY_NATIVE")
 		if !flavor.NativeCompatible || native == "" {
 			t.Skip("nativecompat and configured native oracle required")
 		}
-		checkAgyExternalStartup(t, ctx, native, fake)
+		run(t, native)
 	})
 }
 
-func checkAgyExternalStartup(t *testing.T, ctx context.Context, executable, fake string) {
+func checkAgyExternalStartup(t *testing.T, ctx context.Context, executable, fake string, rebind, execPane bool) {
 	t.Helper()
 	world := t.TempDir()
 	root := storagetest.Seed(t, filepath.Join(world, "state"))
@@ -104,13 +122,17 @@ func checkAgyExternalStartup(t *testing.T, ctx context.Context, executable, fake
 		"PATH="+filepath.Dir(fake)+":"+clitest.ToolPath, "TMT_EXECUTABLE="+executable,
 		"TMT_GO_AGY_DIGEST_FIXTURE="+world, "TMT_GO_AGY_SPLIT_HOOK_OUTPUT=1", "TMT_GO_AGY_OFFCHAIN_TMUX="+other,
 		"ANTIGRAVITY_APP_DATA_DIR="+filepath.Join(world, "agy-home"))
+	command := `/bin/stty -echo && "$1"; status=$?; exit "$status"`
+	if execPane {
+		command = `/bin/stty -echo && exec "$1"`
+	}
 	ref, err := tmuxClient.Launch(ctx, ports.LaunchSpec{Server: server.Socket, Session: "t", Window: "external-agy", Dir: world,
-		Command: ports.ProcessSpec{Path: "/bin/sh", Args: []string{"-c", `/bin/stty -echo && "$1"; status=$?; exit "$status"`, "agy-fixture", fake},
+		Command: ports.ProcessSpec{Path: "/bin/sh", Args: []string{"-c", command, "agy-fixture", fake},
 			Env: clitest.RequireEnvironment(t, env)}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	read := func(name string) string {
+	readRaw := func(name string) string {
 		var body []byte
 		waitForPrivateFake(t, ctx, func() (bool, error) {
 			var err error
@@ -120,8 +142,9 @@ func checkAgyExternalStartup(t *testing.T, ctx context.Context, executable, fake
 			}
 			return err == nil, err
 		})
-		return strings.TrimSpace(string(body))
+		return string(body)
 	}
+	read := func(name string) string { return strings.TrimSpace(readRaw(name)) }
 	var pid int
 	if _, err := fmt.Sscan(read("provider-ready"), &pid); err != nil {
 		t.Fatal(err)
@@ -131,7 +154,7 @@ func checkAgyExternalStartup(t *testing.T, ctx context.Context, executable, fake
 	}
 	tmuxProbe, err := tmuxClient.ProbeBinding(ctx, ref)
 	tmuxPane := bindingPane(tmuxProbe, ref)
-	if err != nil || tmuxPane == nil || tmuxPane.PID == uint64(pid) {
+	if err != nil || tmuxPane == nil || (tmuxPane.PID == uint64(pid)) != execPane {
 		t.Fatalf("private external fixture pane = %+v, %v", tmuxProbe, err)
 	}
 	observer := runtime.Observer{Process: process.Runner{}}
@@ -197,12 +220,48 @@ func checkAgyExternalStartup(t *testing.T, ctx context.Context, executable, fake
 			t.Fatal(err)
 		}
 	}
+	defer func() {
+		child, err := observer.Observe(ctx, pid)
+		if err != nil || child.State != runtime.Alive || !child.Incarnation.Valid() {
+			t.Fatalf("private fake = %+v, %v", child, err)
+		}
+		server.Run("send-keys", "-t", ref.PaneID, "-l", "quit")
+		server.Run("send-keys", "-t", ref.PaneID, "Enter")
+		waitForPrivateFake(t, ctx, func() (bool, error) {
+			current, err := observer.Observe(ctx, pid)
+			return current.Match(child.Incarnation) == runtime.Gone, err
+		})
+	}()
 	const script = `#!/bin/sh
 set -eu
 for op do :; done
 d=$(dirname "$0")
-cat >/dev/null
+request=$(cat)
 printf '%s\n' "$op" >> "$d/calls"
+if [ -f "$d/rebind" ]; then
+  case "$op" in
+  snapshot)
+    case "$request" in
+      *'"fake-2"'*) cat "$d/snapshot-old"; exit ;;
+    esac
+    sed "s|__MARKER__|$(cat "$d/marker")|" "$d/snapshot"
+    exit ;;
+  publish)
+    case "$request" in
+      *'"expectedBindingId":""'*) ;;
+      *) exit 11 ;;
+    esac
+    if [ "$(cat "$d/marker")" != null ] || [ -f "$d/refuse-publish" ]; then
+      printf '%s\n' '{"error":{"code":"refused","message":"fixture refuses publication"}}'
+      exit
+    fi
+    marker=$(printf '%s' "$request" | sed -n 's/.*"marker":\({[^}]*}\).*/\1/p')
+    test -n "$marker"
+    printf '%s' "$marker" > "$d/marker"
+    printf '%s\n' '{"ok":{}}'
+    exit ;;
+  esac
+fi
 cat "$d/$op"
 `
 	for _, driver := range []struct{ name, target, env string }{{"fake", "f{n}", "FIXTURE_AGY_EXTERNAL"}, {"other", "o{n}", "FIXTURE_AGY_OTHER"}} {
@@ -210,7 +269,7 @@ cat "$d/$op"
 		if err := os.WriteFile(path, []byte(script), 0700); err != nil {
 			t.Fatal(err)
 		}
-		writeFile("capabilities", fmt.Sprintf(`{"ok":{"protocols":[1],"kind":"host","name":%q,"version":"0.0.0-test","ops":["caller","server","snapshot","publish","clear"],"paneId":{"prefix":%q},"target":%q,"callerEnv":[%q]}}`,
+		writeFile("capabilities", fmt.Sprintf(`{"ok":{"protocols":[1],"kind":"host","name":%q,"version":"0.0.0-test","ops":["caller","server","snapshot","publish","clear"],"paneId":{"prefix":%q},"target":%q,"callerEnv":[%q],"conditionalPublish":true}}`,
 			driver.name, driver.name+"-", driver.target, driver.env))
 		result, err := clitest.RunSpec(ctx, ports.ProcessSpec{Path: executable, Args: []string{"driver", "install", path, "--yes"},
 			Env: env, Dir: world, Timeout: 5 * time.Second, MaxOut: 4096})
@@ -226,6 +285,29 @@ cat "$d/$op"
 	}
 	marker := fmt.Sprintf(`{"name":"External","canonicalName":"external","identityId":%q,"bindingId":%q,"serverId":%q,"panePid":%d}`,
 		ext.ID, externalBinding.ID, serverID, tmuxPane.PID)
+	call := func(stage string) (string, string) {
+		t.Helper()
+		writeFile("calls", "")
+		server.Run("send-keys", "-t", ref.PaneID, "-l", stage)
+		server.Run("send-keys", "-t", ref.PaneID, "Enter")
+		out, diagnostic := read(stage), readRaw(stage+"-stderr")
+		for _, suffix := range []string{"", "-stderr"} {
+			if err := os.Remove(filepath.Join(world, stage+suffix)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return out, diagnostic
+	}
+	if rebind {
+		oldRef := ports.PaneRef{Server: ref.Server, PaneID: other}
+		oldProbe, err := tmuxClient.ProbeBinding(ctx, oldRef)
+		oldPane := bindingPane(oldProbe, oldRef)
+		if err != nil || oldPane == nil {
+			t.Fatalf("private prior shell = %+v: %v", oldProbe, err)
+		}
+		checkAgyExternalRebind(t, ctx, db, world, externalBinding, *oldPane, pid, execPane, hostCaller, marker, snapshot, writeFile, read, call, write, row)
+		return
+	}
 	for _, scenario := range []struct {
 		name, stage, caller, calls                     string
 		winner                                         core.IdentityID
@@ -262,17 +344,9 @@ cat "$d/$op"
 				expectedMarker = strings.Replace(marker, string(externalBinding.ID), string(tmuxBinding.ID), 1)
 			}
 			writeFile("snapshot", snapshot(panePID, expectedMarker))
-			writeFile("calls", "")
-			server.Run("send-keys", "-t", ref.PaneID, "-l", scenario.stage)
-			server.Run("send-keys", "-t", ref.PaneID, "Enter")
-			out, diagnostic := read(scenario.stage), read(scenario.stage+"-stderr")
+			out, diagnostic := call(scenario.stage)
 			if got := read("calls"); got != scenario.calls {
 				t.Fatalf("external ops %q, want %q", got, scenario.calls)
-			}
-			for _, suffix := range []string{"", "-stderr"} {
-				if err := os.Remove(filepath.Join(world, scenario.stage+suffix)); err != nil {
-					t.Fatal(err)
-				}
 			}
 			got := row(`SELECT COALESCE(group_concat(identity_id || ':' || provider_session_id),'') FROM identity_session_preferences`)
 			if scenario.winner == "" {
@@ -327,16 +401,132 @@ cat "$d/$op"
 			t.Fatalf("cleanup failure: %v, %d driver calls, %d tmux probes", failure, callerOps, probes)
 		}
 	})
-	child, err := observer.Observe(ctx, pid)
-	if err != nil || child.State != runtime.Alive || !child.Incarnation.Valid() {
-		t.Fatalf("private fake = %+v, %v", child, err)
+
+}
+
+func checkAgyExternalRebind(t *testing.T, ctx context.Context, db *sql.DB, world string, target core.Binding, old core.PaneObservation,
+	pid int, execPane bool, hostCaller, marker string, snapshot func(uint64, string) string, writeFile func(string, string),
+	read func(string) string, call func(string) (string, string), write func(string, ...any), row func(string, ...any) string,
+) {
+	t.Helper()
+	write("DELETE FROM bindings WHERE identity_id<>?", target.IdentityID)
+	writeFile("rebind", "")
+	writeFile("caller", hostCaller)
+	writeFile("snapshot", snapshot(target.PanePID, "__MARKER__"))
+	oldMarker := strings.ReplaceAll(marker, fmt.Sprintf(`"panePid":%d`, target.PanePID), fmt.Sprintf(`"panePid":%d`, old.PID))
+	oldSnapshot := strings.NewReplacer("fake-1", "fake-2", `"f1"`, `"f2"`).Replace(snapshot(old.PID, oldMarker))
+	for _, scenario := range []struct {
+		name, stage, previous                          string
+		remembered, registered, marked, refused, admit bool
+	}{
+		{name: "no candidate", stage: "external-hook-alone", registered: true},
+		{name: "unregistered", stage: "external-hook-alone", remembered: true},
+		{name: "marked", stage: "external-hook-alone", remembered: true, registered: true, marked: true},
+		{name: "active prior", stage: "external-hook-alone", remembered: true, registered: true, previous: "active"},
+		{name: "inconclusive prior", stage: "external-hook-alone", remembered: true, registered: true, previous: "unknown"},
+		{name: "conditional refusal", stage: "external-hook-alone", remembered: true, registered: true, refused: true},
+		{name: "proved lost prior", stage: "external-hook-nearer", remembered: true, registered: true, previous: "lost", admit: true},
+		{name: "no prior", stage: "external-hook-alone", remembered: true, registered: true, admit: true},
+	} {
+		t.Run(scenario.name, func(t *testing.T) {
+			write("DELETE FROM bindings WHERE identity_id=?", target.IdentityID)
+			write("DELETE FROM identity_session_preferences")
+			if scenario.remembered {
+				write(`INSERT INTO identity_session_preferences(identity_id,preferred_harness,remembered_harness,runtime_mode,provider_session_id)
+					VALUES (?,'agy','agy','default','agy-fixture-session')`, target.IdentityID)
+			}
+			if scenario.previous != "" {
+				write(`INSERT INTO bindings(id,identity_id,transport,pane_id,server_id,socket_path,server_pid,server_start_time,pane_pid,pane_incarnation,
+					bound_at,last_verified_at) VALUES (?,?,'fake','fake-2',?,?,?,?,?,?,'2100','2100')`,
+					target.ID, target.IdentityID, target.Server.ID, target.Server.Socket, target.Server.PID, target.Server.StartTime, old.PID, *old.Incarnation)
+			}
+			switch scenario.previous {
+			case "active":
+				writeFile("snapshot-old", oldSnapshot)
+			case "unknown":
+				writeFile("snapshot-old", `{"error":{"code":"failed","message":"fixture cannot inspect prior"}}`)
+			default:
+				writeFile("snapshot-old", `{"ok":{"panes":[]}}`)
+			}
+			if !scenario.registered {
+				write("DELETE FROM host_servers WHERE server_id=?", target.Server.ID)
+			}
+			expectedMarker := "null"
+			if scenario.marked {
+				expectedMarker = marker
+			}
+			writeFile("marker", expectedMarker)
+			knownRefusal := filepath.Join(world, "refuse-publish")
+			if scenario.refused {
+				writeFile("refuse-publish", "")
+				defer func() {
+					if err := os.Remove(knownRefusal); err != nil {
+						t.Error(err)
+					}
+				}()
+			}
+			since := hookNowMs()
+			out, diagnostic := call(scenario.stage)
+			ops := strings.Fields(read("calls"))
+			publishes := 0
+			for _, op := range ops {
+				if op == "publish" {
+					publishes++
+				}
+				if op == "name-agent" || op == "clear" {
+					t.Fatalf("unexpected operation %s in %v", op, ops)
+				}
+			}
+			wantPublish := 0
+			if scenario.admit || scenario.refused {
+				wantPublish = 1
+			}
+			if publishes != wantPublish || row("SELECT count(*) FROM binding_reservations") != "0" {
+				t.Fatalf("rebind publication count or reservation: %v", ops)
+			}
+			bound := row(`SELECT COALESCE((SELECT pane_id FROM bindings WHERE identity_id=?),'')`, target.IdentityID)
+			if scenario.admit {
+				var published driverprotocol.Marker
+				if err := json.Unmarshal([]byte(read("marker")), &published); err != nil || !core.ValidUUID(published.BindingID) ||
+					published.BindingID == string(target.ID) || published.ServerID != target.Server.ID ||
+					published.PanePID != target.PanePID || published.IdentityID != string(target.IdentityID) || bound != "fake-1" ||
+					row("SELECT id FROM bindings WHERE identity_id=?", target.IdentityID) != published.BindingID {
+					t.Fatalf("remembered rebind bound=%q published=%+v err=%v", bound, published, err)
+				}
+				if execPane {
+					assertAgyStartRefusal(t, ctx, db, diagnostic, "pane_process", since)
+					if out != "{}" || row("SELECT runtime_pid IS NULL AND observed_provider_session_id IS NULL FROM bindings WHERE identity_id=?", target.IdentityID) != "1" {
+						t.Fatalf("pane callback learned before refusal: %q", out)
+					}
+				} else if !strings.Contains(out, string(target.IdentityID)) || diagnostic != "" ||
+					row("SELECT count(*) FROM bindings WHERE identity_id=? AND runtime_pid=? AND last_transition='started' AND observed_provider_session_id='agy-fixture-session'", target.IdentityID, pid) != "1" {
+					t.Fatalf("child callback lacked exact admission: %q %q", out, diagnostic)
+				}
+			} else {
+				wantPane := ""
+				if scenario.previous != "" {
+					wantPane = "fake-2"
+				}
+				if bound != wantPane || read("marker") != expectedMarker {
+					t.Fatalf("refused rebind changed binding %q or marker %q", bound, read("marker"))
+				}
+				if scenario.registered && !scenario.marked {
+					if !strings.Contains(out, unboundContextHint) {
+						t.Fatalf("unmarked native hint = %q (%q)", out, diagnostic)
+					}
+				} else if out != "{}" {
+					t.Fatalf("refused startup returned %q", out)
+				}
+			}
+			if !scenario.registered {
+				if row("SELECT count(*) FROM host_servers") != "0" {
+					t.Fatal("rebind provisioned a server")
+				}
+				write("INSERT INTO host_servers(server_id,host,socket_path,server_pid,server_start_time,first_seen_at_ms) VALUES (?,'fake',?,?,?,?)",
+					target.Server.ID, target.Server.Socket, target.Server.PID, target.Server.StartTime, hookNowMs())
+			}
+		})
 	}
-	server.Run("send-keys", "-t", ref.PaneID, "-l", "quit")
-	server.Run("send-keys", "-t", ref.PaneID, "Enter")
-	waitForPrivateFake(t, ctx, func() (bool, error) {
-		current, err := observer.Observe(ctx, pid)
-		return current.Match(child.Incarnation) == runtime.Gone, err
-	})
 }
 
 func TestIndependentAgyPTYNestedStartupMatchesNative(t *testing.T) {

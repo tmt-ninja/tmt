@@ -2119,8 +2119,17 @@ remove or keep (lead final gap review).
   recorded server UUID, pane incarnation and binding marker.
   `TestIndependentAgyExternalStartupMatchesNative` checks both winners,
   locator classification, driver call order, failure without fallback,
-  and the unregistered, changed and unmarked cases. External rebind and
-  other callbacks still need separate host-proof wiring.
+  and the unregistered, changed and unmarked cases. Unmarked external
+  remembered rebind uses the existing registered UUID, conditional
+  empty-marker publication, exact prior-attachment loss and the same
+  reserve/activate transaction as PTY. Go detaches a proved-lost prior
+  binding on activation. Native reconciles before publication, so its
+  reconciliation writes on failed rebind remain a parity gap.
+  Inconclusive publication keeps the reservation until exact compensation
+  can confirm the marker is absent or clear the invocation's binding ID.
+  `TestIndependentAgyExternalRebindMatchesNative` pins the provider proof,
+  bound child and pane-before-refusal ordering and prior-attachment cases.
+  External prompt, tool and Stop still need separate host-proof wiring.
   A named unowned PTY runtime with the exact current Agy/default session
   now accepts a model refresh for the same key. The already-admitted pane
   process qualifies with the exact start, per native `refused_start`.
@@ -2131,6 +2140,10 @@ remove or keep (lead final gap review).
   their preservation on refresh. The binding/preference and rollback
   tests cover both tmux and PTY. Keep Digest in CLI-49f and consented
   transcript/usage in CLI-29c.
+- [ ] `CLI-29b1`. External remembered rebind with legacy drivers.
+  Native `host/external/session.rs::publish_if` publishes unconditionally
+  for drivers without `conditionalPublish`. Go refuses before publication
+  until this path is ported. This is a stricter-than-native parity gap.
 - [ ] `CLI-29c`. Agy Stop transcript fallback and usage observations.
   Port the consented bounded transcript and usage-coordinates handoff for
   ordinary and BeforeDigest capture. Reuse GO1-43's queued usage worker.

@@ -60,7 +60,7 @@ func (app application) runAgyHook(ctx context.Context, root home.Root, body []by
 		return hookReport{}
 	}
 	independentStart := launch == nil && !isPrompt && !isStop && !isTool
-	claim, probe, member, failure := app.observeAgyCaller(ctx, root, independentStart, launch == nil)
+	caller, probe, failure := app.observeAgyCaller(ctx, root, independentStart, launch == nil)
 	if failure != nil {
 		return hookReport{}
 	}
@@ -78,7 +78,7 @@ func (app application) runAgyHook(ctx context.Context, root home.Root, body []by
 		app.drainProviderSnapshot(ctx, root, store)
 	}
 
-	endpoint := core.EndpointKey{Host: probe.Server.Host, ServerID: probe.Server.ID, PaneID: claim.pane.PaneID}
+	endpoint := core.EndpointKey{Host: probe.Server.Host, ServerID: probe.Server.ID, PaneID: caller.pane.PaneID}
 	target, identity, err := readAgyHookTarget(ctx, store, endpoint)
 	if err != nil {
 		return hookReport{}
@@ -87,8 +87,8 @@ func (app application) runAgyHook(ctx context.Context, root home.Root, body []by
 	callerPID := os.Getpid()
 	var original runtime.Incarnation
 	if target == nil && independentStart {
-		pane := bindingPane(probe, claim.pane)
-		if member != nil && len(probe.Panes) == 1 {
+		pane := bindingPane(probe, caller.pane)
+		if (caller.member != nil || caller.external != nil) && len(probe.Panes) == 1 {
 			pane = &probe.Panes[0]
 		}
 		if pane == nil || pane.Marker != nil {
@@ -98,7 +98,7 @@ func (app application) runAgyHook(ctx context.Context, root home.Root, body []by
 		if err != nil || !original.Valid() {
 			return hookReport{}
 		}
-		bound := app.bindAgyRememberedStart(ctx, root, store, claim, probe, *pane, member, startup.Session)
+		bound := app.bindAgyRememberedStart(ctx, root, store, caller, probe, *pane, startup.Session)
 		if bound == nil {
 			text := unboundContextHint + "\n"
 			return hookReport{context: encodeAgyContext("systemMessage", map[string]string{"systemMessage": text}, text)}
@@ -286,11 +286,17 @@ func (app application) runAgyHook(ctx context.Context, root home.Root, body []by
 	return hookReport{context: encodeAgyContext("systemMessage", map[string]string{"systemMessage": text}, text)}
 }
 
+type agyCaller struct {
+	callerClaim
+	member   *pty.MemberCallerEvidence
+	external *host.ExternalHookCaller
+}
+
 // observeAgyCaller mirrors native observed_hook_pane for a supported PTY
 // callback. A mixed locator may select only a conclusively proved owner.
-func (app application) observeAgyCaller(ctx context.Context, root home.Root, allowUnmarked, requireRecorded bool) (callerClaim, core.EndpointProbe, *pty.MemberCallerEvidence, *output.Failure) {
+func (app application) observeAgyCaller(ctx context.Context, root home.Root, allowUnmarked, requireRecorded bool) (agyCaller, core.EndpointProbe, *output.Failure) {
 	if app.caller.lookup == nil {
-		return callerClaim{}, core.EndpointProbe{}, nil, identityRequired()
+		return agyCaller{}, core.EndpointProbe{}, identityRequired()
 	}
 	id, idSet := app.caller.lookup("TMT_PTY_PANE")
 	socket, socketSet := app.caller.lookup("TMT_PTY_SOCKET")
@@ -299,38 +305,37 @@ func (app application) observeAgyCaller(ctx context.Context, root home.Root, all
 	approvals := host.ReadExternalApprovals(root)
 	name, unambiguous := approvals.HookCallerName(app.caller.lookup)
 	if !unambiguous || name != "" && (id != "" || socket != "" || !allowUnmarked) {
-		return callerClaim{}, core.EndpointProbe{}, nil, callerPaneMissing()
+		return agyCaller{}, core.EndpointProbe{}, callerPaneMissing()
 	}
 	if name != "" {
-		claim, probe, failure := app.observeExternalAgyStartup(ctx, root, approvals, name, tmuxSocket, tmuxPane)
-		return claim, probe, nil, failure
+		return app.observeExternalAgyStartup(ctx, root, approvals, name, tmuxSocket, tmuxPane)
 	}
 	if !idSet && !socketSet {
 		claim, probe, failure := app.caller.observeHook(ctx)
 		if failure == nil && probe.Server.Host != "tmux" {
-			return callerClaim{}, core.EndpointProbe{}, nil, callerPaneMissing()
+			return agyCaller{}, core.EndpointProbe{}, callerPaneMissing()
 		}
-		return claim, probe, nil, failure
+		return agyCaller{callerClaim: claim}, probe, failure
 	}
 	if id == "" || socket == "" {
-		return callerClaim{}, core.EndpointProbe{}, nil, callerPaneMissing()
+		return agyCaller{}, core.EndpointProbe{}, callerPaneMissing()
 	}
 	if tmuxSocket != "" || tmuxPane != "" {
 		if !allowUnmarked {
-			return callerClaim{}, core.EndpointProbe{}, nil, callerPaneMissing()
+			return agyCaller{}, core.EndpointProbe{}, callerPaneMissing()
 		}
 		claim, probe, failure := app.observeNestedAgyStartup(ctx, root, id, socket, tmuxSocket, tmuxPane, pty.ObservePane)
-		return claim, probe, nil, failure
+		return agyCaller{callerClaim: claim}, probe, failure
 	}
 	member, err := pty.ObserveMemberCaller(ctx, root, id, socket, os.Getpid())
 	if err != nil || member == nil || member.Relaunching || member.Marker == nil && !allowUnmarked {
-		return callerClaim{}, core.EndpointProbe{}, nil, callerPaneMissing()
+		return agyCaller{}, core.EndpointProbe{}, callerPaneMissing()
 	}
 	claim, probe, failure := agyPTYCallerProbe(ctx, root, pty.PaneEvidence{
 		Socket: member.Socket, PaneID: member.PaneID, Supervisor: member.Supervisor,
 		Pane: member.Program, Running: true, Marker: member.Marker,
 	}, requireRecorded)
-	return claim, probe, member, failure
+	return agyCaller{callerClaim: claim, member: member}, probe, failure
 }
 
 // observeNestedAgyStartup implements native host/nested.rs for a bound
@@ -378,9 +383,9 @@ func (app application) observeNestedAgyStartup(ctx context.Context, root home.Ro
 
 func (app application) observeExternalAgyStartup(ctx context.Context, root home.Root, approvals host.ExternalApprovals,
 	name, tmuxSocket, tmuxPane string,
-) (callerClaim, core.EndpointProbe, *output.Failure) {
-	refused := func() (callerClaim, core.EndpointProbe, *output.Failure) {
-		return callerClaim{}, core.EndpointProbe{}, callerPaneMissing()
+) (agyCaller, core.EndpointProbe, *output.Failure) {
+	refused := func() (agyCaller, core.EndpointProbe, *output.Failure) {
+		return agyCaller{}, core.EndpointProbe{}, callerPaneMissing()
 	}
 	nested := tmuxSocket != "" || tmuxPane != ""
 	var claim callerClaim
@@ -423,7 +428,8 @@ func (app application) observeExternalAgyStartup(ctx context.Context, root home.
 		return refused()
 	}
 	if !externalWins {
-		return app.probeNestedAgyTmux(ctx, claim)
+		claim, probe, failure := app.probeNestedAgyTmux(ctx, claim)
+		return agyCaller{callerClaim: claim}, probe, failure
 	}
 	server, err := caller.ResolveServer(ctx)
 	if err != nil {
@@ -439,10 +445,11 @@ func (app application) observeExternalAgyStartup(ctx context.Context, root home.
 		return refused()
 	}
 	pane := probe.Panes[0]
-	if pane.PID != shell.PID || pane.Incarnation == nil || *pane.Incarnation != shell.StartIdentity || pane.Marker == nil {
+	if pane.PID != shell.PID || pane.Incarnation == nil || *pane.Incarnation != shell.StartIdentity {
 		return refused()
 	}
-	return callerClaim{pane: ports.PaneRef{Server: server.Socket, PaneID: pane.ID}}, probe, nil
+	claim = callerClaim{pane: ports.PaneRef{Server: server.Socket, PaneID: pane.ID}}
+	return agyCaller{callerClaim: claim, external: caller}, probe, nil
 }
 
 func (app application) pinNestedAgyTmux(ctx context.Context, claim callerClaim) (callerClaim, bool) {
@@ -838,8 +845,8 @@ func recordAgyToolActivity(ctx context.Context, store ports.Store, target ports.
 // bindAgyRememberedStart supplies only the exact identity choice and frozen
 // pane to the existing reservation/publish/activate binder. It cannot
 // provision a root or replace a marker found after the initial proof.
-func (app application) bindAgyRememberedStart(ctx context.Context, root home.Root, store ports.Store, claim callerClaim,
-	probe core.EndpointProbe, pane core.PaneObservation, member *pty.MemberCallerEvidence, session string,
+func (app application) bindAgyRememberedStart(ctx context.Context, root home.Root, store ports.Store, caller agyCaller,
+	probe core.EndpointProbe, pane core.PaneObservation, session string,
 ) *core.EndpointProbe {
 	var candidate *core.ResumeSnapshot
 	err := store.Read(ctx, func(tx ports.StoreTx) error {
@@ -852,12 +859,31 @@ func (app application) bindAgyRememberedStart(ctx context.Context, root home.Roo
 		return nil
 	}
 	// Freeze the verified server and pane incarnation for every binder probe.
+	claim := caller.callerClaim
 	claim.server = probe.Server
 	claim.process = core.ProcessIncarnation{PID: pane.PID, StartIdentity: *pane.Incarnation}
 	binder := newBindingCLI(store, app.caller.lookup)
 	binder.root = root
-	if member != nil {
-		return binder.bindAgyRememberedPTY(ctx, root, claim, *member, candidate)
+	if caller.external != nil {
+		adoption, err := caller.external.OpenAdoption()
+		if err != nil {
+			return nil
+		}
+		return binder.bindAgyRememberedPane(ctx, root, claim, candidate,
+			bindingPublication{adoption.PublishBinding, adoption.ProbeBinding, adoption.ClearBinding})
+	}
+	if member := caller.member; member != nil {
+		return binder.bindAgyRememberedPane(ctx, root, claim, candidate, bindingPublication{
+			publish: func(ctx context.Context, binding core.Binding, identity core.Identity) (bool, error) {
+				return member.PublishBinding(ctx, root, binding, identity, nil)
+			},
+			probe: func(ctx context.Context, binding core.Binding) (core.EndpointProbe, error) {
+				return observePTYBinding(ctx, root, binding)
+			},
+			clear: func(ctx context.Context, binding core.Binding, _ core.Identity) (bool, error) {
+				return member.ClearBinding(ctx, root, binding)
+			},
+		})
 	}
 	entry, failure := binder.bind(ctx, claim.pane, claim, bindingSelection{id: candidate.Identity.ID, agyStart: candidate})
 	if failure != nil || entry.identity == nil || entry.binding == nil || entry.identity.ID != candidate.Identity.ID {
@@ -871,38 +897,36 @@ func (app application) bindAgyRememberedStart(ctx context.Context, root home.Roo
 	return &fresh
 }
 
-// bindAgyRememberedPTY reuses the binding transaction and publication
-// compensation used by tmux, with the already verified supervisor identity.
-func (b bindingCLI) bindAgyRememberedPTY(ctx context.Context, root home.Root, claim callerClaim,
-	member pty.MemberCallerEvidence, candidate *core.ResumeSnapshot,
+// bindAgyRememberedPane reuses reserve/publish/activate with frozen PTY
+// or external pane coordinates. Compensation uses the same exact pane.
+func (b bindingCLI) bindAgyRememberedPane(ctx context.Context, root home.Root, claim callerClaim,
+	candidate *core.ResumeSnapshot, endpoint bindingPublication,
 ) *core.EndpointProbe {
 	old := candidate.PriorBinding
-	if old != nil && !b.agyPriorAttachmentLost(ctx, root, candidate.Identity, *old) {
+	external := claim.server.Host != "pty"
+	if old != nil && !b.agyPriorAttachmentLost(ctx, root, candidate.Identity, *old, external) {
 		return nil
 	}
 
 	selected := bindingSelection{id: candidate.Identity.ID, agyStart: candidate}
 	existing := bindingEntry{identity: &candidate.Identity, binding: old}
-	target := core.Binding{ID: core.BindingID(talkUUID()), Server: claim.server, PaneID: member.PaneID,
-		PanePID: member.Program.PID, PaneIncarnation: &member.Program.StartIdentity}
+	target := core.Binding{ID: core.BindingID(talkUUID()), Server: claim.server, PaneID: claim.pane.PaneID,
+		PanePID: claim.process.PID, PaneIncarnation: &claim.process.StartIdentity}
 	identity, reservation, failure := b.reserveBinding(ctx, selected, existing, target)
 	if failure != nil {
 		return nil
 	}
-	endpoint := bindingPublication{
-		publish: func(ctx context.Context, binding core.Binding, identity core.Identity) (bool, error) {
-			return member.PublishBinding(ctx, root, binding, identity, nil)
-		},
-		probe: func(ctx context.Context, binding core.Binding) (core.EndpointProbe, error) {
-			current, err := observePTYBinding(ctx, root, binding)
-			if err != nil || len(current.Panes) != 1 || !claim.matchesEndpoint(current.Server, &current.Panes[0]) {
-				return core.EndpointProbe{}, pty.ErrTerminalUnverified
-			}
-			return current, nil
-		},
-		clear: func(ctx context.Context, binding core.Binding, _ core.Identity) (bool, error) {
-			return member.ClearBinding(ctx, root, binding)
-		},
+	probe := endpoint.probe
+	endpoint.probe = func(ctx context.Context, binding core.Binding) (core.EndpointProbe, error) {
+		current, err := probe(ctx, binding)
+		if err != nil {
+			return core.EndpointProbe{}, err
+		}
+		if current.State != core.EndpointProbeLive || len(current.Panes) != 1 ||
+			current.Panes[0].ID != claim.pane.PaneID || !claim.matchesEndpoint(current.Server, &current.Panes[0]) {
+			return core.EndpointProbe{}, pty.ErrTerminalUnverified
+		}
+		return current, nil
 	}
 	entry, failure := b.publishReservedBinding(ctx, *identity, reservation, old, selected, endpoint)
 	if failure != nil || entry.identity == nil || entry.binding == nil || entry.identity.ID != candidate.Identity.ID {
@@ -915,15 +939,15 @@ func (b bindingCLI) bindAgyRememberedPTY(ctx context.Context, root home.Root, cl
 	return &fresh
 }
 
-// agyPriorAttachmentLost mirrors the native PTY probe: supervisor PID reuse
-// proves loss. With a matching supervisor, only a verified changed live pane
-// proves loss; an ended member or an inconclusive inspection cannot be moved.
-func (b bindingCLI) agyPriorAttachmentLost(ctx context.Context, root home.Root, identity core.Identity, old core.Binding) bool {
-	if old.Server.Host != "pty" {
+// agyPriorAttachmentLost checks the recorded host. PID reuse proves loss.
+// With a matching PTY supervisor, an ended member remains attached and
+// only a verified changed live pane proves loss.
+func (b bindingCLI) agyPriorAttachmentLost(ctx context.Context, root home.Root, identity core.Identity, old core.Binding, allowExternal bool) bool {
+	if old.Server.Host == "tmux" {
 		state, _ := core.EvaluateBinding(identity, &old, b.recordedProbe(ctx, old))
 		return state == core.BindingEndpointLost
 	}
-	if old.Server.PID == 0 || old.Server.PID > 1<<31-1 {
+	if old.Server.Host != "pty" && !allowExternal || old.Server.PID == 0 || old.Server.PID > 1<<31-1 {
 		return false
 	}
 	recorded := runtime.Incarnation{PID: int(old.Server.PID), Start: old.Server.StartTime}
@@ -935,6 +959,11 @@ func (b bindingCLI) agyPriorAttachmentLost(ctx context.Context, root home.Root, 
 	case runtime.Gone:
 		return true
 	case runtime.Alive:
+		if old.Server.Host != "pty" {
+			probe, err := host.ProbeExternalBindingForRebind(ctx, root, process.Runner{}, old)
+			state, _ := core.EvaluateBinding(identity, &old, probe)
+			return err == nil && state == core.BindingEndpointLost
+		}
 		pane, err := pty.ObservePane(ctx, root, old.PaneID)
 		return err == nil && pane.Running && pane.Socket == old.Server.Socket &&
 			pane.Supervisor.PID == old.Server.PID && pane.Supervisor.StartIdentity == old.Server.StartTime &&

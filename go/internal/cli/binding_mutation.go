@@ -12,6 +12,7 @@ import (
 	"reflect"
 	"time"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/pty"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
@@ -502,13 +503,18 @@ func (b bindingCLI) publishReservedBinding(ctx context.Context, identity core.Id
 	target := reservation.Target
 	published, err := endpoint.publish(ctx, target, identity)
 	if err != nil || !published {
-		b.compensatePublication(ctx, reservation, identity, err != nil, endpoint)
+		// A driver that may still run can publish after a cleanup probe.
+		if !errors.Is(err, process.ErrChildCleanupUnconfirmed) {
+			b.compensatePublication(ctx, reservation, identity, err != nil, endpoint)
+		}
 		return bindingEntry{}, bindingUnverified()
 	}
 	probe, err := endpoint.probe(ctx, target)
 	state, pane := core.EvaluateBinding(identity, &target, probe)
 	if err != nil || pane == nil || pane.Incarnation == nil || state != core.BindingActive {
-		b.compensatePublication(ctx, reservation, identity, true, endpoint)
+		if !errors.Is(err, process.ErrChildCleanupUnconfirmed) {
+			b.compensatePublication(ctx, reservation, identity, true, endpoint)
+		}
 		return bindingEntry{}, bindingUnverified()
 	}
 	result, failure := b.activatePublishedBinding(ctx, identity, reservation, old, selected)
