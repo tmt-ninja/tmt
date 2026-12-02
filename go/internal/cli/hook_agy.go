@@ -59,7 +59,7 @@ func (app application) runAgyHook(ctx context.Context, root home.Root, body []by
 	}
 	if isStop && activityOnly && agy.HasSetupStopObserver() {
 		if launch != nil {
-			app.recordAgyObserverOwnedStop(ctx, root, *launch, stop.Named)
+			app.recordAgyStopNote(ctx, root, *launch, stop.Named, "observer_owns_stop")
 		}
 		return hookReport{}
 	}
@@ -231,6 +231,16 @@ func (app application) runAgyHook(ctx context.Context, root home.Root, body []by
 		}
 	}
 	if isStop {
+		session := binding.Session
+		if owner != nil && session.RuntimeState == "running" && session.PlainProgram == nil &&
+			session.LaunchOwner != nil && *session.LaunchOwner == *owner &&
+			session.Runtime != nil && *session.Runtime == incarnation &&
+			session.ProviderSessionID != nil && *session.ProviderSessionID != stop.Session {
+			// Native observe_turn reports NotCurrent before reading usage
+			// or capturing a final for a different provider session.
+			app.recordAgyStopNote(ctx, root, *launch, stop.Named, "not_current")
+			return hookReport{}
+		}
 		switch {
 		case owner != nil && agyAwaitingSession(binding.Session):
 			target = continueAgyHookSession(ctx, store, *target, probe, *owner, incarnation, stop.Session)
@@ -838,12 +848,12 @@ func adoptAgySession(ctx context.Context, store ports.Store, target ports.AgyHoo
 	return fresh
 }
 
-// The installed observer owns Stop. The launch observer records only the
-// diagnostic named by the provider payload.
-func (app application) recordAgyObserverOwnedStop(ctx context.Context, root home.Root, launch hookCoordinates, named bool) {
-	detail := "stopped:unknown:observer_owns_stop"
+// recordAgyStopNote carries a native terminal diagnostic through the same
+// durable publication and unavailable-queue fallback.
+func (app application) recordAgyStopNote(ctx context.Context, root home.Root, launch hookCoordinates, named bool, reason string) {
+	detail := "stopped:unknown:" + reason
 	if named {
-		detail = "stopped:turn:Stop:observer_owns_stop"
+		detail = "stopped:turn:Stop:" + reason
 	}
 	event, err := storage.PrepareHookDiagnostic(ctx, root, core.HookCaptureLearning{
 		Provider: "agy",

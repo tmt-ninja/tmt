@@ -3674,10 +3674,62 @@ func managedAgyAwaitingStopEvidence(t *testing.T, ctx context.Context, db *sql.D
 	return want
 }
 
+// The foreign payload omits its final, so a consented Stop can only obtain
+// that final by reading its private transcript. Calibrate the access-time
+// check on the fixture itself, including on filesystems with relatime.
+func privateAgyForeignTranscriptReadProbe(t *testing.T, private string) func() {
+	t.Helper()
+	path := filepath.Join(private, "agy-home", "brain", "other-session", ".system_generated", "logs", "transcript.jsonl")
+	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(`{"type":"PLANNER_RESPONSE","source":"MODEL","content":"foreign final"}`+"\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	accessTime := func() time.Time {
+		t.Helper()
+		info, err := os.Stat(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		// os.FileInfo's underlying stat uses Atim on Linux and Atimespec
+		// on Darwin. Keep this observation in the test.
+		stat := reflect.Indirect(reflect.ValueOf(info.Sys()))
+		for _, field := range []string{"Atim", "Atimespec"} {
+			if value := stat.FieldByName(field); value.IsValid() {
+				return time.Unix(value.FieldByName("Sec").Int(), value.FieldByName("Nsec").Int())
+			}
+		}
+		t.Fatal("private transcript has no access timestamp")
+		return time.Time{}
+	}
+	old := time.Unix(946684800, 0)
+	reset := func() {
+		t.Helper()
+		if err := os.Chtimes(path, old, old.Add(time.Hour)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	reset()
+	if _, err := os.ReadFile(path); err != nil {
+		t.Fatal(err)
+	}
+	if accessTime().Equal(old) {
+		t.Fatal("the private transcript fixture did not record a control read")
+	}
+	reset()
+	return func() {
+		t.Helper()
+		if got := accessTime(); !got.Equal(old) {
+			t.Fatalf("foreign Stop read the private transcript: access time %s", got)
+		}
+	}
+}
+
 // Native Learning::enqueue_terminal falls back only on IncompatibleSchema.
 // Neither a missing file nor an unsupported version acquires a capture receipt.
 func checkUnavailableAgyStopQueue(t *testing.T, ctx context.Context, root home.Root, callback func(string) string,
-	checkDiagnostic func(int, string), checkState func(),
+	checkDiagnostic func(int, string), checkState, checkTranscript func(),
 ) {
 	t.Helper()
 	path := filepath.Join(root.Dir, "hook-writes.db")
@@ -3706,6 +3758,15 @@ func checkUnavailableAgyStopQueue(t *testing.T, ctx context.Context, root home.R
 		}
 		checkDiagnostic(1, "stopped:unknown:observer_owns_stop")
 		checkState()
+		if got := callback("managed-stop-foreign-missing-queue"); got != "{}" {
+			t.Fatalf("foreign Stop with missing queue returned %q", got)
+		}
+		if _, err := os.Lstat(path); !os.IsNotExist(err) {
+			t.Fatalf("foreign Stop recreated missing queue: %v", err)
+		}
+		checkDiagnostic(1, "stopped:turn:Stop:not_current")
+		checkState()
+		checkTranscript()
 	}()
 	db, err := sql.Open("sqlite", path)
 	if err != nil {
@@ -3777,19 +3838,19 @@ func agyStopEvidence(t *testing.T, ctx context.Context, db *sql.DB, root home.Ro
 	const unnamed = "stopped:unknown:observer_owns_stop"
 	checkDiagnostic := func(wantCount int, detail string) {
 		t.Helper()
-		var receipts int
-		if err := db.QueryRowContext(ctx, "SELECT COUNT(*) FROM hook_capture_receipts").Scan(&receipts); err != nil || receipts != wantCount {
-			t.Fatalf("installed-observer learning receipts = %d, want %d: %v", receipts, wantCount, err)
+		var receipts, diagnosticReceipts int
+		if err := db.QueryRowContext(ctx, `SELECT COUNT(*),
+			COUNT(*) FILTER (WHERE batch_id IS NULL AND outcome='not_applicable') FROM hook_capture_receipts`).
+			Scan(&receipts, &diagnosticReceipts); err != nil || receipts != wantCount || diagnosticReceipts != wantCount {
+			t.Fatalf("Stop receipts = %d total, %d diagnostic, want %d: %v", receipts, diagnosticReceipts, wantCount, err)
 		}
 		if wantCount == 0 {
 			return
 		}
 		var diagnostic string
-		err := db.QueryRowContext(ctx, `SELECT json_array(status,step,reason,detail)
-			FROM launch_observations WHERE EXISTS (
-				SELECT 1 FROM hook_capture_receipts WHERE batch_id IS NULL AND outcome='not_applicable')`).Scan(&diagnostic)
+		err := db.QueryRowContext(ctx, `SELECT json_array(status,step,reason,detail) FROM launch_observations`).Scan(&diagnostic)
 		if err != nil || diagnostic != fmt.Sprintf(`["admitted","input","not_admitted",%q]`, detail) {
-			t.Fatalf("installed-observer diagnostic = %s: %v", diagnostic, err)
+			t.Fatalf("Stop diagnostic = %s, want %q: %v", diagnostic, detail, err)
 		}
 	}
 	if scoped && !native {
@@ -3861,6 +3922,10 @@ func agyStopEvidence(t *testing.T, ctx context.Context, db *sql.DB, root home.Ro
 	}
 	// An installed observer owns Stop. Only launch learning may change.
 	before := driverState()
+	var checkTranscript func()
+	if scoped {
+		checkTranscript = privateAgyForeignTranscriptReadProbe(t, private)
+	}
 	if got := run("stop-activity-owned"); got != working || driverState() != before {
 		t.Fatalf("installed observer lost Stop authority: %+v", got)
 	}
@@ -3877,7 +3942,7 @@ func agyStopEvidence(t *testing.T, ctx context.Context, db *sql.DB, root home.Ro
 			if got := read(); got != working || driverState() != before {
 				t.Fatalf("receiptless observer changed capture or activity: %+v", got)
 			}
-		})
+		}, checkTranscript)
 		if got := run("stop-activity-owned-unnamed"); got != working || driverState() != before {
 			t.Fatalf("unnamed installed observer lost Stop authority: %+v", got)
 		}
@@ -3885,16 +3950,33 @@ func agyStopEvidence(t *testing.T, ctx context.Context, db *sql.DB, root home.Ro
 	} else {
 		checkDiagnostic(0, "")
 	}
-	if err := os.Remove(config); err != nil {
-		t.Fatal(err)
-	}
-	if got := run("managed-stop-foreign"); got != working {
+	// Keep the owned Stop configured for these full callbacks so the
+	// foreign payload would be eligible for transcript fallback after proof.
+	if got := run("managed-stop-foreign"); got != working || driverState() != before {
 		t.Fatalf("foreign Stop changed managed state: %+v", got)
 	}
+	if scoped {
+		checkDiagnostic(3, "stopped:unknown:not_current")
+		checkTranscript()
+		if got := run("managed-stop-foreign-named"); got != working || driverState() != before {
+			t.Fatalf("named foreign Stop changed managed state: %+v", got)
+		}
+		checkDiagnostic(4, "stopped:turn:Stop:not_current")
+		checkTranscript()
+	} else {
+		checkDiagnostic(0, "")
+	}
 	if !native && scoped {
+		if got := run("managed-forged-stop-foreign"); got != working || driverState() != before {
+			t.Fatalf("forged foreign Stop changed managed state: %+v", got)
+		}
+		checkDiagnostic(4, "stopped:turn:Stop:not_current")
 		if got := run("managed-forged-stop"); got != working {
 			t.Fatalf("forged Stop owner changed managed state: %+v", got)
 		}
+	}
+	if err := os.Remove(config); err != nil {
+		t.Fatal(err)
 	}
 	const ordinary = `[14,14,0,"ordinary final"]`
 	const continued = `[15,15,0,"continued final"]`

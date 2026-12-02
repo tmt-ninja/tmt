@@ -2333,6 +2333,13 @@ remove or keep (lead final gap review).
   capture receipt, matching native `session_learning.rs::enqueue_terminal`.
   Private tmux and PTY pairs pin both notes, the durable receipt and the two
   receiptless cases. Unknown publication grants no replay.
+  After exact active binding, launcher and runtime verification, a Stop
+  naming a different session takes native `observe_turn`'s `NotCurrent`
+  branch. The private tmux and PTY pairs pin the named and unnamed notes,
+  null-batch receipts, missing-queue receiptless application and unchanged
+  provider response, activity and finals. The consented fake transcript's
+  calibrated access timestamp pins refusal before provider reads. A forged
+  owner grants no note.
   For a managed first PreInvocation, a storage error in the separate turn
   write records native `input/worker_error` on the exact live owner's
   existing launch. Native `provider_hook_command.rs::execute` and
