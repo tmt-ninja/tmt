@@ -267,18 +267,6 @@
   margin: 0;
   border-inline-start: 0;
 }
-.page-outline[data-inline-pinned] .page-outline-list button {
-  position: relative;
-  padding: 6px var(--tmt-ui-space-xs) 6px var(--page-outline-row-inset);
-  border-inline-start: 0;
-  border-radius: var(--tmt-ui-radius-field);
-}
-.page-outline[data-inline-pinned] .page-outline-list [data-level='3'] button {
-  padding-inline-start: calc(var(--page-outline-row-inset) + 14px);
-}
-.page-outline[data-inline-pinned] .page-outline-list button[aria-current] {
-  background: var(--tmt-ui-surface-hover);
-}
 .page-outline[data-inline-pinned] .page-outline-list button[aria-current]::before {
   position: absolute;
   inset-block: 7px;
@@ -376,18 +364,6 @@
   margin: 0;
   border-inline-start: 0;
 }
-.page-outline-float .page-outline-list button {
-  position: relative;
-  padding: 6px var(--tmt-ui-space-xs) 6px var(--page-outline-row-inset);
-  border-inline-start: 0;
-  border-radius: var(--tmt-ui-radius-field);
-}
-.page-outline-float .page-outline-list [data-level='3'] button {
-  padding-inline-start: calc(var(--page-outline-row-inset) + 14px);
-}
-.page-outline-float .page-outline-list button[aria-current] {
-  background: var(--tmt-ui-surface-hover);
-}
 .page-outline-float .page-outline-list button[aria-current]::before {
   position: absolute;
   inset-block: 7px;
@@ -396,6 +372,27 @@
   border-radius: 0;
   background: var(--tmt-ui-color-text);
   content: '';
+}
+
+:is(.page-outline[data-inline-pinned], .page-outline-float) .page-outline-list button {
+  position: relative;
+  padding: 5px var(--tmt-ui-space-xs) 5px var(--page-outline-row-inset);
+  border-inline-start: 0;
+  /* Inset the paint without separating the adjacent buttons' hit areas. */
+  border-block: 1px solid transparent;
+  border-radius: var(--tmt-ui-radius-field);
+  background-clip: padding-box;
+}
+:is(.page-outline[data-inline-pinned], .page-outline-float)
+  .page-outline-list
+  [data-level='3']
+  button {
+  padding-inline-start: calc(var(--page-outline-row-inset) + 14px);
+}
+:is(.page-outline[data-inline-pinned], .page-outline-float)
+  .page-outline-list
+  button[aria-current] {
+  background-color: var(--tmt-ui-surface-hover);
 }
 
 /* A section waiting on the reader (#6997): "?" beside its strip tick, "? N" on its row and the phone

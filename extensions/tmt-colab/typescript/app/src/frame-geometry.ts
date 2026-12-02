@@ -166,30 +166,29 @@ export const OUTLINE_LAYOUT_END = FRAME_MARKER_LANE + OUTLINE_LAYOUT_END_PAD;
 
 const OUTLINE_SCREEN_INSET = 16;
 const OUTLINE_MIN_READING_WIDTH = 560;
-const STRUCTURED_READING_INSET = 56;
 const FRAME_READING_GUTTER = 16;
 
-export type PinnedOutlineKind =
-  | 'structured-shell'
-  | 'structured-embedded'
-  | 'structured-with-panel'
-  | 'html-with-panel';
+/** A screen-edge HTML strip leaves the fixed rail compensation and both author gutters intact. */
+export function htmlOutlineStripFits(availableWidth: number, railWidth: number): boolean {
+  return (
+    availableWidth >=
+    OUTLINE_MIN_READING_WIDTH + railWidth + 2 * (FRAME_MARKER_LANE + FRAME_READING_GUTTER)
+  );
+}
 
-/**
- * Minimum workspace width (inside the shell, after the side rail and any open panel) needed to show
- * the pinned outline as an inline column beside the content without overlapping the marker lane
- * (#7108).
+export type PinnedOutlineKind = 'structured-shell' | 'structured-embedded' | 'html-column';
+
+/** Minimum workspace width (inside the shell, after the side rail and any open panel) needed to show
+ * the pinned outline as an inline column beside the content without overlapping the marker lane.
  */
 export function pinnedOutlineMinWidth(kind: PinnedOutlineKind): number {
-  if (kind === 'structured-with-panel' || kind === 'html-with-panel') {
-    // The side panel is already excluded from the measured workspace. Preserve the left gap,
-    // reading width, and the renderer's separate annotation lane and right gutter.
-    const readingInsets =
-      kind === 'structured-with-panel'
-        ? STRUCTURED_READING_INSET + FRAME_MARKER_LANE + OUTLINE_LAYOUT_END
-        : FRAME_MARKER_LANE + FRAME_READING_GUTTER;
+  if (kind === 'html-column') {
     return (
-      OUTLINE_SCREEN_INSET * 2 + OUTLINE_PINNED_COLUMN + OUTLINE_MIN_READING_WIDTH + readingInsets
+      OUTLINE_SCREEN_INSET * 2 +
+      OUTLINE_PINNED_COLUMN +
+      OUTLINE_MIN_READING_WIDTH +
+      FRAME_MARKER_LANE +
+      FRAME_READING_GUTTER
     );
   }
   const trackStart =

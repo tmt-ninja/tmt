@@ -17,7 +17,6 @@ export function PageOutline({
   sections,
   sectionCounts,
   collapsedRail = false,
-  stripWhenPinned = false,
   inlinePinFits = false,
   waiting = 0,
 }: {
@@ -33,8 +32,6 @@ export function PageOutline({
   /** The shell around the page has its side menu collapsed (#6833): on a wide screen the outline is
    * a strip of bars that floats the whole list while a pointer is over it. */
   collapsedRail?: boolean;
-  /** Keep a saved pin on the strip when the right panel squeezes a framed reading column. */
-  stripWhenPinned?: boolean;
   /** Whether the container has room beside the content and marker lane for a pinned inline column
    * (#7108). When false, a pinned outline falls back to the strip without losing the pin preference. */
   inlinePinFits?: boolean;
@@ -56,7 +53,7 @@ export function PageOutline({
       return false;
     }
   });
-  const strip = wide && (collapsedRail || (pinned && stripWhenPinned));
+  const strip = collapsedRail && wide;
   const pin = (next: boolean) => {
     setPinned(next);
     try {
@@ -515,12 +512,7 @@ export function PageOutline({
     );
   }
   return (
-    <nav
-      className="page-outline"
-      data-compact={compact || undefined}
-      aria-label={text.pageOutline}
-      ref={nav}
-    >
+    <nav className="page-outline" aria-label={text.pageOutline} ref={nav}>
       <button
         ref={toggle}
         type="button"

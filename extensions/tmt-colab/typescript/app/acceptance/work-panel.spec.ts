@@ -164,7 +164,7 @@ test('HTML checklists supply saved section progress to Work and the outline', as
     await expect(checkbox).not.toBeChecked();
     const outline = page.getByRole('navigation', { name: 'Page outline' });
     const assertCompactProgress = async (count: string) => {
-      await expect(page.locator('.html-outline .page-outline[data-compact]')).toBeVisible();
+      await expect(page.locator('.html-outline[data-compact]')).toBeVisible();
       const toggle = outline.getByRole('button', { name: 'Outline', exact: true });
       await toggle.click();
       await expect(

@@ -1815,15 +1815,12 @@ for (const width of [1440, 1280] as const)
       });
     }
 
-    // Chat leaves enough reading width at 1440, but at 1280 the pin falls back to the strip.
+    // Opening Chat at 1440 or 1280 drops the pinned outline to the strip without losing the pin;
+    // closing Chat restores the inline column.
     const chatButton = page.locator('.tmt-side-rail').getByRole('button', { name: /^Chat/ });
     await chatButton.click();
-    if (width === 1280) {
-      await expect(outline).toHaveAttribute('data-strip', '');
-      await expect(outline).not.toHaveAttribute('data-inline-pinned');
-    } else {
-      await expect(outline).toHaveAttribute('data-inline-pinned', '');
-    }
+    await expect(outline).toHaveAttribute('data-strip', '');
+    await expect(outline).not.toHaveAttribute('data-inline-pinned');
     expect(await page.evaluate(() => localStorage.getItem('tmt:colab:outline-pin'))).toBe('pinned');
     await chatButton.click();
     await expect(outline).toHaveAttribute('data-inline-pinned', '');
@@ -2086,7 +2083,7 @@ test('the wide HTML outline stays at the shell edge and clears the framed column
 });
 
 for (const kind of ['blocks', 'html'] as const) {
-  test(`the pinned ${kind} outline shares space with Chat and Comments down to a 560px reading column`, async ({
+  test(`the pinned ${kind} outline keeps its left edge and restores its pin beside Chat and Comments`, async ({
     page,
   }) => {
     await page.setViewportSize({ width: 1920, height: 900 });
@@ -2129,7 +2126,6 @@ for (const kind of ['blocks', 'html'] as const) {
     await rail.getByRole('button', { name: /^Chat/ }).click();
     await expect(page.getByTestId('chat-panel')).toBeVisible();
 
-    const boundary = kind === 'blocks' ? 1396 : 1316;
     const check = async (width: number, pinned: boolean, expectedWidth?: number) => {
       await page.setViewportSize({ width, height: 900 });
       await expect(panel).toBeVisible();
@@ -2165,17 +2161,19 @@ for (const kind of ['blocks', 'html'] as const) {
       }
     };
     await check(1920, true, kind === 'blocks' ? 876 : 1164);
-    await check(1440, true, kind === 'blocks' ? 604 : 684);
-    await check(boundary, true, 560);
-    await check(boundary - 1, false);
+    await check(1440, kind === 'html', kind === 'blocks' ? 804 : 684);
+    if (kind === 'html') {
+      await check(1316, true, 560);
+      await check(1315, false);
+    }
     await check(1280, false);
-    await check(1440, true, kind === 'blocks' ? 604 : 684);
+    await check(1920, true, kind === 'blocks' ? 876 : 1164);
     await rail.getByRole('button', { name: /^Comments/ }).click();
     await expect(panel.getByRole('tab', { name: 'Comments' })).toHaveAttribute(
       'aria-selected',
       'true',
     );
-    await check(1440, true, kind === 'blocks' ? 604 : 684);
+    await check(1440, kind === 'html', kind === 'blocks' ? 804 : 684);
   });
 }
 
@@ -2234,7 +2232,7 @@ test('HTML compact outline sits at the right edge below the bar and never covers
     return { controlBox, frameBox };
   };
 
-  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.setViewportSize({ width: 1200, height: 900 });
   await page.goto('/');
   await page.mouse.move(720, 450);
   await run(page, 'mount');
@@ -2249,35 +2247,35 @@ test('HTML compact outline sits at the right edge below the bar and never covers
   const toggle = outline.locator('.page-outline-toggle');
   const list = outline.locator('.page-outline-list');
 
-  // 1440px with side panel (Chat) open: compact trigger sits at the right edge below the bar.
+  // 1200px with side panel (Chat) open: compact trigger sits at the right edge below the bar.
   await (await pageAction(page.locator('#ask-page-fixture'), 'Chat')).click();
   await expect(page.locator('.tmt-side-panel:not([hidden])')).toBeVisible();
-  await expect(page.locator('.html-outline .page-outline[data-compact]')).toBeVisible();
-  const panelAt1440 = await assertBelowBarAndClear(toggle, frame);
+  await expect(page.locator('.html-outline[data-compact]')).toBeVisible();
+  const panelAt1200 = await assertBelowBarAndClear(toggle, frame);
   if (process.env.COLAB_CAPTURE_DIR) {
     await page.screenshot({
-      path: `${process.env.COLAB_CAPTURE_DIR}/7023-1440-panel-light.png`,
+      path: `${process.env.COLAB_CAPTURE_DIR}/7023-1200-panel-light.png`,
     });
   }
   await toggle.click();
   await expect(list).toBeVisible();
-  const list1440 = (await list.boundingBox())!;
-  expect(list1440.y).toBeGreaterThanOrEqual(
-    panelAt1440.controlBox.y + panelAt1440.controlBox.height,
+  const list1200 = (await list.boundingBox())!;
+  expect(list1200.y).toBeGreaterThanOrEqual(
+    panelAt1200.controlBox.y + panelAt1200.controlBox.height,
   );
-  expect(list1440.x).toBeGreaterThanOrEqual(0);
-  expect(list1440.x + list1440.width).toBeLessThanOrEqual(
-    panelAt1440.frameBox.x + panelAt1440.frameBox.width + 1,
+  expect(list1200.x).toBeGreaterThanOrEqual(0);
+  expect(list1200.x + list1200.width).toBeLessThanOrEqual(
+    panelAt1200.frameBox.x + panelAt1200.frameBox.width + 1,
   );
   if (process.env.COLAB_CAPTURE_DIR) {
     await page.screenshot({
-      path: `${process.env.COLAB_CAPTURE_DIR}/7023-1440-panel-open-light.png`,
+      path: `${process.env.COLAB_CAPTURE_DIR}/7023-1200-panel-open-light.png`,
     });
   }
   await toggle.click();
   await expect(list).toBeHidden();
 
-  // 1440px with the left shell rail expanded and the side panel open: still below the bar and clear.
+  // 1200px with the left shell rail expanded and the side panel open: still below the bar and clear.
   const pill = page.locator('.tmt-ui-shell-open').first();
   await pill.click();
   await expect(page.locator('.tmt-ui-rail')).toBeVisible();
@@ -2291,7 +2289,7 @@ test('HTML compact outline sits at the right edge below the bar and never covers
   }
   await expect(page.locator('.tmt-side-panel:not([hidden])')).toHaveCount(0);
   await page.setViewportSize({ width: 1024, height: 900 });
-  await expect(page.locator('.html-outline .page-outline[data-compact]')).toBeVisible();
+  await expect(page.locator('.html-outline[data-compact]')).toBeVisible();
   const at1024 = await assertBelowBarAndClear(toggle, frame);
   if (process.env.COLAB_CAPTURE_DIR) {
     await page.screenshot({

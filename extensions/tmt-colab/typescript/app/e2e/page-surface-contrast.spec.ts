@@ -270,6 +270,11 @@ for (const [width, theme, painted] of [
       const box = (await strip.boundingBox())!;
       const first = (await ticks.first().boundingBox())!;
       const last = (await ticks.last().boundingBox())!;
+      if (process.env.COLAB_CONTRAST_CAPTURE_DIR) {
+        const dir = process.env.COLAB_CONTRAST_CAPTURE_DIR;
+        mkdirSync(dir, { recursive: true });
+        await strip.screenshot({ path: `${dir}/outline-strip-close-${painted}-${width}.png` });
+      }
       expect(first.y - box.y).toBeCloseTo(10, 0);
       expect(box.y + box.height - last.y - last.height).toBeCloseTo(10, 0);
       for (const tick of await ticks.all()) {
@@ -291,6 +296,47 @@ for (const [width, theme, painted] of [
       await expect(panel).toHaveCSS('background-color', sheet);
       await expect(panel).toHaveCSS('border-top-color', rule);
       await expect(panel.locator('.page-outline-float-title')).toHaveCSS('color', ink);
+      const assertRowPaint = async (list: typeof outline, mode: string) => {
+        const current = list.getByRole('button', { name: 'Overview', exact: true });
+        const hovered = list.getByRole('button', { name: 'Decisions', exact: true });
+        await expect(current).toHaveAttribute('aria-current', 'location');
+        await hovered.hover();
+        const hoverColor = rgb(tokens.browser.surface.hover[painted]);
+        const measure = (row: typeof current) =>
+          row.evaluate((node) => {
+            const box = node.getBoundingClientRect();
+            const css = getComputedStyle(node);
+            const hit = (y: number) =>
+              document.elementFromPoint(box.left + box.width / 2, y)?.closest('button') === node;
+            return {
+              top: box.top,
+              bottom: box.bottom,
+              paintTop: box.top + parseFloat(css.borderTopWidth),
+              paintBottom: box.bottom - parseFloat(css.borderBottomWidth),
+              hitAtTop: hit(box.top + 0.5),
+              hitAtBottom: hit(box.bottom - 0.5),
+            };
+          });
+        for (const row of [current, hovered]) {
+          await expect(row).toHaveCSS('background-color', hoverColor);
+          await expect(row).toHaveCSS('background-clip', 'padding-box');
+        }
+        const a = await measure(current);
+        const b = await measure(hovered);
+        expect(b.top - a.bottom).toBe(0);
+        expect(b.paintTop - a.paintBottom).toBe(2);
+        expect(a.hitAtBottom && b.hitAtTop).toBe(true);
+        const dir = process.env.COLAB_CONTRAST_CAPTURE_DIR;
+        if (dir) {
+          await list.screenshot({
+            path: `${dir}/outline-adjacent-${mode}-${painted}-${width}.png`,
+          });
+        }
+      };
+      await assertRowPaint(panel.locator('.page-outline-list'), 'floating');
+      await panel.getByRole('button', { name: 'Pin outline', exact: true }).click();
+      await expect(outline).toHaveAttribute('data-inline-pinned', '');
+      await assertRowPaint(outline.locator('.page-outline-list'), 'pinned');
     }
   });
 }

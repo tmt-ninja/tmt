@@ -194,7 +194,11 @@ import { framedLayout } from './page-layout.js';
 import type { RenderState, SelectionRect } from './renderer.js';
 import { localTime } from './expiry.js';
 import { text } from './strings.js';
-import { pinnedOutlineFits, type StructuredAnnotation } from './frame-geometry.js';
+import {
+  htmlOutlineStripFits,
+  pinnedOutlineFits,
+  type StructuredAnnotation,
+} from './frame-geometry.js';
 import type { ConnectionState, EndedAction } from './connection-model.js';
 import { useConnection } from './use-connection.js';
 import { terminalFailure } from './terminal-failure.js';
@@ -2778,34 +2782,36 @@ function OpenPage({
     };
   }, []);
   const [htmlCanvasWidth, setHtmlCanvasWidth] = useState(0);
+  const [htmlStripFits, setHtmlStripFits] = useState(false);
   const [structuredPinFits, setStructuredPinFits] = useState(false);
   useEffect(() => {
     const node = workspace.current;
     if (!node) return;
-    const kind = embedded
-      ? 'structured-embedded'
-      : wideOutline && sidePanelOpen
-        ? 'structured-with-panel'
-        : 'structured-shell';
+    const kind = embedded ? 'structured-embedded' : 'structured-shell';
     const measure = () => setStructuredPinFits(pinnedOutlineFits(node.clientWidth, kind));
     const observer = new ResizeObserver(measure);
     observer.observe(node);
     measure();
     return () => observer.disconnect();
-  }, [embedded, sidePanelOpen, wideOutline]);
+  }, [embedded]);
   useEffect(() => {
     const canvas = host.current?.parentElement;
     if (!canvas) return;
-    // Measure the canvas, which does not shrink when the frame makes room for the outline.
-    const measure = () => setHtmlCanvasWidth(canvas.clientWidth);
+    // The canvas does not shrink when the frame makes room for the outline.
+    const measure = () => {
+      const railWidth = parseFloat(
+        getComputedStyle(canvas).getPropertyValue('--tmt-ui-side-rail-width'),
+      );
+      setHtmlCanvasWidth(canvas.clientWidth);
+      setHtmlStripFits(htmlOutlineStripFits(canvas.clientWidth, railWidth));
+    };
     const observer = new ResizeObserver(measure);
     observer.observe(canvas);
     measure();
     return () => observer.disconnect();
   }, [host]);
-  const htmlOutlineAtEdge = railCollapsed && view.layout === 'column' && wideOutline;
-  const htmlStripFits = htmlOutlineAtEdge && htmlCanvasWidth >= 1200;
-  const htmlPinnedNextToPanel = htmlOutlineAtEdge && sidePanelOpen;
+  const htmlOutlineAtEdge =
+    railCollapsed && view.layout === 'column' && wideOutline && htmlStripFits;
   // Resolving hides the margin marker; Reopen restores it. Resolved history stays in Comments.
   // A reply or a status change elsewhere leaves this list as it was, so the document is not told
   // to highlight again.
@@ -3905,18 +3911,20 @@ function OpenPage({
             </ul>
           )}
           {!design && view.pageType !== 'blocks' && hasHtmlOutline && (
-            <div ref={htmlOutline} className="html-outline" data-theme={pageScheme}>
+            <div
+              ref={htmlOutline}
+              className="html-outline"
+              data-theme={pageScheme}
+              data-compact={!htmlOutlineAtEdge || undefined}
+            >
               <PageOutline
                 headings={htmlHeadings}
                 locate={locateHtmlHeading}
                 compact
                 sections={htmlSections}
-                collapsedRail={htmlStripFits}
-                stripWhenPinned={htmlPinnedNextToPanel}
+                collapsedRail={htmlOutlineAtEdge}
                 inlinePinFits={
-                  htmlPinnedNextToPanel
-                    ? pinnedOutlineFits(htmlCanvasWidth, 'html-with-panel')
-                    : htmlStripFits
+                  htmlOutlineAtEdge && pinnedOutlineFits(htmlCanvasWidth, 'html-column')
                 }
                 waiting={waitingQuestions.size}
               />
