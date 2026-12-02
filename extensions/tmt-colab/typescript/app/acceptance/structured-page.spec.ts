@@ -15,6 +15,12 @@ import {
 } from './harness/ask.js';
 import { disposeActiveWorlds, withWorld } from './harness/with-world.js';
 import { until } from './harness/process.js';
+import {
+  OUTLINE_GAP,
+  OUTLINE_LAYOUT_END,
+  OUTLINE_SHELL_START_LANE,
+  OUTLINE_STRIP_WIDTH,
+} from '../src/frame-geometry.js';
 import { text } from '../src/strings.js';
 import { commentsClose, commentsRegion } from '../test/comments-region.js';
 import { capturePath } from '../e2e/captures.js';
@@ -488,6 +494,7 @@ test('the collapsed desktop board uses one centered column for all block types a
           }),
         );
         return {
+          workspace: edge('.workspace:has(.structured-layout)'),
           strip: edge('.structured-layout > .page-outline[data-strip]'),
           stage: edge('.structured-page-stage[data-shell-content-column]'),
           titleRow: edge('.page-mobile-title .page-title-row'),
@@ -507,14 +514,29 @@ test('the collapsed desktop board uses one centered column for all block types a
           contentType: 'application/json',
         });
       }
-      const { stage: track, strip, titleRow, title, tile, crumbPrefixCount, image, blocks } = rects;
-      // The track starts 80px in, where it started beside the old pill (style.css, #7026).
-      const lane = 80;
-      const center = (lane + strip.left) / 2;
+      const {
+        workspace,
+        stage: track,
+        strip,
+        titleRow,
+        title,
+        tile,
+        crumbPrefixCount,
+        image,
+        blocks,
+      } = rects;
+      // The left strip no longer marks the track boundary. Its reading track starts after the
+      // collapsed shell lane, the strip width and the two gaps, and ends before the Comment lane.
+      const trackStart =
+        workspace.left + OUTLINE_SHELL_START_LANE + OUTLINE_STRIP_WIDTH + 2 * OUTLINE_GAP;
+      const trackEnd = workspace.right - OUTLINE_LAYOUT_END;
+      const center = (trackStart + trackEnd) / 2;
       const near = (actual: number, target: number, what: string) =>
         expect
           .soft(Math.abs(actual - target), `${width}px ${what}: ${actual} vs ${target}`)
           .toBeLessThanOrEqual(1);
+      near(strip.left, workspace.left + 16, 'strip left padding');
+      near(strip.right - strip.left, OUTLINE_STRIP_WIDTH, 'strip width');
       near(track.right - track.left, 960, 'stage width');
       near((track.left + track.right) / 2, center, 'stage center');
       // The title keeps the full stage. Each block’s content ends before the 28 px comment lane.
