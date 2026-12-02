@@ -48,17 +48,8 @@ func TestManagedAgyUnboundPreInvocationMatchesNative(t *testing.T) {
 	checkManagedAgyLaunches(t, []string{"preinvocation unbound"})
 }
 
-func TestManagedAgyUnobservedPreInvocationNative(t *testing.T) {
-	native := os.Getenv("TMT_GO_PARITY_NATIVE")
-	if !flavor.NativeCompatible || native == "" {
-		t.Skip("nativecompat and configured native oracle required")
-	}
-	ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
-	defer cancel()
-	world := t.TempDir()
-	fake := filepath.Join(world, "agy")
-	buildPrivateFixture(t, ctx, fake, "../../test/fixtures/fakeprovider")
-	managedAgyLaunch(t, ctx, world, native, "TMT_HOME", "TMT_LAUNCH_OBSERVATION", fake, "preinvocation unobserved")
+func TestManagedAgyUnobservedPreInvocationMatchesNative(t *testing.T) {
+	checkManagedAgyLaunches(t, []string{"preinvocation unobserved"})
 }
 
 func TestManagedAgySessionStartReplayMatchesNative(t *testing.T) {
@@ -3469,8 +3460,23 @@ func managedAgyLaunch(t *testing.T, ctx context.Context, world, executable, root
 			return readRows()
 		}
 		if !native {
-			if before, after := readRows(), runCallback("managed-forged-stop-unobserved"); after != before {
-				t.Fatalf("forged unobserved Stop changed durable rows: %+v -> %+v", before, after)
+			refuse := func(stage string) {
+				t.Helper()
+				if before, after := readRows(), runCallback(stage); after != before {
+					t.Fatalf("%s changed durable rows: %+v -> %+v", stage, before, after)
+				}
+			}
+			if scenario == "stop unobserved" {
+				refuse("managed-forged-stop-unobserved")
+			} else {
+				refuse("managed-forged-preinvocation-unobserved")
+				var ownerStart string
+				if err := db.QueryRowContext(ctx, "SELECT owner_start FROM launch_observations").Scan(&ownerStart); err != nil {
+					t.Fatal(err)
+				}
+				write("UPDATE launch_observations SET owner_start='fixture-drift'")
+				refuse("managed-preinvocation-unobserved-drift")
+				write("UPDATE launch_observations SET owner_start=?", ownerStart)
 			}
 		}
 		got := runCallback(stage)

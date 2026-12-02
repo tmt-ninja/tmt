@@ -69,8 +69,13 @@ func (app application) runAgyHook(ctx context.Context, root home.Root, body []by
 	managedStop := launch != nil && isStop && !stop.Interrupted && !activityOnly
 	caller, probe, failure := app.observeAgyCaller(ctx, root, independentStart, independentActivity, launch == nil)
 	if failure != nil {
-		if managedStop && caller.unobservedTmux && proveAgyUnobservedStopOwner(ctx, launch.Owner) {
-			app.recordAgyStopNote(ctx, root, *launch, stop.Named, "unbound_session")
+		if launch != nil && (managedStop || isPrompt) && caller.unobservedTmux &&
+			proveAgyUnobservedOwner(ctx, launch.Owner) {
+			if managedStop {
+				app.recordAgyStopNote(ctx, root, *launch, stop.Named, "unbound_session")
+			} else {
+				recordAgyPromptNote(ctx, root, *launch, true)
+			}
 		}
 		return hookReport{}
 	}
@@ -876,7 +881,7 @@ func proveAgyUnboundCaller(ctx context.Context, observer runtime.Observer, owner
 
 // With no observed pane, the owner must still be on the callback's exact
 // process ancestry before the retained launch can receive a diagnostic.
-func proveAgyUnobservedStopOwner(ctx context.Context, owner core.ProcessIncarnation) bool {
+func proveAgyUnobservedOwner(ctx context.Context, owner core.ProcessIncarnation) bool {
 	if !validHookIncarnation(owner) {
 		return false
 	}

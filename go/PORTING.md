@@ -2455,15 +2455,17 @@ remove or keep (lead final gap review).
     shares the Stop caller and launcher proof and uses the non-deferred
     learning writer. Forged owners, launch drift and PTY supervisor drift
     refuse without updating the diagnostic.
-  - [ ] Match the unobserved managed PreInvocation diagnostic.
-    `TestManagedAgyUnobservedPreInvocationNative` keeps the managed provider
+  - [x] Match the unobserved managed PreInvocation diagnostic.
+    `TestManagedAgyUnobservedPreInvocationMatchesNative` keeps the managed provider
     in its original private pane and selects a second private tmux server
     with no pane on the caller's ancestry. Native `observe_main_event`
     returns `{}` and records `stopped:unknown:unbound_session` before any
     queue drain, with zero receipts and finals and the same working
-    activity and open batch.
+    activity and open batch. Go uses the same typed tmux absence and live
+    launcher ancestry checks as Stop, then writes the note directly.
+    A forged owner or drifted launch row writes nothing.
   Other prompt refusals, budget expiry and broader supervision remain open.
-  Handoff (go-1): the unobserved PreInvocation native probe is green; wait for lead approval to reuse typed tmux absence, exact launcher ancestry and the direct prompt-note writer.
+  Handoff (go-1): unobserved managed PreInvocation is paired; next trace native Agy PostToolUse when no exact session is Waiting, then agree scope with the lead.
 - [ ] `CLI-29f`. Final gap review for Agy stale pane-start fences.
   Independent Stop adoption has a separate recorded divergence pinned by
   the paired test. For ordinary PreInvocation after nested tmux wins external
