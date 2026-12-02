@@ -210,8 +210,14 @@ func (b bindingCLI) bind(ctx context.Context, ref ports.PaneRef, caller callerCl
 		}
 	}
 	recheckDestination := selected.savedNameEntry != nil
-	if snapshot := selected.resume; snapshot != nil && snapshot.PriorBinding != nil {
-		selected.resume, err = b.reconcilePriorBinding(ctx, selected, snapshot, b.probePriorBinding(ctx, b.root, *snapshot.PriorBinding))
+	// A resume --new (freshResume) reconciles the prior binding like a resume:
+	// native fresh binds through bind_existing_identity (reconcile_before_bind).
+	prior := &selected.resume
+	if selected.freshResume != nil {
+		prior = &selected.freshResume
+	}
+	if snapshot := *prior; snapshot != nil && snapshot.PriorBinding != nil {
+		*prior, err = b.reconcilePriorBinding(ctx, selected, snapshot, b.probePriorBinding(ctx, b.root, *snapshot.PriorBinding))
 		if err != nil {
 			return bindingEntry{}, bindingRejected(err)
 		}

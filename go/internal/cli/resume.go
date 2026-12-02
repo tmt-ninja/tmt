@@ -55,7 +55,9 @@ func (app application) runResume(ctx context.Context, root home.Root, inv invoca
 		}
 	}
 	for _, option := range []string{"move", "new", "driver", "save"} {
-		if inv.has(option) && !(builtin && option == "new") && !(option == "driver" && !builtin && !inv.has("move") && !inv.has("new")) &&
+		// --new conflicts with --move and --driver in the parser (native
+		// grammar/launch.rs:204-215), so it reaches here alone.
+		if inv.has(option) && option != "new" && !(option == "driver" && !builtin && !inv.has("move") && !inv.has("new")) &&
 			!(option == "move" && !builtin && !inv.has("driver") && !inv.has("new")) {
 			// NOT PORTED (CLI-01): Explicit resume mutations outside exact resume.
 			return fail(bindingUnavailable("resume --" + option))
@@ -107,6 +109,9 @@ func (app application) runResume(ctx context.Context, root home.Root, inv invoca
 	}
 	if builtin && inv.has("new") {
 		return app.runFreshPTYResume(ctx, root, inv, bindings, selection, *member, closeStore, stdout, stderr)
+	}
+	if inv.has("new") {
+		return app.runResumeFresh(ctx, root, inv, bindings, store, selection, claim, closeStore, stdout, stderr)
 	}
 	var snapshot *core.ResumeSnapshot
 	if member == nil {

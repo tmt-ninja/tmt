@@ -388,7 +388,20 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
     /go/tmux-saved failed once (workspace restore exit=1) in the default-flavor
     gate on 909d85eb4d and passed x3 isolated; full log kept at go-2's
     /private/tmp/claude-501/-Users-benhsieh-dev-wt-go-2/cf01cb95-fa33-4dc9-8bac-15b7181d44e1/scratchpad/workspace-flake-full33-0741.log.
-    (5) CLI-01 host effects still open: `--new` (5c).
+    (5c) Landed (go-2, 12-02): `resume --new` on tmux (`resume_fresh.go`
+    runResumeFresh) and inside a built-in member (runFreshPTYResume, same
+    preparation) follow native run.rs fresh with resume.rs fresh_command:
+    the remembered driver, else the preferred one; a launch preset that
+    matches the remembered session replays its settings, executable and
+    environment, then --model/--effort; the identity's handoff context is
+    the first input (shared `launchHandoff` with the switch); --channel is
+    refused with the `--new` retry; the remembered agent still attached
+    refuses; the prior binding is reconciled before the fresh bind; the old
+    preset is rebound only when replayed. `TestResumeFreshMatchesNative`
+    pairs eight modes with native, including the exact handoff text; the
+    foreign-marker row fails without the pre-bind reconcile. The
+    lost-pane row matches native but also passes without the pre-bind
+    reconcile (Go's bind already replaces a lost endpoint).
 
 GO2-23 resume launch fingerprint and GO2-25 launch observation: landed
 (go-2, 12-02). Every launch row, fresh or resume, stores native's single
@@ -2193,7 +2206,8 @@ remove or keep (lead final gap review).
   `TestResumeUsesExactSnapshotThroughPrivateBinding` pins binding and
   preference drift. `TestPTYServeReentryConfirmsCommittedRuntime/resume_detached`
   requires the exact prior binding to be detached before reservation.
-- [ ] `CLI-29b2` follow-up: `resume --new`, `--driver` and `--move` only where
+- [ ] `CLI-29b2` follow-up: `resume --driver` and `--move` (`--new` landed
+  with 5c) only where
   native falls through to `bind_existing_identity` after selection and any
   stop. A completed native move uses its own operation. Kept PTY relaunch
   also retains its separate binding path. Coordinate with GO1-15.

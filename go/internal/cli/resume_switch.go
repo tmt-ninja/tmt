@@ -178,29 +178,6 @@ func (app application) launchSwitch(ctx context.Context, root home.Root, store p
 	fail func(*output.Failure) int, wrap func(*output.Failure, launchEffect) *output.Failure, effect *launchEffect,
 	stdout, stderr io.Writer,
 ) int {
-	if app.requests == nil {
-		opened, ok := store.(*storage.Storage)
-		if !ok {
-			return fail(resumeStoreFailure())
-		}
-		app.requests = storage.NewRequestService(opened, wallClock{})
-	}
-	handoff, failure := app.handoffContext(ctx, root, choice.Identity, uint64(wallClock{}.NowMs()))
-	if failure != nil {
-		return fail(failure)
-	}
-	args, ok := initialHandoffMessage(driver, plan.command.Args, handoff)
-	if !ok {
-		return fail(bindingFailure("RESUME_UNSUPPORTED", "The driver refused the handoff; no new agent was launched.", 1))
-	}
-	plan.command.Args = args
-	plan.closeStore = closeStore
-	// run.rs:473-484: the old session's preset stays under its driver's key.
-	if err := store.Write(ctx, func(tx ports.StoreTx) error {
-		return tx.Bindings().RetainLaunchPreset(choice.Identity.ID)
-	}); err != nil {
-		return fail(resumeOutputFailure(err))
-	}
 	if choice.Selected != nil {
 		replay, sessionModel := choice.ReplayPreset, choice.ResumeModel
 		plan.rebound = func(binding core.BindingID, owner core.ProcessIncarnation) *ports.LaunchPresetCapture {
@@ -212,34 +189,80 @@ func (app application) launchSwitch(ctx context.Context, root home.Root, store p
 	}
 	// The selection is a projection until activation, so the bind carries the
 	// identity alone and activation proves the binding and record unchanged.
-	unresumed := plan.binding
-	unresumed.resume = nil
-	entry, failure := bindings.bind(ctx, claim.pane, claim, unresumed)
+	bind := func(plan runPlan) (bindingEntry, *output.Failure) {
+		unresumed := plan.binding
+		unresumed.resume = nil
+		return bindings.bind(ctx, claim.pane, claim, unresumed)
+	}
+	activate := func(entry bindingEntry, plan *runPlan) *output.Failure {
+		// run.rs:497: a switch is a move, so once bound its refusals say so.
+		*effect = effectBoundHere
+		var activated *core.ResumeSnapshot
+		err := store.Write(ctx, func(tx ports.StoreTx) error {
+			var err error
+			activated, err = tx.Bindings().ActivateResumeDriver(*choice, *entry.binding, driver)
+			return err
+		})
+		if err != nil || activated == nil || (choice.Selected == nil) != (activated.Selected == nil) ||
+			(choice.Selected != nil && activated.Selected.ProviderSession != choice.Selected.ProviderSession) {
+			return bindingFailure("IDENTITY_CONFLICT",
+				"The binding or selected driver's resume record changed before launch; no new agent was launched.", 5)
+		}
+		if plan.resume != nil {
+			plan.resume.Fence = activated.Fence
+			plan.binding.resume = activated
+		}
+		plan.launchFailure = func(failure *output.Failure, spawned bool) *output.Failure {
+			return wrap(failure, switchLaunchEffect(spawned))
+		}
+		return nil
+	}
+	return app.launchHandoff(ctx, root, store, choice.Identity, driver, plan, closeStore, fail, bind, activate, stdout, stderr)
+}
+
+// launchHandoff is run.rs:463-489 shared by a switch and a fresh start
+// (handing_off): the handoff context replaces the driver's initial message,
+// the old session's preset is retained under its driver's key, then the
+// caller's bind, its activation (a switch only) and the launch.
+func (app application) launchHandoff(ctx context.Context, root home.Root, store ports.Store, identity core.Identity,
+	driver core.DriverName, plan runPlan, closeStore func() error, fail func(*output.Failure) int,
+	bind func(runPlan) (bindingEntry, *output.Failure), activate func(bindingEntry, *runPlan) *output.Failure,
+	stdout, stderr io.Writer,
+) int {
+	if app.requests == nil {
+		opened, ok := store.(*storage.Storage)
+		if !ok {
+			return fail(resumeStoreFailure())
+		}
+		app.requests = storage.NewRequestService(opened, wallClock{})
+	}
+	handoff, failure := app.handoffContext(ctx, root, identity, uint64(wallClock{}.NowMs()))
+	if failure != nil {
+		return fail(failure)
+	}
+	args, ok := initialHandoffMessage(driver, plan.command.Args, handoff)
+	if !ok {
+		return fail(bindingFailure("RESUME_UNSUPPORTED", "The driver refused the handoff; no new agent was launched.", 1))
+	}
+	plan.command.Args = args
+	plan.closeStore = closeStore
+	// run.rs:473-484: the old session's preset stays under its driver's key.
+	if err := store.Write(ctx, func(tx ports.StoreTx) error {
+		return tx.Bindings().RetainLaunchPreset(identity.ID)
+	}); err != nil {
+		return fail(resumeOutputFailure(err))
+	}
+	entry, failure := bind(plan)
 	if failure != nil {
 		return fail(resumeOutputFailure(failure))
 	}
 	if entry.binding == nil {
 		return fail(resumeConflict())
 	}
-	// run.rs:497: a switch is a move, so once bound its refusals say so.
-	*effect = effectBoundHere
-	var activated *core.ResumeSnapshot
-	err := store.Write(ctx, func(tx ports.StoreTx) error {
-		var err error
-		activated, err = tx.Bindings().ActivateResumeDriver(*choice, *entry.binding, driver)
-		return err
-	})
-	if err != nil || activated == nil || (choice.Selected == nil) != (activated.Selected == nil) ||
-		(choice.Selected != nil && activated.Selected.ProviderSession != choice.Selected.ProviderSession) {
-		return fail(bindingFailure("IDENTITY_CONFLICT",
-			"The binding or selected driver's resume record changed before launch; no new agent was launched.", 5))
-	}
-	if plan.resume != nil {
-		plan.resume.Fence = activated.Fence
-		plan.binding.resume = activated
-	}
-	plan.launchFailure = func(failure *output.Failure, spawned bool) *output.Failure {
-		return wrap(failure, switchLaunchEffect(spawned))
+	if activate != nil {
+		if failure := activate(entry, &plan); failure != nil {
+			return fail(failure)
+		}
 	}
 	return app.launch(ctx, root, store, entry, plan, stdout, stderr)
 }

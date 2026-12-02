@@ -9,15 +9,12 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"reflect"
 	"slices"
 	"strconv"
 	"strings"
 
-	"github.com/tmt-ninja/tmt/go/internal/adapters/drivers/claude"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/drivers/codex"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/host"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/pty"
@@ -328,7 +325,13 @@ func (b bindingCLI) bindPTY(ctx context.Context, root home.Root, evidence pty.Me
 	}
 	server := core.ServerEvidence{Host: "pty", ID: serverID, Socket: evidence.Socket,
 		PID: evidence.Supervisor.PID, StartTime: evidence.Supervisor.StartIdentity}
-	snapshot := selected.resume
+	// A resume --new (freshResume) reconciles the prior binding like a resume:
+	// native fresh binds through bind_existing_identity (reconcile_before_bind).
+	prior := &selected.resume
+	if selected.freshResume != nil {
+		prior = &selected.freshResume
+	}
+	snapshot := *prior
 	resumePrior := snapshot != nil && snapshot.PriorBinding != nil
 	namedSaved := selected.reconcileSavedName && existing.identity != nil && existing.identity.Lifetime == core.LifetimeSaved
 	if !evidence.Relaunching && (resumePrior || namedSaved && existing.binding != nil) {
@@ -338,11 +341,11 @@ func (b bindingCLI) bindPTY(ctx context.Context, root home.Root, evidence pty.Me
 			return bindingEntry{}, bindingUnverified()
 		}
 		if resumePrior {
-			selected.resume, err = b.reconcilePriorBinding(ctx, selected, snapshot, b.probePriorBinding(ctx, root, *snapshot.PriorBinding))
+			*prior, err = b.reconcilePriorBinding(ctx, selected, snapshot, b.probePriorBinding(ctx, root, *snapshot.PriorBinding))
 			if err != nil {
 				return bindingEntry{}, bindingRejected(err)
 			}
-			existing.binding = selected.resume.PriorBinding
+			existing.binding = (*prior).PriorBinding
 		}
 	}
 	if namedSaved && !evidence.Relaunching {
@@ -424,78 +427,4 @@ func observePTYBinding(ctx context.Context, root home.Root, binding core.Binding
 	return core.EndpointProbe{State: core.EndpointProbeLive, Server: server, Panes: []core.PaneObservation{{
 		ID: evidence.PaneID, PID: evidence.Program.PID, Incarnation: &evidence.Program.StartIdentity, Marker: evidence.Marker,
 	}}}, nil
-}
-
-func (app application) runFreshPTYResume(ctx context.Context, root home.Root, inv invocation, bindings bindingCLI,
-	selection identitySelection, member pty.MemberCallerEvidence, closeStore func() error, stdout, stderr io.Writer,
-) int {
-	fail := func(failure *output.Failure) int { return publish(stdout, stderr, failure, false) }
-	snapshot, failure := readResumeSnapshot(ctx, bindings.store, selection, false)
-	if failure != nil {
-		return fail(failure)
-	}
-	if failure := preflightResume(ctx, bindings.process, *snapshot); failure != nil {
-		return fail(failure)
-	}
-	driver := snapshot.PreferredDriver
-	if snapshot.Selected != nil {
-		driver = &snapshot.Selected.Driver
-	}
-	if driver == nil || (*driver != core.DriverClaude && *driver != core.DriverCodex) {
-		return fail(resumeConflict())
-	}
-	if app.launch == nil {
-		return fail(bindingUnverified())
-	}
-	name, err := core.ValidateExistingName(string(snapshot.Identity.Name))
-	if err != nil {
-		return fail(bindingRejected(err))
-	}
-	executable := string(*driver)
-	var model, effort string
-	if preset := snapshot.ReplayPreset; preset != nil {
-		executable = preset.Executable
-		if preset.Model != nil {
-			model = *preset.Model
-		}
-		if preset.Effort != nil {
-			effort = *preset.Effort
-		}
-	}
-	executable, err = exec.LookPath(executable)
-	if err != nil {
-		return fail(bindingFailure("LAUNCH_FAILED", "Could not start the requested command.", 1))
-	}
-	var provider ports.Driver = codex.Driver{Executable: executable}
-	if *driver == core.DriverClaude {
-		provider = claude.Driver{Executable: executable}
-	}
-	if inv.has("model") {
-		model = inv.options["model"]
-	}
-	if inv.has("effort") {
-		effort = inv.options["effort"]
-	}
-	dir, err := os.Getwd()
-	if err != nil {
-		return fail(bindingFailure("RUN_LAUNCH_FAILED", "Could not resolve the working directory. No agent was launched.", 1))
-	}
-	launch := ports.AgentLaunch{Identity: snapshot.Identity.ID, Name: snapshot.Identity.Name,
-		Dir: dir, HomeDir: root.Dir, Model: model, Effort: effort}
-	plan := runPlan{binding: bindingSelection{id: snapshot.Identity.ID, name: name, freshResume: snapshot},
-		provider: provider.Name(), closeStore: closeStore}
-	plan.command, err = provider.LaunchCommand(launch)
-	if err != nil {
-		return fail(bindingFailure("RESUME_SETTINGS_INVALID", "The driver cannot use the selected launch settings; no new agent was launched.", 1))
-	}
-	if preset := snapshot.ReplayPreset; preset != nil {
-		plan.command.Env = resumeEnvironment(plan.command.Env, preset.Env)
-	}
-	channelChoice := false
-	plan.channelChoice = &channelChoice
-	entry, failure := bindings.bindPTY(ctx, root, member, plan.binding)
-	if failure != nil {
-		return fail(resumeOutputFailure(failure))
-	}
-	return app.launch(ctx, root, bindings.store, entry, plan, stdout, stderr)
 }
