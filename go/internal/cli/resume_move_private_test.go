@@ -3,17 +3,23 @@
 package cli
 
 import (
+	"bufio"
+	"bytes"
 	"context"
 	"database/sql"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pty"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/tmux"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
+	"github.com/tmt-ninja/tmt/go/internal/home"
+	"github.com/tmt-ninja/tmt/go/internal/invoke"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 	"github.com/tmt-ninja/tmt/go/test/clitest"
 	"github.com/tmt-ninja/tmt/go/test/providerblock"
@@ -50,7 +56,8 @@ func TestResumeMoveMatchesNative(t *testing.T) {
 	if native := os.Getenv("TMT_GO_PARITY_NATIVE"); flavor.NativeCompatible && native != "" {
 		runtimes = append(runtimes, runtimeCase{"native", native, "TMT_HOME"})
 	}
-	modes := []string{"move", "same", "marker", "pane-process", "stale", "foreign", "switch", "handoff-changed", "talk-blank", "talk-approval"}
+	modes := []string{"move", "same", "marker", "pane-process", "stale", "foreign", "switch", "handoff-changed", "talk-blank", "talk-approval",
+		"move-driver"}
 	results := map[string]map[string]string{}
 	for _, rt := range runtimes {
 		results[rt.name] = map[string]string{}
@@ -69,6 +76,9 @@ func TestResumeMoveMatchesNative(t *testing.T) {
 		// save its notes (it answers through the runtime under test), then
 		// moves and launches the selected driver here.
 		"switch": {"move=0 ", "pane=B resumed=false", "markerA=none", "replied=true", "codex=launched"},
+		// --driver always moves (native parser.rs move_running): with --move
+		// it is the same switch.
+		"move-driver": {"move=0 ", "pane=B resumed=false", "markerA=none", "replied=true", "codex=launched"},
 		// Native host send reads no screen: a talk reaches a fake Claude whose
 		// screen is blank or shows an approval prompt, which answers it.
 		"talk-blank":    {"move=0 ", "pane=A", "replied=true", "codex=none"},
@@ -105,10 +115,87 @@ func TestResumeMoveMatchesNative(t *testing.T) {
 	}
 }
 
+// TestResumeMoveIntoMemberMatchesNative runs the resume a built-in member
+// re-enters (run_command/pty.rs) with the member as the move's destination:
+// --move and --driver each stop the old agent in a tmux pane and bind and
+// launch in the member.
+func TestResumeMoveIntoMemberMatchesNative(t *testing.T) {
+	// Every fixture lives under /tmp, so the member's socket path stays
+	// short and the provider guard still treats the fixtures as private.
+	t.Setenv("TMPDIR", "/tmp")
+	ctx, cancel := context.WithTimeout(t.Context(), 180*time.Second)
+	defer cancel()
+	bin := t.TempDir()
+	launcher := filepath.Join(bin, flavor.Binary)
+	buildPrivateFixture(t, ctx, launcher, "../../cmd/tmt-go")
+	claudeFake := filepath.Join(bin, "claude")
+	buildPrivateFixture(t, ctx, claudeFake, "../../test/fixtures/fakeclaude")
+	buildPrivateFixture(t, ctx, filepath.Join(bin, "codex"), "../../test/fixtures/fakeprovider")
+	tmuxPath, err := exec.LookPath("tmux")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(tmuxPath, filepath.Join(bin, "tmux")); err != nil {
+		t.Fatal(err)
+	}
+	type runtimeCase struct{ name, executable, rootKey string }
+	runtimes := []runtimeCase{{"go", launcher, flavor.EnvHome}}
+	if native := os.Getenv("TMT_GO_PARITY_NATIVE"); flavor.NativeCompatible && native != "" {
+		runtimes = append(runtimes, runtimeCase{"native", native, "TMT_HOME"})
+	}
+	modes := []string{"member-move", "member-switch", "pty-refused-move", "pty-refused-switch"}
+	results := map[string]map[string]string{}
+	for _, rt := range runtimes {
+		results[rt.name] = map[string]string{}
+		for _, mode := range modes {
+			option := tmux.AgentOption
+			if rt.name == "native" {
+				option = "@tmt.agent"
+			}
+			results[rt.name][mode] = resumeMoveOutcome(t, ctx, rt.executable, rt.rootKey, option, bin, claudeFake, mode)
+			t.Logf("%s %s: %s", rt.name, mode, results[rt.name][mode])
+		}
+	}
+	want := map[string][]string{
+		"member-move":   {"launch=bound ", "pane=member transport=pty resumed=true", "markerA=none", "replied=false", "codex=none"},
+		"member-switch": {"launch=bound ", "pane=member transport=pty resumed=false", "markerA=none", "replied=true", "codex=launched"},
+		// A refused member startup reports the move's effect and remedy
+		// (run_command.rs launch_failure); the old agent keeps running.
+		"pty-refused-move": {"move=1 ", "No member was launched: built-in host startup failed. No new agent was launched",
+			"retry: <tmt> resume --move -- Worker", "pane=A", "markerA=owned"},
+		"pty-refused-switch": {"move=1 ", "No member was launched: built-in host startup failed. No new agent was launched",
+			"Inspect the old and caller panes before retrying: <tmt> resume --driver codex -- Worker", "pane=A", "markerA=owned"},
+	}
+	for mode, parts := range want {
+		for _, part := range parts {
+			if !strings.Contains(results["go"][mode], part) {
+				t.Fatalf("Go resume in a member %s = %s; missing %q", mode, results["go"][mode], part)
+			}
+		}
+	}
+	if native, ok := results["native"]; ok {
+		for _, mode := range modes {
+			if native[mode] != results["go"][mode] {
+				t.Fatalf("resume in a member %s\nGo:     %s\nnative: %s", mode, results["go"][mode], native[mode])
+			}
+		}
+	}
+}
+
 func resumeMoveOutcome(t *testing.T, ctx context.Context, executable, rootKey, option, bin, claudeFake, mode string) string {
 	t.Helper()
 	server := tmuxtest.Start(t)
 	world := t.TempDir()
+	if strings.HasPrefix(mode, "member-") {
+		// A member's socket path must stay short (pty.rs, 100 bytes); the
+		// member test sets TMPDIR=/tmp before its fixtures.
+		short, err := os.MkdirTemp("/tmp", "g2-mv-")
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = os.RemoveAll(short) })
+		world = short
+	}
 	root := storagetest.Seed(t, filepath.Join(world, "state"))
 	claudeDir := filepath.Join(world, "claude-fixture")
 	codexDir, codexHome := filepath.Join(world, "codex-fixture"), filepath.Join(world, "codex-home")
@@ -122,7 +209,7 @@ func resumeMoveOutcome(t *testing.T, ctx context.Context, executable, rootKey, o
 		"PATH="+bin+":"+clitest.ToolPath, "TMT_EXECUTABLE="+executable,
 		"CLAUDE_CONFIG_DIR="+filepath.Join(world, "claude-config"), "TMT_FAKE_CLAUDE="+claudeDir)
 	switch mode {
-	case "switch":
+	case "switch", "move-driver", "member-switch", "pty-refused-switch":
 		// The old fake answers the handoff request (opt-in).
 		env = append(env, "TMT_FAKE_CLAUDE_REPLY=1")
 	case "handoff-changed":
@@ -163,7 +250,12 @@ PATH="$5"; export PATH
 until [ -e "$4.go-b" ]; do /bin/sleep 0.02; done
 if [ "$6" = marker ]; then "$1" name Other > /dev/null 2> "$4.name.err" || { printf 'name\n' > "$4.move"; exit 1; }; fi
 mode=--move
-case "$6" in switch|handoff-changed) mode="--driver codex" ;; esac
+case "$6" in
+switch|handoff-changed) mode="--driver codex" ;;
+move-driver) mode="--move --driver codex" ;;
+pty-refused-move) mode="--host pty --move" ;;
+pty-refused-switch) mode="--host pty --driver codex" ;;
+esac
 # $mode is split on purpose: --move, or --driver codex.
 case "$6" in
 talk-*) "$1" talk Worker "Reply when you read this." --timeout 20 > /dev/null 2> "$4.move.err" ;;
@@ -188,7 +280,10 @@ IFS= read -r keep
 			select {
 			case <-ctx.Done():
 				stderr, _ := os.ReadFile(steps + ".move.err")
-				t.Fatalf("%s %s: %s: %v; move stderr %q", filepath.Base(executable), mode, what, ctx.Err(), stderr)
+				aStatus, _ := os.ReadFile(steps + ".a")
+				aErr, _ := os.ReadFile(steps + ".a.err")
+				t.Fatalf("%s %s: %s: %v; move stderr %q; pane A status %q stderr %q", filepath.Base(executable), mode, what, ctx.Err(),
+					stderr, aStatus, aErr)
 			case <-time.After(25 * time.Millisecond):
 			}
 		}
@@ -241,8 +336,26 @@ IFS= read -r keep
 	}
 	movedFile := steps + ".move"
 	switch mode {
-	case "move", "marker", "switch", "talk-blank", "talk-approval":
+	case "move", "marker", "switch", "talk-blank", "talk-approval", "move-driver":
 		release("b")
+	case "pty-refused-move", "pty-refused-switch":
+		// The member host cannot start: its socket directory is a file.
+		if err := os.WriteFile(filepath.Join(root.Dir, "pty"), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		release("b")
+	case "member-move", "member-switch":
+		return memberMoveOutcome(t, ctx, executable, root, env, world, claudeDir, codexDir, steps, mode, func() string {
+			markerA := "none"
+			if marker := strings.TrimSpace(server.Run("show-options", "-q", "-p", "-t", paneA.PaneID, "-v", option)); strings.Contains(marker, workerID) {
+				markerA = "owned"
+			}
+			paneAState := "alive"
+			if strings.TrimSpace(server.Run("display-message", "-p", "-t", paneA.PaneID, "#{pane_dead}")) != "0" {
+				paneAState = "dead"
+			}
+			return " paneA=" + paneAState + " markerA=" + markerA
+		}, func() { send(paneA.PaneID, "exit") })
 	case "handoff-changed":
 		release("b")
 		poll("handoff request", exists(filepath.Join(claudeDir, "request")))
@@ -276,7 +389,8 @@ IFS= read -r keep
 		release("b")
 	}
 	launched := filepath.Join(claudeDir, "ready")
-	if mode == "switch" {
+	switching := mode == "switch" || mode == "move-driver" || mode == "member-switch"
+	if switching {
 		launched = filepath.Join(codexDir, "provider-ready")
 	}
 	poll("move ready or exit", func() bool {
@@ -289,7 +403,7 @@ IFS= read -r keep
 	if exists(launched)() {
 		// The old agent got its TERM: pane A's launcher has exited.
 		poll("pane A launcher exit after the stop", exists(steps+".a"))
-		if mode == "switch" {
+		if switching {
 			send(paneB.PaneID, "quit")
 		} else {
 			send(paneB.PaneID, "exit")
@@ -313,8 +427,12 @@ IFS= read -r keep
 		}
 		_ = db.Close()
 		pane = map[string]string{paneA.PaneID: "A", paneB.PaneID: "B"}[id]
+		if pane == "" && id != "" {
+			// A built-in member's pane, not a tmux one.
+			pane = "member"
+		}
 	}
-	if mode == "marker" || mode == "handoff-changed" || strings.HasPrefix(mode, "talk-") {
+	if mode == "marker" || mode == "handoff-changed" || strings.HasPrefix(mode, "talk-") || strings.HasPrefix(mode, "pty-refused-") {
 		// Leave pane A's agent as found, then end it.
 		send(paneA.PaneID, "exit")
 		poll("pane A run exit", exists(steps+".a"))
@@ -340,4 +458,105 @@ IFS= read -r keep
 	return "move=" + strings.TrimSpace(string(status)) + " " + text + " pane=" + pane +
 		" resumed=" + map[bool]string{true: "true", false: "false"}[resumed] + " paneA=" + paneAState + " markerA=" + markerA +
 		" replied=" + map[bool]string{true: "true", false: "false"}[strings.HasPrefix(string(replied), "req_")] + " codex=" + codex
+}
+
+// memberMoveOutcome runs the resume a built-in member re-enters (native
+// run_command/pty.rs arguments: resume --host pty --move [--driver D] --
+// NAME) as the program of a private supervisor this test owns: the member is
+// the move's destination, and the old agent in tmux pane A gets the
+// verified stop of its exact incarnation.
+func memberMoveOutcome(t *testing.T, ctx context.Context, executable string, root home.Root, env []string,
+	world, claudeDir, codexDir, steps, mode string, paneA func() string, endA func(),
+) string {
+	t.Helper()
+	reentry := []string{"resume", "--host", "pty", "--move"}
+	launched := filepath.Join(claudeDir, "ready")
+	if mode == "member-switch" {
+		reentry = append(reentry, "--driver", "codex")
+		launched = filepath.Join(codexDir, "provider-ready")
+	}
+	reentry = append(reentry, "--", "Worker")
+	const id = "pty_0123456789abcdef0123456789abcdef"
+	args := append([]string{"__pty-serve", filepath.Join(root.Dir, "pty"), id, "80", "24", executable}, reentry...)
+	cmd := exec.CommandContext(ctx, executable, args...)
+	cmd.Dir = world
+	cmd.Env = invoke.OverlayEnv(clitest.RequireEnvironment(t, env), []string{"TMT_PTY_PANE=", "TMT_PTY_SOCKET="})
+	out, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var diagnostic bytes.Buffer
+	cmd.Stderr = &diagnostic
+	if err := clitest.Start(cmd); err != nil {
+		t.Fatal(err)
+	}
+	stopped := false
+	stop := func() {
+		if !stopped {
+			stopped = true
+			_ = cmd.Process.Kill()
+			_ = cmd.Wait()
+		}
+	}
+	defer stop()
+	if ready, err := bufio.NewReader(out).ReadString('\n'); err != nil || !strings.HasPrefix(ready, "ready ") {
+		t.Fatalf("%s supervisor readiness %q: %v %s", mode, ready, err, &diagnostic)
+	}
+	result, err := pty.AwaitMemberLaunch(ctx, root, id, uint64(cmd.Process.Pid))
+	if err != nil {
+		t.Fatalf("%s launch: %v %s", mode, err, &diagnostic)
+	}
+	outcome := "launch=exited"
+	if result.Exited == nil {
+		outcome = "launch=bound"
+		for {
+			if _, err := os.Stat(launched); err == nil {
+				break
+			}
+			select {
+			case <-ctx.Done():
+				t.Fatalf("%s: the moved agent never started: %s", mode, &diagnostic)
+			case <-time.After(25 * time.Millisecond):
+			}
+		}
+		// The old agent got its TERM: pane A's launcher has exited.
+		for {
+			if _, err := os.Stat(steps + ".a"); err == nil {
+				break
+			}
+			select {
+			case <-ctx.Done():
+				t.Fatalf("%s: pane A's launcher never exited after the stop", mode)
+			case <-time.After(25 * time.Millisecond):
+			}
+		}
+	} else {
+		outcome += " " + strings.Join(strings.Fields(strings.ReplaceAll(result.Output, filepath.Base(executable)+" ", "<tmt> ")), " ")
+	}
+	db, err := sql.Open("sqlite", piSnapshotDSN(root))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var pane, host string
+	err = db.QueryRowContext(ctx, `SELECT b.pane_id, b.transport FROM bindings b JOIN identities i ON i.id = b.identity_id
+		WHERE i.canonical_name = 'worker'`).Scan(&pane, &host)
+	_ = db.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pane == id {
+		pane = "member"
+	}
+	argv, _ := os.ReadFile(filepath.Join(claudeDir, "argv"))
+	replied, _ := os.ReadFile(filepath.Join(claudeDir, "replied"))
+	_, codexErr := os.Stat(filepath.Join(codexDir, "provider-ready"))
+	text := outcome + " pane=" + pane + " transport=" + host +
+		" resumed=" + strconv.FormatBool(strings.Contains(string(argv), "--resume\x0055555555-5555-4555-8555-555555555555")) +
+		paneA() + " replied=" + strconv.FormatBool(strings.HasPrefix(string(replied), "req_")) +
+		" codex=" + map[bool]string{true: "launched", false: "none"}[codexErr == nil]
+	stop()
+	if result.Exited != nil {
+		endA()
+	}
+	return text
 }

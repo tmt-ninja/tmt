@@ -121,7 +121,12 @@ func ptyLaunchArguments(inv invocation, resume bool, name string) []string {
 		}
 	}
 	if resume {
-		for _, option := range []string{"move", "retry", "new"} {
+		// Native pty.rs arguments: --move whenever the resume moves, and
+		// --driver always moves (parser.rs move_running).
+		if inv.has("move") || inv.has("driver") {
+			args = append(args, "--move")
+		}
+		for _, option := range []string{"retry", "new"} {
 			if inv.has(option) {
 				args = append(args, "--"+option)
 			}
@@ -161,13 +166,26 @@ func (app application) ptyLaunchCaller(ctx context.Context, root home.Root) (*pt
 }
 
 func (app application) startPTYLaunch(ctx context.Context, root home.Root, inv invocation, resume bool, name string, stdout, stderr io.Writer) int {
+	// Native run_command.rs launch_failure: a resume that moves (--move, or
+	// --driver) reports its startup refusal with the move's effect and remedy.
+	wrap := func(failure *output.Failure) *output.Failure { return failure }
+	switch {
+	case resume && inv.has("driver"):
+		wrap = func(failure *output.Failure) *output.Failure {
+			return switchLaunchFailure(failure, switchRequestFrom(inv), inv.options["driver"], effectNotLaunched)
+		}
+	case resume && inv.has("move"):
+		wrap = func(failure *output.Failure) *output.Failure {
+			return moveLaunchFailure(failure, name, effectNotLaunched)
+		}
+	}
 	executable, err := os.Executable()
 	if err != nil {
-		return publish(stdout, stderr, bindingFailure("PTY_LAUNCH_FAILED", "No member was launched: the Core executable could not be located.", 1), false)
+		return publish(stdout, stderr, wrap(bindingFailure("PTY_LAUNCH_FAILED", "No member was launched: the Core executable could not be located.", 1)), false)
 	}
 	dir, err := os.Getwd()
 	if err != nil {
-		return publish(stdout, stderr, bindingFailure("PTY_LAUNCH_FAILED", "No member was launched: built-in host startup failed.", 1), false)
+		return publish(stdout, stderr, wrap(bindingFailure("PTY_LAUNCH_FAILED", "No member was launched: built-in host startup failed.", 1)), false)
 	}
 	args := ptyLaunchArguments(inv, resume, name)
 	started, kept, err := app.startKeptPTYLaunch(ctx, root, executable, args, name, resume && !inv.has("new"))
@@ -175,7 +193,7 @@ func (app application) startPTYLaunch(ctx context.Context, root home.Root, inv i
 		started, err = pty.StartMember(ctx, root, executable, args, dir)
 	}
 	if err != nil {
-		return reportPTYLaunchError(stdout, stderr, err)
+		return reportPTYLaunchError(stdout, stderr, err, wrap)
 	}
 	if started.CleanupWarning != "" {
 		_ = warn(stderr, started.CleanupWarning)
@@ -263,7 +281,7 @@ func (app application) startKeptPTYLaunch(ctx context.Context, root home.Root, e
 		Pane: previous.PaneID, Name: core.Name(marker.Name), Socket: previous.Server.Socket}, true, nil
 }
 
-func reportPTYLaunchError(stdout, stderr io.Writer, err error) int {
+func reportPTYLaunchError(stdout, stderr io.Writer, err error, wrap func(*output.Failure) *output.Failure) int {
 	var exited *pty.LaunchExited
 	if errors.As(err, &exited) {
 		value := int(exited.Status.Value)
@@ -279,20 +297,20 @@ func reportPTYLaunchError(stdout, stderr io.Writer, err error) int {
 			_ = warn(stderr, message)
 			return 0
 		}
-		return publish(stdout, stderr, bindingFailure("COMMAND_EXITED", message, code), false)
+		return publish(stdout, stderr, wrap(bindingFailure("COMMAND_EXITED", message, code)), false)
 	}
 	var refused *pty.RelaunchRefused
 	if errors.As(err, &refused) {
 		message := fmt.Sprintf("No member was launched: its terminal refused (%s).", refused.Reason)
-		return publish(stdout, stderr, bindingFailure("PTY_LAUNCH_FAILED", message, 1), false)
+		return publish(stdout, stderr, wrap(bindingFailure("PTY_LAUNCH_FAILED", message, 1)), false)
 	}
 	var unconfirmed *pty.LaunchUnconfirmed
 	if errors.As(err, &unconfirmed) {
 		failure := bindingFailure("PTY_LAUNCH_FAILED", "The built-in host launch was not confirmed; a member may have started. Do not blindly rerun.", 1)
 		failure.Suggestion = "Inspect the pane first: " + flavor.Binary + " check -- " + core.CommandWord(unconfirmed.Pane)
-		return publish(stdout, stderr, failure, false)
+		return publish(stdout, stderr, wrap(failure), false)
 	}
-	return publish(stdout, stderr, bindingFailure("PTY_LAUNCH_FAILED", "No member was launched: built-in host startup failed.", 1), false)
+	return publish(stdout, stderr, wrap(bindingFailure("PTY_LAUNCH_FAILED", "No member was launched: built-in host startup failed.", 1)), false)
 }
 
 func (b bindingCLI) bindPTY(ctx context.Context, root home.Root, evidence pty.MemberCallerEvidence, selected bindingSelection) (bindingEntry, *output.Failure) {
@@ -308,23 +326,10 @@ func (b bindingCLI) bindPTY(ctx context.Context, root home.Root, evidence pty.Me
 	if selected.id != "" && existing.identity == nil {
 		return bindingEntry{}, identityMissing(string(selected.id))
 	}
-	// Native host/pty.rs resolve takes the server ID from the shared
-	// host_servers registry for this supervisor incarnation, so native and Go
-	// readers match the same binding.
-	recorder, ok := b.store.(externalServerRecorder)
-	if !ok {
-		return bindingEntry{}, bindingUnverified()
+	server, failure := b.ptyServer(ctx, evidence)
+	if failure != nil {
+		return bindingEntry{}, failure
 	}
-	serverID, err := recorder.HostServerID(ctx, storage.HostServerIncarnation{Host: "pty", SocketPath: evidence.Socket,
-		ServerPID: evidence.Supervisor.PID, ServerStartTime: evidence.Supervisor.StartIdentity}, b.now())
-	if err != nil {
-		return bindingEntry{}, bindingRejected(err)
-	}
-	if !core.ValidUUID(serverID) {
-		return bindingEntry{}, bindingUnverified()
-	}
-	server := core.ServerEvidence{Host: "pty", ID: serverID, Socket: evidence.Socket,
-		PID: evidence.Supervisor.PID, StartTime: evidence.Supervisor.StartIdentity}
 	// A resume --new (freshResume) reconciles the prior binding like a resume:
 	// native fresh binds through bind_existing_identity (reconcile_before_bind).
 	prior := &selected.resume
@@ -383,7 +388,7 @@ func (b bindingCLI) bindPTY(ctx context.Context, root home.Root, evidence pty.Me
 			return bindingEntry{}, bindingUnverified()
 		}
 		expected = &old.ID
-	} else if old := existing.binding; old != nil {
+	} else if old := existing.binding; old != nil && !movedBinding(old, selected.moving) {
 		state, _ := core.EvaluateBinding(*existing.identity, old, b.recordedProbe(ctx, *old))
 		if old.Server.Host == "pty" && b.process != nil && old.Server.PID > 0 && old.Server.PID <= 1<<31-1 {
 			recorded := runtime.Incarnation{PID: int(old.Server.PID), Start: old.Server.StartTime}
@@ -412,7 +417,33 @@ func (b bindingCLI) bindPTY(ctx context.Context, root home.Root, evidence pty.Me
 	if state, _ := core.EvaluateBinding(*identity, &reservation.Target, probe); err != nil || state != core.BindingActive {
 		return bindingEntry{}, bindingUnverified()
 	}
-	return b.activatePublishedBinding(ctx, *identity, reservation, existing.binding, selected)
+	result, failure := b.activatePublishedBinding(ctx, *identity, reservation, existing.binding, selected)
+	if old := existing.binding; failure == nil && selected.moving != nil && old != nil && old.Server.Host == "tmux" && b.host != nil {
+		// Native publish_reserved: after activation the moved binding's
+		// unchanged marker is orphaned; its own host clears it, best effort.
+		_, _ = b.clearMarker(ctx, *old, *identity)
+	}
+	return result, failure
+}
+
+// ptyServer is the member's server evidence. Native host/pty.rs resolve
+// takes the server ID from the shared host_servers registry for this
+// supervisor incarnation, so native and Go readers match the same binding.
+func (b bindingCLI) ptyServer(ctx context.Context, evidence pty.MemberCallerEvidence) (core.ServerEvidence, *output.Failure) {
+	recorder, ok := b.store.(externalServerRecorder)
+	if !ok {
+		return core.ServerEvidence{}, bindingUnverified()
+	}
+	serverID, err := recorder.HostServerID(ctx, storage.HostServerIncarnation{Host: "pty", SocketPath: evidence.Socket,
+		ServerPID: evidence.Supervisor.PID, ServerStartTime: evidence.Supervisor.StartIdentity}, b.now())
+	if err != nil {
+		return core.ServerEvidence{}, bindingRejected(err)
+	}
+	if !core.ValidUUID(serverID) {
+		return core.ServerEvidence{}, bindingUnverified()
+	}
+	return core.ServerEvidence{Host: "pty", ID: serverID, Socket: evidence.Socket,
+		PID: evidence.Supervisor.PID, StartTime: evidence.Supervisor.StartIdentity}, nil
 }
 
 func observePTYBinding(ctx context.Context, root home.Root, binding core.Binding) (core.EndpointProbe, error) {

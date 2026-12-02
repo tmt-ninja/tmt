@@ -479,8 +479,10 @@ remove or keep (lead final gap review).
     - [ ] `tmt orch plan rm P` (orch_entry.go default).
     - [ ] `tmt orch route allow` (orch_entry.go default).
     - [ ] `tmt orch talks resume` (orch_entry.go default).
-    - [ ] `tmt resume --move NAME` and `--driver D NAME` together, or either
-      inside a built-in member (CLI-01, resume.go).
+    - [x] `tmt resume --move --driver D NAME` (the switch; --driver always
+      moves) and `--move`/`--driver` inside a built-in member, the member
+      as the destination (CLI-01; TestResumeMoveMatchesNative move-driver,
+      TestResumeMoveIntoMemberMatchesNative).
     - [ ] `tmt run NAME` without an agent command, and a bare provider
       (CLI-26, run.go).
     - [ ] `tmt run NAME PROGRAM...` for a plain program or another managed

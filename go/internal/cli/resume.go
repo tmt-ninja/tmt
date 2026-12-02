@@ -54,15 +54,6 @@ func (app application) runResume(ctx context.Context, root home.Root, inv invoca
 			return app.startPTYLaunch(ctx, root, inv, true, inv.operands[0], stdout, stderr)
 		}
 	}
-	for _, option := range []string{"move", "new", "driver", "save"} {
-		// --new conflicts with --move and --driver in the parser (native
-		// grammar/launch.rs:204-215), so it reaches here alone.
-		if inv.has(option) && option != "new" && !(option == "driver" && !builtin && !inv.has("move") && !inv.has("new")) &&
-			!(option == "move" && !builtin && !inv.has("driver") && !inv.has("new")) {
-			// NOT PORTED (CLI-01): Explicit resume mutations outside exact resume.
-			return fail(bindingUnavailable("resume --" + option))
-		}
-	}
 	if host := inv.options["host"]; host != "" && host != "tmux" && host != "pty" {
 		// NOT PORTED (CLI-25): Resume in built-in or external hosts.
 		return fail(bindingFailure("HOST_NOT_AVAILABLE", "The requested launch host is not available in "+flavor.Binary+".", 3))
@@ -101,11 +92,18 @@ func (app application) runResume(ctx context.Context, root home.Root, inv invoca
 	}
 	defer app.finishObservedRun(ctx, root, member == nil, closeStore, stderr, "could not close remembered session state")
 	bindings.store = store
-	if inv.has("move") {
-		return app.runResumeMove(ctx, root, inv, bindings, store, selection, claim, closeStore, stdout, stderr)
+	// Native parser.rs: --driver always moves (move_running), so --move
+	// with --driver is the switch; in a built-in member the member is the
+	// destination (run_command/pty.rs re-entry, then move_session).
+	target := bindings.tmuxMoveTarget(claim)
+	if member != nil {
+		target = bindings.memberMoveTarget(root, *member)
 	}
 	if inv.has("driver") {
-		return app.runResumeSwitch(ctx, root, inv, bindings, store, selection, claim, closeStore, stdout, stderr)
+		return app.runResumeSwitch(ctx, root, inv, bindings, store, selection, target, closeStore, stdout, stderr)
+	}
+	if inv.has("move") {
+		return app.runResumeMove(ctx, root, inv, bindings, store, selection, target, closeStore, stdout, stderr)
 	}
 	if builtin && inv.has("new") {
 		return app.runFreshPTYResume(ctx, root, inv, bindings, selection, *member, closeStore, stdout, stderr)

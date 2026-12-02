@@ -25,7 +25,7 @@ var harnessName = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,63}$`)
 // context as D's initial message (run.rs:463-470), the bind, then
 // switch_driver::activate before the launch (run.rs:589).
 func (app application) runResumeSwitch(ctx context.Context, root home.Root, inv invocation, bindings bindingCLI,
-	store ports.Store, selection identitySelection, claim callerClaim, closeStore func() error, stdout, stderr io.Writer,
+	store ports.Store, selection identitySelection, target moveTarget, closeStore func() error, stdout, stderr io.Writer,
 ) int {
 	name := inv.options["driver"]
 	request := switchRequestFrom(inv)
@@ -41,6 +41,9 @@ func (app application) runResumeSwitch(ctx context.Context, root home.Root, inv 
 		return fail(bindingFailure("RESUME_UNSUPPORTED", "Invalid driver name; no new agent was launched.", 1))
 	}
 	driver := core.DriverName(name)
+	if failure := target.builtinDriverRefusal(driver); failure != nil {
+		return fail(failure)
+	}
 	var choice *core.ResumeSnapshot
 	err := store.Read(ctx, func(tx ports.StoreTx) error {
 		identity, err := resolveResumeIdentity(tx, selection)
@@ -57,7 +60,7 @@ func (app application) runResumeSwitch(ctx context.Context, root home.Root, inv 
 		return fail(resumeConflict())
 	}
 	prior := choice.PriorBinding
-	elsewhere := prior != nil && (prior.Server.Socket != claim.pane.Server || prior.PaneID != claim.pane.PaneID)
+	elsewhere := prior != nil && (prior.Server.Socket != target.socket || prior.PaneID != target.pane)
 	request.name = string(choice.Identity.Name)
 	prepare := app.prepareRecordedSwitch
 	if choice.Selected == nil {
@@ -85,7 +88,7 @@ func (app application) runResumeSwitch(ctx context.Context, root home.Root, inv 
 		handoff := func(old core.Binding) *output.Failure {
 			return app.requestHandoff(ctx, root, store, choice.Identity, old, nil)
 		}
-		if moving, failure = app.moveBinding(ctx, bindings, store, claim, *remembered, &effect, handoff); failure != nil {
+		if moving, failure = app.moveBinding(ctx, bindings, store, target, *remembered, &effect, handoff); failure != nil {
 			return fail(failure)
 		}
 	}
@@ -96,7 +99,7 @@ func (app application) runResumeSwitch(ctx context.Context, root home.Root, inv 
 		effect = effectBoundHere
 	}
 	plan.binding.moving = moving
-	return app.launchSwitch(ctx, root, store, bindings, claim, choice, driver, request, plan, closeStore, fail, wrap, &effect, stdout, stderr)
+	return app.launchSwitch(ctx, root, store, target, choice, driver, request, plan, closeStore, fail, wrap, &effect, stdout, stderr)
 }
 
 // prepareRecordedSwitch is select_command on D's remembered record
@@ -173,8 +176,8 @@ func switchLaunchUnavailable() *output.Failure {
 // launchSwitch is run.rs:463-589 for a same-pane switch whose old agent
 // ended: the handoff context as D's initial message, the bind, then
 // switch_driver::activate before the launch.
-func (app application) launchSwitch(ctx context.Context, root home.Root, store ports.Store, bindings bindingCLI,
-	claim callerClaim, choice *core.ResumeSnapshot, driver core.DriverName, request switchRequest, plan runPlan, closeStore func() error,
+func (app application) launchSwitch(ctx context.Context, root home.Root, store ports.Store,
+	target moveTarget, choice *core.ResumeSnapshot, driver core.DriverName, request switchRequest, plan runPlan, closeStore func() error,
 	fail func(*output.Failure) int, wrap func(*output.Failure, launchEffect) *output.Failure, effect *launchEffect,
 	stdout, stderr io.Writer,
 ) int {
@@ -192,7 +195,7 @@ func (app application) launchSwitch(ctx context.Context, root home.Root, store p
 	bind := func(plan runPlan) (bindingEntry, *output.Failure) {
 		unresumed := plan.binding
 		unresumed.resume = nil
-		return bindings.bind(ctx, claim.pane, claim, unresumed)
+		return target.bind(ctx, unresumed)
 	}
 	activate := func(entry bindingEntry, plan *runPlan) *output.Failure {
 		// run.rs:497: a switch is a move, so once bound its refusals say so.

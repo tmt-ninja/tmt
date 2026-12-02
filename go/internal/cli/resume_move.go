@@ -4,8 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pty"
 	"io"
 	"math"
+	"os"
 	"reflect"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
@@ -22,8 +24,74 @@ import (
 // the resume settings and channel, move_session::move_binding, then the bind
 // and launch. Every refusal goes through move_session::launch_failure with
 // what the move had done.
+// moveTarget is where a move or switch binds (move_session.rs: the host and
+// its pane): the caller's tmux pane, or the built-in member it runs in. One
+// probe serves every destination check, and bind is that host's bind.
+type moveTarget struct {
+	socket, pane string
+	probe        func(context.Context) (core.ServerEvidence, *core.PaneObservation, error)
+	bind         func(context.Context, bindingSelection) (bindingEntry, *output.Failure)
+	// builtin is the built-in host, which launches only Claude and Codex.
+	builtin bool
+}
+
+func (b bindingCLI) tmuxMoveTarget(claim callerClaim) moveTarget {
+	return moveTarget{socket: claim.pane.Server, pane: claim.pane.PaneID,
+		probe: func(ctx context.Context) (core.ServerEvidence, *core.PaneObservation, error) {
+			if b.host == nil {
+				return core.ServerEvidence{}, nil, errDestinationUnavailable
+			}
+			probe, err := b.host.ProbeBinding(ctx, claim.pane)
+			if err != nil {
+				return core.ServerEvidence{}, nil, err
+			}
+			return probe.Server, bindingPane(probe, claim.pane), nil
+		},
+		bind: func(ctx context.Context, selected bindingSelection) (bindingEntry, *output.Failure) {
+			return b.bind(ctx, claim.pane, claim, selected)
+		}}
+}
+
+// memberMoveTarget is the built-in member the caller runs in, re-observed
+// on every probe (native host/pty.rs snapshot of the member pane).
+func (b bindingCLI) memberMoveTarget(root home.Root, member pty.MemberCallerEvidence) moveTarget {
+	// The registry's server ID is resolved once, by the first probe, which
+	// runs before the stop's writer; the recheck inside it reuses the ID.
+	var server *core.ServerEvidence
+	return moveTarget{socket: member.Socket, pane: member.PaneID, builtin: true,
+		probe: func(ctx context.Context) (core.ServerEvidence, *core.PaneObservation, error) {
+			fresh, err := pty.ObserveMemberCaller(ctx, root, member.PaneID, member.Socket, os.Getpid())
+			if err != nil || fresh == nil || fresh.Supervisor != member.Supervisor {
+				return core.ServerEvidence{}, nil, errDestinationUnavailable
+			}
+			if server == nil {
+				resolved, failure := b.ptyServer(ctx, *fresh)
+				if failure != nil {
+					return core.ServerEvidence{}, nil, errDestinationUnavailable
+				}
+				server = &resolved
+			}
+			return *server, &core.PaneObservation{ID: fresh.PaneID, PID: fresh.Program.PID,
+				Incarnation: &fresh.Program.StartIdentity, Marker: fresh.Marker}, nil
+		},
+		bind: func(ctx context.Context, selected bindingSelection) (bindingEntry, *output.Failure) {
+			return b.bindPTY(ctx, root, member, selected)
+		}}
+}
+
+var errDestinationUnavailable = errors.New("the destination pane is unavailable")
+
+// builtinDriverRefusal is the built-in host's launch limit: it starts only
+// the Claude and Codex drivers.
+func (t moveTarget) builtinDriverRefusal(driver core.DriverName) *output.Failure {
+	if t.builtin && driver != core.DriverClaude && driver != core.DriverCodex {
+		return resumeConflict()
+	}
+	return nil
+}
+
 func (app application) runResumeMove(ctx context.Context, root home.Root, inv invocation, bindings bindingCLI,
-	store ports.Store, selection identitySelection, claim callerClaim, closeStore func() error, stdout, stderr io.Writer,
+	store ports.Store, selection identitySelection, target moveTarget, closeStore func() error, stdout, stderr io.Writer,
 ) int {
 	var name string
 	if len(inv.operands) > 0 {
@@ -41,6 +109,9 @@ func (app application) runResumeMove(ctx context.Context, root home.Root, inv in
 	if failure := moveSelectFailure(snapshot, inv.has("retry")); failure != nil {
 		return fail(failure)
 	}
+	if failure := target.builtinDriverRefusal(snapshot.Selected.Driver); failure != nil {
+		return fail(failure)
+	}
 	selected, failure := resolveResumePlan(root, snapshot, inv.has("retry"), requestedChannelMode(inv))
 	if failure != nil {
 		return fail(failure)
@@ -53,14 +124,14 @@ func (app application) runResumeMove(ctx context.Context, root home.Root, inv in
 		return fail(failure)
 	}
 	plan.closeStore = closeStore
-	moving, failure := app.moveBinding(ctx, bindings, store, claim, *snapshot, &effect, nil)
+	moving, failure := app.moveBinding(ctx, bindings, store, target, *snapshot, &effect, nil)
 	if failure != nil {
 		return fail(failure)
 	}
 	// No old binding: the ordinary bind (run.rs:486-494).
 	unresumed := plan.binding
 	unresumed.resume, unresumed.moving = nil, moving
-	entry, failure := bindings.bind(ctx, claim.pane, claim, unresumed)
+	entry, failure := target.bind(ctx, unresumed)
 	if failure != nil {
 		return fail(resumeOutputFailure(failure))
 	}
@@ -120,7 +191,7 @@ func moveRefusal(code, reason string) *output.Failure {
 // (move_session.rs:86-325): it proves and stops the old agent, then returns
 // the stopped incarnation the bind may replace, or nil when the identity has
 // no binding (an ordinary bind).
-func (app application) moveBinding(ctx context.Context, bindings bindingCLI, store ports.Store, claim callerClaim,
+func (app application) moveBinding(ctx context.Context, bindings bindingCLI, store ports.Store, target moveTarget,
 	captured core.ResumeSnapshot, effect *launchEffect, handoff func(core.Binding) *output.Failure,
 ) (*core.ProcessIncarnation, *output.Failure) {
 	if captured.Selected == nil {
@@ -137,18 +208,11 @@ func (app application) moveBinding(ctx context.Context, bindings bindingCLI, sto
 	if old == nil {
 		return nil, nil
 	}
-	if bindings.host == nil {
+	server, pane, err := target.probe(ctx)
+	if err != nil || pane == nil {
 		return nil, moveRefusal("RUNTIME_CONFLICT", "The destination pane is unavailable.")
 	}
-	destination, err := bindings.host.ProbeBinding(ctx, claim.pane)
-	if err != nil {
-		return nil, moveRefusal("RUNTIME_CONFLICT", "The destination pane is unavailable.")
-	}
-	pane := bindingPane(destination, claim.pane)
-	if pane == nil {
-		return nil, moveRefusal("RUNTIME_CONFLICT", "The destination pane is unavailable.")
-	}
-	if old.Server.Host == destination.Server.Host && old.Server.Socket == destination.Server.Socket && old.PaneID == pane.ID {
+	if old.Server.Host == server.Host && old.Server.Socket == server.Socket && old.PaneID == pane.ID {
 		return nil, moveRefusal("RUNTIME_CONFLICT", "The identity is already bound to this pane; use ordinary resume here.")
 	}
 	if pane.Marker != nil {
@@ -157,7 +221,7 @@ func (app application) moveBinding(ctx context.Context, bindings bindingCLI, sto
 	if pane.Incarnation == nil {
 		return nil, moveRefusal("RUNTIME_CONFLICT", "The destination process could not be verified.")
 	}
-	target := *pane
+	destination := *pane
 	source, failure := proveMoveSource(ctx, bindings, *refreshed, *old)
 	if failure != nil {
 		return nil, failure
@@ -178,9 +242,9 @@ func (app application) moveBinding(ctx context.Context, bindings bindingCLI, sto
 			!reflect.DeepEqual(current.Session.LaunchOwner, old.Session.LaunchOwner) {
 			return nil, moveRefusal("IDENTITY_CONFLICT", "The old attachment changed during handoff; no stop was requested.")
 		}
-		return app.moveBinding(ctx, bindings, store, claim, *after, effect, nil)
+		return app.moveBinding(ctx, bindings, store, target, *after, effect, nil)
 	}
-	if failure := requestMoveStop(ctx, bindings, store, *refreshed, source, destination.Server, target); failure != nil {
+	if failure := requestMoveStop(ctx, bindings, store, *refreshed, source, target, server, destination); failure != nil {
 		return nil, failure
 	}
 	*effect = effectOldStopped
@@ -265,7 +329,7 @@ func movableProcess(ctx context.Context, observer runtime.Observer, session core
 // and the main proof hold, then the exact incarnation gets its one TERM. The
 // wait runs after the writer.
 func requestMoveStop(ctx context.Context, bindings bindingCLI, store ports.Store, captured core.ResumeSnapshot, source moveSource,
-	server core.ServerEvidence, target core.PaneObservation,
+	destination moveTarget, server core.ServerEvidence, target core.PaneObservation,
 ) *output.Failure {
 	observer := runtime.Observer{Process: process.Runner{}}
 	stopper := verifiedstop.Stopper{Observer: observer}
@@ -291,9 +355,8 @@ func requestMoveStop(ctx context.Context, bindings bindingCLI, store ports.Store
 			return moveRefusal("IDENTITY_CONFLICT", "A binding or its session preferences changed before the stop.")
 		}
 		const changed = "The source or destination ownership changed before the stop."
-		probe, err := bindings.host.ProbeBinding(ctx, ports.PaneRef{Server: server.Socket, PaneID: target.ID})
-		now := bindingPane(probe, ports.PaneRef{Server: server.Socket, PaneID: target.ID})
-		if err != nil || probe.Server != server || now == nil || now.PID != target.PID || now.Marker != nil ||
+		observed, now, err := destination.probe(ctx)
+		if err != nil || observed != server || now == nil || now.ID != target.ID || now.PID != target.PID || now.Marker != nil ||
 			!reflect.DeepEqual(now.Incarnation, target.Incarnation) {
 			return moveRefusal("RUNTIME_CONFLICT", changed)
 		}
