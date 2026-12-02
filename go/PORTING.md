@@ -523,10 +523,10 @@ remove or keep (lead final gap review).
     - [x] `tmt run` admits --model/--effort before the host and the PATH
       lookup like native new_launch_settings_admitted
       (TestRunLaunchSettingsAdmissionMatchesNative).
-    - [ ] `tmt run --host tmux NAME CMD` outside a tmux pane: native exit 3
-      "The caller pane could not be verified; no member was launched and no
-      fallback was used"; Go exit 3 "Not running inside a resolvable tmux
-      pane" (run.go/run_foreground.go).
+    - [x] `tmt run` and `tmt resume` outside a resolvable caller pane answer
+      native's PANE_NOT_FOUND "The caller pane could not be verified; ..."
+      (binding commands keep native's "Not running inside a resolvable tmux
+      pane").
     - [ ] `tmt run --host herdr ...` (CLI-25, HOST_NOT_AVAILABLE status 3).
     - [ ] `tmt __hook PROVIDER --worker` (native's detached hook worker,
       provider_hook_command.rs; cli.go). Go-only pinned row.

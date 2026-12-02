@@ -39,6 +39,7 @@ func TestRunLaunchSettingsAdmissionMatchesNative(t *testing.T) {
 		args    []string
 		fakes   []string // marker programs in the private wrapper directory
 		channel bool     // experimental.channel=true
+		resume  bool     // tmt resume instead of tmt run
 	}
 	rows := map[string]row{
 		"agy-effort":          {args: []string{"--effort", "high", "Member", "agy"}, fakes: []string{"agy"}, channel: true},
@@ -53,8 +54,10 @@ func TestRunLaunchSettingsAdmissionMatchesNative(t *testing.T) {
 		// settings before the host.
 		"channel-off-gemini": {args: []string{"--channel", "--model", "m", "Member", "gemini"}, fakes: []string{"gemini"}},
 		"host-gemini":        {args: []string{"--host", "tmux", "--model", "m", "Member", "gemini"}, fakes: []string{"gemini"}},
-		// Accepted settings pass on to the host check.
+		// Accepted settings pass on to the caller pane check.
 		"host-claude-model": {args: []string{"--host", "tmux", "--model", "m", "Member", "claude"}, fakes: []string{"claude"}},
+		// The same caller pane refusal for a resume outside tmux.
+		"resume-host-tmux": {args: []string{"--host", "tmux", "Member"}, resume: true},
 	}
 	results := map[string]map[string]string{}
 	for _, rt := range runtimes {
@@ -83,7 +86,11 @@ func TestRunLaunchSettingsAdmissionMatchesNative(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			cmd := exec.CommandContext(ctx, rt.executable, append([]string{"run"}, r.args...)...)
+			verb := "run"
+			if r.resume {
+				verb = "resume"
+			}
+			cmd := exec.CommandContext(ctx, rt.executable, append([]string{verb}, r.args...)...)
 			cmd.Dir = world
 			cmd.Env = clitest.RequireEnvironment(t, append(tmuxtest.GuardEnv(), "HOME="+world,
 				rt.rootKey+"="+root.Dir, flavor.EnvHome+"="+root.Dir, "PATH="+path,
@@ -115,8 +122,12 @@ func TestRunLaunchSettingsAdmissionMatchesNative(t *testing.T) {
 	for name := range rows {
 		got := results["go"][name]
 		switch name {
-		case "channel-off-gemini", "host-claude-model":
-			if got == refused || !strings.HasSuffix(got, "identities=0 bindings=0 ran=false") {
+		case "channel-off-gemini":
+			if got != "exit=1 error: Message channels require experimental.channel=true identities=0 bindings=0 ran=false" {
+				t.Fatalf("Go %s = %s", name, got)
+			}
+		case "host-claude-model", "resume-host-tmux":
+			if got != "exit=3 error: The caller pane could not be verified; no member was launched and no fallback was used identities=0 bindings=0 ran=false" {
 				t.Fatalf("Go %s = %s", name, got)
 			}
 		default:
@@ -127,17 +138,6 @@ func TestRunLaunchSettingsAdmissionMatchesNative(t *testing.T) {
 	}
 	if native, ok := results["native"]; ok {
 		for name := range rows {
-			if name == "host-claude-model" {
-				// Both pass the settings and refuse the host with exit 3 and
-				// nothing launched; the host refusal text is its own open
-				// PORTING item.
-				for _, got := range []string{native[name], results["go"][name]} {
-					if !strings.HasPrefix(got, "exit=3 ") || !strings.HasSuffix(got, "identities=0 bindings=0 ran=false") {
-						t.Fatalf("run %s: Go %s, native %s", name, results["go"][name], native[name])
-					}
-				}
-				continue
-			}
 			if native[name] != results["go"][name] {
 				t.Fatalf("run %s\nGo:     %s\nnative: %s", name, results["go"][name], native[name])
 			}

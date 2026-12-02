@@ -157,6 +157,13 @@ func (app application) runIdentityPreference(ctx context.Context, root home.Root
 	return found, nil
 }
 
+// launchCallerUnverified is native run_command.rs execute when a run or
+// resume names no built-in member and the caller pane cannot be resolved.
+func launchCallerUnverified() *output.Failure {
+	return bindingFailure("PANE_NOT_FOUND",
+		"The caller pane could not be verified; no member was launched and no fallback was used.", 3)
+}
+
 // settingsRefused is native run.rs settings_refused: --model or --effort
 // that the command's driver cannot apply (new_launch_settings_admitted).
 func settingsRefused() *output.Failure {
@@ -362,7 +369,7 @@ func (app application) runProvider(ctx context.Context, root home.Root, inv invo
 	if member == nil {
 		claim, failure = bindings.callerClaim(ctx)
 		if failure != nil {
-			return publish(stdout, stderr, failure, false)
+			return publish(stdout, stderr, launchCallerUnverified(), false)
 		}
 	}
 	store := app.store

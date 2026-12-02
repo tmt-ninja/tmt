@@ -73,7 +73,7 @@ func (app application) runResume(ctx context.Context, root home.Root, inv invoca
 	if member == nil && (selection.explicit != nil || selection.claim != (callerClaim{})) {
 		claim, failure = bindings.callerClaim(ctx)
 		if failure != nil {
-			return fail(failure)
+			return fail(launchCallerUnverified())
 		}
 	}
 	if selection.explicit == nil && selection.claim != claim {
