@@ -2223,9 +2223,16 @@ remove or keep (lead final gap review).
 - [ ] `CLI-29b2` follow-up: `name` fallback on a temporary identity.
   Native temporary lifetime reconciliation remains separate from the
   saved-name path and the automatic rename.
-- [ ] `CLI-29b2` follow-up: `marked` with an existing name
+- [x] `CLI-29b2` follow-up: `marked` with an existing saved name
   (`binding_command.rs::operation` → `bind_identity_with_creation_at`).
-  Keep the frozen marked-pane proof when wiring reconciliation.
+  Reconcile after the frozen marked-pane and legacy checks, then recheck
+  the same target. `TestMarkedReconcilesPriorBindingMatchesNative` pins
+  the three prior-row writes surviving destination refusal, unknown
+  refusal, and exact rebind. Both runtimes refuse a changed pane process
+  at conditional publication and retain the committed detach. A moved
+  mark still binds the original pane.
+- [ ] `CLI-29b2` follow-up: `marked` of a temporary identity. Leave its
+  retirement and promotion reconciliation with the other named callers.
 - [ ] `CLI-29c`. Agy Stop transcript fallback and usage observations.
   Port the consented bounded transcript and usage-coordinates handoff for
   ordinary and BeforeDigest capture. Reuse GO1-43's queued usage worker.

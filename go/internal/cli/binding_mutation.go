@@ -220,7 +220,8 @@ func (b bindingCLI) bind(ctx context.Context, ref ports.PaneRef, caller callerCl
 	if recheckDestination {
 		fresh, err := b.host.ProbeBinding(ctx, ref)
 		current := bindingPane(fresh, ref)
-		if err != nil || fresh.Server != probe.Server || !reflect.DeepEqual(current, pane) {
+		if err != nil || fresh.Server != probe.Server || !reflect.DeepEqual(current, pane) ||
+			selected.frozen != nil && !b.stillFrozen(ctx, *selected.frozen, fresh.Server, current) {
 			return bindingEntry{}, bindingUnverified()
 		}
 		if current.Marker == nil {

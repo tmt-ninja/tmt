@@ -41,8 +41,10 @@ func (app application) runMarked(ctx context.Context, root home.Root, inv invoca
 		if err != nil {
 			return bindingRejected(err)
 		}
-		b.store = store
-		entry, failure := b.bind(ctx, mark.Pane, callerClaim{serverPID: serverPID}, bindingSelection{name: name, save: inv.has("save"), frozen: mark})
+		b.store, b.root = store, root
+		entry, failure := b.bind(ctx, mark.Pane, callerClaim{serverPID: serverPID}, bindingSelection{
+			name: name, save: inv.has("save"), frozen: mark, reconcileSavedName: true,
+		})
 		if failure != nil {
 			return failure
 		}

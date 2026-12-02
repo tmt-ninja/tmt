@@ -210,6 +210,10 @@ func TestNameFallbackReconcilesPriorBindingMatchesNative(t *testing.T) {
 	checkPriorBindingCases(t, "name")
 }
 
+func TestMarkedReconcilesPriorBindingMatchesNative(t *testing.T) {
+	checkPriorBindingCases(t, "marked")
+}
+
 func checkPriorBindingCases(t *testing.T, action string) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 90*time.Second)
@@ -254,6 +258,9 @@ printf '%s %s %s\n' "$verb" "$previous" "$last" >> "$TMT_GO_RESUME_ARGV"
 			}
 			if action == "name" {
 				scenarios = append(scenarios, "auto collision", "auto unverified")
+			}
+			if action == "marked" {
+				scenarios = append(scenarios, "target drift", "mark moved")
 			}
 			for _, scenario := range scenarios {
 				t.Run(scenario, func(t *testing.T) {
@@ -320,9 +327,27 @@ func checkPriorBindingCase(t *testing.T, ctx context.Context, executable, bin, a
 		VALUES(?,'codex','codex','embedded',?,2000)`, worker.ID, session)
 
 	statusPath, argvPath := filepath.Join(world, "status"), filepath.Join(world, "argv")
+	path := bin + ":" + clitest.ToolPath
 	env := append(tmuxtest.GuardEnv(), "HOME="+world, flavor.EnvHome+"="+root.Dir,
-		"PATH="+bin+":"+clitest.ToolPath, "CODEX_HOME="+filepath.Join(world, "codex-home"),
-		"TMT_GO_RESUME_ARGV="+argvPath)
+		"CODEX_HOME="+filepath.Join(world, "codex-home"), "TMT_GO_RESUME_ARGV="+argvPath)
+	var marked ports.PaneRef
+	var otherMark string
+	var initialTargetPID uint64
+	mutate := scenario == "target drift" || scenario == "mark moved"
+	if mutate {
+		otherMark = strings.TrimSpace(server.Run("display-message", "-p", "#{pane_id}"))
+		marked = ports.PaneRef{Server: server.Socket, PaneID: strings.TrimSpace(server.Run(
+			"new-window", "-d", "-P", "-F", "#{pane_id}", "-t", "t:", "/bin/cat"))}
+		probe, err := host.ProbeBinding(ctx, marked)
+		if err != nil || len(probe.Panes) != 1 {
+			t.Fatalf("frozen private target: %+v, %v", probe, err)
+		}
+		initialTargetPID = probe.Panes[0].PID
+		shim, shimEnv := markedPublicationFixture(t, world, marked, otherMark, scenario)
+		path = shim + ":" + path
+		env = append(env, shimEnv...)
+	}
+	env = append(env, "PATH="+path)
 	destination, err := host.Launch(ctx, ports.LaunchSpec{Server: server.Socket, Session: "t", Window: "run-destination", Dir: world,
 		Command: ports.ProcessSpec{Path: "/bin/sh", Args: []string{"-c", `
 PATH="$4"; export PATH
@@ -338,11 +363,15 @@ case "$6" in
     [ "${TMUX%%,*}" = "$7" ] && [ -n "$TMUX_PANE" ] || exit 97
     "$1" name -- Worker > "$3" 2>&1
     ;;
+  marked)
+    [ "${TMUX%%,*}" = "$7" ] && [ -n "$TMUX_PANE" ] || exit 97
+    "$1" marked -- Worker > "$3" 2>&1
+    ;;
   retry) "$1" resume --retry -- Worker > "$3" 2>&1 ;;
 esac
 printf '%s\n' "$?" > "$2.tmp" && /bin/mv "$2.tmp" "$2"
 IFS= read -r keep
-`, "fixture", executable, statusPath, statusPath + ".output", bin + ":" + clitest.ToolPath, filepath.Join(bin, "codex"), action, server.Socket},
+`, "fixture", executable, statusPath, statusPath + ".output", path, filepath.Join(bin, "codex"), action, server.Socket},
 			Env: clitest.RequireEnvironment(t, env)}})
 	if err != nil {
 		t.Fatal(err)
@@ -406,15 +435,22 @@ IFS= read -r keep
 		}
 		return
 	}
-	accepted := scenario == "accepted" || scenario == "accepted legacy"
-	if scenario == "lost" || accepted {
+	accepted := scenario == "accepted" || scenario == "accepted legacy" || scenario == "mark moved"
+	if scenario == "lost" || accepted || scenario == "target drift" {
 		server.Run("kill-pane", "-t", previous.PaneID)
 	}
-	if !accepted {
+	if !accepted && !mutate {
 		seedBinding(destination, "55555555-5555-4555-8555-555555555555", other, scenario != "auto unverified", false)
 	} else if scenario == "accepted legacy" {
 		const legacy = `{"version":1,"globalIdentity":{"name":"Legacy","canonicalName":"legacy"},"breadcrumb":"keep"}`
 		server.Run("set-option", "-p", "-t", destination.PaneID, tmux.AgentOption, legacy)
+	}
+	target := destination
+	if mutate {
+		target = marked
+	}
+	if action == "marked" {
+		server.Run("select-pane", "-t", target.PaneID, "-m")
 	}
 	server.Run("send-keys", "-t", destination.PaneID, "Enter")
 	var status string
@@ -427,22 +463,45 @@ IFS= read -r keep
 		return err == nil, err
 	})
 	argv, argvErr := os.ReadFile(argvPath)
+	if mutate {
+		if _, err := os.Stat(filepath.Join(world, "changed")); err != nil {
+			output, _ := os.ReadFile(statusPath + ".output")
+			t.Fatalf("publication fixture did not reach its fence: %v, output=%q", err, output)
+		}
+		if read("SELECT count(*) FROM bindings WHERE pane_id=?", destination.PaneID) != "0" {
+			t.Fatal("changed target selected the command caller")
+		}
+	}
+	if scenario == "mark moved" {
+		got := strings.TrimSpace(server.Run("list-panes", "-a", "-f", "#{pane_marked}", "-F", "#{pane_id}"))
+		if got != otherMark {
+			t.Fatalf("publication fixture moved mark to %q, want %q", got, otherMark)
+		}
+	}
 	if accepted {
 		want := "resume " + session + " --no-daemon\n"
 		if action == "run" {
 			want = "fresh fixture-fresh\n"
 		}
 		once := argvErr == nil && string(argv) == want
-		if action == "add" || action == "name" {
+		if action == "add" || action == "name" || action == "marked" {
 			once = os.IsNotExist(argvErr)
 		}
-		probe, err := host.ProbeBinding(ctx, destination)
+		probe, err := host.ProbeBinding(ctx, target)
 		binding := read("SELECT COALESCE((SELECT id FROM bindings WHERE identity_id=?),'')", worker.ID)
 		if status != "0" || !once || err != nil || len(probe.Panes) != 1 || probe.Panes[0].Marker == nil ||
 			probe.Panes[0].Marker.BindingID != core.BindingID(binding) || probe.Panes[0].Marker.IdentityID != worker.ID ||
-			binding == string(old) || read("SELECT pane_id FROM bindings WHERE id=?", binding) != destination.PaneID {
+			binding == string(old) || read("SELECT pane_id FROM bindings WHERE id=?", binding) != target.PaneID {
 			output, _ := os.ReadFile(statusPath + ".output")
 			t.Fatalf("%s rebind: status=%q, argv=%q (%v), probe=%+v (%v), output=%q", action, status, argv, argvErr, probe, err, output)
+		}
+	} else if scenario == "target drift" {
+		probe, err := host.ProbeBinding(ctx, target)
+		if status == "0" || !os.IsNotExist(argvErr) || err != nil || len(probe.Panes) != 1 ||
+			probe.Panes[0].PID == initialTargetPID || probe.Panes[0].Marker != nil ||
+			read("SELECT count(*) FROM bindings WHERE identity_id=?", worker.ID) != "0" {
+			output, _ := os.ReadFile(statusPath + ".output")
+			t.Fatalf("changed frozen target: status=%q, probe=%+v (%v), output=%q", status, probe, err, output)
 		}
 	} else {
 		if status == "0" || !os.IsNotExist(argvErr) {
@@ -466,5 +525,49 @@ IFS= read -r keep
 	if read("SELECT provider_session_id FROM identity_session_preferences WHERE identity_id=?", worker.ID) != session ||
 		read("SELECT count(*) FROM binding_reservations") != "0" {
 		t.Fatal("binding changed the remembered session or leaked a reservation")
+	}
+}
+
+// Intercept the shared tmux conditional publication, after reservation has
+// already committed. The same fixture mutates the exact frozen private pane
+// on both Go and Rust. It refuses every other socket, including any default.
+func markedPublicationFixture(t *testing.T, world string, target ports.PaneRef, other, scenario string) (string, []string) {
+	t.Helper()
+	real, err := exec.LookPath("tmux")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(world, "tmux-fixture")
+	if err := os.Mkdir(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "tmux"), []byte(`#!/bin/sh
+set -eu
+utf8=
+if [ "${1-}" = -u ]; then utf8=1; shift; fi
+[ "${1-}" = -S ] && [ "${2-}" = "$TMT_TEST_MARK_SOCKET" ] || exit 97
+if [ "${3-}" = if-shell ] && [ "${6-}" = "$TMT_TEST_MARK_PANE" ]; then
+  case "${9-}" in
+    *BIND_REFUSED)
+      if [ ! -e "$TMT_TEST_MARK_CHANGED" ]; then
+        case "$TMT_TEST_MARK_SCENARIO" in
+          'target drift') "$TMT_TEST_REAL_TMUX" -S "$2" respawn-pane -k -t "$6" /bin/cat ;;
+          'mark moved') "$TMT_TEST_REAL_TMUX" -S "$2" select-pane -m -t "$TMT_TEST_MARK_OTHER" ;;
+          *) exit 97 ;;
+        esac
+        : > "$TMT_TEST_MARK_CHANGED"
+      fi
+      ;;
+  esac
+fi
+if [ -n "$utf8" ]; then exec "$TMT_TEST_REAL_TMUX" -u "$@"; fi
+exec "$TMT_TEST_REAL_TMUX" "$@"
+`), 0700); err != nil {
+		t.Fatal(err)
+	}
+	return dir, []string{
+		"TMT_TEST_REAL_TMUX=" + real, "TMT_TEST_MARK_SOCKET=" + target.Server, "TMT_TEST_MARK_PANE=" + target.PaneID,
+		"TMT_TEST_MARK_CHANGED=" + filepath.Join(world, "changed"), "TMT_TEST_MARK_SCENARIO=" + scenario,
+		"TMT_TEST_MARK_OTHER=" + other,
 	}
 }
