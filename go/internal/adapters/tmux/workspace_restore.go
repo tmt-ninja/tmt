@@ -5,7 +5,9 @@ import (
 	"crypto/rand"
 	"errors"
 	"fmt"
+	"io/fs"
 	"math"
+	"net"
 	"os"
 	"path/filepath"
 	"slices"
@@ -41,6 +43,8 @@ type WorkspaceRestoreHost struct {
 	nativeTime string
 	owned      map[string]RestoredTarget
 	merged     map[string]bool
+	// stale admits a dead socket inode for the first new-session only.
+	stale bool
 }
 
 // BeginWorkspaceRestore observes only the explicit socket. A missing path
@@ -63,6 +67,10 @@ func (c Client) BeginWorkspaceRestore(ctx context.Context, socket string) (*Work
 	}
 	raw, err := c.run(ctx, socket, 1024, nil, "display-message", "-p", fields("socket_path", "pid", "start_time"))
 	if err != nil {
+		if staleRestoreSocket(ctx, socket, err) {
+			host.stale = true
+			return host, nil
+		}
 		return nil, err
 	}
 	row, ok := decodeRow(strings.TrimSuffix(raw, "\n"), 3)
@@ -182,7 +190,7 @@ func (h *WorkspaceRestoreHost) CreateSession(ctx context.Context, name, title, c
 	var err error
 	starting := h.server.PID == 0
 	if starting {
-		if _, statErr := os.Lstat(h.socket); !errors.Is(statErr, os.ErrNotExist) {
+		if _, statErr := os.Lstat(h.socket); !errors.Is(statErr, os.ErrNotExist) && !h.stale {
 			return RestoredTarget{}, ErrWorkspaceRestoreChanged
 		}
 		for i := range args {
@@ -442,19 +450,199 @@ func (h *WorkspaceRestoreHost) RestoreSessions(ctx context.Context) ([]RestoreSe
 	return result, nil
 }
 
-// RemoveBootstrap may close only the exact placeholder spawned by this
-// invocation, after a linked or created window gives its session another home.
-func (h *WorkspaceRestoreHost) RemoveBootstrap(ctx context.Context, target RestoredTarget) error {
+// bootstrapCommand is native workspace_restore.rs BOOTSTRAP_COMMAND.
+const bootstrapCommand = "/bin/sh -i"
+
+// RemoveBootstrap is native workspace_restore.rs remove_bootstrap: it kills the
+// placeholder shell only when every proof of it still holds. Otherwise it keeps
+// the pane and returns why; only a lost server or a failure to ask is an error.
+// An empty reason means the pane was removed.
+func (h *WorkspaceRestoreHost) RemoveBootstrap(ctx context.Context, target RestoredTarget) (string, error) {
 	if !target.bootstrap {
-		return ErrWorkspaceRestoreChanged
+		return "", ErrWorkspaceRestoreChanged
 	}
-	_, err := h.guarded(ctx, &target, []string{
-		formatEqual("session_id", target.Session), formatEqual("window_panes", "1"),
-		"#{>:#{session_windows},1}", formatEqual(AgentOption, ""),
-		formatEqual(flavor.OptionNamespace+"workspace-command", ""),
-	}, "kill-pane", "-t", target.Pane)
-	if err == nil {
+	if live, err := h.liveProcess(ctx, target.process.PID); err != nil {
+		return "", err
+	} else if live != target.process {
+		return "its shell is no longer the one tmt started", nil
+	}
+	body, refused, err := h.serverGuarded(ctx, target.Pane, nil,
+		"display-message", "-p", "-t", target.Pane,
+		strings.Join([]string{"#{pane_id}", "#{pane_pid}", "#{pane_tty}", "#{pane_start_command}"}, workspaceSessionSeparator))
+	if err != nil {
+		return "", err
+	}
+	if refused {
+		return "tmux no longer matches the placeholder", nil
+	}
+	row := strings.Split(strings.TrimSuffix(body, "\n"), workspaceSessionSeparator)
+	// The shell's own name is no evidence: /bin/sh is dash on one system and bash on
+	// another. Its pid and start, the start command, the terminal and the ids are.
+	if len(row) != 4 || row[0] != target.Pane || !decimal(row[1]) {
+		return "its shell, command or terminal changed", nil
+	}
+	pid, err := strconv.ParseUint(row[1], 10, 31)
+	if err != nil {
+		return "", err
+	}
+	if int(pid) != target.process.PID || row[3] != bootstrapCommand || !sys.TerminalForeground(row[2], target.process.PID) {
+		return "its shell, command or terminal changed", nil
+	}
+	if live, err := h.liveProcess(ctx, target.process.PID); err != nil {
+		return "", err
+	} else if live != target.process {
+		return "its shell, command or terminal changed", nil
+	}
+	return h.killBootstrap(ctx, target)
+}
+
+// killBootstrap is native kill_bootstrap: the guarded kill-pane under every
+// bootstrap check, or the checks that no longer hold, asked read-only.
+func (h *WorkspaceRestoreHost) killBootstrap(ctx context.Context, target RestoredTarget) (string, error) {
+	checks := bootstrapChecks(target)
+	conditions := make([]string, len(checks))
+	for i, check := range checks {
+		conditions[i] = check.test
+	}
+	_, refused, err := h.serverGuarded(ctx, target.Pane, conditions, "kill-pane", "-t", target.Pane)
+	if err != nil {
+		return "", err
+	}
+	if !refused {
 		delete(h.owned, target.Pane)
+		return "", nil
 	}
-	return err
+	var failed []string
+	for _, check := range checks {
+		answer, err := h.client.run(ctx, h.socket, 1024, nil, "display-message", "-p", "-t", target.Pane, check.test)
+		if err != nil {
+			// A pane that is gone by now needs no removal.
+			delete(h.owned, target.Pane)
+			return "", nil
+		}
+		if strings.TrimSpace(answer) != "1" {
+			failed = append(failed, check.label)
+		}
+	}
+	if len(failed) == 0 {
+		return "tmux changed it while it was checked", nil
+	}
+	return strings.Join(failed, ", "), nil
+}
+
+type bootstrapCheck struct{ label, test string }
+
+// bootstrapChecks is native bootstrap_checks: what must still hold of the
+// placeholder shell before its pane is killed.
+func bootstrapChecks(target RestoredTarget) []bootstrapCheck {
+	return []bootstrapCheck{
+		{"its pane id changed", "#{==:#{pane_id}," + target.Pane + "}"},
+		{"its shell changed", "#{==:#{pane_pid}," + strconv.Itoa(target.process.PID) + "}"},
+		{"its session changed", "#{==:#{session_id}," + target.Session + "}"},
+		{"its window changed", "#{==:#{window_id}," + target.Window + "}"},
+		{"its command changed", "#{==:#{pane_start_command}," + bootstrapCommand + "}"},
+		{"its window has more than one pane", "#{==:#{window_panes},1}"},
+		{"its window is linked into another session", "#{==:#{window_linked_sessions},1}"},
+		{"its session has no other window", "#{>=:#{session_windows},2}"},
+		{"a client is attached to its session", "#{==:#{session_attached},0}"},
+		{"it was given an agent", "#{==:#{" + AgentOption + "},}"},
+		{"it was given a workspace command", "#{==:#{" + flavor.OptionNamespace + "workspace-command},}"},
+	}
+}
+
+// serverGuarded is native Restore::guarded: only the fenced server's pid and
+// start time are conditions, plus extra; a refusal is told from a failure.
+func (h *WorkspaceRestoreHost) serverGuarded(ctx context.Context, at string, extra []string, args ...string) (string, bool, error) {
+	if h.server.PID == 0 {
+		return "", false, ErrWorkspaceRestoreChanged
+	}
+	if live, err := h.liveProcess(ctx, h.server.PID); err != nil || live != h.server {
+		return "", false, ErrWorkspaceRestoreChanged
+	}
+	conditions := append([]string{formatEqual("pid", strconv.Itoa(h.server.PID)), formatEqual("start_time", h.nativeTime)}, extra...)
+	invocation := []string{"if-shell", "-F"}
+	if at != "" {
+		invocation = append(invocation, "-t", at)
+	}
+	invocation = append(invocation, andFormats(conditions[0], conditions[1:]...), restoreCommand(args), "display-message -p "+restoreRefused)
+	body, err := h.client.run(ctx, h.socket, 1024*1024, nil, invocation...)
+	if err != nil {
+		return "", false, err
+	}
+	for _, line := range strings.Split(body, "\n") {
+		if line == restoreRefused {
+			return "", true, nil
+		}
+	}
+	return body, false, nil
+}
+
+func (h *WorkspaceRestoreHost) liveProcess(ctx context.Context, pid int) (runtime.Incarnation, error) {
+	observed, err := h.observer.Observe(ctx, pid)
+	if err != nil {
+		return runtime.Incarnation{}, err
+	}
+	if observed.State != runtime.Alive {
+		return runtime.Incarnation{}, nil
+	}
+	return observed.Incarnation, nil
+}
+
+// staleRestoreSocket is native workspace_restore_layout's stale branch: the
+// live inspection failed as a tmux exit that is not a socket permission
+// denial, the path is still a socket, and a connect is refused.
+func staleRestoreSocket(ctx context.Context, socket string, err error) bool {
+	var exit *commandExit
+	if !errors.As(err, &exit) || socketPermissionDenied(exit.diagnostic) {
+		return false
+	}
+	info, statErr := os.Lstat(socket)
+	if statErr != nil || info.Mode()&os.ModeSocket == 0 {
+		return false
+	}
+	return staleSocket(ctx, socket)
+}
+
+// staleSocket is native stale_socket: only a kernel refusal proves that a
+// remaining socket has no listener. It never removes the inode.
+func staleSocket(ctx context.Context, path string) bool {
+	if ctx.Err() != nil {
+		return false
+	}
+	var dialer net.Dialer
+	conn, err := dialer.DialContext(ctx, "unix", path)
+	if err == nil {
+		_ = conn.Close()
+		return false
+	}
+	return sys.SocketConnectionRefused(err) && ctx.Err() == nil
+}
+
+// socketPermissionDenied is native tmux/mod.rs socket_permission_denied: tmux's
+// fixed connect prefix names the path, and the OS confirms the denial. Native
+// also accepts faccessat(W_OK) denial; the adapter cannot call it without
+// syscall, and connect reports EACCES or EPERM for the same denied socket.
+func socketPermissionDenied(diagnostic string) bool {
+	rest, ok := strings.CutPrefix(diagnostic, "error connecting to ")
+	if !ok {
+		return false
+	}
+	separator := strings.LastIndex(rest, " (")
+	if separator < 0 {
+		return false
+	}
+	path := rest[:separator]
+	info, err := os.Stat(path)
+	if err != nil {
+		return errors.Is(err, fs.ErrPermission)
+	}
+	if info.Mode()&os.ModeSocket == 0 {
+		return false
+	}
+	conn, err := net.Dial("unix", path)
+	if err == nil {
+		_ = conn.Close()
+		return false
+	}
+	return errors.Is(err, fs.ErrPermission)
 }

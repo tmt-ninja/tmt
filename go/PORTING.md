@@ -2541,9 +2541,28 @@ remove or keep (lead final gap review).
   Smaller-workspace consent now precedes layout preparation, with document
   counts, as in workspace_restore_command.rs. Native clap `--fresh` requires
   `--host` and `--layout-only` conflicts with `--host` now sit in the parse.go
-  constraint table (lead grant 12-03), pinned in the same comparison. Batch B (9 restore cases of
-  `test/e2e/workspace-snapshot.e2e.test.ts`) and batch C (12 capture cases)
-  are next. A bare `tmt workspace` keeps clap's usage error (#7153).
+  constraint table (lead grant 12-03), pinned in the same comparison.
+  Batch B landed (12-03): the 11 restore cases of
+  `test/e2e/workspace-snapshot.e2e.test.ts` (exact resume and board argv,
+  three live-encoding layouts, fresh server after clean and crash exit, fresh
+  default merge, beside a session in use, retained bootstrap after link and
+  pid faults, named bytes and frozen input) pass on main Rust and Go in
+  `internal/adapters/workspace/restore_e2e_parity_test.go`. That fixture
+  mirrors withE2EFixture/withRestoreFixture on a private server; it lives
+  in the adapter because cli tests may not observe process exit through
+  internal/sys. Gated fakes and the tmux fault wrapper are inline Go
+  programs in the private wrapper directory. Fixed (lead grant,
+  `adapters/tmux/workspace_restore.go`): native remove_bootstrap,
+  kill_bootstrap and bootstrap_checks keep an unproven placeholder with
+  native's reason (`TestWorkspaceRestoreKeepsAnUnprovenBootstrapWithItsNativeReason`
+  pins pid, start command, terminal and split rows); the native stale-socket
+  branch starts over a crashed server's inode only after a tmux exit that is
+  not a permission denial, a socket path and an ECONNREFUSED connect
+  (`TestWorkspaceRestoreNeverTakesALiveOrUnprovenSocketAsStale` pins live,
+  permission, file and datagram refusals). Deferred: Go prints raw tmux
+  diagnostics where native says "Could not access the tmux socket (tmux exit
+  1). Full report: ..." (shared tmux error rendering). Batch C (12 capture
+  cases) is next. A bare `tmt workspace` keeps clap's usage error (#7153).
 - [x] `CLI-35` Compose `tick` runs, status and timer controls.
   Bare timer matches native preview, help remains read-only and preview
   refuses consent flags. Human holder JSON follows native declaration order.

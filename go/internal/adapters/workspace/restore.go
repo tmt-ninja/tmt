@@ -272,10 +272,17 @@ func (r *restoreApplication) applySession(ctx context.Context, plan restoreSessi
 		return err
 	}
 	if result.RetainedBootstrap != nil {
-		if err := r.host.RemoveBootstrap(ctx, anchor); err != nil {
+		// Native workspace_restore.rs:620-627: every link succeeded; a placeholder
+		// tmt cannot prove its own is kept with the reason and never killed.
+		kept, err := r.host.RemoveBootstrap(ctx, anchor)
+		if err != nil {
 			return err
 		}
-		result.RetainedBootstrap = nil
+		if kept == "" {
+			result.RetainedBootstrap = nil
+		} else {
+			result.RetainedReason = &kept
+		}
 	}
 	result.Action = "created"
 	if merged {
