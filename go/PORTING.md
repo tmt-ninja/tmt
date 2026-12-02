@@ -2161,6 +2161,37 @@ remove or keep (lead final gap review).
   that survive a later conditional publication refusal. The PTY fixture
   pins detach surviving a later activation conflict. A kept PTY reports
   its supervisor's pane PID without claiming a live child incarnation.
+  Native production calls to `bind_existing_identity` are
+  `provider_hook_command.rs::bind_remembered` and
+  `run_command/run.rs::run_bound`. The Agy SessionStart path of
+  `bind_remembered` is covered here. The unchecked entries below track
+  the other eligible provider hooks, the run caller, and the separate
+  non-automatic named callers of `binding/operations.rs::bind_with_origin`.
+- [ ] `CLI-29b2` follow-up: Claude starting hook (`bind_remembered`).
+  Go still gives the unbound hint. Port exact saved-session selection and
+  pre-reservation reconciliation before remembered rebind.
+- [ ] `CLI-29b2` follow-up: Codex starting hook (`bind_remembered`).
+  Go still gives the unbound hint. Port the same boundary for native start
+  events that can reach it.
+- [ ] `CLI-29b2` follow-up: Pi starting hook (`bind_remembered`).
+  Go still gives the unbound hint. Port the same boundary before rebind.
+- [ ] `CLI-29b2` follow-up: `resume` (`run_bound` → `bind_existing_identity`).
+  Go's tmux and PTY resume binders lack this separate write. Includes
+  retry, new, switch and move only when native falls through to
+  `bind_existing_identity` after selection and any stop. A completed
+  native move uses its own operation. Coordinate with GO1-15.
+- [ ] `CLI-29b2` follow-up: named fresh `run` against an existing identity
+  (`run_bound` → `bind_runtime_identity_with_creation`). Wire the Go
+  tmux and PTY routes through the native pre-reservation observation.
+- [ ] `CLI-29b2` follow-up: ordinary `add` of an existing name
+  (`binding_command.rs::operation` → `bind_identity_with_creation`).
+  Guarded `add --expect` uses the separate native `bind_guarded` operation.
+- [ ] `CLI-29b2` follow-up: `name` of an existing identity when
+  `name_auto_identity` does not take the request. The fallback is
+  `bind_identity_with_creation` and still needs the separate write.
+- [ ] `CLI-29b2` follow-up: `marked` with an existing name
+  (`binding_command.rs::operation` → `bind_identity_with_creation_at`).
+  Keep the frozen marked-pane proof when wiring reconciliation.
 - [ ] `CLI-29c`. Agy Stop transcript fallback and usage observations.
   Port the consented bounded transcript and usage-coordinates handoff for
   ordinary and BeforeDigest capture. Reuse GO1-43's queued usage worker.
