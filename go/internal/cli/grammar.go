@@ -33,6 +33,9 @@ type commandSpec struct {
 	variadic             bool
 	hidden               bool
 	humanOnly            bool
+	// valueNames are this command's clap value_name overrides; an option
+	// without one shows its id, clap's default ("--limit <limit>").
+	valueNames map[string]string
 }
 
 func (c *commandSpec) child(name string) *commandSpec {
@@ -137,7 +140,7 @@ var options = []optionSpec{
 	{name: "where", value: true, repeat: true},
 	{name: "has", value: true, repeat: true},
 	{name: "mood", value: true},
-	{name: "for", value: true, hyphen: true},
+	{name: "for", value: true},
 	{name: "prefix", value: true},
 	{name: "skill", value: true, defaultValue: "tmt"},
 	{name: "topics"},
@@ -216,16 +219,16 @@ var grammar = commandSpec{
 		}},
 		{name: "resume", summary: "Resume an identity's remembered session in this pane", humanOnly: true,
 			operands: []operandSpec{optional("name")},
-			options:  []string{"driver", "move", "new", "retry", "show", "forget", "forget-launch", "host", "model", "effort", "channel", "no-channel"}},
+			options:  []string{"driver", "move", "new", "retry", "show", "forget", "forget-launch", "host", "model", "effort", "channel", "no-channel"}, valueNames: map[string]string{"driver": "DRIVER"}},
 		{name: "run", summary: "Start a known agent, or bind this pane and run a command", usage: "AGENT [ARGS...] | NAME [COMMAND...]",
 			humanOnly: true, trailing: true, operands: []operandSpec{required("run-argv")},
 			options: []string{"save", "model", "effort", "resume", "host", "channel", "no-channel"}},
 		{name: "ls", aliases: []string{"list"}, summary: "List global identities, lifetime and live presence",
-			operands: []operandSpec{optional("target")}, options: []string{"room", "saved", "temp", "here", "all", "detected", "host", "socket"}},
-		{name: "discover", summary: "Observe bounded candidate panes without changing state", options: []string{"host", "socket"}},
+			operands: []operandSpec{optional("target")}, options: []string{"room", "saved", "temp", "here", "all", "detected", "host", "socket"}, valueNames: map[string]string{"host": "HOST", "socket": "PATH"}},
+		{name: "discover", summary: "Observe bounded candidate panes without changing state", options: []string{"host", "socket"}, valueNames: map[string]string{"host": "HOST", "socket": "PATH"}},
 		{name: "marked", summary: "Bind the pane explicitly marked in tmux; temporary unless saved", operands: []operandSpec{required("name")}, options: []string{"save"}},
 		{name: "add", summary: "Bind an explicit pane; temporary unless saved",
-			operands: []operandSpec{required("pane-target"), optional("name")}, options: []string{"save", "identity", "expect", "socket"}},
+			operands: []operandSpec{required("pane-target"), optional("name")}, options: []string{"save", "identity", "expect", "socket"}, valueNames: map[string]string{"expect": "DIGEST", "socket": "PATH"}},
 		{name: "name", visibleAlias: "this", summary: "Bind this pane; temporary unless saved",
 			operands: []operandSpec{required("name")}, options: []string{"save"}},
 		{name: "rm", aliases: []string{"remove"}, summary: "Retire identity and remove role/preamble; keep pane/exchanges (--force for saved)",

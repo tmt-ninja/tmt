@@ -95,7 +95,25 @@ func (s *argumentScan) option(chain []*commandSpec, opt *optionSpec, value strin
 		s.setValue(opt, opt.defaultValue)
 		return 0
 	}
-	s.reject("A value is required for '--%s'.", opt.name)
+	// Clap parses a following '-' token as the next argument: an unknown one
+	// is the refusal, while a known flag leaves this option without a value.
+	if len(tail) > 0 && tail[0] != "--" {
+		next := tail[0]
+		if strings.HasPrefix(next, "--") {
+			if name, _, _ := strings.Cut(next[2:], "="); findOption(chain, name, 0) == nil {
+				s.reject("unexpected argument '%s' found.", next)
+				return 0
+			}
+		} else if short := []rune(next[1:])[0]; findOption(chain, "", short) == nil {
+			s.reject("unexpected argument '-%c' found.", short)
+			return 0
+		}
+	}
+	valueName := opt.name
+	if name, ok := chain[len(chain)-1].valueNames[opt.name]; ok {
+		valueName = name
+	}
+	s.reject("a value is required for '--%s <%s>' but none was supplied", opt.name, valueName)
 	return 0
 }
 

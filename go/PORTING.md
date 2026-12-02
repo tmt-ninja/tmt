@@ -440,7 +440,19 @@ remove or keep (lead final gap review).
     such as `--limit -1`, is "unexpected argument '-1' found" with usage and
     the help hint in native (clap), while Go says "A value is required for
     '--limit'". This is a general parser difference, not inbox-specific;
-    it is for the parser's owner.
+    it is for the parser's owner. Ported as a whole parser gap (go-2,
+    lead grant, two pushes):
+    - [x] (1)+(2) a value option followed by a '-' token follows clap
+      (unknown token: unexpected argument; known flag: value required),
+      and clap's "a value is required for '--x <x>' but none was supplied"
+      with the native value_name overrides (ls/discover --host HOST and
+      --socket PATH, add --expect DIGEST and --socket PATH, resume --driver
+      DRIVER); --for no longer accepts hyphen values (native option() allows
+      them only for config, delay, timeout, lines and team).
+      `TestOptionValueStartingWithDashMatchesNative` pins it on inbox, talk,
+      identity status set, discover, ls, add, resume and run.
+    - [ ] (3)+(4) clap's usage line and help hint after an unexpected
+      argument, and clap's raw render as the --json USAGE_ERROR message.
   - Handoff. Driver selection, retry and exit fences are in. Compose tmux move, new and explicit driver launch through the exact selection and verified stop. CLI-01 owns those host effects.
   - Native `binding/session.rs::switching_drivers_retains_each_exact_session_and_its_channel`
     and `run_command/switch_driver.rs::activate` map to
