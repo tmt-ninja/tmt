@@ -206,7 +206,7 @@ func runAgyDigestFixture(dir, executable string) error {
 		case "later-noop", "later-context", "later-waiting", "managed-forged-later":
 			body = `{"conversationId":"` + session + `","invocationNum":2,"modelName":"claude-opus-4-6","lastUserInput":"ignored"}`
 		case "managed-foreign-later":
-			body = `{"conversationId":"other-session","invocationNum":2,"modelName":"claude-opus-4-6"}`
+			body = `{"conversationId":"other-session","hookEventName":"PreInvocation","invocationNum":2,"modelName":"claude-opus-4-6"}`
 		case "foreign":
 			body = `{"conversationId":"other-session","invocationNum":1,"lastUserInput":"other prompt"}`
 		case "stop-activity", "stop-activity-owned", "stop-activity-owned-unknown", "managed-forged-stop-activity-owned",

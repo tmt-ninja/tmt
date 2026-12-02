@@ -2468,7 +2468,18 @@ func managedAgyPTYActivityEvidence(t *testing.T, ctx context.Context, db *sql.DB
 		t.Fatalf("later Working prompt returned %q or changed rows: %s", out, rawState())
 	}
 	write(`UPDATE identity_session_preferences SET driver_state=json_set(driver_state,'$.activity.state','waiting')`)
+	if native {
+		// Isolate this refusal from the earlier foreign first prompt.
+		write("UPDATE launch_observations SET step=NULL,reason=NULL,detail=NULL")
+	}
 	refused("managed-foreign-later")
+	if native {
+		got := row(`SELECT json_array(status,step,reason,detail,(SELECT COUNT(*) FROM hook_capture_receipts))
+			FROM launch_observations`)
+		if got != `["admitted","input","not_admitted","stopped:unknown:not_current",0]` {
+			t.Fatalf("native foreign PTY PreInvocation diagnostic = %s", got)
+		}
+	}
 	if !native {
 		refused("managed-forged-later")
 	}
@@ -3090,6 +3101,14 @@ func managedAgyLaunch(t *testing.T, ctx context.Context, world, executable, root
 			waiting, before := rawState(), snapshot()
 			if got := callback("managed-foreign-later"); got != "{}" || rawState() != waiting || snapshot() != before {
 				t.Fatalf("later foreign callback changed Waiting: %q %s", got, snapshot())
+			}
+			if native {
+				var got string
+				err := db.QueryRowContext(ctx, `SELECT json_array(status,step,reason,detail,
+					(SELECT COUNT(*) FROM hook_capture_receipts)) FROM launch_observations`).Scan(&got)
+				if err != nil || got != `["admitted","input","not_admitted","stopped:unknown:not_current",0]` {
+					t.Fatalf("native foreign tmux PreInvocation diagnostic = %s: %v", got, err)
+				}
 			}
 			// Go's scoped path must verify the launcher even on a later event.
 			if !native {
