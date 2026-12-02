@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	goruntime "runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -259,7 +260,42 @@ func (w *restoreWorld) runJSON(opts restoreRun, value any, args ...string) ports
 func (w *restoreWorld) requireOK(res ports.Bounded, label string) {
 	w.t.Helper()
 	if res.ExitCode != 0 {
+		w.t.Logf("%s failed: full stdout:\n%s\nfull stderr:\n%s", label, res.Stdout, res.Stderr)
+		w.diagnosePanes()
 		w.t.Fatalf("%s: exit=%d stdout=%q stderr=%q", label, res.ExitCode, res.Stdout, res.Stderr)
+	}
+}
+
+// diagnosePanes logs every pane's process and directory evidence twice, 200 ms
+// apart, so a failed run shows whether a pane's directory settled after the
+// command observed it. On Linux it also reads each pane process's own cwd and
+// executable, and the server's cwd.
+func (w *restoreWorld) diagnosePanes() {
+	w.t.Helper()
+	proc := func(pid string) string {
+		if goruntime.GOOS != "linux" {
+			return ""
+		}
+		cwd, cwdErr := os.Readlink("/proc/" + pid + "/cwd")
+		exe, exeErr := os.Readlink("/proc/" + pid + "/exe")
+		return fmt.Sprintf(" proc.cwd=%q(%v) proc.exe=%q(%v)", cwd, cwdErr, exe, exeErr)
+	}
+	for round := range 2 {
+		if round == 1 {
+			time.Sleep(200 * time.Millisecond)
+		}
+		out := w.tmux("-u", "list-panes", "-a", "-F",
+			"#{pane_id} #{pane_pid} #{pane_current_command} start=#{pane_start_path} current=#{pane_current_path}")
+		w.t.Logf("panes round %d at %s:", round, time.Now().Format("15:04:05.000000"))
+		for _, line := range strings.Split(strings.TrimSpace(out), "\n") {
+			fields := strings.Fields(line)
+			extra := ""
+			if len(fields) > 1 {
+				extra = proc(fields[1])
+			}
+			w.t.Logf("  %s%s", line, extra)
+		}
+		w.t.Logf("  server pid %d%s", w.serverPID, proc(strconv.Itoa(w.serverPID)))
 	}
 }
 
@@ -800,10 +836,18 @@ func TestWorkspaceRestoreBesideASessionInUseLeavesItUntouchedAndRestoresTwoMissi
 		w.name("Preserved Restore Pane")
 		w.recoveryInput(w.twoMissingLinkedSessions())
 		// A configured login shell must survive restore; explicit /bin/sh would fail.
-		// TS uses /usr/bin/zsh (Linux CI); macOS ships zsh at /bin/zsh.
-		shell := "/usr/bin/zsh"
-		if _, err := os.Stat(shell); err != nil {
-			shell = "/bin/zsh"
+		// TS uses /usr/bin/zsh from its Docker image. Any login shell other than
+		// /bin/sh proves the same, so take the first the host has, identically
+		// for both runtimes (ubuntu runners have no zsh, macOS has it at /bin/zsh).
+		shell := ""
+		for _, candidate := range []string{"/usr/bin/zsh", "/bin/zsh", "/bin/bash", "/usr/bin/bash"} {
+			if info, err := os.Stat(candidate); err == nil && info.Mode().IsRegular() && info.Mode().Perm()&0o111 != 0 {
+				shell = candidate
+				break
+			}
+		}
+		if shell == "" {
+			t.Fatal("no login shell other than /bin/sh on this host")
 		}
 		w.tmux("-u", "set-option", "-g", "default-shell", shell)
 		w.tmux("-u", "set-option", "-g", "default-command", "")
