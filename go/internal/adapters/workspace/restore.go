@@ -60,6 +60,10 @@ func (r LayoutRestoreResult) Partial() bool { return len(r.Failures) != 0 || r.r
 
 func (r PreparedLayout) Document() Document { return r.document }
 
+// ErrRestoreIdentities marks a failed read of the saved panes' current
+// identities, before any host work (native workspace_restore_command.rs::identities).
+var ErrRestoreIdentities = errors.New("Could not read current workspace identities.")
+
 // Restore applies the admitted layout. An explicit Core executable enables
 // revival on exact, invocation-owned targets issued by the guarded tmux host.
 func (r PreparedLayout) Restore(ctx context.Context, client tmux.Client, root home.Root, explicitGeneration bool, executable string) (LayoutRestoreResult, error) {
@@ -68,7 +72,7 @@ func (r PreparedLayout) Restore(ctx context.Context, client tmux.Client, root ho
 	if executable != "" {
 		records, err := ReadPreviewRecords(ctx, root, snapshot)
 		if err != nil {
-			return LayoutRestoreResult{}, err
+			return LayoutRestoreResult{}, fmt.Errorf("%w: %w", ErrRestoreIdentities, err)
 		}
 		revival = prepareRevival(snapshot, records, executable)
 	}

@@ -384,15 +384,22 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
     the Go orch job advisory wake, still classifies the screen; that wake
     has no native counterpart. Native pastes into a visible Claude approval
     prompt on tmux; parity kept; candidate upstream safety fix.
-    - [ ] Tracked flake (owner go-3, workspace):
-      TestWorkspaceBuiltinRevivesPrivateSavedMember/go/tmux-saved, workspace
-      restore exits 1. (1) 12-02 default-flavor gate on 909d85eb4d, passed x3
-      isolated; log go-2's scratchpad workspace-flake-full33-0741.log.
-      (2) 12-02 nativecompat gate on 7c6c3fbe81: WORKSPACE_RESTORE_UNAVAILABLE
-      "Could not restore workspace layout: database is locked (261)"
-      (SQLITE_BUSY_RECOVERY), passed x3 isolated and in the full flavor rerun;
-      log go-2's scratchpad workspace-flake-native-7c6c3fbe81.log. Scratchpad:
-      /private/tmp/claude-501/-Users-benhsieh-dev-wt-go-2/cf01cb95-fa33-4dc9-8bac-15b7181d44e1/scratchpad/.
+    - [x] Flake fixed (go-3, 12-03): TestWorkspaceBuiltinRevivesPrivateSavedMember/go/tmux-saved
+      failed twice in 12-02 full runs with WORKSPACE_RESTORE_UNAVAILABLE "database is
+      locked (261)" (SQLITE_BUSY_RECOVERY). Cause: a fixture race on both runtimes. The
+      repeat restore's identity read is read-only with busy_timeout 0, as in native
+      storage/bindings.rs::workspace_projection. The revived launcher closes its store
+      after admission, then rereads the binding for the running badge (native
+      run.rs pane_badge::refresh, Go refreshRuntimePaneBadge). Because both set
+      NO_CKPT_ON_CLOSE, an open with no other holder resets -shm and runs WAL recovery.
+      A concurrent zero-wait reader then fails. The fixture now waits, bounded by its ctx,
+      for the exact running badge on the revived pane, on both runtimes, before the repeat.
+      On tmux nothing reads storage after that write until the usage sampler's 5 s tick
+      (native naming is off for tmux). No bound changed. The same trace found a parity
+      gap: like native workspace_restore_command.rs::identities, a failed read now
+      reports "Could not read current workspace identities." with no restore report.
+      Paired native/Go in TestWorkspaceRestoreReportsUnreadableIdentitiesLikeNative
+      (newer schema).
     (5c) Landed (go-2, 12-02): `resume --new` on tmux (`resume_fresh.go`
     runResumeFresh) and inside a built-in member (runFreshPTYResume, same
     preparation) follow native run.rs fresh with resume.rs fresh_command:

@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -175,6 +176,10 @@ func (app application) runWorkspaceRestore(ctx context.Context, root home.Root, 
 	}
 	document := prepared.Document()
 	result, err := prepared.Restore(ctx, client, root, len(inv.operands) > 0, executable)
+	if errors.Is(err, workspace.ErrRestoreIdentities) {
+		// Native reports this read before reaching the host, without a report.
+		return bindingFailure("WORKSPACE_RESTORE_UNAVAILABLE", workspace.ErrRestoreIdentities.Error(), 1)
+	}
 	if err != nil {
 		failure := bindingFailure("WORKSPACE_RESTORE_UNAVAILABLE", "Could not restore workspace layout: "+err.Error(), 1)
 		if path, writeErr := workspace.WriteRestoreReport(root, map[string]any{

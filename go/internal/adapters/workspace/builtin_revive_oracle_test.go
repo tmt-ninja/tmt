@@ -17,6 +17,7 @@ import (
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/pty"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/tmux"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/home"
@@ -442,6 +443,13 @@ func verifyTmuxRevival(t *testing.T, executable, envHome string, fake []byte, na
 	if err != nil {
 		t.Fatal(err)
 	}
+	// The revived launcher closes its store after admission, then rereads the
+	// binding for the running badge (native run.rs pane_badge::refresh, Go
+	// refreshRuntimePaneBadge). That reopen may run WAL recovery, which the
+	// repeat's zero-wait identity read reports as SQLITE_BUSY_RECOVERY. The
+	// badge is written after that read, and on tmux nothing reads storage
+	// again until the usage sampler's first tick.
+	waitRunningBadge(t, ctx, server, *first.Revival[0].Native, native)
 	repeat := run()
 	if len(repeat.Revival) != 2 || repeat.Revival[0].Message != "skipped (existing session)" ||
 		repeat.Revival[1].Message != "skipped (existing session)" || len(repeat.Panes) != 0 {
@@ -474,6 +482,30 @@ func verifyTmuxRevival(t *testing.T, executable, envHome string, fake []byte, na
 		select {
 		case <-ctx.Done():
 			t.Fatalf("restored launcher did not exit cleanly before cleanup: %v", ctx.Err())
+		case <-ticker.C:
+		}
+	}
+}
+
+// waitRunningBadge waits for the post-admission badge on the exact revived
+// pane. Native and Go render the same running label.
+func waitRunningBadge(t *testing.T, ctx context.Context, server *tmuxtest.Server, pane string, native bool) {
+	t.Helper()
+	option := tmux.BadgeOption
+	if native {
+		option = "@tmt.badge"
+	}
+	const want = "#[push-default]#[fg=green]●#[default]#[pop-default] Recovered (tmt)"
+	ticker := time.NewTicker(10 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		got := strings.TrimSuffix(server.Run("show-options", "-pqv", "-t", pane, option), "\n")
+		if got == want {
+			return
+		}
+		select {
+		case <-ctx.Done():
+			t.Fatalf("revived launcher never published its running badge: %q (%v)", got, ctx.Err())
 		case <-ticker.C:
 		}
 	}

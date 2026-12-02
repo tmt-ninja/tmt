@@ -4,9 +4,12 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -16,6 +19,7 @@ import (
 	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/tmux"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/workspace"
 	"github.com/tmt-ninja/tmt/go/internal/core"
@@ -450,6 +454,97 @@ func TestWorkspaceRestoreRevivesPrivateExternalCommand(t *testing.T) {
 			}
 			if data, err := os.ReadFile(record); err != nil || !bytes.Equal(data, launched) {
 				t.Fatalf("revival replay or argv drift: %q (%v)", data, err)
+			}
+		})
+	}
+}
+
+// Native workspace_restore_command.rs::identities reads the saved panes'
+// current identities before reaching the host; a failed read names that read
+// and writes no restore report.
+func TestWorkspaceRestoreReportsUnreadableIdentitiesLikeNative(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	binary := filepath.Join(t.TempDir(), flavor.Binary)
+	buildPrivateFixture(t, ctx, binary, "../../cmd/tmt-go")
+	for _, tc := range []struct{ name, executable, homeKey, database string }{
+		{"go", binary, flavor.EnvHome, home.DatabaseName}, {"native", os.Getenv("TMT_GO_PARITY_NATIVE"), "TMT_HOME", "tmt.db"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if tc.executable == "" {
+				t.Skip("set TMT_GO_PARITY_NATIVE to a rebuilt native tmt")
+			}
+			world := t.TempDir()
+			root := home.Root{Dir: filepath.Join(world, "state")}
+			t.Setenv("PATH", world+":"+clitest.ToolPath)
+			t.Setenv("SHELL", "/bin/sh")
+			t.Chdir(world)
+			server := tmuxtest.Start(t)
+			env := append(tmuxtest.GuardEnv(), "HOME="+world, "XDG_CONFIG_HOME="+filepath.Join(world, "config"),
+				tc.homeKey+"="+root.Dir, "PATH="+world+":"+clitest.ToolPath)
+			run := func(args ...string) ports.Bounded {
+				t.Helper()
+				res, err := clitest.RunSpec(ctx, ports.ProcessSpec{Path: tc.executable, Args: args, Dir: world, Env: env,
+					Timeout: 8 * time.Second, MaxOut: 64 << 10})
+				if err != nil {
+					t.Fatalf("%v: %v", args, err)
+				}
+				return res
+			}
+			created := run("identity", "create", "Saved", "--json")
+			var identity struct{ Identity core.Identity }
+			if created.ExitCode != 0 || json.Unmarshal(created.Stdout, &identity) != nil || !core.ValidUUID(string(identity.Identity.ID)) {
+				t.Fatalf("create identity exit=%d stdout=%q stderr=%q", created.ExitCode, created.Stdout, created.Stderr)
+			}
+			db, err := sql.Open("sqlite", filepath.Join(root.Dir, tc.database))
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, writeErr := db.ExecContext(ctx, "INSERT INTO _migrations VALUES (?, 'future-schema', 'fixture')", storage.SchemaVersion+1)
+			if err := errors.Join(writeErr, db.Close()); err != nil {
+				t.Fatal(err)
+			}
+			body := "80x24,0,0,1"
+			var checksum uint16
+			for i := range len(body) {
+				checksum = (checksum>>1 | (checksum&1)<<15) + uint16(body[i])
+			}
+			layout := fmt.Sprintf("%04x,%s", checksum, body)
+			snapshot := workspace.Snapshot{
+				CapturedAtMs: 9, Server: workspace.SnapshotServer{Socket: server.Socket,
+					Process: core.ProcessIncarnation{PID: 10, StartIdentity: "historical-start"}},
+				Sessions: []workspace.SnapshotSession{{ID: "$1", Name: "unreadable-identities",
+					Windows: []workspace.SnapshotLink{{Index: 0, Window: "@1", Active: true}}}},
+				Windows: []workspace.SnapshotWindow{{ID: "@1", Name: "saved-window", Layout: layout, VisibleLayout: layout,
+					Width: 80, Height: 24, ActivePane: "%1"}},
+				Panes: []workspace.SnapshotPane{{ID: "%1", Window: "@1", Cwd: world, Width: 80, Height: 24,
+					Identity: &workspace.SnapshotIdentity{ID: string(identity.Identity.ID), Name: "Saved", Lifetime: "saved", Binding: "previous"}}},
+			}
+			store := filepath.Join(root.Dir, "workspace", fmt.Sprintf("%x", sha256.Sum256([]byte(server.Socket))))
+			if err := os.MkdirAll(store, 0700); err != nil {
+				t.Fatal(err)
+			}
+			if published, err := workspace.PublishRecorded(root, snapshot); err != nil || !published {
+				t.Fatalf("publish = %v (%v)", published, err)
+			}
+			catalogue, err := workspace.ReadCatalogue(root, server.Socket)
+			if err != nil || len(catalogue.Entries) != 1 {
+				t.Fatalf("private catalogue = %+v (%v)", catalogue, err)
+			}
+			res := run("workspace", "restore", catalogue.Entries[0].ID, "--socket", server.Socket, "--json")
+			var failure struct {
+				Error struct{ Code, Message string }
+			}
+			if res.ExitCode != 1 || json.Unmarshal(res.Stdout, &failure) != nil ||
+				failure.Error.Code != "WORKSPACE_RESTORE_UNAVAILABLE" ||
+				failure.Error.Message != "Could not read current workspace identities." {
+				t.Fatalf("restore exit=%d stdout=%q stderr=%q", res.ExitCode, res.Stdout, res.Stderr)
+			}
+			if _, err := os.Stat(filepath.Join(root.Dir, "restore-last.json")); !errors.Is(err, fs.ErrNotExist) {
+				t.Fatalf("restore report before reaching the host: %v", err)
+			}
+			if sessions := server.Run("list-sessions", "-F", "#{session_name}"); strings.Contains(sessions, "unreadable-identities") {
+				t.Fatalf("host was reached: %q", sessions)
 			}
 		})
 	}
