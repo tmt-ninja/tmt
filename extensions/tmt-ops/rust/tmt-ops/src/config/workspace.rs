@@ -1148,6 +1148,17 @@ impl Config {
         event: &str,
         factory: &Bindings,
     ) -> Result<super::ResolvedBinding, SquadError> {
+        let keys = self.location_keys(scope, locations)?;
+        self.binding_in(&keys, locations, event, factory)
+    }
+
+    /// The effective keys at `locations`: the same for every event, so a caller resolving
+    /// many events computes them once and passes them to `binding_in`.
+    pub fn location_keys(
+        &self,
+        scope: OpsKeyScope,
+        locations: &[super::BindingLocation],
+    ) -> Result<WorkspaceKeys, SquadError> {
         let host = locations.iter().find_map(|location| match location {
             super::BindingLocation::Host(host) => Some(host.as_str()),
             _ => None,
@@ -1164,8 +1175,17 @@ impl Config {
             })
             .transpose()?
             .flatten();
-        let keys =
-            self.workspace_keys(scope, host, sections.as_ref().map(|section| &section.bind))?;
+        self.workspace_keys(scope, host, sections.as_ref().map(|section| &section.bind))
+    }
+
+    /// `binding` for one event over keys from `location_keys` at the same locations.
+    pub fn binding_in(
+        &self,
+        keys: &WorkspaceKeys,
+        locations: &[super::BindingLocation],
+        event: &str,
+        factory: &Bindings,
+    ) -> Result<super::ResolvedBinding, SquadError> {
         let mut owner = None;
         let mut authored = None;
         for location in locations {
