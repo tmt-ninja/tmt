@@ -88,20 +88,23 @@ func (o Observer) nativeStarts(ctx context.Context, pids []int, owned bool) ([]O
 	}
 	result := make([]Observation, len(pids))
 	for i, start := range starts {
-		if start.State == 'X' || start.State == 'x' {
-			result[i].State = Gone
-			continue
-		}
-		if start.Seconds > math.MaxInt64 {
-			continue
-		}
-		date := time.Unix(int64(start.Seconds), 0).UTC()
-		if date.Year() < 1000 || date.Year() > 9999 {
-			continue
-		}
-		result[i] = processObservation(pids[i], date.Format("Mon Jan 2 15:04:05 2006"), string(start.State), owned)
+		result[i] = nativeProcessObservation(pids[i], start, owned)
 	}
 	return result, true
+}
+
+func nativeProcessObservation(pid int, start sys.ProcessStart, owned bool) Observation {
+	if start.State == 'X' || start.State == 'x' {
+		return Observation{State: Gone}
+	}
+	if start.Seconds > math.MaxInt64 {
+		return Observation{}
+	}
+	date := time.Unix(int64(start.Seconds), 0).UTC()
+	if date.Year() < 1000 || date.Year() > 9999 {
+		return Observation{}
+	}
+	return processObservation(pid, date.Format("Mon Jan 2 15:04:05 2006"), string(start.State), owned)
 }
 
 // Observe prefers a native start-time read and falls back to bounded ps.

@@ -7,8 +7,9 @@ import (
 	"math"
 )
 
-// ProcessStart is one native start-time and state observation.
+// ProcessStart is one native parent, start-time and state observation.
 type ProcessStart struct {
+	Parent  int
 	Seconds uint64
 	State   byte
 }

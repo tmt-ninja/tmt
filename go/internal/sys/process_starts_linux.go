@@ -44,11 +44,11 @@ func readProcessStarts(ctx context.Context, pids []int) ([]ProcessStart, bool) {
 		}
 		defer dir.Close()
 
-		state, ticks, ok := parseProcPIDStat(pid, readProcEntry(dir, "stat", 8192))
+		parent, state, ticks, ok := parseProcPIDStat(pid, readProcEntry(dir, "stat", 8192))
 		if !ok || ticks/hz > math.MaxUint64-boot {
 			return ProcessStart{}, false
 		}
-		return ProcessStart{Seconds: boot + ticks/hz, State: state}, true
+		return ProcessStart{Parent: parent, Seconds: boot + ticks/hz, State: state}, true
 	})
 }
 
@@ -110,14 +110,15 @@ func procTerminalForeground(pid int, data []byte, device uint32) bool {
 		device != 0 && uint32(tty) == device
 }
 
-func parseProcPIDStat(pid int, data []byte) (byte, uint64, bool) {
+func parseProcPIDStat(pid int, data []byte) (int, byte, uint64, bool) {
 	fields := procPIDStatFields(pid, data)
 	// The suffix begins at stat field 3 (state); starttime is field 22.
 	if len(fields) < 20 || len(fields[0]) != 1 {
-		return 0, 0, false
+		return 0, 0, 0, false
 	}
+	parent, parentErr := strconv.ParseUint(string(fields[1]), 10, 31)
 	ticks, err := strconv.ParseUint(string(fields[19]), 10, 64)
-	return fields[0][0], ticks, err == nil
+	return int(parent), fields[0][0], ticks, err == nil && parentErr == nil
 }
 
 func procPIDStatFields(pid int, data []byte) [][]byte {

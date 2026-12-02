@@ -22,6 +22,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/adapters/pty"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/tmux"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/home"
@@ -69,6 +70,114 @@ func TestIndependentAgyPTYRunningCallbacksMatchNative(t *testing.T) {
 
 func TestIndependentAgyPTYRememberedRebindMatchesNative(t *testing.T) {
 	checkIndependentAgyPTY(t, []string{"rebind child", "rebind pane"}, false)
+}
+
+func TestIndependentAgyPTYNestedStartupMatchesNative(t *testing.T) {
+	checkIndependentAgyPTY(t, []string{"nested child"}, false)
+}
+
+func TestNestedAgyPaneOwner(t *testing.T) {
+	chain := []runtime.Incarnation{{PID: 17, Start: "caller"}, {PID: 18, Start: "near"}, {PID: 19, Start: "far"}}
+	near := core.ProcessIncarnation{PID: 18, StartIdentity: "near"}
+	far := core.ProcessIncarnation{PID: 19, StartIdentity: "far"}
+	outside := core.ProcessIncarnation{PID: 20, StartIdentity: "outside"}
+	reused := core.ProcessIncarnation{PID: 18, StartIdentity: "reused"}
+	for _, tc := range []struct {
+		name      string
+		pty, tmux core.ProcessIncarnation
+		wantPTY   bool
+		depth     int
+		ok        bool
+	}{
+		{"near PTY", near, far, true, 1, true},
+		{"near tmux", far, near, false, 1, true},
+		{"off-chain tmux", far, outside, true, 2, true},
+		{"absent PTY", core.ProcessIncarnation{}, far, false, 2, true},
+		{"off-chain PTY", outside, far, false, 2, true},
+		{"same pane", near, near, false, 0, false},
+		{"both off-chain", outside, outside, false, 0, false},
+		{"changed PTY", reused, far, false, 0, false},
+		{"changed tmux", far, reused, false, 0, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, depth, ok := nestedAgyPaneOwner(chain, tc.pty, tc.tmux)
+			if got != tc.wantPTY || depth != tc.depth || ok != tc.ok {
+				t.Fatalf("nested owner pty=%t depth=%d ok=%t", got, depth, ok)
+			}
+		})
+	}
+}
+
+func TestNestedAgyStartupRefusesUnprovedHostAndChangedWinner(t *testing.T) {
+	for _, scenario := range []struct {
+		name                                                         string
+		partial, ptyFailure, tmuxFailure, prefixDrift, snapshotDrift bool
+		want                                                         []string
+	}{
+		{name: "complete", want: []string{"pin", "pty", "tmux", "prefix", "snapshot"}},
+		{name: "partial tmux", partial: true},
+		{name: "PTY cleanup failed", ptyFailure: true, want: []string{"pin", "pty"}},
+		{name: "tmux cleanup failed", tmuxFailure: true, want: []string{"pin", "pty", "tmux"}},
+		{name: "prefix drift", prefixDrift: true, want: []string{"pin", "pty", "tmux", "prefix"}},
+		{name: "snapshot drift", snapshotDrift: true, want: []string{"pin", "pty", "tmux", "prefix", "snapshot"}},
+	} {
+		t.Run(scenario.name, func(t *testing.T) {
+			root := home.Root{Dir: t.TempDir()}
+			const paneID = "pty_0123456789abcdef0123456789abcdef"
+			ref := ports.PaneRef{Server: filepath.Join(root.Dir, "tmux.sock"), PaneID: "%1"}
+			server := core.ServerEvidence{Host: "tmux", ID: "11111111-1111-4111-8111-111111111111",
+				Socket: ref.Server, PID: 9, StartTime: "server-start"}
+			const stamp = "Tue Jan 2 00:00:00 2024"
+			start := "ps-v1:" + stamp
+			caller := core.ProcessIncarnation{PID: uint64(os.Getpid()), StartIdentity: start}
+			var calls []string
+			app := application{caller: callerSelector{
+				ancestry: digestWorkerRun(func(_ context.Context, spec ports.ProcessSpec) (ports.Bounded, error) {
+					if spec.Args[3] == "pid=" {
+						calls = append(calls, "pin")
+						return ports.Bounded{Stdout: fmt.Appendf(nil, "%d 0 %s R", caller.PID, stamp)}, nil
+					}
+					calls = append(calls, "prefix")
+					if scenario.prefixDrift {
+						return ports.Bounded{}, nil
+					}
+					return ports.Bounded{Stdout: fmt.Appendf(nil, "%d %s R", caller.PID, stamp)}, nil
+				}),
+				discover: func(context.Context, string, uint64, string, int) (tmux.PaneSnapshot, error) {
+					calls = append(calls, "tmux")
+					if scenario.tmuxFailure {
+						return tmux.PaneSnapshot{}, process.ErrChildCleanupUnconfirmed
+					}
+					return tmux.PaneSnapshot{Pane: ref, Server: server, Process: caller}, nil
+				},
+				probe: func(context.Context, ports.PaneRef) (core.EndpointProbe, error) {
+					calls = append(calls, "snapshot")
+					paneStart := start
+					if scenario.snapshotDrift {
+						paneStart = "replaced"
+					}
+					return core.EndpointProbe{State: core.EndpointProbeLive, Server: server, Panes: []core.PaneObservation{
+						{ID: ref.PaneID, PID: caller.PID, Incarnation: &paneStart, Marker: &core.BindingMarker{}},
+					}}, nil
+				},
+			}}
+			raw := ref.Server + ",9,0"
+			if scenario.partial {
+				raw = ""
+			}
+			_, _, failure := app.observeNestedAgyStartup(t.Context(), root, paneID, filepath.Join(root.Dir, "pty", paneID+".sock"),
+				raw, ref.PaneID, func(context.Context, home.Root, string) (pty.PaneEvidence, error) {
+					calls = append(calls, "pty")
+					if scenario.ptyFailure {
+						return pty.PaneEvidence{}, process.ErrChildCleanupUnconfirmed
+					}
+					return pty.PaneEvidence{}, nil // conclusively absent
+				})
+			if !reflect.DeepEqual(calls, scenario.want) || (failure == nil) != (scenario.name == "complete") {
+				t.Fatalf("nested caller failure=%v, calls=%v, want %v", failure, calls, scenario.want)
+			}
+		})
+	}
 }
 
 func TestIndependentAgyPTYStartupReplacementMatchesNative(t *testing.T) {
@@ -141,6 +250,13 @@ func independentAgyPTY(t *testing.T, ctx context.Context, executable, fake, scen
 		"PATH="+filepath.Dir(fake)+":"+clitest.ToolPath, "TMT_EXECUTABLE="+executable,
 		"TMT_GO_AGY_DIGEST_FIXTURE="+world, "TMT_GO_AGY_RECORD_ARGV=1", "TMT_GO_AGY_SPLIT_HOOK_OUTPUT=1",
 		"ANTIGRAVITY_APP_DATA_DIR="+filepath.Join(world, "agy-home"))
+	if scenario == "nested child" {
+		other := tmuxtest.Start(t)
+		pane := strings.TrimSpace(other.Run("display-message", "-p", "-t", "t", "#{pane_id}"))
+		pid := strings.TrimSpace(other.Run("display-message", "-p", "-t", pane, "#{pid}"))
+		supervisor.Env = append(supervisor.Env, "TMT_GO_AGY_NESTED_TMUX="+other.Socket+","+pid+",0",
+			"TMT_GO_AGY_NESTED_TMUX_PANE="+pane)
+	}
 	stdout, err := supervisor.StdoutPipe()
 	if err != nil {
 		t.Fatal(err)
@@ -437,9 +553,21 @@ func independentAgyPTY(t *testing.T, ctx context.Context, executable, fake, scen
 				write("UPDATE bindings SET "+column+"=?", original)
 			}
 		}
+		stage := "startup"
+		if scenario == "nested child" {
+			refused("pty-nested-partial")
+			refused("pty-nested-inconclusive")
+			approveAgyNestedConflict(t, ctx, world, executable, supervisor.Env)
+			refused("pty-nested-conflict")
+			write("DELETE FROM host_servers WHERE server_id=?", serverID)
+			refused("pty-nested-startup")
+			write("INSERT INTO host_servers(server_id,host,socket_path,server_pid,server_start_time,first_seen_at_ms) VALUES (?,'pty',?,?,?,?)",
+				serverID, socket, server.ServerPID, server.ServerStartTime, now)
+			stage = "pty-nested-startup"
+		}
 		since := hookNowMs()
 		var diagnostic string
-		out, diagnostic = callback("startup")
+		out, diagnostic = callback(stage)
 		result = row(`SELECT json_array(b.runtime_state,b.last_transition,b.runtime_pid=?,b.runtime_start_identity=?,
 		b.launch_owner_pid,b.launch_owner_start_identity,b.observed_provider_session_id,
 		p.preferred_harness,p.channel,p.remembered_harness,p.runtime_mode,p.provider_session_id,p.driver_state_version,
@@ -447,7 +575,7 @@ func independentAgyPTY(t *testing.T, ctx context.Context, executable, fake, scen
 		(SELECT count(*) FROM capture_batches),(SELECT count(*) FROM host_servers))
 		FROM bindings b LEFT JOIN identity_session_preferences p ON p.identity_id=b.identity_id`, fakePID, child.Incarnation.Start)
 		switch scenario {
-		case "child":
+		case "child", "nested child":
 			const want = `["running","started",1,1,null,null,"agy-fixture-session","agy",null,"agy","default","agy-fixture-session",5,{"model":"gemini-2.5-pro-high","observed":{"model":"gemini-2.5-pro-high"}},0,0,1]`
 			if result != want || !strings.Contains(out, `"systemMessage"`) || !strings.Contains(out, string(identity.ID)) || diagnostic != "" {
 				t.Fatalf("independent member did not learn exactly: %s; stdout %q, stderr %q", result, out, diagnostic)
@@ -466,6 +594,14 @@ func independentAgyPTY(t *testing.T, ctx context.Context, executable, fake, scen
 			}
 		}
 	}
+	if scenario == "nested child" {
+		// The losing PTY host must not resolve or provision a registry row.
+		write("DELETE FROM host_servers WHERE server_id=?", serverID)
+		result += "\n" + checkAgyNestedTmuxStartup(t, ctx, store, root, world, executable, fake, pane, socket, write, row)
+		if row("SELECT count(*) FROM host_servers") != "0" {
+			t.Fatal("tmux winning startup registered its losing PTY supervisor")
+		}
+	}
 	send("quit")
 	waitForPrivateFake(t, ctx, func() (bool, error) {
 		terminal, err := pty.ReadTerminalState(ctx, root, identity, binding)
@@ -480,6 +616,121 @@ func independentAgyPTY(t *testing.T, ctx context.Context, executable, fake, scen
 	if err := supervisor.Wait(); err != nil {
 		t.Fatalf("independent supervisor exit: %v, stderr: %s", err, diagnostics.String())
 	}
+	return out + "\n" + result
+}
+
+func approveAgyNestedConflict(t *testing.T, ctx context.Context, world, executable string, env []string) {
+	t.Helper()
+	driver := filepath.Join(world, "tmt-driver-fake")
+	const fixture = `#!/bin/sh
+for op do :; done
+case "$op" in
+capabilities)
+  printf '%s\n' '{"ok":{"protocols":[1],"kind":"host","name":"fake","version":"0.0.0-test","ops":["caller","server","snapshot","publish","clear"],"paneId":{"prefix":"fake-"},"target":"f{n}","callerEnv":["FIXTURE_NESTED_PANE"]}}'
+  ;;
+*) printf '%s\n' probed > "$0.probed"; exit 4 ;;
+esac
+`
+	if err := os.WriteFile(driver, []byte(fixture), 0700); err != nil {
+		t.Fatal(err)
+	}
+	result, err := clitest.RunSpec(ctx, ports.ProcessSpec{Path: executable, Args: []string{"driver", "install", driver, "--yes"},
+		Env: env, Dir: world, Timeout: 5 * time.Second, MaxOut: 4096})
+	if err != nil || result.ExitCode != 0 {
+		t.Fatalf("private nested fixture driver install = %+v: %v", result, err)
+	}
+	t.Cleanup(func() {
+		if _, err := os.Stat(driver + ".probed"); !os.IsNotExist(err) {
+			t.Errorf("ambiguous hook executed the fixture driver: %v", err)
+		}
+	})
+}
+
+func checkAgyNestedTmuxStartup(t *testing.T, ctx context.Context, store ports.Store, root home.Root, world, executable, fake, ptyPane, ptySocket string,
+	write func(string, ...any), row func(string, ...any) string,
+) string {
+	t.Helper()
+	world = filepath.Join(world, "nested-tmux")
+	if err := os.Mkdir(world, 0700); err != nil {
+		t.Fatal(err)
+	}
+	server := tmuxtest.Start(t)
+	host, err := newTmuxClient()
+	if err != nil {
+		t.Fatal(err)
+	}
+	env := append(tmuxtest.GuardEnv(), "HOME="+world, "XDG_CONFIG_HOME="+world,
+		flavor.EnvHome+"="+root.Dir, "PATH="+filepath.Dir(fake)+":"+clitest.ToolPath,
+		"TMT_EXECUTABLE="+executable, "TMT_GO_AGY_DIGEST_FIXTURE="+world,
+		"TMT_GO_AGY_SPLIT_HOOK_OUTPUT=1", "TMT_GO_AGY_NESTED_PTY_PANE="+ptyPane,
+		"TMT_GO_AGY_NESTED_PTY_SOCKET="+ptySocket, "ANTIGRAVITY_APP_DATA_DIR="+filepath.Join(world, "agy-home"))
+	ref, err := host.Launch(ctx, ports.LaunchSpec{
+		Server: server.Socket, Session: "t", Window: "nested-agy", Dir: world,
+		Command: ports.ProcessSpec{Path: "/bin/sh", Args: []string{"-c", `/bin/stty -echo && "$1"; status=$?; exit "$status"`, "agy-fixture", fake},
+			Env: clitest.RequireEnvironment(t, env)},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	read := func(name string) string {
+		t.Helper()
+		var data []byte
+		waitForPrivateFake(t, ctx, func() (bool, error) {
+			var err error
+			data, err = os.ReadFile(filepath.Join(world, name))
+			if os.IsNotExist(err) {
+				return false, nil
+			}
+			return err == nil, err
+		})
+		return strings.TrimSpace(string(data))
+	}
+	var pid int
+	if _, err := fmt.Sscan(read("provider-ready"), &pid); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := host.EnsureServerID(ctx, ref.Server); err != nil {
+		t.Fatal(err)
+	}
+	probe, err := host.ProbeBinding(ctx, ref)
+	observed := bindingPane(probe, ref)
+	if err != nil || observed == nil || observed.PID == uint64(pid) {
+		t.Fatalf("private nested tmux pane = %+v: %v", probe, err)
+	}
+	identity := core.Identity{ID: "22222222-2222-4222-8222-222222222222", Name: "Nested Tmux", CanonicalName: "nested tmux", Lifetime: core.LifetimeSaved}
+	binding := core.Binding{ID: "33333333-3333-4333-8333-333333333333", IdentityID: identity.ID, Server: probe.Server,
+		PaneID: ref.PaneID, PanePID: observed.PID, PaneIncarnation: observed.Incarnation}
+	if err := store.Write(ctx, func(tx ports.StoreTx) error { return tx.Identities().Insert(identity, hookNowMs()) }); err != nil {
+		t.Fatal(err)
+	}
+	write(`INSERT INTO bindings(id,identity_id,transport,pane_id,server_id,socket_path,server_pid,server_start_time,
+		pane_pid,pane_incarnation,bound_at,last_verified_at) VALUES (?,?,'tmux',?,?,?,?,?,?,?,'2100','2100')`,
+		binding.ID, identity.ID, ref.PaneID, probe.Server.ID, ref.Server, probe.Server.PID, probe.Server.StartTime, observed.PID, *observed.Incarnation)
+	if applied, err := host.PublishBinding(ctx, binding, identity); err != nil || !applied {
+		t.Fatalf("publish nested tmux marker = %t: %v", applied, err)
+	}
+	send := func(stage string) {
+		server.Run("send-keys", "-t", ref.PaneID, "-l", stage)
+		server.Run("send-keys", "-t", ref.PaneID, "Enter")
+	}
+	const stage = "tmux-nested-startup"
+	send(stage)
+	out, diagnostic := read(stage), read(stage+"-stderr")
+	result := row(`SELECT json_array(b.runtime_state,b.last_transition,b.runtime_pid=?,b.observed_provider_session_id,p.provider_session_id)
+		FROM bindings b JOIN identity_session_preferences p ON p.identity_id=b.identity_id WHERE b.id=?`, pid, binding.ID)
+	if !strings.Contains(out, string(identity.ID)) || diagnostic != "" || result != `["running","started",1,"agy-fixture-session","agy-fixture-session"]` {
+		t.Fatalf("nested tmux bound startup = %q, %q, %s", out, diagnostic, result)
+	}
+	observer := runtime.Observer{Process: process.Runner{}}
+	child, err := observer.Observe(ctx, pid)
+	if err != nil || child.State != runtime.Alive || !child.Incarnation.Valid() {
+		t.Fatalf("nested tmux provider = %+v: %v", child, err)
+	}
+	send("quit")
+	waitForPrivateFake(t, ctx, func() (bool, error) {
+		current, err := observer.Observe(ctx, pid)
+		return current.Match(child.Incarnation) == runtime.Gone, err
+	})
 	return out + "\n" + result
 }
 

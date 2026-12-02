@@ -150,7 +150,8 @@ func runAgyDigestFixture(dir, executable string) error {
 		case "bind-unregistered", "bind-missing", "bind-retained", "bind-temporary", "bind-retired",
 			"bind-duplicate", "bind-legacy", "bind-marked", "bind-active", "bind-admitted":
 			body = `{"conversationId":"` + session + `","hookEventName":"SessionStart"}`
-		case "startup", "managed-forged", "pty-missing-socket", "pty-wrong-socket", "pty-mixed":
+		case "startup", "managed-forged", "pty-missing-socket", "pty-wrong-socket", "pty-mixed",
+			"pty-nested-startup", "pty-nested-partial", "pty-nested-inconclusive", "pty-nested-conflict", "tmux-nested-startup":
 			body = `{"conversationId":"` + session + `","hookEventName":"SessionStart","modelName":"Gemini 2.5 Pro (High)"}`
 		case "managed-start-replay", "managed-foreign-start", "managed-forged-replay", "managed-ended-replay":
 			thread := session
@@ -273,6 +274,29 @@ func runAgyDigestFixture(dir, executable string) error {
 			command.Env = append(os.Environ(), "TMT_PTY_SOCKET="+filepath.Join(dir, "wrong.sock"))
 		case "pty-mixed", "pty-mixed-stop", "pty-mixed-prompt":
 			command.Env = append(os.Environ(), "TMUX_PANE=%91")
+		case "pty-nested-startup", "pty-nested-partial", "pty-nested-inconclusive", "pty-nested-conflict":
+			tmux, pane := os.Getenv("TMT_GO_AGY_NESTED_TMUX"), os.Getenv("TMT_GO_AGY_NESTED_TMUX_PANE")
+			if tmux == "" || pane == "" {
+				cancel()
+				return fmt.Errorf("fixture has no nested tmux locator")
+			}
+			if kind == "pty-nested-partial" {
+				pane = ""
+			}
+			if kind == "pty-nested-inconclusive" {
+				pane = "%99999999"
+			}
+			command.Env = append(os.Environ(), "TMUX="+tmux, "TMUX_PANE="+pane)
+			if kind == "pty-nested-conflict" {
+				command.Env = append(command.Env, "FIXTURE_NESTED_PANE=f1")
+			}
+		case "tmux-nested-startup":
+			pane, socket := os.Getenv("TMT_GO_AGY_NESTED_PTY_PANE"), os.Getenv("TMT_GO_AGY_NESTED_PTY_SOCKET")
+			if pane == "" || socket == "" || os.Getenv("TMUX") == "" || os.Getenv("TMUX_PANE") == "" {
+				cancel()
+				return fmt.Errorf("fixture has incomplete nested host locators")
+			}
+			command.Env = append(os.Environ(), "TMT_PTY_PANE="+pane, "TMT_PTY_SOCKET="+socket)
 		case "pty-unscoped-stop":
 			command.Env = append(os.Environ(), os.Getenv("TMT_GO_AGY_MANAGED_SCOPE")+"=")
 		}

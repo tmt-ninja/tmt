@@ -34,6 +34,7 @@ func TestNativeProcessStartsForLiveStoppedAndGone(t *testing.T) {
 	}
 	items, ok := ReadProcessStarts(ctx, []int{current, pid})
 	if !ok || len(items) != 2 || items[0].Seconds == 0 || items[1].Seconds == 0 ||
+		items[1].Parent != current || items[0].Parent != os.Getppid() ||
 		items[1].State != 'T' && items[1].State != 't' {
 		t.Fatalf("native current/stopped = %+v, %v", items, ok)
 	}

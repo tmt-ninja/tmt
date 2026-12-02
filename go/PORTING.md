@@ -2104,8 +2104,16 @@ remove or keep (lead final gap review).
   `TestIndependentAgyPTYStartupReplacementMatchesNative` compares the
   durable results on both binaries. The storage CAS also fences binding
   and preference drift and ends the replaced run's capture and continuation.
-  Next: same-incarnation startup turnover and other/nested hosts. Keep
-  Digest in CLI-49f and consented transcript/usage in CLI-29c.
+  Bound independent SessionStart with tmux and built-in PTY locators
+  follows native `Host::for_verified_caller` and `host/nested.rs`. One
+  parent/start ancestry precedes both probes. The nearest conclusive pane
+  wins after its ancestry prefix and scoped snapshot are rechecked.
+  `TestIndependentAgyPTYNestedStartupMatchesNative` pins both host outcomes,
+  the read-only winning PTY UUID and partial, conflicting or inconclusive
+  locators. Exact shell ties, PID reuse, failed cleanup and evidence drift
+  refuse in the focused selector tests.
+  Next: approved external-host routing and same-incarnation startup
+  turnover. Keep Digest in CLI-49f and consented transcript/usage in CLI-29c.
 - [ ] `CLI-29c`. Agy Stop transcript fallback and usage observations.
   Port the consented bounded transcript and usage-coordinates handoff for
   ordinary and BeforeDigest capture. Reuse GO1-43's queued usage worker.

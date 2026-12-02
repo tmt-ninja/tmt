@@ -7,6 +7,7 @@ import (
 	json "encoding/json/v2"
 	"fmt"
 	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"time"
@@ -285,7 +286,7 @@ func (app application) runAgyHook(ctx context.Context, root home.Root, body []by
 }
 
 // observeAgyCaller mirrors native observed_hook_pane for a supported PTY
-// callback. Refused PTY locators and mixed claims cannot select tmux here.
+// callback. A mixed locator may select only a conclusively proved owner.
 func (app application) observeAgyCaller(ctx context.Context, root home.Root, allowUnmarked, requireRecorded bool) (callerClaim, core.EndpointProbe, *pty.MemberCallerEvidence, *output.Failure) {
 	if app.caller.lookup == nil {
 		return callerClaim{}, core.EndpointProbe{}, nil, identityRequired()
@@ -301,19 +302,126 @@ func (app application) observeAgyCaller(ctx context.Context, root home.Root, all
 	}
 	tmuxSocket, _ := app.caller.lookup("TMUX")
 	tmuxPane, _ := app.caller.lookup("TMUX_PANE")
-	if id == "" || socket == "" || tmuxSocket != "" || tmuxPane != "" ||
-		host.ReadExternalApprovals(root).NamesExternalCaller(app.caller.lookup) {
+	if id == "" || socket == "" || host.ReadExternalApprovals(root).NamesExternalCaller(app.caller.lookup) {
 		return callerClaim{}, core.EndpointProbe{}, nil, callerPaneMissing()
+	}
+	if tmuxSocket != "" || tmuxPane != "" {
+		if !allowUnmarked {
+			return callerClaim{}, core.EndpointProbe{}, nil, callerPaneMissing()
+		}
+		claim, probe, failure := app.observeNestedAgyStartup(ctx, root, id, socket, tmuxSocket, tmuxPane, pty.ObservePane)
+		return claim, probe, nil, failure
 	}
 	member, err := pty.ObserveMemberCaller(ctx, root, id, socket, os.Getpid())
 	if err != nil || member == nil || member.Relaunching || member.Marker == nil && !allowUnmarked {
 		return callerClaim{}, core.EndpointProbe{}, nil, callerPaneMissing()
 	}
-	server := core.ServerEvidence{Host: "pty", Socket: member.Socket,
-		PID: member.Supervisor.PID, StartTime: member.Supervisor.StartIdentity}
-	if marker := member.Marker; marker != nil {
-		if marker.PanePID != member.Program.PID || !core.ValidUUID(marker.ServerID) {
-			return callerClaim{}, core.EndpointProbe{}, nil, callerPaneMissing()
+	claim, probe, failure := agyPTYCallerProbe(ctx, root, pty.PaneEvidence{
+		Socket: member.Socket, PaneID: member.PaneID, Supervisor: member.Supervisor,
+		Pane: member.Program, Running: true, Marker: member.Marker,
+	}, requireRecorded)
+	return claim, probe, member, failure
+}
+
+// observeNestedAgyStartup implements native host/nested.rs for a bound
+// independent startup. Both hosts must answer before either can win.
+func (app application) observeNestedAgyStartup(ctx context.Context, root home.Root, id, socket, tmuxSocket, tmuxPane string,
+	observePTY func(context.Context, home.Root, string) (pty.PaneEvidence, error),
+) (callerClaim, core.EndpointProbe, *output.Failure) {
+	refused := func() (callerClaim, core.EndpointProbe, *output.Failure) {
+		return callerClaim{}, core.EndpointProbe{}, callerPaneMissing()
+	}
+	claim, ok := parseCallerClaim(tmuxSocket, tmuxPane)
+	if !ok || app.caller.discover == nil || app.caller.probe == nil ||
+		socket != filepath.Join(root.Dir, "pty", id+".sock") {
+		return refused()
+	}
+	discovery, cancel := context.WithTimeout(ctx, time.Second)
+	defer cancel()
+	observer := runtime.Observer{Process: app.caller.ancestry}
+	chain, err := observer.PinnedCallerAncestry(discovery, os.Getpid())
+	if err != nil {
+		return refused()
+	}
+	builtin, err := observePTY(discovery, root, id)
+	if err != nil {
+		return refused()
+	}
+	tmux, err := app.caller.discover(discovery, claim.pane.Server, claim.serverPID, claim.pane.PaneID, os.Getpid())
+	if err != nil || tmux.Pane != claim.pane || tmux.Server.Host != "tmux" ||
+		tmux.Server.Socket != claim.pane.Server || tmux.Server.PID != claim.serverPID ||
+		tmux.Process.PID == 0 || tmux.Process.StartIdentity == "" {
+		return refused()
+	}
+	ptyWins, depth, ok := nestedAgyPaneOwner(chain, builtin.Pane, tmux.Process)
+	if !ok {
+		return refused()
+	}
+	prefix := make([]int, depth+1)
+	for i, link := range chain[:depth+1] {
+		prefix[i] = link.PID
+	}
+	freshStarts, err := observer.ObserveStarts(discovery, prefix)
+	if err != nil || discovery.Err() != nil {
+		return refused()
+	}
+	for _, link := range chain[:depth+1] {
+		if freshStarts[link.PID] != link {
+			return refused()
+		}
+	}
+	if ptyWins {
+		fresh, err := observePTY(ctx, root, id)
+		if err != nil || !fresh.Running || fresh.Socket != builtin.Socket || fresh.Pane != builtin.Pane ||
+			fresh.Supervisor != builtin.Supervisor || fresh.Marker == nil {
+			return refused()
+		}
+		return agyPTYCallerProbe(ctx, root, fresh, true)
+	}
+	claim.server, claim.process = tmux.Server, tmux.Process
+	probe, err := app.caller.probe(ctx, claim.pane)
+	pane := bindingPane(probe, claim.pane)
+	if err != nil || ctx.Err() != nil || !claim.matchesProbe(probe) || !core.ValidUUID(probe.Server.ID) ||
+		pane == nil || pane.Marker == nil {
+		return refused()
+	}
+	return claim, probe, nil
+}
+
+// A valid pane off the chain is conclusively absent. The same PID with
+// a different start, or the two hosts naming one process, is inconclusive.
+func nestedAgyPaneOwner(chain []runtime.Incarnation, ptyPane, tmuxPane core.ProcessIncarnation) (ptyWins bool, depth int, ok bool) {
+	ptyDepth, tmuxDepth := -1, -1
+	for i, link := range chain {
+		if uint64(link.PID) == ptyPane.PID {
+			if link.Start != ptyPane.StartIdentity {
+				return false, 0, false
+			}
+			ptyDepth = i
+		}
+		if uint64(link.PID) == tmuxPane.PID {
+			if link.Start != tmuxPane.StartIdentity {
+				return false, 0, false
+			}
+			tmuxDepth = i
+		}
+	}
+	switch {
+	case ptyDepth == tmuxDepth:
+		return false, 0, false
+	case ptyDepth >= 0 && (tmuxDepth < 0 || ptyDepth < tmuxDepth):
+		return true, ptyDepth, true
+	default:
+		return false, tmuxDepth, true
+	}
+}
+
+func agyPTYCallerProbe(ctx context.Context, root home.Root, pane pty.PaneEvidence, requireRecorded bool) (callerClaim, core.EndpointProbe, *output.Failure) {
+	server := core.ServerEvidence{Host: "pty", Socket: pane.Socket,
+		PID: pane.Supervisor.PID, StartTime: pane.Supervisor.StartIdentity}
+	if marker := pane.Marker; marker != nil {
+		if marker.PanePID != pane.Pane.PID || !core.ValidUUID(marker.ServerID) {
+			return callerClaim{}, core.EndpointProbe{}, callerPaneMissing()
 		}
 		server.ID = marker.ServerID
 	}
@@ -323,15 +431,15 @@ func (app application) observeAgyCaller(ctx context.Context, root home.Root, all
 		discovery, err := storage.ReadExternalDiscovery(ctx, root, server)
 		if err != nil || discovery.ServerID == nil || !core.ValidUUID(*discovery.ServerID) ||
 			server.ID != "" && server.ID != *discovery.ServerID {
-			return callerClaim{}, core.EndpointProbe{}, nil, callerPaneMissing()
+			return callerClaim{}, core.EndpointProbe{}, callerPaneMissing()
 		}
 		server.ID = *discovery.ServerID
 	}
-	claim := callerClaim{pane: ports.PaneRef{Server: member.Socket, PaneID: member.PaneID}}
+	claim := callerClaim{pane: ports.PaneRef{Server: pane.Socket, PaneID: pane.PaneID}}
 	probe := core.EndpointProbe{State: core.EndpointProbeLive, Server: server, Panes: []core.PaneObservation{{
-		ID: member.PaneID, PID: member.Program.PID, Incarnation: &member.Program.StartIdentity, Marker: member.Marker,
+		ID: pane.PaneID, PID: pane.Pane.PID, Incarnation: &pane.Pane.StartIdentity, Marker: pane.Marker,
 	}}}
-	return claim, probe, member, nil
+	return claim, probe, nil
 }
 
 func agyAwaitingSession(state core.BindingSessionState) bool {
