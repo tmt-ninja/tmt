@@ -2559,10 +2559,20 @@ remove or keep (lead final gap review).
   `responses.timeline` entries follow native capture_batches/read.rs
   insertion order through an ordered object; `TestAPITimelineEntriesMatchNativeBytes`
   pages a retained final, an unavailable final and a failure entry byte for byte.
+  `identities.status` rows follow native api/identities.rs and runtime.rs
+  activity order (`TestAPIIdentitiesStatusMatchesNativeBytes`, unbound rows;
+  bound, paused and terminal rows keep the same appended order).
   - [ ] Open: other API answers still built from Go maps (sorted keys) are
-    unverified against native field order: identities.status rows,
-    keptReplies items, the request list and conversation items, and
-    consumption.changes rows. Each needs a non-empty paired byte comparison.
+    unverified against native field order: keptReplies items, the request
+    list and conversation items, and consumption.changes rows. Each needs a
+    non-empty paired byte comparison.
+  Handoff (go-3 park, 12-03 10:00 CST). Next: the open map-built answers
+  above (typed structs in native field order where the shape is fixed; the
+  `orderedObject` in ops_response_timeline.go only where fields vary), then
+  valid-input audits for the operations without TS coverage. For go-1:
+  `adapters/skills/inventory.go` now returns ordered structs (native
+  agent_skills.rs order), a struct-order change only. CLI-24 (channel
+  inspect and recover) is not started.
 - [x] `CLI-32` Compose durable `room send` and `room broadcast` over the frozen roster and immutable receipt.
 - [ ] `CLI-33` Compose `orch` jobs, plans, previews, lead and route mutations, retained talks and focus with go-4.
   Handoff. Orchestration CLI is delegated to go-4. Consume only approved shared dispatch and identity seams from this CLI section.
@@ -2605,6 +2615,17 @@ remove or keep (lead final gap review).
   pin both. The two capture-cost probes (340, 448) wait for CLI-30; case 891
   (run, resume and hook capture) is next, with gaps reported to the lead.
   A bare `tmt workspace` keeps clap's usage error (#7153).
+  Handoff (go-3 park, 12-03 10:00 CST). Restore and capture are done and
+  green on ubuntu and macOS (dispatch 46989531613). Remaining TS cases:
+  the two capture-cost probes (workspace-snapshot.e2e.test.ts:340, 448;
+  their meter drives `tmt api workspace.capture`, which is registered) and
+  case 891 (launch, resume and hook capture). 891's paired test with a Go
+  port of examples/claude-hook-fixture.rs is backed up on
+  `origin/go-3/cli34-891-wip`. It needs the fixture's private PATH (pane
+  PATH lacks the wrapper dir) and stops at Go's unported
+  `__hook claude --worker`; native's worker also exits 1 there on macOS
+  ("lifecycle context unavailable"), likely a missing worker env in the
+  fixture, not yet traced.
   - [ ] Open (owner to be assigned by the lead): tmux failure text. Go
     renders a failed tmux call as the raw diagnostic ("tmux display-message
     exited with status 1: error connecting to ... (Permission denied)"), while
