@@ -33,6 +33,10 @@
   position: relative;
   display: flex;
 }
+/* The host's end control sits at the column's foot; on the phone bar it is the last item. */
+.tmt-side-rail-end {
+  margin-block-start: auto;
+}
 .tmt-side-rail .tmt-ui-icon-action-control {
   position: relative;
   width: var(--tmt-ui-floating-action-size);
@@ -219,6 +223,9 @@
   .tmt-side-rail-item {
     flex: 1;
     justify-content: center;
+  }
+  .tmt-side-rail-end {
+    margin-block-start: 0;
   }
   /* Each button takes its item's whole width, so a phone's target is the bar's share, not the icon. */
   .tmt-side-rail .tmt-ui-icon-action,

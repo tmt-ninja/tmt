@@ -24,6 +24,11 @@
 .annotation-compose .tmt-chat-composer-editor .rich-input-field {
   padding-inline: 0;
 }
+/* The frame's own padding starts the text: the listbox's block margin, which spaces a standalone
+   field from its neighbours, would reserve an empty band above the first line (Ben, 12-02). */
+.annotation-compose .tmt-chat-composer-editor .tmt-listbox {
+  margin-block-start: 0;
+}
 /* A short viewport (the on-screen keyboard, a landscape phone) keeps a thread's or an annotation
    window's field to one line, so the messages keep their room. Chat's composer stays as it is and its
    history yields. */

@@ -50,6 +50,9 @@ export interface BrowserSideRailProps {
    * item while the note can apply and gives `content` only while it does: the item's status region
    * is mounted empty first, so the note is announced when it arrives. */
   callout?: { item: string; content?: ReactNode };
+  /** A host control after the items, such as the page's More menu: the column's foot on a wide
+   * window, the phone bar's last item. A trigger built on the icon action takes the rail's look. */
+  end?: ReactNode;
   /** The box that makes room for the rail, for a page hosted inside another surface (a page in a
    * drawer); absent, the shell around the rail. It may return null until that box is mounted. */
   scope?(): HTMLElement | null;
@@ -93,7 +96,7 @@ function useScopeMark(
 
 /** The page's own tools along the window's end edge (#7026): a 56px column on a wide window, a bar
  * of labelled buttons along the bottom on a phone. Order, state and activation belong to the host. */
-export function BrowserSideRail({ label, items, callout, scope }: BrowserSideRailProps) {
+export function BrowserSideRail({ label, items, callout, end, scope }: BrowserSideRailProps) {
   const [node, setNode] = useState<HTMLDivElement | null>(null);
   useScopeMark(node, 'data-side-rail', true, scope);
   // The column's tips open toward the page; the phone bar's open above its buttons.
@@ -157,6 +160,9 @@ export function BrowserSideRail({ label, items, callout, scope }: BrowserSideRai
           )}
         </div>
       ))}
+      {end !== undefined && end !== null && (
+        <div className="tmt-side-rail-item tmt-side-rail-end">{end}</div>
+      )}
     </div>
   );
 }

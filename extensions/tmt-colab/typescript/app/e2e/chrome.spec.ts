@@ -181,8 +181,9 @@ for (const width of [1440, 390, 320])
       }, theme);
       // Router screens render in Colab's own shell: the shared top bar (Search, the page's actions,
       // Theme, Remote) with the page's title row as content under it; reader, mounted and native
-      // screens keep the standalone fixed header. Each kind shares one chrome.
-      const references = new Map<boolean, unknown>();
+      // screens keep the standalone fixed header. Each kind shares one chrome; a page route's bar is
+      // the flat one, which reserves no background (Ben, 12-02) and otherwise matches the rest.
+      const references = new Map<boolean, { background?: unknown }>();
       let cardReference: unknown;
       let actionReference: unknown;
       for (const screen of [...screens, 'rust-private', 'rust-owner'] as const) {
@@ -230,9 +231,15 @@ for (const width of [1440, 390, 320])
             expect(screen.startsWith('reader-')).toBe(true);
             await expect(page.locator('.tmt-ui-header:visible .tmt-ui-actions')).toHaveCount(0);
           }
-          if (!references.has(shelled)) references.set(shelled, frame);
-          expect(frame, screen).toEqual({
-            ...(references.get(shelled) as object),
+          const flat =
+            shelled &&
+            (await page.locator('.tmt-ui-shell-bar[data-flat-topbar="flat"]').count()) > 0;
+          if (flat) expect(frame.background, `${screen} bar background`).toBe('rgba(0, 0, 0, 0)');
+          else if (!references.has(shelled)) references.set(shelled, frame);
+          const reference = references.get(shelled);
+          expect(reference, `${screen} reference`).toBeDefined();
+          expect(flat ? { ...frame, background: reference!.background } : frame, screen).toEqual({
+            ...reference,
             gap: tokens.header.gap,
           });
           expect(current.height).toBe(headerHeight);
@@ -478,8 +485,11 @@ for (const width of [1440, 390, 320])
       expect((await bar.locator('.page-connection').boundingBox())!.width).toBeLessThanOrEqual(1);
       await expect(heading).toBeVisible();
       expect(await fittingCharacters(heading)).toBeGreaterThanOrEqual(width === 390 ? 12 : 1);
-      const actions = bar.getByRole('navigation', { name: 'Page actions' });
-      // Comments and Chat are on the side rail; the header holds More alone.
+      // More is the side rail's last control, after Comments and Chat (Ben, 12-02); the bar has none.
+      await expect(bar.getByRole('navigation', { name: 'Page actions' })).toHaveCount(0);
+      const actions = page
+        .locator('.tmt-side-rail')
+        .getByRole('navigation', { name: 'Page actions' });
       await expect(actions.getByRole('button')).toHaveCount(1);
       for (const button of await actions.getByRole('button').all()) {
         await expect(button).toBeInViewport();

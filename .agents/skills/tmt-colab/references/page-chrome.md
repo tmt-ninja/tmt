@@ -62,20 +62,29 @@ The retained Files upload draft and admitted read owner do not unmount during
 that switch. Only explicit Preview/Download reads bytes, and only confirmation
 writes a file-reference removal; decorative type marks are inert.
 
-`page-header-actions.tsx` owns the page header's base entry points at every
-width: Search and More. Comments and Chat are the page dock's (below), not the header's.
-More lists, top to bottom: Share… (the page's sharing and connection words as secondary text; it
+`page-header-actions.tsx` owns the page's More menu. It is the side rail's last control, after
+Chat, Comments, Select and Tidy (`BrowserSideRail`'s `end` slot): the column's foot on a wide
+window, the phone bar's last item, named there like the other tools (Ben, 12-02). A Design page has
+none; routes without the rail (Home, All pages, Remote) keep their own menus. Search is the shell
+pill's. More lists, top to bottom: Share… (the page's sharing and connection words as secondary text; it
 opens the Manage dialog), Remote (the submenu above), Projects… (when the viewer writes
 projects; opens the picker below), Pin to top / Unpin (below 640px, once the owner list confirms a
 non-archived page the viewer can write), Agent status (writers only; the read-only presence
 observations return focus to More on close), Files (count; while the page holds a file or the viewer can add
 one), Source, Export page, a rule, then Manage page, Theme: Light/Dark/System and About this page.
-Mounted Structured pages opt into the [shared flat bar surface](../../../../design/browser-ui/README.md#shared-top-bar). The pill leads
-the crumbs. When the page heading passes above the bar, Colab reports the
-visibility change and the shell joins the page icon, ticket and title into the
-backed menu pill. The capsule reuses the meta line’s computed state and live
-to-do count. On a phone, it shows their dot and number. The crumbs return when
-the heading comes back into view.
+Every Colab page route (an open page, its opening frame, a shell page) uses the
+[shared flat bar surface](../../../../design/browser-ui/README.md#shared-top-bar), at rest and
+scrolled; Work and section routes keep the standard bar. On a page route the bar reserves no background and no rule, content passes under the bare
+bar area, and only the pill keeps its own opaque fill (Ben, 12-02). The bar names no project; the
+meta line's label chips do. So nothing unbacked sits over content: on a mounted block page, when
+the page heading passes above the bar, Colab reports the visibility change and the shell joins the
+page icon, ticket and title into the pill. On a page whose title sits in the bar (an HTML or shell page),
+that happens once the window scrolls. The capsule reuses the meta line’s computed state and live
+to-do count; on a phone it shows their dot and number. The bar's title returns when the heading
+comes back into view or the window returns to the top. On a phone, the bar's status and label
+sub-row and its edge meter step away once the window scrolls (the pill's status and meter stand for
+them), the page's top keeping the row's room; the outline strip, a control over content, keeps its
+fill.
 The title metadata carries the existing computed state and live to-do count,
 then quiet project labels. The state word opens status details. More → Projects… opens the
 existing project picker when the viewer can write. Section counts sit beside their headings;
@@ -87,7 +96,7 @@ shows Plus and Project.
 Below 640px only the header group reduces to Plus. List rows show the first pill, a count of the
 rest and Plus at both widths; empty rows show Plus alone. The group opens the existing
 `PageProjectsMenu` (up to eight projects, New project… names one and puts this page in it).
-The row's ⋯ → Projects… and `l`, and the header's More → Projects…, use that same open request.
+The row's ⋯ → Projects… and `l`, and the rail's More → Projects…, use that same open request.
 Each group is one visible focus target, exposes every membership in its accessible name/title,
 and restores focus on close without taking focus away from a new dialog. Writer row pills open
 the picker; a project is a search-bar condition chip selected through Filter. Its Project group
@@ -140,16 +149,16 @@ Explicit theme choices are radio menu items.
 Owner page and space-home headers use one shared-height row. Inside the TMT web shell
 ([Shell](../../../../design/gui-style.md#shell)) `ColabHeader` renders into the shell's header slot
 from whichever route draws it and draws the title alone, then muted original author: no brand, mark
-or module crumb, because the rail's head carries the brand and the rail names the module (a scoped
-page keeps its project crumb before the title). The display-only `local · <backendName>` identity
+or module crumb, because the rail's head carries the brand and the rail names the module, and no
+project crumb. The display-only `local · <backendName>` identity
 (`local` when absent) is not a visible element: it is in the header's accessible name
 (`Colab · local · <backendName> · <title>`). In Colab's own shell (`SharedTopBar`, #5237) Colab is the
 root of the shared top bar's common controls: Search opens the route's quick switcher (the bar owns
 the one ⌘K listener), Theme is the bar's menu, and the page's status (needs-you, attention marks) and
-actions, with More (no Theme or Remote entries), go into the bar's action slot through
-`BrowserTopBar`. The route's title goes into the bar's title slot as its one `h1`: a section route
+remaining actions go into the bar's action slot through `BrowserTopBar`; its More (no Theme or
+Remote entries) is the side rail's. The route's title goes into the bar's title slot as its one `h1`: a section route
 reads `Colab / <section>` (All pages or the scope, Settings, Open a page, the error title), a page
-`<scope> / <title>` (the title alone without a scope), then the page's project chips, + and pin and the
+its title alone, then the page's project chips, + and pin and the
 `by <author>` caption; on a phone (≤900px) only the last segment stays, ellipsized. A sub-page's
 title follows its place in the hierarchy (#5506, `page-hierarchy.tsx`, from the owner list the
 viewer already has): before the title a hierarchy icon, the direct parent's name linking to it and
@@ -165,7 +174,7 @@ revealed element clears (`viewportInset`). The
 hosted mount still portals the header into the shell's `bar` and `tools` slots (Search and the
 Remote chip) until it adopts the bar. A standalone header (reader, mounted and
 native screens) still starts with the TMT mark and the `Colab` wordmark, then `/`, and names the
-brand link `Colab · local · <backendName>` (an unlinked brand is a named group with the same title);
+brand, an unlinked group, `Colab · local · <backendName>`;
 below 480px it shows the mark only, the wordmark visually hidden and kept in that name. The shell's
 module menu holds All pages, device-local shortcuts with their counts, any Dashboards and Colab
 settings; the space home shows its scope as plain text after the title. Author hides below 900px; the title truncates without

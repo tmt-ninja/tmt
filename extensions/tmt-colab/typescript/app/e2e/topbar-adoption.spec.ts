@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { moreAction } from '../test/page-actions.js';
 import { capturePath } from './captures.js';
 import { menuSearch, openShellMenu, shellPill } from '../test/shell-menu.js';
 
@@ -103,11 +104,13 @@ test('the page actions belong to the route: they appear on a page and leave with
 }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await mount(page, 'page');
-  await expect(bar(page).getByRole('navigation', { name: 'Page actions' })).toBeVisible();
+  // The page's actions are the rail's last control (Ben, 12-02); the bar keeps none.
+  await expect(page.getByRole('navigation', { name: 'Page actions' })).toBeVisible();
+  await expect(bar(page).getByRole('navigation', { name: 'Page actions' })).toHaveCount(0);
   await (await openShellMenu(page)).getByRole('link', { name: /^All pages(?: · .+)?$/ }).click();
   await expect(page.locator('.colab-catalog-title')).toHaveText('All pages');
   await expect(bar(page).locator('.tmt-ui-topbar-title-current')).toHaveCount(0);
-  await expect(bar(page).getByRole('navigation', { name: 'Page actions' })).toHaveCount(0);
+  await expect(page.getByRole('navigation', { name: 'Page actions' })).toHaveCount(0);
   // The bar itself, with its pill, stays.
   await expect(shellPill(page)).toBeVisible();
 });
@@ -157,6 +160,8 @@ for (const width of [320, 390, 900, 901, 1440])
       await page.emulateMedia({ colorScheme: theme });
       await mount(page, 'page');
       await expect(shellPill(page)).toBeVisible();
-      await expect(bar(page).getByRole('button', { name: 'More', exact: true })).toBeVisible();
+      // More is the side rail's last control (Ben, 12-02), not the bar's.
+      await expect(bar(page).getByRole('button', { name: 'More', exact: true })).toHaveCount(0);
+      await expect(moreAction(page)).toBeVisible();
       await page.screenshot({ path: capturePath(`nav-colab-${width}-${theme}.png`) });
     });

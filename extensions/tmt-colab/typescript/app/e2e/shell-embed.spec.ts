@@ -181,22 +181,30 @@ test('a page drawer opened from the embedded page sits at the right edge, closes
   await expect(more).toBeFocused();
 });
 
-test('the More menu from the embedded bar anchors to its trigger and stays inside the viewport', async ({
+test('the More menu on the embedded page’s rail anchors to its trigger and stays inside the viewport', async ({
   page,
 }) => {
   await decideHere(page);
-  const more = panel(page).getByRole('button', { name: text.more });
+  // The hosted page's More is its own rail's last control (Ben, 12-02), inside the panel.
+  const more = panel(page).locator('.tmt-side-rail').getByRole('button', { name: text.more });
   await more.click();
   const menu = page.getByRole('menu');
   await expect(menu).toBeVisible();
   const trigger = (await more.boundingBox())!;
+  // The menu places itself after it shows, above or under its trigger, never far from it.
+  const distance = async () => {
+    const placed = (await menu.boundingBox())!;
+    return Math.min(
+      Math.abs(placed.y - (trigger.y + trigger.height)),
+      Math.abs(placed.y + placed.height - trigger.y),
+    );
+  };
+  await expect.poll(distance).toBeLessThan(80);
   const shown = (await menu.boundingBox())!;
   const viewport = page.viewportSize()!;
   expect(shown.x).toBeGreaterThanOrEqual(0);
   expect(shown.x + shown.width).toBeLessThanOrEqual(viewport.width);
   expect(shown.y + shown.height).toBeLessThanOrEqual(viewport.height);
-  // Beside or under the trigger, never far from it.
-  expect(Math.abs(shown.y - (trigger.y + trigger.height))).toBeLessThan(80);
   await capture(page, 'menu');
   await page.keyboard.press('Escape');
   await expect(menu).toBeHidden();

@@ -11,6 +11,11 @@ export function commentsAction(host: Page | Locator) {
 export function chatAction(host: Page | Locator) {
   return host.locator('.tmt-side-rail').getByRole('button', { name: CHAT_NAME });
 }
+/** The page's More menu: the side rail's last control, the phone bar's too (Ben, 12-02). A fixture
+ * can keep a hidden earlier page beside the live one, so this is the shown rail's. */
+export function moreAction(host: Page | Locator) {
+  return host.locator('.tmt-side-rail:visible').getByRole('button', { name: 'More', exact: true });
+}
 
 /** Start the browser fixture with the current All filter selected. */
 export async function showResolvedOn(page: Page) {

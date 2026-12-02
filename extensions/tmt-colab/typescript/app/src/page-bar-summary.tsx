@@ -62,8 +62,13 @@ export function PageBarSummary({
   onLabels,
   subpages,
   todos,
+  away = false,
 }: {
   facts?: WorkFactView;
+  /** The window has scrolled: a phone's second bar row and the bar's edge meter step away, so
+   * nothing reserved lies over the content (lead, 12-02); the pill's status and meter stand for
+   * them until the page is back at the top. */
+  away?: boolean;
   /** The page's checked and all to-dos (#6997, Ben's D3): the status chip carries them as a bar
    * and a count, and the bar's bottom edge as a 2px meter. Absent or empty, neither shows. */
   todos?: { done: number; total: number };
@@ -171,8 +176,10 @@ export function PageBarSummary({
   // second row under it, which scrolls with the bar.
   const summary = (
     <span className={inMeta ? 'page-meta-summary' : 'page-bar-summary'}>
-      {/* The done share along the bar's bottom edge (#6997), drawn in the bar itself. */}
+      {/* The done share along the bar's bottom edge (#6997), drawn in the bar itself. Scrolled, the
+          pill's meter carries it, so no line lies over the content under the bare bar. */}
       {!inMeta &&
+        !away &&
         progress &&
         status &&
         topbar &&
@@ -285,6 +292,11 @@ export function PageBarSummary({
     </span>
   );
   if (!inMeta && phone && topbar && (status || shown.length > 0))
-    return createPortal(<div className="page-bar-subrow">{summary}</div>, topbar);
+    return createPortal(
+      <div className="page-bar-subrow" data-away={away ? '' : undefined}>
+        {summary}
+      </div>,
+      topbar,
+    );
   return summary;
 }

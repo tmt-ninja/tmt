@@ -120,10 +120,10 @@ export function ColabHeader({
   phoneTitle,
   caption,
   actions,
-  home,
   headerRef,
   barRef,
   page = false,
+  pageRoute = false,
   status,
   remote,
   remoteMenu = true,
@@ -139,7 +139,6 @@ export function ColabHeader({
   onTitleIcon,
   titleAway = false,
   structuredPage = false,
-  scrolled = false,
   pillSummary,
 }: {
   title: string;
@@ -151,13 +150,14 @@ export function ColabHeader({
   titleVisible?: boolean;
   caption?: string;
   actions?: ReactNode;
-  /** Wraps the brand in the page's home link; `name` is its accessible name and tooltip. */
-  home?: (brand: ReactNode, name: string) => ReactNode;
   headerRef?: Ref<HTMLElement>;
   /** The sticky chrome the page measures from (the header; in the shared bar, the bar itself). */
   barRef?: Ref<HTMLElement>;
   /** The title names a page: in the shared bar its crumb (the scope) leads it, not the module. */
   page?: boolean;
+  /** A page route (an open page, its opening frame, a shell page): its bar reserves no background
+   * and no rule, at rest or scrolled (Ben, 12-02). Section and Work routes keep the standard bar. */
+  pageRoute?: boolean;
   status?: ReactNode;
   remote?: { deviceName?: string };
   remoteMenu?: boolean;
@@ -181,9 +181,8 @@ export function ColabHeader({
   /** The page's own heading is in view (#6997, Ben's D3): a wide bar leaves the title to it and
    * names the page only once the heading scrolls under the bar. */
   titleAway?: boolean;
-  /** Mounted block pages let content scroll beneath their transparent shared bar. */
+  /** A mounted block page: its identity joins the pill once its own heading scrolls away. */
   structuredPage?: boolean;
-  scrolled?: boolean;
   pillSummary?: ShellPillSummary;
 }) {
   const remoteAvailable = useRemoteHeaderAvailable();
@@ -195,6 +194,9 @@ export function ColabHeader({
       : text.brandIdentity(deviceName ? `local · ${deviceName}` : 'local');
   const bar = useShellBar();
   const shared = useContext(SharedTopBar) && bar !== null;
+  // A page route whose title sits in the bar (an HTML or shell page) joins it into the pill once the
+  // window scrolls, so nothing unbacked sits over the content passing under the bare bar (12-02).
+  const scrolled = useWindowScrolled(pageRoute && !structuredPage);
   if (embedded)
     return (
       <header className="colab-embedded-bar" ref={headerRef} aria-label={title}>
@@ -237,15 +239,13 @@ export function ColabHeader({
       caption={caption}
       captionId={caption === undefined ? undefined : captionId}
       brandLink={
-        home
-          ? (brand) => home(<BrandParts>{brand}</BrandParts>, identity ?? text.home)
-          : identity === undefined
-            ? (brand) => <BrandParts>{brand}</BrandParts>
-            : (brand) => (
-                <span className="colab-brand" role="group" aria-label={identity} title={identity}>
-                  <BrandParts>{brand}</BrandParts>
-                </span>
-              )
+        identity === undefined
+          ? (brand) => <BrandParts>{brand}</BrandParts>
+          : (brand) => (
+              <span className="colab-brand" role="group" aria-label={identity} title={identity}>
+                <BrandParts>{brand}</BrandParts>
+              </span>
+            )
       }
       actions={
         shared || brandOnly ? undefined : (
@@ -279,9 +279,11 @@ export function ColabHeader({
     // A module's top page (`titleVisible === false`) shows no crumb at all (#7113).
     return (
       <BrowserTopBar
-        surface={structuredPage ? (scrolled ? 'flat-backed' : 'flat') : undefined}
+        // A page reserves no bar background (Ben, 12-02): no fill and no rule behind the bar, at
+        // rest or scrolled, for block and HTML pages alike; only the pill keeps its own fill.
+        surface={pageRoute ? 'flat' : undefined}
         pillTitle={
-          structuredPage && !titleAway
+          (structuredPage ? !titleAway : pageRoute && scrolled)
             ? { title, icon: titleIcon, ticket: workNumber, summary: pillSummary }
             : undefined
         }
@@ -351,6 +353,19 @@ export function ColabHeader({
       />
     );
   return createPortal(header, bar);
+}
+
+/** Whether the window has scrolled from its top, read only while `enabled`. */
+function useWindowScrolled(enabled: boolean) {
+  const [scrolled, setScrolled] = useState(false);
+  useLayoutEffect(() => {
+    if (!enabled) return;
+    const update = () => setScrolled(window.scrollY > 0);
+    update();
+    window.addEventListener('scroll', update, { passive: true });
+    return () => window.removeEventListener('scroll', update);
+  }, [enabled]);
+  return enabled && scrolled;
 }
 
 /** A crumb before the title, with its own separator after it. */

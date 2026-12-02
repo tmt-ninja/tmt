@@ -245,7 +245,7 @@ export function Home({ routeId }: { routeId: '/' | '/work/list' }) {
   // reported its sub-pages yet is in none of them.
   const staged = filter.stage ? shown.filter((p) => pageStage(p) === filter.stage) : shown;
   // The projects are the base: filters, counts and the needs-you chip see only the pages in them.
-  // One project identifies the list scope, the page breadcrumb and empty copy.
+  // One project identifies the list scope and its empty copy.
   const scope = filter.projects.length === 1 ? filter.projects[0] : undefined;
   const listScope = currentShortcut?.name ?? scope;
   const scoped = inProjects(staged, filter.projects);
@@ -952,7 +952,7 @@ export function Home({ routeId }: { routeId: '/' | '/work/list' }) {
                       {page.workNumber && (
                         <span className="colab-work-number">{page.workNumber} </span>
                       )}
-                      <HomeTitleLink page={page} hints={titleHints} scope={scope} />
+                      <HomeTitleLink page={page} hints={titleHints} />
                     </span>
                   ),
                   projects: page.projects ?? [],
@@ -1059,7 +1059,6 @@ export function Home({ routeId }: { routeId: '/' | '/work/list' }) {
                 void router.navigate({
                   to: '/pages/$pageId',
                   params: { pageId: row.id },
-                  ...(scope === undefined ? {} : { state: { scope } as never }),
                 })
               }
               actions={(row) => {
@@ -1111,7 +1110,6 @@ export function Home({ routeId }: { routeId: '/' | '/work/list' }) {
                             void router.navigate({
                               to: '/pages/$pageId',
                               params: { pageId: page.id },
-                              ...(scope === undefined ? {} : { state: { scope } as never }),
                             });
                           }
                         : undefined
@@ -1316,7 +1314,7 @@ export function Home({ routeId }: { routeId: '/' | '/work/list' }) {
             const stage = pageStage(page);
             return {
               id: page.id,
-              title: <HomeTitleLink page={page} hints={titleHints} scope={scope} />,
+              title: <HomeTitleLink page={page} hints={titleHints} />,
               projects: page.projects ?? [],
               stage: page.archived ? text.archived : stage ? t.stageNames[stage] : undefined,
             };

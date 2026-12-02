@@ -31,8 +31,12 @@ test('opening a page on this device records it, newest last opened, and nothing 
   await mount(page);
   const storedPreferences = () =>
     page.evaluate(() => Object.fromEntries(Object.entries(localStorage)));
-  // The fixture starts on Work List, which remembers its active tab independently of page opens.
-  await expect.poll(storedPreferences).toEqual({ 'tmt-colab-work-tab': 'list' });
+  // The fixture starts on Work List, which keeps no preference of its own.
+  await expect(page.getByRole('tab', { name: 'List', exact: true })).toHaveAttribute(
+    'aria-selected',
+    'true',
+  );
+  expect(await storedPreferences()).toEqual({});
   const beforeOpening = await storedPreferences();
   expect(await recorded(page)).toEqual({});
   const before = Date.now();

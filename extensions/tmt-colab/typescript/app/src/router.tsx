@@ -42,7 +42,6 @@ import { blockLabel, ReplyBlockReferenceContext } from './reply-block-references
 import { AgentActivityProvider } from './components/agent-activity.js';
 import { RemoteAttention, RemotePresenceProvider } from './remote-header.js';
 import { PagePinNotice, PageProjects } from './page-projects.js';
-import { projectTone } from './projects.js';
 import type { PagePinRequest, PagePinState } from './pins.js';
 import { OwnPublicationTimeout } from './own-publication.js';
 import { designBase, entryMount, entryOpenTarget, inShell, publicEntry } from './entry.js';
@@ -84,7 +83,7 @@ import {
   X,
 } from 'lucide-react';
 import { moreButtonRect, PageHeaderActions, type PageHeaderAction } from './page-header-actions.js';
-import { AppHeader, WorkReturnLink } from './app-header.js';
+import { AppHeader } from './app-header.js';
 import { SharedTopBar } from './shared-top-bar.js';
 import { ColabHeader } from './colab-header.js';
 import { creatorName, PageAttribution } from './page-attribution.js';
@@ -141,7 +140,6 @@ import { QuickSwitcherHost, QuickSwitcherModalPresence } from './quick-switcher-
 import {
   isListPath,
   keepListSearch,
-  rememberWorkTab,
   storedListSearch,
   WORK_HOME_PATH,
   WORK_LIST_PATH,
@@ -261,9 +259,12 @@ function PageFloatingActions({
   backToPage,
   usable,
   scope,
+  end,
 }: {
   /** The side panel the Chat and Comments buttons open. */
   panelId: string;
+  /** The page's More menu, after the tools. */
+  end?: ReactNode;
   /** A hosted page's own box, which makes room for the rail (#7064). */
   scope?(): HTMLElement | null;
   /** The rail mounts with the page view, so its place (a phone's bar reserve) is final before the
@@ -359,6 +360,7 @@ function PageFloatingActions({
     <BrowserSideRail
       label={text.pageTools}
       items={items}
+      end={end}
       scope={scope}
       // The hint would lie over the open panel; it returns when the panel closes.
       callout={{
@@ -976,7 +978,6 @@ const workTabs = [
 
 function WorkTabLayout({ selected, children }: { selected: WorkTab; children: ReactNode }) {
   const router = useRouter();
-  useEffect(() => rememberWorkTab(selected), [selected]);
   return (
     <div className="colab-work-tabs" data-work-view={selected}>
       <BrowserTabs
@@ -1088,10 +1089,10 @@ function PageFrame() {
     <div data-page-frame="" aria-busy="true">
       <ColabHeader
         page
+        pageRoute
         remoteMenu={false}
         title={title || text.loading}
         remote={{ deviceName: transport.backendName }}
-        home={(brand, name) => <WorkReturnLink name={name}>{brand}</WorkReturnLink>}
       />
       <div className="page-opening">
         <span role="status" aria-label={text.openingPage} className="page-opening-mark">
@@ -1332,10 +1333,6 @@ function Page() {
   const loaded = page.useLoaderData();
   const search = page.useSearch();
   // The list the reader came from, when it was scoped to a project: history state, not the address.
-  const fromScope = useRouterState({
-    select: (state) => (state.location.state as { scope?: unknown }).scope,
-  });
-  const scope = typeof fromScope === 'string' ? fromScope : undefined;
   const routing = useMemo(() => routePageRouting(router), [router]);
   return (
     <OpenPage
@@ -1343,31 +1340,12 @@ function Page() {
       space={space}
       loaded={loaded}
       search={search}
-      scope={scope}
       routing={routing}
     />
   );
 }
 
-/** The bar's project crumb (#7113): the pill already names the module, so the crumb starts at the
- * page's project (a link where this page has a route; a hosted page shows it as text). */
-function PagePath({ routing, project }: { routing: PageRouting; project: string }) {
-  return (
-    <span className="colab-path-project">
-      {/* The project's mark (#6997, Ben's D3), on the tone its tags use. */}
-      <span
-        className="colab-project-mark"
-        data-project-tone={projectTone(project)}
-        aria-hidden="true"
-      >
-        {[...project][0]}
-      </span>
-      {routing.scopeCrumb(project) ?? <span>{project}</span>}
-    </span>
-  );
-}
-
-/** The page route's own routing. The brand and project crumb return to the remembered Work tab. */
+/** The page route's own routing. */
 function routePageRouting(router: ReturnType<typeof useRouter>): PageRouting {
   return {
     open(route, anchor) {
@@ -1382,12 +1360,6 @@ function routePageRouting(router: ReturnType<typeof useRouter>): PageRouting {
       router.history.createHref(
         router.buildLocation({ to: '/pages/$pageId', params: { pageId }, search: hint }).publicHref,
       ),
-    home: (brand, name) => <WorkReturnLink name={name}>{brand}</WorkReturnLink>,
-    scopeCrumb: (scope) => (
-      <WorkReturnLink name={scope} project={scope}>
-        {scope}
-      </WorkReturnLink>
-    ),
   };
 }
 
@@ -1499,11 +1471,7 @@ function EmbeddedPage({
     [shipped, create, looked, opened],
   );
   const routing = useMemo<PageRouting>(() => {
-    const base: PageRouting = {
-      ...routePageRouting(router),
-      home: (brand) => brand,
-      scopeCrumb: () => null,
-    };
+    const base = routePageRouting(router);
     return hostRouting ? hostRouting(base) : base;
   }, [router, hostRouting]);
   const wrap = useRef<HTMLDivElement>(null);
@@ -1537,7 +1505,6 @@ function EmbeddedPage({
             space={space}
             loaded={loaded}
             search={anchor ? { anchor } : {}}
-            scope={undefined}
             routing={routing}
           />
         </PageEnvironmentProvider>
@@ -1551,7 +1518,6 @@ function OpenPage({
   space,
   loaded,
   search,
-  scope,
   routing,
   embedded = false,
   design = false,
@@ -1562,7 +1528,6 @@ function OpenPage({
   loaded: PageSnapshot;
   /** The reading or element a link or a shell item opened the page at. */
   search: { read?: string; anchor?: string };
-  scope: string | undefined;
   routing: PageRouting;
   /** The page is hosted in a panel of another page: its drawers and menus stay the app's, but the
    * panel already names it, so it keeps only its actions and status. */
@@ -2857,13 +2822,13 @@ function OpenPage({
   // The flat shell takes the block identity only after its heading has scrolled above the bar.
   const [headingInView, setHeadingInView] = useState(true);
   const [scrolled, setScrolled] = useState(false);
+  // Any page that scrolls the window passes its content under the bare bar (Ben, 12-02).
   useLayoutEffect(() => {
-    if (!mountedBlockPage) return;
     const update = () => setScrolled(window.scrollY > 0);
     update();
     window.addEventListener('scroll', update, { passive: true });
     return () => window.removeEventListener('scroll', update);
-  }, [mountedBlockPage]);
+  }, []);
   useEffect(() => {
     const heading = workspace.current?.querySelector<HTMLElement>('.page-mobile-title h1');
     if (!heading) {
@@ -3362,20 +3327,15 @@ function OpenPage({
                   labels={mountedBlockPage ? [] : barLabels}
                   details={workControls ? barDetails : undefined}
                   onLabels={openProjects}
+                  away={scrolled}
                 />
               )}
             </>
           }
-          crumb={
-            // The pill names the module; the crumb starts at the page's project (#7113).
-            (scope ?? barLabels[0]) !== undefined ? (
-              <PagePath routing={routing} project={(scope ?? barLabels[0])!} />
-            ) : undefined
-          }
           barRef={toolbar}
           page
+          pageRoute
           structuredPage={mountedBlockPage}
-          scrolled={scrolled}
           pillSummary={
             barStatus ? { status: pageStatusIdentity(ownFacts), progress: pageTodos } : undefined
           }
@@ -3396,7 +3356,6 @@ function OpenPage({
             ) : undefined
           }
           remote={{ deviceName: transport.backendName }}
-          home={routing.home}
           status={
             <div className="page-header-meta">
               {attentionVersions.failed && <span role="status">{text.needsYouUnavailable}</span>}
@@ -3492,104 +3451,6 @@ function OpenPage({
                   />
                 </span>
               )}
-              <PageHeaderActions
-                template={
-                  transport.management &&
-                  snapshot.binding?.canMetadata?.() &&
-                  state === 'ready' &&
-                  !archived &&
-                  !liveError &&
-                  !view.pageType
-                    ? view.template
-                      ? 'template'
-                      : 'save'
-                    : undefined
-                }
-                files={fileCount}
-                readOnly={archived}
-                access={`${archived ? '○ ' : `${text[snapshot.sharing]} · `}${accessLabel}`}
-                canExport={!!snapshot.binding && !liveError && !archived}
-                canManage={!!transport.management}
-                canFiles={!!snapshot.binding?.files}
-                canProjects={!!transport.management}
-                canArchive={!!transport.management && !archived && !liveError}
-                canMove={
-                  !!snapshot.binding?.work &&
-                  !!snapshot.binding.canWork?.() &&
-                  !archived &&
-                  !liveError
-                }
-                canAddSubpage={
-                  !design &&
-                  !hierarchy.hasSubpages &&
-                  !!snapshot.binding?.work &&
-                  !!snapshot.binding.canWork?.() &&
-                  !archived &&
-                  !liveError
-                }
-                canSetPageState={
-                  !design &&
-                  !!snapshot.binding?.canWork?.() &&
-                  !!snapshot.binding?.canMetadata?.() &&
-                  !!snapshot.binding?.metadata &&
-                  !!snapshot.binding?.metadataRevision &&
-                  (view.state === undefined ? view.pageState : view.state) != null &&
-                  state === 'ready' &&
-                  !archived &&
-                  !liveError
-                }
-                canRename={canRename}
-                parentTitle={hierarchy.parentPage?.title}
-                subpageCount={viewerSubpages && compactBar ? hierarchy.subpageCount : undefined}
-                pin={pin}
-                creatorLabel={creatorName(view)}
-                showSource={view.pageType !== 'blocks'}
-                onConvert={
-                  snapshot.binding?.canMetadata?.() &&
-                  state === 'ready' &&
-                  !archived &&
-                  !liveError &&
-                  !view.pageType &&
-                  !view.template
-                    ? () => void openConversion('convert')
-                    : undefined
-                }
-                onRevert={
-                  snapshot.binding?.canMetadata?.() &&
-                  state === 'ready' &&
-                  !archived &&
-                  !liveError &&
-                  view.pageType === 'blocks' &&
-                  view.convertedAt !== undefined
-                    ? () => void openConversion('revert')
-                    : undefined
-                }
-                onSelect={(action) => {
-                  if (action === 'subpages') {
-                    setViewerSheet(true);
-                  } else if (action === 'open-parent' && hierarchy.parentPage) {
-                    routing.open(`/pages/${hierarchy.parentPage.id}`);
-                  } else if (action === 'add-subpage') {
-                    setAddingSubpage(true);
-                  } else if (action === 'page-state') {
-                    setManualStateOpen(true);
-                  } else if (action === 'rename') {
-                    setRenaming(true);
-                  } else if (action === 'put-under') {
-                    setChoosingParent(true);
-                  } else if (action === 'archive') {
-                    setPageOperation('page.archive');
-                  } else if (action === 'creator' || action === 'questions') {
-                    close();
-                    setMetadataDialog(action);
-                  } else if (action === 'projects') openProjects(moreButtonRect());
-                  else if (action === 'pin') requestPin('toggle');
-                  else if (action === 'template-save') setTemplateDialog('save');
-                  else if (action === 'template-settings') setTemplateDialog('settings');
-                  else if (action === 'template-remove') setTemplateDialog('remove');
-                  else toggle(action);
-                }}
-              />
             </>
           }
         />
@@ -4194,6 +4055,111 @@ function OpenPage({
         </div>
       </div>
       <PageFloatingActions
+        // The page's More menu is the rail's last control (Ben, 12-02): the column's foot on a
+        // wide window, the phone bar's last item. Routes without the rail keep their own menu; a
+        // Design page is only the renderer, annotations and Chat, so it has none.
+        end={
+          design ? undefined : (
+            <PageHeaderActions
+              template={
+                transport.management &&
+                snapshot.binding?.canMetadata?.() &&
+                state === 'ready' &&
+                !archived &&
+                !liveError &&
+                !view.pageType
+                  ? view.template
+                    ? 'template'
+                    : 'save'
+                  : undefined
+              }
+              files={fileCount}
+              readOnly={archived}
+              access={`${archived ? '○ ' : `${text[snapshot.sharing]} · `}${accessLabel}`}
+              canExport={!!snapshot.binding && !liveError && !archived}
+              canManage={!!transport.management}
+              canFiles={!!snapshot.binding?.files}
+              canProjects={!!transport.management}
+              canArchive={!!transport.management && !archived && !liveError}
+              canMove={
+                !!snapshot.binding?.work &&
+                !!snapshot.binding.canWork?.() &&
+                !archived &&
+                !liveError
+              }
+              canAddSubpage={
+                !design &&
+                !hierarchy.hasSubpages &&
+                !!snapshot.binding?.work &&
+                !!snapshot.binding.canWork?.() &&
+                !archived &&
+                !liveError
+              }
+              canSetPageState={
+                !design &&
+                !!snapshot.binding?.canWork?.() &&
+                !!snapshot.binding?.canMetadata?.() &&
+                !!snapshot.binding?.metadata &&
+                !!snapshot.binding?.metadataRevision &&
+                (view.state === undefined ? view.pageState : view.state) != null &&
+                state === 'ready' &&
+                !archived &&
+                !liveError
+              }
+              canRename={canRename}
+              parentTitle={hierarchy.parentPage?.title}
+              subpageCount={viewerSubpages && compactBar ? hierarchy.subpageCount : undefined}
+              pin={pin}
+              creatorLabel={creatorName(view)}
+              showSource={view.pageType !== 'blocks'}
+              onConvert={
+                snapshot.binding?.canMetadata?.() &&
+                state === 'ready' &&
+                !archived &&
+                !liveError &&
+                !view.pageType &&
+                !view.template
+                  ? () => void openConversion('convert')
+                  : undefined
+              }
+              onRevert={
+                snapshot.binding?.canMetadata?.() &&
+                state === 'ready' &&
+                !archived &&
+                !liveError &&
+                view.pageType === 'blocks' &&
+                view.convertedAt !== undefined
+                  ? () => void openConversion('revert')
+                  : undefined
+              }
+              onSelect={(action) => {
+                if (action === 'subpages') {
+                  setViewerSheet(true);
+                } else if (action === 'open-parent' && hierarchy.parentPage) {
+                  routing.open(`/pages/${hierarchy.parentPage.id}`);
+                } else if (action === 'add-subpage') {
+                  setAddingSubpage(true);
+                } else if (action === 'page-state') {
+                  setManualStateOpen(true);
+                } else if (action === 'rename') {
+                  setRenaming(true);
+                } else if (action === 'put-under') {
+                  setChoosingParent(true);
+                } else if (action === 'archive') {
+                  setPageOperation('page.archive');
+                } else if (action === 'creator' || action === 'questions') {
+                  close();
+                  setMetadataDialog(action);
+                } else if (action === 'projects') openProjects(moreButtonRect());
+                else if (action === 'pin') requestPin('toggle');
+                else if (action === 'template-save') setTemplateDialog('save');
+                else if (action === 'template-settings') setTemplateDialog('settings');
+                else if (action === 'template-remove') setTemplateDialog('remove');
+                else toggle(action);
+              }}
+            />
+          )
+        }
         panelId={sidePanelId}
         scope={environment.toolsScope}
         usable={canSelect || (state === 'ready' && !liveError)}

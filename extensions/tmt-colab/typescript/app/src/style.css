@@ -374,22 +374,17 @@ body:has(.needs-you-header-menu):not(:has(.tmt-ui-shell)) {
   color: var(--tmt-ui-color-secondary);
   font-size: 12px;
 }
+/* The page's More menu is the side rail's last control (Ben, 12-02) and takes the rail's look; on
+   the phone bar it fills its item, as the other tools do. */
 .page-header-actions {
   position: relative;
+  display: flex;
+  justify-content: center;
 }
-.page-header-actions .tmt-ui-icon-action-control {
-  width: auto;
-  min-width: 32px;
-  padding: 0 6px;
-}
-.page-header-actions .tmt-ui-icon-action-icon {
-  width: auto;
-  gap: 4px;
-}
-.page-header-actions .tmt-ui-icon-action-icon > svg {
-  width: 18px;
-  height: 18px;
-  flex: none;
+@media (max-width: 760px) {
+  .tmt-side-rail-end > .page-header-actions {
+    flex: 1;
+  }
 }
 .status {
   color: var(--c-muted);
@@ -425,13 +420,6 @@ body:has(.needs-you-header-menu):not(:has(.tmt-ui-shell)) {
   margin-top: 24px;
 }
 @media (max-width: 640px) {
-  .page-header-actions .tmt-ui-icon-action-control {
-    min-width: 28px;
-    padding: 0 3px;
-  }
-  .page-header-actions .tmt-ui-icon-action-icon {
-    gap: 3px;
-  }
   .page-header-meta {
     gap: 4px;
   }

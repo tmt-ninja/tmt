@@ -42,12 +42,22 @@ for (const theme of ['light', 'dark'] as const) {
     const names = await rail(page)
       .getByRole('button')
       .evaluateAll((nodes) => nodes.map((node) => node.getAttribute('aria-label') ?? ''));
+    // The page's More menu closes the rail, at the column's foot (Ben, 12-02).
     expect(names.map((name) => name.split(/ \(| ·/)[0])).toEqual([
       'Chat',
       'Comments',
       'Selection mode',
+      'More',
     ]);
     const column = (await rail(page).boundingBox())!;
+    const more = (await rail(page)
+      .getByRole('button', { name: 'More', exact: true })
+      .boundingBox())!;
+    const select = (await rail(page)
+      .getByRole('button', { name: /^Selection mode/ })
+      .boundingBox())!;
+    expect(more.y).toBeGreaterThan(select.y + select.height + 100);
+    expect(more.y + more.height).toBeGreaterThan(900 - 80);
     expect(column).toMatchObject({ x: 1440 - railWidth, y: 0, width: railWidth, height: 900 });
     // The shell keeps its bar and page clear of the rail.
     await expect(shell(page)).toHaveCSS('padding-inline-end', `${railWidth}px`);
@@ -132,6 +142,7 @@ for (const theme of ['light', 'dark'] as const) {
       'Chat',
       'Comments',
       'Select',
+      'More',
     ]);
     for (const label of await rail(page).locator('.tmt-side-rail-label').all()) {
       const box = (await label.boundingBox())!;

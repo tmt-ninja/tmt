@@ -1,5 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import { capturePath } from './captures.js';
+import { moreAction } from '../test/page-actions.js';
 import { readFileSync } from 'node:fs';
 
 /**
@@ -139,7 +140,7 @@ for (const width of [1440, 390])
 
 for (const width of [1440, 390])
   for (const theme of ['light', 'dark'] as const) {
-    test(`idle: only Search, Discussion and More, with no state shown at ${width} ${theme}`, async ({
+    test(`idle: the bar shows no state and no page actions at ${width} ${theme}`, async ({
       page,
     }) => {
       await open(page, width, theme);
@@ -149,8 +150,10 @@ for (const width of [1440, 390])
       // Nothing waits and nothing shows; no Remote chip and no access chip.
       await expect(header.getByText('Nothing waits')).toBeHidden();
       await expect(header.locator('.remote-header-chip')).toHaveCount(0);
-      // Search is in the pill's menu (#7026); the bar leads with the pill, then the page's actions.
-      expect(await names(page)).toEqual(['More']);
+      // Search is in the pill's menu (#7026), and More is the side rail's last control (Ben, 12-02):
+      // an idle bar has the pill alone.
+      expect(await names(page)).toEqual([]);
+      await expect(moreAction(page)).toBeVisible();
       await expect(header.getByRole('button', { name: /^tmt · / })).toBeVisible();
       await expect(header.getByRole('button', { name: 'Search TMT', exact: true })).toHaveCount(0);
       await expect(header.locator('.page-connection')).toHaveText('Private · Live');
@@ -181,8 +184,9 @@ for (const width of [1440, 390])
           );
       const order = await names(page);
       expect(order[0]).toBe('Needs you: 2');
-      expect(order.slice(1, 3).join(' ')).toMatch(/^△.*◉/s);
-      expect(order.slice(-1)).toEqual(['More']);
+      expect(order.slice(1).join(' ')).toMatch(/^△.*◉/s);
+      // More is the side rail's, not the bar's (Ben, 12-02).
+      expect(order).toHaveLength(3);
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
         true,
       );
@@ -433,11 +437,7 @@ test.describe('the shell bar', () => {
 test('the busiest page status and global controls fit at 320', async ({ page }) => {
   await open(page, 320, 'light', { shared: true, remoteOffline: true, waiting: true });
   const bar = page.locator('.tmt-ui-topbar:visible');
-  const controls = [
-    bar.getByRole('button', { name: /^tmt · / }),
-    bar.locator('.page-header-meta'),
-    bar.getByRole('button', { name: 'More', exact: true }),
-  ];
+  const controls = [bar.getByRole('button', { name: /^tmt · / }), bar.locator('.page-header-meta')];
   const boxes = await Promise.all(controls.map((control) => control.boundingBox()));
   for (let i = 1; i < boxes.length; i++)
     expect(boxes[i]!.x).toBeGreaterThanOrEqual(boxes[i - 1]!.x + boxes[i - 1]!.width);

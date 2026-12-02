@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { moreAction } from '../test/page-actions.js';
 import { capturePath } from './captures.js';
 
 /** The fixture's page IDs (`test/work-page-browser.tsx`): this page sits under Remote launch,
@@ -228,7 +229,7 @@ for (const width of [390, 320])
     if (!(await page.locator('.page-status-details:visible').count())) await openDetails(page);
     await page.screenshot({ path: capturePath(`shared-long-title-sheet-${width}.png`) });
     await page.keyboard.press('Escape');
-    await bar.getByRole('button', { name: 'More', exact: true }).click();
+    await moreAction(page).click();
     await expect(page.getByRole('menuitem', { name: /^(Pin to top|Unpin)$/ })).toBeVisible();
     await page.keyboard.press('Escape');
     await page.screenshot({ path: capturePath(`shared-long-title-bar-${width}.png`) });
@@ -255,14 +256,14 @@ test('phone keeps the state and sub-page count, with parent navigation in More',
   page,
 }) => {
   await page.setViewportSize({ width: 390, height: 844 });
-  const bar = await mount(page);
+  await mount(page);
   const title = page.locator('.page-mobile-title:visible h1');
   expect((await title.boundingBox())!.width).toBeGreaterThan(40);
   const sheet = await openDetails(page);
   await expect(sheet.locator('.page-hierarchy-parent')).toBeVisible();
   await expect(sheet.getByRole('button', { name: '4 sub-pages' })).toBeVisible();
   await page.keyboard.press('Escape');
-  await bar.getByRole('button', { name: 'More', exact: true }).click();
+  await moreAction(page).click();
   await expect(page.getByRole('menuitem', { name: 'Back to Remote launch' })).toBeVisible();
 });
 
@@ -286,9 +287,9 @@ for (const width of [1440, 390])
     test(`captures P1/P2 at ${width} ${theme}`, async ({ page }) => {
       await page.setViewportSize({ width, height: 900 });
       await page.emulateMedia({ colorScheme: theme, reducedMotion: 'reduce' });
-      const bar = await mount(page);
+      await mount(page);
       await page.screenshot({ path: capturePath(`top-bar-p1-${width}-${theme}.png`) });
-      if (width === 390) await bar.getByRole('button', { name: 'More', exact: true }).click();
+      if (width === 390) await moreAction(page).click();
       else await (await openDetails(page)).locator('.page-hierarchy-parent').click();
       await page.screenshot({ path: capturePath(`top-bar-parent-menu-${width}-${theme}.png`) });
       await page.keyboard.press('Escape');
@@ -311,7 +312,7 @@ for (const width of [1440, 390])
       expect(await title.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
       expect((await bar.boundingBox())!.height).toBeLessThan(80);
       await page.screenshot({ path: capturePath(`top-bar-filled-${width}-${theme}.png`) });
-      if (width === 390) await bar.getByRole('button', { name: 'More', exact: true }).click();
+      if (width === 390) await moreAction(page).click();
       else await (await openDetails(page)).locator('.page-hierarchy-parent').click();
       await page.screenshot({
         path: capturePath(`top-bar-filled-parent-menu-${width}-${theme}.png`),
@@ -526,25 +527,21 @@ test('the title row carries the ticket chip, the page icon and the meta line', a
   await expect(status).toHaveAccessibleDescription('2 of 4 to-dos done');
   await expect(bar.locator('.page-bar-status, .page-bar-edge, .page-bar-labels')).toHaveCount(0);
   const current = bar.locator('.tmt-ui-topbar-title-current');
-  // The pill names the module; the path leads with the project at rest (#7113) and gives way to the
-  // joined capsule identity when scrolled (#7121).
-  const path = bar.locator('.colab-path-project');
-  const mark = path.locator('.colab-project-mark');
+  // The pill names the module, and the bar has no project crumb (Ben, 12-02): the meta row's label
+  // chip names the project. Scrolled, the capsule joins the page's identity (#7121).
+  const crumb = bar.locator('.colab-crumb-group, .colab-path-project');
   await expect(bar.getByRole('link', { name: 'Work', exact: true })).toHaveCount(0);
-  await expect(path).toBeVisible();
-  await expect(path).toHaveText('CColab');
-  await expect(mark).toHaveAttribute('data-project-tone', /.+/);
-  await expect(mark).toHaveAttribute('aria-hidden', 'true');
+  await expect(crumb).toHaveCount(0);
   await expect(current).toBeHidden();
   await page.evaluate(() => window.scrollTo(0, 600));
   const pill = bar.locator('.tmt-ui-shell-open');
   await expect(pill.locator('.tmt-ui-shell-pill-icon')).toHaveText('🧭');
   await expect(pill.locator('.tmt-ui-shell-pill-title')).toHaveText('Release plan');
-  await expect(path).toBeHidden();
+  await expect(crumb).toHaveCount(0);
   await expect(bar.locator('.page-icon-bar:visible')).toHaveCount(0);
   await page.evaluate(() => window.scrollTo(0, 0));
   await expect(pill.locator('.tmt-ui-shell-pill-title')).toHaveCount(0);
-  await expect(path).toBeVisible();
+  await expect(crumb).toHaveCount(0);
 });
 
 for (const width of [1440, 390])
@@ -682,7 +679,7 @@ for (const width of [1440, 390])
       const h1 = page.locator('.page-mobile-title:visible h1');
       const pill = bar.locator('.tmt-ui-shell-open');
       const capsule = pill.locator('.tmt-ui-shell-pill-identity');
-      const path = bar.locator('.colab-path-project');
+      const crumb = bar.locator('.colab-crumb-group, .colab-path-project');
       await page.locator('.page-mobile-title .page-icon-tile').click();
       await page
         .getByRole('dialog', { name: 'Page icon', exact: true })
@@ -697,7 +694,7 @@ for (const width of [1440, 390])
         });
 
       await expect(capsule).toHaveCount(0);
-      if (width === 1440) await expect(path).toBeVisible();
+      await expect(crumb).toHaveCount(0);
       await expect(bar).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
       await frame('top');
 
@@ -706,24 +703,24 @@ for (const width of [1440, 390])
       const phoneRow = shell.locator('.structured-layout > .page-outline');
       const paper = await shell.evaluate((node) => getComputedStyle(node).backgroundColor);
       expect(paper).toMatch(/^rgb\(/u);
-      const expectBackedChrome = async () => {
-        await expect(bar).toHaveCSS('background-color', paper);
-        await expect(shellBar).toHaveCSS('background-color', paper);
+      // Scrolled, the bar reserves no background (Ben, 12-02): the page passes under the bare bar
+      // area, and only the pill keeps its own fill. The phone's outline row stays opaque (#7134).
+      const expectBareChrome = async () => {
+        await expect(bar).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+        await expect(shellBar).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
         await expect(bar).toHaveCSS('box-shadow', 'none');
         expect(await shellBar.evaluate((node) => getComputedStyle(node, '::after').content)).toBe(
           'none',
         );
-        if (width === 390) {
-          await expect(phoneRow).toBeVisible();
-          await expect(phoneRow).toHaveCSS('background-color', paper);
-          await expect(phoneRow).toHaveCSS('box-shadow', 'none');
-        }
-        // Text can scroll behind opaque chrome. Check whether any intersecting text is exposed.
-        const exposed = await shell.evaluate((root, mobile) => {
-          const chrome = [
-            root.querySelector('.tmt-ui-shell-bar')!,
-            ...(mobile ? [root.querySelector('.structured-layout > .page-outline')!] : []),
-          ];
+        await expect(pill).toHaveCSS('background-color', /^rgb\(/u);
+        if (width !== 390) return;
+        await expect(phoneRow).toBeVisible();
+        await expect(phoneRow).toHaveCSS('background-color', paper);
+        await expect(phoneRow).toHaveCSS('box-shadow', 'none');
+        // Text can scroll behind the opaque outline row. Check whether any intersecting text shows.
+        const exposed = await shell.evaluate((root) => {
+          const surface = root.querySelector('.structured-layout > .page-outline')!;
+          const bounds = surface.getBoundingClientRect();
           const range = document.createRange();
           const exposed = [];
           for (const content of root.querySelectorAll(
@@ -734,25 +731,22 @@ for (const width of [1440, 390])
               if (!text.textContent?.trim() || !text.parentElement) continue;
               range.selectNodeContents(text);
               for (const line of range.getClientRects()) {
-                for (const surface of chrome) {
-                  const bounds = surface.getBoundingClientRect();
-                  const left = Math.max(0, line.left, bounds.left);
-                  const right = Math.min(innerWidth, line.right, bounds.right);
-                  const top = Math.max(0, line.top, bounds.top);
-                  const bottom = Math.min(innerHeight, line.bottom, bounds.bottom);
-                  if (left >= right || top >= bottom) continue;
-                  const hit = document.elementFromPoint((left + right) / 2, (top + bottom) / 2);
-                  if (hit && content.contains(hit)) exposed.push(text.textContent);
-                }
+                const left = Math.max(0, line.left, bounds.left);
+                const right = Math.min(innerWidth, line.right, bounds.right);
+                const top = Math.max(0, line.top, bounds.top);
+                const bottom = Math.min(innerHeight, line.bottom, bounds.bottom);
+                if (left >= right || top >= bottom) continue;
+                const hit = document.elementFromPoint((left + right) / 2, (top + bottom) / 2);
+                if (hit && content.contains(hit)) exposed.push(text.textContent);
               }
             }
           }
           return exposed;
-        }, width === 390);
+        });
         expect(exposed).toEqual([]);
       };
       await page.evaluate(() => window.scrollTo(0, 1));
-      await expectBackedChrome();
+      await expectBareChrome();
       await expect(capsule).toHaveCount(0);
 
       const mid = await h1.evaluate((node) => {
@@ -763,15 +757,16 @@ for (const width of [1440, 390])
       });
       await page.evaluate((y) => window.scrollTo(0, y), mid);
       await expect(capsule).toHaveCount(0);
-      await expectBackedChrome();
+      await expectBareChrome();
       await frame('mid');
 
-      if (width === 1440) {
-        const focused = await path.evaluate((node) => {
-          const focusable = node.querySelector<HTMLElement>('a, button') ?? (node as HTMLElement);
-          focusable.tabIndex = -1;
-          focusable.focus({ preventScroll: true });
-          const focused = document.activeElement === focusable;
+      if (width === 390) {
+        // A focused control in the bar title hands focus to the pill when the title joins it. A
+        // wide bar shows no title while the page's heading is in view, so the phone bar holds it.
+        const focused = await bar.locator('.tmt-ui-topbar-title').evaluate((node) => {
+          const control = node.querySelector<HTMLElement>('.colab-work-number')!;
+          control.focus({ preventScroll: true });
+          const focused = document.activeElement === control;
           window.scrollTo(0, 600);
           return focused;
         });
@@ -803,9 +798,9 @@ for (const width of [1440, 390])
         ).toBeCloseTo(0.5);
       }
 
-      await expect(path).toBeHidden();
+      await expect(crumb).toHaveCount(0);
       await expect(bar.locator('.tmt-ui-topbar-title')).toBeHidden();
-      await expectBackedChrome();
+      await expectBareChrome();
       const fill = await pill.evaluate((node) => getComputedStyle(node).backgroundColor);
       expect(fill).not.toBe('rgba(0, 0, 0, 0)');
       const bounds = (await pill.boundingBox())!;
@@ -816,7 +811,7 @@ for (const width of [1440, 390])
       expect(text.y).toBeGreaterThan(bounds.y);
       expect(text.y + text.height).toBeLessThanOrEqual(bounds.y + bounds.height);
       await frame('scrolled');
-      if (width === 1440) await expect(pill).toBeFocused();
+      if (width === 390) await expect(pill).toBeFocused();
 
       await pill.press('Enter');
       await expect(pill).toHaveAttribute('aria-expanded', 'true');
@@ -824,7 +819,7 @@ for (const width of [1440, 390])
       await expect(pill).toHaveAttribute('aria-expanded', 'false');
       await page.evaluate(() => window.scrollTo(0, 0));
       await expect(capsule).toHaveCount(0);
-      if (width === 1440) await expect(path).toBeVisible();
+      await expect(crumb).toHaveCount(0);
       await expect(bar).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
       if (width === 1440 && colorScheme === 'light') {
         await page.evaluate(async () => {
@@ -864,7 +859,7 @@ test('a phone keeps the status under the title and projects in More', async ({ p
   const shellBar = page.locator('.tmt-ui-shell-bar').filter({ has: bar });
   await expect(shellBar).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
   expect(await shellBar.evaluate((node) => getComputedStyle(node, '::after').content)).toBe('none');
-  await bar.getByRole('button', { name: 'More', exact: true }).click();
+  await moreAction(page).click();
   await page.getByRole('menuitem', { name: 'Projects…' }).click();
   await expect(page.getByRole('menuitemcheckbox', { name: 'Colab' })).toHaveAttribute(
     'aria-checked',

@@ -131,9 +131,18 @@ button.page-bar-status {
 }
 
 /* A phone's second bar row (#6997, Ben's D3): it hangs from the sticky bar, so it scrolls with it,
-   and the page's content and sticky offsets make room through `--colab-bar-subrow`. */
+   and the page's content and sticky offsets make room through `--colab-bar-subrow`. Once the
+   window scrolls it steps away (lead, 12-02): the sticky offsets drop it, the page's top keeps its
+   room so nothing jumps, and the pill's status dot stands for it. */
 :root:has(.page-bar-subrow) {
   --colab-bar-subrow: 36px;
+  --colab-bar-subrow-room: 36px;
+}
+:root:has(.page-bar-subrow[data-away]) {
+  --colab-bar-subrow: 0px;
+}
+.page-bar-subrow[data-away] {
+  display: none;
 }
 .page-bar-subrow {
   position: absolute;
@@ -156,5 +165,5 @@ button.page-bar-status {
   bottom: calc(-1px - var(--colab-bar-subrow));
 }
 .workspace > .page-mobile-title {
-  margin-top: var(--colab-bar-subrow);
+  margin-top: var(--colab-bar-subrow-room, 0px);
 }
