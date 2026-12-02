@@ -245,6 +245,47 @@ func TestQueuedHookLearningRequiresExactReceiptDiagnosticBatchAndOwner(t *testin
 	}
 }
 
+func TestUnqueuedHookDiagnosticRequiresExactOwnerBindingAndBatchWithoutReceipt(t *testing.T) {
+	store, learning, owner := hookLearningFixture(t)
+	ctx := t.Context()
+	learning.Detail = new("stopped:unknown:observer_owns_stop")
+	event := queuedLearningTestEvent(4, learning)
+	before := hookLearningRow(t, store)
+	wrong := owner
+	wrong.StartIdentity = "reused PID"
+	refuses := func(input core.HookCaptureEvent, proved core.ProcessIncarnation) {
+		t.Helper()
+		if changed, err := store.CommitHookDiagnostic(ctx, input, proved); err != nil || changed || hookLearningRow(t, store) != before {
+			t.Fatalf("drifted diagnostic changed launch: %v, %v", changed, err)
+		}
+	}
+	refuses(event, wrong)
+	otherBinding := learning
+	otherBinding.Launch.BindingID = "a9000000-0000-4000-8000-000000000010"
+	refuses(queuedLearningTestEvent(10, otherBinding), owner)
+	otherDriver := learning
+	otherDriver.Provider = "agy"
+	refuses(queuedLearningTestEvent(11, otherDriver), owner)
+	editResumeFixture(t, store, `INSERT INTO capture_batches
+		(id,identity_id,binding_id,driver,session_id,runtime_pid,runtime_start,created_ms)
+		VALUES(?1,?2,?3,'claude','fixture-session',13,'runtime',6500)`, hookUsageBatch, bindingOwnerID, bindingID1)
+	refuses(event, owner)
+	event.DiagnosticFence.Batch = new(hookUsageBatch)
+	if changed, err := store.CommitHookDiagnostic(ctx, event, owner); err != nil || !changed {
+		t.Fatalf("exact receiptless diagnostic = %v, %v", changed, err)
+	}
+	if got := hookLearningRow(t, store); got != `["admitted","input","not_admitted","stopped:unknown:observer_owns_stop"]` {
+		t.Fatalf("receiptless diagnostic row = %s", got)
+	}
+	if changed, err := store.CommitHookDiagnostic(ctx, event, owner); err != nil || changed {
+		t.Fatalf("repeated exact diagnostic = %v, %v", changed, err)
+	}
+	var receipts int
+	if err := store.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM hook_capture_receipts").Scan(&receipts); err != nil || receipts != 0 {
+		t.Fatalf("receiptless diagnostic created %d receipts: %v", receipts, err)
+	}
+}
+
 func TestQueuedHookLearningKeepsNativeTokenAndReceiptPrecedence(t *testing.T) {
 	store, learning, owner := hookLearningFixture(t)
 	ctx := t.Context()

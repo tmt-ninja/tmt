@@ -161,10 +161,32 @@ func (s *Storage) CommitHookLearning(ctx context.Context, event core.HookCapture
 	return changed && err == nil, err
 }
 
+// CommitHookDiagnostic applies a prepared diagnostic when the hook queue is
+// unavailable, as in native session_learning.rs::enqueue_terminal. The same
+// binding and batch fence applies without a capture receipt.
+func (s *Storage) CommitHookDiagnostic(ctx context.Context, event core.HookCaptureEvent, provedOwner core.ProcessIncarnation) (bool, error) {
+	if event.Capture != nil || event.FollowUp.Usage {
+		return false, errHookLearningEvidence
+	}
+	owner, err := hookLearningOwner(event)
+	if err != nil || owner == nil || *owner != provedOwner {
+		return false, err
+	}
+	var changed bool
+	err = s.transact(ctx, false, func(r records) error {
+		current, err := currentHookDiagnostic(r, event)
+		if err != nil || !current {
+			return err
+		}
+		changed, err = writeHookLearning(r, *event.FollowUp.Learning, provedOwner, core.HookCaptureNotApplicable)
+		return err
+	})
+	return changed && err == nil, err
+}
+
 // Match native CaptureEvent::current_event. Diagnostic-only events use the
 // active binding and recorded batch, while capture uses the full turn fence.
 func currentHookLearningReceipt(r records, event core.HookCaptureEvent) (*core.HookCaptureReceipt, error) {
-	launch := event.FollowUp.Learning.Launch
 	var receiptBatch *string
 	if event.Capture != nil {
 		receiptBatch = event.Capture.Batch
@@ -184,16 +206,22 @@ func currentHookLearningReceipt(r records, event core.HookCaptureEvent) (*core.H
 			return nil, err
 		}
 	} else {
-		binding, err := r.Bindings().FindByIdentity(launch.IdentityID)
-		if err != nil || binding == nil || binding.ID != launch.BindingID {
-			return nil, err
-		}
-		batch, err := currentRememberedCaptureBatch(r, launch.IdentityID)
-		if err != nil || !equalOptionalText(batch, event.DiagnosticFence.Batch) {
+		current, err := currentHookDiagnostic(r, event)
+		if err != nil || !current {
 			return nil, err
 		}
 	}
 	return receipt, nil
+}
+
+func currentHookDiagnostic(r records, event core.HookCaptureEvent) (bool, error) {
+	launch := event.FollowUp.Learning.Launch
+	binding, err := r.Bindings().FindByIdentity(launch.IdentityID)
+	if err != nil || binding == nil || binding.ID != launch.BindingID {
+		return false, err
+	}
+	batch, err := currentRememberedCaptureBatch(r, launch.IdentityID)
+	return err == nil && equalOptionalText(batch, event.DiagnosticFence.Batch), err
 }
 
 type storedHookDiagnostic struct {

@@ -2311,15 +2311,16 @@ remove or keep (lead final gap review).
   event fields and refusals against the GO1-43/44 native queue peer (see
   its build recipe above). Set `TMT_GO_HOOK_DIAGNOSTIC_ORACLE` to the built
   peer's absolute path when running that storage test.
-  The activity-only managed Agy callback queues the named Stop observer note
-  from native `provider_hook_command.rs::observe_turn` without changing
-  provider output, activity or responses. Learning application reuses the
-  exact remembered batch check in native `hook_queue/capture.rs::current_event`.
-  Private tmux and PTY pairs pin the learning-only receipt and stored note.
-  Unknown publication grants no replay. An unnamed Stop payload gets
-  `stopped:unknown:observer_owns_stop` in native; that note, the receiptless
-  missing/incompatible queue path, prompt failures and other supervision
-  stages remain open.
+  The activity-only managed Agy callback records the named Stop or unnamed
+  observer note from native `provider_hook_command.rs::observe_turn` without
+  changing provider output, activity or responses. Learning application
+  reuses native `hook_queue/capture.rs::current_event` for the exact remembered
+  batch. On definite unavailable publication (missing queue or unsupported
+  version), `CommitHookDiagnostic` applies the note without a queue or
+  capture receipt, matching native `session_learning.rs::enqueue_terminal`.
+  Private tmux and PTY pairs pin both notes, the durable receipt and the two
+  receiptless cases. Unknown publication grants no replay. Prompt failures
+  and other supervision stages remain open.
 - [ ] `CLI-29f`. Final gap review for Agy stale pane-start fences.
   Independent Stop adoption has a separate recorded divergence pinned by
   the paired test. For ordinary PreInvocation after nested tmux wins external

@@ -26,17 +26,8 @@ func hookFollowUpCoordinates(event core.HookCaptureEvent) core.HookCaptureEvent 
 func finishQueuedHookLearning(ctx context.Context, root home.Root, reader ports.HookLearningStore, event core.HookCaptureEvent, outcome core.HookCaptureOutcome) error {
 	event = hookFollowUpCoordinates(event)
 	owner, err := reader.ReadHookLearningOwner(ctx, event)
-	if err != nil || owner == nil || owner.PID > math.MaxInt32 {
+	if err != nil || owner == nil || !proveHookLearningOwner(ctx, *owner) {
 		return err
-	}
-
-	// Native session_learning.rs::owner_with uses observe_runtime_process
-	// and accepts only a live match for the exact launch incarnation.
-	pid := int(owner.PID)
-	observer := runtime.Observer{Process: process.Runner{}}
-	proof, err := observer.Observe(ctx, pid)
-	if err != nil || proof.Match(runtime.Incarnation{PID: pid, Start: owner.StartIdentity}) != runtime.Alive {
-		return nil
 	}
 
 	var writer *storage.Storage
@@ -51,4 +42,16 @@ func finishQueuedHookLearning(ctx context.Context, root home.Root, reader ports.
 	}
 	_, commitErr := writer.CommitHookLearning(ctx, event, *owner)
 	return errors.Join(commitErr, writer.Close())
+}
+
+// Native session_learning.rs::owner_with accepts only the live incarnation
+// named by the prepared diagnostic.
+func proveHookLearningOwner(ctx context.Context, owner core.ProcessIncarnation) bool {
+	if owner.PID > math.MaxInt32 {
+		return false
+	}
+	pid := int(owner.PID)
+	observer := runtime.Observer{Process: process.Runner{}}
+	proof, err := observer.Observe(ctx, pid)
+	return err == nil && proof.Match(runtime.Incarnation{PID: pid, Start: owner.StartIdentity}) == runtime.Alive
 }

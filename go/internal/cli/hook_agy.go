@@ -5,6 +5,7 @@ package cli
 import (
 	"context"
 	json "encoding/json/v2"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -57,19 +58,8 @@ func (app application) runAgyHook(ctx context.Context, root home.Root, body []by
 		return hookReport{}
 	}
 	if isStop && activityOnly && agy.HasSetupStopObserver() {
-		if stop.Named && launch != nil {
-			event, err := storage.PrepareHookDiagnostic(ctx, root, core.HookCaptureLearning{
-				Provider: "agy",
-				Launch: core.HookCaptureLaunch{
-					IdentityID: launch.IdentityID, BindingID: launch.BindingID,
-					OwnerPID: launch.Owner.PID, OwnerStart: launch.Owner.StartIdentity, StartupInput: launch.StartupInput,
-				},
-				Detail: new("stopped:turn:Stop:observer_owns_stop"),
-			})
-			if err == nil {
-				// The observer owns Stop. Only the queue may publish this diagnostic.
-				_, _ = app.publishHookCapture(ctx, root, *event)
-			}
+		if launch != nil {
+			app.recordAgyObserverOwnedStop(ctx, root, *launch, stop.Named)
 		}
 		return hookReport{}
 	}
@@ -828,6 +818,37 @@ func adoptAgySession(ctx context.Context, store ports.Store, target ports.AgyHoo
 		return nil
 	}
 	return fresh
+}
+
+// The installed observer owns Stop. The launch observer records only the
+// diagnostic named by the provider payload.
+func (app application) recordAgyObserverOwnedStop(ctx context.Context, root home.Root, launch hookCoordinates, named bool) {
+	detail := "stopped:unknown:observer_owns_stop"
+	if named {
+		detail = "stopped:turn:Stop:observer_owns_stop"
+	}
+	event, err := storage.PrepareHookDiagnostic(ctx, root, core.HookCaptureLearning{
+		Provider: "agy",
+		Launch: core.HookCaptureLaunch{
+			IdentityID: launch.IdentityID, BindingID: launch.BindingID,
+			OwnerPID: launch.Owner.PID, OwnerStart: launch.Owner.StartIdentity, StartupInput: launch.StartupInput,
+		},
+		Detail: &detail,
+	})
+	if err != nil {
+		return
+	}
+	publication, err := app.publishHookCapture(ctx, root, *event)
+	if publication.Status != core.HookPublicationUnpublished || !errors.Is(err, storage.ErrHookQueueUnavailable) ||
+		!proveHookLearningOwner(ctx, launch.Owner) {
+		return
+	}
+	writer, err := openExistingHookStore(ctx, root)
+	if err != nil || writer == nil {
+		return
+	}
+	defer writer.Close()
+	_, _ = writer.CommitHookDiagnostic(ctx, *event, launch.Owner)
 }
 
 func (app application) captureAgyStop(ctx context.Context, root home.Root, store ports.Store,

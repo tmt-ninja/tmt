@@ -3669,6 +3669,69 @@ func managedAgyAwaitingStopEvidence(t *testing.T, ctx context.Context, db *sql.D
 	return want
 }
 
+// Native Learning::enqueue_terminal falls back only on IncompatibleSchema.
+// Neither a missing file nor an unsupported version acquires a capture receipt.
+func checkUnavailableAgyStopQueue(t *testing.T, ctx context.Context, root home.Root, callback func(string) string,
+	checkDiagnostic func(int, string), checkState func(),
+) {
+	t.Helper()
+	path := filepath.Join(root.Dir, "hook-writes.db")
+	func() {
+		// Move the queue and any SQLite sidecars away for this callback.
+		for _, suffix := range []string{"", "-wal", "-shm", "-journal"} {
+			file := path + suffix
+			moved := path + ".missing" + suffix
+			if err := os.Rename(file, moved); err != nil {
+				if suffix != "" && os.IsNotExist(err) {
+					continue
+				}
+				t.Fatal(err)
+			}
+			defer func() {
+				if err := os.Rename(moved, file); err != nil {
+					t.Error(err)
+				}
+			}()
+		}
+		if got := callback("stop-activity-owned-missing"); got != "{}" {
+			t.Fatalf("missing queue callback returned %q", got)
+		}
+		if _, err := os.Lstat(path); !os.IsNotExist(err) {
+			t.Fatalf("missing queue recreated: %v", err)
+		}
+		checkDiagnostic(1, "stopped:unknown:observer_owns_stop")
+		checkState()
+	}()
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	var original, got int
+	if err := db.QueryRowContext(ctx, "PRAGMA user_version").Scan(&original); err != nil {
+		t.Fatal(err)
+	}
+	setVersion := func(version int) {
+		t.Helper()
+		if _, err := db.ExecContext(ctx, fmt.Sprintf("PRAGMA user_version=%d", version)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	setVersion(999)
+	defer setVersion(original)
+	if got := callback("stop-activity-owned-incompatible"); got != "{}" {
+		t.Fatalf("incompatible queue callback returned %q", got)
+	}
+	if err := db.QueryRowContext(ctx, "PRAGMA user_version").Scan(&got); err != nil || got != 999 {
+		t.Fatalf("incompatible queue version = %d: %v", got, err)
+	}
+	if err := db.QueryRowContext(ctx, "SELECT COUNT(*) FROM hook_writes").Scan(&got); err != nil || got != 0 {
+		t.Fatalf("incompatible queue gained %d rows: %v", got, err)
+	}
+	checkDiagnostic(1, "stopped:turn:Stop:observer_owns_stop")
+	checkState()
+}
+
 func agyStopEvidence(t *testing.T, ctx context.Context, db *sql.DB, root home.Root,
 	private, executable string, native, scoped bool, callback func(string) string,
 ) string {
@@ -3705,7 +3768,9 @@ func agyStopEvidence(t *testing.T, ctx context.Context, db *sql.DB, root home.Ro
 		return read()
 	}
 	working := stopState{"working", "[]", 1, 0}
-	checkDiagnostic := func(wantCount int) {
+	const named = "stopped:turn:Stop:observer_owns_stop"
+	const unnamed = "stopped:unknown:observer_owns_stop"
+	checkDiagnostic := func(wantCount int, detail string) {
 		t.Helper()
 		var receipts int
 		if err := db.QueryRowContext(ctx, "SELECT COUNT(*) FROM hook_capture_receipts").Scan(&receipts); err != nil || receipts != wantCount {
@@ -3718,7 +3783,7 @@ func agyStopEvidence(t *testing.T, ctx context.Context, db *sql.DB, root home.Ro
 		err := db.QueryRowContext(ctx, `SELECT json_array(status,step,reason,detail)
 			FROM launch_observations WHERE EXISTS (
 				SELECT 1 FROM hook_capture_receipts WHERE batch_id IS NULL AND outcome='not_applicable')`).Scan(&diagnostic)
-		if err != nil || diagnostic != `["admitted","input","not_admitted","stopped:turn:Stop:observer_owns_stop"]` {
+		if err != nil || diagnostic != fmt.Sprintf(`["admitted","input","not_admitted",%q]`, detail) {
 			t.Fatalf("installed-observer diagnostic = %s: %v", diagnostic, err)
 		}
 	}
@@ -3779,7 +3844,7 @@ func agyStopEvidence(t *testing.T, ctx context.Context, db *sql.DB, root home.Ro
 				t.Fatalf("uncertain diagnostic changed queue or launch: %+v, %v", entry, err)
 			}
 		})
-		checkDiagnostic(0)
+		checkDiagnostic(0, "")
 	}
 	driverState := func() string {
 		t.Helper()
@@ -3795,15 +3860,25 @@ func agyStopEvidence(t *testing.T, ctx context.Context, db *sql.DB, root home.Ro
 		t.Fatalf("installed observer lost Stop authority: %+v", got)
 	}
 	if scoped {
-		checkDiagnostic(1)
+		checkDiagnostic(1, named)
 		if !native {
 			if got := run("managed-forged-stop-activity-owned"); got != working {
 				t.Fatalf("forged observer-owned Stop changed managed state: %+v", got)
 			}
-			checkDiagnostic(1)
+			checkDiagnostic(1, named)
 		}
+		checkUnavailableAgyStopQueue(t, ctx, root, callback, checkDiagnostic, func() {
+			t.Helper()
+			if got := read(); got != working || driverState() != before {
+				t.Fatalf("receiptless observer changed capture or activity: %+v", got)
+			}
+		})
+		if got := run("stop-activity-owned-unnamed"); got != working || driverState() != before {
+			t.Fatalf("unnamed installed observer lost Stop authority: %+v", got)
+		}
+		checkDiagnostic(2, unnamed)
 	} else {
-		checkDiagnostic(0)
+		checkDiagnostic(0, "")
 	}
 	if err := os.Remove(config); err != nil {
 		t.Fatal(err)
