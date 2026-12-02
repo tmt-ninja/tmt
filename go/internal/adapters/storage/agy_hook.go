@@ -381,7 +381,9 @@ func (r bindingRows) readAgyActivity(target ports.AgyHookTarget, owner *core.Pro
 ) (*agyActivityState, error) {
 	expected := &target.Binding
 	session := expected.Session
-	if (expected.Server.Host != "tmux" && expected.Server.Host != "pty") || session.RuntimeState != "running" || !sameOptionalIncarnation(session.LaunchOwner, owner) ||
+	hostSupported := expected.Server.Host == "tmux" || expected.Server.Host == "pty" ||
+		externalAgyBinding(expected) && owner == nil
+	if !hostSupported || session.RuntimeState != "running" || !sameOptionalIncarnation(session.LaunchOwner, owner) ||
 		session.PlainProgram != nil || session.Runtime == nil || *session.Runtime != runtime ||
 		session.ProviderSessionID == nil || *session.ProviderSessionID != providerSession ||
 		runtime.PID == expected.PanePID && (owner != nil || expected.PaneIncarnation == nil || *expected.PaneIncarnation != runtime.StartIdentity) ||
@@ -476,7 +478,8 @@ func (r bindingRows) ObserveAgyPreInvocation(event ports.AgyPreInvocationObserva
 
 func (r bindingRows) ObserveAgyToolActivity(event ports.AgyToolActivityObservation) (*uint64, error) {
 	binding := event.Target.Binding
-	if event.Runtime.PID == binding.PanePID && (binding.Server.Host != "pty" || event.Owner != nil) ||
+	paneActivity := event.Owner == nil && (binding.Server.Host == "pty" || externalAgyBinding(&binding))
+	if event.Runtime.PID == binding.PanePID && !paneActivity ||
 		event.Kind != ports.AgyApprovalPrompt && event.Kind != ports.AgyToolFinished {
 		return nil, nil
 	}

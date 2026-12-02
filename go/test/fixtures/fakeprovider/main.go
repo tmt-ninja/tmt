@@ -139,6 +139,10 @@ func runAgyDigestFixture(dir, executable string) error {
 				return errors.New("fake Antigravity requires an explicit native oracle")
 			}
 		}
+		var externalActivityHost string
+		if activity, ok := strings.CutPrefix(kind, "external-activity-"); ok {
+			externalActivityHost, kind, _ = strings.Cut(activity, "-")
+		}
 		args := []string{"__hook", "agy"}
 		const session = "agy-fixture-session"
 		var body string
@@ -317,6 +321,24 @@ func runAgyDigestFixture(dir, executable string) error {
 			}
 		case "pty-unscoped-stop":
 			command.Env = append(os.Environ(), os.Getenv("TMT_GO_AGY_MANAGED_SCOPE")+"=")
+		}
+		if externalActivityHost != "" {
+			command.Env = append(os.Environ(), "FIXTURE_AGY_EXTERNAL=f1")
+			switch externalActivityHost {
+			case "alone":
+				command.Env = append(command.Env, "TMUX=", "TMUX_PANE=")
+			case "nearer":
+				other := os.Getenv("TMT_GO_AGY_OFFCHAIN_TMUX")
+				if other == "" {
+					cancel()
+					return errors.New("fixture requires an off-chain tmux pane")
+				}
+				command.Env = append(command.Env, "TMUX_PANE="+other)
+			case "tmux":
+			default:
+				cancel()
+				return fmt.Errorf("unsupported fixture host: %s", externalActivityHost)
+			}
 		}
 		command.Stdin = strings.NewReader(body)
 		var output []byte

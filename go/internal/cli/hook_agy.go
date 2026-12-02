@@ -60,7 +60,8 @@ func (app application) runAgyHook(ctx context.Context, root home.Root, body []by
 		return hookReport{}
 	}
 	independentStart := launch == nil && !isPrompt && !isStop && !isTool
-	caller, probe, failure := app.observeAgyCaller(ctx, root, independentStart, launch == nil)
+	independentActivity := launch == nil && (isPrompt || isTool)
+	caller, probe, failure := app.observeAgyCaller(ctx, root, independentStart, independentActivity, launch == nil)
 	if failure != nil {
 		return hookReport{}
 	}
@@ -153,7 +154,8 @@ func (app application) runAgyHook(ctx context.Context, root home.Root, body []by
 	if original.Valid() && proved != original {
 		return hookReport{}
 	}
-	allowPaneProcess := independentStart || launch == nil && (isPrompt || isStop || independentPTY && isTool)
+	allowPaneProcess := independentStart || launch == nil &&
+		(isPrompt || isStop || isTool && (independentPTY || caller.external != nil))
 	if uint64(proved.PID) == binding.PanePID &&
 		(!allowPaneProcess || proved.Start != *binding.PaneIncarnation) {
 		return hookReport{}
@@ -180,6 +182,23 @@ func (app application) runAgyHook(ctx context.Context, root home.Root, body []by
 		} else if session.Runtime != nil && *session.Runtime != incarnation {
 			return hookReport{}
 		}
+	}
+	if independentActivity && caller.externalLocators {
+		session := binding.Session
+		eventSession := prompt.Session
+		if isTool {
+			eventSession = tool.Session
+		}
+		if session.RuntimeState != "running" || session.LaunchOwner != nil || session.PlainProgram != nil ||
+			session.Runtime == nil || *session.Runtime != incarnation ||
+			session.ProviderSessionID == nil || *session.ProviderSessionID != eventSession {
+			return hookReport{}
+		}
+		if isPrompt {
+			return publishAgyPrompt(ctx, root, store, *target, probe, nil, incarnation, prompt)
+		}
+		recordAgyToolActivity(ctx, store, *target, nil, incarnation, tool)
+		return hookReport{}
 	}
 	var owner *core.ProcessIncarnation
 	if launch != nil {
@@ -288,13 +307,14 @@ func (app application) runAgyHook(ctx context.Context, root home.Root, body []by
 
 type agyCaller struct {
 	callerClaim
-	member   *pty.MemberCallerEvidence
-	external *host.ExternalHookCaller
+	member           *pty.MemberCallerEvidence
+	external         *host.ExternalHookCaller
+	externalLocators bool
 }
 
 // observeAgyCaller mirrors native observed_hook_pane for a supported PTY
 // callback. A mixed locator may select only a conclusively proved owner.
-func (app application) observeAgyCaller(ctx context.Context, root home.Root, allowUnmarked, requireRecorded bool) (agyCaller, core.EndpointProbe, *output.Failure) {
+func (app application) observeAgyCaller(ctx context.Context, root home.Root, allowUnmarked, allowExternalActivity, requireRecorded bool) (agyCaller, core.EndpointProbe, *output.Failure) {
 	if app.caller.lookup == nil {
 		return agyCaller{}, core.EndpointProbe{}, identityRequired()
 	}
@@ -304,11 +324,13 @@ func (app application) observeAgyCaller(ctx context.Context, root home.Root, all
 	tmuxPane, _ := app.caller.lookup("TMUX_PANE")
 	approvals := host.ReadExternalApprovals(root)
 	name, unambiguous := approvals.HookCallerName(app.caller.lookup)
-	if !unambiguous || name != "" && (id != "" || socket != "" || !allowUnmarked) {
+	if !unambiguous || name != "" && (id != "" || socket != "" || !allowUnmarked && !allowExternalActivity) {
 		return agyCaller{}, core.EndpointProbe{}, callerPaneMissing()
 	}
 	if name != "" {
-		return app.observeExternalAgyStartup(ctx, root, approvals, name, tmuxSocket, tmuxPane)
+		caller, probe, failure := app.observeExternalAgyCaller(ctx, root, approvals, name, tmuxSocket, tmuxPane)
+		caller.externalLocators = true
+		return caller, probe, failure
 	}
 	if !idSet && !socketSet {
 		claim, probe, failure := app.caller.observeHook(ctx)
@@ -381,7 +403,7 @@ func (app application) observeNestedAgyStartup(ctx context.Context, root home.Ro
 	return app.probeNestedAgyTmux(ctx, claim)
 }
 
-func (app application) observeExternalAgyStartup(ctx context.Context, root home.Root, approvals host.ExternalApprovals,
+func (app application) observeExternalAgyCaller(ctx context.Context, root home.Root, approvals host.ExternalApprovals,
 	name, tmuxSocket, tmuxPane string,
 ) (agyCaller, core.EndpointProbe, *output.Failure) {
 	refused := func() (agyCaller, core.EndpointProbe, *output.Failure) {

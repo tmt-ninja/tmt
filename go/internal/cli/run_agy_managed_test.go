@@ -75,14 +75,18 @@ func TestIndependentAgyPTYRememberedRebindMatchesNative(t *testing.T) {
 }
 
 func TestIndependentAgyExternalStartupMatchesNative(t *testing.T) {
-	checkAgyExternalFixtures(t, false)
+	checkAgyExternalFixtures(t, "startup")
 }
 
 func TestIndependentAgyExternalRebindMatchesNative(t *testing.T) {
-	checkAgyExternalFixtures(t, true)
+	checkAgyExternalFixtures(t, "rebind")
 }
 
-func checkAgyExternalFixtures(t *testing.T, rebind bool) {
+func TestIndependentAgyExternalPromptAndToolsMatchNative(t *testing.T) {
+	checkAgyExternalFixtures(t, "activity")
+}
+
+func checkAgyExternalFixtures(t *testing.T, scenario string) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
 	defer cancel()
@@ -90,25 +94,33 @@ func checkAgyExternalFixtures(t *testing.T, rebind bool) {
 	executable, fake := filepath.Join(binaries, flavor.Binary), filepath.Join(binaries, "agy")
 	buildPrivateFixture(t, ctx, executable, "../../cmd/tmt-go")
 	buildPrivateFixture(t, ctx, fake, "../../test/fixtures/fakeprovider")
-	run := func(t *testing.T, binary string) {
-		if rebind {
-			t.Run("child", func(t *testing.T) { checkAgyExternalStartup(t, ctx, binary, fake, true, false) })
-			t.Run("pane", func(t *testing.T) { checkAgyExternalStartup(t, ctx, binary, fake, true, true) })
-			return
+	run := func(t *testing.T, binary string, native bool) string {
+		if scenario == "startup" {
+			return checkAgyExternalStartup(t, ctx, binary, fake, scenario, false, native)
 		}
-		checkAgyExternalStartup(t, ctx, binary, fake, false, false)
+		var child, pane string
+		t.Run("child", func(t *testing.T) {
+			child = checkAgyExternalStartup(t, ctx, binary, fake, scenario, false, native)
+		})
+		t.Run("pane", func(t *testing.T) {
+			pane = checkAgyExternalStartup(t, ctx, binary, fake, scenario, true, native)
+		})
+		return child + "\n" + pane
 	}
-	t.Run("Go", func(t *testing.T) { run(t, executable) })
+	var evidence string
+	t.Run("Go", func(t *testing.T) { evidence = run(t, executable, false) })
 	t.Run("Rust", func(t *testing.T) {
 		native := os.Getenv("TMT_GO_PARITY_NATIVE")
 		if !flavor.NativeCompatible || native == "" {
 			t.Skip("nativecompat and configured native oracle required")
 		}
-		run(t, native)
+		if got := run(t, native, true); got != evidence {
+			t.Fatalf("external callback rows differ\nGo:   %s\nRust: %s", evidence, got)
+		}
 	})
 }
 
-func checkAgyExternalStartup(t *testing.T, ctx context.Context, executable, fake string, rebind, execPane bool) {
+func checkAgyExternalStartup(t *testing.T, ctx context.Context, executable, fake, mode string, execPane, native bool) string {
 	t.Helper()
 	world := t.TempDir()
 	root := storagetest.Seed(t, filepath.Join(world, "state"))
@@ -298,7 +310,10 @@ cat "$d/$op"
 		}
 		return out, diagnostic
 	}
-	if rebind {
+	if mode == "activity" {
+		return checkAgyExternalActivity(t, ctx, db, externalBinding, tmuxBinding, hostCaller, offChain, marker, snapshot, pid, execPane, native, writeFile, call, write, row)
+	}
+	if mode == "rebind" {
 		oldRef := ports.PaneRef{Server: ref.Server, PaneID: other}
 		oldProbe, err := tmuxClient.ProbeBinding(ctx, oldRef)
 		oldPane := bindingPane(oldProbe, oldRef)
@@ -306,7 +321,7 @@ cat "$d/$op"
 			t.Fatalf("private prior shell = %+v: %v", oldProbe, err)
 		}
 		checkAgyExternalRebind(t, ctx, db, world, externalBinding, *oldPane, pid, execPane, hostCaller, marker, snapshot, writeFile, read, call, write, row)
-		return
+		return ""
 	}
 	for _, scenario := range []struct {
 		name, stage, caller, calls                     string
@@ -396,12 +411,146 @@ cat "$d/$op"
 			},
 		}}
 		locator := fmt.Sprintf("%s,%d,0", ref.Server, tmuxProbe.Server.PID)
-		_, _, failure := app.observeExternalAgyStartup(ctx, root, host.ReadExternalApprovals(root), "fake", locator, ref.PaneID)
+		_, _, failure := app.observeExternalAgyCaller(ctx, root, host.ReadExternalApprovals(root), "fake", locator, ref.PaneID)
 		if failure == nil || callerOps != 1 || probes != 0 {
 			t.Fatalf("cleanup failure: %v, %d driver calls, %d tmux probes", failure, callerOps, probes)
 		}
 	})
 
+	return ""
+}
+
+func checkAgyExternalActivity(t *testing.T, ctx context.Context, db *sql.DB, external, tmuxBinding core.Binding,
+	hostCaller, offChain, marker string, snapshot func(uint64, string) string, pid int, execPane, native bool,
+	writeFile func(string, string), call func(string) (string, string), write func(string, ...any), row func(string, ...any) string,
+) string {
+	t.Helper()
+	active, err := (runtime.Observer{Process: process.Runner{}}).Observe(ctx, pid)
+	if err != nil || active.State != runtime.Alive || !active.Incarnation.Valid() {
+		t.Fatalf("activity fixture runtime = %+v: %v", active, err)
+	}
+	const session = "agy-fixture-session"
+	var all strings.Builder
+	for _, route := range []string{"alone", "nearer", "tmux"} {
+		if route == "tmux" && execPane {
+			continue // The existing tmux tool path is scoped to a child runtime.
+		}
+		t.Run(route, func(t *testing.T) {
+			binding, callerAnswer := external, hostCaller
+			if route == "tmux" {
+				binding, callerAnswer = tmuxBinding, offChain
+			}
+			writeFile("caller", callerAnswer)
+			writeFile("snapshot", snapshot(external.PanePID, marker))
+			write("DELETE FROM provider_forms")
+			write("DELETE FROM capture_entries")
+			write("DELETE FROM capture_batches")
+			write("DELETE FROM request_turns")
+			write("DELETE FROM request_attempts")
+			write("DELETE FROM identity_session_preferences")
+			write(`UPDATE bindings SET runtime_state='unknown',last_transition=NULL,runtime_pid=NULL,
+				runtime_start_identity=NULL,observed_provider_session_id=NULL`)
+			write(`UPDATE bindings SET runtime_state='running',last_transition='started',runtime_pid=?,
+				runtime_start_identity=?,observed_provider_session_id=? WHERE id=?`, pid, active.Incarnation.Start, session, binding.ID)
+			write(`INSERT INTO identity_session_preferences(identity_id,preferred_harness,remembered_harness,runtime_mode,provider_session_id)
+				VALUES (?,'agy','agy','default',?)`, binding.IdentityID, session)
+			now := hookNowMs()
+			write(`INSERT INTO request_attempts(attempt_id,request_id,route_kind,recipient_identity_id,
+				wait_active,status,inject_preamble,cadence_reserved,prepared_at_ms,expires_at_ms,retention_expires_at_ms,
+				message_text,message_bytes,message_expires_at_ms,wake_state,recipient_attention_revision)
+				VALUES ('55555555-5555-4555-8555-555555555555','req_66666666-6666-4666-8666-666666666666',
+				'inbox',?,0,'queued',0,0,?,?,?,?,?,?,'sent',1)`, binding.IdentityID, now, now+60_000, now+60_000,
+				"hello agy", 9, now+60_000)
+			run := func(event string) string {
+				t.Helper()
+				out, _ := call("external-activity-" + route + "-" + event)
+				return out
+			}
+			state := func() string {
+				return row(`SELECT json_array(b.runtime_state,b.runtime_pid,b.runtime_start_identity,b.observed_provider_session_id,
+					b.launch_owner_pid,b.launch_owner_start_identity,p.provider_session_id,p.driver_state,
+					(SELECT count(*) FROM capture_batches),(SELECT count(*) FROM capture_entries),
+					(SELECT count(*) FROM provider_forms),(SELECT count(*) FROM launch_observations))
+					FROM bindings b JOIN identity_session_preferences p ON p.identity_id=b.identity_id WHERE b.id=?`, binding.ID)
+			}
+			refuse := func(event string) {
+				t.Helper()
+				before := state()
+				if out := run(event); out != "{}" || state() != before {
+					t.Fatalf("refused external %s output=%q, rows %s -> %s", event, out, before, state())
+				}
+			}
+			if !native {
+				write("UPDATE bindings SET launch_owner_pid=99,launch_owner_start_identity='fake-owner' WHERE id=?", binding.ID)
+				refuse("adopt-first")
+				refuse("tool-pre")
+				write("UPDATE bindings SET launch_owner_pid=NULL,launch_owner_start_identity=NULL WHERE id=?", binding.ID)
+				write("UPDATE bindings SET runtime_state='unknown',last_transition=NULL,runtime_pid=NULL,runtime_start_identity=NULL,observed_provider_session_id=NULL WHERE id=?", binding.ID)
+				refuse("adopt-first")
+				write("UPDATE bindings SET runtime_state='running',last_transition='started',runtime_pid=?,runtime_start_identity=?,observed_provider_session_id=? WHERE id=?",
+					pid, active.Incarnation.Start, session, binding.ID)
+			}
+			for _, drift := range []struct{ column, bad, good string }{
+				{"runtime_start_identity", "stale-runtime", active.Incarnation.Start},
+				{"pane_incarnation", "stale-pane", *binding.PaneIncarnation},
+				{"observed_provider_session_id", "stale-session", session},
+			} {
+				write("UPDATE bindings SET "+drift.column+"=? WHERE id=?", drift.bad, binding.ID)
+				if native && route == "tmux" && drift.column == "pane_incarnation" {
+					// Native's tmux context read can still resolve the bound pane
+					// after this fixture changes its stored start. Only the external
+					// snapshot supplies the same start proof on both runtimes.
+					before := state()
+					run("adopt-later")
+					if state() != before {
+						t.Fatalf("changed pane start wrote rows: %s -> %s", before, state())
+					}
+				} else {
+					refuse("adopt-later")
+				}
+				write("UPDATE bindings SET "+drift.column+"=? WHERE id=?", drift.good, binding.ID)
+			}
+			write("UPDATE identity_session_preferences SET provider_session_id='other-session'")
+			refuse("adopt-later")
+			write("UPDATE identity_session_preferences SET provider_session_id=?", session)
+			refuse("foreign")
+			if route != "tmux" {
+				writeFile("snapshot", snapshot(external.PanePID, "null"))
+				refuse("adopt-later")
+				writeFile("snapshot", snapshot(external.PanePID, marker))
+				write("DELETE FROM host_servers WHERE server_id=?", external.Server.ID)
+				refuse("adopt-later")
+				if row("SELECT count(*) FROM host_servers") != "0" {
+					t.Fatal("external activity provisioned a host")
+				}
+				write("INSERT INTO host_servers(server_id,host,socket_path,server_pid,server_start_time,first_seen_at_ms) VALUES (?,'fake',?,?,?,?)",
+					external.Server.ID, external.Server.Socket, external.Server.PID, external.Server.StartTime, now)
+			}
+			writeFile("caller", `{"error":{"code":"failed","message":"fixture cannot prove caller"}}`)
+			refuse("adopt-later")
+			writeFile("caller", callerAnswer)
+			wantContext := fmt.Sprintf(`{"injectSteps":[{"ephemeralMessage":"Incoming X items: 1 unacknowledged; pull with %s inbox --identity '%s' --json\n"}]}`,
+				flavor.Binary, binding.IdentityID)
+			facts := func() string {
+				return row(`SELECT json_array(json_extract(driver_state,'$.activity.state'),json_extract(driver_state,'$.observed.model'),
+					(SELECT count(*) FROM capture_batches),(SELECT count(*) FROM capture_entries WHERE kind='input'))
+					FROM identity_session_preferences`)
+			}
+			for _, prompt := range []struct{ event, want string }{
+				{"adopt-promptless", `["working","gemini-2.5-pro-high",1,0]`},
+				{"adopt-first", `["working","gemini-2.5-pro-high",2,1]`},
+				{"adopt-later", `["working","gemini-2.5-pro-high",2,1]`},
+			} {
+				out := run(prompt.event)
+				if got := facts(); out != wantContext || got != prompt.want {
+					t.Fatalf("external %s = %q %s, want %q %s", prompt.event, out, got, wantContext, prompt.want)
+				}
+				all.WriteString(out + "\n" + facts() + "\n")
+			}
+			all.WriteString(agyToolEvidence(t, ctx, db, native, false, run, write))
+		})
+	}
+	return all.String()
 }
 
 func checkAgyExternalRebind(t *testing.T, ctx context.Context, db *sql.DB, world string, target core.Binding, old core.PaneObservation,
