@@ -54,9 +54,12 @@ func TestInheritedHostTmuxIsDroppedAndRefusedBeforeSpawn(t *testing.T) {
 		"TMT_GO_HOST_GUARD_FAKE=" + fake,
 		"TMT_GO_HOST_GUARD_SOCKET=" + hostSocket,
 	}
-	cmd := exec.Command(os.Args[0], "-test.run=^TestInheritedHostTmuxIsDroppedAndRefusedBeforeSpawn$", "-test.count=1", "-test.v")
+	// A direct re-exec, not clitest: the child must start as a top-level suite
+	// with no inherited guard, so its own TestMain records the fake host.
+	// clitest would pin the parent's namespace onto it.
+	cmd := exec.Command(os.Args[0], "-test.run=^TestInheritedHostTmuxIsDroppedAndRefusedBeforeSpawn$")
 	cmd.Env = env
-	out, err := clitest.CombinedOutput(cmd)
+	out, err := cmd.CombinedOutput()
 	if err == nil {
 		t.Fatalf("child suite passed; the guard did not fail it for the refused host socket:\n%s", out)
 	}

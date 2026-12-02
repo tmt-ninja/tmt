@@ -190,7 +190,53 @@ func Environment(input []string) ([]string, error) {
 			}
 		}
 	}
-	return env, nil
+	pinned, err := tmuxNamespace(values)
+	if err != nil {
+		return nil, err
+	}
+	return append(env, pinned...), nil
+}
+
+// tmuxNamespace keeps every Core child inside the test process's private tmux
+// namespace. A child built from scratch would otherwise lack TMUX_TMPDIR, and a
+// caller probe with no TMUX would select the host's default server. The child
+// inherits the guard root and marker unless it names its own private
+// namespace, and an explicit TMUX or TMUX_TMPDIR may never point at a host
+// directory recorded by the guard.
+func tmuxNamespace(values map[string]string) ([]string, error) {
+	marker := os.Getenv(invoke.TmuxGuardEnv)
+	root := os.Getenv("TMUX_TMPDIR")
+	if !filepath.IsAbs(marker) || !filepath.IsAbs(root) {
+		return nil, errors.New("Core test requires the private tmux guard: run the package through clitest.RunGuarded")
+	}
+	var pinned []string
+	switch child := values[invoke.TmuxGuardEnv]; child {
+	case "":
+		pinned = append(pinned, invoke.TmuxGuardEnv+"="+marker)
+	case marker:
+	default:
+		return nil, errors.New("Core test tmux guard marker differs from the test process")
+	}
+	dir := values["TMUX_TMPDIR"]
+	if dir == "" {
+		pinned = append(pinned, "TMUX_TMPDIR="+root)
+	} else {
+		if _, err := privatePath(dir); err != nil {
+			return nil, fmt.Errorf("Core test TMUX_TMPDIR: %w", err)
+		}
+		host, err := invoke.IsTmuxTestHostSocket(marker, filepath.Join(dir, "tmux-"+strconv.Itoa(os.Getuid()), "default"))
+		if err != nil || host {
+			return nil, errors.New("Core test TMUX_TMPDIR selects a host tmux directory")
+		}
+	}
+	if tmux := values["TMUX"]; tmux != "" {
+		socket, _, _ := strings.Cut(tmux, ",")
+		host, err := invoke.IsTmuxTestHostSocket(marker, socket)
+		if err != nil || host {
+			return nil, errors.New("Core test TMUX names a host tmux socket")
+		}
+	}
+	return pinned, nil
 }
 
 // privatePath checks only descendants of system temporary directories. It
@@ -266,8 +312,10 @@ func PaneEnvironment(t testing.TB, env []string) []string {
 		values[key] = value
 	}
 	var options []string
-	for _, key := range []string{"HOME", "XDG_CONFIG_HOME", "TMT_HOME", "TMT_GO_HOME", "PATH"} {
-		options = append(options, "-e", values[key])
+	for _, key := range []string{"HOME", "XDG_CONFIG_HOME", "TMT_HOME", "TMT_GO_HOME", "PATH", "TMUX_TMPDIR", invoke.TmuxGuardEnv} {
+		if values[key] != "" {
+			options = append(options, "-e", values[key])
+		}
 	}
 	return options
 }

@@ -4,7 +4,12 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
 	"testing"
+
+	"github.com/tmt-ninja/tmt/go/internal/invoke"
 )
 
 func TestMain(m *testing.M) { os.Exit(RunGuarded(m, false)) }
@@ -60,4 +65,51 @@ func TestCoreSubprocessRefusesDefaultsAndUnprovedPaths(t *testing.T) {
 	if got, err := Output(cmd); err != nil || string(got) != want {
 		t.Fatalf("valid isolated child: %q %v", got, err)
 	}
+}
+
+// A Core child built from scratch must stay in the test's private tmux
+// namespace: with no TMUX_TMPDIR, a caller probe with no TMUX would otherwise
+// select the host's default server (go-2's 12-03 slip). The child inherits
+// the guard root and marker; a host TMUX or TMUX_TMPDIR is refused.
+func TestEnvironmentPinsThePrivateTmuxNamespace(t *testing.T) {
+	home := t.TempDir()
+	base := []string{"HOME=" + home, "TMT_GO_HOME=" + filepath.Join(home, "tmt-go")}
+	lookup := func(env []string, key string) string {
+		value := ""
+		for _, entry := range env {
+			if v, ok := strings.CutPrefix(entry, key+"="); ok {
+				value = v
+			}
+		}
+		return value
+	}
+	env, err := Environment(base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := lookup(env, "TMUX_TMPDIR"), os.Getenv("TMUX_TMPDIR"); got == "" || got != want {
+		t.Fatalf("child TMUX_TMPDIR = %q, want the guard root %q", got, want)
+	}
+	if got := lookup(env, invoke.TmuxGuardEnv); got == "" || got != os.Getenv(invoke.TmuxGuardEnv) {
+		t.Fatalf("child guard marker = %q", got)
+	}
+	private := t.TempDir()
+	if _, err := Environment(append(slices.Clone(base), "TMUX_TMPDIR="+private, "TMUX="+filepath.Join(private, "s")+",1,0")); err != nil {
+		t.Fatalf("a private namespace was refused: %v", err)
+	}
+	hostDefault := tmuxtestHostDefault()
+	for name, extra := range map[string]string{
+		"host TMUX":            "TMUX=" + hostDefault + ",1,0",
+		"host TMUX_TMPDIR":     "TMUX_TMPDIR=" + filepath.Dir(filepath.Dir(hostDefault)),
+		"foreign guard marker": invoke.TmuxGuardEnv + "=" + filepath.Join(private, "other"),
+	} {
+		if _, err := Environment(append(slices.Clone(base), extra)); err == nil {
+			t.Fatalf("%s was admitted", name)
+		}
+	}
+}
+
+// tmuxtestHostDefault is the host's default socket path (never contacted).
+func tmuxtestHostDefault() string {
+	return filepath.Join("/tmp", "tmux-"+strconv.Itoa(os.Getuid()), "default")
 }

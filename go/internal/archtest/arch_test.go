@@ -777,6 +777,8 @@ func nonCoreTestReexec(f file, args []ast.Expr) bool {
 		return value == "-test.run=^TestExecReplacesProcess$"
 	case sqliteOpenPackage + "/open_test.go":
 		return value == "-test.run=^TestStockVFSProcess$"
+	case "internal/adapters/tmux/host_guard_regression_test.go":
+		return value == "-test.run=^TestInheritedHostTmuxIsDroppedAndRefusedBeforeSpawn$"
 	default:
 		return false
 	}
