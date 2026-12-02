@@ -228,6 +228,8 @@ func runAgyDigestFixture(dir, executable string) error {
 		case "managed-stop-bounded":
 			body = fmt.Sprintf(`{"conversationId":%q,"executionNum":1,"fullyIdle":true,"finalModelOutput":%q}`,
 				session, strings.Repeat("x", 16383)+"界TAIL")
+		case "managed-stop-unbound":
+			body = `{"conversationId":"` + session + `","hookEventName":"Stop","executionNum":1,"fullyIdle":true,"finalModelOutput":"unbound final"}`
 		case "stop-final", "stop-repeat", "managed-forged-stop", "pty-mixed-stop", "pty-unscoped-stop":
 			body = `{"conversationId":"` + session + `","executionNum":1,"fullyIdle":true,"finalModelOutput":"ordinary final"}`
 		case "stop-continued":

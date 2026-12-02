@@ -36,7 +36,7 @@ import (
 )
 
 func TestManagedAgyLaunchMatchesNative(t *testing.T) {
-	checkManagedAgyLaunches(t, []string{"startup", "prompt", "promptless", "keep", "failed turn", "tools", "stop"})
+	checkManagedAgyLaunches(t, []string{"startup", "prompt", "promptless", "keep", "failed turn", "tools", "stop", "stop unbound"})
 }
 
 func TestManagedAgySessionStartReplayMatchesNative(t *testing.T) {
@@ -3156,6 +3156,69 @@ func managedAgyLaunch(t *testing.T, ctx context.Context, world, executable, root
 	if scenario == "stop" {
 		evidence += "\n" + agyStopEvidence(t, ctx, db, root, private, executable, native, true, callback)
 		running = snapshot()
+	}
+	if scenario == "stop unbound" {
+		// Keep the scope and exact live provider in the original private pane.
+		// Move only the recorded endpoint to the fixture's other live pane.
+		var otherPane string
+		for _, candidate := range strings.Fields(server.Run("list-panes", "-a", "-F", "#{pane_id}")) {
+			if candidate != pane {
+				otherPane = candidate
+				break
+			}
+		}
+		var otherPID, originalPID int
+		var originalStart string
+		if otherPane == "" {
+			t.Fatal("unbound Stop fixture needs a second private pane")
+		}
+		if _, err := fmt.Sscan(server.Run("display-message", "-p", "-t", otherPane, "#{pane_pid}"), &otherPID); err != nil {
+			t.Fatal(err)
+		}
+		other, err := (runtime.Observer{Process: process.Runner{}}).Observe(ctx, otherPID)
+		if err != nil || other.State != runtime.Alive || !other.Incarnation.Valid() {
+			t.Fatalf("other private pane = %+v, %v", other, err)
+		}
+		if err := db.QueryRowContext(ctx, "SELECT pane_pid,pane_incarnation FROM bindings WHERE pane_id=?", pane).
+			Scan(&originalPID, &originalStart); err != nil {
+			t.Fatal(err)
+		}
+		write("UPDATE bindings SET pane_id=?,pane_pid=?,pane_incarnation=? WHERE pane_id=?",
+			otherPane, otherPID, other.Incarnation.Start, pane)
+		var before, after, receipts string
+		diagnosticRow := "SELECT json_array(status,step,reason,detail) FROM launch_observations"
+		if err := db.QueryRowContext(ctx, diagnosticRow).Scan(&before); err != nil {
+			t.Fatal(err)
+		}
+		if got := callback("managed-stop-unbound"); got != "{}" || snapshot() != running {
+			t.Fatalf("unbound Stop changed activity or output: %q %s", got, snapshot())
+		}
+		waitPrivateHookCaptures(t, ctx, root)
+		waitForPrivateFake(t, ctx, func() (bool, error) {
+			logs, err := filepath.Glob(filepath.Join(root.Dir, "hook-flush-*.log"))
+			return len(logs) == 0, err
+		})
+		if err := db.QueryRowContext(ctx, diagnosticRow).Scan(&after); err != nil {
+			t.Fatal(err)
+		}
+		if err := db.QueryRowContext(ctx, `SELECT json_group_array(json_array(identity_id=(SELECT identity_id FROM bindings),batch_id,outcome))
+			FROM hook_capture_receipts`).Scan(&receipts); err != nil {
+			t.Fatal(err)
+		}
+		var finals int
+		if err := db.QueryRowContext(ctx, "SELECT COUNT(*) FROM recent_responses").Scan(&finals); err != nil || finals != 0 {
+			t.Fatalf("unbound Stop retained %d finals: %v", finals, err)
+		}
+		want, wantReceipts := before, "[]"
+		if native {
+			want = `["admitted","input","not_admitted","stopped:turn:Stop:unbound_session"]`
+			wantReceipts = `[[1,null,"not_applicable"]]`
+		}
+		if after != want || receipts != wantReceipts || snapshot() != running {
+			t.Fatalf("unbound Stop diagnostic=%s receipts=%s, want %s and %s", after, receipts, want, wantReceipts)
+		}
+		write("UPDATE bindings SET pane_id=?,pane_pid=?,pane_incarnation=? WHERE pane_id=?",
+			pane, originalPID, originalStart, otherPane)
 	}
 	send("quit")
 	waitForPrivateFake(t, ctx, func() (bool, error) {
