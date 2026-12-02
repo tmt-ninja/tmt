@@ -369,8 +369,7 @@ export function PageOutline({
                       if (jump.current) jump.current.settledAt = scrollY;
                     }, 500),
                   };
-                  // Keep focus in the floating outline so the next row and Escape remain reachable.
-                  target.scrollTo(keyboard && (!strip || inlinePinned));
+                  target.scrollTo(keyboard);
                 };
                 if (strip) {
                   if (!inlinePinned && !keyboard)

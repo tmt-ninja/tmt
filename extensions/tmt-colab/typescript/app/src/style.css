@@ -2936,6 +2936,9 @@ p.question-history,
   width: var(--colab-outline-strip);
   background: var(--tmt-ui-surface-sheet);
 }
+.html-outline .page-outline-strip[aria-expanded='true'] {
+  background: var(--tmt-ui-surface-hover);
+}
 .html-outline .page-outline-bar:not([data-level='3']) {
   width: 16px;
 }
