@@ -306,15 +306,11 @@ for (const [width, theme, painted] of [
           row.evaluate((node) => {
             const box = node.getBoundingClientRect();
             const css = getComputedStyle(node);
-            const hit = (y: number) =>
-              document.elementFromPoint(box.left + box.width / 2, y)?.closest('button') === node;
             return {
               top: box.top,
               bottom: box.bottom,
               paintTop: box.top + parseFloat(css.borderTopWidth),
               paintBottom: box.bottom - parseFloat(css.borderBottomWidth),
-              hitAtTop: hit(Math.ceil(box.top)),
-              hitAtBottom: hit(Math.ceil(box.bottom) - 1),
             };
           });
         for (const row of [current, hovered]) {
@@ -325,7 +321,18 @@ for (const [width, theme, painted] of [
         const b = await measure(hovered);
         expect(b.top - a.bottom).toBe(0);
         expect(b.paintTop - a.paintBottom).toBe(2);
-        expect([a.hitAtBottom, b.hitAtTop]).toEqual([true, true]);
+        const gapIsClickable = await current.evaluate((node, gap) => {
+          const next = node.closest('li')?.nextElementSibling?.querySelector('button');
+          const box = node.getBoundingClientRect();
+          const x = box.left + box.width / 2;
+          // Chromium can assign the seam pixel to either row when layout is fractional.
+          // Every sample between the two painted backgrounds must still hit a row.
+          return [0, 0.5, 1, 1.5, 2].every((offset) => {
+            const hit = document.elementFromPoint(x, gap + offset)?.closest('button');
+            return hit === node || hit === next;
+          });
+        }, a.paintBottom);
+        expect(gapIsClickable).toBe(true);
         const dir = process.env.COLAB_CONTRAST_CAPTURE_DIR;
         if (dir) {
           await list.screenshot({
