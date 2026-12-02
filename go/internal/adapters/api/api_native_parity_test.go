@@ -832,3 +832,26 @@ func TestAPITimelineEntriesMatchNativeBytes(t *testing.T) {
 		t.Fatalf("timeline bytes differ\n    go: %s\nnative: %s", answers["go"], native)
 	}
 }
+
+// identities.status rows answer in native api/identities.rs field order, with
+// the activity in runtime.rs activity_document order. The page holds an
+// identity with a set status, one without, and an unknown id; only the
+// created ids and the status clock values are masked.
+func TestAPIIdentitiesStatusMatchesNativeBytes(t *testing.T) {
+	answers := map[string]string{}
+	unknown := randomUUID(t)
+	clock := regexp.MustCompile(`"(updatedAtMs|expiresAtMs)":\d+`)
+	forEachAPIRuntime(t, func(t *testing.T, w *apiWorld) {
+		set, plain := w.identity("Status Set"), w.identity("Status Plain")
+		w.jsonCLI("identity", "status", "set", "Reviewing", "--identity", set)
+		result := w.api("identities.status", map[string]any{"identityIds": []string{set, plain, unknown}})
+		if result.status != 0 {
+			t.Fatalf("identities.status = %s", result.stdout)
+		}
+		text := strings.ReplaceAll(strings.ReplaceAll(string(result.stdout), set, "<set>"), plain, "<plain>")
+		answers[w.rt.name] = clock.ReplaceAllString(text, `"$1":0`)
+	})
+	if native, ok := answers["native"]; ok && answers["go"] != native {
+		t.Fatalf("identities.status bytes differ\n    go: %s\nnative: %s", answers["go"], native)
+	}
+}

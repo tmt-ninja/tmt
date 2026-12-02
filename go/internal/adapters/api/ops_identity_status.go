@@ -61,7 +61,7 @@ func (s *requestSession) respondIdentitiesStatus(ctx context.Context, request Re
 	// One deadline covers host and process observations for the entire page.
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
-	identities := make([]map[string]any, 0, len(rows))
+	identities := make([]orderedObject, 0, len(rows))
 	for _, row := range rows {
 		identities = append(identities, s.projectIdentityStatus(ctx, row, now))
 	}
@@ -87,45 +87,73 @@ func readIdentityStatusEvidence(tx ports.StoreTx, id core.IdentityID) (identityS
 	return row, err
 }
 
-func (s *requestSession) projectIdentityStatus(ctx context.Context, row identityStatusEvidence, now uint64) map[string]any {
-	out := map[string]any{"id": row.id, "found": row.identity != nil}
+// projectIdentityStatus follows native api/identities.rs status order: id,
+// found, status, canPassthrough, session, then plainProgram, paused and the
+// terminal fields (ended, foreground) as native appends them.
+func (s *requestSession) projectIdentityStatus(ctx context.Context, row identityStatusEvidence, now uint64) orderedObject {
+	out := orderedObject{{"id", row.id}, {"found", row.identity != nil}}
 	if row.identity == nil {
 		return out
 	}
-	out["status"] = projectOpsStatus(row.status, now)
-	can := map[string]any{"available": true}
-	if reason := passthroughReason(row.binding, row.display); reason != "" {
-		can = map[string]any{"available": false, "reason": reason}
+	reason := passthroughReason(row.binding, row.display)
+	can := statusPassthrough{Available: reason == "", Reason: reason}
+	extra := map[string]any{}
+	activity := s.projectStatusActivity(ctx, row, extra)
+	out = append(out, orderedField{"status", projectOpsStatus(row.status, now)}, orderedField{"canPassthrough", can},
+		orderedField{"session", statusSession{Activity: activity}})
+	for _, key := range []string{"plainProgram", "paused", "ended", "foreground"} {
+		if value, ok := extra[key]; ok {
+			out = append(out, orderedField{key, value})
+		}
 	}
-	out["canPassthrough"] = can
-	out["session"] = map[string]any{"activity": s.projectStatusActivity(ctx, row, out)}
 	return out
 }
 
-func (s *requestSession) projectStatusActivity(ctx context.Context, row identityStatusEvidence, out map[string]any) map[string]any {
-	activity := map[string]any{"state": "unknown", "sinceMs": nil, "lastActivityMs": nil, "providers": map[string]any{}}
+// statusPassthrough is native passthrough.rs Can::to_json.
+type statusPassthrough struct {
+	Available bool   `json:"available"`
+	Reason    string `json:"reason,omitempty"`
+}
+
+type statusSession struct {
+	Activity statusActivity `json:"activity"`
+}
+
+// statusActivity is native runtime.rs activity_document, in its field order.
+type statusActivity struct {
+	State          any      `json:"state"`
+	SinceMs        any      `json:"sinceMs"`
+	LastActivityMs any      `json:"lastActivityMs"`
+	Providers      struct{} `json:"providers"`
+}
+
+func (s *requestSession) projectStatusActivity(ctx context.Context, row identityStatusEvidence, out map[string]any) statusActivity {
+	var state, sinceMs, lastActivityMs any = "unknown", nil, nil
+	activity := func() statusActivity {
+		return statusActivity{State: state, SinceMs: sinceMs, LastActivityMs: lastActivityMs}
+	}
 	binding := row.binding
 	if binding == nil {
-		return activity
+		return activity()
 	}
 	if binding.Session.PlainProgram != nil {
 		out["plainProgram"] = *binding.Session.PlainProgram
 	}
 	active := s.observeIdentityStatusPane(ctx, *row.identity, *binding, out)
-	state := runtime.Unknown
+	observed := runtime.Unknown
 	if active {
-		state = observeIdentityStatusRuntime(ctx, *binding)
+		observed = observeIdentityStatusRuntime(ctx, *binding)
 	}
-	if state == runtime.Gone {
-		activity["state"] = "ended"
+	if observed == runtime.Gone {
+		state = "ended"
 	}
 	if recorded := matchingStatusActivity(binding, row.display); recorded != nil {
-		activity["lastActivityMs"] = recorded.LastActivityMs
-		if state == runtime.Alive {
-			activity["state"], activity["sinceMs"] = recorded.Phase, recorded.SinceMs
+		lastActivityMs = recorded.LastActivityMs
+		if observed == runtime.Alive {
+			state, sinceMs = recorded.Phase, recorded.SinceMs
 		}
 	}
-	return activity
+	return activity()
 }
 
 func (s *requestSession) observeIdentityStatusPane(ctx context.Context, identity core.Identity, binding core.Binding, out map[string]any) bool {

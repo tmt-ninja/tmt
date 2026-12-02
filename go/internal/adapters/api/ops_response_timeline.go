@@ -106,7 +106,10 @@ func timelineEntryDocument(row storage.ResponseTimelineEntry) orderedObject {
 	}
 	switch row.Kind {
 	case "failure":
-		return append(entry, orderedField{"failure", orderedObject{{"code", row.Failure}, {"nextStep", "See the agent's pane."}}})
+		return append(entry, orderedField{"failure", struct {
+			Code     *string `json:"code"`
+			NextStep string  `json:"nextStep"`
+		}{row.Failure, "See the agent's pane."}})
 	case "input":
 		sender := any(struct{}{})
 		if row.Sender != nil {
