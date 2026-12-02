@@ -94,6 +94,70 @@ func (a ExternalApprovals) DiscoveryCallerRefusals(lookup func(string) (string, 
 	return nil, nil
 }
 
+// HookCallerName classifies nonempty locators from the frozen approval
+// grammars. An empty name is conclusive absence, while false means ambiguity.
+func (a ExternalApprovals) HookCallerName(lookup func(string) (string, bool)) (string, bool) {
+	var name string
+	for _, approval := range a.records {
+		if approval.reason != "" {
+			continue
+		}
+		grammar, err := driverprotocol.GrammarFromCapabilities(&approval.caps)
+		if err != nil || grammar.Name() != approval.record.Name ||
+			!slices.ContainsFunc(grammar.CallerEnv(), func(key string) bool {
+				value, set := lookup(key)
+				return set && value != ""
+			}) {
+			continue
+		}
+		if name != "" && name != grammar.Name() {
+			return "", false
+		}
+		name = grammar.Name()
+	}
+	return name, true
+}
+
+// ExternalHookCaller carries an approved driver's caller answer. Resolving a
+// server or reading its pane is a separate operation for the elected host.
+type ExternalHookCaller struct {
+	driver *externalDriver
+	pane   driverprotocol.CallerPane
+}
+
+func (a ExternalApprovals) ReadHookCaller(ctx context.Context, runner ports.Process, name string, lookup func(string) (string, bool)) (*ExternalHookCaller, error) {
+	driver, _, err := a.driverFor(ctx, runner, name)
+	if err != nil {
+		return nil, err
+	}
+	if driver == nil || !driver.supports(driverprotocol.OpCaller) {
+		return nil, ErrDriverUnavailable
+	}
+	pane, err := driver.readCaller(ctx, func(key string) (string, bool) {
+		value, set := lookup(key)
+		return value, set && value != ""
+	})
+	if err != nil || pane == nil {
+		return nil, err
+	}
+	return &ExternalHookCaller{driver: driver, pane: *pane}, nil
+}
+
+func (c *ExternalHookCaller) ShellPID() uint64 { return c.pane.ShellPID }
+
+func (c *ExternalHookCaller) ResolveServer(ctx context.Context) (core.ServerEvidence, error) {
+	return c.driver.callerFocusServer(ctx, core.ServerEvidence{Host: c.driver.record.Name, Socket: c.pane.Socket})
+}
+
+func (c *ExternalHookCaller) ProbeBinding(ctx context.Context, server core.ServerEvidence) (core.EndpointProbe, error) {
+	if !validFocusServer(server) || !core.ValidUUID(server.ID) ||
+		server.Host != c.driver.record.Name || server.Socket != c.pane.Socket ||
+		!c.driver.supports(driverprotocol.OpSnapshot) {
+		return core.EndpointProbe{}, ErrDriverUnavailable
+	}
+	return c.driver.observePanes(ctx, server, []string{c.pane.ID})
+}
+
 // DiscoverExternal uses only admitted read-only driver ops, then observes the
 // real processes itself. The caller supplies the selected socket or lets the
 // driver select its default. This scan never registers a server identifier.

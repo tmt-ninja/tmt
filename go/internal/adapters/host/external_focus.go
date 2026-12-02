@@ -75,27 +75,14 @@ func (a ExternalApprovals) ObserveFocusCaller(ctx context.Context, runner ports.
 	if driver == nil || !driver.supports(driverprotocol.OpCaller) || !driver.supports(driverprotocol.OpSnapshot) {
 		return nil, ErrExternalFocusUnsupported
 	}
-	effective := make(map[string]string)
-	for _, key := range driver.grammar.CallerEnv() {
-		if value, set := lookup(key); set {
-			if !utf8.ValidString(value) {
-				return nil, ErrExternalFocusUnsupported
-			}
-			effective[key] = value
-		}
-	}
-	if len(effective) == 0 {
-		return nil, ErrExternalFocusUnsupported
-	}
-	answer, err := callExternalDriver[driverprotocol.CallerRequest, driverprotocol.CallerResponse](
-		ctx, driver, driverprotocol.CallerRequest{Env: effective})
+	pane, err := driver.readCaller(ctx, lookup)
 	if err != nil {
 		return nil, focusCallerError(err)
 	}
-	if answer.Pane == nil || server.Socket != "" && answer.Pane.Socket != server.Socket {
+	if pane == nil || server.Socket != "" && pane.Socket != server.Socket {
 		return nil, ErrExternalFocusUnsupported
 	}
-	server.Socket = answer.Pane.Socket
+	server.Socket = pane.Socket
 	if server.PID == 0 {
 		server, err = driver.callerFocusServer(ctx, server)
 		if err != nil {
@@ -105,12 +92,12 @@ func (a ExternalApprovals) ObserveFocusCaller(ctx context.Context, runner ports.
 	if !validFocusServer(server) {
 		return nil, ErrExternalFocusUnsupported
 	}
-	evidence, err := driver.observePanes(ctx, server, []string{answer.Pane.ID})
+	evidence, err := driver.observePanes(ctx, server, []string{pane.ID})
 	if err != nil {
 		return nil, focusCallerError(err)
 	}
-	caller := focusPaneEvidence(evidence, answer.Pane.ID)
-	if caller.ID == "" || caller.PID != answer.Pane.ShellPID {
+	caller := focusPaneEvidence(evidence, pane.ID)
+	if caller.ID == "" || caller.PID != pane.ShellPID {
 		return nil, ErrExternalFocusUnsupported
 	}
 	chain, err := (runtime.Observer{Process: runner}).CallerAncestry(ctx, processID)
@@ -132,6 +119,27 @@ func (a ExternalApprovals) ObserveFocusCaller(ctx context.Context, runner ports.
 		proof: &externalCallerProof{server: server, paneID: caller.ID, processID: processID,
 			shell: core.ProcessIncarnation{PID: caller.PID, StartIdentity: *caller.Incarnation}},
 	}, nil
+}
+
+func (d *externalDriver) readCaller(ctx context.Context, lookup func(string) (string, bool)) (*driverprotocol.CallerPane, error) {
+	effective := make(map[string]string)
+	for _, key := range d.grammar.CallerEnv() {
+		if value, set := lookup(key); set {
+			if !utf8.ValidString(value) {
+				return nil, ErrExternalFocusUnsupported
+			}
+			effective[key] = value
+		}
+	}
+	if len(effective) == 0 {
+		return nil, ErrExternalFocusUnsupported
+	}
+	answer, err := callExternalDriver[driverprotocol.CallerRequest, driverprotocol.CallerResponse](
+		ctx, d, driverprotocol.CallerRequest{Env: effective})
+	if err != nil {
+		return nil, err
+	}
+	return answer.Pane, nil
 }
 
 // FocusExternal makes one focus call only after the active caller and the

@@ -151,7 +151,8 @@ func runAgyDigestFixture(dir, executable string) error {
 			"bind-duplicate", "bind-legacy", "bind-marked", "bind-active", "bind-admitted":
 			body = `{"conversationId":"` + session + `","hookEventName":"SessionStart"}`
 		case "startup", "managed-forged", "pty-missing-socket", "pty-wrong-socket", "pty-mixed",
-			"pty-nested-startup", "pty-nested-partial", "pty-nested-inconclusive", "pty-nested-conflict", "tmux-nested-startup":
+			"pty-nested-startup", "pty-nested-partial", "pty-nested-inconclusive", "pty-nested-conflict", "tmux-nested-startup",
+			"external-hook-alone", "external-hook-nested", "external-hook-nearer", "external-hook-ambiguous", "external-hook-empty":
 			body = `{"conversationId":"` + session + `","hookEventName":"SessionStart","modelName":"Gemini 2.5 Pro (High)"}`
 		case "managed-start-replay", "managed-foreign-start", "managed-forged-replay", "managed-ended-replay":
 			thread := session
@@ -297,6 +298,23 @@ func runAgyDigestFixture(dir, executable string) error {
 				return fmt.Errorf("fixture has incomplete nested host locators")
 			}
 			command.Env = append(os.Environ(), "TMT_PTY_PANE="+pane, "TMT_PTY_SOCKET="+socket)
+		case "external-hook-alone", "external-hook-nested", "external-hook-nearer", "external-hook-ambiguous", "external-hook-empty":
+			command.Env = append(os.Environ(), "FIXTURE_AGY_EXTERNAL=f1")
+			switch kind {
+			case "external-hook-alone":
+				command.Env = append(command.Env, "TMUX=", "TMUX_PANE=")
+			case "external-hook-nearer":
+				other := os.Getenv("TMT_GO_AGY_OFFCHAIN_TMUX")
+				if other == "" {
+					cancel()
+					return errors.New("fixture requires an off-chain tmux pane")
+				}
+				command.Env = append(command.Env, "TMUX_PANE="+other)
+			case "external-hook-ambiguous":
+				command.Env = append(command.Env, "FIXTURE_AGY_OTHER=o1")
+			case "external-hook-empty":
+				command.Env = append(command.Env, "FIXTURE_AGY_OTHER=")
+			}
 		case "pty-unscoped-stop":
 			command.Env = append(os.Environ(), os.Getenv("TMT_GO_AGY_MANAGED_SCOPE")+"=")
 		}

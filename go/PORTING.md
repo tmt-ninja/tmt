@@ -2112,8 +2112,17 @@ remove or keep (lead final gap review).
   the read-only winning PTY UUID and partial, conflicting or inconclusive
   locators. Exact shell ties, PID reuse, failed cleanup and evidence drift
   refuse in the focused selector tests.
-  Next: approved external-host routing and same-incarnation startup
-  turnover. Keep Digest in CLI-49f and consented transcript/usage in CLI-29c.
+  Bound independent SessionStart now also accepts one approved external
+  caller, alone or beside tmux. Native `Host::for_verified_caller` orders
+  the protocol caller inquiry before server resolution. A null or off-chain
+  loser leaves the registry untouched. An external winner needs the exact
+  recorded server UUID, pane incarnation and binding marker.
+  `TestIndependentAgyExternalStartupMatchesNative` checks both winners,
+  locator classification, driver call order, failure without fallback,
+  and the unregistered, changed and unmarked cases. External rebind and
+  other callbacks still need separate host-proof wiring. Same-incarnation
+  PTY startup turnover remains open. Keep Digest in CLI-49f and consented
+  transcript/usage in CLI-29c.
 - [ ] `CLI-29c`. Agy Stop transcript fallback and usage observations.
   Port the consented bounded transcript and usage-coordinates handoff for
   ordinary and BeforeDigest capture. Reuse GO1-43's queued usage worker.

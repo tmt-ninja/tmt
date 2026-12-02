@@ -247,6 +247,45 @@ func TestAgyIndependentPTYStartupRefusesUnprovedOrSameIncarnation(t *testing.T) 
 	requireNoNoticeWrites(t, store, before)
 }
 
+func TestAgyExternalStartupAdmitsOnlyIndependentStarted(t *testing.T) {
+	store, key := piHookFixture(t)
+	key.Host = "fixture"
+	editResumeFixture(t, store, "UPDATE bindings SET transport='fixture'")
+	var target *ports.AgyHookTarget
+	if err := store.Read(t.Context(), func(tx ports.StoreTx) error {
+		var err error
+		target, err = tx.Bindings().ReadAgyHookTarget(key)
+		return err
+	}); err != nil || target == nil {
+		t.Fatalf("read external startup target = %+v, %v", target, err)
+	}
+	event := ports.AgyStartupObservation{
+		Target: *target, Runtime: core.ProcessIncarnation{PID: 120, StartIdentity: "agy-runtime"},
+		Session: "independent", ObservedAtMs: 10_000,
+	}
+	before := noticeChanges(t, store)
+	writeBindingTest(t, store, func(tx ports.StoreTx) error {
+		repo := tx.Bindings()
+		for _, unsupported := range []func(*ports.AgyStartupObservation){
+			func(event *ports.AgyStartupObservation) { event.Owner = &event.Runtime },
+			func(event *ports.AgyStartupObservation) { event.InitialAdoption = true },
+			func(event *ports.AgyStartupObservation) { event.FirstPreInvocation = true },
+		} {
+			refused := event
+			unsupported(&refused)
+			changed, err := repo.ObserveAgyStartup(refused)
+			requireBindingChange(t, changed, err, false)
+		}
+		return nil
+	})
+	requireNoNoticeWrites(t, store, before)
+	writeBindingTest(t, store, func(tx ports.StoreTx) error {
+		changed, err := tx.Bindings().ObserveAgyStartup(event)
+		requireBindingChange(t, changed, err, true)
+		return nil
+	})
+}
+
 func TestAgyPTYToolActivityFencesPaneAndOwner(t *testing.T) {
 	parallelStorageFixture(t)
 	for _, tc := range []struct {

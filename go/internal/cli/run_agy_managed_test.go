@@ -18,6 +18,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/host"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/pty"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime"
@@ -70,6 +71,272 @@ func TestIndependentAgyPTYRunningCallbacksMatchNative(t *testing.T) {
 
 func TestIndependentAgyPTYRememberedRebindMatchesNative(t *testing.T) {
 	checkIndependentAgyPTY(t, []string{"rebind child", "rebind pane"}, false)
+}
+
+func TestIndependentAgyExternalStartupMatchesNative(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
+	defer cancel()
+	binaries := t.TempDir()
+	executable, fake := filepath.Join(binaries, flavor.Binary), filepath.Join(binaries, "agy")
+	buildPrivateFixture(t, ctx, executable, "../../cmd/tmt-go")
+	buildPrivateFixture(t, ctx, fake, "../../test/fixtures/fakeprovider")
+	t.Run("Go", func(t *testing.T) { checkAgyExternalStartup(t, ctx, executable, fake) })
+	t.Run("Rust", func(t *testing.T) {
+		native := os.Getenv("TMT_GO_PARITY_NATIVE")
+		if !flavor.NativeCompatible || native == "" {
+			t.Skip("nativecompat and configured native oracle required")
+		}
+		checkAgyExternalStartup(t, ctx, native, fake)
+	})
+}
+
+func checkAgyExternalStartup(t *testing.T, ctx context.Context, executable, fake string) {
+	t.Helper()
+	world := t.TempDir()
+	root := storagetest.Seed(t, filepath.Join(world, "state"))
+	server := tmuxtest.Start(t)
+	tmuxClient, err := newTmuxClient()
+	if err != nil {
+		t.Fatal(err)
+	}
+	other := strings.TrimSpace(server.Run("display-message", "-p", "-t", "t", "#{pane_id}"))
+	env := append(tmuxtest.GuardEnv(), "HOME="+world, "XDG_CONFIG_HOME="+world, flavor.EnvHome+"="+root.Dir,
+		"PATH="+filepath.Dir(fake)+":"+clitest.ToolPath, "TMT_EXECUTABLE="+executable,
+		"TMT_GO_AGY_DIGEST_FIXTURE="+world, "TMT_GO_AGY_SPLIT_HOOK_OUTPUT=1", "TMT_GO_AGY_OFFCHAIN_TMUX="+other,
+		"ANTIGRAVITY_APP_DATA_DIR="+filepath.Join(world, "agy-home"))
+	ref, err := tmuxClient.Launch(ctx, ports.LaunchSpec{Server: server.Socket, Session: "t", Window: "external-agy", Dir: world,
+		Command: ports.ProcessSpec{Path: "/bin/sh", Args: []string{"-c", `/bin/stty -echo && "$1"; status=$?; exit "$status"`, "agy-fixture", fake},
+			Env: clitest.RequireEnvironment(t, env)}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	read := func(name string) string {
+		var body []byte
+		waitForPrivateFake(t, ctx, func() (bool, error) {
+			var err error
+			body, err = os.ReadFile(filepath.Join(world, name))
+			if os.IsNotExist(err) {
+				return false, nil
+			}
+			return err == nil, err
+		})
+		return strings.TrimSpace(string(body))
+	}
+	var pid int
+	if _, err := fmt.Sscan(read("provider-ready"), &pid); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tmuxClient.EnsureServerID(ctx, ref.Server); err != nil {
+		t.Fatal(err)
+	}
+	tmuxProbe, err := tmuxClient.ProbeBinding(ctx, ref)
+	tmuxPane := bindingPane(tmuxProbe, ref)
+	if err != nil || tmuxPane == nil || tmuxPane.PID == uint64(pid) {
+		t.Fatalf("private external fixture pane = %+v, %v", tmuxProbe, err)
+	}
+	observer := runtime.Observer{Process: process.Runner{}}
+	hostProcess, err := observer.Observe(ctx, os.Getpid())
+	if err != nil || hostProcess.State != runtime.Alive {
+		t.Fatalf("fixture server process = %+v, %v", hostProcess, err)
+	}
+	store, err := storage.Open(ctx, root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	socket := filepath.Join(world, "external.sock")
+	incarnation := storage.HostServerIncarnation{Host: "fake", SocketPath: socket, ServerPID: uint64(os.Getpid()), ServerStartTime: hostProcess.Incarnation.Start}
+	serverID, err := store.HostServerID(ctx, incarnation, hookNowMs())
+	if err != nil {
+		t.Fatal(err)
+	}
+	externalServer := core.ServerEvidence{Host: "fake", ID: serverID, Socket: socket, PID: incarnation.ServerPID, StartTime: incarnation.ServerStartTime}
+	ext := core.Identity{ID: "11111111-1111-4111-8111-111111111111", Name: "External", CanonicalName: "external", Lifetime: core.LifetimeSaved}
+	builtIn := core.Identity{ID: "22222222-2222-4222-8222-222222222222", Name: "Built In", CanonicalName: "built in", Lifetime: core.LifetimeSaved}
+	externalBinding := core.Binding{ID: "33333333-3333-4333-8333-333333333333", IdentityID: ext.ID, Server: externalServer, PaneID: "fake-1", PanePID: tmuxPane.PID, PaneIncarnation: tmuxPane.Incarnation}
+	tmuxBinding := core.Binding{ID: "44444444-4444-4444-8444-444444444444", IdentityID: builtIn.ID, Server: tmuxProbe.Server, PaneID: ref.PaneID, PanePID: tmuxPane.PID, PaneIncarnation: tmuxPane.Incarnation}
+	db, err := sql.Open("sqlite", root.Database)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	db.SetMaxOpenConns(1)
+	write := func(query string, args ...any) {
+		t.Helper()
+		if _, err := db.ExecContext(ctx, query, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	row := func(query string, args ...any) string {
+		t.Helper()
+		var out string
+		if err := db.QueryRowContext(ctx, query, args...).Scan(&out); err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	write("PRAGMA busy_timeout=1000")
+	for _, item := range []struct {
+		id      core.Identity
+		binding core.Binding
+	}{{ext, externalBinding}, {builtIn, tmuxBinding}} {
+		if err := store.Write(ctx, func(tx ports.StoreTx) error { return tx.Identities().Insert(item.id, hookNowMs()) }); err != nil {
+			t.Fatal(err)
+		}
+		b := item.binding
+		write(`INSERT INTO bindings(id,identity_id,transport,pane_id,server_id,socket_path,server_pid,server_start_time,
+			pane_pid,pane_incarnation,bound_at,last_verified_at) VALUES (?,?,?,?,?,?,?,?,?,?,'2100','2100')`,
+			b.ID, b.IdentityID, b.Server.Host, b.PaneID, b.Server.ID, b.Server.Socket, b.Server.PID, b.Server.StartTime, b.PanePID, *b.PaneIncarnation)
+	}
+	if applied, err := tmuxClient.PublishBinding(ctx, tmuxBinding, builtIn); err != nil || !applied {
+		t.Fatalf("private tmux marker: %t, %v", applied, err)
+	}
+	writeFile := func(name, body string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(world, name), []byte(body), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const script = `#!/bin/sh
+set -eu
+for op do :; done
+d=$(dirname "$0")
+cat >/dev/null
+printf '%s\n' "$op" >> "$d/calls"
+cat "$d/$op"
+`
+	for _, driver := range []struct{ name, target, env string }{{"fake", "f{n}", "FIXTURE_AGY_EXTERNAL"}, {"other", "o{n}", "FIXTURE_AGY_OTHER"}} {
+		path := filepath.Join(world, "tmt-driver-"+driver.name)
+		if err := os.WriteFile(path, []byte(script), 0700); err != nil {
+			t.Fatal(err)
+		}
+		writeFile("capabilities", fmt.Sprintf(`{"ok":{"protocols":[1],"kind":"host","name":%q,"version":"0.0.0-test","ops":["caller","server","snapshot","publish","clear"],"paneId":{"prefix":%q},"target":%q,"callerEnv":[%q]}}`,
+			driver.name, driver.name+"-", driver.target, driver.env))
+		result, err := clitest.RunSpec(ctx, ports.ProcessSpec{Path: executable, Args: []string{"driver", "install", path, "--yes"},
+			Env: env, Dir: world, Timeout: 5 * time.Second, MaxOut: 4096})
+		if err != nil || result.ExitCode != 0 {
+			t.Fatalf("install private host: %+v, %v", result, err)
+		}
+	}
+	hostCaller := fmt.Sprintf(`{"ok":{"pane":{"id":"fake-1","socket":%q,"shellPid":%d}}}`, socket, tmuxPane.PID)
+	offChain := fmt.Sprintf(`{"ok":{"pane":{"id":"fake-1","socket":%q,"shellPid":%d}}}`, socket, os.Getpid())
+	writeFile("server", fmt.Sprintf(`{"ok":{"server":{"socket":%q,"pid":%d,"startTime":"opaque"}}}`, socket, os.Getpid()))
+	snapshot := func(panePID uint64, marker string) string {
+		return fmt.Sprintf(`{"ok":{"panes":[{"id":"fake-1","panePid":%d,"command":"fixture","target":"f1","cwd":null,"agentName":null,"suggestedName":null,"marker":%s}]}}`, panePID, marker)
+	}
+	marker := fmt.Sprintf(`{"name":"External","canonicalName":"external","identityId":%q,"bindingId":%q,"serverId":%q,"panePid":%d}`,
+		ext.ID, externalBinding.ID, serverID, tmuxPane.PID)
+	for _, scenario := range []struct {
+		name, stage, caller, calls                     string
+		winner                                         core.IdentityID
+		unregistered, changed, unmarked, foreignMarker bool
+	}{
+		{name: "standalone external", stage: "external-hook-alone", caller: hostCaller, calls: "caller\nserver\nsnapshot", winner: ext.ID},
+		{name: "nearest external", stage: "external-hook-nearer", caller: hostCaller, calls: "caller\nserver\nsnapshot", winner: ext.ID},
+		{name: "null external", stage: "external-hook-nested", caller: `{"ok":{"pane":null}}`, calls: "caller", winner: builtIn.ID},
+		{name: "off-chain external", stage: "external-hook-nested", caller: offChain, calls: "caller", winner: builtIn.ID},
+		{name: "ambiguous locators", stage: "external-hook-ambiguous", caller: hostCaller},
+		{name: "empty second locator", stage: "external-hook-empty", caller: offChain, calls: "caller", winner: builtIn.ID},
+		{name: "same pane", stage: "external-hook-nested", caller: hostCaller, calls: "caller"},
+		{name: "driver failure", stage: "external-hook-nested", caller: `{"error":{"code":"failed","message":"fixture failure"}}`, calls: "caller"},
+		{name: "unregistered", stage: "external-hook-alone", caller: hostCaller, calls: "caller\nserver", unregistered: true},
+		{name: "changed pane", stage: "external-hook-alone", caller: hostCaller, calls: "caller\nserver\nsnapshot", changed: true},
+		{name: "missing marker", stage: "external-hook-alone", caller: hostCaller, calls: "caller\nserver\nsnapshot", unmarked: true},
+		{name: "foreign marker", stage: "external-hook-alone", caller: hostCaller, calls: "caller\nserver\nsnapshot", foreignMarker: true},
+	} {
+		t.Run(scenario.name, func(t *testing.T) {
+			write("DELETE FROM identity_session_preferences")
+			write(`UPDATE bindings SET runtime_state='unknown',last_transition=NULL,runtime_pid=NULL,runtime_start_identity=NULL,observed_provider_session_id=NULL`)
+			if scenario.unregistered {
+				write("DELETE FROM host_servers WHERE server_id=?", serverID)
+			}
+			writeFile("caller", scenario.caller)
+			panePID, expectedMarker := tmuxPane.PID, marker
+			if scenario.changed {
+				panePID, expectedMarker = uint64(os.Getpid()), "null"
+			}
+			if scenario.unmarked {
+				expectedMarker = "null"
+			}
+			if scenario.foreignMarker {
+				expectedMarker = strings.Replace(marker, string(externalBinding.ID), string(tmuxBinding.ID), 1)
+			}
+			writeFile("snapshot", snapshot(panePID, expectedMarker))
+			writeFile("calls", "")
+			server.Run("send-keys", "-t", ref.PaneID, "-l", scenario.stage)
+			server.Run("send-keys", "-t", ref.PaneID, "Enter")
+			out, diagnostic := read(scenario.stage), read(scenario.stage+"-stderr")
+			if got := read("calls"); got != scenario.calls {
+				t.Fatalf("external ops %q, want %q", got, scenario.calls)
+			}
+			for _, suffix := range []string{"", "-stderr"} {
+				if err := os.Remove(filepath.Join(world, scenario.stage+suffix)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			got := row(`SELECT COALESCE(group_concat(identity_id || ':' || provider_session_id),'') FROM identity_session_preferences`)
+			if scenario.winner == "" {
+				if out != "{}" || got != "" || row("SELECT count(*) FROM bindings WHERE runtime_state!='unknown' OR observed_provider_session_id IS NOT NULL") != "0" {
+					t.Fatalf("refused external startup learned rows: %s, %q, %q", got, out, diagnostic)
+				}
+			} else if got != string(scenario.winner)+":agy-fixture-session" || !strings.Contains(out, string(scenario.winner)) || diagnostic != "" ||
+				row("SELECT count(*) FROM bindings WHERE identity_id=? AND runtime_pid=? AND last_transition='started' AND runtime_state='running'", scenario.winner, pid) != "1" {
+				t.Fatalf("external startup rows %s, output %q, stderr %q", got, out, diagnostic)
+			}
+			if scenario.unregistered {
+				if row("SELECT count(*) FROM host_servers") != "0" {
+					t.Fatal("hook provisioned an unregistered server")
+				}
+				write("INSERT INTO host_servers(server_id,host,socket_path,server_pid,server_start_time,first_seen_at_ms) VALUES (?,'fake',?,?,?,?)",
+					serverID, socket, incarnation.ServerPID, incarnation.ServerStartTime, hookNowMs())
+			}
+		})
+	}
+	t.Run("cleanup failure stops before tmux", func(t *testing.T) {
+		driverPath, err := filepath.EvalSymlinks(filepath.Join(world, "tmt-driver-fake"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		probes := 0
+		var callerOps int
+		app := application{caller: callerSelector{
+			lookup: func(key string) (string, bool) { return "f1", key == "FIXTURE_AGY_EXTERNAL" },
+			ancestry: digestWorkerRun(func(_ context.Context, spec ports.ProcessSpec) (ports.Bounded, error) {
+				if spec.Path == "/usr/bin/env" && len(spec.Args) == 5 &&
+					spec.Args[1] == driverPath && spec.Args[4] == "caller" {
+					callerOps++
+					return ports.Bounded{}, process.ErrChildCleanupUnconfirmed
+				}
+				if spec.Path != "/bin/ps" {
+					t.Fatalf("unexpected probe %q %v", spec.Path, spec.Args)
+				}
+				return ports.Bounded{Stdout: fmt.Appendf(nil, "%d 0 Tue Jan 2 00:00:00 2024 R", os.Getpid())}, nil
+			}),
+			discover: func(context.Context, string, uint64, string, int) (tmux.PaneSnapshot, error) {
+				probes++
+				return tmux.PaneSnapshot{}, nil
+			},
+			probe: func(context.Context, ports.PaneRef) (core.EndpointProbe, error) {
+				probes++
+				return core.EndpointProbe{}, nil
+			},
+		}}
+		locator := fmt.Sprintf("%s,%d,0", ref.Server, tmuxProbe.Server.PID)
+		_, _, failure := app.observeExternalAgyStartup(ctx, root, host.ReadExternalApprovals(root), "fake", locator, ref.PaneID)
+		if failure == nil || callerOps != 1 || probes != 0 {
+			t.Fatalf("cleanup failure: %v, %d driver calls, %d tmux probes", failure, callerOps, probes)
+		}
+	})
+	child, err := observer.Observe(ctx, pid)
+	if err != nil || child.State != runtime.Alive || !child.Incarnation.Valid() {
+		t.Fatalf("private fake = %+v, %v", child, err)
+	}
+	server.Run("send-keys", "-t", ref.PaneID, "-l", "quit")
+	server.Run("send-keys", "-t", ref.PaneID, "Enter")
+	waitForPrivateFake(t, ctx, func() (bool, error) {
+		current, err := observer.Observe(ctx, pid)
+		return current.Match(child.Incarnation) == runtime.Gone, err
+	})
 }
 
 func TestIndependentAgyPTYNestedStartupMatchesNative(t *testing.T) {

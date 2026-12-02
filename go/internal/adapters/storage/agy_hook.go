@@ -14,9 +14,6 @@ import (
 const agyDriver = core.DriverAgy
 
 func (r bindingRows) ReadAgyHookTarget(endpoint core.EndpointKey) (*ports.AgyHookTarget, error) {
-	if endpoint.Host != "tmux" && endpoint.Host != "pty" {
-		return nil, nil
-	}
 	binding, err := r.FindByEndpoint(endpoint)
 	if err != nil || binding == nil {
 		return nil, err
@@ -101,7 +98,8 @@ func (r bindingRows) ObserveAgyStartup(event ports.AgyStartupObservation) (bool,
 	ptyStartup := expected.Server.Host == "pty" &&
 		(!replacement && (event.Owner != nil || emptyPTYStart) ||
 			replacement && !event.FirstPreInvocation && expected.PaneIncarnation != nil)
-	if (expected.Server.Host != "tmux" && !ptyStartup) || !event.IncumbentEvidence.Valid() ||
+	externalStartup := externalAgyBinding(expected) && event.Owner == nil && !event.InitialAdoption && !event.FirstPreInvocation
+	if (expected.Server.Host != "tmux" && !ptyStartup && !externalStartup) || !event.IncumbentEvidence.Valid() ||
 		event.Runtime.PID == expected.PanePID && (!allowPaneProcess || expected.PaneIncarnation == nil ||
 			*expected.PaneIncarnation != event.Runtime.StartIdentity) ||
 		!safeTime(event.Runtime.PID) || !validStart(event.Runtime.StartIdentity) ||
@@ -261,6 +259,11 @@ func (r bindingRows) ObserveAgyStartup(event ports.AgyStartupObservation) (bool,
 	return settled, requiredMutation(settled, err, "Antigravity intent changed during plain startup")
 }
 
+func externalAgyBinding(binding *core.Binding) bool {
+	host := binding.Server.Host
+	return host != "" && host != "tmux" && host != "pty" && binding.PaneIncarnation != nil
+}
+
 // RecordAgyStartRefusal mirrors native record_start_refusal and set_session_state.
 func (r bindingRows) RecordAgyStartRefusal(event ports.AgyStartRefusalObservation) (bool, error) {
 	expected := &event.Target.Binding
@@ -268,7 +271,7 @@ func (r bindingRows) RecordAgyStartRefusal(event ports.AgyStartRefusalObservatio
 	session.StartRefusal = nil
 	ptyStartup := expected.Server.Host == "pty" &&
 		(session.Runtime != nil || session == (core.BindingSessionState{RuntimeState: "unknown"}))
-	if (expected.Server.Host != "tmux" && !ptyStartup) || expected.PaneIncarnation == nil ||
+	if (expected.Server.Host != "tmux" && !ptyStartup && !externalAgyBinding(expected)) || expected.PaneIncarnation == nil ||
 		!event.Reason.Valid() || !validStart(event.Session) || !safeTime(event.ObservedAtMs) {
 		return false, nil
 	}
