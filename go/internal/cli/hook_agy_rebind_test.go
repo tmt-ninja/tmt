@@ -272,7 +272,7 @@ func testPrivateAgyRebind(t *testing.T, native string) {
 		// after the remembered-session selection.
 		execSQL("UPDATE bindings SET pane_incarnation='replacement-start',last_verified_at='2101' WHERE id=?", old.ID)
 		binder := newBindingCLI(store, nil)
-		if _, err := binder.reconcileAgyRememberedBinding(ctx, candidate, core.EndpointProbe{State: core.EndpointProbeDead}); err == nil {
+		if _, err := binder.reconcilePriorBinding(ctx, bindingSelection{id: owner.ID, agyStart: candidate}, candidate, core.EndpointProbe{State: core.EndpointProbeDead}); err == nil {
 			t.Fatal("stale observation detached a changed binding")
 		}
 		exactCount("SELECT count(*) FROM bindings WHERE pane_incarnation='replacement-start' AND last_verified_at='2101'", 1)

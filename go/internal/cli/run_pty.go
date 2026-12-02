@@ -328,6 +328,18 @@ func (b bindingCLI) bindPTY(ctx context.Context, root home.Root, evidence pty.Me
 	}
 	server := core.ServerEvidence{Host: "pty", ID: serverID, Socket: evidence.Socket,
 		PID: evidence.Supervisor.PID, StartTime: evidence.Supervisor.StartIdentity}
+	if snapshot := selected.resume; snapshot != nil && snapshot.PriorBinding != nil && !evidence.Relaunching {
+		fresh, err := pty.ObserveMemberCaller(ctx, root, evidence.PaneID, evidence.Socket, os.Getpid())
+		if err != nil || fresh == nil || fresh.Relaunching || fresh.Supervisor != evidence.Supervisor ||
+			fresh.Program != evidence.Program || !reflect.DeepEqual(fresh.Marker, evidence.Marker) {
+			return bindingEntry{}, bindingUnverified()
+		}
+		selected.resume, err = b.reconcilePriorBinding(ctx, selected, snapshot, b.probePriorBinding(ctx, root, *snapshot.PriorBinding))
+		if err != nil {
+			return bindingEntry{}, bindingRejected(err)
+		}
+		existing.binding = selected.resume.PriorBinding
+	}
 	var expected *core.BindingID
 	if evidence.Relaunching {
 		old := existing.binding

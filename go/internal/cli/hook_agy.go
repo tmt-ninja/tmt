@@ -926,7 +926,8 @@ func (b bindingCLI) bindAgyRememberedPane(ctx context.Context, root home.Root, c
 ) *core.EndpointProbe {
 	if old := candidate.PriorBinding; old != nil {
 		var err error
-		candidate, err = b.reconcileAgyRememberedBinding(ctx, candidate, b.probeAgyPriorAttachment(ctx, root, *old))
+		selection := bindingSelection{id: candidate.Identity.ID, agyStart: candidate}
+		candidate, err = b.reconcilePriorBinding(ctx, selection, candidate, b.probePriorBinding(ctx, root, *old))
 		if err != nil || candidate.PriorBinding != nil {
 			return nil
 		}
@@ -961,74 +962,6 @@ func (b bindingCLI) bindAgyRememberedPane(ctx context.Context, root home.Root, c
 		return nil
 	}
 	return &fresh
-}
-
-// reconcileAgyRememberedBinding mirrors native reconcile_before_bind. Only
-// the exact pre-probe selection can be touched or detached. Reconciliation
-// commits independently of the later reservation and marker publication.
-func (b bindingCLI) reconcileAgyRememberedBinding(ctx context.Context, candidate *core.ResumeSnapshot, probe core.EndpointProbe) (*core.ResumeSnapshot, error) {
-	selection := bindingSelection{id: candidate.Identity.ID, agyStart: candidate}
-	state, _ := core.EvaluateBinding(candidate.Identity, candidate.PriorBinding, probe)
-	if state == core.BindingUnknown {
-		return nil, bindingUnverified()
-	}
-	successor := *candidate
-	err := b.store.Write(ctx, func(tx ports.StoreTx) error {
-		if err := verifyBindingLaunchSelection(tx, selection); err != nil {
-			return err
-		}
-		result, err := reconcileBindingEntry(tx, bindingEntry{identity: &candidate.Identity, binding: candidate.PriorBinding}, state, b.now())
-		if err != nil {
-			return err
-		}
-		if result.state != state {
-			return bindingUnverified()
-		}
-		successor.PriorBinding = result.entry.binding
-		return nil
-	})
-	if err != nil {
-		return nil, err
-	}
-	return &successor, nil
-}
-
-func (b bindingCLI) probeAgyPriorAttachment(ctx context.Context, root home.Root, old core.Binding) core.EndpointProbe {
-	if old.Server.Host == "tmux" {
-		return b.recordedProbe(ctx, old)
-	}
-	if old.Server.PID == 0 || old.Server.PID > 1<<31-1 {
-		return core.EndpointProbe{}
-	}
-	recorded := runtime.Incarnation{PID: int(old.Server.PID), Start: old.Server.StartTime}
-	observed, err := b.process(ctx, recorded.PID)
-	if err != nil {
-		return core.EndpointProbe{}
-	}
-	switch observed.Match(recorded) {
-	case runtime.Gone:
-		return core.EndpointProbe{State: core.EndpointProbeDead}
-	case runtime.Alive:
-		if old.Server.Host != "pty" {
-			probe, err := host.ProbeExternalBindingForRebind(ctx, root, process.Runner{}, old)
-			if err == nil {
-				return probe
-			}
-			return core.EndpointProbe{}
-		}
-		pane, err := pty.ObservePane(ctx, root, old.PaneID)
-		if err != nil || pane.Socket != old.Server.Socket || pane.Supervisor.PID != old.Server.PID ||
-			pane.Supervisor.StartIdentity != old.Server.StartTime {
-			return core.EndpointProbe{}
-		}
-		current := core.PaneObservation{ID: pane.PaneID, PID: pane.ReportedPanePID, Marker: pane.Marker}
-		if pane.Running {
-			current.Incarnation = &pane.Pane.StartIdentity
-		}
-		return core.EndpointProbe{State: core.EndpointProbeLive, Server: old.Server, Panes: []core.PaneObservation{current}}
-	default:
-		return core.EndpointProbe{}
-	}
 }
 
 func readAgyHookTarget(ctx context.Context, store ports.Store, endpoint core.EndpointKey) (*ports.AgyHookTarget, *core.Identity, error) {

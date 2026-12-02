@@ -12,6 +12,7 @@ import (
 	"reflect"
 	"time"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/host"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/pty"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime"
@@ -20,6 +21,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/clistyle"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
+	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/output"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 )
@@ -170,12 +172,29 @@ func (b bindingCLI) bind(ctx context.Context, ref ports.PaneRef, caller callerCl
 		}
 	}
 	if snapshot := selected.agyStart; snapshot != nil && snapshot.PriorBinding != nil {
-		selected.agyStart, err = b.reconcileAgyRememberedBinding(ctx, snapshot, b.probeAgyPriorAttachment(ctx, b.root, *snapshot.PriorBinding))
+		selected.agyStart, err = b.reconcilePriorBinding(ctx, selected, snapshot, b.probePriorBinding(ctx, b.root, *snapshot.PriorBinding))
 		if err != nil {
 			return bindingEntry{}, bindingRejected(err)
 		}
 		if selected.agyStart.PriorBinding != nil {
 			return bindingEntry{}, bindingFailure("NAME_ALREADY_ACTIVE", "Name is already active on another pane.", 5)
+		}
+	}
+	if snapshot := selected.resume; snapshot != nil && snapshot.PriorBinding != nil {
+		selected.resume, err = b.reconcilePriorBinding(ctx, selected, snapshot, b.probePriorBinding(ctx, b.root, *snapshot.PriorBinding))
+		if err != nil {
+			return bindingEntry{}, bindingRejected(err)
+		}
+		fresh, err := b.host.ProbeBinding(ctx, ref)
+		current := bindingPane(fresh, ref)
+		if err != nil || fresh.Server != probe.Server || !reflect.DeepEqual(current, pane) {
+			return bindingEntry{}, bindingUnverified()
+		}
+		if current.Marker == nil {
+			value, err := b.host.LegacyBindingMarker(ctx, ref)
+			if err != nil || value != legacy {
+				return bindingEntry{}, bindingUnverified()
+			}
 		}
 	}
 	key := core.EndpointKey{Host: "tmux", ServerID: probe.Server.ID, PaneID: ref.PaneID}
@@ -434,6 +453,74 @@ func (b bindingCLI) reserveBinding(ctx context.Context, selected bindingSelectio
 		return nil, core.BindingReservation{}, bindingRejected(err)
 	}
 	return identity, reservation, nil
+}
+
+// reconcilePriorBinding mirrors native reconcile_before_bind. Only
+// the exact pre-probe selection can be touched or detached. Reconciliation
+// commits independently of the later reservation and marker publication.
+func (b bindingCLI) reconcilePriorBinding(ctx context.Context, selection bindingSelection, candidate *core.ResumeSnapshot, probe core.EndpointProbe) (*core.ResumeSnapshot, error) {
+	state, _ := core.EvaluateBinding(candidate.Identity, candidate.PriorBinding, probe)
+	if state == core.BindingUnknown ||
+		state != core.BindingActive && candidate.Identity.Lifetime != core.LifetimeSaved {
+		return nil, bindingUnverified()
+	}
+	successor := *candidate
+	err := b.store.Write(ctx, func(tx ports.StoreTx) error {
+		if err := verifyBindingLaunchSelection(tx, selection); err != nil {
+			return err
+		}
+		result, err := reconcileBindingEntry(tx, bindingEntry{identity: &candidate.Identity, binding: candidate.PriorBinding}, state, b.now())
+		if err != nil {
+			return err
+		}
+		if result.state != state {
+			return bindingUnverified()
+		}
+		successor.PriorBinding = result.entry.binding
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return &successor, nil
+}
+
+func (b bindingCLI) probePriorBinding(ctx context.Context, root home.Root, old core.Binding) core.EndpointProbe {
+	if old.Server.Host == "tmux" {
+		return b.recordedProbe(ctx, old)
+	}
+	if old.Server.PID == 0 || old.Server.PID > 1<<31-1 {
+		return core.EndpointProbe{}
+	}
+	recorded := runtime.Incarnation{PID: int(old.Server.PID), Start: old.Server.StartTime}
+	observed, err := b.process(ctx, recorded.PID)
+	if err != nil {
+		return core.EndpointProbe{}
+	}
+	switch observed.Match(recorded) {
+	case runtime.Gone:
+		return core.EndpointProbe{State: core.EndpointProbeDead}
+	case runtime.Alive:
+		if old.Server.Host != "pty" {
+			probe, err := host.ProbeExternalBindingForRebind(ctx, root, process.Runner{}, old)
+			if err == nil {
+				return probe
+			}
+			return core.EndpointProbe{}
+		}
+		pane, err := pty.ObservePane(ctx, root, old.PaneID)
+		if err != nil || pane.Socket != old.Server.Socket || pane.Supervisor.PID != old.Server.PID ||
+			pane.Supervisor.StartIdentity != old.Server.StartTime {
+			return core.EndpointProbe{}
+		}
+		current := core.PaneObservation{ID: pane.PaneID, PID: pane.ReportedPanePID, Marker: pane.Marker}
+		if pane.Running {
+			current.Incarnation = &pane.Pane.StartIdentity
+		}
+		return core.EndpointProbe{State: core.EndpointProbeLive, Server: old.Server, Panes: []core.PaneObservation{current}}
+	default:
+		return core.EndpointProbe{}
+	}
 }
 
 func verifyBindingLaunchSelection(tx ports.StoreTx, selected bindingSelection) error {

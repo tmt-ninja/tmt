@@ -124,7 +124,7 @@ func TestPTYStartReportsReentryFailureAndClosesPrivateSocket(t *testing.T) {
 }
 
 func TestPTYServeReentryConfirmsCommittedRuntime(t *testing.T) {
-	for _, resume := range []string{"run", "resume", "new", "kept", "send-now", "talk", "native-talk", "direct-talk", "native-direct-talk", "unbound-talk", "native-unbound-talk", "channel-drift", "focus", "pi", "pi-channel"} {
+	for _, resume := range []string{"run", "resume", "resume detached", "new", "kept", "send-now", "talk", "native-talk", "direct-talk", "native-direct-talk", "unbound-talk", "native-unbound-talk", "channel-drift", "focus", "pi", "pi-channel"} {
 		t.Run(resume, func(t *testing.T) {
 			verifyPTYReentry(t, resume)
 		})
@@ -184,8 +184,18 @@ func verifyPTYReentry(t *testing.T, launch string) {
 		}
 		reentry = []string{"run", "--host", "pty", "--channel", "--save", "--", "Member", provider}
 	}
-	if launch == "resume" || launch == "new" {
+	if launch == "resume" || launch == "resume detached" || launch == "new" {
 		identity := privatePTYResumeIdentity(t, ctx, root, session)
+		if launch == "resume detached" {
+			tmux, err := exec.LookPath("tmux")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(tmux, filepath.Join(world, "tmux")); err != nil {
+				t.Fatal(err)
+			}
+			seedUnmarkedPriorForPTYResume(t, ctx, root, identity)
+		}
 		reentry = []string{"resume", "--host", "pty"}
 		if launch == "new" {
 			reentry = append(reentry, "--new")
@@ -283,7 +293,7 @@ func verifyPTYReentry(t *testing.T, launch string) {
 		if boundSession == nil {
 			t.Fatal("the Pi channel launch admitted no provider session")
 		}
-	case "resume":
+	case "resume", "resume detached":
 		if boundSession == nil || *boundSession != session {
 			t.Fatalf("resume bound session %v, want %s", boundSession, session)
 		}
@@ -768,6 +778,40 @@ func verifyPTYChannelRefresh(t *testing.T, ctx context.Context, root home.Root, 
 		result, err := service.Result(ctx, prepared.RequestID)
 		return err == nil && result.Final != nil && result.Final.Body == "ack: "+message, err
 	})
+}
+
+func seedUnmarkedPriorForPTYResume(t *testing.T, ctx context.Context, root home.Root, identity core.IdentityID) {
+	t.Helper()
+	server := tmuxtest.Start(t)
+	client, err := newTmuxClient()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := client.EnsureServerID(ctx, server.Socket); err != nil {
+		t.Fatal(err)
+	}
+	ref := ports.PaneRef{Server: server.Socket, PaneID: strings.TrimSpace(server.Run("display-message", "-p", "#{pane_id}"))}
+	probe, err := client.ProbeBinding(ctx, ref)
+	if err != nil || len(probe.Panes) != 1 || probe.Panes[0].Incarnation == nil || probe.Panes[0].Marker != nil {
+		t.Fatalf("unmarked private prior pane: %+v, %v", probe, err)
+	}
+	db, err := sql.Open("sqlite", root.Database)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	pane := probe.Panes[0]
+	if _, err := db.ExecContext(ctx, `INSERT INTO bindings(id,identity_id,transport,pane_id,server_id,socket_path,server_pid,server_start_time,
+		pane_pid,pane_incarnation,bound_at,last_verified_at)
+		VALUES ('44444444-4444-4444-8444-444444444444',?,'tmux',?,?,?,?,?,?,?,'2100','2100')`,
+		identity, pane.ID, probe.Server.ID, probe.Server.Socket, probe.Server.PID, probe.Server.StartTime, pane.PID, *pane.Incarnation); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.ExecContext(ctx, `CREATE TRIGGER require_reconciled_prior BEFORE INSERT ON binding_reservations
+		WHEN NEW.old_binding_id IS NOT NULL OR EXISTS(SELECT 1 FROM bindings WHERE identity_id=NEW.identity_id)
+		BEGIN SELECT RAISE(ABORT,'old attachment survived until reserve'); END`); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func privatePTYResumeIdentity(t *testing.T, ctx context.Context, root home.Root, session string) core.IdentityID {

@@ -138,6 +138,7 @@ func (app application) runResume(ctx context.Context, root home.Root, inv invoca
 		return fail(failure)
 	}
 	plan.closeStore = closeStore
+	bindings.root = root
 	var entry bindingEntry
 	if member == nil {
 		entry, failure = bindings.bindExactResume(ctx, claim, plan)

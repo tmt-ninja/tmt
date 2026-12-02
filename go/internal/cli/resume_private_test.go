@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -187,5 +188,176 @@ IFS= read -r ignored`, "fixture", binary, string(identity), statusPath, diagnost
 	if ended == nil || ended.PriorBinding == nil || ended.Selected == nil || ended.Selected.ProviderSession != session ||
 		ended.PriorBinding.ID != active.ID || ended.PriorBinding.Session.RuntimeState != "ended" {
 		t.Fatalf("resume did not preserve session and settle recorded foreground: %+v", ended)
+	}
+}
+
+// Native run_bound calls bind_existing_identity after the resume preflights.
+// A refused destination therefore leaves the prior touch or detach committed.
+func TestExactResumeReconcilesPriorBindingMatchesNative(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 90*time.Second)
+	defer cancel()
+	bin := t.TempDir()
+	launcher := filepath.Join(bin, flavor.Binary)
+	buildPrivateFixture(t, ctx, launcher, "../../cmd/tmt-go")
+	fake := filepath.Join(bin, "codex")
+	if err := os.WriteFile(fake, []byte(`#!/bin/sh
+if [ "$1" = --version ]; then printf 'codex-cli 0.160.0\n'; exit 0; fi
+verb=$1
+shift
+previous=
+last=
+for argument do previous=$last; last=$argument; done
+printf '%s %s %s\n' "$verb" "$previous" "$last" >> "$TMT_GO_RESUME_ARGV"
+`), 0700); err != nil {
+		t.Fatal(err)
+	}
+
+	native := os.Getenv("TMT_GO_PARITY_NATIVE")
+	for _, runtime := range []struct{ name, executable string }{{"Go", launcher}, {"Rust", native}} {
+		t.Run(runtime.name, func(t *testing.T) {
+			if runtime.name == "Rust" && (!flavor.NativeCompatible || native == "") {
+				t.Skip("nativecompat and configured native oracle required")
+			}
+			for _, scenario := range []string{"active", "lost", "marker mismatch", "unknown", "accepted retry"} {
+				t.Run(scenario, func(t *testing.T) {
+					checkExactResumePriorBinding(t, ctx, runtime.executable, bin, scenario)
+				})
+			}
+		})
+	}
+}
+
+func checkExactResumePriorBinding(t *testing.T, ctx context.Context, executable, bin, scenario string) {
+	t.Helper()
+	server := tmuxtest.Start(t)
+	world := t.TempDir()
+	root := storagetest.Seed(t, filepath.Join(world, "state"))
+	host, err := newTmuxClient()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := host.EnsureServerID(ctx, server.Socket); err != nil {
+		t.Fatal(err)
+	}
+	db, err := sql.Open("sqlite", root.Database)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	write := func(query string, args ...any) {
+		t.Helper()
+		if _, err := db.ExecContext(ctx, query, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	read := func(query string, args ...any) string {
+		t.Helper()
+		var value string
+		if err := db.QueryRowContext(ctx, query, args...).Scan(&value); err != nil {
+			t.Fatal(err)
+		}
+		return value
+	}
+
+	const session = "ed3e0815-19b0-468f-897d-c4217150d2df"
+	worker := core.Identity{ID: "11111111-1111-4111-8111-111111111111", Name: "Worker", CanonicalName: "worker", Lifetime: core.LifetimeSaved}
+	other := core.Identity{ID: "22222222-2222-4222-8222-222222222222", Name: "Other", CanonicalName: "other", Lifetime: core.LifetimeSaved}
+	store, err := storage.Open(ctx, root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = store.Write(ctx, func(tx ports.StoreTx) error {
+		if err := tx.Identities().Insert(worker, 1000); err != nil {
+			return err
+		}
+		return tx.Identities().Insert(other, 1000)
+	})
+	closed := store.Close()
+	if err != nil || closed != nil {
+		t.Fatalf("seed identities: %v, close: %v", err, closed)
+	}
+	write(`INSERT INTO identity_session_preferences
+		(identity_id,preferred_harness,remembered_harness,runtime_mode,provider_session_id,stale_at_ms)
+		VALUES(?,'codex','codex','embedded',?,2000)`, worker.ID, session)
+
+	statusPath, argvPath := filepath.Join(world, "status"), filepath.Join(world, "argv")
+	env := append(tmuxtest.GuardEnv(), "HOME="+world, flavor.EnvHome+"="+root.Dir,
+		"PATH="+bin+":"+clitest.ToolPath, "CODEX_HOME="+filepath.Join(world, "codex-home"),
+		"TMT_GO_RESUME_ARGV="+argvPath)
+	destination, err := host.Launch(ctx, ports.LaunchSpec{Server: server.Socket, Session: "t", Window: "resume-destination", Dir: world,
+		Command: ports.ProcessSpec{Path: "/bin/sh", Args: []string{"-c", `
+PATH="$4"; export PATH
+[ "$(command -v codex)" = "$5" ] || exit 97
+IFS= read -r gate || exit
+"$1" resume --retry -- Worker > "$3" 2>&1
+printf '%s\n' "$?" > "$2.tmp" && /bin/mv "$2.tmp" "$2"
+IFS= read -r keep
+`, "fixture", executable, statusPath, statusPath + ".output", bin + ":" + clitest.ToolPath, filepath.Join(bin, "codex")},
+			Env: clitest.RequireEnvironment(t, env)}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	previous := ports.PaneRef{Server: server.Socket, PaneID: strings.TrimSpace(server.Run("new-window", "-d", "-P", "-F", "#{pane_id}", "-t", "t:", "/bin/cat"))}
+	seedBinding := func(ref ports.PaneRef, id core.BindingID, identity core.Identity, publish, unknown bool) {
+		t.Helper()
+		probe, err := host.ProbeBinding(ctx, ref)
+		if err != nil || len(probe.Panes) != 1 || probe.Panes[0].Incarnation == nil {
+			t.Fatalf("private binding probe: %+v: %v", probe, err)
+		}
+		pane := probe.Panes[0]
+		binding := core.Binding{ID: id, IdentityID: identity.ID, Server: probe.Server, PaneID: pane.ID, PanePID: pane.PID, PaneIncarnation: pane.Incarnation}
+		if publish {
+			if ok, err := host.PublishBinding(ctx, binding, identity); err != nil || !ok {
+				t.Fatalf("publish private marker = %t, %v", ok, err)
+			}
+		}
+		if unknown {
+			binding.Server.ID = "33333333-3333-4333-8333-333333333333"
+		}
+		write(`INSERT INTO bindings(id,identity_id,transport,pane_id,server_id,socket_path,server_pid,server_start_time,
+			pane_pid,pane_incarnation,bound_at,last_verified_at) VALUES (?,?,'tmux',?,?,?,?,?,?,?,'2100','2100')`,
+			binding.ID, identity.ID, binding.PaneID, binding.Server.ID, binding.Server.Socket, binding.Server.PID,
+			binding.Server.StartTime, binding.PanePID, *binding.PaneIncarnation)
+	}
+	const old = core.BindingID("44444444-4444-4444-8444-444444444444")
+	seedBinding(previous, old, worker, scenario == "active", scenario == "unknown")
+	if scenario == "lost" || scenario == "accepted retry" {
+		server.Run("kill-pane", "-t", previous.PaneID)
+	}
+	if scenario != "accepted retry" {
+		seedBinding(destination, "55555555-5555-4555-8555-555555555555", other, true, false)
+	}
+	server.Run("send-keys", "-t", destination.PaneID, "Enter")
+	var status string
+	waitForPrivateFake(t, ctx, func() (bool, error) {
+		data, err := os.ReadFile(statusPath)
+		if os.IsNotExist(err) {
+			return false, nil
+		}
+		status = strings.TrimSpace(string(data))
+		return err == nil, err
+	})
+	argv, argvErr := os.ReadFile(argvPath)
+	if scenario == "accepted retry" {
+		if status != "0" || argvErr != nil || string(argv) != "resume "+session+" --no-daemon\n" ||
+			read("SELECT pane_id FROM bindings WHERE identity_id=?", worker.ID) != destination.PaneID {
+			output, _ := os.ReadFile(statusPath + ".output")
+			t.Fatalf("exact retry: status=%q, argv=%q (%v), output=%q", status, argv, argvErr, output)
+		}
+	} else {
+		if status == "0" || !os.IsNotExist(argvErr) {
+			t.Fatalf("refused destination launched provider: status=%q, argv=%q (%v)", status, argv, argvErr)
+		}
+		want := map[string]string{"active": "touched", "lost": "detached", "marker mismatch": "detached", "unknown": "unchanged"}[scenario]
+		got := read(`SELECT COALESCE((SELECT CASE WHEN last_verified_at='2100' THEN 'unchanged' ELSE 'touched' END
+			FROM bindings WHERE id=?),'detached')`, old)
+		if got != want || read("SELECT count(*) FROM bindings WHERE identity_id=?", other.ID) != "1" {
+			output, _ := os.ReadFile(statusPath + ".output")
+			t.Fatalf("old binding = %q, want %q, status=%q, output=%q", got, want, status, output)
+		}
+	}
+	if read("SELECT provider_session_id FROM identity_session_preferences WHERE identity_id=?", worker.ID) != session ||
+		read("SELECT count(*) FROM binding_reservations") != "0" {
+		t.Fatal("resume changed the selected session or leaked a reservation")
 	}
 }

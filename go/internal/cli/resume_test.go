@@ -217,6 +217,36 @@ func TestResumeUsesExactSnapshotThroughPrivateBinding(t *testing.T) {
 		len(launches) != 4 || launches[3].resume.ProviderSession != session {
 		t.Fatalf("nameless --forget did not take native's ordinary resume path: %+v, %q, %q", launches, out, diagnostic)
 	}
+	binder := newBindingCLI(store, nil)
+	for _, drift := range []struct{ name, update, undo string }{
+		{"binding", "UPDATE bindings SET pane_incarnation='replaced-pane'", "UPDATE bindings SET pane_incarnation=?"},
+		{"preferences", "UPDATE identity_session_preferences SET provider_session_id='changed-session'", "UPDATE identity_session_preferences SET provider_session_id=?"},
+	} {
+		t.Run("reconciliation refuses "+drift.name+" drift", func(t *testing.T) {
+			var snapshot *core.ResumeSnapshot
+			if err := store.Read(t.Context(), func(tx ports.StoreTx) error {
+				var err error
+				snapshot, err = tx.Bindings().ReadResume(id)
+				return err
+			}); err != nil || snapshot == nil || snapshot.PriorBinding == nil || snapshot.PriorBinding.PaneIncarnation == nil {
+				t.Fatalf("read attached resume: %+v, %v", snapshot, err)
+			}
+			change(drift.update)
+			restore := session
+			if drift.name == "binding" {
+				restore = *snapshot.PriorBinding.PaneIncarnation
+			}
+			defer change(drift.undo, restore)
+			selection := bindingSelection{id: id, resume: snapshot}
+			if next, err := binder.reconcilePriorBinding(t.Context(), selection, snapshot, core.EndpointProbe{State: core.EndpointProbeDead}); err == nil || next != nil {
+				t.Fatalf("stale proof reached detach: %+v, %v", next, err)
+			}
+			var kept string
+			if err := db.QueryRowContext(t.Context(), "SELECT id FROM bindings").Scan(&kept); err != nil || kept != string(snapshot.PriorBinding.ID) {
+				t.Fatalf("stale proof detached binding: %q, %v", kept, err)
+			}
+		})
+	}
 }
 
 func TestResumeAdmissionFailureReportsThatTheChildStarted(t *testing.T) {

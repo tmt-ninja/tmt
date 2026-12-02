@@ -2175,11 +2175,20 @@ remove or keep (lead final gap review).
   events that can reach it.
 - [ ] `CLI-29b2` follow-up: Pi starting hook (`bind_remembered`).
   Go still gives the unbound hint. Port the same boundary before rebind.
-- [ ] `CLI-29b2` follow-up: `resume` (`run_bound` → `bind_existing_identity`).
-  Go's tmux and PTY resume binders lack this separate write. Includes
-  retry, new, switch and move only when native falls through to
-  `bind_existing_identity` after selection and any stop. A completed
-  native move uses its own operation. Coordinate with GO1-15.
+- [x] `CLI-29b2` follow-up: ordinary `resume` and `--retry` on tmux and
+  PTY (`run_bound` → `bind_existing_identity`). Reconcile after the
+  existing preflights and before reservation. The writer verifies the
+  frozen identity, binding and resume fence, and only the successor
+  binding reaches reserve. `TestExactResumeReconcilesPriorBindingMatchesNative`
+  pins the active touch and lost or mismatched saved attachment detaches
+  surviving later refusal, unknown evidence, and one exact retry launch.
+  `TestResumeUsesExactSnapshotThroughPrivateBinding` pins binding and
+  preference drift. `TestPTYServeReentryConfirmsCommittedRuntime/resume_detached`
+  requires the exact prior binding to be detached before reservation.
+- [ ] `CLI-29b2` follow-up: `resume --new`, `--driver` and `--move` only where
+  native falls through to `bind_existing_identity` after selection and any
+  stop. A completed native move uses its own operation. Kept PTY relaunch
+  also retains its separate binding path. Coordinate with GO1-15.
 - [ ] `CLI-29b2` follow-up: named fresh `run` against an existing identity
   (`run_bound` → `bind_runtime_identity_with_creation`). Wire the Go
   tmux and PTY routes through the native pre-reservation observation.
