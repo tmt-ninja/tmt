@@ -61,7 +61,8 @@ func validLaunchIntent(in ports.LaunchIntent) bool {
 	// Native run_command/run.rs marks the exact resume pending for every
 	// resumed harness, Pi included (mark_resume_pending before the spawn).
 	validDriver := in.Driver.Valid() || in.Driver == piDriver ||
-		in.Driver == agyDriver && in.Resume == nil && (in.Expected.Server.Host == "tmux" || in.Expected.Server.Host == "pty")
+		in.Driver == agyDriver && (in.Expected.Server.Host == "tmux" ||
+			in.Resume == nil && in.Expected.Server.Host == "pty")
 	return validDriver && safeTime(in.Owner.PID) && validStart(in.Owner.StartIdentity) &&
 		safeTime(in.CreatedAtMs) && safeTime(in.ExpiresAtMs) && in.ExpiresAtMs > in.CreatedAtMs &&
 		in.ExpiresAtMs-in.CreatedAtMs <= launchMaximumLeaseMs
@@ -298,6 +299,10 @@ func (r bindingRows) reselectResumeDriver(intent ports.LaunchIntent, original st
 func validLaunchChannel(admission ports.LaunchAdmission) bool {
 	lease := admission.LeaseSession
 	if admission.Intent.Driver == agyDriver {
+		if resume := admission.Intent.Resume; resume != nil {
+			return lease == "" && !admission.AlreadyExited && (resume.Channel == nil || !*resume.Channel) &&
+				(admission.Channel == nil || !*admission.Channel && resume.Channel != nil)
+		}
 		return lease == "" && admission.Channel != nil && !*admission.Channel
 	}
 	if admission.Intent.Driver == piDriver {
@@ -393,6 +398,9 @@ func (r bindingRows) settleProviderLaunchIntent(binding core.BindingID, owner co
 }
 
 func matchesPendingLaunch(stored storedLaunchIntent, runtime core.ProcessIncarnation) bool {
+	if stored.driver == agyDriver {
+		return matchesAgyPending(stored, runtime)
+	}
 	if stored.mode == nil || (stored.driver != core.DriverClaude || *stored.mode == "") &&
 		(stored.driver != core.DriverCodex || *stored.mode != string(core.ResumeRuntimeEmbedded)) {
 		return false

@@ -345,6 +345,49 @@ func TestHookLaunchResumePassesFenceAndPreservesTypedFailures(t *testing.T) {
 	}
 }
 
+func TestAgyResumeCoordinatorRefusesUnqualifiedExpectations(t *testing.T) {
+	root := home.Root{Dir: t.TempDir()}
+	executable := filepath.Join(root.Dir, flavor.Binary)
+	if err := os.WriteFile(executable, []byte("#!/bin/sh\nexit 0\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name, host string
+		edit       func(*core.ResumeExpectation)
+	}{
+		{name: "built-in", host: "pty"},
+		{name: "external", host: "fixture"},
+		{name: "wrong identity", edit: func(e *core.ResumeExpectation) { e.IdentityID = "other" }},
+		{name: "wrong driver", edit: func(e *core.ResumeExpectation) { e.Driver = core.DriverCodex }},
+		{name: "alias", edit: func(e *core.ResumeExpectation) { e.ProviderSession = "latest" }},
+		{name: "already pending", edit: func(e *core.ResumeExpectation) { e.PendingAtMs = new(uint64(1)) }},
+		{name: "existing admission fence", edit: func(e *core.ResumeExpectation) { e.AdmissionFence = &core.ResumeFence{} }},
+		{name: "channel requested", edit: func(e *core.ResumeExpectation) { e.Channel = new(true) }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			binding := core.Binding{ID: "binding", IdentityID: "identity", PaneIncarnation: new(hookStart)}
+			binding.Server.Host = "tmux"
+			if tc.host != "" {
+				binding.Server.Host = tc.host
+			}
+			expectation := core.ResumeExpectation{IdentityID: binding.IdentityID, Driver: core.DriverAgy,
+				ProviderSession: "11111111-1111-4111-8111-111111111111"}
+			if tc.edit != nil {
+				tc.edit(&expectation)
+			}
+			store := &fakeHookLaunchStore{repo: fakeHookLaunchRepo{accept: true}}
+			c := hookLaunchCoordinator{store: store, now: func() time.Time { return time.UnixMilli(100) }}
+			owner := core.ProcessIncarnation{PID: 52, StartIdentity: hookStart}
+			command, intent, installed, err := c.prepare(t.Context(), root, binding, core.DriverAgy,
+				ports.ProcessSpec{Path: "/bin/sh"}, owner, executable, true, &expectation)
+			if err == nil || command.Path != "" || intent != nil || installed ||
+				len(store.repo.creates) != 0 || len(store.repo.begins) != 0 {
+				t.Fatalf("unqualified Agy resume reached preparation: %+v, %+v, %t, %v", command, intent, installed, err)
+			}
+		})
+	}
+}
+
 func TestExactResumeExitUsesTheReapedProcessStatus(t *testing.T) {
 	for _, tc := range []struct {
 		command string

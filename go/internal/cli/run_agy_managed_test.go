@@ -2532,6 +2532,220 @@ func checkManagedAgyLaunches(t *testing.T, scenarios []string) {
 	}
 }
 
+func TestManagedAgyExactResumeMatchesNative(t *testing.T) {
+	world := t.TempDir()
+	ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
+	defer cancel()
+	fake, goBinary := filepath.Join(world, "agy"), filepath.Join(world, flavor.Binary)
+	buildPrivateFixture(t, ctx, fake, "../../test/fixtures/fakeprovider")
+	buildPrivateFixture(t, ctx, goBinary, "../../cmd/tmt-go")
+	native := os.Getenv("TMT_GO_PARITY_NATIVE")
+	for _, stage := range []string{"startup", "adopt-first", "quit", "explicit plain", "resume-exit-31", "hooked-exit-31"} {
+		t.Run(stage, func(t *testing.T) {
+			var goRows string
+			t.Run("Go", func(t *testing.T) { goRows = managedAgyExactResume(t, ctx, world, goBinary, stage) })
+			t.Run("Rust", func(t *testing.T) {
+				if !flavor.NativeCompatible || native == "" {
+					t.Skip("nativecompat and configured native oracle required")
+				}
+				if rows := managedAgyExactResume(t, ctx, world, native, stage); goRows != "" && rows != goRows {
+					t.Fatalf("managed resume rows differ\nGo:\n%s\nRust:\n%s", goRows, rows)
+				}
+			})
+		})
+	}
+}
+
+func managedAgyExactResume(t *testing.T, ctx context.Context, bin, executable, stage string) string {
+	t.Helper()
+	const session = "11111111-1111-4111-8111-111111111111"
+	const member = core.IdentityID("22222222-2222-4222-8222-222222222222")
+	private := t.TempDir()
+	root := storagetest.Seed(t, filepath.Join(private, "state"))
+	store, err := storage.Open(ctx, root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Write(ctx, func(tx ports.StoreTx) error {
+		return tx.Identities().Insert(core.Identity{ID: member, Name: "Member", CanonicalName: "member", Lifetime: core.LifetimeSaved}, hookNowMs())
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
+	db, err := sql.Open("sqlite", root.Database)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	db.SetMaxOpenConns(1)
+	if _, err := db.ExecContext(ctx, "PRAGMA busy_timeout=5000"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.ExecContext(ctx, `INSERT INTO identity_session_preferences(
+		identity_id,preferred_harness,remembered_harness,runtime_mode,provider_session_id)
+		VALUES (?,'agy','agy','default',?)`, member, session); err != nil {
+		t.Fatal(err)
+	}
+	agyHome := filepath.Join(private, "agy-home")
+	logs := filepath.Join(agyHome, "brain", session, ".system_generated", "logs")
+	fixture := filepath.Join(private, "fixture")
+	for _, dir := range []string{logs, fixture} {
+		if err := os.MkdirAll(dir, 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(logs, "transcript.jsonl"), nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	hooks := installManagedAgyStopObserver(t, private, executable)
+	if stage == "hooked-exit-31" {
+		command := "'" + strings.ReplaceAll(executable, "'", "'\\''") + "' __hook agy"
+		document := fmt.Sprintf(`{"tmt":{"SessionStart":[{"type":"command","command":%q,"timeout":3}]}}`, command)
+		if err := os.WriteFile(hooks, []byte(document), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	server := tmuxtest.Start(t)
+	env := append(tmuxtest.GuardEnv(), "HOME="+filepath.Join(private, "home"),
+		"XDG_CONFIG_HOME="+filepath.Join(private, "config"), flavor.EnvHome+"="+root.Dir,
+		"PATH="+bin+":"+clitest.ToolPath)
+	status, diagnostics := filepath.Join(private, "status"), filepath.Join(private, "diagnostics")
+	channelOption, channelRow := "", "null"
+	if stage == "explicit plain" {
+		channelOption, channelRow = " --no-channel", "0"
+	}
+	script := "export TMT_GO_AGY_RECORD_ARGV=1 " + core.CommandWord("TMT_GO_AGY_DIGEST_FIXTURE="+fixture) +
+		" " + core.CommandWord("ANTIGRAVITY_APP_DATA_DIR="+agyHome) + " " + core.CommandWord("TMT_EXECUTABLE="+executable) +
+		"; /bin/stty -echo && " + core.CommandWord(executable) +
+		" resume --host tmux --model gemini-next" + channelOption + " -- Member 2>" + core.CommandWord(diagnostics) +
+		`; printf '%s\n' "$?" > ` + core.CommandWord(status+".tmp") +
+		" && /bin/mv " + core.CommandWord(status+".tmp") + " " + core.CommandWord(status)
+	options := append([]string{"new-window", "-d", "-t", "=t:", "-P", "-F", "#{pane_id}"}, clitest.PaneEnvironment(t, env)...)
+	pane := strings.TrimSpace(server.Run(append(options, "/bin/sh -c "+core.CommandWord(script))...))
+	send := func(stage string) {
+		t.Helper()
+		server.Run("send-keys", "-t", pane, "-l", stage)
+		server.Run("send-keys", "-t", pane, "Enter")
+	}
+	t.Cleanup(func() {
+		if t.Failed() {
+			raw, _ := os.ReadFile(diagnostics)
+			t.Logf("resume diagnostics: %s", raw)
+		}
+		if _, err := os.Stat(status); err == nil {
+			return
+		}
+		if _, err := os.Stat(filepath.Join(fixture, "provider-ready")); err == nil {
+			send("quit")
+			waitPrivateLaunchSettled(t, status, root)
+		}
+	})
+	read := func(path string) string {
+		t.Helper()
+		var data []byte
+		waitForPrivateFake(t, ctx, func() (bool, error) {
+			var err error
+			data, err = os.ReadFile(path)
+			if os.IsNotExist(err) {
+				if result, e := os.ReadFile(status); e == nil && path != status {
+					return false, fmt.Errorf("resume exited before %s: %s", filepath.Base(path), result)
+				}
+				return false, nil
+			}
+			return err == nil, err
+		})
+		return strings.TrimSpace(string(data))
+	}
+	pid := read(filepath.Join(fixture, "provider-ready"))
+	var argv []string
+	if err := json.Unmarshal([]byte(read(filepath.Join(fixture, "argv"))), &argv); err != nil || len(argv) == 0 {
+		t.Fatalf("Agy resume argv = %q: %v", argv, err)
+	}
+	if want := []string{"--conversation", session, "--model", "gemini-next", "--add-dir", root.Dir}; filepath.Base(argv[0]) != "agy" || !reflect.DeepEqual(argv[1:], want) {
+		t.Fatalf("Agy resume argv = %q, want %q", argv, want)
+	}
+	row := func() (string, error) {
+		var out string
+		err := db.QueryRowContext(ctx, `SELECT json_array(b.runtime_state,b.last_transition,b.observed_provider_session_id,
+			b.runtime_pid=?,b.launch_owner_pid IS NOT NULL,p.preferred_harness,p.channel,p.remembered_harness,
+			p.runtime_mode,p.provider_session_id,p.resume_pending_at_ms IS NOT NULL,p.stale_at_ms IS NOT NULL,
+			json_extract(p.driver_state,'$.observed.model'),l.status,l.provider_transition,l.provider_session)
+			FROM bindings b JOIN identity_session_preferences p ON p.identity_id=b.identity_id
+			JOIN launch_observations l ON l.binding_id=b.id AND l.owner_pid=b.launch_owner_pid AND l.owner_start=b.launch_owner_start_identity
+			WHERE b.identity_id=?`, pid, member).Scan(&out)
+		return out, err
+	}
+	snapshot := func() string {
+		t.Helper()
+		var out string
+		waitForPrivateFake(t, ctx, func() (bool, error) {
+			var err error
+			out, err = row()
+			if err == sql.ErrNoRows {
+				return false, nil
+			}
+			return err == nil, err
+		})
+		return out
+	}
+	expected := func(runtime, transition, model, intent string, pending, stale int) string {
+		return fmt.Sprintf(`[%q,%q,%q,1,1,"agy",%s,"agy","default",%q,%d,%d,%s,%q,null,null]`,
+			runtime, transition, session, channelRow, session, pending, stale, model, intent)
+	}
+	before := snapshot()
+	if want := expected("running", "resumed", "null", "admitted", 1, 0); before != want {
+		t.Fatalf("foreground admission = %s, want %s", before, want)
+	}
+	fingerprint := func() string {
+		t.Helper()
+		var hash string
+		if err := db.QueryRowContext(ctx, `SELECT l.preferences_fingerprint FROM launch_observations l
+			JOIN bindings b ON b.id=l.binding_id AND b.launch_owner_pid=l.owner_pid AND b.launch_owner_start_identity=l.owner_start
+			WHERE b.identity_id=?`, member).Scan(&hash); err != nil || len(hash) != 64 {
+			t.Fatalf("launch preferences fingerprint = %q: %v", hash, err)
+		}
+		return hash
+	}
+	admittedHash := fingerprint()
+	var learned string
+	model := "null"
+	stale, wantExit := 0, "0"
+	switch stage {
+	case "startup", "adopt-first":
+		send(stage)
+		read(filepath.Join(fixture, stage))
+		learned = snapshot()
+		model = `"gemini-2.5-pro-high"`
+		transition, pending := "resumed", 1
+		if stage == "startup" {
+			transition, pending = "started", 0
+		}
+		if want := expected("running", transition, model, "admitted", pending, 0); learned != want {
+			t.Fatalf("startup learning = %s, want %s", learned, want)
+		}
+		if fingerprint() != admittedHash {
+			t.Fatal("startup or model observation changed the stored launch fingerprint")
+		}
+		send("quit")
+	case "quit", "explicit plain":
+		send("quit")
+	default:
+		wantExit = "31"
+		if stage == "hooked-exit-31" {
+			stale = 1
+		}
+		send("resume-exit-31")
+	}
+	exit := read(status)
+	after := snapshot()
+	if want := expected("ended", "ended", model, "settled", 0, stale); exit != wantExit || after != want {
+		t.Fatalf("exit %s, ended rows %s, want %s and %s", exit, after, wantExit, want)
+	}
+	return before + "\n" + learned + "\n" + after + "\n" + exit
+}
+
 func managedAgyLaunch(t *testing.T, ctx context.Context, world, executable, rootKey, scope, fake, scenario string) string {
 	t.Helper()
 	private := t.TempDir()

@@ -181,15 +181,21 @@ func matchesAgyPending(intent storedLaunchIntent, child core.ProcessIncarnation)
 // Native admit_foreground keeps an intent live when the running child has
 // not reported a session yet. An already reaped launch cannot learn pending data.
 func (r bindingRows) admitPlainAgy(admission ports.LaunchAdmission, binding core.Binding, stored storedLaunchIntent) (*core.Binding, error) {
-	child, owner := admission.Runtime, admission.Intent.Owner
+	intent := admission.Intent
+	child, owner := admission.Runtime, intent.Owner
 	if child.PID == owner.PID || child.PID == binding.PanePID {
 		return nil, nil
 	}
-	if stored.status == "pending" && (!matchesAgyPending(stored, child) || *stored.observedAt > admission.ObservedAtMs) {
+	pending, resume := stored.status == "pending", intent.Resume
+	if pending && (!matchesAgyPending(stored, child) || *stored.observedAt > admission.ObservedAtMs ||
+		resume != nil && *stored.session != resume.ProviderSession) {
 		ok, err := r.settleProviderLaunchIntent(binding.ID, owner, "settled", new("storage"), new("conflict"))
 		return nil, requiredMutation(ok, err, "Antigravity intent changed during foreground conflict")
 	}
 	state, transition, session := "running", "started", stored.session
+	if resume != nil {
+		transition, session = "resumed", &resume.ProviderSession
+	}
 	if admission.AlreadyExited {
 		state, transition, session = "ended", "ended", nil
 	}
@@ -211,6 +217,10 @@ func (r bindingRows) admitPlainAgy(admission ports.LaunchAdmission, binding core
 		}
 	}
 	switch {
+	case resume != nil:
+		if err := r.admitAgyResume(admission, binding, stored, pending); err != nil {
+			return nil, err
+		}
 	case admission.AlreadyExited:
 		if err := r.selectRememberedDriver(binding.IdentityID, agyDriver, admission.Channel); err != nil {
 			return nil, err
@@ -236,4 +246,46 @@ func (r bindingRows) admitPlainAgy(admission ports.LaunchAdmission, binding core
 		}
 	}
 	return r.FindByIdentity(binding.IdentityID)
+}
+
+// Native admit_foreground admits the retained resumed key before SessionStart
+// confirms it. Only a pending startup observation can clear pending here.
+func (r bindingRows) admitAgyResume(admission ports.LaunchAdmission, binding core.Binding, stored storedLaunchIntent, pending bool) error {
+	intent := admission.Intent
+	if pending {
+		if err := r.rememberLaunch(binding.IdentityID, agyDriver, stored); err != nil {
+			return err
+		}
+		// Native admission.rs records an explicit channel choice after
+		// learning staged startup, without advancing the settled hash.
+		if admission.Channel != nil {
+			if err := r.selectRememberedDriver(binding.IdentityID, agyDriver, admission.Channel); err != nil {
+				return err
+			}
+		}
+	} else {
+		var digest string
+		var err error
+		if admission.Channel != nil {
+			digest, err = r.selectLaunchChannel(binding, intent, *admission.Channel)
+		} else {
+			digest, err = r.reselectResumeDriver(intent, stored.digest)
+		}
+		if err != nil {
+			return err
+		}
+		if digest != stored.digest {
+			ok, err := affectedOne(r.exec(`UPDATE launch_observations SET preferences_fingerprint=?
+				WHERE binding_id=? AND owner_pid=? AND owner_start=? AND preferences_fingerprint=?`,
+				digest, binding.ID, intent.Owner.PID, intent.Owner.StartIdentity, stored.digest))
+			if err := requiredMutation(ok, err, "Antigravity resume preferences changed during admission"); err != nil {
+				return err
+			}
+		}
+	}
+	ok, err := r.settleProviderLaunchIntent(binding.ID, intent.Owner, "admitted", nil, nil)
+	if err := requiredMutation(ok, err, "Antigravity resume intent changed during foreground admission"); err != nil {
+		return err
+	}
+	return r.AssociateLaunchPreset(binding.IdentityID, binding.ID, intent.Owner, &intent.Resume.ProviderSession)
 }

@@ -26,11 +26,12 @@ import (
 )
 
 func TestResumeForegroundUsesSavedCodexSession(t *testing.T) {
-	t.Run("direct", func(t *testing.T) { testResumeForeground(t, false) })
-	t.Run("saved exec wrapper", func(t *testing.T) { testResumeForeground(t, true) })
+	t.Run("direct", func(t *testing.T) { testResumeForeground(t, false, false) })
+	t.Run("saved exec wrapper", func(t *testing.T) { testResumeForeground(t, true, false) })
+	t.Run("unrecognized saved child", func(t *testing.T) { testResumeForeground(t, true, true) })
 }
 
-func testResumeForeground(t *testing.T, replay bool) {
+func testResumeForeground(t *testing.T, replay, refuseNonProvider bool) {
 	server := tmuxtest.Start(t)
 	world := t.TempDir()
 	root := storagetest.Seed(t, filepath.Join(world, "state"))
@@ -84,8 +85,13 @@ func testResumeForeground(t *testing.T, replay bool) {
 		wrapper := filepath.Join(world, "saved-wrapper")
 		// The saved launcher can only execute the exact Go fixture built
 		// above. It never resolves a provider through the host PATH.
-		script := "#!/bin/sh\nprintf '%s\\n' \"$@\" > " + core.CommandWord(wrapperRecord) +
-			" || exit\nexec " + core.CommandWord(fake) + " \"$@\"\n"
+		script := "#!/bin/sh\nprintf '%s\\n' \"$@\" > " + core.CommandWord(wrapperRecord) + " || exit\n"
+		if refuseNonProvider {
+			// Stay a directly owned shell without becoming a Codex child.
+			script += "IFS= read -r ignored\n"
+		} else {
+			script += "exec " + core.CommandWord(fake) + " \"$@\"\n"
+		}
 		if err := os.WriteFile(wrapper, []byte(script), 0700); err != nil {
 			t.Fatal(err)
 		}
@@ -133,6 +139,28 @@ IFS= read -r ignored`, "fixture", binary, string(identity), statusPath, diagnost
 			Env: clitest.RequireEnvironment(t, append(tmuxtest.GuardEnv(), "HOME="+world, home.EnvHome+"="+root.Dir, "PATH="+fakeBin+":/usr/bin:/bin"))}})
 	if err != nil {
 		t.Fatal(err)
+	}
+	if refuseNonProvider {
+		waitForPrivateFake(t, ctx, func() (bool, error) {
+			message, err := os.ReadFile(diagnostics)
+			if os.IsNotExist(err) {
+				return false, nil
+			}
+			return strings.Contains(string(message), "runtime ownership could not be recorded"), err
+		})
+		if err := store.Read(ctx, func(tx ports.StoreTx) error {
+			snapshot, err := tx.Bindings().ReadResume(identity)
+			if err == nil && (snapshot == nil || snapshot.PriorBinding == nil ||
+				snapshot.PriorBinding.Session.RuntimeState == "running") {
+				t.Fatalf("Codex accepted the generic owned shell: %+v", snapshot)
+			}
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		server.Run("send-keys", "-t", pane.PaneID, "Enter")
+		waitPrivateLaunchSettled(t, statusPath, root)
+		return
 	}
 	var active core.Binding
 	waitForPrivateFake(t, ctx, func() (bool, error) {

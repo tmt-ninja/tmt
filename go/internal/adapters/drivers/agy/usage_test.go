@@ -90,7 +90,7 @@ func TestAgyUsageNeedsExactOwnedStop(t *testing.T) {
 		{`{"tmt":{"Stop":[` + stop + "," + stop + `]}}`, false},
 		{`{"tmt":{"Stop":[` + strings.Replace(stop, `"timeout":3`, `"timeout":4`, 1) + `]}}`, false},
 	} {
-		if got := ownedAgyStopDocument([]byte(tc.record)); got != tc.owned {
+		if got := ownedAgyHookDocument([]byte(tc.record), "Stop"); got != tc.owned {
 			t.Fatalf("owned Stop = %v, want %v for %s", got, tc.owned, tc.record)
 		}
 	}

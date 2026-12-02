@@ -14,6 +14,8 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/drivers"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/drivers/agy"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/drivers/claude"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/drivers/codex"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/pty"
@@ -579,6 +581,49 @@ func prepareExactResume(ctx context.Context, root home.Root, inv invocation, sna
 		if err != nil {
 			return runPlan{}, bindingFailure("LAUNCH_FAILED", "Could not start the requested command.", 1)
 		}
+	}
+	if session.Driver == core.DriverAgy {
+		if inv.options["host"] == "pty" || inv.has("move") || inv.has("driver") {
+			return runPlan{}, resumeConflict()
+		}
+		model, effort := resumeSettings(inv, snapshot, "agy")
+		if effort != "" {
+			return runPlan{}, bindingFailure("RESUME_SETTINGS_INVALID", "The driver cannot replay the selected launch settings.", 1)
+		}
+		requested := requestedChannelMode(inv)
+		var remembered *bool
+		if snapshot.PreferredDriver != nil && *snapshot.PreferredDriver == session.Driver {
+			remembered = session.Channel
+		}
+		if resumeChannelMode(requested, true, remembered) == channelRequired {
+			settings, err := loadSettings(root)
+			if err != nil {
+				return runPlan{}, talkConfigFailure()
+			}
+			if settings["experimental.channel"].value == true {
+				warnUnassociatedResume(stderr, snapshot)
+				return runPlan{}, bindingFailure("CHANNEL_UNSUPPORTED", "This command has no message channel support.", 1)
+			}
+			if requested == channelRequired {
+				return runPlan{}, bindingFailure("CHANNEL_DISABLED", "Message channels require experimental.channel=true.", 1)
+			}
+		}
+		launch := ports.AgentLaunch{Identity: snapshot.Identity.ID, Name: snapshot.Identity.Name, Dir: dir, HomeDir: root.Dir}
+		args := agy.WithLaunchModel([]string{"--conversation", session.ProviderSession}, model)
+		command, err := drivers.Command("agy", executable, launch, args)
+		if err != nil {
+			return runPlan{}, bindingFailure("RUNTIME_ERROR", "Could not prepare runtime resume.", 1)
+		}
+		if preset := snapshot.ReplayPreset; preset != nil {
+			command.Env = resumeEnvironment(command.Env, preset.Env)
+		}
+		warnUnassociatedResume(stderr, snapshot)
+		choice := resumeChannelChoice(inv, false)
+		selected.Channel = choice
+		return runPlan{binding: bindingSelection{id: snapshot.Identity.ID, resume: snapshot, resumePlan: selected},
+			provider: "agy", command: command, channelChoice: choice,
+			resume: &core.ResumeExpectation{IdentityID: snapshot.Identity.ID, Driver: session.Driver,
+				ProviderSession: session.ProviderSession, Fence: snapshot.Fence, ResumePlan: selected}}, nil
 	}
 	if session.Driver == "pi" {
 		return preparePiResume(ctx, root, inv, snapshot, selected, executable, dir, stderr)

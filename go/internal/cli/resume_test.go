@@ -429,6 +429,48 @@ func TestResumeForgetStorageDenialLeavesDatabaseBytes(t *testing.T) {
 	}
 }
 
+func TestPrepareAgyResumeReplaysModelAndRefusesUnsupportedSettings(t *testing.T) {
+	world := t.TempDir()
+	t.Chdir(world)
+	root := home.Root{Dir: world, Config: filepath.Join(world, "config.json")}
+	fake := filepath.Join(world, "agy")
+	if err := os.WriteFile(fake, []byte("#!/bin/sh\nexit 99\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	const session = "11111111-1111-4111-8111-111111111111"
+	driver := core.DriverAgy
+	snapshot := core.ResumeSnapshot{
+		Selected:        &core.ResumeSession{Driver: driver, ProviderSession: session, Mode: "default", Channel: new(true)},
+		PreferredDriver: &driver, ResumeModel: new("observed"),
+		ReplayPreset: &core.ResumeLaunchPreset{Executable: fake, Model: new("saved"), Associated: true},
+	}
+	prepare := func(options map[string]string, model, code string) {
+		t.Helper()
+		plan, failure := prepareExactResume(t.Context(), root, invocation{options: options}, &snapshot, core.ResumePlan{}, io.Discard)
+		if code != "" {
+			if failure == nil || failure.Code != code || plan.command.Path != "" {
+				t.Fatalf("prepare %v = %+v and %v, want %s", options, plan.command, failure, code)
+			}
+			return
+		}
+		want := []string{"--conversation", session, "--model", model}
+		if failure != nil || plan.command.Path != fake || !slices.Equal(plan.command.Args, want) ||
+			plan.resume == nil || plan.resume.ProviderSession != session {
+			t.Fatalf("prepare %v = %+v and %v, want %q", options, plan, failure, want)
+		}
+	}
+	prepare(nil, "observed", "")
+	prepare(map[string]string{"model": "explicit"}, "explicit", "")
+	prepare(map[string]string{"effort": "high"}, "", "RESUME_SETTINGS_INVALID")
+	prepare(map[string]string{"channel": ""}, "", "CHANNEL_DISABLED")
+	if err := os.WriteFile(root.Config, []byte(`{"experimental":{"channel":true}}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	prepare(nil, "", "CHANNEL_UNSUPPORTED")
+	prepare(map[string]string{"channel": ""}, "", "CHANNEL_UNSUPPORTED")
+	prepare(map[string]string{"no-channel": ""}, "observed", "")
+}
+
 func TestResumePreparationReplaysSavedSettingsWithoutChangingParent(t *testing.T) {
 	bin := t.TempDir()
 	wrapper := filepath.Join(bin, "fixture-wrapper")

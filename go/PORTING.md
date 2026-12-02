@@ -2264,7 +2264,7 @@ remove or keep (lead final gap review).
   direct receipt. `TestAgyStopUsageMatchesNative` compares source and wake
   rows for baseline, append, missing counters, unreadable sources, opt-out,
   oversized coordinates, activity-only Stop, interrupt and selection drift.
-- [ ] `CLI-29d`. Agy remembered managed launch.
+- [x] `CLI-29d`. Plain tmux Agy remembered managed launch.
   The existing runtime presence probe now checks only the exact Agy UUID's
   `brain/<uuid>/.system_generated/logs/transcript.jsonl` using the injected
   `ANTIGRAVITY_APP_DATA_DIR` or native HOME fallback. It checks metadata and
@@ -2277,8 +2277,16 @@ remove or keep (lead final gap review).
   and `--extern tmt_adapters=<rlib> --extern tmt_core=<rlib>`. Set
   `TMT_GO_AGY_PRESENCE_ORACLE` to the peer's absolute path when testing
   `./internal/adapters/runtime`. The Go assertions run without the peer.
-  Next: coordinate explicit managed resume. The exact owned startup associates the preset
-  in the remembering transaction (native `provider_hook_command.rs:1798`).
+  Plain tmux resume uses native `AgyRuntime::resume` and
+  `AgyLifecycle::resume_settings` to resume exactly the retained UUID in
+  default mode with the replayed model. Native direct-child admission,
+  the owned SessionStart check and the exact pending settlement are
+  paired in `TestManagedAgyExactResumeMatchesNative`. An accepted
+  PreInvocation can advance model and activity without confirming the
+  resume or changing the persisted launch hash. Native exit still settles
+  that exact Agy generation, while before-admission and other drivers
+  keep the full fingerprint check. The exact owned startup associates the
+  preset in the remembering transaction (native `provider_hook_command.rs:1798`).
   `TestManagedAgyLaunchMatchesNative/startup` compares the `resume.launch`
   row for `run --save` after verifying the exact binding and launch owner.
 - [ ] `CLI-29e`. Agy managed, unbound and other-host hook diagnostics.

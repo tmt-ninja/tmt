@@ -611,12 +611,21 @@ func (r bindingRows) SettleResumeLaunch(exit ports.ResumeLaunchExit) (bool, erro
 		confirmed && !matchesResumeObservationMode(resume.Driver, selected.Mode, core.ResumeRuntimeMode(*stored.mode), resume.ResumePlan) {
 		return false, nil
 	}
-	// Native preferences_match (launch_observations.rs:283-306): the row's
-	// stored fingerprint is the current preferences fingerprint, whichever
-	// admission or channel choice last advanced it.
-	digest, err := launchPreferencesFingerprint(r.records, binding.ID)
-	if err != nil {
-		return false, err
+	digest := stored.digest
+	if intent.Driver == agyDriver && !exit.BeforeAdmission {
+		// Native settle_resume_after_exit uses the exact launched key and
+		// pending selection. Agy PreInvocation can advance driver state
+		// without confirming the resume or changing the stored fingerprint.
+		if selected.Mode != "default" {
+			return false, nil
+		}
+	} else {
+		// Native preferences_match: require the current stored preference
+		// fingerprint before admission and for the existing other drivers.
+		digest, err = launchPreferencesFingerprint(r.records, binding.ID)
+		if err != nil {
+			return false, err
+		}
 	}
 	if !stored.matches(intent, digest) {
 		return false, nil
@@ -839,8 +848,7 @@ func resumeRefusal(snapshot *core.ResumeSnapshot, allowPending bool, plan core.R
 		result.Code = "RESUME_UNAVAILABLE"
 		result.Reason = "session_pending"
 		result.Message = "The remembered session has an unconfirmed resume."
-	case selected.Driver != core.DriverClaude && selected.Driver != core.DriverCodex && selected.Driver != "pi":
-		// Native PiRuntime::resume admits Pi through first_party_resume.
+	case selected.Driver != core.DriverClaude && selected.Driver != core.DriverCodex && selected.Driver != "pi" && selected.Driver != agyDriver:
 		result.Reason = "unsupported_driver"
 		result.Message = fmt.Sprintf("The %s driver cannot resume %s's remembered session. Start fresh with: tmt run %s", selected.Driver, name, name)
 	case !supportsResumeMode(*selected):
@@ -863,8 +871,8 @@ func supportsResumeMode(session core.ResumeSession) bool {
 		return session.Mode == "default"
 	case core.DriverCodex:
 		return session.Mode == core.ResumeRuntimeShared || session.Mode == core.ResumeRuntimeEmbedded
-	case "pi":
-		// Native drivers/pi.rs resume passes only MODE_DEFAULT.
+	case "pi", agyDriver:
+		// Native Pi and Agy resume pass only MODE_DEFAULT.
 		return session.Mode == "default"
 	default:
 		return false

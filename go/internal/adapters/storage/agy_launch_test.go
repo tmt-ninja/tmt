@@ -177,6 +177,161 @@ func TestManagedAgyStartupStagesAndFencesExactForeground(t *testing.T) {
 	}
 }
 
+// Native admit_foreground accepts staged startup only for the resumed key.
+func TestManagedAgyResumeConsumesOnlyExactStagedStartup(t *testing.T) {
+	parallelStorageFixture(t)
+	const session = "11111111-1111-4111-8111-111111111111"
+	for _, staged := range []string{session, "22222222-2222-4222-8222-222222222222"} {
+		t.Run(staged, func(t *testing.T) {
+			store, key := piHookFixture(t)
+			target := func() ports.AgyHookTarget {
+				t.Helper()
+				var got *ports.AgyHookTarget
+				if err := store.Read(t.Context(), func(tx ports.StoreTx) error {
+					var err error
+					got, err = tx.Bindings().ReadAgyHookTarget(key)
+					return err
+				}); err != nil || got == nil {
+					t.Fatalf("Agy hook target = %+v: %v", got, err)
+				}
+				return *got
+			}
+			binding := target().Binding
+			editResumeFixture(t, store, `INSERT INTO identity_session_preferences
+				(identity_id,preferred_harness,remembered_harness,runtime_mode,provider_session_id,channel)
+				VALUES (?,'agy','agy','default',?,1)`, binding.IdentityID, session)
+			var intent *ports.LaunchIntent
+			owner := core.ProcessIncarnation{PID: 42, StartIdentity: "owner"}
+			child := core.ProcessIncarnation{PID: 120, StartIdentity: "agy-child"}
+			writeBindingTest(t, store, func(tx ports.StoreTx) error {
+				repo := tx.Bindings()
+				current, err := repo.ReadResume(binding.IdentityID)
+				if err != nil || current == nil {
+					t.Fatalf("Agy resume snapshot = %+v: %v", current, err)
+				}
+				intent, err = repo.BeginResumeLaunch(ports.LaunchIntent{Expected: binding, Owner: owner, Driver: agyDriver,
+					CreatedAtMs: 9000, ExpiresAtMs: 20000, Resume: &core.ResumeExpectation{
+						IdentityID: binding.IdentityID, Driver: agyDriver, ProviderSession: session, Fence: current.Fence,
+						ResumePlan: core.ResumePlan{Channel: new(false)},
+					}})
+				if err != nil || intent == nil {
+					t.Fatalf("Agy begin = %+v: %v", intent, err)
+				}
+				return nil
+			})
+			frozen := target()
+			writeBindingTest(t, store, func(tx ports.StoreTx) error {
+				ok, err := tx.Bindings().ObserveAgyStartup(ports.AgyStartupObservation{Target: frozen, Owner: &owner,
+					Runtime: child, Session: staged, ObservedAtMs: 10000})
+				requireBindingChange(t, ok, err, true)
+				return nil
+			})
+			var admitted *core.Binding
+			writeBindingTest(t, store, func(tx ports.StoreTx) error {
+				var err error
+				admitted, err = tx.Bindings().AdmitLaunch(ports.LaunchAdmission{Intent: *intent, Runtime: child, ObservedAtMs: 11000, Channel: new(false)})
+				return err
+			})
+			var remembered string
+			var pending *uint64
+			var channel bool
+			if err := store.db.QueryRowContext(t.Context(), `SELECT provider_session_id,resume_pending_at_ms,channel
+				FROM identity_session_preferences WHERE identity_id=?`, binding.IdentityID).Scan(&remembered, &pending, &channel); err != nil {
+				t.Fatal(err)
+			}
+			launch := piStoredRow(t, store, "launch_observations")
+			if staged != session {
+				if admitted != nil || remembered != session || !channel || pending == nil || *pending != intent.CreatedAtMs ||
+					!strings.Contains(launch, `"conflict"`) || !reflect.DeepEqual(target().Binding, binding) {
+					t.Fatalf("conflicting staged session changed the exact resume: %+v, %s, %v, %s", admitted, remembered, pending, launch)
+				}
+				return
+			}
+			if admitted == nil || admitted.Session.ProviderSessionID == nil || *admitted.Session.ProviderSessionID != session ||
+				admitted.Session.LastTransition == nil || *admitted.Session.LastTransition != "resumed" ||
+				remembered != session || channel || pending != nil || !strings.Contains(launch, `"admitted"`) {
+				t.Fatalf("exact staged resume was not learned: %+v, %s, %v, %s", admitted, remembered, pending, launch)
+			}
+		})
+	}
+}
+
+// Native settle_resume_after_exit checks the exact launched key and current
+// remembered session. A newer pending generation still belongs to its owner.
+func TestManagedAgyResumeExitFencesCoordinateAndGeneration(t *testing.T) {
+	parallelStorageFixture(t)
+	const session = "11111111-1111-4111-8111-111111111111"
+	for _, tc := range []struct {
+		name, drift     string
+		driver          core.DriverName
+		beforeAdmission bool
+	}{
+		{name: "session", drift: "UPDATE identity_session_preferences SET provider_session_id='other'"},
+		{name: "mode", drift: "UPDATE identity_session_preferences SET runtime_mode='other'"},
+		{name: "generation", drift: "UPDATE identity_session_preferences SET resume_pending_at_ms=9001"},
+		{name: "owner", drift: "UPDATE bindings SET launch_owner_start_identity='other-owner'"},
+		{name: "child", drift: "UPDATE bindings SET runtime_start_identity='other-child'"},
+		{name: "launch generation", drift: "UPDATE launch_observations SET created_at_ms=8999"},
+		{name: "Agy before admission keeps full hash", beforeAdmission: true,
+			drift: `UPDATE identity_session_preferences SET driver_state='{"model":"sample"}',driver_state_version=1`},
+		{name: "Codex live keeps full hash", driver: core.DriverCodex,
+			drift: `UPDATE identity_session_preferences SET driver_state='{"model":"sample"}',driver_state_version=1`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			store, key := piHookFixture(t)
+			var intent *ports.LaunchIntent
+			driver, mode := agyDriver, "default"
+			if tc.driver != "" {
+				driver, mode = tc.driver, string(core.ResumeRuntimeEmbedded)
+			}
+			owner := core.ProcessIncarnation{PID: 42, StartIdentity: "owner"}
+			child := core.ProcessIncarnation{PID: 120, StartIdentity: "agy-child"}
+			writeBindingTest(t, store, func(tx ports.StoreTx) error {
+				repo := tx.Bindings()
+				target, err := repo.ReadAgyHookTarget(key)
+				if err != nil || target == nil {
+					t.Fatalf("Agy target = %+v: %v", target, err)
+				}
+				binding := target.Binding
+				rows := repo.(bindingRows)
+				if err := rows.rememberDriverSession(binding.IdentityID, driver, mode, session, nil, nil); err != nil {
+					return err
+				}
+				current, err := repo.ReadResume(binding.IdentityID)
+				if err != nil || current == nil {
+					t.Fatalf("Agy resume snapshot = %+v: %v", current, err)
+				}
+				intent, err = repo.BeginResumeLaunch(ports.LaunchIntent{Expected: binding, Owner: owner, Driver: driver,
+					CreatedAtMs: 9000, ExpiresAtMs: 20000, Resume: &core.ResumeExpectation{
+						IdentityID: binding.IdentityID, Driver: driver, ProviderSession: session, Fence: current.Fence,
+					}})
+				if err != nil || intent == nil {
+					t.Fatalf("Agy begin = %+v: %v", intent, err)
+				}
+				if tc.beforeAdmission {
+					return nil
+				}
+				admitted, err := repo.AdmitLaunch(ports.LaunchAdmission{Intent: *intent, Runtime: child, ObservedAtMs: 11000})
+				if err != nil || admitted == nil {
+					t.Fatalf("Agy admit = %+v: %v", admitted, err)
+				}
+				return nil
+			})
+			editResumeFixture(t, store, tc.drift)
+			before := noticeChanges(t, store)
+			writeBindingTest(t, store, func(tx ports.StoreTx) error {
+				stale, err := tx.Bindings().SettleResumeLaunch(ports.ResumeLaunchExit{
+					Intent: *intent, Runtime: child, ObservedAtMs: 12000, ExitStatus: 31,
+					HooksInstalled: true, BeforeAdmission: tc.beforeAdmission,
+				})
+				requireBindingChange(t, stale, err, false)
+				return nil
+			})
+			requireNoNoticeWrites(t, store, before)
+		})
+	}
+}
+
 func TestManagedAgyReplayFencesCurrentSnapshot(t *testing.T) {
 	parallelStorageFixture(t)
 	for _, tc := range []struct {

@@ -190,7 +190,10 @@ func (app application) launchForeground(ctx context.Context, root home.Root, sto
 	plainDirect := freshPlain && npmLauncher == nil && inspectionErr == nil
 	// Native's default lifecycle retains the directly owned Claude or Agy
 	// child, including an exec-style launcher with a different process name.
-	plainOwned := plainDirect && (intent.Driver == core.DriverClaude || intent.Driver == core.DriverAgy)
+	agyResumeDirect := intent.Driver == core.DriverAgy && intent.Resume != nil &&
+		intent.Expected.Server.Host == "tmux" && lease == nil && claudeLease == nil && piLease == nil &&
+		npmLauncher == nil && inspectionErr == nil
+	plainOwned := plainDirect && (intent.Driver == core.DriverClaude || intent.Driver == core.DriverAgy) || agyResumeDirect
 	// Native Pi retains the incarnation of its directly owned foreground, fresh
 	// or resumed (admission.rs admit_foreground is the same for both).
 	// The hook adapter verifies startup separately, including the scope and version.

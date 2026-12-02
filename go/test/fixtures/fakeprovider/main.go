@@ -144,11 +144,16 @@ func runAgyDigestFixture(dir, executable string) error {
 			externalActivityHost, kind, _ = strings.Cut(activity, "-")
 		}
 		args := []string{"__hook", "agy"}
-		const session = "agy-fixture-session"
+		session := "agy-fixture-session"
+		if words := os.Args[1:]; len(words) >= 2 && words[0] == "--conversation" {
+			session = words[1]
+		}
 		var body string
 		switch kind {
 		case "quit":
 			return nil
+		case "resume-exit-31":
+			os.Exit(31)
 		case "bind-prompt":
 			body = `{"conversationId":"` + session + `","invocationNum":1}`
 		case "bind-unregistered", "bind-missing", "bind-retained", "bind-temporary", "bind-retired",

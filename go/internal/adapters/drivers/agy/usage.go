@@ -196,6 +196,15 @@ func adjustAgyReading(state, previous *core.UsageCounterState, observed string) 
 
 // HasSetupStopObserver reports whether the native TMT turn-end hook is installed.
 func HasSetupStopObserver() bool {
+	return hasSetupAgyObserver("Stop")
+}
+
+// HasSetupStartObserver reports native start_hook_installed for Agy.
+func HasSetupStartObserver() bool {
+	return hasSetupAgyObserver("SessionStart")
+}
+
+func hasSetupAgyObserver(event string) bool {
 	homeDir, err := invoke.UserHomeDir()
 	if err != nil {
 		return false
@@ -209,16 +218,16 @@ func HasSetupStopObserver() bool {
 	// effective-user-owned regular file. Check ownership on the opened file.
 	if info.Mode()&os.ModeSymlink != 0 {
 		target, err := filepath.EvalSymlinks(path)
-		return err == nil && ownedAgyStopAt(target, true)
+		return err == nil && ownedAgyHookAt(target, event, true)
 	}
-	return ownedAgyStopAt(path, false)
+	return ownedAgyHookAt(path, event, false)
 }
 
 func ownedAgyStop(dir string) bool {
-	return ownedAgyStopAt(filepath.Join(dir, "hooks.json"), false)
+	return ownedAgyHookAt(filepath.Join(dir, "hooks.json"), "Stop", false)
 }
 
-func ownedAgyStopAt(path string, requireOwner bool) bool {
+func ownedAgyHookAt(path, event string, requireOwner bool) bool {
 	root, err := os.OpenRoot(filepath.Dir(path))
 	if err != nil {
 		return false
@@ -243,15 +252,15 @@ func ownedAgyStopAt(path string, requireOwner bool) bool {
 	if err != nil || len(data) > limit || !utf8.Valid(data) {
 		return false
 	}
-	return ownedAgyStopDocument(data)
+	return ownedAgyHookDocument(data, event)
 }
 
-func ownedAgyStopDocument(data []byte) bool {
+func ownedAgyHookDocument(data []byte, event string) bool {
 	var top map[string]jsontext.Value
 	var hooks map[string]jsontext.Value
 	var entries []map[string]jsontext.Value
 	if jsonv2.Unmarshal(data, &top) != nil || jsonv2.Unmarshal(top["tmt"], &hooks) != nil ||
-		jsonv2.Unmarshal(hooks["Stop"], &entries) != nil || entries == nil {
+		jsonv2.Unmarshal(hooks[event], &entries) != nil || entries == nil {
 		return false
 	}
 	count := 0
