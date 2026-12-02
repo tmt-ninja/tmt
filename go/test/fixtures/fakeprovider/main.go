@@ -230,7 +230,8 @@ func runAgyDigestFixture(dir, executable string) error {
 				session, strings.Repeat("x", 16383)+"界TAIL")
 		case "managed-stop-unbound", "managed-stop-unbound-unnamed", "managed-stop-unbound-missing-pane", "managed-stop-unbound-mixed",
 			"managed-stop-unbound-no-scope", "managed-forged-stop-unbound", "managed-stop-unbound-unproved",
-			"managed-stop-unbound-storage-error", "pty-wrong-unbound-stop-socket", "managed-stop-unobserved":
+			"managed-stop-unbound-storage-error", "pty-wrong-unbound-stop-socket", "managed-stop-unobserved",
+			"managed-forged-stop-unobserved":
 			body = `{"conversationId":"` + session + `","executionNum":1,"fullyIdle":true,"finalModelOutput":"unbound final"}`
 			if kind != "managed-stop-unbound-unnamed" {
 				body = `{"hookEventName":"Stop",` + body[1:]
@@ -308,13 +309,16 @@ func runAgyDigestFixture(dir, executable string) error {
 			command.Env = append(os.Environ(), scope+"="+string(encoded))
 		}
 		switch kind {
-		case "managed-stop-unobserved":
+		case "managed-stop-unobserved", "managed-forged-stop-unobserved":
 			locator, err := os.ReadFile(filepath.Join(dir, "unobserved-tmux"))
 			if err != nil || len(locator) == 0 {
 				cancel()
 				return fmt.Errorf("fixture second private tmux locator = %q: %w", locator, err)
 			}
-			command.Env = append(os.Environ(), "TMUX="+string(locator), "TMUX_PANE=")
+			if command.Env == nil {
+				command.Env = os.Environ()
+			}
+			command.Env = append(command.Env, "TMUX="+string(locator), "TMUX_PANE=")
 		case "managed-stop-unbound-missing-pane":
 			command.Env = append(os.Environ(), "TMUX_PANE=%99999999")
 		case "managed-stop-unbound-mixed":

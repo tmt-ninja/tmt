@@ -4,6 +4,7 @@ package tmux
 
 import (
 	"context"
+	"errors"
 	"os/exec"
 	"path/filepath"
 	"slices"
@@ -145,8 +146,70 @@ func TestCompleteCallerClaimNeverFallsBackToAncestry(t *testing.T) {
 				return ports.Bounded{Stdout: []byte("42 Sat Jan 1 00:00:00 2000 S\n60 Sat Jan 1 00:00:00 2000 S\n")}, nil
 			})}
 			_, err := client.DiscoverCaller(t.Context(), socket, tc.pid, tc.requested, 0)
-			if (err == nil) != (tc.name == "matched") || !slices.Equal(calls, tc.want) {
+			if (err == nil) != (tc.name == "matched") || errors.Is(err, ErrCallerUnobserved) || !slices.Equal(calls, tc.want) {
 				t.Fatalf("calls = %v, error = %v; want calls %v", calls, err, tc.want)
+			}
+		})
+	}
+}
+
+func TestCallerUnobservedRequiresExactSuccessfulInventory(t *testing.T) {
+	socket := filepath.Join(t.TempDir(), "private.sock")
+	row := func(pane, pid, dead string) string {
+		return strings.Join([]string{socket, "42", "1700000000", pane, pid, dead, "", ""}, "\t") + "\n"
+	}
+	none := row("%1", "60", "0")
+	match := row("%2", "61", "0")
+	for _, tc := range []struct {
+		name, rows     string
+		pid            uint64
+		fail           string
+		wantUnobserved bool
+	}{
+		{"exact absence", none, 42, "", true},
+		{"empty", "", 42, "", false},
+		{"malformed", none + "invalid\n", 42, "", false},
+		{"ambiguous", match + row("%3", "70", "0"), 42, "", false},
+		{"dead ancestor", row("%1", "61", "1"), 42, "", false},
+		{"wrong PID", none, 43, "", false},
+		{"wrong socket", strings.Replace(none, socket, socket+".other", 1), 42, "", false},
+		{"implicit server", none, 0, "", false},
+		{"failed ancestry", none, 42, "ancestry", false},
+		{"lookup error", none, 42, "lookup", false},
+		{"failed inventory", none, 42, "inventory", false},
+		{"failed incarnation", match, 42, "starts", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			failure := errors.New("fixture probe failed")
+			client := Client{Path: "/fixture/tmux", Process: runFunc(func(_ context.Context, spec ports.ProcessSpec) (ports.Bounded, error) {
+				switch {
+				case spec.Path == "/fixture/tmux":
+					if tc.fail == "lookup" {
+						return ports.Bounded{}, failure
+					}
+					if tc.fail == "inventory" {
+						return ports.Bounded{Stdout: []byte(tc.rows), ExitCode: 1}, nil
+					}
+					return ports.Bounded{Stdout: []byte(tc.rows)}, nil
+				case spec.Args[0] == "-A":
+					if tc.fail == "ancestry" {
+						return ports.Bounded{}, failure
+					}
+					return ports.Bounded{Stdout: []byte("70 61 child\n61 1 shell\n1 0 init\n")}, nil
+				default:
+					if tc.fail != "starts" {
+						t.Fatalf("unexpected incarnation probe: %v", spec.Args)
+					}
+					return ports.Bounded{}, failure
+				}
+			})}
+			selected := socket
+			if tc.pid == 0 {
+				selected = ""
+			}
+			_, err := client.DiscoverCaller(t.Context(), selected, tc.pid, "", 70)
+			if err == nil || errors.Is(err, ErrCallerUnobserved) != tc.wantUnobserved {
+				t.Fatalf("discovery error = %v, want typed absence = %t", err, tc.wantUnobserved)
 			}
 		})
 	}

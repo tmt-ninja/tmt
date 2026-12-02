@@ -20,6 +20,11 @@ import (
 )
 
 var errCaller = errors.New("caller pane evidence is unavailable")
+
+// ErrCallerUnobserved reports an exact selected server with a nonempty pane
+// inventory and no pane on the caller's ancestry.
+var ErrCallerUnobserved = errors.New("the selected tmux server has no pane on the caller's ancestry")
+
 var callerFormat = fields("socket_path", "pid", "start_time", "pane_id", "pane_pid", "pane_dead", ServerIDOption, AgentOption)
 
 type callerPane struct {
@@ -60,6 +65,9 @@ func (c Client) DiscoverCaller(ctx context.Context, socket string, serverPID uin
 			return PaneSnapshot{}, err
 		}
 		selected, err = selectCallerPane(text, socket, serverPID, paneID, ancestry)
+		if err == ErrCallerUnobserved && ctx.Err() != nil {
+			return PaneSnapshot{}, ctx.Err()
+		}
 		if err != nil {
 			return PaneSnapshot{}, err
 		}
@@ -90,6 +98,7 @@ func (c Client) DiscoverCaller(ctx context.Context, socket string, serverPID uin
 func selectCallerPane(text, socket string, serverPID uint64, paneID string, ancestry []int) (callerPane, error) {
 	rows := make(map[string]callerPane)
 	var selected, server callerPane
+	var ancestryMatch bool
 	for line := range strings.SplitSeq(strings.TrimSuffix(text, "\n"), "\n") {
 		if line == "" {
 			continue
@@ -111,7 +120,9 @@ func selectCallerPane(text, socket string, serverPID uint64, paneID string, ance
 			continue
 		}
 		rows[row.pane] = row
-		if row.dead || !slices.Contains(ancestry, int(row.panePID)) || paneID != "" && row.pane != paneID ||
+		onAncestry := slices.Contains(ancestry, int(row.panePID))
+		ancestryMatch = ancestryMatch || onAncestry
+		if row.dead || !onAncestry || paneID != "" && row.pane != paneID ||
 			serverPID != 0 && row.serverPID != serverPID || socket != "" && row.socket != socket {
 			continue
 		}
@@ -121,6 +132,10 @@ func selectCallerPane(text, socket string, serverPID uint64, paneID string, ance
 		selected = row
 	}
 	if selected.pane == "" {
+		if socket != "" && serverPID != 0 && paneID == "" && !ancestryMatch &&
+			server.socket == socket && server.serverPID == serverPID {
+			return callerPane{}, ErrCallerUnobserved
+		}
 		return callerPane{}, errCaller
 	}
 	return selected, nil

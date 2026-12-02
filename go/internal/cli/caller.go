@@ -151,41 +151,54 @@ func (s callerSelector) observeHookCaller(ctx context.Context) (callerClaim, cor
 	if failure != nil {
 		return callerClaim{}, core.EndpointProbe{}, failure, false
 	}
+	probe, failure := s.observeHookPane(ctx, claim)
+	if failure != nil {
+		return callerClaim{}, core.EndpointProbe{}, failure, true
+	}
+	return claim, probe, nil, true
+}
+
+func (s callerSelector) observeHookPane(ctx context.Context, claim callerClaim) (core.EndpointProbe, *output.Failure) {
 	for {
 		observed, err := s.probe(ctx, claim.pane)
 		if err == nil && observed.Server.ID != "" && observed.Server.StartTime != "" && claim.matchesProbe(observed) {
-			return claim, observed, nil, true
+			return observed, nil
 		}
 		missing := err == nil && !slices.ContainsFunc(observed.Panes, func(pane core.PaneObservation) bool {
 			return pane.ID == claim.pane.PaneID
 		})
 		deadline, bounded := ctx.Deadline()
 		if !missing && !tmux.IsCommandFailure(err) || !bounded {
-			return callerClaim{}, core.EndpointProbe{}, callerPaneMissing(), true
+			return core.EndpointProbe{}, callerPaneMissing()
 		}
 		remaining := time.Until(deadline)
 		if remaining <= 0 {
-			return callerClaim{}, core.EndpointProbe{}, callerPaneMissing(), true
+			return core.EndpointProbe{}, callerPaneMissing()
 		}
 		select {
 		case <-ctx.Done():
-			return callerClaim{}, core.EndpointProbe{}, callerPaneMissing(), true
+			return core.EndpointProbe{}, callerPaneMissing()
 		case <-time.After(min(remaining, hookSnapshotPollStep)):
 		}
 	}
 }
 
 func resolveCallerClaim(ctx context.Context, lookup func(string) (string, bool), discover callerDiscovery) (callerClaim, *output.Failure) {
+	claim, failure, _ := resolveCallerClaimDiscovery(ctx, lookup, discover)
+	return claim, failure
+}
+
+func resolveCallerClaimDiscovery(ctx context.Context, lookup func(string) (string, bool), discover callerDiscovery) (callerClaim, *output.Failure, error) {
 	raw, _ := lookup("TMUX")
 	pane, _ := lookup("TMUX_PANE")
 	if raw != "" && pane != "" {
 		if claim, ok := parseCallerClaim(raw, pane); ok {
-			return claim, nil
+			return claim, nil, nil
 		}
-		return callerClaim{}, callerPaneMissing()
+		return callerClaim{}, callerPaneMissing(), nil
 	}
 	if pane != "" && !validCallerPane(pane) {
-		return callerClaim{}, callerPaneMissing()
+		return callerClaim{}, callerPaneMissing(), nil
 	}
 	var socket string
 	var pid uint64
@@ -193,24 +206,26 @@ func resolveCallerClaim(ctx context.Context, lookup func(string) (string, bool),
 		var valid bool
 		socket, pid, _, valid = parseTmuxClaim(raw)
 		if !valid {
-			return callerClaim{}, callerPaneMissing()
+			return callerClaim{}, callerPaneMissing(), nil
 		}
 	}
+	var discoveryErr error
 	if discover != nil {
 		snapshot, err := discover(ctx, socket, pid, pane, os.Getpid())
+		discoveryErr = err
 		if err == nil && ctx.Err() == nil &&
 			filepath.IsAbs(snapshot.Pane.Server) && snapshot.Server.Socket == snapshot.Pane.Server &&
 			snapshot.Server.Host == "tmux" && snapshot.Server.PID != 0 && snapshot.Server.StartTime != "" &&
 			validCallerPane(snapshot.Pane.PaneID) && snapshot.Process.PID != 0 && snapshot.Process.StartIdentity != "" &&
 			(socket == "" || snapshot.Pane.Server == socket && snapshot.Server.PID == pid) &&
 			(pane == "" || snapshot.Pane.PaneID == pane) {
-			return callerClaim{pane: snapshot.Pane, serverPID: snapshot.Server.PID, server: snapshot.Server, process: snapshot.Process}, nil
+			return callerClaim{pane: snapshot.Pane, serverPID: snapshot.Server.PID, server: snapshot.Server, process: snapshot.Process}, nil, nil
 		}
 	}
 	if raw == "" && pane == "" {
-		return callerClaim{}, identityRequired()
+		return callerClaim{}, identityRequired(), discoveryErr
 	}
-	return callerClaim{}, callerPaneMissing()
+	return callerClaim{}, callerPaneMissing(), discoveryErr
 }
 
 func (c callerClaim) matchesProbe(probe core.EndpointProbe) bool {

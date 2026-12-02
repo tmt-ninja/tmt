@@ -2427,14 +2427,19 @@ remove or keep (lead final gap review).
     activity and open capture batch with no retained final. Go requires the
     exact recorded supervisor as native does; wrong socket, supervisor
     drift, missing scope and forged owner leave diagnostic and receipts alone.
-  - [ ] Match ordinary Stop diagnostics for an unobserved caller.
-    `TestManagedAgyUnobservedStopNative` leaves the managed provider in
+  - [x] Match ordinary Stop diagnostics for an unobserved caller.
+    `TestManagedAgyUnobservedStopMatchesNative` leaves the managed provider in
     its original private tmux pane and selects a second private server
     without a pane locator. Native caller discovery finds no pane on the
     hook's ancestry there. `observe_turn` returns `{}`, records
     `stopped:turn:Stop:unbound_session` and one null-batch
     `not_applicable` receipt, and retains the working activity and open
-    batch without a final.
+    batch without a final. Go requires a successful nonempty inventory of
+    the selected exact socket and server PID with no pane locator and no
+    ancestry match. Only an ordinary managed Stop with the exact live
+    launcher on its callback ancestry consumes this absence. The adapter
+    tests refuse malformed, ambiguous, mismatched or empty inventories and
+    failed lookup or process probes.
   Other prompt refusals, budget expiry and broader supervision remain open.
 - [ ] `CLI-29f`. Final gap review for Agy stale pane-start fences.
   Independent Stop adoption has a separate recorded divergence pinned by

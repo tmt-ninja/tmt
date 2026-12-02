@@ -21,6 +21,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/adapters/pty"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/tmux"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/output"
@@ -65,8 +66,12 @@ func (app application) runAgyHook(ctx context.Context, root home.Root, body []by
 	}
 	independentStart := launch == nil && !isPrompt && !isStop && !isTool
 	independentActivity := launch == nil && (isPrompt || isTool || isStop)
+	managedStop := launch != nil && isStop && !stop.Interrupted && !activityOnly
 	caller, probe, failure := app.observeAgyCaller(ctx, root, independentStart, independentActivity, launch == nil)
 	if failure != nil {
+		if managedStop && caller.unobservedTmux && proveAgyUnobservedStopOwner(ctx, launch.Owner) {
+			app.recordAgyStopNote(ctx, root, *launch, stop.Named, "unbound_session")
+		}
 		return hookReport{}
 	}
 	independentPTY := launch == nil && probe.Server.Host == "pty"
@@ -90,7 +95,7 @@ func (app application) runAgyHook(ctx context.Context, root home.Root, body []by
 	}
 	observer := runtime.Observer{Process: process.Runner{}}
 	callerPID := os.Getpid()
-	if target == nil && isStop && !stop.Interrupted && !activityOnly && launch != nil {
+	if target == nil && managedStop {
 		var pane core.ProcessIncarnation
 		if probe.Server.Host == "pty" && caller.member != nil {
 			// Native's recorded host lookup must succeed even when no
@@ -334,6 +339,7 @@ type agyCaller struct {
 	member           *pty.MemberCallerEvidence
 	external         *host.ExternalHookCaller
 	externalLocators bool
+	unobservedTmux   bool
 }
 
 // observeAgyCaller mirrors native observed_hook_pane for a supported PTY
@@ -357,7 +363,14 @@ func (app application) observeAgyCaller(ctx context.Context, root home.Root, all
 		return caller, probe, failure
 	}
 	if !idSet && !socketSet {
-		claim, probe, failure := app.caller.observeHook(ctx)
+		if app.caller.probe == nil {
+			return agyCaller{}, core.EndpointProbe{}, identityRequired()
+		}
+		claim, failure, err := resolveCallerClaimDiscovery(ctx, app.caller.lookup, app.caller.discover)
+		if failure != nil {
+			return agyCaller{unobservedTmux: errors.Is(err, tmux.ErrCallerUnobserved)}, core.EndpointProbe{}, failure
+		}
+		probe, failure := app.caller.observeHookPane(ctx, claim)
 		if failure == nil && probe.Server.Host != "tmux" {
 			return agyCaller{}, core.EndpointProbe{}, callerPaneMissing()
 		}
@@ -413,7 +426,7 @@ func (app application) observeNestedAgyStartup(ctx context.Context, root home.Ro
 		return refused()
 	}
 	ptyWins, depth, ok := nestedAgyPaneOwner(chain, builtin.Pane, claim.process)
-	if !ok || !recheckNestedAgyPrefix(discovery, observer, chain[:depth+1]) {
+	if !ok || !recheckAgyAncestryPrefix(discovery, observer, chain[:depth+1]) {
 		return refused()
 	}
 	if ptyWins {
@@ -470,7 +483,7 @@ func (app application) observeExternalAgyCaller(ctx context.Context, root home.R
 		}
 	}
 	externalWins, depth, ok := nestedAgyPaneOwner(chain, shell, claim.process)
-	if !ok || !recheckNestedAgyPrefix(discovery, observer, chain[:depth+1]) {
+	if !ok || !recheckAgyAncestryPrefix(discovery, observer, chain[:depth+1]) {
 		return refused()
 	}
 	if !externalWins {
@@ -509,7 +522,7 @@ func (app application) pinNestedAgyTmux(ctx context.Context, claim callerClaim) 
 	return claim, true
 }
 
-func recheckNestedAgyPrefix(ctx context.Context, observer runtime.Observer, chain []runtime.Incarnation) bool {
+func recheckAgyAncestryPrefix(ctx context.Context, observer runtime.Observer, chain []runtime.Incarnation) bool {
 	prefix := make([]int, len(chain))
 	for i, link := range chain {
 		prefix[i] = link.PID
@@ -858,6 +871,25 @@ func (app application) recordAgyUnboundStop(ctx context.Context, root home.Root,
 		return
 	}
 	app.recordAgyStopNote(ctx, root, launch, named, "unbound_session")
+}
+
+// With no observed pane, the owner must still be on the callback's exact
+// process ancestry before the retained launch can receive a diagnostic.
+func proveAgyUnobservedStopOwner(ctx context.Context, owner core.ProcessIncarnation) bool {
+	if !validHookIncarnation(owner) {
+		return false
+	}
+	observer := runtime.Observer{Process: process.Runner{}}
+	chain, err := observer.PinnedCallerAncestry(ctx, os.Getpid())
+	if err != nil {
+		return false
+	}
+	for i, link := range chain {
+		if i > 0 && link.PID == int(owner.PID) && link.Start == owner.StartIdentity {
+			return recheckAgyAncestryPrefix(ctx, observer, chain[:i+1]) && proveHookLearningOwner(ctx, owner)
+		}
+	}
+	return false
 }
 
 // Native observe_bound_main_event_with notes NotCurrent before rendering

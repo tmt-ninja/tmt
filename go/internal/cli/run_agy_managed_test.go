@@ -40,17 +40,8 @@ func TestManagedAgyLaunchMatchesNative(t *testing.T) {
 		"stop unbound", "stop unbound unnamed"})
 }
 
-func TestManagedAgyUnobservedStopNative(t *testing.T) {
-	native := os.Getenv("TMT_GO_PARITY_NATIVE")
-	if !flavor.NativeCompatible || native == "" {
-		t.Skip("nativecompat and configured native oracle required")
-	}
-	ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
-	defer cancel()
-	world := t.TempDir()
-	fake := filepath.Join(world, "agy")
-	buildPrivateFixture(t, ctx, fake, "../../test/fixtures/fakeprovider")
-	managedAgyLaunch(t, ctx, world, native, "TMT_HOME", "TMT_LAUNCH_OBSERVATION", fake, "stop unobserved")
+func TestManagedAgyUnobservedStopMatchesNative(t *testing.T) {
+	checkManagedAgyLaunches(t, []string{"stop unobserved"})
 }
 
 func TestManagedAgySessionStartReplayMatchesNative(t *testing.T) {
@@ -3363,26 +3354,46 @@ func managedAgyLaunch(t *testing.T, ctx context.Context, world, executable, root
 			fmt.Appendf(nil, "%s,%d,0", socket, otherPID), 0600); err != nil {
 			t.Fatal(err)
 		}
-		if got := callback("managed-stop-unobserved"); got != "{}" {
-			t.Fatalf("unobserved Stop output = %q", got)
+		type stopRows struct {
+			diagnostic, receipts string
+			finals               int
 		}
-		waitPrivateHookCaptures(t, ctx, root)
-		waitForPrivateFake(t, ctx, func() (bool, error) {
-			logs, err := filepath.Glob(filepath.Join(root.Dir, "hook-flush-*.log"))
-			return len(logs) == 0, err
-		})
-		var diagnostic, receipts string
-		var finals int
-		if err := db.QueryRowContext(ctx, `SELECT json_array(status,step,reason,detail),
+		readStopRows := func() (rows stopRows) {
+			t.Helper()
+			if err := db.QueryRowContext(ctx, `SELECT json_array(status,step,reason,detail),
 			(SELECT json_group_array(json_array(identity_id=?,batch_id,outcome)) FROM hook_capture_receipts),
-			(SELECT COUNT(*) FROM recent_responses) FROM launch_observations`, member).Scan(&diagnostic, &receipts, &finals); err != nil {
-			t.Fatal(err)
+			(SELECT COUNT(*) FROM recent_responses) FROM launch_observations`, member).
+				Scan(&rows.diagnostic, &rows.receipts, &rows.finals); err != nil {
+				t.Fatal(err)
+			}
+			return rows
 		}
-		if diagnostic != `["admitted","input","not_admitted","stopped:turn:Stop:unbound_session"]` ||
-			receipts != `[[1,null,"not_applicable"]]` || finals != 0 || snapshot() != running {
-			t.Fatalf("unobserved Stop diagnostic=%s receipts=%s finals=%d, activity=%s", diagnostic, receipts, finals, snapshot())
+		runStop := func(stage string) stopRows {
+			t.Helper()
+			if got := callback(stage); got != "{}" {
+				t.Fatalf("%s output = %q", stage, got)
+			}
+			waitPrivateHookCaptures(t, ctx, root)
+			waitForPrivateFake(t, ctx, func() (bool, error) {
+				logs, err := filepath.Glob(filepath.Join(root.Dir, "hook-flush-*.log"))
+				return len(logs) == 0, err
+			})
+			if got := snapshot(); got != running {
+				t.Fatalf("%s changed activity: %s", stage, got)
+			}
+			return readStopRows()
 		}
-		evidence += "\n" + diagnostic + "\n" + receipts
+		if !native {
+			if before, after := readStopRows(), runStop("managed-forged-stop-unobserved"); after != before {
+				t.Fatalf("forged unobserved Stop changed durable rows: %+v -> %+v", before, after)
+			}
+		}
+		got := runStop("managed-stop-unobserved")
+		want := stopRows{`["admitted","input","not_admitted","stopped:turn:Stop:unbound_session"]`, `[[1,null,"not_applicable"]]`, 0}
+		if got != want {
+			t.Fatalf("unobserved Stop = %+v, want %+v", got, want)
+		}
+		evidence += "\n" + got.diagnostic + "\n" + got.receipts
 	}
 	send("quit")
 	waitForPrivateFake(t, ctx, func() (bool, error) {
