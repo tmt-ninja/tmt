@@ -495,19 +495,57 @@ func (r *restoreApplication) incompleteSession(window string) string {
 }
 
 func (r *restoreApplication) verifyDirectory(ctx context.Context, target tmux.RestoredTarget, cwd string) error {
-	actual, err := r.host.PaneDirectory(ctx, target)
-	if err != nil {
-		return err
+	return settleDirectory(ctx, cwd,
+		func() (string, error) { return r.host.PaneDirectory(ctx, target) },
+		func() (string, bool) { return r.host.ServerDirectory(ctx) })
+}
+
+// directoryRereadInterval paces re-reads of a pane still in tmux's fork.
+const directoryRereadInterval = 10 * time.Millisecond
+
+// settleDirectory is native verify_cwd plus one divergence that fixes a
+// native latent race (#7162): split-window and new-window return before the
+// forked pane has run chdir(-c), so a read in that window reports the tmux
+// server's own cwd. Only that mismatch is re-read, until the restore
+// deadline; any other mismatch is final at once, as in native.
+func settleDirectory(ctx context.Context, cwd string, read func() (string, error), server func() (string, bool)) error {
+	for {
+		actual, err := read()
+		if err != nil {
+			return err
+		}
+		if sameDirectory(actual, cwd) {
+			return nil
+		}
+		serverCwd, ok := server()
+		if !ok || !sameDirectory(actual, serverCwd) {
+			return directoryMismatch(actual, cwd)
+		}
+		timer := time.NewTimer(directoryRereadInterval)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return directoryMismatch(actual, cwd)
+		case <-timer.C:
+		}
+		if deadline, ok := ctx.Deadline(); ok && time.Until(deadline) <= 0 {
+			return directoryMismatch(actual, cwd)
+		}
 	}
-	if actual == cwd {
-		return nil
+}
+
+// sameDirectory is native same_directory after its exact comparison.
+func sameDirectory(actual, expected string) bool {
+	if actual == expected {
+		return true
 	}
 	observed, observedErr := filepath.EvalSymlinks(actual)
-	expected, expectedErr := filepath.EvalSymlinks(cwd)
-	if actual != "" && observedErr == nil && expectedErr == nil && observed == expected {
-		return nil
-	}
-	return fmt.Errorf("A restored pane opened in %q instead of %q, so the restore stopped. Check that the directory is reachable and is not a link that moved, then restore again", actual, cwd)
+	resolved, expectedErr := filepath.EvalSymlinks(expected)
+	return actual != "" && observedErr == nil && expectedErr == nil && observed == resolved
+}
+
+func directoryMismatch(actual, cwd string) error {
+	return fmt.Errorf("A restored pane opened in %s instead of %s, so the restore stopped. Check that the directory is reachable and is not a link that moved, then restore again", actual, cwd)
 }
 
 func (r *restoreApplication) chooseDirectory(pane SnapshotPane) string {

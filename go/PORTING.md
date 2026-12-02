@@ -2565,6 +2565,7 @@ remove or keep (lead final gap review).
   diagnostics where native says "Could not access the tmux socket (tmux exit
   1). Full report: ..." (shared tmux error rendering). Batch C (12 capture
   cases) is next. A bare `tmt workspace` keeps clap's usage error (#7153).
+  - [ ] Divergence for the final gap review, fixing a native latent race (#7162): restore's cwd check (`adapters/workspace/restore.go` `settleDirectory`) re-reads, until the restore deadline, only while the pane reports the tmux server's own cwd, because split-window and new-window return before the pane's chdir; native `verify_cwd` reads once.
 - [x] `CLI-35` Compose `tick` runs, status and timer controls.
   Bare timer matches native preview, help remains read-only and preview
   refuses consent flags. Human holder JSON follows native declaration order.
