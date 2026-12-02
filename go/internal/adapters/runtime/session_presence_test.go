@@ -6,9 +6,14 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/core"
+	"github.com/tmt-ninja/tmt/go/internal/flavor"
+	"github.com/tmt-ninja/tmt/go/internal/ports"
+	"github.com/tmt-ninja/tmt/go/test/clitest"
 )
 
 const presenceSession = "11111111-1111-4111-8111-111111111111"
@@ -151,6 +156,123 @@ func TestPiSessionPresenceMatchesNative(t *testing.T) {
 			if err := os.RemoveAll(sessions); err != nil {
 				t.Fatal(err)
 			}
+		})
+	}
+}
+
+// The optional peer invokes RuntimeRegistry::session_presence, which calls
+// agy.rs::session_presence and probe_exact on the same private filesystem.
+func TestAgySessionPresenceMatchesNative(t *testing.T) {
+	world := t.TempDir()
+	t.Chdir(world)
+	oracle := os.Getenv("TMT_GO_AGY_PRESENCE_ORACLE")
+	const fallback = ".gemini/antigravity-cli"
+	for _, tc := range []struct {
+		name, configured, shape string
+		want                    SessionPresence
+	}{
+		{name: "home fallback", shape: "regular", want: SessionPresent},
+		{name: "empty configuration", configured: "", shape: "regular", want: SessionPresent},
+		{name: "absolute configuration", configured: "absolute", shape: "regular", want: SessionPresent},
+		{name: "relative configuration", configured: "relative", shape: "regular", want: SessionPresent},
+		{name: "missing brain", want: SessionUnknown},
+		{name: "missing session", shape: "brain", want: SessionMissing},
+		{name: "missing leaf", shape: "logs", want: SessionMissing},
+		{name: "directory leaf", shape: "leaf directory", want: SessionUnreadable},
+		{name: "leaf symlink", shape: "leaf link", want: SessionUnreadable},
+		{name: "session symlink", shape: "session link", want: SessionUnknown},
+		{name: "brain symlink", shape: "brain link", want: SessionPresent},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			home := t.TempDir()
+			configured := tc.configured
+			if configured == "absolute" {
+				configured = filepath.Join(home, "explicit")
+			}
+			appData := configured
+			if appData == "" {
+				appData = filepath.Join(home, fallback)
+			}
+			brain := filepath.Join(appData, "brain")
+			logs := filepath.Join(brain, presenceSession, ".system_generated", "logs")
+			leaf := filepath.Join(logs, "transcript.jsonl")
+			mkdir := func(dir string) {
+				t.Helper()
+				if err := os.MkdirAll(dir, 0700); err != nil {
+					t.Fatal(err)
+				}
+			}
+			link := func(target, path string) {
+				t.Helper()
+				if err := os.Symlink(target, path); err != nil {
+					t.Fatal(err)
+				}
+			}
+			switch tc.shape {
+			case "regular":
+				mkdir(logs)
+				presenceFixtureWrite(t, leaf)
+			case "brain":
+				mkdir(brain)
+			case "logs":
+				mkdir(logs)
+				presenceFixtureWrite(t, filepath.Join(logs, "not-the-transcript.jsonl"))
+			case "leaf directory":
+				mkdir(leaf)
+			case "leaf link":
+				mkdir(logs)
+				target := filepath.Join(home, "other.jsonl")
+				presenceFixtureWrite(t, target)
+				link(target, leaf)
+			case "session link":
+				other := t.TempDir()
+				mkdir(filepath.Join(other, ".system_generated", "logs"))
+				presenceFixtureWrite(t, filepath.Join(other, ".system_generated", "logs", "transcript.jsonl"))
+				mkdir(brain)
+				link(other, filepath.Join(brain, presenceSession))
+			case "brain link":
+				other := t.TempDir()
+				mkdir(filepath.Join(other, presenceSession, ".system_generated", "logs"))
+				presenceFixtureWrite(t, filepath.Join(other, presenceSession, ".system_generated", "logs", "transcript.jsonl"))
+				mkdir(appData)
+				link(other, brain)
+			}
+			lookup := func(key string) (string, bool) {
+				switch key {
+				case "HOME":
+					return home, true
+				case "ANTIGRAVITY_APP_DATA_DIR":
+					return configured, tc.name != "home fallback"
+				default:
+					return "", false
+				}
+			}
+			if got := ProbeSessionPresence(t.Context(), "agy", presenceSession, lookup); got != tc.want {
+				t.Fatalf("Agy presence = %v, want %v", got, tc.want)
+			}
+			canceled, cancel := context.WithCancel(t.Context())
+			cancel()
+			if got := ProbeSessionPresence(canceled, "agy", presenceSession, lookup); got != SessionUnknown {
+				t.Fatalf("canceled Agy presence = %v, want unknown", got)
+			}
+			if got := ProbeSessionPresence(t.Context(), "agy", "../other", lookup); got != SessionUnknown {
+				t.Fatalf("invalid Agy session = %v, want unknown", got)
+			}
+			t.Run("native", func(t *testing.T) {
+				if oracle == "" {
+					t.Skip("TMT_GO_AGY_PRESENCE_ORACLE not configured")
+				}
+				want := [...]string{"Unknown", "Present", "Missing", "Unreadable"}[tc.want]
+				result, err := clitest.RunSpec(t.Context(), ports.ProcessSpec{
+					Path: oracle, Args: []string{presenceSession, configured}, Dir: world,
+					Env: []string{"HOME=" + home, "XDG_CONFIG_HOME=" + home,
+						flavor.EnvHome + "=" + filepath.Join(home, "state")},
+					Timeout: 3 * time.Second, MaxOut: 4096,
+				})
+				if err != nil || result.ExitCode != 0 || strings.TrimSpace(string(result.Stdout)) != want {
+					t.Fatalf("native presence = %+v (%v), want %s", result, err, want)
+				}
+			})
 		})
 	}
 }

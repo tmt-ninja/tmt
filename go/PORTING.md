@@ -2265,7 +2265,19 @@ remove or keep (lead final gap review).
   rows for baseline, append, missing counters, unreadable sources, opt-out,
   oversized coordinates, activity-only Stop, interrupt and selection drift.
 - [ ] `CLI-29d`. Agy remembered managed launch.
-  Port explicit managed resume. The exact owned startup associates the preset
+  The existing runtime presence probe now checks only the exact Agy UUID's
+  `brain/<uuid>/.system_generated/logs/transcript.jsonl` using the injected
+  `ANTIGRAVITY_APP_DATA_DIR` or native HOME fallback. It checks metadata and
+  opens without following links below the brain root, and reads no body.
+  `TestAgySessionPresenceMatchesNative` checks the same private files
+  against `RuntimeRegistry::session_presence` and native `probe_exact`.
+  To repeat the native comparison, link
+  `internal/adapters/runtime/testdata/native_agy_presence_peer.rs` with
+  the native build's matching Rust toolchain, `-L dependency=<target>/debug/deps`
+  and `--extern tmt_adapters=<rlib> --extern tmt_core=<rlib>`. Set
+  `TMT_GO_AGY_PRESENCE_ORACLE` to the peer's absolute path when testing
+  `./internal/adapters/runtime`. The Go assertions run without the peer.
+  Next: coordinate explicit managed resume. The exact owned startup associates the preset
   in the remembering transaction (native `provider_hook_command.rs:1798`).
   `TestManagedAgyLaunchMatchesNative/startup` compares the `resume.launch`
   row for `run --save` after verifying the exact binding and launch owner.

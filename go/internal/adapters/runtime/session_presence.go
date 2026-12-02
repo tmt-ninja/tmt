@@ -72,6 +72,13 @@ func ProbeSessionPresence(ctx context.Context, driver core.DriverName, session s
 		if probeSessionTree(ctx, archive, 0, sessionPresenceEntries, rollout) == SessionMissing {
 			return SessionMissing
 		}
+	case "agy":
+		root := providerPresenceRoot(lookup, "ANTIGRAVITY_APP_DATA_DIR", ".gemini/antigravity-cli")
+		if root == "" {
+			return SessionUnknown
+		}
+		return probeExactSession(ctx, filepath.Join(root, "brain"),
+			[]string{session, ".system_generated", "logs"}, "transcript.jsonl")
 	case "pi":
 		root := piPresenceRoot(lookup)
 		if root == "" {
@@ -80,6 +87,68 @@ func ProbeSessionPresence(ctx context.Context, driver core.DriverName, session s
 		return probePiSession(ctx, root, session)
 	}
 	return SessionUnknown
+}
+
+// probeExactSession mirrors native session_presence::probe_exact. A
+// missing tree is inconclusive. Within a readable tree, only an ENOENT at
+// the expected location proves absence. Check the leaf's type before
+// opening it, and pin each directory against a possible symlink swap.
+func probeExactSession(ctx context.Context, root string, directory []string, name string) SessionPresence {
+	if ctx.Err() != nil {
+		return SessionUnknown
+	}
+	base, err := os.OpenRoot(root)
+	if err != nil {
+		return SessionUnknown
+	}
+	defer base.Close()
+	dir, err := base.Open(".")
+	if err != nil {
+		return SessionUnknown
+	}
+	defer func() { dir.Close() }()
+	for i, part := range directory {
+		if ctx.Err() != nil {
+			return SessionUnknown
+		}
+		info, err := base.Lstat(filepath.Join(directory[:i+1]...))
+		if errors.Is(err, fs.ErrNotExist) {
+			return SessionMissing
+		}
+		if err != nil || !info.IsDir() {
+			return SessionUnknown
+		}
+		child, err := sys.OpenEntryNoFollow(dir, part, os.O_RDONLY, 0)
+		if err != nil {
+			return SessionUnknown
+		}
+		dir.Close()
+		dir = child
+		opened, err := dir.Stat()
+		if err != nil || !os.SameFile(info, opened) {
+			return SessionUnknown
+		}
+	}
+	if ctx.Err() != nil {
+		return SessionUnknown
+	}
+	info, err := base.Lstat(filepath.Join(filepath.Join(directory...), name))
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		return SessionMissing
+	case errors.Is(err, fs.ErrPermission):
+		return SessionUnreadable
+	case err != nil:
+		return SessionUnknown
+	case !info.Mode().IsRegular():
+		return SessionUnreadable
+	default:
+		presence := openSessionFile(dir, name)
+		if ctx.Err() != nil {
+			return SessionUnknown
+		}
+		return presence
+	}
 }
 
 // piPresenceRoot is native drivers/pi.rs sessions_root over agent_dir:
