@@ -354,6 +354,17 @@ jobs:
                   ("test/e2e/session-routing.e2e.test.ts", "a detached request starts no timeout observer and its reply callback still fires once"),
                   ("test/e2e/session-routing.e2e.test.ts", "losing the offline timeout observer does not resend or suppress the later reply callback"),
                   ("test/e2e/session-routing.e2e.test.ts", "queues an offline recipient, emits a bounded timeout hint and never re-wakes after binding"),
+                  ("test/e2e/workspace-snapshot.e2e.test.ts", "starts exact resume and literal board argv, leaves missing/stale/changed identities as shells and skips existing sessions on rerun"),
+                  ("test/e2e/workspace-snapshot.e2e.test.ts", "restores the four-pane producer layout on the live encoding with each pane's geometry and cwd"),
+                  ("test/e2e/workspace-snapshot.e2e.test.ts", "restores the reversed-index producer layout on the live encoding with each pane's geometry and cwd"),
+                  ("test/e2e/workspace-snapshot.e2e.test.ts", "restores the floating-pane producer layout on the live encoding with each pane's geometry and cwd"),
+                  ("test/e2e/workspace-snapshot.e2e.test.ts", "starts a fresh server after clean exit outside tmux and restores geometry, cwd, links, selection and zoom without revival"),
+                  ("test/e2e/workspace-snapshot.e2e.test.ts", "starts a fresh server after crash exit outside tmux and restores geometry, cwd, links, selection and zoom without revival"),
+                  ("test/e2e/workspace-snapshot.e2e.test.ts", "adds the saved windows to the fresh default session after its own window, then recognises the repeat"),
+                  ("test/e2e/workspace-snapshot.e2e.test.ts", "restores beside a session in use, leaves it untouched, and restores two missing sessions sharing one single-pane window"),
+                  ("test/e2e/workspace-snapshot.e2e.test.ts", "retains the bootstrap after failed linking and leaves existing panes untouched"),
+                  ("test/e2e/workspace-snapshot.e2e.test.ts", "retains the bootstrap after fresh pid mismatch and leaves existing panes untouched"),
+                  ("test/e2e/workspace-snapshot.e2e.test.ts", "preserves named bytes across capture, refuses changed latest before effects and restores frozen input after replacement"),
               ],
           }
           project = "/workspace/typescript"
