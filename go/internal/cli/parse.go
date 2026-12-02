@@ -31,6 +31,8 @@ type argumentScan struct {
 	focusArgs        []string
 	helpFound        bool
 	problem          string
+	problemHint      string
+	used             []string
 	rootExternalAt   int
 	rootExternalJSON bool
 }
@@ -77,6 +79,7 @@ func (s *argumentScan) option(chain []*commandSpec, opt *optionSpec, value strin
 			return 0
 		}
 		s.options[opt.name] = ""
+		s.markUsed(opt)
 		if opt.name == "help" && !s.helpFound {
 			s.helpFound = true
 			s.helpPath = slices.Clone(s.path)
@@ -101,23 +104,28 @@ func (s *argumentScan) option(chain []*commandSpec, opt *optionSpec, value strin
 		next := tail[0]
 		if strings.HasPrefix(next, "--") {
 			if name, _, _ := strings.Cut(next[2:], "="); findOption(chain, name, 0) == nil {
-				s.reject("unexpected argument '%s' found.", next)
+				s.unknownArgument(chain, "--"+name, clapLong, tail[1:])
 				return 0
 			}
 		} else if short := []rune(next[1:])[0]; findOption(chain, "", short) == nil {
-			s.reject("unexpected argument '-%c' found.", short)
+			s.unknownArgument(chain, "-"+string(short), clapShort, nil)
 			return 0
 		}
 	}
-	valueName := opt.name
-	if name, ok := chain[len(chain)-1].valueNames[opt.name]; ok {
-		valueName = name
-	}
-	s.reject("a value is required for '--%s <%s>' but none was supplied", opt.name, valueName)
+	s.valueRequired(chain, opt)
 	return 0
 }
 
+// markUsed keeps clap's matcher order of the leaf command's visible
+// arguments, which its smart usage lists.
+func (s *argumentScan) markUsed(opt *optionSpec) {
+	if !opt.hidden && !slices.Contains(s.used, opt.name) {
+		s.used = append(s.used, opt.name)
+	}
+}
+
 func (s *argumentScan) setValue(opt *optionSpec, value string) {
+	s.markUsed(opt)
 	s.options[opt.name] = value
 	if opt.repeat {
 		if s.repeated == nil {
@@ -144,7 +152,7 @@ func scanArguments(args []string) (argumentScan, *commandSpec) {
 			name, value, supplied := strings.Cut(token[2:], "=")
 			opt := findOption(chain, name, 0)
 			if opt == nil {
-				scan.reject("unexpected argument '%s' found.", token)
+				scan.unknownArgument(chain, "--"+name, clapLong, args[i+1:])
 				continue
 			}
 			if command == &grammar && opt.name == "json" ||
@@ -162,8 +170,8 @@ func scanArguments(args []string) (argumentScan, *commandSpec) {
 			for _, short := range token[1:] {
 				opt := findOption(chain, "", short)
 				if opt == nil {
-					scan.reject("unexpected argument '-%c' found.", short)
-					continue
+					scan.unknownArgument(chain, "-"+string(short), clapShort, nil)
+					break
 				}
 				scan.option(chain, opt, "", false, nil)
 			}
@@ -175,6 +183,7 @@ func scanArguments(args []string) (argumentScan, *commandSpec) {
 					}
 					command = child
 					chain = append(chain, child)
+					scan.used = nil
 					scan.path = append(scan.path, child.name)
 					continue
 				}
@@ -188,6 +197,10 @@ func scanArguments(args []string) (argumentScan, *commandSpec) {
 			}
 			if command.name == "focus" && len(scan.operands) == 0 {
 				scan.focusArgs = append(scan.focusArgs, "target")
+			}
+			// Clap refuses a value past the last operand where it meets it.
+			if command.summary != "" && !command.trailing && !command.variadic && len(scan.operands) >= len(command.operands) {
+				scan.unknownArgument(chain, token, clapValue, nil)
 			}
 			scan.operands = append(scan.operands, token)
 			if command.trailing && command.name != "help" {
@@ -212,7 +225,13 @@ func parse(args []string) (invocation, *output.Failure) {
 		return parsed, &output.Failure{Code: code, Message: message, Status: 1}
 	}
 	if scan.problem != "" {
-		return fail("USAGE_ERROR", scan.problem)
+		failure := &output.Failure{Code: "USAGE_ERROR", Message: scan.problem, Status: 1}
+		// Native parser.rs: the help hint follows an unexpected argument in
+		// human output; the --json message is clap's render alone.
+		if !scan.json {
+			failure.Suggestion = scan.problemHint
+		}
+		return parsed, failure
 	}
 	if parsed.has("wait") {
 		return fail("USAGE_ERROR", "The --wait option is retired. talk waits for a durable reply by default; use --timeout or --detach.")
@@ -290,9 +309,6 @@ func publicPath(path []string) ([]string, error) {
 func validateCommand(command *commandSpec, parsed invocation) string {
 	if command.summary == "" {
 		return ""
-	}
-	if !command.trailing && !command.variadic && len(parsed.operands) > len(command.operands) {
-		return fmt.Sprintf("unexpected argument '%s' found.", parsed.operands[len(command.operands)])
 	}
 	for i, operand := range command.operands {
 		if operand.required && len(parsed.operands) <= i {

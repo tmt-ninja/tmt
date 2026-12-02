@@ -451,8 +451,15 @@ remove or keep (lead final gap review).
       them only for config, delay, timeout, lines and team).
       `TestOptionValueStartingWithDashMatchesNative` pins it on inbox, talk,
       identity status set, discover, ls, add, resume and run.
-    - [ ] (3)+(4) clap's usage line and help hint after an unexpected
+    - [x] (3)+(4) clap's usage line and help hint after an unexpected
       argument, and clap's raw render as the --json USAGE_ERROR message.
+      `parse_clap.go` renders clap 4.6.6's UnknownArgument (did-you-mean
+      long or subcommand flag, the "-- " tip, smart or help usage from the
+      embedded native help pages, a recorded table for hidden commands) and
+      EmptyValue; the hint follows in human output only. 73 paired rows.
+      Other clap error kinds (conflicts, missing required arguments,
+      repeated options) keep Go's own text: a follow-up if a probe shows
+      they differ.
   - Handoff. Driver selection, retry and exit fences are in. Compose tmux move, new and explicit driver launch through the exact selection and verified stop. CLI-01 owns those host effects.
   - Native `binding/session.rs::switching_drivers_retains_each_exact_session_and_its_channel`
     and `run_command/switch_driver.rs::activate` map to
