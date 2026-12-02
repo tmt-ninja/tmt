@@ -177,14 +177,16 @@ test('HTML checklists supply saved section progress to Work and the outline', as
     };
     await assertCompactProgress('1/2');
 
-    // A wide viewport has room for the strip beside the authored frame.
-    await page.setViewportSize({ width: 1920, height: 900 });
+    // Both wide viewports give the strip room beside the authored frame.
     const progress = outline.locator('.page-outline-strip');
     const prepareBar = progress.locator('.page-outline-bar').first();
-    await expect(progress).toBeVisible();
-    await expect(progress.locator('.page-outline-strip-total')).toHaveCount(0);
-    await expect(prepareBar).toHaveCSS('--page-outline-share', '50%');
-    await expect(progress).toHaveAccessibleName('Outline');
+    for (const width of [1440, 1920]) {
+      await page.setViewportSize({ width, height: 900 });
+      await expect(progress).toBeVisible();
+      await expect(progress.locator('.page-outline-strip-total')).toHaveCount(0);
+      await expect(prepareBar).toHaveCSS('--page-outline-share', '50%');
+      await expect(progress).toHaveAccessibleName('Outline');
+    }
     assertWorkCounts(1, 1);
 
     // The authored frame can send a valid nomination for a different task. The trusted
