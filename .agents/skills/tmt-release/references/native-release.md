@@ -672,11 +672,14 @@ Each sweep executes trusted main tooling, exports current main once and reads it
 Cargo graph once. Full-history closing merges supply changed paths and containing-tag
 ancestry, not historical attribution rules. Native release policy/version helpers own
 product identities; notes, commit types and recency windows are not release evidence.
-A sibling product can publish between the checkout's tag fetch and the REST release listing,
-so `validateTags` uses the shared `release-tag-refs.mjs` reconciliation owner
-([snapshot rule](main-cuts.md#publication-gates-and-recovery)); unresolved tags fail closed and are named.
-For each affected product choose the earliest publication whose tag contains every closing
-merge. Only complete product coverage permits `Released`; otherwise retain available
+For unresolved issues, intersect the tags that contain every relevant closing merge for each
+product. Query exact candidates in ascending version order until one is published. Tags fetched
+after the checkout snapshot are considered on the next sweep. Publication is assumed to follow
+version order per product, with tag-name order breaking publication-time ties. A contradiction
+among the publications read during a sweep fails before writes. A recorded publication is final
+under the repository's retention policy. A completed `Released` item needs no closing-PR or release
+lookup. Partial records keep their published products and resolve the remaining ones. Only complete
+product coverage permits `Released`; otherwise retain available
 publication evidence and `Merged`. Private components await their consumers' releases.
 Only never-shipped work or waits confined to parked products reconcile to `Done`, with
 `ships with the first <product> release` for each parked wait. `release:false` alone never
@@ -708,7 +711,7 @@ overrides are outside canonical release attribution. Update declarations and the
 the same reviewed change when packaging or embedding changes; do not add naming exemptions.
 
 Leave open issues, PR items, other repositories and project membership unchanged.
-Recompute both owned fields, correcting stale terminal states and historical text. Complete
+Recompute both owned fields for unresolved items, including stale status or malformed evidence. Complete
 discovery and the dry-run plan precede bounded batched mutations and a Project readback.
 Each mismatching issue reports expected and observed `Status` and `Released in` fields in
 the log and step summary. A mismatch triggers one correction planned from that fresh
@@ -734,8 +737,11 @@ transitive Cargo normal/build workspace dependency directories; dev-only edges n
 attribute) over `cargo-workspace.mjs::readCargoWorkspace(root, {runner})` (`cargo metadata
 --offline --locked`, no Git logic); workflows run `cargo fetch --locked` from `rust/` first.
 Bounds per run:
-200 GraphQL and 20 REST requests, 30 pages per connection (3,000 Project items), 2,000 merged closing PRs; every
-GraphQL read reports `rateLimit`, and insufficient reserve aborts before any write. For
+200 GraphQL attempts, including at most 30 exact-release batches of 25 tags, 30 pages
+per closing-PR batch, and 2,000 merged closing PRs. Project discovery derives its page
+allowance from `totalCount` with two pages of headroom, up to 4,000 items. It checks
+the remaining budget before page two. Every GraphQL read reports `rateLimit`, and
+insufficient reserve aborts before any write. For
 activation or a change, dry-run first and review the per-item table against the first live run:
 
 ```bash

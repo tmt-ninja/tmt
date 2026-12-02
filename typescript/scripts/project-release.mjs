@@ -7,13 +7,22 @@ import { compareVersions, versionOfTag } from './release-versions.mjs';
 import { readReleaseSourceAtRef } from './release-source-at-ref.mjs';
 import { retryReleaseRead } from './release-read-retry.mjs';
 import { runPackedCommand } from './packed-command.mjs';
-import { reconcilePublishedTags } from './release-tag-refs.mjs';
 import { ownerOf, parseComponentMap, releasedComponentsForPath } from './ci-scope.mjs';
 
 export const PROJECT_ID = 'PVT_kwDOFBKkD84BlZ_A';
-// 3,000 Project items: 30 read pages + 120 first-page closing-PR batches = 150 calls.
-// Extra closing pages, mutations and readback share the remaining 50; reserve still refuses.
-export const LIMITS = { graphql: 200, rest: 20, pages: 30, prs: 2000, batch: 25 };
+// At 4,000 Project items and the measured unresolved share (~20%), plan for 40
+// Project pages + about 33 closing-PR batches. Exact lookups, retries and writes still share 200.
+export const LIMITS = {
+  graphql: 200,
+  projectItems: 4000,
+  closingPages: 30,
+  prs: 2000,
+  batch: 25,
+  releaseBatches: 30,
+};
+const PROJECT_PAGE_SIZE = 100;
+const PROJECT_PAGE_HEADROOM = 2;
+const maxProjectPages = Math.ceil(LIMITS.projectItems / PROJECT_PAGE_SIZE);
 const recovery =
   'Run a full project-release.yml dry run; resolve incomplete evidence before retrying.';
 const chunks = (rows, size = LIMITS.batch) =>
@@ -21,6 +30,14 @@ const chunks = (rows, size = LIMITS.batch) =>
     rows.slice(i * size, (i + 1) * size)
   );
 const quote = JSON.stringify;
+
+function requireReadBudget(api, requests, phase) {
+  const remaining = LIMITS.graphql - api.counts.graphql;
+  if (requests > remaining)
+    throw new Error(
+      `${phase} needs ${requests} more GraphQL requests, only ${remaining} remain. ${recovery}`
+    );
+}
 
 export function releaseIdentity(tag) {
   const product = productOfTag(tag);
@@ -35,28 +52,40 @@ export function releaseIdentity(tag) {
   return { product, version, label: `${archivePrefix(product)} ${version}` };
 }
 
+function recordedLabels(item) {
+  const labels = new Map();
+  for (const line of (item.released?.text || '').split('\n')) {
+    const match = /^(tmt-[a-z0-9-]+) (\S+)$/.exec(line);
+    if (!match) continue;
+    const [, name, version] = match;
+    const identity = releaseIdentity(`${name === 'tmt-cli' ? '' : `${name}-`}v${version}`);
+    if (identity?.label === line) labels.set(identity.product, line);
+  }
+  return labels;
+}
+
 /** A hard budget counts every attempt; only timeout/5xx reads receive bounded retries. */
-export function githubApi({ appToken, readToken, repository, spawn = spawnSync, sleep }) {
+export function githubApi({ appToken, repository, spawn = spawnSync, sleep }) {
   if (!appToken)
     throw new Error(
       'RELEASE_APP_TOKEN is missing; mint the release App installation token before running the updater.'
     );
   if (!/^[\w.-]+\/[\w.-]+$/.test(repository)) throw new Error('Invalid repository.');
-  const counts = { graphql: 0, rest: 0 };
+  const counts = { graphql: 0 };
   const points = { cost: 0, remaining: null };
-  const invoke = (kind, endpoint, input) => {
-    if (counts[kind] >= LIMITS[kind])
-      throw new Error(`${kind} request budget exceeded. ${recovery}`);
-    counts[kind]++;
-    const args = ['api', endpoint, ...(input ? ['--input', '-'] : [])];
+  const invoke = (query) => {
+    if (counts.graphql >= LIMITS.graphql)
+      throw new Error(`GraphQL request budget exceeded. ${recovery}`);
+    counts.graphql++;
+    const args = ['api', 'graphql', '--input', '-'];
     const result = spawn('gh', args, {
-      input: input ? JSON.stringify(input) : undefined,
+      input: JSON.stringify({ query }),
       encoding: 'utf8',
       timeout: 30_000,
       maxBuffer: 16 * 1024 * 1024,
       env: {
         ...process.env,
-        GH_TOKEN: kind === 'graphql' ? appToken : readToken || appToken,
+        GH_TOKEN: appToken,
       },
     });
     let data;
@@ -65,7 +94,7 @@ export function githubApi({ appToken, readToken, repository, spawn = spawnSync, 
     } catch {
       /* Transport errors may have no JSON body. */
     }
-    const rateLimit = kind === 'graphql' ? data?.data?.rateLimit : undefined;
+    const rateLimit = data?.data?.rateLimit;
     const validRateLimit =
       Number.isSafeInteger(rateLimit?.cost) &&
       rateLimit.cost >= 0 &&
@@ -88,28 +117,24 @@ export function githubApi({ appToken, readToken, repository, spawn = spawnSync, 
       );
     }
     if (transportFailed)
-      throw Object.assign(
-        new Error(`GitHub ${kind} request failed for ${endpoint}: ${details}. ${recovery}`),
-        { transientRead }
-      );
-    if (kind === 'graphql' && input.query.startsWith('query') && !validRateLimit)
+      throw Object.assign(new Error(`GitHub GraphQL request failed: ${details}. ${recovery}`), {
+        transientRead,
+      });
+    if (query.startsWith('query') && !validRateLimit)
       throw new Error('GraphQL read omitted valid rate-limit cost/remaining evidence.');
-    return kind === 'graphql' ? data.data : data;
+    return data.data;
   };
-  const read = (kind, endpoint, input) =>
-    retryReleaseRead(() => invoke(kind, endpoint, input), {
-      label: `GitHub ${kind} read`,
-      retryIf: (failure) => failure.transientRead === true,
-      sleep,
-    });
   return {
     counts,
     points,
-    rest: (path) => read('rest', `repos/${repository}/${path}`),
     graphql: (query) =>
       query.startsWith('query')
-        ? read('graphql', 'graphql', { query })
-        : invoke('graphql', 'graphql', { query }),
+        ? retryReleaseRead(() => invoke(query), {
+            label: 'GitHub GraphQL read',
+            retryIf: (failure) => failure.transientRead === true,
+            sleep,
+          })
+        : invoke(query),
     reserve: (requests) => {
       if (counts.graphql + requests > LIMITS.graphql)
         throw new Error(`Insufficient GraphQL budget before writes. ${recovery}`);
@@ -125,43 +150,64 @@ function nextCursor(connection) {
   return connection.pageInfo.endCursor;
 }
 
-/** Read every published release, without a recency or notes-based selection window. */
-export function readReleases(api) {
-  const releases = [];
-  for (let page = 1; page <= LIMITS.pages; page++) {
-    const rows = api.rest(`releases?per_page=100&page=${page}`);
-    if (!Array.isArray(rows)) throw new Error('Incomplete releases response.');
-    for (const row of rows) {
-      if (row.draft || !releaseIdentity(row.tag_name)) continue;
-      if (!row.published_at || !Number.isFinite(Date.parse(row.published_at)))
-        throw new Error(`Missing publication time for ${row.tag_name}.`);
-      releases.push(row);
-    }
-    if (rows.length < 100)
-      return releases.sort(
-        (a, b) =>
-          Date.parse(a.published_at) - Date.parse(b.published_at) ||
-          a.tag_name.localeCompare(b.tag_name)
-      );
-  }
-  throw new Error(`Release pagination cap reached. ${recovery}`);
+function readReleaseTags(api, repository, tags) {
+  requireReadBudget(api, 1, `Exact release batch (${tags.length} tags)`);
+  const [owner, name] = repository.split('/');
+  const fields = tags.map(
+    (tag, i) => `r${i}:release(tagName:${quote(tag)}){tagName isDraft publishedAt}`
+  );
+  const data = api.graphql(
+    `query{rateLimit{cost remaining} repository(owner:${quote(owner)},name:${quote(name)}){${fields.join(' ')}}}`
+  );
+  return tags.map((tag, i) => {
+    if (!data?.repository || !Object.hasOwn(data.repository, `r${i}`))
+      throw new Error(`Incomplete exact release response for ${tag}.`);
+    const row = data.repository[`r${i}`];
+    if (row === null) return null;
+    if (row?.tagName !== tag || typeof row.isDraft !== 'boolean')
+      throw new Error(`Mismatched exact release response for ${tag}.`);
+    if (row.isDraft) return null;
+    const published = Date.parse(row.publishedAt);
+    if (!Number.isFinite(published)) throw new Error(`Missing publication time for ${tag}.`);
+    return published;
+  });
 }
 
 export function readProject(api, projectId = PROJECT_ID) {
   let cursor = null;
   const items = new Map();
-  let fields;
-  for (let page = 0; page < LIMITS.pages; page++) {
+  const seen = new Set();
+  let allowance;
+  for (let page = 1; ; page++) {
+    requireReadBudget(api, 1, `Project page ${page}`);
     const data = api.graphql(
-      `query{rateLimit{cost remaining} node(id:${quote(projectId)}){... on ProjectV2{id fields(first:100){nodes{... on ProjectV2Field{id name dataType} ... on ProjectV2SingleSelectField{id name options{id name}}} pageInfo{hasNextPage endCursor}} items(first:100,after:${quote(cursor)}){nodes{id content{__typename ... on Issue{id number url state repository{nameWithOwner} labels(first:20){nodes{name} pageInfo{hasNextPage endCursor}}}} status:fieldValueByName(name:"Status"){... on ProjectV2ItemFieldSingleSelectValue{name}} released:fieldValueByName(name:"Released in"){... on ProjectV2ItemFieldTextValue{text}}} pageInfo{hasNextPage endCursor}}}}}`
+      `query{rateLimit{cost remaining} node(id:${quote(projectId)}){... on ProjectV2{id fields(first:100){nodes{... on ProjectV2Field{id name dataType} ... on ProjectV2SingleSelectField{id name options{id name}}} pageInfo{hasNextPage endCursor}} items(first:${PROJECT_PAGE_SIZE},after:${quote(cursor)}){totalCount nodes{id content{__typename ... on Issue{id number url state repository{nameWithOwner} labels(first:20){nodes{name} pageInfo{hasNextPage endCursor}}}} status:fieldValueByName(name:"Status"){... on ProjectV2ItemFieldSingleSelectValue{name}} released:fieldValueByName(name:"Released in"){... on ProjectV2ItemFieldTextValue{text}}} pageInfo{hasNextPage endCursor}}}}}`
     );
-    if (!data.node || nextCursor(data.node.fields))
+    if (!data?.node || nextCursor(data.node.fields))
       throw new Error('Missing project or incomplete field schema.');
-    fields = data.node.fields.nodes;
+    const fields = data.node.fields.nodes;
     const connection = data.node.items;
     cursor = nextCursor(connection);
+    const total = connection.totalCount;
+    if (!Number.isSafeInteger(total) || total < 0)
+      throw new Error('Missing or invalid Project item count.');
+    const pages = Math.max(1, Math.ceil(total / PROJECT_PAGE_SIZE));
+    const label = `Project has ${total} items (${pages} pages)`;
+    if (total > LIMITS.projectItems)
+      throw new Error(
+        `${label}; ceiling is ${LIMITS.projectItems} items (${maxProjectPages} pages). ${recovery}`
+      );
+    if (page === 1) {
+      allowance = Math.min(maxProjectPages, pages + PROJECT_PAGE_HEADROOM);
+      requireReadBudget(api, allowance - 1, `${label}, allowing ${allowance} pages with headroom`);
+    }
+    if (pages > allowance || (cursor && page >= allowance))
+      throw new Error(`${label}; pagination exceeded the ${allowance}-page allowance. ${recovery}`);
     for (const row of connection.nodes) {
       if (!row?.id) throw new Error('Incomplete Project item.');
+      if (seen.has(row.id))
+        throw new Error(`Duplicate Project item over ${page} pages: ${row.id}.`);
+      seen.add(row.id);
       if (row.content?.__typename === 'Issue') {
         if (
           !row.content.id ||
@@ -179,6 +225,8 @@ export function readProject(api, projectId = PROJECT_ID) {
       }
     }
     if (!cursor) {
+      if (seen.size !== total)
+        throw new Error(`${label}; read ${seen.size} distinct items in ${page} pages. ${recovery}`);
       const status = fields.find((f) => f.name === 'Status' && f.options);
       const released = fields.find((f) => f.name === 'Released in' && f.dataType === 'TEXT');
       const options = Object.fromEntries((status?.options || []).map((o) => [o.name, o.id]));
@@ -192,20 +240,22 @@ export function readProject(api, projectId = PROJECT_ID) {
         statusId: status.id,
         releasedId: released.id,
         options,
-        pages: page + 1,
+        pages: page,
+        totalItems: total,
       };
     }
   }
-  throw new Error(`Project pagination cap reached. ${recovery}`);
 }
 
 /** GitHub's closing relationship is authoritative, not notes, titles or issue text. */
 export function readClosingPrs(api, items, repository) {
   const issues = new Map();
   const prs = new Map();
-  for (const batch of chunks(items)) {
+  const batches = chunks(items);
+  requireReadBudget(api, batches.length, `Closing PR discovery for ${items.length} issues`);
+  for (const batch of batches) {
     let pending = batch.map((item) => ({ id: item.content.id, cursor: null }));
-    for (let page = 0; pending.length && page < LIMITS.pages; page++) {
+    for (let page = 0; pending.length && page < LIMITS.closingPages; page++) {
       const fields = pending
         .map(
           ({ id, cursor }, i) =>
@@ -245,10 +295,9 @@ export function readClosingPrs(api, items, repository) {
 
 /** Local full-history git supplies merged paths and ancestry; no per-commit API fan-out. */
 export function gitEvidence({ cwd = process.cwd(), spawn = spawnSync } = {}) {
-  const git = (args, input) => {
+  const git = (args) => {
     const result = spawn('git', args, {
       cwd,
-      input,
       encoding: 'utf8',
       timeout: 30_000,
       maxBuffer: 32 * 1024 * 1024,
@@ -260,7 +309,6 @@ export function gitEvidence({ cwd = process.cwd(), spawn = spawnSync } = {}) {
   if (git(['rev-parse', '--is-shallow-repository']).trim() !== 'false')
     throw new Error('Release tracking requires full git history and tags.');
   return {
-    validateTags: (tags) => reconcilePublishedTags(tags, git),
     paths: (sha) => {
       if (!/^[a-f0-9]{40}$/.test(sha)) throw new Error('Invalid merge commit.');
       // First-parent delta is the change actually merged, including both sides of renames.
@@ -304,8 +352,72 @@ export function affectedProducts(paths, map, workspace) {
   return { products: [...products].sort(), unpublished: [...unpublished].sort() };
 }
 
-export function deriveEvidence(items, closing, releases, git, map, workspace) {
-  git.validateTags(releases.map((r) => r.tag_name));
+function compareTags(left, right) {
+  return (
+    compareVersions(releaseIdentity(left).version, releaseIdentity(right).version) ||
+    left.localeCompare(right)
+  );
+}
+
+function validatePublicationOrder(seen) {
+  const products = Map.groupBy(
+    [...seen.entries()].filter(([, date]) => date !== null),
+    ([tag]) => releaseIdentity(tag).product
+  );
+  for (const entries of products.values()) {
+    entries.sort(([left], [right]) => compareTags(left, right));
+    for (let i = 1; i < entries.length; i++) {
+      const [previous, earlier] = entries[i - 1];
+      const [current, later] = entries[i];
+      if (earlier > later || (earlier === later && previous.localeCompare(current) > 0))
+        throw new Error(
+          `Release publication order contradicts version order: ${previous} and ${current}.`
+        );
+    }
+  }
+}
+
+function firstPublished(chains, lookup) {
+  const seen = new Map();
+  let batches = 0;
+  let pending = chains;
+  while (pending.length) {
+    const needed = new Set();
+    const lookahead = [];
+    pending = pending.filter((chain) => {
+      while (chain.index < chain.tags.length && seen.has(chain.tags[chain.index])) {
+        const tag = chain.tags[chain.index++];
+        if (seen.get(tag) !== null) {
+          chain.selected = tag;
+          return false;
+        }
+      }
+      if (chain.index === chain.tags.length) return false;
+      needed.add(chain.tags[chain.index]);
+      // Usually one candidate per chain suffices. When it did not, fill spare batch slots.
+      if (chain.index > 0)
+        lookahead.push(...chain.tags.slice(chain.index + 1, chain.index + LIMITS.batch));
+      return true;
+    });
+    if (!needed.size) break;
+    for (const tag of lookahead) {
+      if (needed.size >= LIMITS.batch) break;
+      if (!seen.has(tag)) needed.add(tag);
+    }
+    for (const batch of chunks([...needed])) {
+      if (++batches > LIMITS.releaseBatches)
+        throw new Error(
+          `Exact release lookup cap reached (${LIMITS.releaseBatches} batches). ${recovery}`
+        );
+      const rows = lookup(batch);
+      if (rows.length !== batch.length) throw new Error('Incomplete exact release batch.');
+      batch.forEach((tag, i) => seen.set(tag, rows[i]));
+    }
+    validatePublicationOrder(seen);
+  }
+}
+
+export function deriveEvidence(items, closing, lookup, git, map, workspace) {
   const merged = new Map();
   for (const [id, pr] of closing.prs) {
     const sha = pr.mergeCommit.oid;
@@ -316,8 +428,7 @@ export function deriveEvidence(items, closing, releases, git, map, workspace) {
       tags: git.containingTags(sha),
     });
   }
-  const evidence = new Map();
-  for (const item of items) {
+  const deliveries = items.map((item) => {
     const ids = [...closing.issues.get(item.content.id)];
     const requirements = new Map(),
       waiting = new Set();
@@ -331,14 +442,34 @@ export function deriveEvidence(items, closing, releases, git, map, workspace) {
         requirements.set(product, tags);
       }
     }
+    const recorded = recordedLabels(item);
+    const chains = [...requirements]
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([product, [first, ...rest]]) => ({
+        product,
+        label: recorded.get(product),
+        tags: recorded.has(product)
+          ? []
+          : [...first]
+              .filter(
+                (tag) =>
+                  releaseIdentity(tag)?.product === product && rest.every((tags) => tags.has(tag))
+              )
+              .sort(compareTags),
+        index: 0,
+      }));
+    return { item, ids, waiting, chains };
+  });
+  firstPublished(
+    deliveries.flatMap(({ chains }) => chains),
+    lookup
+  );
+  const evidence = new Map();
+  for (const { item, ids, waiting, chains } of deliveries) {
     const labels = [];
-    for (const [product, contains] of [...requirements].sort(([a], [b]) => a.localeCompare(b))) {
-      const first = releases.find(
-        (r) =>
-          releaseIdentity(r.tag_name).product === product &&
-          contains.every((tags) => tags.has(r.tag_name))
-      );
-      if (first) labels.push(releaseIdentity(first.tag_name).label);
+    for (const { product, label, selected } of chains) {
+      if (label) labels.push(label);
+      else if (selected) labels.push(releaseIdentity(selected).label);
       else waiting.add(`Awaiting ${product}`);
     }
     const parked = map.components
@@ -366,7 +497,7 @@ export function deriveEvidence(items, closing, releases, git, map, workspace) {
             return `ships with the first ${product} release`;
           })
       : [];
-    const noRelease = requirements.size === 0 && waiting.size === 0;
+    const noRelease = chains.length === 0 && waiting.size === 0;
     evidence.set(item.content.id, {
       status:
         !ids.length || noRelease || onlyParked ? 'Done' : waiting.size ? 'Merged' : 'Released',
@@ -378,7 +509,7 @@ export function deriveEvidence(items, closing, releases, git, map, workspace) {
   return evidence;
 }
 
-/** Recompute both owned fields, including incorrect existing terminal values. */
+/** Plan both owned fields for issues whose release evidence is incomplete. */
 export function planUpdates(evidence, project) {
   const rows = [];
   for (const [id, planned] of evidence) {
@@ -414,7 +545,7 @@ export function applyUpdates(api, project, plan, dryRun) {
       field: 'status',
     })),
   ];
-  api.reserve(batches.length + (plan.changes.length ? LIMITS.pages : 0));
+  api.reserve(batches.length + (plan.changes.length ? maxProjectPages : 0));
   if (dryRun) return;
   for (const { rows, field } of batches) {
     const mutations = rows
@@ -449,7 +580,6 @@ export function reconcile({
     readFileSync(new URL('../../.github/components.json', import.meta.url), 'utf8')
   ),
 }) {
-  const releases = readReleases(api);
   const project = readProject(api, projectId);
   const closed = [...project.items.values()].filter(
     (item) =>
@@ -460,9 +590,22 @@ export function reconcile({
     item.content.labels.nodes.some(({ name }) => name.toLowerCase() === 'epic')
   );
   const epicIds = new Set(epics.map((item) => item.id));
-  const items = closed.filter((item) => !epicIds.has(item.id));
+  const settled = closed.filter((item) => {
+    if (epicIds.has(item.id) || item.status?.name !== 'Released') return false;
+    const labels = recordedLabels(item);
+    return labels.size > 0 && labels.size === item.released.text.split('\n').length;
+  });
+  const settledIds = new Set(settled.map((item) => item.id));
+  const items = closed.filter((item) => !epicIds.has(item.id) && !settledIds.has(item.id));
   const closing = readClosingPrs(api, items, repository);
-  const evidence = deriveEvidence(items, closing, releases, git, map, workspace);
+  const evidence = deriveEvidence(
+    items,
+    closing,
+    (tags) => readReleaseTags(api, repository, tags),
+    git,
+    map,
+    workspace
+  );
   const plan = planUpdates(evidence, project);
   applyUpdates(api, project, plan, dryRun);
   if (!dryRun && plan.changes.length) {
@@ -498,11 +641,12 @@ export function reconcile({
   }
   return {
     dryRun,
-    releases: releases.map((r) => r.tag_name),
     issues: closed.length,
+    projectItems: project.totalItems,
+    recordedIssues: settled.length,
     rows: [
       ...plan.rows,
-      ...epics.map((item) => {
+      ...[...epics, ...settled].map((item) => {
         const current = { status: item.status?.name || '', text: item.released?.text || '' };
         return {
           itemId: item.id,
@@ -510,7 +654,7 @@ export function reconcile({
           current,
           ...current,
           prs: [],
-          waiting: ['skipped: epic tracker'],
+          waiting: [epicIds.has(item.id) ? 'skipped: epic tracker' : 'kept: recorded publication'],
           writeText: false,
           writeStatus: false,
         };
@@ -552,7 +696,7 @@ export function renderSummary(result) {
   return [
     `### Project release tracking${result.dryRun ? ' (dry run)' : ''}`,
     '',
-    `${result.issues} closed issues; ${result.changed.length} changes; REST ${result.requests.rest}/${LIMITS.rest}; GraphQL ${result.requests.graphql}/${LIMITS.graphql}.`,
+    `${result.projectItems} Project items; ${result.issues} closed issues (${result.recordedIssues} with completed publication records); ${result.changed.length} changes; GraphQL ${result.requests.graphql}/${LIMITS.graphql}.`,
     '',
     renderPoints(result.points),
     '',
@@ -563,7 +707,7 @@ export function renderSummary(result) {
         `| ${cell(row.issue)} | ${cell(row.current.status)} → ${cell(row.status)} | ${cell(row.current.text || '—')} → ${cell(row.text || '—')} | ${cell(row.waiting.join('; '))} |`
     ),
     '',
-    'The full sweep is authoritative for eligible issues; epic tracker fields remain owner-managed. Built-in close/merge events cannot cause permanent drift: the next full sweep repairs it.',
+    'Recorded publications are final. The sweep reconciles unresolved items without a recency cutoff; epic tracker fields remain owner-managed.',
     '',
   ].join('\n');
 }
@@ -573,7 +717,6 @@ export function main(env = process.env) {
     throw new Error('Unsupported updater event.');
   const api = githubApi({
     appToken: env.RELEASE_APP_TOKEN,
-    readToken: env.GITHUB_TOKEN,
     repository: env.GITHUB_REPOSITORY,
   });
   try {
