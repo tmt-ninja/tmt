@@ -232,7 +232,11 @@ func TestQueuedHookLearningRequiresExactReceiptDiagnosticBatchAndOwner(t *testin
 	}
 	editResumeFixture(t, store, `INSERT INTO capture_batches
 		(id,identity_id,binding_id,driver,session_id,runtime_pid,runtime_start,created_ms)
-		VALUES(?1,?2,?3,'claude','fixture-session',13,'runtime',6500)`, hookUsageBatch, bindingOwnerID, bindingID1)
+		VALUES(?1,?2,?3,'claude','fixture-session',13,'prior runtime',6500)`, hookUsageBatch, bindingOwnerID, bindingID1)
+	if got, err := store.ReadHookLearningOwner(ctx, event); err != nil || got == nil || *got != owner {
+		t.Fatalf("unrelated open batch hid the exact owner = %+v, %v", got, err)
+	}
+	editResumeFixture(t, store, "UPDATE capture_batches SET runtime_start='runtime' WHERE id=?", hookUsageBatch)
 	if got, err := store.ReadHookLearningOwner(ctx, event); err != nil || got != nil {
 		t.Fatalf("stale event selected owner = %+v, %v", got, err)
 	}

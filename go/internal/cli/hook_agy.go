@@ -57,6 +57,20 @@ func (app application) runAgyHook(ctx context.Context, root home.Root, body []by
 		return hookReport{}
 	}
 	if isStop && activityOnly && agy.HasSetupStopObserver() {
+		if stop.Named && launch != nil {
+			event, err := storage.PrepareHookDiagnostic(ctx, root, core.HookCaptureLearning{
+				Provider: "agy",
+				Launch: core.HookCaptureLaunch{
+					IdentityID: launch.IdentityID, BindingID: launch.BindingID,
+					OwnerPID: launch.Owner.PID, OwnerStart: launch.Owner.StartIdentity, StartupInput: launch.StartupInput,
+				},
+				Detail: new("stopped:turn:Stop:observer_owns_stop"),
+			})
+			if err == nil {
+				// The observer owns Stop. Only the queue may publish this diagnostic.
+				_, _ = app.publishHookCapture(ctx, root, *event)
+			}
+		}
 		return hookReport{}
 	}
 	independentStart := launch == nil && !isPrompt && !isStop && !isTool

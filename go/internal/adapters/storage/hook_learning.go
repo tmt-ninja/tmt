@@ -173,20 +173,23 @@ func currentHookLearningReceipt(r records, event core.HookCaptureEvent) (*core.H
 	if err != nil {
 		return nil, err
 	}
-	var batch *string
-	err = r.one("SELECT id FROM capture_batches WHERE identity_id=? AND closed_ms IS NULL", *event.Identity()).Scan(&batch)
-	if err != nil && !isNoRows(err) {
-		return nil, err
-	}
 	if capture := event.Capture; capture != nil {
+		var batch *string
+		err = r.one("SELECT id FROM capture_batches WHERE identity_id=? AND closed_ms IS NULL", *event.Identity()).Scan(&batch)
+		if err != nil && !isNoRows(err) {
+			return nil, err
+		}
 		current, err := currentCapture(r, capture, batch)
 		if err != nil || !current {
 			return nil, err
 		}
 	} else {
 		binding, err := r.Bindings().FindByIdentity(launch.IdentityID)
-		if err != nil || binding == nil || binding.ID != launch.BindingID ||
-			!equalOptionalText(batch, event.DiagnosticFence.Batch) {
+		if err != nil || binding == nil || binding.ID != launch.BindingID {
+			return nil, err
+		}
+		batch, err := currentRememberedCaptureBatch(r, launch.IdentityID)
+		if err != nil || !equalOptionalText(batch, event.DiagnosticFence.Batch) {
 			return nil, err
 		}
 	}

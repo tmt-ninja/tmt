@@ -3704,19 +3704,106 @@ func agyStopEvidence(t *testing.T, ctx context.Context, db *sql.DB, root home.Ro
 		})
 		return read()
 	}
-	// Native also queues a learning-only receipt when the installed observer
-	// owns Stop. It must have no batch and cannot count as a final capture.
 	working := stopState{"working", "[]", 1, 0}
-	if got := run("stop-activity-owned"); got != working {
+	checkDiagnostic := func(wantCount int) {
+		t.Helper()
+		var receipts int
+		if err := db.QueryRowContext(ctx, "SELECT COUNT(*) FROM hook_capture_receipts").Scan(&receipts); err != nil || receipts != wantCount {
+			t.Fatalf("installed-observer learning receipts = %d, want %d: %v", receipts, wantCount, err)
+		}
+		if wantCount == 0 {
+			return
+		}
+		var diagnostic string
+		err := db.QueryRowContext(ctx, `SELECT json_array(status,step,reason,detail)
+			FROM launch_observations WHERE EXISTS (
+				SELECT 1 FROM hook_capture_receipts WHERE batch_id IS NULL AND outcome='not_applicable')`).Scan(&diagnostic)
+		if err != nil || diagnostic != `["admitted","input","not_admitted","stopped:turn:Stop:observer_owns_stop"]` {
+			t.Fatalf("installed-observer diagnostic = %s: %v", diagnostic, err)
+		}
+	}
+	if scoped && !native {
+		t.Run("uncertain observer-owned Stop", func(t *testing.T) {
+			learning := core.HookCaptureLearning{Provider: "agy", Detail: new("stopped:turn:Stop:observer_owns_stop")}
+			launch := &learning.Launch
+			if err := db.QueryRowContext(ctx, `SELECT b.identity_id,b.id,l.owner_pid,l.owner_start
+				FROM bindings b JOIN launch_observations l ON l.binding_id=b.id`).
+				Scan(&launch.IdentityID, &launch.BindingID, &launch.OwnerPID, &launch.OwnerStart); err != nil {
+				t.Fatal(err)
+			}
+			diagnostic := func() string {
+				t.Helper()
+				var value string
+				if err := db.QueryRowContext(ctx, "SELECT json_array(status,step,reason,detail) FROM launch_observations").Scan(&value); err != nil {
+					t.Fatal(err)
+				}
+				return value
+			}
+			before := diagnostic()
+			queueDB, err := sql.Open("sqlite", filepath.Join(root.Dir, "hook-writes.db"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer queueDB.Close()
+			exec := func(db *sql.DB, query string) {
+				t.Helper()
+				if _, err := db.ExecContext(ctx, query); err != nil {
+					t.Fatal(err)
+				}
+			}
+			exec(queueDB, `CREATE TRIGGER refuse_observer_stop BEFORE INSERT ON hook_writes
+				BEGIN SELECT RAISE(ABORT,'private fixture refusal'); END`)
+			defer exec(queueDB, "DROP TRIGGER refuse_observer_stop")
+			// The capture snapshot stays readable, but a failed append
+			// cannot check its receipt. This is Unknown, not Unpublished.
+			exec(db, "ALTER TABLE hook_capture_receipts RENAME TO hidden_capture_receipts")
+			defer exec(db, "ALTER TABLE hidden_capture_receipts RENAME TO hook_capture_receipts")
+			event, err := storage.PrepareHookDiagnostic(ctx, root, learning)
+			if err != nil {
+				t.Fatal(err)
+			}
+			queue, err := storage.OpenHookQueue(ctx, root, 100*time.Millisecond)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer queue.Close()
+			publication, err := queue.Enqueue(ctx, *event)
+			if err == nil || publication.Status != core.HookPublicationUnknown {
+				t.Fatalf("fixture publication = %+v, %v", publication, err)
+			}
+			if got := callback("stop-activity-owned-unknown"); got != "{}" {
+				t.Fatalf("uncertain diagnostic returned %q", got)
+			}
+			entry, err := queue.NextUncommitted(ctx, nil)
+			if err != nil || entry != nil || diagnostic() != before {
+				t.Fatalf("uncertain diagnostic changed queue or launch: %+v, %v", entry, err)
+			}
+		})
+		checkDiagnostic(0)
+	}
+	driverState := func() string {
+		t.Helper()
+		var state string
+		if err := db.QueryRowContext(ctx, "SELECT driver_state FROM identity_session_preferences").Scan(&state); err != nil {
+			t.Fatal(err)
+		}
+		return state
+	}
+	// An installed observer owns Stop. Only launch learning may change.
+	before := driverState()
+	if got := run("stop-activity-owned"); got != working || driverState() != before {
 		t.Fatalf("installed observer lost Stop authority: %+v", got)
 	}
-	var advisory, wantAdvisory int
-	if native && scoped {
-		wantAdvisory = 1
-	}
-	if err := db.QueryRowContext(ctx, "SELECT COUNT(*) FROM hook_capture_receipts WHERE batch_id IS NULL AND outcome='not_applicable'").Scan(&advisory); err != nil ||
-		advisory != wantAdvisory {
-		t.Fatalf("installed-observer learning receipts = %d: %v", advisory, err)
+	if scoped {
+		checkDiagnostic(1)
+		if !native {
+			if got := run("managed-forged-stop-activity-owned"); got != working {
+				t.Fatalf("forged observer-owned Stop changed managed state: %+v", got)
+			}
+			checkDiagnostic(1)
+		}
+	} else {
+		checkDiagnostic(0)
 	}
 	if err := os.Remove(config); err != nil {
 		t.Fatal(err)

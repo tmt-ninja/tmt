@@ -209,9 +209,12 @@ func runAgyDigestFixture(dir, executable string) error {
 			body = `{"conversationId":"other-session","invocationNum":2,"modelName":"claude-opus-4-6"}`
 		case "foreign":
 			body = `{"conversationId":"other-session","invocationNum":1,"lastUserInput":"other prompt"}`
-		case "stop-activity", "stop-activity-owned":
+		case "stop-activity", "stop-activity-owned", "stop-activity-owned-unknown", "managed-forged-stop-activity-owned":
 			args = append(args, "--activity-only")
 			body = `{"conversationId":"` + session + `","executionNum":1,"fullyIdle":true,"finalModelOutput":"activity only"}`
+			if kind != "stop-activity" {
+				body = `{"hookEventName":"Stop",` + body[1:]
+			}
 		case "managed-stop-foreign":
 			body = `{"conversationId":"other-session","executionNum":1,"fullyIdle":true,"finalModelOutput":"foreign final"}`
 		case "managed-stop-restart":
