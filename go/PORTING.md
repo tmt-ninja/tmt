@@ -2466,8 +2466,14 @@ remove or keep (lead final gap review).
     activity and open batch. Go uses the same typed tmux absence and live
     launcher ancestry checks as Stop, then writes the note directly.
     A forged owner or drifted launch row writes nothing.
+  - [ ] Match the managed PostToolUse diagnostic when no exact session is Waiting.
+    `TestManagedAgyPostToolUseNotWaitingNative` sends a named completion to
+    the exact live managed session while Working, before any question form.
+    Native `observe_activity_event` returns `{}` and writes
+    `stopped:activity_session:PostToolUse:not_waiting` directly. The driver
+    state and open batch are preserved, with zero forms, receipts or finals.
   Other prompt refusals, budget expiry and broader supervision remain open.
-  Handoff (go-1): unobserved managed PreInvocation is paired; next trace native Agy PostToolUse when no exact session is Waiting, then agree scope with the lead.
+  Handoff (go-1): native PostToolUse not_waiting is pinned; at the 11:00 JST resume, agree the direct diagnostic and exact launch proof with the lead before production edits.
 - [ ] `CLI-29f`. Final gap review for Agy stale pane-start fences.
   Independent Stop adoption has a separate recorded divergence pinned by
   the paired test. For ordinary PreInvocation after nested tmux wins external

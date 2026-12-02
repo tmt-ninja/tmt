@@ -52,6 +52,19 @@ func TestManagedAgyUnobservedPreInvocationMatchesNative(t *testing.T) {
 	checkManagedAgyLaunches(t, []string{"preinvocation unobserved"})
 }
 
+func TestManagedAgyPostToolUseNotWaitingNative(t *testing.T) {
+	native := os.Getenv("TMT_GO_PARITY_NATIVE")
+	if !flavor.NativeCompatible || native == "" {
+		t.Skip("nativecompat and configured native oracle required")
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
+	defer cancel()
+	world := t.TempDir()
+	fake := filepath.Join(world, "agy")
+	buildPrivateFixture(t, ctx, fake, "../../test/fixtures/fakeprovider")
+	managedAgyLaunch(t, ctx, world, native, "TMT_HOME", "TMT_LAUNCH_OBSERVATION", fake, "tool not waiting")
+}
+
 func TestManagedAgySessionStartReplayMatchesNative(t *testing.T) {
 	checkManagedAgyLaunches(t, []string{"replay working", "replay expired", "replay missing"})
 }
@@ -3238,6 +3251,43 @@ func managedAgyLaunch(t *testing.T, ctx context.Context, world, executable, root
 		if !strings.HasSuffix(running, `,[["agy","agy-fixture-session",1,1,null,1,null]]]`) {
 			t.Fatalf("managed tool callbacks changed the input batch: %s", running)
 		}
+	}
+	if scenario == "tool not waiting" {
+		readToolState := func() (diagnostic, rows string) {
+			t.Helper()
+			err := db.QueryRowContext(ctx, `SELECT json_array(l.status,l.step,l.reason,l.detail),
+				json_array(json_extract(p.driver_state,'$.activity.state'),p.driver_state,
+				(SELECT COUNT(*) FROM provider_forms),(SELECT COUNT(*) FROM hook_capture_receipts),
+				(SELECT COUNT(*) FROM recent_responses))
+				FROM launch_observations l JOIN bindings b ON b.id=l.binding_id
+				JOIN identity_session_preferences p ON p.identity_id=b.identity_id WHERE b.identity_id=?`, member).
+				Scan(&diagnostic, &rows)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return diagnostic, rows
+		}
+		before, state := readToolState()
+		if before != `["admitted",null,null,null]` || !strings.HasPrefix(state, `["working",`) || !strings.HasSuffix(state, `,0,0,0]`) {
+			t.Fatalf("PostToolUse fixture starts with diagnostic=%s, state=%s", before, state)
+		}
+		if got := callback("tool-post"); got != "{}" {
+			t.Fatalf("PostToolUse without Waiting returned %q", got)
+		}
+		const want = `["admitted","input","not_admitted","stopped:activity_session:PostToolUse:not_waiting"]`
+		if got, after := readToolState(); got != want || after != state {
+			t.Fatalf("PostToolUse before drain: diagnostic=%s, want %s; state %s -> %s", got, want, state, after)
+		}
+		waitPrivateHookCaptures(t, ctx, root)
+		waitForPrivateFake(t, ctx, func() (bool, error) {
+			logs, err := filepath.Glob(filepath.Join(root.Dir, "hook-flush-*.log"))
+			return len(logs) == 0, err
+		})
+		if got, after := readToolState(); got != want || after != state || snapshot() != running {
+			t.Fatalf("PostToolUse after drain: diagnostic=%s, want %s; state %s -> %s, launch=%s",
+				got, want, state, after, snapshot())
+		}
+		evidence += "\n" + want
 	}
 	if scenario == "stop" {
 		evidence += "\n" + agyStopEvidence(t, ctx, db, root, private, executable, native, true, callback)
