@@ -113,10 +113,10 @@ func (r preambleListReport) Human(w io.Writer) error {
 func (app application) runProfile(ctx context.Context, root home.Root, inv invocation) output.Report {
 	kind := core.ProfileKind(inv.path[0])
 	action := "show"
+	// A role without a subcommand is refused by the parser (clap
+	// MissingSubcommand); a bare preamble shows.
 	if len(inv.path) == 2 {
 		action = inv.path[1]
-	} else if kind == core.ProfileRole {
-		return talkUsage("A role subcommand is required.")
 	}
 	unavailable := bindingFailure(strings.ToUpper(string(kind))+"_ERROR", "Could not access profile storage.", 1)
 	if kind == core.ProfilePreamble && action == "show" && len(inv.operands) == 0 {

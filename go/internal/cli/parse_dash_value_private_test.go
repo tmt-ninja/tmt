@@ -5,6 +5,7 @@ package cli
 import (
 	"context"
 	"errors"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -116,6 +117,150 @@ func TestOptionValueStartingWithDashMatchesNative(t *testing.T) {
 		"nested extra":                         {"x", "show", "req_1", "extra"},
 		"optional operand":                     {"resume", "Worker", "--bogus"},
 		"typo value option":                    {"talk", "Worker", "hello", "--timeout", "--detch"},
+		// Clap's ArgumentConflict, MissingRequiredArgument and InvalidValue: one
+		// row per transcribed native constraint.
+		"bad shell":                         {"completion", "bogusshell"},
+		"conflict json":                     {"resume", "--new", "--move", "Worker", "--json"},
+		"conflict new move":                 {"resume", "--new", "--move", "Worker"},
+		"conflict saved temp":               {"ls", "--saved", "--temp"},
+		"missing json":                      {"talk", "Worker", "--json"},
+		"missing message":                   {"talk", "Worker"},
+		"missing pane":                      {"add"},
+		"missing request":                   {"x", "show"},
+		"requires detected":                 {"ls", "--host", "tmux"},
+		"requires expect":                   {"add", "%1", "--identity", "w"},
+		"k hook bad provider":               {"__hook", "bogus"},
+		"k digest missing source":           {"__digest-hook", "claude"},
+		"k digest both sources":             {"__digest-hook", "claude", "--launch", "x", "--discover-launch"},
+		"k digest budget needs worker":      {"__digest-hook", "claude", "--launch", "x", "--work-budget-ms", "5"},
+		"k digest bad provider":             {"__digest-hook", "bogus", "--launch", "x"},
+		"k allowance bad provider":          {"__allowance", "bogus"},
+		"k flush missing":                   {"__flush"},
+		"k upgrade-ext plan yes":            {"__native-upgrade-extensions", "--plan", "--yes"},
+		"k upgrade-ext missing":             {"__native-upgrade-extensions"},
+		"k learn topic needs skill":         {"learn", "topic"},
+		"k learn topics needs skill":        {"learn", "--topics"},
+		"k learn topics topic":              {"learn", "--skill", "tmt", "--topics", "x"},
+		"k learn bad skill":                 {"learn", "--skill", "bogus"},
+		"k completion script bad shell":     {"__completion-script", "bogus"},
+		"k run model resume":                {"run", "--model", "m", "--resume", "claude"},
+		"k run effort resume":               {"run", "--effort", "e", "--resume", "claude"},
+		"k run channel no-channel":          {"run", "--channel", "--no-channel", "claude"},
+		"k run missing argv":                {"run"},
+		"k run bad host":                    {"run", "--host", "bogus", "claude"},
+		"k channel target binding":          {"channel", "inspect", "w", "--binding", "b"},
+		"k channel missing enrollment":      {"channel", "inspect"},
+		"k channel recover generation":      {"channel", "recover", "w"},
+		"k pty member-pid":                  {"__pty-serve", "--member-pid", "1", "d", "i", "1", "1", "prog"},
+		"k pty member-start":                {"__pty-serve", "--member-start", "1", "d", "i", "1", "1", "prog"},
+		"k pty created-ms":                  {"__pty-serve", "--created-ms", "1", "d", "i", "1", "1", "prog"},
+		"k pty terminal-directory":          {"__pty-serve", "--terminal-directory", "/x", "d", "i", "1", "1", "prog"},
+		"k pty missing":                     {"__pty-serve"},
+		"k resume driver needs name":        {"resume", "--driver", "claude"},
+		"k resume move needs name":          {"resume", "--move"},
+		"k resume bad host":                 {"resume", "--host", "bogus", "w"},
+		"k resume driver forget":            {"resume", "--driver", "claude", "--forget", "w"},
+		"k resume driver forget-launch":     {"resume", "--driver", "claude", "--forget-launch", "w"},
+		"k resume driver show":              {"resume", "--driver", "claude", "--show", "w"},
+		"k resume move forget":              {"resume", "--move", "--forget", "w"},
+		"k resume move forget-launch":       {"resume", "--move", "--forget-launch", "w"},
+		"k resume move show":                {"resume", "--move", "--show", "w"},
+		"k resume new driver":               {"resume", "--new", "--driver", "claude", "w"},
+		"k resume new move":                 {"resume", "--new", "--move", "w"},
+		"k resume new retry":                {"resume", "--new", "--retry", "w"},
+		"k resume new forget":               {"resume", "--new", "--forget", "w"},
+		"k resume new forget-launch":        {"resume", "--new", "--forget-launch", "w"},
+		"k resume new show":                 {"resume", "--new", "--show", "w"},
+		"k resume retry forget":             {"resume", "--retry", "--forget", "w"},
+		"k resume show forget":              {"resume", "--show", "--forget", "w"},
+		"k resume show forget-launch":       {"resume", "--show", "--forget-launch", "w"},
+		"k resume show retry":               {"resume", "--show", "--retry", "w"},
+		"k resume show channel":             {"resume", "--show", "--channel", "w"},
+		"k resume show no-channel":          {"resume", "--show", "--no-channel", "w"},
+		"k resume show model":               {"resume", "--show", "--model", "m", "w"},
+		"k resume show effort":              {"resume", "--show", "--effort", "e", "w"},
+		"k resume forget-launch forget":     {"resume", "--forget-launch", "--forget", "w"},
+		"k resume forget-launch retry":      {"resume", "--forget-launch", "--retry", "w"},
+		"k resume forget-launch channel":    {"resume", "--forget-launch", "--channel", "w"},
+		"k resume forget-launch no-channel": {"resume", "--forget-launch", "--no-channel", "w"},
+		"k resume forget-launch model":      {"resume", "--forget-launch", "--model", "m", "w"},
+		"k resume forget-launch effort":     {"resume", "--forget-launch", "--effort", "e", "w"},
+		"k resume model forget":             {"resume", "--model", "m", "--forget", "w"},
+		"k resume effort forget":            {"resume", "--effort", "e", "--forget", "w"},
+		"k resume host show":                {"resume", "--host", "tmux", "--show", "w"},
+		"k resume host forget":              {"resume", "--host", "tmux", "--forget", "w"},
+		"k resume host forget-launch":       {"resume", "--host", "tmux", "--forget-launch", "w"},
+		"k resume channel no-channel":       {"resume", "--channel", "--no-channel", "w"},
+		"k resume channel forget":           {"resume", "--channel", "--forget", "w"},
+		"k resume no-channel forget":        {"resume", "--no-channel", "--forget", "w"},
+		"k ls target room":                  {"ls", "w", "--room", "r"},
+		"k ls target saved":                 {"ls", "w", "--saved"},
+		"k ls target temp":                  {"ls", "w", "--temp"},
+		"k ls target here":                  {"ls", "w", "--here"},
+		"k ls target all":                   {"ls", "w", "--all"},
+		"k ls target detected":              {"ls", "w", "--detected"},
+		"k ls detected room":                {"ls", "--detected", "--room", "r"},
+		"k ls detected here":                {"ls", "--detected", "--here"},
+		"k ls socket needs detected":        {"ls", "--socket", "s"},
+		"k add missing name":                {"add", "%1"},
+		"k add name identity":               {"add", "%1", "w", "--identity", "x", "--expect", "d"},
+		"k add socket needs expect":         {"add", "%1", "w", "--socket", "s"},
+		"k add missing":                     {"add"},
+		"k focus missing":                   {"focus"},
+		"k focus target client":             {"focus", "w", "--client"},
+		"k focus into client":               {"focus", "--into", "left", "--client"},
+		"k focus bad into":                  {"focus", "w", "--into", "bogus"},
+		"k x ack revision":                  {"x", "ack", "req"},
+		"k x withdraw reason":               {"x", "withdraw", "req"},
+		"k reply receipt":                   {"reply", "req"},
+		"k orch job import missing":         {"orch", "job", "import"},
+		"k orch job add file":               {"orch", "job", "add"},
+		"k orch job edit file":              {"orch", "job", "edit", "j1"},
+		"k orch preview file":               {"orch", "preview"},
+		"k orch bad range":                  {"orch", "--range", "bogus"},
+		"k orch preview bad range":          {"orch", "preview", "--range", "bogus", "--file", "f"},
+		"k ext to archive":                  {"extension", "install", "ops", "--to", "1", "--archive", "a"},
+		"k ext to manifest":                 {"extension", "install", "ops", "--to", "1", "--manifest", "m"},
+		"k ext to repair":                   {"extension", "install", "ops", "--to", "1", "--repair"},
+		"k ext repair channel":              {"extension", "install", "ops", "--repair", "--channel", "stable"},
+		"k ext archive needs manifest":      {"extension", "install", "ops", "--archive", "a"},
+		"k ext manifest needs archive":      {"extension", "install", "ops", "--manifest", "m"},
+		"k ext upgrade unpin to":            {"extension", "upgrade", "ops", "--to", "1", "--unpin"},
+		"k mcp identity":                    {"mcp"},
+		"k orch plan add file":              {"orch", "plan", "add"},
+		"k orch plan set file":              {"orch", "plan", "set", "p1"},
+		"k ws show host socket":             {"workspace", "show", "--host", "pty", "--socket", "s"},
+		"k ws restore host socket":          {"workspace", "restore", "--host", "pty", "--socket", "s"},
+		"k ws save host socket":             {"workspace", "save", "n", "--host", "pty", "--socket", "s"},
+		"k ws ls host socket":               {"workspace", "ls", "--host", "pty", "--socket", "s"},
+		"k ws rm host socket":               {"workspace", "rm", "n", "--host", "pty", "--socket", "s"},
+		"k upgrade unpin to":                {"upgrade", "--to", "1", "--unpin"},
+		"k setup status usage":              {"setup", "--status", "--usage"},
+		"k setup status no-usage":           {"setup", "--status", "--no-usage"},
+		"k setup status remove":             {"setup", "claude", "--status", "--remove"},
+		"k setup status yes":                {"setup", "--status", "--yes"},
+		"k setup usage no-usage":            {"setup", "claude", "--usage", "--no-usage"},
+		"k setup usage remove":              {"setup", "claude", "--usage", "--remove"},
+		"k setup no-usage remove":           {"setup", "claude", "--no-usage", "--remove"},
+		"k setup remove needs provider":     {"setup", "--remove"},
+		"k setup bad provider":              {"setup", "bogus"},
+		"k hook caller needs worker":        {"__hook", "claude", "--caller-session"},
+		"k hook caller activity":            {"__hook", "claude", "--caller-session", "--worker", "--activity-only"},
+		"k hook budget needs worker":        {"__hook", "claude", "--work-budget-ms", "5"},
+		"k digest activity launch":          {"__digest-hook", "claude", "--activity-only", "--launch", "x"},
+		"k digest discover activity":        {"__digest-hook", "claude", "--discover-launch", "--activity-only"},
+		"k native-install handoff archive":  {"__native-install", "--handoff-version", "1", "--archive", "a"},
+		"k native-install probe":            {"__native-install", "--probe"},
+		"k native-install missing":          {"__native-install"},
+		"k native-install bad handoff":      {"__native-install", "--handoff-version", "9"},
+		"k native-install bad product":      {"__native-install", "--product", "bogus"},
+		"k native-install pin unpin":        {"__native-install", "--archive", "a", "--manifest", "m", "--prefix", "p", "--channel", "stable", "--pin", "--unpin"},
+		"k install bad agent":               {"install", "bogus"},
+		"k json conflict":                   {"ls", "w", "--room", "r", "--json"},
+		"k json missing":                    {"x", "ack", "req", "--json"},
+		"k json requires":                   {"learn", "--topics", "--json"},
+		"k json value":                      {"focus", "w", "--into", "bogus", "--json"},
+		"k json group":                      {"channel", "inspect", "--json"},
 		// Clap's TooManyValues, MissingSubcommand and InvalidSubcommand.
 		"flag value json":             {"inbox", "--json=1", "--json"},
 		"sub missing json":            {"identity", "--json"},
@@ -198,14 +343,33 @@ func TestOptionValueStartingWithDashMatchesNative(t *testing.T) {
 		"limit not number":            {"inbox", "--limit", "abc"},
 		"repeat json":                 {"inbox", "--limit", "1", "--limit", "2", "--json"},
 	}
+	// Go-only rows run only in Go: native panics on a bare `tmt workspace`
+	// (status 101, parser.rs:997, #7153), and the valid native lines that
+	// reach Go's unported marker would run native's real worker or install.
+	goOnlyCases := map[string][]string{
+		"workspace bare":       {"workspace"},
+		"unported hook worker": {"__hook", "claude", "--worker"},
+	}
+	goOnly := map[string]string{
+		"workspace bare":       "status=1 error: '<tmt> workspace' requires a subcommand but one was not provided\\n  [subcommands: show, restore, save, ls, list, rm]\\n\\nUsage: <tmt> workspace [OPTIONS] [COMMAND]",
+		"unported hook worker": "status=2 error: Command '__hook --worker' is not yet ported",
+	}
+	if flavor.NativeCompatible {
+		goOnlyCases["unported native install"] = []string{"__native-install", "--archive", "a", "--manifest", "m", "--prefix", "p", "--channel", "stable"}
+		goOnly["unported native install"] = "status=2 error: Command '__native-install' without --handoff-version is not yet ported"
+	}
 	results := map[string]map[string]string{}
 	for _, rt := range runtimes {
+		rows := maps.Clone(cases)
+		if rt.name == "go" {
+			maps.Copy(rows, goOnlyCases)
+		}
 		world := t.TempDir()
 		root := storagetest.Seed(t, filepath.Join(world, "state"))
 		env := clitest.RequireEnvironment(t, []string{"HOME=" + world, "XDG_CONFIG_HOME=" + filepath.Join(world, "config"),
 			rt.rootKey + "=" + root.Dir, flavor.EnvHome + "=" + root.Dir, "PATH=" + clitest.ToolPath})
 		results[rt.name] = map[string]string{}
-		for name, args := range cases {
+		for name, args := range rows {
 			cmd := exec.CommandContext(ctx, rt.executable, args...)
 			cmd.Env = env
 			out, err := clitest.CombinedOutput(cmd)
@@ -221,7 +385,15 @@ func TestOptionValueStartingWithDashMatchesNative(t *testing.T) {
 			t.Logf("%s %s: %s", rt.name, name, results[rt.name][name])
 		}
 	}
+	for name, want := range goOnly {
+		if got := results["go"][name]; got != want {
+			t.Fatalf("Go %s = %s, want %s", name, got, want)
+		}
+	}
 	for name, got := range results["go"] {
+		if _, ok := goOnly[name]; ok {
+			continue
+		}
 		if strings.HasPrefix(got, "status=0") {
 			t.Fatalf("Go %s was accepted: %s", name, got)
 		}

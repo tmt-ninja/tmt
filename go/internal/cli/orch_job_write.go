@@ -168,9 +168,6 @@ func printOrchJobWritePreview(w io.Writer, preview orchestration.JobWritePreview
 }
 
 func (app application) runOrchJobWrite(ctx context.Context, root home.Root, inv invocation, stdout, stderr io.Writer) int {
-	if (inv.path[2] == "add" || inv.path[2] == "edit") && !inv.has("file") {
-		return publish(stdout, stderr, talkUsage("Missing required option '--file'."), inv.json)
-	}
 	report := withOrchStore(ctx, root, func(store orchStore, now uint64) output.Report {
 		mutation, failure := makeOrchJobMutation(ctx, store, inv, now)
 		if failure != nil {

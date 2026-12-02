@@ -35,6 +35,11 @@ func registerWorkspaceGrammar() {
 		cmd.options = []string{"socket", "host"}
 		cmd.operands = []operandSpec{required("name")}
 	}
+	// Native value names (grammar/workspace.rs socket(), host(), --expect).
+	for _, name := range []string{"show", "restore", "save", "ls", "rm"} {
+		command.child(name).valueNames = map[string]string{"socket": "PATH", "host": "HOST"}
+	}
+	restore.valueNames["expect"] = "DIGEST"
 }
 
 type workspaceInventory struct {

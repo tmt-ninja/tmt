@@ -50,9 +50,7 @@ func identityOperationFailure() *output.Failure {
 }
 
 func (app application) runIdentity(ctx context.Context, root home.Root, inv invocation) output.Report {
-	if len(inv.path) == 1 {
-		return talkUsage("An identity subcommand is required.")
-	}
+	// The parser refuses a missing subcommand (clap MissingSubcommand).
 	switch inv.path[1] {
 	case "mv":
 		inv.path = []string{"mv"}

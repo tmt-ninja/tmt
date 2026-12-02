@@ -461,11 +461,37 @@ remove or keep (lead final gap review).
       (the 16 parents whose native usage ends in <COMMAND>, subcommands in
       the help page's order with their aliases) and nested InvalidSubcommand
       (similar-subcommand tip) — repeated options already matched.
-    - [ ] (6) clap's ArgumentConflict, MissingRequiredArgument (including
-      requires and required_unless) and InvalidValue (possible values),
-      from the native grammar's constraints.
+    - [x] (6) clap's ArgumentConflict, MissingRequiredArgument (requires,
+      required_unless, a required group, missing positionals) and InvalidValue
+      (possible values, similar-value tip) from parse.go's clapConstraints, a
+      transcription of the native grammar's constraints; each constraint is a
+      row of TestOptionValueStartingWithDashMatchesNative.
+      `__native-install` adds its rules in its nativecompat entry.
       Native finding: `tmt workspace` with no subcommand panics (status
-      101, parser.rs:997 unreachable); Go keeps its own behavior there.
+      101, parser.rs:997 unreachable; #7153). Go refuses with clap's
+      MissingSubcommand form, pinned as a Go-only row.
+  - Valid native command lines that still reach Go's unported marker (each
+    open until ported; grep of NOT_PORTED and NOT PORTED, 2026-12-02):
+    - [ ] `tmt orch focus` (orch_entry.go default).
+    - [ ] `tmt orch leads set` (orch_entry.go default).
+    - [ ] `tmt orch plan add --file F` (orch_entry.go default).
+    - [ ] `tmt orch plan set P --file F` (orch_entry.go default).
+    - [ ] `tmt orch plan rm P` (orch_entry.go default).
+    - [ ] `tmt orch route allow` (orch_entry.go default).
+    - [ ] `tmt orch talks resume` (orch_entry.go default).
+    - [ ] `tmt resume --move NAME` and `--driver D NAME` together, or either
+      inside a built-in member (CLI-01, resume.go).
+    - [ ] `tmt run NAME` without an agent command, and a bare provider
+      (CLI-26, run.go).
+    - [ ] `tmt run NAME PROGRAM...` for a plain program or another managed
+      driver (CLI-27, run.go).
+    - [ ] `tmt run NAME agy --effort E` (run.go, "this Antigravity launch").
+    - [ ] `tmt run --host herdr ...` (CLI-25, HOST_NOT_AVAILABLE status 3).
+    - [ ] `tmt __hook PROVIDER --worker` (native's detached hook worker,
+      provider_hook_command.rs; cli.go). Go-only pinned row.
+    - [ ] `tmt __native-install --archive A --manifest M --prefix P --channel C`
+      (native's direct offline installation; native_handoff_entry.go).
+      Go-only pinned row.
   - Handoff. Driver selection, retry and exit fences are in. Compose tmux move, new and explicit driver launch through the exact selection and verified stop. CLI-01 owns those host effects.
   - Native `binding/session.rs::switching_drivers_retains_each_exact_session_and_its_channel`
     and `run_command/switch_driver.rs::activate` map to

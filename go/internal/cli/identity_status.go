@@ -15,9 +15,7 @@ import (
 )
 
 func (app application) runIdentityStatus(ctx context.Context, root home.Root, inv invocation) output.Report {
-	if len(inv.path) != 3 {
-		return talkUsage("An identity status subcommand is required.")
-	}
+	// The parser refuses a missing subcommand (clap MissingSubcommand).
 	action := inv.path[2]
 	ttl := uint64(core.DefaultStatusTTLms)
 	if inv.has("for") {

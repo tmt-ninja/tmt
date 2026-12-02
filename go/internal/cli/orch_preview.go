@@ -34,9 +34,6 @@ func (r previewReport) Human(w io.Writer) error {
 }
 
 func runOrchPreview(ctx context.Context, root home.Root, inv invocation) output.Report {
-	if !inv.has("file") {
-		return talkUsage("Missing required option '--file'.")
-	}
 	query, failure := orchOverviewQuery(inv)
 	if failure != nil {
 		return failure

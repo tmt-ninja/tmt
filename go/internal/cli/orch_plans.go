@@ -19,6 +19,11 @@ func registerPlanGrammar(plan *commandSpec) {
 	show := plan.child("show")
 	show.summary = "Read one plan by UUID or unique exact name"
 	show.operands = []operandSpec{required("plan-name")}
+	// The writes are not ported yet, but their native arguments parse so a
+	// refusal matches clap's (grammar/orchestration.rs consent(file(...))).
+	plan.child("add").options = []string{"yes", "file"}
+	set := plan.child("set")
+	set.operands, set.options = []operandSpec{required("plan-name")}, []string{"yes", "file"}
 }
 
 type plansReport struct{ view orchestration.PlansView }

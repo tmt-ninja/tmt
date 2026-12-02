@@ -21,7 +21,21 @@ func init() {
 	}
 	command := grammar.child("__native-install")
 	command.summary = "Internal offline native installation"
-	command.options = []string{"handoff-version", "probe"}
+	command.options = []string{"handoff-version", "probe", "product", "archive", "manifest", "prefix", "channel", "pin", "unpin"}
+	// Native grammar/installation.rs native_install().
+	clapConstraints["__native-install"] = clapRules{
+		unless: [][2]string{{"archive", "handoff-version"}, {"manifest", "handoff-version"},
+			{"prefix", "handoff-version"}, {"channel", "handoff-version"}},
+		requires: map[string][]string{"probe": {"handoff-version"}},
+		conflicts: map[string][]string{
+			"handoff-version": {"archive", "manifest", "prefix", "channel", "pin", "unpin", "product"},
+			"pin":             {"unpin"},
+		},
+		values: map[string][]string{
+			"handoff-version": {"1", "2", "3", "4"},
+			"product":         {"cli", "ops", "remote", "colab", "digest"},
+		},
+	}
 	schema := grammar.child("__native-schema")
 	schema.summary = "Internal compiled application-schema export"
 	schema.options = []string{"source-sha"}
@@ -29,6 +43,8 @@ func init() {
 		optionSpec{name: "source-sha", value: true, help: "Exact lowercase source SHA"},
 		optionSpec{name: "handoff-version", value: true, help: "Installer handoff protocol"},
 		optionSpec{name: "probe", help: "Report handoff capability without installing"},
+		optionSpec{name: "product", value: true, help: "Product to install"},
+		optionSpec{name: "pin", help: "Pin the installed version"},
 	)
 }
 
@@ -41,6 +57,11 @@ type nativeHandoffResult struct {
 func (app application) runNativeHandoff(ctx context.Context, inv invocation, stdout, stderr io.Writer) int {
 	if flavor.Trial {
 		return publish(stdout, stderr, bindingFailure("NATIVE_INSTALL_TRIAL_REFUSED", install.ErrTrialInstallation.Error(), 1), inv.json)
+	}
+	if !inv.has("handoff-version") {
+		// NOT PORTED: native's direct offline installation (--archive,
+		// --manifest, --prefix, --channel); only the installer handoff is.
+		return publish(stdout, stderr, bindingFailure("NOT_PORTED", "Command '__native-install' without --handoff-version is not yet ported.", 2), inv.json)
 	}
 	if inv.options["handoff-version"] != strconv.Itoa(install.NativeHandoffVersion) {
 		return publish(stdout, stderr, bindingFailure("USAGE_ERROR", "Unsupported native installer handoff.", 1), inv.json)

@@ -32,9 +32,7 @@ func (r notesPathReport) Human(w io.Writer) error {
 }
 
 func (app application) runNotes(ctx context.Context, root home.Root, inv invocation) output.Report {
-	if len(inv.path) != 2 {
-		return talkUsage("A notes subcommand is required.")
-	}
+	// The parser refuses a missing subcommand (clap MissingSubcommand).
 	selected, failure := app.caller.selectIdentity(ctx, inv)
 	if failure != nil {
 		return failure

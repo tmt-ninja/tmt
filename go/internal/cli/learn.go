@@ -13,27 +13,10 @@ import (
 
 func learnUsage(inv invocation) string {
 	list, topic := inv.has("topics"), len(inv.operands) > 0
-	usage := flavor.Binary + " learn --skill [<skill>]"
-	switch {
-	case list:
-		usage += " --topics [TOPIC]"
-	case topic:
-		usage += " <TOPIC>"
-	}
-	if !inv.has("skill") && (list || topic) {
-		return "the following required arguments were not provided:\n  --skill [<skill>]\n\nUsage: " + usage
-	}
-	if list && topic {
-		return "the argument '--topics' cannot be used with '[TOPIC]'\n\nUsage: " + usage
-	}
 	if !inv.has("skill") {
 		return ""
 	}
 	skill := inv.options["skill"]
-	names := skills.Names()
-	if !slices.Contains(names, skill) {
-		return fmt.Sprintf("invalid value '%s' for '--skill [<skill>]'\n  [possible values: %s]", skill, strings.Join(names, ", "))
-	}
 	if !list && !topic {
 		return ""
 	}

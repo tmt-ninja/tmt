@@ -398,7 +398,7 @@ func checkPinnedPublishedExtension(t *testing.T, app application, prefix, contro
 		{action: "upgrade", flags: []string{"--channel=alpha"}, errorText: "The installation is pinned"},
 		{action: "install", flags: []string{"--channel=alpha"}, errorText: "The installation is pinned"},
 		{action: "upgrade", flags: []string{"--to=1.2.2"}, errorText: "Native installation does not permit a version downgrade."},
-		{action: "upgrade", flags: []string{"--to=1.2.3", "--unpin"}, errorText: "Select a valid exact version or unpin, not both."},
+		{action: "upgrade", flags: []string{"--to=1.2.3", "--unpin"}, errorText: "error: the argument '--to <to>' cannot be used with '--unpin'"},
 	} {
 		args := append([]string{"extension", tc.action, "ops", "--prefix", prefix, "--yes", "--json"}, tc.flags...)
 		var stdout, stderr bytes.Buffer

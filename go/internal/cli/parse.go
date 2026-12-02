@@ -33,6 +33,7 @@ type argumentScan struct {
 	problem          string
 	problemHint      string
 	used             []string
+	present          []string
 	chain            []*commandSpec
 	rootExternalAt   int
 	rootExternalJSON bool
@@ -56,7 +57,7 @@ func findOption(chain []*commandSpec, name string, short rune) *optionSpec {
 				return &extensionUpgradePlanOption
 			}
 			extensionInstall := len(chain) == 3 && chain[1].name == "extension" && leaf.name == "install"
-			if opt.name == "channel" && (leaf.name == "upgrade" || extensionInstall) {
+			if opt.name == "channel" && (leaf.name == "upgrade" || leaf.name == "__native-install" || extensionInstall) {
 				return &upgradeChannelOption
 			}
 			return opt
@@ -88,15 +89,15 @@ func (s *argumentScan) option(chain []*commandSpec, opt *optionSpec, value strin
 		return 0
 	}
 	if supplied {
-		s.setValue(opt, value)
+		s.setValue(chain, opt, value)
 		return 0
 	}
 	if len(tail) > 0 && tail[0] != "--" && (opt.hyphen || tail[0] == "-" || !strings.HasPrefix(tail[0], "-")) {
-		s.setValue(opt, tail[0])
+		s.setValue(chain, opt, tail[0])
 		return 1
 	}
 	if opt.defaultValue != "" {
-		s.setValue(opt, opt.defaultValue)
+		s.setValue(chain, opt, opt.defaultValue)
 		return 0
 	}
 	// Clap parses a following '-' token as the next argument: an unknown one
@@ -117,16 +118,36 @@ func (s *argumentScan) option(chain []*commandSpec, opt *optionSpec, value strin
 	return 0
 }
 
-// markUsed keeps clap's matcher order of the leaf command's visible
-// arguments, which its smart usage lists.
+// markUsed keeps clap's matcher order of the leaf command's arguments:
+// present holds them all, used the visible ones its smart usage lists.
 func (s *argumentScan) markUsed(opt *optionSpec) {
+	if !slices.Contains(s.present, opt.name) {
+		s.present = append(s.present, opt.name)
+	}
 	if !opt.hidden && !slices.Contains(s.used, opt.name) {
 		s.used = append(s.used, opt.name)
 	}
 }
 
-func (s *argumentScan) setValue(opt *optionSpec, value string) {
+// addOperands records operands and the positionals they fill, in clap's
+// matcher order, checking each against its possible values.
+func (s *argumentScan) addOperands(chain []*commandSpec, values ...string) {
+	command := chain[len(chain)-1]
+	for _, value := range values {
+		if index := min(len(s.operands), len(command.operands)-1); index >= 0 {
+			name := command.operands[index].name
+			if !slices.Contains(s.present, name) {
+				s.present = append(s.present, name)
+			}
+			s.invalidValue(chain, name, value)
+		}
+		s.operands = append(s.operands, value)
+	}
+}
+
+func (s *argumentScan) setValue(chain []*commandSpec, opt *optionSpec, value string) {
 	s.markUsed(opt)
+	s.invalidValue(chain, opt.name, value)
 	s.options[opt.name] = value
 	if opt.repeat {
 		if s.repeated == nil {
@@ -147,7 +168,7 @@ func scanArguments(args []string) (argumentScan, *commandSpec) {
 			if command.name == "focus" && len(scan.operands) == 0 && i+1 < len(args) {
 				scan.focusArgs = append(scan.focusArgs, "target")
 			}
-			scan.operands = append(scan.operands, args[i+1:]...)
+			scan.addOperands(chain, args[i+1:]...)
 			i = len(args)
 		case strings.HasPrefix(token, "--"):
 			name, value, supplied := strings.Cut(token[2:], "=")
@@ -164,7 +185,7 @@ func scanArguments(args []string) (argumentScan, *commandSpec) {
 		case strings.HasPrefix(token, "-") && token != "-":
 			if slices.Equal(scan.path, []string{"config", "set"}) && len(scan.operands) == 1 {
 				if _, err := strconv.ParseFloat(token, 64); err == nil {
-					scan.operands = append(scan.operands, token)
+					scan.addOperands(chain, token)
 					continue
 				}
 			}
@@ -184,7 +205,7 @@ func scanArguments(args []string) (argumentScan, *commandSpec) {
 					}
 					command = child
 					chain = append(chain, child)
-					scan.used = nil
+					scan.used, scan.present = nil, nil
 					scan.path = append(scan.path, child.name)
 					continue
 				}
@@ -205,9 +226,9 @@ func scanArguments(args []string) (argumentScan, *commandSpec) {
 			if command.summary != "" && !command.trailing && !command.variadic && len(scan.operands) >= len(command.operands) {
 				scan.unknownArgument(chain, token, clapValue, nil)
 			}
-			scan.operands = append(scan.operands, token)
+			scan.addOperands(chain, token)
 			if command.trailing && command.name != "help" {
-				scan.operands = append(scan.operands, args[i+1:]...)
+				scan.addOperands(chain, args[i+1:]...)
 				i = len(args)
 			}
 		}
@@ -239,6 +260,9 @@ func parse(args []string) (invocation, *output.Failure) {
 	}
 	if !scan.helpFound {
 		if problem := missingSubcommand(scan.chain); problem != "" {
+			return fail("USAGE_ERROR", problem)
+		}
+		if problem := scan.validate(); problem != "" {
 			return fail("USAGE_ERROR", problem)
 		}
 	}
@@ -319,12 +343,6 @@ func validateCommand(command *commandSpec, parsed invocation) string {
 	if command.summary == "" {
 		return ""
 	}
-	for i, operand := range command.operands {
-		if operand.required && len(parsed.operands) <= i {
-			return fmt.Sprintf("Missing required argument '<%s>'.", operand.name)
-		}
-	}
-
 	switch command.name {
 	case "learn":
 		return learnUsage(parsed)
@@ -332,92 +350,147 @@ func validateCommand(command *commandSpec, parsed invocation) string {
 		return nativeSchemaUsage(parsed)
 	}
 
-	required, conflicts, requires := commandConstraints(parsed)
-	for _, name := range required {
-		if !parsed.has(name) {
-			return fmt.Sprintf("Missing required option '--%s'.", name)
-		}
-	}
-	for _, pair := range conflicts {
-		if parsed.has(pair[0]) && parsed.has(pair[1]) {
-			return fmt.Sprintf("Options '--%s' and '--%s' cannot be used together.", pair[0], pair[1])
-		}
-	}
-	for _, pair := range requires {
-		if parsed.has(pair[0]) && !parsed.has(pair[1]) {
-			return fmt.Sprintf("Option '--%s' requires '--%s'.", pair[0], pair[1])
-		}
-	}
 	return validateOperands(parsed)
 }
 
-func commandConstraints(parsed invocation) (required []string, conflicts, requires [][2]string) {
-	switch strings.Join(parsed.path, " ") {
-	case "__native-upgrade-extensions":
-		conflicts = [][2]string{{"plan", "yes"}}
-	case "__native-install":
-		required = []string{"handoff-version"}
-	case "ls":
-		conflicts = [][2]string{{"saved", "temp"}, {"detected", "room"}, {"detected", "here"}}
-		requires = [][2]string{{"host", "detected"}, {"socket", "detected"}}
-	case "add":
-		requires = [][2]string{{"identity", "expect"}, {"socket", "expect"}}
-	case "run":
-		conflicts = [][2]string{{"model", "resume"}, {"effort", "resume"}, {"channel", "no-channel"}}
-	case "resume":
-		conflicts = [][2]string{
-			{"driver", "forget"}, {"driver", "forget-launch"}, {"driver", "show"},
-			{"move", "forget"}, {"move", "forget-launch"}, {"move", "show"},
-			{"new", "driver"}, {"new", "move"}, {"new", "retry"}, {"new", "forget"}, {"new", "forget-launch"}, {"new", "show"},
-			{"retry", "forget"}, {"show", "forget"}, {"show", "forget-launch"}, {"show", "retry"},
-			{"show", "channel"}, {"show", "no-channel"}, {"show", "model"}, {"show", "effort"},
-			{"forget-launch", "forget"}, {"forget-launch", "retry"}, {"forget-launch", "channel"}, {"forget-launch", "no-channel"},
-			{"forget-launch", "model"}, {"forget-launch", "effort"}, {"forget", "model"}, {"forget", "effort"},
-			{"forget", "channel"}, {"forget", "no-channel"}, {"channel", "no-channel"},
-		}
-	case "__pty-serve":
-		requires = [][2]string{{"member-pid", "terminal-owner"}, {"member-start", "terminal-owner"},
-			{"created-ms", "terminal-owner"}, {"terminal-directory", "terminal-owner"}}
-	case "__digest-hook":
-		conflicts = [][2]string{{"launch", "discover-launch"}}
-		requires = [][2]string{{"work-budget-ms", "worker"}}
-	case "reply":
-		required = []string{"receipt"}
-	case "x ack":
-		required = []string{"revision"}
-	case "x withdraw":
-		required = []string{"reason"}
-	}
-	return
+// clapRules is one command's native clap constraints, transcribed from the
+// tmt-cli grammar (grammar.rs and grammar/*.rs) in declaration order: the
+// options it requires, arguments required unless another is present,
+// requires, conflicts_with, a required single-choice group, and possible
+// values. Required positionals come from the command's operands.
+type clapRules struct {
+	required  []string
+	unless    [][2]string
+	requires  map[string][]string
+	conflicts map[string][]string
+	group     *clapGroup
+	values    map[string][]string
+	// ignoreCase is clap's ignore_case possible-value match.
+	ignoreCase bool
+}
+
+// clapGroup is a required ArgGroup (multiple false) and its usage form.
+type clapGroup struct {
+	args    []string
+	display string
+}
+
+var (
+	clapEnrollment = &clapGroup{args: []string{"target", "binding"}, display: "<target|--binding <binding>>"}
+	clapRanges     = map[string][]string{"range": {"1d", "7d", "30d"}}
+	clapLaunchHost = []string{"tmux", "herdr", "pty"}
+	clapWorkspace  = clapRules{conflicts: map[string][]string{"host": {"socket"}}}
+)
+
+// clapConstraints is the native constraint table, keyed by command path.
+// __native-install's rules are added by its nativecompat entry.
+var clapConstraints = map[string]clapRules{
+	"__native-upgrade-extensions": {unless: [][2]string{{"plan", "yes"}, {"yes", "plan"}}, conflicts: map[string][]string{"plan": {"yes"}}},
+	"__hook": {
+		requires:  map[string][]string{"caller-session": {"worker"}, "work-budget-ms": {"worker"}},
+		conflicts: map[string][]string{"caller-session": {"activity-only"}},
+		values:    map[string][]string{"provider": {"claude", "codex", "agy", "pi"}},
+	},
+	"__digest-hook": {
+		requires:  map[string][]string{"work-budget-ms": {"worker"}},
+		conflicts: map[string][]string{"activity-only": {"launch"}, "discover-launch": {"activity-only"}},
+		group:     &clapGroup{args: []string{"launch", "discover-launch"}, display: "<--launch <launch>|--discover-launch>"},
+		values:    map[string][]string{"provider": {"claude", "codex", "agy"}},
+	},
+	"__allowance":         {values: map[string][]string{"provider": {"claude", "codex", "agy"}}},
+	"completion":          {values: map[string][]string{"shell": completionShells}},
+	"__completion-script": {values: map[string][]string{"shell": completionShells}},
+	"learn": {
+		requires:  map[string][]string{"TOPIC": {"skill"}, "topics": {"skill"}},
+		conflicts: map[string][]string{"topics": {"TOPIC"}},
+	},
+	"run": {
+		conflicts: map[string][]string{"model": {"resume"}, "effort": {"resume"}, "channel": {"no-channel"}},
+		values:    map[string][]string{"host": clapLaunchHost},
+	},
+	"channel inspect": {conflicts: map[string][]string{"target": {"binding"}}, group: clapEnrollment},
+	"channel recover": {required: []string{"generation"}, conflicts: map[string][]string{"target": {"binding"}}, group: clapEnrollment},
+	"__pty-serve": {requires: map[string][]string{
+		"member-pid": {"terminal-owner"}, "member-start": {"terminal-owner"},
+		"created-ms": {"terminal-owner"}, "terminal-directory": {"terminal-owner"},
+	}},
+	"resume": {
+		requires: map[string][]string{"driver": {"name"}, "move": {"name"}},
+		conflicts: map[string][]string{
+			"driver":        {"forget", "forget-launch", "show"},
+			"move":          {"forget", "forget-launch", "show"},
+			"new":           {"driver", "move", "retry", "forget", "forget-launch", "show"},
+			"retry":         {"forget"},
+			"show":          {"forget", "forget-launch", "retry", "channel", "no-channel", "model", "effort"},
+			"forget-launch": {"forget", "retry", "channel", "no-channel", "model", "effort"},
+			"model":         {"forget"},
+			"effort":        {"forget"},
+			"host":          {"show", "forget", "forget-launch"},
+			"channel":       {"no-channel", "forget"},
+			"no-channel":    {"forget"},
+		},
+		values: map[string][]string{"host": clapLaunchHost},
+	},
+	"ls": {
+		requires: map[string][]string{"host": {"detected"}, "socket": {"detected"}},
+		conflicts: map[string][]string{
+			"target": {"room"}, "saved": {"target", "temp"}, "temp": {"target"}, "here": {"target"},
+			"all": {"target"}, "detected": {"target", "room", "here"},
+		},
+	},
+	"add": {
+		unless:    [][2]string{{"name", "identity"}},
+		requires:  map[string][]string{"identity": {"expect"}, "socket": {"expect"}},
+		conflicts: map[string][]string{"name": {"identity"}},
+	},
+	"focus": {
+		unless:    [][2]string{{"target", "client"}},
+		conflicts: map[string][]string{"into": {"client"}, "client": {"target"}},
+		values:    map[string][]string{"into": {"left", "right", "up", "down"}},
+	},
+	"extension install": {
+		requires:  map[string][]string{"archive": {"manifest"}, "manifest": {"archive"}},
+		conflicts: map[string][]string{"to": {"archive", "manifest", "repair"}, "repair": {"channel"}},
+	},
+	"extension upgrade": {conflicts: map[string][]string{"unpin": {"to"}}},
+	"mcp":               {required: []string{"identity"}},
+	"orch plan add":     {required: []string{"file"}},
+	"orch plan set":     {required: []string{"file"}},
+	"workspace show":    clapWorkspace,
+	"workspace restore": clapWorkspace,
+	"workspace save":    clapWorkspace,
+	"workspace ls":      clapWorkspace,
+	"workspace rm":      clapWorkspace,
+	"setup": {
+		requires:  map[string][]string{"remove": {"provider"}},
+		conflicts: map[string][]string{"status": {"usage", "no-usage", "remove", "yes"}, "usage": {"no-usage", "remove"}, "no-usage": {"remove"}},
+		values:    map[string][]string{"provider": setupProviderNames},
+	},
+	"install": {
+		values: map[string][]string{"agent": {
+			"claude", "codex", "gemini", "agy", "pi", "opencode", "muse", "cursor-agent", "all", "herdr",
+		}},
+		ignoreCase: true,
+	},
+	"x ack":           {required: []string{"revision"}},
+	"x withdraw":      {required: []string{"reason"}},
+	"reply":           {required: []string{"receipt"}},
+	"orch":            {values: clapRanges},
+	"orch preview":    {required: []string{"file"}, values: clapRanges},
+	"orch job import": {required: []string{"file", "source-id", "digest"}},
+	"orch job add":    {required: []string{"file"}},
+	"orch job edit":   {required: []string{"file"}},
 }
 
 func validateOperands(parsed invocation) string {
 	switch parsed.path[0] {
 	case "channel":
 		return channelUsage(parsed)
-	case "completion", "__completion-script":
-		if len(parsed.operands) == 1 && !slices.Contains(completionShells, parsed.operands[0]) {
-			return fmt.Sprintf("Invalid value '%s' for '<shell>'.", parsed.operands[0])
-		}
 	case "identity":
 		if parsed.has("expect-name") && (len(parsed.operands) != 1 || !core.IsCanonicalIdentityID(parsed.operands[0])) {
 			return "--expect-name needs the identity's UUID."
 		}
-	case "ls":
-		if len(parsed.operands) != 0 {
-			for _, name := range []string{"room", "saved", "temp", "here", "all", "detected"} {
-				if parsed.has(name) {
-					return fmt.Sprintf("Option '--%s' cannot be used with a target.", name)
-				}
-			}
-		}
 	case "add":
-		if len(parsed.operands) == 1 && !parsed.has("identity") {
-			return "Missing required argument '<name>'."
-		}
-		if len(parsed.operands) == 2 && parsed.has("identity") {
-			return "Option '--identity' cannot be used with a name."
-		}
 		if parsed.has("expect") {
 			return validateGuardedAdd(parsed)
 		}
@@ -429,39 +502,17 @@ func validateOperands(parsed invocation) string {
 		return failure
 	case "run":
 		return validateRunOperands(parsed)
-	case "resume":
-		if len(parsed.operands) == 0 && (parsed.has("move") || parsed.has("driver")) {
-			return "Missing required argument '<name>'."
-		}
 	case "__pty-serve":
 		for _, option := range []string{"member-pid", "created-ms"} {
 			if _, failure := optionalDecimal(parsed, option, 0, ^uint64(0)); failure != "" {
 				return failure
 			}
 		}
-	case "__allowance":
-		switch parsed.operands[0] {
-		case "claude", "codex", "agy":
-		default:
-			return fmt.Sprintf("Invalid value '%s' for '<provider>'.", parsed.operands[0])
-		}
 	case "__digest-hook":
-		switch parsed.operands[0] {
-		case "claude", "codex", "agy":
-		default:
-			return fmt.Sprintf("Invalid value '%s' for '<provider>'.", parsed.operands[0])
-		}
-		if !parsed.has("launch") && !parsed.has("discover-launch") {
-			return "Use exactly one of '--launch' or '--discover-launch'."
-		}
 		// Match the native lifecycle callback's maximum. An explicit zero
 		// remains distinct from a worker using the default budget.
 		_, failure := optionalDecimal(parsed, "work-budget-ms", 0, 2000)
 		return failure
-	case "__hook":
-		if parsed.operands[0] != "claude" && parsed.operands[0] != "codex" && parsed.operands[0] != "pi" && parsed.operands[0] != "agy" {
-			return fmt.Sprintf("Invalid value '%s' for '<provider>'.", parsed.operands[0])
-		}
 	case "talk":
 		if parsed.has("remote") {
 			for _, option := range []string{"passthrough", "urgent", "no-preamble", "timeout", "delay", "room", "kind"} {
@@ -505,9 +556,6 @@ func validateOperands(parsed invocation) string {
 }
 
 func validateRunOperands(inv invocation) string {
-	if host := inv.options["host"]; inv.has("host") && !slices.Contains([]string{"tmux", "herdr", "pty"}, host) {
-		return fmt.Sprintf("Invalid value '%s' for '--host'.", host)
-	}
 	name := inv.operands[0]
 	if !utf8.ValidString(name) {
 		return "Identity name must be valid UTF-8."

@@ -152,6 +152,7 @@ var options = []optionSpec{
 	{name: "launch", value: true, hidden: true},
 	{name: "discover-launch", hidden: true},
 	{name: "worker", hidden: true},
+	{name: "caller-session", hidden: true},
 	{name: "work-budget-ms", value: true, hidden: true},
 	{name: "literal", hidden: true},
 	{name: "zsh-order", hidden: true},
@@ -330,11 +331,11 @@ func init() {
 	)
 	grammar.children = append(grammar.children, commandSpec{
 		name: "__hook", hidden: true, summary: "Internal bounded provider lifecycle callback",
-		operands: []operandSpec{required("provider")}, options: []string{"activity-only"},
+		operands: []operandSpec{required("provider")}, options: []string{"activity-only", "worker", "caller-session", "work-budget-ms"},
 	})
 	grammar.children = append(grammar.children, commandSpec{
 		name: "__digest-hook", aliases: []string{"__focus-hook"}, hidden: true,
 		summary: "Internal launch-admitted Digest continuation", operands: []operandSpec{required("provider")},
-		options: []string{"launch", "discover-launch", "worker", "work-budget-ms"},
+		options: []string{"activity-only", "launch", "discover-launch", "worker", "work-budget-ms"},
 	})
 }

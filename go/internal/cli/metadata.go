@@ -65,9 +65,7 @@ func metadataFilters(inv invocation) ([]core.MetadataFilter, *output.Failure) {
 }
 
 func (app application) runMetadata(ctx context.Context, root home.Root, inv invocation) output.Report {
-	if len(inv.path) != 3 {
-		return talkUsage("An identity meta subcommand is required.")
-	}
+	// The parser refuses a missing subcommand (clap MissingSubcommand).
 	selected, failed := app.caller.selectIdentity(ctx, inv)
 	if failed != nil {
 		return failed

@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/skills"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
 )
 
@@ -212,10 +213,25 @@ func clapPositionals(chain []*commandSpec) []string {
 // used, else the smart usage of the required and used arguments, with each
 // used optional positional shown as given.
 func clapUsage(chain []*commandSpec, used []string, operands int) string {
-	path, rest := clapHelpUsage(chain)
 	if len(used) == 0 && operands == 0 {
+		path, rest := clapHelpUsage(chain)
 		return strings.TrimSpace("Usage: " + path + " " + rest)
 	}
+	ids := slices.Clone(used)
+	for index, operand := range chain[len(chain)-1].operands {
+		if index < operands {
+			ids = append(ids, operand.name)
+		}
+	}
+	return clapSmartUsage(chain, ids)
+}
+
+// clapSmartUsage is clap write_smart_usage: the required options and groups
+// of the help usage, then the given options in order, the groups, and every
+// positional, in <> when required or given.
+func clapSmartUsage(chain []*commandSpec, ids []string) string {
+	path, _ := clapHelpUsage(chain)
+	operands := chain[len(chain)-1].operands
 	required, positionals := clapUsageParts(chain)
 	parts := slices.Clone(required)
 	var groups []string
@@ -226,7 +242,10 @@ func clapUsage(chain []*commandSpec, used []string, operands int) string {
 		}
 		return false
 	})
-	for _, name := range used {
+	for _, name := range ids {
+		if clapPositionalIndex(chain, name) >= 0 {
+			continue
+		}
 		// A member of a required group shows only inside its group.
 		if slices.ContainsFunc(append(slices.Clone(groups), positionals...), func(group string) bool {
 			return strings.Contains(group, "|--"+name+" ") || strings.Contains(group, "|--"+name+">") ||
@@ -234,21 +253,13 @@ func clapUsage(chain []*commandSpec, used []string, operands int) string {
 		}) {
 			continue
 		}
-		token := "--" + name
-		if opt := findOption(chain, name, 0); opt != nil && opt.value {
-			valueName := name
-			if override, ok := chain[len(chain)-1].valueNames[name]; ok {
-				valueName = override
-			}
-			token += " <" + valueName + ">"
-		}
-		if !slices.Contains(parts, token) {
+		if token := clapDisplay(chain, name, true); !slices.Contains(parts, token) {
 			parts = append(parts, token)
 		}
 	}
 	parts = append(parts, groups...)
-	for i, token := range positionals {
-		if i < operands && strings.HasPrefix(token, "[") {
+	for index, token := range positionals {
+		if index < len(operands) && slices.Contains(ids, operands[index].name) && strings.HasPrefix(token, "[") {
 			name, suffix, _ := strings.Cut(token[1:], "]")
 			token = "<" + name + ">" + suffix
 		}
@@ -376,10 +387,261 @@ func missingSubcommand(chain []*commandSpec) string {
 		return ""
 	}
 	usage := clapUsage(chain, nil, 0)
-	if !strings.HasSuffix(usage, "<COMMAND>") {
+	// Native declares no required subcommand for workspace, yet its typed
+	// translation panics without one (#7153); Go refuses like every parent.
+	if !strings.HasSuffix(usage, "<COMMAND>") && strings.Join(chainNames(chain), " ") != "workspace" {
 		return ""
 	}
 	path := strings.Join(append([]string{flavor.Binary}, chainNames(chain)...), " ")
 	return "error: '" + path + "' requires a subcommand but one was not provided\n  [subcommands: " +
 		strings.Join(clapSubcommandNames(chain), ", ") + "]\n\n" + usage + "\n"
+}
+
+// clapRulesFor is the leaf command's native constraints.
+func clapRulesFor(chain []*commandSpec) clapRules {
+	return clapConstraints[strings.Join(chainNames(chain), " ")]
+}
+
+// clapPositionalIndex is a positional's index among the leaf's operands.
+func clapPositionalIndex(chain []*commandSpec, id string) int {
+	return slices.IndexFunc(chain[len(chain)-1].operands, func(operand operandSpec) bool { return operand.name == id })
+}
+
+// clapDisplay is clap's Arg display: "--name <VALUE>" for an option ("[<V>]"
+// when its value is optional), and the positional's value name, in <> when
+// required (or forced) and [] otherwise, with "..." when it takes many.
+func clapDisplay(chain []*commandSpec, id string, forceRequired bool) string {
+	leaf := chain[len(chain)-1]
+	if index := clapPositionalIndex(chain, id); index >= 0 {
+		inner, suffix := id, ""
+		if tokens := clapPositionals(chain); index < len(tokens) && !strings.Contains(tokens[index], "|--") {
+			token := tokens[index]
+			token, suffix = strings.TrimSuffix(token, "..."), map[bool]string{true: "..."}[strings.HasSuffix(token, "...")]
+			inner = token[1 : len(token)-1]
+		}
+		if forceRequired || leaf.operands[index].required {
+			return "<" + inner + ">" + suffix
+		}
+		return "[" + inner + "]" + suffix
+	}
+	opt := findOption(chain, id, 0)
+	if opt == nil || !opt.value {
+		return "--" + id
+	}
+	valueName := id
+	if override, ok := leaf.valueNames[id]; ok {
+		valueName = override
+	}
+	if opt.defaultValue != "" {
+		return "--" + id + " [<" + valueName + ">]"
+	}
+	return "--" + id + " <" + valueName + ">"
+}
+
+// invalidValue is clap's InvalidValue for a value outside the argument's
+// possible values, raised as the value is parsed: no usage line, and the
+// closest value as a tip.
+func (s *argumentScan) invalidValue(chain []*commandSpec, id, value string) {
+	rules := clapRulesFor(chain)
+	values, ok := rules.values[id]
+	if id == "skill" && len(chain) == 2 && chain[1].name == "learn" {
+		values, ok = skills.Names(), true
+	}
+	if !ok || s.problem != "" || slices.ContainsFunc(values, func(candidate string) bool {
+		return candidate == value || rules.ignoreCase && strings.EqualFold(candidate, value)
+	}) {
+		return
+	}
+	message := "error: invalid value '" + value + "' for '" + clapDisplay(chain, id, false) + "'\n  [possible values: " +
+		strings.Join(values, ", ") + "]"
+	if candidates := clapSimilar(value, values); len(candidates) > 0 {
+		message += "\n\n  tip: a similar value exists: '" + candidates[len(candidates)-1] + "'"
+	}
+	s.problem = message + "\n"
+}
+
+// clapDirectConflicts is clap gather_arg_direct_conflicts: the argument's
+// conflicts_with and the other members of its single-choice group.
+func clapDirectConflicts(rules clapRules, id string) []string {
+	conflicts := slices.Clone(rules.conflicts[id])
+	if rules.group != nil && slices.Contains(rules.group.args, id) {
+		for _, member := range rules.group.args {
+			if member != id {
+				conflicts = append(conflicts, member)
+			}
+		}
+	}
+	return conflicts
+}
+
+// clapConflictsWith is clap Conflicts::gather_conflicts against the present
+// arguments, in matcher order.
+func clapConflictsWith(rules clapRules, present []string, id string) []string {
+	var found []string
+	for _, other := range present {
+		if other != id && (slices.Contains(clapDirectConflicts(rules, id), other) || slices.Contains(clapDirectConflicts(rules, other), id)) &&
+			!slices.Contains(found, other) {
+			found = append(found, other)
+		}
+	}
+	return found
+}
+
+// clapVisible drops hidden options, which clap's usage never lists.
+func clapVisible(chain []*commandSpec, ids []string) []string {
+	return slices.DeleteFunc(slices.Clone(ids), func(id string) bool {
+		opt := findOption(chain, id, 0)
+		return clapPositionalIndex(chain, id) < 0 && opt != nil && opt.hidden
+	})
+}
+
+// validate is clap Validator::validate after the subcommand check: argument
+// conflicts, then the missing required arguments.
+func (s *argumentScan) validate() string {
+	chain := s.chain
+	leaf := chain[len(chain)-1]
+	rules, declared := clapConstraints[strings.Join(chainNames(chain), " ")]
+	if leaf == &grammar || leaf.summary == "" && !declared {
+		return ""
+	}
+	for _, id := range s.present {
+		conflicts := clapConflictsWith(rules, s.present, id)
+		if len(conflicts) == 0 {
+			continue
+		}
+		message := "error: the argument '" + clapDisplay(chain, id, false) + "' cannot be used with"
+		if len(conflicts) == 1 {
+			message += " '" + clapDisplay(chain, conflicts[0], false) + "'"
+		} else {
+			message += ":"
+			for _, other := range conflicts {
+				message += "\n  " + clapDisplay(chain, other, false)
+			}
+		}
+		// build_conflict_err_usage: the present visible arguments without
+		// the conflicting ones, after the arguments they require.
+		used := slices.DeleteFunc(clapVisible(chain, s.present), func(other string) bool { return slices.Contains(conflicts, other) })
+		var required []string
+		for _, other := range used {
+			for _, needed := range rules.requires[other] {
+				if !slices.Contains(used, needed) && !slices.Contains(conflicts, needed) && !slices.Contains(required, needed) {
+					required = append(required, needed)
+				}
+			}
+		}
+		return message + "\n\n" + clapSmartUsage(chain, append(required, used...)) + "\n"
+	}
+	return s.missingRequired(rules)
+}
+
+// missingRequired is clap validate_required and missing_required_error.
+func (s *argumentScan) missingRequired(rules clapRules) string {
+	chain := s.chain
+	leaf := chain[len(chain)-1]
+	isPresent := func(id string) bool { return slices.Contains(s.present, id) }
+	// The required graph: required arguments in declaration order, the
+	// required group, then what the present arguments require.
+	var graph []string
+	add := func(id string) {
+		if !slices.Contains(graph, id) {
+			graph = append(graph, id)
+		}
+	}
+	for _, operand := range leaf.operands {
+		if operand.required {
+			add(operand.name)
+		}
+	}
+	for _, id := range rules.required {
+		add(id)
+	}
+	const group = "\x00group"
+	if rules.group != nil {
+		add(group)
+	}
+	gathered := len(graph)
+	for _, id := range s.present {
+		for _, needed := range rules.requires[id] {
+			add(needed)
+		}
+	}
+	var missing []string
+	highest := -1
+	for _, id := range graph {
+		if id == group {
+			if !slices.ContainsFunc(rules.group.args, isPresent) {
+				missing = append(missing, id)
+			}
+			continue
+		}
+		if isPresent(id) || len(clapConflictsWith(rules, s.present, id)) > 0 {
+			continue
+		}
+		missing = append(missing, id)
+		highest = max(highest, clapPositionalIndex(chain, id))
+	}
+	for _, pair := range rules.unless {
+		if !isPresent(pair[0]) && !isPresent(pair[1]) {
+			missing = append(missing, pair[0])
+			highest = max(highest, clapPositionalIndex(chain, pair[0]))
+		}
+	}
+	for index := range highest {
+		if id := leaf.operands[index].name; !isPresent(id) {
+			missing = append(missing, id)
+		}
+	}
+	if len(missing) == 0 {
+		return ""
+	}
+	// get_required_usage_from: options, the group, then positionals by index.
+	var opts, positionals []string
+	groupMissing := false
+	for _, id := range append(slices.Clone(graph), missing...) {
+		switch {
+		case id == group:
+			groupMissing = groupMissing || !slices.ContainsFunc(rules.group.args, isPresent)
+		case isPresent(id) || rules.group != nil && slices.Contains(rules.group.args, id):
+		case clapPositionalIndex(chain, id) >= 0:
+			if display := clapDisplay(chain, id, true); !slices.Contains(positionals, display) {
+				positionals = append(positionals, display)
+			}
+		default:
+			if display := clapDisplay(chain, id, true); !slices.Contains(opts, display) {
+				opts = append(opts, display)
+			}
+		}
+	}
+	slices.SortStableFunc(positionals, func(a, b string) int {
+		return cmp.Compare(clapDisplayIndex(chain, a), clapDisplayIndex(chain, b))
+	})
+	list := opts
+	if groupMissing {
+		list = append(list, rules.group.display)
+	}
+	list = append(list, positionals...)
+	// write_args unrolls each gathered requirement after what it requires.
+	var used []string
+	for _, id := range graph[gathered:] {
+		used = append(used, rules.requires[id]...)
+		used = append(used, id)
+	}
+	used = append(used, clapVisible(chain, s.present)...)
+	for _, id := range missing {
+		if id != group {
+			used = append(used, id)
+		}
+	}
+	return "error: the following required arguments were not provided:\n  " + strings.Join(list, "\n  ") +
+		"\n\n" + clapSmartUsage(chain, used) + "\n"
+}
+
+// clapDisplayIndex orders rendered positionals by their operand index.
+func clapDisplayIndex(chain []*commandSpec, display string) int {
+	for index, operand := range chain[len(chain)-1].operands {
+		if clapDisplay(chain, operand.name, true) == display {
+			return index
+		}
+	}
+	return len(chain[len(chain)-1].operands)
 }

@@ -69,11 +69,6 @@ func (app application) runOrchJobImport(ctx context.Context, root home.Root, inv
 	if inv.path[2] == "import-receipt" {
 		return publish(stdout, stderr, runJobImportReceipt(ctx, root, inv.operands[0]), inv.json)
 	}
-	for _, required := range []string{"file", "source-id", "digest"} {
-		if !inv.has(required) {
-			return publish(stdout, stderr, talkUsage("Missing required option '--"+required+"'."), inv.json)
-		}
-	}
 	plan, failure := orchestration.ReadJobImportFile(inv.options["file"], inv.options["source-id"], inv.options["digest"])
 	if failure != nil {
 		return publish(stdout, stderr, jobImportFailure(failure), inv.json)

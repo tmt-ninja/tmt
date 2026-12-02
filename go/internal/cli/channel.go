@@ -25,31 +25,6 @@ import (
 )
 
 func channelUsage(inv invocation) string {
-	if len(inv.path) == 1 {
-		return fmt.Sprintf("error: '%s channel' requires a subcommand but one was not provided\n  [subcommands: inspect, recover]\n\nUsage: %s channel [OPTIONS] <COMMAND>\n", flavor.Binary, flavor.Binary)
-	}
-	usage := flavor.Binary + " channel " + inv.path[1]
-	var missing []string
-	if inv.path[1] == "recover" {
-		usage += " --generation <generation>"
-		if !inv.has("generation") {
-			missing = append(missing, "--generation <generation>")
-		}
-	}
-	if inv.json {
-		usage += " --json"
-	}
-	const selector = "<target|--binding <binding>>"
-	usage += " " + selector
-	if inv.has("binding") && len(inv.operands) != 0 {
-		return "error: the argument '[target]' cannot be used with '--binding <binding>'\n\nUsage: " + usage + "\n"
-	}
-	if !inv.has("binding") && len(inv.operands) == 0 {
-		missing = append(missing, selector)
-	}
-	if len(missing) != 0 {
-		return "error: the following required arguments were not provided:\n  " + strings.Join(missing, "\n  ") + "\n\nUsage: " + usage + "\n"
-	}
 	for _, option := range []string{"binding", "generation"} {
 		if inv.has(option) && !core.ValidUUID(inv.options[option]) {
 			return fmt.Sprintf("--%s takes the UUID that talk or %s channel inspect printed, not %q.", option, flavor.Binary, inv.options[option])
