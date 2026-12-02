@@ -3,8 +3,10 @@ package tmux
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
@@ -64,7 +66,7 @@ func TestWorkspaceRestoreEveryWriteCarriesSameQueueServerFence(t *testing.T) {
 	if err := restore.MarkSession(t.Context(), first, "8/$0"); err != nil {
 		t.Fatal(err)
 	}
-	if len(process.traces) != 6 || process.traces[0][3] != "display-message" {
+	if len(process.traces) != 7 || process.traces[0][3] != "display-message" {
 		t.Fatalf("unexpected restore trace: %q", process.traces)
 	}
 	pid, stamp := formatEqual("pid", strconv.Itoa(restore.server.PID)), formatEqual("start_time", restore.nativeTime)
@@ -87,7 +89,7 @@ func TestWorkspaceRestoreEveryWriteCarriesSameQueueServerFence(t *testing.T) {
 	if err := restore.MarkSession(t.Context(), first, "wrong"); !errors.Is(err, ErrWorkspaceRestoreChanged) {
 		t.Fatalf("old restore could target replacement: %v", err)
 	}
-	if len(process.traces) != 7 || process.traces[6][3] != "if-shell" {
+	if len(process.traces) != 8 || process.traces[7][3] != "if-shell" {
 		t.Fatal("replaced server was not tested inside the queued command")
 	}
 	if marker := strings.TrimSpace(socket.Run("show-options", "-qv", "-t", "=replacement", workspaceRestoredOption)); marker != "" {
@@ -97,7 +99,7 @@ func TestWorkspaceRestoreEveryWriteCarriesSameQueueServerFence(t *testing.T) {
 		t.Fatalf("replacement pane with the same ID acquired marker %q", marker)
 	}
 	if err := restore.MarkSession(t.Context(), first, "wrong"); !errors.Is(err, ErrWorkspaceRestoreChanged) ||
-		len(process.traces) != 7 {
+		len(process.traces) != 8 {
 		t.Fatalf("already replaced server reached a write: %v", err)
 	}
 }
@@ -188,5 +190,51 @@ func TestWorkspaceRevivalRefusesReplacedBootstrap(t *testing.T) {
 	}
 	if got := strings.TrimSpace(server.Run("display-message", "-p", "-t", pane.Pane, "#{pane_pid}")); got != replaced {
 		t.Fatalf("restore replaced an unrelated shell: %s changed to %s", replaced, got)
+	}
+}
+
+// Native verify_cwd reads the raw #{pane_current_path} and strips one trailing
+// newline. A newline-free path with a space and a tab round-trips unchanged.
+func TestWorkspaceRestorePaneDirectoryReadsTheRawPath(t *testing.T) {
+	root := t.TempDir()
+	t.Setenv("HOME", root)
+	t.Setenv("SHELL", "/bin/sh")
+	dir := root + "/saved dir\twith tab"
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	socket := tmuxtest.Start(t)
+	path, err := exec.LookPath("tmux")
+	if err != nil {
+		t.Fatal(err)
+	}
+	trace := &traceWorkspaceRestore{path: path}
+	restore, err := Client{Path: path, Process: trace}.BeginWorkspaceRestore(t.Context(), socket.Socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	first, err := restore.CreateSession(t.Context(), "restore-fixture", "owned", dir, 80, 24, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := restore.PaneDirectory(t.Context(), first)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resolved, _ := filepath.EvalSymlinks(dir)
+	if got != dir && got != resolved {
+		t.Fatalf("pane directory = %q, want %q", got, dir)
+	}
+	octal := func(value string) string {
+		var out strings.Builder
+		for _, b := range []byte(value) {
+			fmt.Fprintf(&out, "\\%03o", b)
+		}
+		return `"` + out.String() + `"`
+	}
+	last := trace.traces[len(trace.traces)-1]
+	// The guarded command's last word is the whole format, octal-escaped.
+	if !strings.HasSuffix(last[len(last)-2], " "+octal("#{pane_current_path}")) {
+		t.Fatalf("cwd read is not the raw native format: %q", last)
 	}
 }

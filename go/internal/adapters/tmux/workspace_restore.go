@@ -283,6 +283,11 @@ func (h *WorkspaceRestoreHost) MoveWindow(ctx context.Context, target RestoredTa
 }
 
 func (h *WorkspaceRestoreHost) SetWindowSize(ctx context.Context, target RestoredTarget, width, height uint64) error {
+	// Native sets the window's own size option to manual before resizing;
+	// ReleaseWindowSize removes exactly that option again.
+	if _, err := h.guarded(ctx, &target, nil, "set-option", "-w", "-t", target.Window, "window-size", "manual"); err != nil {
+		return err
+	}
 	_, err := h.guarded(ctx, &target, nil, "resize-window", "-t", target.Window,
 		"-x", strconv.FormatUint(width, 10), "-y", strconv.FormatUint(height, 10))
 	return err
@@ -346,15 +351,12 @@ func (h *WorkspaceRestoreHost) LinkWindow(ctx context.Context, anchor, source Re
 }
 
 func (h *WorkspaceRestoreHost) PaneDirectory(ctx context.Context, target RestoredTarget) (string, error) {
-	body, err := h.guarded(ctx, &target, nil, "display-message", "-p", "-t", target.Pane, fields("pane_current_path"))
+	// Native verify_cwd reads the raw path and strips one trailing newline.
+	body, err := h.guarded(ctx, &target, nil, "display-message", "-p", "-t", target.Pane, "#{pane_current_path}")
 	if err != nil {
 		return "", err
 	}
-	row, ok := decodeRow(strings.TrimSuffix(body, "\n"), 1)
-	if !ok {
-		return "", ErrWorkspaceRestoreChanged
-	}
-	return row[0], nil
+	return strings.TrimSuffix(body, "\n"), nil
 }
 
 // StartRevival replaces only the exact foreground bootstrap shell owned by

@@ -266,6 +266,25 @@ func (w *restoreWorld) requireOK(res ports.Bounded, label string) {
 	}
 }
 
+// logTrace logs a tmux call trace with each guarded word's octal escapes
+// decoded, one call per line.
+func (w *restoreWorld) logTrace(path string) {
+	w.t.Helper()
+	data, err := os.ReadFile(path)
+	if err != nil {
+		w.t.Logf("tmux trace unavailable: %v", err)
+		return
+	}
+	octal := regexp.MustCompile(`\\([0-3][0-7]{2})`)
+	for i, line := range strings.Split(strings.TrimSpace(string(data)), "\n") {
+		decoded := octal.ReplaceAllStringFunc(line, func(m string) string {
+			value, _ := strconv.ParseUint(m[1:], 8, 8)
+			return string(rune(value))
+		})
+		w.t.Logf("tmux call %d: %s", i, decoded)
+	}
+}
+
 // diagnosePanes logs every pane's process and directory evidence twice, 200 ms
 // apart, so a failed run shows whether a pane's directory settled after the
 // command observed it. On Linux it also reads each pane process's own cwd and
@@ -468,7 +487,14 @@ func TestWorkspaceRestoreLayoutOnTheLiveEncodingWithEachPanesGeometryAndCwd(t *t
 				saved["panes"] = panes
 				bytesBefore := w.recoveryInput(saved)
 				var result layoutRestore
+				// Every tmux call of the restore is traced and logged on failure,
+				// so a runtime-only failure shows its exact call sequence.
+				trace := filepath.Join(w.root, "restore-trace.log")
+				w.tmuxWrapper(restoreTmuxConfig{Trace: trace})
 				res := w.runJSON(restoreRun{outside: true}, &result, "workspace", "restore", "--layout-only", "--socket", w.socket)
+				if res.ExitCode != 0 {
+					w.logTrace(trace)
+				}
 				w.requireOK(res, "layout restore")
 				var created bool
 				for _, session := range result.Sessions {
