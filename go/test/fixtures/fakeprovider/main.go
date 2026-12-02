@@ -230,7 +230,7 @@ func runAgyDigestFixture(dir, executable string) error {
 				session, strings.Repeat("x", 16383)+"界TAIL")
 		case "managed-stop-unbound", "managed-stop-unbound-unnamed", "managed-stop-unbound-missing-pane", "managed-stop-unbound-mixed",
 			"managed-stop-unbound-no-scope", "managed-forged-stop-unbound", "managed-stop-unbound-unproved",
-			"managed-stop-unbound-storage-error":
+			"managed-stop-unbound-storage-error", "pty-wrong-unbound-stop-socket":
 			body = `{"conversationId":"` + session + `","executionNum":1,"fullyIdle":true,"finalModelOutput":"unbound final"}`
 			if kind != "managed-stop-unbound-unnamed" {
 				body = `{"hookEventName":"Stop",` + body[1:]
@@ -324,7 +324,7 @@ func runAgyDigestFixture(dir, executable string) error {
 			command.Env = append(os.Environ(), "TMUX_PANE="+string(pane))
 		case "pty-missing-socket":
 			command.Env = append(os.Environ(), "TMT_PTY_SOCKET=")
-		case "pty-wrong-socket", "pty-wrong-prompt-socket":
+		case "pty-wrong-socket", "pty-wrong-prompt-socket", "pty-wrong-unbound-stop-socket":
 			command.Env = append(os.Environ(), "TMT_PTY_SOCKET="+filepath.Join(dir, "wrong.sock"))
 		case "pty-mixed", "pty-mixed-stop", "pty-mixed-prompt":
 			command.Env = append(os.Environ(), "TMUX_PANE=%91")

@@ -2419,12 +2419,14 @@ remove or keep (lead final gap review).
   original caller's note, diagnostic-only receipt and unchanged activity.
   Missing or mixed panes, lookup errors, missing scope, forged owners and
   failed process proof leave both diagnostic and receipts untouched.
-  - [ ] Match the managed PTY unbound Stop diagnostic.
-    `TestManagedAgyPTYUnboundStopNative` pins native `observe_turn`: moving
+  - [x] Match the managed PTY unbound Stop diagnostic.
+    `TestManagedAgyPTYUnboundStopMatchesNative` pins native `observe_turn`: moving
     only the stored pane ID leaves the live supervisor and caller intact.
     Named Stop returns `{}`, records `stopped:turn:Stop:unbound_session`
     and one null-batch `not_applicable` receipt, and preserves the working
-    activity and open capture batch with no retained final.
+    activity and open capture batch with no retained final. Go requires the
+    exact recorded supervisor as native does; wrong socket, supervisor
+    drift, missing scope and forged owner leave diagnostic and receipts alone.
   - [ ] Trace native Stop diagnostics for an unobserved caller.
   Other prompt refusals, budget expiry and broader supervision remain open.
 - [ ] `CLI-29f`. Final gap review for Agy stale pane-start fences.

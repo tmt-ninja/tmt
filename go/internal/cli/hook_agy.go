@@ -91,7 +91,19 @@ func (app application) runAgyHook(ctx context.Context, root home.Root, body []by
 	observer := runtime.Observer{Process: process.Runner{}}
 	callerPID := os.Getpid()
 	if target == nil && isStop && !stop.Interrupted && !activityOnly && launch != nil {
-		app.recordAgyUnboundStop(ctx, root, *launch, bindingPane(probe, caller.pane), callerPID, observer, stop.Named)
+		var pane core.ProcessIncarnation
+		if probe.Server.Host == "pty" && caller.member != nil {
+			// Native's recorded host lookup must succeed even when no
+			// binding exists at the verified supervisor and socket.
+			recorded, err := storage.ReadExternalDiscovery(ctx, root, probe.Server)
+			if err != nil || recorded.ServerID == nil || *recorded.ServerID != probe.Server.ID {
+				return hookReport{}
+			}
+			pane = caller.member.Program
+		} else if observed := bindingPane(probe, caller.pane); observed != nil {
+			pane = core.ProcessIncarnation{PID: observed.PID, StartIdentity: *observed.Incarnation}
+		}
+		app.recordAgyUnboundStop(ctx, root, *launch, pane, callerPID, observer, stop.Named)
 		return hookReport{}
 	}
 	var original runtime.Incarnation
@@ -831,15 +843,14 @@ func proveAgyHookOwner(ctx context.Context, observer runtime.Observer, owner cor
 // Native verified_caller proves an Agy process in the observed pane before
 // returning Unbound. The retained launch gives only diagnostic authority.
 func (app application) recordAgyUnboundStop(ctx context.Context, root home.Root, launch hookCoordinates,
-	pane *core.PaneObservation, callerPID int, observer runtime.Observer, named bool,
+	pane core.ProcessIncarnation, callerPID int, observer runtime.Observer, named bool,
 ) {
-	if pane == nil || pane.Incarnation == nil ||
-		!validHookIncarnation(core.ProcessIncarnation{PID: pane.PID, StartIdentity: *pane.Incarnation}) {
+	if !validHookIncarnation(pane) {
 		return
 	}
 	panePID := int(pane.PID)
 	livePane, err := observer.Observe(ctx, panePID)
-	if err != nil || livePane.Match(runtime.Incarnation{PID: panePID, Start: *pane.Incarnation}) != runtime.Alive {
+	if err != nil || livePane.Match(runtime.Incarnation{PID: panePID, Start: pane.StartIdentity}) != runtime.Alive {
 		return
 	}
 	child, err := observer.MainInPane(ctx, callerPID, panePID, "agy")
