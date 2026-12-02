@@ -67,12 +67,26 @@ func PrepareHookDiagnostic(ctx context.Context, root home.Root, learning core.Ho
 // session_learning.rs::diagnostic_fenced. The caller proves the owner and
 // opens the existing database with zero wait before calling this writer.
 func (s *Storage) RecordHookWorkerFailure(ctx context.Context, launch core.HookCaptureLaunch, driver core.DriverName) (bool, error) {
-	if driver == "" || !core.ValidUUID(string(launch.IdentityID)) || !core.ValidUUID(string(launch.BindingID)) ||
+	return s.recordDirectHookLearning(ctx, core.HookCaptureLearning{
+		Provider: string(driver), Launch: launch, Failure: new("worker_error"),
+	})
+}
+
+// RecordHookNotCurrent applies the native non-deferred note for an Agy
+// PreInvocation whose admitted session differs from the event's session.
+func (s *Storage) RecordHookNotCurrent(ctx context.Context, launch core.HookCaptureLaunch, driver core.DriverName) (bool, error) {
+	return s.recordDirectHookLearning(ctx, core.HookCaptureLearning{
+		Provider: string(driver), Launch: launch, Detail: new("stopped:unknown:not_current"),
+	})
+}
+
+func (s *Storage) recordDirectHookLearning(ctx context.Context, learning core.HookCaptureLearning) (bool, error) {
+	launch := learning.Launch
+	if learning.Provider == "" || !core.ValidUUID(string(launch.IdentityID)) || !core.ValidUUID(string(launch.BindingID)) ||
 		launch.OwnerPID == 0 || !safeTime(launch.OwnerPID) || !validStart(launch.OwnerStart) {
 		return false, nil
 	}
 	owner := core.ProcessIncarnation{PID: launch.OwnerPID, StartIdentity: launch.OwnerStart}
-	learning := core.HookCaptureLearning{Provider: string(driver), Launch: launch, Failure: new("worker_error")}
 	var changed bool
 	err := s.transact(ctx, false, func(r records) error {
 		var err error

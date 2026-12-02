@@ -1993,8 +1993,8 @@ remove or keep (lead final gap review).
   context. Named owned first prompts take the ordinary ephemeral context path.
   `TestManagedAgyLaunchMatchesNative` compares context and durable session and
   capture rows through exit, including a promptless batch, keep and repeated
-  uncorrelated turns. Native's advisory `input/not_admitted` on a foreign
-  prompt remains open under hook supervision. The managed first prompt
+  uncorrelated turns. A foreign prompt after exact managed admission
+  records native's `input/not_admitted` note. The managed first prompt
   records `input/worker_error` when its separate turn write fails, keeping
   the learned session. Later managed
   PreInvocation uses the exact current owned session and native ToolFinished
@@ -2353,8 +2353,14 @@ remove or keep (lead final gap review).
   `session_learning.rs::diagnostic_fenced` use a zero-wait writer for this
   non-deferred error. Private tmux and PTY trigger-failure cases pin the
   same diagnostic, learned session and empty provider response. The
-  writer leaves settled and Digest-owned rows intact. Other prompt refusals,
-  budget expiry and broader supervision remain open.
+  writer leaves settled and Digest-owned rows intact. An exact running
+  managed owner reporting a different session in PreInvocation records
+  `stopped:unknown:not_current` before rendering context or writing a turn,
+  as in native `observe_bound_main_event_with`. This non-deferred note
+  uses the ordinary hook wait and shares the direct launch-row update with
+  worker failure. Private tmux and PTY pairs pin the row, zero receipts,
+  unchanged activity and provider output, and the forged-owner refusal.
+  Other prompt refusals, budget expiry and broader supervision remain open.
 - [ ] `CLI-29f`. Final gap review for Agy stale pane-start fences.
   Independent Stop adoption has a separate recorded divergence pinned by
   the paired test. For ordinary PreInvocation after nested tmux wins external

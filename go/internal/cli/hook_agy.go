@@ -231,11 +231,7 @@ func (app application) runAgyHook(ctx context.Context, root home.Root, body []by
 		}
 	}
 	if isStop {
-		session := binding.Session
-		if owner != nil && session.RuntimeState == "running" && session.PlainProgram == nil &&
-			session.LaunchOwner != nil && *session.LaunchOwner == *owner &&
-			session.Runtime != nil && *session.Runtime == incarnation &&
-			session.ProviderSessionID != nil && *session.ProviderSessionID != stop.Session {
+		if managedAgySessionMismatch(binding.Session, owner, incarnation, stop.Session) {
 			// Native observe_turn reports NotCurrent before reading usage
 			// or capturing a final for a different provider session.
 			app.recordAgyStopNote(ctx, root, *launch, stop.Named, "not_current")
@@ -265,6 +261,10 @@ func (app application) runAgyHook(ctx context.Context, root home.Root, body []by
 		binding = target.Binding
 	}
 	if isPrompt {
+		if managedAgySessionMismatch(binding.Session, owner, incarnation, prompt.Session) {
+			recordAgyPromptNotCurrent(ctx, root, *launch)
+			return hookReport{}
+		}
 		if owner != nil && binding.Session.ProviderSessionID == nil {
 			if prompt.Invocation != 1 {
 				return hookReport{}
@@ -811,6 +811,29 @@ func startAgyPrompt(ctx context.Context, root home.Root, store ports.Store, targ
 		return hookReport{}
 	}
 	return hookReport{context: encodeAgyContext("systemMessage", map[string]string{"systemMessage": text}, text)}
+}
+
+func managedAgySessionMismatch(session core.BindingSessionState, owner *core.ProcessIncarnation, runtime core.ProcessIncarnation, reported string) bool {
+	return owner != nil && session.RuntimeState == "running" && session.PlainProgram == nil &&
+		session.LaunchOwner != nil && *session.LaunchOwner == *owner &&
+		session.Runtime != nil && *session.Runtime == runtime &&
+		session.ProviderSessionID != nil && *session.ProviderSessionID != "" && *session.ProviderSessionID != reported
+}
+
+// Native observe_bound_main_event_with notes NotCurrent before rendering
+// context or recording a turn. Prompt diagnostics use the ordinary hook wait.
+func recordAgyPromptNotCurrent(ctx context.Context, root home.Root, launch hookCoordinates) {
+	if !proveHookLearningOwner(ctx, launch.Owner) {
+		return
+	}
+	writer, err := openExistingHookStore(ctx, root)
+	if err != nil || writer == nil {
+		return
+	}
+	defer writer.Close()
+	_, _ = writer.RecordHookNotCurrent(ctx, core.HookCaptureLaunch{
+		IdentityID: launch.IdentityID, BindingID: launch.BindingID, OwnerPID: launch.Owner.PID, OwnerStart: launch.Owner.StartIdentity,
+	}, core.DriverAgy)
 }
 
 func recordAgyPromptWorkerFailure(ctx context.Context, root home.Root, binding core.Binding, owner core.ProcessIncarnation) {

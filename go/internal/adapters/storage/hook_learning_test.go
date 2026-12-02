@@ -1,6 +1,7 @@
 package storage
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -245,14 +246,18 @@ func TestQueuedHookLearningRequiresExactReceiptDiagnosticBatchAndOwner(t *testin
 	}
 }
 
-func TestHookWorkerFailureUpdatesOnlyExactExistingLaunch(t *testing.T) {
+func TestDirectHookLearningUpdatesOnlyExactExistingLaunch(t *testing.T) {
 	store, learning, _ := hookLearningFixture(t)
 	ctx := t.Context()
 	refuses := func(launch core.HookCaptureLaunch, driver core.DriverName) {
 		t.Helper()
 		before := hookLearningRow(t, store)
-		if changed, err := store.RecordHookWorkerFailure(ctx, launch, driver); err != nil || changed || hookLearningRow(t, store) != before {
-			t.Fatalf("refused failure changed launch: %v, %v", changed, err)
+		for _, record := range []func(context.Context, core.HookCaptureLaunch, core.DriverName) (bool, error){
+			store.RecordHookWorkerFailure, store.RecordHookNotCurrent,
+		} {
+			if changed, err := record(ctx, launch, driver); err != nil || changed || hookLearningRow(t, store) != before {
+				t.Fatalf("refused direct diagnostic changed launch: %v, %v", changed, err)
+			}
 		}
 	}
 	wrong := learning.Launch
@@ -272,10 +277,19 @@ func TestHookWorkerFailureUpdatesOnlyExactExistingLaunch(t *testing.T) {
 	if got := hookLearningRow(t, store); got != `["admitted","input","worker_error",null]` {
 		t.Fatalf("worker failure row = %s", got)
 	}
-	refuses(learning.Launch, core.DriverAgy)
+	if changed, err := store.RecordHookWorkerFailure(ctx, learning.Launch, core.DriverAgy); err != nil || changed {
+		t.Fatalf("repeated worker failure = %v, %v", changed, err)
+	}
+	editResumeFixture(t, store, "UPDATE launch_observations SET step=NULL,reason=NULL,detail=NULL")
+	if changed, err := store.RecordHookNotCurrent(ctx, learning.Launch, core.DriverAgy); err != nil || !changed {
+		t.Fatalf("exact Agy NotCurrent note = %v, %v", changed, err)
+	}
+	if got := hookLearningRow(t, store); got != `["admitted","input","not_admitted","stopped:unknown:not_current"]` {
+		t.Fatalf("NotCurrent row = %s", got)
+	}
 	var receipts int
 	if err := store.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM hook_capture_receipts").Scan(&receipts); err != nil || receipts != 0 {
-		t.Fatalf("worker failure created %d capture receipts: %v", receipts, err)
+		t.Fatalf("direct diagnostic created %d capture receipts: %v", receipts, err)
 	}
 }
 

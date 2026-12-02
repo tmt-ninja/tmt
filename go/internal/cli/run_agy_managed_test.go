@@ -2227,17 +2227,17 @@ func managedAgyPTYCallbacks(t *testing.T, ctx context.Context, executable, scope
 		}
 		return value
 	}
-	rawState := func() string {
-		// CLI-29e owns native's diagnostic-only worker steps on refused calls.
-		// The Go refusal must leave even those observation fields untouched.
+	rawState := func(includeDiagnostic bool) string {
+		// Native can record diagnostics for other refused calls tracked separately.
+		checkDiagnostic := includeDiagnostic && !native
 		return row(`SELECT json_array(b.runtime_state,b.runtime_pid,b.runtime_start_identity,b.launch_owner_pid,
 			b.launch_owner_start_identity,b.observed_provider_session_id,b.runtime_start_refusal,
 			p.preferred_harness,p.channel,p.remembered_harness,p.provider_session_id,p.driver_state,
 			l.status,l.provider_pid,l.provider_start,l.provider_session,
 			(SELECT count(*) FROM capture_batches),(SELECT count(*) FROM provider_forms),
-			CASE WHEN ? THEN l.step END,CASE WHEN ? THEN l.reason END)
+			CASE WHEN ? THEN l.step END,CASE WHEN ? THEN l.reason END,CASE WHEN ? THEN l.detail END)
 			FROM bindings b JOIN launch_observations l ON l.binding_id=b.id
-			LEFT JOIN identity_session_preferences p ON p.identity_id=b.identity_id`, !native, !native)
+			LEFT JOIN identity_session_preferences p ON p.identity_id=b.identity_id`, checkDiagnostic, checkDiagnostic, checkDiagnostic)
 	}
 	callback := func(stage string) string {
 		t.Helper()
@@ -2250,9 +2250,9 @@ func managedAgyPTYCallbacks(t *testing.T, ctx context.Context, executable, scope
 	}
 	refused := func(stage string) {
 		t.Helper()
-		before := rawState()
+		before := rawState(true)
 		out := callback(stage)
-		if got := rawState(); out != "{}" || got != before {
+		if got := rawState(true); out != "{}" || got != before {
 			t.Fatalf("refused stage %q returned %q or changed durable state: %s", stage, out, got)
 		}
 	}
@@ -2358,7 +2358,7 @@ func managedAgyPTYCallbacks(t *testing.T, ctx context.Context, executable, scope
 
 func managedAgyPTYActivityEvidence(t *testing.T, ctx context.Context, db *sql.DB,
 	root home.Root, executable string, identity core.Identity, binding core.Binding, scenario string, native bool,
-	callback func(string) string, refused func(string), rawState func() string,
+	callback func(string) string, refused func(string), rawState func(bool) string,
 	row func(string, ...any) string, write func(string, ...any),
 ) string {
 	t.Helper()
@@ -2451,7 +2451,19 @@ func managedAgyPTYActivityEvidence(t *testing.T, ctx context.Context, db *sql.DB
 	case strings.HasPrefix(scenario, "await "):
 		return evidence + managedAgyAwaitingEvidence(t, ctx, db, scenario, callback, preset, write)
 	}
-	refused("foreign")
+	foreignPrompt := func(stage string) {
+		t.Helper()
+		before := rawState(false)
+		if got := callback(stage); got != "{}" || rawState(false) != before {
+			t.Fatalf("foreign PTY prompt %s returned %q or changed activity", stage, got)
+		}
+		got := row(`SELECT json_array(status,step,reason,detail,(SELECT COUNT(*) FROM hook_capture_receipts))
+			FROM launch_observations`)
+		if got != `["admitted","input","not_admitted","stopped:unknown:not_current",0]` {
+			t.Fatalf("foreign PTY PreInvocation diagnostic = %s", got)
+		}
+	}
+	foreignPrompt("foreign")
 	now := hookNowMs()
 	write(`INSERT INTO request_attempts(attempt_id,request_id,route_kind,recipient_identity_id,
 		wait_active,status,inject_preamble,cadence_reserved,prepared_at_ms,expires_at_ms,retention_expires_at_ms,
@@ -2463,30 +2475,22 @@ func managedAgyPTYActivityEvidence(t *testing.T, ctx context.Context, db *sql.DB
 		captures() != `[["agy","agy-fixture-session",1,1,null,0],["agy","agy-fixture-session",1,1,null,1]]` {
 		t.Fatalf("named promptless output or capture = %q %s", promptless, captures())
 	}
-	working := rawState()
-	if out := normalize(callback("later-context")); out != promptless || rawState() != working {
-		t.Fatalf("later Working prompt returned %q or changed rows: %s", out, rawState())
+	working := rawState(true)
+	if out := normalize(callback("later-context")); out != promptless || rawState(true) != working {
+		t.Fatalf("later Working prompt returned %q or changed rows: %s", out, rawState(true))
 	}
 	write(`UPDATE identity_session_preferences SET driver_state=json_set(driver_state,'$.activity.state','waiting')`)
-	if native {
-		// Isolate this refusal from the earlier foreign first prompt.
-		write("UPDATE launch_observations SET step=NULL,reason=NULL,detail=NULL")
-	}
-	refused("managed-foreign-later")
-	if native {
-		got := row(`SELECT json_array(status,step,reason,detail,(SELECT COUNT(*) FROM hook_capture_receipts))
-			FROM launch_observations`)
-		if got != `["admitted","input","not_admitted","stopped:unknown:not_current",0]` {
-			t.Fatalf("native foreign PTY PreInvocation diagnostic = %s", got)
-		}
-	}
+	// Isolate this refusal from the earlier foreign first prompt.
+	write("UPDATE launch_observations SET step=NULL,reason=NULL,detail=NULL")
 	if !native {
+		refused("managed-forged-foreign-later")
 		refused("managed-forged-later")
 	}
+	foreignPrompt("managed-foreign-later")
 	if out := normalize(callback("later-waiting")); out != promptless ||
 		row(`SELECT json_extract(driver_state,'$.activity.state') FROM identity_session_preferences`) != "working" ||
 		row("SELECT count(*) FROM capture_batches") != "2" {
-		t.Fatalf("later Waiting prompt returned %q or opened another turn: %s", out, rawState())
+		t.Fatalf("later Waiting prompt returned %q or opened another turn: %s", out, rawState(true))
 	}
 	return first + "\n" + start + "\n" + promptless + "\n" + captures() + "\n" +
 		agyToolEvidence(t, ctx, db, native, true, callback, write)
@@ -3052,16 +3056,22 @@ func managedAgyLaunch(t *testing.T, ctx context.Context, world, executable, root
 				attempt, request, member, now, now+60_000, now+60_000, message, len(message), now+60_000, revision)
 		}
 		seedIncoming("33333333-3333-4333-8333-333333333333", "req_22222222-2222-4222-8222-222222222222", "hello agy", 1)
+		foreignPromptDiagnostic := func() string {
+			t.Helper()
+			var result string
+			if err := db.QueryRowContext(ctx, `SELECT json_array(status,step,reason,detail,
+				(SELECT COUNT(*) FROM hook_capture_receipts)) FROM launch_observations`).Scan(&result); err != nil {
+				t.Fatal(err)
+			}
+			return result
+		}
+		const wantForeignPrompt = `["admitted","input","not_admitted","stopped:unknown:not_current",0]`
 		before := snapshot()
 		if got := callback("foreign"); got != "{}" || snapshot() != before {
 			t.Fatalf("wrong session changed owned prompt: %q %s", got, snapshot())
 		}
-		wantDiagnostic := `[null,null]`
-		if native {
-			wantDiagnostic = `["input","not_admitted"]`
-		}
-		if got := diagnostic(); got != wantDiagnostic {
-			t.Fatalf("foreign-session diagnostic = %s, want %s", got, wantDiagnostic)
+		if got := foreignPromptDiagnostic(); got != wantForeignPrompt {
+			t.Fatalf("foreign-session diagnostic = %s, want %s", got, wantForeignPrompt)
 		}
 		next := normalize(callback("managed-repeat"))
 		if !strings.Contains(next, "ephemeralMessage") || !strings.Contains(next, "member-uuid") {
@@ -3098,17 +3108,20 @@ func managedAgyLaunch(t *testing.T, ctx context.Context, world, executable, root
 				t.Fatalf("later Working callback changed state or context: %q %s", noOp, snapshot())
 			}
 			write(`UPDATE identity_session_preferences SET driver_state=json_set(driver_state,'$.activity.state','waiting')`)
+			write("UPDATE launch_observations SET step=NULL,reason=NULL,detail=NULL")
 			waiting, before := rawState(), snapshot()
+			if !native {
+				beforeDiagnostic := foreignPromptDiagnostic()
+				if got := callback("managed-forged-foreign-later"); got != "{}" || rawState() != waiting ||
+					snapshot() != before || foreignPromptDiagnostic() != beforeDiagnostic {
+					t.Fatalf("forged foreign callback changed Waiting or diagnostic: %q %s", got, snapshot())
+				}
+			}
 			if got := callback("managed-foreign-later"); got != "{}" || rawState() != waiting || snapshot() != before {
 				t.Fatalf("later foreign callback changed Waiting: %q %s", got, snapshot())
 			}
-			if native {
-				var got string
-				err := db.QueryRowContext(ctx, `SELECT json_array(status,step,reason,detail,
-					(SELECT COUNT(*) FROM hook_capture_receipts)) FROM launch_observations`).Scan(&got)
-				if err != nil || got != `["admitted","input","not_admitted","stopped:unknown:not_current",0]` {
-					t.Fatalf("native foreign tmux PreInvocation diagnostic = %s: %v", got, err)
-				}
+			if got := foreignPromptDiagnostic(); got != wantForeignPrompt {
+				t.Fatalf("foreign tmux PreInvocation diagnostic = %s, want %s", got, wantForeignPrompt)
 			}
 			// Go's scoped path must verify the launcher even on a later event.
 			if !native {
