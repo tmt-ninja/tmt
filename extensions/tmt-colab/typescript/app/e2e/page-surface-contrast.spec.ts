@@ -313,8 +313,8 @@ for (const [width, theme, painted] of [
               bottom: box.bottom,
               paintTop: box.top + parseFloat(css.borderTopWidth),
               paintBottom: box.bottom - parseFloat(css.borderBottomWidth),
-              hitAtTop: hit(box.top + 0.5),
-              hitAtBottom: hit(box.bottom - 0.5),
+              hitAtTop: hit(Math.ceil(box.top)),
+              hitAtBottom: hit(Math.ceil(box.bottom) - 1),
             };
           });
         for (const row of [current, hovered]) {
@@ -325,7 +325,7 @@ for (const [width, theme, painted] of [
         const b = await measure(hovered);
         expect(b.top - a.bottom).toBe(0);
         expect(b.paintTop - a.paintBottom).toBe(2);
-        expect(a.hitAtBottom && b.hitAtTop).toBe(true);
+        expect([a.hitAtBottom, b.hitAtTop]).toEqual([true, true]);
         const dir = process.env.COLAB_CONTRAST_CAPTURE_DIR;
         if (dir) {
           await list.screenshot({

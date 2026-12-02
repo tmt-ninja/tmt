@@ -2154,7 +2154,11 @@ for (const kind of ['blocks', 'html'] as const) {
       expect(await page.evaluate(() => localStorage.getItem('tmt:colab:outline-pin'))).toBe(
         'pinned',
       );
-      if (process.env.COLAB_CAPTURE_DIR && [1280, 1440, 1920].includes(width)) {
+      if (
+        process.env.COLAB_CAPTURE_DIR &&
+        [1280, 1440, 1920].includes(width) &&
+        (await page.getByTestId('chat-panel').isVisible())
+      ) {
         await page.screenshot({
           path: `${process.env.COLAB_CAPTURE_DIR}/pin-chat-${kind}-${width}.png`,
         });
@@ -2202,7 +2206,7 @@ test('HTML outline uses the strip beside a column page and takes no width from a
   expect((await main.boundingBox())!.width).toBe(2200 - 56);
 });
 
-test('HTML compact outline sits at the right edge below the bar and never covers the pill or crumb (#7023)', async ({
+test('HTML outline stays below the bar and clears the pill and crumb as the shell narrows (#7023)', async ({
   page,
 }) => {
   const intersects = (
@@ -2232,7 +2236,7 @@ test('HTML compact outline sits at the right edge below the bar and never covers
     return { controlBox, frameBox };
   };
 
-  await page.setViewportSize({ width: 1200, height: 900 });
+  await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto('/');
   await page.mouse.move(720, 450);
   await run(page, 'mount');
@@ -2247,39 +2251,28 @@ test('HTML compact outline sits at the right edge below the bar and never covers
   const toggle = outline.locator('.page-outline-toggle');
   const list = outline.locator('.page-outline-list');
 
-  // 1200px with side panel (Chat) open: compact trigger sits at the right edge below the bar.
+  // At 1440 the left strip and its floating list clear the bar while Chat pushes the page.
+  const strip = outline.locator('.page-outline-strip');
+  const floating = outline.locator('.page-outline-float');
+  const chatPanel = page.locator('.tmt-side-panel:not([hidden])');
   await (await pageAction(page.locator('#ask-page-fixture'), 'Chat')).click();
-  await expect(page.locator('.tmt-side-panel:not([hidden])')).toBeVisible();
-  await expect(page.locator('.html-outline[data-compact]')).toBeVisible();
-  const panelAt1200 = await assertBelowBarAndClear(toggle, frame);
-  if (process.env.COLAB_CAPTURE_DIR) {
-    await page.screenshot({
-      path: `${process.env.COLAB_CAPTURE_DIR}/7023-1200-panel-light.png`,
-    });
-  }
-  await toggle.click();
+  await expect(chatPanel).toBeVisible();
+  const { controlBox } = await assertBelowBarAndClear(strip, frame);
+  expect(controlBox.x).toBe(16);
+  await strip.hover();
   await expect(list).toBeVisible();
-  const list1200 = (await list.boundingBox())!;
-  expect(list1200.y).toBeGreaterThanOrEqual(
-    panelAt1200.controlBox.y + panelAt1200.controlBox.height,
-  );
-  expect(list1200.x).toBeGreaterThanOrEqual(0);
-  expect(list1200.x + list1200.width).toBeLessThanOrEqual(
-    panelAt1200.frameBox.x + panelAt1200.frameBox.width + 1,
-  );
-  if (process.env.COLAB_CAPTURE_DIR) {
-    await page.screenshot({
-      path: `${process.env.COLAB_CAPTURE_DIR}/7023-1200-panel-open-light.png`,
-    });
-  }
-  await toggle.click();
+  const floatingBox = (await floating.boundingBox())!;
+  expect(floatingBox.x).toBe(controlBox.x);
+  expect(floatingBox.y).toBeGreaterThanOrEqual(controlBox.y);
+  expect(intersects(floatingBox, (await chatPanel.boundingBox())!)).toBe(false);
+  await page.mouse.move(720, 450);
   await expect(list).toBeHidden();
 
-  // 1200px with the left shell rail expanded and the side panel open: still below the bar and clear.
+  // Opening the left menu leaves the outline below the bar and clear of its controls.
   const pill = page.locator('.tmt-ui-shell-open').first();
   await pill.click();
   await expect(page.locator('.tmt-ui-rail')).toBeVisible();
-  await assertBelowBarAndClear(toggle, frame);
+  await assertBelowBarAndClear(strip, frame);
   await page.keyboard.press('Escape');
   await expect(page.locator('.tmt-ui-rail')).toBeHidden();
 
