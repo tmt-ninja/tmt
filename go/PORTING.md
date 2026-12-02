@@ -2213,9 +2213,16 @@ remove or keep (lead final gap review).
 - [ ] `CLI-29b2` follow-up: ordinary `add` of a temporary identity.
   Native reconciles before any retirement or promotion. The
   saved-identity slice leaves that lifetime transition open.
-- [ ] `CLI-29b2` follow-up: `name` of an existing identity when
-  `name_auto_identity` does not take the request. The fallback is
-  `bind_identity_with_creation` and still needs the separate write.
+- [x] `CLI-29b2` follow-up: `name` of an existing saved identity when
+  native `name_auto_identity` falls through to
+  `bind_identity_with_creation`. Verify the automatic source and check
+  its rename collision before the requested name can enter fallback.
+  `TestNameFallbackReconcilesPriorBindingMatchesNative` pins the fallback
+  touch, both detaches surviving later refusal, exact bind, and unchanged
+  rows after a collision or an unverified automatic source.
+- [ ] `CLI-29b2` follow-up: `name` fallback on a temporary identity.
+  Native temporary lifetime reconciliation remains separate from the
+  saved-name path and the automatic rename.
 - [ ] `CLI-29b2` follow-up: `marked` with an existing name
   (`binding_command.rs::operation` → `bind_identity_with_creation_at`).
   Keep the frozen marked-pane proof when wiring reconciliation.

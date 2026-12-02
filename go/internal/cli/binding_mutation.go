@@ -167,6 +167,17 @@ func (b bindingCLI) bind(ctx context.Context, ref ports.PaneRef, caller callerCl
 	if selected.agyStart != nil && (serverID == "" || pane.Marker != nil) {
 		return bindingEntry{}, bindingUnverified()
 	}
+	key := core.EndpointKey{Host: "tmux", ServerID: probe.Server.ID, PaneID: ref.PaneID}
+	if selected.renameAuto {
+		auto, failure := b.readAutomaticBinding(ctx, key, probe, selected)
+		if failure != nil {
+			return bindingEntry{}, failure
+		}
+		if auto.identity != nil {
+			return b.reuseBinding(ctx, auto, selected, key, true)
+		}
+		selected.reconcileSavedName = true
+	}
 	var legacy string
 	if pane.Marker == nil {
 		legacy, err = b.host.LegacyBindingMarker(ctx, ref)
@@ -219,7 +230,6 @@ func (b bindingCLI) bind(ctx context.Context, ref ports.PaneRef, caller callerCl
 			}
 		}
 	}
-	key := core.EndpointKey{Host: "tmux", ServerID: probe.Server.ID, PaneID: ref.PaneID}
 	var existing bindingEntry
 	var occupant bindingEntry
 	var markerOwned bool
@@ -262,12 +272,6 @@ func (b bindingCLI) bind(ctx context.Context, ref ports.PaneRef, caller callerCl
 		}
 		state, _ := core.EvaluateBinding(*occupant.identity, occupant.binding, probe)
 		if state == core.BindingActive {
-			if selected.renameAuto && occupant.identity.AutoNamed {
-				if existing.identity != nil && existing.identity.ID != occupant.identity.ID {
-					return bindingEntry{}, bindingNameTaken(selected.name.DisplayName())
-				}
-				return b.reuseBinding(ctx, occupant, selected, key, true)
-			}
 			if existing.identity != nil && occupant.identity.ID == existing.identity.ID {
 				return b.reuseBinding(ctx, occupant, selected, key, false)
 			}
@@ -328,6 +332,45 @@ func (b bindingCLI) bind(ctx context.Context, ref ports.PaneRef, caller callerCl
 		}
 	}
 	return b.publishReservedBinding(ctx, *identity, reservation, existing.binding, selected, endpoint)
+}
+
+// readAutomaticBinding is the first branch of native name_auto_identity.
+// A recorded automatic identity must be verified and renamed or refused
+// before the requested name can enter the ordinary binding path.
+func (b bindingCLI) readAutomaticBinding(ctx context.Context, key core.EndpointKey, probe core.EndpointProbe,
+	selected bindingSelection,
+) (bindingEntry, *output.Failure) {
+	var automatic bindingEntry
+	err := b.store.Read(ctx, func(tx ports.StoreTx) error {
+		binding, err := tx.Bindings().FindByEndpoint(key)
+		if err != nil || binding == nil {
+			return err
+		}
+		identity, err := tx.Identities().FindByID(binding.IdentityID)
+		if err != nil {
+			return err
+		}
+		if identity == nil {
+			return bindingUnverified()
+		}
+		if !identity.AutoNamed {
+			return nil
+		}
+		state, _ := core.EvaluateBinding(*identity, binding, probe)
+		if state != core.BindingActive {
+			return bindingUnverified()
+		}
+		requested, err := tx.Identities().FindByCanonicalName(selected.name.CanonicalName())
+		if err != nil {
+			return err
+		}
+		if requested != nil && requested.ID != identity.ID {
+			return bindingNameTaken(selected.name.DisplayName())
+		}
+		automatic = bindingEntry{identity: identity, binding: binding}
+		return nil
+	})
+	return automatic, bindingRejected(err)
 }
 
 func validOrphanMarker(marker core.BindingMarker, server core.ServerEvidence) bool {

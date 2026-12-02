@@ -206,6 +206,10 @@ func TestOrdinaryAddReconcilesPriorBindingMatchesNative(t *testing.T) {
 	checkPriorBindingCases(t, "add")
 }
 
+func TestNameFallbackReconcilesPriorBindingMatchesNative(t *testing.T) {
+	checkPriorBindingCases(t, "name")
+}
+
 func checkPriorBindingCases(t *testing.T, action string) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 90*time.Second)
@@ -247,6 +251,9 @@ printf '%s %s %s\n' "$verb" "$previous" "$last" >> "$TMT_GO_RESUME_ARGV"
 			}
 			if action == "add" {
 				scenarios = append(scenarios, "accepted legacy")
+			}
+			if action == "name" {
+				scenarios = append(scenarios, "auto collision", "auto unverified")
 			}
 			for _, scenario := range scenarios {
 				t.Run(scenario, func(t *testing.T) {
@@ -291,7 +298,9 @@ func checkPriorBindingCase(t *testing.T, ctx context.Context, executable, bin, a
 
 	const session = "ed3e0815-19b0-468f-897d-c4217150d2df"
 	worker := core.Identity{ID: "11111111-1111-4111-8111-111111111111", Name: "Worker", CanonicalName: "worker", Lifetime: core.LifetimeSaved}
-	other := core.Identity{ID: "22222222-2222-4222-8222-222222222222", Name: "Other", CanonicalName: "other", Lifetime: core.LifetimeSaved}
+	automatic := scenario == "auto collision" || scenario == "auto unverified"
+	other := core.Identity{ID: "22222222-2222-4222-8222-222222222222", Name: "Other", CanonicalName: "other",
+		Lifetime: core.LifetimeSaved, AutoNamed: automatic}
 	store, err := storage.Open(ctx, root)
 	if err != nil {
 		t.Fatal(err)
@@ -324,6 +333,10 @@ case "$6" in
   add)
     [ "${TMUX%%,*}" = "$7" ] && [ -n "$TMUX_PANE" ] || exit 97
     "$1" add -- "$TMUX_PANE" Worker > "$3" 2>&1
+    ;;
+  name)
+    [ "${TMUX%%,*}" = "$7" ] && [ -n "$TMUX_PANE" ] || exit 97
+    "$1" name -- Worker > "$3" 2>&1
     ;;
   retry) "$1" resume --retry -- Worker > "$3" 2>&1 ;;
 esac
@@ -358,7 +371,7 @@ IFS= read -r keep
 	}
 	const old = core.BindingID("44444444-4444-4444-8444-444444444444")
 	drift := scenario == "name drift" || scenario == "binding drift"
-	seedBinding(previous, old, worker, scenario == "active" || drift, scenario == "unknown")
+	seedBinding(previous, old, worker, scenario == "active" || scenario == "auto collision" || drift, scenario == "unknown")
 	if drift {
 		store, err := storage.Open(ctx, root)
 		if err != nil {
@@ -398,7 +411,7 @@ IFS= read -r keep
 		server.Run("kill-pane", "-t", previous.PaneID)
 	}
 	if !accepted {
-		seedBinding(destination, "55555555-5555-4555-8555-555555555555", other, true, false)
+		seedBinding(destination, "55555555-5555-4555-8555-555555555555", other, scenario != "auto unverified", false)
 	} else if scenario == "accepted legacy" {
 		const legacy = `{"version":1,"globalIdentity":{"name":"Legacy","canonicalName":"legacy"},"breadcrumb":"keep"}`
 		server.Run("set-option", "-p", "-t", destination.PaneID, tmux.AgentOption, legacy)
@@ -420,7 +433,7 @@ IFS= read -r keep
 			want = "fresh fixture-fresh\n"
 		}
 		once := argvErr == nil && string(argv) == want
-		if action == "add" {
+		if action == "add" || action == "name" {
 			once = os.IsNotExist(argvErr)
 		}
 		probe, err := host.ProbeBinding(ctx, destination)
@@ -435,13 +448,20 @@ IFS= read -r keep
 		if status == "0" || !os.IsNotExist(argvErr) {
 			t.Fatalf("refused destination launched provider: status=%q, argv=%q (%v)", status, argv, argvErr)
 		}
-		want := map[string]string{"active": "touched", "lost": "detached", "marker mismatch": "detached", "unknown": "unchanged"}[scenario]
+		want := map[string]string{
+			"active": "touched", "lost": "detached", "marker mismatch": "detached", "unknown": "unchanged",
+			"auto collision": "unchanged", "auto unverified": "unchanged",
+		}[scenario]
 		got := read(`SELECT COALESCE((SELECT CASE WHEN last_verified_at='2100' THEN 'unchanged' ELSE 'touched' END
 			FROM bindings WHERE id=?),'detached')`, old)
 		if got != want || read("SELECT count(*) FROM bindings WHERE identity_id=?", other.ID) != "1" {
 			output, _ := os.ReadFile(statusPath + ".output")
 			t.Fatalf("old binding = %q, want %q, status=%q, output=%q", got, want, status, output)
 		}
+	}
+	if automatic && read(`SELECT i.name || ':' || b.last_verified_at FROM bindings b
+		JOIN identities i ON b.identity_id=i.id WHERE i.id=?`, other.ID) != "Other:2100" {
+		t.Fatal("automatic-name refusal changed the source row")
 	}
 	if read("SELECT provider_session_id FROM identity_session_preferences WHERE identity_id=?", worker.ID) != session ||
 		read("SELECT count(*) FROM binding_reservations") != "0" {
