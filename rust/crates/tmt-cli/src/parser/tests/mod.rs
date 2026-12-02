@@ -1,3 +1,4 @@
+mod bare_parents;
 mod common;
 mod configuration;
 mod extension;
