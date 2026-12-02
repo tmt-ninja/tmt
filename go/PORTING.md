@@ -2136,8 +2136,16 @@ remove or keep (lead final gap review).
   external, nearer external and nested tmux selection, prompt capture and
   context, tool transitions, form replay and best-effort form writes. A
   synthetic stale tmux pane-start row can still yield read-only context in
-  native, while Go refuses. Neither writes in that case. External Stop still
-  needs separate host-proof wiring.
+  native, while Go refuses. Neither writes in that case.
+  Ordinary external Stop follows native
+  `provider_hook_command.rs::observe_turn` for an exact unowned Running
+  Agy/default session, with the same capture fingerprint and queue.
+  `TestIndependentAgyExternalStopMatchesNative` pins standalone and
+  nested host selection, exact child and pane proof, retained payload
+  final, activity-only Stop, interrupt closure, and marker/runtime/session
+  and preference refusals. `TestAgyExternalStopCaptureRequiresUnownedBinding`
+  pins storage refusal with a matching owner and on selection drift.
+  Managed and unbound external Stop remain separate.
   A named unowned PTY runtime with the exact current Agy/default session
   now accepts a model refresh for the same key. The already-admitted pane
   process qualifies with the exact start, per native `refused_start`.

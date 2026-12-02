@@ -60,7 +60,7 @@ func (app application) runAgyHook(ctx context.Context, root home.Root, body []by
 		return hookReport{}
 	}
 	independentStart := launch == nil && !isPrompt && !isStop && !isTool
-	independentActivity := launch == nil && (isPrompt || isTool)
+	independentActivity := launch == nil && (isPrompt || isTool || isStop)
 	caller, probe, failure := app.observeAgyCaller(ctx, root, independentStart, independentActivity, launch == nil)
 	if failure != nil {
 		return hookReport{}
@@ -188,6 +188,8 @@ func (app application) runAgyHook(ctx context.Context, root home.Root, body []by
 		eventSession := prompt.Session
 		if isTool {
 			eventSession = tool.Session
+		} else if isStop {
+			eventSession = stop.Session
 		}
 		if session.RuntimeState != "running" || session.LaunchOwner != nil || session.PlainProgram != nil ||
 			session.Runtime == nil || *session.Runtime != incarnation ||
@@ -197,7 +199,11 @@ func (app application) runAgyHook(ctx context.Context, root home.Root, body []by
 		if isPrompt {
 			return publishAgyPrompt(ctx, root, store, *target, probe, nil, incarnation, prompt)
 		}
-		recordAgyToolActivity(ctx, store, *target, nil, incarnation, tool)
+		if isStop {
+			app.captureAgyStop(ctx, root, store, *target, nil, incarnation, stop, activityOnly)
+		} else {
+			recordAgyToolActivity(ctx, store, *target, nil, incarnation, tool)
+		}
 		return hookReport{}
 	}
 	var owner *core.ProcessIncarnation

@@ -464,6 +464,57 @@ func TestAgyPTYStopCaptureRequiresExactScope(t *testing.T) {
 	refused(input)
 }
 
+func TestAgyExternalStopCaptureRequiresUnownedBinding(t *testing.T) {
+	store, key, input := agyActiveCaptureFixture(t)
+	ctx := t.Context()
+	key.Host = "fixture"
+	editResumeFixture(t, store, "UPDATE bindings SET transport='fixture'")
+	refresh := func() {
+		t.Helper()
+		err := store.Read(ctx, func(tx ports.StoreTx) error {
+			target, err := tx.Bindings().ReadAgyHookTarget(key)
+			if err != nil {
+				return err
+			}
+			if target == nil {
+				t.Fatal("external capture target missing")
+			}
+			input.Expected = target.Binding
+			input.CaptureSelectionFingerprint = target.CaptureSelectionFingerprint
+			return nil
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	refresh()
+	before := noticeChanges(t, store)
+	event, err := store.PrepareHookCapture(ctx, input)
+	if err != nil || event == nil || event.Capture == nil || event.Capture.Admitted != core.HookCaptureCommitted ||
+		event.Capture.Response == nil {
+		t.Fatalf("unowned external Stop preparation: %+v, %v", event, err)
+	}
+	requireNoNoticeWrites(t, store, before)
+
+	editResumeFixture(t, store, "UPDATE identity_session_preferences SET channel=1")
+	before = noticeChanges(t, store)
+	if event, err := store.PrepareHookCapture(ctx, input); err != nil || event != nil {
+		t.Fatalf("stale external Stop selection prepared: %+v, %v", event, err)
+	}
+	requireNoNoticeWrites(t, store, before)
+
+	editResumeFixture(t, store, "UPDATE bindings SET launch_owner_pid=99,launch_owner_start_identity='external-owner'")
+	refresh()
+	before = noticeChanges(t, store)
+	for _, owner := range []core.ProcessIncarnation{{}, *input.Expected.Session.LaunchOwner} {
+		input.Owner = owner
+		if event, err := store.PrepareHookCapture(ctx, input); err != nil || event != nil {
+			t.Fatalf("owned external Stop prepared with owner %+v: %+v, %v", owner, event, err)
+		}
+		requireNoNoticeWrites(t, store, before)
+	}
+}
+
 func TestAgyStopCaptureRequiresExactSelection(t *testing.T) {
 	store, _, valid := agyActiveCaptureFixture(t)
 	ctx := t.Context()
