@@ -788,3 +788,47 @@ func TestAPIAdmissionAnswersMatchNativeBytesForEveryOperation(t *testing.T) {
 		}
 	}
 }
+
+// A non-empty responses.timeline answers in native's field order: the
+// capture_batches/read.rs entries are insertion-ordered json! values. The
+// fixture extends api.test.ts:169-181 (recent_responses plus capture_entries
+// rows, verbatim SQL) with an unavailable final and a failure entry, using one
+// fixed clock for both runtimes so only the identity id is masked.
+func TestAPITimelineEntriesMatchNativeBytes(t *testing.T) {
+	now := time.Now().UnixMilli()
+	answers := map[string]string{}
+	forEachAPIRuntime(t, func(t *testing.T, w *apiWorld) {
+		id := w.identity("Timeline")
+		for _, row := range []struct {
+			text string
+			at   int64
+		}{{"first", now}, {"second", now - 1}} {
+			w.exec("INSERT INTO recent_responses(identity_id,text,ended_ms,provider,truncated,session_id,expires_ms,original_bytes) VALUES(?,?,?, ?,0,NULL,?,?)",
+				id, row.text, row.at, "claude", now+86400000, len(row.text))
+			w.exec("INSERT INTO capture_entries(identity_id,kind,response_sequence,created_ms) SELECT ?,'final',MAX(rowid),? FROM recent_responses", id, row.at)
+		}
+		w.exec("INSERT INTO capture_entries(identity_id,kind,response_sequence,created_ms) VALUES(?,'final',999999,?)", id, now-2)
+		w.exec("INSERT INTO capture_entries(identity_id,kind,failure,created_ms) VALUES(?,'failure','budget_timeout',?)", id, now-3)
+		var pages []string
+		input := map[string]any{"identityId": id, "limit": 2}
+		for {
+			page := w.api("responses.timeline", input)
+			if page.status != 0 {
+				t.Fatalf("timeline = %s", page.stdout)
+			}
+			pages = append(pages, strings.ReplaceAll(string(page.stdout), id, "<id>"))
+			next, ok := page.body["nextBefore"]
+			if !ok {
+				break
+			}
+			input["before"] = next
+		}
+		answers[w.rt.name] = strings.Join(pages, "")
+		if !strings.Contains(answers[w.rt.name], `"kind":"failure"`) || !strings.Contains(answers[w.rt.name], `"availability":"unavailable"`) {
+			t.Fatalf("fixture did not produce every entry kind: %s", answers[w.rt.name])
+		}
+	})
+	if native, ok := answers["native"]; ok && answers["go"] != native {
+		t.Fatalf("timeline bytes differ\n    go: %s\nnative: %s", answers["go"], native)
+	}
+}

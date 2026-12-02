@@ -2556,10 +2556,13 @@ remove or keep (lead final gap review).
     empty JSON array as the input of `forms.list`, `references.resolve` and
     `terminal.saved.list`; Go refuses it with API_INPUT_INVALID until Core
     says positional arrays are intended. The admission test pins both answers.
-  - [ ] Open: `responses.timeline` entries are Go maps (sorted keys) while
-    native capture_batches/read.rs builds each entry in insertion order
-    (entryId, kind, inputBatchId, then per-kind fields); port the entry
-    order and pair a non-empty timeline.
+  `responses.timeline` entries follow native capture_batches/read.rs
+  insertion order through an ordered object; `TestAPITimelineEntriesMatchNativeBytes`
+  pages a retained final, an unavailable final and a failure entry byte for byte.
+  - [ ] Open: other API answers still built from Go maps (sorted keys) are
+    unverified against native field order: identities.status rows,
+    keptReplies items, the request list and conversation items, and
+    consumption.changes rows. Each needs a non-empty paired byte comparison.
 - [x] `CLI-32` Compose durable `room send` and `room broadcast` over the frozen roster and immutable receipt.
 - [ ] `CLI-33` Compose `orch` jobs, plans, previews, lead and route mutations, retained talks and focus with go-4.
   Handoff. Orchestration CLI is delegated to go-4. Consume only approved shared dispatch and identity seams from this CLI section.
