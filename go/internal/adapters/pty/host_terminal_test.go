@@ -86,3 +86,39 @@ func requireTerminalProbe(t *testing.T, probe core.EndpointProbe, binding core.B
 		t.Fatalf("kept terminal reported a live pane incarnation: %+v", pane)
 	}
 }
+
+// Native conditional_clear on a built-in member (tmt rm of an ended member):
+// only the exact binding's marker is cleared, and an ended member stays
+// verifiable until then.
+func TestClearMemberBindingClearsOnlyTheExactEndedMarker(t *testing.T) {
+	address := jobFixture(t, ports.ProcessSpec{Path: "/bin/sh", Args: []string{"-c", "read end; exit 3"}}, 15*time.Second)
+	root, client, identity, binding := publishPrivateJobBinding(t, address)
+	// Production publishes under the binding ID (MemberCallerEvidence.PublishBinding).
+	state := memberControl(t, client, ptyprotocol.Control{Tag: ptyprotocol.ControlInspect})
+	fixtureKey := "worker"
+	if state.Marker == nil {
+		t.Fatalf("fixture member has no marker: %+v", state)
+	}
+	if reply := memberControl(t, client, ptyprotocol.Control{Tag: ptyprotocol.ControlPublishIf, PanePID: state.PanePID,
+		Key: string(binding.ID), ExpectedKey: &fixtureKey, Marker: *state.Marker}); !reply.Applied {
+		t.Fatalf("rekeyed binding refused: %+v", reply)
+	}
+	sendMemberFrame(t, client, ptyprotocol.ClientMessage{Tag: ptyprotocol.ClientInput, Data: []byte("end\r")})
+	waitRelaunchExit(t, client, 3)
+	wrong := binding
+	wrong.ID = "different"
+	if applied, err := ClearMemberBinding(t.Context(), root, identity, wrong); applied || !errors.Is(err, ErrTerminalUnverified) {
+		t.Fatalf("changed binding clear = %t, %v", applied, err)
+	}
+	ended, err := ReadTerminalState(t.Context(), root, identity, binding)
+	if err != nil || ended.Ended == nil {
+		t.Fatalf("ended member = %+v, %v", ended, err)
+	}
+	requireTerminalProbe(t, ended.Probe, binding, identity, false)
+	if applied, err := ClearMemberBinding(t.Context(), root, identity, binding); !applied || err != nil {
+		t.Fatalf("exact clear = %t, %v", applied, err)
+	}
+	if _, err := ReadTerminalState(t.Context(), root, identity, binding); !errors.Is(err, ErrTerminalUnverified) {
+		t.Fatalf("cleared member still verifies its binding: %v", err)
+	}
+}

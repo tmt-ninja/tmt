@@ -964,9 +964,16 @@ func (b bindingCLI) remove(ctx context.Context, selector string, force bool) out
 	var active bool
 	if binding != nil {
 		probe := b.recordedProbe(ctx, *binding)
+		if binding.Server.Host == "pty" {
+			// Native remove observes a binding on its own host
+			// (Host::for_server): a built-in member through its supervisor.
+			probe = b.probePriorBinding(ctx, b.root, *binding)
+		}
 		state, _ := core.EvaluateBinding(identity, binding, probe)
 		active = state == core.BindingActive
-		if state == core.BindingUnknown || state == core.BindingMarkerMismatch {
+		// Native verified_stop.rs agent_ended: only unknown evidence refuses
+		// here; a marker mismatch falls through to the recorded process.
+		if state == core.BindingUnknown {
 			return bindingFailure("AGENT_RUNNING", fmt.Sprintf("%s's host could not be observed, so TMT cannot tell whether its agent ended. Nothing was removed; retry once the host is reachable.", identity.Name), 5)
 		}
 		if failure := b.checkRemovable(ctx, identity, *binding); failure != nil {
@@ -977,6 +984,11 @@ func (b bindingCLI) remove(ctx context.Context, selector string, force bool) out
 		return bindingRejected(err)
 	}
 	left := pty.CloseOwnedAuxiliaries(ctx, b.root, identity.ID)
+	if binding != nil && binding.Server.Host == "pty" {
+		// Native close_kept_terminal: host::close_removed_member closes the
+		// removed member's kept terminal, advisory.
+		_ = pty.CloseRemovedMember(ctx, b.root, *binding)
+	}
 	return removedBindingReport{id: identity.ID, bindingReport: bindingReport{
 		server: workspaceBindingServer(binding), badge: &paneBadgeUpdate{binding: binding, identity: identity, ended: true},
 		document: struct {
@@ -1008,7 +1020,17 @@ func (b bindingCLI) retireIdentity(ctx context.Context, identity core.Identity, 
 		return err
 	}
 	if active {
-		if _, err := b.clearMarker(ctx, *binding, identity); err != nil {
+		clear := b.clearMarker
+		if binding.Server.Host == "pty" {
+			// Native conditional_clear on the binding's own host: a built-in
+			// member through its supervisor.
+			clear = func(ctx context.Context, binding core.Binding, identity core.Identity) (bool, error) {
+				cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
+				defer cancel()
+				return pty.ClearMemberBinding(cleanup, b.root, identity, binding)
+			}
+		}
+		if _, err := clear(ctx, *binding, identity); err != nil {
 			return bindingFailure("CLEANUP_ERROR", "Could not clean up command resources. Effects may already have occurred.", 1)
 		}
 	}

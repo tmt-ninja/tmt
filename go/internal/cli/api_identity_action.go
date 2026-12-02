@@ -151,7 +151,7 @@ func removeIdentityAPI(ctx context.Context, root home.Root, binder bindingCLI, i
 		evidence := lifecycleBindingEvidence(ctx, root, binder, identity, *binding)
 		active = evidence == core.BindingActive
 		switch {
-		case evidence == core.BindingUnknown || evidence == core.BindingMarkerMismatch:
+		case evidence == core.BindingUnknown: // native agent_ended
 			return nil, &api.Fault{Code: "AGENT_RUNNING", Message: fmt.Sprintf(
 				"%s's host could not be observed, so TMT cannot tell whether its agent ended. Nothing was removed; retry once the host is reachable.", identity.Name)}
 		case binding.Session.Runtime != nil:

@@ -66,6 +66,67 @@ func TestRemoveHandBoundProgramKeepsPaneProcess(t *testing.T) {
 	}
 }
 
+// Native verified_stop.rs agent_ended refuses an unobserved host only on
+// unknown evidence: a binding whose pane marker no longer matches (here a
+// cleared marker) and that has no recorded agent process is removed, by rm
+// and by the API identity action alike.
+func TestRemoveMarkerMismatchedBindingLikeNative(t *testing.T) {
+	server := tmuxtest.Start(t)
+	serverPID := strings.TrimSpace(server.Run("display-message", "-p", "#{pid}"))
+	panes := map[string]string{}
+	for _, name := range []string{"Worker", "Other"} {
+		panes[name] = strings.TrimSpace(server.Run("new-window", "-d", "-t", "=t:", "-P", "-F", "#{pane_id}", "/bin/sleep", "30"))
+	}
+	lookup := func(key string) (string, bool) {
+		value, present := map[string]string{"TMUX": server.Socket + "," + serverPID + ",0", "TMUX_PANE": panes["Worker"]}[key]
+		return value, present
+	}
+	root := storagetest.Seed(t, filepath.Join(t.TempDir(), "go"))
+	store, err := storage.Open(t.Context(), root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := store.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	cli := newBindingCLI(store, lookup)
+	run := func(args ...string) output.Report {
+		t.Helper()
+		inv, failure := parse(args)
+		if failure != nil {
+			t.Fatal(failure)
+		}
+		return cli.run(t.Context(), inv)
+	}
+	for name, pane := range panes {
+		if bound := run("add", pane, name); bound.ExitStatus() != 0 {
+			t.Fatalf("bind %s: %+v", name, bound.JSON())
+		}
+		server.Run("set-option", "-p", "-u", "-t", pane, tmux.AgentOption)
+	}
+	if removed := run("rm", "Worker", "--force"); removed.ExitStatus() != 0 {
+		t.Fatalf("rm on a cleared marker: %d %+v", removed.ExitStatus(), removed.JSON())
+	}
+	entry, err := cli.findEntry(t.Context(), "Other")
+	if err != nil || entry.identity == nil || entry.binding == nil {
+		t.Fatalf("Other entry = %+v, %v", entry, err)
+	}
+	if state, _ := core.EvaluateBinding(*entry.identity, entry.binding, cli.recordedProbe(t.Context(), *entry.binding)); state != core.BindingMarkerMismatch {
+		t.Fatalf("cleared marker evidence = %v, want marker mismatch", state)
+	}
+	result, fault := removeIdentityAPI(t.Context(), root, cli, *entry.identity, entry.binding, map[string]any{})
+	if outcome, _ := result.(map[string]any); fault != nil || outcome["outcome"] != "removed" {
+		t.Fatalf("API remove on a cleared marker = %+v, %+v", result, fault)
+	}
+	for _, name := range []string{"Worker", "Other"} {
+		if entry, err := cli.findEntry(t.Context(), name); err == nil && entry.identity != nil {
+			t.Fatalf("%s survived removal: %+v", name, entry)
+		}
+	}
+}
+
 func TestRemoveRecordedRuntimeRequiresNativeEndedProof(t *testing.T) {
 	const start = "ps-v1:Sat Jan 1 00:00:00 2000"
 	binding := core.Binding{Session: core.BindingSessionState{RuntimeState: "unknown",
