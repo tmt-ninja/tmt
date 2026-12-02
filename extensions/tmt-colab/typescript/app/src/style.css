@@ -2761,6 +2761,26 @@ p.question-history,
   margin-inline: calc(var(--colab-wide-start) + var(--colab-wide-slack))
     calc(var(--colab-wide-end) + var(--colab-wide-slack));
 }
+/* Put the strip at the left padding and divide the remaining column slack equally on the two
+   sides of the reading track. The title uses that same slack outside the grid. */
+.structured-layout:has(> .page-outline[data-strip]) {
+  --colab-strip-inset: var(--tmt-ui-space-l);
+  grid-template-columns:
+    var(--colab-wide-outline-width)
+    calc(var(--colab-wide-track-start) - var(--colab-strip-inset) - var(--colab-wide-outline-width))
+    minmax(0, 1fr)
+    minmax(0, 960px)
+    minmax(0, 1fr);
+  column-gap: 0;
+  margin-inline: var(--colab-strip-inset) var(--colab-wide-end);
+}
+.structured-layout > .page-outline[data-strip] .page-outline-float {
+  inline-size: calc(var(--colab-outline-pinned-width) + 2 * var(--tmt-ui-space-l));
+}
+.structured-layout:has(> .page-outline[data-strip]) > .structured-page-stage {
+  grid-column: 4;
+  grid-row: 1;
+}
 .structured-layout:has(> .page-outline:is([data-strip], [data-inline-pinned]))
   > .structured-page-stage {
   width: 100%;
@@ -2856,6 +2876,13 @@ p.question-history,
      outside that column, including when the frame has room for the full pinned outline. */
   inset-inline: auto calc(100% - (100% - var(--colab-lane) - 1280px) / 2);
 }
+.html-outline:has(> .page-outline[data-strip]) {
+  inset-inline: min(
+      var(--tmt-ui-space-l),
+      (100% - var(--colab-lane) - 1280px) / 2 - var(--colab-outline-strip)
+    )
+    auto;
+}
 .html-outline .page-outline[data-strip] {
   width: var(--colab-outline-strip);
   max-width: none;
@@ -2869,8 +2896,8 @@ p.question-history,
   width: var(--colab-outline-strip);
   background: var(--tmt-ui-surface-sheet);
 }
-.html-outline .page-outline-strip-ticks {
-  padding-inline-end: 6px;
+.html-outline .page-outline-bar:not([data-level='3']) {
+  width: 16px;
 }
 /* Plain headings still need a visible tick on the page-themed sheet. */
 .html-outline .page-outline-bar[data-plain] {

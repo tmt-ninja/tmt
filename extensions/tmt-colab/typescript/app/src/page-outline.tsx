@@ -440,6 +440,7 @@ export function PageOutline({
           <span
             ref={stripTicks}
             className="page-outline-strip-ticks"
+            tabIndex={-1}
             data-more-top={stripFade.moreTop || undefined}
             data-more-bottom={stripFade.moreBottom || undefined}
           >

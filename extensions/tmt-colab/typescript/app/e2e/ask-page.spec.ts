@@ -1250,9 +1250,8 @@ for (const width of [1440, 1280])
     const box = (await title.boundingBox())!;
     const column = (await page.locator('.structured-page-stage').boundingBox())!;
     expect(box.x + box.width).toBe(column.x + column.width);
-    // The strip and reading column centre together, with a constant gap.
     const stripBox = (await strip.boundingBox())!;
-    expect(column.x - (stripBox.x + stripBox.width)).toBeCloseTo(40, 0);
+    expect(stripBox.x + stripBox.width).toBeLessThan(column.x);
   });
 
 for (const width of [390, 900])
@@ -1551,7 +1550,7 @@ for (const width of [1440, 390])
     // The page reads in a centred column, and the title starts where its text does.
     const stage = (await page.locator('.structured-page-stage').boundingBox())!;
     expect(stage.width).toBe(960);
-    expect(stage.x - (stripBox.x + stripBox.width)).toBeCloseTo(40, 0);
+    expect(stripBox.x + stripBox.width).toBeLessThan(stage.x);
     // A wide table keeps to the column, clear of the strip.
     const table = (await page.locator('.tmt-block[data-kind="table"]').boundingBox())!;
     expect(table.width).toBeGreaterThan(720);
@@ -1965,6 +1964,15 @@ for (const width of [1440, 390])
       if (desktop) {
         const panel = outline.locator('.page-outline-float');
         await expect(panel).toBeVisible();
+        const panelBox = (await panel.boundingBox())!;
+        const title = (await page.locator('.page-mobile-title h1').boundingBox())!;
+        const readingColumn = (await page
+          .locator('.structured-page-stage')
+          .getByRole('heading', { name: 'Overview', exact: true })
+          .boundingBox())!;
+        expect(title.x).toBeCloseTo(readingColumn.x, 0);
+        const gap = Math.min(title.x, readingColumn.x) - (panelBox.x + panelBox.width);
+        expect(gap).toBeGreaterThanOrEqual(16);
         await capture('floating');
         await panel.getByRole('button', { name: 'Pin outline', exact: true }).click();
         await expect(outline).toHaveAttribute('data-inline-pinned', '');
@@ -1973,7 +1981,9 @@ for (const width of [1440, 390])
           0,
         );
       }
-      await expect(outline.getByRole('button', { name: /^Overview/ })).toBeVisible();
+      await expect(
+        outline.locator('.page-outline-list').getByRole('button', { name: /^Overview/ }),
+      ).toBeVisible();
       await capture(desktop ? 'pinned' : 'expanded');
     });
 
@@ -2013,11 +2023,11 @@ test('a collapsed HTML page uses a left outline when the gutter fits', async ({ 
   await expect(strip.locator('.page-outline-bar[data-plain]')).toHaveCount(3);
   const stripBox = (await strip.boundingBox())!;
   const content = (await first.boundingBox())!;
-  expect(stripBox.x + stripBox.width).toBeCloseTo(content.x, 0);
+  expect(stripBox.x + stripBox.width).toBeLessThanOrEqual(content.x);
   await strip.hover();
   const panel = outline.locator('.page-outline-float');
   await expect(panel).toBeVisible();
-  expect((await panel.boundingBox())!.x).toBeCloseTo(content.x, 0);
+  expect((await panel.boundingBox())!.x).toBeCloseTo(stripBox.x + stripBox.width, 0);
   await outline.getByRole('button', { name: 'Third', exact: true }).click();
   await expect(panel).toBeHidden();
 

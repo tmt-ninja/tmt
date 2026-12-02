@@ -222,7 +222,7 @@
   min-height: 0;
   overflow-y: auto;
   scrollbar-width: none;
-  padding: 0 10px var(--tmt-ui-space-s) 12px;
+  padding: 0 1px var(--tmt-ui-space-s) 19px;
 }
 .page-outline-strip-ticks::-webkit-scrollbar {
   display: none;
@@ -318,7 +318,7 @@
 }
 .page-outline-bar[data-current]::before {
   position: absolute;
-  inset-inline-start: -8px;
+  inset-inline-start: -4px;
   top: -5px;
   width: 3px;
   height: 14px;
@@ -415,7 +415,7 @@
 }
 .page-outline-bar > .page-outline-ask {
   position: absolute;
-  inset-inline-start: calc(100% + 3px);
+  inset-inline-end: calc(100% + 5px);
   top: 50%;
   transform: translateY(-50%);
 }
