@@ -2,11 +2,14 @@ package cli
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/channel"
@@ -47,6 +50,9 @@ type runPlan struct {
 	// rebound is native switch_driver::rebound_preset for a resume --driver of
 	// a remembered record (nil otherwise); it returns nil with no replayed preset.
 	rebound func(core.BindingID, core.ProcessIncarnation) *ports.LaunchPresetCapture
+	// autoNameNotice is native run.rs's automatic-name line, printed by the
+	// launch just before it spawns.
+	autoNameNotice string
 }
 
 func prepareRun(ctx context.Context, root home.Root, inv invocation) (runPlan, *output.Failure) {
@@ -55,6 +61,94 @@ func prepareRun(ctx context.Context, root home.Root, inv invocation) (runPlan, *
 		plan.launcher = inv.operands[1]
 	}
 	return plan, failure
+}
+
+// selectRunCommand is native run.rs naming and select_command for a fresh
+// run: a bare registered provider with no identity of that name is launched
+// under an automatic name (bind_auto_identity); such a name held by an
+// identity needs an explicit command; a command never starts with '-'; and
+// a name alone relaunches the identity's preferred harness. Native reads no
+// configured default besides that remembered preference.
+func (app application) selectRunCommand(ctx context.Context, root home.Root, inv invocation) (invocation, bool, *output.Failure) {
+	name, command := inv.operands[0], inv.operands[1:]
+	registered := freshRelaunchable(core.DriverName(name))
+	if !registered && len(command) > 0 && !strings.HasPrefix(command[0], "-") {
+		return inv, false, nil
+	}
+	existing, failure := app.runIdentityPreference(ctx, root, name)
+	if failure != nil {
+		return inv, false, failure
+	}
+	if registered && existing.found && (len(command) == 0 || strings.HasPrefix(command[0], "-")) {
+		return inv, false, bindingFailure("RUN_NAME_COLLISION", fmt.Sprintf(
+			"'%s' is both an identity and a registered command. Use `%s run %s %s` to launch that identity, or `%s run <new-name> %s` for a new one.",
+			name, flavor.Binary, name, name, flavor.Binary, name), 5)
+	}
+	auto := registered && !existing.found
+	if auto {
+		command = append([]string{name}, command...)
+		name = name + "-" + strings.ReplaceAll(talkUUID(), "-", "")[:12]
+	}
+	if len(command) > 0 && strings.HasPrefix(command[0], "-") {
+		return inv, false, bindingFailure("USAGE_ERROR", "The command must not start with '-'. Put TMT options before the name.", 1)
+	}
+	if len(command) == 0 {
+		if existing.preferred == nil || !freshRelaunchable(*existing.preferred) {
+			return inv, false, runCommandRequired()
+		}
+		command = []string{string(*existing.preferred)}
+	}
+	inv.operands = append([]string{name}, command...)
+	return inv, auto, nil
+}
+
+func runCommandRequired() *output.Failure {
+	return bindingFailure("USAGE_ERROR", "Specify a command, e.g. "+flavor.Binary+" run opus claude; no usable harness is remembered.", 1)
+}
+
+type runIdentity struct {
+	found     bool
+	preferred *core.DriverName
+}
+
+// runIdentityPreference is native selected_identity and the identity's
+// session preferences: whether NAME names an identity, and its preferred
+// harness.
+func (app application) runIdentityPreference(ctx context.Context, root home.Root, name string) (runIdentity, *output.Failure) {
+	store := app.store
+	if store == nil {
+		opened, err := storage.Open(ctx, root)
+		if err != nil {
+			return runIdentity{}, bindingFailure("IDENTITY_ERROR", "Could not access launch identity state.", 1)
+		}
+		defer opened.Close()
+		store = opened
+	}
+	var found runIdentity
+	err := store.Read(ctx, func(tx ports.StoreTx) error {
+		identity, err := core.ResolveIdentity(tx.Identities(), name)
+		if errors.Is(err, core.ErrNameEmptyOrControl) || errors.Is(err, core.ErrNamePaneTarget) || errors.Is(err, core.ErrNameTooLong) {
+			// A name no identity can hold: the run's own validation refuses it.
+			return nil
+		}
+		if err != nil || identity == nil {
+			return err
+		}
+		found.found = true
+		snapshot, err := tx.Bindings().ReadResume(identity.ID)
+		if err == nil && snapshot != nil {
+			found.preferred = snapshot.PreferredDriver
+		}
+		return err
+	})
+	if err != nil {
+		var refusal *output.Failure
+		if errors.As(err, &refusal) {
+			return runIdentity{}, refusal
+		}
+		return runIdentity{}, bindingRejected(err)
+	}
+	return found, nil
 }
 
 func prepareAgentRun(ctx context.Context, root home.Root, inv invocation) (runPlan, *output.Failure) {
@@ -72,8 +166,8 @@ func prepareAgentRun(ctx context.Context, root home.Root, inv invocation) (runPl
 		return runPlan{}, bindingFailure("HOST_NOT_AVAILABLE", "The requested launch host is not available in "+flavor.Binary+".", 3)
 	}
 	if len(inv.operands) < 2 {
-		// NOT PORTED (CLI-26): Bare provider and remembered launch selection.
-		return runPlan{}, bindingUnavailable("run without an explicit agent command")
+		// selectRunCommand always names the command a run launches.
+		return runPlan{}, runCommandRequired()
 	}
 	name, err := core.ValidateName(inv.operands[0])
 	if err != nil {
@@ -176,7 +270,7 @@ func (app application) runProvider(ctx context.Context, root home.Root, inv invo
 		return app.runResume(ctx, root, inv, stdout, stderr)
 	}
 	var member *pty.MemberCallerEvidence
-	if inv.options["host"] == "pty" && len(inv.operands) >= 2 {
+	if inv.options["host"] == "pty" && len(inv.operands) >= 1 {
 		var failure *output.Failure
 		member, failure = app.ptyLaunchCaller(ctx, root)
 		if failure != nil {
@@ -186,10 +280,15 @@ func (app application) runProvider(ctx context.Context, root home.Root, inv invo
 			return app.startPTYLaunch(ctx, root, inv, false, inv.operands[0], stdout, stderr)
 		}
 	}
+	inv, autoNamed, failure := app.selectRunCommand(ctx, root, inv)
+	if failure != nil {
+		return publish(stdout, stderr, failure, false)
+	}
 	plan, failure := prepareRun(ctx, root, inv)
 	if failure != nil {
 		return publish(stdout, stderr, failure, false)
 	}
+	plan.binding.autoNamed = autoNamed
 	if plan.channelNote != "" {
 		_ = warn(stderr, flavor.Binary+": "+plan.channelNote)
 	}
@@ -228,6 +327,12 @@ func (app application) runProvider(ctx context.Context, root home.Root, inv invo
 	}
 	if failure != nil {
 		return publish(stdout, stderr, failure, false)
+	}
+	if plan.binding.autoNamed && entry.identity != nil {
+		// Native run.rs:688-695: the launch reports an automatic name just
+		// before it spawns the agent.
+		kind := map[bool]string{true: "Saved", false: "Temporary"}[plan.binding.save]
+		plan.autoNameNotice = fmt.Sprintf("%s name: %s; name this agent with %s this <name>", kind, entry.identity.Name, flavor.Binary)
 	}
 	return app.launch(ctx, root, store, entry, plan, stdout, stderr)
 }

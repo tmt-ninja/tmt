@@ -168,6 +168,9 @@ func (app application) launchForeground(ctx context.Context, root home.Root, sto
 		}
 		app.refreshBoundWorkspace(ctx, root, entry.binding.Server)
 	}
+	if plan.autoNameNotice != "" {
+		_, _ = fmt.Fprintln(stderr, flavor.Binary+": "+plan.autoNameNotice)
+	}
 	if err := ctx.Err(); err != nil {
 		return refuse(bindingFailure("INTERRUPTED", "Interrupted before launching the agent.", 1))
 	}

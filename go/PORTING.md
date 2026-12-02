@@ -488,8 +488,10 @@ remove or keep (lead final gap review).
       moves) and `--move`/`--driver` inside a built-in member, the member
       as the destination (CLI-01; TestResumeMoveMatchesNative move-driver,
       TestResumeMoveIntoMemberMatchesNative).
-    - [ ] `tmt run NAME` without an agent command, and a bare provider
-      (CLI-26, run.go).
+    - [x] `tmt run NAME` without an agent command (the preferred harness;
+      native reads no configured default), and a bare provider (automatic
+      name), with the collision and leading-'-' refusals (CLI-26;
+      TestRunCommandSelectionMatchesNative).
     - [ ] `tmt run NAME PROGRAM...` for a plain program or another managed
       driver (CLI-27, run.go).
     - [ ] `tmt run NAME agy --effort E` (run.go, "this Antigravity launch").
