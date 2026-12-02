@@ -2777,7 +2777,9 @@ func managedAgyLaunch(t *testing.T, ctx context.Context, world, executable, root
 		"/bin/stty -echo && " + core.CommandWord(executable) +
 		" run --host tmux --no-channel --save -- Member agy --project update -- " +
 		core.CommandWord("initial prompt") + " 2>" + core.CommandWord(diagnostics) +
-		`; printf '%s\n' "$?" > ` + core.CommandWord(status) + "; IFS= read -r ignored"
+		`; printf '%s\n' "$?" > ` + core.CommandWord(status+".tmp") +
+		" && /bin/mv " + core.CommandWord(status+".tmp") + " " + core.CommandWord(status) +
+		"; IFS= read -r ignored"
 	options := append([]string{"new-window", "-d", "-t", "=t:", "-P", "-F", "#{pane_id}"}, clitest.PaneEnvironment(t, env)...)
 	pane := strings.TrimSpace(server.Run(append(options, "/bin/sh -c "+core.CommandWord(script))...))
 	t.Cleanup(func() {
