@@ -18,6 +18,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/drivers/agy"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/host"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/pty"
@@ -88,6 +89,18 @@ func TestIndependentAgyExternalPromptAndToolsMatchNative(t *testing.T) {
 
 func TestIndependentAgyExternalStopMatchesNative(t *testing.T) {
 	checkAgyExternalFixtures(t, "stop")
+}
+
+func TestAgyStopFinalFallbackMatchesNative(t *testing.T) {
+	native := os.Getenv("TMT_GO_PARITY_NATIVE")
+	if !flavor.NativeCompatible || native == "" {
+		t.Skip("nativecompat and configured native oracle required")
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
+	defer cancel()
+	fake := filepath.Join(t.TempDir(), "agy")
+	buildPrivateFixture(t, ctx, fake, "../../test/fixtures/fakeprovider")
+	checkAgyExternalStartup(t, ctx, native, fake, "fallback", false, true)
 }
 
 func checkAgyExternalFixtures(t *testing.T, scenario string) {
@@ -313,6 +326,12 @@ cat "$d/$op"
 			}
 		}
 		return out, diagnostic
+	}
+	if mode == "fallback" {
+		writeFile("caller", hostCaller)
+		writeFile("snapshot", snapshot(externalBinding.PanePID, marker))
+		checkAgyStopFinalFallback(t, ctx, root, world, executable, externalBinding, pid, call, writeFile, write, row)
+		return ""
 	}
 	if mode == "activity" || mode == "stop" {
 		return checkAgyExternalActivity(t, ctx, root, db, externalBinding, tmuxBinding, hostCaller, offChain, marker, snapshot,
@@ -563,6 +582,126 @@ func checkAgyExternalActivity(t *testing.T, ctx context.Context, root home.Root,
 		})
 	}
 	return all.String()
+}
+
+// The native Stop invokes agy.rs::turn_observation and latest_pair. The
+// driver adapter reads the very same private files before that invocation.
+func checkAgyStopFinalFallback(t *testing.T, ctx context.Context, root home.Root, world, executable string,
+	binding core.Binding, pid int, call func(string) (string, string),
+	writeFile func(string, string), write func(string, ...any), row func(string, ...any) string,
+) {
+	t.Helper()
+	active, err := (runtime.Observer{Process: process.Runner{}}).Observe(ctx, pid)
+	if err != nil || active.State != runtime.Alive || !active.Incarnation.Valid() {
+		t.Fatalf("fallback fixture runtime: %+v, %v", active, err)
+	}
+	const session = "agy-fixture-session"
+	write(`UPDATE bindings SET runtime_state='running',last_transition='started',runtime_pid=?,
+		runtime_start_identity=?,observed_provider_session_id=? WHERE id=?`, pid, active.Incarnation.Start, session, binding.ID)
+	write(`INSERT INTO identity_session_preferences(identity_id,preferred_harness,remembered_harness,runtime_mode,provider_session_id)
+		VALUES (?,'agy','agy','default',?)`, binding.IdentityID, session)
+	t.Setenv("HOME", world)
+	appData := filepath.Join(world, "agy-home")
+	t.Setenv("ANTIGRAVITY_APP_DATA_DIR", appData)
+	brain := filepath.Join(appData, "brain")
+	canonical := filepath.Join(brain, session, ".system_generated", "logs", "transcript.jsonl")
+	explicit := filepath.Join(brain, "supplied.jsonl")
+	outside := filepath.Join(world, "outside.jsonl")
+	writePrivate := func(path, text string) {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(text), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	command := "'" + strings.ReplaceAll(executable, "'", "'\\''") + "' __hook agy"
+	hooks := fmt.Sprintf(`{"tmt":{"Stop":[{"type":"command","command":%q,"timeout":3}]}}`, command)
+	writePrivate(filepath.Join(world, ".gemini", "config", "hooks.json"), hooks)
+	model := func(content string) string {
+		raw, err := json.Marshal(content)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return `{"type":"PLANNER_RESPONSE","source":"MODEL","content":` + string(raw) + "}\n"
+	}
+	const tool = `{"type":"PLANNER_RESPONSE","source":"MODEL","tool_calls":[{}]}` + "\n"
+	const foreign = `{"type":"PLANNER_RESPONSE","source":"USER","content":"ignored"}` + "\n"
+	writePrivate(outside, model("outside the provider scope"))
+	big := strings.Repeat("x", 16*1024-1) + "界tail"
+	for _, scenario := range []struct {
+		name, bytes, path, payload, want string
+		interrupted                      bool
+	}{
+		{name: "newest model skips foreign and malformed records", bytes: model("older") + model("newest") + foreign + "bad JSON\n", want: "newest"},
+		{name: "complete JSON without terminal newline", bytes: model("older") + strings.TrimSuffix(model("last"), "\n"), want: "last"},
+		{name: "tool-only stop masks older text", bytes: model("older") + tool},
+		{name: "explicit scoped path", bytes: model("canonical") + tool, path: explicit, want: "supplied"},
+		{name: "supplied path without scoped file cannot use canonical", bytes: model("canonical"), path: outside},
+		{name: "payload wins", bytes: model("transcript"), payload: "payload", want: "payload"},
+		{name: "interrupt does not capture", bytes: model("transcript"), payload: "payload", interrupted: true},
+		{name: "out of tail", bytes: model("too old") + strings.Repeat("x", 1024*1024) + "\n" + foreign},
+		{name: "UTF-8 truncation", bytes: model(big), want: big},
+	} {
+		t.Run(scenario.name, func(t *testing.T) {
+			write("DELETE FROM recent_responses")
+			writePrivate(canonical, scenario.bytes)
+			if scenario.path == explicit {
+				writePrivate(explicit, model("supplied"))
+			}
+			if out, _ := call("external-activity-alone-adopt-first"); out == "" ||
+				row("SELECT count(*) FROM capture_batches WHERE closed_ms IS NULL AND binding_id=?", binding.ID) != "1" {
+				t.Fatalf("fixture failed to open native capture: %q", out)
+			}
+			body := map[string]any{"conversationId": session, "executionNum": 1, "fullyIdle": true}
+			if scenario.path != "" {
+				body["transcriptPath"] = scenario.path
+			}
+			if scenario.payload != "" {
+				body["finalModelOutput"] = scenario.payload
+			}
+			if scenario.interrupted {
+				body["terminationReason"] = "USER_CANCELED"
+			}
+			encoded, err := json.Marshal(body)
+			if err != nil {
+				t.Fatal(err)
+			}
+			decoded, ok := agy.DecodeStopCapture(encoded)
+			if !ok {
+				t.Fatal("fixture Stop payload failed to decode")
+			}
+			goFinal, err := agy.ResolveStopFinal(ctx, root, decoded)
+			if err != nil {
+				t.Fatal(err)
+			}
+			writeFile("stop-payload", string(encoded))
+			if out, diagnostic := call("external-activity-alone-fallback-stop"); out != "{}" {
+				t.Fatalf("native Stop output = %q [%s]", out, diagnostic)
+			}
+			waitPrivateHookCaptures(t, ctx, root)
+			waitForPrivateFake(t, ctx, func() (bool, error) {
+				logs, err := filepath.Glob(filepath.Join(root.Dir, "hook-flush-*.log"))
+				return len(logs) == 0, err
+			})
+			if scenario.want == "" {
+				if goFinal != nil || row("SELECT count(*) FROM recent_responses") != "0" {
+					t.Fatal("a refused or textless fallback selected an answer")
+				}
+				return
+			}
+			if goFinal == nil || goFinal.OriginalBytes != uint64(len(scenario.want)) ||
+				!strings.HasPrefix(scenario.want, goFinal.Text) || goFinal.Text == "" {
+				t.Fatal("Go fallback failed to retain the expected text and byte count")
+			}
+			nativeText := row("SELECT COALESCE((SELECT text FROM recent_responses ORDER BY sequence DESC LIMIT 1),'')")
+			nativeBytes := row("SELECT COALESCE((SELECT original_bytes FROM recent_responses ORDER BY sequence DESC LIMIT 1),0)")
+			if nativeText != goFinal.Text || nativeBytes != fmt.Sprint(goFinal.OriginalBytes) {
+				t.Fatalf("native final kept %d/%s bytes, Go kept %d/%d", len(nativeText), nativeBytes, len(goFinal.Text), goFinal.OriginalBytes)
+			}
+		})
+	}
 }
 
 func checkExternalAgyStop(t *testing.T, ctx context.Context, root home.Root, binding core.Binding,

@@ -3,6 +3,7 @@
 package agy
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"encoding/json/jsontext"
@@ -68,6 +69,64 @@ func CollectQueuedUsage(ctx context.Context, root home.Root, target core.Runtime
 		readPath = *locator
 	}
 	return runtime.CollectQueuedAppendedUsage(ctx, target, locator, observedAtMs, agyUsageInput(brain, readPath, target, observedAtMs))
+}
+
+// ResolveStopFinal supplies native turn_observation's bounded final
+// for an already-admitted ordinary Stop. The decoded payload wins before
+// filesystem access. The caller owns the binding and capture fences.
+func ResolveStopFinal(ctx context.Context, root home.Root, stop StopCapture) (*core.HookFinalText, error) {
+	if stop.Interrupted {
+		return nil, nil
+	}
+	if stop.Final != nil {
+		return stop.Final, nil
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if stop.Session == "" || !filepath.IsAbs(root.Dir) {
+		return nil, nil
+	}
+	brain, consented := agyUsageRoot(root)
+	if !consented {
+		return nil, nil
+	}
+	locator := agySessionLocator(stop.Session)
+	if stop.Transcript != nil {
+		supplied := usage.RelativeLocator(brain, stop.Transcript)
+		if supplied == nil {
+			return nil, nil
+		}
+		locator = *supplied
+	}
+	source, err := usage.ReadScopedSource(ctx, brain, locator)
+	if err != nil || source == nil {
+		return nil, err
+	}
+	return latestStopFinal(source.Tail), nil
+}
+
+func latestStopFinal(tail []byte) *core.HookFinalText {
+	for len(tail) > 0 {
+		end := bytes.LastIndexByte(tail, '\n')
+		line := tail[end+1:]
+		tail = tail[:max(end, 0)]
+		if !jsontext.Value(line).IsValid(jsontext.AllowDuplicateNames(true)) {
+			continue
+		}
+		fields, _ := agyUsageFields(line)
+		if fields == nil {
+			continue
+		}
+		// A parsed model step ends the search even with only tool calls.
+		// It must not resurrect the response of an earlier turn.
+		var content string
+		if json.Unmarshal(fields["content"], &content) != nil {
+			return nil
+		}
+		return stopFinalText(content)
+	}
+	return nil
 }
 
 func agyUsageRoot(root home.Root) (string, bool) {

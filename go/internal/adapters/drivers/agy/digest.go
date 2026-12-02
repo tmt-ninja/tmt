@@ -160,15 +160,22 @@ func DecodeStopCapture(input []byte) (StopCapture, bool) {
 	}
 	if event.final.Kind() == '"' {
 		var answer string
-		if json.Unmarshal(event.final, &answer) == nil && answer != "" {
-			end := min(len(answer), finalTextLimit)
-			for end < len(answer) && !utf8.RuneStart(answer[end]) {
-				end--
-			}
-			capture.Final = &core.HookFinalText{Text: answer[:end], OriginalBytes: uint64(len(answer))}
+		if json.Unmarshal(event.final, &answer) == nil {
+			capture.Final = stopFinalText(answer)
 		}
 	}
 	return capture, true
+}
+
+func stopFinalText(answer string) *core.HookFinalText {
+	if answer == "" {
+		return nil
+	}
+	end := min(len(answer), finalTextLimit)
+	for end < len(answer) && !utf8.RuneStart(answer[end]) {
+		end--
+	}
+	return &core.HookFinalText{Text: answer[:end], OriginalBytes: uint64(len(answer))}
 }
 
 func decodeMainStop(input []byte) *mainHookPayload {

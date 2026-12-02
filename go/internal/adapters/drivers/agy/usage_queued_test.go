@@ -3,10 +3,12 @@
 package agy
 
 import (
+	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -77,5 +79,87 @@ func TestAgyQueuedUsageUsesCanonicalSessionWithoutMessageText(t *testing.T) {
 	outside := filepath.Join(t.TempDir(), "outside.jsonl")
 	if gap := observe(&outside, 21); gap == nil || gap.Reading != nil || gap.Locator != nil {
 		t.Fatal("invalid supplied path selected a canonical fallback")
+	}
+}
+
+func TestAgyStopFinalFallbackUsesOnlyConsentedScopedTranscript(t *testing.T) {
+	root := home.Root{Dir: t.TempDir()}
+	homedir, provider := t.TempDir(), t.TempDir()
+	t.Setenv("HOME", homedir)
+	t.Setenv("ANTIGRAVITY_APP_DATA_DIR", provider)
+	brain := filepath.Join(provider, "brain")
+	config := filepath.Join(homedir, ".gemini", "config")
+	write := func(path, content string) {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(content), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const old = `{"type":"PLANNER_RESPONSE","source":"MODEL","content":"older"}` + "\n"
+	const latest = `{"type":"PLANNER_RESPONSE","source":"MODEL","content":"newest"}` + "\n"
+	const foreign = `{"type":"PLANNER_RESPONSE","source":"USER","content":"never retained"}` + "\n"
+	const tool = `{"type":"PLANNER_RESPONSE","source":"MODEL","tool_calls":[{}]}` + "\n"
+	canonical := filepath.Join(brain, agySessionLocator("fixture-session"))
+	write(canonical, old+latest+foreign+"invalid json\n")
+
+	find := func(input StopCapture, want *core.HookFinalText) {
+		t.Helper()
+		got, err := ResolveStopFinal(t.Context(), root, input)
+		if err != nil || !reflect.DeepEqual(got, want) {
+			t.Fatalf("fallback = %+v (%v), want %+v", got, err, want)
+		}
+	}
+	text := func(value string) *core.HookFinalText {
+		return &core.HookFinalText{Text: value, OriginalBytes: uint64(len(value))}
+	}
+	stop := StopCapture{Session: "fixture-session"}
+	find(stop, nil)
+	hooksPath := filepath.Join(config, "hooks.json")
+	const hooks = `{"tmt":{"Stop":[{"type":"command","command":"'/private/example/tmt' __hook agy","timeout":3}]}}`
+	write(hooksPath, hooks)
+	find(stop, text("newest"))
+	write(filepath.Join(root.Dir, "setup-record.json"), `{"version":1,"hooks":[{"driver":"agy","settings":`+
+		strconv.Quote(hooksPath)+`,"usage":false}]}`)
+	find(stop, nil)
+	if err := os.Remove(filepath.Join(root.Dir, "setup-record.json")); err != nil {
+		t.Fatal(err)
+	}
+	write(canonical, old+latest+tool)
+	find(stop, nil)
+	write(canonical, old)
+	supplied := filepath.Join(brain, "supplied.jsonl")
+	write(supplied, latest)
+	stop.Transcript = &supplied
+	find(stop, text("newest"))
+	outside := filepath.Join(t.TempDir(), "outside.jsonl")
+	write(outside, latest)
+	link := filepath.Join(brain, "linked.jsonl")
+	if err := os.Symlink(supplied, link); err != nil {
+		t.Fatal(err)
+	}
+	for _, invalid := range []string{outside, link, "relative.jsonl", "", filepath.Join(brain, "missing.jsonl")} {
+		stop.Transcript = &invalid
+		find(stop, nil)
+	}
+	stop.Transcript = nil
+	write(canonical, old+strings.Repeat("x", 1024*1024)+"\n"+foreign)
+	find(stop, nil)
+	write(canonical, old+strings.Repeat("x", 1024*1024)+"\n"+latest)
+	find(stop, text("newest"))
+
+	// A canceled read context would refuse I/O. Both short circuits win
+	// without looking at setup, the locator, or the transcript.
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	stop.Final = text("payload")
+	if got, err := ResolveStopFinal(ctx, root, stop); err != nil || got != stop.Final {
+		t.Fatalf("payload did not win before I/O: %+v, %v", got, err)
+	}
+	stop.Interrupted = true
+	if got, err := ResolveStopFinal(ctx, root, stop); err != nil || got != nil {
+		t.Fatalf("interrupt attempted fallback or kept payload: %+v, %v", got, err)
 	}
 }

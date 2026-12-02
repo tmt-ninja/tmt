@@ -164,6 +164,12 @@ func runAgyDigestFixture(dir, executable string) error {
 				thread = "other-session"
 			}
 			body = fmt.Sprintf(`{"conversationId":%q,"hookEventName":"SessionStart","modelName":"gemini-next"}`, thread)
+		case "fallback-stop":
+			data, err := os.ReadFile(filepath.Join(dir, "stop-payload"))
+			if err != nil {
+				return err
+			}
+			body = string(data)
 		case "adopt-stop", "adopt-stop-only":
 			if kind == "adopt-stop-only" {
 				args = append(args, "--activity-only")
