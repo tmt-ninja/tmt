@@ -484,13 +484,19 @@ remove or keep (lead final gap review).
       MissingSubcommand form, pinned as a Go-only row.
   - Valid native command lines that still reach Go's unported marker (each
     open until ported; grep of NOT_PORTED and NOT PORTED, 2026-12-02):
-    - [ ] `tmt orch focus` (orch_entry.go default).
-    - [ ] `tmt orch leads set` (orch_entry.go default).
+    - [x] `tmt orch focus` and `tmt orch leads set` (CLI-33 slice 1: core
+      ChangeOrchFocus/ChangeOrchLeads, adapters/orchestration config_write.go,
+      cli orch_config_write.go; TestOrchConfigWriteMatchesNative,
+      TestOrchFocusIsBoundedAndClearIsExplicitLikeNative,
+      TestOrchLeadsAreCanonicalAndRefuseUnknownMembersLikeNative).
     - [ ] `tmt orch plan add --file F` (orch_entry.go default).
     - [ ] `tmt orch plan set P --file F` (orch_entry.go default).
     - [ ] `tmt orch plan rm P` (orch_entry.go default).
-    - [ ] `tmt orch route allow` (orch_entry.go default).
-    - [ ] `tmt orch talks resume` (orch_entry.go default).
+    - [x] `tmt orch route allow` and `tmt orch talks resume` were already
+      dispatched by cli.go (the 12-02 grep listing was wrong); their CLI rows
+      are now paired in TestOrchConfigWriteMatchesNative (route allow JSON and
+      human, talks resume incl. a pair of one member, which native's CLI
+      previews and fails to apply at the pair window constraint).
     - [x] `tmt resume --move --driver D NAME` (the switch; --driver always
       moves) and `--move`/`--driver` inside a built-in member, the member
       as the destination (CLI-01; TestResumeMoveMatchesNative move-driver,

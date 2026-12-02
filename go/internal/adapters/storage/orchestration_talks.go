@@ -144,8 +144,10 @@ func readOrchHeldTalks(r records, a, b core.IdentityID, limit int) ([]core.OrchH
 	}, a, b, limit)
 }
 
+// validTalkResumeIDs leaves a pair of one member to the caller: native
+// resume_preview and resume accept it, and only the API decode refuses it.
 func validTalkResumeIDs(a, b core.IdentityID, actor *core.IdentityID) bool {
-	return a != b && validJournalIdentity(&a) && validJournalIdentity(&b) && validJournalIdentity(actor)
+	return validJournalIdentity(&a) && validJournalIdentity(&b) && validJournalIdentity(actor)
 }
 
 func invalidTalkResume() *core.RequestFailure {

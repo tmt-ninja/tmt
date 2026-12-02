@@ -399,14 +399,17 @@ func DecodeTalkResume(data jsontext.Value) (TalkResume, *JobApplyConsent, bool) 
 		return TalkResume{}, nil, false
 	}
 	var mutation talkResumeMutation
-	if raw.Kind() != '{' || !readStrict(raw, &mutation) || mutation.Kind != "talks.resume" || !mutation.valid() {
+	// Native validate_mutation, which only the wire query runs, also refuses
+	// a pair of one member; the CLI previews it (write.rs resume_preview).
+	if raw.Kind() != '{' || !readStrict(raw, &mutation) || mutation.Kind != "talks.resume" || !mutation.valid() ||
+		mutation.AID == mutation.BID {
 		return TalkResume{}, nil, false
 	}
 	return mutation.TalkResume, apply, true
 }
 
 func (m TalkResume) valid() bool {
-	return m.AID != m.BID && canonicalOrchID(string(m.AID)) && canonicalOrchID(string(m.BID)) &&
+	return canonicalOrchID(string(m.AID)) && canonicalOrchID(string(m.BID)) &&
 		(m.ActorID == nil || canonicalOrchID(string(*m.ActorID)))
 }
 

@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/tmt-ninja/tmt/go/internal/core"
@@ -221,5 +222,44 @@ func TestTalkResumeMatchesNativeHeldSetAndRollsBack(t *testing.T) {
 	if err != nil || len(journal.Items) != 1 || journal.Items[0].Reason != "talk_resumed" || journal.Items[0].ActorID == nil ||
 		*journal.Items[0].ActorID != alice || journal.Items[0].ConfigurationRevision != 7 {
 		t.Fatalf("release journal = %+v, %v", journal, err)
+	}
+}
+
+// A pair of one member passes the CLI's checks (native resume_preview and
+// resume have no a != b check): its preview holds no other pair's requests,
+// and the apply fails like native, at the pair window's first_id < second_id
+// constraint, writing nothing.
+func TestTalkResumeSameMemberPairTouchesOnlyItsOwnHolds(t *testing.T) {
+	parallelStorageFixture(t)
+	store := bindingFixture(t)
+	ctx := t.Context()
+	alice, bob := bindingOwnerID, bindingOtherID
+	clock := &requestClock{ms: 10_000}
+	service := NewRequestService(store, clock)
+	const now uint64 = 20_000
+	id := core.RequestID("req_124e89b1-aa16-4b25-b8e3-000000000009")
+	in := inboxRequest(id)
+	in.Originator.IdentityID, in.Recipient, in.Route.Recipient = &alice, &bob, &bob
+	in.Wait = false
+	if _, err := service.Prepare(ctx, in); err != nil {
+		t.Fatal(err)
+	}
+	editResumeFixture(t, store, "INSERT INTO orchestration_talk_holds VALUES(?,?,?,?)", id, alice, bob, clock.ms)
+	editResumeFixture(t, store, "UPDATE request_attempts SET expires_at_ms=? WHERE request_id=?", now+100, id)
+	fence, err := store.ReadTalkResumeFence(ctx, alice, alice, nil)
+	if err != nil || len(fence.Held) != 0 {
+		t.Fatalf("same-member fence = %+v, %v", fence, err)
+	}
+	before := roomFixtureCursor(t, store)
+	released, err := store.resumeTalks(ctx, alice, alice, nil, nil, func() uint64 { return now })
+	if err == nil || !strings.Contains(err.Error(), "first_id < second_id") || len(released) != 0 {
+		t.Fatalf("same-member resume = %v, %v", released, err)
+	}
+	if cursor := roomFixtureCursor(t, store); cursor != before {
+		t.Fatalf("same-member resume wrote another pair: %d != %d", cursor, before)
+	}
+	fence, err = store.ReadTalkResumeFence(ctx, alice, bob, nil)
+	if err != nil || len(fence.Held) != 1 || fence.Held[0].RequestID != id {
+		t.Fatalf("other pair after same-member resume = %+v, %v", fence, err)
 	}
 }

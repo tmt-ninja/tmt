@@ -29,6 +29,7 @@ func registerOrchGrammar() {
 	registerJobImportGrammar(orch.child("job"))
 	registerJobSendGrammar(orch.child("job"))
 	registerTalksGrammar(orch)
+	registerConfigWriteGrammar(orch)
 	why := orch.child("why")
 	why.summary = "Read retained receiving decision facts"
 	why.operands = []operandSpec{required("subject")}

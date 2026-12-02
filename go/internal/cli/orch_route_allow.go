@@ -104,10 +104,10 @@ func (app application) runOrchRouteAllow(ctx context.Context, root home.Root, in
 		}
 		approved := inv.has("yes")
 		if !inv.json {
-			if err := clistyle.WriteDetail(stdout, outputTerminal(stdout), "Plan preview", []clistyle.DetailField{
-				{Label: "changed members", Value: strconv.Itoa(len(preview.Changes))},
-				{Label: "saved", Value: "false"},
-			}); err != nil {
+			// Native write_human: the preview detail, each change, then the
+			// overview after the change.
+			human := previewReport{view: orchestration.PreviewView{Changes: preview.Changes, After: preview.After}}
+			if err := human.Human(stdout); err != nil {
 				return bindingFailure("OUTPUT_ERROR", "Could not print orchestration preview.", 1)
 			}
 			if !approved {
