@@ -139,8 +139,6 @@ func orchOverviewQuery(inv invocation) (orchestration.OverviewQuery, *output.Fai
 			query.RangeDays = 7
 		case "30d":
 			query.RangeDays = 30
-		default:
-			return query, talkUsage("Option '--range' must be 1d, 7d or 30d.")
 		}
 	}
 	if inv.has("at") {

@@ -256,6 +256,7 @@ func TestOptionValueStartingWithDashMatchesNative(t *testing.T) {
 		"k native-install bad product":      {"__native-install", "--product", "bogus"},
 		"k native-install pin unpin":        {"__native-install", "--archive", "a", "--manifest", "m", "--prefix", "p", "--channel", "stable", "--pin", "--unpin"},
 		"k install bad agent":               {"install", "bogus"},
+		"k orch empty range":                {"orch", "--range="},
 		"k json conflict":                   {"ls", "w", "--room", "r", "--json"},
 		"k json missing":                    {"x", "ack", "req", "--json"},
 		"k json requires":                   {"learn", "--topics", "--json"},

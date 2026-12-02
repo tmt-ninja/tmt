@@ -452,8 +452,11 @@ func (s *argumentScan) invalidValue(chain []*commandSpec, id, value string) {
 	}) {
 		return
 	}
-	message := "error: invalid value '" + value + "' for '" + clapDisplay(chain, id, false) + "'\n  [possible values: " +
-		strings.Join(values, ", ") + "]"
+	message := "error: invalid value '" + value + "' for '" + clapDisplay(chain, id, false) + "'"
+	if value == "" {
+		message = "error: a value is required for '" + clapDisplay(chain, id, false) + "' but none was supplied"
+	}
+	message += "\n  [possible values: " + strings.Join(values, ", ") + "]"
 	if candidates := clapSimilar(value, values); len(candidates) > 0 {
 		message += "\n\n  tip: a similar value exists: '" + candidates[len(candidates)-1] + "'"
 	}

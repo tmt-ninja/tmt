@@ -60,17 +60,11 @@ func (app application) runExtensionInstall(ctx context.Context, inv invocation, 
 	}
 	repair := inv.has("repair")
 	local := inv.has("archive") || inv.has("manifest")
-	if local && (!inv.has("archive") || !inv.has("manifest")) {
-		return fail("USAGE_ERROR", "Archive and manifest must be supplied together.", 1)
-	}
 	if inv.has("to") && (repair || local || inv.options["to"] == "") {
 		return fail("USAGE_ERROR", "Select a valid exact published version with --to.", 1)
 	}
 	var channel release.NativeChannel
 	if inv.has("channel") {
-		if repair {
-			return fail("USAGE_ERROR", "Repair uses the recorded release channel.", 1)
-		}
 		channel = release.NativeChannel(strings.ToLower(inv.options["channel"]))
 		if channel != release.NativeAlpha && channel != release.NativeStable {
 			return fail("USAGE_ERROR", "Local extension installation requires the stable or alpha channel.", 1)
@@ -429,7 +423,7 @@ func (app application) runExtensionUpgrade(ctx context.Context, inv invocation, 
 	}
 	unpin := inv.has("unpin")
 	exact := inv.options["to"]
-	if inv.has("to") && (unpin || exact == "") {
+	if inv.has("to") && exact == "" {
 		return fail("USAGE_ERROR", "Select a valid exact version or unpin, not both.", 1)
 	}
 	prefix := inv.options["prefix"]
