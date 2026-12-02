@@ -6,12 +6,7 @@ import { text } from './strings.js';
 import { useMedia } from './use-media.js';
 import type { SectionSummary } from './bootstrap.js';
 import { sectionProgress, type OutlineSectionCount } from './section-view.js';
-import {
-  OUTLINE_DEFAULT_BAR_HEIGHT,
-  centeredScrollTop,
-  outlineBarTop,
-  scrollEdgeFade,
-} from './frame-geometry.js';
+import { centeredScrollTop, scrollEdgeFade } from './frame-geometry.js';
 
 /** A page's visible headings (structured blocks or HTML), kept in the trusted parent; the page view
  * and the shared reader (#6470) render it. */
@@ -49,31 +44,6 @@ export function PageOutline({
   const phone = useMedia('(max-width: 640px)');
   const wide = useMedia('(min-width: 901px)');
   const strip = collapsedRail && wide;
-  // Derive the outline's sticky top from the shell's live bar height (#7108), not a literal.
-  const [liveBarTop, setLiveBarTop] = useState<number>(() => {
-    const bar = document.querySelector<HTMLElement>('.tmt-ui-shell-bar, .tmt-ui-header');
-    const height = bar?.getBoundingClientRect().height;
-    return height ? outlineBarTop(height) : OUTLINE_DEFAULT_BAR_HEIGHT;
-  });
-  useEffect(() => {
-    const measure = () => {
-      const bar = document.querySelector<HTMLElement>('.tmt-ui-shell-bar, .tmt-ui-header');
-      if (!bar) return;
-      const height = bar.getBoundingClientRect().height;
-      if (height > 0) setLiveBarTop(outlineBarTop(height));
-    };
-    const bar = document.querySelector<HTMLElement>('.tmt-ui-shell-bar, .tmt-ui-header');
-    const observer =
-      bar && typeof ResizeObserver !== 'undefined' ? new ResizeObserver(measure) : undefined;
-    if (bar && observer) observer.observe(bar);
-    window.addEventListener('resize', measure);
-    measure();
-    return () => {
-      observer?.disconnect();
-      window.removeEventListener('resize', measure);
-    };
-  }, []);
-  const outlineStyle = { '--colab-outline-bar-top': `${liveBarTop}px` } as CSSProperties;
   const [floating, setFloating] = useState(false);
   // A pinned panel (#6997) stays open until it is unpinned: a pointer leaving, a click outside and a
   // jump to a section leave it. The choice is remembered for the next page.
@@ -401,7 +371,6 @@ export function PageOutline({
     return (
       <nav
         className="page-outline"
-        style={outlineStyle}
         data-inline-pinned=""
         data-pinned=""
         aria-label={text.pageOutline}
@@ -432,7 +401,6 @@ export function PageOutline({
     return (
       <nav
         className="page-outline"
-        style={outlineStyle}
         data-strip=""
         data-pinned={pinned ? '' : undefined}
         aria-label={text.pageOutline}
@@ -507,7 +475,7 @@ export function PageOutline({
     );
   }
   return (
-    <nav className="page-outline" style={outlineStyle} aria-label={text.pageOutline} ref={nav}>
+    <nav className="page-outline" aria-label={text.pageOutline} ref={nav}>
       <button
         ref={toggle}
         type="button"

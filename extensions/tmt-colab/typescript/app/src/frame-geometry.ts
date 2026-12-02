@@ -153,8 +153,6 @@ export function placeStructuredComments(
   }
 }
 
-export const SIDE_RAIL_WIDTH = 56;
-export const SIDE_PANEL_WIDTH = 384;
 export const OUTLINE_STRIP_WIDTH = 40;
 export const OUTLINE_HTML_STRIP_WIDTH = 36;
 export const OUTLINE_PINNED_COLUMN = 240;
@@ -166,11 +164,6 @@ export const OUTLINE_MIN_CONTENT = 640;
 
 /** Right-edge clearance reserved for the comment marker lane plus its outer pad. */
 export const OUTLINE_LAYOUT_END = FRAME_MARKER_LANE + OUTLINE_LAYOUT_END_PAD;
-
-/** Top padding above `.page-mobile-title .page-title-row` (`--tmt-ui-space-l`, 24px). */
-export const OUTLINE_TITLE_GAP = 24;
-/** Fallback shell bar height when no live bar element is mounted (`--tmt-ui-header-wide-height`). */
-export const OUTLINE_DEFAULT_BAR_HEIGHT = 56;
 
 export type PinnedOutlineKind = 'structured-shell' | 'structured-embedded' | 'html-column';
 
@@ -235,28 +228,4 @@ export function scrollEdgeFade({
     moreTop: scrollTop > 1,
     moreBottom: scrollTop + clientHeight < scrollHeight - 1,
   };
-}
-
-/** Derive the outline's sticky top (`px`) from the shell's live bar height (#7108). */
-export function outlineBarTop(barHeight: number): number {
-  if (!Number.isFinite(barHeight) || barHeight <= 0) return 0;
-  return Math.round(barHeight);
-}
-
-/** Derive the outline content's top (`px`) aligned with the page title row (#7108). */
-export function outlineContentTop(barHeight: number, titleGap = OUTLINE_TITLE_GAP): number {
-  return outlineBarTop(barHeight) + Math.max(0, Math.round(titleGap));
-}
-
-/** Derive the outline's available height (`px`) between the live bar and viewport bottom (#7108). */
-export function outlineMaxHeight(
-  viewportHeight: number,
-  barHeight: number,
-  bottomInset = 0,
-): number {
-  if (!Number.isFinite(viewportHeight) || viewportHeight <= 0) return 0;
-  return Math.max(
-    0,
-    Math.round(viewportHeight - outlineBarTop(barHeight) - Math.max(0, bottomInset)),
-  );
 }

@@ -648,7 +648,7 @@ export function mountShell(
   );
   bar.after(menu);
   // Only a host header without the shared bar reads the pill's width, so only then does the root
-  // carry it: a page under the shared bar keeps no inline style. A hidden pill reserves nothing,
+  // carry it: a page under the shared bar needs no pill-width property. A hidden pill reserves nothing,
   // and the stylesheet's 0px default stands.
   const reserve = () => {
     const width =
@@ -664,6 +664,17 @@ export function mountShell(
   watchBar.observe(bar, { childList: true });
   watchBar.observe(root, { attributes: true, attributeFilter: ['data-topbar'] });
   reserve();
+
+  // Publish the bar's layout height for sticky descendants, including later route headers.
+  const publishBarHeight = () => {
+    const height = bar.offsetHeight;
+    if (height > 0) root.style.setProperty('--tmt-ui-shell-bar-height', `${height}px`);
+    else root.style.removeProperty('--tmt-ui-shell-bar-height');
+  };
+  const watchBarHeight =
+    typeof ResizeObserver === 'function' ? new ResizeObserver(publishBarHeight) : undefined;
+  watchBarHeight?.observe(bar, { box: 'border-box' });
+  publishBarHeight();
 
   const isOpen = () => root.hasAttribute('data-nav-open');
   function setOpen(shown: boolean) {
@@ -1252,6 +1263,8 @@ export function mountShell(
       topBar.dispose();
       watchOpen?.disconnect();
       watchBar.disconnect();
+      watchBarHeight?.disconnect();
+      root.style.removeProperty('--tmt-ui-shell-bar-height');
       root.style.removeProperty('--tmt-ui-shell-open-width');
       document.removeEventListener('keydown', close);
       document.removeEventListener('pointerdown', outside);

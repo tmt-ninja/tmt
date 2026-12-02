@@ -1732,21 +1732,27 @@ test('browser pages consume shared presentation in both schemes and fit desktop 
                 .fontSize,
               opacity: style.opacity,
               overflow: document.documentElement.scrollWidth > innerWidth,
-              // Playwright restores the input caret with an empty style attribute. The one inline
-              // style expected is a shell without the shared bar (the pairing views): its root
-              // carries the pill's measured width, so the page's own header leaves the pill room
-              // (#7026). Nothing else is inline.
+              // Playwright restores the input caret with an empty style attribute. Shells
+              // publish their measured bar height, and a host header also reserves pill width.
+              // Check every declaration against those two contracts.
               inline: Array.from(
                 document.querySelectorAll('[style]:not([style=""]), style'),
-              ).filter(
-                (node) =>
-                  !(
-                    node.matches('.tmt-ui-shell:not([data-topbar])') &&
-                    /^--tmt-ui-shell-open-width: \d+(?:\.\d+)?px;$/.test(
-                      node.getAttribute('style')!.trim(),
-                    )
-                  ),
-              ).length,
+              ).filter((node) => {
+                if (!(node instanceof HTMLElement) || !node.matches('.tmt-ui-shell')) return true;
+                const bar = node.querySelector<HTMLElement>(
+                  ':scope > .tmt-ui-shell-content > .tmt-ui-shell-bar',
+                );
+                return Array.from(node.style).some((property) => {
+                  const value = node.style.getPropertyValue(property).trim();
+                  if (property === '--tmt-ui-shell-bar-height')
+                    return !bar?.offsetHeight || value !== `${bar.offsetHeight}px`;
+                  return (
+                    property !== '--tmt-ui-shell-open-width' ||
+                    node.hasAttribute('data-topbar') ||
+                    !/^\d+(?:\.\d+)?px$/.test(value)
+                  );
+                });
+              }).length,
               inlineScripts: Array.from(
                 document.querySelectorAll('script:not([src])'),
                 (script) => script.textContent,

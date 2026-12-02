@@ -441,6 +441,7 @@ body:has(.needs-you-header-menu):not(:has(.tmt-ui-shell)) {
    the root, so the page and what sits outside .canvas beside it (the page title) read one value. */
 :root {
   --colab-lane: 28px;
+  --colab-outline-pinned-width: 240px;
   /* The HTML outline strip's width (#7026); the router reads it to tell whether the strip fits. */
   --colab-outline-strip: 36px;
 }
@@ -574,8 +575,8 @@ body:has(.needs-you-header-menu):not(:has(.tmt-ui-shell)) {
     inset-inline-end: 6px;
     width: 188px;
     max-height: calc(
-      100dvh - var(--colab-outline-bar-top, var(--page-bar-size)) - 34px - 2 *
-        var(--tmt-ui-space-l) - var(--tmt-ui-space-xs)
+      100dvh - var(--colab-outline-bar-top) - 34px - 2 * var(--tmt-ui-space-l) -
+        var(--tmt-ui-space-xs)
     );
     box-sizing: border-box;
     overflow-y: auto;
@@ -2749,7 +2750,7 @@ p.question-history,
   grid-template-columns: minmax(0, 1fr) 40px;
 }
 .structured-layout:has(> .page-outline[data-inline-pinned]) {
-  grid-template-columns: minmax(0, 1fr) var(--colab-outline-pinned-width, 240px);
+  grid-template-columns: minmax(0, 1fr) var(--colab-outline-pinned-width);
 }
 .structured-layout > .page-outline[data-strip],
 .structured-layout > .page-outline[data-inline-pinned] {
@@ -2815,7 +2816,6 @@ p.question-history,
     );
   }
   .tmt-ui-shell:has(.structured-layout > .page-outline[data-inline-pinned]) {
-    --colab-outline-pinned-width: 240px;
     --colab-track-start: calc(80px + var(--colab-outline-gap));
     --colab-track-end: calc(
       var(--colab-layout-end) + var(--colab-outline-pinned-width) + var(--colab-outline-gap)
@@ -2830,7 +2830,7 @@ p.question-history,
   .structured-layout:has(> .page-outline[data-inline-pinned]):has(
       > .structured-page-stage[data-shell-content-column]
     ) {
-    grid-template-columns: minmax(0, 1fr) var(--colab-outline-pinned-width, 240px);
+    grid-template-columns: minmax(0, 1fr) var(--colab-outline-pinned-width);
     margin-inline-start: var(--colab-track-start, var(--tmt-ui-header-padding-inline));
   }
   .tmt-ui-shell

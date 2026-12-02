@@ -1735,6 +1735,24 @@ for (const width of [1440, 1280] as const)
         path: `${process.env.COLAB_CAPTURE_DIR}/7108-strip-top-1440-light.png`,
       });
     }
+    if (width === 1440) {
+      const shell = page.locator('.tmt-ui-shell');
+      const bar = shell.locator(':scope > .tmt-ui-shell-content > .tmt-ui-shell-bar');
+      const initialHeight = await bar.evaluate((node) => (node as HTMLElement).offsetHeight);
+      const initialMax = await outline.evaluate((node) =>
+        parseFloat(getComputedStyle(node).maxHeight),
+      );
+      const taller = initialHeight + 24;
+      await expect(shell).toHaveCSS('--tmt-ui-shell-bar-height', `${initialHeight}px`);
+      await bar.evaluate((node, height) => {
+        node.style.minHeight = `${height}px`;
+      }, taller);
+      await expect(shell).toHaveCSS('--tmt-ui-shell-bar-height', `${taller}px`);
+      await expect(outline).toHaveCSS('top', `${taller}px`);
+      await expect(outline).toHaveCSS('max-height', `${initialMax - 24}px`);
+      await bar.evaluate((node) => node.style.removeProperty('min-height'));
+      await expect(outline).toHaveCSS('top', `${initialHeight}px`);
+    }
     // Strip first tick and popover top align with the title row within 4px; no total-count element.
     const titleRowTop = (await page.locator('.page-mobile-title .page-title-row').boundingBox())!.y;
     const firstTickTop = (await strip.locator('.page-outline-bar').first().boundingBox())!.y;

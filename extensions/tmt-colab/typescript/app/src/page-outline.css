@@ -1,8 +1,9 @@
 /* The outline's resting top is its sticky top, so it never moves when the page starts to scroll,
    and its height ends at the window's bottom edge: a long list scrolls inside it (#6470). */
 .page-outline {
+  --colab-outline-bar-top: var(--tmt-ui-shell-bar-height, var(--page-bar-size));
   position: sticky;
-  top: var(--colab-outline-bar-top, var(--page-bar-size));
+  top: var(--colab-outline-bar-top);
   z-index: 2;
   display: flex;
   flex-direction: column;
@@ -10,7 +11,7 @@
   min-width: 0;
   /* On a phone the page tools' bar holds the bottom edge (#7026). */
   max-height: calc(
-    100dvh - var(--colab-outline-bar-top, var(--page-bar-size)) - var(--colab-outline-rest, 0px) -
+    100dvh - var(--colab-outline-bar-top) - var(--colab-outline-rest, 0px) -
       var(--tmt-ui-side-rail-bottom, 0px)
   );
   padding-block: var(--tmt-ui-space-l);
@@ -204,9 +205,7 @@
   align-items: flex-end;
   box-sizing: border-box;
   width: 40px;
-  max-height: calc(
-    100dvh - var(--colab-outline-bar-top, var(--page-bar-size)) - 2 * var(--tmt-ui-space-l)
-  );
+  max-height: calc(100dvh - var(--colab-outline-bar-top) - 2 * var(--tmt-ui-space-l));
   padding: 0;
   border: 0;
   border-radius: var(--tmt-ui-radius-field);
@@ -246,7 +245,7 @@
 /* Pinned inline column (#7108): plain list beside the content, no card, border or shadow. */
 .page-outline[data-inline-pinned] {
   --page-outline-row-inset: 10px;
-  width: var(--colab-outline-pinned-width, 240px);
+  width: var(--colab-outline-pinned-width);
   overflow: hidden;
   border: 0;
   background: transparent;
@@ -335,9 +334,7 @@
   flex-direction: column;
   box-sizing: border-box;
   width: 288px;
-  max-height: calc(
-    100dvh - var(--colab-outline-bar-top, var(--page-bar-size)) - 2 * var(--tmt-ui-space-l)
-  );
+  max-height: calc(100dvh - var(--colab-outline-bar-top) - 2 * var(--tmt-ui-space-l));
   /* One inset (#6997): the head, the meter, the waiting line and the rows start at the same x, the
      current row's marker sits inside it, and the list scrolls inside the panel above a bottom pad. */
   --page-outline-inset: var(--tmt-ui-space-s);

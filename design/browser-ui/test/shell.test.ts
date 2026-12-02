@@ -1,7 +1,9 @@
+// @vitest-environment jsdom
 import { afterEach, expect, it, vi } from 'vite-plus/test';
 import {
   describedMenu,
   entryCounts,
+  mountShell,
   moduleMount,
   shellAddress,
   shellCount,
@@ -339,4 +341,44 @@ it('passes machineName from the shell answer onto the rail model for the pill me
   ).toBe('ben-macbook');
   expect(shellRail(answer, { origin, href: `${origin}/` }).machineName).toBeUndefined();
   expect(shellRail(undefined, { origin, href: `${origin}/` }).machineName).toBeUndefined();
+});
+
+it('publishes the shell bar height while it resizes and clears it on disposal', () => {
+  const observers = new Map<Element, { resize: () => void; disconnect: () => void }>();
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      readonly disconnect = vi.fn();
+      constructor(readonly resize: () => void) {}
+      observe(target: Element) {
+        observers.set(target, this);
+      }
+    },
+  );
+  const root = document.createElement('div');
+  const content = document.createElement('div');
+  content.className = 'tmt-ui-shell-content';
+  const bar = document.createElement('div');
+  bar.className = 'tmt-ui-shell-bar';
+  content.append(bar);
+  root.append(content);
+  let height = 0;
+  Object.defineProperty(bar, 'offsetHeight', { get: () => height });
+  const property = '--tmt-ui-shell-bar-height';
+  const shell = mountShell(root, { rail: { main: [], bottom: [] } });
+  const observer = observers.get(bar)!;
+  try {
+    expect(root.style.getPropertyValue(property)).toBe('');
+    height = 56;
+    observer.resize();
+    expect(root.style.getPropertyValue(property)).toBe('56px');
+    height = 80;
+    observer.resize();
+    expect(root.style.getPropertyValue(property)).toBe('80px');
+  } finally {
+    shell.dispose();
+    vi.unstubAllGlobals();
+  }
+  expect(observer.disconnect).toHaveBeenCalledOnce();
+  expect(root.style.getPropertyValue(property)).toBe('');
 });
