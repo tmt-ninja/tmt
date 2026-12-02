@@ -275,14 +275,21 @@ func (w *restoreWorld) logTrace(path string) {
 		w.t.Logf("tmux trace unavailable: %v", err)
 		return
 	}
+	w.t.Logf("tmux calls:\n%s", decodeTrace(data))
+}
+
+// decodeTrace numbers each traced call and decodes guarded octal escapes.
+func decodeTrace(data []byte) string {
 	octal := regexp.MustCompile(`\\([0-3][0-7]{2})`)
+	var out strings.Builder
 	for i, line := range strings.Split(strings.TrimSpace(string(data)), "\n") {
 		decoded := octal.ReplaceAllStringFunc(line, func(m string) string {
 			value, _ := strconv.ParseUint(m[1:], 8, 8)
 			return string(rune(value))
 		})
-		w.t.Logf("tmux call %d: %s", i, decoded)
+		fmt.Fprintf(&out, "%d: %s\n", i, decoded)
 	}
+	return out.String()
 }
 
 // diagnosePanes logs every pane's process and directory evidence twice, 200 ms
@@ -464,6 +471,18 @@ var restoreLayoutInputs = []struct {
 func TestWorkspaceRestoreLayoutOnTheLiveEncodingWithEachPanesGeometryAndCwd(t *testing.T) {
 	for _, input := range restoreLayoutInputs {
 		t.Run(input.label, func(t *testing.T) {
+			// When either row fails, log every runtime's timed call trace from
+			// this same run side by side (a passing row logs nothing on its own).
+			traces := map[string][]byte{}
+			t.Cleanup(func() {
+				if t.Failed() {
+					for _, name := range []string{"go", "native"} {
+						if data, ok := traces[name]; ok {
+							t.Logf("%s restore trace:\n%s", name, decodeTrace(data))
+						}
+					}
+				}
+			})
 			withRestoreWorld(t, func(t *testing.T, w *restoreWorld) {
 				w.name("Retained V2 Control")
 				saved := w.readSnapshot()
@@ -490,8 +509,11 @@ func TestWorkspaceRestoreLayoutOnTheLiveEncodingWithEachPanesGeometryAndCwd(t *t
 				// Every tmux call of the restore is traced and logged on failure,
 				// so a runtime-only failure shows its exact call sequence.
 				trace := filepath.Join(w.root, "restore-trace.log")
-				w.tmuxWrapper(restoreTmuxConfig{Trace: trace})
+				w.tmuxWrapper(restoreTmuxConfig{Trace: trace, TraceOutput: true})
 				res := w.runJSON(restoreRun{outside: true}, &result, "workspace", "restore", "--layout-only", "--socket", w.socket)
+				if data, err := os.ReadFile(trace); err == nil {
+					traces[w.rt.name] = data
+				}
 				if res.ExitCode != 0 {
 					w.logTrace(trace)
 				}
@@ -606,6 +628,7 @@ type config struct {
 	Real, Trace, Fault, FaultTrace string
 	ReplaceMarker, ReplaceTarget  string
 	ReplaceBody                   string
+	TraceOutput bool
 }
 
 var octal = regexp.MustCompile(` + "`" + `\\([0-3][0-7]{2})` + "`" + `)
@@ -621,9 +644,10 @@ func main() {
 		os.Exit(96)
 	}
 	args := os.Args[1:]
-	if c.Trace != "" {
+	if c.Trace != "" && !c.TraceOutput {
 		appendLine(c.Trace, strings.ReplaceAll(strings.Join(args, " "), "\n", " "))
 	}
+	started := time.Now()
 	if c.ReplaceMarker != "" {
 		if _, err := os.Stat(c.ReplaceMarker); os.IsNotExist(err) {
 			_ = os.WriteFile(c.ReplaceTarget, []byte(c.ReplaceBody), 0600)
@@ -687,6 +711,14 @@ func main() {
 		}
 		output = strings.Join(fields, "__TMT_FIELD_4f1c__")
 	}
+	if c.TraceOutput {
+		code := 0
+		if exit, ok := err.(*exec.ExitError); ok {
+			code = exit.ExitCode()
+		}
+		appendLine(c.Trace, started.Format("15:04:05.000000")+".."+time.Now().Format("15:04:05.000000")+" "+
+			strings.ReplaceAll(strings.Join(args, " "), "\n", " ")+" => "+strconv.Itoa(code)+": "+strings.ReplaceAll(output, "\n", "|"))
+	}
 	_, _ = os.Stdout.WriteString(output)
 	_, _ = os.Stderr.Write(stderr.Bytes())
 	if exit, ok := err.(*exec.ExitError); ok {
@@ -748,6 +780,7 @@ type restoreTmuxConfig struct {
 	Real, Trace, Fault, FaultTrace string
 	ReplaceMarker, ReplaceTarget   string
 	ReplaceBody                    string
+	TraceOutput                    bool
 }
 
 // tmuxWrapper places a delegating tmux first on Core's private PATH.
