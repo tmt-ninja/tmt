@@ -149,7 +149,8 @@ test('HTML checklists supply saved section progress to Work and the outline', as
       });
     });
     const page = await openPage(door, browser, created);
-    const defaultViewport = page.viewportSize()!;
+    const compactViewport = { width: 1200, height: page.viewportSize()!.height };
+    await page.setViewportSize(compactViewport);
     await page.emulateMedia({ reducedMotion: 'reduce' });
     const assertWorkCounts = (done: number, inProgress: number) => {
       const counts = { done, inProgress, todo: 0, unknown: 0, total: 2 };
@@ -176,7 +177,7 @@ test('HTML checklists supply saved section progress to Work and the outline', as
     };
     await assertCompactProgress('1/2');
 
-    // The strip needs room beside the author column for its markers and its own 36px (#7064).
+    // A wide viewport has room for the strip beside the authored frame.
     await page.setViewportSize({ width: 1920, height: 900 });
     const progress = outline.locator('.page-outline-strip');
     const prepareBar = progress.locator('.page-outline-bar').first();
@@ -250,7 +251,7 @@ test('HTML checklists supply saved section progress to Work and the outline', as
     await expect(checkbox).toBeChecked();
     await expect(progress).toHaveAccessibleName('Outline');
     assertWorkCounts(2, 0);
-    await page.setViewportSize(defaultViewport);
+    await page.setViewportSize(compactViewport);
     await assertCompactProgress('Done');
     await page.goto(new URL('/colab/work', door.origin).href);
     await expect(

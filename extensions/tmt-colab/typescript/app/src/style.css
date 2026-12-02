@@ -2875,36 +2875,31 @@ p.question-history,
     inline-size: calc(var(--colab-outline-pinned-width) + var(--tmt-ui-space-l));
   }
 
-  .canvas[data-layout='column']:has(
-      > .html-outline > .page-outline:is([data-strip], [data-inline-pinned])
-    ) {
+  .tmt-ui-shell .canvas[data-layout='column']:has(> .html-outline) {
     --colab-html-outline-width: var(--colab-outline-strip);
     --colab-html-reading-min: calc(
       var(--tmt-ui-shell-bar-padding) + var(--colab-html-outline-width) + var(--tmt-ui-space-l)
     );
-    /* Compensate for the right rail and marker lane to center the framed column in the viewport.
-       If pinning needs more room, invert the iframe's 16px minimum gutter and centered max width
-       to move its left edge exactly as far as the outline requires. */
+    /* Compensate for the fixed rail and marker lane without counting the push panel.
+       Keep the frame start when the push panel makes the outline compact. If pinning
+       needs more room, invert the iframe's 16px minimum gutter and centered max width. */
     --colab-html-frame-start: max(
-      100vw - 100% + var(--colab-lane),
+      var(--tmt-ui-side-rail-width) + var(--colab-lane),
       min(
         var(--colab-html-reading-min) - 16px,
         2 * var(--colab-html-reading-min) - 100% + var(--colab-lane) + 1280px
       )
     );
   }
-  .canvas[data-layout='column']:has(> .html-outline > .page-outline[data-inline-pinned]) {
+  .tmt-ui-shell
+    .canvas[data-layout='column']:has(> .html-outline > .page-outline[data-inline-pinned]) {
     --colab-html-outline-width: var(--colab-outline-pinned-width);
   }
-  .canvas[data-layout='column']:has(
-      > .html-outline > .page-outline:is([data-strip], [data-inline-pinned])
-    )
-    > .frame-host {
+  .tmt-ui-shell .canvas[data-layout='column']:has(> .html-outline) > .frame-host {
     margin-inline-start: var(--colab-html-frame-start);
   }
-  .canvas[data-layout='column']:has(
-      > .html-outline > .page-outline:is([data-strip], [data-inline-pinned])
-    )
+  .tmt-ui-shell
+    .canvas[data-layout='column']:has(> .html-outline)
     > :is(.html-shell-column, .inline-block-layer:not(.question-inline)) {
     inset-inline-start: var(--colab-html-frame-start);
   }
