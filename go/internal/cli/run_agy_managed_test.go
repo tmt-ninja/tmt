@@ -40,6 +40,19 @@ func TestManagedAgyLaunchMatchesNative(t *testing.T) {
 		"stop unbound", "stop unbound unnamed"})
 }
 
+func TestManagedAgyUnobservedStopNative(t *testing.T) {
+	native := os.Getenv("TMT_GO_PARITY_NATIVE")
+	if !flavor.NativeCompatible || native == "" {
+		t.Skip("nativecompat and configured native oracle required")
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
+	defer cancel()
+	world := t.TempDir()
+	fake := filepath.Join(world, "agy")
+	buildPrivateFixture(t, ctx, fake, "../../test/fixtures/fakeprovider")
+	managedAgyLaunch(t, ctx, world, native, "TMT_HOME", "TMT_LAUNCH_OBSERVATION", fake, "stop unobserved")
+}
+
 func TestManagedAgySessionStartReplayMatchesNative(t *testing.T) {
 	checkManagedAgyLaunches(t, []string{"replay working", "replay expired", "replay missing"})
 }
@@ -3332,6 +3345,44 @@ func managedAgyLaunch(t *testing.T, ctx context.Context, world, executable, root
 		}
 		write("UPDATE bindings SET pane_id=?,pane_pid=?,pane_incarnation=? WHERE pane_id=?",
 			pane, originalPID, originalStart, otherPane)
+	}
+	if scenario == "stop unobserved" {
+		// The provider stays live under its original pane. The second private
+		// server answers discovery but contains no pane in the caller's tree.
+		other := tmuxtest.Start(t)
+		original := strings.TrimSpace(server.Run("display-message", "-p", "-t", pane, "#{socket_path}"))
+		socket := strings.TrimSpace(other.Run("display-message", "-p", "-t", "t", "#{socket_path}"))
+		if original != server.Socket || socket != other.Socket || socket == original {
+			t.Fatalf("unobserved Stop needs distinct private sockets: %q, %q", original, socket)
+		}
+		var otherPID int
+		if _, err := fmt.Sscan(other.Run("display-message", "-p", "-t", "t", "#{pid}"), &otherPID); err != nil || otherPID <= 0 {
+			t.Fatalf("other private server PID = %d: %v", otherPID, err)
+		}
+		if err := os.WriteFile(filepath.Join(fixture, "unobserved-tmux"),
+			fmt.Appendf(nil, "%s,%d,0", socket, otherPID), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if got := callback("managed-stop-unobserved"); got != "{}" {
+			t.Fatalf("unobserved Stop output = %q", got)
+		}
+		waitPrivateHookCaptures(t, ctx, root)
+		waitForPrivateFake(t, ctx, func() (bool, error) {
+			logs, err := filepath.Glob(filepath.Join(root.Dir, "hook-flush-*.log"))
+			return len(logs) == 0, err
+		})
+		var diagnostic, receipts string
+		var finals int
+		if err := db.QueryRowContext(ctx, `SELECT json_array(status,step,reason,detail),
+			(SELECT json_group_array(json_array(identity_id=?,batch_id,outcome)) FROM hook_capture_receipts),
+			(SELECT COUNT(*) FROM recent_responses) FROM launch_observations`, member).Scan(&diagnostic, &receipts, &finals); err != nil {
+			t.Fatal(err)
+		}
+		if diagnostic != `["admitted","input","not_admitted","stopped:turn:Stop:unbound_session"]` ||
+			receipts != `[[1,null,"not_applicable"]]` || finals != 0 || snapshot() != running {
+			t.Fatalf("unobserved Stop diagnostic=%s receipts=%s finals=%d, activity=%s", diagnostic, receipts, finals, snapshot())
+		}
+		evidence += "\n" + diagnostic + "\n" + receipts
 	}
 	send("quit")
 	waitForPrivateFake(t, ctx, func() (bool, error) {
