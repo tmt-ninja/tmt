@@ -2241,7 +2241,7 @@ remove or keep (lead final gap review).
   mark still binds the original pane.
 - [ ] `CLI-29b2` follow-up: `marked` of a temporary identity. Leave its
   retirement and promotion reconciliation with the other named callers.
-- [ ] `CLI-29c`. Agy Stop transcript fallback and usage observations.
+- [x] `CLI-29c`. Agy Stop transcript fallback and usage observations.
   `agy.ResolveStopFinal` mirrors native `turn_observation` and
   `runtime/transcript.rs::latest_pair` for the final projection. It uses
   existing setup consent, a canonical or supplied scoped locator, and the
@@ -2257,8 +2257,13 @@ remove or keep (lead final gap review).
   with no usage follow-up, matching native `capture_before_digest`.
   `TestManagedAgyBeforeDigestTranscriptMatchesNative` checks final and
   tool-only captures before handoff, capture before a later scope refusal,
-  and no capture after retained-session drift. Next: ordinary Stop usage
-  coordinates and state handoff through GO1-43's queued usage worker.
+  and no capture after retained-session drift. Ordinary Stop reads setup
+  usage consent after read-only preparation and passes the bounded
+  transcript coordinate to GO1-43's receipt- and batch-fenced worker.
+  Native's incompatible-queue path runs the same follow-up after the
+  direct receipt. `TestAgyStopUsageMatchesNative` compares source and wake
+  rows for baseline, append, missing counters, unreadable sources, opt-out,
+  oversized coordinates, activity-only Stop, interrupt and selection drift.
 - [ ] `CLI-29d`. Agy remembered managed launch.
   Port explicit managed resume. The exact owned startup associates the preset
   in the remembering transaction (native `provider_hook_command.rs:1798`).

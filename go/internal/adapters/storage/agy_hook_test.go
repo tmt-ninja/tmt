@@ -426,9 +426,10 @@ func TestAgyPTYStopCaptureRequiresExactScope(t *testing.T) {
 	editResumeFixture(t, store, "UPDATE bindings SET launch_owner_pid=99,launch_owner_start_identity='pty-owner'")
 	refresh()
 	before = noticeChanges(t, store)
+	input.FollowUp = core.HookCaptureFollowUp{Usage: true, Transcript: new("/fixture/source.jsonl")}
 	event, err := store.PrepareHookCapture(ctx, input)
 	if err != nil || event == nil || event.Capture == nil || event.Capture.Admitted != core.HookCaptureCommitted ||
-		event.Capture.Response == nil || event.Capture.Turn != nil {
+		event.Capture.Response == nil || event.Capture.Turn != nil || event.FollowUp != input.FollowUp {
 		t.Fatalf("exact PTY Stop did not prepare capture: %+v, %v", event, err)
 	}
 	requireNoNoticeWrites(t, store, before)
@@ -446,8 +447,7 @@ func TestAgyPTYStopCaptureRequiresExactScope(t *testing.T) {
 		func(p *ports.HookCapturePreparation) { p.CaptureSelectionFingerprint = "" },
 		func(p *ports.HookCapturePreparation) { p.Expected.Server.StartTime = "changed-supervisor" },
 		func(p *ports.HookCapturePreparation) { p.Turn = new("synthetic") },
-		func(p *ports.HookCapturePreparation) { p.FollowUp.Usage = true },
-		func(p *ports.HookCapturePreparation) { p.FollowUp.Transcript = new("unused.jsonl") },
+		func(p *ports.HookCapturePreparation) { p.FollowUp.Learning = &core.HookCaptureLearning{} },
 	} {
 		wrong := input
 		mutate(&wrong)
@@ -534,8 +534,6 @@ func TestAgyStopCaptureRequiresExactSelection(t *testing.T) {
 		{"runtime", func(p *ports.HookCapturePreparation) { p.Runtime.StartIdentity = "other-start" }},
 		{"session", func(p *ports.HookCapturePreparation) { p.ProviderSession = "other-session" }},
 		{"turn", func(p *ports.HookCapturePreparation) { p.Turn = new("synthetic") }},
-		{"usage", func(p *ports.HookCapturePreparation) { p.FollowUp.Usage = true }},
-		{"transcript", func(p *ports.HookCapturePreparation) { p.FollowUp.Transcript = new("sentinel.jsonl") }},
 		{"learning", func(p *ports.HookCapturePreparation) { p.FollowUp.Learning = &core.HookCaptureLearning{} }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -545,6 +543,28 @@ func TestAgyStopCaptureRequiresExactSelection(t *testing.T) {
 			if err != nil || event != nil {
 				t.Fatalf("refused preparation = %+v, %v", event, err)
 			}
+		})
+	}
+	path := new("/fixture/source.jsonl")
+	for _, tc := range []struct {
+		name        string
+		input, want core.HookCaptureFollowUp
+	}{
+		{name: "usage", input: core.HookCaptureFollowUp{Usage: true}, want: core.HookCaptureFollowUp{Usage: true}},
+		{name: "usage with bounded coordinate", input: core.HookCaptureFollowUp{Usage: true, Transcript: path},
+			want: core.HookCaptureFollowUp{Usage: true, Transcript: path}},
+		{name: "coordinate without usage", input: core.HookCaptureFollowUp{Transcript: path}},
+		{name: "oversized coordinate", input: core.HookCaptureFollowUp{Usage: true, Transcript: new(strings.Repeat("x", 4097))}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fenced := valid
+			fenced.FollowUp = tc.input
+			before := noticeChanges(t, store)
+			event, err := store.PrepareHookCapture(ctx, fenced)
+			if err != nil || event == nil || event.FollowUp != tc.want {
+				t.Fatalf("usage preparation = %+v, %v, want %+v", event, err, tc.want)
+			}
+			requireNoNoticeWrites(t, store, before)
 		})
 	}
 	editResumeFixture(t, store, `UPDATE bindings SET launch_owner_pid=99,launch_owner_start_identity='agy-owner' WHERE id=?`, valid.Expected.ID)
@@ -560,9 +580,10 @@ func TestAgyStopCaptureRequiresExactSelection(t *testing.T) {
 	}
 	interrupted := owned
 	interrupted.Interrupted = true
+	interrupted.FollowUp = core.HookCaptureFollowUp{Usage: true, Transcript: path}
 	if event, err := store.PrepareHookCapture(ctx, interrupted); err != nil || event == nil ||
-		event.Capture == nil || event.Capture.Response != nil {
-		t.Fatalf("owned Agy interrupt retained a final: %+v, %v", event, err)
+		event.Capture == nil || event.Capture.Response != nil || event.FollowUp != (core.HookCaptureFollowUp{}) {
+		t.Fatalf("owned Agy interrupt retained a final or usage: %+v, %v", event, err)
 	}
 	for _, mutate := range []func(*ports.HookCapturePreparation){
 		func(p *ports.HookCapturePreparation) { p.Owner.StartIdentity = "wrong-owner" },

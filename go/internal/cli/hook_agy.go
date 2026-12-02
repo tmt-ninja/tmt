@@ -838,18 +838,20 @@ func (app application) captureAgyStop(ctx context.Context, root home.Root, store
 	if err != nil || prepared == nil {
 		return
 	}
-	if input.Final == nil && !input.Interrupted && !activityOnly {
+	if !input.Interrupted && !activityOnly {
 		if !hookCommitAllowed(ctx) {
 			return
 		}
-		// Native observe_turn reads a missing final only after proving
-		// the current session. Recheck the selection after provider I/O.
-		final, err := agy.ResolveStopFinal(ctx, root, stop)
-		if err != nil {
-			return
-		}
-		if final != nil {
-			input.Final = final
+		if agy.StopUsageConsented(root) {
+			input.FollowUp = core.HookCaptureFollowUp{Usage: true, Transcript: stop.Transcript}
+			// Native observe_turn reads a missing final only after proving
+			// the current session. Recheck the selection after provider I/O.
+			if input.Final == nil {
+				input.Final, err = agy.ResolveStopFinal(ctx, root, stop)
+				if err != nil {
+					return
+				}
+			}
 			prepared, err = capture.PrepareHookCapture(ctx, input)
 			if err != nil || prepared == nil {
 				return

@@ -88,10 +88,12 @@ func TestAgyStopFallbackRechecksFrozenSelection(t *testing.T) {
 			first, second := fixture.inputs[0], fixture.inputs[1]
 			if first.Expected.ID != target.Binding.ID || first.CaptureSelectionFingerprint != target.CaptureSelectionFingerprint ||
 				first.ProviderSession != session || first.Runtime != runtime || first.Final != nil ||
-				first.FollowUp != (core.HookCaptureFollowUp{}) || second.Final == nil || second.Final.Text != "final" {
+				first.FollowUp != (core.HookCaptureFollowUp{}) ||
+				second.FollowUp.Usage != (name == "ordinary Stop") || second.Final == nil || second.Final.Text != "final" {
 				t.Fatalf("unexpected preparations: %+v and %+v", first, second)
 			}
 			second.Final = nil
+			second.FollowUp = core.HookCaptureFollowUp{}
 			if !reflect.DeepEqual(first, second) {
 				t.Fatalf("fallback changed the capture fence: %+v -> %+v", first, second)
 			}

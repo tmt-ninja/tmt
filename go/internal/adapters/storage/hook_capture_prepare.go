@@ -167,7 +167,7 @@ func (s *Storage) readCaptureSnapshot(ctx context.Context, read func(records) er
 func prepareCaptureEvent(r records, p ports.HookCapturePreparation) (*core.HookCaptureEvent, error) {
 	pi, agy := p.Driver == piDriver, p.Driver == agyDriver
 	if (pi || agy) && (p.CaptureSelectionFingerprint == "" || p.Turn != nil) ||
-		pi && p.Continuation || agy && p.FollowUp != (core.HookCaptureFollowUp{}) {
+		pi && p.Continuation || agy && p.FollowUp.Learning != nil {
 		return nil, nil
 	}
 	binding, err := r.Bindings().FindByIdentity(p.Expected.IdentityID)

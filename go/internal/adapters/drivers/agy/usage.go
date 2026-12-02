@@ -71,6 +71,12 @@ func CollectQueuedUsage(ctx context.Context, root home.Root, target core.Runtime
 	return runtime.CollectQueuedAppendedUsage(ctx, target, locator, observedAtMs, agyUsageInput(brain, readPath, target, observedAtMs))
 }
 
+// StopUsageConsented reports native usage consent for the installed Agy Stop.
+func StopUsageConsented(root home.Root) bool {
+	_, consented := agyUsageRoot(root)
+	return consented
+}
+
 // ResolveStopFinal supplies native turn_observation's bounded final
 // for an already-admitted ordinary Stop. The decoded payload wins before
 // filesystem access. The caller owns the binding and capture fences.

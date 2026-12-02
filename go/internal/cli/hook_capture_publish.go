@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/drivers/agy"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/home"
@@ -13,9 +14,22 @@ import (
 // publishPreparedProviderCapture preserves the prepared event across the
 // durable queue and the native missing/incompatible-queue fallback.
 func (app application) publishPreparedProviderCapture(ctx context.Context, root home.Root, store ports.CaptureStore, event core.HookCaptureEvent) (bool, error) {
+	commit := store.CommitCapture
+	if reader, ok := store.(ports.HookUsageStore); ok && event.FollowUp.Usage &&
+		event.Capture != nil && event.Capture.Provider == "agy" && !event.Capture.Interrupted {
+		commit = func(ctx context.Context, event core.HookCaptureEvent) (core.HookCaptureReceipt, error) {
+			receipt, err := store.CommitCapture(ctx, event)
+			if err == nil {
+				// Native runs the same best-effort follow-up after a direct
+				// capture receipt when the queue is incompatible.
+				_ = finishQueuedHookUsage(ctx, root, reader, event, agy.CollectQueuedUsage)
+			}
+			return receipt, err
+		}
+	}
 	return settlePreparedProviderCapture(ctx, event, func(ctx context.Context, event core.HookCaptureEvent) (core.HookPublication, error) {
 		return app.publishHookCapture(ctx, root, event)
-	}, store.CommitCapture)
+	}, commit)
 }
 
 func settlePreparedProviderCapture(ctx context.Context, event core.HookCaptureEvent,

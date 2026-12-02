@@ -94,6 +94,10 @@ func TestAgyStopFinalFallbackMatchesNative(t *testing.T) {
 	checkAgyExternalFixtures(t, "fallback")
 }
 
+func TestAgyStopUsageMatchesNative(t *testing.T) {
+	checkAgyExternalFixtures(t, "usage")
+}
+
 func checkAgyExternalFixtures(t *testing.T, scenario string) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
@@ -103,8 +107,8 @@ func checkAgyExternalFixtures(t *testing.T, scenario string) {
 	buildPrivateFixture(t, ctx, executable, "../../cmd/tmt-go")
 	buildPrivateFixture(t, ctx, fake, "../../test/fixtures/fakeprovider")
 	run := func(t *testing.T, binary string, native bool) string {
-		if scenario == "startup" || scenario == "fallback" {
-			return checkAgyExternalStartup(t, ctx, binary, fake, scenario, scenario == "fallback", native)
+		if scenario == "startup" || scenario == "fallback" || scenario == "usage" {
+			return checkAgyExternalStartup(t, ctx, binary, fake, scenario, scenario != "startup", native)
 		}
 		var child, pane string
 		t.Run("child", func(t *testing.T) {
@@ -318,10 +322,10 @@ cat "$d/$op"
 		}
 		return out, diagnostic
 	}
-	if mode == "fallback" {
+	if mode == "fallback" || mode == "usage" {
 		writeFile("caller", hostCaller)
 		writeFile("snapshot", snapshot(externalBinding.PanePID, marker))
-		return checkAgyStopFinalFallback(t, ctx, root, world, executable, externalBinding, pid, call, writeFile, write, row)
+		return checkAgyStopTranscript(t, ctx, root, world, executable, externalBinding, pid, mode == "usage", call, writeFile, write, row)
 	}
 	if mode == "activity" || mode == "stop" {
 		return checkAgyExternalActivity(t, ctx, root, db, externalBinding, tmuxBinding, hostCaller, offChain, marker, snapshot,
@@ -576,8 +580,8 @@ func checkAgyExternalActivity(t *testing.T, ctx context.Context, root home.Root,
 
 // Native Stop invokes agy.rs::turn_observation and latest_pair. Both
 // binaries are run through the guarded hook path with the same fixture.
-func checkAgyStopFinalFallback(t *testing.T, ctx context.Context, root home.Root, world, executable string,
-	binding core.Binding, pid int, call func(string) (string, string),
+func checkAgyStopTranscript(t *testing.T, ctx context.Context, root home.Root, world, executable string,
+	binding core.Binding, pid int, checkUsage bool, call func(string) (string, string),
 	writeFile func(string, string), write func(string, ...any), row func(string, ...any) string,
 ) string {
 	t.Helper()
@@ -606,7 +610,11 @@ func checkAgyStopFinalFallback(t *testing.T, ctx context.Context, root home.Root
 	}
 	command := "'" + strings.ReplaceAll(executable, "'", "'\\''") + "' __hook agy"
 	hooks := fmt.Sprintf(`{"tmt":{"Stop":[{"type":"command","command":%q,"timeout":3}]}}`, command)
-	writePrivate(filepath.Join(world, ".gemini", "config", "hooks.json"), hooks)
+	hooksPath := filepath.Join(world, ".gemini", "config", "hooks.json")
+	writePrivate(hooksPath, hooks)
+	if checkUsage {
+		return checkAgyStopUsageRows(t, ctx, root, binding, canonical, hooksPath, call, writePrivate, writeFile, write, row)
+	}
 	model := func(content string) string {
 		raw, err := json.Marshal(content)
 		if err != nil {
@@ -694,6 +702,147 @@ func checkAgyStopFinalFallback(t *testing.T, ctx context.Context, root home.Root
 					count, len(text), originalBytes, wantCount, len(wantText), len(scenario.want))
 			}
 			fmt.Fprintf(&evidence, "%s: %s %q %s\n", scenario.name, count, text, originalBytes)
+		})
+	}
+	return evidence.String()
+}
+
+func checkAgyStopUsageRows(t *testing.T, ctx context.Context, root home.Root, binding core.Binding, canonical, hooksPath string,
+	call func(string) (string, string), writePrivate, writeFile func(string, string), write func(string, ...any), row func(string, ...any) string,
+) string {
+	t.Helper()
+	const session = "agy-fixture-session"
+	const relative = session + "/.system_generated/logs/transcript.jsonl"
+	const first = `{"step_index":1,"type":"PLANNER_RESPONSE","source":"MODEL","status":"DONE","input_tokens":8,"output_tokens":2,"model":"gemini-4-argon","content":"Never retained from usage"}` + "\n"
+	second := strings.Replace(first, `"step_index":1`, `"step_index":2`, 1)
+	var evidence strings.Builder
+	for _, scenario := range []string{"baseline", "direct append", "no counters", "unreadable", "oversized coordinate", "opt out", "activity only", "interrupt", "selection drift"} {
+		t.Run(scenario, func(t *testing.T) {
+			write("DELETE FROM wake_turns")
+			if out, diagnostic := call("external-activity-alone-adopt-first"); out == "" ||
+				row("SELECT count(*) FROM capture_batches WHERE closed_ms IS NULL AND binding_id=?", binding.ID) != "1" {
+				t.Fatalf("working capture not seeded: %q [%s]", out, diagnostic)
+			}
+			// Include the earlier sample buckets regardless of where each
+			// runtime happens to cross a five-second bucket boundary.
+			write("INSERT INTO wake_turns(identity_id,started_ms) VALUES(?,?)", binding.IdentityID, hookNowMs()-60_000)
+			path := canonical
+			data := first
+			if scenario == "direct append" {
+				data += second
+			}
+			if scenario == "no counters" {
+				// A fresh readable file without counter records.
+				path = filepath.Join(filepath.Dir(canonical), "counterless.jsonl")
+				data = `{"type":"PLANNER_RESPONSE","source":"MODEL","tool_calls":[{}]}` + "\n"
+			}
+			writePrivate(path, data)
+			if scenario == "unreadable" {
+				path = filepath.Join(filepath.Dir(canonical), "missing.jsonl")
+			}
+			if scenario == "oversized coordinate" {
+				path = "/" + strings.Repeat("x", 4096)
+			}
+			if scenario == "opt out" {
+				record := filepath.Join(root.Dir, "setup-record.json")
+				writePrivate(record, fmt.Sprintf(`{"version":1,"hooks":[{"driver":"agy","settings":%q,"usage":false}]}`, hooksPath))
+				defer func() {
+					if err := os.Remove(record); err != nil {
+						t.Fatal(err)
+					}
+				}()
+			}
+			if scenario == "selection drift" {
+				write("UPDATE identity_session_preferences SET provider_session_id='replaced'")
+			}
+			direct := scenario == "direct append"
+			if direct {
+				queueFile := filepath.Join(root.Dir, "hook-writes.db")
+				queue, err := sql.Open("sqlite", queueFile)
+				if err != nil {
+					t.Fatal(err)
+				}
+				var version int
+				if err := queue.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil {
+					t.Fatal(err)
+				}
+				defer queue.Close()
+				if _, err := queue.ExecContext(ctx, "PRAGMA user_version=10000"); err != nil {
+					t.Fatal(err)
+				}
+				defer func() {
+					if _, err := queue.ExecContext(ctx, fmt.Sprintf("PRAGMA user_version=%d", version)); err != nil {
+						t.Fatal(err)
+					}
+				}()
+			}
+			before := row("SELECT sampled_at_ms FROM consumption_sources WHERE identity_id=? UNION ALL SELECT 0 LIMIT 1", binding.IdentityID)
+			body := map[string]any{"conversationId": session, "executionNum": 1, "fullyIdle": true,
+				"transcriptPath": path, "finalModelOutput": "fixture " + scenario}
+			if scenario == "interrupt" {
+				body["terminationReason"] = "USER_CANCELED"
+			}
+			encoded, err := json.Marshal(body)
+			if err != nil {
+				t.Fatal(err)
+			}
+			writeFile("stop-payload", string(encoded))
+			stage := "external-activity-alone-fallback-stop"
+			if scenario == "activity only" {
+				stage += "-only"
+			}
+			if out, diagnostic := call(stage); out != "{}" {
+				t.Fatalf("Stop output = %q [%s]", out, diagnostic)
+			}
+			if !direct {
+				waitPrivateHookCaptures(t, ctx, root)
+				waitForPrivateFake(t, ctx, func() (bool, error) {
+					logs, err := filepath.Glob(filepath.Join(root.Dir, "hook-flush-*.log"))
+					return len(logs) == 0, err
+				})
+			}
+			final := row("SELECT EXISTS(SELECT 1 FROM recent_responses WHERE text=?)", body["finalModelOutput"])
+			wantFinal := "1"
+			if scenario == "activity only" || scenario == "interrupt" || scenario == "selection drift" {
+				wantFinal = "0"
+			}
+			if final != wantFinal || row("SELECT EXISTS(SELECT 1 FROM recent_responses WHERE text='Never retained from usage')") != "0" {
+				t.Fatalf("unexpected retained finals: payload=%s, want %s", final, wantFinal)
+			}
+			source := row(`SELECT json_array(driver,session,locator,
+				json_extract(latest,'$.consumption.inputTokens'),json_extract(latest,'$.consumption.outputTokens'))
+				FROM consumption_sources WHERE identity_id=?`, binding.IdentityID)
+			wake := row(`SELECT json_array(ended_ms IS NOT NULL,measured,input_tokens,output_tokens)
+				FROM wake_turns WHERE identity_id=?`, binding.IdentityID)
+			after := row("SELECT sampled_at_ms FROM consumption_sources WHERE identity_id=?", binding.IdentityID)
+			var wantSample string
+			switch scenario {
+			case "baseline":
+				wantSample = fmt.Sprintf(`["agy",%q,%q,0,0]`, session, relative)
+			case "direct append":
+				wantSample = fmt.Sprintf(`["agy",%q,%q,8,2]`, session, relative)
+			case "no counters":
+				wantSample = fmt.Sprintf(`["agy",%q,%q,0,0]`, session, session+"/.system_generated/logs/counterless.jsonl")
+			case "unreadable":
+				wantSample = fmt.Sprintf(`["agy",%q,%q,null,null]`, session, session+"/.system_generated/logs/missing.jsonl")
+			}
+			if wantSample != "" {
+				if source != wantSample || before == after {
+					t.Fatalf("sample %s, want %s with a new timestamp (%s -> %s)", source, wantSample, before, after)
+				}
+			} else if before != after {
+				t.Fatalf("refused usage advanced sample: %s -> %s", before, after)
+			}
+			wantWake := "[1,0,8,2]"
+			if scenario == "baseline" {
+				wantWake = "[1,0,0,0]"
+			} else if scenario == "activity only" || scenario == "selection drift" {
+				wantWake = "[0,0,null,null]"
+			}
+			if wake != wantWake {
+				t.Fatalf("wake settlement: %s, want %s", wake, wantWake)
+			}
+			fmt.Fprintf(&evidence, "%s: %s %s %s\n", scenario, final, source, wake)
 		})
 	}
 	return evidence.String()
