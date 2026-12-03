@@ -455,13 +455,30 @@ func decodeNativeCLIArchive(metadata NativeUpgradeMetadata, compressed []byte) (
 	if err != nil {
 		return nil, err
 	}
-	root, ok := strings.CutSuffix(metadata.ArchiveName, ".tar.gz")
+	return decodeNativeCLIEntries(metadata.ArchiveName, assets, compressed)
+}
+
+// DecodeOfflineNativeCLIArchive verifies the declared CLI inventory and checksum
+// before decoding its entries. The caller owns bounded reads and manifest selection.
+func DecodeOfflineNativeCLIArchive(name, digest string, manifest, compressed []byte) (map[string][]byte, error) {
+	assets, err := nativeArchiveInventory(manifest, name)
+	if err != nil {
+		return nil, err
+	}
+	if fmt.Sprintf("%x", sha256.Sum256(compressed)) != digest {
+		return nil, errors.New("Native archive checksum mismatch.")
+	}
+	return decodeNativeCLIEntries(name, assets, compressed)
+}
+
+func decodeNativeCLIEntries(archiveName string, assets []string, compressed []byte) (map[string][]byte, error) {
+	root, ok := strings.CutSuffix(archiveName, ".tar.gz")
 	if !ok || root == "" {
 		return nil, errors.New("Invalid native archive filename.")
 	}
 	files := make(map[string][]byte, len(assets))
 	sawRoot := false
-	err = WalkNativeArchive(compressed, func(header *tar.Header, reader io.Reader) error {
+	err := WalkNativeArchive(compressed, func(header *tar.Header, reader io.Reader) error {
 		if header.Typeflag == tar.TypeDir && header.Name == root+"/" {
 			if sawRoot {
 				return errors.New("Duplicate native archive directory.")

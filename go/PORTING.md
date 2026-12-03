@@ -3290,6 +3290,15 @@ remove or keep (lead final gap review).
 - [ ] `CLI-48d`. Native offline `__native-install` arguments and dispatch.
   Port the archive/manifest/prefix/channel/product and pin/unpin path over
   the verified offline adapters. Preserve trial refusal and private fixtures.
+  The read-only CLI verifier follows `native_install/artifact.rs::acquire_product`
+  and shares the bounded local manifest reader and CLI archive inventory.
+  `TestOfflineCLIArchiveAdmissionMatchesNative` uses private synthetic files.
+  Build the optional `testdata/offline_cli_native.rs` peer with the Rust
+  compiler that built the native target, using `rustc --edition=2024`,
+  `-L dependency=<native-deps>` and the matching `--extern tmt_adapters`
+  and `--extern tmt_core` rlibs. Set `TMT_GO_OFFLINE_CLI_ORACLE` to the
+  resulting binary. The peer aborts at native's first post-acquisition
+  checkpoint and verifies that no installation prefix was created.
 - [ ] `CLI-48e`. Guided setup without a provider operand. Port native
   `setup_command/guided.rs` provider and official extension selection and
   the single consented application. Explicit setup and `--status` are shipped.

@@ -40,6 +40,37 @@ type extensionArchiveInventory struct {
 	hosted   bool
 }
 
+type localCLIArchive struct {
+	name, target, version, digest string
+	files                         map[string][]byte
+}
+
+// verifyLocalCLIArchive mirrors acquire_product for the CLI. The artifact's
+// own checksum verifies its bytes without establishing publisher provenance.
+func verifyLocalCLIArchive(manifest, archive, target string) (localCLIArchive, error) {
+	metadata, err := readLocalExtensionInput(manifest, extensionManifestLimit)
+	if err != nil {
+		return localCLIArchive{}, err
+	}
+	name := filepath.Base(archive)
+	if !validExtensionArchiveName(name) {
+		return localCLIArchive{}, errors.New("Invalid native archive filename.")
+	}
+	version, digest, _, err := localNativeArchiveMetadata(metadata, "tmt-cli", name, target)
+	if err != nil {
+		return localCLIArchive{}, err
+	}
+	compressed, err := readLocalExtensionInput(archive, extensionArchiveLimit)
+	if err != nil {
+		return localCLIArchive{}, err
+	}
+	files, err := release.DecodeOfflineNativeCLIArchive(name, digest, metadata, compressed)
+	if err != nil {
+		return localCLIArchive{}, err
+	}
+	return localCLIArchive{name: name, target: target, version: version, digest: digest, files: files}, nil
+}
+
 // verifyLocalExtensionArchive maps native_install/artifact.rs::acquire_product.
 // It returns verified in-memory bytes. Local manifest checksums do not confer
 // publisher provenance or permission to write to the install prefix.
@@ -57,7 +88,7 @@ func verifyLocalExtensionArchive(product, manifest, archive, target string) (loc
 		return result, errors.New("Invalid native archive filename.")
 	}
 	binary := "tmt-" + product
-	version, digest, assets, err := localExtensionArchiveMetadata(metadata, binary, name, target)
+	version, digest, assets, err := localNativeArchiveMetadata(metadata, binary, name, target)
 	if err != nil {
 		return result, err
 	}
@@ -158,7 +189,7 @@ func verifyPublishedExtensionArchive(product string, evidence release.NativeRele
 	if !validExtensionArchiveName(evidence.ArchiveName) {
 		return localExtensionArchive{}, errors.New("Invalid native archive filename.")
 	}
-	version, digest, assets, err := localExtensionArchiveMetadata(manifest, binary, evidence.ArchiveName, evidence.Target)
+	version, digest, assets, err := localNativeArchiveMetadata(manifest, binary, evidence.ArchiveName, evidence.Target)
 	if err != nil {
 		return localExtensionArchive{}, err
 	}
@@ -195,7 +226,7 @@ func archiveAlphanumeric(b byte) bool {
 	return b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z' || b >= '0' && b <= '9'
 }
 
-func localExtensionArchiveMetadata(body []byte, binary, name, target string) (string, string, jsontext.Value, error) {
+func localNativeArchiveMetadata(body []byte, packageName, name, target string) (string, string, jsontext.Value, error) {
 	var manifest struct {
 		Artifacts map[string]jsontext.Value `json:"artifacts"`
 		Releases  jsontext.Value            `json:"releases"`
@@ -238,7 +269,7 @@ func localExtensionArchiveMetadata(body []byte, binary, name, target string) (st
 			app, version = row.AppName, row.AppVersion
 		}
 	}
-	if matches != 1 || extensionReceiptText(app) != binary {
+	if matches != 1 || extensionReceiptText(app) != packageName {
 		return "", "", nil, errors.New("Native archive must belong to exactly one TMT release.")
 	}
 	if version.Kind() != '"' {
