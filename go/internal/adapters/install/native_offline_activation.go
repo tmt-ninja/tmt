@@ -97,17 +97,15 @@ func activateOfflineCLI(ctx context.Context, requested string, candidate localCL
 	}
 	selected := current
 	confirmFormer := func() error { return nil }
-	moving := false
+	var formerDirectory, formerLock *os.File
+	formerPath := filepath.Join(lib.Name(), "tmux-team")
 	if _, err := lib.Lstat("tmux-team"); err == nil {
-		if current != nil {
-			return report, errors.New("Offline installation with both current and former layouts is not yet ported.")
-		}
 		former, err := openNativeChildDirectory(lib, "tmux-team", 0)
 		if err != nil {
 			return report, err
 		}
 		defer former.Close()
-		formerDirectory, err := former.Open(".")
+		formerDirectory, err = former.Open(".")
 		if err != nil {
 			return report, err
 		}
@@ -115,7 +113,7 @@ func activateOfflineCLI(ctx context.Context, requested string, candidate localCL
 		if err := confirmNativeDirectory(formerDirectory, former.Name()); err != nil {
 			return report, err
 		}
-		formerLock, err := openNativeInstallLock(formerDirectory)
+		formerLock, err = openNativeInstallLock(formerDirectory)
 		if err != nil {
 			return report, err
 		}
@@ -124,11 +122,12 @@ func activateOfflineCLI(ctx context.Context, requested string, candidate localCL
 		if err != nil {
 			return report, err
 		}
-		if observed == nil {
-			return report, errors.New("The former installation has no current release.")
+		if selected == nil {
+			if observed == nil {
+				return report, errors.New("The former installation has no current release.")
+			}
+			selected = &observed.receipt
 		}
-		selected = &observed.receipt
-		moving = true
 		confirmFormer = func() error {
 			if err := confirmNativeDirectory(formerDirectory, former.Name()); err != nil {
 				return err
@@ -145,7 +144,8 @@ func activateOfflineCLI(ctx context.Context, requested string, candidate localCL
 	} else if !errors.Is(err, fs.ErrNotExist) {
 		return report, err
 	}
-	if err := offlineCLICommandLinks(bin, current != nil, moving, false); err != nil {
+	hasFormer := formerLock != nil
+	if err := offlineCLICommandLinks(bin, current != nil, hasFormer, false); err != nil {
 		return report, err
 	}
 	var currentState *release.NativeInstalledVersion
@@ -179,13 +179,16 @@ func activateOfflineCLI(ctx context.Context, requested string, candidate localCL
 	}
 	report = OfflineCLIInstallation{Executable: filepath.Join(bin.Name(), "tmt"), Version: candidate.version}
 	finalize := func() error {
-		if err := offlineCLICommandLinks(bin, true, moving, false); err != nil {
+		if err := offlineCLICommandLinks(bin, true, hasFormer, false); err != nil {
 			return err
 		}
-		return offlineCLICommandLinks(bin, true, moving, true)
+		return offlineCLICommandLinks(bin, true, hasFormer, true)
 	}
 	if current != nil && next == *currentState {
 		if err := ctx.Err(); err != nil {
+			return report, err
+		}
+		if err := confirmFormer(); err != nil {
 			return report, err
 		}
 		return report, finalize()
@@ -206,7 +209,7 @@ func activateOfflineCLI(ctx context.Context, requested string, candidate localCL
 		if err := confirmFormer(); err != nil {
 			return err
 		}
-		return offlineCLICommandLinks(bin, current != nil, moving, false)
+		return offlineCLICommandLinks(bin, current != nil, hasFormer, false)
 	}
 	result, err := publishNativePayloadWithReceipt(ctx, root, directory, next, candidate.files, candidate.executable,
 		func(id string) (nativeInstallReceipt, error) {
@@ -222,6 +225,11 @@ func activateOfflineCLI(ctx context.Context, requested string, candidate localCL
 			}, err
 		}, nil, confirm, finalize, retention)
 	report.Changed = result.Changed
+	if err == nil && result.Changed && current != nil && hasFormer {
+		_ = formerLock.Close()
+		id := filepath.Base(filepath.Dir(result.ActiveExecutable))
+		_ = retireNativeFormerLayout(root, prefix.Name(), formerPath, id, formerDirectory, retention.verify)
+	}
 	return report, err
 }
 
@@ -283,7 +291,7 @@ func readOfflineCLICurrent(root, releases *os.Root, prefix string) (*nativeInsta
 	return &receipt, nil
 }
 
-func offlineCLICommandLinks(bin *os.Root, hasCurrent, moving, repair bool) error {
+func offlineCLICommandLinks(bin *os.Root, hasCurrent, hasFormer, repair bool) error {
 	target := nativeManagedLinkTarget()
 	for _, name := range []string{"tmt", "tmux-team"} {
 		link, err := bin.Readlink(name)
@@ -299,7 +307,7 @@ func offlineCLICommandLinks(bin *os.Root, hasCurrent, moving, repair bool) error
 				}
 			}
 		case err == nil && hasCurrent && link == target:
-		case err == nil && moving && link == nativeFormerLinkTarget():
+		case err == nil && hasFormer && link == nativeFormerLinkTarget():
 			if repair {
 				if err := retargetNativeMoveLink(bin, name); err != nil {
 					return err

@@ -61,12 +61,39 @@ func TestOfflineCLIActivationMatchesNative(t *testing.T) {
 				}
 			}
 			prefix := filepath.Join(world, implementation)
+			fakeHome := filepath.Join(world, implementation+"-home")
+			if err := os.Mkdir(fakeHome, 0700); err != nil {
+				t.Fatal(err)
+			}
+			paths := map[string]string{
+				"HOME": fakeHome, "XDG_CONFIG_HOME": filepath.Join(fakeHome, ".config"),
+				"CLAUDE_CONFIG_DIR": filepath.Join(fakeHome, ".claude"), "CODEX_HOME": filepath.Join(fakeHome, ".codex"),
+				"TMT_HOME": filepath.Join(fakeHome, "core"), "TMT_GO_HOME": filepath.Join(fakeHome, "go-core"),
+			}
+			var env []string
+			for key, value := range paths {
+				env = append(env, key+"="+value)
+			}
+			providers, _ := providerGuidanceTargets(fakeHome, world, func(key string) string { return paths[key] })
+			var settings []string
+			for _, provider := range providers {
+				if provider.settings == "" {
+					continue
+				}
+				path, err := resolveExistingAncestors(provider.settings)
+				if err != nil || !containsPath(fakeHome, path) {
+					t.Fatalf("native retirement settings escaped the fake home: %q (%v)", path, err)
+				}
+				settings = append(settings, path)
+			}
+			if len(settings) != 3 {
+				t.Fatalf("native hook settings inventory changed: %v", settings)
+			}
 			run := func(args []string) ports.Bounded {
 				t.Helper()
 				result, err := clitest.RunSpec(t.Context(), ports.ProcessSpec{
 					Path: command, Args: args, Dir: world, Timeout: 15 * time.Second, MaxOut: 16 << 10,
-					Env: []string{"HOME=" + filepath.Join(world, "home"), "XDG_CONFIG_HOME=" + filepath.Join(world, "xdg"),
-						"TMT_HOME=" + filepath.Join(world, "core"), "TMT_GO_HOME=" + filepath.Join(world, "go-core")},
+					Env: env,
 				})
 				if err != nil || result.Truncated {
 					t.Fatalf("%s invocation: %v (truncated=%v)", implementation, err, result.Truncated)
@@ -212,23 +239,9 @@ func TestOfflineCLIActivationMatchesNative(t *testing.T) {
 					if report, err := invokeAt(prefix, baseArchive, baseManifest, false, false); err != nil || !report.Changed {
 						t.Fatalf("seed former fixture: %+v (%v)", report, err)
 					}
-					current := filepath.Join(prefix, "lib", "tmt")
-					former := filepath.Join(prefix, "lib", "tmux-team")
-					if err := os.Rename(current, former); err != nil {
-						t.Fatal(err)
-					}
-					for _, name := range []string{"tmt", "tmux-team"} {
-						link := filepath.Join(prefix, "bin", name)
-						if err := os.Remove(link); err != nil {
-							t.Fatal(err)
-						}
-						linkTarget := nativeFormerLinkTarget()
-						if tc.name == "foreign-link" && name == "tmux-team" {
-							linkTarget = "../foreign"
-						}
-						if err := os.Symlink(linkTarget, link); err != nil {
-							t.Fatal(err)
-						}
+					current, former := putOfflineCLIInFormerLayout(t, prefix)
+					if tc.name == "foreign-link" {
+						replaceOfflineTestLink(t, filepath.Join(prefix, "bin", "tmux-team"), "../foreign")
 					}
 					var malformed string
 					switch tc.name {
@@ -315,7 +328,109 @@ func TestOfflineCLIActivationMatchesNative(t *testing.T) {
 					}
 				})
 			}
+			for _, tc := range []struct {
+				name       string
+				referenced bool
+			}{{"unreferenced", false}, {"settings-reference", true}, {"malformed-former", false}} {
+				t.Run("after-move/"+tc.name, func(t *testing.T) {
+					prefix := filepath.Join(world, implementation+"-moved-"+tc.name)
+					if report, err := invokeAt(prefix, baseArchive, baseManifest, false, false); err != nil || !report.Changed {
+						t.Fatalf("seed former fixture: %+v (%v)", report, err)
+					}
+					current, former := putOfflineCLIInFormerLayout(t, prefix)
+					if report, err := invokeAt(prefix, baseArchive, baseManifest, false, false); err != nil || !report.Changed {
+						t.Fatalf("first move: %+v (%v)", report, err)
+					}
+					if tc.name == "malformed-former" {
+						replaceOfflineTestLink(t, filepath.Join(former, "current"), "releases/not-owned")
+					}
+					beforeFormer := snapshotExtensionPrefix(t, former)
+					beforeReplay, err := os.Readlink(filepath.Join(current, "current"))
+					if err != nil {
+						t.Fatal(err)
+					}
+					if tc.name == "malformed-former" {
+						if report, err := invokeAt(prefix, newArchive, newManifest, false, false); err == nil || report.Changed {
+							t.Fatalf("changed activation with a malformed former pointer: %+v (%v)", report, err)
+						}
+						if after, err := os.Readlink(filepath.Join(current, "current")); err != nil || after != beforeReplay {
+							t.Fatalf("refused publication changed current to %q (%v)", after, err)
+						}
+						if after := snapshotExtensionPrefix(t, former); !reflect.DeepEqual(beforeFormer, after) {
+							t.Fatal("refused publication changed the malformed former layout")
+						}
+						return
+					}
+					link := filepath.Join(prefix, "bin", "tmux-team")
+					replaceOfflineTestLink(t, link, nativeFormerLinkTarget())
+					replay, err := invokeAt(prefix, baseArchive, baseManifest, false, false)
+					if err != nil || replay.Changed {
+						t.Fatalf("already-moved replay: %+v (%v)", replay, err)
+					}
+					if got, err := os.Readlink(link); err != nil || got != nativeManagedLinkTarget() {
+						t.Fatalf("repaired exact former command link = %q (%v)", got, err)
+					}
+					if after, err := os.Readlink(filepath.Join(current, "current")); err != nil || after != beforeReplay {
+						t.Fatalf("replay changed current to %q (%v)", after, err)
+					}
+					if after := snapshotExtensionPrefix(t, former); !reflect.DeepEqual(beforeFormer, after) {
+						t.Fatal("replay changed the rollback layout")
+					}
+					setting := settings[0]
+					if tc.referenced {
+						writeIntegrationFixture(t, setting, []byte(former))
+						t.Cleanup(func() {
+							if err := os.Remove(setting); err != nil {
+								t.Error(err)
+							}
+						})
+					}
+					report, err := invokeAt(prefix, newArchive, newManifest, false, false)
+					if err != nil || !report.Changed || report.Version != "1.2.4" {
+						t.Fatalf("already-moved publication: %+v (%v)", report, err)
+					}
+					if got, err := os.Readlink(filepath.Join(current, "current")); err != nil || got == beforeReplay {
+						t.Fatalf("successor current = %q (%v)", got, err)
+					}
+					if _, err := os.Stat(filepath.Join(current, beforeReplay, "tmt")); err != nil {
+						t.Fatalf("successor discarded its current-layout predecessor: %v", err)
+					}
+					if tc.referenced {
+						if after := snapshotExtensionPrefix(t, former); !reflect.DeepEqual(beforeFormer, after) {
+							t.Fatal("a provider settings reference did not preserve the rollback layout")
+						}
+						if contents, err := os.ReadFile(setting); err != nil || string(contents) != former {
+							t.Fatalf("retirement changed the fake settings file: %q (%v)", contents, err)
+						}
+					} else if _, err := os.Lstat(former); !os.IsNotExist(err) {
+						t.Fatalf("unreferenced former namespace survived: %v", err)
+					}
+				})
+			}
 		})
+	}
+}
+
+func putOfflineCLIInFormerLayout(t *testing.T, prefix string) (current, former string) {
+	t.Helper()
+	current = filepath.Join(prefix, "lib", "tmt")
+	former = filepath.Join(prefix, "lib", "tmux-team")
+	if err := os.Rename(current, former); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"tmt", "tmux-team"} {
+		replaceOfflineTestLink(t, filepath.Join(prefix, "bin", name), nativeFormerLinkTarget())
+	}
+	return current, former
+}
+
+func replaceOfflineTestLink(t *testing.T, path, target string) {
+	t.Helper()
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, path); err != nil {
+		t.Fatal(err)
 	}
 }
 

@@ -3287,9 +3287,10 @@ remove or keep (lead final gap review).
   Complete the preparation proof, authenticated target and latest-alpha
   evidence, compiled/manifest schema agreement, local schema fencing and
   published transition from a PR receipt. This also unblocks CLI-41a.
-- [ ] `CLI-48d`. Native offline `__native-install` arguments and dispatch.
-  Port the archive/manifest/prefix/channel/product and pin/unpin path over
-  the verified offline adapters. Preserve trial refusal and private fixtures.
+- [x] `CLI-48d`. Native offline `__native-install` arguments and dispatch.
+  The merged entry handles archive/manifest/prefix/channel/product and
+  pin/unpin over the verified offline adapters. Trial refuses before opening
+  inputs. PR admission and legacy handoff protocols remain separate slices.
   The read-only CLI verifier follows `native_install/artifact.rs::acquire_product`
   and shares the bounded local manifest reader and CLI archive inventory.
   `TestOfflineCLIArchiveAdmissionMatchesNative` uses private synthetic files.
@@ -3314,7 +3315,13 @@ remove or keep (lead final gap review).
   `TestOfflineExtensionProductsMatchNative` pairs first install, missing-link
   replay, and reports for Remote, Colab and Digest, including Colab's hosted
   tree. Direct installation does not invoke the normal extension verifiers
-  or publish skills into the user's home. Already-moved CLI prefixes remain open.
+  or publish skills into the user's home.
+  An already-moved CLI replay preserves the former tree and repairs only
+  exact owned command links. Changed publication with a current-layout
+  predecessor reuses the CLI-48j retirement helper after releasing the
+  former lock. The private pair checks retirement when unreferenced,
+  retention on a fake provider settings reference, and refusal of a
+  malformed former pointer before publication.
 - [ ] `CLI-48e`. Guided setup without a provider operand. Port native
   `setup_command/guided.rs` provider and official extension selection and
   the single consented application. Explicit setup and `--status` are shipped.
