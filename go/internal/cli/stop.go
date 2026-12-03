@@ -25,6 +25,8 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 )
 
+const stopNoRememberedSession = "The member has no recorded agent session, so its process cannot be proven; no agent was stopped."
+
 type stopIdentity struct {
 	ID   core.IdentityID `json:"id"`
 	Name core.Name       `json:"name"`
@@ -90,6 +92,7 @@ func (app application) runStop(ctx context.Context, root home.Root, inv invocati
 	selector := inv.operands[0]
 	var identity *core.Identity
 	var binding *core.Binding
+	var remembered bool
 	err := app.store.Read(ctx, func(tx ports.StoreTx) error {
 		var err error
 		identity, err = core.ResolveIdentity(tx.Identities(), selector)
@@ -97,6 +100,11 @@ func (app application) runStop(ctx context.Context, root home.Root, inv invocati
 			return err
 		}
 		binding, err = tx.Bindings().FindByIdentity(identity.ID)
+		if err != nil || binding == nil {
+			return err
+		}
+		resume, err := tx.Bindings().ReadResume(identity.ID)
+		remembered = resume != nil && resume.Selected != nil
 		return err
 	})
 	if err != nil {
@@ -104,6 +112,9 @@ func (app application) runStop(ctx context.Context, root home.Root, inv invocati
 	}
 	if identity == nil {
 		return identityMissing(selector)
+	}
+	if binding != nil && !remembered {
+		return bindingFailure("RESUME_UNAVAILABLE", stopNoRememberedSession, 1)
 	}
 	report = app.stopWithAuxiliaryCleanup(ctx, root, inv.has("close"), *identity, binding, nil)
 	if ended, ok := report.(stopReport); ok && ended.Pane == "kept" {
@@ -331,7 +342,7 @@ func (app application) finishStop(ctx context.Context, closePane bool, stopped s
 		return stopped
 	}
 	if binding.Session.Runtime == nil || binding.Session.LaunchOwner == nil {
-		return bindingFailure("RESUME_UNAVAILABLE", "The member has no recorded agent session, so its process cannot be proven; no agent was stopped.", 1)
+		return bindingFailure("RESUME_UNAVAILABLE", stopNoRememberedSession, 1)
 	}
 	if app.tmux == nil || binding.Server.Host != "tmux" {
 		return stopped.withKeptPane("its host cannot close a pane")

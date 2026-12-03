@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"strconv"
 	"strings"
 	"testing"
@@ -15,6 +16,8 @@ import (
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
+	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
@@ -57,7 +60,7 @@ func TestRunPlainProgramMatchesNative(t *testing.T) {
 	if native := os.Getenv("TMT_GO_PARITY_NATIVE"); flavor.NativeCompatible && native != "" {
 		runtimes = append(runtimes, runtimeCase{"native", native, "TMT_HOME"})
 	}
-	modes := []string{"plain", "basic-path", "basic-abs", "replace", "exited", "stopped", "model"}
+	modes := []string{"plain", "basic-path", "basic-abs", "replace", "exited", "stopped", "model", "recorded-ended"}
 	results := map[string]map[string]string{}
 	for _, rt := range runtimes {
 		results[rt.name] = map[string]string{}
@@ -77,6 +80,7 @@ func TestRunPlainProgramMatchesNative(t *testing.T) {
 		"stopped":    {"run=4 ", "final=ended/ended/"},
 		"model": {"run=1 ", "--model and --effort need a known agent whose driver can apply them; pass other flags after the command instead. No agent was launched",
 			"final=none"},
+		"recorded-ended": {"stop=already_ended"},
 	}
 	for mode, parts := range want {
 		for _, part := range parts {
@@ -136,6 +140,7 @@ replace)
   "$1" run --save Worker claude 2> "$2.pre.err"; printf '%s\n' "$?" > "$2.pre"
   "$1" run Worker "$W/waiter" "$2.p" 2> "$2.err" ;;
 exited) "$1" run Worker /usr/bin/true 2> "$2.err" ;;
+recorded-ended) "$1" run --save Worker claude 2> "$2.err" ;;
 stopped) "$1" run Worker /bin/sh -c 'kill -STOP $$; exit 4' 2> "$2.err" ;;
 model) "$1" run --model m Worker /usr/bin/true 2> "$2.err" ;;
 esac
@@ -163,11 +168,34 @@ IFS= read -r keep
 			}
 		}
 	}
-	if mode == "replace" {
+	if mode == "replace" || mode == "recorded-ended" {
 		poll("claude ready", func() bool { return exists(filepath.Join(claudeDir, "ready")) })
+		if mode == "recorded-ended" {
+			server.Run("send-keys", "-t", pane.PaneID, "-l", "startup")
+			server.Run("send-keys", "-t", pane.PaneID, "Enter")
+			poll("claude startup completed", func() bool { return exists(filepath.Join(claudeDir, "startup")) })
+			if readPlainStopSnapshot(t, ctx, root).resume.Selected == nil {
+				t.Fatal("Claude startup did not record the private agent session")
+			}
+		}
 		server.Run("send-keys", "-t", pane.PaneID, "-l", "exit")
 		server.Run("send-keys", "-t", pane.PaneID, "Enter")
-		poll("claude exit", func() bool { return exists(steps + ".pre") })
+		if mode == "replace" {
+			poll("claude exit", func() bool { return exists(steps + ".pre") })
+		}
+	}
+	run := func(args ...string) ports.Bounded {
+		t.Helper()
+		out, err := clitest.RunSpec(ctx, ports.ProcessSpec{
+			Path: executable, Args: args, Dir: world, Env: env, Timeout: 8 * time.Second, MaxOut: 16 << 10,
+		})
+		if err != nil || out.Truncated {
+			t.Fatalf("%v: exit %d, %q %q (%v)", args, out.ExitCode, out.Stdout, out.Stderr, err)
+		}
+		return out
+	}
+	panePID := func() string {
+		return strings.TrimSpace(server.Run("display-message", "-p", "-t", pane.PaneID, "#{pane_pid}"))
 	}
 	during := ""
 	switch mode {
@@ -177,6 +205,13 @@ IFS= read -r keep
 			during = plainSessionRow(t, ctx, root)
 			return strings.HasPrefix(during, "running/")
 		})
+		if mode == "plain" {
+			assertPlainStopRefusal(t, ctx, root, "running", run, panePID)
+			if out := run("identity", "create", "Detached", "--json"); out.ExitCode != 0 {
+				t.Fatalf("create unbound control: %d %q %q", out.ExitCode, out.Stdout, out.Stderr)
+			}
+			assertPlainStopOutcome(t, run("stop", "Detached", "--close", "--json"), "not_running", "none")
+		}
 		if err := os.WriteFile(waiter+".go", nil, 0o600); err != nil {
 			t.Fatal(err)
 		}
@@ -198,6 +233,17 @@ IFS= read -r keep
 	}
 	poll("run exit", func() bool { return exists(steps + ".out") })
 	final := plainSessionRow(t, ctx, root)
+	if mode == "exited" {
+		assertPlainStopRefusal(t, ctx, root, "ended", run, panePID)
+	}
+	if mode == "recorded-ended" {
+		before := panePID()
+		assertPlainStopOutcome(t, run("stop", "Worker", "--json"), "already_ended", "")
+		if before == "" || panePID() != before {
+			t.Fatal("stopping the recorded ended agent changed its pane")
+		}
+		return "stop=already_ended"
+	}
 	status, _ := os.ReadFile(steps + ".out")
 	stderr, _ := os.ReadFile(steps + ".err")
 	text := strings.Join(strings.Fields(string(stderr)), " ")
@@ -215,6 +261,87 @@ IFS= read -r keep
 		outcome += " during=" + during
 	}
 	return outcome + " final=" + final + " preset=" + plainPreset(t, ctx, root, world, bin)
+}
+
+type plainStopSnapshot struct {
+	resume        *core.ResumeSnapshot
+	cursor, usage uint64
+}
+
+func readPlainStopSnapshot(t *testing.T, ctx context.Context, root home.Root) plainStopSnapshot {
+	t.Helper()
+	store, err := storage.Open(ctx, root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	var snapshot plainStopSnapshot
+	err = store.Read(ctx, func(tx ports.StoreTx) error {
+		identity, err := core.ResolveIdentity(tx.Identities(), "Worker")
+		if err != nil || identity == nil {
+			return err
+		}
+		snapshot.resume, err = tx.Bindings().ReadResume(identity.ID)
+		return err
+	})
+	if err != nil || snapshot.resume == nil || snapshot.resume.PriorBinding == nil {
+		t.Fatalf("read private stop evidence: %+v (%v)", snapshot, err)
+	}
+	snapshot.cursor, snapshot.usage, err = store.ReadChangeCursors(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return snapshot
+}
+
+func assertPlainStopRefusal(t *testing.T, ctx context.Context, root home.Root, state string,
+	run func(...string) ports.Bounded, panePID func() string) {
+	t.Helper()
+	const want = "The member has no recorded agent session, so its process cannot be proven; no agent was stopped."
+	before := readPlainStopSnapshot(t, ctx, root)
+	session := before.resume.PriorBinding.Session
+	pane := panePID()
+	if before.resume.Selected != nil || session.RuntimeState != state || pane == "" {
+		t.Fatalf("private plain stop precondition: state %q, pane %q, selection %+v", session.RuntimeState, pane, before.resume.Selected)
+	}
+	for _, options := range [][]string{nil, {"--close"}} {
+		args := append([]string{"stop", "Worker"}, options...)
+		out := run(append(args, "--json")...)
+		var report struct {
+			Error struct{ Code, Message string }
+		}
+		if out.ExitCode != 1 || len(out.Stderr) != 0 || json.Unmarshal(out.Stdout, &report) != nil ||
+			report.Error.Code != "RESUME_UNAVAILABLE" || report.Error.Message != want {
+			t.Fatalf("%v JSON: exit %d, %q %q", args, out.ExitCode, out.Stdout, out.Stderr)
+		}
+		human := run(args...)
+		if human.ExitCode != 1 || len(human.Stdout) != 0 ||
+			string(human.Stderr) != "error: "+strings.TrimSuffix(want, ".")+"\n" {
+			t.Fatalf("%v human: exit %d, %q %q", args, human.ExitCode, human.Stdout, human.Stderr)
+		}
+	}
+	if after := readPlainStopSnapshot(t, ctx, root); !reflect.DeepEqual(before, after) || panePID() != pane {
+		t.Fatal("plain stop refusal changed the stored snapshot, a change cursor, or the pane")
+	}
+	if state == "running" {
+		if session.Runtime == nil {
+			t.Fatal("running fixture has no recorded process")
+		}
+		expected := runtime.Incarnation{PID: int(session.Runtime.PID), Start: session.Runtime.StartIdentity}
+		observed, err := (runtime.Observer{Process: process.Runner{}}).Observe(ctx, expected.PID)
+		if err != nil || observed.Match(expected) != runtime.Alive {
+			t.Fatalf("plain stop refusal changed the running process: %+v (%v)", observed, err)
+		}
+	}
+}
+
+func assertPlainStopOutcome(t *testing.T, out ports.Bounded, outcome, pane string) {
+	t.Helper()
+	var result stopReport
+	if out.ExitCode != 0 || len(out.Stderr) != 0 || json.Unmarshal(out.Stdout, &result) != nil ||
+		result.Outcome != outcome || result.Pane != pane {
+		t.Fatalf("stop control: exit %d, %q %q, want outcome %s pane %q", out.ExitCode, out.Stdout, out.Stderr, outcome, pane)
+	}
 }
 
 // plainSessionRow is the binding session: state/transition/plain/owned,
