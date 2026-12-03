@@ -21,6 +21,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/tmux"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
@@ -2071,7 +2073,22 @@ func TestWorkspaceCapturePreviewsCurrentDurableResumeStateWithoutChangingLayoutS
 			Sessions []map[string]any
 			Panes    []map[string]any
 		}
-		w.requireOK(w.runJSON(restoreRun{outside: true}, &result, "workspace", "show", "--socket", w.socket), "show")
+		show := w.runJSON(restoreRun{outside: true}, &result, "workspace", "show", "--socket", w.socket)
+		defer func() {
+			if !t.Failed() {
+				return
+			}
+			t.Logf("original workspace show stderr: %q", show.Stderr)
+			w.logTrace(trace)
+			if w.rt.name == "go" {
+				ctx, cancel := context.WithTimeout(w.ctx, CaptureBudget)
+				defer cancel()
+				client := tmux.Client{Path: filepath.Join(w.wrapperDir, "tmux"), Process: process.Runner{}}
+				names, err := client.WorkspaceSessionNames(ctx, w.socket)
+				t.Logf("post-failure WorkspaceSessionNames: names=%q error=%v", names, err)
+			}
+		}()
+		w.requireOK(show, "show")
 		jsonEqual(t, "preview snapshot", result.Snapshot, synthetic)
 		var wantSessions []any
 		for _, session := range asMaps(original["sessions"]) {
