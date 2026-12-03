@@ -40,12 +40,10 @@ pub(super) fn activity_charted(band: ratatui::layout::Rect) -> bool {
 pub(super) fn paint_activity_summary(
     frame: &mut ratatui::Frame,
     app: &App,
-    area: ratatui::layout::Rect,
-) -> ratatui::layout::Rect {
-    let [band, budgets, body] = activity_bands(app, area);
-    summary::paint(frame, app, band);
-    allowance::paint_budgets(frame, app, budgets);
-    body
+    layout: &super::activity_tab::Layout,
+) {
+    summary::paint(frame, app, layout.band);
+    allowance::paint_budgets(frame, app, layout.budgets);
 }
 
 pub(super) fn paint_activity_agents(

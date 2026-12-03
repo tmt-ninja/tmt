@@ -404,8 +404,11 @@ pub(super) fn model(app: &App) -> KeyHelp {
     ]));
     sections.push(section("activity-tab", "Activity tab", &[
         ("chart", "TOK used plus estimated saved input; Per bar combines whole hourly (1d) or daily (7d/30d) buckets. No dollar bars or invented finer data."),
-        ("sections", "Tab and Shift+Tab move between chart, usage, Rules, effective settings, Talks and Jobs."),
-        ("rules", "Enter edits a plan, n makes a plan, and Space toggles it. Verify the preview before confirming. w opens Why. In Talks, r releases a held pair."),
+        ("areas", "Tab and Shift+Tab move between the chart, Agents, who can talk to whom, and the bottom deck; only drawn areas are reached. ↑↓, Home and End stop at the first and last row."),
+        ("context", "The panel under the matrix explains the selection: an agent's non-default settings and the rule that set each, a matrix cell, or a rule."),
+        ("agents", "h opens HELD, w opens Why, i shows the estimate basis."),
+        ("matrix", "✓ N can send (N this hour), ◷ N waits for a batch, ✕ blocked. s switches squad, Esc returns to the agent, a allows once, r releases a held pair."),
+        ("deck", "[ and ] switch Rules, Jobs and Owner. In Rules, Enter edits a rule, n makes one and Space toggles it; verify the preview before confirming. c opens Owner."),
     ]));
     sections.push(section("chat-delivery", "chat delivery", &[
         ("direct message", "A person's eligible message goes straight to the agent's pane. Core settles the oldest open request after delivery; capture hooks do not decide eligibility."),

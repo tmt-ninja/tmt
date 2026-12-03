@@ -268,7 +268,7 @@ fn an_explicit_digest_member_selection_uses_the_supplied_picker() {
     assert_eq!(app.shell.tab, crate::board::shell::OpsTab::Activity);
     assert_eq!(app.workspace.selected, selected);
     assert_eq!(app.workspace_rows().len(), 2);
-    app.orchestration.section = crate::board::orchestration::Section::Usage;
+    app.orchestration.section = crate::board::orchestration::Section::Agents;
     assert!(paint(&mut app, 160, 36).contains("Agents by TOK"));
     match press(&mut app, 'o') {
         Effect::Act(Request::DigestOpen(ask)) => {
@@ -1727,9 +1727,9 @@ fn activity_basis_remains_reachable_on_a_short_native_board() {
     let _no_commands = crate::runner::forbid_commands();
     let mut app = valued_board();
     press(&mut app, '2');
-    app.orchestration.section = crate::board::orchestration::Section::Usage;
+    app.orchestration.section = crate::board::orchestration::Section::Agents;
     paint(&mut app, 160, 24);
-    assert_eq!(press(&mut app, ']'), crate::board::app::Effect::None);
+    assert_eq!(press(&mut app, 'i'), crate::board::app::Effect::None);
     assert!(app.estimate_basis.is_some());
 }
 

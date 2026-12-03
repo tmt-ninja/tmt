@@ -140,15 +140,16 @@ fn overview_uses_one_public_read_for_every_table_and_inspector_fact() {
             app.orchestration.read(),
             Observation::Ready(Box::new(snapshot)),
         );
-        app.orchestration.section = super::Section::Jobs;
+        app.orchestration.section = super::Section::Deck;
+        app.orchestration.deck = super::DeckPage::Jobs;
         let painted = screen(&app);
-        assert!(painted.contains("Route matrix"), "{reason}");
+        assert!(painted.contains("Who can talk to whom"), "{reason}");
         assert!(
             painted.contains(&format!("✕ Could not read jobs · {reason}")),
             "{reason}"
         );
         assert!(painted.contains("Retry"), "{reason}");
-        assert_eq!(app.orchestration.focus(), super::Section::Jobs);
+        assert_eq!(app.orchestration.focus(), super::Section::Deck);
         app.key(ratatui::crossterm::event::KeyEvent::new(
             ratatui::crossterm::event::KeyCode::Char('n'),
             ratatui::crossterm::event::KeyModifiers::NONE,
@@ -355,14 +356,14 @@ fn held_rendering_does_no_core_io_and_never_fabricates_jobs_or_routes() {
         .iter()
         .map(|c| c.symbol())
         .collect::<String>();
-    assert!(text.contains("batch 30m"));
+    assert!(text.contains("batches of 30m"), "{text}");
     // Jobs arrive with their own section; nothing stands in for them meanwhile.
     assert!(!text.contains("Jobs"), "{text}");
     assert!(!text.contains("0 jobs"));
     // People read names, short times and where a value comes from, never identities or revisions.
     assert!(!text.contains("10000000-"), "{text}");
     assert!(!text.contains("revision"), "{text}");
-    assert!(text.contains("Route matrix"), "{text}");
+    assert!(text.contains("Who can talk to whom"), "{text}");
     let rows: Vec<String> = text
         .chars()
         .collect::<Vec<_>>()
@@ -524,7 +525,7 @@ fn activity_matrix_paints_core_verdicts_and_real_mouse_hits_without_reads() {
     let _commands = crate::runner::forbid_commands();
     for (scene, glyph) in [
         ("activity-matrix-restricted", "✕"),
-        ("activity-matrix-held", "◆"),
+        ("activity-matrix-held", "◷"),
     ] {
         let mut app = captures::route_case(scene, crate::look::Look::default(), 160);
         let (from, to) = super::route_matrix::selected(&app).unwrap();
@@ -537,8 +538,8 @@ fn activity_matrix_paints_core_verdicts_and_real_mouse_hits_without_reads() {
             .iter()
             .find_map(|(rect, control)| {
                 (matches!(control, super::Control::MatrixCell(_, _, None))
-                    && buffer[(rect.x + 2, rect.y)].symbol() == glyph)
-                    .then_some(*rect)
+                    && (rect.x..rect.right()).any(|x| buffer[(x, rect.y)].symbol() == glyph))
+                .then_some(*rect)
             })
             .unwrap();
         let opposite = app
@@ -551,10 +552,12 @@ fn activity_matrix_paints_core_verdicts_and_real_mouse_hits_without_reads() {
                 _ => None,
             })
             .unwrap();
-        assert_ne!(
-            buffer[(rect.x + 2, rect.y)].style(),
-            buffer[(opposite.x + 2, opposite.y)].style()
-        );
+        let glyph_at = |rect: ratatui::layout::Rect| {
+            (rect.x..rect.right())
+                .find(|&x| buffer[(x, rect.y)].symbol() != " ")
+                .map(|x| buffer[(x, rect.y)].style())
+        };
+        assert_ne!(glyph_at(rect), glyph_at(opposite));
         app.orchestration_mouse(MouseEvent {
             kind: MouseEventKind::Down(MouseButton::Left),
             column: opposite.x,
@@ -595,16 +598,22 @@ fn activity_keeps_selected_rules_visible_with_their_scopes_and_schedules() {
     for (name, look) in crate::board::home::tests::oracle::looks() {
         let app = captures::case("orchestration-plans", look);
         let buffer = paint(&app, 240, 50);
+        // The Rules rows are the last on screen; the context panel above names the rule too.
         let row = |label| {
             (0..buffer.area.height)
+                .rev()
                 .find_map(|y| find_in_row(&buffer, y, label).map(|x| (x, y)))
                 .unwrap_or_else(|| panic!("{name}: missing {label}"))
         };
+        let shown = lines_at(&app, 240, 50).join("\n");
+        assert!(
+            shown.contains("Shift B · Night · what this rule does"),
+            "{name}: the context explains the selected rule\n{shown}"
+        );
         assert_ne!(
             buffer[row("Shift B · Night")].style(),
             buffer[row("Quiet hours")].style()
         );
-        let shown = lines_at(&app, 240, 50).join("\n");
         for label in [
             "weekdays 22:00–06:00",
             "every day 22:00–08:00",
@@ -722,18 +731,6 @@ fn allow_once_previews_core_route_allow_until_the_slot_ends_and_only_for_a_block
     );
     assert!(screen(&app).contains("Why · night-1 "));
 
-    let mut traffic = captures::route_case("activity-matrix-traffic", look, 160);
-    let (from, to) = super::route_matrix::selected(&traffic).unwrap();
-    let pair_title = format!("Why · {} ⇄ {} · {}", from.name, to.name, to.name);
-    let recipient = to.identity_id.clone();
-    let Effect::Orchestration(Task {
-        step: Step::Why { identity_id, .. },
-    }) = traffic.key(key('w'))
-    else {
-        panic!("Traffic opens the recipient's decisions for the pair");
-    };
-    assert_eq!(identity_id, recipient);
-    assert!(screen(&traffic).contains(&pair_title));
     let mut app = captures::case("activity-why-resolved", crate::look::Look::default());
     // At the last row `↓` reads the page before, once; the dialog keeps the rows it has.
     app.orchestration
@@ -844,7 +841,8 @@ fn activity_footer_fits_help_and_shows_only_focused_controls() {
     assert_eq!(app.bindings()["r"].text, "release-held");
     assert!(footer(&app, 160).contains("a allow once"));
     app.orchestration.matrix.expanded = false;
-    app.orchestration.section = super::Section::Jobs;
+    app.orchestration.section = super::Section::Deck;
+    app.orchestration.deck = super::DeckPage::Jobs;
     let shown = footer(&app, 160);
     assert!(
         shown.contains("↑↓ job") && shown.contains("p pause") && shown.contains("? help"),
@@ -877,7 +875,8 @@ fn job_keys_confirm_pause_and_run_and_leave_a_tmt_orch_job_read_only() {
             .as_deref()
             .is_some_and(|n| n.contains("Tab to Jobs"))
     );
-    app.orchestration.section = super::Section::Jobs;
+    app.orchestration.section = super::Section::Deck;
+    app.orchestration.deck = super::DeckPage::Jobs;
     // The first job by next run: peer's ready j2. Pause confirms first, then sends exactly it.
     assert!(matches!(press(&mut app, Char('p')), Effect::None));
     assert_eq!(
@@ -976,11 +975,6 @@ fn activity_matrix_uses_one_limit_for_both_directions_and_keeps_header_navigatio
         app.orchestration_bound(Ui::ReleaseHeld),
         Some(Effect::Orchestration(_))
     ));
-    app.matrix_key(ratatui::crossterm::event::KeyEvent::new(
-        ratatui::crossterm::event::KeyCode::Char('t'),
-        ratatui::crossterm::event::KeyModifiers::NONE,
-    ));
-    assert!(app.orchestration.matrix.traffic);
     for _ in 0..3 {
         app.orchestration_bound(Ui::Fold);
     }
@@ -1218,7 +1212,6 @@ pub(in crate::board) mod captures {
         "activity-matrix-allow",
         "activity-matrix-granted",
         "activity-matrix-held",
-        "activity-matrix-traffic",
         "activity-matrix-layer",
         "activity-matrix-plan-preview",
         "activity-matrix-header",
@@ -1239,7 +1232,7 @@ pub(in crate::board) mod captures {
             route_matrix::{Header, MatrixScope},
         };
         let mut app = case("orchestration-loading", look);
-        app.orchestration.section = Section::Talks;
+        app.orchestration.section = Section::Matrix;
         app.orchestration.matrix.expanded = width < 200 || scene == "activity-matrix-large";
         if scene != "activity-matrix-loading" {
             let read = app.orchestration.read();
@@ -1277,7 +1270,6 @@ pub(in crate::board) mod captures {
             "activity-matrix-allow" => {
                 crate::status::with_now_ms(WED_23, || app.orchestration_control(Control::Allow));
             }
-            "activity-matrix-traffic" => app.orchestration.matrix.traffic = true,
             "activity-matrix-header" => app.orchestration.matrix.header = Some(Header::Recipient),
             "activity-matrix-digest-off" => {
                 app.labels = crate::labels::Supplied::from_document(
@@ -1360,6 +1352,75 @@ pub(in crate::board) mod captures {
     /// The Digest owner view: worker-3 (online in Agents) tunes Digest and suggests opening
     /// Shift B to everyone with a talk limit. Scenes: none chosen, the card, applied (the
     /// refreshed rules and night-1's effective settings show the change), and a stale plan.
+    /// The Agents fixture's night-1, and a night-2 cloned from it, under the orchestration
+    /// roster's ids, so marks keyed by identity show in the Agents list as in real data.
+    pub(in crate::board) fn share_night_ids(app: &mut super::super::super::app::App) {
+        use crate::board::workspace::OpsTarget;
+        let workspace = &mut app.view.as_mut().unwrap().home.as_mut().unwrap().workspace;
+        let night = workspace
+            .roster
+            .members
+            .values()
+            .find(|member| member.name == "night-1")
+            .cloned()
+            .expect("the Agents fixture has night-1");
+        let old = night.id.clone();
+        let ids = [(roster_id(6), "night-1"), (roster_id(7), "night-2")];
+        workspace.roster.members.remove(&old);
+        for (id, name) in &ids {
+            workspace.roster.members.insert(
+                id.clone(),
+                crate::board::workspace::OpsMember {
+                    id: id.clone(),
+                    name: (*name).into(),
+                    ..night.clone()
+                },
+            );
+        }
+        for squad in &mut workspace.roster.squads {
+            if let Some(at) = squad.members.iter().position(|member| *member == old) {
+                squad.members.remove(at);
+                let state = squad.member_states.remove(&old);
+                for (id, _) in &ids {
+                    squad.members.push(id.clone());
+                    if let Some(state) = state.clone() {
+                        squad.member_states.insert(id.clone(), state);
+                    }
+                }
+            }
+        }
+        let rows: Vec<_> = workspace
+            .rows
+            .iter()
+            .filter_map(|(target, row)| match target {
+                OpsTarget::Member {
+                    room_id,
+                    identity_id,
+                } if *identity_id == old => Some((room_id.clone(), row.clone())),
+                _ => None,
+            })
+            .collect();
+        workspace.rows.retain(|target, _| {
+            !matches!(target, OpsTarget::Member { identity_id, .. } if *identity_id == old)
+        });
+        for (room_id, row) in rows {
+            for (id, name) in &ids {
+                let mut row = row.clone();
+                row["id"] = json!(id);
+                row["name"] = json!(name);
+                workspace.rows.insert(
+                    OpsTarget::Member {
+                        room_id: room_id.clone(),
+                        identity_id: id.clone(),
+                    },
+                    row,
+                );
+            }
+        }
+        workspace.shell_counts = workspace.roster.shell_counts();
+        app.workspace_reconcile();
+    }
+
     pub(in crate::board) fn owner_case(
         scene: &str,
         look: crate::look::Look,
@@ -1516,8 +1577,8 @@ pub(in crate::board) mod captures {
         };
         app.orchestration
             .apply(read.clone(), observe(roster_api, first));
-        app.orchestration.owner_view = true;
-        app.orchestration.section = Section::Owner;
+        app.orchestration.section = Section::Deck;
+        app.orchestration.deck = super::super::DeckPage::Owner;
         // night-1's effective settings are the ones the suggestion changes.
         app.orchestration.selected = Some(roster_id(6));
         let finished = |result| super::write::Completed {
@@ -1599,9 +1660,15 @@ pub(in crate::board) mod captures {
                 app.orchestration.target = Some(roster_id(4));
             }
             "orchestration-table-selection" => app.orchestration.selected = Some(OTHER.into()),
+            "orchestration-plans" => {
+                // The Rules page is focused: arrows, Space and Enter act on the selected rule.
+                app.orchestration.section = super::super::Section::Deck;
+                app.orchestration.deck = super::super::DeckPage::Rules;
+            }
             "orchestration-jobs" | "orchestration-jobs-paused" => {
                 let number = if scene == "orchestration-jobs" { 1 } else { 5 };
-                app.orchestration.section = super::super::Section::Jobs;
+                app.orchestration.section = super::super::Section::Deck;
+                app.orchestration.deck = super::super::DeckPage::Jobs;
                 app.orchestration.job = Some(format!("30000000-0000-4000-8000-{number:012}"));
                 app.orchestration.selected = Some(roster_id(6));
             }
@@ -1615,7 +1682,7 @@ pub(in crate::board) mod captures {
                 app.orchestration.selected = Some(roster_id(6));
                 app.orchestration.target = Some(roster_id(2));
                 if scene == "activity-why-resolved" {
-                    app.orchestration.section = super::super::Section::Talks;
+                    app.orchestration.section = super::super::Section::Matrix;
                 }
                 let _ = app.orchestration_bound(crate::action::OpsUiAction::Why);
                 // Core's page for core-1, the cell's recipient: its own Digest claims and
@@ -1691,28 +1758,40 @@ pub(in crate::board) mod captures {
 }
 
 #[test]
-fn activity_matrix_numbers_visible_columns_and_names_the_selected_column() {
+fn activity_matrix_names_visible_columns_and_the_selected_cell() {
     let app = captures::route_case("activity-matrix-large", crate::look::Look::default(), 100);
     let rows = lines_at(&app, 100, 36);
+    let snapshot = app.orchestration.snapshot().unwrap();
     let header = rows
         .iter()
-        .find(|line| line.contains("From ↓ · Sends"))
+        .find(|line| line.contains("from ↓   to →"))
         .unwrap();
-    let labels: Vec<&str> = header[24..].split_whitespace().collect();
+    let labels: Vec<&str> = header
+        .split_once("to →")
+        .unwrap()
+        .1
+        .split_whitespace()
+        .filter(|label| *label != "│")
+        .collect();
     let distinct: std::collections::BTreeSet<_> = labels.iter().collect();
     assert!(
         labels.len() > 1 && labels.len() == distinct.len(),
         "{header}"
     );
-    assert!(
-        labels.iter().all(|label| label.parse::<usize>().is_ok()),
-        "{header}"
-    );
-    let (_, to) = super::route_matrix::selected(&app).unwrap();
-    assert!(
-        rows.iter()
-            .any(|line| line.contains("▸ ") && line.contains(&to.name))
-    );
+    for label in &labels {
+        let name = label.trim_end_matches('…');
+        assert!(
+            snapshot
+                .document
+                .members
+                .iter()
+                .any(|member| member.name.starts_with(name)),
+            "{label} heads a column by agent name: {header}"
+        );
+    }
+    let (from, to) = super::route_matrix::selected(&app).unwrap();
+    let cell = format!("{} → {}", from.name, to.name);
+    assert!(rows.iter().any(|line| line.contains(&cell)), "{cell}");
     assert!(rows.iter().any(|line| line.contains("offscreen")));
 }
 

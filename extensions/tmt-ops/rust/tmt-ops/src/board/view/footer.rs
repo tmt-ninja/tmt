@@ -520,7 +520,7 @@ fn agents_legend(app: &App) -> Option<Hints> {
 /// Activity footer reflects the focused section and the effective map.
 fn activity_pairs(app: &App, width: usize) -> Vec<Hint> {
     use crate::action::{OpsUiAction as Ui, Verb};
-    use crate::board::orchestration::Section;
+    use crate::board::orchestration::{DeckPage, Section};
     let bindings = app.bindings();
     let state = &app.orchestration;
     let writable = state.snapshot().is_some_and(|snapshot| snapshot.writes);
@@ -541,14 +541,15 @@ fn activity_pairs(app: &App, width: usize) -> Vec<Hint> {
                 (Ui::SavingsUnit, "$", "TOK/$"),
             ]);
         }
-        Section::Usage => {
+        Section::Agents => {
             moves.push(("↑↓".into(), "agent".into()));
             actions.extend([
                 (Ui::Search, "/", "filter"),
-                (Ui::DigestDetails, "]", "estimate basis"),
+                (Ui::Why, "w", "why"),
+                (Ui::DigestDetails, "i", "estimate basis"),
             ]);
         }
-        Section::Routes => {
+        Section::Deck if state.deck == DeckPage::Rules => {
             moves.push(("↑↓".into(), "plan".into()));
             if writable {
                 actions.extend([
@@ -564,23 +565,11 @@ fn activity_pairs(app: &App, width: usize) -> Vec<Hint> {
             }
             actions.push((Ui::Why, "w", "why"));
         }
-        Section::Effective => {
-            moves.push(("↑↓".into(), "agent".into()));
-            actions.push((Ui::Why, "w", "why"));
-        }
-        Section::Talks => {
+        Section::Matrix => {
             moves.extend([
-                ("↑↓←→".into(), "select".into()),
+                ("↑↓←→".into(), "cell".into()),
                 ("s".into(), "squad".into()),
-                (
-                    "t".into(),
-                    if state.matrix.traffic {
-                        "rules"
-                    } else {
-                        "traffic"
-                    }
-                    .into(),
-                ),
+                ("Esc".into(), "agent".into()),
             ]);
             actions.push((Ui::Why, "w", "why"));
             actions.push((
@@ -607,7 +596,7 @@ fn activity_pairs(app: &App, width: usize) -> Vec<Hint> {
             }
             actions.push((Ui::OwnerView, "c", "owner"));
         }
-        Section::Owner => {
+        Section::Deck if state.deck == DeckPage::Owner => {
             let owned = matches!(
                 crate::board::digest_owner::document(app),
                 Some(Ok(document)) if document.owner.is_some()
@@ -625,9 +614,8 @@ fn activity_pairs(app: &App, width: usize) -> Vec<Hint> {
             if let Some(key) = effective_key(app, &bindings, Verb::Digest, "o") {
                 actions_owner_key = Some(key_label(&key).to_owned());
             }
-            actions.push((Ui::OwnerView, "c", "Talks·Jobs"));
         }
-        Section::Jobs => {
+        Section::Deck => {
             moves.push(("↑↓".into(), "job".into()));
             if let Some(job) = state.selected_job() {
                 actions.push((Ui::PlanOnly, "enter", "show text"));
@@ -640,10 +628,18 @@ fn activity_pairs(app: &App, width: usize) -> Vec<Hint> {
                 }
             }
             actions.push((Ui::JobNew, "n", "new job"));
-            actions.push((Ui::OwnerView, "c", "owner"));
         }
     }
-    if state.focus() == Section::Usage
+    if state.focus() == Section::Deck {
+        actions.push((Ui::DeckNext, "]", "page"));
+    }
+    if state.focus() == Section::Agents
+        && !bindings.contains_key("h")
+        && crate::board::digest::held::selected(app)
+    {
+        moves.push(("h".into(), "held".into()));
+    }
+    if state.focus() == Section::Agents
         && app.workspace_selected_member().is_some()
         && let Some(key) = effective_key(app, &bindings, Verb::Digest, "o")
     {

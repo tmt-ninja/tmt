@@ -33,19 +33,24 @@ fn the_key_is_offered_only_on_the_digest_tab() {
     let _no_commands = crate::runner::forbid_commands();
     let mut app = valued_board();
     paint(&mut app, 160, 44);
-    assert!(!app.bindings().contains_key("]"));
-    key(&mut app, KeyCode::Char(']'));
+    let details = |app: &App| {
+        app.bindings()
+            .get("i")
+            .is_some_and(|binding| binding.text == "digest-details")
+    };
+    assert!(!details(&app));
+    key(&mut app, KeyCode::Char('i'));
     press(&mut app, '2');
-    assert!(app.bindings().contains_key("]"));
+    assert!(details(&app));
 }
 
 #[test]
 fn the_basis_modal_shows_evidence_copies_its_sources_and_closes_on_esc_or_outside() {
     let _no_commands = crate::runner::forbid_commands();
     let mut app = digest();
-    app.orchestration.section = crate::board::orchestration::Section::Usage;
+    app.orchestration.section = crate::board::orchestration::Section::Agents;
     paint(&mut app, 160, 44);
-    assert_eq!(key(&mut app, KeyCode::Char(']')), Effect::None);
+    assert_eq!(key(&mut app, KeyCode::Char('i')), Effect::None);
     let shown = paint(&mut app, 160, 44);
     assert!(shown.contains("Estimate basis · Evidence"), "{shown}");
     assert!(shown.contains("y copy links"), "{shown}");
@@ -110,6 +115,6 @@ fn the_modal_takes_input_before_the_board() {
     paint(&mut app, 160, 44);
     let selected = app.workspace.selected.clone();
     app.key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
-    key(&mut app, KeyCode::Char(']'));
+    key(&mut app, KeyCode::Char('i'));
     assert_eq!(app.workspace.selected, selected);
 }

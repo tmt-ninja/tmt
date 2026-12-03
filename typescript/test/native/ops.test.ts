@@ -6323,12 +6323,20 @@ describe('large board responsiveness', () => {
           timeout: 5_000,
           interval: 25,
         });
-        // The board-wide actions are listed after the key bindings.
-        tmux(['send-keys', '-t', pane, '-N', '40', 'Down']);
-        await vi.waitFor(() => expect(screen()).toMatch(/›\s*Checklist/), {
-          timeout: 5_000,
-          interval: 25,
-        });
+        // The board-wide actions are listed after the key bindings. Step one row at a time, so
+        // a new action anywhere in the list does not break the walk.
+        for (let presses = 0; !/›\s*Checklist/.test(screen()); presses++) {
+          expect(
+            presses,
+            `Checklist not selected after 60 Down presses:\n${screen()}`
+          ).toBeLessThan(60);
+          const before = screen();
+          tmux(['send-keys', '-t', pane, 'Down']);
+          await vi.waitFor(() => expect(screen()).not.toBe(before), {
+            timeout: 5_000,
+            interval: 25,
+          });
+        }
         click('Estimate basis…');
         await vi.waitFor(() => expect(screen()).toContain(evidence), {
           timeout: 5_000,

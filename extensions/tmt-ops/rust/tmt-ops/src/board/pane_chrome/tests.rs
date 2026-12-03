@@ -31,17 +31,22 @@ fn activity_sections_stay_bounded_without_stacked_rules_or_a_false_back_hint() {
                     .collect();
                 assert_eq!(crate::test_support::stacked_rules(&lines), None);
                 assert!(!lines.last().unwrap().contains("Esc back"));
-                assert!(lines.iter().any(|line| line.contains("Agents by TOK")));
-                assert!(lines.iter().any(|line| line.contains("Route matrix")));
+                for heading in ["Agents by TOK", "Who can talk to whom"] {
+                    assert!(
+                        lines.iter().any(|line| line.contains(heading)),
+                        "{width}x{height} {heading}\n{}",
+                        lines.join("\n")
+                    );
+                }
             };
             draw(&mut app);
             let selected = app.workspace.selected.clone();
-            assert_eq!(app.orchestration.focus(), Section::Routes);
+            assert_eq!(app.orchestration.focus(), Section::Agents);
             assert_eq!(
                 app.key(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE)),
                 Effect::None
             );
-            assert_eq!(app.orchestration.focus(), Section::Effective);
+            assert_eq!(app.orchestration.focus(), Section::Matrix);
             draw(&mut app);
             assert_eq!(app.shell.tab, OpsTab::Activity);
             assert_eq!(app.workspace.selected, selected);

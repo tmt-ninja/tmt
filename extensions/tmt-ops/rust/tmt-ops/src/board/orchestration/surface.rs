@@ -1,9 +1,5 @@
 //! Held Orchestration facts through the shared rule, key/value, empty-state and row styles.
-use super::{
-    super::app::App,
-    input::Control,
-    model::{Member, Snapshot, Source},
-};
+use super::{super::app::App, input::Control, model::Snapshot};
 use crate::cron_service::rows::{JobRow, JobState};
 use ratatui::{
     Frame,
@@ -39,311 +35,139 @@ fn line(area: Rect, y: u16) -> Rect {
     Rect::new(area.x, y, area.width, u16::from(y < area.bottom()))
 }
 /// A member state as its mark, word and role: the one place these colours are chosen.
-pub(in crate::board) fn paint_activity(frame: &mut Frame, app: &App, rules: Rect, feed: Rect) {
-    use super::super::section_rule;
-    use super::Section;
-
+/// The deck under the context panel: its page names, the page's status, and one page.
+pub(in crate::board) fn paint_deck(frame: &mut Frame, app: &App, area: Rect) {
+    use super::{DeckPage, Section};
     let state = &app.orchestration;
-    state.invalidate();
-    state.enlarge.set(rules.width < 20 || rules.height < 2);
-    if rules.is_empty() {
+    state.enlarge.set(area.width < 20 || area.height < 2);
+    if area.is_empty() {
         return;
     }
-    let heading = |frame: &mut Frame, area: Rect, title: &str, focused| {
-        section_rule::paint(
-            frame.buffer_mut(),
-            area,
-            title,
-            Line::default(),
-            focused,
-            app.look(),
-        );
+    let look = app.look();
+    let snapshot = state.snapshot();
+    // Every page is named in the heading; ▸ marks the one shown.
+    let pages = state
+        .deck_pages()
+        .into_iter()
+        .map(|page| {
+            if page == state.deck {
+                format!("▸{}", page.title())
+            } else {
+                page.title().to_owned()
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" · ");
+    let note = match (state.deck, snapshot) {
+        (DeckPage::Jobs, Some(snapshot)) => snapshot
+            .jobs
+            .listed()
+            .map(|jobs| job_note(state, jobs))
+            .unwrap_or_default(),
+        (DeckPage::Owner, _) => super::super::digest_owner::status(app),
+        _ => "[ ] switch".into(),
     };
-    heading(
-        frame,
-        Rect { height: 1, ..rules },
-        "Rules",
-        state.focus() == Section::Routes,
+    super::super::section_rule::paint(
+        frame.buffer_mut(),
+        line(area, area.y),
+        &pages,
+        Line::styled(note, look.role(Role::Muted)),
+        state.focus() == Section::Deck,
+        look,
     );
-    let rules = Rect::new(rules.x, rules.y + 1, rules.width, rules.height - 1);
-    if !feed.is_empty() && state.owner_view {
-        super::super::digest_owner::paint(frame, app, feed);
-    } else if !feed.is_empty() {
-        let height = if state.focus() == Section::Talks {
-            feed.height.saturating_sub(3).max(feed.height / 2)
-        } else {
-            feed.height * 2 / 3
-        };
-        let narrow = frame.area().width < 100;
-        super::route_matrix::paint(frame, app, Rect { height, ..feed }, narrow);
-        if let Some(snapshot) = state.snapshot() {
-            job_rows(
-                frame,
-                app,
-                snapshot,
-                Rect::new(feed.x, feed.y + height, feed.width, feed.height - height),
-            );
-        }
+    let body = Rect::new(
+        area.x,
+        area.y + 1,
+        area.width,
+        area.height.saturating_sub(1),
+    );
+    if body.is_empty() {
+        return;
     }
-    let Some(snapshot) = state.snapshot() else {
+    if state.deck == DeckPage::Owner {
+        super::super::digest_owner::paint(frame, app, body);
+        return;
+    }
+    let Some(snapshot) = snapshot else {
         let message = state.failure.as_deref().unwrap_or(if state.unavailable {
             "Rules unavailable"
         } else {
             "Loading rules…"
         });
-        text(frame, app, line(rules, rules.y), message, Role::Muted);
+        text(frame, app, line(body, body.y), message, Role::Muted);
         return;
     };
-    let digest = app
-        .labels
-        .digest()
-        .filter(|(_, stale)| !*stale)
-        .map(|(status, _)| status);
-    let mut layers = Vec::new();
-    if digest
-        .and_then(|status| status.global.as_ref())
-        .is_some_and(|global| !global.enabled)
-    {
-        layers.push(("● Digest off".into(), Role::Waiting));
-    }
-    for member in &snapshot.document.members {
-        let source = &member.effective.state.source;
-        if source.kind == "focus" {
-            let until = source.slot.as_ref().map_or_else(String::new, |slot| {
-                format!(" · until {}", snapshot.clock(slot.end_ms))
-            });
-            layers.push((
-                format!("● Personal focus · {}{until}", member.name),
-                Role::Working,
-            ));
-        }
-    }
-    let at = snapshot.document.at_ms;
-    // The inspector gets its full six settings plus next-change row when focused.
-    let plans = usize::from(if state.focus() == Section::Effective {
-        rules.height.saturating_sub(8)
-    } else if rules.width >= 52 && rules.height >= 13 {
-        rules.height - 8
-    } else {
-        rules.height / 2
-    });
-    let mut plan_lines = Vec::new();
-    for (index, plan) in snapshot.plans_in_priority_order() {
-        let active = snapshot.document.timeline.iter().any(|slot| {
-            slot.start_ms <= at && at < slot.end_ms && slot.plan_ids.contains(&plan.id)
-        }) || snapshot
-            .document
-            .members
-            .iter()
-            .any(|member| member.active_plans.contains(&plan.id));
-        let schedule = if plan.enabled && !active {
-            snapshot
-                .document
-                .timeline
-                .iter()
-                .find(|slot| slot.start_ms > at && slot.plan_ids.contains(&plan.id))
-                .map_or_else(
-                    || plan.when.clone(),
-                    |slot| format!("starts {}", snapshot.clock(slot.start_ms)),
-                )
-        } else {
-            plan.when.clone()
-        };
-        let mark = if !plan.enabled {
-            "off"
-        } else if active {
-            "●"
-        } else {
-            "○"
-        };
-        let description = safe(&format!("{mark} {} · {} · {schedule}", plan.name, plan.who));
-        let fields = safe(&plan.sets);
-        let width = usize::from(rules.width);
-        let full = format!("{description} · {fields}");
-        let lines = if full.width() <= width {
-            vec![full]
-        } else {
-            let mut lines = super::super::notes::wrap(&description, width);
-            lines.extend(
-                super::super::notes::wrap(&fields, width.saturating_sub(2))
-                    .into_iter()
-                    .map(|line| format!("  {line}")),
-            );
-            lines
-        };
-        plan_lines.push((index, plan, lines));
-    }
-    let focus_rows = layers.len().min(plans.saturating_sub(1));
-    let mut y = rules.y;
-    for (label, role) in layers.into_iter().take(focus_rows) {
-        text(frame, app, line(rules, y), &label, role);
-        y += 1;
-    }
-    let mut room = plans.saturating_sub(focus_rows + 1);
-    let selected = plan_lines
-        .iter()
-        .position(|(_, plan, _)| Some(&plan.id) == state.plan_selection.as_ref());
-    let mut start = 0;
-    if let Some(selected) = selected.filter(|_| state.focus() == Section::Routes) {
-        let mut through_selection: usize = plan_lines[..=selected]
-            .iter()
-            .map(|(_, _, lines)| lines.len())
-            .sum();
-        while start < selected && through_selection > room {
-            through_selection -= plan_lines[start].2.len();
-            start += 1;
-        }
-    }
-    for (index, plan, lines) in plan_lines.into_iter().skip(start) {
-        if room == 0 {
-            break;
-        }
-        let chosen =
-            state.focus() == Section::Routes && Some(&plan.id) == state.plan_selection.as_ref();
-        for (offset, label) in lines.into_iter().take(room).enumerate() {
-            let row = line(rules, y);
-            let role = if offset == 0 { Role::Text } else { Role::Muted };
-            strip::paint_left(
-                frame.buffer_mut(),
-                row,
-                Line::styled(
-                    cell(&label, usize::from(row.width)),
-                    app.look().selected(chosen, app.look().role(role)),
-                ),
-            );
-            state.hits.borrow_mut().push((row, Control::Plan(index)));
-            y += 1;
-            room -= 1;
-        }
-    }
-    if plans > 0 {
-        text(frame, app, line(rules, y), "Base", Role::Dim);
-        y += 1;
-    }
-    let details = Rect::new(rules.x, y, rules.width, rules.bottom().saturating_sub(y));
-    if !details.is_empty() {
-        let selection = app
-            .workspace_selected_member()
-            .and_then(|target| match target {
-                super::super::workspace::OpsTarget::Member { identity_id, .. } => Some(identity_id),
-                _ => None,
-            });
-        let member = selection
-            .as_ref()
-            .and_then(|id| {
-                snapshot
-                    .document
-                    .members
-                    .iter()
-                    .find(|member| &member.identity_id == *id)
-            })
-            .or_else(|| {
-                snapshot
-                    .document
-                    .members
-                    .iter()
-                    .find(|member| Some(&member.identity_id) == state.selected.as_ref())
-            });
-        paint_effective_fields(frame, app, snapshot, member, details);
+    match state.deck {
+        DeckPage::Jobs => job_rows(frame, app, snapshot, body),
+        _ => paint_rules(frame, app, snapshot, body),
     }
 }
 
-fn paint_effective_fields(
-    frame: &mut Frame,
-    app: &App,
-    snapshot: &Snapshot,
-    member: Option<&Member>,
-    area: Rect,
-) {
+/// One line per rule: mark, name, who, when and what it sets. Ended one-off rules fold into a
+/// last "N ended ▸" row; ↑↓ stop at the first and last row.
+fn paint_rules(frame: &mut Frame, app: &App, snapshot: &Snapshot, area: Rect) {
     use super::Section;
-    super::super::section_rule::paint(
-        frame.buffer_mut(),
-        line(area, area.y),
-        &member.map_or_else(
-            || "Effective settings".into(),
-            |member| format!("Effective · {}", member.name),
-        ),
-        Line::default(),
-        app.orchestration.focus() == Section::Effective,
-        app.look(),
-    );
-    app.orchestration.hits.borrow_mut().push((
-        line(area, area.y),
-        Control::SelectSection(Section::Effective),
-    ));
-    let Some(member) = member else {
+    let state = &app.orchestration;
+    let at = snapshot.document.at_ms;
+    let focused = state.focus() == Section::Deck;
+    let width = usize::from(area.width.saturating_sub(2));
+    let chosen_row = state.selected_rule_row().filter(|_| focused);
+    let rows: Vec<(String, Option<usize>, bool, Role)> = state
+        .rule_rows()
+        .into_iter()
+        .filter_map(|row| {
+            let chosen = Some(row) == chosen_row;
+            let super::RuleRow::Plan(index) = row else {
+                let super::RuleRow::Ended(count) = row else {
+                    return None;
+                };
+                let fold = if state.ended_open { "▾" } else { "▸" };
+                return Some((format!("{count} ended {fold}"), None, chosen, Role::Muted));
+            };
+            let plan = snapshot.plan_rows.get(index)?;
+            let active = snapshot.document.timeline.iter().any(|slot| {
+                slot.start_ms <= at && at < slot.end_ms && slot.plan_ids.contains(&plan.id)
+            });
+            let mark = match (plan.enabled, active, plan.ended(at)) {
+                (_, _, true) => "✓",
+                (false, _, _) => "off",
+                (true, true, _) => "●",
+                (true, false, _) => "○",
+            };
+            let label = safe(&format!(
+                "{mark} {}   {}   {}   {}",
+                plan.name, plan.who, plan.when, plan.sets
+            ));
+            let role = if plan.ended(at) {
+                Role::Muted
+            } else {
+                Role::Text
+            };
+            Some((cell(&label, width), Some(index), chosen, role))
+        })
+        .collect();
+    if rows.is_empty() {
+        empty(frame, app, area, "No rules · n new rule", None);
         return;
-    };
-    let effective = &member.effective;
-    let value = |source: &Source| snapshot.document.source_label(source);
-    let digest = app
-        .labels
-        .digest()
-        .filter(|(_, stale)| !*stale)
-        .and_then(|(status, _)| status.members.get(&member.identity_id));
-    let rows = [
-        (
-            "State",
-            effective.state.value.clone(),
-            value(&effective.state.source),
-        ),
-        (
-            "Receiving",
-            receiving_label(member),
-            value(&effective.receiving.source),
-        ),
-        (
-            "Sending",
-            sending_word(&effective.sending.value).into(),
-            value(&effective.sending.source),
-        ),
-        (
-            "Routine",
-            effective.routine.value.clone(),
-            value(&effective.routine.source),
-        ),
-        (
-            "Talk limit",
-            effective
-                .talk_limit
-                .value
-                .map_or_else(|| "unlimited".into(), |n| format!("{n}/h")),
-            value(&effective.talk_limit.source),
-        ),
-        (
-            "Digest mode",
-            digest.map_or_else(
-                || "Unavailable".into(),
-                |setting| setting.setting_value.clone(),
-            ),
-            digest.map_or_else(String::new, |setting| match setting.setting_source {
-                crate::labels::digest::SettingSource::Default => "Workspace".into(),
-                crate::labels::digest::SettingSource::Member => "Member setting".into(),
-            }),
-        ),
-    ];
-    for (index, (name, setting, source)) in rows.into_iter().enumerate() {
-        let source = if source.is_empty() {
-            source
-        } else {
-            format!("  ← {source}")
-        };
-        text(
-            frame,
-            app,
-            line(area, area.y + 1 + index as u16),
-            &format!("{name:<11} {setting}{source}"),
-            Role::Text,
-        );
     }
-    if let Some(at) = member.next_change_at_ms {
-        text(
-            frame,
-            app,
-            line(area, area.y + 7),
-            &format!("Next change · {}", snapshot.clock(at)),
-            Role::Muted,
+    let selected = rows.iter().position(|(_, _, chosen, _)| *chosen);
+    let room = usize::from(area.height);
+    let (start, _, _, _) = window(rows.len(), room, selected);
+    for (offset, (label, index, chosen, role)) in
+        rows.into_iter().skip(start).take(room).enumerate()
+    {
+        let row = line(area, area.y + offset as u16);
+        strip::paint_left(
+            frame.buffer_mut(),
+            Rect {
+                x: row.x + 1,
+                width: row.width.saturating_sub(1),
+                ..row
+            },
+            Line::styled(label, app.look().selected(chosen, app.look().role(role))),
         );
+        let control = index.map_or(Control::EndedRow, Control::Plan);
+        state.hits.borrow_mut().push((row, control));
     }
 }
 
@@ -383,23 +207,11 @@ fn failed(frame: &mut Frame, app: &App, area: Rect, message: &str) {
         );
     }
 }
-fn receiving_label(member: &Member) -> String {
-    member
-        .effective
-        .receiving
-        .value
-        .as_ref()
-        .map(|r| r.label())
-        .unwrap_or_else(|| "unavailable".into())
-}
 pub(super) fn sending_word(value: &str) -> &str {
     match value {
         "leads" => "leads only",
         other => other,
     }
-}
-fn job_count(jobs: &crate::cron_service::rows::JobRows) -> String {
-    format!("{}{}", jobs.rows.len(), if jobs.more { "+" } else { "" })
 }
 /// Why a held job waits, by name: the plan, the owner's focus, a member setting or Base.
 fn hold_reason(snapshot: &Snapshot, job: &JobRow) -> Option<String> {
@@ -447,36 +259,8 @@ fn job_next(snapshot: &Snapshot, job: &JobRow) -> String {
         .map_or_else(|| "—".to_owned(), |at| snapshot.clock(at))
 }
 /// The Jobs section: one row per job Core lists, in the snapshot's order.
-fn job_rows(frame: &mut Frame, app: &App, snapshot: &Snapshot, area: Rect) {
-    let look = app.look();
-    let state = &app.orchestration;
-    let jobs = match &snapshot.jobs {
-        super::model::Jobs::Listed(jobs) => jobs,
-        super::model::Jobs::Unavailable => return,
-        super::model::Jobs::Failed(reason) => {
-            super::super::section_rule::paint(
-                frame.buffer_mut(),
-                line(area, area.y),
-                "Jobs",
-                Line::default(),
-                state.focus() == super::Section::Jobs,
-                look,
-            );
-            let body = Rect::new(
-                area.x,
-                area.y + 1,
-                area.width,
-                area.height.saturating_sub(1),
-            );
-            failed(
-                frame,
-                app,
-                body,
-                &format!("✕ Could not read jobs · {reason}"),
-            );
-            return;
-        }
-    };
+/// The Jobs page status in the deck heading: `5 ready · 11 paused`.
+fn job_note(state: &super::State, jobs: &crate::cron_service::rows::JobRows) -> String {
     let count = |s: JobState| jobs.rows.iter().filter(|j| j.state == s).count();
     let mut note: Vec<String> = [
         (count(JobState::Ready), "ready"),
@@ -491,20 +275,27 @@ fn job_rows(frame: &mut Frame, app: &App, snapshot: &Snapshot, area: Rect) {
     if !state.follow_now {
         note.push("now".into());
     }
-    super::super::section_rule::paint(
-        frame.buffer_mut(),
-        line(area, area.y),
-        &format!("Jobs · {}", job_count(jobs)),
-        Line::styled(note.join(" · "), look.role(Role::Muted)),
-        state.focus() == super::Section::Jobs,
-        look,
-    );
-    let body = Rect::new(
-        area.x,
-        area.y + 1,
-        area.width,
-        area.height.saturating_sub(1),
-    );
+    note.join(" · ")
+}
+
+/// The Jobs page body under the deck heading.
+fn job_rows(frame: &mut Frame, app: &App, snapshot: &Snapshot, area: Rect) {
+    let look = app.look();
+    let state = &app.orchestration;
+    let jobs = match &snapshot.jobs {
+        super::model::Jobs::Listed(jobs) => jobs,
+        super::model::Jobs::Unavailable => return,
+        super::model::Jobs::Failed(reason) => {
+            failed(
+                frame,
+                app,
+                area,
+                &format!("✕ Could not read jobs · {reason}"),
+            );
+            return;
+        }
+    };
+    let body = area;
     if jobs.rows.is_empty() {
         empty(frame, app, body, "No jobs · tmt ops sq cron add …", None);
         return;
@@ -577,7 +368,7 @@ fn job_rows(frame: &mut Frame, app: &App, snapshot: &Snapshot, area: Rect) {
         .iter()
         .position(|job| Some(&job.job_id) == state.job.as_ref())
         .unwrap_or(0);
-    let focused = state.focus() == super::Section::Jobs;
+    let focused = state.focus() == super::Section::Deck;
     let (start, shown, above, below) = window(jobs.rows.len(), room, focused.then_some(selected));
     let mut y = body.y + 1;
     let hint = |frame: &mut Frame, y: u16, hidden: usize, direction| {

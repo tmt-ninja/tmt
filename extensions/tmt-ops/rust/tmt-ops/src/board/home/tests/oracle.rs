@@ -1610,6 +1610,8 @@ fn activity_frames(styles: &mut Styles) -> Vec<Value> {
         ("activity-preview", "orchestration-preview"),
         ("activity-jobs", "orchestration-jobs"),
         ("activity-plan-edit", "orchestration-plans"),
+        ("activity-cell-selected", "orchestration-roster"),
+        ("activity-rule-selected", "orchestration-plans"),
     ];
     let mut frames = Vec::new();
     for (look_name, look) in looks() {
@@ -1627,6 +1629,10 @@ fn activity_frames(styles: &mut Styles) -> Vec<Value> {
                     app = crate::board::orchestration::plan_form::preview_case(look);
                 } else if scene == "activity-plan-edit" {
                     app.activity_plan_open(false);
+                } else if scene == "activity-rule-selected" {
+                    crate::board::orchestration::tests::captures::share_night_ids(&mut app);
+                } else if scene == "activity-cell-selected" {
+                    app.orchestration.section = crate::board::orchestration::Section::Matrix;
                 }
                 let mut captured = capture_frame(&app, scene, look_name, width, 36, styles);
                 captured["activityFocus"] = json!(format!("{:?}", app.orchestration.focus()));
@@ -1642,15 +1648,41 @@ fn activity_frames(styles: &mut Styles) -> Vec<Value> {
                         "leads only → anyone",
                         "[ ]",
                     ],
+                    "activity-cell-selected" => {
+                        &["Who can talk to whom", "· this cell", "Esc back to"]
+                    }
+                    "activity-rule-selected" => {
+                        &["▸Rules · Jobs", "· what this rule does", "Sets: "]
+                    }
+                    "activity-jobs" => &["Rules · ▸Jobs"],
                     _ => &[],
                 };
                 let lines = captured["lines"].as_array().unwrap();
+                if scene == "activity-rule-selected" && width >= 120 {
+                    // The Agents list, at the left edge, marks the rule's agents too.
+                    assert!(
+                        lines
+                            .iter()
+                            .any(|line| line.as_str().is_some_and(|l| l.starts_with("▌ night-1"))),
+                        "{scene} / {look_name} / {width}: the Agents list marks night-1\n{}",
+                        lines
+                            .iter()
+                            .filter_map(|line| line.as_str())
+                            .collect::<Vec<_>>()
+                            .join("\n")
+                    );
+                }
                 for word in expected {
                     assert!(
                         lines
                             .iter()
                             .any(|line| line.as_str().is_some_and(|line| line.contains(word))),
-                        "{scene} / {look_name} / {width}: missing {word:?}"
+                        "{scene} / {look_name} / {width}: missing {word:?}\n{}",
+                        lines
+                            .iter()
+                            .filter_map(|line| line.as_str())
+                            .collect::<Vec<_>>()
+                            .join("\n")
                     );
                 }
                 frames.push(captured);
@@ -1695,7 +1727,7 @@ fn matrix_roster_frames(styles: &mut Styles) -> Vec<Value> {
         for width in [160, 100, 80, 60] {
             for height in [36, 8] {
                 let mut app = orchestration::tests::captures::case(scene, look);
-                app.orchestration.section = orchestration::Section::Talks;
+                app.orchestration.section = orchestration::Section::Matrix;
                 app.orchestration.matrix.expanded = true;
                 let mut captured = capture_frame(&app, scene, look_name, width, height, styles);
                 captured["activityHits"] = json!(format!("{:?}", app.orchestration.hits.borrow()));
@@ -2172,8 +2204,8 @@ macro_rules! oracle_groups {
         $group!(7, 8, mention_picker_frames($styles));
         $group!(7, 360, skills_picker_frames($styles));
         $group!(7, 32, visibility_frames($styles));
-        $group!(7, 108, activity_frames($styles));
-        $group!(7, 55, activity_matrix_frames($styles));
+        $group!(7, 132, activity_frames($styles));
+        $group!(7, 52, activity_matrix_frames($styles));
         $group!(7, 32, matrix_roster_frames($styles));
         $group!(7, 12, agents_work_frames($styles));
         $group!(7, 12, opening_frames($styles));
