@@ -27,6 +27,7 @@ type upgradeReport struct {
 	integrations       *install.IntegrationRefreshReport
 	databaseRename     *upgradeRenameReport
 	databaseCompaction *upgradeCompactionReport
+	paneRenameHints    []string
 	pickerHint         string
 	formerPrefixHint   string
 	retiredSquadHint   string
@@ -171,6 +172,7 @@ type upgradeReportDocument struct {
 	PathWarning               *string                          `json:"pathWarning"`
 	Error                     *upgradeFailure                  `json:"error,omitempty"`
 	Products                  []any                            `json:"products"`
+	PaneRenameHints           []string                         `json:"paneRenameHints,omitempty"`
 	PickerHint                string                           `json:"pickerHint,omitempty"`
 	FormerPrefixHint          string                           `json:"formerPrefixHint,omitempty"`
 	RetiredSquadHint          string                           `json:"retiredSquadHint,omitempty"`
@@ -191,7 +193,8 @@ func (r upgradeReport) JSON() any {
 	doc := upgradeReportDocument{
 		Changed: r.changed, ProviderSetup: providers, Skills: r.skills,
 		PathWarning: r.pathWarning(), Error: r.failure, Products: products,
-		PickerHint: r.pickerHint, FormerPrefixHint: r.formerPrefixHint, RetiredSquadHint: r.retiredSquadHint,
+		PaneRenameHints: r.paneRenameHints,
+		PickerHint:      r.pickerHint, FormerPrefixHint: r.formerPrefixHint, RetiredSquadHint: r.retiredSquadHint,
 		DatabaseRename: r.databaseRename, DatabaseCompaction: r.databaseCompaction,
 	}
 	if r.integrations != nil {
@@ -314,7 +317,7 @@ func (r upgradeReport) Human(w io.Writer) error {
 	if _, err := fmt.Fprintf(w, "%s %s\n", terminal.Paint(mark.Token(), mark.Symbol()), summary); err != nil {
 		return err
 	}
-	hints := []string{r.databaseRename.hint()}
+	hints := append(slices.Clone(r.paneRenameHints), r.databaseRename.hint())
 	hints = append(hints, upgradeIntegrationHints(r.integrations)...)
 	hints = append(hints, r.pickerHint, r.formerPrefixHint, r.retiredSquadHint, r.databaseCompaction.hint())
 	hints = slices.DeleteFunc(hints, func(hint string) bool { return hint == "" })

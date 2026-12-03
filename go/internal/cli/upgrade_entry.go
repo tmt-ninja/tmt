@@ -141,6 +141,7 @@ func (app application) runUpgrade(ctx context.Context, invocation invocation, st
 				extensionConsent, stdout, stderr, invocation.json)
 			report.recordCompleteUpgrade(result)
 			if !result.Interrupted {
+				report.paneRenameHints = app.upgradePaneRenameHints(ctx)
 				report.pickerHint = install.ClaudePickerHint(ctx)
 				if !current.RequiresLayoutMove() {
 					report.formerPrefixHint = install.NativeFormerPrefixHint(active)

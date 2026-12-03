@@ -31,24 +31,28 @@ import (
 
 func TestUpgradeReportIncludesRetainedFormerPrefixHint(t *testing.T) {
 	hint := "The previous installation at /private/example could not be removed. Remove it by hand when you no longer need to roll back."
+	pane := "Pane option cutover: 1 converted, 0 left unchanged"
 	picker := "Picker advice."
 	squad := "Retired Squad advice."
 	report := upgradeReport{state: release.NativeInstalledVersion{Version: "1.2.3"}, formerPrefixHint: hint,
-		pickerHint: picker, retiredSquadHint: squad, databaseCompaction: &upgradeCompactionReport{Status: "in-use"}}
+		paneRenameHints: []string{pane}, pickerHint: picker, retiredSquadHint: squad,
+		databaseRename: &upgradeRenameReport{Status: "in-use"}, databaseCompaction: &upgradeCompactionReport{Status: "in-use"}}
 	body, err := json.Marshal(report.JSON())
 	if err != nil {
 		t.Fatal(err)
 	}
 	wire := string(body)
+	paneIndex := strings.Index(wire, `"paneRenameHints":`)
 	pickerIndex := strings.Index(wire, `"pickerHint":`)
 	formerIndex := strings.Index(wire, `"formerPrefixHint":`)
 	squadIndex := strings.Index(wire, `"retiredSquadHint":`)
 	compactionIndex := strings.Index(wire, `"databaseCompaction":`)
-	if pickerIndex < 0 || formerIndex <= pickerIndex || squadIndex <= formerIndex || compactionIndex <= squadIndex {
+	if paneIndex < 0 || pickerIndex <= paneIndex || formerIndex <= pickerIndex || squadIndex <= formerIndex || compactionIndex <= squadIndex {
 		t.Fatalf("upgrade notice order = %s", wire)
 	}
 	var human bytes.Buffer
-	if err := report.Human(&human); err != nil || !strings.Contains(human.String(), "\nNext:\n  "+picker+"\n  "+hint+"\n  "+squad+"\n  "+report.databaseCompaction.hint()+"\n") {
+	wantNext := "\nNext:\n  " + strings.Join([]string{pane, report.databaseRename.hint(), picker, hint, squad, report.databaseCompaction.hint()}, "\n  ") + "\n"
+	if err := report.Human(&human); err != nil || !strings.Contains(human.String(), wantNext) {
 		t.Fatalf("upgrade human former prefix hint = %q (%v)", &human, err)
 	}
 	report.formerPrefixHint = ""

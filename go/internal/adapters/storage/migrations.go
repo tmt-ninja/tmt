@@ -251,7 +251,7 @@ func validateHistory(ctx context.Context, tx *sql.Tx) (int, error) {
 			return 0, fmt.Errorf("migration history is not contiguous at version %d", version)
 		}
 		if version > SchemaVersion {
-			return 0, fmt.Errorf("database schema version %d is newer than supported version %d", version, SchemaVersion)
+			return 0, newerSchemaError{version}
 		}
 		if err := validateMigrationName(version, name); err != nil {
 			return 0, err
@@ -259,6 +259,18 @@ func validateHistory(ctx context.Context, tx *sql.Tx) (int, error) {
 		count++
 	}
 	return count, rows.Err()
+}
+
+type newerSchemaError struct{ version int }
+
+func (e newerSchemaError) Error() string {
+	return fmt.Sprintf("database schema version %d is newer than supported version %d", e.version, SchemaVersion)
+}
+
+// IsNewerSchema reports a contiguous migration beyond the supported schema.
+func IsNewerSchema(err error) bool {
+	var newer newerSchemaError
+	return errors.As(err, &newer)
 }
 
 func validateMigrationName(version int, name string) error {

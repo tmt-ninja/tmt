@@ -3301,7 +3301,7 @@ remove or keep (lead final gap review).
   Reuse the explicit install's verified former-name retirement; native
   `skill_installation/refresh.rs` calls `retired::replace` and preserves
   foreign or changed entries.
-- [ ] `CLI-48h`. Post-upgrade compatibility reporting. The retired Squad
+- [x] `CLI-48h`. Post-upgrade compatibility reporting. The retired Squad
   notice uses native `native_upgrade_command.rs::finish` and
   `extension_install_command/skills.rs::retired_squad_note`. The pinned
   private Go/Rust upgrade pair verifies omission and exact JSON and Next
@@ -3333,9 +3333,19 @@ remove or keep (lead final gap review).
   pins exact bytes, refusal on changed current/retired evidence, user border
   and pane PID, and untouched unrelated panes. Go build selection checks
   exclude the writer in default and trial on macOS and Linux.
-  Remaining: selected-server storage/read fences and upgrade reporting from
-  `native_upgrade_command/rename.rs`. No upgrade caller reaches the
-  writer yet. Keep default and trial read-only and preserve the upgrade result.
+  The merged upgrade caller uses the existing exact-schema hook opener,
+  and checks the full native identity/binding projection and both reservation
+  indexes in IMMEDIATE reads before and after tmux. It uses only the
+  explicitly selected socket and applies native's 3 s storage, 3 s pane
+  and 180 s overall budgets. Missing and newer-schema databases skip.
+  `paneRenameHints` precedes the picker in JSON and database advice
+  under Next. Default and trial have no cutover caller.
+  `TestUpgradePaneCutoverMatchesNative` pairs eight guarded private cases,
+  preserving the database bytes and refused pane options. The Go upgrade
+  path and the before/after storage drift fences have separate tests.
+  Build `internal/cli/testdata/pane_cutover_native.rs` with the same
+  `rustc` and matching rlibs above, and set
+  `TMT_GO_PANE_CUTOVER_ORACLE` for the native comparison.
 - [ ] `CLI-48i`. Managed global-root cutover from `ConfigPaths`.
   Coordinate native `discover_with_move_report` and ordinary fallback with
   the home owner before admitting former data roots. Existing SQLite
