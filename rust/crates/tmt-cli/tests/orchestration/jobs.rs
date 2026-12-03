@@ -40,8 +40,25 @@ fn job_help_preview_exact_message_and_cli_api_reads_are_causal() {
     assert!(shown["job"]["lastRun"].is_null());
     let mut cli = f.json(&["orch", "job", "ls", "--owner", "Night-1", "--json"], None);
     let mut api=f.json(&["api"],Some(json!({"version":1,"operation":"orchestration.read","input":{"view":"jobs","ownerIdentityId":owner,"limit":50}})));
-    cli.as_object_mut().unwrap().remove("observedAtMs");
-    api.as_object_mut().unwrap().remove("observedAtMs");
+    // `nextRunAtMs` is computed from each read's own clock, so two reads a moment
+    // apart may sit on either side of a 10-second slot (#7061). Each read must name
+    // the first slot after its own `observedAtMs`; every committed field must match.
+    for read in [&mut cli, &mut api] {
+        let observed = read
+            .as_object_mut()
+            .unwrap()
+            .remove("observedAtMs")
+            .and_then(|value| value.as_u64())
+            .unwrap();
+        let jobs = read["jobs"].as_array_mut().unwrap();
+        assert_eq!(jobs.len(), 1, "{jobs:?}");
+        let next = jobs[0]
+            .as_object_mut()
+            .unwrap()
+            .remove("nextRunAtMs")
+            .and_then(|value| value.as_u64());
+        assert_eq!(next, Some(observed - observed % 10_000 + 10_000));
+    }
     assert_eq!(cli, api);
     assert_eq!(cursor(&f.db()), before);
 }
