@@ -126,6 +126,8 @@ case "$command" in
     ln -sf tmt "$prefix/bin/tmux-team"
     case "\${TMT_BOOTSTRAP_NATIVE_RESULT-installed}" in
       current) printf '%s\\n' "Current tmt \${TMT_BOOTSTRAP_FIXTURE_VERSION:?} at $prefix/bin/tmt" ;;
+      ascii-installed) printf '%s\\n' "+ Installed tmt \${TMT_BOOTSTRAP_FIXTURE_VERSION:?} at $prefix/bin/tmt" ;;
+      ascii-current) printf '%s\\n' "+ Current tmt \${TMT_BOOTSTRAP_FIXTURE_VERSION:?} at $prefix/bin/tmt" ;;
       unknown) printf '%s' "$TMT_BOOTSTRAP_NATIVE_OUTPUT" ;;
       *) printf '%s\\n' "✓ Installed tmt \${TMT_BOOTSTRAP_FIXTURE_VERSION:?} at $prefix/bin/tmt" ;;
     esac
@@ -223,7 +225,7 @@ async function runBootstrap(
     readonly mergeOutput?: boolean;
     readonly nativeFailure?: boolean;
     readonly skillNotices?: boolean;
-    readonly nativeResult?: 'current' | 'unknown';
+    readonly nativeResult?: 'current' | 'ascii-installed' | 'ascii-current' | 'unknown';
     readonly nativeOutput?: string;
     readonly auditTokenEnv?: boolean;
     readonly unsupportedPlatform?: boolean;
@@ -538,6 +540,34 @@ describe('native curl bootstrap', () => {
       expectCleanStage(run.stage);
     });
   });
+
+  it.each(['installed', 'current'] as const)(
+    'renders an ASCII-marked %s status under LANG=C',
+    async (outcome) => {
+      await withSandbox(async (sandbox) => {
+        const fixture = await createFixture(sandbox);
+        const script = await generateNativeBootstrap(
+          fixture.manifest,
+          path.dirname(fixture.archive)
+        );
+        const run = await runBootstrap(
+          { ...sandbox, env: { ...sandbox.env, LANG: 'C', LC_ALL: 'C' } },
+          script,
+          fixture,
+          ['--no-skill'],
+          { nativeResult: `ascii-${outcome}` }
+        );
+        const status =
+          outcome === 'installed'
+            ? `Installed tmt ${fixture.version} at ${run.prefix}/bin/tmt`
+            : `tmt ${fixture.version} is already current at ${run.prefix}/bin/tmt`;
+        expect(run.result.status).toBe(0);
+        expect(run.result.stdout.split('\n')).toContain(`✓ ${status}`);
+        expect(run.result.stdout).not.toMatch(/^\+ (?:Installed|Current) tmt /m);
+        expectCleanStage(run.stage);
+      });
+    }
+  );
 
   it.each([false, true])(
     'prints unknown native output unchanged without evaluation (multiline=%s)',
