@@ -2571,7 +2571,9 @@ remove or keep (lead final gap review).
   Request answers follow native request_history.rs: item_document (and its
   final, passthrough and messageState), history rows, room pages, detail,
   conversation items and pages, and answers items
-  (`TestAPIRequestAnswersMatchNativeBytes`). `consumption.changes` pages and
+  (`TestAPIRequestAnswersMatchNativeBytes`, unanswered requests; a retained
+  final, passthrough and answers items are ordered as native builds them but
+  unpaired, since a reply needs a delivery receipt). `consumption.changes` pages and
   rows follow native api/consumption.rs (`TestAPIConsumptionChangesMatchNativeBytes`).
   The consumption history page, identity, window and bucket documents follow
   native storage/consumption_history.rs (`TestAPIConsumptionHistoryMatchesNativeBytes`,

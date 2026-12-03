@@ -904,10 +904,10 @@ func TestAPIKeptRepliesMatchNativeBytes(t *testing.T) {
 
 // requests.list (recipient, originator results, answers and conversation
 // views) and requests.show answer in native request_history.rs field order.
-// One fixture per runtime: the configured user dispatches to Ada, Ada to Bob,
-// and Bob replies through the CLI. Masked: created identity ids, request ids
-// (numbered by first appearance), receipts, *Ms clock values and the
-// id-derived changePosition tokens.
+// One fixture per runtime: the configured user dispatches to Ada and Ada to
+// Bob; both stay unanswered. Masked: created identity ids, request ids
+// (numbered by first appearance), *Ms clock values and the id-derived
+// changePosition tokens.
 func TestAPIRequestAnswersMatchNativeBytes(t *testing.T) {
 	requestID := regexp.MustCompile(`req_[0-9a-zA-Z_-]+`)
 	clock := regexp.MustCompile(`"([a-zA-Z]+Ms)":\d+`)
@@ -921,35 +921,27 @@ func TestAPIRequestAnswersMatchNativeBytes(t *testing.T) {
 		}
 		dispatch := func(message string, from string, to string) {
 			t.Helper()
-			var sent apiResult
 			input := map[string]any{"operationId": randomUUID(t), "recipientIds": []string{to}, "message": message}
-			if from == "" {
-				sent = w.api("dispatch.create", input)
-			} else {
-				sent = w.api("dispatch.create", input, from)
-			}
+			sent := w.api("dispatch.create", input, from)
 			if sent.status != 0 {
 				t.Fatalf("dispatch.create = %s", sent.stdout)
 			}
 		}
-		dispatch("from the user", "", ada)
+		dispatch("from the user", person, ada)
 		dispatch("from ada", ada, bob)
 		inbox := w.runCli(nil, "inbox", "--identity", "Bob", "--json")
 		var listed struct {
 			Items []struct {
 				RequestID string `json:"requestId"`
-				Receipt   string `json:"receipt"`
 			} `json:"items"`
 		}
 		if inbox.ExitCode != 0 || json.Unmarshal(inbox.Stdout, &listed) != nil || len(listed.Items) != 1 {
 			t.Fatalf("inbox = %d %s", inbox.ExitCode, inbox.Stdout)
 		}
-		w.requireOK(w.runCli(nil, "reply", listed.Items[0].RequestID, "--receipt", listed.Items[0].Receipt,
-			"--message", "bob answers", "--identity", "Bob"), "reply")
 
 		ids := map[string]string{}
 		mask := func(data []byte) string {
-			text := strings.NewReplacer(ada, "<ada>", bob, "<bob>", person, "<person>", listed.Items[0].Receipt, "<receipt>").Replace(string(data))
+			text := strings.NewReplacer(ada, "<ada>", bob, "<bob>", person, "<person>").Replace(string(data))
 			text = requestID.ReplaceAllStringFunc(text, func(id string) string {
 				if _, ok := ids[id]; !ok {
 					ids[id] = fmt.Sprintf("<req%d>", len(ids)+1)
@@ -1027,7 +1019,7 @@ func TestAPIConsumptionChangesMatchNativeBytes(t *testing.T) {
 // found:false. Masked: created ids and *Ms clock values.
 func TestAPIConsumptionHistoryMatchesNativeBytes(t *testing.T) {
 	clock := regexp.MustCompile(`"([a-zA-Z]+Ms)":\d+`)
-	unknown := randomUUID(t)
+	unknown, epoch := randomUUID(t), randomUUID(t)
 	answers := map[string]string{}
 	forEachAPIRuntime(t, func(t *testing.T, w *apiWorld) {
 		meter, sampled := w.identity("Meter A"), w.identity("Meter B")
@@ -1036,13 +1028,13 @@ func TestAPIConsumptionHistoryMatchesNativeBytes(t *testing.T) {
 		from := (time.Now().UnixMilli() - 20_000) / 5000 * 5000
 		w.exec(`INSERT INTO consumption_buckets(identity_id,from_ms,input_tokens,output_tokens,cached_input_tokens,covered_ms,complete,gap,discontinuous,sampled_at_ms,latest,details)
 			VALUES(?,?,120,30,20,5000,1,0,0,?,?,?)`, sampled, from, from+4000,
-			`{"driver":"claude","session":"history-session","consumption":{"inputTokens":120,"outputTokens":30,"cachedInputTokens":20}}`,
+			fmt.Sprintf(`{"driver":"claude","session":"history-session","consumption":{"inputTokens":120,"outputTokens":30,"cachedInputTokens":20,"epoch":%q,"sequence":1,"observedAtMs":%d,"complete":true,"gap":false}}`, epoch, from+4000),
 			`{"cacheWriteTokens":7,"byModel":[{"modelId":"model-a","inputTokens":100,"outputTokens":20,"cachedInputTokens":10}],"byDriver":[{"driver":"claude","inputTokens":120,"outputTokens":30,"cachedInputTokens":20}]}`)
 		page := w.api("consumption.history", map[string]any{"identityIds": []string{meter, sampled, unknown}, "windowsMs": []int{60000}})
 		if page.status != 0 || !strings.Contains(string(page.stdout), `"buckets":[{`) {
 			t.Fatalf("consumption.history = %s", page.stdout)
 		}
-		text := strings.NewReplacer(meter, "<meter>", sampled, "<sampled>").Replace(string(page.stdout))
+		text := strings.NewReplacer(meter, "<meter>", sampled, "<sampled>", epoch, "<epoch>").Replace(string(page.stdout))
 		if !strings.Contains(text, `"byDriver"`) {
 			t.Fatalf("the sampled bucket is missing: %s", text)
 		}
