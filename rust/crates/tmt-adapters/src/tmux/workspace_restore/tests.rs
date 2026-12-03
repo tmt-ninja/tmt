@@ -378,16 +378,68 @@ fn bootstrap_pid_or_process_mismatch_removes_nothing() {
 #[test]
 fn directory_readback_refuses_silent_tmux_fallback_and_preserves_literal_newlines() {
     let tmux = Tmux::new(Runner::default());
+    // A spent settle bound leaves one read, so the fallback refuses on it.
     let owner = restore(&tmux);
     tmux.runner
         .scripted
         .push_output(b"/fallback\n".to_vec(), vec![]);
-    assert!(owner.verify_cwd("%7", "/recorded").is_err());
+    let refused = owner
+        .settle_cwd("%7", "/recorded", Instant::now())
+        .unwrap_err()
+        .to_string();
+    assert!(
+        refused.contains("opened in /fallback instead of /recorded"),
+        "{refused}"
+    );
     tmux.runner
         .scripted
         .push_output(b"/recorded\nnewline;\n".to_vec(), vec![]);
     assert!(owner.verify_cwd("%7", "/recorded\nnewline;").is_ok());
     assert_eq!(tmux.runner.scripted.calls.borrow().len(), 2);
+}
+
+/// #7162: tmux returns from `split-window` before the pane's `chdir`, so the first read can
+/// show the server's directory. The pane is read again until it reports the saved one.
+#[test]
+fn a_pane_read_before_its_chdir_is_read_again_until_it_settles() {
+    let tmux = Tmux::new(Runner::default());
+    let owner = restore(&tmux);
+    for read in ["/server-cwd\n", "/server-cwd\n", "/recorded\n"] {
+        tmux.runner
+            .scripted
+            .push_output(read.as_bytes().to_vec(), vec![]);
+    }
+    owner.verify_cwd("%7", "/recorded").unwrap();
+    let calls = tmux.runner.scripted.calls.borrow();
+    // The same fenced read of the same pane, three times.
+    assert_eq!(calls.len(), 3);
+    assert!(calls.iter().all(|call| call.args == calls[0].args));
+    assert!(calls[0].args.iter().any(|arg| arg == "%7"));
+}
+
+/// A pane that never reaches its directory refuses once the settle bound has passed, with the
+/// last path it reported, and is not read after that.
+#[test]
+fn a_pane_that_never_settles_refuses_with_its_last_path_after_the_bound() {
+    let tmux = Tmux::new(Runner::default());
+    let owner = restore(&tmux);
+    let start = Instant::now();
+    for _ in 0..64 {
+        tmux.runner
+            .scripted
+            .push_output(b"/elsewhere\n".to_vec(), vec![]);
+    }
+    let refused = owner
+        .settle_cwd("%7", "/recorded", start + Duration::from_millis(60))
+        .unwrap_err()
+        .to_string();
+    assert!(start.elapsed() >= Duration::from_millis(60));
+    assert!(
+        refused.contains("opened in /elsewhere instead of /recorded"),
+        "{refused}"
+    );
+    let reads = tmux.runner.scripted.calls.borrow().len();
+    assert!((2..64).contains(&reads), "{reads}");
 }
 
 #[test]

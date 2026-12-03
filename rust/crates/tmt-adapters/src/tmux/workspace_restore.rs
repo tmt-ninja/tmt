@@ -34,6 +34,10 @@ const SEP: &str = super::evidence::SEPARATOR;
 const BOOTSTRAP_COMMAND: [&str; 2] = ["/bin/sh", "-i"];
 /// Extra time to give back a window's size override once the restore's own deadline has passed.
 const RELEASE_GRACE: Duration = Duration::from_secs(2);
+/// How long a new pane may take to reach its saved directory before a mismatch is final.
+const CWD_SETTLE: Duration = Duration::from_secs(2);
+/// Interval between reads of a new pane's directory while it settles.
+const CWD_POLL: Duration = Duration::from_millis(10);
 fn created_format() -> String {
     [
         "#{socket_path}",
@@ -994,25 +998,39 @@ impl<R: CommandRunner> Restore<'_, R> {
         released.map(|_| ())
     }
 
+    /// Waits for a new pane to report its saved directory. tmux returns from `new-window` and
+    /// `split-window` before the forked pane has run its `chdir`, so an early read can show the
+    /// server's own directory (#7162). The pane is re-read until it matches or [`CWD_SETTLE`]
+    /// has passed; only then does a mismatch refuse. The restore's own deadline still bounds
+    /// every read.
     fn verify_cwd(&self, pane: &str, expected: &str) -> Result<(), TmuxError> {
-        let output = self.guard(
-            Some(pane),
-            &[],
-            vec![
-                "display-message".into(),
-                "-p".into(),
-                "-t".into(),
-                pane.into(),
-                "#{pane_current_path}".into(),
-            ],
-        )?;
-        let actual = output.strip_suffix('\n').unwrap_or(&output);
-        if actual != expected && !same_directory(actual, expected) {
-            return Err(TmuxError::refusal(format!(
-                "A restored pane opened in {actual} instead of {expected}, so the restore stopped. Check that the directory is reachable and is not a link that moved, then restore again"
-            )));
+        self.settle_cwd(pane, expected, Instant::now() + CWD_SETTLE)
+    }
+
+    fn settle_cwd(&self, pane: &str, expected: &str, until: Instant) -> Result<(), TmuxError> {
+        loop {
+            let output = self.guard(
+                Some(pane),
+                &[],
+                vec![
+                    "display-message".into(),
+                    "-p".into(),
+                    "-t".into(),
+                    pane.into(),
+                    "#{pane_current_path}".into(),
+                ],
+            )?;
+            let actual = output.strip_suffix('\n').unwrap_or(&output);
+            if actual == expected || same_directory(actual, expected) {
+                return Ok(());
+            }
+            if Instant::now() >= until {
+                return Err(TmuxError::refusal(format!(
+                    "A restored pane opened in {actual} instead of {expected}, so the restore stopped. Check that the directory is reachable and is not a link that moved, then restore again"
+                )));
+            }
+            std::thread::sleep(CWD_POLL.min(until.saturating_duration_since(Instant::now())));
         }
-        Ok(())
     }
 
     fn remember_pane(&mut self, old: &str, new: &Created) {
