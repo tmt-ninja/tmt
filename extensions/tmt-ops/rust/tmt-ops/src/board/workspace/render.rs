@@ -13,7 +13,7 @@ use ratatui::{
     layout::Rect,
     text::{Line, Span},
 };
-use tmt_cli_style::Role;
+use tmt_cli_style::{Glyphs, Role};
 use tmt_tui::components::{
     Button, Dialog, DialogKind, DialogState, Focus, KeyHint, Modal, Placement, footer as fit_hints,
     strip,
@@ -387,6 +387,7 @@ fn tree(
             .as_ref()
             .and_then(|view| view.home.as_ref())
             .is_some_and(|home| home.reduced_motion);
+    let spin_working_mark = !reduced && app.glyphs == Glyphs::Unicode;
     let inside = area;
     // The section rule yields before the table header, range and last target.
     let rule_height = u16::from(inside.height >= 4);
@@ -452,11 +453,8 @@ fn tree(
             ..inside
         },
     );
-    let marks = crate::board::header_sort::Marks::new(
-        app.workspace_order(),
-        app.header_hover,
-        app.cron_glyphs,
-    );
+    let marks =
+        crate::board::header_sort::Marks::new(app.workspace_order(), app.header_hover, app.glyphs);
     let header = columns::paint_agents_header(
         frame.buffer_mut(),
         Rect {
@@ -734,16 +732,16 @@ fn tree(
                 let mut projection = columns::activity_projection(app, row, &label, state_width);
                 if label.state == "working"
                     && let Some(first) = projection.primary.first_mut()
-                    && first.text == "●"
+                    && first.role.0 != Role::Waiting
                 {
-                    if !reduced {
+                    if spin_working_mark {
                         first.text = crate::board::view::feedback_glyph(now_ms, true).to_owned();
                     }
-                    if !reduced || label.at.is_some() {
+                    if spin_working_mark || label.at.is_some() {
                         app.frame_clocks.borrow_mut().push(
                             crate::board::view::ClockSurface::WorkingTurn {
                                 at: label.at.unwrap_or(now_ms),
-                                motion: !reduced,
+                                motion: spin_working_mark,
                             },
                         );
                     }
@@ -814,35 +812,27 @@ fn tree(
                         }
                     })
                     .collect();
-                let mut state = if members.is_empty()
+                let animate = squad.is_some()
+                    && !reduced
+                    && members.iter().any(|member| member.state == Some("working"));
+                let (mut state, shows_running_dot) = if members.is_empty()
                     && snapshot.roster.observation != OpsObservation::Complete
                 {
-                    Line::styled("—", look.role(Role::Muted))
+                    (Line::styled("—", look.role(Role::Muted)), false)
                 } else {
                     crate::board::team_strip::line(
                         &members,
                         squad.and_then(|squad| squad.lead.as_deref()),
                         state_width,
                         look,
-                        app.cron_glyphs,
+                        app.glyphs,
+                        animate && (now_ms / 600).is_multiple_of(2),
                     )
                 };
-                if squad.is_some()
-                    && !reduced
-                    && members.iter().any(|member| member.state == Some("working"))
-                    && state.spans.iter().any(|span| span.content == "●")
-                {
+                if animate && shows_running_dot {
                     app.frame_clocks
                         .borrow_mut()
                         .push(crate::board::view::ClockSurface::SquadBreath);
-                    if (now_ms / 600).is_multiple_of(2) {
-                        for span in &mut state.spans {
-                            if span.content == "●" {
-                                span.style =
-                                    span.style.add_modifier(ratatui::style::Modifier::BOLD);
-                            }
-                        }
-                    }
                 }
                 let used = state.width();
                 let suffix = columns::todo_span(app, row, used, state_width, false);
@@ -1244,10 +1234,7 @@ fn hidden_group(
     ];
     let counts = &snapshot.hidden_attention;
     if !app.workspace.visibility.reveal_hidden && counts.blocked > 0 {
-        let ascii = matches!(
-            app.cron_glyphs,
-            crate::board::overview::cron_counts::GlyphSet::Ascii
-        );
+        let ascii = matches!(app.glyphs, tmt_cli_style::Glyphs::Ascii);
         let at_least = if counts.complete && app.error.is_none() {
             ""
         } else {
@@ -1729,7 +1716,7 @@ fn roster_preview(
                         RosterField::Member => safe(&member.name),
                         RosterField::State => format!(
                             "{} {}",
-                            columns::state_symbol(row.state.as_deref()),
+                            columns::state_symbol(row.state.as_deref(), app.glyphs),
                             safe(row.state.as_deref().unwrap_or("unreported"))
                         ),
                     };
@@ -1741,7 +1728,11 @@ fn roster_preview(
                         look.role(Role::Text)
                     };
                     let line = if *field == RosterField::State {
-                        crate::board::state_cell::unread(app.unread_target(&row.target), look)
+                        crate::board::state_cell::unread(
+                            app.unread_target(&row.target),
+                            look,
+                            app.glyphs,
+                        )
                     } else {
                         None
                     }

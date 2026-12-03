@@ -21,7 +21,6 @@ const STRUCTURAL_GLYPHS: &[(&str, &str)] = &[
     ("↩", "Recent exchanges reply direction"),
     ("↔↕", "pane divider resize axes"),
     ("▣⧉◫", "hosted, tmux and Herdr terminal keys"),
-    ("▪", "saved agent or squad pin in the fixed name-cell slot"),
     ("·", "separates adjacent labels without implying a state"),
     ("…", "shared text fitter's truncation indicator"),
     ("–", "unavailable evidence; distinct from measured zero"),
@@ -54,7 +53,7 @@ pub(crate) fn glyph_error(text: &str) -> Option<String> {
     let states = tmt_cli_style::mark::Mark::ALL
         .into_iter()
         .flat_map(|mark| mark.symbol().chars())
-        .chain(['◐', '✎'])
+        .chain(['✎'])
         .collect::<std::collections::BTreeSet<_>>();
     for line in text.lines() {
         let mut chars = line.chars().peekable();
@@ -153,7 +152,11 @@ fn real_pane_titles_register_heavy_no_color_and_ascii_focus_cues() {
                 depth,
             },
         );
-        app.cron_glyphs = crate::board::overview::cron_counts::GlyphSet::from_ascii(ascii);
+        app.glyphs = if ascii {
+            tmt_cli_style::Glyphs::Ascii
+        } else {
+            tmt_cli_style::Glyphs::Unicode
+        };
         assert_eq!(app.look().depth, depth);
         let mut terminal = Terminal::new(TestBackend::new(60, 6)).unwrap();
         terminal

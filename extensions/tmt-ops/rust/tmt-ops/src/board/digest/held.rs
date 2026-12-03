@@ -330,10 +330,7 @@ pub(in crate::board) fn paint_cell(
             .bg(cell.bg)
             .add_modifier(cell.modifier & Modifier::REVERSED)
     };
-    let clock = if matches!(
-        app.cron_glyphs,
-        super::super::overview::cron_counts::GlyphSet::Ascii
-    ) {
+    let clock = if matches!(app.glyphs, tmt_cli_style::Glyphs::Ascii) {
         "@"
     } else {
         "◷"

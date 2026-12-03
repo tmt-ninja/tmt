@@ -5715,7 +5715,7 @@ fn digest_state_text_keeps_native_styles_and_unread_geometry() {
                         };
                         let mut app = disagreeing_board(false, look);
                         if ascii {
-                            app.cron_glyphs = crate::board::overview::cron_counts::GlyphSet::Ascii;
+                            app.glyphs = tmt_cli_style::Glyphs::Ascii;
                         }
                         if unread {
                             with_unread_replies(&mut app);

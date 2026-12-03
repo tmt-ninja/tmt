@@ -1,5 +1,6 @@
 //! Counts from one acquired cron snapshot, never a clock or service read.
 use std::collections::{BTreeMap, BTreeSet};
+use tmt_cli_style::Glyphs;
 
 pub struct Job<'a> {
     pub room: &'a str,
@@ -94,24 +95,11 @@ fn count(jobs: Option<&[Job<'_>]>, scope: CronCountScope<'_>) -> Option<Count> {
     Summary::of(jobs).count(scope)
 }
 
-/// Renderer-supplied glyph capability; independent of color depth and Config.
-#[derive(Clone, Copy, Default)]
-pub enum GlyphSet {
-    #[default]
-    Unicode,
-    Ascii,
-}
-impl GlyphSet {
-    pub fn from_ascii(ascii: bool) -> Self {
-        if ascii { Self::Ascii } else { Self::Unicode }
-    }
-    pub fn label(self, count: Option<Count>) -> String {
-        label(count, matches!(self, Self::Ascii))
-    }
-}
-
-pub fn label(count: Option<Count>, ascii: bool) -> String {
-    let prefix = if ascii { "CRON" } else { "◷" };
+pub fn label(count: Option<Count>, glyphs: Glyphs) -> String {
+    let prefix = match glyphs {
+        Glyphs::Unicode => "◷",
+        Glyphs::Ascii => "CRON",
+    };
     match count {
         Some(count) => format!("{prefix} {}/{}", count.active, count.total),
         None => format!("{prefix} unknown"),
@@ -176,11 +164,11 @@ mod tests {
     #[test]
     fn missing_zero_and_clock_independence_are_visible() {
         assert_eq!(
-            label(count(None, CronCountScope::Room("r")), false),
+            label(count(None, CronCountScope::Room("r")), Glyphs::Unicode),
             "◷ unknown"
         );
         assert_eq!(
-            label(count(Some(&[]), CronCountScope::Room("r")), true),
+            label(count(Some(&[]), CronCountScope::Room("r")), Glyphs::Ascii),
             "CRON 0/0"
         );
         assert_eq!(
@@ -189,7 +177,7 @@ mod tests {
                     active: 2,
                     total: 3
                 }),
-                false
+                Glyphs::Unicode
             ),
             "◷ 2/3"
         );

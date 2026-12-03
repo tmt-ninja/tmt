@@ -415,12 +415,13 @@ pub(in crate::board) fn paint(frame: &mut Frame, app: &App, area: Rect, narrow: 
             let (mark, role) = tile(snapshot, from, member, digest_off, state.follow_now);
             let picked = focused && c == column;
             let suffix = {
-                // The mark without its count: `✓ 3` reads as `✓`.
-                let value = match mark.split(' ').next().unwrap_or_default() {
-                    "✕" => super::surface::sending_word(&from.effective.sending.value).into(),
-                    "·" => "self".into(),
-                    "—" => "route unavailable".into(),
-                    "✓" => {
+                let value = match role {
+                    Role::Blocked => {
+                        super::surface::sending_word(&from.effective.sending.value).into()
+                    }
+                    Role::Dim => "self".into(),
+                    Role::Muted => "route unavailable".into(),
+                    Role::Working | Role::Accent => {
                         let (value, _, _) = receiving(member, digest_off);
                         let source = snapshot
                             .sending

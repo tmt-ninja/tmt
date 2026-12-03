@@ -29,10 +29,7 @@ pub(super) fn pane_frame_with_note(
                 } else {
                     app.focused() == pane
                 },
-                ascii: matches!(
-                    app.cron_glyphs,
-                    crate::board::overview::cron_counts::GlyphSet::Ascii
-                ),
+                ascii: matches!(app.glyphs, tmt_cli_style::Glyphs::Ascii),
             },
             ds::Rect {
                 x: 0,

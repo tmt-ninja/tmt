@@ -159,10 +159,7 @@ pub(super) fn paint_inline(frame: &mut Frame, app: &App, area: Rect) {
             spans.extend(tile_row(
                 row,
                 &zone,
-                matches!(
-                    app.cron_glyphs,
-                    crate::board::overview::cron_counts::GlyphSet::Ascii
-                ),
+                matches!(app.glyphs, tmt_cli_style::Glyphs::Ascii),
             ));
         }
     }
@@ -431,10 +428,7 @@ pub(super) fn paint_budgets(frame: &mut Frame, app: &App, area: Rect) {
         return;
     }
     let zone = app.local_zone.clone().unwrap_or(jiff::tz::TimeZone::UTC);
-    let ascii = matches!(
-        app.cron_glyphs,
-        crate::board::overview::cron_counts::GlyphSet::Ascii
-    );
+    let ascii = matches!(app.glyphs, tmt_cli_style::Glyphs::Ascii);
     let wide = area.width >= WIDE_BUDGET;
     super::paint_grid(frame, app, area, |grid| {
         let text = |grid: &mut ds::CellGrid, y, x, width: u16, value: &str, role| {
@@ -582,10 +576,7 @@ pub(super) fn readable_reasons(reasons: &[String]) -> String {
 
 pub(super) fn budget_details(app: &App, now: u64) -> Vec<String> {
     let zone = app.local_zone.clone().unwrap_or(jiff::tz::TimeZone::UTC);
-    let ascii = matches!(
-        app.cron_glyphs,
-        crate::board::overview::cron_counts::GlyphSet::Ascii
-    );
+    let ascii = matches!(app.glyphs, tmt_cli_style::Glyphs::Ascii);
     let mut lines = Vec::new();
     for row in budget_rows(app, now) {
         lines.push(format!("{} · {}", row.budget.name, row.plan()));

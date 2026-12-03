@@ -4,10 +4,10 @@ use super::*;
 use crate::board::{
     app::App,
     limits::{Provider, Rates, Reading, Standing, Window},
-    overview::cron_counts::GlyphSet,
     shell::OpsTab,
 };
 use ratatui::{Terminal, backend::TestBackend, buffer::Buffer};
+use tmt_cli_style::Glyphs;
 
 const NOW: u64 = 1_791_600_000_000; // Sat 2026-10-10 02:40 UTC
 const HOUR: u64 = 3_600_000;
@@ -273,7 +273,7 @@ fn providers_share_one_line_and_the_wheel_can_reveal_the_last_provider() {
 #[test]
 fn an_ascii_terminal_gets_an_ascii_marker_and_rule() {
     let mut app = digest(vec![claude()]);
-    app.cron_glyphs = GlyphSet::Ascii;
+    app.glyphs = Glyphs::Ascii;
     let rows = rows(&buffer(&mut app, 240, 40));
     assert_eq!(
         row_of(&rows, "Claude")[2..7],

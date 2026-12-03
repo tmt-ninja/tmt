@@ -72,7 +72,11 @@ fn the_focused_pane_has_a_heavy_bright_frame_and_the_others_light_dim_lines() {
     for depth in [Depth::TrueColor, Depth::None] {
         for ascii in [false, true] {
             let mut app = app(depth);
-            app.cron_glyphs = GlyphSet::from_ascii(ascii);
+            app.glyphs = if ascii {
+                Glyphs::Ascii
+            } else {
+                Glyphs::Unicode
+            };
             let (heavy, light, vertical_heavy, vertical_light, corner) = if ascii {
                 ("=", "-", "#", "|", "+")
             } else {
@@ -293,7 +297,11 @@ fn design_system_pane_rule_matches_the_unboxed_board_control_rule() {
                     ] {
                         let mut app =
                             crate::board::app::workspace::tests::capture_case("agents", look);
-                        app.cron_glyphs = GlyphSet::from_ascii(ascii);
+                        app.glyphs = if ascii {
+                            Glyphs::Ascii
+                        } else {
+                            Glyphs::Unicode
+                        };
                         app.focus = if focused { 0 } else { 1 };
                         let area = Rect::new(0, 0, width, 1);
                         let mut original = Buffer::empty(area);
@@ -365,7 +373,11 @@ fn design_system_pane_frame_matches_the_board_frame() {
                     for ascii in [false, true] {
                         let mut app =
                             crate::board::app::workspace::tests::capture_case("agents", look);
-                        app.cron_glyphs = GlyphSet::from_ascii(ascii);
+                        app.glyphs = if ascii {
+                            Glyphs::Ascii
+                        } else {
+                            Glyphs::Unicode
+                        };
                         app.focus = if focused { 0 } else { 1 };
                         let area = Rect::new(0, 0, width, height);
                         let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
@@ -414,7 +426,11 @@ fn design_system_pane_frame_keeps_the_reply_hint_when_the_title_is_clipped() {
         for ascii in [false, true] {
             let mut app = app(depth);
             app.focus = 1;
-            app.cron_glyphs = GlyphSet::from_ascii(ascii);
+            app.glyphs = if ascii {
+                Glyphs::Ascii
+            } else {
+                Glyphs::Unicode
+            };
             let title = "A long title that is far too wide to fit beside the reply hint";
             let area = Rect::new(0, 0, 40, 6);
             let mut terminal = Terminal::new(TestBackend::new(40, 6)).unwrap();

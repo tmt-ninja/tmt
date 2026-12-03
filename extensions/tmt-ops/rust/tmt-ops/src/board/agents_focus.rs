@@ -203,7 +203,7 @@ pub(in crate::board) fn render(frame: &mut Frame, app: &App, area: Rect) {
                 )];
                 if waiting > 0 {
                     spans.push(Span::raw(" · "));
-                    spans.push(state_cell::mark(Some("waiting"), app.look()));
+                    spans.push(state_cell::mark(Some("waiting"), app.look(), app.glyphs));
                     spans.push(Span::styled(
                         format!(" {partial}{waiting} waiting"),
                         app.look().role(Role::Muted),

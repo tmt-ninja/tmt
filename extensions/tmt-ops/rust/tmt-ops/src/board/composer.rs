@@ -158,6 +158,7 @@ impl App {
             ))
         );
         super::input_field::Info {
+            glyphs: self.glyphs,
             name: projection.recipient,
             focused: projection.focused,
             cut: self

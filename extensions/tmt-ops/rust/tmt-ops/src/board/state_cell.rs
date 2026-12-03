@@ -1,24 +1,29 @@
 //! StateCell: the state glyph owns attention colour; `activity::Label` owns the words.
 use crate::look::Look;
 use ratatui::text::Span;
-use tmt_cli_style::Role;
+use tmt_cli_style::{Glyphs, Role, mark::Mark};
 
-pub(in crate::board) fn glyph(state: Option<&str>) -> &'static str {
-    match state {
-        Some("working") => "●",
-        Some("waiting") => "◆",
-        Some("blocked") => "✗",
-        Some("review") => "◐",
-        Some("idle") => "◌",
-        Some("offline" | "ended") => "○",
+pub(in crate::board) fn member_mark(state: Option<&str>) -> Option<Mark> {
+    let mark = match state {
+        Some("working") => Mark::Running,
+        Some("waiting") => Mark::Decision,
+        Some("blocked") => Mark::Failed,
+        Some("review") => Mark::Review,
+        Some("idle") => Mark::Idle,
+        Some("offline" | "ended") => Mark::Offline,
         // A plain program, not an agent (#5769).
-        Some("shell") => "▪",
-        _ => "?",
-    }
+        Some("shell") => Mark::Shell,
+        _ => return None,
+    };
+    Some(mark)
 }
-pub(in crate::board) fn mark(state: Option<&str>, look: Look) -> Span<'static> {
+
+pub(in crate::board) fn glyph(state: Option<&str>, glyphs: Glyphs) -> &'static str {
+    member_mark(state).map_or("?", |mark| mark.glyph(glyphs))
+}
+pub(in crate::board) fn mark(state: Option<&str>, look: Look, glyphs: Glyphs) -> Span<'static> {
     Span::styled(
-        glyph(state),
+        glyph(state, glyphs),
         look.role(match state {
             Some("waiting") => Role::Waiting,
             Some("blocked") => Role::Blocked,
@@ -26,17 +31,12 @@ pub(in crate::board) fn mark(state: Option<&str>, look: Look) -> Span<'static> {
         }),
     )
 }
-/// The idle alert's over mark. It reuses the cron glyph, so a time or the word
-/// `idle` always follows it; the attention colour is the only thing it adds.
-pub(in crate::board) fn over(
-    glyphs: super::overview::cron_counts::GlyphSet,
-    look: Look,
-) -> Span<'static> {
-    use super::overview::cron_counts::GlyphSet;
+/// The idle alert pairs the clock or its ASCII warning mark with a time or `idle`.
+pub(in crate::board) fn over(glyphs: Glyphs, look: Look) -> Span<'static> {
     Span::styled(
         match glyphs {
-            GlyphSet::Unicode => "◷",
-            GlyphSet::Ascii => "!",
+            Glyphs::Unicode => "◷",
+            Glyphs::Ascii => Mark::Warning.glyph(glyphs),
         },
         look.role(Role::Waiting),
     )
@@ -45,17 +45,19 @@ pub(in crate::board) fn over(
 pub(in crate::board) fn unread_mark(
     count: super::unread::Count,
     look: Look,
+    glyphs: Glyphs,
 ) -> Option<Span<'static>> {
-    (count.total > 0).then(|| Span::styled("●", look.role(Role::Unread)))
+    (count.total > 0).then(|| Span::styled(Mark::Running.glyph(glyphs), look.role(Role::Unread)))
 }
 
 /// Shared unread override: colour belongs to the glyph alone.
 pub(in crate::board) fn unread(
     count: super::unread::Count,
     look: Look,
+    glyphs: Glyphs,
 ) -> Option<ratatui::text::Line<'static>> {
     Some(ratatui::text::Line::from(vec![
-        unread_mark(count, look)?,
+        unread_mark(count, look, glyphs)?,
         Span::styled(format!(" {}", count.label()?), look.role(Role::Muted)),
     ]))
 }
@@ -63,6 +65,30 @@ pub(in crate::board) fn unread(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn member_states_show_their_unicode_and_ascii_marks() {
+        let look = Look::default();
+        for (state, unicode, ascii) in [
+            (Some("working"), "●", "*"),
+            (Some("waiting"), "◆", "#"),
+            (Some("blocked"), "✗", "x"),
+            (Some("review"), "◐", "%"),
+            (Some("idle"), "◌", "."),
+            (Some("offline"), "○", "o"),
+            (Some("ended"), "○", "o"),
+            (Some("shell"), "▪", "$"),
+            (None, "?", "?"),
+        ] {
+            assert_eq!(
+                mark(state, look, Glyphs::Unicode).content,
+                unicode,
+                "{state:?}"
+            );
+            assert_eq!(mark(state, look, Glyphs::Ascii).content, ascii, "{state:?}");
+        }
+    }
+
     #[test]
     fn only_attention_marks_use_attention_roles() {
         let look = Look::new(tmt_cli_style::Theme::default());
@@ -79,12 +105,14 @@ mod tests {
                 Some("blocked") => Role::Blocked,
                 _ => Role::Muted,
             };
-            assert_eq!(mark(state, look).style, look.role(role));
+            for glyphs in [Glyphs::Unicode, Glyphs::Ascii] {
+                assert_eq!(mark(state, look, glyphs).style, look.role(role));
+            }
         }
-        assert_eq!(glyph(Some("ended")), "○");
-        assert_eq!(glyph(Some("shell")), "▪");
-        assert_eq!(mark(Some("shell"), look).style, look.role(Role::Muted));
-        assert_eq!(glyph(None), "?");
+        assert_eq!(
+            mark(Some("shell"), look, Glyphs::Unicode).style,
+            look.role(Role::Muted)
+        );
     }
 }
 
@@ -98,7 +126,7 @@ mod unread_tests {
             total: 2,
             more: true,
         };
-        let line = unread(count, look).unwrap();
+        let line = unread(count, look, Glyphs::Unicode).unwrap();
         assert_eq!(line.to_string(), "● 2+ unread");
         assert_eq!(line.spans[0].style, look.role(Role::Unread));
         assert_eq!(line.spans[1].style, look.role(Role::Muted));
@@ -108,12 +136,13 @@ mod unread_tests {
                     total: 0,
                     more: true
                 },
-                look
+                look,
+                Glyphs::Unicode,
             )
             .is_none()
         );
         look.depth = tmt_cli_style::Depth::None;
-        let plain = unread(count, look).unwrap();
+        let plain = unread(count, look, Glyphs::Unicode).unwrap();
         assert_eq!(plain.to_string(), "● 2+ unread");
         assert!(
             plain
@@ -156,7 +185,7 @@ mod design_system_parity {
                 ("ended", MarkState::Ended),
                 ("shell", MarkState::Shell),
             ] {
-                let expected = mark(Some(name), look);
+                let expected = mark(Some(name), look, Glyphs::Unicode);
                 let mut grid = CellGrid::new(Size {
                     width: 8,
                     height: 1,

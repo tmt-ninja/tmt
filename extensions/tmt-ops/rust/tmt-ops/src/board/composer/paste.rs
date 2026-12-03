@@ -181,11 +181,8 @@ impl App {
         let layout = text.layout(area.width);
         let skip = self.input_viewport.get().map_or(0, |(_, skip)| skip);
         let look = self.look();
-        let ascii = look.depth == Depth::None
-            || matches!(
-                self.cron_glyphs,
-                crate::board::overview::cron_counts::GlyphSet::Ascii
-            );
+        let ascii =
+            look.depth == Depth::None || matches!(self.glyphs, tmt_cli_style::Glyphs::Ascii);
         let base = look
             .role(Role::AttachmentInk)
             .patch(look.role(Role::Attachment));

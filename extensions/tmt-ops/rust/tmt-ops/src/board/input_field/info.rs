@@ -2,9 +2,14 @@
 use super::*;
 use crate::board::{inventory::ContextUsage, unread::Count};
 use ratatui::text::Span;
-use tmt_cli_style::theme::screen::{self, ChipKind, ChipState};
+use tmt_cli_style::{
+    Glyphs,
+    mark::Mark,
+    theme::screen::{self, ChipKind, ChipState},
+};
 
 pub(in crate::board) struct Info<'a> {
+    pub glyphs: Glyphs,
     pub name: &'a str,
     pub focused: bool,
     pub cut: bool,
@@ -34,11 +39,17 @@ impl Info<'_> {
         if let Some(unread) = self.unread {
             spans.push(Span::raw("  "));
             spans.push(if self.focused {
-                crate::board::state_cell::unread_mark(unread, look)
-                    .unwrap_or_else(|| Span::styled("●", look.role(Role::Muted)))
+                crate::board::state_cell::unread_mark(unread, look, self.glyphs).unwrap_or_else(
+                    || Span::styled(Mark::Running.glyph(self.glyphs), look.role(Role::Muted)),
+                )
             } else {
                 Span::styled(
-                    if unread.total > 0 { "●" } else { "○" },
+                    if unread.total > 0 {
+                        Mark::Running
+                    } else {
+                        Mark::Offline
+                    }
+                    .glyph(self.glyphs),
                     look.role(Role::Dim),
                 )
             });
@@ -235,6 +246,7 @@ mod tests {
     fn composer_footer_keeps_three_hints_with_accent_keys_and_dims_unfocused() {
         let look = Look::default();
         let focused = Info {
+            glyphs: Glyphs::Unicode,
             name: "worker",
             focused: true,
             cut: false,
@@ -363,6 +375,7 @@ mod tests {
     fn context_keeps_known_zero_and_omits_an_unknown_window_and_observation() {
         let look = Look::default();
         let mut info = Info {
+            glyphs: Glyphs::Unicode,
             name: "worker",
             focused: true,
             cut: false,

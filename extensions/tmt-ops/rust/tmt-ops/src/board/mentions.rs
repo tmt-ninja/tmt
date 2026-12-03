@@ -492,7 +492,8 @@ pub(super) fn render(frame: &mut Frame, app: &App) {
                         style.patch(look.role(Role::Dim)),
                     ));
                     if let Some(label) = state {
-                        let mut mark = crate::board::state_cell::mark(Some(label.state), look);
+                        let mut mark =
+                            crate::board::state_cell::mark(Some(label.state), look, app.glyphs);
                         mark.style = style.patch(mark.style);
                         spans.push(mark);
                         spans.push(Span::styled(
