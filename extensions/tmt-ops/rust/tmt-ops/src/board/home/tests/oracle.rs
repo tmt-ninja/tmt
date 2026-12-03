@@ -2676,6 +2676,38 @@ fn check_oracle_part(part: usize) {
         expected.len(),
         "oracle partition {part}: frame count"
     );
+    // Temporary CI evidence for #7188. Export only decoded differences, then
+    // let the existing parity check fail as usual. This never writes a fixture.
+    for (index, (after, before)) in actual.iter().zip(&expected).enumerate() {
+        if after == before {
+            continue;
+        }
+        let mut changes = serde_json::Map::new();
+        for (field, old) in before.as_object().expect("frame object") {
+            let new = &after[field];
+            if old == new {
+                continue;
+            }
+            let change = if let (Some(old), Some(new)) = (old.as_array(), new.as_array()) {
+                json!(
+                    (0..old.len().max(new.len()))
+                        .filter(|index| old.get(*index) != new.get(*index))
+                        .map(|index| json!([index, old.get(index), new.get(index)]))
+                        .collect::<Vec<_>>()
+                )
+            } else {
+                json!([old, new])
+            };
+            changes.insert(field.clone(), change);
+        }
+        eprintln!(
+            "HOME_DECODED {}",
+            json!({
+                "part": part, "index": index, "state": before["state"], "look": before["look"],
+                "width": before["width"], "height": before["height"], "changes": changes,
+            })
+        );
+    }
     for (actual, expected) in actual.iter().zip(&expected) {
         if actual == expected {
             continue;
