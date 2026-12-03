@@ -319,12 +319,25 @@ function hostPaneSlots(fixture: E2EFixture): Record<string, string> {
   );
 }
 
+/**
+ * Search the roster for one member, then move to its row. The Search chrome draws before the
+ * board's first live view, so End waits for the committed filter's count: it selects a match and
+ * carries no `~`, which the board shows while its roster observation is still partial.
+ */
+async function searchMember(fixture: E2EFixture, board: string, name: string) {
+  await fixture.waitForCapture((screen) => /\/[ \t]+Search/.test(screen), board);
+  fixture.tmux(['send-keys', '-t', board, '/']);
+  fixture.tmux(['send-keys', '-t', board, '-l', name]);
+  fixture.tmux(['send-keys', '-t', board, 'Enter']);
+  const query = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const committed = new RegExp(`\\/[ \\t]+${query}[ \\t]+[1-9]\\d* of \\d+[ \\t]+×`);
+  await fixture.waitForCapture((screen) => committed.test(screen), board);
+  fixture.tmux(['send-keys', '-t', board, 'End']);
+}
+
 /** Select only after the committed filter has produced its current row geometry. */
 async function selectHostWorker(fixture: E2EFixture, board: string) {
-  await fixture.waitForCapture((screen) => /\/[ \t]+Search/.test(screen), board);
-  fixture.tmux(['send-keys', '-t', board, '/', 'worker', 'Enter']);
-  await fixture.waitForCapture((screen) => /\/[ \t]+worker[ \t]+1 of 1[ \t]+×/.test(screen), board);
-  fixture.tmux(['send-keys', '-t', board, 'End']);
+  await searchMember(fixture, board, 'worker');
   await fixture.waitForCapture((screen) => screen.includes('⏎ to message worker'), board);
 }
 
@@ -807,8 +820,7 @@ exec ${quote(peer)} ${quote(fixture.executables.cli.executable)} ${quote(scenari
         `PATH=${quote(shim)}:$PATH tmt ops ui; echo SWITCH_BOARD_EXIT=$?`,
       ]);
       fixture.tmux(['send-keys', '-t', board, 'Enter']);
-      await fixture.waitForCapture((screen) => /\/[ \t]+Search/.test(screen), board);
-      fixture.tmux(['send-keys', '-t', board, '/', 'worker', 'Enter', 'End']);
+      await searchMember(fixture, board, 'worker');
       await fixture.waitForCapture((screen) => screen.includes('r rename'), board);
       fixture.tmux(['send-keys', '-t', board, 'r']);
       await fixture.waitForCapture(
@@ -951,10 +963,11 @@ exec ${quote(peer)} ${quote(fixture.executables.cli.executable)} ${quote(scenari
       const shell = fixture.createShellPane('idle-alert-board');
       fixture.tmux(['select-window', '-t', shell.pane]);
       fixture.tmux(['send-keys', '-t', shell.pane, 'tmt ops ui; echo IDLE_BOARD_EXIT=$?', 'Enter']);
-      await fixture.waitForCapture((screen) => /\/[ \t]+Search/.test(screen), shell.pane);
+      // The Search chrome draws before the first live view; the squad row proves the tree loaded.
+      await fixture.waitForCapture((screen) => /^[ \t]*[▸▾] product\b/m.test(screen), shell.pane);
       // Agents tab opens on the Squads tree: first row (Common pool), then the squad row below it.
       fixture.tmux(['send-keys', '-t', shell.pane, 'Home', 'Down']);
-      await fixture.waitForCapture((screen) => screen.includes('SQUAD / AGENT'), shell.pane);
+      await fixture.waitForCapture((screen) => screen.includes('── product'), shell.pane);
       // `,` opens the ? panel on its settings rows, below the keys.
       fixture.tmux(['send-keys', '-t', shell.pane, ',']);
       await fixture.waitForCapture(
@@ -1984,8 +1997,7 @@ exec ${quote(peer)} ${quote(fixture.executables.cli.executable)} ${quote(scenari
           board.pane
         );
         fixture.tmux(['send-keys', '-t', board.pane, '1']);
-        await fixture.waitForCapture((screen) => /\/[ \t]+Search/.test(screen), board.pane);
-        fixture.tmux(['send-keys', '-t', board.pane, '/', 'chat-worker', 'Enter', 'End']);
+        await searchMember(fixture, board.pane, 'chat-worker');
         await fixture.waitForCapture(
           (screen) => screen.includes('⏎ to message chat-worker'),
           board.pane
@@ -2090,8 +2102,7 @@ exec ${quote(peer)} ${quote(fixture.executables.cli.executable)} ${quote(scenari
         shell.pane
       );
       fixture.tmux(['send-keys', '-t', shell.pane, '1']);
-      await fixture.waitForCapture((screen) => /\/[ \t]+Search/.test(screen), shell.pane);
-      fixture.tmux(['send-keys', '-t', shell.pane, '/', 'auth-fix', 'Enter', 'End']);
+      await searchMember(fixture, shell.pane, 'auth-fix');
       await fixture.waitForCapture(
         (screen) => screen.includes('⏎ to message auth-fix'),
         shell.pane
@@ -2176,8 +2187,7 @@ exec ${quote(peer)} ${quote(fixture.executables.cli.executable)} ${quote(scenari
         shell.pane
       );
       fixture.tmux(['send-keys', '-t', shell.pane, '1']);
-      await fixture.waitForCapture((screen) => /\/[ \t]+Search/.test(screen), shell.pane);
-      fixture.tmux(['send-keys', '-t', shell.pane, '/', 'auth-fix', 'Enter', 'End']);
+      await searchMember(fixture, shell.pane, 'auth-fix');
       await fixture.waitForCapture(
         (screen) => screen.includes('⏎ to message auth-fix'),
         shell.pane
@@ -2420,8 +2430,7 @@ child.stdout.pipe(process.stdout);
         shell.pane
       );
       fixture.tmux(['send-keys', '-t', shell.pane, '1']);
-      await fixture.waitForCapture((screen) => /\/[ \t]+Search/.test(screen), shell.pane);
-      fixture.tmux(['send-keys', '-t', shell.pane, '/', 'auth-fix', 'Enter', 'End']);
+      await searchMember(fixture, shell.pane, 'auth-fix');
       await fixture.waitForCapture(
         (screen) => screen.includes('TRUNCATED_ANSWER_END_120'),
         shell.pane
@@ -2516,8 +2525,7 @@ child.stdout.pipe(process.stdout);
           shell.pane
         );
         fixture.tmux(['send-keys', '-t', shell.pane, '1']);
-        await fixture.waitForCapture((screen) => /\/[ \t]+Search/.test(screen), shell.pane);
-        fixture.tmux(['send-keys', '-t', shell.pane, '/', 'auth-fix', 'Enter', 'End']);
+        await searchMember(fixture, shell.pane, 'auth-fix');
         await fixture.waitForCapture(
           (screen) => screen.includes('⏎ to message auth-fix'),
           shell.pane
@@ -2693,8 +2701,7 @@ child.stdout.pipe(process.stdout);
         shell.pane
       );
       fixture.tmux(['send-keys', '-t', shell.pane, '1']);
-      await fixture.waitForCapture((screen) => /\/[ \t]+Search/.test(screen), shell.pane);
-      fixture.tmux(['send-keys', '-t', shell.pane, '/', 'auth-fix', 'Enter', 'End']);
+      await searchMember(fixture, shell.pane, 'auth-fix');
       await fixture.waitForCapture(
         (screen) => screen.includes('⏎ to message auth-fix'),
         shell.pane
