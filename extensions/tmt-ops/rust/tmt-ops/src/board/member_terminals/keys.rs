@@ -18,7 +18,6 @@ use ratatui::{
     text::Line,
 };
 use std::cell::RefCell;
-use tmt_cli_style::Role;
 use tmt_pty_protocol::{NAME_LIMIT, display_name};
 use tmt_tui::components::{
     Button, Dialog, DialogHits, DialogInput, DialogKind, DialogLook, DialogState, Editor,
