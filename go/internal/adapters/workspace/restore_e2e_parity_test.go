@@ -877,7 +877,8 @@ func (w *restoreWorld) countingPS() (string, func()) {
 		w.t.Fatal(err)
 	}
 	command := exec.CommandContext(w.ctx, path, "-p", strconv.Itoa(os.Getpid()))
-	if out, err := command.CombinedOutput(); err != nil {
+	command.Env = w.env(restoreRun{outside: true})
+	if out, err := clitest.CombinedOutput(command); err != nil {
 		w.t.Fatalf("warm %s: %v %s", path, err, out)
 	}
 	if err := os.WriteFile(calls, nil, 0600); err != nil {
@@ -895,8 +896,8 @@ func (w *restoreWorld) countingPS() (string, func()) {
 func (w *restoreWorld) warmExecutable(path string) {
 	w.t.Helper()
 	command := exec.CommandContext(w.ctx, path, "-V")
-	command.Env = []string{"PATH=" + clitest.ToolPath}
-	if out, err := command.CombinedOutput(); err != nil {
+	command.Env = w.env(restoreRun{outside: true})
+	if out, err := clitest.CombinedOutput(command); err != nil {
 		w.t.Fatalf("warm %s: %v %s", path, err, out)
 	}
 }
