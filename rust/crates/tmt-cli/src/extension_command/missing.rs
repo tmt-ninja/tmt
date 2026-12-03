@@ -168,7 +168,7 @@ fn write_question(
         "\n  {} {} comes from the official {} extension, which is not installed.\n",
         terminal.paint(
             tmt_cli_style::mark::Mark::Decision.token(),
-            tmt_cli_style::mark::Mark::Decision.symbol()
+            tmt_cli_style::mark::Mark::Decision.glyph(tmt_cli_style::Glyphs::current())
         ),
         terminal.paint(Token::Literal, &format!("tmt {name}")),
         terminal.paint(Token::Literal, name)

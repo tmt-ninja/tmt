@@ -322,7 +322,7 @@ fn write_listing(output: &mut impl Write, terminal: Terminal, rows: &[Listed]) -
     for (record, state, _) in rows {
         let mark = mark(*state);
         let cells: [Cell; 5] = [
-            Cell::styled(mark.symbol(), mark.token()),
+            Cell::styled(mark.glyph(tmt_cli_style::Glyphs::current()), mark.token()),
             record.name.as_str().into(),
             record.capabilities.version().into(),
             state.as_str().into(),
