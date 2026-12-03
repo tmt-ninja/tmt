@@ -698,7 +698,9 @@ func main() {
 		for _, arg := range args {
 			decoded := decode(arg)
 			if strings.HasPrefix(decoded, "\"link-window\"") ||
-				strings.HasPrefix(decoded, "\"display-message\"") && strings.Contains(decoded, "pane_tty") {
+				strings.HasPrefix(decoded, "\"display-message\"") && strings.Contains(decoded, "pane_tty") ||
+				strings.HasPrefix(c.Fault, "cwd-") && strings.HasPrefix(decoded, "\"display-message\"") &&
+					strings.Contains(decoded, "pane_current_path") {
 				branch = decoded
 				break
 			}
@@ -746,6 +748,20 @@ func main() {
 			}
 		}
 		output = strings.Join(fields, "__TMT_FIELD_4f1c__")
+	}
+	if strings.Contains(branch, "pane_current_path") {
+		// A pane still in tmux's fork reports an empty path (#7162): blank the
+		// path line, for the first three reads (cwd-late) or every read.
+		traced, _ := os.ReadFile(c.FaultTrace)
+		reads := strings.Count(string(traced), "pane_current_path")
+		if c.Fault == "cwd-never" || c.Fault == "cwd-late" && reads <= 3 {
+			body := strings.TrimSuffix(output, "\n")
+			if cut := strings.LastIndex(body, "\n"); cut >= 0 {
+				output = body[:cut+1] + "\n"
+			} else {
+				output = "\n"
+			}
+		}
 	}
 	if c.TraceOutput {
 		code := 0
@@ -2710,5 +2726,48 @@ func TestWorkspaceCaptureRefusesAValueThatBreaksTheRawTopologyRow(t *testing.T) 
 				}
 			})
 		})
+	}
+}
+
+// A restored pane reports an empty directory while it is still in tmux's fork
+// (#7162, native 3f2e157862 settle_cwd). Both runtimes re-read it until it
+// settles; one that never settles stops the restore with the last path after
+// the 2 s settle bound, in the same words on both.
+func TestWorkspaceRestoreWaitsForARestoredPaneDirectoryAndRefusesOneThatNeverSettles(t *testing.T) {
+	refusals := map[string]string{}
+	for _, fault := range []string{"cwd-late", "cwd-never"} {
+		t.Run(fault, func(t *testing.T) {
+			withRestoreWorld(t, func(t *testing.T, w *restoreWorld) {
+				w.name("Directory Settle")
+				w.recoveryInput(w.twoMissingLinkedSessions())
+				trace := filepath.Join(w.root, "restore-cwd.log")
+				w.tmuxWrapper(restoreTmuxConfig{Fault: fault, FaultTrace: trace})
+				var result layoutRestore
+				started := time.Now()
+				res := w.runJSON(restoreRun{outside: true, locale: "C"}, &result, "workspace", "restore", "--layout-only", "--socket", w.socket)
+				elapsed := time.Since(started)
+				reads := strings.Count(string(w.readFile(trace)), "pane_current_path")
+				if fault == "cwd-late" {
+					if res.ExitCode != 0 || result.Status != "completed" || reads < 4 {
+						t.Fatalf("late directory = %d %s %s after %d reads", res.ExitCode, res.Stdout, res.Stderr, reads)
+					}
+					return
+				}
+				text := string(res.Stdout) + string(res.Stderr)
+				const marker = "A restored pane opened in  instead of "
+				at := strings.Index(text, marker)
+				if res.ExitCode == 0 || at < 0 || elapsed < 2*time.Second || reads < 2 {
+					t.Fatalf("never-settling directory = %d %s %s after %d reads in %s", res.ExitCode, res.Stdout, res.Stderr, reads, elapsed)
+				}
+				line := text[at:]
+				if end := strings.IndexAny(line, "\"\n"); end >= 0 {
+					line = line[:end]
+				}
+				refusals[w.rt.name] = strings.ReplaceAll(line, w.root, "<root>")
+			})
+		})
+	}
+	if native, ok := refusals["native"]; ok && refusals["go"] != native {
+		t.Fatalf("refusal differs\n    go: %s\nnative: %s", refusals["go"], native)
 	}
 }
