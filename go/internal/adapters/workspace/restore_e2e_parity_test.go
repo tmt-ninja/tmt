@@ -11,6 +11,7 @@ import (
 	"io/fs"
 	"net"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
 	"regexp"
@@ -839,12 +840,39 @@ func (w *restoreWorld) tmuxWrapper(config restoreTmuxConfig) {
 		// macOS can outlast the 200 ms host read a preview allows.
 		script := "#!/bin/sh\nprintf '%s' \"$*\" | tr '\\n' ' ' >> " + shellWord(config.Trace) +
 			"\nprintf '\\n' >> " + shellWord(config.Trace) + "\nexec " + shellWord(real) + " \"$@\"\n"
-		if err := os.WriteFile(filepath.Join(w.wrapperDir, "tmux"), []byte(script), 0700); err != nil {
+		path := filepath.Join(w.wrapperDir, "tmux")
+		if err := os.WriteFile(path, []byte(script), 0700); err != nil {
+			w.t.Fatal(err)
+		}
+		// The warm-up appends "-V" to the trace; keep the caller's bytes.
+		before, err := os.ReadFile(config.Trace)
+		if err != nil {
+			w.t.Fatal(err)
+		}
+		w.warmExecutable(path)
+		if err := os.WriteFile(config.Trace, before, 0600); err != nil {
 			w.t.Fatal(err)
 		}
 		return
 	}
-	w.install(w.restoreProgram("tmux", restoreTmuxWrapperSource), "tmux", config)
+	// Warm with a config that only names the real tmux, so no trace line,
+	// fault, replacement or respawn runs, then install the test's config.
+	w.install(w.restoreProgram("tmux", restoreTmuxWrapperSource), "tmux", restoreTmuxConfig{Real: real})
+	w.warmExecutable(filepath.Join(w.wrapperDir, "tmux"))
+	w.configure("tmux", config)
+}
+
+// warmExecutable runs a freshly written wrapper once, outside any measured
+// command. macOS checks a new executable's content on its first exec, which
+// measured 185-300 ms for these wrappers; inside a product's 200 ms host
+// budget that turned a listing or capture into a budget miss.
+func (w *restoreWorld) warmExecutable(path string) {
+	w.t.Helper()
+	command := exec.CommandContext(w.ctx, path, "-V")
+	command.Env = []string{"PATH=" + clitest.ToolPath}
+	if out, err := command.CombinedOutput(); err != nil {
+		w.t.Fatalf("warm %s: %v %s", path, err, out)
+	}
 }
 
 func shellWord(value string) string {
