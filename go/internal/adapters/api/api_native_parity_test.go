@@ -1017,3 +1017,38 @@ func TestAPIConsumptionChangesMatchNativeBytes(t *testing.T) {
 		t.Fatalf("consumption.changes differ\n    go: %s\nnative: %s", answers["go"], native)
 	}
 }
+
+// consumption.history answers in native storage/consumption_history.rs
+// order: each identity (id, found, reporting, availableFromMs,
+// lastSampleAtMs, latest, windows, then cause) and each window and bucket.
+// The input is api.test.ts:114-119's; an unsampled identity still yields
+// every bucket's base fields and the not-reporting cause, a seeded sampled
+// bucket carries latest and its Details fields, and an unknown id answers
+// found:false. Masked: created ids and *Ms clock values.
+func TestAPIConsumptionHistoryMatchesNativeBytes(t *testing.T) {
+	clock := regexp.MustCompile(`"([a-zA-Z]+Ms)":\d+`)
+	unknown := randomUUID(t)
+	answers := map[string]string{}
+	forEachAPIRuntime(t, func(t *testing.T, w *apiWorld) {
+		meter, sampled := w.identity("Meter A"), w.identity("Meter B")
+		// One sampled, complete bucket with a model and driver breakdown, in
+		// the current minute (a 5-second boundary, the schema's rule).
+		from := (time.Now().UnixMilli() - 20_000) / 5000 * 5000
+		w.exec(`INSERT INTO consumption_buckets(identity_id,from_ms,input_tokens,output_tokens,cached_input_tokens,covered_ms,complete,gap,discontinuous,sampled_at_ms,latest,details)
+			VALUES(?,?,120,30,20,5000,1,0,0,?,?,?)`, sampled, from, from+4000,
+			`{"driver":"claude","session":"history-session","consumption":{"inputTokens":120,"outputTokens":30,"cachedInputTokens":20}}`,
+			`{"cacheWriteTokens":7,"byModel":[{"modelId":"model-a","inputTokens":100,"outputTokens":20,"cachedInputTokens":10}],"byDriver":[{"driver":"claude","inputTokens":120,"outputTokens":30,"cachedInputTokens":20}]}`)
+		page := w.api("consumption.history", map[string]any{"identityIds": []string{meter, sampled, unknown}, "windowsMs": []int{60000}})
+		if page.status != 0 || !strings.Contains(string(page.stdout), `"buckets":[{`) {
+			t.Fatalf("consumption.history = %s", page.stdout)
+		}
+		text := strings.NewReplacer(meter, "<meter>", sampled, "<sampled>").Replace(string(page.stdout))
+		if !strings.Contains(text, `"byDriver"`) {
+			t.Fatalf("the sampled bucket is missing: %s", text)
+		}
+		answers[w.rt.name] = clock.ReplaceAllString(text, `"$1":0`)
+	})
+	if native, ok := answers["native"]; ok && answers["go"] != native {
+		t.Fatalf("consumption.history differs\n    go: %s\nnative: %s", answers["go"], native)
+	}
+}

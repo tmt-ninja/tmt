@@ -2573,9 +2573,13 @@ remove or keep (lead final gap review).
   conversation items and pages, and answers items
   (`TestAPIRequestAnswersMatchNativeBytes`). `consumption.changes` pages and
   rows follow native api/consumption.rs (`TestAPIConsumptionChangesMatchNativeBytes`).
-  - [ ] Open: the consumption history document (`consumptionIdentityDocument`
-    and its windows, shared by consumption.history and the changes `history`
-    entry) is still Go maps; it needs a paired comparison with seeded samples.
+  The consumption history page, identity, window and bucket documents follow
+  native storage/consumption_history.rs (`TestAPIConsumptionHistoryMatchesNativeBytes`,
+  an unsampled identity, a seeded sampled bucket with its Details and an
+  unknown id).
+  - [ ] Open: rateLimits, credits, serviceTier and rollup windows are ordered
+    as native appends them but unpaired (they need rollup rows).
+    `digest.wakeTurns` is still a Go map.
   Handoff (go-3 park, 12-03 10:00 CST). Next: the open map-built answers
   above (typed structs in native field order where the shape is fixed; the
   `orderedObject` in ops_response_timeline.go only where fields vary), then

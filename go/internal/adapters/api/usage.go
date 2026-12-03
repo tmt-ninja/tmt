@@ -132,66 +132,77 @@ func consumptionDocument(page core.ConsumptionHistoryPage) any {
 	for _, identity := range page.Identities {
 		identities = append(identities, consumptionIdentityDocument(identity))
 	}
-	return map[string]any{
-		"asOfMs": page.AsOfMs, "throughMs": page.ThroughMs, "resolutionMs": page.ResolutionMs,
-		"retainedFromMs": page.RetainedFromMs, "identities": identities,
-	}
+	// Native consumption_history.rs page json! order.
+	return struct {
+		AsOfMs         any   `json:"asOfMs"`
+		ThroughMs      any   `json:"throughMs"`
+		RetainedFromMs any   `json:"retainedFromMs"`
+		ResolutionMs   any   `json:"resolutionMs"`
+		Identities     []any `json:"identities"`
+	}{page.AsOfMs, page.ThroughMs, page.RetainedFromMs, page.ResolutionMs, identities}
 }
 
-func consumptionIdentityDocument(identity core.ConsumptionIdentity) map[string]any {
-	row := map[string]any{"id": identity.ID, "found": identity.Found}
-	if identity.Found {
-		row["reporting"] = identity.Reporting
-		row["availableFromMs"], row["lastSampleAtMs"] = identity.AvailableFromMs, identity.LastSampleAtMs
-		row["latest"] = identity.Latest
-		if !identity.Reporting && identity.Cause != nil {
-			row["cause"] = identity.Cause
-		}
-		if identity.Retired {
-			row["retired"] = true
-		}
-		windows := make([]any, 0, len(identity.Windows))
-		for _, window := range identity.Windows {
-			windows = append(windows, consumptionWindow(window))
-		}
-		row["windows"] = windows
+// consumptionIdentityDocument follows native storage/consumption_history.rs:
+// id, found, reporting, availableFromMs, lastSampleAtMs, latest, windows,
+// then cause and retired as appended.
+func consumptionIdentityDocument(identity core.ConsumptionIdentity) orderedObject {
+	row := orderedObject{{"id", identity.ID}, {"found", identity.Found}}
+	if !identity.Found {
+		return row
+	}
+	windows := make([]orderedObject, 0, len(identity.Windows))
+	for _, window := range identity.Windows {
+		windows = append(windows, consumptionWindow(window))
+	}
+	row = append(row, orderedField{"reporting", identity.Reporting}, orderedField{"availableFromMs", identity.AvailableFromMs},
+		orderedField{"lastSampleAtMs", identity.LastSampleAtMs}, orderedField{"latest", identity.Latest}, orderedField{"windows", windows})
+	if !identity.Reporting && identity.Cause != nil {
+		row = append(row, orderedField{"cause", identity.Cause})
+	}
+	if identity.Retired {
+		row = append(row, orderedField{"retired", true})
 	}
 	return row
 }
 
-func consumptionWindow(window core.ConsumptionWindow) any {
-	buckets := make([]any, 0, len(window.Buckets))
+// consumptionWindow follows native consumption_history.rs project: the
+// bucket json! order, then the Details fields, rateLimits, credits and
+// serviceTier; a rollup window appends resolutionMs, availableFromMs and
+// retainedFromMs.
+func consumptionWindow(window core.ConsumptionWindow) orderedObject {
+	buckets := make([]orderedObject, 0, len(window.Buckets))
 	for _, bucket := range window.Buckets {
-		row := map[string]any{
-			"fromMs": bucket.FromMs, "toMs": bucket.ToMs, "coveredMs": bucket.CoveredMs,
-			"inputTokens": bucket.InputTokens, "outputTokens": bucket.OutputTokens, "cachedInputTokens": bucket.CachedInputTokens,
-			"complete": bucket.Complete, "gap": bucket.Gap, "discontinuous": bucket.Discontinuous,
+		row := orderedObject{
+			{"fromMs", bucket.FromMs}, {"toMs", bucket.ToMs}, {"inputTokens", bucket.InputTokens},
+			{"outputTokens", bucket.OutputTokens}, {"cachedInputTokens", bucket.CachedInputTokens},
+			{"coveredMs", bucket.CoveredMs}, {"complete", bucket.Complete}, {"gap", bucket.Gap},
+			{"discontinuous", bucket.Discontinuous},
 		}
-		if bucket.CacheWriteTokens != nil {
-			row["cacheWriteTokens"] = bucket.CacheWriteTokens
-		}
-		if bucket.ByModel != nil {
-			row["byModel"] = bucket.ByModel
-		}
-		if bucket.ByDriver != nil {
-			row["byDriver"] = bucket.ByDriver
-		}
-		if bucket.RateLimits != nil {
-			row["rateLimits"] = bucket.RateLimits
-		}
-		if bucket.Credits != nil {
-			row["credits"] = bucket.Credits
-		}
-		if bucket.ServiceTier != nil {
-			row["serviceTier"] = bucket.ServiceTier
+		for _, optional := range []struct {
+			key     string
+			value   any
+			present bool
+		}{
+			{"cacheWriteTokens", bucket.CacheWriteTokens, bucket.CacheWriteTokens != nil},
+			{"byModel", bucket.ByModel, len(bucket.ByModel) != 0},
+			{"byDriver", bucket.ByDriver, bucket.ByDriver != nil},
+			{"rateLimits", bucket.RateLimits, bucket.RateLimits != nil},
+			{"credits", bucket.Credits, bucket.Credits != nil},
+			{"serviceTier", bucket.ServiceTier, bucket.ServiceTier != nil},
+		} {
+			if optional.present {
+				row = append(row, orderedField{optional.key, optional.value})
+			}
 		}
 		buckets = append(buckets, row)
 	}
-	document := map[string]any{
-		"windowMs": window.WindowMs, "fromMs": window.FromMs, "toMs": window.ToMs, "bucketMs": window.BucketMs, "buckets": buckets,
+	document := orderedObject{
+		{"windowMs", window.WindowMs}, {"fromMs", window.FromMs}, {"toMs", window.ToMs},
+		{"bucketMs", window.BucketMs}, {"buckets", buckets},
 	}
 	if window.ResolutionMs != nil {
-		document["resolutionMs"], document["availableFromMs"], document["retainedFromMs"] = window.ResolutionMs, window.AvailableFromMs, window.RetainedFromMs
+		document = append(document, orderedField{"resolutionMs", window.ResolutionMs},
+			orderedField{"availableFromMs", window.AvailableFromMs}, orderedField{"retainedFromMs", window.RetainedFromMs})
 	}
 	return document
 }
