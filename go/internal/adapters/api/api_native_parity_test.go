@@ -714,16 +714,10 @@ func TestAPICollectsContentFreeSettledChecklistEvidenceWithAnImmutableMonotonicC
 }
 
 // admissionInputs are the probe's input shapes, sent to every operation.
-var admissionInputs = []string{"{}", "null", "[]", "1", `"x"`, `{"unknown":1}`,
+// Native refuses every non-object input at admission (3f2e157862, #7163),
+// so arrays, including one that serde could bind by position, pair too.
+var admissionInputs = []string{"{}", "null", "[]", `["x"]`, "1", `"x"`, `{"unknown":1}`,
 	`{"identityId":"not-a-uuid"}`, `{"identityId":"00000000-0000-4000-8000-000000000000"}`}
-
-// arrayAsObject lists the operations where native serde admits an empty JSON
-// array as the input struct (#7163); Go stays strict, a recorded divergence.
-var arrayAsObject = map[string]string{
-	"forms.list":          `{"forms":[]}`,
-	"references.resolve":  `{"identities":[],"rooms":[]}`,
-	"terminal.saved.list": `{"terminals":[]}`,
-}
 
 var (
 	observedAtMs = regexp.MustCompile(`"observedAtMs":\d+`)
@@ -749,16 +743,6 @@ func TestAPIAdmissionAnswersMatchNativeBytesForEveryOperation(t *testing.T) {
 			op := raw.(string)
 			for _, input := range admissionInputs {
 				res := w.runCli([]byte(`{"version":1,"operation":"`+op+`","input":`+input+`}`), "api")
-				if input == "[]" && arrayAsObject[op] != "" {
-					wantStatus, wantBody := 1, `{"error":{"code":"API_INPUT_INVALID","message":"Invalid operation, fields or bounded input."}}`
-					if w.rt.name == "native" {
-						wantStatus, wantBody = 0, arrayAsObject[op]
-					}
-					if res.ExitCode != wantStatus || strings.TrimSpace(string(res.Stdout)) != wantBody {
-						t.Fatalf("%s [] = %d %s, want the recorded %s answer", op, res.ExitCode, res.Stdout, w.rt.name)
-					}
-					continue
-				}
 				text := strings.ReplaceAll(string(res.Stdout), w.root, "<root>")
 				text = strings.ReplaceAll(text, ada, "<ada>")
 				text = observedAtMs.ReplaceAllString(text, `"observedAtMs":0`)
