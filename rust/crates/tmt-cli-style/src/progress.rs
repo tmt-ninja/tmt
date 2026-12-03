@@ -142,6 +142,11 @@ impl Progress {
             .unwrap_or(Step::Download)
     }
 
+    fn reached(&self) -> (Step, State) {
+        let step = self.current();
+        (step, self.rows[step.index()].state)
+    }
+
     /// The block as one line: its title, then the step it has reached.
     fn render_row(
         &self,
@@ -303,8 +308,8 @@ pub struct Live {
     /// Each live entry's bytes as last written, and the lines they took.
     written: Vec<Vec<u8>>,
     lines: Vec<usize>,
-    /// The step and state each block last appended.
-    appended: Vec<Option<(usize, State)>>,
+    /// The step and state each block last displayed in a live frame or append.
+    displayed: Vec<Option<(Step, State)>>,
     /// The caller's spinner frame; without one the running mark stays still.
     frame: Option<usize>,
 }
@@ -329,7 +334,7 @@ impl Live {
             settled: 0,
             written: Vec::new(),
             lines: Vec::new(),
-            appended: Vec::new(),
+            displayed: Vec::new(),
             frame: None,
         }
     }
@@ -346,7 +351,7 @@ impl Live {
         let index = self.blocks.len();
         self.blocks.push(Progress::new(title));
         self.ranks.push(rank);
-        self.appended.push(None);
+        self.displayed.push(None);
         let position = self.order[self.settled..]
             .iter()
             .position(|other| self.ranks[*other] > rank)
@@ -495,6 +500,9 @@ impl Live {
         out.write_all(&bytes)?;
         self.lines = vec![lines; frames.len()];
         self.written = frames;
+        for &index in &self.order[self.settled..] {
+            self.displayed[index] = Some(self.blocks[index].reached());
+        }
         Ok(())
     }
 
@@ -513,13 +521,12 @@ impl Live {
         }
         for index in &self.order[self.settled..] {
             let block = &self.blocks[*index];
-            let step = block.current();
-            let reached = Some((step.index(), block.rows[step.index()].state));
-            if self.appended[*index] != reached {
+            let reached = Some(block.reached());
+            if self.displayed[*index] != reached {
                 let mut bytes = Vec::new();
                 block.render_row(&mut bytes, terminal, None, false)?;
                 out.write_all(&bytes)?;
-                self.appended[*index] = reached;
+                self.displayed[*index] = reached;
             }
         }
         Ok(())
