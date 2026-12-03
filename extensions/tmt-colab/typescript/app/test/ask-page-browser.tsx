@@ -4,7 +4,7 @@ import { pendingVectorData, type PendingVector } from './pending-vector.js';
 import '@tmt/browser-ui/static.css';
 import '../src/style.css';
 import { createRoot, type Root } from 'react-dom/client';
-import { StrictMode } from 'react';
+import { StrictMode, type ReactNode } from 'react';
 import { RouterProvider } from '@tanstack/react-router';
 import { ReadRefusedError } from '../src/ask-remote.js';
 import type { AskBinding, PageAsk } from '../src/ask-panel.js';
@@ -23,6 +23,7 @@ import { ExportBundle } from '../src/export.js';
 import type { QuoteSelector, ThreadView } from '../src/thread-records.js';
 import type { JsonValue, Projection } from '../src/fold-protocol.js';
 import type { PageView, PageBinding, PageTransport } from '../src/transport.js';
+import { PageEnvironmentProvider, usePageEnvironment } from '../src/page-environment.js';
 import { createAppRouter } from '../src/router.js';
 import { rememberPages } from '../src/quick-switcher-source.js';
 import { RemotePresence } from '../src/remote-presence.js';
@@ -284,6 +285,18 @@ function outlinePos(index: number, part: 0 | 1) {
   const n = (index - 3) * 2 + part;
   return `Z${String.fromCharCode(65 + Math.floor(n / 26))}${String.fromCharCode(65 + (n % 26))}`;
 }
+// This fixture routes by hash, so it supplies the thread fragment through the page environment.
+function FixtureThreadFragment({ threadId, children }: { threadId: string; children: ReactNode }) {
+  const environment = usePageEnvironment();
+  return (
+    <PageEnvironmentProvider
+      value={{ ...environment, threadFragment: () => ({ read: () => threadId, write: () => {} }) }}
+    >
+      {children}
+    </PageEnvironmentProvider>
+  );
+}
+
 export async function mount(
   options: {
     creator?: boolean;
@@ -308,6 +321,8 @@ export async function mount(
     holdQuestionDirectory?: boolean;
     /** The status coordinator resolves mentions against the directory and records each notice. */
     statusAgents?: boolean;
+    /** Seed an unseen agent resolution before restoring the selected thread. */
+    restoreResolvedThread?: boolean;
     /** Hold only notification completion, after the ordinary record and status are admitted. */
     holdStatusNotice?: boolean;
     drafts?: 'session' | 'failing' | 'split';
@@ -1503,7 +1518,13 @@ export async function mount(
   if (projectState && !options.projects?.deepLink)
     rememberPages(transport, undefined, projectPages());
   appRouter = createAppRouter(transport, ticketSpace);
-  const app = <RouterProvider router={appRouter} />;
+  let app = <RouterProvider router={appRouter} />;
+  if (options.restoreResolvedThread) {
+    await hooks.seed();
+    hooks.agentResolves();
+    const thread = current.threads!.find((entry) => entry.anchor)!;
+    app = <FixtureThreadFragment threadId={thread.threadId}>{app}</FixtureThreadFragment>;
+  }
   root.render(options.strict ? <StrictMode>{app}</StrictMode> : app);
 }
 /** The local device loses owner-member provenance (a non-owner member). */

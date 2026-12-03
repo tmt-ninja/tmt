@@ -302,12 +302,12 @@ export function useAnnotations({
     document.addEventListener('pointerdown', outside, true);
     return () => document.removeEventListener('pointerdown', outside, true);
   }, [annotation, environment]);
-  function openThread(ref: DiscussionRef, { revealInPage = true } = {}) {
+  function openThread(ref: DiscussionRef, { revealInPage = true, markStatusSeen = true } = {}) {
     if (statusBusy.current) return;
     const id = `${ref.writer}:${ref.id}`;
     if (annotationRef.current) closeRef.current(false);
     setVisibleKey(undefined);
-    binding.current?.markThreadStatusSeen?.(ref);
+    if (markStatusSeen) binding.current?.markThreadStatusSeen?.(ref);
     panelsRef.current.showThread(id);
     environmentRef.current.threadFragment()?.write(ref.id);
     if (revealInPage) renderer.current?.scrollAnchor(id);
