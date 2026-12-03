@@ -28,6 +28,7 @@ pub enum OpsUiAction {
     TerminalType,
     TerminalFullScreen,
     TerminalClose,
+    TerminalRename,
     Previous,
     Next,
     Fold,
@@ -196,6 +197,13 @@ const SPECS: &[OpsUiSpec] = &[
         "terminal-full-screen",
         "full screen",
         "show the selected terminal full screen; the back key returns to the list",
+        6
+    ),
+    spec!(
+        TerminalRename,
+        "terminal-rename",
+        "rename terminal",
+        "change the selected terminal's name for as long as it stays open",
         6
     ),
     spec!(

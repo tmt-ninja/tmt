@@ -163,6 +163,9 @@ fn close_rule_test(overlay: Overlay) -> &'static str {
         Overlay::ProviderAnswer => {
             "app::workspace::tests::the_provider_answer_follows_the_close_rule"
         }
+        Overlay::TerminalRename => {
+            "member_terminals::tests::board::terminal_rename_follows_the_close_rule"
+        }
         Overlay::TerminalKeys => {
             "terminal_keys::tests::the_terminal_keys_guide_follows_the_close_rule"
         }

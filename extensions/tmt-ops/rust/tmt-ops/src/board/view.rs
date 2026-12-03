@@ -232,6 +232,8 @@ pub(in crate::board) fn render_frame(
     app.scrolls.begin_frame();
     if app.framed() {
         super::terminal_tab::paint::frame(frame, app);
+        let area = frame.area();
+        app.render_terminal_rename(frame, area);
         app.member_links.borrow_mut().finish_frame();
         return;
     }

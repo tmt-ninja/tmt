@@ -575,6 +575,40 @@ fn standalone_command_form_and_running_screen_show_content_with_their_buttons() 
 }
 
 #[test]
+fn a_new_prefill_reveals_a_running_page_and_replaces_an_idle_result() {
+    let member = || ("new-member".into(), None, "New member".into());
+    let mut pending = capture("run-command-running", crate::look::Look::default());
+    assert_eq!(press(&mut pending, KeyCode::Esc), Effect::None);
+    let run = pending.standalone.run_id;
+    assert_eq!(
+        pending.open_prefilled_run(member(), "echo new", None),
+        Effect::None
+    );
+    assert!(pending.standalone.shown() && pending.standalone.running());
+    assert_eq!(pending.standalone.run_id, run);
+    assert_eq!(
+        pending.standalone.notice.as_deref(),
+        Some("The previous command is still running.")
+    );
+
+    let mut finished = capture("run-command-result", crate::look::Look::default());
+    finished.standalone.shown = false;
+    assert!(matches!(
+        finished.open_prefilled_run(member(), "echo new", None),
+        Effect::Standalone(Task::DiscardAndTarget(_, ref id)) if id == "new-member"
+    ));
+    assert!(matches!(
+        &finished.standalone.page,
+        Some(Page::Form(form)) if form.command.as_str() == "echo new"
+    ));
+    assert_eq!(
+        finished.standalone.notice.as_deref(),
+        Some("Replaced the previous command result.")
+    );
+    assert!(finished.standalone.request.is_none());
+}
+
+#[test]
 fn run_window_is_centered_and_escape_leaves_the_run_stoppable() {
     use ratatui::{Terminal, backend::TestBackend};
 

@@ -26,6 +26,7 @@ pub(super) use worker::Worker;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Task {
     Target(u64, String),
+    DiscardAndTarget(u64, String),
     Saved(SavedTask),
     Run(u64, Value),
     Keep(String),
@@ -1221,8 +1222,46 @@ fn longest_run(text: &str, token: char) -> usize {
 }
 
 impl App {
+    /// Reopen the page that owns the in-flight action. Target lookup for an
+    /// unsent form is replaceable and fenced by its generation instead.
+    fn reveal_busy_run(&mut self) -> bool {
+        let notice = match &self.standalone.page {
+            Some(Page::Running { .. }) => "The previous command is still running.",
+            Some(Page::Finished { keeping: true, .. }) => {
+                "The previous result is still being kept."
+            }
+            Some(Page::Finished { .. }) if self.standalone.result_send == ResultSend::Sending => {
+                "The previous result is still being sent."
+            }
+            _ if self.standalone.pending => "A saved terminal action is still in progress.",
+            Some(Page::Remove { .. }) => "Finish or cancel the saved terminal removal first.",
+            _ => return false,
+        };
+        if self.standalone.page.is_some() {
+            self.standalone.shown = true;
+            self.standalone.notice = Some(notice.into());
+        } else {
+            self.say(notice);
+        }
+        true
+    }
+
+    fn replace_run_page(&mut self) -> (bool, Option<&'static str>) {
+        let notice = match &self.standalone.page {
+            Some(Page::Form(_)) => "Replaced the previous unsent command.",
+            Some(Page::Finished { .. } | Page::Saved(_) | Page::Refused(_)) => {
+                "Replaced the previous command result."
+            }
+            Some(Page::Remove { .. }) => unreachable!("removal page was brought forward"),
+            None => return (false, None),
+            Some(Page::Running { .. }) => unreachable!("running page was brought forward"),
+        };
+        let discard = matches!(self.standalone.close(), Effect::Standalone(Task::Discard));
+        (discard, Some(notice))
+    }
+
     pub(super) fn open_standalone(&mut self) -> Effect {
-        if self.standalone.pending {
+        if self.reveal_busy_run() {
             return Effect::None;
         }
         if self.standalone.page.is_some() {
@@ -1346,10 +1385,29 @@ impl App {
         command: &str,
         talk: Option<super::app::Input>,
     ) -> Effect {
-        if self.standalone.pending || self.standalone.page.is_some() {
-            return self.say("Open or close the current command result first. Nothing was run.");
+        if self.reveal_busy_run() {
+            return Effect::None;
         }
-        self.open_run_form(Some(member), Editor::from(command), talk)
+        let (discard, notice) = self.replace_run_page();
+        let next = self.open_run_form(Some(member), Editor::from(command), talk);
+        if let Some(notice) = notice {
+            if self.standalone.shown {
+                let previous = self.standalone.notice.take();
+                self.standalone.notice = Some(
+                    previous
+                        .map_or_else(|| notice.into(), |previous| format!("{notice} {previous}")),
+                );
+            } else if let Some(previous) = self.notice.take() {
+                self.say(format!("{notice} {previous}"));
+            }
+        }
+        match next {
+            Effect::Standalone(Task::Target(generation, identity)) if discard => {
+                Effect::Standalone(Task::DiscardAndTarget(generation, identity))
+            }
+            Effect::None if discard => Effect::Standalone(Task::Discard),
+            next => next,
+        }
     }
 
     fn open_run_form(

@@ -10,6 +10,7 @@ fn terminal(n: u8, created_ms: u64, busy: bool) -> Listed {
         created_ms,
         shell: None,
         program: None,
+        name: None,
     }
 }
 
@@ -247,6 +248,111 @@ mod board {
 
     fn select(app: &mut App, member: &OpsTarget, n: u8) {
         app.workspace.selected = super::super::target(member, &terminal(n, 0, false).id);
+    }
+
+    #[test]
+    fn terminal_rename_follows_the_close_rule() {
+        let renamed = || {
+            let (mut app, member) = listed_board();
+            select(&mut app, &member, 1);
+            press(&mut app, KeyCode::Char('e'));
+            app
+        };
+        crate::board::home::tests::dialog_dismiss::assert_close_rule(
+            &mut renamed(),
+            &mut renamed(),
+            crate::board::app::Overlay::TerminalRename,
+        );
+    }
+
+    #[test]
+    fn rename_uses_the_terminal_id_and_clearing_restores_its_default_title() {
+        let (mut app, member) = listed_board();
+        select(&mut app, &member, 2);
+        let id = terminal(2, 0, true).id;
+        press(&mut app, KeyCode::Char('e'));
+        app.paste("Build shell");
+        press(&mut app, KeyCode::Enter);
+        assert_eq!(
+            app.terminals.offer(&[], None, 0),
+            Some(Task::Rename {
+                identity: MEMBER.into(),
+                terminal: id.clone(),
+                name: Some("Build shell".into()),
+            })
+        );
+        app.terminals_done(Completed::Renamed {
+            identity: MEMBER.into(),
+            terminal: id.clone(),
+            outcome: Ok(Some("Build shell".into())),
+        });
+        assert_eq!(app.selected_terminal().unwrap().1.title(), "Build shell");
+        press(&mut app, KeyCode::Char('e'));
+        for _ in "Build shell".chars() {
+            press(&mut app, KeyCode::Backspace);
+        }
+        press(&mut app, KeyCode::Enter);
+        assert_eq!(
+            app.terminals.offer(&[], None, 1),
+            Some(Task::Rename {
+                identity: MEMBER.into(),
+                terminal: id.clone(),
+                name: None
+            })
+        );
+        app.terminals_done(Completed::Renamed {
+            identity: MEMBER.into(),
+            terminal: id,
+            outcome: Ok(None),
+        });
+        assert_eq!(app.selected_terminal().unwrap().1.title(), "Terminal 2");
+    }
+
+    #[test]
+    fn tab_rename_uses_the_drawn_header_at_each_layout_width() {
+        use crate::board::app::Overlay;
+        use ratatui::{Terminal, backend::TestBackend};
+
+        for width in [160, 100, 80, 60] {
+            let (mut app, member) = listed_board();
+            select(&mut app, &member, 1);
+            press(&mut app, KeyCode::Char('z'));
+            let mut display = Terminal::new(TestBackend::new(width, 36)).unwrap();
+            let mut paint = |app: &mut App| {
+                display
+                    .draw(|frame| {
+                        crate::board::view::prepare(app, frame.area());
+                        crate::board::view::render(frame, app);
+                    })
+                    .unwrap();
+                display
+                    .backend()
+                    .buffer()
+                    .content
+                    .iter()
+                    .map(|cell| cell.symbol())
+                    .collect::<String>()
+            };
+            assert!(paint(&mut app).contains("e rename"));
+            press(&mut app, KeyCode::Char('e'));
+            assert_eq!(app.overlay(), Some(Overlay::TerminalRename));
+            assert!(app.terminal_rename.as_ref().unwrap().editing());
+            press(&mut app, KeyCode::Up);
+            press(&mut app, KeyCode::Tab);
+            assert!(app.terminal_rename.as_ref().unwrap().editing());
+            press(&mut app, KeyCode::Down);
+            press(&mut app, KeyCode::Down);
+            assert!(!app.terminal_rename.as_ref().unwrap().editing());
+            assert!(paint(&mut app).contains("Rename terminal"));
+            press(&mut app, KeyCode::Up);
+            assert!(app.terminal_rename.as_ref().unwrap().editing());
+            press(&mut app, KeyCode::Esc);
+            assert!(app.framed());
+            assert_eq!(app.overlay(), None);
+            app.key(KeyEvent::new(KeyCode::Char('g'), KeyModifiers::CONTROL));
+            assert!(!app.framed());
+            assert_eq!(app.selected_terminal().unwrap().1.title(), "Terminal 1");
+        }
     }
 
     #[test]

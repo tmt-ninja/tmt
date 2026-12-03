@@ -1227,7 +1227,7 @@ impl App {
         match action {
             KeepReply => return self.toggle_keep_reply(),
             KeepMessage => return self.open_keep_picker(),
-            TerminalNew | TerminalType | TerminalFullScreen | TerminalClose => {
+            TerminalNew | TerminalType | TerminalFullScreen | TerminalClose | TerminalRename => {
                 return self.terminal_action(action);
             }
             OrchestrationDay | OrchestrationWeek | OrchestrationMonth | OrchestrationPlans
@@ -1434,6 +1434,10 @@ impl App {
                 .is_some_and(|form| form.owns_typing()),
             Some(Overlay::NewMember | Overlay::SwitchTool | Overlay::IdleAlert) => true,
             Some(Overlay::Standalone) => self.standalone.editing(),
+            Some(Overlay::TerminalRename) => self
+                .terminal_rename
+                .as_ref()
+                .is_some_and(|form| form.editing()),
             Some(Overlay::Workspace) => self.input.is_some(),
             Some(Overlay::Settings) => self
                 .settings

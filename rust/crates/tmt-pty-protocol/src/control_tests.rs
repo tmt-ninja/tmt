@@ -14,6 +14,9 @@ fn core_controls_round_trip_separately_from_attach_frames() {
         Control::Capabilities,
         Control::Terminal,
         Control::TerminalDetail,
+        Control::TerminalNamedDetail,
+        Control::TerminalRename(None),
+        Control::TerminalRename(Some("Build shell".into())),
         Control::TerminalRun {
             owner: "11111111-1111-4111-8111-111111111111".into(),
             member_pid: 123,
@@ -52,7 +55,7 @@ fn core_controls_round_trip_separately_from_attach_frames() {
         Control::Close,
     ] {
         let frame = ClientMessage::Control(request);
-        assert!((0x20..=0x30).contains(&frame.kind()));
+        assert!((0x20..=0x32).contains(&frame.kind()));
         round_trip(frame);
     }
     for answer in [
@@ -100,6 +103,7 @@ fn core_controls_round_trip_separately_from_attach_frames() {
             terminal: false,
             terminal_detail: false,
             terminal_run: false,
+            terminal_rename: false,
         },
         ControlReply::Capabilities {
             resume: false,
@@ -108,6 +112,7 @@ fn core_controls_round_trip_separately_from_attach_frames() {
             terminal: false,
             terminal_detail: false,
             terminal_run: false,
+            terminal_rename: false,
         },
         ControlReply::Capabilities {
             resume: true,
@@ -116,6 +121,7 @@ fn core_controls_round_trip_separately_from_attach_frames() {
             terminal: false,
             terminal_detail: false,
             terminal_run: false,
+            terminal_rename: false,
         },
         ControlReply::Capabilities {
             resume: false,
@@ -124,6 +130,7 @@ fn core_controls_round_trip_separately_from_attach_frames() {
             terminal: true,
             terminal_detail: false,
             terminal_run: false,
+            terminal_rename: false,
         },
         ControlReply::Terminal {
             owner: "11111111-1111-4111-8111-111111111111".into(),
@@ -141,6 +148,7 @@ fn core_controls_round_trip_separately_from_attach_frames() {
             busy: true,
             shell: Some("zsh".into()),
             program: Some("cargo".into()),
+            name: Some("Build shell".into()),
         },
         ControlReply::TerminalDetail {
             owner: "11111111-1111-4111-8111-111111111111".into(),
@@ -148,6 +156,7 @@ fn core_controls_round_trip_separately_from_attach_frames() {
             busy: false,
             shell: None,
             program: None,
+            name: None,
         },
         ControlReply::Screen(String::new()),
         ControlReply::Screen("visible".into()),
@@ -276,10 +285,11 @@ fn capability_flags_ignore_unknown_bits_and_need_exactly_one_byte() {
             terminal: true,
             terminal_detail: true,
             terminal_run: true,
+            terminal_rename: true,
         })
     );
     assert_eq!(
-        ServerMessage::read(0xa5, &[0xc0]).unwrap(),
+        ServerMessage::read(0xa5, &[0x80]).unwrap(),
         ServerMessage::Control(ControlReply::Capabilities {
             resume: false,
             relaunch: false,
@@ -287,6 +297,7 @@ fn capability_flags_ignore_unknown_bits_and_need_exactly_one_byte() {
             terminal: false,
             terminal_detail: false,
             terminal_run: false,
+            terminal_rename: false,
         })
     );
     // A supervisor from #5926 grants resume only: Core sends it no Relaunch or Close.
@@ -299,6 +310,7 @@ fn capability_flags_ignore_unknown_bits_and_need_exactly_one_byte() {
             terminal: false,
             terminal_detail: false,
             terminal_run: false,
+            terminal_rename: false,
         })
     );
     assert!(ServerMessage::read(0xa5, &[]).is_err());
@@ -487,6 +499,7 @@ fn terminal_names_are_display_text_cleaned_on_write_and_on_read() {
         busy: false,
         shell: Some(format!("\u{1b}{long}")),
         program: Some("sleep".into()),
+        name: None,
     };
     let mut payload = Vec::new();
     reply.write_payload(&mut payload);

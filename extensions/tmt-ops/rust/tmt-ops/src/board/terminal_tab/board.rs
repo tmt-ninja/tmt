@@ -350,8 +350,8 @@ impl App {
             .find_map(|(_, key)| (key.event_name() == name).then_some(&key.action))
     }
 
-    /// While the frame is up every key is the program's, byte for byte, except the back key; a
-    /// dialog or a menu takes its own keys first.
+    /// A dialog or menu takes its own keys first. The back key and the extra terminal's drawn
+    /// rename key belong to the board. Other keys go to the program.
     pub(in crate::board) fn frame_key(
         &mut self,
         key: KeyEvent,
@@ -371,6 +371,12 @@ impl App {
         }
         if let Some(menu) = self.terminal.menu() {
             return Some((self.frame_menu_key(menu, key), TerminalKeyOwner::Board));
+        }
+        if key.code == KeyCode::Char('e')
+            && key.modifiers.is_empty()
+            && self.terminal.rename_drawn()
+        {
+            return Some((self.frame_act(FrameHit::Rename), TerminalKeyOwner::Board));
         }
         if self
             .terminal_view()
@@ -560,6 +566,7 @@ impl App {
         };
         match hit {
             FrameHit::Back => self.close_member_frame(),
+            FrameHit::Rename => self.open_terminal_rename(&identity),
             FrameHit::Menu(menu) => {
                 let open = self.terminal.menu() != Some(menu);
                 self.terminal.set_menu(open.then_some(menu));

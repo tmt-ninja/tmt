@@ -779,11 +779,12 @@ pub(super) enum Overlay {
     Confirm,
     ProviderAnswer,
     TerminalKeys,
+    TerminalRename,
     PastePreview,
 }
 impl Overlay {
     #[cfg(test)]
-    pub(super) const ALL: [Self; 31] = [
+    pub(super) const ALL: [Self; 32] = [
         Self::Workspace,
         Self::Recovery,
         Self::Help,
@@ -814,6 +815,7 @@ impl Overlay {
         Self::Confirm,
         Self::ProviderAnswer,
         Self::TerminalKeys,
+        Self::TerminalRename,
         Self::PastePreview,
     ];
     fn id(self) -> tmt_tui::app::ComponentId {
@@ -847,6 +849,7 @@ impl Overlay {
                 Self::Confirm => "confirm",
                 Self::ProviderAnswer => "provider-answer",
                 Self::TerminalKeys => "terminal-keys",
+                Self::TerminalRename => "terminal-rename",
                 Self::PastePreview => "paste-preview",
                 Self::OfflineResume => "offline-resume",
                 Self::Standalone => "run-command",
@@ -934,6 +937,7 @@ pub struct App {
     pub(in crate::board) driver: crate::config::KeyDriver,
     pub(super) driver_keys: Option<crate::hotkeys::KeyObservation>,
     pub(super) terminal_keys: Option<super::terminal_keys::Form>,
+    pub(super) terminal_rename: Option<super::member_terminals::RenameForm>,
     pub(super) terminal_keys_draft: Option<super::terminal_keys::Form>,
     /// Terminal-owner observation for hints only; never persisted or inferred.
     pub(in crate::board) keyboard_enhanced: bool,
@@ -3762,6 +3766,11 @@ impl App {
     }
 
     pub(super) fn paste(&mut self, text: &str) -> Effect {
+        if self.terminal_rename.is_some() {
+            return self
+                .overlay_event(&Event::Paste(text.to_owned()))
+                .unwrap_or(Effect::None);
+        }
         if let Some(effect) = self.frame_paste(text) {
             return effect;
         }
@@ -4391,7 +4400,9 @@ impl App {
     }
 
     pub(super) fn overlay(&self) -> Option<Overlay> {
-        if self.confirm.is_some() {
+        if self.terminal_rename.is_some() {
+            Some(Overlay::TerminalRename)
+        } else if self.confirm.is_some() {
             Some(Overlay::Confirm)
         } else if self.standalone.shown() {
             Some(Overlay::Standalone)
@@ -4475,6 +4486,7 @@ impl App {
         match overlay {
             Overlay::ProviderAnswer => Some(self.provider_answer_event(event)),
             Overlay::TerminalKeys => Some(self.terminal_keys_event(event)),
+            Overlay::TerminalRename => Some(self.terminal_rename_event(event)),
             Overlay::PastePreview => Some(self.paste_preview_event(event)),
             Overlay::Standalone => Some(self.standalone_event(event)),
             Overlay::Workspace => self.workspace_form_event(event),
@@ -4655,7 +4667,10 @@ impl App {
         };
         let traced_key = if matches!(key.code, KeyCode::Char(_))
             && (self.provider_answer.owns_typing()
-                || self.overlay() == Some(Overlay::Standalone)
+                || matches!(
+                    self.overlay(),
+                    Some(Overlay::Standalone | Overlay::TerminalRename)
+                )
                 || self
                     .input
                     .as_ref()
@@ -4698,6 +4713,9 @@ impl App {
         self.kept_replies.hover = None;
         if key.kind == ratatui::crossterm::event::KeyEventKind::Release {
             return Effect::None;
+        }
+        if self.terminal_rename.is_some() {
+            return self.overlay_event(&Event::Key(key)).unwrap_or(Effect::None);
         }
         if let Some(effect) = self.keep_picker_key(key) {
             return effect;
@@ -5305,6 +5323,11 @@ impl App {
     }
 
     pub fn mouse(&mut self, event: MouseEvent, now: Instant) -> Effect {
+        if self.terminal_rename.is_some() {
+            return self
+                .overlay_event(&Event::Mouse(event))
+                .unwrap_or(Effect::None);
+        }
         if event.kind == MouseEventKind::Moved {
             self.member_link_mouse(event);
             self.kept_replies_mouse(event);

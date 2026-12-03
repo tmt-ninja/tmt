@@ -134,6 +134,32 @@ pub(super) fn decode_close(input: &[u8]) -> Result<Request, Fault> {
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct RenameInput {
+    terminal_id: String,
+    name: serde_json::Value,
+}
+
+pub(super) fn decode_rename(input: &[u8]) -> Result<Request, Fault> {
+    let input: RenameInput = serde_json::from_slice(input).map_err(|_| invalid())?;
+    if !terminal::is_terminal_id(&input.terminal_id) {
+        return Err(invalid());
+    }
+    let name = match input.name {
+        serde_json::Value::Null => None,
+        serde_json::Value::String(name) => Some(
+            tmt_pty_protocol::display_name(&name)
+                .ok_or_else(|| Fault::new("TERMINAL_NAME_INVALID", "Enter a terminal name."))?,
+        ),
+        _ => return Err(invalid()),
+    };
+    Ok(Request::TerminalRename {
+        terminal_id: input.terminal_id,
+        name,
+    })
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct RunInput {
     identity_id: String,
     terminal_id: String,
@@ -485,7 +511,11 @@ fn terminal_json(terminal: &terminal::Terminal) -> serde_json::Value {
         "busy": terminal.busy,
         "createdMs": terminal.created_ms,
     });
-    for (key, name) in [("shell", &terminal.shell), ("program", &terminal.program)] {
+    for (key, name) in [
+        ("shell", &terminal.shell),
+        ("program", &terminal.program),
+        ("name", &terminal.name),
+    ] {
         if let Some(name) = name {
             value[key] = name.as_str().into();
         }
@@ -594,6 +624,30 @@ pub(super) fn list_many(
         })
         .collect();
     serde_json::to_vec(&json!({"lists": lists})).map_err(|_| Fault::unavailable())
+}
+
+pub(super) fn rename(
+    paths: &ConfigPaths,
+    terminal_id: &str,
+    name: Option<&str>,
+) -> Result<Vec<u8>, Fault> {
+    use terminal::RenameError;
+
+    terminal::rename(paths, terminal_id, name).map_err(|error| match error {
+        RenameError::NotFound => {
+            Fault::new("TERMINAL_NOT_FOUND", "No running terminal has this id.")
+        }
+        RenameError::Unsupported => Fault::new(
+            "TERMINAL_RENAME_UNSUPPORTED",
+            "This terminal does not support renaming.",
+        ),
+        RenameError::Unavailable(error) => Fault::detailed(
+            "API_UNAVAILABLE",
+            format!("The terminal name could not be confirmed: {error}."),
+        ),
+    })?;
+    serde_json::to_vec(&json!({"terminalId": terminal_id, "name": name}))
+        .map_err(|_| Fault::unavailable())
 }
 
 pub(super) fn close(paths: &ConfigPaths, terminal_id: &str, force: bool) -> Result<Vec<u8>, Fault> {
@@ -1017,6 +1071,138 @@ mod tests {
             );
         }
         assert_eq!(relaunch_program(id, RelaunchKind::Shell).unwrap()[1], "-l");
+    }
+
+    #[test]
+    fn rename_cleans_names_and_only_null_clears() {
+        let terminal = "term_0123456789abcdef0123456789abcdef";
+        let input = |name| json!({"terminalId": terminal, "name": name}).to_string();
+        let dirty = format!("\u{1b} \u{202e} {}", "界".repeat(30));
+        let Request::TerminalRename { terminal_id, name } =
+            decode_rename(input(json!(dirty)).as_bytes()).unwrap()
+        else {
+            panic!("expected terminal rename");
+        };
+        assert_eq!(terminal_id, terminal);
+        // The spaces before the name use the same byte budget as process names.
+        assert_eq!(name.as_deref(), Some("界".repeat(20).as_str()));
+        assert!(matches!(
+            decode_rename(input(serde_json::Value::Null).as_bytes()).unwrap(),
+            Request::TerminalRename { name: None, .. }
+        ));
+        for blank in ["", "  ", "\t\u{202e}"] {
+            assert_eq!(
+                decode_rename(input(json!(blank)).as_bytes())
+                    .err()
+                    .unwrap()
+                    .code(),
+                "TERMINAL_NAME_INVALID"
+            );
+        }
+        for invalid in [
+            input(json!(42)),
+            json!({"terminalId": terminal}).to_string(),
+        ] {
+            assert_eq!(
+                decode_rename(invalid.as_bytes()).err().unwrap().code(),
+                "API_INPUT_INVALID"
+            );
+        }
+    }
+
+    #[test]
+    fn an_old_terminal_lists_without_a_name_and_refuses_rename() {
+        use std::{
+            io::{Read, Write},
+            os::unix::net::UnixListener,
+            time::Duration,
+        };
+        use tmt_pty_protocol::{
+            ClientMessage, Control, ControlReply, Decoder, Frame, ServerMessage, Size, VERSION,
+        };
+
+        let root = TestDirectory::short();
+        let paths = ConfigPaths::resolve(&root.path, &root.path, Some(&root.path), None);
+        let pty = paths.pty_directory();
+        crate::private_file::ensure_private_directory(&pty).unwrap();
+        let id = "term_0123456789abcdef0123456789abcdef";
+        let owner = "11111111-1111-4111-8111-111111111111";
+        let socket = pty.join(format!("{id}.sock"));
+        let listener = UnixListener::bind(socket).unwrap();
+        let worker = std::thread::spawn(move || {
+            for list in [false, true] {
+                let (mut stream, _) = listener.accept().unwrap();
+                stream
+                    .set_read_timeout(Some(Duration::from_secs(2)))
+                    .unwrap();
+                let mut decoder = Decoder::new();
+                let mut receive = |stream: &mut std::os::unix::net::UnixStream| {
+                    loop {
+                        if let Some(frame) = decoder.frame::<ClientMessage>().unwrap() {
+                            break frame;
+                        }
+                        let mut bytes = [0; 128];
+                        let count = stream.read(&mut bytes).unwrap();
+                        assert!(count > 0);
+                        decoder.push(&bytes[..count]).unwrap();
+                    }
+                };
+                assert_eq!(
+                    receive(&mut stream),
+                    ClientMessage::Hello { version: VERSION }
+                );
+                stream
+                    .write_all(
+                        &ServerMessage::Welcome {
+                            version: VERSION,
+                            size: Size::new(80, 24).unwrap(),
+                        }
+                        .encode(),
+                    )
+                    .unwrap();
+                assert_eq!(
+                    receive(&mut stream),
+                    ClientMessage::Control(Control::Capabilities)
+                );
+                // Released one-byte capabilities: close, terminal and terminal detail.
+                stream.write_all(&[0xa5, 0, 0, 0, 1, 0x1c]).unwrap();
+                if list {
+                    assert_eq!(
+                        receive(&mut stream),
+                        ClientMessage::Control(Control::TerminalDetail)
+                    );
+                    stream
+                        .write_all(
+                            &ServerMessage::Control(ControlReply::TerminalDetail {
+                                owner: owner.into(),
+                                created_ms: 1,
+                                busy: false,
+                                shell: Some("sh".into()),
+                                program: None,
+                                name: None,
+                            })
+                            .encode(),
+                        )
+                        .unwrap();
+                } else {
+                    let mut byte = [0];
+                    assert_eq!(
+                        stream.read(&mut byte).unwrap(),
+                        0,
+                        "rename sent to old supervisor"
+                    );
+                }
+            }
+        });
+        assert_eq!(
+            rename(&paths, id, Some("new name")).unwrap_err().code(),
+            "TERMINAL_RENAME_UNSUPPORTED"
+        );
+        let terminals = terminal::list_owned(&paths, &[owner.to_owned()]);
+        let item = terminal_json(&terminals[owner][0]);
+        assert_eq!(item["shell"], "sh");
+        assert!(item.get("name").is_none());
+        worker.join().unwrap();
     }
 
     #[test]
