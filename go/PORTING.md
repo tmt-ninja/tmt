@@ -2585,7 +2585,10 @@ remove or keep (lead final gap review).
   `identity.remove` follows native verified_stop remove_by_id: the active
   marker clears through the binding's own host (tmux and built-in members in
   the shared writer, an external driver right after the retire), then
-  close_kept_terminal (`TestAPIRemoveKeptBuiltinMemberMatchesNative`).
+  close_kept_terminal (`TestAPIRemoveKeptBuiltinMemberMatchesNative`, ended
+  and running members; the answer is native's outcome, identityId, name,
+  terminalsLeft, pane, paneReason order). A removed built-in binding that was
+  not active also gets close_removed_member, unpaired.
   - [ ] Open: a binding that moved to another server after the host was
     chosen. Native refuses AGENT_RUNNING (AgentRunning::HostUnobserved); Go
     answers IDENTITY_CONFLICT from the retire's binding check. Nothing is

@@ -43,16 +43,20 @@ func (app application) apiIdentityAction(root home.Root) api.IdentityActionExecu
 		if err != nil {
 			return nil, identityActionUnavailable(nil)
 		}
-		result := map[string]any{"outcome": "not-found", "identityId": action.ID}
+		result := &identityActionResult{Outcome: "not-found", IdentityID: action.ID}
 		if identity == nil {
 			return result, nil
 		}
-		result["name"] = identity.Name
+		name := identity.Name
+		result.Name = &name
 		if string(identity.Name) != action.ExpectedName {
-			result["outcome"] = "conflict"
+			result.Outcome = "conflict"
 			return result, nil
 		}
 		binder := newBindingCLI(store, nil)
+		// The shared writer clears a built-in member through its supervisor
+		// under this state root, as CLI rm does.
+		binder.root = root
 		if action.Stop {
 			app.store = store
 			return app.stopIdentityAPI(ctx, root, binder, action, *identity, binding, resume, result)
@@ -67,10 +71,10 @@ func identityActionUnavailable(signalled *bool) *api.Fault {
 }
 
 func (app application) stopIdentityAPI(ctx context.Context, root home.Root, binder bindingCLI, action api.IdentityAction,
-	identity core.Identity, binding *core.Binding, resume *core.ResumeSnapshot, result map[string]any,
+	identity core.Identity, binding *core.Binding, resume *core.ResumeSnapshot, result *identityActionResult,
 ) (any, *api.Fault) {
 	if binding == nil {
-		result["outcome"] = "not-running"
+		result.Outcome = "not-running"
 		return result, nil
 	}
 	noSignal := false
@@ -111,16 +115,16 @@ func (app application) stopIdentityAPI(ctx context.Context, root home.Root, bind
 	}
 }
 
-func reportStopAPI(result map[string]any, report stopReport) {
-	result["outcome"] = strings.ReplaceAll(report.Outcome, "_", "-")
+func reportStopAPI(result *identityActionResult, report stopReport) {
+	result.Outcome = strings.ReplaceAll(report.Outcome, "_", "-")
 	if report.Pane != "" && report.Pane != "none" {
-		result["pane"] = report.Pane
+		result.Pane = report.Pane
 	}
 	if report.PaneReason != "" {
-		result["paneReason"] = report.PaneReason
+		result.PaneReason = report.PaneReason
 	}
 	if len(report.TerminalsLeft) != 0 {
-		result["terminalsLeft"] = report.TerminalsLeft
+		result.TerminalsLeft = report.TerminalsLeft
 	}
 }
 
@@ -141,7 +145,7 @@ func lifecycleBindingEvidence(ctx context.Context, root home.Root, binder bindin
 }
 
 func removeIdentityAPI(ctx context.Context, root home.Root, binder bindingCLI, identity core.Identity,
-	binding *core.Binding, result map[string]any,
+	binding *core.Binding, result *identityActionResult,
 ) (any, *api.Fault) {
 	cleanupCtx := ctx
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
@@ -191,11 +195,23 @@ func removeIdentityAPI(ctx context.Context, root home.Root, binder bindingCLI, i
 	// Native close_kept_terminal: the member's extra terminals, then
 	// host::close_removed_member for any removed binding (advisory).
 	if left := pty.CloseOwnedAuxiliaries(cleanupCtx, root, identity.ID); len(left) != 0 {
-		result["terminalsLeft"] = left
+		result.TerminalsLeft = left
 	}
 	if binding != nil && binding.Server.Host == "pty" {
 		_ = pty.CloseRemovedMember(cleanupCtx, root, *binding)
 	}
-	result["outcome"] = "removed"
+	result.Outcome = "removed"
 	return result, nil
+}
+
+// identityActionResult is native api/identities.rs stop and remove outcome
+// order: outcome, identityId, name, then terminalsLeft, pane and paneReason
+// as they are added.
+type identityActionResult struct {
+	Outcome       string          `json:"outcome"`
+	IdentityID    core.IdentityID `json:"identityId"`
+	Name          *core.Name      `json:"name,omitempty"`
+	TerminalsLeft []string        `json:"terminalsLeft,omitempty"`
+	Pane          string          `json:"pane,omitempty"`
+	PaneReason    string          `json:"paneReason,omitempty"`
 }
