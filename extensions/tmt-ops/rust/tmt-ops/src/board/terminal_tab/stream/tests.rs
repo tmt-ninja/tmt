@@ -14,10 +14,9 @@ const WAIT: Duration = Duration::from_secs(5);
 
 static NEXT: AtomicU32 = AtomicU32::new(0);
 
-/// Short waits, so a retry or a stop takes milliseconds.
+/// Short waits for tests that exercise retries and paced output.
 pub(in crate::board) fn quick() -> Timing {
     Timing {
-        poll: Duration::from_millis(5),
         publish: Duration::from_millis(5),
         handshake: Duration::from_millis(400),
         backoff: Duration::from_millis(10),
@@ -159,6 +158,90 @@ fn screen_where(
             return frame;
         }
     }
+}
+
+#[test]
+fn enqueue_makes_the_worker_descriptor_readable() {
+    let (commands, received) = mpsc::channel();
+    let (sender, mut receiver) = UnixStream::pair().unwrap();
+    sender.set_nonblocking(true).unwrap();
+    let stream = Stream {
+        commands,
+        wake: Some(sender),
+        stop: Arc::new(AtomicBool::new(false)),
+    };
+    let readable = |socket: &UnixStream| {
+        let mut ready = [PollFd::new(socket.as_fd(), PollFlags::POLLIN)];
+        wait_ready(&mut ready, Some(Instant::now())).unwrap();
+        is_ready(&ready[0])
+    };
+    assert!(!readable(&receiver));
+    assert!(stream.input_at(1, b"x"));
+    assert!(readable(&receiver));
+    let Command::Input { attempt, bytes } = received.try_recv().unwrap() else {
+        panic!("expected input on the command queue");
+    };
+    assert_eq!(attempt, Some(1));
+    assert_eq!(bytes.as_slice(), b"x");
+
+    receiver.read_exact(&mut [0]).unwrap();
+    assert!(!readable(&receiver));
+    stream.resize(size(12, 3));
+    assert!(readable(&receiver));
+}
+
+#[test]
+fn quiet_peer_receives_input_and_first_live_output_bypasses_the_publish_interval() {
+    let fake = Fake::new();
+    let (stream, events) = fake.viewer(Timing {
+        publish: Duration::from_secs(3_600),
+        ..quick()
+    });
+    let mut peer = fake.accept();
+    let initial = size(12, 3);
+    peer.attach(initial, b"ready");
+    assert_eq!(screen(&events).row_text(0), "ready");
+
+    // The peer sends nothing while it waits for the command.
+    assert!(stream.input_at(1, b"x"));
+    assert_eq!(peer.expect(), ClientMessage::Input(b"x".to_vec()));
+    peer.send(ServerMessage::Output(b"\rfirst".to_vec()));
+    assert_eq!(screen(&events).row_text(0), "first");
+
+    // A burst inside the cap should not queue intermediate screens.
+    // The resize publication must contain all the output that preceded it.
+    for line in 0..128 {
+        peer.send(ServerMessage::Output(
+            format!("\rline {line:03}").into_bytes(),
+        ));
+    }
+    peer.send(ServerMessage::Resized(size(14, 3)));
+    let frame = screen(&events);
+    assert_eq!((frame.cols, frame.rows), (14, 3));
+    assert_eq!(frame.row_text(0), "line 127");
+}
+
+#[test]
+fn publication_deadline_is_anchored_to_the_last_live_publication() {
+    let first = Instant::now();
+    let interval = Duration::from_millis(33);
+    let later = first + Duration::from_millis(10);
+    assert_eq!(
+        publication_deadline(false, Some(first), interval, later),
+        None
+    );
+    assert_eq!(
+        publication_deadline(true, None, interval, first),
+        Some(first)
+    );
+    assert_eq!(
+        publication_deadline(true, Some(first), interval, later),
+        Some(first + interval)
+    );
+    assert_eq!(
+        publication_deadline(true, Some(first), interval, first + interval * 2),
+        Some(first + interval)
+    );
 }
 
 #[test]

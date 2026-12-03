@@ -1,15 +1,19 @@
-//! The member frame's connection to a member's supervisor, on a thread of its own. The board never
-//! reads or writes the socket: it gives the thread [`Command`]s and receives [`StreamEvent`]s through the
-//! sink it handed over, so painting and key handling do no I/O.
+//! The member frame's connection to a member's supervisor, on a thread of its own. The board queues
+//! commands and signals the thread through a nonblocking local wake socket. Only the thread reads or
+//! writes the connection to the supervisor.
 //!
 //! The order is the contract's: `Hello`, `Welcome`, one `Snapshot`, then live `Output` applied on
 //! top of the snapshot. Frames before `SnapshotStart` are superseded by it. The member frame sends
 //! `Resize` for the room under its header (#5989); a view never sends `TakeSole` and never sends
 //! or interprets Core's controls.
 use super::discovery::Address;
+use nix::{
+    errno::Errno,
+    poll::{PollFd, PollFlags, PollTimeout, poll},
+};
 use std::{
-    io::{ErrorKind, Read, Write},
-    os::unix::net::UnixStream,
+    io::{self, ErrorKind, Read, Write},
+    os::{fd::AsFd, unix::net::UnixStream},
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
@@ -59,9 +63,7 @@ enum Command {
 /// How long the thread waits, polls and backs off.
 #[derive(Clone, Copy, Debug)]
 pub(in crate::board) struct Timing {
-    /// How long one read waits, which is also how soon a stop or a command is noticed.
-    pub poll: Duration,
-    /// The least time between two screens sent to the board.
+    /// The least time between screens published for live output.
     pub publish: Duration,
     /// How long `Welcome` may take.
     pub handshake: Duration,
@@ -75,7 +77,6 @@ pub(in crate::board) struct Timing {
 impl Default for Timing {
     fn default() -> Self {
         Self {
-            poll: Duration::from_millis(20),
             publish: Duration::from_millis(33),
             handshake: Duration::from_secs(5),
             backoff: Duration::from_millis(500),
@@ -88,7 +89,28 @@ impl Default for Timing {
 /// The board's end of one connection. Dropping it detaches and ends the thread.
 pub(in crate::board) struct Stream {
     commands: Sender<Command>,
+    wake: Option<UnixStream>,
     stop: Arc<AtomicBool>,
+}
+
+struct Inbox {
+    commands: Receiver<Command>,
+    wake: UnixStream,
+    stop: Arc<AtomicBool>,
+}
+
+impl Inbox {
+    fn stopped(&self) -> bool {
+        self.stop.load(Ordering::Relaxed)
+    }
+
+    fn clear_wake(&mut self) -> bool {
+        let mut bytes = [0; 4096];
+        match self.wake.read(&mut bytes) {
+            Ok(read) => read != 0,
+            Err(error) => matches!(error.kind(), ErrorKind::WouldBlock | ErrorKind::Interrupted),
+        }
+    }
 }
 
 impl Stream {
@@ -103,12 +125,38 @@ impl Stream {
     ) -> Self {
         let (commands, received) = channel();
         let stop = Arc::new(AtomicBool::new(false));
-        let owned = Arc::clone(&stop);
+        let pair = UnixStream::pair().and_then(|(sender, receiver)| {
+            sender.set_nonblocking(true)?;
+            receiver.set_nonblocking(true)?;
+            Ok((sender, receiver))
+        });
+        let (wake, worker_wake) = match pair {
+            Ok(pair) => pair,
+            Err(error) => {
+                sink(StreamEvent::Lost(format!(
+                    "could not wake the terminal stream: {error}"
+                )));
+                return Self {
+                    commands,
+                    wake: None,
+                    stop,
+                };
+            }
+        };
+        let mut inbox = Inbox {
+            commands: received,
+            wake: worker_wake,
+            stop: Arc::clone(&stop),
+        };
         thread::Builder::new()
             .name("tmt-ops-terminal".into())
-            .spawn(move || run(&address, timing, &sink, &received, &owned))
+            .spawn(move || run(&address, timing, &sink, &mut inbox))
             .expect("a thread for the terminal stream");
-        Self { commands, stop }
+        Self {
+            commands,
+            wake: Some(wake),
+            stop,
+        }
     }
 
     /// Keystrokes or a paste, in order, in frames the protocol allows. Input queued before
@@ -124,25 +172,43 @@ impl Stream {
 
     fn enqueue_input(&self, attempt: Option<u32>, bytes: &[u8]) -> bool {
         bytes.is_empty()
-            || self
-                .commands
-                .send(Command::Input {
-                    attempt,
-                    bytes: bytes.to_vec(),
-                })
-                .is_ok()
+            || self.enqueue(Command::Input {
+                attempt,
+                bytes: bytes.to_vec(),
+            })
     }
 
     /// The window the frame gives the program: the board less its header row. A reconnect
     /// sends it again.
     pub fn resize(&self, size: Size) {
-        let _ = self.commands.send(Command::Resize(size));
+        self.enqueue(Command::Resize(size));
+    }
+
+    fn enqueue(&self, command: Command) -> bool {
+        if self.commands.send(command).is_err() {
+            return false;
+        }
+        self.wake_worker();
+        true
+    }
+
+    fn wake_worker(&self) {
+        let Some(mut wake) = self.wake.as_ref() else {
+            return;
+        };
+        while let Err(error) = wake.write(&[0]) {
+            if error.kind() != ErrorKind::Interrupted {
+                // A full wake socket is already readable. If it is closed, the worker ended.
+                break;
+            }
+        }
     }
 }
 
 impl Drop for Stream {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::Relaxed);
+        self.wake_worker();
     }
 }
 
@@ -178,23 +244,17 @@ enum End {
     Lost { reason: String, live: bool },
 }
 
-fn run(
-    address: &Address,
-    timing: Timing,
-    sink: &impl Fn(StreamEvent),
-    commands: &Receiver<Command>,
-    stop: &AtomicBool,
-) {
+fn run(address: &Address, timing: Timing, sink: &impl Fn(StreamEvent), inbox: &mut Inbox) {
     let mut attempt = 0;
     let mut failures = 0;
     let mut window: Option<Size> = None;
     loop {
-        if stop.load(Ordering::Relaxed) {
+        if inbox.stopped() {
             return;
         }
         attempt += 1;
         sink(StreamEvent::Connecting { attempt });
-        match session(address, timing, sink, commands, stop, &mut window, attempt) {
+        match session(address, timing, sink, inbox, &mut window, attempt) {
             End::Stopped | End::Closed => return,
             End::Over(event) => {
                 sink(event);
@@ -210,7 +270,7 @@ fn run(
                     .backoff
                     .saturating_mul(1 << (failures - 1).min(10))
                     .min(timing.backoff_cap);
-                if !sleep(wait, timing.poll, stop) {
+                if !wait_to_retry(inbox, wait) {
                     return;
                 }
             }
@@ -218,16 +278,43 @@ fn run(
     }
 }
 
-/// Waits `wait` in polls; false when the stream was dropped meanwhile.
-fn sleep(wait: Duration, poll: Duration, stop: &AtomicBool) -> bool {
+/// Wait until the retry is due. Queued commands stay queued until the next connection.
+fn wait_to_retry(inbox: &mut Inbox, wait: Duration) -> bool {
     let until = Instant::now() + wait;
     while Instant::now() < until {
-        if stop.load(Ordering::Relaxed) {
+        if inbox.stopped() {
             return false;
         }
-        thread::sleep(poll.min(until.saturating_duration_since(Instant::now())));
+        let mut ready = [PollFd::new(inbox.wake.as_fd(), PollFlags::POLLIN)];
+        if wait_ready(&mut ready, Some(until)).is_err()
+            || (is_ready(&ready[0]) && !inbox.clear_wake())
+        {
+            return false;
+        }
     }
-    !stop.load(Ordering::Relaxed)
+    !inbox.stopped()
+}
+
+fn wait_ready(fds: &mut [PollFd<'_>], deadline: Option<Instant>) -> io::Result<()> {
+    loop {
+        let timeout = deadline.map_or(PollTimeout::NONE, |deadline| {
+            // Round up so a fraction of a millisecond does not spin before its deadline.
+            let nanos = deadline
+                .saturating_duration_since(Instant::now())
+                .as_nanos();
+            let millis = nanos.div_ceil(1_000_000).min(i32::MAX as u128) as u32;
+            PollTimeout::try_from(millis).expect("bounded poll timeout")
+        });
+        match poll(fds, timeout) {
+            Ok(_) => return Ok(()),
+            Err(Errno::EINTR) => continue,
+            Err(error) => return Err(error.into()),
+        }
+    }
+}
+
+fn is_ready(fd: &PollFd<'_>) -> bool {
+    fd.revents().is_none_or(|events| !events.is_empty())
 }
 
 /// Where a connection is between `Hello` and live output.
@@ -243,6 +330,7 @@ enum Phase {
 
 /// The most a snapshot may hold: far more than any screen the protocol sizes allow.
 const SNAPSHOT_LIMIT: usize = 8 * 1024 * 1024;
+const COMMANDS_PER_TURN: usize = 64;
 
 /// Takes what the board has told the thread so far. Input goes out only once connected, and
 /// not at all when `discard_input` is set; the window is kept either way.
@@ -254,9 +342,9 @@ fn pump(
     discard_input: bool,
     ready_attempt: Option<u32>,
     sink: &impl Fn(StreamEvent),
-) -> Result<(), String> {
+) -> Result<bool, String> {
     let mut rejected = false;
-    loop {
+    for _ in 0..COMMANDS_PER_TURN {
         match commands.try_recv() {
             Ok(Command::Input { attempt, bytes }) => {
                 if let Some(expected) = attempt {
@@ -285,17 +373,17 @@ fn pump(
                     send(socket, &ClientMessage::Resize(size))?;
                 }
             }
-            Err(TryRecvError::Empty | TryRecvError::Disconnected) => return Ok(()),
+            Err(TryRecvError::Empty | TryRecvError::Disconnected) => return Ok(false),
         }
     }
+    Ok(true)
 }
 
 fn session(
     address: &Address,
     timing: Timing,
     sink: &impl Fn(StreamEvent),
-    commands: &Receiver<Command>,
-    stop: &AtomicBool,
+    inbox: &mut Inbox,
     window: &mut Option<Size>,
     attempt: u32,
 ) -> End {
@@ -307,9 +395,7 @@ fn session(
         Ok(socket) => socket,
         Err(error) => return lost(format!("could not reach the terminal: {error}")),
     };
-    if socket.set_read_timeout(Some(timing.poll)).is_err()
-        || socket.set_write_timeout(Some(timing.handshake)).is_err()
-    {
+    if socket.set_write_timeout(Some(timing.handshake)).is_err() {
         return lost("could not set up the terminal connection".into());
     }
     if let Err(error) = send(&mut socket, &ClientMessage::Hello { version: VERSION }) {
@@ -321,17 +407,28 @@ fn session(
     // The program ended; a close from here on is an older supervisor finishing, not a loss.
     let mut exited = false;
     let mut dirty = false;
-    let mut published = Instant::now();
+    let mut published = None;
     let mut buffer = [0; 16 * 1024];
     loop {
-        if stop.load(Ordering::Relaxed) {
+        if inbox.stopped() {
             let _ = send(&mut socket, &ClientMessage::Detach);
             return End::Stopped;
         }
+        let now = Instant::now();
+        let mut deadline = publication_deadline(dirty, published, timing.publish, now);
+        if deadline.is_some_and(|deadline| deadline <= now) {
+            publish(&phase, sink);
+            dirty = false;
+            published = Some(Instant::now());
+            deadline = None;
+        }
+        if let Phase::Handshake(handshake) = phase {
+            deadline = Some(handshake);
+        }
         let connected = !matches!(phase, Phase::Handshake(_));
         let ready_attempt = (matches!(phase, Phase::Live(_))).then_some(attempt);
-        if let Err(error) = pump(
-            commands,
+        let pending_commands = match pump(
+            &inbox.commands,
             &mut socket,
             window,
             connected,
@@ -339,10 +436,43 @@ fn session(
             ready_attempt,
             sink,
         ) {
+            Ok(more) => more,
+            Err(reason) => {
+                return End::Lost {
+                    reason,
+                    live: shown,
+                };
+            }
+        };
+
+        let mut ready = [
+            PollFd::new(inbox.wake.as_fd(), PollFlags::POLLIN),
+            PollFd::new(socket.as_fd(), PollFlags::POLLIN),
+        ];
+        let deadline = if pending_commands {
+            Some(Instant::now())
+        } else {
+            deadline
+        };
+        if let Err(error) = wait_ready(&mut ready, deadline) {
             return End::Lost {
-                reason: error,
+                reason: format!("could not wait for the terminal: {error}"),
                 live: shown,
             };
+        }
+        let wake_ready = is_ready(&ready[0]);
+        let socket_ready = is_ready(&ready[1]);
+        if (wake_ready && !inbox.clear_wake()) || inbox.stopped() {
+            let _ = send(&mut socket, &ClientMessage::Detach);
+            return End::Stopped;
+        }
+        if !socket_ready {
+            if let Phase::Handshake(deadline) = phase
+                && Instant::now() >= deadline
+            {
+                return lost("the terminal did not welcome the connection".into());
+            }
+            continue;
         }
         match socket.read(&mut buffer) {
             Ok(0) if exited => return End::Closed,
@@ -377,30 +507,45 @@ fn session(
                             if handshaking && !matches!(phase, Phase::Handshake(_)) {
                                 // `Welcome` was just applied: whatever was typed before it
                                 // predates the first screen, so it is dropped, not sent late.
-                                if let Err(error) =
-                                    pump(commands, &mut socket, window, true, true, None, sink)
-                                {
-                                    return End::Lost {
-                                        reason: error,
-                                        live: shown,
-                                    };
+                                loop {
+                                    match pump(
+                                        &inbox.commands,
+                                        &mut socket,
+                                        window,
+                                        true,
+                                        true,
+                                        None,
+                                        sink,
+                                    ) {
+                                        Ok(true) if !inbox.stopped() => {}
+                                        Ok(_) => break,
+                                        Err(reason) => {
+                                            return End::Lost {
+                                                reason,
+                                                live: shown,
+                                            };
+                                        }
+                                    }
                                 }
                             }
                         }
                         Step::Changed { immediate } => {
                             shown |= matches!(phase, Phase::Live(_));
-                            dirty = true;
                             if immediate {
-                                publish(&phase, sink, &mut dirty, &mut published);
+                                publish(&phase, sink);
+                                dirty = false;
+                            } else {
+                                dirty = true;
                             }
                         }
                         Step::Exited(exit) => {
-                            publish(&phase, sink, &mut dirty, &mut published);
+                            publish(&phase, sink);
+                            dirty = false;
                             sink(StreamEvent::Exited(exit));
                             exited = true;
                         }
                         Step::End(end) => {
-                            publish(&phase, sink, &mut dirty, &mut published);
+                            publish(&phase, sink);
                             return match end {
                                 End::Lost { reason, .. } => End::Lost {
                                     reason,
@@ -425,17 +570,21 @@ fn session(
         {
             return lost("the terminal did not welcome the connection".into());
         }
-        if dirty && published.elapsed() >= timing.publish {
-            publish(&phase, sink, &mut dirty, &mut published);
-        }
     }
 }
 
-fn publish(phase: &Phase, sink: &impl Fn(StreamEvent), dirty: &mut bool, published: &mut Instant) {
+fn publication_deadline(
+    dirty: bool,
+    published: Option<Instant>,
+    interval: Duration,
+    now: Instant,
+) -> Option<Instant> {
+    dirty.then(|| published.map_or(now, |published| published + interval))
+}
+
+fn publish(phase: &Phase, sink: &impl Fn(StreamEvent)) {
     if let Phase::Live(screen) = phase {
         sink(StreamEvent::Screen(Arc::new(screen.frame())));
-        *dirty = false;
-        *published = Instant::now();
     }
 }
 
