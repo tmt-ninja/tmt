@@ -7,11 +7,13 @@ import (
 	"bytes"
 	"context"
 	"database/sql"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -491,11 +493,21 @@ func memberMoveOutcome(t *testing.T, ctx context.Context, executable string, roo
 		t.Fatal(err)
 	}
 	stopped := false
+	// The member program runs in its own pty session and survives its
+	// supervisor's death as an orphan, so the whole supervised tree is ended
+	// by exact PID first, and nothing of it may outlive the test.
 	stop := func() {
 		if !stopped {
 			stopped = true
+			tree := supervisedTree(cmd.Process.Pid)
+			for _, pid := range tree {
+				_ = syscall.Kill(pid, syscall.SIGKILL)
+			}
 			_ = cmd.Process.Kill()
 			_ = cmd.Wait()
+			if left := survivors(tree, 10*time.Second); len(left) > 0 {
+				t.Errorf("%s: LEAK: supervised processes %v outlived the supervisor %d", mode, left, cmd.Process.Pid)
+			}
 		}
 	}
 	defer stop()
@@ -559,4 +571,50 @@ func memberMoveOutcome(t *testing.T, ctx context.Context, executable string, roo
 		endA()
 	}
 	return text
+}
+
+// supervisedTree lists every live descendant of a supervisor this test
+// started, deepest last, from one process table read.
+func supervisedTree(supervisor int) []int {
+	out, err := exec.Command("/bin/ps", "-A", "-o", "pid=,ppid=").Output()
+	if err != nil {
+		return nil
+	}
+	children := map[int][]int{}
+	for _, line := range strings.Split(string(out), "\n") {
+		var pid, ppid int
+		if n, _ := fmt.Sscan(line, &pid, &ppid); n == 2 {
+			children[ppid] = append(children[ppid], pid)
+		}
+	}
+	var tree []int
+	for queue := children[supervisor]; len(queue) > 0; queue = queue[1:] {
+		tree = append(tree, queue[0])
+		queue = append(queue, children[queue[0]]...)
+	}
+	return tree
+}
+
+// survivors waits, bounded, for the given processes to be gone and returns
+// any that are still there.
+func survivors(pids []int, within time.Duration) []int {
+	deadline := time.Now().Add(within)
+	for {
+		var left []int
+		for _, pid := range pids {
+			if syscall.Kill(pid, 0) == syscall.ESRCH {
+				continue
+			}
+			// A dead orphan its new parent has not reaped yet is not a leak.
+			if stat, err := exec.Command("/bin/ps", "-o", "stat=", "-p", strconv.Itoa(pid)).Output(); err == nil &&
+				strings.HasPrefix(strings.TrimSpace(string(stat)), "Z") {
+				continue
+			}
+			left = append(left, pid)
+		}
+		if len(left) == 0 || time.Now().After(deadline) {
+			return left
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
 }
