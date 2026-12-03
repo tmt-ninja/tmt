@@ -1,6 +1,6 @@
 //! State marks. Each mark has exactly one meaning everywhere it appears.
 
-use crate::palette::Token;
+use crate::{glyphs::Glyphs, palette::Token};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Mark {
@@ -22,10 +22,14 @@ pub enum Mark {
     /// `◆` waits on the reader's decision, such as a squad member that owes
     /// the reader an answer.
     Decision,
+    /// `◐` in review, waiting on someone else.
+    Review,
+    /// `▪` a plain program in a pane, not an agent.
+    Shell,
 }
 
 impl Mark {
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 10] = [
         Self::Running,
         Self::Offline,
         Self::Idle,
@@ -34,6 +38,8 @@ impl Mark {
         Self::Failed,
         Self::Warning,
         Self::Decision,
+        Self::Review,
+        Self::Shell,
     ];
 
     pub fn symbol(self) -> &'static str {
@@ -46,6 +52,33 @@ impl Mark {
             Self::Failed => "✗",
             Self::Warning => "!",
             Self::Decision => "◆",
+            Self::Review => "◐",
+            Self::Shell => "▪",
+        }
+    }
+
+    /// One printable ASCII character per mark, distinct from every other mark's
+    /// form, for terminals whose locale is not UTF-8.
+    pub fn ascii(self) -> &'static str {
+        match self {
+            Self::Running => "*",
+            Self::Offline => "o",
+            Self::Idle => ".",
+            Self::Resumable => "@",
+            Self::Done => "+",
+            Self::Failed => "x",
+            Self::Warning => "!",
+            Self::Decision => "#",
+            Self::Review => "%",
+            Self::Shell => "$",
+        }
+    }
+
+    /// The mark as `glyphs` draws it: [`Self::symbol`] or [`Self::ascii`].
+    pub fn glyph(self, glyphs: Glyphs) -> &'static str {
+        match glyphs {
+            Glyphs::Unicode => self.symbol(),
+            Glyphs::Ascii => self.ascii(),
         }
     }
 
@@ -60,6 +93,8 @@ impl Mark {
             Self::Failed => "failed or blocked",
             Self::Warning => "warning",
             Self::Decision => "waits on your decision",
+            Self::Review => "in review, waiting on someone else",
+            Self::Shell => "a plain program, not an agent",
         }
     }
 
@@ -67,7 +102,7 @@ impl Mark {
         match self {
             Self::Running | Self::Resumable | Self::Decision => Token::Accent,
             Self::Done => Token::Ok,
-            Self::Offline | Self::Idle => Token::Dim,
+            Self::Offline | Self::Idle | Self::Review | Self::Shell => Token::Dim,
             Self::Failed => Token::Error,
             Self::Warning => Token::Warn,
         }
@@ -83,6 +118,29 @@ mod tests {
     fn every_mark_has_its_own_symbol() {
         let symbols = Mark::ALL.map(Mark::symbol);
         assert_eq!(symbols.iter().collect::<BTreeSet<_>>().len(), symbols.len());
-        assert_eq!(symbols, ["●", "○", "◌", "↻", "✓", "✗", "!", "◆"]);
+        assert_eq!(symbols, ["●", "○", "◌", "↻", "✓", "✗", "!", "◆", "◐", "▪"]);
+    }
+
+    #[test]
+    fn every_mark_has_its_own_single_ascii_character() {
+        let ascii = Mark::ALL.map(Mark::ascii);
+        assert_eq!(ascii, ["*", "o", ".", "@", "+", "x", "!", "#", "%", "$"]);
+        assert_eq!(ascii.iter().collect::<BTreeSet<_>>().len(), ascii.len());
+        for mark in Mark::ALL {
+            let form = mark.ascii();
+            assert!(
+                form.len() == 1 && form.bytes().all(|b| b.is_ascii_graphic()),
+                "{mark:?}"
+            );
+            // Never another mark's Unicode form, so mixed output stays unambiguous.
+            assert!(
+                Mark::ALL
+                    .iter()
+                    .all(|other| other == &mark || other.symbol() != form),
+                "{mark:?}"
+            );
+            assert_eq!(mark.glyph(Glyphs::Unicode), mark.symbol());
+            assert_eq!(mark.glyph(Glyphs::Ascii), form);
+        }
     }
 }

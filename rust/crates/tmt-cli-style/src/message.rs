@@ -27,7 +27,7 @@ pub fn success(output: &mut impl Write, terminal: Terminal, done: &str) -> io::R
     writeln!(
         output,
         "{} {}",
-        terminal.paint(mark.token(), mark.symbol()),
+        terminal.paint(mark.token(), mark.glyph(crate::Glyphs::current())),
         line(done)
     )
 }

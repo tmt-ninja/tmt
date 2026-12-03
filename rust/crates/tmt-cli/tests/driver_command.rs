@@ -247,6 +247,21 @@ fn ls_shows_a_changed_or_missing_driver_with_its_fix() {
             "{line}"
         );
     }
+    // A set locale that is not UTF-8 draws each mark as its ASCII form.
+    for locale in ["C", "en_US.ISO-8859-1"] {
+        let ascii = text(
+            &fixture
+                .tmt_with(&["driver", "ls"], &[("LC_ALL", locale)])
+                .stdout,
+        );
+        let marks: Vec<&str> = ascii
+            .lines()
+            .skip(1)
+            .take(2)
+            .filter_map(|line| line.split_whitespace().next())
+            .collect();
+        assert_eq!(marks, ["x", "o"], "{locale}: {ascii}");
+    }
 }
 
 #[test]

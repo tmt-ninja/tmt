@@ -162,9 +162,18 @@ impl Row {
         let (mark, token) = match self.state {
             State::Waiting => ("·", Token::Dim),
             State::Running => (frame.map_or("⠹", |f| SPINNER[f]), Token::Accent),
-            State::Done => (Mark::Done.symbol(), Mark::Done.token()),
-            State::Failed => (Mark::Failed.symbol(), Mark::Failed.token()),
-            State::Warning => (Mark::Warning.symbol(), Mark::Warning.token()),
+            State::Done => (
+                Mark::Done.glyph(crate::Glyphs::current()),
+                Mark::Done.token(),
+            ),
+            State::Failed => (
+                Mark::Failed.glyph(crate::Glyphs::current()),
+                Mark::Failed.token(),
+            ),
+            State::Warning => (
+                Mark::Warning.glyph(crate::Glyphs::current()),
+                Mark::Warning.token(),
+            ),
         };
         let detail = if let Some(transfer) = self.transfer {
             let received = bytes(transfer.received_bytes);

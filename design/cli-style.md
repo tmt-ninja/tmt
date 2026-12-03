@@ -177,25 +177,29 @@ Each mark has one meaning everywhere (`mark::Mark` for command-line marks; the
 fold and meter marks below are board-only). `Mark::description` owns the canonical meaning;
 a test checks every shared mark's symbol and description against the design
 tokens. Additional marks stay labelled board only. Presence marks are `●`, `○`
-or `◌`; `◆` leads a decision row when the reader must act:
+or `◌`; `◆` leads a decision row when the reader must act. `Mark::glyph` draws a
+shared mark as its symbol or, when `Glyphs::from_env` finds a set locale that is
+not UTF-8 (including `C` and `POSIX`), as its ASCII form below; an unset locale
+stays Unicode and `NO_COLOR` never changes glyphs. Each ASCII form is distinct:
 
-| Mark       | Meaning                                                                                   |
-| ---------- | ----------------------------------------------------------------------------------------- |
-| `●`        | running or active                                                                         |
-| `○`        | offline or ended                                                                          |
-| `◌`        | bound to a pane, no agent running                                                         |
-| `↻`        | leads a resume action (`↻ tmt resume <name>`), never a row's state                        |
-| `✓`        | done                                                                                      |
-| `◐`        | in review, waiting on someone else (board only)                                           |
-| `✗`        | failed or blocked                                                                         |
-| `!`        | warning                                                                                   |
-| `?`        | a detected pane with no identity, dim (`tmt ls --detected` only)                          |
-| `◆`        | waits on your decision                                                                    |
-| `▾`        | an open foldable pane in a toggle hint (board only)                                       |
-| `▸`        | folded Squad board pane (board only)                                                      |
-| `≠`        | differs from all boards (this squad overrides it; board only)                             |
-| `~`        | approximate observed token total from incomplete coverage (board only)                    |
-| `▁▂▃▄▅▆▇█` | completed-request trend: ▁ measured zero, ▂–█ relative totals, blank no data (board only) |
+| Mark       | ASCII | Meaning                                                                                   |
+| ---------- | ----- | ----------------------------------------------------------------------------------------- |
+| `●`        | `*`   | running or active                                                                         |
+| `○`        | `o`   | offline or ended                                                                          |
+| `◌`        | `.`   | bound to a pane, no agent running                                                         |
+| `↻`        | `@`   | leads a resume action (`↻ tmt resume <name>`), never a row's state                        |
+| `✓`        | `+`   | done                                                                                      |
+| `◐`        | `%`   | in review, waiting on someone else                                                        |
+| `▪`        | `$`   | a plain program, not an agent                                                             |
+| `✗`        | `x`   | failed or blocked                                                                         |
+| `!`        | `!`   | warning                                                                                   |
+| `?`        |       | a detected pane with no identity, dim (`tmt ls --detected` only)                          |
+| `◆`        | `#`   | waits on your decision                                                                    |
+| `▾`        |       | an open foldable pane in a toggle hint (board only)                                       |
+| `▸`        |       | folded Squad board pane (board only)                                                      |
+| `≠`        |       | differs from all boards (this squad overrides it; board only)                             |
+| `~`        |       | approximate observed token total from incomplete coverage (board only)                    |
+| `▁▂▃▄▅▆▇█` |       | completed-request trend: ▁ measured zero, ▂–█ relative totals, blank no data (board only) |
 
 The board also uses the glyphs below outside the shared `Mark` set. They label
 controls and measurements or give contextual indications. In particular, `◷`
@@ -208,7 +212,6 @@ a reason; other ambiguous-width or emoji glyphs in checked labels fail.
 
 | Glyph        | Use                                                                               |
 | ------------ | --------------------------------------------------------------------------------- |
-| `▪`          | saved agent or squad pin in the name-cell slot                                    |
 | `↩`          | reply direction in Recent exchanges                                               |
 | `↔` `↕`      | pane divider resize axes                                                          |
 | `▒` `░` `■`  | usage provider segments and legend keys                                           |

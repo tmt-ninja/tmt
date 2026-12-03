@@ -221,7 +221,7 @@ fn present(output: &mut impl Write, terminal: Terminal, plan: &Plan) -> std::io:
         }
         let (mark, state) = agent_row(detection);
         agents.row([
-            Cell::styled(mark.symbol(), mark.token()),
+            Cell::styled(mark.glyph(tmt_cli_style::Glyphs::current()), mark.token()),
             Cell::from(driver.name()),
             Cell::from(state),
         ]);
