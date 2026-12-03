@@ -333,7 +333,7 @@ mod board {
                     .map(|cell| cell.symbol())
                     .collect::<String>()
             };
-            assert!(paint(&mut app).contains("e rename"));
+            assert!(paint(&mut app).contains("e Rename"));
             press(&mut app, KeyCode::Char('e'));
             assert_eq!(app.overlay(), Some(Overlay::TerminalRename));
             assert!(app.terminal_rename.as_ref().unwrap().editing());
@@ -1085,7 +1085,7 @@ mod board {
         select(&mut app, &member, 1);
         let hints = crate::board::view::footer::agents_hints;
         let connecting =
-            Some("t New terminal  z Full screen  e rename  x Close  ctrl-g Back to list  ? Help");
+            Some("t New terminal  z Full screen  e Rename  x Close  ctrl-g Back to list  ? Help");
         assert_eq!(hints(&app, 200).as_deref(), connecting);
 
         assert!(app.terminal_sync());
@@ -1095,7 +1095,7 @@ mod board {
         assert_eq!(
             hints(&app, 200).as_deref(),
             Some(
-                "t New terminal  ⏎ Type  z Full screen  e rename  x Close  ctrl-g Back to list  ? Help"
+                "t New terminal  ⏎ Type  z Full screen  e Rename  x Close  ctrl-g Back to list  ? Help"
             )
         );
 

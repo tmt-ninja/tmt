@@ -295,7 +295,7 @@ fn header(buffer: &mut Buffer, app: &App, row: Rect, name: &str) {
             hint,
             Line::from(vec![
                 Span::styled("e", button),
-                Span::styled(" rename", plain),
+                Span::styled(" Rename", plain),
             ]),
         );
         app.terminal.add_hit(hint, FrameHit::Rename);

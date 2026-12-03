@@ -384,7 +384,7 @@ fn agents_legend(app: &App) -> Option<Hints> {
             (Ui::TerminalNew, "t", "New terminal"),
             (Ui::TerminalType, "enter", "Type"),
             (Ui::TerminalFullScreen, "z", "Full screen"),
-            (Ui::TerminalRename, "e", "rename"),
+            (Ui::TerminalRename, "e", "Rename"),
             (Ui::TerminalClose, "x", "Close"),
         ]
         .into_iter()
