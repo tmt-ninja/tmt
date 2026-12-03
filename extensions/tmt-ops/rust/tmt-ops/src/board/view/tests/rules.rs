@@ -98,6 +98,11 @@ fn snapshots() -> Value {
 
 #[test]
 fn workspace_boundaries_snapshots_for_selected_squad_and_member() {
+    println!(
+        "SNAPSHOT_EXPORT rules {}",
+        serde_json::to_string(&(serde_json::to_string_pretty(&snapshots()).unwrap() + "\n"))
+            .unwrap()
+    );
     assert_eq!(
         snapshots(),
         serde_json::from_str::<Value>(include_str!("rules_snapshots.json")).unwrap()
