@@ -40,9 +40,9 @@ func consumptionChangesDocument(ctx context.Context, store *storage.Storage,
 	if err != nil {
 		return nil, err
 	}
-	rows := make([]map[string]any, 0, len(page.IdentityIDs))
+	rows := make([]orderedObject, 0, len(page.IdentityIDs))
 	if len(page.IdentityIDs) == 0 {
-		return map[string]any{"usage": page.Usage, "reset": page.Reset, "identities": rows}, nil
+		return consumptionChangesPage{page.Usage, page.Reset, rows}, nil
 	}
 
 	history := make(map[core.IdentityID]any)
@@ -63,23 +63,33 @@ func consumptionChangesDocument(ctx context.Context, store *storage.Storage,
 			if err != nil {
 				return err
 			}
-			row := map[string]any{"identityId": id, "consumption": nil}
+			// Native api/consumption.rs changes: identityId, consumption,
+			// then usage and history as they are appended.
+			row := orderedObject{{"identityId", id}, {"consumption", nil}}
 			if display != nil {
-				row["consumption"] = display.Consumption
+				row.set("consumption", display.Consumption)
 				if display.Usage != nil {
-					usage := map[string]any{"tokens": display.Usage.Tokens, "observedAtMs": display.Usage.ObservedAtMs}
+					// Native driver_state.rs usage document order.
+					usage := orderedObject{{"tokens", display.Usage.Tokens}}
 					if display.Usage.WindowTokens != nil {
-						usage["windowTokens"] = *display.Usage.WindowTokens
+						usage = append(usage, orderedField{"windowTokens", *display.Usage.WindowTokens})
 					}
-					row["usage"] = usage
+					row.set("usage", append(usage, orderedField{"observedAtMs", display.Usage.ObservedAtMs}))
 				}
 			}
 			if entry, found := history[id]; found {
-				row["history"] = entry
+				row.set("history", entry)
 			}
 			rows = append(rows, row)
 		}
 		return nil
 	})
-	return map[string]any{"usage": page.Usage, "reset": page.Reset, "identities": rows}, err
+	return consumptionChangesPage{page.Usage, page.Reset, rows}, err
+}
+
+// consumptionChangesPage is native api/consumption.rs changes' page order.
+type consumptionChangesPage struct {
+	Usage      any             `json:"usage"`
+	Reset      any             `json:"reset"`
+	Identities []orderedObject `json:"identities"`
 }

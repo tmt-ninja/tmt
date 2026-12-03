@@ -901,3 +901,119 @@ func TestAPIKeptRepliesMatchNativeBytes(t *testing.T) {
 		t.Fatalf("keptReplies bytes differ\n    go: %s\nnative: %s", answers["go"], native)
 	}
 }
+
+// requests.list (recipient, originator results, answers and conversation
+// views) and requests.show answer in native request_history.rs field order.
+// One fixture per runtime: the configured user dispatches to Ada, Ada to Bob,
+// and Bob replies through the CLI. Masked: created identity ids, request ids
+// (numbered by first appearance), receipts, *Ms clock values and the
+// id-derived changePosition tokens.
+func TestAPIRequestAnswersMatchNativeBytes(t *testing.T) {
+	requestID := regexp.MustCompile(`req_[0-9a-zA-Z_-]+`)
+	clock := regexp.MustCompile(`"([a-zA-Z]+Ms)":\d+`)
+	position := regexp.MustCompile(`"changePosition":"[^"]*"`)
+	answers := map[string]string{}
+	forEachAPIRuntime(t, func(t *testing.T, w *apiWorld) {
+		ada, bob := w.identity("Ada"), w.identity("Bob")
+		person, _ := w.api("user.identity", map[string]any{}).body["identityId"].(string)
+		if person == "" {
+			t.Fatal("no configured user identity")
+		}
+		dispatch := func(message string, from string, to string) {
+			t.Helper()
+			var sent apiResult
+			input := map[string]any{"operationId": randomUUID(t), "recipientIds": []string{to}, "message": message}
+			if from == "" {
+				sent = w.api("dispatch.create", input)
+			} else {
+				sent = w.api("dispatch.create", input, from)
+			}
+			if sent.status != 0 {
+				t.Fatalf("dispatch.create = %s", sent.stdout)
+			}
+		}
+		dispatch("from the user", "", ada)
+		dispatch("from ada", ada, bob)
+		inbox := w.runCli(nil, "inbox", "--identity", "Bob", "--json")
+		var listed struct {
+			Items []struct {
+				RequestID string `json:"requestId"`
+				Receipt   string `json:"receipt"`
+			} `json:"items"`
+		}
+		if inbox.ExitCode != 0 || json.Unmarshal(inbox.Stdout, &listed) != nil || len(listed.Items) != 1 {
+			t.Fatalf("inbox = %d %s", inbox.ExitCode, inbox.Stdout)
+		}
+		w.requireOK(w.runCli(nil, "reply", listed.Items[0].RequestID, "--receipt", listed.Items[0].Receipt,
+			"--message", "bob answers", "--identity", "Bob"), "reply")
+
+		ids := map[string]string{}
+		mask := func(data []byte) string {
+			text := strings.NewReplacer(ada, "<ada>", bob, "<bob>", person, "<person>", listed.Items[0].Receipt, "<receipt>").Replace(string(data))
+			text = requestID.ReplaceAllStringFunc(text, func(id string) string {
+				if _, ok := ids[id]; !ok {
+					ids[id] = fmt.Sprintf("<req%d>", len(ids)+1)
+				}
+				return ids[id]
+			})
+			text = clock.ReplaceAllString(text, `"$1":0`)
+			return position.ReplaceAllString(text, `"changePosition":"<position>"`)
+		}
+		var out []string
+		for _, input := range []map[string]any{
+			{"recipientId": bob},
+			{"recipientId": ada},
+			{"originatorId": ada, "view": "results"},
+			{"originatorId": ada, "view": "answers"},
+			{"memberId": ada, "view": "conversation"},
+			{"memberId": ada, "view": "conversation", "limit": 1},
+		} {
+			page := w.api("requests.list", input)
+			if page.status != 0 {
+				t.Fatalf("requests.list %v = %s", input, page.stdout)
+			}
+			out = append(out, mask(page.stdout))
+		}
+		show := w.api("requests.show", map[string]any{"requestId": listed.Items[0].RequestID})
+		if show.status != 0 {
+			t.Fatalf("requests.show = %s", show.stdout)
+		}
+		out = append(out, mask(show.stdout))
+		answers[w.rt.name] = strings.Join(out, "\n")
+	})
+	if native, ok := answers["native"]; ok && answers["go"] != native {
+		t.Fatalf("request answers differ\n    go: %s\nnative: %s", answers["go"], native)
+	}
+}
+
+// consumption.changes answers in native api/consumption.rs order: the page
+// (usage, reset, identities) and each row (identityId, consumption, then
+// usage and history as appended). Two changed identities without a
+// remembered session are seeded through the usage change log; only their
+// ids are masked.
+func TestAPIConsumptionChangesMatchNativeBytes(t *testing.T) {
+	answers := map[string]string{}
+	forEachAPIRuntime(t, func(t *testing.T, w *apiWorld) {
+		first, second := w.identity("Usage First"), w.identity("Usage Second")
+		before := w.api("consumption.changes", map[string]any{"since": 0})
+		cursor, _ := before.body["usage"].(float64)
+		w.exec("INSERT INTO usage_changes(identity_id,usage_seq) VALUES(?,?),(?,?) ON CONFLICT(identity_id) DO UPDATE SET usage_seq=excluded.usage_seq",
+			first, int(cursor)+1, second, int(cursor)+2)
+		w.exec("UPDATE usage_cursor SET value=? WHERE id=1", int(cursor)+2)
+		var out []string
+		for _, input := range []map[string]any{{"since": int(cursor)}, {"since": int(cursor) + 2}, {"since": int(cursor) + 3}} {
+			page := w.api("consumption.changes", input)
+			if page.status != 0 {
+				t.Fatalf("consumption.changes %v = %s", input, page.stdout)
+			}
+			out = append(out, strings.NewReplacer(first, "<first>", second, "<second>").Replace(string(page.stdout)))
+		}
+		if !strings.Contains(out[0], `"identityId":"<first>"`) {
+			t.Fatalf("seeded rows missing: %s", out[0])
+		}
+		answers[w.rt.name] = strings.Join(out, "\n")
+	})
+	if native, ok := answers["native"]; ok && answers["go"] != native {
+		t.Fatalf("consumption.changes differ\n    go: %s\nnative: %s", answers["go"], native)
+	}
+}

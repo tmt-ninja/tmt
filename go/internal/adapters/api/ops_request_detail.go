@@ -29,80 +29,102 @@ func (s *requestSession) respondOpsRequestDetail(ctx context.Context, request Re
 	return opsRequestDetailDocument(*detail), nil
 }
 
-func opsRequestSummaryDocument(detail core.OrchJobRequest, passthrough *core.RequestHistoryPassthrough) map[string]any {
+// opsRequestSender is native item_document's sender object.
+type opsRequestSender struct {
+	Kind       any `json:"kind"`
+	IdentityID any `json:"identityId"`
+}
+
+// opsMessageState is native request_history.rs message_state.
+type opsMessageState struct {
+	State  any `json:"state"`
+	Reason struct {
+		Code any `json:"code"`
+		Text any `json:"text"`
+	} `json:"reason"`
+	LatestMs    any `json:"latestMs"`
+	RemainingMs any `json:"remainingMs"`
+	CanSendNow  any `json:"canSendNow"`
+}
+
+// opsRequestSummaryDocument is native request_history.rs item_document, in
+// its json! order; passthrough is appended as native does.
+func opsRequestSummaryDocument(detail core.OrchJobRequest, passthrough *core.RequestHistoryPassthrough) orderedObject {
 	attempt, view := detail.Attempt, detail.DeliveryView
 	var acknowledged any
 	if attempt.Route.Kind == core.RequestRouteInbox {
 		acknowledged = detail.RecipientAcknowledged
 	}
-	value := map[string]any{
-		"requestId": attempt.RequestID, "parentRequestId": detail.ParentRequestID,
-		"roomId": detail.RoomID, "recipientId": attempt.Recipient,
-		"sender": map[string]any{"kind": attempt.Originator.Kind, "identityId": attempt.Originator.IdentityID},
-		"kind":   attempt.Kind, "origin": attempt.Origin, "urgent": detail.Urgent, "digestKind": detail.DigestKind,
-		"mode": detail.Mode, "preparedAtMs": attempt.PreparedAtMs, "delivery": attempt.Status,
-		"messageState": map[string]any{
-			"state": view.State, "reason": map[string]any{"code": view.Reason, "text": view.ReasonText},
-			"latestMs": view.LatestMs, "remainingMs": view.RemainingMs, "canSendNow": view.CanSendNow,
-		},
-		"recipientAcknowledged": acknowledged, "final": opsRequestFinal(detail.Final),
+	state := opsMessageState{State: view.State, LatestMs: view.LatestMs, RemainingMs: view.RemainingMs, CanSendNow: view.CanSendNow}
+	state.Reason.Code, state.Reason.Text = view.Reason, view.ReasonText
+	value := orderedObject{
+		{"requestId", attempt.RequestID}, {"parentRequestId", detail.ParentRequestID},
+		{"roomId", detail.RoomID}, {"recipientId", attempt.Recipient},
+		{"sender", opsRequestSender{attempt.Originator.Kind, attempt.Originator.IdentityID}},
+		{"kind", attempt.Kind}, {"origin", attempt.Origin}, {"urgent", detail.Urgent}, {"digestKind", detail.DigestKind},
+		{"mode", detail.Mode}, {"preparedAtMs", attempt.PreparedAtMs}, {"delivery", attempt.Status},
+		{"messageState", state}, {"recipientAcknowledged", acknowledged}, {"final", opsRequestFinal(detail.Final)},
 	}
 	if passthrough != nil {
-		value["passthrough"] = opsRequestPassthrough(*passthrough)
+		value.set("passthrough", opsRequestPassthrough(*passthrough))
 	}
 	return value
 }
 
-func opsRequestDetailDocument(detail core.RequestHistoryDetail) map[string]any {
+// opsRequestDetailDocument is native encode_history_detail: keepReply, then
+// prompt, appended after the item.
+func opsRequestDetailDocument(detail core.RequestHistoryDetail) orderedObject {
 	value := opsRequestSummaryDocument(detail.OrchJobRequest, detail.Passthrough)
-	prompt := map[string]any{"status": detail.Prompt.Status}
+	if detail.KeepReply {
+		value.set("keepReply", true)
+	}
+	prompt := orderedObject{{"status", detail.Prompt.Status}}
 	switch detail.Prompt.Status {
 	case core.RequestHistoryPromptRetained:
-		prompt["message"], prompt["messageBytes"] = detail.Prompt.Message, detail.Prompt.MessageBytes
-		prompt["expiresAtMs"] = detail.Prompt.ExpiresAtMs
+		prompt = append(prompt, orderedField{"message", detail.Prompt.Message},
+			orderedField{"messageBytes", detail.Prompt.MessageBytes}, orderedField{"expiresAtMs", detail.Prompt.ExpiresAtMs})
 	case core.RequestHistoryPromptExpired:
-		prompt["expiresAtMs"] = detail.Prompt.ExpiresAtMs
+		prompt = append(prompt, orderedField{"expiresAtMs", detail.Prompt.ExpiresAtMs})
 	}
-	value["prompt"] = prompt
-	if detail.KeepReply {
-		value["keepReply"] = true
-	}
+	value.set("prompt", prompt)
 	return value
 }
 
-func opsRequestFinal(final core.XFinal) map[string]any {
-	value := map[string]any{"status": final.Status}
+// opsRequestFinal follows native item_document's final_state json! values.
+func opsRequestFinal(final core.XFinal) orderedObject {
+	value := orderedObject{{"status", final.Status}}
 	switch final.Status {
 	case core.FinalWithdrawn:
 		if final.Withdrawal != nil {
-			value["reason"], value["withdrawnAtMs"] = final.Withdrawal.Reason, final.Withdrawal.WithdrawnAtMs
+			value = append(value, orderedField{"reason", final.Withdrawal.Reason}, orderedField{"withdrawnAtMs", final.Withdrawal.WithdrawnAtMs})
 		}
-	case core.FinalRetained, core.FinalExpired, core.FinalUnavailable:
-		value["submittedAtMs"], value["expiresAtMs"] = final.SubmittedAtMs, final.ExpiresAtMs
-		if final.Status == core.FinalRetained {
-			value["bodyBytes"] = final.BodyBytes
-			if final.Response != nil {
-				value["response"] = final.Response
-			}
+	case core.FinalRetained:
+		value = append(value, orderedField{"submittedAtMs", final.SubmittedAtMs}, orderedField{"bodyBytes", final.BodyBytes},
+			orderedField{"expiresAtMs", final.ExpiresAtMs})
+		if final.Response != nil {
+			value = append(value, orderedField{"response", final.Response})
 		}
+	case core.FinalExpired, core.FinalUnavailable:
+		value = append(value, orderedField{"submittedAtMs", final.SubmittedAtMs}, orderedField{"expiresAtMs", final.ExpiresAtMs})
 	}
 	return value
 }
 
-func opsRequestPassthrough(capture core.RequestHistoryPassthrough) map[string]any {
-	value := map[string]any{
-		"state": capture.State, "deliveredAtMs": capture.DeliveredAtMs, "boundAtMs": capture.BoundAtMs,
-		"folded": capture.Folded, "settledAtMs": capture.SettledAtMs, "answer": nil,
-	}
-	if capture.InputBatchID != nil {
-		value["inputBatchId"] = capture.InputBatchID
-	}
-	if answer := capture.Answer; answer != nil {
-		document := map[string]any{"text": answer.Text, "truncated": answer.Truncated, "provider": answer.Provider, "endedMs": answer.EndedMs}
-		if answer.ResponseSequence != nil {
-			document["responseId"] = "rsp_" + strconv.FormatUint(*answer.ResponseSequence, 10)
+// opsRequestPassthrough follows native item_document's passthrough json!,
+// with inputBatchId appended.
+func opsRequestPassthrough(capture core.RequestHistoryPassthrough) orderedObject {
+	var answer any
+	if a := capture.Answer; a != nil {
+		document := orderedObject{{"text", a.Text}, {"truncated", a.Truncated}, {"provider", a.Provider}, {"endedMs", a.EndedMs}}
+		if a.ResponseSequence != nil {
+			document = append(document, orderedField{"responseId", "rsp_" + strconv.FormatUint(*a.ResponseSequence, 10)})
 		}
-		value["answer"] = document
+		answer = document
+	}
+	value := orderedObject{{"state", capture.State}, {"deliveredAtMs", capture.DeliveredAtMs}, {"boundAtMs", capture.BoundAtMs},
+		{"folded", capture.Folded}, {"settledAtMs", capture.SettledAtMs}, {"answer", answer}}
+	if capture.InputBatchID != nil {
+		value = append(value, orderedField{"inputBatchId", capture.InputBatchID})
 	}
 	return value
 }

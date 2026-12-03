@@ -164,8 +164,10 @@ func (s *requestSession) respondOpsRequestList(ctx context.Context, input jsonte
 	return requestHistoryPageDocument(query, page), nil
 }
 
-func requestHistoryPageDocument(query storage.RequestHistoryQuery, page storage.RequestHistoryPage) map[string]any {
-	items := make([]map[string]any, 0, len(page.Items))
+// requestHistoryPageDocument is native encode_history_page, and for a room
+// encode_room_page's appended changePosition and changedSince.
+func requestHistoryPageDocument(query storage.RequestHistoryQuery, page storage.RequestHistoryPage) orderedObject {
+	items := make([]orderedObject, 0, len(page.Items))
 	for _, item := range page.Items {
 		items = append(items, historyRowDocument(item, query.OriginatorID != nil || page.Room != nil))
 	}
@@ -173,28 +175,33 @@ func requestHistoryPageDocument(query storage.RequestHistoryQuery, page storage.
 	if query.OriginatorID != nil {
 		timeField = "submittedAtMs"
 	}
-	doc := map[string]any{"items": items, "nextBefore": historyCursorDocument(page.NextBefore, timeField)}
+	doc := orderedObject{{"items", items}, {"nextBefore", historyCursorDocument(page.NextBefore, timeField)}}
 	if room := page.Room; room != nil {
-		doc["changePosition"] = "r1-" + roomHistoryTag(*query.RoomID) + "-" + strconv.FormatUint(room.Position, 16)
+		doc.set("changePosition", "r1-"+roomHistoryTag(*query.RoomID)+"-"+strconv.FormatUint(room.Position, 16))
 		if query.Since != nil {
-			doc["changedSince"] = "unknown"
+			var changed any = "unknown"
 			if room.ChangedSince != nil {
-				doc["changedSince"] = room.ChangedSince
+				changed = room.ChangedSince
 			}
+			doc.set("changedSince", changed)
 		}
 	}
 	return doc
 }
 
-func historyRowDocument(item storage.RequestHistoryItem, includeResponsePreview bool) map[string]any {
+func historyRowDocument(item storage.RequestHistoryItem, includeResponsePreview bool) orderedObject {
 	document := opsRequestSummaryDocument(item.Summary, item.Passthrough)
-	document["preview"], document["replyCount"] = item.Preview, item.ReplyCount
+	document.set("preview", item.Preview)
+	document.set("replyCount", item.ReplyCount)
 	if includeResponsePreview {
-		document["responsePreview"], document["previewTruncated"] = nil, false
+		var preview any
+		truncated := false
 		if item.ResponsePrefix != nil {
-			preview, truncated := output.RequestLinePreview(*item.ResponsePrefix, storage.RequestHistoryPreviewScalars)
-			document["responsePreview"], document["previewTruncated"] = preview, truncated || item.ResponsePrefixTruncated
+			preview, truncated = output.RequestLinePreview(*item.ResponsePrefix, storage.RequestHistoryPreviewScalars)
+			truncated = truncated || item.ResponsePrefixTruncated
 		}
+		document.set("responsePreview", preview)
+		document.set("previewTruncated", truncated)
 	}
 	return document
 }
@@ -203,25 +210,27 @@ func historyCursorDocument(cursor *storage.RequestHistoryBefore, timeField strin
 	if cursor == nil {
 		return nil
 	}
-	return map[string]any{"requestId": cursor.RequestID, timeField: cursor.AtMs}
+	// Native cursors put the time field first.
+	return orderedObject{{timeField, cursor.AtMs}, {"requestId", cursor.RequestID}}
 }
 
-func requestAnswersDocument(page storage.RequestAnswersPage) map[string]any {
-	items := make([]map[string]any, 0, len(page.Items))
+// requestAnswersDocument is native encode_answers_page.
+func requestAnswersDocument(page storage.RequestAnswersPage) orderedObject {
+	items := make([]orderedObject, 0, len(page.Items))
 	for _, item := range page.Items {
 		answer := "final"
 		if item.Turn {
 			answer = "turn"
 		}
-		doc := map[string]any{
-			"requestId": item.RequestID, "kind": item.Kind, "recipientId": item.Recipient,
-			"sender":       map[string]any{"kind": item.Originator.Kind, "identityId": item.Originator.IdentityID},
-			"answeredAtMs": item.AtMs, "answer": answer, "revision": item.Revision, "acknowledged": item.Acknowledged,
+		doc := orderedObject{
+			{"requestId", item.RequestID}, {"kind", item.Kind},
+			{"sender", opsRequestSender{item.Originator.Kind, item.Originator.IdentityID}}, {"recipientId", item.Recipient},
+			{"answeredAtMs", item.AtMs}, {"answer", answer}, {"revision", item.Revision}, {"acknowledged", item.Acknowledged},
 		}
 		if item.ResponseSequence != nil {
-			doc["responseId"] = "rsp_" + strconv.FormatUint(*item.ResponseSequence, 10)
+			doc = append(doc, orderedField{"responseId", "rsp_" + strconv.FormatUint(*item.ResponseSequence, 10)})
 		}
 		items = append(items, doc)
 	}
-	return map[string]any{"items": items, "nextBefore": historyCursorDocument(page.NextBefore, "answeredAtMs")}
+	return orderedObject{{"items", items}, {"nextBefore", historyCursorDocument(page.NextBefore, "answeredAtMs")}}
 }

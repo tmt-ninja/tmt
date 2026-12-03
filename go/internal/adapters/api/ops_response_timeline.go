@@ -145,6 +145,27 @@ type orderedField struct {
 	value any
 }
 
+// set is serde_json's value[key] = v: it replaces an existing key in place
+// and appends a new one.
+func (o *orderedObject) set(key string, value any) {
+	for i := range *o {
+		if (*o)[i].key == key {
+			(*o)[i].value = value
+			return
+		}
+	}
+	*o = append(*o, orderedField{key, value})
+}
+
+func (o orderedObject) get(key string) any {
+	for _, field := range o {
+		if field.key == key {
+			return field.value
+		}
+	}
+	return nil
+}
+
 func (o orderedObject) MarshalJSON() ([]byte, error) {
 	out := []byte{'{'}
 	for i, field := range o {

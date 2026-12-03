@@ -2568,10 +2568,14 @@ remove or keep (lead final gap review).
   bound, paused and terminal rows keep the same appended order).
   `keptReplies` list items and show answers are typed structs in native
   storage/requests/kept.rs order (`TestAPIKeptRepliesMatchNativeBytes`).
-  - [ ] Open: other API answers still built from Go maps (sorted keys) are
-    unverified against native field order: the request list and
-    conversation items, and consumption.changes rows. Each needs a
-    non-empty paired byte comparison.
+  Request answers follow native request_history.rs: item_document (and its
+  final, passthrough and messageState), history rows, room pages, detail,
+  conversation items and pages, and answers items
+  (`TestAPIRequestAnswersMatchNativeBytes`). `consumption.changes` pages and
+  rows follow native api/consumption.rs (`TestAPIConsumptionChangesMatchNativeBytes`).
+  - [ ] Open: the consumption history document (`consumptionIdentityDocument`
+    and its windows, shared by consumption.history and the changes `history`
+    entry) is still Go maps; it needs a paired comparison with seeded samples.
   Handoff (go-3 park, 12-03 10:00 CST). Next: the open map-built answers
   above (typed structs in native field order where the shape is fixed; the
   `orderedObject` in ops_response_timeline.go only where fields vary), then

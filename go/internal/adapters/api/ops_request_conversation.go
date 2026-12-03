@@ -65,38 +65,48 @@ func decodeConversationPosition(viewer, member core.IdentityID, text string) *st
 	return &pos
 }
 
-func conversationHistoryDocument(viewer core.IdentityID, in requestConversationInput, page storage.ConversationHistoryPage) map[string]any {
+// conversationItemKeys is native encode_conversation_page's item key list.
+var conversationItemKeys = []string{"requestId", "parentRequestId", "recipientId", "sender", "kind", "origin",
+	"preparedAtMs", "delivery", "messageState", "final"}
+
+// conversationHistoryDocument is native encode_conversation_page.
+func conversationHistoryDocument(viewer core.IdentityID, in requestConversationInput, page storage.ConversationHistoryPage) orderedObject {
 	tag := conversationTag(viewer, in.member)
-	items := make([]map[string]any, 0, len(page.Items))
+	items := make([]orderedObject, 0, len(page.Items))
 	for _, item := range page.Items {
-		row := historyRowDocument(item.RequestHistoryItem, true)
-		for _, key := range []string{"roomId", "recipientAcknowledged", "mode", "urgent", "digestKind", "passthrough"} {
-			delete(row, key)
+		full := historyRowDocument(item.RequestHistoryItem, true)
+		row := make(orderedObject, 0, len(conversationItemKeys)+8)
+		for _, key := range conversationItemKeys {
+			row = append(row, orderedField{key, full.get(key)})
+		}
+		if item.KeepReply != "" {
+			row = append(row, orderedField{"keepReply", item.KeepReply})
+		}
+		for _, key := range []string{"preview", "replyCount", "responsePreview", "previewTruncated"} {
+			row = append(row, orderedField{key, full.get(key)})
 		}
 		direction := "fromMember"
 		if sender := item.Summary.Attempt.Originator.IdentityID; sender != nil && *sender == viewer {
 			direction = "toMember"
 		}
-		if item.KeepReply != "" {
-			row["keepReply"] = item.KeepReply
-		}
-		row["direction"] = direction
-		row["changePosition"] = encodeConversationPosition(tag, item.Position)
+		row = append(row, orderedField{"direction", direction},
+			orderedField{"changePosition", encodeConversationPosition(tag, item.Position)})
 		if capture := item.Passthrough; capture != nil && capture.Answer != nil && capture.Answer.ResponseSequence != nil {
-			row["responseId"] = "rsp_" + strconv.FormatUint(*capture.Answer.ResponseSequence, 10)
+			row = append(row, orderedField{"responseId", "rsp_" + strconv.FormatUint(*capture.Answer.ResponseSequence, 10)})
 		}
 		items = append(items, row)
 	}
-	doc := map[string]any{
-		"viewerId": viewer, "member": page.Member, "items": items,
-		"changePosition": encodeConversationPosition(tag, page.Position),
-		"nextBefore":     historyCursorDocument(page.NextBefore, "preparedAtMs"),
+	doc := orderedObject{
+		{"viewerId", viewer}, {"member", page.Member}, {"items", items},
+		{"nextBefore", historyCursorDocument(page.NextBefore, "preparedAtMs")},
+		{"changePosition", encodeConversationPosition(tag, page.Position)},
 	}
 	if in.since != nil {
-		doc["changedSince"] = "unknown"
+		var changed any = "unknown"
 		if page.ChangedSince != nil {
-			doc["changedSince"] = page.ChangedSince
+			changed = page.ChangedSince
 		}
+		doc.set("changedSince", changed)
 	}
 	return doc
 }
