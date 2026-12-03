@@ -24,7 +24,8 @@ impl Glyphs {
 
     /// The effective character locale is the first non-empty of `LC_ALL`,
     /// `LC_CTYPE` and `LANG`, as POSIX resolves it. ASCII when it is set and is
-    /// not UTF-8, which includes `C` and `POSIX`; Unicode when none is set.
+    /// not UTF-8, which includes `C` and `POSIX`; Unicode when none is set or
+    /// it is a bare UTF-8 charset name, as macOS exports `LC_CTYPE=UTF-8`.
     pub fn from_locale(lc_all: Option<&str>, lc_ctype: Option<&str>, lang: Option<&str>) -> Self {
         let Some(locale) = [lc_all, lc_ctype, lang]
             .into_iter()
@@ -33,10 +34,12 @@ impl Glyphs {
         else {
             return Self::Unicode;
         };
-        let charset = locale
-            .split_once('.')
-            .map(|(_, rest)| rest.split('@').next().unwrap_or_default())
-            .unwrap_or_default()
+        // `xx_YY.UTF-8@mod` names its charset after the dot; a bare value such as
+        // macOS's `LC_CTYPE=UTF-8` is itself the charset.
+        let base = locale.split('@').next().unwrap_or_default();
+        let charset = base
+            .rsplit_once('.')
+            .map_or(base, |(_, charset)| charset)
             .to_ascii_lowercase();
         if matches!(charset.as_str(), "utf-8" | "utf8") {
             Self::Unicode
@@ -64,7 +67,11 @@ mod tests {
             (None, None, Some("en_US.UTF-8"), Unicode),
             (None, None, Some("C.utf8"), Unicode),
             (None, None, Some("de_DE.UTF-8@euro"), Unicode),
+            (None, Some("UTF-8"), None, Unicode),
+            (None, None, Some("utf8"), Unicode),
+            (Some("UTF-8@euro"), None, None, Unicode),
             (None, None, Some("C"), Ascii),
+            (None, None, Some("ISO-8859-1"), Ascii),
             (None, None, Some("POSIX"), Ascii),
             (None, None, Some("en_US"), Ascii),
             (None, None, Some("en_US.ISO-8859-1"), Ascii),
