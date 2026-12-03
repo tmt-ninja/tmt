@@ -140,8 +140,11 @@ func (app application) runUpgrade(ctx context.Context, invocation invocation, st
 			result := finishCompleteExtensionUpgrade(ctx, runner, env, active, current.Prefix(), complete,
 				extensionConsent, stdout, stderr, invocation.json)
 			report.recordCompleteUpgrade(result)
-			if !result.Interrupted && !current.RequiresLayoutMove() {
-				report.formerPrefixHint = install.NativeFormerPrefixHint(active)
+			if !result.Interrupted {
+				report.pickerHint = install.ClaudePickerHint(ctx)
+				if !current.RequiresLayoutMove() {
+					report.formerPrefixHint = install.NativeFormerPrefixHint(active)
+				}
 			}
 			report.retiredSquadHint = retiredSquadUpgradeHint(current.Prefix())
 		}

@@ -3305,11 +3305,18 @@ remove or keep (lead final gap review).
   notice uses native `native_upgrade_command.rs::finish` and
   `extension_install_command/skills.rs::retired_squad_note`. The pinned
   private Go/Rust upgrade pair verifies omission and exact JSON and Next
-  text for a dangling leftover and command. The former-prefix notice
-  precedes the Squad notice, and both precede the compaction advice.
+  text for a dangling leftover and command. An unpinned completion without
+  failure or interruption reuses the local, five-second, 256 KiB Claude
+  picker probe from install, as in native `drivers/claude/picker.rs`.
+  The report orders picker, former prefix, retired Squad, then compaction.
+  `TestInstallClaudePickerHintUsesOnlyBoundedLocalList` pairs the detector,
+  including oversized output. `TestCompletedUpgradeChecksPrivateClaudePicker`
+  pins one probe on successful completion and zero on failure, and
+  `TestPinnedUpgradeRetiredSquadHintMatchesNative` pins zero on both pinned
+  binaries. All picker cases use only a verified private fake on PATH.
   Remaining: verified legacy pane-option cutover from
-  `native_upgrade_command/rename.rs` and the native picker advisory. Use
-  private sockets and fake prefixes, and preserve the upgrade result.
+  `native_upgrade_command/rename.rs`. Use private sockets and preserve the
+  upgrade result.
 - [ ] `CLI-48i`. Managed global-root cutover from `ConfigPaths`.
   Coordinate native `discover_with_move_report` and ordinary fallback with
   the home owner before admitting former data roots. Existing SQLite
@@ -3327,8 +3334,8 @@ remove or keep (lead final gap review).
   `formerPrefixHint` text and omission. Native gates the named hint on
   `after_upgrade && ran_from_moved_prefix` and orders it after `pickerHint`
   and before `retiredSquadHint`. Go also gates on a completed upgrade from
-  the moved layout. The CLI-48h report places it before the retired Squad
-  hint and compaction; the picker advisory remains open.
+  the moved layout. The CLI-48h report places it after the picker hint and
+  before the retired Squad hint and compaction.
   `TestNativeManagedInstallationRequiresActiveVerifiedGoBytes/former_layout_retirement`
   pairs protocol 3 on private fake homes and prefixes. For hint parity,
   compile a Rust peer linked to the native build’s `tmt_adapters` rlib

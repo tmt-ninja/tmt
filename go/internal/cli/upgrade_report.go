@@ -27,6 +27,7 @@ type upgradeReport struct {
 	integrations       *install.IntegrationRefreshReport
 	databaseRename     *upgradeRenameReport
 	databaseCompaction *upgradeCompactionReport
+	pickerHint         string
 	formerPrefixHint   string
 	retiredSquadHint   string
 	extensions         []json.RawMessage
@@ -170,6 +171,7 @@ type upgradeReportDocument struct {
 	PathWarning               *string                          `json:"pathWarning"`
 	Error                     *upgradeFailure                  `json:"error,omitempty"`
 	Products                  []any                            `json:"products"`
+	PickerHint                string                           `json:"pickerHint,omitempty"`
 	FormerPrefixHint          string                           `json:"formerPrefixHint,omitempty"`
 	RetiredSquadHint          string                           `json:"retiredSquadHint,omitempty"`
 	DatabaseRename            *upgradeRenameReport             `json:"databaseRename,omitempty"`
@@ -189,7 +191,7 @@ func (r upgradeReport) JSON() any {
 	doc := upgradeReportDocument{
 		Changed: r.changed, ProviderSetup: providers, Skills: r.skills,
 		PathWarning: r.pathWarning(), Error: r.failure, Products: products,
-		FormerPrefixHint: r.formerPrefixHint, RetiredSquadHint: r.retiredSquadHint,
+		PickerHint: r.pickerHint, FormerPrefixHint: r.formerPrefixHint, RetiredSquadHint: r.retiredSquadHint,
 		DatabaseRename: r.databaseRename, DatabaseCompaction: r.databaseCompaction,
 	}
 	if r.integrations != nil {
@@ -314,7 +316,7 @@ func (r upgradeReport) Human(w io.Writer) error {
 	}
 	hints := []string{r.databaseRename.hint()}
 	hints = append(hints, upgradeIntegrationHints(r.integrations)...)
-	hints = append(hints, r.formerPrefixHint, r.retiredSquadHint, r.databaseCompaction.hint())
+	hints = append(hints, r.pickerHint, r.formerPrefixHint, r.retiredSquadHint, r.databaseCompaction.hint())
 	hints = slices.DeleteFunc(hints, func(hint string) bool { return hint == "" })
 	if r.changed || len(hints) != 0 {
 		if _, err := fmt.Fprintln(w, terminal.Paint(clistyle.TokenTitle, "Next:")); err != nil {

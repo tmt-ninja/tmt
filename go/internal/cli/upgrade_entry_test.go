@@ -31,22 +31,24 @@ import (
 
 func TestUpgradeReportIncludesRetainedFormerPrefixHint(t *testing.T) {
 	hint := "The previous installation at /private/example could not be removed. Remove it by hand when you no longer need to roll back."
+	picker := "Picker advice."
 	squad := "Retired Squad advice."
 	report := upgradeReport{state: release.NativeInstalledVersion{Version: "1.2.3"}, formerPrefixHint: hint,
-		retiredSquadHint: squad, databaseCompaction: &upgradeCompactionReport{Status: "in-use"}}
+		pickerHint: picker, retiredSquadHint: squad, databaseCompaction: &upgradeCompactionReport{Status: "in-use"}}
 	body, err := json.Marshal(report.JSON())
 	if err != nil {
 		t.Fatal(err)
 	}
 	wire := string(body)
+	pickerIndex := strings.Index(wire, `"pickerHint":`)
 	formerIndex := strings.Index(wire, `"formerPrefixHint":`)
 	squadIndex := strings.Index(wire, `"retiredSquadHint":`)
 	compactionIndex := strings.Index(wire, `"databaseCompaction":`)
-	if formerIndex < 0 || squadIndex <= formerIndex || compactionIndex <= squadIndex {
+	if pickerIndex < 0 || formerIndex <= pickerIndex || squadIndex <= formerIndex || compactionIndex <= squadIndex {
 		t.Fatalf("upgrade notice order = %s", wire)
 	}
 	var human bytes.Buffer
-	if err := report.Human(&human); err != nil || !strings.Contains(human.String(), "\nNext:\n  "+hint+"\n  "+squad+"\n  "+report.databaseCompaction.hint()+"\n") {
+	if err := report.Human(&human); err != nil || !strings.Contains(human.String(), "\nNext:\n  "+picker+"\n  "+hint+"\n  "+squad+"\n  "+report.databaseCompaction.hint()+"\n") {
 		t.Fatalf("upgrade human former prefix hint = %q (%v)", &human, err)
 	}
 	report.formerPrefixHint = ""
@@ -80,19 +82,26 @@ func TestPinnedUpgradeRetiredSquadHintMatchesNative(t *testing.T) {
 			}
 			prefix := filepath.Join(world, "prefix")
 			launcher := writeExtensionPlanRelease(t, prefix, "cli", "tmt", "1.2.3-alpha.4", binary.bytes)
+			privateBin, probeLog := filepath.Dir(launcher), filepath.Join(world, "picker-calls")
+			writePrivatePickerClaude(t, privateBin)
 			env := []string{
 				"HOME=" + filepath.Join(world, "home"), "XDG_CONFIG_HOME=" + filepath.Join(world, "xdg"),
 				"TMT_HOME=" + filepath.Join(world, "native"), "TMT_GO_HOME=" + filepath.Join(world, "go"),
-				"PATH=" + filepath.Dir(launcher) + ":" + clitest.ToolPath, "NO_COLOR=1", "LC_ALL=C",
+				"PATH=" + privateBin, "NO_COLOR=1", "LC_ALL=C",
+				"TMT_FIXTURE_PICKER_LOG=" + probeLog, "TMT_FIXTURE_PICKER_BODY=[]",
 				"HTTP_PROXY=http://127.0.0.1:1", "HTTPS_PROXY=http://127.0.0.1:1",
 			}
 			run := func(args ...string) string {
 				t.Helper()
+				requirePrivatePickerClaude(t, privateBin, filepath.Join(prefix, "bin"))
 				result, err := clitest.RunSpec(t.Context(), ports.ProcessSpec{
 					Path: launcher, Args: args, Dir: world, Env: env, Timeout: 15 * time.Second, MaxOut: 128 << 10,
 				})
 				if err != nil || result.ExitCode != 0 || result.Truncated || len(result.Stderr) != 0 {
 					t.Fatalf("pinned upgrade = %d (%v), stdout %q, stderr %q", result.ExitCode, err, result.Stdout, result.Stderr)
+				}
+				if _, err := os.Lstat(probeLog); !os.IsNotExist(err) || bytes.Contains(result.Stdout, []byte("tmt-picker")) {
+					t.Fatalf("pinned upgrade attempted the picker probe or reported it: %q (%v)", result.Stdout, err)
 				}
 				return string(result.Stdout)
 			}
@@ -140,6 +149,73 @@ func TestPinnedUpgradeRetiredSquadHintMatchesNative(t *testing.T) {
 				nativeHint, nativeHuman = hint, line
 			} else if hint != nativeHint || line != nativeHuman {
 				t.Fatalf("Go hint %q / %q differs from native %q / %q", hint, line, nativeHint, nativeHuman)
+			}
+		})
+	}
+}
+
+func TestCompletedUpgradeChecksPrivateClaudePicker(t *testing.T) {
+	if flavor.Trial {
+		t.Skip("the trial refuses upgrade before the report")
+	}
+	executable := buildExtensionPlanCore(t)
+	for _, fail := range []bool{false, true} {
+		name := "unchanged"
+		if fail {
+			name = "failed"
+		}
+		t.Run(name, func(t *testing.T) {
+			world, err := filepath.EvalSymlinks(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Chdir(world)
+			env := installProviderFixture(t, world)
+			env["TMT_GO_HOME"] = filepath.Join(world, "go-state")
+			env["TMT_FIXTURE_PICKER_LOG"] = filepath.Join(world, "picker-calls")
+			env["TMT_FIXTURE_PICKER_BODY"] = "[]"
+			env["TMT_FIXTURE_PICKER_EXIT"] = "0"
+			for key, value := range env {
+				t.Setenv(key, value)
+			}
+			writePrivatePickerClaude(t, env["PATH"])
+			requirePrivatePickerClaude(t, os.Getenv("PATH"), filepath.Join(world, "fake-bin"))
+			launcher := writeExtensionPlanRelease(t, env["PREFIX"], "cli", flavor.Binary, "", executable)
+			app := application{
+				hookFlusherExecutable: launcher,
+				extensionLatest: func(context.Context, string, release.NativeChannel) (string, error) {
+					return "", errors.New("private release unavailable")
+				},
+				upgradeSource: fixtureCoreUpgradeSource{
+					metadata: func() (release.NativeUpgradeMetadata, error) {
+						if fail {
+							return release.NativeUpgradeMetadata{}, errors.New("private metadata failure")
+						}
+						return release.NativeUpgradeMetadata{Version: "1.2.3-alpha.3", Channel: release.NativeAlpha}, nil
+					},
+					acquire: func() (release.NativeCandidate, error) {
+						t.Fatal("an unchanged upgrade should never acquire a release")
+						return release.NativeCandidate{}, nil
+					},
+				},
+				upgradeRunner: extensionTestRunner(clitest.RunSpec),
+			}
+			var stdout, stderr bytes.Buffer
+			status := app.run(t.Context(), []string{"upgrade", "--json"}, &stdout, &stderr)
+			var report struct{ PickerHint string }
+			if err := json.Unmarshal(stdout.Bytes(), &report); err != nil || stderr.Len() != 0 {
+				t.Fatalf("upgrade report %q, stderr %q (%v)", &stdout, &stderr, err)
+			}
+			calls, err := os.ReadFile(env["TMT_FIXTURE_PICKER_LOG"])
+			if fail {
+				if status != 1 || !os.IsNotExist(err) || report.PickerHint != "" {
+					t.Fatalf("failed upgrade probed Claude: exit %d, calls %q (%v), output %s", status, calls, err, &stdout)
+				}
+				return
+			}
+			const hint = "Claude Code is installed without the tmt-picker plugin. Add it: claude plugin marketplace add tmt-ninja/tmt && claude plugin install tmt-picker@tmt"
+			if status != 0 || err != nil || string(calls) != "plugin list --json\n" || report.PickerHint != hint {
+				t.Fatalf("completed upgrade: exit %d, calls %q (%v), output %s", status, calls, err, &stdout)
 			}
 		})
 	}

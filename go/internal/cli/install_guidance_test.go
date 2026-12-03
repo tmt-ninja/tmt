@@ -19,6 +19,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/adapters/install"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/skills"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
+	"github.com/tmt-ninja/tmt/go/internal/invoke"
 	"github.com/tmt-ninja/tmt/go/test/clitest"
 	"github.com/tmt-ninja/tmt/go/test/tmuxtest"
 )
@@ -513,14 +514,43 @@ func TestInstallLegacyClaudeGuidanceKeepsOrBacksUpOnlyNativeTarget(t *testing.T)
 	}
 }
 
+func writePrivatePickerClaude(t *testing.T, directory string) {
+	t.Helper()
+	const fake = `#!/bin/sh
+[ "$#" -eq 3 ] && [ "$1" = plugin ] && [ "$2" = list ] && [ "$3" = --json ] || exit 95
+if [ -n "$TMT_FIXTURE_PICKER_LOG" ]; then
+	printf '%s\n' "$*" >> "$TMT_FIXTURE_PICKER_LOG"
+fi
+if [ "$TMT_FIXTURE_PICKER_BODY" = oversized ]; then
+	exec /usr/bin/awk 'BEGIN { print "[]"; for (i = 0; i <= 262144; i++) printf " " }'
+fi
+printf '%s\n' "${TMT_FIXTURE_PICKER_BODY-[]}"
+exit "${TMT_FIXTURE_PICKER_EXIT:-0}"
+`
+	if err := os.WriteFile(filepath.Join(directory, "claude"), []byte(fake), 0700); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func requirePrivatePickerClaude(t *testing.T, path, directory string) {
+	t.Helper()
+	if path != directory || !filepath.IsAbs(directory) {
+		t.Fatalf("picker fixture PATH must name only its private bin, got %q", path)
+	}
+	resolved, found := invoke.FindExecutable("claude", path)
+	actual, actualErr := filepath.EvalSymlinks(resolved)
+	private, privateErr := filepath.EvalSymlinks(directory)
+	if !found || actualErr != nil || privateErr != nil || actual != filepath.Join(private, "claude") {
+		t.Fatalf("picker resolved Claude to %q instead of a private fixture under %q (%v, %v)", actual, private, actualErr, privateErr)
+	}
+}
+
 func TestInstallClaudePickerHintUsesOnlyBoundedLocalList(t *testing.T) {
-	fake := "#!/bin/sh\n[ \"$#\" -eq 3 ] && [ \"$1\" = plugin ] && [ \"$2\" = list ] && [ \"$3\" = --json ] || exit 95\nprintf '%s\\n' \"$TMT_FIXTURE_PICKER_BODY\"\nexit \"$TMT_FIXTURE_PICKER_EXIT\"\n"
 	prepare := func(t *testing.T, world string) map[string]string {
 		t.Helper()
 		env := installProviderFixture(t, world)
-		if err := os.WriteFile(filepath.Join(env["PATH"], "claude"), []byte(fake), 0700); err != nil {
-			t.Fatal(err)
-		}
+		writePrivatePickerClaude(t, env["PATH"])
+		requirePrivatePickerClaude(t, env["PATH"], filepath.Join(world, "fake-bin"))
 		return env
 	}
 	hint := func(t *testing.T, body []byte) string {
@@ -537,6 +567,7 @@ func TestInstallClaudePickerHintUsesOnlyBoundedLocalList(t *testing.T) {
 		t.Setenv(key, value)
 	}
 	t.Setenv(flavor.EnvHome, filepath.Join(goWorld, "go-state"))
+	t.Setenv("TMT_FIXTURE_PICKER_LOG", "")
 	native := os.Getenv("TMT_GO_PARITY_NATIVE")
 	nativeWorld := t.TempDir()
 	nativeEnv := prepare(t, nativeWorld)
@@ -550,6 +581,7 @@ func TestInstallClaudePickerHintUsesOnlyBoundedLocalList(t *testing.T) {
 		{"picker installed", `[{"id":"tmt-picker@tmt"}]`, "0", ""},
 		{"unfamiliar shape", `[{"title":"not an id"}]`, "0", ""},
 		{"failed query", "[]", "1", ""},
+		{"output limit", "oversized", "0", ""},
 	} {
 		t.Run(scenario.name, func(t *testing.T) {
 			t.Setenv("TMT_FIXTURE_PICKER_BODY", scenario.body)

@@ -4,12 +4,28 @@ import (
 	"context"
 	json "encoding/json/v2"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
+	"github.com/tmt-ninja/tmt/go/internal/invoke"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 )
+
+// ClaudePickerHint reports a missing picker from Claude's bounded local list.
+func ClaudePickerHint(ctx context.Context) string {
+	cwd, err := os.Getwd()
+	if err != nil {
+		return ""
+	}
+	search, found := invoke.LookupEnv("PATH")
+	if !found {
+		return ""
+	}
+	path := strings.Split(search, string(filepath.ListSeparator))
+	return claudePickerHint(ctx, cwd, findProviderCommand(cwd, path, "claude"))
+}
 
 func claudePickerHint(ctx context.Context, cwd, executable string) string {
 	if executable == "" {
@@ -19,7 +35,7 @@ func claudePickerHint(ctx context.Context, cwd, executable string) string {
 		Path: executable, Dir: cwd, Env: os.Environ(),
 		Args: []string{"plugin", "list", "--json"}, Timeout: 5 * time.Second, MaxOut: 256 * 1024,
 	})
-	if err != nil || result.ExitCode != 0 {
+	if err != nil || result.ExitCode != 0 || result.Truncated {
 		return ""
 	}
 	var output any
