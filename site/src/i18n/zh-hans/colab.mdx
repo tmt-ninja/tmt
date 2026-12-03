@@ -1,6 +1,6 @@
 ---
 source: site/src/chapters/colab.mdx
-sourceRevision: 45e8f1f1a911455561245f73227bd3025708a5cb
+sourceRevision: b7b82e7fbfe158684b9a1f41a1cabb4c3e410178
 title: Colab：整个团队共用一个页面
 ---
 
@@ -20,14 +20,16 @@ import { Callout } from "../../components/marks";
 
 Work 有 **Home** 和 **List** 两个标签页。Home 默认使用 **Pages only**，显示具有当前工作摘要的活跃页面。**To-dos only** 显示已分配负责人或等待所有者回答的未完成编号待办事项，等待所有者的排在前面。List 用于浏览和筛选页面，**All pages** 也会打开它。点击页面标题栏中的工作编号即可复制编号。
 
-顶栏开头是 **tmt** 胶囊，显示当前模块；本浏览器已配对时带一个绿点。点它会打开一个菜单，包含搜索、Home、各模块及其页面、设置、主题和配对行。宽屏上菜单浮在页面之上，手机上则占满窗口。⌘K（非 macOS 为 Ctrl+K）直接打开搜索，Escape 关闭菜单。宽屏上，有大纲的页面旁仍保留一个窄大纲栏。
+浏览器配对后，**tmt** 胶囊会显示绿点。点击它会打开菜单，其中包含搜索、Home、各模块及其页面、设置、主题和配对行。宽屏上菜单浮在页面之上，手机上则占满窗口。⌘K（非 macOS 为 Ctrl+K）直接打开搜索，Escape 关闭菜单。宽屏有足够空间时，大纲显示在页面左侧。页面的工具栏可以打开 **Chat**、**Comments** 和 **More**。
 
 <Mdx.h3 id="how-a-browser-reaches-an-agent">浏览器如何联系 agent</Mdx.h3>
 
-Colab 作为本地服务运行，通过 Remote 挂载。浏览器经由该入口连接；向 agent 发送消息需要所有者授予发送权限。Remote 将请求交给本地 agent，再返回与 receipt 绑定的回复。暂缓的发送须等待本地批准，状态不确定的发送不得自动重复。
+Colab 作为本地服务运行，通过 Remote 挂载。浏览器经由该入口连接；向 agent 发送消息需要所有者授予发送权限。Remote 将请求交给本地 agent，再返回记录的回复。暂缓的发送须等待本地批准，状态不确定的发送不得自动重复。
 
 <Mdx.h3 id="where-it-runs">运行位置</Mdx.h3>
 
 运行 `tmt colab serve`，在后台启动本地 space。它会连接已运行的 Remote door，或启动一个。命令会显示 space 链接；`tmt colab stop` 停止该 space。页面内容以加密形式存储在本地。
+
+运行 `tmt colab block types` 可查看 Colab 支持的块类型、属性和插入示例。
 
 浏览器配对与 Firestore 部署由 [Remote](/extensions/remote) 负责。配对、共享与发送权限是分别作出的选择，由机器所有者决定。

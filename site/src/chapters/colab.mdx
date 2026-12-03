@@ -14,14 +14,16 @@ One page your team shares. The lead keeps its plan, notes and decisions there; a
 
 Work has **Home** and **List** tabs. Home starts with **Pages only**, showing active pages with current work summaries. **To-dos only** shows open numbered to-dos assigned to someone or awaiting the owner's answer, with those awaiting the owner first. List is where you browse and filter pages; **All pages** opens it. Click a page's work number in its header to copy the number.
 
-The bar starts with a **tmt** pill that names the current module and shows a green dot while this browser is paired. The pill opens one menu with Search, Home, the modules and their pages, settings, the theme and the pairing line. On wide screens the menu floats over the page; on a phone it fills the window. ⌘K (Ctrl+K off macOS) opens Search directly, and Escape closes the menu. On wide screens, a page with an outline keeps a narrow outline strip beside it.
+The **tmt** pill shows a green dot while this browser is paired. It opens a menu with Search, Home, the modules and their pages, settings, the theme and the pairing line. On wide screens the menu floats over the page; on a phone it fills the window. ⌘K (Ctrl+K off macOS) opens Search directly, and Escape closes the menu. On wide screens, the outline sits to the left of the page when there is room. Open **Chat**, **Comments** and **More** from the side rail.
 
 ### How a browser reaches an agent
 
-Colab runs as a local service mounted through Remote. A browser connects through that door; sending a message to an agent requires the owner's sending permission. Remote carries the request to the local agent and returns its receipt-bound reply. A held send waits for local approval, and an uncertain send must not be repeated automatically.
+Colab runs as a local service mounted through Remote. A browser connects through that door; sending a message to an agent requires the owner's sending permission. Remote carries the request to the local agent and returns the recorded reply. A held send waits for local approval, and an uncertain send must not be repeated automatically.
 
 ### Where it runs
 
 Run `tmt colab serve` to start the local space in the background. It attaches to a running Remote door or starts one. The command prints the space link; `tmt colab stop` stops the space. Pages are stored locally with encrypted content.
+
+For the block types Colab accepts, their properties and insert examples, run `tmt colab block types`.
 
 [Remote](/extensions/remote) owns browser pairing and Firestore deployment. Pairing, sharing and sending permissions are separate choices made by the person who owns the machine.

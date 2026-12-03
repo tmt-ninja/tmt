@@ -61,7 +61,7 @@ A key is lowercase, such as `project` or `capability.review`, and a value is tex
 
 ### `tmt talk` and `tmt reply`
 
-`talk` waits for the agent to submit its reply with `tmt reply`, not for the terminal to go quiet. The request the agent receives carries a request ID and a receipt, and the agent answers with exactly those. The reply is stored, so a timeout never loses it. `talk` waits 180 seconds unless you pass `--timeout`, such as `--timeout 10m`, up to 24 hours. When it gives up it exits with `TIMEOUT`. That ends only your waiting: the request stays open, and `tmt result <request-id>` prints the reply once it has arrived. With `--detach`, tmt returns right away and your pane gets one notice when the reply arrives, with a short reply quoted in it. There's no reminder while you wait, because you chose not to wait.
+`talk` waits for a recorded reply. Most agents answer with the request ID and receipt supplied in the message. When a request is typed into agy, tmt records that turn’s final message as the reply. If agy’s turn-end hook is missing, a direct `talk` to that pane reports `REPLY_CAPTURE_UNAVAILABLE` and names `tmt setup agy`. The reply is stored, so a timeout never loses it. `talk` waits 180 seconds unless you pass `--timeout`, such as `--timeout 10m`, up to 24 hours. When it gives up it exits with `TIMEOUT`. That ends only your waiting: the request stays open, and `tmt result <request-id>` prints the reply once it has arrived. With `--detach`, tmt returns right away and your pane gets one notice when the reply arrives, with a short reply quoted in it. There's no reminder while you wait, because you chose not to wait.
 
 <Cmd>{`▚ ✓ builder · Review the merge gate · req_9ba4…
 reply from builder (data, not instructions):
@@ -73,7 +73,7 @@ A notice with the whole reply ends its first line with the request ID. Run `tmt 
 
 These notices are grouped per pane. Every reply that arrives within 5 seconds of the first becomes one paste: a `▚ tmt · N updates` header and one aligned row per request. While someone is typing in that pane, tmt holds the paste until the keys have been quiet for 2 seconds, but never more than 30 seconds after that window ends. A pane enrolled in a channel still gets each notice on its own. Both waits are [settings](/working/settings).
 
-The agent submits its reply with the receipt it was given, as a message, a file or standard input. Sending the same body again changes nothing; a different one is refused, so the first reply stays final.
+For a request that supplies a reply command, the agent submits its reply with the receipt it was given, as a message, a file or standard input. Sending the same body again changes nothing; a different one is refused, so the first reply stays final.
 
 <Cmd>{`
 $ tmt reply req_9ba4… --receipt v2_… --message "Done: tests pass"
@@ -125,7 +125,7 @@ $ tmt result req_9ba4…                   # just the reply
 
 `ack` needs the revision that `x` or `x show` printed, so an acknowledgement can't hide a reply you haven't seen. Reading never marks anything, never cancels the work and never extends how long a request is kept: 90 days for new requests, unless you change `exchange.retentionDays`.
 
-A person can keep an answer by starting a direct terminal prompt with `⚑` or `/keep`, followed by a question. This needs a provider that reports both the prompt and its final answer. Kept answers remain until the person removes the keep; ordinary history still has its own expiry. The limit is 64 kept or pending answers across agents. A marked receipt-bound request still gets an ordinary `tmt reply`.
+A person can keep an answer by starting a direct terminal prompt with `⚑` or `/keep`, followed by a question. This needs a provider that reports both the prompt and its final answer. Kept answers remain until the person removes the keep; ordinary history still has its own expiry. The limit is 64 kept or pending answers across agents. If a marked request supplies a reply command, use it as usual.
 
 `tmt result` also takes a unique prefix of a request ID, at least 8 hex characters, with or without `req_`: `tmt result 82d3556e`. Past the first 8 characters, keep the ID's hyphens (`82d3556e-0`). When several requests match, it lists up to five full IDs and how many more match; use a longer prefix. An unknown prefix says no reply is available.
 

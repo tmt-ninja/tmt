@@ -1,6 +1,6 @@
 ---
 source: site/src/chapters/start.mdx
-sourceRevision: cb6bfff4d13d3ed364001767f443c082c4dee36b
+sourceRevision: bea8380371d6853f01b1178f333f9d772f424a26
 title: すべての agent に共通の通信経路
 ---
 
@@ -121,7 +121,7 @@ $ tmt reply req_4f36… --receipt v2_… --message "…"   # the agent answers; 
 $ tmt check reviewer                  # look at the pane if something seems stuck
 `}</Cmd>
 
-agent がこの行を覚えておく必要はありません。受け取るリクエストには、receipt を含む正確な `tmt reply` コマンドが入っています。
+この手順では、agent が受け取るリクエストに、receipt を含む正確な `tmt reply` コマンドが入っています。
 
 <PaneDemo
   {...basicLoop}

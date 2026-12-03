@@ -1,6 +1,6 @@
 ---
 source: site/src/chapters/remote.mdx
-sourceRevision: 4d5d55c11b1af3d1fe8311c22314119dc11f7e73
+sourceRevision: fb56d1f74e5497e6c90f1417988b3fcbb0bd5aa5
 title: Remote
 ---
 
@@ -47,7 +47,7 @@ $ tmt talk --identity coordinator --remote <peer-reference> reviewer "Review the
 $ tmt result <request-id> --json
 `}</Cmd>
 
-リモート側の受信者は、通常どおり receipt に紐づく `tmt reply` で回答します。両方のローカル接続口が動いていれば、暗号化された最終回答が送信元のマシンに戻ります。そこに保存された後はオフラインでも結果を読めます。配信が不確かでも、同じリクエストを送り直さず、元のリクエスト ID を使って結果を確認してください。
+受信者に `tmt reply` コマンドが届いた場合は、その receipt を使って回答します。両方のローカル接続口が動いていれば、暗号化された最終回答が送信元のマシンに戻ります。そこに保存された後はオフラインでも結果を読めます。配信が不確かでも、同じリクエストを送り直さず、元のリクエスト ID を使って結果を確認してください。
 
 <Mdx.h3 id="manage-access">アクセスを管理する</Mdx.h3>
 
