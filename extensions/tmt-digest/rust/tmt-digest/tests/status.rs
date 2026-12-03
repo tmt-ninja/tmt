@@ -398,8 +398,38 @@ fn selected_savings_windows_read_private_history_without_changing_it() {
         assert_eq!(fs::metadata(&file).unwrap().modified().unwrap(), modified);
         assert_eq!(fs::read_dir(&directory).unwrap().count(), 1);
     }
-    let invalid = fixture.run_args(&["status", "--json", "--window", "90d"]);
-    assert_eq!(invalid.status.code(), Some(2));
+    // `--max-buckets` cuts the series on Core's rollup grid: 7d at 168 is hourly.
+    fixture.write("stats.4.json",json!({"stats":[{"identityId":ID,"heldCount":0,"observedAtMs":now,"oldestHeldAgeMs":null,"deliveredDigests":11}]}));
+    let output = fixture.run_args(&["status", "--json", "--window", "7d", "--max-buckets", "168"]);
+    assert!(output.status.success(), "{:?}", output.stderr);
+    let document: Value = serde_json::from_slice(&output.stdout).unwrap();
+    let series = document["members"][0]["savings"]["series"]
+        .as_array()
+        .unwrap();
+    assert_eq!(series.len(), 168);
+    assert_eq!(
+        series[0]["toMs"].as_i64().unwrap() - series[0]["fromMs"].as_i64().unwrap(),
+        3_600_000
+    );
+    assert_eq!(fs::read(&file).unwrap(), before);
+    for words in [
+        &["status", "--json", "--window", "90d"][..],
+        &["status", "--json", "--window", "7d", "--max-buckets", "0"],
+        &["status", "--json", "--window", "7d", "--max-buckets", "721"],
+        &[
+            "status",
+            "--json",
+            "--window",
+            "lifetime",
+            "--max-buckets",
+            "7",
+        ],
+        &["status", "--json", "--max-buckets", "x"],
+    ] {
+        let invalid = fixture.run_args(words);
+        assert_eq!(invalid.status.code(), Some(2), "{words:?}");
+        assert!(invalid.stdout.is_empty(), "{words:?}");
+    }
 }
 
 /// A private history that quotes 2700 avoided tokens at `gpt-6.1-sol`, with a full

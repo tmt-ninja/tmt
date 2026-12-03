@@ -43,7 +43,18 @@ fn main() -> ExitCode {
                         .expect("default window"),
                 )
                 .expect("admitted window");
-                let result = status::execute(window);
+                let buckets = selected.get_one::<u64>("max-buckets").copied();
+                if buckets.is_some() && window.duration().is_none() {
+                    let error = grammar::command().error(
+                        ErrorKind::ArgumentConflict,
+                        "--max-buckets needs a recent --window: 24h, 7d or 30d",
+                    );
+                    return match error.print() {
+                        Ok(()) => ExitCode::from(2),
+                        Err(_) => ExitCode::FAILURE,
+                    };
+                }
+                let result = status::execute(window, buckets);
                 let successful = result.is_ok();
                 let document = match result {
                     Ok(document) => document,
