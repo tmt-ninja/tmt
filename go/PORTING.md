@@ -2582,6 +2582,14 @@ remove or keep (lead final gap review).
   - [ ] Open: rateLimits, credits, serviceTier and rollup windows are ordered
     as native appends them but unpaired (they need rollup rows).
     `digest.wakeTurns` is still a Go map.
+  `identity.remove` follows native verified_stop remove_by_id: the active
+  marker clears through the binding's own host (tmux and built-in members in
+  the shared writer, an external driver right after the retire), then
+  close_kept_terminal (`TestAPIRemoveKeptBuiltinMemberMatchesNative`).
+  - [ ] Open: a binding that moved to another server after the host was
+    chosen. Native refuses AGENT_RUNNING (AgentRunning::HostUnobserved); Go
+    answers IDENTITY_CONFLICT from the retire's binding check. Nothing is
+    removed in either; the code and text differ.
   Handoff (go-3 park, 12-03 10:00 CST). Next: the open map-built answers
   above (typed structs in native field order where the shape is fixed; the
   `orderedObject` in ops_response_timeline.go only where fields vary), then

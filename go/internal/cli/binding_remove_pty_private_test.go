@@ -83,6 +83,20 @@ func TestRemoveKeptBuiltinMemberMatchesNative(t *testing.T) {
 
 func removeBuiltinOutcome(t *testing.T, ctx context.Context, executable, rootKey, bin, mode string) string {
 	t.Helper()
+	return removeBuiltinOutcomeVia(t, ctx, executable, rootKey, bin, mode, removeByRm)
+}
+
+// builtinRemoval removes the member once the fixture is ready and returns its
+// label, exit status and output. runInput runs the runtime with stdin.
+type builtinRemoval func(ctx context.Context, root home.Root, runInput func(context.Context, []byte, ...string) (int, string)) (string, int, string)
+
+func removeByRm(ctx context.Context, _ home.Root, runInput func(context.Context, []byte, ...string) (int, string)) (string, int, string) {
+	status, out := runInput(ctx, nil, "rm", "Member", "--force")
+	return "rm", status, out
+}
+
+func removeBuiltinOutcomeVia(t *testing.T, ctx context.Context, executable, rootKey, bin, mode string, remove builtinRemoval) string {
+	t.Helper()
 	world, err := os.MkdirTemp("/tmp", "g2-rm-")
 	if err != nil {
 		t.Fatal(err)
@@ -112,9 +126,12 @@ func removeBuiltinOutcome(t *testing.T, ctx context.Context, executable, rootKey
 		"PATH=" + bin + ":" + clitest.ToolPath, "TMT_PTY_PANE=", "TMT_PTY_SOCKET=", "TMT_EXECUTABLE=" + executable,
 		"TMT_FAKE_CLAUDE=" + claudeDir, "CLAUDE_CONFIG_DIR=" + filepath.Join(world, "claude-config"),
 	}))
-	run := func(ctx context.Context, args ...string) (int, string) {
+	runInput := func(ctx context.Context, stdin []byte, args ...string) (int, string) {
 		cmd := exec.CommandContext(ctx, executable, args...)
 		cmd.Dir, cmd.Env = world, env
+		if stdin != nil {
+			cmd.Stdin = strings.NewReader(string(stdin))
+		}
 		out, err := clitest.CombinedOutput(cmd)
 		var exit *exec.ExitError
 		if errors.As(err, &exit) {
@@ -124,6 +141,7 @@ func removeBuiltinOutcome(t *testing.T, ctx context.Context, executable, rootKey
 		}
 		return 0, string(out)
 	}
+	run := func(ctx context.Context, args ...string) (int, string) { return runInput(ctx, nil, args...) }
 	socketGone := func() bool {
 		entries, _ := os.ReadDir(filepath.Join(root.Dir, "pty"))
 		for _, entry := range entries {
@@ -268,7 +286,7 @@ func removeBuiltinOutcome(t *testing.T, ctx context.Context, executable, rootKey
 		}
 		stop()
 	}
-	status, out = run(ctx, "rm", "Member", "--force")
+	label, status, out := remove(ctx, root, runInput)
 	if strings.HasSuffix(mode, "-ended") {
 		gone, stop := context.WithTimeout(ctx, 5*time.Second)
 		for !socketGone() && gone.Err() == nil {
@@ -294,7 +312,7 @@ func removeBuiltinOutcome(t *testing.T, ctx context.Context, executable, rootKey
 	text := strings.Join(strings.Fields(out), " ")
 	text = strings.ReplaceAll(text, filepath.Base(executable)+" ", "<tmt> ")
 	text = removePane.ReplaceAllString(text, "<pane>")
-	return "rm=" + strconv.Itoa(status) + " " + text + " identities=" + strconv.Itoa(identities) +
+	return label + "=" + strconv.Itoa(status) + " " + text + " identities=" + strconv.Itoa(identities) +
 		" bindings=" + strconv.Itoa(bindings) + " socket=" + socket
 }
 
