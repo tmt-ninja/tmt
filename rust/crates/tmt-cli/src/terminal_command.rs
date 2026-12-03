@@ -157,7 +157,7 @@ fn running(terminal: &Terminal) -> String {
 fn write_list(
     out: &mut impl Write,
     terminal: tmt_cli_style::Terminal,
-    report: &Report,
+    report: &Listing,
 ) -> io::Result<()> {
     use tmt_cli_style::{
         Token,
