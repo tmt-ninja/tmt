@@ -145,9 +145,25 @@ func EnsureSkillPublicationRoots(global, userHome string) error {
 		global, userHome)
 }
 
+type ownedSkillPolicy uint8
+
+const (
+	ownedSkillAPI ownedSkillPolicy = iota
+	ownedSkillForced
+	ownedSkillRelease
+)
+
 // InstallOwnedSkills publishes the native optional roots under the installation lock.
 // It never reads or writes provider settings or opens identity storage.
 func InstallOwnedSkills(root home.Root, owner string, input []OwnedSkill, force bool) ([]OwnedPublication, error) {
+	policy := ownedSkillAPI
+	if force {
+		policy = ownedSkillForced
+	}
+	return installOwnedSkills(root, owner, input, policy)
+}
+
+func installOwnedSkills(root home.Root, owner string, input []OwnedSkill, policy ownedSkillPolicy) ([]OwnedPublication, error) {
 	userHome, err := invoke.UserHomeDir()
 	if err != nil {
 		return nil, &SkillFault{"SKILL_INSTALL_FAILED", "Could not determine the home directory for agent skills."}
@@ -184,7 +200,7 @@ func InstallOwnedSkills(root home.Root, owner string, input []OwnedSkill, force 
 		if assets != filepath.Join(global, skillAssetDir) {
 			return errors.New("managed skill store is not a directory: skill-assets")
 		}
-		plan, err := planOwnedSkills(roots, assets, owners, owner, input, force)
+		plan, err := planOwnedSkills(roots, assets, owners, owner, input, policy)
 		if err != nil {
 			return err
 		}
@@ -210,7 +226,7 @@ func InstallOwnedSkills(root home.Root, owner string, input []OwnedSkill, force 
 		}
 		for _, item := range plan {
 			itemSource := ownedSkillPath(assets, owner, owners[item.Name].Digest, item.Name)
-			result, err := publishOwnedSkill(item, itemSource, assets)
+			result, err := publishOwnedSkill(item, itemSource, assets, policy)
 			if err != nil {
 				return err
 			}
@@ -353,11 +369,11 @@ type ownedTarget struct {
 	unmanaged bool
 }
 
-func planOwnedSkills(roots map[string]*string, assets string, owners map[string]skills.OwnerRecord, owner string, input []OwnedSkill, force bool) ([]ownedTarget, error) {
+func planOwnedSkills(roots map[string]*string, assets string, owners map[string]skills.OwnerRecord, owner string, input []OwnedSkill, policy ownedSkillPolicy) ([]ownedTarget, error) {
 	var plan []ownedTarget
 	directories := slices.Sorted(maps.Keys(roots))
 	for _, skill := range input {
-		if record, exists := owners[skill.Name]; exists && record.Owner != owner && !force {
+		if record, exists := owners[skill.Name]; exists && record.Owner != owner && policy != ownedSkillForced {
 			return nil, claimedOwnedSkill(skill.Name, record.Owner)
 		}
 		for _, root := range directories {
@@ -370,6 +386,14 @@ func planOwnedSkills(roots map[string]*string, assets string, owners map[string]
 			if err != nil {
 				return nil, err
 			}
+			item := ownedTarget{
+				OwnedPublication: OwnedPublication{Name: skill.Name, Agent: roots[root], Target: target},
+				actual:           actual, prior: prior,
+			}
+			if policy == ownedSkillRelease {
+				plan = append(plan, item)
+				continue
+			}
 			holder, exists, err := ownedTargetHolder(assets, actual, owners)
 			if err != nil {
 				return nil, err
@@ -381,16 +405,14 @@ func planOwnedSkills(roots map[string]*string, assets string, owners map[string]
 			if !sameSkillEntry(prior, current) {
 				return nil, fmt.Errorf("Skill target changed before publication: %s", target)
 			}
-			if !force && exists && holder != owner {
+			if policy != ownedSkillForced && exists && holder != owner {
 				if holder != "" {
 					return nil, claimedOwnedSkill(skill.Name, holder)
 				}
 				return nil, &SkillFault{"SKILL_CONFLICT", fmt.Sprintf("Refusing unmanaged skill path: %s.", target)}
 			}
-			plan = append(plan, ownedTarget{
-				OwnedPublication: OwnedPublication{Name: skill.Name, Agent: roots[root], Target: target},
-				actual:           actual, prior: prior, unmanaged: exists && holder == "",
-			})
+			item.unmanaged = exists && holder == ""
+			plan = append(plan, item)
 		}
 	}
 	return plan, nil
@@ -431,7 +453,7 @@ func sameSkillEntry(a, b os.FileInfo) bool {
 	return os.SameFile(a, b) && a.Mode() == b.Mode() && a.Size() == b.Size() && a.ModTime().Equal(b.ModTime())
 }
 
-func publishOwnedSkill(item ownedTarget, source, assets string) (OwnedPublication, error) {
+func publishOwnedSkill(item ownedTarget, source, assets string, policy ownedSkillPolicy) (OwnedPublication, error) {
 	out := item.OwnedPublication
 	actual, err := checkedOwnedTarget(assets, out.Target)
 	if err != nil {
@@ -474,7 +496,10 @@ func publishOwnedSkill(item ownedTarget, source, assets string) (OwnedPublicatio
 		}
 		out.Backup = &backup
 	}
-	if item.prior == nil || out.Backup != nil {
+	if policy == ownedSkillRelease {
+		err = replaceReleaseSkillLink(destination, out.Target, source, current)
+		out.Changed = err == nil
+	} else if item.prior == nil || out.Backup != nil {
 		err = destination.Symlink(source, out.Name)
 		out.Changed = err == nil
 	} else {
@@ -488,6 +513,47 @@ func publishOwnedSkill(item ownedTarget, source, assets string) (OwnedPublicatio
 		return out, errors.New(message)
 	}
 	return out, nil
+}
+
+// replaceReleaseSkillLink follows the native release-only link publication.
+func replaceReleaseSkillLink(destination *os.Root, target, source string, previous os.FileInfo) error {
+	name := filepath.Base(target)
+	if previous == nil {
+		return destination.Symlink(source, name)
+	}
+	parent, err := destination.Open(".")
+	if err != nil {
+		return err
+	}
+	defer parent.Close()
+	stage := ".tmt-install-" + installUUID()
+	if err := destination.Symlink(source, stage); err != nil {
+		return err
+	}
+	pending := func() error {
+		entry, err := destination.Lstat(name)
+		if err != nil {
+			return err
+		}
+		if !sameSkillEntry(previous, entry) {
+			return fmt.Errorf("Skill target changed before publication: %s", target)
+		}
+		if entry.IsDir() {
+			if err := destination.RemoveAll(name); err != nil {
+				return err
+			}
+		}
+		return destination.Rename(stage, name)
+	}()
+	if err := sys.UnlinkEntry(parent, stage, false); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		status := "Publication completed"
+		if pending != nil {
+			status = pending.Error()
+		}
+		return fmt.Errorf("%s; could not remove owned staging entry %s: %w",
+			status, filepath.Join(filepath.Dir(target), stage), err)
+	}
+	return pending
 }
 
 func backupOwnedSkill(root *os.Root, parent, name, target string) (string, error) {

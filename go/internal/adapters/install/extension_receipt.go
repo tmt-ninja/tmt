@@ -20,6 +20,8 @@ import (
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/skills"
 	"github.com/tmt-ninja/tmt/go/internal/core"
+	"github.com/tmt-ninja/tmt/go/internal/flavor"
+	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/sys"
 )
 
@@ -230,6 +232,26 @@ func (i LocalExtensionInstallation) WithActiveSkills(prefix, product string, use
 			use(bundle)
 			return nil
 		})
+}
+
+// WithPublishedActiveSkills publishes only the verified release bundle and
+// keeps the product lock held through the caller's settlement.
+func (i LocalExtensionInstallation) WithPublishedActiveSkills(prefix, product string, root home.Root, userHome string,
+	settle func([]OwnedSkill, []OwnedPublication, error)) error {
+	if flavor.Trial {
+		return ErrTrialInstallation
+	}
+	return i.WithActiveSkills(prefix, product, func(bundle []OwnedSkill) {
+		var published []OwnedPublication
+		var err error
+		if len(bundle) != 0 {
+			err = EnsureSkillPublicationRoots(root.Dir, userHome)
+			if err == nil {
+				published, err = installOwnedSkills(root, product, bundle, ownedSkillRelease)
+			}
+		}
+		settle(bundle, published, err)
+	})
 }
 
 var errExtensionSkillDigest = errors.New("An installed agent skill file has changed; TMT will not use or replace this release.")

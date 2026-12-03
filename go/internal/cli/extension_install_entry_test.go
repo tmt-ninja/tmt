@@ -1229,7 +1229,7 @@ func TestExtensionExplicitSkillsUsesOwnedPublisher(t *testing.T) {
 	if flavor.Trial {
 		t.Skip("trial extension installation is covered separately")
 	}
-	for _, test := range []string{"exact", "no consent", "split roots", "unmanaged target"} {
+	for _, test := range []string{"exact", "no consent", "split roots", "unmanaged directory", "unmanaged link"} {
 		t.Run(test, func(t *testing.T) {
 			world, err := filepath.EvalSymlinks(t.TempDir())
 			if err != nil {
@@ -1260,15 +1260,72 @@ func TestExtensionExplicitSkillsUsesOwnedPublisher(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			skill := filepath.Join(env["HOME"], ".agents", "skills", "ops-test")
-			if test == "unmanaged target" {
-				if err := os.MkdirAll(skill, 0700); err != nil {
+			seedPrevious := func(t *testing.T, world, target string) {
+				t.Helper()
+				if test != "unmanaged directory" && test != "unmanaged link" {
+					return
+				}
+				external := filepath.Join(world, "external")
+				if err := os.Mkdir(external, 0700); err != nil {
 					t.Fatal(err)
 				}
-				if err := os.WriteFile(filepath.Join(skill, "SKILL.md"), []byte("private unmanaged skill"), 0600); err != nil {
+				if err := os.WriteFile(filepath.Join(external, "outside.txt"), []byte("private external bytes"), 0600); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.MkdirAll(filepath.Dir(target), 0700); err != nil {
+					t.Fatal(err)
+				}
+				link := target
+				if test == "unmanaged directory" {
+					if err := os.Mkdir(target, 0700); err != nil {
+						t.Fatal(err)
+					}
+					if err := os.WriteFile(filepath.Join(target, "retired.txt"), []byte("previous directory"), 0600); err != nil {
+						t.Fatal(err)
+					}
+					link = filepath.Join(target, "nested")
+				}
+				if err := os.Symlink(external, link); err != nil {
 					t.Fatal(err)
 				}
 			}
+			checkPublished := func(t *testing.T, world, global, target string) {
+				t.Helper()
+				owners, err := skills.ReadOwners(global)
+				record := owners["ops-test"]
+				if err != nil || record.Owner != "ops" || !slices.Equal(record.Targets, []string{target}) {
+					t.Fatalf("owned publication = %+v (%v)", owners, err)
+				}
+				source := filepath.Join(global, "skill-assets", "owners", "ops", record.Digest, "ops-test")
+				if link, err := os.Readlink(target); err != nil || link != source {
+					t.Fatalf("published skill points to %q, expected %q (%v)", link, source, err)
+				}
+				if data, err := os.ReadFile(filepath.Join(target, "SKILL.md")); err != nil || string(data) != "private bundled skill\n" {
+					t.Fatalf("published wrong verified bytes %q (%v)", data, err)
+				}
+				if test == "unmanaged directory" {
+					for _, leaf := range []string{"retired.txt", "nested"} {
+						if _, err := os.Lstat(filepath.Join(target, leaf)); !os.IsNotExist(err) {
+							t.Fatalf("prior directory entry survived publication: %s (%v)", leaf, err)
+						}
+					}
+				}
+				if test == "unmanaged directory" || test == "unmanaged link" {
+					path := filepath.Join(world, "external", "outside.txt")
+					if data, err := os.ReadFile(path); err != nil || string(data) != "private external bytes" {
+						t.Fatalf("skill replacement changed the link's external destination: %q (%v)", data, err)
+					}
+				}
+				stages, err := filepath.Glob(filepath.Join(filepath.Dir(target), ".tmt-install-*"))
+				if err != nil || len(stages) != 0 {
+					t.Fatalf("skill publisher left staging entries: %v (%v)", stages, err)
+				}
+				if _, err := os.Lstat(filepath.Join(filepath.Dir(filepath.Dir(target)), ".tmt-skill-backups")); !os.IsNotExist(err) {
+					t.Fatalf("release publication backed up a target: %v", err)
+				}
+			}
+			skill := filepath.Join(env["HOME"], ".agents", "skills", "ops-test")
+			seedPrevious(t, world, skill)
 			app := application{}
 			args := []string{"extension", "install", "ops", "--prefix", prefix, "--archive", archivePath, "--manifest", manifestPath, "--skills", "--json"}
 			if test != "no consent" {
@@ -1305,30 +1362,13 @@ func TestExtensionExplicitSkillsUsesOwnedPublisher(t *testing.T) {
 				!report.Changed || !slices.Equal(report.Skills.Available, []string{"ops-test"}) || report.Skills.Removed == nil {
 				t.Fatalf("installation = %d %s %s", code, &stdout, &stderr)
 			}
-			if test == "unmanaged target" {
-				if report.Skills.Status != "warning" || report.Skills.Warning == nil || report.Skills.Warning.Code != "EXTENSION_SKILLS_FAILED" ||
-					len(report.Skills.Published) != 0 {
-					t.Fatalf("unmanaged target report = %s", &stdout)
-				}
-				if data, err := os.ReadFile(filepath.Join(skill, "SKILL.md")); err != nil || string(data) != "private unmanaged skill" {
-					t.Fatalf("unmanaged skill changed (%v)", err)
-				}
-				if _, err := os.Lstat(filepath.Join(global, skills.OwnersFile)); !os.IsNotExist(err) {
-					t.Fatalf("unmanaged skill was claimed (%v)", err)
-				}
-				return
-			}
+
 			if report.Skills.Status != "current" || report.Skills.Warning != nil || len(report.Skills.Published) != 1 ||
 				!report.Skills.Published[0].Changed || report.Skills.Published[0].Target != skill || report.Skills.Published[0].Backup != nil {
 				t.Fatalf("published skill report = %s", &stdout)
 			}
-			if data, err := os.ReadFile(filepath.Join(skill, "SKILL.md")); err != nil || string(data) != "private bundled skill\n" {
-				t.Fatalf("published wrong verified bytes %q (%v)", data, err)
-			}
-			owners, err := skills.ReadOwners(global)
-			if err != nil || owners["ops-test"].Owner != "ops" {
-				t.Fatalf("owned publication = %+v (%v)", owners, err)
-			}
+			checkPublished(t, world, global, skill)
+
 			t.Run("native verified publication", func(t *testing.T) {
 				native := os.Getenv("TMT_GO_PARITY_NATIVE")
 				if native == "" {
@@ -1346,11 +1386,14 @@ func TestExtensionExplicitSkillsUsesOwnedPublisher(t *testing.T) {
 				for key, value := range nativeEnv {
 					processEnv = append(processEnv, key+"="+value)
 				}
-				out, err := clitest.RunSpec(t.Context(), ports.ProcessSpec{
+				nativeSkill := filepath.Join(nativeEnv["HOME"], ".agents", "skills", "ops-test")
+				seedPrevious(t, nativeWorld, nativeSkill)
+				spec := ports.ProcessSpec{
 					Path: native, Dir: nativeWorld, Timeout: 8 * time.Second, MaxOut: 32 << 10, Env: processEnv,
 					Args: []string{"extension", "install", "ops", "--prefix", nativeEnv["PREFIX"], "--archive", archivePath,
 						"--manifest", manifestPath, "--skills", "--yes", "--json"},
-				})
+				}
+				out, err := clitest.RunSpec(t.Context(), spec)
 				var nativeReport explicitSkillReport
 				if err != nil || out.ExitCode != 0 || json.Unmarshal(out.Stdout, &nativeReport) != nil ||
 					nativeReport.Changed != report.Changed || nativeReport.Skills.Status != report.Skills.Status ||
@@ -1358,12 +1401,16 @@ func TestExtensionExplicitSkillsUsesOwnedPublisher(t *testing.T) {
 					len(nativeReport.Skills.Published) != 1 || !nativeReport.Skills.Published[0].Changed || nativeReport.Skills.Published[0].Backup != nil {
 					t.Fatalf("native verified publication = %d %s %s (%v)", out.ExitCode, out.Stdout, out.Stderr, err)
 				}
-				nativeSkill := filepath.Join(nativeEnv["HOME"], ".agents", "skills", "ops-test")
 				if nativeSkill != nativeReport.Skills.Published[0].Target {
 					t.Fatalf("unexpected native skill target %s", nativeReport.Skills.Published[0].Target)
 				}
-				if data, err := os.ReadFile(filepath.Join(nativeSkill, "SKILL.md")); err != nil || string(data) != "private bundled skill\n" {
-					t.Fatalf("native published wrong skill bytes %q (%v)", data, err)
+				checkPublished(t, nativeWorld, nativeEnv["TMT_HOME"], nativeSkill)
+				spec.Args = append(spec.Args, "--repair")
+				replay, err := clitest.RunSpec(t.Context(), spec)
+				if err != nil || replay.ExitCode != 0 || json.Unmarshal(replay.Stdout, &nativeReport) != nil ||
+					nativeReport.Changed || nativeReport.Skills.Status != "current" || len(nativeReport.Skills.Published) != 1 ||
+					nativeReport.Skills.Published[0].Changed || nativeReport.Skills.Published[0].Backup != nil {
+					t.Fatalf("native skill repair = %d %s %s (%v)", replay.ExitCode, replay.Stdout, replay.Stderr, err)
 				}
 			})
 
@@ -1382,10 +1429,11 @@ func TestExtensionUpgradeRefreshesOnlyOwnedSkills(t *testing.T) {
 	if flavor.Trial {
 		t.Skip("trial refuses extension activation")
 	}
-	for _, tc := range []string{"pinned", "unowned", "changed", "unchanged", "explicit", "native explicit", "warning", "retire warning"} {
+	for _, tc := range []string{"pinned", "unowned", "changed", "unchanged", "explicit", "native explicit", "warning", "native warning", "retire warning"} {
 		t.Run(tc, func(t *testing.T) {
 			native := os.Getenv("TMT_GO_PARITY_NATIVE")
-			if tc == "native explicit" && native == "" {
+			nativeCase := strings.HasPrefix(tc, "native ")
+			if nativeCase && native == "" {
 				t.Skip("no explicit native tmt parity executable")
 			}
 			world, err := filepath.EvalSymlinks(t.TempDir())
@@ -1397,7 +1445,7 @@ func TestExtensionUpgradeRefreshesOnlyOwnedSkills(t *testing.T) {
 			env["TMT_GO_HOME"] = filepath.Join(world, "go-state")
 			global := filepath.Join(env["HOME"], "state")
 			env[flavor.EnvHome] = global
-			if tc == "native explicit" {
+			if nativeCase {
 				env["TMT_HOME"] = global
 				env["TMUX_TMPDIR"] = filepath.Join(world, "tmux")
 			}
@@ -1493,14 +1541,15 @@ func TestExtensionUpgradeRefreshesOnlyOwnedSkills(t *testing.T) {
 				}
 				own("ops", "transferred")
 			}
-			if tc == "warning" {
-				if err := os.MkdirAll(filepath.Join(parent, "new"), 0700); err != nil {
-					t.Fatal(err)
-				}
-				if err := os.WriteFile(filepath.Join(parent, "new", "SKILL.md"), []byte("unmanaged"), 0600); err != nil {
+			var claimBytes []byte
+			if tc == "warning" || tc == "native warning" {
+				own("colab", "new")
+				claimBytes, err = os.ReadFile(filepath.Join(global, skills.OwnersFile))
+				if err != nil {
 					t.Fatal(err)
 				}
 			}
+
 			if tc == "retire warning" {
 				owners, err := skills.ReadOwners(global)
 				if err != nil {
@@ -1541,14 +1590,14 @@ func TestExtensionUpgradeRefreshesOnlyOwnedSkills(t *testing.T) {
 				return evidence, checks.Verify(evidence, manifestBytes, archiveBytes)
 			}}
 			args := []string{"extension", "upgrade", "ops", "--prefix", prefix, "--yes", "--json"}
-			explicit := tc == "explicit" || tc == "native explicit"
+			explicit := tc == "explicit" || nativeCase
 			if explicit {
 				args[1] = "install"
 				args = append(args, "--archive", archive, "--manifest", manifest, "--skills")
 			}
 			var stdout, stderr bytes.Buffer
 			var code int
-			if tc == "native explicit" {
+			if nativeCase {
 				var processEnv []string
 				for key, value := range env {
 					processEnv = append(processEnv, key+"="+value)
@@ -1598,12 +1647,16 @@ func TestExtensionUpgradeRefreshesOnlyOwnedSkills(t *testing.T) {
 				}
 				return
 			}
-			if tc == "warning" {
-				if report.Skills.Status != "warning" || len(report.Skills.Removed) != 0 {
+			if tc == "warning" || tc == "native warning" {
+				if report.Skills.Status != "warning" || len(report.Skills.Removed) != 0 ||
+					len(report.Skills.Published) != 0 || !strings.Contains(stdout.String(), "colab") {
 					t.Fatalf("publication failure retired previous skills: %s", &stdout)
 				}
 				if _, err := os.Readlink(filepath.Join(parent, "old")); err != nil {
 					t.Fatalf("publication failure removed old skill: %v", err)
+				}
+				if got, err := os.ReadFile(filepath.Join(global, skills.OwnersFile)); err != nil || !bytes.Equal(got, claimBytes) {
+					t.Fatalf("publication failure changed another owner's claim: %s (%v)", got, err)
 				}
 				return
 			}

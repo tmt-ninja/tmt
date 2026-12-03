@@ -2847,8 +2847,19 @@ remove or keep (lead final gap review).
   generations on private Go and Rust prefixes. The CLI activation fixture
   checks active and predecessor payloads plus historical retirement, and
   the trial fixture pins no pruning.
-- [ ] `CLI-41d`. Release skill replacement. Ben authorized on 12-02 (Colab 4a0ea428 questions): port native exactly, effective only in the merged build (never in the trial build). Owner go-1. Native `extension install --skills` may replace an unmanaged
-  skill directory after consent. Go's approved publisher preserves it.
+- [x] `CLI-41d`. Release skill replacement. Ben authorized on 12-02 (Colab 4a0ea428 questions), in the merged build only.
+  Native `skill_installation/owned.rs::install_release_skills` and
+  `files.rs::replace_link` map to the verified active release publisher.
+  After consent or the existing owned refresh gate, a registry claim by
+  another owner refuses before publication. Otherwise record owner intent,
+  symlink an absent target, or stage a UUID v4 link, remove only a real
+  directory, and rename. Release publication creates no backup and reports
+  staging cleanup failures. Go additionally fences the frozen destination and
+  exact directory entry before replacement. Trial refuses before opening
+  the release. The API publisher retains its existing conflict and forced
+  backup policy. Paired `TestExtensionExplicitSkillsUsesOwnedPublisher` and
+  `TestExtensionUpgradeRefreshesOnlyOwnedSkills` pin replacement, the exact
+  source, nested external bytes, replay, and the cross-owner refusal.
 - [ ] `CLI-41e`. Retired Squad extension inventory and command removal.
   Match native `require_installable`'s frozen refusal for install/upgrade,
   `listing_with_guidance` for retained installs, and explicit `extension rm`

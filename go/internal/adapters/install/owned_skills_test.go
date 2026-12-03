@@ -3,6 +3,7 @@
 package install
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -11,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/skills"
+	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/home"
 )
 
@@ -121,5 +123,24 @@ func TestSkillPublicationRootsContainmentIsReadOnly(t *testing.T) {
 	}
 	if after := snapshotExtensionPrefix(t, world); !reflect.DeepEqual(before, after) {
 		t.Fatal("root preflight changed private files")
+	}
+}
+
+func TestTrialReleaseSkillPublicationRefusesBeforeReadingThePrefix(t *testing.T) {
+	if !flavor.Trial {
+		t.Skip("trial-only publication restriction")
+	}
+	world := t.TempDir()
+	prefix := filepath.Join(world, "prefix")
+	root := home.Root{Dir: filepath.Join(world, "state")}
+	err := (LocalExtensionInstallation{}).WithPublishedActiveSkills(prefix, "ops", root, world,
+		func([]OwnedSkill, []OwnedPublication, error) { t.Fatal("trial reached skill settlement") })
+	if !errors.Is(err, ErrTrialInstallation) {
+		t.Fatalf("trial publication refusal = %v", err)
+	}
+	for _, path := range []string{prefix, root.Dir} {
+		if _, err := os.Lstat(path); !os.IsNotExist(err) {
+			t.Fatalf("trial publication touched %s (%v)", path, err)
+		}
 	}
 }
