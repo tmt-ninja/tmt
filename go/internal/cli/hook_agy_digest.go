@@ -21,7 +21,7 @@ import (
 )
 
 func (app application) runAgyDigest(ctx context.Context, root home.Root, out *os.File, stderr io.Writer,
-	body []byte, scope *core.HookCaptureLaunch, worker bool,
+	body []byte, scope *core.HookCaptureLaunch, worker, legacy bool,
 ) (status int, attempted bool) {
 	session := agy.DigestHookSession(body)
 	if session == "" {
@@ -47,7 +47,10 @@ func (app application) runAgyDigest(ctx context.Context, root home.Root, out *os
 	learning := report.learningOutcome()
 	defer func() { app.recordDigestOutcome(ctx, root, "agy", scope, learning) }()
 	handoff := report.handoff
-	if handoff == nil || handoff.Runtime == nil || !validHookIncarnation(*handoff.Runtime) || handoff.Session != session {
+	if handoff == nil && (!legacy || report.refusal != "") {
+		return 0, false
+	}
+	if handoff != nil && (handoff.Runtime == nil || !validHookIncarnation(*handoff.Runtime) || handoff.Session != session) {
 		return 0, false
 	}
 	store, closeStore, err := app.openDigestStore(ctx, root)
@@ -55,6 +58,11 @@ func (app application) runAgyDigest(ctx context.Context, root home.Root, out *os
 		return 0, false
 	}
 	defer closeStore()
+	if handoff == nil {
+		evidence, err := app.observeAgyDigestLaunch(ctx, store, session, scope, nil, true, runner)
+		learning, attempted = publishLegacyDigestNotice(ctx, root, out, core.DriverAgy, session, evidence != nil, err, learning)
+		return 0, attempted
+	}
 	claim := digest.ClaimedChecklist{
 		Batch: core.DigestChecklist{IdentityID: handoff.Launch.IdentityID, ID: handoff.ChecklistID, AttemptToken: handoff.AttemptToken},
 		Text:  handoff.Digest,
@@ -72,7 +80,8 @@ func (app application) runAgyDigest(ctx context.Context, root home.Root, out *os
 		attempted = true
 		return process.WriteHandoff(ctx, out, payload)
 	}
-	learning, _ = publishProviderStopDigest(ctx, store, claim, agy.EncodeDigestTurn, recheck, nil, write, hookNowMs)
+	decorate := legacyDigestDecoration(legacy, root, core.DriverAgy, session)
+	learning, _ = publishProviderStopDigest(ctx, store, claim, agy.EncodeDigestTurn, recheck, decorate, write, hookNowMs)
 	if recheckRefusal != "" {
 		learning = core.DigestLearningOutcome{Kind: core.DigestLearningRefused, Name: string(recheckRefusal)}
 	}

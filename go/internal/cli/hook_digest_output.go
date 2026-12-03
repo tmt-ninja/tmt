@@ -110,7 +110,7 @@ func sameStopDigestClaim(current *core.DigestChecklist, batch core.DigestCheckli
 		current.AttemptToken == batch.AttemptToken && current.State == core.DigestStateClaimed
 }
 
-// Both Claude and Codex use the native systemMessage field.
+// Claude, Codex and Antigravity use the native systemMessage field.
 const legacyDigestMessage = "tmt: This session was started by an older tmt. Restart it to use the current hooks."
 const legacyDigestNotice = `{"systemMessage":"` + legacyDigestMessage + `"}`
 
@@ -151,22 +151,30 @@ func encodeLegacyDigestNotice(payload []byte) []byte {
 func finishLegacyDigestNotice(ctx context.Context, root home.Root, out *os.File, driver core.DriverName,
 	session string, proved bool, proofErr error, prior core.DigestLearningOutcome,
 ) core.DigestLearningOutcome {
+	outcome, _ := publishLegacyDigestNotice(ctx, root, out, driver, session, proved, proofErr, prior)
+	return outcome
+}
+
+// The second result records an output attempt even when the bounded write fails.
+func publishLegacyDigestNotice(ctx context.Context, root home.Root, out *os.File, driver core.DriverName,
+	session string, proved bool, proofErr error, prior core.DigestLearningOutcome,
+) (core.DigestLearningOutcome, bool) {
 	var refusal hookDigestRefusal
 	if errors.As(proofErr, &refusal) {
-		return core.DigestLearningOutcome{Kind: core.DigestLearningRefused, Name: string(refusal)}
+		return core.DigestLearningOutcome{Kind: core.DigestLearningRefused, Name: string(refusal)}, false
 	}
 	if proofErr != nil || !proved {
-		return prior
+		return prior, false
 	}
 	claimed, err := digest.ClaimLegacyNotice(ctx, root, driver, session)
 	if err != nil {
-		return core.DigestLearningOutcome{Kind: core.DigestLearningRefused, Name: "notice_unavailable"}
+		return core.DigestLearningOutcome{Kind: core.DigestLearningRefused, Name: "notice_unavailable"}, false
 	}
 	if !claimed {
-		return prior
+		return prior, false
 	}
 	// The marker is spent before output, even if the write fails. An
 	// attempted notice suppresses the earlier empty diagnostic, as native does.
 	_, _ = process.WriteHandoff(ctx, out, []byte(legacyDigestNotice))
-	return core.DigestLearningOutcome{}
+	return core.DigestLearningOutcome{}, true
 }

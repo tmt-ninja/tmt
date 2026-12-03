@@ -80,7 +80,7 @@ func (app application) runDigestHook(ctx context.Context, root home.Root, inv in
 	switch provider {
 	case "agy":
 		var status int
-		status, agyOutputAttempted = app.runAgyDigest(ctx, root, out, stderr, body, launch, worker)
+		status, agyOutputAttempted = app.runAgyDigest(ctx, root, out, stderr, body, launch, worker, inv.legacyDigest)
 		return status
 	case "codex":
 		return app.runCodexDigest(ctx, root, out, stderr, body, launch, worker, inv.legacyDigest)

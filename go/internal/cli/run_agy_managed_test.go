@@ -5,6 +5,7 @@ package cli
 import (
 	"bufio"
 	"context"
+	"crypto/sha256"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -2708,6 +2709,10 @@ func TestManagedAgyBeforeDigestTranscriptMatchesNative(t *testing.T) {
 	})
 }
 
+func TestManagedAgyLegacyDigestNoticeMatchesNative(t *testing.T) {
+	checkManagedAgyLaunches(t, []string{"digest legacy empty", "digest legacy merged"})
+}
+
 func checkManagedAgyLaunches(t *testing.T, scenarios []string) {
 	t.Helper()
 	world := t.TempDir()
@@ -3211,6 +3216,9 @@ func managedAgyLaunch(t *testing.T, ctx context.Context, world, executable, root
 	}
 	if replay {
 		return managedAgyReplayEvidence(t, ctx, db, scenario, normalize, callback, preset, write)
+	}
+	if strings.HasPrefix(scenario, "digest legacy ") {
+		return managedAgyLegacyDigestEvidence(t, ctx, db, root, private, member, scenario == "digest legacy merged", callback)
 	}
 	if strings.HasPrefix(scenario, "digest ") {
 		return managedAgyAwaitingDigestEvidence(t, ctx, db, root, private, executable, scenario, member, callback, write)
@@ -3928,6 +3936,78 @@ func agyToolEvidence(t *testing.T, ctx context.Context, db *sql.DB, native, scop
 		evidence.WriteString(state.phase + "\n" + state.rows + "\n")
 	}
 	return evidence.String()
+}
+
+func managedAgyLegacyDigestEvidence(t *testing.T, ctx context.Context, db *sql.DB, root home.Root,
+	private, member string, merged bool, callback func(string) string,
+) string {
+	t.Helper()
+	const session = "agy-fixture-session"
+	var launch core.HookCaptureLaunch
+	if err := db.QueryRowContext(ctx, "SELECT identity_id,id,launch_owner_pid FROM bindings").
+		Scan(&launch.IdentityID, &launch.BindingID, &launch.OwnerPID); err != nil {
+		t.Fatal(err)
+	}
+	launch.OwnerStart = "ps-v1:Mon Jan 1 00:00:00 2024"
+	scope, err := json.Marshal(launch)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(private, "fixture", "digest-legacy-wrong-owner-scope"), scope, 0600); err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(root.Dir, "hook-notices")
+	for _, stage := range []string{"digest", "digest-legacy-wrong-session", "digest-legacy-wrong-owner"} {
+		if output := callback(stage); output != "{}" {
+			t.Fatalf("%s output = %q", stage, output)
+		}
+		if _, err := os.Lstat(dir); !os.IsNotExist(err) {
+			t.Fatalf("%s spent a notice: %v", stage, err)
+		}
+	}
+	if merged {
+		store, err := storage.Open(ctx, root)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer store.Close()
+		// A non-replyable item makes the complete wire payload comparable.
+		seedPrivateDigestItemKind(t, ctx, store, db, core.IdentityID(member), core.RequestKindAnnouncement)
+		if err := store.Close(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	output := callback("digest-legacy")
+	if merged {
+		var decision struct{ Decision, Reason, SystemMessage string }
+		if err := json.Unmarshal([]byte(output), &decision); err != nil || decision.Decision != "continue" ||
+			!strings.Contains(decision.Reason, "Private pending Digest item") || decision.SystemMessage != legacyDigestMessage {
+			t.Fatalf("merged Digest = %q: %v", output, err)
+		}
+	} else if output != legacyDigestNotice {
+		t.Fatalf("empty Digest notice = %q", output)
+	}
+	if repeat := callback("digest-legacy-repeat"); repeat != "{}" {
+		t.Fatalf("repeated notice = %q", repeat)
+	}
+	entries, err := os.ReadDir(dir)
+	hash := sha256.Sum256([]byte(session))
+	marker := fmt.Sprintf("agy-%x", hash[:16])
+	if err != nil || len(entries) != 1 || entries[0].Name() != marker {
+		t.Fatalf("expected only marker %s, got %v: %v", marker, entries, err)
+	}
+	info, err := entries[0].Info()
+	if err != nil || !info.Mode().IsRegular() || info.Mode().Perm() != 0600 || info.Size() != 0 {
+		t.Fatalf("invalid marker %v: %v", info, err)
+	}
+	var claims string
+	if err := db.QueryRowContext(ctx, "SELECT json_group_array(state) FROM focus_checklists").Scan(&claims); err != nil {
+		t.Fatal(err)
+	}
+	if !merged && claims != "[]" || merged && claims != `["delivered"]` {
+		t.Fatalf("Digest settlement = %s", claims)
+	}
+	return output + "\n" + marker + "\n" + claims
 }
 
 func managedAgyAwaitingDigestEvidence(t *testing.T, ctx context.Context, db *sql.DB, root home.Root,

@@ -286,6 +286,19 @@ func runAgyDigestFixture(dir, executable string) error {
 		case "digest", "repeat":
 			args = []string{"__digest-hook", "agy", "--discover-launch"}
 			body = `{"conversationId":"` + session + `","executionNum":1,"fullyIdle":true}`
+		case "digest-legacy", "digest-legacy-repeat", "digest-legacy-wrong-session", "digest-legacy-wrong-owner":
+			args = []string{"__focus-hook", "agy", "--discover-launch"}
+			if kind == "digest-legacy-wrong-session" {
+				session = "other-session"
+			}
+			if kind == "digest-legacy-wrong-owner" {
+				scope, err := os.ReadFile(filepath.Join(dir, kind+"-scope"))
+				if err != nil {
+					return err
+				}
+				args = []string{"__focus-hook", "agy", "--launch", string(scope)}
+			}
+			body = `{"conversationId":"` + session + `","executionNum":1,"fullyIdle":true}`
 		case "drift":
 			args = []string{"__digest-hook", "agy", "--discover-launch"}
 			body = `{"conversationId":"other-session","executionNum":1,"fullyIdle":true}`

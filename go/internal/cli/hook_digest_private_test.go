@@ -374,6 +374,11 @@ func TestPrivateClaudeStopPublishesAndClosesExactContinuation(t *testing.T) {
 
 func seedPrivateDigestItem(t *testing.T, ctx context.Context, store *storage.Storage, db *sql.DB, worker core.IdentityID) {
 	t.Helper()
+	seedPrivateDigestItemKind(t, ctx, store, db, worker, core.RequestKindRequest)
+}
+
+func seedPrivateDigestItemKind(t *testing.T, ctx context.Context, store *storage.Storage, db *sql.DB, worker core.IdentityID, kind core.RequestKind) {
+	t.Helper()
 	now := hookNowMs()
 	sender := core.IdentityID("11111111-1111-4111-8111-111111111111")
 	if err := store.Write(ctx, func(tx ports.StoreTx) error {
@@ -384,10 +389,10 @@ func seedPrivateDigestItem(t *testing.T, ctx context.Context, store *storage.Sto
 	request := core.RequestID("req_22222222-2222-4222-8222-222222222222")
 	service := storage.NewRequestService(store, wallClock{})
 	_, err := service.Enqueue(ctx, core.PrepareRequest{
-		RequestID: request, AttemptID: "33333333-3333-4333-8333-333333333333", Kind: core.RequestKindRequest,
+		RequestID: request, AttemptID: "33333333-3333-4333-8333-333333333333", Kind: kind,
 		Origin: core.RequestOriginPerson, Originator: core.Originator{Kind: core.OriginatorExplicit, IdentityID: &sender},
 		Route: core.RequestRoute{Kind: core.RequestRouteInbox, Recipient: &worker}, Recipient: &worker,
-		Message: "Private pending Digest item", ExpiresAtMs: now + 60000, RetentionDays: 1, Wait: true,
+		Message: "Private pending Digest item", ExpiresAtMs: now + 60000, RetentionDays: 1, Wait: kind == core.RequestKindRequest,
 	})
 	if err != nil {
 		t.Fatal(err)

@@ -3436,9 +3436,14 @@ remove or keep (lead final gap review).
   `verified_digest_launch` and `continuation_refusal`. Wire only proved
   caller/config/host/pane/storage/process, owner and continuation failures
   into the existing typed report and launch row. Keep claims unchanged.
-- [ ] `CLI-49h`. Antigravity legacy `__focus-hook` restart notice.
-  Match `AgyLifecycle::encode_hook_notice` for verified empty and merged
-  continue payloads and use the existing one-shot marker and write boundary.
+- [x] `CLI-49h`. Antigravity legacy `__focus-hook` restart notice.
+  `runAgyDigest` uses the native `AgyLifecycle::encode_hook_notice` shape
+  after exact launch proof on the empty path and after the active-attempt
+  recheck on a claimed handoff. A winning marker suppresses the empty
+  fallback even if the notice write fails. The private
+  `TestManagedAgyLegacyDigestNoticeMatchesNative` pairs the exact empty and
+  merged continue bytes, marker name/mode and checklist settlement. Current
+  spelling, wrong session and a changed launch owner leave no marker.
 
 - [x] `CLI-50` Fix intermittent parallel private-tmux deadlines via GO2-01 (8d7b740d72). `TestPrivateDiscoveryAndMarkedPaneWithoutMetadata` expired its 1 s process read in the old pane's exact Discover after re-marking. `TestDiscoverAndMarkedOnPrivateTmux` returned an empty, truncated initial inventory under load. `TestPrivateFocusAndSwapExactInvokingClient` reached the 12 s fixture limit in its last focus action. A separate adapter trace pinned the 4 s swap deadline in a post-swap batched `ps` read with 368 ms left, following reads up to 944 ms. `TestFocusSwapGeometryMatchesNative` reported generic reconciliation in left and right without identifying a stage. Native start observations and one ancestry snapshot per proof replace the repeated subprocess work. All original deadlines and exact pre/post checks remain, and all four fixtures passed uncached with package parallelism in both flavors. The separate `TestMarkedKeepsFrozenPaneAcrossMarkMoveAndRefusesVanishedPane` cleanup race was fixed in `3f7e4f7d09` by waiting for the exact private pane processes before temporary HOME cleanup, with ten race runs per flavor.
 

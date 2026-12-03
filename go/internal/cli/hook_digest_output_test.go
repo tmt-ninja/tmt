@@ -265,6 +265,21 @@ func TestLegacyDigestNoticeRespectsProofDeadlineAndNoFollow(t *testing.T) {
 	}
 }
 
+func TestAgyLegacyDigestNoticeReportsFailedWriteAsAttempted(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	defer cancel()
+	root := home.Root{Dir: t.TempDir()}
+	prior := core.DigestLearningOutcome{Kind: core.DigestLearningEmpty, Name: "claim_nothing"}
+	got, attempted := publishLegacyDigestNotice(ctx, root, nil, core.DriverAgy, "agy-session", true, nil, prior)
+	if got != (core.DigestLearningOutcome{}) || !attempted {
+		t.Fatalf("failed notice output = %+v, attempted %t", got, attempted)
+	}
+	got, attempted = publishLegacyDigestNotice(ctx, root, nil, core.DriverAgy, "agy-session", true, nil, prior)
+	if got != prior || attempted {
+		t.Fatalf("repeated notice output = %+v, attempted %t", got, attempted)
+	}
+}
+
 func TestLegacyDigestNoticeDoesNotRetryLostOutput(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
 	defer cancel()

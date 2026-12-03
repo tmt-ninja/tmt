@@ -23,7 +23,7 @@ var legacyNoticeMarkerName = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,63}-[a-f0-9]
 
 // ClaimLegacyNotice implements the exclusive claim in native runtime/hook_notices.rs.
 func ClaimLegacyNotice(ctx context.Context, root home.Root, driver core.DriverName, session string) (bool, error) {
-	if _, bounded := ctx.Deadline(); !bounded || session == "" || (driver != core.DriverClaude && driver != core.DriverCodex) {
+	if _, bounded := ctx.Deadline(); !bounded || session == "" || (driver != core.DriverClaude && driver != core.DriverCodex && driver != core.DriverAgy) {
 		return false, errors.New("invalid legacy Digest notice")
 	}
 	if err := ctx.Err(); err != nil {
