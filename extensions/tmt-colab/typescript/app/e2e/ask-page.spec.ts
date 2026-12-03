@@ -5,6 +5,7 @@ import { expect, test, type Page } from '@playwright/test';
 import { capturePath } from './captures.js';
 import { text } from '../src/strings.js';
 import { id } from '../test/ask-fixtures.js';
+import { topmostAtViewerCorner } from '../test/layer-order.js';
 const fixture = '/test/ask-page-browser.tsx';
 test.beforeEach(async ({ page }) => {
   // This fixture owns the only app root; do not also start the preview app.
@@ -2401,6 +2402,41 @@ test('a structured text selection can ask an agent with the selected quote', asy
   expect((await run(page, 'proof')).sends[0].message).toContain('Review this passage');
   expect((await run(page, 'proof')).sends[0].message).toContain(id(98));
 });
+
+// A full-screen viewer paints above the open side panel (#7193), focus stays in it, and closing it
+// returns focus to its opener with the panel as it was. The mockup's full-size view stands for
+// every block viewer: each one portals through its block's UiTheme.
+for (const width of [1440, 390])
+  test(`a full-screen mockup view paints above the open side panel at ${width} (#7193)`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
+    await page.goto('/');
+    await run(page, 'mount', { structured: true, structuredKind: 'mockup', creator: true });
+    await expect(page.locator('#ask-page-fixture .status')).toContainText('Live');
+    await page
+      .locator('.tmt-side-rail')
+      .getByRole('button', { name: 'Tidy to-dos', exact: true })
+      .click();
+    const tab = page
+      .getByRole('complementary', { name: 'Page panel', exact: true })
+      .getByRole('tab', { name: 'To-dos', exact: true });
+    await expect(tab).toHaveAttribute('aria-selected', 'true');
+    // At 390px the panel lies over the page, so the opener is reached by keyboard.
+    const opener = page.getByRole('button', { name: 'Open at full size', exact: true });
+    await opener.press('Enter');
+    const viewer = page.getByRole('dialog');
+    await expect(viewer).toBeVisible();
+    expect(await viewer.evaluate(topmostAtViewerCorner)).toBe('viewer');
+    for (let press = 0; press < 8; press += 1) {
+      await page.keyboard.press('Tab');
+      expect(await viewer.evaluate((node) => node.contains(document.activeElement))).toBe(true);
+    }
+    await page.keyboard.press('Escape');
+    await expect(viewer).toHaveCount(0);
+    await expect(opener).toBeFocused();
+    await expect(tab).toHaveAttribute('aria-selected', 'true');
+  });
 
 for (const kind of ['duplicate', 'image', 'mockup'] as const)
   test(`a ${kind} block comment stays on the chosen block`, async ({ page }) => {

@@ -20,6 +20,13 @@ import {
   DialogTitle,
   DialogTrigger,
 } from '../../src/ui/dialog.js';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '../../src/ui/select.js';
 
 function Fixture() {
   const [open, setOpen] = useState(false);
@@ -42,6 +49,8 @@ function Fixture() {
   const [outside, setOutside] = useState(0);
   const [other, setOther] = useState(0);
   const [showNativeShell, setShowNativeShell] = useState(true);
+  const [picking, setPicking] = useState(false);
+  const [picked, setPicked] = useState('No agent');
   return (
     <>
       <button type="button" onClick={() => setOutside((n) => n + 1)}>
@@ -154,6 +163,23 @@ function Fixture() {
           Other scope {other}
         </button>
       </DsScope>
+      <button type="button" onClick={() => setPicking(true)}>
+        Open page dialog
+      </button>
+      <output data-testid="picked">{picked}</output>
+      <BrowserDialog open={picking} title="Page dialog" onDismiss={() => setPicking(false)}>
+        <UiTheme>
+          <Select value={picked} onValueChange={setPicked}>
+            <SelectTrigger aria-label="Creator">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="No agent">No agent</SelectItem>
+              <SelectItem value="gui-4">gui-4</SelectItem>
+            </SelectContent>
+          </Select>
+        </UiTheme>
+      </BrowserDialog>
     </>
   );
 }

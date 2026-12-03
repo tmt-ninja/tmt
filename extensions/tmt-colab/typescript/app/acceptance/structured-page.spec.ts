@@ -17,6 +17,7 @@ import { until } from './harness/process.js';
 import { OUTLINE_STRIP_WIDTH } from '../src/frame-geometry.js';
 import { text } from '../src/strings.js';
 import { commentsClose, commentsRegion } from '../test/comments-region.js';
+import { topmostAtViewerCorner } from '../test/layer-order.js';
 import { capturePath } from '../e2e/captures.js';
 import { backToPageList, showAllPages } from '../test/home-list.js';
 
@@ -861,6 +862,54 @@ test('a phone block image viewer fits the viewport and its controls can be click
     await expect(viewer).toBeVisible();
   });
 });
+
+// Ben (#7193): a block's full-screen image viewer paints above the open side panel, not under it.
+for (const width of [1440, 390])
+  test(`a block image viewer paints above the open side panel at ${width} (#7193)`, async () => {
+    await withWorld(async (world) => {
+      const door = await startDoor(world, await freePort());
+      const browser = await pairBrowser(world, `viewer-layer-${width}`);
+      const cli = (args: string[]) =>
+        JSON.parse(run(world, world.binaries.colab, [...args, '--json']));
+      const created = cli(['page', 'create', '--title', 'Viewer layer', '--no-open']);
+      cli(['block', 'insert', created.pageId, '--type', 'paragraph', '--text', 'The sketch.']);
+      const page = await browser.context.newPage();
+      await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
+      await page.goto(new URL(created.path, door.origin).href);
+      await expect(page.getByText('The sketch.')).toBeVisible();
+      const png = path.join(world.root, 'sketch.png');
+      fs.writeFileSync(
+        png,
+        Buffer.from(
+          'iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAYAAABytg0kAAAAEklEQVR4nGP4z8DwnwEJMOAQBACsjQf5o4qoqgAAAABJRU5ErkJggg==',
+          'base64',
+        ),
+      );
+      const { attachment } = cli(['attachment', 'attach', created.pageId, png]);
+      cli([
+        'block',
+        'insert',
+        created.pageId,
+        '--type',
+        'image',
+        '--props',
+        JSON.stringify({
+          layout: 'single',
+          images: [{ src: `colab-attachment:${attachment.attachmentId}`, alt: 'Release sketch' }],
+        }),
+      ]);
+      await expect(page.getByRole('img', { name: 'Release sketch' })).toBeVisible();
+      await page
+        .locator('.tmt-side-rail')
+        .getByRole('button', { name: /^Comments/ })
+        .click();
+      await expect(page.locator('.tmt-side-panel')).toBeVisible();
+      await page.getByRole('button', { name: 'Image 1: open viewer' }).press('Enter');
+      const viewer = page.getByRole('dialog', { name: 'Release sketch' });
+      await expect(viewer).toBeVisible();
+      expect(await viewer.evaluate(topmostAtViewerCorner)).toBe('viewer');
+    });
+  });
 
 // Ben (12-02): a Colab page reserves no bar background and names no project in the bar, on HTML
 // pages as on block pages; scrolled, the title joins the pill; the page's More menu is the side

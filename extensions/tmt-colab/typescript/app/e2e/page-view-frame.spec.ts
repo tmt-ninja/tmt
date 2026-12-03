@@ -396,11 +396,13 @@ for (const width of [1440, 390]) {
     await parent.getByRole('button', { name: 'Remove project: spec filter' }).click();
     await expect(parent.getByText('Other project')).toBeVisible();
     await parent.getByText('Columns 5/5').click();
+    // The column chooser is a layer, drawn in the document's layer host, not inside the view (#7193).
     if (width === 390) {
-      await parent.getByRole('checkbox', { name: 'Updated' }).uncheck();
-      await parent.getByRole('button', { name: 'Close', exact: true }).click();
+      const sheet = page.getByRole('dialog');
+      await sheet.getByRole('checkbox', { name: 'Updated' }).uncheck();
+      await sheet.getByRole('button', { name: 'Close', exact: true }).click();
     } else {
-      await parent.getByRole('menuitemcheckbox', { name: 'Updated' }).uncheck();
+      await page.getByRole('menuitemcheckbox', { name: 'Updated' }).uncheck();
       await parent.getByText('Columns 4/5').press('Escape');
     }
     await expect(parent.getByText('Columns 4/5')).toBeFocused();
