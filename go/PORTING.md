@@ -2641,7 +2641,15 @@ remove or keep (lead final gap review).
     permission and datagram JSON, human text, saved failure and unchanged
     socket inode. The regular-file case still takes Go's pre-tmux type refusal
     and compares status, code and inode.
-  - [ ] Open (owner to be assigned by the lead): `tmux/command_directory.go:14` wraps `pane_current_path` in the escaping `fields()` chain, while native `tmux/evidence.rs:35` `endpoint_format` reads it raw.
+  - [x] `tmux/command_directory.go` reads the raw cwd from native
+    `tmux/evidence.rs::endpoint_format` and retains the exact binding and
+    incarnation checks. `TestCommandDirectoryWireMatchesNative` pairs
+    `terminal.command.target` and `shell.run` on a private bound pane:
+    ordinary paths and literal tabs/backslashes preserve the exact cwd,
+    while newline and separator paths match the native refusal and never
+    start a shell. Go explicitly filters separators in cwd before parsing
+    to prevent a shifted row from naming another directory, and rejects
+    conflicting cwd values across linked appearances.
   - [ ] Divergence for the final gap review: Go's restore guard (`tmux/workspace_restore.go` `guardAt`) is stricter than native `guard`; besides the server it observes the target pane's process and adds `pane_id`, `pane_pid` and `window_id` to the `if-shell` condition, where native checks only the server `pid` and `start_time` (plus the caller's extra conditions).
   - [ ] Divergence for the final gap review, fixing a native latent race (#7162): restore's cwd check (`adapters/workspace/restore.go` `settleDirectory`) re-reads, until the restore deadline, only while the pane reports the tmux server's own cwd, because split-window and new-window return before the pane's chdir; native `verify_cwd` reads once.
 - [x] `CLI-35` Compose `tick` runs, status and timer controls.
