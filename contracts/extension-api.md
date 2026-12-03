@@ -120,7 +120,8 @@ Pairing and sharing/sending grants are user actions: agents display those comman
 and never run them. Consumers do not probe extension stores or maintain their own
 installed/missing lists.
 
-Every request has `version`, `operation` and `input`. Writes (`dispatch.create`,
+Every request has `version`, `operation` and `input`. `input` is a JSON object for every
+operation; an array or any other value is `API_INPUT_INVALID`. Writes (`dispatch.create`,
 `rooms.write`, `rooms.retire`) additionally name exactly one originator: `identity`, an active
 identity UUID or name, or `"originator":"anonymous"`, which stores no writer identity,
 exactly like the CLI without `--identity`. Anonymous is not an authenticated owner and

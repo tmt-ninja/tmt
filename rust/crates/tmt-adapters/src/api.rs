@@ -457,6 +457,11 @@ pub fn decode(body: &str) -> Result<Request, Fault> {
             "Unsupported API major version.",
         ));
     }
+    // API v1 `input` is a JSON object for every operation (#7163). serde would bind a struct
+    // from an array by position, so an array or any other value is refused here, once.
+    if !wire.input.get().trim_start().starts_with('{') {
+        return Err(invalid());
+    }
     let input = wire.input.get().as_bytes();
     let writing = matches!(
         wire.operation.as_str(),
@@ -1082,6 +1087,37 @@ mod tests {
                 .get("dataRoot")
                 .is_none()
         );
+    }
+
+    /// #7163: API v1 `input` is an object. An array is refused for every operation, including
+    /// the ones whose fields are all optional, and a non-empty array never binds by position.
+    #[test]
+    fn an_array_input_is_refused_for_every_operation() {
+        let refused = |body: &str| {
+            matches!(
+                decode(body),
+                Err(Fault {
+                    code: "API_INPUT_INVALID",
+                    ..
+                })
+            )
+        };
+        for operation in ["forms.list", "references.resolve", "terminal.saved.list"] {
+            let object = format!(r#"{{"version":1,"operation":"{operation}","input":{{}}}}"#);
+            assert!(decode(&object).is_ok(), "{operation} accepts an object");
+            let array = format!(r#"{{"version":1,"operation":"{operation}","input":[]}}"#);
+            assert!(refused(&array), "{operation}");
+        }
+        let positional = r#"{"version":1,"operation":"references.resolve","input":[["00000000-0000-4000-8000-000000000001"],[]]}"#;
+        assert!(refused(positional), "{positional}");
+        for operation in capabilities_list() {
+            for input in ["[]", " [{}]", "null", "1", r#""text""#] {
+                let body = format!(
+                    r#"{{"version":1,"operation":"{operation}","identity":"A","input":{input}}}"#
+                );
+                assert!(refused(&body), "{body}");
+            }
+        }
     }
 
     #[test]
