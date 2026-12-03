@@ -207,17 +207,40 @@ func consumptionWindow(window core.ConsumptionWindow) orderedObject {
 	return document
 }
 
-func wakeTurnsDocument(page core.WakeTurnPage) any {
-	turns := make([]any, 0, len(page.Turns))
+// wakeTurnsPage and wakeTurnRow keep native wake_turns.rs json! order.
+type wakeTurnsPage struct {
+	FromMs    uint64        `json:"fromMs"`
+	ThroughMs uint64        `json:"throughMs"`
+	Turns     []wakeTurnRow `json:"turns"`
+	More      bool          `json:"more"`
+}
+
+type wakeTurnRow struct {
+	IdentityID  core.IdentityID    `json:"identityId"`
+	StartedAtMs uint64             `json:"startedAtMs"`
+	EndedAtMs   uint64             `json:"endedAtMs"`
+	RequestIDs  []core.RequestID   `json:"requestIds"`
+	Measured    bool               `json:"measured"`
+	Tokens      *core.UsageTokens  `json:"tokens"`
+	ByModel     *[]core.UsageModel `json:"byModel"`
+}
+
+func wakeTurnsDocument(page core.WakeTurnPage) wakeTurnsPage {
+	turns := make([]wakeTurnRow, 0, len(page.Turns))
 	for _, turn := range page.Turns {
-		var models any
-		if turn.ByModel != nil {
-			models = turn.ByModel
+		requests := turn.RequestIDs
+		if requests == nil {
+			requests = []core.RequestID{}
 		}
-		turns = append(turns, map[string]any{
-			"identityId": turn.IdentityID, "startedAtMs": turn.StartedAtMs, "endedAtMs": turn.EndedAtMs,
-			"requestIds": turn.RequestIDs, "measured": turn.Measured, "tokens": turn.Tokens, "byModel": models,
+		// A turn without a model split answers null, as native's Option does.
+		var models *[]core.UsageModel
+		if turn.ByModel != nil {
+			models = &turn.ByModel
+		}
+		turns = append(turns, wakeTurnRow{
+			IdentityID: turn.IdentityID, StartedAtMs: turn.StartedAtMs, EndedAtMs: turn.EndedAtMs,
+			RequestIDs: requests, Measured: turn.Measured, Tokens: turn.Tokens, ByModel: models,
 		})
 	}
-	return map[string]any{"fromMs": page.FromMs, "throughMs": page.ThroughMs, "turns": turns, "more": page.More}
+	return wakeTurnsPage{FromMs: page.FromMs, ThroughMs: page.ThroughMs, Turns: turns, More: page.More}
 }

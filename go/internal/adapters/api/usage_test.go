@@ -65,7 +65,7 @@ func TestUsageAPIWithEmptySQLiteEvidence(t *testing.T) {
 		t.Fatalf("history = %s, %v", lines[0], err)
 	}
 	if lines[1] != `{"fromMs":0,"identityIds":[],"truncated":false}` ||
-		lines[2] != `{"fromMs":0,"more":false,"throughMs":1,"turns":[]}` {
+		lines[2] != `{"fromMs":0,"throughMs":1,"turns":[],"more":false}` {
 		t.Fatalf("usage empty pages = %q", lines[1:])
 	}
 }

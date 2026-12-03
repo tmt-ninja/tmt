@@ -2599,7 +2599,9 @@ remove or keep (lead final gap review).
   unknown id).
   - [ ] Open: rateLimits, credits, serviceTier and rollup windows are ordered
     as native appends them but unpaired (they need rollup rows).
-    `digest.wakeTurns` is still a Go map.
+  `digest.wakeTurns` answers typed rows in native wake_turns.rs order
+  (`TestAPIWakeTurnsMatchNativeBytes`: a measured turn with a model split and
+  an unmeasured one without tokens).
   `identity.remove` follows native verified_stop remove_by_id: the active
   marker clears through the binding's own host (tmux and built-in members in
   the shared writer, an external driver right after the retire), then

@@ -1044,3 +1044,24 @@ func TestAPIConsumptionHistoryMatchesNativeBytes(t *testing.T) {
 		t.Fatalf("consumption.history differs\n    go: %s\nnative: %s", answers["go"], native)
 	}
 }
+
+func TestAPIWakeTurnsMatchNativeBytes(t *testing.T) {
+	answers := map[string]string{}
+	forEachAPIRuntime(t, func(t *testing.T, w *apiWorld) {
+		measured, open := w.identity("Waker A"), w.identity("Waker B")
+		// A measured turn with tokens and a model split, and an unmeasured
+		// turn without tokens; native json! order decides the bytes.
+		w.exec(`INSERT INTO wake_turns(identity_id,started_ms,ended_ms,input_tokens,output_tokens,cached_input_tokens,models,measured)
+			VALUES(?,1000,2000,120,30,20,?,1)`, measured,
+			`[{"modelId":"model-a","inputTokens":120,"outputTokens":30,"cachedInputTokens":20,"cacheWriteTokens":4}]`)
+		w.exec(`INSERT INTO wake_turns(identity_id,started_ms,ended_ms,measured) VALUES(?,1500,2500,0)`, open)
+		page := w.api("digest.wakeTurns", map[string]any{"identityIds": []string{measured, open}, "fromMs": 0, "throughMs": 3000})
+		if page.status != 0 || !strings.Contains(string(page.stdout), `"byModel":[{`) {
+			t.Fatalf("digest.wakeTurns = %s", page.stdout)
+		}
+		answers[w.rt.name] = strings.NewReplacer(measured, "<measured>", open, "<open>").Replace(string(page.stdout))
+	})
+	if native, ok := answers["native"]; ok && answers["go"] != native {
+		t.Fatalf("digest.wakeTurns differs\n    go: %s\nnative: %s", answers["go"], native)
+	}
+}
