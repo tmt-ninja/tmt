@@ -610,10 +610,11 @@ test('the side menu lists the shortcuts, selects exactly one row and opens the l
   await save.getByRole('textbox', { name: 'Name', exact: true }).fill('Mine');
   await save.getByRole('button', { name: 'Save', exact: true }).click();
   await expect(railShortcuts(page).locator('.tmt-ui-module-menu-label')).toHaveText(['Mine']);
-  // The list now shows the shortcut, so its row is the one selected and the bar names it.
+  // The list now shows the shortcut, so its row is selected and the content heading names it.
   await expect(selected(page)).toHaveCount(1);
   await expect(railShortcuts(page)).toHaveAttribute('aria-current', 'page');
-  await expect(page.locator('#list-fixture .colab-work-list-scope')).toHaveText('Mine');
+  await expect(page.locator('#list-fixture .colab-catalog-title')).toHaveText('Mine');
+  await expect(page.locator('#list-fixture .tmt-ui-topbar-title')).not.toContainText('Mine');
   // A page opened from that list keeps the shortcut selected.
   await page
     .locator('#list-fixture .page-list-table [data-page-id] .tmt-ui-list-title > a')

@@ -23,7 +23,7 @@ export async function openModuleNavigation(page: Page, scope: Locator = page.loc
   await expect(open).toBeVisible();
   if ((await open.getAttribute('aria-expanded')) !== 'true') await open.click();
   await expect(open).toHaveAttribute('aria-expanded', 'true');
-  const menu = scope.locator('.tmt-ui-rail-sub:visible');
+  const menu = scope.locator('nav.tmt-ui-rail:visible');
   await expect(menu).toBeVisible();
   return menu;
 }
@@ -31,5 +31,5 @@ export async function openModuleNavigation(page: Page, scope: Locator = page.loc
 /** Back through the same All pages row in the menu. */
 export async function backToPageList(page: Page) {
   const menu = await openModuleNavigation(page);
-  await menu.getByRole('link', { name: /^All pages(?: · .+)?$/ }).click();
+  await menu.locator('a[data-id="all"]').click();
 }

@@ -386,6 +386,7 @@ export function startShellHost(
     }
     return { rail, menu };
   };
+  root.dataset.hostedTopbar = '';
   const controls: ShellControls = mountShell(
     root,
     view(),
@@ -785,6 +786,7 @@ export function startShellHost(
       releaseKept();
       for (const listener of listeners.splice(0)) listener(undefined);
       controls.dispose();
+      delete root.dataset.hostedTopbar;
     },
   };
 }

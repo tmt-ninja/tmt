@@ -2525,7 +2525,20 @@ test('agents list carries only verified runtime evidence through the served SDK'
   await context.close();
 });
 
-/** Exercise the real retained management tabs, without unhiding inactive product views. */
+const remoteSections = (page: Page) => page.locator('.tmt-ui-rail-leading');
+async function openRemoteSections(page: Page) {
+  const trigger = page.locator('.tmt-ui-shell-open:visible');
+  if ((await trigger.getAttribute('aria-expanded')) !== 'true') await trigger.click();
+  await expect(remoteSections(page)).toBeVisible();
+}
+async function pickRemoteSection(page: Page, name: string | RegExp) {
+  await openRemoteSections(page);
+  await remoteSections(page)
+    .getByRole('link', { name, exact: typeof name === 'string' })
+    .click();
+}
+
+/** Exercise the real retained management sections, without unhiding inactive views. */
 async function gotoSettings(
   page: Page,
   options?: { waitUntil?: 'commit'; tab?: 'settings' | 'my-devices' | 'service' },
@@ -2535,9 +2548,9 @@ async function gotoSettings(
     `${origin}/remote/${tab}`,
     options?.waitUntil ? { waitUntil: options.waitUntil } : undefined,
   );
-  await page.waitForFunction(
-    (tab) => document.getElementById(`remote-tab-${tab}`)?.getAttribute('aria-selected') === 'true',
-    tab,
+  await expect(remoteSections(page).locator(`a[data-id="${tab}"]`)).toHaveAttribute(
+    'aria-current',
+    'page',
     { timeout: 30000 },
   );
 }
@@ -2546,7 +2559,8 @@ async function managementTab(
   tab: 'settings' | 'my-devices' | 'service',
 ): Promise<void> {
   if (new URL(page.url()).pathname === `/remote/${tab}`) return;
-  await page.locator(`#remote-tab-${tab}`).click();
+  await openRemoteSections(page);
+  await remoteSections(page).locator(`a[data-id="${tab}"]`).click();
   await expect(page).toHaveURL(`${origin}/remote/${tab}`);
 }
 
@@ -2731,7 +2745,10 @@ test('settings draft preserves authority, exact values, drafts and unknown self-
     await gotoSettings(page, { waitUntil: 'commit' });
     await loading.reached;
     await expect(page.getByRole('banner', { name: 'TMT' })).toHaveClass('tmt-ui-topbar');
-    await expect(page.locator('.tmt-ui-topbar-title-current')).toHaveText('Settings');
+    await expect(remoteSections(page).locator('a[data-id="settings"]')).toHaveAttribute(
+      'aria-current',
+      'page',
+    );
     await captureState(
       page,
       'settings-loading',
@@ -5752,7 +5769,7 @@ test('My Remotes is the one list and keeps settings drafts across origin switche
     );
     // The device names are the Devices view's: the unsent draft is held while the page moves on.
     await page.getByRole('link', { name: 'Open studio', exact: true }).click();
-    await page.getByRole('tab', { name: 'My devices', exact: true }).click();
+    await pickRemoteSection(page, 'My devices');
     await expect(page).toHaveURL(`${origin}/remote/my-devices`);
     const ownName = page.getByRole('textbox', { name: /^Device name for Registry A$/ });
     await ownName.fill('Unsent Remote name');
@@ -6150,7 +6167,11 @@ test('Home and TMT settings render in the shell and fit both sizes and themes', 
       .click();
     // The settings page is sectioned: the module menu lists the sections and the title names
     // the current one.
-    await expect(page.getByRole('heading', { level: 1 })).toHaveText('General');
+    await expect(page.getByRole('heading', { level: 1 })).toHaveText('TMT settings');
+    await expect(page.locator('.tmt-settings-sections [aria-current="page"]')).toHaveText(
+      'General',
+    );
+    await expect(page.locator('.tmt-ui-topbar-title-current')).toHaveCount(0);
     await expect(page.locator('.root-title-row')).toHaveCount(0);
     await expect(page).toHaveTitle('TMT settings · TMT');
     await openMenu();
@@ -6416,15 +6437,19 @@ test('Remote tab frame keeps unknown, Member locks and designated Admin separate
       'Read-only in this browser. Ask the admin to make changes.',
     );
     const current = await identity();
-    const tabs = page.getByRole('tablist', { name: 'This Remote' });
-    await expect(tabs.getByRole('tab')).toHaveCount(6);
-    await tabs.getByRole('tab', { name: 'Locked · Invites', exact: true }).click();
+    const tabs = remoteSections(page);
+    await openRemoteSections(page);
+    await expect(tabs.getByRole('link')).toHaveCount(9);
+    await expect(tabs.getByRole('link', { name: 'Locked · Invites' })).toHaveAccessibleDescription(
+      'Only an admin can invite people to this Remote. Ask the person who manages this Remote.',
+    );
+    await pickRemoteSection(page, 'Locked · Invites');
     await expect(page).toHaveURL(`${origin}/remote/invites`);
     await expect(page.locator('#remote-locked')).toContainText(
       'Only an admin can invite people to this Remote.',
     );
     await expect(page.locator('#remote-invite')).toBeHidden();
-    await tabs.getByRole('tab', { name: /^People(?: · \d+ (?:person|people))?$/ }).click();
+    await pickRemoteSection(page, /^People(?: · \d+ (?:person|people))?$/);
     await expect(page).toHaveURL(`${origin}/remote/members`);
     await expect(page.locator('#invitation-status')).toContainText(
       'To confirm an invitation in a browser, use the owner browser',
@@ -6433,7 +6458,7 @@ test('Remote tab frame keeps unknown, Member locks and designated Admin separate
     expect(operations.filter((op) => op.startsWith('remote.invites.'))).toEqual([]);
     await expect(page.locator('#invitation-confirm')).toBeDisabled();
     await context.grantPermissions(['clipboard-read', 'clipboard-write']);
-    await tabs.getByRole('tab', { name: 'Locked · Service & upgrade', exact: true }).click();
+    await pickRemoteSection(page, 'Locked · Service & upgrade');
     await expect(page.locator('#remote-locked')).toContainText(
       "Only an admin can manage this Remote's service and upgrade steps.",
     );
@@ -6460,9 +6485,7 @@ test('Remote tab frame keeps unknown, Member locks and designated Admin separate
     );
     await page.goBack();
     await expect(page).toHaveURL(`${origin}/remote/members`);
-    await expect(
-      tabs.getByRole('tab', { name: /^People(?: · \d+ (?:person|people))?$/ }),
-    ).toHaveAttribute('aria-selected', 'true');
+    await expect(tabs.locator('a[data-id="members"]')).toHaveAttribute('aria-current', 'page');
     // The Member browser must never send the owner-only summary read.
     expect(operations).not.toContain('remote.members.summary');
     const clientId = (current.paired as { clientId: string }).clientId;
@@ -6472,14 +6495,12 @@ test('Remote tab frame keeps unknown, Member locks and designated Admin separate
       'This browser manages this Remote.',
     );
     await expect(page.locator('#remote-locked')).toBeHidden();
-    await expect(
-      tabs.getByRole('tab', { name: /^People(?: · \d+ (?:person|people))?$/ }),
-    ).toHaveAttribute('aria-selected', 'true');
+    await expect(tabs.locator('a[data-id="members"]')).toHaveAttribute('aria-current', 'page');
     await expect(page.locator('#owner-invitation')).toBeVisible();
     await expect(page.locator('#invitation-status')).toContainText('No current invitation');
     await expect(page.locator('#people-content')).toBeVisible();
-    await expect(page.locator('.tmt-ui-topbar')).toContainText('This machine · Admin');
-    await expect(tabs.getByRole('tab', { name: /^People/ })).toHaveAttribute(
+    await expect(page.locator('#remote-section-identity')).toHaveText('This machine · Admin');
+    await expect(tabs.locator('a[data-id="members"]')).toHaveAttribute(
       'aria-label',
       'People · 1 person',
     );
@@ -6518,7 +6539,7 @@ test('Remote tab frame keeps unknown, Member locks and designated Admin separate
       capture,
     );
     await expect(page.locator('#remote-invite')).toBeVisible();
-    await tabs.getByRole('tab', { name: 'Invites', exact: true }).click();
+    await pickRemoteSection(page, 'Invites');
     await expect(page).toHaveURL(`${origin}/remote/invites`);
     await expect(page.locator('#remote-locked')).toBeHidden();
     await expect(page.getByText('No invitations in the last 7 days.')).toBeVisible();
@@ -6535,8 +6556,8 @@ test('Remote tab frame keeps unknown, Member locks and designated Admin separate
     const lists = () => operations.filter((op) => op === 'remote.invites.list').length;
     await expect.poll(lists).toBe(1);
     // Each entry reads again; leaving and returning keeps the same Session.
-    await tabs.getByRole('tab', { name: 'Overview', exact: true }).click();
-    await tabs.getByRole('tab', { name: 'Invites', exact: true }).click();
+    await pickRemoteSection(page, 'Overview');
+    await pickRemoteSection(page, 'Invites');
     await expect(page.getByText('No invitations in the last 7 days.')).toBeVisible();
     await expect.poll(lists).toBe(2);
     expect(operations).not.toContain('remote.invites.create');
@@ -6549,7 +6570,7 @@ test('Remote tab frame keeps unknown, Member locks and designated Admin separate
       undefined,
       capture,
     );
-    await tabs.getByRole('tab', { name: 'Overview', exact: true }).click();
+    await pickRemoteSection(page, 'Overview');
     await expect(page.locator('#state-label')).toHaveText('Connected');
     await captureState(
       page,
@@ -6560,7 +6581,7 @@ test('Remote tab frame keeps unknown, Member locks and designated Admin separate
       undefined,
       capture,
     );
-    await tabs.getByRole('tab', { name: 'Settings', exact: true }).click();
+    await pickRemoteSection(page, 'Settings');
     await expect(page.locator('#opening-form')).toBeVisible();
     await expect(page.locator('#limit-form')).toBeVisible();
     await expect(
@@ -6593,11 +6614,11 @@ test('Remote tab frame keeps unknown, Member locks and designated Admin separate
     const originalDraft = await draft.elementHandle();
     expect(originalDraft).not.toBeNull();
     await draft.fill('Unsent G2 browser');
-    await tabs.getByRole('tab', { name: 'My devices', exact: true }).click();
+    await pickRemoteSection(page, 'My devices');
     await expect(draft).toHaveValue('Unsent G2 browser');
     expect(await draft.evaluate((node, original) => node === original, originalDraft)).toBe(true);
     await expect(page.locator('#devices .device:visible')).toHaveCount(1);
-    await tabs.getByRole('tab', { name: 'Settings', exact: true }).click();
+    await pickRemoteSection(page, 'Settings');
     await expect(draft).toHaveValue('Unsent G2 browser');
     expect(await draft.evaluate((node, original) => node === original, originalDraft)).toBe(true);
     await draft.fill('G2 browser');
@@ -6613,17 +6634,22 @@ test('Remote tab frame keeps unknown, Member locks and designated Admin separate
     // Registry updates and tab changes must not issue another summary for this session.
     expect(operations.filter((op) => op === 'remote.members.summary')).toHaveLength(1);
     await page.reload();
-    await expect(tabs.getByRole('tab', { name: 'Settings', exact: true })).toHaveAttribute(
-      'aria-selected',
-      'true',
-    );
-    await tabs.getByRole('tab', { name: 'Service & upgrade', exact: true }).focus();
-    await page.keyboard.press('End');
-    await expect(page).toHaveURL(`${origin}/remote/settings`);
-    await expect(tabs.getByRole('tab', { name: 'Settings', exact: true })).toBeFocused();
+    await openRemoteSections(page);
+    const settings = tabs.getByRole('link', { name: 'Settings', exact: true });
+    await expect(settings).toHaveAttribute('aria-current', 'page');
+    await expect(settings).toBeFocused();
     await page.keyboard.press('Home');
-    await expect(page).toHaveURL(`${origin}/remote/overview`);
-    await expect(tabs.getByRole('tab', { name: 'Overview', exact: true })).toBeFocused();
+    await expect(tabs.getByRole('link', { name: /^My Remotes/ })).toBeFocused();
+    await page.keyboard.press('End');
+    await expect(settings).toBeFocused();
+    await page.keyboard.press('ArrowUp');
+    await expect(tabs.getByRole('link', { name: 'Service & upgrade', exact: true })).toBeFocused();
+    await page.keyboard.press('Enter');
+    await expect(page).toHaveURL(`${origin}/remote/service`);
+    await openRemoteSections(page);
+    await expect(
+      tabs.getByRole('link', { name: 'Service & upgrade', exact: true }),
+    ).toHaveAttribute('aria-current', 'page');
   });
 });
 

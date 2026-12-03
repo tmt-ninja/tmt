@@ -101,6 +101,8 @@ export interface ShellMenuItem {
   leading?: { node: Node; label: string };
   /** Plain total beside an attention dot; zero is hidden. */
   total?: number;
+  /** Accessible value of the numeric total, when its unit is more specific than total. */
+  totalLabel?: string;
   /** Decorative host-selected icon; omitted on ordinary text rows. */
   icon?: ShellIcon;
   /** Up to two host-owned commands, shown on hover/focus without activating this link. */
@@ -128,6 +130,8 @@ export interface ShellMenuIconAction extends ShellMenuAction {
   icon: ShellIcon;
 }
 export interface ShellMenuGroup {
+  /** Route controls before the shared menu, including on a claimed Home. */
+  leading?: boolean;
   label?: string;
   /** Decorative icon for rows without their own icon, independent of the heading. */
   fallbackIcon?: ShellIcon;
@@ -835,7 +839,10 @@ export function mountShell(
     fallbackIcon?: ShellIcon,
   ) => {
     const anchor = link(className, item, item === selected);
-    if (item.note) anchor.title = item.note;
+    if (item.note) {
+      anchor.title = item.note;
+      anchor.setAttribute('aria-description', item.note);
+    }
     const label = document.createElement('span');
     label.className = 'tmt-ui-module-menu-label';
     label.textContent = item.label;
@@ -874,7 +881,10 @@ export function mountShell(
     if (item.leading || badges.length || shown.length) {
       const summary = badges.length
         ? badges.join(', ')
-        : [total && `${item.total ?? total.text} total`, waiting && `${waiting.text} need you`]
+        : [
+            total && (item.totalLabel ?? `${item.total ?? total.text} total`),
+            waiting && `${waiting.text} need you`,
+          ]
             .filter(Boolean)
             .join(', ');
       const details = [item.leading?.label, summary, item.note].filter(Boolean).join(' · ');
@@ -1008,6 +1018,13 @@ export function mountShell(
         const links = [...list.querySelectorAll<HTMLAnchorElement>('a.tmt-ui-rail-sub-item')];
         next = links[links.indexOf(link) + (event.key === 'ArrowUp' ? -1 : 1)];
         event.preventDefault();
+      } else if (
+        list.classList.contains('tmt-ui-rail-leading') &&
+        (event.key === 'Home' || event.key === 'End')
+      ) {
+        const links = list.querySelectorAll<HTMLAnchorElement>('a.tmt-ui-rail-sub-item');
+        next = links[event.key === 'Home' ? 0 : links.length - 1];
+        event.preventDefault();
       } else if (event.key === 'ArrowRight' && disclosure) {
         event.preventDefault();
         if (open) next = row.querySelector<HTMLAnchorElement>(':scope > ul a');
@@ -1019,13 +1036,14 @@ export function mountShell(
       }
       next?.focus();
     });
-  const nested = (menuView: ShellMenu, selected: ShellMenuItem | undefined) => {
+  const nested = (menuView: ShellMenu, selected: ShellMenuItem | undefined, leading = false) => {
     if (menuView.placeholder) return blankMenu(menuView.placeholder);
     const list = document.createElement('ul');
     list.className = 'tmt-ui-rail-sub';
     list.setAttribute('aria-label', menuView.title);
     walk(list);
     menuView.groups.forEach((group, index) => {
+      if (Boolean(group.leading) !== leading) return;
       const controls =
         group.reorder || group.items.some((item) => item.actions?.length)
           ? interactions(() => latest.menu?.groups[index])
@@ -1092,7 +1110,7 @@ export function mountShell(
         entries.append(row);
       }
     });
-    if (menuView.settings) {
+    if (!leading && menuView.settings) {
       const row = document.createElement('li');
       row.className = 'tmt-ui-rail-settings';
       const anchor = menuEntry(
@@ -1142,7 +1160,13 @@ export function mountShell(
       row.append(anchor);
       // A module's menu belongs to its module: a claimed Home (#6474) is current on a module's page
       // and shows none of it.
-      if (item === current && pages && item.id !== 'home') row.append(nested(pages, selected));
+      if (
+        item === current &&
+        item.id !== 'home' &&
+        pages &&
+        (pages.placeholder || pages.settings || pages.groups.some((group) => !group.leading))
+      )
+        row.append(nested(pages, selected));
       list.append(row);
     }
     return list;
@@ -1186,7 +1210,12 @@ export function mountShell(
     menuInteractions = [];
     const current = [...next.rail.main, ...next.rail.bottom].find((item) => item.current);
     const selected = current ? visibleCurrent(next.menu) : undefined;
+    const leading = next.menu?.groups.some((group) => group.leading)
+      ? nested(next.menu, selected, true)
+      : undefined;
+    leading?.classList.add('tmt-ui-rail-items', 'tmt-ui-rail-leading');
     const lists = [
+      ...(leading ? [leading] : []),
       railList(next.rail.main, current, selected, undefined, next.menu),
       railList(next.rail.bottom, current, selected, 'tmt-ui-rail-bottom', next.menu),
     ];
@@ -1214,8 +1243,8 @@ export function mountShell(
     for (const controls of previous) controls.dispose();
     hideTip();
     const railTop = rail.scrollTop;
-    foot.replaceChildren(lists[1]!, themes, pairing);
-    rail.replaceChildren(brand, railSearch, lists[0]!, foot);
+    foot.replaceChildren(lists.at(-1)!, themes, pairing);
+    rail.replaceChildren(brand, ...(leading ? [leading] : []), railSearch, lists.at(-2)!, foot);
     // Keep the same scroll owner across refreshes; shrinking content clamps its position.
     rail.scrollTop = railTop;
     syncRailScroll();
@@ -1252,7 +1281,9 @@ export function mountShell(
     clearTopBar: topBar.clear,
     update: render,
     menuGeometry() {
-      const list = rail.querySelector('ul.tmt-ui-rail-sub:not([data-placeholder])');
+      const list = rail.querySelector(
+        'ul.tmt-ui-rail-sub:not([data-placeholder], .tmt-ui-rail-leading)',
+      );
       if (!list?.getClientRects().length || list === measured) return undefined;
       measured = list;
       return geometryOf(list);

@@ -1,9 +1,5 @@
-/* The crumb's menu opens below the bar, so the title slot must not clip it. */
-.design-header-title .tmt-ui-topbar-title-current {
-  overflow: visible;
-}
 .design-workspace {
-  height: calc(100dvh - var(--design-header-height, var(--tmt-ui-header-height)));
+  height: calc(100dvh - var(--tmt-ui-shell-bar-height, var(--tmt-ui-header-height)));
   overflow: auto;
   min-width: 0;
 }
@@ -33,7 +29,7 @@
   top: 0;
   align-self: start;
   box-sizing: border-box;
-  max-height: calc(100dvh - var(--design-header-height, var(--tmt-ui-header-height)));
+  max-height: calc(100dvh - var(--tmt-ui-shell-bar-height, var(--tmt-ui-header-height)));
   overflow-y: auto;
   overscroll-behavior: contain;
 }
@@ -129,6 +125,15 @@
   }
 }
 
+.design-document-header {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: end;
+  gap: var(--tmt-ui-space-s);
+}
+.design-document-header:not(:empty) {
+  padding-inline: var(--tmt-ui-space-l);
+}
 .design-header-actions {
   display: flex;
   flex-wrap: wrap;
@@ -141,52 +146,6 @@
   border: 0;
   color-scheme: light;
 }
-@media (max-width: 900px) {
-  .tmt-ui-topbar:has(.design-header-title) {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) auto;
-    height: auto;
-    min-height: var(--tmt-ui-header-height);
-    padding-block: var(--tmt-ui-space-s);
-  }
-  .tmt-ui-topbar:has(.design-header-title) .tmt-ui-topbar-controls {
-    display: contents;
-  }
-  /* One row on a phone: the actions sit beside the title, and New design system shows only its
-   * icon (its label stays the accessible name). */
-  .tmt-ui-topbar:has(.design-header-title) .tmt-ui-topbar-actions {
-    grid-column: 2;
-    grid-row: 1;
-  }
-  /* A selected system adds Open in Colab and Publish, which do not fit beside the title on a
-   * phone: the actions take their own row, so they never cover the system menu. */
-  .tmt-ui-topbar:has(.design-header-actions > :nth-child(2)) {
-    grid-template-columns: minmax(0, 1fr) auto;
-  }
-  .tmt-ui-topbar:has(.design-header-actions > :nth-child(2)) .tmt-ui-topbar-actions {
-    grid-column: 1 / -1;
-    grid-row: 2;
-    justify-self: end;
-  }
-  /* The notice takes the row below the actions, at the page's right edge as they are. */
-  .tmt-ui-topbar:has(.design-header-title) .tmt-ui-topbar-status {
-    grid-column: 1 / -1;
-    justify-self: end;
-  }
-  /* Over the action's mark-and-label grid (browser-ui action.css), which keeps a label's width. */
-  .design-new-system .tmt-ui-action.tmt-ui-action:has(> .tmt-ui-action-label) {
-    display: inline-flex;
-  }
-  .design-new-system .tmt-ui-action-label {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    overflow: hidden;
-    clip-path: inset(50%);
-    white-space: nowrap;
-  }
-}
-
 .design-live-frame {
   width: 100%;
   min-width: 0;

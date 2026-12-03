@@ -79,8 +79,8 @@ test('concept17 shows real pins in owner order, wraps after three and shares the
     app(page).getByRole('button', { name: 'Remove project filter blog', exact: true }),
   ).toBeVisible();
   await expect(pins.getByRole('link')).toHaveText(['Review 2']);
-  await expect(app(page).locator('.colab-work-list-scope')).toHaveText('blog');
   await expect(app(page).locator('.colab-catalog-title')).toHaveText('blog');
+  await expect(app(page).locator('.tmt-ui-topbar-title')).not.toContainText('blog');
   await expect(app(page).locator('.tmt-ui-header:visible')).toHaveCount(0);
 
   await expect(row(page, 'Spec 1')).toHaveCount(0);

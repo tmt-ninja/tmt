@@ -75,6 +75,28 @@ function remotePath(id) {
 function remoteItem(pathname) {
 	return REMOTE_ITEMS.find((item) => item.path === pathname || pathname === "/remote" && item.id === "remotes");
 }
+/** Display-only locking: signed management remains the authority for every effect. */
+function remoteTabAccess(item, role) {
+	if (!item.adminOnly || role === "owner") return {
+		locked: false,
+		reason: "",
+		request: ""
+	};
+	if (role !== "user") return {
+		locked: true,
+		reason: "Access is not confirmed. Check again before making changes.",
+		request: ""
+	};
+	return item.id === "invites" ? {
+		locked: true,
+		reason: "Only an admin can invite people to this Remote. Ask the person who manages this Remote.",
+		request: "Please invite a person to this Remote for me."
+	} : {
+		locked: true,
+		reason: "Only an admin can manage this Remote's service and upgrade steps. Ask the person who manages this Remote.",
+		request: "Please review this Remote's service and upgrade options with me."
+	};
+}
 //#endregion
 //#region src/remote-state.ts
 /** A display observation only; pairing and sending permissions never imply a role. */
@@ -1007,42 +1029,35 @@ function remoteMenu(actions, shell = void 0) {
 	if (!shell) return () => {};
 	const href = (view) => new URL(remotePath(view), location.href).href;
 	let projection;
+	let people;
 	function paint() {
 		const view = projection?.current.connection;
 		const showing = remoteItem(location.pathname)?.id;
-		const item = (id) => {
-			return {
-				id,
-				label: REMOTE_ITEMS.find((candidate) => candidate.id === id).label,
-				href: href(id),
-				current: showing === id
-			};
-		};
 		const recovery = view?.action;
+		const items = REMOTE_ITEMS.map((route) => {
+			const access = remoteTabAccess(route, projection?.current.role);
+			return {
+				id: route.id,
+				label: access.locked ? `Locked · ${route.label}` : route.label,
+				href: href(route.id),
+				current: route.id === showing,
+				total: route.id === "remotes" ? projection?.rows.length : route.id === "members" ? people : void 0,
+				totalLabel: route.id === "members" && people ? `${people} ${people === 1 ? "person" : "people"}` : void 0,
+				note: access.locked ? access.reason : void 0
+			};
+		});
 		shell.setMenu({
 			title: "Remote",
-			groups: [{ items: [{
-				...item("remotes"),
-				current: [
-					"remotes",
-					"create",
-					"join"
-				].includes(showing ?? ""),
-				total: projection?.rows.length
-			}] }, {
-				label: "This machine",
-				items: [item("members"), item("my-devices")],
+			groups: [{
+				leading: true,
+				label: "This Remote",
+				items,
 				action: recovery ? {
 					icon: "link",
 					label: recovery,
 					onActivate: () => actions.recover(recovery)
 				} : void 0
-			}],
-			settings: {
-				...item("settings"),
-				label: "Remote settings",
-				current: showing === "settings" || showing === "service"
-			}
+			}]
 		});
 	}
 	paint();
@@ -1057,8 +1072,9 @@ function remoteMenu(actions, shell = void 0) {
 	};
 	document.addEventListener("pointerover", entered, { signal: shell.signal });
 	document.addEventListener("focusin", entered, { signal: shell.signal });
-	return (next) => {
+	return (next, memberCount) => {
 		projection = next;
+		people = memberCount;
 		if (next.current.connection.word === "connected" && next.address) shell.describe(next.address);
 		paint();
 	};
@@ -2512,7 +2528,7 @@ function remoteRegistryPage(initialBlocked = () => "", shell) {
 				else open.href = entry.thisMachine ? new URL(remotePath("overview"), location.href).href : entry.url;
 				open.title = !entry.thisMachine ? blocked() : "";
 			}
-			menu(projection);
+			menu(projection, visibleSummary?.memberCount ?? void 0);
 			return;
 		}
 		rowMenus.forEach((item) => item.dispose());
@@ -2617,7 +2633,7 @@ function remoteRegistryPage(initialBlocked = () => "", shell) {
 			row.dataset.kind = entry.reference?.kind ?? "local";
 			return row;
 		}));
-		menu(projection);
+		menu(projection, visibleSummary?.memberCount ?? void 0);
 	};
 	const render = async () => {
 		try {

@@ -396,20 +396,20 @@ test.describe('route identities in the shared top bar', () => {
         );
         await page.goto(`${origin}/`);
         const cases = [
-          ['/', null],
-          ['/remote/', 'My Remotes'],
-          ['/remote/overview', null],
-          ['/remote/members', 'People'],
-          ['/remote/my-devices', 'My devices'],
-          ['/remote/service', 'Service & upgrade'],
-          ['/remote/settings', 'Settings'],
-          ['/remote/create', 'Create a Remote'],
-          ['/remote/join', 'Join a Remote'],
-          ['/digest', null],
-          ['/settings#general', 'General'],
-          ['/settings#identities', 'Identities'],
-          ['/settings#modules', 'Modules'],
-          ['/settings#drivers', 'Drivers & hooks'],
+          '/',
+          '/remote/',
+          '/remote/overview',
+          '/remote/members',
+          '/remote/my-devices',
+          '/remote/service',
+          '/remote/settings',
+          '/remote/create',
+          '/remote/join',
+          '/digest',
+          '/settings#general',
+          '/settings#identities',
+          '/settings#modules',
+          '/settings#drivers',
         ] as const;
         try {
           await page.evaluate(() => {
@@ -430,7 +430,7 @@ test.describe('route identities in the shared top bar', () => {
             .first()
             .evaluate((node) => getComputedStyle(node, '::after').content);
           expect(barAfter).toBe('none');
-          for (const [path, current] of cases) {
+          for (const path of cases) {
             await page.evaluate((path) => {
               history.pushState(null, '', path);
               window.dispatchEvent(new PopStateEvent('popstate'));
@@ -444,23 +444,17 @@ test.describe('route identities in the shared top bar', () => {
             const main = page.locator('.tmt-ui-shell-main');
             if (path.startsWith('/remote')) await expect(main).toHaveAttribute('data-remote-view');
             else await expect(main).not.toHaveAttribute('data-remote-view');
-            const prefix = title.locator('.tmt-ui-topbar-title-prefix');
-            if (current === null) {
-              // Module top pages (Home, Digest) show no crumb in the top bar (#7113).
-              await expect(title.locator('.tmt-ui-topbar-title-current'), path).toHaveCount(0);
-              await expect(prefix, path).toHaveCount(0);
-              await expect(title, path).toHaveClass(/\btmt-ui-visually-hidden\b/);
-            } else {
-              await expect(title.locator('.tmt-ui-topbar-title-current'), path).toHaveText(current);
-              if (await prefix.count()) {
-                // Crumb prefix never repeats the module name the pill already shows (#7113).
-                await expect(prefix, path).not.toContainText(
-                  /^(?:Remote|Digest|TMT settings)\s*\//,
-                );
-                if (width <= 900) await expect(prefix, path).toBeHidden();
-                else await expect(prefix, path).toBeVisible();
-              }
-            }
+            await expect(title.locator('.tmt-ui-topbar-title-current'), path).toHaveCount(0);
+            await expect(title.locator('.tmt-ui-topbar-title-prefix'), path).toHaveCount(0);
+            await expect(title, path).toHaveClass(/\btmt-ui-visually-hidden\b/);
+            await expect(page.locator('.tmt-ui-shell-bar'), path).toHaveCSS(
+              'background-color',
+              'rgba(0, 0, 0, 0)',
+            );
+            await expect(page.locator('.tmt-ui-topbar'), path).toHaveCSS(
+              'background-color',
+              'rgba(0, 0, 0, 0)',
+            );
             const geometry = await title.evaluate((node) => {
               const bar = node.closest('.tmt-ui-topbar')!.getBoundingClientRect();
               const box = node.getBoundingClientRect();
@@ -519,9 +513,13 @@ test.describe('route identities in the shared top bar', () => {
             ),
           ).toBe(1);
           await page.goBack();
-          await expect(page.locator('.tmt-ui-topbar-title-current')).toHaveText('Modules');
+          await expect(page.locator('.tmt-settings-sections [aria-current="page"]')).toHaveText(
+            'Modules',
+          );
           await page.goForward();
-          await expect(page.locator('.tmt-ui-topbar-title-current')).toHaveText('Drivers & hooks');
+          await expect(page.locator('.tmt-settings-sections [aria-current="page"]')).toHaveText(
+            'Drivers & hooks',
+          );
         } finally {
           await page.close();
         }
@@ -741,34 +739,24 @@ test.describe('the app in a browser', () => {
   const expectView = async (page: Page, view: (typeof REMOTE_VIEWS)[number]) => {
     expect(new URL(page.url()).pathname, view.id).toBe(view.path);
     expect(new URL(page.url()).hash, view.id).toBe('');
-    await expect
-      .poll(() => litRow(page), view.id)
-      .toEqual([view.id === 'overview' ? 'remote' : view.id === 'service' ? 'settings' : view.id]);
-    if (view.id !== 'remotes')
-      await expect(page.locator(`#remote-tab-${view.id}`)).toHaveAttribute('aria-selected', 'true');
-    if (view.id === 'overview') {
-      await expect(page.locator('.tmt-ui-topbar-title-current'), view.id).toHaveCount(0);
-      await expect(page.locator('.tmt-ui-topbar-navigation h1'), view.id).toHaveClass(
-        /\btmt-ui-visually-hidden\b/,
-      );
-    } else {
-      await expect(page.locator('.tmt-ui-topbar-title-current'), view.id).toHaveText(view.h1);
-    }
+    await expect.poll(() => litRow(page), view.id).toEqual([view.id]);
+    await expect(page.locator(`.tmt-ui-rail-leading a[data-id="${view.id}"]`)).toHaveAttribute(
+      'aria-current',
+      'page',
+    );
+    await expect(page.getByRole('tablist', { name: 'This Remote' })).toHaveCount(0);
+    await expect(page.locator('.tmt-ui-topbar-title-current'), view.id).toHaveCount(0);
+    await expect(page.locator('.tmt-ui-topbar-navigation h1'), view.id).toHaveClass(
+      /\btmt-ui-visually-hidden\b/,
+    );
     await expect(page.locator(view.shown), view.id).toBeVisible();
     await expect(page.locator(view.hidden), view.id).toBeHidden();
     await expect(page, view.id).toHaveTitle(`${view.h1} · TMT`);
   };
 
   async function selectView(page: Page, view: (typeof REMOTE_VIEWS)[number]): Promise<void> {
-    const menu = modulePages(page);
-    if (view.id === 'remotes') {
-      await openModulePages(page);
-      await menu.locator('a[data-id="remotes"]').click();
-    } else {
-      if (new URL(page.url()).pathname === '/remote/')
-        await page.locator('#remote-list [data-this-machine="true"] [data-action="open"]').click();
-      await page.locator(`#remote-tab-${view.id}`).click();
-    }
+    await openModulePages(page);
+    await page.locator(`.tmt-ui-rail-leading a[data-id="${view.id}"]`).click();
   }
 
   test('each Remote row is its own route and selection follows the URL', async () => {
@@ -912,11 +900,11 @@ test.describe('the app in a browser', () => {
     await modulePages(page).locator('a[data-id="remotes"]').click();
     await expectView(page, REMOTE_VIEWS[0]!);
     await openModulePages(page);
-    // The menu has no Remotes heading; This machine's group keeps its own.
+    // The Remote sections lead the shared menu, under one heading.
     await expect(modulePages(page).locator('.tmt-ui-rail-sub-group')).not.toContainText([
       'Remotes',
     ]);
-    await expect(modulePages(page)).toContainText('This machine');
+    await expect(page.locator('.tmt-ui-rail-leading')).toContainText('This Remote');
     await expect(modulePages(page).locator('a[data-id="remotes"]')).toContainText('My Remotes');
     await page.close();
   });
@@ -1539,7 +1527,13 @@ test.describe('Settings General website presentation', () => {
         try {
           const general = page.locator('#tmt-settings-page');
           await expect(general).toHaveClass(/tmt-ui-page/);
-          await expect(page.getByRole('heading', { name: 'General', exact: true })).toBeVisible();
+          await expect(
+            page.getByRole('heading', { name: 'TMT settings', exact: true }),
+          ).toHaveClass(/\btmt-ui-visually-hidden\b/);
+          await expect(page.locator('.tmt-settings-sections [aria-current="page"]')).toHaveText(
+            'General',
+          );
+          await expect(page.locator('.tmt-ui-topbar-title-current')).toHaveCount(0);
           await expect(
             general.getByRole('heading', { name: 'Appearance', exact: true }),
           ).toBeVisible();

@@ -5632,6 +5632,13 @@ tmt-tui-frame,
 @scope (.tmt-design-docs) {
 
 
+.tmt-ui-rail-leading .tmt-ui-module-menu-label {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.tmt-ui-shell[data-hosted-topbar] .tmt-ui-shell-bar,
+.tmt-ui-shell[data-hosted-topbar] .tmt-ui-shell-bar > .tmt-ui-topbar,
 .tmt-ui-shell-bar[data-flat-topbar='flat'],
 .tmt-ui-shell-bar[data-flat-topbar='flat'] > .tmt-ui-topbar {
   background: transparent;

@@ -337,7 +337,8 @@ test('New page names the chosen agent as creator and offers it next time (#5076)
   expect((await page.evaluate(() => window.__newPages))[1]!.creator).toBeUndefined(); // From a view of one project the page starts in it, and Blank page, the first card, makes a page
   // of blocks: no template (#6707).
   await page.evaluate(() => (location.hash = `/?project=${encodeURIComponent('["blog"]')}`));
-  await expect(app(page).locator('.colab-work-list-scope')).toHaveText('blog');
+  await expect(app(page).locator('.colab-catalog-title')).toHaveText('blog');
+  await expect(app(page).locator('.tmt-ui-topbar-title')).not.toContainText('blog');
   await opener.click();
   const projectField = dialog.getByRole('combobox', { name: 'Project' });
   await expect(projectField).toHaveText('blog');
@@ -682,7 +683,8 @@ test('compact project condition preserves draft and focus across viewport change
   await home.getByRole('button', { name: 'Filter', exact: true }).click();
   await page.getByRole('menuitemcheckbox', { name: 'blog', exact: true }).click();
   await expect(home).not.toHaveAttribute('data-compact');
-  await expect(app(page).locator('.colab-work-list-scope')).toHaveText('blog');
+  await expect(app(page).locator('.colab-catalog-title')).toHaveText('blog');
+  await expect(app(page).locator('.tmt-ui-topbar-title')).not.toContainText('blog');
   // The picked project is a token in the field beside the typed text; leaving the field for the
   // menu applied that text, as Enter does.
   const chip = home.getByRole('button', { name: 'Remove project filter blog', exact: true });

@@ -1,8 +1,8 @@
 /** The Design destination hosts the existing design-system library; it owns no content copy. */
-import { useContext, useEffect } from 'react';
+import { useContext, useEffect, type ReactNode } from 'react';
 import { useRouter, useRouterState, useRouteContext } from '@tanstack/react-router';
 import { BrowserShell, HostedShell } from '@tmt/browser-ui/react';
-import { shellRail, type ShellModule } from '@tmt/browser-ui/shell';
+import { shellRail, type ShellMenu, type ShellModule } from '@tmt/browser-ui/shell';
 import { ShellHostSlot } from './colab-shell.js';
 import { DesignLibrary } from './design-library.js';
 import './design-route.css';
@@ -32,32 +32,43 @@ export function DesignRoute() {
   // default-route redirect take ownership of a navigation leaving Design.
   if (route !== '/design' && !route.startsWith('/design/') && !route.startsWith('/design?'))
     return null;
-  const content = (
-    <DesignLibrary transport={transport} path={path} anchor={anchor} navigate={navigate} />
-  );
-  if (slot)
-    return (
-      <HostedShell slot={slot} menu={undefined}>
-        {content}
-      </HostedShell>
-    );
   const host: ShellModule = {
     extension: 'colab',
     rail: { label: 'Colab', icon: 'file-text', path: `${location.origin}/colab/`, order: 100 },
     menu: [],
     settings: [],
   };
+  const shell = (
+    menu: ShellMenu,
+    content: ReactNode,
+    select: (id: string, href: string) => boolean,
+  ) =>
+    slot ? (
+      <HostedShell slot={slot} menu={menu} select={select}>
+        {content}
+      </HostedShell>
+    ) : (
+      <BrowserShell
+        view={{
+          rail: shellRail(
+            undefined,
+            { origin: location.origin, href: `${location.origin}${base}/` },
+            host,
+          ),
+          menu,
+        }}
+        select={select}
+      >
+        {content}
+      </BrowserShell>
+    );
   return (
-    <BrowserShell
-      view={{
-        rail: shellRail(
-          undefined,
-          { origin: location.origin, href: `${location.origin}${base}/` },
-          host,
-        ),
-      }}
-    >
-      {content}
-    </BrowserShell>
+    <DesignLibrary
+      transport={transport}
+      path={path}
+      anchor={anchor}
+      navigate={navigate}
+      shell={shell}
+    />
   );
 }

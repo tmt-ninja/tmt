@@ -53,7 +53,6 @@ import {
   BrowserIconAction,
   BrowserNotice,
   BrowserNotifications,
-  BrowserTabs,
   BusyMark,
   HostedShell,
 } from '@tmt/browser-ui/react';
@@ -145,7 +144,6 @@ import {
   storedListSearch,
   WORK_HOME_PATH,
   WORK_LIST_PATH,
-  workTabPath,
   type WorkTab,
 } from './list-history.js';
 import { ColabShell, ShellHostSlot } from './colab-shell.js';
@@ -978,26 +976,10 @@ function HomePending() {
   );
 }
 
-const workTabs = [
-  { id: 'home', tabId: 'work-tab-home', panelId: 'work-panel-home', label: text.workHome.homeTab },
-  { id: 'list', tabId: 'work-tab-list', panelId: 'work-panel-list', label: text.workHome.listTab },
-] as const;
-
 function WorkTabLayout({ selected, children }: { selected: WorkTab; children: ReactNode }) {
-  const router = useRouter();
   return (
     <div className="colab-work-tabs" data-work-view={selected}>
-      <BrowserTabs
-        label={text.workHome.title}
-        tabs={workTabs}
-        selected={selected}
-        onSelect={(id) => {
-          if (id !== selected)
-            void router.navigate({ to: workTabPath(id === 'list' ? 'list' : 'home') });
-        }}
-      >
-        {(tab) => tab.id === selected && children}
-      </BrowserTabs>
+      {children}
     </div>
   );
 }

@@ -1,14 +1,5 @@
-.colab-work-tabs > .tmt-ui-tabs > .tmt-ui-tabs-header {
-  padding-block: var(--colab-catalog-gutter) 0;
-}
-.colab-work-tabs > .tmt-ui-tabs > .tmt-ui-tab-panel {
-  padding-block-start: 0;
-}
-
-/* List already scrolls within the viewport. The Work tabs share that height. */
-.colab-work-tabs[data-work-view='list'] > .tmt-ui-tabs {
-  display: grid;
-  grid-template-rows: auto minmax(0, 1fr);
+/* The List view scrolls within the viewport. */
+.colab-work-tabs[data-work-view='list'] {
   height: calc(
     100dvh - var(--colab-header-height) - var(--tmt-ui-shell-lead, 0px) -
       var(--colab-footer-height, 0px)

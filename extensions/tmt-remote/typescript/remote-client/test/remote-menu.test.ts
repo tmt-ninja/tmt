@@ -50,37 +50,34 @@ function menuAt(pathname: string) {
   return { observe: remoteMenu({ refresh, recover }, shell), menus, recover, refresh };
 }
 
-it('keeps the reference child list fixed and maps route context to the final settings slot', () => {
-  const cases = [
-    ['/remote/', 'remotes'],
-    ['/remote/create', 'remotes'],
-    ['/remote/join', 'remotes'],
-    ['/remote/members', 'members'],
-    ['/remote/my-devices', 'my-devices'],
-    ['/remote/settings', 'settings'],
-    ['/remote/service', 'settings'],
-    // No extra Overview child: the shared shell selects the current Remote module itself.
-    ['/remote/overview', undefined],
-  ] as const;
-  for (const [path, selected] of cases) {
-    const { menus } = menuAt(path);
+const sectionIds = [
+  'remotes',
+  'create',
+  'join',
+  'overview',
+  'members',
+  'invites',
+  'my-devices',
+  'service',
+  'settings',
+];
+
+it('shows the Remote sections first and marks the exact path current', () => {
+  for (const id of sectionIds) {
+    const { menus } = menuAt(id === 'remotes' ? '/remote/' : `/remote/${id}`);
     const menu = menus.at(-1)!;
-    expect(menu.groups.flatMap((group) => group.items).map((item) => item.id)).toEqual([
-      'remotes',
-      'members',
-      'my-devices',
-    ]);
-    expect(menu.groups[1]!.label).toBe('This machine');
-    expect(menu.settings).toMatchObject({
-      id: 'settings',
-      label: 'Remote settings',
-      href: 'https://door.test/remote/settings',
+    const group = menu.groups[0]!;
+    expect(group.leading).toBe(true);
+    expect(group.label).toBe('This Remote');
+    expect(group.items.map((item) => item.id)).toEqual(sectionIds);
+    expect(group.items.filter((item) => item.current).map((item) => item.id)).toEqual([id]);
+    expect(group.items.find((item) => item.id === 'invites')).toMatchObject({
+      label: 'Locked · Invites',
+      note: 'Access is not confirmed. Check again before making changes.',
+      href: 'https://door.test/remote/invites',
     });
-    const rows = [...menu.groups.flatMap((group) => group.items), menu.settings!];
-    expect(rows.filter((item) => item.current).map((item) => item.id)).toEqual(
-      selected ? [selected] : [],
-    );
-    expect(menu.groups.every((group) => !group.add)).toBe(true);
+    expect(menu.settings).toBeUndefined();
+    expect(group.add).toBeUndefined();
   }
 });
 
@@ -96,16 +93,14 @@ it('uses only the registry total and keeps recovery as an existing group command
   for (const state of ['Not paired', 'Unconfirmed', 'Connected']) {
     observe(view(state));
     const menu = menus.at(-1)!;
-    expect(menu.groups.flatMap((group) => group.items).map((item) => item.id)).toEqual([
-      'remotes',
-      'members',
-      'my-devices',
-    ]);
+    expect(menu.groups[0]!.items.map((item) => item.id)).toEqual(sectionIds);
     expect(menu.groups[0]!.items[0]!.total).toBe(2);
     expect(
-      menu.groups[1]!.items.every((item) => item.total === undefined && item.count === undefined),
+      menu.groups[0]!.items.slice(1).every(
+        (item) => item.total === undefined && item.count === undefined,
+      ),
     ).toBe(true);
-    const action = menu.groups[1]!.action;
+    const action = menu.groups[0]!.action;
     if (state === 'Connected') expect(action).toBeUndefined();
     else {
       expect(action!.label).toBe(state === 'Not paired' ? 'Pair again' : 'Retry');
@@ -114,4 +109,28 @@ it('uses only the registry total and keeps recovery as an existing group command
   }
   expect(recover.mock.calls).toEqual([['Pair again'], ['Retry']]);
   expect(refresh).not.toHaveBeenCalled();
+});
+
+it('preserves the admitted People count and owner-only route labels', () => {
+  const { observe, menus } = menuAt('/remote/members');
+  observe(
+    registryView(
+      { version: 1, entries: [] },
+      {
+        pageUrl: 'https://door.test/remote/members',
+        state: 'Connected',
+        role: 'owner',
+      },
+    ),
+    1,
+  );
+  expect(menus.at(-1)!.groups[0]!.items.find((item) => item.id === 'members')).toMatchObject({
+    current: true,
+    total: 1,
+    totalLabel: '1 person',
+  });
+  expect(menus.at(-1)!.groups[0]!.items.find((item) => item.id === 'invites')).toMatchObject({
+    label: 'Invites',
+    note: undefined,
+  });
 });

@@ -4630,7 +4630,10 @@ function mountShell(root, view, select, layerHost) {
 	};
 	const menuEntry = (className, item, selected, fallbackIcon) => {
 		const anchor = link(className, item, item === selected);
-		if (item.note) anchor.title = item.note;
+		if (item.note) {
+			anchor.title = item.note;
+			anchor.setAttribute("aria-description", item.note);
+		}
 		const label = document.createElement("span");
 		label.className = "tmt-ui-module-menu-label";
 		label.textContent = item.label;
@@ -4666,7 +4669,7 @@ function mountShell(root, view, select, layerHost) {
 			anchor.append(counts);
 		}
 		if (item.leading || badges.length || shown.length) {
-			const summary = badges.length ? badges.join(", ") : [total && `${item.total ?? total.text} total`, waiting && `${waiting.text} need you`].filter(Boolean).join(", ");
+			const summary = badges.length ? badges.join(", ") : [total && (item.totalLabel ?? `${item.total ?? total.text} total`), waiting && `${waiting.text} need you`].filter(Boolean).join(", ");
 			const details = [
 				item.leading?.label,
 				summary,
@@ -4770,6 +4773,10 @@ function mountShell(root, view, select, layerHost) {
 			const links = [...list.querySelectorAll("a.tmt-ui-rail-sub-item")];
 			next = links[links.indexOf(link) + (event.key === "ArrowUp" ? -1 : 1)];
 			event.preventDefault();
+		} else if (list.classList.contains("tmt-ui-rail-leading") && (event.key === "Home" || event.key === "End")) {
+			const links = list.querySelectorAll("a.tmt-ui-rail-sub-item");
+			next = links[event.key === "Home" ? 0 : links.length - 1];
+			event.preventDefault();
 		} else if (event.key === "ArrowRight" && disclosure) {
 			event.preventDefault();
 			if (open) next = row.querySelector(":scope > ul a");
@@ -4781,13 +4788,14 @@ function mountShell(root, view, select, layerHost) {
 		}
 		next?.focus();
 	});
-	const nested = (menuView, selected) => {
+	const nested = (menuView, selected, leading = false) => {
 		if (menuView.placeholder) return blankMenu(menuView.placeholder);
 		const list = document.createElement("ul");
 		list.className = "tmt-ui-rail-sub";
 		list.setAttribute("aria-label", menuView.title);
 		walk(list);
 		menuView.groups.forEach((group, index) => {
+			if (Boolean(group.leading) !== leading) return;
 			const controls = group.reorder || group.items.some((item) => item.actions?.length) ? interactions(() => latest.menu?.groups[index]) : void 0;
 			let entries = list;
 			if (group.label || group.action) {
@@ -4831,7 +4839,7 @@ function mountShell(root, view, select, layerHost) {
 				entries.append(row);
 			}
 		});
-		if (menuView.settings) {
+		if (!leading && menuView.settings) {
 			const row = document.createElement("li");
 			row.className = "tmt-ui-rail-settings";
 			const anchor = menuEntry("tmt-ui-module-menu-item tmt-ui-rail-sub-item", menuView.settings, selected);
@@ -4862,7 +4870,7 @@ function mountShell(root, view, select, layerHost) {
 			}
 			const row = document.createElement("li");
 			row.append(anchor);
-			if (item === current && pages && item.id !== "home") row.append(nested(pages, selected));
+			if (item === current && item.id !== "home" && pages && (pages.placeholder || pages.settings || pages.groups.some((group) => !group.leading))) row.append(nested(pages, selected));
 			list.append(row);
 		}
 		return list;
@@ -4890,7 +4898,13 @@ function mountShell(root, view, select, layerHost) {
 		menuInteractions = [];
 		const current = [...next.rail.main, ...next.rail.bottom].find((item) => item.current);
 		const selected = current ? visibleCurrent(next.menu) : void 0;
-		const lists = [railList(next.rail.main, current, selected, void 0, next.menu), railList(next.rail.bottom, current, selected, "tmt-ui-rail-bottom", next.menu)];
+		const leading = next.menu?.groups.some((group) => group.leading) ? nested(next.menu, selected, true) : void 0;
+		leading?.classList.add("tmt-ui-rail-items", "tmt-ui-rail-leading");
+		const lists = [
+			...leading ? [leading] : [],
+			railList(next.rail.main, current, selected, void 0, next.menu),
+			railList(next.rail.bottom, current, selected, "tmt-ui-rail-bottom", next.menu)
+		];
 		const live = [...rail.querySelectorAll(":scope > ul.tmt-ui-rail-items, :scope > * > ul.tmt-ui-rail-items")];
 		const pairs = lists.flatMap((list, index) => {
 			const shown = live[index];
@@ -4907,8 +4921,8 @@ function mountShell(root, view, select, layerHost) {
 		for (const controls of previous) controls.dispose();
 		hideTip();
 		const railTop = rail.scrollTop;
-		foot.replaceChildren(lists[1], themes, pairing);
-		rail.replaceChildren(brand, railSearch, lists[0], foot);
+		foot.replaceChildren(lists.at(-1), themes, pairing);
+		rail.replaceChildren(brand, ...leading ? [leading] : [], railSearch, lists.at(-2), foot);
 		rail.scrollTop = railTop;
 		syncRailScroll();
 		root.dataset.menu = next.menu ? "shown" : "none";
@@ -4937,7 +4951,7 @@ function mountShell(root, view, select, layerHost) {
 		clearTopBar: topBar.clear,
 		update: render,
 		menuGeometry() {
-			const list = rail.querySelector("ul.tmt-ui-rail-sub:not([data-placeholder])");
+			const list = rail.querySelector("ul.tmt-ui-rail-sub:not([data-placeholder], .tmt-ui-rail-leading)");
 			if (!list?.getClientRects().length || list === measured) return void 0;
 			measured = list;
 			return geometryOf(list);
@@ -5223,42 +5237,35 @@ function remoteMenu(actions, shell = remoteShell()) {
 	if (!shell) return () => {};
 	const href = (view) => new URL(remotePath(view), location.href).href;
 	let projection;
+	let people;
 	function paint() {
 		const view = projection?.current.connection;
 		const showing = remoteItem(location.pathname)?.id;
-		const item = (id) => {
-			return {
-				id,
-				label: REMOTE_ITEMS.find((candidate) => candidate.id === id).label,
-				href: href(id),
-				current: showing === id
-			};
-		};
 		const recovery = view?.action;
+		const items = REMOTE_ITEMS.map((route) => {
+			const access = remoteTabAccess(route, projection?.current.role);
+			return {
+				id: route.id,
+				label: access.locked ? `Locked · ${route.label}` : route.label,
+				href: href(route.id),
+				current: route.id === showing,
+				total: route.id === "remotes" ? projection?.rows.length : route.id === "members" ? people : void 0,
+				totalLabel: route.id === "members" && people ? `${people} ${people === 1 ? "person" : "people"}` : void 0,
+				note: access.locked ? access.reason : void 0
+			};
+		});
 		shell.setMenu({
 			title: "Remote",
-			groups: [{ items: [{
-				...item("remotes"),
-				current: [
-					"remotes",
-					"create",
-					"join"
-				].includes(showing ?? ""),
-				total: projection?.rows.length
-			}] }, {
-				label: "This machine",
-				items: [item("members"), item("my-devices")],
+			groups: [{
+				leading: true,
+				label: "This Remote",
+				items,
 				action: recovery ? {
 					icon: "link",
 					label: recovery,
 					onActivate: () => actions.recover(recovery)
 				} : void 0
-			}],
-			settings: {
-				...item("settings"),
-				label: "Remote settings",
-				current: showing === "settings" || showing === "service"
-			}
+			}]
 		});
 	}
 	paint();
@@ -5273,8 +5280,9 @@ function remoteMenu(actions, shell = remoteShell()) {
 	};
 	document.addEventListener("pointerover", entered, { signal: shell.signal });
 	document.addEventListener("focusin", entered, { signal: shell.signal });
-	return (next) => {
+	return (next, memberCount) => {
 		projection = next;
+		people = memberCount;
 		if (next.current.connection.word === "connected" && next.address) shell.describe(next.address);
 		paint();
 	};
@@ -6572,7 +6580,7 @@ function remoteRegistryPage(initialBlocked = () => "", shell) {
 				else open.href = entry.thisMachine ? new URL(remotePath("overview"), location.href).href : entry.url;
 				open.title = !entry.thisMachine ? blocked() : "";
 			}
-			menu(projection);
+			menu(projection, visibleSummary?.memberCount ?? void 0);
 			return;
 		}
 		rowMenus.forEach((item) => item.dispose());
@@ -6677,7 +6685,7 @@ function remoteRegistryPage(initialBlocked = () => "", shell) {
 			row.dataset.kind = entry.reference?.kind ?? "local";
 			return row;
 		}));
-		menu(projection);
+		menu(projection, visibleSummary?.memberCount ?? void 0);
 	};
 	const render = async () => {
 		try {
@@ -6942,6 +6950,7 @@ function startShellHost(root, routes, options = {}) {
 			menu
 		};
 	};
+	root.dataset.hostedTopbar = "";
 	const controls = mountShell(root, view(), (id, href) => {
 		if (select?.(id, href)) return true;
 		return go(href);
@@ -7273,6 +7282,7 @@ function startShellHost(root, routes, options = {}) {
 			releaseKept();
 			for (const listener of listeners.splice(0)) listener(void 0);
 			controls.dispose();
+			delete root.dataset.hostedTopbar;
 		}
 	};
 }
@@ -10691,7 +10701,6 @@ async function remoteApp(shell, main, bar, settingsStyles, pages) {
 	const models = [...main.querySelectorAll(":scope > [data-page]")];
 	const registry = remoteRegistryPage(void 0, shell);
 	const listActions = main.querySelector(".remote-head-actions");
-	main.querySelector("#remote-head .settings-title")?.remove();
 	const started = /* @__PURE__ */ new Map();
 	let shown;
 	let observed;
@@ -10700,14 +10709,14 @@ async function remoteApp(shell, main, bar, settingsStyles, pages) {
 	let summarySession;
 	let summaryGeneration = 0;
 	let observeSession;
-	const tabs = REMOTE_ITEMS.filter((item) => ![
+	const sections = REMOTE_ITEMS.filter((item) => ![
 		"remotes",
 		"create",
 		"join"
 	].includes(item.id));
 	const frame = document.createElement("div");
 	frame.id = "remote-context";
-	frame.className = `tmt-page remote-context ${browserUiClasses.tabs}`;
+	frame.className = `tmt-page remote-context`;
 	frame.dataset.shellContentColumn = "padded";
 	const overviewHead = document.createElement("div");
 	overviewHead.id = "remote-overview-head";
@@ -10720,17 +10729,15 @@ async function remoteApp(shell, main, bar, settingsStyles, pages) {
 	overviewSubtitle.id = "remote-overview-subtitle";
 	overviewSubtitle.className = "tmt-ui-page-subtitle";
 	overviewHead.append(overviewTitle, overviewSubtitle);
+	const contextIdentity = document.createElement("p");
+	contextIdentity.id = "remote-section-identity";
+	contextIdentity.className = "tmt-ui-page-subtitle";
 	const needsYou = document.createElement("p");
 	needsYou.id = "remote-needs-you";
 	needsYou.hidden = true;
 	let reportedNeeds;
 	const designation = document.createElement("p");
 	designation.id = "remote-designation";
-	const strip = document.createElement("div");
-	strip.className = browserUiClasses.tabList;
-	strip.setAttribute("role", "tablist");
-	strip.setAttribute("aria-label", "This Remote");
-	const buttons = /* @__PURE__ */ new Map();
 	const panels = /* @__PURE__ */ new Map();
 	const globalPanel = document.createElement("div");
 	const subheaders = /* @__PURE__ */ new Map();
@@ -10756,29 +10763,11 @@ async function remoteApp(shell, main, bar, settingsStyles, pages) {
 		}));
 	}
 	document.getElementById("firestore-title")?.classList.add("tmt-ui-visually-hidden");
-	for (const item of tabs) {
-		const button = document.createElement("button");
-		button.id = `remote-tab-${item.id}`;
-		button.className = browserUiClasses.tab;
-		button.type = "button";
-		button.setAttribute("role", "tab");
-		button.setAttribute("aria-controls", `remote-panel-${item.id}`);
-		button.addEventListener("click", () => shell.navigate(new URL(item.path, location.href).href), { signal: shell.signal });
-		button.addEventListener("keydown", (event) => {
-			const index = tabs.indexOf(item);
-			const next = event.key === "Home" ? tabs[0] : event.key === "End" ? tabs.at(-1) : event.key === "ArrowRight" ? tabs[(index + 1) % tabs.length] : event.key === "ArrowLeft" ? tabs[(index + tabs.length - 1) % tabs.length] : void 0;
-			if (!next) return;
-			event.preventDefault();
-			shell.navigate(new URL(next.path, location.href).href);
-			if (remoteItem(location.pathname)?.id === next.id) buttons.get(next.id)?.focus();
-		}, { signal: shell.signal });
-		buttons.set(item.id, button);
-		strip.append(button);
-		const panel = document.createElement("div");
+	for (const item of sections) {
+		const panel = document.createElement("section");
 		panel.id = `remote-panel-${item.id}`;
-		panel.className = `${browserUiClasses.tabPanel} remote-tab-content`;
-		panel.setAttribute("role", "tabpanel");
-		panel.setAttribute("aria-labelledby", button.id);
+		panel.className = "remote-tab-content";
+		panel.setAttribute("aria-label", item.title);
 		panel.hidden = true;
 		panels.set(item.id, panel);
 	}
@@ -10792,18 +10781,8 @@ async function remoteApp(shell, main, bar, settingsStyles, pages) {
 	const request = document.createElement("div");
 	locked.append(lockTitle, lockReason, request);
 	let requestText = "";
-	frame.append(overviewHead, designation, needsYou, strip);
+	frame.append(overviewHead, contextIdentity, designation, needsYou);
 	main.prepend(frame, globalPanel, ...panels.values());
-	function keepTabVisible() {
-		const button = shown && buttons.get(shown.id);
-		if (!button || frame.hidden) return;
-		const delta = button.getBoundingClientRect().left - strip.getBoundingClientRect().left;
-		if (delta < 0) strip.scrollLeft += delta;
-		else if (delta + button.offsetWidth > strip.clientWidth) strip.scrollLeft += delta + button.offsetWidth - strip.clientWidth;
-	}
-	const resize = new ResizeObserver(keepTabVisible);
-	resize.observe(strip);
-	shell.signal.addEventListener("abort", () => resize.disconnect(), { once: true });
 	function layout() {
 		if (!shown) return;
 		main.dataset.remoteView = shown.id;
@@ -10824,43 +10803,11 @@ async function remoteApp(shell, main, bar, settingsStyles, pages) {
 		frame.hidden = global;
 		overviewHead.hidden = shown.id !== "overview";
 		overviewSubtitle.textContent = `${observed?.current.name ?? "This machine"} · ${observed?.current.roleLabel ?? "Role unknown"}`;
-		if (shown.id === "overview") shell.setTitle("", [], shown.title);
-		else shell.setTitle(shown.title, global ? [] : [`${observed?.current.name ?? "This machine"} · ${observed?.current.roleLabel ?? "Role unknown"}`]);
+		contextIdentity.hidden = global || shown.id === "overview";
+		contextIdentity.textContent = overviewSubtitle.textContent;
+		shell.setTitle("", [], shown.title);
 		designation.textContent = role === "owner" ? "This browser manages this Remote." : role === "user" ? "Read-only in this browser. Ask the admin to make changes." : "Access is not confirmed. Check again before making changes.";
-		for (const item of tabs) {
-			const button = buttons.get(item.id);
-			const policy = remoteTabAccess(item, role);
-			const selected = item === shown;
-			button.setAttribute("aria-selected", String(selected));
-			button.tabIndex = selected ? 0 : -1;
-			const label = policy.locked ? `Locked · ${item.label}` : item.label;
-			if (button.dataset.tabLabel !== label) {
-				button.dataset.tabLabel = label;
-				button.replaceChildren();
-				if (policy.locked) button.append(createIcon("lock"));
-				const text = document.createElement("span");
-				text.className = browserUiClasses.tabLabel;
-				text.textContent = label;
-				button.append(text);
-			}
-			if (item.id === "members") {
-				const previous = button.querySelector(`.${browserUiClasses.tabCount}`);
-				const total = memberSummary?.memberCount;
-				if (total == null) {
-					previous?.remove();
-					button.removeAttribute("aria-label");
-				} else {
-					const count = previous ?? document.createElement("span");
-					count.className = browserUiClasses.tabCount;
-					count.textContent = String(total);
-					count.setAttribute("aria-hidden", "true");
-					if (!previous) button.append(count);
-					button.setAttribute("aria-label", `${label} · ${total} ${total === 1 ? "person" : "people"}`);
-				}
-			}
-			panels.get(item.id).hidden = !selected;
-		}
-		keepTabVisible();
+		for (const [id, section] of panels) section.hidden = id !== shown.id;
 		globalPanel.hidden = !global;
 		const panel = global ? globalPanel : panels.get(shown.id);
 		const header = subheaders.get(shown.id);
@@ -11575,7 +11522,7 @@ function tmtSettingsPage(shell, source = settingsSource) {
 	const paint = () => {
 		if (!live()) return;
 		const section = current();
-		shell.setTitle(SECTIONS.find((item) => item.id === section).label, [], "TMT settings");
+		shell.setTitle("", [], "TMT settings");
 		if (settings) {
 			note.replaceChildren();
 			note.hidden = !settings.sample || section !== "general";
@@ -11907,7 +11854,11 @@ async function adopt(slot, html) {
 	const pageId = page.documentElement.dataset.tmtPage ?? "";
 	document.documentElement.dataset.tmtPage = pageId;
 	const pageTitle = page.title.replace(/ · TMT$/, "");
-	setRouteTitle(slot, pageId === "home" || pageId === "digest" ? "" : pageTitle, [], pageTitle);
+	setRouteTitle(slot, [
+		"home",
+		"digest",
+		"tmt-settings"
+	].includes(pageId) ? "" : pageTitle, [], pageTitle);
 	return release;
 }
 /** Page actions remain in the content sub-header; route identity belongs to the left bar. */
@@ -11973,7 +11924,7 @@ async function adoptRemote(slot, status, forms, settingsStyles) {
 		return document.adoptNode(node);
 	})));
 	adoptBar(slot, bar);
-	setRouteTitle(slot, remoteItem(location.pathname)?.title ?? "", [], "Remote");
+	setRouteTitle(slot, "", [], remoteItem(location.pathname)?.title ?? "Remote");
 	document.documentElement.dataset.tmtPage = "landing";
 	return () => {
 		releaseLanding();

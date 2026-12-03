@@ -67,7 +67,11 @@ test('an @agent comment on a design-system example becomes a live patch of that 
     watch(0, page);
     await page.setViewportSize({ width: 1440, height: 1000 });
     await page.goto(`${door.origin}/design/`);
-    await page.getByRole('button', { name: 'New design system', exact: true }).click();
+    await page.locator('.tmt-ui-shell-open:visible').click();
+    await page
+      .locator('.tmt-ui-rail-leading')
+      .getByRole('button', { name: 'New design system', exact: true })
+      .click();
     const dialog = page.getByRole('dialog', { name: 'New design system', exact: true });
     await dialog.getByRole('textbox', { name: 'Name', exact: true }).fill('Brio');
     await dialog.getByRole('textbox', { name: 'Tag prefix', exact: true }).fill('brio');

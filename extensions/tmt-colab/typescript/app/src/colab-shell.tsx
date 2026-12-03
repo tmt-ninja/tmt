@@ -30,7 +30,7 @@ import { useShellRemoteStatus } from './remote-header.js';
 import { SharedTopBar } from './shared-top-bar.js';
 import { onRememberedPages, rememberedPages } from './quick-switcher-source.js';
 import { text } from './strings.js';
-import { WORK_LIST_PATH, isListPath } from './list-history.js';
+import { WORK_HOME_PATH, WORK_LIST_PATH, isListPath } from './list-history.js';
 import type { PageSummary, PageTransport } from './transport.js';
 import { useShortcuts } from './use-shortcuts.js';
 import { onTemplateCount, templateCount } from './templates.js';
@@ -125,7 +125,8 @@ export function ColabShell({
     const settings = location.pathname === '/settings';
     const templatesRoute = location.pathname === '/templates';
     // Work home (#6474) is the shell's Home; no Colab menu row is current there.
-    const workRoute = location.pathname === '/work';
+    const workRoute = location.pathname === WORK_HOME_PATH;
+    const workMenu = workRoute || isListPath(location.pathname);
     // A dashboard selects its own row, ahead of the shortcut its list showed.
     const shells = shown
       .filter((page) => page.pageType === 'shell')
@@ -138,6 +139,7 @@ export function ColabShell({
         current: location.pathname === `/pages/${page.id}`,
       }));
     const dashboard = shells.some((row) => row.current);
+    const activeList = !settings && !templatesRoute && !workRoute && !dashboard;
     const rows = shortcutRows(
       shortcuts.items,
       settings || dashboard || templatesRoute || workRoute ? undefined : shortcutId,
@@ -149,36 +151,45 @@ export function ColabShell({
       title: text.product,
       groups: [
         {
+          leading: workMenu,
+          label: workMenu ? text.workHome.title : undefined,
           items: [
-            {
-              id: 'all',
-              icon: 'list',
-              label: text.pageList.allPages,
-              href: href(WORK_LIST_PATH),
-              total: all!.count,
-              count: all!.waiting ? shellCount(all!.waiting) : undefined,
-              current:
-                !settings &&
-                !templatesRoute &&
-                !workRoute &&
-                !dashboard &&
-                !rows.some((row) => row.current),
-            },
-            // Templates (#5077): a fixed Colab row with All pages, above the Shortcuts group, so
-            // it never reads as a shortcut Manage could remove.
-            ...(transport.management
+            ...(workMenu
               ? [
                   {
-                    id: 'templates',
-                    icon: 'file-text' as const,
-                    label: text.templates.title,
-                    href: href('/templates'),
-                    ...(templates === undefined ? {} : { total: templates }),
-                    current: templatesRoute,
+                    id: 'work-home',
+                    icon: 'house' as const,
+                    label: text.workHome.homeTab,
+                    href: href(WORK_HOME_PATH),
+                    current: workRoute,
                   },
                 ]
               : []),
+            {
+              id: 'all',
+              icon: 'list',
+              label: workMenu ? text.workHome.listTab : text.pageList.allPages,
+              href: href(WORK_LIST_PATH),
+              total: all!.count,
+              count: all!.waiting ? shellCount(all!.waiting) : undefined,
+              current: activeList && !rows.some((row) => row.current),
+            },
           ],
+        },
+        {
+          // Templates stays a fixed Colab row above Shortcuts.
+          items: transport.management
+            ? [
+                {
+                  id: 'templates',
+                  icon: 'file-text',
+                  label: text.templates.title,
+                  href: href('/templates'),
+                  total: templates,
+                  current: templatesRoute,
+                },
+              ]
+            : [],
         },
         {
           label: text.shortcuts.group,
@@ -248,6 +259,7 @@ export function ColabShell({
     templates,
   ]);
   const select = (id: string) => {
+    if (id === 'work-home') return (void router.navigate({ to: WORK_HOME_PATH }), true);
     if (id === 'colab-settings') return (void router.navigate({ to: '/settings' }), true);
     if (id === 'templates') return (void router.navigate({ to: '/templates' }), true);
     if (id.startsWith('shell:')) {
