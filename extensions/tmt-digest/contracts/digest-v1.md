@@ -455,8 +455,9 @@ supported evidenced model.
 ### Quotes
 
 A quote is `{usdMicros, modelId, modelObservedAtMs, pricingVersion, effectiveFrom,
-tokens:{uncachedInput, cachedInput, cacheWrite, output}, usdMicrosPerMillion:{input,
-cachedInput, cacheWrite, output}, lowerBound, lowerBoundReason}`. Core's input count
+tokens:{uncachedInput, cachedInput, cacheWrite, cacheWrite1h, output},
+usdMicrosPerMillion:{input, cachedInput, cacheWrite, cacheWrite1h, output}, lowerBound,
+lowerBoundReason}`. Core's input count
 includes cached input and cache writes, so `uncachedInput` is input less both, and a
 negative remainder is unsafe (null). Each class is priced at its own rate and the sum is
 rounded once to the nearest micro-dollar, half upward, using checked wide intermediates.
@@ -466,7 +467,12 @@ has no price. A class with tokens and a null rate makes the quote null
 (`class_price_missing`); a class with no tokens needs no rate.
 
 `cacheWrite` is null when the source reported no cache-write count. Claude reports
-writes, and they are priced at the write rate with no floor. Codex reports none while
+writes, and they are priced with no floor. `cacheWrite1h` is the part of `cacheWrite`
+Core reported as written for one hour (its `cacheWrite1hTokens`, 0 when absent). An
+Anthropic model prices those at twice its `input` rate, Anthropic's one-hour write rate, and
+the quote's `usdMicrosPerMillion.cacheWrite1h` states that derived rate (null for other
+vendors, whose `cacheWrite1h` is always 0). Every other write, including writes reported
+without a retention split, is priced at `cacheWrite`. Codex reports none while
 OpenAI bills them, so where the model's `cacheWrite` rate differs from its `input` rate and
 some input is uncached, the unreported writes are priced at the input rate and the quote
 is a floor: `lowerBound: true`, `lowerBoundReason: "cache_write_unreported"`. That floor

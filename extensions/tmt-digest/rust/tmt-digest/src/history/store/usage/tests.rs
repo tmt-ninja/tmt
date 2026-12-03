@@ -41,6 +41,7 @@ fn normative_quotes_and_weighted_ratios_have_independent_values() {
                         input: case["tokens"]["input"].as_u64().unwrap(),
                         cached: case["tokens"]["cached"].as_u64().unwrap(),
                         cache_write: case["tokens"]["cacheWrite"].as_u64(),
+                        cache_write_1h: case["tokens"]["cacheWrite1h"].as_u64().unwrap_or(0),
                         output: case["tokens"]["output"].as_u64().unwrap(),
                     }
                 )

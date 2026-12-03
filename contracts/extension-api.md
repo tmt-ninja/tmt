@@ -1170,7 +1170,10 @@ ledger. Missing (or null) new fields mean unknown, never a measured zero:
   alias in rate-limit metadata cannot establish a model.
 - `consumption.deltaByModel` groups the increments accepted since the preceding
   sequence as `{modelId,inputTokens,outputTokens,cachedInputTokens,
-cacheWriteTokens?}`. It preserves model changes within a single read; it is
+cacheWriteTokens?,cacheWrite1hTokens?}`. `cacheWrite1hTokens` is the part of the
+  row's known `cacheWriteTokens` the provider reported as written for one hour
+  (Claude's `usage.cache_creation.ephemeral_1h_input_tokens`); absent means none was
+  reported, never an unknown split. It preserves model changes within a single read; it is
   **not cumulative** and must not be applied twice on a repeated sequence.
   Historical requests are not attributed on initial baseline. At most four
   distinct model IDs are retained per increment; unavailable evidence or the
@@ -2488,10 +2491,11 @@ The result is `fromMs`, `throughMs`, `more` and `turns`: ended turns whose
 `startedAtMs`, `endedAtMs`, `requestIds` (the handed-over requests the turn carried),
 `measured`, `tokens` (`inputTokens`, `outputTokens`, `cachedInputTokens`, or null when
 no sum was kept) and `byModel` (`modelId`, `inputTokens`, `outputTokens`,
-`cachedInputTokens` rows, plus an optional `cacheWriteTokens`; or null when the split is
-unknown). `cacheWriteTokens` is a subset of the row's input, present only when every bucket
-of the turn reported it for that model and the start bucket's share comes out without going
-negative; otherwise it is absent, never 0. `more` means the next
+`cachedInputTokens` rows, plus an optional `cacheWriteTokens` and `cacheWrite1hTokens`; or
+null when the split is unknown). `cacheWriteTokens` is a subset of the row's input, present
+only when every bucket of the turn reported it for that model and the start bucket's share
+comes out without going negative; otherwise it is absent, never 0. `cacheWrite1hTokens`
+comes out the same way within the turn's `cacheWriteTokens`, and is absent when it is 0. `more` means the next
 page starts at the last `endedAtMs`; a turn ending at that instant can appear twice.
 
 `tokens` is the sum of the identity's 5-second usage buckets over the turn, less what

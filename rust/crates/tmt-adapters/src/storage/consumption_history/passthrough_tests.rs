@@ -698,6 +698,7 @@ fn the_first_turn_after_a_hand_over_is_recorded_at_its_start_and_closed_at_its_e
                 output_tokens: 80,
                 cached_input_tokens: 0,
                 cache_write_tokens,
+                cache_write_1h_tokens: 0,
             }]
         });
         Some(consumption)
@@ -770,6 +771,7 @@ fn wake_ended_boundary_fences_newer_turns_and_closes_unreadable_or_unconsented_s
                 output_tokens: 80,
                 cached_input_tokens: 0,
                 cache_write_tokens: None,
+                cache_write_1h_tokens: 0,
             }]
         });
         consumption

@@ -106,27 +106,41 @@ impl Plan {
 struct Share {
     tokens: Tokens,
     cache_write: Option<u64>,
+    /// The one-hour part of `cache_write`; 0 whenever that count is unknown.
+    cache_write_1h: u64,
 }
 
 impl Share {
     fn add(self, other: Self) -> Option<Self> {
+        let cache_write = self
+            .cache_write
+            .zip(other.cache_write)
+            .map(|(a, b)| a.checked_add(b))
+            .unwrap_or(None);
         Some(Self {
             tokens: self.tokens.add(other.tokens)?,
-            cache_write: self
-                .cache_write
-                .zip(other.cache_write)
-                .map(|(a, b)| a.checked_add(b))
-                .unwrap_or(None),
+            cache_write,
+            cache_write_1h: match cache_write {
+                Some(_) => self.cache_write_1h.checked_add(other.cache_write_1h)?,
+                None => 0,
+            },
         })
     }
     /// None when the later window holds more than the earlier one: a split Core dropped.
     fn sub(self, other: Self) -> Option<Self> {
+        let cache_write = match (self.cache_write, other.cache_write) {
+            (Some(a), Some(b)) => Some(a.checked_sub(b)?),
+            _ => None,
+        };
         Some(Self {
             tokens: self.tokens.sub(other.tokens)?,
-            cache_write: match (self.cache_write, other.cache_write) {
-                (Some(a), Some(b)) => Some(a.checked_sub(b)?),
-                _ => None,
-            },
+            cache_write,
+            // One-hour writes that cannot come out exactly are priced as short ones.
+            cache_write_1h: self
+                .cache_write_1h
+                .checked_sub(other.cache_write_1h)
+                .filter(|n| cache_write.is_some_and(|write| *n <= write))
+                .unwrap_or(0),
         })
     }
 }
@@ -161,6 +175,7 @@ impl Aggregate {
             let share = Share {
                 tokens: row.tokens,
                 cache_write: row.cache_write,
+                cache_write_1h: row.cache_write_1h,
             };
             let entry = self.models.entry(row.model_id).or_insert(Share {
                 cache_write: Some(0),
@@ -375,6 +390,7 @@ fn values(
                     input: segment.tokens.input,
                     cached: segment.tokens.cached,
                     cache_write: segment.cache_write,
+                    cache_write_1h: segment.cache_write_1h,
                     output: segment.tokens.output,
                 };
                 match table.quote(model, *from, tokens) {

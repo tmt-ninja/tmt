@@ -1288,6 +1288,7 @@ mod tests {
                         output_tokens: 0,
                         cached_input_tokens: 0,
                         cache_write_tokens: Some(0),
+                        cache_write_1h_tokens: 0,
                     })
                     .collect(),
             );
