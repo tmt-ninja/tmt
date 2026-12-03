@@ -173,7 +173,11 @@ func removeIdentityAPI(ctx context.Context, root home.Root, binder bindingCLI, i
 			}
 		}
 	}
-	if err := binder.retireIdentity(ctx, identity, binding, active && binding != nil && binding.Server.Host == "tmux"); err != nil {
+	// Native remove_by_id clears an active marker through the binding's own
+	// host: the shared writer does tmux and a built-in member's supervisor;
+	// an external host's driver clears right after, as before.
+	onHost := binding != nil && (binding.Server.Host == "tmux" || binding.Server.Host == "pty")
+	if err := binder.retireIdentity(ctx, identity, binding, active && onHost); err != nil {
 		var failure *output.Failure
 		if errors.As(err, &failure) && failure.Code == "IDENTITY_CONFLICT" {
 			return nil, &api.Fault{Code: failure.Code, Message: failure.Message}
@@ -181,18 +185,16 @@ func removeIdentityAPI(ctx context.Context, root home.Root, binder bindingCLI, i
 		return nil, identityActionUnavailable(nil)
 	}
 	cancel()
+	if active && binding != nil && !onHost {
+		_ = host.ClearExternalBinding(cleanupCtx, root, process.Runner{}, *binding)
+	}
+	// Native close_kept_terminal: the member's extra terminals, then
+	// host::close_removed_member for any removed binding (advisory).
 	if left := pty.CloseOwnedAuxiliaries(cleanupCtx, root, identity.ID); len(left) != 0 {
 		result["terminalsLeft"] = left
 	}
-	if active && binding != nil {
-		switch binding.Server.Host {
-		case "pty":
-			_ = pty.CloseVerifiedMember(cleanupCtx, root, identity, *binding)
-		case "tmux":
-			// The shared writer owns exact tmux marker cleanup.
-		default:
-			_ = host.ClearExternalBinding(cleanupCtx, root, process.Runner{}, *binding)
-		}
+	if binding != nil && binding.Server.Host == "pty" {
+		_ = pty.CloseRemovedMember(cleanupCtx, root, *binding)
 	}
 	result["outcome"] = "removed"
 	return result, nil
