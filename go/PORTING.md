@@ -3353,8 +3353,15 @@ remove or keep (lead final gap review).
   root order, and only plans absent leaves.
   `TestGuidedSetupOwnedSkillsMatchNative` pins ordered rows, occupied
   entries and corrupt ledger refusal. Go retains the existing ledger
-  digest path check. Extension selection, command presentation, consent
-  and application remain open.
+  digest path check. The official extension plan uses the fixed prefix,
+  the verified receipt and bundled skill readers, and the native default
+  selection with Remote and Colab dependency toggles. Its non-creating
+  product lock is stricter than native: a verified installation without
+  an existing lock is shown as needing attention instead of creating one
+  during preview. Keep this difference for the final gap review.
+  `TestGuidedExtensionPreviewMatchesNative` pairs the private missing,
+  ready, skills-pending, partially removed and invalid preview rows.
+  Command presentation, consent and application remain open.
 - [ ] `CLI-48f`. Managed Pi and Herdr refresh. Port skill_refresh_command's
   existing-owned-only Pi bridge and Herdr managed back-key refreshes into
   the worker report. Use the existing explicit installation owners and fake
