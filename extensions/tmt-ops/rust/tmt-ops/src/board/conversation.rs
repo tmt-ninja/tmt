@@ -1276,7 +1276,13 @@ fn render_target(
         .zip(tree_row)
         .map_or_else(
             || "unknown".into(),
-            |(values, row)| values.text(super::overview::columns::Column::TokensPerHour, row),
+            |(values, row)| {
+                values.text(
+                    super::overview::columns::Column::TokensPerHour,
+                    row,
+                    app.glyphs,
+                )
+            },
         );
     let prefix = if full {
         format!("{usage} tok/h · ")
