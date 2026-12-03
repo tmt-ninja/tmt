@@ -1,7 +1,7 @@
 //! Exchange headers, semantic sender/status colours and a shared grouped body gutter.
 use crate::{
     look::Look,
-    requests::{DeliveryFeedback, DeliveryState},
+    requests::{DeliveryFeedback, FeedbackState},
 };
 use ratatui::{
     style::Modifier,
@@ -96,8 +96,8 @@ pub(in crate::board) fn feedback(text: Line<'static>) -> Line<'static> {
     Line::from(spans)
 }
 
-fn feedback_mark(state: DeliveryState, glyphs: Glyphs) -> Option<&'static str> {
-    if state == DeliveryState::Working && glyphs == Glyphs::Unicode {
+fn feedback_mark(state: FeedbackState, glyphs: Glyphs) -> Option<&'static str> {
+    if state == FeedbackState::Working && glyphs == Glyphs::Unicode {
         return Some(super::view::feedback_glyph(0, false));
     }
     state.glyph(glyphs)
@@ -120,9 +120,9 @@ pub(super) fn feedback_content(
     let mut spans = Vec::new();
     if let Some(mark) = feedback_mark(feedback.state, glyphs) {
         let role = match feedback.state {
-            DeliveryState::NotSent => Role::Blocked,
-            DeliveryState::Delivered => Role::Working,
-            DeliveryState::Working if feedback.emphasis.is_some() => Role::Working,
+            FeedbackState::NotSent => Role::Blocked,
+            FeedbackState::Delivered => Role::Working,
+            FeedbackState::Working if feedback.emphasis.is_some() => Role::Working,
             _ => Role::Dim,
         };
         spans.push(Span::styled(mark, look.role(role)));
@@ -236,7 +236,7 @@ mod tests {
                 }
                 let earlier = feedback_content(
                     &DeliveryFeedback::new(
-                        DeliveryState::Batched,
+                        FeedbackState::Batched,
                         "worker is finishing an earlier turn · 3m",
                     ),
                     look,
@@ -262,7 +262,7 @@ mod tests {
     fn working(name: &str) -> DeliveryFeedback {
         let words = "is working";
         DeliveryFeedback {
-            state: DeliveryState::Working,
+            state: FeedbackState::Working,
             text: format!("{name} {words} · 0:42"),
             emphasis: Some(name.len() + 1..name.len() + 1 + words.len()),
         }
@@ -283,7 +283,7 @@ mod tests {
                 ),
                 (
                     DeliveryFeedback::new(
-                        DeliveryState::Delivered,
+                        FeedbackState::Delivered,
                         "worker finished without replying · 2m ago",
                     ),
                     done_mark,
@@ -291,7 +291,7 @@ mod tests {
                 ),
                 (
                     DeliveryFeedback::new(
-                        DeliveryState::Batched,
+                        FeedbackState::Batched,
                         "worker is finishing an earlier turn · 3m",
                     ),
                     earlier_mark,

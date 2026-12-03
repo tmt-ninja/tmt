@@ -1971,7 +1971,7 @@ fn unbound_core_reason_text_survives_send_and_history_refresh() {
     let completed = send(&mut app, &fake, "Keep Core's recovery wording");
     assert_eq!(
         completed.outcome.as_ref().unwrap().message_state,
-        Some(DeliveryFeedback::new(DeliveryState::Delivered, INITIAL))
+        Some(DeliveryFeedback::new(FeedbackState::Delivered, INITIAL))
     );
     finish(&mut app, completed);
     let before = render(&app);

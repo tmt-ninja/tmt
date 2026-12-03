@@ -339,7 +339,7 @@ pub fn age(now_ms: u64, then_ms: u64) -> String {
 
 /// Core's delivery state, separate from the wording shown beside its mark.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) enum DeliveryState {
+pub(crate) enum FeedbackState {
     Sent,
     Batched,
     Delivered,
@@ -351,7 +351,7 @@ pub(crate) enum DeliveryState {
     Unknown,
 }
 
-impl DeliveryState {
+impl FeedbackState {
     fn read(value: &Value) -> Self {
         match value.as_str() {
             Some("sent") => Self::Sent,
@@ -384,13 +384,13 @@ impl DeliveryState {
 /// it authored, without recovering state or spans from the rendered label.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct DeliveryFeedback {
-    pub state: DeliveryState,
+    pub state: FeedbackState,
     pub text: String,
     pub emphasis: Option<Range<usize>>,
 }
 
 impl DeliveryFeedback {
-    pub(crate) fn new(state: DeliveryState, text: impl Into<String>) -> Self {
+    pub(crate) fn new(state: FeedbackState, text: impl Into<String>) -> Self {
         Self {
             state,
             text: text.into(),
@@ -403,7 +403,7 @@ impl DeliveryFeedback {
 impl fmt::Display for DeliveryFeedback {
     fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
         let mark = match self.state {
-            DeliveryState::Working => Some("⠹"),
+            FeedbackState::Working => Some("⠹"),
             state => state.glyph(Glyphs::Unicode),
         };
         if let Some(mark) = mark {
@@ -420,9 +420,9 @@ pub(crate) fn message_state(item: &Value) -> Option<DeliveryFeedback> {
     let text = value["reason"]["text"]
         .as_str()
         .filter(|text| !text.is_empty())?;
-    let state = DeliveryState::read(&value["state"]);
+    let state = FeedbackState::read(&value["state"]);
     let mut feedback = DeliveryFeedback::new(state, text);
-    if state == DeliveryState::Batched
+    if state == FeedbackState::Batched
         && let Some(remaining) = value["remainingMs"].as_u64()
     {
         feedback.text.push_str(&format!(" · {}", age(remaining, 0)));
@@ -439,7 +439,7 @@ pub(crate) fn can_send_now(item: &Value) -> bool {
 /// Whether Core says the agent is working on this message. The state, never the mark text,
 /// selects the motion.
 pub(crate) fn is_working(item: &Value) -> bool {
-    DeliveryState::read(&item["messageState"]["state"]) == DeliveryState::Working
+    FeedbackState::read(&item["messageState"]["state"]) == FeedbackState::Working
 }
 
 /// Reads one request's detail through `requests.show`, which acknowledges

@@ -24,7 +24,7 @@ fn held(app: &mut App, can_send_now: bool) {
     );
     let mut completed = send(app, &fake, "run the picker tests");
     if let Ok(accepted) = &mut completed.outcome {
-        accepted.message_state = Some(DeliveryFeedback::new(DeliveryState::Batched, HELD));
+        accepted.message_state = Some(DeliveryFeedback::new(FeedbackState::Batched, HELD));
         accepted.can_send_now = can_send_now;
     }
     finish(app, completed);
@@ -57,7 +57,7 @@ fn sent(request: &str, at_ms: u64, can_send_now: bool) -> Sent {
         text: "a message".into(),
         truncated: false,
         capture: None,
-        message_state: Some(DeliveryFeedback::new(DeliveryState::Batched, HELD)),
+        message_state: Some(DeliveryFeedback::new(FeedbackState::Batched, HELD)),
         can_send_now,
         working: false,
         keep_reply: None,

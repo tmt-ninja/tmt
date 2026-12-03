@@ -70,7 +70,7 @@ fn own_send(app: &mut App) {
             disposition: crate::send::Disposition::Sent,
             passthrough: true,
             message_state: Some(crate::requests::DeliveryFeedback::new(
-                crate::requests::DeliveryState::Delivered,
+                crate::requests::FeedbackState::Delivered,
                 "delivered",
             )),
             can_send_now: false,

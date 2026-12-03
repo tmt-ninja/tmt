@@ -151,13 +151,13 @@ pub(super) enum Capture {
 }
 impl Capture {
     pub(super) fn delivery_fallback(&self) -> crate::requests::DeliveryFeedback {
-        use crate::requests::{DeliveryFeedback, DeliveryState};
+        use crate::requests::{DeliveryFeedback, FeedbackState};
         match self {
             Self::Pending | Self::Bound => {
-                DeliveryFeedback::new(DeliveryState::Working, "working…")
+                DeliveryFeedback::new(FeedbackState::Working, "working…")
             }
             Self::Answered { .. } | Self::NoAnswer => {
-                DeliveryFeedback::new(DeliveryState::Delivered, "delivered")
+                DeliveryFeedback::new(FeedbackState::Delivered, "delivered")
             }
         }
     }

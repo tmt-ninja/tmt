@@ -2,7 +2,7 @@
 //! This does not correlate a reply, acquire data or change delivery outcomes.
 use crate::{
     board::activity::{ObservedActivity, Phase},
-    requests::{DeliveryFeedback, DeliveryState},
+    requests::{DeliveryFeedback, FeedbackState},
 };
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -78,7 +78,7 @@ impl Progress {
     }
 
     pub(super) fn feedback(self, name: &str, now_ms: u64) -> DeliveryFeedback {
-        use DeliveryState::{Batched, Delivered, Working};
+        use FeedbackState::{Batched, Delivered, Working};
         let name = crate::board::notes::single_line(name);
         match self {
             Self::Sent => DeliveryFeedback::new(Delivered, "sent"),

@@ -7,7 +7,7 @@ use crate::{
         row_detail::{Reply, Target},
     },
     core::SquadError,
-    requests::{DeliveryFeedback, DeliveryState},
+    requests::{DeliveryFeedback, FeedbackState},
     send::{Accepted, Disposition},
 };
 
@@ -223,7 +223,7 @@ impl Entry {
         matches!(&self.outcome, Some(Ok(accepted)) if accepted.message_state.is_some())
     }
     pub(super) fn status(&self) -> DeliveryFeedback {
-        use DeliveryState::{Batched, Delivered, NotSent, Sent, Unconfirmed, Unknown};
+        use FeedbackState::{Batched, Delivered, NotSent, Sent, Unconfirmed, Unknown};
         if let Some(Ok(accepted)) = &self.outcome
             && let Some(feedback) = &accepted.message_state
         {
@@ -623,7 +623,7 @@ impl Session {
                     && accepted.message_state.is_none()
                 {
                     let fallback = send.capture.as_ref().map_or_else(
-                        || DeliveryFeedback::new(DeliveryState::Delivered, "delivered"),
+                        || DeliveryFeedback::new(FeedbackState::Delivered, "delivered"),
                         crate::board::row_detail::Capture::delivery_fallback,
                     );
                     if entry.feedback != fallback {

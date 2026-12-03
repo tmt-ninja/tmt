@@ -187,18 +187,18 @@ fn chat_fixture(scene: &str, look: Look, now_ms: u64) -> App {
                 passthrough: !fallback,
                 message_state: Some(if fallback {
                     DeliveryFeedback::new(
-                        DeliveryState::NotSent,
+                        FeedbackState::NotSent,
                         "not sent, the agent could not be reached",
                     )
                 } else if scene == "chat-bound" {
-                    DeliveryFeedback::new(DeliveryState::Working, "the agent has started on it")
+                    DeliveryFeedback::new(FeedbackState::Working, "the agent has started on it")
                 } else if scene == "chat-unbound" {
                     DeliveryFeedback::new(
-                        DeliveryState::Delivered,
+                        FeedbackState::Delivered,
                         "session not bound · run: tmt resume -- night-2",
                     )
                 } else {
-                    DeliveryFeedback::new(DeliveryState::Delivered, "delivered")
+                    DeliveryFeedback::new(FeedbackState::Delivered, "delivered")
                 }),
                 can_send_now: false,
                 working: scene == "chat-bound",
@@ -552,7 +552,7 @@ fn core_text_overrides_every_accepted_disposition_but_missing_state_keeps_the_lo
         accepted.disposition = disposition;
         accepted.passthrough = false;
         accepted.message_state = Some(DeliveryFeedback::new(
-            DeliveryState::Unknown,
+            FeedbackState::Unknown,
             "Core owns these exact words.",
         ));
         entry.sending_held = true;
@@ -562,7 +562,7 @@ fn core_text_overrides_every_accepted_disposition_but_missing_state_keeps_the_lo
             unreachable!()
         };
         accepted.message_state = None;
-        entry.feedback = DeliveryFeedback::new(DeliveryState::Unknown, "legacy delivered line");
+        entry.feedback = DeliveryFeedback::new(FeedbackState::Unknown, "legacy delivered line");
         assert!(!entry.status().text.is_empty());
     }
 }
@@ -813,7 +813,7 @@ fn one_turn_for_three_sends(restored: bool, now: u64) -> App {
                     disposition: Disposition::Sent,
                     passthrough: true,
                     message_state: Some(crate::requests::DeliveryFeedback::new(
-                        crate::requests::DeliveryState::Delivered,
+                        crate::requests::FeedbackState::Delivered,
                         "delivered",
                     )),
                     can_send_now: false,
@@ -992,7 +992,7 @@ fn sends_scene(restored: bool, specs: &[Spec]) -> App {
                 disposition: Disposition::Sent,
                 passthrough: true,
                 message_state: Some(crate::requests::DeliveryFeedback::new(
-                    crate::requests::DeliveryState::Delivered,
+                    crate::requests::FeedbackState::Delivered,
                     "delivered",
                 )),
                 can_send_now: false,
