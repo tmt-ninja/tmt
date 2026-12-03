@@ -2843,6 +2843,8 @@ remove or keep (lead final gap review).
   damaged and linked entries. Stop at the first removal failure without
   syncing, and leave the successful activation result intact. Trial and
   publications without a predecessor skip pruning, as do link repairs.
+  Go’s `sameNativeStageEntry` rechecks the inventory and release directory
+  identities immediately before removal. Native has no matching fence.
   `TestLocalExtensionArchiveMatchesNativeValidation` compares surviving
   generations on private Go and Rust prefixes. The CLI activation fixture
   checks active and predecessor payloads plus historical retirement, and
