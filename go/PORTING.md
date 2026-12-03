@@ -3304,8 +3304,13 @@ remove or keep (lead final gap review).
   the former namespace and sync `lib`. Retirement failure keeps the upgrade
   result. First move, repair, unchanged, trial and the default namespace never
   retire it. Go refuses linked or nonregular settings, and compares the pinned
-  former directory again before removal. `formerPrefixHint` follows the Rust
-  summary and is omitted when the former namespace is gone.
+  former directory again before removal. The paired Rust peer checks
+  `formerPrefixHint` text and omission. Native gates the named hint on
+  `after_upgrade && ran_from_moved_prefix` and orders it after `pickerHint`
+  and before `retiredSquadHint`. Go also gates on a completed upgrade from
+  the moved layout, emits the key in its map's sorted JSON order, and appends
+  the human hint to Next after database compaction. Whole-report placement
+  remains under CLI-48h.
   `TestNativeManagedInstallationRequiresActiveVerifiedGoBytes/former_layout_retirement`
   pairs protocol 3 on private fake homes and prefixes. For hint parity,
   compile a Rust peer linked to the native build’s `tmt_adapters` rlib
