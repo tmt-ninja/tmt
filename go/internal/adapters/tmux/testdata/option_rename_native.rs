@@ -1,5 +1,6 @@
-//! Read-only oracle for the native retired tmux option proof.
+//! Native oracle for retired tmux options on a private fixture socket.
 use std::{
+    io::{self, Write},
     path::Path,
     time::{Duration, Instant},
 };
@@ -12,6 +13,11 @@ use tmt_core::{
 };
 
 fn main() {
+    let mut args = std::env::args().skip(1).collect::<Vec<_>>();
+    let commit = args.last().is_some_and(|value| value == "--commit");
+    if commit {
+        args.pop();
+    }
     let [
         socket,
         server_id,
@@ -22,11 +28,7 @@ fn main() {
         pane_start,
         identity_id,
         binding_id,
-    ]: [String; 9] = std::env::args()
-        .skip(1)
-        .collect::<Vec<_>>()
-        .try_into()
-        .expect("private proof coordinates");
+    ]: [String; 9] = args.try_into().expect("private proof coordinates");
     let socket_path = Path::new(&socket);
     assert_eq!(socket_path.parent(), Some(std::env::temp_dir().as_path()));
     assert_eq!(
@@ -59,8 +61,28 @@ fn main() {
             session: Default::default(),
         }),
     };
-    let result = Tmux::new(UnixCommandRunner)
-        .prepare_option_rename(&entry, Instant::now() + Duration::from_secs(3));
+    let deadline = Instant::now() + Duration::from_secs(3);
+    let tmux = Tmux::new(UnixCommandRunner);
+    let result = tmux.prepare_option_rename(&entry, deadline);
+    if commit {
+        let proof = result
+            .expect("native prepare")
+            .expect("retired option proof");
+        println!("prepared");
+        io::stdout().flush().unwrap();
+        let mut command = String::new();
+        io::stdin().read_line(&mut command).unwrap();
+        assert_eq!(command, "commit\n");
+        println!(
+            "{}",
+            match tmux.commit_option_rename(&proof, deadline) {
+                Ok(true) => "committed",
+                Ok(false) => "refused",
+                Err(_) => "error",
+            }
+        );
+        return;
+    }
     println!(
         "{}",
         match result {

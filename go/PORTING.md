@@ -3326,9 +3326,16 @@ remove or keep (lead final gap review).
   (`rustc --edition=2024 -L dependency=<native-deps>` with both `--extern`
   paths). Set `TMT_GO_OPTION_RENAME_ORACLE` to the peer binary; unset skips
   the native comparison only.
-  Remaining: selected-server storage/read fences, the merged-only tmux
-  writer and upgrade reporting from `native_upgrade_command/rename.rs`.
-  Keep the default and trial paths read-only and preserve the upgrade result.
+  The merged-only tmux `CommitOptionRename` rechecks both processes and
+  publishes through one exact guarded tmux command. It preserves the old
+  server ID, refuses a foreign replacement or edited local border, and
+  verifies the marker after publication. The private Go/native writer pair
+  pins exact bytes, refusal on changed current/retired evidence, user border
+  and pane PID, and untouched unrelated panes. Go build selection checks
+  exclude the writer in default and trial on macOS and Linux.
+  Remaining: selected-server storage/read fences and upgrade reporting from
+  `native_upgrade_command/rename.rs`. No upgrade caller reaches the
+  writer yet. Keep default and trial read-only and preserve the upgrade result.
 - [ ] `CLI-48i`. Managed global-root cutover from `ConfigPaths`.
   Coordinate native `discover_with_move_report` and ordinary fallback with
   the home owner before admitting former data roots. Existing SQLite

@@ -4,6 +4,10 @@ package tmux
 
 import (
 	"fmt"
+	"go/ast"
+	"go/build"
+	"go/parser"
+	"go/token"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -19,6 +23,44 @@ import (
 	"github.com/tmt-ninja/tmt/go/test/clitest"
 	"github.com/tmt-ninja/tmt/go/test/tmuxtest"
 )
+
+func TestOptionRenameWriterBuildBoundary(t *testing.T) {
+	for _, goos := range []string{"darwin", "linux"} {
+		for _, flavor := range []struct {
+			name    string
+			tags    []string
+			writers int
+		}{
+			{"default", nil, 0},
+			{"merged", []string{"nativecompat"}, 1},
+			{"trial", []string{"nativecompat", "trial"}, 0},
+		} {
+			t.Run(goos+"/"+flavor.name, func(t *testing.T) {
+				buildContext := build.Default
+				buildContext.GOOS, buildContext.BuildTags = goos, flavor.tags
+				pkg, err := buildContext.ImportDir(".", 0)
+				if err != nil {
+					t.Fatal(err)
+				}
+				writers := 0
+				for _, file := range pkg.GoFiles {
+					tree, err := parser.ParseFile(token.NewFileSet(), file, nil, parser.SkipObjectResolution)
+					if err != nil {
+						t.Fatal(err)
+					}
+					for _, declaration := range tree.Decls {
+						if method, ok := declaration.(*ast.FuncDecl); ok && method.Name.Name == "CommitOptionRename" {
+							writers++
+						}
+					}
+				}
+				if writers != flavor.writers {
+					t.Fatalf("CommitOptionRename declarations = %d, want %d", writers, flavor.writers)
+				}
+			})
+		}
+	}
+}
 
 func TestPrepareOptionRenameOnlyReadsPrivateRetiredPane(t *testing.T) {
 	server := tmuxtest.Start(t)
