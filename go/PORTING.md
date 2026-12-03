@@ -2602,6 +2602,24 @@ remove or keep (lead final gap review).
   `digest.wakeTurns` answers typed rows in native wake_turns.rs order
   (`TestAPIWakeTurnsMatchNativeBytes`: a measured turn with a model split and
   an unmeasured one without tokens).
+  Valid-input audit, batch 1 (`TestAPIValidInputAnswersMatchNativeBytes`):
+  one minimal valid input per operation from native's decoders, run in order
+  on one seeded world; answer bytes, exit, stderr and changed rows compared
+  (only ids, times, the state root and rootsStamp normalized). Covered:
+  tick.status, consumption.limits, consumption.retired, drivers.models,
+  user.identity, user.person, digest.policy.show/set/clear, digest.stats.show,
+  digest.checklist.dueNow, digest.checklist.read (default and paged),
+  digest.receiving.sync, extensions.uses, identityHooks.register/pending/
+  attempt/ack, skills.list, forms.list (with and without identity),
+  forms.answer (unknown form), dispatch.show (unknown), rooms.roster,
+  rooms.retire (unknown), references.resolve, notes.read, requests.sendNow
+  and requests.ack (unknown request), keptReplies.remove (unknown key),
+  identity.meta.apply, identity.rename. Fixed by it: the digest answers
+  (policy view, stats, dueNow, checklist read and history, items, claim) and
+  identity.meta.apply and identity.rename now keep native json! order.
+  - [ ] Open: batch 2, the live-host operations (terminal.*, pane.screen,
+    shell.run, identity.stop) and skills.install/remove; and valid inputs
+    that find seeded records (a form, a kept reply, a retained room).
   `identity.remove` follows native verified_stop remove_by_id: the active
   marker clears through the binding's own host (tmux and built-in members in
   the shared writer, an external driver right after the retire), then

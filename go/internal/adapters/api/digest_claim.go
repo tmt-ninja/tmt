@@ -59,9 +59,10 @@ func (s *requestSession) claimChecklist(ctx context.Context, in claimInput, now 
 	if claim == nil || err != nil {
 		return map[string]any{"claimed": false}, err
 	}
-	return map[string]any{
-		"claimed": true, "checklist": checklistDocument(&claim.Batch), "text": claim.Text,
-		"page": checklistPageDocument(core.DigestChecklistQuery{IdentityID: in.IdentityID, ChecklistID: &claim.Batch.ID}, claim.Page),
+	return orderedObject{
+		{"claimed", true}, {"checklist", checklistDocument(&claim.Batch)},
+		{"page", checklistPageDocument(core.DigestChecklistQuery{IdentityID: in.IdentityID, ChecklistID: &claim.Batch.ID}, claim.Page)},
+		{"text", claim.Text},
 	}, nil
 }
 

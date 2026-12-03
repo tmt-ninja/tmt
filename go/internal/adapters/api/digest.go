@@ -32,10 +32,10 @@ func decodeDigest(operation string, input jsontext.Value, now uint64) digestActi
 				stats, err := store.ReadStats(ctx, query)
 				rows := make([]any, 0, len(stats))
 				for _, stat := range stats {
-					rows = append(rows, map[string]any{
-						"identityId": stat.IdentityID, "heldCount": stat.HeldCount, "oldestHeldAgeMs": stat.OldestHeldAgeMs,
-						"deliveredDigests": stat.DeliveredDigests, "dueCount": stat.DueCount,
-						"nextEligibleAtMs": stat.NextEligibleAtMs, "observedAtMs": stat.ObservedAtMs,
+					rows = append(rows, orderedObject{
+						{"identityId", stat.IdentityID}, {"heldCount", stat.HeldCount}, {"oldestHeldAgeMs", stat.OldestHeldAgeMs},
+						{"deliveredDigests", stat.DeliveredDigests}, {"dueCount", stat.DueCount},
+						{"nextEligibleAtMs", stat.NextEligibleAtMs}, {"observedAtMs", stat.ObservedAtMs},
 					})
 				}
 				return map[string]any{"stats": rows}, err
@@ -46,7 +46,7 @@ func decodeDigest(operation string, input jsontext.Value, now uint64) digestActi
 			policies := make([]any, 0, len(views))
 			for _, view := range views {
 				document := policyDocument(view)
-				document["identityId"] = view.IdentityID
+				document.set("identityId", view.IdentityID)
 				policies = append(policies, document)
 			}
 			return map[string]any{"policies": policies}, err
@@ -60,8 +60,8 @@ func decodeDigest(operation string, input jsontext.Value, now uint64) digestActi
 		}
 		return func(ctx context.Context, store ports.DigestStore) (any, error) {
 			due, err := store.MarkDue(ctx, core.DigestDueQuery{IdentityID: wire.IdentityID, NowMs: now})
-			return map[string]any{
-				"identityId": wire.IdentityID, "heldCount": due.HeldCount, "throughSequence": due.ThroughSequence,
+			return orderedObject{
+				{"identityId", wire.IdentityID}, {"heldCount", due.HeldCount}, {"throughSequence", due.ThroughSequence},
 			}, err
 		}
 	case "digest.checklist.read", "digest.checklist.history":
@@ -96,7 +96,7 @@ func decodeDigest(operation string, input jsontext.Value, now uint64) digestActi
 				IdentityID: wire.IdentityID, ChecklistID: wire.ChecklistID,
 				AttemptToken: wire.AttemptToken, Outcome: wire.Outcome, NowMs: now,
 			})
-			return map[string]any{"changed": changed, "state": wire.Outcome}, err
+			return orderedObject{{"changed", changed}, {"state", wire.Outcome}}, err
 		}
 	default:
 		return nil
@@ -170,17 +170,22 @@ func validIdentities(ids []core.IdentityID, minimum, maximum int) bool {
 	return true
 }
 
-func policyDocument(view core.DigestPolicyView) map[string]any {
-	document := map[string]any{
-		"identityId": nil, "revision": uint64(0), "active": false, "digestUntilMs": uint64(0), "remainingMs": uint64(0),
-		"heldCount": view.HeldCount, "activeChecklist": checklistDocument(view.ActiveChecklist),
-		"ownerIdentityId": nil, "setterIdentityId": nil, "maxHoldMs": nil,
+// policyDocument is native api/digest.rs view() in its json! order.
+func policyDocument(view core.DigestPolicyView) orderedObject {
+	document := orderedObject{
+		{"identityId", nil}, {"revision", uint64(0)}, {"active", false}, {"digestUntilMs", uint64(0)}, {"remainingMs", uint64(0)},
+		{"heldCount", view.HeldCount}, {"activeChecklist", checklistDocument(view.ActiveChecklist)},
+		{"ownerIdentityId", nil}, {"setterIdentityId", nil}, {"maxHoldMs", nil},
 	}
 	if p := view.Policy; p != nil {
-		document["identityId"], document["revision"] = p.IdentityID, p.Revision
-		document["active"], document["digestUntilMs"] = p.UntilMs > view.ObservedAtMs, p.UntilMs
-		document["remainingMs"] = p.UntilMs - min(p.UntilMs, view.ObservedAtMs)
-		document["ownerIdentityId"], document["setterIdentityId"], document["maxHoldMs"] = p.OwnerID, p.SetterID, p.MaxHoldMs
+		document.set("identityId", p.IdentityID)
+		document.set("revision", p.Revision)
+		document.set("active", p.UntilMs > view.ObservedAtMs)
+		document.set("digestUntilMs", p.UntilMs)
+		document.set("remainingMs", p.UntilMs-min(p.UntilMs, view.ObservedAtMs))
+		document.set("ownerIdentityId", p.OwnerID)
+		document.set("setterIdentityId", p.SetterID)
+		document.set("maxHoldMs", p.MaxHoldMs)
 	}
 	return document
 }
@@ -189,13 +194,14 @@ func checklistDocument(batch *core.DigestChecklist) any {
 	if batch == nil {
 		return nil
 	}
-	document := map[string]any{
-		"checklistId": batch.ID, "identityId": batch.IdentityID, "attemptToken": batch.AttemptToken,
-		"throughSequence": batch.ThroughSequence, "state": batch.State, "createdAtMs": batch.CreatedAtMs,
+	document := orderedObject{
+		{"checklistId", batch.ID}, {"identityId", batch.IdentityID}, {"attemptToken", batch.AttemptToken},
+		{"throughSequence", batch.ThroughSequence}, {"state", batch.State}, {"createdAtMs", batch.CreatedAtMs},
 	}
 	if counts := batch.Summary; counts != nil {
-		document["projection"] = core.DigestProjectionIncomingSummary
-		document["incomingCount"], document["urgentCount"] = counts.IncomingCount, counts.UrgentCount
+		document.set("projection", core.DigestProjectionIncomingSummary)
+		document.set("incomingCount", counts.IncomingCount)
+		document.set("urgentCount", counts.UrgentCount)
 	}
 	return document
 }
@@ -205,39 +211,39 @@ func historyDocument(id core.IdentityID, page core.DigestHistoryPage) any {
 	for _, record := range page.Checklists {
 		items := make([]any, 0, len(record.Items))
 		for _, item := range record.Items {
-			items = append(items, map[string]any{
-				"sequence": item.Sequence, "createdAtMs": item.CreatedAtMs, "contextTokensAtArrival": item.ContextTokensAtArrival,
-				"contextObservedAtMs": item.ContextObservedAtMs, "phaseAtArrival": item.PhaseAtArrival,
+			items = append(items, orderedObject{
+				{"sequence", item.Sequence}, {"createdAtMs", item.CreatedAtMs}, {"contextTokensAtArrival", item.ContextTokensAtArrival},
+				{"contextObservedAtMs", item.ContextObservedAtMs}, {"phaseAtArrival", item.PhaseAtArrival},
 			})
 		}
-		document := map[string]any{
-			"checklistId": record.ChecklistID, "settlementSequence": record.SettlementSequence, "claimedAtMs": record.ClaimedAtMs,
-			"settledAtMs": record.SettledAtMs, "outcome": record.Outcome, "opportunity": record.Opportunity,
-			"sealedCount": record.SealedCount, "retainedCount": record.RetainedCount,
-			"membershipComplete": record.SealedCount != nil && *record.SealedCount == record.RetainedCount,
-			"nextItemAfter":      record.NextItemAfter, "items": items,
+		document := orderedObject{
+			{"checklistId", record.ChecklistID}, {"settlementSequence", record.SettlementSequence}, {"claimedAtMs", record.ClaimedAtMs},
+			{"settledAtMs", record.SettledAtMs}, {"outcome", record.Outcome}, {"opportunity", record.Opportunity},
+			{"sealedCount", record.SealedCount}, {"retainedCount", record.RetainedCount},
+			{"membershipComplete", record.SealedCount != nil && *record.SealedCount == record.RetainedCount},
+			{"nextItemAfter", record.NextItemAfter}, {"items", items},
 		}
 		if counts := record.Summary; counts != nil {
-			document["projection"] = map[string]any{
-				"kind": core.DigestProjectionIncomingSummary, "incomingCount": counts.IncomingCount, "urgentCount": counts.UrgentCount,
-			}
+			document.set("projection", orderedObject{
+				{"kind", core.DigestProjectionIncomingSummary}, {"incomingCount", counts.IncomingCount}, {"urgentCount", counts.UrgentCount},
+			})
 		}
 		records = append(records, document)
 	}
-	return map[string]any{
-		"identityId": id, "observedAtMs": page.ObservedAtMs, "throughSequence": page.ThroughSequence,
-		"retainedFromSequence": page.RetainedFromSequence, "legacySettledCount": page.LegacySettledCount,
-		"deliveredDigests": page.DeliveredDigests, "nextAfter": page.NextAfter, "checklists": records,
+	return orderedObject{
+		{"identityId", id}, {"observedAtMs", page.ObservedAtMs}, {"throughSequence", page.ThroughSequence},
+		{"retainedFromSequence", page.RetainedFromSequence}, {"legacySettledCount", page.LegacySettledCount},
+		{"deliveredDigests", page.DeliveredDigests}, {"nextAfter", page.NextAfter}, {"checklists", records},
 	}
 }
 
 func checklistPageDocument(q core.DigestChecklistQuery, page core.DigestChecklistPage) any {
 	items := make([]any, 0, len(page.Items))
 	if batch := page.SelectedChecklist; batch != nil && batch.Projection == core.DigestProjectionIncomingSummary && batch.Summary != nil {
-		return map[string]any{
-			"identityId": q.IdentityID, "checklistId": batch.ID, "projection": batch.Projection,
-			"incomingCount": batch.Summary.IncomingCount, "urgentCount": batch.Summary.UrgentCount,
-			"items": items, "total": batch.Summary.IncomingCount, "remaining": uint64(0), "nextAfter": nil,
+		return orderedObject{
+			{"identityId", q.IdentityID}, {"checklistId", batch.ID}, {"projection", batch.Projection},
+			{"incomingCount", batch.Summary.IncomingCount}, {"urgentCount", batch.Summary.UrgentCount},
+			{"items", items}, {"total", batch.Summary.IncomingCount}, {"remaining", uint64(0)}, {"nextAfter", nil},
 		}
 	}
 	for _, item := range page.Items {
@@ -248,30 +254,37 @@ func checklistPageDocument(q core.DigestChecklistQuery, page core.DigestChecklis
 	if len(items) != 0 && remaining > 0 {
 		next = &page.Items[len(items)-1].Sequence
 	}
-	return map[string]any{
-		"identityId": q.IdentityID, "checklistId": q.ChecklistID, "activeChecklist": checklistDocument(page.ActiveChecklist),
-		"items": items, "total": page.Total, "remaining": remaining, "nextAfter": next,
+	// Native digest.rs read() puts activeChecklist and nextAfter first.
+	return orderedObject{
+		{"activeChecklist", checklistDocument(page.ActiveChecklist)}, {"nextAfter", next},
+		{"identityId", q.IdentityID}, {"checklistId", q.ChecklistID},
+		{"items", items}, {"total", page.Total}, {"remaining", remaining},
 	}
 }
 
-func digestItemDocument(item core.DigestItem) map[string]any {
+// digestItemDocument follows native digest.rs read(): the arrival context
+// right after createdAtMs, then sender, replyCommand before inspectCommand.
+func digestItemDocument(item core.DigestItem) orderedObject {
 	id := string(item.RequestID)
-	doc := map[string]any{
-		"sequence": item.Sequence, "requestId": id, "kind": item.Kind, "source": item.Source, "createdAtMs": item.CreatedAtMs,
-		"sender":   map[string]any{"identityId": item.SenderID, "name": item.SenderName},
-		"fromUser": item.FromUser, "urgent": item.Urgent, "preview": digestPreview(item.Prompt),
+	doc := orderedObject{
+		{"sequence", item.Sequence}, {"requestId", id}, {"kind", item.Kind}, {"source", item.Source}, {"createdAtMs", item.CreatedAtMs},
 	}
 	if item.ContextTokensAtArrival != nil && item.ContextObservedAtMs != nil {
-		doc["contextTokensAtArrival"], doc["contextObservedAtMs"] = item.ContextTokensAtArrival, item.ContextObservedAtMs
+		doc.set("contextTokensAtArrival", item.ContextTokensAtArrival)
+		doc.set("contextObservedAtMs", item.ContextObservedAtMs)
 	}
+	doc.set("sender", orderedObject{{"identityId", item.SenderID}, {"name", item.SenderName}})
+	doc.set("fromUser", item.FromUser)
+	doc.set("urgent", item.Urgent)
+	doc.set("preview", digestPreview(item.Prompt))
 	if suffix, ok := strings.CutPrefix(id, "req_"); ok && core.ValidUUID(suffix) {
-		doc["inspectCommand"] = flavor.Binary + " result " + id + " --json"
 		if item.Source == core.DigestSourceIncoming && item.Reply != nil {
-			doc["replyCommand"] = output.ReplyCommand(id, string(item.Reply.Receipt))
+			doc.set("replyCommand", output.ReplyCommand(id, string(item.Reply.Receipt)))
 		}
+		doc.set("inspectCommand", flavor.Binary+" result "+id+" --json")
 	}
 	if item.Source == core.DigestSourceResult {
-		doc["resultPreview"] = digestPreview(item.Final.Response)
+		doc.set("resultPreview", digestPreview(item.Final.Response))
 	}
 	return doc
 }

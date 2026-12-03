@@ -110,7 +110,7 @@ func TestDigestChecklistReadKeepsSummaryCountsOnly(t *testing.T) {
 	}}}
 	query := core.DigestChecklistQuery{IdentityID: id, ChecklistID: &checklist, Limit: 1}
 	wire, err := json.Marshal(checklistPageDocument(query, page))
-	if err != nil || string(wire) != `{"checklistId":"772ea84a-0238-4e82-935c-be14058d0729","identityId":"633631ab-fe10-45b3-832b-c76c9d0a97d6","incomingCount":2,"items":[],"nextAfter":null,"projection":"incoming_summary","remaining":0,"total":2,"urgentCount":1}` {
+	if err != nil || string(wire) != `{"identityId":"633631ab-fe10-45b3-832b-c76c9d0a97d6","checklistId":"772ea84a-0238-4e82-935c-be14058d0729","projection":"incoming_summary","incomingCount":2,"urgentCount":1,"items":[],"total":2,"remaining":0,"nextAfter":null}` {
 		t.Fatalf("settled summary = %s, %v", wire, err)
 	}
 	page.SelectedChecklist = nil

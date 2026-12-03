@@ -48,7 +48,7 @@ func (s *requestSession) respondIdentityMetadataApply(ctx context.Context, raw j
 		return nil, &Fault{Code: "METADATA_CONFLICT",
 			Message: "Metadata expectations did not match current values; no changes were applied.", Current: result.Conflicts}
 	}
-	return map[string]any{"identityId": input.IdentityID, "changed": result.Changed}, nil
+	return orderedObject{{"identityId", input.IdentityID}, {"changed", result.Changed}}, nil
 }
 
 func (s *requestSession) respondIdentityRename(ctx context.Context, raw jsontext.Value, now uint64) (any, *Fault) {
@@ -73,7 +73,8 @@ func (s *requestSession) respondIdentityRename(ctx context.Context, raw jsontext
 func (s *requestSession) renameIdentity(ctx context.Context, id core.IdentityID, expected string,
 	next core.ValidatedName, now uint64,
 ) (any, *Fault) {
-	result := map[string]any{"outcome": "not-found", "identityId": id}
+	// Native api/identities.rs rename order: outcome, identityId, name, changed.
+	result := orderedObject{{"outcome", "not-found"}, {"identityId", id}}
 	err := s.store.Write(ctx, func(tx ports.StoreTx) error {
 		repo := tx.Identities()
 		current, err := repo.FindByID(id)
@@ -81,7 +82,8 @@ func (s *requestSession) renameIdentity(ctx context.Context, id core.IdentityID,
 			return err
 		}
 		if string(current.Name) != expected {
-			result["outcome"], result["name"] = "conflict", current.Name
+			result.set("outcome", "conflict")
+			result.set("name", current.Name)
 			return nil
 		}
 		renamed, err := storage.RenameIdentity(repo, *current, next, now)
@@ -91,7 +93,9 @@ func (s *requestSession) renameIdentity(ctx context.Context, id core.IdentityID,
 		if renamed == nil {
 			return errors.New("identity changed during rename")
 		}
-		result["outcome"], result["name"], result["changed"] = "applied", renamed.Name, renamed.Name != current.Name
+		result.set("outcome", "applied")
+		result.set("name", renamed.Name)
+		result.set("changed", renamed.Name != current.Name)
 		return nil
 	})
 	if errors.Is(err, storage.ErrIdentityNameTaken) {
