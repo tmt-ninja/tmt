@@ -91,27 +91,77 @@ func activateOfflineCLI(ctx context.Context, requested string, candidate localCL
 		return report, err
 	}
 	defer lock.Close()
-	if _, err := lib.Lstat("tmux-team"); !errors.Is(err, fs.ErrNotExist) {
-		if err == nil {
-			err = errors.New("Offline installation from the former layout is not yet ported.")
-		}
-		return report, err
-	}
 	current, err := readOfflineCLICurrent(root, releases, prefix.Name())
 	if err != nil {
 		return report, err
 	}
-	if err := offlineCLICommandLinks(bin, current != nil, false); err != nil {
+	selected := current
+	confirmFormer := func() error { return nil }
+	moving := false
+	if _, err := lib.Lstat("tmux-team"); err == nil {
+		if current != nil {
+			return report, errors.New("Offline installation with both current and former layouts is not yet ported.")
+		}
+		former, err := openNativeChildDirectory(lib, "tmux-team", 0)
+		if err != nil {
+			return report, err
+		}
+		defer former.Close()
+		formerDirectory, err := former.Open(".")
+		if err != nil {
+			return report, err
+		}
+		defer formerDirectory.Close()
+		if err := confirmNativeDirectory(formerDirectory, former.Name()); err != nil {
+			return report, err
+		}
+		// Keep the rollback namespace untouched, including its lock entry.
+		formerLock, err := lockNativeInstallation(formerDirectory, os.O_RDWR)
+		if errors.Is(err, fs.ErrNotExist) {
+			return report, errors.New("The former installation has no existing lock.")
+		}
+		if err != nil {
+			return report, err
+		}
+		defer formerLock.Close()
+		observed, err := readRetainedNativeInstallation(former.Name())
+		if err != nil {
+			return report, err
+		}
+		if observed == nil {
+			return report, errors.New("The former installation has no current release.")
+		}
+		selected = &observed.receipt
+		moving = true
+		confirmFormer = func() error {
+			if err := confirmNativeDirectory(formerDirectory, former.Name()); err != nil {
+				return err
+			}
+			live, err := readRetainedNativeInstallation(former.Name())
+			if err != nil {
+				return err
+			}
+			if !reflect.DeepEqual(observed, live) {
+				return errNativeReleaseChanged
+			}
+			return nil
+		}
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return report, err
+	}
+	if err := offlineCLICommandLinks(bin, current != nil, moving, false); err != nil {
 		return report, err
 	}
 	var currentState *release.NativeInstalledVersion
 	var retention nativeReleaseRetention
-	if current != nil {
-		state, err := current.state()
+	if selected != nil {
+		state, err := selected.state()
 		if err != nil {
 			return report, err
 		}
 		currentState = &state
+	}
+	if current != nil {
 		retention = nativeReleaseRetention{previous: current.ReleaseID, verify: func(dir *os.File, id string) error {
 			receipt, err := readNativeInstallReceipt(dir, prefix.Name(), id)
 			if err != nil {
@@ -127,18 +177,18 @@ func activateOfflineCLI(ctx context.Context, requested string, candidate localCL
 	if err != nil {
 		return report, err
 	}
-	if current != nil && (current.Target != candidate.target || current.Version == candidate.version &&
-		(current.Archive != candidate.name || current.ArchiveSHA256 != candidate.digest || !equalNativePayload(*current, candidate.files))) {
+	if selected != nil && (selected.Target != candidate.target || selected.Version == candidate.version &&
+		(selected.Archive != candidate.name || selected.ArchiveSHA256 != candidate.digest || !equalNativePayload(*selected, candidate.files))) {
 		return report, errors.New("Installed target or equal-version artifact integrity does not match.")
 	}
 	report = OfflineCLIInstallation{Executable: filepath.Join(bin.Name(), "tmt"), Version: candidate.version}
 	finalize := func() error {
-		if err := offlineCLICommandLinks(bin, true, false); err != nil {
+		if err := offlineCLICommandLinks(bin, true, moving, false); err != nil {
 			return err
 		}
-		return offlineCLICommandLinks(bin, true, true)
+		return offlineCLICommandLinks(bin, true, moving, true)
 	}
-	if currentState != nil && next == *currentState {
+	if current != nil && next == *currentState {
 		if err := ctx.Err(); err != nil {
 			return report, err
 		}
@@ -157,7 +207,10 @@ func activateOfflineCLI(ctx context.Context, requested string, candidate localCL
 		if !reflect.DeepEqual(current, observed) {
 			return errNativeReleaseChanged
 		}
-		return offlineCLICommandLinks(bin, current != nil, false)
+		if err := confirmFormer(); err != nil {
+			return err
+		}
+		return offlineCLICommandLinks(bin, current != nil, moving, false)
 	}
 	result, err := publishNativePayloadWithReceipt(ctx, root, directory, next, candidate.files, candidate.executable,
 		func(id string) (nativeInstallReceipt, error) {
@@ -207,9 +260,12 @@ func readOfflineCLICurrent(root, releases *os.Root, prefix string) (*nativeInsta
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, nil
 	}
+	if err != nil {
+		return nil, err
+	}
 	id := filepath.Base(target)
-	if err != nil || !core.ValidUUID(id) || target != filepath.Join("releases", id) {
-		return nil, errors.New("Invalid native current release pointer.")
+	if !core.ValidUUID(id) || target != filepath.Join("releases", id) {
+		return nil, errors.New("Native current pointer is not an owned release.")
 	}
 	active, err := openNativeChildDirectory(releases, id, 0)
 	if err != nil {
@@ -231,7 +287,7 @@ func readOfflineCLICurrent(root, releases *os.Root, prefix string) (*nativeInsta
 	return &receipt, nil
 }
 
-func offlineCLICommandLinks(bin *os.Root, hasCurrent, repair bool) error {
+func offlineCLICommandLinks(bin *os.Root, hasCurrent, moving, repair bool) error {
 	target := nativeManagedLinkTarget()
 	for _, name := range []string{"tmt", "tmux-team"} {
 		link, err := bin.Readlink(name)
@@ -247,6 +303,12 @@ func offlineCLICommandLinks(bin *os.Root, hasCurrent, repair bool) error {
 				}
 			}
 		case err == nil && hasCurrent && link == target:
+		case err == nil && moving && link == nativeFormerLinkTarget():
+			if repair {
+				if err := retargetNativeMoveLink(bin, name); err != nil {
+					return err
+				}
+			}
 		default:
 			return fmt.Errorf("Refusing to replace %s. Remove it using its original package manager or choose another prefix.",
 				filepath.Join(bin.Name(), name))

@@ -73,7 +73,7 @@ func TestOfflineCLIActivationMatchesNative(t *testing.T) {
 				}
 				return result
 			}
-			invoke := func(archive, manifest string, pin, unpin bool) (OfflineCLIInstallation, error) {
+			invokeAt := func(prefix, archive, manifest string, pin, unpin bool) (OfflineCLIInstallation, error) {
 				args := []string{"__native-install", "--product", "cli", "--archive", archive, "--manifest", manifest,
 					"--prefix", prefix, "--channel", "stable", "--json"}
 				if pin {
@@ -95,6 +95,9 @@ func TestOfflineCLIActivationMatchesNative(t *testing.T) {
 					t.Fatalf("%s installer JSON = %q, want %s (%v)", implementation, result.Stdout, want, err)
 				}
 				return report, nil
+			}
+			invoke := func(archive, manifest string, pin, unpin bool) (OfflineCLIInstallation, error) {
+				return invokeAt(prefix, archive, manifest, pin, unpin)
 			}
 			receipt := func() (string, map[string]any) {
 				t.Helper()
@@ -194,6 +197,114 @@ func TestOfflineCLIActivationMatchesNative(t *testing.T) {
 				goStates = states
 			} else if !reflect.DeepEqual(goStates, states) {
 				t.Fatalf("receipts differ:\nGo: %v\nRust: %v", goStates, states)
+			}
+			for _, tc := range []struct{ name, refusal string }{
+				{"same-version", ""},
+				{"newer", ""},
+				{"former-lock", "Cannot acquire publication lock"},
+				{"new-lock", "Cannot acquire publication lock"},
+				{"foreign-link", "Refusing to replace"},
+				{"malformed-current", "Native current pointer is not an owned release."},
+				{"missing-former-lock", "The former installation has no existing lock."},
+			} {
+				if tc.name == "missing-former-lock" && implementation == "native" {
+					// Native creates the absent lock. The Go move preserves the rollback namespace.
+					continue
+				}
+				t.Run("first-move/"+tc.name, func(t *testing.T) {
+					prefix := filepath.Join(world, implementation+"-"+tc.name)
+					if report, err := invokeAt(prefix, baseArchive, baseManifest, false, false); err != nil || !report.Changed {
+						t.Fatalf("seed former fixture: %+v (%v)", report, err)
+					}
+					current := filepath.Join(prefix, "lib", "tmt")
+					former := filepath.Join(prefix, "lib", "tmux-team")
+					if err := os.Rename(current, former); err != nil {
+						t.Fatal(err)
+					}
+					for _, name := range []string{"tmt", "tmux-team"} {
+						link := filepath.Join(prefix, "bin", name)
+						if err := os.Remove(link); err != nil {
+							t.Fatal(err)
+						}
+						linkTarget := nativeFormerLinkTarget()
+						if tc.name == "foreign-link" && name == "tmux-team" {
+							linkTarget = "../foreign"
+						}
+						if err := os.Symlink(linkTarget, link); err != nil {
+							t.Fatal(err)
+						}
+					}
+					var malformed string
+					switch tc.name {
+					case "missing-former-lock":
+						if err := os.Remove(filepath.Join(former, "install.lock")); err != nil {
+							t.Fatal(err)
+						}
+					case "former-lock", "new-lock":
+						held := former
+						if tc.name == "new-lock" {
+							held = current
+							if err := os.MkdirAll(filepath.Join(held, "releases"), 0700); err != nil {
+								t.Fatal(err)
+							}
+						}
+						dir, lock, err := lockNativeNamespace(held)
+						if err != nil {
+							t.Fatal(err)
+						}
+						defer dir.Close()
+						defer lock.Close()
+					case "malformed-current":
+						if err := os.MkdirAll(filepath.Join(current, "releases"), 0700); err != nil {
+							t.Fatal(err)
+						}
+						malformed = "releases/not-owned"
+						if err := os.Symlink(malformed, filepath.Join(current, "current")); err != nil {
+							t.Fatal(err)
+						}
+					}
+					beforeFormer := snapshotExtensionPrefix(t, former)
+					beforeLinks := snapshotExtensionPrefix(t, filepath.Join(prefix, "bin"))
+					archive, manifest, version := baseArchive, baseManifest, "1.2.3"
+					if tc.name == "newer" {
+						archive, manifest, version = newArchive, newManifest, "1.2.4"
+					}
+					report, err := invokeAt(prefix, archive, manifest, false, false)
+					if after := snapshotExtensionPrefix(t, former); !reflect.DeepEqual(beforeFormer, after) {
+						t.Fatal("former installation inventory, bytes, modes or links changed")
+					}
+					published, readErr := os.Readlink(filepath.Join(current, "current"))
+					if tc.refusal != "" {
+						if err == nil || !strings.Contains(err.Error(), tc.refusal) {
+							t.Fatalf("unsafe first move = %+v (%v), want %q", report, err, tc.refusal)
+						}
+						if malformed == "" && !os.IsNotExist(readErr) || malformed != "" && (readErr != nil || published != malformed) {
+							t.Fatalf("refused first move changed the current pointer: %q (%v)", published, readErr)
+						}
+						if after := snapshotExtensionPrefix(t, filepath.Join(prefix, "bin")); !reflect.DeepEqual(beforeLinks, after) {
+							t.Fatal("refused first move changed command links")
+						}
+						return
+					}
+					if err != nil || !report.Changed || report.Version != version || readErr != nil {
+						t.Fatalf("first move = %+v (%v), current = %q (%v)", report, err, published, readErr)
+					}
+					for _, name := range []string{"tmt", "tmux-team"} {
+						target, err := os.Readlink(filepath.Join(prefix, "bin", name))
+						if err != nil || target != nativeManagedLinkTarget() {
+							t.Fatalf("moved link %s = %q (%v)", name, target, err)
+						}
+					}
+					body, err := os.ReadFile(filepath.Join(current, published, nativeReceiptName))
+					if err != nil {
+						t.Fatal(err)
+					}
+					var got nativeInstallReceipt
+					if err := json.Unmarshal(body, &got); err != nil || got.Version != version || string(got.Source) != `"local-archive"` ||
+						got.Prefix != prefix || got.ReleaseID != filepath.Base(published) {
+						t.Fatalf("moved receipt %q (%v)", body, err)
+					}
+				})
 			}
 		})
 	}
