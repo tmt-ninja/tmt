@@ -20,7 +20,6 @@ pub fn drain_retired(
     _config: &Config,
     _now_ms: i64,
 ) -> Result<Vec<SquadError>, SquadError> {
-    ready(core)?;
     let page = core.api(
         "identityHooks.pending",
         json!({"consumer": CONSUMER, "limit": 16}),

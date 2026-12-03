@@ -353,7 +353,6 @@ fn the_operation_id_is_a_stable_version_8_uuid_over_the_four_identities() {
         operation_id(ROOM, "w1", "l1", 6),
         // Fields never run together: moving a character between two of them changes the id.
         operation_id(ROOM, "w", "1l1", 5),
-        tmt_ops::cron::operation_id(ROOM, "w1", 5),
     ] {
         assert_ne!(id, other);
     }

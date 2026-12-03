@@ -24,8 +24,7 @@ board-only home/meter/`usage.*` data.
   `tmt-extension-state` Document lock serializes runtime writers: the byte check and the
   atomic replacement run under it, a busy file is refused after five seconds, and a
   no-op edit takes no lock. Publication remains bounded to 1 MiB, and no backups are
-  created. Every named `Config::set_*`/`remove_*` edit uses this owner. The migration
-  cutover guard stays separate.
+  created. Every named `Config::set_*`/`remove_*` edit uses this owner.
 - Source-bearing readers (`config::sourced`) carry provenance; presentation never
   inspects TOML or resolves values. `config::duration` converts UTF-8-safe whole-unit
   suffixes for provider, refresh and reminder timing; callers keep their own units,
@@ -80,18 +79,16 @@ No separate migration flag or history cache is stored.
 `paths` resolves the config path once per invocation, shared by Core clones and board
 workers, and the state root on each use. Core supplies both roots through public
 `config show` and `storage.root`; Ops never discovers Core paths itself. Ops reads no
-former Squad path: a leftover `squad.toml`, `<dataRoot>/squad/`, `*.migrated-*` backup or
-`.ops-paths*` marker stays untouched and ignored.
+former Squad path or earlier import: a leftover `squad.toml`, `<dataRoot>/squad/`,
+`*.migrated-*` backup, `.ops-paths*` marker or `<dataRoot>/ops/cron/` file stays untouched and
+ignored.
 
-| Path                                                                                                               | Owner                                                                   |
-| ------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------- |
-| `ops.toml`, `.ops.toml.tmt-staging`                                                                                | Config/CAS writer (shared Document).                                    |
-| `<dataRoot>/ops/ops.db` (+ SQLite `-wal`/`-shm`)                                                                   | Cron and checklist [documents](data-and-state.md#ops-state-database).   |
-| `<dataRoot>/ops/cron/{clock.json,clock.lock,clock.tmp}`                                                            | Clock lease, stable lock and staging.                                   |
-| `<dataRoot>/ops/cron/jobs.json.migrated-<date>`, `<dataRoot>/ops/checklist/<room-uuid>/items.json.migrated-<date>` | Previous release's documents after import; kept, never read or deleted. |
-| `<dataRoot>/ops/cron/jobs-conflict-<timestamp>-<n>.json`                                                           | Private conflict export; named in one-time notices.                     |
-| `$XDG_CACHE_HOME/tmt-ops/{fields,staleness,back}`                                                                  | Disposable observations and navigation.                                 |
-| `ops.tmux.conf`, tmux-config `.tmt-ops-backup-*` / staging                                                         | Consented hotkey owner; former `squad.tmux.conf` is retained.           |
+| Path                                                       | Owner                                                                         |
+| ---------------------------------------------------------- | ----------------------------------------------------------------------------- |
+| `ops.toml`, `.ops.toml.tmt-staging`                        | Config/CAS writer (shared Document).                                          |
+| `<dataRoot>/ops/ops.db` (+ SQLite `-wal`/`-shm`)           | Checklist and Digest owner [documents](data-and-state.md#ops-state-database). |
+| `$XDG_CACHE_HOME/tmt-ops/{fields,staleness,back}`          | Disposable observations and navigation.                                       |
+| `ops.tmux.conf`, tmux-config `.tmt-ops-backup-*` / staging | Consented hotkey owner; former `squad.tmux.conf` is retained.                 |
 
 A board that read the config before the file was moved away fails its normal byte CAS
 instead of recreating it. Nothing stops, switches or relaunches a former board: the Squad

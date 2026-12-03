@@ -233,12 +233,10 @@ impl Document {
     }
 }
 
-fn slot(root: &Path) -> Slot {
+fn slot() -> Slot {
     Slot {
         kind: "digest-owner",
         key: String::new(),
-        // No earlier release stored a Digest owner, so this legacy name is one nothing creates.
-        legacy: root.join("digest-owner.json"),
         limit: LIMIT,
     }
 }
@@ -267,8 +265,8 @@ fn decode_bytes(bytes: Option<&[u8]>) -> Result<Document, SquadError> {
 
 /// The current document; an absent store reads as no owner and no cards, creating nothing.
 pub(crate) fn read_at(root: &Path) -> Result<Document, SquadError> {
-    let slot = slot(root);
-    match Database::open_existing(root, &slot.legacy).map_err(refused)? {
+    let slot = slot();
+    match Database::open_existing(root).map_err(refused)? {
         None => Ok(Document::default()),
         Some(mut database) => database.read(&slot, decode_bytes).map_err(failed),
     }
@@ -282,7 +280,7 @@ fn update<T>(
     root: &Path,
     change: impl FnOnce(&mut Document) -> Result<T, SquadError>,
 ) -> Result<(Document, T), SquadError> {
-    let slot = slot(root);
+    let slot = slot();
     let mut database = Database::open(root).map_err(refused)?;
     database
         .update(
