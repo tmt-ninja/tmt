@@ -2679,11 +2679,59 @@ fn check_oracle_part(part: usize) {
     let selected: Vec<_> = partition_ranges()
         .into_iter()
         .filter(|(owner, _)| *owner == part)
-        .flat_map(|(_, range)| frames[range].iter().cloned())
+        // Temporary (#7189): frames appended after the recording have no recorded slice yet.
+        .flat_map(|(_, range)| {
+            frames[range.start.min(frames.len())..range.end.min(frames.len())]
+                .iter()
+                .cloned()
+        })
         .collect();
     let expected = json!({"styles": expected["styles"], "frames": selected});
     let actual = resolved_frames(&captured);
     let expected = resolved_frames(&expected);
+    // Temporary CI evidence for #6079 and #7189: appended scenes are printed whole first.
+    for (index, after) in actual.iter().enumerate().skip(expected.len()) {
+        eprintln!(
+            "HOME_DECODED {}",
+            json!({
+                "part": part, "index": index, "state": after["state"], "look": after["look"],
+                "width": after["width"], "height": after["height"],
+                "changes": {"added": after["lines"]},
+            })
+        );
+    }
+    // Temporary CI evidence for #6079. Export only decoded differences, then
+    // let the existing parity check fail as usual. This never writes a fixture.
+    for (index, (after, before)) in actual.iter().zip(&expected).enumerate() {
+        if after == before {
+            continue;
+        }
+        let mut changes = serde_json::Map::new();
+        for (field, old) in before.as_object().expect("frame object") {
+            let new = &after[field];
+            if old == new {
+                continue;
+            }
+            let change = if let (Some(old), Some(new)) = (old.as_array(), new.as_array()) {
+                json!(
+                    (0..old.len().max(new.len()))
+                        .filter(|index| old.get(*index) != new.get(*index))
+                        .map(|index| json!([index, old.get(index), new.get(index)]))
+                        .collect::<Vec<_>>()
+                )
+            } else {
+                json!([old, new])
+            };
+            changes.insert(field.clone(), change);
+        }
+        eprintln!(
+            "HOME_DECODED {}",
+            json!({
+                "part": part, "index": index, "state": before["state"], "look": before["look"],
+                "width": before["width"], "height": before["height"], "changes": changes,
+            })
+        );
+    }
     assert_eq!(
         actual.len(),
         expected.len(),
