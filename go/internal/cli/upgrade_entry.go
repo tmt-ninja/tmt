@@ -7,11 +7,14 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/exthooks"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/install"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/interrupt"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
@@ -95,6 +98,7 @@ func (app application) runUpgrade(ctx context.Context, invocation invocation, st
 			return 0
 		}
 		report.recordCompleteUpgrade(finishCompleteExtensionUpgrade(ctx, runner, env, current.Executable(), current.Prefix(), plan, consent, stdout, stderr, invocation.json))
+		report.retiredSquadHint = retiredSquadUpgradeHint(current.Prefix())
 		return publish(stdout, stderr, report, invocation.json)
 	}
 
@@ -139,6 +143,7 @@ func (app application) runUpgrade(ctx context.Context, invocation invocation, st
 			if !result.Interrupted && !current.RequiresLayoutMove() {
 				report.formerPrefixHint = install.NativeFormerPrefixHint(active)
 			}
+			report.retiredSquadHint = retiredSquadUpgradeHint(current.Prefix())
 		}
 		return publish(stdout, stderr, report, invocation.json)
 	}
@@ -176,6 +181,34 @@ func (app application) runUpgrade(ctx context.Context, invocation invocation, st
 		return publish(stdout, stderr, report, invocation.json)
 	}
 	return finish(progress, activation.ActiveExecutable)
+}
+
+// The former installation is reported from directory entries alone. Its files,
+// executables and symlink targets are never opened.
+func retiredSquadUpgradeHint(prefix string) string {
+	retired := filepath.Join(prefix, "lib", "tmt-squad")
+	if _, err := os.Lstat(retired); err != nil {
+		return ""
+	}
+	note := fmt.Sprintf("Squad at %s is left as it is: TMT no longer upgrades it, replaces it with Ops or switches its board.", retired)
+	if _, err := os.Lstat(filepath.Join(prefix, "bin", "tmt-ops")); err != nil {
+		note += " Install Ops with: tmt extension install ops --yes."
+	}
+	note += " Ops moves your Squad config and data on first use; a running former board defers that until it exits."
+	if root, failure := adapterRoot(); failure == nil {
+		consents, err := exthooks.List(root)
+		if err == nil && slices.ContainsFunc(consents, func(consent exthooks.Consent) bool { return consent.Name == "squad" }) {
+			note += " Withdraw its hook consent with: tmt extension hooks disable squad."
+		}
+	}
+	var leftovers []string
+	for _, command := range []string{"tmt-squad", "tmt-sq"} {
+		path := filepath.Join(prefix, "bin", command)
+		if _, err := os.Lstat(path); err == nil {
+			leftovers = append(leftovers, path)
+		}
+	}
+	return note + " Remove " + strings.Join(append(leftovers, retired), ", ") + " by hand when you no longer need them."
 }
 
 func (app application) preparePublicCompleteUpgrade(ctx context.Context, prefix string, pinned bool) (*completeExtensionUpgradePlan, *output.Failure) {

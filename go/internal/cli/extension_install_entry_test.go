@@ -35,6 +35,43 @@ func blockPublishedExtensionTransportForTests() {
 	}
 }
 
+func TestRetiredSquadIsNotASelectableExtension(t *testing.T) {
+	if flavor.Trial {
+		t.Skip("the trial refuses install and upgrade before product resolution")
+	}
+	native := os.Getenv("TMT_GO_PARITY_NATIVE")
+	if native == "" {
+		t.Skip("main Rust executable not configured")
+	}
+	world := t.TempDir()
+	prefix := filepath.Join(world, "absent-prefix")
+	env := []string{
+		"HOME=" + filepath.Join(world, "home"), "XDG_CONFIG_HOME=" + filepath.Join(world, "xdg"),
+		"TMT_HOME=" + filepath.Join(world, "native"), "TMT_GO_HOME=" + filepath.Join(world, "go"),
+		"PATH=" + clitest.ToolPath, "HTTP_PROXY=http://127.0.0.1:1", "HTTPS_PROXY=http://127.0.0.1:1",
+	}
+	for _, verb := range []string{"install", "upgrade", "rm"} {
+		t.Run(verb, func(t *testing.T) {
+			args := []string{"extension", verb, "squad", "--prefix", prefix, "--yes", "--json"}
+			result, err := clitest.RunSpec(t.Context(), ports.ProcessSpec{
+				Path: native, Args: args, Dir: world, Env: env, Timeout: 8 * time.Second, MaxOut: 16_384,
+			})
+			if err != nil || result.ExitCode != 1 || len(result.Stderr) != 0 || result.Truncated ||
+				!strings.Contains(string(result.Stdout), `"code":"EXTENSION_UNKNOWN"`) {
+				t.Fatalf("native Squad %s = %+v (%v), stdout %s", verb, result, err, result.Stdout)
+			}
+			var stdout, stderr bytes.Buffer
+			status := (application{}).run(t.Context(), args, &stdout, &stderr)
+			if status != result.ExitCode || stderr.Len() != 0 || !bytes.Equal(stdout.Bytes(), result.Stdout) {
+				t.Fatalf("Go Squad %s = %d %q %q, native %q", verb, status, &stdout, &stderr, result.Stdout)
+			}
+			if _, err := os.Lstat(prefix); !os.IsNotExist(err) {
+				t.Fatalf("%s accessed the absent prefix: %v", verb, err)
+			}
+		})
+	}
+}
+
 func TestFreshLocalExtensionInstallRequiresConsentBeforeAcquisition(t *testing.T) {
 	if flavor.Trial {
 		t.Skip("the trial has its own unconditional installation refusal test")

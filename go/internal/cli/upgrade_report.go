@@ -28,6 +28,7 @@ type upgradeReport struct {
 	databaseRename     *upgradeRenameReport
 	databaseCompaction *upgradeCompactionReport
 	formerPrefixHint   string
+	retiredSquadHint   string
 	extensions         []json.RawMessage
 	providers          []json.RawMessage
 	failure            *upgradeFailure
@@ -149,6 +150,32 @@ func (r upgradeReport) status() string {
 	}
 }
 
+type upgradeReportSelection struct {
+	Channel       release.NativeChannel `json:"channel"`
+	PinnedVersion *string               `json:"pinnedVersion"`
+	Pinned        bool                  `json:"pinned"`
+	SkippedPinned bool                  `json:"skippedPinned"`
+}
+
+// The optional upgrade notices follow the native report's order.
+type upgradeReportDocument struct {
+	Executable string `json:"executable,omitempty"`
+	Version    string `json:"version,omitempty"`
+	Changed    bool   `json:"changed"`
+	*upgradeReportSelection
+	ProviderSetup             []json.RawMessage                `json:"providerSetup"`
+	Skills                    *upgradeSkillsReport             `json:"skills"`
+	Integrations              []install.IntegrationRefreshRow  `json:"integrations"`
+	IntegrationRefreshWarning *install.IntegrationRefreshError `json:"integrationRefreshWarning"`
+	PathWarning               *string                          `json:"pathWarning"`
+	Error                     *upgradeFailure                  `json:"error,omitempty"`
+	Products                  []any                            `json:"products"`
+	FormerPrefixHint          string                           `json:"formerPrefixHint,omitempty"`
+	RetiredSquadHint          string                           `json:"retiredSquadHint,omitempty"`
+	DatabaseRename            *upgradeRenameReport             `json:"databaseRename,omitempty"`
+	DatabaseCompaction        *upgradeCompactionReport         `json:"databaseCompaction,omitempty"`
+}
+
 func (r upgradeReport) JSON() any {
 	product := map[string]any{"product": "cli", "status": r.status(), "version": nil, "error": r.failure, "skills": r.skills}
 	products := []any{product}
@@ -159,38 +186,29 @@ func (r upgradeReport) JSON() any {
 	if providers == nil {
 		providers = []json.RawMessage{}
 	}
-	doc := map[string]any{
-		"changed": r.changed, "providerSetup": providers, "skills": r.skills,
-		"integrations": nil, "integrationRefreshWarning": nil,
-		"pathWarning": r.pathWarning(), "products": products,
+	doc := upgradeReportDocument{
+		Changed: r.changed, ProviderSetup: providers, Skills: r.skills,
+		PathWarning: r.pathWarning(), Error: r.failure, Products: products,
+		FormerPrefixHint: r.formerPrefixHint, RetiredSquadHint: r.retiredSquadHint,
+		DatabaseRename: r.databaseRename, DatabaseCompaction: r.databaseCompaction,
 	}
 	if r.integrations != nil {
-		doc["integrations"] = r.integrations.Integrations
-		doc["integrationRefreshWarning"] = r.integrations.Error
+		doc.Integrations = r.integrations.Integrations
+		doc.IntegrationRefreshWarning = r.integrations.Error
 	}
 	if r.launcher != "" {
 		var pin *string
 		if r.state.PinnedVersion != "" {
 			pin = &r.state.PinnedVersion
 		}
-		doc["executable"], doc["version"], doc["channel"] = r.launcher, r.state.Version, r.state.Channel
-		doc["pinnedVersion"], doc["pinned"], doc["skippedPinned"] = pin, pin != nil, r.skippedPinned
+		doc.Executable, doc.Version = r.launcher, r.state.Version
+		doc.upgradeReportSelection = &upgradeReportSelection{
+			Channel: r.state.Channel, PinnedVersion: pin, Pinned: pin != nil, SkippedPinned: r.skippedPinned,
+		}
 		product["version"] = r.state.Version
 	}
 	if r.changed {
 		product["releaseUrl"] = r.releaseURL()
-	}
-	if r.databaseRename != nil {
-		doc["databaseRename"] = r.databaseRename
-	}
-	if r.databaseCompaction != nil {
-		doc["databaseCompaction"] = r.databaseCompaction
-	}
-	if r.formerPrefixHint != "" {
-		doc["formerPrefixHint"] = r.formerPrefixHint
-	}
-	if r.failure != nil {
-		doc["error"] = r.failure
 	}
 	return doc
 }
@@ -296,7 +314,7 @@ func (r upgradeReport) Human(w io.Writer) error {
 	}
 	hints := []string{r.databaseRename.hint()}
 	hints = append(hints, upgradeIntegrationHints(r.integrations)...)
-	hints = append(hints, r.databaseCompaction.hint(), r.formerPrefixHint)
+	hints = append(hints, r.formerPrefixHint, r.retiredSquadHint, r.databaseCompaction.hint())
 	hints = slices.DeleteFunc(hints, func(hint string) bool { return hint == "" })
 	if r.changed || len(hints) != 0 {
 		if _, err := fmt.Fprintln(w, terminal.Paint(clistyle.TokenTitle, "Next:")); err != nil {

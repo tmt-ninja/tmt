@@ -2875,10 +2875,12 @@ remove or keep (lead final gap review).
   backup policy. Paired `TestExtensionExplicitSkillsUsesOwnedPublisher` and
   `TestExtensionUpgradeRefreshesOnlyOwnedSkills` pin replacement, the exact
   source, nested external bytes, replay, and the cross-owner refusal.
-- [ ] `CLI-41e`. Retired Squad extension inventory and command removal.
-  Match native `require_installable`'s frozen refusal for install/upgrade,
-  `listing_with_guidance` for retained installs, and explicit `extension rm`
-  for verified commands and owned skills. Keep releases and data.
+- [x] `CLI-41e`. Native #3859 removed Squad from the product table, so the
+  former frozen product, listing and explicit removal scope is superseded.
+  `TestRetiredSquadIsNotASelectableExtension` pairs the current native and Go
+  install, upgrade and rm refusals byte for byte. Bulk upgrade excludes
+  Squad from discovery and product rows. Its surviving advisory is covered
+  by CLI-48h.
 - [ ] `CLI-42` Compose driver approval, removal and registry verification for `driver ls` and host routing.
   Read-only `driver ls` inventories recorded host and runtime approvals and
   checks the fixed path and digest. Native `driver_command.rs::list_approved`
@@ -3299,11 +3301,15 @@ remove or keep (lead final gap review).
   Reuse the explicit install's verified former-name retirement; native
   `skill_installation/refresh.rs` calls `retired::replace` and preserves
   foreign or changed entries.
-- [ ] `CLI-48h`. Post-upgrade compatibility reporting. Port the verified
-  legacy pane-option cutover from `native_upgrade_command/rename.rs` and
-  the native picker, retained former prefix and retired Squad notices.
-  Reuse the retired Squad reader from CLI-41e. Use private sockets and
-  fake prefixes, and preserve the upgrade result.
+- [ ] `CLI-48h`. Post-upgrade compatibility reporting. The retired Squad
+  notice uses native `native_upgrade_command.rs::finish` and
+  `extension_install_command/skills.rs::retired_squad_note`. The pinned
+  private Go/Rust upgrade pair verifies omission and exact JSON and Next
+  text for a dangling leftover and command. The former-prefix notice
+  precedes the Squad notice, and both precede the compaction advice.
+  Remaining: verified legacy pane-option cutover from
+  `native_upgrade_command/rename.rs` and the native picker advisory. Use
+  private sockets and fake prefixes, and preserve the upgrade result.
 - [ ] `CLI-48i`. Managed global-root cutover from `ConfigPaths`.
   Coordinate native `discover_with_move_report` and ordinary fallback with
   the home owner before admitting former data roots. Existing SQLite
@@ -3321,9 +3327,8 @@ remove or keep (lead final gap review).
   `formerPrefixHint` text and omission. Native gates the named hint on
   `after_upgrade && ran_from_moved_prefix` and orders it after `pickerHint`
   and before `retiredSquadHint`. Go also gates on a completed upgrade from
-  the moved layout, emits the key in its map's sorted JSON order, and appends
-  the human hint to Next after database compaction. Whole-report placement
-  remains under CLI-48h.
+  the moved layout. The CLI-48h report places it before the retired Squad
+  hint and compaction; the picker advisory remains open.
   `TestNativeManagedInstallationRequiresActiveVerifiedGoBytes/former_layout_retirement`
   pairs protocol 3 on private fake homes and prefixes. For hint parity,
   compile a Rust peer linked to the native build’s `tmt_adapters` rlib

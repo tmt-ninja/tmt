@@ -31,17 +31,117 @@ import (
 
 func TestUpgradeReportIncludesRetainedFormerPrefixHint(t *testing.T) {
 	hint := "The previous installation at /private/example could not be removed. Remove it by hand when you no longer need to roll back."
-	report := upgradeReport{state: release.NativeInstalledVersion{Version: "1.2.3"}, formerPrefixHint: hint}
-	if got := report.JSON().(map[string]any)["formerPrefixHint"]; got != hint {
-		t.Fatalf("upgrade JSON formerPrefixHint = %v", got)
+	squad := "Retired Squad advice."
+	report := upgradeReport{state: release.NativeInstalledVersion{Version: "1.2.3"}, formerPrefixHint: hint,
+		retiredSquadHint: squad, databaseCompaction: &upgradeCompactionReport{Status: "in-use"}}
+	body, err := json.Marshal(report.JSON())
+	if err != nil {
+		t.Fatal(err)
+	}
+	wire := string(body)
+	formerIndex := strings.Index(wire, `"formerPrefixHint":`)
+	squadIndex := strings.Index(wire, `"retiredSquadHint":`)
+	compactionIndex := strings.Index(wire, `"databaseCompaction":`)
+	if formerIndex < 0 || squadIndex <= formerIndex || compactionIndex <= squadIndex {
+		t.Fatalf("upgrade notice order = %s", wire)
 	}
 	var human bytes.Buffer
-	if err := report.Human(&human); err != nil || !strings.Contains(human.String(), "\nNext:\n  "+hint+"\n") {
+	if err := report.Human(&human); err != nil || !strings.Contains(human.String(), "\nNext:\n  "+hint+"\n  "+squad+"\n  "+report.databaseCompaction.hint()+"\n") {
 		t.Fatalf("upgrade human former prefix hint = %q (%v)", &human, err)
 	}
 	report.formerPrefixHint = ""
-	if _, exists := report.JSON().(map[string]any)["formerPrefixHint"]; exists {
+	body, err = json.Marshal(report.JSON())
+	if err != nil || bytes.Contains(body, []byte(`"formerPrefixHint":`)) {
 		t.Fatal("upgrade JSON emitted an absent former prefix hint")
+	}
+}
+
+func TestPinnedUpgradeRetiredSquadHintMatchesNative(t *testing.T) {
+	if !flavor.NativeCompatible || flavor.Trial {
+		t.Skip("requires the merged-compatible installation layout")
+	}
+	native := os.Getenv("TMT_GO_PARITY_NATIVE")
+	if native == "" {
+		t.Skip("main Rust executable not configured")
+	}
+	oracle, err := os.ReadFile(native)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var nativeHint, nativeHuman string
+	for _, binary := range []struct {
+		name  string
+		bytes []byte
+	}{{"Rust", oracle}, {"Go", buildExtensionPlanCore(t)}} {
+		t.Run(binary.name, func(t *testing.T) {
+			world, err := filepath.EvalSymlinks(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			prefix := filepath.Join(world, "prefix")
+			launcher := writeExtensionPlanRelease(t, prefix, "cli", "tmt", "1.2.3-alpha.4", binary.bytes)
+			env := []string{
+				"HOME=" + filepath.Join(world, "home"), "XDG_CONFIG_HOME=" + filepath.Join(world, "xdg"),
+				"TMT_HOME=" + filepath.Join(world, "native"), "TMT_GO_HOME=" + filepath.Join(world, "go"),
+				"PATH=" + filepath.Dir(launcher) + ":" + clitest.ToolPath, "NO_COLOR=1", "LC_ALL=C",
+				"HTTP_PROXY=http://127.0.0.1:1", "HTTPS_PROXY=http://127.0.0.1:1",
+			}
+			run := func(args ...string) string {
+				t.Helper()
+				result, err := clitest.RunSpec(t.Context(), ports.ProcessSpec{
+					Path: launcher, Args: args, Dir: world, Env: env, Timeout: 15 * time.Second, MaxOut: 128 << 10,
+				})
+				if err != nil || result.ExitCode != 0 || result.Truncated || len(result.Stderr) != 0 {
+					t.Fatalf("pinned upgrade = %d (%v), stdout %q, stderr %q", result.ExitCode, err, result.Stdout, result.Stderr)
+				}
+				return string(result.Stdout)
+			}
+			readHint := func() string {
+				t.Helper()
+				raw := run("upgrade", "--json")
+				var doc struct {
+					SkippedPinned    bool
+					RetiredSquadHint string
+				}
+				if err := json.Unmarshal([]byte(raw), &doc); err != nil || !doc.SkippedPinned {
+					t.Fatalf("expected a pinned upgrade, got %s: %v", raw, err)
+				}
+				return doc.RetiredSquadHint
+			}
+			if hint := readHint(); hint != "" {
+				t.Fatalf("unexpected absent-Squad hint: %q", hint)
+			}
+			leftover := filepath.Join(prefix, "lib", "tmt-squad")
+			link := filepath.Join(prefix, "bin", "tmt-sq")
+			if err := os.Symlink("missing-retired-tree", leftover); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink("../lib/tmt-squad/current/tmt-squad", link); err != nil {
+				t.Fatal(err)
+			}
+			before := snapshotInstallFixture(t, prefix)
+			hint := readHint()
+			if !strings.Contains(hint, "Squad at "+leftover+" is left as it is:") ||
+				!strings.Contains(hint, "Remove "+link+", "+leftover+" by hand when you no longer need them.") {
+				t.Fatalf("retired Squad hint = %q", hint)
+			}
+			human := run("upgrade")
+			_, next, found := strings.Cut(human, "\nNext:\n")
+			line := "  " + hint + "\n"
+			if !found || !strings.Contains(next, line) {
+				t.Fatalf("retired Squad hint missing in Next: %q", human)
+			}
+			if !reflect.DeepEqual(before, snapshotInstallFixture(t, prefix)) {
+				t.Fatal("pinned upgrade changed its private prefix")
+			}
+			hint = strings.ReplaceAll(hint, prefix, "<prefix>")
+			line = strings.ReplaceAll(line, prefix, "<prefix>")
+			if binary.name == "Rust" {
+				nativeHint, nativeHuman = hint, line
+			} else if hint != nativeHint || line != nativeHuman {
+				t.Fatalf("Go hint %q / %q differs from native %q / %q", hint, line, nativeHint, nativeHuman)
+			}
+		})
 	}
 }
 
@@ -334,8 +434,8 @@ func TestUpgradeCompactionUsesExactActivatedExecutableAndAdvisoryReport(t *testi
 				t.Fatalf("worker counts = %+v", result)
 			}
 			report := upgradeReport{databaseCompaction: result}
-			doc := report.JSON().(map[string]any)
-			if report.ExitStatus() != 0 || doc["databaseCompaction"] != result || doc["error"] != nil {
+			doc := report.JSON().(upgradeReportDocument)
+			if report.ExitStatus() != 0 || doc.DatabaseCompaction != result || doc.Error != nil {
 				t.Fatalf("worker outcome was not advisory: %v", doc)
 			}
 			var human bytes.Buffer
@@ -416,10 +516,10 @@ func TestUpgradeRunsRenameCompactionAndIntegrationsInOrder(t *testing.T) {
 	})
 	report := upgradeReport{}
 	report.observePostUpgradeWorkers(t.Context(), worker, root, "running", active)
-	doc := report.JSON().(map[string]any)
+	doc := report.JSON().(upgradeReportDocument)
 	rename := report.databaseRename
 	if calls != 3 || rename == nil || rename.Status != "refused" || rename.Reason == nil || *rename.Reason != "two databases" ||
-		report.databaseCompaction.Status != "current" || doc["databaseRename"] != rename ||
+		report.databaseCompaction.Status != "current" || doc.DatabaseRename != rename ||
 		report.integrations == nil || report.integrations.Integrations == nil || report.ExitStatus() != 0 {
 		t.Fatalf("upgrade report = %+v, %v", report, doc)
 	}
