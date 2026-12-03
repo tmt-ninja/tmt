@@ -56,6 +56,9 @@ func (app application) launchForeground(ctx context.Context, root home.Root, sto
 		probeBinding = func(ctx context.Context, _ ports.PaneRef) (core.EndpointProbe, error) {
 			return observePTYBinding(ctx, root, *entry.binding)
 		}
+	} else if entry.binding.Server.Host != "tmux" {
+		// An approved external host (native Host::for_server).
+		probeBinding = externalForegroundProbe(root, *entry.binding)
 	} else {
 		if app.tmux == nil {
 			return refuse(bindingUnverified())

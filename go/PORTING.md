@@ -528,11 +528,21 @@ remove or keep (lead final gap review).
       native's PANE_NOT_FOUND "The caller pane could not be verified; ..."
       (binding commands keep native's "Not running inside a resolvable tmux
       pane").
-    - [ ] `tmt run --host herdr ...` and `tmt resume --host herdr ...` inside
-      a herdr pane (CLI-25 slice 2, Go keeps HOST_NOT_AVAILABLE "not available
-      in tmt-go" 3, TestRunInHerdrStaysUnported). Outside herdr Go answers
-      native's "The caller is not in the requested herdr host; ..." with its
+    - [x] `tmt run --host herdr NAME AGENT` inside a herdr pane binds the
+      caller's pane through the approved driver's conditional publication and
+      launches in the foreground (CLI-25 slice 2, run_external.go,
+      TestRunInHerdrPaneMatchesNative). Outside herdr Go answers native's
+      "The caller is not in the requested herdr host; ..." with its
       suggestion, after the settings (TestRunLaunchSettingsAdmissionMatchesNative).
+    - [ ] Still HOST_NOT_AVAILABLE "not available in tmt-go" 3 inside a herdr
+      pane: `tmt resume --host herdr` (resume.go) and a plain program
+      (run.go). Open without a refusal: a run with no --host in a herdr pane
+      (native Host::for_caller elects herdr), native agent_name's name-agent
+      attempts after admission, and the caller workspace event.
+    - [ ] `tmt run --host tmux NAME AGENT` inside a herdr pane: native
+      run_command refuses an explicit host other than the caller's ("The
+      caller is not in the requested tmux host; ..."); Go accepts it
+      (prepareAgentRun checks only external hosts). Found in CLI-25 slice 2.
     - [ ] `tmt __hook PROVIDER --worker` (native's detached hook worker,
       provider_hook_command.rs; cli.go). Go-only pinned row.
     - [ ] `tmt __native-install --archive A --manifest M --prefix P --channel C`
@@ -1535,6 +1545,13 @@ remove or keep (lead final gap review).
     intact and returns sorted `terminalsLeft` only when sockets remain.
     The same paired fixture checks plain and unbound stop, name conflict,
     forced CLI removal, an unrelated owner, and refusing peers.
+    - [ ] Open (API, go-3's area): native `identity.remove`
+      (verified_stop/identity.rs remove_by_id) ends with
+      `close_kept_terminal`, closing a removed built-in member's kept
+      terminal (host::close_removed). Go `removeIdentityAPI` does not call
+      `pty.CloseRemovedMember`, and clears an active marker only on tmux
+      where native clears through the binding's own host (CLI rm does both
+      since eba10cc65d).
     `identityHooks.register`, `identityHooks.pending`,
     `identityHooks.attempt` and `identityHooks.ack` share the retirement
     writer and exact consumer, identity UUID and reference coordinates.

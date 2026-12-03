@@ -18,6 +18,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/adapters/drivers/claude"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/drivers/codex"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/drivers/gemini"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/host"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/pty"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime/usage"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
@@ -168,8 +169,16 @@ func externalHostRefused(host string) *output.Failure {
 // callerInHerdr is native Host::for_caller: the nearest verified pane of an
 // approved external driver named herdr, after nested tmux precedence.
 func (app application) callerInHerdr(ctx context.Context, root home.Root) bool {
+	return app.herdrCaller(ctx, root) != nil
+}
+
+// herdrCaller is the caller's verified herdr pane, nil outside herdr.
+func (app application) herdrCaller(ctx context.Context, root home.Root) *host.ExternalFocusCaller {
 	selection, failure := app.externalFocusSelection(ctx, root)
-	return failure == nil && selection.Caller != nil && selection.Caller.Server.Host == "herdr"
+	if failure != nil || selection.Caller == nil || selection.Caller.Server.Host != "herdr" {
+		return nil
+	}
+	return selection.Caller
 }
 
 // launchCallerUnverified is native run_command.rs execute when a run or
@@ -252,11 +261,7 @@ func prepareAgentRun(ctx context.Context, root home.Root, inv invocation, herdrC
 	if !admitLaunchSettings(filepath.Base(inv.operands[1]), inv.options["model"], inv.options["effort"]) {
 		return runPlan{}, settingsRefused()
 	}
-	if host := inv.options["host"]; host != "" && host != "tmux" && host != "pty" {
-		if herdrCaller != nil && herdrCaller() {
-			// NOT PORTED (CLI-25 slice 2): A launch in the caller's herdr pane.
-			return runPlan{}, bindingFailure("HOST_NOT_AVAILABLE", "The requested launch host is not available in "+flavor.Binary+".", 3)
-		}
+	if host := inv.options["host"]; host != "" && host != "tmux" && host != "pty" && (herdrCaller == nil || !herdrCaller()) {
 		return runPlan{}, externalHostRefused(host)
 	}
 	executable, err := exec.LookPath(inv.operands[1])
@@ -366,9 +371,20 @@ func (app application) runProvider(ctx context.Context, root home.Root, inv invo
 	if failure != nil {
 		return publish(stdout, stderr, failure, false)
 	}
-	plan, failure := prepareRun(ctx, root, inv, func() bool { return app.callerInHerdr(ctx, root) })
+	// Native Host::for_caller elects the caller's herdr pane for an explicit
+	// --host herdr; prepareRun asks only for that host.
+	var herdr *host.ExternalFocusCaller
+	herdrCaller := func() bool {
+		herdr = app.herdrCaller(ctx, root)
+		return herdr != nil
+	}
+	plan, failure := prepareRun(ctx, root, inv, herdrCaller)
 	if failure != nil {
 		return publish(stdout, stderr, failure, false)
+	}
+	if herdr != nil && plan.plain {
+		// NOT PORTED (CLI-25): A plain program in the caller's herdr pane.
+		return publish(stdout, stderr, bindingFailure("HOST_NOT_AVAILABLE", "The requested launch host is not available in "+flavor.Binary+".", 3), false)
 	}
 	plan.binding.autoNamed = autoNamed
 	if plan.channelNote != "" {
@@ -381,7 +397,7 @@ func (app application) runProvider(ctx context.Context, root home.Root, inv invo
 
 	bindings := newBindingCLI(app.store, app.caller.lookup)
 	var claim callerClaim
-	if member == nil {
+	if member == nil && herdr == nil {
 		claim, failure = bindings.callerClaim(ctx)
 		if failure != nil {
 			return publish(stdout, stderr, launchCallerUnverified(), false)
@@ -397,14 +413,17 @@ func (app application) runProvider(ctx context.Context, root home.Root, inv invo
 		plan.closeStore = sync.OnceValue(opened.Close)
 		store = opened
 	}
-	defer app.finishObservedRun(ctx, root, member == nil, plan.closeStore, stderr,
+	defer app.finishObservedRun(ctx, root, member == nil && herdr == nil, plan.closeStore, stderr,
 		"could not close launch state cleanly; inspect identity status before retrying")
 	bindings.store, bindings.root = store, root
 	plan.binding.reconcileSavedName = true
 	var entry bindingEntry
-	if member == nil {
+	switch {
+	case herdr != nil:
+		entry, failure = bindings.bindExternalCaller(ctx, root, herdr, plan.binding)
+	case member == nil:
 		entry, failure = bindings.bind(ctx, claim.pane, claim, plan.binding)
-	} else {
+	default:
 		entry, failure = bindings.bindPTY(ctx, root, *member, plan.binding)
 	}
 	if failure != nil {

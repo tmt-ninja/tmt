@@ -1,0 +1,228 @@
+package cli
+
+import (
+	"context"
+	"database/sql"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/tmt-ninja/tmt/go/internal/flavor"
+	"github.com/tmt-ninja/tmt/go/internal/home"
+	"github.com/tmt-ninja/tmt/go/internal/invoke"
+	"github.com/tmt-ninja/tmt/go/internal/ports"
+	"github.com/tmt-ninja/tmt/go/test/clitest"
+	"github.com/tmt-ninja/tmt/go/test/tmuxtest"
+)
+
+// herdrFixtureDriver is a private approved host driver named herdr. Its pane
+// is a shell on a private tmux server; snapshot reports the marker the last
+// conditional publish stored, and clear removes it.
+const herdrFixtureDriver = `#!/bin/sh
+set -eu
+for op do :; done
+d=$(dirname "$0")
+request=$(cat)
+printf '%s\n' "$op" >> "$d/calls"
+case "$op" in
+snapshot)
+  sed "s|__MARKER__|$(cat "$d/marker")|" "$d/snapshot"
+  exit ;;
+publish)
+  case "$request" in
+    *'"expectedBindingId":""'*) ;;
+    *) printf '%s\n' '{"error":{"code":"refused","message":"fixture publishes only to an unbound pane"}}'; exit ;;
+  esac
+  if [ "$(cat "$d/marker")" != null ]; then
+    printf '%s\n' '{"error":{"code":"refused","message":"fixture pane is bound"}}'
+    exit
+  fi
+  printf '%s' "$request" | sed -n 's/.*"marker":\({[^}]*}\).*/\1/p' > "$d/marker"
+  test -s "$d/marker"
+  printf '%s\n' '{"ok":{}}'
+  exit ;;
+clear)
+  printf null > "$d/marker"
+  printf '%s\n' '{"ok":{"cleared":true}}'
+  exit ;;
+esac
+cat "$d/$op"
+`
+
+// TestRunInHerdrPaneMatchesNative pins native run_observed for a caller in
+// an approved herdr pane (CLI-25 slice 2): run --host herdr binds the
+// caller's pane through the host's conditional publication, launches the
+// agent in the foreground and ends it when the agent exits. The herdr host
+// is a fake approved driver over a private tmux pane; no real herdr runs.
+func TestRunInHerdrPaneMatchesNative(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 120*time.Second)
+	defer cancel()
+	bin, err := os.MkdirTemp("/tmp", "g2-hb-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(bin) })
+	launcher := filepath.Join(bin, flavor.Binary)
+	buildPrivateFixture(t, ctx, launcher, "../../cmd/tmt-go")
+	buildPrivateFixture(t, ctx, filepath.Join(bin, "claude"), "../../test/fixtures/fakeclaude")
+	type runtimeCase struct{ name, executable, rootKey string }
+	runtimes := []runtimeCase{{"go", launcher, flavor.EnvHome}}
+	if native := os.Getenv("TMT_GO_PARITY_NATIVE"); flavor.NativeCompatible && native != "" {
+		runtimes = append(runtimes, runtimeCase{"native", native, "TMT_HOME"})
+	}
+	results := map[string]string{}
+	for _, rt := range runtimes {
+		results[rt.name] = herdrRunOutcome(t, ctx, rt.executable, rt.rootKey, bin)
+		t.Logf("%s: %s", rt.name, results[rt.name])
+	}
+	for _, part := range []string{"run=0 ", "during=herdr/herdr-1/Member/running", "marker=Member",
+		"final=herdr/herdr-1/Member/ended"} {
+		if !strings.Contains(results["go"], part) {
+			t.Fatalf("Go run in herdr = %s; missing %q", results["go"], part)
+		}
+	}
+	if native, ok := results["native"]; ok && native != results["go"] {
+		t.Fatalf("run in herdr\nGo:     %s\nnative: %s", results["go"], native)
+	}
+}
+
+func herdrRunOutcome(t *testing.T, ctx context.Context, executable, rootKey, bin string) string {
+	t.Helper()
+	world, err := os.MkdirTemp("/tmp", "g2-hr-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(world) })
+	claudeDir := filepath.Join(world, "claude-fixture")
+	if err := os.Mkdir(claudeDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	root, err := home.Resolve(func(key string) (string, bool) {
+		if key == flavor.EnvHome {
+			return filepath.Join(world, "state"), true
+		}
+		return "", false
+	}, filepath.Join(world, "home"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(root.Dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	writeFile := func(name, body string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(world, name), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exists := func(name string) bool {
+		_, err := os.Stat(filepath.Join(world, name))
+		return err == nil
+	}
+	// diagnose explains a failed wait: the pane's screen and the driver's
+	// calls and files.
+	diagnose := func() string { return "" }
+	waitFor := func(what string, ok func() bool) {
+		t.Helper()
+		wait, stop := context.WithTimeout(ctx, 20*time.Second)
+		defer stop()
+		for !ok() {
+			select {
+			case <-wait.Done():
+				t.Fatalf("%s %s never happened\n%s", filepath.Base(executable), what, diagnose())
+			case <-time.After(25 * time.Millisecond):
+			}
+		}
+	}
+	// No inherited herdr or tmux caller reaches the fixture's commands.
+	env := clitest.RequireEnvironment(t, invoke.OverlayEnv(tmuxtest.GuardEnv(), []string{
+		"HOME=" + filepath.Join(world, "home"), "XDG_CONFIG_HOME=" + filepath.Join(world, "config"),
+		rootKey + "=" + root.Dir, flavor.EnvHome + "=" + root.Dir,
+		"PATH=" + bin + ":" + clitest.ToolPath, "TMT_PTY_PANE=", "TMT_PTY_SOCKET=", "TMT_EXECUTABLE=" + executable,
+		"HERDR_PANE_ID=", "HERDR_SOCKET_PATH=", "HERDR_ENV=",
+		"TMT_FAKE_CLAUDE=" + claudeDir, "CLAUDE_CONFIG_DIR=" + filepath.Join(world, "claude-config"),
+	}))
+	driver := filepath.Join(world, "tmt-driver-herdr")
+	if err := os.WriteFile(driver, []byte(herdrFixtureDriver), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	writeFile("capabilities", `{"ok":{"protocols":[1],"kind":"host","name":"herdr","version":"0.0.0-test","ops":["caller","server","snapshot","publish","clear"],"paneId":{"prefix":"herdr-"},"target":"h{n}","callerEnv":["FIXTURE_HERDR_PANE"],"conditionalPublish":true}}`)
+	writeFile("marker", "null")
+	installed, err := clitest.RunSpec(ctx, ports.ProcessSpec{Path: executable, Args: []string{"driver", "install", driver, "--yes"},
+		Env: env, Dir: world, Timeout: 10 * time.Second, MaxOut: 4096})
+	if err != nil || installed.ExitCode != 0 {
+		t.Fatalf("install private herdr driver: %+v, %v", installed, err)
+	}
+
+	// The herdr pane: a shell that waits for the fixture, then runs the
+	// launch in the foreground with no tmux caller, and keeps its status.
+	server := tmuxtest.Start(t)
+	script := `while [ ! -f go ]; do sleep 0.05; done
+env -u TMUX -u TMUX_PANE FIXTURE_HERDR_PANE=herdr-1 "$1" run --host herdr --save -- Member claude
+printf '%s' "$?" > status
+while [ ! -f done ]; do sleep 0.05; done`
+	pane := strings.TrimSpace(server.Run("new-window", "-d", "-t", "=t:", "-c", world, "-P", "-F", "#{pane_id}",
+		"env", "-i", "PATH="+bin+":"+clitest.ToolPath, "HOME="+filepath.Join(world, "home"),
+		"XDG_CONFIG_HOME="+filepath.Join(world, "config"), rootKey+"="+root.Dir, flavor.EnvHome+"="+root.Dir,
+		"TMT_EXECUTABLE="+executable, "TMT_FAKE_CLAUDE="+claudeDir, "CLAUDE_CONFIG_DIR="+filepath.Join(world, "claude-config"),
+		"/bin/sh", "-c", script, "herdr-pane", executable))
+	t.Cleanup(func() {
+		_ = os.WriteFile(filepath.Join(world, "done"), nil, 0o600)
+		if !exists("status") {
+			server.Run("send-keys", "-t", pane, "-l", "exit")
+			server.Run("send-keys", "-t", pane, "Enter")
+		}
+	})
+	var shellPID int
+	if _, err := fmt.Sscan(strings.TrimSpace(server.Run("display-message", "-p", "-t", pane, "#{pane_pid}")), &shellPID); err != nil {
+		t.Fatal(err)
+	}
+	socket := filepath.Join(world, "herdr.sock")
+	writeFile("caller", fmt.Sprintf(`{"ok":{"pane":{"id":"herdr-1","socket":%q,"shellPid":%d}}}`, socket, shellPID))
+	writeFile("server", fmt.Sprintf(`{"ok":{"server":{"socket":%q,"pid":%d,"startTime":"opaque"}}}`, socket, os.Getpid()))
+	writeFile("snapshot", fmt.Sprintf(`{"ok":{"panes":[{"id":"herdr-1","panePid":%d,"command":"sh","target":"h1","cwd":null,"agentName":null,"suggestedName":null,"marker":__MARKER__}]}}`, shellPID))
+	diagnose = func() string {
+		var b strings.Builder
+		b.WriteString("pane:\n" + server.Run("capture-pane", "-p", "-J", "-t", pane, "-S", "-60"))
+		for _, name := range []string{"calls", "marker", "status"} {
+			data, err := os.ReadFile(filepath.Join(world, name))
+			fmt.Fprintf(&b, "\n%s: %q %v", name, data, err)
+		}
+		fmt.Fprintf(&b, "\nbinding: %s", herdrBindingRow(t, ctx, root))
+		return b.String()
+	}
+	writeFile("go", "")
+
+	waitFor("Claude start", func() bool { _, err := os.Stat(filepath.Join(claudeDir, "ready")); return err == nil })
+	during := herdrBindingRow(t, ctx, root)
+	marker, _ := os.ReadFile(filepath.Join(world, "marker"))
+	markerName := "none"
+	if strings.Contains(string(marker), `"name":"Member"`) {
+		markerName = "Member"
+	}
+	server.Run("send-keys", "-t", pane, "-l", "exit")
+	server.Run("send-keys", "-t", pane, "Enter")
+	waitFor("run exit", func() bool { return exists("status") })
+	status, _ := os.ReadFile(filepath.Join(world, "status"))
+	return "run=" + string(status) + " during=" + during + " marker=" + markerName + " final=" + herdrBindingRow(t, ctx, root)
+}
+
+func herdrBindingRow(t *testing.T, ctx context.Context, root home.Root) string {
+	t.Helper()
+	db, err := sql.Open("sqlite", piSnapshotDSN(root))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	var transport, pane, name string
+	var state sql.NullString
+	err = db.QueryRowContext(ctx, `SELECT b.transport, b.pane_id, i.name, b.runtime_state FROM bindings b
+		JOIN identities i ON i.id = b.identity_id`).Scan(&transport, &pane, &name, &state)
+	if err != nil {
+		return "none"
+	}
+	return transport + "/" + pane + "/" + name + "/" + state.String
+}

@@ -13,7 +13,6 @@ import (
 	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
-	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/test/clitest"
 	"github.com/tmt-ninja/tmt/go/test/providerblock"
 	"github.com/tmt-ninja/tmt/go/test/storagetest"
@@ -152,17 +151,5 @@ func TestRunLaunchSettingsAdmissionMatchesNative(t *testing.T) {
 				t.Fatalf("run %s\nGo:     %s\nnative: %s", name, results["go"][name], native[name])
 			}
 		}
-	}
-}
-
-// TestRunInHerdrStaysUnported pins the CLI-25 slice 2 gap (Go only): a caller
-// in a herdr pane keeps the not-available refusal until the external launch
-// is ported, so nothing proceeds half-ported.
-func TestRunInHerdrStaysUnported(t *testing.T) {
-	inv := invocation{path: []string{"run"}, options: map[string]string{"host": "herdr"}, operands: []string{"Member", "claude"}}
-	_, failure := prepareAgentRun(t.Context(), home.Root{Dir: t.TempDir()}, inv, func() bool { return true })
-	if failure == nil || failure.Code != "HOST_NOT_AVAILABLE" || failure.Status != 3 ||
-		failure.Message != "The requested launch host is not available in "+flavor.Binary+"." {
-		t.Fatalf("herdr caller = %+v", failure)
 	}
 }
