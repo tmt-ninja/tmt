@@ -1278,8 +1278,15 @@ impl App {
         let Some(target) = super::member_terminals::target(&member, terminal) else {
             return self.say("terminal ended");
         };
-        self.workspace.set_member_folded(&member, false);
-        self.show_in_agents(&target)
+        // Agents selects roster rows only: reveal the member first, then select its terminal
+        // row as a terminal result does, which shows that terminal on the right.
+        let effect = self.show_in_agents(&member);
+        if self.workspace.selected.as_ref() == Some(&member) {
+            self.workspace.set_member_folded(&member, false);
+            self.workspace.selected = Some(target);
+            self.invalidate_frame_geometry();
+        }
+        effect
     }
 
     fn show_in_agents(&mut self, target: &OpsTarget) -> Effect {
