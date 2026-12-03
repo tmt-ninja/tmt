@@ -2850,14 +2850,56 @@ fn record_home_oracle() {
             env!("CARGO_MANIFEST_DIR"),
             "/src/board/home/tests/oracle.json"
         ),
-        serde_json::to_string_pretty(&encode_oracle(
-            captures(),
-            Some(&serde_json::from_str::<Value>(include_str!("oracle.json")).unwrap()),
-        ))
-        .unwrap()
-            + "\n",
+        generated_home_oracle(),
     )
     .unwrap();
+}
+
+fn generated_home_oracle() -> String {
+    serde_json::to_string_pretty(&encode_oracle(
+        captures(),
+        Some(&serde_json::from_str::<Value>(include_str!("oracle.json")).unwrap()),
+    ))
+    .unwrap()
+        + "\n"
+}
+
+/// Temporary hosted recording for #7173. Both files and the command are
+/// confined to private test data. The checkout itself is never written.
+#[test]
+fn export_reviewed_home_recording_to_ci() {
+    use std::process::Command;
+
+    let private = std::env::temp_dir().join(format!("home-record-{}", std::process::id()));
+    fs::create_dir(&private).unwrap();
+    let old = private.join("before.json");
+    let new = private.join("after.json");
+    fs::write(&old, include_str!("oracle.json")).unwrap();
+    fs::write(&new, generated_home_oracle()).unwrap();
+    let output = Command::new("git")
+        .args([
+            "diff",
+            "--no-index",
+            "--no-ext-diff",
+            "--no-textconv",
+            "--color=never",
+            "--",
+        ])
+        .arg(&old)
+        .arg(&new)
+        .output();
+    fs::remove_dir_all(private).unwrap();
+    let output = output.unwrap();
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    let diff = std::str::from_utf8(&output.stdout).unwrap();
+    let mut hunks = diff.lines().skip_while(|line| !line.starts_with("@@ "));
+    let first = hunks.next().expect("generated oracle patch");
+    eprintln!("HOME_RECORD_BEGIN");
+    for line in std::iter::once(first).chain(hunks) {
+        eprintln!("HOME_RECORD {}", json!(line));
+    }
+    eprintln!("HOME_RECORD_END");
+    panic!("Temporary export: nextest retains the generator patch in failure output.");
 }
 
 #[test]
