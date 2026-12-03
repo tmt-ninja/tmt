@@ -218,24 +218,20 @@ func TestWorkspaceRestorePaneDirectoryReadsTheRawPath(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// tmux returns before the pane's chdir (#7162): while the read still
-	// reports the server's own cwd, read again within a bounded wait.
-	serverCwd, ok := restore.ServerDirectory(t.Context())
-	if !ok {
-		t.Fatal("server cwd unavailable")
-	}
+	// tmux returns before the pane's chdir (#7162): read again, as native
+	// settle_cwd does, until the pane reports dir or a bounded wait ends.
+	resolved, _ := filepath.EvalSymlinks(dir)
 	var got string
 	for limit := time.Now().Add(5 * time.Second); ; {
 		got, err = restore.PaneDirectory(t.Context(), first)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if got != serverCwd || time.Now().After(limit) {
+		if got == dir || got == resolved || time.Now().After(limit) {
 			break
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	resolved, _ := filepath.EvalSymlinks(dir)
 	if got != dir && got != resolved {
 		t.Fatalf("pane directory = %q, want %q", got, dir)
 	}

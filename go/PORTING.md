@@ -2725,7 +2725,7 @@ remove or keep (lead final gap review).
     to prevent a shifted row from naming another directory, and rejects
     conflicting cwd values across linked appearances.
   - [ ] Divergence for the final gap review: Go's restore guard (`tmux/workspace_restore.go` `guardAt`) is stricter than native `guard`; besides the server it observes the target pane's process and adds `pane_id`, `pane_pid` and `window_id` to the `if-shell` condition, where native checks only the server `pid` and `start_time` (plus the caller's extra conditions).
-  - [ ] Divergence for the final gap review, fixing a native latent race (#7162): restore's cwd check (`adapters/workspace/restore.go` `settleDirectory`) re-reads, until the restore deadline, only while the pane reports the tmux server's own cwd, because split-window and new-window return before the pane's chdir; native `verify_cwd` reads once.
+  - [x] Restore's cwd check is native settle_cwd (3f2e157862, #7162; cherry-picked into poc/go's rust tree as 4b924c4a8b): `adapters/workspace/restore.go` `settleDirectory` re-reads every 10 ms until the pane reports the saved directory (or the same one through links) and refuses with the last path only after the 2 s settle bound, every read under the restore deadline. The earlier Go-only rule re-read only the server's own cwd, so an empty early read refused at once (CI dispatch 47218810625). Unit-tested with a scripted reader; the paired byte test waits for the rebuilt oracle.
 - [x] `CLI-35` Compose `tick` runs, status and timer controls.
   Bare timer matches native preview, help remains read-only and preview
   refuses consent flags. Human holder JSON follows native declaration order.

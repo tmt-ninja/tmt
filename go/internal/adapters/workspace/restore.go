@@ -495,20 +495,26 @@ func (r *restoreApplication) incompleteSession(window string) string {
 }
 
 func (r *restoreApplication) verifyDirectory(ctx context.Context, target tmux.RestoredTarget, cwd string) error {
-	return settleDirectory(ctx, cwd,
-		func() (string, error) { return r.host.PaneDirectory(ctx, target) },
-		func() (string, bool) { return r.host.ServerDirectory(ctx) })
+	return settleDirectory(ctx, cwd, time.Now().Add(directorySettle),
+		func() (string, error) { return r.host.PaneDirectory(ctx, target) })
 }
 
-// directoryRereadInterval paces re-reads of a pane still in tmux's fork.
-const directoryRereadInterval = 10 * time.Millisecond
+const (
+	// directorySettle is native CWD_SETTLE: how long a new pane may take to
+	// reach its saved directory before a mismatch is final.
+	directorySettle = 2 * time.Second
+	// directoryRereadInterval is native CWD_POLL.
+	directoryRereadInterval = 10 * time.Millisecond
+)
 
-// settleDirectory is native verify_cwd plus one divergence that fixes a
-// native latent race (#7162): split-window and new-window return before the
-// forked pane has run chdir(-c), so a read in that window reports the tmux
-// server's own cwd. Only that mismatch is re-read, until the restore
-// deadline; any other mismatch is final at once, as in native.
-func settleDirectory(ctx context.Context, cwd string, read func() (string, error), server func() (string, bool)) error {
+// settleDirectory is native verify_cwd/settle_cwd (#7162): tmux returns from
+// new-window and split-window before the forked pane has run its chdir, so an
+// early read can show any other directory, or none. The pane is re-read every
+// 10 ms until it reports the saved directory (or the same directory through
+// links); a mismatch refuses with the last path only once until has passed.
+// Every read runs under the restore's context, so its deadline still bounds
+// the wait.
+func settleDirectory(ctx context.Context, cwd string, until time.Time, read func() (string, error)) error {
 	for {
 		actual, err := read()
 		if err != nil {
@@ -517,20 +523,17 @@ func settleDirectory(ctx context.Context, cwd string, read func() (string, error
 		if sameDirectory(actual, cwd) {
 			return nil
 		}
-		serverCwd, ok := server()
-		if !ok || !sameDirectory(actual, serverCwd) {
+		left := time.Until(until)
+		if left <= 0 {
 			return directoryMismatch(actual, cwd)
 		}
-		timer := time.NewTimer(directoryRereadInterval)
+		timer := time.NewTimer(min(directoryRereadInterval, left))
 		select {
 		case <-ctx.Done():
-			timer.Stop()
-			return directoryMismatch(actual, cwd)
+			// The next read reports the restore deadline, as native's guard does.
 		case <-timer.C:
 		}
-		if deadline, ok := ctx.Deadline(); ok && time.Until(deadline) <= 0 {
-			return directoryMismatch(actual, cwd)
-		}
+		timer.Stop()
 	}
 }
 

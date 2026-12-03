@@ -3,14 +3,14 @@ package workspace
 import (
 	"context"
 	"errors"
-	"strings"
 	"testing"
 	"time"
 )
 
-// settleDirectory follows native verify_cwd and re-reads only while the pane
-// still reports the tmux server's own cwd (#7162).
-func TestSettleDirectoryRereadsOnlyTheServerCwdUntilTheDeadline(t *testing.T) {
+// settleDirectory is native settle_cwd (#7162): any early mismatch, including
+// the empty path a pane still in tmux's fork reports, is re-read every 10 ms;
+// only a mismatch that outlasts the settle bound refuses, with the last path.
+func TestSettleDirectoryRereadsAnyMismatchUntilTheSettleBound(t *testing.T) {
 	saved, server, other := t.TempDir(), t.TempDir(), t.TempDir()
 	native := func(actual, want string) string {
 		return "A restored pane opened in " + actual + " instead of " + want + ", so the restore stopped. " +
@@ -19,27 +19,28 @@ func TestSettleDirectoryRereadsOnlyTheServerCwdUntilTheDeadline(t *testing.T) {
 	for _, row := range []struct {
 		name     string
 		reads    []string
-		saved    string
-		budget   time.Duration
+		settle   time.Duration
 		want     string // "" passes
 		minReads int
 		maxReads int
 	}{
-		{"server cwd, then the saved path", []string{server, server, saved}, saved, 5 * time.Second, "", 3, 3},
-		{"server cwd until the deadline", []string{server}, saved, 60 * time.Millisecond, native(server, saved), 2, 1 << 30},
-		{"saved path equal to the server cwd", []string{server}, server, 5 * time.Second, "", 1, 1},
-		{"another wrong path is final at once", []string{other, saved}, saved, 5 * time.Second, native(other, saved), 1, 1},
+		{"an empty path, then the saved path", []string{"", "", saved}, 5 * time.Second, "", 3, 3},
+		{"the server cwd, then the saved path", []string{server, saved}, 5 * time.Second, "", 2, 2},
+		{"another path, then the saved path", []string{other, other, saved}, 5 * time.Second, "", 3, 3},
+		{"the saved path at once", []string{saved}, 5 * time.Second, "", 1, 1},
+		{"a never-settling pane refuses with its last path", []string{"", other}, 60 * time.Millisecond,
+			native(other, saved), 2, 1 << 30},
+		// A stalled runner may read a never-settling pane only once.
+		{"a passed bound refuses after one read", []string{other}, -time.Second, native(other, saved), 1, 1},
 	} {
 		t.Run(row.name, func(t *testing.T) {
-			ctx, cancel := context.WithTimeout(context.Background(), row.budget)
-			defer cancel()
 			reads := 0
 			read := func() (string, error) {
 				value := row.reads[min(reads, len(row.reads)-1)]
 				reads++
 				return value, nil
 			}
-			err := settleDirectory(ctx, row.saved, read, func() (string, bool) { return server, true })
+			err := settleDirectory(context.Background(), saved, time.Now().Add(row.settle), read)
 			if row.want == "" && err != nil || row.want != "" && (err == nil || err.Error() != row.want) {
 				t.Fatalf("err = %v, want %q", err, row.want)
 			}
@@ -48,14 +49,18 @@ func TestSettleDirectoryRereadsOnlyTheServerCwdUntilTheDeadline(t *testing.T) {
 			}
 		})
 	}
-	// An unreadable server cwd never admits a re-read, and a read error is returned as is.
-	if err := settleDirectory(context.Background(), saved, func() (string, error) { return server, nil },
-		func() (string, bool) { return "", false }); err == nil || !strings.Contains(err.Error(), "opened in "+server) {
-		t.Fatalf("unknown server cwd: %v", err)
-	}
-	failure := errors.New("tmux changed")
-	if err := settleDirectory(context.Background(), saved, func() (string, error) { return "", failure },
-		func() (string, bool) { return server, true }); !errors.Is(err, failure) {
-		t.Fatalf("read error = %v", err)
+	// A read error, such as the restore deadline, is returned as is.
+	failure := errors.New("restore deadline")
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	reads := 0
+	err := settleDirectory(ctx, saved, time.Now().Add(5*time.Second), func() (string, error) {
+		if reads++; reads > 1 {
+			return "", failure
+		}
+		return "", nil
+	})
+	if !errors.Is(err, failure) || reads != 2 {
+		t.Fatalf("deadline read = %v after %d reads", err, reads)
 	}
 }

@@ -364,23 +364,6 @@ func (h *WorkspaceRestoreHost) PaneDirectory(ctx context.Context, target Restore
 	return strings.TrimSuffix(body, "\n"), nil
 }
 
-// ServerDirectory reads the pinned tmux server's own cwd, then proves the
-// server is still the same incarnation.
-func (h *WorkspaceRestoreHost) ServerDirectory(ctx context.Context) (string, bool) {
-	if h.server.PID == 0 {
-		return "", false
-	}
-	cwd, ok := sys.ProcessCwd(h.server.PID)
-	if !ok {
-		return "", false
-	}
-	current, err := h.observer.Observe(ctx, h.server.PID)
-	if err != nil || current.State != runtime.Alive || current.Incarnation != h.server {
-		return "", false
-	}
-	return cwd, true
-}
-
 // StartRevival replaces only the exact foreground bootstrap shell owned by
 // this restore. The live server and pane coordinates are fenced in tmux.
 func (h *WorkspaceRestoreHost) StartRevival(ctx context.Context, target RestoredTarget, cwd string, argv []string) error {
