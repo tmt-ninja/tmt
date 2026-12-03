@@ -439,7 +439,8 @@ fn a_pane_that_never_settles_refuses_with_its_last_path_after_the_bound() {
         "{refused}"
     );
     let reads = tmux.runner.scripted.calls.borrow().len();
-    assert!((2..64).contains(&reads), "{reads}");
+    // A runner stall can leave a single read before the bound; the queue is never drained.
+    assert!((1..64).contains(&reads), "{reads}");
 }
 
 #[test]
