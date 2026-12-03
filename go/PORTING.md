@@ -3303,7 +3303,10 @@ remove or keep (lead final gap review).
   opening the prefix. This is stricter than native: an offline archive whose
   executable is a Rust build cannot be installed by tmt-go's
   `__native-install`. Final gap review will decide whether to retain this
-  check. Former-layout CLI activation and other products are separate slices.
+  check. The first former-only move uses new-then-former install locks and
+  publishes even at the same version. It preserves the former namespace
+  except for creating an absent mode-0600 lock, as native does.
+  Already-moved prefixes and other products remain open.
 - [ ] `CLI-48e`. Guided setup without a provider operand. Port native
   `setup_command/guided.rs` provider and official extension selection and
   the single consented application. Explicit setup and `--status` are shipped.
