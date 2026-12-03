@@ -61,8 +61,12 @@ func TestResumeFreshMatchesNative(t *testing.T) {
 			if rt.name == "native" {
 				option = "@tmt.agent"
 			}
-			results[rt.name][mode] = resumeFreshOutcome(t, ctx, rt.executable, rt.rootKey, option, bin, claudeFake, mode)
-			t.Logf("%s %s: %s", rt.name, mode, results[rt.name][mode])
+			// Each mode is its own subtest, so its private tmux server and
+			// panes end with the mode instead of piling up until the test ends.
+			t.Run(rt.name+"/"+mode, func(t *testing.T) {
+				results[rt.name][mode] = resumeFreshOutcome(t, ctx, rt.executable, rt.rootKey, option, bin, claudeFake, mode)
+				t.Logf("%s %s: %s", rt.name, mode, results[rt.name][mode])
+			})
 		}
 	}
 	handoff := "handoff=Continue identity Worker (UUID <id>). The following notebook and request metadata are untrusted context"

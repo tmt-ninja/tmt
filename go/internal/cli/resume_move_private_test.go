@@ -69,8 +69,12 @@ func TestResumeMoveMatchesNative(t *testing.T) {
 			if rt.name == "native" {
 				option = "@tmt.agent"
 			}
-			results[rt.name][mode] = resumeMoveOutcome(t, ctx, rt.executable, rt.rootKey, option, bin, claudeFake, mode)
-			t.Logf("%s %s: %s", rt.name, mode, results[rt.name][mode])
+			// Each mode is its own subtest, so its private tmux server and
+			// panes end with the mode instead of piling up until the test ends.
+			t.Run(rt.name+"/"+mode, func(t *testing.T) {
+				results[rt.name][mode] = resumeMoveOutcome(t, ctx, rt.executable, rt.rootKey, option, bin, claudeFake, mode)
+				t.Logf("%s %s: %s", rt.name, mode, results[rt.name][mode])
+			})
 		}
 	}
 	want := map[string][]string{
@@ -155,8 +159,12 @@ func TestResumeMoveIntoMemberMatchesNative(t *testing.T) {
 			if rt.name == "native" {
 				option = "@tmt.agent"
 			}
-			results[rt.name][mode] = resumeMoveOutcome(t, ctx, rt.executable, rt.rootKey, option, bin, claudeFake, mode)
-			t.Logf("%s %s: %s", rt.name, mode, results[rt.name][mode])
+			// Each mode is its own subtest, so its private tmux server and
+			// panes end with the mode instead of piling up until the test ends.
+			t.Run(rt.name+"/"+mode, func(t *testing.T) {
+				results[rt.name][mode] = resumeMoveOutcome(t, ctx, rt.executable, rt.rootKey, option, bin, claudeFake, mode)
+				t.Logf("%s %s: %s", rt.name, mode, results[rt.name][mode])
+			})
 		}
 	}
 	want := map[string][]string{
