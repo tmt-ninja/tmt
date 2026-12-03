@@ -2160,7 +2160,6 @@ macro_rules! oracle_groups {
         $group!(7, 48, talk_run_frames($styles));
         $group!(8, 228, paste_frames($styles));
         $group!(7, 60, file_chip_frames($styles));
-        $group!(7, 24, terminal_mention_frames($styles));
         $group!(7, 144, quote_frames($styles));
         $group!(7, 72, link_popover_frames($styles));
         $group!(7, 80, link_file_frames($styles));
@@ -2226,6 +2225,8 @@ macro_rules! oracle_groups {
         $group!(8, 64, held_frames($styles));
         $group!(7, 48, digest_owner_frames($styles));
         $group!(8, 360, terminal_key_frames($styles));
+        // Appended last so earlier frames keep their partition indexes (#7189).
+        $group!(7, 24, terminal_mention_frames($styles));
     };
 }
 
