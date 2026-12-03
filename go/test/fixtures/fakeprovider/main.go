@@ -117,7 +117,11 @@ func runAgyDigestFixture(dir, executable string) error {
 		if err != nil {
 			return err
 		}
-		if err := os.WriteFile(filepath.Join(dir, "argv"), argv, 0600); err != nil {
+		argvPath := filepath.Join(dir, "argv")
+		if err := os.WriteFile(argvPath+".tmp", argv, 0600); err != nil {
+			return err
+		}
+		if err := os.Rename(argvPath+".tmp", argvPath); err != nil {
 			return err
 		}
 	}

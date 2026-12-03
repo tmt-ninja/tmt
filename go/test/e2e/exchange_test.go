@@ -100,9 +100,16 @@ func TestRequestRoundTripAndAttention(t *testing.T) {
 	}
 
 	exitFile := filepath.Join(dataDir, "run-exit")
+	workerStderr := filepath.Join(dataDir, "run-stderr")
 	workerPane := newPane("worker", "/bin/sh", "-c",
-		privateExchangeShell+`/bin/stty -echo && "$1" run --save Worker "$2"; printf '%s\n' "$?" > "$3"; exec /bin/sh`,
-		"e2e", binary, fake, exitFile, fakeBin, fixtureHome)
+		privateExchangeShell+`/bin/stty -echo && "$1" run --save Worker "$2" 2>"$6"; printf '%s\n' "$?" > "$3"; exec /bin/sh`,
+		"e2e", binary, fake, exitFile, fakeBin, fixtureHome, workerStderr)
+	t.Cleanup(func() {
+		if t.Failed() {
+			stderr, err := os.ReadFile(workerStderr)
+			t.Logf("foreground run stderr: %q (read error: %v)", stderr, err)
+		}
+	})
 	db := readOnlyDB(t, dataDir)
 	var workerID string
 	await(t, ctx, "fake composer and recorded running binding", func() (bool, error) {

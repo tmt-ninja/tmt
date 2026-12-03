@@ -74,6 +74,10 @@ func TestManagedAgyPTYStopMatchesNative(t *testing.T) {
 		"await stop interrupt", "await stop capture failure", "await stop direct failure", "await stop observer owns capture"})
 }
 
+func TestManagedAgyPTYCleanupReapsLauncher(t *testing.T) {
+	checkManagedAgyPTYCallbacks(t, []string{"cleanup"})
+}
+
 func TestManagedAgyPTYUnboundStopMatchesNative(t *testing.T) {
 	checkManagedAgyPTYCallbacks(t, []string{"stop unbound"})
 }
@@ -2156,7 +2160,12 @@ func managedAgyPTYCallbacks(t *testing.T, ctx context.Context, executable, scope
 	const pane = "pty_0123456789abcdef0123456789abcdef"
 	args := []string{"__pty-serve", filepath.Join(root.Dir, "pty"), pane, "80", "24", executable,
 		"run", "--host", "pty", "--no-channel", "--save", "--", "Member", fake}
-	supervisor := exec.CommandContext(ctx, executable, args...)
+	deadline, _ := ctx.Deadline()
+	// Keep the supervisor alive through failure cleanup so it can reap its
+	// exact foreground launcher. The fixture's own deadline is unchanged.
+	supervisorCtx, cancelSupervisor := context.WithDeadline(context.WithoutCancel(ctx), deadline.Add(6*time.Second))
+	defer cancelSupervisor()
+	supervisor := exec.CommandContext(supervisorCtx, executable, args...)
 	supervisor.Dir = world
 	supervisor.Env = append(tmuxtest.GuardEnv(),
 		"HOME="+filepath.Join(world, "home"), "XDG_CONFIG_HOME="+filepath.Join(world, "config"),
@@ -2167,19 +2176,24 @@ func managedAgyPTYCallbacks(t *testing.T, ctx context.Context, executable, scope
 	if err != nil {
 		t.Fatal(err)
 	}
+	if err := stdout.(*os.File).SetReadDeadline(deadline); err != nil {
+		t.Fatal(err)
+	}
 	var diagnostics focusTerminalOutput
 	supervisor.Stderr = &diagnostics
 	if err := clitest.Start(supervisor); err != nil {
 		t.Fatal(err)
 	}
+	var programPID int
 	defer func() {
 		if supervisor.ProcessState == nil {
+			cleanupManagedAgyPTYLauncher(t, root, pane, supervisor.Process.Pid, programPID)
 			_ = supervisor.Process.Kill()
 			_ = supervisor.Wait()
 		}
 	}()
 	ready, err := bufio.NewReader(stdout).ReadString('\n')
-	if err != nil || !strings.HasPrefix(ready, "ready ") {
+	if _, scan := fmt.Sscanf(ready, "ready %d", &programPID); err != nil || scan != nil || programPID <= 0 {
 		t.Fatalf("Agy supervisor readiness = %q: %v, stderr: %s", ready, err, diagnostics.String())
 	}
 	result, err := pty.AwaitMemberLaunch(ctx, root, pane, uint64(supervisor.Process.Pid))
@@ -2227,6 +2241,11 @@ func managedAgyPTYCallbacks(t *testing.T, ctx context.Context, executable, scope
 		PID: binding.PanePID, StartIdentity: *binding.PaneIncarnation,
 	}) {
 		t.Fatalf("late-start fixture has no exact sessionless foreground: %+v", binding)
+	}
+	if scenario == "cleanup" {
+		// Return while the foreground is still running, like a failure
+		// before the normal quit and close sequence.
+		return ""
 	}
 	send := func(stage string) {
 		t.Helper()
@@ -2379,6 +2398,75 @@ func managedAgyPTYCallbacks(t *testing.T, ctx context.Context, executable, scope
 		t.Fatalf("Agy supervisor exit: %v, stderr: %s", err, diagnostics.String())
 	}
 	return evidence + "\n" + ended
+}
+
+func cleanupManagedAgyPTYLauncher(t *testing.T, root home.Root, pane string, supervisorPID, readyPID int) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	observer := runtime.Observer{Process: process.Runner{}}
+	evidence, err := pty.ObservePane(ctx, root, pane)
+	if err == nil && evidence.Supervisor.PID == uint64(supervisorPID) {
+		if !evidence.Running {
+			return
+		}
+		readyPID = int(evidence.Pane.PID)
+		program := runtime.Incarnation{PID: readyPID, Start: evidence.Pane.StartIdentity}
+		quit, cancelQuit := context.WithTimeout(ctx, 2*time.Second)
+		_, _ = pty.DeliverPane(quit, root, evidence, "quit", 0)
+		gone := waitManagedAgyPTYLauncher(quit, observer, program)
+		cancelQuit()
+		if gone {
+			return
+		}
+	}
+	if readyPID <= 0 {
+		t.Errorf("could not verify the private Agy launcher during cleanup: %v", err)
+		return
+	}
+	current, err := observer.Observe(ctx, readyPID)
+	if err == nil && current.State == runtime.Gone {
+		return
+	}
+	if err != nil || !current.Incarnation.Valid() || evidence.Pane.PID != 0 &&
+		current.Incarnation.Start != evidence.Pane.StartIdentity {
+		t.Errorf("could not recheck private Agy launcher %d during cleanup: %v", readyPID, err)
+		return
+	}
+	if current.State == runtime.UnreapedZombie {
+		if !waitManagedAgyPTYLauncher(ctx, observer, current.Incarnation) {
+			t.Errorf("supervisor did not reap the private Agy launcher %d", readyPID)
+		}
+		return
+	}
+	owned, err := observer.IsProcessParent(ctx, readyPID, supervisorPID)
+	if err != nil || !owned {
+		t.Errorf("private Agy launcher %d is no longer verifiably owned by supervisor %d: %v", readyPID, supervisorPID, err)
+		return
+	}
+	child, err := os.FindProcess(readyPID)
+	if err == nil {
+		defer child.Release()
+		err = child.Signal(os.Interrupt)
+	}
+	if err != nil && !errors.Is(err, os.ErrProcessDone) || !waitManagedAgyPTYLauncher(ctx, observer, current.Incarnation) {
+		t.Errorf("private Agy launcher %d did not exit during cleanup: %v", readyPID, err)
+	}
+}
+
+func waitManagedAgyPTYLauncher(ctx context.Context, observer runtime.Observer, program runtime.Incarnation) bool {
+	ticker := time.NewTicker(10 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		if current, err := observer.Observe(ctx, program.PID); err == nil && current.Match(program) == runtime.Gone {
+			return true
+		}
+		select {
+		case <-ctx.Done():
+			return false
+		case <-ticker.C:
+		}
+	}
 }
 
 func managedAgyPTYActivityEvidence(t *testing.T, ctx context.Context, db *sql.DB,
