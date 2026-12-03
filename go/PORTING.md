@@ -2657,8 +2657,12 @@ remove or keep (lead final gap review).
   reads native's 26 raw formats joined by `__TMT_FIELD_4f1c__` and split on
   newlines (tmux/workspace.rs capture and parse), so a newline or the
   separator inside a value refuses the capture and keeps latest.json; rows
-  pin both. The two capture-cost probes (340, 448) wait for CLI-30; case 891
-  (run, resume and hook capture) is next, with gaps reported to the lead.
+  pin both. Capture-cost probe :340 is
+  `TestWorkspaceCapturesAnUnchanged32PaneWorkspaceWithOneTopologyReadAndNoRecoveryRewrite`
+  (capture-meter.ts's meter through `api workspace.capture`: one list-panes,
+  no ps, recovery bytes, inodes and mtimes kept, then the publish control).
+  :448 tests the TS harness's StageBudget, not tmt: harness-only, no Go row.
+  Case 891 (run, resume and hook capture) remains, with gaps reported to the lead.
   A bare `tmt workspace` keeps clap's usage error (#7153).
   Capture ancestry (12-04) is native tmux/workspace.rs native_path:
   `workspace/native_ancestry.go` walks each link in-process over
@@ -2674,10 +2678,8 @@ remove or keep (lead final gap review).
   runtimes. The e2e wrappers are warmed before measured commands (a new
   executable's first exec on macOS cost 185-300 ms inside that budget).
   Handoff (go-3 park, 12-03 10:00 CST). Restore and capture are done and
-  green on ubuntu and macOS (dispatch 46989531613). Remaining TS cases:
-  the two capture-cost probes (workspace-snapshot.e2e.test.ts:340, 448;
-  their meter drives `tmt api workspace.capture`, which is registered) and
-  case 891 (launch, resume and hook capture). 891's paired test with a Go
+  green on ubuntu and macOS (dispatch 46989531613). Remaining TS case:
+  891 (launch, resume and hook capture). 891's paired test with a Go
   port of examples/claude-hook-fixture.rs is backed up on
   `origin/go-3/cli34-891-wip`. It needs the fixture's private PATH (pane
   PATH lacks the wrapper dir) and stops at Go's unported
