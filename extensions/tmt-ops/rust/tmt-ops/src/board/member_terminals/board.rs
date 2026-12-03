@@ -78,6 +78,7 @@ impl App {
 
     pub(in crate::board) fn terminals_done(&mut self, completed: Completed) {
         let applied = self.terminals.finished(completed, crate::status::now_ms());
+        self.sync_terminal_links();
         if let Some((identity, terminal)) = applied.select {
             // Under the member row the person was on, else its first row.
             let member = self

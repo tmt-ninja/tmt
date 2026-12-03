@@ -19,6 +19,10 @@ pub(super) const TRIGGER_HINT: &str = "@ / tmt/";
 /// agent's identity, so a rename never retargets it; editing the text drops the fold.
 const IDENTITY: &str = "tmt-mention:";
 const WORK_ID: &str = "work:";
+/// A member terminal candidate's id prefix; its fold is labelled with `member > name`.
+const TERMINAL_ID: &str = "terminal:";
+/// How a message names one member terminal (#7184): the id alone selects it.
+pub(super) const TERMINAL_REFERENCE: &str = "tmt/terminal/";
 
 /// The identity a chosen mention's fold stands for.
 pub(super) fn mentioned(fold: &tmt_tui::components::Fold) -> Option<&str> {
@@ -188,7 +192,15 @@ impl App {
                 } else {
                     TRIGGER
                 };
-                completion.update(editor, &self.references.candidates, trigger);
+                // Only message fields name terminals: a cron body or status reason never does.
+                let terminals = self.terminal_candidates();
+                if terminals.is_empty() {
+                    completion.update(editor, &self.references.candidates, trigger);
+                } else {
+                    let mut candidates = self.references.candidates.clone();
+                    candidates.extend(terminals);
+                    completion.update(editor, &candidates, trigger);
+                }
             }
         }
         self.mentions.hash = hash;
@@ -196,6 +208,68 @@ impl App {
         self.mentions.completion = completion;
         self.mentions.hits.borrow_mut().clear();
     }
+    /// `member > name` for a terminal the board lists and that has not ended: the member's
+    /// display name, then the #7174 name or `Terminal N`.
+    pub(super) fn terminal_label(&self, terminal: &str) -> Option<String> {
+        let (identity, row) = self.terminals.find(terminal)?;
+        if row.ended {
+            return None;
+        }
+        let member = self.references.agents.get(identity)?;
+        Some(format!(
+            "{} > {}",
+            super::notes::sanitize(&member.name),
+            super::notes::sanitize(&row.title())
+        ))
+    }
+
+    /// Copies live terminal labels into the held inventory, so a transcript names each
+    /// `tmt/terminal/<id>`. A change replaces the inventory generation, which re-renders the
+    /// transcripts that resolved against the old labels.
+    pub(in crate::board) fn sync_terminal_links(&mut self) {
+        let links: std::collections::BTreeMap<_, _> = self
+            .terminals
+            .all()
+            .filter_map(|(identity, row)| {
+                Some((
+                    row.id.clone(),
+                    super::inventory::TerminalLink {
+                        identity: identity.to_owned(),
+                        label: self.terminal_label(&row.id)?,
+                    },
+                ))
+            })
+            .collect();
+        if links != self.references.terminals {
+            self.references.terminals = links;
+            self.references.generation = Default::default();
+        }
+    }
+
+    /// One candidate per live member terminal, in Talk, Annotate and AskLead only.
+    fn terminal_candidates(&self) -> Vec<Candidate> {
+        let message = self.input.as_ref().is_some_and(|input| {
+            matches!(
+                input.compose,
+                Compose::Talk { .. } | Compose::Annotate { .. } | Compose::AskLead { .. }
+            )
+        });
+        if !message {
+            return Vec::new();
+        }
+        self.terminals
+            .all()
+            .filter_map(|(_, row)| {
+                Some(Candidate {
+                    id: format!("{TERMINAL_ID}{}", row.id),
+                    kind: "terminal".into(),
+                    label: self.terminal_label(&row.id)?,
+                    insertion: format!("{TERMINAL_REFERENCE}{}", row.id),
+                })
+            })
+            .collect()
+    }
+
     /// A mentioned agent's current name, from the held identity inventory.
     pub(super) fn mention_name(&self, identity: &str) -> Option<String> {
         self.references
@@ -206,6 +280,25 @@ impl App {
 
     /// A picker row's squad (`· lead` for its lead) and STATE cell, from the snapshot.
     fn mention_detail(&self, candidate: &str) -> (String, Option<super::activity::Label>) {
+        // A terminal's detail is what runs in it, as its Agents row says.
+        if let Some(terminal) = candidate.strip_prefix(TERMINAL_ID) {
+            let running = self
+                .terminals
+                .find(terminal)
+                .map_or_else(String::new, |(_, row)| {
+                    let program = if row.busy {
+                        row.program.as_deref()
+                    } else {
+                        row.shell.as_deref()
+                    };
+                    let state = if row.busy { "busy" } else { "idle" };
+                    program.map_or_else(
+                        || state.to_owned(),
+                        |program| format!("{state} {}", super::notes::sanitize(program)),
+                    )
+                });
+            return (running, None);
+        }
         let (Some(id), Some(snapshot)) =
             (candidate.strip_prefix("agent:"), self.workspace_snapshot())
         else {
@@ -330,6 +423,19 @@ fn insert_mention(
     candidate: &tmt_tui::components::Candidate,
     limit: usize,
 ) -> bool {
+    if candidate.id.starts_with(TERMINAL_ID) {
+        // A folded terminal reads as `member > name` in the draft; the message carries the
+        // reference itself, which editing inside turns back into plain text.
+        let mut next = editor.clone();
+        if !next.replace_range(range, "", limit)
+            || !next.insert_folded(&candidate.insertion, candidate.label.clone(), limit)
+            || !next.insert(" ", limit)
+        {
+            return false;
+        }
+        *editor = next;
+        return true;
+    }
     let Some(identity) = candidate.id.strip_prefix("agent:") else {
         return false;
     };

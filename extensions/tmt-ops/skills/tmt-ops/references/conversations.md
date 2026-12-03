@@ -144,7 +144,12 @@ Name/configuration/search fields keep their smaller bounds and do not gain messa
 completion. The status reason keeps its 4,000-byte bound and explicit Apply step.
 
 Type `@` in a message, status reason or cron message body to search acquired agents
-and squads. Arrows select a candidate; Enter/Tab inserts it, Esc dismisses, and a
+and squads. In a Talk, Annotate or Ask-lead message, `@` also lists each member's
+extra terminals as `member > name` (the terminal's name, else `Terminal N`). Choosing one
+inserts `tmt/terminal/<id>`, which the draft shows as `member > name`. A sent message shows
+it the same way while the board lists that terminal, and `terminal ended` after it ends.
+Enter or a click on it selects the terminal in Agents and shows it, keeping the draft. Copied
+text keeps the raw reference, so an agent can read it with `tmt terminal read`. Arrows select a candidate; Enter/Tab inserts it, Esc dismisses, and a
 click selects it. Mentions are plain text only. The displayed direct recipient stays
 unchanged; `@squad` never broadcasts or chooses a lead. Cron stores the literal text,
 and later renames do not rewrite it. Colab addressing has its own semantics; a page

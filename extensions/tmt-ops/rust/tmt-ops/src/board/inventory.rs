@@ -11,6 +11,15 @@ pub(super) struct Inventory {
     pub generation: std::sync::Arc<()>,
     pub agents: BTreeMap<String, Agent>,
     pub error: Option<String>,
+    /// Live member terminals by id: owner identity and `member > name`. The board fills it
+    /// from its `terminal.list` rows; an id missing here has ended or is unknown.
+    pub terminals: BTreeMap<String, TerminalLink>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct TerminalLink {
+    pub identity: String,
+    pub label: String,
 }
 #[derive(Clone, Debug, Default)]
 pub(super) struct Agent {
@@ -147,6 +156,7 @@ impl Inventory {
             candidates,
             agents,
             error: listed.as_ref().err().map(ToString::to_string),
+            terminals: BTreeMap::new(),
         }
     }
 }

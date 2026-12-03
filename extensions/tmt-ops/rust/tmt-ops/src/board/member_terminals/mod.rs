@@ -195,6 +195,13 @@ impl Terminals {
         self.rows(identity).iter().find(|row| row.id == terminal)
     }
 
+    /// Every listed terminal row with its member, members in id order and rows oldest first.
+    pub(in crate::board) fn all(&self) -> impl Iterator<Item = (&str, &Row)> {
+        self.members.iter().flat_map(|(identity, member)| {
+            member.rows.iter().map(move |row| (identity.as_str(), row))
+        })
+    }
+
     /// The member and row of `terminal`, wherever it is listed.
     pub(in crate::board) fn find(&self, terminal: &str) -> Option<(&str, &Row)> {
         self.members.iter().find_map(|(identity, member)| {

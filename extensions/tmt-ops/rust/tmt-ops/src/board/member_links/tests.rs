@@ -133,6 +133,62 @@ mod parser_tests {
         ]})))
     }
     #[test]
+    fn a_terminal_reference_resolves_only_at_a_word_start_and_names_an_ended_one() {
+        let live = "term_0123456789abcdef0123456789abcdef";
+        let gone = "term_fedcba9876543210fedcba9876543210";
+        let mut inventory = inventory();
+        inventory.terminals.insert(
+            live.into(),
+            crate::board::inventory::TerminalLink {
+                identity: "11111111-1111-4111-8111-111111111111".into(),
+                label: "Ada > Build".into(),
+            },
+        );
+        let text = format!("tmt/terminal/{live}。 (tmt/terminal/{gone})");
+        let links = resolve(&text, &inventory);
+        let shown: Vec<_> = links
+            .iter()
+            .map(|link| {
+                (
+                    link.name.as_str(),
+                    link.identity.as_str(),
+                    link.terminal.as_deref(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            shown,
+            [
+                (
+                    "Ada > Build",
+                    "11111111-1111-4111-8111-111111111111",
+                    Some(live)
+                ),
+                ("terminal ended", "", Some(gone)),
+            ]
+        );
+        assert_eq!(
+            &text[links[0].range.clone()],
+            format!("tmt/terminal/{live}")
+        );
+        for literal in [
+            format!("x/tmt/terminal/{live}"),
+            format!("a@tmt/terminal/{live}"),
+            format!("~tmt/terminal/{live}"),
+            format!("tmt/terminal/{live}x"),
+            "tmt/terminal/term_0123".to_owned(),
+            format!("tmt/terminal/{}", live.to_uppercase()),
+        ] {
+            assert!(
+                resolve(&literal, &inventory)
+                    .iter()
+                    .all(|link| link.terminal.is_none()),
+                "{literal}"
+            );
+        }
+    }
+
+    #[test]
     fn canonical_bare_and_at_names_use_longest_complete_words_without_rewriting_source() {
         let text = "night-2. (@night-2-extra), @ben; ben builder @builder night-20 xnight-2 night-2x Night-2";
         let original = text.to_owned();

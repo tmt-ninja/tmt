@@ -304,6 +304,7 @@ impl App {
                 Choice::CommandCopy(command),
             ),
             Target::Member(_)
+            | Target::Terminal(_)
             | Target::Work(_)
             | Target::Checklist(_)
             | Target::FenceCopy { .. }
@@ -530,6 +531,7 @@ mod tests {
             .filter_map(|hit| match &hit.target {
                 Target::Url(url) => Some((hit.area, url.clone())),
                 Target::Member(_)
+                | Target::Terminal(_)
                 | Target::Work(_)
                 | Target::Checklist(_)
                 | Target::File(_)

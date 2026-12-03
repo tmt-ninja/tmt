@@ -752,3 +752,131 @@ pub(in crate::board) fn capture_case(_scene: &str, look: crate::look::Look) -> A
     assert!(app.mentions.completion.open(), "the scene shows the picker");
     app
 }
+
+const BUILD: &str = "term_01010101010101010101010101010101";
+const SECOND: &str = "term_02020202020202020202020202020202";
+
+/// `docs` has two terminals: one named `Build`, one unnamed (Terminal 2), busy with cargo.
+fn with_terminals(app: &mut App, ids: &[&str]) {
+    use crate::board::member_terminals::{Completed, List, Listed};
+    let listed = |id: &str| Listed {
+        id: id.into(),
+        socket: format!("/nonexistent/{id}.sock").into(),
+        busy: id == SECOND,
+        created_ms: 0,
+        shell: Some("zsh".into()),
+        program: (id == SECOND).then(|| "cargo".into()),
+        name: (id == BUILD).then(|| "Build".into()),
+    };
+    app.terminals.finished(
+        Completed::Listed(vec![(
+            "docs-id".into(),
+            List::Terminals(ids.iter().map(|id| listed(id)).collect()),
+        )]),
+        0,
+    );
+    app.sync_terminal_links();
+}
+
+#[test]
+fn a_member_terminal_is_offered_as_member_and_name_and_sent_as_its_reference() {
+    for trigger in ["@", "tmt/"] {
+        let mut app = app();
+        with_terminals(&mut app, &[BUILD, SECOND]);
+        app.paste(&format!("read {trigger}docs"));
+        let labels: Vec<_> = app
+            .mentions
+            .completion
+            .matches
+            .iter()
+            .map(|candidate| (candidate.id.as_str(), candidate.label.as_str()))
+            .collect();
+        let build = format!("terminal:{BUILD}");
+        let second = format!("terminal:{SECOND}");
+        assert!(
+            labels.contains(&(build.as_str(), "docs > Build")),
+            "{labels:?}"
+        );
+        assert!(
+            labels.contains(&(second.as_str(), "docs > Terminal 2")),
+            "{labels:?}"
+        );
+        let index = app
+            .mentions
+            .completion
+            .matches
+            .iter()
+            .position(|candidate| candidate.id == build)
+            .unwrap();
+        app.mentions.completion.selected = index;
+        assert_eq!(key(&mut app, KeyCode::Tab), Effect::None);
+        let input = app.input.as_ref().unwrap();
+        let reference = format!("read tmt/terminal/{BUILD} ");
+        assert_eq!(input.text.as_str(), reference);
+        // The draft reads `docs > Build`; the recipient does not change.
+        let fold = &input.text.folds()[0];
+        assert_eq!(
+            (fold.label.as_str(), fold.expanded),
+            ("docs > Build", false)
+        );
+        assert_eq!(
+            input.compose,
+            Compose::Talk {
+                to: "auth-fix".into()
+            }
+        );
+        assert!(matches!(key(&mut app, KeyCode::Enter),
+            Effect::Act(Request::Talk { to, text, .. })
+            if to == "auth-fix" && text == reference));
+    }
+}
+
+#[test]
+fn only_message_fields_offer_terminals_and_an_ended_terminal_is_not_offered() {
+    let mut app = app();
+    with_terminals(&mut app, &[BUILD, SECOND]);
+    assert_eq!(app.terminal_candidates().len(), 2);
+    app.input.as_mut().unwrap().compose = Compose::Cron;
+    assert!(app.terminal_candidates().is_empty());
+    app.input.as_mut().unwrap().compose = Compose::Talk {
+        to: "auth-fix".into(),
+    };
+    // A re-list without SECOND ends it: it leaves the menu and the transcript names.
+    with_terminals(&mut app, &[BUILD]);
+    let offered: Vec<_> = app
+        .terminal_candidates()
+        .into_iter()
+        .map(|candidate| candidate.label)
+        .collect();
+    assert_eq!(offered, ["docs > Build"]);
+    assert!(app.references.terminals.contains_key(BUILD));
+    assert!(!app.references.terminals.contains_key(SECOND));
+}
+
+#[test]
+fn a_sent_terminal_reference_reads_as_member_and_name_or_terminal_ended() {
+    let mut app = app();
+    with_terminals(&mut app, &[BUILD]);
+    let text = format!("see tmt/terminal/{BUILD} and tmt/terminal/{SECOND}.");
+    let mapped = crate::board::markdown::render_conversation_with_members(
+        &text,
+        80,
+        crate::look::Look::default(),
+        Some(&app.references),
+    );
+    let shown: String = mapped.lines[0]
+        .spans
+        .iter()
+        .map(|span| span.content.as_ref())
+        .collect();
+    assert_eq!(shown.trim_end(), "see docs > Build and terminal ended.");
+    // Only the live terminal is a link; the ended one is plain text.
+    let targets: Vec<_> = mapped.mentions[0]
+        .iter()
+        .map(|link| link.target.clone())
+        .collect();
+    assert_eq!(
+        targets,
+        [crate::board::member_links::Target::Terminal(BUILD.into())]
+    );
+}
