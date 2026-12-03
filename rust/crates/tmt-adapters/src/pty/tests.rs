@@ -926,6 +926,7 @@ fn host_controls_pin_the_pane_marker_and_keep_only_the_visible_screen() {
             terminal: false,
             terminal_detail: false,
             terminal_run: false,
+            terminal_rename: false,
         }
     );
     let deadline = Instant::now() + WAIT;
@@ -1797,6 +1798,7 @@ fn an_extra_terminal_names_its_owner_and_says_when_a_program_holds_it() {
             terminal: true,
             terminal_detail: true,
             terminal_run: true,
+            terminal_rename: true,
         }
     );
     assert!(matches!(

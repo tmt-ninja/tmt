@@ -36,11 +36,14 @@ pub(in crate::board) struct Row {
     pub shell: Option<String>,
     /// The foreground program's name, only while `busy` and Core knows it.
     pub program: Option<String>,
+    pub name: Option<String>,
 }
 
 impl Row {
     pub(in crate::board) fn title(&self) -> String {
-        format!("Terminal {}", self.number)
+        self.name
+            .clone()
+            .unwrap_or_else(|| format!("Terminal {}", self.number))
     }
 }
 
@@ -53,6 +56,7 @@ pub(in crate::board) struct Listed {
     pub created_ms: u64,
     pub shell: Option<String>,
     pub program: Option<String>,
+    pub name: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -67,6 +71,11 @@ pub(in crate::board) enum List {
 pub(in crate::board) enum Task {
     List(Vec<String>),
     Open(String),
+    Rename {
+        identity: String,
+        terminal: String,
+        name: Option<String>,
+    },
     Close {
         identity: String,
         terminal: String,
@@ -80,6 +89,7 @@ impl Task {
         match self {
             Self::List(_) => None,
             Self::Open(_) => Some("Opening a terminal…"),
+            Self::Rename { .. } => Some("Renaming the terminal…"),
             Self::Close { .. } => Some("Closing the terminal…"),
         }
     }
@@ -91,6 +101,11 @@ pub(in crate::board) enum Completed {
     Opened {
         identity: String,
         outcome: Result<Listed, String>,
+    },
+    Renamed {
+        identity: String,
+        terminal: String,
+        outcome: Result<Option<String>, String>,
     },
     Closed {
         identity: String,
@@ -203,6 +218,19 @@ impl Terminals {
         self.queued.push_back(Task::Open(identity.to_owned()));
     }
 
+    pub(in crate::board) fn rename(
+        &mut self,
+        identity: String,
+        terminal: String,
+        name: Option<String>,
+    ) {
+        self.queued.push_back(Task::Rename {
+            identity,
+            terminal,
+            name,
+        });
+    }
+
     pub(in crate::board) fn close(&mut self, identity: &str, terminal: &str, force: bool) {
         self.queued.push_back(Task::Close {
             identity: identity.to_owned(),
@@ -284,6 +312,33 @@ impl Terminals {
                     notice: Some(message),
                 }
             }
+            Completed::Renamed {
+                identity,
+                terminal,
+                outcome,
+            } => {
+                self.expire(&identity);
+                let notice = match outcome {
+                    Ok(name) => {
+                        if let Some(member) = self.members.get_mut(&identity)
+                            && let Some(row) = member
+                                .rows
+                                .iter_mut()
+                                .find(|row| row.id == terminal && !row.ended)
+                        {
+                            row.name = name;
+                            Some(format!("Terminal name: {}.", row.title()))
+                        } else {
+                            None
+                        }
+                    }
+                    Err(message) => Some(message),
+                };
+                Applied {
+                    select: None,
+                    notice,
+                }
+            }
             Completed::Closed {
                 identity,
                 terminal,
@@ -319,6 +374,9 @@ impl Terminals {
                 member.unavailable_ms = None;
                 for row in &mut member.rows {
                     row.ended = !listed.iter().any(|terminal| terminal.id == row.id);
+                    if row.ended {
+                        row.name = None;
+                    }
                 }
                 for terminal in listed {
                     self.add(identity, terminal);
@@ -347,6 +405,7 @@ impl Terminals {
             row.ended = false;
             row.shell = terminal.shell.or(row.shell.take());
             row.program = terminal.program;
+            row.name = terminal.name;
             return;
         }
         member.numbered += 1;
@@ -358,6 +417,7 @@ impl Terminals {
             ended: false,
             shell: terminal.shell,
             program: terminal.program,
+            name: terminal.name,
         });
     }
 }
@@ -397,6 +457,38 @@ pub(in crate::board) fn complete(core: &Core, task: Task) -> Completed {
                     listed(&value).ok_or_else(|| "Core's answer named no terminal.".to_owned())
                 });
             Completed::Opened { identity, outcome }
+        }
+        Task::Rename {
+            identity,
+            terminal,
+            name,
+        } => {
+            let outcome = core
+                .api_within(
+                    "terminal.rename",
+                    serde_json::json!({"terminalId": terminal, "name": name}),
+                    ACT_WITHIN,
+                )
+                .map_err(|error| crate::board::notes::single_line(&error.message))
+                .and_then(|answer| {
+                    if answer["terminalId"] != terminal.as_str() {
+                        return Err("The terminal name could not be confirmed.".into());
+                    }
+                    match answer.get("name") {
+                        Some(serde_json::Value::Null) => Ok(None),
+                        Some(serde_json::Value::String(text)) => {
+                            tmt_pty_protocol::display_name(text)
+                                .map(Some)
+                                .ok_or_else(|| "The terminal name could not be confirmed.".into())
+                        }
+                        _ => Err("The terminal name could not be confirmed.".into()),
+                    }
+                });
+            Completed::Renamed {
+                identity,
+                terminal,
+                outcome,
+            }
         }
         Task::Close {
             identity,
@@ -479,6 +571,9 @@ fn listed(value: &serde_json::Value) -> Option<Listed> {
         created_ms: value["createdMs"].as_u64().unwrap_or(0),
         shell: name(&value["shell"]),
         program: name(&value["program"]).filter(|_| value["busy"] == true),
+        name: value["name"]
+            .as_str()
+            .and_then(tmt_pty_protocol::display_name),
     })
 }
 
@@ -501,7 +596,7 @@ pub(in crate::board) mod panel;
 #[cfg(test)]
 pub(in crate::board) mod scenes;
 
-pub(in crate::board) use keys::is_terminal_key;
+pub(in crate::board) use keys::{RenameForm, is_terminal_key};
 
 #[cfg(test)]
 mod tests;

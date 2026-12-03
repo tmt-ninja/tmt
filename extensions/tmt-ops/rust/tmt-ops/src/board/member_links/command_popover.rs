@@ -148,6 +148,7 @@ pub(super) fn capture_case(
                     created_ms: 1,
                     shell: Some("sh".into()),
                     program: None,
+                    name: None,
                 },
                 Listed {
                     id: format!("term_{}", "2".repeat(32)),
@@ -156,6 +157,7 @@ pub(super) fn capture_case(
                     created_ms: 2,
                     shell: Some("sh".into()),
                     program: Some("build".into()),
+                    name: None,
                 },
             ]),
         )]),

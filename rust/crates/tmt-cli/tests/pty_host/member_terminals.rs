@@ -109,6 +109,73 @@ fn close(world: &World, terminal: &str, force: bool) -> Value {
 }
 
 #[test]
+fn a_terminal_name_is_visible_to_new_clients_until_clear_or_close() {
+    let mut world = World::new();
+    let identity = member(&mut world, "terminal-name");
+    let first = open(&mut world, &identity);
+    let id = first["terminalId"].as_str().unwrap();
+    let rename = |name: Value| {
+        call(
+            &world,
+            "terminal.rename",
+            serde_json::json!({"terminalId": id, "name": name}),
+        )
+    };
+    assert!(first.get("name").is_none());
+    for _ in 0..2 {
+        assert_eq!(
+            rename(serde_json::json!("Build shell")),
+            serde_json::json!({"terminalId": id, "name": "Build shell"})
+        );
+    }
+    let list = call(
+        &world,
+        "terminal.list",
+        serde_json::json!({"identityId": identity}),
+    );
+    assert_eq!(list["terminals"][0]["name"], "Build shell");
+    let batch = call(
+        &world,
+        "terminal.list",
+        serde_json::json!({"identityIds": [identity]}),
+    );
+    assert_eq!(batch["lists"][0]["terminals"][0]["name"], "Build shell");
+    for _ in 0..2 {
+        assert_eq!(
+            rename(Value::Null),
+            serde_json::json!({"terminalId": id, "name": null})
+        );
+    }
+    let list = call(
+        &world,
+        "terminal.list",
+        serde_json::json!({"identityId": identity}),
+    );
+    assert!(list["terminals"][0].get("name").is_none());
+    assert_eq!(
+        rename(serde_json::json!("Closing soon"))["name"],
+        "Closing soon"
+    );
+    assert_eq!(close(&world, id, false)["closed"], true);
+    assert_eq!(
+        rename(serde_json::json!("Too late"))["error"]["code"],
+        "TERMINAL_NOT_FOUND"
+    );
+    let second = open(&mut world, &identity);
+    let next_id = second["terminalId"].as_str().unwrap();
+    assert_ne!(id, next_id);
+    assert!(second.get("name").is_none());
+    assert_eq!(close(&world, next_id, false)["closed"], true);
+    end_program(&mut world, "terminal-name");
+    assert!(
+        world
+            .run(&["rm", "--force", "terminal-name"])
+            .status
+            .success()
+    );
+}
+
+#[test]
 fn a_changed_member_command_target_refuses_before_running() {
     let mut world = World::new();
     let identity = member(&mut world, "command-target");

@@ -20,6 +20,8 @@ const CLOSE: u8 = 0x2d;
 const TERMINAL: u8 = 0x2e;
 const TERMINAL_DETAIL: u8 = 0x2f;
 const TERMINAL_RUN: u8 = 0x30;
+const TERMINAL_RENAME: u8 = 0x31;
+const TERMINAL_NAMED_DETAIL: u8 = 0x32;
 const STATE: u8 = 0xa0;
 const APPLIED: u8 = 0xa1;
 const SCREEN: u8 = 0xa2;
@@ -29,6 +31,7 @@ const CAPABILITY_FLAGS: u8 = 0xa5;
 const TERMINAL_OWNER: u8 = 0xa6;
 const TERMINAL_DETAILS: u8 = 0xa7;
 const TERMINAL_RAN: u8 = 0xa8;
+const TERMINAL_NAMED_DETAILS: u8 = 0xa9;
 /// Bit 0 of the capability flags: the supervisor answers `Control::Resume`.
 const RESUME_FLAG: u8 = 0x01;
 /// Bit 1: the supervisor keeps its terminal after the program ends and answers
@@ -42,6 +45,7 @@ const TERMINAL_FLAG: u8 = 0x08;
 /// Bit 4: the extra terminal also answers `Control::TerminalDetail` (#6112).
 const TERMINAL_DETAIL_FLAG: u8 = 0x10;
 const TERMINAL_RUN_FLAG: u8 = 0x20;
+const TERMINAL_RENAME_FLAG: u8 = 0x40;
 /// Maximum bytes in a human-confirmed, single-line terminal command.
 pub const COMMAND_LIMIT: usize = 4096;
 
@@ -117,6 +121,10 @@ pub enum Control {
     /// capability answers it; the reply to `Terminal` keeps its released bytes,
     /// because a released decoder refuses trailing bytes.
     TerminalDetail,
+    /// Details including the name, on a supervisor that grants the rename capability.
+    TerminalNamedDetail,
+    /// Set or clear the display name of this live extra terminal.
+    TerminalRename(Option<String>),
     /// Submit once to an extra terminal's idle shell, only for this member launch.
     TerminalRun {
         owner: String,
@@ -192,6 +200,7 @@ pub enum ControlReply {
         terminal: bool,
         terminal_detail: bool,
         terminal_run: bool,
+        terminal_rename: bool,
     },
     /// The answer to `Control::Terminal`: the identity UUID the terminal was
     /// opened for, when it started (Unix milliseconds), and whether the
@@ -211,6 +220,8 @@ pub enum ControlReply {
         busy: bool,
         shell: Option<String>,
         program: Option<String>,
+        /// Only a reply to TerminalNamedDetail can include a custom name.
+        name: Option<String>,
     },
 }
 
@@ -228,7 +239,7 @@ pub fn display_name(raw: &str) -> Option<String> {
         }
         name.push(c);
     }
-    let name = name.trim_end();
+    let name = name.trim();
     (!name.is_empty()).then(|| name.to_owned())
 }
 
@@ -291,6 +302,8 @@ impl Frame for Control {
             Self::Close => CLOSE,
             Self::Terminal => TERMINAL,
             Self::TerminalDetail => TERMINAL_DETAIL,
+            Self::TerminalNamedDetail => TERMINAL_NAMED_DETAIL,
+            Self::TerminalRename(_) => TERMINAL_RENAME,
             Self::TerminalRun { .. } => TERMINAL_RUN,
         }
     }
@@ -327,6 +340,7 @@ impl Frame for Control {
                 put(out, member_start);
                 put(out, command);
             }
+            Self::TerminalRename(name) => put(out, name.as_deref().unwrap_or("")),
             Self::Clear { key } => put(out, key),
             Self::Paste(bytes) => out.extend_from_slice(bytes),
             Self::LaunchReady { pane_pid } => out.extend_from_slice(&pane_pid.to_be_bytes()),
@@ -350,7 +364,8 @@ impl Frame for Control {
             | Self::Resume
             | Self::Close
             | Self::Terminal
-            | Self::TerminalDetail => {}
+            | Self::TerminalDetail
+            | Self::TerminalNamedDetail => {}
         }
     }
     fn read(kind: u8, mut bytes: &[u8]) -> Result<Self, ProtocolError> {
@@ -365,6 +380,15 @@ impl Frame for Control {
             CLOSE => Self::Close,
             TERMINAL => Self::Terminal,
             TERMINAL_DETAIL => Self::TerminalDetail,
+            TERMINAL_NAMED_DETAIL => Self::TerminalNamedDetail,
+            TERMINAL_RENAME => {
+                let name = string(&mut bytes, NAME_LIMIT)?;
+                Self::TerminalRename(if name.is_empty() {
+                    None
+                } else {
+                    Some(display_name(&name).ok_or_else(malformed)?)
+                })
+            }
             TERMINAL_RUN => {
                 let owner = nonempty(string(&mut bytes, OWNER_LIMIT)?)?;
                 let member_pid = u64::from_be_bytes(take(&mut bytes, 8)?.try_into().unwrap());
@@ -458,7 +482,8 @@ impl Frame for ControlReply {
             Self::Launched(_) => LAUNCHED,
             Self::Capabilities { .. } => CAPABILITY_FLAGS,
             Self::Terminal { .. } => TERMINAL_OWNER,
-            Self::TerminalDetail { .. } => TERMINAL_DETAILS,
+            Self::TerminalDetail { name: Some(_), .. } => TERMINAL_NAMED_DETAILS,
+            Self::TerminalDetail { name: None, .. } => TERMINAL_DETAILS,
         }
     }
     fn write_payload(&self, out: &mut Vec<u8>) {
@@ -502,6 +527,7 @@ impl Frame for ControlReply {
                 terminal,
                 terminal_detail,
                 terminal_run,
+                terminal_rename,
             } => out.push(
                 [
                     (resume, RESUME_FLAG),
@@ -510,6 +536,7 @@ impl Frame for ControlReply {
                     (terminal, TERMINAL_FLAG),
                     (terminal_detail, TERMINAL_DETAIL_FLAG),
                     (terminal_run, TERMINAL_RUN_FLAG),
+                    (terminal_rename, TERMINAL_RENAME_FLAG),
                 ]
                 .into_iter()
                 .filter(|(granted, _)| **granted)
@@ -530,6 +557,7 @@ impl Frame for ControlReply {
                 busy,
                 shell,
                 program,
+                name: custom_name,
             } => {
                 put(out, owner);
                 out.extend_from_slice(&created_ms.to_be_bytes());
@@ -540,6 +568,9 @@ impl Frame for ControlReply {
                     out,
                     name(program).filter(|_| *busy).as_deref().unwrap_or(""),
                 );
+                if custom_name.is_some() {
+                    put(out, name(custom_name).as_deref().unwrap_or(""));
+                }
             }
             Self::Screen(text) | Self::Error(text) | Self::Launched(text) => {
                 out.extend_from_slice(text.as_bytes())
@@ -615,9 +646,10 @@ impl Frame for ControlReply {
                     terminal: flags & TERMINAL_FLAG != 0,
                     terminal_detail: flags & TERMINAL_DETAIL_FLAG != 0,
                     terminal_run: flags & TERMINAL_RUN_FLAG != 0,
+                    terminal_rename: flags & TERMINAL_RENAME_FLAG != 0,
                 }
             }
-            TERMINAL_OWNER | TERMINAL_DETAILS => {
+            TERMINAL_OWNER | TERMINAL_DETAILS | TERMINAL_NAMED_DETAILS => {
                 let owner = nonempty(string(&mut bytes, OWNER_LIMIT)?)?;
                 let created_ms = u64::from_be_bytes(take(&mut bytes, 8)?.try_into().unwrap());
                 let busy = match take(&mut bytes, 1)? {
@@ -640,6 +672,11 @@ impl Frame for ControlReply {
                         busy,
                         shell,
                         program,
+                        name: if kind == TERMINAL_NAMED_DETAILS {
+                            display_name(&string(&mut bytes, NAME_LIMIT)?)
+                        } else {
+                            None
+                        },
                     }
                 }
             }

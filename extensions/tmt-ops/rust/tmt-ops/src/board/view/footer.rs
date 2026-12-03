@@ -377,17 +377,22 @@ fn agents_legend(app: &App) -> Option<Hints> {
     let find = |verb, preferred: &str| effective_key(app, &bindings, verb, preferred);
     if matches!(app.workspace.selected, Some(OpsTarget::Terminal { .. })) {
         // A terminal row: mock 8's keys, in its order.
-        let can_type = app
-            .selected_terminal()
-            .is_some_and(|(_, row)| app.can_type_in_terminal(row));
+        let selected = app.selected_terminal().map(|(_, row)| row);
+        let can_type = selected.is_some_and(|row| app.can_type_in_terminal(row));
+        let can_rename = selected.is_some_and(|row| !row.ended);
         let keys = [
             (Ui::TerminalNew, "t", "New terminal"),
             (Ui::TerminalType, "enter", "Type"),
             (Ui::TerminalFullScreen, "z", "Full screen"),
+            (Ui::TerminalRename, "e", "Rename"),
             (Ui::TerminalClose, "x", "Close"),
         ]
         .into_iter()
-        .filter(|(action, _, _)| *action != Ui::TerminalType || can_type)
+        .filter(|(action, _, _)| match action {
+            Ui::TerminalType => can_type,
+            Ui::TerminalRename => can_rename,
+            _ => true,
+        })
         .filter_map(|(action, preferred, word)| {
             Some((
                 key_label(&find(Verb::Ui(action), preferred)?).to_owned(),

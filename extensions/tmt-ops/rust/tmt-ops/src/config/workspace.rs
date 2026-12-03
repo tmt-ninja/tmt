@@ -512,6 +512,7 @@ fn build_defaults(scope: OpsKeyScope) -> Bindings {
             ("enter", "terminal-type"),
             ("double-click", "terminal-type"),
             ("z", "terminal-full-screen"),
+            ("e", "terminal-rename"),
             ("x", "terminal-close"),
         ]),
         OpsKeyScope::Pool => entries.extend([("m", "manage"), ("N", "create-squad")]),

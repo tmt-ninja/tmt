@@ -102,6 +102,7 @@ impl App {
             Overlay::Standalone => return self.standalone.close(),
             Overlay::ProviderAnswer => self.provider_answer.close(),
             Overlay::TerminalKeys => self.hide_terminal_keys(),
+            Overlay::TerminalRename => self.terminal_rename = None,
             Overlay::PastePreview => {
                 self.composer.paste_preview.get_mut().take();
             }

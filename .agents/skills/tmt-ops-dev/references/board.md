@@ -750,22 +750,25 @@ mouse.
 ### Member terminals
 
 `board/member_terminals/` shows the extra terminals of a member on any host (#5991, #6301; Core's
-`terminal.open`, `terminal.list`, `terminal.close`). `Terminals` (on `App`) holds, per member,
-the rows Core last listed, numbered "Terminal N" in the order the board first saw them, and
-keeps a row Core no longer lists as ended (`○ ended`) for this board session only: nothing is
-saved, and a member Core reports unavailable (closed, removed, another host) loses its rows.
+`terminal.open`, `terminal.list`, `terminal.rename`, `terminal.close`). `Terminals` (on `App`)
+holds, per member, the rows Core last listed, numbered "Terminal N" in the order the board first
+saw them. A live terminal's Core name replaces that label. A row Core no longer lists stays ended
+(`○ ended`) for this board session using its default label. A member Core reports unavailable
+(closed or removed) loses its rows.
 Every Core call is a `lane::Job::Terminals` task: `Terminals::offer` gives, one at a time, an
-open or close the person asked for, then one list of every built-in member after start, then
+open, rename or close the person asked for, then one list of every built-in member after start, then
 the selected member's list when it is 2 s old (a member with no terminals is asked again after
 60 s). `with_terminal_rows` puts the rows under their member in `workspace_rows` at depth + 1
 as `OpsTarget::Terminal`, which is never a recipient, room or Talk target; the member gets
 `▾`/`▸`, and ←/→ fold them. A terminal row has its own key scope (`OpsKeyScope::Terminal`):
 `t` `terminal-new` (also on member rows), `⏎` `terminal-type`, `z` `terminal-full-screen`,
-`x` `terminal-close`. `x` closes an idle terminal at once, asks first for a busy one (the
+`e` `terminal-rename`, and `x` `terminal-close`. Rename uses the same form on the row and in
+the full-screen extra terminal. Saving a blank field clears the name. The full-screen header
+owns `e` only while its rename hint is drawn, and the PTY keeps its viewport size. `x` closes an idle terminal at once, asks first for a busy one (the
 board's confirm, Cancel first), and removes an ended row without asking Core. The right panel
 (`panel`) is the selected live terminal through `terminal_tab`'s one stream (keyed by the
 terminal id, with the address from the list; `terminal.stream` is never asked for it), under
-the rule `member · Terminal N · directory`, a status line and a footer line. A click or `⏎`
+the rule `member · terminal name · directory`, a status line and a footer line. A click or `⏎`
 focuses the panel for typing until `member-back`; its focused pane rule carries `typing` and
 the footer names the back key and drag-to-copy. The shared rendered-cell selection handles
 drag and copy on release, plus word and line selection on double and triple click; program

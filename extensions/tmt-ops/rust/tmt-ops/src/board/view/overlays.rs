@@ -7,6 +7,7 @@ pub(super) fn render(frame: &mut Frame, app: &App, body: Rect, look: crate::look
     app.peek_areas.clear();
     let set = |overlay, outer| app.peek_areas.set(overlay, outer);
     app.render_provider_answer(frame, body);
+    app.render_terminal_rename(frame, body);
     if app.overlay() == Some(Overlay::TerminalKeys)
         && let Some(form) = &app.terminal_keys
     {

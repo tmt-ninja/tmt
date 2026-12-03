@@ -1395,6 +1395,7 @@ mod tests {
                         terminal: false,
                         terminal_detail: false,
                         terminal_run: false,
+                        terminal_rename: false,
                     },
                     Control::Resume => ControlReply::Applied(true),
                     other => panic!("unexpected {other:?}"),
@@ -1426,6 +1427,7 @@ mod tests {
                 terminal: false,
                 terminal_detail: false,
                 terminal_run: false,
+                terminal_rename: false,
             },
             ControlReply::Applied(true),
         ] {
@@ -1477,6 +1479,7 @@ mod tests {
                 terminal: false,
                 terminal_detail: false,
                 terminal_run: false,
+                terminal_rename: false,
             },
             Control::Relaunch { .. } => relaunch,
             Control::Inspect => ControlReply::State {

@@ -33,6 +33,7 @@ fn listed(n: u8, busy: bool) -> Listed {
         created_ms: u64::from(n),
         shell: Some("zsh".into()),
         program: busy.then(|| "cargo".into()),
+        name: None,
     }
 }
 

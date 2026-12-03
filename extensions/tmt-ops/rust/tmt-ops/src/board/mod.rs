@@ -2581,6 +2581,13 @@ pub fn run(
         |revision, identity| worker.selected(revision, identity),
         |task| worker.checklist(task),
         |job| {
+            if let lane::Job::Standalone(standalone::Task::DiscardAndTarget(generation, identity)) =
+                job
+            {
+                lane.submit(lane::Job::Standalone(standalone::Task::Discard));
+                worker.standalone_read(standalone::Task::Target(generation, identity));
+                return;
+            }
             if let lane::Job::Standalone(
                 task @ (standalone::Task::Target(..)
                 | standalone::Task::Saved(

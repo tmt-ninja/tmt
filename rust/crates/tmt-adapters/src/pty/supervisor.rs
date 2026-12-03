@@ -334,6 +334,8 @@ pub struct Supervisor {
     /// An extra terminal's shell name (#6112): the started program's file name
     /// without a login dash, cleaned as display text.
     shell_name: Option<String>,
+    /// The optional display name of this live member terminal.
+    terminal_name: Option<String>,
     /// The selected shell binary, separate from its untrusted display name.
     shell_executable: Option<PathBuf>,
     // Drop order: the files go before the lock is released.
@@ -457,6 +459,7 @@ impl Supervisor {
             paused: false,
             foreground: (Instant::now(), false),
             shell_name: extra.as_ref().and_then(|_| shell_name(name)),
+            terminal_name: None,
             shell_executable,
             terminal: extra.map(|extra| (extra, Instant::now())),
             _files: files,
@@ -1092,6 +1095,10 @@ impl Supervisor {
                 return;
             }
         }
+        let member_terminal = self
+            .terminal
+            .as_ref()
+            .is_some_and(|(terminal, _)| terminal.member_pid != 0);
         let answer = match request {
             Control::AwaitLaunch => self.marker.as_ref().map_or_else(
                 || ControlReply::Error("the launch has no committed binding marker".into()),
@@ -1128,6 +1135,7 @@ impl Supervisor {
                 terminal: self.terminal.is_some(),
                 terminal_detail: self.terminal.is_some(),
                 terminal_run: self.terminal.is_some(),
+                terminal_rename: member_terminal,
             },
             Control::TerminalRun {
                 owner,
@@ -1192,25 +1200,39 @@ impl Supervisor {
                     ControlReply::Error("this supervisor serves a member, not a terminal".into())
                 }
             },
-            Control::TerminalDetail => match &self.terminal {
-                Some((terminal, _)) => {
-                    let job = self.foreground_job();
-                    ControlReply::TerminalDetail {
-                        owner: terminal.owner.clone(),
-                        created_ms: terminal.created_ms,
-                        busy: job.is_some(),
-                        shell: self.shell_name.clone(),
-                        // The job's group leader names it; a leader that already
-                        // ended leaves the job unnamed.
-                        program: job
-                            .and_then(|group| tmt_sys::process_name(group.as_raw()))
-                            .and_then(|name| tmt_pty_protocol::display_name(&name)),
+            detail @ (Control::TerminalDetail | Control::TerminalNamedDetail) => {
+                match &self.terminal {
+                    Some((terminal, _)) => {
+                        let job = self.foreground_job();
+                        ControlReply::TerminalDetail {
+                            owner: terminal.owner.clone(),
+                            created_ms: terminal.created_ms,
+                            busy: job.is_some(),
+                            shell: self.shell_name.clone(),
+                            // The job's group leader names it; a leader that already
+                            // ended leaves the job unnamed.
+                            program: job
+                                .and_then(|group| tmt_sys::process_name(group.as_raw()))
+                                .and_then(|name| tmt_pty_protocol::display_name(&name)),
+                            name: if detail == Control::TerminalNamedDetail {
+                                self.terminal_name.clone()
+                            } else {
+                                None
+                            },
+                        }
                     }
+                    None => ControlReply::Error(
+                        "this supervisor serves a member, not a terminal".into(),
+                    ),
                 }
-                None => {
-                    ControlReply::Error("this supervisor serves a member, not a terminal".into())
+            }
+            Control::TerminalRename(name) => {
+                let live = member_terminal && self.child.is_some() && !self.closing;
+                if live {
+                    self.terminal_name = name;
                 }
-            },
+                ControlReply::Applied(live)
+            }
             // An extra terminal has no binding: nothing may publish one into it, and it has
             // no kept terminal to relaunch on.
             Control::Publish { .. } | Control::PublishIf { .. } | Control::Relaunch { .. }

@@ -164,6 +164,7 @@ remain independent of storage access.
 | `terminal.open`          | `identityId` (canonical UUID)                                                                                                                                                 | `identityId`, `terminalId`, `socket`, `pane`, `directory`: opens an extra terminal under a member on any host (see [below](#terminals-under-a-member))                                                                                                                                 |
 | `terminal.run`           | `identityId`, `terminalId`, `command`                                                                                                                                         | `identityId`, `terminalId`, `submitted: true`; confirmed submission, never command completion                                                                                                                                                                                          |
 | `terminal.list`          | `identityId` (canonical UUID), or `identityIds` (1 to 256)                                                                                                                    | `identityId`, `terminals`: a member's extra terminals on any host, read-only; `lists` for `identityIds` (see [below](#terminals-under-a-member))                                                                                                                                       |
+| `terminal.rename`        | `terminalId`, `name` (string or null)                                                                                                                                         | `terminalId`, `name`: the live extra terminal's cleaned display name or null (see [below](#terminals-under-a-member))                                                                                                                                                                  |
 | `terminal.close`         | `terminalId`, optional `force` (bool)                                                                                                                                         | `terminalId`, `closed`: closes one extra terminal (see [below](#terminals-under-a-member))                                                                                                                                                                                             |
 | `forms.list`             | optional `identityId` (canonical UUID)                                                                                                                                        | `forms`: the open provider forms, oldest first (see [below](#provider-forms))                                                                                                                                                                                                          |
 | `forms.answer`           | `formId`, `answer`                                                                                                                                                            | Sends a client's answer to an open form as the provider's captured keys, once; `{formId, delivered}` or a refusal (see [below](#provider-forms))                                                                                                                                       |
@@ -699,7 +700,7 @@ directory}` once the new supervisor names its owner. `terminalId` and `pane` are
   unconfirmed open, stop; after a confirmed open, call run once and retain the terminal even
   if run refuses. This local same-user operation grants no Remote/browser execution scope.
 - `terminal.list` `{identityId}` answers `{identityId, terminals: [{terminalId,
-socket, pane, busy, createdMs, shell?, program?}]}`, oldest first, with the same identity errors. It
+socket, pane, busy, createdMs, shell?, program?, name?}]}`, oldest first, with the same identity errors. It
   opens no stream and types nothing. All supervisors are asked at once within 500 ms;
   one that does not answer is left out. `busy` means a program other than the shell runs in
   the foreground.
@@ -717,6 +718,18 @@ terminals}]}` with the same terminal fields, one entry per requested identity th
     control characters (escape sequences included) and bidirectional overrides and cuts each
     name to 64 bytes on a UTF-8 boundary. An unknown or empty name is left out, and so is
     each name from a terminal started by an earlier tmt that does not report them.
+  - `name` is the optional display name assigned with `terminal.rename`. It is omitted
+    when unset or when the supervisor predates rename.
+- `terminal.rename` `{terminalId, name}` sets the display name of a live extra terminal
+  and answers `{terminalId, name}` with the cleaned name. Pass `null` to clear it. The
+  answer then contains `name: null`. The same display rules as `shell` and `program`
+  apply, including the 64-byte UTF-8 bound. An empty string or a string that cleans
+  to nothing is `TERMINAL_NAME_INVALID`. An unknown or ended terminal is
+  `TERMINAL_NOT_FOUND`. An older supervisor is `TERMINAL_RENAME_UNSUPPORTED` and
+  still lists normally. `API_UNAVAILABLE` means the name could not be confirmed.
+  Set and clear are idempotent for the same value and live terminal ID. The name
+  is held in supervisor memory for that terminal's lifetime. It survives a board
+  restart, disappears on close, and is not stored. Rename sends no terminal input.
 - `terminal.close` `{terminalId, force?}` answers `{terminalId, closed: true}` once
   the supervisor hung up its shell and ended. A busy terminal without `force: true` is
   `TERMINAL_BUSY`, and nothing is sent; a caller confirms, then calls again with
