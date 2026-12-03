@@ -212,7 +212,6 @@ a reason; other ambiguous-width or emoji glyphs in checked labels fail.
 
 | Glyph        | Use                                                                               |
 | ------------ | --------------------------------------------------------------------------------- |
-| `▪`          | saved agent or squad pin in the name-cell slot                                    |
 | `↩`          | reply direction in Recent exchanges                                               |
 | `↔` `↕`      | pane divider resize axes                                                          |
 | `▒` `░` `■`  | usage provider segments and legend keys                                           |
