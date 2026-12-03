@@ -48,7 +48,7 @@ func TestObserveCommandDirectoryUsesExactMarkerAndWholePath(t *testing.T) {
 				calls++
 				switch spec.Path {
 				case "/fixture/tmux":
-					want := []string{"-u", "-S", socket, "list-panes", "-a", "-f", "#{&&:#{==:#{pane_id},%7},#{==:0,#{m:*__TMT_FIELD_4f1c__*,#{pane_current_path}}}}", "-F", commandDirectoryFormat}
+					want := []string{"-u", "-S", socket, "list-panes", "-a", "-f", "#{&&:#{==:#{pane_id},%7},#{==:0,#{m:*__TMT_FIELD_4f1c__*,#{pane_current_path}}}}", "-F", rawEndpointFormat}
 					if !slices.Equal(spec.Args, want) {
 						t.Fatalf("tmux invocation = %v", spec.Args)
 					}

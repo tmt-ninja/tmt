@@ -39,6 +39,13 @@ const (
 var bindingServerFormat = fields("socket_path", ServerIDOption, "pid", "start_time")
 var bindingFormat = fields("socket_path", ServerIDOption, "pid", "start_time", "pane_id", "pane_pid", AgentOption)
 
+var rawEndpointFormat = strings.Join([]string{
+	rawFields(ServerIDOption, "socket_path", "pid", "start_time", "pane_id"),
+	"#{session_name}:#{window_index}.#{pane_index}",
+	rawFields("pane_current_path", "pane_current_command", "pane_pid", "session_attached",
+		"session_name", "window_index", AgentOption),
+}, workspaceSessionSeparator)
+
 // ProbeBinding observes only the exact pane on the explicit socket. It never
 // initializes missing host metadata or treats an unavailable probe as loss.
 func (c Client) ProbeBinding(ctx context.Context, pane ports.PaneRef) (core.EndpointProbe, error) {
@@ -250,6 +257,20 @@ func parseBindingProbe(text string, pane ports.PaneRef) (core.EndpointProbe, boo
 		return core.EndpointProbe{}, false
 	}
 	return core.EndpointProbe{State: core.EndpointProbeLive, Server: server, Panes: []core.PaneObservation{observed}}, true
+}
+
+// rawEndpointBindingFields projects native endpoint_format onto the binding
+// row and raw cwd. The final marker can itself contain the field separator.
+func rawEndpointBindingFields(row string) ([8]string, bool) {
+	raw := strings.SplitN(row, workspaceSessionSeparator, 13)
+	if len(raw) != 13 {
+		return [8]string{}, false
+	}
+	window, err := strconv.ParseUint(raw[11], 10, 53)
+	if !decimal(raw[11]) || err != nil || !core.ValidJSSafeInteger(window) {
+		return [8]string{}, false
+	}
+	return [8]string{raw[1], raw[0], raw[2], raw[3], raw[4], raw[8], raw[12], raw[6]}, true
 }
 
 func parseBindingRow(row []string, socket string) (core.ServerEvidence, core.PaneObservation, bool) {

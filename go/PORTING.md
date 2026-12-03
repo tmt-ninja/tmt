@@ -3314,9 +3314,21 @@ remove or keep (lead final gap review).
   pins one probe on successful completion and zero on failure, and
   `TestPinnedUpgradeRetiredSquadHintMatchesNative` pins zero on both pinned
   binaries. All picker cases use only a verified private fake on PATH.
-  Remaining: verified legacy pane-option cutover from
-  `native_upgrade_command/rename.rs`. Use private sockets and preserve the
-  upgrade result.
+  The read-only tmux `PrepareOptionRename` mirrors
+  `tmux/rename.rs::prepare_option_rename`: quiet absence, 8192-byte limit,
+  matching retired marker and exact endpoint, both process starts, then old
+  local badge and border. It uses one three-second pane budget and rejects
+  malformed UTF-8 rather than retaining lossy proof bytes.
+  `TestPrepareOptionRenameOnlyReadsPrivateRetiredPane` pins the native
+  admission/refusals and unchanged options. Build the optional
+  `testdata/option_rename_native.rs` peer with the Rust compiler that built
+  the native target and its matching `tmt_adapters` and `tmt_core` rlibs
+  (`rustc --edition=2024 -L dependency=<native-deps>` with both `--extern`
+  paths). Set `TMT_GO_OPTION_RENAME_ORACLE` to the peer binary; unset skips
+  the native comparison only.
+  Remaining: selected-server storage/read fences, the merged-only tmux
+  writer and upgrade reporting from `native_upgrade_command/rename.rs`.
+  Keep the default and trial paths read-only and preserve the upgrade result.
 - [ ] `CLI-48i`. Managed global-root cutover from `ConfigPaths`.
   Coordinate native `discover_with_move_report` and ordinary fallback with
   the home owner before admitting former data roots. Existing SQLite
