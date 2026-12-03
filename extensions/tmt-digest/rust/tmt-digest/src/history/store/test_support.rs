@@ -42,11 +42,58 @@ impl Store {
     ) -> Result<Value, Error> {
         self.status(
             id,
-            window,
+            (window, None),
             now,
             observed_counter,
             crate::pricing::built_in(),
         )
+    }
+    /// `series` rebuilt the slow way: one [`Store::figures`] query per bucket, for
+    /// checking the grouped query against it.
+    pub(crate) fn series_per_bucket(
+        &mut self,
+        id: &str,
+        (window, buckets): (Window, Option<u64>),
+        now: u64,
+    ) -> Value {
+        let width = window.bucket(buckets).unwrap();
+        let end = now - now % super::FIVE_MINUTES;
+        let first = end - window.duration().unwrap();
+        self.read(|tx| {
+            let (started, through, raw_from): (u64, u64, u64) = tx
+                .query_row(
+                    "SELECT started,through,raw_from FROM members WHERE id=?1",
+                    [id],
+                    |r| {
+                        Ok((
+                            super::number(r, 0)?,
+                            super::number(r, 1)?,
+                            super::number(r, 2)?,
+                        ))
+                    },
+                )
+                .map_err(super::io)?;
+            (first..end)
+                .step_by(width as usize)
+                .map(|start| {
+                    let stop = (start + width).min(end);
+                    let figures = Self::figures(tx, id, (start, stop), (started, raw_from))?;
+                    Ok(Self::bucket((start, stop), figures, through))
+                })
+                .collect::<Result<Vec<_>, Error>>()
+                .map(Value::Array)
+        })
+        .unwrap()
+    }
+    /// `status` at the built-in prices on a chosen `--max-buckets` grid.
+    pub(crate) fn status_grid(
+        &mut self,
+        id: &str,
+        grid: (Window, Option<u64>),
+        now: u64,
+        observed_counter: Option<u64>,
+    ) -> Result<Value, Error> {
+        self.status(id, grid, now, observed_counter, crate::pricing::built_in())
     }
 }
 impl Drop for Fixture {

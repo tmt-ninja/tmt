@@ -396,7 +396,14 @@ It also contains additive nullable `cost` and `percent` fields defined under
 It also contains additive `series`: null for `lifetime`; otherwise the window as
 `usage report` buckets it (24 hourly buckets for `24h`, 7 or 30 daily for `7d` and
 `30d`), ending at the last completed five-minute boundary at status time, as Core's
-rollup ends those windows, so saved and used bars line up bucket for bucket. Each bucket
+rollup ends those windows, so saved and used bars line up bucket for bucket.
+`--max-buckets N` (1–720, only with a recent window; otherwise a usage error) cuts
+`series` on Core's rollup grid for `consumption.history` `maxBuckets` N instead:
+`bucketMs = ceil((windowMs/300000)/N)*300000`, buckets back to back from the window
+start, the last one possibly shorter. Without it the grid above is unchanged, and it
+equals N of 24, 7 or 30. A caller that asks Core and Digest for the same N gets the
+same bucket bounds. Every member carries up to N buckets, so readers pass it only for
+the chart that needs that grid, not for routine label reads. Each bucket
 is `{fromMs, toMs, estimatedInputTokensAvoided, avoidedSeparateDeliveries, complete, gap}`
 for deliveries settled in `(fromMs, toMs]`, with the window's gap rules; a bucket that
 ends after `throughMs` is `uncollected_deliveries`. A bucket with a gap has a null token

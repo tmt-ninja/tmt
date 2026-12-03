@@ -1,7 +1,7 @@
 //! Private, bounded SQLite evidence; event and cursor changes share one transaction.
 
 use super::{
-    DAY, MAX, METHOD, RETENTION, invalid,
+    DAY, FIVE_MINUTES, MAX, METHOD, RETENTION, invalid,
     model::{ChecklistSettlement, Window},
 };
 use crate::{core::Error, pricing::Table};
@@ -9,8 +9,6 @@ use rusqlite::{Connection, OpenFlags, OptionalExtension, params};
 use serde_json::{Value, json};
 use std::{fs, os::unix::fs::OpenOptionsExt, path::Path};
 
-/// Core's rollup ends a window above an hour at the last completed five minutes.
-const FIVE_MINUTES: u64 = 300_000;
 /// Saved tokens, avoided deliveries and the first gap reason of one span.
 type Figures = (Option<u64>, Option<u64>, Option<String>);
 /// Checklists handed off back to back, at most this far apart, are one delivery turn.
@@ -362,7 +360,7 @@ impl Store {
     pub fn status(
         &mut self,
         id: &str,
-        window: Window,
+        (window, buckets): (Window, Option<u64>),
         now: u64,
         observed_counter: Option<u64>,
         prices: &Table,
@@ -424,7 +422,7 @@ impl Store {
             );
             Ok(
                 json!({"method":METHOD,"window":window.text(),"fromMs":from,"throughMs":through,"estimatedInputTokensAvoided":tokens,"avoidedSeparateDeliveries":avoided,"complete":gap.is_none() && tokens.is_some() && avoided.is_some(),"gap":gap,"cost":cost,"percent":percent,
-                    "series":Self::series(tx, id, window, now, (started, through, raw_from))?}),
+                    "series":Self::series(tx, id, (window, buckets), now, (started, through, raw_from))?}),
             )
         })
     }
@@ -443,45 +441,107 @@ impl Store {
         } else if from < raw_from {
             gap = Some("history_evicted".into());
         }
-        let missing: Option<String> = tx.query_row("SELECT reason FROM gaps WHERE identity_id=?1 AND from_ms<=?3 AND through_ms>=?2 LIMIT 1",params![id,from as i64,through as i64],|r| r.get(0)).optional().map_err(io)?;
+        let missing: Option<String> = tx.query_row("SELECT reason FROM gaps WHERE identity_id=?1 AND from_ms<=?3 AND through_ms>=?2 ORDER BY reason LIMIT 1",params![id,from as i64,through as i64],|r| r.get(0)).optional().map_err(io)?;
         Ok((tokens, avoided, missing.or(gap)))
     }
-    /// The window cut into `usage report`'s buckets: ending at the last completed
-    /// five-minute boundary, as Core's rollup does, so saved and used bars line up.
-    /// A bucket not wholly collected yet, or with any gap, has a null token figure.
+    /// The window cut into `usage report`'s buckets, or Core's rollup grid for
+    /// `buckets`: from the last completed five-minute boundary back, as Core's rollup
+    /// ends those windows, so saved and used bars line up; the last bucket may be
+    /// shorter. A bucket not wholly collected yet, or with any gap, has a null token
+    /// figure. One grouped query reads every bucket's sums, and the member's gaps are
+    /// read once, with the same rules [`Self::figures`] applies to one span.
     fn series(
         tx: &rusqlite::Transaction<'_>,
         id: &str,
-        window: Window,
+        (window, buckets): (Window, Option<u64>),
         now: u64,
         (started, through, raw_from): (u64, u64, u64),
     ) -> Result<Value, Error> {
-        let (Some(duration), Some(width)) = (window.duration(), window.bucket()) else {
+        let (Some(duration), Some(width)) = (window.duration(), window.bucket(buckets)) else {
             return Ok(Value::Null);
         };
         let end = now - now % FIVE_MINUTES;
         let first = end.saturating_sub(duration);
-        let mut buckets = Vec::new();
-        for start in (first..end).step_by(width as usize) {
-            let stop = start + width;
-            let (mut tokens, mut avoided, mut gap) =
-                Self::figures(tx, id, (start, stop), (started, raw_from))?;
-            if gap.is_none() && stop > through {
-                gap = Some("uncollected_deliveries".into());
+        let count = (end - first).div_ceil(width) as usize;
+        let mut sums: Vec<Figures> = vec![(Some(0), Some(0), None); count];
+        let mut rows = tx
+            .prepare("SELECT (settled-?2-1)/?4, CASE WHEN COUNT(tokens)=COUNT(*) THEN COALESCE(SUM(tokens),0) END, CASE WHEN COUNT(avoided)=COUNT(*) THEN COALESCE(SUM(avoided),0) END, MIN(gap) FROM events WHERE identity_id=?1 AND settled>?2 AND settled<=?3 GROUP BY 1")
+            .map_err(io)?;
+        let grouped = rows
+            .query_map(params![id, first as i64, end as i64, width as i64], |r| {
+                Ok((
+                    number(r, 0)?,
+                    optional_number(r, 1)?,
+                    optional_number(r, 2)?,
+                    r.get(3)?,
+                ))
+            })
+            .map_err(io)?;
+        for row in grouped {
+            let (index, tokens, avoided, gap) = row.map_err(io)?;
+            if let Some(sum) = sums.get_mut(index as usize) {
+                *sum = (tokens, avoided, gap);
             }
-            if gap.is_some() {
-                tokens = None;
-            }
-            if matches!(
-                gap.as_deref(),
-                Some("uncollected_deliveries" | "before_collection" | "history_evicted")
-            ) {
-                avoided = None;
-            }
-            buckets.push(json!({"fromMs":start,"toMs":stop,"estimatedInputTokensAvoided":tokens,
-                "avoidedSeparateDeliveries":avoided,"complete":gap.is_none() && tokens.is_some() && avoided.is_some(),"gap":gap}));
         }
+        let mut stored = tx
+            .prepare(
+                "SELECT from_ms,through_ms,reason FROM gaps WHERE identity_id=?1 ORDER BY reason",
+            )
+            .map_err(io)?;
+        let recorded = stored
+            .query_map([id], |r| {
+                Ok((number(r, 0)?, number(r, 1)?, r.get::<_, String>(2)?))
+            })
+            .map_err(io)?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(io)?;
+        let buckets = sums
+            .into_iter()
+            .enumerate()
+            .map(|(index, (tokens, avoided, events_gap))| {
+                let start = first + index as u64 * width;
+                let stop = (start + width).min(end);
+                let coverage = if start < started {
+                    Some("before_collection".to_owned())
+                } else if start < raw_from {
+                    Some("history_evicted".to_owned())
+                } else {
+                    events_gap
+                };
+                let missing = recorded
+                    .iter()
+                    .find(|(from, to, _)| *from <= stop && *to >= start)
+                    .map(|(_, _, reason)| reason.clone());
+                Self::bucket(
+                    (start, stop),
+                    (tokens, avoided, missing.or(coverage)),
+                    through,
+                )
+            })
+            .collect();
         Ok(Value::Array(buckets))
+    }
+    /// One series bucket from its span's [`Figures`]: a tail past the collection
+    /// watermark is uncollected, and any gap nulls the token figure.
+    fn bucket(
+        (start, stop): (u64, u64),
+        (mut tokens, mut avoided, mut gap): Figures,
+        through: u64,
+    ) -> Value {
+        if gap.is_none() && stop > through {
+            gap = Some("uncollected_deliveries".into());
+        }
+        if gap.is_some() {
+            tokens = None;
+        }
+        if matches!(
+            gap.as_deref(),
+            Some("uncollected_deliveries" | "before_collection" | "history_evicted")
+        ) {
+            avoided = None;
+        }
+        json!({"fromMs":start,"toMs":stop,"estimatedInputTokensAvoided":tokens,
+            "avoidedSeparateDeliveries":avoided,"complete":gap.is_none() && tokens.is_some() && avoided.is_some(),"gap":gap})
     }
     /// The latest delivery turn: the newest delivered checklist and the delivered ones
     /// handed off back to back before it, each settled within two minutes of the next
