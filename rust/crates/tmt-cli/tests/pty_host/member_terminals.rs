@@ -176,6 +176,88 @@ fn a_terminal_name_is_visible_to_new_clients_until_clear_or_close() {
 }
 
 #[test]
+fn a_read_returns_the_screen_as_text_without_moving_an_attached_viewer() {
+    use tmt_adapters::pty::protocol::Size;
+    let mut world = World::new();
+    let identity = member(&mut world, "terminal-read");
+    let opened = open(&mut world, &identity);
+    let id = opened["terminalId"].as_str().unwrap().to_owned();
+    let read = || {
+        call(
+            &world,
+            "terminal.read",
+            serde_json::json!({"terminalId": id}),
+        )
+    };
+
+    // A viewer sets its own size and types; a read must change neither.
+    let mut view = View::open(&PathBuf::from(opened["socket"].as_str().unwrap()));
+    let size = Size::new(73, 19).unwrap();
+    view.send(&ClientMessage::Resize(size));
+    while !matches!(view.next(), ServerMessage::Resized(now) if now == size) {}
+    view.send(&ClientMessage::Input(
+        b"printf 'BEFORE-%s\\n' READ\r".to_vec(),
+    ));
+    view.output_until("BEFORE-READ");
+
+    let screen = read();
+    assert_eq!(screen["terminalId"], id.as_str(), "{screen}");
+    assert_eq!(
+        (screen["cols"].clone(), screen["rows"].clone()),
+        (73.into(), 19.into()),
+        "{screen}"
+    );
+    let text = screen["text"]
+        .as_str()
+        .unwrap_or_else(|| panic!("{screen}"));
+    assert!(text.lines().any(|line| line == "BEFORE-READ"), "{text}");
+    assert_eq!(text.lines().count(), 19, "one line per row: {text}");
+    assert!(text.lines().all(|line| !line.ends_with(' ')), "{text}");
+    assert!(
+        screen["cursor"]["row"].is_u64() && screen["cursor"]["col"].is_u64(),
+        "{screen}"
+    );
+
+    // The viewer sees no resize or eviction, and its next line runs as typed: the read
+    // sent no Input, Resize or TakeSole.
+    view.send(&ClientMessage::Input(
+        b"printf 'AFTER-%s\\n' READ\r".to_vec(),
+    ));
+    let mut output = String::new();
+    while !output.contains("AFTER-READ") {
+        match view.next() {
+            ServerMessage::Output(bytes) => output.push_str(&String::from_utf8_lossy(&bytes)),
+            other @ (ServerMessage::Resized(_) | ServerMessage::Evicted(_)) => {
+                panic!("a read moved the viewer: {other:?}")
+            }
+            _ => {}
+        }
+    }
+    let again = read();
+    assert_eq!(
+        (again["cols"].clone(), again["rows"].clone()),
+        (73.into(), 19.into()),
+        "{again}"
+    );
+
+    let invalid = call(
+        &world,
+        "terminal.read",
+        serde_json::json!({"terminalId": "term_x"}),
+    );
+    assert_eq!(invalid["error"]["code"], "API_INPUT_INVALID", "{invalid}");
+    assert_eq!(close(&world, &id, false)["closed"], true);
+    assert_eq!(read()["error"]["code"], "TERMINAL_NOT_FOUND");
+    end_program(&mut world, "terminal-read");
+    assert!(
+        world
+            .run(&["rm", "--force", "terminal-read"])
+            .status
+            .success()
+    );
+}
+
+#[test]
 fn a_changed_member_command_target_refuses_before_running() {
     let mut world = World::new();
     let identity = member(&mut world, "command-target");

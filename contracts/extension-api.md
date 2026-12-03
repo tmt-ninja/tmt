@@ -165,6 +165,7 @@ remain independent of storage access.
 | `terminal.run`           | `identityId`, `terminalId`, `command`                                                                                                                                         | `identityId`, `terminalId`, `submitted: true`; confirmed submission, never command completion                                                                                                                                                                                          |
 | `terminal.list`          | `identityId` (canonical UUID), or `identityIds` (1 to 256)                                                                                                                    | `identityId`, `terminals`: a member's extra terminals on any host, read-only; `lists` for `identityIds` (see [below](#terminals-under-a-member))                                                                                                                                       |
 | `terminal.rename`        | `terminalId`, `name` (string or null)                                                                                                                                         | `terminalId`, `name`: the live extra terminal's cleaned display name or null (see [below](#terminals-under-a-member))                                                                                                                                                                  |
+| `terminal.read`          | `terminalId`                                                                                                                                                                  | `terminalId`, `cols`, `rows`, `cursor`, `text`: one live extra terminal's visible screen as plain text, read-only (see [below](#terminals-under-a-member))                                                                                                                             |
 | `terminal.close`         | `terminalId`, optional `force` (bool)                                                                                                                                         | `terminalId`, `closed`: closes one extra terminal (see [below](#terminals-under-a-member))                                                                                                                                                                                             |
 | `forms.list`             | optional `identityId` (canonical UUID)                                                                                                                                        | `forms`: the open provider forms, oldest first (see [below](#provider-forms))                                                                                                                                                                                                          |
 | `forms.answer`           | `formId`, `answer`                                                                                                                                                            | Sends a client's answer to an open form as the provider's captured keys, once; `{formId, delivered}` or a refusal (see [below](#provider-forms))                                                                                                                                       |
@@ -730,6 +731,19 @@ terminals}]}` with the same terminal fields, one entry per requested identity th
   Set and clear are idempotent for the same value and live terminal ID. The name
   is held in supervisor memory for that terminal's lifetime. It survives a board
   restart, disappears on close, and is not stored. Rename sends no terminal input.
+- `terminal.read` `{terminalId}` answers `{terminalId, cols, rows, cursor: {row, col},
+text}`: the live extra terminal's visible screen, without scrollback, as plain text with
+  one line per row and trailing spaces trimmed. If a program uses the alternate screen, that
+  screen is read. Core asks the terminal's supervisor for one snapshot and applies it to an
+  empty terminal of the snapshot's size, as a stream view does. The read sends `Hello`,
+  `Snapshot` and `Detach` only. It never sends `Resize`, `Input` or `TakeSole`, so the
+  size and input of anyone viewing the terminal are unchanged. Cell text is untrusted: Core
+  drops control, bidirectional and hidden format characters. The snapshot is at most
+  1,048,576 bytes, and a larger screen fails whole as `API_UNAVAILABLE`, never as a clipped
+  screen. The whole read is bounded by 1 s. An unknown or ended terminal is
+  `TERMINAL_NOT_FOUND`. A supervisor that does not answer in time, or drops the reader, is
+  `API_UNAVAILABLE`. Any local caller of this API may read; a read needs no identity. A
+  message refers to a terminal as `tmt/terminal/<terminalId>`.
 - `terminal.close` `{terminalId, force?}` answers `{terminalId, closed: true}` once
   the supervisor hung up its shell and ended. A busy terminal without `force: true` is
   `TERMINAL_BUSY`, and nothing is sent; a caller confirms, then calls again with

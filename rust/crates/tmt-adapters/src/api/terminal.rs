@@ -134,6 +134,22 @@ pub(super) fn decode_close(input: &[u8]) -> Result<Request, Fault> {
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct ReadInput {
+    terminal_id: String,
+}
+
+pub(super) fn decode_read(input: &[u8]) -> Result<Request, Fault> {
+    let input: ReadInput = serde_json::from_slice(input).map_err(|_| invalid())?;
+    if !terminal::is_terminal_id(&input.terminal_id) {
+        return Err(invalid());
+    }
+    Ok(Request::TerminalRead {
+        terminal_id: input.terminal_id,
+    })
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct RenameInput {
     terminal_id: String,
     name: serde_json::Value,
@@ -648,6 +664,32 @@ pub(super) fn rename(
     })?;
     serde_json::to_vec(&json!({"terminalId": terminal_id, "name": name}))
         .map_err(|_| Fault::unavailable())
+}
+
+/// Read-only: the terminal's visible screen as plain text. The read never resizes, types
+/// into or takes the terminal; a screen over the byte cap fails whole.
+pub(super) fn read(paths: &ConfigPaths, terminal_id: &str) -> Result<Vec<u8>, Fault> {
+    use terminal::ReadError;
+
+    let screen = terminal::read(paths, terminal_id).map_err(|error| match error {
+        ReadError::NotFound => Fault::new("TERMINAL_NOT_FOUND", "No running terminal has this id."),
+        ReadError::TooLarge => Fault::new(
+            "API_UNAVAILABLE",
+            "The terminal screen is larger than the read limit.",
+        ),
+        ReadError::Unavailable(error) => Fault::detailed(
+            "API_UNAVAILABLE",
+            format!("The terminal screen could not be read: {error}."),
+        ),
+    })?;
+    serde_json::to_vec(&json!({
+        "terminalId": terminal_id,
+        "cols": screen.cols,
+        "rows": screen.rows,
+        "cursor": {"row": screen.cursor.0, "col": screen.cursor.1},
+        "text": screen.lines.join("\n"),
+    }))
+    .map_err(|_| Fault::unavailable())
 }
 
 pub(super) fn close(paths: &ConfigPaths, terminal_id: &str, force: bool) -> Result<Vec<u8>, Fault> {

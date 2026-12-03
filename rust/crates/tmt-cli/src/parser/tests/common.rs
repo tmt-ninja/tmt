@@ -469,6 +469,8 @@ fn output_boundary_inventory_keeps_reports_and_protocols_distinct() {
         &["whoami"][..],
         &["identity", "list"][..],
         &["room", "list"][..],
+        &["terminal", "ls", "worker"][..],
+        &["terminal", "read", "tmt/terminal/term_1"][..],
         &["discover"][..],
     ] {
         assert_eq!(

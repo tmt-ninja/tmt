@@ -36,6 +36,7 @@ mod presence;
 mod requests;
 mod rooms;
 mod settings;
+mod terminal;
 mod tick;
 mod workspace;
 
@@ -108,6 +109,7 @@ pub fn grammar_for(drivers: &[&'static DriverDescriptor]) -> Command {
         ["Serve tools for a saved identity" => "tmt mcp --identity reviewer"]
     )).arg(option("identity").global(false).required(true)));
     root = root.subcommand(rooms::room());
+    root = root.subcommand(terminal::terminal());
     root = root.subcommand(orchestration::orch());
     root = root.subcommand(tick::tick());
     root = root.subcommand(workspace::workspace());

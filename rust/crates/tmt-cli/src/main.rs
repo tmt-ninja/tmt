@@ -71,6 +71,7 @@ mod stop_command;
 mod storage_command;
 mod talk_command;
 mod target;
+mod terminal_command;
 mod tick_command;
 mod uninstall_command;
 mod workspace_command;
@@ -572,6 +573,12 @@ fn dispatch(parsed: invocation::Parsed) -> io::Result<u8> {
                 .as_ref()
                 .expect("paired output")
                 .finish(room_command::run(request));
+        }
+        Invocation::Terminal(operation) => {
+            return output
+                .as_ref()
+                .expect("paired output")
+                .finish(terminal_command::run(operation));
         }
         Invocation::Tick(invocation::TickOperation::Status) => {
             return output

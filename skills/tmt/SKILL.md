@@ -540,7 +540,7 @@ rules still apply.
 
 - `run`: before `tmt run`, `tmt resume` (also `--move`, `--driver`, `--new`,
   `--retry`, `--forget` and `--channel`), `tmt stop`, `tmt attach`, `tmt focus`
-  on a built-in member, or a workspace restore.
+  on a built-in member, `tmt terminal`, or a workspace restore.
 - `setup`: before `tmt setup`, a provider hook change, or reading usage and
   consumption fields.
 - `config`: before `tmt config set|rm`, or pane badge and border work.
