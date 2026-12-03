@@ -191,7 +191,7 @@ fn enqueue_makes_the_worker_descriptor_readable() {
 }
 
 #[test]
-fn quiet_peer_receives_input_and_first_live_output_bypasses_the_publish_interval() {
+fn echo_to_live_input_bypasses_the_interval_once_and_passive_output_coalesces() {
     let fake = Fake::new();
     let (stream, events) = fake.viewer(Timing {
         publish: Duration::from_secs(3_600),
@@ -202,11 +202,13 @@ fn quiet_peer_receives_input_and_first_live_output_bypasses_the_publish_interval
     peer.attach(initial, b"ready");
     assert_eq!(screen(&events).row_text(0), "ready");
 
-    // The peer sends nothing while it waits for the command.
-    assert!(stream.input_at(1, b"x"));
-    assert_eq!(peer.expect(), ClientMessage::Input(b"x".to_vec()));
+    // Earlier live output opened the publish window. The peer then waits for input.
     peer.send(ServerMessage::Output(b"\rfirst".to_vec()));
     assert_eq!(screen(&events).row_text(0), "first");
+    assert!(stream.input_at(1, b"x"));
+    assert_eq!(peer.expect(), ClientMessage::Input(b"x".to_vec()));
+    peer.send(ServerMessage::Output(b"\recho!".to_vec()));
+    assert_eq!(screen(&events).row_text(0), "echo!");
 
     // A burst inside the cap should not queue intermediate screens.
     // The resize publication must contain all the output that preceded it.
@@ -226,20 +228,47 @@ fn publication_deadline_is_anchored_to_the_last_live_publication() {
     let first = Instant::now();
     let interval = Duration::from_millis(33);
     let later = first + Duration::from_millis(10);
+    let mut publication = Publication::default();
+    assert_eq!(publication.deadline(interval, first), None);
+    publication.output(first);
+    assert_eq!(publication.deadline(interval, first), Some(first));
+
+    publication.last = Some(first);
     assert_eq!(
-        publication_deadline(false, Some(first), interval, later),
-        None
-    );
-    assert_eq!(
-        publication_deadline(true, None, interval, first),
-        Some(first)
-    );
-    assert_eq!(
-        publication_deadline(true, Some(first), interval, later),
+        publication.deadline(interval, later),
         Some(first + interval)
     );
     assert_eq!(
-        publication_deadline(true, Some(first), interval, first + interval * 2),
+        publication.deadline(interval, first + interval * 2),
+        Some(first + interval)
+    );
+}
+
+#[test]
+fn input_cannot_extend_an_early_publish_opportunity_or_speed_up_pending_output() {
+    let first = Instant::now();
+    let interval = Duration::from_millis(33);
+    let input = first + Duration::from_millis(1);
+    let mut publication = Publication {
+        last: Some(first),
+        ..Publication::default()
+    };
+    publication.input(input, interval);
+    publication.input(input + Duration::from_millis(3), interval);
+    assert_eq!(publication.input_until, Some(input + interval));
+
+    let late_output = input + interval;
+    publication.output(late_output);
+    assert_eq!(
+        publication.deadline(interval, late_output),
+        Some(first + interval)
+    );
+    assert_eq!(publication.input_until, None);
+
+    publication.input(late_output, interval);
+    publication.output(late_output);
+    assert_eq!(
+        publication.deadline(interval, late_output),
         Some(first + interval)
     );
 }

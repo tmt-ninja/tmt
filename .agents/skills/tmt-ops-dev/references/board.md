@@ -688,7 +688,9 @@ socket: `Hello`, `Welcome`, one `Snapshot`, then live output applied on top of t
 one). The board queues commands and signals the worker through a nonblocking local wake socket.
 The worker waits for that signal, supervisor output or the next deadline. Its first live output
 publishes immediately, and later live output is combined until 33 ms after the last live
-publication. Snapshots and resizes publish immediately. The board receives these updates and
+publication. When no output is waiting, a live input batch can bring forward one publication
+for the next output within that interval. Further output resumes the ordinary pace. Snapshots
+and resizes publish immediately. The board receives these updates and
 connection notices as `StreamEvent`s. A late event for an old frame is dropped by its epoch. `Exited` does
 not end the stream: a supervisor that keeps its terminal stays connected and the relaunched
 program's output follows; an older supervisor's close ends it. A lost connection or a `TooSlow`

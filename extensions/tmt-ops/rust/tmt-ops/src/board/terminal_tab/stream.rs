@@ -32,8 +32,8 @@ use tmt_tui::components::terminal::{Frame as Screenful, Screen};
 pub(in crate::board) enum StreamEvent {
     /// A connection attempt began: the first, or a retry after the stream was lost.
     Connecting { attempt: u32 },
-    /// The screen to show now. The first follows the snapshot; later ones follow live output,
-    /// at most one every [`Timing::publish`].
+    /// The screen to show now. Live output is paced, with one early frame for a fresh input
+    /// response on a clean stream.
     Screen(Arc<Screenful>),
     /// The program ended. A supervisor that keeps its terminal stays connected and a relaunched
     /// program's output follows on the same stream; an older one closes, which ends the stream.
@@ -63,7 +63,7 @@ enum Command {
 /// How long the thread waits, polls and backs off.
 #[derive(Clone, Copy, Debug)]
 pub(in crate::board) struct Timing {
-    /// The least time between screens published for live output.
+    /// The ordinary interval between screens published for live output.
     pub publish: Duration,
     /// How long `Welcome` may take.
     pub handshake: Duration,
@@ -332,6 +332,12 @@ enum Phase {
 const SNAPSHOT_LIMIT: usize = 8 * 1024 * 1024;
 const COMMANDS_PER_TURN: usize = 64;
 
+#[derive(Default)]
+struct Pumped {
+    more: bool,
+    live_input: bool,
+}
+
 /// Takes what the board has told the thread so far. Input goes out only once connected, and
 /// not at all when `discard_input` is set; the window is kept either way.
 fn pump(
@@ -342,7 +348,8 @@ fn pump(
     discard_input: bool,
     ready_attempt: Option<u32>,
     sink: &impl Fn(StreamEvent),
-) -> Result<bool, String> {
+) -> Result<Pumped, String> {
+    let mut pumped = Pumped::default();
     let mut rejected = false;
     for _ in 0..COMMANDS_PER_TURN {
         match commands.try_recv() {
@@ -366,6 +373,7 @@ fn pump(
                         return Err(error);
                     }
                 }
+                pumped.live_input |= ready_attempt.is_some();
             }
             Ok(Command::Resize(size)) => {
                 *window = Some(size);
@@ -373,10 +381,11 @@ fn pump(
                     send(socket, &ClientMessage::Resize(size))?;
                 }
             }
-            Err(TryRecvError::Empty | TryRecvError::Disconnected) => return Ok(false),
+            Err(TryRecvError::Empty | TryRecvError::Disconnected) => return Ok(pumped),
         }
     }
-    Ok(true)
+    pumped.more = true;
+    Ok(pumped)
 }
 
 fn session(
@@ -406,8 +415,7 @@ fn session(
     let mut shown = false;
     // The program ended; a close from here on is an older supervisor finishing, not a loss.
     let mut exited = false;
-    let mut dirty = false;
-    let mut published = None;
+    let mut publication = Publication::default();
     let mut buffer = [0; 16 * 1024];
     loop {
         if inbox.stopped() {
@@ -415,11 +423,11 @@ fn session(
             return End::Stopped;
         }
         let now = Instant::now();
-        let mut deadline = publication_deadline(dirty, published, timing.publish, now);
+        let mut deadline = publication.deadline(timing.publish, now);
         if deadline.is_some_and(|deadline| deadline <= now) {
             publish(&phase, sink);
-            dirty = false;
-            published = Some(Instant::now());
+            publication.dirty = false;
+            publication.last = Some(Instant::now());
             deadline = None;
         }
         if let Phase::Handshake(handshake) = phase {
@@ -427,7 +435,7 @@ fn session(
         }
         let connected = !matches!(phase, Phase::Handshake(_));
         let ready_attempt = (matches!(phase, Phase::Live(_))).then_some(attempt);
-        let pending_commands = match pump(
+        let pumped = match pump(
             &inbox.commands,
             &mut socket,
             window,
@@ -436,7 +444,7 @@ fn session(
             ready_attempt,
             sink,
         ) {
-            Ok(more) => more,
+            Ok(pumped) => pumped,
             Err(reason) => {
                 return End::Lost {
                     reason,
@@ -445,11 +453,15 @@ fn session(
             }
         };
 
+        if pumped.live_input {
+            publication.input(Instant::now(), timing.publish);
+        }
+
         let mut ready = [
             PollFd::new(inbox.wake.as_fd(), PollFlags::POLLIN),
             PollFd::new(socket.as_fd(), PollFlags::POLLIN),
         ];
-        let deadline = if pending_commands {
+        let deadline = if pumped.more {
             Some(Instant::now())
         } else {
             deadline
@@ -517,7 +529,7 @@ fn session(
                                         None,
                                         sink,
                                     ) {
-                                        Ok(true) if !inbox.stopped() => {}
+                                        Ok(pumped) if pumped.more && !inbox.stopped() => {}
                                         Ok(_) => break,
                                         Err(reason) => {
                                             return End::Lost {
@@ -533,14 +545,15 @@ fn session(
                             shown |= matches!(phase, Phase::Live(_));
                             if immediate {
                                 publish(&phase, sink);
-                                dirty = false;
+                                publication.dirty = false;
                             } else {
-                                dirty = true;
+                                publication.output(Instant::now());
                             }
                         }
                         Step::Exited(exit) => {
                             publish(&phase, sink);
-                            dirty = false;
+                            publication.dirty = false;
+                            publication.input_until = None;
                             sink(StreamEvent::Exited(exit));
                             exited = true;
                         }
@@ -573,13 +586,33 @@ fn session(
     }
 }
 
-fn publication_deadline(
+/// A clean stream can publish the first output after live input early. There is no echo
+/// identifier on the wire, so the opportunity expires after one ordinary interval.
+#[derive(Default)]
+struct Publication {
+    last: Option<Instant>,
     dirty: bool,
-    published: Option<Instant>,
-    interval: Duration,
-    now: Instant,
-) -> Option<Instant> {
-    dirty.then(|| published.map_or(now, |published| published + interval))
+    input_until: Option<Instant>,
+}
+
+impl Publication {
+    fn input(&mut self, now: Instant, interval: Duration) {
+        if !self.dirty && self.input_until.is_none_or(|until| now >= until) {
+            self.input_until = Some(now + interval);
+        }
+    }
+
+    fn output(&mut self, now: Instant) {
+        if self.input_until.take().is_some_and(|until| now < until) {
+            self.last = None;
+        }
+        self.dirty = true;
+    }
+
+    fn deadline(&self, interval: Duration, now: Instant) -> Option<Instant> {
+        self.dirty
+            .then(|| self.last.map_or(now, |last| last + interval))
+    }
 }
 
 fn publish(phase: &Phase, sink: &impl Fn(StreamEvent)) {
