@@ -2453,7 +2453,7 @@ pub fn run(
         .map(|reply| terminal::background::ReplyFilter::seed(&reply.received, Instant::now()));
     let keyboard_enhanced = guard.enable_keyboard_enhancement().map_err(failed)?;
     links.enable(hyperlinks::detect());
-    let mut app = App::new(squad);
+    let mut app = App::with_glyphs(squad, tmt_cli_style::Glyphs::current());
     app.standalone.start(
         std::env::current_dir()
             .ok()

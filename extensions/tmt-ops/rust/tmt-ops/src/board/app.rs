@@ -930,8 +930,8 @@ pub struct App {
     pub(super) selected_request: super::refresh::SelectedRequest,
     pub(super) buttons: super::buttons::State,
     pub(super) pane_resize: super::pane_resize::State,
-    /// Injected by the renderer, never inferred from NO_COLOR or stored preferences.
-    pub cron_glyphs: super::overview::cron_counts::GlyphSet,
+    /// The terminal's locale-selected glyph mode, independent of colour.
+    pub glyphs: tmt_cli_style::Glyphs,
     pub(in crate::board) conversation_return: Option<super::shell::OpsTab>,
     pub(in crate::board) monitor_details: Option<super::overview::detail::Details>,
     pub(in crate::board) driver: crate::config::KeyDriver,
@@ -1239,11 +1239,17 @@ impl App {
         self.newline_key().hint()
     }
 
+    #[cfg(test)]
     pub fn new(squad: Option<String>) -> Self {
+        // Fixtures, including the HOME oracle, capture Unicode regardless of locale.
+        Self::with_glyphs(squad, tmt_cli_style::Glyphs::Unicode)
+    }
+
+    pub(super) fn with_glyphs(squad: Option<String>, glyphs: tmt_cli_style::Glyphs) -> Self {
         Self {
             standalone: Default::default(),
             selected_request: Default::default(),
-            cron_glyphs: super::overview::cron_counts::GlyphSet::from_ascii(false),
+            glyphs,
             current: squad,
             local_zone: Some(jiff::tz::TimeZone::system()),
             loading_since: Some(Instant::now()),

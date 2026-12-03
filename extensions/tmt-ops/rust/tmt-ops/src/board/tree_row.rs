@@ -728,6 +728,7 @@ mod tests {
                         more: false,
                     },
                     look,
+                    tmt_cli_style::Glyphs::Unicode,
                 )
                 .unwrap(),
                 state_primary_width: Some(10),
@@ -799,6 +800,7 @@ mod tests {
                                 more: false,
                             },
                             look,
+                            tmt_cli_style::Glyphs::Unicode,
                         )
                         .unwrap(),
                         state_primary_width: Some(10),

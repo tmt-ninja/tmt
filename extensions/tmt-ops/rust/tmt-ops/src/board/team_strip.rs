@@ -18,7 +18,7 @@ pub(in crate::board) fn line(
     lead: Option<&str>,
     width: usize,
     look: Look,
-    glyphs: super::overview::cron_counts::GlyphSet,
+    glyphs: tmt_cli_style::Glyphs,
 ) -> Line<'static> {
     let first = lead.and_then(|id| members.iter().find(|member| member.id == id));
     let mut seen = BTreeSet::new();
@@ -40,11 +40,11 @@ pub(in crate::board) fn line(
     let mut spans = Vec::new();
     let mut used = 0;
     for (index, member) in ordered.iter().enumerate() {
-        let entry = state_cell::unread(member.unread, look).unwrap_or_else(|| {
+        let entry = state_cell::unread(member.unread, look, glyphs).unwrap_or_else(|| {
             Line::from(if member.over {
                 state_cell::over(glyphs, look)
             } else {
-                state_cell::mark(member.state, look)
+                state_cell::mark(member.state, look, glyphs)
             })
         });
         let gap = usize::from(!spans.is_empty());
@@ -74,7 +74,7 @@ pub(in crate::board) fn line(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::board::overview::cron_counts::GlyphSet;
+    use tmt_cli_style::Glyphs;
     #[test]
     fn lead_is_first_without_inventing_or_repeating_members() {
         let look = Look::new(tmt_cli_style::Theme::default());
@@ -105,18 +105,18 @@ mod tests {
             },
         ];
         assert_eq!(
-            line(&members, Some("lead"), 11, look, GlyphSet::Unicode).to_string(),
+            line(&members, Some("lead"), 11, look, Glyphs::Unicode).to_string(),
             "◆ ● ◌"
         );
         assert_eq!(
-            line(&members, Some("missing"), 11, look, GlyphSet::Unicode).to_string(),
+            line(&members, Some("missing"), 11, look, Glyphs::Unicode).to_string(),
             "● ◆ ◌"
         );
         for width in 0..8 {
-            assert!(line(&members, Some("lead"), width, look, GlyphSet::Unicode).width() <= width);
+            assert!(line(&members, Some("lead"), width, look, Glyphs::Unicode).width() <= width);
         }
         assert_eq!(
-            line(&members, Some("lead"), 3, look, GlyphSet::Unicode).to_string(),
+            line(&members, Some("lead"), 3, look, Glyphs::Unicode).to_string(),
             "◆ …"
         );
     }
@@ -125,7 +125,7 @@ mod tests {
 #[cfg(test)]
 mod unread_tests {
     use super::*;
-    use crate::board::overview::cron_counts::GlyphSet;
+    use tmt_cli_style::Glyphs;
     #[test]
     fn unread_labels_are_whole_and_members_still_follow_the_lead_once() {
         let members = [
@@ -155,11 +155,11 @@ mod unread_tests {
             },
         ];
         let look = Look::default();
-        let full = line(&members, Some("lead"), 15, look, GlyphSet::Unicode);
+        let full = line(&members, Some("lead"), 15, look, Glyphs::Unicode);
         assert_eq!(full.to_string(), "● 2+ unread ●");
         assert_eq!(full.spans[0].style, look.role(Role::Unread));
         for width in 0..15 {
-            let fitted = line(&members, Some("lead"), width, look, GlyphSet::Unicode);
+            let fitted = line(&members, Some("lead"), width, look, Glyphs::Unicode);
             assert!(fitted.width() <= width);
             assert!(!fitted.to_string().contains("unre") || fitted.to_string().contains("unread"));
         }

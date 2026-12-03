@@ -534,7 +534,7 @@ fn menu_line(app: &App, entry: &MenuRow, selected: bool, width: usize) -> Line<'
                         crate::board::workspace::columns::activity_style(app, state)
                     };
                     spans.push(Span::styled(
-                        state_cell::glyph(Some(state)),
+                        state_cell::glyph(Some(state), app.glyphs),
                         style.patch(colour),
                     ));
                     spans.push(Span::styled(" ", style));

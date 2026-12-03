@@ -452,11 +452,8 @@ fn tree(
             ..inside
         },
     );
-    let marks = crate::board::header_sort::Marks::new(
-        app.workspace_order(),
-        app.header_hover,
-        app.cron_glyphs,
-    );
+    let marks =
+        crate::board::header_sort::Marks::new(app.workspace_order(), app.header_hover, app.glyphs);
     let header = columns::paint_agents_header(
         frame.buffer_mut(),
         Rect {
@@ -824,7 +821,7 @@ fn tree(
                         squad.and_then(|squad| squad.lead.as_deref()),
                         state_width,
                         look,
-                        app.cron_glyphs,
+                        app.glyphs,
                     )
                 };
                 if squad.is_some()
@@ -1244,10 +1241,7 @@ fn hidden_group(
     ];
     let counts = &snapshot.hidden_attention;
     if !app.workspace.visibility.reveal_hidden && counts.blocked > 0 {
-        let ascii = matches!(
-            app.cron_glyphs,
-            crate::board::overview::cron_counts::GlyphSet::Ascii
-        );
+        let ascii = matches!(app.glyphs, tmt_cli_style::Glyphs::Ascii);
         let at_least = if counts.complete && app.error.is_none() {
             ""
         } else {
@@ -1729,7 +1723,7 @@ fn roster_preview(
                         RosterField::Member => safe(&member.name),
                         RosterField::State => format!(
                             "{} {}",
-                            columns::state_symbol(row.state.as_deref()),
+                            columns::state_symbol(row.state.as_deref(), app.glyphs),
                             safe(row.state.as_deref().unwrap_or("unreported"))
                         ),
                     };
@@ -1741,7 +1735,11 @@ fn roster_preview(
                         look.role(Role::Text)
                     };
                     let line = if *field == RosterField::State {
-                        crate::board::state_cell::unread(app.unread_target(&row.target), look)
+                        crate::board::state_cell::unread(
+                            app.unread_target(&row.target),
+                            look,
+                            app.glyphs,
+                        )
                     } else {
                         None
                     }

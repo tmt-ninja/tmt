@@ -37,10 +37,7 @@ fn paint_shell(buffer: &mut ratatui::buffer::Buffer, app: &App, area: Rect, now:
         };
         crate::board::top_bar::Attention {
             online: number(counts.online),
-            ascii: matches!(
-                app.cron_glyphs,
-                crate::board::overview::cron_counts::GlyphSet::Ascii
-            ),
+            ascii: matches!(app.glyphs, tmt_cli_style::Glyphs::Ascii),
         }
     });
     let context = app.workspace.selected.as_ref().and_then(|target| {

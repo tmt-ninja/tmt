@@ -635,10 +635,7 @@ fn status_row(frame: &mut Frame, app: &App, area: Rect) {
                 .trim_start()
                 .trim_start_matches(['●', '○'])
                 .trim();
-            let ascii = matches!(
-                app.cron_glyphs,
-                crate::board::overview::cron_counts::GlyphSet::Ascii
-            );
+            let ascii = matches!(app.glyphs, tmt_cli_style::Glyphs::Ascii);
             let mark = match (global.enabled, ascii) {
                 (true, false) => "●",
                 (false, false) => "○",

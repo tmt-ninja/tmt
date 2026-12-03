@@ -1,5 +1,5 @@
 //! Pane presentation projects the App's existing focus, never a second focus store.
-use super::{app::App, overview::cron_counts::GlyphSet};
+use super::app::App;
 use crate::config::Pane;
 use ratatui::{
     Frame,
@@ -8,7 +8,7 @@ use ratatui::{
     style::Modifier,
     text::{Line, Span},
 };
-use tmt_cli_style::Role;
+use tmt_cli_style::{Glyphs, Role};
 use tmt_tui::components::strip;
 use unicode_width::UnicodeWidthStr;
 
@@ -64,7 +64,7 @@ pub(super) fn paint(frame: &mut Frame, app: &App, area: Rect, pane: Pane, title:
     }
     let look = app.look();
     let focused = app.focused() == pane;
-    let ascii = matches!(app.cron_glyphs, GlyphSet::Ascii);
+    let ascii = matches!(app.glyphs, Glyphs::Ascii);
     let lines = glyphs(focused, ascii);
     let marker = match (focused, ascii) {
         (false, _) => "",
@@ -172,7 +172,7 @@ pub(super) fn mark_focused_rule(
     if area.is_empty() || buffer[(area.x, area.y)].symbol() != "─" {
         return;
     }
-    let marker = if matches!(app.cron_glyphs, GlyphSet::Ascii) {
+    let marker = if matches!(app.glyphs, Glyphs::Ascii) {
         ">"
     } else {
         "▸"

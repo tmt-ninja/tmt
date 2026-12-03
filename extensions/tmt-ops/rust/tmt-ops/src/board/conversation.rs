@@ -1257,12 +1257,12 @@ fn render_target(
         }
         _ => None,
     };
-    let timers = app.cron_glyphs.label(app.cron.counts.count(
-        super::overview::cron_counts::CronCountScope::Owner {
-            id: row["id"].as_str().unwrap(),
-            room,
-        },
-    ));
+    use super::overview::cron_counts::{self, CronCountScope};
+    let count = app.cron.counts.count(CronCountScope::Owner {
+        id: row["id"].as_str().unwrap(),
+        room,
+    });
+    let timers = cron_counts::label(count, app.glyphs);
     let timer_text = format!(" · {timers}");
     let runtime_width =
         usize::from(area.width).saturating_sub(if full { 0 } else { timer_text.width() });

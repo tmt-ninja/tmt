@@ -457,8 +457,8 @@ fn paint_header_tracks<K: Copy>(
     }
 }
 
-pub fn state_symbol(state: Option<&str>) -> &'static str {
-    match crate::board::state_cell::glyph(state) {
+pub fn state_symbol(state: Option<&str>, glyphs: tmt_cli_style::Glyphs) -> &'static str {
+    match crate::board::state_cell::glyph(state, glyphs) {
         "?" => "—",
         known => known,
     }
@@ -501,7 +501,7 @@ fn task_role(row: &OpsTreeRow) -> Role {
         .activity
         .as_ref()
         .and_then(|member| member.task.as_deref());
-    if crate::board::state_cell::glyph(task) == "✗" {
+    if task == Some("blocked") {
         Role::Blocked
     } else {
         Role::Muted
@@ -588,7 +588,7 @@ pub(in crate::board) fn activity_projection(
     let (primary, task) = if width == 0 {
         (Vec::new(), None)
     } else if let Some(unread) =
-        crate::board::state_cell::unread(app.unread_target(&row.target), app.look())
+        crate::board::state_cell::unread(app.unread_target(&row.target), app.look(), app.glyphs)
     {
         let mut used = 0;
         let mut primary = Vec::new();
@@ -630,9 +630,9 @@ pub(in crate::board) fn activity_projection(
     } else {
         let over = label
             .idle_over
-            .then(|| crate::board::state_cell::over(app.cron_glyphs, app.look()));
+            .then(|| crate::board::state_cell::over(app.glyphs, app.look()));
         let symbol = over.as_ref().map_or_else(
-            || crate::board::state_cell::glyph(Some(label.state)),
+            || crate::board::state_cell::glyph(Some(label.state), app.glyphs),
             |mark| mark.content.as_ref(),
         );
         let unknown = label.state == "unknown";

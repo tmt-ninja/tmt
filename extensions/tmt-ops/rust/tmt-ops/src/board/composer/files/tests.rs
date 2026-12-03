@@ -458,7 +458,7 @@ fn ascii_chips_use_brackets_and_keep_the_size() {
     let dir = Scratch::new("ascii");
     let image = file(&dir, "screenshot.png", &png(1440, 900));
     let mut app = open_composer();
-    app.cron_glyphs = crate::board::overview::cron_counts::GlyphSet::from_ascii(true);
+    app.glyphs = tmt_cli_style::Glyphs::Ascii;
     app.paste(&image);
     app.apply_file_info(Delivery {
         path: image,
@@ -566,7 +566,7 @@ pub(in crate::board) fn capture_case(
         workspace.squad_looks.insert(squad.room_id.clone(), look);
     }
     if scene == "file-ascii" {
-        app.cron_glyphs = crate::board::overview::cron_counts::GlyphSet::Ascii;
+        app.glyphs = tmt_cli_style::Glyphs::Ascii;
     }
     app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
     app.paste("check ");

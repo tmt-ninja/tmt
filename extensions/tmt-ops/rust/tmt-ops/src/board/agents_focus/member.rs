@@ -45,9 +45,12 @@ pub(super) fn render_header(
             || neutral("?", look),
             |label| {
                 let mark = if label.state == "working" {
-                    Span::styled("●", look.role(Role::Working))
+                    Span::styled(
+                        state_cell::glyph(Some(label.state), app.glyphs),
+                        look.role(Role::Working),
+                    )
                 } else {
-                    state_cell::mark(Some(label.state), look)
+                    state_cell::mark(Some(label.state), look, app.glyphs)
                 };
                 Line::from(vec![
                     mark,
@@ -56,7 +59,10 @@ pub(super) fn render_header(
             },
         );
     let count = app.unread_target(target);
-    let mut unread = state_cell::unread(count, look).unwrap_or_else(|| neutral("○ 0 unread", look));
+    let mut unread = state_cell::unread(count, look, app.glyphs).unwrap_or_else(|| {
+        let zero = state_cell::glyph(Some("offline"), app.glyphs);
+        neutral(format!("{zero} 0 unread"), look)
+    });
     let kept_count = if app.kept_replies.member_id.as_deref() == Some(identity_id.as_str()) {
         app.kept_replies.items.len()
     } else {
