@@ -156,7 +156,13 @@ func (app application) withCodexHookEvidence(ctx context.Context, root home.Root
 	if scope, present := channel.ReadCodexHookScope(app.caller.lookup); present {
 		return app.withSharedCodexHook(ctx, root, scope, event.Session, event.Transition != codex.HookEnded, drainBeforeSnapshot, runner, apply)
 	}
-	claim, probe, failure := app.caller.observeHook(ctx)
+	// Native observed_hook_pane resolves every provider callback through
+	// Host::for_verified_caller, so inside a built-in member the caller is the
+	// member, as for Claude and Pi.
+	claim, probe, failure, builtin := app.observeBuiltinHookCaller(ctx, root)
+	if !builtin {
+		claim, probe, failure = app.caller.observeHook(ctx)
+	}
 	if failure != nil {
 		if failure.Code == "PANE_NOT_FOUND" {
 			return errCodexHookUnavailable
