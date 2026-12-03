@@ -149,7 +149,8 @@ test('HTML checklists supply saved section progress to Work and the outline', as
       });
     });
     const page = await openPage(door, browser, created);
-    const defaultViewport = page.viewportSize()!;
+    const compactViewport = { width: 1200, height: page.viewportSize()!.height };
+    await page.setViewportSize(compactViewport);
     await page.emulateMedia({ reducedMotion: 'reduce' });
     const assertWorkCounts = (done: number, inProgress: number) => {
       const counts = { done, inProgress, todo: 0, unknown: 0, total: 2 };
@@ -176,14 +177,16 @@ test('HTML checklists supply saved section progress to Work and the outline', as
     };
     await assertCompactProgress('1/2');
 
-    // The strip needs room beside the author column for its markers and its own 36px (#7064).
-    await page.setViewportSize({ width: 1920, height: 900 });
+    // Both wide viewports give the strip room beside the authored frame.
     const progress = outline.locator('.page-outline-strip');
     const prepareBar = progress.locator('.page-outline-bar').first();
-    await expect(progress).toBeVisible();
-    await expect(progress.locator('.page-outline-strip-total')).toHaveCount(0);
-    await expect(prepareBar).toHaveCSS('--page-outline-share', '50%');
-    await expect(progress).toHaveAccessibleName('Outline');
+    for (const width of [1440, 1920]) {
+      await page.setViewportSize({ width, height: 900 });
+      await expect(progress).toBeVisible();
+      await expect(progress.locator('.page-outline-strip-total')).toHaveCount(0);
+      await expect(prepareBar).toHaveCSS('--page-outline-share', '50%');
+      await expect(progress).toHaveAccessibleName('Outline');
+    }
     assertWorkCounts(1, 1);
 
     // The authored frame can send a valid nomination for a different task. The trusted
@@ -250,7 +253,7 @@ test('HTML checklists supply saved section progress to Work and the outline', as
     await expect(checkbox).toBeChecked();
     await expect(progress).toHaveAccessibleName('Outline');
     assertWorkCounts(2, 0);
-    await page.setViewportSize(defaultViewport);
+    await page.setViewportSize(compactViewport);
     await assertCompactProgress('Done');
     await page.goto(new URL('/colab/work', door.origin).href);
     await expect(

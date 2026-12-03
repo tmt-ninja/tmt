@@ -154,7 +154,6 @@ export function placeStructuredComments(
 }
 
 export const OUTLINE_STRIP_WIDTH = 40;
-export const OUTLINE_HTML_STRIP_WIDTH = 36;
 export const OUTLINE_PINNED_COLUMN = 240;
 export const OUTLINE_GAP = 40;
 export const OUTLINE_SHELL_START_LANE = 80;
@@ -165,16 +164,32 @@ export const OUTLINE_MIN_CONTENT = 640;
 /** Right-edge clearance reserved for the comment marker lane plus its outer pad. */
 export const OUTLINE_LAYOUT_END = FRAME_MARKER_LANE + OUTLINE_LAYOUT_END_PAD;
 
+const OUTLINE_SCREEN_INSET = 16;
+const OUTLINE_MIN_READING_WIDTH = 560;
+const FRAME_READING_GUTTER = 16;
+
+/** A screen-edge HTML strip leaves the fixed rail compensation and both author gutters intact. */
+export function htmlOutlineStripFits(availableWidth: number, railWidth: number): boolean {
+  return (
+    availableWidth >=
+    OUTLINE_MIN_READING_WIDTH + railWidth + 2 * (FRAME_MARKER_LANE + FRAME_READING_GUTTER)
+  );
+}
+
 export type PinnedOutlineKind = 'structured-shell' | 'structured-embedded' | 'html-column';
 
-/**
- * Minimum workspace width (inside the shell, after the side rail and any open panel) needed to show
- * the pinned outline as an inline column beside the content without overlapping the marker lane
- * (#7108).
+/** Minimum workspace width (inside the shell, after the side rail and any open panel) needed to show
+ * the pinned outline as an inline column beside the content without overlapping the marker lane.
  */
 export function pinnedOutlineMinWidth(kind: PinnedOutlineKind): number {
   if (kind === 'html-column') {
-    return FRAME_AUTHOR_COLUMN + FRAME_MARKER_LANE + 2 * OUTLINE_PINNED_COLUMN;
+    return (
+      OUTLINE_SCREEN_INSET * 2 +
+      OUTLINE_PINNED_COLUMN +
+      OUTLINE_MIN_READING_WIDTH +
+      FRAME_MARKER_LANE +
+      FRAME_READING_GUTTER
+    );
   }
   const trackStart =
     kind === 'structured-shell'

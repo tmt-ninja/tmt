@@ -8,6 +8,7 @@ import {
   OUTLINE_PINNED_COLUMN,
   OUTLINE_STRIP_WIDTH,
   centeredScrollTop,
+  htmlOutlineStripFits,
   pinnedOutlineFits,
   pinnedOutlineMinWidth,
   scrollEdgeFade,
@@ -65,6 +66,12 @@ it('derives the pinned inline outline room rule and self-scroll math from named 
   expect(pinnedOutlineFits(1600 - SIDE_RAIL_WIDTH - SIDE_PANEL_WIDTH, 'structured-shell')).toBe(
     true,
   );
+  // Framed pages first shrink to a 560px reading column, then keep the strip on the left.
+  expect(pinnedOutlineMinWidth('html-column')).toBe(876);
+  expect(pinnedOutlineFits(876, 'html-column')).toBe(true);
+  expect(pinnedOutlineFits(875, 'html-column')).toBe(false);
+  expect(htmlOutlineStripFits(704, SIDE_RAIL_WIDTH)).toBe(true);
+  expect(htmlOutlineStripFits(703, SIDE_RAIL_WIDTH)).toBe(false);
   // 1024 and phone widths drop to the strip.
   expect(pinnedOutlineFits(1024 - SIDE_RAIL_WIDTH, 'structured-shell')).toBe(false);
   expect(pinnedOutlineFits(390, 'structured-shell')).toBe(false);

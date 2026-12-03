@@ -30,7 +30,7 @@ export function PageOutline({
    * cap still draw a plain bar and `done/total` without computed-state colour. */
   sectionCounts?: readonly OutlineSectionCount[];
   /** The shell around the page has its side menu collapsed (#6833): on a wide screen the outline is
-   * a strip of bars at the right edge that floats the whole list while a pointer is over it. */
+   * a strip of bars that floats the whole list while a pointer is over it. */
   collapsedRail?: boolean;
   /** Whether the container has room beside the content and marker lane for a pinned inline column
    * (#7108). When false, a pinned outline falls back to the strip without losing the pin preference. */
@@ -43,7 +43,6 @@ export function PageOutline({
   const hasSections = Boolean(sections?.length || sectionCounts?.length);
   const phone = useMedia('(max-width: 640px)');
   const wide = useMedia('(min-width: 901px)');
-  const strip = collapsedRail && wide;
   const [floating, setFloating] = useState(false);
   // A pinned panel (#6997) stays open until it is unpinned: a pointer leaving, a click outside and a
   // jump to a section leave it. The choice is remembered for the next page.
@@ -54,6 +53,7 @@ export function PageOutline({
       return false;
     }
   });
+  const strip = collapsedRail && wide;
   const pin = (next: boolean) => {
     setPinned(next);
     try {
@@ -65,6 +65,9 @@ export function PageOutline({
   };
   const stripButton = useRef<HTMLButtonElement>(null);
   const stripTicks = useRef<HTMLSpanElement>(null);
+  // A framed jump can move the sticky panel away from the stationary pointer as it reaches the
+  // bar. A real pointer move still dismisses it when it leaves the outline.
+  const pickedAt = useRef<{ x: number; y: number } | null>(null);
   const inlinePinned = strip && pinned && inlinePinFits;
   useEffect(() => {
     if (!strip || inlinePinned) setFloating(false);
@@ -86,6 +89,45 @@ export function PageOutline({
   const expanded = menu ? menuOpen : (preference ?? (!phone && !compact));
   const nav = useRef<HTMLElement>(null);
   const toggle = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (!strip || !floating) {
+      pickedAt.current = null;
+      return;
+    }
+    const close = () => setFloating(false);
+    const pointermove = (event: PointerEvent) => {
+      const point = pickedAt.current;
+      if (
+        !point ||
+        (Math.abs(event.clientX - point.x) < 1 && Math.abs(event.clientY - point.y) < 1)
+      )
+        return;
+      pickedAt.current = null;
+      if (!nav.current?.contains(event.target as Node)) close();
+    };
+    const pointerdown = (event: PointerEvent) => {
+      if (!nav.current?.contains(event.target as Node)) close();
+    };
+    const keydown = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return;
+      const focused = document.activeElement;
+      const focusInOutline = nav.current?.contains(focused);
+      if (!focusInOutline && focused !== document.body) return;
+      event.stopPropagation();
+      close();
+      if (focusInOutline) stripButton.current?.focus();
+    };
+    document.addEventListener('pointerdown', pointerdown, true);
+    document.addEventListener('pointermove', pointermove, true);
+    document.addEventListener('keydown', keydown, true);
+    window.addEventListener('blur', close);
+    return () => {
+      document.removeEventListener('pointerdown', pointerdown, true);
+      document.removeEventListener('pointermove', pointermove, true);
+      document.removeEventListener('keydown', keydown, true);
+      window.removeEventListener('blur', close);
+    };
+  }, [strip, floating]);
   useEffect(() => {
     if (!menu || !menuOpen) return;
     const keydown = (event: KeyboardEvent) => {
@@ -333,12 +375,8 @@ export function PageOutline({
                   target.scrollTo(keyboard);
                 };
                 if (strip) {
-                  // An inline pinned column stays beside the section it jumped to; a transient
-                  // popover closes on pick (#7108).
-                  if (!inlinePinned) {
-                    setFloating(false);
-                    if (keyboard) stripButton.current?.focus();
-                  }
+                  if (!inlinePinned && !keyboard)
+                    pickedAt.current = { x: event.clientX, y: event.clientY };
                   scrollToHeading();
                 } else if (menu) {
                   setMenuOpen(false);
@@ -393,10 +431,6 @@ export function PageOutline({
     );
   }
   if (strip) {
-    const close = (refocus: boolean) => {
-      setFloating(false);
-      if (refocus) stripButton.current?.focus();
-    };
     const open = floating;
     return (
       <nav
@@ -411,6 +445,13 @@ export function PageOutline({
         onPointerLeave={(event) => {
           // Keyboard focus inside keeps the list open; a pointer's click does not, since the pin is
           // what keeps it (#6997).
+          const point = pickedAt.current;
+          if (
+            point &&
+            Math.abs(event.clientX - point.x) < 1 &&
+            Math.abs(event.clientY - point.y) < 1
+          )
+            return;
           if (event.pointerType !== 'touch' && !nav.current?.querySelector(':focus-visible'))
             setFloating(false);
         }}
@@ -422,10 +463,8 @@ export function PageOutline({
             setFloating(true);
         }}
         onBlur={(event) => {
-          if (!nav.current?.contains(event.relatedTarget as Node | null)) setFloating(false);
-        }}
-        onKeyDown={(event) => {
-          if (event.key === 'Escape' && floating) close(true);
+          if (event.relatedTarget && !nav.current?.contains(event.relatedTarget as Node))
+            setFloating(false);
         }}
       >
         <button

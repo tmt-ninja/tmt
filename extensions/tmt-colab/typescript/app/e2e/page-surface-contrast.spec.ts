@@ -198,10 +198,9 @@ for (const width of [1440, 390])
         });
 
 for (const [width, theme, painted] of [
-  [1360, 'light', 'dark'],
-  [1360, 'dark', 'light'],
-  // From 1436px the 36px strip fits beside the reading column and the 56px side rail (#7026), so
-  // 1440, Ben's width, uses it.
+  [1200, 'light', 'dark'],
+  [1200, 'dark', 'light'],
+  // Wide framed pages put their outline at the screen edge (#7155).
   [1440, 'light', 'dark'],
   [1512, 'light', 'dark'],
   [1512, 'dark', 'light'],
@@ -249,9 +248,8 @@ for (const [width, theme, painted] of [
       await expect(outline).toHaveCSS('background-color', sheet);
       await expect(outline).toHaveCSS('border-top-color', rule);
       await expect(row).toHaveCSS('color', ink);
-    } else if (width === 1360) {
-      // Under 1436 px the gutter beside the intact reading column and the side rail cannot hold the 36 px strip, so
-      // the outline is the compact toggle (#7026: the menu floats and reserves nothing).
+    } else if (width === 1200) {
+      // Below the desktop edge presentation the HTML outline uses the compact toggle.
       const toggle = outline.locator('.page-outline-toggle');
       const panel = outline.locator('.page-outline-list');
       await expect(toggle).toHaveAttribute('aria-expanded', 'false');
@@ -267,7 +265,23 @@ for (const [width, theme, painted] of [
       const strip = outline.locator('.page-outline-strip');
       const panel = outline.locator('.page-outline-float');
       await expect(strip).toHaveAttribute('aria-expanded', 'false');
-      await expect(strip.locator('.page-outline-bar')).toHaveCount(3);
+      const ticks = strip.locator('.page-outline-bar');
+      await expect(ticks).toHaveCount(3);
+      const box = (await strip.boundingBox())!;
+      const first = (await ticks.first().boundingBox())!;
+      const last = (await ticks.last().boundingBox())!;
+      if (process.env.COLAB_CONTRAST_CAPTURE_DIR) {
+        const dir = process.env.COLAB_CONTRAST_CAPTURE_DIR;
+        mkdirSync(dir, { recursive: true });
+        await strip.screenshot({ path: `${dir}/outline-strip-close-${painted}-${width}.png` });
+      }
+      expect(first.y - box.y).toBeCloseTo(10, 0);
+      expect(box.y + box.height - last.y - last.height).toBeCloseTo(10, 0);
+      for (const tick of await ticks.all()) {
+        const bar = (await tick.boundingBox())!;
+        expect(bar.x - box.x).toBeCloseTo(10, 0);
+        expect(box.x + box.width - bar.x - bar.width).toBeCloseTo(10, 0);
+      }
       await capture('strip');
       const restingSurface = await strip.evaluate((node) => getComputedStyle(node).backgroundColor);
       await strip.hover();
@@ -282,6 +296,54 @@ for (const [width, theme, painted] of [
       await expect(panel).toHaveCSS('background-color', sheet);
       await expect(panel).toHaveCSS('border-top-color', rule);
       await expect(panel.locator('.page-outline-float-title')).toHaveCSS('color', ink);
+      const assertRowPaint = async (list: typeof outline, mode: string) => {
+        const current = list.getByRole('button', { name: 'Overview', exact: true });
+        const hovered = list.getByRole('button', { name: 'Decisions', exact: true });
+        await expect(current).toHaveAttribute('aria-current', 'location');
+        await hovered.hover();
+        const hoverColor = rgb(tokens.browser.surface.hover[painted]);
+        const measure = (row: typeof current) =>
+          row.evaluate((node) => {
+            const box = node.getBoundingClientRect();
+            const css = getComputedStyle(node);
+            return {
+              top: box.top,
+              bottom: box.bottom,
+              paintTop: box.top + parseFloat(css.borderTopWidth),
+              paintBottom: box.bottom - parseFloat(css.borderBottomWidth),
+            };
+          });
+        for (const row of [current, hovered]) {
+          await expect(row).toHaveCSS('background-color', hoverColor);
+          await expect(row).toHaveCSS('background-clip', 'padding-box');
+        }
+        const a = await measure(current);
+        const b = await measure(hovered);
+        expect(b.top - a.bottom).toBe(0);
+        expect(b.paintTop - a.paintBottom).toBe(2);
+        const gapIsClickable = await current.evaluate((node, gap) => {
+          const next = node.closest('li')?.nextElementSibling?.querySelector('button');
+          const box = node.getBoundingClientRect();
+          const x = box.left + box.width / 2;
+          // Chromium can assign the seam pixel to either row when layout is fractional.
+          // Every sample between the two painted backgrounds must still hit a row.
+          return [0, 0.5, 1, 1.5, 2].every((offset) => {
+            const hit = document.elementFromPoint(x, gap + offset)?.closest('button');
+            return hit === node || hit === next;
+          });
+        }, a.paintBottom);
+        expect(gapIsClickable).toBe(true);
+        const dir = process.env.COLAB_CONTRAST_CAPTURE_DIR;
+        if (dir) {
+          await list.screenshot({
+            path: `${dir}/outline-adjacent-${mode}-${painted}-${width}.png`,
+          });
+        }
+      };
+      await assertRowPaint(panel.locator('.page-outline-list'), 'floating');
+      await panel.getByRole('button', { name: 'Pin outline', exact: true }).click();
+      await expect(outline).toHaveAttribute('data-inline-pinned', '');
+      await assertRowPaint(outline.locator('.page-outline-list'), 'pinned');
     }
   });
 }
