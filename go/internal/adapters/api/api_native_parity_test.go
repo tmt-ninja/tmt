@@ -855,3 +855,49 @@ func TestAPIIdentitiesStatusMatchesNativeBytes(t *testing.T) {
 		t.Fatalf("identities.status bytes differ\n    go: %s\nnative: %s", answers["go"], native)
 	}
 }
+
+// keptReplies list, show and remove answer in native storage/requests/kept.rs
+// field order. Two terminal responses kept by the configured user (the
+// PROJECTION's third arm) are seeded with one fixed clock for both runtimes;
+// only the created ids are masked.
+func TestAPIKeptRepliesMatchNativeBytes(t *testing.T) {
+	now := time.Now().UnixMilli()
+	answers := map[string]string{}
+	forEachAPIRuntime(t, func(t *testing.T, w *apiWorld) {
+		member := w.identity("Kept Member")
+		user := w.api("user.identity", map[string]any{})
+		person, _ := user.body["identityId"].(string)
+		if user.status != 0 || person == "" {
+			t.Fatalf("user.identity = %s", user.stdout)
+		}
+		for i, text := range []string{"kept first", "kept second"} {
+			w.exec("INSERT INTO recent_responses(identity_id,text,ended_ms,provider,truncated,session_id,expires_ms,original_bytes,kept_owner_identity_id) VALUES(?,?,?,?,0,NULL,?,?,?)",
+				member, text, now-int64(i), "claude", now+86400000, len(text), person)
+		}
+		var out []string
+		mask := func(data []byte) string {
+			return strings.ReplaceAll(strings.ReplaceAll(string(data), member, "<member>"), person, "<person>")
+		}
+		page := w.api("keptReplies.list", map[string]any{"limit": 1})
+		out = append(out, mask(page.stdout))
+		next, _ := page.body["nextBefore"].(map[string]any)
+		rest := w.api("keptReplies.list", map[string]any{"limit": 1, "before": next})
+		out = append(out, mask(rest.stdout))
+		items, _ := page.body["items"].([]any)
+		if page.status != 0 || rest.status != 0 || len(items) != 1 || next == nil {
+			t.Fatalf("kept pages = %s %s", page.stdout, rest.stdout)
+		}
+		key := items[0].(map[string]any)["key"]
+		show := w.api("keptReplies.show", map[string]any{"key": key})
+		removed := w.api("keptReplies.remove", map[string]any{"key": key})
+		gone := w.api("keptReplies.show", map[string]any{"key": key})
+		if show.status != 0 || removed.status != 0 || gone.status != 1 {
+			t.Fatalf("show/remove = %s %s %s", show.stdout, removed.stdout, gone.stdout)
+		}
+		out = append(out, mask(show.stdout), mask(removed.stdout), mask(gone.stdout))
+		answers[w.rt.name] = strings.Join(out, "")
+	})
+	if native, ok := answers["native"]; ok && answers["go"] != native {
+		t.Fatalf("keptReplies bytes differ\n    go: %s\nnative: %s", answers["go"], native)
+	}
+}

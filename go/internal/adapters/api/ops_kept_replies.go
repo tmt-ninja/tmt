@@ -51,10 +51,15 @@ func (s *requestSession) respondOpsKept(ctx context.Context, request Request) (a
 			return nil, unavailable()
 		}
 		if detail != nil {
-			return map[string]any{
-				"key": detail.Key, "memberId": detail.MemberID, "source": detail.Source,
-				"atMs": detail.AtMs, "text": detail.Text, "truncated": detail.Truncated,
-			}, nil
+			// Field order follows native storage/requests/kept.rs show_kept_reply.
+			return struct {
+				Key       string `json:"key"`
+				MemberID  any    `json:"memberId"`
+				Source    any    `json:"source"`
+				AtMs      uint64 `json:"atMs"`
+				Text      string `json:"text"`
+				Truncated bool   `json:"truncated"`
+			}{detail.Key, detail.MemberID, detail.Source, detail.AtMs, detail.Text, detail.Truncated}, nil
 		}
 	case opsKeptRemove:
 		removed, err := s.store.RemoveKeptReply(ctx, person.ID, input.key)
@@ -68,13 +73,19 @@ func (s *requestSession) respondOpsKept(ctx context.Context, request Request) (a
 	return nil, &Fault{Code: "KEPT_REPLY_NOT_FOUND", Message: "This kept reply is no longer available."}
 }
 
+// opsKeptItem follows native storage/requests/kept.rs list_kept_replies.
+type opsKeptItem struct {
+	Key      string `json:"key"`
+	MemberID any    `json:"memberId"`
+	Source   any    `json:"source"`
+	AtMs     uint64 `json:"atMs"`
+	Excerpt  string `json:"excerpt"`
+}
+
 func opsKeptPageDocument(page core.KeptReplyPage) map[string]any {
-	items := make([]map[string]any, 0, len(page.Items))
+	items := make([]opsKeptItem, 0, len(page.Items))
 	for _, item := range page.Items {
-		items = append(items, map[string]any{
-			"key": item.Key, "memberId": item.MemberID, "source": item.Source,
-			"atMs": item.AtMs, "excerpt": item.Excerpt,
-		})
+		items = append(items, opsKeptItem{item.Key, item.MemberID, item.Source, item.AtMs, item.Excerpt})
 	}
 	var cursor any
 	if page.NextBefore != nil {

@@ -2562,9 +2562,11 @@ remove or keep (lead final gap review).
   `identities.status` rows follow native api/identities.rs and runtime.rs
   activity order (`TestAPIIdentitiesStatusMatchesNativeBytes`, unbound rows;
   bound, paused and terminal rows keep the same appended order).
+  `keptReplies` list items and show answers are typed structs in native
+  storage/requests/kept.rs order (`TestAPIKeptRepliesMatchNativeBytes`).
   - [ ] Open: other API answers still built from Go maps (sorted keys) are
-    unverified against native field order: keptReplies items, the request
-    list and conversation items, and consumption.changes rows. Each needs a
+    unverified against native field order: the request list and
+    conversation items, and consumption.changes rows. Each needs a
     non-empty paired byte comparison.
   Handoff (go-3 park, 12-03 10:00 CST). Next: the open map-built answers
   above (typed structs in native field order where the shape is fixed; the
