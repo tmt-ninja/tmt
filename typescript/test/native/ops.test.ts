@@ -6323,19 +6323,44 @@ describe('large board responsiveness', () => {
           timeout: 5_000,
           interval: 25,
         });
-        // The board-wide actions are listed after the key bindings. Step one row at a time, so
-        // a new action anywhere in the list does not break the walk.
-        for (let presses = 0; !/›\s*Checklist/.test(screen()); presses++) {
+        const selectedAction = (frame: string) => {
+          const rows = frame.split('\n');
+          const top = rows.findIndex((row) => row.includes('┌ Actions '));
+          if (top < 0) return undefined;
+          const left = rows[top]!.indexOf('┌ Actions ');
+          for (const row of rows.slice(top + 1)) {
+            if (row.startsWith('└', left)) break;
+            const selected = row.slice(left).match(/^│[^│›]*›\s*([^│]+)│/);
+            if (selected) return selected[1]!.trim();
+          }
+          return undefined;
+        };
+        // Let the selected Action row prove each Down was processed.
+        let selected = await vi.waitFor(
+          () => {
+            const frame = screen();
+            const row = selectedAction(frame);
+            expect(row, frame).toBeTruthy();
+            return row;
+          },
+          { timeout: 5_000, interval: 25 }
+        );
+        for (let presses = 0; !/^Checklist(?:\s|$)/.test(selected ?? ''); presses++) {
           expect(
             presses,
             `Checklist not selected after 60 Down presses:\n${screen()}`
           ).toBeLessThan(60);
-          const before = screen();
+          const before = selected;
           tmux(['send-keys', '-t', pane, 'Down']);
-          await vi.waitFor(() => expect(screen()).not.toBe(before), {
-            timeout: 5_000,
-            interval: 25,
-          });
+          selected = await vi.waitFor(
+            () => {
+              const after = selectedAction(screen());
+              expect(after).toBeTruthy();
+              expect(after).not.toBe(before);
+              return after;
+            },
+            { timeout: 5_000, interval: 25 }
+          );
         }
         click('Estimate basis…');
         await vi.waitFor(() => expect(screen()).toContain(evidence), {
