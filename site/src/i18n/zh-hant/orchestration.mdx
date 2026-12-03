@@ -1,6 +1,6 @@
 ---
 source: site/src/chapters/orchestration.mdx
-sourceRevision: baba60b403460048b2788974d2a22a6443e7d8da
+sourceRevision: 0d747fdce8b9c97447922e988eb5fae64ec1d2ef
 title: Orchestration：計畫、訊息與工作
 ---
 
@@ -96,4 +96,4 @@ $ tmt tick timer preview
 
 <Mdx.h3 id="in-ops">在 Ops 中使用</Mdx.h3>
 
-在終端機的 Ops board 開啟 **Activity**（`2`）。**Rules** 顯示計畫和生效設定，路由矩陣則顯示傳送政策或流量。確認變更前，請檢查 Core 的預覽。CLI 也提供文字與 `--json`，方便腳本使用。
+在終端機的 Ops board 開啟 **Activity**（`2`）。選取 **Who can talk to whom** 矩陣中的儲存格，說明面板會顯示傳送狀態、這個小時的訊息數和上限，以及接收方的批次處理狀況。按 `[` 和 `]` 切換到底部的 **Rules**，選取規則可查看它適用於誰、何時生效，以及設定的內容。確認變更前，先查看 Core 的預覽。CLI 也提供文字與 `--json`，方便腳本使用。

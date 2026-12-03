@@ -1,6 +1,6 @@
 ---
 source: site/src/chapters/squad.mdx
-sourceRevision: 3b10f7f5c378b335886736a71bdb1bbd17fdeb0e
+sourceRevision: 7c353207c2bd59a46845937503e41f69749a17e1
 title: Ops：lead、成員與工作區
 ---
 
@@ -63,9 +63,11 @@ board 在背景更新資訊。缺少讀數表示未知，不代表閒置或零�
 
 <Mdx.h3 id="activity-usage-rules-and-jobs">Activity：用量、規則與排程工作</Mdx.h3>
 
-Activity 沒有對話窗格。它依序排列用量與額度、agent 用量表、含生效設定的 **Rules**、路由矩陣，以及 **Jobs** 動態。終端機較窄時，有些區塊只在聚焦時顯示。Tab 與 Shift+Tab 在區塊之間移動，頁尾列出聚焦區塊可用的操作。
+Activity 頂部橫跨整個寬度，顯示用量圖表和額度。下方左側是 **Agents by TOK**，右側依序為 **Who can talk to whom** 矩陣、說明面板和底部切換區。終端機較窄時，各區塊垂直排列，只有目前聚焦的區塊會展開。Tab 和 Shift+Tab 會在可見的圖表、agent 清單、矩陣和底部切換區之間移動焦點。
 
-**Rules** 與 **Traffic** 是路由矩陣的兩種檢視，範圍可設為某個 squad 或各 lead。Rules 依序顯示傳送者 → 接收者的決定，**Why**（`w`）說明接收端的決定從何而來；Traffic 計算每一對之間的訊息數。New、Edit 與 Toggle 計畫會先顯示 Core 的預覽，確認後才套用；若預覽在期間內已變動，則會拒絕且不儲存。Jobs 在你有權變更時，為聚焦的工作提供暫停、執行與編輯。
+矩陣顯示哪些傳送方向可傳送、需要等待或被封鎖，數字代表這個小時的訊息數。在矩陣中按 `s` 可切換 squad 或查看 Leads。說明面板會依照選取的項目顯示 agent 的非預設設定、路由的傳送狀態、訊息數、上限和接收方的批次處理狀況，或規則說明。
+
+按 `[` 和 `]` 在底部切換 **Rules**、**Jobs** 和 **Owner**。確認規則變更前，先查看 Core 的預覽。**Jobs** 顯示排程工作，有權限時可暫停、執行或編輯 Ops 工作。
 
 Digest 行以 `● on` 或 `○ off` 顯示全域開關，近期沒有 tick 時會顯示警告。其中的 `all` 列是唯讀的：請用 `tmt digest global` 變更全域開關，或選擇某個 agent 設定它的 Digest 模式。
 
@@ -126,7 +128,7 @@ $ tmt ops squad checklist ls --room 44444444-4444-4444-8444-444444444444 --membe
 
 Agents 樹狀清單只有一個 **TOK** 欄位。**Range** 依序切換 5m、10m、1h、3h、6h、1d、7d；Settings 中的 **TOK range** 也可選擇同樣的時間範圍。近期觀測到增加時，數值會以粗體顯示。輸入加輸出只會把快取輸入計算一次。缺少讀數不代表零，token 總量也不等於費用。點擊 **TOK** 欄位標題或數值，可在 token 數與按未快取輸入牌價計算的估計費用之間切換；估計費用不是帳單。
 
-Activity 的 **Est. ctx avoided** 是透過批次處理省下多少上下文輸入的估計，不是實測的計費 token、輪次或金額節省。它的 Day、Week、Month 範圍以完整的小時或日為單位，與 Agents 的 token 時間範圍獨立。圖表只顯示已用與省下的 token，不顯示金額。讀取任何總量時，都要一起看涵蓋範圍；按 `]` 可查看金額估計所依據的牌價。
+Activity 的 **Est. ctx avoided** 估算批次處理省下的上下文輸入量。圖表顯示已用 token 和估算省下的 token。**Range** 可選 1d、7d 或 30d，與 Agents 的 token 時間範圍各自獨立。查看總量時也要看涵蓋範圍。在 **Agents by TOK** 按 `i` 可查看估算採用的牌價。
 
 瀏覽器的 Digest 頁面提供額度可持續時間預測、依模型與 seat 劃分的 **Usage share**，以及用量趨勢。預測依近期讀數推算到重設時間，並非保證。API 等值費用使用附生效日期的牌價，分別計算未快取輸入、快取讀取、快取寫入及輸出。缺少價格的資料維持無法取得，不完整的估算會標為下限。這些數字與訂閱額度及帳單不同。執行 `tmt digest usage report --since 7d --json` 可從指令列讀取報告。
 
