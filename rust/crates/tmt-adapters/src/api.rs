@@ -81,6 +81,7 @@ const OPS: &[&str] = &[
     "terminal.run",
     "terminal.list",
     "terminal.rename",
+    "terminal.read",
     "terminal.close",
     "terminal.command.target",
     "terminal.command.run",
@@ -323,6 +324,10 @@ pub enum Request {
     TerminalRename {
         terminal_id: String,
         name: Option<String>,
+    },
+    /// Read-only: one live extra terminal's visible screen as plain text.
+    TerminalRead {
+        terminal_id: String,
     },
     /// Closes one extra terminal, ending a running program only with `force`.
     TerminalClose {
@@ -576,6 +581,7 @@ pub fn decode(body: &str) -> Result<Request, Fault> {
         "terminal.list" => terminal::decode_list(input)?,
         "terminal.close" => terminal::decode_close(input)?,
         "terminal.rename" => terminal::decode_rename(input)?,
+        "terminal.read" => terminal::decode_read(input)?,
         "terminal.command.target"
         | "terminal.command.run"
         | "terminal.command.keep"
@@ -754,6 +760,9 @@ impl Session {
         if let Request::TerminalRename { terminal_id, name } = &request {
             return terminal::rename(paths, terminal_id, name.as_deref());
         }
+        if let Request::TerminalRead { terminal_id } = &request {
+            return terminal::read(paths, terminal_id);
+        }
         if let Request::TerminalClose { terminal_id, force } = &request {
             return terminal::close(paths, terminal_id, *force);
         }
@@ -826,6 +835,7 @@ impl Session {
             | Request::DriverModels
             | Request::TerminalClose { .. }
             | Request::TerminalRename { .. }
+            | Request::TerminalRead { .. }
             | Request::WorkspaceCapture
             | Request::ExtensionUse { .. }
             | Request::SkillsInstall { .. }

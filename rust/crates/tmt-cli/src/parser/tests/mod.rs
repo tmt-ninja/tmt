@@ -13,6 +13,7 @@ mod profile;
 mod room;
 mod run;
 mod setup;
+mod terminal;
 
 use crate::invocation::IdentityStatusRequest;
 use std::ffi::OsString;

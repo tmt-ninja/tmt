@@ -207,6 +207,7 @@ pub enum Invocation {
     ExtensionInstall(ExtensionInstallRequest),
     Identity(IdentityRequest),
     Room(RoomOperation),
+    Terminal(TerminalOperation),
     Orch(OrchOperation),
     NotesPath {
         identity: Option<String>,
@@ -350,6 +351,7 @@ impl Invocation {
             | Self::NotesPath { .. }
             | Self::Identity(..)
             | Self::Room(..)
+            | Self::Terminal(..)
             | Self::Role { .. }
             | Self::Preamble(..)
             | Self::WhoamiContext
@@ -431,6 +433,16 @@ impl Invocation {
             | Self::Tick(..) => OutputBoundary::Streaming,
         }
     }
+}
+
+/// A member's extra terminals, read through the extension API's `terminal.*` operations.
+#[derive(Debug, Clone, PartialEq)]
+pub enum TerminalOperation {
+    /// Read-only: the member's extra terminals, oldest first (`terminal.list`).
+    List { member: String },
+    /// Read-only: one extra terminal's screen as text (`terminal.read`), by its
+    /// `tmt/terminal/<id>` reference or bare id.
+    Read { terminal: String },
 }
 
 #[derive(Debug, Clone, PartialEq)]

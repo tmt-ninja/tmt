@@ -546,6 +546,12 @@ fn translate(path: &[&str], m: &ArgMatches) -> Result<Invocation, String> {
             before: m.get_one::<u64>("before").copied(),
             limit: *m.get_one::<u16>("limit").expect("default limit"),
         }),
+        ["terminal", "ls"] => Invocation::Terminal(TerminalOperation::List {
+            member: required(m, "member"),
+        }),
+        ["terminal", "read"] => Invocation::Terminal(TerminalOperation::Read {
+            terminal: required(m, "terminal"),
+        }),
         ["room", "create"] => Invocation::Room(RoomOperation::Create(required(m, "name"))),
         ["room", "ls"] => Invocation::Room(RoomOperation::List),
         ["room", "show"] => Invocation::Room(RoomOperation::Show(required(m, "room"))),
