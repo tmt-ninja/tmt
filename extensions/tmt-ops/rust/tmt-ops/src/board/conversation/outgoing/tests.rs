@@ -868,7 +868,8 @@ fn delivery_and_acquired_agent_freshness_remain_independent_after_failed_reads()
             let state = app.conversation.borrow();
             let session = state.sessions.values().next().unwrap();
             assert!(
-                session.outgoing[0].status() == "✓ sent · worker's activity is not reported",
+                session.outgoing[0].status().to_string()
+                    == "✓ sent · worker's activity is not reported",
                 "{source}: missing provider evidence stays unknown: {}",
                 screen
             );
@@ -911,7 +912,7 @@ fn outgoing_byte_budget_evicts_old_turns_and_late_completion_keeps_new_edits() {
                 request: format!("budget-request-{}", app.conversation.borrow().sequence),
                 disposition: Disposition::Queued,
                 passthrough: false,
-                message_state_label: None,
+                message_state: None,
                 can_send_now: false,
                 working: false,
                 fallback: None,
@@ -1020,7 +1021,7 @@ fn a_new_incoming_question_does_not_discard_an_unsettled_send() {
             request: "sent".into(),
             disposition: Disposition::Queued,
             passthrough: false,
-            message_state_label: None,
+            message_state: None,
             can_send_now: false,
             working: false,
             fallback: None,
@@ -1187,14 +1188,20 @@ fn only_painted_feedback_animates_and_covered_or_scrolled_out_feedback_stops() {
 }
 
 #[test]
-fn reduced_motion_and_no_color_keep_static_glyph_and_live_elapsed_text() {
+fn static_working_marks_keep_live_elapsed_text_in_both_glyph_modes() {
     const SENT: u64 = 1_791_600_000_000;
     crate::status::with_now_ms(SENT, || {
-        for no_color in [false, true] {
+        use tmt_cli_style::Glyphs;
+        for (glyphs, no_color, reduced_motion, mark) in [
+            (Glyphs::Unicode, false, true, "⠹"),
+            (Glyphs::Unicode, true, false, "⠹"),
+            (Glyphs::Ascii, false, false, "*"),
+        ] {
             let mut app = crate::board::app::workspace::tests::board();
+            app.glyphs = glyphs;
             let view = app.view.as_mut().unwrap();
             let home = view.home.as_mut().unwrap();
-            home.reduced_motion = !no_color;
+            home.reduced_motion = reduced_motion;
             if no_color {
                 home.workspace.squad_looks.clear();
                 view.look.depth = tmt_cli_style::Depth::None;
@@ -1205,14 +1212,20 @@ fn reduced_motion_and_no_color_keep_static_glyph_and_live_elapsed_text() {
             finish(&mut app, completed);
             let _no_acquisition = crate::runner::forbid_commands();
             let screen = board_frame(&app, 148, 51);
-            assert!(screen.contains("⠹ worker is working · 0:00"), "{screen}");
+            assert!(
+                screen.contains(&format!("{mark} worker is working · 0:00")),
+                "{screen}"
+            );
             let first = feedback_marks(&app, SENT);
             assert_eq!(first.len(), 1);
             assert_eq!(first, feedback_marks(&app, SENT + 80));
             assert_ne!(first, feedback_marks(&app, SENT + 1_000));
             assert_eq!(outgoing_feedback_wait(&app, SENT), None);
             let screen = crate::status::with_now_ms(SENT + 1_000, || board_frame(&app, 148, 51));
-            assert!(screen.contains("⠹ worker is working · 0:01"), "{screen}");
+            assert!(
+                screen.contains(&format!("{mark} worker is working · 0:01")),
+                "{screen}"
+            );
         }
     });
 }
@@ -1598,7 +1611,7 @@ fn late_capture_bytes_are_bounded_even_when_delivery_label_is_unchanged() {
             },
             started_ms: 1,
             lead_in: None,
-            feedback: String::new(),
+            feedback: DeliveryFeedback::default(),
             feedback_clock: None,
             sending_shown_ms: None,
             sending_held: false,
@@ -1606,7 +1619,7 @@ fn late_capture_bytes_are_bounded_even_when_delivery_label_is_unchanged() {
                 request: format!("request-{index}"),
                 disposition: Disposition::Queued,
                 passthrough: false,
-                message_state_label: None,
+                message_state: None,
                 can_send_now: false,
                 working: false,
                 fallback: None,
@@ -1628,7 +1641,7 @@ fn late_capture_bytes_are_bounded_even_when_delivery_label_is_unchanged() {
             bound_ms: None,
             settled_ms: None,
         }),
-        message_state_label: None,
+        message_state: None,
         can_send_now: false,
         working: false,
         keep_reply: None,
@@ -1661,7 +1674,7 @@ fn the_item_cap_folds_only_the_oldest_send_and_keeps_order() {
             started_ms: sequence,
             outcome: None,
             lead_in: None,
-            feedback: String::new(),
+            feedback: DeliveryFeedback::default(),
             feedback_clock: None,
             sending_shown_ms: None,
             sending_held: false,
@@ -1957,8 +1970,8 @@ fn unbound_core_reason_text_survives_send_and_history_refresh() {
     );
     let completed = send(&mut app, &fake, "Keep Core's recovery wording");
     assert_eq!(
-        completed.outcome.as_ref().unwrap().message_state_label,
-        Some(format!("✓ {INITIAL}"))
+        completed.outcome.as_ref().unwrap().message_state,
+        Some(DeliveryFeedback::new(FeedbackState::Delivered, INITIAL))
     );
     finish(&mut app, completed);
     let before = render(&app);
@@ -2143,7 +2156,7 @@ fn a_restored_send_is_dropped_once_a_live_entry_has_the_same_request() {
         text: "text".into(),
         truncated: false,
         capture: None,
-        message_state_label: None,
+        message_state: None,
         can_send_now: false,
         working: false,
         keep_reply: None,
@@ -2243,7 +2256,7 @@ fn submitted_reply_reconciliation_keeps_one_body_and_an_independent_provider_fin
                         request: "req-submitted".into(),
                         disposition: Disposition::Sent,
                         passthrough: false,
-                        message_state_label: None,
+                        message_state: None,
                         can_send_now: false,
                         working: false,
                         fallback: None,

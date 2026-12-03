@@ -237,6 +237,7 @@ struct Rendered {
     pane_start: Option<usize>,
     width: usize,
     look: Look,
+    glyphs: tmt_cli_style::Glyphs,
     identities: Option<Arc<()>>,
     work: Option<Arc<super::work_references::References>>,
     mapped: Mapped,
@@ -562,7 +563,7 @@ impl Session {
         look: Look,
         inventory: &super::inventory::Inventory,
     ) -> bool {
-        self.prepare_with_work(width, look, inventory, None)
+        self.prepare_with_work(width, look, tmt_cli_style::Glyphs::Unicode, inventory, None)
     }
 
     fn prepare_app(&mut self, width: usize, look: Look, app: &App) -> bool {
@@ -571,13 +572,20 @@ impl Session {
             self.kept_keys = kept;
             self.stale = true;
         }
-        self.prepare_with_work(width, look, &app.references, app.work.references())
+        self.prepare_with_work(
+            width,
+            look,
+            app.glyphs,
+            &app.references,
+            app.work.references(),
+        )
     }
 
     fn prepare_with_work(
         &mut self,
         width: usize,
         look: Look,
+        glyphs: tmt_cli_style::Glyphs,
         inventory: &super::inventory::Inventory,
         work: Option<&Arc<super::work_references::References>>,
     ) -> bool {
@@ -586,6 +594,7 @@ impl Session {
             || self.rendered.as_ref().is_none_or(|rendered| {
                 rendered.width != width
                     || rendered.look != look
+                    || rendered.glyphs != glyphs
                     || match (rendered.work.as_ref(), work) {
                         (None, None) => false,
                         (Some(old), Some(new)) => !Arc::ptr_eq(old, new),
@@ -599,7 +608,7 @@ impl Session {
             });
         if changed {
             let transcript =
-                self.timeline_transcript(width, look, inventory, work.map(Arc::as_ref));
+                self.timeline_transcript(width, look, glyphs, inventory, work.map(Arc::as_ref));
             let anchor_text = super::notes::IndexedText::new(transcript.anchor_text);
             // Visual rows keep the transcript's source rows for anchors and, through
             // the transcript's own map, for the retained response lines.
@@ -609,6 +618,7 @@ impl Session {
                 pane_start: transcript.pane_start,
                 width,
                 look,
+                glyphs,
                 identities,
                 work: work.cloned(),
                 mapped: Mapped {
@@ -1727,7 +1737,7 @@ fn render_target(
         );
     }
     for index in offset..offset.saturating_add(shown).min(mapped.lines.len()) {
-        session.admit_feedback_clock(app, mapped.sources[index], &mapped.lines[index]);
+        session.admit_feedback_clock(app, mapped.sources[index]);
     }
     let painted_answers = session.painted_answers(
         app,

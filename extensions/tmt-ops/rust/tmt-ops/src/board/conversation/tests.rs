@@ -2258,7 +2258,7 @@ fn notes_sources_follow_message_ids_not_equal_text_and_keep_pane_observations_di
                 bound_ms: Some(1_500),
                 settled_ms: Some(2_500),
             }),
-            message_state_label: None,
+            message_state: None,
             can_send_now: false,
             working: false,
             keep_reply: None,

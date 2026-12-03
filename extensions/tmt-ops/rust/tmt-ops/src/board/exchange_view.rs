@@ -1,10 +1,13 @@
 //! Exchange headers, semantic sender/status colours and a shared grouped body gutter.
-use crate::look::Look;
+use crate::{
+    look::Look,
+    requests::{DeliveryFeedback, FeedbackState},
+};
 use ratatui::{
     style::Modifier,
     text::{Line, Span},
 };
-use tmt_cli_style::Role;
+use tmt_cli_style::{Glyphs, Role};
 use unicode_width::UnicodeWidthStr;
 
 pub(in crate::board) enum Sender<'a> {
@@ -93,26 +96,55 @@ pub(in crate::board) fn feedback(text: Line<'static>) -> Line<'static> {
     Line::from(spans)
 }
 
-/// Style the whole authored status before wrapping, including split words.
-pub(in crate::board) fn feedback_content(text: &str, look: Look) -> Line<'static> {
+fn feedback_mark(state: FeedbackState, glyphs: Glyphs) -> Option<&'static str> {
+    if state == FeedbackState::Working && glyphs == Glyphs::Unicode {
+        return Some(super::view::feedback_glyph(0, false));
+    }
+    state.glyph(glyphs)
+}
+
+/// Retained history uses the same glyphs in its existing neutral caption.
+pub(super) fn feedback_label(feedback: &DeliveryFeedback, glyphs: Glyphs) -> String {
+    feedback_mark(feedback.state, glyphs).map_or_else(
+        || feedback.text.clone(),
+        |mark| format!("{mark} {}", feedback.text),
+    )
+}
+
+/// Style the authored status before wrapping, using its state and text.
+pub(super) fn feedback_content(
+    feedback: &DeliveryFeedback,
+    look: Look,
+    glyphs: Glyphs,
+) -> Line<'static> {
     let mut spans = Vec::new();
-    if let Some(rest) = text.strip_prefix('✗') {
-        spans.push(Span::styled("✗", look.role(Role::Blocked)));
-        spans.push(Span::styled(rest.to_owned(), look.role(Role::Dim)));
-    } else if let Some(rest) = text.strip_prefix('✓') {
-        spans.push(Span::styled("✓", look.role(Role::Working)));
-        spans.push(Span::styled(rest.to_owned(), look.role(Role::Dim)));
-    } else if let Some((glyph, rest)) = text.split_once(' ')
-        && glyph.chars().count() == 1
-        && matches!(glyph.chars().next(), Some('\u{2800}'..='\u{28ff}'))
-        && let Some((name, elapsed)) = rest.rsplit_once(" is working · ")
-    {
-        spans.push(Span::styled(glyph.to_owned(), look.role(Role::Working)));
-        spans.push(Span::styled(format!(" {name} "), look.role(Role::Dim)));
-        spans.push(Span::styled("is working", look.role(Role::Working)));
-        spans.push(Span::styled(format!(" · {elapsed}"), look.role(Role::Dim)));
+    if let Some(mark) = feedback_mark(feedback.state, glyphs) {
+        let role = match feedback.state {
+            FeedbackState::NotSent => Role::Blocked,
+            FeedbackState::Delivered => Role::Working,
+            FeedbackState::Working if feedback.emphasis.is_some() => Role::Working,
+            _ => Role::Dim,
+        };
+        spans.push(Span::styled(mark, look.role(role)));
+    }
+    let prefix = if spans.is_empty() { "" } else { " " };
+    if let Some(range) = &feedback.emphasis {
+        spans.extend([
+            Span::styled(
+                format!("{prefix}{}", &feedback.text[..range.start]),
+                look.role(Role::Dim),
+            ),
+            Span::styled(
+                feedback.text[range.clone()].to_owned(),
+                look.role(Role::Working),
+            ),
+            Span::styled(feedback.text[range.end..].to_owned(), look.role(Role::Dim)),
+        ]);
     } else {
-        spans.push(Span::styled(text.to_owned(), look.role(Role::Dim)));
+        spans.push(Span::styled(
+            format!("{prefix}{}", feedback.text),
+            look.role(Role::Dim),
+        ));
     }
     Line::from(spans)
 }
@@ -163,22 +195,53 @@ mod tests {
                     assert_eq!(line.spans[3].style, look.role(Role::Text));
                     assert_eq!(line.spans.last().unwrap().style, look.role(Role::Dim));
                 }
-                let working = feedback_content("⠹ worker is working · 0:42", look);
+                let working = feedback_content(&working("worker"), look, Glyphs::Unicode);
                 assert_eq!(working.to_string(), "⠹ worker is working · 0:42");
                 assert_eq!(working.spans[0].style, look.role(Role::Working));
                 assert_eq!(working.spans[1].style, look.role(Role::Dim));
                 assert_eq!(working.spans[2].style, look.role(Role::Working));
                 assert_eq!(working.spans[3].style, look.role(Role::Dim));
-                for text in [
-                    "✓ sent · worker's activity is not reported",
-                    "✓ worker finished without replying · 2m ago",
-                ] {
-                    let line = feedback_content(text, look);
-                    assert_eq!(line.to_string(), text);
-                    assert_eq!(line.spans[0].style, look.role(Role::Working));
-                    assert_eq!(line.spans[1].style, look.role(Role::Dim));
+                for (glyphs, done, failed) in
+                    [(Glyphs::Unicode, "✓", "✗"), (Glyphs::Ascii, "+", "x")]
+                {
+                    for (state, glyph, words, role) in [
+                        (
+                            "delivered",
+                            done,
+                            "sent · worker's activity is not reported",
+                            Role::Working,
+                        ),
+                        (
+                            "delivered",
+                            done,
+                            "worker finished without replying · 2m ago",
+                            Role::Working,
+                        ),
+                        (
+                            "not_sent",
+                            failed,
+                            "not sent, the agent could not be reached",
+                            Role::Blocked,
+                        ),
+                    ] {
+                        let feedback = crate::requests::message_state(&serde_json::json!({
+                            "messageState": { "state": state, "reason": { "text": words } },
+                        }))
+                        .unwrap();
+                        let line = feedback_content(&feedback, look, glyphs);
+                        assert_eq!(line.to_string(), format!("{glyph} {words}"));
+                        assert_eq!(line.spans[0].style, look.role(role));
+                        assert_eq!(line.spans[1].style, look.role(Role::Dim));
+                    }
                 }
-                let earlier = feedback_content("◌ worker is finishing an earlier turn · 3m", look);
+                let earlier = feedback_content(
+                    &DeliveryFeedback::new(
+                        FeedbackState::Batched,
+                        "worker is finishing an earlier turn · 3m",
+                    ),
+                    look,
+                    Glyphs::Unicode,
+                );
                 assert_eq!(earlier.spans[0].style, look.role(Role::Dim));
                 if depth == Depth::Ansi16 {
                     assert_eq!(you.spans[1].style.fg, Some(ratatui::style::Color::Blue));
@@ -196,42 +259,72 @@ mod tests {
         }
     }
 
+    fn working(name: &str) -> DeliveryFeedback {
+        let words = "is working";
+        DeliveryFeedback {
+            state: FeedbackState::Working,
+            text: format!("{name} {words} · 0:42"),
+            emphasis: Some(name.len() + 1..name.len() + 1 + words.len()),
+        }
+    }
+
     #[test]
     fn feedback_colours_survive_wrapping_without_changing_text_or_geometry() {
         let look = Look::default();
-        for text in [
-            "⠹ very-long-worker-name is working · 0:42",
-            "✓ worker finished without replying · 2m ago",
-            "◌ worker is finishing an earlier turn · 3m",
+        for (glyphs, working_mark, done_mark, earlier_mark) in [
+            (Glyphs::Unicode, "⠹", "✓", "◌"),
+            (Glyphs::Ascii, "*", "+", "."),
         ] {
-            for width in 1..=80 {
-                let plain = super::super::markdown::wrap_styled(Line::raw(text.to_owned()), width);
-                let styled =
-                    super::super::markdown::wrap_styled(feedback_content(text, look), width);
-                assert_eq!(
-                    plain.iter().map(ToString::to_string).collect::<Vec<_>>(),
-                    styled.iter().map(ToString::to_string).collect::<Vec<_>>(),
-                    "{width}: {text}"
-                );
-                let coloured: String = styled
-                    .iter()
-                    .flat_map(|line| &line.spans)
-                    .filter(|span| span.style == look.role(Role::Working))
-                    .map(|span| span.content.as_ref())
-                    .collect();
-                if text.starts_with('⠹') {
-                    assert_eq!(
-                        coloured.split_whitespace().collect::<Vec<_>>().join(""),
-                        "⠹isworking"
+            for (status, mark, colored) in [
+                (
+                    working("very-long-worker-name"),
+                    working_mark,
+                    format!("{working_mark}isworking"),
+                ),
+                (
+                    DeliveryFeedback::new(
+                        FeedbackState::Delivered,
+                        "worker finished without replying · 2m ago",
+                    ),
+                    done_mark,
+                    done_mark.into(),
+                ),
+                (
+                    DeliveryFeedback::new(
+                        FeedbackState::Batched,
+                        "worker is finishing an earlier turn · 3m",
+                    ),
+                    earlier_mark,
+                    String::new(),
+                ),
+            ] {
+                let text = format!("{mark} {}", status.text);
+                for width in 1..=80 {
+                    let plain = super::super::markdown::wrap_styled(Line::raw(text.clone()), width);
+                    let styled = super::super::markdown::wrap_styled(
+                        feedback_content(&status, look, glyphs),
+                        width,
                     );
-                } else if text.starts_with('✓') {
-                    assert_eq!(coloured, "✓");
-                } else {
-                    assert!(coloured.is_empty());
+                    assert_eq!(
+                        plain.iter().map(ToString::to_string).collect::<Vec<_>>(),
+                        styled.iter().map(ToString::to_string).collect::<Vec<_>>(),
+                        "{width}: {text}"
+                    );
+                    let emphasized: String = styled
+                        .iter()
+                        .flat_map(|line| &line.spans)
+                        .filter(|span| span.style == look.role(Role::Working))
+                        .map(|span| span.content.as_ref())
+                        .collect();
+                    assert_eq!(
+                        emphasized.split_whitespace().collect::<Vec<_>>().join(""),
+                        colored
+                    );
                 }
             }
         }
     }
+
     #[test]
     fn reply_headers_keep_age_and_read_only_at_narrow_widths() {
         let look = Look::default();

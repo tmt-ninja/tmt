@@ -9,7 +9,8 @@ use crate::{
     squad::Squad,
 };
 use serde_json::{Value, json};
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, fmt, ops::Range};
+use tmt_cli_style::{Glyphs, mark::Mark};
 
 pub(crate) mod message;
 pub use message::tag;
@@ -336,30 +337,97 @@ pub fn age(now_ms: u64, then_ms: u64) -> String {
     }
 }
 
-/// Core owns the words; only its state selects the presentation mark. Unknown
-/// states still show their verbatim text. The countdown is Core's read-time value.
-pub(crate) fn message_state_label(item: &Value) -> Option<String> {
-    let state = &item["messageState"];
-    let text = state["reason"]["text"]
+/// Core's delivery state, separate from the wording shown beside its mark.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum FeedbackState {
+    Sent,
+    Batched,
+    Delivered,
+    Answered,
+    Working,
+    Unconfirmed,
+    NotSent,
+    #[default]
+    Unknown,
+}
+
+impl FeedbackState {
+    fn read(value: &Value) -> Self {
+        match value.as_str() {
+            Some("sent") => Self::Sent,
+            Some("batched") => Self::Batched,
+            Some("delivered") => Self::Delivered,
+            Some("answered") => Self::Answered,
+            Some("working") => Self::Working,
+            Some("unconfirmed") => Self::Unconfirmed,
+            Some("not_sent") => Self::NotSent,
+            _ => Self::Unknown,
+        }
+    }
+
+    pub(crate) fn glyph(self, glyphs: Glyphs) -> Option<&'static str> {
+        let mark = match self {
+            Self::Sent => Mark::Offline,
+            Self::Batched => Mark::Idle,
+            Self::Answered if glyphs == Glyphs::Unicode => return Some("↩"),
+            Self::Delivered | Self::Answered => Mark::Done,
+            Self::Working => Mark::Running,
+            Self::Unconfirmed => return Some("?"),
+            Self::NotSent => Mark::Failed,
+            Self::Unknown => return None,
+        };
+        Some(mark.glyph(glyphs))
+    }
+}
+
+/// The text is already display-ready. Local progress may emphasize a range
+/// it authored, without recovering state or spans from the rendered label.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct DeliveryFeedback {
+    pub state: FeedbackState,
+    pub text: String,
+    pub emphasis: Option<Range<usize>>,
+}
+
+impl DeliveryFeedback {
+    pub(crate) fn new(state: FeedbackState, text: impl Into<String>) -> Self {
+        Self {
+            state,
+            text: text.into(),
+            emphasis: None,
+        }
+    }
+}
+
+/// Non-board callers keep their established plain status strings.
+impl fmt::Display for DeliveryFeedback {
+    fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let mark = match self.state {
+            FeedbackState::Working => Some("⠹"),
+            state => state.glyph(Glyphs::Unicode),
+        };
+        if let Some(mark) = mark {
+            write!(out, "{mark} ")?;
+        }
+        out.write_str(&self.text)
+    }
+}
+
+/// Core owns the words and the read-time countdown. Unknown states keep
+/// their verbatim text and have no status mark.
+pub(crate) fn message_state(item: &Value) -> Option<DeliveryFeedback> {
+    let value = &item["messageState"];
+    let text = value["reason"]["text"]
         .as_str()
         .filter(|text| !text.is_empty())?;
-    let mark = match state["state"].as_str() {
-        Some("sent") => "○ ",
-        Some("batched") => "◌ ",
-        Some("delivered") => "✓ ",
-        Some("answered") => "↩ ",
-        Some("working") => "⠹ ",
-        Some("unconfirmed") => "? ",
-        Some("not_sent") => "✗ ",
-        _ => "",
-    };
-    let mut label = format!("{mark}{text}");
-    if state["state"] == "batched"
-        && let Some(remaining) = state["remainingMs"].as_u64()
+    let state = FeedbackState::read(&value["state"]);
+    let mut feedback = DeliveryFeedback::new(state, text);
+    if state == FeedbackState::Batched
+        && let Some(remaining) = value["remainingMs"].as_u64()
     {
-        label.push_str(&format!(" · {}", age(remaining, 0)));
+        feedback.text.push_str(&format!(" · {}", age(remaining, 0)));
     }
-    Some(label)
+    Some(feedback)
 }
 
 /// Whether Core says a send-now applies to this message right now. Only an explicit `true`
@@ -371,7 +439,7 @@ pub(crate) fn can_send_now(item: &Value) -> bool {
 /// Whether Core says the agent is working on this message. The state, never the mark text,
 /// selects the motion.
 pub(crate) fn is_working(item: &Value) -> bool {
-    item["messageState"]["state"] == "working"
+    FeedbackState::read(&item["messageState"]["state"]) == FeedbackState::Working
 }
 
 /// Reads one request's detail through `requests.show`, which acknowledges
@@ -383,6 +451,10 @@ pub fn show_request(core: &Core, id: &str) -> Result<Value, SquadError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn message_state_label(item: &Value) -> Option<String> {
+        message_state(item).map(|state| state.to_string())
+    }
 
     #[test]
     fn a_send_now_is_offered_only_on_an_explicit_true_from_core() {

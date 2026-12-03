@@ -317,7 +317,7 @@ fn talk_run_sends_exact_bounded_output_to_its_original_member() {
         outcome: Ok(crate::send::Accepted {
             request: "request-result".into(),
             disposition: crate::send::Disposition::Sent,
-            message_state_label: None,
+            message_state: None,
             can_send_now: false,
             working: false,
             passthrough: true,

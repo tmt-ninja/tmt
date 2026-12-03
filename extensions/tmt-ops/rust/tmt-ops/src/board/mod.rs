@@ -5173,7 +5173,10 @@ print(json.dumps(out))
                 request: "req-long-body".into(),
                 disposition: crate::send::Disposition::Sent,
                 passthrough: true,
-                message_state_label: Some("✓ delivered".into()),
+                message_state: Some(crate::requests::DeliveryFeedback::new(
+                    crate::requests::FeedbackState::Delivered,
+                    "delivered",
+                )),
                 can_send_now: false,
                 working: false,
                 fallback: None,

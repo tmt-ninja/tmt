@@ -32,7 +32,7 @@ pub struct Accepted {
     pub request: String,
     pub disposition: Disposition,
     /// Verbatim Core delivery wording with its state mark and optional countdown.
-    pub message_state_label: Option<String>,
+    pub message_state: Option<crate::requests::DeliveryFeedback>,
     /// Core's `canSendNow` for that state, read in the same document as the label.
     pub can_send_now: bool,
     /// Core's `messageState.state == "working"`, read in the same document as the label.
@@ -66,7 +66,7 @@ impl Accepted {
         Ok(Self {
             request: request.to_owned(),
             disposition,
-            message_state_label: crate::requests::message_state_label(document),
+            message_state: crate::requests::message_state(document),
             can_send_now: crate::requests::can_send_now(document),
             working: crate::requests::is_working(document),
             passthrough: false,
@@ -77,7 +77,7 @@ impl Accepted {
 
     /// The board notice; `what` names the message, such as `Note on alpha`.
     pub fn describe(&self, what: &str, to: &str) -> String {
-        if let Some(text) = &self.message_state_label {
+        if let Some(text) = &self.message_state {
             return format!("{to}: {text}");
         }
         let request = &self.request;
@@ -141,7 +141,7 @@ pub fn send_now(core: &Core, me: &str, request: &str, to: &str) -> Result<String
     core.json(&["send-now", request, "--identity", me])?;
     Ok(crate::requests::show_request(core, request)
         .ok()
-        .and_then(|detail| crate::requests::message_state_label(&detail))
+        .and_then(|detail| crate::requests::message_state(&detail))
         .map_or_else(
             || format!("Sent now to {to}."),
             |label| format!("{to}: {label}"),

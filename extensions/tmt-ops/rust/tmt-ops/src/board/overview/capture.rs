@@ -404,7 +404,7 @@ fn capture_squads_packet(output: &str) {
                                     request: "captured-chat".into(),
                                     disposition: crate::send::Disposition::Sent,
                                     passthrough: true,
-                                    message_state_label: None,
+                                    message_state: None,
                                     can_send_now: false,
                                     working: false,
                                     fallback: None,

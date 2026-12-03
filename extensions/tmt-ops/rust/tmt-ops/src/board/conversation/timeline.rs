@@ -33,6 +33,7 @@ pub(super) struct BodySpan {
 struct Paint<'a> {
     width: usize,
     look: Look,
+    glyphs: tmt_cli_style::Glyphs,
     read_only: bool,
     inventory: &'a crate::board::inventory::Inventory,
     work: Option<&'a crate::board::work_references::References>,
@@ -55,12 +56,14 @@ impl<'a> Paint<'a> {
     fn new(
         width: usize,
         look: Look,
+        glyphs: tmt_cli_style::Glyphs,
         inventory: &'a crate::board::inventory::Inventory,
         work: Option<&'a crate::board::work_references::References>,
     ) -> Self {
         Self {
             width,
             look,
+            glyphs,
             read_only: false,
             inventory,
             work,
@@ -411,6 +414,7 @@ impl Session {
         &self,
         width: usize,
         look: Look,
+        glyphs: tmt_cli_style::Glyphs,
         inventory: &crate::board::inventory::Inventory,
         work: Option<&crate::board::work_references::References>,
     ) -> transcript::RenderedTranscript {
@@ -429,7 +433,7 @@ impl Session {
             _ => &empty,
         };
         let context = &self.transcript_context;
-        let mut paint = Paint::new(width, look, inventory, work);
+        let mut paint = Paint::new(width, look, glyphs, inventory, work);
         paint.read_only = context.read_only;
         if page.coverage.older_dropped
             && matches!(&self.pane_output, crate::board::recent_responses::Observation::Observed(held) if held.cursor().is_none())
@@ -603,8 +607,8 @@ impl Session {
                         } else if let Some(send) =
                             self.sent.iter().find(|send| send.request == last.request)
                         {
-                            if let Some(label) = &send.message_state_label {
-                                paint.caption(label);
+                            if let Some(label) = &send.message_state {
+                                paint.caption(&exchange_view::feedback_label(label, paint.glyphs));
                             }
                             if matches!(
                                 send.capture,
@@ -932,10 +936,10 @@ impl Session {
         {
             return;
         }
-        let text = entry.status();
+        let status = entry.status();
         let start = paint.lines.len();
         let lines = markdown::wrap_styled(
-            exchange_view::feedback_content(&text, paint.look),
+            exchange_view::feedback_content(&status, paint.look, paint.glyphs),
             paint
                 .width
                 .saturating_sub(exchange_view::BODY_INDENT)
