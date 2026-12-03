@@ -121,7 +121,8 @@ pub(super) fn paint(frame: &mut Frame, app: &App, area: Rect) {
         "Agents by TOK",
         Some("/ Search"),
     );
-    if inside.is_empty() {
+    // A closed Activity area is its heading alone.
+    if inside.is_empty() || area.height < 2 {
         return;
     }
     let unit = app.savings_unit();
@@ -182,7 +183,10 @@ pub(super) fn paint(frame: &mut Frame, app: &App, area: Rect) {
     } else {
         format!("{shown} rows")
     };
-    let footer = narrow_hint(inside.width, unit, usize::from(inside.width))
+    // In Activity's left column a wider terminal does not bring the hidden columns back.
+    let footer = (!crate::board::activity_tab::two_columns(app, frame.area()))
+        .then(|| narrow_hint(inside.width, unit, usize::from(inside.width)))
+        .flatten()
         .map_or(display.clone(), |hint| format!("{display} · {hint}"));
     if inside.height > 1 && !footer.is_empty() {
         use ds::Component;
@@ -225,6 +229,7 @@ pub(super) fn paint(frame: &mut Frame, app: &App, area: Rect) {
         starts.clear();
         starts.extend(0..shown);
     }
+    let marked = crate::board::orchestration::context::rule_members(app);
     app.scrolls.show_paint(
         frame,
         Pane::Rows,
@@ -439,6 +444,16 @@ pub(super) fn paint(frame: &mut Frame, app: &App, area: Rect) {
                     crate::board::workspace::columns::record_activity_geometry(
                         app, row, slot, primary, task,
                     );
+                }
+                // ▌ marks the agents the selected rule applies to.
+                if let crate::board::workspace::OpsTarget::Member { identity_id, .. } = &row.target
+                    && marked.contains(identity_id)
+                    && !cell.is_empty()
+                {
+                    // In the row's left padding, so the name stays whole.
+                    frame.buffer_mut()[(cell.x.saturating_sub(2).max(area.x), cell.y)]
+                        .set_symbol("▌")
+                        .set_style(app.look().role(Role::Accent));
                 }
                 app.hits.borrow_mut().push(Hit {
                     x: cell.x,

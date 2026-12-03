@@ -590,7 +590,7 @@ fn chart_shortcuts_do_not_escape_search_composers_or_modal_input() {
             })
             .unwrap();
         app.select(member);
-        app.orchestration.section = crate::board::orchestration::Section::Usage;
+        app.orchestration.section = crate::board::orchestration::Section::Agents;
         press(&mut app, KeyCode::Enter);
         assert!(app.input.is_some());
         press(&mut app, KeyCode::Char('u'));
@@ -708,7 +708,7 @@ fn compact_activity_reserves_room_for_usage_without_old_chart_authority() {
         let mut app = board();
         fixtures::populate(&mut app);
         app.shell.tab = OpsTab::Activity;
-        app.orchestration.section = crate::board::orchestration::Section::Usage;
+        app.orchestration.section = crate::board::orchestration::Section::Agents;
         let shortest = text(&paint(&mut app, 60, 7));
         assert!(!app.usage_chart.borrow().visible);
         assert!(shortest.contains("Range") && shortest.contains("TOK"));

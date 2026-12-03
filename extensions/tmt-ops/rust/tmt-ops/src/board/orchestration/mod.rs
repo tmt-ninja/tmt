@@ -1,4 +1,5 @@
 //! Orchestration owns held public observations and local view state; Core owns every policy.
+pub(in crate::board) mod context;
 mod input;
 mod load;
 mod model;
@@ -15,19 +16,53 @@ pub(in crate::board) use model::{Overview, field_value};
 use model::{Query, Snapshot};
 use std::sync::Arc;
 
-/// The left column's sections, in Tab order.
+/// The Activity areas that take focus, in Tab order. The context panel is never focused.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(in crate::board) enum Section {
-    /// Who may message whom, the Members table or the plans list.
-    #[default]
-    Routes,
+    /// The usage chart band.
     Chart,
-    Usage,
-    Effective,
-    Talks,
+    /// Agents by TOK.
+    #[default]
+    Agents,
+    /// Who can talk to whom.
+    Matrix,
+    /// The bottom deck: Rules, Jobs or the Digest owner, one page at a time.
+    Deck,
+}
+impl Section {
+    pub(in crate::board) const ORDER: [Section; 4] = [
+        Section::Chart,
+        Section::Agents,
+        Section::Matrix,
+        Section::Deck,
+    ];
+}
+/// One row of the Rules page.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::board) enum RuleRow {
+    /// A rule, by its index in the observed plans.
+    Plan(usize),
+    /// The folded row for this many ended one-off rules.
+    Ended(usize),
+}
+/// The deck's pages, switched with `[` and `]`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(in crate::board) enum DeckPage {
+    #[default]
+    Rules,
     Jobs,
-    /// The Digest owner view, shown in the feed instead of Talks and Jobs.
     Owner,
+}
+impl DeckPage {
+    pub(in crate::board) const ORDER: [DeckPage; 3] =
+        [DeckPage::Rules, DeckPage::Jobs, DeckPage::Owner];
+    pub(in crate::board) fn title(self) -> &'static str {
+        match self {
+            DeckPage::Rules => "Rules",
+            DeckPage::Jobs => "Jobs",
+            DeckPage::Owner => "Owner",
+        }
+    }
 }
 pub(in crate::board) struct State {
     pub query: Query,
@@ -62,8 +97,12 @@ pub(in crate::board) struct State {
     pub note: Option<String>,
     /// A step past the held range: the one read it asked for, and what to keep if it finds nothing.
     edge: Option<Edge>,
-    /// The feed shows the Digest owner instead of Talks and Jobs.
-    pub owner_view: bool,
+    /// The deck page shown under the context panel.
+    pub deck: DeckPage,
+    /// Rules: the "N ended" row is selected instead of a rule.
+    pub on_ended: bool,
+    /// Rules: ended one-off rules are listed under their row.
+    pub ended_open: bool,
     /// The selected open suggestion card.
     pub owner_card: usize,
     /// The card whose reviewed change is being applied: (card id, Core's normalized mutation).
@@ -129,7 +168,9 @@ impl Default for State {
             cursor: None,
             hits: Default::default(),
             enlarge: Default::default(),
-            owner_view: false,
+            deck: DeckPage::default(),
+            on_ended: false,
+            ended_open: false,
             owner_card: 0,
             owner_pending: None,
         }
@@ -184,39 +225,91 @@ impl State {
             .iter()
             .find(|job| &job.job_id == id)
     }
-    /// The plan selected in the plans list.
+    /// The Rules page rows: live rules by priority, the "N ended" row, and the ended rules
+    /// while that row is open.
+    pub fn rule_rows(&self) -> Vec<RuleRow> {
+        let Some(snapshot) = self.snapshot() else {
+            return Vec::new();
+        };
+        let at = snapshot.document.at_ms;
+        let (ended, live): (Vec<_>, Vec<_>) = snapshot
+            .plans_in_priority_order()
+            .into_iter()
+            .partition(|(_, plan)| plan.ended(at));
+        let mut rows: Vec<RuleRow> = live
+            .iter()
+            .map(|(index, _)| RuleRow::Plan(*index))
+            .collect();
+        if !ended.is_empty() {
+            rows.push(RuleRow::Ended(ended.len()));
+            if self.ended_open {
+                rows.extend(ended.iter().map(|(index, _)| RuleRow::Plan(*index)));
+            }
+        }
+        rows
+    }
+    /// The selected Rules row.
+    pub fn selected_rule_row(&self) -> Option<RuleRow> {
+        let rows = self.rule_rows();
+        if self.on_ended {
+            return rows
+                .into_iter()
+                .find(|row| matches!(row, RuleRow::Ended(_)));
+        }
+        let plans = &self.snapshot()?.plan_rows;
+        rows.into_iter().find(|row| match row {
+            RuleRow::Plan(index) => {
+                plans.get(*index).map(|plan| &plan.id) == self.plan_selection.as_ref()
+            }
+            RuleRow::Ended(_) => false,
+        })
+    }
+    /// The plan selected in the plans list; none while the "N ended" row is selected.
     pub fn selected_plan(&self) -> Option<&model::PlanRow> {
+        if self.on_ended {
+            return None;
+        }
         let id = self.plan_selection.as_ref()?;
         self.snapshot()?.plan_rows.iter().find(|p| &p.id == id)
     }
-    /// The matrix stays reachable while loading or when Core cannot supply routes.
-    pub fn sections(&self) -> Vec<Section> {
-        let mut sections = vec![
-            Section::Chart,
-            Section::Usage,
-            Section::Routes,
-            Section::Effective,
-        ];
-        if self.owner_view {
-            sections.push(Section::Owner);
-            return sections;
-        }
-        sections.push(Section::Talks);
-        if self
-            .snapshot()
-            .is_some_and(|s| !matches!(s.jobs, model::Jobs::Unavailable))
-        {
-            sections.push(Section::Jobs);
-        }
-        sections
-    }
-    /// The focused section, or Routes when the focused one is not shown.
+    /// The focused area. Every area exists; whether it is drawn is the layout's question.
     pub fn focus(&self) -> Section {
-        if self.sections().contains(&self.section) {
-            self.section
+        self.section
+    }
+    /// Whether the deck is focused on `page`.
+    pub fn on_page(&self, page: DeckPage) -> bool {
+        self.section == Section::Deck && self.deck == page
+    }
+    /// The deck pages Core can fill: Jobs only when the job list is reported.
+    pub fn deck_pages(&self) -> Vec<DeckPage> {
+        DeckPage::ORDER
+            .into_iter()
+            .filter(|page| {
+                *page != DeckPage::Jobs
+                    || self
+                        .snapshot()
+                        .is_some_and(|s| !matches!(s.jobs, model::Jobs::Unavailable))
+            })
+            .collect()
+    }
+    /// `[` or `]`: the previous or next deck page, stopping at the ends.
+    pub fn turn_deck(&mut self, later: bool) -> bool {
+        let pages = self.deck_pages();
+        let at = pages
+            .iter()
+            .position(|page| *page == self.deck)
+            .unwrap_or(0);
+        let next = if later {
+            (at + 1).min(pages.len().saturating_sub(1))
         } else {
-            Section::Routes
-        }
+            at.saturating_sub(1)
+        };
+        let Some(page) = pages.get(next).copied() else {
+            return false;
+        };
+        let moved = page != self.deck;
+        self.deck = page;
+        moved
     }
     pub fn snapshot(&self) -> Option<&Snapshot> {
         self.report

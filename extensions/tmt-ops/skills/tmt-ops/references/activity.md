@@ -76,34 +76,51 @@ ordinary deliveries; owner and urgent messages can still interrupt.
 
 ## Activity tab
 
-`2` opens **Activity**. The saved-token estimate and allowance span the top,
-followed by Agents by usage, Rules, the selected agent's effective settings,
-and the route matrix with Jobs. At 200 columns or more these use three columns. At 120–199 the board uses two columns;
-below 120 it stacks them. Tab advances sections and Shift+Tab goes back. In the
-chart, ←→ selects a bucket. The Range control selects 1d, 7d or 30d.
+`2` opens **Activity**. The usage chart and the allowance span the top: Used and
+Saved rows over a date axis, with ←→ choosing a bar and a line naming it. Below,
+**Agents by TOK** is on the left. The right column holds, top to bottom:
 
-Rules shows active and inactive plans, personal focus and Base. The effective
-settings identify the source that supplied the value and show the next change
-Core reports. In Rules, `n` creates, Enter edits and Space toggles a plan.
-The editor can preview Save or Delete. The board applies only the exact Core
-preview you confirm. A conflict keeps the draft so you can reload and preview
-again. `f` focuses the selected member for an hour, `F` ends focus, and `w`
-opens **Why** for the selected member or pair.
+- **Who can talk to whom**: the route matrix;
+- a context panel explaining the current selection;
+- a bottom deck holding one page at a time.
 
-In the route matrix, arrows select a route or header, `s` switches squad or
-Leads, and `x` expands or closes the matrix. Below 100 columns, ←→ switches
-sender. Tab switches Rules and Traffic. Limits count both directions together
-from Core's window start. Traffic shows that same total in each direction. `a` previews a temporary allowance for a restricted
-direction and `r` previews releasing a held pair. Enter edits the deciding plan
-when it has one. When routes are unavailable, `r` retries the read.
+From 120 columns the board uses these two columns; below 120 it stacks the areas
+and opens only the focused one. Tab moves Chart → Agents → matrix → deck,
+Shift+Tab goes back, and both reach only areas drawn at the current size. The
+focused area's heading is lit. In every area ↑↓, Home and End move the selection
+and stop at the first and last row; the Range control selects 1d, 7d or 30d.
 
-Jobs uses the existing cron actions. Enter shows the selected job's message,
-`p` pauses or resumes it, `x` runs it once, and `e` edits an Ops job. A job
-managed by `tmt orch job` stays read-only on the board.
+The context panel is never focused. For the selected agent it says why the agent
+behaves as it does: only settings a rule or person changed, each with the rule that
+set it, then "Everything else is the default." and how the agent affects others.
+For a matrix cell it says whether sending is allowed, this hour's count and limit,
+and the receiver's batch. For a rule it says whom the rule applies to, when, and
+what it sets; the agents it applies to are marked ▌ in the list and the matrix.
+
+In Agents, `h` opens HELD for the selected agent, `w` opens **Why**, `/` filters
+and `i` shows the estimate basis. `f` focuses the selected member for an hour and
+`F` ends focus.
+
+The matrix shows the selected agent's squad; `s` switches squad or Leads. Column
+heads name the agents. A cell reads `✓ N` (can send, N messages this hour),
+`◷ N` (waits for a batch or a person) or `✕` (blocked). Arrows select a cell, Esc
+returns the context panel to the selected agent, and `x` expands or closes the
+matrix. Limits count both directions together from Core's window start. `a`
+previews a temporary allowance for a blocked direction and `r` previews releasing
+a held pair. When routes are unavailable, `r` retries the read.
+
+`[` and `]` switch the deck between **Rules**, **Jobs** and **Owner**. Rules shows
+one line per rule: its mark, name, who, when and what it sets. Ended one-off rules
+fold into an "N ended ▸" row. `n` creates a rule, Enter edits it and Space toggles
+it. The editor can preview Save or Delete. The board applies only the exact Core
+preview you confirm, and a conflict keeps the draft so you can reload and preview
+again. Jobs uses the existing cron actions: Enter shows the selected job's message,
+`p` pauses or resumes it, `x` runs it once and `e` edits an Ops job. A job managed
+by `tmt orch job` stays read-only on the board.
 
 ### Digest owner
 
-`c` swaps Talks and Jobs for the **Digest owner** view, and back. With none chosen, `o` (or
+`c` opens the deck's **Owner** page. With none chosen, `o` (or
 Choose agent…) lists agents; choosing one prefills a Talk with the owner's rules, which you
 send or discard. The view shows your last exchanges with the owner; Enter opens the Talk
 composer to it. The owner reads `tmt digest usage`, `decisions` and `status` and proposes

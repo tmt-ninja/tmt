@@ -110,15 +110,15 @@ fn keyboard_walk_keeps_the_selected_card_drawn_and_stops_at_the_ends() {
     for width in [240, 160, 100] {
         let mut app = owner_case("owner-many", crate::look::Look::default());
         screen(&app, width);
-        let sections = app.orchestration.sections();
-        assert_eq!(sections.last(), Some(&Section::Owner), "{width}");
+        let sections = crate::board::activity_tab::focusable(&app);
+        assert_eq!(sections.last(), Some(&Section::Deck), "{width}");
         for _ in 0..sections.len() {
             key(&mut app, KeyCode::Tab);
             screen(&app, width);
         }
         assert_eq!(
             app.orchestration.focus(),
-            Section::Owner,
+            Section::Deck,
             "Tab comes back at {width}"
         );
         let drawn =
@@ -132,7 +132,8 @@ fn keyboard_walk_keeps_the_selected_card_drawn_and_stops_at_the_ends() {
             for _ in 0..8 {
                 key(&mut app, code);
                 screen(&app, width);
-                assert_eq!(app.orchestration.focus(), Section::Owner, "{width}");
+                assert_eq!(app.orchestration.focus(), Section::Deck, "{width}");
+                assert!(app.orchestration.on_page(DeckPage::Owner), "{width}");
                 assert!(
                     drawn(&app),
                     "card {} drawn at {width}",

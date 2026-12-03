@@ -21,7 +21,14 @@ pub(super) fn pane_frame_with_note(
                 title: title.into(),
                 note: note.map(str::to_owned),
                 note_role: None,
-                focused: app.focused() == pane,
+                // On Activity the Agents list is lit only while it holds focus.
+                focused: if app.shell.tab == crate::board::shell::OpsTab::Activity
+                    && pane == Pane::Rows
+                {
+                    app.orchestration.focus() == crate::board::orchestration::Section::Agents
+                } else {
+                    app.focused() == pane
+                },
                 ascii: matches!(
                     app.cron_glyphs,
                     crate::board::overview::cron_counts::GlyphSet::Ascii

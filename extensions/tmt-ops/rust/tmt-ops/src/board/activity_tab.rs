@@ -3,125 +3,225 @@
 use super::{app::App, digest_dashboard, orchestration};
 use ratatui::{Frame, layout::Rect};
 
-struct Columns {
-    usage: Rect,
-    rules: Rect,
-    feed: Rect,
+/// Every area the Activity tab draws at one size. Paint, hit testing and the focusable set all
+/// read this one value; nothing is recorded during paint.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) struct Layout {
+    /// The summary band with the usage chart; focusable only when it draws the chart.
+    pub band: Rect,
+    /// The budgets strip under the band.
+    pub budgets: Rect,
+    pub agents: Rect,
+    /// The column divider between the agents and the right column, when two columns are drawn.
+    pub divider: Rect,
+    pub matrix: Rect,
+    /// Not focusable: says what the selection in the focused area is.
+    pub context: Rect,
+    /// One page at a time: Rules, Jobs or the Digest owner.
+    pub deck: Rect,
 }
 
-fn split(area: Rect, width: u16) -> (Rect, Rect) {
-    let first = Rect { width, ..area };
-    let second = Rect::new(
-        first.right().saturating_add(1),
-        area.y,
-        area.width.saturating_sub(width + 1),
-        area.height,
-    );
-    (first, second)
+/// The two-column layout starts here; narrower screens stack the areas.
+const TWO_COLUMNS: u16 = 120;
+/// The context panel's rows (heading included): wide screens show the whole explanation.
+fn context_rows(width: u16) -> u16 {
+    if width >= 200 { 5 } else { 4 }
 }
 
-fn rows(area: Rect, height: u16) -> (Rect, Rect) {
-    (
-        Rect { height, ..area },
-        Rect::new(area.x, area.y + height, area.width, area.height - height),
+fn take_top(area: &mut Rect, height: u16) -> Rect {
+    let height = height.min(area.height);
+    let top = Rect { height, ..*area };
+    area.y += height;
+    area.height -= height;
+    top
+}
+
+/// The Activity areas of `area` with `focus` focused. The matrix gets its heading, column heads,
+/// one row per agent in view and the legend; the deck keeps the rest of the right column.
+pub(super) fn layout_for(
+    app: &App,
+    area: Rect,
+    focus: orchestration::Section,
+    matrix_rows: u16,
+) -> Layout {
+    use orchestration::Section;
+    let [band, budgets, mut body] = digest_dashboard::activity_bands(app, area);
+    let mut layout = Layout {
+        band,
+        budgets,
+        ..Layout::default()
+    };
+    let matrix_height = matrix_rows.saturating_add(3);
+    if body.width >= TWO_COLUMNS {
+        let left = (body.width * 2 / 5).max(48).min(body.width / 2);
+        layout.agents = Rect {
+            width: left,
+            ..body
+        };
+        layout.divider = Rect::new(body.x + left + 1, body.y, 1, body.height);
+        let x = layout.divider.x + 2;
+        let mut right = Rect::new(x, body.y, body.right().saturating_sub(x), body.height);
+        let context = context_rows(body.width);
+        // The deck keeps its heading and two rows, five while it is focused; the matrix scrolls
+        // and shrinks before it does.
+        let deck = if focus == Section::Deck { 6 } else { 3 };
+        let room = right.height.saturating_sub(context + 2 + deck);
+        layout.matrix = take_top(&mut right, matrix_height.min(room.max(2)));
+        take_top(&mut right, 1);
+        // Room the deck does not need for five rows lets the context explain more, up to seven.
+        let spare = right.height.saturating_sub(1 + 6).min(7);
+        layout.context = take_top(&mut right, context.max(spare));
+        take_top(&mut right, 1);
+        layout.deck = right;
+        return layout;
+    }
+    // Stacked: the focused area takes the rest, with the context under it when that still leaves
+    // it room.
+    let focused = match focus {
+        Section::Chart | Section::Agents => Section::Agents,
+        other => other,
+    };
+    let context = match body.height {
+        12.. => 4,
+        8..12 => 3,
+        _ => 0,
+    };
+    // The focused area is on top with the context under it; the closed areas share one heading
+    // row at the bottom, side by side, so two rules never stack.
+    let closed: Vec<_> = [Section::Agents, Section::Matrix, Section::Deck]
+        .into_iter()
+        .filter(|section| *section != focused)
+        .collect();
+    let open = body.height.saturating_sub(1 + context);
+    let mut placed = vec![(focused, take_top(&mut body, open))];
+    layout.context = take_top(&mut body, context);
+    closed_row(&closed, &mut body, &mut placed);
+    for (section, rect) in placed {
+        match section {
+            Section::Agents => layout.agents = rect,
+            Section::Matrix => layout.matrix = rect,
+            _ => layout.deck = rect,
+        }
+    }
+    layout
+}
+
+/// Closed stacked areas share one heading row, split evenly with a one-cell gap.
+fn closed_row(
+    sections: &[orchestration::Section],
+    body: &mut Rect,
+    placed: &mut Vec<(orchestration::Section, Rect)>,
+) {
+    if sections.is_empty() {
+        return;
+    }
+    let row = take_top(body, 1);
+    let width = row.width / sections.len() as u16;
+    for (index, section) in sections.iter().enumerate() {
+        let x = row.x + index as u16 * width;
+        let width = if index + 1 == sections.len() {
+            row.right() - x
+        } else {
+            width.saturating_sub(1)
+        };
+        placed.push((*section, Rect::new(x, row.y, width, 1)));
+    }
+}
+
+/// Whether Activity draws Agents in the left column of a `screen`-sized frame; a wider terminal
+/// does not widen that column.
+pub(super) fn two_columns(app: &App, screen: Rect) -> bool {
+    app.shell.tab == super::shell::OpsTab::Activity
+        && super::view::workspace_body(screen).width >= TWO_COLUMNS
+}
+
+/// The layout the coming frame draws: the focused area at the last painted screen size.
+pub(super) fn layout(app: &App, area: Rect) -> Layout {
+    layout_for(
+        app,
+        area,
+        app.orchestration.focus(),
+        orchestration::route_matrix::rows(app),
     )
 }
 
-fn columns(area: Rect, focus: orchestration::Section) -> Columns {
-    if area.width >= 200 {
-        let (usage, rest) = split(area, area.width * 36 / 100);
-        let feed_start = area.width * 2 / 3;
-        let (rules, feed) = split(rest, feed_start - (rest.x - area.x) - 1);
-        return Columns { usage, rules, feed };
+/// Whether `section` is drawn with room to move in when it is focused at `area`.
+fn drawn(app: &App, area: Rect, section: orchestration::Section) -> bool {
+    use orchestration::Section;
+    let layout = layout_for(app, area, section, orchestration::route_matrix::rows(app));
+    match section {
+        Section::Chart => digest_dashboard::activity_charted(layout.band),
+        Section::Agents => layout.agents.height >= 2,
+        Section::Matrix => layout.matrix.height >= 2,
+        Section::Deck => layout.deck.height >= 2,
     }
-    if area.width >= 120 {
-        let (usage, rest) = split(area, area.width / 2);
-        let rules_height = match focus {
-            orchestration::Section::Routes | orchestration::Section::Effective => {
-                rest.height * 2 / 3
-            }
-            _ => rest.height / 2,
-        };
-        let (rules, feed) = rows(rest, rules_height);
-        return Columns { usage, rules, feed };
-    }
-    let (usage_height, rules_height) = match focus {
-        orchestration::Section::Usage => (area.height / 2, area.height / 4),
-        orchestration::Section::Routes | orchestration::Section::Effective => {
-            (area.height / 4, area.height / 2)
-        }
-        orchestration::Section::Talks
-        | orchestration::Section::Jobs
-        | orchestration::Section::Owner => (area.height / 4, area.height / 4),
-        orchestration::Section::Chart => (area.height / 3, area.height / 3),
-    };
-    let (usage, rest) = rows(area, usage_height);
-    let (rules, feed) = rows(rest, rules_height);
-    Columns { usage, rules, feed }
 }
 
-/// The sections `columns` draws at the coming frame's size, in Tab order. A section that would
-/// not be drawn while focused is never focusable; before the first frame, every section is.
+/// The areas drawn at the coming frame's size, in Tab order: Chart, Agents, Matrix, Deck. An area
+/// that would not be drawn while focused is never focusable; before the first frame, every one is.
 pub(super) fn focusable(app: &App) -> Vec<orchestration::Section> {
-    use orchestration::Section;
-    let sections = app.orchestration.sections();
+    let sections = orchestration::Section::ORDER.to_vec();
     if app.screen.is_empty() || app.orchestration.matrix.expanded {
         return sections;
     }
-    let [band, _, body] =
-        digest_dashboard::activity_bands(app, super::view::workspace_body(app.screen));
+    let area = super::view::workspace_body(app.screen);
     sections
         .into_iter()
-        .filter(|section| {
-            let Columns { usage, rules, feed } = columns(body, *section);
-            match section {
-                Section::Chart => digest_dashboard::activity_charted(band),
-                Section::Usage => usage.height >= 2,
-                Section::Routes | Section::Effective => rules.height >= 2,
-                Section::Talks | Section::Owner => feed.height >= 2,
-                // The matrix keeps two thirds of the feed; Jobs needs its heading and a row.
-                Section::Jobs => feed.height - feed.height * 2 / 3 >= 2,
-            }
-        })
+        .filter(|section| drawn(app, area, *section))
         .collect()
 }
 
-/// After a resize, focus moves off a section that is no longer drawn: to Rules, else the first
-/// drawn section.
+/// After a resize, focus moves off an area that is no longer drawn to the nearest drawn one,
+/// looking forward in Tab order first.
 pub(super) fn keep_focus_drawn(app: &mut App) {
     if app.shell.tab != super::shell::OpsTab::Activity {
         return;
     }
     let focusable = focusable(app);
-    if focusable.contains(&app.orchestration.focus()) {
+    let focus = app.orchestration.focus();
+    if focusable.contains(&focus) {
         return;
     }
-    if let Some(section) = focusable
+    let order = orchestration::Section::ORDER;
+    let at = order
         .iter()
-        .find(|section| **section == orchestration::Section::Routes)
-        .or(focusable.first())
+        .position(|section| *section == focus)
+        .unwrap_or(0);
+    if let Some(section) = order[at..]
+        .iter()
+        .chain(order[..at].iter().rev())
+        .find(|section| focusable.contains(section))
     {
         app.orchestration.section = *section;
     }
 }
 
 pub(super) fn usage_area(app: &App, body: Rect) -> Option<Rect> {
-    let usage = columns(body, app.orchestration.focus()).usage;
-    (!app.orchestration.matrix.expanded && !usage.is_empty()).then_some(usage)
+    let agents = layout(app, body).agents;
+    (!app.orchestration.matrix.expanded && !agents.is_empty()).then_some(agents)
 }
 
 pub(super) fn render(frame: &mut Frame, app: &App, area: Rect) {
+    use orchestration::Section;
     if app.orchestration.matrix.expanded {
         app.orchestration.invalidate();
         orchestration::route_matrix::paint(frame, app, area, area.width < 100);
         return;
     }
-    let body = digest_dashboard::paint_activity_summary(frame, app, area);
-    let Columns { usage, rules, feed } = columns(body, app.orchestration.focus());
-    app.conversation.borrow_mut().area = body;
-    digest_dashboard::paint_activity_agents(frame, app, usage);
-    orchestration::surface::paint_activity(frame, app, rules, feed);
-    let chart_height = area.height.saturating_sub(body.height);
+    let layout = layout(app, area);
+    app.orchestration.invalidate();
+    digest_dashboard::paint_activity_summary(frame, app, &layout);
+    app.conversation.borrow_mut().area = Rect::new(
+        area.x,
+        layout.agents.y,
+        area.width,
+        area.bottom().saturating_sub(layout.agents.y),
+    );
+    digest_dashboard::paint_activity_agents(frame, app, layout.agents);
+    paint_divider(frame, app, layout.divider);
+    orchestration::route_matrix::paint(frame, app, layout.matrix, area.width < 100);
+    orchestration::context::paint(frame, app, layout.context);
+    orchestration::surface::paint_deck(frame, app, layout.deck);
     let heading = |area: Rect| Rect {
         height: area.height.min(1),
         ..area
@@ -130,18 +230,28 @@ pub(super) fn render(frame: &mut Frame, app: &App, area: Rect) {
     for (area, section) in [
         (
             Rect {
-                height: chart_height.saturating_sub(1),
-                y: area.y + 1,
-                ..area
+                height: layout.band.height.saturating_sub(1),
+                y: layout.band.y + 1,
+                ..layout.band
             },
-            orchestration::Section::Chart,
+            Section::Chart,
         ),
-        (heading(usage), orchestration::Section::Usage),
-        (heading(rules), orchestration::Section::Routes),
+        (heading(layout.agents), Section::Agents),
+        (heading(layout.matrix), Section::Matrix),
+        (heading(layout.deck), Section::Deck),
     ] {
         if !area.is_empty() {
             hits.push((area, orchestration::Control::SelectSection(section)));
         }
+    }
+}
+
+fn paint_divider(frame: &mut Frame, app: &App, area: Rect) {
+    let style = app.look().role(tmt_cli_style::Role::Dim);
+    for y in area.top()..area.bottom() {
+        frame.buffer_mut()[(area.x, y)]
+            .set_symbol("│")
+            .set_style(style);
     }
 }
 
@@ -273,113 +383,83 @@ impl JobText {
 mod tests {
     use super::*;
 
-    #[test]
-    fn activity_switches_at_the_spec_widths_without_overlapping_sections() {
-        for (width, count) in [(80, 1), (119, 1), (120, 2), (199, 2), (200, 3), (240, 3)] {
-            let area = Rect::new(0, 8, width, 32);
-            let Columns { usage, rules, feed } = columns(area, orchestration::Section::Routes);
-            let mut left_edges = [usage.x, rules.x, feed.x].to_vec();
-            left_edges.sort_unstable();
-            left_edges.dedup();
-            assert_eq!(left_edges.len(), count, "{width}");
-            for (first, second) in [(usage, rules), (usage, feed), (rules, feed)] {
-                assert!(!first.intersects(second), "{first:?} vs {second:?}");
-                assert_eq!(first.intersection(area), first);
-                assert_eq!(second.intersection(area), second);
-            }
-        }
+    use crate::board::orchestration::{DeckPage, Section};
+    use ratatui::{
+        Terminal,
+        backend::TestBackend,
+        crossterm::event::{KeyCode, KeyEvent, KeyModifiers},
+    };
+
+    fn key(code: KeyCode) -> KeyEvent {
+        KeyEvent::new(code, KeyModifiers::NONE)
     }
-    #[test]
-    fn activity_opens_from_agents_and_keeps_wide_rules_and_jobs_reachable() {
-        use crate::board::orchestration::Section;
-        use ratatui::{
-            Terminal,
-            backend::TestBackend,
-            crossterm::event::{KeyCode, KeyEvent, KeyModifiers},
-        };
-        let mut app = orchestration::tests::captures::case(
-            "orchestration-roster",
-            crate::look::Look::default(),
-        );
-        let key = |code| KeyEvent::new(code, KeyModifiers::NONE);
-        app.key(key(KeyCode::Char('1')));
-        app.key(key(KeyCode::Char('2')));
-        assert_eq!(app.shell.tab, crate::board::shell::OpsTab::Activity);
-        let mut terminal = Terminal::new(TestBackend::new(240, 40)).unwrap();
+
+    fn screen(app: &App, width: u16, height: u16) -> Vec<String> {
+        let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
         terminal
-            .draw(|frame| crate::board::view::render(frame, &app))
+            .draw(|frame| crate::board::view::render(frame, app))
             .unwrap();
-        let buffer = terminal.backend().buffer();
-        let text = buffer
+        terminal
+            .backend()
+            .buffer()
             .content
-            .chunks(240)
-            .map(|row| row.iter().map(|cell| cell.symbol()).collect::<String>())
-            .collect::<Vec<_>>();
-        assert!(
-            text[1].contains("Agents") && text[1].contains("Activity"),
-            "{:?}",
-            text[1]
-        );
-        assert!(!text[1].contains("Orchestration"));
-        let usage = text
-            .iter()
-            .enumerate()
-            .find_map(|(y, row)| row.find("Agents by TOK").map(|x| (x, y)))
-            .unwrap();
-        let rules = text
-            .iter()
-            .enumerate()
-            .find_map(|(y, row)| row.find("Rules").map(|x| (x, y)))
-            .unwrap();
-        let talks = text
-            .iter()
-            .enumerate()
-            .find_map(|(y, row)| row.find("Route matrix").map(|x| (x, y)))
-            .unwrap();
-        assert_eq!(usage.1, rules.1);
-        assert_eq!(rules.1, talks.1);
-        assert!(usage.0 < rules.0 && rules.0 < talks.0);
-        assert_eq!(buffer[(160, talks.1 as u16)].symbol(), "─");
-        assert_eq!(buffer[(163, talks.1 as u16)].symbol(), "R");
-        for (y, line) in text.iter().enumerate() {
-            if line.contains("── Rules ") || line.contains("── Effective ") {
-                assert_eq!(
-                    buffer[(159, y as u16)].symbol(),
-                    " ",
-                    "panel gutter: {line}"
-                );
-            }
-        }
-        assert!(text.iter().any(|row| row.contains("Effective")));
-        assert!(text.iter().any(|row| row.contains("Jobs")));
-        let mut cycle = Vec::new();
-        for _ in 0..6 {
-            cycle.push(app.orchestration.focus());
-            app.key(KeyEvent::new(KeyCode::BackTab, KeyModifiers::SHIFT));
-        }
-        assert_eq!(
-            cycle,
-            [
-                Section::Routes,
-                Section::Usage,
-                Section::Chart,
-                Section::Jobs,
-                Section::Talks,
-                Section::Effective
-            ]
-        );
+            .chunks(usize::from(width))
+            .map(|row| row.iter().map(|cell| cell.symbol()).collect())
+            .collect()
     }
 
     #[test]
-    fn keyboard_walk_tab_reaches_only_drawn_sections_and_every_one_moves_on() {
-        use crate::board::orchestration::Section;
-        use ratatui::{
-            Terminal,
-            backend::TestBackend,
-            crossterm::event::{KeyCode, KeyEvent, KeyModifiers},
-        };
-        let key = |code| KeyEvent::new(code, KeyModifiers::NONE);
-        for (width, height) in [(240, 40), (160, 40), (100, 40), (100, 16)] {
+    fn activity_layout_has_two_columns_from_120_and_stacks_below_without_overlap() {
+        let app = orchestration::tests::captures::case(
+            "orchestration-roster",
+            crate::look::Look::default(),
+        );
+        for width in [80, 119, 120, 160, 199, 200, 250] {
+            for focus in Section::ORDER {
+                let area = Rect::new(0, 2, width, 40);
+                let layout = layout_for(&app, area, focus, 3);
+                let areas = [layout.agents, layout.matrix, layout.context, layout.deck];
+                for (i, first) in areas.iter().enumerate() {
+                    assert_eq!(first.intersection(area), *first, "{width} {focus:?}");
+                    for second in &areas[i + 1..] {
+                        assert!(
+                            first.is_empty() || second.is_empty() || !first.intersects(*second),
+                            "{width} {focus:?}: {first:?} vs {second:?}"
+                        );
+                    }
+                }
+                if width >= 120 {
+                    assert!(layout.matrix.x > layout.agents.right(), "{width}");
+                    assert_eq!(layout.matrix.y, layout.agents.y, "matrix sits top right");
+                    assert!(layout.matrix.bottom() <= layout.context.y);
+                    assert!(layout.context.bottom() <= layout.deck.y);
+                    assert!(layout.context.height >= context_rows(width), "{width}");
+                } else {
+                    let open = match focus {
+                        Section::Chart | Section::Agents => layout.agents,
+                        Section::Matrix => layout.matrix,
+                        Section::Deck => layout.deck,
+                    };
+                    assert_eq!(open.width, width, "{width} {focus:?}: stacked full width");
+                    let closed: Vec<_> = [layout.agents, layout.matrix, layout.deck]
+                        .into_iter()
+                        .filter(|other| *other != open)
+                        .collect();
+                    assert_eq!(closed.len(), 2, "{width} {focus:?}");
+                    for other in &closed {
+                        assert_eq!(other.height, 1, "{width} {focus:?}: heading only");
+                        assert_eq!(other.y, closed[0].y, "{width} {focus:?}: one closed row");
+                        assert!(other.y >= layout.context.bottom(), "{width} {focus:?}");
+                    }
+                    assert!(layout.context.y >= open.bottom(), "{width} {focus:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn keyboard_walk_tab_visits_chart_agents_matrix_deck_and_every_area_stops_at_its_ends() {
+        for (width, height) in [(250, 50), (160, 40), (100, 40), (100, 16)] {
             let mut app = orchestration::tests::captures::case(
                 "orchestration-jobs",
                 crate::look::Look::default(),
@@ -388,62 +468,168 @@ mod tests {
             let area = Rect::new(0, 0, width, height);
             crate::board::view::prepare(&mut app, area);
             let drawn = focusable(&app);
-            if height == 40 {
-                assert_eq!(drawn, app.orchestration.sections(), "{width}x{height}");
+            if height >= 40 {
+                assert_eq!(drawn, Section::ORDER, "{width}x{height}");
             } else {
-                // Too short for the chart band.
                 assert!(!drawn.contains(&Section::Chart), "{drawn:?}");
             }
-            let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
+            app.orchestration.section = drawn[0];
             let mut seen = Vec::new();
             for _ in 0..drawn.len() {
                 crate::board::view::prepare(&mut app, area);
-                terminal
-                    .draw(|frame| crate::board::view::render(frame, &app))
-                    .unwrap();
+                let text = screen(&app, width, height).concat();
                 let focus = app.orchestration.focus();
-                let text = terminal
-                    .backend()
-                    .buffer()
-                    .content
-                    .iter()
-                    .map(|cell| cell.symbol())
-                    .collect::<String>();
+                let deck = format!("▸{}", app.orchestration.deck.title());
                 let heading = match focus {
                     Section::Chart => " Used ",
-                    Section::Usage => "Agents by TOK",
-                    Section::Routes => "── Rules ",
-                    Section::Effective => "Effective",
-                    Section::Talks => "Route matrix",
-                    Section::Jobs => "Jobs",
-                    Section::Owner => "Digest owner",
+                    Section::Agents => "Agents by TOK",
+                    Section::Matrix => "Who can talk to whom",
+                    Section::Deck => deck.as_str(),
                 };
+                if width >= 120 {
+                    // The left column cannot be widened, so it names no hidden columns.
+                    assert!(!text.contains("Widen to"), "{width}x{height} {focus:?}");
+                }
                 assert!(
                     text.contains(heading),
                     "{width}x{height} {focus:?} not drawn"
                 );
-                if matches!(focus, Section::Usage | Section::Effective) {
+                if focus == Section::Agents {
                     app.key(key(KeyCode::End));
                     let last = app.selected;
                     app.key(key(KeyCode::Down));
-                    assert_eq!(app.selected, last, "{focus:?} stops at the last row");
+                    assert_eq!(app.selected, last, "agents stop at the last row");
                     app.key(key(KeyCode::Home));
                     let first = app.selected;
                     app.key(key(KeyCode::Up));
-                    assert_eq!(app.selected, first, "{focus:?} stops at the first row");
-                    assert_ne!(first, last, "{focus:?} moves");
+                    assert_eq!(app.selected, first, "agents stop at the first row");
+                    assert_ne!(first, last, "agents move");
                 }
-                if focus == Section::Talks {
-                    app.key(key(KeyCode::Char('t')));
-                    assert!(app.orchestration.matrix.traffic);
+                if focus == Section::Deck {
+                    for later in [true, false] {
+                        let code = if later {
+                            KeyCode::Char(']')
+                        } else {
+                            KeyCode::Char('[')
+                        };
+                        for _ in 0..4 {
+                            app.key(key(code));
+                        }
+                        let end = if later {
+                            *app.orchestration.deck_pages().last().unwrap()
+                        } else {
+                            DeckPage::Rules
+                        };
+                        assert_eq!(app.orchestration.deck, end, "deck stops at its ends");
+                    }
+                    app.key(key(KeyCode::Char(']')));
+                    assert_eq!(app.orchestration.deck, DeckPage::Jobs);
+                    app.key(key(KeyCode::End));
+                    let last = app.orchestration.job.clone();
+                    app.key(key(KeyCode::Down));
+                    assert_eq!(app.orchestration.job, last, "jobs stop at the last row");
+                    app.key(key(KeyCode::Home));
+                    let first = app.orchestration.job.clone();
+                    app.key(key(KeyCode::Up));
+                    assert_eq!(app.orchestration.job, first, "jobs stop at the first row");
+                    app.key(key(KeyCode::Char('[')));
                 }
                 seen.push(focus);
                 app.key(key(KeyCode::Tab));
             }
-            seen.sort_by_key(|section| *section as u8);
-            seen.dedup();
-            assert_eq!(seen.len(), drawn.len(), "{width}x{height}: Tab trapped");
+            assert_eq!(seen, drawn, "{width}x{height}: Tab follows the drawn order");
+            assert_eq!(app.orchestration.focus(), drawn[0], "Tab wraps around");
         }
+    }
+
+    #[test]
+    fn keyboard_walk_matrix_arrows_stop_at_every_edge_and_esc_returns_to_agents() {
+        use orchestration::route_matrix::{self, Header};
+        for (width, height) in [(250, 50), (160, 40), (100, 40)] {
+            let mut app = orchestration::tests::captures::route_case(
+                "activity-matrix",
+                crate::look::Look::default(),
+                width,
+            );
+            app.orchestration.matrix.expanded = false;
+            crate::board::view::prepare(&mut app, Rect::new(0, 0, width, height));
+            assert_eq!(app.orchestration.focus(), Section::Matrix);
+            let at = |app: &App| {
+                let (from, to) = route_matrix::selected(app).expect("a selected cell");
+                (
+                    from.identity_id.clone(),
+                    to.identity_id.clone(),
+                    app.orchestration.matrix.header,
+                )
+            };
+            for (code, header) in [
+                (KeyCode::Right, None),
+                (KeyCode::Down, None),
+                (KeyCode::Left, Some(Header::Sender)),
+            ] {
+                for _ in 0..30 {
+                    app.key(key(code));
+                    screen(&app, width, height);
+                }
+                let end = at(&app);
+                assert_eq!(end.2, header, "{width}x{height} {code:?}");
+                app.key(key(code));
+                assert_eq!(
+                    at(&app),
+                    end,
+                    "{width}x{height}: {code:?} stops at the edge"
+                );
+                assert_eq!(app.orchestration.focus(), Section::Matrix);
+            }
+            app.key(key(KeyCode::Esc));
+            assert_eq!(
+                app.orchestration.focus(),
+                Section::Agents,
+                "{width}x{height}"
+            );
+        }
+    }
+
+    #[test]
+    fn keyboard_walk_chart_bars_stop_at_the_first_and_latest_hour() {
+        // The Digest fixture has hourly usage; the Activity state comes from the roster case.
+        let look = crate::look::Look::default();
+        let mut app =
+            crate::board::digest_dashboard::tests::impact::capture_case("digest-spec", look);
+        app.orchestration =
+            orchestration::tests::captures::case("orchestration-roster", look).orchestration;
+        crate::board::view::prepare(&mut app, Rect::new(0, 0, 250, 50));
+        app.orchestration.section = Section::Chart;
+        screen(&app, 250, 50);
+        let count = app.orchestration.chart_bars.get();
+        assert!(count > 1, "the chart draws bars");
+        for (code, end) in [(KeyCode::Right, count - 1), (KeyCode::Left, 0)] {
+            for _ in 0..=count {
+                app.key(key(code));
+                screen(&app, 250, 50);
+                assert_eq!(app.orchestration.focus(), Section::Chart);
+            }
+            assert_eq!(
+                app.orchestration.selected_bar(count),
+                Some(end),
+                "{code:?} stops at the end"
+            );
+        }
+    }
+
+    #[test]
+    fn a_resize_that_hides_the_focused_area_moves_focus_to_a_drawn_one() {
+        let mut app = orchestration::tests::captures::case(
+            "orchestration-jobs",
+            crate::look::Look::default(),
+        );
+        app.key(key(KeyCode::Char('2')));
+        crate::board::view::prepare(&mut app, Rect::new(0, 0, 250, 50));
+        app.orchestration.section = Section::Chart;
+        crate::board::view::prepare(&mut app, Rect::new(0, 0, 100, 16));
+        keep_focus_drawn(&mut app);
+        assert!(focusable(&app).contains(&app.orchestration.focus()));
+        assert_ne!(app.orchestration.focus(), Section::Chart);
     }
 
     #[test]

@@ -854,8 +854,7 @@ impl App {
                 if unchanged
                     && (source.is_some_and(|source| source == "workspace default")
                         || ((matches!(event.as_str(), "i" | "z")
-                            || (self.shell.tab == OpsTab::Activity
-                                && matches!(event.as_str(), "u" | "["))
+                            || (self.shell.tab == OpsTab::Activity && event == "u")
                             || (self.shell.tab == OpsTab::Agents && event == "b"))
                             && source.is_none()))
                 {
@@ -882,11 +881,7 @@ impl App {
             );
         }
         if self.shell.tab == OpsTab::Activity {
-            for (key, action) in [
-                ("o", "digest"),
-                ("u", "savings-unit"),
-                ("[", "digest-previous-window"),
-            ] {
+            for (key, action) in [("o", "digest"), ("u", "savings-unit")] {
                 keys.insert(
                     key.into(),
                     Action::parse(action).expect("Digest factory action"),
@@ -1239,7 +1234,7 @@ impl App {
             | OrchestrationNow | OrchestrationEarlier | OrchestrationLater | AllowOnce
             | FocusHour | EndFocus | ReleaseHeld | Why | OrchestrationSection | JobPause
             | JobRun | OrchestrationEdit | JobNew | PlanToggle | PlanOnly | OwnerView
-            | DismissSuggestion => {
+            | DismissSuggestion | DeckPrevious | DeckNext => {
                 return self.say("This key acts on the Activity tab (2).");
             }
             ClearScope => {
@@ -1537,8 +1532,14 @@ impl App {
         {
             return self.open_room_checklist(room);
         }
-        if self.shell.tab == OpsTab::Agents
-            && self.focused_pane() == Some(Pane::Rows)
+        // `h` opens HELD on an agent row, on Agents and on Activity's agent list alike.
+        let on_rows = match self.shell.tab {
+            OpsTab::Agents => self.focused_pane() == Some(Pane::Rows),
+            OpsTab::Activity => {
+                self.orchestration.focus() == crate::board::orchestration::Section::Agents
+            }
+        };
+        if on_rows
             && key.code == KeyCode::Char('h')
             && key.modifiers.is_empty()
             && !self.is_searching()

@@ -28,6 +28,14 @@ pub(in crate::board) enum Control {
     Section,
     PreviousSection,
     SelectSection(super::Section),
+    /// `[` or `]`: the previous or next deck page.
+    Turn(bool),
+    /// Focus the deck on one page.
+    Page(super::DeckPage),
+    /// Select the Rules page's "N ended" row.
+    EndedRow,
+    /// Open or fold the ended rules under their row.
+    EndedOpen,
     Bar(bool),
     /// A Jobs row.
     Job(usize),
@@ -58,10 +66,15 @@ impl App {
         use super::Section;
         use crate::action::OpsUiAction as Ui;
         let focus = self.orchestration.focus();
+        let rules = self.orchestration.on_page(super::DeckPage::Rules);
+        let jobs = self.orchestration.on_page(super::DeckPage::Jobs);
+        if action == Ui::DeckPrevious || action == Ui::DeckNext {
+            return Some(self.orchestration_control(Control::Turn(action == Ui::DeckNext)));
+        }
         if action == Ui::OwnerView {
             return Some(self.owner_toggle());
         }
-        if focus == Section::Owner
+        if self.orchestration.on_page(super::DeckPage::Owner)
             && let Some(effect) = self.owner_bound(action)
         {
             return Some(effect);
@@ -69,16 +82,14 @@ impl App {
         if action == Ui::DismissSuggestion {
             return Some(Effect::None);
         }
-        if focus == Section::Talks
+        if focus == Section::Matrix
             && let Some(effect) = self.matrix_bound(action)
         {
             return Some(effect);
         }
         let control = match action {
             Ui::Fold | Ui::Expand if focus == Section::Chart => Control::Bar(action == Ui::Expand),
-            Ui::Previous | Ui::Next | Ui::First | Ui::Last
-                if matches!(focus, Section::Usage | Section::Effective) =>
-            {
+            Ui::Previous | Ui::Next | Ui::First | Ui::Last if focus == Section::Agents => {
                 let rows = super::super::digest_dashboard::activity_visible_rows(self);
                 let at = rows
                     .iter()
@@ -101,31 +112,31 @@ impl App {
             Ui::OrchestrationDay => Control::Range(1),
             Ui::OrchestrationWeek => Control::Range(7),
             Ui::OrchestrationMonth => Control::Range(30),
-            Ui::OrchestrationPlans => Control::SelectSection(Section::Routes),
+            Ui::OrchestrationPlans => Control::Page(super::DeckPage::Rules),
             Ui::OrchestrationNow => Control::Now,
             Ui::OrchestrationEarlier => Control::PreviousTime,
             Ui::OrchestrationLater => Control::NextTime,
             Ui::AllowOnce => Control::Allow,
             Ui::FocusHour => Control::Focus(true),
             Ui::EndFocus => Control::Focus(false),
-            Ui::ReleaseHeld if focus == Section::Talks => Control::Resume,
+            Ui::ReleaseHeld if focus == Section::Matrix => Control::Resume,
             Ui::ReleaseHeld => return Some(Effect::None),
-            Ui::Why if matches!(focus, Section::Chart | Section::Usage | Section::Jobs) => {
+            Ui::Why if matches!(focus, Section::Chart | Section::Agents) || jobs => {
                 return Some(self.workspace_action(Ui::WorkspaceSnapshots));
             }
             Ui::Why => Control::Why,
             Ui::OrchestrationSection => Control::Section,
             Ui::JobPause => Control::JobPause,
             Ui::JobRun => Control::JobRun,
-            Ui::OrchestrationEdit if focus == Section::Routes => Control::PlanEdit,
+            Ui::OrchestrationEdit if rules => Control::PlanEdit,
             Ui::OrchestrationEdit => Control::JobEdit,
-            Ui::JobNew if self.orchestration.focus() == super::Section::Jobs => Control::JobNew,
-            Ui::JobNew if focus == Section::Routes => Control::PlanNew,
+            Ui::JobNew if jobs => Control::JobNew,
+            Ui::JobNew if rules => Control::PlanNew,
             Ui::JobNew => return Some(Effect::None),
-            Ui::PlanToggle if focus == Section::Routes => Control::PlanToggle,
+            Ui::PlanToggle if rules => Control::PlanToggle,
             Ui::PlanToggle => return Some(Effect::None),
-            Ui::PlanOnly if self.orchestration.focus() == super::Section::Jobs => Control::JobOpen,
-            Ui::PlanOnly if focus == Section::Usage => {
+            Ui::PlanOnly if jobs => Control::JobOpen,
+            Ui::PlanOnly if focus == Section::Agents => {
                 let effect = if self.workspace_selected_member().is_some() {
                     self.perform(
                         &crate::action::Action::parse("talk").expect("factory Talk action"),
@@ -135,11 +146,12 @@ impl App {
                 };
                 return Some(effect);
             }
-            Ui::PlanOnly if focus == Section::Routes => Control::PlanEdit,
+            Ui::PlanOnly if rules && self.orchestration.on_ended => Control::EndedOpen,
+            Ui::PlanOnly if rules => Control::PlanEdit,
             Ui::PlanOnly => return Some(Effect::None),
             Ui::Fold => Control::PreviousTime,
             Ui::Expand => Control::NextTime,
-            Ui::Previous | Ui::Next | Ui::First | Ui::Last if focus == Section::Jobs => {
+            Ui::Previous | Ui::Next | Ui::First | Ui::Last if jobs => {
                 let state = &self.orchestration;
                 let rows = &state.snapshot()?.jobs.listed()?.rows;
                 let current = rows
@@ -154,21 +166,25 @@ impl App {
                     _ => last,
                 })
             }
-            Ui::Previous | Ui::Next | Ui::First | Ui::Last => {
+            Ui::Previous | Ui::Next | Ui::First | Ui::Last if rules => {
                 let state = &self.orchestration;
-                let plans = state.snapshot()?.plans_in_priority_order();
-                let current = plans
-                    .iter()
-                    .position(|(_, plan)| Some(&plan.id) == state.plan_selection.as_ref())
+                let rows = state.rule_rows();
+                let current = state
+                    .selected_rule_row()
+                    .and_then(|row| rows.iter().position(|r| *r == row))
                     .unwrap_or(0);
                 let index = match action {
                     Ui::Previous => current.saturating_sub(1),
-                    Ui::Next => (current + 1).min(plans.len().saturating_sub(1)),
+                    Ui::Next => (current + 1).min(rows.len().saturating_sub(1)),
                     Ui::First => 0,
-                    _ => plans.len().saturating_sub(1),
+                    _ => rows.len().saturating_sub(1),
                 };
-                Control::Plan(plans.get(index)?.0)
+                match rows.get(index)? {
+                    super::RuleRow::Plan(plan) => Control::Plan(*plan),
+                    super::RuleRow::Ended(_) => Control::EndedRow,
+                }
             }
+            Ui::Previous | Ui::Next | Ui::First | Ui::Last => return Some(Effect::None),
             _ => return None,
         };
         Some(self.orchestration_control(control))
@@ -197,7 +213,7 @@ impl App {
             Control::MatrixExpand => return self.matrix_expand(),
             Control::MatrixScope => return self.matrix_scopes(),
             Control::MatrixEdit => return self.matrix_edit(),
-            Control::Allow if self.orchestration.focus() == super::Section::Talks => {
+            Control::Allow if self.orchestration.focus() == super::Section::Matrix => {
                 return self.matrix_allow();
             }
             Control::PlanNew | Control::PlanEdit => {
@@ -211,7 +227,7 @@ impl App {
             _ => {}
         }
         if matches!(control, Control::Resume)
-            && self.orchestration.focus() == super::Section::Talks
+            && self.orchestration.focus() == super::Section::Matrix
             && (self.orchestration.failure.is_some()
                 || self.orchestration.unavailable
                 || self
@@ -264,7 +280,7 @@ impl App {
             }
             Control::SelectSection(section) => {
                 state.section = section;
-                if section != super::Section::Talks {
+                if section != super::Section::Matrix {
                     state.matrix.expanded = false;
                 }
             }
@@ -280,25 +296,42 @@ impl App {
                     1
                 };
                 state.section = sections[(at + step) % sections.len()];
-                if state.section != super::Section::Talks {
+                if state.section != super::Section::Matrix {
                     state.matrix.expanded = false;
                 }
             }
             Control::Section | Control::PreviousSection => {}
+            Control::Turn(later) => {
+                state.turn_deck(later);
+            }
+            Control::EndedRow => {
+                state.section = super::Section::Deck;
+                state.deck = super::DeckPage::Rules;
+                state.on_ended = true;
+            }
+            Control::EndedOpen => state.ended_open = !state.ended_open,
+            Control::Page(page) => {
+                state.section = super::Section::Deck;
+                state.deck = page;
+                state.matrix.expanded = false;
+            }
             Control::Job(index) => {
                 let job = state
                     .snapshot()
                     .and_then(|s| s.jobs.listed()?.rows.get(index))
                     .map(|job| job.job_id.clone());
                 if job.is_some() {
-                    state.section = super::Section::Jobs;
+                    state.section = super::Section::Deck;
+                    state.deck = super::DeckPage::Jobs;
                     state.job = job;
                 }
             }
             Control::Range(days) => state.range(days),
             Control::Now => state.now(crate::status::now_ms()),
             Control::Plan(index) => {
-                state.section = super::Section::Routes;
+                state.on_ended = false;
+                state.section = super::Section::Deck;
+                state.deck = super::DeckPage::Rules;
                 state.plan_selection = state
                     .snapshot()
                     .and_then(|s| s.document.plans.get(index))
@@ -324,7 +357,7 @@ impl App {
                 .iter()
                 .find(|m| Some(&m.identity_id) == id.as_ref())
         };
-        let (who, target) = if state.focus() == super::Section::Talks {
+        let (who, target) = if state.focus() == super::Section::Matrix {
             let Some((from, to)) = super::route_matrix::selected(self) else {
                 return Effect::None;
             };
@@ -339,7 +372,7 @@ impl App {
         let Some(who) = who else {
             return Effect::None;
         };
-        let cell = state.focus() == super::Section::Talks;
+        let cell = state.focus() == super::Section::Matrix;
         // On a cell, what Core records on delivery belongs to the recipient: its page
         // first, and `a` reads the sender's.
         let why = match target.filter(|to| cell && to.identity_id != who.identity_id) {
@@ -351,11 +384,6 @@ impl App {
             ),
             None => super::why::Why::new(who.identity_id.clone(), who.name.clone(), None, None),
         };
-        let why = if cell && state.matrix.traffic && target.is_some() {
-            why.for_pair()
-        } else {
-            why
-        };
         let effect = super::why::read(&why, None);
         self.orchestration.why = Some(std::cell::RefCell::new(why));
         self.invalidate_frame_geometry();
@@ -366,7 +394,7 @@ impl App {
         let state = &self.orchestration;
         let Some(job) = state
             .selected_job()
-            .filter(|_| state.focus() == super::Section::Jobs)
+            .filter(|_| state.on_page(super::DeckPage::Jobs))
         else {
             return Effect::None;
         };
@@ -446,7 +474,7 @@ impl App {
         }
         let Some(job) = state
             .selected_job()
-            .filter(|_| state.focus() == super::Section::Jobs)
+            .filter(|_| state.on_page(super::DeckPage::Jobs))
         else {
             return Some(Err("Tab to Jobs and select a job first.".into()));
         };
@@ -595,7 +623,7 @@ impl App {
                 }
             }
             Control::Resume => {
-                let (a, b) = if state.focus() == super::Section::Talks {
+                let (a, b) = if state.focus() == super::Section::Matrix {
                     if state.matrix.header.is_some() || !state.follow_now {
                         return Some(Err("Select a current route to release messages.".into()));
                     }
@@ -701,7 +729,7 @@ impl App {
                         .filter(|job| job.job_id == job_id)
                         .map_or_else(|| "Scheduled job".into(), |job| job.name().to_string());
                     if self.shell.tab == OpsTab::Activity
-                        && self.orchestration.focus() == super::Section::Jobs
+                        && self.orchestration.on_page(super::DeckPage::Jobs)
                         && self.orchestration.job.as_ref() == Some(&job_id)
                     {
                         self.orchestration.job_text = Some(

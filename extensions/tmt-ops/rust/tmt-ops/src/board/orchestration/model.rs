@@ -45,6 +45,8 @@ pub(in crate::board) struct Source {
     pub plan_id: Option<String>,
     pub revision: u64,
     pub slot: Option<Bounds>,
+    /// Core's marker that this value is the built-in default, not one a rule or person chose.
+    pub defaulted: bool,
 }
 #[derive(Clone, Debug)]
 pub(in crate::board) struct Field<T> {
@@ -142,10 +144,10 @@ impl Source {
             Value::String(s) => Some(Some(s.clone())),
             _ => None,
         };
-        // The member and default markers are checked on the wire; the board names sources only.
+        // The member marker is checked on the wire; the board names sources only.
         optional("identityId")?;
-        v["defaulted"].as_bool()?;
         Some(Self {
+            defaulted: v["defaulted"].as_bool()?,
             kind: v["kind"].as_str()?.to_owned(),
             plan_id: optional("planId")?,
             revision: v["revision"].as_u64()?,
@@ -523,25 +525,39 @@ pub(in crate::board) struct PlanRow {
     pub who: String,
     pub when: String,
     pub sets: String,
+    /// When a one-off schedule ends; a plan past it is listed under "N ended".
+    pub ends_ms: Option<u64>,
 }
 impl PlanRow {
+    pub fn ended(&self, at_ms: u64) -> bool {
+        self.ends_ms.is_some_and(|end| end <= at_ms)
+    }
     fn read(plan: &Value, members: &[Member], zone: &jiff::tz::TimeZone) -> Self {
-        let who: Vec<String> = plan["targets"]
+        let mut former = 0usize;
+        let mut who: Vec<String> = plan["targets"]
             .as_array()
             .into_iter()
             .flatten()
-            .map(|target| match target["kind"].as_str() {
-                Some("all") => "everyone".to_owned(),
-                Some("pattern") => target["pattern"].as_str().unwrap_or("?").to_owned(),
+            .filter_map(|target| match target["kind"].as_str() {
+                Some("all") => Some("everyone".to_owned()),
+                Some("pattern") => Some(target["pattern"].as_str().unwrap_or("?").to_owned()),
                 _ => {
                     let id = target["id"].as_str().unwrap_or_default();
-                    members
+                    let name = members
                         .iter()
                         .find(|m| m.identity_id == id)
-                        .map_or_else(|| "a former member".to_owned(), |m| m.name.clone())
+                        .map(|m| m.name.clone());
+                    former += usize::from(name.is_none());
+                    name
                 }
             })
             .collect();
+        if former > 0 {
+            who.push(format!(
+                "+{former} former member{}",
+                if former == 1 { "" } else { "s" }
+            ));
+        }
         let fields = &plan["fields"];
         let mut sets: Vec<String> = PLAN_FIELDS
             .iter()
@@ -566,6 +582,9 @@ impl PlanRow {
                 who.join(", ")
             },
             when: schedule_text(&plan["schedule"], zone),
+            ends_ms: (plan["schedule"]["kind"].as_str() == Some("once"))
+                .then(|| plan["schedule"]["endMs"].as_u64())
+                .flatten(),
             sets: if sets.is_empty() {
                 "nothing".into()
             } else {

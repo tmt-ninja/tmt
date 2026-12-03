@@ -20,7 +20,6 @@ use unicode_width::UnicodeWidthStr;
 
 #[derive(Clone, Default)]
 pub(in crate::board) struct Selection {
-    pub traffic: bool,
     pub expanded: bool,
     pub header: Option<Header>,
     narrow: std::cell::Cell<bool>,
@@ -61,9 +60,27 @@ fn scope(app: &App) -> Option<(MatrixScope, String)> {
         .orchestration
         .snapshot()
         .map(|snapshot| &snapshot.document);
+    // Without a pick, the matrix shows the squad of the agent selected in the list.
+    let agent = app
+        .workspace_selected_member()
+        .and_then(|target| match target {
+            crate::board::workspace::OpsTarget::Member { identity_id, .. } => Some(identity_id),
+            _ => None,
+        });
     choices
         .iter()
         .find(|(scope, _)| Some(scope) == picked)
+        .or_else(|| {
+            let agent = agent.as_ref()?;
+            choices.iter().find(|(scope, _)| {
+                let MatrixScope::Squad(room) = scope else {
+                    return false;
+                };
+                roster
+                    .and_then(|roster| roster.squads.iter().find(|squad| &squad.room_id == room))
+                    .is_some_and(|squad| squad.members.contains(agent))
+            })
+        })
         .or_else(|| {
             choices.iter().find(|(scope, _)| {
                 let MatrixScope::Squad(room) = scope else {
@@ -109,6 +126,15 @@ pub(super) fn members<'a>(app: &App, snapshot: &'a Snapshot) -> Vec<&'a Member> 
         .collect()
 }
 
+/// The agent rows the matrix draws: the agents in view, or one row for its loading or empty line.
+pub(in crate::board) fn rows(app: &App) -> u16 {
+    app.orchestration
+        .snapshot()
+        .map_or(1, |snapshot| members(app, snapshot).len().max(1))
+        .try_into()
+        .unwrap_or(u16::MAX)
+}
+
 /// Both directions resolve to the same pair. The arrows select ordered routes.
 pub(in crate::board) fn selected(app: &App) -> Option<(&Member, &Member)> {
     let state = &app.orchestration;
@@ -152,13 +178,13 @@ fn receiving(member: &Member, digest_off: bool) -> (String, &'static str, Role) 
     }
 }
 
+/// One cell: `✓ N` can send (N this hour), `◷ N` waits for a batch or a person, `✕` blocked.
 fn tile(
     snapshot: &Snapshot,
     from: &Member,
     to: &Member,
     digest_off: bool,
     live: bool,
-    traffic: bool,
 ) -> (String, Role) {
     if from.identity_id == to.identity_id {
         return ("·".into(), Role::Dim);
@@ -167,46 +193,35 @@ fn tile(
     let pair = live
         .then(|| snapshot.sending.pair(&from.identity_id, &to.identity_id))
         .flatten();
-    if traffic {
-        let count = if let Some(pair) = pair {
-            pair.count.to_string()
-        } else if live && snapshot.sending.talks.is_some() && !snapshot.sending.talks_truncated {
-            "0".into()
-        } else {
-            "—".into()
-        };
-        if pair.is_some_and(|p| p.held) {
-            return (format!("◆{count}"), Role::Waiting);
+    let count = match pair {
+        Some(pair) => format!(" {}", pair.count),
+        None if live && snapshot.sending.talks.is_some() && !snapshot.sending.talks_truncated => {
+            " 0".into()
         }
-        let near_limit =
-            pair.is_some_and(|p| p.limit.is_some_and(|n| p.count >= n.saturating_sub(2)));
-        return (
-            count,
-            if near_limit {
-                Role::Waiting
-            } else {
-                Role::Text
-            },
-        );
-    }
-    if pair.is_some_and(|pair| pair.held)
-        || route.is_some_and(|r| r.verdict == Verdict::NeedsPerson)
-    {
-        return ("◆".into(), Role::Waiting);
-    }
+        None => String::new(),
+    };
     if route.is_some_and(|r| r.verdict == Verdict::Blocked) {
         return ("✕".into(), Role::Blocked);
     }
-    match route {
-        Some(route) if matches!(route.source, RouteSource::Grant { .. }) => {
-            ("✓".into(), Role::Accent)
-        }
-        Some(_) => {
-            let (_, mark, role) = receiving(to, digest_off);
-            (mark.into(), role)
-        }
-        None => ("—".into(), Role::Muted),
+    let Some(route) = route else {
+        return ("—".into(), Role::Muted);
+    };
+    let waits = pair.is_some_and(|pair| pair.held)
+        || route.verdict == Verdict::NeedsPerson
+        || (!digest_off
+            && matches!(
+                to.effective.receiving.value,
+                Some(Receiving::Batch { .. } | Receiving::Hold)
+            ));
+    if waits {
+        return (format!("◷{count}"), Role::MatrixBatch);
     }
+    let role = if matches!(route.source, RouteSource::Grant { .. }) {
+        Role::Accent
+    } else {
+        Role::Working
+    };
+    (format!("✓{count}"), role)
 }
 
 fn digest_off(app: &App) -> bool {
@@ -245,13 +260,8 @@ pub(in crate::board) fn actions(app: &App) -> (bool, bool) {
 }
 
 fn title(app: &App) -> String {
-    let lens = if app.orchestration.matrix.traffic {
-        "Traffic"
-    } else {
-        "Rules"
-    };
-    let name = scope(app).map_or_else(|| "All agents".into(), |(_, title)| title);
-    format!("Route matrix · {name} · {lens}")
+    let name = scope(app).map_or_else(|| "all agents".into(), |(_, title)| title);
+    format!("Who can talk to whom · {name}")
 }
 
 fn write_row(frame: &mut Frame, row: Rect, spans: Vec<Span<'static>>) {
@@ -273,7 +283,7 @@ pub(in crate::board) fn paint(frame: &mut Frame, app: &App, area: Rect, narrow: 
     }
     let state = &app.orchestration;
     state.matrix.narrow.set(narrow);
-    let focused = state.focus() == Section::Talks;
+    let focused = state.focus() == Section::Matrix;
     let look = app.look();
     let styled =
         |value: String, role| Span::styled(crate::board::notes::sanitize(&value), look.role(role));
@@ -291,7 +301,7 @@ pub(in crate::board) fn paint(frame: &mut Frame, app: &App, area: Rect, narrow: 
     state
         .hits
         .borrow_mut()
-        .push((row(area, 0), Control::SelectSection(Section::Talks)));
+        .push((row(area, 0), Control::SelectSection(Section::Matrix)));
     let stale = state.failure.is_some() || state.unavailable;
     let Some(snapshot) = state.snapshot() else {
         let message = if stale {
@@ -352,13 +362,10 @@ pub(in crate::board) fn paint(frame: &mut Frame, app: &App, area: Rect, narrow: 
         top += 1;
     }
     let matrix = &state.matrix;
-    let legend = if matrix.traffic {
-        "Counts are both directions combined"
-    } else {
-        "● direct ◌ auto ◷ batch ▲ urgent only ‖ hold ✕ can't send ✓ allowed until ◆ full"
-    };
-    let show_legend =
-        legend.width() <= usize::from(area.width) && area.height.saturating_sub(top) >= 8;
+    let legend = "✓ can send (N = this hour)  ◷ waits for a batch  ✕ blocked";
+    let show_legend = legend.width() <= usize::from(area.width)
+        && usize::from(area.height.saturating_sub(top)) >= members.len() + 2;
+    let marked = super::context::rule_members(app);
     let r = members
         .iter()
         .position(|m| m.identity_id == from.identity_id)
@@ -367,10 +374,16 @@ pub(in crate::board) fn paint(frame: &mut Frame, app: &App, area: Rect, narrow: 
         .iter()
         .position(|m| m.identity_id == to.identity_id)
         .unwrap_or_default();
-    let details = if area.height >= 13 { 5 } else { 2 };
+    // On Activity the context panel explains the selected cell; only the expanded matrix
+    // keeps its own detail rows.
+    let details = match (matrix.expanded, area.height >= 13) {
+        (false, _) => 0,
+        (true, true) => 5,
+        (true, false) => 2,
+    };
     let rows = usize::from(
         area.height
-            .saturating_sub(top + details + u16::from(!narrow) * 2 + u16::from(show_legend)),
+            .saturating_sub(top + details + u16::from(!narrow) + u16::from(show_legend)),
     );
     let fit = |value: &str, width, align| {
         grid::fit(
@@ -399,21 +412,12 @@ pub(in crate::board) fn paint(frame: &mut Frame, app: &App, area: Rect, narrow: 
             .skip(start)
             .take(rows.saturating_sub(1))
         {
-            let (mark, role) = tile(
-                snapshot,
-                from,
-                member,
-                digest_off,
-                state.follow_now,
-                matrix.traffic,
-            );
+            let (mark, role) = tile(snapshot, from, member, digest_off, state.follow_now);
             let picked = focused && c == column;
-            let suffix = if matrix.traffic {
-                String::new()
-            } else {
-                let value = match mark.as_str() {
+            let suffix = {
+                // The mark without its count: `✓ 3` reads as `✓`.
+                let value = match mark.split(' ').next().unwrap_or_default() {
                     "✕" => super::surface::sending_word(&from.effective.sending.value).into(),
-                    "◆" => "needs a person".into(),
                     "·" => "self".into(),
                     "—" => "route unavailable".into(),
                     "✓" => {
@@ -453,8 +457,15 @@ pub(in crate::board) fn paint(frame: &mut Frame, app: &App, area: Rect, narrow: 
             top += 1;
         }
     } else {
-        let gutter = 24.min(area.width / 2);
-        let stride = 5;
+        let widest = members
+            .iter()
+            .map(|member| member.name.width())
+            .max()
+            .unwrap_or(4) as u16;
+        // The gutter fits the `from ↓   to →` header as well as the longest name.
+        let gutter = (widest + 4).clamp(15, 24).min(area.width / 2);
+        // Columns are headed by agent names, cut to fit at most nine cells.
+        let stride = (widest + 2).clamp(5, 10);
         let count = usize::from((area.width - gutter) / stride);
         let start = c.saturating_sub(count.saturating_sub(1));
         let left = |y| Rect {
@@ -464,12 +475,7 @@ pub(in crate::board) fn paint(frame: &mut Frame, app: &App, area: Rect, narrow: 
         write_row(
             frame,
             left(top),
-            vec![styled("From ↓ · Sends".into(), Role::Muted)],
-        );
-        write_row(
-            frame,
-            left(top + 1),
-            vec![styled("Receiving →".into(), Role::Muted)],
+            vec![styled("from ↓   to →".into(), Role::Muted)],
         );
         let columns: Vec<_> = members.iter().enumerate().skip(start).take(count).collect();
         for (offset, &(column, member)) in columns.iter().enumerate() {
@@ -479,7 +485,7 @@ pub(in crate::board) fn paint(frame: &mut Frame, app: &App, area: Rect, narrow: 
                 stride,
                 row(area, top).height,
             );
-            let label = (column + 1).to_string();
+            let label = member.name.clone();
             let picked = focused && c == column;
             let header = |frame: &mut Frame, rect: Rect, value: &str, role| {
                 // The last cell is an unpainted gutter. Center before taking it out so
@@ -499,30 +505,22 @@ pub(in crate::board) fn paint(frame: &mut Frame, app: &App, area: Rect, narrow: 
                 );
             };
             header(frame, rect, &label, Role::Text);
-            let (_, mark, role) = receiving(member, digest_off);
-            header(
-                frame,
-                Rect {
-                    y: rect.y + 1,
-                    height: row(area, top + 1).height,
-                    ..rect
-                },
-                mark,
-                role,
-            );
             state.hits.borrow_mut().push((
                 rect,
                 Control::MatrixCell(r, column, Some(Header::Recipient)),
             ));
         }
-        top += 2;
+        top += 1;
         let start = r.saturating_sub(rows.saturating_sub(1));
         for (ri, member) in members.iter().enumerate().skip(start).take(rows) {
             let rect = left(top);
-            let sending = super::surface::sending_word(&member.effective.sending.value);
-            let name_width = usize::from(gutter).saturating_sub(sending.width() + 3);
-            let name = fit(&member.name, name_width, Align::Left);
-            let label = format!("{} · {sending}", name.trim_end());
+            // ▌ marks the agents the selected rule applies to.
+            let mark = if marked.contains(&member.identity_id) {
+                "▌"
+            } else {
+                " "
+            };
+            let label = format!("{mark} {}", member.name);
             strip::paint_left(
                 frame.buffer_mut(),
                 rect,
@@ -542,14 +540,7 @@ pub(in crate::board) fn paint(frame: &mut Frame, app: &App, area: Rect, narrow: 
                     stride,
                     1,
                 );
-                let (mark, role) = tile(
-                    snapshot,
-                    member,
-                    target,
-                    digest_off,
-                    state.follow_now,
-                    matrix.traffic,
-                );
+                let (mark, role) = tile(snapshot, member, target, digest_off, state.follow_now);
                 let highlighted = state.plan_selection.as_deref().is_some_and(|plan| {
                     deciding_plan(snapshot, member, target, digest_off) == Some(plan)
                         || receives_from_plan(snapshot, member, target, digest_off, plan)
@@ -584,6 +575,9 @@ pub(in crate::board) fn paint(frame: &mut Frame, app: &App, area: Rect, narrow: 
         single(frame, top, legend.into(), Role::Muted);
         top += 1;
     }
+    if details == 0 {
+        return;
+    }
     let hidden = members.len().saturating_sub(rows);
     let arrow = if hidden > 0 && !narrow {
         format!(" · {hidden} offscreen")
@@ -594,11 +588,6 @@ pub(in crate::board) fn paint(frame: &mut Frame, app: &App, area: Rect, narrow: 
         Some(Header::Sender) => format!("{} · sends", from.name),
         Some(Header::Recipient) => format!("{} · receives", to.name),
         None => format!("{} → {}", from.name, to.name),
-    };
-    let label = if narrow || matrix.header == Some(Header::Sender) {
-        label
-    } else {
-        format!("▸ {} {} · {label}", c + 1, to.name)
     };
     single(frame, top, format!("{label}{arrow}"), Role::Text);
     for (offset, value) in detail(
@@ -928,18 +917,14 @@ fn entry(key: String, label: String, choice: Choice) -> MenuEntry {
 
 impl App {
     pub(in crate::board) fn matrix_key(&mut self, key: KeyEvent) -> Option<Effect> {
-        if self.orchestration.focus() != Section::Talks || key.modifiers != KeyModifiers::NONE {
+        if self.orchestration.focus() != Section::Matrix || key.modifiers != KeyModifiers::NONE {
             return None;
         }
         let control = match key.code {
             KeyCode::Char('s') => Control::MatrixScope,
-            KeyCode::Char('t') => {
-                self.orchestration.matrix.traffic = !self.orchestration.matrix.traffic;
-                self.invalidate_frame_geometry();
-                return Some(Effect::None);
-            }
             KeyCode::Esc if self.orchestration.matrix.expanded => Control::MatrixExpand,
-            KeyCode::Esc => Control::SelectSection(Section::Routes),
+            // Esc hands the context panel back to the selected agent.
+            KeyCode::Esc => Control::SelectSection(Section::Agents),
             _ => return None,
         };
         Some(self.orchestration_control(control))
@@ -959,7 +944,7 @@ impl App {
 
     pub(super) fn matrix_expand(&mut self) -> Effect {
         self.orchestration.matrix.expanded = !self.orchestration.matrix.expanded;
-        self.orchestration.section = Section::Talks;
+        self.orchestration.section = Section::Matrix;
         self.invalidate_frame_geometry();
         Effect::None
     }
@@ -1024,7 +1009,7 @@ impl App {
         };
         let (from, to) = (from.identity_id.clone(), to.identity_id.clone());
         let state = &mut self.orchestration;
-        state.section = Section::Talks;
+        state.section = Section::Matrix;
         state.selected = Some(from);
         state.target = Some(to);
         state.matrix.header = header;
@@ -1221,7 +1206,7 @@ mod tests {
     }
 
     #[test]
-    fn route_header_glyphs_align_with_data_cells() {
+    fn column_names_sit_over_their_route_glyphs() {
         use ratatui::{Terminal, backend::TestBackend};
 
         for width in [240, 100] {
@@ -1238,22 +1223,21 @@ mod tests {
             let hits = app.orchestration.hits.borrow();
             let mut columns = 0;
             for (rect, control) in hits.iter() {
-                let Control::MatrixCell(_, column, Some(Header::Recipient)) = *control else {
+                let Control::MatrixCell(_, _, Some(Header::Recipient)) = *control else {
                     continue;
                 };
                 columns += 1;
-                let glyph_x = rect.x + 2;
-                let last_digit = ((column + 1) % 10).to_string();
-                assert_eq!(buffer[(glyph_x, rect.y)].symbol(), last_digit);
-                assert_ne!(buffer[(glyph_x, rect.y + 1)].symbol(), " ");
-                assert_ne!(buffer[(glyph_x, rect.y + 2)].symbol(), " ");
+                let glyph_x = (rect.x..rect.right())
+                    .find(|&x| buffer[(x, rect.y + 1)].symbol() != " ")
+                    .expect("every column has a route glyph under its name");
+                assert_ne!(buffer[(glyph_x, rect.y)].symbol(), " ", "{width}");
             }
             assert!(columns > 1, "{width}: no matrix columns were checked");
         }
     }
 
     #[test]
-    fn traffic_uses_the_same_total_for_both_directions_of_a_held_pair() {
+    fn a_held_pair_counts_the_same_total_both_ways() {
         let app = super::super::tests::captures::route_case(
             "activity-matrix-held",
             crate::look::Look::default(),
@@ -1262,10 +1246,7 @@ mod tests {
         let snapshot = app.orchestration.snapshot().unwrap();
         let (from, to) = selected(&app).unwrap();
         for (sender, recipient) in [(from, to), (to, from)] {
-            assert_eq!(
-                tile(snapshot, sender, recipient, false, true, true).0,
-                "◆20"
-            );
+            assert_eq!(tile(snapshot, sender, recipient, false, true).0, "◷ 20");
             assert_eq!(
                 detail(snapshot, sender, recipient, false, true, None)[0],
                 "Send ◆ held · needs a person ← Base"

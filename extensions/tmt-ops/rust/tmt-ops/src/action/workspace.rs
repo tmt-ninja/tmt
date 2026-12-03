@@ -79,6 +79,8 @@ pub enum OpsUiAction {
     OrchestrationLater,
     AllowOnce,
     OwnerView,
+    DeckPrevious,
+    DeckNext,
     DismissSuggestion,
     FocusHour,
     EndFocus,
@@ -535,7 +537,21 @@ const SPECS: &[OpsUiSpec] = &[
         OwnerView,
         "owner-view",
         "owner",
-        "show the Digest owner and its suggestions instead of Talks and Jobs",
+        "open the Digest owner page of Activity's bottom deck",
+        7
+    ),
+    spec!(
+        DeckPrevious,
+        "deck-previous",
+        "previous page",
+        "show the previous page of Activity's bottom deck: Rules, Jobs or Owner",
+        7
+    ),
+    spec!(
+        DeckNext,
+        "deck-next",
+        "next page",
+        "show the next page of Activity's bottom deck: Rules, Jobs or Owner",
         7
     ),
     spec!(
@@ -705,6 +721,8 @@ impl OpsUiAction {
                 | Self::OrchestrationLater
                 | Self::AllowOnce
                 | Self::OwnerView
+                | Self::DeckPrevious
+                | Self::DeckNext
                 | Self::DismissSuggestion
                 | Self::FocusHour
                 | Self::EndFocus

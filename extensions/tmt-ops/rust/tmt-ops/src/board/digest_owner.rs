@@ -4,7 +4,7 @@
 use super::{
     app::{App, Choice, Effect, Menu, MenuEntry},
     orchestration::{
-        Control, Section,
+        Control, DeckPage, Section,
         write::{Completed, Step, Task},
     },
     recent_responses::timeline,
@@ -118,55 +118,41 @@ pub(in crate::board) fn open_cards(app: &App) -> Vec<&Suggestion> {
     }
 }
 
-fn row(area: Rect, offset: u16) -> Rect {
-    Rect {
-        y: area.y + offset,
-        height: 1,
-        ..area
+/// The Owner page status for the deck heading: `worker-3 ● online`, `offline`, `none`.
+pub(in crate::board) fn status(app: &App) -> String {
+    let held = document(app);
+    let owner = held
+        .and_then(Result::ok)
+        .and_then(|document| document.owner.as_ref());
+    match (held, owner) {
+        (None, _) => "loading".into(),
+        (Some(Err(_)), _) => "unavailable".into(),
+        (Some(Ok(_)), None) => "no owner".into(),
+        (Some(Ok(_)), Some(owner)) => {
+            let online = app
+                .workspace_snapshot()
+                .and_then(|snapshot| snapshot.roster.members.get(&owner.id))
+                .is_some_and(|member| member.presence == Some(true));
+            format!(
+                "{} {}",
+                owner.name,
+                if online { "● online" } else { "offline" }
+            )
+        }
     }
 }
 
+/// The Owner page body under the deck heading.
 pub(in crate::board) fn paint(frame: &mut Frame, app: &App, area: Rect) {
     if area.height == 0 || area.width < 8 {
         return;
     }
     let look = app.look();
     let state = &app.orchestration;
-    let focused = state.focus() == Section::Owner;
+    let focused = state.focus() == Section::Deck;
     let held = document(app);
-    let owner = held
-        .and_then(Result::ok)
-        .and_then(|document| document.owner.as_ref());
-    let title = owner.map_or_else(
-        || "Digest owner".to_owned(),
-        |owner| format!("Digest owner · {}", owner.name),
-    );
-    let note = match (held, owner) {
-        (None, _) => Line::styled("loading", look.role(Role::Muted)),
-        (Some(Err(_)), _) => Line::styled("unavailable", look.role(Role::Blocked)),
-        (Some(Ok(_)), None) => Line::styled("none", look.role(Role::Dim)),
-        (Some(Ok(_)), Some(owner)) => app
-            .workspace_snapshot()
-            .and_then(|snapshot| snapshot.roster.members.get(&owner.id))
-            .filter(|member| member.presence == Some(true))
-            .map_or_else(
-                || Line::styled("offline", look.role(Role::Dim)),
-                |_| Line::styled("● online", look.role(Role::Working)),
-            ),
-    };
-    super::section_rule::paint(
-        frame.buffer_mut(),
-        row(area, 0),
-        &title,
-        note,
-        focused,
-        look,
-    );
-    let body = Rect {
-        y: area.y + 1,
-        height: area.height - 1,
-        ..area
-    };
+    // The deck heading names the page and carries `status`; the body starts at the top.
+    let body = area;
     let mut hits = state.hits.borrow_mut();
     let text = |frame: &mut Frame, y: u16, line: Line<'static>| {
         if y < body.bottom() {
@@ -232,7 +218,7 @@ pub(in crate::board) fn paint(frame: &mut Frame, app: &App, area: Rect) {
     };
     let me = app.view.as_ref().and_then(|view| view.me_id.clone());
     let wide = usize::from(body.width.saturating_sub(4)).max(8);
-    let mut y = body.y;
+    let mut said_lines: Vec<Line<'static>> = Vec::new();
     let talk = state
         .snapshot()
         .map_or(&[][..], |s| s.owner_talk.as_slice());
@@ -247,25 +233,18 @@ pub(in crate::board) fn paint(frame: &mut Frame, app: &App, area: Rect) {
                 look.role(Role::Muted).bold(),
             ),
         };
-        text(
-            frame,
-            y,
-            Line::from(vec![Span::styled("│ ", look.role(Role::Dim)), who]),
-        );
-        y += 1;
+        said_lines.push(Line::from(vec![
+            Span::styled("│ ", look.role(Role::Dim)),
+            who,
+        ]));
         for line in crate::board::notes::wrap(&super::workspace::render::safe(&said.text), wide)
             .into_iter()
             .take(3)
         {
-            text(
-                frame,
-                y,
-                Line::from(vec![
-                    Span::styled("│   ", look.role(Role::Dim)),
-                    Span::styled(line, look.role(Role::Text)),
-                ]),
-            );
-            y += 1;
+            said_lines.push(Line::from(vec![
+                Span::styled("│   ", look.role(Role::Dim)),
+                Span::styled(line, look.role(Role::Text)),
+            ]));
         }
     }
     let inner = usize::from(body.width.saturating_sub(7)).max(8);
@@ -280,6 +259,17 @@ pub(in crate::board) fn paint(frame: &mut Frame, app: &App, area: Rect) {
             (card, lines)
         })
         .collect();
+    // The selected card keeps its rows; the conversation shows its latest lines above it.
+    let card_rows = cards
+        .get(state.owner_card.min(cards.len().saturating_sub(1)))
+        .map_or(0, |(_, lines)| lines.len() as u16 + 3);
+    let said_rows = usize::from(body.height.saturating_sub(card_rows));
+    let skip = said_lines.len().saturating_sub(said_rows);
+    let mut y = body.y;
+    for line in said_lines.into_iter().skip(skip) {
+        text(frame, y, line);
+        y += 1;
+    }
     let height = |lines: &Vec<String>| lines.len() as u16 + 3;
     let selected = state.owner_card.min(cards.len().saturating_sub(1));
     // Start late enough that the selected card is drawn whole, with a line for those above.
@@ -373,15 +363,11 @@ pub(in crate::board) fn paint(frame: &mut Frame, app: &App, area: Rect) {
 }
 
 impl App {
-    /// `c`: the feed shows the owner instead of Talks and Jobs, or back.
+    /// `c`: the deck opens its Owner page and takes focus.
     pub(in crate::board) fn owner_toggle(&mut self) -> Effect {
         let state = &mut self.orchestration;
-        state.owner_view = !state.owner_view;
-        state.section = if state.owner_view {
-            Section::Owner
-        } else {
-            Section::Talks
-        };
+        state.deck = DeckPage::Owner;
+        state.section = Section::Deck;
         state.matrix.expanded = false;
         self.invalidate_frame_geometry();
         Effect::None
@@ -419,7 +405,8 @@ impl App {
     }
 
     pub(in crate::board) fn owner_control(&mut self, control: Control) -> Effect {
-        self.orchestration.section = Section::Owner;
+        self.orchestration.section = Section::Deck;
+        self.orchestration.deck = DeckPage::Owner;
         let Some(Ok(document)) = document(self) else {
             return self.say("The Digest owner is not read yet; refresh first.");
         };

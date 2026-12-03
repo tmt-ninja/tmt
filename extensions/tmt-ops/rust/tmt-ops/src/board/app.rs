@@ -2794,7 +2794,9 @@ impl App {
         // In Activity's Digest owner view, `o` chooses the owner instead.
         if action.verb == Verb::Digest
             && self.shell.tab == super::shell::OpsTab::Activity
-            && self.orchestration.focus() == super::orchestration::Section::Owner
+            && self
+                .orchestration
+                .on_page(super::orchestration::DeckPage::Owner)
         {
             return self.owner_control(super::orchestration::Control::OwnerChoose);
         }

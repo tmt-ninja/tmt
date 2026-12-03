@@ -110,7 +110,7 @@ fn key(app: &mut App, code: KeyCode) -> Effect {
 fn table_has_read_only_all_and_stable_ranked_uuids_and_real_member_enters_agents_talk() {
     let _no_commands = crate::runner::forbid_commands();
     let mut app = fixture();
-    app.orchestration.section = crate::board::orchestration::Section::Usage;
+    app.orchestration.section = crate::board::orchestration::Section::Agents;
     let rows = app.workspace_rows();
     assert_eq!(rows[0].target, OpsTarget::DigestAll);
     assert!(
@@ -144,7 +144,7 @@ fn cursor_and_viewport_changes_reuse_ranked_facts_without_freezing_live_supplier
     app.workspace.selected = Some(OpsTarget::DigestAll);
     app.workspace_reconcile();
     let before = app.workspace_rows();
-    app.orchestration.section = crate::board::orchestration::Section::Usage;
+    app.orchestration.section = crate::board::orchestration::Section::Agents;
     key(&mut app, KeyCode::Down);
     assert_eq!(app.workspace.selected, Some(before[1].target.clone()));
     paint(&mut app, 160, 40);
@@ -563,9 +563,16 @@ fn list_price_is_kept_out_of_the_list_and_totals_name_the_estimate() {
         let shown = paint(&mut app, width, 60);
         assert!(!shown.contains("≈ $ USED"));
         assert!(shown.contains("saved"), "{shown}");
-        let hint = super::super::table::painted_width(&app).and_then(|width| {
-            super::super::table::narrow_hint(width, app.savings_unit(), usize::MAX)
-        });
+        let hint = super::super::table::painted_width(&app)
+            .filter(|_| {
+                !crate::board::activity_tab::two_columns(
+                    &app,
+                    ratatui::layout::Rect::new(0, 0, width, 60),
+                )
+            })
+            .and_then(|width| {
+                super::super::table::narrow_hint(width, app.savings_unit(), usize::MAX)
+            });
         assert_eq!(
             shown.matches("Widen to ").count(),
             usize::from(hint.is_some())
