@@ -6,7 +6,8 @@ import type { AgentDestination, AgentDirectoryObservation } from './live-ask.js'
 
 /** The owner's state and the name its agent row gives it. */
 export interface OwnerActivity {
-  state: 'working' | 'idle';
+  /** Remote's activity state of the owner's row; only `working` holds anything back. */
+  state: 'working' | 'idle' | 'unknown' | 'ended';
   name?: string;
 }
 
@@ -22,9 +23,7 @@ function ownerRow(rows: readonly OwnerRow[], owner: CreatorTarget): OwnerRow | u
 
 function ownerState(row: OwnerRow | undefined): OwnerActivity | undefined {
   const state = row?.activity?.state;
-  return state === 'working' || state === 'idle'
-    ? { state, ...(row!.name ? { name: row!.name } : {}) }
-    : undefined;
+  return state ? { state, ...(row!.name ? { name: row!.name } : {}) } : undefined;
 }
 
 /**

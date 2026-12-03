@@ -3790,6 +3790,30 @@ function createIcon(name, doc = document) {
 }
 //#endregion
 //#region ../../../../design/browser-ui/src/topbar.ts
+/** How the pill speaks each agent state, and its mark's colour and shape. Idle is a quiet dot (green
+* stays the pill's own pairing dot), and an ended agent is offline: a dimmed ring, like the CLI's ○. */
+var pillAgentStates = {
+	working: {
+		phrase: "is working",
+		tone: "working",
+		shape: "dot"
+	},
+	idle: {
+		phrase: "is idle",
+		tone: "muted",
+		shape: "dot"
+	},
+	unknown: {
+		phrase: "is in an unknown state",
+		tone: "waiting",
+		shape: "dot"
+	},
+	ended: {
+		phrase: "is offline",
+		tone: "muted",
+		shape: "ring"
+	}
+};
 /** Internal renderer shared by native and React shells. */
 function createShellTopBar(root, bar, navigation, railSearch, layerHost, onRemote, beforeSearch) {
 	const document = root.ownerDocument;
@@ -3870,12 +3894,11 @@ function createShellTopBar(root, bar, navigation, railSearch, layerHost, onRemot
 		agentDot.className = "tmt-ui-state-mark";
 		agentDot.dataset.shape = "dot";
 		agentDot.setAttribute("aria-hidden", "true");
-		const agentLabel = document.createElement("span");
-		agentLabel.className = "tmt-ui-shell-pill-agent-label";
-		agentLabel.setAttribute("aria-hidden", "true");
+		const agentSpinner = createBusyMark(document);
+		agentSpinner.setAttribute("aria-hidden", "true");
 		const agentSpoken = document.createElement("span");
 		agentSpoken.className = "tmt-ui-visually-hidden";
-		agentMark.append(agentDot, agentLabel, agentSpoken);
+		agentMark.append(agentDot, agentSpinner, agentSpoken);
 		let identityLabel;
 		let agentPhrase;
 		const relabel = () => {
@@ -3889,11 +3912,11 @@ function createShellTopBar(root, bar, navigation, railSearch, layerHost, onRemot
 				agentMark.remove();
 				agentPhrase = void 0;
 			} else {
-				const working = agent.state === "working";
+				const { phrase, tone, shape } = pillAgentStates[agent.state];
 				agentMark.dataset.state = agent.state;
-				agentDot.dataset.tone = working ? "working" : "muted";
-				agentLabel.textContent = working ? "Working" : "Idle";
-				agentPhrase = `${agent.name} ${working ? "is working" : "is idle"}`;
+				agentDot.dataset.tone = tone;
+				agentDot.dataset.shape = shape;
+				agentPhrase = `${agent.name} ${phrase}`;
 				agentMark.title = agentPhrase;
 				agentSpoken.textContent = ` · ${agentPhrase}`;
 				if (agentMark.parentNode !== navigation) navigation.append(agentMark);

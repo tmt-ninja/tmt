@@ -1,4 +1,5 @@
 import { createIcon } from './glyph.js';
+import { createBusyMark } from './static.js';
 import type { ShellLayerHost } from './shell.js';
 
 export type ShellRemoteStatus =
@@ -27,8 +28,18 @@ export interface ShellPillTitle {
  * the route identity; absent when its activity is unknown. */
 export interface ShellPillAgent {
   name: string;
-  state: 'working' | 'idle';
+  /** Remote's activity state of the agent's row. */
+  state: 'working' | 'idle' | 'unknown' | 'ended';
 }
+
+/** How the pill speaks each agent state, and its mark's colour and shape. Idle is a quiet dot (green
+ * stays the pill's own pairing dot), and an ended agent is offline: a dimmed ring, like the CLI's ○. */
+const pillAgentStates = {
+  working: { phrase: 'is working', tone: 'working', shape: 'dot' },
+  idle: { phrase: 'is idle', tone: 'muted', shape: 'dot' },
+  unknown: { phrase: 'is in an unknown state', tone: 'waiting', shape: 'dot' },
+  ended: { phrase: 'is offline', tone: 'muted', shape: 'ring' },
+} as const;
 
 export interface ShellPillSummary {
   status?: { label: string; tone: 'blocked' | 'working' | 'waiting' | 'muted' };
@@ -142,19 +153,20 @@ export function createShellTopBar(
     summary.append(dot, status, count, meter);
     pill.append(icon, ticket, pillTitle, summary);
     const openerLabel = navigation.getAttribute('aria-label');
-    // The owner agent's state: a dot and a short word, spoken as `<name> is working` (#7157).
+    // The owner agent's state (#7157, Ben): a small spinner while it works, else a coloured dot (a
+    // ring once offline), with no visible word; it is spoken as `<name> is working` and shown in the
+    // mark's title.
     const agentMark = document.createElement('span');
     agentMark.className = 'tmt-ui-shell-pill-agent';
     const agentDot = document.createElement('span');
     agentDot.className = 'tmt-ui-state-mark';
     agentDot.dataset.shape = 'dot';
     agentDot.setAttribute('aria-hidden', 'true');
-    const agentLabel = document.createElement('span');
-    agentLabel.className = 'tmt-ui-shell-pill-agent-label';
-    agentLabel.setAttribute('aria-hidden', 'true');
+    const agentSpinner = createBusyMark(document);
+    agentSpinner.setAttribute('aria-hidden', 'true');
     const agentSpoken = document.createElement('span');
     agentSpoken.className = 'tmt-ui-visually-hidden';
-    agentMark.append(agentDot, agentLabel, agentSpoken);
+    agentMark.append(agentDot, agentSpinner, agentSpoken);
     let identityLabel: string | undefined;
     let agentPhrase: string | undefined;
     // A joined identity, or the opener's own label, names the pill and the agent's state follows;
@@ -170,11 +182,11 @@ export function createShellTopBar(
         agentMark.remove();
         agentPhrase = undefined;
       } else {
-        const working = agent.state === 'working';
+        const { phrase, tone, shape } = pillAgentStates[agent.state];
         agentMark.dataset.state = agent.state;
-        agentDot.dataset.tone = working ? 'working' : 'muted';
-        agentLabel.textContent = working ? 'Working' : 'Idle';
-        agentPhrase = `${agent.name} ${working ? 'is working' : 'is idle'}`;
+        agentDot.dataset.tone = tone;
+        agentDot.dataset.shape = shape;
+        agentPhrase = `${agent.name} ${phrase}`;
         agentMark.title = agentPhrase;
         agentSpoken.textContent = ` · ${agentPhrase}`;
         if (agentMark.parentNode !== navigation) navigation.append(agentMark);

@@ -244,7 +244,18 @@ test('Structured page chrome keeps the live count and title readable at desktop 
     await expect(crumb).toHaveCount(0);
     const ticket = await titleRow.locator('.colab-work-number').allTextContents();
     const state = await meta.locator('.page-meta-state').getAttribute('title');
-    const joinedName = ['TMT menu', ...ticket, title, state, '2/18'].filter(Boolean).join(' · ');
+    // The page's author is a plain fixture agent: Remote reports its activity as unknown, and the
+    // pill names that state after the identity (#7157).
+    const joinedName = [
+      'TMT menu',
+      ...ticket,
+      title,
+      state,
+      '2/18',
+      'release-board-author is in an unknown state',
+    ]
+      .filter(Boolean)
+      .join(' · ');
     const shell = page.locator('.tmt-ui-shell').filter({ has: shellBar });
     await expect(stage.locator('.structured-section-count')).toHaveText(['2/6', '0/6', '0/6']);
     await expect(stage.locator('.structured-section-heading .tmt-ui-progress-bar')).toHaveCount(0);

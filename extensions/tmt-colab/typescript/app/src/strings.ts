@@ -438,7 +438,7 @@ export const text = {
   tidy: {
     tab: 'To-dos',
     empty: 'No to-dos on this page',
-    emptyHint: 'Add a to-do block, and it shows here.',
+    emptyHint: "Add a to-do block, and it shows here. Send asks the page's agent to tidy the page.",
     untitled: 'Before the first heading',
     done: 'Done:',
     emptyTodo: 'Untitled to-do',

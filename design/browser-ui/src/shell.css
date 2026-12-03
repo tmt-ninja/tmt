@@ -981,31 +981,33 @@ nav.tmt-ui-rail .tmt-ui-rail-group-action:disabled {
   border-radius: inherit;
   background: var(--tmt-ui-color-text);
 }
-/* The route owner's agent (#7157): a dot and a word after the module, and after the identity once it
-   joins; working reads as the text colour, idle stays secondary. */
+/* The route owner's agent (#7157): after the module, and after the identity once it joins, a small
+   spinner in the working colour while it works and a quiet dot or ring otherwise (Ben), with no word:
+   the state is spoken and in the title. Under reduced motion the spinner holds its own still frame. */
 .tmt-ui-shell-pill-agent {
   flex: none;
   display: flex;
   align-items: center;
-  gap: var(--tmt-ui-space-xs);
   padding-inline-start: var(--tmt-ui-space-s);
   border-inline-start: var(--tmt-ui-rule-width) solid var(--tmt-ui-surface-rule);
-  color: var(--tmt-ui-color-secondary);
-  font-size: var(--tmt-ui-caption-size);
-}
-.tmt-ui-shell-pill-agent[data-state='working'] {
-  color: var(--tmt-ui-color-text);
-  font-weight: 600;
 }
 .tmt-ui-shell-pill-agent .tmt-ui-state-mark {
   inline-size: var(--tmt-ui-space-s);
   block-size: var(--tmt-ui-space-s);
 }
+.tmt-ui-shell-pill-agent .tmt-ui-busy-mark {
+  inline-size: 12px;
+  block-size: 12px;
+  color: var(--tmt-ui-color-working);
+}
+.tmt-ui-shell-pill-agent:not([data-state='working']) .tmt-ui-busy-mark,
+.tmt-ui-shell-pill-agent[data-state='working'] .tmt-ui-state-mark {
+  display: none;
+}
 .tmt-ui-shell-pill-identity [hidden] {
   display: none;
 }
 @media (max-width: 640px) {
-  .tmt-ui-shell-pill-agent-label,
   .tmt-ui-shell-pill-status,
   .tmt-ui-shell-pill-meter,
   .tmt-ui-shell-pill-status:not([hidden]) + .tmt-ui-shell-pill-count:not([hidden])::before {

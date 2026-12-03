@@ -2586,8 +2586,9 @@ working, delivery, completion or admission, and no activity observation dispatch
 The page creator's agent row is also the page's one owner busy state (#7157). While its
 `activity.state` reads `working`, actions that would ask that agent again (the rail panel's
 To-dos Send and a diagram block's Tell) stay disabled, with the reason, and the shell pill shows
-the agent as working; `idle` shows it idle. Unknown, ended, missing, refused or unread telemetry
-shows nothing and holds nothing back. The state only restricts: it never admits, sends or retries,
+the agent as working; `idle`, `unknown` and `ended` show that state in its own colour. Unknown,
+ended, missing, refused or unread telemetry holds nothing back, and the pill shows nothing for a
+missing, refused or unread row. The state only restricts: it never admits, sends or retries,
 and an action it held back needs a new trusted press once the agent is idle. Between Asks, one
 read of the agent rows runs while the page is visible, no more often than the Ask observation's
 activity floor (60 s); during an Ask the observation's own read is used when it is newer.

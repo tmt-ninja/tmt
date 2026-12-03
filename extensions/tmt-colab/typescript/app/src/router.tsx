@@ -4503,8 +4503,8 @@ function OpenPage({
           tab.id === 'tidy'
             ? {
                 body: <TidyTodos groups={todoGroups} counts={todoCounts} />,
-                // Nothing to tidy offers no Send (Ben's board, #7157): the empty state stands alone.
-                footer: todoGroups.length > 0 && (
+                // A page without to-dos still offers Send: the agent tidies the whole page (Ben, #7157).
+                footer: (
                   <TidySend
                     owner={ownerName}
                     disabled={tidyBlocked !== undefined}
