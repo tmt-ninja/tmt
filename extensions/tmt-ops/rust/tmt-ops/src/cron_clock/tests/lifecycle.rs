@@ -1,7 +1,6 @@
-//! Ops keeps migration and idle alerts; Core alone owns scheduling.
+//! Ops keeps idle alerts; Core alone owns scheduling.
 use super::*;
 use std::fs;
-use tmt_ops::cron::Clock;
 #[track_caller]
 fn wait_for<T>(mut read: impl FnMut() -> Option<T>) -> T {
     let until = Instant::now() + Duration::from_secs(10);
@@ -15,25 +14,6 @@ fn wait_for<T>(mut read: impl FnMut() -> Option<T>) -> T {
         );
         std::thread::sleep(Duration::from_millis(10));
     }
-}
-fn legacy(f: &Fixture) -> (Core, Config, tmt_ops::cron::Lease, Vec<u8>) {
-    crate::migration::paths(&f.core, None).unwrap();
-    if f.directory.join("ops").exists() {
-        fs::rename(f.directory.join("ops"), f.directory.join("squad")).unwrap();
-    }
-    fs::rename(f.directory.join("ops.toml"), f.directory.join("squad.toml")).unwrap();
-    for name in [".ops-paths-v1", ".ops-paths-cutover-v1"] {
-        fs::remove_file(f.directory.join(name)).unwrap();
-    }
-    let lease = Clock::new(&f.directory.join("squad"))
-        .unwrap()
-        .acquire(now(), 123, Some("%41".into()), "0.1.0")
-        .unwrap()
-        .unwrap();
-    let held = fs::read(f.directory.join("squad/cron/clock.json")).unwrap();
-    let core = Core::at(f.core.executable().into());
-    let config = Config::load(&core).unwrap();
-    (core, config, lease, held)
 }
 #[test]
 fn ops_run_exits_zero_after_its_accepted_holder_is_signalled_and_releases_lease() {
@@ -211,51 +191,6 @@ fn competing_core_clock_keeps_idle_alerts_and_reacquires_after_holder_exits() {
     assert_eq!(model["notices"][0]["input"]["recipientIds"], json!([LEAD]));
     assert_eq!(model["notices"][0]["input"]["origin"], "automation");
     assert!(!f.directory.join("ops/cron/clock.json").exists());
-}
-#[test]
-fn stopping_a_deferred_worker_preserves_the_old_holder_and_is_interruptible() {
-    let f = Fixture::new();
-    let (core, config, lease, held) = legacy(&f);
-    let mut worker = ClockWorker::spawn(core, config, false);
-    let started = Instant::now();
-    worker.stop().unwrap();
-    assert!(
-        started.elapsed() < EVERY,
-        "disconnect wakes the deferred cadence"
-    );
-    assert_eq!(
-        fs::read(f.directory.join("squad/cron/clock.json")).unwrap(),
-        held
-    );
-    assert!(!f.directory.join("ops").exists());
-    assert!(f.model().get("clockStarts").is_none());
-    lease.release().unwrap();
-}
-#[test]
-fn deferred_shutdown_joins_an_inflight_migration_read_before_returning() {
-    let f = Fixture::new();
-    let (core, config, lease, held) = legacy(&f);
-    f.change_model(|m| m["blockOn"] = json!("storage.root"));
-    let mut worker = ClockWorker::spawn(core, config, false);
-    let pid: i32 = wait_for(|| {
-        fs::read_to_string(f.directory.join("blocked.pid"))
-            .ok()?
-            .parse()
-            .ok()
-    });
-    let started = Instant::now();
-    worker.stop().unwrap();
-    assert!(started.elapsed() < Duration::from_secs(5));
-    assert_eq!(
-        nix::sys::signal::kill(nix::unistd::Pid::from_raw(pid), None),
-        Err(nix::errno::Errno::ESRCH)
-    );
-    assert_eq!(
-        fs::read(f.directory.join("squad/cron/clock.json")).unwrap(),
-        held
-    );
-    assert!(!f.directory.join("ops").exists());
-    lease.release().unwrap();
 }
 #[test]
 fn continuous_ui_reoffers_after_clean_and_errored_ends_and_joins_every_child() {

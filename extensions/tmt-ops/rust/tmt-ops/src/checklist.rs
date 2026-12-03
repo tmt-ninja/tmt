@@ -5,7 +5,6 @@ pub mod model;
 mod store;
 
 use crate::{
-    config::Config,
     core::{Core, SquadError},
     me,
     squad::{Member, Squad},
@@ -180,7 +179,6 @@ pub fn open(item: &Item) -> bool {
 /// has no actor field; arbitrary client-supplied identity strings grant nothing.
 pub struct Service {
     core: Core,
-    config_path: PathBuf,
     actor_id: Id,
     store: Store,
     /// Admitted for reading only: the actor came from `user.person`, which creates nothing.
@@ -188,31 +186,21 @@ pub struct Service {
 }
 impl Service {
     /// The room's own list.
-    pub fn new(core: &Core, config: &Config, room_id: Id) -> Result<Self, Error> {
-        Self::build(core, config, room_id, None, false)?.ok_or_else(no_actor)
+    pub fn new(core: &Core, room_id: Id) -> Result<Self, Error> {
+        Self::build(core, room_id, None, false)?.ok_or_else(no_actor)
     }
 
     /// A service for reads only (list, show, events, preview): the caller, else the
     /// configured person as Core's `user.person` reports it. Neither creates or marks anyone;
     /// `None` when there is neither.
-    pub fn reading(
-        core: &Core,
-        config: &Config,
-        room_id: Id,
-        member_id: Option<Id>,
-    ) -> Result<Option<Self>, Error> {
-        Self::build(core, config, room_id, member_id, true)
+    pub fn reading(core: &Core, room_id: Id, member_id: Option<Id>) -> Result<Option<Self>, Error> {
+        Self::build(core, room_id, member_id, true)
     }
 
     /// The list of one member's conversation in a room, from the member's UUID alone; a name is
     /// resolved once, before this, by [`resolve_member`].
-    pub fn for_conversation(
-        core: &Core,
-        config: &Config,
-        room_id: Id,
-        member_id: Id,
-    ) -> Result<Self, Error> {
-        Self::build(core, config, room_id, Some(member_id), false)?.ok_or_else(no_actor)
+    pub fn for_conversation(core: &Core, room_id: Id, member_id: Id) -> Result<Self, Error> {
+        Self::build(core, room_id, Some(member_id), false)?.ok_or_else(no_actor)
     }
 
     /// The only checklist id a conversation list can have, which the caller need not supply.
@@ -224,7 +212,6 @@ impl Service {
 
     fn build(
         core: &Core,
-        config: &Config,
         room_id: Id,
         member_id: Option<Id>,
         reading: bool,
@@ -249,16 +236,8 @@ impl Service {
             .ok_or_else(|| Error::storage("storage.root returned no dataRoot."))?;
         Ok(Some(Self {
             core: core.clone(),
-            config_path: config.path().into(),
             actor_id: Id::parse(&actor.id)?,
-            store: Store::new(
-                &root,
-                room_id,
-                member_id,
-                crate::migration::paths(core, None)
-                    .map_err(Error::storage)?
-                    .subtree(),
-            )?,
+            store: Store::new(&root, room_id, member_id)?,
             reading,
         }))
     }
@@ -436,8 +415,6 @@ impl Service {
     /// Full inventory and eligible identities for an explicit board preview.
     /// This does not initialize storage or turn a projection into write authority.
     pub fn preview(&self) -> Result<Preview, Error> {
-        let _migration =
-            crate::migration::config_write_guard(&self.config_path).map_err(Error::storage)?;
         let (admission, _) = self.admit(false, false, None)?;
         let document = self.store.read()?;
         Ok(Preview {
@@ -452,8 +429,6 @@ impl Service {
     }
 
     pub fn list(&self, filter: &Filter) -> Result<List, Error> {
-        let _migration =
-            crate::migration::config_write_guard(&self.config_path).map_err(Error::storage)?;
         let (admission, _) = self.admit(false, false, None)?;
         let document = self.store.read()?;
         let mut current = project(&admission, document.as_ref(), None);
@@ -475,8 +450,6 @@ impl Service {
     }
 
     pub fn show(&self, checklist_id: &Id, item_id: &Id) -> Result<Current, Error> {
-        let _migration =
-            crate::migration::config_write_guard(&self.config_path).map_err(Error::storage)?;
         let (admission, _) = self.admit(false, false, None)?;
         let document = self.store.read()?;
         let current = project(&admission, document.as_ref(), Some(item_id));
@@ -506,8 +479,6 @@ impl Service {
     /// The list's mutation log after `after` (0 reads from the beginning), under the same read
     /// admission as [`Service::list`]. It creates and rewrites nothing.
     pub fn events(&self, after: u64, limit: u64) -> Result<events::Page, Error> {
-        let _migration =
-            crate::migration::config_write_guard(&self.config_path).map_err(Error::storage)?;
         self.admit(false, false, None)?;
         self.store.events(after, limit)
     }
@@ -534,8 +505,6 @@ impl Service {
             ));
         }
         // Refuse unauthorized operations before creating any storage infrastructure.
-        let _migration =
-            crate::migration::config_write_guard(&self.config_path).map_err(Error::storage)?;
         let (_, provisional_assignee) =
             self.admit(true, request.action.manager(), request.action.assignment())?;
         self.store.update(|document| {

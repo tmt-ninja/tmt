@@ -2,7 +2,6 @@
 use crate::{
     checklist::model::{Id, Request},
     checklist::{Applied, Code, Error, Preview, Service},
-    config::Config,
     core::Core,
     squad::Squad,
 };
@@ -79,12 +78,11 @@ impl Lane {
                 *owner != key.controller || id != room || (*read_only && !reading)
             })
         {
-            let config = Config::load(core).map_err(|error| failure(Code::StorageError, error))?;
             let service = if reading {
-                Service::reading(core, &config, room.clone(), None)?
+                Service::reading(core, room.clone(), None)?
                     .ok_or_else(crate::checklist::no_person)?
             } else {
-                Service::new(core, &config, room.clone())?
+                Service::new(core, room.clone())?
             };
             self.session = Some((key.controller, room.clone(), reading, service));
         }

@@ -74,7 +74,7 @@ fn journal_path(core: &Core, id: &str) -> Result<(PathBuf, Flock<File>), SquadEr
     if !crate::config::uuid_like(id) {
         return Err(invalid("Rename requires a canonical room UUID."));
     }
-    let directory = crate::migration::state_root(core)?.join("renames");
+    let directory = crate::paths::state_root(core)?.join("renames");
     fs::DirBuilder::new()
         .recursive(true)
         .mode(0o700)

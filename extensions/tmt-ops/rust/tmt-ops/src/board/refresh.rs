@@ -236,7 +236,6 @@ impl Worker {
                 .ok(),
                 provider::Cache::directory(),
             );
-            let mut migration_notice = core.paths.board_notice();
             let mut history = super::rate::history::Cache::default();
             let mut places = super::cronboard::Places::new(crate::effects::tmux_socket());
             let mut limits = super::limits::Sampler::new(crate::cache::directory("limits"));
@@ -263,15 +262,9 @@ impl Worker {
                 CHECK_EVERY,
                 &read_generation.number,
                 |generation, automatic| {
-                    let notice = core.paths.board_notice();
-                    if notice != migration_notice {
-                        migration_notice = notice.clone();
-                        let _ = events.send(super::BoardEvent::Migration(notice));
-                    }
                     if let Some(notice) = core.paths.take_cron_notice() {
                         let _ = events.send(super::BoardEvent::CronMigration(notice));
                     }
-                    changes.retarget(Config::locate(&core).ok());
                     if automatic {
                         let reader = core.cancellable(read_generation.cancellation(generation));
                         let seen =
@@ -292,7 +285,7 @@ impl Worker {
                     } else {
                         retained.reset(false);
                         previous_stamp.borrow_mut().take();
-                        changes.layout_stamp()
+                        Stamp::default()
                     }
                 },
                 |wanted, generation, preview_panes, opening| {
@@ -1039,7 +1032,7 @@ fn serve(
                         break;
                     }
                 }
-                if seen.layout_moved(&now) || (*automatic && seen.moved(&now)) {
+                if *automatic && seen.moved(&now) {
                     Work::Reload(reload.clone())
                 } else {
                     continue;
@@ -2823,9 +2816,7 @@ esac
         ));
         fs::create_dir(&root).unwrap();
         let _staleness = crate::staleness::FixtureCache::new(&root.join("ops.toml"));
-        // A completed migration owns Ops; the cache must not supply it.
         fs::create_dir(root.join("ops")).unwrap();
-        fs::write(root.join(".ops-paths-v1"), "{}").unwrap();
         fs::write(
             root.join("ops.toml"),
             "opener = [\"fixture-browser\", \"--keep-args\"]\nclipboard = [\"fixture-clipboard\"]\n[squad.product]\nrefresh = \"off\"\n[board.token_rate]\nenabled = false\n",
@@ -3015,55 +3006,6 @@ printf '%s\n' '{{}}'
             }))
             .unwrap();
         assert_eq!(loads.recv_timeout(WAIT), Ok(Some("product".into())));
-    }
-
-    #[test]
-    fn layout_promotion_reloads_once_even_with_automatic_refresh_off() {
-        use std::sync::atomic::{AtomicBool, Ordering};
-        let (requests, pending) = mpsc::channel();
-        let (loaded, loads) = mpsc::channel();
-        let promoted = Arc::new(AtomicBool::new(false));
-        let read = promoted.clone();
-        let worker = std::thread::spawn(move || {
-            serve(
-                &pending,
-                |_, _| true,
-                Duration::from_millis(10),
-                &AtomicU64::new(0),
-                |_, _| {
-                    Stamp::cursor(1).with_layout(if read.load(Ordering::Acquire) {
-                        "ops.toml"
-                    } else {
-                        "squad.toml"
-                    })
-                },
-                |wanted, _, _, _| {
-                    let mut snapshot =
-                        crate::board::app::tests::snapshot(wanted.as_deref().unwrap(), json!([]));
-                    snapshot.view.as_mut().unwrap().refresh = None;
-                    loaded.send(()).unwrap();
-                    Loaded::only(snapshot)
-                },
-                |_, _| true,
-            );
-        });
-        requests
-            .send(Work::Reload(Reload {
-                squad: Some("product".into()),
-                preview_panes: false,
-                generation: 0,
-                demand: None,
-            }))
-            .unwrap();
-        loads.recv_timeout(WAIT).unwrap();
-        promoted.store(true, Ordering::Release);
-        loads.recv_timeout(WAIT).unwrap();
-        assert!(
-            loads.recv_timeout(WAIT).is_err(),
-            "promotion reload is not periodic refresh"
-        );
-        drop(requests);
-        worker.join().unwrap();
     }
 
     #[test]

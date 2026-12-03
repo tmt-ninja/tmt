@@ -17,16 +17,10 @@ me <name>` (and `init --me`) is `tmt config set user.name <name> --global`. A
 `me` or `me_id` an earlier `ops.toml` held is carried into `user.name` once and
 removed from the file.
 
-On first config/state use, Squad migrates `squad.toml` to `ops.toml` and its
-`<dataRoot>/squad/` state to `<dataRoot>/ops/` under a lock. Config comments and
-state bytes are preserved; originals become `.migrated-<timestamp>` backups and
-user `.bak-*` files stay untouched. If both names exist, Ops wins and a notice
-names the ignored legacy paths. An old clock with a live lease defers the entire
-migration: config and jobs stay visible on legacy paths, and the notice names the
-holder and how to stop it. Invoke again after stopping the clock to migrate.
-Restart boards started before the upgrade before editing settings. A legacy config
-that reappears is reported but never read or merged; move wanted settings into
-`ops.toml`, then delete the old file yourself. Commands use `tmt ops` and the
+Ops reads only `ops.toml` and `<dataRoot>/ops/`. A file left from the former
+Squad extension (`squad.toml`, `<dataRoot>/squad/`) is never read, changed or
+deleted; move wanted settings into `ops.toml`, then delete the old file yourself.
+Commands use `tmt ops` and the
 binary is `tmt-ops`; disposable observations use the `tmt-ops` cache namespace.
 Refresh former generated hotkeys with consent using `tmt ops hotkeys install`.
 The former generated file and immutable skill sources remain available.

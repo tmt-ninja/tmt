@@ -274,7 +274,7 @@ pub(crate) fn read_at(root: &Path) -> Result<Document, SquadError> {
     }
 }
 pub(crate) fn read(core: &Core) -> Result<Document, SquadError> {
-    read_at(&crate::migration::state_root(core)?)
+    read_at(&crate::paths::state_root(core)?)
 }
 
 /// Change the document in one write transaction; `change` sees the stored revision.
@@ -377,7 +377,7 @@ pub(crate) struct Request<'a> {
 
 /// The owner proposes a plan change. Core previews it to validate; nothing is applied.
 pub(crate) fn suggest(core: &Core, request: Request<'_>) -> Result<Suggestion, SquadError> {
-    let root = crate::migration::state_root(core)?;
+    let root = crate::paths::state_root(core)?;
     let actor = crate::management::actor(core, request.identity, &crate::management::DIGEST)?;
     let owner = read_at(&root)?.owner;
     admit(owner.as_ref(), &actor.id)?;

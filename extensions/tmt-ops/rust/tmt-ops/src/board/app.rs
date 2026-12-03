@@ -1043,7 +1043,6 @@ pub struct App {
     pub selected: usize,
     pub notice: Option<String>,
     pub(super) notice_clock: super::notice::Clock,
-    pub(super) migration_notice: Option<String>,
     /// Why `tmt whoami` could not name this pane, when it failed outright.
     pub(super) caller_failure: Option<String>,
     pub(in crate::board) usage_chart: RefCell<super::overview::chart::host::State>,

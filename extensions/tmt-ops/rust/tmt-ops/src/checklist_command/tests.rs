@@ -23,7 +23,7 @@ fn args<'a>(action: &'a str, extra: &'a [&'a str]) -> Vec<&'a str> {
     words
 }
 fn invoke(f: &Fixture, words: &[&str]) -> Outcome {
-    run(&f.core, &f.config, parsed(words).unwrap())
+    run(&f.core, parsed(words).unwrap())
 }
 
 #[test]

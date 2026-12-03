@@ -75,61 +75,28 @@ idempotently. A revision conflict adopts current, leaves that answer unread and
 continues migration; real failures keep the cutoffs and retry on board restart.
 No separate migration flag or history cache is stored.
 
-## Ops path migration
+## Ops paths
 
-`migration` owns one synchronized layout decision per invocation, shared by Core clones
-and board workers before config discovery/loading or state access. A deferred decision
-can promote to Ops; completed decisions stay cached. Core still supplies both roots
-through public `config show` and `storage.root`; Squad never discovers Core paths itself.
-The stable `.ops-paths.lock` beside the config serializes first runs and unfinished cleanup; a completed
-`.ops-paths-v1` marker makes later decisions check only completion/legacy-name metadata, with no lock or legacy content reads. The marker is read only when the old config name exists, to distinguish an unchanged ignored file from a reappeared one.
-Help, completion, embedded skills and offline layout checks never migrate.
+`paths` resolves the config path once per invocation, shared by Core clones and board
+workers, and the state root on each use. Core supplies both roots through public
+`config show` and `storage.root`; Ops never discovers Core paths itself. Ops reads no
+former Squad path: a leftover `squad.toml`, `<dataRoot>/squad/`, `*.migrated-*` backup or
+`.ops-paths*` marker stays untouched and ignored.
 
-| Path                                                                                                                      | Owner and migration                                                            |
-| ------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------ |
-| `ops.toml`, `.ops.toml.tmt-staging`                                                                                       | Config/CAS writer (shared Document); exact `squad.toml` migrates.              |
-| `<dataRoot>/ops/ops.db` (+ SQLite `-wal`/`-shm`)                                                                          | Cron and checklist [documents](data-and-state.md#ops-state-database).          |
-| `<dataRoot>/ops/cron/{clock.json,clock.lock,clock.tmp}`                                                                   | Clock lease, stable lock and staging.                                          |
-| `<dataRoot>/ops/cron/jobs.json.migrated-<date>`, `<dataRoot>/ops/checklist/<room-uuid>/items.json.migrated-<date>`        | Previous release's documents after import; kept, never read or deleted.        |
-| `<dataRoot>/ops/cron/jobs-conflict-<timestamp>-<n>.json`                                                                  | Private conflict export; named in one-time notices.                            |
-| `.ops-paths-pending.json`, `.ops-paths-cutover-v1`, `.ops-paths-v1`, `.ops-paths*.tmp`, `.ops-migrate-<name>-<timestamp>` | Migration journal, durable cutover/completion markers and unpublished staging. |
-| `squad.toml.migrated-<timestamp>`, `<dataRoot>/squad.migrated-<timestamp>`                                                | Retained original backups; no reader enumerates them.                          |
-| `$XDG_CACHE_HOME/tmt-ops/{fields,staleness,back}`                                                                         | Disposable observations and navigation.                                        |
-| `ops.tmux.conf`, tmux-config `.tmt-ops-backup-*` / staging                                                                | Consented hotkey owner; former `squad.tmux.conf` is retained.                  |
+| Path                                                                                                               | Owner                                                                   |
+| ------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------- |
+| `ops.toml`, `.ops.toml.tmt-staging`                                                                                | Config/CAS writer (shared Document).                                    |
+| `<dataRoot>/ops/ops.db` (+ SQLite `-wal`/`-shm`)                                                                   | Cron and checklist [documents](data-and-state.md#ops-state-database).   |
+| `<dataRoot>/ops/cron/{clock.json,clock.lock,clock.tmp}`                                                            | Clock lease, stable lock and staging.                                   |
+| `<dataRoot>/ops/cron/jobs.json.migrated-<date>`, `<dataRoot>/ops/checklist/<room-uuid>/items.json.migrated-<date>` | Previous release's documents after import; kept, never read or deleted. |
+| `<dataRoot>/ops/cron/jobs-conflict-<timestamp>-<n>.json`                                                           | Private conflict export; named in one-time notices.                     |
+| `$XDG_CACHE_HOME/tmt-ops/{fields,staleness,back}`                                                                  | Disposable observations and navigation.                                 |
+| `ops.tmux.conf`, tmux-config `.tmt-ops-backup-*` / staging                                                         | Consented hotkey owner; former `squad.tmux.conf` is retained.           |
 
-Old-only files are copied and synced, checked for byte/tree equality (config is also
-parsed), then all new targets are atomically published and reverified. Only after
-`.ops-paths-cutover-v1` is durable are old sources renamed into retained backups;
-`.ops-paths-v1` marks completed archival. An interruption before cutover leaves every
-old source available for live-lease deferral. After cutover, invocations use Ops and
-resume archival without reading legacy content or reverting later Ops edits. A synced
-journal distinguishes this work from pre-existing both-present paths. Source changes or unsafe files fail explicitly, preserving originals.
-If both names already exist, Ops wins, old paths stay untouched and one notice names
-them; completion suppresses repeated notices. Only old clock evidence is checked in an otherwise ignored state tree; unrelated legacy files and writers do not block Ops. User `squad.toml.bak-*` files are untouched.
-
-Legacy state locks remain held during copy and cutover; a busy legacy writer defers instead of blocking startup. A live old clock defers the
-whole migration: that invocation continues using legacy config/state and names its
-holder PID/pane once. No command startup scans panes or processes for former boards.
-A newly started UI stays clock-less while deferred, retrying migration on its existing
-one-second interruptible clock-worker cadence. It acquires an Ops clock only after
-cutover and config reload; foreground cron commands retain explicit legacy behavior.
-When no old clock runs, scheduled sends pause until migration completes; normal clock
-slot windows resume without replaying missed sends. The board keeps a short pending
-notice, retargets its config watcher on promotion, and reloads once even with refresh off.
-Retries use a nonblocking cutover lock and release the decision mutex before file/Core
-work; legacy services keep their shared cutover guard while resolving/using the root.
-A board that read the old config before archival fails its normal byte CAS instead of
-recreating the missing file. Pending new-version writes also hold the cutover lock
-and refuse after completion, even with an initially absent config. After cutover,
-board watching follows `ops.toml` only. Metadata detection notices an exact legacy
-config that reappears; it is never read or merged.
-
-Nothing stops, switches or relaunches a former board: the Squad installation is retired
-(#3836, [install architecture](../../tmt-core-runtime/references/install-architecture.md#retired-squad-installation))
-and no `migration` command exists. A live old clock defers the migration as above; the
-invocation and the board name the holder (PID and pane) and ask the user to quit that
-board (`q`), after which Ops retries. No command startup scans panes or processes for
-former boards (#2342).
+A board that read the config before the file was moved away fails its normal byte CAS
+instead of recreating it. Nothing stops, switches or relaunches a former board: the Squad
+installation is retired
+(#3836, [install architecture](../../tmt-core-runtime/references/install-architecture.md#retired-squad-installation)).
 
 ## Team preset
 

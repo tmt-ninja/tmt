@@ -1178,215 +1178,72 @@ exec ${quote(peer)} ${quote(fixture.executables.cli.executable)} ${quote(scenari
     });
   });
 
-  it.each(
-    [80, 100, 160].flatMap((width) =>
-      [
-        { theme: 'tmt', noColor: false },
-        { theme: 'tmt-light', noColor: false },
-        { theme: 'tmt', noColor: true },
-      ].map((look) => ({ width, ...look }))
-    )
-  )(
-    'keeps a $width-column $theme UI (noColor=$noColor) clock-less until migration',
-    async ({ width, theme, noColor }) => {
-      await withE2EFixture(async (fixture) => {
-        installSquad(fixture);
-        expectJsonResult(await fixture.runJsonCli(['identity', 'create', 'Ben']));
-        expectJsonResult(await fixture.runJsonCli(['identity', 'create', 'worker']));
-        expectJsonResult(await squadCli(fixture, ['init', 'product', '--me', 'Ben']));
-        expectJsonResult(await squadCli(fixture, ['add', 'worker']));
-        const added = expectJsonResult<{ job: { id: string; message: string } }>(
-          await squadCli(fixture, [
-            'cron',
-            'add',
-            'product',
-            'worker',
-            '--every',
-            '1h',
-            'retained migration job',
-          ])
-        );
-        const config = path.join(fixture.globalDir, 'ops.toml');
-        const ops = path.join(fixture.globalDir, 'ops');
-        fs.appendFileSync(config, `\n[board]\nrefresh = "off"\n[board.theme]\nbase = "${theme}"\n`);
-        const beforeConfig = fs.readFileSync(config);
-        const readJobs = () => storedDocument(path.join(ops, 'ops.db'), 'cron');
-        let beforeJobs: Buffer | undefined;
+  it('adopts an edited ops.toml key on Ctrl-R with automatic refresh off', async () => {
+    await withE2EFixture(async (fixture) => {
+      installSquad(fixture);
+      expectJsonResult(await fixture.runJsonCli(['identity', 'create', 'Ben']));
+      expectJsonResult(await fixture.runJsonCli(['identity', 'create', 'worker']));
+      expectJsonResult(await squadCli(fixture, ['init', 'product', '--me', 'Ben']));
+      expectJsonResult(await squadCli(fixture, ['add', 'worker']));
+      const config = path.join(fixture.globalDir, 'ops.toml');
+      fs.appendFileSync(config, '\n[board]\nrefresh = "off"\n');
+      const beforeConfig = fs.readFileSync(config);
+      await fixture.attachSessionClient('e2e');
+      const shell = fixture.createShellPane('refresh-off-board');
+      fixture.tmux(['select-window', '-t', shell.pane]);
+      fixture.tmux(['resize-window', '-t', shell.pane, '-x', '100', '-y', '24']);
+      // tmux changes the pane's tty size a moment after the resize returns. A board
+      // started before that reads the old size, then clears and repaints the screen
+      // when the new one arrives, which a capture can land in the middle of.
+      const ttySize = fixture
+        .tmux(['display-message', '-p', '-t', shell.pane, '#{pane_height} #{pane_width}'])
+        .trim();
+      fixture.tmux([
+        'send-keys',
+        '-t',
+        shell.pane,
+        `until [ "$(stty size)" = "${ttySize}" ]; do sleep 0.02; done; ` +
+          'tmt ops ui --squad product; echo REFRESH_BOARD_EXIT=$?',
+        'Enter',
+      ]);
+      // At 100 columns the squad row is folded, so the room line proves the board drew.
+      await fixture.waitForCapture(
+        (screen) => screen.includes('room product') && /1\s+Agents/.test(screen),
+        shell.pane
+      );
+      // Refresh is off, so only Ctrl-R reads the edited file.
+      const adoptedConfig = Buffer.concat([beforeConfig, Buffer.from('\n[bind]\n0 = "help"\n')]);
+      fs.writeFileSync(config, adoptedConfig);
+      fixture.tmux(['send-keys', '-t', shell.pane, 'C-r', '?']);
+      try {
         await fixture.waitFor(
-          () => {
-            beforeJobs = readJobs();
-            return beforeJobs !== undefined;
-          },
+          () => /\b0\s+show effective scoped bindings\b/.test(fixture.capture(24, shell.pane)),
           5_000,
-          'cron document before migration'
+          'manual refresh adopting the edited key in effective Help'
         );
-        expect(beforeJobs).toBeDefined();
-        const assertJobsUnchanged = async () => {
-          let current: Buffer | undefined;
-          await fixture.waitFor(
-            () => {
-              current = readJobs();
-              return current !== undefined;
-            },
-            5_000,
-            'cron document available for preservation check'
-          );
-          expect(current).toEqual(beforeJobs);
-        };
-        fs.renameSync(config, path.join(fixture.globalDir, 'squad.toml'));
-        fs.renameSync(ops, path.join(fixture.globalDir, 'squad'));
-        fs.unlinkSync(path.join(fixture.globalDir, '.ops-paths-v1'));
-        fs.unlinkSync(path.join(fixture.globalDir, '.ops-paths-cutover-v1'));
-        const lease = path.join(fixture.globalDir, 'squad', 'cron', 'clock.json');
-        fs.mkdirSync(path.join(fixture.globalDir, 'squad', 'cron'), {
-          recursive: true,
-          mode: 0o700,
-        });
-        fs.writeFileSync(path.join(fixture.globalDir, 'squad', 'cron', 'clock.lock'), '');
-        fs.writeFileSync(
-          lease,
-          JSON.stringify({
-            version: 1,
-            pid: 123,
-            pane: '%41',
-            sinceMs: Date.now() - 1000,
-            expiresMs: Date.now() + 120_000,
-          })
-        );
-        const heldLease = fs.readFileSync(lease);
-        await fixture.attachSessionClient('e2e');
-        const shell = fixture.createShellPane('pending-migration-board');
-        fixture.tmux(['select-window', '-t', shell.pane]);
-        fixture.tmux(['resize-window', '-t', shell.pane, '-x', String(width), '-y', '24']);
-        // tmux changes the pane's tty size a moment after the resize returns. A board
-        // started before that reads the old size, then clears and repaints the screen
-        // when the new one arrives, which a capture can land in the middle of.
-        const ttySize = fixture
-          .tmux(['display-message', '-p', '-t', shell.pane, '#{pane_height} #{pane_width}'])
-          .trim();
-        fixture.tmux([
-          'send-keys',
-          '-t',
-          shell.pane,
-          `until [ "$(stty size)" = "${ttySize}" ]; do sleep 0.02; done; ` +
-            `${noColor ? 'NO_COLOR=1 ' : ''}tmt ops ui --squad product; echo MIGRATION_BOARD_EXIT=$?`,
-          'Enter',
-        ]);
-        await fixture.waitForCapture(
-          (screen) =>
-            screen.includes('OPS / UI') &&
-            screen.includes('product') &&
-            !screen.includes('Opening product') &&
-            screen.includes('pane %41') &&
-            screen.includes('Ops then retries'),
-          shell.pane
-        );
-        fixture.tmux(['send-keys', '-t', shell.pane, 'Right', 'Down']);
-        await fixture.waitForCapture(
-          (screen) => screen.includes('worker') && screen.includes('Ops then retries'),
-          shell.pane
-        );
-        const screen = fixture.capture(24, shell.pane);
-        expect(screen).toContain(
-          'Ops migration pending: quit the old board in pane %41 (q); Ops then retries.'
-        );
-        expect(
-          Number(fixture.tmux(['display-message', '-p', '-t', shell.pane, '#{pane_width}']).trim())
-        ).toBe(width);
-        console.info(
-          'OPS_MIGRATION_CAPTURE ' +
-            JSON.stringify({
-              width,
-              theme,
-              noColor,
-              screen,
-              ansi: fixture.tmux(['capture-pane', '-p', '-e', '-t', shell.pane]),
-            })
-        );
-        expect(fs.existsSync(config)).toBe(false);
-        expect(fs.existsSync(ops)).toBe(false);
-        const pending = await squadCli<{ jobs: { id: string; message: string }[] }>(fixture, [
-          'cron',
-          'ls',
-          '--squad',
-          'product',
-        ]);
-        expect(pending.code, pending.stderr || pending.stdout).toBe(0);
-        expect(pending.json).toBeDefined();
-        expect(pending.stderr.match(/Ops migration deferred/g)).toHaveLength(1);
-        expect(pending.stderr).toContain('PID 123 in pane %41');
-        expect(pending.stderr).toContain('until that board exits');
-        expect(pending.json!.jobs).toHaveLength(1);
-        expect(pending.json!.jobs[0]).toMatchObject({
-          id: added.job.id,
-          message: added.job.message,
-        });
-        expect(fs.readFileSync(lease)).toEqual(heldLease);
-        fs.unlinkSync(lease);
-        // No CLI observation may perform the cutover: the same live UI must do it.
-        await fixture.waitFor(
-          () => fs.existsSync(path.join(fixture.globalDir, '.ops-paths-v1')),
-          5_000,
-          'UI-owned migration completion'
-        );
-        const nextLease = path.join(fixture.globalDir, 'tick', 'clock.json');
-        await fixture.waitFor(
-          () => fs.existsSync(nextLease),
-          5_000,
-          'public Core clock publication after UI migration'
-        );
-        expect(JSON.parse(fs.readFileSync(nextLease, 'utf8')).pid).not.toBe(123);
-        await fixture.waitForCapture(
-          (screen) =>
-            screen.includes('worker') &&
-            !screen.includes('Ops migration pending') &&
-            !screen.includes('old clock PID 123') &&
-            !screen.includes('legacy config/state stay active'),
-          shell.pane
-        );
-        expect(fs.readFileSync(config)).toEqual(beforeConfig);
-        await assertJobsUnchanged();
-        // A compatible authored key proves refresh reads the promoted file.
-        // Retired factory views no longer change the workspace shell.
-        const adoptedConfig = Buffer.concat([beforeConfig, Buffer.from('\n[bind]\n0 = "help"\n')]);
-        fs.writeFileSync(config, adoptedConfig);
-        fixture.tmux(['send-keys', '-t', shell.pane, 'C-r', '?']);
-        try {
-          await fixture.waitFor(
-            () => /\b0\s+show effective scoped bindings\b/.test(fixture.capture(24, shell.pane)),
-            5_000,
-            'manual refresh adopting the compatible key in effective Help'
-          );
-        } catch (error) {
-          throw new Error(`${String(error)}\n${fixture.capture(24, shell.pane)}`, { cause: error });
-        }
-        fixture.tmux(['send-keys', '-t', shell.pane, 'Escape']);
-        await fixture.waitForCapture(
-          (screen) => !screen.includes('effective scoped bindings') && /1\s+Agents/.test(screen),
-          shell.pane
-        );
-        fixture.tmux(['send-keys', '-t', shell.pane, '0']);
-        await fixture.waitForCapture(
-          (screen) => screen.includes('effective scoped bindings'),
-          shell.pane
-        );
-        fixture.tmux(['send-keys', '-t', shell.pane, 'Escape']);
-        await fixture.waitForCapture(
-          (screen) => !screen.includes('effective scoped bindings') && /1\s+Agents/.test(screen),
-          shell.pane
-        );
-        fixture.tmux(['send-keys', '-t', shell.pane, 'q']);
-        await fixture.waitForCapture(
-          (screen) => screen.includes('MIGRATION_BOARD_EXIT=0'),
-          shell.pane
-        );
-        expect(fs.existsSync(nextLease)).toBe(false);
-        expect(fs.readFileSync(config)).toEqual(adoptedConfig);
-        await assertJobsUnchanged();
-        expect(fs.existsSync(path.join(fixture.globalDir, 'squad'))).toBe(false);
-      });
-    }
-  );
+      } catch (error) {
+        throw new Error(`${String(error)}\n${fixture.capture(24, shell.pane)}`, { cause: error });
+      }
+      fixture.tmux(['send-keys', '-t', shell.pane, 'Escape']);
+      await fixture.waitForCapture(
+        (screen) => !screen.includes('effective scoped bindings') && /1\s+Agents/.test(screen),
+        shell.pane
+      );
+      fixture.tmux(['send-keys', '-t', shell.pane, '0']);
+      await fixture.waitForCapture(
+        (screen) => screen.includes('effective scoped bindings'),
+        shell.pane
+      );
+      fixture.tmux(['send-keys', '-t', shell.pane, 'Escape']);
+      await fixture.waitForCapture(
+        (screen) => !screen.includes('effective scoped bindings') && /1\s+Agents/.test(screen),
+        shell.pane
+      );
+      fixture.tmux(['send-keys', '-t', shell.pane, 'q']);
+      await fixture.waitForCapture((screen) => screen.includes('REFRESH_BOARD_EXIT=0'), shell.pane);
+      expect(fs.readFileSync(config)).toEqual(adoptedConfig);
+    });
+  });
 
   it('delivers an admitted scheduled slot to its peer once across exact replays', async () => {
     await withE2EFixture(

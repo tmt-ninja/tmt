@@ -39,9 +39,4 @@ fn the_hint_takes_a_free_notice_line_once_and_never_replaces_another_notice() {
     app.set_notice(Some("Reloaded.".into()), false);
     app.wheel_up_escapes();
     assert_eq!(app.notice.as_deref(), Some("Reloaded."));
-
-    let mut app = crate::board::app::workspace::tests::board();
-    app.migration_notice = Some("Retired binding requires migration.".into());
-    app.wheel_up_escapes();
-    assert_eq!(app.notice, None);
 }

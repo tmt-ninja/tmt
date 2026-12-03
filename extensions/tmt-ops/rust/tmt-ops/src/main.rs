@@ -35,8 +35,8 @@ mod management;
 mod me;
 mod member_actions;
 mod membership;
-mod migration;
 mod observe;
+mod paths;
 mod plan_fields;
 mod playbook;
 mod provider;
@@ -958,8 +958,7 @@ fn run(
             Err(error) => return Ok(checklist_command::finish(Err(error))),
         };
         let core = Core::discover()?;
-        let config = Config::load(&core)?;
-        return Ok(checklist_command::run(&core, &config, invocation));
+        return Ok(checklist_command::run(&core, invocation));
     }
     let core = Core::discover()?;
     let text = |name: &str| matches.get_one::<String>(name).map(String::as_str);
