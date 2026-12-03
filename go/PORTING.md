@@ -3306,7 +3306,12 @@ remove or keep (lead final gap review).
   check. The first former-only move uses new-then-former install locks and
   publishes even at the same version. It preserves the former namespace
   except for creating an absent mode-0600 lock, as native does.
-  Already-moved prefixes and other products remain open.
+  The merged direct Ops command verifies the local archive and CLI minimum
+  before opening the prefix. It uses the existing extension release stage
+  and the local stable/alpha pin plan. The private
+  `TestOfflineOpsActivationMatchesNative` pair checks new and replay reports,
+  pin/unpin and receipts, missing-link repair, and refusals.
+  Already-moved CLI prefixes, Remote, Colab and Digest remain open.
 - [ ] `CLI-48e`. Guided setup without a provider operand. Port native
   `setup_command/guided.rs` provider and official extension selection and
   the single consented application. Explicit setup and `--status` are shipped.

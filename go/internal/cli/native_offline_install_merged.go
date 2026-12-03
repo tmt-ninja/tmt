@@ -17,7 +17,8 @@ import (
 )
 
 func runNativeOfflineInstall(ctx context.Context, inv invocation, stdout, stderr io.Writer) int {
-	if product := inv.options["product"]; product != "" && product != "cli" {
+	product := inv.options["product"]
+	if product != "" && product != "cli" && product != "ops" {
 		return publish(stdout, stderr, bindingFailure("NOT_PORTED", "Offline installation for product '"+product+"' is not yet ported.", 2), inv.json)
 	}
 	raw := inv.options["channel"]
@@ -37,8 +38,17 @@ func runNativeOfflineInstall(ctx context.Context, inv invocation, stdout, stderr
 	}
 	ctx, stop := interrupt.NotifyTermination(ctx)
 	defer stop()
-	report, err := install.InstallOfflineCLI(ctx, inv.options["archive"], inv.options["manifest"],
-		inv.options["prefix"], target, channel, inv.has("pin"), inv.has("unpin"))
+	binary := "tmt"
+	var report install.OfflineCLIInstallation
+	var err error
+	if product == "ops" {
+		binary = "tmt-ops"
+		report, err = install.InstallOfflineOps(ctx, inv.options["archive"], inv.options["manifest"],
+			inv.options["prefix"], target, Version, channel, inv.has("pin"), inv.has("unpin"))
+	} else {
+		report, err = install.InstallOfflineCLI(ctx, inv.options["archive"], inv.options["manifest"],
+			inv.options["prefix"], target, channel, inv.has("pin"), inv.has("unpin"))
+	}
 	if err != nil {
 		message, status := err.Error(), 1
 		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
@@ -52,7 +62,7 @@ func runNativeOfflineInstall(ctx context.Context, inv invocation, stdout, stderr
 		err = encoder.Encode(report)
 	} else {
 		// Native's human report keeps the requested spelling of the prefix.
-		what := fmt.Sprintf("tmt %s at %s/bin/tmt", report.Version, strings.TrimRight(inv.options["prefix"], "/"))
+		what := fmt.Sprintf("%s %s at %s/bin/%s", binary, report.Version, strings.TrimRight(inv.options["prefix"], "/"), binary)
 		if report.Changed {
 			err = success(stdout, "Installed "+what)
 		} else {

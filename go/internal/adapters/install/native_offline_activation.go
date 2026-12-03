@@ -36,7 +36,7 @@ func InstallOfflineCLI(ctx context.Context, archive, manifest, prefix, target st
 	if err != nil {
 		return report, err
 	}
-	if _, err := planOfflineCLIVersion(nil, candidate.version, channel, pin, unpin); err != nil {
+	if _, err := planOfflineNativeVersion(nil, candidate.version, channel, pin, unpin); err != nil {
 		return report, err
 	}
 	if err := release.CheckNativeGoExecutable(bytes.NewReader(candidate.files["tmt"])); err != nil {
@@ -169,7 +169,7 @@ func activateOfflineCLI(ctx context.Context, requested string, candidate localCL
 			return verifyNativeInstallPayload(dir, receipt, false)
 		}}
 	}
-	next, err := planOfflineCLIVersion(currentState, candidate.version, channel, pin, unpin)
+	next, err := planOfflineNativeVersion(currentState, candidate.version, channel, pin, unpin)
 	if err != nil {
 		return report, err
 	}
@@ -316,9 +316,9 @@ func offlineCLICommandLinks(bin *os.Root, hasCurrent, moving, repair bool) error
 	return nil
 }
 
-// planOfflineCLIVersion is the local stable/alpha branch of native
+// planOfflineNativeVersion is the local stable/alpha branch of native
 // plan_candidate_version. Local archives do not carry PR provenance.
-func planOfflineCLIVersion(current *release.NativeInstalledVersion, candidate string, channel release.NativeChannel,
+func planOfflineNativeVersion(current *release.NativeInstalledVersion, candidate string, channel release.NativeChannel,
 	pin, unpin bool) (release.NativeInstalledVersion, error) {
 	next := release.NativeInstalledVersion{Version: candidate, Channel: channel}
 	if pin && unpin {

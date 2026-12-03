@@ -93,6 +93,7 @@ func TestTrialUpgradePreservesEveryPrivateInstallEntry(t *testing.T) {
 		{[]string{"__native-install", "--handoff-version", "3", "--probe", "--json"}, "NATIVE_INSTALL_TRIAL_REFUSED"},
 		{[]string{"__native-install", "--handoff-version", "3", "--json"}, "NATIVE_INSTALL_TRIAL_REFUSED"},
 		{[]string{"__native-install", "--archive", filepath.Join(world, "missing.tar.gz"), "--manifest", filepath.Join(world, "missing.json"), "--prefix", filepath.Join(world, "offline-absent"), "--channel", "stable", "--json"}, "NATIVE_INSTALL_TRIAL_REFUSED"},
+		{[]string{"__native-install", "--product", "ops", "--archive", filepath.Join(world, "missing.tar.gz"), "--manifest", filepath.Join(world, "missing.json"), "--prefix", filepath.Join(world, "offline-ops-absent"), "--channel", "stable", "--json"}, "NATIVE_INSTALL_TRIAL_REFUSED"},
 		{[]string{"__native-refresh-integrations", "--json"}, "NATIVE_UPGRADE_TRIAL_REFUSED"},
 		{[]string{"__native-refresh-skills", "--managed", "--json"}, "NATIVE_UPGRADE_TRIAL_REFUSED"},
 		{[]string{"__native-refresh-skills", "--json"}, "NATIVE_UPGRADE_TRIAL_REFUSED"},

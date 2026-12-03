@@ -37,11 +37,11 @@ func TestOfflineCLIActivationMatchesNative(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	baseArchive, baseManifest := offlineActivationArchive(t, world, "private-cli", target, "1.2.3", executable, "notice")
-	otherArchive, otherManifest := offlineActivationArchive(t, world, "altered-cli", target, "1.2.3", executable, "different")
-	oldArchive, oldManifest := offlineActivationArchive(t, world, "old-cli", target, "1.2.2", executable, "old")
-	newArchive, newManifest := offlineActivationArchive(t, world, "next-cli", target, "1.2.4", executable, "next")
-	nonGoArchive, nonGoManifest := offlineActivationArchive(t, world, "opaque-cli", target, "1.2.3", []byte("not Go TMT"), "notice")
+	baseArchive, baseManifest := offlineActivationArchive(t, world, "private-cli", target, "1.2.3", "tmt-cli", "tmt", executable, "notice")
+	otherArchive, otherManifest := offlineActivationArchive(t, world, "altered-cli", target, "1.2.3", "tmt-cli", "tmt", executable, "different")
+	oldArchive, oldManifest := offlineActivationArchive(t, world, "old-cli", target, "1.2.2", "tmt-cli", "tmt", executable, "old")
+	newArchive, newManifest := offlineActivationArchive(t, world, "next-cli", target, "1.2.4", "tmt-cli", "tmt", executable, "next")
+	nonGoArchive, nonGoManifest := offlineActivationArchive(t, world, "opaque-cli", target, "1.2.3", "tmt-cli", "tmt", []byte("not Go TMT"), "notice")
 	refusedPrefix := filepath.Join(world, "refused")
 	if _, err := InstallOfflineCLI(t.Context(), nonGoArchive, nonGoManifest, refusedPrefix, target, release.NativeStable, false, false); err == nil ||
 		!strings.Contains(err.Error(), "does not contain the TMT Go executable") {
@@ -319,22 +319,24 @@ func TestOfflineCLIActivationMatchesNative(t *testing.T) {
 	}
 }
 
-func offlineActivationArchive(t *testing.T, dir, stem, target, version string, executable []byte, notice string) (string, string) {
+func offlineActivationArchive(t *testing.T, dir, stem, target, version, packageName, binary string,
+	executable []byte, notice string, extra ...extensionArchiveTestEntry) (string, string) {
 	t.Helper()
 	name := stem + ".tar.gz"
 	entries := []extensionArchiveTestEntry{
-		{name: "tmt", body: string(executable), mode: 0755},
+		{name: binary, body: string(executable), mode: 0755},
 		{name: "LICENSE", body: "fixture license", mode: 0644},
 		{name: "NATIVE-INSTALL.md", body: "fixture guidance", mode: 0644},
 		{name: "THIRD-PARTY-NOTICES.txt", body: notice, mode: 0644},
 	}
+	entries = append(entries, extra...)
 	compressed := writeExtensionArchiveFixture(t, stem, entries)
 	assets := make([]map[string]string, 0, len(entries))
 	for _, entry := range entries {
 		assets = append(assets, map[string]string{"path": entry.name})
 	}
 	manifestBody, err := json.Marshal(map[string]any{
-		"releases": []map[string]any{{"app_name": "tmt-cli", "app_version": version, "artifacts": []string{name}}},
+		"releases": []map[string]any{{"app_name": packageName, "app_version": version, "artifacts": []string{name}}},
 		"artifacts": map[string]any{name: map[string]any{
 			"kind": "executable-zip", "name": name, "target_triples": []string{target}, "assets": assets,
 			"checksums": map[string]string{"sha256": fmt.Sprintf("%x", sha256.Sum256(compressed))},
