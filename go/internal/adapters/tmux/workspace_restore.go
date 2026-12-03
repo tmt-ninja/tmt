@@ -67,11 +67,16 @@ func (c Client) BeginWorkspaceRestore(ctx context.Context, socket string) (*Work
 	}
 	raw, err := c.run(ctx, socket, 1024, nil, "display-message", "-p", fields("socket_path", "pid", "start_time"))
 	if err != nil {
-		if staleRestoreSocket(ctx, socket, err) {
+		var exit *commandExit
+		if !errors.As(err, &exit) {
+			return nil, err
+		}
+		permission := socketPermissionDenied(exit.diagnostic)
+		if !permission && staleRestoreSocket(ctx, socket) {
 			host.stale = true
 			return host, nil
 		}
-		return nil, err
+		return nil, &workspaceSocketExit{cause: exit, permission: permission}
 	}
 	row, ok := decodeRow(strings.TrimSuffix(raw, "\n"), 3)
 	if !ok || host.pinServer(ctx, row) != nil {
@@ -607,14 +612,29 @@ func (h *WorkspaceRestoreHost) liveProcess(ctx context.Context, pid int) (runtim
 	return observed.Incarnation, nil
 }
 
-// staleRestoreSocket is native workspace_restore_layout's stale branch: the
-// live inspection failed as a tmux exit that is not a socket permission
-// denial, the path is still a socket, and a connect is refused.
-func staleRestoreSocket(ctx context.Context, socket string, err error) bool {
-	var exit *commandExit
-	if !errors.As(err, &exit) || socketPermissionDenied(exit.diagnostic) {
-		return false
+// workspaceSocketExit renders the native summary for a failed live restore
+// inspection while retaining the tmux diagnostic in its cause.
+type workspaceSocketExit struct {
+	cause      *commandExit
+	permission bool
+}
+
+func (e *workspaceSocketExit) Error() string {
+	message := "Could not execute tmux operation"
+	if e.permission {
+		message = "Could not access the tmux socket"
 	}
+	if status := e.cause.status; status >= 1 && status <= 255 {
+		return fmt.Sprintf("%s (tmux exit %d).", message, status)
+	}
+	return message + "."
+}
+
+func (e *workspaceSocketExit) Unwrap() error { return e.cause }
+
+// Once a non-permission tmux exit is established, only a connection
+// refusal on an existing socket admits the stale-socket branch.
+func staleRestoreSocket(ctx context.Context, socket string) bool {
 	info, statErr := os.Lstat(socket)
 	if statErr != nil || info.Mode()&os.ModeSocket == 0 {
 		return false

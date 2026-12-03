@@ -2627,15 +2627,15 @@ remove or keep (lead final gap review).
   `__hook claude --worker`; native's worker also exits 1 there on macOS
   ("lifecycle context unavailable"), likely a missing worker env in the
   fixture, not yet traced.
-  - [ ] Open (owner to be assigned by the lead): tmux failure text. Go
-    renders a failed tmux call as the raw diagnostic ("tmux display-message
-    exited with status 1: error connecting to ... (Permission denied)"), while
-    native tmux/mod.rs:100-115 (TmuxError::command) renders "Could not access
-    the tmux socket (tmux exit 1)" for a socket permission denial and "Could
-    not execute tmux operation (tmux exit N)" otherwise, and workspace restore
-    then appends ". Full report: <path>". Seen in
-    `TestWorkspaceRestoreNeverTakesALiveOrUnprovenSocketAsStale`, which
-    compares only exit status and error code.
+  - [x] Tmux restore failure text. At live socket inspection,
+    `BeginWorkspaceRestore` retains the command cause and displays native's
+    socket permission or ordinary tmux exit summary. `runWorkspaceRestore`
+    appends the native Full report suffix only after the failed report is
+    written. The private Go/Rust cases in
+    `TestWorkspaceRestoreNeverTakesALiveOrUnprovenSocketAsStale` pin the
+    permission and datagram JSON, human text, saved failure and unchanged
+    socket inode. The regular-file case still takes Go's pre-tmux type refusal
+    and compares status, code and inode.
   - [ ] Open (owner to be assigned by the lead): `tmux/command_directory.go:14` wraps `pane_current_path` in the escaping `fields()` chain, while native `tmux/evidence.rs:35` `endpoint_format` reads it raw.
   - [ ] Divergence for the final gap review: Go's restore guard (`tmux/workspace_restore.go` `guardAt`) is stricter than native `guard`; besides the server it observes the target pane's process and adds `pane_id`, `pane_pid` and `window_id` to the `if-shell` condition, where native checks only the server `pid` and `start_time` (plus the caller's extra conditions).
   - [ ] Divergence for the final gap review, fixing a native latent race (#7162): restore's cwd check (`adapters/workspace/restore.go` `settleDirectory`) re-reads, until the restore deadline, only while the pane reports the tmux server's own cwd, because split-window and new-window return before the pane's chdir; native `verify_cwd` reads once.

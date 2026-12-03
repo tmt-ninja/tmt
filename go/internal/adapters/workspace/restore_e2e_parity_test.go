@@ -1485,7 +1485,9 @@ func TestWorkspaceRestoreNeverTakesALiveOrUnprovenSocketAsStale(t *testing.T) {
 				var body struct {
 					Error struct{ Code, Message string }
 				}
-				res := w.runJSON(restoreRun{outside: true, locale: "C"}, &body, "workspace", "restore", "--layout-only", "--socket", socket)
+				opts := restoreRun{outside: true, locale: "C"}
+				args := []string{"workspace", "restore", "--layout-only", "--socket", socket}
+				res := w.runJSON(opts, &body, args...)
 				after, err := os.Lstat(socket)
 				if err != nil || !os.SameFile(before, after) {
 					t.Fatalf("socket inode replaced: %v", err)
@@ -1501,8 +1503,42 @@ func TestWorkspaceRestoreNeverTakesALiveOrUnprovenSocketAsStale(t *testing.T) {
 				if res.ExitCode == 0 || body.Error.Code == "" {
 					t.Fatalf("restore over %s = %d %s %s", row, res.ExitCode, res.Stdout, res.Stderr)
 				}
+				outcome := fmt.Sprintf("%d %s", res.ExitCode, body.Error.Code)
+				if row == "permission" || row == "datagram" {
+					summary := "Could not execute tmux operation (tmux exit 1)"
+					if row == "permission" {
+						summary = "Could not access the tmux socket (tmux exit 1)"
+					}
+					base := "Could not restore workspace layout: " + summary
+					reportPath := filepath.Join(w.globalDir, "restore-last.json")
+					message := base + ". Full report: " + reportPath
+					if res.ExitCode != 1 || body.Error.Code != "WORKSPACE_RESTORE_UNAVAILABLE" ||
+						body.Error.Message != message || len(res.Stderr) != 0 {
+						t.Fatalf("restore over %s = %d %s %s, want %q", row, res.ExitCode, res.Stdout, res.Stderr, message)
+					}
+					var report struct {
+						Version int
+						Status  string
+						Error   struct{ Code, Message string }
+					}
+					data, err := os.ReadFile(reportPath)
+					if err != nil || json.Unmarshal(data, &report) != nil || report.Version != 1 ||
+						report.Status != "failed" || report.Error.Code != body.Error.Code || report.Error.Message != base+"." {
+						t.Fatalf("saved failure report = %q (%v)", data, err)
+					}
+					human := w.run(opts, args...)
+					if human.ExitCode != 1 || len(human.Stdout) != 0 || !strings.Contains(string(human.Stderr), message) {
+						t.Fatalf("human restore over %s = %d %q %q", row, human.ExitCode, human.Stdout, human.Stderr)
+					}
+					humanText := strings.ReplaceAll(string(human.Stderr), reportPath, "<report>")
+					outcome += "\n" + strings.ReplaceAll(body.Error.Message, reportPath, "<report>") + "\n" + humanText
+					after, err := os.Lstat(socket)
+					if err != nil || !os.SameFile(before, after) {
+						t.Fatalf("human restore replaced socket inode: %v", err)
+					}
+				}
 				t.Logf("%s %s: %d %s %s", w.rt.name, row, res.ExitCode, body.Error.Code, body.Error.Message)
-				results[row] = append(results[row], fmt.Sprintf("%d %s", res.ExitCode, body.Error.Code))
+				results[row] = append(results[row], outcome)
 			})
 		})
 	}

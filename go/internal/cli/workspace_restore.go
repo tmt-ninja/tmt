@@ -194,7 +194,7 @@ func (app application) runWorkspaceRestore(ctx context.Context, root home.Root, 
 			"version": 1, "status": "failed",
 			"error": map[string]string{"code": failure.Code, "message": failure.Message},
 		}); writeErr == nil {
-			failure.Message += " (report: " + path + ")"
+			failure.Message = strings.TrimRight(failure.Message, ".") + ". Full report: " + path
 		}
 		return failure
 	}
