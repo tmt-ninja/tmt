@@ -6328,14 +6328,17 @@ describe('large board responsiveness', () => {
           const top = rows.findIndex((row) => row.includes('┌ Actions '));
           if (top < 0) return undefined;
           const left = rows[top]!.indexOf('┌ Actions ');
-          for (const row of rows.slice(top + 1)) {
+          for (let index = top + 1; index < rows.length; index++) {
+            const row = rows[index]!;
             if (row.startsWith('└', left)) break;
             const selected = row.slice(left).match(/^│[^│›]*›\s*([^│]+)│/);
-            if (selected) return selected[1]!.trim();
+            if (selected) {
+              return { offset: index - top, text: selected[0], label: selected[1]!.trim() };
+            }
           }
           return undefined;
         };
-        // Let the selected Action row prove each Down was processed.
+        // Distinct Actions rows can have the same label.
         let selected = await vi.waitFor(
           () => {
             const frame = screen();
@@ -6345,7 +6348,7 @@ describe('large board responsiveness', () => {
           },
           { timeout: 5_000, interval: 25 }
         );
-        for (let presses = 0; !/^Checklist(?:\s|$)/.test(selected ?? ''); presses++) {
+        for (let presses = 0; !/^Checklist(?:\s|$)/.test(selected?.label ?? ''); presses++) {
           expect(
             presses,
             `Checklist not selected after 60 Down presses:\n${screen()}`
@@ -6354,9 +6357,10 @@ describe('large board responsiveness', () => {
           tmux(['send-keys', '-t', pane, 'Down']);
           selected = await vi.waitFor(
             () => {
-              const after = selectedAction(screen());
-              expect(after).toBeTruthy();
-              expect(after).not.toBe(before);
+              const frame = screen();
+              const after = selectedAction(frame);
+              expect(after, frame).toBeTruthy();
+              expect(after, frame).not.toEqual(before);
               return after;
             },
             { timeout: 5_000, interval: 25 }
