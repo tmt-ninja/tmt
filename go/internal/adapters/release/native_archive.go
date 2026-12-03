@@ -455,23 +455,28 @@ func decodeNativeCLIArchive(metadata NativeUpgradeMetadata, compressed []byte) (
 	if err != nil {
 		return nil, err
 	}
-	return decodeNativeCLIEntries(metadata.ArchiveName, assets, compressed)
+	return decodeNativeCLIEntries(metadata.ArchiveName, assets, compressed, nil)
 }
 
 // DecodeOfflineNativeCLIArchive verifies the declared CLI inventory and checksum
 // before decoding its entries. The caller owns bounded reads and manifest selection.
-func DecodeOfflineNativeCLIArchive(name, digest string, manifest, compressed []byte) (map[string][]byte, error) {
+func DecodeOfflineNativeCLIArchive(name, digest string, manifest, compressed []byte) (files map[string][]byte, executable map[string]bool, err error) {
 	assets, err := nativeArchiveInventory(manifest, name)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if fmt.Sprintf("%x", sha256.Sum256(compressed)) != digest {
-		return nil, errors.New("Native archive checksum mismatch.")
+		return nil, nil, errors.New("Native archive checksum mismatch.")
 	}
-	return decodeNativeCLIEntries(name, assets, compressed)
+	executable = make(map[string]bool)
+	files, err = decodeNativeCLIEntries(name, assets, compressed, executable)
+	if err != nil {
+		return nil, nil, err
+	}
+	return files, executable, nil
 }
 
-func decodeNativeCLIEntries(archiveName string, assets []string, compressed []byte) (map[string][]byte, error) {
+func decodeNativeCLIEntries(archiveName string, assets []string, compressed []byte, executable map[string]bool) (map[string][]byte, error) {
 	root, ok := strings.CutSuffix(archiveName, ".tar.gz")
 	if !ok || root == "" {
 		return nil, errors.New("Invalid native archive filename.")
@@ -505,6 +510,9 @@ func decodeNativeCLIEntries(archiveName string, assets []string, compressed []by
 			return err
 		}
 		files[name] = body
+		if executable != nil && header.Mode&0111 != 0 {
+			executable[name] = true
+		}
 		return nil
 	})
 	if err != nil {

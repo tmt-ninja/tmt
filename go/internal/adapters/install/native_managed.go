@@ -284,6 +284,14 @@ func (r nativeInstallReceipt) state() (release.NativeInstalledVersion, error) {
 	if pin != nil {
 		state.PinnedVersion = *pin
 	}
+	var local string
+	if err := json.Unmarshal(r.Source, &local); err == nil && local == "local-archive" && flavor.NativeCompatible {
+		if admitExtensionChannel(state.Version, state.Channel) != nil ||
+			state.PinnedVersion != "" && state.PinnedVersion != state.Version {
+			return state, errors.New("Installed version, channel and pin disagree.")
+		}
+		return state, nil
+	}
 	return state, state.Validate()
 }
 
@@ -314,12 +322,19 @@ func readNativeInstallReceipt(directory *os.File, prefix, id string) (nativeInst
 		return receipt, errors.New("Native receipt ownership does not match its installation.")
 	}
 	target, ok := release.NativeTarget(runtime.GOOS, runtime.GOARCH)
-	if !ok || target != receipt.Target || receipt.Archive != "tmt-cli-"+target+".tar.gz" || !nativeInstallDigest(receipt.ArchiveSHA256) {
+	if !ok || target != receipt.Target || !nativeInstallDigest(receipt.ArchiveSHA256) {
 		return receipt, errors.New("Native receipt digest or target metadata is invalid.")
 	}
 	var local string
 	if err := json.Unmarshal(receipt.Source, &local); err == nil && local == "local-archive" {
+		if !validExtensionArchiveName(receipt.Archive) ||
+			!flavor.NativeCompatible && receipt.Archive != "tmt-cli-"+target+".tar.gz" {
+			return receipt, errors.New("Native receipt digest or target metadata is invalid.")
+		}
 		return receipt, nil
+	}
+	if receipt.Archive != "tmt-cli-"+target+".tar.gz" {
+		return receipt, errors.New("Native receipt digest or target metadata is invalid.")
 	}
 	var source nativeInstallSource
 	if err := json.Unmarshal(receipt.Source, &source, json.RejectUnknownMembers(true)); err != nil ||

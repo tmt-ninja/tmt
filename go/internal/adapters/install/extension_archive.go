@@ -43,6 +43,7 @@ type extensionArchiveInventory struct {
 type localCLIArchive struct {
 	name, target, version, digest string
 	files                         map[string][]byte
+	executable                    map[string]bool
 }
 
 // verifyLocalCLIArchive mirrors acquire_product for the CLI. The artifact's
@@ -64,11 +65,11 @@ func verifyLocalCLIArchive(manifest, archive, target string) (localCLIArchive, e
 	if err != nil {
 		return localCLIArchive{}, err
 	}
-	files, err := release.DecodeOfflineNativeCLIArchive(name, digest, metadata, compressed)
+	files, executable, err := release.DecodeOfflineNativeCLIArchive(name, digest, metadata, compressed)
 	if err != nil {
 		return localCLIArchive{}, err
 	}
-	return localCLIArchive{name: name, target: target, version: version, digest: digest, files: files}, nil
+	return localCLIArchive{name: name, target: target, version: version, digest: digest, files: files, executable: executable}, nil
 }
 
 // verifyLocalExtensionArchive maps native_install/artifact.rs::acquire_product.

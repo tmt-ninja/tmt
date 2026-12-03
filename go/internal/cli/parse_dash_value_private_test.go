@@ -361,8 +361,8 @@ func TestOptionValueStartingWithDashMatchesNative(t *testing.T) {
 		"unported hook worker": "status=2 error: Command '__hook --worker' is not yet ported",
 	}
 	if flavor.NativeCompatible {
-		goOnlyCases["unported native install"] = []string{"__native-install", "--archive", "a", "--manifest", "m", "--prefix", "p", "--channel", "stable"}
-		goOnly["unported native install"] = "status=2 error: Command '__native-install' without --handoff-version is not yet ported"
+		goOnlyCases["unported native install"] = []string{"__native-install", "--product", "ops", "--archive", "a", "--manifest", "m", "--prefix", "p", "--channel", "stable"}
+		goOnly["unported native install"] = "status=2 error: Offline installation for product 'ops' is not yet ported"
 	}
 	results := map[string]map[string]string{}
 	for _, rt := range runtimes {

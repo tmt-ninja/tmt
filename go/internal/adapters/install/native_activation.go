@@ -241,10 +241,18 @@ func verifyNativeReleaseDirectory(parent *os.Root, path, id string, verify func(
 func publishNativePayload(ctx context.Context, root *os.Root, directory *os.File, current NativeInstallation,
 	next release.NativeInstalledVersion, evidence release.NativeReleaseEvidence, files map[string][]byte,
 	observe func(release.NativeProgress), confirm, finalize func() error, retention nativeReleaseRetention) (NativeActivation, error) {
+	return publishNativePayloadWithReceipt(ctx, root, directory, next, files, nil, func(id string) (nativeInstallReceipt, error) {
+		return stagedNativeReceipt(current, next, id, evidence)
+	}, observe, confirm, finalize, retention)
+}
+
+func publishNativePayloadWithReceipt(ctx context.Context, root *os.Root, directory *os.File, next release.NativeInstalledVersion,
+	files map[string][]byte, executableFiles map[string]bool, makeReceipt func(string) (nativeInstallReceipt, error),
+	observe func(release.NativeProgress), confirm, finalize func() error, retention nativeReleaseRetention) (NativeActivation, error) {
 	var receipt nativeInstallReceipt
 	write := func(stage *os.Root, id string) error {
 		var err error
-		receipt, err = stagedNativeReceipt(current, next, id, evidence)
+		receipt, err = makeReceipt(id)
 		if err != nil {
 			return err
 		}
@@ -259,6 +267,9 @@ func publishNativePayload(ctx context.Context, root *os.Root, directory *os.File
 			case "tmt-driver-herdr":
 				mode = 0755
 			case "LICENSE", "NATIVE-INSTALL.md", "THIRD-PARTY-NOTICES.txt":
+				if executableFiles[name] {
+					mode = 0755
+				}
 			default:
 				return errors.New("Unknown staged native release file.")
 			}

@@ -3299,6 +3299,11 @@ remove or keep (lead final gap review).
   and `--extern tmt_core` rlibs. Set `TMT_GO_OFFLINE_CLI_ORACLE` to the
   resulting binary. The peer aborts at native's first post-acquisition
   checkpoint and verifies that no installation prefix was created.
+  The current-layout writer deliberately checks Go executable identity before
+  opening the prefix. This is stricter than native: an offline archive whose
+  executable is a Rust build cannot be installed by tmt-go's
+  `__native-install`. Final gap review will decide whether to retain this
+  check. Former-layout CLI activation and other products are separate slices.
 - [ ] `CLI-48e`. Guided setup without a provider operand. Port native
   `setup_command/guided.rs` provider and official extension selection and
   the single consented application. Explicit setup and `--status` are shipped.

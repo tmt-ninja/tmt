@@ -59,9 +59,7 @@ func (app application) runNativeHandoff(ctx context.Context, inv invocation, std
 		return publish(stdout, stderr, bindingFailure("NATIVE_INSTALL_TRIAL_REFUSED", install.ErrTrialInstallation.Error(), 1), inv.json)
 	}
 	if !inv.has("handoff-version") {
-		// NOT PORTED: native's direct offline installation (--archive,
-		// --manifest, --prefix, --channel); only the installer handoff is.
-		return publish(stdout, stderr, bindingFailure("NOT_PORTED", "Command '__native-install' without --handoff-version is not yet ported.", 2), inv.json)
+		return runNativeOfflineInstall(ctx, inv, stdout, stderr)
 	}
 	if inv.options["handoff-version"] != strconv.Itoa(install.NativeHandoffVersion) {
 		return publish(stdout, stderr, bindingFailure("USAGE_ERROR", "Unsupported native installer handoff.", 1), inv.json)
