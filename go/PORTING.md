@@ -3343,8 +3343,13 @@ remove or keep (lead final gap review).
   plan, using only the bounded module state. The private
   `TestGuidedSetupClaudeAllowanceMatchesNative` pair checks the native
   preview row or blocked notice across consent and module states, and
-  asserts exact Go steps and unchanged fixture bytes. Skills, extension
-  selection, command presentation, consent and application remain open.
+  asserts exact Go steps and unchanged fixture bytes. Bundled Core skill
+  planning admits present and config-only providers, deduplicates exact
+  skill roots in detection order, and inspects the catalog's leaf links
+  without reading their targets. `TestGuidedSetupCoreSkillsMatchNative`
+  pairs missing, current, prior-installation and occupied entries across
+  shared and provider-specific roots. Owned skills, extension selection,
+  command presentation, consent and application remain open.
 - [ ] `CLI-48f`. Managed Pi and Herdr refresh. Port skill_refresh_command's
   existing-owned-only Pi bridge and Herdr managed back-key refreshes into
   the worker report. Use the existing explicit installation owners and fake

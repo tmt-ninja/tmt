@@ -9,10 +9,11 @@ import (
 )
 
 type GuidedSetupHooks struct {
-	Files     []SetupPlan
-	PerLaunch []GuidedSetupLaunch
-	Kept      []GuidedSetupKept
-	Allowance *GuidedSetupAllowance
+	CoreSkills []GuidedCoreSkill
+	Files      []SetupPlan
+	PerLaunch  []GuidedSetupLaunch
+	Kept       []GuidedSetupKept
+	Allowance  *GuidedSetupAllowance
 }
 
 type GuidedSetupLaunch struct {
@@ -39,8 +40,8 @@ const (
 	GuidedAllowanceBlocked GuidedAllowanceStep = "blocked"
 )
 
-// PlanGuidedSetupHooks freezes file hooks, per-launch choices and the Claude
-// allowance step from one provider and environment snapshot.
+// PlanGuidedSetupHooks freezes the Core skill targets, file hooks, per-launch
+// choices and Claude allowance step from one provider and environment snapshot.
 func PlanGuidedSetupHooks(root home.Root, userHome, cwd string, path []string,
 	getenv func(string) string, requested *bool) (GuidedSetupHooks, error) {
 	var result GuidedSetupHooks
@@ -56,6 +57,10 @@ func PlanGuidedSetupHooks(root home.Root, userHome, cwd string, path []string,
 	sortSetupLaunchChoices(record.PerLaunch)
 	providers, _ := providerGuidanceTargets(userHome, cwd, getenv)
 	detections := detectGuidedSetupProviders(providers, cwd, path)
+	result.CoreSkills, err = planGuidedCoreSkills(absoluteFrom(cwd, root.Dir), providers, detections)
+	if err != nil {
+		return GuidedSetupHooks{}, err
+	}
 	for i, detection := range detections {
 		if detection.State != GuidedSetupProviderPresent {
 			continue
