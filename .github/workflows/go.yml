@@ -53,6 +53,8 @@ jobs:
         run: |
           if [ "$RUNNER_OS" = Linux ]; then sudo apt-get install -y tmux >/dev/null; else brew install tmux >/dev/null; fi
           tmux -V
+          # Pty capacity: macOS ENXIO in workspace restore (12-04).
+          if [ "$RUNNER_OS" = macOS ]; then sysctl kern.tty.ptmx_max; ls /dev/ttys* | wc -l; fi
       - name: build
         run: |
           start=$(date +%s)
