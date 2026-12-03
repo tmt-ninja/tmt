@@ -1085,7 +1085,7 @@ mod board {
         select(&mut app, &member, 1);
         let hints = crate::board::view::footer::agents_hints;
         let connecting =
-            Some("t New terminal  z Full screen  x Close  ctrl-g Back to list  ? Help");
+            Some("t New terminal  z Full screen  e rename  x Close  ctrl-g Back to list  ? Help");
         assert_eq!(hints(&app, 200).as_deref(), connecting);
 
         assert!(app.terminal_sync());
@@ -1094,7 +1094,9 @@ mod board {
         assert!(app.apply_terminal(1, StreamEvent::Screen(Arc::new(screen.frame()))));
         assert_eq!(
             hints(&app, 200).as_deref(),
-            Some("t New terminal  ⏎ Type  z Full screen  x Close  ctrl-g Back to list  ? Help")
+            Some(
+                "t New terminal  ⏎ Type  z Full screen  e rename  x Close  ctrl-g Back to list  ? Help"
+            )
         );
 
         assert!(app.apply_terminal(1, StreamEvent::Connecting { attempt: 2 }));
