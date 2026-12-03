@@ -922,3 +922,71 @@ fn keyboard_walk_the_terminal_picker_stops_at_both_ends_and_esc_keeps_the_query(
         assert_eq!(app.input.as_ref().unwrap().text.as_str(), "@docs");
     }
 }
+
+/// HOME oracle scenes (#7189): the open picker with two member terminals, and a sent message
+/// naming a live and an ended terminal.
+pub(in crate::board) const TERMINAL_SCENES: &[&str] =
+    &["talk-terminal-mention-menu", "talk-terminal-mention-sent"];
+
+pub(in crate::board) fn terminal_scene(
+    scene: &str,
+    look: crate::look::Look,
+    width: u16,
+    height: u16,
+) -> App {
+    use crate::board::app::workspace::tests::{MEMBER, board};
+    use crate::board::member_terminals::{Completed, List, Listed};
+    let mut app = board();
+    app.view.as_mut().unwrap().look = look;
+    app.references = crate::board::inventory::Inventory::from_listed(&Ok(serde_json::json!({
+        "identities": [{"id": MEMBER, "name": "worker", "canonicalName": "worker"}]
+    })));
+    let listed = |id: &str, name: Option<&str>, busy: bool| Listed {
+        id: id.into(),
+        socket: format!("/nonexistent/{id}.sock").into(),
+        busy,
+        created_ms: 0,
+        shell: Some("zsh".into()),
+        program: busy.then(|| "cargo".into()),
+        name: name.map(Into::into),
+    };
+    app.terminals.finished(
+        Completed::Listed(vec![(
+            MEMBER.into(),
+            List::Terminals(vec![
+                listed(BUILD, Some("Build"), false),
+                listed(SECOND, None, true),
+            ]),
+        )]),
+        0,
+    );
+    app.sync_terminal_links();
+    if scene == "talk-terminal-mention-menu" {
+        app.ask(
+            String::new(),
+            Compose::Talk {
+                to: "worker".into(),
+            },
+            "product".into(),
+        );
+        app.paste("read @wor");
+    } else {
+        app.view.as_mut().unwrap().replies = vec![serde_json::json!({
+            "recipientId": MEMBER, "requestId": "terminal-mention",
+            "response": format!(
+                "Build output is in tmt/terminal/{BUILD}; the old shell tmt/terminal/term_{} ended.",
+                "ab".repeat(16)
+            ),
+        })];
+        app.focus = 1;
+    }
+    let mut terminal =
+        ratatui::Terminal::new(ratatui::backend::TestBackend::new(width, height)).unwrap();
+    terminal
+        .draw(|frame| {
+            crate::board::view::prepare(&mut app, frame.area());
+            crate::board::view::render(frame, &app);
+        })
+        .unwrap();
+    app
+}
