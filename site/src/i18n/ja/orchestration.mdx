@@ -1,6 +1,6 @@
 ---
 source: site/src/chapters/orchestration.mdx
-sourceRevision: baba60b403460048b2788974d2a22a6443e7d8da
+sourceRevision: 0d747fdce8b9c97447922e988eb5fae64ec1d2ef
 title: Orchestration：プラン、メッセージ、ジョブ
 ---
 
@@ -96,4 +96,4 @@ $ tmt tick timer preview
 
 <Mdx.h3 id="in-ops">Ops で使う</Mdx.h3>
 
-端末の Ops ボードで **Activity**（`2`）を開きます。**Rules** にはプランと有効な設定が表示され、経路マトリクスでは送信方針や通信量を確認できます。変更を確定する前に Core のプレビューを確認してください。CLI はスクリプト向けにテキストと `--json` も提供します。
+端末の Ops ボードで **Activity**（`2`）を開きます。**Who can talk to whom** のセルを選ぶと、説明パネルに送信状態、この時間帯の件数と上限、受信側のバッチが表示されます。`[` と `]` で下部の **Rules** に切り替え、ルールを選ぶと、誰にいつ適用され、何を設定するかを確認できます。変更を確定する前に Core のプレビューを確認してください。CLI はスクリプト向けにテキストと `--json` も提供します。

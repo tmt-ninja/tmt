@@ -59,9 +59,11 @@ Read the footer and `?` for the keys available on the selected target. Your conf
 
 ### Activity: usage, rules and jobs
 
-Activity has no conversation pane. It stacks usage and allowance, the agent usage table, **Rules** with effective settings, the route matrix and the **Jobs** feed. Narrow terminals may show some sections only when focused. Tab and Shift+Tab move between sections, and the footer lists the focused section's actions.
+Activity puts the usage chart and allowance across the top. Below, **Agents by TOK** is on the left. The right column holds the **Who can talk to whom** matrix, a context panel and the bottom deck. On narrow terminals the areas stack and only the focused area opens. Tab and Shift+Tab move between the chart, agent list, matrix and deck when those areas are visible.
 
-**Rules** and **Traffic** are two views of the route matrix, scoped to a squad or to the leads. Rules shows ordered sender → recipient decisions, and **Why** (`w`) explains where a receiving decision comes from; Traffic counts messages for each pair. New, Edit and Toggle plans show Core's preview before you confirm, and a preview that changed in the meantime is rejected without saving. Jobs offers pause, run and edit for the focused job when you are allowed to change it.
+The matrix shows who can send, who has to wait and who is blocked. The count shows messages this hour. Press `s` in the matrix to switch squads or view Leads. The context panel explains the selected agent’s non-default settings, the selected route’s sending status, count, limit and receiver’s batch, or the selected rule.
+
+Press `[` and `]` to switch the deck between **Rules**, **Jobs** and **Owner**. Review Core’s preview before confirming rule changes. **Jobs** shows scheduled work and lets you pause, run or edit Ops jobs where allowed.
 
 The Digest line shows the global switch as `● on` or `○ off`, with a warning when no tick has run recently. Its `all` row is read-only: change the global switch with `tmt digest global`, or select an agent to set its Digest mode.
 
@@ -124,7 +126,7 @@ For more checklist actions, run `tmt ops squad checklist --help`.
 
 The Agents tree has one **TOK** column. Its **Range** cycles through 5m, 10m, 1h, 3h, 6h, 1d and 7d; **TOK range** in Settings selects the same interval. A recent observed increase makes the figure bold. Input plus output counts cached input once. Missing readings are not zero, and token totals are not prices. Click the **TOK** heading or a figure to switch between tokens and an uncached-input list-price estimate, not a bill.
 
-Activity's **Est. ctx avoided** is an estimate of context input avoided by batching, not measured billed tokens, turns or money saved. Its Day, Week and Month ranges use whole hourly or daily buckets and are separate from the Agents token window. The chart shows used and saved tokens, never dollars. Read coverage alongside any total; `]` shows the list prices behind a dollar estimate.
+Activity’s **Est. ctx avoided** estimates how much context input batching avoided. The chart shows used and estimated saved tokens. **Range** offers 1d, 7d or 30d separately from the Agents token window. Check the coverage alongside the total. In **Agents by TOK**, press `i` to see the list prices behind the estimate.
 
 The browser Digest page adds allowance runway, **Usage share** by model and seat, and usage trends. Runway projects recent readings toward the reset; it is not a guarantee. API-equivalent costs use dated list prices for uncached input, cache reads, cache writes and output. Missing prices stay unavailable and incomplete estimates are labeled as lower bounds. These figures are separate from subscription allowance and your bill. `tmt digest usage report --since 7d --json` reads the report from the command line.
 
