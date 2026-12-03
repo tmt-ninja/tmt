@@ -27,8 +27,8 @@ type setupFilePlan struct {
 	newScope    bool
 }
 
-func prepareSetupFile(provider guidanceProvider, launcher string, removing, keepUsage bool) (setupFilePlan, error) {
-	before, target, err := readSetupSettingsEvidence(provider)
+func prepareSetupFile(provider guidanceProvider, launcher string, removing, keepUsage bool, checkTarget func(string) error) (setupFilePlan, error) {
+	before, target, err := readSetupSettingsForTarget(provider, checkTarget)
 	if err != nil {
 		return setupFilePlan{}, err
 	}

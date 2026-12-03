@@ -81,16 +81,9 @@ func PlanFileSetup(root home.Root, selected string, removing bool, requested *bo
 	if err != nil {
 		return SetupPlan{}, err
 	}
-	var launcher string
-	for _, dir := range strings.Split(invoke.Getenv("PATH"), string(os.PathListSeparator)) {
-		candidate := filepath.Join(absoluteFrom(cwd, dir), flavor.Binary)
-		if invoke.IsExecutable(candidate) {
-			launcher = candidate
-			break
-		}
-	}
-	if launcher == "" {
-		return SetupPlan{}, fmt.Errorf("Put the stable %s launcher on PATH before setup.", flavor.Binary)
+	launcher, err := findSetupLauncher(cwd, strings.Split(invoke.Getenv("PATH"), string(os.PathListSeparator)))
+	if err != nil {
+		return SetupPlan{}, err
 	}
 	userHome, err := invoke.UserHomeDir()
 	if err != nil {
@@ -104,28 +97,6 @@ func PlanFileSetup(root home.Root, selected string, removing bool, requested *bo
 		return SetupPlan{}, err
 	}
 	sortSetupHooks(record.Hooks)
-	explicitUsage, hasChoice := true, requested != nil
-	if hasChoice {
-		explicitUsage = *requested
-	}
-	legacy, optedOut := false, false
-	for _, hook := range record.Hooks {
-		if hook.Driver != provider.agent || hook.Settings != provider.settings {
-			continue
-		}
-		optedOut = optedOut || hook.Usage != nil && !*hook.Usage
-	}
-	if !hasChoice {
-		if i := slices.IndexFunc(record.Hooks, func(h usage.SetupHookConsent) bool {
-			return h.Driver == provider.agent && h.Settings == provider.settings
-		}); i >= 0 {
-			previous := record.Hooks[i]
-			legacy = previous.Usage == nil
-			if !legacy {
-				explicitUsage = *previous.Usage
-			}
-		}
-	}
 	plan := SetupPlan{root: root, launcher: launcher, removing: removing}
 	if selected == "claude" {
 		if err := confirmClaudeSetupPaths(provider.settings); err != nil {
@@ -142,14 +113,51 @@ func PlanFileSetup(root home.Root, selected string, removing bool, requested *bo
 		}
 		plan.allowance, plan.allowanceBefore = &mod, state
 	}
-	file, err := prepareSetupFile(provider, launcher, removing, legacy)
+	return planFileSetupHooks(plan, provider, record.Hooks, requested, nil)
+}
+
+func findSetupLauncher(cwd string, path []string) (string, error) {
+	for _, dir := range path {
+		candidate := filepath.Join(absoluteFrom(cwd, dir), flavor.Binary)
+		if invoke.IsExecutable(candidate) {
+			return candidate, nil
+		}
+	}
+	return "", fmt.Errorf("Put the stable %s launcher on PATH before setup.", flavor.Binary)
+}
+
+func planFileSetupHooks(plan SetupPlan, provider guidanceProvider, hooks []usage.SetupHookConsent,
+	requested *bool, checkTarget func(string) error) (SetupPlan, error) {
+	explicitUsage, hasChoice := true, requested != nil
+	if hasChoice {
+		explicitUsage = *requested
+	}
+	legacy, optedOut := false, false
+	for _, hook := range hooks {
+		if hook.Driver != provider.agent || hook.Settings != provider.settings {
+			continue
+		}
+		optedOut = optedOut || hook.Usage != nil && !*hook.Usage
+	}
+	if !hasChoice {
+		if i := slices.IndexFunc(hooks, func(h usage.SetupHookConsent) bool {
+			return h.Driver == provider.agent && h.Settings == provider.settings
+		}); i >= 0 {
+			previous := hooks[i]
+			legacy = previous.Usage == nil
+			if !legacy {
+				explicitUsage = *previous.Usage
+			}
+		}
+	}
+	file, err := prepareSetupFile(provider, plan.launcher, plan.removing, legacy, checkTarget)
 	if err != nil {
 		return SetupPlan{}, err
 	}
-	file.strictPaths = selected == "claude"
+	file.strictPaths = provider.agent == "claude"
 	plan.file = file
 	plan.usageBefore = file.stopBefore && !optedOut
-	plan.usageAfter = !removing && (legacy && plan.usageBefore || !legacy && explicitUsage)
+	plan.usageAfter = !plan.removing && (legacy && plan.usageBefore || !legacy && explicitUsage)
 	return plan, nil
 }
 
@@ -160,22 +168,29 @@ func PlanPiSetup(root home.Root, removing bool, requested *bool) (SetupPlan, err
 		return SetupPlan{}, err
 	}
 	sortSetupLaunchChoices(record.PerLaunch)
+	plan, _ := planPiSetup(root, record.PerLaunch, removing, requested)
+	return plan, nil
+}
+
+func planPiSetup(root home.Root, choices []usage.SetupLaunchConsent, removing bool, requested *bool) (SetupPlan, *bool) {
 	enabled := true
-	index := slices.IndexFunc(record.PerLaunch, func(entry usage.SetupLaunchConsent) bool {
+	var before *bool
+	index := slices.IndexFunc(choices, func(entry usage.SetupLaunchConsent) bool {
 		return entry.Driver == "pi"
 	})
 	if index >= 0 {
-		enabled = record.PerLaunch[index].Usage
+		enabled = choices[index].Usage
+		before = new(enabled)
 	}
 	if requested != nil {
 		enabled = *requested
 	}
-	changed := index < 0 || record.PerLaunch[index].Usage != enabled
+	changed := before == nil || *before != enabled
 	if removing {
 		changed = index >= 0
 		enabled = false
 	}
-	return SetupPlan{root: root, removing: removing, usageAfter: enabled, perLaunch: true, launchChanged: changed}, nil
+	return SetupPlan{root: root, removing: removing, usageAfter: enabled, perLaunch: true, launchChanged: changed}, before
 }
 
 func (p SetupPlan) Preview() SetupChange {

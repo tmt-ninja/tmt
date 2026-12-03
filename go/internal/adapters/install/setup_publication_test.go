@@ -20,7 +20,7 @@ func TestSetupPublicationBacksUpExactBytesAndRefusesAChangedPlan(t *testing.T) {
 		t.Fatal(err)
 	}
 	provider := guidanceProvider{guidanceTarget: guidanceTarget{agent: "claude"}, settings: settings}
-	plan, err := prepareSetupFile(provider, filepath.Join(world, "fake-bin", "tmt"), false, false)
+	plan, err := prepareSetupFile(provider, filepath.Join(world, "fake-bin", "tmt"), false, false, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -88,7 +88,7 @@ func TestSetupPublicationPinsAGYLinkAndKeepsItsSymlink(t *testing.T) {
 	}
 	link(first)
 	provider := guidanceProvider{guidanceTarget: guidanceTarget{agent: "agy"}, settings: settings}
-	plan, err := prepareSetupFile(provider, filepath.Join(world, "fake-bin", "tmt"), false, false)
+	plan, err := prepareSetupFile(provider, filepath.Join(world, "fake-bin", "tmt"), false, false, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

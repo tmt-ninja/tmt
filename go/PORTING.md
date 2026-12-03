@@ -3333,7 +3333,13 @@ remove or keep (lead final gap review).
   compiler and matching `tmt_adapters` rlib using `rustc --edition=2024`,
   `-L dependency=<native-deps>` and `--extern tmt_adapters=<rlib>`. Set
   `TMT_GO_GUIDED_DETECTION_ORACLE` to the peer binary.
-  The guided plan, consent, and application still need command wiring.
+  The read-only guided hook subplan reuses explicit file and Pi planning
+  for detected executable providers. `TestGuidedSetupHookPreviewMatchesNative`
+  pairs the native pre-consent preview for remembered and explicit usage,
+  absent Pi consent, kept settings diagnostics and invalid-record refusal.
+  Guided Agy planning only inspects linked targets named `hooks.json`;
+  native permits another owned regular target name. Claude allowance mod
+  planning, skills, extension selection, consent and application remain open.
 - [ ] `CLI-48f`. Managed Pi and Herdr refresh. Port skill_refresh_command's
   existing-owned-only Pi bridge and Herdr managed back-key refreshes into
   the worker report. Use the existing explicit installation owners and fake

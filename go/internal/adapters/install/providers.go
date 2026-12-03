@@ -38,6 +38,10 @@ type GuidedSetupProvider struct {
 // detection in built-in order. Its inputs come from an invocation snapshot.
 func DetectGuidedSetupProviders(userHome, cwd string, path []string, getenv func(string) string) []GuidedSetupProvider {
 	providers, _ := providerGuidanceTargets(userHome, cwd, getenv)
+	return detectGuidedSetupProviders(providers, cwd, path)
+}
+
+func detectGuidedSetupProviders(providers []guidanceProvider, cwd string, path []string) []GuidedSetupProvider {
 	rows := make([]GuidedSetupProvider, 0, len(providers))
 	for _, provider := range providers {
 		row := GuidedSetupProvider{Provider: provider.agent}
