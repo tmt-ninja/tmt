@@ -18,9 +18,6 @@ import (
 
 func runNativeOfflineInstall(ctx context.Context, inv invocation, stdout, stderr io.Writer) int {
 	product := inv.options["product"]
-	if product != "" && product != "cli" && product != "ops" {
-		return publish(stdout, stderr, bindingFailure("NOT_PORTED", "Offline installation for product '"+product+"' is not yet ported.", 2), inv.json)
-	}
 	raw := inv.options["channel"]
 	channel := release.NativeChannel(strings.ToLower(raw))
 	if channel != release.NativeStable && channel != release.NativeAlpha {
@@ -41,9 +38,9 @@ func runNativeOfflineInstall(ctx context.Context, inv invocation, stdout, stderr
 	binary := "tmt"
 	var report install.OfflineCLIInstallation
 	var err error
-	if product == "ops" {
-		binary = "tmt-ops"
-		report, err = install.InstallOfflineOps(ctx, inv.options["archive"], inv.options["manifest"],
+	if product != "" && product != "cli" {
+		binary = "tmt-" + product
+		report, err = install.InstallOfflineExtension(ctx, product, inv.options["archive"], inv.options["manifest"],
 			inv.options["prefix"], target, Version, channel, inv.has("pin"), inv.has("unpin"))
 	} else {
 		report, err = install.InstallOfflineCLI(ctx, inv.options["archive"], inv.options["manifest"],

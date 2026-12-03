@@ -152,3 +152,126 @@ func TestOfflineOpsActivationMatchesNative(t *testing.T) {
 		})
 	}
 }
+
+func TestOfflineExtensionProductsMatchNative(t *testing.T) {
+	world, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	target, supported := release.NativeTarget(runtime.GOOS, runtime.GOARCH)
+	if !supported {
+		t.Skip("native release target unavailable")
+	}
+	command := filepath.Join(world, "fixture-tmt")
+	build := clitest.FixtureBuild(t.Context(), "-tags", "nativecompat", "-o", command, "../../../cmd/tmt-go")
+	if output, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("build private Go CLI: %v\n%s", err, output)
+	}
+	for _, tc := range []struct {
+		product string
+		files   []extensionArchiveTestEntry
+	}{
+		{"remote", []extensionArchiveTestEntry{{name: extensionUsesFile, body: `{"version":1,"uses":[],"messageProtocols":[1]}`, mode: 0644}}},
+		{"colab", []extensionArchiveTestEntry{
+			{name: "dist-hosted/index.html", body: "private hosted HTML", mode: 0644},
+			{name: "dist-hosted/THIRD-PARTY-NOTICES.txt", body: "private hosted notices", mode: 0644},
+		}},
+		{"digest", []extensionArchiveTestEntry{{name: extensionUsesFile, body: `{"version":1,"uses":[]}`, mode: 0644}}},
+	} {
+		t.Run(tc.product, func(t *testing.T) {
+			binary := "tmt-" + tc.product
+			// An opaque fixture would fail an execution probe.
+			body := []byte("offline private " + tc.product + " payload")
+			archive, manifest := offlineActivationArchive(t, world, "private-"+tc.product, target, "1.2.3", binary, binary, body, "notices", tc.files...)
+			var goReceipt map[string]any
+			for _, rt := range []struct{ name, path string }{{"go", command}, {"native", os.Getenv("TMT_GO_PARITY_NATIVE")}} {
+				t.Run(rt.name, func(t *testing.T) {
+					if rt.path == "" {
+						t.Skip("native installer oracle unavailable")
+					}
+					root := filepath.Join(world, tc.product+"-"+rt.name)
+					prefix := filepath.Join(root, "prefix")
+					home, config := filepath.Join(root, "home"), filepath.Join(root, "config")
+					coreRoot, goRoot := filepath.Join(root, "core"), filepath.Join(root, "go-core")
+					link := filepath.Join(prefix, "bin", binary)
+					control := filepath.Join(prefix, "lib", binary)
+					args := []string{"__native-install", "--product", tc.product, "--archive", archive, "--manifest", manifest,
+						"--prefix", prefix, "--channel", "stable"}
+					run := func(extra ...string) ports.Bounded {
+						t.Helper()
+						result, err := clitest.RunSpec(t.Context(), ports.ProcessSpec{
+							Path: rt.path, Args: append(append([]string(nil), args...), extra...), Dir: world,
+							Timeout: 15 * time.Second, MaxOut: 16 << 10,
+							Env: []string{"HOME=" + home, "XDG_CONFIG_HOME=" + config, "TMT_HOME=" + coreRoot, "TMT_GO_HOME=" + goRoot},
+						})
+						if err != nil || result.ExitCode != 0 || result.Truncated {
+							t.Fatalf("offline activation: exit=%d stdout=%q stderr=%q error=%v", result.ExitCode, result.Stdout, result.Stderr, err)
+						}
+						return result
+					}
+					var current string
+					for _, changed := range []bool{true, false} {
+						out := run("--json")
+						want, err := json.Marshal(OfflineCLIInstallation{Executable: link, Version: "1.2.3", Changed: changed})
+						if err != nil || string(out.Stdout) != string(want)+"\n" {
+							t.Fatalf("report = %q, want %s (%v)", out.Stdout, want, err)
+						}
+						path, err := os.Readlink(filepath.Join(control, "current"))
+						if err != nil || !changed && path != current {
+							t.Fatalf("current = %q (%v), previous %q", path, err, current)
+						}
+						current = path
+						if target, err := os.Readlink(link); err != nil || target != localExtensionCommandTarget(binary) {
+							t.Fatalf("command link = %q (%v)", target, err)
+						}
+						if changed {
+							if err := os.Remove(link); err != nil {
+								t.Fatal(err)
+							}
+						}
+					}
+					if out := run(); string(out.Stdout) != fmt.Sprintf("Current %s 1.2.3 at %s\n", binary, link) {
+						t.Fatalf("human report = %q", out.Stdout)
+					}
+					releaseDir := filepath.Join(control, current)
+					payload, err := os.ReadFile(filepath.Join(releaseDir, binary))
+					if err != nil || string(payload) != string(body) {
+						t.Fatalf("executable bytes differ (%v)", err)
+					}
+					for _, file := range tc.files {
+						path := filepath.Join(releaseDir, file.name)
+						info, err := os.Lstat(path)
+						if err != nil || !info.Mode().IsRegular() || info.Mode().Perm() != 0644 {
+							t.Fatalf("published data entry %s has wrong mode: %v (%v)", file.name, info, err)
+						}
+						contents, err := os.ReadFile(path)
+						if err != nil || string(contents) != file.body {
+							t.Fatalf("published data entry %s differs (%v)", file.name, err)
+						}
+					}
+					encoded, err := os.ReadFile(filepath.Join(releaseDir, nativeReceiptName))
+					if err != nil {
+						t.Fatal(err)
+					}
+					var receipt map[string]any
+					if err := json.Unmarshal(encoded, &receipt); err != nil || receipt["source"] != "local-archive" ||
+						receipt["prefix"] != prefix || receipt["release_id"] != filepath.Base(current) {
+						t.Fatalf("installed receipt = %s (%v)", encoded, err)
+					}
+					delete(receipt, "prefix")
+					delete(receipt, "release_id")
+					if rt.name == "go" {
+						goReceipt = receipt
+					} else if !reflect.DeepEqual(goReceipt, receipt) {
+						t.Fatalf("Go and native receipts differ: %v / %v", goReceipt, receipt)
+					}
+					for _, path := range []string{home, config, coreRoot, goRoot} {
+						if _, err := os.Lstat(path); !os.IsNotExist(err) {
+							t.Fatalf("installer touched a private non-prefix root %s (%v)", filepath.Base(path), err)
+						}
+					}
+				})
+			}
+		})
+	}
+}

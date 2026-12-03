@@ -332,8 +332,16 @@ func offlineActivationArchive(t *testing.T, dir, stem, target, version, packageN
 	entries = append(entries, extra...)
 	compressed := writeExtensionArchiveFixture(t, stem, entries)
 	assets := make([]map[string]string, 0, len(entries))
+	hosted := false
 	for _, entry := range entries {
+		if strings.HasPrefix(entry.name, "dist-hosted/") {
+			hosted = true
+			continue
+		}
 		assets = append(assets, map[string]string{"path": entry.name})
+	}
+	if hosted {
+		assets = append(assets, map[string]string{"path": "dist-hosted"})
 	}
 	manifestBody, err := json.Marshal(map[string]any{
 		"releases": []map[string]any{{"app_name": packageName, "app_version": version, "artifacts": []string{name}}},

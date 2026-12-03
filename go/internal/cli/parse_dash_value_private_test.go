@@ -351,7 +351,7 @@ func TestOptionValueStartingWithDashMatchesNative(t *testing.T) {
 	}
 	// Go-only rows run only in Go: native panics on a bare `tmt workspace`
 	// (status 101, parser.rs:997, #7153), and the valid native lines that
-	// reach Go's unported marker would run native's real worker or install.
+	// reach Go's unported marker would run native's real worker.
 	goOnlyCases := map[string][]string{
 		"workspace bare":       {"workspace"},
 		"unported hook worker": {"__hook", "claude", "--worker"},
@@ -359,10 +359,6 @@ func TestOptionValueStartingWithDashMatchesNative(t *testing.T) {
 	goOnly := map[string]string{
 		"workspace bare":       "status=1 error: '<tmt> workspace' requires a subcommand but one was not provided\\n  [subcommands: show, restore, save, ls, list, rm]\\n\\nUsage: <tmt> workspace [OPTIONS] [COMMAND]",
 		"unported hook worker": "status=2 error: Command '__hook --worker' is not yet ported",
-	}
-	if flavor.NativeCompatible {
-		goOnlyCases["unported native install"] = []string{"__native-install", "--product", "remote", "--archive", "a", "--manifest", "m", "--prefix", "p", "--channel", "stable"}
-		goOnly["unported native install"] = "status=2 error: Offline installation for product 'remote' is not yet ported"
 	}
 	results := map[string]map[string]string{}
 	for _, rt := range runtimes {

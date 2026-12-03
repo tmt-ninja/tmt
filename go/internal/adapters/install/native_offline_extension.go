@@ -12,11 +12,10 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/adapters/release"
 )
 
-// InstallOfflineOps is the direct native installer for an explicit Ops archive.
+// InstallOfflineExtension installs an explicitly selected product archive.
 // Only the release namespace and command link are eligible for publication.
-func InstallOfflineOps(ctx context.Context, archive, manifest, prefix, target, running string,
+func InstallOfflineExtension(ctx context.Context, product, archive, manifest, prefix, target, running string,
 	channel release.NativeChannel, pin, unpin bool) (OfflineCLIInstallation, error) {
-	const product, binary = "ops", "tmt-ops"
 	var report OfflineCLIInstallation
 	if err := ctx.Err(); err != nil {
 		return report, err
@@ -38,6 +37,7 @@ func InstallOfflineOps(ctx context.Context, archive, manifest, prefix, target, r
 		return report, err
 	}
 
+	binary := "tmt-" + product
 	var result LocalExtensionInstallation
 	var pinned *string
 	if pin {
