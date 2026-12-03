@@ -19,6 +19,47 @@ type guidanceProvider struct {
 	settings string
 }
 
+type GuidedSetupProviderState string
+
+const (
+	GuidedSetupProviderPresent    GuidedSetupProviderState = "present"
+	GuidedSetupProviderConfigOnly GuidedSetupProviderState = "config-only"
+	GuidedSetupProviderBroken     GuidedSetupProviderState = "broken"
+	GuidedSetupProviderAbsent     GuidedSetupProviderState = "absent"
+)
+
+type GuidedSetupProvider struct {
+	Provider string
+	State    GuidedSetupProviderState
+	Reason   string
+}
+
+// DetectGuidedSetupProviders mirrors the filesystem-only native Registry
+// detection in built-in order. Its inputs come from an invocation snapshot.
+func DetectGuidedSetupProviders(userHome, cwd string, path []string, getenv func(string) string) []GuidedSetupProvider {
+	providers, _ := providerGuidanceTargets(userHome, cwd, getenv)
+	rows := make([]GuidedSetupProvider, 0, len(providers))
+	for _, provider := range providers {
+		row := GuidedSetupProvider{Provider: provider.agent}
+		if command := findProviderCommand(cwd, path, provider.agent); command != "" {
+			if invoke.IsExecutable(command) {
+				row.State = GuidedSetupProviderPresent
+			} else {
+				row.State, row.Reason = GuidedSetupProviderBroken, "it is not executable"
+			}
+		} else if slices.ContainsFunc(provider.config, func(path string) bool {
+			info, err := os.Stat(path)
+			return err == nil && info.IsDir()
+		}) {
+			row.State = GuidedSetupProviderConfigOnly
+		} else {
+			row.State = GuidedSetupProviderAbsent
+		}
+		rows = append(rows, row)
+	}
+	return rows
+}
+
 // InstallProviderGuidance uses only the built-in skill destinations. It
 // captures the provider environment before publishing any of them.
 func InstallProviderGuidance(ctx context.Context, root home.Root, name string, force bool) (GuidanceReport, error) {

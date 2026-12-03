@@ -3325,6 +3325,15 @@ remove or keep (lead final gap review).
 - [ ] `CLI-48e`. Guided setup without a provider operand. Port native
   `setup_command/guided.rs` provider and official extension selection and
   the single consented application. Explicit setup and `--status` are shipped.
+  Filesystem-only provider detection shares the built-in guidance locations
+  and first regular PATH entry with native `Registry::detect`. The guarded
+  `TestGuidedSetupProviderDetectionMatchesNative` pair pins the four states
+  and order without launching providers. Build the optional
+  `testdata/guided_detection_native.rs` peer with the native target's Rust
+  compiler and matching `tmt_adapters` rlib using `rustc --edition=2024`,
+  `-L dependency=<native-deps>` and `--extern tmt_adapters=<rlib>`. Set
+  `TMT_GO_GUIDED_DETECTION_ORACLE` to the peer binary.
+  The guided plan, consent, and application still need command wiring.
 - [ ] `CLI-48f`. Managed Pi and Herdr refresh. Port skill_refresh_command's
   existing-owned-only Pi bridge and Herdr managed back-key refreshes into
   the worker report. Use the existing explicit installation owners and fake
