@@ -211,8 +211,9 @@ fn a_read_returns_the_screen_as_text_without_moving_an_attached_viewer() {
         .as_str()
         .unwrap_or_else(|| panic!("{screen}"));
     assert!(text.lines().any(|line| line == "BEFORE-READ"), "{text}");
-    assert_eq!(text.lines().count(), 19, "one line per row: {text}");
-    assert!(text.lines().all(|line| !line.ends_with(' ')), "{text}");
+    // `lines()` would drop an empty last row; the text is the rows joined by newlines.
+    assert_eq!(text.split('\n').count(), 19, "one line per row: {text}");
+    assert!(text.split('\n').all(|line| !line.ends_with(' ')), "{text}");
     assert!(
         screen["cursor"]["row"].is_u64() && screen["cursor"]["col"].is_u64(),
         "{screen}"
