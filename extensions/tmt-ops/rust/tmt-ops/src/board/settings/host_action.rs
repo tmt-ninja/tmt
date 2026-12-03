@@ -166,17 +166,13 @@ impl HostAction {
         let locations = self.locations(config)?;
         let mut settings = config.settings(None, false, None)?;
         settings.entries.clear();
+        let keys = config.location_keys(self.selection.scope, &locations)?;
         let mut bindings = config
             .binding_events(&locations)?
             .into_iter()
             .map(|event| {
                 config
-                    .binding(
-                        self.selection.scope,
-                        &locations,
-                        &event,
-                        &self.selection.factory_bindings,
-                    )
+                    .binding_in(&keys, &locations, &event, &self.selection.factory_bindings)
                     .map(|binding| (event, binding))
             })
             .collect::<Result<Vec<_>, _>>()?;
