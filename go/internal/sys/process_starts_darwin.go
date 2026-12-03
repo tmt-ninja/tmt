@@ -28,7 +28,11 @@ func readProcessStart(pid int) (ProcessStart, bool) {
 	default:
 		return ProcessStart{}, false
 	}
-	return ProcessStart{Parent: int(info.Eproc.Ppid), Seconds: uint64(info.Proc.P_starttime.Sec), State: state}, true
+	start := ProcessStart{Parent: int(info.Eproc.Ppid), Seconds: uint64(info.Proc.P_starttime.Sec), State: state}
+	if usec := info.Proc.P_starttime.Usec; usec >= 0 && usec < 1_000_000 {
+		start.Micros, start.Precise = uint32(usec), true
+	}
+	return start, true
 }
 
 func processTerminalForeground(pid int, device uint64) bool {

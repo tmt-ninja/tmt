@@ -862,6 +862,32 @@ func (w *restoreWorld) tmuxWrapper(config restoreTmuxConfig) {
 	w.configure("tmux", config)
 }
 
+// countingPS puts a ps on the wrapper PATH that records each call before
+// running the real ps, warmed so its first exec is outside the measurement.
+func (w *restoreWorld) countingPS() (string, func()) {
+	w.t.Helper()
+	real, err := lookPath("ps", clitest.ToolPath)
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	calls := filepath.Join(w.root, "ps-calls.log")
+	path := filepath.Join(w.wrapperDir, "ps")
+	script := "#!/bin/sh\nprintf '%s\\n' \"$*\" >> " + shellWord(calls) + "\nexec " + shellWord(real) + " \"$@\"\n"
+	if err := os.WriteFile(path, []byte(script), 0700); err != nil {
+		w.t.Fatal(err)
+	}
+	command := exec.CommandContext(w.ctx, path, "-p", strconv.Itoa(os.Getpid()))
+	if out, err := command.CombinedOutput(); err != nil {
+		w.t.Fatalf("warm %s: %v %s", path, err, out)
+	}
+	if err := os.WriteFile(calls, nil, 0600); err != nil {
+		w.t.Fatal(err)
+	}
+	remove := func() { _ = os.Remove(path) }
+	w.t.Cleanup(remove)
+	return calls, remove
+}
+
 // warmExecutable runs a freshly written wrapper once, outside any measured
 // command. macOS checks a new executable's content on its first exec, which
 // measured 185-300 ms for these wrappers; inside a product's 200 ms host
@@ -2422,8 +2448,15 @@ func TestWorkspaceCaptureRecordsArbitraryForegroundExtensionsWithLiteralArgsAndE
 		if !bytes.Equal(w.readFile(w.snapshotPath()), previous) {
 			t.Fatal("dispatch rewrote the snapshot")
 		}
+		// Native tmux/workspace.rs proves the owner's ancestry in-process and
+		// never starts ps for it; a counting ps on PATH records any that run.
+		psCalls, removePS := w.countingPS()
 		// Repeating this exact binding is an admitted native event.
 		w.requireOK(w.runJSON(restoreRun{}, nil, "name", "Before Dispatch"), "repeat name")
+		if calls := w.readFile(psCalls); len(calls) != 0 {
+			t.Fatalf("the capture ran ps: %q", calls)
+		}
+		removePS()
 		command, _ := w.snapshotPane(pane)["command"].(map[string]any)
 		ownerRecord, _ := command["owner"].(map[string]any)
 		jsonEqual(t, "recorded argv", command["argv"], []any{"tmt", "workspace-example", "ui", "--tabs=agents,requests", "literal $(data)"})

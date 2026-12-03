@@ -6,7 +6,6 @@ import (
 	"math"
 	"slices"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime"
@@ -61,13 +60,9 @@ func observeTopologySnapshot(ctx context.Context, root home.Root, topology tmux.
 	if err != nil {
 		return Snapshot{}, err
 	}
-	readProcessTable := sync.OnceValue(func() runtime.CallerProcessTable {
-		table, _ := process.ReadCallerProcessTable(ctx)
-		return table
-	})
+	ancestry := newCaptureAncestry(readNativeProcessLink)
 	contains := func(child, ancestor int) bool {
-		chain, _ := readProcessTable().Ancestry(child)
-		return slices.Contains(chain, ancestor)
+		return ancestry.contains(ctx, child, ancestor)
 	}
 	if caller != nil {
 		row, exists := panes[caller.pane]

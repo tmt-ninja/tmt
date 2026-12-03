@@ -48,7 +48,9 @@ func readProcessStarts(ctx context.Context, pids []int) ([]ProcessStart, bool) {
 		if !ok || ticks/hz > math.MaxUint64-boot {
 			return ProcessStart{}, false
 		}
-		return ProcessStart{Parent: parent, Seconds: boot + ticks/hz, State: state}, true
+		// Native process_info.rs: micros from the tick remainder.
+		return ProcessStart{Parent: parent, Seconds: boot + ticks/hz, State: state,
+			Micros: uint32(ticks % hz * 1_000_000 / hz), Precise: true}, true
 	})
 }
 

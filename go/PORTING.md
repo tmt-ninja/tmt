@@ -2621,6 +2621,19 @@ remove or keep (lead final gap review).
   pin both. The two capture-cost probes (340, 448) wait for CLI-30; case 891
   (run, resume and hook capture) is next, with gaps reported to the lead.
   A bare `tmt workspace` keeps clap's usage error (#7153).
+  Capture ancestry (12-04) is native tmux/workspace.rs native_path:
+  `workspace/native_ancestry.go` walks each link in-process over
+  `sys.ReadProcessStarts` with one per-capture cache, 64 links, the
+  deadline and native's start-order refusal, and never starts ps.
+  Fixed gap: Go read one `ps -A` table for the caller and command-owner
+  proofs, spent 13-25 ms of the 200 ms budget native does not, and
+  accepted a reused PID whose parent started after its child.
+  `sys.ProcessStart` gained additive `Micros`/`Precise` (darwin
+  P_starttime usec, Linux tick remainder, as native process_info.rs).
+  `TestCaptureAncestryIsSharedAndNeverFallsBackPerPane` ports native's rows;
+  the foreground-extension case asserts the capture runs no ps on both
+  runtimes. The e2e wrappers are warmed before measured commands (a new
+  executable's first exec on macOS cost 185-300 ms inside that budget).
   Handoff (go-3 park, 12-03 10:00 CST). Restore and capture are done and
   green on ubuntu and macOS (dispatch 46989531613). Remaining TS cases:
   the two capture-cost probes (workspace-snapshot.e2e.test.ts:340, 448;

@@ -12,6 +12,10 @@ type ProcessStart struct {
 	Parent  int
 	Seconds uint64
 	State   byte
+	// Micros is the start's microseconds within Seconds when Precise is
+	// set; only ancestry start order uses it (native process_info.rs).
+	Micros  uint32
+	Precise bool
 }
 
 // ReadProcessStarts observes only the requested PIDs. A missing or unreadable
