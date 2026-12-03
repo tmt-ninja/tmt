@@ -2006,8 +2006,12 @@ remove or keep (lead final gap review).
   TMT_PTY_PANE or TMT_PTY_SOCKET is set), shared with Pi in
   hook_builtin_caller.go; `TestClaudeBuiltinHooksMatchNative` pins startup
   admission, the digest hook and exit against native.
-  Handoff. Fresh, saved and kept built-in re-entry, Pi and Claude callbacks
-  are wired. Port external launch and Codex's built-in callback context.
+  Codex lifecycle, activity and digest callbacks take the same built-in
+  caller first (native provider_hook_command observed_hook_pane uses
+  Host::for_verified_caller for every provider); `TestCodexBuiltinHooksMatchNative`
+  pins start, end, resume and a refused stale end against native.
+  Handoff. Fresh, saved and kept built-in re-entry, Pi, Claude and Codex
+  callbacks are wired. Port external launch.
 - [x] Shared retained thread previews in live request frames. The output fixture ports `request_frame.rs::the_thread_line_is_one_display_normalized_bounded_line` and verifies the frame preserves the exact child bytes after the one-line prefix.
 - [ ] `CLI-26` Support bare provider launches, automatic names and remembered or configured launch selection.
   Handoff. Explicit managed command launch is wired. Port native bare driver, auto-name and remembered/configured command selection before binding.
