@@ -163,6 +163,35 @@ func TestNativeManagedActivationPreservesRunnablePredecessorAndNativeNeighbor(t 
 	if entries, err := os.ReadDir(releases); err != nil || len(entries) != 1 || entries[0].Name() != id {
 		t.Fatalf("canceled stage was retained: %v (%v)", entries, err)
 	}
+	// A verified historical receipt is distinct from the exact current
+	// generation even when both carry the same version and file bytes.
+	historical := receipt
+	historical.ReleaseID = "8faaf368-2d20-4720-aa0f-7731aa7dbf55"
+	history := filepath.Join(releases, historical.ReleaseID)
+	if err := os.Mkdir(history, 0700); err != nil {
+		t.Fatal(err)
+	}
+	for name := range historical.FileSHA256 {
+		source := filepath.Join(old, name)
+		body, err := os.ReadFile(source)
+		if err != nil {
+			t.Fatal(err)
+		}
+		mode, err := os.Stat(source)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(history, name), body, mode.Mode().Perm()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	historicalBytes, err := json.Marshal(historical)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(history, nativeReceiptName), historicalBytes, 0600); err != nil {
+		t.Fatal(err)
+	}
 	probe(older)
 	var phases []string
 	result, err := activateNativeRelease(t.Context(), current, selection, evidence, candidate, func(event release.NativeProgress) {
@@ -176,6 +205,9 @@ func TestNativeManagedActivationPreservesRunnablePredecessorAndNativeNeighbor(t 
 		t.Fatalf("new active release = %+v (%v)", selected, err)
 	}
 	probe(newer)
+	if _, err := os.Lstat(history); (flavor.Trial && err != nil) || (!flavor.Trial && !os.IsNotExist(err)) {
+		t.Fatalf("historical CLI release after activation (trial=%t): %v", flavor.Trial, err)
+	}
 	if _, err := handoff.currentInstallation(); err != errNativeReleaseChanged {
 		t.Fatalf("handoff admitted a superseded receipt: %v", err)
 	}
@@ -335,8 +367,15 @@ func TestNativeStageFencesReplacedPointerAndRetainsActivatedRelease(t *testing.T
 			}
 			finalization := errors.New("command link not published")
 			finalize := func() error { return finalization }
+			retention := nativeReleaseRetention{
+				previous: "8faaf368-2d20-4720-aa0f-7731aa7dbf54",
+				verify: func(*os.File, string) error {
+					t.Fatal("failed finalization or activation reached retention")
+					return nil
+				},
+			}
 			relative, err := publishNativeStage(t.Context(), root, directory, write, verify,
-				func() error { return nil }, finalize, nil)
+				func() error { return nil }, finalize, retention, nil)
 			if replace {
 				if relative != "" || !errors.Is(err, errNativeReleaseChanged) {
 					t.Fatalf("replacement was not refused: %q (%v)", relative, err)
@@ -359,6 +398,83 @@ func TestNativeStageFencesReplacedPointerAndRetainsActivatedRelease(t *testing.T
 			}
 			if body, err := root.ReadFile(filepath.Join(relative, "fixture")); err != nil || string(body) != "verified bytes" {
 				t.Fatalf("activated bytes were lost: %q (%v)", body, err)
+			}
+		})
+	}
+}
+
+func TestNativeRetentionRefusesUnverifiedInventory(t *testing.T) {
+	const active = "8faaf368-2d20-4720-aa0f-7731aa7dbf54"
+	const previous = "8faaf368-2d20-4720-aa0f-7731aa7dbf55"
+	const older = "8faaf368-2d20-4720-aa0f-7731aa7dbf56"
+	for _, scenario := range []string{"current drift", "damaged active", "unreadable inventory", "linked inventory"} {
+		t.Run(scenario, func(t *testing.T) {
+			root, err := os.OpenRoot(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer root.Close()
+			if err := root.Mkdir("releases", 0700); err != nil {
+				t.Fatal(err)
+			}
+			for _, id := range []string{active, previous, older} {
+				if err := root.Mkdir(filepath.Join("releases", id), 0700); err != nil {
+					t.Fatal(err)
+				}
+			}
+			target := active
+			if scenario == "current drift" {
+				target = previous
+			}
+			if err := root.Symlink(filepath.Join("releases", target), "current"); err != nil {
+				t.Fatal(err)
+			}
+			switch scenario {
+			case "unreadable inventory":
+				if err := root.Chmod("releases", 0300); err != nil {
+					t.Fatal(err)
+				}
+				defer root.Chmod("releases", 0700)
+			case "linked inventory":
+				if err := root.Rename("releases", "outside"); err != nil {
+					t.Fatal(err)
+				}
+				if err := root.Symlink("outside", "releases"); err != nil {
+					t.Fatal(err)
+				}
+			}
+			var checked []string
+			damaged := errors.New("fixture receipt damaged")
+			err = pruneNativeReleases(root, active, previous, func(_ *os.File, id string) error {
+				checked = append(checked, id)
+				if scenario == "damaged active" {
+					return damaged
+				}
+				return nil
+			})
+			var wantChecked []string
+			// On macOS os.Root may need to read the inventory while
+			// opening the active receipt. Either permission refusal is safe.
+			if !flavor.Trial && scenario != "current drift" &&
+				(scenario != "unreadable inventory" || len(checked) > 0) {
+				wantChecked = []string{active}
+			}
+			if !reflect.DeepEqual(checked, wantChecked) || (err == nil) != flavor.Trial {
+				t.Fatalf("retention checked %v, error %v; want checked %v", checked, err, wantChecked)
+			}
+			if !flavor.Trial && ((scenario == "damaged active" && !errors.Is(err, damaged)) ||
+				(scenario == "unreadable inventory" && !errors.Is(err, os.ErrPermission))) {
+				t.Fatalf("retention refusal = %v", err)
+			}
+			if scenario == "unreadable inventory" {
+				if err := root.Chmod("releases", 0700); err != nil {
+					t.Fatal(err)
+				}
+			}
+			for _, id := range []string{active, previous, older} {
+				if _, err := root.Lstat(filepath.Join("releases", id)); err != nil {
+					t.Fatalf("retention changed %s: %v", id, err)
+				}
 			}
 		})
 	}

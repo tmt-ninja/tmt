@@ -69,7 +69,7 @@ func publishNativeMove(ctx context.Context, former NativeInstallation, next rele
 		return NativeActivation{}, err
 	}
 	return publishNativePayload(ctx, root, directory, former, next, evidence, files, observe,
-		confirmLocked, func() error { return finalizeNativeMove(former.receipt.Prefix) })
+		confirmLocked, func() error { return finalizeNativeMove(former.receipt.Prefix) }, nativeReleaseRetention{})
 }
 
 // repairNativeMoveLinks is the unchanged protocol 3 publication arm. The

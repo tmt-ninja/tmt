@@ -2519,7 +2519,6 @@ remove or keep (lead final gap review).
     the sole Working session, binding, owner and runtime in the direct
     writer transaction. Forged owners and launch or activity drift refuse.
   Other prompt refusals, budget expiry and broader supervision remain open.
-  Handoff (go-1): managed PostToolUse not_waiting is paired; at 11:00 JST trace CLI-41c merged-build release pruning and send the exact private-fixture scope to the lead.
 - [ ] `CLI-29f`. Final gap review for Agy stale pane-start fences.
   Independent Stop adoption has a separate recorded divergence pinned by
   the paired test. For ordinary PreInvocation after nested tmux wins external
@@ -2836,10 +2835,18 @@ remove or keep (lead final gap review).
   resolution before consent, and the first-install tmux offer and published
   install progress in extension_install_command. Use private prefixes and
   fixture-only acquisition.
-- [ ] `CLI-41c`. Release pruning. Ben authorized on 12-02 (Colab 4a0ea428 questions): port native exactly, effective only in the merged build (never in the trial build). Owner go-1.
-  Match native `retention.rs::prune` after activation: keep the active and
-  exact previous verified generations, and preserve foreign, damaged and
-  linked entries. Current fixtures keep all generations.
+- [x] `CLI-41c`. Release pruning. Ben authorized on 12-02 (Colab 4a0ea428 questions), in the merged build only.
+  Native `publication.rs::publish_with_finalization` and `retention.rs::prune`
+  map to one locked post-finalization step for in-place CLI upgrades and
+  extension replacements. Verify the active receipt and real readable
+  inventory, keep active and exact previous, and skip noncanonical, foreign,
+  damaged and linked entries. Stop at the first removal failure without
+  syncing, and leave the successful activation result intact. Trial and
+  publications without a predecessor skip pruning, as do link repairs.
+  `TestLocalExtensionArchiveMatchesNativeValidation` compares surviving
+  generations on private Go and Rust prefixes. The CLI activation fixture
+  checks active and predecessor payloads plus historical retirement, and
+  the trial fixture pins no pruning.
 - [ ] `CLI-41d`. Release skill replacement. Ben authorized on 12-02 (Colab 4a0ea428 questions): port native exactly, effective only in the merged build (never in the trial build). Owner go-1. Native `extension install --skills` may replace an unmanaged
   skill directory after consent. Go's approved publisher preserves it.
 - [ ] `CLI-41e`. Retired Squad extension inventory and command removal.
@@ -3235,7 +3242,7 @@ remove or keep (lead final gap review).
   Go schema preparation in `native-application-schema.mjs` still needs Release
   and tmt-lead review before CLI-48c opens PR admission.
   Explicit provider setup is covered by CLI-36, compaction by CLI-46,
-  and extension generation pruning by CLI-41c.
+  and release generation pruning by CLI-41c.
 - [x] `CLI-48a`. The frozen installed-upgrade worker verifies the exact
   unpinned predecessor even when its command leaf is absent. It rechecks
   the predecessor and leaf under the product lock, then inserts only the

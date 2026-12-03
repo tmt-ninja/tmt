@@ -604,12 +604,24 @@ func TestPublishedExtensionUpgradeActivationAndLaggingPointer(t *testing.T) {
 	check("upgrade", installed, installed, true, "--to="+installed)
 	pinned := checkReceipt(installed, true, releaseID)
 	pinnedBytes := read(pinned)
+	if !bytes.Equal(read(original), originalBytes) {
+		t.Fatal("pinning changed the exact predecessor")
+	}
 	check("upgrade", installed, installed, true, "--unpin")
 	clear := checkReceipt(installed, false, releaseID)
 	clearBytes := read(clear)
+	if !bytes.Equal(read(pinned), pinnedBytes) {
+		t.Fatal("unpinning changed the exact predecessor")
+	}
+	if _, err := os.Lstat(filepath.Dir(original)); !os.IsNotExist(err) {
+		t.Fatalf("unpinning retained the superseded original: %v", err)
+	}
 	const next = "1.2.4-alpha.1"
 	check("install", next, next, true)
 	winner := checkReceipt(next, false, releaseID)
+	if _, err := os.Lstat(filepath.Dir(pinned)); !os.IsNotExist(err) {
+		t.Fatalf("replacement retained the superseded pinned generation: %v", err)
+	}
 
 	// Change valid receipt bytes without changing the active UUID or link.
 	afterDownload = func() {
@@ -642,9 +654,8 @@ func TestPublishedExtensionUpgradeActivationAndLaggingPointer(t *testing.T) {
 		t.Fatalf("changed command link admitted: %d %s", code, body)
 	}
 	entries, err := os.ReadDir(releases)
-	if err != nil || len(entries) != 4 || !bytes.Equal(read(original), originalBytes) ||
-		!bytes.Equal(read(pinned), pinnedBytes) || !bytes.Equal(read(clear), clearBytes) {
-		t.Fatalf("previous generations changed or a refused update staged: %v (%v)", entries, err)
+	if err != nil || len(entries) != 2 || !bytes.Equal(read(clear), clearBytes) {
+		t.Fatalf("exact predecessor changed or a refused update staged: %v (%v)", entries, err)
 	}
 	if live, err := os.Lstat(held); err != nil || !os.SameFile(live, commandInfo) {
 		t.Fatalf("a successful replacement changed the command link (%v)", err)

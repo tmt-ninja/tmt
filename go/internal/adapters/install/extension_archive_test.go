@@ -194,7 +194,7 @@ func TestLocalExtensionArchiveMatchesNativeValidation(t *testing.T) {
 			}
 			var replacementPrefix string
 			if tc.detail == "" && !flavor.Trial {
-				t.Run("Go replacement keeps prior generations", func(t *testing.T) {
+				t.Run("Go replacement retains its exact predecessor", func(t *testing.T) {
 					replacementPrefix = checkGoExtensionReplacement(t, world, product, binary, archive, manifest)
 				})
 			}
@@ -723,8 +723,28 @@ func checkNativeExtensionPredecessor(t *testing.T, spec ports.ProcessSpec, oldPr
 		t.Fatal("the first replacement did not preserve its exact predecessor")
 	}
 	secondBefore := snapshotExtensionPrefix(t, second)
-	damaged := filepath.Join(generations, "91b19dce-ac3b-4db1-ab40-1cd5a477ed56")
-	foreign := filepath.Join(generations, "foreign")
+	checkSurvivors := seedExtensionRetentionSurvivors(t, generations)
+	third := install("1.2.3-alpha.6")
+	if third == second || !reflect.DeepEqual(secondBefore, snapshotExtensionPrefix(t, second)) {
+		t.Fatal("the second replacement did not preserve its exact predecessor")
+	}
+	if _, err := os.Lstat(first); !os.IsNotExist(err) {
+		t.Fatalf("the older verified release survived native retention (%v)", err)
+	}
+	checkSurvivors()
+	if goPrefix != "" {
+		nativeReceipt := privateExtensionReceipt(t, prefix, binary)
+		goReceipt := privateExtensionReceipt(t, goPrefix, binary)
+		if !reflect.DeepEqual(nativeReceipt, goReceipt) {
+			t.Fatalf("replacement receipts differ: native %+v, Go %+v", nativeReceipt, goReceipt)
+		}
+	}
+}
+
+func seedExtensionRetentionSurvivors(t *testing.T, releases string) func() {
+	t.Helper()
+	damaged := filepath.Join(releases, "91b19dce-ac3b-4db1-ab40-1cd5a477ed56")
+	foreign := filepath.Join(releases, "foreign")
 	for _, path := range []string{damaged, foreign} {
 		if err := os.Mkdir(path, 0700); err != nil {
 			t.Fatal(err)
@@ -733,30 +753,19 @@ func checkNativeExtensionPredecessor(t *testing.T, spec ports.ProcessSpec, oldPr
 			t.Fatal(err)
 		}
 	}
-	linked := filepath.Join(generations, "79148e95-19b9-493a-b629-34db84e71feb")
+	linked := filepath.Join(releases, "79148e95-19b9-493a-b629-34db84e71feb")
 	if err := os.Symlink(foreign, linked); err != nil {
 		t.Fatal(err)
 	}
 	damagedBefore, foreignBefore := snapshotExtensionPrefix(t, damaged), snapshotExtensionPrefix(t, foreign)
-	third := install("1.2.3-alpha.6")
-	if third == second || !reflect.DeepEqual(secondBefore, snapshotExtensionPrefix(t, second)) {
-		t.Fatal("the second replacement did not preserve its exact predecessor")
-	}
-	if _, err := os.Lstat(first); !os.IsNotExist(err) {
-		t.Fatalf("the older verified release survived native retention (%v)", err)
-	}
-	if !reflect.DeepEqual(damagedBefore, snapshotExtensionPrefix(t, damaged)) ||
-		!reflect.DeepEqual(foreignBefore, snapshotExtensionPrefix(t, foreign)) {
-		t.Fatal("native retention changed a damaged or foreign generation")
-	}
-	if target, err := os.Readlink(linked); err != nil || target != foreign {
-		t.Fatalf("native retention changed the linked generation: %q (%v)", target, err)
-	}
-	if goPrefix != "" {
-		nativeReceipt := privateExtensionReceipt(t, prefix, binary)
-		goReceipt := privateExtensionReceipt(t, goPrefix, binary)
-		if !reflect.DeepEqual(nativeReceipt, goReceipt) {
-			t.Fatalf("replacement receipts differ: native %+v, Go %+v", nativeReceipt, goReceipt)
+	return func() {
+		t.Helper()
+		if !reflect.DeepEqual(damagedBefore, snapshotExtensionPrefix(t, damaged)) ||
+			!reflect.DeepEqual(foreignBefore, snapshotExtensionPrefix(t, foreign)) {
+			t.Fatal("retention changed a damaged or foreign generation")
+		}
+		if target, err := os.Readlink(linked); err != nil || target != foreign {
+			t.Fatalf("retention changed the linked generation: %q (%v)", target, err)
 		}
 	}
 }
@@ -842,13 +851,19 @@ func checkGoExtensionReplacement(t *testing.T, world, product, binary, archive, 
 	refuse("1.2.3-alpha.4+another-build", "Build metadata alone cannot select a different installed release.")
 
 	second := activate("1.2.3-alpha.5")
-	secondBefore := snapshotExtensionPrefix(t, second)
-	third := activate("1.2.3-alpha.6")
-	if first == second || second == third || first == third ||
-		!reflect.DeepEqual(firstBefore, snapshotExtensionPrefix(t, first)) ||
-		!reflect.DeepEqual(secondBefore, snapshotExtensionPrefix(t, second)) {
-		t.Fatal("Go replacement changed a prior generation")
+	if first == second || !reflect.DeepEqual(firstBefore, snapshotExtensionPrefix(t, first)) {
+		t.Fatal("Go replacement changed its first exact predecessor")
 	}
+	secondBefore := snapshotExtensionPrefix(t, second)
+	checkSurvivors := seedExtensionRetentionSurvivors(t, filepath.Dir(first))
+	third := activate("1.2.3-alpha.6")
+	if second == third || first == third || !reflect.DeepEqual(secondBefore, snapshotExtensionPrefix(t, second)) {
+		t.Fatal("Go replacement changed its exact predecessor")
+	}
+	if _, err := os.Lstat(first); !os.IsNotExist(err) {
+		t.Fatalf("Go retention kept the older verified release: %v", err)
+	}
+	checkSurvivors()
 	if live, err := os.Lstat(command); err != nil || !os.SameFile(live, link) {
 		t.Fatalf("Go replacement changed the existing command link (%v)", err)
 	}

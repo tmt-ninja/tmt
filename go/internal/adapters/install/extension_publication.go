@@ -343,13 +343,13 @@ func publishFreshExtension(ctx context.Context, product, prefix string, channel 
 		}
 		return syncNativeDirectory(bin, ".")
 	}
-	result, err = publishLocalExtensionCandidate(ctx, root, control, canonical, product, binary, channel, pin, candidate, confirm, finalize)
+	result, err = publishLocalExtensionCandidate(ctx, root, control, canonical, product, binary, channel, pin, candidate, confirm, finalize, "")
 	result.Fresh = result.Changed
 	return result, err
 }
 
 func publishLocalExtensionCandidate(ctx context.Context, root *os.Root, control *os.File, prefix, product, binary string,
-	channel release.NativeChannel, pin *string, candidate localExtensionArchive, confirm, finalize func() error) (LocalExtensionInstallation, error) {
+	channel release.NativeChannel, pin *string, candidate localExtensionArchive, confirm, finalize func() error, previous string) (LocalExtensionInstallation, error) {
 	write := func(stage *os.Root, id string) error {
 		return writeLocalExtensionStage(ctx, stage, prefix, binary, id, channel, pin, candidate)
 	}
@@ -364,7 +364,14 @@ func publishLocalExtensionCandidate(ctx context.Context, root *os.Root, control 
 		fingerprint = receipt.fingerprint
 		return err
 	}
-	relative, err := publishNativeStage(ctx, root, control, write, verify, confirm, finalize, nil)
+	retention := nativeReleaseRetention{
+		previous: previous,
+		verify: func(release *os.File, id string) error {
+			_, err := readExtensionReceipt(release, prefix, id, product, binary)
+			return err
+		},
+	}
+	relative, err := publishNativeStage(ctx, root, control, write, verify, confirm, finalize, retention, nil)
 	if relative == "" {
 		return LocalExtensionInstallation{}, err
 	}
@@ -607,7 +614,8 @@ func activateExtensionReplacement(ctx context.Context, expected *localExtensionS
 		return syncNativeDirectory(bin, ".")
 	}
 	if changed {
-		return publishLocalExtensionCandidate(ctx, control, directory, expected.prefix, product, binary, channel, pin, candidate, confirm, finalize)
+		return publishLocalExtensionCandidate(ctx, control, directory, expected.prefix, product, binary,
+			channel, pin, candidate, confirm, finalize, expected.releaseID)
 	}
 	if err := finalize(); err != nil {
 		return result, err

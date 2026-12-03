@@ -121,7 +121,7 @@ func publishExtensionRepair(ctx context.Context, prefix, product, binary string,
 		finalize := func() error { return finalizeExtensionRepairCommand(observed, binary) }
 		var err error
 		result.LocalExtensionInstallation, err = publishLocalExtensionCandidate(ctx, control, directory, observed.prefix,
-			product, binary, release.NativeChannel(old.channel), old.pinned, candidate, confirm, finalize)
+			product, binary, release.NativeChannel(old.channel), old.pinned, candidate, confirm, finalize, "")
 		if result.Changed {
 			retained := filepath.Join(observed.prefix, "lib", binary, "releases", observed.releaseID)
 			result.RetainedRelease = &retained

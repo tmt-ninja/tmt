@@ -6,6 +6,7 @@ import (
 	json "encoding/json/v2"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"maps"
 	"os"
@@ -13,6 +14,7 @@ import (
 	"reflect"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/release"
+	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/sys"
 )
@@ -114,13 +116,110 @@ func publishNativeRelease(ctx context.Context, current NativeInstallation, next 
 	if err := confirmNativeCurrent(current); err != nil {
 		return NativeActivation{}, err
 	}
+	retention := nativeReleaseRetention{
+		previous: current.releaseID,
+		verify: func(dir *os.File, id string) error {
+			receipt, err := readNativeInstallReceipt(dir, current.receipt.Prefix, id)
+			if err != nil {
+				return err
+			}
+			if _, err := receipt.state(); err != nil {
+				return err
+			}
+			// Like Receipt::read_product, verify inventory and hashes
+			// regardless of the retained executable's implementation.
+			return verifyNativeInstallPayload(dir, receipt, false)
+		},
+	}
 	return publishNativePayload(ctx, root, directory, current, next, evidence, files, observe,
-		func() error { return confirmNativeCurrent(current) }, nil)
+		func() error { return confirmNativeCurrent(current) }, nil, retention)
+}
+
+type nativeReleaseRetention struct {
+	previous string
+	verify   func(*os.File, string) error
+}
+
+// pruneNativeReleases runs after finalization with install.lock still held.
+// The active and exact predecessor remain available regardless of age.
+func pruneNativeReleases(root *os.Root, active, previous string, verify func(*os.File, string) error) error {
+	if flavor.Trial {
+		return nil
+	}
+	target, err := root.Readlink("current")
+	if err != nil {
+		return err
+	}
+	if !core.ValidUUID(active) || target != filepath.Join("releases", active) {
+		return errors.New("Native current release changed before retention.")
+	}
+	check := func(parent *os.Root, path, id string) error {
+		release, err := openNativeChildDirectory(parent, path, 0)
+		if err != nil {
+			return err
+		}
+		defer release.Close()
+		directory, err := release.Open(".")
+		if err != nil {
+			return err
+		}
+		defer directory.Close()
+		return verify(directory, id)
+	}
+	if err := check(root, target, active); err != nil {
+		return err
+	}
+	info, err := root.Lstat("releases")
+	if err != nil {
+		return err
+	}
+	if !info.IsDir() {
+		return errors.New("Release inventory is not a directory.")
+	}
+	if info.Mode().Perm()&0400 == 0 {
+		return fs.ErrPermission
+	}
+	releases, err := openNativeChildDirectory(root, "releases", 0)
+	if err != nil {
+		return err
+	}
+	defer releases.Close()
+	inventory, err := releases.Open(".")
+	if err != nil {
+		return err
+	}
+	defer inventory.Close()
+	for {
+		names, err := inventory.Readdirnames(1)
+		if errors.Is(err, io.EOF) {
+			return inventory.Sync()
+		}
+		if err != nil {
+			return err
+		}
+		id := names[0]
+		if !core.ValidUUID(id) || id == active || id == previous {
+			continue
+		}
+		entry, err := releases.Lstat(id)
+		if err != nil {
+			return err
+		}
+		if !entry.IsDir() || check(releases, id, id) != nil {
+			continue
+		}
+		if !sameNativeStageEntry(root, "releases", info) || !sameNativeStageEntry(releases, id, entry) {
+			return errNativeReleaseChanged
+		}
+		if err := releases.RemoveAll(id); err != nil {
+			return err
+		}
+	}
 }
 
 func publishNativePayload(ctx context.Context, root *os.Root, directory *os.File, current NativeInstallation,
 	next release.NativeInstalledVersion, evidence release.NativeReleaseEvidence, files map[string][]byte,
-	observe func(release.NativeProgress), confirm, finalize func() error) (NativeActivation, error) {
+	observe func(release.NativeProgress), confirm, finalize func() error, retention nativeReleaseRetention) (NativeActivation, error) {
 	var receipt nativeInstallReceipt
 	write := func(stage *os.Root, id string) error {
 		var err error
@@ -161,7 +260,7 @@ func publishNativePayload(ctx context.Context, root *os.Root, directory *os.File
 		defer staged.Close()
 		return verifyNativeInstallInventory(staged, receipt)
 	}
-	relative, err := publishNativeStage(ctx, root, directory, write, verify, confirm, finalize, observe)
+	relative, err := publishNativeStage(ctx, root, directory, write, verify, confirm, finalize, retention, observe)
 	if relative == "" {
 		return NativeActivation{}, err
 	}
@@ -172,7 +271,7 @@ func publishNativePayload(ctx context.Context, root *os.Root, directory *os.File
 // transaction. A nonempty return path means activation already happened.
 func publishNativeStage(ctx context.Context, root *os.Root, directory *os.File,
 	write func(*os.Root, string) error, verify func(*os.Root) error, confirm, finalize func() error,
-	observe func(release.NativeProgress)) (_ string, err error) {
+	retention nativeReleaseRetention, observe func(release.NativeProgress)) (_ string, err error) {
 	if err := ctx.Err(); err != nil {
 		return "", err
 	}
@@ -267,6 +366,9 @@ func publishNativeStage(ctx context.Context, root *os.Root, directory *os.File,
 		if err := finalize(); err != nil {
 			return relative, fmt.Errorf("release activated, but installation finalization failed: %w", err)
 		}
+	}
+	if retention.previous != "" {
+		_ = pruneNativeReleases(root, id, retention.previous, retention.verify)
 	}
 	if observe != nil {
 		observe(release.NativeProgress{Kind: "activated"})
