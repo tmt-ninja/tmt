@@ -685,9 +685,13 @@ its place; a `TERMINAL_STREAM_UNAVAILABLE` refusal means no frame, any other fai
 `new` or `shell`) and the Colab link. `stream` runs one thread per open frame that owns the Unix
 socket: `Hello`, `Welcome`, one `Snapshot`, then live output applied on top of the snapshot
 (frames before `SnapshotStart` are superseded, a second `SnapshotStart` discards an unfinished
-one). The board hands it a sink and sends commands; it receives `StreamEvent`s (a connection
-notice, a `Screen` at most every 33 ms, `Exited`, `Evicted`, `Refused`, `Lost`), so painting and
-key handling do no I/O and a late event for an old frame is dropped by its epoch. `Exited` does
+one). The board queues commands and signals the worker through a nonblocking local wake socket.
+The worker waits for that signal, supervisor output or the next deadline. Its first live output
+publishes immediately, and later live output is combined until 33 ms after the last live
+publication. When no output is waiting, a live input batch can bring forward one publication
+for the next output within that interval. Further output resumes the ordinary pace. Snapshots
+and resizes publish immediately. The board receives these updates and
+connection notices as `StreamEvent`s. A late event for an old frame is dropped by its epoch. `Exited` does
 not end the stream: a supervisor that keeps its terminal stays connected and the relaunched
 program's output follows; an older supervisor's close ends it. A lost connection or a `TooSlow`
 eviction reconnects with a fresh `Hello` and `Snapshot` after a bounded backoff; `TakenOver` and a

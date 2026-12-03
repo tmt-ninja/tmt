@@ -14,10 +14,9 @@ const WAIT: Duration = Duration::from_secs(5);
 
 static NEXT: AtomicU32 = AtomicU32::new(0);
 
-/// Short waits, so a retry or a stop takes milliseconds.
+/// Short waits for tests that exercise retries and paced output.
 pub(in crate::board) fn quick() -> Timing {
     Timing {
-        poll: Duration::from_millis(5),
         publish: Duration::from_millis(5),
         handshake: Duration::from_millis(400),
         backoff: Duration::from_millis(10),
@@ -159,6 +158,119 @@ fn screen_where(
             return frame;
         }
     }
+}
+
+#[test]
+fn enqueue_makes_the_worker_descriptor_readable() {
+    let (commands, received) = mpsc::channel();
+    let (sender, mut receiver) = UnixStream::pair().unwrap();
+    sender.set_nonblocking(true).unwrap();
+    let stream = Stream {
+        commands,
+        wake: Some(sender),
+        stop: Arc::new(AtomicBool::new(false)),
+    };
+    let readable = |socket: &UnixStream| {
+        let mut ready = [PollFd::new(socket.as_fd(), PollFlags::POLLIN)];
+        wait_ready(&mut ready, Some(Instant::now())).unwrap();
+        is_ready(&ready[0])
+    };
+    assert!(!readable(&receiver));
+    assert!(stream.input_at(1, b"x"));
+    assert!(readable(&receiver));
+    let Command::Input { attempt, bytes } = received.try_recv().unwrap() else {
+        panic!("expected input on the command queue");
+    };
+    assert_eq!(attempt, Some(1));
+    assert_eq!(bytes.as_slice(), b"x");
+
+    receiver.read_exact(&mut [0]).unwrap();
+    assert!(!readable(&receiver));
+    stream.resize(size(12, 3));
+    assert!(readable(&receiver));
+}
+
+#[test]
+fn echo_to_live_input_bypasses_the_interval_once_and_passive_output_coalesces() {
+    let fake = Fake::new();
+    let (stream, events) = fake.viewer(Timing {
+        publish: Duration::from_secs(3_600),
+        ..quick()
+    });
+    let mut peer = fake.accept();
+    let initial = size(12, 3);
+    peer.attach(initial, b"ready");
+    assert_eq!(screen(&events).row_text(0), "ready");
+
+    // Earlier live output opened the publish window. The peer then waits for input.
+    peer.send(ServerMessage::Output(b"\rfirst".to_vec()));
+    assert_eq!(screen(&events).row_text(0), "first");
+    assert!(stream.input_at(1, b"x"));
+    assert_eq!(peer.expect(), ClientMessage::Input(b"x".to_vec()));
+    peer.send(ServerMessage::Output(b"\recho!".to_vec()));
+    assert_eq!(screen(&events).row_text(0), "echo!");
+
+    // A burst inside the cap should not queue intermediate screens.
+    // The resize publication must contain all the output that preceded it.
+    for line in 0..128 {
+        peer.send(ServerMessage::Output(
+            format!("\rline {line:03}").into_bytes(),
+        ));
+    }
+    peer.send(ServerMessage::Resized(size(14, 3)));
+    let frame = screen(&events);
+    assert_eq!((frame.cols, frame.rows), (14, 3));
+    assert_eq!(frame.row_text(0), "line 127");
+}
+
+#[test]
+fn publication_deadline_is_anchored_to_the_last_live_publication() {
+    let first = Instant::now();
+    let interval = Duration::from_millis(33);
+    let later = first + Duration::from_millis(10);
+    let mut publication = Publication::default();
+    assert_eq!(publication.deadline(interval, first), None);
+    publication.output(first);
+    assert_eq!(publication.deadline(interval, first), Some(first));
+
+    publication.last = Some(first);
+    assert_eq!(
+        publication.deadline(interval, later),
+        Some(first + interval)
+    );
+    assert_eq!(
+        publication.deadline(interval, first + interval * 2),
+        Some(first + interval)
+    );
+}
+
+#[test]
+fn input_cannot_extend_an_early_publish_opportunity_or_speed_up_pending_output() {
+    let first = Instant::now();
+    let interval = Duration::from_millis(33);
+    let input = first + Duration::from_millis(1);
+    let mut publication = Publication {
+        last: Some(first),
+        ..Publication::default()
+    };
+    publication.input(input, interval);
+    publication.input(input + Duration::from_millis(3), interval);
+    assert_eq!(publication.input_until, Some(input + interval));
+
+    let late_output = input + interval;
+    publication.output(late_output);
+    assert_eq!(
+        publication.deadline(interval, late_output),
+        Some(first + interval)
+    );
+    assert_eq!(publication.input_until, None);
+
+    publication.input(late_output, interval);
+    publication.output(late_output);
+    assert_eq!(
+        publication.deadline(interval, late_output),
+        Some(first + interval)
+    );
 }
 
 #[test]
