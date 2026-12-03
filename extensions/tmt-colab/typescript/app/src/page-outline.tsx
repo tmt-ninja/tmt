@@ -110,9 +110,12 @@ export function PageOutline({
     };
     const keydown = (event: KeyboardEvent) => {
       if (event.key !== 'Escape') return;
+      const focused = document.activeElement;
+      const focusInOutline = nav.current?.contains(focused);
+      if (!focusInOutline && focused !== document.body) return;
       event.stopPropagation();
       close();
-      if (nav.current?.contains(document.activeElement)) stripButton.current?.focus();
+      if (focusInOutline) stripButton.current?.focus();
     };
     document.addEventListener('pointerdown', pointerdown, true);
     document.addEventListener('pointermove', pointermove, true);

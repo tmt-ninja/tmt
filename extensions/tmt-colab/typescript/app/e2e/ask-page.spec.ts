@@ -2206,6 +2206,28 @@ test('HTML outline uses the strip beside a column page and takes no width from a
   expect((await main.boundingBox())!.width).toBe(2200 - 56);
 });
 
+test('Escape leaves a block editor when the outline floats on hover (#7155)', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto('/');
+  await run(page, 'mount', { structuredOutline: true, selectOutlineBlocks: true });
+
+  const block = page.locator('.structured-page-stage [data-block-id]').filter({
+    hasText: 'Overview section.',
+  });
+  await block.click();
+  const editor = block.locator('[contenteditable="true"]');
+  await expect(editor).toBeFocused();
+
+  const outline = page.getByRole('navigation', { name: 'Page outline' });
+  await outline.locator('.page-outline-strip').hover();
+  await expect(outline.locator('.page-outline-list')).toBeVisible();
+  await expect(editor).toBeFocused();
+
+  await page.keyboard.press('Escape');
+  await expect(editor).toHaveCount(0);
+  await expect(block).toHaveAttribute('data-selected', '');
+  await expect(block).toBeFocused();
+});
 test('HTML outline stays below the bar and clears the pill and crumb as the shell narrows (#7023)', async ({
   page,
 }) => {
@@ -2284,6 +2306,7 @@ test('HTML outline stays below the bar and clears the pill and crumb as the shel
   await page.setViewportSize({ width: 1024, height: 900 });
   await expect(page.locator('.html-outline[data-compact]')).toBeVisible();
   const at1024 = await assertBelowBarAndClear(toggle, frame);
+  expect(at1024.frameBox.width).toBe(1024 - 56);
   if (process.env.COLAB_CAPTURE_DIR) {
     await page.screenshot({
       path: `${process.env.COLAB_CAPTURE_DIR}/7023-1024-collapsed-light.png`,
