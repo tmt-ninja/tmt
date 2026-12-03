@@ -5930,6 +5930,12 @@ describe('large board responsiveness', () => {
             },
             { timeout: 10_000, interval: 50 }
           );
+          // Acceptance makes the row visible before Core settles its wake.
+          // The board shows the unavailable recipient's outcome after settlement.
+          await vi.waitFor(
+            () => expect(screen()).toContain('✗ not sent, the agent could not be reached'),
+            { timeout: 10_000, interval: 50 }
+          );
           const delivered = await runCli(sandbox, ['api'], {
             stdin: JSON.stringify({
               version: 1,
