@@ -3,11 +3,13 @@ package install
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/release"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
@@ -124,6 +126,88 @@ func repairNativeMoveLinks(ctx context.Context, current NativeInstallation) erro
 	return finalizeNativeMove(current.receipt.Prefix)
 }
 
+// The native current publisher locks any former layout during activation,
+// then drops and reacquires its lock before best-effort retirement.
+func lockRetainedNativeLayout(prefix, former string) (*os.File, *os.File, error) {
+	if !flavor.NativeCompatible || flavor.Trial {
+		return nil, nil, nil
+	}
+	if _, err := os.Lstat(former); errors.Is(err, fs.ErrNotExist) {
+		return nil, nil, nil
+	} else if err != nil {
+		return nil, nil, err
+	}
+	if err := requireNativeDirectories(prefix, filepath.Join(prefix, "lib"), filepath.Join(prefix, "bin"),
+		former, filepath.Join(former, "releases")); err != nil {
+		return nil, nil, err
+	}
+	directory, lock, err := lockNativeNamespace(former)
+	if err != nil {
+		return nil, nil, err
+	}
+	if _, err := readRetainedNativeInstallation(former); err != nil {
+		lock.Close()
+		directory.Close()
+		return nil, nil, err
+	}
+	return directory, lock, nil
+}
+
+func retireNativeFormerLayout(root *os.Root, prefix, former, active string, observed *os.File,
+	verify func(*os.File, string) error) error {
+	if err := checkNativeActiveRelease(root, active, verify); err != nil {
+		return err
+	}
+	libPath := filepath.Join(prefix, "lib")
+	if err := requireNativeDirectories(prefix, libPath, filepath.Join(prefix, "bin"), former, filepath.Join(former, "releases")); err != nil {
+		return err
+	}
+	directory, lock, err := lockNativeNamespace(former)
+	if err != nil {
+		return err
+	}
+	defer directory.Close()
+	defer lock.Close()
+	if err := confirmNativeDirectory(observed, former); err != nil {
+		return err
+	}
+	lib, err := os.OpenRoot(libPath)
+	if err != nil {
+		return err
+	}
+	defer lib.Close()
+	retained, err := openNativeChildDirectory(lib, "tmux-team", 0)
+	if err != nil {
+		return err
+	}
+	defer retained.Close()
+	if err := checkEmptyNativeNamespace(retained); err != nil {
+		return err
+	}
+	settings, err := nativeFormerSettings()
+	if err != nil {
+		return err
+	}
+	audit, err := auditNativeFormerReferences(prefix, former, settings)
+	if err != nil {
+		return err
+	}
+	if blockers := audit.blockers(); len(blockers) != 0 {
+		return fmt.Errorf("%s still points into the former installation.", strings.Join(blockers, " and "))
+	}
+	info, err := directory.Stat()
+	if err != nil {
+		return err
+	}
+	if !sameNativeStageEntry(lib, "tmux-team", info) || confirmNativeDirectory(directory, former) != nil {
+		return errNativeReleaseChanged
+	}
+	if err := lib.RemoveAll("tmux-team"); err != nil {
+		return err
+	}
+	return syncNativeDirectory(lib, ".")
+}
+
 func lockNativeNamespace(path string) (*os.File, *os.File, error) {
 	directory, err := sys.OpenReadOnlyNoFollow(path)
 	if err != nil {
@@ -213,7 +297,7 @@ func checkEmptyNativeNamespace(root *os.Root) error {
 		names, err := directory.Readdirnames(64)
 		for _, name := range names {
 			switch {
-			case name == "install.lock", name == "current", name == "releases", strings.HasPrefix(name, ".current-"):
+			case name == "install.lock", name == "current", name == "releases", utf8.ValidString(name) && strings.HasPrefix(name, ".current-"):
 			default:
 				return errors.New("Native installation directory holds files that TMT did not write; refusing to use it.")
 			}

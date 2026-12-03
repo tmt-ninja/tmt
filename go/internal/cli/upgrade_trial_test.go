@@ -30,15 +30,16 @@ func TestTrialUpgradePreservesEveryPrivateInstallEntry(t *testing.T) {
 	launcher := filepath.Join(prefix, "bin", "tmt")
 	for path, body := range map[string]string{
 		executable: "private native binary sentinel",
-		filepath.Join(releaseDir, "receipt.json"):                                "private native receipt sentinel",
-		filepath.Join(releaseDir, "LICENSE"):                                     "private license",
-		filepath.Join(namespace, "install.lock"):                                 "private installation lock",
-		filepath.Join(namespace, "releases", ".candidate", "dist-manifest.json"): "private staged manifest",
-		filepath.Join(namespace, "releases", ".candidate", "archive.tar.gz"):     "private staged archive",
-		filepath.Join(env["TMT_HOME"], "setup-record.json"):                      "private setup record sentinel",
-		filepath.Join(env["CLAUDE_CONFIG_DIR"], "settings.json"):                 `{"hooks":{},"private":true}`,
-		filepath.Join(env["CODEX_HOME"], "hooks.json"):                           `{"hooks":{},"private":true}`,
-		filepath.Join(env["CLAUDE_CONFIG_DIR"], "skills", "tmt", "SKILL.md"):     "private skill sentinel",
+		filepath.Join(prefix, "lib", "tmux-team", "releases", id, "receipt.json"): "private former release sentinel",
+		filepath.Join(releaseDir, "receipt.json"):                                 "private native receipt sentinel",
+		filepath.Join(releaseDir, "LICENSE"):                                      "private license",
+		filepath.Join(namespace, "install.lock"):                                  "private installation lock",
+		filepath.Join(namespace, "releases", ".candidate", "dist-manifest.json"):  "private staged manifest",
+		filepath.Join(namespace, "releases", ".candidate", "archive.tar.gz"):      "private staged archive",
+		filepath.Join(env["TMT_HOME"], "setup-record.json"):                       "private setup record sentinel",
+		filepath.Join(env["CLAUDE_CONFIG_DIR"], "settings.json"):                  `{"hooks":{},"private":true}`,
+		filepath.Join(env["CODEX_HOME"], "hooks.json"):                            `{"hooks":{},"private":true}`,
+		filepath.Join(env["CLAUDE_CONFIG_DIR"], "skills", "tmt", "SKILL.md"):      "private skill sentinel",
 	} {
 		if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
 			t.Fatal(err)
@@ -85,7 +86,8 @@ func TestTrialUpgradePreservesEveryPrivateInstallEntry(t *testing.T) {
 		{[]string{"extension", "install", "ops", "--prefix", prefix, "--to", "1.2.3", "--channel", "stable", "--yes", "--json"}, "NATIVE_INSTALL_TRIAL_REFUSED"},
 		{[]string{"extension", "install", "ops", "--prefix", prefix, "--yes", "--json"}, "NATIVE_INSTALL_TRIAL_REFUSED"},
 		{[]string{"extension", "install", "colab", "--repair", "--prefix", filepath.Join(world, "absent"), "--yes", "--json"}, "NATIVE_INSTALL_TRIAL_REFUSED"},
-		{[]string{"extension", "install", "colab", "--repair", "--prefix", filepath.Join(world, "absent"), "--archive", filepath.Join(world, "private.tar.gz"), "--manifest", filepath.Join(world, "manifest.json"), "--channel", "alpha", "--skills", "--yes", "--json"}, "NATIVE_INSTALL_TRIAL_REFUSED"},
+		{[]string{"extension", "install", "colab", "--repair", "--prefix", filepath.Join(world, "absent"), "--archive", filepath.Join(world, "private.tar.gz"), "--manifest", filepath.Join(world, "manifest.json"), "--channel", "alpha", "--skills", "--yes", "--json"}, "USAGE_ERROR"},
+		{[]string{"extension", "install", "colab", "--repair", "--prefix", filepath.Join(world, "absent"), "--archive", filepath.Join(world, "private.tar.gz"), "--manifest", filepath.Join(world, "manifest.json"), "--skills", "--yes", "--json"}, "NATIVE_INSTALL_TRIAL_REFUSED"},
 		{[]string{"upgrade", "--json"}, "NATIVE_UPGRADE_TRIAL_REFUSED"},
 		{[]string{"update", "--yes", "--json"}, "NATIVE_UPGRADE_TRIAL_REFUSED"},
 		{[]string{"__native-install", "--handoff-version", "3", "--probe", "--json"}, "NATIVE_INSTALL_TRIAL_REFUSED"},
@@ -93,7 +95,7 @@ func TestTrialUpgradePreservesEveryPrivateInstallEntry(t *testing.T) {
 		{[]string{"__native-refresh-integrations", "--json"}, "NATIVE_UPGRADE_TRIAL_REFUSED"},
 		{[]string{"__native-refresh-skills", "--managed", "--json"}, "NATIVE_UPGRADE_TRIAL_REFUSED"},
 		{[]string{"__native-refresh-skills", "--json"}, "NATIVE_UPGRADE_TRIAL_REFUSED"},
-		{[]string{"__native-upgrade-extensions", "--json"}, "NATIVE_UPGRADE_TRIAL_REFUSED"},
+		{[]string{"__native-upgrade-extensions", "--json"}, "USAGE_ERROR"},
 		{[]string{"__native-upgrade-extensions", "--plan", "--json"}, "NATIVE_UPGRADE_TRIAL_REFUSED"},
 		{[]string{"__native-upgrade-extensions", "--yes", "--json"}, "NATIVE_UPGRADE_TRIAL_REFUSED"},
 		{[]string{"__native-upgrade-extensions", "--plan", "--progress", "--json"}, "NATIVE_UPGRADE_TRIAL_REFUSED"},
@@ -107,8 +109,15 @@ func TestTrialUpgradePreservesEveryPrivateInstallEntry(t *testing.T) {
 			Error struct{ Code, Message string }
 		}
 		err := json.Unmarshal(stdout.Bytes(), &report)
+		message := "installed native tmt executable directly"
+		if tc.code == "USAGE_ERROR" {
+			message = "the argument '--repair' cannot be used with '--channel <channel>'"
+			if tc.args[0] == "__native-upgrade-extensions" {
+				message = "the following required arguments were not provided:\n  --plan\n  --yes"
+			}
+		}
 		if status != 1 || stderr.Len() != 0 || err != nil || report.Error.Code != tc.code ||
-			!strings.Contains(report.Error.Message, "installed native tmt executable directly") {
+			!strings.Contains(report.Error.Message, message) {
 			t.Fatalf("%v: exit %d, stdout %q, stderr %q, decode %v", tc.args, status, &stdout, &stderr, err)
 		}
 		if after := snapshotInstallFixture(t, world); !reflect.DeepEqual(before, after) {

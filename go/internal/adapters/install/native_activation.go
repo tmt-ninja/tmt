@@ -116,6 +116,14 @@ func publishNativeRelease(ctx context.Context, current NativeInstallation, next 
 	if err := confirmNativeCurrent(current); err != nil {
 		return NativeActivation{}, err
 	}
+	former := filepath.Join(current.receipt.Prefix, "lib", "tmux-team")
+	formerDirectory, formerLock, err := lockRetainedNativeLayout(current.receipt.Prefix, former)
+	if err != nil {
+		return NativeActivation{}, err
+	}
+	if formerDirectory != nil {
+		defer formerDirectory.Close()
+	}
 	retention := nativeReleaseRetention{
 		previous: current.releaseID,
 		verify: func(dir *os.File, id string) error {
@@ -131,8 +139,16 @@ func publishNativeRelease(ctx context.Context, current NativeInstallation, next 
 			return verifyNativeInstallPayload(dir, receipt, false)
 		},
 	}
-	return publishNativePayload(ctx, root, directory, current, next, evidence, files, observe,
+	result, err := publishNativePayload(ctx, root, directory, current, next, evidence, files, observe,
 		func() error { return confirmNativeCurrent(current) }, nil, retention)
+	if formerLock != nil {
+		_ = formerLock.Close()
+		if err == nil && result.Changed {
+			id := filepath.Base(filepath.Dir(result.ActiveExecutable))
+			_ = retireNativeFormerLayout(root, current.receipt.Prefix, former, id, formerDirectory, retention.verify)
+		}
+	}
+	return result, err
 }
 
 type nativeReleaseRetention struct {
@@ -146,27 +162,7 @@ func pruneNativeReleases(root *os.Root, active, previous string, verify func(*os
 	if flavor.Trial {
 		return nil
 	}
-	target, err := root.Readlink("current")
-	if err != nil {
-		return err
-	}
-	if !core.ValidUUID(active) || target != filepath.Join("releases", active) {
-		return errors.New("Native current release changed before retention.")
-	}
-	check := func(parent *os.Root, path, id string) error {
-		release, err := openNativeChildDirectory(parent, path, 0)
-		if err != nil {
-			return err
-		}
-		defer release.Close()
-		directory, err := release.Open(".")
-		if err != nil {
-			return err
-		}
-		defer directory.Close()
-		return verify(directory, id)
-	}
-	if err := check(root, target, active); err != nil {
+	if err := checkNativeActiveRelease(root, active, verify); err != nil {
 		return err
 	}
 	info, err := root.Lstat("releases")
@@ -205,7 +201,7 @@ func pruneNativeReleases(root *os.Root, active, previous string, verify func(*os
 		if err != nil {
 			return err
 		}
-		if !entry.IsDir() || check(releases, id, id) != nil {
+		if !entry.IsDir() || verifyNativeReleaseDirectory(releases, id, id, verify) != nil {
 			continue
 		}
 		if !sameNativeStageEntry(root, "releases", info) || !sameNativeStageEntry(releases, id, entry) {
@@ -215,6 +211,31 @@ func pruneNativeReleases(root *os.Root, active, previous string, verify func(*os
 			return err
 		}
 	}
+}
+
+func checkNativeActiveRelease(root *os.Root, active string, verify func(*os.File, string) error) error {
+	target, err := root.Readlink("current")
+	if err != nil {
+		return err
+	}
+	if !core.ValidUUID(active) || target != filepath.Join("releases", active) {
+		return errors.New("Native current release changed before retention.")
+	}
+	return verifyNativeReleaseDirectory(root, target, active, verify)
+}
+
+func verifyNativeReleaseDirectory(parent *os.Root, path, id string, verify func(*os.File, string) error) error {
+	release, err := openNativeChildDirectory(parent, path, 0)
+	if err != nil {
+		return err
+	}
+	defer release.Close()
+	directory, err := release.Open(".")
+	if err != nil {
+		return err
+	}
+	defer directory.Close()
+	return verify(directory, id)
 }
 
 func publishNativePayload(ctx context.Context, root *os.Root, directory *os.File, current NativeInstallation,

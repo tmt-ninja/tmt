@@ -192,6 +192,10 @@ func TestNativeManagedActivationPreservesRunnablePredecessorAndNativeNeighbor(t 
 	if err := os.WriteFile(filepath.Join(history, nativeReceiptName), historicalBytes, 0600); err != nil {
 		t.Fatal(err)
 	}
+	formerSentinel := filepath.Join(prefix, "lib", "tmux-team", "private-sentinel")
+	if !flavor.NativeCompatible {
+		writeIntegrationFixture(t, formerSentinel, []byte("unrelated default-flavor namespace"))
+	}
 	probe(older)
 	var phases []string
 	result, err := activateNativeRelease(t.Context(), current, selection, evidence, candidate, func(event release.NativeProgress) {
@@ -205,6 +209,11 @@ func TestNativeManagedActivationPreservesRunnablePredecessorAndNativeNeighbor(t 
 		t.Fatalf("new active release = %+v (%v)", selected, err)
 	}
 	probe(newer)
+	if !flavor.NativeCompatible {
+		if data, err := os.ReadFile(formerSentinel); err != nil || string(data) != "unrelated default-flavor namespace" {
+			t.Fatalf("default flavor changed the former native namespace: %q (%v)", data, err)
+		}
+	}
 	if _, err := os.Lstat(history); (flavor.Trial && err != nil) || (!flavor.Trial && !os.IsNotExist(err)) {
 		t.Fatalf("historical CLI release after activation (trial=%t): %v", flavor.Trial, err)
 	}

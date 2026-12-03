@@ -111,6 +111,9 @@ func TestNativeManagedInstallationRequiresActiveVerifiedGoBytes(t *testing.T) {
 		t.Run("former_layout_activation", func(t *testing.T) {
 			testFormerNativeActivation(t, receipt, executableBytes)
 		})
+		t.Run("former_layout_retirement", func(t *testing.T) {
+			testFormerNativeRetirement(t, receipt, executable, executableBytes)
+		})
 	}
 	uninstall, err := PlanNativeUninstall(executable, "", prefix, home.Root{Dir: filepath.Join(t.TempDir(), flavor.Binary)}, false)
 	if err != nil || len(uninstall.Entries) != 2 ||

@@ -27,6 +27,7 @@ type upgradeReport struct {
 	integrations       *install.IntegrationRefreshReport
 	databaseRename     *upgradeRenameReport
 	databaseCompaction *upgradeCompactionReport
+	formerPrefixHint   string
 	extensions         []json.RawMessage
 	providers          []json.RawMessage
 	failure            *upgradeFailure
@@ -185,6 +186,9 @@ func (r upgradeReport) JSON() any {
 	if r.databaseCompaction != nil {
 		doc["databaseCompaction"] = r.databaseCompaction
 	}
+	if r.formerPrefixHint != "" {
+		doc["formerPrefixHint"] = r.formerPrefixHint
+	}
 	if r.failure != nil {
 		doc["error"] = r.failure
 	}
@@ -292,7 +296,7 @@ func (r upgradeReport) Human(w io.Writer) error {
 	}
 	hints := []string{r.databaseRename.hint()}
 	hints = append(hints, upgradeIntegrationHints(r.integrations)...)
-	hints = append(hints, r.databaseCompaction.hint())
+	hints = append(hints, r.databaseCompaction.hint(), r.formerPrefixHint)
 	hints = slices.DeleteFunc(hints, func(hint string) bool { return hint == "" })
 	if r.changed || len(hints) != 0 {
 		if _, err := fmt.Fprintln(w, terminal.Paint(clistyle.TokenTitle, "Next:")); err != nil {

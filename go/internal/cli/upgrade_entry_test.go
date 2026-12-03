@@ -29,6 +29,22 @@ import (
 	"github.com/tmt-ninja/tmt/go/test/storagetest"
 )
 
+func TestUpgradeReportIncludesRetainedFormerPrefixHint(t *testing.T) {
+	hint := "The previous installation at /private/example could not be removed. Remove it by hand when you no longer need to roll back."
+	report := upgradeReport{state: release.NativeInstalledVersion{Version: "1.2.3"}, formerPrefixHint: hint}
+	if got := report.JSON().(map[string]any)["formerPrefixHint"]; got != hint {
+		t.Fatalf("upgrade JSON formerPrefixHint = %v", got)
+	}
+	var human bytes.Buffer
+	if err := report.Human(&human); err != nil || !strings.Contains(human.String(), "\nNext:\n  "+hint+"\n") {
+		t.Fatalf("upgrade human former prefix hint = %q (%v)", &human, err)
+	}
+	report.formerPrefixHint = ""
+	if _, exists := report.JSON().(map[string]any)["formerPrefixHint"]; exists {
+		t.Fatal("upgrade JSON emitted an absent former prefix hint")
+	}
+}
+
 func TestUpgradeHumanTerminalEligibility(t *testing.T) {
 	terminal := clistyle.Interaction{Stdin: true, Stdout: true, Stderr: true}
 	const human = "101 71 /opt/tmt\n71 1 /bin/zsh\n"

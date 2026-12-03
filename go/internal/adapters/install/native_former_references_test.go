@@ -41,7 +41,7 @@ func TestNativeFormerReferenceAuditIsBoundedAndReadOnly(t *testing.T) {
 	before := snapshotNativeInspection(t, world)
 	audit, err := auditNativeFormerReferences(prefix, former, []string{hooks, late, missing, invalid})
 	if err != nil || audit.FormerRoot != former ||
-		!slices.Equal(audit.CommandLinks, []string{filepath.Join(bin, "absolute"), filepath.Join(bin, "relative")}) ||
+		!slices.Equal(slices.Sorted(slices.Values(audit.CommandLinks)), []string{filepath.Join(bin, "absolute"), filepath.Join(bin, "relative")}) ||
 		!slices.Equal(audit.HookSettings, []string{hooks, invalid}) {
 		t.Fatalf("former reference audit = %+v (%v)", audit, err)
 	}

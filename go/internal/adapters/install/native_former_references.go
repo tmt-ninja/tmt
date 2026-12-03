@@ -49,6 +49,19 @@ func ReadNativeFormerReferences(active string) (*NativeFormerReferences, error) 
 	if !info.IsDir() {
 		return nil, errNativeUpgradeUnmanaged
 	}
+	settings, err := nativeFormerSettings()
+	if err != nil {
+		return nil, err
+	}
+	audit, err := auditNativeFormerReferences(prefix, formerRoot, settings)
+	if err != nil {
+		return nil, err
+	}
+	slices.Sort(audit.CommandLinks)
+	return audit, nil
+}
+
+func nativeFormerSettings() ([]string, error) {
 	userHome, err := invoke.UserHomeDir()
 	if err != nil {
 		return nil, err
@@ -64,7 +77,44 @@ func ReadNativeFormerReferences(active string) (*NativeFormerReferences, error) 
 			settings = append(settings, provider.settings)
 		}
 	}
-	return auditNativeFormerReferences(prefix, formerRoot, settings)
+	return settings, nil
+}
+
+// NativeFormerPrefixHint reports a retained rollback layout after a later upgrade.
+func NativeFormerPrefixHint(active string) string {
+	if !flavor.NativeCompatible || flavor.Trial {
+		return ""
+	}
+	current, err := InspectNativeInstallation(active)
+	if err != nil || current.RequiresLayoutMove() {
+		return ""
+	}
+	former := filepath.Join(current.receipt.Prefix, "lib", "tmux-team")
+	if _, err := os.Lstat(former); err != nil {
+		return ""
+	}
+	settings, err := nativeFormerSettings()
+	if err == nil {
+		audit, err := auditNativeFormerReferences(current.receipt.Prefix, former, settings)
+		if err == nil {
+			if blockers := audit.blockers(); len(blockers) != 0 {
+				return fmt.Sprintf("The previous installation at %s is kept because %s still points into it. The next upgrade removes it once nothing does.",
+					former, strings.Join(blockers, " and "))
+			}
+		}
+	}
+	return fmt.Sprintf("The previous installation at %s could not be removed. Remove it by hand when you no longer need to roll back.", former)
+}
+
+func (audit *NativeFormerReferences) blockers() []string {
+	out := make([]string, 0, len(audit.CommandLinks)+len(audit.HookSettings))
+	for _, path := range audit.CommandLinks {
+		out = append(out, "the command link "+path)
+	}
+	for _, path := range audit.HookSettings {
+		out = append(out, "the hook settings "+path)
+	}
+	return out
 }
 
 // Native former_prefix.rs::blockers compares normalized link destinations and
@@ -110,7 +160,6 @@ func auditNativeFormerReferences(prefix, formerRoot string, settings []string) (
 			return nil, readErr
 		}
 	}
-	slices.Sort(audit.CommandLinks)
 	for _, path := range settings {
 		pointsIntoFormer, err := nativeSettingsReference(path, []byte(formerRoot))
 		if err != nil {

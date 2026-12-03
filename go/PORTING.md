@@ -3295,10 +3295,23 @@ remove or keep (lead final gap review).
   Coordinate native `discover_with_move_report` and ordinary fallback with
   the home owner before admitting former data roots. Existing SQLite
   filename rename is covered by CLI-48.
-- [ ] `CLI-48j`. Recursive former-prefix removal. Ben authorized on 12-02 (Colab 4a0ea428 questions): port native exactly, effective only in the merged build (never in the trial build). Owner go-1. The read-only audit ships. Native
-  `native_install/mod.rs` attempts retirement only after a later changed
-  current-layout activation. Keep the exact current-then-former locks,
-  recheck reference blockers, and preserve the old layout on uncertainty.
+- [x] `CLI-48j`. Former-prefix retirement. Ben authorized on 12-02
+  (Colab 4a0ea428 questions), in the merged build only. Native
+  `native_install/mod.rs::activate` and `former_prefix.rs::retire` map to the
+  later changed current-layout activation. Hold the current then former
+  locks through publication, drop and reacquire the former lock for removal,
+  check known entries and bounded command and settings references, remove
+  the former namespace and sync `lib`. Retirement failure keeps the upgrade
+  result. First move, repair, unchanged, trial and the default namespace never
+  retire it. Go refuses linked or nonregular settings, and compares the pinned
+  former directory again before removal. `formerPrefixHint` follows the Rust
+  summary and is omitted when the former namespace is gone.
+  `TestNativeManagedInstallationRequiresActiveVerifiedGoBytes/former_layout_retirement`
+  pairs protocol 3 on private fake homes and prefixes. For hint parity,
+  compile a Rust peer linked to the native build’s `tmt_adapters` rlib
+  that prints `native_install::retained_former_hint` for argv[1] when present.
+  Supply its binary as `TMT_GO_FORMER_HINT_ORACLE`; the optional Rust hint
+  check explicitly skips without it.
 - [x] `CLI-49` Compose internal allowance, consumption, flush and the
   delivered Digest callback paths. Remaining provider and launch-proof
   extensions are tracked in CLI-49f through CLI-49h.
