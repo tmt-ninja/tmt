@@ -69,7 +69,10 @@ fn own_send(app: &mut App) {
             request: "person".into(),
             disposition: crate::send::Disposition::Sent,
             passthrough: true,
-            message_state_label: Some("✓ delivered".into()),
+            message_state: Some(crate::requests::DeliveryFeedback::new(
+                crate::requests::DeliveryState::Delivered,
+                "delivered",
+            )),
             can_send_now: false,
             working: false,
             fallback: None,
@@ -944,7 +947,13 @@ fn a_long_run_of_unknown_clocks_builds_in_linear_time() {
             let session = &state.sessions[state.active.as_ref().unwrap()];
             let inventory = crate::board::inventory::Inventory::default();
             let started = std::time::Instant::now();
-            let transcript = session.timeline_transcript(160, Look::default(), &inventory, None);
+            let transcript = session.timeline_transcript(
+                160,
+                Look::default(),
+                tmt_cli_style::Glyphs::Unicode,
+                &inventory,
+                None,
+            );
             let elapsed = started.elapsed();
             // The painted text, geometry and source map, as one number to compare across builds.
             let mut hasher = std::collections::hash_map::DefaultHasher::new();

@@ -204,7 +204,7 @@ pub(in crate::board) fn render(frame: &mut Frame, app: &App, area: Rect, surface
         );
     }
     for index in offset..offset.saturating_add(shown).min(mapped.lines.len()) {
-        session.admit_feedback_clock(app, mapped.sources[index], &mapped.lines[index]);
+        session.admit_feedback_clock(app, mapped.sources[index]);
     }
     let painted_answers = session.painted_answers(
         app,

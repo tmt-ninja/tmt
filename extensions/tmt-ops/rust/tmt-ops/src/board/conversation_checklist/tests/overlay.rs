@@ -187,7 +187,7 @@ fn ctrl_l_checklist_returns_to_the_same_draft_and_caret() {
         outcome: Ok(crate::send::Accepted {
             request: "req_checklist".into(),
             disposition: crate::send::Disposition::Sent,
-            message_state_label: None,
+            message_state: None,
             can_send_now: false,
             working: false,
             passthrough: false,
@@ -250,7 +250,7 @@ fn ctrl_l_checklist_returns_to_the_same_draft_and_caret() {
         outcome: Ok(crate::send::Accepted {
             request: "req_uncertain".into(),
             disposition: crate::send::Disposition::Uncertain,
-            message_state_label: None,
+            message_state: None,
             can_send_now: false,
             working: false,
             passthrough: false,

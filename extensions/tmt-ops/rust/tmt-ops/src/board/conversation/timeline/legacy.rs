@@ -302,10 +302,13 @@ impl<'a> History<'a> {
                 if send.truncated {
                     paint.caption("◌ input truncated · source not fully retained");
                 }
-                if let Some(label) = &send.message_state_label {
-                    paint.caption(label);
+                if let Some(label) = &send.message_state {
+                    paint.caption(&exchange_view::feedback_label(label, paint.glyphs));
                 } else if let Some(capture) = &send.capture {
-                    paint.caption(capture.delivery_fallback());
+                    paint.caption(&exchange_view::feedback_label(
+                        &capture.delivery_fallback(),
+                        paint.glyphs,
+                    ));
                 }
                 if matches!(send.capture, Some(Capture::NoAnswer)) {
                     paint.caption("No turn output was captured for this message.");

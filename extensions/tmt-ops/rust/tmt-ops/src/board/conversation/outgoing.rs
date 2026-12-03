@@ -7,6 +7,7 @@ use crate::{
         row_detail::{Reply, Target},
     },
     core::SquadError,
+    requests::{DeliveryFeedback, DeliveryState},
     send::{Accepted, Disposition},
 };
 
@@ -30,11 +31,13 @@ pub(in crate::board) struct FeedbackClock {
 
 impl FeedbackClock {
     pub(in crate::board) fn mark(&self, now_ms: u64) -> String {
-        self.progress.text(
-            &self.name,
-            now_ms,
-            crate::board::view::feedback_glyph(now_ms, self.motion),
-        )
+        let feedback = self.progress.feedback(&self.name, now_ms);
+        if self.animates(now_ms) {
+            let glyph = crate::board::view::feedback_glyph(now_ms, true);
+            format!("{glyph}{}", feedback.text)
+        } else {
+            feedback.to_string()
+        }
     }
 
     pub(in crate::board) fn animates(&self, now_ms: u64) -> bool {
@@ -48,7 +51,8 @@ impl FeedbackClock {
 }
 
 pub(super) fn motion_allowed(app: &App, target: &super::RowTarget) -> bool {
-    if app.look().depth == tmt_cli_style::Depth::None {
+    if app.glyphs == tmt_cli_style::Glyphs::Ascii || app.look().depth == tmt_cli_style::Depth::None
+    {
         return false;
     }
     let Some(view) = &app.view else {
@@ -103,7 +107,7 @@ impl Completed {
             .as_ref()
             .map_or_else(|error| error.request.is_some(), |_| true)
     }
-    pub(in crate::board) fn notice(&self) -> String {
+    pub(in crate::board) fn notice(&self, glyphs: tmt_cli_style::Glyphs) -> String {
         if let Ok(accepted) = &self.outcome
             && let Some(warning) = &accepted.warning
         {
@@ -126,8 +130,11 @@ impl Completed {
                 {
                     return format!("Sent the result to {name}.");
                 }
-                if let Some(text) = &accepted.message_state_label {
-                    return format!("{name}: {text}");
+                if let Some(text) = &accepted.message_state {
+                    return format!(
+                        "{name}: {}",
+                        crate::board::exchange_view::feedback_label(text, glyphs)
+                    );
                 }
                 match accepted.disposition {
                     Disposition::Sent => format!("Sent to {name}"),
@@ -149,7 +156,7 @@ pub(super) struct Entry {
     /// The agent question that opened this send's group, when it arrived after
     /// earlier sends; the first group's question is `Session::before_send`.
     pub(super) lead_in: Option<Reply>,
-    feedback: String,
+    feedback: DeliveryFeedback,
     feedback_clock: Option<FeedbackClock>,
     /// The first frame time at which `sending…` was painted.
     sending_shown_ms: Option<u64>,
@@ -172,7 +179,7 @@ impl Entry {
         self.outcome = Some(Ok(Accepted {
             request: request.to_owned(),
             disposition: Disposition::Sent,
-            message_state_label: None,
+            message_state: None,
             can_send_now: false,
             working: false,
             passthrough: false,
@@ -213,38 +220,37 @@ impl Entry {
         self.ticket.sequence
     }
     pub(super) fn has_core_state(&self) -> bool {
-        matches!(&self.outcome, Some(Ok(accepted)) if accepted.message_state_label.is_some())
+        matches!(&self.outcome, Some(Ok(accepted)) if accepted.message_state.is_some())
     }
-    pub(super) fn status(&self) -> String {
+    pub(super) fn status(&self) -> DeliveryFeedback {
+        use DeliveryState::{Batched, Delivered, NotSent, Sent, Unconfirmed, Unknown};
         if let Some(Ok(accepted)) = &self.outcome
-            && let Some(text) = &accepted.message_state_label
+            && let Some(feedback) = &accepted.message_state
         {
-            return text.clone();
+            return feedback.clone();
         }
         if self.sending_held {
-            return "sending…".into();
+            return DeliveryFeedback::new(Unknown, "sending…");
         }
         match &self.outcome {
-            None if self.sending_shown_ms.is_some() => "sending…".into(),
-            None => String::new(),
-            Some(Ok(accepted))
-                if accepted.passthrough && accepted.disposition == Disposition::Sent =>
-            {
-                if self.feedback.is_empty() {
-                    "✓ delivered".into()
-                } else {
-                    self.feedback.clone()
-                }
-            }
+            None if self.sending_shown_ms.is_some() => DeliveryFeedback::new(Unknown, "sending…"),
+            None => DeliveryFeedback::default(),
             Some(Ok(accepted)) => match accepted.disposition {
+                Disposition::Sent if accepted.passthrough && self.feedback.text.is_empty() => {
+                    DeliveryFeedback::new(Delivered, "delivered")
+                }
                 Disposition::Sent => self.feedback.clone(),
-                Disposition::Queued => "◌ queued · inbox".into(),
-                Disposition::Offline => "○ offline · queued".into(),
-                Disposition::Held => "◌ held · digest".into(),
-                Disposition::Uncertain => "? unknown · do not resend".into(),
+                Disposition::Queued => DeliveryFeedback::new(Batched, "queued · inbox"),
+                Disposition::Offline => DeliveryFeedback::new(Sent, "offline · queued"),
+                Disposition::Held => DeliveryFeedback::new(Batched, "held · digest"),
+                Disposition::Uncertain => {
+                    DeliveryFeedback::new(Unconfirmed, "unknown · do not resend")
+                }
             },
-            Some(Err(error)) if error.request.is_some() => "? unknown · do not resend".into(),
-            Some(Err(_)) => "✗ not delivered – draft kept".into(),
+            Some(Err(error)) if error.request.is_some() => {
+                DeliveryFeedback::new(Unconfirmed, "unknown · do not resend")
+            }
+            Some(Err(_)) => DeliveryFeedback::new(NotSent, "not delivered – draft kept"),
         }
     }
 }
@@ -321,7 +327,7 @@ impl Session {
             .collect::<std::collections::HashSet<_>>();
         for entry in &mut self.outgoing {
             changed |= entry.observe_sending(now_ms);
-            if matches!(&entry.outcome, Some(Ok(accepted)) if accepted.passthrough || accepted.message_state_label.is_some())
+            if matches!(&entry.outcome, Some(Ok(accepted)) if accepted.passthrough || accepted.message_state.is_some())
             {
                 // Core's words are the status; a `working` mark alone moves.
                 entry.feedback_clock = matches!(
@@ -365,7 +371,7 @@ impl Session {
                 motion,
             };
             // Spinner frames decorate one visible glyph; keep the body cache.
-            let feedback = progress.text(name, now_ms, "⠹");
+            let feedback = progress.feedback(name, now_ms);
             entry.feedback_clock = matches!(
                 progress,
                 progress::Progress::Working { .. }
@@ -385,25 +391,21 @@ impl Session {
     }
 
     /// Only visible authored status rows admit elapsed/animation clock demand.
-    pub(super) fn admit_feedback_clock(
-        &self,
-        app: &App,
-        source: usize,
-        line: &ratatui::text::Line<'_>,
-    ) {
+    pub(super) fn admit_feedback_clock(&self, app: &App, source: usize) {
         if app.modal_open() {
             return;
         }
-        if let Some(until_ms) = self.status_entry(source).and_then(Entry::sending_boundary) {
-            crate::board::view::ClockSurface::admit_delay_gate(app, until_ms);
-        }
-        let Some(clock) = self.feedback_clock(source) else {
+        let Some((entry, starts_status)) = self.status_entry(source) else {
             return;
         };
-        let mut clock = clock.clone();
-        // A wrapped continuation can show elapsed text while the spinner is
-        // above the viewport. It needs no animation-frequency wakeup.
-        clock.motion &= line.spans.iter().any(|span| span.content.starts_with("⠹"));
+        if let Some(until_ms) = entry.sending_boundary() {
+            crate::board::view::ClockSurface::admit_delay_gate(app, until_ms);
+        }
+        let Some(mut clock) = entry.feedback_clock.clone() else {
+            return;
+        };
+        // A wrapped continuation needs elapsed updates, but its mark is above it.
+        clock.motion &= starts_status;
         let mut clocks = app.frame_clocks.borrow_mut();
         if let Some(held) = clocks.iter_mut().find_map(|surface| match surface {
             crate::board::view::ClockSurface::OutgoingFeedback(held)
@@ -419,23 +421,18 @@ impl Session {
         }
     }
 
-    fn feedback_clock(&self, source: usize) -> Option<&FeedbackClock> {
-        self.status_entry(source)
-            .and_then(|entry| entry.feedback_clock.as_ref())
-    }
-
-    /// The send whose status row paints at this source line.
-    fn status_entry(&self, source: usize) -> Option<&Entry> {
+    /// The owning send and whether the source row contains its leading mark.
+    fn status_entry(&self, source: usize) -> Option<(&Entry, bool)> {
         let rendered = self.rendered.as_ref()?;
         let original = *rendered.anchor_sources.get(source)?;
-        let sequence = rendered
+        let (range, sequence) = rendered
             .feedback
             .iter()
-            .find(|(range, _)| range.contains(&original))?
-            .1;
+            .find(|(range, _)| range.contains(&original))?;
         self.outgoing
             .iter()
-            .find(|entry| entry.ticket.sequence == sequence)
+            .find(|entry| entry.ticket.sequence == *sequence)
+            .map(|entry| (entry, original == range.start))
     }
 
     pub(super) fn feedback_line<'a>(
@@ -445,17 +442,12 @@ impl Session {
         now_ms: u64,
     ) -> ratatui::text::Line<'a> {
         let mut painted = line.clone();
-        if self
-            .feedback_clock(source)
-            .is_some_and(|clock| clock.animates(now_ms))
-            && let Some(span) = painted
-                .spans
-                .iter_mut()
-                .find(|span| span.content.starts_with("⠹"))
-            && let Some(rest) = span.content.strip_prefix("⠹")
+        if let Some((entry, true)) = self.status_entry(source)
+            && entry.feedback_clock.as_ref().is_some_and(|clock| clock.animates(now_ms))
+            // Each feedback row has a gutter; the first nonempty span after it is the mark.
+            && let Some(mark) = painted.spans.iter_mut().skip(1).find(|span| !span.content.is_empty())
         {
-            span.content =
-                format!("{}{rest}", crate::board::view::feedback_glyph(now_ms, true)).into();
+            mark.content = crate::board::view::feedback_glyph(now_ms, true).into();
         }
         painted
     }
@@ -628,22 +620,22 @@ impl Session {
             {
                 if let Some(Ok(accepted)) = &entry.outcome
                     && accepted.passthrough
-                    && accepted.message_state_label.is_none()
+                    && accepted.message_state.is_none()
                 {
-                    let fallback = send.capture.as_ref().map_or(
-                        "✓ delivered",
+                    let fallback = send.capture.as_ref().map_or_else(
+                        || DeliveryFeedback::new(DeliveryState::Delivered, "delivered"),
                         crate::board::row_detail::Capture::delivery_fallback,
                     );
                     if entry.feedback != fallback {
-                        entry.feedback = fallback.into();
+                        entry.feedback = fallback;
                         changed = true;
                     }
                 }
                 if let Some(Ok(accepted)) = &mut entry.outcome
-                    && (accepted.message_state_label != send.message_state_label
+                    && (accepted.message_state != send.message_state
                         || accepted.working != send.working)
                 {
-                    accepted.message_state_label = send.message_state_label.clone();
+                    accepted.message_state = send.message_state.clone();
                     accepted.working = send.working;
                     entry.feedback_clock = None;
                     changed = true;
@@ -795,7 +787,7 @@ impl App {
             started_ms: crate::status::now_ms(),
             outcome: None,
             lead_in,
-            feedback: String::new(),
+            feedback: DeliveryFeedback::default(),
             feedback_clock: None,
             sending_shown_ms: None,
             sending_held: false,
@@ -870,7 +862,7 @@ impl App {
             return;
         }
         let Some(ticket) = completed.ticket.as_ref() else {
-            self.set_notice(Some(completed.notice()), false);
+            self.set_notice(Some(completed.notice(self.glyphs)), false);
             return;
         };
         let current = self
@@ -887,7 +879,7 @@ impl App {
         if !current {
             return;
         }
-        let notice = completed.notice();
+        let notice = completed.notice(self.glyphs);
         if let Some(run) = ticket.run {
             self.standalone.result_sent(run, &notice);
         } else {
@@ -907,7 +899,7 @@ impl App {
         else {
             return;
         };
-        entry.feedback = progress::Progress::Sent.text(&completed.to, crate::status::now_ms(), "⠹");
+        entry.feedback = progress::Progress::Sent.feedback(&completed.to, crate::status::now_ms());
         entry.outcome = Some(completed.outcome);
         session.observe_captures();
         session.refresh_outgoing();

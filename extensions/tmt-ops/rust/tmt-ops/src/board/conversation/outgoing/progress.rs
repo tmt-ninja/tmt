@@ -1,6 +1,9 @@
 //! Per-send feedback over the board's existing typed provider observation.
 //! This does not correlate a reply, acquire data or change delivery outcomes.
-use crate::board::activity::{ObservedActivity, Phase};
+use crate::{
+    board::activity::{ObservedActivity, Phase},
+    requests::{DeliveryFeedback, DeliveryState},
+};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(super) enum Progress {
@@ -74,29 +77,40 @@ impl Progress {
         };
     }
 
-    pub(super) fn text(self, name: &str, now_ms: u64, working_glyph: &str) -> String {
+    pub(super) fn feedback(self, name: &str, now_ms: u64) -> DeliveryFeedback {
+        use DeliveryState::{Batched, Delivered, Working};
         let name = crate::board::notes::single_line(name);
-        let unknown = || format!("✓ sent · {name}'s activity is not reported");
         match self {
-            Self::Sent => "✓ sent".into(),
-            Self::Stated { .. } => working_glyph.into(),
+            Self::Sent => DeliveryFeedback::new(Delivered, "sent"),
+            Self::Stated { .. } => DeliveryFeedback::new(Working, ""),
             Self::Working { since_ms } if since_ms <= now_ms => {
                 let seconds = (now_ms - since_ms) / 1000;
-                format!(
-                    "{working_glyph} {name} is working · {}:{:02}",
-                    seconds / 60,
-                    seconds % 60
-                )
+                let words = "is working";
+                let start = name.len() + 1;
+                DeliveryFeedback {
+                    state: Working,
+                    text: format!("{name} {words} · {}:{:02}", seconds / 60, seconds % 60),
+                    emphasis: Some(start..start + words.len()),
+                }
             }
-            Self::Earlier { since_ms } if since_ms <= now_ms => format!(
-                "◌ {name} is finishing an earlier turn · {}",
-                crate::requests::age(now_ms, since_ms)
+            Self::Earlier { since_ms } if since_ms <= now_ms => DeliveryFeedback::new(
+                Batched,
+                format!(
+                    "{name} is finishing an earlier turn · {}",
+                    crate::requests::age(now_ms, since_ms)
+                ),
             ),
-            Self::Finished { at_ms } if at_ms <= now_ms => format!(
-                "✓ {name} finished without replying · {}",
-                super::super::exchange::age_stamp(&crate::requests::age(now_ms, at_ms))
+            Self::Finished { at_ms } if at_ms <= now_ms => DeliveryFeedback::new(
+                Delivered,
+                format!(
+                    "{name} finished without replying · {}",
+                    super::super::exchange::age_stamp(&crate::requests::age(now_ms, at_ms))
+                ),
             ),
-            _ => unknown(),
+            _ => DeliveryFeedback::new(
+                Delivered,
+                format!("sent · {name}'s activity is not reported"),
+            ),
         }
     }
 }
@@ -128,7 +142,7 @@ mod tests {
             let mut progress = Progress::default();
             progress.observe(observed(Phase::Working, since), SENT, SENT + 42_000);
             let now = if since < SENT { SENT } else { SENT + 42_000 };
-            assert_eq!(progress.text("night-2", now, "⠹"), expected);
+            assert_eq!(progress.feedback("night-2", now).to_string(), expected);
         }
         let mut progress = Progress::default();
         progress.observe(observed(Phase::Working, SENT - 1), SENT, SENT);
@@ -154,7 +168,7 @@ mod tests {
         progress.observe(observed(Phase::Working, SENT), SENT, SENT + 1);
         progress.observe(observed(Phase::Idle, SENT + 60_000), SENT, SENT + 180_000);
         assert_eq!(
-            progress.text("night-2", SENT + 180_000, "⠹"),
+            progress.feedback("night-2", SENT + 180_000).to_string(),
             "✓ night-2 finished without replying · 2m ago"
         );
         progress.observe(
@@ -187,7 +201,7 @@ mod tests {
             progress.observe(unavailable, SENT, SENT + 2);
             assert_eq!(progress, Progress::Unknown);
             assert_eq!(
-                progress.text("night-2", SENT + 2, "⠋"),
+                progress.feedback("night-2", SENT + 2).to_string(),
                 "✓ sent · night-2's activity is not reported"
             );
             progress.observe(observed(Phase::Idle, SENT + 3), SENT, SENT + 4);
@@ -210,7 +224,9 @@ mod tests {
         progress.observe(observed(Phase::Working, SENT), SENT, SENT - 1);
         assert_eq!(progress, Progress::Unknown);
         assert_eq!(
-            Progress::Working { since_ms: SENT }.text("night-2", SENT - 1, "⠹"),
+            Progress::Working { since_ms: SENT }
+                .feedback("night-2", SENT - 1)
+                .to_string(),
             "✓ sent · night-2's activity is not reported"
         );
     }
@@ -218,24 +234,30 @@ mod tests {
     #[test]
     fn long_work_keeps_elapsed_time_and_names_remain_inert_single_lines() {
         assert_eq!(
-            Progress::Working { since_ms: SENT }.text("night-2", SENT + 2_830_000, "⠹"),
+            Progress::Working { since_ms: SENT }
+                .feedback("night-2", SENT + 2_830_000)
+                .to_string(),
             "⠹ night-2 is working · 47:10"
         );
-        let text = Progress::Unknown.text("agent\n\u{1b}[2J", SENT, "⠹");
+        let text = Progress::Unknown
+            .feedback("agent\n\u{1b}[2J", SENT)
+            .to_string();
         assert!(!text.contains('\n') && !text.contains('\u{1b}'));
     }
 
     #[test]
     fn a_send_is_neutral_until_evidence_is_missing_for_longer_than_the_grace_period() {
         let mut progress = Progress::default();
-        assert_eq!(progress.text("night-2", SENT, "⠹"), "✓ sent");
+        assert_eq!(progress.feedback("night-2", SENT).to_string(), "✓ sent");
         for elapsed in [0, 1_000, EVIDENCE_GRACE_MS - 1] {
             progress.observe(None, SENT, SENT + elapsed);
             assert_eq!(progress, Progress::Sent, "{elapsed}");
         }
         progress.observe(None, SENT, SENT + EVIDENCE_GRACE_MS);
         assert_eq!(
-            progress.text("night-2", SENT + EVIDENCE_GRACE_MS, "⠹"),
+            progress
+                .feedback("night-2", SENT + EVIDENCE_GRACE_MS)
+                .to_string(),
             "✓ sent · night-2's activity is not reported"
         );
         // A hooked agent that starts a second after the paste goes straight to working.
