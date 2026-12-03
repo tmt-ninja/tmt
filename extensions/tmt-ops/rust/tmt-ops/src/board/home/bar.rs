@@ -15,7 +15,7 @@ use crate::{
 use ratatui::{style::Style, text::Line};
 use serde_json::{Value, json};
 use std::{collections::BTreeMap, sync::OnceLock};
-use tmt_cli_style::{Role, grid::Align, table::escape};
+use tmt_cli_style::{Glyphs, Role, grid::Align, mark::Mark, table::escape};
 use tmt_tui::binding::{Schema, Template};
 use unicode_width::UnicodeWidthStr;
 
@@ -92,7 +92,7 @@ pub(super) fn paint(key: &Key, file: &str, template: &Template<()>) -> Painted {
     )
 }
 
-fn summary_pieces(home: &Home, width: u16, stale: bool) -> Vec<Piece> {
+fn summary_pieces(home: &Home, width: u16, stale: bool, glyphs: Glyphs) -> Vec<Piece> {
     let summary = if home.failures.is_empty() && !home.incomplete {
         "Agents"
     } else {
@@ -103,23 +103,26 @@ fn summary_pieces(home: &Home, width: u16, stale: bool) -> Vec<Piece> {
     let working = home.summary.working;
     let idle = home.summary.idle;
     let blocked = home.summary.blocked;
+    let running_mark = Mark::Running.glyph(glyphs);
+    let idle_mark = Mark::Idle.glyph(glyphs);
+    let failed_mark = Mark::Failed.glyph(glyphs);
     let totals = if stale && width >= super::MD.cells {
         vec![
             ("?", format!(" {agents} stale"), Role::Blocked),
-            ("✗", format!(" {blocked} blocked"), Role::Blocked),
+            (failed_mark, format!(" {blocked} blocked"), Role::Blocked),
         ]
     } else if stale && width >= super::SM.cells {
         vec![("?", format!(" {agents} stale"), Role::Blocked)]
     } else if width >= super::MD.cells {
         vec![
-            ("●", format!(" {working} working"), Role::Working),
-            ("◌", format!(" {idle} idle"), Role::Muted),
-            ("✗", format!(" {blocked} blocked"), Role::Blocked),
+            (running_mark, format!(" {working} working"), Role::Working),
+            (idle_mark, format!(" {idle} idle"), Role::Muted),
+            (failed_mark, format!(" {blocked} blocked"), Role::Blocked),
         ]
     } else if width >= super::SM.cells {
         vec![
-            ("●", format!(" {working}"), Role::Working),
-            ("◌", format!(" {idle}"), Role::Muted),
+            (running_mark, format!(" {working}"), Role::Working),
+            (idle_mark, format!(" {idle}"), Role::Muted),
         ]
     } else {
         Vec::new()
@@ -169,8 +172,8 @@ pub(super) fn lines(painted: Painted) -> Option<Line<'static>> {
 
 /// Neutral roster summary; state totals use the remaining space.
 #[cfg(test)]
-pub(crate) fn summary(home: &Home, width: u16, look: Look) -> Line<'static> {
-    summary_in(&mut Kept::default(), home, width, look, false)
+pub(crate) fn summary(home: &Home, width: u16, look: Look, glyphs: Glyphs) -> Line<'static> {
+    summary_in(&mut Kept::default(), home, width, look, false, glyphs)
 }
 
 /// The summary, painted again only when its key changed.
@@ -180,6 +183,7 @@ pub(super) fn summary_in(
     width: u16,
     look: Look,
     stale: bool,
+    glyphs: Glyphs,
 ) -> Line<'static> {
     static TEMPLATE: OnceLock<Template<()>> = OnceLock::new();
     const FILE: &str = "squad.home.summary.xml";
@@ -187,7 +191,7 @@ pub(super) fn summary_in(
         let markup = format!(r#"<tmt-view version="1">{}</tmt-view>"#, row("summary"));
         scene::compile(FILE, &markup, &schema(&["summary"]))
     });
-    let pieces = summary_pieces(home, width, stale);
+    let pieces = summary_pieces(home, width, stale, glyphs);
     let key = Key {
         width,
         look,
