@@ -23,6 +23,13 @@ export interface ShellPillTitle {
   summary?: ShellPillSummary;
 }
 
+/** The route owner's agent in the pill (#7157): busy on a request, or idle. Shown at rest and with
+ * the route identity; absent when its activity is unknown. */
+export interface ShellPillAgent {
+  name: string;
+  state: 'working' | 'idle';
+}
+
 export interface ShellPillSummary {
   status?: { label: string; tone: 'blocked' | 'working' | 'waiting' | 'muted' };
   progress?: { done: number; total: number };
@@ -37,6 +44,8 @@ export interface ShellTopBar {
   setSurface?(surface?: ShellTopBarSurface): void;
   /** Optional for host bundles which predate the pill identity. */
   setPillTitle?(identity?: ShellPillTitle): void;
+  /** Optional for host bundles which predate the pill's agent state. */
+  setPillAgent?(agent?: ShellPillAgent): void;
 }
 
 /** Internal renderer shared by native and React shells. */
@@ -133,6 +142,45 @@ export function createShellTopBar(
     summary.append(dot, status, count, meter);
     pill.append(icon, ticket, pillTitle, summary);
     const openerLabel = navigation.getAttribute('aria-label');
+    // The owner agent's state: a dot and a short word, spoken as `<name> is working` (#7157).
+    const agentMark = document.createElement('span');
+    agentMark.className = 'tmt-ui-shell-pill-agent';
+    const agentDot = document.createElement('span');
+    agentDot.className = 'tmt-ui-state-mark';
+    agentDot.dataset.shape = 'dot';
+    agentDot.setAttribute('aria-hidden', 'true');
+    const agentLabel = document.createElement('span');
+    agentLabel.className = 'tmt-ui-shell-pill-agent-label';
+    agentLabel.setAttribute('aria-hidden', 'true');
+    const agentSpoken = document.createElement('span');
+    agentSpoken.className = 'tmt-ui-visually-hidden';
+    agentMark.append(agentDot, agentLabel, agentSpoken);
+    let identityLabel: string | undefined;
+    let agentPhrase: string | undefined;
+    // A joined identity, or the opener's own label, names the pill and the agent's state follows;
+    // otherwise the pill's content names it, the spoken state included.
+    const relabel = () => {
+      const base = identityLabel ?? openerLabel;
+      if (base === null) navigation.removeAttribute('aria-label');
+      else navigation.setAttribute('aria-label', [base, agentPhrase].filter(Boolean).join(' · '));
+    };
+    const setPillAgent = (agent?: ShellPillAgent) => {
+      if (header.parentNode !== bar) return;
+      if (!agent) {
+        agentMark.remove();
+        agentPhrase = undefined;
+      } else {
+        const working = agent.state === 'working';
+        agentMark.dataset.state = agent.state;
+        agentDot.dataset.tone = working ? 'working' : 'muted';
+        agentLabel.textContent = working ? 'Working' : 'Idle';
+        agentPhrase = `${agent.name} ${working ? 'is working' : 'is idle'}`;
+        agentMark.title = agentPhrase;
+        agentSpoken.textContent = ` · ${agentPhrase}`;
+        if (agentMark.parentNode !== navigation) navigation.append(agentMark);
+      }
+      relabel();
+    };
     const setPillTitle = (identity?: ShellPillTitle) => {
       if (header.parentNode !== bar) return;
       if (identity && title.contains(document.activeElement))
@@ -164,18 +212,22 @@ export function createShellTopBar(
         fill.style.width = hasProgress
           ? `${Math.max(0, Math.min(100, (progress.done / progress.total) * 100))}%`
           : '0%';
-        if (pill.parentNode !== navigation) navigation.append(pill);
-        navigation.setAttribute(
-          'aria-label',
-          ['TMT menu', identity.ticket, identity.title, state?.label, count.textContent]
-            .filter(Boolean)
-            .join(' · '),
-        );
+        if (pill.parentNode !== navigation)
+          navigation.insertBefore(pill, agentMark.parentNode === navigation ? agentMark : null);
+        identityLabel = [
+          'TMT menu',
+          identity.ticket,
+          identity.title,
+          state?.label,
+          count.textContent,
+        ]
+          .filter(Boolean)
+          .join(' · ');
       } else {
         pill.remove();
-        if (openerLabel === null) navigation.removeAttribute('aria-label');
-        else navigation.setAttribute('aria-label', openerLabel);
+        identityLabel = undefined;
       }
+      relabel();
     };
     const right = document.createElement('div');
     right.className = 'tmt-ui-topbar-controls';
@@ -245,6 +297,7 @@ export function createShellTopBar(
         actions,
         status: statusSlot,
         setPillTitle,
+        setPillAgent,
         setSurface(surface?: ShellTopBarSurface) {
           if (header.parentNode !== bar) return;
           if (surface === 'flat') {
@@ -256,6 +309,7 @@ export function createShellTopBar(
       },
       dispose() {
         setPillTitle();
+        setPillAgent();
         bar.removeAttribute('data-flat-topbar');
         searchRound += 1;
         searchExpanded(undefined);

@@ -10,7 +10,7 @@ import {
   type RefCallback,
 } from 'react';
 import { BrowserHeader, BrowserMenu, BrowserTopBar, useShellBar } from '@tmt/browser-ui/react';
-import type { ShellPillSummary } from '@tmt/browser-ui/shell';
+import type { ShellPillAgent, ShellPillSummary } from '@tmt/browser-ui/shell';
 import { createPortal } from 'react-dom';
 import { text } from './strings.js';
 import './colab-header.css';
@@ -140,6 +140,7 @@ export function ColabHeader({
   titleAway = false,
   structuredPage = false,
   pillSummary,
+  pillAgent,
 }: {
   title: string;
   /** Shown in the title's place in a phone's shared bar while a passing state lasts (Reconnecting…,
@@ -184,6 +185,8 @@ export function ColabHeader({
   /** A mounted block page: its identity joins the pill once its own heading scrolls away. */
   structuredPage?: boolean;
   pillSummary?: ShellPillSummary;
+  /** The page owner's agent state in the pill, at rest and joined (#7157). */
+  pillAgent?: ShellPillAgent;
 }) {
   const remoteAvailable = useRemoteHeaderAvailable();
   const deviceName = remote?.deviceName?.trim();
@@ -282,6 +285,7 @@ export function ColabHeader({
         // A page reserves no bar background (Ben, 12-02): no fill and no rule behind the bar, at
         // rest or scrolled, for block and HTML pages alike; only the pill keeps its own fill.
         surface={pageRoute ? 'flat' : undefined}
+        pillAgent={pillAgent}
         pillTitle={
           (structuredPage ? !titleAway : pageRoute && scrolled)
             ? { title, icon: titleIcon, ticket: workNumber, summary: pillSummary }

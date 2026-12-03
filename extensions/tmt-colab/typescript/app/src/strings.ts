@@ -425,10 +425,30 @@ export const text = {
   selectionMode: 'Selection mode',
   /** The phone bar's visible name under the icon. */
   selectionModeShort: 'Select',
-  tidyChecklists: '整理待辦',
-  tidyChecklistsHelp: '請這頁的 agent 照原則整理 checklist',
+  /** The page owner's agent when it has no name of its own. */
+  pageAgent: 'Page agent',
+  /** The page agent is working on a request: actions that would ask it again wait (#7157). */
+  ownerBusy: (owner: string | undefined) =>
+    `${owner ?? "The page's agent"} is working on a request. This is available again when it is idle.`,
+  /** The rail's Tidy button opens the To-dos tab; only the tab's Send asks the agent (#7157). */
+  tidyChecklists: 'Tidy to-dos',
+  tidyChecklistsHelp: "Show this page's to-dos",
   tidyChecklistsPrompt:
-    '請照 Colab 原則整理這頁的 checklist：每個章節（標題）底下放它自己的待辦，不要散在別處；要問我的事用問答元件放在那個章節裡。保留每項待辦的文字、勾選、負責人和期限。',
+    "Tidy this page's checklists by the Colab rules: put each section's to-dos under its own heading, not scattered elsewhere, and put any question for me in that section as a question block. Keep each to-do's text, check state, assignee and due date.",
+  tidy: {
+    tab: 'To-dos',
+    empty: 'No to-dos on this page',
+    emptyHint: 'Add a to-do block, and it shows here.',
+    untitled: 'Before the first heading',
+    done: 'Done:',
+    emptyTodo: 'Untitled to-do',
+    send: (owner: string | undefined) => (owner ? `Send to ${owner}` : "Send to the page's agent"),
+    /** The rail's side panel holds Chat, Comments and To-dos; the rail itself is Page tools. */
+    panel: 'Page panel',
+    sending: 'Sending in Chat…',
+    unsent: 'Chat holds an unsent message. Send or clear it first.',
+    unavailable: 'Sending is not available on this page right now.',
+  },
   selecting: 'Selecting',
   selectionModeHint: 'Click an element or select text to comment · Esc or C to stop',
   /** The side rail's name: the page's own tools along the window's end (#7026). */

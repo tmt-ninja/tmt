@@ -393,7 +393,7 @@ and `./react` entries. The root installs `ShellControls.setCommonControls({ open
 `ShellHost` delegates that setter, and `BrowserShell` accepts `commonControls`. These bindings
 belong to the root, never a route module. A route calls `ShellSlot.setTopBar()` and receives
 `readonly title`, `readonly status` and `readonly actions` elements; React's
-`BrowserTopBar({ title, status, actions, surface, pillTitle })` portals into those slots. The status precedes the page actions at the far right.
+`BrowserTopBar({ title, status, actions, surface, pillTitle, pillAgent })` portals into those slots. The status precedes the page actions at the far right.
 Use `surface="flat"` in React or `setTopBar().setSurface?.('flat')` through a native slot to let
 the page show through the bar without its bottom rule. The standard surface is
 the default. Both options keep the same sticky geometry and controls.
@@ -405,6 +405,11 @@ and hides the route title slot. Clearing the identity brings the title slot
 back. The shell transfers focus to the pill if its title slot had focus.
 The title yields width before the status and progress. On phones, the summary
 shows only the state dot and count.
+A route can also supply a `pillAgent` (`{ name, state: 'working' | 'idle' }`, natively
+`setTopBar().setPillAgent?.(agent)`): the owner agent's state as a dot and a word at the pill's end,
+at rest and after a joined identity, spoken as `<name> is working` or `<name> is idle`. Working
+uses the text colour and idle stays secondary; on phones only the dot shows. Omit it while the
+state is unknown.
 Global Search is the menu's field, above Home (#7026); the dialog it opens returns focus to the
 pill. The left group is the pill, then the route-owned title. The route supplies its one page `h1` here, without
 a duplicated large content title. Ancestor segments and their `/` separators use

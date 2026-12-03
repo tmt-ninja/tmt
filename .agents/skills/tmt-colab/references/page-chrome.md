@@ -62,6 +62,17 @@ The retained Files upload draft and admitted read owner do not unmount during
 that switch. Only explicit Preview/Download reads bytes, and only confirmation
 writes a file-reference removal; decorative type marks are inert.
 
+The rail's panel (`BrowserSidePanel`, named Page panel) holds Chat, Comments and, on a writable
+block page with a creator, To-dos. The rail's Tidy to-dos only opens and closes that tab; it never
+sends (Ben, #7157). The tab lists the page's to-dos under the nearest heading above each
+(`pageTodoGroups`), read only, a subsection indented under its heading and each heading with the
+page heading's own progress (`sectionProgress`), or an empty state with no Send; its footer's one
+trusted Send asks the page's creator to tidy the checklists through Chat's quick send. Send is disabled, with its reason, while
+discussion is unavailable, the creator's agent is working, a tidy send is pending or Chat holds an
+unsent message. That busy state (`useOwnerActivity`, the [contract's owner busy
+state](../../../../extensions/tmt-colab/contracts/colab-v1.md#agent-working-state-line-3331)) also
+holds back a diagram's Tell and sets the shell pill's `pillAgent`.
+
 `page-header-actions.tsx` owns the page's More menu. It is the side rail's last control, after
 Chat, Comments, Select and Tidy (`BrowserSideRail`'s `end` slot): the column's foot on a wide
 window, the phone bar's last item, named there like the other tools (Ben, 12-02). A Design page has

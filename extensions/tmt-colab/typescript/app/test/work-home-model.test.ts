@@ -16,6 +16,8 @@ import {
   htmlOutlineSections,
   liveSections,
   outlineSectionCounts,
+  sectionCountLabels,
+  pageTodoGroups,
   sectionMark,
   sectionProgress,
   sectionTotals,
@@ -337,4 +339,59 @@ it('outlineSectionCounts counts past 64 headings while liveSections keeps the 64
   const counts = outlineSectionCounts(blocks);
   expect(counts).toHaveLength(72);
   expect(counts[71]).toEqual({ id: 'h71', done: 1, total: 1 });
+});
+
+it('pageTodoGroups lists each to-do once under its nearest heading, nesting subsections (#7157)', () => {
+  const blocks = [
+    { id: 't0', type: 'todo', props: {}, text: 'Before any heading' },
+    { id: 'h1', type: 'heading', props: { level: 2 }, text: 'Launch' },
+    { id: 't1', type: 'todo', props: { checked: true }, text: 'Freeze the branch' },
+    { id: 'h2', type: 'heading', props: { level: 3 }, text: 'Notes' },
+    { id: 't2', type: 'todo', props: {}, text: 'Write the notes' },
+    { id: 'p1', type: 'paragraph', props: {}, text: 'Not a to-do' },
+    { id: 'h3', type: 'heading', props: { level: 2 }, text: 'Empty' },
+    { id: 'h4', type: 'heading', props: { level: 2 }, text: 'Parent only through a subsection' },
+    { id: 'h5', type: 'heading', props: { level: 3 }, text: 'Child' },
+    { id: 't3', type: 'todo', props: {}, text: 'Child work' },
+  ] as unknown as Parameters<typeof pageTodoGroups>[0];
+  expect(pageTodoGroups(blocks)).toEqual([
+    { level: 0, todos: [{ id: 't0', text: 'Before any heading', checked: false }] },
+    {
+      id: 'h1',
+      title: 'Launch',
+      level: 2,
+      todos: [{ id: 't1', text: 'Freeze the branch', checked: true }],
+    },
+    {
+      id: 'h2',
+      title: 'Notes',
+      level: 3,
+      todos: [{ id: 't2', text: 'Write the notes', checked: false }],
+    },
+    { id: 'h4', title: 'Parent only through a subsection', level: 2, todos: [] },
+    {
+      id: 'h5',
+      title: 'Child',
+      level: 3,
+      todos: [{ id: 't3', text: 'Child work', checked: false }],
+    },
+  ]);
+  expect(pageTodoGroups([])).toEqual([]);
+});
+
+it('sectionCountLabels names each heading as the outline does: past the cap, none with progress off (#7157)', () => {
+  const blocks = [
+    ...Array.from({ length: 65 }, (_, i) => [
+      { id: `h${i}`, type: 'heading', props: { level: 2 }, text: `Section ${i}` },
+      { id: `t${i}`, type: 'todo', props: { checked: i === 64 }, text: 'Work' },
+    ]).flat(),
+    { id: 'off', type: 'heading', props: { level: 2, progress: 'off' }, text: 'Notes' },
+    { id: 'toff', type: 'todo', props: {}, text: 'Not counted' },
+  ] as unknown as Parameters<typeof liveSections>[0];
+  const live = liveSections(blocks, undefined);
+  const labels = sectionCountLabels(live, outlineSectionCounts(blocks));
+  expect(live).toHaveLength(64);
+  expect(labels.get('h0')).toBe(sectionProgress(live[0]!).count);
+  expect(labels.get('h64')).toBe('1/1');
+  expect(labels.has('off')).toBe(false);
 });

@@ -14,6 +14,7 @@ import {
   type ShellView,
   type ShellCommonControls,
   type ShellTopBar,
+  type ShellPillAgent,
   type ShellPillTitle,
   type ShellTopBarSurface,
 } from './shell.js';
@@ -43,13 +44,22 @@ export interface BrowserTopBarProps {
   /** Flat keeps the normal bar geometry with a transparent surface and no rule. */
   surface?: ShellTopBarSurface;
   pillTitle?: ShellPillTitle;
+  /** The route owner's agent state in the pill, at rest and joined (#7157). */
+  pillAgent?: ShellPillAgent;
   title?: ReactNode;
   actions?: ReactNode;
   status?: ReactNode;
 }
 
 /** Route presentation portals into the one native shell renderer; common controls stay root-owned. */
-export function BrowserTopBar({ surface, pillTitle, title, actions, status }: BrowserTopBarProps) {
+export function BrowserTopBar({
+  surface,
+  pillTitle,
+  pillAgent,
+  title,
+  actions,
+  status,
+}: BrowserTopBarProps) {
   const adopt = useContext(TopBar);
   const [slot, setSlot] = useState<ShellTopBar | null>(null);
   useLayoutEffect(() => {
@@ -77,6 +87,15 @@ export function BrowserTopBar({ surface, pillTitle, title, actions, status }: Br
     );
   }, [slot, pillName, icon, ticket, stateLabel, tone, done, total]);
   useLayoutEffect(() => () => slot?.setPillTitle?.(), [slot]);
+  const { name: agentName, state: agentState } = pillAgent ?? {};
+  useLayoutEffect(() => {
+    slot?.setPillAgent?.(
+      agentName === undefined || agentState === undefined
+        ? undefined
+        : { name: agentName, state: agentState },
+    );
+  }, [slot, agentName, agentState]);
+  useLayoutEffect(() => () => slot?.setPillAgent?.(), [slot]);
   return slot ? (
     <>
       {createPortal(title, slot.title)}

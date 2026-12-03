@@ -237,6 +237,8 @@ export interface StructuredPageProps {
   mountMockup?: MountMockup;
   fillMockupPreview?: boolean;
   diagramTellLabel?: string;
+  /** Why Tell waits, while the page's agent is busy (#7157). */
+  diagramTellBlocked?: string;
   onTellDiagram?(id: string, message: string, trigger: HTMLElement): void;
   /** The page's question registry and discussion, for question blocks to answer through. */
   questionPage?: QuestionPage;
@@ -1993,6 +1995,7 @@ function Content({
           source={block.text ?? ''}
           editing={typing}
           tellLabel={rest.diagramTellLabel}
+          tellBlocked={rest.diagramTellBlocked}
           onTell={
             rest.onTellDiagram
               ? (message, trigger) => rest.onTellDiagram?.(block.id, message, trigger)
