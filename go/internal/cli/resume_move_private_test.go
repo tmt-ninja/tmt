@@ -13,11 +13,12 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
-	"syscall"
 	"testing"
 	"time"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/pty"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/tmux"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/home"
@@ -499,13 +500,16 @@ func memberMoveOutcome(t *testing.T, ctx context.Context, executable string, roo
 	stop := func() {
 		if !stopped {
 			stopped = true
-			tree := supervisedTree(cmd.Process.Pid)
+			cleanup := context.WithoutCancel(ctx)
+			tree := supervisedTree(cleanup, cmd.Process.Pid)
 			for _, pid := range tree {
-				_ = syscall.Kill(pid, syscall.SIGKILL)
+				if member, err := os.FindProcess(pid); err == nil {
+					_ = member.Signal(os.Kill)
+				}
 			}
 			_ = cmd.Process.Kill()
 			_ = cmd.Wait()
-			if left := survivors(tree, 10*time.Second); len(left) > 0 {
+			if left := survivors(cleanup, tree, 10*time.Second); len(left) > 0 {
 				t.Errorf("%s: LEAK: supervised processes %v outlived the supervisor %d", mode, left, cmd.Process.Pid)
 			}
 		}
@@ -574,14 +578,15 @@ func memberMoveOutcome(t *testing.T, ctx context.Context, executable string, roo
 }
 
 // supervisedTree lists every live descendant of a supervisor this test
-// started, deepest last, from one process table read.
-func supervisedTree(supervisor int) []int {
-	out, err := exec.Command("/bin/ps", "-A", "-o", "pid=,ppid=").Output()
-	if err != nil {
+// started from one process table read through the product process runner.
+func supervisedTree(ctx context.Context, supervisor int) []int {
+	result, err := process.Runner{}.Run(ctx, ports.ProcessSpec{Path: "/bin/ps",
+		Args: []string{"-A", "-o", "pid=,ppid="}, Timeout: 5 * time.Second, MaxOut: 1 << 20})
+	if err != nil || result.ExitCode != 0 {
 		return nil
 	}
 	children := map[int][]int{}
-	for _, line := range strings.Split(string(out), "\n") {
+	for _, line := range strings.Split(string(result.Stdout), "\n") {
 		var pid, ppid int
 		if n, _ := fmt.Sscan(line, &pid, &ppid); n == 2 {
 			children[ppid] = append(children[ppid], pid)
@@ -596,21 +601,18 @@ func supervisedTree(supervisor int) []int {
 }
 
 // survivors waits, bounded, for the given processes to be gone and returns
-// any that are still there.
-func survivors(pids []int, within time.Duration) []int {
+// any still alive. A dead orphan its new parent has not reaped yet is not a
+// leak.
+func survivors(ctx context.Context, pids []int, within time.Duration) []int {
+	observer := runtime.Observer{Process: process.Runner{}}
 	deadline := time.Now().Add(within)
 	for {
 		var left []int
 		for _, pid := range pids {
-			if syscall.Kill(pid, 0) == syscall.ESRCH {
-				continue
+			observed, err := observer.Observe(ctx, pid)
+			if err != nil || observed.State != runtime.Gone && observed.State != runtime.UnreapedZombie {
+				left = append(left, pid)
 			}
-			// A dead orphan its new parent has not reaped yet is not a leak.
-			if stat, err := exec.Command("/bin/ps", "-o", "stat=", "-p", strconv.Itoa(pid)).Output(); err == nil &&
-				strings.HasPrefix(strings.TrimSpace(string(stat)), "Z") {
-				continue
-			}
-			left = append(left, pid)
 		}
 		if len(left) == 0 || time.Now().After(deadline) {
 			return left
