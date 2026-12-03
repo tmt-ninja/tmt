@@ -322,22 +322,29 @@ function hostPaneSlots(fixture: E2EFixture): Record<string, string> {
 /**
  * Search the roster for one member, then move to its row. The Search chrome draws before the
  * board's first live view, so End waits for the committed filter's count: it selects a match and
- * carries no `~`, which the board shows while its roster observation is still partial.
+ * carries no `~`, which the board shows while its roster observation is still partial. `count` is a
+ * regex source for the committed count; a caller that knows the exact count passes it.
  */
-async function searchMember(fixture: E2EFixture, board: string, name: string) {
+async function searchMember(
+  fixture: E2EFixture,
+  board: string,
+  name: string,
+  count = '[1-9]\\d* of \\d+'
+) {
   await fixture.waitForCapture((screen) => /\/[ \t]+Search/.test(screen), board);
   fixture.tmux(['send-keys', '-t', board, '/']);
   fixture.tmux(['send-keys', '-t', board, '-l', name]);
   fixture.tmux(['send-keys', '-t', board, 'Enter']);
   const query = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  const committed = new RegExp(`\\/[ \\t]+${query}[ \\t]+[1-9]\\d* of \\d+[ \\t]+×`);
+  const committed = new RegExp(`\\/[ \\t]+${query}[ \\t]+${count}[ \\t]+×`);
   await fixture.waitForCapture((screen) => committed.test(screen), board);
   fixture.tmux(['send-keys', '-t', board, 'End']);
 }
 
 /** Select only after the committed filter has produced its current row geometry. */
 async function selectHostWorker(fixture: E2EFixture, board: string) {
-  await searchMember(fixture, board, 'worker');
+  // Exactly one roster row matches `worker`.
+  await searchMember(fixture, board, 'worker', '1 of 1');
   await fixture.waitForCapture((screen) => screen.includes('⏎ to message worker'), board);
 }
 
