@@ -1,6 +1,6 @@
 ---
 source: site/src/chapters/start.mdx
-sourceRevision: cb6bfff4d13d3ed364001767f443c082c4dee36b
+sourceRevision: bea8380371d6853f01b1178f333f9d772f424a26
 title: tmt 使用手册
 ---
 
@@ -119,7 +119,7 @@ $ tmt reply req_4f36… --receipt v2_… --message "…"   # the agent answers; 
 $ tmt check reviewer                  # look at the pane if something seems stuck
 `}</Cmd>
 
-agent 不必记住这条回复命令：收到的请求中已经带有完整的 `tmt reply` 命令，包括 receipt。
+在本例中，agent 收到的请求附带完整的 `tmt reply` 命令和 receipt。
 
 <PaneDemo
   {...basicLoop}

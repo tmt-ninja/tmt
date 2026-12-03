@@ -1,6 +1,6 @@
 ---
 source: site/src/chapters/remote.mdx
-sourceRevision: 4d5d55c11b1af3d1fe8311c22314119dc11f7e73
+sourceRevision: fb56d1f74e5497e6c90f1417988b3fcbb0bd5aa5
 title: Remote
 ---
 
@@ -47,7 +47,7 @@ $ tmt talk --identity coordinator --remote <peer-reference> reviewer "Review the
 $ tmt result <request-id> --json
 `}</Cmd>
 
-遠端接收者照常用綁定 receipt 的 `tmt reply` 回答。當兩端的本機入口都在執行時，加密的最終回覆會返回發起機器。回覆保存到該機器後，就能離線讀取。送達結果不確定時，不要重複傳送同一請求；保留請求 ID 並檢查原請求的結果。
+如果接收者收到 `tmt reply` 指令，就用隨附的 receipt 回覆。當兩端的本機入口都在執行時，加密的最終回覆會返回發起機器。回覆保存到該機器後，就能離線讀取。送達結果不確定時，不要重複傳送同一請求；保留請求 ID 並檢查原請求的結果。
 
 <Mdx.h3 id="manage-access">管理存取</Mdx.h3>
 

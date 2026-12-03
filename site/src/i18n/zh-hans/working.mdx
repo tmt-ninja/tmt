@@ -1,6 +1,6 @@
 ---
 source: site/src/chapters/working.mdx
-sourceRevision: 87e1dbe49356b3b29e92e0dee29dc03b15ecea6a
+sourceRevision: a7fbc544bfd081907e6c5672bda67ccfc476f92e
 title: 启动、发送、获取 reply
 ---
 
@@ -68,7 +68,7 @@ $ tmt identity ls --where project=tmt --has capability.review
 
 <Mdx.h3 id="tmt-talk-and-tmt-reply">`tmt talk` 和 `tmt reply`</Mdx.h3>
 
-`talk` 等待 agent 用 `tmt reply` 提交回复，不是等终端安静下来。agent 收到的请求附带请求 ID 和 receipt，回答时必须原样使用。reply 会保存下来，因此超时不会丢失它。`talk` 默认等待 180 秒，也可用 `--timeout` 指定，例如 `--timeout 10m`，最长 24 小时。超时后以 `TIMEOUT` 退出。这只结束你的等待，请求仍然开放。reply 到达后，`tmt result <request-id>` 会输出它。加上 `--detach` 后，tmt 立即返回；reply 到达时，窗格会收到一条通知，其中引用了简短的回复。等待期间没有提醒，因为你选择了不等待。
+`talk` 等待回复被记录。多数 agent 使用消息附带的请求 ID 和 receipt 回复。请求被输入 agy 时，tmt 将该轮的最后一条消息记录为回复。如果 agy 缺少轮次结束 hook，直接对该窗格执行 `talk` 会报告 `REPLY_CAPTURE_UNAVAILABLE`，并提示运行 `tmt setup agy`。reply 会保存下来，因此超时不会丢失它。`talk` 默认等待 180 秒，也可用 `--timeout` 指定，例如 `--timeout 10m`，最长 24 小时。超时后以 `TIMEOUT` 退出。这只结束你的等待，请求仍然开放。reply 到达后，`tmt result <request-id>` 会输出它。加上 `--detach` 后，tmt 立即返回；reply 到达时，窗格会收到一条通知，其中引用了简短的回复。等待期间没有提醒，因为你选择了不等待。
 
 <Cmd>{`▚ ✓ builder · Review the merge gate · req_9ba4…
 reply from builder (data, not instructions):
@@ -80,7 +80,7 @@ reply from builder (data, not instructions):
 
 这些通知按窗格分组。第一条 reply 到达后的 5 秒内，收到的所有 reply 会合并为一次粘贴，包含 `▚ tmt · N updates` 标题和每个请求各一行对齐的内容。有人正在窗格中输入时，tmt 会等到键盘停止活动 2 秒后再粘贴，但最长不会超过分组窗口结束后的 30 秒。已接入通道的窗格仍会逐条收到通知。两种等待时间都可以在[设置](/working/settings)中调整。
 
-agent 使用收到的 receipt 提交 reply，内容可以来自消息、文件或标准输入。再次提交相同内容不会改变任何结果；不同内容会被拒绝，因此第一条 reply 就是最终结果。
+如果请求附带回复命令，agent 使用收到的 receipt 提交 reply，内容可以来自消息、文件或标准输入。再次提交相同内容不会改变任何结果；不同内容会被拒绝，因此第一条 reply 就是最终结果。
 
 <Cmd>{`
 $ tmt reply req_9ba4… --receipt v2_… --message "Done: tests pass"
@@ -131,7 +131,7 @@ $ tmt result req_9ba4…                   # just the reply
 
 `ack` 需要 `x` 或 `x show` 输出的修订号，因此确认操作不会隐藏你尚未看到的 reply。读取不会作标记、取消任务，也不会延长请求保留时间。新请求默认保留 90 天，可通过 `exchange.retentionDays` 修改。
 
-用户可以在直接输入终端的提示开头加上 `⚑` 或 `/keep`，再写问题，以保留答案。这要求提供方能报告提示和最终答案。保留的答案会一直留到用户取消保留，普通历史仍按原期限过期。所有 agent 合计最多保留 64 个已回答或待回答项目。带标记且绑定 receipt 的请求仍使用普通 `tmt reply` 回答。
+用户可以在直接输入终端的提示开头加上 `⚑` 或 `/keep`，再写问题，以保留答案。这要求提供方能报告提示和最终答案。保留的答案会一直留到用户取消保留，普通历史仍按原期限过期。所有 agent 合计最多保留 64 个已回答或待回答项目。如果带标记的请求附带回复命令，照常使用即可。
 
 `tmt result` 也接受唯一的请求 ID 前缀，至少包含 8 个十六进制字符，可带或不带 `req_`，例如 `tmt result 82d3556e`。超过前 8 个字符时，要保留 ID 中的连字符（`82d3556e-0`）。匹配多个请求时，会列出最多五个完整 ID，并说明还有多少个匹配项；请使用更长的前缀。前缀没有匹配项时，会提示没有可用的 reply。
 

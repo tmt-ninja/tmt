@@ -40,7 +40,7 @@ $ tmt talk --identity coordinator --remote <peer-reference> reviewer "Review the
 $ tmt result <request-id> --json
 `}</Cmd>
 
-The remote recipient answers with its ordinary receipt-bound `tmt reply`. With both local doors running, the encrypted final returns to the originating machine. After it is stored there, you can read that result offline. An uncertain delivery is not a reason to send the same request again; keep its request ID and inspect the original result.
+If the recipient gets a `tmt reply` command, they answer using its receipt. With both local doors running, the encrypted final returns to the originating machine. After it is stored there, you can read that result offline. An uncertain delivery is not a reason to send the same request again; keep its request ID and inspect the original result.
 
 ### Manage access
 

@@ -1,6 +1,6 @@
 ---
 source: site/src/chapters/start.mdx
-sourceRevision: cb6bfff4d13d3ed364001767f443c082c4dee36b
+sourceRevision: bea8380371d6853f01b1178f333f9d772f424a26
 title: 給所有 agent 的一條通道
 ---
 
@@ -121,7 +121,7 @@ $ tmt reply req_4f36… --receipt v2_… --message "…"   # the agent answers; 
 $ tmt check reviewer                  # look at the pane if something seems stuck
 `}</Cmd>
 
-agent 不必記住那一行：它收到的請求本身就帶有完整的 `tmt reply` 指令，receipt 也包含在內。
+在這個範例中，agent 收到的請求附有完整的 `tmt reply` 指令和 receipt。
 
 <PaneDemo
   {...basicLoop}
