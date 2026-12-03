@@ -1276,7 +1276,10 @@ func independentAgyPTY(t *testing.T, ctx context.Context, executable, fake, scen
 		program = []string{"/bin/sh", "-c", `"$1"; status=$?; exit "$status"`, "agy-fixture", fake}
 	}
 	args := append([]string{"__pty-serve", filepath.Dir(socket), pane, "80", "24"}, program...)
-	supervisor := exec.CommandContext(ctx, executable, args...)
+	deadline, _ := ctx.Deadline()
+	supervisorCtx, cancelSupervisor := context.WithDeadline(context.WithoutCancel(ctx), deadline.Add(6*time.Second))
+	defer cancelSupervisor()
+	supervisor := exec.CommandContext(supervisorCtx, executable, args...)
 	supervisor.Dir = world
 	supervisor.Env = append(tmuxtest.GuardEnv(), "HOME="+filepath.Join(world, "home"),
 		"XDG_CONFIG_HOME="+filepath.Join(world, "config"), flavor.EnvHome+"="+root.Dir,
@@ -1294,19 +1297,23 @@ func independentAgyPTY(t *testing.T, ctx context.Context, executable, fake, scen
 	if err != nil {
 		t.Fatal(err)
 	}
+	if err := stdout.(*os.File).SetReadDeadline(deadline); err != nil {
+		t.Fatal(err)
+	}
 	var diagnostics focusTerminalOutput
 	supervisor.Stderr = &diagnostics
 	if err := clitest.Start(supervisor); err != nil {
 		t.Fatal(err)
 	}
+	var programPID int
 	defer func() {
 		if supervisor.ProcessState == nil {
+			cleanupManagedAgyPTYLauncher(t, root, pane, supervisor.Process.Pid, programPID)
 			_ = supervisor.Process.Kill()
 			_ = supervisor.Wait()
 		}
 	}()
 	ready, err := bufio.NewReader(stdout).ReadString('\n')
-	var programPID int
 	if _, scan := fmt.Sscanf(ready, "ready %d", &programPID); err != nil || scan != nil || programPID <= 0 {
 		t.Fatalf("independent PTY readiness = %q: %v, stderr: %s", ready, err, diagnostics.String())
 	}
