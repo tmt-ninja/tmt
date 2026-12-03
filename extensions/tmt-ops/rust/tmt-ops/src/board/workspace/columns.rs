@@ -458,10 +458,7 @@ fn paint_header_tracks<K: Copy>(
 }
 
 pub fn state_symbol(state: Option<&str>, glyphs: tmt_cli_style::Glyphs) -> &'static str {
-    match crate::board::state_cell::glyph(state, glyphs) {
-        "?" => "—",
-        known => known,
-    }
+    crate::board::state_cell::member_mark(state).map_or("—", |mark| mark.glyph(glyphs))
 }
 
 /// State semantics apply only to the state cell; other table cells stay neutral.

@@ -3,7 +3,7 @@ use crate::look::Look;
 use ratatui::text::Span;
 use tmt_cli_style::{Glyphs, Role, mark::Mark};
 
-pub(in crate::board) fn glyph(state: Option<&str>, glyphs: Glyphs) -> &'static str {
+pub(in crate::board) fn member_mark(state: Option<&str>) -> Option<Mark> {
     let mark = match state {
         Some("working") => Mark::Running,
         Some("waiting") => Mark::Decision,
@@ -13,9 +13,13 @@ pub(in crate::board) fn glyph(state: Option<&str>, glyphs: Glyphs) -> &'static s
         Some("offline" | "ended") => Mark::Offline,
         // A plain program, not an agent (#5769).
         Some("shell") => Mark::Shell,
-        _ => return "?",
+        _ => return None,
     };
-    mark.glyph(glyphs)
+    Some(mark)
+}
+
+pub(in crate::board) fn glyph(state: Option<&str>, glyphs: Glyphs) -> &'static str {
+    member_mark(state).map_or("?", |mark| mark.glyph(glyphs))
 }
 pub(in crate::board) fn mark(state: Option<&str>, look: Look, glyphs: Glyphs) -> Span<'static> {
     Span::styled(

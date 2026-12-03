@@ -1,6 +1,9 @@
 //! TeamStrip: observed members once each, with the observed lead first.
 use crate::{board::state_cell, look::Look};
-use ratatui::text::{Line, Span};
+use ratatui::{
+    style::Modifier,
+    text::{Line, Span},
+};
 use std::collections::BTreeSet;
 use tmt_cli_style::Role;
 
@@ -19,7 +22,8 @@ pub(in crate::board) fn line(
     width: usize,
     look: Look,
     glyphs: tmt_cli_style::Glyphs,
-) -> Line<'static> {
+    emphasize: bool,
+) -> (Line<'static>, bool) {
     let first = lead.and_then(|id| members.iter().find(|member| member.id == id));
     let mut seen = BTreeSet::new();
     let ordered: Vec<_> = first
@@ -39,8 +43,9 @@ pub(in crate::board) fn line(
     let strip_width = width - tag.as_ref().map_or(0, |tag| tag.width() + 2);
     let mut spans = Vec::new();
     let mut used = 0;
+    let mut shows_running_dot = false;
     for (index, member) in ordered.iter().enumerate() {
-        let entry = state_cell::unread(member.unread, look, glyphs).unwrap_or_else(|| {
+        let mut entry = state_cell::unread(member.unread, look, glyphs).unwrap_or_else(|| {
             Line::from(if member.over {
                 state_cell::over(glyphs, look)
             } else {
@@ -61,6 +66,13 @@ pub(in crate::board) fn line(
         if gap > 0 {
             spans.push(Span::raw(" "));
         }
+        // The unread override uses the same dot as the running state.
+        if member.unread.total > 0 || (!member.over && member.state == Some("working")) {
+            shows_running_dot = true;
+            if emphasize {
+                entry.spans[0].style = entry.spans[0].style.add_modifier(Modifier::BOLD);
+            }
+        }
         used += gap + entry.width();
         spans.extend(entry.spans);
     }
@@ -68,7 +80,7 @@ pub(in crate::board) fn line(
         spans.push(Span::raw("  "));
         spans.push(tag);
     }
-    Line::from(spans)
+    (Line::from(spans), shows_running_dot)
 }
 
 #[cfg(test)]
@@ -105,18 +117,29 @@ mod tests {
             },
         ];
         assert_eq!(
-            line(&members, Some("lead"), 11, look, Glyphs::Unicode).to_string(),
+            line(&members, Some("lead"), 11, look, Glyphs::Unicode, false)
+                .0
+                .to_string(),
             "◆ ● ◌"
         );
         assert_eq!(
-            line(&members, Some("missing"), 11, look, Glyphs::Unicode).to_string(),
+            line(&members, Some("missing"), 11, look, Glyphs::Unicode, false)
+                .0
+                .to_string(),
             "● ◆ ◌"
         );
         for width in 0..8 {
-            assert!(line(&members, Some("lead"), width, look, Glyphs::Unicode).width() <= width);
+            assert!(
+                line(&members, Some("lead"), width, look, Glyphs::Unicode, false)
+                    .0
+                    .width()
+                    <= width
+            );
         }
         assert_eq!(
-            line(&members, Some("lead"), 3, look, Glyphs::Unicode).to_string(),
+            line(&members, Some("lead"), 3, look, Glyphs::Unicode, false)
+                .0
+                .to_string(),
             "◆ …"
         );
     }
@@ -155,11 +178,11 @@ mod unread_tests {
             },
         ];
         let look = Look::default();
-        let full = line(&members, Some("lead"), 15, look, Glyphs::Unicode);
+        let full = line(&members, Some("lead"), 15, look, Glyphs::Unicode, false).0;
         assert_eq!(full.to_string(), "● 2+ unread ●");
         assert_eq!(full.spans[0].style, look.role(Role::Unread));
         for width in 0..15 {
-            let fitted = line(&members, Some("lead"), width, look, Glyphs::Unicode);
+            let fitted = line(&members, Some("lead"), width, look, Glyphs::Unicode, false).0;
             assert!(fitted.width() <= width);
             assert!(!fitted.to_string().contains("unre") || fitted.to_string().contains("unread"));
         }

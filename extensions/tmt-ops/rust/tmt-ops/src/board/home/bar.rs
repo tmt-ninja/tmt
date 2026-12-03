@@ -100,45 +100,50 @@ fn summary_pieces(home: &Home, width: u16, stale: bool) -> Vec<Piece> {
     };
     // A stale core read counts nobody as working or idle.
     let agents = home.workspace.roster.members.len();
+    let working = home.summary.working;
+    let idle = home.summary.idle;
+    let blocked = home.summary.blocked;
     let totals = if stale && width >= super::MD.cells {
-        format!("? {agents} stale  ✗ {} blocked", home.summary.blocked)
+        vec![
+            ("?", format!(" {agents} stale"), Role::Blocked),
+            ("✗", format!(" {blocked} blocked"), Role::Blocked),
+        ]
     } else if stale && width >= super::SM.cells {
-        format!("? {agents} stale")
+        vec![("?", format!(" {agents} stale"), Role::Blocked)]
     } else if width >= super::MD.cells {
-        format!(
-            "● {} working  ◌ {} idle  ✗ {} blocked",
-            home.summary.working, home.summary.idle, home.summary.blocked
-        )
+        vec![
+            ("●", format!(" {working} working"), Role::Working),
+            ("◌", format!(" {idle} idle"), Role::Muted),
+            ("✗", format!(" {blocked} blocked"), Role::Blocked),
+        ]
     } else if width >= super::SM.cells {
-        format!("● {} ◌ {}", home.summary.working, home.summary.idle)
+        vec![
+            ("●", format!(" {working}"), Role::Working),
+            ("◌", format!(" {idle}"), Role::Muted),
+        ]
     } else {
-        String::new()
+        Vec::new()
     };
+    let totals_width = totals
+        .iter()
+        .map(|(mark, words, _)| mark.width() + words.width())
+        .sum::<usize>()
+        + totals.len().saturating_sub(1) * 2;
     let available =
-        usize::from(width).saturating_sub(totals.width() + usize::from(!totals.is_empty()) * 2);
+        usize::from(width).saturating_sub(totals_width + usize::from(!totals.is_empty()) * 2);
     let summary = fit(summary, available).trim_end().to_owned();
     let gap = if totals.is_empty() {
         String::new()
     } else {
-        " ".repeat(usize::from(width).saturating_sub(summary.width() + totals.width()))
+        " ".repeat(usize::from(width).saturating_sub(summary.width() + totals_width))
     };
     let mut pieces = vec![(summary, Some(Role::Text)), (gap, None)];
-    for (index, group) in totals
-        .split("  ")
-        .filter(|group| !group.is_empty())
-        .enumerate()
-    {
+    for (index, (mark, words, role)) in totals.into_iter().enumerate() {
         if index > 0 {
             pieces.push(("  ".into(), None));
         }
-        let (mark, words) = group.split_at(group.chars().next().unwrap().len_utf8());
-        let role = match mark {
-            "●" => Role::Working,
-            "◌" => Role::Muted,
-            _ => Role::Blocked,
-        };
         pieces.push((mark.into(), Some(role)));
-        pieces.push((words.into(), Some(Role::Text)));
+        pieces.push((words, Some(Role::Text)));
     }
     pieces
 }

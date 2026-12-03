@@ -307,26 +307,24 @@ fn footer_keys_are_bold_accent_and_labels_muted_in_every_board_mode() {
             let mut x = 0u16;
             for part in list.split("  ") {
                 let (key, label) = part.split_once(' ').unwrap();
-                if key != "◆" {
-                    for offset in 0..key.width() as u16 {
-                        let cell = &buffer[(x + offset, 0)];
-                        assert_eq!(
-                            cell.fg,
-                            app.look().role(Role::Accent).fg.unwrap_or_default()
-                        );
-                        assert!(cell.modifier.contains(Modifier::BOLD));
-                    }
-                    let label_x = x + key.width() as u16 + 1;
+                for offset in 0..key.width() as u16 {
+                    let cell = &buffer[(x + offset, 0)];
                     assert_eq!(
-                        buffer[(label_x, 0)].fg,
-                        app.look().role(Role::Muted).fg.unwrap_or_default()
+                        cell.fg,
+                        app.look().role(Role::Accent).fg.unwrap_or_default()
                     );
-                    assert_eq!(
-                        buffer[(label_x, 0)].modifier,
-                        app.look().role(Role::Muted).add_modifier
-                    );
-                    assert!(!label.is_empty());
+                    assert!(cell.modifier.contains(Modifier::BOLD));
                 }
+                let label_x = x + key.width() as u16 + 1;
+                assert_eq!(
+                    buffer[(label_x, 0)].fg,
+                    app.look().role(Role::Muted).fg.unwrap_or_default()
+                );
+                assert_eq!(
+                    buffer[(label_x, 0)].modifier,
+                    app.look().role(Role::Muted).add_modifier
+                );
+                assert!(!label.is_empty());
                 x += part.width() as u16 + 2;
             }
         }

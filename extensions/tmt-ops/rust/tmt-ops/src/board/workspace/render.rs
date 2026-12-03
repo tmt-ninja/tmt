@@ -13,7 +13,7 @@ use ratatui::{
     layout::Rect,
     text::{Line, Span},
 };
-use tmt_cli_style::{Glyphs, Role, mark::Mark};
+use tmt_cli_style::{Glyphs, Role};
 use tmt_tui::components::{
     Button, Dialog, DialogKind, DialogState, Focus, KeyHint, Modal, Placement, footer as fit_hints,
     strip,
@@ -387,7 +387,6 @@ fn tree(
             .as_ref()
             .and_then(|view| view.home.as_ref())
             .is_some_and(|home| home.reduced_motion);
-    let running_mark = Mark::Running.glyph(app.glyphs);
     let spin_working_mark = !reduced && app.glyphs == Glyphs::Unicode;
     let inside = area;
     // The section rule yields before the table header, range and last target.
@@ -733,7 +732,7 @@ fn tree(
                 let mut projection = columns::activity_projection(app, row, &label, state_width);
                 if label.state == "working"
                     && let Some(first) = projection.primary.first_mut()
-                    && first.text == running_mark
+                    && first.role.0 != Role::Waiting
                 {
                     if spin_working_mark {
                         first.text = crate::board::view::feedback_glyph(now_ms, true).to_owned();
@@ -813,10 +812,13 @@ fn tree(
                         }
                     })
                     .collect();
-                let mut state = if members.is_empty()
+                let animate = squad.is_some()
+                    && !reduced
+                    && members.iter().any(|member| member.state == Some("working"));
+                let (mut state, shows_running_dot) = if members.is_empty()
                     && snapshot.roster.observation != OpsObservation::Complete
                 {
-                    Line::styled("—", look.role(Role::Muted))
+                    (Line::styled("—", look.role(Role::Muted)), false)
                 } else {
                     crate::board::team_strip::line(
                         &members,
@@ -824,24 +826,13 @@ fn tree(
                         state_width,
                         look,
                         app.glyphs,
+                        animate && (now_ms / 600).is_multiple_of(2),
                     )
                 };
-                if squad.is_some()
-                    && !reduced
-                    && members.iter().any(|member| member.state == Some("working"))
-                    && state.spans.iter().any(|span| span.content == running_mark)
-                {
+                if animate && shows_running_dot {
                     app.frame_clocks
                         .borrow_mut()
                         .push(crate::board::view::ClockSurface::SquadBreath);
-                    if (now_ms / 600).is_multiple_of(2) {
-                        for span in &mut state.spans {
-                            if span.content == running_mark {
-                                span.style =
-                                    span.style.add_modifier(ratatui::style::Modifier::BOLD);
-                            }
-                        }
-                    }
                 }
                 let used = state.width();
                 let suffix = columns::todo_span(app, row, used, state_width, false);

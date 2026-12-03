@@ -15,7 +15,7 @@ use ratatui::{
     style::{Modifier, Style},
     text::{Line, Span},
 };
-use tmt_cli_style::{Role, grid::Align};
+use tmt_cli_style::{Role, grid::Align, mark::Mark};
 use tmt_tui::components::strip;
 use unicode_width::UnicodeWidthStr;
 
@@ -635,14 +635,16 @@ fn status_row(frame: &mut Frame, app: &App, area: Rect) {
                 .trim_start()
                 .trim_start_matches(['●', '○'])
                 .trim();
-            let ascii = matches!(app.glyphs, tmt_cli_style::Glyphs::Ascii);
-            let mark = match (global.enabled, ascii) {
-                (true, false) => "●",
-                (false, false) => "○",
-                (true, true) => "*",
-                (false, true) => "o",
+            let mark = if global.enabled {
+                Mark::Running
+            } else {
+                Mark::Offline
             };
-            parts.push((format!("{mark} {text}"), Role::Text, None));
+            parts.push((
+                format!("{} {text}", mark.glyph(app.glyphs)),
+                Role::Text,
+                None,
+            ));
         }
         parts.push((format!("{} held", super::held_text(app)), Role::Text, None));
         if let Some(tick) = status.tick {
