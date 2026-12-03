@@ -2,9 +2,11 @@ package install
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -93,29 +95,7 @@ func TestGuidedSetupHookPreviewMatchesNative(t *testing.T) {
 				}
 			}
 			t.Run("native", func(t *testing.T) {
-				native := os.Getenv("TMT_GO_PARITY_NATIVE")
-				if native == "" {
-					t.Skip("native setup preview executable unavailable")
-				}
-				env := make([]string, 0, len(paths))
-				for key, value := range paths {
-					env = append(env, key+"="+value)
-				}
-				args := []string{"setup"}
-				if tc.requested != nil {
-					if *tc.requested {
-						args = append(args, "--usage")
-					} else {
-						args = append(args, "--no-usage")
-					}
-				}
-				out, err := clitest.RunSpec(t.Context(), ports.ProcessSpec{
-					Path: native, Args: args, Env: env, Dir: world, Timeout: 10 * time.Second, MaxOut: 64 << 10,
-				})
-				if err != nil || out.ExitCode != 1 || out.Truncated {
-					t.Fatalf("native preview: exit=%d stdout=%q stderr=%q error=%v", out.ExitCode, out.Stdout, out.Stderr, err)
-				}
-				stdout, stderr := string(out.Stdout), string(out.Stderr)
+				stdout, stderr := runNativeGuidedSetupPreview(t, world, paths, tc.requested)
 				if tc.invalidRecord {
 					if !strings.Contains(stderr, "setup record is invalid") || stdout != "" {
 						t.Fatalf("native bad-record refusal: %q / %q", stdout, stderr)
@@ -142,6 +122,152 @@ func TestGuidedSetupHookPreviewMatchesNative(t *testing.T) {
 				t.Fatal("guided preview changed the private fixture")
 			}
 		})
+	}
+}
+
+func runNativeGuidedSetupPreview(t *testing.T, world string, paths map[string]string, requested *bool) (stdout, stderr string) {
+	t.Helper()
+	native := os.Getenv("TMT_GO_PARITY_NATIVE")
+	if native == "" {
+		t.Skip("native setup preview executable unavailable")
+	}
+	env := make([]string, 0, len(paths))
+	for key, value := range paths {
+		env = append(env, key+"="+value)
+	}
+	args := []string{"setup"}
+	if requested != nil {
+		if *requested {
+			args = append(args, "--usage")
+		} else {
+			args = append(args, "--no-usage")
+		}
+	}
+	out, err := clitest.RunSpec(t.Context(), ports.ProcessSpec{
+		Path: native, Args: args, Env: env, Dir: world, Timeout: 10 * time.Second, MaxOut: 64 << 10,
+	})
+	if err != nil || out.ExitCode != 1 || out.Truncated {
+		t.Fatalf("native preview: exit=%d stdout=%q stderr=%q error=%v", out.ExitCode, out.Stdout, out.Stderr, err)
+	}
+	return string(out.Stdout), string(out.Stderr)
+}
+
+func TestGuidedSetupClaudeAllowanceMatchesNative(t *testing.T) {
+	for _, tc := range []struct {
+		name          string
+		state         providerModState
+		rememberedOff bool
+		requested     *bool
+		invalidHook   bool
+		step          GuidedAllowanceStep
+	}{
+		{name: "install", state: modAbsent, step: GuidedAllowanceInstall},
+		{name: "refresh", state: modStale, step: GuidedAllowanceRefresh},
+		{name: "blocked", state: modForeign, step: GuidedAllowanceBlocked},
+		{name: "current", state: modCurrent},
+		{name: "remembered-off-removes-current", state: modCurrent, rememberedOff: true, step: GuidedAllowanceRemove},
+		{name: "explicit-off-removes-stale", state: modStale, requested: new(false), step: GuidedAllowanceRemove},
+		{name: "remembered-off-keeps-absent", state: modAbsent, rememberedOff: true},
+		{name: "explicit-off-keeps-foreign", state: modForeign, requested: new(false)},
+		{name: "explicit-on-overrides-remembered", state: modAbsent, rememberedOff: true, requested: new(true), step: GuidedAllowanceInstall},
+		{name: "kept-hook-does-not-plan-mod", state: modAbsent, invalidHook: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			world := t.TempDir()
+			fakeHome := filepath.Join(world, "home")
+			bin := filepath.Join(world, "private-bin")
+			root := home.Root{Dir: filepath.Join(fakeHome, "core")}
+			paths := map[string]string{
+				"HOME": fakeHome, "XDG_CONFIG_HOME": filepath.Join(fakeHome, "xdg"), "PATH": bin,
+				"TMT_HOME": root.Dir, "TMT_GO_HOME": root.Dir,
+			}
+			getenv := func(key string) string { return paths[key] }
+			must := func(err error) {
+				t.Helper()
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			write := func(path string, body []byte, mode os.FileMode) {
+				t.Helper()
+				must(os.MkdirAll(filepath.Dir(path), 0700))
+				must(os.WriteFile(path, body, mode))
+			}
+			for _, name := range []string{"tmt", flavor.Binary, "claude"} {
+				write(filepath.Join(bin, name), []byte("#!/bin/sh\n: > unexpected-exec\n"), 0700)
+			}
+			providers, _ := providerGuidanceTargets(fakeHome, world, getenv)
+			provider := providers[slices.IndexFunc(providers, func(p guidanceProvider) bool { return p.agent == "claude" })]
+			mod, err := claudeAllowanceMod(provider)
+			must(err)
+			switch tc.state {
+			case modForeign:
+				write(filepath.Join(mod.target, "foreign.txt"), []byte("keep private fixture"), 0600)
+			case modCurrent, modStale:
+				digest := mod.digest()
+				marker, err := json.Marshal(providerMarker{Owner: "tmt", Digest: &digest})
+				must(err)
+				write(filepath.Join(mod.target, providerModMarker), marker, 0600)
+				for _, file := range mod.files {
+					write(filepath.Join(mod.target, file.name), file.body, 0600)
+				}
+				if tc.state == modStale {
+					write(filepath.Join(mod.target, mod.files[0].name), []byte("old module"), 0600)
+				}
+			}
+			if tc.rememberedOff {
+				body, err := json.Marshal(map[string]any{"version": 1, "hooks": []usage.SetupHookConsent{{
+					Driver: "claude", Settings: provider.settings, Launcher: filepath.Join(bin, flavor.Binary), Usage: new(false),
+				}}})
+				must(err)
+				write(filepath.Join(root.Dir, setupRecordName), body, 0600)
+			}
+			if tc.invalidHook {
+				write(provider.settings, []byte("{"), 0600)
+			}
+			before := snapshotExtensionPrefix(t, world)
+			plan, err := PlanGuidedSetupHooks(root, fakeHome, world, []string{bin}, getenv, tc.requested)
+			var want *GuidedSetupAllowance
+			if tc.step != "" {
+				want = &GuidedSetupAllowance{Path: mod.target, Step: tc.step}
+			}
+			if err != nil || !reflect.DeepEqual(plan.Allowance, want) ||
+				(len(plan.Kept) == 1 && len(plan.Files) == 0) != tc.invalidHook {
+				t.Fatalf("guided plan = %+v, allowance = %+v; want %+v (%v)", plan, plan.Allowance, want, err)
+			}
+			t.Run("native", func(t *testing.T) {
+				stdout, stderr := runNativeGuidedSetupPreview(t, world, paths, tc.requested)
+				hasRow := strings.Contains(stdout, "~/.claude/skills/tmt-allowance") &&
+					strings.Contains(stdout, "rate-limit windows")
+				blocked := "Leaves " + mod.target + " as it is: it is not TMT's, so the claude mod is not installed."
+				wantRow := tc.step != "" && tc.step != GuidedAllowanceBlocked
+				if !strings.Contains(stderr, "pass --yes to apply the plan") || hasRow != wantRow ||
+					strings.Contains(stdout, blocked) != (tc.step == GuidedAllowanceBlocked) {
+					t.Fatalf("native allowance row for %q: %q / %q", tc.step, stdout, stderr)
+				}
+			})
+			if after := snapshotExtensionPrefix(t, world); !reflect.DeepEqual(before, after) {
+				t.Fatal("guided allowance preview changed the private fixture")
+			}
+		})
+	}
+}
+
+func TestGuidedSetupClaudeAllowancePropagatesInspectionError(t *testing.T) {
+	loop := filepath.Join(t.TempDir(), "loop")
+	if err := os.Symlink("loop", loop); err != nil {
+		t.Fatal(err)
+	}
+	directory := filepath.Join(loop, "skills")
+	_, statErr := os.Lstat(directory)
+	var pathErr *os.PathError
+	if !errors.As(statErr, &pathErr) {
+		t.Fatalf("private symlink loop did not produce a path error: %v", statErr)
+	}
+	provider := guidanceProvider{guidanceTarget: guidanceTarget{directory: directory}}
+	plan, err := planGuidedClaudeAllowance(provider, true)
+	if plan != nil || !errors.Is(err, pathErr.Err) {
+		t.Fatalf("allowance plan = %+v, error = %v, want %v", plan, err, pathErr.Err)
 	}
 }
 

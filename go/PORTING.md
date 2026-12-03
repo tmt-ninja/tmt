@@ -3338,8 +3338,13 @@ remove or keep (lead final gap review).
   pairs the native pre-consent preview for remembered and explicit usage,
   absent Pi consent, kept settings diagnostics and invalid-record refusal.
   Guided Agy planning only inspects linked targets named `hooks.json`;
-  native permits another owned regular target name. Claude allowance mod
-  planning, skills, extension selection, consent and application remain open.
+  native permits another owned regular target name. The Claude allowance
+  step follows native `provider_mod::pending` after a valid Claude hook
+  plan, using only the bounded module state. The private
+  `TestGuidedSetupClaudeAllowanceMatchesNative` pair checks the native
+  preview row or blocked notice across consent and module states, and
+  asserts exact Go steps and unchanged fixture bytes. Skills, extension
+  selection, command presentation, consent and application remain open.
 - [ ] `CLI-48f`. Managed Pi and Herdr refresh. Port skill_refresh_command's
   existing-owned-only Pi bridge and Herdr managed back-key refreshes into
   the worker report. Use the existing explicit installation owners and fake

@@ -12,6 +12,7 @@ type GuidedSetupHooks struct {
 	Files     []SetupPlan
 	PerLaunch []GuidedSetupLaunch
 	Kept      []GuidedSetupKept
+	Allowance *GuidedSetupAllowance
 }
 
 type GuidedSetupLaunch struct {
@@ -24,8 +25,22 @@ type GuidedSetupKept struct {
 	Reason string
 }
 
-// PlanGuidedSetupHooks freezes the native file-hook and per-launch choices
-// from one provider and environment snapshot, without applying them.
+type GuidedSetupAllowance struct {
+	Path string
+	Step GuidedAllowanceStep
+}
+
+type GuidedAllowanceStep string
+
+const (
+	GuidedAllowanceInstall GuidedAllowanceStep = "install"
+	GuidedAllowanceRefresh GuidedAllowanceStep = "refresh"
+	GuidedAllowanceRemove  GuidedAllowanceStep = "remove"
+	GuidedAllowanceBlocked GuidedAllowanceStep = "blocked"
+)
+
+// PlanGuidedSetupHooks freezes file hooks, per-launch choices and the Claude
+// allowance step from one provider and environment snapshot.
 func PlanGuidedSetupHooks(root home.Root, userHome, cwd string, path []string,
 	getenv func(string) string, requested *bool) (GuidedSetupHooks, error) {
 	var result GuidedSetupHooks
@@ -64,5 +79,39 @@ func PlanGuidedSetupHooks(root home.Root, userHome, cwd string, path []string,
 			result.Files = append(result.Files, plan)
 		}
 	}
+	for _, plan := range result.Files {
+		if plan.file.provider.agent == "claude" {
+			result.Allowance, err = planGuidedClaudeAllowance(plan.file.provider, plan.usageAfter)
+			if err != nil {
+				return GuidedSetupHooks{}, err
+			}
+			break
+		}
+	}
 	return result, nil
+}
+
+func planGuidedClaudeAllowance(provider guidanceProvider, wanted bool) (*GuidedSetupAllowance, error) {
+	mod, err := claudeAllowanceMod(provider)
+	if err != nil {
+		return nil, err
+	}
+	state, err := mod.state()
+	if err != nil {
+		return nil, err
+	}
+	var step GuidedAllowanceStep
+	switch {
+	case wanted && state == modAbsent:
+		step = GuidedAllowanceInstall
+	case wanted && state == modStale:
+		step = GuidedAllowanceRefresh
+	case wanted && state == modForeign:
+		step = GuidedAllowanceBlocked
+	case !wanted && (state == modCurrent || state == modStale):
+		step = GuidedAllowanceRemove
+	default:
+		return nil, nil
+	}
+	return &GuidedSetupAllowance{Path: mod.target, Step: step}, nil
 }
