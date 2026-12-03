@@ -79,7 +79,7 @@ IFS= read -r ignored`, "fixture", binary, fake, exitFile, secondExit},
 		t.Fatal(err)
 	}
 	defer store.Close()
-	waitForState := func(name string, pane ports.PaneRef, state string) core.Binding {
+	waitForState := func(name string, pane ports.PaneRef, state, providerSession string) core.Binding {
 		t.Helper()
 		var seen core.Binding
 		waitForPrivateFake(t, ctx, func() (bool, error) {
@@ -94,12 +94,36 @@ IFS= read -r ignored`, "fixture", binary, fake, exitFile, secondExit},
 				}
 				return err
 			})
+			session := seen.Session.ProviderSessionID
+			matches := session == nil && providerSession == "" || session != nil && *session == providerSession
 			return seen.Session.RuntimeState == state && seen.Session.Runtime != nil &&
-				seen.Session.ProviderSessionID == nil && seen.Server.Socket == pane.Server && seen.PaneID == pane.PaneID, err
+				matches && seen.Server.Socket == pane.Server && seen.PaneID == pane.PaneID, err
 		})
 		return seen
 	}
-	first := waitForState("Worker", pane, "running")
+	recordStopSession := func(binding core.Binding, session string) {
+		t.Helper()
+		// The Talk fake does not emit lifecycle callbacks. Preserve its
+		// sessionless Talk coverage and record startup only for stop controls.
+		if binding.Session.LaunchOwner == nil || binding.Session.Runtime == nil {
+			t.Fatal("stop fixture has no exact runtime or launch owner")
+		}
+		err := store.Write(ctx, func(tx ports.StoreTx) error {
+			recorded, err := tx.Bindings().ObserveCodexHook(ports.CodexHookObservation{
+				Expected: binding, Owner: *binding.Session.LaunchOwner, Runtime: *binding.Session.Runtime,
+				Session: session, Kind: core.CodexHookStarted, Mode: core.ResumeRuntimeEmbedded,
+				ObservedAtMs: uint64(wallClock{}.NowMs()),
+			})
+			if err == nil && !recorded {
+				return errors.New("fixture Codex startup was refused")
+			}
+			return err
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	first := waitForState("Worker", pane, "running", "")
 	invoke := func(expected int, env []string, args ...string) []byte {
 		t.Helper()
 		cmd := exec.CommandContext(ctx, binary, args...)
@@ -195,16 +219,18 @@ IFS= read -r ignored`, "fixture", binary, fake, exitFile, secondExit},
 		})
 	}
 	waitForExit(exitFile, true)
-	afterReply := waitForState("Worker", pane, "ended")
+	afterReply := waitForState("Worker", pane, "ended", "")
 	if afterReply.ID != first.ID || *afterReply.Session.Runtime != *first.Session.Runtime {
 		t.Fatal("foreground exit did not settle the exact original binding")
 	}
 
 	server.Run("send-keys", "-t", pane.PaneID, "Enter")
-	second := waitForState("Worker", pane, "running")
+	second := waitForState("Worker", pane, "running", "")
 	if second.ID != first.ID || *second.Session.Runtime == *first.Session.Runtime {
 		t.Fatal("second run did not reuse the binding for a fresh runtime")
 	}
+	const secondSession = "9759f9ee-46a8-46e8-8b6e-294531382acb"
+	recordStopSession(second, secondSession)
 	keptJSON := commandStatus(1, "stop", "Worker", "--close", "--json")
 	var kept struct {
 		Error struct{ Code string }
@@ -213,7 +239,7 @@ IFS= read -r ignored`, "fixture", binary, fake, exitFile, secondExit},
 		t.Fatalf("user pane close output = %q, decode = %v", keptJSON, err)
 	}
 	waitForExit(secondExit, false)
-	afterStop := waitForState("Worker", pane, "ended")
+	afterStop := waitForState("Worker", pane, "ended", secondSession)
 	if afterStop.ID != second.ID || *afterStop.Session.Runtime != *second.Session.Runtime {
 		t.Fatal("stop did not preserve and settle the second binding")
 	}
@@ -244,7 +270,9 @@ IFS= read -r ignored`, "fixture", binary, fake},
 	if err != nil {
 		t.Fatal(err)
 	}
-	ownedRunning := waitForState("Owned", ownedPane, "running")
+	ownedRunning := waitForState("Owned", ownedPane, "running", "")
+	const ownedSession = "9759f9ee-46a8-46e8-8b6e-294531382acc"
+	recordStopSession(ownedRunning, ownedSession)
 	stoppedJSON := command("stop", "Owned", "--close", "--json")
 	var stopped struct {
 		Identity struct{ ID core.IdentityID }
@@ -255,7 +283,7 @@ IFS= read -r ignored`, "fixture", binary, fake},
 		stopped.Pane != "closed" || stopped.Identity.ID != owned.ID {
 		t.Fatalf("Go-owned pane close output = %q, decode = %v", stoppedJSON, err)
 	}
-	ownedEnded := waitForState("Owned", ownedPane, "ended")
+	ownedEnded := waitForState("Owned", ownedPane, "ended", ownedSession)
 	if ownedEnded.ID != ownedRunning.ID || *ownedEnded.Session.Runtime != *ownedRunning.Session.Runtime {
 		t.Fatal("closing the Go-owned pane did not keep and settle the exact binding")
 	}
