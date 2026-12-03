@@ -372,6 +372,7 @@ fn the_models_of_the_started_sessions_are_a_union_that_a_fifth_model_drops() {
         output_tokens: 1,
         cached_input_tokens: 0,
         cache_write_tokens: None,
+        cache_write_1h_tokens: 0,
     };
     let merged = merge_rows(
         Some(vec![row("a", 10), row("b", 5)]),

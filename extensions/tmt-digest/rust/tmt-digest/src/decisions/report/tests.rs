@@ -314,6 +314,7 @@ fn a_wake_up_is_priced_over_every_class_and_a_floor_is_carried_to_the_total() {
         input: 1_000,
         cached: 300,
         cache_write: Some(200),
+        cache_write_1h: 0,
         output: 100,
     };
     let member = &run_with_wake(
@@ -334,6 +335,7 @@ fn a_wake_up_is_priced_over_every_class_and_a_floor_is_carried_to_the_total() {
         input: 1_000,
         cached: 0,
         cache_write: None,
+        cache_write_1h: 0,
         output: 100,
     };
     let document = run_with_wake(

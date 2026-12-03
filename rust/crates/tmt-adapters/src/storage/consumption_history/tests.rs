@@ -734,6 +734,7 @@ pub(super) fn model_row(model: &str, input: u64, output: u64, write: Option<u64>
         output_tokens: output,
         cached_input_tokens: 0,
         cache_write_tokens: write,
+        cache_write_1h_tokens: 0,
     }
 }
 
