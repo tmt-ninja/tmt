@@ -6532,8 +6532,8 @@ describe('large board responsiveness', () => {
           timeout: 5_000,
           interval: 25,
         });
-        // The board-wide actions are listed after the key bindings.
-        tmux(['send-keys', '-t', pane, '-N', '40', 'Down']);
+        // The board-wide actions are listed after the key bindings; Checklist is the last of 42.
+        tmux(['send-keys', '-t', pane, '-N', '41', 'Down']);
         await vi.waitFor(() => expect(screen()).toMatch(/›\s*Checklist/), {
           timeout: 5_000,
           interval: 25,
