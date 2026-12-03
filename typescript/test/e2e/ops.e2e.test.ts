@@ -1206,8 +1206,9 @@ exec ${quote(peer)} ${quote(fixture.executables.cli.executable)} ${quote(scenari
           'tmt ops ui --squad product; echo REFRESH_BOARD_EXIT=$?',
         'Enter',
       ]);
+      // At 100 columns the squad row is folded, so the room line proves the board drew.
       await fixture.waitForCapture(
-        (screen) => screen.includes('worker') && /1\s+Agents/.test(screen),
+        (screen) => screen.includes('room product') && /1\s+Agents/.test(screen),
         shell.pane
       );
       // Refresh is off, so only Ctrl-R reads the edited file.
