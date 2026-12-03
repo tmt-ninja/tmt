@@ -9,6 +9,7 @@ import (
 )
 
 type GuidedSetupHooks struct {
+	Detections  []GuidedSetupProvider
 	CoreSkills  []GuidedCoreSkill
 	OwnedSkills []GuidedOwnedSkill
 	Files       []SetupPlan
@@ -57,12 +58,12 @@ func PlanGuidedSetupHooks(root home.Root, userHome, cwd string, path []string,
 	sortSetupHooks(record.Hooks)
 	sortSetupLaunchChoices(record.PerLaunch)
 	providers, _ := providerGuidanceTargets(userHome, cwd, getenv)
-	detections := detectGuidedSetupProviders(providers, cwd, path)
-	result.CoreSkills, result.OwnedSkills, err = planGuidedSetupSkills(absoluteFrom(cwd, root.Dir), providers, detections)
+	result.Detections = detectGuidedSetupProviders(providers, cwd, path)
+	result.CoreSkills, result.OwnedSkills, err = planGuidedSetupSkills(absoluteFrom(cwd, root.Dir), providers, result.Detections)
 	if err != nil {
 		return GuidedSetupHooks{}, err
 	}
-	for i, detection := range detections {
+	for i, detection := range result.Detections {
 		if detection.State != GuidedSetupProviderPresent {
 			continue
 		}

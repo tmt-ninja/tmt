@@ -21,6 +21,9 @@ import (
 
 const setupRecordName = "setup-record.json"
 
+// ClaudeAllowancePurpose is the shared description in setup previews.
+const ClaudeAllowancePurpose = "Claude Code mod that hands its rate-limit windows to tmt, so allowance figures stay fresh"
+
 // SetupPlan freezes one provider's settings and consent choice for review.
 type SetupPlan struct {
 	file                  setupFilePlan
@@ -248,7 +251,17 @@ func (p SetupPlan) BackupDirectory() string {
 	if p.file.before == nil || !p.Preview().Changed {
 		return ""
 	}
-	return filepath.Join(filepath.Dir(p.file.provider.settings), setupBackupDirectory)
+	_, directory := p.SettingsPreviewPaths()
+	return directory
+}
+
+// SettingsPreviewPaths returns the resolved settings target and the backup
+// directory for a file hook, including when the settings file is absent.
+func (p SetupPlan) SettingsPreviewPaths() (target, backupDirectory string) {
+	if p.file.provider.settings == "" {
+		return "", ""
+	}
+	return p.file.target, filepath.Join(filepath.Dir(p.file.provider.settings), setupBackupDirectory)
 }
 
 func confirmClaudeSetupPaths(settings string) error {
@@ -266,7 +279,7 @@ func (p SetupPlan) AllowancePreview() string {
 		return ""
 	}
 	if p.usageAfter && p.allowanceBefore != modCurrent {
-		return fmt.Sprintf("claude mod: Claude Code mod that hands its rate-limit windows to tmt, so allowance figures stay fresh. TMT keeps a managed copy in %s; turning usage off, --remove and uninstall remove it.", p.allowance.target)
+		return fmt.Sprintf("claude mod: %s. TMT keeps a managed copy in %s; turning usage off, --remove and uninstall remove it.", ClaudeAllowancePurpose, p.allowance.target)
 	}
 	if !p.usageAfter && p.allowanceBefore != modAbsent {
 		return fmt.Sprintf("Removes TMT's managed claude mod in %s.", p.allowance.target)

@@ -3361,7 +3361,12 @@ remove or keep (lead final gap review).
   during preview. Keep this difference for the final gap review.
   `TestGuidedExtensionPreviewMatchesNative` pairs the private missing,
   ready, skills-pending, partially removed and invalid preview rows.
-  Command presentation, consent and application remain open.
+  The standalone human preview uses the same frozen plan and matches
+  native section and notice order before consent.
+  `TestGuidedSetupFullPreviewMatchesNative` pairs complete stdout on
+  private homes, accounting for the isolated flavor's launcher spelling
+  in usage hints. JSON completion, command wiring, consent and
+  application remain open.
 - [ ] `CLI-48f`. Managed Pi and Herdr refresh. Port skill_refresh_command's
   existing-owned-only Pi bridge and Herdr managed back-key refreshes into
   the worker report. Use the existing explicit installation owners and fake
