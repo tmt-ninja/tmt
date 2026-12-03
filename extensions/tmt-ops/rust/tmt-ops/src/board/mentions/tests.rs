@@ -880,3 +880,45 @@ fn a_sent_terminal_reference_reads_as_member_and_name_or_terminal_ended() {
         [crate::board::member_links::Target::Terminal(BUILD.into())]
     );
 }
+
+#[test]
+fn keyboard_walk_the_terminal_picker_stops_at_both_ends_and_esc_keeps_the_query() {
+    for width in [160u16, 100, 80] {
+        let mut app = app();
+        with_terminals(&mut app, &[BUILD, SECOND]);
+        app.paste("@docs");
+        let count = app.mentions.completion.matches.len();
+        assert!(count >= 3, "the agent and both terminals: {count}");
+        for _ in 0..count + 2 {
+            key(&mut app, KeyCode::Down);
+        }
+        assert_eq!(
+            app.mentions.completion.selected,
+            count - 1,
+            "{width}: Down stops"
+        );
+        for _ in 0..count + 2 {
+            key(&mut app, KeyCode::Up);
+        }
+        assert_eq!(app.mentions.completion.selected, 0, "{width}: Up stops");
+        // The picker names each terminal and what runs in it at this width.
+        use ratatui::{Terminal, backend::TestBackend};
+        app.input_viewport
+            .set(Some((Rect::new(0, 12, width, 1), 0)));
+        let mut terminal = Terminal::new(TestBackend::new(width, 18)).unwrap();
+        terminal.draw(|frame| render(frame, &app)).unwrap();
+        let screen: String = terminal
+            .backend()
+            .buffer()
+            .content()
+            .iter()
+            .map(|cell| cell.symbol())
+            .collect();
+        for shown in ["docs > Build", "docs > Terminal 2", "busy cargo"] {
+            assert!(screen.contains(shown), "{width}: {shown} in {screen}");
+        }
+        key(&mut app, KeyCode::Esc);
+        assert!(!app.mentions.completion.open());
+        assert_eq!(app.input.as_ref().unwrap().text.as_str(), "@docs");
+    }
+}

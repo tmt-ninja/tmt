@@ -452,6 +452,77 @@ mod interaction_tests {
         );
     }
     #[test]
+    fn keyboard_walk_selects_a_live_terminal_link_and_skips_an_ended_one_at_every_width() {
+        use crate::board::app::workspace::tests::MEMBER;
+        use crate::board::member_terminals::{Completed, List, Listed};
+        use crate::board::workspace::OpsTarget;
+        let live = "term_0123456789abcdef0123456789abcdef";
+        let gone = "term_fedcba9876543210fedcba9876543210";
+        for (width, height) in [(160, 40), (100, 40), (80, 30)] {
+            let mut app = app();
+            app.terminals.finished(
+                Completed::Listed(vec![(
+                    MEMBER.into(),
+                    List::Terminals(vec![Listed {
+                        id: live.into(),
+                        socket: "/nonexistent/live.sock".into(),
+                        busy: false,
+                        created_ms: 0,
+                        shell: Some("zsh".into()),
+                        program: None,
+                        name: Some("Build".into()),
+                    }]),
+                )]),
+                0,
+            );
+            app.sync_terminal_links();
+            app.view.as_mut().unwrap().replies = vec![serde_json::json!({
+                "recipientId": MEMBER, "requestId": "terminal-link",
+                "response": format!("Ended tmt/terminal/{gone}, read tmt/terminal/{live}."),
+            })];
+            app.focus = 1;
+            let draw = |app: &App| {
+                let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
+                terminal
+                    .draw(|frame| crate::board::view::render(frame, app))
+                    .unwrap();
+                terminal
+                    .backend()
+                    .buffer()
+                    .content()
+                    .iter()
+                    .map(|cell| cell.symbol())
+                    .collect::<String>()
+            };
+            let screen = draw(&app);
+            assert!(
+                screen.contains("Ended terminal ended, read worker > Build."),
+                "{width}x{height}: {screen}"
+            );
+            // The ended reference is no stop: the first Right lands on the live terminal.
+            app.key(KeyEvent::new(KeyCode::Right, KeyModifiers::NONE));
+            let focused = app.member_links.borrow().focused.clone();
+            assert!(
+                focused.is_some(),
+                "{width}: Right selects the terminal link"
+            );
+            app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+            assert!(app.menu.is_none(), "{width}: a terminal link opens no menu");
+            assert_eq!(app.shell.tab, crate::board::shell::OpsTab::Agents);
+            assert!(
+                matches!(
+                    &app.workspace.selected,
+                    Some(OpsTarget::Terminal { identity_id, terminal_id, .. })
+                        if identity_id == MEMBER && terminal_id == live
+                ),
+                "{width}: {:?}",
+                app.workspace.selected
+            );
+            draw(&app);
+        }
+    }
+
+    #[test]
     fn menu_jump_rechecks_binding_and_uuid_then_show_agents_keeps_draft() {
         use crate::board::app::workspace::tests::MEMBER;
         let mut app = app();
