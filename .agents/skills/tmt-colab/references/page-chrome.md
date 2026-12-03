@@ -66,8 +66,8 @@ The rail's panel (`BrowserSidePanel`, named Page panel) holds Chat, Comments and
 block page with a creator, To-dos. The rail's Tidy to-dos only opens and closes that tab; it never
 sends (Ben, #7157). The tab lists the page's to-dos under the nearest heading above each
 (`pageTodoGroups`), read only, a subsection indented under its heading and each heading with the
-page heading's own progress (`sectionProgress`), or an empty state with no Send; its footer's one
-trusted Send asks the page's creator to tidy the checklists through Chat's quick send. Send is disabled, with its reason, while
+page heading's own progress (`sectionProgress`), or an empty state. Its footer's one trusted Send,
+offered on a page without to-dos too (Ben, #7157), asks the page's creator to tidy the checklists through Chat's quick send. Send is disabled, with its reason, while
 discussion is unavailable, the creator's agent is working, a tidy send is pending or Chat holds an
 unsent message. That busy state (`useOwnerActivity`, the [contract's owner busy
 state](../../../../extensions/tmt-colab/contracts/colab-v1.md#agent-working-state-line-3331)) also

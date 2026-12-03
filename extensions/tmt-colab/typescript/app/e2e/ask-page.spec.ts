@@ -3237,7 +3237,22 @@ test('Tidy to-dos only opens the To-dos tab; its Send waits while the creator ag
   await page.clock.runFor(60_000);
   const pill = page.locator('.tmt-ui-topbar:visible .tmt-ui-shell-open');
   await expect(pill).toHaveAccessibleName(/ · Board agent is idle$/);
-  await expect(pill.locator('.tmt-ui-shell-pill-agent')).toHaveAttribute('data-state', 'idle');
+  const agentMark = pill.locator('.tmt-ui-shell-pill-agent');
+  await expect(agentMark).toHaveAttribute('data-state', 'idle');
+  // Ben (#7157): a dot only, in its state's colour; a spinner only while the agent works; no word.
+  await expect(agentMark).toHaveAttribute('title', 'Board agent is idle');
+  await expect(agentMark.locator('.tmt-ui-state-mark')).toBeVisible();
+  await expect(agentMark.locator('.tmt-ui-state-mark')).toHaveAttribute('data-tone', 'muted');
+  await expect(agentMark.locator('.tmt-ui-busy-mark')).toBeHidden();
+  // Only the spoken phrase carries words.
+  expect(
+    await agentMark.evaluate((mark) =>
+      [...mark.children]
+        .filter((part) => !part.classList.contains('tmt-ui-visually-hidden'))
+        .map((part) => part.textContent)
+        .join(''),
+    ),
+  ).toBe('');
   const tidy = page
     .locator('.tmt-side-rail')
     .getByRole('button', { name: 'Tidy to-dos', exact: true });
@@ -3292,7 +3307,14 @@ test('Tidy to-dos only opens the To-dos tab; its Send waits while the creator ag
   await expect(send).toBeDisabled();
   await expect(send).toHaveAccessibleDescription(/is working on a request/);
   await expect(pill).toHaveAccessibleName(/ · Board agent is working$/);
-  await expect(pill.locator('.tmt-ui-shell-pill-agent')).toHaveAttribute('data-state', 'working');
+  await expect(agentMark).toHaveAttribute('data-state', 'working');
+  // The spinner, and its own still frame under reduced motion (this suite's default), never a dot.
+  for (const reducedMotion of ['reduce', 'no-preference'] as const) {
+    await page.emulateMedia({ reducedMotion });
+    await expect(agentMark.locator('.tmt-ui-busy-mark')).toBeVisible();
+    await expect(agentMark.locator('.tmt-ui-state-mark')).toBeHidden();
+  }
+  await page.emulateMedia({ reducedMotion: 'reduce' });
   await send.dispatchEvent('click');
   expect((await run(page, 'proof')).sends).toEqual([]);
   // The same busy state holds back a diagram's Tell, with the same reason (#7040).
@@ -3302,12 +3324,27 @@ test('Tidy to-dos only opens the To-dos tab; its Send waits while the creator ag
   await expect(tell).toHaveAccessibleDescription(/is working on a request/);
   await page.screenshot({ path: capturePath('tidy-busy-1440.png'), animations: 'disabled' });
 
-  // Unknown telemetry holds nothing back and shows nothing.
+  // Remote's unknown and ended states hold nothing back: a waiting dot, and an offline ring.
+  for (const [state, phrase, tone, shape] of [
+    ['unknown', 'is in an unknown state', 'waiting', 'dot'],
+    ['ended', 'is offline', 'muted', 'ring'],
+  ] as const) {
+    await run(page, 'setCreatorActivity', state);
+    await page.clock.runFor(60_000);
+    await expect(agentMark).toHaveAttribute('data-state', state);
+    await expect(pill).toHaveAccessibleName(new RegExp(` · Board agent ${phrase}$`));
+    await expect(agentMark.locator('.tmt-ui-state-mark')).toHaveAttribute('data-tone', tone);
+    await expect(agentMark.locator('.tmt-ui-state-mark')).toHaveAttribute('data-shape', shape);
+    await expect(agentMark.locator('.tmt-ui-busy-mark')).toBeHidden();
+    await expect(send).toBeEnabled();
+    await expect(tell).toBeEnabled();
+  }
+  // No activity on the row holds nothing back and shows nothing.
   await run(page, 'setCreatorActivity', null);
   await page.clock.runFor(60_000);
   await expect(send).toBeEnabled();
   await expect(tell).toBeEnabled();
-  await expect(pill.locator('.tmt-ui-shell-pill-agent')).toHaveCount(0);
+  await expect(agentMark).toHaveCount(0);
   await run(page, 'setCreatorActivity', 'idle');
   await page.clock.runFor(60_000);
   await expect(send).toBeEnabled();
@@ -3326,7 +3363,9 @@ test('Tidy to-dos only opens the To-dos tab; its Send waits while the creator ag
   await expect(tidy).toHaveCount(0);
 });
 
-test('the To-dos tab of a page without to-dos shows its empty state (#7157)', async ({ page }) => {
+test('the To-dos tab of a page without to-dos shows its empty state and still sends (#7157)', async ({
+  page,
+}) => {
   await page.goto('/');
   await run(page, 'mount', { structured: true, creator: true });
   await expect(page.locator('#ask-page-fixture .status')).toContainText('Live');
@@ -3334,13 +3373,19 @@ test('the To-dos tab of a page without to-dos shows its empty state (#7157)', as
     .locator('.tmt-side-rail')
     .getByRole('button', { name: 'Tidy to-dos', exact: true })
     .click();
-  const empty = page.locator('.tmt-side-panel').getByTestId('tidy-empty');
+  const panel = page.locator('.tmt-side-panel');
+  const empty = panel.getByTestId('tidy-empty');
   await expect(empty).toBeVisible();
   await expect(empty).toContainText('No to-dos on this page');
-  await expect(
-    page.locator('.tmt-side-panel').getByRole('button', { name: /^Send to / }),
-  ).toHaveCount(0);
-  await expect(page.locator('.tmt-side-panel').getByRole('listitem')).toHaveCount(0);
+  await expect(empty).toContainText("Send asks the page's agent to tidy the page.");
+  await expect(panel.getByRole('listitem')).toHaveCount(0);
+  // Ben (#7157): nothing listed still lets the page's agent tidy the whole page.
+  const send = panel.getByRole('button', { name: /^Send to / });
+  await expect(send).toBeEnabled();
+  await send.click();
+  await expect(page.getByTestId('chat-panel')).toBeVisible();
+  await expect.poll(async () => (await run(page, 'proof')).sends.length).toBe(1);
+  expect((await run(page, 'proof')).sends[0].message).toContain("Tidy this page's checklists");
 });
 
 // Exact-head visual review evidence for #7157: the To-dos tab idle, busy and empty, and the pill's
@@ -3386,8 +3431,19 @@ for (const width of [1440, 390])
       await page.clock.runFor(60_000);
       await expect(panel.getByRole('button', { name: /^Send to / })).toBeDisabled();
       await expect(mark).toHaveAttribute('data-state', 'working');
-      await pill.screenshot({ path: shot('pill-working'), animations: 'disabled' });
+      await pill.screenshot({ path: shot('pill-working-reduced'), animations: 'disabled' });
       await page.screenshot({ path: shot('panel-busy'), animations: 'disabled' });
+      // The spinner itself, mid-turn: motion allowed for this one capture.
+      await page.emulateMedia({ colorScheme: theme, reducedMotion: 'no-preference' });
+      await expect(mark.locator('.tmt-ui-busy-mark')).toBeVisible();
+      await pill.screenshot({ path: shot('pill-working'), animations: 'allow' });
+      await page.emulateMedia({ colorScheme: theme, reducedMotion: 'reduce' });
+      for (const state of ['unknown', 'ended'] as const) {
+        await run(page, 'setCreatorActivity', state);
+        await page.clock.runFor(60_000);
+        await expect(mark).toHaveAttribute('data-state', state);
+        await pill.screenshot({ path: shot(`pill-${state}`), animations: 'disabled' });
+      }
       await run(page, 'mount', { structured: true, creator: true });
       await expect(page.locator('#ask-page-fixture .status')).toContainText('Live');
       await tidy.click();

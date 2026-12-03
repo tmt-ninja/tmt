@@ -2184,7 +2184,7 @@ export function resizeHistory() {
 }
 
 /** The page creator's agent row in the directory reads (#7157): its agent-wide activity, or none. */
-export function setCreatorActivity(state: 'working' | 'idle' | null) {
+export function setCreatorActivity(state: 'working' | 'idle' | 'unknown' | 'ended' | null) {
   presentationAgents = [
     {
       ...destination(),
