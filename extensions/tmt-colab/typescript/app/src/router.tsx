@@ -2250,7 +2250,7 @@ function OpenPage({
     );
     if (!thread) return;
     deepThread.current = null;
-    openReferenced.current(thread.ref);
+    openReferenced.current(thread.ref, { markStatusSeen: false });
   }, [state, snapshot.id, view.threads]);
 
   const tidyCreator = creatorTarget(view);

@@ -145,6 +145,26 @@ test('an agent resolution leaves Open immediately with a notice and remains unse
   expect(await run(page, 'seenProof')).toBe(2);
 });
 
+test('a passive fragment restores an unseen thread without acknowledging it (#7168)', async ({
+  page,
+}) => {
+  await page.goto('/');
+  await page.evaluate(() => localStorage.setItem('colab.comments.filter', 'all'));
+  await run(page, 'mount', { restoreResolvedThread: true });
+
+  const panel = commentsRegion(page);
+  await expect(panel.getByTestId('comment-thread')).toBeVisible();
+  await expect(panel.getByTestId('discussion-state')).toContainText('Resolved by Atlas');
+  await expect(commentsAction(page)).toHaveAccessibleName(/New/);
+  expect(await run(page, 'seenProof')).toBe(0);
+
+  await commentsClose(page, 'discussion').click();
+  await commentsAction(page).click();
+  await openFirstSeeded(page);
+  expect(await run(page, 'seenProof')).toBe(1);
+  await expect(commentsAction(page)).not.toHaveAccessibleName(/New/);
+});
+
 test('passive arrivals in an already open empty view never acknowledge a resolution', async ({
   page,
 }) => {
