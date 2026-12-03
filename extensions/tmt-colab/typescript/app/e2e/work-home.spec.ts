@@ -474,18 +474,21 @@ test('the same pinned pages appear in List and Work To-dos even with no open to-
     const fixture = '/test/page-list-browser.tsx';
     await (await import(fixture)).mountPageList('work-pinned', '/work/list');
   });
-  const pins = page.locator('.tmt-page-list-pins');
+  const fixture = page.locator('#list-fixture');
+  const pins = fixture.getByRole('list', { name: 'Pinned pages', exact: true });
   const names = [
     '夜のレビュー：共有ページと進捗',
     'Review 2',
     'A deliberately long page title that must truncate cleanly without pushing other columns outside the list',
   ];
   await expect(pins.getByRole('link')).toHaveText(names);
-  const menu = await openModuleNavigation(page);
+  const menu = await openModuleNavigation(page, fixture);
   await menu.locator('.tmt-ui-rail-leading a[data-id="work-home"]').click();
-  await expect(page.locator('[data-work-home]')).toBeVisible();
+  const home = fixture.locator('[data-work-home]');
+  await expect(home).toBeVisible();
   await expect(pins.getByRole('link')).toHaveText(names);
-  await page.getByRole('button', { name: 'To-dos only' }).click();
-  await expect(page.locator('.work-home-todo')).toHaveCount(0);
+  await home.getByRole('button', { name: 'To-dos only', exact: true }).click();
+  await expect(home.getByText('No to-dos to show for this project selection.')).toBeVisible();
+  await expect(home.locator('.work-home-todo')).toHaveCount(0);
   await expect(pins.getByRole('link')).toHaveText(names);
 });

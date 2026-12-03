@@ -6511,7 +6511,8 @@ test('Remote tab frame keeps unknown, Member locks and designated Admin separate
       '1 person · Sending is off',
     );
     const headingBox = await page
-      .getByRole('heading', { name: 'People', exact: true })
+      .locator('#remote-panel-members')
+      .getByRole('heading', { name: 'People', level: 2, exact: true })
       .boundingBox();
     const tableBox = await page.locator('#people .tmt-ui-list-table').boundingBox();
     expect(headingBox!.x).toBe(tableBox!.x);
