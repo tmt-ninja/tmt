@@ -197,6 +197,11 @@ while [ ! -f done ]; do sleep 0.05; done`
 	writeFile("go", "")
 
 	waitFor("Claude start", func() bool { _, err := os.Stat(filepath.Join(claudeDir, "ready")); return err == nil })
+	// The fake reports ready as it starts; the launcher admits the running
+	// session only after it observes that foreground (native run_observed
+	// polls the same way), so wait for the admission instead of sampling.
+	running := "herdr/herdr-1/Member/running"
+	waitFor("running admission", func() bool { return herdrBindingRow(t, ctx, root) == running })
 	during := herdrBindingRow(t, ctx, root)
 	marker, _ := os.ReadFile(filepath.Join(world, "marker"))
 	markerName := "none"
