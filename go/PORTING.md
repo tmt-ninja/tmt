@@ -3348,8 +3348,13 @@ remove or keep (lead final gap review).
   skill roots in detection order, and inspects the catalog's leaf links
   without reading their targets. `TestGuidedSetupCoreSkillsMatchNative`
   pairs missing, current, prior-installation and occupied entries across
-  shared and provider-specific roots. Owned skills, extension selection,
-  command presentation, consent and application remain open.
+  shared and provider-specific roots. The owned extension skill preview
+  reuses those roots and the bounded owner ledger, in native name and
+  root order, and only plans absent leaves.
+  `TestGuidedSetupOwnedSkillsMatchNative` pins ordered rows, occupied
+  entries and corrupt ledger refusal. Go retains the existing ledger
+  digest path check. Extension selection, command presentation, consent
+  and application remain open.
 - [ ] `CLI-48f`. Managed Pi and Herdr refresh. Port skill_refresh_command's
   existing-owned-only Pi bridge and Herdr managed back-key refreshes into
   the worker report. Use the existing explicit installation owners and fake
