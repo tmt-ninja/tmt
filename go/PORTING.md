@@ -3390,8 +3390,10 @@ remove or keep (lead final gap review).
   and Actions evidence, binds the manifest digest and release ID, and checks
   absolute paths, target, channel and pin in native order. Pure tests cover
   both wrappers, exact integers and booleans, nested malformed fields and
-  refusal precedence. Handoff: go-1/cli48c-wip. Next scope local transfer
-  and schema verification. Command wiring waits for all admission gates.
+  refusal precedence. Slice 3a validates the bounded manifest schema
+  against supplied compiled closure and Actions evidence in native order.
+  Handoff: go-1/cli48c-wip. Next verify the local transfer bytes before
+  schema comparison. Command wiring waits for all admission gates.
 - [x] `CLI-48d`. Native offline `__native-install` arguments and dispatch.
   The merged entry handles archive/manifest/prefix/channel/product and
   pin/unpin over the verified offline adapters. Trial refuses before opening

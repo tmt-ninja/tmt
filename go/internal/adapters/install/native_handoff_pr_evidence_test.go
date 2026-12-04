@@ -188,3 +188,81 @@ func TestParseNativePRHandoffChannel(t *testing.T) {
 		}
 	}
 }
+
+func TestVerifyNativePRManifestSchema(t *testing.T) {
+	sourceSHA := strings.Repeat("1", 40)
+	firstDigest, secondDigest := strings.Repeat("a", 64), strings.Repeat("b", 64)
+	compiled := nativePRApplicationSchema{
+		SchemaVersion: 1, Product: "cli", SourceSHA: sourceSHA,
+		Databases: []nativePRDatabaseSchema{{Domain: "tmt-core-db", Version: 101}},
+		SourceFiles: []nativePRSourceFile{
+			{Path: "storage/001.sql", SHA256: firstDigest},
+			{Path: "storage/migrations.go", SHA256: secondDigest},
+		},
+	}
+
+	// Native compares typed records. The layout and member order of the
+	// objects may differ from the compiled record, unlike array order.
+	first := fmt.Sprintf(`{"sha256":%q,"path":"storage/001.sql"}`, firstDigest)
+	second := fmt.Sprintf(`{"path":"storage/migrations.go","sha256":%q}`, secondDigest)
+	raw := fmt.Sprintf(`{"source_files":[%s,%s],"databases":[{"version":101,"domain":"tmt-core-db"}],"source_sha":%q,"product":"cli","schema_version":1}`,
+		first, second, sourceSHA)
+	manifest := func(schema string) []byte {
+		return []byte(`{"unrelated":true,"tmt_application_schema":` + schema + `}`)
+	}
+
+	for _, actions := range []*nativePRActionsEvidence{nil, {Candidate: nativePRCandidate{ApplicationSchema: compiled}}} {
+		got, err := verifyNativePRManifestSchema(manifest(raw), compiled, actions)
+		if err != nil || !got.equal(compiled) {
+			t.Fatalf("matching closure = %+v, %v", got, err)
+		}
+	}
+
+	const (
+		unknown    = "Candidate, latest alpha and local application schemas must all be known."
+		invalid    = "Invalid PR application-schema evidence."
+		domain     = "Invalid or duplicate application-schema domain."
+		path       = "Invalid or duplicate application-schema source path."
+		closure    = "Candidate manifest schema does not match this compiled binary and source closure."
+		provenance = "PR manifest application-schema evidence does not match its provenance."
+	)
+	for _, test := range []struct {
+		name     string
+		manifest []byte
+		want     string
+	}{
+		{"missing field", []byte(`{}`), unknown},
+		{"valid scalar has no schema", []byte(`true`), unknown},
+		{"null version", manifest(strings.Replace(raw, `"version":101`, `"version":null`, 1)), unknown},
+		{"unknown schema field", manifest(strings.Replace(raw, `"schema_version":1`, `"schema_version":1,"other":false`, 1)), unknown},
+		{"duplicate manifest field", append(manifest(raw)[:len(manifest(raw))-1], []byte(`,"unrelated":false}`)...), errInvalidNativePRJSON.Error()},
+		{"invalid JSON", []byte(`{} {}`), errInvalidNativePRJSON.Error()},
+		{"uppercase source SHA", manifest(strings.Replace(raw, sourceSHA, strings.Repeat("A", 40), 1)), invalid},
+		{"unknown domain", manifest(strings.Replace(raw, "tmt-core-db", "tmt-unknown-db", 1)), domain},
+		{"version exceeds bound", manifest(strings.Replace(raw, "101", "2147483648", 1)), domain},
+		{"extra valid domain", manifest(strings.Replace(raw, `"domain":"tmt-core-db"}`, `"domain":"tmt-core-db"},{"domain":"tmt-remote-db","version":1}`, 1)), closure},
+		{"unsafe source path", manifest(strings.Replace(raw, "storage/001.sql", "storage/../001.sql", 1)), path},
+		{"array order", manifest(strings.Replace(raw, first+","+second, second+","+first, 1)), path},
+		{"changed digest", manifest(strings.Replace(raw, firstDigest, secondDigest, 1)), closure},
+		{"changed database version", manifest(strings.Replace(raw, "101", "102", 1)), closure},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			got, err := verifyNativePRManifestSchema(test.manifest, compiled, &nativePRActionsEvidence{})
+			if err == nil || err.Error() != test.want || !got.equal(nativePRApplicationSchema{}) {
+				t.Fatalf("schema = %+v, %v, want zero and %q", got, err, test.want)
+			}
+		})
+	}
+
+	body := manifest(raw)
+	atLimit := append(body, []byte(strings.Repeat(" ", (4<<20)-len(body)))...)
+	if _, err := verifyNativePRManifestSchema(atLimit, compiled, nil); err != nil {
+		t.Fatalf("manifest at size limit: %v", err)
+	}
+	if _, err := verifyNativePRManifestSchema(append(atLimit, ' '), compiled, nil); err != errInvalidNativePRJSON {
+		t.Fatalf("oversized manifest: %v", err)
+	}
+	if _, err := verifyNativePRManifestSchema(manifest(raw), compiled, &nativePRActionsEvidence{}); err == nil || err.Error() != provenance {
+		t.Fatalf("Actions mismatch after compiled match: %v", err)
+	}
+}

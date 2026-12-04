@@ -5,8 +5,10 @@ import (
 	"encoding/json/jsontext"
 	json "encoding/json/v2"
 	"errors"
+	"math"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -217,4 +219,88 @@ func parseNativePRHandoffChannel(value string) (release.NativeChannel, bool) {
 	number, found := strings.CutPrefix(value, "pr")
 	parsed, err := strconv.ParseUint(number, 10, 31)
 	return release.NativeChannel(value), found && err == nil && parsed > 0 && strconv.FormatUint(parsed, 10) == number
+}
+
+var errUnknownNativePRSchema = errors.New("Candidate, latest alpha and local application schemas must all be known.")
+
+func verifyNativePRManifestSchema(manifest []byte, compiled nativePRApplicationSchema, actions *nativePRActionsEvidence) (nativePRApplicationSchema, error) {
+	const manifestLimit = 4 << 20
+	if len(manifest) > manifestLimit {
+		return nativePRApplicationSchema{}, errInvalidNativePRJSON
+	}
+	if _, err := scanNativePRJSON(manifest); err != nil {
+		return nativePRApplicationSchema{}, err
+	}
+
+	// Native reads the manifest as a JSON value, then strictly decodes
+	// its schema member. A valid non-object has no schema evidence.
+	var fields map[string]jsontext.Value
+	var schema nativePRApplicationSchema
+	if err := json.Unmarshal(manifest, &fields); err != nil {
+		if !jsontext.Value(manifest).IsValid() {
+			return nativePRApplicationSchema{}, errInvalidNativePRJSON
+		}
+		return nativePRApplicationSchema{}, errUnknownNativePRSchema
+	}
+	if fields["tmt_application_schema"].Kind() != '{' ||
+		!decodeRequiredNativePREvidence(fields["tmt_application_schema"], &schema) {
+		return nativePRApplicationSchema{}, errUnknownNativePRSchema
+	}
+	if err := schema.validateCLI(); err != nil {
+		return nativePRApplicationSchema{}, err
+	}
+	if !schema.equal(compiled) {
+		return nativePRApplicationSchema{}, errors.New("Candidate manifest schema does not match this compiled binary and source closure.")
+	}
+	if actions != nil && !schema.equal(actions.Candidate.ApplicationSchema) {
+		return nativePRApplicationSchema{}, errors.New("PR manifest application-schema evidence does not match its provenance.")
+	}
+	return schema, nil
+}
+
+func (s nativePRApplicationSchema) equal(other nativePRApplicationSchema) bool {
+	return s.SchemaVersion == other.SchemaVersion && s.Product == other.Product && s.SourceSHA == other.SourceSHA &&
+		slices.Equal(s.Databases, other.Databases) && slices.Equal(s.SourceFiles, other.SourceFiles)
+}
+
+func (s nativePRApplicationSchema) validateCLI() error {
+	if s.SchemaVersion != 1 || s.Product != "cli" || !lowerHexNativePR(s.SourceSHA, 40) ||
+		len(s.Databases) == 0 || len(s.Databases) > 8 || len(s.SourceFiles) == 0 || len(s.SourceFiles) > 256 {
+		return errors.New("Invalid PR application-schema evidence.")
+	}
+	previous := ""
+	for _, database := range s.Databases {
+		if !slices.Contains([]string{"tmt-core-db", "tmt-remote-db", "tmt-remote-objects-db", "tmt-colab-db"}, database.Domain) ||
+			database.Version > math.MaxInt32 || database.Domain <= previous {
+			return errors.New("Invalid or duplicate application-schema domain.")
+		}
+		previous = database.Domain
+	}
+	previous = ""
+	for _, source := range s.SourceFiles {
+		if source.Path <= previous || len(source.Path) > 256 ||
+			!lowerHexNativePR(source.SHA256, 64) || !validNativePRSourcePath(source.Path) {
+			return errors.New("Invalid or duplicate application-schema source path.")
+		}
+		previous = source.Path
+	}
+	return nil
+}
+
+func lowerHexNativePR(value string, length int) bool {
+	return len(value) == length && strings.IndexFunc(value, func(ch rune) bool {
+		return !(ch >= '0' && ch <= '9' || ch >= 'a' && ch <= 'f')
+	}) < 0
+}
+
+func validNativePRSourcePath(path string) bool {
+	for part := range strings.SplitSeq(path, "/") {
+		if part == "" || part == "." || part == ".." || strings.IndexFunc(part, func(ch rune) bool {
+			return !(ch >= '0' && ch <= '9' || ch >= 'a' && ch <= 'z' || ch >= 'A' && ch <= 'Z' ||
+				ch == '_' || ch == '.' || ch == '-')
+		}) >= 0 {
+			return false
+		}
+	}
+	return true
 }
