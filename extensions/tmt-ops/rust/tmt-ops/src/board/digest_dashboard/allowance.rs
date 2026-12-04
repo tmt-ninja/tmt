@@ -92,12 +92,15 @@ fn rows(app: &App, now: u64) -> Vec<Row> {
 }
 
 /// Where the tile painted and how far it is scrolled. Paint records the rows and the area;
-/// the wheel over that area moves the offset, clamped to the rows the tile holds.
+/// the wheel over that area, or the up and down keys on the focused band, move the offset,
+/// clamped to the rows the tile holds.
 #[derive(Default)]
 pub(in crate::board) struct Scroll {
     area: Cell<Rect>,
     offset: Cell<usize>,
     hidden: Cell<usize>,
+    /// The latest line left a provider out: scrolled past or behind `…`.
+    partial: Cell<bool>,
 }
 
 impl Scroll {
@@ -106,19 +109,33 @@ impl Scroll {
         if !self.area.get().contains(point) {
             return false;
         }
-        let offset = self.offset.get();
-        self.offset.set(if down {
-            (offset + 1).min(self.hidden.get())
-        } else {
-            offset.saturating_sub(1)
-        });
+        self.step(down, false);
         true
+    }
+
+    /// Whether the line painted in this frame leaves a provider out; the focused band's footer
+    /// then names the keys that bring it in.
+    pub(in crate::board) fn partial(&self) -> bool {
+        self.partial.get()
+    }
+
+    /// Moves the leading provider one row, or to either end, as the wheel does: the keyboard's
+    /// path while the band is focused (#7232).
+    pub(in crate::board) fn step(&self, down: bool, to_end: bool) {
+        let offset = self.offset.get();
+        self.offset.set(match (down, to_end) {
+            (true, false) => (offset + 1).min(self.hidden.get()),
+            (false, false) => offset.saturating_sub(1),
+            (true, true) => self.hidden.get(),
+            (false, true) => 0,
+        });
     }
 }
 
 /// A frame that paints no allowance leaves no wheel target behind.
 pub(super) fn forget(app: &App) {
     app.digest_allowance.area.set(Rect::default());
+    app.digest_allowance.partial.set(false);
 }
 
 /// One fitted allowance line; wheel changes the leading provider when several do not fit.
@@ -130,6 +147,7 @@ pub(super) fn paint_inline(frame: &mut Frame, app: &App, area: Rect) {
     scroll
         .offset
         .set(scroll.offset.get().min(scroll.hidden.get()));
+    scroll.partial.set(scroll.offset.get() > 0);
     let zone = app.local_zone.clone().unwrap_or(jiff::tz::TimeZone::UTC);
     let span = |text: String, role, bold| {
         (
@@ -170,6 +188,7 @@ pub(super) fn paint_inline(frame: &mut Frame, app: &App, area: Rect) {
             let remaining = usize::from(area.width.saturating_sub(x));
             let clipped = span.text.width() > remaining;
             if clipped {
+                scroll.partial.set(scroll.hidden.get() > 0);
                 // A partially visible provider segment is less useful than a single marker.
                 span.text = if remaining > 0 {
                     "…".into()

@@ -106,7 +106,12 @@ impl App {
                 }
                 return Some(Effect::None);
             }
+            // Up and down bring each allowance provider into the band's one line (#7232).
             Ui::Previous | Ui::Next | Ui::First | Ui::Last if focus == Section::Chart => {
+                self.digest_allowance.step(
+                    matches!(action, Ui::Next | Ui::Last),
+                    matches!(action, Ui::First | Ui::Last),
+                );
                 return Some(Effect::None);
             }
             Ui::OrchestrationDay => Control::Range(1),
