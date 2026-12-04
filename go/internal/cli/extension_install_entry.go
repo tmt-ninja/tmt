@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	jsonv2 "encoding/json/v2"
 	"errors"
 	"fmt"
 	"io"
@@ -593,12 +594,28 @@ type localExtensionInstallReport struct {
 
 func (r localExtensionInstallReport) ExitStatus() int            { return 0 }
 func (r localExtensionInstallReport) HumanStream() output.Stream { return output.Stdout }
-func (r localExtensionInstallReport) JSON() any {
+func (r localExtensionInstallReport) JSON() any                  { return r }
+
+// MarshalJSON preserves native field order through the CLI's JSON encoder.
+func (r localExtensionInstallReport) MarshalJSON() ([]byte, error) {
 	document := r.installationDocument()
 	if r.restartHint != "" {
 		document["restartHint"] = r.restartHint
 	}
-	return document
+	row := orderCompleteFields(document, "extension", "installed", "changed", "version", "skippedPinned",
+		"executable", "retainedRelease", "skills", "restartHint", "affects")
+	if skills, ok := document["skills"].(map[string]any); ok {
+		row = row.set("skills", orderedExtensionInstallSkills(skills))
+	}
+	return jsonv2.Marshal(row, jsonv2.FormatNilSliceAsNull(true), jsonv2.FormatNilMapAsNull(true))
+}
+
+func orderedExtensionInstallSkills(skills map[string]any) orderedCompleteObject {
+	fields := orderCompleteFields(skills, "status", "available", "published", "removed", "warning", "hint")
+	if warning, ok := skills["warning"].(map[string]any); ok {
+		fields = fields.set("warning", orderCompleteFields(warning, "code", "message"))
+	}
+	return fields
 }
 
 func (r localExtensionInstallReport) installationDocument() map[string]any {

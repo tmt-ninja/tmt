@@ -2149,6 +2149,44 @@ func TestStandaloneExtensionTmuxOfferRendering(t *testing.T) {
 	}
 }
 
+func TestStandaloneExtensionReportNativeJSONOrder(t *testing.T) {
+	base := localExtensionInstallReport{product: "ops", changed: true, version: "1.2.3",
+		executable: "/fixture/bin/tmt-ops", skills: []string{"tmt-ops"}, hint: "Publish skills"}
+	const common = `{"extension":"ops","installed":true,"changed":true,"version":"1.2.3",`
+	for _, tc := range []struct {
+		name      string
+		configure func(*localExtensionInstallReport)
+		want      string
+	}{
+		{"install", nil, common + `"executable":"/fixture/bin/tmt-ops","skills":{"status":"skipped","available":["tmt-ops"],"published":[],"removed":[],"hint":"Publish skills"}}`},
+		{"repair", func(r *localExtensionInstallReport) {
+			r.repair = true
+			r.retained = new("/fixture/releases/old")
+		}, common + `"executable":"/fixture/bin/tmt-ops","retainedRelease":"/fixture/releases/old"}`},
+		{"upgrade", func(r *localExtensionInstallReport) {
+			r.upgrade = true
+			r.publication = &extensionSkillPublication{
+				available: []string{"tmt-ops"}, published: []install.OwnedPublication{}, removed: []string{},
+				warning: bindingFailure("EXTENSION_SKILLS_FAILED", "Private warning", 1),
+			}
+			r.restartHint = "Restart companion"
+			r.affects = []install.ExtensionAffectedUse{{Extension: "colab", Feature: "test", Label: "Example"}}
+		}, common + `"skippedPinned":false,"executable":"/fixture/bin/tmt-ops","skills":{"status":"warning","available":["tmt-ops"],"published":[],"removed":[],"warning":{"code":"EXTENSION_SKILLS_FAILED","message":"Private warning"}},"restartHint":"Restart companion","affects":[{"extension":"colab","feature":"test","label":"Example"}]}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			report := base
+			if tc.configure != nil {
+				tc.configure(&report)
+			}
+			var stdout, stderr bytes.Buffer
+			status := publish(&stdout, &stderr, report, true)
+			if status != 0 || stderr.Len() != 0 || stdout.String() != tc.want+"\n" {
+				t.Fatalf("status=%d stderr=%q stdout=%q, want %s", status, &stderr, &stdout, tc.want)
+			}
+		})
+	}
+}
+
 func TestStandaloneExtensionFirstInstallTmuxOfferMatchesNative(t *testing.T) {
 	if flavor.Trial {
 		t.Skip("trial refuses installations")

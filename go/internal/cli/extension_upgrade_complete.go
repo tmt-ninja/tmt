@@ -640,11 +640,7 @@ func orderedCompleteInstallDetails(details map[string]any) orderedCompleteObject
 	row := orderCompleteFields(details, "extension", "installed", "changed", "version", "skippedPinned", "executable",
 		"skills", "affects", "restartHint")
 	if skills, ok := details["skills"].(map[string]any); ok {
-		fields := orderCompleteFields(skills, "status", "available", "published", "removed", "warning", "hint")
-		if warning, ok := skills["warning"].(map[string]any); ok {
-			fields.set("warning", orderCompleteFields(warning, "code", "message"))
-		}
-		row.set("skills", fields)
+		row.set("skills", orderedExtensionInstallSkills(skills))
 	}
 	return row
 }
