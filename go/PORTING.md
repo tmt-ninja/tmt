@@ -2854,17 +2854,16 @@ remove or keep (lead final gap review).
   refusal (stageLaunchActivity). For the running exact process
   ClaudeObservation::propose decides (observeClaudeSwitch, observeClaudeFork,
   observeCompacted): a clear or resume of the same conversation is a plain
-  transition, a clear to another conversation is held (HoldSwitch: unknown,
-  key kept, capture batches closed), a fork names an unnamed launch (core
+  transition, a clear or resume to another conversation is held
+  (HoldSwitch: unknown, key kept, capture batches closed), a fork names an unnamed launch (core
   Admit, owner kept, usage from context tokens), and a committed start clears
   any recorded refusal. A start propose refuses records admission_refused
   through the one start-refusal writer (recordStartRefusal, shared with Agy;
   provider_hook_command.rs 1750-1765), and every uncommitted start is the
-  hook's Err (claude.ErrLifecycleRefused). Native propose would also hold a
-  resume to another conversation of the running key, but the hosted pair
-  TestClaudeResumeStartupForAnotherSessionMatchesNative records native
-  refusing that keyed foreign start, so Go refuses it (native's reason is not
-  yet located). Candidate upstream issue (lead raises it with Core; pinned
+  hook's Err (claude.ErrLifecycleRefused). The hosted pair
+  TestClaudeResumeStartupForAnotherSessionMatchesNative ("refused when
+  keyed") sends fakeclaude's `startup` source, so it pins admit refusing a
+  startup of another conversation on a named key, not a resume. Candidate upstream issue (lead raises it with Core; pinned
   by TestClaudeClearInRunMatchesNative): /clear in a tmt run Claude fails
   the hook (defer Err): the end commits (unknown, cleared), the next start is
   deferred against the admitted launch row and fails, so the binding never

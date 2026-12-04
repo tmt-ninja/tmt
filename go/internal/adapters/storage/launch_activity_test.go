@@ -141,8 +141,8 @@ func TestLateClaudeStartupAdoptsOnlyExactAdmittedSession(t *testing.T) {
 	// GO2-23: a sessionless (launch-owned, unnamed) resume binding adopts the
 	// first starting session it observes, even another one, as native's
 	// unnamed_managed branch does (provider_hook_command.rs:2545-2590,
-	// launch_observations.rs:283-306); a keyed resume refuses another session
-	// (TestClaudeResumeStartupForAnotherSessionMatchesNative holds that).
+	// launch_observations.rs:283-306); a keyed binding refuses a startup of
+	// another session (TestClaudeResumeStartupForAnotherSessionMatchesNative).
 	for _, tc := range []struct {
 		exactResume bool
 		observed    string
@@ -223,7 +223,10 @@ func TestLateClaudeStartupAdoptsOnlyExactAdmittedSession(t *testing.T) {
 			}
 			wrong := observation
 			wrong.Expected = current
+			// A startup of another conversation on the keyed binding is refused
+			// (native admit; the hosted pair's foreign start is a `startup`).
 			wrong.ProviderSession = "occupied"
+			wrong.Transition = core.LaunchTransitionStarted
 			observe(wrong, false)
 			var remembered, phase string
 			var model *string

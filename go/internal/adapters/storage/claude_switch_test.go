@@ -138,7 +138,6 @@ func TestClaudeRefusedStartsRecordAdmissionRefusedLikeNative(t *testing.T) {
 		{core.LaunchTransitionStarted, "other"},   // admit: a named key keeps its conversation
 		{core.LaunchTransitionForked, "other"},    // admit, as above
 		{core.LaunchTransitionCompacted, "other"}, // transition: not the exact key
-		{core.LaunchTransitionResumed, "other"},   // the hosted pair's keyed foreign resume
 	} {
 		f.start(refused.transition, refused.session, false)
 		want := `{"driver":"claude","session":"other","reason":"admission_refused","atMs":2600}`
@@ -167,5 +166,16 @@ func TestClaudeRefusedStartsRecordAdmissionRefusedLikeNative(t *testing.T) {
 	}
 	if f.remembered() != "forked" {
 		t.Fatalf("fork remembered %q", f.remembered())
+	}
+}
+
+// Native propose holds a resume to another conversation of the running key
+// like a clear (hold_switch), remembering the next conversation.
+func TestClaudeResumeSwitchHoldsLikeNative(t *testing.T) {
+	f := newClaudeStartFixture(t)
+	held := f.start(core.LaunchTransitionResumed, "next", true)
+	if s := held.Session; s.RuntimeState != "unknown" || *s.LastTransition != "resumed" || *s.ProviderSessionID != "current" ||
+		f.remembered() != "next" || f.refusal() != "" {
+		t.Fatalf("held resume = %+v, remembered %q, refusal %q", s, f.remembered(), f.refusal())
 	}
 }
