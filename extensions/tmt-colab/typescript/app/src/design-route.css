@@ -31,10 +31,10 @@
   font-size: var(--tmt-ui-ref-size-3);
   /* The nav is its own scroller, as on the docs site: scrolling a page leaves it where it is. */
   position: sticky;
-  top: 0;
+  top: var(--tmt-ui-space-l);
   align-self: start;
   box-sizing: border-box;
-  max-height: var(--tmt-ui-shell-content-height);
+  max-height: calc(var(--tmt-ui-shell-content-height) - var(--tmt-ui-space-l));
   overflow-y: auto;
   overscroll-behavior: contain;
 }
@@ -161,6 +161,7 @@
   .design-page-tree {
     grid-area: 1 / 1 / auto / -1;
     z-index: 1;
+    top: 0;
     max-height: 60dvh;
     border-right: 0;
     border-bottom: var(--tmt-ui-rule-width) solid var(--tmt-ui-surface-rule);
