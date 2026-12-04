@@ -243,7 +243,8 @@ func proveAgyDigestLaunch(ctx context.Context, store ports.Store, endpoint core.
 	}
 	observer := runtime.Observer{Process: runner}
 	if !agyAwaitingSession(binding.Session) {
-		if !agyDigestRemembered(selected, session) {
+		remembered := agyDigestRemembered(selected, session)
+		if !allowContinuation && !remembered {
 			return nil, nil
 		}
 		prove := agy.ProveDigestStop
@@ -261,6 +262,9 @@ func proveAgyDigestLaunch(ctx context.Context, store ports.Store, endpoint core.
 			return nil, err
 		}
 		if allowContinuation {
+			if !remembered {
+				return nil, hookDigestRefusal("launch:remembered")
+			}
 			if err := checkAgyDigestOwner(ctx, owner, observer.Observe); err != nil {
 				return nil, err
 			}

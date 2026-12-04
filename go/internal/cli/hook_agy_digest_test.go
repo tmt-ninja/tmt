@@ -257,13 +257,26 @@ func TestAgyDigestAdmissionUsesOneExactReadBeforeProcessProof(t *testing.T) {
 		}, wantQueries: []string{"endpoint", "resume"}},
 		{name: "different remembered driver", mutate: func(f *agyDigestSnapshotFixture, _ *core.HookCaptureLaunch) {
 			f.resume.Selected.Driver = core.DriverCodex
-		}, wantQueries: []string{"endpoint", "resume"}},
-		{name: "different remembered session", mutate: func(f *agyDigestSnapshotFixture, _ *core.HookCaptureLaunch) {
-			f.resume.Selected.ProviderSession = "old"
-		}, wantQueries: []string{"endpoint", "resume"}},
+		}, wantQueries: []string{"endpoint", "resume"}, processQueries: 2, wantRefusal: "launch:remembered"},
+		{name: "different remembered session during claimed recheck", runtimeFence: &main,
+			mutate: func(f *agyDigestSnapshotFixture, _ *core.HookCaptureLaunch) {
+				f.resume.Selected.ProviderSession = "old"
+			}, wantQueries: []string{"endpoint", "resume"}, processQueries: 2, wantRefusal: "launch:remembered"},
 		{name: "missing remembered selection", mutate: func(f *agyDigestSnapshotFixture, _ *core.HookCaptureLaunch) {
 			f.resume.Selected = nil
-		}, wantQueries: []string{"endpoint", "resume"}},
+		}, wantQueries: []string{"endpoint", "resume"}, processQueries: 2, wantRefusal: "launch:remembered"},
+		{name: "live runtime mismatch precedes remembered mismatch", changedRuntime: true,
+			mutate: func(f *agyDigestSnapshotFixture, _ *core.HookCaptureLaunch) {
+				f.resume.Selected = nil
+			}, wantQueries: []string{"endpoint", "resume"}, processQueries: 2, wantRefusal: "launch:session"},
+		{name: "unproved caller with missing selection stays quiet", noAncestry: true,
+			mutate: func(f *agyDigestSnapshotFixture, _ *core.HookCaptureLaunch) {
+				f.resume.Selected = nil
+			}, wantQueries: []string{"endpoint", "resume"}, processQueries: 1},
+		{name: "capture-only missing selection refuses before process proof", captureOnly: true,
+			mutate: func(f *agyDigestSnapshotFixture, _ *core.HookCaptureLaunch) {
+				f.resume.Selected = nil
+			}, wantQueries: []string{"endpoint", "resume"}},
 		{name: "different supplied owner", mutate: func(_ *agyDigestSnapshotFixture, scope *core.HookCaptureLaunch) {
 			scope.OwnerStart = "old"
 		}, wantQueries: []string{"endpoint", "resume"}},
