@@ -30,9 +30,11 @@ func TestDeliverStopsAfterUncertainPasteOrSubmit(t *testing.T) {
 		want ports.DeliveryOutcome
 		ops  []string
 	}{
-		{"load-buffer", ports.DeliveryNotStarted, []string{"load-buffer", "delete-buffer"}},
-		{"paste-buffer", ports.DeliveryUncertain, []string{"load-buffer", "paste-buffer", "delete-buffer"}},
-		{"send-keys", ports.DeliveryUncertain, []string{"load-buffer", "paste-buffer", "send-keys"}},
+		// Native tmux/transport.rs send_with_wait: a set-buffer failure falls
+		// back to one literal send-keys, then the submit plan runs.
+		{"set-buffer", ports.DeliveryDelivered, []string{"set-buffer", "delete-buffer", "send-keys", "send-keys", "send-keys"}},
+		{"paste-buffer", ports.DeliveryUncertain, []string{"set-buffer", "paste-buffer", "delete-buffer"}},
+		{"send-keys", ports.DeliveryUncertain, []string{"set-buffer", "paste-buffer", "send-keys"}},
 	} {
 		t.Run(tc.fail, func(t *testing.T) {
 			var ops []string
@@ -42,8 +44,8 @@ func TestDeliverStopsAfterUncertainPasteOrSubmit(t *testing.T) {
 				}
 				op := spec.Args[3]
 				ops = append(ops, op)
-				if op == "load-buffer" && string(spec.Stdin) != "hello！␛[201~\n" {
-					t.Fatalf("paste input = %q", spec.Stdin)
+				if (op == "set-buffer" || op == "send-keys" && spec.Args[4] == "-l") && spec.Args[len(spec.Args)-1] != "hello！␛[201~\n" {
+					t.Fatalf("paste input = %q", spec.Args)
 				}
 				if op == tc.fail {
 					return ports.Bounded{}, unavailable
@@ -53,7 +55,7 @@ func TestDeliverStopsAfterUncertainPasteOrSubmit(t *testing.T) {
 			outcome, err := c.Deliver(t.Context(), pane, ports.DeliveryInput{
 				Text: "hello!\x1b[201~", Submit: []ports.KeyStep{{Key: "Enter"}, {Key: "Enter"}},
 			})
-			if outcome != tc.want || !errors.Is(err, unavailable) || !slices.Equal(ops, tc.ops) {
+			if outcome != tc.want || errors.Is(err, unavailable) == (tc.want == ports.DeliveryDelivered) || !slices.Equal(ops, tc.ops) {
 				t.Fatalf("Deliver = %v, %v, operations %v", outcome, err, ops)
 			}
 		})
@@ -87,11 +89,11 @@ func TestDeliverPreSubmitDelay(t *testing.T) {
 		cancel()
 		if cancelAfterPaste {
 			if outcome != ports.DeliveryUncertain || !errors.Is(err, context.Canceled) ||
-				!slices.Equal(operations, []string{"load-buffer", "paste-buffer"}) {
+				!slices.Equal(operations, []string{"set-buffer", "paste-buffer"}) {
 				t.Fatalf("canceled delivery = %v, %v, operations %v", outcome, err, operations)
 			}
 		} else if outcome != ports.DeliveryDelivered || err != nil ||
-			!slices.Equal(operations, []string{"load-buffer", "paste-buffer", "send-keys"}) {
+			!slices.Equal(operations, []string{"set-buffer", "paste-buffer", "send-keys"}) {
 			t.Fatalf("delayed delivery = %v, %v, operations %v", outcome, err, operations)
 		}
 	}
@@ -140,7 +142,7 @@ func TestPrivateSocketCancelBeforeSubmitDoesNotReplay(t *testing.T) {
 		t.Fatal("canceled delivery did not return within the test budget")
 	}
 	if outcome != ports.DeliveryUncertain || !errors.Is(sendErr, context.Canceled) ||
-		!slices.Equal(operations, []string{"load-buffer", "paste-buffer"}) {
+		!slices.Equal(operations, []string{"set-buffer", "paste-buffer"}) {
 		t.Fatalf("canceled private delivery = %v, %v, operations %v", outcome, sendErr, operations)
 	}
 }
@@ -344,9 +346,9 @@ func TestDeliverUsesNativeEnterAndFencesOtherKeys(t *testing.T) {
 	var buffer string
 	c := Client{Path: "/usr/bin/tmux", Process: runFunc(func(_ context.Context, spec ports.ProcessSpec) (ports.Bounded, error) {
 		calls = append(calls, slices.Clone(spec.Args))
-		if spec.Args[3] == "load-buffer" {
-			if string(spec.Stdin) != "literal text\n" {
-				t.Fatalf("buffer stdin = %q", spec.Stdin)
+		if spec.Args[3] == "set-buffer" {
+			if spec.Args[len(spec.Args)-1] != "literal text\n" {
+				t.Fatalf("buffer payload = %q", spec.Args)
 			}
 			buffer = spec.Args[5]
 			if buffer == "" {
@@ -359,8 +361,8 @@ func TestDeliverUsesNativeEnterAndFencesOtherKeys(t *testing.T) {
 		{Key: "Enter"}, {Key: "C-m"}, {Literal: "-text"},
 	}})
 	want := [][]string{
-		{"-u", "-S", pane.Server, "load-buffer", "-b", buffer, "-"},
-		{"-u", "-S", pane.Server, "paste-buffer", "-d", "-p", "-b", buffer, "-t", pane.PaneID},
+		{"-u", "-S", pane.Server, "set-buffer", "-b", buffer, "--", "literal text\n"},
+		{"-u", "-S", pane.Server, "paste-buffer", "-b", buffer, "-d", "-t", pane.PaneID, "-p"},
 		{"-u", "-S", pane.Server, "send-keys", "-t", pane.PaneID, "Enter"},
 		{"-u", "-S", pane.Server, "send-keys", "-t", pane.PaneID, "--", "C-m"},
 		{"-u", "-S", pane.Server, "send-keys", "-t", pane.PaneID, "-l", "--", "-text"},

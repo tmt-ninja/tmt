@@ -12,6 +12,7 @@ import (
 	"unicode"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/delivery"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 )
@@ -52,17 +53,29 @@ func (c Client) Deliver(ctx context.Context, pane ports.PaneRef, in ports.Delive
 		// The buffer is ours, and removing it cannot deliver any pane input.
 		_, _ = c.run(context.WithoutCancel(ctx), pane.Server, sendMaxBytes, nil, "delete-buffer", "-b", buffer)
 	}
-	if _, err := c.run(ctx, pane.Server, sendMaxBytes, []byte(text), "load-buffer", "-b", buffer, "-"); err != nil {
-		cleanup()
-		return ports.DeliveryNotStarted, err
-	}
-	if err := ctx.Err(); err != nil {
-		cleanup()
-		return ports.DeliveryNotStarted, err
-	}
-	if _, err := c.run(ctx, pane.Server, sendMaxBytes, nil, "paste-buffer", "-d", "-p", "-b", buffer, "-t", pane.PaneID); err != nil {
-		cleanup()
-		return ports.DeliveryUncertain, delivery.AtStage(delivery.StagePaste, err)
+	// Native tmux/transport.rs send_with_wait: set-buffer stages the payload;
+	// only its failure falls back, to one literal send-keys, since no pane
+	// input was attempted yet.
+	if _, err := c.run(ctx, pane.Server, sendMaxBytes, nil, "set-buffer", "-b", buffer, "--", text); err != nil {
+		_, cleanupErr := c.run(context.WithoutCancel(ctx), pane.Server, sendMaxBytes, nil, "delete-buffer", "-b", buffer)
+		if errors.Is(err, process.ErrChildCleanupUnconfirmed) || errors.Is(cleanupErr, process.ErrChildCleanupUnconfirmed) {
+			return ports.DeliveryNotStarted, errors.Join(err, cleanupErr)
+		}
+		if err := ctx.Err(); err != nil {
+			return ports.DeliveryNotStarted, err
+		}
+		if _, err := c.run(ctx, pane.Server, sendMaxBytes, nil, "send-keys", "-l", "-t", pane.PaneID, "--", text); err != nil {
+			return ports.DeliveryUncertain, delivery.AtStage(delivery.StageLiteral, err)
+		}
+	} else {
+		if err := ctx.Err(); err != nil {
+			cleanup()
+			return ports.DeliveryNotStarted, err
+		}
+		if _, err := c.run(ctx, pane.Server, sendMaxBytes, nil, "paste-buffer", "-b", buffer, "-d", "-t", pane.PaneID, "-p"); err != nil {
+			cleanup()
+			return ports.DeliveryUncertain, delivery.AtStage(delivery.StagePaste, err)
+		}
 	}
 	// Native tmux/transport.rs: a literal step fails in Literal, a key or a
 	// pause before it in Submit.
