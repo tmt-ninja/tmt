@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -56,7 +57,7 @@ func TestUpgradeIntegrationsValidatesTheBoundedWorker(t *testing.T) {
 					Stdout: []byte(tc.body), Stderr: []byte(tc.stderr), Truncated: tc.truncated, ExitCode: tc.exit,
 				}, tc.err
 			})
-			result := runUpgradeIntegrations(t.Context(), worker, root, active)
+			result := runUpgradeIntegrations(t.Context(), worker, root, active, home.CompanionEnv(os.Environ(), root))
 			reason := ""
 			if result.Error != nil {
 				reason = result.Error.Reason

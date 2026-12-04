@@ -6,7 +6,6 @@ import (
 	json "encoding/json/v2"
 	"fmt"
 	"io"
-	"os"
 	"path/filepath"
 	"time"
 	"unicode/utf8"
@@ -19,10 +18,10 @@ import (
 
 // Run the elected release's worker once. The child can have committed
 // settings before the caller loses its report, so neither failure retries it.
-func runUpgradeIntegrations(ctx context.Context, runner ports.Process, root home.Root, active string) install.IntegrationRefreshReport {
+func runUpgradeIntegrations(ctx context.Context, runner ports.Process, root home.Root, active string, env []string) install.IntegrationRefreshReport {
 	out, err := runner.Run(ctx, ports.ProcessSpec{
 		Path: active, Args: []string{"__native-refresh-integrations", "--json"},
-		Env: home.CompanionEnv(os.Environ(), root), Timeout: 30 * time.Second, MaxOut: 4 << 20,
+		Env: activatedWorkerEnv(env, root), Timeout: 30 * time.Second, MaxOut: 4 << 20,
 	})
 	if err != nil || out.Truncated || out.ExitCode != 0 || len(out.Stderr) != 0 {
 		return install.IntegrationRefreshUnavailable("The new executable did not confirm integration refresh; provider settings may already have been updated. Review setup before retrying.")

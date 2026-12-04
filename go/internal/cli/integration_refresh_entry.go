@@ -8,7 +8,7 @@ import (
 )
 
 func (app application) runIntegrationRefresh(stdout io.Writer) int {
-	root, failure := adapterRoot()
+	root, failure := app.activatedWorkerRoot(true, "INTERNAL_ERROR")
 	var report install.IntegrationRefreshReport
 	if failure != nil {
 		report = install.IntegrationRefreshUnavailable(failure.Message)
