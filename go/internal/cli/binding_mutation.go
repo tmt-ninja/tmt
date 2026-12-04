@@ -48,7 +48,7 @@ type bindingSelection struct {
 	// agent incarnation a verified stop ended, whose binding may still be
 	// active on another pane and is replaced by this one.
 	moving *core.ProcessIncarnation
-	// Only ordinary add and name fallback opt in to pre-bind temporary lifetime transitions.
+	// Named bind callers opt in to pre-bind temporary lifetime transitions.
 	reconcileTemporaryName bool
 }
 
@@ -489,20 +489,9 @@ func (b bindingCLI) reserveBinding(ctx context.Context, selected bindingSelectio
 		}
 		identity = current.identity
 		if identity == nil {
-			id := core.IdentityID(talkUUID())
-			lifetime := core.LifetimeTemporary
-			if selected.save {
-				lifetime = core.LifetimeSaved
-			}
-			if err := tx.Identities().Insert(core.Identity{
-				ID: id, Name: selected.name.DisplayName(), CanonicalName: selected.name.CanonicalName(),
-				Lifetime: lifetime, AutoNamed: selected.autoNamed,
-			}, now); err != nil {
+			identity, err = insertBindingIdentity(tx, selected, now)
+			if err != nil {
 				return err
-			}
-			identity, err = tx.Identities().FindByID(id)
-			if err != nil || identity == nil {
-				return bindingUnverified()
 			}
 		} else if selected.save && identity.Lifetime == core.LifetimeTemporary {
 			identity, err = promoteBindingIdentity(tx, identity.ID, now)
@@ -595,8 +584,8 @@ func (b bindingCLI) reconcilePriorEntry(ctx context.Context, selection bindingSe
 	return successor, err
 }
 
-// Native bind_with_origin commits reconciliation, then promotes a surviving
-// name before checking whether the destination can accept the binding.
+// Native bind_with_origin commits reconciliation, then saves the surviving
+// or replacement identity before checking whether the destination accepts it.
 func (b bindingCLI) reconcileTemporaryNameBinding(ctx context.Context, selection bindingSelection, prior bindingEntry) (bindingSelection, error) {
 	selection.savedNameEntry = &prior
 	current := prior
@@ -608,20 +597,25 @@ func (b bindingCLI) reconcileTemporaryNameBinding(ctx context.Context, selection
 		}
 	}
 	selection.savedNameEntry = &current
-	if selection.save && current.identity != nil {
-		var promoted *core.Identity
+	if selection.save {
+		var saved *core.Identity
 		err := b.store.Write(ctx, func(tx ports.StoreTx) error {
 			if err := verifyBindingLaunchSelection(tx, selection); err != nil {
 				return err
 			}
 			var err error
-			promoted, err = promoteBindingIdentity(tx, current.identity.ID, b.now())
+			now := b.now()
+			if current.identity == nil {
+				saved, err = insertBindingIdentity(tx, selection, now)
+			} else {
+				saved, err = promoteBindingIdentity(tx, current.identity.ID, now)
+			}
 			return err
 		})
 		if err != nil {
 			return bindingSelection{}, err
 		}
-		current.identity = promoted
+		current.identity = saved
 	}
 	return selection, nil
 }
@@ -859,6 +853,25 @@ func (b bindingCLI) compensatePublication(ctx context.Context, reservation core.
 		_, err := tx.Bindings().ReleaseReservation(reservation)
 		return err
 	})
+}
+
+func insertBindingIdentity(tx ports.StoreTx, selected bindingSelection, now uint64) (*core.Identity, error) {
+	id := core.IdentityID(talkUUID())
+	lifetime := core.LifetimeTemporary
+	if selected.save {
+		lifetime = core.LifetimeSaved
+	}
+	if err := tx.Identities().Insert(core.Identity{
+		ID: id, Name: selected.name.DisplayName(), CanonicalName: selected.name.CanonicalName(),
+		Lifetime: lifetime, AutoNamed: selected.autoNamed,
+	}, now); err != nil {
+		return nil, err
+	}
+	identity, err := tx.Identities().FindByID(id)
+	if err != nil || identity == nil {
+		return nil, bindingUnverified()
+	}
+	return identity, nil
 }
 
 func promoteBindingIdentity(tx ports.StoreTx, id core.IdentityID, now uint64) (*core.Identity, error) {

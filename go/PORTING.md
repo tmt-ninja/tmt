@@ -2370,9 +2370,16 @@ remove or keep (lead final gap review).
   validation. `TestOrdinaryAddReconcilesTemporaryNameMatchesNative` covers
   the three prior-entry outcomes, unknown refusal, and promotion surviving
   an occupied destination.
-- [ ] `CLI-29b2` follow-up: the lost temporary `add` name after a later
-  destination refusal. Port native `bind_with_origin`'s pre-reservation
-  replacement creation and `abandon_creation` cleanup for definite refusal.
+- [x] `CLI-29b2` follow-up: after a lost temporary name, `--save` commits a
+  saved replacement before destination validation in ordinary `add`, `name`
+  fallback and `marked` (`binding/operations.rs:217-256`,
+  `identity.rs:143-168`). Private fixtures cover a later pane refusal
+  leaving the replacement unbound and a free pane binding the replacement.
+  Go's exact vacancy fence refuses a concurrent reuse of the name where
+  native `create_or_resolve` can resolve the intervening identity.
+- [ ] `CLI-29b2` follow-up: when a lost temporary name is reused without
+  `--save`, port native pre-reservation replacement creation and
+  `abandon_creation` cleanup for definite refusal.
 - [x] `CLI-29b2` follow-up: `name` of an existing saved identity when
   native `name_auto_identity` falls through to
   `bind_identity_with_creation`. Verify the automatic source and check

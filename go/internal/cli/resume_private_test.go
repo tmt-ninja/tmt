@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/drivers/codex"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/tmux"
 	"github.com/tmt-ninja/tmt/go/internal/core"
@@ -255,6 +256,64 @@ func TestMarkedReconcilesTemporaryNameMatchesNative(t *testing.T) {
 	checkPriorBindingCases(t, "marked temporary")
 }
 
+type temporaryNameWriteStore struct {
+	ports.Store
+	write func(func(ports.StoreTx) error) error
+}
+
+func (s temporaryNameWriteStore) Write(_ context.Context, action func(ports.StoreTx) error) error {
+	return s.write(action)
+}
+
+func TestSavedReplacementRefusesConcurrentReuseOfVacantName(t *testing.T) {
+	name, err := core.ValidateName("Worker")
+	if err != nil {
+		t.Fatal(err)
+	}
+	prior := core.Identity{ID: "old", Name: "Worker", CanonicalName: "worker", Lifetime: core.LifetimeTemporary}
+	intervening := prior
+	intervening.ID = "intervening"
+	binding := core.Binding{ID: "old-binding", IdentityID: prior.ID,
+		Server: core.ServerEvidence{Host: "pty", PID: 123, StartTime: "ps-v1:Sun Jan 2 00:00:00 2000"}}
+	writes := 0
+	store := temporaryNameWriteStore{write: func(action func(ports.StoreTx) error) error {
+		writes++
+		switch writes {
+		case 1:
+			return action(listingTestTx{
+				identities: listingTestIdentities{
+					identityRepoFake: identityRepoFake{byID: map[core.IdentityID]*core.Identity{prior.ID: &prior}},
+					retire: func(identity core.Identity, current *core.Binding, remove bool, _ uint64) (bool, error) {
+						if identity != prior || current == nil || *current != binding || remove {
+							t.Fatalf("retire targeted identity=%+v binding=%+v remove=%t", identity, current, remove)
+						}
+						return true, nil
+					},
+				},
+				bindings: callerBindingRepo{row: binding},
+			})
+		case 2:
+			return action(listingTestTx{
+				identities: identityRepoFake{byID: map[core.IdentityID]*core.Identity{intervening.ID: &intervening}},
+				bindings:   callerBindingRepo{},
+			})
+		default:
+			t.Fatalf("unexpected write %d", writes)
+			return nil
+		}
+	}}
+	binder := bindingCLI{store: store, now: func() uint64 { return 3000 },
+		process: func(context.Context, int) (runtime.Observation, error) {
+			return runtime.Observation{State: runtime.Gone}, nil
+		},
+	}
+	_, err = binder.reconcileTemporaryNameBinding(t.Context(),
+		bindingSelection{name: name, save: true, reconcileTemporaryName: true}, bindingEntry{identity: &prior, binding: &binding})
+	if failure := bindingRejected(err); failure == nil || failure.Code != "RECONCILIATION_FAILED" || writes != 2 {
+		t.Fatalf("intervening name owner: error=%v after %d writes, want exact vacancy refusal", err, writes)
+	}
+}
+
 func checkPriorBindingCases(t *testing.T, action string) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 90*time.Second)
@@ -298,7 +357,7 @@ printf '%s %s %s\n' "$verb" "$previous" "$last" >> "$TMT_GO_RESUME_ARGV"
 				scenarios = append(scenarios, "accepted legacy")
 			}
 			if action == "add temporary" || action == "name temporary" || action == "marked temporary" {
-				scenarios = []string{"active", "marker mismatch", "lost replacement", "unknown", "promote"}
+				scenarios = []string{"active", "marker mismatch", "lost replacement", "unknown", "promote", "lost saved replacement", "lost saved refused"}
 			}
 			if action == "name" {
 				scenarios = append(scenarios, "auto collision", "auto unverified")
@@ -413,11 +472,12 @@ case "$6" in
     ;;
   'add temporary')
     [ "${TMUX%%,*}" = "$7" ] && [ -n "$TMUX_PANE" ] || exit 97
-    if [ "$8" = promote ]; then
-      "$1" add --json --save -- "$TMUX_PANE" Worker > "$3" 2> "$3.stderr"
-    else
-      "$1" add --json -- "$TMUX_PANE" Worker > "$3" 2> "$3.stderr"
-    fi
+    case "$8" in
+      promote|'lost saved replacement'|'lost saved refused')
+          "$1" add --json --save -- "$TMUX_PANE" Worker > "$3" 2> "$3.stderr" ;;
+      *)
+          "$1" add --json -- "$TMUX_PANE" Worker > "$3" 2> "$3.stderr" ;;
+    esac
     ;;
   name)
     [ "${TMUX%%,*}" = "$7" ] && [ -n "$TMUX_PANE" ] || exit 97
@@ -426,11 +486,12 @@ case "$6" in
   'name temporary'|'marked temporary')
     [ "${TMUX%%,*}" = "$7" ] && [ -n "$TMUX_PANE" ] || exit 97
     command=${6% temporary}
-    if [ "$8" = promote ]; then
-      "$1" "$command" --json --save -- Worker > "$3" 2> "$3.stderr"
-    else
-      "$1" "$command" --json -- Worker > "$3" 2> "$3.stderr"
-    fi
+    case "$8" in
+      promote|'lost saved replacement'|'lost saved refused')
+          "$1" "$command" --json --save -- Worker > "$3" 2> "$3.stderr" ;;
+      *)
+          "$1" "$command" --json -- Worker > "$3" 2> "$3.stderr" ;;
+    esac
     ;;
   marked)
     [ "${TMUX%%,*}" = "$7" ] && [ -n "$TMUX_PANE" ] || exit 97
@@ -504,8 +565,10 @@ IFS= read -r keep
 		}
 		return
 	}
-	accepted := scenario == "accepted" || scenario == "accepted legacy" || scenario == "mark moved" || scenario == "lost replacement"
-	if scenario == "lost" || accepted || scenario == "target drift" {
+	accepted := scenario == "accepted" || scenario == "accepted legacy" || scenario == "mark moved" ||
+		scenario == "lost replacement" || scenario == "lost saved replacement"
+	priorGone := accepted || scenario == "lost" || scenario == "lost saved refused" || scenario == "target drift"
+	if priorGone {
 		server.Run("kill-pane", "-t", previous.PaneID)
 	}
 	if !accepted && !mutate {
@@ -547,7 +610,7 @@ IFS= read -r keep
 		if err != nil || len(probe.Panes) != 1 || probe.Panes[0].Marker == nil {
 			t.Fatalf("%s destination: %+v, %v, output=%s", action, probe, err, result)
 		}
-		if scenario != "lost replacement" {
+		if !priorGone {
 			prior, err := host.ProbeBinding(ctx, previous)
 			if err != nil || len(prior.Panes) != 1 {
 				t.Fatalf("%s prior pane: %+v, %v", action, prior, err)
@@ -648,15 +711,27 @@ func checkTemporaryNameRows(t *testing.T, read func(string, ...any) string, oldI
 	preference := read("SELECT COALESCE((SELECT provider_session_id FROM identity_session_preferences WHERE identity_id=?),'')", oldID)
 	binding := read(`SELECT COALESCE((SELECT CASE WHEN last_verified_at='2100' THEN 'unchanged' ELSE 'touched' END
 		FROM bindings WHERE id=?),'detached')`, oldBinding)
-	if scenario == "lost replacement" {
-		if status != "0" || report.Error.Code != "" || active == oldID || !core.ValidUUID(string(active)) ||
-			report.ID != active || marker.IdentityID != active || oldLifetime != "temporary" ||
+	if scenario == "lost replacement" || scenario == "lost saved replacement" || scenario == "lost saved refused" {
+		lifetime := "saved"
+		if scenario == "lost replacement" {
+			lifetime = "temporary"
+		}
+		if active == oldID || !core.ValidUUID(string(active)) || oldLifetime != "temporary" ||
 			read("SELECT count(*) FROM identities WHERE id=? AND retired_at_ms IS NOT NULL", oldID) != "1" ||
-			read("SELECT lifetime FROM identities WHERE id=?", active) != "temporary" ||
-			read("SELECT id FROM bindings WHERE identity_id=?", active) != string(marker.BindingID) ||
+			read("SELECT lifetime FROM identities WHERE id=?", active) != lifetime ||
 			binding != "detached" || preference != "" {
-			t.Fatalf("temporary replacement: status=%s output=%s active=%s mark=%+v old=%s old binding=%s old session=%q",
+			t.Fatalf("replacement rows: status=%s output=%s active=%s mark=%+v old=%s old binding=%s old session=%q",
 				status, raw, active, marker, oldLifetime, binding, preference)
+		}
+		if scenario == "lost saved refused" {
+			if status != "5" || report.Error.Code != "PANE_ALREADY_BOUND" || marker.IdentityID != occupant ||
+				read("SELECT id FROM bindings WHERE identity_id=?", occupant) != string(marker.BindingID) ||
+				read("SELECT count(*) FROM bindings WHERE identity_id=?", active) != "0" {
+				t.Fatalf("saved replacement after refusal: status=%s output=%s active=%s mark=%+v", status, raw, active, marker)
+			}
+		} else if status != "0" || report.Error.Code != "" || report.ID != active || marker.IdentityID != active ||
+			read("SELECT id FROM bindings WHERE identity_id=?", active) != string(marker.BindingID) {
+			t.Fatalf("replacement bind: status=%s output=%s active=%s mark=%+v", status, raw, active, marker)
 		}
 		return
 	}
