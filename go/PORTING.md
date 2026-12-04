@@ -4791,6 +4791,62 @@ both runtimes after receiving sync was added.
     request for the live member Peer, whose pane runs cat; it compares each
     answer and what reached the pane). It has run only in hosted CI, not yet
     green.
+  TypeScript parity audit (go-3, 2026-12-05). typescript-parity runs 132
+  allowlisted cases on both runtimes. Matching the allowlist against the
+  it()/test() titles of typescript/test/native and test/e2e (772 titles;
+  dynamic titles may not match) leaves 655 cases not run on Go. Grouped by
+  area, with owner and size; a reason per case still needs triage, so treat
+  each group's reason as the area's, not the case's:
+  - Ops board and focus (the tmt-ops product; confirm whether Go Core owns
+    these before porting): 111 cases; owner TUI/ops owner, to confirm; size
+    L. Files: ops 82, ops(e2e) 21, focus(e2e) 5, focus 2, ops-reminder(e2e)
+    1.
+  - Channels: Claude and Codex enrollment, inspect, recover (CLI-23,
+    CLI-24): 53 cases; owner channel owner, to confirm; size L. Files:
+    claude-channel(e2e) 31, codex-channel(e2e) 22.
+  - Install, setup, uninstall, extensions, Herdr, skill refresh (CLI-36..41,
+    CLI-48): 108 cases; owner go-3; size M-L; Go-native pairs cover much of
+    it since 12-05. Files: extension-install 18, setup 15, installation 14,
+    native-installation 11, setup-guided 8, uninstall 7,
+    executable-selection(e2e) 7, extension-command 5, extension-hooks 5,
+    herdr 3, database-rename 2, extension-upgrade-proof 2,
+    legacy-extension-skills 2, skill-refresh 2, driver-consent(e2e) 2,
+    extension-context(e2e) 2, extension-upgrade-notice(e2e) 2,
+    extension-api(e2e) 1.
+  - Digest, reply batching, talk completion and attention (CLI-20, CLI-49):
+    49 cases; owner go-1; size M. Files: digest-delivery 16, reply-batching
+    12, talk-completion(e2e) 10, exchange-attention(e2e) 7,
+    talk-interruption 2, completion(e2e) 1, reply-child-lifecycle(e2e) 1.
+  - Bindings, hosts, tmux adapter, callers, sessions, run harness: 111
+    cases; owner go-2; size L. Files: pane-badge(e2e) 15,
+    binding-reconciliation(e2e) 10, run-harness(e2e) 9, tmux-adapter(e2e) 8,
+    binding 6, multi-server(e2e) 6, session-routing(e2e) 6,
+    caller-context(e2e) 5, hand-resume(e2e) 5, smoke(e2e) 5,
+    direct-session(e2e) 4, publication-race(e2e) 4, transport-safety(e2e) 4,
+    capture-limits(e2e) 3, runtime-caller(e2e) 3, tmux-trace(e2e) 3,
+    transport-adapter(e2e) 3, caller-pane-budget 2, grouped-session(e2e) 2,
+    nested-host-hooks(e2e) 2, preamble-lifecycle(e2e) 2, caller-isolation 1,
+    driver-switch(e2e) 1, large-session(e2e) 1, performance-baseline(e2e) 1.
+  - Provider hooks: activity, usage, Claude, Codex: 12 cases; owner go-1
+    (hooks); size M. Files: codex-hooks(e2e) 4, activity-hooks(e2e) 3,
+    usage-hooks(e2e) 3, claude-hooks(e2e) 2.
+  - Core: identity, profile, notes, config, storage, responses, CLI errors,
+    check, discovery, exchange, inbox, rooms, talk, remote, workspace: 211
+    cases; owner per area; triage first; size M-L. Files: config 28,
+    identity 16, response 15, cli 14, storage 14, identity-lifecycle(e2e) 9,
+    profile 8, check-routing(e2e) 8, durable-talk(e2e) 8, notes 7,
+    remote-operations(e2e) 7, discovery(e2e) 6, workspace-snapshot(e2e) 6,
+    storage-denial 4, profile-binding(e2e) 4, role-lifecycle(e2e) 4,
+    discovery 3, exchange 3, inbox 3, cli-errors(e2e) 3,
+    request-context(e2e) 3, request-state(e2e) 3, retired-commands(e2e) 3,
+    routing(e2e) 3, identity-context 2, identity-status 2, storage-fixture
+    2, command-options(e2e) 2, identity-rename(e2e) 2, notes-path(e2e) 2,
+    rooms(e2e) 2, answer 1, check 1, room 1, change-cursor(e2e) 1,
+    durable-identity(e2e) 1, exchange-retention(e2e) 1,
+    exchange-watermarks(e2e) 1, identity-context-requests(e2e) 1,
+    identity-context(e2e) 1, identity-retention(e2e) 1, identity-status(e2e)
+    1, recent-responses(e2e) 1, remote-recovery(e2e) 1,
+    response-integrity(e2e) 1, skill-reminder(e2e) 1.
   Native `api_command.rs::call` fences an open session even on invalid envelopes, and `api.rs::Session::run` fences immediately after opening storage. `TestOpenAPISessionFencesObservedSchemaAdvance` pins stale precedence for malformed, unsupported-version and invalid model input. `TestAPISessionStopsOnMalformedFrameAfterSchemaAdvance` pairs Go and native through framed stdio on private databases, requiring one stale response and session closure before the pipelined frame.
   **Handoff — API v1:** Stdio, typed operations, schema fencing and lifecycle delivery are wired. Continue the operation-specific admission and response audit against native Rust.
 - [x] Port `consumption.limits` and `consumption.changes`.
