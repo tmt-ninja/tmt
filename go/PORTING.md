@@ -3412,9 +3412,13 @@ remove or keep (lead final gap review).
   Slice 4b validates the captured availability window, manifest digests,
   latest alpha and schema-ahead consent using the recorded observation time.
   Pure tests cover historic expiry, the exact three-day cap, and refusal
-  order through missing evidence and data downgrade. Handoff:
-  go-1/cli48c-wip. Next scope authenticated acquisition and the actual
-  local schema recheck. Command wiring waits for all admission gates.
+  order through missing evidence and data downgrade. Slice 5a shares the
+  bounded HTTPS transport without changing published downloads. It picks
+  a token from supplied invocation environment, sends Bearer only to the
+  GitHub API, and admits blob redirects only for authenticated Actions ZIPs.
+  Fake transport tests pin token selection, redirect and byte bounds, and
+  credential redaction. Handoff: go-1/cli48c-wip. Next scope the authenticated
+  candidate resolver. Command wiring waits for all admission gates.
 - [x] `CLI-48d`. Native offline `__native-install` arguments and dispatch.
   The merged entry handles archive/manifest/prefix/channel/product and
   pin/unpin over the verified offline adapters. Trial refuses before opening

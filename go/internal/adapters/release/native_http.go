@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"slices"
 	"strings"
+	"unicode/utf8"
 )
 
 var errNativeReleaseNotFound = errors.New("release not found")
@@ -25,6 +26,10 @@ var newNativeHTTPSClient = func() *http.Client {
 }
 
 func approvedNativeReleaseURL(raw string) (*url.URL, bool) {
+	return approvedNativeDownloadURL(raw, false)
+}
+
+func approvedNativeDownloadURL(raw string, actionsZIPRedirect bool) (*url.URL, bool) {
 	if strings.Contains(raw, "#") {
 		return nil, false
 	}
@@ -35,7 +40,14 @@ func approvedNativeReleaseURL(raw string) (*url.URL, bool) {
 	}
 	hosts := []string{"api.github.com", "raw.githubusercontent.com", "github.com", "release-assets.githubusercontent.com", "objects.githubusercontent.com"}
 	host := strings.ToLower(parsed.Hostname())
-	return parsed, slices.Contains(hosts, host)
+	if slices.Contains(hosts, host) {
+		return parsed, true
+	}
+	account, found := strings.CutSuffix(parsed.Hostname(), ".blob.core.windows.net")
+	return parsed, actionsZIPRedirect && found && len(account) >= 3 && len(account) <= 24 &&
+		strings.IndexFunc(account, func(ch rune) bool {
+			return !(ch >= 'a' && ch <= 'z' || ch >= '0' && ch <= '9')
+		}) < 0
 }
 
 type nativeDownloadObserver func(received uint64, total *uint64)
@@ -56,76 +68,149 @@ func (r *nativeObservedReader) Read(buffer []byte) (int, error) {
 	return n, err
 }
 
+type nativeHTTPResponse struct {
+	body []byte
+	link string
+}
+
 func nativeHTTPSGet(client *http.Client) nativeReleaseGet {
 	return func(ctx context.Context, raw, accept string, limit int, observe nativeDownloadObserver) ([]byte, error) {
-		origin, ok := approvedNativeReleaseURL(raw)
-		if !ok {
-			return nil, errors.New("release URL is not approved")
+		response, err := nativeHTTPSRequest(ctx, client, raw, accept, limit, observe, "", false)
+		return response.body, err
+	}
+}
+
+var errMissingNativeActionsAuth = errors.New("PR channels require GitHub Actions read authentication: supply GH_TOKEN or GITHUB_TOKEN for this invocation.")
+
+func nativeActionsToken(lookup func(string) (string, bool)) (string, error) {
+	for _, key := range []string{"GH_TOKEN", "GITHUB_TOKEN"} {
+		token, ok := lookup(key)
+		// Rust's std::env::var ignores an environment value that is not UTF-8.
+		if !ok || token == "" || !utf8.ValidString(token) {
+			continue
 		}
-		for redirects := 0; ; redirects++ {
-			request, err := http.NewRequestWithContext(ctx, http.MethodGet, raw, nil)
-			if err != nil {
-				return nil, errors.New("invalid native release request")
-			}
-			request.Header.Set("User-Agent", "tmt")
-			request.Header.Set("Accept", accept)
-			response, err := client.Do(request)
-			if err != nil {
-				if ctx.Err() != nil {
-					return nil, ctx.Err()
-				}
-				return nil, errors.New("HTTPS release request failed")
-			}
-			status := response.StatusCode
-			if status >= 300 && status < 400 {
-				location := response.Header.Get("Location")
-				response.Body.Close()
-				if redirects == 3 {
-					return nil, errors.New("too many HTTPS redirects")
-				}
-				if location == "" {
-					return nil, errors.New("redirect has no location")
-				}
-				next, ok := approvedNativeReleaseURL(location)
-				if !ok {
-					return nil, errors.New("redirect location is not approved")
-				}
-				if !strings.EqualFold(origin.Hostname(), "api.github.com") && strings.EqualFold(next.Hostname(), "api.github.com") {
-					return nil, errors.New("release download cannot redirect to api.github.com")
-				}
-				raw = next.String()
-				continue
-			}
-			defer response.Body.Close()
-			if status == http.StatusNotFound {
-				return nil, errNativeReleaseNotFound
-			}
-			if status < 200 || status >= 300 {
-				return nil, fmt.Errorf("HTTPS release request returned %d", status)
-			}
-			if response.ContentLength > int64(limit) {
-				return nil, errors.New("release response exceeds its byte bound")
-			}
-			var input io.Reader = response.Body
-			if observe != nil {
-				observed := &nativeObservedReader{input: input, observe: observe}
-				if response.ContentLength >= 0 {
-					total := uint64(response.ContentLength)
-					observed.total = &total
-				}
-				input = observed
-			}
-			body, err := io.ReadAll(io.LimitReader(input, int64(limit)+1))
-			if err != nil {
-				if ctx.Err() != nil {
-					return nil, ctx.Err()
-				}
-				return nil, errors.New("could not read release response")
-			}
-			if len(body) > limit {
-				return nil, errors.New("release response exceeds its byte bound")
-			}
-			return body, nil
+		if len(token) > 16<<10 || strings.IndexFunc(token, func(ch rune) bool { return ch < '!' || ch > '~' }) >= 0 {
+			return "", errMissingNativeActionsAuth
 		}
+		return token, nil
+	}
+	return "", errMissingNativeActionsAuth
+}
+
+type nativeActionsHTTPS struct {
+	client *http.Client
+	token  string
+}
+
+func newNativeActionsHTTPS(client *http.Client, lookup func(string) (string, bool)) (nativeActionsHTTPS, error) {
+	token, err := nativeActionsToken(lookup)
+	if err != nil {
+		return nativeActionsHTTPS{}, err
+	}
+	// Redirects must go through the per-hop host and credential checks.
+	copy := *client
+	copy.Jar = nil
+	copy.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	return nativeActionsHTTPS{client: &copy, token: token}, nil
+}
+
+func (c nativeActionsHTTPS) get(ctx context.Context, raw, accept string, limit int) (nativeHTTPResponse, error) {
+	if c.token == "" {
+		return nativeHTTPResponse{}, errMissingNativeActionsAuth
+	}
+	return nativeHTTPSRequest(ctx, c.client, raw, accept, limit, nil, c.token, false)
+}
+
+func (c nativeActionsHTTPS) zip(ctx context.Context, raw string, limit int, observe nativeDownloadObserver) (nativeHTTPResponse, error) {
+	if c.token == "" {
+		return nativeHTTPResponse{}, errMissingNativeActionsAuth
+	}
+	initial, ok := approvedNativeReleaseURL(raw)
+	if !ok || !strings.EqualFold(initial.Hostname(), "api.github.com") || initial.ForceQuery || initial.RawQuery != "" {
+		return nativeHTTPResponse{}, errors.New("release URL is not approved")
+	}
+	path := initial.EscapedPath()
+	if !strings.HasSuffix(path, "/zip") ||
+		(!strings.HasPrefix(path, "/repos/"+repository+"/actions/artifacts/") &&
+			!strings.HasPrefix(path, "/repos/"+previousNativeRepository+"/actions/artifacts/")) {
+		return nativeHTTPResponse{}, errors.New("release URL is not approved")
+	}
+	return nativeHTTPSRequest(ctx, c.client, raw, "application/vnd.github+json", limit, observe, c.token, true)
+}
+
+func nativeHTTPSRequest(ctx context.Context, client *http.Client, raw, accept string,
+	limit int, observe nativeDownloadObserver, token string, actionsZIP bool,
+) (nativeHTTPResponse, error) {
+	origin, ok := approvedNativeReleaseURL(raw)
+	if !ok {
+		return nativeHTTPResponse{}, errors.New("release URL is not approved")
+	}
+	for redirects := 0; ; redirects++ {
+		request, err := http.NewRequestWithContext(ctx, http.MethodGet, raw, nil)
+		if err != nil {
+			return nativeHTTPResponse{}, errors.New("invalid native release request")
+		}
+		request.Header.Set("User-Agent", "tmt")
+		request.Header.Set("Accept", accept)
+		if token != "" && strings.EqualFold(request.URL.Hostname(), "api.github.com") {
+			request.Header.Set("Authorization", "Bearer "+token)
+		}
+		response, err := client.Do(request)
+		if err != nil {
+			if ctx.Err() != nil {
+				return nativeHTTPResponse{}, ctx.Err()
+			}
+			return nativeHTTPResponse{}, errors.New("HTTPS release request failed")
+		}
+		status := response.StatusCode
+		if status >= 300 && status < 400 {
+			location := response.Header.Get("Location")
+			response.Body.Close()
+			if redirects == 3 {
+				return nativeHTTPResponse{}, errors.New("too many HTTPS redirects")
+			}
+			if location == "" {
+				return nativeHTTPResponse{}, errors.New("redirect has no location")
+			}
+			next, ok := approvedNativeDownloadURL(location, actionsZIP)
+			if !ok {
+				return nativeHTTPResponse{}, errors.New("redirect location is not approved")
+			}
+			if !strings.EqualFold(origin.Hostname(), "api.github.com") && strings.EqualFold(next.Hostname(), "api.github.com") {
+				return nativeHTTPResponse{}, errors.New("release download cannot redirect to api.github.com")
+			}
+			raw = next.String()
+			continue
+		}
+		defer response.Body.Close()
+		if status == http.StatusNotFound {
+			return nativeHTTPResponse{}, errNativeReleaseNotFound
+		}
+		if status < 200 || status >= 300 {
+			return nativeHTTPResponse{}, fmt.Errorf("HTTPS release request returned %d", status)
+		}
+		if response.ContentLength > int64(limit) {
+			return nativeHTTPResponse{}, errors.New("release response exceeds its byte bound")
+		}
+		var input io.Reader = response.Body
+		if observe != nil {
+			observed := &nativeObservedReader{input: input, observe: observe}
+			if response.ContentLength >= 0 {
+				total := uint64(response.ContentLength)
+				observed.total = &total
+			}
+			input = observed
+		}
+		body, err := io.ReadAll(io.LimitReader(input, int64(limit)+1))
+		if err != nil {
+			if ctx.Err() != nil {
+				return nativeHTTPResponse{}, ctx.Err()
+			}
+			return nativeHTTPResponse{}, errors.New("could not read release response")
+		}
+		if len(body) > limit {
+			return nativeHTTPResponse{}, errors.New("release response exceeds its byte bound")
+		}
+		return nativeHTTPResponse{body: body, link: response.Header.Get("Link")}, nil
 	}
 }

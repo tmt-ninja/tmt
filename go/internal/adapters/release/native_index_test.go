@@ -17,6 +17,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/iotest"
 	"time"
 )
 
@@ -593,5 +594,191 @@ func TestPrefetchExtensionArchivesDiscardsBufferedBytesOnCancel(t *testing.T) {
 		if result.Acquire != nil || !errors.Is(result.Err, context.Canceled) {
 			t.Fatalf("cancellation retained downloadable bytes: %+v", result)
 		}
+	}
+}
+
+const syntheticActionsCanary = "synthetic-Actions-secret-canary"
+
+type nativeFixtureTransport func(*http.Request) (*http.Response, error)
+
+func (run nativeFixtureTransport) RoundTrip(request *http.Request) (*http.Response, error) {
+	return run(request)
+}
+
+func syntheticActionsHTTPS(t *testing.T, transport nativeFixtureTransport) nativeActionsHTTPS {
+	t.Helper()
+	client, err := newNativeActionsHTTPS(&http.Client{Transport: transport}, func(key string) (string, bool) {
+		switch key {
+		case "GH_TOKEN":
+			return syntheticActionsCanary, true
+		case "GITHUB_TOKEN":
+			return "", false
+		default:
+			t.Fatalf("unexpected credential lookup key")
+			return "", false
+		}
+	})
+	if err != nil {
+		t.Fatal("synthetic Actions credential refused")
+	}
+	return client
+}
+
+func TestNativeActionsTokenUsesOnlyInjectedEnvironment(t *testing.T) {
+	t.Setenv("PATH", t.TempDir())
+	for _, test := range []struct {
+		name, gh, github, want string
+	}{
+		{"first nonempty token", syntheticActionsCanary, "synthetic-second", syntheticActionsCanary},
+		{"empty primary falls through", "", "synthetic-second", "synthetic-second"},
+		{"non-UTF8 primary treated as absent", "\xff", "synthetic-second", "synthetic-second"},
+		{"exact bound", strings.Repeat("!", 16<<10), "", strings.Repeat("!", 16<<10)},
+		{"exceeds bound", strings.Repeat("!", (16<<10)+1), "synthetic-second", ""},
+		{"malformed selected token", syntheticActionsCanary + "\n", "synthetic-second", ""},
+		{"space is invalid", syntheticActionsCanary + " ", "synthetic-second", ""},
+		{"non-ASCII is invalid", "é" + syntheticActionsCanary, "synthetic-second", ""},
+		{"missing", "", "", ""},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			got, err := nativeActionsToken(func(key string) (string, bool) {
+				switch key {
+				case "GH_TOKEN":
+					return test.gh, test.gh != ""
+				case "GITHUB_TOKEN":
+					return test.github, test.github != ""
+				default:
+					t.Fatalf("unexpected credential lookup key")
+					return "", false
+				}
+			})
+			if got != test.want || (test.want == "" && err != errMissingNativeActionsAuth) ||
+				(test.want != "" && err != nil) {
+				t.Fatal("unexpected selected credential or refusal")
+			}
+			if err != nil && strings.Contains(err.Error(), syntheticActionsCanary) {
+				t.Fatal("credential leaked in the selection error")
+			}
+		})
+	}
+}
+
+func TestNativeActionsHTTPSAuthorizesOnlyAPIAndZIPRedirect(t *testing.T) {
+	const api = "https://api.github.com"
+	const blob = "https://actions123.blob.core.windows.net/fixture"
+	const raw = "https://raw.githubusercontent.com/tmt-ninja/tmt/main/fixture"
+	const route = "/repos/tmt-ninja/tmt/actions/artifacts/123/zip"
+	const link = "<next>; rel=next"
+	var requested []string
+	transport := nativeFixtureTransport(func(req *http.Request) (*http.Response, error) {
+		requested = append(requested, req.URL.Hostname())
+		host := req.URL.Hostname()
+		want := ""
+		if host == "api.github.com" {
+			want = "Bearer " + syntheticActionsCanary
+		}
+		if req.Header.Get("Authorization") != want {
+			t.Fatal("wrong credential scope")
+		}
+		response := &http.Response{StatusCode: http.StatusOK, Header: make(http.Header), Body: io.NopCloser(strings.NewReader("data"))}
+		if req.URL.Path == route {
+			if req.Header.Get("Accept") != "application/vnd.github+json" {
+				t.Fatal("wrong Actions ZIP media type")
+			}
+			response.StatusCode = http.StatusFound
+			response.Header.Set("Location", blob)
+		}
+		if req.URL.Path == "/metadata" {
+			response.Header.Set("Link", link)
+		}
+		return response, nil
+	})
+	client := syntheticActionsHTTPS(t, transport)
+	response, err := client.zip(t.Context(), api+route, 4, nil)
+	if err != nil || string(response.body) != "data" || strings.Join(requested, ",") != "api.github.com,actions123.blob.core.windows.net" {
+		t.Fatal("authenticated ZIP route did not use the bounded blob redirect")
+	}
+	response, err = client.get(t.Context(), api+"/metadata", "application/vnd.github+json", 4)
+	if err != nil || response.link != link {
+		t.Fatal("authenticated metadata discarded the pagination marker")
+	}
+	if _, err := client.get(t.Context(), raw, "application/json", 4); err != nil {
+		t.Fatal("approved anonymous release asset refused")
+	}
+	if _, err := client.get(t.Context(), api+route, "application/vnd.github+json", 4); err == nil || err.Error() != "redirect location is not approved" {
+		t.Fatal("a metadata request enabled Actions blob redirects")
+	}
+	previous := api + "/repos/pj-tmt/tmt/actions/artifacts/123/zip"
+	if _, err := client.zip(t.Context(), previous, 4, nil); err != nil {
+		t.Fatal("previous repository ZIP route refused")
+	}
+	for _, input := range []string{blob, api + route + "?", api + route + "?other=1", api + "/metadata", strings.Replace(api+route, repository, "other/tmt", 1)} {
+		count := len(requested)
+		if _, err := client.zip(t.Context(), input, 4, nil); err == nil || len(requested) != count {
+			t.Fatal("unsupported ZIP route reached the transport")
+		}
+	}
+}
+
+func TestNativeActionsHTTPSBoundsAndRedactsFailures(t *testing.T) {
+	const source = "https://api.github.com/repos/tmt-ninja/tmt/actions/artifacts/123/zip"
+	for _, test := range []struct {
+		name, want string
+		status     int
+		location   string
+		body       io.Reader
+		sendError  bool
+		count      int
+	}{
+		{name: "transport error", sendError: true, count: 1, want: "HTTPS release request failed"},
+		{name: "read error", status: 200, body: iotest.ErrReader(errors.New(syntheticActionsCanary)), count: 1, want: "could not read release response"},
+		{name: "status error", status: 403, body: strings.NewReader(syntheticActionsCanary), count: 1, want: "HTTPS release request returned 403"},
+		{name: "unapproved redirect", status: 302, location: "https://outside.invalid/" + syntheticActionsCanary, count: 1, want: "redirect location is not approved"},
+		{name: "invalid blob account", status: 302, location: "https://UPPER.blob.core.windows.net/" + syntheticActionsCanary, count: 1, want: "redirect location is not approved"},
+		{name: "redirect cap", status: 302, location: source, count: 4, want: "too many HTTPS redirects"},
+		{name: "body cap", status: 200, body: strings.NewReader(syntheticActionsCanary), count: 1, want: "release response exceeds its byte bound"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			count := 0
+			client := syntheticActionsHTTPS(t, func(req *http.Request) (*http.Response, error) {
+				count++
+				if test.sendError {
+					return nil, errors.New(req.Header.Get("Authorization"))
+				}
+				body := test.body
+				if body == nil {
+					body = strings.NewReader("")
+				}
+				return &http.Response{
+					StatusCode: test.status, Header: http.Header{"Location": {test.location}},
+					Body: io.NopCloser(body),
+				}, nil
+			})
+			got, err := client.zip(t.Context(), source, 4, nil)
+			if err == nil || strings.Contains(err.Error(), syntheticActionsCanary) {
+				t.Fatal("missing or unredacted transport refusal")
+			}
+			if len(got.body) != 0 || got.link != "" || count != test.count || err.Error() != test.want {
+				t.Fatal("unexpected transport result or bound")
+			}
+		})
+	}
+}
+
+func TestPublishedNativeHTTPSDoesNotEnableActionsAuthentication(t *testing.T) {
+	client := &http.Client{
+		Transport: nativeFixtureTransport(func(req *http.Request) (*http.Response, error) {
+			if req.Header.Get("Authorization") != "" {
+				t.Fatal("published release request carried credentials")
+			}
+			return &http.Response{
+				StatusCode: 302, Header: http.Header{"Location": {"https://actions123.blob.core.windows.net/fixture"}},
+				Body: io.NopCloser(strings.NewReader("")),
+			}, nil
+		}),
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}
+	get := nativeHTTPSGet(client)
+	if _, err := get(t.Context(), "https://api.github.com/fixture", "application/json", 4, nil); err == nil || err.Error() != "redirect location is not approved" {
+		t.Fatal("published release transport enabled Actions blob redirects")
 	}
 }
