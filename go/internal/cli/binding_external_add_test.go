@@ -69,6 +69,7 @@ resolve-target)
   esac ;;
 snapshot)
   case "$request" in
+  *'"fixture_8"'*) exit 95 ;; # an unreachable pane: native probe Unknown
   *'"panes":['*'"fixture_2"'*|*'"panes":null'*|*'"socket"'*'}') printf '{"ok":{"panes":[{"id":"fixture_2","target":"fx2","cwd":null,"command":"claude","panePid":%d,"agentName":null,"suggestedName":null,"marker":%%s}]}}\n' "$(cat "$state/marker")" ;;
   *) printf '%%s\n' '{"ok":{"panes":[]}}' ;;
   esac ;;
@@ -154,24 +155,71 @@ esac
 			t.Fatal(err)
 		}
 		lines = append(lines, "add auto: "+run("add", "fx2", "Renamed", "--json"), "ls auto: "+run("ls", "fx2", "--json"))
-		var names []string
-		rows, err := db.QueryContext(ctx, `SELECT canonical_name FROM identities ORDER BY canonical_name`)
-		if err != nil {
-			t.Fatal(err)
-		}
-		for rows.Next() {
-			var name string
-			if err := rows.Scan(&name); err != nil {
+		identities := func() string {
+			t.Helper()
+			var names []string
+			rows, err := db.QueryContext(ctx, `SELECT i.canonical_name, i.retired_at_ms IS NOT NULL, b.pane_id IS NOT NULL
+				FROM identities i LEFT JOIN bindings b ON b.identity_id = i.id ORDER BY i.canonical_name, 2, 3`)
+			if err != nil {
 				t.Fatal(err)
 			}
-			names = append(names, name)
+			defer rows.Close()
+			for rows.Next() {
+				var name string
+				var retired, bound bool
+				if err := rows.Scan(&name, &retired, &bound); err != nil {
+					t.Fatal(err)
+				}
+				names = append(names, fmt.Sprintf("%s(retired=%t,bound=%t)", name, retired, bound))
+			}
+			return strings.Join(names, ",")
 		}
-		_ = rows.Close()
-		_ = db.Close()
-		lines = append(lines, "identities: "+strings.Join(names, ","))
-		marker, _ := os.ReadFile(filepath.Join(state, "marker"))
+		markerNames := func(name string) string {
+			marker, _ := os.ReadFile(filepath.Join(state, "marker"))
+			return fmt.Sprint(strings.Contains(string(marker), `"name":"`+name+`"`))
+		}
 		// Native refresh_marker_name republishes the renamed identity's marker.
-		lines = append(lines, "marker names Renamed: "+fmt.Sprint(strings.Contains(string(marker), `"name":"Renamed"`)))
+		lines = append(lines, "identities: "+identities(), "marker names Renamed: "+markerNames("Renamed"))
+		clearMarker := func() {
+			t.Helper()
+			if err := os.WriteFile(filepath.Join(state, "marker"), []byte("null"), 0600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		renamedID := func() string {
+			t.Helper()
+			var id string
+			if err := db.QueryRowContext(ctx, `SELECT id FROM identities WHERE canonical_name='renamed' AND retired_at_ms IS NULL`).Scan(&id); err != nil {
+				t.Fatal(err)
+			}
+			return id
+		}
+		// GO1-03: native reconcile_before_bind before a plain add's bind
+		// (operations.rs:34-55). With the marker gone the binding is a
+		// MarkerMismatch (observation.rs:71-73): detached, and the same
+		// temporary identity binds again.
+		clearMarker()
+		unmarkedID := renamedID()
+		lines = append(lines, "add unmarked: "+run("add", "fx2", "Renamed", "--json"),
+			"unmarked identity kept: "+fmt.Sprint(renamedID() == unmarkedID))
+		// A different pane process is EndpointLost (observation.rs:63-70): the
+		// temporary identity is retired and a new Renamed binds.
+		clearMarker()
+		if _, err := db.ExecContext(ctx, `UPDATE bindings SET pane_pid=pane_pid+100000`); err != nil {
+			t.Fatal(err)
+		}
+		lostID := renamedID()
+		lines = append(lines, "add lost: "+run("add", "fx2", "Renamed", "--json"), "ls lost: "+run("ls", "fx2", "--json"),
+			"identities lost: "+identities(), "lost identity replaced: "+fmt.Sprint(renamedID() != lostID),
+			"marker lost names Renamed: "+markerNames("Renamed"))
+		// The named binding now records a pane the driver cannot snapshot:
+		// Unknown evidence, which native reconcile_before_bind refuses.
+		if _, err := db.ExecContext(ctx, `UPDATE bindings SET pane_id='fixture_8' WHERE identity_id IN
+			(SELECT id FROM identities WHERE canonical_name='renamed' AND retired_at_ms IS NULL)`); err != nil {
+			t.Fatal(err)
+		}
+		lines = append(lines, "add unknown: "+run("add", "fx2", "Renamed", "--json"), "identities unknown: "+identities())
+		_ = db.Close()
 		results[tc.flavor] = strings.Join(lines, "\n")
 		t.Logf("%s\n%s", tc.flavor, results[tc.flavor])
 	}
@@ -181,7 +229,15 @@ esac
 		`ls: status=0 {"target":"fx2","identity":{"id":"<uuid>","name":"Fresh"`,
 		`add other: status=5 {"error":{"code":"PANE_ALREADY_BOUND"`,
 		`add auto: status=0 {"bound":true,"id":"<uuid>","name":"Renamed"`,
-		"identities: renamed",
+		"identities: renamed(retired=false,bound=true)",
+		`add unmarked: status=0 {"bound":true,"id":"<uuid>","name":"Renamed","pane":"fixture_2","lifetime":"temporary"`,
+		"unmarked identity kept: true",
+		`add lost: status=0 {"bound":true,"id":"<uuid>","name":"Renamed","pane":"fixture_2","lifetime":"temporary"`,
+		"identities lost: renamed(retired=false,bound=true),renamed(retired=true,bound=false)",
+		"lost identity replaced: true",
+		"marker lost names Renamed: true",
+		`add unknown: status=1 {"error":{"code":"RECONCILIATION_FAILED"`,
+		"identities unknown: renamed(retired=false,bound=true),renamed(retired=true,bound=false)",
 		`add missing: status=3 {"error":{"code":"PANE_NOT_FOUND","message":"Pane target 'fx9' was not found."}}`,
 		"marker names Renamed: true",
 	} {

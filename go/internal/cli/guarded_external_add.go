@@ -133,6 +133,12 @@ func (b bindingCLI) bindExternal(ctx context.Context, target guardedExternalTarg
 	if entry, found, failure := b.reuseAutomatic(ctx, key, observedProbe, selected); failure != nil || found {
 		return entry, found, true, failure
 	}
+	// Native bind_with_origin: reconcile_before_bind for a plain add's name
+	// (guarded add never sets reconcileSavedName).
+	selected, err = b.reconcileNamedBeforeBind(ctx, selected)
+	if err != nil {
+		return bindingEntry{}, false, false, bindingRejected(err)
+	}
 	existing, occupied, failure := b.guardedOwner(ctx, target.observation, selected)
 	if failure != nil {
 		return bindingEntry{}, false, false, failure
@@ -150,6 +156,7 @@ func (b bindingCLI) bindExternal(ctx context.Context, target guardedExternalTarg
 	if failure != nil {
 		return bindingEntry{}, false, true, failure
 	}
+	selected = selected.reserved(identity)
 	entry, failure := b.publishGuardedReservation(ctx, *identity, reservation, existing.binding, selected,
 		bindingPublication{endpoint.PublishBinding, endpoint.ProbeBinding, endpoint.ClearBinding}, recheck)
 	return entry, false, true, failure

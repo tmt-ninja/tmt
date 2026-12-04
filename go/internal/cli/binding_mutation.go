@@ -264,24 +264,8 @@ func (b bindingCLI) bind(ctx context.Context, ref ports.PaneRef, caller callerCl
 			return bindingEntry{}, bindingFailure("NAME_ALREADY_ACTIVE", "Name is already active on another pane.", 5)
 		}
 	}
-	if selected.reconcileSavedName {
-		var prior bindingEntry
-		err = b.store.Read(ctx, func(tx ports.StoreTx) error {
-			var err error
-			prior, err = readBindingSelection(tx, selected)
-			return err
-		})
-		if err != nil {
-			return bindingEntry{}, bindingRejected(err)
-		}
-		if selected.reconcileTemporaryName && prior.identity != nil && prior.identity.Lifetime == core.LifetimeTemporary {
-			selected, err = b.reconcileTemporaryNameBinding(ctx, selected, prior)
-		} else {
-			selected, err = b.reconcileSavedNameBinding(ctx, b.root, selected, prior)
-		}
-		if err != nil {
-			return bindingEntry{}, bindingRejected(err)
-		}
+	if selected, err = b.reconcileNamedBeforeBind(ctx, selected); err != nil {
+		return bindingEntry{}, bindingRejected(err)
 	}
 	recheckDestination := selected.savedNameEntry != nil
 	// A resume --new (freshResume) reconciles the prior binding like a resume:
@@ -401,11 +385,7 @@ func (b bindingCLI) bind(ctx context.Context, ref ports.PaneRef, caller callerCl
 	if failure != nil {
 		return bindingEntry{}, failure
 	}
-	if selected.reconcileTemporaryName && selected.savedNameEntry != nil && selected.savedNameEntry.identity == nil {
-		// Reservation has created the replacement. Activation must compare
-		// the new unbound identity, not the vacancy left by retirement.
-		selected.savedNameEntry = &bindingEntry{identity: identity}
-	}
+	selected = selected.reserved(identity)
 	endpoint := b.tmuxPublication()
 	switch {
 	case legacy != "":
@@ -624,6 +604,40 @@ func (b bindingCLI) reconcilePriorBinding(ctx context.Context, selection binding
 	successor := *candidate
 	successor.PriorBinding = current.binding
 	return &successor, nil
+}
+
+// reserved follows a reservation that created the replacement of a retired
+// temporary name: activation must compare the new unbound identity, not the
+// vacancy left by retirement.
+func (s bindingSelection) reserved(identity *core.Identity) bindingSelection {
+	if s.reconcileTemporaryName && s.savedNameEntry != nil && s.savedNameEntry.identity == nil {
+		s.savedNameEntry = &bindingEntry{identity: identity}
+	}
+	return s
+}
+
+// reconcileNamedBeforeBind is native bind_with_origin's named_entry and
+// reconcile_before_bind (tmt-core binding/operations.rs:34-55, 214-218) for
+// an explicit name: the named identity's recorded binding is probed and
+// reconciled (a lost temporary retired, a lost saved one detached) before
+// the bind; Unknown evidence refuses. tmux and external plain add share it.
+func (b bindingCLI) reconcileNamedBeforeBind(ctx context.Context, selected bindingSelection) (bindingSelection, error) {
+	if !selected.reconcileSavedName {
+		return selected, nil
+	}
+	var prior bindingEntry
+	err := b.store.Read(ctx, func(tx ports.StoreTx) error {
+		var err error
+		prior, err = readBindingSelection(tx, selected)
+		return err
+	})
+	if err != nil {
+		return selected, err
+	}
+	if selected.reconcileTemporaryName && prior.identity != nil && prior.identity.Lifetime == core.LifetimeTemporary {
+		return b.reconcileTemporaryNameBinding(ctx, selected, prior)
+	}
+	return b.reconcileSavedNameBinding(ctx, b.root, selected, prior)
 }
 
 func (b bindingCLI) reconcileSavedNameBinding(ctx context.Context, root home.Root, selection bindingSelection, prior bindingEntry) (bindingSelection, error) {
