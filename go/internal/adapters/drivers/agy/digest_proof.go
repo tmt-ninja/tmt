@@ -76,9 +76,6 @@ func ProveDigestOwner(ctx context.Context, observer digestProcessObserver, calle
 	binding core.Binding, probe core.EndpointProbe, owner core.ProcessIncarnation,
 ) (core.ProcessIncarnation, error) {
 	main, err := proveDigestProcess(ctx, observer, callerPID, identity, binding, probe, owner)
-	if err == ErrDigestSessionMismatch {
-		return core.ProcessIncarnation{}, nil
-	}
 	if err != nil || main.PID == 0 {
 		return main, err
 	}

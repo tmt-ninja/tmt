@@ -3893,7 +3893,7 @@ remove or keep (lead final gap review).
   incarnation in an already-running Agy Digest session now emits
   `launch:session` before checking the launcher or final deadline
   (`provider_hook_command.rs:1250-1285`). Missing or invalid observations
-  stay quiet, as do mismatches during capture or awaiting continuation.
+  stay quiet, as do mismatches during capture.
   The same fixture pins reused and different PIDs and a definitely-unsent
   claimed recheck. An exact running Digest proof now emits
   `launch:remembered` when the frozen selection is missing or has a different
@@ -3948,9 +3948,13 @@ remove or keep (lead final gap review).
   without confirming the exact live owner
   (`provider_hook_command.rs:2215-2228,1244-1255`). The fake runner pins
   unknown, non-live and reused owners before any write, separate from
-  owner errors and missing caller proof. Handoff: go-1/next-wip,
-  remaining caller, process and continuation diagnostics still open.
-  Focused checks only.
+  owner errors and missing caller proof. A proved different live runtime
+  on an awaiting binding also emits `launch:binding`, before observing
+  the owner (`binding/session.rs:582-589`,
+  `provider_hook_command.rs:2205-2214,1244-1255`). The same fixture pins
+  reused and different PIDs, with definitely-unsent settlement after a
+  refused recheck. Handoff: go-1/next-wip, remaining caller, process and
+  continuation diagnostics still open. Focused checks only.
 - [x] `CLI-49h`. Antigravity legacy `__focus-hook` restart notice.
   `runAgyDigest` uses the native `AgyLifecycle::encode_hook_notice` shape
   after exact launch proof on the empty path and after the active-attempt
