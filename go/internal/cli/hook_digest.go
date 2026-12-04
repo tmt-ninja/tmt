@@ -281,6 +281,9 @@ func (app application) proveClaudeStop(ctx context.Context, root home.Root, stor
 		return capture, main, err
 	}
 	main, err := claude.ProveDigestStop(ctx, stop, capture, observer, reportedPID)
+	if errors.Is(err, claude.ErrDigestSessionMismatch) {
+		return capture, main, hookDigestRefusal("launch:session")
+	}
 	var callerProbe *claude.DigestCallerProbeError
 	if errors.As(err, &callerProbe) {
 		if deadline, bounded := ctx.Deadline(); bounded && !time.Now().Before(deadline) {

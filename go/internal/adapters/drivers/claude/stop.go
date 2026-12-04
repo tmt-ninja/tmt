@@ -78,13 +78,18 @@ func ProveStop(ctx context.Context, stop Stop, capture StartupCapture, observer 
 // ProveDigestStop verifies an admitted Stop against the validated caller PID, if nonzero.
 func ProveDigestStop(ctx context.Context, stop Stop, capture StartupCapture, observer runtime.Observer, reportedPID uint32) (core.ProcessIncarnation, error) {
 	observer.ReportCallerProbeFailure = true
-	caller := digestCallerObserver{readinessObserver: observer, reportedPID: reportedPID}
+	caller := digestCallerObserver{
+		readinessObserver: observer,
+		reportedPID:       reportedPID,
+		expectedRuntime:   recordedIncarnation(capture.Binding.Session.Runtime),
+	}
 	return proveAdmittedHook(ctx, stop.Session, capture, caller, os.Getpid(), "", false)
 }
 
 type digestCallerObserver struct {
 	readinessObserver
-	reportedPID uint32
+	reportedPID     uint32
+	expectedRuntime runtime.Incarnation
 }
 
 func (o digestCallerObserver) MainInPane(ctx context.Context, caller, pane int, provider string) (runtime.Incarnation, error) {
@@ -92,11 +97,20 @@ func (o digestCallerObserver) MainInPane(ctx context.Context, caller, pane int, 
 	if err != nil {
 		return runtime.Incarnation{}, &DigestCallerProbeError{err: err}
 	}
-	if main.Valid() && o.reportedPID != 0 && uint64(main.PID) != uint64(o.reportedPID) {
+	if !main.Valid() {
+		return runtime.Incarnation{}, nil
+	}
+	if o.reportedPID != 0 && uint64(main.PID) != uint64(o.reportedPID) {
 		return runtime.Incarnation{}, &DigestCallerProbeError{err: errors.New("reported Claude PID differs from the observed caller")}
+	}
+	if main != o.expectedRuntime {
+		return runtime.Incarnation{}, ErrDigestSessionMismatch
 	}
 	return main, nil
 }
+
+// ErrDigestSessionMismatch reports a live caller that differs from the recorded session runtime.
+var ErrDigestSessionMismatch = errors.New("Claude Digest caller differs from the recorded session runtime")
 
 // DigestCallerProbeError identifies an error observing the caller, before the launcher probe.
 type DigestCallerProbeError struct {

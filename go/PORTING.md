@@ -4016,7 +4016,12 @@ remove or keep (lead final gap review).
   claimed recheck. A valid `CLAUDE_PID` is read once and compared to the
   proved live caller before the launcher probe
   (`provider_hook_command.rs:985-1002`). The same fake fixture pins a
-  mismatch, matching plus-prefixed PID, and absent locator. Handoff:
+  mismatch, matching plus-prefixed PID, and absent locator. A proved live
+  caller with a different recorded runtime now reports `launch:session`
+  before the launcher probe or final deadline
+  (`provider_hook_command.rs:1257-1260,1279-1285`). The fake fixture pins
+  PID reuse, a different live PID, reported-PID precedence, and a
+  definitely-unsent recheck. Handoff:
   go-1/next-wip, remaining caller, process and continuation diagnostics
   still open. Focused checks only.
 - [x] `CLI-49h`. Antigravity legacy `__focus-hook` restart notice.

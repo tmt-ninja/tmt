@@ -219,6 +219,7 @@ func TestClaudeDigestCallerProcessRefusals(t *testing.T) {
 		expired, ordinary, rechecking bool
 		reported                      string
 		noReportedPID, wantProof      bool
+		reusedPID, differentPID       bool
 		want                          hookDigestRefusal
 	}{
 		{name: "caller lookup fails", callerErr: failure, probes: 1, want: "launch:caller:process"},
@@ -230,6 +231,14 @@ func TestClaudeDigestCallerProcessRefusals(t *testing.T) {
 		{name: "valid PID mismatch during claimed recheck", state: "S", reported: "90000004", probes: 2, rechecking: true, want: "launch:caller:process"},
 		{name: "u32 above OS process range cannot match", state: "S", reported: "4294967295", probes: 2, want: "launch:caller:process"},
 		{name: "PID mismatch at deadline", state: "S", reported: "90000004", probes: 2, expired: true, want: "launch:deadline"},
+		{name: "reused runtime PID during claimed recheck", state: "S", reusedPID: true, rechecking: true,
+			probes: 2, want: "launch:session"},
+		{name: "different observed PID without a locator", state: "S", differentPID: true, noReportedPID: true,
+			probes: 2, want: "launch:session"},
+		{name: "runtime drift precedes deadline", state: "S", reusedPID: true, expired: true,
+			probes: 2, want: "launch:session"},
+		{name: "caller locator mismatch precedes runtime drift", state: "S", differentPID: true,
+			probes: 2, want: "launch:caller:process"},
 		{name: "matching plus-prefixed locator", state: "S", reported: "+90000002", probes: 3, wantProof: true},
 		{name: "no reported PID accepts exact caller", state: "S", noReportedPID: true, probes: 3, wantProof: true},
 		{name: "launcher observation failure stays raw", state: "S", launcherErr: failure, probes: 3},
@@ -259,6 +268,14 @@ func TestClaudeDigestCallerProcessRefusals(t *testing.T) {
 				identityTxFake: identityTxFake{records: identities.records},
 				bindings:       callerBindingRepo{row: binding},
 			}}
+			observedPID := mainPID
+			if tc.differentPID {
+				observedPID = 90000004
+			}
+			observedStart := strings.TrimPrefix(hookStart, "ps-v1:")
+			if tc.reusedPID {
+				observedStart = "Sun Jan 2 00:00:00 2000"
+			}
 			probes := 0
 			runner := digestWorkerRun(func(_ context.Context, spec ports.ProcessSpec) (ports.Bounded, error) {
 				probes++
@@ -271,9 +288,9 @@ func TestClaudeDigestCallerProcessRefusals(t *testing.T) {
 						ctx.deadline = time.Now().Add(-time.Second)
 					}
 					return ports.Bounded{ExitCode: tc.ancestryExit, Stdout: fmt.Appendf(nil, "%d %d tmt-go\n%d %d claude\n%d 1 sh\n",
-						os.Getpid(), mainPID, mainPID, panePID, panePID)}, tc.callerErr
-				case len(spec.Args) == 6 && spec.Args[1] == fmt.Sprint(mainPID):
-					return ports.Bounded{Stdout: []byte(strings.TrimPrefix(hookStart, "ps-v1:") + " " + tc.state + "\n")}, nil
+						os.Getpid(), observedPID, observedPID, panePID, panePID)}, tc.callerErr
+				case len(spec.Args) == 6 && spec.Args[1] == fmt.Sprint(observedPID):
+					return ports.Bounded{Stdout: []byte(observedStart + " " + tc.state + "\n")}, nil
 				case len(spec.Args) == 6 && spec.Args[1] == fmt.Sprint(ownerPID):
 					if tc.launcherErr != nil {
 						return ports.Bounded{}, tc.launcherErr
