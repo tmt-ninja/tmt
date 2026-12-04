@@ -55,6 +55,7 @@ func (o Observer) MainInPane(ctx context.Context, caller, pane int, provider str
 type processRow struct {
 	parent     int
 	command    string
+	rawCommand string
 	group      int
 	foreground int
 }
@@ -95,6 +96,7 @@ func parseProcessRows(snapshot []byte, withGroups bool) map[int]processRow {
 		}
 		if tail != "" {
 			row.command = filepath.Base(tail)
+			row.rawCommand = tail
 		}
 		rows[pid] = row
 	}

@@ -5,14 +5,96 @@ package runtime
 import (
 	"context"
 	"errors"
+	"slices"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 )
 
 const codexHookSnapshot = "10 1 10 20 sh\n15 10 20 20 tmt-go\n20 15 20 20 codex\n30 20 20 20 sh\n40 30 20 20 tmt-go\n50 15 20 20 tmt-go"
+
+func TestObserveCodexDigestHostUsesBoundedCallerChain(t *testing.T) {
+	const chain = "40 35 tmt\n35 30 sh\n30 20 codex\n20 10 /private/tool dir/codex\n10 1 codex"
+	const hidden = "never-print-this-argv"
+	failure := errors.New("private process probe failure")
+	type argvStep struct {
+		pid    int
+		stdout string
+		exit   int
+		err    error
+	}
+	for _, tc := range []struct {
+		name, rows string
+		argv       []argvStep
+		want       CodexDigestHostEvidence
+		readErr    error
+		wantErr    bool
+	}{
+		{name: "first app-server overrides a nearer independent Codex",
+			rows: chain, argv: []argvStep{{pid: 30, stdout: "/private/bin/codex --profile example"},
+				{pid: 20, stdout: "/private/tool dir/codex --profile example app-server"}},
+			want: CodexDigestHostEvidence{Kind: CodexDigestHostShared, PID: 20}},
+		{name: "nearest independent Codex when all are independent",
+			rows: chain, argv: []argvStep{{pid: 30, stdout: "/private/bin/codex exec"},
+				{pid: 20, stdout: "/private/tool dir/codex exec"},
+				{pid: 10, stdout: "codex --profile example"}},
+			want: CodexDigestHostEvidence{Kind: CodexDigestHostIndependent, PID: 30}},
+		{name: "first app-server stops the walk",
+			rows: chain, argv: []argvStep{{pid: 30, stdout: "/private/bin/codex exec app-server"}},
+			want: CodexDigestHostEvidence{Kind: CodexDigestHostShared, PID: 30}},
+		{name: "no Codex in the caller chain", rows: "40 35 tmt\n35 1 sh\n30 35 codex\n1 0 codex"},
+		{name: "missing ancestor", rows: "40 30 tmt", wantErr: true},
+		{name: "ambiguous ancestor", rows: "40 30 tmt\n30 1 codex\n30 1 codex", wantErr: true},
+		{name: "ancestry observation failed", readErr: failure, wantErr: true},
+		{name: "argv observation failed", rows: chain, argv: []argvStep{{pid: 30, err: failure}}, wantErr: true},
+		{name: "nonzero argv does not leak output", rows: chain,
+			argv: []argvStep{{pid: 30, stdout: hidden, exit: 1}}, wantErr: true},
+		{name: "contradictory argv is unavailable", rows: chain, argv: []argvStep{{pid: 30, stdout: hidden}}, wantErr: true},
+		{name: "invalid UTF-8 is unavailable", rows: chain,
+			argv: []argvStep{{pid: 30, stdout: "codex " + string([]byte{255})}}, wantErr: true},
+		{name: "oversize argv is unavailable", rows: chain,
+			argv: []argvStep{{pid: 30, stdout: "codex " + strings.Repeat(hidden, 16*1024/len(hidden)+1)}}, wantErr: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+			defer cancel()
+			deadline, _ := ctx.Deadline()
+			calls := 0
+			runner := codexHookProbeRunner(func(spec ports.ProcessSpec) (ports.Bounded, error) {
+				calls++
+				if spec.Timeout <= 0 || spec.Timeout > 2*time.Second || time.Until(deadline) > spec.Timeout {
+					t.Fatalf("probe is outside the caller budget: %s", spec.Timeout)
+				}
+				if calls == 1 {
+					if spec.MaxOut != ancestryLimit || !slices.Equal(spec.Args, []string{"-A", "-o", "pid=,ppid=,comm="}) {
+						t.Fatalf("unexpected ancestry probe %v, cap %d", spec.Args, spec.MaxOut)
+					}
+					return ports.Bounded{Stdout: []byte(tc.rows)}, tc.readErr
+				}
+				if calls-2 >= len(tc.argv) {
+					t.Fatalf("unexpected extra probe %v", spec.Args)
+				}
+				step := tc.argv[calls-2]
+				if spec.MaxOut != 16*1024 || !slices.Equal(spec.Args, []string{"-o", "args=", "-p", strconv.Itoa(step.pid)}) {
+					t.Fatalf("unexpected Codex argv probe %v, cap %d", spec.Args, spec.MaxOut)
+				}
+				return ports.Bounded{Stdout: []byte(step.stdout), ExitCode: step.exit}, step.err
+			})
+			got, err := (Observer{Process: runner}).ObserveCodexDigestHost(ctx, 40)
+			if got != tc.want || (err != nil) != tc.wantErr || calls != len(tc.argv)+1 {
+				t.Fatalf("host evidence = %+v, error %v, probes %d, want %+v, error %t, probes %d",
+					got, err, calls, tc.want, tc.wantErr, len(tc.argv)+1)
+			}
+			if err != nil && strings.Contains(err.Error(), hidden) {
+				t.Fatal("host observation error contains argv")
+			}
+		})
+	}
+}
 
 func TestEmbeddedCodexHookRequiresExactOwnerAndForeground(t *testing.T) {
 	const snapshot = codexHookSnapshot

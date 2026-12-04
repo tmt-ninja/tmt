@@ -4120,7 +4120,11 @@ remove or keep (lead final gap review).
   a failed first incarnation observation reports `launch:caller:process`
   with deadline precedence (`provider_hook_command.rs:938-948,1336-1351`).
   Live PID reuse, argv and the final incarnation recheck keep their
-  existing outcomes. Native host attribution ordering remains open.
+  existing outcomes. The dormant Codex host observer now classifies one
+  bounded caller chain, preserves full comm for argv matching and reads
+  at most 16 KiB of argv per Codex ancestor. It returns only the mode and
+  candidate PID (`codex/caller.rs:52-124`). Native host attribution
+  routing before caller storage remains open.
   Setup-owned Codex Stop capture runs unscoped before the fresh scoped
   worker proof. An unavailable proof or preparation falls through, and
   only prepared publication failure stops the worker

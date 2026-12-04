@@ -9,8 +9,11 @@ import (
 	"math"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
+	"time"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/tmt-ninja/tmt/go/internal/core"
 )
@@ -191,6 +194,63 @@ func embeddedCodexHookCommand(command, args string) (embedded, parsed bool) {
 		return false, false
 	}
 	return !slices.Contains(strings.Fields(tail), "app-server"), true
+}
+
+type CodexDigestHostKind uint8
+
+const (
+	CodexDigestHostUnsupported CodexDigestHostKind = iota
+	CodexDigestHostIndependent
+	CodexDigestHostShared
+)
+
+type CodexDigestHostEvidence struct {
+	Kind CodexDigestHostKind
+	PID  int
+}
+
+// ObserveCodexDigestHost classifies one bounded caller chain. The result
+// names a host mode and candidate PID, with identity and liveness left to
+// the caller's subsequent proofs.
+func (o Observer) ObserveCodexDigestHost(ctx context.Context, caller int) (CodexDigestHostEvidence, error) {
+	if !validPID(caller) {
+		return CodexDigestHostEvidence{}, errCallerAncestry
+	}
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	table, err := o.ReadCallerProcessTable(ctx)
+	if err != nil {
+		return CodexDigestHostEvidence{}, err
+	}
+	chain, err := table.chain(caller, true)
+	if err != nil {
+		return CodexDigestHostEvidence{}, err
+	}
+	var nearest CodexDigestHostEvidence
+	for _, pid := range chain {
+		row := table.rows[pid]
+		if row.command != "codex" {
+			continue
+		}
+		args, err := o.queryPS(ctx, 16*1024, "-o", "args=", "-p", strconv.Itoa(pid))
+		if err != nil {
+			return CodexDigestHostEvidence{}, err
+		}
+		if args.ExitCode != 0 || !utf8.Valid(args.Stdout) {
+			return CodexDigestHostEvidence{}, errCallerAncestry
+		}
+		embedded, parsed := embeddedCodexHookCommand(row.rawCommand, strings.TrimSpace(string(args.Stdout)))
+		if !parsed {
+			return CodexDigestHostEvidence{}, errCallerAncestry
+		}
+		if !embedded {
+			return CodexDigestHostEvidence{Kind: CodexDigestHostShared, PID: pid}, nil
+		}
+		if nearest.PID == 0 {
+			nearest = CodexDigestHostEvidence{Kind: CodexDigestHostIndependent, PID: pid}
+		}
+	}
+	return nearest, nil
 }
 
 // ErrSharedCodexDigestCallerUnobserved is the first app-server process
