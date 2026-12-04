@@ -1925,8 +1925,12 @@ remove or keep (lead final gap review).
   registered metadata yields unavailable without asking extensions. The
   same paired fixture pins both states against native
   `tmux/evidence.rs::parse_snapshot` and `context_command.rs::observe`.
-  Handoff. Built-in and external caller proof and provider startup/prompt
-  context remain open.
+  PTY-only callers match native's unavailable report, including recorded,
+  stale-locator and unmarked panes. `TestPTYCallerContextMatchesNative`
+  verifies both output modes, no extension invocation, and unchanged pane
+  evidence and database bytes (hosted native-pairs run 47323925627).
+  Handoff. Competing tmux and PTY locators, external caller proof, and
+  provider startup/prompt context remain open.
 - [ ] `CLI-14` Port direct-pane talk on non-tmux hosts. Verified bound tmux panes keep the Inbox route. Unbound tmux panes retain the request against the exact endpoint and require a fresh paste fence. Private Go tests map durable receipt, detach/result, and byte preservation from `durable-talk.e2e.test.ts`, `smoke.e2e.test.ts` and `response-integrity.e2e.test.ts`.
   - Slice 1 done: talk to an identity bound on the built-in terminal or an external host routes by the binding's host through the send-now channel, `pty.DeliverMember` and `host.PromptExternal`/`DeliverExternal` paths (native `delivery.rs::send_messages` with `Host::for_server`), with native MEMBER_PAUSED, MEMBER_ENDED, RECIPIENT_NOT_AGENT and DELIVERY_AWAITING_APPROVAL wording. `TestPTYServeReentryConfirmsCommittedRuntime/talk` (private built-in member), its `native-talk` case (native talk to a Go-supervised member, nativecompat) and `TestTalkDeliversToExternalHostMember` (fixture driver, paired with native) pin it. An unreachable built-in supervisor reports unverified delivery; native reports it as offline only when presence is gone.
   - Slice 2(a) done: a `pty_` target whose supervisor socket is missing is PANE_NOT_FOUND; a live bound member is addressed through its identity (native `target.rs::resolve` with `Host::for_target` and core `pane_presence`). The `direct-talk` and `native-direct-talk` PTY cases pin it. Go built-in binds take the server ID from the shared `host_servers` registry (native `host/pty.rs::resolve`), pinned by the registry check in every PTY reentry case.
