@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"os"
 	"path/filepath"
 	"strings"
 	"time"
@@ -93,11 +92,20 @@ func refreshConflictHint(target string) string {
 }
 
 func (app application) runGuidanceRefresh(ctx context.Context, inv invocation, stdout, stderr io.Writer) int {
-	root, failure := adapterRoot()
+	managed := inv.has("managed")
+	root, failure := app.activatedWorkerRoot(managed, "INTERNAL_ERROR")
 	if failure != nil {
-		return publish(stdout, stderr, failure, inv.json)
+		if !nativeWorkerCutover || !managed {
+			return publish(stdout, stderr, failure, inv.json)
+		}
+		result := guidanceRefreshOutput{GuidanceRefresh: emptyUpgradeSkills().GuidanceRefresh, Failure: failure}
+		status := publish(stdout, stderr, result, inv.json)
+		if !inv.json {
+			return publish(stdout, stderr, failure, false)
+		}
+		return status
 	}
-	report, err := install.RefreshGuidance(root, app.hookFlusherExecutable, inv.has("managed"))
+	report, err := install.RefreshGuidance(root, app.hookFlusherExecutable, managed)
 	// Native runs these existing-owned refreshes only after the Core skill
 	// refresh succeeds and releases the active installation lock.
 	if err == nil {
@@ -145,14 +153,14 @@ type upgradeSkillsReport struct {
 	Warning map[string]string `json:"warning,omitempty"`
 }
 
-func observeUpgradeSkills(ctx context.Context, runner ports.Process, active string) *upgradeSkillsReport {
+func observeUpgradeSkills(ctx context.Context, runner ports.Process, active string, env []string) *upgradeSkillsReport {
 	root, failure := adapterRoot()
 	if failure != nil {
 		report := emptyUpgradeSkills()
 		report.setWarning(failure.Message)
 		return report
 	}
-	return runUpgradeSkills(ctx, runner, root, active)
+	return runUpgradeSkills(ctx, runner, root, active, env)
 }
 
 func emptyUpgradeSkills() *upgradeSkillsReport {
@@ -167,11 +175,11 @@ func (r *upgradeSkillsReport) setWarning(reason string) {
 		"message": "Native binary installation completed, but managed skill refresh failed: " + reason}
 }
 
-func runUpgradeSkills(ctx context.Context, runner ports.Process, root home.Root, active string) *upgradeSkillsReport {
+func runUpgradeSkills(ctx context.Context, runner ports.Process, root home.Root, active string, env []string) *upgradeSkillsReport {
 	report := emptyUpgradeSkills()
 	out, err := runner.Run(ctx, ports.ProcessSpec{
 		Path: active, Args: []string{"__native-refresh-skills", "--managed", "--json"},
-		Env: home.CompanionEnv(os.Environ(), root), Timeout: 30 * time.Second, MaxOut: 4 << 20,
+		Env: activatedWorkerEnv(env, root), Timeout: 30 * time.Second, MaxOut: 4 << 20,
 	})
 	if err != nil || out.Truncated || out.ExitCode != 0 && out.ExitCode != 1 {
 		report.setWarning("the new executable did not complete")

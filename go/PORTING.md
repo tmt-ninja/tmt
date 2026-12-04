@@ -3567,8 +3567,16 @@ remove or keep (lead final gap review).
   inode immediately before the rename. Private fixtures pin whole-root
   movement with open-file identity, namespace preservation on refusal
   and destination races, and quiet peer completion. Existing SQLite
-  filename rename is covered by CLI-48. Handoff: silent worker admission
-  and captured environment composition are still open.
+  filename rename is covered by CLI-48. The four activated upgrade workers
+  use the captured invocation environment in merged builds and perform
+  silent admission before any Core operation. Default and trial retain
+  their guarded behavior and companion environment. Fake runners pin
+  worker order, bounds and absent, empty and explicit home overrides.
+  Private in-process fixtures pin the unmanaged refusal and skill intent
+  carried in the moved directory. The subprocess guard requires explicit
+  roots, so default-root native pairing still needs a sanctioned fixture.
+  Ordinary discovery and former-basename fallback remain separate.
+  Hosted gate pending.
 - [x] `CLI-48j`. Former-prefix retirement. Ben authorized on 12-02
   (Colab 4a0ea428 questions), in the merged build only. Native
   `native_install/mod.rs::activate` and `former_prefix.rs::retire` map to the
