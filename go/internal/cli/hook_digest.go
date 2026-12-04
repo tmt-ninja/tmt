@@ -294,9 +294,15 @@ func (app application) proveClaudeStop(ctx context.Context, root home.Root, stor
 		return claude.StartupCapture{}, core.ProcessIncarnation{}, hookDigestRefusal("launch:binding")
 	case hookCaptureBindingRefusalNeedsCaller, hookCaptureInactiveBindingNeedsCaller:
 		binding := &capture.Binding
-		if binding.PaneIncarnation == nil || binding.Session.PlainProgram != nil ||
-			selection == hookCaptureBindingRefusalNeedsCaller && binding.Session.RuntimeState != "running" {
+		if binding.PaneIncarnation == nil || binding.Session.PlainProgram != nil {
 			return claude.StartupCapture{}, core.ProcessIncarnation{}, nil
+		}
+		if selection == hookCaptureBindingRefusalNeedsCaller && binding.Session.RuntimeState != "running" {
+			state := binding.Session
+			if scope == nil || !validDigestHookLaunch(*scope) || !hookAwaitingNextSession(state) ||
+				!validHookIncarnation(*state.Runtime) || state.LaunchOwner == nil || !validHookIncarnation(*state.LaunchOwner) {
+				return claude.StartupCapture{}, core.ProcessIncarnation{}, nil
+			}
 		}
 		if evidence, _ := core.EvaluateBinding(capture.Identity, binding, probe); evidence != core.BindingActive {
 			return claude.StartupCapture{}, core.ProcessIncarnation{}, nil

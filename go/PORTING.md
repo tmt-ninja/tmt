@@ -4076,6 +4076,11 @@ remove or keep (lead final gap review).
   `provider_hook_command.rs:2205-2214,1250-1260`). Fake cases pin PID
   reuse, process/deadline precedence and definitely-unsent claimed
   recheck. Matching runtime proceeds to the continuation proof below.
+  For an exact awaiting tmux binding with a conflicting valid supplied
+  launch, the same caller proof precedes `launch:binding`
+  (`provider_hook_command.rs:969-1002,1250-1260,2197-2203`). Fakes pin
+  each coordinate, process/deadline precedence, quiet incomplete
+  evidence and refusal without owner observation, write or claim.
   Handoff:
   go-1/next-wip, remaining caller, process and continuation diagnostics
   still open. Focused checks only.

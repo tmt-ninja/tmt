@@ -666,6 +666,30 @@ func TestClaudeDigestCallerProcessRefusals(t *testing.T) {
 		{name: "unknown cleared binding remains awaiting", parent: true, runtimeState: "unknown", lastTransition: "cleared", state: "S", ownerState: "?", probes: 3, want: "launch:binding"},
 		{name: "unknown resumed binding remains awaiting", parent: true, runtimeState: "unknown", lastTransition: "resumed", state: "S", ownerState: "?", probes: 3, want: "launch:binding"},
 		{name: "unknown ended transition remains awaiting", parent: true, runtimeState: "unknown", lastTransition: "ended", state: "S", ownerState: "?", probes: 3, want: "launch:binding"},
+		{name: "awaiting worker rejects conflicting supplied identity before claim", worker: true, runtimeState: "unknown",
+			lastTransition: "cleared", scopeKind: "identity", state: "S", probes: 2, want: "launch:binding"},
+		{name: "awaiting claimed recheck rejects conflicting supplied binding", rechecking: true, runtimeState: "unknown",
+			lastTransition: "resumed", scopeKind: "binding", state: "S", probes: 2, want: "launch:binding"},
+		{name: "awaiting parent rejects conflicting supplied owner", parent: true, runtimeState: "unknown",
+			lastTransition: "ended", scopeKind: "owner start", state: "S", probes: 2, want: "launch:binding"},
+		{name: "awaiting scope conflict yields to process failure", parent: true, runtimeState: "unknown",
+			lastTransition: "cleared", scopeKind: "identity", callerErr: failure, probes: 1, want: "launch:caller:process"},
+		{name: "awaiting scope conflict yields to expired reported PID mismatch", parent: true, runtimeState: "unknown",
+			lastTransition: "cleared", scopeKind: "owner PID", reported: "90000004", expired: true, state: "S", probes: 2, want: "launch:deadline"},
+		{name: "awaiting scope conflict with a missing caller stays quiet", parent: true, runtimeState: "unknown",
+			lastTransition: "cleared", scopeKind: "identity", state: "?", probes: 2},
+		{name: "awaiting scope conflict with stale marker stays quiet", parent: true, runtimeState: "unknown",
+			lastTransition: "cleared", scopeKind: "binding", markerState: "competing"},
+		{name: "awaiting scope conflict with pane drift stays quiet", parent: true, runtimeState: "unknown",
+			lastTransition: "cleared", scopeKind: "binding", markerState: "drift"},
+		{name: "malformed awaiting supplied scope stays quiet", parent: true, runtimeState: "unknown",
+			lastTransition: "cleared", scopeKind: "malformed"},
+		{name: "awaiting scope conflict without a recorded owner stays quiet", parent: true, runtimeState: "unknown",
+			lastTransition: "cleared", scopeKind: "binding", noOwner: true},
+		{name: "ordinary awaiting scope conflict keeps early refusal", ordinary: true, runtimeState: "unknown",
+			lastTransition: "cleared", scopeKind: "binding", want: "launch:binding"},
+		{name: "BeforeDigest awaiting scope conflict keeps early refusal", runtimeState: "unknown",
+			lastTransition: "cleared", scopeKind: "binding", want: "launch:binding"},
 		{name: "awaiting binding refuses different proved runtime", worker: true, runtimeState: "unknown",
 			lastTransition: "cleared", differentPID: true, noReportedPID: true, state: "S", probes: 2, want: "launch:binding"},
 		{name: "awaiting binding refuses reused runtime during claimed recheck", rechecking: true, runtimeState: "unknown",
@@ -881,6 +905,8 @@ func TestClaudeDigestCallerProcessRefusals(t *testing.T) {
 				switch tc.scopeKind {
 				case "binding":
 					scope.BindingID = "00000000-0000-4000-8000-000000000004"
+				case "malformed":
+					scope.BindingID = "not-a-uuid"
 				case "identity":
 					scope.IdentityID = "00000000-0000-4000-8000-000000000004"
 				case "owner PID":
