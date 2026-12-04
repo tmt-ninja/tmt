@@ -4,14 +4,18 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/tmux"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
@@ -50,6 +54,93 @@ func TestCheckCapturesExplicitPrivatePaneWithPositionalLinePrecedence(t *testing
 	assertResponse(t, app, []string{"read", pane, "--capture-only", "--lines=0", "--json"}, 0, map[string]any{
 		"target": pane, "pane": pane, "lines": float64(0), "output": screenText,
 	})
+}
+
+type checkPaneLookupRunner func(context.Context, ports.ProcessSpec) (ports.Bounded, error)
+
+func (run checkPaneLookupRunner) Run(ctx context.Context, spec ports.ProcessSpec) (ports.Bounded, error) {
+	return run(ctx, spec)
+}
+
+func TestDirectCheckLookupTimeoutMatchesNativeFailure(t *testing.T) {
+	const target = "%4"
+	root := t.TempDir()
+	socket := filepath.Join(root, "private.sock")
+	pane := ports.PaneRef{Server: socket, PaneID: target}
+	const missing = `{"error":{"code":"PANE_NOT_FOUND","message":"Pane target '%4' was not found."}}` + "\n"
+	for _, tc := range []struct {
+		name   string
+		reply  ports.Bounded
+		err    error
+		status int
+		json   string
+		human  string
+	}{
+		{name: "timed out", err: context.DeadlineExceeded, status: 1,
+			json:  `{"error":{"code":"RECONCILIATION_FAILED","message":"Could not execute tmux operation (ETIMEDOUT)."}}` + "\n",
+			human: "error: Could not execute tmux operation (ETIMEDOUT)\n"},
+		{name: "completed missing pane", reply: ports.Bounded{ExitCode: 1}, status: 3, json: missing,
+			human: "error: Pane target '%4' was not found\n"},
+		{name: "cleanup not confirmed", err: errors.Join(context.DeadlineExceeded, process.ErrChildCleanupUnconfirmed),
+			status: 3, json: missing, human: "error: Pane target '%4' was not found\n"},
+		{name: "resolved pane", reply: ports.Bounded{Stdout: []byte(socket + "\t" + target + "\n")},
+			json:  `{"target":"%4","pane":"%4","lines":2,"output":"private capture"}` + "\n",
+			human: "OUTPUT %4 %4\nprivate capture\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			lookups, captures := 0, 0
+			client := tmux.Client{Path: filepath.Join(root, "fake-tmux"),
+				Process: checkPaneLookupRunner(func(_ context.Context, spec ports.ProcessSpec) (ports.Bounded, error) {
+					lookups++
+					want := []string{"-u", "-S", socket, "display-message", "-p", "-t", target}
+					if len(spec.Args) != len(want)+1 || !slices.Equal(spec.Args[:len(want)], want) || spec.Timeout <= 0 {
+						t.Fatalf("unexpected pane lookup: %+v", spec)
+					}
+					return tc.reply, tc.err
+				}),
+			}
+			app := application{
+				tmux: func() (tmux.Client, error) { return client, nil },
+				caller: callerSelector{lookup: func(key string) (string, bool) {
+					switch key {
+					case "TMUX":
+						return socket + ",42,0", true
+					case "TMUX_PANE":
+						return target, true
+					default:
+						return "", false
+					}
+				}},
+				live: liveTalkHost{capture: func(_ context.Context, got ports.PaneRef, options ports.CaptureOpts) (ports.Screen, error) {
+					captures++
+					if tc.status != 0 || got != pane || options.Lines != 2 {
+						t.Fatalf("unexpected capture: %+v %+v", got, options)
+					}
+					return ports.Screen{Pane: pane, Text: "private capture"}, nil
+				}},
+			}
+			report := app.checkDirect(t.Context(), target, 2)
+			var stdout, stderr bytes.Buffer
+			if status := publish(&stdout, &stderr, report, true); status != tc.status ||
+				stdout.String() != tc.json || stderr.Len() != 0 {
+				t.Fatalf("JSON: status=%d stdout=%q stderr=%q", status, &stdout, &stderr)
+			}
+			stdout.Reset()
+			stderr.Reset()
+			status := publish(&stdout, &stderr, report, false)
+			if status != tc.status || status == 0 && (stdout.String() != tc.human || stderr.Len() != 0) ||
+				status != 0 && (stderr.String() != tc.human || stdout.Len() != 0) {
+				t.Fatalf("human: status=%d stdout=%q stderr=%q", status, &stdout, &stderr)
+			}
+			wantCaptures := 0
+			if tc.status == 0 {
+				wantCaptures = 1
+			}
+			if lookups != 1 || captures != wantCaptures {
+				t.Fatalf("lookups=%d captures=%d; want one lookup and %d captures", lookups, captures, wantCaptures)
+			}
+		})
+	}
 }
 
 func TestCheckRejectsMismatchedPinnedNameBeforeProbe(t *testing.T) {

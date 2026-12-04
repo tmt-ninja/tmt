@@ -10,6 +10,7 @@ import (
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/delivery"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/digest"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
 	"github.com/tmt-ninja/tmt/go/internal/clistyle"
 	"github.com/tmt-ninja/tmt/go/internal/core"
@@ -259,6 +260,9 @@ func (app application) checkDirect(ctx context.Context, target string, lines uin
 		return checkEndpointFailure()
 	}
 	pane, err := client.ResolvePane(ctx, claim.pane.Server, target)
+	if errors.Is(err, context.DeadlineExceeded) && !errors.Is(err, process.ErrChildCleanupUnconfirmed) {
+		return bindingFailure("RECONCILIATION_FAILED", "Could not execute tmux operation (ETIMEDOUT).", 1)
+	}
 	if err != nil {
 		return &output.Failure{Code: "PANE_NOT_FOUND", Message: fmt.Sprintf("Pane target '%s' was not found.", target), Status: 3}
 	}
