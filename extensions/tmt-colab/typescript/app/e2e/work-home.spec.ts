@@ -495,3 +495,68 @@ test('the same pinned pages appear in List and Work To-dos even with no open to-
   await expect(home.locator('.work-home-todo')).toHaveCount(0);
   await expect(pins.getByRole('link')).toHaveText(names);
 });
+
+for (const width of [1440, 390])
+  for (const theme of ['light', 'dark'] as const)
+    test(`Work Home pins match List cards at ${width} ${theme} (#7223)`, async ({ page }) => {
+      await page.setViewportSize({ width, height: 900 });
+      await page.emulateMedia({ colorScheme: theme, reducedMotion: 'reduce' });
+      await page.goto('/');
+      await page.evaluate(async () => {
+        const fixture = '/test/page-list-browser.tsx';
+        await (await import(fixture)).mountPageList('work-pinned', '/work/list');
+      });
+
+      const fixture = page.locator('#list-fixture');
+      const pins = fixture.getByRole('list', { name: 'Pinned pages', exact: true });
+      const card = pins.locator('.tmt-page-list-pin').filter({
+        has: page.getByRole('link', { name: 'Review 2', exact: true }),
+      });
+      const measure = async (head: string) => {
+        await expect(pins).toBeVisible();
+        await expect(card).toBeVisible();
+        const style = await card.evaluate((node) => {
+          const paint = getComputedStyle(node);
+          const project = getComputedStyle(node.querySelector('.tmt-page-list-project')!);
+          return {
+            border: paint.borderTop,
+            borderStyle: paint.borderTopStyle,
+            borderWidth: paint.borderTopWidth,
+            radius: paint.borderRadius,
+            font: paint.fontFamily,
+            projectFont: project.fontFamily,
+            projectBorder: project.borderTop,
+          };
+        });
+        const header = await fixture.locator(head).boundingBox();
+        const stack = await pins.boundingBox();
+        expect(header).not.toBeNull();
+        expect(stack).not.toBeNull();
+        return { ...style, headerGap: stack!.y - (header!.y + header!.height) };
+      };
+
+      const projectChip = fixture
+        .locator('.page-list-table')
+        .getByRole('row')
+        .filter({ has: page.getByRole('link', { name: 'Review 2', exact: true }) })
+        .locator('.tmt-page-list-project');
+      await expect(projectChip).toHaveText('blog');
+      const projectFont = await projectChip.evaluate((node) => getComputedStyle(node).fontFamily);
+      const list = await measure('.colab-catalog-head');
+      expect(list).toMatchObject({
+        borderStyle: 'solid',
+        borderWidth: '1px',
+        headerGap: 12,
+        projectFont,
+      });
+      expect(list.radius).not.toBe('0px');
+      if (process.env.COLAB_CAPTURE_DIR)
+        await page.screenshot({ path: capturePath(`list-pins-${width}-${theme}.png`) });
+
+      const menu = await openModuleNavigation(page, fixture);
+      await menu.locator('.tmt-ui-rail-leading a[data-id="work-home"]').click();
+      await expect(fixture.locator('[data-work-home]')).toBeVisible();
+      expect(await measure('.work-home-head')).toEqual(list);
+      if (process.env.COLAB_CAPTURE_DIR)
+        await page.screenshot({ path: capturePath(`work-pins-${width}-${theme}.png`) });
+    });

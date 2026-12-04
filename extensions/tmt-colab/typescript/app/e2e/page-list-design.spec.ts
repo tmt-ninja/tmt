@@ -214,7 +214,7 @@ for (const width of [390, 1440])
         .locator('.tmt-page-list-pin .tmt-page-list-project')
         .first()
         .evaluate((node) => getComputedStyle(node).fontFamily);
-      expect(rowFont).not.toBe(pinFont);
+      expect(pinFont).toBe(rowFont);
       await page.screenshot({ path: await capturePath(`5972-filled-${width}-${theme}.png`) });
       await root.getByRole('checkbox', { name: 'Select Review 2', exact: true }).check();
       await expect(root.getByRole('region', { name: 'Bulk actions' })).toBeVisible();

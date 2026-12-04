@@ -733,9 +733,6 @@
   background: var(--tmt-ui-surface-command);
   color: var(--tmt-ui-color-secondary);
 }
-.tmt-page-list-pin .tmt-page-list-project {
-  font-family: var(--tmt-ui-font-mono);
-}
 .tmt-page-list-project-dot,
 .tmt-page-list-stage-dot {
   flex: none;

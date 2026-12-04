@@ -24,6 +24,9 @@
   align-items: flex-end;
   justify-content: space-between;
 }
+.work-home-body .tmt-page-list-pins {
+  margin-block-start: var(--tmt-ui-space-m);
+}
 .work-home-projects {
   display: flex;
   flex-wrap: wrap;
