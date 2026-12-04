@@ -4129,6 +4129,10 @@ remove or keep (lead final gap review).
   process refusal (`runtime/evidence.rs:117-136,175-188`, `provider_hook_command.rs:969-984`).
   Codex keeps the later foreground/owner-placement filter separate. Ordinary
   hooks, BeforeDigest and shared Codex retain their existing proof modes.
+  Embedded Codex discovery on an active exact ownerless binding now
+  proves the caller before `launch:binding`
+  (`provider_hook_command.rs:969-1017,1178-1208`). Fakes pin quiet pane
+  drift, one read without remembered selection, and caller/deadline precedence.
   Handoff:
   go-1/next-wip, remaining caller, process and continuation diagnostics
   still open. Focused checks only.

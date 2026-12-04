@@ -268,7 +268,10 @@ func readHookCapture(ctx context.Context, store ports.Store, launch *hookCoordin
 func loadHookCapture(ctx context.Context, store ports.Store, launch *hookCoordinates, claim callerClaim,
 	probe core.EndpointProbe,
 ) (claude.StartupCapture, error) {
-	capture, _, _, err := selectHookCapture(ctx, store, launch, claim, probe, false)
+	capture, selection, _, err := selectHookCapture(ctx, store, launch, claim, probe, false)
+	if selection == hookCaptureNoOwner {
+		return claude.StartupCapture{}, err
+	}
 	return capture, err
 }
 
@@ -276,6 +279,7 @@ type hookCaptureSelection uint8
 
 const (
 	hookCaptureNoBinding hookCaptureSelection = iota + 1
+	hookCaptureNoOwner
 	hookCaptureWrongBinding
 	hookCaptureBindingRefusalNeedsCaller
 	hookCaptureInactiveBindingNeedsCaller
@@ -310,7 +314,13 @@ func selectHookCapture(ctx context.Context, store ports.Store, launch *hookCoord
 		proveRefusalCaller := readRemembered && probe.Server.Host == "tmux"
 		wrongBinding := launch != nil && (binding.ID != launch.BindingID || binding.IdentityID != launch.IdentityID)
 		wrongOwner := proveRefusalCaller && launch != nil && (storedOwner == nil || *storedOwner != launch.Owner)
-		if wrongBinding || wrongOwner || launch == nil && storedOwner == nil {
+		missingOwner := launch == nil && storedOwner == nil
+		if missingOwner && !readRemembered {
+			capture = claude.StartupCapture{Identity: *identity, Binding: *binding, Probe: probe}
+			selection = hookCaptureNoOwner
+			return nil
+		}
+		if wrongBinding || wrongOwner || missingOwner {
 			selection = hookCaptureWrongBinding
 			if proveRefusalCaller {
 				capture = claude.StartupCapture{Identity: *identity, Binding: *binding, Probe: probe}

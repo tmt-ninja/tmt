@@ -290,7 +290,7 @@ func (app application) proveClaudeStop(ctx context.Context, root home.Root, stor
 			return claude.StartupCapture{}, core.ProcessIncarnation{}, claudeDigestTmuxCallerRefusal(ctx, claim, probe, runner, reportedPID, "launch:caller")
 		}
 		return claude.StartupCapture{}, core.ProcessIncarnation{}, hookDigestRefusal("launch:caller")
-	case hookCaptureWrongBinding:
+	case hookCaptureWrongBinding, hookCaptureNoOwner:
 		return claude.StartupCapture{}, core.ProcessIncarnation{}, hookDigestRefusal("launch:binding")
 	case hookCaptureBindingRefusalNeedsCaller, hookCaptureInactiveBindingNeedsCaller:
 		binding := &capture.Binding

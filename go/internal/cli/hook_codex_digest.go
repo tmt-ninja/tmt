@@ -206,7 +206,19 @@ func (app application) withCodexDigestLaunch(ctx context.Context, root home.Root
 		return digestCallerStorageRefusal(ctx, err)
 	}
 	observer := runtime.Observer{Process: runner, ReportCallerProbeFailure: true, RequireLiveCaller: true}
-	if selection == hookCaptureNoBinding {
+	var callerRefusal hookDigestRefusal
+	switch selection {
+	case hookCaptureNoBinding:
+		callerRefusal = "launch:caller"
+	case hookCaptureNoOwner:
+		state, pane := core.EvaluateBinding(capture.Identity, &capture.Binding, probe)
+		if state != core.BindingActive || pane == nil || pane.Incarnation == nil || capture.Binding.PaneIncarnation == nil ||
+			*pane.Incarnation != *capture.Binding.PaneIncarnation {
+			return nil
+		}
+		callerRefusal = "launch:binding"
+	}
+	if callerRefusal != "" {
 		for _, pane := range probe.Panes {
 			if pane.ID != claim.pane.PaneID || !claim.matchesEndpoint(probe.Server, &pane) || pane.PID == 0 || pane.PID > math.MaxInt32 {
 				continue
@@ -216,7 +228,7 @@ func (app application) withCodexDigestLaunch(ctx context.Context, root home.Root
 				return digestCallerProcessRefusal(ctx)
 			}
 			if main.Valid() {
-				return hookDigestRefusal("launch:caller")
+				return callerRefusal
 			}
 			return nil
 		}

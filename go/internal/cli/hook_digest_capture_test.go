@@ -1240,7 +1240,7 @@ func TestEmbeddedCodexDigestPreservesCallerSnapshotRefusals(t *testing.T) {
 		pinned, unobserved, rechecking               bool
 		processFailure, expireOnProcess              bool
 		runtimeDrift, expireOnRead, success          bool
-		marked, missingOwner                         bool
+		marked, missingOwner, paneDrift, supplied    bool
 		wantProbes, wantReads, wantUnboundProbes     int
 		refusal                                      hookDigestRefusal
 	}{
@@ -1259,7 +1259,20 @@ func TestEmbeddedCodexDigestPreservesCallerSnapshotRefusals(t *testing.T) {
 			wantUnboundProbes: 2, refusal: "launch:caller"},
 		{name: "unbound marked pane", unboundCaller: "live", marked: true, wantProbes: 1, wantReads: 1,
 			wantUnboundProbes: 2, refusal: "launch:caller"},
-		{name: "bound row without owner stays quiet", missingOwner: true, wantProbes: 1, wantReads: 1},
+		{name: "discovered binding with no owner", missingOwner: true, unboundCaller: "live",
+			wantProbes: 1, wantReads: 1, wantUnboundProbes: 2, refusal: "launch:binding"},
+		{name: "discovered binding with no owner and absent caller", missingOwner: true, unboundCaller: "absent",
+			wantProbes: 1, wantReads: 1, wantUnboundProbes: 1, refusal: "launch:caller:process"},
+		{name: "discovered binding with no owner and nested caller", missingOwner: true, unboundCaller: "nested",
+			wantProbes: 1, wantReads: 1, wantUnboundProbes: 1, refusal: "launch:caller:process"},
+		{name: "discovered binding with no owner and unknown caller", missingOwner: true, unboundCaller: "?",
+			wantProbes: 1, wantReads: 1, wantUnboundProbes: 2, refusal: "launch:caller:process"},
+		{name: "caller deadline precedes missing owner", missingOwner: true, unboundCaller: "absent", expireOnProcess: true,
+			wantProbes: 1, wantReads: 1, wantUnboundProbes: 1, refusal: "launch:deadline"},
+		{name: "ownerless binding with changed pane incarnation stays quiet", missingOwner: true, paneDrift: true,
+			wantProbes: 1, wantReads: 1},
+		{name: "supplied coordinates with missing stored owner stay quiet", missingOwner: true, supplied: true,
+			wantProbes: 1, wantReads: 1},
 		{name: "unbound caller inventory error", unboundCaller: "error", wantProbes: 1, wantReads: 1,
 			wantUnboundProbes: 1, refusal: "launch:caller:process"},
 		{name: "unbound caller nonzero inventory", unboundCaller: "nonzero", wantProbes: 1, wantReads: 1,
@@ -1374,7 +1387,11 @@ func TestEmbeddedCodexDigestPreservesCallerSnapshotRefusals(t *testing.T) {
 						probe.Server.PID++
 					}
 					if !tc.retry || probes > 1 && !tc.expire {
-						probe.Panes = []core.PaneObservation{{ID: ref.PaneID, PID: 44, Incarnation: new(hookStart), Marker: marker}}
+						start := hookStart
+						if tc.paneDrift {
+							start = "ps-v1:Sun Jan 2 00:00:00 2000"
+						}
+						probe.Panes = []core.PaneObservation{{ID: ref.PaneID, PID: 44, Incarnation: &start, Marker: marker}}
 					}
 					return probe, tc.probeErr
 				},
@@ -1435,8 +1452,13 @@ func TestEmbeddedCodexDigestPreservesCallerSnapshotRefusals(t *testing.T) {
 			})
 			var applied *codexHookEvidence
 			before := hookNowMs()
+			var scope *core.HookCaptureLaunch
+			if tc.supplied {
+				binding := store.callerBindingRepo.row
+				scope = &core.HookCaptureLaunch{IdentityID: binding.IdentityID, BindingID: binding.ID, OwnerPID: 46, OwnerStart: hookStart}
+			}
 			prove := func(ctx context.Context) error {
-				return app.withCodexDigestLaunch(ctx, home.Root{}, "session", nil, runner,
+				return app.withCodexDigestLaunch(ctx, home.Root{}, "session", scope, runner,
 					func(_ core.HookCaptureLaunch, evidence codexHookEvidence) error {
 						if !tc.success || applied != nil {
 							t.Fatal("unexpected Digest apply")
@@ -1503,6 +1525,17 @@ func TestEmbeddedCodexDigestPreservesCallerSnapshotRefusals(t *testing.T) {
 				want.observedAt = applied.observedAt
 				if !reflect.DeepEqual(applied, want) {
 					t.Fatalf("Digest evidence = %+v, ordinary preparation = %+v", applied, want)
+				}
+			}
+			if tc.missingOwner && !tc.supplied && !tc.paneDrift && !tc.expireOnProcess {
+				probe := core.EndpointProbe{Server: server}
+				ordinary, err := prepareCodexHook(ctx, store, nil, callerClaim{pane: ref}, probe,
+					codexHookProofFunc(func(core.Binding, runtime.Incarnation, int) (runtime.Incarnation, error) {
+						t.Fatal("ordinary preparation probed an ownerless binding")
+						return runtime.Incarnation{}, nil
+					}), os.Getpid(), codex.LifecycleHook{Session: "session"})
+				if err != nil || ordinary != nil {
+					t.Fatalf("ordinary ownerless preparation = %+v, %v", ordinary, err)
 				}
 			}
 			var stderr bytes.Buffer
