@@ -161,6 +161,12 @@ export class Envelope {
     requireValue(ct.length >= 16);
     return new Envelope(h, ct, binary(value.signature, 64, 64));
   }
+  /** Stored attachments may still bind the exact legacy JSON bytes. */
+  static fromBytesOrJson(raw: Uint8Array): Envelope {
+    return equal(raw.subarray(0, 4), ENVELOPE_MAGIC)
+      ? Envelope.fromBytes(raw)
+      : Envelope.fromJson(raw);
+  }
   /** Binary v2 (#5876): `TCOB`, 2, u16 BE header length, header, signature, ciphertext. */
   static fromBytes(raw: Uint8Array): Envelope {
     requireValue(raw.length <= MAX_ENVELOPE_BYTES && raw.length >= 7);

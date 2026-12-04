@@ -24,7 +24,7 @@ this field order, Unicode encoded as UTF-8 and ordinary JSON string escaping:
   positive decimal revision, namespace `own`). Final references authenticate the
   descriptor hash; a containing envelope is not hashed into its own descriptor.
 - `envelopeHash` is the existing framed Colab envelope hash. `payloadSha256`
-  hashes the exact serialized encrypted envelope bytes, including JSON syntax.
+  hashes the exact serialized encrypted envelope bytes, including the encoding.
   These are distinct commitments. `payloadBytes` is positive decimal text at
   most 12 MiB; `plaintextBytes` is nonnegative decimal text at most 8 MiB.
 - `filename` is nonempty UTF-8, at most 255 bytes, without control characters.
@@ -45,6 +45,14 @@ and resulting plaintext length. Its header remains `kind:asset`, zero sequence
 and zero previous hash. The caller must supply an independently admitted creator
 key, eligible epoch secret and authenticated descriptor/reference; knowing an
 object ID or possessing a server epoch secret establishes none of those.
+
+New browser and native attachments store the binary v2 object envelope described in
+[colab-v1](colab-v1.md#canonical-values-and-cryptographic-suite). The descriptor remains version 1.
+Readers select the binary parser when the bytes begin with `TCOB`, require
+version 2, and otherwise use the strict v1 JSON parser. Existing JSON objects
+and descriptors remain valid as stored. A descriptor's digest and length cover
+its own representation, so transcoding the same signed envelope changes those
+commitments. Older JSON-only clients refuse binary attachments as invalid.
 
 ## Containing projections and manifest
 

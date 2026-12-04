@@ -1,5 +1,5 @@
 import { expect, it, vi } from 'vite-plus/test';
-import { attachment } from '@tmt/colab-client';
+import { attachment, decodeText, digest, Envelope } from '@tmt/colab-client';
 import {
   AttachmentObjectChannel,
   type AttachmentObjectOutcome,
@@ -168,6 +168,14 @@ it('uploads one frozen original in order and binds it to the preallocated messag
     ).size,
   ).toBe(1);
   const d = stored.original.descriptor;
+  const raw = Buffer.concat(parts.map(({ index }) => stored.original.part(index)));
+  expect(decodeText(raw.subarray(0, 4))).toBe('TCOB');
+  expect(raw[4]).toBe(2);
+  expect(Number(d.payloadBytes)).toBe(raw.length);
+  expect(d.payloadSha256).toBe(Buffer.from(await digest(raw)).toString('hex'));
+  const legacy = Envelope.fromBytes(raw).toJson();
+  expect(raw.length / Number(d.plaintextBytes)).toBeLessThan(1.01);
+  expect(legacy.length / Number(d.plaintextBytes)).toBeGreaterThan(1.33);
   expect(d.source).toEqual({ kind: 'message', writerId: device, messageId, messageRevision: '1' });
   expect(d.filename).toBe('notes.bin');
   expect(d.mediaType).toBe('application/octet-stream');
