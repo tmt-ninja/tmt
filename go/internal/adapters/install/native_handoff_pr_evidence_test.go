@@ -410,11 +410,32 @@ func testNativePRLocalSchemaReadOnly(t *testing.T, published, actions, unmatched
 	world := t.TempDir()
 	missingDir := filepath.Join(world, "missing")
 	missing := home.Root{Dir: missingDir, Database: filepath.Join(missingDir, home.DatabaseName)}
-	check := func(t *testing.T, root home.Root, wire []byte, refusal string) {
+	checkSnapshot := func(t *testing.T, root home.Root, wire []byte, refusal string, allowSHMReadMarks bool) {
 		t.Helper()
+		shmPath := root.Database + "-shm"
+		var existingSHM os.FileInfo
+		if allowSHMReadMarks {
+			info, err := os.Lstat(shmPath)
+			if err != nil || !info.Mode().IsRegular() {
+				t.Fatalf("indexed WAL fixture requires an existing regular SHM: %v", err)
+			}
+			existingSHM = info
+		}
 		before := snapshotNativeInspection(t, world)
 		got, err := observeNativePRLocalTransfer(t.Context(), root, wire, 4)
-		if after := snapshotNativeInspection(t, world); !maps.Equal(before, after) {
+		after := snapshotNativeInspection(t, world)
+		if existingSHM != nil {
+			info, err := os.Lstat(shmPath)
+			if err != nil || !os.SameFile(existingSHM, info) || info.Size() != existingSHM.Size() {
+				t.Fatalf("observation replaced or resized the existing SHM: %v", err)
+			}
+			// SQLite's read-only connection can update read marks in
+			// the existing index. Exempt its content only.
+			index := after[shmPath]
+			index.data = before[shmPath].data
+			after[shmPath] = index
+		}
+		if !maps.Equal(before, after) {
 			t.Fatalf("private namespace changed: before=%v after=%v", before, after)
 		}
 		if refusal != "" {
@@ -426,6 +447,10 @@ func testNativePRLocalSchemaReadOnly(t *testing.T, published, actions, unmatched
 		if err != nil || string(got.artifact.files["tmt"]) != "private payload" {
 			t.Fatalf("transfer = %+v, %v", got, err)
 		}
+	}
+	check := func(t *testing.T, root home.Root, wire []byte, refusal string) {
+		t.Helper()
+		checkSnapshot(t, root, wire, refusal, false)
 	}
 	t.Run("missing directory", func(t *testing.T) {
 		check(t, missing, published, errUnknownNativePRSchema.Error())
@@ -461,13 +486,11 @@ func testNativePRLocalSchemaReadOnly(t *testing.T, published, actions, unmatched
 		t.Fatal(err)
 	}
 	const downgrade = "The selected application schema is older than local data; wait for a compatible release."
-	t.Run("future indexed WAL refuses downgrade and preserves SHM", func(t *testing.T) {
-		for _, suffix := range []string{"-wal", "-shm"} {
-			if _, err := os.Stat(current.Database + suffix); err != nil {
-				t.Fatal(err)
-			}
+	t.Run("future indexed WAL refuses downgrade and permits existing SHM read marks", func(t *testing.T) {
+		if _, err := os.Stat(current.Database + "-wal"); err != nil {
+			t.Fatal(err)
 		}
-		check(t, current, published, downgrade)
+		checkSnapshot(t, current, published, downgrade, true)
 	})
 	t.Run("future unindexed WAL refuses downgrade without creating SHM", func(t *testing.T) {
 		unindexedDir := filepath.Join(world, "unindexed")

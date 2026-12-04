@@ -485,54 +485,43 @@ func TestReadApplicationSchemaObservesFutureWALWithoutMigration(t *testing.T) {
 	}
 }
 
-func TestApplicationSchemaObserversDuringWALAdvance(t *testing.T) {
-	for _, test := range []struct {
-		name     string
-		snapshot readOnlySQLiteObserver
-		want     error
-	}{
-		{name: "indexed preview keeps the transaction snapshot", snapshot: withExistingSQLiteReadOnly},
-		{name: "handoff refuses the changed WAL", snapshot: observeApplicationSQLite, want: errInspectionWALChanged},
-	} {
-		t.Run(test.name, func(t *testing.T) {
-			root := testRoot(t)
-			seedCurrentStorage(t, root)
-			db, err := openSQLite(root.Database)
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer db.Close()
-			writer, err := db.Conn(t.Context())
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer writer.Close()
-			execMigrationTest(t, writer, "PRAGMA wal_autocheckpoint=0; PRAGMA user_version=1")
-			for _, suffix := range []string{"-wal", "-shm"} {
-				if _, err := os.Stat(root.Database + suffix); err != nil {
-					t.Fatal(err)
-				}
-			}
+func TestApplicationSchemaSnapshotSurvivesWALAdvance(t *testing.T) {
+	root := testRoot(t)
+	seedCurrentStorage(t, root)
+	db, err := openSQLite(root.Database)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	writer, err := db.Conn(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer writer.Close()
+	execMigrationTest(t, writer, "PRAGMA wal_autocheckpoint=0; PRAGMA user_version=1")
+	for _, suffix := range []string{"-wal", "-shm"} {
+		if _, err := os.Stat(root.Database + suffix); err != nil {
+			t.Fatal(err)
+		}
+	}
 
-			err = withReadOnlyDatabaseUsing(t.Context(), root, "application schema", 100, test.snapshot, func(r records) error {
-				for i := range 2 {
-					got, err := observedApplicationSchema(t.Context(), r.tx)
-					if got != uint32(SchemaVersion) || err != nil {
-						t.Fatalf("read %d: snapshot = %d, %v, want %d", i, got, err, SchemaVersion)
-					}
-					if i == 0 {
-						execMigrationTest(t, writer, "INSERT INTO _migrations VALUES (?, 'future', 'now')", SchemaVersion+1)
-					}
-				}
-				return nil
-			})
-			if !errors.Is(err, test.want) {
-				t.Fatalf("observer error = %v, want %v", err, test.want)
+	err = withReadOnlyDatabase(t.Context(), root, "application schema", 100, func(r records) error {
+		for i := range 2 {
+			got, err := observedApplicationSchema(t.Context(), r.tx)
+			if got != uint32(SchemaVersion) || err != nil {
+				t.Fatalf("read %d: snapshot = %d, %v, want %d", i, got, err, SchemaVersion)
 			}
-			if got, err := ReadApplicationSchema(t.Context(), root); got != uint32(SchemaVersion+1) || err != nil {
-				t.Fatalf("new preview snapshot = %d, %v", got, err)
+			if i == 0 {
+				execMigrationTest(t, writer, "INSERT INTO _migrations VALUES (?, 'future', 'now')", SchemaVersion+1)
 			}
-		})
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("indexed snapshot after a concurrent WAL advance: %v", err)
+	}
+	if got, err := ReadApplicationSchema(t.Context(), root); got != uint32(SchemaVersion+1) || err != nil {
+		t.Fatalf("new preview snapshot = %d, %v", got, err)
 	}
 }
 

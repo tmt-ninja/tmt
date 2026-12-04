@@ -286,18 +286,8 @@ var errUnknownApplicationSchema = errors.New("application schema history is miss
 // without provisioning or migrating it. Future schema versions are evidence
 // for installer admission, never an authorization to open them for runtime use.
 func ReadApplicationSchema(ctx context.Context, root home.Root) (uint32, error) {
-	return readApplicationSchema(ctx, root, withExistingSQLiteReadOnly)
-}
-
-// ReadApplicationSchemaForHandoff observes the lineage without touching the
-// disk shared-memory index, and refuses if the database or journal drifts.
-func ReadApplicationSchemaForHandoff(ctx context.Context, root home.Root) (uint32, error) {
-	return readApplicationSchema(ctx, root, observeApplicationSQLite)
-}
-
-func readApplicationSchema(ctx context.Context, root home.Root, snapshot readOnlySQLiteObserver) (uint32, error) {
 	var version uint32
-	err := withReadOnlyDatabaseUsing(ctx, root, "application schema", 100, snapshot, func(r records) error {
+	err := withReadOnlyDatabase(ctx, root, "application schema", 100, func(r records) error {
 		var err error
 		version, err = observedApplicationSchema(ctx, r.tx)
 		return err

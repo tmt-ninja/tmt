@@ -144,14 +144,6 @@ func withCurrentReadOnlyDatabase(ctx context.Context, root home.Root, use string
 }
 
 func withReadOnlyDatabase(ctx context.Context, root home.Root, use string, waitMs uint64, read func(records) error) error {
-	return withReadOnlyDatabaseUsing(ctx, root, use, waitMs, withExistingSQLiteReadOnly, read)
-}
-
-type readOnlySQLiteObserver func(context.Context, *os.Root, string, uint64, func(*sql.Tx) error) error
-
-func withReadOnlyDatabaseUsing(ctx context.Context, root home.Root, use string, waitMs uint64,
-	snapshot readOnlySQLiteObserver, read func(records) error,
-) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -178,7 +170,7 @@ func withReadOnlyDatabaseUsing(ctx context.Context, root home.Root, use string, 
 	if !file.Mode().IsRegular() {
 		return fmt.Errorf("%s database is not a regular file", use)
 	}
-	return snapshot(ctx, base, database, waitMs, func(tx *sql.Tx) error {
+	return withExistingSQLiteReadOnly(ctx, base, database, waitMs, func(tx *sql.Tx) error {
 		return read(records{ctx: ctx, tx: tx, readOnly: true})
 	})
 }
