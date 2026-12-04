@@ -1289,12 +1289,18 @@ layer takes `shadow-overlay`. Later
 components must use these roles for actual styles, not merely expose unused
 variables. Token/CSS changes require UX and affected shared-head acceptance.
 
-`useUiPortalContainer()` returns the originating island's dedicated descendant
-container. Pass it to the real Radix `Portal.container` and render only after it
-is non-null; never omit the container or fall back to `document.body`. Portals
-then inherit that island's namespace, live theme and nesting without copying
-variables or registering a global popup owner. Missing `UiTheme` throws; server
-rendering has no body portal. Radix owns modal containment and its dismissable-layer stack. Host close admission
+`useUiPortalContainer()` returns the originating island's own container. Inside a
+design stage that is in the stage's portal. Inside a native `dialog` or `[popover]`, which
+the browser draws in its top layer while the rest of the page is inert, it stays in the
+island. Elsewhere it is in the document's one layer host, `body > [data-tmt-ui-layers]`,
+which comes after the product chrome, so a layer paints above chrome that shares its
+z-index, such as the side panel (#7193). The
+container carries the island's `data-tmt-ui` and `data-tmt-theme`, so a portal takes
+that island's namespace and theme without copying variables or registering a global
+popup owner. An island without `theme` takes the document's host tokens there. Pass the
+container to the real Radix `Portal.container` and render only after it is non-null;
+never omit it or render into `document.body` itself. Missing `UiTheme` throws; server
+rendering has no portal container. Radix owns modal containment and its dismissable-layer stack. Host close admission
 is carried by the layer adapters described below. A layer unable to use this container returns to the
 plan rather than introducing a global theme synchronizer.
 

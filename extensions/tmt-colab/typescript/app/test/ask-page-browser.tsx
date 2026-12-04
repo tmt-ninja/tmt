@@ -679,7 +679,8 @@ export async function mount(
                   type: 'mockup',
                   parent: 'root',
                   pos: 'W',
-                  props: { system: 'tmt-gui', markup: '<p>Preview</p>', preset: '390' },
+                  // A desktop stage, scaled down in the column, so it offers its full-size view.
+                  props: { system: 'tmt-gui', markup: '<p>Preview</p>', preset: '1440' },
                 },
       },
     };

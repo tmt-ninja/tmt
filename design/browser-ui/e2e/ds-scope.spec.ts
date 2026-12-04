@@ -336,3 +336,18 @@ test('unmounting a scoped shell releases its open menu and modal state', async (
     })),
   ).toEqual({ overflow: '', inert: 0 });
 });
+
+// A native modal dialog is in the browser's top layer and leaves the rest of the page inert, so a
+// Select inside one lists its options in that dialog, where they can be picked (#7193).
+test('a Select inside a BrowserDialog picks an option', async ({ page }) => {
+  await page.goto(fixture);
+  await page.getByRole('button', { name: 'Open page dialog', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: 'Page dialog', exact: true });
+  const creator = dialog.getByRole('combobox', { name: 'Creator', exact: true });
+  await creator.click();
+  const option = page.getByRole('option', { name: 'gui-4', exact: true });
+  expect(await option.evaluate((node) => !!node.closest('dialog[open]'))).toBe(true);
+  await option.click();
+  await expect(creator).toHaveText('gui-4');
+  await expect(page.getByTestId('picked')).toHaveText('gui-4');
+});

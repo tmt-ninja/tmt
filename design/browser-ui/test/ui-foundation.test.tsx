@@ -69,6 +69,8 @@ it('merges conflicting prefixed classes while preserving variants and unrelated 
     'tmt:p-2 tmt:hover:p-2 tmt-ui-field',
   );
 });
+// Outside a design stage the island's container is mounted in the document's layer host (#7193):
+// until then it offers no portal, and never falls back to the body itself.
 it('does not invent a body portal before its own island container is mounted', () => {
   function PortalConsumer() {
     return <span>{useUiPortalContainer() === null ? 'Waiting for own container' : 'Ready'}</span>;
@@ -80,7 +82,7 @@ it('does not invent a body portal before its own island container is mounted', (
   );
   expect(html).toContain('data-tmt-theme="dark"');
   expect(html).toContain('Waiting for own container');
-  expect(html).toContain('data-tmt-ui-portal=""');
+  expect(html).not.toContain('data-tmt-ui-portal');
   expect(() => renderToStaticMarkup(<PortalConsumer />)).toThrow('originating UiTheme');
 });
 function uiCss(): string {

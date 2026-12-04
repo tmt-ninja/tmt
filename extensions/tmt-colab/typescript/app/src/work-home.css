@@ -493,8 +493,8 @@
   outline: var(--tmt-ui-focus-width) solid var(--tmt-ui-color-focus);
 }
 
-/* The details popover renders inside the row's status cell, which keeps one line; the popover wraps. */
-.work-home .work-status-details {
+/* The row's details popover wraps, whatever the row it opened from keeps on one line. */
+.work-status-details.work-home-status-details {
   max-width: min(360px, calc(100vw - 32px));
   /* A page's section list can be taller than the room beside its row (#6619). */
   max-height: var(--radix-popover-content-available-height);

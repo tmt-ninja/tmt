@@ -149,7 +149,7 @@ function RowStatus({ item, transport }: { item: WorkItem; transport: PageTranspo
             />
           </button>
         </PopoverTrigger>
-        <PopoverContent align="start" className="work-status-details">
+        <PopoverContent align="start" className="work-status-details work-home-status-details">
           {facts === 'reading' ? (
             <p>{t.statusReading}</p>
           ) : (
