@@ -3419,8 +3419,11 @@ remove or keep (lead final gap review).
   Fake transport tests pin token selection, redirect and byte bounds, and
   credential redaction. `TestPublishedNativeHTTPRefusalContract` and
   `TestPublishedNativeHTTPProgressAfterRedirect` pin the published wrapper.
-  Handoff: go-1/cli48c-wip. Next scope the authenticated
-  candidate resolver. Command wiring waits for all admission gates.
+  Slice 5b-1 bounds metadata requests and bytes, preserves the raw
+  responses, and validates the initial official PR head and eligibility
+  epoch. Fake GET tests pin refusal order, complete inventory and time
+  bounds. Handoff: go-1/cli48c-wip. Next scope trusted run and catalog
+  selection. Command wiring waits for all admission gates.
 - [x] `CLI-48d`. Native offline `__native-install` arguments and dispatch.
   The merged entry handles archive/manifest/prefix/channel/product and
   pin/unpin over the verified offline adapters. Trial refuses before opening

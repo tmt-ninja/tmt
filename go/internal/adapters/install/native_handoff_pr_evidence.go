@@ -412,10 +412,8 @@ func (e nativePRActionsEvidence) validateCandidate(transfer nativeHandoffRequest
 	if !lowerHexNativePR(e.HeadSHA, 40) || e.Producer.RunID == 0 {
 		return errors.New("Invalid installed PR source identity.")
 	}
-	epoch := e.Eligibility
-	if epoch.Label != "rc-build" || !positiveNativePR(epoch.LabelID) || !positiveNativePR(epoch.EnabledEventID) ||
-		!positiveNativePR(epoch.EnabledAtMS) || epoch.EnabledAtMS%1000 != 0 {
-		return errors.New("Invalid PR eligibility epoch.")
+	if err := e.Eligibility.validate(); err != nil {
+		return err
 	}
 	candidate := e.Candidate
 	channel := release.NativeChannel("pr" + strconv.FormatUint(uint64(e.PR), 10))
@@ -431,6 +429,14 @@ func (e nativePRActionsEvidence) validateCandidate(transfer nativeHandoffRequest
 		return errors.New("Installed PR provenance does not match its release.")
 	}
 	return candidate.validateCLI(e.PR, e.HeadSHA, e.Producer)
+}
+
+func (epoch nativePREligibility) validate() error {
+	if epoch.Label != "rc-build" || !positiveNativePR(epoch.LabelID) || !positiveNativePR(epoch.EnabledEventID) ||
+		!positiveNativePR(epoch.EnabledAtMS) || epoch.EnabledAtMS%1000 != 0 {
+		return errors.New("Invalid PR eligibility epoch.")
+	}
+	return nil
 }
 
 func (c nativePRCandidate) validateCLI(pr uint32, head string, producer nativePRProducer) error {
