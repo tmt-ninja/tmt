@@ -78,6 +78,12 @@ func Discover(searchPath string) (map[string]string, error) {
 	return found, nil
 }
 
+// ExecFailure is native extension_command.rs's message for an exec that
+// failed: the executable and the io error as std::io::Error displays it.
+func ExecFailure(executable string, err error) string {
+	return fmt.Sprintf("Could not execute extension '%s': %s", executable, sys.NativeFileErrorText(err))
+}
+
 // Execute replaces the current process, leaving the extension in control of
 // stdin, stdout, stderr, the terminal and the process exit status.
 func Execute(executable string, args []string, root home.Root) error {
