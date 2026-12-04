@@ -1181,6 +1181,7 @@ export function mount(
       typed,
       key,
       pasteUrl,
+      setLink,
       pasteStructure,
       check,
       authoring,
@@ -1246,6 +1247,7 @@ export function mount(
           onRowAction={rowAction}
           onColumnAction={columnAction}
           onPasteUrl={pasteUrl}
+          onSetLink={setLink}
           onPasteStructure={pasteStructure}
           onChecked={check}
           authoring={authoring}

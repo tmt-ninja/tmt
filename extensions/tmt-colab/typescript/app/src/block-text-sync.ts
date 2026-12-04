@@ -111,8 +111,10 @@ export class BlockTextSync {
           text: value,
           base,
           overlap: 'both',
-          // A cell has no mark editing here: the serve links the URLs its typing wrote (#7202).
+          // A cell has no mark editing here: the serve converts the inline Markdown its typing wrote
+          // and links the URLs (#7218, #7202), as the command line does.
           autolink: true,
+          markdown: true,
         }
       : { op: 'text', id: this.id, set: value, base, overlap: 'both' };
   }

@@ -526,6 +526,49 @@
       }
     },
     {
+      "name": "strike, underline, colour and highlight, in mark order on a tie (#7218)",
+      "blocks": {
+        "10000000-0000-4000-8000-000000000001": {
+          "type": "paragraph",
+          "parent": "root",
+          "pos": "V",
+          "props": {},
+          "text": {
+            "s": "old new red",
+            "marks": [
+              {
+                "from": 0,
+                "to": 3,
+                "mark": "strike"
+              },
+              {
+                "from": 4,
+                "to": 7,
+                "mark": "underline"
+              },
+              {
+                "from": 4,
+                "to": 7,
+                "mark": "highlight",
+                "value": "yellow"
+              },
+              {
+                "from": 8,
+                "to": 11,
+                "mark": "bold"
+              },
+              {
+                "from": 8,
+                "to": 11,
+                "mark": "color",
+                "value": "red"
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
       "name": "a block mark naming a block on another page",
       "blocks": {
         "10000000-0000-4000-8000-000000000001": {
@@ -4415,7 +4458,138 @@
               {
                 "from": 0,
                 "to": 1,
-                "mark": "underline"
+                "mark": "overline"
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "a colour that is a hex value",
+      "blocks": {
+        "10000000-0000-4000-8000-000000000001": {
+          "type": "paragraph",
+          "parent": "root",
+          "pos": "V",
+          "props": {},
+          "text": {
+            "s": "abc",
+            "marks": [
+              {
+                "from": 0,
+                "to": 1,
+                "mark": "color",
+                "value": "#ff0000"
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "a colour that carries CSS",
+      "blocks": {
+        "10000000-0000-4000-8000-000000000001": {
+          "type": "paragraph",
+          "parent": "root",
+          "pos": "V",
+          "props": {},
+          "text": {
+            "s": "abc",
+            "marks": [
+              {
+                "from": 0,
+                "to": 1,
+                "mark": "color",
+                "value": "red;background:url(x)"
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "a colour outside the palette",
+      "blocks": {
+        "10000000-0000-4000-8000-000000000001": {
+          "type": "paragraph",
+          "parent": "root",
+          "pos": "V",
+          "props": {},
+          "text": {
+            "s": "abc",
+            "marks": [
+              {
+                "from": 0,
+                "to": 1,
+                "mark": "color",
+                "value": "teal"
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "an upper-case palette name",
+      "blocks": {
+        "10000000-0000-4000-8000-000000000001": {
+          "type": "paragraph",
+          "parent": "root",
+          "pos": "V",
+          "props": {},
+          "text": {
+            "s": "abc",
+            "marks": [
+              {
+                "from": 0,
+                "to": 1,
+                "mark": "highlight",
+                "value": "Yellow"
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "a highlight without a value",
+      "blocks": {
+        "10000000-0000-4000-8000-000000000001": {
+          "type": "paragraph",
+          "parent": "root",
+          "pos": "V",
+          "props": {},
+          "text": {
+            "s": "abc",
+            "marks": [
+              {
+                "from": 0,
+                "to": 1,
+                "mark": "highlight"
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "a strike with a value",
+      "blocks": {
+        "10000000-0000-4000-8000-000000000001": {
+          "type": "paragraph",
+          "parent": "root",
+          "pos": "V",
+          "props": {},
+          "text": {
+            "s": "abc",
+            "marks": [
+              {
+                "from": 0,
+                "to": 1,
+                "mark": "strike",
+                "value": "x"
               }
             ]
           }
@@ -29648,6 +29822,596 @@
           "mark": "bold"
         }
       ]
+    }
+  ],
+  "markdownDescription": "Inline Markdown that becomes marks when a writer asks for it (#7218): `**bold**`, `*italic*`, `_italic_`, `~~strike~~`, `` `code` `` (literal content), `[text](url)` when the URL passes the link rule, and the Pandoc span `[text]{.underline .color-<name> .highlight-<name>}` (palette names, each kind once). A delimiter run counts only at its exact length (1 for `*`, `_` and a backtick, 2 for `**` and `~~`) and a closer matches its opener's run; an opener is followed by a non-space and a closer is preceded by one; `_` never opens or closes inside a word; nothing crosses a line feed; a backslash before one of ``\\ * _ ` ~ [ ] { } ( )`` keeps it literal. Only a construct with a character in a `written` span (default: the whole text) converts, and none under a `code` mark. Offsets count scalar values. `expect` is the canonical text after the conversion.",
+  "markdown": [
+    {
+      "name": "bold",
+      "text": "a **b** c",
+      "expect": {
+        "s": "a b c",
+        "marks": [
+          {
+            "from": 2,
+            "to": 3,
+            "mark": "bold"
+          }
+        ]
+      }
+    },
+    {
+      "name": "italic with asterisks",
+      "text": "an *it* word",
+      "expect": {
+        "s": "an it word",
+        "marks": [
+          {
+            "from": 3,
+            "to": 5,
+            "mark": "italic"
+          }
+        ]
+      }
+    },
+    {
+      "name": "italic with underscores",
+      "text": "an _it_ word",
+      "expect": {
+        "s": "an it word",
+        "marks": [
+          {
+            "from": 3,
+            "to": 5,
+            "mark": "italic"
+          }
+        ]
+      }
+    },
+    {
+      "name": "strike",
+      "text": "~~old~~ new",
+      "expect": {
+        "s": "old new",
+        "marks": [
+          {
+            "from": 0,
+            "to": 3,
+            "mark": "strike"
+          }
+        ]
+      }
+    },
+    {
+      "name": "code",
+      "text": "run `tmt colab serve` now",
+      "expect": {
+        "s": "run tmt colab serve now",
+        "marks": [
+          {
+            "from": 4,
+            "to": 19,
+            "mark": "code"
+          }
+        ]
+      }
+    },
+    {
+      "name": "code content stays literal",
+      "text": "`a **b** c`",
+      "expect": {
+        "s": "a **b** c",
+        "marks": [
+          {
+            "from": 0,
+            "to": 9,
+            "mark": "code"
+          }
+        ]
+      }
+    },
+    {
+      "name": "a link",
+      "text": "see [docs](https://example.com/d) now",
+      "expect": {
+        "s": "see docs now",
+        "marks": [
+          {
+            "from": 4,
+            "to": 8,
+            "mark": "link",
+            "value": "https://example.com/d"
+          }
+        ]
+      }
+    },
+    {
+      "name": "a link with balanced parentheses",
+      "text": "[w](https://en.wikipedia.org/wiki/Foo_(bar))",
+      "expect": {
+        "s": "w",
+        "marks": [
+          {
+            "from": 0,
+            "to": 1,
+            "mark": "link",
+            "value": "https://en.wikipedia.org/wiki/Foo_(bar)"
+          }
+        ]
+      }
+    },
+    {
+      "name": "a mailto link",
+      "text": "[mail](mailto:a@b.example)",
+      "expect": {
+        "s": "mail",
+        "marks": [
+          {
+            "from": 0,
+            "to": 4,
+            "mark": "link",
+            "value": "mailto:a@b.example"
+          }
+        ]
+      }
+    },
+    {
+      "name": "a script link stays literal",
+      "text": "[x](javascript:alert(1))",
+      "expect": {
+        "s": "[x](javascript:alert(1))",
+        "marks": []
+      }
+    },
+    {
+      "name": "a relative link stays literal",
+      "text": "[x](/docs)",
+      "expect": {
+        "s": "[x](/docs)",
+        "marks": []
+      }
+    },
+    {
+      "name": "a link with a space stays literal",
+      "text": "[x](https://a.example/a b)",
+      "expect": {
+        "s": "[x](https://a.example/a b)",
+        "marks": []
+      }
+    },
+    {
+      "name": "an underline span",
+      "text": "[new]{.underline} settings",
+      "expect": {
+        "s": "new settings",
+        "marks": [
+          {
+            "from": 0,
+            "to": 3,
+            "mark": "underline"
+          }
+        ]
+      }
+    },
+    {
+      "name": "a colour span",
+      "text": "[offline]{.color-red} agents",
+      "expect": {
+        "s": "offline agents",
+        "marks": [
+          {
+            "from": 0,
+            "to": 7,
+            "mark": "color",
+            "value": "red"
+          }
+        ]
+      }
+    },
+    {
+      "name": "a highlight span",
+      "text": "[update first]{.highlight-yellow}",
+      "expect": {
+        "s": "update first",
+        "marks": [
+          {
+            "from": 0,
+            "to": 12,
+            "mark": "highlight",
+            "value": "yellow"
+          }
+        ]
+      }
+    },
+    {
+      "name": "one span with three classes",
+      "text": "[x]{.underline .color-blue .highlight-pink}",
+      "expect": {
+        "s": "x",
+        "marks": [
+          {
+            "from": 0,
+            "to": 1,
+            "mark": "underline"
+          },
+          {
+            "from": 0,
+            "to": 1,
+            "mark": "color",
+            "value": "blue"
+          },
+          {
+            "from": 0,
+            "to": 1,
+            "mark": "highlight",
+            "value": "pink"
+          }
+        ]
+      }
+    },
+    {
+      "name": "a colour outside the palette stays literal",
+      "text": "[x]{.color-teal}",
+      "expect": {
+        "s": "[x]{.color-teal}",
+        "marks": []
+      }
+    },
+    {
+      "name": "two colours in one span stay literal",
+      "text": "[x]{.color-red .color-blue}",
+      "expect": {
+        "s": "[x]{.color-red .color-blue}",
+        "marks": []
+      }
+    },
+    {
+      "name": "a class without its dot stays literal",
+      "text": "[x]{underline}",
+      "expect": {
+        "s": "[x]{underline}",
+        "marks": []
+      }
+    },
+    {
+      "name": "bold around italic",
+      "text": "**a *b* c**",
+      "expect": {
+        "s": "a b c",
+        "marks": [
+          {
+            "from": 0,
+            "to": 5,
+            "mark": "bold"
+          },
+          {
+            "from": 2,
+            "to": 3,
+            "mark": "italic"
+          }
+        ]
+      }
+    },
+    {
+      "name": "italic around bold",
+      "text": "*a **b** c*",
+      "expect": {
+        "s": "a b c",
+        "marks": [
+          {
+            "from": 0,
+            "to": 5,
+            "mark": "italic"
+          },
+          {
+            "from": 2,
+            "to": 3,
+            "mark": "bold"
+          }
+        ]
+      }
+    },
+    {
+      "name": "bold link text",
+      "text": "[**docs**](https://x.example)",
+      "expect": {
+        "s": "docs",
+        "marks": [
+          {
+            "from": 0,
+            "to": 4,
+            "mark": "bold"
+          },
+          {
+            "from": 0,
+            "to": 4,
+            "mark": "link",
+            "value": "https://x.example"
+          }
+        ]
+      }
+    },
+    {
+      "name": "an underscore inside a word link text",
+      "text": "[my_doc](https://x.example)",
+      "expect": {
+        "s": "my_doc",
+        "marks": [
+          {
+            "from": 0,
+            "to": 6,
+            "mark": "link",
+            "value": "https://x.example"
+          }
+        ]
+      }
+    },
+    {
+      "name": "snake_case stays literal",
+      "text": "use snake_case_name here",
+      "expect": {
+        "s": "use snake_case_name here",
+        "marks": []
+      }
+    },
+    {
+      "name": "__init__ stays literal",
+      "text": "call __init__ first",
+      "expect": {
+        "s": "call __init__ first",
+        "marks": []
+      }
+    },
+    {
+      "name": "an opener before a space stays literal",
+      "text": "a * b * c",
+      "expect": {
+        "s": "a * b * c",
+        "marks": []
+      }
+    },
+    {
+      "name": "a closer after a space stays literal",
+      "text": "*a *",
+      "expect": {
+        "s": "*a *",
+        "marks": []
+      }
+    },
+    {
+      "name": "a run of three stays literal",
+      "text": "***x***",
+      "expect": {
+        "s": "***x***",
+        "marks": []
+      }
+    },
+    {
+      "name": "four asterisks stay literal",
+      "text": "****",
+      "expect": {
+        "s": "****",
+        "marks": []
+      }
+    },
+    {
+      "name": "one tilde stays literal",
+      "text": "~a~",
+      "expect": {
+        "s": "~a~",
+        "marks": []
+      }
+    },
+    {
+      "name": "two backticks stay literal",
+      "text": "``a``",
+      "expect": {
+        "s": "``a``",
+        "marks": []
+      }
+    },
+    {
+      "name": "escapes keep their character",
+      "text": "2 \\* 3 \\* 4",
+      "expect": {
+        "s": "2 * 3 * 4",
+        "marks": []
+      }
+    },
+    {
+      "name": "an escaped asterisk inside bold",
+      "text": "**a\\*b**",
+      "expect": {
+        "s": "a*b",
+        "marks": [
+          {
+            "from": 0,
+            "to": 3,
+            "mark": "bold"
+          }
+        ]
+      }
+    },
+    {
+      "name": "nothing crosses a line feed",
+      "text": "**a\nb**",
+      "expect": {
+        "s": "**a\nb**",
+        "marks": []
+      }
+    },
+    {
+      "name": "each line converts on its own",
+      "text": "**a**\n*b*",
+      "expect": {
+        "s": "a\nb",
+        "marks": [
+          {
+            "from": 0,
+            "to": 1,
+            "mark": "bold"
+          },
+          {
+            "from": 2,
+            "to": 3,
+            "mark": "italic"
+          }
+        ]
+      }
+    },
+    {
+      "name": "offsets count scalar values",
+      "text": "🐈 **貓**",
+      "expect": {
+        "s": "🐈 貓",
+        "marks": [
+          {
+            "from": 2,
+            "to": 3,
+            "mark": "bold"
+          }
+        ]
+      }
+    },
+    {
+      "name": "only what touches a written span converts",
+      "text": "*old* and **new**",
+      "written": [
+        [
+          10,
+          17
+        ]
+      ],
+      "expect": {
+        "s": "*old* and new",
+        "marks": [
+          {
+            "from": 10,
+            "to": 13,
+            "mark": "bold"
+          }
+        ]
+      }
+    },
+    {
+      "name": "delimiters written around kept text convert",
+      "text": "very **important**",
+      "written": [
+        [
+          5,
+          7
+        ],
+        [
+          16,
+          18
+        ]
+      ],
+      "expect": {
+        "s": "very important",
+        "marks": [
+          {
+            "from": 5,
+            "to": 14,
+            "mark": "bold"
+          }
+        ]
+      }
+    },
+    {
+      "name": "literal text an op did not write stays",
+      "text": "a*b*c and x",
+      "written": [
+        [
+          10,
+          11
+        ]
+      ],
+      "expect": {
+        "s": "a*b*c and x",
+        "marks": []
+      }
+    },
+    {
+      "name": "a typed closer converts",
+      "text": "an *it*",
+      "written": [
+        [
+          6,
+          7
+        ]
+      ],
+      "expect": {
+        "s": "an it",
+        "marks": [
+          {
+            "from": 3,
+            "to": 5,
+            "mark": "italic"
+          }
+        ]
+      }
+    },
+    {
+      "name": "code-marked text stays as it is",
+      "text": "run **x**",
+      "marks": [
+        {
+          "from": 4,
+          "to": 9,
+          "mark": "code"
+        }
+      ],
+      "expect": {
+        "s": "run **x**",
+        "marks": [
+          {
+            "from": 4,
+            "to": 9,
+            "mark": "code"
+          }
+        ]
+      }
+    },
+    {
+      "name": "existing marks move with the text",
+      "text": "**a** b",
+      "marks": [
+        {
+          "from": 6,
+          "to": 7,
+          "mark": "italic"
+        }
+      ],
+      "expect": {
+        "s": "a b",
+        "marks": [
+          {
+            "from": 0,
+            "to": 1,
+            "mark": "bold"
+          },
+          {
+            "from": 2,
+            "to": 3,
+            "mark": "italic"
+          }
+        ]
+      }
+    },
+    {
+      "name": "a link URL may hold an asterisk",
+      "text": "[a](https://x.example/*)",
+      "expect": {
+        "s": "a",
+        "marks": [
+          {
+            "from": 0,
+            "to": 1,
+            "mark": "link",
+            "value": "https://x.example/*"
+          }
+        ]
+      }
     }
   ]
 }

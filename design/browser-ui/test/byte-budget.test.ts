@@ -11,11 +11,14 @@ import { gzipSync } from 'node:zlib';
  * the chip height, 23,006 -> 27,134. Switching to B as the default deletes the current palette's
  * blocks and lowers this; pending GUI approval with the Linux CI measurement on its PR. */
 // #7026: semantic radii and ink controls, 27,134 to 27,241 gzip bytes.
-const approvedGzipBytes = 27_241;
+// #7218: the nine text colour and highlight tokens in both themes, with #7226's shell rules on the
+// combined head, 27,241 to 27,300 gzip bytes.
+const approvedGzipBytes = 27_300;
 /** #5794: the editorial layer is its own entry, loaded only by prose surfaces, so it has its own cap.
  * #5821: prose tables scroll under the compact width, 951 -> 999 bytes. Pending GUI approval with the
  * Linux CI measurement on its PR; no headroom. */
-const approvedEditorialGzipBytes = 999;
+// #7218: an exported page's `data-color` and `data-highlight` drawn from their tokens, 999 to 1,190.
+const approvedEditorialGzipBytes = 1_190;
 /** Work home loads its own CSS. #6619's section state marks plus #6613's drag handle, Next line
  * and rank badge, shared with the #6624 display tags, and #6997's continuous progress bar (which
  * replaced #6619's and #6953's segments) measure at most 1,620 gzip bytes on macOS. */

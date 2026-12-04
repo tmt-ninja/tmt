@@ -10,10 +10,10 @@
   "chunks": [
     {
       "name": "base",
-      "path": "assets/colab-runtime-base-3cd928bd05cabf5b.js",
-      "sha256": "3cd928bd05cabf5bd900ca05499a2c380089ff52f79cc0fc372caa94d227d3ff",
-      "length": 303875,
-      "gzip": 81351
+      "path": "assets/colab-runtime-base-a33b2d780c325989.js",
+      "sha256": "a33b2d780c3259894aceb783db82eb836c406aaa2c5e873814ea2d6cb39211df",
+      "length": 305220,
+      "gzip": 81660
     },
     {
       "name": "react",
@@ -38,10 +38,10 @@
     },
     {
       "name": "blocks",
-      "path": "assets/colab-runtime-blocks-020a40fecaeee0e7.js",
-      "sha256": "020a40fecaeee0e7e733100c921b6401055f8fc9f0147ce29b1ac5d445f2ee77",
-      "length": 65370,
-      "gzip": 19123
+      "path": "assets/colab-runtime-blocks-894afbce022efb4b.js",
+      "sha256": "894afbce022efb4b9455644f6dfc913556b4617909674d9bbed64f6bf19f28d0",
+      "length": 65830,
+      "gzip": 19271
     },
     {
       "name": "rich-input",
@@ -73,12 +73,12 @@
   ],
   "theme": {
     "path": "assets/colab-runtime.css",
-    "sha256": "68281da4185ab54978a0041ba4f3a6db96eb9cdd7105f309f344948779cfca2b",
-    "length": 7431
+    "sha256": "3570c79445745988e81ab5d6023909234d810092e282e9e01acecb4a47a872f4",
+    "length": 9827
   },
   "binder": {
     "path": "assets/colab-standalone-binder.js",
-    "sha256": "e8f992d161c1a5f26743801d364fe49744ffb84981ac70ffcef42b3171e3f4f0",
-    "length": 85529
+    "sha256": "f80aa89e62b67bab38052a84a6411a0f08fd88b2a70b9397807522f39aa9fd0f",
+    "length": 90179
   }
 }

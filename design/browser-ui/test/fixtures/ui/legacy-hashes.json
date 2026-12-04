@@ -1,7 +1,7 @@
 {
   "baseline": "a5c85cb407003632dc9a5b3ac51ca2f6d92be355",
   "sha256": {
-    "generated/static.css": "115d0c9143f239e379a7af6d44c39bb862f5896a9f50c45ed766db33edb0ecdf",
+    "generated/static.css": "d4c51c25df0d8bd99164beef8fd2a3dfe4a3b274906e7ae1b7b94df1c5bc7755",
     "src/action.css": "78789d77c05217be17305a9c3d3ba1c16b7b062500d51b7039d8f8a38d5f2594",
     "src/action.tsx": "b9406611c1519fa806ac226f5b1a7665e4c2e0a65d25d36de6692947f5342934",
     "src/chips.css": "7c3a1b3e73c7b2df5b3410f4519e40aec5715a5ba94d366e30ee2f37570f67ac",
@@ -217,6 +217,42 @@
         "seat-6": {
           "dark": "#DCCF6E",
           "light": "#DCCF6E"
+        },
+        "mark-grey": {
+          "light": "#6b6862",
+          "dark": "#a29e97"
+        },
+        "mark-brown": {
+          "light": "#86593d",
+          "dark": "#c39a80"
+        },
+        "mark-orange": {
+          "light": "#9e4a15",
+          "dark": "#e3955f"
+        },
+        "mark-yellow": {
+          "light": "#8a600d",
+          "dark": "#d9a74e"
+        },
+        "mark-green": {
+          "light": "#2a6f48",
+          "dark": "#7fb894"
+        },
+        "mark-blue": {
+          "light": "#2a67b0",
+          "dark": "#79a9e6"
+        },
+        "mark-purple": {
+          "light": "#6a5aa8",
+          "dark": "#a99bd0"
+        },
+        "mark-pink": {
+          "light": "#a8436f",
+          "dark": "#e08aae"
+        },
+        "mark-red": {
+          "light": "#b33a2a",
+          "dark": "#ec8a7a"
         }
       },
       "surface": {
@@ -311,6 +347,42 @@
         "mention-person": {
           "light": "#efedea",
           "dark": "#1f1f1f"
+        },
+        "highlight-grey": {
+          "light": "#ebe9e4",
+          "dark": "#33312d"
+        },
+        "highlight-brown": {
+          "light": "#f2e8df",
+          "dark": "#3a2b22"
+        },
+        "highlight-orange": {
+          "light": "#fae6d6",
+          "dark": "#45301f"
+        },
+        "highlight-yellow": {
+          "light": "#f8edc9",
+          "dark": "#443818"
+        },
+        "highlight-green": {
+          "light": "#e3f0e6",
+          "dark": "#203a29"
+        },
+        "highlight-blue": {
+          "light": "#e2edf9",
+          "dark": "#1d3550"
+        },
+        "highlight-purple": {
+          "light": "#ece8f6",
+          "dark": "#332c4a"
+        },
+        "highlight-pink": {
+          "light": "#f8e4ec",
+          "dark": "#47263a"
+        },
+        "highlight-red": {
+          "light": "#f9e3df",
+          "dark": "#4a2420"
         }
       },
       "metric": {

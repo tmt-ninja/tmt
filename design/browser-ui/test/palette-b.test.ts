@@ -94,5 +94,34 @@ it('keeps body text, status words and visible control marks legible in both them
       contrast(palette.color['on-accent'][theme], palette.color['accent-fill'][theme]),
       `${theme} primary fill`,
     ).toBeGreaterThanOrEqual(4.5);
+    // The text colours and highlights an agent sets on a block's text (#7218): a coloured word
+    // reads on the page, on a card and on its own highlight, and body text reads on every highlight.
+    for (const hue of [
+      'grey',
+      'brown',
+      'orange',
+      'yellow',
+      'green',
+      'blue',
+      'purple',
+      'pink',
+      'red',
+    ]) {
+      const color = palette.color[`mark-${hue}`][theme];
+      const highlight = palette.surface[`highlight-${hue}`][theme];
+      for (const [background, value] of [
+        ['paper', palette.surface.paper[theme]],
+        ['sheet', palette.surface.sheet[theme]],
+        ['its highlight', highlight],
+      ])
+        expect(
+          contrast(color, value),
+          `${theme} ${hue} text on ${background}`,
+        ).toBeGreaterThanOrEqual(4.5);
+      expect(
+        contrast(palette.color.text[theme], highlight),
+        `${theme} text on the ${hue} highlight`,
+      ).toBeGreaterThanOrEqual(4.5);
+    }
   }
 });

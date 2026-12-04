@@ -147,7 +147,11 @@ Hosted owns the serialized own-record sender, never Firebase or content writes.
 
 - `blocks.rs` (the `blocks/` modules) owns a page of blocks (#6004), whose content is the `blocks`
   root instead of HTML: `schema.rs` the closed value and every type's props, `text.rs` rich text
-  and its marks, `pos.rs` the fractional sort keys, `ops.rs` the one batch validator (`apply`: the
+  and its marks (the colour and highlight marks carry palette names, never values; renderers draw them from
+  `browser.color.mark-<name>` and `browser.surface.highlight-<name>`), `markdown.rs` the
+  inline Markdown rule an op with `markdown` applies to the text it writes, Pandoc spans
+  (`[t]{.underline}`, `{.color-<name>}`, `{.highlight-<name>}`) included (#7218; the browser's
+  `block-markdown.ts` mirrors it and both run `blocks-v1.json` `markdown`), `pos.rs` the fractional sort keys, `ops.rs` the one batch validator (`apply`: the
   next value, the receipt and the normalized `Step`s), `merge.rs` the three-way text merge
   (`textMerge` in `@tmt/colab-client` is its one TypeScript copy) and `purge.rs` the tombstone rule
   that `transitions/epoch.rs` applies when it builds a baseline. `page/blocks.rs` is the one entry

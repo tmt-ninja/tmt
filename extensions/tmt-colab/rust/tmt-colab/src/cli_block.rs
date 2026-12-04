@@ -15,7 +15,10 @@ use std::{
 use tmt_cli_style::Example;
 use tmt_colab::{
     Result,
-    blocks::schema::{BLOCK_TYPES, TYPES},
+    blocks::{
+        schema::{BLOCK_TYPES, TYPES},
+        text::{MARKS, is_flag},
+    },
     decoder::Decoder,
     keyring::{Keyring, Layout},
     limits,
@@ -23,7 +26,6 @@ use tmt_colab::{
     store::Store,
 };
 
-const MARKS: [&str; 6] = ["bold", "italic", "code", "link", "agent", "block"];
 const TABLE_ACTIONS: [&str; 7] = [
     "add-row",
     "remove-row",
@@ -62,6 +64,13 @@ fn flag(name: &'static str, help: &'static str) -> Arg {
         .long(name)
         .action(ArgAction::SetTrue)
         .help(help)
+}
+/// Text writes read inline Markdown by default (#7218); this keeps it as typed.
+fn no_markdown() -> Arg {
+    flag(
+        "no-markdown",
+        "Keep Markdown as typed: no **bold**, *italic*, ~~strike~~, `code`, [link](url) or [text]{.class} becomes a mark",
+    )
 }
 fn option(name: &'static str, value: &'static str, help: &'static str) -> Arg {
     Arg::new(name).long(name).value_name(value).help(help)
@@ -169,7 +178,8 @@ pub fn command() -> Command {
         .arg(option("id", "UUID", "The new block's ID (generated when omitted)"))
         .arg(option("props", "JSON", "Props as a JSON object, checked against the type"))
         .arg(option("text", "TEXT", "The text of a block that has text"))
-        .arg(option("text-file", "FILE|-", "Read the text from a file or stdin").conflicts_with("text")),
+        .arg(option("text-file", "FILE|-", "Read the text from a file or stdin").conflicts_with("text"))
+        .arg(no_markdown()),
     )
     .subcommand(
         spec(
@@ -218,8 +228,9 @@ pub fn command() -> Command {
         .arg(option("mark", "MARK", "Set an inline mark on a range").value_parser(MARKS).requires_all(["from", "to"]))
         .arg(option("from", "N", "Range start, in characters").value_parser(clap::value_parser!(u64)))
         .arg(option("to", "N", "Range end, in characters").value_parser(clap::value_parser!(u64)))
-        .arg(option("value", "VALUE", "The mark's value: a link's URL, an agent's name, or a block's ID (PAGE/ID for a block on another page)"))
+        .arg(option("value", "VALUE", "The mark's value: a link's URL, an agent's name, a block's ID (PAGE/ID for a block on another page), or a color or highlight name (grey, brown, orange, yellow, green, blue, purple, pink, red)"))
         .arg(flag("clear", "Remove the mark instead"))
+        .arg(no_markdown())
         .group(
             clap::ArgGroup::new("change")
                 .args(["find", "file", "mark"])
@@ -290,7 +301,8 @@ pub fn command() -> Command {
         .arg(flag("hide-narrow", "Hide the column on a narrow screen"))
         .arg(Arg::new("cell").long("cell").value_name("COLUMN=TEXT").action(ArgAction::Append))
         .arg(option("text", "TEXT", "A cell's new text (set-cell)"))
-        .arg(option("base-file", "FILE", "The cell's text as read, to merge a set-cell from")),
+        .arg(option("base-file", "FILE", "The cell's text as read, to merge a set-cell from"))
+        .arg(no_markdown()),
     )
     .subcommand(
         spec(
@@ -300,7 +312,8 @@ pub fn command() -> Command {
             example!("tmt colab block batch 10000000-0000-4000-8000-000000000001 --file ops.json --json"),
         )
         .arg(page())
-        .arg(option("file", "FILE|-", "The ops").required(true)),
+        .arg(option("file", "FILE|-", "The ops").required(true))
+        .arg(no_markdown()),
     )
 }
 
@@ -363,9 +376,10 @@ fn require_heading(args: &ArgMatches) -> Result<()> {
     }
 }
 
-/// Every op that writes text links the bare URLs it writes (#7202), unless it says `"autolink"`
-/// itself: a block's text, a replace or set, and a table's new or set cells.
-fn autolink_writes(mut ops: Value) -> Value {
+/// Every op that writes text links the bare URLs it writes (#7202) and reads the inline Markdown it
+/// writes (#7218), unless it says `"autolink"` or `"markdown"` itself: a block's text, a replace or
+/// set, and a table's new or set cells. `--no-markdown` turns the Markdown default off.
+fn inline_writes(mut ops: Value, markdown: bool) -> Value {
     for op in ops.as_array_mut().into_iter().flatten() {
         let writes = match (op["op"].as_str(), op["action"].as_str()) {
             (Some("insert"), _) => op.get("text").is_some(),
@@ -374,11 +388,12 @@ fn autolink_writes(mut ops: Value) -> Value {
             (Some("table"), Some("set-cell")) => true,
             _ => false,
         };
-        if let Some(op) = op
-            .as_object_mut()
-            .filter(|op| writes && !op.contains_key("autolink"))
-        {
-            op.insert("autolink".into(), Value::Bool(true));
+        let Some(op) = op.as_object_mut().filter(|_| writes) else {
+            continue;
+        };
+        op.entry("autolink").or_insert(Value::Bool(true));
+        if markdown {
+            op.entry("markdown").or_insert(Value::Bool(true));
         }
     }
     ops
@@ -451,8 +466,7 @@ fn ops_for(verb: &str, args: &ArgMatches) -> Result<Value> {
                 op["base"] = json!(read_input(text_of(args, "base-file").unwrap_or_default())?);
             } else {
                 let mark = text_of(args, "mark").unwrap_or_default();
-                let flag_mark = matches!(mark, "bold" | "italic" | "code");
-                let value = match (flag_mark, args.get_flag("clear")) {
+                let value = match (is_flag(mark), args.get_flag("clear")) {
                     (true, clear) => json!(!clear),
                     (false, true) => Value::Null,
                     (false, false) => json!(text_of(args, "value").ok_or_else(|| {
@@ -936,7 +950,9 @@ pub fn run(root: &Path, args: &ArgMatches) -> Result<()> {
     } else {
         ops_for(verb, args)?
     };
-    let ops = autolink_writes(ops);
+    // Only the verbs that write text offer --no-markdown.
+    let markdown = !matches!(args.try_get_one::<bool>("no-markdown"), Ok(Some(true)));
+    let ops = inline_writes(ops, markdown);
     let (receipt, blocks) = write_blocks(
         root,
         text_of(args, "page").unwrap_or_default(),

@@ -1,13 +1,39 @@
 //! One block's text: characters with the inline marks a `Y.Text` carries as attributes (bold,
-//! italic, code, link, @agent, @block), in the canonical projection `{"s": text, "marks": [...]}`.
+//! italic, code, strike, underline, link, @agent, @block, color, highlight), in the canonical projection `{"s": text, "marks": [...]}`.
 //! Offsets count Unicode scalar values, as in [`super::merge`]. Pure: no Yjs.
 use crate::closed::{Invalid, Result, integer, keys, require, text};
 use serde_json::{Value, json};
 use tmt_colab_model::values;
 
-/// Every mark, in the order that breaks a tie between two ranges that start and end together.
-pub const MARKS: [&str; 6] = ["bold", "italic", "code", "link", "agent", "block"];
-const FLAGS: usize = 3;
+/// Every mark, in the order that breaks a tie between two ranges that start and end together. The
+/// flags come first; the marks #7218 added sit after the older ones of their kind, so a stored
+/// value keeps its canonical order.
+pub const MARKS: [&str; 10] = [
+    "bold",
+    "italic",
+    "code",
+    "strike",
+    "underline",
+    "link",
+    "agent",
+    "block",
+    "color",
+    "highlight",
+];
+const FLAGS: usize = 5;
+const CODE: usize = 2;
+const LINK: usize = 5;
+
+/// The names a `color` or `highlight` mark may carry (#7218). Each is a design token in light and
+/// dark; a page never carries a colour value of its own.
+pub const PALETTE: [&str; 9] = [
+    "grey", "brown", "orange", "yellow", "green", "blue", "purple", "pink", "red",
+];
+
+/// A flag mark (value `true`), as opposed to one that carries a value.
+pub fn is_flag(mark: &str) -> bool {
+    MARKS[..FLAGS].contains(&mark)
+}
 
 fn kind(mark: &str) -> Result<usize> {
     MARKS.iter().position(|m| *m == mark).ok_or(Invalid)
@@ -50,9 +76,10 @@ pub fn file_href(value: &str) -> bool {
     attachment_token(value).is_some() || safe_url(value, &LINK_SCHEMES)
 }
 
-/// The value of a link, agent or block mark; the three flag marks carry none.
+/// The value of a link, agent, block, color or highlight mark; the flag marks carry none.
 pub fn valid_mark_value(mark: &str, value: &str) -> bool {
     match mark {
+        "color" | "highlight" => PALETTE.contains(&value),
         "link" => safe_url(value, &LINK_SCHEMES),
         "agent" => {
             !value.is_empty()
@@ -78,11 +105,11 @@ pub fn valid_text(value: &str, bytes: usize) -> bool {
             .any(|c| c.is_control() && c != '\n' && c != '\t')
 }
 
-/// Per-character marks: three flags and the interned values of the three valued marks (0 = none).
+/// Per-character marks: the flags and the interned values of the valued marks (0 = none).
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 struct Attrs {
     flags: u8,
-    values: [u32; 3],
+    values: [u32; MARKS.len() - FLAGS],
 }
 impl Attrs {
     fn get(self, mark: usize) -> u32 {
@@ -243,8 +270,6 @@ impl RichText {
     /// unmatched `)` or `]`. Each passes the link mark's rule and overlaps no `link` or `code`
     /// mark. Mirrors `autolinks` in `blocks.ts`; `blocks-v1.json` holds the shared cases.
     pub fn autolinks(&self) -> Vec<(usize, usize, String)> {
-        const CODE: usize = 2;
-        const LINK: usize = 3;
         let breaks = |c: char| c.is_control() || c.is_whitespace();
         let chars = &self.chars;
         let mut out = Vec::new();
@@ -295,6 +320,25 @@ impl RichText {
             at = end;
         }
         out
+    }
+
+    /// Convert the inline Markdown that touches the `written` spans ([`super::markdown`], #7218):
+    /// drop its delimiters and escapes and set its marks. The result says what changed, so a
+    /// writer can send the same steps.
+    pub fn markdown(&mut self, written: &[(usize, usize)]) -> Result<super::markdown::Converted> {
+        let coded: Vec<bool> = self
+            .attrs
+            .iter()
+            .map(|attrs| attrs.get(CODE) != 0)
+            .collect();
+        let converted = super::markdown::convert(&self.chars, &|at| coded[at], written);
+        for &(from, to) in converted.removed.iter().rev() {
+            self.splice(from, to, "");
+        }
+        for (from, to, mark, value) in &converted.marks {
+            self.format(*from, *to, mark, Some(value.as_deref().unwrap_or("true")))?;
+        }
+        Ok(converted)
     }
 
     /// Replace `[from, to)` by unmarked text, as the decoder writes an edit: the new characters

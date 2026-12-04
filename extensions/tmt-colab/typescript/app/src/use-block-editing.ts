@@ -19,6 +19,7 @@ import {
   duplicateBlock,
   editQuestion,
   insertBlock,
+  inverseOps,
   joinBlock,
   joinTarget,
   moveBlock,
@@ -37,6 +38,7 @@ import {
 import type { BlockDraftSession } from './block-drafts.js';
 import {
   BlockTextSync,
+  caretThrough,
   type Shown,
   type TableCell,
   TEXT_FLUSH_MS,
@@ -47,12 +49,14 @@ import { indentBlock, indentOf, pasteBlocks, retypeBlock, type TurnInto } from '
 import { PASTE_BLOCKS, pasted, type PastedBlock } from './block-paste.js';
 import type { TextRange } from './block-text-editor.js';
 import { applyOps } from './block-apply.js';
+import { MARKDOWN_CLOSERS, typedMarkdown } from './block-markdown.js';
 import { textMerge } from '@tmt/colab-client';
 import {
   BLOCK_CELL_BYTES,
   BLOCK_TEXT_BYTES,
   RETYPE_TYPES,
   autolinkBefore,
+  isFlag,
   richType,
   validMarkValue,
 } from './blocks.js';
@@ -208,6 +212,13 @@ const FORMAT_KEYS: Readonly<Record<string, 'bold' | 'italic' | 'code'>> = {
   i: 'italic',
   e: 'code',
 };
+/** The mark a format key sets: ⌘/Ctrl+B, I and E, and ⌘/Ctrl+Shift+S for strike (Notion's, #7218). */
+function formatKeyOf(event: KeyboardEvent): 'bold' | 'italic' | 'code' | 'strike' | undefined {
+  if (!(event.metaKey || event.ctrlKey) || event.altKey) return undefined;
+  const key = event.key.toLowerCase();
+  if (event.shiftKey) return key === 's' ? 'strike' : undefined;
+  return FORMAT_KEYS[key];
+}
 
 /** The status line after a delete, with Undo, or a notice about files that were not added. */
 export interface DeleteToast {
@@ -696,7 +707,10 @@ export function useBlockEditing(
       history.current.typing(from, op, freshRun.current);
       freshRun.current = false;
     }
-    return [op, ...typedMarks(op.id, op.base, op.set, from?.marks)];
+    const closed = closedAt.current;
+    closedAt.current = undefined;
+    const plainAt = closed?.id === op.id && closed.text === op.base ? closed.at : undefined;
+    return [op, ...typedMarks(op.id, op.base, op.set, from?.marks, plainAt)];
   }, []);
   const flush = useCallback(() => {
     clearTimeout(timer.current);
@@ -1043,8 +1057,7 @@ export function useBlockEditing(
         void settle().then(() => replayRef.current(step));
         return true;
       }
-      const formatKey =
-        (event.metaKey || event.ctrlKey) && !event.altKey && FORMAT_KEYS[event.key.toLowerCase()];
+      const formatKey = formatKeyOf(event);
       if (formatKey || event.key === 'Enter') return true;
       if (event.altKey || event.metaKey || event.ctrlKey) return false;
       current.typed(text);
@@ -1156,7 +1169,13 @@ export function useBlockEditing(
   /** A format key or a pasted link on `range` of the focused block: the mark goes on, or off when
    * the whole range has it, in one batch with the typing not sent yet. */
   const format = useCallback(
-    async (current: BlockTextSync, range: TextRange, mark: TextMark, value: unknown = true) => {
+    async (
+      current: BlockTextSync,
+      range: TextRange,
+      mark: TextMark,
+      value: unknown = true,
+      toggle = true,
+    ) => {
       clearTimeout(timer.current);
       await inflight.current;
       if (sync.current !== current || range.from >= range.to) return;
@@ -1174,14 +1193,10 @@ export function useBlockEditing(
         if (ops.length) void out(current, ops, undefined, false);
         return;
       }
-      const on = marked(
-        local.marks,
-        range.from,
-        range.to,
-        mark,
-        value === true ? undefined : value,
-      );
-      const valued = mark === 'link' || mark === 'agent' || mark === 'block';
+      const on =
+        toggle &&
+        marked(local.marks, range.from, range.to, mark, value === true ? undefined : value);
+      const valued = !isFlag(mark);
       const op: BlockOp = {
         op: 'text',
         id: current.id,
@@ -1226,6 +1241,93 @@ export function useBlockEditing(
       await out(current, [...ops, op]);
     },
     [out, typedOps],
+  );
+  /** Where a typed Markdown conversion left the caret, in the text it made (#7218): typing right
+   * there starts plain text instead of taking the closed construct's marks. */
+  const closedAt = useRef<{ id: string; text: string; at: number }>(undefined);
+  /** A typed delimiter that closes `**b**`, `*i*`, `_i_`, `` `c` `` or `~~s~~` converts it (#7218).
+   * One op takes the text from the page's to the converted one, as a list conversion does; the
+   * history has the typing as one step and the conversion as the next, so ⌘Z gives the literal
+   * characters back before it takes the typing. */
+  const markdownTyped = useCallback(
+    async (current: BlockTextSync, at: number, typed: string) => {
+      clearTimeout(timer.current);
+      await inflight.current;
+      if (sync.current !== current) return;
+      const block = treeRef.current.get(current.id);
+      const literal = current.text;
+      // Keys typed while an op was on its way (another closer's conversion included) moved the
+      // text: the delimiter is where its place maps to, and the caret is where the person is now.
+      const moved = literal !== typed;
+      const closer = moved ? caretThrough(typed, literal, at) : at;
+      if ([...literal][closer] !== [...typed][at]) {
+        flush();
+        return;
+      }
+      const base = block?.text ?? '';
+      const typing = current.operation(literal, base);
+      const closed = closedAt.current;
+      const plainAt = closed?.id === current.id && closed.text === base ? closed.at : undefined;
+      let before: BlockRecord | undefined;
+      try {
+        [before] = applyOps(block ? [block] : [], [
+          typing,
+          ...typedMarks(current.id, base, literal, block?.marks, plainAt),
+        ]);
+      } catch {
+        before = undefined;
+      }
+      // Code text, or a page that moved under the typing, keeps the typing only.
+      const converted =
+        block && before?.text === literal
+          ? typedMarkdown(literal, before.marks ?? [], closer, moved ? caret.current : closer + 1)
+          : undefined;
+      if (!block || !before || !converted || typing.op !== 'text' || !('set' in typing)) {
+        flush();
+        return;
+      }
+      const formats = converted.added.map((mark): BlockOp => ({
+        op: 'text',
+        id: current.id,
+        format: { from: mark.from, to: mark.to, mark: mark.mark, value: mark.value ?? true },
+      }));
+      if (literal !== base) {
+        history.current.typing(block, typing, freshRun.current);
+        freshRun.current = false;
+      }
+      // The marks stay on text the conversion keeps, so undo clears them before the literal
+      // characters come back; a format beside a whole-text set would otherwise leave with it.
+      const conversion = current.operation(converted.s, literal);
+      const tree = new BlockTree([before]);
+      history.current.record(
+        tree,
+        [conversion, ...formats],
+        [
+          ...formats.flatMap((op) =>
+            op.op === 'text' && 'format' in op
+              ? [
+                  {
+                    ...op,
+                    format: { ...op.format, value: isFlag(op.format.mark) ? false : null },
+                  } as BlockOp,
+                ]
+              : [],
+          ),
+          ...inverseOps(tree, [conversion]),
+        ],
+      );
+      current.typed(converted.s);
+      const ops = [...typedOps(current, false), ...formats];
+      closedAt.current = { id: current.id, text: converted.s, at: converted.caret };
+      showRef.current(current, {
+        text: converted.s,
+        caret: converted.caret,
+        from: literal,
+        dropped: false,
+      });
+      await out(current, ops);
+    },
+    [flush, out, typedOps],
   );
   /** Tab or Shift+Tab in a list item or to-do: its indent moves, with the typing not sent yet. */
   const indent = useCallback(
@@ -1299,6 +1401,21 @@ export function useBlockEditing(
         return false;
       current.typed(text);
       void format(current, range, 'link', url);
+      return true;
+    },
+    [format],
+  );
+
+  /** The link popover's Apply (a URL) or Remove link (`null`) on a range of the focused block
+   * (#7218): one `link` format, nothing when the text moved since ⌘K opened it. */
+  const setLink = useCallback(
+    (id: string, url: string | null, text: string, range: TextRange): boolean => {
+      const current = sync.current;
+      const block = treeRef.current.get(id);
+      if (current?.id !== id || !block || !richType(block.type) || current.text !== text)
+        return false;
+      if (url !== null && !validMarkValue('link', url)) return false;
+      void format(current, range, 'link', url, false);
       return true;
     },
     [format],
@@ -1673,10 +1790,7 @@ export function useBlockEditing(
         void settle().then(() => replayRef.current(step));
         return true;
       }
-      const formatKey =
-        (event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey
-          ? FORMAT_KEYS[event.key.toLowerCase()]
-          : undefined;
+      const formatKey = formatKeyOf(event);
       if (current?.id === id && block && formatKey && richType(block.type)) {
         current.typed(text);
         if (range.from < range.to) void format(current, range, formatKey);
@@ -1785,6 +1899,22 @@ export function useBlockEditing(
       }
       if (
         collapsed &&
+        MARKDOWN_CLOSERS.has(event.key) &&
+        richType(block.type) &&
+        !menu &&
+        !mention
+      ) {
+        const chars = [...text];
+        const typed = [...chars.slice(0, at), event.key, ...chars.slice(at)].join('');
+        if (byteLength(typed) <= BLOCK_TEXT_BYTES && typedMarkdown(typed, [], at)) {
+          current.typed(typed);
+          showRef.current(current, { text: typed, caret: at + 1, from: text, dropped: false });
+          void markdownTyped(current, at, typed);
+          return true;
+        }
+      }
+      if (
+        collapsed &&
         !event.shiftKey &&
         text === '' &&
         (block.type === 'list' || block.type === 'todo') &&
@@ -1819,6 +1949,7 @@ export function useBlockEditing(
       indent,
       convertList,
       linkTyped,
+      markdownTyped,
       mentionRows,
       pickMention,
       closePage,
@@ -2283,6 +2414,7 @@ export function useBlockEditing(
     rowAction,
     columnAction,
     pasteUrl,
+    setLink,
     pasteStructure,
     textFits: (value: string) => {
       const current = sync.current;

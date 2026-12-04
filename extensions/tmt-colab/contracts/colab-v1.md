@@ -3362,10 +3362,16 @@ its source, `<figure data-diagram>` with the title as `<figcaption>`, the source
 class="language-mermaid">` and the sentence "Open this page in Colab to see the diagram drawn.". A
 drawing depends on the browser and the theme, and the export is the same bytes from every renderer.
 
-Rich text carries the marks `bold`, `italic` and `code` (value `true`), `link` (an `http://`,
-`https://` or `mailto:` target of at most 2048 bytes without whitespace), `agent` (a label of at most
-128 bytes without whitespace) and `block` (a block ID on this page, or `<pageId>/<blockId>` for a block on
-another page, both generated IDs), as `Y.Text` attributes and nothing else. Plain
+Rich text carries the marks `bold`, `italic`, `code`, `strike` and `underline` (value `true`), `link`
+(an `http://`, `https://` or `mailto:` target of at most 2048 bytes without whitespace), `agent` (a
+label of at most 128 bytes without whitespace), `block` (a block ID on this page, or
+`<pageId>/<blockId>` for a block on another page, both generated IDs), and `color` and `highlight`
+(#7218), each one of the palette names `grey`, `brown`, `orange`, `yellow`, `green`, `blue`, `purple`,
+`pink` and `red`, as `Y.Text` attributes and nothing else. A page never carries a colour value of its
+own: a renderer draws a name from its design token (`browser.color.mark-<name>` for text,
+`browser.surface.highlight-<name>` for a highlight) in the viewer's theme, and any other value (a hex or
+CSS colour, another name, another case) is refused with the whole batch. An older binary refuses a page
+that carries the four newer marks. Plain
 text (`code`, `question`) carries no marks. Text holds no control character but line feed and tab.
 A table row is a `row` block whose cells are rich text.
 
@@ -3389,6 +3395,29 @@ links each such URL that overlaps the text it wrote, with `format` steps in the 
 line sets it on every op that writes text unless the op says otherwise. The browser links a URL when a
 space or Enter is typed right after it (the link is its own undo step) and the URLs in pasted text.
 Stored text is not rewritten: an older bare URL is linked when an edit writes it again.
+
+Inline Markdown (#7218) turns the Markdown a writer types into marks when its text is written:
+`**bold**`, `*italic*` and `_italic_`, `~~strike~~`, `` `code` `` (its content literal) and
+`[text](url)` when the URL passes the link mark's rule. Pandoc's bracketed span covers the marks
+Markdown lacks: `[text]{.underline}`, `[text]{.color-<name>}` and `[text]{.highlight-<name>}`, with a
+palette name, combinable as `[text]{.underline .color-red}`, each kind at most once; any other class
+leaves the span literal. A delimiter run counts only at its exact length (one `*`, `_` or backtick, two
+`*` or `~`) and a closer matches its opener's run. An opener is followed by a non-space and a closer is
+preceded by one, `_` never opens or closes inside a word (`snake_case`, `__init__` stay literal),
+content nests (`**a *b* c**`) and nothing crosses a line feed. A backslash before one of ``\ * _ ` ~ [ ]
+{ } ( )`` keeps that character literal and is removed. Only a construct with a character in the text
+the op wrote converts, and none with a character under a `code` mark, so literal asterisks in older
+text stay. Its delimiters and escape backslashes are removed and its marks set, in scalar offsets.
+`RichText::markdown` (`blocks/markdown.rs`) and `inlineMarkdown` (`block-markdown.ts`) implement it,
+and `blocks-v1.json` (`markdown`) holds the shared cases. An op with `markdown: true` converts after
+the merge, with `splice` steps that remove the delimiters (last first) and then `format` steps, in the
+same batch; autolinking then runs on the written text where the conversion moved it. The command line
+sets `markdown` on every op that writes text unless the op says otherwise (`--no-markdown`,
+`"markdown": false`). The browser converts a construct when its closing delimiter is typed (the
+conversion is its own undo step), the inline Markdown in pasted plain text (a pasted Markdown list keeps its own parser's bold, italic, code and links, and strike and spans in its items stay as typed), and a table cell's typing;
+nothing converts in a plain block. A rendering (`blocks::html`, `renderBlocks`) writes `<s>`, `<u>`,
+`<span data-color="<name>">` and `<mark data-highlight="<name>">`, and Colab's editorial layer draws
+the names from the tokens.
 
 #### Limits
 
@@ -3442,15 +3471,15 @@ doubt. Without `appliedThrough` (an older serve) the tab waits for the reply's
 revision as before. A batch that has not completed after 2 s, or waits behind one that has not, says
 so in the page's status line until it does.
 
-| Op                  | Shape                                                                                                                                                                                                                        |
-| ------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `insert`            | `{id, type, parent?, after?, props?, text?, autolink?}`; `parent` defaults to `root`; `after` absent = last, `null` = first, else a child of `parent`; `row` is never insertable                                             |
-| `move`              | `{id, parent, after?}`: the subtree moves; the last move wins                                                                                                                                                                |
-| `props`             | `{id, set?: {key: value}, unset?: [key]}`: per key, checked against the type's schema                                                                                                                                        |
-| `text`              | `{id, cell?, autolink?}` with one of `replace: {find, with}` (`find` must occur exactly once), `set` with `base` and optional `overlap` ([merge](#block-text-merge)), or `format: {from, to, mark, value}`                   |
-| `delete`, `restore` | `{id}`; both are idempotent                                                                                                                                                                                                  |
-| `retype`            | `{id, type, props?, level?}`: a live block turns into another [retype type](#retype-6742) in place; `props` is the new type's complete props, else the shared ones stay and `level` sets a heading's                         |
-| `table`             | `{id, action}` with `add-row`, `remove-row`, `set-cell` (`row`, `column`, `text`, optional `base` and `overlap`), `add-column`, `rename-column`, `move-column` or `remove-column`; `add-row` and `set-cell` take `autolink?` |
+| Op                  | Shape                                                                                                                                                                                                                                        |
+| ------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `insert`            | `{id, type, parent?, after?, props?, text?, autolink?, markdown?}`; `parent` defaults to `root`; `after` absent = last, `null` = first, else a child of `parent`; `row` is never insertable                                                  |
+| `move`              | `{id, parent, after?}`: the subtree moves; the last move wins                                                                                                                                                                                |
+| `props`             | `{id, set?: {key: value}, unset?: [key]}`: per key, checked against the type's schema                                                                                                                                                        |
+| `text`              | `{id, cell?, autolink?, markdown?}` with one of `replace: {find, with}` (`find` must occur exactly once), `set` with `base` and optional `overlap` ([merge](#block-text-merge)), or `format: {from, to, mark, value}`                        |
+| `delete`, `restore` | `{id}`; both are idempotent                                                                                                                                                                                                                  |
+| `retype`            | `{id, type, props?, level?}`: a live block turns into another [retype type](#retype-6742) in place; `props` is the new type's complete props, else the shared ones stay and `level` sets a heading's                                         |
+| `table`             | `{id, action}` with `add-row`, `remove-row`, `set-cell` (`row`, `column`, `text`, optional `base` and `overlap`), `add-column`, `rename-column`, `move-column` or `remove-column`; `add-row` and `set-cell` take `autolink?` and `markdown?` |
 
 The receipt lists `ops` (`{op, id}` for each op) and `droppedHunks` (`{id, from, to, text}`; empty when
 nothing overlapped). A batch with an attachment change also lists `attachments` (`{set, remove}`,

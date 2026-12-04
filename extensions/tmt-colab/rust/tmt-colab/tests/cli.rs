@@ -10771,6 +10771,137 @@ fn block_writes_link_the_bare_urls_they_write() {
 }
 
 #[test]
+fn block_writes_store_the_inline_markdown_they_write_as_marks() {
+    let pilot = Pilot::new(None);
+    let created = pilot.call(&["page", "create", "--title", "Markdown", "--json"]);
+    let page = created["pageId"].as_str().unwrap();
+    let text =
+        |block: &str| pilot.call(&["block", "get", page, block, "--json"])["block"]["text"].clone();
+    let mark = |from: u64, to: u64, name: &str| json!({"from": from, "to": to, "mark": name});
+    let valued = |from: u64, to: u64, name: &str, value: &str| json!({"from": from, "to": to, "mark": name, "value": value});
+    let inserted = pilot.call(&[
+        "block",
+        "insert",
+        page,
+        "--type",
+        "paragraph",
+        "--text",
+        "Ship **Friday**; [check first]{.highlight-yellow} and [offline]{.color-red} agents wait.",
+        "--json",
+    ]);
+    let block = inserted["blockIds"][0].as_str().unwrap();
+    assert_eq!(
+        text(block),
+        json!({"s": "Ship Friday; check first and offline agents wait.", "marks": [
+            mark(5, 11, "bold"),
+            valued(13, 24, "highlight", "yellow"),
+            valued(29, 36, "color", "red"),
+        ]})
+    );
+    // A replace converts only what it writes, and --no-markdown keeps it as typed.
+    pilot.call(&[
+        "block",
+        "text",
+        page,
+        block,
+        "--find",
+        "wait",
+        "--replace",
+        "~~wait~~",
+        "--json",
+    ]);
+    pilot.call(&[
+        "block",
+        "text",
+        page,
+        block,
+        "--find",
+        "Ship",
+        "--replace",
+        "*Ship*",
+        "--no-markdown",
+        "--json",
+    ]);
+    assert_eq!(
+        text(block)["s"],
+        json!("*Ship* Friday; check first and offline agents wait.")
+    );
+    assert_eq!(
+        text(block)["marks"].as_array().unwrap().last().unwrap(),
+        &mark(46, 50, "strike")
+    );
+    // The range form sets the marks Markdown has no syntax for.
+    pilot.call(&[
+        "block",
+        "text",
+        page,
+        block,
+        "--mark",
+        "underline",
+        "--from",
+        "0",
+        "--to",
+        "6",
+        "--json",
+    ]);
+    pilot.call(&[
+        "block",
+        "text",
+        page,
+        block,
+        "--mark",
+        "highlight",
+        "--value",
+        "green",
+        "--from",
+        "0",
+        "--to",
+        "6",
+        "--json",
+    ]);
+    assert_eq!(
+        text(block)["marks"].as_array().unwrap()[..2],
+        [mark(0, 6, "underline"), valued(0, 6, "highlight", "green")]
+    );
+    failure(
+        &pilot,
+        &[
+            "block", "text", page, block, "--mark", "color", "--value", "#ff0000", "--from", "0",
+            "--to", "6", "--json",
+        ],
+        "COLAB_INPUT_INVALID",
+    );
+    // A batch op says "markdown": false to keep its text as typed.
+    let file = pilot.root.join("ops.json");
+    let ids = [
+        "10000000-0000-4000-8000-000000000081",
+        "10000000-0000-4000-8000-000000000082",
+    ];
+    fs::write(
+        &file,
+        json!([
+            {"op": "insert", "id": ids[0], "type": "todo", "text": "Run `tmt colab serve`"},
+            {"op": "insert", "id": ids[1], "type": "paragraph", "text": "a **b**", "markdown": false},
+        ])
+        .to_string(),
+    )
+    .unwrap();
+    pilot.call(&[
+        "block",
+        "batch",
+        page,
+        "--file",
+        file.to_str().unwrap(),
+        "--json",
+    ]);
+    assert_eq!(
+        text(ids[0]),
+        json!({"s": "Run tmt colab serve", "marks": [mark(4, 19, "code")]})
+    );
+    assert_eq!(text(ids[1]), json!({"s": "a **b**", "marks": []}));
+}
+
+#[test]
 fn paragraph_list_marker_hints_match_block_writes_and_page_check() {
     let pilot = Pilot::new(None);
     let created = pilot.call(&["page", "create", "--title", "Lists", "--json"]);

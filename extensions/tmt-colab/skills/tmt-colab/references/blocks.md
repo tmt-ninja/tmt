@@ -55,11 +55,30 @@ tmt colab block batch PAGE --file ops.json --json                      # many op
 Every command is a granular edit that merges with what others change at the same time, so none needs
 a revision. A batch refused because the page moved before its commit is prepared again, up to 3 more
 times; `COLAB_STALE_BASE` after the last attempt means the page kept moving, so run it again. Block IDs are generated; `--id` picks one.
-Nothing goes in a block's text as HTML: marks are separate (`block text ... --mark bold --from 0 --to 5`;
-`--value` for `link`, `agent` and `block`, `--clear` to remove). A `block` value is a block ID on
-this page, or `PAGE/ID` for a block on another page. A bare `https://` or `http://` URL you write
-(insert, replace, set, a table cell, each batch op) becomes a link by itself, without its trailing
-punctuation; a batch op with `"autolink": false` keeps it plain, and `--mark link --clear` unlinks one.
+Nothing goes in a block's text as HTML. Write inline Markdown instead: every command that writes text
+(insert, replace, set, a table cell, each batch op) turns it into marks and removes the delimiters.
+
+| Write                                        | Mark                             |
+| -------------------------------------------- | -------------------------------- |
+| `**bold**`, `*italic*` or `_italic_`         | `bold`, `italic`                 |
+| `~~gone~~`, `` `code` `` (content literal)   | `strike`, `code`                 |
+| `[text](https://…)`                          | `link`                           |
+| `[text]{.underline}`                         | `underline`                      |
+| `[text]{.color-red}`, `[text]{.highlight-yellow}` | `color`, `highlight`        |
+
+Classes combine in one span: `[Blocked]{.color-red .highlight-red}`. Colours are names only:
+`grey`, `brown`, `orange`, `yellow`, `green`, `blue`, `purple`, `pink`, `red`; a hex or CSS value is
+refused, and an unknown class leaves the span as typed. A construct stays on one line, an opener is
+followed by a non-space and a closer is preceded by one, and `_` inside a word stays literal
+(`snake_case`). Put a backslash before one of ``\ * _ ` ~ [ ] { } ( )`` to keep it literal. Only what the command
+writes converts: older text keeps its asterisks. `--no-markdown` (or `"markdown": false` on a batch
+op) writes text exactly as given, and a `code` block never converts.
+
+The range form sets or clears one mark on existing text: `block text ... --mark bold --from 0 --to 5`
+(offsets in characters; `--value` for `link`, `agent`, `block`, `color` and `highlight`; `--clear` to
+remove). A `block` value is a block ID on this page, or `PAGE/ID` for a block on another page. A
+bare `https://` or `http://` URL you write becomes a link by itself, without its trailing punctuation;
+a batch op with `"autolink": false` keeps it plain, and `--mark link --clear` unlinks one.
 
 URLs: a link mark and a file's `href` take `https://`, `http://` or `mailto:`, an image's `src` takes
 `https://` only; a file's `href` and an image's `src` also take `colab-attachment:TOKEN` (8 hex

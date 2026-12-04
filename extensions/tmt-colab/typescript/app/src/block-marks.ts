@@ -1,6 +1,7 @@
 import { textMerge } from '@tmt/colab-client';
 import type { BlockOp, TextMark } from './block-model.js';
 import { autolinks, type Mark, richFromRuns } from './blocks.js';
+import { inlineMarkdown, moved } from './block-markdown.js';
 
 /** One character's marks: a flag mark as `true`, a valued mark as its value. */
 type CharMarks = Partial<Record<TextMark, unknown>>;
@@ -28,26 +29,39 @@ export function marksThrough(before: string, after: string, marks: readonly Mark
   return canonical(after, chars);
 }
 
-/** `marks` through an edit that autolinks (#7202), as the serve's `autolink`: the marks kept, plus a
- * link on each bare URL that overlaps text the edit wrote, where each hunk's text lands after the
- * hunks before it. */
-export function autolinkedThrough(
+/** A whole-text edit from `before` to `after` as the serve applies one that asks for `markdown`
+ * and `autolink` (#7218, #7202): the marks kept through the edit, then the inline Markdown that
+ * touches the written text converted, then the bare URLs it wrote linked. Returns the text, which
+ * loses the delimiters it converted, with its marks. */
+export function inlinedThrough(
   before: string,
   after: string,
   marks: readonly Mark[] = [],
-): Mark[] {
+  ask: { markdown?: boolean; autolink?: boolean },
+): { text: string; marks: Mark[] } {
   let out = marksThrough(before, after, marks);
-  const written: [number, number][] = [];
-  let moved = 0;
+  let text = after;
+  let written: [number, number][] = [];
+  let shift = 0;
   for (const hunk of textMerge.hunks([...before], [...after])) {
     const length = Array.from(hunk.text).length;
-    written.push([hunk.from + moved, hunk.from + moved + length]);
-    moved += length - (hunk.to - hunk.from);
+    written.push([hunk.from + shift, hunk.from + shift + length]);
+    shift += length - (hunk.to - hunk.from);
   }
-  for (const link of autolinks(after, out))
-    if (written.some(([from, to]) => from < to && link.from < to && link.to > from))
-      out = formatMarks(after, out, { ...link, mark: 'link' });
-  return out;
+  if (ask.markdown) {
+    const converted = inlineMarkdown(text, out, written);
+    text = converted.s;
+    out = converted.marks;
+    written = written.map(([from, to]) => [
+      moved(converted.converted, from),
+      moved(converted.converted, to),
+    ]);
+  }
+  if (ask.autolink)
+    for (const link of autolinks(text, out))
+      if (written.some(([from, to]) => from < to && link.from < to && link.to > from))
+        out = formatMarks(text, out, { ...link, mark: 'link' });
+  return { text, marks: out };
 }
 
 /** `mark` set on scalar `from..to` (`value` `false` or `null` clears it), as a `format` op applies:
@@ -91,13 +105,16 @@ export function marked(
  * The `format` ops that give typed characters the marks of the text they were typed into, as the
  * editor draws them (Lexical types into the text node at the caret): an insertion takes the marks
  * of the character before it (the first one at the start), a replacement those of the first
- * character it replaced. Offsets are in `after`, the text the op beside them sets.
+ * character it replaced. An insertion at `plainAt` (in `before`), where a typed Markdown
+ * conversion closed a construct (#7218), takes none. Offsets are in `after`, the text the op beside
+ * them sets.
  */
 export function typedMarks(
   id: string,
   before: string,
   after: string,
   marks: readonly Mark[] = [],
+  plainAt?: number,
 ): BlockOp[] {
   if (!marks.length) return [];
   const chars = perChar(before, marks);
@@ -107,7 +124,7 @@ export function typedMarks(
     const added = [...hunk.text].length;
     const from = hunk.from + shift;
     shift += added - (hunk.to - hunk.from);
-    if (!added) continue;
+    if (!added || (hunk.from === hunk.to && hunk.from === plainAt)) continue;
     const source = chars[hunk.to > hunk.from ? hunk.from : Math.max(0, hunk.from - 1)] ?? {};
     for (const [mark, value] of Object.entries(source) as [TextMark, unknown][])
       ops.push({ op: 'text', id, format: { from, to: from + added, mark, value } });

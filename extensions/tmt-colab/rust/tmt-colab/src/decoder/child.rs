@@ -890,7 +890,7 @@ mod blocks_doc {
     use crate::blocks::{
         ops::Step,
         schema::ROW,
-        text::{MARKS, RichText},
+        text::{MARKS, RichText, is_flag},
     };
     use serde_json::{Map as JsonMap, Value};
     use std::{collections::HashMap, sync::Arc};
@@ -922,9 +922,10 @@ mod blocks_doc {
             };
             let mut marks = Vec::new();
             for (name, value) in chunk.attributes.iter().flat_map(|a| a.iter()) {
-                marks.push(match (name.as_ref(), value) {
-                    ("bold" | "italic" | "code", Any::Bool(true)) => (name.to_string(), None),
-                    ("link" | "agent" | "block", Any::String(v)) => {
+                let known = MARKS.contains(&name.as_ref());
+                marks.push(match value {
+                    Any::Bool(true) if known && is_flag(name) => (name.to_string(), None),
+                    Any::String(v) if known && !is_flag(name) => {
                         (name.to_string(), Some(v.to_string()))
                     }
                     _ => return Err(DecodeFault::Rejected),
@@ -1183,10 +1184,10 @@ mod blocks_doc {
                     let target = text_ref(txn, blocks, id, column.as_deref())?;
                     let current = target.get_string(txn);
                     let (start, end) = (bytes_at(&current, *from)?, bytes_at(&current, *to)?);
-                    let set = match (mark.as_str(), value) {
-                        ("bold" | "italic" | "code", Some(_)) => Any::Bool(true),
-                        (_, Some(v)) => Any::String(v.as_str().into()),
-                        (_, None) => Any::Null,
+                    let set = match value {
+                        Some(_) if is_flag(mark) => Any::Bool(true),
+                        Some(v) => Any::String(v.as_str().into()),
+                        None => Any::Null,
                     };
                     let mut attrs = Attrs::new();
                     attrs.insert(Arc::from(mark.as_str()), set);

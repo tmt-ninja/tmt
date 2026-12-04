@@ -302,6 +302,7 @@ export function LiveStructuredPage({
     rowAction,
     columnAction,
     pasteUrl,
+    setLink,
     pasteStructure,
     textFits,
     onFull,
@@ -523,6 +524,7 @@ export function LiveStructuredPage({
       onRowAction={rowAction}
       onColumnAction={columnAction}
       onPasteUrl={pasteUrl}
+      onSetLink={setLink}
       textFits={textFits}
       onFull={onFull}
       onPasteStructure={pasteStructure}

@@ -97,6 +97,24 @@ button:not(.tmt-ui-action):not(.tmt-ui-toggle):not(.tmt-ui-command-copy):not(
   z-index: 20;
   padding-top: 4px;
 }
+/* The link popover (#7218): a field and its actions on a sheet, the #7202 mockup's look. */
+.tmt-block-link-popover {
+  display: grid;
+  gap: var(--tmt-ui-space-m);
+  width: min(340px, calc(100vw - 32px));
+  padding: var(--tmt-ui-space-m);
+  border: 1px solid var(--tmt-ui-surface-rule);
+  border-radius: var(--tmt-ui-radius-menu);
+  background: var(--tmt-ui-surface-sheet);
+  box-shadow: var(--tmt-ui-shadow-overlay);
+}
+.tmt-block-link-actions,
+.tmt-block-link-end {
+  display: flex;
+  gap: var(--tmt-ui-space-s);
+  align-items: center;
+  justify-content: space-between;
+}
 /* With no room under its block, the menu opens above it (#6742). */
 .tmt-block-insert[data-side='above'] {
   top: auto;
@@ -620,8 +638,10 @@ body:has(.needs-you-header-menu):not(:has(.tmt-ui-shell)) {
 .structured-page-stage .tmt-block-doc-body {
   --tmt-block-gutter: var(--colab-block-inset);
 }
-/* The text a new block annotation quotes stays marked while its window is open (#6611). */
-::highlight(colab-annotating) {
+/* The text a new block annotation quotes stays marked while its window is open (#6611), as does the
+   text the link popover is for while its field has the focus (#7218). */
+::highlight(colab-annotating),
+::highlight(tmt-block-link-target) {
   background: color-mix(in srgb, var(--tmt-ui-color-text) 16%, transparent);
   color: inherit;
 }

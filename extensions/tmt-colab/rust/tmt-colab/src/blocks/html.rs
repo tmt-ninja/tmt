@@ -6,7 +6,20 @@
 //! stores markup that passed the page check. Pure: no Yjs, storage or authority.
 use serde_json::{Map, Value};
 
-const MARKS: [&str; 6] = ["link", "bold", "italic", "code", "agent", "block"];
+/// The order marks nest in, outermost first. A colour sits inside a link so the link does not
+/// repaint it; a highlight is outermost so its background is one piece.
+const MARKS: [&str; 10] = [
+    "highlight",
+    "link",
+    "color",
+    "bold",
+    "italic",
+    "strike",
+    "underline",
+    "code",
+    "agent",
+    "block",
+];
 
 pub fn escape(value: &str) -> String {
     let mut out = String::with_capacity(value.len());
@@ -64,6 +77,11 @@ fn rich(value: &Value) -> String {
                 "bold" => ("<strong>".to_owned(), "</strong>"),
                 "italic" => ("<em>".to_owned(), "</em>"),
                 "code" => ("<code>".to_owned(), "</code>"),
+                "strike" => ("<s>".to_owned(), "</s>"),
+                "underline" => ("<u>".to_owned(), "</u>"),
+                // A palette name, never a colour: a reader with the tokens draws it (#7218).
+                "color" => (format!("<span data-color=\"{value}\">"), "</span>"),
+                "highlight" => (format!("<mark data-highlight=\"{value}\">"), "</mark>"),
                 "agent" => (format!("<span data-agent=\"{value}\">"), "</span>"),
                 // A block on another page names its page too (#6208).
                 _ => match value.split_once('/') {
@@ -588,6 +606,26 @@ mod tests {
                                 "mark": "block",
                                 "value": format!("50000000-0000-4000-8000-000000000008/{}", id(9)),
                             }]),
+                        ),
+                    ),
+                )]),
+            ),
+            (
+                "strike, underline, colour and highlight, nested with a link (#7218)",
+                doc(vec![(
+                    1,
+                    p(
+                        "V",
+                        rich(
+                            "old plan, see the guide now",
+                            json!([
+                                {"from": 0, "to": 3, "mark": "color", "value": "red"},
+                                {"from": 0, "to": 8, "mark": "strike"},
+                                {"from": 10, "to": 13, "mark": "underline"},
+                                {"from": 14, "to": 23, "mark": "link", "value": "https://example.com/guide"},
+                                {"from": 14, "to": 27, "mark": "highlight", "value": "yellow"},
+                                {"from": 18, "to": 23, "mark": "color", "value": "blue"},
+                            ]),
                         ),
                     ),
                 )]),
