@@ -1,6 +1,10 @@
 package core
 
-import "encoding/hex"
+import (
+	"encoding/hex"
+	"strconv"
+	"strings"
+)
 
 // UsageChangesPage reports a complete bounded delta at one usage cursor.
 type UsageChangesPage struct {
@@ -222,6 +226,35 @@ type UsageRateWindow struct {
 	UsedPercent   float64 `json:"usedPercent"`
 	ResetsAtMs    uint64  `json:"resetsAtMs"`
 	ObservedAtMs  *uint64 `json:"observedAtMs,omitempty"`
+}
+
+// MarshalJSON spells usedPercent as native serde_json writes an f64 (ryu):
+// integral readings keep ".0", and values below 1e-5 use an exponent.
+// Every writer of a rate window (stored snapshots, the Claude allowance
+// store and API answers) shares this one spelling.
+func (w UsageRateWindow) MarshalJSON() ([]byte, error) {
+	out := []byte(`{"windowMinutes":`)
+	out = strconv.AppendUint(out, w.WindowMinutes, 10)
+	out = append(out, `,"usedPercent":`...)
+	out = append(out, serdeF64(w.UsedPercent)...)
+	out = append(out, `,"resetsAtMs":`...)
+	out = strconv.AppendUint(out, w.ResetsAtMs, 10)
+	if w.ObservedAtMs != nil {
+		out = append(out, `,"observedAtMs":`...)
+		out = strconv.AppendUint(out, *w.ObservedAtMs, 10)
+	}
+	return append(out, '}'), nil
+}
+
+func serdeF64(value float64) string {
+	if value != 0 && value < 0.00001 {
+		return strings.Replace(strconv.FormatFloat(value, 'e', -1, 64), "e-0", "e-", 1)
+	}
+	number := strconv.FormatFloat(value, 'f', -1, 64)
+	if !strings.Contains(number, ".") {
+		number += ".0"
+	}
+	return number
 }
 
 type UsageRateAccount struct {

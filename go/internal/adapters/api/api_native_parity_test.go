@@ -1032,6 +1032,42 @@ func TestAPIConsumptionHistoryMatchesNativeBytes(t *testing.T) {
 	}
 }
 
+// TestAPIConsumptionRollupMatchesNativeBytes pairs a window read from the
+// 5-minute rollup (native consumption_history.rs ROLLUP tier): its
+// resolutionMs, availableFromMs and retainedFromMs, and a seeded rollup
+// bucket's newest rateLimits (with a fractional percentage and an account),
+// credits and serviceTier after its Details. Masked: created ids and *Ms
+// clock values.
+func TestAPIConsumptionRollupMatchesNativeBytes(t *testing.T) {
+	clock := regexp.MustCompile(`"([a-zA-Z]+Ms)":\d+`)
+	// One pinned cut for every runtime (a 5-second boundary no older than a
+	// minute at read time, native pin_refused); the rollup bucket sits on
+	// the 5-minute grid inside the window.
+	cut := time.Now().UnixMilli() / 5000 * 5000
+	answers := map[string]string{}
+	forEachAPIRuntime(t, func(t *testing.T, w *apiWorld) {
+		rolled := w.identity("Rolled")
+		from := cut/300_000*300_000 - 600_000
+		w.exec(`INSERT INTO consumption_tier5m(identity_id,from_ms,input_tokens,output_tokens,cached_input_tokens,covered_ms,complete,gap,discontinuous,sampled_at_ms,limits,details,credits,service_tier)
+			VALUES(?,?,900,90,300,300000,1,0,0,?,?,?,?,?)`, rolled, from, from+250_000,
+			fmt.Sprintf(`{"provider":"codex","observedAtMs":%d,"windows":[{"windowMinutes":300,"usedPercent":12.5,"resetsAtMs":%d},{"windowMinutes":10080,"usedPercent":3,"resetsAtMs":%d}],"account":{"key":"0123456789ab","label":"work"}}`,
+				from+250_000, cut+3_600_000, cut+86_400_000),
+			`{"cacheWriteTokens":11,"byModel":[{"modelId":"model-r","inputTokens":900,"outputTokens":90,"cachedInputTokens":300}],"byDriver":[{"driver":"codex","inputTokens":900,"outputTokens":90,"cachedInputTokens":300}]}`,
+			fmt.Sprintf(`{"observedAtMs":%d,"balance":"12.50","hasCredits":true,"unlimited":false}`, from+250_000),
+			"priority")
+		page := w.api("consumption.history", map[string]any{"identityIds": []string{rolled}, "windowsMs": []int{7_200_000}, "throughMs": cut})
+		text := strings.ReplaceAll(string(page.stdout), rolled, "<rolled>")
+		if page.status != 0 || !strings.Contains(text, `"resolutionMs"`) {
+			t.Fatalf("consumption.history = %d %s", page.status, page.stdout)
+		}
+		answers[w.rt.name] = clock.ReplaceAllString(text, `"$1":0`)
+		t.Logf("%s: %s", w.rt.name, answers[w.rt.name])
+	})
+	if native, ok := answers["native"]; ok && answers["go"] != native {
+		t.Fatalf("rollup history differs\n    go: %s\nnative: %s", answers["go"], native)
+	}
+}
+
 func TestAPIWakeTurnsMatchNativeBytes(t *testing.T) {
 	answers := map[string]string{}
 	forEachAPIRuntime(t, func(t *testing.T, w *apiWorld) {

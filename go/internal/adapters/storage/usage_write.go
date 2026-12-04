@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"reflect"
 	"slices"
-	"strconv"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -248,22 +247,8 @@ func encodeUsageValue[T any](value *T) ([]byte, error) {
 	if value == nil {
 		return nil, nil
 	}
-	return json.Marshal(value, json.WithMarshalers(usageMarshalers))
+	return json.Marshal(value)
 }
-
-// Native rate-window percentages are serialized as f64, including integral
-// readings. Keep their spelling in the stored JSON shared with Rust.
-var usageMarshalers = json.MarshalFunc(func(value float64) ([]byte, error) {
-	if value != 0 && value < 0.00001 {
-		number := strconv.FormatFloat(value, 'e', -1, 64)
-		return []byte(strings.Replace(number, "e-0", "e-", 1)), nil
-	}
-	number := strconv.FormatFloat(value, 'f', -1, 64)
-	if !strings.Contains(number, ".") {
-		number += ".0"
-	}
-	return []byte(number), nil
-})
 
 func nullableUsageJSON(raw []byte) *string {
 	if raw == nil {

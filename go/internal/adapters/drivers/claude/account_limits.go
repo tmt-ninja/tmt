@@ -13,7 +13,6 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -569,25 +568,12 @@ func storeAllowancePush(root, id string, limits *core.UsageRateLimits, open func
 	body, err := json.Marshal(struct {
 		Version  int                              `json:"version"`
 		Accounts map[string]*core.UsageRateLimits `json:"accounts"`
-	}{2, accounts}, json.Deterministic(true), json.WithMarshalers(allowanceMarshalers))
+	}{2, accounts}, json.Deterministic(true))
 	if err != nil || len(body) > allowanceStoreLimit {
 		return errors.New("Invalid Claude allowance store.")
 	}
 	return publishAllowance(dir, body)
 }
-
-// Match serde's native f64 spelling, including integral values.
-var allowanceMarshalers = json.MarshalFunc(func(value float64) ([]byte, error) {
-	if value != 0 && value < 0.00001 {
-		number := strconv.FormatFloat(value, 'e', -1, 64)
-		return []byte(strings.Replace(number, "e-0", "e-", 1)), nil
-	}
-	number := strconv.FormatFloat(value, 'f', -1, 64)
-	if !strings.Contains(number, ".") {
-		number += ".0"
-	}
-	return []byte(number), nil
-})
 
 func privateAllowanceDir(info os.FileInfo) bool {
 	return info.IsDir() && info.Mode().Perm()&0077 == 0 && sys.FileOwnedByEffectiveUser(info)

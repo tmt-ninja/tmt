@@ -2694,8 +2694,13 @@ remove or keep (lead final gap review).
   native storage/consumption_history.rs (`TestAPIConsumptionHistoryMatchesNativeBytes`,
   an unsampled identity, a seeded sampled bucket with its Details and an
   unknown id).
-  - [ ] Open: rateLimits, credits, serviceTier and rollup windows are ordered
-    as native appends them but unpaired (they need rollup rows).
+  A rollup window (resolutionMs, availableFromMs, retainedFromMs) and a
+  rollup bucket's rateLimits, credits and serviceTier are paired by
+  `TestAPIConsumptionRollupMatchesNativeBytes` (a seeded consumption_tier5m
+  row). It found that API answers spelled an integral usedPercent as `3`
+  where native serde writes `3.0`; core `UsageRateWindow.MarshalJSON` is now
+  the one serde f64 spelling for every writer (it replaced the stored
+  snapshot's and the Claude allowance store's copies).
   `digest.wakeTurns` answers typed rows in native wake_turns.rs order
   (`TestAPIWakeTurnsMatchNativeBytes`: a measured turn with a model split and
   an unmeasured one without tokens).

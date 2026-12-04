@@ -224,9 +224,9 @@ func decodeFamilyCounter(data []byte, state *core.UsageCounterState) bool {
 	return true
 }
 
-var familyCounterMarshalers = json.JoinMarshalers(usageMarshalers, json.MarshalFunc(func(rows []core.UsageModel) ([]byte, error) {
+var familyCounterMarshalers = json.MarshalFunc(func(rows []core.UsageModel) ([]byte, error) {
 	return json.Marshal(usage.CounterModelTuples(rows))
-}))
+})
 
 // Native State::document stores compact model tuples and the legacy window
 // shape, while the member retains its original cursor and counter.
