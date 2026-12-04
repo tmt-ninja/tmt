@@ -13,6 +13,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/adapters/drivers/claude"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/tmux"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 )
@@ -116,6 +117,23 @@ func reportDigestWorkerFailure(stderr io.Writer, err error) int {
 		_, _ = io.WriteString(stderr, string(refusal))
 	}
 	return 1
+}
+
+func digestTmuxSnapshotRefusal(ctx context.Context, probed bool, err error) error {
+	if !probed {
+		return nil
+	}
+	deadline, bounded := ctx.Deadline()
+	if ctx.Err() == context.DeadlineExceeded || bounded && !time.Now().Before(deadline) {
+		return hookDigestRefusal("launch:deadline")
+	}
+	if errors.Is(err, errPinnedCallerPanePID) {
+		return hookDigestRefusal("launch:caller:pane")
+	}
+	if err != nil && !tmux.IsCommandFailure(err) {
+		return hookDigestRefusal("launch:caller_probe")
+	}
+	return nil
 }
 
 func digestCallerStorageRefusal(ctx context.Context, err error) hookDigestRefusal {

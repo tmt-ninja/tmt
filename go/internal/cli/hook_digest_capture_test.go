@@ -13,6 +13,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/adapters/digest"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/drivers/claude"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/tmux"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/home"
@@ -81,45 +82,102 @@ func TestClaudeDigestNamesOnlyProvedCallerAndBindingRefusals(t *testing.T) {
 		Session: core.BindingSessionState{LaunchOwner: &owner}}
 	scope := &core.HookCaptureLaunch{IdentityID: identity.ID, BindingID: "different", OwnerPID: owner.PID, OwnerStart: owner.StartIdentity}
 	for _, tc := range []struct {
-		name       string
-		envPane    string
-		binding    core.Binding
-		scope      *core.HookCaptureLaunch
-		probeErr   error
-		exhausted  bool
-		wantProbes int
-		refusal    hookDigestRefusal
+		name                                 string
+		envPane                              string
+		binding                              core.Binding
+		scope                                *core.HookCaptureLaunch
+		probeErr                             error
+		exhausted, ordinary, command, pinned bool
+		failures, expireOnProbe, wantProbes  int
+		wantRead                             bool
+		refusal                              hookDigestRefusal
 	}{
-		{name: "unbound exact endpoint", envPane: "%9", wantProbes: 1, refusal: "launch:caller"},
-		{name: "supplied binding differs", envPane: "%9", binding: bound, scope: scope, wantProbes: 1, refusal: "launch:binding"},
-		{name: "discovery found no owner", envPane: "%9", binding: core.Binding{ID: bound.ID, IdentityID: identity.ID, Server: server, PaneID: "%9"}, wantProbes: 1, refusal: "launch:binding"},
+		{name: "unbound exact endpoint", envPane: "%9", wantProbes: 1, wantRead: true, refusal: "launch:caller"},
+		{name: "supplied binding differs", envPane: "%9", binding: bound, scope: scope, wantProbes: 1, wantRead: true, refusal: "launch:binding"},
+		{name: "discovery found no owner", envPane: "%9", binding: core.Binding{ID: bound.ID, IdentityID: identity.ID, Server: server, PaneID: "%9"}, wantProbes: 1, wantRead: true, refusal: "launch:binding"},
 		{name: "exhausted endpoint probe", envPane: "%9", probeErr: context.DeadlineExceeded, exhausted: true, wantProbes: 1, refusal: "launch:deadline"},
 		{name: "collapsed selector at deadline", envPane: "malformed", exhausted: true},
-		{name: "inconclusive probe before deadline", envPane: "%9", probeErr: errors.New("private probe failure"), wantProbes: 1},
-		{name: "later session proof unavailable", envPane: "%9", binding: bound, wantProbes: 1},
+		{name: "explicit nonretryable probe failure", envPane: "%9", probeErr: errors.New("private probe failure"),
+			wantProbes: 1, refusal: "launch:caller_probe"},
+		{name: "later session proof unavailable", envPane: "%9", binding: bound, wantProbes: 1, wantRead: true},
+		{name: "missing pane then recovery", envPane: "%9", failures: 1, wantProbes: 2, wantRead: true, refusal: "launch:caller"},
+		{name: "command failure then recovery", envPane: "%9", command: true, failures: 1, wantProbes: 2, wantRead: true, refusal: "launch:caller"},
+		{name: "command retry exhausts deadline", envPane: "%9", command: true, failures: 2, expireOnProbe: 2,
+			wantProbes: 2, refusal: "launch:deadline"},
+		{name: "missing pane retry exhausts deadline", envPane: "%9", failures: 2, expireOnProbe: 2, wantProbes: 2, refusal: "launch:deadline"},
+		{name: "pinned caller pane PID changes", pinned: true, wantProbes: 1, refusal: "launch:caller:pane"},
+		{name: "expired pinned pane PID change", pinned: true, expireOnProbe: 1, wantProbes: 1, refusal: "launch:deadline"},
+		{name: "ordinary missing pane is one shot", envPane: "%9", ordinary: true, failures: 1, wantProbes: 1},
+		{name: "ordinary command failure is one shot", envPane: "%9", ordinary: true, command: true, failures: 1, wantProbes: 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			deadline := time.Now().Add(time.Second)
 			if tc.exhausted {
 				deadline = time.Now().Add(-time.Second)
 			}
-			ctx, cancel := context.WithDeadline(t.Context(), deadline)
-			defer cancel()
-			probes := 0
+			ctx := &agyDigestProbeDeadline{Context: t.Context(), deadline: deadline}
+			probes, resolutions, discoveries := 0, 0, 0
 			env := map[string]string{"TMUX": server.Socket + ",42,0", "TMUX_PANE": tc.envPane}
+			if tc.pinned {
+				delete(env, "TMUX_PANE")
+			}
+			ref := ports.PaneRef{Server: server.Socket, PaneID: "%9"}
 			app := application{caller: callerSelector{
-				lookup: func(key string) (string, bool) { value, ok := env[key]; return value, ok },
-				probe: func(context.Context, ports.PaneRef) (core.EndpointProbe, error) {
+				lookup: func(key string) (string, bool) {
+					if key == "TMUX" {
+						resolutions++
+					}
+					value, ok := env[key]
+					return value, ok
+				},
+				discover: func(_ context.Context, socket string, pid uint64, pane string, _ int) (tmux.PaneSnapshot, error) {
+					discoveries++
+					if !tc.pinned || discoveries != 1 || socket != server.Socket || pid != server.PID || pane != "" {
+						t.Fatalf("unexpected discovery for socket %q, PID %d, pane %q", socket, pid, pane)
+					}
+					return tmux.PaneSnapshot{Pane: ref, Server: server, Process: core.ProcessIncarnation{PID: 43, StartIdentity: hookStart}}, nil
+				},
+				probe: func(probeCtx context.Context, actual ports.PaneRef) (core.EndpointProbe, error) {
 					probes++
-					return core.EndpointProbe{State: core.EndpointProbeLive, Server: server,
-						Panes: []core.PaneObservation{{ID: "%9", PID: 44}}}, tc.probeErr
+					gotDeadline, _ := probeCtx.Deadline()
+					if actual != ref || probes > tc.wantProbes || !gotDeadline.Equal(deadline) {
+						t.Fatalf("unexpected probe %d for %+v with deadline %v", probes, actual, gotDeadline)
+					}
+					if probes == tc.expireOnProbe {
+						ctx.deadline = time.Now().Add(-time.Second)
+					}
+					if probes <= tc.failures && tc.command {
+						client := tmux.Client{Path: "/fixture/tmux", Process: digestWorkerRun(func(context.Context, ports.ProcessSpec) (ports.Bounded, error) {
+							return ports.Bounded{ExitCode: 1}, nil
+						})}
+						_, err := client.ProbeBinding(probeCtx, ref)
+						if !tmux.IsCommandFailure(err) {
+							t.Fatalf("expected tmux command failure, got %v", err)
+						}
+						return core.EndpointProbe{}, err
+					}
+					probe := core.EndpointProbe{State: core.EndpointProbeLive, Server: server}
+					if probes > tc.failures {
+						probe.Panes = []core.PaneObservation{{ID: ref.PaneID, PID: 44, Incarnation: new(hookStart)}}
+					}
+					return probe, tc.probeErr
 				},
 			}}
-			store := callerTestStore{tx: callerTestTx{
-				identityTxFake: identityTxFake{records: identities.records},
-				bindings:       callerBindingRepo{row: tc.binding},
-			}}
-			_, main, err := app.proveClaudeStop(ctx, home.Root{}, store, claude.Stop{Session: "session"}, tc.scope, nil, true)
+			var store ports.Store = refusingHookStore{t: t}
+			if tc.wantRead {
+				store = callerTestStore{tx: callerTestTx{
+					identityTxFake: identityTxFake{records: identities.records},
+					bindings:       callerBindingRepo{row: tc.binding},
+				}}
+			}
+			runner := digestWorkerRun(func(_ context.Context, spec ports.ProcessSpec) (ports.Bounded, error) {
+				t.Fatalf("unexpected process probe: %v", spec.Args)
+				return ports.Bounded{}, nil
+			})
+			_, main, err := app.proveClaudeStop(ctx, home.Root{}, store, claude.Stop{Session: "session"}, tc.scope, runner, !tc.ordinary)
+			if resolutions != 1 || (discoveries == 1) != tc.pinned {
+				t.Fatalf("caller resolved %d times, discoveries = %d", resolutions, discoveries)
+			}
 			var stderr bytes.Buffer
 			if err != nil {
 				if status := reportDigestWorkerFailure(&stderr, err); status != 1 {

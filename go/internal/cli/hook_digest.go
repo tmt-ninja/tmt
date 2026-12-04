@@ -227,7 +227,11 @@ func (app application) proveClaudeStop(ctx context.Context, root home.Root, stor
 ) (claude.StartupCapture, core.ProcessIncarnation, error) {
 	claim, probe, failure, probed := app.observeBuiltinHookCaller(ctx, root)
 	if !probed {
-		claim, probe, failure, probed = app.caller.observeCaller(ctx)
+		var observationErr error
+		claim, probe, failure, probed, observationErr = app.caller.observeCallerWithError(ctx, forDigest)
+		if forDigest && failure != nil {
+			return claude.StartupCapture{}, core.ProcessIncarnation{}, digestTmuxSnapshotRefusal(ctx, probed, observationErr)
+		}
 	}
 	if failure != nil {
 		// Native caller_failure_detail names an exhausted probe as a deadline.

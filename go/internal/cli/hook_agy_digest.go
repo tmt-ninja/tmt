@@ -149,20 +149,17 @@ func (app application) observeAgyDigestLaunch(ctx context.Context, store ports.S
 	claim, probe, failure, probed, observationErr := app.caller.observeCallerWithError(ctx, allowContinuation)
 	if failure != nil {
 		unobserved := allowContinuation && !probed && errors.Is(observationErr, tmux.ErrCallerUnobserved)
-		deadline, bounded := ctx.Deadline()
-		if (probed || unobserved) && (ctx.Err() == context.DeadlineExceeded || allowContinuation && bounded && !time.Now().Before(deadline)) {
-			return nil, hookDigestRefusal("launch:deadline")
-		}
 		if unobserved {
+			if err := digestTmuxSnapshotRefusal(ctx, true, nil); err != nil {
+				return nil, err
+			}
 			return nil, hookDigestRefusal("launch:caller")
 		}
-		if allowContinuation && probed && observationErr != nil {
-			if errors.Is(observationErr, errPinnedCallerPanePID) {
-				return nil, hookDigestRefusal("launch:caller:pane")
-			}
-			if !tmux.IsCommandFailure(observationErr) {
-				return nil, hookDigestRefusal("launch:caller_probe")
-			}
+		if allowContinuation {
+			return nil, digestTmuxSnapshotRefusal(ctx, probed, observationErr)
+		}
+		if probed && ctx.Err() == context.DeadlineExceeded {
+			return nil, hookDigestRefusal("launch:deadline")
 		}
 		return nil, nil
 	}

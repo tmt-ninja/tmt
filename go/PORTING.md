@@ -3995,7 +3995,12 @@ remove or keep (lead final gap review).
   exact caller storage errors with the same Busy, storage and deadline
   order as Agy (`provider_hook_command.rs:1133-1141,1336-1351`). Fake
   checks pin quiet ordinary Stop, no process probe after a read failure
-  and definitely-unsent claimed settlement. Handoff:
+  and definitely-unsent claimed settlement. Claude Digest also shares
+  Agy's tmux snapshot refusal order and deadline-bounded retries
+  (`provider_hook_command.rs:1115-1128,1303-1351`). Fake checks pin
+  one caller resolution, recovery and expiry, and no storage or process
+  observation on refusal. Built-in PTY and ordinary Stop are unchanged.
+  Handoff:
   go-1/next-wip, remaining caller, process and continuation diagnostics
   still open. Focused checks only.
 - [x] `CLI-49h`. Antigravity legacy `__focus-hook` restart notice.
