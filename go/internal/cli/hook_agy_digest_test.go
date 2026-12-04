@@ -446,6 +446,10 @@ func TestAgyDigestAdmissionUsesOneExactReadBeforeProcessProof(t *testing.T) {
 		scope.OwnerStart = "ps-v1:Mon Jan 1 00:00:01 2024"
 	}
 	unbound := func(f *agyDigestSnapshotFixture, _ *core.HookCaptureLaunch) { f.binding = nil }
+	ownerless := func(f *agyDigestSnapshotFixture, _ *core.HookCaptureLaunch) {
+		f.binding.Session.LaunchOwner = nil
+		f.resume.PriorBinding.Session.LaunchOwner = nil
+	}
 	for _, tc := range []struct {
 		name                                          string
 		mutate                                        func(*agyDigestSnapshotFixture, *core.HookCaptureLaunch)
@@ -462,7 +466,7 @@ func TestAgyDigestAdmissionUsesOneExactReadBeforeProcessProof(t *testing.T) {
 		differentRuntimePID, expireDuringRuntimeProbe bool
 		wantContinuation                              bool
 		captureOnly, wrongEndpoint, changedRuntime    bool
-		missingPaneStart                              bool
+		missingPaneStart, discoverLaunch              bool
 	}{
 		{name: "exact", wantQueries: []string{"endpoint", "resume"}, wantProof: true, processQueries: 3, ownerOutput: start + " S\n"},
 		{name: "different stored session during claimed recheck", runtimeFence: &main,
@@ -539,6 +543,40 @@ func TestAgyDigestAdmissionUsesOneExactReadBeforeProcessProof(t *testing.T) {
 		{name: "unbound pane without a valid pane start stays quiet", mutate: unbound, missingPaneStart: true,
 			wantQueries: []string{"endpoint"}},
 		{name: "unbound capture-only stays quiet", mutate: unbound, captureOnly: true, wantQueries: []string{"endpoint"}},
+		{name: "proved discovered caller has no recorded launcher", mutate: ownerless, discoverLaunch: true,
+			wantQueries: []string{"endpoint", "resume"}, processQueries: 2, wantRefusal: "launch:binding"},
+		{name: "missing launcher precedes session and remembered mismatches", discoverLaunch: true,
+			mutate: func(f *agyDigestSnapshotFixture, scope *core.HookCaptureLaunch) {
+				ownerless(f, scope)
+				setStoredSession(f, new("other-session"))
+				f.resume.Selected = nil
+			}, wantQueries: []string{"endpoint", "resume"}, processQueries: 2, wantRefusal: "launch:binding"},
+		{name: "missing launcher with unproved caller stays quiet", mutate: ownerless, discoverLaunch: true, noAncestry: true,
+			wantQueries: []string{"endpoint", "resume"}, processQueries: 1},
+		{name: "missing launcher preserves caller process error", mutate: ownerless, discoverLaunch: true,
+			ancestryError: errors.New("private ancestry probe failed"),
+			wantQueries:   []string{"endpoint", "resume"}, processQueries: 1, wantRefusal: "launch:caller:process"},
+		{name: "missing launcher preserves caller process deadline", mutate: ownerless, discoverLaunch: true, expireDuringAncestryProbe: true,
+			ancestryError: errors.New("private ancestry probe failed"),
+			wantQueries:   []string{"endpoint", "resume"}, processQueries: 1, wantRefusal: "launch:deadline"},
+		{name: "missing launcher without exact marker stays quiet", mutate: ownerless, discoverLaunch: true, wrongEndpoint: true,
+			wantQueries: []string{"endpoint", "resume"}},
+		{name: "missing launcher without exact pane start stays quiet", mutate: ownerless, discoverLaunch: true, missingPaneStart: true,
+			wantQueries: []string{"endpoint", "resume"}},
+		{name: "missing launcher with supplied scope stays quiet", mutate: ownerless,
+			wantQueries: []string{"endpoint", "resume"}},
+		{name: "missing launcher with claimed runtime stays quiet", mutate: ownerless, discoverLaunch: true, runtimeFence: &main,
+			wantQueries: []string{"endpoint", "resume"}},
+		{name: "missing launcher during capture stays quiet", mutate: ownerless, discoverLaunch: true, captureOnly: true,
+			wantQueries: []string{"endpoint", "resume"}},
+		{name: "missing launcher while awaiting stays quiet", mutate: ownerless, discoverLaunch: true, awaiting: true,
+			wantQueries: []string{"endpoint", "resume"}},
+		{name: "missing launcher on plain binding stays quiet", discoverLaunch: true,
+			mutate: func(f *agyDigestSnapshotFixture, scope *core.HookCaptureLaunch) {
+				ownerless(f, scope)
+				f.binding.Session.PlainProgram = new("sh")
+				f.resume.PriorBinding.Session.PlainProgram = new("sh")
+			}, wantQueries: []string{"endpoint", "resume"}},
 		{name: "endpoint row moved", mutate: func(f *agyDigestSnapshotFixture, _ *core.HookCaptureLaunch) { f.binding.PaneID = "%4" },
 			wantQueries: []string{"endpoint"}},
 		{name: "remembered binding differs", mutate: func(f *agyDigestSnapshotFixture, _ *core.HookCaptureLaunch) {
@@ -676,7 +714,11 @@ func TestAgyDigestAdmissionUsesOneExactReadBeforeProcessProof(t *testing.T) {
 				t.Fatalf("unexpected process probe %v", spec.Args)
 				return ports.Bounded{}, nil
 			})
-			got, err := proveAgyDigestLaunch(ctx, f, f.endpoint, endpointProbe, session, &scope, tc.runtimeFence, !tc.captureOnly, runner)
+			supplied := &scope
+			if tc.discoverLaunch {
+				supplied = nil
+			}
+			got, err := proveAgyDigestLaunch(ctx, f, f.endpoint, endpointProbe, session, supplied, tc.runtimeFence, !tc.captureOnly, runner)
 			var wantErr error = f.closeErr
 			if tc.captureOnly && tc.ancestryError != nil {
 				wantErr = tc.ancestryError

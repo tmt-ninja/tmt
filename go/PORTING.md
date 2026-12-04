@@ -3934,8 +3934,14 @@ remove or keep (lead final gap review).
   (`provider_hook_command.rs:969-984,1004-1012,1364-1371`).
   The existing fixture pins one endpoint read and no owner probe or
   binding attempt. Capture-only and inconclusive proof stay quiet.
-  Handoff: go-1/next-wip, remaining caller, process and continuation
-  diagnostics still open. Focused checks only.
+  Discover-launch on an exact running Agy binding reports
+  `launch:binding` if the stored owner is absent and live caller proof
+  succeeds (`provider_hook_command.rs:1178-1208`). The fixture pins
+  binding precedence over session and remembered selection, with no
+  launcher observation. Supplied/claimed, capture-only, non-running,
+  plain and endpoint-drift cases stay quiet. Handoff: go-1/next-wip,
+  remaining caller, process and continuation diagnostics still open.
+  Focused checks only.
 - [x] `CLI-49h`. Antigravity legacy `__focus-hook` restart notice.
   `runAgyDigest` uses the native `AgyLifecycle::encode_hook_notice` shape
   after exact launch proof on the empty path and after the active-attempt

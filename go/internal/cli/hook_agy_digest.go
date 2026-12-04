@@ -238,14 +238,25 @@ func proveAgyDigestLaunch(ctx context.Context, store ports.Store, endpoint core.
 	}
 	if target == nil {
 		if allowContinuation && missing {
-			return nil, agyDigestUnboundCallerRefusal(ctx, endpoint, probe, runner)
+			return nil, agyDigestPaneCallerRefusal(ctx, endpoint, probe, runner, "launch:caller")
 		}
 		return nil, nil
 	}
 	binding := target.Binding
-	if binding.Session.LaunchOwner == nil ||
-		runtimeFence != nil && (binding.Session.Runtime == nil || *binding.Session.Runtime != *runtimeFence) {
+	if runtimeFence != nil && (binding.Session.Runtime == nil || *binding.Session.Runtime != *runtimeFence) {
 		return nil, nil
+	}
+	if binding.Session.LaunchOwner == nil {
+		if !allowContinuation || scope != nil || runtimeFence != nil ||
+			binding.Session.RuntimeState != "running" || binding.Session.PlainProgram != nil {
+			return nil, nil
+		}
+		state, pane := core.EvaluateBinding(selected.Identity, &binding, probe)
+		if state != core.BindingActive || pane == nil || pane.Incarnation == nil ||
+			binding.PaneIncarnation == nil || *binding.PaneIncarnation != *pane.Incarnation {
+			return nil, nil
+		}
+		return nil, agyDigestPaneCallerRefusal(ctx, endpoint, probe, runner, "launch:binding")
 	}
 	owner := *binding.Session.LaunchOwner
 	launch := core.HookCaptureLaunch{
@@ -319,8 +330,10 @@ func proveAgyDigestLaunch(ctx context.Context, store ports.Store, endpoint core.
 	return finishAgyDigestContinuation(ctx, store, endpoint, probe, launch, owner, main, session, expected, observer.Observe)
 }
 
-// A proved unbound caller names the refusal without granting any launch authority.
-func agyDigestUnboundCallerRefusal(ctx context.Context, endpoint core.EndpointKey, probe core.EndpointProbe, runner ports.Process) error {
+// agyDigestPaneCallerRefusal verifies who made a callback before reporting a known refusal.
+func agyDigestPaneCallerRefusal(ctx context.Context, endpoint core.EndpointKey, probe core.EndpointProbe,
+	runner ports.Process, refusal hookDigestRefusal,
+) error {
 	if probe.State != core.EndpointProbeLive || endpoint.Host != "tmux" || probe.Server.Host != endpoint.Host ||
 		endpoint.ServerID == "" || probe.Server.ID != endpoint.ServerID || probe.Server.PID == 0 ||
 		probe.Server.Socket == "" || probe.Server.StartTime == "" || len(probe.Panes) != 1 {
@@ -336,7 +349,7 @@ func agyDigestUnboundCallerRefusal(ctx context.Context, endpoint core.EndpointKe
 		return agyDigestCallerProcessRefusal(ctx)
 	}
 	if main.Valid() {
-		return hookDigestRefusal("launch:caller")
+		return refusal
 	}
 	return nil
 }
