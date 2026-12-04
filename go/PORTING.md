@@ -4770,6 +4770,15 @@ both runtimes after receiving sync was added.
     seeded only through the API (digest.policy.set, dispatch.create,
     digest.checklist.dueNow): an invalid opportunity, a turn_boundary claim,
     the due mark, then turn_boundary again, its repeat, and idle.
+    Known divergence for go-1 (Digest): a claimed page's closing guidance.
+    Go renders output.go's single-request sentence ("Submit your response
+    with the command above. Chat output alone does not complete the
+    request.") right after `</tmt-reply>`; native renders request_frame.rs
+    SHARED_CLOSING_GUIDANCE ("Submit each response with the reply command
+    in its own item above. Chat output alone does not complete a
+    request.") after a blank line. The pair asserts exactly this
+    difference and nothing else; fixing it in adapters/digest removes the
+    exception.
   - [ ] digest.checklist.flush. Storage-only rows are paired by
     `TestAPIChecklistFlushOfflineMatchesNativeBytes`: a null and an omitted
     whenBusy, an unknown identity, and false and true before and after the

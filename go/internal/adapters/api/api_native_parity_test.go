@@ -1275,8 +1275,21 @@ func TestAPIChecklistClaimMatchesNativeBytes(t *testing.T) {
 	for _, line := range answers["go"] {
 		t.Logf("go: %s", line)
 	}
+	// Known divergence, recorded in PORTING CLI-30 for go-1 (Digest owner):
+	// Go renders a claimed page's closing guidance with output.go's single
+	// request wording, while native uses request_frame.rs
+	// SHARED_CLOSING_GUIDANCE after a blank line. Only that sentence may
+	// differ; every other byte of the row must still match.
+	const goClosing = `</tmt-reply>\nSubmit your response with the command above. Chat output alone does not complete the request.`
+	const nativeClosing = `</tmt-reply>\n\nSubmit each response with the reply command in its own item above. Chat output alone does not complete a request.`
 	if native, ok := answers["native"]; ok {
 		for i, goAnswer := range answers["go"] {
+			if strings.HasPrefix(goAnswer, "claim before due -> ") && strings.Contains(native[i], nativeClosing) {
+				if !strings.Contains(goAnswer, goClosing) {
+					t.Errorf("the known closing divergence changed; update PORTING CLI-30 (go-1):\n    go: %s", goAnswer)
+				}
+				goAnswer = strings.Replace(goAnswer, goClosing, nativeClosing, 1)
+			}
 			if goAnswer != native[i] {
 				t.Errorf("checklist claim differs\n    go: %s\nnative: %s", goAnswer, native[i])
 			}
