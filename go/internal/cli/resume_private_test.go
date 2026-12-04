@@ -780,12 +780,12 @@ func checkTemporaryNameOutcome(t *testing.T, status string, raw []byte, human bo
 		t.Fatalf("temporary name: status=%s output=%q, want status %s", status, raw, wantStatus)
 	}
 	if human {
-		messages := map[string]string{
-			"PANE_ALREADY_BOUND":    "Pane is already bound to another name.",
-			"RECONCILIATION_FAILED": "Could not verify the identity binding. No successful binding change is claimed.",
+		lines := map[string]string{
+			"PANE_ALREADY_BOUND":    "error: Pane is already bound to another name\n",
+			"RECONCILIATION_FAILED": "error: Could not verify the identity binding. No successful binding change is claimed\n",
 		}
-		if wantCode != "" && !strings.Contains(string(raw), messages[wantCode]) {
-			t.Fatalf("temporary run stderr=%q, want %q", raw, messages[wantCode])
+		if wantCode != "" && string(raw) != lines[wantCode] {
+			t.Fatalf("temporary run stderr=%q, want %q", raw, lines[wantCode])
 		}
 		return
 	}

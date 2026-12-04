@@ -959,7 +959,7 @@ func checkNestedPTYOccupiedRefusal(t *testing.T, ctx context.Context, root home.
 		}
 		return string(data)
 	}
-	if status, stdout, stderr := read("nested.status"), read("nested.stdout"), read("nested.stderr"); status != "5\n" || stdout != "" || stderr != "error: Pane is already bound to another name.\n" {
+	if status, stdout, stderr := read("nested.status"), read("nested.stdout"), read("nested.stderr"); status != "5\n" || stdout != "" || stderr != "error: Pane is already bound to another name\n" {
 		t.Fatalf("occupied refusal: status=%q stdout=%q stderr=%q", status, stdout, stderr)
 	}
 	if _, err := os.Lstat(filepath.Join(world, "unexpected-launch")); !os.IsNotExist(err) {
