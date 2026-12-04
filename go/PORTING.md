@@ -3074,7 +3074,14 @@ remove or keep (lead final gap review).
   per-launch consent. Native `driver/descriptor.rs::GEMINI` has no hooks.
   Guided setup remains in the managed installation handoff.
 - [ ] `CLI-37` Compose `install` with managed skill ownership, approved provider integrations and the Herdr back key.
-  Handoff. Managed guidance install is wired. Port the remaining provider integration and Herdr key ownership through the approved installer paths.
+  Install is dispatched in full: guidance by --dir, by provider, all and
+  bare, the picker hint, the Pi extension and the Herdr back key, each with
+  a native pair in `install_guidance_test.go` and `install_herdr_test.go`.
+  `TestInstallProviderMatrixMatchesNative` pairs every registered provider
+  in human and JSON form (install, its repeat, --force, an unknown provider,
+  a bare install) with the written tree, and proves by stat that the real
+  home's guidance targets stay unchanged. It has run only in hosted CI,
+  not yet green.
 - [ ] `CLI-38` Compose `upgrade` and its update alias with version selection, preview and consent.
   Handoff. Upgrade CLI is delegated to go-4. Preserve its approved bare/value parsing separately from launch channel flags.
 - [ ] `CLI-39` Compose `uninstall` with go-4.
