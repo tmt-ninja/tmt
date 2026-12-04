@@ -914,7 +914,13 @@ fn keyboard_walk_the_terminal_picker_stops_at_both_ends_and_esc_keeps_the_query(
             .iter()
             .map(|cell| cell.symbol())
             .collect();
-        for shown in ["docs > Build", "docs > Terminal 2", "busy cargo"] {
+        for shown in [
+            "docs > Build",
+            "docs > Terminal 2",
+            "◌ idle",
+            "● running",
+            "cargo",
+        ] {
             assert!(screen.contains(shown), "{width}: {shown} in {screen}");
         }
         assert!(

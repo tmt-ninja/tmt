@@ -280,24 +280,19 @@ impl App {
 
     /// A picker row's squad (`· lead` for its lead) and STATE cell, from the snapshot.
     fn mention_detail(&self, candidate: &str) -> (String, Option<super::activity::Label>) {
-        // A terminal's detail is what runs in it, as its Agents row says.
+        // A terminal's detail column is what runs in it; its state cell is painted apart.
         if let Some(terminal) = candidate.strip_prefix(TERMINAL_ID) {
-            let running = self
-                .terminals
-                .find(terminal)
-                .map_or_else(String::new, |(_, row)| {
-                    let program = if row.busy {
-                        row.program.as_deref()
-                    } else {
-                        row.shell.as_deref()
-                    };
-                    let state = if row.busy { "busy" } else { "idle" };
-                    program.map_or_else(
-                        || state.to_owned(),
-                        |program| format!("{state} {}", super::notes::sanitize(program)),
-                    )
-                });
-            return (running, None);
+            let running = self.terminals.find(terminal).and_then(|(_, row)| {
+                if row.busy {
+                    row.program.as_deref()
+                } else {
+                    row.shell.as_deref()
+                }
+            });
+            return (
+                running.map(super::notes::sanitize).unwrap_or_default(),
+                None,
+            );
         }
         let (Some(id), Some(snapshot)) =
             (candidate.strip_prefix("agent:"), self.workspace_snapshot())
@@ -602,7 +597,24 @@ pub(super) fn render(frame: &mut Frame, app: &App) {
                         format!("{squad:<squad_cells$}  "),
                         style.patch(look.role(Role::Dim)),
                     ));
-                    if let Some(label) = state {
+                    if let Some(terminal) = candidate.id.strip_prefix(TERMINAL_ID)
+                        && let Some((_, row)) = app.terminals.find(terminal)
+                    {
+                        // The board's terminal-row words, with the shared marks.
+                        let (mark, word) = if row.busy {
+                            (tmt_cli_style::mark::Mark::Running, "running")
+                        } else {
+                            (tmt_cli_style::mark::Mark::Idle, "idle")
+                        };
+                        spans.push(Span::styled(
+                            mark.glyph(app.glyphs),
+                            style.patch(look.role(Role::Muted)),
+                        ));
+                        spans.push(Span::styled(
+                            format!(" {word}"),
+                            style.patch(look.role(Role::Muted)),
+                        ));
+                    } else if let Some(label) = state {
                         let mut mark =
                             crate::board::state_cell::mark(Some(label.state), look, app.glyphs);
                         mark.style = style.patch(mark.style);
