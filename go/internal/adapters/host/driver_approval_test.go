@@ -108,3 +108,86 @@ func TestRuntimeApprovalDoesNotClaimBuiltInExecutables(t *testing.T) {
 		}
 	}
 }
+
+func TestFirstPartyApprovalExpansionMatchesNative(t *testing.T) {
+	target := "herdr:{id}"
+	launch := []string{"herdr", "open"}
+	approved := driverprotocol.Capabilities{
+		Kind: "host", Protocols: []uint32{1}, Name: "herdr", Version: "1",
+		PaneID: driverprotocol.PaneIDSyntax{Prefix: "herdr_"}, Target: &target,
+		Ops: []string{"caller", "snapshot", "probe"}, CallerEnv: []string{"HERDR_PANE", "HERDR_SOCKET"},
+		Launch: &launch,
+	}
+	for _, tc := range []struct {
+		name                   string
+		runtimeOld, runtimeNew bool
+		update                 func(*driverprotocol.Capabilities)
+		want                   string
+	}{
+		{name: "unchanged"},
+		{name: "version and conditional publication", update: func(current *driverprotocol.Capabilities) {
+			current.Version = "2"
+			current.ConditionalPublish = true
+		}},
+		{name: "narrower declaration", update: func(current *driverprotocol.Capabilities) {
+			current.Protocols = []uint32{2, 1}
+			current.Ops = []string{"caller"}
+			current.CallerEnv = []string{"HERDR_PANE"}
+			current.Launch = nil
+		}},
+		{name: "runtime approval", runtimeOld: true, want: "runtime or changed-kind upgrades require approval again"},
+		{name: "runtime candidate", runtimeNew: true, want: "runtime or changed-kind upgrades require approval again"},
+		{name: "protocol takes precedence", update: func(current *driverprotocol.Capabilities) {
+			current.Protocols = []uint32{2}
+			current.Target = nil
+			current.Ops = []string{"send"}
+		}, want: "it no longer speaks protocol 1"},
+		{name: "pane ID takes precedence over operations", update: func(current *driverprotocol.Capabilities) {
+			current.PaneID.Prefix = "different_"
+			current.Ops = []string{"send"}
+		}, want: "it changed its pane-ID or target syntax"},
+		{name: "target removed", update: func(current *driverprotocol.Capabilities) {
+			current.Target = nil
+		}, want: "it changed its pane-ID or target syntax"},
+		{name: "same target spelling in another value", update: func(current *driverprotocol.Capabilities) {
+			value := target
+			current.Target = &value
+		}},
+		{name: "added operations take precedence over environment", update: func(current *driverprotocol.Capabilities) {
+			current.Ops = []string{"send", "caller", "resolve-target"}
+			current.CallerEnv = []string{"HERDR_NEW"}
+		}, want: "it now also runs send, resolve-target"},
+		{name: "added environment takes precedence over launch", update: func(current *driverprotocol.Capabilities) {
+			current.CallerEnv = []string{"HERDR_MORE", "HERDR_PANE", "HERDR_EXTRA"}
+			current.Launch = &[]string{"herdr", "new"}
+		}, want: "it now also reads HERDR_MORE, HERDR_EXTRA"},
+		{name: "changed launch", update: func(current *driverprotocol.Capabilities) {
+			current.Launch = &[]string{"herdr", "open", "--new"}
+		}, want: "it now opens panes with a command you have not approved"},
+		{name: "same launch argv in another slice", update: func(current *driverprotocol.Capabilities) {
+			current.Launch = &[]string{"herdr", "open"}
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			current := approved
+			if tc.update != nil {
+				tc.update(&current)
+			}
+			oldHost, newHost := &approved, &current
+			if tc.runtimeOld {
+				oldHost = nil
+			}
+			if tc.runtimeNew {
+				newHost = nil
+			}
+			if got := firstPartyApprovalExpansion(1, oldHost, newHost); got != tc.want {
+				t.Fatalf("approval expansion = %q, want %q", got, tc.want)
+			}
+		})
+	}
+	noLaunch := approved
+	noLaunch.Launch = nil
+	if got := firstPartyApprovalExpansion(1, &noLaunch, &approved); got != "it now opens panes with a command you have not approved" {
+		t.Fatalf("new launch = %q, want fresh-approval reason", got)
+	}
+}

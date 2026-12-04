@@ -10,8 +10,10 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/drivers"
@@ -232,6 +234,42 @@ func CommitDriverApproval(ctx context.Context, root home.Root, approval DriverAp
 		return DriverInventoryEntry{}, err
 	}
 	return approval.Entry(), nil
+}
+
+// firstPartyApprovalExpansion mirrors native registry::beyond. It returns
+// the first reason a shipped declaration requires fresh approval.
+func firstPartyApprovalExpansion(protocol uint32, approved, current *driverprotocol.Capabilities) string {
+	if approved == nil || current == nil {
+		return "runtime or changed-kind upgrades require approval again"
+	}
+	if !slices.Contains(current.Protocols, protocol) {
+		return fmt.Sprintf("it no longer speaks protocol %d", protocol)
+	}
+	if current.PaneID != approved.PaneID || !reflect.DeepEqual(current.Target, approved.Target) {
+		return "it changed its pane-ID or target syntax"
+	}
+	var expandedOps []string
+	for _, op := range current.Ops {
+		if !slices.Contains(approved.Ops, op) {
+			expandedOps = append(expandedOps, op)
+		}
+	}
+	if len(expandedOps) != 0 {
+		return "it now also runs " + strings.Join(expandedOps, ", ")
+	}
+	var expandedEnv []string
+	for _, name := range current.CallerEnv {
+		if !slices.Contains(approved.CallerEnv, name) {
+			expandedEnv = append(expandedEnv, name)
+		}
+	}
+	if len(expandedEnv) != 0 {
+		return "it now also reads " + strings.Join(expandedEnv, ", ")
+	}
+	if current.Launch != nil && !reflect.DeepEqual(current.Launch, approved.Launch) {
+		return "it now opens panes with a command you have not approved"
+	}
+	return ""
 }
 
 func (a DriverApproval) admit(records []driverRecord) error {

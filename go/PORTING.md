@@ -3057,9 +3057,13 @@ remove or keep (lead final gap review).
   Explicit `driver install herdr` uses the active managed companion receipt
   for the same owned probe and consent path. The private paired managed
   fixture verifies digest refusal before exec and persisted first-party source.
-  Handoff. Finish unported caller and target routing and first-party renewal.
-  Native can probe and adopt a changed release within the recorded approval;
-  the read-only inventory reports that drift as changed.
+  First-party renewal has a pure declaration comparison
+  (`driver_protocol/registry.rs:624-664`,
+  `TestFirstPartyApprovalExpansionMatchesNative`). It keeps the approved
+  protocol, exact syntax and launch approval, and permits removing
+  operations, environment keys or the launch template. The verified
+  companion probe, locked adoption, caller and target routing remain open.
+  The read-only inventory still reports release drift as changed.
 - [x] `CLI-43` Compose external command dispatch, prefix diagnostics and dynamic completion.
   Installed extension help uses the native opaque tail plus `--help`, keeps
   core precedence, and skips workspace dispatch markers. The unchanged
