@@ -1223,7 +1223,7 @@ func TestClaudeDigestCallerStorageRefusals(t *testing.T) {
 
 // Native verified_digest_launch checks the verified binding and owner before
 // comparing the exact provider session and runtime incarnation.
-func TestCodexDigestNamesProvedBindingAndSessionRefusals(t *testing.T) {
+func TestCodexDigestNamesProvedBindingSessionAndRememberedRefusals(t *testing.T) {
 	owner := core.ProcessIncarnation{PID: 42, StartIdentity: hookStart}
 	runtime := core.ProcessIncarnation{PID: 43, StartIdentity: hookStart}
 	const session = "exact-thread"
@@ -1237,11 +1237,34 @@ func TestCodexDigestNamesProvedBindingAndSessionRefusals(t *testing.T) {
 		main: runtime, owner: owner,
 	}
 	for _, tc := range []struct {
-		name   string
-		change func(*codexHookEvidence, *core.HookCaptureLaunch)
-		want   hookDigestRefusal
+		name                            string
+		change                          func(*codexHookEvidence, *core.HookCaptureLaunch)
+		changeSnapshot                  func(*core.ResumeSnapshot)
+		mode                            core.ResumeRuntimeMode
+		readErr                         error
+		wantRead, wantApply, rechecking bool
+		noSnapshot, expired             bool
+		want                            hookDigestRefusal
 	}{
-		{name: "exact"},
+		{name: "exact embedded", mode: core.ResumeRuntimeEmbedded, wantRead: true, wantApply: true},
+		{name: "exact shared", mode: core.ResumeRuntimeShared, wantRead: true, wantApply: true},
+		{name: "current thread missing", wantRead: true, want: "launch:remembered", changeSnapshot: func(s *core.ResumeSnapshot) {
+			s.Selected = nil
+		}},
+		{name: "different driver", wantRead: true, want: "launch:remembered", changeSnapshot: func(s *core.ResumeSnapshot) {
+			s.Selected.Driver = core.DriverClaude
+		}},
+		{name: "changed current shared thread settles claimed recheck unsent", mode: core.ResumeRuntimeShared,
+			wantRead: true, rechecking: true, want: "launch:remembered", changeSnapshot: func(s *core.ResumeSnapshot) {
+				s.Selected.ProviderSession = "other"
+			}},
+		{name: "missing current snapshot stays quiet", noSnapshot: true, wantRead: true},
+		{name: "replaced binding stays quiet", wantRead: true, changeSnapshot: func(s *core.ResumeSnapshot) {
+			s.PriorBinding.ID = "replacement"
+		}},
+		{name: "preference read busy", wantRead: true, readErr: &storage.BusyError{}, want: "launch:caller:storage_busy"},
+		{name: "preference read error", wantRead: true, readErr: errors.New("private snapshot failure"), want: "launch:caller:storage"},
+		{name: "preference read deadline", wantRead: true, readErr: &storage.BusyError{}, expired: true, want: "launch:deadline"},
 		{name: "scope drift", change: func(_ *codexHookEvidence, s *core.HookCaptureLaunch) {
 			s.BindingID = "old-binding"
 		}, want: "launch:binding"},
@@ -1270,17 +1293,61 @@ func TestCodexDigestNamesProvedBindingAndSessionRefusals(t *testing.T) {
 			if tc.change != nil {
 				tc.change(&evidence, &scope)
 			}
+			evidence.mode = tc.mode
+			identity := core.Identity{ID: verified.expected.IdentityID}
+			prior := verified.expected
+			snapshot := &core.ResumeSnapshot{Identity: identity, PriorBinding: &prior,
+				Selected: &core.ResumeSession{Driver: core.DriverCodex, Mode: tc.mode, ProviderSession: session}}
+			if tc.changeSnapshot != nil {
+				tc.changeSnapshot(snapshot)
+			}
+			if tc.noSnapshot {
+				snapshot = nil
+			}
+			store := &claudeRememberedFixture{t: t, callerBindingRepo: callerBindingRepo{row: verified.expected},
+				remembered: snapshot, rememberedErr: tc.readErr}
+			ctx := &agyDigestProbeDeadline{Context: t.Context(), deadline: time.Now().Add(time.Second)}
+			if tc.expired {
+				ctx.deadline = time.Now().Add(-time.Second)
+			}
 			calls := 0
 			accepted := errors.New("accepted evidence")
-			err := applyCodexDigestEvidence(evidence, session, &scope,
-				func(got core.HookCaptureLaunch, proof codexHookEvidence) error {
-					calls++
-					if got != scope || proof.main != runtime {
-						t.Fatalf("accepted launch = %+v, proof = %+v", got, proof)
-					}
-					return accepted
-				})
-			if tc.change == nil {
+			prove := func(ctx context.Context) error {
+				return applyCodexDigestEvidence(ctx, store, evidence, session, &scope,
+					func(got core.HookCaptureLaunch, proof codexHookEvidence) error {
+						calls++
+						if got != scope || proof.main != runtime || proof.mode != tc.mode {
+							t.Fatalf("accepted launch = %+v, proof = %+v", got, proof)
+						}
+						return accepted
+					})
+			}
+			var err error
+			if tc.rechecking {
+				batch := core.DigestChecklist{ID: "batch", IdentityID: identity.ID, AttemptToken: "attempt", State: core.DigestStateClaimed}
+				claims := &claudeDigestFixture{}
+				_, publishErr := publishStopDigest(ctx, claims, digest.ClaimedChecklist{Batch: batch, Text: "held"},
+					func(ctx context.Context) bool { err = prove(ctx); return err == nil }, nil,
+					func(context.Context, []byte) (int, error) {
+						t.Fatal("changed remembered thread published a handoff")
+						return 0, nil
+					}, func() uint64 { return 10 })
+				want := core.DigestSettlement{IdentityID: identity.ID, ChecklistID: batch.ID, AttemptToken: batch.AttemptToken,
+					Outcome: core.DigestStateDefinitelyUnsent, NowMs: 10}
+				if publishErr != nil || !slices.Equal(claims.settled, []core.DigestSettlement{want}) {
+					t.Fatalf("parent settlement = %+v, error = %v", claims.settled, publishErr)
+				}
+			} else {
+				err = prove(ctx)
+			}
+			wantReads := 0
+			if tc.wantRead {
+				wantReads = 1
+			}
+			if store.reads != wantReads || store.rememberedReads != wantReads {
+				t.Fatalf("reads = %d/%d, want %d", store.reads, store.rememberedReads, wantReads)
+			}
+			if tc.wantApply {
 				if calls != 1 || err != accepted {
 					t.Fatalf("valid evidence called %d times with outcome %v", calls, err)
 				}

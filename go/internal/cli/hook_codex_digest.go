@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"os"
+	"reflect"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/digest"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/drivers/codex"
@@ -156,15 +157,16 @@ func (app application) withCodexDigestLaunch(ctx context.Context, root home.Root
 		}
 	}
 	return app.withCodexHookEvidence(ctx, root, coordinates, codex.LifecycleHook{Session: session}, false, runner,
-		func(_ ports.Store, evidence codexHookEvidence) error {
-			return applyCodexDigestEvidence(evidence, session, scope, apply)
+		func(store ports.Store, evidence codexHookEvidence) error {
+			return applyCodexDigestEvidence(ctx, store, evidence, session, scope, apply)
 		})
 }
 
 // applyCodexDigestEvidence names only checks made after the host and provider
 // process have been proved. Follow native verified_digest_launch by checking
-// ownership before comparing the admitted session key.
-func applyCodexDigestEvidence(evidence codexHookEvidence, session string, scope *core.HookCaptureLaunch,
+// ownership and the session key before checking the remembered thread.
+func applyCodexDigestEvidence(ctx context.Context, store ports.Store, evidence codexHookEvidence,
+	session string, scope *core.HookCaptureLaunch,
 	apply func(core.HookCaptureLaunch, codexHookEvidence) error,
 ) error {
 	binding := evidence.expected
@@ -186,6 +188,22 @@ func applyCodexDigestEvidence(evidence codexHookEvidence, session string, scope 
 	if state.ProviderSessionID == nil || *state.ProviderSessionID != session ||
 		state.Runtime == nil || *state.Runtime != evidence.main {
 		return hookDigestRefusal("launch:session")
+	}
+	var remembered *core.ResumeSnapshot
+	if err := store.Read(ctx, func(tx ports.StoreTx) error {
+		var err error
+		remembered, err = tx.Bindings().ReadResume(binding.IdentityID)
+		return err
+	}); err != nil {
+		return digestCallerStorageRefusal(ctx, err)
+	}
+	if remembered == nil || remembered.Identity.ID != binding.IdentityID ||
+		!reflect.DeepEqual(remembered.PriorBinding, &binding) {
+		return nil
+	}
+	if selected := remembered.Selected; selected == nil || selected.Driver != core.DriverCodex ||
+		selected.ProviderSession != session {
+		return hookDigestRefusal("launch:remembered")
 	}
 	return apply(launch, evidence)
 }

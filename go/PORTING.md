@@ -4091,6 +4091,12 @@ remove or keep (lead final gap review).
   (`provider_hook_command.rs:969-1002,1250-1283`). Matching scopes keep
   session, remembered and endpoint refusal order. Fakes pin all three
   conflicts and definitely-unsent claimed recheck.
+  Codex full Digest also requires the current remembered Codex thread
+  before applying embedded or shared proof, including parent rechecks
+  (`provider_hook_command.rs:1250-1283`). The fresh same-binding read
+  follows Go's existing host proof; moving the owner and endpoint checks
+  to native order remains open. Fakes pin storage/deadline precedence
+  and definitely-unsent settlement after selection drift.
   Handoff:
   go-1/next-wip, remaining caller, process and continuation diagnostics
   still open. Focused checks only.
