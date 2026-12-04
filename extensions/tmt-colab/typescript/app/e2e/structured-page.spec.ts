@@ -628,17 +628,27 @@ test('/ in an empty paragraph opens the insert menu, which filters and inserts',
   await editor.press('/');
   const menu = page.getByRole('listbox', { name: 'Insert a block' });
   await expect(menu.getByRole('option')).toHaveText([
-    /Paragraph/,
-    /Heading/,
-    /Table/,
-    /Bulleted list/,
-    /Numbered list/,
-    /To-do/,
-    /Question/,
-    /Code/,
+    'TextPlain text/text',
+    'Heading 2Section heading##',
+    'Heading 3Subsection heading###',
+    'Bulleted listUnordered items-',
+    'Numbered listItems in order1.',
+    'To-doItems to check off[]',
+    'QuoteQuoted passage>',
+    'DividerSeparate sections---',
+    'CalloutDraw attention to a note!!',
+    'ToggleCollapsible section/toggle',
+    'TableColumns and rows/table',
+    'CodeA file or a command```',
+    'QuestionChoices or a short answer/q',
+    'DiagramDraw from Mermaid source/diagram',
+    'ChartVisualize data/chart',
   ]);
   await editor.pressSequentially('to', { delay: 20 });
-  await expect(menu.getByRole('option')).toHaveText([/To-do/]);
+  await expect(menu.getByRole('option')).toHaveText([
+    'To-doItems to check off[]',
+    'ToggleCollapsible section/toggle',
+  ]);
   // Esc closes and keeps what was typed.
   await editor.press('Escape');
   await expect(menu).toHaveCount(0);
@@ -647,7 +657,9 @@ test('/ in an empty paragraph opens the insert menu, which filters and inserts',
   for (let i = 0; i < 3; i++) await editor.press('Backspace');
   await editor.press('/');
   await editor.pressSequentially('he', { delay: 20 });
-  await expect(menu.getByRole('option', { selected: true })).toHaveText(/Heading/);
+  await expect(menu.getByRole('option', { selected: true })).toHaveText(
+    'Heading 2Section heading##',
+  );
   await editor.press('Enter');
   await expect(menu).toHaveCount(0);
   // The heading replaced the slash paragraph and holds the editor.
@@ -3949,9 +3961,14 @@ async function insertQuestion(page: import('@playwright/test').Page) {
   await expect(editor).toHaveText('');
   await editor.press('/');
   await editor.pressSequentially('q', { delay: 20 });
-  await expect(
-    page.getByRole('listbox', { name: 'Insert a block' }).getByRole('option'),
-  ).toHaveText([/Question/]);
+  const menu = page.getByRole('listbox', { name: 'Insert a block' });
+  await expect(menu.getByRole('option')).toHaveText([
+    'QuestionChoices or a short answer/q',
+    'QuoteQuoted passage>',
+  ]);
+  await expect(menu.getByRole('option', { selected: true })).toHaveText(
+    'QuestionChoices or a short answer/q',
+  );
   await editor.press('Enter');
   const edit = host.getByRole('group', { name: 'Edit question' });
   await expect(edit.getByLabel('Question')).toBeFocused();

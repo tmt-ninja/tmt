@@ -10,9 +10,9 @@ export interface InsertEntry {
 
 /**
  * The insert menu's rows for what follows `/` (#6005, spec 插入選單): an entry stays while every
- * word of the query (split at spaces and hyphens, as labels are) starts a word of its label, or the query starts its ID or shortcut, ignoring
- * case. Catalog order is kept, and entries whose label starts with the query come first. Entries
- * the editor cannot make yet are left out.
+ * word of the query (split at spaces and hyphens, as labels are) starts a word of its label,
+ * or its ID or shortcut starts with the query, ignoring case. Exact shortcuts come first, then
+ * label prefixes. Within each rank, keep catalog order. Leave out entries the editor cannot make.
  */
 export function filterInsert(entries: readonly InsertEntry[], query: string): InsertEntry[] {
   const typed = query.trim().toLowerCase().replace(/^\//, '');
@@ -20,6 +20,7 @@ export function filterInsert(entries: readonly InsertEntry[], query: string): In
   if (!typed) return makeable;
   // Split like the labels are, so a typed visible name ("to-do", "image or file") finds its entry.
   const words = typed.split(/[\s-]+/).filter(Boolean);
+  const shortcut = (entry: InsertEntry) => entry.shortcut.toLowerCase().replace(/^\//, '');
   const matches = (entry: InsertEntry) => {
     const label = entry.label.toLowerCase();
     const labelWords = label.split(/[\s-]+/);
@@ -27,12 +28,14 @@ export function filterInsert(entries: readonly InsertEntry[], query: string): In
       (words.length > 0 &&
         words.every((word) => labelWords.some((part) => part.startsWith(word)))) ||
       entry.id.toLowerCase().startsWith(typed) ||
-      entry.shortcut.toLowerCase().replace(/^\//, '').startsWith(typed)
+      shortcut(entry).startsWith(typed)
     );
   };
-  const found = makeable.filter(matches);
-  const leading = found.filter((entry) => entry.label.toLowerCase().startsWith(typed));
-  return [...leading, ...found.filter((entry) => !leading.includes(entry))];
+  const rank = (entry: InsertEntry) => {
+    if (shortcut(entry) === typed) return 0;
+    return entry.label.toLowerCase().startsWith(typed) ? 1 : 2;
+  };
+  return makeable.filter(matches).sort((a, b) => rank(a) - rank(b));
 }
 
 /** The block type an entry makes. */
