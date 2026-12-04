@@ -502,7 +502,7 @@ func TestUpgradeCompactionUsesExactActivatedExecutableAndAdvisoryReport(t *testi
 				}
 				return ports.Bounded{ExitCode: tc.exit, Stdout: []byte(tc.output), Stderr: []byte(tc.stderr)}, tc.err
 			})
-			result := runUpgradeCompaction(t.Context(), worker, root, running, active)
+			result := runUpgradeCompaction(t.Context(), worker, root, running, active, home.CompanionEnv(os.Environ(), root))
 			reason := ""
 			if result.Reason != nil {
 				reason = *result.Reason
@@ -538,10 +538,10 @@ func TestUpgradeCompactionDoesNotUseChangedExecutableUnderTrial(t *testing.T) {
 		}
 		return ports.Bounded{Stdout: []byte(`{"status":"current"}`)}, nil
 	})
-	if result := runUpgradeCompaction(t.Context(), worker, root, running, active); result.Status != "failed" {
+	if result := runUpgradeCompaction(t.Context(), worker, root, running, active, home.CompanionEnv(os.Environ(), root)); result.Status != "failed" {
 		t.Fatalf("changed trial result = %+v", result)
 	}
-	if result := runUpgradeCompaction(t.Context(), worker, root, running, running); result.Status != "current" {
+	if result := runUpgradeCompaction(t.Context(), worker, root, running, running, home.CompanionEnv(os.Environ(), root)); result.Status != "current" {
 		t.Fatalf("same trial result = %+v", result)
 	}
 }
@@ -557,11 +557,11 @@ func TestUpgradeCompactionRunsGuardedWorkerOnPrivateDatabase(t *testing.T) {
 	t.Setenv("TMUX_TMPDIR", t.TempDir())
 	root := storagetest.Seed(t, filepath.Join(dir, "worker-data"))
 	runner := upgradeCompactionWorker(clitest.RunSpec)
-	result := runUpgradeCompaction(t.Context(), runner, root, worker, worker)
+	result := runUpgradeCompaction(t.Context(), runner, root, worker, worker, home.CompanionEnv(os.Environ(), root))
 	if result.Status != "compacted" || result.BytesBefore == nil || result.BytesAfter == nil {
 		t.Fatalf("worker on private data returned %+v", result)
 	}
-	result = runUpgradeCompaction(t.Context(), runner, root, worker, worker)
+	result = runUpgradeCompaction(t.Context(), runner, root, worker, worker, home.CompanionEnv(os.Environ(), root))
 	if result.Status != "current" {
 		t.Fatalf("replayed private compaction returned %+v", result)
 	}
@@ -595,7 +595,7 @@ func TestUpgradeRunsRenameCompactionAndIntegrationsInOrder(t *testing.T) {
 		}
 	})
 	report := upgradeReport{}
-	report.observePostUpgradeWorkers(t.Context(), worker, root, "running", active)
+	report.observePostUpgradeWorkers(t.Context(), worker, root, "running", active, home.CompanionEnv(os.Environ(), root))
 	doc := report.JSON().(upgradeReportDocument)
 	rename := report.databaseRename
 	if calls != 3 || rename == nil || rename.Status != "refused" || rename.Reason == nil || *rename.Reason != "two databases" ||
@@ -640,7 +640,7 @@ func TestTrialWorkerDeclinesFormerNameAndAcceptsNativeLink(t *testing.T) {
 		t.Fatal("trial delegated database rename to a replacement executable")
 		return ports.Bounded{}, nil
 	})
-	report := runUpgradeRename(t.Context(), worker, root, "activated-replacement")
+	report := runUpgradeRename(t.Context(), worker, root, "activated-replacement", home.CompanionEnv(os.Environ(), root))
 	if report.Status != "refused" || report.Reason == nil || !strings.Contains(*report.Reason, "run native tmt upgrade") {
 		t.Fatalf("trial upgrade rename report = %+v", report)
 	}
@@ -1208,5 +1208,118 @@ func TestPublicUpgradeComposesCompletePlan(t *testing.T) {
 				t.Fatal("missing extension was installed outside confirmed v2 apply")
 			}
 		})
+	}
+}
+
+func TestActivatedUpgradeWorkersUseCapturedEnvironment(t *testing.T) {
+	if flavor.Trial {
+		t.Skip("trial refuses public upgrade before dispatch")
+	}
+	world := t.TempDir()
+	env := installProviderFixture(t, world)
+	root := home.Root{Dir: filepath.Join(world, "worker-root")}
+	setPairedInstallFixtureRoot(env, root.Dir, false)
+	for key, value := range env {
+		t.Setenv(key, value)
+	}
+	active := filepath.Join(world, "activated")
+	workerOrder := []string{"__native-refresh-skills", "__native-compact-database", "__native-refresh-integrations"}
+	if flavor.NativeCompatible {
+		workerOrder = slices.Insert(workerOrder, 1, "__native-rename-database")
+	}
+	for _, mode := range []string{"unset", "empty", "explicit"} {
+		t.Run(mode, func(t *testing.T) {
+			base := []string{"HOME=" + env["HOME"], "XDG_CONFIG_HOME=" + env["XDG_CONFIG_HOME"], "PATH=" + env["PATH"], "TERM=dumb"}
+			captured := append(slices.Clone(base), "TMT_GO_HOME="+filepath.Join(world, "isolated"))
+			switch mode {
+			case "empty":
+				captured = append(captured, "TMT_HOME=")
+			case "explicit":
+				captured = append(captured, "TMT_HOME="+filepath.Join(world, "explicit"))
+			}
+			wantEnv := captured
+			if !nativeWorkerCutover {
+				wantEnv = append(slices.Clone(base), "TMT_HOME="+root.Dir, "TMT_GO_HOME="+root.Dir, home.EnvCompanionRoot+"="+root.Dir)
+			}
+			var calls []string
+			runner := upgradeCompactionWorker(func(_ context.Context, spec ports.ProcessSpec) (ports.Bounded, error) {
+				if len(calls) >= len(workerOrder) {
+					t.Fatalf("unexpected worker %q", spec.Args)
+				}
+				command := workerOrder[len(calls)]
+				args := []string{command, "--json"}
+				timeout, limit := 60*time.Second, 16<<10
+				response := `{"status":"absent"}`
+				switch command {
+				case "__native-refresh-skills":
+					args = []string{command, "--managed", "--json"}
+					timeout, limit = 30*time.Second, 4<<20
+					response = `{"refreshed":[],"skipped":[],"conflicts":[]}`
+				case "__native-refresh-integrations":
+					timeout, limit = 30*time.Second, 4<<20
+					response = `{"integrations":[],"error":null}`
+				}
+				if spec.Path != active || !slices.Equal(spec.Args, args) || !slices.Equal(spec.Env, wantEnv) ||
+					spec.Timeout != timeout || spec.MaxOut != limit {
+					t.Fatalf("worker spec = %+v, want args %q env %q", spec, args, wantEnv)
+				}
+				calls = append(calls, command)
+				return ports.Bounded{Stdout: []byte(response)}, nil
+			})
+			report := upgradeReport{}
+			report.finishActivatedUpgrade(t.Context(), runner, nil, "former", active, captured)
+			if !slices.Equal(calls, workerOrder) || report.failure != nil || report.skills == nil || report.skills.Status != "current" ||
+				report.databaseCompaction == nil || report.databaseCompaction.Status != "absent" || report.integrations == nil {
+				t.Fatalf("worker order %q, report %+v", calls, report)
+			}
+		})
+	}
+}
+
+func TestActivatedUpgradeCutoverDisabledOutsideMergedBuild(t *testing.T) {
+	if nativeWorkerCutover {
+		t.Skip("exercises builds without the cutover implementation")
+	}
+	world := t.TempDir()
+	env := installProviderFixture(t, world)
+	delete(env, "TMT_HOME")
+	env["TMT_GO_HOME"] = filepath.Join(world, "isolated")
+	for key, value := range env {
+		t.Setenv(key, value)
+	}
+	t.Setenv("TMT_HOME", "")
+	former := filepath.Join(env["XDG_CONFIG_HOME"], "tmux-team")
+	if err := os.MkdirAll(former, 0700); err != nil {
+		t.Fatal(err)
+	}
+	root, failure := (application{}).activatedWorkerRoot(true, "unexpected")
+	if failure != nil || root.Dir == "" {
+		t.Fatalf("guarded root = %+v, failure = %+v", root, failure)
+	}
+	if _, err := os.Lstat(former); err != nil {
+		t.Fatalf("nonmerged build changed the former root: %v", err)
+	}
+	if _, err := os.Lstat(filepath.Join(env["XDG_CONFIG_HOME"], "tmt")); !os.IsNotExist(err) {
+		t.Fatalf("nonmerged build provisioned native state: %v", err)
+	}
+	captured := []string{"HOME=" + env["HOME"], "TMT_HOME="}
+	want := []string{"HOME=" + env["HOME"], "TMT_HOME=" + root.Dir}
+	if !flavor.NativeCompatible {
+		want = append(want, "TMT_GO_HOME="+root.Dir, home.EnvCompanionRoot+"="+root.Dir)
+	}
+	if got := activatedWorkerEnv(captured, root); !slices.Equal(got, want) {
+		t.Fatalf("protected worker env = %q, want %q", got, want)
+	}
+	if flavor.Trial {
+		runner := upgradeCompactionWorker(func(context.Context, ports.ProcessSpec) (ports.Bounded, error) {
+			t.Fatal("trial dispatched an activated worker")
+			return ports.Bounded{}, nil
+		})
+		var stdout, stderr bytes.Buffer
+		app := application{upgradeRunner: runner}
+		if status := app.run(t.Context(), []string{"upgrade", "--json"}, &stdout, &stderr); status != 1 ||
+			!strings.Contains(stdout.String(), "NATIVE_UPGRADE_TRIAL_REFUSED") || stderr.Len() != 0 {
+			t.Fatalf("trial upgrade exit=%d stdout=%q stderr=%q", status, &stdout, &stderr)
+		}
 	}
 }

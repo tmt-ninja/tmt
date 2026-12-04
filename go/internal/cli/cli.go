@@ -187,11 +187,19 @@ func (app application) execute(ctx context.Context, invocation invocation, stdou
 	}
 
 	if invocation.path[0] == "__native-rename-database" && flavor.NativeCompatible {
-		root, failure := adapterRoot()
+		root, failure := app.activatedWorkerRoot(true, "DATABASE_RENAME_FAILED")
 		if failure != nil {
 			return publish(stdout, stderr, failure, invocation.json)
 		}
 		return publish(stdout, stderr, runStorageRename(ctx, root), invocation.json)
+	}
+
+	if invocation.path[0] == "__native-compact-database" && nativeWorkerCutover {
+		root, failure := app.activatedWorkerRoot(true, "DATABASE_COMPACTION_FAILED")
+		if failure != nil {
+			return publish(stdout, stderr, failure, invocation.json)
+		}
+		return publish(stdout, stderr, runStorageCompaction(ctx, root), invocation.json)
 	}
 
 	if invocation.path[0] == "__allowance" {
