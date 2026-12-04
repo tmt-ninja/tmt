@@ -1,12 +1,18 @@
 package install
 
 import (
+	"bytes"
+	"context"
 	"encoding/json/jsontext"
 	json "encoding/json/v2"
 	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/release"
 	"github.com/tmt-ninja/tmt/go/internal/core"
+	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 )
 
@@ -82,4 +88,79 @@ func decodeNativePRParentActivation(out ports.Bounded, current NativeInstallatio
 		return NativeActivation{}, errNativeHandoffReport
 	}
 	return decodeNativeHandoffActivationProtocol(out, current, next, nativeMovedPRHandoffVersion)
+}
+
+// activateNativePRHandoffParent delegates one acquired protocol 4 transfer.
+// Only the candidate holds installation locks. Public dispatch is separate.
+func activateNativePRHandoffParent(ctx context.Context, runner ports.Process, env []string, current NativeInstallation,
+	evidence nativePRHandoffEvidence, payload nativePRPayload, observe func(release.NativeProgress),
+) (result NativeActivation, err error) {
+	if flavor.Trial {
+		return result, ErrTrialInstallation
+	}
+	if !flavor.NativeCompatible {
+		return result, ErrNativeHandoffUnsupported
+	}
+	if err := ctx.Err(); err != nil {
+		return result, err
+	}
+	request := &evidence.Transfer
+	if request.Target != current.Target() {
+		return result, errors.New("Installer handoff target mismatch.")
+	}
+	name := "tmt-cli-" + request.Target + ".tar.gz"
+	version, digest, _, err := localNativeArchiveMetadata(payload.manifest, "tmt-cli", name, request.Target)
+	if err != nil {
+		return result, err
+	}
+	if version != request.Version || digest != request.ArchiveSHA256 || nativePRDigest(payload.manifest) != request.ManifestSHA256 {
+		return result, errors.New("Candidate does not match the verified release metadata.")
+	}
+	files, _, err := release.DecodeOfflineNativeCLIArchive(name, digest, payload.manifest, payload.archive)
+	if err != nil {
+		return result, err
+	}
+	if err := release.CheckNativeGoExecutable(bytes.NewReader(files["tmt"])); err != nil {
+		return result, err
+	}
+	before, err := current.receipt.prEvidence()
+	if err != nil {
+		return result, err
+	}
+	state := current.State()
+	next, err := planNativePRVersion(&state, version, request.Channel, request.Pin,
+		before.identity(), evidence.Actions.identity(), evidence.ExplicitChannel)
+	if err != nil {
+		return result, err
+	}
+	if err := current.ConfirmActive(); err != nil {
+		return result, err
+	}
+	if err := ctx.Err(); err != nil {
+		return result, err
+	}
+	stage, err := os.MkdirTemp("", "tmt-upgrade-")
+	if err != nil {
+		return result, err
+	}
+	defer func() {
+		if cleanup := os.RemoveAll(stage); cleanup != nil {
+			err = errors.Join(err, fmt.Errorf("owned installer staging cleanup failed: %w", cleanup))
+		}
+	}()
+	dir, err := filepath.EvalSymlinks(stage)
+	if err != nil {
+		return result, err
+	}
+	request.Archive, request.Manifest = filepath.Join(dir, name), filepath.Join(dir, "dist-manifest.json")
+	request.Prefix, request.ExpectedCurrent = current.Prefix(), current.releaseID
+	input, err := encodeNativePRParentTransfer(evidence, payload)
+	if err != nil {
+		return result, err
+	}
+	if err := stageNativeHandoff(dir, files, payload.archive, payload.manifest, *request); err != nil {
+		return result, err
+	}
+	return runNativeHandoffProcess(ctx, runner, nativeHandoffEnv(env), dir, current, next,
+		nativeMovedPRHandoffVersion, nativePRHandoffLimit, func() ([]byte, error) { return input, nil }, current.ConfirmActive, observe)
 }

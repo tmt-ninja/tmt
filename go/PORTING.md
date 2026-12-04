@@ -3448,9 +3448,15 @@ remove or keep (lead final gap review).
   fixture uses each binary's own compiled schema closure, and hosted parity
   remains pending. Slice 6c adds pure protocol 4 parent framing (protocol 3
   transfer, bound provenance and verified digests) and report validation,
-  including activated partial failures. Handoff: go-1/cli48c-wip. Next scope
-  stage 7 candidate staging, probe and activation, token-stripped execution
-  via the existing nativeHandoffEnv, and command wiring.
+  including activated partial failures. Slice 7a adds dormant candidate
+  staging and bounded protocol 4 execution. The Go executable fence runs
+  before staging, the parent rechecks the active receipt before staging
+  and transfer, and both invocations use nativeHandoffEnv. Slice 7c public
+  wiring is deferred to the merge and is a final gap-review item. The
+  current PR RC producer packages Rust CLI archives, which the Go executable
+  fence refuses; Ben decides a compatible Go PR artifact producer or a
+  reviewed cross-runtime policy. Handoff: go-1/cli48c-wip. Next add the
+  merged-only hidden protocol 2/4 child route (7b).
 - [x] `CLI-48d`. Native offline `__native-install` arguments and dispatch.
   The merged entry handles archive/manifest/prefix/channel/product and
   pin/unpin over the verified offline adapters. Trial refuses before opening

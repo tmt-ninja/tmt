@@ -117,28 +117,45 @@ func nativeHandoffEnv(env []string) []string {
 
 func runNativeHandoffParent(ctx context.Context, runner ports.Process, env []string, dir string, current NativeInstallation,
 	next release.NativeInstalledVersion, request nativeHandoffRequest, observe func(release.NativeProgress)) (NativeActivation, error) {
+	var confirm func() error
+	if current.RequiresLayoutMove() {
+		confirm = current.ConfirmActive
+	}
+	return runNativeHandoffProcess(ctx, runner, env, dir, current, next, NativeHandoffVersion, NativeHandoffLimit,
+		func() ([]byte, error) { return json.Marshal(request) }, confirm, observe)
+}
+
+func runNativeHandoffProcess(ctx context.Context, runner ports.Process, env []string, dir string, current NativeInstallation,
+	next release.NativeInstalledVersion, protocol, limit int, encode func() ([]byte, error), confirm func() error,
+	observe func(release.NativeProgress),
+) (NativeActivation, error) {
 	if err := ctx.Err(); err != nil {
 		return NativeActivation{}, err
 	}
-	args := []string{"__native-install", "--handoff-version", strconv.Itoa(NativeHandoffVersion)}
+	args := []string{"__native-install", "--handoff-version", strconv.Itoa(protocol)}
 	spec := ports.ProcessSpec{
 		Path: filepath.Join(dir, "candidate", "tmt"), Args: append(slices.Clone(args), "--probe", "--json"),
-		Env: env, Timeout: 30 * time.Second, MaxOut: NativeHandoffLimit,
+		Env: env, Timeout: 30 * time.Second, MaxOut: limit,
 	}
 	probe, err := runner.Run(ctx, spec)
 	if ctx.Err() != nil {
 		return NativeActivation{}, ctx.Err()
 	}
+	if protocol == nativeMovedPRHandoffVersion {
+		if _, malformed := scanNativePRJSON(probe.Stdout); malformed != nil {
+			return NativeActivation{}, ErrNativeHandoffUnsupported
+		}
+	}
 	var fields map[string]int
-	if err != nil || probe.Truncated || probe.ExitCode != 0 || len(probe.Stderr) != 0 ||
-		json.Unmarshal(probe.Stdout, &fields) != nil || len(fields) != 1 || fields["protocol"] != NativeHandoffVersion {
+	if err != nil || probe.Truncated || (protocol == nativeMovedPRHandoffVersion && len(probe.Stdout) > limit) || probe.ExitCode != 0 || len(probe.Stderr) != 0 ||
+		json.Unmarshal(probe.Stdout, &fields) != nil || len(fields) != 1 || fields["protocol"] != protocol {
 		return NativeActivation{}, ErrNativeHandoffUnsupported
 	}
-	input, err := json.Marshal(request)
+	input, err := encode()
 	if err != nil {
 		return NativeActivation{}, err
 	}
-	if len(input) > NativeHandoffLimit {
+	if len(input) > limit {
 		return NativeActivation{}, errors.New("Installer handoff exceeds its bound.")
 	}
 	if observe != nil {
@@ -147,12 +164,8 @@ func runNativeHandoffParent(ctx context.Context, runner ports.Process, env []str
 	if err := ctx.Err(); err != nil {
 		return NativeActivation{}, err
 	}
-	if current.RequiresLayoutMove() {
-		observed, err := InspectNativeInstallation(current.Executable())
-		if err != nil {
-			return NativeActivation{}, err
-		}
-		if err := confirmNativeReceipt(current, observed); err != nil {
+	if confirm != nil {
+		if err := confirm(); err != nil {
 			return NativeActivation{}, err
 		}
 	}
@@ -163,7 +176,11 @@ func runNativeHandoffParent(ctx context.Context, runner ports.Process, env []str
 	if err != nil || out.Truncated || out.ExitCode != 0 && out.ExitCode != 1 {
 		return NativeActivation{}, errors.New("Candidate installer did not return a completed report; inspect the active installation before retrying.")
 	}
-	activation, err := decodeNativeHandoffActivation(out, current, next)
+	decode := decodeNativeHandoffActivation
+	if protocol == nativeMovedPRHandoffVersion {
+		decode = decodeNativePRParentActivation
+	}
+	activation, err := decode(out, current, next)
 	if activation.ActiveExecutable != "" && observe != nil {
 		observe(release.NativeProgress{Kind: "activated"})
 	}

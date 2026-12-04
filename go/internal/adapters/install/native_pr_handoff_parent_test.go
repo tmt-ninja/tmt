@@ -2,11 +2,15 @@ package install
 
 import (
 	"bytes"
+	"context"
 	"errors"
+	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/release"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
@@ -113,5 +117,120 @@ func TestNativePRParentReportFraming(t *testing.T) {
 				t.Fatalf("report = %+v, %v", result, err)
 			}
 		})
+	}
+}
+
+func TestNativePRParentProcessFences(t *testing.T) {
+	current := NativeInstallation{receipt: nativeInstallReceipt{Prefix: "/fixture/prefix"}}
+	current.root = current.activationRoot()
+	current.executable = filepath.Join(current.root, "releases", "12345678-1234-4234-8234-123456789abc", flavor.Binary)
+	next := release.NativeInstalledVersion{Version: "1.2.3-rc.1", Channel: "pr42"}
+	active := filepath.Join(current.root, "releases", "12345678-1234-4234-8234-123456789abd", flavor.Binary)
+	stage := "/fixture/stage"
+	input := []byte("verified frame")
+	stale := errors.New("fixture changed before activation")
+	for _, test := range []struct {
+		name, probe, want       string
+		cancels, stale, partial bool
+	}{
+		{name: "probe drift", probe: `{"protocol":3}`, want: ErrNativeHandoffUnsupported.Error()},
+		{name: "duplicate probe field", probe: `{"protocol":4,"protocol":4}`, want: ErrNativeHandoffUnsupported.Error()},
+		{name: "cancel before transfer", probe: `{"protocol":4}`, cancels: true, want: context.Canceled.Error()},
+		{name: "receipt drift", probe: `{"protocol":4}`, stale: true, want: stale.Error()},
+		{name: "partial activation", probe: `{"protocol":4}`, partial: true, want: "fixture durability failure"},
+		{name: "success", probe: `{"protocol":4}`},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			calls := 0
+			confirmed := false
+			var events []string
+			runner := fixtureHandoffPublisher(func(child context.Context, spec ports.ProcessSpec) (ports.Bounded, error) {
+				calls++
+				if spec.Path != filepath.Join(stage, "candidate", "tmt") || spec.MaxOut != nativePRHandoffLimit ||
+					!slices.Equal(spec.Env, []string{"PATH=/private/bin"}) {
+					t.Fatal("child received an unexpected path, bound or environment")
+				}
+				if calls == 1 {
+					if spec.Timeout != 30*time.Second || len(spec.Stdin) != 0 ||
+						!slices.Equal(spec.Args, []string{"__native-install", "--handoff-version", "4", "--probe", "--json"}) {
+						t.Fatal("wrong protocol probe")
+					}
+					if test.cancels {
+						cancel()
+					}
+					return ports.Bounded{Stdout: []byte(test.probe)}, nil
+				}
+				if calls != 2 || !confirmed || spec.Timeout != 60*time.Second || !bytes.Equal(spec.Stdin, input) ||
+					!slices.Equal(spec.Args, []string{"__native-install", "--handoff-version", "4", "--json"}) {
+					t.Fatal("transfer failed to retain the exact staged child and frame")
+				}
+				cancel()
+				if child.Err() != nil {
+					t.Fatal("parent cancellation interrupted the activated child's ownership")
+				}
+				report := `{"protocol":4,"installation":{"executable":"` + current.Launcher() +
+					`","active_executable":"` + active + `","version":"1.2.3-rc.1","changed":true},"error":null}`
+				if test.partial {
+					return ports.Bounded{Stdout: []byte(strings.Replace(report, "null", `"fixture durability failure"`, 1)), ExitCode: 1}, nil
+				}
+				return ports.Bounded{Stdout: []byte(report)}, nil
+			})
+			env := nativeHandoffEnv([]string{"PATH=/private/bin", "GH_TOKEN=fake-primary", "GITHUB_TOKEN=fake-secondary"})
+			got, err := runNativeHandoffProcess(ctx, runner, env, stage, current, next, nativeMovedPRHandoffVersion, nativePRHandoffLimit,
+				func() ([]byte, error) { return input, nil }, func() error {
+					confirmed = true
+					if test.stale {
+						return stale
+					}
+					return nil
+				}, func(event release.NativeProgress) { events = append(events, event.Kind) })
+			completed := test.want == "" || test.partial
+			if completed {
+				if calls != 2 || got.ActiveExecutable != active || got.State != next ||
+					!slices.Equal(events, []string{"activating", "activated"}) {
+					t.Fatalf("unsettled verified report = %+v, %v", got, err)
+				}
+			} else if calls != 1 || got.ActiveExecutable != "" {
+				t.Fatal("refused probe or receipt reached transfer")
+			}
+			if test.want == "" && err != nil || test.want != "" && (err == nil || err.Error() != test.want) {
+				t.Fatalf("parent error = %v, want %q", err, test.want)
+			}
+		})
+	}
+}
+
+func TestNativePRParentRefusesNonGoBeforeRunner(t *testing.T) {
+	if !flavor.NativeCompatible || flavor.Trial {
+		t.Skip("merged parent only")
+	}
+	target, ok := release.NativeTarget(runtime.GOOS, runtime.GOARCH)
+	if !ok {
+		t.Fatal("unsupported fixture target")
+	}
+	name := "tmt-cli-" + target + ".tar.gz"
+	request := stageNativeHandoffFixture(t, "/fixture/absent", "", release.NativeReleaseEvidence{
+		Target: target, Version: "1.2.3", ArchiveName: name, Channel: "pr42",
+	}, map[string][]byte{"tmt": []byte("fixture non-Go executable"), "LICENSE": []byte("fixture"),
+		"NATIVE-INSTALL.md": []byte("fixture"), "THIRD-PARTY-NOTICES.txt": []byte("fixture")})
+	manifest, err := os.ReadFile(request.Manifest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	archive, err := os.ReadFile(request.Archive)
+	if err != nil {
+		t.Fatal(err)
+	}
+	runner := fixtureHandoffPublisher(func(context.Context, ports.ProcessSpec) (ports.Bounded, error) {
+		t.Fatal("non-Go archive reached child execution")
+		return ports.Bounded{}, nil
+	})
+	current := NativeInstallation{receipt: nativeInstallReceipt{Target: target}}
+	result, err := activateNativePRHandoffParent(t.Context(), runner, nil, current,
+		nativePRHandoffEvidence{Transfer: request}, nativePRPayload{manifest: manifest, archive: archive}, nil)
+	if err == nil || err.Error() != "Native archive does not contain the TMT Go executable. Nothing was changed." || result.ActiveExecutable != "" {
+		t.Fatalf("wrong preflight refusal: %+v, %v", result, err)
 	}
 }
