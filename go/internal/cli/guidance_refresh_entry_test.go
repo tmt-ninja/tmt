@@ -116,7 +116,7 @@ func TestUpgradeSkillsValidatesTheBoundedActivatedWorker(t *testing.T) {
 				}
 				return ports.Bounded{Stdout: []byte(tc.body), Stderr: []byte(tc.stderr), ExitCode: tc.code}, nil
 			})
-			report := runUpgradeSkills(t.Context(), worker, root, active)
+			report := runUpgradeSkills(t.Context(), worker, root, active, home.CompanionEnv(os.Environ(), root))
 			if report.Status != tc.status {
 				t.Fatalf("refresh report = %+v", report)
 			}

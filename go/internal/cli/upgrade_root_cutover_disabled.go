@@ -1,0 +1,14 @@
+//go:build (!darwin && !linux) || !nativecompat || trial
+
+package cli
+
+import (
+	"github.com/tmt-ninja/tmt/go/internal/home"
+	"github.com/tmt-ninja/tmt/go/internal/output"
+)
+
+const nativeWorkerCutover = false
+
+func (application) activatedWorkerRoot(bool, string) (home.Root, *output.Failure) {
+	return adapterRoot()
+}

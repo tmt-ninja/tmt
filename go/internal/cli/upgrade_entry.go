@@ -135,7 +135,7 @@ func (app application) runUpgrade(ctx context.Context, invocation invocation, st
 		return publish(stdout, stderr, failedUpgrade(err), invocation.json)
 	}
 	finish := func(progress *upgradeProgress, active string) int {
-		report.finishActivatedUpgrade(ctx, runner, progress, current.Executable(), active)
+		report.finishActivatedUpgrade(ctx, runner, progress, current.Executable(), active, env)
 		if report.failure == nil {
 			result := finishCompleteExtensionUpgrade(ctx, runner, env, active, current.Prefix(), complete,
 				extensionConsent, stdout, stderr, invocation.json)
@@ -229,9 +229,9 @@ func (app application) preparePublicCompleteUpgrade(ctx context.Context, prefix 
 	return plan, nil
 }
 
-func (r *upgradeReport) finishActivatedUpgrade(ctx context.Context, runner ports.Process, progress *upgradeProgress, running, active string) {
+func (r *upgradeReport) finishActivatedUpgrade(ctx context.Context, runner ports.Process, progress *upgradeProgress, running, active string, env []string) {
 	if ctx.Err() == nil {
-		r.skills = observeUpgradeSkills(ctx, runner, active)
+		r.skills = observeUpgradeSkills(ctx, runner, active, env)
 	}
 	if ctx.Err() != nil {
 		progress.settle(true, false)
@@ -249,7 +249,7 @@ func (r *upgradeReport) finishActivatedUpgrade(ctx context.Context, runner ports
 		progress.close()
 	}
 	// Close progress before the advisory workers.
-	r.observePostUpgrade(ctx, runner, running, active)
+	r.observePostUpgrade(ctx, runner, running, active, env)
 }
 
 func upgradeIntent(inv invocation) (release.NativeChannel, string, bool, *output.Failure) {
@@ -277,7 +277,7 @@ func validUpgradePR(value string) bool {
 	return ok && err == nil && parsed > 0 && strconv.FormatUint(parsed, 10) == number
 }
 
-func (r *upgradeReport) observePostUpgrade(ctx context.Context, runner ports.Process, running, active string) {
+func (r *upgradeReport) observePostUpgrade(ctx context.Context, runner ports.Process, running, active string, env []string) {
 	root, failure := adapterRoot()
 	if failure != nil {
 		if flavor.NativeCompatible {
@@ -288,21 +288,21 @@ func (r *upgradeReport) observePostUpgrade(ctx context.Context, runner ports.Pro
 		r.integrations = &report
 		return
 	}
-	r.observePostUpgradeWorkers(ctx, runner, root, running, active)
+	r.observePostUpgradeWorkers(ctx, runner, root, running, active, env)
 }
 
-func (r *upgradeReport) observePostUpgradeWorkers(ctx context.Context, runner ports.Process, root home.Root, running, active string) {
+func (r *upgradeReport) observePostUpgradeWorkers(ctx context.Context, runner ports.Process, root home.Root, running, active string, env []string) {
 	if flavor.NativeCompatible {
-		r.databaseRename = runUpgradeRename(ctx, runner, root, active)
+		r.databaseRename = runUpgradeRename(ctx, runner, root, active, env)
 	}
-	r.databaseCompaction = runUpgradeCompaction(ctx, runner, root, running, active)
+	r.databaseCompaction = runUpgradeCompaction(ctx, runner, root, running, active, env)
 	if ctx.Err() == nil {
-		report := runUpgradeIntegrations(ctx, runner, root, active)
+		report := runUpgradeIntegrations(ctx, runner, root, active, env)
 		r.integrations = &report
 	}
 }
 
-func runUpgradeRename(ctx context.Context, runner ports.Process, root home.Root, active string) *upgradeRenameReport {
+func runUpgradeRename(ctx context.Context, runner ports.Process, root home.Root, active string, env []string) *upgradeRenameReport {
 	if root.TrialNative {
 		// Trial observes the names locally. An activated executable can be
 		// a replacement build with authority to carry out the rename.
@@ -316,7 +316,7 @@ func runUpgradeRename(ctx context.Context, runner ports.Process, root home.Root,
 		}
 		return report
 	}
-	data, err := runUpgradeDatabaseStep(ctx, runner, root, active, "__native-rename-database")
+	data, err := runUpgradeDatabaseStep(ctx, runner, root, active, "__native-rename-database", env)
 	if err != nil {
 		return failedUpgradeRename(err.Error())
 	}
@@ -338,11 +338,11 @@ func runUpgradeRename(ctx context.Context, runner ports.Process, root home.Root,
 }
 
 // A different trial executable has no proved trial gate.
-func runUpgradeCompaction(ctx context.Context, runner ports.Process, root home.Root, running, active string) *upgradeCompactionReport {
+func runUpgradeCompaction(ctx context.Context, runner ports.Process, root home.Root, running, active string, env []string) *upgradeCompactionReport {
 	if root.TrialNative && active != running {
 		return failedUpgradeCompaction("the activated executable has no verified trial backup protection")
 	}
-	data, err := runUpgradeDatabaseStep(ctx, runner, root, active, "__native-compact-database")
+	data, err := runUpgradeDatabaseStep(ctx, runner, root, active, "__native-compact-database", env)
 	if err != nil {
 		return failedUpgradeCompaction(err.Error())
 	}
@@ -352,14 +352,23 @@ func runUpgradeCompaction(ctx context.Context, runner ports.Process, root home.R
 	return failedUpgradeCompaction("the new executable returned an invalid report")
 }
 
+// Activated workers in the replacement build discover the invocation's
+// native defaults themselves. Other builds still pin their guarded root.
+func activatedWorkerEnv(env []string, root home.Root) []string {
+	if nativeWorkerCutover && !root.TrialNative {
+		return env
+	}
+	return home.CompanionEnv(env, root)
+}
+
 // Match native_upgrade_command/database.rs for both advisory workers.
-func runUpgradeDatabaseStep(ctx context.Context, runner ports.Process, root home.Root, active, command string) ([]byte, error) {
+func runUpgradeDatabaseStep(ctx context.Context, runner ports.Process, root home.Root, active, command string, env []string) ([]byte, error) {
 	if ctx.Err() != nil {
 		return nil, errors.New("the new executable did not complete")
 	}
 	out, err := runner.Run(ctx, ports.ProcessSpec{
 		Path: active, Args: []string{command, "--json"},
-		Env: home.CompanionEnv(os.Environ(), root), Timeout: 60 * time.Second, MaxOut: 16 << 10,
+		Env: activatedWorkerEnv(env, root), Timeout: 60 * time.Second, MaxOut: 16 << 10,
 	})
 	if err != nil || out.Truncated || out.ExitCode != 0 && out.ExitCode != 1 {
 		return nil, errors.New("the new executable did not complete")
