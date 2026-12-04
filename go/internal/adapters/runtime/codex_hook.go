@@ -36,6 +36,20 @@ var ErrEmbeddedCodexDigestAwaitingRuntimeMismatch = errors.New("embedded Codex D
 func (o Observer) ProveEmbeddedCodexHook(ctx context.Context, identity core.Identity, binding core.Binding,
 	probe core.EndpointProbe, owner Incarnation, caller int,
 ) (Incarnation, error) {
+	return o.proveEmbeddedCodexHook(ctx, identity, binding, probe, owner, caller, nil)
+}
+
+// ProveEmbeddedCodexDigestHook checks an admitted running caller before
+// observing its launcher and confirming its foreground placement.
+func (o Observer) ProveEmbeddedCodexDigestHook(ctx context.Context, identity core.Identity, binding core.Binding,
+	probe core.EndpointProbe, owner Incarnation, caller int, beforeOwner func(Incarnation) (bool, error),
+) (Incarnation, error) {
+	return o.proveEmbeddedCodexHook(ctx, identity, binding, probe, owner, caller, beforeOwner)
+}
+
+func (o Observer) proveEmbeddedCodexHook(ctx context.Context, identity core.Identity, binding core.Binding,
+	probe core.EndpointProbe, owner Incarnation, caller int, beforeOwner func(Incarnation) (bool, error),
+) (Incarnation, error) {
 	if !owner.Valid() || !validPID(caller) || binding.PanePID == 0 || binding.PanePID > math.MaxInt32 {
 		return Incarnation{}, nil
 	}
@@ -128,6 +142,12 @@ func (o Observer) ProveEmbeddedCodexHook(ctx context.Context, identity core.Iden
 	if o.CheckAwaitingCodexRuntime && session.Runtime != nil &&
 		(session.Runtime.PID != uint64(live.Incarnation.PID) || session.Runtime.StartIdentity != live.Incarnation.Start) {
 		return Incarnation{}, ErrEmbeddedCodexDigestAwaitingRuntimeMismatch
+	}
+	if running && beforeOwner != nil {
+		ok, err := beforeOwner(live.Incarnation)
+		if err != nil || !ok {
+			return Incarnation{}, err
+		}
 	}
 	liveOwner, err := o.Observe(ctx, owner.PID)
 	if err != nil || liveOwner.Match(owner) != Alive {

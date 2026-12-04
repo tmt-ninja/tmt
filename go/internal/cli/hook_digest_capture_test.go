@@ -1243,7 +1243,8 @@ func TestEmbeddedCodexDigestPreservesCallerSnapshotRefusals(t *testing.T) {
 		marked, missingOwner, paneDrift, supplied                    bool
 		ended, unknown, plain, paneRuntime                           bool
 		ownerState, rememberedState                                  string
-		badSession                                                   bool
+		badSession, placementDrift                                   bool
+		activeProcessProbes                                          int
 		wantProbes, wantReads, wantUnboundProbes                     int
 		refusal                                                      hookDigestRefusal
 	}{
@@ -1423,6 +1424,22 @@ func TestEmbeddedCodexDigestPreservesCallerSnapshotRefusals(t *testing.T) {
 		{name: "deadline during busy snapshot", readErr: &storage.BusyError{}, expireOnRead: true,
 			wantProbes: 1, wantReads: 1, refusal: "launch:deadline"},
 		{name: "proof agrees with ordinary preparation", success: true, wantProbes: 1, wantReads: 2},
+		{name: "active remembered mismatch settles scoped recheck before owner", supplied: true, rechecking: true,
+			rememberedState: "different", activeProcessProbes: 6, wantProbes: 1, wantReads: 2, refusal: "launch:remembered"},
+		{name: "active remembered snapshot drift stays quiet without owner probe", rememberedState: "drift",
+			activeProcessProbes: 6, wantProbes: 1, wantReads: 2},
+		{name: "active remembered storage busy precedes owner probe", rememberedErr: &storage.BusyError{},
+			activeProcessProbes: 6, wantProbes: 1, wantReads: 2, refusal: "launch:caller:storage_busy"},
+		{name: "active remembered failure at deadline precedes owner probe", rememberedErr: failure, expireOnProcess: true,
+			activeProcessProbes: 6, wantProbes: 1, wantReads: 2, refusal: "launch:deadline"},
+		{name: "active wrong session stops before remembered and owner", badSession: true, rememberedErr: failure,
+			activeProcessProbes: 6, wantProbes: 1, wantReads: 1, refusal: "launch:session"},
+		{name: "active refused owner stops after remembered check", rememberedState: "exact", ownerState: "T",
+			activeProcessProbes: 7, wantProbes: 1, wantReads: 2},
+		{name: "active owner probe error stays raw after remembered check", rememberedState: "exact", ownerErr: failure,
+			activeProcessProbes: 7, wantProbes: 1, wantReads: 2},
+		{name: "active final placement drift stops after remembered and owner checks", rememberedState: "exact", placementDrift: true,
+			activeProcessProbes: 8, wantProbes: 1, wantReads: 2},
 		{name: "explicit caller process failure settles recheck unsent", processFailure: true, rechecking: true,
 			wantProbes: 1, wantReads: 1, refusal: "launch:caller:process"},
 		{name: "proved runtime drift settles recheck unsent", runtimeDrift: true, rechecking: true,
@@ -1459,7 +1476,7 @@ func TestEmbeddedCodexDigestPreservesCallerSnapshotRefusals(t *testing.T) {
 					return tc.readErr
 				}
 			}
-			if tc.processFailure || tc.runtimeDrift || tc.success || tc.marked || tc.missingOwner || tc.conflict != "" || tc.ended || tc.unknown || tc.awaiting != "" || tc.supplied || tc.markerState != "" {
+			if tc.processFailure || tc.runtimeDrift || tc.success || tc.marked || tc.missingOwner || tc.conflict != "" || tc.ended || tc.unknown || tc.awaiting != "" || tc.supplied || tc.markerState != "" || tc.activeProcessProbes != 0 {
 				identities, identity, _ := requestIdentitiesFixture()
 				owner := core.ProcessIncarnation{PID: 46, StartIdentity: hookStart}
 				main := core.ProcessIncarnation{PID: 45, StartIdentity: hookStart}
@@ -1621,19 +1638,37 @@ func TestEmbeddedCodexDigestPreservesCallerSnapshotRefusals(t *testing.T) {
 					}
 					return ports.Bounded{}, failure
 				}
-				if tc.runtimeDrift || tc.success {
+				if tc.runtimeDrift || tc.success || tc.activeProcessProbes != 0 {
 					switch {
 					case spec.Args[0] == "-A":
+						if processProbes == 8 && store.rememberedReads != 1 {
+							t.Fatal("final placement check ran before remembered lookup")
+						}
+						if tc.placementDrift && processProbes == 8 {
+							return ports.Bounded{}, nil
+						}
 						return ports.Bounded{Stdout: fmt.Appendf(nil,
 							"44 1 44 45 sh\n46 44 45 45 tmt-go\n45 46 45 45 codex\n%d 45 45 45 tmt-go\n", os.Getpid())}, nil
-					case len(spec.Args) == 6 && (spec.Args[1] == "45" || tc.success && spec.Args[1] == "46"):
-						if tc.success || tc.differentRuntimePID {
+					case len(spec.Args) == 6 && spec.Args[1] == "45":
+						if !tc.runtimeDrift || tc.differentRuntimePID {
 							return ports.Bounded{Stdout: []byte("Sat Jan 1 00:00:00 2000 S\n")}, nil
 						}
 						return ports.Bounded{Stdout: []byte("Sun Jan 2 00:00:00 2000 S\n")}, nil
+					case len(spec.Args) == 6 && spec.Args[1] == "46" && (tc.success || tc.activeProcessProbes >= 7):
+						if processProbes == 7 && store.rememberedReads != 1 {
+							t.Fatal("owner probe ran before remembered lookup")
+						}
+						state := tc.ownerState
+						if state == "" {
+							state = "S"
+						}
+						return ports.Bounded{Stdout: fmt.Appendf(nil, "Sat Jan 1 00:00:00 2000 %s\n", state)}, tc.ownerErr
 					case len(spec.Args) == 4 && spec.Args[1] == "45" && spec.Args[3] == "comm=":
 						return ports.Bounded{Stdout: []byte("/fixture/codex\n")}, nil
 					case len(spec.Args) == 4 && spec.Args[1] == "45" && spec.Args[3] == "args=":
+						if tc.expireOnProcess {
+							ctx.deadline = time.Now().Add(-time.Second)
+						}
 						return ports.Bounded{Stdout: []byte("/fixture/codex --no-daemon\n")}, nil
 					}
 				}
@@ -1664,7 +1699,7 @@ func TestEmbeddedCodexDigestPreservesCallerSnapshotRefusals(t *testing.T) {
 			prove := func(ctx context.Context) error {
 				return app.withCodexDigestLaunch(ctx, home.Root{}, "session", scope, runner,
 					func(_ core.HookCaptureLaunch, evidence codexHookEvidence) error {
-						if !tc.success || applied != nil {
+						if !tc.success || applied != nil || processProbes != 8 || store.rememberedReads != 1 {
 							t.Fatal("unexpected Digest apply")
 						}
 						applied = &evidence
@@ -1695,6 +1730,9 @@ func TestEmbeddedCodexDigestPreservesCallerSnapshotRefusals(t *testing.T) {
 			}
 			if tc.runtimeDrift {
 				wantProcessProbes = 6
+			}
+			if tc.activeProcessProbes != 0 {
+				wantProcessProbes = tc.activeProcessProbes
 			}
 			wantRememberedReads := 0
 			if tc.wantReads == 2 {
@@ -1754,7 +1792,11 @@ func TestEmbeddedCodexDigestPreservesCallerSnapshotRefusals(t *testing.T) {
 			if err != nil {
 				reportDigestWorkerFailure(&stderr, err)
 			}
-			if stderr.String() != string(tc.refusal) || (err != nil) != (tc.refusal != "") {
+			if tc.activeProcessProbes != 0 && tc.ownerErr != nil {
+				if !errors.Is(err, tc.ownerErr) || stderr.Len() != 0 {
+					t.Fatalf("owner error = %v / %q, want raw %v", err, stderr.String(), tc.ownerErr)
+				}
+			} else if stderr.String() != string(tc.refusal) || (err != nil) != (tc.refusal != "") {
 				t.Fatalf("caller refusal = %v / %q, want %q", err, stderr.String(), tc.refusal)
 			}
 		})

@@ -4093,10 +4093,12 @@ remove or keep (lead final gap review).
   conflicts and definitely-unsent claimed recheck.
   Codex full Digest also requires the current remembered Codex thread
   before applying embedded or shared proof, including parent rechecks
-  (`provider_hook_command.rs:1250-1283`). The fresh same-binding read
-  follows Go's existing host proof; moving the owner and endpoint checks
-  to native order remains open. Fakes pin storage/deadline precedence
-  and definitely-unsent settlement after selection drift.
+  (`provider_hook_command.rs:1250-1283`). Active running embedded
+  Codex reads the remembered thread once after caller/session proof and
+  before the owner probe, then keeps the final placement recheck before
+  claim. Fakes pin storage/deadline precedence and definitely-unsent
+  settlement after selection drift. Owner error mapping and shared Codex
+  ordering remain open.
   Setup-owned Codex Stop capture runs unscoped before the fresh scoped
   worker proof. An unavailable proof or preparation falls through, and
   only prepared publication failure stops the worker

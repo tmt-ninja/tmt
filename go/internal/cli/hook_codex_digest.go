@@ -226,6 +226,13 @@ func (app application) withCodexDigestLaunch(ctx context.Context, root home.Root
 		digestInactiveMarker(capture.Identity, capture.Binding, probe)
 	awaitingInactiveMarker := matchingAwaiting && matchedInactiveMarker
 	runningInactiveMarker := matchingRunning && matchedInactiveMarker
+	evidenceFor := func(main runtime.Incarnation) codexHookEvidence {
+		return codexHookEvidence{
+			expected: capture.Binding, owner: capture.Owner,
+			main:       core.ProcessIncarnation{PID: uint64(main.PID), StartIdentity: main.Start},
+			observedAt: capture.ObservedAtMs, mode: core.ResumeRuntimeEmbedded, probe: capture.Probe,
+		}
+	}
 	var callerRefusal hookDigestRefusal
 	switch {
 	case selection == hookCaptureNoBinding:
@@ -264,12 +271,7 @@ func (app application) withCodexDigestLaunch(ctx context.Context, root home.Root
 			}
 			if runningInactiveMarker {
 				// A proved inactive marker can only refuse, even with an exact thread.
-				evidence := codexHookEvidence{
-					expected: capture.Binding, owner: capture.Owner,
-					main:       core.ProcessIncarnation{PID: uint64(main.PID), StartIdentity: main.Start},
-					observedAt: capture.ObservedAtMs, mode: core.ResumeRuntimeEmbedded, probe: capture.Probe,
-				}
-				return applyCodexDigestEvidence(ctx, store, evidence, session, scope,
+				return applyCodexDigestEvidence(ctx, store, evidenceFor(main), session, scope,
 					func(core.HookCaptureLaunch, codexHookEvidence) error { return hookDigestRefusal("launch:endpoint") })
 			}
 			if awaitingInactiveMarker && uint64(main.PID) == sessionState.Runtime.PID && main.Start == sessionState.Runtime.StartIdentity {
@@ -287,7 +289,13 @@ func (app application) withCodexDigestLaunch(ctx context.Context, root home.Root
 	}
 	observer.CheckAwaitingCodexRuntime = matchingAwaiting
 	owner := runtime.Incarnation{PID: int(capture.Owner.PID), Start: capture.Owner.StartIdentity}
-	main, err := observer.ProveEmbeddedCodexHook(ctx, capture.Identity, capture.Binding, probe, owner, os.Getpid())
+	var verifiedLaunch *core.HookCaptureLaunch
+	main, err := observer.ProveEmbeddedCodexDigestHook(ctx, capture.Identity, capture.Binding, probe, owner, os.Getpid(),
+		func(main runtime.Incarnation) (bool, error) {
+			var err error
+			verifiedLaunch, err = verifyCodexDigestEvidence(ctx, store, evidenceFor(main), session, scope)
+			return verifiedLaunch != nil, err
+		})
 	if errors.Is(err, runtime.ErrEmbeddedCodexDigestAwaitingRuntimeMismatch) {
 		return hookDigestRefusal("launch:binding")
 	}
@@ -304,25 +312,33 @@ func (app application) withCodexDigestLaunch(ctx context.Context, root home.Root
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	evidence := codexHookEvidence{
-		expected: capture.Binding, owner: capture.Owner,
-		main:       core.ProcessIncarnation{PID: uint64(main.PID), StartIdentity: main.Start},
-		observedAt: capture.ObservedAtMs, mode: core.ResumeRuntimeEmbedded, probe: capture.Probe,
+	evidence := evidenceFor(main)
+	if verifiedLaunch != nil {
+		return apply(*verifiedLaunch, evidence)
 	}
 	return applyCodexDigestEvidence(ctx, store, evidence, session, scope, apply)
 }
 
-// applyCodexDigestEvidence names only checks made after the host and provider
-// process have been proved. Follow native verified_digest_launch by checking
-// ownership and the session key before checking the remembered thread.
 func applyCodexDigestEvidence(ctx context.Context, store ports.Store, evidence codexHookEvidence,
 	session string, scope *core.HookCaptureLaunch,
 	apply func(core.HookCaptureLaunch, codexHookEvidence) error,
 ) error {
+	launch, err := verifyCodexDigestEvidence(ctx, store, evidence, session, scope)
+	if err != nil || launch == nil {
+		return err
+	}
+	return apply(*launch, evidence)
+}
+
+// verifyCodexDigestEvidence checks the launch and session key before reading
+// the remembered thread, in native verified_digest_launch order.
+func verifyCodexDigestEvidence(ctx context.Context, store ports.Store, evidence codexHookEvidence,
+	session string, scope *core.HookCaptureLaunch,
+) (*core.HookCaptureLaunch, error) {
 	binding := evidence.expected
 	state := binding.Session
 	if state.PlainProgram != nil {
-		return nil
+		return nil, nil
 	}
 	launch := core.HookCaptureLaunch{
 		IdentityID: binding.IdentityID, BindingID: binding.ID,
@@ -333,11 +349,11 @@ func applyCodexDigestEvidence(ctx context.Context, store ports.Store, evidence c
 	}
 	if (scope != nil && launch != *scope) || state.RuntimeState != "running" ||
 		state.LaunchOwner == nil || *state.LaunchOwner != evidence.owner {
-		return hookDigestRefusal("launch:binding")
+		return nil, hookDigestRefusal("launch:binding")
 	}
 	if state.ProviderSessionID == nil || *state.ProviderSessionID != session ||
 		state.Runtime == nil || *state.Runtime != evidence.main {
-		return hookDigestRefusal("launch:session")
+		return nil, hookDigestRefusal("launch:session")
 	}
 	var remembered *core.ResumeSnapshot
 	if err := store.Read(ctx, func(tx ports.StoreTx) error {
@@ -345,15 +361,15 @@ func applyCodexDigestEvidence(ctx context.Context, store ports.Store, evidence c
 		remembered, err = tx.Bindings().ReadResume(binding.IdentityID)
 		return err
 	}); err != nil {
-		return digestCallerStorageRefusal(ctx, err)
+		return nil, digestCallerStorageRefusal(ctx, err)
 	}
 	if remembered == nil || remembered.Identity.ID != binding.IdentityID ||
 		!reflect.DeepEqual(remembered.PriorBinding, &binding) {
-		return nil
+		return nil, nil
 	}
 	if selected := remembered.Selected; selected == nil || selected.Driver != core.DriverCodex ||
 		selected.ProviderSession != session {
-		return hookDigestRefusal("launch:remembered")
+		return nil, hookDigestRefusal("launch:remembered")
 	}
-	return apply(launch, evidence)
+	return &launch, nil
 }
