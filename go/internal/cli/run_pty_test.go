@@ -172,13 +172,32 @@ func TestPTYServeSavedShellOwnerRefusalMatchesNative(t *testing.T) {
 	}
 }
 
-func TestTerminalDirectoryPreflightKeepsRelativePathsForLaunchFence(t *testing.T) {
+func TestResolveTerminalDirectoryPreservesRelativeComponents(t *testing.T) {
 	world := t.TempDir()
-	if terminalDirectoryUnavailable(world) || terminalDirectoryUnavailable("relative") {
-		t.Fatal("directory preflight changed the usable directory or relative-path case")
+	t.Chdir(world)
+	cwd, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
 	}
-	if !terminalDirectoryUnavailable("") || !terminalDirectoryUnavailable(filepath.Join(world, "missing")) {
-		t.Fatal("directory preflight admitted an omitted or missing directory")
+	if err := os.MkdirAll("target/nested", 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("target/nested", "link"); err != nil {
+		t.Fatal(err)
+	}
+	for _, tt := range []struct{ path, want string }{
+		{world, world},
+		{"target", cwd + "/target"},
+		{"link/..", cwd + "/link/.."},
+	} {
+		if got, err := resolveTerminalDirectory(tt.path); err != nil || got != tt.want {
+			t.Errorf("resolve %q = %q, %v, want %q", tt.path, got, err, tt.want)
+		}
+	}
+	for _, path := range []string{"", "missing", "missing/../target", filepath.Join(world, "missing")} {
+		if got, err := resolveTerminalDirectory(path); err == nil || got != "" {
+			t.Errorf("resolve %q = %q, %v, want refusal", path, got, err)
+		}
 	}
 }
 
@@ -197,7 +216,7 @@ func TestPTYServeTerminalDirectoryRefusalMatchesNative(t *testing.T) {
 		{"saved shell", savedShellWorkerID},
 	} {
 		t.Run(terminal.name, func(t *testing.T) {
-			for _, cwd := range []string{"omitted", "missing", "regular file", "dangling link"} {
+			for _, cwd := range []string{"omitted", "missing", "missing relative", "regular file", "dangling link"} {
 				t.Run(cwd, func(t *testing.T) {
 					checkPTYTerminalRefusalPair(t, bin.path, terminal.id, 1, "The member's launch directory could not be entered", func(t *testing.T, world string) []string {
 						var options []string
@@ -209,6 +228,8 @@ func TestPTYServeTerminalDirectoryRefusalMatchesNative(t *testing.T) {
 						}
 						path := filepath.Join(world, "requested-cwd")
 						switch cwd {
+						case "missing relative":
+							path = "requested-cwd"
 						case "regular file":
 							if err := os.WriteFile(path, nil, 0600); err != nil {
 								t.Fatal(err)
@@ -253,7 +274,7 @@ func checkPTYTerminalRefusalPair(t *testing.T, goBinary, terminalID string, stat
 			!strings.Contains(stderr.String(), message) {
 			t.Fatalf("exit=%v stdout=%q stderr=%q, want exit %d and %q", err, stdout, &stderr, status, message)
 		}
-		for _, path := range []string{marker, directory} {
+		for _, path := range []string{marker, root} {
 			if _, err := os.Lstat(path); !os.IsNotExist(err) {
 				t.Errorf("refusal touched %s: %v", path, err)
 			}
@@ -288,18 +309,50 @@ func TestPTYServeAuxiliaryCreatedTimeMatchesNative(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Run("Go", func(t *testing.T) {
-				verifyAuxiliaryCreatedTime(t, bin.path, flavor.EnvHome, ownerProcess.Incarnation, tc.value, tc.want)
+				verifyPTYTerminalWorker(t, bin.path, flavor.EnvHome, ownerProcess.Incarnation, tc.value, tc.want, "")
 			})
 			if native := os.Getenv("TMT_GO_PARITY_NATIVE"); flavor.NativeCompatible && native != "" {
 				t.Run("Rust", func(t *testing.T) {
-					verifyAuxiliaryCreatedTime(t, native, "TMT_HOME", ownerProcess.Incarnation, tc.value, tc.want)
+					verifyPTYTerminalWorker(t, native, "TMT_HOME", ownerProcess.Incarnation, tc.value, tc.want, "")
 				})
 			}
 		})
 	}
 }
 
-func verifyAuxiliaryCreatedTime(t *testing.T, executable, rootKey string, ownerProcess runtime.Incarnation, value string, want uint64) {
+func TestPTYServeRelativeTerminalDirectoryMatchesNative(t *testing.T) {
+	bin := cachedFixtureBuild(t.Context(), "../../cmd/tmt-go")
+	if bin.err != nil {
+		t.Fatal(bin.err)
+	}
+	observer := runtime.Observer{Process: process.Runner{}}
+	member, err := observer.Observe(t.Context(), os.Getpid())
+	if err != nil || member.State != runtime.Alive || !member.Incarnation.Valid() {
+		t.Fatalf("private fixture owner = %+v, %v", member, err)
+	}
+	for _, terminal := range []struct {
+		name  string
+		owner runtime.Incarnation
+	}{
+		{"auxiliary", member.Incarnation},
+		{"saved shell", runtime.Incarnation{}},
+	} {
+		for _, relative := range []string{"target", "link/.."} {
+			t.Run(terminal.name+"/"+relative, func(t *testing.T) {
+				t.Run("Go", func(t *testing.T) {
+					verifyPTYTerminalWorker(t, bin.path, flavor.EnvHome, terminal.owner, "42", 42, relative)
+				})
+				if native := os.Getenv("TMT_GO_PARITY_NATIVE"); flavor.NativeCompatible && native != "" {
+					t.Run("Rust", func(t *testing.T) {
+						verifyPTYTerminalWorker(t, native, "TMT_HOME", terminal.owner, "42", 42, relative)
+					})
+				}
+			})
+		}
+	}
+}
+
+func verifyPTYTerminalWorker(t *testing.T, executable, rootKey string, ownerProcess runtime.Incarnation, value string, want uint64, relative string) {
 	t.Helper()
 	// Keep the built-in socket below the native AF_UNIX path limit.
 	world, err := os.MkdirTemp("/tmp", "g1-at-")
@@ -325,15 +378,39 @@ func verifyAuxiliaryCreatedTime(t *testing.T, executable, rootKey string, ownerP
 		t.Fatalf("expected an absent state parent before startup, got %v", err)
 	}
 	directory := filepath.Join(root.Dir, "pty")
-	const id = "term_0123456789abcdef0123456789abcdef"
+	id := savedShellWorkerID
 	const owner core.IdentityID = "11111111-1111-4111-8111-111111111111"
-	args := []string{"__pty-serve", "--terminal-owner", string(owner),
-		"--member-pid", strconv.Itoa(ownerProcess.PID), "--member-start", ownerProcess.Start,
-		"--terminal-directory", world}
+	args := []string{"__pty-serve", "--terminal-owner", string(owner)}
+	if ownerProcess.Valid() {
+		id = "term_0123456789abcdef0123456789abcdef"
+		args = append(args, "--member-pid", strconv.Itoa(ownerProcess.PID), "--member-start", ownerProcess.Start)
+	}
+	launchDirectory := world
+	program := []string{"/bin/cat"}
+	var cwdFile, wantCwd string
+	if relative != "" {
+		target := filepath.Join(world, "target")
+		if err := os.MkdirAll(filepath.Join(target, "nested"), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink("target/nested", filepath.Join(world, "link")); err != nil {
+			t.Fatal(err)
+		}
+		wantCwd, err = filepath.EvalSymlinks(target)
+		if err != nil {
+			t.Fatal(err)
+		}
+		launchDirectory = relative
+		cwdFile = filepath.Join(world, "child-cwd")
+		program = []string{"/bin/sh", "-c",
+			"/bin/pwd -P > \"$1.tmp\" && /bin/mv \"$1.tmp\" \"$1\" && exec /bin/cat", "fixture", cwdFile}
+	}
+	args = append(args, "--terminal-directory", launchDirectory)
 	if value != "" {
 		args = append(args, "--created-ms", value)
 	}
-	args = append(args, directory, id, "80", "24", "/bin/cat")
+	args = append(args, directory, id, "80", "24")
+	args = append(args, program...)
 	ctx, cancel := context.WithTimeout(t.Context(), 12*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, executable, args...)
@@ -354,13 +431,19 @@ func verifyAuxiliaryCreatedTime(t *testing.T, executable, rootKey string, ownerP
 	if err := clitest.Start(cmd); err != nil {
 		t.Fatal(err)
 	}
+	closeTerminal := func(ctx context.Context, force bool) error {
+		if id == savedShellWorkerID {
+			return pty.CloseSavedShell(ctx, root, string(owner), id, nil, force)
+		}
+		return pty.CloseAuxiliary(ctx, root, id, force)
+	}
 	defer func() {
 		if cmd.ProcessState != nil {
 			return
 		}
 		cleanup, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
-		if err := pty.CloseAuxiliary(cleanup, root, id, true); err != nil {
+		if err := closeTerminal(cleanup, true); err != nil {
 			_ = cmd.Process.Kill()
 		}
 		_ = cmd.Wait()
@@ -371,6 +454,9 @@ func verifyAuxiliaryCreatedTime(t *testing.T, executable, rootKey string, ownerP
 	if _, scan := fmt.Sscanf(ready, "ready %d", &pid); err != nil || scan != nil || pid <= 0 ||
 		ready != fmt.Sprintf("ready %d\n", pid) {
 		t.Fatalf("auxiliary readiness = %q, %v, stderr=%s", ready, err, stderr.String())
+	}
+	if cwdFile != "" {
+		checkPTYWorkerCwd(t, ctx, cwdFile, wantCwd)
 	}
 	for _, path := range []string{ancestor, parent, root.Dir, directory} {
 		wantMode := os.FileMode(0700)
@@ -395,11 +481,19 @@ func verifyAuxiliaryCreatedTime(t *testing.T, executable, rootKey string, ownerP
 		t.Fatalf("ready child is not owned by the private supervisor: %v, %v", owned, err)
 	}
 	socket := filepath.Join(directory, id+".sock")
-	terminals := pty.ListAuxiliary(ctx, root, []core.IdentityID{owner})[owner]
-	if len(terminals) != 1 || terminals[0].ID != id || terminals[0].Socket != socket || terminals[0].CreatedMs != want {
-		t.Errorf("auxiliary terminal record = %+v, want %s at %d", terminals, id, want)
+	if id == savedShellWorkerID {
+		view, err := pty.ObserveSavedShell(ctx, root, string(owner), id, nil)
+		if err != nil || view == nil || view.ID != id || view.Socket != socket || view.Process.PID != cmd.Process.Pid {
+			t.Errorf("saved shell = %+v, %v, want %s from supervisor %d", view, err, id, cmd.Process.Pid)
+		}
+	} else {
+		terminals := pty.ListAuxiliary(ctx, root, []core.IdentityID{owner})[owner]
+		if len(terminals) != 1 || terminals[0].ID != id || terminals[0].Socket != socket || terminals[0].CreatedMs != want {
+			t.Errorf("auxiliary terminal record = %+v, want %s at %d", terminals, id, want)
+		}
 	}
-	if err := pty.CloseAuxiliary(ctx, root, id, false); err != nil {
+	// In the cwd cases the marker can arrive just before the shell execs cat.
+	if err := closeTerminal(ctx, cwdFile != ""); err != nil {
 		t.Fatal(err)
 	}
 	if extra, err := io.ReadAll(reader); err != nil || len(extra) != 0 {
@@ -413,6 +507,29 @@ func verifyAuxiliaryCreatedTime(t *testing.T, executable, rootKey string, ownerP
 	}
 	if seen, err := observer.Observe(ctx, pid); err != nil || seen.Match(child.Incarnation) != runtime.Gone {
 		t.Errorf("auxiliary child did not reap: %+v, %v", seen, err)
+	}
+}
+
+func checkPTYWorkerCwd(t *testing.T, ctx context.Context, path, want string) {
+	t.Helper()
+	ticker := time.NewTicker(10 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		raw, err := os.ReadFile(path)
+		if err == nil {
+			if string(raw) != want+"\n" {
+				t.Fatalf("terminal child cwd = %q, want %q", raw, want+"\n")
+			}
+			return
+		}
+		if !os.IsNotExist(err) {
+			t.Fatal(err)
+		}
+		select {
+		case <-ctx.Done():
+			t.Fatalf("terminal child did not publish its cwd: %v", ctx.Err())
+		case <-ticker.C:
+		}
 	}
 }
 

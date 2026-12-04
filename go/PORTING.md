@@ -3159,8 +3159,13 @@ remove or keep (lead final gap review).
   with an absent nested root and checks the new directories and the preserved
   mode of an existing ancestor.
   `TestPTYServeTerminalDirectoryRefusalMatchesNative` pairs omitted, missing,
-  regular-file and dangling-link directories for both terminal forms.
-  The worker reports the native directory refusal before opening a socket.
+  regular-file, dangling-link and missing relative directories for both
+  terminal forms. The worker reports the native directory refusal before
+  opening a socket. Relative terminal launch directories resolve against
+  the worker's cwd without cleaning the operand's path components or changing
+  the worker's cwd, matching the child placement in `pty_serve_command.rs:43`.
+  `TestPTYServeRelativeTerminalDirectoryMatchesNative` pairs the child's
+  physical cwd for a relative directory and a symlink followed by `..`.
   The parser checks `cols` and `rows` within clap's u16 range before the
   worker applies the 1–1000 PTY limit (`grammar/launch.rs:162-165`).
   `TestPTYServeValidatesTypedSizeBeforeWorker` pins first-error precedence
@@ -3170,9 +3175,8 @@ remove or keep (lead final gap review).
   `TestPTYServeValidatesOptionalNumbersDuringScan` pins unsigned validation
   before owner requirements and accepted numeric spellings.
   Channel, reply notice and bounded request observer entry points are wired.
-  Handoff. Relative directory admission, search permissions, directory drift
-  before child chdir, and dash/flag attribution at the trailing boundary
-  remain open.
+  Handoff. Directory search permissions, drift before child chdir, and
+  dash/flag attribution at the trailing parser boundary remain open.
 - [x] `CLI-48` Compose stable/alpha managed upgrade, recorded hook and guidance refresh, and database maintenance.
   The nativecompat `__native-rename-database` worker follows
   `storage/database_rename.rs`. It holds one zero-wait SQLite connection

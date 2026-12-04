@@ -47,8 +47,13 @@ func runPTYServe(ctx context.Context, root home.Root, inv invocation, stdout, st
 	if savedShellHasMemberOwner(id, inv) {
 		return publish(stdout, stderr, bindingFailure("PTY_SERVE_FAILED", "A saved shell has no member owner.", 2), false)
 	}
-	if auxiliary && terminalDirectoryUnavailable(inv.options["terminal-directory"]) {
-		return publish(stdout, stderr, bindingFailure("PTY_SERVE_FAILED", "The member's launch directory could not be entered.", 1), false)
+	var launchDirectory string
+	if auxiliary {
+		var err error
+		launchDirectory, err = resolveTerminalDirectory(inv.options["terminal-directory"])
+		if err != nil {
+			return publish(stdout, stderr, bindingFailure("PTY_SERVE_FAILED", "The member's launch directory could not be entered.", 1), false)
+		}
 	}
 	err := process.EnterDetachedSession()
 	if err == nil {
@@ -58,7 +63,7 @@ func runPTYServe(ctx context.Context, root home.Root, inv invocation, stdout, st
 		}
 		spec := ports.ProcessSpec{Path: inv.operands[4], Args: inv.operands[5:]}
 		if auxiliary {
-			err = serveAuxiliaryPTY(ctx, root, inv, id, size, spec, ready)
+			err = serveAuxiliaryPTY(ctx, root, inv, id, size, spec, launchDirectory, ready)
 		} else {
 			spec.Env = invoke.OverlayEnv(ptyServeEnvironment(nil), []string{
 				"TMT_PTY_PANE=" + id, "TMT_PTY_SOCKET=" + filepath.Join(directory, id+".sock"),
@@ -85,25 +90,36 @@ func savedShellHasMemberOwner(id string, inv invocation) bool {
 	return pid != 0 || inv.options["member-start"] != ""
 }
 
-// Check definite directory failures before opening the terminal socket.
+// Resolve and check the directory before opening the terminal socket.
 // The child still enters its own working directory during launch.
-func terminalDirectoryUnavailable(path string) bool {
+func resolveTerminalDirectory(path string) (string, error) {
 	if path == "" {
-		return true
+		return "", os.ErrInvalid
 	}
 	if !filepath.IsAbs(path) {
-		return false // The existing terminal launch fence refuses relative paths.
+		cwd, err := os.Getwd()
+		if err != nil {
+			return "", err
+		}
+		// Preserve components such as link/.. for the kernel to resolve.
+		path = cwd + string(filepath.Separator) + path
 	}
 	info, err := os.Stat(path)
-	return err != nil || !info.IsDir()
+	if err != nil {
+		return "", err
+	}
+	if !info.IsDir() {
+		return "", os.ErrInvalid
+	}
+	return path, nil
 }
 
-func serveAuxiliaryPTY(ctx context.Context, root home.Root, inv invocation, id string, size ptyprotocol.Size, spec ports.ProcessSpec, ready func(uint32) error) error {
+func serveAuxiliaryPTY(ctx context.Context, root home.Root, inv invocation, id string, size ptyprotocol.Size, spec ports.ProcessSpec, launchDirectory string, ready func(uint32) error) error {
 	created, err := parsePTYUnsigned(inv.options["created-ms"], 64)
 	if err != nil && inv.has("created-ms") {
 		return os.ErrInvalid
 	}
-	spec.Dir = inv.options["terminal-directory"]
+	spec.Dir = launchDirectory
 	// The shell must not inherit the member's native host or runtime identity.
 	omit := append(host.ExternalCallerVariables(root),
 		"CLAUDECODE", "CLAUDE_CODE_SESSION_ID", "CLAUDE_PID", "CODEX_THREAD_ID", "CODEX_SANDBOX",
