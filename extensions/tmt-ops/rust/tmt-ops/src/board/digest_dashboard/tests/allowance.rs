@@ -274,6 +274,63 @@ fn providers_share_one_line_and_the_wheel_can_reveal_the_last_provider() {
     );
 }
 
+/// At 100 columns the providers past the line's end are behind `…`; with the band focused, up
+/// and down step the line as the wheel does, and home and end reach either end (#7232).
+#[test]
+fn the_focused_band_brings_every_provider_into_the_line_from_the_keyboard() {
+    use crate::board::orchestration::Section;
+    use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+    let providers = ["claude", "codex", "gemini", "muse", "openai"]
+        .map(|name| standing(name, 50.0, 100, 60_000, Rates::default()));
+    let mut app = digest(providers.to_vec());
+    let line = |app: &mut App| {
+        rows(&buffer(app, 100, 40))
+            .into_iter()
+            .find(|row| row.starts_with("Allowance "))
+            .expect("one allowance line")
+    };
+    let first = line(&mut app);
+    assert!(first.contains("Claude") && first.contains('…'), "{first}");
+    assert!(!first.contains("Openai"), "{first}");
+    app.orchestration.section = Section::Chart;
+    assert_eq!(app.orchestration.focus(), Section::Chart);
+    let footer = |app: &mut App| rows(&buffer(app, 100, 40)).pop().unwrap();
+    let hint = footer(&mut app);
+    assert!(hint.contains("↑↓ allowance"), "{hint}");
+    let mut seen = vec![first];
+    for _ in 0..5 {
+        app.key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
+        seen.push(line(&mut app));
+    }
+    for provider in ["Claude", "Codex", "Gemini", "Muse", "Openai"] {
+        assert!(
+            seen.iter().any(|row| row.contains(provider)),
+            "{provider}: {seen:#?}"
+        );
+    }
+    assert!(
+        seen[5].contains("Openai") && !seen[5].contains("Claude"),
+        "{seen:#?}"
+    );
+    assert_eq!(seen[4], seen[5], "down stops at the last provider");
+    app.key(KeyEvent::new(KeyCode::Up, KeyModifiers::NONE));
+    assert_eq!(line(&mut app), seen[3]);
+    app.key(KeyEvent::new(KeyCode::Home, KeyModifiers::NONE));
+    assert_eq!(line(&mut app), seen[0]);
+    app.key(KeyEvent::new(KeyCode::End, KeyModifiers::NONE));
+    assert_eq!(line(&mut app), seen[5]);
+    assert_eq!(
+        app.orchestration.focus(),
+        Section::Chart,
+        "the keys keep the band focused"
+    );
+    // A line that shows every provider names no allowance keys.
+    let mut one = digest(vec![claude()]);
+    one.orchestration.section = Section::Chart;
+    let hint = footer(&mut one);
+    assert!(hint.contains("←→") && !hint.contains("allowance"), "{hint}");
+}
+
 #[test]
 fn an_ascii_terminal_gets_an_ascii_marker_and_rule() {
     let mut app = digest(vec![claude()]);

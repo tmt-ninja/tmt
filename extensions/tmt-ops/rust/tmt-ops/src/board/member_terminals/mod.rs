@@ -140,9 +140,8 @@ pub(in crate::board) struct Terminals {
     /// Every member was listed once after the board started; cleared to list them all again
     /// for a terminal a message named that no list has shown (#7189).
     swept: bool,
-    /// Those named terminals: `false` until a list of every member is out, then `true`; one
-    /// still missing after that list returns is called ended.
-    asked: BTreeMap<String, bool>,
+    /// Those named terminals and where their list of every member stands.
+    asked: BTreeMap<String, Asked>,
     /// Named terminals that list of every member did not show.
     absent: std::collections::BTreeSet<String>,
     /// Core is asked on its own: the start sweep and the selected member's re-list. Always on
@@ -153,6 +152,17 @@ pub(in crate::board) struct Terminals {
     typing: Option<String>,
     /// The selected terminal panel painted in the latest frame.
     panel: RefCell<Option<(String, ratatui::layout::Rect)>>,
+}
+
+/// A named terminal no list has shown, waiting on a list of every member (#7189).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Asked {
+    /// Not yet in a list.
+    Waiting,
+    /// In the list that is out; still missing when it answers, it is called ended.
+    Out,
+    /// Its list failed: still unknown, asked again once each member's list is due.
+    Failed,
 }
 
 impl Default for Terminals {
@@ -273,7 +283,7 @@ impl Terminals {
         {
             return;
         }
-        self.asked.insert(terminal.to_owned(), false);
+        self.asked.insert(terminal.to_owned(), Asked::Waiting);
         self.swept = false;
     }
 
@@ -300,10 +310,18 @@ impl Terminals {
             if !self.automatic {
                 return None;
             }
-            if !self.swept && !members.is_empty() {
+            // After a failed list, the next waits on the members' own list timers.
+            let due = !self.asked.values().any(|asked| *asked == Asked::Failed)
+                || members.iter().all(|identity| {
+                    self.members
+                        .get(identity)
+                        .and_then(|member| member.listed_ms)
+                        .is_none_or(|at| now_ms >= at + SELECTED_FOR_MS)
+                });
+            if !self.swept && !members.is_empty() && due {
                 self.swept = true;
-                for out in self.asked.values_mut() {
-                    *out = true;
+                for asked in self.asked.values_mut() {
+                    *asked = Asked::Out;
                 }
                 return Some(Task::List(members.to_vec()));
             }
@@ -325,6 +343,9 @@ impl Terminals {
         self.out = false;
         match completed {
             Completed::Listed(lists) => {
+                let failed = lists
+                    .iter()
+                    .any(|(_, list)| matches!(list, List::Failed(_)));
                 for (identity, list) in lists {
                     self.listed(&identity, list, now_ms);
                 }
@@ -332,12 +353,18 @@ impl Terminals {
                 let answered: Vec<_> = self
                     .asked
                     .iter()
-                    .filter(|(_, out)| **out)
+                    .filter(|(_, asked)| **asked == Asked::Out)
                     .map(|(id, _)| id.clone())
                     .collect();
                 for id in answered {
-                    self.asked.remove(&id);
-                    if self.find(&id).is_none() {
+                    if self.find(&id).is_some() {
+                        self.asked.remove(&id);
+                    } else if failed {
+                        // Core did not answer: the id stays unknown and the next list asks again.
+                        self.asked.insert(id, Asked::Failed);
+                        self.swept = false;
+                    } else {
+                        self.asked.remove(&id);
                         self.absent.insert(id);
                     }
                 }
@@ -443,9 +470,10 @@ impl Terminals {
             }
             // Kept as last seen; asked again when it is due.
             List::Failed(_) => {
-                if let Some(member) = self.members.get_mut(identity) {
-                    member.listed_ms = Some(now_ms);
-                }
+                self.members
+                    .entry(identity.to_owned())
+                    .or_default()
+                    .listed_ms = Some(now_ms);
             }
         }
     }

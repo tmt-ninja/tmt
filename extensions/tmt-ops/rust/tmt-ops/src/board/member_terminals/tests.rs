@@ -98,6 +98,37 @@ fn a_closed_or_unavailable_member_shows_no_terminals_and_is_not_asked_again_soon
     );
 }
 
+/// A list of every member that fails says nothing about a named terminal: it stays unknown and
+/// the next list asks again (#7189).
+#[test]
+fn a_failed_list_leaves_a_named_terminal_unknown_and_asks_again() {
+    let mut terminals = automatic();
+    let members = [MEMBER.to_owned()];
+    let named = terminal(1, 10, false).id;
+    terminals.ask(&named);
+    let sweep = Some(Task::List(members.to_vec()));
+    assert_eq!(terminals.offer(&members, None, 0), sweep);
+    terminals.finished(
+        Completed::Listed(vec![(MEMBER.into(), List::Failed("Core is busy.".into()))]),
+        0,
+    );
+    assert_eq!(terminals.ended().count(), 0, "unknown, not ended");
+    assert_eq!(terminals.asked.get(&named), Some(&Asked::Failed));
+    // Painting the message again asks nothing new while it waits.
+    terminals.ask(&named);
+    assert_eq!(terminals.offer(&members, None, SELECTED_FOR_MS - 1), None);
+    assert_eq!(terminals.offer(&members, None, SELECTED_FOR_MS), sweep);
+    assert_eq!(
+        terminals.offer(&members, None, 5 * SELECTED_FOR_MS),
+        None,
+        "never a second list while one is out"
+    );
+    terminals.finished(listed(Vec::new()), SELECTED_FOR_MS);
+    assert_eq!(terminals.ended().collect::<Vec<_>>(), [named.as_str()]);
+    assert!(terminals.asked.is_empty());
+    assert_eq!(terminals.offer(&members, None, 10 * SELECTED_FOR_MS), None);
+}
+
 #[test]
 fn the_lane_gets_one_task_at_a_time_asked_for_work_first_then_one_sweep_then_the_selected() {
     let mut terminals = automatic();

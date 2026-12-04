@@ -541,6 +541,9 @@ fn activity_pairs(app: &App, width: usize) -> Vec<Hint> {
                 _ => "bar",
             };
             moves.push(("←→".into(), bar.into()));
+            if app.digest_allowance.partial() {
+                moves.push(("↑↓".into(), "allowance".into()));
+            }
             actions.extend([
                 (Ui::UsageControls, "b", "range"),
                 (Ui::SavingsUnit, "$", "TOK/$"),
