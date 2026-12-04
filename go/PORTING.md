@@ -4942,19 +4942,35 @@ both runtimes after receiving sync was added.
     runtime-caller:41, :122 and driver-switch:16.
   Trial (go-2/ts-allow-binding, typescript-parity run 47424134459): 37 of
   the 53 passed on Go, native clean. Of the 16 Go failures:
-  - Ported, to be confirmed by a rerun: smoke:13 (bare --version),
-    caller-context:325 and likely :268 (caller resolved before storage),
-    transport-safety:62, :122, :263 (native set-buffer staging and literal
-    fallback), publication-race:350 (native marker-clear wording).
+  - Ported and green on the rerun (run 47432837783): smoke:13 (bare
+    --version), transport-safety:62 (native set-buffer staging and literal
+    fallback), publication-race:350 (native marker-clear wording). With the
+    first run's 37, 40 cases stay in the allowlist.
   - Reclassified blocked: binding-reconciliation:143. Native creates the
     named identity before observe_for_binding refuses (Unverified), so an
     offline temporary Bob remains; Go refuses before creating. This is the
     same create-before-observe order as the abandon_creation item above.
-  - Still to port (tmux, confirm in CI): binding-reconciliation:229 (Go's
-    `ls` runs a second, unscoped list-panes for pane details; native reads
-    them from its one scoped query), grouped-session:302, :339 (grouped
-    and linked caller evidence), nested-host-hooks:101, :119,
-    preamble-lifecycle:258, session-routing:301, direct-session:146.
+  - Removed from the allowlist after the rerun, still failing on Go; each
+    is a port item, not a skip (failure, then tentative cause):
+    - binding-reconciliation:229: `ls` makes 2 list-panes calls, native 1;
+      Go's listPaneDetails reads all panes again, native takes details from
+      its one scoped query.
+    - caller-context:268 and :325: the error object still differs from
+      native's exact PANE_NOT_FOUND or IDENTITY_REQUIRED shape for a stale,
+      aliased, foreign or outside caller (storage is no longer created).
+    - transport-safety:122 and :263: the uncertain paste or submit error
+      object differs from native's (`{code: 1, json: {error}}` shape).
+    - direct-session:146: times out waiting for the output-first provider
+      exit; Go does not flush the user result before its optional probe.
+    - grouped-session:302 and :339: no caller row; grouped-session and
+      linked-window caller evidence is not deduplicated like native.
+    - nested-host-hooks:101 (the hook prints no JSON for tmux inside an
+      external pane) and :119 (an unanswering external driver is not
+      refused).
+    - preamble-lifecycle:258: the mock agent never sees the expected
+      request; causal preambles for named and bound targets differ.
+    - session-routing:301: TIMEOUT recovering a fresh plain runtime after
+      an ended shell.
 - [x] Port `consumption.limits` and `consumption.changes`.
   Storage-free `consumption.limits` mirrors `claude/allowance.rs::accounts` and `api/consumption.rs::limits`: 8 KiB push and 1 MiB selected-cache no-follow reads, only account UUID metadata (never credentials), opaque key, cache ties and expired/known reasons. `TestConsumptionLimitsMatchesNativeWithoutOpeningStorage` pairs both sources and proves no SQLite open; the selected-file fixture covers links, oversize and no fallback.
   `consumption.changes` uses `UsageChangesReader` (native sampler stamp,
