@@ -354,7 +354,7 @@ func TestClaudeDigestCallerProcessRefusals(t *testing.T) {
 		storedSession                                         string
 		noStoredSession, noRuntime                            bool
 		parent, noSelection                                   bool
-		noSnapshot, mismatchedBinding                         bool
+		noSnapshot, mismatchedBinding, noOwner                bool
 		rememberedDriver                                      core.DriverName
 		rememberedSession                                     string
 		rememberedErr                                         error
@@ -440,6 +440,22 @@ func TestClaudeDigestCallerProcessRefusals(t *testing.T) {
 		{name: "capture proof makes no extra query with a stale selection", noSelection: true, state: "S", probes: 3, wantProof: true},
 		{name: "launch-only worker refuses a proved unbound caller before claim", worker: true, unbound: true,
 			state: "S", probes: 2, want: "launch:caller"},
+		{name: "launch-only worker proves caller before missing owner and skips claim", worker: true,
+			noOwner: true, noStoredSession: true, noSelection: true, state: "S", probes: 2, want: "launch:binding"},
+		{name: "parent missing owner yields to process failure", parent: true, noOwner: true,
+			callerErr: failure, probes: 1, want: "launch:caller:process"},
+		{name: "parent missing owner yields to reported PID mismatch", parent: true, noOwner: true,
+			reported: "90000004", state: "S", probes: 2, want: "launch:caller:process"},
+		{name: "parent missing owner yields to expired process probe", parent: true, noOwner: true,
+			callerErr: failure, expired: true, probes: 1, want: "launch:deadline"},
+		{name: "parent missing owner and unproved process stays quiet", parent: true, noOwner: true,
+			state: "?", probes: 2},
+		{name: "parent missing owner and changed pane stays quiet", parent: true, noOwner: true,
+			markerState: "drift"},
+		{name: "parent missing owner and empty marker stays quiet", parent: true, noOwner: true,
+			markerState: "empty"},
+		{name: "ordinary Stop missing owner keeps early refusal", noOwner: true, ordinary: true, want: "launch:binding"},
+		{name: "unscoped capture missing owner keeps early refusal", noOwner: true, want: "launch:binding"},
 		{name: "launch-only worker checks remembered selection before claim", worker: true, noSelection: true, state: "S",
 			probes: 2, want: "launch:remembered"},
 		{name: "launch-only worker checks inactive marker before claim", worker: true, markerState: "empty", state: "S",
@@ -509,6 +525,9 @@ func TestClaudeDigestCallerProcessRefusals(t *testing.T) {
 			if tc.unbound {
 				current = core.Binding{}
 			}
+			if tc.noOwner {
+				current.Session.LaunchOwner = nil
+			}
 			if tc.noStoredSession {
 				current.Session.ProviderSessionID = nil
 			} else if tc.storedSession != "" {
@@ -554,6 +573,9 @@ func TestClaudeDigestCallerProcessRefusals(t *testing.T) {
 				if tc.capturePublishErr != nil || tc.wrongWorkerScope || tc.unbound {
 					wantRememberedReads = 0
 				}
+			}
+			if tc.noOwner {
+				wantRememberedReads = 0
 			}
 			observedPID := mainPID
 			if tc.differentPID {

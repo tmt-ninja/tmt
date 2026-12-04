@@ -4052,7 +4052,12 @@ remove or keep (lead final gap review).
   caller and checks the reported PID before emitting `launch:caller`
   (`provider_hook_command.rs:969-1012,1364-1371`). Source-mapped fakes pin
   probe failures, deadline precedence, quiet incomplete evidence and the
-  existing ordinary Stop and unscoped capture paths. Handoff:
+  existing ordinary Stop and unscoped capture paths. Discover-launch on
+  an exact running Claude tmux binding now proves the caller before
+  reporting a missing launch owner as `launch:binding`
+  (`provider_hook_command.rs:969-1002,1178-1208`). Fake checks pin
+  process and deadline precedence, quiet drift, and refusal before the
+  remembered lookup, launcher probe or claim. Handoff:
   go-1/next-wip, remaining caller, process and continuation diagnostics
   still open. Focused checks only.
 - [x] `CLI-49h`. Antigravity legacy `__focus-hook` restart notice.

@@ -287,11 +287,20 @@ func (app application) proveClaudeStop(ctx context.Context, root home.Root, stor
 	switch selection {
 	case hookCaptureNoBinding:
 		if mode == claudeDigestFullProof && probe.Server.Host == "tmux" {
-			return claude.StartupCapture{}, core.ProcessIncarnation{}, claudeDigestUnboundRefusal(ctx, claim, probe, runner, reportedPID)
+			return claude.StartupCapture{}, core.ProcessIncarnation{}, claudeDigestTmuxCallerRefusal(ctx, claim, probe, runner, reportedPID, "launch:caller")
 		}
 		return claude.StartupCapture{}, core.ProcessIncarnation{}, hookDigestRefusal("launch:caller")
 	case hookCaptureWrongBinding:
 		return claude.StartupCapture{}, core.ProcessIncarnation{}, hookDigestRefusal("launch:binding")
+	case hookCaptureNoOwner:
+		binding := &capture.Binding
+		if binding.Session.RuntimeState != "running" || binding.Session.PlainProgram != nil || binding.PaneIncarnation == nil {
+			return claude.StartupCapture{}, core.ProcessIncarnation{}, nil
+		}
+		if evidence, _ := core.EvaluateBinding(capture.Identity, binding, probe); evidence != core.BindingActive {
+			return claude.StartupCapture{}, core.ProcessIncarnation{}, nil
+		}
+		return claude.StartupCapture{}, core.ProcessIncarnation{}, claudeDigestTmuxCallerRefusal(ctx, claim, probe, runner, reportedPID, "launch:binding")
 	}
 	if capture.Binding.ID == "" {
 		return claude.StartupCapture{}, core.ProcessIncarnation{}, nil
@@ -333,9 +342,9 @@ func (app application) proveClaudeStop(ctx context.Context, root home.Root, stor
 	return capture, main, err
 }
 
-// claudeDigestUnboundRefusal proves the caller before classifying the exact storage miss.
-func claudeDigestUnboundRefusal(ctx context.Context, claim callerClaim, probe core.EndpointProbe,
-	runner ports.Process, reportedPID uint32,
+// claudeDigestTmuxCallerRefusal proves the caller before reporting a refusal from storage.
+func claudeDigestTmuxCallerRefusal(ctx context.Context, claim callerClaim, probe core.EndpointProbe,
+	runner ports.Process, reportedPID uint32, refusal hookDigestRefusal,
 ) error {
 	if !claim.matchesProbe(probe) || probe.Server.ID == "" || probe.Server.StartTime == "" || len(probe.Panes) != 1 {
 		return nil
@@ -352,7 +361,7 @@ func claudeDigestUnboundRefusal(ctx context.Context, claim callerClaim, probe co
 	if !main.Valid() {
 		return nil
 	}
-	return hookDigestRefusal("launch:caller")
+	return refusal
 }
 
 func claudeDigestCallerProcessRefusal(ctx context.Context) hookDigestRefusal {

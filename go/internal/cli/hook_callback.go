@@ -277,6 +277,7 @@ type hookCaptureSelection uint8
 const (
 	hookCaptureNoBinding hookCaptureSelection = iota + 1
 	hookCaptureWrongBinding
+	hookCaptureNoOwner
 )
 
 // selectHookCapture keeps exact misses distinct from incomplete storage data.
@@ -316,6 +317,10 @@ func selectHookCapture(ctx context.Context, store ports.Store, launch *hookCoord
 			owner = *binding.Session.LaunchOwner
 		} else {
 			selection = hookCaptureWrongBinding
+			if readRemembered && probe.Server.Host == "tmux" {
+				capture = claude.StartupCapture{Identity: *identity, Binding: *binding, Probe: probe}
+				selection = hookCaptureNoOwner
+			}
 			return nil
 		}
 		capture = claude.StartupCapture{Identity: *identity, Binding: *binding, Probe: probe,
