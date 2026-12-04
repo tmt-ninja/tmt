@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/host"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pty"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/tmux"
 	"github.com/tmt-ninja/tmt/go/internal/clistyle"
@@ -181,6 +182,14 @@ func listedBindingPresence(entry bindingEntry, state core.BindingEvidence, pane 
 	case core.BindingActive:
 		row.session.StartRefusal = binding.Session.StartRefusal
 		row.presence, row.pane = "active", bindingPaneJSON(binding.PaneID, pane)
+		if binding.Server.Host == "pty" {
+			// Native pane_document of a built-in member: no command or target,
+			// the program's directory when running, and the host alone.
+			row.pane = &bindingPaneDocument{ID: binding.PaneID, Location: &bindingLocationDocument{Host: "pty"}}
+			if pane != nil {
+				row.pane.CWD = pane.CurrentDir
+			}
+		}
 		driver, address := binding.Server.Host, binding.Server.Host+":"+binding.PaneID
 		row.driver, row.address = &driver, &address
 		row.program = binding.Session.PlainProgram
@@ -462,7 +471,7 @@ type reconciledBinding struct {
 func observeListedBindings(ctx context.Context, entries []bindingEntry, selectedSocket string, probe listingProbe) (map[core.ServerEvidence]core.EndpointProbe, error) {
 	groups := make(map[core.ServerEvidence][]string)
 	for _, entry := range entries {
-		if binding := entry.binding; binding != nil && binding.Server.Host == "tmux" {
+		if binding := entry.binding; binding != nil && (binding.Server.Host == "tmux" || binding.Server.Host == "pty") {
 			groups[binding.Server] = append(groups[binding.Server], binding.PaneID)
 		}
 	}
@@ -627,19 +636,37 @@ type listedBinding struct {
 func (b bindingCLI) listRows(ctx context.Context, inv invocation, room *core.MeetingRoom, entries []bindingEntry, withSupport bool) ([]bindingPresence, error) {
 	var observations map[core.ServerEvidence]core.EndpointProbe
 	panes := make(map[core.ServerEvidence]map[string]ports.PaneEvidence)
-	if b.host != nil {
-		var err error
-		observations, err = observeListedBindings(ctx, entries, b.socket(""),
-			func(ctx context.Context, server core.ServerEvidence, ids []string) (core.EndpointProbe, error) {
-				probe, err := b.host.ProbeBindings(ctx, server, ids)
-				if err == nil && probe.State == core.EndpointProbeLive && probe.Server == server {
-					panes[server] = b.listPaneDetails(ctx, server.Socket)
+	// A built-in member is its own supervisor: one recorded binding per server.
+	members := make(map[core.ServerEvidence]core.Binding)
+	for _, entry := range entries {
+		if entry.binding != nil && entry.binding.Server.Host == "pty" {
+			members[entry.binding.Server] = *entry.binding
+		}
+	}
+	var err error
+	observations, err = observeListedBindings(ctx, entries, b.socket(""),
+		func(ctx context.Context, server core.ServerEvidence, ids []string) (core.EndpointProbe, error) {
+			if server.Host == "pty" {
+				// Native PtyDriver::probe through the member's supervisor.
+				probe, cwd, err := pty.ProbeMember(ctx, b.root, members[server])
+				if err == nil && probe.State == core.EndpointProbeLive {
+					binding := members[server]
+					panes[server] = map[string]ports.PaneEvidence{binding.PaneID: {
+						Pane: ports.PaneRef{Server: server.Socket, PaneID: binding.PaneID}, CurrentDir: cwd}}
 				}
 				return probe, err
-			})
-		if err != nil {
-			return nil, err
-		}
+			}
+			if b.host == nil {
+				return core.EndpointProbe{}, nil
+			}
+			probe, err := b.host.ProbeBindings(ctx, server, ids)
+			if err == nil && probe.State == core.EndpointProbeLive && probe.Server == server {
+				panes[server] = b.listPaneDetails(ctx, server.Socket)
+			}
+			return probe, err
+		})
+	if err != nil {
+		return nil, err
 	}
 
 	prepare := b.store.Read
@@ -648,7 +675,7 @@ func (b bindingCLI) listRows(ctx context.Context, inv invocation, room *core.Mee
 	}
 	var visible []listedBinding
 	now := b.now()
-	err := prepare(ctx, func(tx ports.StoreTx) error {
+	err = prepare(ctx, func(tx ports.StoreTx) error {
 		for _, prior := range entries {
 			var probe core.EndpointProbe
 			if prior.binding != nil {

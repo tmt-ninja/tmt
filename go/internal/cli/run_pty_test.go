@@ -1436,6 +1436,15 @@ func verifyPTYReentry(t *testing.T, launch string) {
 	var entry bindingEntry
 	if launch == "bare" {
 		entry = verifyBarePTYLaunch(t, ctx, root, store, id)
+		// Native PtyDriver::probe: the live member is active, with the
+		// built-in pane document and address.
+		listing := exec.CommandContext(ctx, bin, "ls", string(entry.identity.Name), "--json")
+		listing.Dir, listing.Env = cmd.Dir, cmd.Env
+		listed, err := clitest.CombinedOutput(listing)
+		if err != nil || !strings.Contains(string(listed), `"presence":"active","pane":{"id":"`+id+`","command":"",`) ||
+			!strings.Contains(string(listed), `"location":{"host":"pty"}}`) || !strings.Contains(string(listed), `"address":"pty:`+id+`","driver":"pty"`) {
+			t.Fatalf("Go ls of the bare member: %v %s", err, listed)
+		}
 		if native := os.Getenv("TMT_GO_PARITY_NATIVE"); flavor.NativeCompatible && native != "" {
 			// Native reads the automatic member Go launched the same way.
 			list := func(executable string) string {

@@ -70,6 +70,40 @@ func SnapshotMember(ctx context.Context, root home.Root, binding core.Binding) (
 	return state.Probe, nil
 }
 
+// ProbeMember is native PtyDriver::probe (host/pty.rs:812-836) of a
+// recorded member for presence: a supervisor that is gone or another
+// incarnation is Dead, one that cannot be observed is Unknown, and otherwise
+// the supervisor's snapshot is Live, with the running program's working
+// directory (display only). A failed snapshot is Unknown, never loss.
+func ProbeMember(ctx context.Context, root home.Root, binding core.Binding) (core.EndpointProbe, string, error) {
+	if binding.Server.Host != "pty" || binding.Server.PID == 0 || binding.Server.PID > (1<<31)-1 {
+		return core.EndpointProbe{}, "", nil
+	}
+	observed, err := (runtime.Observer{Process: process.Runner{}}).Observe(ctx, int(binding.Server.PID))
+	if errors.Is(err, process.ErrChildCleanupUnconfirmed) {
+		return core.EndpointProbe{}, "", err
+	}
+	switch observed.Match(runtime.Incarnation{PID: int(binding.Server.PID), Start: binding.Server.StartTime}) {
+	case runtime.Gone:
+		return core.EndpointProbe{State: core.EndpointProbeDead}, "", nil
+	case runtime.Unknown:
+		return core.EndpointProbe{}, "", nil
+	}
+	var cwd string
+	member, state, err := inspectMember(ctx, root, binding, false, func(ctx context.Context, answer ptyprotocol.ControlReply) (core.EndpointProbe, error) {
+		// Native reads the directory before the start observation.
+		if answer.Ended == nil && !answer.Shell {
+			cwd, _ = sys.ProcessCwd(int(answer.PanePID))
+		}
+		return snapshotFromState(ctx, binding, answer, process.Runner{})
+	})
+	if err != nil {
+		return core.EndpointProbe{}, "", nil
+	}
+	_ = member.Close()
+	return state.Probe, cwd, nil
+}
+
 // inspectMember dials the exact member socket under the resolved root,
 // inspects it once and judges the answer with observe.
 func inspectMember(ctx context.Context, root home.Root, binding core.Binding, runningOnly bool,
