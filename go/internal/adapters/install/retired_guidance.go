@@ -11,6 +11,7 @@ import (
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/skills"
 	"github.com/tmt-ninja/tmt/go/internal/home"
+	"github.com/tmt-ninja/tmt/go/internal/sys"
 )
 
 func retireFormerGuidance(state *os.Root, root home.Root, assetRoot, generation string, intent []string,
@@ -73,36 +74,73 @@ func retireFormerEntry(state *os.Root, root home.Root, path, assetRoot, current,
 	}
 	target := filepath.Join(path, main)
 
+	result, err := settleFormerGuidance(state, directory, root, target, intent, observed, func() (bool, error) {
+		priorSource, _ := resolveExistingAncestors(absoluteFrom(directoryPath, observed.prior))
+		if priorSource == current {
+			return false, nil
+		}
+		return publishGuide(directory, main, current, replaceGuideLeaf)
+	})
+	if err == nil && result.conflict == "" {
+		report.Installed = append(report.Installed, GuidePublication{Skill: main, Target: target, Changed: result.changed})
+	}
+	return result.intent, result.conflict, err
+}
+
+type formerGuidanceSettlement struct {
+	intent   []string
+	conflict string
+	changed  bool
+}
+
+// settleFormerGuidance protects the existing guidance until the successor
+// intent and link are durable. Both install and refresh hold the skill lock.
+func settleFormerGuidance(state, directory *os.Root, root home.Root, target string, intent []string,
+	observed formerGuidanceObservation, publish func() (bool, error),
+) (formerGuidanceSettlement, error) {
+	result := formerGuidanceSettlement{intent: intent}
 	retained := mergedGuideIntent(intent, []string{target})
 	if err := writeGuideIntent(state, intent, retained); err != nil {
-		return intent, "", err
+		return result, err
 	}
-	changed := false
-	priorSource, _ := resolveExistingAncestors(absoluteFrom(directoryPath, observed.prior))
-	if priorSource != current {
-		changed, err = publishGuide(directory, main, current, replaceGuideLeaf)
-		if err != nil {
-			return retained, "", err
-		}
+	result.intent = retained
+	changed, err := publish()
+	if err != nil {
+		return result, err
 	}
-	if seen, err := directory.Readlink(skills.FormerMain); err != nil || seen != observed.link ||
-		!ownsGuidanceLink(root, directoryPath, observed.link, skills.FormerMain) {
-		return retained, former, nil
+	dir, err := directory.Open(".")
+	if err != nil {
+		return result, err
 	}
-	if err := directory.Remove(skills.FormerMain); err != nil {
-		return retained, "", err
+	defer dir.Close()
+	path := directory.Name()
+	former := filepath.Join(filepath.Dir(target), skills.FormerMain)
+	if err := confirmUnlinkedSetupRoot(directory, path); err != nil {
+		result.conflict = former
+		return result, nil
+	}
+	current, statErr := directory.Lstat(skills.FormerMain)
+	seen, linkErr := directory.Readlink(skills.FormerMain)
+	if statErr != nil || linkErr != nil || !os.SameFile(observed.info, current) || seen != observed.link ||
+		!ownsGuidanceLink(root, path, observed.link, skills.FormerMain) {
+		result.conflict = former
+		return result, nil
+	}
+	if err := sys.UnlinkEntry(dir, skills.FormerMain, false); err != nil {
+		return result, err
 	}
 	remainder := slices.DeleteFunc(slices.Clone(retained), func(target string) bool { return target == former })
 	if err := writeGuideIntent(state, retained, remainder); err != nil {
-		return retained, "", err
+		return result, err
 	}
-	report.Installed = append(report.Installed, GuidePublication{Skill: main, Target: target, Changed: changed})
-	return remainder, "", nil
+	result.intent, result.changed = remainder, changed
+	return result, nil
 }
 
 type formerGuidanceObservation struct {
 	link  string
 	prior string
+	info  fs.FileInfo
 }
 
 // observeFormerGuidance only classifies the former leaf and its replacement.
@@ -144,7 +182,7 @@ func observeFormerGuidance(directory *os.Root, root home.Root, path, assetRoot, 
 		}
 		return formerGuidanceObservation{}, "", err
 	}
-	return formerGuidanceObservation{link: link, prior: prior}, "", nil
+	return formerGuidanceObservation{link: link, prior: prior, info: info}, "", nil
 }
 
 func ownsGuidanceLink(root home.Root, directory, link, name string) bool {
