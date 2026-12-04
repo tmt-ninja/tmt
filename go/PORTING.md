@@ -1545,13 +1545,10 @@ remove or keep (lead final gap review).
     intact and returns sorted `terminalsLeft` only when sockets remain.
     The same paired fixture checks plain and unbound stop, name conflict,
     forced CLI removal, an unrelated owner, and refusing peers.
-    - [ ] Open (API, go-3's area): native `identity.remove`
-      (verified_stop/identity.rs remove_by_id) ends with
-      `close_kept_terminal`, closing a removed built-in member's kept
-      terminal (host::close_removed). Go `removeIdentityAPI` does not call
-      `pty.CloseRemovedMember`, and clears an active marker only on tmux
-      where native clears through the binding's own host (CLI rm does both
-      since eba10cc65d).
+    Native `identity.remove` ends with `close_kept_terminal` and clears an
+      active marker through the binding's own host; Go `removeIdentityAPI`
+      does both (`pty.CloseRemovedMember`, the shared writer's supervisor
+      clear), paired by `TestAPIRemoveKeptBuiltinMemberMatchesNative`.
     `identityHooks.register`, `identityHooks.pending`,
     `identityHooks.attempt` and `identityHooks.ack` share the retirement
     writer and exact consumer, identity UUID and reference coordinates.
