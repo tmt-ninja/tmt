@@ -3499,9 +3499,18 @@ remove or keep (lead final gap review).
   foreign no-ops, stale publication, current replay, linked config and
   validator refusal, and Pi failure before Herdr. Hosted gate pending.
 - [ ] `CLI-48g`. Retired tmux-team skill conversion during managed refresh.
-  Reuse the explicit install's verified former-name retirement; native
-  `skill_installation/refresh.rs` calls `retired::replace` and preserves
-  foreign or changed entries.
+  The managed worker follows native `skill_installation/refresh.rs` and
+  `retired::replace` under the existing skill-install lock. It considers
+  only a present, recorded former link, proves its retained source and
+  the successor's ownership, records and publishes the successor, then
+  rechecks and unlinks only the old link and forgets its exact intent.
+  Go retains the no-follow directory fence and additionally compares
+  parent and old-link inode identity before unlink. The successor
+  publication uses absent-only creation or the existing exact-link CAS.
+  The guarded `TestGuidanceRefreshWorkerConvertsRecordedFormerSkill` pair
+  checks conversion/replay, missing, edited and occupied rows, registry
+  bytes and the retained source. The private settlement test pins
+  publication failure and an edit during publication. Hosted gate pending.
 - [x] `CLI-48h`. Post-upgrade compatibility reporting. The retired Squad
   notice uses native `native_upgrade_command.rs::finish` and
   `extension_install_command/skills.rs::retired_squad_note`. The pinned

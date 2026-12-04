@@ -2,6 +2,7 @@ package install
 
 import (
 	"crypto/sha256"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -346,12 +347,90 @@ func TestFormerGuidanceObservationPreservesPrivateNamespace(t *testing.T) {
 			must(err)
 			defer pinned.Close()
 			got, conflict, err := observeFormerGuidance(pinned, root, dir, assetRoot, "tmt")
-			if err != nil || conflict != wantConflict || got != want {
+			if err != nil || conflict != wantConflict || got.link != want.link || got.prior != want.prior {
 				t.Fatalf("observation=%+v conflict=%q error=%v, want %+v %q", got, conflict, err, want, wantConflict)
 			}
 			if after := snapshotNativeInspection(t, world); !reflect.DeepEqual(before, after) {
 				t.Fatal("observation changed the private namespace")
 			}
+		})
+	}
+}
+
+func TestFormerGuidanceSettlementPreservesUnconfirmedRetirement(t *testing.T) {
+	for _, scenario := range []string{"publication failure", "changed old source"} {
+		t.Run(scenario, func(t *testing.T) {
+			world, err := filepath.EvalSymlinks(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			root := home.Root{Dir: filepath.Join(world, "state")}
+			dir := filepath.Join(world, "skills")
+			former, main := filepath.Join(dir, skills.FormerMain), filepath.Join(dir, "tmt")
+			assetRoot := filepath.Join(root.Dir, "skill-assets")
+			old := []byte("old managed guide")
+			source := filepath.Join(assetRoot, fmt.Sprintf("%x", sha256.Sum256(old)), skills.FormerMain)
+			must := func(err error) {
+				t.Helper()
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			must(os.MkdirAll(source, 0700))
+			must(os.MkdirAll(dir, 0700))
+			must(os.WriteFile(filepath.Join(source, "SKILL.md"), old, 0600))
+			must(os.Symlink(source, former))
+			must(os.WriteFile(filepath.Join(root.Dir, intentName), fmt.Appendf(nil, `{"version":1,"targets":[%q]}`, former), 0600))
+			generation, err := skills.Install(root)
+			must(err)
+			directory, err := os.OpenRoot(dir)
+			must(err)
+			defer directory.Close()
+			err = withSkillInstallLock(root.Dir, func(state *os.Root, registry *os.File) error {
+				intent, err := readGuideIntent(registry)
+				must(err)
+				observed, conflict, err := observeFormerGuidance(directory, root, dir, assetRoot, "tmt")
+				must(err)
+				if conflict != "" || observed.link != source {
+					t.Fatalf("observed former = %+v, conflict = %q", observed, conflict)
+				}
+				failed := errors.New("private publication refusal")
+				result, err := settleFormerGuidance(state, directory, root, main, intent, observed, func() (bool, error) {
+					seen, err := readGuideIntent(registry)
+					must(err)
+					if !slices.Equal(seen, []string{main, former}) {
+						t.Fatalf("successor intent was not persisted before publication: %v", seen)
+					}
+					if scenario == "publication failure" {
+						return false, failed
+					}
+					must(directory.Symlink(filepath.Join(generation, "tmt"), "tmt"))
+					must(os.WriteFile(filepath.Join(source, "SKILL.md"), []byte("local edit"), 0600))
+					return true, nil
+				})
+				if scenario == "publication failure" {
+					if !errors.Is(err, failed) || result.conflict != "" {
+						t.Fatalf("publication refusal = %+v, %v", result, err)
+					}
+					if _, err := directory.Lstat("tmt"); !os.IsNotExist(err) {
+						t.Fatalf("failed publication added successor: %v", err)
+					}
+				} else {
+					if err != nil || result.conflict != former {
+						t.Fatalf("changed source = %+v, %v", result, err)
+					}
+					if body, err := os.ReadFile(filepath.Join(source, "SKILL.md")); err != nil || string(body) != "local edit" {
+						t.Fatalf("edit was not preserved: %q (%v)", body, err)
+					}
+				}
+				seen, err := readGuideIntent(registry)
+				must(err)
+				if link, err := directory.Readlink(skills.FormerMain); err != nil || link != source || !slices.Equal(seen, []string{main, former}) {
+					t.Fatalf("former link=%q error=%v intent=%v", link, err, seen)
+				}
+				return nil
+			})
+			must(err)
 		})
 	}
 }
