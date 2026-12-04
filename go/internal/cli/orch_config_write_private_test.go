@@ -184,6 +184,18 @@ func runOrchParitySteps(t *testing.T, ctx context.Context, runtimes []orchParity
 			}
 			names[created.Identity.ID], ids[name] = name, created.Identity.ID
 		}
+		// Reads order members by identity id, and each runtime draws its
+		// own random ids. Swap the names when needed so Alice always holds
+		// the smaller id and both runtimes list the same order.
+		if ids["Alice"] > ids["Bob"] {
+			for _, rename := range [][2]string{{"Alice", "Swap"}, {"Bob", "Alice"}, {"Swap", "Bob"}} {
+				if status, out := run("identity", "mv", rename[0], rename[1]); status != 0 {
+					t.Fatalf("%s identity mv %s %s: %d %s", rt.name, rename[0], rename[1], status, out)
+				}
+			}
+			ids["Alice"], ids["Bob"] = ids["Bob"], ids["Alice"]
+			names[ids["Alice"]], names[ids["Bob"]] = "Alice", "Bob"
+		}
 		for name, body := range files {
 			if target, ok := strings.CutPrefix(body, "<symlink>"); ok {
 				if err := os.Symlink(target, filepath.Join(world, name)); err != nil {
