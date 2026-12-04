@@ -1,6 +1,6 @@
 ---
 source: site/src/chapters/working.mdx
-sourceRevision: a7fbc544bfd081907e6c5672bda67ccfc476f92e
+sourceRevision: 5bbcb5d8f7465f9fd09acc8b2581f6665e30d35b
 title: 启动、发送、获取 reply
 ---
 
@@ -116,6 +116,8 @@ $ tmt focus --client        # which client would move, and which pane it shows
 `}</Cmd>
 
 `tmt focus --json` 记录原来的位置和被切换的客户端，方便脚本返回。若不在 tmux 中，或没有客户端显示你的会话，`focus` 不会改变任何内容，并会说明原因。
+
+运行 `tmt terminal ls <member>` 查看成员的额外终端列表，再把列表中的引用传给 `tmt terminal read <tmt/terminal/id>`。它以文本输出当前可见的屏幕内容，不含滚动历史，也不会改变终端尺寸或发送输入。
 
 <Mdx.h3 id="recover-requests">找回请求</Mdx.h3>
 

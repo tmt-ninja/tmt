@@ -1,6 +1,6 @@
 ---
 source: site/src/chapters/orchestration.mdx
-sourceRevision: 0d747fdce8b9c97447922e988eb5fae64ec1d2ef
+sourceRevision: cf07d49a544f77448b2c8d9f647cd2ccb8682346
 title: Orchestration：计划、消息与任务
 ---
 
@@ -90,7 +90,7 @@ $ tmt tick run
 $ tmt tick timer preview
 `}</Cmd>
 
-任务归属于 agent，包含日程和消息。通过 `tmt orch job` 查看、添加、编辑、暂停、恢复、重新分配或移除任务；变更在征求同意前会先预览。手动暂停会持续到明确恢复为止。例行任务策略的保留可保存一个已观察到的时段以便稍后放行，与手动暂停分开处理。请求被接受不代表已经送达或完成。
+Core 存储定时任务，包括在 Ops 中创建的任务。任务归属于 agent，包含日程和消息。通过 `tmt orch job` 查看、添加、编辑、暂停、恢复、重新分配或移除任务；变更在征求同意前会先预览。手动暂停会持续到明确恢复为止。例行任务策略的保留可保存一个已观察到的时段以便稍后放行，与手动暂停分开处理。请求被接受不代表已经送达或完成。
 
 `tmt tick` 运行当前分钟的任务、Digest 和工作区捕获；`tmt tick run` 在前台保持时钟运行，直到被中断。Ops 看板也可以负责时钟。同一时间只有一个时钟持有租约；没有时钟运行的时间不会产生待补跑的积压。系统不会自动安装定时器。若需要可选的用户级定时器，请先查看 `tmt tick timer preview`；安装或移除均需你的同意。定时器每分钟运行一次有限的 tick，不会启动独立的 Ops 空闲提醒 worker。
 

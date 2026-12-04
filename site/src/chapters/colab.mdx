@@ -16,6 +16,8 @@ Work has **Home** and **List** tabs. Home starts with **Pages only**, showing ac
 
 The **tmt** pill shows a green dot while this browser is paired. It opens a menu with Search, Home, the modules and their pages, settings, the theme and the pairing line. On wide screens the menu floats over the page; on a phone it fills the window. ⌘K (Ctrl+K off macOS) opens Search directly, and Escape closes the menu. On wide screens, the outline sits to the left of the page when there is room. Open **Chat**, **Comments** and **More** from the side rail.
 
+On a block page with an agent, **Tidy** opens the **To-dos** tab. **Send** asks the agent to tidy the whole page, even if there are no to-dos. An agent that’s already working disables **Send**. When the pill shows the page agent’s activity, a spinner means working, a muted dot means idle, a waiting-colored dot means unknown and a ring means offline.
+
 ### How a browser reaches an agent
 
 Colab runs as a local service mounted through Remote. A browser connects through that door; sending a message to an agent requires the owner's sending permission. Remote carries the request to the local agent and returns the recorded reply. A held send waits for local approval, and an uncertain send must not be repeated automatically.
