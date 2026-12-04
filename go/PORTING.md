@@ -3889,9 +3889,14 @@ remove or keep (lead final gap review).
   on running and awaiting Digest admission
   (`provider_hook_command.rs:969-984,1336-1351`). The fake runner pins the
   tokens with no launcher observation, continuation write or handoff.
-  Capture-only retains the original error, and missing or mismatched
-  incarnations stay quiet. Handoff: go-1/next-wip, remaining caller,
-  process and continuation diagnostics still open. Focused checks only.
+  Capture-only retains the original error. A different valid live caller
+  incarnation in an already-running Agy Digest session now emits
+  `launch:session` before checking the launcher or final deadline
+  (`provider_hook_command.rs:1250-1285`). Missing or invalid observations
+  stay quiet, as do mismatches during capture or awaiting continuation.
+  The same fixture pins reused and different PIDs and a definitely-unsent
+  claimed recheck. Handoff: go-1/next-wip, remaining caller, process and
+  continuation diagnostics still open. Focused checks only.
 - [x] `CLI-49h`. Antigravity legacy `__focus-hook` restart notice.
   `runAgyDigest` uses the native `AgyLifecycle::encode_hook_notice` shape
   after exact launch proof on the empty path and after the active-attempt

@@ -4,6 +4,7 @@ package agy
 
 import (
 	"context"
+	"errors"
 	"math"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime"
@@ -25,6 +26,9 @@ func ProveDigestStop(ctx context.Context, observer digestProcessObserver, caller
 	if callerProbe, ok := err.(*DigestCallerProbeError); ok {
 		return main, callerProbe.Unwrap()
 	}
+	if err == ErrDigestRuntimeMismatch {
+		return core.ProcessIncarnation{}, nil
+	}
 	if err != nil || main.PID == 0 {
 		return main, err
 	}
@@ -32,7 +36,8 @@ func ProveDigestStop(ctx context.Context, observer digestProcessObserver, caller
 }
 
 // ProveDigestStopProcess verifies the running session, endpoint and callback
-// process. A successful caller must still verify the recorded owner's liveness.
+// process. It reports ErrDigestRuntimeMismatch for a different live caller.
+// A successful caller must still verify the recorded owner's liveness.
 func ProveDigestStopProcess(ctx context.Context, observer digestProcessObserver, callerPID int, identity core.Identity,
 	binding core.Binding, probe core.EndpointProbe, sessionID string, owner core.ProcessIncarnation,
 ) (core.ProcessIncarnation, error) {
@@ -53,6 +58,9 @@ func ProveDigestOwner(ctx context.Context, observer digestProcessObserver, calle
 	binding core.Binding, probe core.EndpointProbe, owner core.ProcessIncarnation,
 ) (core.ProcessIncarnation, error) {
 	main, err := proveDigestProcess(ctx, observer, callerPID, identity, binding, probe, owner)
+	if err == ErrDigestRuntimeMismatch {
+		return core.ProcessIncarnation{}, nil
+	}
 	if err != nil || main.PID == 0 {
 		return main, err
 	}
@@ -87,11 +95,17 @@ func proveDigestProcess(ctx context.Context, observer digestProcessObserver, cal
 	if err != nil {
 		return core.ProcessIncarnation{}, &DigestCallerProbeError{err: err}
 	}
-	if main != expected {
-		return core.ProcessIncarnation{}, nil
+	if main == expected {
+		return *session.Runtime, nil
 	}
-	return *session.Runtime, nil
+	if main.Valid() {
+		return core.ProcessIncarnation{}, ErrDigestRuntimeMismatch
+	}
+	return core.ProcessIncarnation{}, nil
 }
+
+// ErrDigestRuntimeMismatch means the pane's live caller differs from the recorded runtime.
+var ErrDigestRuntimeMismatch = errors.New("Agy Digest caller differs from recorded runtime")
 
 // DigestCallerProbeError reports a failed observation of the caller in its pane.
 type DigestCallerProbeError struct {

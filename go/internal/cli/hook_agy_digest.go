@@ -253,6 +253,9 @@ func proveAgyDigestLaunch(ctx context.Context, store ports.Store, endpoint core.
 		main, err := prove(ctx, observer, os.Getpid(), selected.Identity, binding, probe, session, owner)
 		if err != nil || main.PID == 0 {
 			if allowContinuation {
+				if errors.Is(err, agy.ErrDigestRuntimeMismatch) {
+					return nil, hookDigestRefusal("launch:session")
+				}
 				return nil, agyDigestCallerProcessFailure(ctx, err)
 			}
 			return nil, err

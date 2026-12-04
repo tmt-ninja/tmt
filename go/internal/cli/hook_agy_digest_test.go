@@ -186,20 +186,21 @@ func TestAgyDigestAdmissionUsesOneExactReadBeforeProcessProof(t *testing.T) {
 		Panes: []core.PaneObservation{{ID: binding.PaneID, PID: panePID, Incarnation: new(token), Marker: &marker}}}
 	launch := core.HookCaptureLaunch{IdentityID: identity.ID, BindingID: binding.ID, OwnerPID: ownerPID, OwnerStart: token}
 	for _, tc := range []struct {
-		name                                       string
-		mutate                                     func(*agyDigestSnapshotFixture, *core.HookCaptureLaunch)
-		runtimeFence                               *core.ProcessIncarnation
-		wantQueries                                []string
-		wantProof                                  bool
-		processQueries                             int
-		ownerOutput                                string
-		ownerError, ancestryError                  error
-		wantRefusal                                hookDigestRefusal
-		awaiting, expireDuringOwnerProbe           bool
-		expireDuringAncestryProbe, noAncestry      bool
-		expiredSnapshot                            bool
-		wantContinuation                           bool
-		captureOnly, wrongEndpoint, changedRuntime bool
+		name                                          string
+		mutate                                        func(*agyDigestSnapshotFixture, *core.HookCaptureLaunch)
+		runtimeFence                                  *core.ProcessIncarnation
+		wantQueries                                   []string
+		wantProof                                     bool
+		processQueries                                int
+		ownerOutput                                   string
+		ownerError, ancestryError                     error
+		wantRefusal                                   hookDigestRefusal
+		awaiting, expireDuringOwnerProbe              bool
+		expireDuringAncestryProbe, noAncestry         bool
+		expiredSnapshot                               bool
+		differentRuntimePID, expireDuringRuntimeProbe bool
+		wantContinuation                              bool
+		captureOnly, wrongEndpoint, changedRuntime    bool
 	}{
 		{name: "exact", wantQueries: []string{"endpoint", "resume"}, wantProof: true, processQueries: 3, ownerOutput: start + " S\n"},
 		{name: "wrong stored session", wantQueries: []string{"endpoint", "resume"}, mutate: func(f *agyDigestSnapshotFixture, _ *core.HookCaptureLaunch) {
@@ -208,7 +209,16 @@ func TestAgyDigestAdmissionUsesOneExactReadBeforeProcessProof(t *testing.T) {
 			}
 		}},
 		{name: "wrong endpoint", wantQueries: []string{"endpoint", "resume"}, wrongEndpoint: true},
-		{name: "runtime changed", wantQueries: []string{"endpoint", "resume"}, processQueries: 2, changedRuntime: true},
+		{name: "running PID reused", wantQueries: []string{"endpoint", "resume"}, processQueries: 2,
+			changedRuntime: true, wantRefusal: "launch:session"},
+		{name: "different running PID during claimed recheck", wantQueries: []string{"endpoint", "resume"}, processQueries: 2,
+			differentRuntimePID: true, runtimeFence: &main, wantRefusal: "launch:session"},
+		{name: "proved mismatch precedes final deadline", wantQueries: []string{"endpoint", "resume"}, processQueries: 2,
+			changedRuntime: true, expireDuringRuntimeProbe: true, wantRefusal: "launch:session"},
+		{name: "capture-only runtime mismatch stays quiet", captureOnly: true, wantQueries: []string{"endpoint", "resume"}, processQueries: 2,
+			changedRuntime: true},
+		{name: "awaiting runtime mismatch stays quiet", awaiting: true, wantQueries: []string{"endpoint", "resume"}, processQueries: 2,
+			changedRuntime: true},
 		{name: "owner reuse", wantQueries: []string{"endpoint", "resume"}, processQueries: 3,
 			ownerOutput: "Mon Jan 1 00:00:01 2024 S\n", wantRefusal: "launch:owner"},
 		{name: "stopped owner", wantQueries: []string{"endpoint", "resume"}, processQueries: 3,
@@ -300,6 +310,10 @@ func TestAgyDigestAdmissionUsesOneExactReadBeforeProcessProof(t *testing.T) {
 			if tc.wrongEndpoint {
 				endpointProbe.Panes[0].Marker = nil
 			}
+			observedPID := runtimePID
+			if tc.differentRuntimePID {
+				observedPID = 90000005
+			}
 			queries := 0
 			ctx := &agyDigestProbeDeadline{Context: t.Context(), deadline: time.Now().Add(time.Minute)}
 			if tc.expiredSnapshot {
@@ -318,9 +332,12 @@ func TestAgyDigestAdmissionUsesOneExactReadBeforeProcessProof(t *testing.T) {
 						return ports.Bounded{}, tc.ancestryError
 					}
 					return ports.Bounded{Stdout: fmt.Appendf(nil, "%d %d tmt-go\n%d %d agy\n%d 1 sh\n",
-						os.Getpid(), runtimePID, runtimePID, panePID, panePID)}, nil
+						os.Getpid(), observedPID, observedPID, panePID, panePID)}, nil
 				}
-				if len(spec.Args) == 6 && queries == 2 && spec.Args[1] == fmt.Sprint(runtimePID) {
+				if len(spec.Args) == 6 && queries == 2 && spec.Args[1] == fmt.Sprint(observedPID) {
+					if tc.expireDuringRuntimeProbe {
+						ctx.deadline = time.Now().Add(-time.Second)
+					}
 					if tc.changedRuntime {
 						return ports.Bounded{Stdout: []byte("Mon Jan 1 00:00:01 2024 S\n")}, nil
 					}
