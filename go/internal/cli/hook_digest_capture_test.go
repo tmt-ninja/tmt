@@ -6,10 +6,13 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/digest"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/drivers/claude"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/home"
@@ -116,7 +119,7 @@ func TestClaudeDigestNamesOnlyProvedCallerAndBindingRefusals(t *testing.T) {
 				identityTxFake: identityTxFake{records: identities.records},
 				bindings:       callerBindingRepo{row: tc.binding},
 			}}
-			_, main, err := app.proveClaudeStop(ctx, home.Root{}, store, claude.Stop{Session: "session"}, tc.scope, nil)
+			_, main, err := app.proveClaudeStop(ctx, home.Root{}, store, claude.Stop{Session: "session"}, tc.scope, nil, true)
 			var stderr bytes.Buffer
 			if err != nil {
 				if status := reportDigestWorkerFailure(&stderr, err); status != 1 {
@@ -126,6 +129,93 @@ func TestClaudeDigestNamesOnlyProvedCallerAndBindingRefusals(t *testing.T) {
 			if main.PID != 0 || probes != tc.wantProbes || stderr.String() != string(tc.refusal) ||
 				(err != nil) != (tc.refusal != "") {
 				t.Fatalf("main = %+v after %d probes, error = %v, stderr = %q, want %q", main, probes, err, stderr.String(), tc.refusal)
+			}
+		})
+	}
+}
+
+type digestCallerReadFailure struct {
+	ports.Store
+	reads int
+	err   error
+}
+
+func (s *digestCallerReadFailure) Read(context.Context, func(ports.StoreTx) error) error {
+	s.reads++
+	return s.err
+}
+
+func TestClaudeDigestCallerStorageRefusals(t *testing.T) {
+	server := core.ServerEvidence{Host: "tmux", ID: "fixture", Socket: "/tmp/private-test", PID: 42, StartTime: "1700000000"}
+	busy := &storage.BusyError{}
+	for _, tc := range []struct {
+		name                          string
+		readErr                       error
+		ordinary, expired, rechecking bool
+		want                          hookDigestRefusal
+	}{
+		{name: "busy", readErr: busy, want: "launch:caller:storage_busy"},
+		{name: "other error", readErr: errors.New("private read failure"), want: "launch:caller:storage"},
+		{name: "expired busy", readErr: busy, expired: true, want: "launch:deadline"},
+		{name: "ordinary Stop", readErr: busy, ordinary: true},
+		{name: "busy during parent recheck", readErr: busy, rechecking: true, want: "launch:caller:storage_busy"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := &agyDigestProbeDeadline{Context: t.Context(), deadline: time.Now().Add(time.Minute)}
+			app := application{caller: callerSelector{
+				lookup: func(key string) (string, bool) {
+					switch key {
+					case "TMUX":
+						return server.Socket + ",42,0", true
+					case "TMUX_PANE":
+						return "%9", true
+					default:
+						return "", false
+					}
+				},
+				probe: func(context.Context, ports.PaneRef) (core.EndpointProbe, error) {
+					if tc.expired {
+						ctx.deadline = time.Now().Add(-time.Second)
+					}
+					return core.EndpointProbe{State: core.EndpointProbeLive, Server: server,
+						Panes: []core.PaneObservation{{ID: "%9", PID: 44}}}, nil
+				},
+			}}
+			store := &digestCallerReadFailure{err: tc.readErr}
+			runner := digestWorkerRun(func(_ context.Context, spec ports.ProcessSpec) (ports.Bounded, error) {
+				t.Fatalf("process probe after failed storage read: %v", spec.Args)
+				return ports.Bounded{}, nil
+			})
+			var proofErr error
+			recheck := func(ctx context.Context) bool {
+				var main core.ProcessIncarnation
+				_, main, proofErr = app.proveClaudeStop(ctx, home.Root{}, store, claude.Stop{Session: "session"}, nil, runner, !tc.ordinary)
+				return proofErr == nil && main.PID != 0
+			}
+			if tc.rechecking {
+				batch := core.DigestChecklist{ID: "batch", IdentityID: "identity", AttemptToken: "attempt", State: core.DigestStateClaimed}
+				claims := &claudeDigestFixture{}
+				_, err := publishStopDigest(ctx, claims, digest.ClaimedChecklist{Batch: batch, Text: "held"},
+					recheck, nil, func(context.Context, []byte) (int, error) {
+						t.Fatal("failed storage proof wrote the handoff")
+						return 0, nil
+					}, func() uint64 { return 10 })
+				want := core.DigestSettlement{IdentityID: batch.IdentityID, ChecklistID: batch.ID, AttemptToken: batch.AttemptToken,
+					Outcome: core.DigestStateDefinitelyUnsent, NowMs: 10}
+				if err != nil || !slices.Equal(claims.settled, []core.DigestSettlement{want}) {
+					t.Fatalf("parent settlement = %+v, error = %v", claims.settled, err)
+				}
+			} else if recheck(ctx) {
+				t.Fatal("failed storage read proved a caller")
+			}
+			var stderr bytes.Buffer
+			if proofErr != nil {
+				if status := reportDigestWorkerFailure(&stderr, proofErr); status != 1 {
+					t.Fatalf("worker refusal status = %d", status)
+				}
+			}
+			if store.reads != 1 || stderr.String() != string(tc.want) || (proofErr != nil) != (tc.want != "") {
+				t.Fatalf("reads = %d, error = %v, stderr = %q, want %q", store.reads, proofErr, stderr.String(), tc.want)
 			}
 		})
 	}

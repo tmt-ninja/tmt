@@ -118,6 +118,16 @@ func reportDigestWorkerFailure(stderr io.Writer, err error) int {
 	return 1
 }
 
+func digestCallerStorageRefusal(ctx context.Context, err error) hookDigestRefusal {
+	if deadline, bounded := ctx.Deadline(); bounded && !time.Now().Before(deadline) {
+		return hookDigestRefusal("launch:deadline")
+	}
+	if storage.IsBusy(err) {
+		return hookDigestRefusal("launch:caller:storage_busy")
+	}
+	return hookDigestRefusal("launch:caller:storage")
+}
+
 func digestWorkerStageFailure(stage string, err error) hookDigestRefusal {
 	if storage.IsBusy(err) {
 		return hookDigestRefusal("worker:" + stage + ":busy")

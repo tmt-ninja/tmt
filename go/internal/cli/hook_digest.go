@@ -113,7 +113,7 @@ func (app application) runDigestHook(ctx context.Context, root home.Root, inv in
 	}
 	defer closeStore()
 	if handoff == nil {
-		_, main, err := app.proveClaudeStop(ctx, root, store, stop, launch, process.Runner{})
+		_, main, err := app.proveClaudeStop(ctx, root, store, stop, launch, process.Runner{}, true)
 		learning = finishLegacyDigestNotice(ctx, root, out, core.DriverClaude, stop.Session, main.PID != 0, err, learning)
 		return 0
 	}
@@ -126,7 +126,7 @@ func (app application) runDigestHook(ctx context.Context, root home.Root, inv in
 	}
 	var proofRefusal hookDigestRefusal
 	recheck := func(ctx context.Context) bool {
-		_, main, err := app.proveClaudeStop(ctx, root, store, stop, &handoff.Launch, process.Runner{})
+		_, main, err := app.proveClaudeStop(ctx, root, store, stop, &handoff.Launch, process.Runner{}, true)
 		_ = errors.As(err, &proofRefusal)
 		return err == nil && main.PID != 0
 	}
@@ -162,7 +162,7 @@ func (app application) prepareClaudeDigestHandoff(ctx context.Context, root home
 		return nil
 	}
 	defer closeStore()
-	capture, main, err := app.proveClaudeStop(ctx, root, store, stop, launch, runner)
+	capture, main, err := app.proveClaudeStop(ctx, root, store, stop, launch, runner, true)
 	if err != nil || main.PID == 0 {
 		return err
 	}
@@ -205,7 +205,7 @@ func (app application) observeClaudeStop(ctx context.Context, root home.Root, st
 		return
 	}
 	defer closeStore()
-	capture, main, err := app.proveClaudeStop(ctx, root, store, stop, launch, process.Runner{})
+	capture, main, err := app.proveClaudeStop(ctx, root, store, stop, launch, process.Runner{}, false)
 	if err != nil || main.PID == 0 {
 		return
 	}
@@ -223,7 +223,7 @@ func (app application) observeClaudeStop(ctx context.Context, root home.Root, st
 }
 
 func (app application) proveClaudeStop(ctx context.Context, root home.Root, store ports.Store, stop claude.Stop, scope *core.HookCaptureLaunch,
-	runner ports.Process,
+	runner ports.Process, forDigest bool,
 ) (claude.StartupCapture, core.ProcessIncarnation, error) {
 	claim, probe, failure, probed := app.observeBuiltinHookCaller(ctx, root)
 	if !probed {
@@ -244,6 +244,9 @@ func (app application) proveClaudeStop(ctx context.Context, root home.Root, stor
 	}
 	capture, selection, err := selectHookCapture(ctx, store, launch, claim, probe)
 	if err != nil {
+		if forDigest {
+			return claude.StartupCapture{}, core.ProcessIncarnation{}, digestCallerStorageRefusal(ctx, err)
+		}
 		return claude.StartupCapture{}, core.ProcessIncarnation{}, nil
 	}
 	switch selection {

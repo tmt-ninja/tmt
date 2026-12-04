@@ -3991,7 +3991,11 @@ remove or keep (lead final gap review).
   `launch:caller:process`, deadline precedence, quiet unknown state and
   definitely-unsent settlement. Capture-only, Agy lifecycle, Claude
   readiness, hook context, stop and resume-move observers still treat
-  these cases like an inventory with no caller. Handoff:
+  these cases like an inventory with no caller. Claude Digest classifies
+  exact caller storage errors with the same Busy, storage and deadline
+  order as Agy (`provider_hook_command.rs:1133-1141,1336-1351`). Fake
+  checks pin quiet ordinary Stop, no process probe after a read failure
+  and definitely-unsent claimed settlement. Handoff:
   go-1/next-wip, remaining caller, process and continuation diagnostics
   still open. Focused checks only.
 - [x] `CLI-49h`. Antigravity legacy `__focus-hook` restart notice.

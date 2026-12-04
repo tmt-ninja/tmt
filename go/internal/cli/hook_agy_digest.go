@@ -228,13 +228,7 @@ func proveAgyDigestLaunch(ctx context.Context, store ports.Store, endpoint core.
 		if !allowContinuation {
 			return nil, err
 		}
-		if deadline, bounded := ctx.Deadline(); bounded && !time.Now().Before(deadline) {
-			return nil, hookDigestRefusal("launch:deadline")
-		}
-		if storage.IsBusy(err) {
-			return nil, hookDigestRefusal("launch:caller:storage_busy")
-		}
-		return nil, hookDigestRefusal("launch:caller:storage")
+		return nil, digestCallerStorageRefusal(ctx, err)
 	}
 	if target == nil {
 		if allowContinuation && missing {
