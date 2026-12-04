@@ -3149,6 +3149,9 @@ remove or keep (lead final gap review).
   no repair authority. Detailed Actions provenance validation remains part of
   the PR receipt work under CLI-48c.
 - [x] `CLI-41` Compose stable/alpha extension install, repair, upgrade, rm and hook management.
+  The human form of a local-archive lifecycle in one private prefix
+  (install with skills, its repeat, ls, rm without --yes, rm --yes, ls,
+  the rm repeat) is paired by `TestExtensionLifecycleHumanMatchesNative`.
   Extension inventory, command execution and hook consent are wired. Local
   archive validation maps native `native_install/artifact.rs::acquire_product`
   and `decode` to `verifyLocalExtensionArchive`, sharing the bounded tar reader
