@@ -138,9 +138,10 @@ func (app application) channelTargetBinding(ctx context.Context, root home.Root,
 		if errors.Is(err, host.ErrDriverUnavailable) {
 			return "", externalRecipientUnavailable(entry.binding.Server.Host)
 		}
-		if err != nil || probe.State == core.EndpointProbeUnknown {
-			// NOT PORTED (CLI-24): native endpoint_failure's driver error text
-			// and the restore-access suggestion for other external errors.
+		if err != nil {
+			return "", externalEndpointFailure(err, &entry.binding.Server)
+		}
+		if probe.State == core.EndpointProbeUnknown {
 			return "", checkEndpointFailure()
 		}
 		state, _ := core.EvaluateBinding(*entry.identity, entry.binding, probe)
@@ -220,21 +221,23 @@ func channelUnboundPane(target string) *output.Failure {
 // resolved server, keys that server by its observed incarnation through the
 // host_servers record (storage/host_servers.rs host_server_id), and names the
 // binding recorded for this host, pane and server only while it is active.
-// NOT PORTED (CLI-24): reconcile_observed's stored repairs, and native
-// endpoint_failure text for driver errors.
+// NOT PORTED (CLI-24): reconcile_observed's stored repairs.
 func channelExternalTargetBinding(ctx context.Context, root home.Root, store ports.Store, approvals host.ExternalApprovals,
 	name, target string,
 ) (string, *output.Failure) {
 	runner := process.Runner{}
 	resolved, err := approvals.ResolveTarget(ctx, runner, name, core.TargetText(target))
 	if err != nil {
-		return "", checkEndpointFailure()
+		return "", externalEndpointFailure(err, nil)
 	}
 	if resolved.PaneID == "" {
 		return "", bindingPaneMissing(target)
 	}
 	seen, err := host.DiscoverExternal(ctx, root, runner, name, resolved.Socket, resolved.PaneID)
-	if err != nil || seen.Source != "ok" || seen.Truncated || seen.Socket != resolved.Socket {
+	if err != nil {
+		return "", externalEndpointFailure(err, nil)
+	}
+	if seen.Source != "ok" || seen.Truncated || seen.Socket != resolved.Socket {
 		return "", checkEndpointFailure()
 	}
 	if len(seen.Candidates) != 1 || seen.Candidates[0].ID != resolved.PaneID {
@@ -275,7 +278,10 @@ func channelExternalTargetBinding(ctx context.Context, root home.Root, store por
 		return "", channelUnboundPane(target)
 	}
 	probe, err := host.ProbeExternalBinding(ctx, root, runner, *entry.binding)
-	if err != nil || probe.State == core.EndpointProbeUnknown {
+	if err != nil {
+		return "", externalEndpointFailure(err, nil)
+	}
+	if probe.State == core.EndpointProbeUnknown {
 		return "", checkEndpointFailure()
 	}
 	if state, _ := core.EvaluateBinding(*entry.identity, entry.binding, probe); state != core.BindingActive {
@@ -289,6 +295,26 @@ func channelExternalTargetBinding(ctx context.Context, root home.Root, store por
 		return "", channelUnboundPane(target)
 	}
 	return string(entry.binding.ID), nil
+}
+
+// externalEndpointFailure is native binding_error.rs endpoint_failure for an
+// external host's error: a driver refusal reads as HostError::Refused
+// Display. A named recipient adds target.rs recipient_failure's
+// restore-access suggestion; a target in host syntax does not (target.rs
+// resolve, pane branch). An external host never denies socket permission
+// (host.rs socket_permission_denied), so socket_failure does not apply.
+// NOT PORTED (CLI-24): HostError Display for driver process, decode, trust
+// and evidence errors.
+func externalEndpointFailure(err error, recipient *core.ServerEvidence) *output.Failure {
+	var refusal *host.DriverRefusal
+	if !errors.As(err, &refusal) {
+		return checkEndpointFailure()
+	}
+	failure := bindingFailure("RECONCILIATION_FAILED", refusal.HostText(), 1)
+	if recipient != nil {
+		failure.Suggestion = fmt.Sprintf("Restore access to the %s server at '%s' and retry this command.", recipient.Host, recipient.Socket)
+	}
+	return failure
 }
 
 // externalRecipientUnavailable is native target.rs recipient_failure for an

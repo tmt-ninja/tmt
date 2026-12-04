@@ -646,10 +646,25 @@ func callExternalDriver[Request any, Answer driverprotocol.Answer[*driverprotoco
 		return zero, invalid
 	}
 	if refusal != nil {
-		return zero, refusal
+		return zero, &DriverRefusal{Driver: d.record.Name, DriverError: refusal}
 	}
 	return answer, nil
 }
+
+// DriverRefusal is native HostError::Refused: a driver's error answer, with
+// the driver that gave it. errors.As still reaches the *DriverError, and its
+// text is the protocol error's own; HostText is native's Display.
+type DriverRefusal struct {
+	Driver string
+	*driverprotocol.DriverError
+}
+
+func (r *DriverRefusal) Error() string { return r.DriverError.Error() }
+
+func (r *DriverRefusal) Unwrap() error { return r.DriverError }
+
+// HostText is native host.rs HostError::Refused Display.
+func (r *DriverRefusal) HostText() string { return "Host driver " + r.Driver + ": " + r.Message }
 
 var errDriverCallNotStarted = errors.New("the host driver call did not start")
 

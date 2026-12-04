@@ -29,7 +29,9 @@ import (
 // declared target syntax resolves through the driver (native target.rs
 // resolve, pane branch): the bound pane names its binding on the recorded
 // server, an unmarked pane has none, and an unknown target is no pane. The
-// pane ID alone is still a name (native host.rs is_target). Both runtimes run
+// pane ID alone is still a name (native host.rs is_target). A driver's error
+// answer reads as native endpoint_failure, with the restore-access suggestion
+// only for a named recipient. Both runtimes run
 // against the same fixture driver; plain sleepers stand in for the host
 // server and pane, so no tmux server is involved.
 func TestChannelInspectExternalHostTargetMatchesNative(t *testing.T) {
@@ -60,6 +62,8 @@ func TestChannelInspectExternalHostTargetMatchesNative(t *testing.T) {
 		bindingID  = "c094d147-ccf4-40df-b8b6-32a0d28a9aef"
 		serverID   = "f1f1f1f1-0000-4000-8000-000000000002"
 		paneID     = "fixture_1"
+		brokenID   = "5d0c41a6-9a43-4b8c-9df8-6a7c0e1b2c33"
+		brokenBind = "7e1f52b7-0b54-4c9d-8e09-7b8d1f2c3d44"
 	)
 	socket := filepath.Join(world, "fixture.sock")
 	marker := fmt.Sprintf(`{"name":"Worker","canonicalName":"worker","identityId":"%s","bindingId":"%s","serverId":"%s","panePid":%d}`,
@@ -75,6 +79,8 @@ resolve-target)
   case "$request" in
   *'"fx1"'*) printf '%%s\n' '{"ok":{"paneId":"fixture_1"}}' ;;
   *'"fx2"'*) printf '%%s\n' '{"ok":{"paneId":"fixture_2"}}' ;;
+  *'"fx3"'*) printf '%%s\n' '{"ok":{"paneId":"fixture_3"}}' ;;
+  *'"fx4"'*) printf '%%s\n' '{"error":{"code":"failed","message":"fixture resolve failed"}}' ;;
   *) printf '%%s\n' '{"error":{"code":"not_found","message":"no such pane"}}' ;;
   esac ;;
 snapshot)
@@ -83,6 +89,7 @@ snapshot)
   case "$request" in
   *'"panes":["fixture_1"]'*) printf '{"ok":{"panes":[%%s]}}\n' "$first" ;;
   *'"panes":["fixture_2"]'*) printf '{"ok":{"panes":[%%s]}}\n' "$second" ;;
+  *'"panes":["fixture_3"]'*) printf '%%s\n' '{"error":{"code":"failed","message":"fixture snapshot failed"}}' ;;
   *'"panes":['*) printf '%%s\n' '{"ok":{"panes":[]}}' ;;
   *) printf '{"ok":{"panes":[%%s,%%s]}}\n' "$first" "$second" ;;
   esac ;;
@@ -111,13 +118,14 @@ esac
 			t.Fatal(err)
 		}
 		if _, err := db.ExecContext(ctx, `INSERT INTO identities(id,name,canonical_name,created_at,updated_at)
-			VALUES(?1,'Worker','worker','1','1');
+			VALUES(?1,'Worker','worker','1','1'),(?10,'Broken','broken','1','1');
 			INSERT INTO bindings(id,identity_id,transport,pane_id,server_id,socket_path,server_pid,server_start_time,
 				pane_pid,pane_incarnation,bound_at,last_verified_at,runtime_state)
-			VALUES(?2,?1,'fixture',?3,?4,?5,?6,?7,?8,?9,'1','1','unknown');
+			VALUES(?2,?1,'fixture',?3,?4,?5,?6,?7,?8,?9,'1','1','unknown'),
+				(?11,?10,'fixture','fixture_3',?4,?5,?6,?7,?8,?9,'1','1','unknown');
 			INSERT INTO host_servers(server_id,host,socket_path,server_pid,server_start_time,first_seen_at_ms)
 			VALUES(?4,'fixture',?5,?6,?7,1)`,
-			identityID, bindingID, paneID, serverID, socket, server.PID, server.Start, pane.PID, pane.Start); err != nil {
+			identityID, bindingID, paneID, serverID, socket, server.PID, server.Start, pane.PID, pane.Start, brokenID, brokenBind); err != nil {
 			t.Fatal(err)
 		}
 		_ = db.Close()
@@ -144,7 +152,8 @@ esac
 		}
 		approved := run("channel", "inspect", "Worker", "--json")
 		lines := []string{"unapproved: " + unapproved, "approved: " + approved, "pane: " + run("channel", "inspect", paneID, "--json")}
-		for _, target := range []string{"fx1", "fx2", "fx9"} {
+		lines = append(lines, "broken: "+run("channel", "inspect", "Broken", "--json"))
+		for _, target := range []string{"fx1", "fx2", "fx9", "fx3", "fx4"} {
 			lines = append(lines, target+": "+run("channel", "inspect", target, "--json"))
 		}
 		results[tc.flavor] = strings.Join(lines, "\n")
@@ -156,7 +165,10 @@ esac
 		!strings.Contains(got, `pane: status=3 {"error":{"code":"NAME_NOT_FOUND","message":"Identity '`+paneID+`' was not found."`) ||
 		!strings.Contains(got, `fx1: status=0 {"bindingId":"`+bindingID+`","enrollments":[]}`) ||
 		!strings.Contains(got, `fx2: status=3 {"error":{"code":"BINDING_NOT_FOUND","message":"'fx2' has no binding, so it names no channel enrollment."`) ||
-		!strings.Contains(got, `fx9: status=3 {"error":{"code":"PANE_NOT_FOUND","message":"Pane target 'fx9' was not found."}}`) {
+		!strings.Contains(got, `fx9: status=3 {"error":{"code":"PANE_NOT_FOUND","message":"Pane target 'fx9' was not found."}}`) ||
+		!strings.Contains(got, `broken: status=1 {"error":{"code":"RECONCILIATION_FAILED","message":"Host driver fixture: fixture snapshot failed","suggestion":"Restore access to the fixture server at '`+socket+`' and retry this command."}}`) ||
+		!strings.Contains(got, `fx3: status=1 {"error":{"code":"RECONCILIATION_FAILED","message":"Host driver fixture: fixture snapshot failed"}}`) ||
+		!strings.Contains(got, `fx4: status=1 {"error":{"code":"RECONCILIATION_FAILED","message":"Host driver fixture: fixture resolve failed"}}`) {
 		t.Fatalf("Go channel inspect of an external member:\n%s", got)
 	}
 	if native, ok := results["native"]; ok && native != results["go"] {
