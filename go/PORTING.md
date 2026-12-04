@@ -2983,7 +2983,40 @@ remove or keep (lead final gap review).
     conflicting cwd values across linked appearances.
   - [ ] Divergence for the final gap review: Go's restore guard (`tmux/workspace_restore.go` `guardAt`) is stricter than native `guard`; besides the server it observes the target pane's process and adds `pane_id`, `pane_pid` and `window_id` to the `if-shell` condition, where native checks only the server `pid` and `start_time` (plus the caller's extra conditions).
   - [x] Restore's cwd check is native settle_cwd (3f2e157862, #7162; cherry-picked into poc/go's rust tree as 4b924c4a8b): `adapters/workspace/restore.go` `settleDirectory` re-reads every 10 ms until the pane reports the saved directory (or the same one through links) and refuses with the last path only after the 2 s settle bound, every read under the restore deadline. The earlier Go-only rule re-read only the server's own cwd, so an empty early read refused at once (CI dispatch 47218810625). Unit-tested with a scripted reader and paired with native through a faulted `pane_current_path` read (`TestWorkspaceRestoreWaitsForARestoredPaneDirectoryAndRefusesOneThatNeverSettles`: a late directory completes, a never-settling one refuses after 2 s with the same text).
-  - [ ] Open: macOS revival 'respawn pane failed: fork failed: Device not configured' (ENXIO; dispatches 47177252108, 47198759353 and one more, all in `TestWorkspaceRestoreStartsExactResumeAndLiteralBoardArgv...`/go; the runner has kern.tty.ptmx_max 511 and about 16 ptys in use, so not capacity). tmux `respawn-pane -k` sends HUP to the bootstrap shell and calls forkpty at once; openpty opens the new slave in the server before fork, and that open fails. Likely mechanism: macOS hands the just-freed pty index to the new master while the exiting `/bin/sh -i` still holds the old slave. Native runs the same respawn; the one Go-only step before it is `StartRevival`'s `sys.TerminalForeground`, which opens and closes the pane's slave (O_NOCTTY) before respawn. No divergence from native for now (lead 12-04). If it recurs after settle_cwd lands: a bounded macOS stress loop of that test in a dispatch, with and without the TerminalForeground read.
+  - [ ] Open: macOS `fork failed: Device not configured` (ENXIO) from tmux
+    on the macos-latest `go test ./...` job. Hits: 47177252108 (its log was
+    replaced by a rerun), 47198759353 job 144584179438
+    (`TestWorkspaceRestoreStartsExactResumeAndLiteralBoardArgv...`/go,
+    restore_e2e_parity_test.go:1798, a revival's `respawn-pane -k`, 16
+    panes on that server) and 47335905630 job 145051096121
+    (`TestWorkspaceRefreshCapturesAManualLayoutEditOnlyAfterTheConfiguredInterval...`/go,
+    restore_e2e_parity_test.go:2552, a plain `new-window` for
+    `refresh-bulk-27`). Both fail inside tmux's forkpty after
+    internal/adapters/workspace had run for 120-140 s while other packages
+    (internal/cli, ~450 s of private tmux servers) ran beside it.
+    Mechanism, ranked from Apple's public xnu (bsd/kern/tty_ptmx.c,
+    tty_dev.c): (1) most likely the pty clone cap. posix_openpt reaches
+    ptcopen, and ptmx_get_ioctl(PF_OPEN_M) returns NULL, so ENXIO, once
+    pis_total - pis_free >= ptmx_max (511, PTMX_MAX_DEFAULT; the kernel logs
+    "ptmx_get_ioctl failed due to ptmx_max limit"). A minor is freed only
+    on the last close of both its master and replica (ptmx_free_ioctl), so
+    any process still holding a replica, such as a test shell or child that
+    outlived its tmux server, keeps its minor. The job-start count (16
+    ttys) does not measure the count at failure. The new-window hit has no
+    Go step before the fork, which fits a job-wide cap and not the restore
+    path. (2) Less likely: ptsopen's ENXIO on the replica open after
+    ptsname, which needs the just-allocated slot to vanish; nothing in
+    tmux's openpty can free it in between. (3) Unlikely now: the Go-only
+    TerminalForeground replica open and close before respawn. It cannot
+    exhaust minors, and it does not explain the new-window hit. Not a
+    native divergence.
+    Gated experiment (a dispatch, no test or product change): in the macOS
+    job, sample `ls /dev/ttys* | wc -l` every 10 s in the background
+    during `go test`. On failure, print
+    `log show --last 20m --predicate 'eventMessage CONTAINS "ptmx_max limit"'`
+    and the processes holding /dev/ttys* (`lsof -t /dev/ttys*` grouped by
+    command and parent). A count near 511 and that log line confirm (1);
+    the holders then name the test that leaks replicas, which is the fix.
 - [x] `CLI-35` Compose `tick` runs, status and timer controls.
   Bare timer matches native preview, help remains read-only and preview
   refuses consent flags. Human holder JSON follows native declaration order.
