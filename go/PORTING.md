@@ -3447,8 +3447,13 @@ remove or keep (lead final gap review).
   report on private ready releases with no file-hook adoption. The pure
   applied projection preserves ordered product outcomes, skipped paths,
   diagnostics and native exit precedence, with selection, interruption
-  and the Remote dependency mirrored in the JSON fixtures. Command
-  wiring, consent, adoption and application remain open.
+  and the Remote dependency mirrored in the JSON fixtures. The dormant
+  agent writer follows native Core, owned links, file hooks, per-launch
+  usage, allowance and current hook adoption order. Core publication
+  keeps Go's existing regular-file refusal and rechecks the resolved
+  target. Owned links use atomic absent-leaf creation. The agent writer
+  and its private fixtures do not acquire extensions. Extension writers,
+  command wiring and consent remain open.
 - [ ] `CLI-48f`. Managed Pi and Herdr refresh. Port skill_refresh_command's
   existing-owned-only Pi bridge and Herdr managed back-key refreshes into
   the worker report. Use the existing explicit installation owners and fake
