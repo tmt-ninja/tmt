@@ -3911,9 +3911,14 @@ remove or keep (lead final gap review).
   before the session comparison (`provider_hook_command.rs:1172-1194,1250-1260`).
   Capture-only and awaiting continuation refuse a different scope before
   probing. The fake fixture pins scope precedence, failed or absent proof,
-  and a definitely-unsent claimed recheck. Handoff: go-1/next-wip,
-  remaining caller, process and continuation diagnostics still open.
-  Focused checks only.
+  and a definitely-unsent claimed recheck. Explicit non-command errors
+  from the one-shot Agy caller snapshot now emit `launch:caller_probe`
+  with deadline precedence (`provider_hook_command.rs:1303-1351`).
+  `TestAgyDigestCallerSnapshotRefusals` pins the distinction from command
+  failures, selector refusal, and no-error missing panes, with no reads
+  or process proof after refusal. Capture-only and retry behavior stay
+  unchanged. Handoff: go-1/next-wip, remaining caller, process and
+  continuation diagnostics still open. Focused checks only.
 - [x] `CLI-49h`. Antigravity legacy `__focus-hook` restart notice.
   `runAgyDigest` uses the native `AgyLifecycle::encode_hook_notice` shape
   after exact launch proof on the empty path and after the active-attempt

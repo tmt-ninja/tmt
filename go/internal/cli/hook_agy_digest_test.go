@@ -19,6 +19,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/adapters/drivers/agy"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/tmux"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
@@ -167,6 +168,84 @@ type agyDigestProbeDeadline struct {
 }
 
 func (c *agyDigestProbeDeadline) Deadline() (time.Time, bool) { return c.deadline, true }
+
+func TestAgyDigestCallerSnapshotRefusals(t *testing.T) {
+	server := core.ServerEvidence{Host: "tmux", Socket: "/tmp/private-test", ID: "test-server", PID: 42, StartTime: "1700000000"}
+	pane := core.PaneObservation{ID: "%9", PID: 45}
+	probeFailure := errors.New("private snapshot inspection failed")
+	for _, tc := range []struct {
+		name                                                   string
+		probeErr                                               error
+		tmuxExit, expired, malformed, captureOnly, missingPane bool
+		wantProbes, wantReads                                  int
+		refusal                                                hookDigestRefusal
+	}{
+		{name: "explicit snapshot failure", probeErr: probeFailure, wantProbes: 1, refusal: "launch:caller_probe"},
+		{name: "expired snapshot failure", probeErr: probeFailure, expired: true, wantProbes: 1, refusal: "launch:deadline"},
+		{name: "tmux command failure", tmuxExit: true, wantProbes: 1},
+		{name: "malformed caller claim", malformed: true},
+		{name: "successful snapshot with missing pane", missingPane: true, wantProbes: 1},
+		{name: "capture-only snapshot failure", probeErr: probeFailure, captureOnly: true, wantProbes: 1},
+		{name: "successful exact snapshot reaches binding read", wantProbes: 1, wantReads: 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			store := &agyDigestSnapshotFixture{endpoint: core.EndpointKey{Host: server.Host, ServerID: server.ID, PaneID: pane.ID}}
+			deadline := time.Now().Add(time.Minute)
+			if tc.expired {
+				deadline = time.Now().Add(-time.Second)
+			}
+			ctx := &agyDigestProbeDeadline{Context: t.Context(), deadline: deadline}
+			env := map[string]string{"TMUX": server.Socket + ",42,0", "TMUX_PANE": pane.ID}
+			if tc.malformed {
+				env["TMUX_PANE"] = "bad-pane"
+			}
+			probes := 0
+			app := application{caller: callerSelector{
+				lookup: func(key string) (string, bool) { value, ok := env[key]; return value, ok },
+				probe: func(ctx context.Context, ref ports.PaneRef) (core.EndpointProbe, error) {
+					probes++
+					if ref.Server != server.Socket || ref.PaneID != pane.ID || probes > tc.wantProbes {
+						t.Fatalf("unexpected snapshot probe: %+v (call %d)", ref, probes)
+					}
+					if tc.tmuxExit {
+						client := tmux.Client{Path: "/bin/false", Process: digestWorkerRun(func(context.Context, ports.ProcessSpec) (ports.Bounded, error) {
+							return ports.Bounded{ExitCode: 1}, nil
+						})}
+						_, err := client.ProbeBinding(ctx, ref)
+						if !tmux.IsCommandFailure(err) {
+							t.Fatalf("fixture expected a tmux command failure, got %v", err)
+						}
+						return core.EndpointProbe{}, err
+					}
+					if tc.probeErr != nil {
+						return core.EndpointProbe{}, tc.probeErr
+					}
+					snapshot := core.EndpointProbe{State: core.EndpointProbeLive, Server: server}
+					if !tc.missingPane {
+						snapshot.Panes = []core.PaneObservation{pane}
+					}
+					return snapshot, nil
+				},
+			}}
+			failRunner := digestWorkerRun(func(_ context.Context, spec ports.ProcessSpec) (ports.Bounded, error) {
+				t.Fatalf("unexpected process proof: %+v", spec)
+				return ports.Bounded{}, nil
+			})
+			got, err := app.observeAgyDigestLaunch(ctx, store, "exact-session", nil, nil, !tc.captureOnly, failRunner)
+			var wantErr error
+			if tc.refusal != "" {
+				wantErr = tc.refusal
+				var stderr strings.Builder
+				if reportDigestWorkerFailure(&stderr, err) != 1 || stderr.String() != string(tc.refusal) {
+					t.Fatalf("worker refusal=%q, want %q", &stderr, tc.refusal)
+				}
+			}
+			if got != nil || !errors.Is(err, wantErr) || probes != tc.wantProbes || store.reads != tc.wantReads || store.writes != 0 {
+				t.Fatalf("launch=%+v error=%v probes=%d reads=%d writes=%d", got, err, probes, store.reads, store.writes)
+			}
+		})
+	}
+}
 
 func TestAgyDigestAdmissionUsesOneExactReadBeforeProcessProof(t *testing.T) {
 	const session = "exact-session"

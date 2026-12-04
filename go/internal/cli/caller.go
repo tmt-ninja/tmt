@@ -114,18 +114,24 @@ func (s callerSelector) observe(ctx context.Context) (callerClaim, core.Endpoint
 
 // observeCaller preserves whether the one-shot endpoint probe actually ran.
 func (s callerSelector) observeCaller(ctx context.Context) (callerClaim, core.EndpointProbe, *output.Failure, bool) {
+	claim, probe, failure, probed, _ := s.observeCallerWithProbeError(ctx)
+	return claim, probe, failure, probed
+}
+
+// observeCallerWithProbeError keeps the probe error separate from claim and evidence failures.
+func (s callerSelector) observeCallerWithProbeError(ctx context.Context) (callerClaim, core.EndpointProbe, *output.Failure, bool, error) {
 	if s.lookup == nil || s.probe == nil {
-		return callerClaim{}, core.EndpointProbe{}, identityRequired(), false
+		return callerClaim{}, core.EndpointProbe{}, identityRequired(), false, nil
 	}
 	claim, failure := resolveCallerClaim(ctx, s.lookup, s.discover)
 	if failure != nil {
-		return callerClaim{}, core.EndpointProbe{}, failure, false
+		return callerClaim{}, core.EndpointProbe{}, failure, false, nil
 	}
 	observed, err := s.probe(ctx, claim.pane)
 	if err != nil || observed.Server.ID == "" || observed.Server.StartTime == "" || !claim.matchesProbe(observed) {
-		return callerClaim{}, core.EndpointProbe{}, callerPaneMissing(), true
+		return callerClaim{}, core.EndpointProbe{}, callerPaneMissing(), true, err
 	}
-	return claim, observed, nil, true
+	return claim, observed, nil, true, nil
 }
 
 // hookSnapshotPollStep is native provider_hook_command.rs PANE_SNAPSHOT_POLL_STEP.
