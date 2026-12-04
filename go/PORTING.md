@@ -4154,6 +4154,10 @@ remove or keep (lead final gap review).
   (`binding/session.rs:582-589`, `provider_hook_command.rs:2205-2229,1250-1256`).
   Fakes pin different and reused PIDs, shared argv, a matching runtime
   reaching the launcher, and definitely-unsent scoped recheck.
+  Supplied launch conflicts also admit refusal-only caller proof on that
+  exact pane when its marker is observed empty or competing
+  (`provider_hook_command.rs:969-1017,2197-2203,1250-1283`). Fakes cover
+  running and awaiting rows and keep unknown, foreign and drifted markers quiet.
   Handoff:
   go-1/next-wip, remaining caller, process and continuation diagnostics
   still open. Focused checks only.

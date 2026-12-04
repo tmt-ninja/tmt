@@ -210,13 +210,14 @@ func (app application) withCodexDigestLaunch(ctx context.Context, root home.Root
 	storedOwner := sessionState.LaunchOwner
 	ownerConflict := scope != nil && selection == 0 && capture.Binding.ID != "" &&
 		(storedOwner == nil || *storedOwner != capture.Owner)
+	scopeConflict := selection == hookCaptureConflictingCoordinates || ownerConflict
 	inactiveBinding := selection == 0 && capture.Binding.ID != "" && digestInactiveBinding(capture.Binding) &&
 		(scope == nil || !ownerConflict && validDigestHookLaunch(*scope))
 	var callerRefusal hookDigestRefusal
 	switch {
 	case selection == hookCaptureNoBinding:
 		callerRefusal = "launch:caller"
-	case selection == hookCaptureNoOwner || selection == hookCaptureConflictingCoordinates || ownerConflict || inactiveBinding:
+	case selection == hookCaptureNoOwner || scopeConflict || inactiveBinding:
 		if selection != hookCaptureNoOwner && !inactiveBinding {
 			awaitingConflict := hookAwaitingNextSession(sessionState) &&
 				sessionState.Runtime.PID != capture.Binding.PanePID && validHookIncarnation(*sessionState.Runtime) &&
@@ -227,8 +228,11 @@ func (app application) withCodexDigestLaunch(ctx context.Context, root home.Root
 			}
 		}
 		state, pane := core.EvaluateBinding(capture.Identity, &capture.Binding, probe)
-		if state != core.BindingActive || pane == nil || pane.Incarnation == nil || capture.Binding.PaneIncarnation == nil ||
-			*pane.Incarnation != *capture.Binding.PaneIncarnation {
+		active := state == core.BindingActive && pane != nil && pane.Incarnation != nil && capture.Binding.PaneIncarnation != nil &&
+			*pane.Incarnation == *capture.Binding.PaneIncarnation
+		if !active && (!scopeConflict || state != core.BindingMarkerMismatch || storedOwner == nil || !validHookIncarnation(*storedOwner) ||
+			sessionState.Runtime == nil || sessionState.Runtime.PID == capture.Binding.PanePID || !validHookIncarnation(*sessionState.Runtime) ||
+			!digestInactiveMarker(capture.Identity, capture.Binding, probe)) {
 			return nil
 		}
 		callerRefusal = "launch:binding"

@@ -1234,7 +1234,7 @@ func TestEmbeddedCodexDigestPreservesCallerSnapshotRefusals(t *testing.T) {
 	ref := ports.PaneRef{Server: server.Socket, PaneID: "%9"}
 	failure := errors.New("private endpoint probe failure")
 	for _, tc := range []struct {
-		name, unboundCaller, conflict, awaiting                  string
+		name, unboundCaller, conflict, awaiting, markerState     string
 		probeErr, readErr                                        error
 		retry, expire, commandExit, malformed, drift             bool
 		pinned, unobserved, rechecking                           bool
@@ -1333,6 +1333,29 @@ func TestEmbeddedCodexDigestPreservesCallerSnapshotRefusals(t *testing.T) {
 			wantProbes: 1, wantReads: 1},
 		{name: "awaiting conflict with pane-owned runtime stays quiet", awaiting: "cleared", conflict: "binding", paneRuntime: true,
 			wantProbes: 1, wantReads: 1},
+		{name: "running conflict on empty marker settles scoped recheck unsent", conflict: "identity", markerState: "empty",
+			unboundCaller: "live", rechecking: true, wantProbes: 1, wantReads: 1, wantUnboundProbes: 2, refusal: "launch:binding"},
+		{name: "awaiting launcher conflict on competing marker", awaiting: "ended", conflict: "owner start", markerState: "competing",
+			unboundCaller: "live", wantProbes: 1, wantReads: 1, wantUnboundProbes: 2, refusal: "launch:binding"},
+		{name: "caller failure precedes empty marker conflict refusal", conflict: "binding", markerState: "empty", unboundCaller: "?",
+			wantProbes: 1, wantReads: 1, wantUnboundProbes: 2, refusal: "launch:caller:process"},
+		{name: "caller deadline precedes competing marker conflict refusal", awaiting: "cleared", conflict: "binding", markerState: "competing",
+			unboundCaller: "absent", expireOnProcess: true, wantProbes: 1, wantReads: 1, wantUnboundProbes: 1, refusal: "launch:deadline"},
+		{name: "conflicting scope with unknown marker stays quiet", conflict: "binding", markerState: "unknown",
+			wantProbes: 1, wantReads: 1},
+		{name: "conflicting scope with foreign marker stays quiet", conflict: "binding", markerState: "foreign",
+			wantProbes: 1, wantReads: 1},
+		{name: "conflicting scope with malformed marker stays quiet", conflict: "binding", markerState: "malformed",
+			wantProbes: 1, wantReads: 1},
+		{name: "conflicting scope with empty marker on changed pane stays quiet", conflict: "binding", markerState: "empty", paneDrift: true,
+			wantProbes: 1, wantReads: 1},
+		{name: "scope conflict on empty marker without stored owner stays quiet", conflict: "binding", markerState: "empty", missingOwner: true,
+			wantProbes: 1, wantReads: 1},
+		{name: "scope conflict on empty marker with pane-owned runtime stays quiet", conflict: "binding", markerState: "empty", paneRuntime: true,
+			wantProbes: 1, wantReads: 1},
+		{name: "matching launch on empty marker stays quiet", supplied: true, markerState: "empty", wantProbes: 1, wantReads: 1},
+		{name: "ownerless discovery on competing marker stays quiet", missingOwner: true, markerState: "competing",
+			wantProbes: 1, wantReads: 1},
 		{name: "unbound caller inventory error", unboundCaller: "error", wantProbes: 1, wantReads: 1,
 			wantUnboundProbes: 1, refusal: "launch:caller:process"},
 		{name: "unbound caller nonzero inventory", unboundCaller: "nonzero", wantProbes: 1, wantReads: 1,
@@ -1392,7 +1415,7 @@ func TestEmbeddedCodexDigestPreservesCallerSnapshotRefusals(t *testing.T) {
 					return tc.readErr
 				}
 			}
-			if tc.processFailure || tc.runtimeDrift || tc.success || tc.marked || tc.missingOwner || tc.conflict != "" || tc.ended || tc.unknown || tc.awaiting != "" {
+			if tc.processFailure || tc.runtimeDrift || tc.success || tc.marked || tc.missingOwner || tc.conflict != "" || tc.ended || tc.unknown || tc.awaiting != "" || tc.supplied {
 				identities, identity, _ := requestIdentitiesFixture()
 				owner := core.ProcessIncarnation{PID: 46, StartIdentity: hookStart}
 				main := core.ProcessIncarnation{PID: 45, StartIdentity: hookStart}
@@ -1477,7 +1500,23 @@ func TestEmbeddedCodexDigestPreservesCallerSnapshotRefusals(t *testing.T) {
 						if tc.paneDrift {
 							start = "ps-v1:Sun Jan 2 00:00:00 2000"
 						}
-						probe.Panes = []core.PaneObservation{{ID: ref.PaneID, PID: 44, Incarnation: &start, Marker: marker}}
+						observedPane := core.PaneObservation{ID: ref.PaneID, PID: 44, Incarnation: &start, Marker: marker}
+						switch tc.markerState {
+						case "empty", "unknown":
+							observedPane.Marker = nil
+							observedPane.MarkerEmpty = tc.markerState == "empty"
+						case "competing", "foreign", "malformed":
+							other := *marker
+							other.BindingID = "00000000-0000-4000-8000-000000000006"
+							if tc.markerState == "foreign" {
+								other.ServerID = "other-server"
+							}
+							if tc.markerState == "malformed" {
+								other.BindingID = "invalid"
+							}
+							observedPane.Marker = &other
+						}
+						probe.Panes = []core.PaneObservation{observedPane}
 					}
 					return probe, tc.probeErr
 				},
