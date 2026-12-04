@@ -2015,8 +2015,14 @@ remove or keep (lead final gap review).
   first, observeHook only without TMT_PTY_*). The built-in launch already
   matched native (observer override, CODEX_HOME and TMT_PTY_* reach the
   member); the test lacked the provider-owned Stop hook the tmux test
-  installs, so the fake refused the two-group Stop shape. Next: native
-  pairing on CI, then port external launch.
+  installs, so the fake refused the two-group Stop shape. An embedded
+  launch's start after a SessionEnd is refused like native
+  Learning::defer (session_learning.rs:637-747): once the launch is
+  admitted, only a start on the exact running process is admitted
+  (prepareCodexHook). Native probes on tmux and in a built-in member refuse
+  every after-end start, and TestPrivateEmbeddedCodexSessionEndThenResume
+  now pins those rows, with activity and Digest asserted on the running
+  first thread (fake stages `<stage>@1`). Next: port external launch.
   Isolation-era difference (revisit when home/ moves to the native root at
   the trial): Go overlays the data root and `TMT_EXECUTABLE` onto every
   managed provider (cli/hook_launch.go:104, Codex channel
