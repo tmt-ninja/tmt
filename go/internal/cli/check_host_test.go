@@ -175,7 +175,7 @@ esac
 	got := results["go"]
 	for _, want := range []string{
 		`"presence":"active","pane":{"id":"fixture_1","command":"claude","target":"fx1","location":{"host":"fixture"}}`,
-		`"address":"fixture:fixture_1","driver":"fixture"`,
+		`"address":"fixture:fx1","driver":"fixture"`,
 		`pinned Worker: status=0 {"target":"` + identityID + `","pane":"fixture_1","lines":7,"output":"worker screen line","identity":{"name":"Worker","canonicalName":"worker"}}`,
 		`pinned Other: status=5 {"error":{"code":"IDENTITY_CHANGED","message":"The identity ` + identityID + ` is now named 'Worker', not 'Other'."}}`,
 		"digest held: [] calls=0 message=0",

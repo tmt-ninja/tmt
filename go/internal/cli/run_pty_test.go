@@ -1442,6 +1442,7 @@ func verifyPTYReentry(t *testing.T, launch string) {
 		listing.Dir, listing.Env = cmd.Dir, cmd.Env
 		listed, err := clitest.CombinedOutput(listing)
 		if err != nil || !strings.Contains(string(listed), `"presence":"active","pane":{"id":"`+id+`","command":"",`) ||
+			!strings.Contains(string(listed), `"cwd":"`) ||
 			!strings.Contains(string(listed), `"location":{"host":"pty"}}`) || !strings.Contains(string(listed), `"address":"pty:`+id+`","driver":"pty"`) {
 			t.Fatalf("Go ls of the bare member: %v %s", err, listed)
 		}

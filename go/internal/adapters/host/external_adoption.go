@@ -192,28 +192,44 @@ func publishRequest(binding core.Binding, identity core.Identity, conditional bo
 // this binding's but names the identity's old name, publish it again. Only a
 // cleanup failure is an error; anything else leaves the pane as it is,
 // since a stale marker name never detaches.
-func RefreshExternalMarkerName(ctx context.Context, root home.Root, runner ports.Process, binding core.Binding, identity core.Identity) error {
+func RefreshExternalMarkerName(ctx context.Context, root home.Root, runner ports.Process, binding core.Binding, identity core.Identity,
+) (MarkerRefresh, error) {
 	if identity.ID != binding.IdentityID {
-		return nil
+		return MarkerAbsent, nil
 	}
-	swallow := func(err error) error {
+	// Native host.rs update_binding_cosmetics: any error but a cleanup
+	// failure is PaneRefresh::Failed.
+	failed := func(err error) (MarkerRefresh, error) {
 		if errors.Is(err, process.ErrChildCleanupUnconfirmed) {
-			return err
+			return MarkerFailed, err
 		}
-		return nil
+		return MarkerFailed, nil
 	}
 	driver, err := externalBindingDriver(ctx, root, runner, binding, driverprotocol.OpSnapshot)
 	if err != nil {
-		return swallow(err)
+		return failed(err)
 	}
 	probe, err := driver.observePanes(ctx, binding.Server, []string{binding.PaneID})
 	if err != nil {
-		return swallow(err)
+		return failed(err)
 	}
 	marker := focusPaneEvidence(probe, binding.PaneID).Marker
-	if marker == nil || marker.BindingID != binding.ID ||
-		marker.Name == identity.Name && marker.CanonicalName == identity.CanonicalName {
-		return nil
+	if marker == nil || marker.BindingID != binding.ID {
+		return MarkerAbsent, nil
 	}
-	return swallow(driver.deliver(ctx, driverprotocol.OpPublish, publishRequest(binding, identity, driver.caps.ConditionalPublish)))
+	if marker.Name != identity.Name || marker.CanonicalName != identity.CanonicalName {
+		if err := driver.deliver(ctx, driverprotocol.OpPublish, publishRequest(binding, identity, driver.caps.ConditionalPublish)); err != nil {
+			return failed(err)
+		}
+	}
+	return MarkerUpdated, nil
 }
+
+// MarkerRefresh is native PaneRefresh for an external marker-name refresh.
+type MarkerRefresh int
+
+const (
+	MarkerAbsent MarkerRefresh = iota
+	MarkerUpdated
+	MarkerFailed
+)

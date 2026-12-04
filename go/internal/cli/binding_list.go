@@ -345,19 +345,21 @@ func nativeDriverSupport(driver core.DriverName) string {
 
 type bindingListDocument struct {
 	identityDocument
-	Presence      string                   `json:"presence"`
-	Pane          *string                  `json:"pane"`
-	Command       string                   `json:"command"`
-	Target        string                   `json:"target,omitempty"`
-	CWD           string                   `json:"cwd,omitempty"`
-	Location      *bindingLocationDocument `json:"location,omitempty"`
-	Session       bindingSessionDocument   `json:"session"`
-	PlainProgram  *string                  `json:"plainProgram,omitempty"`
-	Address       *string                  `json:"address"`
-	Driver        *string                  `json:"driver"`
-	Resume        *bindingResumeDocument   `json:"resume,omitempty"`
-	RunningDriver *core.DriverName         `json:"runningDriver,omitempty"`
-	DriverSupport string                   `json:"driverSupport,omitempty"`
+	Presence string                   `json:"presence"`
+	Pane     *string                  `json:"pane"`
+	Command  string                   `json:"command"`
+	Target   string                   `json:"target,omitempty"`
+	CWD      string                   `json:"cwd,omitempty"`
+	Location *bindingLocationDocument `json:"location,omitempty"`
+	Session  bindingSessionDocument   `json:"session"`
+	// Native Report::Listed adds these after session in this order, then
+	// with_address appends address and driver.
+	Resume        *bindingResumeDocument `json:"resume,omitempty"`
+	RunningDriver *core.DriverName       `json:"runningDriver,omitempty"`
+	DriverSupport string                 `json:"driverSupport,omitempty"`
+	PlainProgram  *string                `json:"plainProgram,omitempty"`
+	Address       *string                `json:"address"`
+	Driver        *string                `json:"driver"`
 }
 
 func (p bindingPresence) listed() bindingListDocument {
@@ -665,8 +667,13 @@ func (b bindingCLI) listRows(ctx context.Context, inv invocation, room *core.Mee
 				probe, cwd, err := pty.ProbeMember(ctx, b.root, members[server])
 				if err == nil && probe.State == core.EndpointProbeLive {
 					binding := members[server]
-					panes[server] = map[string]ports.PaneEvidence{binding.PaneID: {
-						Pane: ports.PaneRef{Server: server.Socket, PaneID: binding.PaneID}, CurrentDir: cwd}}
+					// The probed pane's process, which paneDetails fences on.
+					for _, observed := range probe.Panes {
+						if observed.ID == binding.PaneID {
+							panes[server] = map[string]ports.PaneEvidence{binding.PaneID: {
+								Pane: ports.PaneRef{Server: server.Socket, PaneID: binding.PaneID}, PID: int(observed.PID), CurrentDir: cwd}}
+						}
+					}
 				}
 				return probe, err
 			}
@@ -733,6 +740,11 @@ func (b bindingCLI) listRows(ctx context.Context, inv invocation, room *core.Mee
 		if binding := entry.entry.binding; row.pane != nil && binding != nil {
 			if observed, ok := external[binding.Server][binding.PaneID]; ok {
 				row.pane = externalPaneDocument(binding.Server.Host, observed)
+				// Native HostKind::pane_address: an external pane's target.
+				if observed.Target != nil && row.address != nil {
+					address := binding.Server.Host + ":" + *observed.Target
+					row.address = &address
+				}
 			}
 		}
 		if b.here != nil && (row.pane == nil || row.pane.Location == nil || row.pane.Location.Session != b.here.Session ||

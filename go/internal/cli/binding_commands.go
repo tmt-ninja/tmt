@@ -191,7 +191,8 @@ func (app application) updatePaneBadge(ctx context.Context, root home.Root, upda
 	if update != nil && update.explicit && !update.ended && update.binding != nil &&
 		update.binding.Server.Host != "tmux" && update.binding.Server.Host != "pty" {
 		// Native host.rs update_binding_cosmetics on an external host.
-		return false, host.RefreshExternalMarkerName(ctx, root, process.Runner{}, *update.binding, update.identity)
+		_, err := host.RefreshExternalMarkerName(ctx, root, process.Runner{}, *update.binding, update.identity)
+		return false, err
 	}
 	if app.tmux == nil || update == nil || update.binding == nil || update.binding.Server.Host != "tmux" {
 		return false, nil

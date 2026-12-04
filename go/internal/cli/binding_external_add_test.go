@@ -147,8 +147,9 @@ esac
 			lines = append(lines, step.label+": "+run(args...))
 		}
 		// GO1-03: Fresh, still bound to fx2, as an automatic identity (the
-		// same row update in both arms): native Bind's name_auto_identity
-		// renames it instead of binding another identity.
+		// same row update in both arms). Native Bind renames an automatic
+		// identity only without a pane selector (binding_command.rs:584-590),
+		// so an add naming the pane refuses like any occupied pane.
 		db, err := sql.Open("sqlite", root.Database)
 		if err != nil {
 			t.Fatal(err)
@@ -156,23 +157,27 @@ esac
 		if _, err := db.ExecContext(ctx, `UPDATE identities SET auto_named=1 WHERE canonical_name='fresh'`); err != nil {
 			t.Fatal(err)
 		}
-		lines = append(lines, "add auto: "+run("add", "fx2", "Renamed", "--json"), "ls auto: "+run("ls", "fx2", "--json"))
+		lines = append(lines, "add auto: "+run("add", "fx2", "Renamed", "--json"), "ls auto: "+run("ls", "fx2", "--json"),
+			"mv: "+run("mv", "Fresh", "Renamed", "--json"))
 		identities := func() string {
 			t.Helper()
 			var names []string
-			rows, err := db.QueryContext(ctx, `SELECT i.canonical_name, i.retired_at_ms IS NOT NULL, b.pane_id IS NOT NULL
-				FROM identities i LEFT JOIN bindings b ON b.identity_id = i.id ORDER BY i.canonical_name, 2, 3`)
+			// NOT PORTED: native abandon_creation retires the temporary
+			// identity a refused bind created; Go refuses before creating.
+			// Only live identities are compared.
+			rows, err := db.QueryContext(ctx, `SELECT i.canonical_name, b.pane_id IS NOT NULL
+				FROM identities i LEFT JOIN bindings b ON b.identity_id = i.id WHERE i.retired_at_ms IS NULL ORDER BY 1, 2`)
 			if err != nil {
 				t.Fatal(err)
 			}
 			defer rows.Close()
 			for rows.Next() {
 				var name string
-				var retired, bound bool
-				if err := rows.Scan(&name, &retired, &bound); err != nil {
+				var bound bool
+				if err := rows.Scan(&name, &bound); err != nil {
 					t.Fatal(err)
 				}
-				names = append(names, fmt.Sprintf("%s(retired=%t,bound=%t)", name, retired, bound))
+				names = append(names, fmt.Sprintf("%s(bound=%t)", name, bound))
 			}
 			return strings.Join(names, ",")
 		}
@@ -180,7 +185,7 @@ esac
 			marker, _ := os.ReadFile(filepath.Join(state, "marker"))
 			return fmt.Sprint(strings.Contains(string(marker), `"name":"`+name+`"`))
 		}
-		// Native refresh_marker_name republishes the renamed identity's marker.
+		// mv's Renamed cosmetics: native refresh_marker_name republishes it.
 		lines = append(lines, "identities: "+identities(), "marker names Renamed: "+markerNames("Renamed"))
 		clearMarker := func() {
 			t.Helper()
@@ -240,16 +245,17 @@ esac
 		`add fresh: status=0 {"bound":true,"id":"<uuid>","name":"Fresh","pane":"fixture_2","lifetime":"temporary","agentName":{"status":"not_linked"},"session":{"unbound":null}}`,
 		`ls: status=0 {"target":"fx2","identity":{"id":"<uuid>","name":"Fresh"`,
 		`add other: status=5 {"error":{"code":"PANE_ALREADY_BOUND"`,
-		`add auto: status=0 {"bound":true,"id":"<uuid>","name":"Renamed"`,
-		"identities: renamed(retired=false,bound=true)",
+		`add auto: status=5 {"error":{"code":"PANE_ALREADY_BOUND"`,
+		`mv: status=0 {"renamed":true,"previousName":"Fresh"`,
+		"identities: renamed(bound=true)",
 		`add unmarked: status=0 {"bound":true,"id":"<uuid>","name":"Renamed","pane":"fixture_2","lifetime":"temporary"`,
 		"unmarked identity kept: true",
 		`add lost: status=0 {"bound":true,"id":"<uuid>","name":"Renamed","pane":"fixture_2","lifetime":"temporary"`,
-		"identities lost: renamed(retired=false,bound=true),renamed(retired=true,bound=false)",
+		"identities lost: renamed(bound=true)",
 		"lost identity replaced: true",
 		"marker lost names Renamed: true",
 		`add unknown: status=1 {"error":{"code":"RECONCILIATION_FAILED"`,
-		"identities unknown: renamed(retired=false,bound=true),renamed(retired=true,bound=false)",
+		"identities unknown: renamed(bound=true)",
 		`add owned marker: status=1 {"error":{"code":"RECONCILIATION_FAILED"`,
 		`add orphan: status=0 {"bound":true,"id":"<uuid>","name":"Claimed","pane":"fixture_2","lifetime":"temporary"`,
 		`ls orphan: status=0 {"target":"fx2","identity":{"id":"<uuid>","name":"Claimed"`,

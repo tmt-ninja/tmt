@@ -68,9 +68,10 @@ func TestRunCommandSelectionMatchesNative(t *testing.T) {
 		"collision": {"run=5 ", "'claude' is both an identity and a registered command. Use `<tmt> run claude claude` to launch that identity",
 			"launched=false"},
 		"dash": {"run=1 ", "The command must not start with '-'. TMT options go before the name", "launched=false"},
-		// GO1-03: native Bind's name_auto_identity renames the running
-		// automatic identity on an explicit add of its pane.
-		"bare-add": {"run=0 ", "identities=renamed", "pane=A", "launched=true", `add={"bound":true,"id":"<id>","name":"Renamed"`},
+		// GO1-03: native Bind renames an automatic identity only without a
+		// pane selector (binding_command.rs:584-590), so an explicit add of
+		// the running automatic member's pane refuses.
+		"bare-add": {"run=0 ", "identities=claude-<auto> pane=A", "launched=true", `add={"error":{"code":"PANE_ALREADY_BOUND"`},
 	}
 	for mode, parts := range want {
 		for _, part := range parts {
@@ -196,7 +197,10 @@ IFS= read -r keep
 		t.Fatal(err)
 	}
 	var names []string
-	rows, err := db.QueryContext(ctx, `SELECT canonical_name FROM identities ORDER BY canonical_name`)
+	// NOT PORTED: native abandon_creation retires the temporary identity a
+	// refused bind created (bare-add); Go refuses before creating. Only live
+	// identities are compared.
+	rows, err := db.QueryContext(ctx, `SELECT canonical_name FROM identities WHERE retired_at_ms IS NULL ORDER BY canonical_name`)
 	if err != nil {
 		t.Fatal(err)
 	}

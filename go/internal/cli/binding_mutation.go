@@ -29,14 +29,11 @@ import (
 const bindingLeaseMs = 10_000
 
 type bindingSelection struct {
-	name       core.ValidatedName
-	id         core.IdentityID
-	save       bool
-	autoNamed  bool
-	renameAuto bool
-	// reuseAuto is native Bind's name_auto_identity for a plain add: an
-	// automatic identity on the pane is renamed instead of refused.
-	reuseAuto          bool
+	name               core.ValidatedName
+	id                 core.IdentityID
+	save               bool
+	autoNamed          bool
+	renameAuto         bool
 	reconcileSavedName bool
 	savedNameEntry     *bindingEntry
 	resume             *core.ResumeSnapshot
@@ -61,7 +58,7 @@ type orphanBindingRecovery struct {
 }
 
 func (b bindingCLI) bindCommand(ctx context.Context, inv invocation) output.Report {
-	selection := bindingSelection{save: inv.has("save"), renameAuto: inv.path[0] == "name", reuseAuto: inv.path[0] == "add"}
+	selection := bindingSelection{save: inv.has("save"), renameAuto: inv.path[0] == "name"}
 	var ref ports.PaneRef
 	var caller callerClaim
 	var rawName string
@@ -390,13 +387,14 @@ func (b bindingCLI) bind(ctx context.Context, ref ports.PaneRef, caller callerCl
 // readAutomaticBinding is the first branch of native name_auto_identity.
 // A recorded automatic identity must be verified and renamed or refused
 // before the requested name can enter the ordinary binding path.
-// reuseAutomatic is native core name_auto_identity (operations.rs:1448-1511)
-// for any host: for name, or a plain add, an Active automatic identity on
-// the observed pane is renamed to the requested name (saved with --save)
-// instead of binding another one.
+// reuseAutomatic is native core name_auto_identity (operations.rs:1448-1511),
+// which native Bind calls only without a pane selector (binding_command.rs
+// 584-590), Go's name on the caller's pane: an Active automatic identity on
+// it is renamed to the requested name (saved with --save). An explicit
+// pane target always binds through bind_identity_with_creation.
 func (b bindingCLI) reuseAutomatic(ctx context.Context, key core.EndpointKey, probe core.EndpointProbe, selected bindingSelection,
 ) (bindingEntry, bool, *output.Failure) {
-	if !selected.renameAuto && !selected.reuseAuto {
+	if !selected.renameAuto {
 		return bindingEntry{}, false, nil
 	}
 	auto, failure := b.readAutomaticBinding(ctx, key, probe, selected)
@@ -1090,7 +1088,19 @@ func (b bindingCLI) rename(ctx context.Context, selector, change string) output.
 	var pane *refresh
 	var server *core.ServerEvidence
 	var badge *paneBadgeUpdate
-	if changed && entry.binding != nil {
+	if changed && entry.binding != nil && entry.binding.Server.Host != "tmux" && entry.binding.Server.Host != "pty" {
+		// Native Renamed cosmetics on an external host (host.rs
+		// update_binding_cosmetics -> refresh_marker_name): the pane is
+		// reported unless the refresh found no marker of this binding.
+		server = workspaceBindingServer(entry.binding)
+		refreshed, err := host.RefreshExternalMarkerName(ctx, b.root, process.Runner{}, *entry.binding, *renamed)
+		if err != nil {
+			return bindingFailure("CLEANUP_ERROR", "Could not clean up cosmetic operation resources. Effects may already have occurred.", 1)
+		}
+		if refreshed != host.MarkerAbsent {
+			pane = &refresh{ID: entry.binding.PaneID, Updated: refreshed == host.MarkerUpdated}
+		}
+	} else if changed && entry.binding != nil {
 		server = workspaceBindingServer(entry.binding)
 		probe := b.recordedProbe(ctx, *entry.binding)
 		if state, _ := core.EvaluateBinding(*entry.identity, entry.binding, probe); state == core.BindingActive {
