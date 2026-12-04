@@ -75,11 +75,11 @@ func validLaunchObservation(observation ports.LaunchActivityObservation) bool {
 // observeClaudeSwitch is native ClaudeObservation::propose for a start of
 // the same launch-owned running process that is a clear, or names another
 // conversation: a clear or resume of the same conversation is a plain
-// transition, and a clear to another conversation is held (hold_switch)
-// until its end. Native would also hold a resume to another conversation,
-// but the hosted pair TestClaudeResumeStartupForAnotherSessionMatchesNative
-// records native refusing that keyed foreign start, so Go refuses it with
-// every other start of another conversation (admit refuses a named key).
+// transition, and a clear or resume to another conversation is held
+// (hold_switch) until its end. Any other start of another conversation is
+// refused, as admit refuses a named key (the hosted pair
+// TestClaudeResumeStartupForAnotherSessionMatchesNative, whose foreign
+// start is a `startup`).
 func (r bindingRows) observeClaudeSwitch(current *core.Binding, observation ports.LaunchActivityObservation) (bool, error) {
 	state, transition, session := current.Session, observation.Transition, observation.ProviderSession
 	var next core.BindingSessionState
@@ -87,7 +87,7 @@ func (r bindingRows) observeClaudeSwitch(current *core.Binding, observation port
 	switch {
 	case *state.ProviderSessionID == session:
 		next, ok = state.Transition(observation.Runtime, &session, transition, nil)
-	case transition == core.LaunchTransitionCleared:
+	default:
 		next, ok = state.HoldSwitch(observation.Runtime, &session, transition)
 	}
 	if !ok {

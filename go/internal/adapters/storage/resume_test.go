@@ -850,7 +850,8 @@ func TestLateClaudeStartupConfirmsExactPendingResume(t *testing.T) {
 			t.Fatalf("admission = %+v, %v", binding, err)
 		}
 		observation := ports.LaunchActivityObservation{Expected: *binding, Owner: intent.Owner, Runtime: runtime,
-			ProviderSession: "another-session", Transition: core.LaunchTransitionResumed, ObservedAtMs: 2650}
+			ProviderSession: "another-session", Transition: core.LaunchTransitionStarted, ObservedAtMs: 2650}
+		// A startup of another session is refused on the keyed binding.
 		ok, err := repo.ObserveLaunchActivity(observation)
 		requireBindingChange(t, ok, err, false)
 		// The refused start recorded admission_refused on the binding, so the
@@ -860,7 +861,7 @@ func TestLateClaudeStartupConfirmsExactPendingResume(t *testing.T) {
 			t.Fatalf("refused start = %+v, %v", refused, err)
 		}
 		observation.Expected = *refused
-		observation.ProviderSession = savedResumeSession
+		observation.ProviderSession, observation.Transition = savedResumeSession, core.LaunchTransitionResumed
 		ok, err = repo.ObserveLaunchActivity(observation)
 		requireBindingChange(t, ok, err, true)
 		return nil
