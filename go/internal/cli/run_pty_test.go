@@ -9,6 +9,8 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -156,6 +158,129 @@ func TestPTYServeSavedShellOwnerRefusalMatchesNative(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestPTYServeAuxiliaryCreatedTimeMatchesNative(t *testing.T) {
+	bin := cachedFixtureBuild(t.Context(), "../../cmd/tmt-go")
+	if bin.err != nil {
+		t.Fatal(bin.err)
+	}
+	observer := runtime.Observer{Process: process.Runner{}}
+	ownerProcess, err := observer.Observe(t.Context(), os.Getpid())
+	if err != nil || ownerProcess.State != runtime.Alive || !ownerProcess.Incarnation.Valid() {
+		t.Fatalf("private fixture owner = %+v, %v", ownerProcess, err)
+	}
+	for _, tc := range []struct {
+		name, value string
+		want        uint64
+	}{
+		{name: "omitted"},
+		{name: "explicit zero", value: "0"},
+		{name: "explicit creation time", value: "42", want: 42},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Run("Go", func(t *testing.T) {
+				verifyAuxiliaryCreatedTime(t, bin.path, flavor.EnvHome, ownerProcess.Incarnation, tc.value, tc.want)
+			})
+			if native := os.Getenv("TMT_GO_PARITY_NATIVE"); flavor.NativeCompatible && native != "" {
+				t.Run("Rust", func(t *testing.T) {
+					verifyAuxiliaryCreatedTime(t, native, "TMT_HOME", ownerProcess.Incarnation, tc.value, tc.want)
+				})
+			}
+		})
+	}
+}
+
+func verifyAuxiliaryCreatedTime(t *testing.T, executable, rootKey string, ownerProcess runtime.Incarnation, value string, want uint64) {
+	t.Helper()
+	// Keep the built-in socket below the native AF_UNIX path limit.
+	world, err := os.MkdirTemp("/tmp", "g1-at-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := os.RemoveAll(world); err != nil {
+			t.Error(err)
+		}
+	})
+	root := home.Root{Dir: filepath.Join(world, "state")}
+	directory := filepath.Join(root.Dir, "pty")
+	const id = "term_0123456789abcdef0123456789abcdef"
+	const owner core.IdentityID = "11111111-1111-4111-8111-111111111111"
+	args := []string{"__pty-serve", "--terminal-owner", string(owner),
+		"--member-pid", strconv.Itoa(ownerProcess.PID), "--member-start", ownerProcess.Start,
+		"--terminal-directory", world}
+	if value != "" {
+		args = append(args, "--created-ms", value)
+	}
+	args = append(args, directory, id, "80", "24", "/bin/cat")
+	ctx, cancel := context.WithTimeout(t.Context(), 12*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, executable, args...)
+	cmd.Dir = world
+	cmd.Env = append(tmuxtest.GuardEnv(), "HOME="+filepath.Join(world, "home"),
+		"XDG_CONFIG_HOME="+filepath.Join(world, "config"), rootKey+"="+root.Dir,
+		"PATH="+clitest.ToolPath, "TMUX=", "TMUX_PANE=", "NO_COLOR=1")
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	deadline, _ := ctx.Deadline()
+	if err := stdout.(*os.File).SetReadDeadline(deadline); err != nil {
+		t.Fatal(err)
+	}
+	var stderr focusTerminalOutput
+	cmd.Stderr = &stderr
+	if err := clitest.Start(cmd); err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if cmd.ProcessState != nil {
+			return
+		}
+		cleanup, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if err := pty.CloseAuxiliary(cleanup, root, id, true); err != nil {
+			_ = cmd.Process.Kill()
+		}
+		_ = cmd.Wait()
+	}()
+	reader := bufio.NewReader(stdout)
+	ready, err := reader.ReadString('\n')
+	var pid int
+	if _, scan := fmt.Sscanf(ready, "ready %d", &pid); err != nil || scan != nil || pid <= 0 ||
+		ready != fmt.Sprintf("ready %d\n", pid) {
+		t.Fatalf("auxiliary readiness = %q, %v, stderr=%s", ready, err, stderr.String())
+	}
+	observer := runtime.Observer{Process: process.Runner{}}
+	child, err := observer.Observe(ctx, pid)
+	if err != nil || child.State != runtime.Alive || !child.Incarnation.Valid() {
+		t.Fatalf("ready child = %+v, %v", child, err)
+	}
+	owned, err := observer.IsProcessParent(ctx, pid, cmd.Process.Pid)
+	if err != nil || !owned {
+		t.Fatalf("ready child is not owned by the private supervisor: %v, %v", owned, err)
+	}
+	socket := filepath.Join(directory, id+".sock")
+	terminals := pty.ListAuxiliary(ctx, root, []core.IdentityID{owner})[owner]
+	if len(terminals) != 1 || terminals[0].ID != id || terminals[0].Socket != socket || terminals[0].CreatedMs != want {
+		t.Errorf("auxiliary terminal record = %+v, want %s at %d", terminals, id, want)
+	}
+	if err := pty.CloseAuxiliary(ctx, root, id, false); err != nil {
+		t.Fatal(err)
+	}
+	if extra, err := io.ReadAll(reader); err != nil || len(extra) != 0 {
+		t.Errorf("output after readiness = %q, %v", extra, err)
+	}
+	if err := cmd.Wait(); err != nil || stderr.String() != "" {
+		t.Fatalf("auxiliary supervisor exit = %v, stderr=%q", err, stderr.String())
+	}
+	if _, err := os.Lstat(socket); !os.IsNotExist(err) {
+		t.Errorf("auxiliary socket remains after confirmed close: %v", err)
+	}
+	if seen, err := observer.Observe(ctx, pid); err != nil || seen.Match(child.Incarnation) != runtime.Gone {
+		t.Errorf("auxiliary child did not reap: %+v, %v", seen, err)
 	}
 }
 

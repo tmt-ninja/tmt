@@ -3141,10 +3141,12 @@ remove or keep (lead final gap review).
   refuses a nonzero member PID or a nonempty member start with exit 2 before
   entering the launch directory or opening the socket
   (`pty_serve_command.rs:36-50`, `TestPTYServeSavedShellOwnerRefusalMatchesNative`).
+  The shared worker reads omitted `--created-ms` as zero
+  (`parser.rs:312-320`); `TestPTYServeAuxiliaryCreatedTimeMatchesNative`
+  covers omitted, zero and nonzero time in the live terminal reply.
   Channel, reply notice and bounded request observer entry points are wired.
-  Handoff. Native launch-directory admission and failure text, omitted
-  `--created-ms` defaulting, and positional numeric parser diagnostics
-  remain open.
+  Handoff. Native launch-directory admission and failure text and positional
+  numeric parser diagnostics remain open.
 - [x] `CLI-48` Compose stable/alpha managed upgrade, recorded hook and guidance refresh, and database maintenance.
   The nativecompat `__native-rename-database` worker follows
   `storage/database_rename.rs`. It holds one zero-wait SQLite connection

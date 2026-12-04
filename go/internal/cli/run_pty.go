@@ -84,8 +84,8 @@ func savedShellHasMemberOwner(id string, inv invocation) bool {
 }
 
 func serveAuxiliaryPTY(ctx context.Context, root home.Root, inv invocation, id string, size ptyprotocol.Size, spec ports.ProcessSpec, ready func(uint32) error) error {
-	created, err := strconv.ParseUint(inv.options["created-ms"], 10, 64)
-	if err != nil {
+	created, failure := optionalDecimal(inv, "created-ms", 0, ^uint64(0))
+	if failure != "" {
 		return os.ErrInvalid
 	}
 	spec.Dir = inv.options["terminal-directory"]
