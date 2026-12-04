@@ -97,6 +97,10 @@ const SKILL_REFERENCES: &[(&str, &str)] = &[
         "blocks",
         include_str!("../../../skills/tmt-colab/references/blocks.md"),
     ),
+    (
+        "composition",
+        include_str!("../../../skills/tmt-colab/references/composition.md"),
+    ),
 ];
 use clap::{Arg, ArgAction, Command};
 use serde_json::json;

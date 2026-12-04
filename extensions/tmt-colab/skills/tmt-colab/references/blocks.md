@@ -10,7 +10,9 @@ refuse it (`COLAB_STRUCTURED_PAGE`). Block commands refuse HTML (`COLAB_NOT_STRU
 ## Choosing a block type
 
 Pick the native block type for the content; never fake lists, headings, tables or callouts inside
-`paragraph` text. Run `tmt colab block types` for each type's props and insert example.
+`paragraph` text. Run `tmt colab block types` for each type's props and insert example. How a page
+should read, which block to use when, colour meanings and three worked pages are in
+[composition](composition.md) (`tmt colab skill composition`).
 
 | Content | Block type |
 | --- | --- |
@@ -80,10 +82,11 @@ remove). A `block` value is a block ID on this page, or `PAGE/ID` for a block on
 bare `https://` or `http://` URL you write becomes a link by itself, without its trailing punctuation;
 a batch op with `"autolink": false` keeps it plain, and `--mark link --clear` unlinks one.
 
-URLs: a link mark and a file's `href` take `https://`, `http://` or `mailto:`, an image's `src` takes
-`https://` only; a file's `href` and an image's `src` also take `colab-attachment:TOKEN` (8 hex
-digits or a full attachment ID). A `javascript:` or `data:` URL, a relative one or one with a space
-refuses the whole batch.
+URLs: a link mark and a file's `href` take `https://`, `http://` or `mailto:`; a file's `href` and an
+image's `src` also take `colab-attachment:TOKEN` (8 hex digits or a full attachment ID). An image's
+`src` also admits `https://` (not `http://` or `mailto:`), but the page never fetches or draws it:
+attach the file to show an image ([Images and files](#images-and-files)). A `javascript:` or
+`data:` URL, a relative one or one with a space refuses the whole batch.
 
 ## Lists
 
@@ -129,9 +132,10 @@ Keep the ticket's level 2 heading at page level for section progress.
 
 Attach first with `tmt colab attachment attach PAGE FILE --json`. Then insert an image:
 `block insert PAGE --type image --props '{"images":[{"src":"colab-attachment:ID"}]}'`.
-A reference the page does not hold is refused (`COLAB_BLOCK_ATTACHMENT`); an `https:` source
-needs no attachment. Use full IDs if prefixes collide. `block detach PAGE ID` also drops it from
-the page's list; detaching one a live block still shows is refused.
+A reference the page does not hold is refused (`COLAB_BLOCK_ATTACHMENT`). An `https:` source is
+admitted without an attachment, but the page never fetches or draws it and shows a not-shown notice
+in its place. Use full IDs if prefixes collide. `block detach PAGE ID` also drops it from the
+page's list; detaching one a live block still shows is refused.
 
 ## Change text
 
