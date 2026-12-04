@@ -1272,8 +1272,10 @@ func TestEmbeddedCodexDigestPreservesCallerSnapshotRefusals(t *testing.T) {
 			wantProbes: 1, wantReads: 1, wantUnboundProbes: 1, refusal: "launch:deadline"},
 		{name: "ownerless binding with changed pane incarnation stays quiet", missingOwner: true, paneDrift: true,
 			wantProbes: 1, wantReads: 1},
-		{name: "supplied coordinates with missing stored owner stay quiet", missingOwner: true, supplied: true,
-			wantProbes: 1, wantReads: 1},
+		{name: "matching supplied IDs with missing stored owner", missingOwner: true, supplied: true, unboundCaller: "live",
+			wantProbes: 1, wantReads: 1, wantUnboundProbes: 2, refusal: "launch:binding"},
+		{name: "unknown caller precedes missing stored owner with supplied IDs", missingOwner: true, supplied: true, unboundCaller: "?",
+			wantProbes: 1, wantReads: 1, wantUnboundProbes: 2, refusal: "launch:caller:process"},
 		{name: "conflicting identity after caller proof", conflict: "identity", unboundCaller: "live",
 			wantProbes: 1, wantReads: 1, wantUnboundProbes: 2, refusal: "launch:binding"},
 		{name: "conflicting binding settles scoped recheck unsent", conflict: "binding", unboundCaller: "live",
@@ -1285,7 +1287,19 @@ func TestEmbeddedCodexDigestPreservesCallerSnapshotRefusals(t *testing.T) {
 		{name: "conflicting binding with drifted pane stays quiet", conflict: "binding", paneDrift: true, wantProbes: 1, wantReads: 1},
 		{name: "conflicting binding with ended binding stays quiet", conflict: "binding", ended: true, wantProbes: 1, wantReads: 1},
 		{name: "malformed supplied binding stays quiet", conflict: "malformed", wantProbes: 1, wantReads: 1},
-		{name: "matching IDs with different supplied owner stay quiet", conflict: "owner", wantProbes: 1, wantReads: 1},
+		{name: "different supplied owner PID settles scoped recheck unsent", conflict: "owner PID", unboundCaller: "live", rechecking: true,
+			wantProbes: 1, wantReads: 1, wantUnboundProbes: 2, refusal: "launch:binding"},
+		{name: "same supplied owner PID with different start", conflict: "owner start", unboundCaller: "live",
+			wantProbes: 1, wantReads: 1, wantUnboundProbes: 2, refusal: "launch:binding"},
+		{name: "explicit caller failure precedes supplied owner PID conflict", conflict: "owner PID", unboundCaller: "error",
+			wantProbes: 1, wantReads: 1, wantUnboundProbes: 1, refusal: "launch:caller:process"},
+		{name: "caller deadline precedes supplied owner start conflict", conflict: "owner start", unboundCaller: "absent", expireOnProcess: true,
+			wantProbes: 1, wantReads: 1, wantUnboundProbes: 1, refusal: "launch:deadline"},
+		{name: "invalid supplied owner stays quiet", conflict: "invalid owner", wantProbes: 1, wantReads: 1},
+		{name: "supplied owner conflict with changed pane stays quiet", conflict: "owner start", paneDrift: true,
+			wantProbes: 1, wantReads: 1},
+		{name: "supplied owner conflict with ended binding stays quiet", conflict: "owner PID", ended: true,
+			wantProbes: 1, wantReads: 1},
 		{name: "unbound caller inventory error", unboundCaller: "error", wantProbes: 1, wantReads: 1,
 			wantUnboundProbes: 1, refusal: "launch:caller:process"},
 		{name: "unbound caller nonzero inventory", unboundCaller: "nonzero", wantProbes: 1, wantReads: 1,
@@ -1479,8 +1493,12 @@ func TestEmbeddedCodexDigestPreservesCallerSnapshotRefusals(t *testing.T) {
 					scope.BindingID = "00000000-0000-4000-8000-000000000005"
 				case "malformed":
 					scope.BindingID = "invalid"
-				case "owner":
+				case "owner PID":
 					scope.OwnerPID++
+				case "owner start":
+					scope.OwnerStart = "ps-v1:Sun Jan 2 00:00:00 2000"
+				case "invalid owner":
+					scope.OwnerPID = 0
 				}
 			}
 			prove := func(ctx context.Context) error {

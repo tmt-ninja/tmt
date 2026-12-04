@@ -206,13 +206,17 @@ func (app application) withCodexDigestLaunch(ctx context.Context, root home.Root
 		return digestCallerStorageRefusal(ctx, err)
 	}
 	observer := runtime.Observer{Process: runner, ReportCallerProbeFailure: true, RequireLiveCaller: true}
+	sessionState := capture.Binding.Session
+	storedOwner := sessionState.LaunchOwner
+	ownerConflict := scope != nil && selection == 0 && capture.Binding.ID != "" &&
+		(storedOwner == nil || *storedOwner != capture.Owner)
 	var callerRefusal hookDigestRefusal
-	switch selection {
-	case hookCaptureNoBinding:
+	switch {
+	case selection == hookCaptureNoBinding:
 		callerRefusal = "launch:caller"
-	case hookCaptureNoOwner, hookCaptureConflictingCoordinates:
-		if selection == hookCaptureConflictingCoordinates && (scope == nil || !validDigestHookLaunch(*scope) ||
-			capture.Binding.Session.RuntimeState != "running" || capture.Binding.Session.PlainProgram != nil) {
+	case selection == hookCaptureNoOwner || selection == hookCaptureConflictingCoordinates || ownerConflict:
+		if selection != hookCaptureNoOwner && (scope == nil || !validDigestHookLaunch(*scope) ||
+			sessionState.RuntimeState != "running" || sessionState.PlainProgram != nil) {
 			return nil
 		}
 		state, pane := core.EvaluateBinding(capture.Identity, &capture.Binding, probe)

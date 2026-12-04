@@ -4137,6 +4137,10 @@ remove or keep (lead final gap review).
   embedded Codex pane uses the same refusal-only proof before `launch:binding`
   (`provider_hook_command.rs:1178-1194,1250-1260`, `codex/channel_hooks.rs:44-55`).
   Fakes pin both conflicts, caller precedence and the unsent scoped recheck.
+  With matching UUIDs, a missing recorded launcher or conflicting supplied
+  launcher PID or start uses that same proof before `launch:binding`
+  (`provider_hook_command.rs:1201-1225,1250-1260`). Fakes pin caller and
+  deadline precedence, quiet pane drift and refusal before any launcher probe.
   Handoff:
   go-1/next-wip, remaining caller, process and continuation diagnostics
   still open. Focused checks only.
