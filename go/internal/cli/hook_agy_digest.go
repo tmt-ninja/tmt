@@ -492,35 +492,12 @@ func finishAgyDigestContinuation(ctx context.Context, store ports.Store, endpoin
 	}
 }
 
-// Only a live observation of the same PID with a different valid start
-// means reuse. Suspended, gone and zombie observations have their own result.
 func checkAgyDigestOwner(ctx context.Context, owner core.ProcessIncarnation,
 	observe func(context.Context, int) (runtime.Observation, error),
 ) error {
 	expected := runtime.Incarnation{PID: int(owner.PID), Start: owner.StartIdentity}
 	observation, err := observe(ctx, expected.PID)
-	deadline, bounded := ctx.Deadline()
-	expired := bounded && !time.Now().Before(deadline)
-	if err == nil {
-		switch observation.State {
-		case runtime.Alive:
-			if observation.Incarnation == expected {
-				if expired {
-					return hookDigestRefusal("launch:deadline")
-				}
-				return ctx.Err()
-			}
-			if observation.Incarnation.PID == expected.PID && observation.Incarnation.Valid() {
-				return hookDigestRefusal("launch:owner")
-			}
-		case runtime.Gone, runtime.Suspended, runtime.UnreapedZombie:
-			return hookDigestRefusal("launch:owner_not_live")
-		}
-	}
-	if expired {
-		return hookDigestRefusal("launch:deadline")
-	}
-	return hookDigestRefusal("launch:owner_probe")
+	return digestOwnerRefusal(ctx, expected, observation, err)
 }
 
 func agyDigestCallerProcessFailure(ctx context.Context, err error) error {

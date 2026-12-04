@@ -4029,7 +4029,12 @@ remove or keep (lead final gap review).
   proof and before the owner probe (`provider_hook_command.rs:1262-1283`).
   Worker and ordinary Stop reads stay unchanged. The fixture pins exact
   remembered selection, no retained-driver fallback and definitely-unsent
-  settlement after drift. Handoff:
+  settlement after drift. Claude parent classifies its one existing
+  launcher observation with Agy's owner refusal rules and final deadline
+  (`provider_hook_command.rs:1279-1285,1377-1392`). The fixture pins live
+  reuse, non-live and unknown owners, and no launcher observation before
+  earlier proofs pass. Worker and ordinary Stop owner behavior stay
+  unchanged. Handoff:
   go-1/next-wip, remaining caller, process and continuation diagnostics
   still open. Focused checks only.
 - [x] `CLI-49h`. Antigravity legacy `__focus-hook` restart notice.

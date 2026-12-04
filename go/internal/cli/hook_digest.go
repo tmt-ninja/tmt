@@ -291,6 +291,7 @@ func (app application) proveClaudeStop(ctx context.Context, root home.Root, stor
 		return capture, main, err
 	}
 	rememberedMismatch := false
+	var checkOwner func(context.Context, runtime.Observation, error) error
 	if mode == claudeDigestParent {
 		if remembered == nil || remembered.Identity.ID != capture.Identity.ID ||
 			!reflect.DeepEqual(remembered.PriorBinding, &capture.Binding) {
@@ -298,8 +299,12 @@ func (app application) proveClaudeStop(ctx context.Context, root home.Root, stor
 		}
 		selected := remembered.Selected
 		rememberedMismatch = selected == nil || selected.Driver != core.DriverClaude || selected.ProviderSession != stop.Session
+		owner := runtime.Incarnation{PID: int(capture.Owner.PID), Start: capture.Owner.StartIdentity}
+		checkOwner = func(ctx context.Context, observed runtime.Observation, err error) error {
+			return digestOwnerRefusal(ctx, owner, observed, err)
+		}
 	}
-	main, err := claude.ProveDigestStop(ctx, stop, capture, observer, reportedPID, rememberedMismatch)
+	main, err := claude.ProveDigestStop(ctx, stop, capture, observer, reportedPID, rememberedMismatch, checkOwner)
 	if errors.Is(err, claude.ErrDigestRememberedMismatch) {
 		return capture, main, hookDigestRefusal("launch:remembered")
 	}

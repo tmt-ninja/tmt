@@ -12,6 +12,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/adapters/digest"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/drivers/claude"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/tmux"
 	"github.com/tmt-ninja/tmt/go/internal/core"
@@ -138,6 +139,33 @@ func digestTmuxCallerRefusal(ctx context.Context, probed bool, err error) error 
 		return hookDigestRefusal("launch:caller_probe")
 	}
 	return nil
+}
+
+// Only a live observation of the same PID with a different valid start
+// means reuse. Suspended, gone and zombie observations have their own result.
+func digestOwnerRefusal(ctx context.Context, expected runtime.Incarnation, observation runtime.Observation, err error) error {
+	deadline, bounded := ctx.Deadline()
+	expired := bounded && !time.Now().Before(deadline)
+	if err == nil {
+		switch observation.State {
+		case runtime.Alive:
+			if observation.Incarnation == expected {
+				if expired {
+					return hookDigestRefusal("launch:deadline")
+				}
+				return ctx.Err()
+			}
+			if observation.Incarnation.PID == expected.PID && observation.Incarnation.Valid() {
+				return hookDigestRefusal("launch:owner")
+			}
+		case runtime.Gone, runtime.Suspended, runtime.UnreapedZombie:
+			return hookDigestRefusal("launch:owner_not_live")
+		}
+	}
+	if expired {
+		return hookDigestRefusal("launch:deadline")
+	}
+	return hookDigestRefusal("launch:owner_probe")
 }
 
 func digestCallerStorageRefusal(ctx context.Context, err error) hookDigestRefusal {

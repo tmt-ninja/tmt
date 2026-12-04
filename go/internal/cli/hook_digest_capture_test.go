@@ -260,6 +260,8 @@ func TestClaudeDigestCallerProcessRefusals(t *testing.T) {
 		rememberedDriver              core.DriverName
 		rememberedSession             string
 		rememberedErr                 error
+		ownerState                    string
+		reusedOwner, expireOnOwner    bool
 		want                          hookDigestRefusal
 	}{
 		{name: "caller lookup fails", callerErr: failure, probes: 1, want: "launch:caller:process"},
@@ -293,6 +295,18 @@ func TestClaudeDigestCallerProcessRefusals(t *testing.T) {
 		{name: "no reported PID accepts exact caller", state: "S", noReportedPID: true, probes: 3, wantProof: true},
 		{name: "launcher observation failure stays raw", state: "S", launcherErr: failure, probes: 3},
 		{name: "parent accepts matching current selection", parent: true, state: "S", probes: 3, wantProof: true},
+		{name: "parent reused owner still wins after deadline", parent: true, state: "S", reusedOwner: true, expireOnOwner: true,
+			probes: 3, want: "launch:owner"},
+		{name: "parent stopped owner", parent: true, state: "S", ownerState: "T", probes: 3, want: "launch:owner_not_live"},
+		{name: "parent gone owner settles claimed recheck unsent", rechecking: true, state: "S", ownerState: "Z",
+			probes: 3, want: "launch:owner_not_live"},
+		{name: "parent unknown owner", parent: true, state: "S", ownerState: "?", probes: 3, want: "launch:owner_probe"},
+		{name: "parent expired unknown owner", parent: true, state: "S", ownerState: "?", expireOnOwner: true,
+			probes: 3, want: "launch:deadline"},
+		{name: "parent launcher error", parent: true, state: "S", launcherErr: failure, probes: 3, want: "launch:owner_probe"},
+		{name: "parent expired exact owner", parent: true, state: "S", expireOnOwner: true, probes: 3, want: "launch:deadline"},
+		{name: "remembered refusal precedes launcher error", parent: true, noSelection: true, state: "S", launcherErr: failure,
+			probes: 2, want: "launch:remembered"},
 		{name: "parent recheck refuses missing selection", rechecking: true, noSelection: true, state: "S", probes: 2, want: "launch:remembered"},
 		{name: "parent recheck refuses selected different driver", rechecking: true, rememberedDriver: core.DriverCodex,
 			state: "S", probes: 2, want: "launch:remembered"},
@@ -390,10 +404,21 @@ func TestClaudeDigestCallerProcessRefusals(t *testing.T) {
 				case len(spec.Args) == 6 && spec.Args[1] == fmt.Sprint(observedPID):
 					return ports.Bounded{Stdout: []byte(observedStart + " " + tc.state + "\n")}, nil
 				case len(spec.Args) == 6 && spec.Args[1] == fmt.Sprint(ownerPID):
+					if tc.expireOnOwner {
+						ctx.deadline = time.Now().Add(-time.Second)
+					}
 					if tc.launcherErr != nil {
 						return ports.Bounded{}, tc.launcherErr
 					}
-					return ports.Bounded{Stdout: []byte(strings.TrimPrefix(hookStart, "ps-v1:") + " S\n")}, nil
+					ownerStart := strings.TrimPrefix(hookStart, "ps-v1:")
+					if tc.reusedOwner {
+						ownerStart = "Sun Jan 2 00:00:00 2000"
+					}
+					ownerState := tc.ownerState
+					if ownerState == "" {
+						ownerState = "S"
+					}
+					return ports.Bounded{Stdout: []byte(ownerStart + " " + ownerState + "\n")}, nil
 				default:
 					t.Fatalf("unexpected process probe: %v", spec.Args)
 					return ports.Bounded{}, nil

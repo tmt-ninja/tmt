@@ -77,7 +77,7 @@ func ProveStop(ctx context.Context, stop Stop, capture StartupCapture, observer 
 
 // ProveDigestStop verifies an admitted Stop against the validated caller PID, if nonzero.
 func ProveDigestStop(ctx context.Context, stop Stop, capture StartupCapture, observer runtime.Observer,
-	reportedPID uint32, rememberedMismatch bool,
+	reportedPID uint32, rememberedMismatch bool, checkOwner func(context.Context, runtime.Observation, error) error,
 ) (core.ProcessIncarnation, error) {
 	if stop.Session == "" {
 		return core.ProcessIncarnation{}, nil
@@ -90,6 +90,7 @@ func ProveDigestStop(ctx context.Context, stop Stop, capture StartupCapture, obs
 		expectedRuntime:    recordedIncarnation(recorded.Runtime),
 		sessionMismatch:    recorded.ProviderSessionID == nil || *recorded.ProviderSessionID != stop.Session,
 		rememberedMismatch: rememberedMismatch,
+		checkOwner:         checkOwner,
 	}
 	return proveAdmittedRuntime(ctx, capture, caller, os.Getpid(), "", false)
 }
@@ -100,6 +101,7 @@ type digestCallerObserver struct {
 	expectedRuntime    runtime.Incarnation
 	sessionMismatch    bool
 	rememberedMismatch bool
+	checkOwner         func(context.Context, runtime.Observation, error) error
 }
 
 func (o digestCallerObserver) MainInPane(ctx context.Context, caller, pane int, provider string) (runtime.Incarnation, error) {
@@ -120,6 +122,14 @@ func (o digestCallerObserver) MainInPane(ctx context.Context, caller, pane int, 
 		return runtime.Incarnation{}, ErrDigestRememberedMismatch
 	}
 	return main, nil
+}
+
+func (o digestCallerObserver) Observe(ctx context.Context, pid int) (runtime.Observation, error) {
+	observed, err := o.readinessObserver.Observe(ctx, pid)
+	if o.checkOwner != nil {
+		err = o.checkOwner(ctx, observed, err)
+	}
+	return observed, err
 }
 
 // ErrDigestSessionMismatch reports a proved caller or provider session that differs from the recorded session key.
