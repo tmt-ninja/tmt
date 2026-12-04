@@ -172,7 +172,7 @@ func TestGuidanceRefreshWorkerKeepsOnlyManagedPiAndHerdr(t *testing.T) {
 			t.Fatal(err)
 		}
 		env := installProviderFixture(t, world)
-		env["TMT_GO_HOME"] = env["TMT_HOME"]
+		setPairedInstallFixtureRoot(env, env["TMT_HOME"], native != "")
 		bin := env["PATH"]
 		piParent := filepath.Join(env["PI_CODING_AGENT_DIR"], "extensions")
 		pi := filepath.Join(piParent, "tmt")
