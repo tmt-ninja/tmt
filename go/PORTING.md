@@ -3050,20 +3050,22 @@ remove or keep (lead final gap review).
   in private Bash and Zsh and compares ordered Core and extension root words,
   run flags, inline identities, extension tails and file fallback candidates.
   Hosted Fish coverage runs syntax and one real root completion; paired
-  candidate comparisons cover Bash and Zsh. Interactive missing-product
-  install offers are tracked under CLI-41; managed receipt guidance under
+  candidate comparisons cover Bash and Zsh. The interactive missing-product
+  offer is tracked below; managed receipt guidance is under
   CLI-40.
 - [ ] `CLI-43 interactive install offer`. Native
-  `extension_command/missing.rs::execute` offers a missing official extension
-  only to a verified human terminal caller. Go currently prints the explicit
-  install hint and exits 3. The dormant offer reuses the verified human
-  caller and bounded consent reader, validates and quotes the original
-  arguments for display, and reads only the Alpha pointer and release record
-  for the version and target archive size. Help, JSON, unproved callers and
-  trial refuse before preview. The focused fixtures are
-  `TestMissingExtensionOffer*` and `TestPreviewExtensionReadsOnlyAlphaMetadata`.
-  Handoff: go-1/cli41b-wip, review publication and CLI dispatch separately
-  before wiring the offer.
+  `extension_command/missing.rs::execute` offers an official PATH miss only
+  to a verified human terminal caller. Go composes the same bounded Alpha
+  pointer/record preview, default-yes consent and ordinary unpinned install
+  with active-receipt skill settlement. Decline exits before effects; the
+  original command is quoted for display after installation and never replayed.
+  `TestAdapterCommandEntry` pairs the piped, help and JSON refusals with the
+  native binary when configured. `TestMissingExtensionOffer*` and
+  `TestPreviewExtensionReadsOnlyAlphaMetadata` use Go fakes and native source
+  mapping for admission, preview, consent, publication and final rendering.
+  The accepted native offer requires live release metadata and is not paired.
+  Handoff: go-1/cli41b-wip, guarded refusal pairs and fake publication
+  fixture await hosted verification.
 - [x] `CLI-44` Built-in and recorded external launch templates follow native. The tmux wrapper
   preserves the pane process across the return to a login shell and writes
   the opened-intent marker on the pane it creates. Closing still requires

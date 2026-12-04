@@ -66,6 +66,7 @@ type application struct {
 	hookFlusherExecutable string
 	timerManager          tick.TimerManager
 	extensionLatest       extensionLatestVersion
+	extensionPreview      func(context.Context, string, string) (release.NativeExtensionPreview, error)
 	extensionAcquire      release.ExtensionArchiveAcquirer
 	extensionRemoteRunner ports.Process
 	upgradeSource         coreUpgradeSource

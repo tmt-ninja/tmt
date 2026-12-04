@@ -125,15 +125,20 @@ func (app application) runExtensionInstall(ctx context.Context, inv invocation, 
 	}
 	report := localExtensionInstallReport{product: name, executable: result.Executable, version: result.Version,
 		skills: result.Skills, changed: result.Changed, repair: repair, retained: retained, restartHint: result.RestartHint}
-	if _, present := invoke.LookupEnv("TMUX"); result.Fresh && name == "ops" && present {
-		report.offer = "On tmux, Ops can add prefix keys: S opens the board, B opens it beside your pane, G goes back to it after a jump. See what would be written: " + flavor.Binary + " ops hotkeys install --print"
-	}
+	report.offer = firstExtensionInstallTmuxOffer(name, result.Fresh)
 	if inv.has("skills") {
 		report.publication = settleExtensionSkills(prefix, name, skillRoot, userHome, result, false)
 	} else if len(result.Skills) != 0 {
 		report.hint = "Publish its agent skills with: " + flavor.Binary + " extension install " + name + " --skills --yes"
 	}
 	return publish(stdout, stderr, report, inv.json)
+}
+
+func firstExtensionInstallTmuxOffer(product string, fresh bool) string {
+	if _, present := invoke.LookupEnv("TMUX"); fresh && product == "ops" && present {
+		return "On tmux, Ops can add prefix keys: S opens the board, B opens it beside your pane, G goes back to it after a jump. See what would be written: " + flavor.Binary + " ops hotkeys install --print"
+	}
+	return ""
 }
 
 func standaloneExtensionPrefix(inv invocation) (string, *output.Failure) {

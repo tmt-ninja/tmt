@@ -17,7 +17,6 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/output"
 )
 
-// NOT PORTED (CLI-43): Interactive install offers.
 func (app application) runAdapterCommand(ctx context.Context, args []string, stdout, stderr io.Writer) (int, bool) {
 	if len(args) == 0 {
 		return 0, false
@@ -35,7 +34,7 @@ func (app application) runAdapterCommand(ctx context.Context, args []string, std
 			return 0, false
 		}
 		if path == "" {
-			return publishMissingExtension(stdout, stderr, name, args, false, searchPath), true
+			return app.runMissingExtension(ctx, stdout, stderr, name, args, false, searchPath), true
 		}
 		failure := bindingFailure("USAGE_ERROR",
 			fmt.Sprintf("Put options after the extension name: %s <name> [options].", flavor.Binary), 1)
@@ -56,7 +55,7 @@ func (app application) runAdapterCommand(ctx context.Context, args []string, std
 	}
 	path, err := extcmd.Resolve(name, searchPath)
 	if err == nil && path == "" {
-		return publishMissingExtension(stdout, stderr, name, args, help, searchPath), true
+		return app.runMissingExtension(ctx, stdout, stderr, name, args, help, searchPath), true
 	}
 	asJSON := !help && slices.Contains(tail, "--json")
 	if err == nil {
@@ -85,13 +84,13 @@ func missingOfficialExtension(name string) *output.Failure {
 }
 
 // The unresolved tail uses Core option arities, unlike the opaque installed tail.
-func publishMissingExtension(stdout, stderr io.Writer, name string, args []string, help bool, searchPath string) int {
-	scan, _ := scanArguments(args)
+func (app application) runMissingExtension(ctx context.Context, stdout, stderr io.Writer, name string, args []string, help bool, searchPath string) int {
 	for _, product := range officialExtensions {
 		if product.name == name {
-			return publish(stdout, stderr, missingOfficialExtension(name), scan.json)
+			return app.runMissingOfficialExtension(ctx, name, args, help, stdout, stderr)
 		}
 	}
+	scan, _ := scanArguments(args)
 	message := ""
 	if help {
 		_, err := publicPath(args[1:])

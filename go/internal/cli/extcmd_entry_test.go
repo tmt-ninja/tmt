@@ -142,6 +142,8 @@ func TestAdapterCommandEntry(t *testing.T) {
 		{[]string{"ops", "--json"}, 3, officialJSON, ""},
 		{[]string{"--json", "ops"}, 3, officialJSON, ""},
 		{[]string{"help", "ops", "--json"}, 3, officialJSON, ""},
+		{[]string{"ops", "--help", "--json"}, 3, officialJSON, ""},
+		{[]string{"ops", "-xh", "--json"}, 3, officialJSON, ""},
 		{[]string{"ops"}, 3, "", "error: " + strings.TrimSuffix(officialMessage, ".") + "\nhint: " + officialHint + "\n"},
 	} {
 		out, stderr, code := call("", tc.args...)
