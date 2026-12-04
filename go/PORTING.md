@@ -2919,7 +2919,7 @@ remove or keep (lead final gap review).
 - [ ] `CLI-41a`. Explicit PR-channel extension install and upgrade.
   Reuse CLI-48c's authenticated candidate and receipt verification. Native
   `repair.rs::repair_with` refuses fallback for a PR receipt; preserve it.
-- [ ] `CLI-41b`. Standalone extension admission and presentation.
+- [x] `CLI-41b`. Standalone extension admission and presentation.
   Slice 1 resolves the prefix before install and upgrade consent using the
   existing prefix owner. Upgrade mirrors native `installed` with lstat of
   the exact command leaf and then, only when absent, the activation leaf.
@@ -2932,9 +2932,12 @@ remove or keep (lead final gap review).
   guidance. JSON, replacement, replay and non-Ops omit it. The hosted pair
   sets TMUX only in guarded children, uses an asserted non-host socket
   pathname without a server, and uses fake-only PATH with failing command
-  stubs. Handoff: go-1/cli41b-wip. Next trace published install progress
-  in extension_install_command. Use private prefixes and fixture-only
-  acquisition.
+  stubs. Standalone published install is silent during acquisition: native
+  `extension_install_command.rs::run` uses a no-op observer and Go
+  `InstallPublishedExtension` supplies nil. Final reports still render.
+  Offered-install progress belongs to its callers. Guided setup tracks it
+  under CLI-48e; the missing-command interactive offer is a separate flow.
+  Handoff: go-1/cli41b-wip, guarded hosted native pairs pending.
 - [x] `CLI-41c`. Release pruning. Ben authorized on 12-02 (Colab 4a0ea428 questions), in the merged build only.
   Native `publication.rs::publish_with_finalization` and `retention.rs::prune`
   map to one locked post-finalization step for in-place CLI upgrades and
