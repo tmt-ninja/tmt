@@ -3150,7 +3150,7 @@ remove or keep (lead final gap review).
   `TestUpgradeCompactionDoesNotUseChangedExecutableUnderTrial` pin these
   boundaries with a scripted runner. Database rename is tracked under
   CLI-48. The public status command only observes footprint.
-- [ ] `CLI-47` The ordinary hidden `__pty-serve` member worker accepts the
+- [x] `CLI-47` The ordinary hidden `__pty-serve` member worker accepts the
   native re-entry argv and reports one owned readiness line. Auxiliary and
   saved-shell forms use the terminal owner and the lifecycle checks covered
   by the private terminal API wire fixtures above. The saved-shell form
@@ -3192,7 +3192,12 @@ remove or keep (lead final gap review).
   `TestPTYServeProgramBoundaryMatchesNative` pairs these routing decisions
   through the size and saved-owner refusals on absent private roots.
   Channel, reply notice and bounded request observer entry points are wired.
-  Handoff. Directory drift before child chdir remains open.
+  Final gap review (Ben decides): native enters the launch directory before
+  supervisor setup (`pty_serve_command.rs:36-50`) and the child inherits it
+  (`supervisor.rs:1385-1402`). Go checks the directory first and resolves its
+  pathname again through `exec.Cmd.Dir` at child spawn. If the directory is
+  moved in between, native keeps the original directory while Go can enter
+  a replacement or fail the launch. The process-only cwd change is deferred.
 - [x] `CLI-48` Compose stable/alpha managed upgrade, recorded hook and guidance refresh, and database maintenance.
   The nativecompat `__native-rename-database` worker follows
   `storage/database_rename.rs`. It holds one zero-wait SQLite connection
