@@ -3153,9 +3153,12 @@ remove or keep (lead final gap review).
   The shared worker reads omitted `--created-ms` as zero
   (`parser.rs:312-320`); `TestPTYServeAuxiliaryCreatedTimeMatchesNative`
   covers omitted, zero and nonzero time in the live terminal reply.
+  `TestPTYServeTerminalDirectoryRefusalMatchesNative` pairs omitted, missing,
+  regular-file and dangling-link directories for both terminal forms.
+  The worker reports the native directory refusal before opening a socket.
   Channel, reply notice and bounded request observer entry points are wired.
-  Handoff. Native launch-directory admission and failure text and positional
-  numeric parser diagnostics remain open.
+  Handoff. Relative directory admission, search permissions, directory drift
+  before child chdir, and positional numeric parser diagnostics remain open.
 - [x] `CLI-48` Compose stable/alpha managed upgrade, recorded hook and guidance refresh, and database maintenance.
   The nativecompat `__native-rename-database` worker follows
   `storage/database_rename.rs`. It holds one zero-wait SQLite connection

@@ -115,50 +115,110 @@ func TestPTYServeSavedShellOwnerRefusalMatchesNative(t *testing.T) {
 		{name: "both precede missing cwd", options: []string{"--member-pid", "42", "--member-start", "member-start"}, missingCwd: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			run := func(executable, rootKey string) string {
-				t.Helper()
-				world := t.TempDir()
-				root := filepath.Join(world, "state")
-				directory := filepath.Join(root, "pty")
-				marker := filepath.Join(world, "child-started")
+			checkPTYTerminalRefusalPair(t, bin.path, savedShellWorkerID, 2, "A saved shell has no member owner", func(_ *testing.T, world string) []string {
 				cwd := world
 				if tc.missingCwd {
 					cwd = filepath.Join(world, "missing-cwd")
 				}
-				args := []string{"__pty-serve", "--terminal-owner", "11111111-1111-4111-8111-111111111111",
-					"--terminal-directory", cwd, "--created-ms", "42"}
-				args = append(args, tc.options...)
-				args = append(args, directory, savedShellWorkerID, "80", "24", "/bin/sh", "-c",
-					`printf started > "$1"`, "fixture", marker)
-				ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
-				defer cancel()
-				cmd := exec.CommandContext(ctx, executable, args...)
-				cmd.Dir = world
-				cmd.Env = append(tmuxtest.GuardEnv(), "HOME="+filepath.Join(world, "home"),
-					"XDG_CONFIG_HOME="+filepath.Join(world, "config"), rootKey+"="+root,
-					"PATH="+clitest.ToolPath, "TMUX=", "TMUX_PANE=", "NO_COLOR=1")
-				var stderr bytes.Buffer
-				cmd.Stderr = &stderr
-				stdout, err := clitest.Output(cmd)
-				var exit *exec.ExitError
-				if !errors.As(err, &exit) || exit.ExitCode() != 2 || len(stdout) != 0 ||
-					!strings.Contains(stderr.String(), "A saved shell has no member owner") {
-					t.Fatalf("exit=%v stdout=%q stderr=%q", err, stdout, &stderr)
-				}
-				for _, path := range []string{marker, directory} {
-					if _, err := os.Lstat(path); !os.IsNotExist(err) {
-						t.Errorf("refusal touched %s: %v", path, err)
-					}
-				}
-				return stderr.String()
-			}
-			goStderr := run(bin.path, flavor.EnvHome)
-			if native := os.Getenv("TMT_GO_PARITY_NATIVE"); flavor.NativeCompatible && native != "" {
-				if nativeStderr := run(native, "TMT_HOME"); nativeStderr != goStderr {
-					t.Fatalf("saved-shell refusal differs: Go=%q Rust=%q", goStderr, nativeStderr)
-				}
+				return append([]string{"--terminal-directory", cwd}, tc.options...)
+			})
+		})
+	}
+}
+
+func TestTerminalDirectoryPreflightKeepsRelativePathsForLaunchFence(t *testing.T) {
+	world := t.TempDir()
+	if terminalDirectoryUnavailable(world) || terminalDirectoryUnavailable("relative") {
+		t.Fatal("directory preflight changed the usable directory or relative-path case")
+	}
+	if !terminalDirectoryUnavailable("") || !terminalDirectoryUnavailable(filepath.Join(world, "missing")) {
+		t.Fatal("directory preflight admitted an omitted or missing directory")
+	}
+}
+
+func TestPTYServeTerminalDirectoryRefusalMatchesNative(t *testing.T) {
+	bin := cachedFixtureBuild(t.Context(), "../../cmd/tmt-go")
+	if bin.err != nil {
+		t.Fatal(bin.err)
+	}
+	observer := runtime.Observer{Process: process.Runner{}}
+	owner, err := observer.Observe(t.Context(), os.Getpid())
+	if err != nil || owner.State != runtime.Alive || !owner.Incarnation.Valid() {
+		t.Fatalf("private fixture member = %+v, %v", owner, err)
+	}
+	for _, terminal := range []struct{ name, id string }{
+		{"auxiliary", "term_0123456789abcdef0123456789abcdef"},
+		{"saved shell", savedShellWorkerID},
+	} {
+		t.Run(terminal.name, func(t *testing.T) {
+			for _, cwd := range []string{"omitted", "missing", "regular file", "dangling link"} {
+				t.Run(cwd, func(t *testing.T) {
+					checkPTYTerminalRefusalPair(t, bin.path, terminal.id, 1, "The member's launch directory could not be entered", func(t *testing.T, world string) []string {
+						var options []string
+						if terminal.id != savedShellWorkerID {
+							options = append(options, "--member-pid", strconv.Itoa(owner.Incarnation.PID), "--member-start", owner.Incarnation.Start)
+						}
+						if cwd == "omitted" {
+							return options
+						}
+						path := filepath.Join(world, "requested-cwd")
+						switch cwd {
+						case "regular file":
+							if err := os.WriteFile(path, nil, 0600); err != nil {
+								t.Fatal(err)
+							}
+						case "dangling link":
+							if err := os.Symlink("absent", path); err != nil {
+								t.Fatal(err)
+							}
+						}
+						return append(options, "--terminal-directory", path)
+					})
+				})
 			}
 		})
+	}
+}
+
+func checkPTYTerminalRefusalPair(t *testing.T, goBinary, terminalID string, status int, message string, options func(*testing.T, string) []string) {
+	t.Helper()
+	run := func(executable, rootKey string) string {
+		t.Helper()
+		world := t.TempDir()
+		root := filepath.Join(world, "state")
+		directory := filepath.Join(root, "pty")
+		marker := filepath.Join(world, "child-started")
+		args := []string{"__pty-serve", "--terminal-owner", "11111111-1111-4111-8111-111111111111", "--created-ms", "42"}
+		args = append(args, options(t, world)...)
+		args = append(args, directory, terminalID, "80", "24", "/bin/sh", "-c",
+			`printf started > "$1"`, "fixture", marker)
+		ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+		defer cancel()
+		cmd := exec.CommandContext(ctx, executable, args...)
+		cmd.Dir = world
+		cmd.Env = append(tmuxtest.GuardEnv(), "HOME="+filepath.Join(world, "home"),
+			"XDG_CONFIG_HOME="+filepath.Join(world, "config"), rootKey+"="+root,
+			"PATH="+clitest.ToolPath, "TMUX=", "TMUX_PANE=", "NO_COLOR=1")
+		var stderr bytes.Buffer
+		cmd.Stderr = &stderr
+		stdout, err := clitest.Output(cmd)
+		var exit *exec.ExitError
+		if !errors.As(err, &exit) || exit.ExitCode() != status || len(stdout) != 0 ||
+			!strings.Contains(stderr.String(), message) {
+			t.Fatalf("exit=%v stdout=%q stderr=%q, want exit %d and %q", err, stdout, &stderr, status, message)
+		}
+		for _, path := range []string{marker, directory} {
+			if _, err := os.Lstat(path); !os.IsNotExist(err) {
+				t.Errorf("refusal touched %s: %v", path, err)
+			}
+		}
+		return stderr.String()
+	}
+	goStderr := run(goBinary, flavor.EnvHome)
+	if native := os.Getenv("TMT_GO_PARITY_NATIVE"); flavor.NativeCompatible && native != "" {
+		if nativeStderr := run(native, "TMT_HOME"); nativeStderr != goStderr {
+			t.Fatalf("terminal refusal differs: Go=%q Rust=%q", goStderr, nativeStderr)
+		}
 	}
 }
 

@@ -48,6 +48,9 @@ func runPTYServe(ctx context.Context, root home.Root, inv invocation, stdout, st
 	if savedShellHasMemberOwner(id, inv) {
 		return publish(stdout, stderr, bindingFailure("PTY_SERVE_FAILED", "A saved shell has no member owner.", 2), false)
 	}
+	if auxiliary && terminalDirectoryUnavailable(inv.options["terminal-directory"]) {
+		return publish(stdout, stderr, bindingFailure("PTY_SERVE_FAILED", "The member's launch directory could not be entered.", 1), false)
+	}
 	err := process.EnterDetachedSession()
 	if err == nil {
 		ready := func(pid uint32) error {
@@ -81,6 +84,19 @@ func savedShellHasMemberOwner(id string, inv invocation) bool {
 	// The parser has already checked the optional native u64 operand.
 	pid, _ := optionalDecimal(inv, "member-pid", 0, ^uint64(0))
 	return pid != 0 || inv.options["member-start"] != ""
+}
+
+// Check definite directory failures before opening the terminal socket.
+// The child still enters its own working directory during launch.
+func terminalDirectoryUnavailable(path string) bool {
+	if path == "" {
+		return true
+	}
+	if !filepath.IsAbs(path) {
+		return false // The existing terminal launch fence refuses relative paths.
+	}
+	info, err := os.Stat(path)
+	return err != nil || !info.IsDir()
 }
 
 func serveAuxiliaryPTY(ctx context.Context, root home.Root, inv invocation, id string, size ptyprotocol.Size, spec ports.ProcessSpec, ready func(uint32) error) error {
