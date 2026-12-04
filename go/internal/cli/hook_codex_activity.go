@@ -52,6 +52,16 @@ func (app application) commitCodexActivity(ctx context.Context, root home.Root, 
 	if !ok {
 		return false, errCodexHookUnavailable
 	}
+	prepared, err := prepareCodexTerminalCapture(ctx, capture, evidence, event, activityOnly)
+	if err != nil || prepared == nil {
+		return false, err
+	}
+	return app.publishPreparedProviderCapture(ctx, root, capture, *prepared)
+}
+
+func prepareCodexTerminalCapture(ctx context.Context, capture ports.CaptureStore, evidence codexHookEvidence,
+	event codex.ActivityHook, activityOnly bool,
+) (*core.HookCaptureEvent, error) {
 	var model *string
 	if event.Model != "" {
 		model = &event.Model
@@ -60,16 +70,12 @@ func (app application) commitCodexActivity(ctx context.Context, root home.Root, 
 	if activityOnly || event.Interrupted {
 		final = nil
 	}
-	prepared, err := capture.PrepareHookCapture(ctx, ports.HookCapturePreparation{
+	return capture.PrepareHookCapture(ctx, ports.HookCapturePreparation{
 		Expected: evidence.expected, Owner: evidence.owner, Runtime: evidence.main,
 		Driver: core.DriverCodex, ProviderSession: event.Session, Turn: &event.Turn, Model: model,
 		Continuation: event.Kind == codex.HookContinuationEnded, Interrupted: event.Interrupted,
 		Final: final, ObservedAtMs: evidence.observedAt,
 	})
-	if err != nil || prepared == nil {
-		return false, err
-	}
-	return app.publishPreparedProviderCapture(ctx, root, capture, *prepared)
 }
 
 func exactCodexActivitySession(evidence codexHookEvidence, sessionID string) bool {

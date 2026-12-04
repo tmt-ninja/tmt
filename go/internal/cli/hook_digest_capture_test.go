@@ -15,6 +15,7 @@ import (
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/digest"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/drivers/claude"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/drivers/codex"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/tmux"
@@ -1216,6 +1217,153 @@ func TestClaudeDigestCallerStorageRefusals(t *testing.T) {
 			}
 			if store.reads != 1 || stderr.String() != string(tc.want) || (proofErr != nil) != (tc.want != "") {
 				t.Fatalf("reads = %d, error = %v, stderr = %q, want %q", store.reads, proofErr, stderr.String(), tc.want)
+			}
+		})
+	}
+}
+
+type codexTerminalCaptureFixture struct {
+	*claudeRememberedFixture
+	hookCaptureFixture
+
+	steps          *[]string
+	publishErr     error
+	outcome        core.HookCaptureOutcome
+	driftOnPublish bool
+}
+
+func (f *codexTerminalCaptureFixture) PrepareHookCapture(ctx context.Context, input ports.HookCapturePreparation) (*core.HookCaptureEvent, error) {
+	*f.steps = append(*f.steps, "prepare")
+	return f.hookCaptureFixture.PrepareHookCapture(ctx, input)
+}
+
+func (f *codexTerminalCaptureFixture) CommitCapture(_ context.Context, event core.HookCaptureEvent) (core.HookCaptureReceipt, error) {
+	*f.steps = append(*f.steps, "publish")
+	f.commit = &event
+	if f.driftOnPublish {
+		f.remembered.Selected = nil
+	}
+	return core.HookCaptureReceipt{EventID: event.ID, Outcome: f.outcome}, f.publishErr
+}
+
+func codexTerminalTestEvidence(mode core.ResumeRuntimeMode) (codexHookEvidence, codex.ActivityHook) {
+	event := codex.ActivityHook{Kind: codex.HookTurnEnded, Session: "exact-thread", Turn: "exact-turn", Model: "model",
+		Final: &core.HookFinalText{Text: "terminal answer", OriginalBytes: 15}}
+	owner := core.ProcessIncarnation{PID: 42, StartIdentity: hookStart}
+	main := core.ProcessIncarnation{PID: 43, StartIdentity: hookStart}
+	binding := core.Binding{ID: "00000000-0000-4000-8000-000000000003", IdentityID: "00000000-0000-4000-8000-000000000004",
+		Session: core.BindingSessionState{RuntimeState: "running", LaunchOwner: &owner, Runtime: &main, ProviderSessionID: &event.Session}}
+	return codexHookEvidence{expected: binding, owner: owner, main: main, mode: mode, observedAt: 74}, event
+}
+
+func TestCodexBeforeDigestCapturePrecedesFreshScopedProof(t *testing.T) {
+	failure := errors.New("private capture failure")
+	for _, tc := range []struct {
+		name, stages, want                          string
+		mode                                        core.ResumeRuntimeMode
+		proofErr, prepareErr, publishErr            error
+		prepared, declined, drift, conflictingScope bool
+	}{
+		{name: "unavailable embedded proof falls through", mode: core.ResumeRuntimeEmbedded, proofErr: failure, stages: "unscoped,scoped,claim"},
+		{name: "no shared preparation falls through", mode: core.ResumeRuntimeShared, stages: "unscoped,prepare,scoped,claim"},
+		{name: "embedded preparation error falls through", mode: core.ResumeRuntimeEmbedded, prepareErr: failure,
+			stages: "unscoped,prepare,scoped,claim"},
+		{name: "embedded publication succeeds", mode: core.ResumeRuntimeEmbedded, prepared: true, stages: "unscoped,prepare,publish,scoped,claim"},
+		{name: "declined shared publication falls through", mode: core.ResumeRuntimeShared, prepared: true, declined: true,
+			stages: "unscoped,prepare,publish,scoped,claim"},
+		{name: "shared publication failure blocks fresh proof", mode: core.ResumeRuntimeShared, prepared: true, publishErr: failure,
+			stages: "unscoped,prepare,publish", want: "capture_failed"},
+		{name: "embedded remembered drift after publication prevents claim", mode: core.ResumeRuntimeEmbedded, prepared: true, drift: true,
+			stages: "unscoped,prepare,publish,scoped", want: "launch:remembered"},
+		{name: "conflicting supplied scope only affects fresh shared proof", mode: core.ResumeRuntimeShared, prepared: true, conflictingScope: true,
+			stages: "unscoped,prepare,publish,scoped", want: "launch:binding"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			evidence, event := codexTerminalTestEvidence(tc.mode)
+			binding := evidence.expected
+			snapshot := &core.ResumeSnapshot{Identity: core.Identity{ID: binding.IdentityID}, PriorBinding: &binding,
+				Selected: &core.ResumeSession{Driver: core.DriverCodex, Mode: tc.mode, ProviderSession: event.Session}}
+			var steps []string
+			store := &codexTerminalCaptureFixture{
+				claudeRememberedFixture: &claudeRememberedFixture{t: t, callerBindingRepo: callerBindingRepo{row: binding}, remembered: snapshot},
+				hookCaptureFixture:      hookCaptureFixture{prepareErr: tc.prepareErr}, steps: &steps,
+				outcome: core.HookCaptureCommitted, driftOnPublish: tc.drift, publishErr: tc.publishErr,
+			}
+			if tc.prepared {
+				store.event = &core.HookCaptureEvent{ID: "private-capture"}
+			}
+			if tc.declined {
+				store.outcome = core.HookCaptureNotApplicable
+			}
+			dir := filepath.Join(t.TempDir(), "state")
+			if err := os.Mkdir(dir, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			root := home.Root{Dir: dir, Database: filepath.Join(dir, flavor.DatabaseName)}
+			err := (application{}).captureCodexBeforeDigest(t.Context(), root, event, func(apply func(ports.Store, codexHookEvidence) error) error {
+				steps = append(steps, "unscoped")
+				if tc.proofErr != nil {
+					return tc.proofErr
+				}
+				return apply(store, evidence)
+			})
+			if err == nil {
+				steps = append(steps, "scoped")
+				scope := core.HookCaptureLaunch{IdentityID: binding.IdentityID, BindingID: binding.ID,
+					OwnerPID: evidence.owner.PID, OwnerStart: evidence.owner.StartIdentity}
+				if tc.conflictingScope {
+					scope.BindingID = "00000000-0000-4000-8000-000000000005"
+				}
+				err = applyCodexDigestEvidence(t.Context(), store, evidence, event.Session, &scope,
+					func(core.HookCaptureLaunch, codexHookEvidence) error { steps = append(steps, "claim"); return nil })
+			}
+			if strings.Join(steps, ",") != tc.stages ||
+				(tc.want == "" && err != nil || tc.want != "" && !errors.Is(err, hookDigestRefusal(tc.want))) {
+				t.Fatalf("capture phases = %v, %v, want %s / %s", steps, err, tc.stages, tc.want)
+			}
+		})
+	}
+}
+
+func TestOrdinaryCodexStopAndInterruptKeepCaptureResults(t *testing.T) {
+	failure := errors.New("private capture preparation error")
+	for _, tc := range []struct {
+		name                              string
+		interrupt, activityOnly, prepared bool
+		prepareErr                        error
+	}{
+		{name: "stop", prepared: true},
+		{name: "interrupt", interrupt: true, prepared: true},
+		{name: "activity-only stop", activityOnly: true, prepared: true},
+		{name: "unprepared interrupt", interrupt: true},
+		{name: "stop preparation error", prepareErr: failure},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			evidence, event := codexTerminalTestEvidence(core.ResumeRuntimeEmbedded)
+			event.Interrupted = tc.interrupt
+			var steps []string
+			store := &codexTerminalCaptureFixture{steps: &steps, hookCaptureFixture: hookCaptureFixture{prepareErr: tc.prepareErr},
+				outcome: core.HookCaptureCommitted}
+			if tc.prepared {
+				store.event = &core.HookCaptureEvent{ID: "private-capture"}
+			}
+			dir := filepath.Join(t.TempDir(), "state")
+			if err := os.Mkdir(dir, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			root := home.Root{Dir: dir, Database: filepath.Join(dir, flavor.DatabaseName)}
+			got, err := (application{}).commitCodexActivity(t.Context(), root, store, evidence, event, tc.activityOnly)
+			final := event.Final
+			if tc.interrupt || tc.activityOnly {
+				final = nil
+			}
+			want := ports.HookCapturePreparation{Expected: evidence.expected, Owner: evidence.owner, Runtime: evidence.main,
+				Driver: core.DriverCodex, ProviderSession: event.Session, Turn: &event.Turn, Model: &event.Model,
+				Interrupted: tc.interrupt, ObservedAtMs: evidence.observedAt, Final: final}
+			if !errors.Is(err, tc.prepareErr) || got != tc.prepared || (store.commit != nil) != tc.prepared ||
+				!reflect.DeepEqual(store.input, want) {
+				t.Fatalf("capture = %t, %v, input = %+v, commit = %+v; want %t, %v, %+v",
+					got, err, store.input, store.commit, tc.prepared, tc.prepareErr, want)
 			}
 		})
 	}

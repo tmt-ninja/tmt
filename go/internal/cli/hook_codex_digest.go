@@ -106,6 +106,14 @@ func (app application) prepareCodexDigestHandoff(ctx context.Context, root home.
 	}
 	client.Process = runner
 	app.caller.probe = client.ProbeBinding
+	if codex.HasSetupStopObserver() {
+		err := app.captureCodexBeforeDigest(ctx, root, event, func(apply func(ports.Store, codexHookEvidence) error) error {
+			return app.withCodexHookEvidence(ctx, root, nil, codex.LifecycleHook{Session: event.Session}, false, runner, apply)
+		})
+		if err != nil {
+			return err
+		}
+	}
 	store, closeStore, err := app.openDigestStore(ctx, root)
 	if err != nil {
 		return digestWorkerStageFailure("open", err)
@@ -117,15 +125,6 @@ func (app application) prepareCodexDigestHandoff(ctx context.Context, root home.
 	app.store = store
 	return app.withCodexDigestLaunch(ctx, root, event.Session, scope, runner,
 		func(launch core.HookCaptureLaunch, evidence codexHookEvidence) error {
-			if codex.HasSetupStopObserver() {
-				accepted, err := app.commitCodexActivity(ctx, root, store, evidence, event, false)
-				if err != nil {
-					return hookDigestRefusal("capture_failed")
-				}
-				if !accepted {
-					return nil
-				}
-			}
 			if err := app.drainHookCapturesForDigest(ctx, root, store, launch.IdentityID); err != nil {
 				return digestWorkerStageFailure("ingest", err)
 			}
@@ -144,6 +143,34 @@ func (app application) prepareCodexDigestHandoff(ctx context.Context, root home.
 				ChecklistID: claim.Batch.ID, AttemptToken: claim.Batch.AttemptToken, Digest: claim.Text,
 			})
 		})
+}
+
+// captureCodexBeforeDigest records the setup-owned Stop without using the
+// worker's supplied launch. Only a failed publication blocks the fresh proof.
+func (app application) captureCodexBeforeDigest(ctx context.Context, root home.Root, event codex.ActivityHook,
+	prove func(func(ports.Store, codexHookEvidence) error) error,
+) error {
+	err := prove(func(store ports.Store, evidence codexHookEvidence) error {
+		return applyCodexDigestEvidence(ctx, store, evidence, event.Session, nil,
+			func(_ core.HookCaptureLaunch, evidence codexHookEvidence) error {
+				capture, ok := store.(ports.CaptureStore)
+				if !ok {
+					return nil
+				}
+				prepared, err := prepareCodexTerminalCapture(ctx, capture, evidence, event, false)
+				if err != nil || prepared == nil {
+					return nil
+				}
+				if _, err := app.publishPreparedProviderCapture(ctx, root, capture, *prepared); err != nil {
+					return hookDigestRefusal("capture_failed")
+				}
+				return nil
+			})
+	})
+	if errors.Is(err, hookDigestRefusal("capture_failed")) {
+		return err
+	}
+	return nil
 }
 
 func (app application) withCodexDigestLaunch(ctx context.Context, root home.Root, session string,

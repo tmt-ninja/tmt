@@ -4097,6 +4097,12 @@ remove or keep (lead final gap review).
   follows Go's existing host proof; moving the owner and endpoint checks
   to native order remains open. Fakes pin storage/deadline precedence
   and definitely-unsent settlement after selection drift.
+  Setup-owned Codex Stop capture runs unscoped before the fresh scoped
+  worker proof. An unavailable proof or preparation falls through, and
+  only prepared publication failure stops the worker
+  (`digest_hook_command.rs:70-98`, `provider_hook_command.rs:535-542,737-774`).
+  The same terminal preparer retains ordinary Stop and Interrupt results.
+  Fake cases pin both modes, fresh scope/selection and publication order.
   Handoff:
   go-1/next-wip, remaining caller, process and continuation diagnostics
   still open. Focused checks only.
