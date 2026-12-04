@@ -343,6 +343,60 @@ export function DesignLibrary({
       },
     ],
   };
+  const documentHeader = selected && !selected.builtIn && (
+    <div className="design-document-header">
+      {notice?.system === selected.id && (
+        <span className="design-notice" role="status">
+          {notice.text}
+        </span>
+      )}
+      <div className="design-header-actions">
+        <BrowserMenu
+          label="Shown version"
+          variant="crumb"
+          valueLabel={shownVersion ? `Release ${shownVersion}` : 'Draft'}
+          items={[
+            {
+              key: '',
+              label: 'Draft',
+              role: 'menuitemradio' as const,
+              checked: !shownVersion,
+            },
+            ...[...selected.config.releases].reverse().map((release) => ({
+              key: release.version,
+              label: `Release ${release.version}`,
+              role: 'menuitemradio' as const,
+              checked: release.version === shownVersion,
+            })),
+          ]}
+          onSelect={(version) => {
+            const { [selected.id]: _left, ...rest } = shown;
+            setShown(version ? { ...rest, [selected.id]: version } : rest);
+          }}
+        />
+        {page && (
+          <a
+            className={browserUiClasses.action}
+            data-variant="text"
+            href={new URL(`/colab/pages/${encodeURIComponent(page.id)}`, location.href).href}
+          >
+            Open in Colab
+          </a>
+        )}
+        {transport.management && !unchanged && (
+          <BrowserAction
+            type="button"
+            variant="primary"
+            presentation="compact"
+            label={`Publish ${selected.next}`}
+            disabled={publishing || loading || error !== undefined}
+            busy={publishing}
+            onActivate={() => void publish()}
+          />
+        )}
+      </div>
+    </div>
+  );
   const content = (
     <>
       <section
@@ -351,62 +405,7 @@ export function DesignLibrary({
         data-shell-content-column
         aria-label="Design system library"
       >
-        <DesignHeader
-          status={
-            notice && notice.system === selected?.id ? (
-              <span className="design-notice" role="status">
-                {notice.text}
-              </span>
-            ) : undefined
-          }
-          actions={
-            <>
-              {selected && !selected.builtIn && (
-                <BrowserMenu
-                  label="Shown version"
-                  valueLabel={shownVersion ? `Release ${shownVersion}` : 'Draft'}
-                  items={[
-                    {
-                      key: '',
-                      label: 'Draft',
-                      role: 'menuitemradio' as const,
-                      checked: !shownVersion,
-                    },
-                    ...[...selected.config.releases].reverse().map((release) => ({
-                      key: release.version,
-                      label: `Release ${release.version}`,
-                      role: 'menuitemradio' as const,
-                      checked: release.version === shownVersion,
-                    })),
-                  ]}
-                  onSelect={(version) => {
-                    const { [selected.id]: _left, ...rest } = shown;
-                    setShown(version ? { ...rest, [selected.id]: version } : rest);
-                  }}
-                />
-              )}
-              {page && !selected?.builtIn && (
-                <a
-                  className={browserUiClasses.action}
-                  data-variant="text"
-                  href={new URL(`/colab/pages/${encodeURIComponent(page.id)}`, location.href).href}
-                >
-                  Open in Colab
-                </a>
-              )}
-              {transport.management && selected && !selected.builtIn && !unchanged && (
-                <BrowserAction
-                  type="button"
-                  variant="primary"
-                  label={`Publish ${selected.next}`}
-                  disabled={publishing || loading || error !== undefined}
-                  busy={publishing}
-                  onActivate={() => void publish()}
-                />
-              )}
-            </>
-          }
-        />
+        <DesignHeader />
         {error && (
           <p className="design-feedback" role="alert">
             {error}{' '}
@@ -457,6 +456,7 @@ export function DesignLibrary({
                 >
                   Pages
                 </button>
+                {documentHeader}
                 <nav
                   className="design-page-tree"
                   data-open={navOpen || undefined}
@@ -473,8 +473,9 @@ export function DesignLibrary({
                     />
                   </ul>
                 </nav>
-                {page ? (
-                  <ShownReleaseContext.Provider value={shownRelease}>
+                <div className="design-page">
+                  {page ? (
+                    <ShownReleaseContext.Provider value={shownRelease}>
                     <DesignPage
                       key={`${page.id}@${shownVersion ?? 'draft'}`}
                       transport={transport}
@@ -485,10 +486,11 @@ export function DesignLibrary({
                       anchor={anchor}
                       navigate={go}
                     />
-                  </ShownReleaseContext.Provider>
-                ) : (
-                  <p role="alert">This page is not in the selected design-system tree.</p>
-                )}
+                    </ShownReleaseContext.Provider>
+                  ) : (
+                    <p role="alert">This page is not in the selected design-system tree.</p>
+                  )}
+                </div>
               </div>
             )}
           </>

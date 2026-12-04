@@ -15,14 +15,19 @@
   white-space: nowrap;
 }
 .design-user-system {
+  --design-document-control-row: 40px;
   display: grid;
-  grid-template-columns: 240px minmax(0, 1fr);
+  grid-template-columns: 240px minmax(0, 1fr) auto;
+  align-items: start;
+  box-sizing: border-box;
   min-height: 100%;
+  padding-block-start: var(--tmt-ui-space-l);
 }
 .design-page-tree {
+  grid-area: 1 / 1;
   border-right: var(--tmt-ui-rule-width) solid var(--tmt-ui-surface-rule);
   /* The docs nav's box and type (design/browser-ui/docs/docs.css .docs-nav), so Design reads as 5100. */
-  padding: var(--tmt-ui-ref-space-6) var(--tmt-ui-ref-space-4);
+  padding: var(--tmt-ui-space-l) var(--tmt-ui-ref-space-4);
   font-size: var(--tmt-ui-ref-size-3);
   /* The nav is its own scroller, as on the docs site: scrolling a page leaves it where it is. */
   position: sticky;
@@ -83,16 +88,8 @@
 }
 
 .design-page {
+  grid-area: 1 / 2;
   min-width: 0;
-}
-/* The page title sits as far below the bar above it as 5100's (.docs-main's top padding: 32 px,
-   24 px at 760 px and under); at 900 px and under the Pages button's own margin counts toward it.
-   The embedded shell is display: contents, so the page section carries the space. */
-.design-user-system > .shell-embedded {
-  min-width: 0;
-}
-.design-user-system > .shell-embedded > .page {
-  padding-top: var(--tmt-ui-ref-space-6);
 }
 .design-page-renderer {
   min-width: 0;
@@ -100,23 +97,69 @@
 .design-nav-toggle {
   display: none;
 }
+.design-document-header {
+  grid-area: 1 / 3;
+  min-inline-size: 0;
+  max-inline-size: min(28vw, 360px);
+  padding-inline: var(--tmt-ui-space-l);
+}
+.design-header-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: end;
+  gap: var(--tmt-ui-space-s);
+}
 @media (max-width: 900px) {
   .design-user-system {
-    grid-template-columns: minmax(0, 1fr);
+    grid-template-columns: minmax(0, 1fr) auto;
     align-content: start;
   }
   .design-nav-toggle {
     display: block;
-    margin: var(--tmt-ui-ref-space-2);
+    grid-area: 1 / 2;
+    align-self: start;
+    z-index: 2;
+    margin-inline: var(--tmt-ui-space-xs) var(--tmt-ui-space-l);
   }
-  .design-user-system > .shell-embedded > .page {
-    padding-top: calc(var(--tmt-ui-ref-space-6) - var(--tmt-ui-ref-space-2));
+  .design-page {
+    grid-area: 1 / 1;
+  }
+  /* The document controls form one 40px phone row before the authored title. The same
+     16px title inset applies below it, with no second heading in the host. */
+  .design-user-system:has(> .design-document-header) {
+    grid-template-rows: var(--design-document-control-row) minmax(0, 1fr);
+    padding-block-start: 0;
+  }
+  .design-user-system:has(> .design-document-header) > .design-nav-toggle {
+    align-self: center;
+  }
+  .design-user-system:has(> .design-document-header) > .design-page {
+    grid-area: 2 / 1 / auto / -1;
+    padding-block-start: var(--tmt-ui-space-l);
+  }
+  .design-document-header {
+    grid-area: 1 / 1;
+    display: flex;
+    align-items: center;
+    gap: var(--tmt-ui-space-s);
+    block-size: var(--design-document-control-row);
+    max-inline-size: none;
+    padding-inline-end: 0;
+    overflow-x: auto;
+    white-space: nowrap;
+  }
+  .design-header-actions {
+    flex: none;
+    flex-wrap: nowrap;
+    justify-content: start;
   }
   .design-page-tree:not([data-open]) {
     display: none;
   }
-  /* On a phone the open nav is a menu over the page's top: it stays put and scrolls itself. */
+  /* The open Pages tree layers over the workspace without moving the title. */
   .design-page-tree {
+    grid-area: 1 / 1 / auto / -1;
     z-index: 1;
     max-height: 60dvh;
     border-right: 0;
@@ -125,21 +168,6 @@
   }
 }
 
-.design-document-header {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: end;
-  gap: var(--tmt-ui-space-s);
-}
-.design-document-header:not(:empty) {
-  padding-inline: var(--tmt-ui-space-l);
-}
-.design-header-actions {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: end;
-  gap: var(--tmt-ui-space-s);
-}
 .design-page-renderer iframe {
   display: block;
   width: 100%;
@@ -149,9 +177,4 @@
 .design-live-frame {
   width: 100%;
   min-width: 0;
-}
-@media (max-width: 760px) {
-  .design-user-system > .shell-embedded > .page {
-    padding-top: calc(var(--tmt-ui-ref-space-5) - var(--tmt-ui-ref-space-2));
-  }
 }

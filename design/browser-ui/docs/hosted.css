@@ -50,22 +50,30 @@
 }
 :root[data-chrome='hosted'] .docs {
   --docs-viewport: var(--tmt-ui-shell-content-height, 100dvh);
+  --docs-top: 0px;
 }
-/* On a desktop the docs' own top bar is empty (the host's header carries brand, switcher and
-   actions), so the outline sits at the top of the workspace. */
-@media (min-width: 761px) {
-  :root[data-chrome='hosted'] .docs {
-    --docs-top: 0px;
-  }
-  :root[data-chrome='hosted'] .docs-top {
-    display: none;
-  }
+:root[data-chrome='hosted'] .docs-main {
+  padding-block-start: var(--tmt-ui-space-l);
 }
 @media (max-width: 760px) {
+  :root[data-chrome='hosted'] .docs-body {
+    position: relative;
+  }
+  :root[data-chrome='hosted'] .docs-main {
+    grid-area: 1 / 1;
+    padding-inline-end: var(--tmt-ui-space-2xl);
+  }
+  :root[data-chrome='hosted'] .docs-hosted-menu {
+    position: absolute;
+    inset-block-start: var(--tmt-ui-space-l);
+    inset-inline-end: var(--tmt-ui-space-l);
+    z-index: 10;
+  }
   :root[data-chrome='hosted'] .docs-nav {
+    grid-area: 1 / 1;
     position: sticky;
     inset: auto;
-    top: 56px;
+    top: 0;
     height: auto;
     max-height: 70dvh;
     overflow-y: auto;

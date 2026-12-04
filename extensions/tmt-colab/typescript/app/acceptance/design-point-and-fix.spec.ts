@@ -2,6 +2,7 @@
 // agent patches that example through the CLI, and the open Design page re-renders it live; Chat
 // works on the same page.
 import { expect, test, type WebSocket } from '@playwright/test';
+import { capturePath } from '../e2e/captures.js';
 import { pairBrowser, startDoor } from './harness/browser.js';
 import {
   annotationInput,
@@ -325,5 +326,88 @@ test('an @agent comment on a design-system example becomes a live patch of that 
     await expect.poll(() => held.by.size, { timeout: 30_000 }).toBe(1);
     expect(held.by.has(holder)).toBe(false);
     await expect.poll(() => held.now, { timeout: 30_000 }).toBe(1);
+  });
+});
+
+
+test('hosted Colab, Digest and Design share the route content and title start (#7220)', async () => {
+  test.setTimeout(240_000);
+  await withWorld(async (world) => {
+    const door = await startDoor(world, await freePort());
+    const owner = await pairBrowser(world, 'design-content-alignment');
+    const colab = JSON.parse(
+      run(world, world.binaries.colab, ['page', 'create', '--title', 'Colab content reference', '--no-open', '--json']),
+    ) as { pageId: string; path: string };
+    run(world, world.binaries.colab, ['block', 'insert', colab.pageId, '--type', 'paragraph', '--text', 'Private geometry reference.', '--json']);
+    const page = await owner.context.newPage();
+    const go = (path: string) => page.goto(new URL(path, door.origin).href);
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await go('/design/');
+    await expect(page.locator('.design-workspace')).toBeVisible();
+    await page.locator('.tmt-ui-shell-bar:visible .tmt-ui-shell-open').click();
+    await page.locator('.tmt-ui-rail-leading').getByRole('button', { name: 'New design system', exact: true }).click();
+    const dialog = page.getByRole('dialog', { name: 'New design system', exact: true });
+    await dialog.getByRole('textbox', { name: 'Name', exact: true }).fill('Brio');
+    await dialog.getByRole('textbox', { name: 'Tag prefix', exact: true }).fill('brio');
+    await dialog.getByRole('button', { name: 'Create', exact: true }).click();
+    await expect(dialog).toHaveCount(0, { timeout: 60_000 });
+    await expect(page).toHaveURL(/\/design\/systems\//, { timeout: 60_000 });
+    const userSystem = new URL(page.url()).pathname;
+
+    const frame = page.locator('.design-workspace .canvas iframe');
+    const rendered = page.frameLocator('.design-workspace .canvas iframe');
+    const routes = [
+      { name: 'colab', path: colab.path, heading: page.locator('.page-mobile-title h1') },
+      { name: 'digest', path: '/digest/', heading: page.getByRole('heading', { level: 2, name: 'Digest', exact: true }) },
+      { name: 'gui', path: '/design/ds/gui', heading: rendered.getByRole('heading', { level: 1, name: 'tmt GUI', exact: true }) },
+      { name: 'tui', path: '/design/ds/tui', heading: page.getByRole('heading', { level: 1, name: 'TMT TUI design system', exact: true }) },
+      { name: 'user', path: userSystem, heading: rendered.getByRole('heading', { level: 1, name: 'Brio', exact: true }) },
+    ];
+
+    for (const width of [1440, 390]) {
+      await page.setViewportSize({ width, height: 900 });
+      const contentTop = width === 1440 ? 62 : 56;
+      const headingTop = width === 1440 ? 78 : 72;
+      for (const theme of ['light', 'dark'] as const) {
+        await page.emulateMedia({ colorScheme: theme, reducedMotion: 'reduce' });
+        for (const route of routes) {
+          await test.step(`${route.name} ${width} ${theme}`, async () => {
+            await go(route.path);
+            await expect(route.heading).toHaveCount(1, { timeout: 15_000 });
+            await expect(route.heading).toBeVisible();
+            await route.heading.evaluate(() => document.fonts.ready.then(() => undefined));
+            const bar = page.locator('.tmt-ui-shell-bar:visible');
+            await expect(bar.locator('.tmt-ui-shell-open')).toBeVisible();
+            await expect(bar).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+            expect(await bar.evaluate((node) => getComputedStyle(node, '::after').content)).toBe('none');
+            const content = await page.locator('.tmt-ui-shell-main').boundingBox();
+            const heading = await route.heading.boundingBox();
+            expect(content?.y).toBe(contentTop);
+            expect(heading?.y).toBe(headingTop + (route.name === 'user' && width === 390 ? 40 : 0));
+            if (route.name === 'user') {
+              const controls = page.locator('.design-document-header');
+              await expect(controls.getByRole('button', { name: /^Shown version: Draft$/ })).toBeVisible();
+              await expect(controls.getByRole('link', { name: 'Open in Colab', exact: true })).toBeVisible();
+              await expect(controls.getByRole('button', { name: /^Publish / })).toBeVisible();
+              const actions = await controls.boundingBox();
+              const document = await frame.boundingBox();
+              expect(actions).not.toBeNull();
+              expect(document).not.toBeNull();
+              if (width === 1440) {
+                expect(actions!.y).toBe(heading!.y);
+                expect(actions!.x).toBeGreaterThanOrEqual(document!.x + document!.width);
+              } else {
+                expect(actions!.y).toBe(contentTop);
+                expect(actions!.height).toBe(40);
+                expect(heading!.y - actions!.height).toBe(headingTop);
+              }
+            }
+            if (process.env.COLAB_CAPTURE_DIR) {
+              await page.screenshot({ path: capturePath(`7220-${route.name}-${width}-${theme}.png`), animations: 'disabled' });
+            }
+          });
+        }
+      }
+    }
   });
 });

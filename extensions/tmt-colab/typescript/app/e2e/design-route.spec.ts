@@ -359,7 +359,7 @@ const docsNav = JSON.parse(
 ) as { sections: { title: string; pages: { title: string }[] }[] };
 
 for (const width of [1440, 390])
-  test(`the Design nav is the docs nav in its type, and the title sits where 5100's does, at ${width}`, async ({
+  test(`the Design nav keeps the docs type and the title aligns with the shell inset, at ${width}`, async ({
     page,
   }) => {
     await page.setViewportSize({ width, height: 900 });
@@ -427,26 +427,19 @@ for (const width of [1440, 390])
     expect(type.heading).toEqual([size, '600']);
     expect(type.link).toEqual([size, '400', secondary]);
     expect(type.current).toEqual(['Button', '600', onAccent, ink]);
-    // The title's gap below the bar above it: 5100's .docs-main top padding (32 px; 24 px at 760 px
-    // and under), measured from the Pages bar on a phone.
-    if (width === 390) await toggle.click();
-    await expect(tree)
-      .toBeHidden({ timeout: width === 390 ? 5000 : 1 })
-      .catch(() => {});
-    const bar = await page.evaluate(() => {
-      const button = document.querySelector<HTMLElement>('.design-nav-toggle')!;
-      return getComputedStyle(button).display === 'none'
-        ? document.querySelector('.design-workspace')!.getBoundingClientRect().top
-        : button.getBoundingClientRect().bottom;
-    });
-    const frameTop = await page
-      .locator('.design-workspace iframe')
-      .first()
-      .evaluate((frame) => frame.getBoundingClientRect().top);
-    const title = await designFrame(page)
+    if (width === 390) {
+      await toggle.click();
+      await expect(tree).toBeHidden();
+    } else {
+      await expect(tree).toBeVisible();
+    }
+    const workspace = await page.locator('.design-workspace').boundingBox();
+    const heading = await designFrame(page)
       .getByRole('heading', { name: 'Button', exact: true })
-      .evaluate((heading) => heading.getBoundingClientRect().top);
-    expect(Math.round(frameTop + title - bar)).toBe(width === 390 ? 24 : 32);
+      .boundingBox();
+    expect(workspace).not.toBeNull();
+    expect(heading).not.toBeNull();
+    expect(heading!.y).toBe(workspace!.y + 16);
   });
 
 for (const width of [1440, 390]) {
