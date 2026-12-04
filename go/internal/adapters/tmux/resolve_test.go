@@ -87,3 +87,37 @@ func TestPaneReadsNeverRetryAnExplicitSocketOnDefault(t *testing.T) {
 		t.Fatalf("explicit caller lookup error = %v; calls = %d", err, calls)
 	}
 }
+
+func TestPaneLookupSocketPermissionRequiresExactConnectDiagnostic(t *testing.T) {
+	const socket = "/fixture/private.sock"
+	denied := func(op, path string, status int) error {
+		return &commandExit{op: op, status: status, diagnostic: "error connecting to " + path + " (Zugriff verweigert)"}
+	}
+	for _, tc := range []struct {
+		name    string
+		err     error
+		confirm bool
+		called  bool
+	}{
+		{name: "localized connect failure", err: denied("display-message", socket, 1), confirm: true, called: true},
+		{name: "kernel denial absent", err: denied("display-message", socket, 1), called: true},
+		{name: "different socket", err: denied("display-message", "/fixture/foreign.sock", 1)},
+		{name: "different operation", err: denied("list-panes", socket, 1)},
+		{name: "runner deadline", err: &commandFailure{context.DeadlineExceeded}},
+		{name: "runtime signal", err: denied("display-message", socket, -1)},
+		{name: "bare permission text", err: &commandExit{op: "display-message", status: 1, diagnostic: "Permission denied"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			calls := 0
+			if got := paneLookupSocketDenied(socket, tc.err, func(path string) bool {
+				calls++
+				if path != socket {
+					t.Fatalf("permission check addressed unexpected socket %q", path)
+				}
+				return tc.confirm
+			}); got != tc.confirm || (calls == 1) != tc.called {
+				t.Fatalf("denied = %t, checks = %d, want denied %t and check %t", got, calls, tc.confirm, tc.called)
+			}
+		})
+	}
+}

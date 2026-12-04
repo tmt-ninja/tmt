@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -18,6 +19,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/adapters/tmux"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
+	"github.com/tmt-ninja/tmt/go/internal/invoke"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 	"github.com/tmt-ninja/tmt/go/test/clitest"
 	"github.com/tmt-ninja/tmt/go/test/storagetest"
@@ -140,6 +142,82 @@ func TestDirectCheckLookupTimeoutMatchesNativeFailure(t *testing.T) {
 				t.Fatalf("lookups=%d captures=%d; want one lookup and %d captures", lookups, captures, wantCaptures)
 			}
 		})
+	}
+}
+
+func TestDirectCheckReportsPermissionDeniedOnPrivateSocket(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Fatal("the private socket permission fixture requires a non-root effective UID")
+	}
+	dir, err := os.MkdirTemp("/tmp", "tmt-check-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := os.RemoveAll(dir); err != nil {
+			t.Error(err)
+		}
+	})
+	socket := filepath.Join(dir, "s")
+	if err := invoke.CheckTmuxTestObservedSocket(socket, tmuxtest.GuardEnv()); err != nil {
+		t.Fatalf("fixture socket must be private: %v", err)
+	}
+	listener, err := net.ListenUnix("unix", &net.UnixAddr{Name: socket, Net: "unix"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	if err := os.Chmod(socket, 0000); err != nil {
+		t.Fatal(err)
+	}
+	before, err := os.Lstat(socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	const target = "%4"
+	lookups := 0
+	client := tmux.Client{Path: filepath.Join(dir, "fake-tmux"),
+		Process: checkPaneLookupRunner(func(_ context.Context, spec ports.ProcessSpec) (ports.Bounded, error) {
+			lookups++
+			want := []string{"-u", "-S", socket, "display-message", "-p", "-t", target}
+			if len(spec.Args) != len(want)+1 || !slices.Equal(spec.Args[:len(want)], want) {
+				t.Fatalf("unexpected pane lookup: %+v", spec)
+			}
+			return ports.Bounded{ExitCode: 1, Stderr: []byte("error connecting to " + socket + " (Zugriff verweigert)\n")}, nil
+		}),
+	}
+	app := application{
+		tmux: func() (tmux.Client, error) { return client, nil },
+		caller: callerSelector{lookup: func(key string) (string, bool) {
+			switch key {
+			case "TMUX":
+				return socket + ",42,0", true
+			case "TMUX_PANE":
+				return target, true
+			default:
+				return "", false
+			}
+		}},
+		live: liveTalkHost{capture: func(context.Context, ports.PaneRef, ports.CaptureOpts) (ports.Screen, error) {
+			t.Fatal("permission failure reached capture")
+			return ports.Screen{}, nil
+		}},
+	}
+	report := app.checkDirect(t.Context(), target, 2)
+	const message = "TMT cannot access the tmux socket. An agent sandbox may be blocking it: rerun this same command with the provider's escalation, or allow the socket. No pane input occurred"
+	var stdout, stderr bytes.Buffer
+	if status := publish(&stdout, &stderr, report, true); status != 1 ||
+		stdout.String() != `{"error":{"code":"TMUX_PERMISSION_DENIED","message":"`+message+`."}}`+"\n" || stderr.Len() != 0 {
+		t.Fatalf("JSON: status=%d stdout=%q stderr=%q", status, &stdout, &stderr)
+	}
+	stdout.Reset()
+	if status := publish(&stdout, &stderr, report, false); status != 1 ||
+		stderr.String() != "error: "+message+"\n" || stdout.Len() != 0 || lookups != 1 {
+		t.Fatalf("human: status=%d stdout=%q stderr=%q lookups=%d", status, &stdout, &stderr, lookups)
+	}
+	if after, err := os.Lstat(socket); err != nil || !os.SameFile(before, after) || after.Mode() != before.Mode() {
+		t.Fatalf("private socket changed: %+v (%v)", after, err)
 	}
 }
 

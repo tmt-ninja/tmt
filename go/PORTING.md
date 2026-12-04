@@ -1952,7 +1952,11 @@ remove or keep (lead final gap review).
   before capture. `TestDirectCheckLookupTimeoutMatchesNativeFailure` maps
   native `binding_error.rs::expired_target_lookup_preserves_the_cli_error_without_terminal_writes`
   and pins the unchanged absent, cleanup-unconfirmed and success paths.
-  Socket permission and remaining lookup failure classification stay open.
+  A completed lookup that names the exact selected socket and has a
+  kernel-confirmed permission denial reports native exit 1
+  TMUX_PERMISSION_DENIED and the sandbox advisory. The fake-runner fixture
+  uses a non-root effective UID and an owned Unix socket without running
+  tmux. Other lookup failure classification stays open.
   Handoff. Expand native ordinary fallback for basic drivers and managed Pi without startup-idle support, channel delivery and host/target parity. Bound pane selectors and non-tmux check resolution still need their host adapters.
 - [x] `CLI-21` Read and rebucket content-free exchange flow. Rust `parser/tests/messaging.rs::exchange_flow_has_a_bounded_window_and_no_identity_selector` → `TestExchangeFlowNativeDurationAndSelectorRules`. Native `exchange_flow_command.rs` JSON name exclusion and UTC human totals → `TestExchangeFlowJSONDoesNotReadCallerOrIdentityNames` and `TestExchangeFlowHumanUsesCurrentNamesAndUTCBucketTotals`. Main Rust and nativecompat Go were cross-checked on independent snapshots of one offline exchange for matching human bytes and JSON rows.
 - [x] `CLI-22` Resolve `x listen` participant names by exact UUID, including

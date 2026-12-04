@@ -645,15 +645,10 @@ func staleSocket(ctx context.Context, path string) bool {
 // also accepts faccessat(W_OK) denial; the adapter cannot call it without
 // syscall, and connect reports EACCES or EPERM for the same denied socket.
 func socketPermissionDenied(diagnostic string) bool {
-	rest, ok := strings.CutPrefix(diagnostic, "error connecting to ")
+	path, ok := socketConnectDiagnosticPath(diagnostic)
 	if !ok {
 		return false
 	}
-	separator := strings.LastIndex(rest, " (")
-	if separator < 0 {
-		return false
-	}
-	path := rest[:separator]
 	info, err := os.Stat(path)
 	if err != nil {
 		return errors.Is(err, fs.ErrPermission)

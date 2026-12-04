@@ -3,6 +3,8 @@ package tmux
 import (
 	"context"
 	"errors"
+	"io/fs"
+	"net"
 	"os"
 	"strings"
 	"unicode"
@@ -11,6 +13,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/invoke"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
+	"github.com/tmt-ninja/tmt/go/internal/sys"
 )
 
 // ErrPaneNotFound means the lookup completed without a valid pane on the
@@ -41,4 +44,54 @@ func (c Client) ResolvePane(ctx context.Context, socket, target string) (ports.P
 		}
 	}
 	return ports.PaneRef{Server: row[0], PaneID: row[1]}, nil
+}
+
+// PaneLookupSocketPermissionDenied recognizes the exact socket in a
+// completed display-message diagnostic and requires kernel confirmation.
+func PaneLookupSocketPermissionDenied(ctx context.Context, socket string, err error) bool {
+	return paneLookupSocketDenied(socket, err, func(path string) bool {
+		if ctx.Err() != nil {
+			return false
+		}
+		info, err := os.Stat(path)
+		if err != nil {
+			return errors.Is(err, fs.ErrPermission)
+		}
+		if info.Mode()&os.ModeSocket == 0 {
+			return false
+		}
+		if errors.Is(sys.CheckWriteAccess(path), fs.ErrPermission) {
+			return true
+		}
+		ctx, cancel := context.WithTimeout(ctx, operationTimeout)
+		defer cancel()
+		var dialer net.Dialer
+		conn, err := dialer.DialContext(ctx, "unix", path)
+		if err == nil {
+			_ = conn.Close()
+			return false
+		}
+		return errors.Is(err, fs.ErrPermission)
+	})
+}
+
+func paneLookupSocketDenied(socket string, err error, confirm func(string) bool) bool {
+	var exit *commandExit
+	if !validSocket(socket) || !errors.As(err, &exit) || exit.op != "display-message" || exit.status <= 0 {
+		return false
+	}
+	path, ok := socketConnectDiagnosticPath(exit.diagnostic)
+	return ok && path == socket && confirm(path)
+}
+
+func socketConnectDiagnosticPath(diagnostic string) (string, bool) {
+	rest, ok := strings.CutPrefix(diagnostic, "error connecting to ")
+	if !ok {
+		return "", false
+	}
+	separator := strings.LastIndex(rest, " (")
+	if separator < 0 {
+		return "", false
+	}
+	return rest[:separator], true
 }

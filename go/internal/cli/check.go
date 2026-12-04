@@ -12,6 +12,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/adapters/digest"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/tmux"
 	"github.com/tmt-ninja/tmt/go/internal/clistyle"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/home"
@@ -260,6 +261,9 @@ func (app application) checkDirect(ctx context.Context, target string, lines uin
 		return checkEndpointFailure()
 	}
 	pane, err := client.ResolvePane(ctx, claim.pane.Server, target)
+	if tmux.PaneLookupSocketPermissionDenied(ctx, claim.pane.Server, err) {
+		return bindingFailure("TMUX_PERMISSION_DENIED", "TMT cannot access the tmux socket. An agent sandbox may be blocking it: rerun this same command with the provider's escalation, or allow the socket. No pane input occurred.", 1)
+	}
 	if errors.Is(err, context.DeadlineExceeded) && !errors.Is(err, process.ErrChildCleanupUnconfirmed) {
 		return bindingFailure("RECONCILIATION_FAILED", "Could not execute tmux operation (ETIMEDOUT).", 1)
 	}

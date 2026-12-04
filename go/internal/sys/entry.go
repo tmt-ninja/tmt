@@ -45,6 +45,15 @@ func CheckSearchAccess(path string) error {
 	return nil
 }
 
+// CheckWriteAccess uses effective credentials without opening the path.
+func CheckWriteAccess(path string) error {
+	const writeAccess = 2 // POSIX W_OK
+	if err := unix.Faccessat(unix.AT_FDCWD, path, writeAccess, unix.AT_EACCESS); err != nil {
+		return &os.PathError{Op: "faccessat", Path: path, Err: err}
+	}
+	return nil
+}
+
 // PhysicalWorkingDirectory returns the kernel's current directory without
 // consulting the shell's PWD alias.
 func PhysicalWorkingDirectory() (string, error) {
