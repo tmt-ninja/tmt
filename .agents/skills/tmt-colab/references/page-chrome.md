@@ -101,6 +101,11 @@ then quiet project labels. The state word opens status details. More → Project
 existing project picker when the viewer can write. Section counts sit beside their headings;
 progress marks remain in the outline.
 
+On a wide page the reading column's content is centred between the screen's left edge and the
+side rail, or a pushing panel (#7194). The outline strip at the screen edge pushes it right only
+when it would come within 16px of the strip. Hovering the strip floats the outline over the
+column's start; the float closes when the pointer leaves it or on Escape.
+
 On headers with a project group (`page-projects.tsx`), the group follows the title as one
 writer-only button: up to three 22px pills, a count of the rest, and Plus; an empty group
 shows Plus and Project.

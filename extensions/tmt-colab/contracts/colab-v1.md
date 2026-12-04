@@ -4834,9 +4834,9 @@ which must recheck the current block; reference parsing never authorizes navigat
 a write, or sending data into the author-code iframe.
 
 A turn in Chat or in a thread leads with the shared avatar, then the name and the muted time.
-Chat uses the shared panel header with `Chat`, a `○ Everyone with access` caption and
-a `Close Chat` action; a Chat turn's identity row places the time at the right, and its text is a
-filled bubble under the name, indented past the avatar, the same whoever wrote it.
+Chat uses the shared panel header with `Chat` and a `Close Chat` action, and no caption; a Chat
+turn's identity row places the time at the right, and its text is a filled bubble under the name,
+indented past the avatar, the same whoever wrote it.
 Spacing separates turns, while local-day headings derive only from admitted
 timestamps. An empty Chat shows `No messages yet` and teaches `@` only where
 that action is admitted. The pinned composer is one bordered box: the field, then the existing

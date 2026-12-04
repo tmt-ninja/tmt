@@ -528,6 +528,7 @@ test('the collapsed desktop board uses one centered column for all block types a
         );
         return {
           workspace: edge('.workspace:has(.structured-layout)'),
+          rail: edge('.tmt-side-rail'),
           strip: edge('.structured-layout > .page-outline[data-strip]'),
           stage: edge('.structured-page-stage[data-shell-content-column]'),
           titleRow: edge('.page-mobile-title .page-title-row'),
@@ -540,15 +541,20 @@ test('the collapsed desktop board uses one centered column for all block types a
       }, ids);
       const frame = (await previewFrame.boundingBox())!;
       const surface = (await previewSurface.boundingBox())!;
-      if (process.env.COLAB_CAPTURE_DIR && width === 1440) {
-        await page.screenshot({ path: capturePath('column-board-1440-light.png'), fullPage: true });
-        await test.info().attach('board-column-rects-1440.json', {
+      // Ben measured the column at 1512 (#7194).
+      if (process.env.COLAB_CAPTURE_DIR && (width === 1440 || width === 1512)) {
+        await page.screenshot({
+          path: capturePath(`column-board-${width}-light.png`),
+          fullPage: true,
+        });
+        await test.info().attach(`board-column-rects-${width}.json`, {
           body: JSON.stringify(rects),
           contentType: 'application/json',
         });
       }
       const {
         workspace,
+        rail,
         stage: track,
         strip,
         titleRow,
@@ -565,9 +571,13 @@ test('the collapsed desktop board uses one centered column for all block types a
       near(strip.left, workspace.left + 16, 'strip left padding');
       near(strip.right - strip.left, OUTLINE_STRIP_WIDTH, 'strip width');
       near(track.right - track.left, 960, 'stage width');
-      near((track.left + track.right) / 2, width / 2, 'stage center');
       // The title keeps the full stage. Each block’s content ends before the 28 px comment lane.
       const content = { left: track.left + 56, right: track.right - 28 };
+      // That content is centred between the screen's left edge and the side rail (Ben, #7194):
+      // its two gutters are equal.
+      expect
+        .soft(content.left, `${width}px gutter left of the content, and right of it to the rail`)
+        .toBe(rail.left - content.right);
       for (const [type, box] of Object.entries(blocks)) {
         near(box.left, content.left, `${type} left`);
         near(box.right, content.right, `${type} right`);
