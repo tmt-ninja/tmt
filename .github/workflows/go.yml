@@ -435,6 +435,9 @@ jobs:
                   ("test/native/exchange.test.ts", "reads whole-team content-free flow without selecting or acknowledging a reader"),
                   ("test/native/exchange.test.ts", "renders human attention and reply results without confusing acknowledgment with completion"),
                   ("test/native/exchange.test.ts", "keeps retired-name history with its original UUID rather than the replacement identity"),
+                  ("test/native/setup.test.ts", "refuses absolute Claude settings symlinks with actionable human and JSON guidance"),
+                  ("test/native/setup.test.ts", "refuses relative Claude settings symlinks with actionable human and JSON guidance"),
+                  ("test/native/setup.test.ts", "refuses dangling Claude settings symlinks with actionable human and JSON guidance"),
               ],
               "e2e": [
                   ("test/e2e/binding-reconciliation.e2e.test.ts", "shows a reserved identity offline during publication and active after activation"),

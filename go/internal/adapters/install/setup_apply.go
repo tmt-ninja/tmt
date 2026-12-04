@@ -275,6 +275,18 @@ func (p SetupPlan) BackupWarning() string {
 
 func confirmClaudeSetupPaths(settings string) error {
 	parent := filepath.Dir(settings)
+	// Native reads the settings first: a settings file that is itself a link
+	// is refused with read_settings's guidance, naming the link's target.
+	if err := requireUnlinkedSetupPath(parent); err != nil {
+		return err
+	}
+	if info, err := os.Lstat(settings); err == nil && info.Mode()&os.ModeSymlink != 0 {
+		link, err := os.Readlink(settings)
+		if err != nil {
+			return err
+		}
+		return linkedSettingsRefusal(settings, link)
+	}
 	for _, path := range []string{settings, filepath.Join(parent, setupBackupDirectory), filepath.Join(parent, ".tmt-setup.lock")} {
 		if err := requireUnlinkedSetupPath(path); err != nil {
 			return err

@@ -160,7 +160,7 @@ func readSetupSettingsWith(provider guidanceProvider, checkTarget func(string) e
 			return nil, "", err
 		}
 		if provider.agent != "agy" {
-			return nil, "", fmt.Errorf("Provider settings %s is a symlink to %s; TMT will not follow or replace it. Edit the target manually to add or remove TMT hooks, preserving your other settings; relative targets are relative to the link directory. Review the target and make a byte-exact backup before editing.", path, link)
+			return nil, "", linkedSettingsRefusal(path, link)
 		}
 		resolved, err := filepath.EvalSymlinks(path)
 		if err != nil {
@@ -304,4 +304,10 @@ func hasClaudeAllowance(root home.Root, accountFile string) bool {
 	}
 	_, present := store.Accounts[metadata.OAuthAccount.UUID]
 	return present
+}
+
+// linkedSettingsRefusal is native setup/publication.rs read_settings's
+// refusal of a provider settings file that is itself a symlink.
+func linkedSettingsRefusal(path, link string) error {
+	return fmt.Errorf("Provider settings %s is a symlink to %s; TMT will not follow or replace it. Edit the target manually to add or remove TMT hooks, preserving your other settings; relative targets are relative to the link directory. Review the target and make a byte-exact backup before editing.", path, link)
 }
