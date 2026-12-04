@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -66,4 +67,36 @@ func TestOrchJobsAndReadsMatchNative(t *testing.T) {
 		"edited.json": job("<Bob>", "Check the build and the docs"),
 	})
 	compareOrchParity(t, steps, results)
+
+	// The read views on a world with one plan, its leads and a route.
+	reads := [][]string{
+		// The Digest tick publishes its receiving settings (seeded).
+		{"<publish digest>"},
+		{"orch", "plan", "add", "--file", "quiet.json", "--yes", "--json"},
+		{"orch", "leads", "set", "Alice", "--yes", "--json"},
+		{"orch", "--json"},
+		{"orch"},
+		{"orch", "--range", "7d", "--json"},
+		{"orch", "plan", "ls", "--json"},
+		{"orch", "plan", "ls"},
+		{"orch", "plan", "show", "Quiet", "--json"},
+		{"orch", "plan", "show", "Quiet"},
+		{"orch", "plan", "show", "Nope", "--json"},
+		{"orch", "preview", "--file", "rival.json", "--json"},
+		{"orch", "preview", "--file", "rival.json"},
+		{"orch", "why", "Alice", "--json"},
+		{"orch", "why", "Alice"},
+		{"orch", "why", "req_11111111-1111-4111-8111-111111111111", "--json"},
+		{"orch", "why", "req_11111111-1111-4111-8111-111111111111"},
+		{"orch", "routes", "--json"},
+		{"orch", "routes"},
+		{"orch", "routes", "--member", "ali", "--json"},
+		{"orch", "talks", "--json"},
+		{"orch", "talks"},
+	}
+	results = runOrchParitySteps(t, ctx, runtimes, reads, false, map[string]string{
+		"quiet.json": orchPlanFixture(1, true, "Quiet", 10),
+		"rival.json": strings.Replace(orchPlanFixture(1, true, "Rival", 20), "2222", "3333", 1),
+	})
+	compareOrchParity(t, reads, results)
 }
