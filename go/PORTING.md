@@ -4756,9 +4756,11 @@ both runtimes after receiving sync was added.
     whenBusy, an unknown identity, and false and true before and after the
     due mark on an unbound member. Still open, live: the delivering flush
     into an idle member, on the live tmux or built-in world (~1 h).
-  - [ ] digest.wake.step. Storage-only rows: the budget and limit bounds
-    and an empty-candidate step (~30 min). Live row: a wake typed into a
-    pane (+1.5 h).
+  - [ ] digest.wake.step. Storage-only rows are paired by
+    `TestAPIWakeStepOfflineMatchesNativeBytes`: the budget and limit
+    bounds, a fractional budget and an unknown field, an empty world, and a
+    due held request for an unbound member. Still open, live: a wake typed
+    into a pane (~1.5 h).
   Native `api_command.rs::call` fences an open session even on invalid envelopes, and `api.rs::Session::run` fences immediately after opening storage. `TestOpenAPISessionFencesObservedSchemaAdvance` pins stale precedence for malformed, unsupported-version and invalid model input. `TestAPISessionStopsOnMalformedFrameAfterSchemaAdvance` pairs Go and native through framed stdio on private databases, requiring one stale response and session closure before the pipelined frame.
   **Handoff — API v1:** Stdio, typed operations, schema fencing and lifecycle delivery are wired. Continue the operation-specific admission and response audit against native Rust.
 - [x] Port `consumption.limits` and `consumption.changes`.

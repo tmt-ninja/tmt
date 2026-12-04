@@ -1338,6 +1338,47 @@ func TestAPIChecklistFlushOfflineMatchesNativeBytes(t *testing.T) {
 	}
 }
 
+// TestAPIWakeStepOfflineMatchesNativeBytes pairs the storage-only rows of
+// digest.wake.step: the budget and limit bounds, a fractional budget and
+// an unknown field, then steps with no wake candidate. A held, due request
+// waits for a member with no binding, so no step can type into a pane.
+// Masked: *Ms clock values.
+func TestAPIWakeStepOfflineMatchesNativeBytes(t *testing.T) {
+	clock := regexp.MustCompile(`"([a-zA-Z]+Ms)":\d+`)
+	answers := map[string][]string{}
+	forEachAPIRuntime(t, func(t *testing.T, w *apiWorld) {
+		var got []string
+		step := func(label, input string) {
+			res := w.runCli([]byte(`{"version":1,"operation":"digest.wake.step","input":`+input+`}`), "api")
+			got = append(got, fmt.Sprintf("%s -> %d %s|%s", label, res.ExitCode, clock.ReplaceAllString(string(res.Stdout), `"$1":0`), res.Stderr))
+		}
+		for _, input := range []string{`{}`, `{"budgetMs":0,"limit":1}`, `{"budgetMs":60001,"limit":1}`,
+			`{"budgetMs":2.5,"limit":1}`, `{"budgetMs":1,"limit":0}`, `{"budgetMs":1,"limit":257}`,
+			`{"budgetMs":1,"limit":1,"identityId":"worker"}`} {
+			step("bounds "+input, input)
+		}
+		step("empty world", `{"budgetMs":500,"limit":8}`)
+		worker, sender, lead := w.identity("Worker"), w.identity("Sender"), w.identity("Lead")
+		w.api("digest.policy.set", map[string]any{"identityId": worker, "ownerIdentityId": lead,
+			"setterIdentityId": lead, "expectedRevision": 0, "untilMs": time.Now().UnixMilli() + 3_600_000})
+		w.api("dispatch.create", map[string]any{"operationId": "77777777-7777-4777-8777-777777777777",
+			"recipientIds": []string{worker}, "message": "held for a wake"}, sender)
+		w.api("digest.checklist.dueNow", map[string]any{"identityId": worker})
+		step("due but unbound", `{"budgetMs":500,"limit":8}`)
+		answers[w.rt.name] = got
+	})
+	for _, line := range answers["go"] {
+		t.Logf("go: %s", line)
+	}
+	if native, ok := answers["native"]; ok {
+		for i, goAnswer := range answers["go"] {
+			if goAnswer != native[i] {
+				t.Errorf("offline wake step differs\n    go: %s\nnative: %s", goAnswer, native[i])
+			}
+		}
+	}
+}
+
 func TestAPIWakeTurnsMatchNativeBytes(t *testing.T) {
 	answers := map[string]string{}
 	forEachAPIRuntime(t, func(t *testing.T, w *apiWorld) {
