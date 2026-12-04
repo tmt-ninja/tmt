@@ -111,13 +111,15 @@ type agyDigestSnapshotFixture struct {
 	ports.Store
 	ports.StoreTx
 	ports.BindingRepo
-	binding  *core.Binding
-	resume   *core.ResumeSnapshot
-	endpoint core.EndpointKey
-	inRead   bool
-	reads    int
-	queries  []string
-	closeErr error
+	binding      *core.Binding
+	resume       *core.ResumeSnapshot
+	endpoint     core.EndpointKey
+	inRead       bool
+	reads        int
+	queries      []string
+	closeErr     error
+	writes       int
+	continuation *ports.AgySessionContinuation
 }
 
 func (f *agyDigestSnapshotFixture) Read(_ context.Context, fn func(ports.StoreTx) error) error {
@@ -126,6 +128,16 @@ func (f *agyDigestSnapshotFixture) Read(_ context.Context, fn func(ports.StoreTx
 	err := fn(f)
 	f.inRead = false
 	return errors.Join(err, f.closeErr)
+}
+
+func (f *agyDigestSnapshotFixture) Write(_ context.Context, fn func(ports.StoreTx) error) error {
+	f.writes++
+	return fn(f)
+}
+
+func (f *agyDigestSnapshotFixture) ContinueAgySession(input ports.AgySessionContinuation) (bool, error) {
+	f.continuation = &input
+	return false, nil
 }
 
 func (f *agyDigestSnapshotFixture) Bindings() ports.BindingRepo { return f }
@@ -148,6 +160,13 @@ func (f *agyDigestSnapshotFixture) ReadResume(id core.IdentityID) (*core.ResumeS
 	f.queries = append(f.queries, "resume")
 	return f.resume, nil
 }
+
+type agyDigestProbeDeadline struct {
+	context.Context
+	deadline time.Time
+}
+
+func (c *agyDigestProbeDeadline) Deadline() (time.Time, bool) { return c.deadline, true }
 
 func TestAgyDigestAdmissionUsesOneExactReadBeforeProcessProof(t *testing.T) {
 	const session = "exact-session"
@@ -174,8 +193,10 @@ func TestAgyDigestAdmissionUsesOneExactReadBeforeProcessProof(t *testing.T) {
 		wantProof                                  bool
 		processQueries                             int
 		ownerOutput                                string
-		ownerError                                 error
+		ownerError, ancestryError                  error
 		wantRefusal                                hookDigestRefusal
+		awaiting, expireDuringOwnerProbe           bool
+		wantContinuation                           bool
 		captureOnly, wrongEndpoint, changedRuntime bool
 	}{
 		{name: "exact", wantQueries: []string{"endpoint", "resume"}, wantProof: true, processQueries: 3, ownerOutput: start + " S\n"},
@@ -196,6 +217,17 @@ func TestAgyDigestAdmissionUsesOneExactReadBeforeProcessProof(t *testing.T) {
 		{name: "failed owner probe", wantQueries: []string{"endpoint", "resume"}, processQueries: 3,
 			ownerError: errors.New("private failure"), wantRefusal: "launch:owner_probe"},
 		{name: "capture-only keeps unproved owner quiet", wantQueries: []string{"endpoint", "resume"}, processQueries: 3, captureOnly: true},
+		{name: "awaiting owner probe failed", awaiting: true, wantQueries: []string{"endpoint", "resume"}, processQueries: 3,
+			ownerError: errors.New("private owner probe failed"), wantRefusal: "launch:continuation:owner_probe"},
+		{name: "awaiting owner probe expired", awaiting: true, expireDuringOwnerProbe: true, wantQueries: []string{"endpoint", "resume"}, processQueries: 3,
+			ownerError: errors.New("private owner probe failed"), wantRefusal: "launch:deadline"},
+		{name: "awaiting ancestry probe failed", awaiting: true, wantQueries: []string{"endpoint", "resume"}, processQueries: 1,
+			ancestryError: errors.New("private ancestry probe failed")},
+		{name: "awaiting owner unknown", awaiting: true, wantQueries: []string{"endpoint", "resume"}, processQueries: 3},
+		{name: "awaiting owner suspended", awaiting: true, wantQueries: []string{"endpoint", "resume"}, processQueries: 3,
+			ownerOutput: start + " T\n"},
+		{name: "awaiting owner exact", awaiting: true, wantQueries: []string{"endpoint", "resume"}, processQueries: 3,
+			ownerOutput: start + " S\n", wantContinuation: true},
 		{name: "missing endpoint", mutate: func(f *agyDigestSnapshotFixture, _ *core.HookCaptureLaunch) { f.binding = nil },
 			wantQueries: []string{"endpoint"}},
 		{name: "endpoint row moved", mutate: func(f *agyDigestSnapshotFixture, _ *core.HookCaptureLaunch) { f.binding.PaneID = "%4" },
@@ -227,6 +259,12 @@ func TestAgyDigestAdmissionUsesOneExactReadBeforeProcessProof(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			current, byIdentity, scope := binding, binding, launch
+			if tc.awaiting {
+				current.Session.RuntimeState = "unknown"
+				current.Session.ProviderSessionID = nil
+				current.Session.LastTransition = new("ended")
+				byIdentity.Session = current.Session
+			}
 			// Distinct allocated fields from the two reads must compare by value.
 			byIdentity.Session.Runtime, byIdentity.Session.LaunchOwner = new(main), new(owner)
 			f := &agyDigestSnapshotFixture{binding: &current, endpoint: binding.EndpointKey(),
@@ -241,12 +279,16 @@ func TestAgyDigestAdmissionUsesOneExactReadBeforeProcessProof(t *testing.T) {
 				endpointProbe.Panes[0].Marker = nil
 			}
 			queries := 0
+			ctx := &agyDigestProbeDeadline{Context: t.Context(), deadline: time.Now().Add(time.Minute)}
 			runner := digestWorkerRun(func(_ context.Context, spec ports.ProcessSpec) (ports.Bounded, error) {
 				if f.inRead || queries >= tc.processQueries {
 					t.Fatalf("host proof ran inside a read or after refused storage: %v", spec.Args)
 				}
 				queries++
 				if slices.Equal(spec.Args, []string{"-A", "-o", "pid=,ppid=,comm="}) {
+					if tc.ancestryError != nil {
+						return ports.Bounded{}, tc.ancestryError
+					}
 					return ports.Bounded{Stdout: fmt.Appendf(nil, "%d %d tmt-go\n%d %d agy\n%d 1 sh\n",
 						os.Getpid(), runtimePID, runtimePID, panePID, panePID)}, nil
 				}
@@ -257,13 +299,19 @@ func TestAgyDigestAdmissionUsesOneExactReadBeforeProcessProof(t *testing.T) {
 					return ports.Bounded{Stdout: []byte(start + " S\n")}, nil
 				}
 				if len(spec.Args) == 6 && queries == 3 && spec.Args[1] == fmt.Sprint(ownerPID) {
+					if tc.expireDuringOwnerProbe {
+						ctx.deadline = time.Now().Add(-time.Second)
+					}
 					return ports.Bounded{Stdout: []byte(tc.ownerOutput)}, tc.ownerError
 				}
 				t.Fatalf("unexpected process probe %v", spec.Args)
 				return ports.Bounded{}, nil
 			})
-			got, err := proveAgyDigestLaunch(t.Context(), f, f.endpoint, endpointProbe, session, &scope, tc.runtimeFence, !tc.captureOnly, runner)
+			got, err := proveAgyDigestLaunch(ctx, f, f.endpoint, endpointProbe, session, &scope, tc.runtimeFence, !tc.captureOnly, runner)
 			var wantErr error = f.closeErr
+			if tc.ancestryError != nil {
+				wantErr = tc.ancestryError
+			}
 			if tc.wantRefusal != "" {
 				wantErr = tc.wantRefusal
 			}
@@ -277,6 +325,15 @@ func TestAgyDigestAdmissionUsesOneExactReadBeforeProcessProof(t *testing.T) {
 				if reportDigestWorkerFailure(&stderr, err) != 1 || stderr.String() != string(tc.wantRefusal) {
 					t.Fatalf("worker refusal=%q, want %q", &stderr, tc.wantRefusal)
 				}
+			}
+			if tc.wantContinuation {
+				input := f.continuation
+				if f.writes != 1 || input == nil || input.Owner != owner || input.Runtime != main || input.Session != session ||
+					!reflect.DeepEqual(input.Target.Binding, current) {
+					t.Fatalf("continuation writes=%d, input=%+v", f.writes, input)
+				}
+			} else if f.writes != 0 || f.continuation != nil {
+				t.Fatalf("non-continuation wrote %d times: %+v", f.writes, f.continuation)
 			}
 			if tc.runtimeFence != nil {
 				batch := core.DigestChecklist{IdentityID: identity.ID, ID: "claimed", AttemptToken: "exact", State: core.DigestStateClaimed}

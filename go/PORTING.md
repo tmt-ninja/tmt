@@ -3873,8 +3873,14 @@ remove or keep (lead final gap review).
   existing callback-process proof, with one total owner probe. The
   capture-only path retains its conservative owner result.
   `TestAgyDigestAdmissionUsesOneExactReadBeforeProcessProof` pins the two
-  paths and exact worker refusals. Handoff: go-1/cli49g2-wip, remaining
-  caller, process and continuation diagnostics still open. Hosted pending.
+  paths and exact worker refusals. Before an awaiting Agy continuation,
+  errors observing the recorded launcher emit
+  `launch:continuation:owner_probe` with native deadline precedence
+  (`provider_hook_command.rs:2215-2228,2273-2290`); inconclusive and
+  non-live observations stay quiet. The same fixture pins both tokens,
+  the separate ancestry failure, and one owner observation before the
+  write. Handoff: go-1/cli49g2-wip, remaining caller, process and
+  continuation diagnostics still open. Hosted pending.
 - [x] `CLI-49h`. Antigravity legacy `__focus-hook` restart notice.
   `runAgyDigest` uses the native `AgyLifecycle::encode_hook_notice` shape
   after exact launch proof on the empty path and after the active-attempt

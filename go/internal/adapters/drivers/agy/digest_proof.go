@@ -87,11 +87,22 @@ func proveDigestProcess(ctx context.Context, observer digestProcessObserver, cal
 	return *session.Runtime, nil
 }
 
+// DigestOwnerProbeError reports a failed observation of the recorded launcher.
+type DigestOwnerProbeError struct {
+	err error
+}
+
+func (e *DigestOwnerProbeError) Error() string { return e.err.Error() }
+func (e *DigestOwnerProbeError) Unwrap() error { return e.err }
+
 func confirmDigestLiveOwner(ctx context.Context, observer digestProcessObserver, main, owner core.ProcessIncarnation) (core.ProcessIncarnation, error) {
 	originalOwner := digestIncarnation(owner)
 	liveOwner, err := observer.Observe(ctx, originalOwner.PID)
-	if err != nil || liveOwner.Match(originalOwner) != runtime.Alive {
-		return core.ProcessIncarnation{}, err
+	if err != nil {
+		return core.ProcessIncarnation{}, &DigestOwnerProbeError{err: err}
+	}
+	if liveOwner.Match(originalOwner) != runtime.Alive {
+		return core.ProcessIncarnation{}, nil
 	}
 	if err := ctx.Err(); err != nil {
 		return core.ProcessIncarnation{}, err

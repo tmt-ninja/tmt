@@ -253,6 +253,13 @@ func proveAgyDigestLaunch(ctx context.Context, store ports.Store, endpoint core.
 		return nil, nil
 	}
 	main, err := agy.ProveDigestOwner(ctx, observer, os.Getpid(), selected.Identity, binding, probe, owner)
+	var ownerProbe *agy.DigestOwnerProbeError
+	if errors.As(err, &ownerProbe) {
+		if deadline, bounded := ctx.Deadline(); bounded && !time.Now().Before(deadline) {
+			return nil, hookDigestRefusal("launch:deadline")
+		}
+		return nil, hookDigestRefusal("launch:continuation:owner_probe")
+	}
 	if err != nil || main.PID == 0 {
 		return nil, err
 	}
