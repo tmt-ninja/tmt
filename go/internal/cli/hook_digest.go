@@ -297,17 +297,22 @@ func (app application) proveClaudeStop(ctx context.Context, root home.Root, stor
 		if binding.PaneIncarnation == nil || binding.Session.PlainProgram != nil {
 			return claude.StartupCapture{}, core.ProcessIncarnation{}, nil
 		}
-		awaitingScopeConflict := selection == hookCaptureBindingRefusalNeedsCaller && binding.Session.RuntimeState != "running"
-		if awaitingScopeConflict {
-			state := binding.Session
-			if scope == nil || !validDigestHookLaunch(*scope) || !hookAwaitingNextSession(state) ||
-				!validHookIncarnation(*state.Runtime) || state.LaunchOwner == nil || !validHookIncarnation(*state.LaunchOwner) {
+		state := binding.Session
+		awaitingScopeConflict := selection == hookCaptureBindingRefusalNeedsCaller && state.RuntimeState != "running"
+		if awaitingScopeConflict && !hookAwaitingNextSession(state) {
+			return claude.StartupCapture{}, core.ProcessIncarnation{}, nil
+		}
+		evidence, _ := core.EvaluateBinding(capture.Identity, binding, probe)
+		active := evidence == core.BindingActive
+		if !active && (selection != hookCaptureBindingRefusalNeedsCaller || !digestInactiveMarker(capture.Identity, *binding, probe)) {
+			return claude.StartupCapture{}, core.ProcessIncarnation{}, nil
+		}
+		if awaitingScopeConflict || !active {
+			if scope == nil || !validDigestHookLaunch(*scope) ||
+				state.Runtime == nil || !validHookIncarnation(*state.Runtime) ||
+				state.LaunchOwner == nil || !validHookIncarnation(*state.LaunchOwner) {
 				return claude.StartupCapture{}, core.ProcessIncarnation{}, nil
 			}
-		}
-		if evidence, _ := core.EvaluateBinding(capture.Identity, binding, probe); evidence != core.BindingActive &&
-			(!awaitingScopeConflict || !digestInactiveMarker(capture.Identity, *binding, probe)) {
-			return claude.StartupCapture{}, core.ProcessIncarnation{}, nil
 		}
 		return claude.StartupCapture{}, core.ProcessIncarnation{}, claudeDigestTmuxCallerRefusal(ctx, claim, probe, runner, reportedPID, "launch:binding")
 	}

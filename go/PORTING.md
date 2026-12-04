@@ -4086,6 +4086,11 @@ remove or keep (lead final gap review).
   proof; exact scope and runtime first allow one bounded owner probe
   (`provider_hook_command.rs:2197-2229,1250-1260`). Neither path can
   open the writer or claim. Fakes pin marker and probe precedence.
+  Running Claude Digest also uses the exact inactive marker for
+  refusal-only proof on conflicting supplied scope
+  (`provider_hook_command.rs:969-1002,1250-1283`). Matching scopes keep
+  session, remembered and endpoint refusal order. Fakes pin all three
+  conflicts and definitely-unsent claimed recheck.
   Handoff:
   go-1/next-wip, remaining caller, process and continuation diagnostics
   still open. Focused checks only.
