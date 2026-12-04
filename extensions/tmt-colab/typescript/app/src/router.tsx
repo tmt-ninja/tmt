@@ -4515,7 +4515,6 @@ function OpenPage({
               }
             : tab.id === 'chat'
               ? {
-                  caption: text.chatVisible,
                   body: (
                     <AttachmentDropPanel
                       key={`chat-drop:${snapshot.id}`}

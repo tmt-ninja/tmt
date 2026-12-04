@@ -2865,9 +2865,15 @@ p.question-history,
     --colab-reading-min: calc(
       var(--colab-outline-position) + var(--colab-outline-track) + var(--tmt-ui-space-l)
     );
+    /* The column's content, from past the block inset to the Comment lane, is centred in the
+       space left of the side rail, or of a pushing panel (#7194). It moves right only to keep
+       clear of the outline, and never into the Comment lane. */
     --colab-reading-start: max(
       var(--colab-reading-min),
-      min((100vw - 960px) / 2, 100% - var(--colab-reading-end) - 960px)
+      min(
+        (100% - 960px - var(--colab-block-inset) + var(--colab-lane)) / 2,
+        100% - var(--colab-reading-end) - 960px
+      )
     );
   }
   .structured-layout > .page-outline[data-strip] .page-outline-float {
@@ -2880,11 +2886,11 @@ p.question-history,
     --colab-html-reading-min: calc(
       var(--tmt-ui-shell-bar-padding) + var(--colab-html-outline-width) + var(--tmt-ui-space-l)
     );
-    /* Compensate for the fixed rail and marker lane without counting the push panel.
-       Keep the frame start when the push panel makes the outline compact. If pinning
-       needs more room, invert the iframe's 16px minimum gutter and centered max width. */
+    /* Balance the marker lane, so the page's column is centred in the space left of the side
+       rail, or of a pushing panel (#7194). If pinning needs more room, invert the iframe's
+       16px minimum gutter and centered max width. */
     --colab-html-frame-start: max(
-      var(--tmt-ui-side-rail-width) + var(--colab-lane),
+      var(--colab-lane),
       min(
         var(--colab-html-reading-min) - 16px,
         2 * var(--colab-html-reading-min) - 100% + var(--colab-lane) + 1280px

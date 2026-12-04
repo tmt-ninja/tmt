@@ -196,11 +196,12 @@ for (const width of [1440, 390]) {
       mkdirSync(captureDir, { recursive: true });
       const computed: Record<string, Awaited<ReturnType<typeof styles>>> = {};
       // Chat's turns are the shared chat bubbles (#7026), whose look the design system's own specs
-      // cover; here, the side panel's Chat tab: its caption, and its tabs and Close in one row.
+      // cover; here, the side panel's Chat tab: no caption (Ben, #7194), and its tabs and Close in
+      // one row.
       await mount(page, 'chat');
       await shell(page.getByTestId('chat-panel'));
       const side = page.locator('.tmt-side-panel:not([hidden])');
-      await expect(side.locator('.tmt-side-panel-caption:visible')).toHaveText(text.chatVisible);
+      await expect(side.locator('.tmt-side-panel-caption:visible')).toHaveCount(0);
       await expect(side.getByRole('tab', { name: /^Chat/ })).toHaveAttribute(
         'aria-selected',
         'true',

@@ -549,7 +549,7 @@ Basis: own.
 
 ### Page Chat
 
-- Shared Drawer header: Chat, `○ Everyone with access` caption and Close. A turn is the
+- Shared Drawer header: Chat and Close, with no caption (#7194). A turn is the
   website's: the shared avatar, the name (identities come from verified metadata) and the muted
   time at the end of that row, then the text in a filled bubble under the name. Space separates
   messages; day rules use admitted timestamps.

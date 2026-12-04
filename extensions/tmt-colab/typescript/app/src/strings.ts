@@ -769,7 +769,6 @@ export const text = {
   askOffline: 'Your machine or page connection is offline. Reconnect and review a new preview.',
   askExpired: 'This preview has expired. Create a new preview before sending.',
   askRecheck: 'Check again',
-  chatVisible: '○ Everyone with access',
   chatEmpty: 'No messages yet',
   chatEmptyHint: 'Press @ to ask an agent, or write a comment below.',
   chatToday: 'Today',

@@ -1254,7 +1254,10 @@ for (const width of [1280, 1440, 1920, 2560])
     const stripBox = (await strip.boundingBox())!;
     const pill = (await page.locator('.tmt-ui-shell-open:visible').boundingBox())!;
     expect(stripBox.x).toBeCloseTo(pill.x, 0);
-    expect(column.x + column.width / 2).toBeCloseTo(width / 2, 0);
+    // The column's content (past the 56px block inset, short of the 28px Comment lane) is centred
+    // between the screen's left edge and the side rail (Ben, #7194): its two gutters are equal.
+    const rail = (await page.locator('.tmt-side-rail').boundingBox())!;
+    expect(column.x + 56).toBe(rail.x - (column.x + column.width - 28));
     expect(column.x - (stripBox.x + stripBox.width)).toBeGreaterThanOrEqual(16);
   });
 
@@ -1688,7 +1691,8 @@ for (const width of [1440, 390])
     const pinnedStage = (await page.locator('.structured-page-stage').boundingBox())!;
     expect(pinnedBox.width).toBe(240);
     expect(pinnedBox.x).toBeCloseTo(16, 0);
-    expect(pinnedStage.x).toBeCloseTo(Math.max((width - 960) / 2, 16 + 240 + 16), 0);
+    // Centred, the column would come within 16px of the pinned outline, so it starts 16px past it.
+    expect(pinnedStage.x).toBe(16 + 240 + 16);
     const unpin = outline.getByRole('button', { name: 'Unpin outline', exact: true });
     await expect(unpin).toHaveAttribute('aria-pressed', 'true');
     expect(await paint(unpin)).toEqual({ filled: true, solid: true });
@@ -1796,7 +1800,8 @@ for (const width of [1440, 1280] as const)
     const stageBox = (await page.locator('.structured-page-stage').boundingBox())!;
     expect(Math.round(columnBox.width)).toBe(240);
     expect(columnBox.x).toBeCloseTo(16, 0);
-    expect(stageBox.x).toBeCloseTo(Math.max((width - 960) / 2, 16 + 240 + 16), 0);
+    // Centred, the column would come within 16px of the pinned outline, so it starts 16px past it.
+    expect(stageBox.x).toBe(16 + 240 + 16);
     await expect(outline).toHaveCSS('box-shadow', 'none');
     await expect(outline).toHaveCSS('border-top-width', '0px');
     if (process.env.COLAB_CAPTURE_DIR) {
@@ -1991,8 +1996,39 @@ for (const width of [1440, 390])
           .getByRole('heading', { name: 'Overview', exact: true })
           .boundingBox())!;
         expect(title.x).toBeCloseTo(readingColumn.x, 0);
-        const gap = Math.min(title.x, readingColumn.x) - (panelBox.x + panelBox.width);
-        expect(gap).toBeGreaterThanOrEqual(16);
+        // The column is centred left of the side rail (Ben, #7194), so at 1440 the hovered outline,
+        // a transient floating layer, covers the start of the title while it is open. Where the two
+        // meet, the panel paints on top; once it closes, the title is there again.
+        expect(panelBox.x + panelBox.width).toBeGreaterThan(title.x);
+        const meet = {
+          x: (title.x + panelBox.x + panelBox.width) / 2,
+          y: Math.max(title.y, panelBox.y) + 8,
+        };
+        expect(meet.y).toBeLessThan(Math.min(title.y + title.height, panelBox.y + panelBox.height));
+        const topmost = () =>
+          page.evaluate(({ x, y }) => {
+            const hit = document.elementFromPoint(x, y);
+            if (hit?.closest('.page-outline-float')) return 'outline panel';
+            if (hit?.closest('.page-mobile-title h1')) return 'title';
+            return hit?.tagName.toLowerCase() ?? 'nothing';
+          }, meet);
+        expect(await topmost()).toBe('outline panel');
+        // It closes when the pointer leaves it, and on Escape.
+        await page.mouse.move(width - 200, 860);
+        await expect(trigger).toHaveAttribute('aria-expanded', 'false');
+        await expect(panel).toBeHidden();
+        expect(await topmost()).toBe('title');
+        await trigger.hover();
+        await expect(panel).toBeVisible();
+        expect(await topmost()).toBe('outline panel');
+        await page.keyboard.press('Escape');
+        await expect(trigger).toHaveAttribute('aria-expanded', 'false');
+        await expect(panel).toBeHidden();
+        expect(await topmost()).toBe('title');
+        // The pointer still rests on the strip after Escape; it enters again to reopen the float.
+        await page.mouse.move(width - 200, 860);
+        await trigger.hover();
+        await expect(panel).toBeVisible();
         await capture('floating');
         await panel.getByRole('button', { name: 'Pin outline', exact: true }).click();
         await expect(outline).toHaveAttribute('data-inline-pinned', '');
@@ -2033,7 +2069,16 @@ test('the wide HTML outline stays at the shell edge and clears the framed column
   await expect(outline.locator('.page-outline-toggle')).toHaveAttribute('aria-expanded', 'false');
   await expect(outline).not.toHaveAttribute('data-strip');
 
-  for (const width of [1280, 1440, 1920, 2560]) {
+  // The framed column centres between the screen's left edge and the side rail (Ben, #7194). At
+  // 1280 and 1440 it would come within 16px of the strip, so it starts 16px past the strip and
+  // still keeps the Comment lane and the frame's 16px gutter (44px) before the rail.
+  const columns = {
+    1280: { strip: { x: 68, width: 1112 }, pinned: { x: 272, width: 908 } },
+    1440: { strip: { x: 68, width: 1272 }, pinned: { x: 272, width: 1068 } },
+    1920: { strip: { x: 292, width: 1280 }, pinned: { x: 292, width: 1280 } },
+    2560: { strip: { x: 612, width: 1280 }, pinned: { x: 612, width: 1280 } },
+  } as const;
+  for (const width of [1280, 1440, 1920, 2560] as const) {
     await page.setViewportSize({ width, height: 900 });
     await expect(outline).toHaveAttribute('data-strip', '');
     const strip = outline.locator('.page-outline-strip');
@@ -2041,15 +2086,13 @@ test('the wide HTML outline stays at the shell edge and clears the framed column
     const stripBox = (await strip.boundingBox())!;
     expect(stripBox.x).toBeCloseTo(16, 0);
     expect(stripBox.width).toBe(36);
-    await expect
-      .poll(async () => {
-        const box = (await first.boundingBox())!;
-        return box.x + box.width / 2;
-      })
-      .toBeCloseTo(width / 2, 0);
+    const column = async () => {
+      const box = (await first.boundingBox())!;
+      return { x: box.x, width: box.width };
+    };
+    await expect.poll(column).toEqual(columns[width].strip);
     const content = (await first.boundingBox())!;
     expect(content.x - (stripBox.x + stripBox.width)).toBeGreaterThanOrEqual(16);
-    expect(content.width).toBe(Math.min(1280, width - 2 * (56 + 28 + 16)));
     await expect(strip.locator('.page-outline-bar[data-plain]')).toHaveCount(3);
     await strip.hover();
     const panel = outline.locator('.page-outline-float');
@@ -2073,10 +2116,7 @@ test('the wide HTML outline stays at the shell edge and clears the framed column
     const pinned = (await outline.boundingBox())!;
     expect(pinned.x).toBeCloseTo(stripBox.x, 0);
     expect(pinned.width).toBe(240);
-    await expect
-      .poll(async () => (await first.boundingBox())!.x)
-      .toBeCloseTo(Math.max((width - 1280) / 2, 16 + 240 + 16), 0);
-    if (width >= 1920) expect((await first.boundingBox())!.width).toBe(1280);
+    await expect.poll(column).toEqual(columns[width].pinned);
     await outline.getByRole('button', { name: 'Unpin outline', exact: true }).click();
     await expect(outline).toHaveAttribute('data-strip', '');
   }

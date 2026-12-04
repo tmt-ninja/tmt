@@ -117,11 +117,12 @@ test('page-visible device Chat threads send exact bytes once, preserve drafts, k
     const input = panel.getByRole('combobox', { name: 'Message' });
     await expect(input).toHaveText(`@${agent.name} `, { useInnerText: true });
     await expect(panel.locator('.annotation-compose details')).toHaveCount(0);
+    // Chat names no audience under its tabs (Ben, #7194).
     await expect(
       first.locator(
         '.tmt-side-panel:not([hidden]) [role="tabpanel"]:not([hidden]) .tmt-side-panel-caption',
       ),
-    ).toHaveText('○ Everyone with access');
+    ).toHaveCount(0);
     await expect(panel.getByRole('button', { name: 'Delete thread', exact: true })).toHaveCount(0);
     // From 1280px the panel pushes the page (#7026): the frame keeps its place and loses the
     // panel's width.
