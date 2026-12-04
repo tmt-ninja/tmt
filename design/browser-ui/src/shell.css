@@ -895,6 +895,17 @@ nav.tmt-ui-rail .tmt-ui-rail-group-action:disabled {
   background: var(--tmt-ui-color-secondary);
 }
 /* BEGIN app shell */
+/* The physical measurement is set in shell.ts. Use the token until layout is measured. */
+.tmt-ui-shell {
+  --tmt-ui-shell-bar-height: var(--tmt-ui-header-height);
+  --tmt-ui-shell-content-height: calc(
+    100dvh - var(--tmt-ui-shell-bar-height) - var(--tmt-ui-shell-lead)
+  );
+}
+/* A route's first margin belongs inside its content box, even on a short page. */
+.tmt-ui-shell[data-hosted-topbar] .tmt-ui-shell-main {
+  display: flow-root;
+}
 /* Route group names remain readable when the phone menu is narrow. */
 .tmt-ui-rail-leading .tmt-ui-module-menu-label {
   white-space: normal;
