@@ -290,3 +290,53 @@ func TestAPIMemberTerminalCommandsMatchNativeBytes(t *testing.T) {
 		}
 	}
 }
+
+// TestAPIMemberShellAndStopMatchNativeBytes is CLI-30 batch 2, slice 4:
+// shell.run in a live member's verified directory, then identity.stop's
+// misses, its kept-pane stop and its closing stop, with whether the member's
+// pane survives each. Only ids, the root and times are normalized.
+func TestAPIMemberShellAndStopMatchNativeBytes(t *testing.T) {
+	unknown := randomUUID(t)
+	clock := regexp.MustCompile(`("[a-zA-Z]*(Ms|At)"):\d+`)
+	answers := map[string][]string{}
+	forEachLiveAPIRuntime(t, func(t *testing.T, w *liveAPIWorld) {
+		normalize := func(text string) string {
+			text = strings.NewReplacer(w.root, "<root>", w.sandbox, "<sandbox>", w.memberID, "<member>",
+				unknown, "<id>").Replace(text)
+			return clock.ReplaceAllString(text, `$1:0`)
+		}
+		paneAlive := func() bool {
+			for _, pane := range strings.Fields(w.server.Run("list-panes", "-a", "-F", "#{pane_id}")) {
+				if pane == w.pane {
+					return true
+				}
+			}
+			return false
+		}
+		var got []string
+		call := func(operation, input string) {
+			status, answer := w.api(operation, input)
+			got = append(got, fmt.Sprintf("%s %s -> %d %s | pane=%t", operation, normalize(input), status,
+				normalize(answer), paneAlive()))
+		}
+		call("shell.run", `{"identityId":"`+w.memberID+`","command":"pwd; printf out; printf err >&2; exit 3"}`)
+		call("shell.run", `{"identityId":"`+unknown+`","command":"true"}`)
+		call("identity.stop", `{"identityId":"`+unknown+`","expectedName":"Peer","close":false}`)
+		call("identity.stop", `{"identityId":"`+w.memberID+`","expectedName":"Other","close":false}`)
+		call("identity.stop", `{"identityId":"`+w.memberID+`","expectedName":"Peer","close":false}`)
+		call("identity.stop", `{"identityId":"`+w.memberID+`","expectedName":"Peer","close":true}`)
+		answers[w.rt.name] = got
+	})
+	for _, line := range answers["go"] {
+		t.Logf("go: %s", line)
+	}
+	native, ok := answers["native"]
+	if !ok {
+		return
+	}
+	for i, goAnswer := range answers["go"] {
+		if goAnswer != native[i] {
+			t.Errorf("live shell or stop answer differs\n    go: %s\nnative: %s", goAnswer, native[i])
+		}
+	}
+}
