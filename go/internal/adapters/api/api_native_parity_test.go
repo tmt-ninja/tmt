@@ -1284,6 +1284,60 @@ func TestAPIChecklistClaimMatchesNativeBytes(t *testing.T) {
 	}
 }
 
+// TestAPIChecklistFlushOfflineMatchesNativeBytes pairs the storage-only
+// rows of digest.checklist.flush: Worker has a held request (seeded through
+// the API as in the claim pair) and no binding, so no flush can type into a
+// pane. Rows: a null and an omitted whenBusy, an unknown identity, and
+// whenBusy false and true before and after the due mark. Masked: created
+// ids and *Ms clock values.
+func TestAPIChecklistFlushOfflineMatchesNativeBytes(t *testing.T) {
+	clock := regexp.MustCompile(`"([a-zA-Z]+Ms)":\d+`)
+	uuid := regexp.MustCompile(`[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}`)
+	unknown := randomUUID(t)
+	answers := map[string][]string{}
+	forEachAPIRuntime(t, func(t *testing.T, w *apiWorld) {
+		worker, sender, lead := w.identity("Worker"), w.identity("Sender"), w.identity("Lead")
+		var seen []string
+		var got []string
+		call := func(label, operation string, input map[string]any, identity ...string) {
+			res := w.api(operation, input, identity...)
+			text := strings.NewReplacer(worker, "<worker>", sender, "<sender>", lead, "<lead>", unknown, "<unknown>").Replace(string(res.stdout))
+			text = uuid.ReplaceAllStringFunc(text, func(id string) string {
+				index := slices.Index(seen, id)
+				if index < 0 {
+					seen, index = append(seen, id), len(seen)
+				}
+				return fmt.Sprintf("<id-%d>", index+1)
+			})
+			got = append(got, fmt.Sprintf("%s -> %d %s", label, res.status, clock.ReplaceAllString(text, `"$1":0`)))
+		}
+		call("policy", "digest.policy.set", map[string]any{"identityId": worker, "ownerIdentityId": lead,
+			"setterIdentityId": lead, "expectedRevision": 0, "untilMs": time.Now().UnixMilli() + 3_600_000})
+		call("dispatch", "dispatch.create", map[string]any{"operationId": "77777777-7777-4777-8777-777777777777",
+			"recipientIds": []string{worker}, "message": "held for the flush"}, sender)
+		flush := func(label string, input map[string]any) { call(label, "digest.checklist.flush", input) }
+		flush("null whenBusy", map[string]any{"identityId": worker, "whenBusy": nil})
+		flush("omitted whenBusy", map[string]any{"identityId": worker})
+		flush("unknown identity", map[string]any{"identityId": unknown, "whenBusy": false})
+		flush("false before due", map[string]any{"identityId": worker, "whenBusy": false})
+		flush("true before due", map[string]any{"identityId": worker, "whenBusy": true})
+		call("due", "digest.checklist.dueNow", map[string]any{"identityId": worker})
+		flush("false after due", map[string]any{"identityId": worker, "whenBusy": false})
+		flush("true after due", map[string]any{"identityId": worker, "whenBusy": true})
+		answers[w.rt.name] = got
+	})
+	for _, line := range answers["go"] {
+		t.Logf("go: %s", line)
+	}
+	if native, ok := answers["native"]; ok {
+		for i, goAnswer := range answers["go"] {
+			if goAnswer != native[i] {
+				t.Errorf("offline flush differs\n    go: %s\nnative: %s", goAnswer, native[i])
+			}
+		}
+	}
+}
+
 func TestAPIWakeTurnsMatchNativeBytes(t *testing.T) {
 	answers := map[string]string{}
 	forEachAPIRuntime(t, func(t *testing.T, w *apiWorld) {

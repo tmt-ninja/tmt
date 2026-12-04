@@ -4751,10 +4751,11 @@ both runtimes after receiving sync was added.
     seeded only through the API (digest.policy.set, dispatch.create,
     digest.checklist.dueNow): an invalid opportunity, a turn_boundary claim,
     the due mark, then turn_boundary again, its repeat, and idle.
-  - [ ] digest.checklist.flush. Storage-only rows: the whenBusy
-    null/true/false refusals and no-op answers (~45 min). Live row: the
-    delivering flush into an idle member, on the live tmux or built-in
-    world (+1 h).
+  - [ ] digest.checklist.flush. Storage-only rows are paired by
+    `TestAPIChecklistFlushOfflineMatchesNativeBytes`: a null and an omitted
+    whenBusy, an unknown identity, and false and true before and after the
+    due mark on an unbound member. Still open, live: the delivering flush
+    into an idle member, on the live tmux or built-in world (~1 h).
   - [ ] digest.wake.step. Storage-only rows: the budget and limit bounds
     and an empty-candidate step (~30 min). Live row: a wake typed into a
     pane (+1.5 h).
