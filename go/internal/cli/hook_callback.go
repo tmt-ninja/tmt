@@ -288,7 +288,7 @@ func (app application) dispatchHook(ctx context.Context, root home.Root, inv inv
 		return app.hookFailed("claude", body, false)
 	} else if committed {
 		noteHookWorkspace(ctx, capture.Binding.Server)
-		context, available := hookStartContext(ctx, root, capture.Binding, claude.StartupSession(body), capture.Probe, false)
+		context, available := claudeStartContext(ctx, root, store, capture, lifecycle.Transition == core.LaunchTransitionCompacted)
 		app.refreshHookPaneBadge(ctx, root, capture.Binding)
 		rememberClaudeStartupSource(ctx, root, store, body, capture)
 		if !available {
@@ -406,4 +406,29 @@ func selectHookCapture(ctx context.Context, store ports.Store, launch *hookCoord
 		return nil
 	})
 	return capture, selection, remembered, err
+}
+
+// claudeStartContext is native's post-commit context for a committed Claude
+// start (provider_hook_command.rs 1808-1975): it renders the binding as the
+// commit left it and rechecks that state afterwards. A held clear or resume
+// keeps the previous conversation's key, so the context follows the
+// committed binding, not the event's session.
+func claudeStartContext(ctx context.Context, root home.Root, store ports.Store, capture claude.StartupCapture,
+	compacted bool,
+) (string, bool) {
+	var committed *core.Binding
+	if err := store.Read(ctx, func(tx ports.StoreTx) error {
+		var err error
+		committed, err = tx.Bindings().FindByIdentity(capture.Binding.IdentityID)
+		return err
+	}); err != nil || committed == nil || committed.ID != capture.Binding.ID || committed.Session.ProviderSessionID == nil {
+		return "", false
+	}
+	text, ok := hookStartContextTextWithSession(ctx, root, *committed, *committed.Session.ProviderSessionID,
+		capture.Probe, compacted, &committed.Session)
+	if !ok {
+		return "", false
+	}
+	encoded := encodeHookContext(text)
+	return encoded, encoded != ""
 }
