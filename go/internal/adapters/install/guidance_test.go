@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -284,6 +285,72 @@ func TestRefreshGuidanceRefusesUnmarkedAndLinkedPaths(t *testing.T) {
 				}
 			} else if got, err := os.Readlink(check); err != nil || got != before {
 				t.Fatalf("refused link = %q, %v", got, err)
+			}
+		})
+	}
+}
+
+func TestFormerGuidanceObservationPreservesPrivateNamespace(t *testing.T) {
+	for _, scenario := range []string{"missing", "verified", "edited", "occupied successor", "managed successor", "relocated"} {
+		t.Run(scenario, func(t *testing.T) {
+			world, err := filepath.EvalSymlinks(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			root := home.Root{Dir: filepath.Join(world, ".config", "tmt")}
+			dir := filepath.Join(world, "skills")
+			former, main := filepath.Join(dir, skills.FormerMain), filepath.Join(dir, "tmt")
+			assetRoot := filepath.Join(root.Dir, "skill-assets")
+			must := func(err error) {
+				t.Helper()
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			must(os.MkdirAll(dir, 0700))
+			must(os.MkdirAll(root.Dir, 0700))
+			must(os.WriteFile(filepath.Join(root.Dir, intentName), fmt.Appendf(nil, `{"version":1,"targets":[%q]}`, former), 0600))
+			old := []byte("verified former guidance")
+			source := filepath.Join(assetRoot, fmt.Sprintf("%x", sha256.Sum256(old)), skills.FormerMain)
+			want := formerGuidanceObservation{}
+			wantConflict := ""
+			if scenario != "missing" {
+				must(os.MkdirAll(source, 0700))
+				if scenario == "edited" {
+					old = []byte("local edits")
+					wantConflict = former
+				}
+				must(os.WriteFile(filepath.Join(source, "SKILL.md"), old, 0600))
+				if scenario == "relocated" {
+					source = filepath.Join(world, ".config", "tmux-team", "skill-assets", filepath.Base(filepath.Dir(source)), skills.FormerMain)
+				}
+				must(os.Symlink(source, former))
+				want.link = source
+			}
+			if scenario == "occupied successor" {
+				must(os.Mkdir(main, 0700))
+				must(os.WriteFile(filepath.Join(main, "SKILL.md"), []byte("user owned"), 0600))
+				wantConflict = main
+			}
+			if scenario == "managed successor" {
+				generation, err := skills.Install(root)
+				must(err)
+				want.prior = filepath.Join(generation, "tmt")
+				must(os.Symlink(want.prior, main))
+			}
+			if wantConflict != "" {
+				want = formerGuidanceObservation{}
+			}
+			before := snapshotNativeInspection(t, world)
+			pinned, err := os.OpenRoot(dir)
+			must(err)
+			defer pinned.Close()
+			got, conflict, err := observeFormerGuidance(pinned, root, dir, assetRoot, "tmt")
+			if err != nil || conflict != wantConflict || got != want {
+				t.Fatalf("observation=%+v conflict=%q error=%v, want %+v %q", got, conflict, err, want, wantConflict)
+			}
+			if after := snapshotNativeInspection(t, world); !reflect.DeepEqual(before, after) {
+				t.Fatal("observation changed the private namespace")
 			}
 		})
 	}
