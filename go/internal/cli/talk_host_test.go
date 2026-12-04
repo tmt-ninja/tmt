@@ -156,8 +156,10 @@ esac
 // CLI-14 slice 3: talk to a target in an approved external host's syntax
 // resolves it like channel (native talk_command/preparation.rs -> target.rs
 // resolve, pane branch). The bound pane takes the member's Inbox route and
-// one prompt through the driver; an unknown target is no pane. Go and native
-// run against the same fixture driver, with sleepers and no tmux.
+// one prompt through the driver; an unknown target is no pane. A pane with no
+// binding takes the Pane route (native refresh, then Host::send input_at:
+// paste, then Enter alone), and a paste the driver refuses sends nothing. Go
+// and native run against the same fixture driver, with sleepers and no tmux.
 func TestTalkToExternalHostTargetMatchesNative(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
 	defer cancel()
@@ -180,7 +182,7 @@ func TestTalkToExternalHostTargetMatchesNative(t *testing.T) {
 		})
 		return observed
 	}
-	server, pane := sleeper(), sleeper()
+	server, pane, open, refusing := sleeper(), sleeper(), sleeper(), sleeper()
 	const (
 		identityID = "9cb70dcb-d0ec-45aa-af4c-333177c98942"
 		bindingID  = "c094d147-ccf4-40df-b8b6-32a0d28a9ab0"
@@ -201,16 +203,25 @@ server) printf '%%s\n' '{"ok":{"server":{"socket":"%s","pid":%d,"startTime":"dri
 resolve-target)
   case "$request" in
   *'"fx1"'*) printf '%%s\n' '{"ok":{"paneId":"fixture_1"}}' ;;
+  *'"fx2"'*) printf '%%s\n' '{"ok":{"paneId":"fixture_2"}}' ;;
+  *'"fx3"'*) printf '%%s\n' '{"ok":{"paneId":"fixture_3"}}' ;;
   *) printf '%%s\n' '{"error":{"code":"not_found","message":"no such pane"}}' ;;
   esac ;;
 snapshot)
   case "$request" in
-  *'"panes":["fixture_1"]'*|*'"panes":null'*|*'"socket"'*) printf '%%s\n' '{"ok":{"panes":[{"id":"%s","target":"fx1","cwd":null,"command":"claude","panePid":%d,"suggestedName":null,"marker":%s}]}}' ;;
+  *'"panes":["fixture_2"]'*) printf '%%s\n' '{"ok":{"panes":[{"id":"fixture_2","target":"fx2","cwd":null,"command":"claude","panePid":%d,"suggestedName":null,"marker":null}]}}' ;;
+  *'"panes":["fixture_3"]'*) printf '%%s\n' '{"ok":{"panes":[{"id":"fixture_3","target":"fx3","cwd":null,"command":"claude","panePid":%d,"suggestedName":null,"marker":null}]}}' ;;
+  *) printf '%%s\n' '{"ok":{"panes":[{"id":"%s","target":"fx1","cwd":null,"command":"claude","panePid":%d,"suggestedName":null,"marker":%s}]}}' ;;
   esac ;;
-prompt|input) printf '%%s %%s\n' "$3" "$request" >> "$FIXTURE_TRACE"; printf '%%s\n' '{"ok":{}}' ;;
+prompt|input)
+  printf '%%s %%s\n' "$3" "$request" >> "$FIXTURE_TRACE"
+  case "$request" in
+  *'"paneId":"fixture_3"'*) printf '%%s\n' '{"error":{"code":"unsupported","message":"fixture refuses input"}}' ;;
+  *) printf '%%s\n' '{"ok":{}}' ;;
+  esac ;;
 *) exit 93 ;;
 esac
-`, socket, server.PID, paneID, pane.PID, marker)
+`, socket, server.PID, open.PID, refusing.PID, paneID, pane.PID, marker)
 	if err := os.WriteFile(driver, []byte(script), 0700); err != nil {
 		t.Fatal(err)
 	}
@@ -281,12 +292,44 @@ esac
 			row += " raw=" + out
 		}
 		_, missing := run("talk", "fx9", "no pane", "--detach", "--identity", "Sender", "--json")
-		results[tc.flavor] = row + "\nfx9: " + missing
+		row += "\nfx9: " + missing
+		// The unbound pane takes the Pane route: paste, then Enter alone.
+		report, out = run("talk", "fx2", "unbound pane talk", "--detach", "--identity", "Sender", "--json")
+		id, _ = report["requestId"].(string)
+		written, _ = os.ReadFile(trace)
+		var inputs []string
+		for _, line := range strings.Split(strings.TrimSpace(string(written)), "\n") {
+			if !strings.Contains(line, `"paneId":"fixture_2"`) {
+				continue
+			}
+			switch {
+			case strings.HasPrefix(line, "input ") && strings.Contains(line, `"enter":false`) && id != "" &&
+				strings.Contains(line, id) && strings.Contains(line, "unbound pane talk"):
+				inputs = append(inputs, "paste")
+			case strings.HasPrefix(line, "input ") && strings.Contains(line, `"text":""`) && strings.Contains(line, `"enter":true`):
+				inputs = append(inputs, "enter")
+			default:
+				inputs = append(inputs, "other")
+			}
+		}
+		row += fmt.Sprintf("\nfx2: status=%v pane=%v inputs=%v", report["status"], report["pane"], inputs)
+		if !strings.HasPrefix(id, "req_") {
+			row += " raw=" + out
+		}
+		// A refused paste sent nothing.
+		report, out = run("talk", "fx3", "refused pane talk", "--detach", "--identity", "Sender", "--json")
+		failure, _ := report["error"].(map[string]any)
+		request, _ := failure["request"].(map[string]any)
+		row += fmt.Sprintf("\nfx3: %s code=%v message=%v delivery=%v", strings.Fields(out)[0], failure["code"], failure["message"],
+			request["deliveryState"])
+		results[tc.flavor] = row
 		t.Logf("%s\n%s", tc.flavor, results[tc.flavor])
 	}
 	want := `fx9: status=3 {"error":{"code":"PANE_NOT_FOUND","message":"Pane target 'fx9' was not found."`
 	if got := results["go"]; !strings.HasPrefix(got, "fx1: status=sent pane="+paneID+" ") ||
-		!strings.Contains(got, " prompts=1 of 1 writes") || !strings.Contains(got, want) {
+		!strings.Contains(got, " prompts=1 of 1 writes") || !strings.Contains(got, want) ||
+		!strings.Contains(got, "fx2: status=sent pane=fixture_2 inputs=[paste enter]") ||
+		!strings.Contains(got, "fx3: status=1 code=DELIVERY_PREPARATION_FAILED") {
 		t.Fatalf("Go talk to an external target:\n%s", got)
 	}
 	if native, ok := results["native"]; ok && native != results["go"] {

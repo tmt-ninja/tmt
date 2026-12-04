@@ -71,8 +71,37 @@ func DeliverExternal(ctx context.Context, root home.Root, runner ports.Process, 
 	if !driver.supports(driverprotocol.OpInput) {
 		return ports.DeliveryNotStarted, ErrDriverUnavailable
 	}
-	request := driverprotocol.InputRequest{Socket: binding.Server.Socket, PaneID: binding.PaneID, Text: text}
-	if err := driver.deliver(ctx, driverprotocol.OpInput, request); err != nil {
+	return driver.inputStaged(ctx, binding.Server.Socket, binding.PaneID, text, beforeSubmit, func() error {
+		return driver.verifyDelivery(ctx, root, identity, binding)
+	})
+}
+
+// InputExternalPane is native Host::send on an external host for a Pane
+// route (host/external/session.rs send -> input_at): the pane was refreshed
+// before preparation, so no marker or identity is verified here. A driver
+// that is not approved or offers no input sends nothing.
+func InputExternalPane(ctx context.Context, root home.Root, runner ports.Process, server core.ServerEvidence, paneID string,
+	text string, beforeSubmit time.Duration,
+) (ports.DeliveryOutcome, error) {
+	driver, _, err := externalDriverFor(ctx, root, runner, server.Host)
+	if err != nil {
+		return ports.DeliveryNotStarted, err
+	}
+	if driver == nil || !driver.supports(driverprotocol.OpInput) || !driver.grammar.IsPaneID(paneID) {
+		return ports.DeliveryNotStarted, ErrDriverUnavailable
+	}
+	return driver.inputStaged(ctx, server.Socket, paneID, text, beforeSubmit, nil)
+}
+
+// inputStaged is native input_at: paste without Enter, wait, then Enter
+// alone. A paste refused as unsupported, not_found or bad_request, or one
+// that never ran, sent nothing; any failure after a possible paste is
+// uncertain. beforeEnter, when set, re-verifies the recipient first.
+func (d *externalDriver) inputStaged(ctx context.Context, socket, paneID, text string, beforeSubmit time.Duration,
+	beforeEnter func() error,
+) (ports.DeliveryOutcome, error) {
+	request := driverprotocol.InputRequest{Socket: socket, PaneID: paneID, Text: text}
+	if err := d.deliver(ctx, driverprotocol.OpInput, request); err != nil {
 		if driverInputDidNotStart(err) {
 			return ports.DeliveryNotStarted, err
 		}
@@ -88,11 +117,13 @@ func DeliverExternal(ctx context.Context, root home.Root, runner ports.Process, 
 	if err := delivery.WaitBeforeSubmit(ctx, beforeSubmit); err != nil {
 		return ports.DeliveryUncertain, err
 	}
-	if err := driver.verifyDelivery(ctx, root, identity, binding); err != nil {
-		return ports.DeliveryUncertain, err
+	if beforeEnter != nil {
+		if err := beforeEnter(); err != nil {
+			return ports.DeliveryUncertain, err
+		}
 	}
 	request.Text, request.Enter = "", true
-	if err := driver.deliver(ctx, driverprotocol.OpInput, request); err != nil {
+	if err := d.deliver(ctx, driverprotocol.OpInput, request); err != nil {
 		return ports.DeliveryUncertain, err
 	}
 	return ports.DeliveryDelivered, nil

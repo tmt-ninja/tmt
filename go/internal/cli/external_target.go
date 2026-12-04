@@ -121,3 +121,28 @@ func reconcileTargetEntry(ctx context.Context, store ports.Store, observed bindi
 	})
 	return reconciled, err
 }
+
+// refreshExternalTargetPane is native target.rs refresh for a pane without an
+// active binding: one scoped snapshot of that pane on the resolved server.
+// The pane must still be there with the same server process, and the result
+// fences the Pane route's input (native Host::send, external input_at).
+func refreshExternalTargetPane(ctx context.Context, root home.Root, presence externalTargetPresence) (directTalkPane, *output.Failure) {
+	server := presence.server
+	seen, err := host.DiscoverExternal(ctx, root, process.Runner{}, server.Host, server.Socket, presence.pane.ID)
+	if err != nil {
+		return directTalkPane{}, externalEndpointFailure(err, &server)
+	}
+	if seen.Source != "ok" || seen.Truncated || seen.Socket != server.Socket ||
+		seen.Server.PID != server.PID || seen.Server.StartIdentity != server.StartTime {
+		return directTalkPane{}, checkEndpointFailure()
+	}
+	if len(seen.Candidates) != 1 || seen.Candidates[0].ID != presence.pane.ID {
+		return directTalkPane{}, bindingFailure("PANE_NOT_FOUND", "Recipient pane disappeared before request preparation.", 3)
+	}
+	var pane directTalkPane
+	pane.snapshot.Pane = ports.PaneRef{Server: server.Socket, PaneID: presence.pane.ID}
+	pane.snapshot.Server = server
+	pane.snapshot.ServerProcess = seen.Server
+	pane.snapshot.Process = seen.Candidates[0].Process
+	return pane, nil
+}

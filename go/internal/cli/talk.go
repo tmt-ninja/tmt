@@ -314,9 +314,12 @@ func (app application) talk(ctx context.Context, plan talkPlan) output.Report {
 			return failure
 		}
 		if presence.active.binding == nil {
-			// NOT PORTED (CLI-14 slice 3b): native target.rs refresh and the
-			// Pane route's input on an external host.
-			return bindingFailure("NOT_PORTED", fmt.Sprintf("Talk to an unbound %s pane is not yet ported.", name), 2)
+			// No active binding: native target.rs refresh re-snapshots the
+			// pane for the Pane route.
+			pane, failure = refreshExternalTargetPane(ctx, plan.root, presence)
+			if failure != nil {
+				return failure
+			}
 		}
 		recipient, binding = presence.active.identity, presence.active.binding
 	} else if directPane {

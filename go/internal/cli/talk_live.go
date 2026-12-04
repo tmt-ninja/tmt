@@ -440,6 +440,9 @@ func (app application) sendTalkFrame(ctx context.Context, plan talkPlan, target 
 	if target.Binding == nil && target.Unbound != nil && target.Unbound.Server.Host == "pty" {
 		return app.sendPTYPaneFrame(ctx, plan, target, report, frame, deadline)
 	}
+	if target.Binding == nil && target.Unbound != nil && target.Unbound.Server.Host != "tmux" {
+		return app.sendExternalPaneFrame(ctx, plan, target, report, frame, deadline)
+	}
 	sendCtx, stop := context.WithTimeout(context.WithoutCancel(ctx), 8*time.Second)
 	if plan.piRequest != nil {
 		// A reserved Pi window requires the channel and never pastes
@@ -646,6 +649,30 @@ func hostTalkRefusal(report *talkReport, identity core.Identity, binding core.Bi
 	}
 	failure.Suggestion = retry + failure.Suggestion
 	return failure
+}
+
+// sendExternalPaneFrame is native's Pane route on an external host: input
+// into the pane refreshed before preparation (Host::send, external input_at),
+// with the same failure shape as the built-in Pane route.
+func (app application) sendExternalPaneFrame(ctx context.Context, plan talkPlan, target delivery.PasteTarget,
+	report *talkReport, frame string, deadline time.Time,
+) (ports.DeliveryOutcome, *output.Failure) {
+	if failure := talkObserverState(ctx, plan, *report, deadline); failure != nil {
+		return ports.DeliveryNotStarted, failure
+	}
+	sendCtx, stop := context.WithTimeout(context.WithoutCancel(ctx), 8*time.Second+plan.pasteDelay)
+	defer stop()
+	delivered, err := host.InputExternalPane(sendCtx, plan.root, process.Runner{}, target.Unbound.Server, target.Pane.PaneID,
+		delivery.PaneInputText(frame), plan.pasteDelay)
+	if delivered == ports.DeliveryDelivered && err != nil {
+		delivered = ports.DeliveryUncertain
+	}
+	if delivered != ports.DeliveryNotStarted {
+		return delivered, nil
+	}
+	failure := report.observerFailure("DELIVERY_PREPARATION_FAILED", "No message was delivered live.", 1)
+	failure.Request.DeliveryState = "not_delivered"
+	return delivered, failure
 }
 
 // sendPTYPaneFrame is native's Pane route on the built-in host: raw input
