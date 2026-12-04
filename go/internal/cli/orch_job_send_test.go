@@ -241,7 +241,12 @@ exec "$1/$3" run --save Worker "$1/codex"`
 	// Native job execution wakes the owner with dispatch::wake_direct, the
 	// same one-shot wake as a direct request: a short request arrives whole
 	// with its reply command. The fake Codex answers that frame once and
-	// exits, so the delivery is proved by its reply.
+	// exits, so the delivery is proved by its reply. This replaced Go's
+	// one-line advisory notice, which native never sends; the checks that
+	// belonged to that notice went with it: counting the notice on the
+	// screen (the pane now closes after the reply) and the request staying
+	// queued with unacknowledged attention and no capture (the owner now
+	// answers it).
 	waitForPrivateFake(t, ctx, func() (bool, error) {
 		var answered bool
 		err := db.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM request_responses WHERE request_id=?)", requestID).Scan(&answered)
