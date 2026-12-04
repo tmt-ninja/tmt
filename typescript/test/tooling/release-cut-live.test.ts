@@ -995,6 +995,18 @@ describe('live release cut lifecycle', () => {
     }
   );
 
+  it('exits without drafting when a deferred live cut finds main unchanged', async () => {
+    const f = fixture();
+    vi.mocked(f.client.main).mockReturnValue(f.previous);
+    f.state.cut = f.previous;
+    const result = await runReleaseCuts({ ...f, live: true });
+    expect(result.cut).toBe(f.previous);
+    expect(result.actions.map(({ status }) => status)).toEqual(['already-cut', 'already-cut']);
+    expect(cutExitCode(result)).toBe(0);
+    expect(f.client.draft).not.toHaveBeenCalled();
+    expect(f.client.dispatch).not.toHaveBeenCalled();
+  });
+
   it('captures one snapshot for every row and retains exact post-create verification', async () => {
     const f = fixture(true);
     const captured = structuredClone(f.state);
