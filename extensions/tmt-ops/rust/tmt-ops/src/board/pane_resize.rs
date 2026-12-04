@@ -285,8 +285,10 @@ impl State {
             let area = boundary.hit.intersection(buffer.area);
             for y in area.y..area.bottom() {
                 for x in area.x..area.right() {
-                    if matches!(buffer[(x, y)].symbol(), "│" | "─" | "┬" | "━" | "▸" | ">")
-                    {
+                    if matches!(
+                        buffer[(x, y)].symbol(),
+                        "│" | "─" | "┬" | "┤" | "├" | "┼" | "━" | "▸" | ">"
+                    ) {
                         buffer[(x, y)].set_style(
                             look.role(Role::Text)
                                 .add_modifier(ratatui::style::Modifier::BOLD),
@@ -307,7 +309,7 @@ impl State {
         let (Some(mut before), Some(mut after)) = (placement.list, placement.conversation) else {
             return placement;
         };
-        if before.y == after.y {
+        if before.x < after.x {
             let total = before.width + after.width;
             let gap = after.x.saturating_sub(before.right());
             let width = self.size(
@@ -349,10 +351,11 @@ impl State {
         let (Some(before), Some(after)) = (placement.list, placement.conversation) else {
             return;
         };
-        let boundary = if before.y == after.y {
+        // Columns: the divider runs the conversation's whole height, beside the Usage band too.
+        let boundary = if before.x < after.x {
             Boundary {
                 id: columns,
-                hit: Rect::new(before.right(), before.y, 1, before.height.min(after.height)),
+                hit: Rect::new(before.right(), after.y, 1, after.height),
                 total: before.width + after.width,
                 before: before.width,
                 min: list_min_columns,

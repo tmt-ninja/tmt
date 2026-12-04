@@ -1067,13 +1067,18 @@ exec ${quote(peer)} ${quote(fixture.executables.cli.executable)} ${quote(scenari
         const rule = screen
           .split('\n')
           .find((line) => line.includes('Squads') && line.includes('Search'));
+        // The conversation's title row is the body's top row, beside the Usage band.
+        const title = screen
+          .split('\n')
+          .find((line) => line.includes('Talk') && line.includes('Measure'));
         return (
           header !== undefined &&
           rule !== undefined &&
+          title !== undefined &&
           /^ +SQUAD \/ AGENT( [↑↓])?[ \t]+STATE[ \t]+HELD[ \t]+ACTIVITY 1h[ \t]+TOK 1h[ \t]*$/.test(
             header.slice(0, 75)
           ) &&
-          /Talk[ \t]+M[ \t]+Measure[ \t]+[─━]{2} Common pool /.test(rule.slice(75)) &&
+          /Talk[ \t]+M[ \t]+Measure[ \t]+[─━]{2} Common pool /.test(title.slice(75)) &&
           /^[ \t]+├ Ben[ \t]+\?[ \t]/m.test(screen) &&
           /^[ \t]+└ worker[ \t]+\?[ \t]/m.test(screen)
         );

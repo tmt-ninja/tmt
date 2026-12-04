@@ -23,6 +23,11 @@ pub(super) struct Layout {
 
 /// The two-column layout starts here; narrower screens stack the areas.
 const TWO_COLUMNS: u16 = 120;
+/// From here the summary band and budgets move into a left column of `BANDS_COLUMN`; narrower
+/// two-column screens keep them across the top.
+const BANDS_IN_COLUMN: u16 = 200;
+/// The left column that holds the bands: they draw exactly as on a 100-column screen.
+const BANDS_COLUMN: u16 = 100;
 /// The context panel's rows (heading included): wide screens show the whole explanation.
 fn context_rows(width: u16) -> u16 {
     if width >= 200 { 5 } else { 4 }
@@ -45,38 +50,70 @@ pub(super) fn layout_for(
     matrix_rows: u16,
 ) -> Layout {
     use orchestration::Section;
-    let [band, budgets, mut body] = digest_dashboard::activity_bands(app, area);
-    let mut layout = Layout {
-        band,
-        budgets,
-        ..Layout::default()
-    };
     let matrix_height = matrix_rows.saturating_add(3);
-    if body.width >= TWO_COLUMNS {
-        let left = (body.width * 2 / 5).max(48).min(body.width / 2);
-        layout.agents = Rect {
-            width: left,
+    let left = |width: u16| (width * 2 / 5).max(48).min(width / 2);
+    let (mut layout, columns) = if area.width >= BANDS_IN_COLUMN {
+        // The left column holds the summary band, the budgets and Agents under them, drawn as a
+        // 100-column screen draws them; the right column and the divider take the whole height.
+        let [band, budgets, agents] = digest_dashboard::activity_bands(
+            app,
+            Rect {
+                width: BANDS_COLUMN,
+                ..area
+            },
+        );
+        let layout = Layout {
+            band,
+            budgets,
+            agents,
+            ..Layout::default()
+        };
+        (layout, area)
+    } else {
+        // Narrower, the summary needs the whole width: the bands top the body.
+        let [band, budgets, body] = digest_dashboard::activity_bands(app, area);
+        let layout = Layout {
+            band,
+            budgets,
+            ..Layout::default()
+        };
+        if body.width < TWO_COLUMNS {
+            return stacked(layout, body, focus);
+        }
+        let agents = Rect {
+            width: left(body.width),
             ..body
         };
-        layout.divider = Rect::new(body.x + left + 1, body.y, 1, body.height);
-        let x = layout.divider.x + 2;
-        let mut right = Rect::new(x, body.y, body.right().saturating_sub(x), body.height);
-        let context = context_rows(body.width);
-        // The deck keeps its heading and two rows, five while it is focused; the matrix scrolls
-        // and shrinks before it does.
-        let deck = if focus == Section::Deck { 6 } else { 3 };
-        let room = right.height.saturating_sub(context + 2 + deck);
-        layout.matrix = take_top(&mut right, matrix_height.min(room.max(2)));
-        take_top(&mut right, 1);
-        // Room the deck does not need for five rows lets the context explain more, up to seven.
-        let spare = right.height.saturating_sub(1 + 6).min(7);
-        layout.context = take_top(&mut right, context.max(spare));
-        take_top(&mut right, 1);
-        layout.deck = right;
-        return layout;
-    }
-    // Stacked: the focused area takes the rest, with the context under it when that still leaves
-    // it room.
+        (Layout { agents, ..layout }, body)
+    };
+    let left = layout.agents.width;
+    layout.divider = Rect::new(columns.x + left + 1, columns.y, 1, columns.height);
+    let x = layout.divider.x + 2;
+    let mut right = Rect::new(
+        x,
+        columns.y,
+        columns.right().saturating_sub(x),
+        columns.height,
+    );
+    let context = context_rows(columns.width);
+    // The deck keeps its heading and two rows, five while it is focused; the matrix scrolls
+    // and shrinks before it does.
+    let deck = if focus == Section::Deck { 6 } else { 3 };
+    let room = right.height.saturating_sub(context + 2 + deck);
+    layout.matrix = take_top(&mut right, matrix_height.min(room.max(2)));
+    take_top(&mut right, 1);
+    // Room the deck does not need for five rows lets the context explain more, up to seven.
+    let spare = right.height.saturating_sub(1 + 6).min(7);
+    layout.context = take_top(&mut right, context.max(spare));
+    take_top(&mut right, 1);
+    layout.deck = right;
+    layout
+}
+
+/// The stacked areas under the bands: the focused area on top with the context under it when
+/// that still leaves it room.
+fn stacked(mut layout: Layout, mut body: Rect, focus: orchestration::Section) -> Layout {
+    use orchestration::Section;
     let focused = match focus {
         Section::Chart | Section::Agents => Section::Agents,
         other => other,
@@ -196,6 +233,14 @@ pub(super) fn keep_focus_drawn(app: &mut App) {
     }
 }
 
+/// The x of the column divider `area` draws, when Activity shows two columns.
+pub(super) fn divider(app: &App, area: Rect) -> Option<u16> {
+    // Only a divider from the body top meets the rule above it.
+    let divider = layout(app, area).divider;
+    (!app.orchestration.matrix.expanded && !divider.is_empty() && divider.y == area.y)
+        .then_some(divider.x)
+}
+
 pub(super) fn usage_area(app: &App, body: Rect) -> Option<Rect> {
     let agents = layout(app, body).agents;
     (!app.orchestration.matrix.expanded && !agents.is_empty()).then_some(agents)
@@ -211,12 +256,6 @@ pub(super) fn render(frame: &mut Frame, app: &App, area: Rect) {
     let layout = layout(app, area);
     app.orchestration.invalidate();
     digest_dashboard::paint_activity_summary(frame, app, &layout);
-    app.conversation.borrow_mut().area = Rect::new(
-        area.x,
-        layout.agents.y,
-        area.width,
-        area.bottom().saturating_sub(layout.agents.y),
-    );
     digest_dashboard::paint_activity_agents(frame, app, layout.agents);
     paint_divider(frame, app, layout.divider);
     orchestration::route_matrix::paint(frame, app, layout.matrix, area.width < 100);
@@ -418,7 +457,14 @@ mod tests {
             for focus in Section::ORDER {
                 let area = Rect::new(0, 2, width, 40);
                 let layout = layout_for(&app, area, focus, 3);
-                let areas = [layout.agents, layout.matrix, layout.context, layout.deck];
+                let areas = [
+                    layout.band,
+                    layout.budgets,
+                    layout.agents,
+                    layout.matrix,
+                    layout.context,
+                    layout.deck,
+                ];
                 for (i, first) in areas.iter().enumerate() {
                     assert_eq!(first.intersection(area), *first, "{width} {focus:?}");
                     for second in &areas[i + 1..] {
@@ -430,7 +476,26 @@ mod tests {
                 }
                 if width >= 120 {
                     assert!(layout.matrix.x > layout.agents.right(), "{width}");
-                    assert_eq!(layout.matrix.y, layout.agents.y, "matrix sits top right");
+                    assert_eq!(layout.divider.y, layout.matrix.y, "{width}");
+                    assert_eq!(layout.divider.bottom(), area.bottom(), "{width}");
+                    assert!(layout.band.height > 0, "{width}");
+                    assert_eq!(layout.band.y, area.y, "{width}");
+                    assert_eq!(layout.agents.y, layout.budgets.bottom(), "{width}");
+                    assert_eq!(layout.agents.bottom(), area.bottom(), "{width}");
+                    if width >= BANDS_IN_COLUMN {
+                        // The band and budgets top the left column; the right column and the
+                        // divider take the whole height.
+                        assert_eq!(layout.matrix.y, area.y, "{width}: matrix sits top right");
+                        for left in [layout.band, layout.budgets, layout.agents] {
+                            assert_eq!(left.x, area.x, "{width}");
+                            assert_eq!(left.width, BANDS_COLUMN, "{width}");
+                            assert!(left.right() < layout.divider.x, "{width}");
+                        }
+                    } else {
+                        // The summary keeps the whole width over both columns.
+                        assert_eq!(layout.band.width, width, "{width}");
+                        assert_eq!(layout.matrix.y, layout.agents.y, "{width}");
+                    }
                     assert!(layout.matrix.bottom() <= layout.context.y);
                     assert!(layout.context.bottom() <= layout.deck.y);
                     assert!(layout.context.height >= context_rows(width), "{width}");
