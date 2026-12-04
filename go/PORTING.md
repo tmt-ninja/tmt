@@ -2727,7 +2727,16 @@ remove or keep (lead final gap review).
     then identityId and directory, then four fields swap_removed under
     preserve_order: terminalId, socket, pane, directory, identityId),
     terminal.close (terminalId, closed) and terminal.run (identityId,
-    terminalId, submitted; its live row is slice 3).
+    terminalId, submitted). Slice 3
+    (`TestAPIMemberTerminalCommandsMatchNativeBytes`, the same world, what
+    one `tmt api` envelope reaches): terminal.run in the member's open
+    terminal once its shell is idle and for an unknown terminal,
+    terminal.command.target, terminal.command.run and keep without a framed
+    session, terminal.saved.* misses, terminal.resume and terminal.relaunch
+    on a tmux member. Still open: terminal.command.run and keep on a framed
+    session (`tmt api --session`), saved terminals that exist (move,
+    openShell, remove), a built-in member's resume and relaunch, shell.run,
+    identity.stop and skills.install/remove.
   `identity.remove` follows native verified_stop remove_by_id: the active
   marker clears through the binding's own host (tmux and built-in members in
   the shared writer, an external driver right after the retire), then

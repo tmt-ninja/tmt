@@ -198,3 +198,95 @@ func TestAPIMemberTerminalsMatchNativeBytes(t *testing.T) {
 		}
 	}
 }
+
+// TestAPIMemberTerminalCommandsMatchNativeBytes is CLI-30 batch 2, slice 3,
+// for what one `tmt api` envelope reaches: terminal.run in a member's open
+// terminal (after its shell is idle), terminal.command.target, the framed
+// session terminal.command.run and keep require, terminal.saved.* misses,
+// and terminal.resume and terminal.relaunch on a tmux member. Only ids, the
+// state root, process tokens and times are normalized.
+func TestAPIMemberTerminalCommandsMatchNativeBytes(t *testing.T) {
+	unknown := randomUUID(t)
+	clock := regexp.MustCompile(`("[a-zA-Z]*(Ms|At)"):\d+`)
+	incarnation := regexp.MustCompile(`"paneIncarnation":"[^"]*"`)
+	bindingID := regexp.MustCompile(`"bindingId":"[^"]*"`)
+	answers := map[string][]string{}
+	forEachLiveAPIRuntime(t, func(t *testing.T, w *liveAPIWorld) {
+		t.Cleanup(w.closeAll)
+		var terminals []string
+		normalize := func(text string) string {
+			for _, id := range liveTerminalID.FindAllString(text, -1) {
+				if !slices.Contains(terminals, id) {
+					terminals = append(terminals, id)
+				}
+			}
+			for i, id := range terminals {
+				text = strings.ReplaceAll(text, id, fmt.Sprintf("<terminal-%d>", i+1))
+			}
+			text = strings.NewReplacer(w.root, "<root>", w.sandbox, "<sandbox>", w.memberID, "<member>",
+				unknown, "<id>").Replace(text)
+			text = incarnation.ReplaceAllString(text, `"paneIncarnation":"<incarnation>"`)
+			text = bindingID.ReplaceAllString(text, `"bindingId":"<binding>"`)
+			return clock.ReplaceAllString(text, `$1:0`)
+		}
+		var got []string
+		record := func(operation, input string, status int, answer string) {
+			got = append(got, fmt.Sprintf("%s %s -> %d %s", operation, normalize(input), status, normalize(answer)))
+		}
+		call := func(operation, input string) string {
+			status, answer := w.api(operation, input)
+			record(operation, input, status, answer)
+			return answer
+		}
+		member := `{"identityId":"` + w.memberID + `"}`
+		opened := call("terminal.open", member)
+		terminal := liveTerminalID.FindString(opened)
+		if terminal == "" {
+			t.Fatalf("%s terminal.open answered no terminal: %s", w.rt.name, opened)
+		}
+		// The terminal's shell becomes idle once it has started; a run
+		// before that is TERMINAL_BUSY. Only the settled answer is paired.
+		run := `{"identityId":"` + w.memberID + `","terminalId":"` + terminal + `","command":"true"}`
+		deadline := time.Now().Add(10 * time.Second)
+		for {
+			status, answer := w.api("terminal.run", run)
+			if !strings.Contains(answer, `"TERMINAL_BUSY"`) || time.Now().After(deadline) {
+				record("terminal.run", run, status, answer)
+				break
+			}
+			time.Sleep(50 * time.Millisecond)
+		}
+		call("terminal.run", `{"identityId":"`+w.memberID+`","terminalId":"term_`+strings.Repeat("0", 32)+`","command":"true"}`)
+		target := call("terminal.command.target", member)
+		var observed struct {
+			Cwd, BindingID, PaneIncarnation string
+		}
+		_ = json.Unmarshal([]byte(strings.SplitN(target, "|", 2)[0]), &observed)
+		memberTarget, _ := json.Marshal(map[string]any{"command": "true", "target": map[string]any{"kind": "member",
+			"identityId": w.memberID, "cwd": observed.Cwd, "bindingId": observed.BindingID,
+			"paneIncarnation": observed.PaneIncarnation}})
+		call("terminal.command.run", string(memberTarget))
+		call("terminal.command.keep", `{"runId":"`+unknown+`"}`)
+		call("terminal.saved.list", `{}`)
+		call("terminal.saved.get", `{"terminalId":"`+unknown+`"}`)
+		call("terminal.saved.move", `{"terminalId":"`+unknown+`","expectedRevision":1,"placement":{"kind":"local"}}`)
+		call("terminal.saved.openShell", `{"terminalId":"`+unknown+`","expectedRevision":1}`)
+		call("terminal.saved.remove", `{"terminalId":"`+unknown+`","expectedRevision":1}`)
+		call("terminal.resume", member)
+		call("terminal.relaunch", `{"identityId":"`+w.memberID+`","kind":"shell"}`)
+		call("terminal.close", `{"terminalId":"`+terminal+`","force":true}`)
+		answers[w.rt.name] = got
+	})
+	for _, line := range answers["go"] {
+		t.Logf("go: %s", line)
+	}
+	native, ok := answers["native"]
+	if !ok {
+		return
+	}
+	for i, goAnswer := range answers["go"] {
+		if goAnswer != native[i] {
+			t.Errorf("live terminal command answer differs\n    go: %s\nnative: %s", goAnswer, native[i])
+		}
+	}
+}
