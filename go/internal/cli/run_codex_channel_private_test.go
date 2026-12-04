@@ -23,12 +23,34 @@ import (
 )
 
 func TestFreshCodexOptInGetsOneDurableChannelReply(t *testing.T) {
-	t.Run("talk", func(t *testing.T) { verifyPrivateCodexChannelReply(t, false) })
-	t.Run("send-now", func(t *testing.T) { verifyPrivateCodexChannelReply(t, true) })
+	t.Run("talk", func(t *testing.T) { verifyPrivateCodexChannelReply(t, codexChannelCase{}) })
+	t.Run("send-now", func(t *testing.T) { verifyPrivateCodexChannelReply(t, codexChannelCase{sendNow: true}) })
 }
 
-func verifyPrivateCodexChannelReply(t *testing.T, sendNow bool) {
+// CLI-23: fresh opt-in `run --channel` through the npm Codex launcher, laid
+// out like native pty_host/codex_launcher.rs (package.json, bin/codex.js,
+// a bin/codex symlink) with a node-named fake in place of Node.js, so the
+// qualified foreground is the provider the launcher spawned. Both runtimes
+// must enroll, deliver one receipt frame, retain the durable reply and
+// withdraw the exact lease on Ctrl-C.
+func TestNpmCodexOptInChannelMatchesNative(t *testing.T) {
+	t.Run("go", func(t *testing.T) { verifyPrivateCodexChannelReply(t, codexChannelCase{npm: true}) })
+	if native := os.Getenv("TMT_GO_PARITY_NATIVE"); flavor.NativeCompatible && native != "" {
+		t.Run("native", func(t *testing.T) { verifyPrivateCodexChannelReply(t, codexChannelCase{npm: true, native: native}) })
+	}
+}
+
+// codexChannelCase selects the launch: sendNow delivers with send-now, npm
+// launches through the private npm layout, and native names the native
+// runtime instead of the private Go build.
+type codexChannelCase struct {
+	sendNow, npm bool
+	native       string
+}
+
+func verifyPrivateCodexChannelReply(t *testing.T, c codexChannelCase) {
 	t.Helper()
+	sendNow := c.sendNow
 	world := t.TempDir()
 	bin := filepath.Join(world, "bin")
 	caseHome := filepath.Join(world, "home")
@@ -40,12 +62,30 @@ func verifyPrivateCodexChannelReply(t *testing.T, sendNow bool) {
 	ctx, cancel := context.WithTimeout(t.Context(), 40*time.Second)
 	defer cancel()
 	executable, fake := filepath.Join(bin, flavor.Binary), filepath.Join(bin, "codex")
-	buildPrivateFixture(t, ctx, executable, "../../cmd/tmt-go")
+	if c.native != "" {
+		executable = c.native
+	} else {
+		buildPrivateFixture(t, ctx, executable, "../../cmd/tmt-go")
+	}
 	implementation := filepath.Join(bin, "codex-channel-fixture")
+	if c.npm {
+		// Native observes the launcher's direct child by the name codex
+		// (evidence.rs observe_direct_main_child), as codex_launcher.rs's
+		// native/codex (here provider/codex, apart from the TMT_HOME decoy).
+		implementation = filepath.Join(world, "provider", "codex")
+		if err := os.Mkdir(filepath.Dir(implementation), 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
 	buildPrivateFixture(t, ctx, implementation, "../../test/fixtures/fakeprovider")
-	wrapper := "#!/bin/sh\nexec " + core.CommandWord(implementation) + " \"$@\"\n"
-	if err := os.WriteFile(fake, []byte(wrapper), 0700); err != nil {
-		t.Fatal(err)
+	var launcherEnv []string
+	if c.npm {
+		launcherEnv = privateNpmCodexLayout(t, ctx, world, bin, implementation, executable)
+	} else {
+		wrapper := "#!/bin/sh\nexec " + core.CommandWord(implementation) + " \"$@\"\n"
+		if err := os.WriteFile(fake, []byte(wrapper), 0700); err != nil {
+			t.Fatal(err)
+		}
 	}
 
 	t.Setenv("HOME", caseHome)
@@ -67,6 +107,10 @@ func verifyPrivateCodexChannelReply(t *testing.T, sendNow bool) {
 	}
 	root := storagetest.Seed(t, filepath.Join(world, "state"))
 	t.Setenv(flavor.EnvHome, root.Dir)
+	if c.native != "" {
+		t.Setenv("TMT_HOME", root.Dir)
+		launcherEnv = append(launcherEnv, "TMT_HOME="+root.Dir)
+	}
 	if err := os.WriteFile(root.Config, []byte(`{"experimental":{"channel":true}}`), 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -85,8 +129,8 @@ done
 printf '%s\n' "$?" > "$1/run-exit.tmp" && /bin/mv "$1/run-exit.tmp" "$1/run-exit"
 IFS= read -r keep
 `, "fixture", world, executable, fake},
-			Env: clitest.RequireEnvironment(t, append(tmuxtest.GuardEnv(), flavor.EnvHome+"="+root.Dir, "HOME="+caseHome, "CODEX_HOME="+filepath.Join(world, "codex-home"),
-				"CLAUDE_CONFIG_DIR="+filepath.Join(world, "claude"), "GEMINI_CLI_HOME="+filepath.Join(world, "gemini"), "TMT_GO_CODEX_FIXTURE="+world))}})
+			Env: clitest.RequireEnvironment(t, append(append(tmuxtest.GuardEnv(), flavor.EnvHome+"="+root.Dir, "HOME="+caseHome, "CODEX_HOME="+filepath.Join(world, "codex-home"),
+				"CLAUDE_CONFIG_DIR="+filepath.Join(world, "claude"), "GEMINI_CLI_HOME="+filepath.Join(world, "gemini"), "TMT_GO_CODEX_FIXTURE="+world), launcherEnv...))}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -217,4 +261,30 @@ IFS= read -r keep
 	}); err != nil {
 		t.Fatal(err)
 	}
+}
+
+// privateNpmCodexLayout lays out the npm @openai/codex package of native
+// codex_launcher.rs in the private world: bin/codex links to the package's
+// bin/codex.js, whose `#!/usr/bin/env node` finds the node-named fake on
+// PATH, which spawns the private provider. It returns the launch
+// environment the fakes need.
+func privateNpmCodexLayout(t *testing.T, ctx context.Context, world, bin, implementation, executable string) []string {
+	t.Helper()
+	buildPrivateFixture(t, ctx, filepath.Join(bin, "node"), "../../test/fixtures/fakenode")
+	pkg := filepath.Join(world, "node_modules", "@openai", "codex")
+	if err := os.MkdirAll(filepath.Join(pkg, "bin"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(pkg, "package.json"),
+		[]byte(`{"name":"@openai/codex","bin":{"codex":"bin/codex.js"}}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	script := filepath.Join(pkg, "bin", "codex.js")
+	if err := os.WriteFile(script, []byte("#!/usr/bin/env node\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(script, filepath.Join(bin, "codex")); err != nil {
+		t.Fatal(err)
+	}
+	return []string{"TMT_GO_FAKE_NODE_TARGET=" + implementation, "TMT_EXECUTABLE=" + executable}
 }
