@@ -127,7 +127,7 @@ func TestInstallProviderMatrixMatchesNative(t *testing.T) {
 // installMatrixTree lists every provider-side path in the world with its
 // mode, a digest of its bytes or its link target. The data root ("state")
 // holds runtime-private store files and is left out.
-func installMatrixTree(t *testing.T, world string) string {
+func installMatrixTree(t *testing.T, world string, masks ...string) string {
 	t.Helper()
 	var lines []string
 	err := filepath.WalkDir(world, func(path string, entry fs.DirEntry, err error) error {
@@ -155,7 +155,8 @@ func installMatrixTree(t *testing.T, world string) string {
 			if err != nil {
 				return err
 			}
-			line += fmt.Sprintf(" %x", sha256.Sum256(bytes.ReplaceAll(body, []byte(world), []byte("<world>"))))
+			text := strings.NewReplacer(append([]string{world, "<world>"}, masks...)...).Replace(string(body))
+			line += fmt.Sprintf(" %x", sha256.Sum256([]byte(text)))
 		}
 		lines = append(lines, line)
 		return nil

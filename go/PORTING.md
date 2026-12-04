@@ -3099,19 +3099,20 @@ remove or keep (lead final gap review).
 - [ ] `CLI-39` Compose `uninstall` with go-4.
   Uninstall plans and removes the prefix's commands and files, the
   --purge data, TMT's Pi extension (a marked directory, rechecked after it
-  is set aside; anything else at its path is kept), and (native
+  is set aside; anything else at its path is kept), the managed Herdr back
+  key block (every other byte kept), and (native
   skill_installation::uninstall) the installed skill links proven TMT's by
   install's retirement proof, keeping retired bundle names and unproven
   recorded targets. Native pairs: the empty
   prefix in JSON (`TestUninstallEmptyPrivatePrefixMatchesMainJSON`) and
   installed guidance in human and JSON form
   (`TestUninstallInstalledGuidanceMatchesNative`: without --yes, --yes,
-  its repeat, --purge --yes, with TMT's Pi extension in the first world
-  and a foreign one in the purge world), behind a guard that refuses any HOME, XDG,
+  its repeat, --purge --yes, with TMT's Pi extension and the Herdr back
+  key in the first world and a foreign extension in the purge world), behind a guard that refuses any HOME, XDG,
   data, provider or prefix path outside the test's world. Open, not yet in
   Go's plan, in order: hooks
   remove, forget and keep with settings backups, plus the setup record
-  files (~2 h); the Herdr back keys (~30 min). Extension-owned skills go
+  files (~2 h). Extension-owned skills go
   through RemoveOwnedSkills and are not yet paired.
 - [x] `CLI-40` Official extension receipt inventory and release checking.
   Local `extension ls` and `--prefix` reuse the verified receipt reader.

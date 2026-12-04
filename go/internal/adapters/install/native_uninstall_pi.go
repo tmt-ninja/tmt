@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/tmt-ninja/tmt/go/internal/invoke"
 )
@@ -69,4 +70,27 @@ func uninstallPiExtension(userHome string) (string, error) {
 			os.Rename(old, target))
 	}
 	return target, os.RemoveAll(old)
+}
+
+// removeHerdrKeys is native herdr_keys::remove: it drops the one managed
+// block (and the newline before it), keeping every other byte. It answers
+// false when there is no intact block, which is left for the user.
+func removeHerdrKeys(path string) (bool, error) {
+	original, err := readHerdrConfig(path)
+	if err != nil {
+		return false, err
+	}
+	text := string(original)
+	start, end, valid := herdrManagedMarkers(text)
+	if !valid || start < 0 {
+		return false, nil
+	}
+	if strings.HasSuffix(text[:start], "\n") {
+		start--
+	}
+	next := text[:start] + text[end:]
+	if _, err := publishHerdrKeys(path, original, []byte(next), func(string) string { return "" }); err != nil {
+		return false, err
+	}
+	return true, nil
 }

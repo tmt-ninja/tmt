@@ -37,6 +37,15 @@ func (p NativeUninstallPlan) Apply(ctx context.Context) (NativeUninstallResult, 
 			return result, err
 		}
 	}
+	if p.herdrKeys != "" {
+		removed, err := removeHerdrKeys(p.herdrKeys)
+		if err != nil {
+			return result, err
+		}
+		if removed {
+			result.Removed = append(result.Removed, p.herdrKeys)
+		}
+	}
 	if p.skills {
 		removal, err := uninstallSkills(p.root, p.userHome)
 		result.Removed = append(result.Removed, removal.removed...)

@@ -10,6 +10,7 @@ import (
 
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/home"
+	"github.com/tmt-ninja/tmt/go/internal/invoke"
 )
 
 type NativeUninstallEntry struct {
@@ -39,6 +40,7 @@ type NativeUninstallPlan struct {
 	userHome     string
 	skills       bool
 	piExtension  bool
+	herdrKeys    string
 }
 
 type nativeUninstallLauncher struct {
@@ -87,6 +89,12 @@ func PlanNativeUninstall(executable, requestedPrefix, userHome string, root home
 		plan.Kept = append(plan.Kept, NativeUninstallKeep{Path: piTarget, Reason: "it is not TMT's extension"})
 	}
 	plan.piExtension = piManaged
+	if plan.herdrKeys, err = managedHerdrConfig(invoke.LookupEnv); err != nil {
+		return plan, err
+	}
+	if plan.herdrKeys != "" {
+		plan.Entries = append(plan.Entries, NativeUninstallEntry{Path: plan.herdrKeys, Kind: "keys"})
+	}
 	removal, err := planSkillsUninstall(root, userHome)
 	if err != nil {
 		return plan, err
