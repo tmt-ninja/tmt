@@ -3444,8 +3444,11 @@ remove or keep (lead final gap review).
   in usage hints. The read-only JSON completion projection preserves
   native plan and extension field order, optional diagnostics and backup
   advisories. `TestGuidedSetupCurrentJSONMatchesNative` pairs the current
-  report on private ready releases with no file-hook adoption. Applied
-  results, command wiring, consent and application remain open.
+  report on private ready releases with no file-hook adoption. The pure
+  applied projection preserves ordered product outcomes, skipped paths,
+  diagnostics and native exit precedence, with selection, interruption
+  and the Remote dependency mirrored in the JSON fixtures. Command
+  wiring, consent, adoption and application remain open.
 - [ ] `CLI-48f`. Managed Pi and Herdr refresh. Port skill_refresh_command's
   existing-owned-only Pi bridge and Herdr managed back-key refreshes into
   the worker report. Use the existing explicit installation owners and fake
