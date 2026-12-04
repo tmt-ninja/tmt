@@ -1235,14 +1235,15 @@ func TestEmbeddedCodexDigestPreservesCallerSnapshotRefusals(t *testing.T) {
 	failure := errors.New("private endpoint probe failure")
 	for _, tc := range []struct {
 		name, unboundCaller, conflict, awaiting, markerState         string
-		probeErr, readErr, ownerErr                                  error
+		probeErr, readErr, ownerErr, rememberedErr                   error
 		retry, expire, commandExit, malformed, drift                 bool
 		pinned, unobserved, rechecking                               bool
 		processFailure, expireOnProcess, expireOnOwner, reusedCaller bool
 		runtimeDrift, differentRuntimePID, expireOnRead, success     bool
 		marked, missingOwner, paneDrift, supplied                    bool
 		ended, unknown, plain, paneRuntime                           bool
-		ownerState                                                   string
+		ownerState, rememberedState                                  string
+		badSession                                                   bool
 		wantProbes, wantReads, wantUnboundProbes                     int
 		refusal                                                      hookDigestRefusal
 	}{
@@ -1354,7 +1355,29 @@ func TestEmbeddedCodexDigestPreservesCallerSnapshotRefusals(t *testing.T) {
 			wantProbes: 1, wantReads: 1},
 		{name: "scope conflict on empty marker with pane-owned runtime stays quiet", conflict: "binding", markerState: "empty", paneRuntime: true,
 			wantProbes: 1, wantReads: 1},
-		{name: "matching running launch on empty marker stays quiet", supplied: true, markerState: "empty", wantProbes: 1, wantReads: 1},
+		{name: "matching running launch on empty marker settles scoped recheck unsent", supplied: true, markerState: "empty",
+			unboundCaller: "live", rememberedState: "exact", rechecking: true, wantProbes: 1, wantReads: 2, wantUnboundProbes: 2, refusal: "launch:endpoint"},
+		{name: "discovered running launch on competing marker verifies thread", markerState: "competing", unboundCaller: "live",
+			rememberedState: "exact", wantProbes: 1, wantReads: 2, wantUnboundProbes: 2, refusal: "launch:endpoint"},
+		{name: "different caller PID precedes remembered and marker checks", markerState: "empty", unboundCaller: "live",
+			differentRuntimePID: true, rememberedErr: failure, wantProbes: 1, wantReads: 1, wantUnboundProbes: 2, refusal: "launch:session"},
+		{name: "reused caller PID precedes marker check", markerState: "competing", unboundCaller: "live", reusedCaller: true,
+			wantProbes: 1, wantReads: 1, wantUnboundProbes: 2, refusal: "launch:session"},
+		{name: "wrong provider session precedes remembered and marker checks", markerState: "empty", unboundCaller: "live",
+			badSession: true, rememberedState: "different", wantProbes: 1, wantReads: 1, wantUnboundProbes: 2, refusal: "launch:session"},
+		{name: "unproved caller precedes running marker refusal", markerState: "empty", unboundCaller: "?",
+			wantProbes: 1, wantReads: 1, wantUnboundProbes: 2, refusal: "launch:caller:process"},
+		{name: "remembered thread mismatch precedes running marker refusal", markerState: "competing", unboundCaller: "live",
+			rememberedState: "different", wantProbes: 1, wantReads: 2, wantUnboundProbes: 2, refusal: "launch:remembered"},
+		{name: "remembered snapshot drift stays quiet", markerState: "empty", unboundCaller: "live", rememberedState: "drift",
+			wantProbes: 1, wantReads: 2, wantUnboundProbes: 2},
+		{name: "remembered storage busy precedes marker refusal", markerState: "empty", unboundCaller: "live",
+			rememberedErr: &storage.BusyError{}, wantProbes: 1, wantReads: 2, wantUnboundProbes: 2, refusal: "launch:caller:storage_busy"},
+		{name: "remembered storage failure at deadline precedes marker refusal", markerState: "competing", unboundCaller: "live",
+			rememberedErr: failure, expireOnProcess: true, wantProbes: 1, wantReads: 2, wantUnboundProbes: 2, refusal: "launch:deadline"},
+		{name: "running launch on unknown marker stays quiet", markerState: "unknown", wantProbes: 1, wantReads: 1},
+		{name: "running launch on changed pane with empty marker stays quiet", markerState: "empty", paneDrift: true,
+			wantProbes: 1, wantReads: 1},
 		{name: "matching awaiting launch on empty marker observes live owner and settles unsent", supplied: true,
 			awaiting: "cleared", markerState: "empty", unboundCaller: "live", ownerState: "S", rechecking: true,
 			wantProbes: 1, wantReads: 1, wantUnboundProbes: 3, refusal: "launch:binding"},
@@ -1426,7 +1449,7 @@ func TestEmbeddedCodexDigestPreservesCallerSnapshotRefusals(t *testing.T) {
 				delete(env, "TMUX_PANE")
 			}
 			resolutions, discoveries, probes := 0, 0, 0
-			store := &claudeRememberedFixture{t: t}
+			store := &claudeRememberedFixture{t: t, rememberedErr: tc.rememberedErr}
 			var marker *core.BindingMarker
 			if tc.readErr != nil {
 				store.readFailure = func() error {
@@ -1436,7 +1459,7 @@ func TestEmbeddedCodexDigestPreservesCallerSnapshotRefusals(t *testing.T) {
 					return tc.readErr
 				}
 			}
-			if tc.processFailure || tc.runtimeDrift || tc.success || tc.marked || tc.missingOwner || tc.conflict != "" || tc.ended || tc.unknown || tc.awaiting != "" || tc.supplied {
+			if tc.processFailure || tc.runtimeDrift || tc.success || tc.marked || tc.missingOwner || tc.conflict != "" || tc.ended || tc.unknown || tc.awaiting != "" || tc.supplied || tc.markerState != "" {
 				identities, identity, _ := requestIdentitiesFixture()
 				owner := core.ProcessIncarnation{PID: 46, StartIdentity: hookStart}
 				main := core.ProcessIncarnation{PID: 45, StartIdentity: hookStart}
@@ -1462,9 +1485,20 @@ func TestEmbeddedCodexDigestPreservesCallerSnapshotRefusals(t *testing.T) {
 				if tc.differentRuntimePID {
 					main.PID = 47
 				}
-				if tc.success {
-					store.remembered = &core.ResumeSnapshot{Identity: *identity, PriorBinding: &binding,
-						Selected: &core.ResumeSession{Driver: core.DriverCodex, ProviderSession: "session"}}
+				if tc.badSession {
+					binding.Session.ProviderSessionID = new("other-session")
+				}
+				if tc.success || tc.rememberedState != "" {
+					prior := binding
+					selected := "session"
+					switch tc.rememberedState {
+					case "different":
+						selected = "other-session"
+					case "drift":
+						prior.Session.ProviderSessionID = new("changed-session")
+					}
+					store.remembered = &core.ResumeSnapshot{Identity: *identity, PriorBinding: &prior,
+						Selected: &core.ResumeSession{Driver: core.DriverCodex, ProviderSession: selected}}
 				}
 				marker = new(binding.Marker(*identity))
 				store.callerTestTx.identityTxFake = identityTxFake{records: identities.records}
@@ -1663,9 +1697,11 @@ func TestEmbeddedCodexDigestPreservesCallerSnapshotRefusals(t *testing.T) {
 				wantProcessProbes = 6
 			}
 			wantRememberedReads := 0
+			if tc.wantReads == 2 {
+				wantRememberedReads = 1
+			}
 			if tc.success {
 				wantProcessProbes = 8
-				wantRememberedReads = 1
 			}
 			if resolutions != 1 || (discoveries == 1) != (tc.pinned || tc.unobserved) ||
 				probes != tc.wantProbes || store.reads != tc.wantReads || store.rememberedReads != wantRememberedReads ||

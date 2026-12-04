@@ -4162,6 +4162,10 @@ remove or keep (lead final gap review).
   drift before probing the owner. With the same runtime, one owner observation
   precedes refusal, with native continuation-owner error and deadline precedence
   (`provider_hook_command.rs:2205-2229,2273-2290`). No writer or claim is reached.
+  Matching running launches on the same inactive marker prove the caller,
+  check the session key and reread the remembered thread before
+  `launch:endpoint` (`provider_hook_command.rs:969-1017,1250-1283`).
+  Fakes pin storage, session and remembered precedence without owner proof or claim.
   Handoff:
   go-1/next-wip, remaining caller, process and continuation diagnostics
   still open. Focused checks only.

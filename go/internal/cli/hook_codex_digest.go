@@ -213,20 +213,27 @@ func (app application) withCodexDigestLaunch(ctx context.Context, root home.Root
 	scopeConflict := selection == hookCaptureConflictingCoordinates || ownerConflict
 	inactiveBinding := selection == 0 && capture.Binding.ID != "" && digestInactiveBinding(capture.Binding) &&
 		(scope == nil || !ownerConflict && validDigestHookLaunch(*scope))
-	awaitingOwnedRuntime := hookAwaitingNextSession(sessionState) && sessionState.PlainProgram == nil &&
+	ownedRuntime := sessionState.PlainProgram == nil && sessionState.Runtime != nil &&
 		sessionState.Runtime.PID != capture.Binding.PanePID && validHookIncarnation(*sessionState.Runtime) &&
 		storedOwner != nil && validHookIncarnation(*storedOwner)
-	matchingAwaiting := selection == 0 && awaitingOwnedRuntime && *storedOwner == capture.Owner &&
+	awaitingOwnedRuntime := ownedRuntime && hookAwaitingNextSession(sessionState)
+	matchingOwnedRuntime := selection == 0 && ownedRuntime && *storedOwner == capture.Owner &&
 		(scope == nil || validDigestHookLaunch(*scope))
-	awaitingInactiveMarker := matchingAwaiting && session != "" &&
+	matchingAwaiting := matchingOwnedRuntime && awaitingOwnedRuntime
+	matchingRunning := matchingOwnedRuntime && sessionState.RuntimeState == "running"
+	matchedInactiveMarker := (matchingAwaiting || matchingRunning) && session != "" &&
 		core.ValidUUID(string(capture.Binding.ID)) && core.ValidUUID(string(capture.Binding.IdentityID)) &&
 		digestInactiveMarker(capture.Identity, capture.Binding, probe)
+	awaitingInactiveMarker := matchingAwaiting && matchedInactiveMarker
+	runningInactiveMarker := matchingRunning && matchedInactiveMarker
 	var callerRefusal hookDigestRefusal
 	switch {
 	case selection == hookCaptureNoBinding:
 		callerRefusal = "launch:caller"
 	case awaitingInactiveMarker:
 		callerRefusal = "launch:binding"
+	case runningInactiveMarker:
+		callerRefusal = "launch:endpoint"
 	case selection == hookCaptureNoOwner || scopeConflict || inactiveBinding:
 		if selection != hookCaptureNoOwner && !inactiveBinding {
 			if scope == nil || !validDigestHookLaunch(*scope) || sessionState.PlainProgram != nil ||
@@ -237,8 +244,7 @@ func (app application) withCodexDigestLaunch(ctx context.Context, root home.Root
 		state, pane := core.EvaluateBinding(capture.Identity, &capture.Binding, probe)
 		active := state == core.BindingActive && pane != nil && pane.Incarnation != nil && capture.Binding.PaneIncarnation != nil &&
 			*pane.Incarnation == *capture.Binding.PaneIncarnation
-		if !active && (!scopeConflict || state != core.BindingMarkerMismatch || storedOwner == nil || !validHookIncarnation(*storedOwner) ||
-			sessionState.Runtime == nil || sessionState.Runtime.PID == capture.Binding.PanePID || !validHookIncarnation(*sessionState.Runtime) ||
+		if !active && (!scopeConflict || state != core.BindingMarkerMismatch || !ownedRuntime ||
 			!digestInactiveMarker(capture.Identity, capture.Binding, probe)) {
 			return nil
 		}
@@ -255,6 +261,16 @@ func (app application) withCodexDigestLaunch(ctx context.Context, root home.Root
 			}
 			if !main.Valid() {
 				return nil
+			}
+			if runningInactiveMarker {
+				// A proved inactive marker can only refuse, even with an exact thread.
+				evidence := codexHookEvidence{
+					expected: capture.Binding, owner: capture.Owner,
+					main:       core.ProcessIncarnation{PID: uint64(main.PID), StartIdentity: main.Start},
+					observedAt: capture.ObservedAtMs, mode: core.ResumeRuntimeEmbedded, probe: capture.Probe,
+				}
+				return applyCodexDigestEvidence(ctx, store, evidence, session, scope,
+					func(core.HookCaptureLaunch, codexHookEvidence) error { return hookDigestRefusal("launch:endpoint") })
 			}
 			if awaitingInactiveMarker && uint64(main.PID) == sessionState.Runtime.PID && main.Start == sessionState.Runtime.StartIdentity {
 				// Native probes the owner before the inactive marker prevents continuation.
