@@ -99,3 +99,106 @@ func TestAPIRepliedRequestAnswersMatchNativeBytes(t *testing.T) {
 		}
 	}
 }
+
+// digestLiveWorld seeds a held, due Digest request for the live world's
+// member Peer through the public API only: Lead sets Peer's policy and
+// Sender dispatches to Peer, then Peer's checklist is marked due. Peer's
+// pane keeps every delivered byte in a file (exec cat), so nothing typed
+// is run. It returns the file and a call that records one API answer.
+func digestLiveWorld(t *testing.T, w *liveAPIWorld, message string) (string, func(label, operation, input, identity string) (int, string)) {
+	t.Helper()
+	delivered := filepath.Join(w.sandbox, "delivered")
+	w.server.Run("send-keys", "-t", w.pane, "-l", "exec cat > "+delivered)
+	w.server.Run("send-keys", "-t", w.pane, "Enter")
+	for deadline := time.Now().Add(20 * time.Second); strings.TrimSpace(w.server.Run("display-message", "-p", "-t", w.pane,
+		"#{pane_current_command}")) != "cat"; time.Sleep(25 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("%s: the pane never ran cat", w.rt.name)
+		}
+	}
+	uuid := regexp.MustCompile(`[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}`)
+	ids := map[string]string{}
+	for _, name := range []string{"Sender", "Lead"} {
+		created := w.run(w.outside, nil, "identity", "create", name, "--json")
+		if ids[name] = uuid.FindString(string(created.Stdout)); created.ExitCode != 0 || ids[name] == "" {
+			t.Fatalf("identity create %s = %d %s %s", name, created.ExitCode, created.Stdout, created.Stderr)
+		}
+	}
+	call := func(label, operation, input, identity string) (int, string) {
+		envelope := `{"version":1,"operation":"` + operation + `","input":` + input
+		if identity != "" {
+			envelope += `,"identity":"` + identity + `"`
+		}
+		res := w.run(w.outside, []byte(envelope+"}"), "api")
+		return res.ExitCode, strings.TrimSpace(string(res.Stdout)) + "|" + string(res.Stderr)
+	}
+	for _, step := range []struct{ operation, input, identity string }{
+		{"digest.policy.set", fmt.Sprintf(`{"identityId":%q,"ownerIdentityId":%q,"setterIdentityId":%q,"expectedRevision":0,"untilMs":%d}`,
+			w.memberID, ids["Lead"], ids["Lead"], time.Now().UnixMilli()+3_600_000), ""},
+		{"dispatch.create", fmt.Sprintf(`{"operationId":"77777777-7777-4777-8777-777777777777","recipientIds":[%q],"message":%q}`,
+			w.memberID, message), "Sender"},
+		{"digest.checklist.dueNow", fmt.Sprintf(`{"identityId":%q}`, w.memberID), ""},
+	} {
+		if status, answer := call("", step.operation, step.input, step.identity); status != 0 {
+			t.Fatalf("%s %s = %d %s", w.rt.name, step.operation, status, answer)
+		}
+	}
+	return delivered, call
+}
+
+// deliveredText waits, bounded, for the pane's file to hold text when the
+// answer reports a delivery, and returns what Peer received: whether the
+// message arrived and whether a reply command with a receipt came with it.
+func deliveredText(t *testing.T, path, message string, delivering bool) string {
+	t.Helper()
+	if !delivering {
+		body, _ := os.ReadFile(path)
+		return fmt.Sprintf("received=%t", len(body) != 0)
+	}
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		body, _ := os.ReadFile(path)
+		if strings.Contains(string(body), message) || time.Now().After(deadline) {
+			text := string(body)
+			return fmt.Sprintf("received=%t message=%t receipt=%t", len(body) != 0, strings.Contains(text, message),
+				regexp.MustCompile(`--receipt \S+`).MatchString(text))
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+}
+
+// TestAPIChecklistFlushLiveMatchesNativeBytes is the live row of
+// digest.checklist.flush: a held, due request for the live member Peer,
+// whose pane runs cat, is flushed with whenBusy false and then true. Each
+// answer is compared, and so is what reached the pane (whether the message
+// and a receipt arrived), read with a bounded wait only after an answer
+// that reports a delivery. Masked: ids, *Ms clock values and the root.
+func TestAPIChecklistFlushLiveMatchesNativeBytes(t *testing.T) {
+	clock := regexp.MustCompile(`("[a-zA-Z]*(Ms|At)"):\d+`)
+	uuid := regexp.MustCompile(`[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}`)
+	const message = "Held for the live flush"
+	answers := map[string][]string{}
+	forEachLiveAPIRuntime(t, func(t *testing.T, w *liveAPIWorld) {
+		delivered, call := digestLiveWorld(t, w, message)
+		var got []string
+		for _, busy := range []bool{false, true} {
+			status, answer := call("", "digest.checklist.flush", fmt.Sprintf(`{"identityId":%q,"whenBusy":%t}`, w.memberID, busy), "")
+			delivering := status == 0 && !strings.Contains(answer, `"nothing_due"`) && !strings.Contains(answer, `"not_idle"`)
+			text := strings.NewReplacer(w.root, "<root>", w.memberID, "<member>").Replace(answer)
+			text = clock.ReplaceAllString(uuid.ReplaceAllString(text, "<id>"), `$1:0`)
+			got = append(got, fmt.Sprintf("flush whenBusy=%t -> %d %s | pane %s", busy, status, text,
+				deliveredText(t, delivered, message, delivering)))
+		}
+		answers[w.rt.name] = got
+	})
+	for _, line := range answers["go"] {
+		t.Logf("go: %s", line)
+	}
+	if native, ok := answers["native"]; ok {
+		for i, goAnswer := range answers["go"] {
+			if goAnswer != native[i] {
+				t.Errorf("live flush differs\n    go: %s\nnative: %s", goAnswer, native[i])
+			}
+		}
+	}
+}

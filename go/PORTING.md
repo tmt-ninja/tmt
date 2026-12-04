@@ -4754,8 +4754,11 @@ both runtimes after receiving sync was added.
   - [ ] digest.checklist.flush. Storage-only rows are paired by
     `TestAPIChecklistFlushOfflineMatchesNativeBytes`: a null and an omitted
     whenBusy, an unknown identity, and false and true before and after the
-    due mark on an unbound member. Still open, live: the delivering flush
-    into an idle member, on the live tmux or built-in world (~1 h).
+    due mark on an unbound member. The live row is
+    `TestAPIChecklistFlushLiveMatchesNativeBytes` (whenBusy false then true
+    for the live member Peer, whose pane runs cat; it compares each answer
+    and what reached the pane). It has run only in hosted CI, not yet
+    green.
   - [ ] digest.wake.step. Storage-only rows are paired by
     `TestAPIWakeStepOfflineMatchesNativeBytes`: the budget and limit
     bounds, a fractional budget and an unknown field, an empty world, and a
