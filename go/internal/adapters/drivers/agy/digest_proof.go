@@ -35,7 +35,11 @@ func ProveDigestStop(ctx context.Context, observer digestProcessObserver, caller
 	if err != nil || main.PID == 0 {
 		return main, err
 	}
-	return confirmDigestLiveOwner(ctx, observer, main, owner)
+	main, err = confirmDigestLiveOwner(ctx, observer, main, owner)
+	if err == ErrDigestOwnerUnconfirmed {
+		return core.ProcessIncarnation{}, nil
+	}
+	return main, err
 }
 
 // ProveDigestStopProcess verifies the running session, endpoint and callback
@@ -66,7 +70,8 @@ func digestSessionMatches(session core.BindingSessionState, sessionID string) bo
 }
 
 // ProveDigestOwner verifies the processes and endpoint before the Digest
-// caller checks or continues its bound session.
+// caller continues its bound session. An observed owner that cannot be
+// confirmed live returns ErrDigestOwnerUnconfirmed.
 func ProveDigestOwner(ctx context.Context, observer digestProcessObserver, callerPID int, identity core.Identity,
 	binding core.Binding, probe core.EndpointProbe, owner core.ProcessIncarnation,
 ) (core.ProcessIncarnation, error) {
@@ -128,6 +133,9 @@ type DigestCallerProbeError struct {
 func (e *DigestCallerProbeError) Error() string { return e.err.Error() }
 func (e *DigestCallerProbeError) Unwrap() error { return e.err }
 
+// ErrDigestOwnerUnconfirmed means the launcher observation found no exact live owner.
+var ErrDigestOwnerUnconfirmed = errors.New("Agy Digest launcher was not confirmed live")
+
 // DigestOwnerProbeError reports a failed observation of the recorded launcher.
 type DigestOwnerProbeError struct {
 	err error
@@ -143,7 +151,7 @@ func confirmDigestLiveOwner(ctx context.Context, observer digestProcessObserver,
 		return core.ProcessIncarnation{}, &DigestOwnerProbeError{err: err}
 	}
 	if liveOwner.Match(originalOwner) != runtime.Alive {
-		return core.ProcessIncarnation{}, nil
+		return core.ProcessIncarnation{}, ErrDigestOwnerUnconfirmed
 	}
 	if err := ctx.Err(); err != nil {
 		return core.ProcessIncarnation{}, err

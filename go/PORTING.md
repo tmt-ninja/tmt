@@ -3943,7 +3943,12 @@ remove or keep (lead final gap review).
   compare-and-set emits `launch:binding` from the original awaiting
   snapshot (`provider_hook_command.rs:2231-2253,1227-1255`). The fixture
   pins no reread or mutation, definitely-unsent claimed settlement, and
-  preservation of write-error diagnostics. Handoff: go-1/next-wip,
+  preservation of write-error diagnostics. An awaiting continuation
+  also emits `launch:binding` when the launcher observation returns
+  without confirming the exact live owner
+  (`provider_hook_command.rs:2215-2228,1244-1255`). The fake runner pins
+  unknown, non-live and reused owners before any write, separate from
+  owner errors and missing caller proof. Handoff: go-1/next-wip,
   remaining caller, process and continuation diagnostics still open.
   Focused checks only.
 - [x] `CLI-49h`. Antigravity legacy `__focus-hook` restart notice.
