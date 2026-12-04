@@ -100,12 +100,10 @@ func TestAPIRepliedRequestAnswersMatchNativeBytes(t *testing.T) {
 	}
 }
 
-// digestLiveWorld seeds a held, due Digest request for the live world's
-// member Peer through the public API only: Lead sets Peer's policy and
-// Sender dispatches to Peer, then Peer's checklist is marked due. Peer's
-// pane keeps every delivered byte in a file (exec cat), so nothing typed
-// is run. It returns the file and a call that records one API answer.
-func digestLiveWorld(t *testing.T, w *liveAPIWorld, message string) (string, func(label, operation, input, identity string) (int, string)) {
+// catMemberPane makes the live member Peer's pane keep every delivered byte
+// in a file (exec cat), so nothing typed is run, and waits, bounded, until
+// cat runs. It returns the file.
+func catMemberPane(t *testing.T, w *liveAPIWorld) string {
 	t.Helper()
 	delivered := filepath.Join(w.sandbox, "delivered")
 	w.server.Run("send-keys", "-t", w.pane, "-l", "exec cat > "+delivered)
@@ -116,6 +114,17 @@ func digestLiveWorld(t *testing.T, w *liveAPIWorld, message string) (string, fun
 			t.Fatalf("%s: the pane never ran cat", w.rt.name)
 		}
 	}
+	return delivered
+}
+
+// digestLiveWorld seeds a held, due Digest request for the live world's
+// member Peer through the public API only: Lead sets Peer's policy and
+// Sender dispatches to Peer, then Peer's checklist is marked due. Peer's
+// pane keeps every delivered byte in a file (exec cat), so nothing typed
+// is run. It returns the file and a call that records one API answer.
+func digestLiveWorld(t *testing.T, w *liveAPIWorld, message string) (string, func(label, operation, input, identity string) (int, string)) {
+	t.Helper()
+	delivered := catMemberPane(t, w)
 	uuid := regexp.MustCompile(`[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}`)
 	ids := map[string]string{}
 	for _, name := range []string{"Sender", "Lead"} {
@@ -235,6 +244,55 @@ func TestAPIWakeStepLiveMatchesNativeBytes(t *testing.T) {
 		for i, goAnswer := range answers["go"] {
 			if goAnswer != native[i] {
 				t.Errorf("live wake step differs\n    go: %s\nnative: %s", goAnswer, native[i])
+			}
+		}
+	}
+}
+
+// TestOrchJobSendLiveMatchesNativeBytes is the live row of 'orch job send':
+// a job owned by the live member Peer, whose pane runs cat, is added through
+// the CLI and sent with a fixed operation id, then sent again (the replay).
+// Each answer is compared, and so is what reached the pane (whether the
+// job's message and a receipt arrived), read with a bounded wait only after
+// an answer that reports a delivery. orch_job_wake stays out of scope.
+// Masked: ids, *Ms clock values, the member and the root.
+func TestOrchJobSendLiveMatchesNativeBytes(t *testing.T) {
+	clock := regexp.MustCompile(`("[a-zA-Z]*(Ms|At)"):\d+`)
+	uuid := regexp.MustCompile(`[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}`)
+	const message = "Report the live build"
+	const operation = "55555555-5555-4555-8555-555555555555"
+	answers := map[string][]string{}
+	forEachLiveAPIRuntime(t, func(t *testing.T, w *liveAPIWorld) {
+		delivered := catMemberPane(t, w)
+		job := filepath.Join(w.sandbox, "job.json")
+		body := fmt.Sprintf(`{"ownerIdentityId":%q,"message":%q,"schedule":{"kind":"every","zone":"UTC","seconds":60,"anchorMs":0}}`,
+			w.memberID, message)
+		if err := os.WriteFile(job, []byte(body), 0600); err != nil {
+			t.Fatal(err)
+		}
+		var got []string
+		step := func(label string, args ...string) string {
+			res := w.run(w.outside, nil, args...)
+			text := strings.NewReplacer(w.root, "<root>", w.sandbox, "<sandbox>", w.memberID, "<member>").Replace(
+				strings.TrimSpace(string(res.Stdout)) + "|" + strings.TrimSpace(string(res.Stderr)))
+			text = clock.ReplaceAllString(uuid.ReplaceAllString(text, "<id>"), `$1:0`)
+			got = append(got, fmt.Sprintf("%s -> %d %s", label, res.ExitCode, text))
+			return string(res.Stdout)
+		}
+		step("add", "orch", "job", "add", "--file", job, "--yes", "--json")
+		out := step("send", "orch", "job", "send", "j1", "--yes", "--operation-id", operation, "--json")
+		got = append(got, "pane after send: "+deliveredText(t, delivered, message, strings.Contains(out, `"created":true`)))
+		step("replay", "orch", "job", "send", "j1", "--yes", "--operation-id", operation, "--json")
+		got = append(got, "pane after replay: "+deliveredText(t, delivered, message, false))
+		answers[w.rt.name] = got
+	})
+	for _, line := range answers["go"] {
+		t.Logf("go: %s", line)
+	}
+	if native, ok := answers["native"]; ok {
+		for i, goAnswer := range answers["go"] {
+			if goAnswer != native[i] {
+				t.Errorf("live job send differs\n    go: %s\nnative: %s", goAnswer, native[i])
 			}
 		}
 	}
