@@ -115,17 +115,20 @@ func (s callerSelector) observe(ctx context.Context) (callerClaim, core.Endpoint
 
 // observeCaller preserves whether the one-shot endpoint probe actually ran.
 func (s callerSelector) observeCaller(ctx context.Context) (callerClaim, core.EndpointProbe, *output.Failure, bool) {
-	claim, probe, failure, probed, _ := s.observeCallerWithProbeError(ctx, false)
+	claim, probe, failure, probed, _ := s.observeCallerWithError(ctx, false)
 	return claim, probe, failure, probed
 }
 
-// observeCallerWithProbeError keeps the probe error separate from claim and evidence failures.
-func (s callerSelector) observeCallerWithProbeError(ctx context.Context, retry bool) (callerClaim, core.EndpointProbe, *output.Failure, bool, error) {
+// observeCallerWithError preserves explicit unobserved callers and probe errors.
+func (s callerSelector) observeCallerWithError(ctx context.Context, retry bool) (callerClaim, core.EndpointProbe, *output.Failure, bool, error) {
 	if s.lookup == nil || s.probe == nil {
 		return callerClaim{}, core.EndpointProbe{}, identityRequired(), false, nil
 	}
-	claim, failure := resolveCallerClaim(ctx, s.lookup, s.discover)
+	claim, failure, discoveryErr := resolveCallerClaimDiscovery(ctx, s.lookup, s.discover)
 	if failure != nil {
+		if errors.Is(discoveryErr, tmux.ErrCallerUnobserved) {
+			return callerClaim{}, core.EndpointProbe{}, failure, false, discoveryErr
+		}
 		return callerClaim{}, core.EndpointProbe{}, failure, false, nil
 	}
 	observed, failure, err := s.probeCallerPane(ctx, claim, retry)
@@ -151,7 +154,7 @@ func (s callerSelector) observeHook(ctx context.Context) (callerClaim, core.Endp
 // claimed: native observed_hook_pane gives Caller::Unobserved for a callback
 // with no pane to observe, and a failure once a claimed pane cannot be proved.
 func (s callerSelector) observeHookCaller(ctx context.Context) (callerClaim, core.EndpointProbe, *output.Failure, bool) {
-	claim, probe, failure, probed, _ := s.observeCallerWithProbeError(ctx, true)
+	claim, probe, failure, probed, _ := s.observeCallerWithError(ctx, true)
 	return claim, probe, failure, probed
 }
 

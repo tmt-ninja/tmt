@@ -3923,9 +3923,14 @@ remove or keep (lead final gap review).
   `launch:caller:pane` with deadline precedence
   (`provider_hook_command.rs:1122-1128,1336-1351`).
   `TestAgyDigestPinnedCallerPaneRefusals` pins definite drift and the
-  quieter same-PID, wrong-server, unpinned and incomplete cases.
-  Handoff: go-1/next-wip, remaining caller, process and continuation
-  diagnostics still open. Focused checks only.
+  quiet same-PID, wrong-server, unpinned and incomplete cases.
+  When discovery proves there is no caller pane on the selected tmux
+  server, Agy Digest emits `launch:caller` with deadline precedence
+  (`provider_hook_command.rs:949-955,1102-1109,1364-1371`).
+  `TestAgyDigestUnobservedCallerRefusals` pins one discovery with no
+  pane, storage or process probe. Inconclusive discovery and
+  capture-only stay quiet. Handoff: go-1/next-wip, remaining caller,
+  process and continuation diagnostics still open. Focused checks only.
 - [x] `CLI-49h`. Antigravity legacy `__focus-hook` restart notice.
   `runAgyDigest` uses the native `AgyLifecycle::encode_hook_notice` shape
   after exact launch proof on the empty path and after the active-attempt

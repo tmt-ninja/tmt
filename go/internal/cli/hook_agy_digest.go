@@ -146,17 +146,21 @@ func (app application) prepareAgyDigestHandoff(ctx context.Context, root home.Ro
 func (app application) observeAgyDigestLaunch(ctx context.Context, store ports.Store, session string,
 	scope *core.HookCaptureLaunch, runtimeFence *core.ProcessIncarnation, allowContinuation bool, runner ports.Process,
 ) (*agyDigestLaunchEvidence, error) {
-	claim, probe, failure, probed, probeErr := app.caller.observeCallerWithProbeError(ctx, allowContinuation)
+	claim, probe, failure, probed, observationErr := app.caller.observeCallerWithError(ctx, allowContinuation)
 	if failure != nil {
+		unobserved := allowContinuation && !probed && errors.Is(observationErr, tmux.ErrCallerUnobserved)
 		deadline, bounded := ctx.Deadline()
-		if probed && (ctx.Err() == context.DeadlineExceeded || allowContinuation && bounded && !time.Now().Before(deadline)) {
+		if (probed || unobserved) && (ctx.Err() == context.DeadlineExceeded || allowContinuation && bounded && !time.Now().Before(deadline)) {
 			return nil, hookDigestRefusal("launch:deadline")
 		}
-		if allowContinuation && probeErr != nil {
-			if errors.Is(probeErr, errPinnedCallerPanePID) {
+		if unobserved {
+			return nil, hookDigestRefusal("launch:caller")
+		}
+		if allowContinuation && probed && observationErr != nil {
+			if errors.Is(observationErr, errPinnedCallerPanePID) {
 				return nil, hookDigestRefusal("launch:caller:pane")
 			}
-			if !tmux.IsCommandFailure(probeErr) {
+			if !tmux.IsCommandFailure(observationErr) {
 				return nil, hookDigestRefusal("launch:caller_probe")
 			}
 		}

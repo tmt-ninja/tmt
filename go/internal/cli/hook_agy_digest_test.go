@@ -261,6 +261,79 @@ func TestAgyDigestCallerSnapshotRefusals(t *testing.T) {
 	}
 }
 
+func TestAgyDigestUnobservedCallerRefusals(t *testing.T) {
+	const socket = "/tmp/private-test"
+	const serverPID = 42
+	for _, tc := range []struct {
+		name                                         string
+		discoverErr                                  error
+		expired, captureOnly, malformed, noDiscovery bool
+		wantDiscoveries                              int
+		refusal                                      hookDigestRefusal
+	}{
+		{name: "explicitly unobserved on selected server", discoverErr: tmux.ErrCallerUnobserved, wantDiscoveries: 1, refusal: "launch:caller"},
+		{name: "explicitly unobserved after deadline", discoverErr: tmux.ErrCallerUnobserved, expired: true, wantDiscoveries: 1, refusal: "launch:deadline"},
+		{name: "capture-only unobserved caller stays quiet", discoverErr: tmux.ErrCallerUnobserved, captureOnly: true, wantDiscoveries: 1},
+		{name: "unclassified discovery error stays quiet", discoverErr: errors.New("private discovery failed"), wantDiscoveries: 1},
+		{name: "empty evidence without a proved absence stays quiet", wantDiscoveries: 1},
+		{name: "malformed claim stays quiet", malformed: true},
+		{name: "missing discovery stays quiet", noDiscovery: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			store := &agyDigestSnapshotFixture{}
+			ctx := &agyDigestProbeDeadline{Context: t.Context(), deadline: time.Now().Add(time.Minute)}
+			discoveries := 0
+			raw := socket + ",42,0"
+			if tc.malformed {
+				raw = "malformed"
+			}
+			selector := callerSelector{
+				lookup: func(key string) (string, bool) {
+					if key == "TMUX" {
+						return raw, true
+					}
+					return "", false
+				},
+				discover: func(_ context.Context, selected string, pid uint64, pane string, caller int) (tmux.PaneSnapshot, error) {
+					discoveries++
+					if selected != socket || pid != serverPID || pane != "" || caller != os.Getpid() || discoveries > tc.wantDiscoveries {
+						t.Fatalf("unexpected tmux discovery: %q, %d, %q, %d (call %d)", selected, pid, pane, caller, discoveries)
+					}
+					if tc.expired {
+						ctx.deadline = time.Now().Add(-time.Second)
+					}
+					return tmux.PaneSnapshot{}, tc.discoverErr
+				},
+				probe: func(_ context.Context, pane ports.PaneRef) (core.EndpointProbe, error) {
+					t.Fatalf("unexpected pane probe: %+v", pane)
+					return core.EndpointProbe{}, nil
+				},
+			}
+			if tc.noDiscovery {
+				selector.discover = nil
+			}
+			failRunner := digestWorkerRun(func(_ context.Context, spec ports.ProcessSpec) (ports.Bounded, error) {
+				t.Fatalf("unexpected process proof: %+v", spec)
+				return ports.Bounded{}, nil
+			})
+			app := application{caller: selector}
+			got, err := app.observeAgyDigestLaunch(ctx, store, "exact-session", nil, nil, !tc.captureOnly, failRunner)
+			var wantErr error
+			if tc.refusal != "" {
+				wantErr = tc.refusal
+				var stderr strings.Builder
+				if reportDigestWorkerFailure(&stderr, err) != 1 || stderr.String() != string(tc.refusal) {
+					t.Fatalf("worker refusal=%q, want %q", &stderr, tc.refusal)
+				}
+			}
+			if got != nil || !errors.Is(err, wantErr) || discoveries != tc.wantDiscoveries || store.reads != 0 || store.writes != 0 {
+				t.Fatalf("launch=%+v error=%v discoveries=%d reads=%d writes=%d",
+					got, err, discoveries, store.reads, store.writes)
+			}
+		})
+	}
+}
+
 func TestAgyDigestPinnedCallerPaneRefusals(t *testing.T) {
 	const start = "ps-v1:Mon Jan 1 00:00:00 2024"
 	const newer = "ps-v1:Mon Jan 1 00:00:01 2024"
