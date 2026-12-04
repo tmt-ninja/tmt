@@ -52,6 +52,22 @@ func (s BindingSessionState) Transition(runtime ProcessIncarnation, session *str
 	return out, true
 }
 
+// NameLaunch is native BindingSessionState::name_launch: a resume or
+// compaction names the running launch-owned key of the same process that no
+// start named yet.
+func (s BindingSessionState) NameLaunch(runtime ProcessIncarnation, session *string, transition LaunchTransition,
+) (BindingSessionState, bool) {
+	if transition != LaunchTransitionResumed && transition != LaunchTransitionCompacted ||
+		s.Runtime == nil || *s.Runtime != runtime || s.ProviderSessionID != nil || session == nil ||
+		s.LaunchOwner == nil || s.RuntimeState != "running" {
+		return BindingSessionState{}, false
+	}
+	value, named, owner := runtime, *session, *s.LaunchOwner
+	last := string(transition)
+	return BindingSessionState{RuntimeState: "running", LastTransition: &last, Runtime: &value,
+		ProviderSessionID: &named, LaunchOwner: &owner}, true
+}
+
 // HoldSwitch is native BindingSessionState::hold_switch: a launch-owned
 // running runtime whose same process starts another conversation by clear or
 // resume before its matching end is held as unknown until that end.
