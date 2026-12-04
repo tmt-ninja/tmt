@@ -4007,7 +4007,13 @@ remove or keep (lead final gap review).
   present `CLAUDE_PID` as `launch:host` before caller resolution
   (`drivers/claude.rs:31-43,839-847`, `claude/caller_session.rs:18-20`,
   `provider_hook_command.rs:1172-1178`). Fake checks pin native PID text
-  bounds, quiet absence and unchanged ordinary Stop. Handoff:
+  bounds, quiet absence and unchanged ordinary Stop. Claude Digest names
+  explicit caller process observation errors, including a failed ancestry
+  command or a stopped or gone caller
+  (`provider_hook_command.rs:969-984,1336-1351`). The existing admission
+  checks and launcher observation stay in place. Fake checks pin deadline
+  precedence, launcher errors kept separate, and no handoff on a refused
+  claimed recheck. Handoff:
   go-1/next-wip, remaining caller, process and continuation diagnostics
   still open. Focused checks only.
 - [x] `CLI-49h`. Antigravity legacy `__focus-hook` restart notice.

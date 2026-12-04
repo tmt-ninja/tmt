@@ -4,9 +4,11 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -187,6 +189,116 @@ func TestClaudeDigestNamesOnlyProvedCallerAndBindingRefusals(t *testing.T) {
 			if main.PID != 0 || probes != tc.wantProbes || stderr.String() != string(tc.refusal) ||
 				(err != nil) != (tc.refusal != "") {
 				t.Fatalf("main = %+v after %d probes, error = %v, stderr = %q, want %q", main, probes, err, stderr.String(), tc.refusal)
+			}
+		})
+	}
+}
+
+func TestClaudeDigestCallerProcessRefusals(t *testing.T) {
+	const session = "exact-session"
+	const panePID, mainPID, ownerPID = 90000001, 90000002, 90000003
+	t.Setenv("CLAUDE_PID", fmt.Sprint(mainPID))
+	identities, identity, _ := requestIdentitiesFixture()
+	server := core.ServerEvidence{Host: "tmux", ID: "fixture", Socket: "/tmp/private-test", PID: 42, StartTime: "1700000000"}
+	owner := core.ProcessIncarnation{PID: ownerPID, StartIdentity: hookStart}
+	main := core.ProcessIncarnation{PID: mainPID, StartIdentity: hookStart}
+	binding := core.Binding{
+		ID: "bound", IdentityID: identity.ID, Server: server, PaneID: "%9", PanePID: panePID, PaneIncarnation: new(hookStart),
+		Session: core.BindingSessionState{RuntimeState: "running", ProviderSessionID: new(session), Runtime: &main, LaunchOwner: &owner},
+	}
+	marker := binding.Marker(*identity)
+	probe := core.EndpointProbe{State: core.EndpointProbeLive, Server: server, Panes: []core.PaneObservation{{
+		ID: binding.PaneID, PID: panePID, Incarnation: new(hookStart), Marker: &marker,
+	}}}
+	failure := errors.New("private spy error")
+	for _, tc := range []struct {
+		name, state                   string
+		callerErr, launcherErr        error
+		ancestryExit, probes          int
+		expired, ordinary, rechecking bool
+		want                          hookDigestRefusal
+	}{
+		{name: "caller lookup fails", callerErr: failure, probes: 1, want: "launch:caller:process"},
+		{name: "caller lookup expires", callerErr: failure, probes: 1, expired: true, want: "launch:deadline"},
+		{name: "ancestry command exits nonzero", ancestryExit: 1, probes: 1, want: "launch:caller:process"},
+		{name: "stopped caller during claimed recheck", state: "T", probes: 2, rechecking: true, want: "launch:caller:process"},
+		{name: "gone caller", state: "Z", probes: 2, want: "launch:caller:process"},
+		{name: "unknown caller stays quiet", state: "?", probes: 2},
+		{name: "launcher observation failure stays raw", state: "S", launcherErr: failure, probes: 3},
+		{name: "ordinary Stop caller error stays raw", callerErr: failure, ordinary: true, probes: 1},
+		{name: "ordinary Stop ancestry exit stays quiet", ancestryExit: 1, ordinary: true, probes: 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := &agyDigestProbeDeadline{Context: t.Context(), deadline: time.Now().Add(time.Minute)}
+			env := map[string]string{"TMUX": server.Socket + ",42,0", "TMUX_PANE": binding.PaneID, "CLAUDE_PID": fmt.Sprint(mainPID)}
+			app := application{caller: callerSelector{
+				lookup: func(key string) (string, bool) { value, ok := env[key]; return value, ok },
+				probe:  func(context.Context, ports.PaneRef) (core.EndpointProbe, error) { return probe, nil },
+			}}
+			store := callerTestStore{tx: callerTestTx{
+				identityTxFake: identityTxFake{records: identities.records},
+				bindings:       callerBindingRepo{row: binding},
+			}}
+			probes := 0
+			runner := digestWorkerRun(func(_ context.Context, spec ports.ProcessSpec) (ports.Bounded, error) {
+				probes++
+				if probes > tc.probes {
+					t.Fatalf("unexpected process probe: %v", spec.Args)
+				}
+				switch {
+				case slices.Equal(spec.Args, []string{"-A", "-o", "pid=,ppid=,comm="}):
+					if tc.expired {
+						ctx.deadline = time.Now().Add(-time.Second)
+					}
+					return ports.Bounded{ExitCode: tc.ancestryExit, Stdout: fmt.Appendf(nil, "%d %d tmt-go\n%d %d claude\n%d 1 sh\n",
+						os.Getpid(), mainPID, mainPID, panePID, panePID)}, tc.callerErr
+				case len(spec.Args) == 6 && spec.Args[1] == fmt.Sprint(mainPID):
+					return ports.Bounded{Stdout: []byte(strings.TrimPrefix(hookStart, "ps-v1:") + " " + tc.state + "\n")}, nil
+				case len(spec.Args) == 6 && spec.Args[1] == fmt.Sprint(ownerPID):
+					return ports.Bounded{}, tc.launcherErr
+				default:
+					t.Fatalf("unexpected process probe: %v", spec.Args)
+					return ports.Bounded{}, nil
+				}
+			})
+			var err error
+			recheck := func(ctx context.Context) bool {
+				var observed core.ProcessIncarnation
+				_, observed, err = app.proveClaudeStop(ctx, home.Root{}, store, claude.Stop{Session: session}, nil, runner, !tc.ordinary)
+				return observed.PID != 0
+			}
+			if tc.rechecking {
+				batch := core.DigestChecklist{ID: "batch", IdentityID: identity.ID, AttemptToken: "attempt", State: core.DigestStateClaimed}
+				claims := &claudeDigestFixture{}
+				_, publishErr := publishStopDigest(ctx, claims, digest.ClaimedChecklist{Batch: batch, Text: "held"},
+					recheck, nil, func(context.Context, []byte) (int, error) {
+						t.Fatal("failed caller proof wrote the handoff")
+						return 0, nil
+					}, func() uint64 { return 10 })
+				want := core.DigestSettlement{IdentityID: batch.IdentityID, ChecklistID: batch.ID, AttemptToken: batch.AttemptToken,
+					Outcome: core.DigestStateDefinitelyUnsent, NowMs: 10}
+				if publishErr != nil || !slices.Equal(claims.settled, []core.DigestSettlement{want}) {
+					t.Fatalf("parent settlement = %+v, error = %v", claims.settled, publishErr)
+				}
+			} else if recheck(ctx) {
+				t.Fatal("refused caller proved a launch")
+			}
+			var stderr bytes.Buffer
+			if err != nil {
+				if status := reportDigestWorkerFailure(&stderr, err); status != 1 {
+					t.Fatalf("worker refusal status = %d", status)
+				}
+			}
+			// An ordinary caller error or an error observing the owner remains raw.
+			if tc.want == "" && (tc.launcherErr != nil || tc.ordinary && tc.callerErr != nil) {
+				if !errors.Is(err, failure) {
+					t.Fatalf("error = %v, want %v", err, failure)
+				}
+			} else if (err != nil) != (tc.want != "") {
+				t.Fatalf("error = %v, want %q", err, tc.want)
+			}
+			if probes != tc.probes || stderr.String() != string(tc.want) {
+				t.Fatalf("probes = %d, error = %v, stderr = %q, want %q", probes, err, stderr.String(), tc.want)
 			}
 		})
 	}

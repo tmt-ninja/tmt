@@ -74,6 +74,33 @@ func ProveStop(ctx context.Context, stop Stop, capture StartupCapture, observer 
 	return proveAdmittedHook(ctx, stop.Session, capture, observer, os.Getpid(), reportedPID, present)
 }
 
+// ProveDigestStop verifies an admitted Stop and identifies caller probe failures.
+func ProveDigestStop(ctx context.Context, stop Stop, capture StartupCapture, observer runtime.Observer) (core.ProcessIncarnation, error) {
+	reportedPID, present := os.LookupEnv("CLAUDE_PID")
+	observer.ReportCallerProbeFailure = true
+	return proveAdmittedHook(ctx, stop.Session, capture, digestCallerObserver{observer}, os.Getpid(), reportedPID, present)
+}
+
+type digestCallerObserver struct {
+	readinessObserver
+}
+
+func (o digestCallerObserver) MainInPane(ctx context.Context, caller, pane int, provider string) (runtime.Incarnation, error) {
+	main, err := o.readinessObserver.MainInPane(ctx, caller, pane, provider)
+	if err != nil {
+		return runtime.Incarnation{}, &DigestCallerProbeError{err: err}
+	}
+	return main, nil
+}
+
+// DigestCallerProbeError identifies an error observing the caller, before the launcher probe.
+type DigestCallerProbeError struct {
+	err error
+}
+
+func (e *DigestCallerProbeError) Error() string { return e.err.Error() }
+func (e *DigestCallerProbeError) Unwrap() error { return e.err }
+
 // EncodeStopContinuation builds Claude's blocking reason for an exact
 // checklist. Empty and oversize content cannot veto the Stop.
 func EncodeStopContinuation(reason string) []byte {

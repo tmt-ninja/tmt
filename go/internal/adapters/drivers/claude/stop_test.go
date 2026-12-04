@@ -3,10 +3,13 @@
 package claude
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 )
 
@@ -58,6 +61,32 @@ func TestClaudeStopBoundsProviderFinalAtScalarBoundary(t *testing.T) {
 		if tc.kept != "" && (stop.Final == nil ||
 			*stop.Final != (core.HookFinalText{Text: tc.kept, OriginalBytes: uint64(len(tc.text))})) {
 			t.Fatal("final did not preserve expected UTF-8 text and original byte length")
+		}
+	}
+}
+
+type digestStopProbe struct {
+	startupProbe
+	err error
+}
+
+func (p digestStopProbe) MainInPane(context.Context, int, int, string) (runtime.Incarnation, error) {
+	return p.main, p.err
+}
+
+func TestClaudeDigestTagsOnlyCallerProbeErrors(t *testing.T) {
+	failure := errors.New("private ancestry failure")
+	owner := runtime.Observation{State: runtime.Alive, Incarnation: runtime.Incarnation{PID: 1, Start: "fixture"}}
+	for _, want := range []error{nil, failure} {
+		observer := digestCallerObserver{digestStopProbe{startupProbe: startupProbe{owner: owner}, err: want}}
+		main, err := observer.MainInPane(t.Context(), 3, 2, "claude")
+		var tagged *DigestCallerProbeError
+		if main.Valid() || !errors.Is(err, want) || errors.As(err, &tagged) != (want != nil) {
+			t.Fatalf("caller observation = %+v, %v, want zero and %v", main, err, want)
+		}
+		gotOwner, err := observer.Observe(t.Context(), owner.Incarnation.PID)
+		if err != nil || gotOwner != owner {
+			t.Fatalf("launcher observation = %+v, %v, want %+v", gotOwner, err, owner)
 		}
 	}
 }

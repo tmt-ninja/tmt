@@ -273,7 +273,19 @@ func (app application) proveClaudeStop(ctx context.Context, root home.Root, stor
 	if capture.Binding.ID == "" {
 		return claude.StartupCapture{}, core.ProcessIncarnation{}, nil
 	}
-	main, err := claude.ProveStop(ctx, stop, capture, runtime.Observer{Process: runner})
+	observer := runtime.Observer{Process: runner}
+	if !forDigest {
+		main, err := claude.ProveStop(ctx, stop, capture, observer)
+		return capture, main, err
+	}
+	main, err := claude.ProveDigestStop(ctx, stop, capture, observer)
+	var callerProbe *claude.DigestCallerProbeError
+	if errors.As(err, &callerProbe) {
+		if deadline, bounded := ctx.Deadline(); bounded && !time.Now().Before(deadline) {
+			return capture, main, hookDigestRefusal("launch:deadline")
+		}
+		return capture, main, hookDigestRefusal("launch:caller:process")
+	}
 	return capture, main, err
 }
 
