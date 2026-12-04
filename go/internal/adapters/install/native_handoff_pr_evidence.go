@@ -309,7 +309,7 @@ func compiledNativePRSchema(sourceSHA string) (nativePRApplicationSchema, error)
 	for _, file := range files {
 		schema.SourceFiles = append(schema.SourceFiles, nativePRSourceFile{Path: file.Path, SHA256: file.SHA256})
 	}
-	if err := schema.validateCLI(); err != nil {
+	if err := schema.validate("cli", schema.SourceSHA); err != nil {
 		return nativePRApplicationSchema{}, err
 	}
 	return schema, nil
@@ -340,7 +340,7 @@ func verifyNativePRManifestSchema(manifest []byte, compiled func(string) (native
 		!decodeRequiredNativePREvidence(fields["tmt_application_schema"], &schema) {
 		return nativePRApplicationSchema{}, errUnknownNativePRSchema
 	}
-	if err := schema.validateCLI(); err != nil {
+	if err := schema.validate("cli", schema.SourceSHA); err != nil {
 		return nativePRApplicationSchema{}, err
 	}
 	expected, err := compiled(schema.SourceSHA)
@@ -361,8 +361,8 @@ func (s nativePRApplicationSchema) equal(other nativePRApplicationSchema) bool {
 		slices.Equal(s.Databases, other.Databases) && slices.Equal(s.SourceFiles, other.SourceFiles)
 }
 
-func (s nativePRApplicationSchema) validateCLI() error {
-	if s.SchemaVersion != 1 || s.Product != "cli" || !lowerHexNativePR(s.SourceSHA, 40) ||
+func (s nativePRApplicationSchema) validate(product, head string) error {
+	if s.SchemaVersion != 1 || s.Product != product || s.SourceSHA != head || !lowerHexNativePR(head, 40) ||
 		len(s.Databases) == 0 || len(s.Databases) > 8 || len(s.SourceFiles) == 0 || len(s.SourceFiles) > 256 {
 		return errors.New("Invalid PR application-schema evidence.")
 	}
@@ -428,7 +428,7 @@ func (e nativePRActionsEvidence) validateCandidate(transfer nativeHandoffRequest
 		!lowerHexNativePR(e.Producer.ToolingSHA, 40) || !lowerHexNativePR(e.Producer.WorkflowSHA256, 64) {
 		return errors.New("Installed PR provenance does not match its release.")
 	}
-	return candidate.validateCLI(e.PR, e.HeadSHA, e.Producer)
+	return candidate.validate(e.PR, e.HeadSHA, e.Producer)
 }
 
 func (epoch nativePREligibility) validate() error {
@@ -439,26 +439,25 @@ func (epoch nativePREligibility) validate() error {
 	return nil
 }
 
-func (c nativePRCandidate) validateCLI(pr uint32, head string, producer nativePRProducer) error {
-	// The release coordinates above already bind the candidate to Product::Cli.
+func (c nativePRCandidate) validate(pr uint32, head string, producer nativePRProducer) error {
+	if c.Product != "cli" && !officialExtension(c.Product) {
+		return errors.New("Unsupported PR candidate product.")
+	}
 	payload := c.PayloadArtifact
 	verification := c.Verification
 	_, validVersion := parseExtensionVersion(c.Version)
-	if !slices.Contains([]string{"aarch64-apple-darwin", "aarch64-unknown-linux-musl", "x86_64-apple-darwin", "x86_64-unknown-linux-musl"}, c.Target) ||
+	if !slices.Contains(nativePRTargets[:], c.Target) ||
 		len(c.Version) > 128 || !validVersion ||
 		!positiveNativePR(payload.ID) || !lowerHexNativePR(payload.ZipSHA256, 64) ||
-		payload.ZipBytes == 0 || payload.ZipBytes > 69<<20 ||
-		payload.Name != fmt.Sprintf("tmt-pr-rc-payload-v2-pr%d-cli-%s-%d-a%d", pr, c.Target, producer.RunID, producer.RunAttempt) ||
+		payload.ZipBytes == 0 || payload.ZipBytes > nativePRPayloadZIPMax ||
+		payload.Name != fmt.Sprintf("tmt-pr-rc-payload-v2-pr%d-%s-%s-%d-a%d", pr, c.Product, c.Target, producer.RunID, producer.RunAttempt) ||
 		!c.DistManifest.matches("dist-manifest.json", 4<<20) ||
-		!c.Archive.matches("tmt-cli-"+c.Target+".tar.gz", 64<<20) ||
+		!c.Archive.matches("tmt-"+c.Product+"-"+c.Target+".tar.gz", 64<<20) ||
 		!positiveNativePR(verification.PrepareRunID) || verification.PrepareRunAttempt < 1 || verification.PrepareRunAttempt > 100 ||
 		!lowerHexNativePR(verification.PrepareToolingSHA, 40) || verification.SourceSHA != head || !verification.Complete {
 		return errors.New("Invalid, duplicate or incomplete PR candidate evidence.")
 	}
-	if c.ApplicationSchema.SourceSHA != head {
-		return errors.New("Invalid PR application-schema evidence.")
-	}
-	return c.ApplicationSchema.validateCLI()
+	return c.ApplicationSchema.validate(c.Product, head)
 }
 
 func (m nativePRArchiveMember) matches(name string, maximum uint64) bool {
@@ -478,11 +477,10 @@ func (e nativePRActionsEvidence) validateHistorical(transfer nativeHandoffReques
 	observed := e.Admission
 	alpha := observed.LatestAlpha
 	version, validVersion := parseExtensionVersion(alpha.Version)
-	const maxLifetimeMS = 3 * 24 * 60 * 60 * 1000
 	if !positiveNativePR(observed.ObservedAtMS) || !positiveNativePR(observed.PublishedAtMS) ||
 		!positiveNativePR(observed.ExpiresAtMS) || observed.PublishedAtMS > observed.ObservedAtMS ||
 		e.Eligibility.EnabledAtMS > observed.PublishedAtMS || observed.ExpiresAtMS <= observed.ObservedAtMS ||
-		observed.ExpiresAtMS-observed.PublishedAtMS > maxLifetimeMS ||
+		observed.ExpiresAtMS-observed.PublishedAtMS > nativePRMaxLifetimeMS ||
 		!positiveNativePR(alpha.ReleaseID) || !lowerHexNativePR(alpha.ManifestSHA256, 64) ||
 		!validVersion || len(version.pre) == 0 || version.pre[0] != "alpha" {
 		return errors.New("Invalid installed PR admission observation.")
@@ -495,7 +493,7 @@ func (e nativePRActionsEvidence) validateHistorical(transfer nativeHandoffReques
 			return errors.New("Invalid installed PR admission observation.")
 		}
 	}
-	if err := alpha.ApplicationSchema.validateCLI(); err != nil {
+	if err := alpha.ApplicationSchema.validate("cli", alpha.ApplicationSchema.SourceSHA); err != nil {
 		return err
 	}
 	_, err := release.AdmitNativeCLISchemas(

@@ -1,13 +1,18 @@
 package install
 
 import (
+	"archive/zip"
 	"bytes"
 	"cmp"
 	"context"
+	"crypto/sha256"
+	"encoding/binary"
 	"encoding/json/jsontext"
 	json "encoding/json/v2"
 	"errors"
 	"fmt"
+	"io"
+	"io/fs"
 	"math"
 	"slices"
 	"strings"
@@ -22,6 +27,9 @@ const (
 	nativePRWorkflowID    = 380603134
 	nativePRWorkflowPath  = ".github/workflows/pr-rc.yml"
 	nativePRCatalogZIPMax = 2 << 20
+	nativePRCatalogMax    = 1 << 20
+	nativePRPayloadZIPMax = 69 << 20
+	nativePRMaxLifetimeMS = 3 * 24 * 60 * 60 * 1000
 )
 
 type nativePRMetadataGET func(ctx context.Context, url, accept string, limit int) (body []byte, link string, err error)
@@ -464,4 +472,228 @@ func sameNativePRMetadata(a, b jsontext.Value) bool {
 	a, b = a.Clone(), b.Clone()
 	ints, floats := jsontext.CanonicalizeRawInts(false), jsontext.CanonicalizeRawFloats(false)
 	return a.Canonicalize(ints, floats) == nil && b.Canonicalize(ints, floats) == nil && bytes.Equal(a, b)
+}
+
+var nativePRTargets = [...]string{
+	"aarch64-apple-darwin", "aarch64-unknown-linux-musl",
+	"x86_64-apple-darwin", "x86_64-unknown-linux-musl",
+}
+
+type nativePRCatalog struct {
+	SchemaVersion uint32              `json:"schema_version"`
+	Kind          string              `json:"kind"`
+	Repository    string              `json:"repository"`
+	PR            uint32              `json:"pr"`
+	HeadSHA       string              `json:"head_sha"`
+	Producer      nativePRProducer    `json:"producer"`
+	Eligibility   nativePREligibility `json:"eligibility"`
+	PublishedAtMS uint64              `json:"published_at_ms"`
+	ExpiresAtMS   uint64              `json:"expires_at_ms"`
+	Candidates    []nativePRCandidate `json:"candidates"`
+}
+
+type nativePRPayloadSelection struct {
+	catalog          nativePRCatalog
+	catalogZIPDigest string
+	catalogDigest    string
+	candidate        nativePRCandidate
+	payloadRoute     string
+	payloadMetadata  jsontext.Value
+}
+
+func selectNativePRPayloadMetadata(ctx context.Context, api *nativePRMetadataReader,
+	frozen nativePRCatalogSelection, initial nativePRInitialObservation, pr uint32, target, exact string,
+	now func() (uint64, error),
+) (nativePRPayloadSelection, error) {
+	archive, err := api.zip(ctx, frozen.metadata, nativePRCatalogZIPMax)
+	if err != nil {
+		return nativePRPayloadSelection{}, err
+	}
+	raw, err := readNativePRCatalogZIP(archive)
+	if err != nil {
+		return nativePRPayloadSelection{}, err
+	}
+	millis, err := now()
+	if err != nil {
+		return nativePRPayloadSelection{}, err
+	}
+	catalog, err := parseNativePRCatalog(raw, pr, initial.head, millis)
+	if err != nil {
+		return nativePRPayloadSelection{}, err
+	}
+	producer := frozen.producer
+	if catalog.Producer.WorkflowID != producer.workflowID || catalog.Producer.WorkflowPath != producer.workflowPath ||
+		catalog.Producer.RunID != producer.id || catalog.Producer.RunAttempt != producer.attempt ||
+		catalog.Eligibility != initial.epoch {
+		return nativePRPayloadSelection{}, errors.New("Catalog producer or eligibility epoch does not match current API evidence.")
+	}
+	index := slices.IndexFunc(catalog.Candidates, func(candidate nativePRCandidate) bool {
+		return candidate.Product == "cli" && candidate.Target == target
+	})
+	if index < 0 {
+		return nativePRPayloadSelection{}, errors.New("Current PR candidate does not contain this product and target.")
+	}
+	candidate := catalog.Candidates[index]
+	if exact != "" && exact != candidate.Version {
+		return nativePRPayloadSelection{}, errors.New("Current PR archive does not match the requested exact version.")
+	}
+	route := fmt.Sprintf("actions/artifacts/%d", candidate.PayloadArtifact.ID)
+	metadata, err := api.metadata(ctx, route)
+	if err != nil {
+		return nativePRPayloadSelection{}, err
+	}
+	if err := validateNativePRArtifactMetadata(metadata, candidate.PayloadArtifact.Name, producer, nativePRPayloadZIPMax); err != nil {
+		return nativePRPayloadSelection{}, err
+	}
+	digest, err := nativePRArtifactDigest(metadata)
+	if err != nil {
+		return nativePRPayloadSelection{}, err
+	}
+	if digest != candidate.PayloadArtifact.ZipSHA256 ||
+		nativePRAPINumber(nativePRAPIField(metadata, "size_in_bytes")) != candidate.PayloadArtifact.ZipBytes {
+		return nativePRPayloadSelection{}, errors.New("Payload metadata does not match the selected catalog.")
+	}
+	return nativePRPayloadSelection{
+		catalog: catalog, catalogZIPDigest: nativePRDigest(archive), catalogDigest: nativePRDigest(raw),
+		candidate: candidate, payloadRoute: route, payloadMetadata: metadata,
+	}, nil
+}
+
+func (r *nativePRMetadataReader) zip(ctx context.Context, metadata jsontext.Value, maximum int) ([]byte, error) {
+	id := nativePRAPINumber(nativePRAPIField(metadata, "id"))
+	size := nativePRAPINumber(nativePRAPIField(metadata, "size_in_bytes"))
+	if id == 0 || size == 0 {
+		return nil, errInvalidNativePRAPIIdentity
+	}
+	digest, err := nativePRArtifactDigest(metadata)
+	if err != nil {
+		return nil, err
+	}
+	if size > uint64(maximum) {
+		return nil, errors.New("Actions artifact exceeds its ZIP bound.")
+	}
+	ctx, cancel := context.WithDeadline(ctx, r.deadline)
+	defer cancel()
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	url := fmt.Sprintf("%s/actions/artifacts/%d/zip", nativePRAPIRoot, id)
+	body, _, err := r.get(ctx, url, "application/vnd.github+json", maximum)
+	if err != nil {
+		return nil, err
+	}
+	if uint64(len(body)) != size || nativePRDigest(body) != digest {
+		return nil, errors.New("Actions ZIP does not match authenticated artifact metadata.")
+	}
+	return body, nil
+}
+
+func nativePRDigest(body []byte) string {
+	return fmt.Sprintf("%x", sha256.Sum256(body))
+}
+
+func readNativePRCatalogZIP(body []byte) ([]byte, error) {
+	bad := errors.New("Invalid Actions catalog ZIP.")
+	if len(body) > nativePRCatalogZIPMax {
+		return nil, bad
+	}
+	if err := checkNativePRZIPInventory(body, 1); err != nil {
+		return nil, err
+	}
+	archive, err := zip.NewReader(bytes.NewReader(body), int64(len(body)))
+	if err != nil || len(archive.File) != 1 {
+		return nil, bad
+	}
+	file := archive.File[0]
+	mode := file.Mode()
+	if file.Name != "catalog.json" || file.Flags&1 != 0 || !mode.IsRegular() ||
+		mode&(fs.ModeSetuid|fs.ModeSetgid|fs.ModeSticky) != 0 ||
+		file.UncompressedSize64 == 0 || file.UncompressedSize64 > nativePRCatalogMax {
+		return nil, bad
+	}
+	reader, err := file.Open()
+	if err != nil {
+		return nil, bad
+	}
+	defer reader.Close()
+	result, err := io.ReadAll(io.LimitReader(reader, nativePRCatalogMax+1))
+	if err != nil || uint64(len(result)) != file.UncompressedSize64 {
+		return nil, bad
+	}
+	return result, nil
+}
+
+func checkNativePRZIPInventory(body []byte, expected int) error {
+	bad := errors.New("Invalid or excessive Actions ZIP inventory.")
+	const eocdSize = 22
+	start := max(0, len(body)-eocdSize-math.MaxUint16)
+	index := bytes.LastIndex(body[start:], []byte("PK\x05\x06"))
+	if index < 0 || expected < 1 || expected > 2 {
+		return bad
+	}
+	end := start + index
+	if len(body)-end < eocdSize {
+		return bad
+	}
+	record := body[end : end+eocdSize]
+	short := binary.LittleEndian.Uint16
+	long := binary.LittleEndian.Uint32
+	if short(record[4:]) != 0 || short(record[6:]) != 0 ||
+		int(short(record[8:])) != expected || int(short(record[10:])) != expected ||
+		eocdSize+int(short(record[20:])) != len(body)-end ||
+		uint64(long(record[16:]))+uint64(long(record[12:])) != uint64(end) {
+		return bad
+	}
+	return nil
+}
+
+func parseNativePRCatalog(raw []byte, pr uint32, head string, millis uint64) (nativePRCatalog, error) {
+	if len(raw) > nativePRCatalogMax {
+		return nativePRCatalog{}, errors.New("PR catalog exceeds its bound.")
+	}
+	var catalog nativePRCatalog
+	if kind, err := scanNativePRJSON(raw); err != nil || kind != '{' || !decodeRequiredNativePREvidence(raw, &catalog) {
+		return nativePRCatalog{}, errInvalidNativePRJSON
+	}
+	if err := catalog.Eligibility.validate(); err != nil {
+		return nativePRCatalog{}, err
+	}
+	p := catalog.Producer
+	if catalog.SchemaVersion != 2 || catalog.Kind != "tmt-pr-rc-catalog" ||
+		(catalog.Repository != "tmt-ninja/tmt" && catalog.Repository != "pj-tmt/tmt") || catalog.PR != pr ||
+		catalog.HeadSHA != head || !lowerHexNativePR(head, 40) ||
+		p.WorkflowID != nativePRWorkflowID || p.WorkflowPath != nativePRWorkflowPath ||
+		!lowerHexNativePR(p.ToolingSHA, 40) || !lowerHexNativePR(p.WorkflowSHA256, 64) ||
+		!positiveNativePR(p.RunID) || p.RunAttempt < 1 || p.RunAttempt > 100 ||
+		!positiveNativePR(catalog.PublishedAtMS) || !positiveNativePR(catalog.ExpiresAtMS) ||
+		catalog.PublishedAtMS > millis || catalog.Eligibility.EnabledAtMS > catalog.PublishedAtMS ||
+		catalog.ExpiresAtMS <= millis || catalog.ExpiresAtMS-catalog.PublishedAtMS > nativePRMaxLifetimeMS ||
+		len(catalog.Candidates) == 0 || len(catalog.Candidates) > 16 {
+		return nativePRCatalog{}, errors.New("PR catalog source, producer or availability evidence does not match.")
+	}
+	previousProduct, previousTarget := "", ""
+	ids := make(map[uint64]bool)
+	groups := make(map[string][]nativePRCandidate)
+	for _, candidate := range catalog.Candidates {
+		if candidate.Product < previousProduct || candidate.Product == previousProduct && candidate.Target <= previousTarget ||
+			ids[candidate.PayloadArtifact.ID] {
+			return nativePRCatalog{}, errors.New("Duplicate or unordered PR candidate.")
+		}
+		if err := candidate.validate(pr, head, p); err != nil {
+			return nativePRCatalog{}, err
+		}
+		ids[candidate.PayloadArtifact.ID] = true
+		previousProduct, previousTarget = candidate.Product, candidate.Target
+		groups[candidate.Product] = append(groups[candidate.Product], candidate)
+	}
+	for _, group := range groups {
+		first := group[0]
+		if len(group) != len(nativePRTargets) || slices.ContainsFunc(group, func(candidate nativePRCandidate) bool {
+			return candidate.Version != first.Version || !candidate.ApplicationSchema.equal(first.ApplicationSchema) ||
+				candidate.Verification != first.Verification
+		}) {
+			return nativePRCatalog{}, errors.New("PR product verification does not cover all native targets.")
+		}
+	}
+	return catalog, nil
 }

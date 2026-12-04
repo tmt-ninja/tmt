@@ -1,10 +1,13 @@
 package install
 
 import (
+	"archive/zip"
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"strings"
 	"testing"
 	"time"
@@ -281,5 +284,190 @@ func TestNativePRCatalogInventoryBoundsAndMetadataEquality(t *testing.T) {
 		sameNativePRMetadata([]byte(`{"id":9007199254740993}`), []byte(`{"id":9007199254740992}`)) ||
 		sameNativePRMetadata([]byte(`{"x":[1,2]}`), []byte(`{"x":[2,1]}`)) {
 		t.Fatal("metadata comparison lost object-order, array-order or integer semantics")
+	}
+}
+
+func fixturePRCatalogDocument() nativePRCatalog {
+	evidence, _ := testHistoricalActionsEvidence()
+	evidence.Producer.WorkflowID = nativePRWorkflowID
+	var candidates []nativePRCandidate
+	for _, product := range []string{"cli", "ops"} {
+		for _, target := range nativePRTargets {
+			candidate := evidence.Candidate
+			candidate.Product, candidate.Target = product, target
+			candidate.ApplicationSchema.Product = product
+			candidate.Archive.Name = "tmt-" + product + "-" + target + ".tar.gz"
+			candidate.PayloadArtifact.ID = 1000 + uint64(len(candidates))
+			candidate.PayloadArtifact.Name = fmt.Sprintf("tmt-pr-rc-payload-v2-pr42-%s-%s-9001-a2", product, target)
+			candidates = append(candidates, candidate)
+		}
+	}
+	return nativePRCatalog{
+		SchemaVersion: 2, Kind: "tmt-pr-rc-catalog", Repository: "tmt-ninja/tmt",
+		PR: 42, HeadSHA: evidence.HeadSHA, Producer: evidence.Producer,
+		Eligibility: evidence.Eligibility, PublishedAtMS: 1000, ExpiresAtMS: 4000, Candidates: candidates,
+	}
+}
+
+func fixturePRCatalogZIP(t *testing.T, name string, flags uint16, mode fs.FileMode, contents []byte, extra bool) []byte {
+	t.Helper()
+	var body bytes.Buffer
+	writer := zip.NewWriter(&body)
+	header := &zip.FileHeader{Name: name, Method: zip.Deflate, Flags: flags}
+	header.SetMode(mode)
+	member, err := writer.CreateHeader(header)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := member.Write(contents); err != nil {
+		t.Fatal(err)
+	}
+	if extra {
+		if _, err := writer.Create("extra"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := writer.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return body.Bytes()
+}
+
+func TestNativePRCatalogZIPFixedInventory(t *testing.T) {
+	content := []byte(" {\n\t\"schema_version\":2\n} ")
+	valid := fixturePRCatalogZIP(t, "catalog.json", 0, 0644, content, false)
+	if got, err := readNativePRCatalogZIP(valid); err != nil || !bytes.Equal(got, content) {
+		t.Fatalf("fixed ZIP member = %q, %v", got, err)
+	}
+	multidisk := bytes.Clone(valid)
+	multidisk[len(multidisk)-22+4] = 1
+	wrongCount := bytes.Clone(valid)
+	wrongCount[len(wrongCount)-22+10] = 255
+	wrongOffset := bytes.Clone(valid)
+	wrongOffset[len(wrongOffset)-22+16]++
+	for _, test := range []struct {
+		name string
+		body []byte
+		want string
+	}{
+		{"multiple disks", multidisk, "Invalid or excessive Actions ZIP inventory."},
+		{"wrong count", wrongCount, "Invalid or excessive Actions ZIP inventory."},
+		{"wrong central offset", wrongOffset, "Invalid or excessive Actions ZIP inventory."},
+		{"extra member", fixturePRCatalogZIP(t, "catalog.json", 0, 0644, content, true), "Invalid or excessive Actions ZIP inventory."},
+		{"trailing bytes", append(bytes.Clone(valid), 'x'), "Invalid or excessive Actions ZIP inventory."},
+		{"traversal", fixturePRCatalogZIP(t, "../catalog.json", 0, 0644, content, false), "Invalid Actions catalog ZIP."},
+		{"symlink", fixturePRCatalogZIP(t, "catalog.json", 0, fs.ModeSymlink|0777, content, false), "Invalid Actions catalog ZIP."},
+		{"special mode", fixturePRCatalogZIP(t, "catalog.json", 0, fs.ModeSetuid|0755, content, false), "Invalid Actions catalog ZIP."},
+		{"encryption", fixturePRCatalogZIP(t, "catalog.json", 1, 0644, content, false), "Invalid Actions catalog ZIP."},
+		{"empty", fixturePRCatalogZIP(t, "catalog.json", 0, 0644, nil, false), "Invalid Actions catalog ZIP."},
+		{"expansion cap", fixturePRCatalogZIP(t, "catalog.json", 0, 0644, bytes.Repeat([]byte("x"), nativePRCatalogMax+1), false), "Invalid Actions catalog ZIP."},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			if got, err := readNativePRCatalogZIP(test.body); got != nil || err == nil || err.Error() != test.want {
+				t.Fatalf("catalog ZIP = %q, %v, want nil, %q", got, err, test.want)
+			}
+		})
+	}
+}
+
+func TestNativePRCatalogRequiresExactProductCoverage(t *testing.T) {
+	for _, test := range []struct {
+		name string
+		edit func(*nativePRCatalog)
+		want string
+	}{
+		{name: "CLI and validated extension group"},
+		{"missing extension target", func(c *nativePRCatalog) { c.Candidates = c.Candidates[:7] }, "PR product verification does not cover all native targets."},
+		{"mismatched preparation", func(c *nativePRCatalog) { c.Candidates[3].Verification.PrepareRunID++ }, "PR product verification does not cover all native targets."},
+		{"duplicate payload", func(c *nativePRCatalog) { c.Candidates[1].PayloadArtifact.ID = c.Candidates[0].PayloadArtifact.ID }, "Duplicate or unordered PR candidate."},
+		{"unsorted target", func(c *nativePRCatalog) { c.Candidates[0], c.Candidates[1] = c.Candidates[1], c.Candidates[0] }, "Duplicate or unordered PR candidate."},
+		{"expired catalog", func(c *nativePRCatalog) { c.ExpiresAtMS = 2000 }, "PR catalog source, producer or availability evidence does not match."},
+		{"producer identity", func(c *nativePRCatalog) { c.Producer.WorkflowID++ }, "PR catalog source, producer or availability evidence does not match."},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			catalog := fixturePRCatalogDocument()
+			if test.edit != nil {
+				test.edit(&catalog)
+			}
+			raw, err := json.Marshal(catalog)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got, err := parseNativePRCatalog(raw, 42, catalog.HeadSHA, 2000)
+			if test.want == "" && (err != nil || len(got.Candidates) != 8) ||
+				test.want != "" && (err == nil || err.Error() != test.want || got.Candidates != nil) {
+				t.Fatalf("parsed catalog = %+v, %v, want %q", got, err, test.want)
+			}
+		})
+	}
+}
+
+func TestSelectNativePRPayloadMetadataDoesNotDownloadPayload(t *testing.T) {
+	const catalogZIPRoute = "actions/artifacts/8201/zip"
+	catalog := fixturePRCatalogDocument()
+	candidate := catalog.Candidates[3]
+	raw, err := json.Marshal(catalog)
+	if err != nil {
+		t.Fatal(err)
+	}
+	archive := fixturePRCatalogZIP(t, "catalog.json", 0, 0644, raw, false)
+	payloadRoute := fmt.Sprintf("actions/artifacts/%d", candidate.PayloadArtifact.ID)
+	payload := fixturePRArtifact(candidate.PayloadArtifact.ID, catalog.Producer.RunID, candidate.PayloadArtifact.Name,
+		candidate.PayloadArtifact.ZipBytes, candidate.PayloadArtifact.ZipSHA256)
+	for _, test := range []struct {
+		name, target, exact, wantedDigest, payload, want string
+		epoch                                            nativePREligibility
+		calls                                            int
+	}{
+		{"exact candidate", candidate.Target, candidate.Version, nativePRDigest(archive), payload, "", catalog.Eligibility, 2},
+		{"wrong ZIP digest", candidate.Target, "", strings.Repeat("0", 64), payload, "Actions ZIP does not match authenticated artifact metadata.", catalog.Eligibility, 1},
+		{"wrong target", "absent", "", nativePRDigest(archive), payload, "Current PR candidate does not contain this product and target.", catalog.Eligibility, 1},
+		{"wrong exact version", candidate.Target, "1.2.3", nativePRDigest(archive), payload, "Current PR archive does not match the requested exact version.", catalog.Eligibility, 1},
+		{"epoch changed", candidate.Target, "", nativePRDigest(archive), payload, "Catalog producer or eligibility epoch does not match current API evidence.", nativePREligibility{}, 1},
+		{"payload metadata digest changed", candidate.Target, "", nativePRDigest(archive), strings.Replace(payload, candidate.PayloadArtifact.ZipSHA256, strings.Repeat("0", 64), 1), "Payload metadata does not match the selected catalog.", catalog.Eligibility, 2},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			meta := fixturePRArtifact(8201, catalog.Producer.RunID, "tmt-pr-rc-catalog-v2-pr42", uint64(len(archive)), test.wantedDigest)
+			frozen := nativePRCatalogSelection{
+				catalogID: 8201, metadata: []byte(meta),
+				producer: nativePRRunIdentity{
+					id: catalog.Producer.RunID, workflowID: catalog.Producer.WorkflowID, workflowPath: catalog.Producer.WorkflowPath,
+					attempt: catalog.Producer.RunAttempt, toolingSHA: strings.Repeat("b", 40),
+				},
+			}
+			calls := 0
+			api := newNativePRMetadataReader(func(_ context.Context, url, accept string, limit int) ([]byte, string, error) {
+				calls++
+				switch {
+				case calls == 1 && url == nativePRAPIRoot+"/"+catalogZIPRoute && limit == nativePRCatalogZIPMax:
+					if accept != "application/vnd.github+json" {
+						t.Fatal("catalog ZIP Accept mismatch")
+					}
+					return archive, "", nil
+				case calls == 2 && url == nativePRAPIRoot+"/"+payloadRoute && limit == nativePRMetadataLimit:
+					return []byte(test.payload), "", nil
+				default:
+					t.Fatalf("unexpected acquisition request %q with limit %d", url, limit)
+					return nil, "", nil
+				}
+			}, time.Now().Add(time.Minute))
+			initial := nativePRInitialObservation{head: catalog.HeadSHA, epoch: test.epoch}
+			got, err := selectNativePRPayloadMetadata(t.Context(), api, frozen, initial, 42, test.target, test.exact,
+				func() (uint64, error) { return 2000, nil })
+			if calls != test.calls || api.requests != test.calls-1 {
+				t.Fatalf("GET count = %d (%d metadata), want %d", calls, api.requests, test.calls)
+			}
+			if test.want != "" {
+				if err == nil || err.Error() != test.want || got.payloadMetadata != nil {
+					t.Fatalf("selection = %+v, %v, want %q", got, err, test.want)
+				}
+				return
+			}
+			if err != nil || got.candidate.PayloadArtifact.ID != candidate.PayloadArtifact.ID ||
+				got.catalogDigest != nativePRDigest(raw) || got.catalogZIPDigest != nativePRDigest(archive) ||
+				string(got.payloadMetadata) != payload || got.payloadRoute != payloadRoute {
+				t.Fatalf("payload metadata selection = %+v, %v", got, err)
+			}
+		})
 	}
 }
