@@ -370,6 +370,7 @@ jobs:
                   ("test/native/binding.test.ts", "represents an unavailable explicit source as data without creating identities"),
                   ("test/native/installation.test.ts", "rejects unknown providers and --dir conflicts before filesystem effects"),
                   ("test/native/extension-command.test.ts", "keeps hidden suggestions out of human and JSON errors while preserving public suggestions"),
+                  ("test/native/skill-refresh.test.ts", "keeps a never-installed home unchanged and hides internal grammar"),
               ],
               "e2e": [
                   ("test/e2e/binding-reconciliation.e2e.test.ts", "shows a reserved identity offline during publication and active after activation"),
