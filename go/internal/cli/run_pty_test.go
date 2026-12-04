@@ -53,6 +53,27 @@ func TestPTYServePreservesReentryArguments(t *testing.T) {
 	}
 }
 
+func TestPTYServeValidatesTypedSizeBeforeWorker(t *testing.T) {
+	for _, tc := range []struct{ cols, rows, operand, value, reason string }{
+		{"abc", "65536", "cols", "abc", "invalid digit found in string"},
+		{"80", "", "rows", "", "cannot parse integer from empty string"},
+		{"80", "65536", "rows", "65536", "65536 is not in 0..=65535"},
+		{"9223372036854775808", "24", "cols", "9223372036854775808", "number too large to fit in target type"},
+	} {
+		args := []string{"__pty-serve", "--json", "d", "i", tc.cols, tc.rows, "/bin/false", "--opaque"}
+		inv, failure := parse(args)
+		want := fmt.Sprintf("error: invalid value '%s' for '<%s>': %s\n", tc.value, tc.operand, tc.reason)
+		if failure == nil || failure.Code != "USAGE_ERROR" || failure.Status != 1 || failure.Message != want || !inv.json {
+			t.Errorf("%q = %+v, json=%t, want %q", args, failure, inv.json, want)
+		}
+	}
+	operands := []string{"d", "i", "+80", "024", "/bin/false", "--json", "-65536"}
+	inv, failure := parse(append([]string{"__pty-serve"}, operands...))
+	if failure != nil || inv.json || !slices.Equal(inv.operands, operands) {
+		t.Fatalf("accepted size and opaque tail = %+v, %v", inv, failure)
+	}
+}
+
 func TestPTYServeRefusesInvalidSizeBeforeStarting(t *testing.T) {
 	inv, failure := parse([]string{"__pty-serve", "/private/root/pty", "pty_member", "1001", "24", "/absolute/tmt"})
 	if failure != nil {

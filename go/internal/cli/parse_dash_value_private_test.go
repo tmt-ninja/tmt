@@ -156,6 +156,14 @@ func TestOptionValueStartingWithDashMatchesNative(t *testing.T) {
 		"k pty created-ms":                  {"__pty-serve", "--created-ms", "1", "d", "i", "1", "1", "prog"},
 		"k pty terminal-directory":          {"__pty-serve", "--terminal-directory", "/x", "d", "i", "1", "1", "prog"},
 		"k pty missing":                     {"__pty-serve"},
+		"k pty size cols bad":               {"__pty-serve", "d", "i", "abc", "80", "/bin/false"},
+		"k pty size rows bad":               {"__pty-serve", "d", "i", "80", "3x", "/bin/false"},
+		"k pty size empty":                  {"__pty-serve", "d", "i", "", "80", "/bin/false"},
+		"k pty size u16 overflow json":      {"__pty-serve", "--json", "d", "i", "80", "65536", "/bin/false"},
+		"k pty size i64 overflow":           {"__pty-serve", "d", "i", "9223372036854775808", "80", "/bin/false"},
+		"k pty size first invalid":          {"__pty-serve", "d", "i", "abc", "65536", "/bin/false"},
+		"k pty size worker zero":            {"__pty-serve", "d", "i", "0", "24", "/bin/false"},
+		"k pty size worker u16 max":         {"__pty-serve", "d", "i", "80", "65535", "/bin/false"},
 		"k resume driver needs name":        {"resume", "--driver", "claude"},
 		"k resume move needs name":          {"resume", "--move"},
 		"k resume bad host":                 {"resume", "--host", "bogus", "w"},
@@ -374,6 +382,9 @@ func TestOptionValueStartingWithDashMatchesNative(t *testing.T) {
 		for name, args := range rows {
 			cmd := exec.CommandContext(ctx, rt.executable, args...)
 			cmd.Env = env
+			if strings.HasPrefix(name, "k pty size ") {
+				cmd.Dir = world
+			}
 			out, err := clitest.CombinedOutput(cmd)
 			status := 0
 			var exit *exec.ExitError

@@ -3156,9 +3156,14 @@ remove or keep (lead final gap review).
   `TestPTYServeTerminalDirectoryRefusalMatchesNative` pairs omitted, missing,
   regular-file and dangling-link directories for both terminal forms.
   The worker reports the native directory refusal before opening a socket.
+  The parser checks `cols` and `rows` within clap's u16 range before the
+  worker applies the 1–1000 PTY limit (`grammar/launch.rs:162-165`).
+  `TestPTYServeValidatesTypedSizeBeforeWorker` pins first-error precedence
+  and the opaque program tail; the guarded parser pair compares both reports.
   Channel, reply notice and bounded request observer entry points are wired.
   Handoff. Relative directory admission, search permissions, directory drift
-  before child chdir, and positional numeric parser diagnostics remain open.
+  before child chdir, dash/flag attribution at the trailing boundary, and
+  typed diagnostics for the optional numeric flags remain open.
 - [x] `CLI-48` Compose stable/alpha managed upgrade, recorded hook and guidance refresh, and database maintenance.
   The nativecompat `__native-rename-database` worker follows
   `storage/database_rename.rs`. It holds one zero-wait SQLite connection

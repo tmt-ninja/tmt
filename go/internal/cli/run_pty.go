@@ -33,8 +33,8 @@ import (
 
 func runPTYServe(ctx context.Context, root home.Root, inv invocation, stdout, stderr io.Writer) int {
 	directory, id := inv.operands[0], inv.operands[1]
-	cols, colsErr := strconv.ParseUint(inv.operands[2], 10, 16)
-	rows, rowsErr := strconv.ParseUint(inv.operands[3], 10, 16)
+	cols, colsErr := strconv.ParseUint(strings.TrimPrefix(inv.operands[2], "+"), 10, 16)
+	rows, rowsErr := strconv.ParseUint(strings.TrimPrefix(inv.operands[3], "+"), 10, 16)
 	size, sizeErr := ptyprotocol.NewSize(uint16(cols), uint16(rows))
 	if colsErr != nil || rowsErr != nil || sizeErr != nil {
 		return publish(stdout, stderr, bindingFailure("PTY_SIZE_INVALID", "A terminal is 1 to 1000 columns and rows.", 2), false)

@@ -2,7 +2,10 @@ package cli
 
 import (
 	"cmp"
+	"errors"
+	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/skills"
@@ -438,16 +441,22 @@ func clapDisplay(chain []*commandSpec, id string, forceRequired bool) string {
 	return "--" + id + " <" + valueName + ">"
 }
 
-// invalidValue is clap's InvalidValue for a value outside the argument's
-// possible values, raised as the value is parsed: no usage line, and the
-// closest value as a tip.
+// invalidValue reports clap's InvalidValue or ValueValidation as the argument
+// is parsed, before missing operands or other constraints are checked.
 func (s *argumentScan) invalidValue(chain []*commandSpec, id, value string) {
+	if s.problem != "" {
+		return
+	}
+	if chain[len(chain)-1].name == "__pty-serve" && (id == "cols" || id == "rows") {
+		s.invalidPTYSizeOperand(chain, id, value)
+		return
+	}
 	rules := clapRulesFor(chain)
 	values, ok := rules.values[id]
 	if id == "skill" && len(chain) == 2 && chain[1].name == "learn" {
 		values, ok = skills.Names(), true
 	}
-	if !ok || s.problem != "" || slices.ContainsFunc(values, func(candidate string) bool {
+	if !ok || slices.ContainsFunc(values, func(candidate string) bool {
 		return candidate == value || rules.ignoreCase && strings.EqualFold(candidate, value)
 	}) {
 		return
@@ -461,6 +470,27 @@ func (s *argumentScan) invalidValue(chain []*commandSpec, id, value string) {
 		message += "\n\n  tip: a similar value exists: '" + candidates[len(candidates)-1] + "'"
 	}
 	s.problem = message + "\n"
+}
+
+// Native clap parses u16 positionals as i64 before checking the u16 range.
+func (s *argumentScan) invalidPTYSizeOperand(chain []*commandSpec, id, value string) {
+	number, err := strconv.ParseInt(value, 10, 64)
+	var reason string
+	switch {
+	case value == "":
+		reason = "cannot parse integer from empty string"
+	case errors.Is(err, strconv.ErrRange) && strings.HasPrefix(value, "-"):
+		reason = "number too small to fit in target type"
+	case errors.Is(err, strconv.ErrRange):
+		reason = "number too large to fit in target type"
+	case err != nil:
+		reason = "invalid digit found in string"
+	case number < 0 || number > 65535:
+		reason = fmt.Sprintf("%d is not in 0..=65535", number)
+	default:
+		return
+	}
+	s.problem = fmt.Sprintf("error: invalid value '%s' for '%s': %s\n", value, clapDisplay(chain, id, false), reason)
 }
 
 // clapDirectConflicts is clap gather_arg_direct_conflicts: the argument's
