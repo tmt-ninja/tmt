@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/host"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/tmux"
 	"github.com/tmt-ninja/tmt/go/internal/clistyle"
@@ -28,11 +29,14 @@ type bindingLocationDocument struct {
 }
 
 type bindingPaneDocument struct {
-	ID       string                   `json:"id"`
-	Command  string                   `json:"command"`
-	CWD      string                   `json:"cwd,omitempty"`
+	ID      string `json:"id"`
+	Command string `json:"command"`
+	// Native presentation.rs pane_document order (serde_json preserve_order).
 	Target   string                   `json:"target,omitempty"`
+	CWD      string                   `json:"cwd,omitempty"`
 	Location *bindingLocationDocument `json:"location,omitempty"`
+	// Absent, never null, when the host reports no agent name.
+	AgentName *string `json:"agentName,omitempty"`
 }
 
 func bindingPaneJSON(id string, evidence *ports.PaneEvidence) *bindingPaneDocument {
@@ -952,17 +956,23 @@ func (p bindingPresence) writeListRow(table *clistyle.Table, userHome string) {
 func (b bindingCLI) listTarget(ctx context.Context, target, socket string) output.Report {
 	var entry bindingEntry
 	var asPane bool
+	// Native main registers every approved host's grammar before any command.
+	approvals := host.ReadExternalApprovals(b.root)
+	targets := approvals.Targets()
 	err := b.store.Read(ctx, func(tx ports.StoreTx) error {
 		var err error
-		asPane, err = core.AddressesPane(tx.Identities(), target)
+		asPane, err = targets.AddressesPane(tx.Identities(), target)
 		if err != nil || asPane {
 			return err
 		}
-		entry, err = readBindingEntry(tx, target, b.targets)
+		entry, err = readBindingEntry(tx, target, targets)
 		return err
 	})
 	if err != nil {
 		return bindingRejected(err)
+	}
+	if name := approvals.TargetHost(core.TargetText(target)); asPane && name != "" {
+		return b.listExternalTarget(ctx, approvals, name, target)
 	}
 	if asPane {
 		return b.listPaneTarget(ctx, target, socket)
@@ -1059,7 +1069,35 @@ func (b bindingCLI) listPaneTarget(ctx context.Context, target, socket string) o
 			return bindingRejected(err)
 		}
 	}
-	pane := bindingPaneJSON(ref.PaneID, details)
+	return paneTargetReport(target, identity, bindingPaneJSON(ref.PaneID, details))
+}
+
+// listExternalTarget is native binding list for a target in an approved
+// external host's syntax: preflight resolve_target, then pane_presence
+// (shared resolveExternalTarget), reported as Report::Pane with the host's
+// pane observation (an external host's location names only the host).
+// NOT PORTED (GO1-03): the remembered session native reads for the human
+// view of an identified pane.
+func (b bindingCLI) listExternalTarget(ctx context.Context, approvals host.ExternalApprovals, name, target string) output.Report {
+	presence, failure := resolveExternalTarget(ctx, b.root, b.store, approvals, name, target)
+	if failure != nil {
+		return failure
+	}
+	observed := presence.pane
+	pane := &bindingPaneDocument{ID: observed.ID, Command: observed.Command, CWD: observed.CWD,
+		Location: &bindingLocationDocument{Host: name}, AgentName: observed.AgentName}
+	if observed.Target != nil {
+		pane.Target = *observed.Target
+	}
+	var identity *identityDocument
+	if presence.active.identity != nil {
+		document := identityJSON(presence.active.identity)
+		identity = &document
+	}
+	return paneTargetReport(target, identity, pane)
+}
+
+func paneTargetReport(target string, identity *identityDocument, pane *bindingPaneDocument) output.Report {
 	return bindingReport{document: struct {
 		Target   string               `json:"target"`
 		Identity *identityDocument    `json:"identity"`

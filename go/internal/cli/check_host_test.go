@@ -28,7 +28,10 @@ import (
 // through the driver's `capture` (Host::capture), and a refused capture reads
 // as native capture_failure. Go and native run against the same fixture
 // driver; plain sleepers stand in for the host server and panes, no tmux.
-func TestCheckExternalHostPaneMatchesNative(t *testing.T) {
+// binding list of the same targets (GO1-03) reports native's Report::Pane:
+// the pane observation with only the host as its location, and the
+// identity only for an active binding.
+func TestExternalHostPaneReadsMatchNative(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
 	defer cancel()
 	world := t.TempDir()
@@ -76,7 +79,7 @@ resolve-target)
   esac ;;
 snapshot)
   case "$request" in
-  *'"panes":["fixture_2"]'*) printf '%%s\n' '{"ok":{"panes":[{"id":"fixture_2","target":"fx2","cwd":null,"command":"sh","panePid":%d,"suggestedName":null,"marker":null}]}}' ;;
+  *'"panes":["fixture_2"]'*) printf '%%s\n' '{"ok":{"panes":[{"id":"fixture_2","target":"fx2","cwd":"/fixture/work","command":"sh","panePid":%d,"suggestedName":null,"marker":null}]}}' ;;
   *'"panes":["fixture_3"]'*) printf '%%s\n' '{"ok":{"panes":[{"id":"fixture_3","target":"fx3","cwd":null,"command":"sh","panePid":%d,"suggestedName":null,"marker":null}]}}' ;;
   *) printf '%%s\n' '{"ok":{"panes":[{"id":"%s","target":"fx1","cwd":null,"command":"claude","panePid":%d,"suggestedName":null,"marker":%s}]}}' ;;
   esac ;;
@@ -149,6 +152,9 @@ esac
 		// Without --capture-only a named member may flush held Digest work
 		// first; none is held here, so the capture is the same.
 		lines = append(lines, "plain Worker: "+run("check", "Worker", "--lines", "7", "--json"))
+		for _, target := range []string{"fx1", "fx2", "fx9"} {
+			lines = append(lines, "ls "+target+": "+run("ls", target, "--json"))
+		}
 		results[tc.flavor] = strings.Join(lines, "\n")
 		t.Logf("%s\n%s", tc.flavor, results[tc.flavor])
 	}
@@ -159,6 +165,9 @@ esac
 		`fx2: status=0 {"target":"fx2","pane":"fixture_2","lines":7,"output":"open pane line"}`,
 		`fx3: status=1 {"error":{"code":"ERROR","message":"Failed to capture pane fixture_3 on host fixture: the fixture driver answered failed: fixture capture failed"}}`,
 		`plain Worker: status=0 {"target":"Worker","pane":"fixture_1","lines":7,"output":"worker screen line","identity":{"name":"Worker","canonicalName":"worker"}}`,
+		`ls fx1: status=0 {"target":"fx1","identity":{"id":"` + identityID + `","name":"Worker","canonicalName":"worker","lifetime":"saved"},"pane":{"id":"fixture_1","command":"claude","target":"fx1","location":{"host":"fixture"}}}`,
+		`ls fx2: status=0 {"target":"fx2","identity":null,"pane":{"id":"fixture_2","command":"sh","target":"fx2","cwd":"/fixture/work","location":{"host":"fixture"}}}`,
+		`ls fx9: status=3 {"error":{"code":"PANE_NOT_FOUND","message":"Pane target 'fx9' was not found."}}`,
 		`fx9: status=3 {"error":{"code":"PANE_NOT_FOUND","message":"Pane target 'fx9' was not found."}}`,
 	} {
 		if !strings.Contains(got, want) {
