@@ -546,9 +546,12 @@ remove or keep (lead final gap review).
       suggestion, after the settings (TestRunLaunchSettingsAdmissionMatchesNative).
     - [ ] Still HOST_NOT_AVAILABLE "not available in tmt-go" 3 inside a herdr
       pane: `tmt resume --host herdr` (resume.go) and a plain program
-      (run.go). Open without a refusal: a run with no --host in a herdr pane
-      (native Host::for_caller elects herdr), native agent_name's name-agent
-      attempts after admission, and the caller workspace event.
+      (run.go). A run with no --host in a herdr pane follows native
+      Host::for_caller: prepareAgentRun asks the herdr caller once and
+      launches as the explicit herdr run (TestRunInHerdrPaneMatchesNative
+      'elected' outcome, CI-only). Open without a refusal: native
+      agent_name's name-agent attempts after admission, and the caller
+      workspace event.
     - [x] `tmt run --host tmux NAME AGENT` inside a herdr pane: native
       run_command run_observed refuses an explicit host other than the
       caller's elected host ("The caller is not in the requested tmux host;
