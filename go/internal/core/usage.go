@@ -2,6 +2,7 @@ package core
 
 import (
 	"encoding/hex"
+	"math"
 	"strconv"
 	"strings"
 )
@@ -228,10 +229,9 @@ type UsageRateWindow struct {
 	ObservedAtMs  *uint64 `json:"observedAtMs,omitempty"`
 }
 
-// MarshalJSON spells usedPercent as native serde_json writes an f64 (ryu):
-// integral readings keep ".0", and values below 1e-5 use an exponent.
-// Every writer of a rate window (stored snapshots, the Claude allowance
-// store and API answers) shares this one spelling.
+// MarshalJSON spells usedPercent as native serde_json writes an f64, so
+// every writer of a rate window (stored snapshots, the Claude allowance
+// store and API answers) shares one spelling.
 func (w UsageRateWindow) MarshalJSON() ([]byte, error) {
 	out := []byte(`{"windowMinutes":`)
 	out = strconv.AppendUint(out, w.WindowMinutes, 10)
@@ -246,15 +246,40 @@ func (w UsageRateWindow) MarshalJSON() ([]byte, error) {
 	return append(out, '}'), nil
 }
 
+// serdeF64 is native serde_json 1.0.151's f64 text: NaN and infinities are
+// null (ser.rs serialize_f64), and finite values use zmij 1.0.23
+// (lib.rs write): the shortest round-trip digits, fixed notation for
+// decimal exponents -5..=15 (FIXED_DEC_EXP) with ".0" on integral values,
+// otherwise d[.ddd]e+N or e-N with no zero padding (ExpStringTable).
 func serdeF64(value float64) string {
-	if value != 0 && value < 0.00001 {
-		return strings.Replace(strconv.FormatFloat(value, 'e', -1, 64), "e-0", "e-", 1)
+	if math.IsNaN(value) || math.IsInf(value, 0) {
+		return "null"
 	}
-	number := strconv.FormatFloat(value, 'f', -1, 64)
-	if !strings.Contains(number, ".") {
-		number += ".0"
+	text := strconv.FormatFloat(value, 'e', -1, 64) // -d.ddde±XX
+	sign := ""
+	if text[0] == '-' {
+		sign, text = "-", text[1:]
 	}
-	return number
+	mantissa, exponent, _ := strings.Cut(text, "e")
+	digits := strings.Replace(mantissa, ".", "", 1)
+	exp, _ := strconv.Atoi(exponent)
+	n := len(digits)
+	switch {
+	case exp >= -5 && exp <= 15 && n-1 <= exp:
+		return sign + digits + strings.Repeat("0", exp+1-n) + ".0"
+	case exp >= 0 && exp <= 15:
+		return sign + digits[:exp+1] + "." + digits[exp+1:]
+	case exp >= -5 && exp < 0:
+		return sign + "0." + strings.Repeat("0", -exp-1) + digits
+	}
+	out := sign + digits[:1]
+	if n > 1 {
+		out += "." + digits[1:]
+	}
+	if exp >= 0 {
+		return out + "e+" + strconv.Itoa(exp)
+	}
+	return out + "e" + strconv.Itoa(exp)
 }
 
 type UsageRateAccount struct {

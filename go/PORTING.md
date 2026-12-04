@@ -2700,7 +2700,10 @@ remove or keep (lead final gap review).
   row). It found that API answers spelled an integral usedPercent as `3`
   where native serde writes `3.0`; core `UsageRateWindow.MarshalJSON` is now
   the one serde f64 spelling for every writer (it replaced the stored
-  snapshot's and the Claude allowance store's copies).
+  snapshot's and the Claude allowance store's copies). Native serde_json
+  1.0.151 formats f64 with zmij 1.0.23, not ryu: fixed notation for decimal
+  exponents -5..=15, otherwise `e+N`/`e-N`; NaN and infinities are null
+  (`TestSerdeF64MatchesNativeSerdeJSON` cites the rows).
   `digest.wakeTurns` answers typed rows in native wake_turns.rs order
   (`TestAPIWakeTurnsMatchNativeBytes`: a measured turn with a model split and
   an unmeasured one without tokens).
