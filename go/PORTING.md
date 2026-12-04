@@ -4969,6 +4969,20 @@ both runtimes after receiving sync was added.
         request; causal preambles for named and bound targets differ.
       - session-routing:301: TIMEOUT recovering a fresh plain runtime after
         an ended shell.
+    - Removed by the lead after run 47440331209 (the 8 test/native cases
+      ran for the first time once moved to the native list; 5 still fail on
+      Go only, native arms clean):
+      - binding:94 'runs pane preflight before malformed config or invalid
+        names': 'add %99 bad --json' exits 1, native 3 (pane preflight
+        before config/name validation).
+      - binding:112 'reports the legacy add order before probing or opening
+        storage': the error document differs.
+      - caller-isolation 'isolates inherited shared-runtime ancestry while a
+        direct CLI remains fenced': Go IDENTITY_REQUIRED, native
+        CALLER_IDENTITY_AMBIGUOUS.
+      - caller-pane-budget x2: a slow tmux gives Go RECONCILIATION_FAILED
+        'Could not verify the identity binding', native waits, then reports
+        'did not answer within 5 s'.
       **Handoff (go-2 park, 12-05 08:30 JST):** land b187509e56 (run
       47440331209). Next: the 12 removed cases above, transport-safety:122
       and :263 first (delivery safety), each re-added once green; then the
