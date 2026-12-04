@@ -34,6 +34,9 @@ func openMemberSocket(root home.Root, id string) (_ *memberSocket, err error) {
 	if !filepath.IsAbs(root.Dir) || !validMember(id) || len(path) > 100 {
 		return nil, os.ErrInvalid
 	}
+	if err := os.MkdirAll(root.Dir, 0700); err != nil {
+		return nil, err
+	}
 	dir, err := openMemberDirectory(root)
 	if err != nil {
 		return nil, err

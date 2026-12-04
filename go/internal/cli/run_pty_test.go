@@ -311,11 +311,18 @@ func verifyAuxiliaryCreatedTime(t *testing.T, executable, rootKey string, ownerP
 			t.Error(err)
 		}
 	})
-	root := home.Root{Dir: filepath.Join(world, "state")}
-	// The Go worker opens the existing Core root before creating pty/.
-	// Its normal launcher already opened that root to stage the startup log.
-	if err := os.Mkdir(root.Dir, 0700); err != nil {
+	// Give an existing ancestor a distinct mode inside the private fixture.
+	ancestor := filepath.Join(world, "base")
+	if err := os.Mkdir(ancestor, 0750); err != nil {
 		t.Fatal(err)
+	}
+	if err := os.Chmod(ancestor, 0750); err != nil {
+		t.Fatal(err)
+	}
+	parent := filepath.Join(ancestor, "new")
+	root := home.Root{Dir: filepath.Join(parent, "state")}
+	if _, err := os.Lstat(parent); !os.IsNotExist(err) {
+		t.Fatalf("expected an absent state parent before startup, got %v", err)
 	}
 	directory := filepath.Join(root.Dir, "pty")
 	const id = "term_0123456789abcdef0123456789abcdef"
@@ -364,6 +371,19 @@ func verifyAuxiliaryCreatedTime(t *testing.T, executable, rootKey string, ownerP
 	if _, scan := fmt.Sscanf(ready, "ready %d", &pid); err != nil || scan != nil || pid <= 0 ||
 		ready != fmt.Sprintf("ready %d\n", pid) {
 		t.Fatalf("auxiliary readiness = %q, %v, stderr=%s", ready, err, stderr.String())
+	}
+	for _, path := range []string{ancestor, parent, root.Dir, directory} {
+		wantMode := os.FileMode(0700)
+		if path == ancestor {
+			wantMode = 0750
+		}
+		info, err := os.Lstat(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !info.IsDir() || info.Mode().Perm() != wantMode {
+			t.Errorf("%s mode = %v, want directory with permissions %04o", path, info.Mode(), wantMode)
+		}
 	}
 	observer := runtime.Observer{Process: process.Runner{}}
 	child, err := observer.Observe(ctx, pid)

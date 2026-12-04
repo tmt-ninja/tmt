@@ -3152,10 +3152,12 @@ remove or keep (lead final gap review).
   (`pty_serve_command.rs:36-50`, `TestPTYServeSavedShellOwnerRefusalMatchesNative`).
   The shared worker reads omitted `--created-ms` as zero
   (`parser.rs:312-320`); `TestPTYServeAuxiliaryCreatedTimeMatchesNative`
-  covers omitted, zero and nonzero time in the live terminal reply, using a
-  provisioned private Core root like the normal Go launcher. When invoked
-  directly, the Go worker requires that root to exist; native recursively
-  creates the terminal directory and its missing parents.
+  covers omitted, zero and nonzero time in the live terminal reply. The
+  direct worker creates the terminal directory and any missing root parents
+  with mode 0700 before opening the socket, as in native
+  `supervisor.rs:347-364` and `private_file.rs:74-86`. The same pair starts
+  with an absent nested root and checks the new directories and the preserved
+  mode of an existing ancestor.
   `TestPTYServeTerminalDirectoryRefusalMatchesNative` pairs omitted, missing,
   regular-file and dangling-link directories for both terminal forms.
   The worker reports the native directory refusal before opening a socket.
