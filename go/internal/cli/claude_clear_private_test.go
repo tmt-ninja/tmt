@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -69,6 +70,8 @@ func pairClaudeSwitchInRun(t *testing.T, step string) {
 		t.Fatalf("Claude %s in a tmt run\nGo:     %s\nnative: %s", step, results["go"], native)
 	}
 }
+
+var claudeIdentityID = regexp.MustCompile(`[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}`)
 
 func claudeSwitchOutcome(t *testing.T, ctx context.Context, executable, rootKey, bin, step string) string {
 	t.Helper()
@@ -155,7 +158,9 @@ IFS= read -r keep
 	cleared := read()
 	send("exit")
 	poll("claude run exit", exists(steps+".run"))
-	text := strings.ReplaceAll(string(callbacks), filepath.Base(executable)+":", "<tmt>:")
+	// The context names the run's own identity id; only its shape is paired.
+	text := claudeIdentityID.ReplaceAllString(string(callbacks), "<identity>")
+	text = strings.ReplaceAll(text, filepath.Base(executable)+":", "<tmt>:")
 	return "started: " + started + " | callbacks: " + strings.ReplaceAll(strings.TrimSpace(text), "\n", "; ") +
 		" | cleared: " + cleared
 }
