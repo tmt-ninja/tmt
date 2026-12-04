@@ -2772,10 +2772,16 @@ remove or keep (lead final gap review).
   and running members; the answer is native's outcome, identityId, name,
   terminalsLeft, pane, paneReason order). A removed built-in binding that was
   not active also gets close_removed_member, unpaired.
-  - [ ] Open: a binding that moved to another server after the host was
-    chosen. Native refuses AGENT_RUNNING (AgentRunning::HostUnobserved); Go
-    answers IDENTITY_CONFLICT from the retire's binding check. Nothing is
-    removed in either; the code and text differ.
+  A binding that moves to another server is not a divergence. Native
+  remove_by_id reads the server for its host (verified_stop/identity.rs
+  240-244) and then the entry (core binding/operations.rs 1338-1342);
+  AgentRunning::HostUnobserved (identity.rs 255-262) fires only for a move
+  between those two reads. A later move misses end_captured_binding's Remove
+  check (BindingError::Changed), which api/identities.rs maps to
+  IDENTITY_CONFLICT. Go reads the identity and binding once and chooses the
+  host from that row (cli/api_identity_action.go), so only the later move
+  exists, and Go answers IDENTITY_CONFLICT as native does. Native `tmt rm` is
+  remove_by_name on the caller's host session, with no server check.
   Handoff (go-3 park, 12-04 11:00 JST). The batch-1 audit, the settle_cwd
   pair and the strict non-object admission pair passed vet in all three
   flavors but have not been through the full default and nativecompat
