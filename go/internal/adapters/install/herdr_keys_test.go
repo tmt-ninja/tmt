@@ -68,3 +68,103 @@ func TestInstallHerdrCannotReplaceExecutableOrNativeName(t *testing.T) {
 		}
 	}
 }
+
+func TestManagedHerdrKeyClassification(t *testing.T) {
+	block, err := herdrBackKeyBlock("/private/new/tmt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	old, err := herdrBackKeyBlock("/private/old/tmt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	const free = "# key = \"prefix+G\"\n"
+	const taken = "key = 'prefix+G'\n"
+	for _, test := range []struct {
+		name, text, managed string
+		want                herdrKeyState
+	}{
+		{"absent", free, "", herdrKeysAbsent},
+		{"incomplete", herdrKeyBegin + "\n", "", herdrKeysEdited},
+		{"repeated", block + block, "", herdrKeysEdited},
+		{"inverted", herdrKeyEnd + "\n" + block, "", herdrKeysEdited},
+		{"current", free + block + free, block, herdrKeysCurrent},
+		{"exact block takes precedence", block + taken, block, herdrKeysCurrent},
+		{"stale", free + old + free, old, herdrKeysStale},
+		{"taken without block", taken, "", herdrKeysTaken},
+		{"taken outside stale block", taken + old, old, herdrKeysTaken},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			state, start, end := classifyHerdrKeys(test.text, block)
+			if state != test.want {
+				t.Fatalf("state = %v, want %v", state, test.want)
+			}
+			if test.managed == "" {
+				if start != -1 || end != -1 {
+					t.Fatalf("unexpected managed range [%d:%d]", start, end)
+				}
+			} else if start < 0 || end > len(test.text) || start > end || test.text[start:end] != test.managed {
+				t.Fatalf("range [%d:%d] does not delimit the exact managed block", start, end)
+			}
+		})
+	}
+}
+
+func TestManagedHerdrConfigDiscoveryIsReadOnly(t *testing.T) {
+	world := t.TempDir()
+	home := filepath.Join(world, "home")
+	xdg := filepath.Join(world, "xdg")
+	target := filepath.Join(world, "dotfiles.toml")
+	link := filepath.Join(world, "config.toml")
+	block, err := herdrBackKeyBlock("/private/old/tmt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	must(os.WriteFile(target, []byte(block), 0600))
+	must(os.Symlink(target, link))
+	fallback := filepath.Join(home, ".config", "herdr", "config.toml")
+	must(os.MkdirAll(filepath.Dir(fallback), 0700))
+	must(os.WriteFile(fallback, []byte(block), 0600))
+	bad := filepath.Join(world, "incomplete.toml")
+	must(os.WriteFile(bad, []byte(herdrKeyBegin+"\n"), 0600))
+
+	for _, test := range []struct {
+		name string
+		env  map[string]string
+		want string
+	}{
+		{"linked override", map[string]string{"HERDR_CONFIG_PATH": link, "XDG_CONFIG_HOME": xdg, "HOME": home}, link},
+		{"relative override", map[string]string{"HERDR_CONFIG_PATH": "relative.toml", "HOME": home}, ""},
+		{"missing XDG suppresses HOME fallback", map[string]string{"XDG_CONFIG_HOME": xdg, "HOME": home}, ""},
+		{"default home", map[string]string{"HOME": home}, fallback},
+		{"incomplete", map[string]string{"HERDR_CONFIG_PATH": bad}, ""},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			got, err := managedHerdrConfig(func(key string) (string, bool) { value, ok := test.env[key]; return value, ok })
+			if err != nil || got != test.want {
+				t.Fatalf("managed config = %q (%v), want %q", got, err, test.want)
+			}
+		})
+	}
+	if resolved, err := os.Readlink(link); err != nil || resolved != target {
+		t.Fatalf("linked config changed: %q (%v)", resolved, err)
+	}
+	for path, want := range map[string]string{target: block, fallback: block, bad: herdrKeyBegin + "\n"} {
+		if body, err := os.ReadFile(path); err != nil || string(body) != want {
+			t.Fatalf("config %s changed: %q (%v)", path, body, err)
+		}
+	}
+	if _, err := os.Lstat(xdg); !os.IsNotExist(err) {
+		t.Fatalf("missing configuration root was created: %v", err)
+	}
+	entries, err := os.ReadDir(world)
+	if err != nil || len(entries) != 4 {
+		t.Fatalf("private namespace changed: %v (%v)", entries, err)
+	}
+}
