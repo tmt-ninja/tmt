@@ -96,9 +96,11 @@ On a page of blocks, `open PAGE --block ID` opens at a block. HTML section IDs u
 
 Use `tmt colab block ls PAGE --json` to find the block ID, then edit its text or props.
 Use `block batch` for related changes and read the block back. See [blocks](references/blocks.md)
-(`tmt colab skill blocks`). For anchored HTML edits, locks and capacity guidance, see
-[editing](references/editing.md) (`tmt colab skill editing`). Rename with `page title PAGE TITLE`;
-`page icon PAGE EMOJI` sets its one-emoji icon (`--clear` removes it).
+(`tmt colab skill blocks`). How a page reads, which block to use, colour and three worked pages:
+[composition](references/composition.md) (`tmt colab skill composition`). For anchored HTML
+edits, locks and capacity guidance, see [editing](references/editing.md) (`tmt colab skill editing`).
+Rename with `page title PAGE TITLE`; `page icon PAGE EMOJI` sets its one-emoji icon (`--clear`
+removes it).
 
 `revision` is opaque; use the returned token. `update` reports cost (`count`, `bytes`);
 title and discussion stay. On `COLAB_STALE_BASE`, reread, merge and use

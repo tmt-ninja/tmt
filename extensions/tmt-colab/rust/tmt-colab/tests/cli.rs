@@ -4712,6 +4712,113 @@ fn bundled_skill_batch_creates_a_tracker_with_todos_a_region_and_a_question() {
     assert_eq!(progress["todo"], 1);
 }
 #[test]
+fn composition_recipes_build_their_pages_as_written() {
+    // The three pages `skill composition` teaches (#7219) are real batches: each one, as printed,
+    // makes its page, so the guide never drifts from the schema or the Markdown it relies on.
+    let pilot = Pilot::new(None);
+    let output = pilot
+        .command()
+        .args(["skill", "composition"])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let guide = String::from_utf8(output.stdout).unwrap();
+    let recipes: Vec<&str> = guide
+        .split("```json\n")
+        .skip(1)
+        .map(|part| part.split_once("```").unwrap().0)
+        .collect();
+    assert_eq!(recipes.len(), 3);
+    let build = |title: &str, ops: &str| {
+        let file = pilot.root.join("recipe.json");
+        fs::write(&file, ops).unwrap();
+        let page = pilot.call(&["page", "create", "--title", title, "--json"])["pageId"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        pilot.call(&[
+            "block",
+            "batch",
+            &page,
+            "--file",
+            file.to_str().unwrap(),
+            "--json",
+        ]);
+        let blocks = pilot.call(&["block", "ls", &page, "--json"])["blocks"]
+            .as_array()
+            .unwrap()
+            .clone();
+        (page, blocks)
+    };
+    let types = |blocks: &[Value]| {
+        blocks
+            .iter()
+            .map(|block| block["type"].as_str().unwrap().to_owned())
+            .collect::<Vec<_>>()
+    };
+
+    let (status, blocks) = build("Search status", recipes[0]);
+    assert_eq!(
+        types(&blocks),
+        [
+            "paragraph",
+            "callout",
+            "heading",
+            "todo",
+            "todo",
+            "heading",
+            "todo",
+            "chart",
+            "heading",
+            "paragraph"
+        ]
+    );
+    // The Markdown the recipe writes is stored as marks, not as delimiters.
+    assert_eq!(
+        blocks[0]["text"],
+        json!({"s": "Search ships on Friday; the empty state is the last open item.", "marks": [
+            {"from": 16, "to": 22, "mark": "bold"}
+        ]})
+    );
+    assert_eq!(
+        blocks[9]["text"]["marks"],
+        json!([{"from": 0, "to": 15, "mark": "highlight", "value": "yellow"}])
+    );
+    let progress = &pilot.call(&["show", &status, "--json"])["page"]["sectionProgress"];
+    assert_eq!(progress["total"], 2);
+
+    let (decision, blocks) = build("Search layout", recipes[1]);
+    assert_eq!(
+        types(&blocks),
+        [
+            "paragraph",
+            "heading",
+            "table",
+            "row",
+            "row",
+            "row",
+            "heading",
+            "card",
+            "paragraph",
+            "question"
+        ]
+    );
+    let questions = pilot.call(&["question", "ls", &decision, "--json"]);
+    assert_eq!(
+        questions["questions"][0]["title"],
+        "Which layout should ship?"
+    );
+
+    let (_, blocks) = build("Settings review", recipes[2]);
+    assert_eq!(
+        types(&blocks),
+        [
+            "callout", "heading", "heading", "mockup", "heading", "todo", "todo"
+        ]
+    );
+    assert_eq!(blocks[0]["props"]["tone"], "review");
+}
+#[test]
 fn html_creation_requires_a_reason_before_template_or_source_reads() {
     let pilot = Pilot::new(None);
     for tail in [
@@ -9791,6 +9898,10 @@ fn skill_is_exact_embedded_bytes_after_relocation_without_core_or_state() {
         (
             "templates",
             include_bytes!("../../../skills/tmt-colab/references/templates.md").as_slice(),
+        ),
+        (
+            "composition",
+            include_bytes!("../../../skills/tmt-colab/references/composition.md").as_slice(),
         ),
     ] {
         let reference = invoke(&["skill", name]);
