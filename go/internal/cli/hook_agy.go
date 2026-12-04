@@ -660,6 +660,7 @@ func commitAgyHookContinuation(ctx context.Context, store ports.Store, target po
 	if err != nil || !changed {
 		return core.Binding{}, changed, err
 	}
+	noteHookWorkspace(ctx, target.Binding.Server)
 	expected := target.Binding
 	expected.Session.RuntimeState = "running"
 	expected.Session.ProviderSessionID = &session
@@ -801,6 +802,9 @@ func commitAgyStartup(ctx context.Context, store ports.Store, event ports.AgySta
 		admitted, err = tx.Bindings().ObserveAgyStartup(event)
 		return err
 	})
+	if err == nil && admitted {
+		noteHookWorkspace(ctx, event.Target.Binding.Server)
+	}
 	return err == nil && admitted
 }
 
@@ -1060,7 +1064,9 @@ func (app application) captureAgyStop(ctx context.Context, root home.Root, store
 			return writer, writer.Close, nil
 		}
 	}
-	_, _ = app.publishPreparedProviderCaptureWithFailure(ctx, root, capture, *prepared, openDirect, func(publication core.HookPublication, cause error) {
+	// Native observe_turn: a committed or duplicate capture names its server;
+	// an unpublished one is the turn end's silent Err.
+	captured, err := app.publishPreparedProviderCaptureWithFailure(ctx, root, capture, *prepared, openDirect, func(publication core.HookPublication, cause error) {
 		if prepared.Capture == nil || prepared.Capture.Interrupted || prepared.Capture.Response == nil {
 			return
 		}
@@ -1071,6 +1077,11 @@ func (app application) captureAgyStop(ctx context.Context, root home.Root, store
 		defer writer.Close()
 		_ = writer.RecordUnpublishedCapture(ctx, *prepared, publication, cause)
 	})
+	if err != nil {
+		noteHookFailure(ctx)
+	} else if captured {
+		noteHookWorkspace(ctx, target.Binding.Server)
+	}
 }
 
 func recordAgyToolActivity(ctx context.Context, store ports.Store, target ports.AgyHookTarget,
@@ -1295,6 +1306,9 @@ func commitAgyPrompt(ctx context.Context, root home.Root, store ports.Store, tar
 		admitted, err = tx.Bindings().ObserveAgyPreInvocation(observation)
 		return err
 	})
+	if err == nil && admitted {
+		noteHookWorkspace(ctx, target.Binding.Server)
+	}
 	return admitted, err
 }
 

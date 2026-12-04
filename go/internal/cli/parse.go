@@ -527,11 +527,6 @@ func validateOperands(parsed invocation) string {
 		return failure
 	case "run":
 		return validateRunOperands(parsed)
-	case "__digest-hook":
-		// Match the native lifecycle callback's maximum. An explicit zero
-		// remains distinct from a worker using the default budget.
-		_, failure := optionalDecimal(parsed, "work-budget-ms", 0, 2000)
-		return failure
 	case "talk":
 		if parsed.has("remote") {
 			for _, option := range []string{"passthrough", "urgent", "no-preamble", "timeout", "delay", "room", "kind"} {

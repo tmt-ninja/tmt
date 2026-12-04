@@ -10,6 +10,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/adapters/drivers/agy"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/drivers/claude"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/drivers/pi"
+	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/output"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
@@ -72,8 +73,29 @@ func renderContext(ctx context.Context) (context.Context, context.CancelFunc) {
 
 var errHookCommitBudget = errors.New("hook budget too short to commit")
 
-// hookBudgetState records a commit the callback refused inside its reserve.
-type hookBudgetState struct{ refused bool }
+// hookBudgetState records a commit the callback refused inside its reserve,
+// the server of an admitted observation (native Observation.workspace) and a
+// failure the provider-facing report keeps silent (a turn end's Err).
+type hookBudgetState struct {
+	refused   bool
+	failed    bool
+	workspace *core.ServerEvidence
+}
+
+// noteHookWorkspace records the bound server of a committed, verified
+// observation; the parent's advisory capture and the worker's output use it.
+func noteHookWorkspace(ctx context.Context, server core.ServerEvidence) {
+	if state, ok := ctx.Value(hookBudgetKey{}).(*hookBudgetState); ok {
+		state.workspace = &server
+	}
+}
+
+// noteHookFailure records a native Err whose provider-facing output is silent.
+func noteHookFailure(ctx context.Context) {
+	if state, ok := ctx.Value(hookBudgetKey{}).(*hookBudgetState); ok {
+		state.failed = true
+	}
+}
 
 type hookBudgetKey struct{}
 

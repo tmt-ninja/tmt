@@ -230,7 +230,14 @@ func (app application) observeClaudeStop(ctx context.Context, root home.Root, st
 	if !hookCommitAllowed(ctx) {
 		return
 	}
-	_, _ = app.recordClaudeStop(ctx, root, store, capture, stop, main)
+	// Native observe_turn: a committed or duplicate capture names its server;
+	// an unpublished one is the turn end's silent Err.
+	captured, err := app.recordClaudeStop(ctx, root, store, capture, stop, main)
+	if err != nil {
+		noteHookFailure(ctx)
+	} else if captured {
+		noteHookWorkspace(ctx, capture.Binding.Server)
+	}
 }
 
 type claudeStopProofMode uint8

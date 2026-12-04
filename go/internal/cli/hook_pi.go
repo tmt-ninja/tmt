@@ -119,14 +119,20 @@ func (app application) observePiHook(ctx context.Context, root home.Root, store 
 		if event.Kind == pi.HookBeforeAgent {
 			return "", observePiPrompt(ctx, root, store, *target, owner, candidate, event)
 		}
-		return "", hookCommit(ctx, store, func(tx ports.StoreTx) error {
-			_, err := tx.Bindings().ObservePiActivity(ports.PiActivityObservation{
+		var observed bool
+		err := hookCommit(ctx, store, func(tx ports.StoreTx) error {
+			var err error
+			observed, err = tx.Bindings().ObservePiActivity(ports.PiActivityObservation{
 				Expected: binding, PreferencesFingerprint: target.PreferencesFingerprint, Owner: owner, Runtime: candidate,
 				Session: event.Session, Model: event.Model, Kind: activity, InitialPrompt: event.InitialPrompt,
 				ObservedAtMs: uint64(time.Now().UnixMilli()),
 			})
 			return err
 		})
+		if err == nil && observed {
+			noteHookWorkspace(ctx, binding.Server)
+		}
+		return "", err
 	}
 	kind := core.PiHookKind(event.Transition)
 	incumbent := ports.PiIncumbentUnproved
@@ -167,6 +173,7 @@ func (app application) observePiHook(ctx context.Context, root home.Root, store 
 	if err != nil || !committed {
 		return "", err
 	}
+	noteHookWorkspace(ctx, binding.Server)
 	var context string
 	if kind != core.PiHookEnded {
 		var available bool
@@ -201,7 +208,11 @@ func (app application) capturePiSettled(ctx context.Context, root home.Root, sto
 	if !hookCommitAllowed(ctx) {
 		return errHookCommitBudget
 	}
-	_, err = app.publishPreparedProviderCapture(ctx, root, capture, *prepared)
+	// Native observe_turn: a committed or duplicate capture names its server.
+	captured, err := app.publishPreparedProviderCapture(ctx, root, capture, *prepared)
+	if err == nil && captured {
+		noteHookWorkspace(ctx, target.Binding.Server)
+	}
 	return err
 }
 
@@ -252,10 +263,16 @@ func observePiPrompt(ctx context.Context, root home.Root, store ports.Store, tar
 			}
 		}
 	}
-	return hookCommit(ctx, store, func(tx ports.StoreTx) error {
-		_, err := tx.Bindings().ObservePiPrompt(observation)
+	var observed bool
+	err := hookCommit(ctx, store, func(tx ports.StoreTx) error {
+		var err error
+		observed, err = tx.Bindings().ObservePiPrompt(observation)
 		return err
 	})
+	if err == nil && observed {
+		noteHookWorkspace(ctx, target.Binding.Server)
+	}
+	return err
 }
 
 // The UI prompt boundary carries no turn ID. Main prompt and settled events
