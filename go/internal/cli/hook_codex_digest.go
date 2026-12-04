@@ -217,9 +217,14 @@ func (app application) withCodexDigestLaunch(ctx context.Context, root home.Root
 	case selection == hookCaptureNoBinding:
 		callerRefusal = "launch:caller"
 	case selection == hookCaptureNoOwner || selection == hookCaptureConflictingCoordinates || ownerConflict || inactiveBinding:
-		if selection != hookCaptureNoOwner && !inactiveBinding && (scope == nil || !validDigestHookLaunch(*scope) ||
-			sessionState.RuntimeState != "running" || sessionState.PlainProgram != nil) {
-			return nil
+		if selection != hookCaptureNoOwner && !inactiveBinding {
+			awaitingConflict := hookAwaitingNextSession(sessionState) &&
+				sessionState.Runtime.PID != capture.Binding.PanePID && validHookIncarnation(*sessionState.Runtime) &&
+				storedOwner != nil && validHookIncarnation(*storedOwner)
+			if scope == nil || !validDigestHookLaunch(*scope) || sessionState.PlainProgram != nil ||
+				sessionState.RuntimeState != "running" && !awaitingConflict {
+				return nil
+			}
 		}
 		state, pane := core.EvaluateBinding(capture.Identity, &capture.Binding, probe)
 		if state != core.BindingActive || pane == nil || pane.Incarnation == nil || capture.Binding.PaneIncarnation == nil ||

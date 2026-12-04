@@ -1234,14 +1234,14 @@ func TestEmbeddedCodexDigestPreservesCallerSnapshotRefusals(t *testing.T) {
 	ref := ports.PaneRef{Server: server.Socket, PaneID: "%9"}
 	failure := errors.New("private endpoint probe failure")
 	for _, tc := range []struct {
-		name, unboundCaller, conflict                string
+		name, unboundCaller, conflict, awaiting      string
 		probeErr, readErr                            error
 		retry, expire, commandExit, malformed, drift bool
 		pinned, unobserved, rechecking               bool
 		processFailure, expireOnProcess              bool
 		runtimeDrift, expireOnRead, success          bool
 		marked, missingOwner, paneDrift, supplied    bool
-		ended, unknown, awaiting, plain, paneRuntime bool
+		ended, unknown, plain, paneRuntime           bool
 		wantProbes, wantReads, wantUnboundProbes     int
 		refusal                                      hookDigestRefusal
 	}{
@@ -1309,12 +1309,30 @@ func TestEmbeddedCodexDigestPreservesCallerSnapshotRefusals(t *testing.T) {
 		{name: "caller deadline precedes ended binding refusal", ended: true, unboundCaller: "absent", expireOnProcess: true,
 			wantProbes: 1, wantReads: 1, wantUnboundProbes: 1, refusal: "launch:deadline"},
 		{name: "ended binding on changed pane stays quiet", ended: true, paneDrift: true, wantProbes: 1, wantReads: 1},
-		{name: "awaiting binding retains embedded probe", unknown: true, awaiting: true, processFailure: true,
+		{name: "awaiting binding retains embedded probe", awaiting: "ended", processFailure: true,
 			wantProbes: 1, wantReads: 1, refusal: "launch:caller:process"},
 		{name: "ended plain binding retains embedded probe", ended: true, plain: true, processFailure: true,
 			wantProbes: 1, wantReads: 1, refusal: "launch:caller:process"},
 		{name: "ended pane-owned runtime retains embedded probe", ended: true, paneRuntime: true, processFailure: true,
 			wantProbes: 1, wantReads: 1, refusal: "launch:caller:process"},
+		{name: "awaiting clear with conflicting identity", awaiting: "cleared", conflict: "identity", unboundCaller: "live",
+			wantProbes: 1, wantReads: 1, wantUnboundProbes: 2, refusal: "launch:binding"},
+		{name: "awaiting resume with conflicting binding settles scoped recheck unsent", awaiting: "resumed", conflict: "binding",
+			unboundCaller: "live", rechecking: true, wantProbes: 1, wantReads: 1, wantUnboundProbes: 2, refusal: "launch:binding"},
+		{name: "awaiting after end with conflicting launcher start", awaiting: "ended", conflict: "owner start", unboundCaller: "live",
+			wantProbes: 1, wantReads: 1, wantUnboundProbes: 2, refusal: "launch:binding"},
+		{name: "unknown caller precedes awaiting coordinate conflict", awaiting: "cleared", conflict: "binding", unboundCaller: "?",
+			wantProbes: 1, wantReads: 1, wantUnboundProbes: 2, refusal: "launch:caller:process"},
+		{name: "caller deadline precedes awaiting launcher conflict", awaiting: "ended", conflict: "owner PID",
+			unboundCaller: "absent", expireOnProcess: true, wantProbes: 1, wantReads: 1, wantUnboundProbes: 1, refusal: "launch:deadline"},
+		{name: "awaiting conflict with changed pane stays quiet", awaiting: "resumed", conflict: "binding", paneDrift: true,
+			wantProbes: 1, wantReads: 1},
+		{name: "awaiting conflict with malformed scope stays quiet", awaiting: "ended", conflict: "malformed",
+			wantProbes: 1, wantReads: 1},
+		{name: "awaiting conflict with missing stored owner stays quiet", awaiting: "cleared", conflict: "binding", missingOwner: true,
+			wantProbes: 1, wantReads: 1},
+		{name: "awaiting conflict with pane-owned runtime stays quiet", awaiting: "cleared", conflict: "binding", paneRuntime: true,
+			wantProbes: 1, wantReads: 1},
 		{name: "unbound caller inventory error", unboundCaller: "error", wantProbes: 1, wantReads: 1,
 			wantUnboundProbes: 1, refusal: "launch:caller:process"},
 		{name: "unbound caller nonzero inventory", unboundCaller: "nonzero", wantProbes: 1, wantReads: 1,
@@ -1366,7 +1384,7 @@ func TestEmbeddedCodexDigestPreservesCallerSnapshotRefusals(t *testing.T) {
 					return tc.readErr
 				}
 			}
-			if tc.processFailure || tc.runtimeDrift || tc.success || tc.marked || tc.missingOwner || tc.conflict != "" || tc.ended || tc.unknown {
+			if tc.processFailure || tc.runtimeDrift || tc.success || tc.marked || tc.missingOwner || tc.conflict != "" || tc.ended || tc.unknown || tc.awaiting != "" {
 				identities, identity, _ := requestIdentitiesFixture()
 				owner := core.ProcessIncarnation{PID: 46, StartIdentity: hookStart}
 				main := core.ProcessIncarnation{PID: 45, StartIdentity: hookStart}
@@ -1377,11 +1395,11 @@ func TestEmbeddedCodexDigestPreservesCallerSnapshotRefusals(t *testing.T) {
 				switch {
 				case tc.ended:
 					binding.Session.RuntimeState = "ended"
-				case tc.unknown:
+				case tc.unknown || tc.awaiting != "":
 					binding.Session.RuntimeState = "unknown"
 				}
-				if tc.awaiting {
-					binding.Session.LastTransition = new("ended")
+				if tc.awaiting != "" {
+					binding.Session.LastTransition = new(tc.awaiting)
 				}
 				if tc.plain {
 					binding.Session.PlainProgram = new("sh")

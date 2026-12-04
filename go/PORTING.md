@@ -4145,7 +4145,12 @@ remove or keep (lead final gap review).
   the same caller proof on an exact active pane before `launch:binding`
   (`binding/session.rs:565-575`, `provider_hook_command.rs:2197-2203,1250-1256`).
   Fakes pin both states, caller/deadline ordering and the unsent scoped recheck.
-  Awaiting, plain and pane-owned runtimes keep their existing proof path.
+  Awaiting bindings with a valid conflicting supplied launch now prove the
+  exact active pane caller before `launch:binding`
+  (`provider_hook_command.rs:2197-2203,1250-1256`). Fakes pin the three
+  transitions, caller/deadline precedence, and no continuation or claim.
+  Matching awaiting scopes, plain and pane-owned runtimes keep their
+  existing proof path.
   Handoff:
   go-1/next-wip, remaining caller, process and continuation diagnostics
   still open. Focused checks only.
