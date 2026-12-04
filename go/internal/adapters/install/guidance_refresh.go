@@ -83,16 +83,16 @@ func refreshGuidance(root home.Root, report *GuidanceRefresh) error {
 		return err
 	}
 	root.Dir = global
-	return withSkillInstallLock(global, func(_ *os.Root, dir *os.File) error {
+	return withSkillInstallLock(global, func(state *os.Root, dir *os.File) error {
 		intent, err := readGuideIntent(dir)
 		if err != nil {
 			return err
 		}
-		return refreshRecordedGuidance(root, intent, report)
+		return refreshRecordedGuidance(state, root, intent, report)
 	})
 }
 
-func refreshRecordedGuidance(root home.Root, intent []string, report *GuidanceRefresh) error {
+func refreshRecordedGuidance(state *os.Root, root home.Root, intent []string, report *GuidanceRefresh) error {
 	owners, err := skills.ReadOwners(root.Dir)
 	if err != nil {
 		return err
@@ -109,6 +109,13 @@ func refreshRecordedGuidance(root home.Root, intent []string, report *GuidanceRe
 			report.Skipped = append(report.Skipped, target)
 			continue
 		}
+		if filepath.Base(target) == skills.FormerMain {
+			intent, err = refreshRecordedFormerGuidance(state, root, target, intent, &generation, report)
+			if err != nil {
+				return err
+			}
+			continue
+		}
 		if err := refreshRecordedGuidanceTarget(root, target, names, &generation, report); err != nil {
 			return err
 		}
@@ -119,20 +126,25 @@ func refreshRecordedGuidance(root home.Root, intent []string, report *GuidanceRe
 	return nil
 }
 
-func refreshRecordedGuidanceTarget(root home.Root, target string, names []string, generation *string, report *GuidanceRefresh) error {
-	parent, name := filepath.Dir(target), filepath.Base(target)
-	// Reuse setup's component-wise no-follow proof and pin the directory
-	// before inspecting the leaf. Registry entries alone confer no authority.
+func openRecordedGuidanceParent(target string, report *GuidanceRefresh) (*os.Root, error) {
+	parent := filepath.Dir(target)
+	// Recorded coordinates do not authorize following a linked directory.
 	if err := requireUnlinkedSetupPath(parent); err != nil || target != filepath.Clean(target) {
 		report.Conflicts = append(report.Conflicts, target)
-		return nil
+		return nil, nil
 	}
 	dir, err := openUnlinkedSetupRoot(parent)
 	if errors.Is(err, fs.ErrNotExist) {
 		report.Skipped = append(report.Skipped, target)
-		return nil
+		return nil, nil
 	}
-	if err != nil {
+	return dir, err
+}
+
+func refreshRecordedGuidanceTarget(root home.Root, target string, names []string, generation *string, report *GuidanceRefresh) error {
+	parent, name := filepath.Dir(target), filepath.Base(target)
+	dir, err := openRecordedGuidanceParent(target, report)
+	if err != nil || dir == nil {
 		return err
 	}
 	defer dir.Close()
@@ -166,6 +178,79 @@ func refreshRecordedGuidanceTarget(root home.Root, target string, names []string
 	}
 	report.Refreshed = append(report.Refreshed, RefreshedGuidance{Target: target, Changed: changed})
 	return nil
+}
+
+func refreshRecordedFormerGuidance(state *os.Root, root home.Root, former string, intent []string,
+	generation *string, report *GuidanceRefresh,
+) ([]string, error) {
+	dir, err := openRecordedGuidanceParent(former, report)
+	if err != nil || dir == nil {
+		return intent, err
+	}
+	defer dir.Close()
+	if _, err := dir.Lstat(skills.FormerMain); errors.Is(err, fs.ErrNotExist) {
+		report.Skipped = append(report.Skipped, former)
+		return intent, nil
+	} else if err != nil {
+		return intent, err
+	}
+	if *generation == "" {
+		*generation, err = skills.Install(root)
+		if err != nil {
+			return intent, err
+		}
+	}
+	parent := filepath.Dir(former)
+	main := skills.Names()[0]
+	assetRoot := filepath.Dir(*generation)
+	observed, conflict, err := observeFormerGuidance(dir, root, parent, assetRoot, main)
+	if err != nil {
+		return intent, err
+	}
+	if conflict != "" {
+		report.Conflicts = append(report.Conflicts, conflict)
+		return intent, nil
+	}
+	if observed.link == "" {
+		report.Skipped = append(report.Skipped, former)
+		return intent, nil
+	}
+	var priorInfo fs.FileInfo
+	if observed.prior != "" {
+		priorInfo, err = dir.Lstat(main)
+		if err != nil {
+			return intent, err
+		}
+	}
+	target, source := filepath.Join(parent, main), filepath.Join(*generation, main)
+	result, err := settleFormerGuidance(state, dir, root, target, intent, observed, func() (bool, error) {
+		if err := confirmUnlinkedSetupRoot(dir, parent); err != nil {
+			return false, err
+		}
+		if priorInfo == nil {
+			err := dir.Symlink(source, main)
+			return err == nil, err
+		}
+		priorSource, _ := resolveExistingAncestors(absoluteFrom(parent, observed.prior))
+		if priorSource == source {
+			current, err := dir.Lstat(main)
+			link, readErr := dir.Readlink(main)
+			if err != nil || readErr != nil || !os.SameFile(priorInfo, current) || link != observed.prior {
+				return false, errors.New("skill target changed during refresh")
+			}
+			return false, nil
+		}
+		return refreshGuidanceLink(dir, parent, main, observed.prior, source, priorInfo)
+	})
+	if err != nil {
+		return result.intent, err
+	}
+	if result.conflict != "" {
+		report.Conflicts = append(report.Conflicts, result.conflict)
+	} else if !slices.ContainsFunc(report.Refreshed, func(item RefreshedGuidance) bool { return item.Target == target }) {
+		report.Refreshed = append(report.Refreshed, RefreshedGuidance{Target: target, Changed: result.changed})
+	}
+	return result.intent, nil
 }
 
 func ownsExistingRefreshSource(root home.Root, path, name string) bool {

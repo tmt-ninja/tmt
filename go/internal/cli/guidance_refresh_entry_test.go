@@ -311,3 +311,125 @@ esac
 		}
 	})
 }
+
+func TestGuidanceRefreshWorkerConvertsRecordedFormerSkill(t *testing.T) {
+	for _, scenario := range []string{"verified", "missing", "edited", "occupied"} {
+		t.Run(scenario, func(t *testing.T) {
+			runFixture := func(t *testing.T, native string) []string {
+				t.Helper()
+				world, err := filepath.EvalSymlinks(t.TempDir())
+				if err != nil {
+					t.Fatal(err)
+				}
+				env := installProviderFixture(t, world)
+				root := env["TMT_HOME"]
+				env["TMT_GO_HOME"] = root
+				if native == "" {
+					for key, value := range env {
+						t.Setenv(key, value)
+					}
+				}
+				dir := filepath.Join(world, "skills")
+				former := filepath.Join(dir, "tmux-team")
+				main := filepath.Join(dir, "tmt")
+				registry := filepath.Join(root, "skill-installations.json")
+				old := []byte("private former guide")
+				source := filepath.Join(root, "skill-assets", fmt.Sprintf("%x", sha256.Sum256(old)), "tmux-team")
+				must := func(err error) {
+					t.Helper()
+					if err != nil {
+						t.Fatal(err)
+					}
+				}
+				must(os.MkdirAll(dir, 0700))
+				must(os.MkdirAll(source, 0700))
+				if scenario == "edited" {
+					old = []byte("private edits")
+				}
+				must(os.WriteFile(filepath.Join(source, "SKILL.md"), old, 0600))
+				intent := func(path string) []byte {
+					return fmt.Appendf(nil, `{"version":1,"targets":[%q]}`, path)
+				}
+				must(os.WriteFile(registry, intent(former), 0600))
+				if scenario != "missing" {
+					must(os.Symlink(source, former))
+				}
+				if scenario == "occupied" {
+					must(os.Mkdir(main, 0700))
+					must(os.WriteFile(filepath.Join(main, "SKILL.md"), []byte("user owned"), 0600))
+				}
+				status := 0
+				if scenario == "edited" || scenario == "occupied" {
+					status = 1
+				}
+				run := func(want int) string {
+					t.Helper()
+					body := runSetupFixtureCommand(t, world, env, native, want, "__native-refresh-skills", "--json")
+					return strings.ReplaceAll(string(body), world, "<fixture>")
+				}
+				report := run(status)
+				expectedIntent := former
+				switch scenario {
+				case "verified":
+					expectedIntent = main
+					if !strings.Contains(report, `"target":"<fixture>/skills/tmt","changed":true`) {
+						t.Fatalf("conversion report = %s", report)
+					}
+					if _, err := os.Lstat(former); !os.IsNotExist(err) {
+						t.Fatalf("former link survived conversion: %v", err)
+					}
+					if body, err := os.ReadFile(filepath.Join(main, "SKILL.md")); err != nil || len(body) == 0 {
+						t.Fatalf("successor guidance not published: %v", err)
+					}
+				case "missing":
+					if !strings.Contains(report, `"skipped":["<fixture>/skills/tmux-team"]`) {
+						t.Fatalf("missing former report = %s", report)
+					}
+					if _, err := os.Lstat(main); !os.IsNotExist(err) {
+						t.Fatalf("missing former grew a successor: %v", err)
+					}
+				case "edited", "occupied":
+					conflict := "tmux-team"
+					if scenario == "occupied" {
+						conflict = "tmt"
+						if body, err := os.ReadFile(filepath.Join(main, "SKILL.md")); err != nil || string(body) != "user owned" {
+							t.Fatalf("foreign successor changed: %q (%v)", body, err)
+						}
+					}
+					if !strings.Contains(report, `"conflicts":["<fixture>/skills/`+conflict+`"]`) {
+						t.Fatalf("protected former report = %s", report)
+					}
+					if link, err := os.Readlink(former); err != nil || link != source {
+						t.Fatalf("protected former link changed: %q (%v)", link, err)
+					}
+				}
+				if body, err := os.ReadFile(registry); err != nil || !bytes.Equal(body, intent(expectedIntent)) {
+					t.Fatalf("skill intent = %q (%v)", body, err)
+				}
+				if body, err := os.ReadFile(filepath.Join(source, "SKILL.md")); err != nil || !bytes.Equal(body, old) {
+					t.Fatalf("former generation bytes changed: %q (%v)", body, err)
+				}
+				reports := []string{report}
+				if scenario == "verified" {
+					before := snapshotInstallFixture(t, world)
+					reports = append(reports, run(0))
+					if !strings.Contains(reports[1], `"target":"<fixture>/skills/tmt","changed":false`) ||
+						!reflect.DeepEqual(before, snapshotInstallFixture(t, world)) {
+						t.Fatalf("current successor did not replay read-only: %s", reports[1])
+					}
+				}
+				return reports
+			}
+			got := runFixture(t, "")
+			t.Run("native", func(t *testing.T) {
+				native := os.Getenv("TMT_GO_PARITY_NATIVE")
+				if native == "" {
+					t.Skip("set TMT_GO_PARITY_NATIVE to the main-derived Rust binary")
+				}
+				if want := runFixture(t, native); !slices.Equal(got, want) {
+					t.Fatalf("retirement reports differ\nGo: %q\nRust: %q", got, want)
+				}
+			})
+		})
+	}
+}
