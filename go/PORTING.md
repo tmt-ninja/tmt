@@ -3446,9 +3446,11 @@ remove or keep (lead final gap review).
   Protocol 2 preserves the former layout when active there; protocol 4 can
   move it. Existing Go executable and inode fences apply. The private native
   fixture uses each binary's own compiled schema closure, and hosted parity
-  remains pending. Handoff: go-1/cli48c-wip. Next add pure protocol 4 parent
-  framing. Reuse nativeHandoffEnv at the later child boundary.
-  Command wiring waits for all admission gates.
+  remains pending. Slice 6c adds pure protocol 4 parent framing (protocol 3
+  transfer, bound provenance and verified digests) and report validation,
+  including activated partial failures. Handoff: go-1/cli48c-wip. Next scope
+  stage 7 candidate staging, probe and activation, token-stripped execution
+  via the existing nativeHandoffEnv, and command wiring.
 - [x] `CLI-48d`. Native offline `__native-install` arguments and dispatch.
   The merged entry handles archive/manifest/prefix/channel/product and
   pin/unpin over the verified offline adapters. Trial refuses before opening

@@ -171,11 +171,15 @@ func runNativeHandoffParent(ctx context.Context, runner ports.Process, env []str
 }
 
 func decodeNativeHandoffActivation(out ports.Bounded, current NativeInstallation, next release.NativeInstalledVersion) (NativeActivation, error) {
+	return decodeNativeHandoffActivationProtocol(out, current, next, NativeHandoffVersion)
+}
+
+func decodeNativeHandoffActivationProtocol(out ports.Bounded, current NativeInstallation, next release.NativeInstalledVersion, version uint32) (NativeActivation, error) {
 	var fields map[string]json.RawMessage
-	var protocol int
+	var protocol uint32
 	var message *string
 	if len(out.Stderr) != 0 || json.Unmarshal(out.Stdout, &fields) != nil || len(fields) != 3 ||
-		json.Unmarshal(fields["protocol"], &protocol) != nil || protocol != NativeHandoffVersion ||
+		json.Unmarshal(fields["protocol"], &protocol) != nil || protocol != version ||
 		json.Unmarshal(fields["error"], &message) != nil || (out.ExitCode == 1) != (message != nil) {
 		return NativeActivation{}, errNativeHandoffReport
 	}
