@@ -3,6 +3,7 @@
 pub mod attachments;
 pub mod diagram;
 pub mod html;
+pub mod markdown;
 pub mod merge;
 #[cfg(test)]
 mod merge_generated;

@@ -41,7 +41,10 @@ import { readFile } from 'node:fs/promises';
 // values and the chart block's meter rows: 134,956 -> 135,476 (+520), exact, no headroom (GUI lead
 // approval on #6824).
 // #7026: semantic radii and ink controls, 135,476 to 135,876 raw bytes.
-export const PAGE_UI_LIMIT = 135_876;
+// #7218: the nine text colour and highlight tokens in both themes, and the editorial rules that draw
+// an exported page's `data-color` and `data-highlight` from them: 135,876 -> 139,011 (+3,135), exact,
+// no headroom (GUI lead approval on #7218).
+export const PAGE_UI_LIMIT = 139_011;
 
 export async function buildPageUi() {
   // The author-facing part of the leaf is injected in the `tmt-ui` layer with the page host profile. The layer order is declared first, so the frame's own

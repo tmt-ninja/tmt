@@ -47,9 +47,41 @@ export const BLOCK_TABLE_COLUMNS = 32;
 export const BLOCK_DOCUMENT_BYTES = 4 * 1024 * 1024;
 const MAX_TIME = Number.MAX_SAFE_INTEGER;
 
-/** Every mark, in the order that breaks a tie between two ranges that start and end together. */
-export const MARKS = ['bold', 'italic', 'code', 'link', 'agent', 'block'] as const;
-const FLAGS = 3;
+/** Every mark, in the order that breaks a tie between two ranges that start and end together. The
+ * flags come first; the marks #7218 added sit after the older ones of their kind, so a stored
+ * value keeps its canonical order. Mirrors `MARKS` in `blocks/text.rs`. */
+export const MARKS = [
+  'bold',
+  'italic',
+  'code',
+  'strike',
+  'underline',
+  'link',
+  'agent',
+  'block',
+  'color',
+  'highlight',
+] as const;
+const FLAGS = 5;
+/** The names a `color` or `highlight` mark may carry (#7218). Each is a design token in light and
+ * dark; a page never carries a colour value of its own. */
+export const PALETTE = [
+  'grey',
+  'brown',
+  'orange',
+  'yellow',
+  'green',
+  'blue',
+  'purple',
+  'pink',
+  'red',
+] as const;
+export type PaletteName = (typeof PALETTE)[number];
+/** A flag mark (value `true`), as opposed to one that carries a value. */
+export function isFlag(mark: string): boolean {
+  const index = (MARKS as readonly string[]).indexOf(mark);
+  return index >= 0 && index < FLAGS;
+}
 export interface Mark {
   from: number;
   to: number;
@@ -174,6 +206,8 @@ export function fileHref(value: unknown): boolean {
 const GENERATED_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 export function validMarkValue(mark: string, value: unknown): boolean {
   if (typeof value !== 'string') return false;
+  if (mark === 'color' || mark === 'highlight')
+    return (PALETTE as readonly string[]).includes(value);
   if (mark === 'link') return safeUrl(value, LINK_SCHEMES);
   if (mark === 'agent')
     return (
@@ -197,10 +231,10 @@ export function validText(value: unknown, bytes: number): value is string {
   );
 }
 
-/** Per-character marks: three flags and the interned values of the three valued marks. */
+/** Per-character marks: the flags and the interned values of the valued marks. */
 class Attrs {
   flags = 0;
-  values: [number, number, number] = [0, 0, 0];
+  values: number[] = Array<number>(MARKS.length - FLAGS).fill(0);
   get(mark: number): number {
     return mark < FLAGS ? (this.flags >> mark) & 1 : this.values[mark - FLAGS]!;
   }

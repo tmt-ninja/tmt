@@ -4,6 +4,7 @@ import vectors from '../../../contracts/vectors/blocks-v1.json';
 import pageVectors from '../../../contracts/vectors/blocks-page-v1.json';
 import { canonical } from '../src/closed.js';
 import { autolinks, richFromRuns, validateBlocks, type Mark } from '../src/blocks.js';
+import { inlineMarkdown } from '../src/block-markdown.js';
 import { validateProjection, type DecoderCommand } from '../src/fold-protocol.js';
 
 const page = (blocks: unknown) => ({
@@ -17,6 +18,17 @@ const page = (blocks: unknown) => ({
 it.each(vectors.autolink)('autolinks: $name', ({ text, links, ...rest }) => {
   const marks = ('marks' in rest ? rest.marks : []) as Mark[];
   expect(autolinks(text, marks)).toEqual(links);
+});
+
+// Inline Markdown a writer converts (#7218), the same cases the native `RichText::markdown` runs.
+it.each(vectors.markdown)('markdown: $name', (vector) => {
+  const { text, expect: expected } = vector;
+  const marks = ('marks' in vector ? vector.marks : []) as Mark[];
+  const written = ('written' in vector ? vector.written : undefined) as
+    | [number, number][]
+    | undefined;
+  const { s, marks: converted } = inlineMarkdown(text, marks, written);
+  expect({ s, marks: converted }).toEqual(expected);
 });
 
 it.each(vectors.valid)('accepts: $name', ({ blocks }) => {
@@ -122,7 +134,7 @@ it('reads Y.Text runs into the canonical marks, in scalar values', () => {
   });
   for (const bad of [
     [{ insert: { image: 'x' } }],
-    [{ insert: 'a', attributes: { underline: true } }],
+    [{ insert: 'a', attributes: { overline: true } }],
     [{ insert: 'a', attributes: { bold: 'yes' } }],
     [{ insert: 'a', attributes: { link: 'javascript:alert(1)' } }],
   ])
@@ -340,7 +352,7 @@ it('the actual Worker projects a page of blocks from nested Yjs types and refuse
           const t = new Y.Text();
           blocks.set(id(1), block('paragraph', { text: t }));
           t.insert(0, 'abc');
-          t.format(0, 1, { underline: true });
+          t.format(0, 1, { overline: true });
         },
       ],
       [

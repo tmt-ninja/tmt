@@ -1590,12 +1590,267 @@ test('a table cell draws its marks, and a URL typed into it links once the cell 
       base: '一般文字',
       overlap: 'both',
       autolink: true,
+      markdown: true,
     });
   await expect(editor).toHaveCount(0);
   const link = cell('r2').getByRole('link');
   await expect(link).toHaveText('https://example.com/cell');
   await expect(link).toHaveAttribute('href', 'https://example.com/cell');
   await expect(cell('r2')).toHaveText('一般文字 https://example.com/cell.');
+});
+
+test('typed Markdown converts on its closing delimiter, ⌘⇧S strikes, and undo gives the literal back (#7218)', async ({
+  page,
+}) => {
+  const plan = await mountFixture(page);
+  const block = plan.locator('[data-block-id="p"]');
+  await block.click();
+  const editor = block.locator('[contenteditable="true"]');
+  const formats = () => page.evaluate(() => window.sent.filter((op) => 'format' in op));
+  const serve = () => page.evaluate(() => window.serveText('p'));
+  // The second `*` of the closer converts: the delimiters go and the word is bold, as one step
+  // after the typing.
+  await editor.press('End');
+  await editor.pressSequentially(' **go*', { delay: 20 });
+  await expect.poll(formats).toEqual([]);
+  await editor.pressSequentially('*', { delay: 20 });
+  await expect.poll(serve).toBe('Ship the stack. go');
+  await expect
+    .poll(formats)
+    .toEqual([{ op: 'text', id: 'p', format: { from: 16, to: 18, mark: 'bold', value: true } }]);
+  await expect(editor.locator('strong')).toHaveText('go');
+  // Typing on after it is plain text again.
+  await editor.pressSequentially(' and ~~old~~', { delay: 20 });
+  await expect.poll(serve).toBe('Ship the stack. go and old');
+  await expect
+    .poll(async () => (await formats()).at(-1))
+    .toEqual({ op: 'text', id: 'p', format: { from: 23, to: 26, mark: 'strike', value: true } });
+  await expect(editor.getByText('old', { exact: true })).toHaveCSS(
+    'text-decoration-line',
+    'line-through',
+  );
+  // ⌘Z gives the literal characters back, then takes the typing.
+  await editor.press('ControlOrMeta+z');
+  await expect.poll(serve).toBe('Ship the stack. go and ~~old~~');
+  await expect(editor).toHaveText('Ship the stack. go and ~~old~~');
+  await expect(editor.locator('strong')).toHaveText('go');
+  // A snake_case word and a lone asterisk stay as typed.
+  await editor.press('End');
+  await editor.pressSequentially(' snake_case_name 2 * 3', { delay: 20 });
+  await expect.poll(serve).toBe('Ship the stack. go and ~~old~~ snake_case_name 2 * 3');
+  // ⌘⇧S strikes the selection; again takes it off.
+  await editor.press('Home');
+  for (let i = 0; i < 4; i++) await editor.press('Shift+ArrowRight');
+  await editor.press('ControlOrMeta+Shift+s');
+  await expect
+    .poll(async () => (await formats()).at(-1))
+    .toEqual({ op: 'text', id: 'p', format: { from: 0, to: 4, mark: 'strike', value: true } });
+  await expect(editor.getByText('Ship', { exact: true })).toHaveCSS(
+    'text-decoration-line',
+    'line-through',
+  );
+  await editor.press('ControlOrMeta+Shift+s');
+  await expect
+    .poll(async () => (await formats()).at(-1))
+    .toEqual({ op: 'text', id: 'p', format: { from: 0, to: 4, mark: 'strike', value: false } });
+  // At rest the bold word draws as it did in the editor.
+  await editor.press('Escape');
+  await page.keyboard.press('Escape');
+  await expect(block.locator('strong')).toHaveText('go');
+  await expect(block.locator('s')).toHaveCount(0);
+});
+
+test('typed Markdown keeps up with keys typed while a save is on its way (#7218)', async ({
+  page,
+}) => {
+  const plan = await mountFixture(page);
+  const block = plan.locator('[data-block-id="p"]');
+  await block.click();
+  const editor = block.locator('[contenteditable="true"]');
+  await editor.press('End');
+  // The serve holds every commit: both closers and the keys after them wait behind one save.
+  await page.evaluate(() => window.holdServe(true));
+  await editor.pressSequentially(' `a` `b` x', { delay: 20 });
+  await page.evaluate(() => window.holdServe(false));
+  await expect.poll(() => page.evaluate(() => window.serveText('p'))).toBe('Ship the stack. a b x');
+  await expect
+    .poll(() =>
+      page.evaluate(() =>
+        window.sent.flatMap((op) =>
+          'format' in op && op.format.mark === 'code' ? [op.format] : [],
+        ),
+      ),
+    )
+    .toEqual([
+      { from: 16, to: 17, mark: 'code', value: true },
+      { from: 18, to: 19, mark: 'code', value: true },
+    ]);
+  // The caret stayed where the person was typing.
+  await editor.pressSequentially('Y', { delay: 20 });
+  await expect
+    .poll(() => page.evaluate(() => window.serveText('p')))
+    .toBe('Ship the stack. a b xY');
+  await expect(editor.locator('code')).toHaveText(['a', 'b']);
+});
+
+test('⌘K adds, edits, removes and opens a link, refuses a script URL, and Escape returns to the text (#7218)', async ({
+  page,
+}) => {
+  const plan = await mountFixture(page);
+  const block = plan.locator('[data-block-id="p"]');
+  await block.click();
+  const editor = block.locator('[contenteditable="true"]');
+  const dialog = plan.getByRole('dialog', { name: 'Link' });
+  const field = dialog.getByRole('textbox', { name: 'Link' });
+  const links = () =>
+    page.evaluate(() => window.sent.filter((op) => 'format' in op && op.format.mark === 'link'));
+  const link = (value: string | null) => ({
+    op: 'text',
+    id: 'p',
+    format: { from: 9, to: 14, mark: 'link', value },
+  });
+  // The popover's states for the visual review, at both widths in both themes.
+  const shoot = async (state: string) => {
+    if (!process.env.COLAB_CAPTURE_DIR) return;
+    const size = page.viewportSize()!;
+    for (const width of [1440, 390])
+      for (const theme of ['light', 'dark']) {
+        await page.setViewportSize({ width, height: 700 });
+        await page.evaluate((value) => (document.documentElement.dataset.theme = value), theme);
+        await page.screenshot({ path: capturePath(`link-popover-${state}-${width}-${theme}.png`) });
+      }
+    await page.setViewportSize(size);
+    await page.evaluate(() => delete document.documentElement.dataset.theme);
+  };
+  // The caret outside any link: ⌘K does nothing.
+  await editor.press('Home');
+  await editor.press('ControlOrMeta+k');
+  await expect(dialog).toHaveCount(0);
+  await expect(editor).toBeFocused();
+  // On "stack": the field takes the focus; a script URL is refused and writes nothing.
+  await editor.press('End');
+  await editor.press('ArrowLeft');
+  for (let i = 0; i < 5; i++) await editor.press('Shift+ArrowLeft');
+  await editor.press('ControlOrMeta+k');
+  await expect(field).toBeFocused();
+  await expect(field).toHaveValue('');
+  // The text it is for stays marked while the field has the focus.
+  const target = () =>
+    page.evaluate(() =>
+      [...(CSS.highlights.get('tmt-block-link-target') ?? [])].map((range) => range.toString()),
+    );
+  await expect.poll(target).toEqual(['stack']);
+  await expect(dialog.getByRole('button', { name: 'Remove link' })).toHaveCount(0);
+  await field.fill('javascript:alert(1)');
+  await field.press('Enter');
+  await expect(dialog.getByText('A link starts with https://, http:// or mailto:')).toBeVisible();
+  await expect(field).toHaveAttribute('aria-invalid', 'true');
+  await expect(dialog.getByRole('button', { name: 'Apply' })).toBeDisabled();
+  expect(await links()).toEqual([]);
+  await shoot('refused');
+  // Escape closes it and gives the text its focus and selection back.
+  await field.press('Escape');
+  await expect(dialog).toHaveCount(0);
+  await expect.poll(target).toEqual([]);
+  await expect(editor).toBeFocused();
+  expect(await page.evaluate(() => window.getSelection()?.toString())).toBe('stack');
+  // Apply links the selection.
+  await editor.press('ControlOrMeta+k');
+  await field.fill('https://example.com/stack');
+  await shoot('add');
+  await field.press('Enter');
+  await expect(dialog).toHaveCount(0);
+  await expect.poll(links).toEqual([link('https://example.com/stack')]);
+  await expect(editor).toBeFocused();
+  await expect(editor.getByText('stack', { exact: true })).toHaveCSS(
+    'text-decoration-line',
+    'underline',
+  );
+  // The caret in the link: ⌘K selects it and edits it in place.
+  await editor.press('ArrowLeft');
+  await editor.press('ArrowRight');
+  await editor.press('ControlOrMeta+k');
+  await expect(field).toHaveValue('https://example.com/stack');
+  await shoot('edit');
+  await field.fill('https://example.com/v2');
+  await dialog.getByRole('button', { name: 'Apply' }).click();
+  await expect
+    .poll(links)
+    .toEqual([link('https://example.com/stack'), link('https://example.com/v2')]);
+  // Open goes through the page's trusted path.
+  await editor.press('ArrowLeft');
+  await editor.press('ArrowRight');
+  await editor.press('ControlOrMeta+k');
+  await dialog.getByRole('button', { name: 'Open' }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect
+    .poll(() => page.evaluate(() => window.opened))
+    .toEqual([{ href: 'https://example.com/v2', newTab: true }]);
+  // Remove link takes it off.
+  await editor.click();
+  await editor.press('End');
+  await editor.press('ArrowLeft');
+  await editor.press('ArrowLeft');
+  await editor.press('ControlOrMeta+k');
+  await dialog.getByRole('button', { name: 'Remove link' }).click();
+  await expect
+    .poll(links)
+    .toEqual([link('https://example.com/stack'), link('https://example.com/v2'), link(null)]);
+  await editor.press('Escape');
+  await page.keyboard.press('Escape');
+  await expect(block.getByRole('link')).toHaveCount(0);
+  await expect(block).toHaveText('Ship the stack.');
+});
+
+test('pasted Markdown and spans draw every new mark from its token in light and dark (#7218)', async ({
+  page,
+}) => {
+  const plan = await mountFixture(page);
+  const block = plan.locator('[data-block-id="p"]');
+  await block.click();
+  const editor = block.locator('[contenteditable="true"]');
+  await editor.press('End');
+  await editor.evaluate((node) => {
+    const data = new DataTransfer();
+    data.setData(
+      'text/plain',
+      ' [red]{.color-red} [lit]{.highlight-yellow} [under]{.underline} ~~gone~~ `**kept**`',
+    );
+    node.dispatchEvent(
+      new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }),
+    );
+  });
+  await expect
+    .poll(() => page.evaluate(() => window.serveText('p')))
+    .toBe('Ship the stack. red lit under gone **kept**');
+  await expect
+    .poll(() =>
+      page.evaluate(() => window.sent.flatMap((op) => ('format' in op ? [op.format] : []))),
+    )
+    .toEqual([
+      { from: 16, to: 19, mark: 'color', value: 'red' },
+      { from: 20, to: 23, mark: 'highlight', value: 'yellow' },
+      { from: 24, to: 29, mark: 'underline', value: true },
+      { from: 30, to: 34, mark: 'strike', value: true },
+      { from: 35, to: 43, mark: 'code', value: true },
+    ]);
+  await editor.press('Escape');
+  await page.keyboard.press('Escape');
+  const red = block.locator('[data-color="red"]');
+  const lit = block.locator('mark[data-highlight="yellow"]');
+  await expect(red).toHaveText('red');
+  await expect(lit).toHaveText('lit');
+  await expect(block.locator('u')).toHaveText('under');
+  await expect(block.locator('s')).toHaveText('gone');
+  await expect(block.locator('code')).toHaveText('**kept**');
+  for (const [theme, color, surface] of [
+    ['light', 'rgb(179, 58, 42)', 'rgb(248, 237, 201)'],
+    ['dark', 'rgb(236, 138, 122)', 'rgb(68, 56, 24)'],
+  ] as const) {
+    await page.evaluate((value) => (document.documentElement.dataset.theme = value), theme);
+    await expect(red).toHaveCSS('color', color);
+    await expect(lit).toHaveCSS('background-color', surface);
+  }
 });
 
 test('numbered lists count their runs, Tab indents, and a to-do ticks', async ({ page }) => {
@@ -2740,6 +2995,7 @@ test('a table cell edits in place, Tab walks the cells and adds a row, and the t
     base: '一般文字',
     overlap: 'both',
     autolink: true,
+    markdown: true,
   });
   // An agent edits the same cell while the person types: both edits are kept.
   await editor.pressSequentially('！', { delay: 20 });

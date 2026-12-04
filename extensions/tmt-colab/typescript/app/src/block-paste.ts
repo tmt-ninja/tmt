@@ -3,6 +3,7 @@ import { autolinks, richType, type Mark } from './blocks.js';
 import type { BlockType } from './block-model.js';
 import { MAX_INDENT } from './block-ops.js';
 import { parseMarkdown, type Block, type Inline } from './markdown.js';
+import { inlineMarkdown } from './block-markdown.js';
 
 /** How many blocks one paste may make; a larger paste goes in as plain text (#6742). */
 export const PASTE_BLOCKS = 200;
@@ -37,6 +38,12 @@ const INLINE_MARKS: Record<string, Mark['mark']> = {
   I: 'italic',
   EM: 'italic',
   CODE: 'code',
+  S: 'strike',
+  DEL: 'strike',
+  STRIKE: 'strike',
+  U: 'underline',
+  // A highlighter's mark is the yellow highlight; a colour from another app's CSS is not kept.
+  MARK: 'highlight',
 };
 
 /** A line feed and a tab are the only control characters a block's text keeps. */
@@ -51,10 +58,11 @@ const clean = (text: string) =>
 /**
  * What pasting `html` or `text` into a block of `into`'s type makes (#6742). HTML is parsed into an
  * inert document (nothing in it loads or runs): headings, list items, paragraphs and preformatted
- * text become blocks; bold, italic, code and http(s)/mailto links stay as marks; anything else pastes
- * as its text, and an element with a `src` (an image, a frame) is dropped. Plain text splits into
- * paragraphs at blank lines; a single line feed stays inside its block. Bare http(s) URLs in the
- * text become links (#7202). A plain block (code, a diagram's source), or one paragraph of plain
+ * text become blocks; bold, italic, code, strike, underline, a highlighter's `<mark>` and
+ * http(s)/mailto links stay as marks; anything else pastes as its text, and an element with a `src`
+ * (an image, a frame) is dropped. Plain text splits into paragraphs at blank lines; a single line
+ * feed stays inside its block, and its inline Markdown becomes marks (#7218). Bare http(s) URLs in
+ * the text become links (#7202). A plain block (code, a diagram's source), or one paragraph of plain
  * text with no URL, is left to the editor's own paste.
  */
 export function pasted(into: BlockType, html: string, text: string): Paste {
@@ -62,13 +70,32 @@ export function pasted(into: BlockType, html: string, text: string): Paste {
   if (!html.trim() && !text.trim()) return undefined;
   const found = html.trim() ? fromHtml(html) : fromText(text);
   if (found && found.length > PASTE_BLOCKS) return { tooLarge: true };
-  const blocks = (
-    found ?? [{ type: 'paragraph', text: clean(text.replace(/\r\n?/g, '\n')), marks: [] }]
-  ).map(linked);
-  // One plain paragraph is the editor's own paste: it keeps today's caret and undo.
-  if (blocks.length === 1 && blocks[0]!.type === 'paragraph' && !blocks[0]!.marks.length)
+  const plain = !html.trim();
+  const source = clean(text.replace(/\r\n?/g, '\n'));
+  // Plain text's inline Markdown converts once: a list's items through the list parser, other
+  // text through the blocks' own rule (`fromText`, and the one paragraph here).
+  const one: PastedBlock = { type: 'paragraph', text: source, marks: [] };
+  const blocks = (found ?? [plain ? markdowned(one) : one]).map(linked);
+  // One plain paragraph is the editor's own paste: it keeps today's caret and undo. Text whose
+  // Markdown escapes were taken out is not that paragraph any more.
+  const [first] = blocks;
+  if (
+    blocks.length === 1 &&
+    first!.type === 'paragraph' &&
+    !first!.marks.length &&
+    (!plain || found || first!.text === source)
+  )
     return undefined;
   return { blocks };
+}
+
+/** A block of plain text with its inline Markdown as marks, except in code (#7218). */
+function markdowned(block: PastedBlock): PastedBlock {
+  if (block.type === 'code') return block;
+  const { s, marks } = inlineMarkdown(block.text, block.marks);
+  return s === block.text && marks.length === block.marks.length
+    ? block
+    : { ...block, text: s, marks };
 }
 
 /** A block with its bare URLs linked, except in code. */
@@ -92,7 +119,7 @@ function fromText(text: string): PastedBlock[] | undefined {
     .map((part) => part.replace(/^\n+|\n+$/g, ''))
     .filter((part) => part.trim());
   return parts.length > 1
-    ? parts.map((part) => ({ type: 'paragraph', text: part, marks: [] }))
+    ? parts.map((part) => markdowned({ type: 'paragraph', text: part, marks: [] }))
     : undefined;
 }
 
@@ -178,7 +205,8 @@ function fromHtml(html: string): PastedBlock[] | undefined {
       open.text += value;
       const to = [...open.text].length;
       if (open.type !== 'code') {
-        for (const mark of marks) open.marks.push({ from, to, mark });
+        for (const mark of marks)
+          open.marks.push({ from, to, mark, ...(mark === 'highlight' && { value: 'yellow' }) });
         if (href) open.marks.push({ from, to, mark: 'link', value: href });
       }
       return;

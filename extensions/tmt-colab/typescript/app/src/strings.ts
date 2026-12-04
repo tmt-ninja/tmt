@@ -206,6 +206,14 @@ export const text = {
     unavailable: 'Files cannot be added to this page right now, so nothing was added.',
     pick: 'Choose an image or file',
   },
+  blockLink: {
+    label: 'Link',
+    apply: 'Apply',
+    cancel: 'Cancel',
+    remove: 'Remove link',
+    open: 'Open',
+    refused: 'A link starts with https://, http:// or mailto:, with no spaces.',
+  },
   blockMention: {
     label: '@ mention',
     empty: 'No matching agent or block',

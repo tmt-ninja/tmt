@@ -156,6 +156,15 @@ fn autolinking(op: &Value) -> Result<bool> {
         Some(_) => Err(Refusal::Invalid),
     }
 }
+/// An op's `markdown`: true asks for the inline Markdown its written text touches to become marks
+/// (#7218, [`super::markdown`]).
+fn markdowning(op: &Value) -> Result<bool> {
+    match op.get("markdown") {
+        None => Ok(false),
+        Some(Value::Bool(on)) => Ok(*on),
+        Some(_) => Err(Refusal::Invalid),
+    }
+}
 fn plain_text(value: &Value, bytes: usize) -> Result<&str> {
     let value = string(value)?;
     require(super::text::valid_text(value, bytes))?;
@@ -199,6 +208,62 @@ impl Editing {
         Ok(())
     }
 
+    /// Convert the inline Markdown that touches a span the op wrote (#7218), as the steps a writer
+    /// would send: the delimiters out, last first, then the marks. Returns the written spans where
+    /// they moved to.
+    fn convert_written(
+        &mut self,
+        key: &str,
+        column: Option<&str>,
+        current: &mut RichText,
+        written: &[(usize, usize)],
+    ) -> Result<Vec<(usize, usize)>> {
+        let converted = current.markdown(written)?;
+        for &(from, to) in converted.removed.iter().rev() {
+            self.steps.push(Step::Splice {
+                id: key.into(),
+                column: column.map(str::to_owned),
+                from,
+                to,
+                text: String::new(),
+            });
+        }
+        for (from, to, mark, value) in converted.marks.iter().cloned() {
+            self.steps.push(Step::Format {
+                id: key.into(),
+                column: column.map(str::to_owned),
+                from,
+                to,
+                mark: mark.into(),
+                value: Some(value.unwrap_or_else(|| "true".into())),
+            });
+        }
+        Ok(written
+            .iter()
+            .map(|&(from, to)| (converted.moved(from), converted.moved(to)))
+            .collect())
+    }
+
+    /// Convert the Markdown, then link the bare URLs, in what an op wrote, as it asked.
+    fn inline_written(
+        &mut self,
+        op: &Value,
+        key: &str,
+        column: Option<&str>,
+        current: &mut RichText,
+        written: Vec<(usize, usize)>,
+    ) -> Result<()> {
+        let (markdown, autolink) = (markdowning(op)?, autolinking(op)?);
+        let mut written = written;
+        if markdown {
+            written = self.convert_written(key, column, current, &written)?;
+        }
+        if autolink {
+            self.link_written(key, column, current, &written)?;
+        }
+        Ok(())
+    }
+
     /// The sort key for a block placed under `parent` after `after`, among the siblings the block
     /// itself does not count in (`except`, for a move).
     fn place(&self, parent: &str, after: &After<'_>, except: Option<&str>) -> Result<String> {
@@ -235,7 +300,7 @@ impl Editing {
         keys(
             op,
             &["op", "id", "type"],
-            &["parent", "after", "props", "text", "autolink"],
+            &["parent", "after", "props", "text", "autolink", "markdown"],
         )?;
         let key = id(&op["id"])?;
         let block_type = string(&op["type"])?;
@@ -275,10 +340,11 @@ impl Editing {
             block: block.clone(),
         });
         self.doc.insert(key.into(), block);
-        if autolinking(op)? && schema::rich(block_type) {
+        let writes = markdowning(op)? || autolinking(op)?;
+        if writes && schema::rich(block_type) {
             let mut text = self.text_of(key, None)?;
-            let written = [(0, text.len())];
-            self.link_written(key, None, &mut text, &written)?;
+            let written = vec![(0, text.len())];
+            self.inline_written(op, key, None, &mut text, written)?;
             self.store_text(key, None, &text)?;
         }
         self.note("insert", key);
@@ -546,11 +612,13 @@ impl Editing {
                 integer(&format["to"])? as usize,
             );
             let mark = string(&format["mark"])?;
-            let value = match (&format["value"], mark) {
-                (Value::Bool(true), "bold" | "italic" | "code") => Some("true".to_owned()),
-                (Value::Bool(false), "bold" | "italic" | "code") => None,
-                (Value::String(given), "link" | "agent" | "block") => Some(given.clone()),
-                (Value::Null, "link" | "agent" | "block") => None,
+            require(super::text::MARKS.contains(&mark))?;
+            let flag = super::text::is_flag(mark);
+            let value = match &format["value"] {
+                Value::Bool(true) if flag => Some("true".to_owned()),
+                Value::Bool(false) if flag => None,
+                Value::String(given) if !flag => Some(given.clone()),
+                Value::Null if !flag => None,
                 _ => return Err(Refusal::Invalid),
             };
             current.format(from, to, mark, value.as_deref())?;
@@ -564,8 +632,9 @@ impl Editing {
                 value,
             });
         }
-        if autolinking(op)? && (column.is_some() || schema::rich(self.block_type(key)?)) {
-            self.link_written(key, column, &mut current, &written)?;
+        let writes = markdowning(op)? || autolinking(op)?;
+        if writes && (column.is_some() || schema::rich(self.block_type(key)?)) {
+            self.inline_written(op, key, column, &mut current, written)?;
         }
         self.store_text(key, column, &current)?;
         Ok(())
@@ -576,7 +645,7 @@ impl Editing {
             op,
             &["op", "id"],
             &[
-                "cell", "replace", "set", "base", "overlap", "format", "autolink",
+                "cell", "replace", "set", "base", "overlap", "format", "autolink", "markdown",
             ],
         )?;
         let column = op
@@ -630,7 +699,7 @@ impl Editing {
                 keys(
                     op,
                     &["op", "id", "action", "row"],
-                    &["after", "cells", "autolink"],
+                    &["after", "cells", "autolink", "markdown"],
                 )?;
                 let row = id(&op["row"])?;
                 require(!self.doc.contains_key(row))?;
@@ -656,12 +725,12 @@ impl Editing {
                     block: block.clone(),
                 });
                 self.doc.insert(row.into(), block);
-                if autolinking(op)? {
+                if markdowning(op)? || autolinking(op)? {
                     let written: Vec<String> = cells.keys().cloned().collect();
                     for column in written {
                         let mut text = self.text_of(row, Some(&column))?;
-                        let span = [(0, text.len())];
-                        self.link_written(row, Some(&column), &mut text, &span)?;
+                        let span = vec![(0, text.len())];
+                        self.inline_written(op, row, Some(&column), &mut text, span)?;
                         self.store_text(row, Some(&column), &text)?;
                     }
                 }
@@ -679,7 +748,7 @@ impl Editing {
                 keys(
                     op,
                     &["op", "id", "action", "row", "column", "text"],
-                    &["base", "overlap", "autolink"],
+                    &["base", "overlap", "autolink", "markdown"],
                 )?;
                 let row = id(&op["row"])?;
                 require(self.block_type(row)? == ROW && self.block(row)?["parent"] == key)?;
@@ -690,8 +759,10 @@ impl Editing {
                 if let Some(overlap) = op.get("overlap") {
                     edit["overlap"] = overlap.clone();
                 }
-                if let Some(autolink) = op.get("autolink") {
-                    edit["autolink"] = autolink.clone();
+                for flag in ["autolink", "markdown"] {
+                    if let Some(on) = op.get(flag) {
+                        edit[flag] = on.clone();
+                    }
                 }
                 self.text_edit(&edit, Some(column))?;
                 self.note("table.set-cell", row);

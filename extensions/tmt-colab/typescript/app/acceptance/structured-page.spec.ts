@@ -1378,6 +1378,126 @@ test('keyboard activation of a selected block mention opens its destination', as
   });
 });
 
+test('an agent writes inline Markdown and spans with the CLI; the page and its export draw the marks from tokens (#7218)', async () => {
+  await withWorld(async (world) => {
+    const door = await startDoor(world, await freePort());
+    const browser = await pairBrowser(world, 'inline-marks-owner');
+    const cli = (args: string[]) =>
+      JSON.parse(run(world, world.binaries.colab, [...args, '--json']));
+    const created = cli(['page', 'create', '--title', 'Release board', '--no-open']);
+    const hues = ['grey', 'brown', 'orange', 'yellow', 'green', 'blue', 'purple', 'pink', 'red'];
+    const insert = (type: string, text: string, ...extra: string[]) =>
+      cli(['block', 'insert', created.pageId, '--type', type, '--text', text, ...extra])
+        .blockIds[0];
+    insert('heading', 'Ship **Friday**', '--props', '{"level":2}');
+    const status = insert(
+      'paragraph',
+      'Ship **Friday**, _maybe_ ~~Thursday~~: see [the plan](https://example.com/plan), run `tmt colab serve`, [blocked]{.color-red .highlight-red} and [check]{.underline .highlight-yellow}. Kept: snake_case and 2 * 3.',
+    );
+    const colors = insert('paragraph', hues.map((hue) => `[${hue}]{.color-${hue}}`).join(' '));
+    const highlights = insert(
+      'paragraph',
+      hues.map((hue) => `[${hue}]{.highlight-${hue}}`).join(' '),
+    );
+    const todo = insert('todo', '[Review]{.highlight-green} the **export**');
+    const literal = insert('paragraph', 'Literal **stars** stay.', '--no-markdown');
+    // The store holds the text without delimiters and the marks on it.
+    const stored = cli(['block', 'get', created.pageId, status]).block.text;
+    expect(stored.s).toBe(
+      'Ship Friday, maybe Thursday: see the plan, run tmt colab serve, blocked and check. Kept: snake_case and 2 * 3.',
+    );
+    expect(cli(['block', 'get', created.pageId, literal]).block.text.s).toBe(
+      'Literal **stars** stay.',
+    );
+    // A colour that is not a palette name is refused with the batch.
+    expect(() =>
+      cli([
+        'block',
+        'text',
+        created.pageId,
+        status,
+        '--mark',
+        'color',
+        '--value',
+        '#ff0000',
+        '--from',
+        '0',
+        '--to',
+        '4',
+      ]),
+    ).toThrow(/COLAB_INPUT_INVALID/);
+    const page = await browser.context.newPage();
+    await page.goto(new URL(created.path, door.origin).href);
+    const block = page.locator(`[data-block-id="${status}"]`);
+    await expect(block.locator('strong')).toHaveText('Friday');
+    await expect(block.locator('em')).toHaveText('maybe');
+    await expect(block.locator('s')).toHaveText('Thursday');
+    await expect(block.getByRole('link', { name: 'the plan' })).toHaveAttribute(
+      'href',
+      'https://example.com/plan',
+    );
+    await expect(block.locator('code')).toHaveText('tmt colab serve');
+    await expect(block.locator('u')).toHaveText('check');
+    await expect(page.locator(`[data-block-id="${literal}"]`)).toHaveText(
+      'Literal **stars** stay.',
+    );
+    await expect(page.locator(`[data-block-id="${colors}"] [data-color]`)).toHaveText(hues);
+    await expect(page.locator(`[data-block-id="${highlights}"] mark`)).toHaveText(hues);
+    await expect(page.locator(`[data-block-id="${todo}"] mark`)).toHaveText('Review');
+    const tokens = JSON.parse(
+      fs.readFileSync(new URL('../../../../../design/tokens/tokens.json', import.meta.url), 'utf8'),
+    ).browser;
+    const rgb = (hex: string) =>
+      `rgb(${[1, 3, 5].map((at) => parseInt(hex.slice(at, at + 2), 16)).join(', ')})`;
+    const blocked = block.locator('[data-color="red"]');
+    // The export writes names, never values, and Colab draws them from the same tokens.
+    const out = fs.mkdtempSync(path.join(os.tmpdir(), 'inline-marks-export-'));
+    const exported = cli(['export', created.pageId, '--dir', out]);
+    const html = fs.readFileSync(path.join(exported.directory as string, 'page.html'), 'utf8');
+    expect(html).toContain(
+      '<mark data-highlight="red"><span data-color="red">blocked</span></mark>',
+    );
+    expect(html).toContain('<s>Thursday</s>');
+    expect(html).toContain('<u>check</u>');
+    expect(html).not.toMatch(/style="[^"]*color/);
+    const copy = createPage(world, 'Release board export', html);
+    const exportPage = await browser.context.newPage();
+    await exportPage.goto(new URL(copy.path, door.origin).href);
+    const frame = exportPage.frameLocator('iframe');
+    await expect(frame.locator('s')).toHaveText('Thursday');
+    for (const width of [1440, 390])
+      for (const colorScheme of ['light', 'dark'] as const) {
+        for (const view of [page, exportPage]) {
+          await view.setViewportSize({ width, height: 900 });
+          await view.emulateMedia({ colorScheme });
+        }
+        await expect(blocked).toHaveCSS('color', rgb(tokens.color['mark-red'][colorScheme]));
+        await expect(blocked.locator('xpath=ancestor::mark[1]')).toHaveCSS(
+          'background-color',
+          rgb(tokens.surface['highlight-red'][colorScheme]),
+        );
+        await expect(frame.locator('[data-color="red"]', { hasText: 'blocked' })).toHaveCSS(
+          'color',
+          rgb(tokens.color['mark-red'][colorScheme]),
+        );
+        await expect(frame.locator('mark[data-highlight="red"]', { hasText: 'blocked' })).toHaveCSS(
+          'background-color',
+          rgb(tokens.surface['highlight-red'][colorScheme]),
+        );
+        if (process.env.COLAB_CAPTURE_DIR) {
+          await page.screenshot({
+            path: capturePath(`inline-marks-page-${width}-${colorScheme}.png`),
+            fullPage: true,
+          });
+          await exportPage.screenshot({
+            path: capturePath(`inline-marks-export-${width}-${colorScheme}.png`),
+            fullPage: true,
+          });
+        }
+      }
+  });
+});
+
 test('keyboard activation of a selected to-do preserves checkbox behavior', async () => {
   await withWorld(async (world) => {
     const door = await startDoor(world, await freePort());

@@ -624,6 +624,81 @@
   text-decoration: underline;
   text-underline-offset: 2px;
 }
+/* An agent's text colour and highlight (#7218): a palette name, drawn from its token in each
+   theme. A code chip keeps its own background. */
+.tmt-block-highlight {
+  border-radius: 2px;
+  color: inherit;
+}
+.tmt-block-underline {
+  text-underline-offset: 2px;
+}
+/* The same marks in a block's editor (Lexical formats). */
+.tmt-block-edit-strike {
+  text-decoration: line-through;
+}
+.tmt-block-edit-underline {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.tmt-block-edit-underline-strike {
+  text-decoration: underline line-through;
+  text-underline-offset: 2px;
+}
+.tmt-block-color[data-color='grey'] {
+  color: var(--tmt-ui-color-mark-grey);
+}
+.tmt-block-highlight[data-highlight='grey'] {
+  background: var(--tmt-ui-surface-highlight-grey);
+}
+.tmt-block-color[data-color='brown'] {
+  color: var(--tmt-ui-color-mark-brown);
+}
+.tmt-block-highlight[data-highlight='brown'] {
+  background: var(--tmt-ui-surface-highlight-brown);
+}
+.tmt-block-color[data-color='orange'] {
+  color: var(--tmt-ui-color-mark-orange);
+}
+.tmt-block-highlight[data-highlight='orange'] {
+  background: var(--tmt-ui-surface-highlight-orange);
+}
+.tmt-block-color[data-color='yellow'] {
+  color: var(--tmt-ui-color-mark-yellow);
+}
+.tmt-block-highlight[data-highlight='yellow'] {
+  background: var(--tmt-ui-surface-highlight-yellow);
+}
+.tmt-block-color[data-color='green'] {
+  color: var(--tmt-ui-color-mark-green);
+}
+.tmt-block-highlight[data-highlight='green'] {
+  background: var(--tmt-ui-surface-highlight-green);
+}
+.tmt-block-color[data-color='blue'] {
+  color: var(--tmt-ui-color-mark-blue);
+}
+.tmt-block-highlight[data-highlight='blue'] {
+  background: var(--tmt-ui-surface-highlight-blue);
+}
+.tmt-block-color[data-color='purple'] {
+  color: var(--tmt-ui-color-mark-purple);
+}
+.tmt-block-highlight[data-highlight='purple'] {
+  background: var(--tmt-ui-surface-highlight-purple);
+}
+.tmt-block-color[data-color='pink'] {
+  color: var(--tmt-ui-color-mark-pink);
+}
+.tmt-block-highlight[data-highlight='pink'] {
+  background: var(--tmt-ui-surface-highlight-pink);
+}
+.tmt-block-color[data-color='red'] {
+  color: var(--tmt-ui-color-mark-red);
+}
+.tmt-block-highlight[data-highlight='red'] {
+  background: var(--tmt-ui-surface-highlight-red);
+}
 .tmt-block-mention {
   display: inline-flex;
   gap: 4px;

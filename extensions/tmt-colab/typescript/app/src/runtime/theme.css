@@ -41,6 +41,15 @@
   --color-seat-4: var(--tmt-color-seat-4);
   --color-seat-5: var(--tmt-color-seat-5);
   --color-seat-6: var(--tmt-color-seat-6);
+  --color-mark-grey: var(--tmt-color-mark-grey);
+  --color-mark-brown: var(--tmt-color-mark-brown);
+  --color-mark-orange: var(--tmt-color-mark-orange);
+  --color-mark-yellow: var(--tmt-color-mark-yellow);
+  --color-mark-green: var(--tmt-color-mark-green);
+  --color-mark-blue: var(--tmt-color-mark-blue);
+  --color-mark-purple: var(--tmt-color-mark-purple);
+  --color-mark-pink: var(--tmt-color-mark-pink);
+  --color-mark-red: var(--tmt-color-mark-red);
   --color-scrim: var(--tmt-surface-scrim);
   --color-command: var(--tmt-surface-command);
   --color-field: var(--tmt-surface-field);
@@ -59,6 +68,15 @@
   --color-review-soft: var(--tmt-surface-review-soft);
   --color-annotation-highlight-hover: var(--tmt-surface-annotation-highlight-hover);
   --color-annotation-highlight-selected: var(--tmt-surface-annotation-highlight-selected);
+  --color-highlight-grey: var(--tmt-surface-highlight-grey);
+  --color-highlight-brown: var(--tmt-surface-highlight-brown);
+  --color-highlight-orange: var(--tmt-surface-highlight-orange);
+  --color-highlight-yellow: var(--tmt-surface-highlight-yellow);
+  --color-highlight-green: var(--tmt-surface-highlight-green);
+  --color-highlight-blue: var(--tmt-surface-highlight-blue);
+  --color-highlight-purple: var(--tmt-surface-highlight-purple);
+  --color-highlight-pink: var(--tmt-surface-highlight-pink);
+  --color-highlight-red: var(--tmt-surface-highlight-red);
   --radius-*: initial;
   --radius: 14px;
   --radius-xs: 14px;
@@ -112,6 +130,15 @@
   --tmt-color-seat-4: #e88fa9;
   --tmt-color-seat-5: #e8ac73;
   --tmt-color-seat-6: #dccf6e;
+  --tmt-color-mark-grey: #6b6862;
+  --tmt-color-mark-brown: #86593d;
+  --tmt-color-mark-orange: #9e4a15;
+  --tmt-color-mark-yellow: #8a600d;
+  --tmt-color-mark-green: #2a6f48;
+  --tmt-color-mark-blue: #2a67b0;
+  --tmt-color-mark-purple: #6a5aa8;
+  --tmt-color-mark-pink: #a8436f;
+  --tmt-color-mark-red: #b33a2a;
   --tmt-surface-scrim: #14141466;
   --tmt-surface-command: #f3f1ec;
   --tmt-surface-field: #ffffff;
@@ -130,6 +157,15 @@
   --tmt-surface-review-soft: #efecf6;
   --tmt-surface-annotation-highlight-hover: #e3e1dc;
   --tmt-surface-annotation-highlight-selected: #cfccc6;
+  --tmt-surface-highlight-grey: #ebe9e4;
+  --tmt-surface-highlight-brown: #f2e8df;
+  --tmt-surface-highlight-orange: #fae6d6;
+  --tmt-surface-highlight-yellow: #f8edc9;
+  --tmt-surface-highlight-green: #e3f0e6;
+  --tmt-surface-highlight-blue: #e2edf9;
+  --tmt-surface-highlight-purple: #ece8f6;
+  --tmt-surface-highlight-pink: #f8e4ec;
+  --tmt-surface-highlight-red: #f9e3df;
 }
 
 :root[data-theme='dark'] {
@@ -166,6 +202,15 @@
   --tmt-color-seat-4: #e88fa9;
   --tmt-color-seat-5: #e8ac73;
   --tmt-color-seat-6: #dccf6e;
+  --tmt-color-mark-grey: #a29e97;
+  --tmt-color-mark-brown: #c39a80;
+  --tmt-color-mark-orange: #e3955f;
+  --tmt-color-mark-yellow: #d9a74e;
+  --tmt-color-mark-green: #7fb894;
+  --tmt-color-mark-blue: #79a9e6;
+  --tmt-color-mark-purple: #a99bd0;
+  --tmt-color-mark-pink: #e08aae;
+  --tmt-color-mark-red: #ec8a7a;
   --tmt-surface-scrim: #000000b3;
   --tmt-surface-command: #2a2926;
   --tmt-surface-field: #23221f;
@@ -184,6 +229,15 @@
   --tmt-surface-review-soft: #1e1b26;
   --tmt-surface-annotation-highlight-hover: #262626;
   --tmt-surface-annotation-highlight-selected: #3a3a3a;
+  --tmt-surface-highlight-grey: #33312d;
+  --tmt-surface-highlight-brown: #3a2b22;
+  --tmt-surface-highlight-orange: #45301f;
+  --tmt-surface-highlight-yellow: #443818;
+  --tmt-surface-highlight-green: #203a29;
+  --tmt-surface-highlight-blue: #1d3550;
+  --tmt-surface-highlight-purple: #332c4a;
+  --tmt-surface-highlight-pink: #47263a;
+  --tmt-surface-highlight-red: #4a2420;
 }
 
 @layer base {

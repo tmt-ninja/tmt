@@ -92,7 +92,7 @@ import {
 } from './block-images.js';
 import type { Theme } from './theme.js';
 import { Button, Input } from '@tmt/browser-ui/ui';
-import { BLOCK_CELL_BYTES } from './blocks.js';
+import { BLOCK_CELL_BYTES, richType } from './blocks.js';
 import { BlockTextEditor, type TextRange } from './block-text-editor.js';
 import type { BlockTree } from './block-tree.js';
 import { text as strings } from './strings.js';
@@ -260,6 +260,8 @@ export interface StructuredPageProps {
   references?: TicketLinks;
   /** A URL pasted over a selected range of the focused block; true when the page linked it. */
   onPasteUrl?(id: string, url: string, text: string, range: TextRange): boolean;
+  /** The link popover's Apply (a URL) or Remove link (`null`) on a range of the focused block. */
+  onSetLink?(id: string, url: string | null, text: string, range: TextRange): boolean;
   /** Text or HTML pasted into the focused block; true when the page made blocks of it (#6742). */
   onPasteStructure?(
     id: string,
@@ -933,6 +935,7 @@ function Blocks({
           onTyped: rest.onDraftChange,
           onKey: undefined,
           onPasteUrl: undefined,
+          onSetLink: undefined,
           onPasteStructure: undefined,
         })}
       />
@@ -1883,6 +1886,11 @@ function Content({
       onKey={(event, value, caret, range) => onKey?.(block.id, event, value, caret, range) ?? false}
       onLink={(href) => rest.onLink?.(href, true)}
       onPasteUrl={(url, value, range) => rest.onPasteUrl?.(block.id, url, value, range) ?? false}
+      onSetLink={
+        rest.onSetLink && richType(block.type)
+          ? (url, value, range) => rest.onSetLink?.(block.id, url, value, range) ?? false
+          : undefined
+      }
       onPasteStructure={(html, plain, value, range) =>
         rest.onPasteStructure?.(block.id, html, plain, value, range) ?? false
       }

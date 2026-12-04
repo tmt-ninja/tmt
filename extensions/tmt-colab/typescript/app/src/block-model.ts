@@ -137,6 +137,8 @@ export type TableAction =
       readonly overlap?: 'both' | 'remote';
       /** The serve links the bare URLs the cell's new text writes (#7202). */
       readonly autolink?: boolean;
+      /** The serve turns the inline Markdown the cell's new text writes into marks (#7218). */
+      readonly markdown?: boolean;
     }
   | {
       readonly action: 'add-column';

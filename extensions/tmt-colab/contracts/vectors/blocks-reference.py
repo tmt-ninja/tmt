@@ -99,6 +99,16 @@ ok("marks in scalar values, sorted and merged", {
         {"from": 6, "to": 8, "mark": "block", "value": bid(9)},
     ])),
 })
+ok("strike, underline, colour and highlight, in mark order on a tie (#7218)", {
+    bid(1): block("paragraph", text=rich("old new red", [
+        {"from": 0, "to": 3, "mark": "strike"},
+        {"from": 4, "to": 7, "mark": "underline"},
+        {"from": 4, "to": 7, "mark": "highlight", "value": "yellow"},
+        {"from": 8, "to": 11, "mark": "bold"},
+        {"from": 8, "to": 11, "mark": "color", "value": "red"},
+    ])),
+})
+
 ok("a block mark naming a block on another page", {
     bid(1): block("paragraph", text=rich("see it", [
         {"from": 4, "to": 6, "mark": "block", "value": f"{bid(8)}/{bid(9)}"},
@@ -252,7 +262,13 @@ bad("marks on a question", {bid(1): block("question", text=rich("abc", [{"from":
 bad("a mark with an empty range", {bid(1): block("paragraph", text=rich("abc", [{"from": 1, "to": 1, "mark": "bold"}]))})
 bad("a mark past the end", {bid(1): block("paragraph", text=rich("abc", [{"from": 0, "to": 4, "mark": "bold"}]))})
 bad("a mark counted in UTF-16 units", {bid(1): block("paragraph", text=rich("🐈", [{"from": 0, "to": 2, "mark": "bold"}]))})
-bad("an unknown mark", {bid(1): block("paragraph", text=rich("abc", [{"from": 0, "to": 1, "mark": "underline"}]))})
+bad("an unknown mark", {bid(1): block("paragraph", text=rich("abc", [{"from": 0, "to": 1, "mark": "overline"}]))})
+bad("a colour that is a hex value", {bid(1): block("paragraph", text=rich("abc", [{"from": 0, "to": 1, "mark": "color", "value": "#ff0000"}]))})
+bad("a colour that carries CSS", {bid(1): block("paragraph", text=rich("abc", [{"from": 0, "to": 1, "mark": "color", "value": "red;background:url(x)"}]))})
+bad("a colour outside the palette", {bid(1): block("paragraph", text=rich("abc", [{"from": 0, "to": 1, "mark": "color", "value": "teal"}]))})
+bad("an upper-case palette name", {bid(1): block("paragraph", text=rich("abc", [{"from": 0, "to": 1, "mark": "highlight", "value": "Yellow"}]))})
+bad("a highlight without a value", {bid(1): block("paragraph", text=rich("abc", [{"from": 0, "to": 1, "mark": "highlight"}]))})
+bad("a strike with a value", {bid(1): block("paragraph", text=rich("abc", [{"from": 0, "to": 1, "mark": "strike", "value": "x"}]))})
 bad("a flag mark with a value", {bid(1): block("paragraph", text=rich("abc", [{"from": 0, "to": 1, "mark": "bold", "value": "x"}]))})
 bad("a link without a value", {bid(1): block("paragraph", text=rich("abc", [{"from": 0, "to": 1, "mark": "link"}]))})
 bad("a link that is a script", {bid(1): block("paragraph", text=rich("abc", [{"from": 0, "to": 1, "mark": "link", "value": "javascript:alert(1)"}]))})
@@ -365,6 +381,286 @@ link_case("code stays code", "run https://x.example", [], marks=[{"from": 4, "to
 link_case("a table cell's two lines, as a browser cell commit or the CLI writes them", "Docs\nhttps://cell.example/a)", [{"from": 5, "to": 27, "value": "https://cell.example/a"}])
 link_case("bold text is linked too", "https://x.example", [{"from": 0, "to": 17, "value": "https://x.example"}], marks=[{"from": 0, "to": 17, "mark": "bold"}])
 
+# ---- markdown ----------------------------------------------------------------------------------
+# Inline Markdown a writer turns into marks when it asks for it (#7218): the serve on an op with
+# `markdown: true` (the CLI sets it), and the browser on typed and pasted text. An independent model
+# of the rule, checked against the hand-written expectation of every case.
+MARK_ORDER = ["bold", "italic", "code", "strike", "underline", "link", "agent", "block", "color", "highlight"]
+PALETTE = ["grey", "brown", "orange", "yellow", "green", "blue", "purple", "pink", "red"]
+ESCAPABLE = set("\\*_`~[]{}()")
+LINK_SCHEMES = ("https://", "http://", "mailto:")
+
+
+def safe_link(url):
+    return (len(url.encode()) <= 2048 and any(len(url) > len(p) and url.startswith(p) for p in LINK_SCHEMES)
+            and not any(c.isspace() or ord(c) < 0x20 or 0x7F <= ord(c) < 0xA0 for c in url))
+
+
+def md_run(chars, at, end):
+    n = 0
+    while at + n < end and chars[at + n] == chars[at]:
+        n += 1
+    return n
+
+
+def md_code_close(chars, at, end):
+    if md_run(chars, at, end) != 1:
+        return None
+    j = at + 1
+    while j < end:
+        if chars[j] == "`":
+            n = md_run(chars, j, end)
+            if n == 1 and j > at + 1:
+                return j
+            j += n
+        else:
+            j += 1
+    return None
+
+
+def md_skip(chars, at, end):
+    if chars[at] == "\\" and at + 1 < end and chars[at + 1] in ESCAPABLE:
+        return at + 2
+    if chars[at] == "`":
+        close = md_code_close(chars, at, end)
+        return None if close is None else close + 1
+    return None
+
+
+def md_word(chars, at):
+    return 0 <= at < len(chars) and chars[at].isalnum()
+
+
+def md_parse(chars, at, end):
+    """Nodes as (extent_from, extent_to, removed ranges, marks [(from, to, mark, value)], children)."""
+    nodes = []
+    while at < end:
+        c = chars[at]
+        if c == "\\" and at + 1 < end and chars[at + 1] in ESCAPABLE:
+            nodes.append((at, at + 2, [(at, at + 1)], [], []))
+            at += 2
+            continue
+        if c == "`":
+            close = md_code_close(chars, at, end)
+            if close is None:
+                at += md_run(chars, at, end)
+            else:
+                nodes.append((at, close + 1, [(at, at + 1), (close, close + 1)], [(at + 1, close, "code", None)], []))
+                at = close + 1
+            continue
+        if c == "[":
+            found = None
+            j = at + 1
+            while j < end:
+                nxt = md_skip(chars, j, end)
+                if nxt is not None:
+                    j = nxt
+                    continue
+                if chars[j] == "[":
+                    break
+                if chars[j] == "]":
+                    if j > at + 1:
+                        found = j
+                    break
+                j += 1
+            tail = None
+            if found is not None and found + 1 < end and chars[found + 1] == "(":
+                depth, k = 0, found + 2
+                while k < end:
+                    if chars[k] == "(":
+                        depth += 1
+                    elif chars[k] == ")" and depth == 0:
+                        url = "".join(chars[found + 2:k])
+                        if safe_link(url):
+                            tail = (k, [("link", url)])
+                        break
+                    elif chars[k] == ")":
+                        depth -= 1
+                    elif chars[k].isspace() or ord(chars[k]) < 0x20:
+                        break
+                    k += 1
+            elif found is not None and found + 1 < end and chars[found + 1] == "{":
+                close = next((k for k in range(found + 2, end) if chars[k] == "}"), None)
+                if close is not None:
+                    marks, okay = [], True
+                    for cls in [x for x in "".join(chars[found + 2:close]).split(" ") if x]:
+                        if cls == ".underline":
+                            m = ("underline", None)
+                        elif cls.startswith(".color-") and cls[7:] in PALETTE:
+                            m = ("color", cls[7:])
+                        elif cls.startswith(".highlight-") and cls[11:] in PALETTE:
+                            m = ("highlight", cls[11:])
+                        else:
+                            okay = False
+                            break
+                        if any(seen == m[0] for seen, _ in marks):
+                            okay = False
+                            break
+                        marks.append(m)
+                    if okay and marks:
+                        tail = (close, marks)
+            if tail is None:
+                at += 1
+                continue
+            close, marks = tail
+            nodes.append((at, close + 1, [(at, at + 1), (found, close + 1)],
+                          [(at + 1, found, m, v) for m, v in marks], md_parse(chars, at + 1, found)))
+            at = close + 1
+            continue
+        if c in "*_~":
+            n = md_run(chars, at, end)
+            mark = {("*", 1): "italic", ("_", 1): "italic", ("*", 2): "bold", ("~", 2): "strike"}.get((c, n))
+            opens = at + n < end and not chars[at + n].isspace() and (c != "_" or not md_word(chars, at - 1))
+            close = None
+            if mark and opens:
+                j = at + n
+                while j < end:
+                    nxt = md_skip(chars, j, end)
+                    if nxt is not None:
+                        j = nxt
+                        continue
+                    if chars[j] != c:
+                        j += 1
+                        continue
+                    m = md_run(chars, j, end)
+                    if m == n and j > at + n and not chars[j - 1].isspace() and (c != "_" or not md_word(chars, j + m)):
+                        close = j
+                        break
+                    j += m
+            if close is None:
+                at += n
+                continue
+            nodes.append((at, close + n, [(at, at + n), (close, close + n)], [(at + n, close, mark, None)],
+                          md_parse(chars, at + n, close)))
+            at = close + n
+            continue
+        at += 1
+    return nodes
+
+
+def canonical_rich(chars, attrs):
+    runs = []
+    for mark in MARK_ORDER:
+        start = 0
+        while start < len(attrs):
+            value = attrs[start].get(mark)
+            end = start + 1
+            while end < len(attrs) and attrs[end].get(mark) == value:
+                end += 1
+            if value is not None:
+                runs.append((start, end, MARK_ORDER.index(mark), value))
+            start = end
+    runs.sort(key=lambda r: (r[0], r[1], r[2]))
+    marks = []
+    for start, end, index, value in runs:
+        mark = {"from": start, "to": end, "mark": MARK_ORDER[index]}
+        if value is not True:
+            mark["value"] = value
+        marks.append(mark)
+    return {"s": "".join(chars), "marks": marks}
+
+
+def markdown_model(s, marks=(), written=None):
+    chars = list(s)
+    written = written if written is not None else [(0, len(chars))]
+    attrs = [dict() for _ in chars]
+    for m in marks:
+        for i in range(m["from"], m["to"]):
+            attrs[i][m["mark"]] = m.get("value", True)
+    nodes, start = [], 0
+    for at in range(len(chars) + 1):
+        if at == len(chars) or chars[at] == "\n":
+            nodes += md_parse(chars, start, at)
+            start = at + 1
+    removed, added = set(), []
+
+    def emit(node):
+        _, _, cut, ms, children = node
+        for a, b in cut:
+            removed.update(range(a, b))
+        added.extend(ms)
+        for child in children:
+            emit(child)
+
+    for node in nodes:
+        a, b = node[0], node[1]
+        touched = any(x < y and a < y and b > x for x, y in written)
+        if touched and not any("code" in attrs[i] for i in range(a, b)):
+            emit(node)
+    for a, b, mark, value in added:
+        for i in range(a, b):
+            if i not in removed:
+                attrs[i][mark] = True if value is None else value
+    kept = [i for i in range(len(chars)) if i not in removed]
+    return canonical_rich([chars[i] for i in kept], [attrs[i] for i in kept])
+
+
+markdown = []
+
+
+def md_case(name, s, expect_s, expect_marks, marks=None, written=None):
+    case = {"name": name, "text": s}
+    if marks:
+        case["marks"] = marks
+    if written is not None:
+        case["written"] = [list(span) for span in written]
+    case["expect"] = {"s": expect_s, "marks": expect_marks}
+    got = markdown_model(s, marks or (), written)
+    assert got == case["expect"], (name, got)
+    markdown.append(case)
+
+
+def m(a, b, mark, value=None):
+    out = {"from": a, "to": b, "mark": mark}
+    if value is not None:
+        out["value"] = value
+    return out
+
+
+md_case("bold", "a **b** c", "a b c", [m(2, 3, "bold")])
+md_case("italic with asterisks", "an *it* word", "an it word", [m(3, 5, "italic")])
+md_case("italic with underscores", "an _it_ word", "an it word", [m(3, 5, "italic")])
+md_case("strike", "~~old~~ new", "old new", [m(0, 3, "strike")])
+md_case("code", "run `tmt colab serve` now", "run tmt colab serve now", [m(4, 19, "code")])
+md_case("code content stays literal", "`a **b** c`", "a **b** c", [m(0, 9, "code")])
+md_case("a link", "see [docs](https://example.com/d) now", "see docs now", [m(4, 8, "link", "https://example.com/d")])
+md_case("a link with balanced parentheses", "[w](https://en.wikipedia.org/wiki/Foo_(bar))", "w", [m(0, 1, "link", "https://en.wikipedia.org/wiki/Foo_(bar)")])
+md_case("a mailto link", "[mail](mailto:a@b.example)", "mail", [m(0, 4, "link", "mailto:a@b.example")])
+md_case("a script link stays literal", "[x](javascript:alert(1))", "[x](javascript:alert(1))", [])
+md_case("a relative link stays literal", "[x](/docs)", "[x](/docs)", [])
+md_case("a link with a space stays literal", "[x](https://a.example/a b)", "[x](https://a.example/a b)", [])
+md_case("an underline span", "[new]{.underline} settings", "new settings", [m(0, 3, "underline")])
+md_case("a colour span", "[offline]{.color-red} agents", "offline agents", [m(0, 7, "color", "red")])
+md_case("a highlight span", "[update first]{.highlight-yellow}", "update first", [m(0, 12, "highlight", "yellow")])
+md_case("one span with three classes", "[x]{.underline .color-blue .highlight-pink}", "x", [m(0, 1, "underline"), m(0, 1, "color", "blue"), m(0, 1, "highlight", "pink")])
+md_case("a colour outside the palette stays literal", "[x]{.color-teal}", "[x]{.color-teal}", [])
+md_case("two colours in one span stay literal", "[x]{.color-red .color-blue}", "[x]{.color-red .color-blue}", [])
+md_case("a class without its dot stays literal", "[x]{underline}", "[x]{underline}", [])
+md_case("bold around italic", "**a *b* c**", "a b c", [m(0, 5, "bold"), m(2, 3, "italic")])
+md_case("italic around bold", "*a **b** c*", "a b c", [m(0, 5, "italic"), m(2, 3, "bold")])
+md_case("bold link text", "[**docs**](https://x.example)", "docs", [m(0, 4, "bold"), m(0, 4, "link", "https://x.example")])
+md_case("an underscore inside a word link text", "[my_doc](https://x.example)", "my_doc", [m(0, 6, "link", "https://x.example")])
+md_case("snake_case stays literal", "use snake_case_name here", "use snake_case_name here", [])
+md_case("__init__ stays literal", "call __init__ first", "call __init__ first", [])
+md_case("an opener before a space stays literal", "a * b * c", "a * b * c", [])
+md_case("a closer after a space stays literal", "*a *", "*a *", [])
+md_case("a run of three stays literal", "***x***", "***x***", [])
+md_case("four asterisks stay literal", "****", "****", [])
+md_case("one tilde stays literal", "~a~", "~a~", [])
+md_case("two backticks stay literal", "``a``", "``a``", [])
+md_case("escapes keep their character", "2 \\* 3 \\* 4", "2 * 3 * 4", [])
+md_case("an escaped asterisk inside bold", "**a\\*b**", "a*b", [m(0, 3, "bold")])
+md_case("nothing crosses a line feed", "**a\nb**", "**a\nb**", [])
+md_case("each line converts on its own", "**a**\n*b*", "a\nb", [m(0, 1, "bold"), m(2, 3, "italic")])
+md_case("offsets count scalar values", "🐈 **貓**", "🐈 貓", [m(2, 3, "bold")])
+md_case("only what touches a written span converts", "*old* and **new**", "*old* and new", [m(10, 13, "bold")], written=[(10, 17)])
+md_case("delimiters written around kept text convert", "very **important**", "very important", [m(5, 14, "bold")], written=[(5, 7), (16, 18)])
+md_case("literal text an op did not write stays", "a*b*c and x", "a*b*c and x", [], written=[(10, 11)])
+md_case("a typed closer converts", "an *it*", "an it", [m(3, 5, "italic")], written=[(6, 7)])
+md_case("code-marked text stays as it is", "run **x**", "run **x**", [m(4, 9, "code")], marks=[m(4, 9, "code")])
+md_case("existing marks move with the text", "**a** b", "a b", [m(0, 1, "bold"), m(2, 3, "italic")], marks=[m(6, 7, "italic")])
+md_case("a link URL may hold an asterisk", "[a](https://x.example/*)", "a", [m(0, 1, "link", "https://x.example/*")])
+
 doc = {
     "format": "tmt-colab-blocks",
     "version": 1,
@@ -373,6 +669,8 @@ doc = {
     "invalid": invalid,
     "autolinkDescription": "Bare URLs that become `link` marks when a writer asks for autolinking (#7202): a token of non-space, non-control characters that starts with `https://` or `http://` (lower-case), after any opening `(`, `[`, `<` or quote, with trailing `.,;:!?*>` and quotes, and a `)` or `]` without its opener in the URL, left out. It must hold something after the scheme, pass the link mark's 2048-byte rule, and not overlap a `link` or `code` mark. `mailto:` is not autolinked. Offsets count scalar values. `links` are the marks the writer adds.",
     "autolink": autolink,
+    "markdownDescription": "Inline Markdown that becomes marks when a writer asks for it (#7218): `**bold**`, `*italic*`, `_italic_`, `~~strike~~`, `` `code` `` (literal content), `[text](url)` when the URL passes the link rule, and the Pandoc span `[text]{.underline .color-<name> .highlight-<name>}` (palette names, each kind once). A delimiter run counts only at its exact length (1 for `*`, `_` and a backtick, 2 for `**` and `~~`) and a closer matches its opener's run; an opener is followed by a non-space and a closer is preceded by one; `_` never opens or closes inside a word; nothing crosses a line feed; a backslash before one of ``\\ * _ ` ~ [ ] { } ( )`` keeps it literal. Only a construct with a character in a `written` span (default: the whole text) converts, and none under a `code` mark. Offsets count scalar values. `expect` is the canonical text after the conversion.",
+    "markdown": markdown,
 }
 text = json.dumps(doc, ensure_ascii=False, indent=2) + "\n"
 

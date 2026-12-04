@@ -573,6 +573,44 @@ describe('paste (#6742)', () => {
       'blocks',
     );
   });
+  it('turns pasted inline Markdown and HTML strike, underline and highlight into marks (#7218)', () => {
+    const mark = (from: number, to: number, name: string, value?: string) => ({
+      from,
+      to,
+      mark: name,
+      ...(value && { value }),
+    });
+    // Plain text: its inline Markdown, spans included, and its bare URL after it.
+    expect(
+      pasted('paragraph', '', 'Ship **Fri**, ~~old~~ [now]{.highlight-yellow} https://a.example'),
+    ).toEqual({
+      blocks: [
+        {
+          type: 'paragraph',
+          text: 'Ship Fri, old now https://a.example',
+          marks: [
+            mark(5, 8, 'bold'),
+            mark(10, 13, 'strike'),
+            mark(14, 17, 'highlight', 'yellow'),
+            mark(18, 35, 'link', 'https://a.example'),
+          ],
+        },
+      ],
+    });
+    // A pasted list converts its items once: an escaped delimiter stays literal (review on #7225).
+    expect(pasted('paragraph', '', String.raw`- \*\*literal\*\*` + '\n- **b**')).toEqual({
+      blocks: [
+        { type: 'list', text: '**literal**', marks: [], props: { style: 'bullet' } },
+        { type: 'list', text: 'b', marks: [mark(0, 1, 'bold')], props: { style: 'bullet' } },
+      ],
+    });
+    // An escape alone changes the text; code takes it as typed.
+    expect(pasted('paragraph', '', String.raw`\*not italic\*`)).toEqual({
+      blocks: [{ type: 'paragraph', text: '*not italic*', marks: [] }],
+    });
+    expect(pasted('paragraph', '', 'no markdown here')).toBeUndefined();
+    expect(pasted('code', '', '**a**')).toBeUndefined();
+  });
   it('links the bare URLs it pastes, except in code and in text already linked (#7202)', () => {
     const link = (from: number, to: number, value: string) => ({ from, to, mark: 'link', value });
     // A lone URL at the caret, and one in a line of text.

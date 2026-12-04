@@ -199,6 +199,7 @@ describe('a focused table cell (#6005)', () => {
       base: 'open',
       overlap: 'both',
       autolink: true,
+      markdown: true,
     });
     // Nothing more goes while that op is on its way.
     cell.typed('opened!');

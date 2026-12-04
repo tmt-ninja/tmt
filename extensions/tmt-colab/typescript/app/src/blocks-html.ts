@@ -7,7 +7,33 @@
 type Json = Record<string, unknown>;
 type Entry = [id: string, block: Json];
 
-const MARKS = ['link', 'bold', 'italic', 'code', 'agent', 'block'] as const;
+/** The order marks nest in, outermost first. A colour sits inside a link so the link does not
+ * repaint it; a highlight is outermost so its background is one piece. */
+const MARKS = [
+  'highlight',
+  'link',
+  'color',
+  'bold',
+  'italic',
+  'strike',
+  'underline',
+  'code',
+  'agent',
+  'block',
+] as const;
+/** Each mark's tags; `value` is escaped. A colour is a palette name, never a colour (#7218). */
+const TAGS: Readonly<Record<(typeof MARKS)[number], (value: string) => [string, string]>> = {
+  highlight: (value) => [`<mark data-highlight="${value}">`, '</mark>'],
+  link: (value) => [`<a href="${value}">`, '</a>'],
+  color: (value) => [`<span data-color="${value}">`, '</span>'],
+  bold: () => ['<strong>', '</strong>'],
+  italic: () => ['<em>', '</em>'],
+  strike: () => ['<s>', '</s>'],
+  underline: () => ['<u>', '</u>'],
+  code: () => ['<code>', '</code>'],
+  agent: (value) => [`<span data-agent="${value}">`, '</span>'],
+  block: (value) => blockSpan(value),
+};
 
 /** A block mark's span: a block on this page by its ID, or on another page with its page (#6208).
  * `value` is already escaped, and the validator admitted it. */
@@ -73,19 +99,7 @@ function rich(value: unknown): string {
     for (const name of MARKS) {
       const mark = covering(name);
       if (!mark) continue;
-      const value = escape(str(mark.value) ?? '');
-      const [start, end] =
-        name === 'link'
-          ? [`<a href="${value}">`, '</a>']
-          : name === 'bold'
-            ? ['<strong>', '</strong>']
-            : name === 'italic'
-              ? ['<em>', '</em>']
-              : name === 'code'
-                ? ['<code>', '</code>']
-                : name === 'agent'
-                  ? [`<span data-agent="${value}">`, '</span>']
-                  : blockSpan(value);
+      const [start, end] = TAGS[name](escape(str(mark.value) ?? ''));
       open += start;
       close = end + close;
     }

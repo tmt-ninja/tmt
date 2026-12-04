@@ -1,5 +1,5 @@
 import { markOps, marksThrough, typedMarks } from './block-marks.js';
-import { RETYPE_TYPES } from './blocks.js';
+import { isFlag, RETYPE_TYPES } from './blocks.js';
 import {
   type BlockOp,
   type BlockRecord,
@@ -382,7 +382,7 @@ export function inverseOps(before: BlockTree, ops: readonly BlockOp[]): BlockOp[
               return [];
             // The mark cleared on the range, then set back where it was.
             const { from, to, mark } = op.format;
-            const valued = mark === 'link' || mark === 'agent' || mark === 'block';
+            const valued = !isFlag(mark);
             return [
               { op: 'text', id: op.id, format: { from, to, mark, value: valued ? null : false } },
               ...(before.get(op.id)?.marks ?? [])

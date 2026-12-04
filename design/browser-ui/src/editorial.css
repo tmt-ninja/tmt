@@ -96,6 +96,65 @@
     background: none;
     font-size: inherit;
   }
+  /* A text colour and highlight as a page of blocks exports them (#7218): a palette name drawn from
+     its token in each theme, never a value of the page's own. */
+  & mark {
+    color: inherit;
+  }
+  & [data-color='grey'] {
+    color: var(--tmt-ui-color-mark-grey);
+  }
+  & [data-color='brown'] {
+    color: var(--tmt-ui-color-mark-brown);
+  }
+  & [data-color='orange'] {
+    color: var(--tmt-ui-color-mark-orange);
+  }
+  & [data-color='yellow'] {
+    color: var(--tmt-ui-color-mark-yellow);
+  }
+  & [data-color='green'] {
+    color: var(--tmt-ui-color-mark-green);
+  }
+  & [data-color='blue'] {
+    color: var(--tmt-ui-color-mark-blue);
+  }
+  & [data-color='purple'] {
+    color: var(--tmt-ui-color-mark-purple);
+  }
+  & [data-color='pink'] {
+    color: var(--tmt-ui-color-mark-pink);
+  }
+  & [data-color='red'] {
+    color: var(--tmt-ui-color-mark-red);
+  }
+  & mark[data-highlight='grey'] {
+    background: var(--tmt-ui-surface-highlight-grey);
+  }
+  & mark[data-highlight='brown'] {
+    background: var(--tmt-ui-surface-highlight-brown);
+  }
+  & mark[data-highlight='orange'] {
+    background: var(--tmt-ui-surface-highlight-orange);
+  }
+  & mark[data-highlight='yellow'] {
+    background: var(--tmt-ui-surface-highlight-yellow);
+  }
+  & mark[data-highlight='green'] {
+    background: var(--tmt-ui-surface-highlight-green);
+  }
+  & mark[data-highlight='blue'] {
+    background: var(--tmt-ui-surface-highlight-blue);
+  }
+  & mark[data-highlight='purple'] {
+    background: var(--tmt-ui-surface-highlight-purple);
+  }
+  & mark[data-highlight='pink'] {
+    background: var(--tmt-ui-surface-highlight-pink);
+  }
+  & mark[data-highlight='red'] {
+    background: var(--tmt-ui-surface-highlight-red);
+  }
   /* Under the compact width a table scrolls inside its own box with readable columns (#5821), so a
      phone pans the table, never the page. */
   @media (max-width: __compact-max-width__) {
