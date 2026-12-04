@@ -223,6 +223,11 @@ func channelExternalTargetBinding(ctx context.Context, root home.Root, store por
 ) (string, *output.Failure) {
 	runner := process.Runner{}
 	resolved, err := approvals.ResolveTarget(ctx, runner, name, core.TargetText(target))
+	if errors.Is(err, host.ErrDriverUnavailable) {
+		// The recorded syntax outlives a drifted executable; native
+		// resolve_servers then gets HostError::Unavailable (host.rs:422).
+		return "", bindingFailure("RECONCILIATION_FAILED", "Host driver "+name+" is not installed.", 1)
+	}
 	if err != nil {
 		return "", externalEndpointFailure(err, nil)
 	}

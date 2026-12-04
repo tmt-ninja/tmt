@@ -186,6 +186,19 @@ esac
 		for _, target := range []string{"fx1", "fx2", "fx9", "fx3", "fx4"} {
 			lines = append(lines, target+": "+run("channel", "inspect", target, "--json"))
 		}
+		// The approved executable drifts (a private fixture rewrite): its
+		// recorded syntax still names targets, but the driver is not run.
+		drifted, err := os.ReadFile(driver)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(driver, append(drifted, []byte("# drifted\n")...), 0700); err != nil {
+			t.Fatal(err)
+		}
+		lines = append(lines, "drift name: "+run("channel", "inspect", "Worker", "--json"), "drift fx1: "+run("channel", "inspect", "fx1", "--json"))
+		if err := os.WriteFile(driver, drifted, 0700); err != nil {
+			t.Fatal(err)
+		}
 		results[tc.flavor] = strings.Join(lines, "\n")
 		t.Logf("%s\n%s", tc.flavor, results[tc.flavor])
 	}
@@ -201,6 +214,8 @@ esac
 		!strings.Contains(got, `temp: status=3 {"error":{"code":"NAME_NOT_FOUND","message":"Identity 'Temp' was not found."`) ||
 		!strings.Contains(got, `moved: status=3 {"error":{"code":"NAME_NOT_FOUND","message":"Identity 'Moved' is not active."`) ||
 		!strings.Contains(got, "rows: temp retired=1 bindings=0; moved retired=0 bindings=0; worker bindings=1") ||
+		!strings.Contains(got, "drift name: status=1 {\"error\":{\"code\":\"RECONCILIATION_FAILED\",\"message\":\"Host driver 'fixture' is unavailable or not approved.") ||
+		!strings.Contains(got, `drift fx1: status=1 {"error":{"code":"RECONCILIATION_FAILED","message":"Host driver fixture is not installed."}}`) ||
 		!strings.Contains(got, `fx4: status=1 {"error":{"code":"RECONCILIATION_FAILED","message":"Host driver fixture: fixture resolve failed"}}`) {
 		t.Fatalf("Go channel inspect of an external member:\n%s", got)
 	}
