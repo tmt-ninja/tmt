@@ -3,6 +3,7 @@
 package cli
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -75,15 +76,58 @@ func isDirectory(path string) bool {
 }
 
 // awaitPrivatePiSession waits for the Pi hook to admit the provider session.
-func awaitPrivatePiSession(t *testing.T, ctx context.Context, store *storage.Storage) bindingEntry {
+// Its one-shot session_start hook drops failures, so a timeout logs what
+// separates a hook that never ran from one that ran and admitted nothing.
+func awaitPrivatePiSession(t *testing.T, ctx context.Context, store *storage.Storage, root home.Root, world string,
+	supervisor *exec.Cmd, diagnostic *bytes.Buffer,
+) bindingEntry {
 	t.Helper()
 	var entry bindingEntry
+	admitted := false
+	defer func() {
+		if !admitted {
+			logPiSessionTimeout(t, ctx, store, root, world, supervisor, diagnostic)
+		}
+	}()
 	waitForPrivateFake(t, ctx, func() (bool, error) {
 		entry = readPrivatePTYEntry(t, ctx, store)
 		return entry.binding != nil && entry.binding.Session.ProviderSessionID != nil &&
 			entry.binding.Session.RuntimeState == "running", nil
 	})
+	admitted = true
 	return entry
+}
+
+// logPiSessionTimeout runs only after the wait failed. It never fails the test
+// itself and logs no environment values.
+func logPiSessionTimeout(t *testing.T, ctx context.Context, store *storage.Storage, root home.Root, world string,
+	supervisor *exec.Cmd, diagnostic *bytes.Buffer,
+) {
+	t.Helper()
+	var entry bindingEntry
+	err := store.Read(ctx, func(tx ports.StoreTx) error {
+		var err error
+		entry, err = readBindingEntry(tx, "Member", core.HostTargets{})
+		return err
+	})
+	switch {
+	case err != nil:
+		t.Logf("Pi session timeout: binding read: %v", err)
+	case entry.binding == nil:
+		t.Log("Pi session timeout: no binding")
+	default:
+		session := entry.binding.Session
+		t.Logf("Pi session timeout: binding %s runtime_state=%q runtime=%+v launch_owner=%+v provider_session_set=%t",
+			entry.binding.ID, session.RuntimeState, session.Runtime, session.LaunchOwner, session.ProviderSessionID != nil)
+		_, socketErr := os.Stat(filepath.Join(root.Dir, "channels", "pi", string(entry.binding.ID)+".sock"))
+		t.Logf("Pi session timeout: channel socket present=%t (%v)", socketErr == nil, socketErr)
+	}
+	_, readyErr := os.Stat(filepath.Join(world, "ready"))
+	t.Logf("Pi session timeout: fake emitted session_start (ready marker)=%t", readyErr == nil)
+	// Stop the supervisor before reading the stderr its copier writes.
+	_ = supervisor.Process.Kill()
+	_ = supervisor.Wait()
+	t.Logf("Pi session timeout: supervisor stderr:\n%s", diagnostic)
 }
 
 // CLI-02: native deliver_released reserves the enrolled Pi binding's receipt
