@@ -19,13 +19,20 @@ import (
 
 func main() {
 	target := os.Getenv("TMT_GO_FAKE_NODE_TARGET")
-	if !filepath.IsAbs(target) || len(os.Args) < 2 || filepath.Base(os.Args[1]) != "codex.js" {
+	// The kernel passes the script as invoked, so a bin/codex symlink arrives
+	// unresolved; Node.js follows it to the package's codex.js.
+	if len(os.Args) < 2 {
+		fmt.Fprintln(os.Stderr, "fake node requires a script")
+		os.Exit(1)
+	}
+	script, err := filepath.EvalSymlinks(os.Args[1])
+	if !filepath.IsAbs(target) || err != nil || filepath.Base(script) != "codex.js" {
 		fmt.Fprintln(os.Stderr, "fake node requires a private codex.js script and an explicit target")
 		os.Exit(1)
 	}
 	child := exec.Command(target, os.Args[2:]...)
 	child.Stdin, child.Stdout, child.Stderr = os.Stdin, os.Stdout, os.Stderr
-	err := child.Run()
+	err = child.Run()
 	var exit *exec.ExitError
 	switch {
 	case err == nil:
