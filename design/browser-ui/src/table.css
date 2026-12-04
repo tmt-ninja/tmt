@@ -15,9 +15,12 @@
   vertical-align: top;
   overflow-wrap: anywhere;
 }
+/* A heading breaks only between words (#7235): with `anywhere` a narrow table could squeeze its
+   column below the longest word, so the column keeps that width and the table scrolls instead. */
 .tmt-ui-table thead th {
   color: var(--tmt-ui-color-secondary);
   font-weight: 600;
+  overflow-wrap: normal;
 }
 /* Numbers: the columns after the first are right-aligned, tabular and monospaced. */
 .tmt-ui-table[data-numeric] {

@@ -414,8 +414,11 @@
 .tmt-block-todo[data-overdue] .tmt-block-todo-due {
   color: var(--tmt-ui-color-blocked);
 }
+/* The table scrolls inside its own box; positioned, it also holds a cell's visually hidden label,
+   which would otherwise widen the page when the table is wider than its box (#7235). */
 .tmt-block-table {
   container: tmt-block-table / inline-size;
+  position: relative;
   max-height: 480px;
   overflow: auto;
 }
