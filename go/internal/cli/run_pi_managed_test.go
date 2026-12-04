@@ -518,51 +518,51 @@ func seedConfiguredPerson(root home.Root, _ []string) {
 // writers own, without wall times, PIDs or random IDs.
 func piPromptSnapshot(t *testing.T, ctx context.Context, root home.Root) string {
 	t.Helper()
-	db, err := sql.Open("sqlite", piSnapshotDSN(root))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
-	var driverState sql.NullString
-	if err := db.QueryRowContext(ctx, `SELECT p.driver_state FROM identity_session_preferences p
+	return piSnapshotRead(t, ctx, root, func(db *sql.DB) (string, error) {
+		var driverState sql.NullString
+		if err := db.QueryRowContext(ctx, `SELECT p.driver_state FROM identity_session_preferences p
 		JOIN identities i ON i.id=p.identity_id WHERE i.name='Member'`).Scan(&driverState); err != nil && err != sql.ErrNoRows {
-		t.Fatal(err)
-	}
-	var state struct {
-		Model    string `json:"model"`
-		Activity struct {
-			State string `json:"state"`
-		} `json:"activity"`
-		Observed struct {
-			Model string `json:"model"`
-		} `json:"observed"`
-	}
-	if driverState.Valid {
-		_ = json.Unmarshal([]byte(driverState.String), &state)
-	}
-	var batches, open int
-	var kept sql.NullString
-	if err := db.QueryRowContext(ctx, `SELECT COUNT(*), COUNT(*) FILTER (WHERE b.closed_ms IS NULL),
+			return "", err
+		}
+		var state struct {
+			Model    string `json:"model"`
+			Activity struct {
+				State string `json:"state"`
+			} `json:"activity"`
+			Observed struct {
+				Model string `json:"model"`
+			} `json:"observed"`
+		}
+		if driverState.Valid {
+			_ = json.Unmarshal([]byte(driverState.String), &state)
+		}
+		var batches, open int
+		var kept sql.NullString
+		if err := db.QueryRowContext(ctx, `SELECT COUNT(*), COUNT(*) FILTER (WHERE b.closed_ms IS NULL),
 		(SELECT k.name FROM capture_batches c JOIN identities k ON k.id=c.kept_owner_identity_id WHERE c.closed_ms IS NULL)
 		FROM capture_batches b`).Scan(&batches, &open, &kept); err != nil {
-		t.Fatal(err)
-	}
-	rows, err := db.QueryContext(ctx, `SELECT kind, COUNT(*) FROM capture_entries GROUP BY kind ORDER BY kind`)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer rows.Close()
-	var entries []string
-	for rows.Next() {
-		var kind string
-		var count int
-		if err := rows.Scan(&kind, &count); err != nil {
-			t.Fatal(err)
+			return "", err
 		}
-		entries = append(entries, fmt.Sprintf("%s:%d", kind, count))
-	}
-	return fmt.Sprintf("state=%s model=%s observed=%s batches=%d open=%d kept=%s entries=%v",
-		state.Activity.State, state.Model, state.Observed.Model, batches, open, kept.String, entries)
+		rows, err := db.QueryContext(ctx, `SELECT kind, COUNT(*) FROM capture_entries GROUP BY kind ORDER BY kind`)
+		if err != nil {
+			return "", err
+		}
+		defer rows.Close()
+		var entries []string
+		for rows.Next() {
+			var kind string
+			var count int
+			if err := rows.Scan(&kind, &count); err != nil {
+				return "", err
+			}
+			entries = append(entries, fmt.Sprintf("%s:%d", kind, count))
+		}
+		if err := rows.Err(); err != nil {
+			return "", err
+		}
+		return fmt.Sprintf("state=%s model=%s observed=%s batches=%d open=%d kept=%s entries=%v",
+			state.Activity.State, state.Model, state.Observed.Model, batches, open, kept.String, entries), nil
+	})
 }
 
 // GO1-49: native hook_queue/capture.rs prepare and ingest_hook_capture on
@@ -637,34 +637,63 @@ func TestIndependentPiFinalCaptureMatchesNative(t *testing.T) {
 // or random IDs.
 func piFinalSnapshot(t *testing.T, ctx context.Context, root home.Root) string {
 	t.Helper()
-	db, err := sql.Open("sqlite", piSnapshotDSN(root))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
-	var parts []string
-	collect := func(query string) {
-		rows, err := db.QueryContext(ctx, query)
+	return piSnapshotRead(t, ctx, root, func(db *sql.DB) (string, error) {
+		var parts []string
+		collect := func(query string) error {
+			rows, err := db.QueryContext(ctx, query)
+			if err != nil {
+				return err
+			}
+			defer rows.Close()
+			for rows.Next() {
+				var line string
+				if err := rows.Scan(&line); err != nil {
+					return err
+				}
+				parts = append(parts, line)
+			}
+			return rows.Err()
+		}
+		if err := collect(`SELECT 'entry ' || kind || ' ' || source || ' ' || delivery || ' ' || COALESCE(failure,'-') FROM capture_entries ORDER BY sequence`); err != nil {
+			return "", err
+		}
+		if err := collect(`SELECT 'final ' || CASE WHEN length(r.text) > 64 THEN 'len' || length(r.text) ELSE quote(r.text) END || ' provider=' || r.provider || ' truncated=' || r.truncated ||
+		' bytes=' || r.original_bytes || ' session=' || COALESCE(r.session_id,'-') || ' kept=' || COALESCE(k.name,'-')
+		FROM recent_responses r LEFT JOIN identities k ON k.id=r.kept_owner_identity_id ORDER BY r.sequence`); err != nil {
+			return "", err
+		}
+		return strings.Join(parts, "; "), nil
+	})
+}
+
+// piSnapshotRead runs one whole snapshot read and repeats it, bounded, while
+// SQLite reports contention (storage.IsBusy). busy_timeout covers a commit
+// in flight, but a read-only connection gets SQLITE_BUSY without the busy
+// handler while a writer recovers or resets the WAL (run 47432967364 failed
+// in 1.7 s with a 5 s timeout set). Any other error, or contention past the
+// 5 s bound, fails the test.
+func piSnapshotRead(t *testing.T, ctx context.Context, root home.Root, read func(*sql.DB) (string, error)) string {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		db, err := sql.Open("sqlite", piSnapshotDSN(root))
 		if err != nil {
 			t.Fatal(err)
 		}
-		defer rows.Close()
-		for rows.Next() {
-			var line string
-			if err := rows.Scan(&line); err != nil {
+		snapshot, err := read(db)
+		db.Close()
+		if err == nil || !storage.IsBusy(err) || time.Now().After(deadline) {
+			if err != nil {
 				t.Fatal(err)
 			}
-			parts = append(parts, line)
+			return snapshot
 		}
-		if err := rows.Err(); err != nil {
-			t.Fatal(err)
+		select {
+		case <-ctx.Done():
+			t.Fatal(ctx.Err())
+		case <-time.After(25 * time.Millisecond):
 		}
 	}
-	collect(`SELECT 'entry ' || kind || ' ' || source || ' ' || delivery || ' ' || COALESCE(failure,'-') FROM capture_entries ORDER BY sequence`)
-	collect(`SELECT 'final ' || CASE WHEN length(r.text) > 64 THEN 'len' || length(r.text) ELSE quote(r.text) END || ' provider=' || r.provider || ' truncated=' || r.truncated ||
-		' bytes=' || r.original_bytes || ' session=' || COALESCE(r.session_id,'-') || ' kept=' || COALESCE(k.name,'-')
-		FROM recent_responses r LEFT JOIN identities k ON k.id=r.kept_owner_identity_id ORDER BY r.sequence`)
-	return strings.Join(parts, "; ")
 }
 
 // piSnapshotDSN reads like the product's read-only inspection: mode=ro with
