@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"strconv"
 	"strings"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/install"
@@ -61,14 +60,24 @@ func (app application) runNativeHandoff(ctx context.Context, inv invocation, std
 	if !inv.has("handoff-version") {
 		return runNativeOfflineInstall(ctx, inv, stdout, stderr)
 	}
-	if inv.options["handoff-version"] != strconv.Itoa(install.NativeHandoffVersion) {
+	protocol := install.NativeHandoffVersion
+	installer := install.InstallNativeHandoff
+	switch inv.options["handoff-version"] {
+	case "3":
+	case "1":
+		protocol = 1
+		installer = legacyNativeHandoffInstaller
+	default:
+		installer = nil
+	}
+	if installer == nil {
 		return publish(stdout, stderr, bindingFailure("USAGE_ERROR", "Unsupported native installer handoff.", 1), inv.json)
 	}
 	if !inv.json {
 		return publish(stdout, stderr, bindingFailure("NATIVE_INSTALL_FAILED", "Installer handoff requires --json.", 1), false)
 	}
 	if inv.has("probe") {
-		return writeNativeHandoffJSON(stdout, stderr, map[string]int{"protocol": install.NativeHandoffVersion}, 0)
+		return writeNativeHandoffJSON(stdout, stderr, map[string]int{"protocol": protocol}, 0)
 	}
 	if app.stdin == nil {
 		return publish(stdout, stderr, bindingFailure("NATIVE_INSTALL_FAILED", "Could not read installer handoff input.", 1), true)
@@ -82,9 +91,9 @@ func (app application) runNativeHandoff(ctx context.Context, inv invocation, std
 	}
 	ctx, stop := interrupt.NotifyTermination(ctx)
 	defer stop()
-	installation, err := install.InstallNativeHandoff(ctx, input)
+	installation, err := installer(ctx, input)
 	status := 0
-	result := nativeHandoffResult{Protocol: install.NativeHandoffVersion, Installation: installation}
+	result := nativeHandoffResult{Protocol: protocol, Installation: installation}
 	if err != nil {
 		message := err.Error()
 		result.Error = &message

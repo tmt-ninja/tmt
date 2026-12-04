@@ -658,6 +658,31 @@ func TestTrialWorkerDeclinesFormerNameAndAcceptsNativeLink(t *testing.T) {
 	}
 }
 
+func TestLegacyNativeHandoffProbe(t *testing.T) {
+	for _, version := range []string{"1", "2", "3", "4"} {
+		t.Run(version, func(t *testing.T) {
+			var stdout, stderr bytes.Buffer
+			args := []string{"__native-install", "--handoff-version", version, "--probe", "--json"}
+			status := (application{}).run(t.Context(), args, &stdout, &stderr)
+			switch {
+			case flavor.Trial:
+				if status != 1 || !strings.Contains(stdout.String(), "NATIVE_INSTALL_TRIAL_REFUSED") || stderr.Len() != 0 {
+					t.Fatalf("trial probe exit=%d stdout=%q stderr=%q", status, stdout.String(), stderr.String())
+				}
+			case flavor.NativeCompatible && (version == "1" || version == "3"):
+				want := "{\"protocol\":" + version + "}\n"
+				if status != 0 || stdout.String() != want || stderr.Len() != 0 {
+					t.Fatalf("probe exit=%d stdout=%q stderr=%q, want %q", status, stdout.String(), stderr.String(), want)
+				}
+			default:
+				if status != 1 || !strings.Contains(stdout.String(), "USAGE_ERROR") || stderr.Len() != 0 {
+					t.Fatalf("unsupported probe exit=%d stdout=%q stderr=%q", status, stdout.String(), stderr.String())
+				}
+			}
+		})
+	}
+}
+
 func TestNativeSchemaExport(t *testing.T) {
 	source := strings.Repeat("a", 40)
 	args := []string{"__native-schema", "--source-sha", source, "--json"}

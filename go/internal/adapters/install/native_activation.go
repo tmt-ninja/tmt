@@ -67,7 +67,7 @@ func activateNativeRelease(ctx context.Context, current NativeInstallation, sele
 	if next == current.State() {
 		return unchanged, confirmNativeCurrent(current)
 	}
-	return publishNativeRelease(ctx, current, next, evidence, files, observe)
+	return publishNativeRelease(ctx, current, next, evidence, files, observe, false)
 }
 
 func equalNativePayload(receipt nativeInstallReceipt, files map[string][]byte) bool {
@@ -94,8 +94,16 @@ func confirmNativeReceipt(before, observed NativeInstallation) error {
 	return nil
 }
 
-func publishNativeRelease(ctx context.Context, current NativeInstallation, next release.NativeInstalledVersion, evidence release.NativeReleaseEvidence, files map[string][]byte, observe func(release.NativeProgress)) (_ NativeActivation, err error) {
-	if err := confirmNativeCurrent(current); err != nil {
+func publishNativeRelease(ctx context.Context, current NativeInstallation, next release.NativeInstalledVersion, evidence release.NativeReleaseEvidence,
+	files map[string][]byte, observe func(release.NativeProgress), legacyCaller bool,
+) (_ NativeActivation, err error) {
+	confirm := func() error { return confirmNativeCurrent(current) }
+	var finalize func() error
+	if legacyCaller {
+		confirm = current.ConfirmActive
+		finalize = func() error { return finalizeNativeMove(current.receipt.Prefix) }
+	}
+	if err := confirm(); err != nil {
 		return NativeActivation{}, err
 	}
 	root, err := os.OpenRoot(current.root)
@@ -113,7 +121,7 @@ func publishNativeRelease(ctx context.Context, current NativeInstallation, next 
 		return NativeActivation{}, err
 	}
 	defer lock.Close()
-	if err := confirmNativeCurrent(current); err != nil {
+	if err := confirm(); err != nil {
 		return NativeActivation{}, err
 	}
 	former := filepath.Join(current.receipt.Prefix, "lib", "tmux-team")
@@ -124,7 +132,21 @@ func publishNativeRelease(ctx context.Context, current NativeInstallation, next 
 	if formerDirectory != nil {
 		defer formerDirectory.Close()
 	}
-	retention := nativeReleaseRetention{
+	retention := nativePredecessorRetention(current)
+	result, err := publishNativePayload(ctx, root, directory, current, next, evidence, files, observe,
+		confirm, finalize, retention)
+	if formerLock != nil {
+		_ = formerLock.Close()
+		if !legacyCaller && err == nil && result.Changed {
+			id := filepath.Base(filepath.Dir(result.ActiveExecutable))
+			_ = retireNativeFormerLayout(root, current.receipt.Prefix, former, id, formerDirectory, retention.verify)
+		}
+	}
+	return result, err
+}
+
+func nativePredecessorRetention(current NativeInstallation) nativeReleaseRetention {
+	return nativeReleaseRetention{
 		previous: current.releaseID,
 		verify: func(dir *os.File, id string) error {
 			receipt, err := readNativeInstallReceipt(dir, current.receipt.Prefix, id)
@@ -139,16 +161,6 @@ func publishNativeRelease(ctx context.Context, current NativeInstallation, next 
 			return verifyNativeInstallPayload(dir, receipt, false)
 		},
 	}
-	result, err := publishNativePayload(ctx, root, directory, current, next, evidence, files, observe,
-		func() error { return confirmNativeCurrent(current) }, nil, retention)
-	if formerLock != nil {
-		_ = formerLock.Close()
-		if err == nil && result.Changed {
-			id := filepath.Base(filepath.Dir(result.ActiveExecutable))
-			_ = retireNativeFormerLayout(root, current.receipt.Prefix, former, id, formerDirectory, retention.verify)
-		}
-	}
-	return result, err
 }
 
 type nativeReleaseRetention struct {

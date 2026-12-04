@@ -72,3 +72,5 @@ func runNativeOfflineInstall(ctx context.Context, inv invocation, stdout, stderr
 	}
 	return 0
 }
+
+var legacyNativeHandoffInstaller = install.InstallLegacyNativeHandoff

@@ -176,11 +176,7 @@ func InstallNativeHandoff(ctx context.Context, input []byte) (*NativeHandoffInst
 	if err != nil {
 		return nil, err
 	}
-	candidate, err := release.VerifyNativeTransfer(request.Archive, request.Manifest, release.NativeReleaseEvidence{
-		Channel: request.Channel, Version: request.Version, ArchiveName: filepath.Base(request.Archive),
-		ArchiveSHA256: request.ArchiveSHA256, ManifestSHA256: request.ManifestSHA256,
-		ReleaseID: request.ReleaseID, Target: request.Target,
-	})
+	candidate, err := request.verifyTransfer()
 	if err != nil {
 		return nil, err
 	}
@@ -203,6 +199,14 @@ func InstallNativeHandoff(ctx context.Context, input []byte) (*NativeHandoffInst
 		Executable: current.Launcher(), ActiveExecutable: result.ActiveExecutable,
 		Version: result.State.Version, Changed: result.Changed,
 	}, err
+}
+
+func (r nativeHandoffRequest) verifyTransfer() (release.NativeCandidate, error) {
+	return release.VerifyNativeTransfer(r.Archive, r.Manifest, release.NativeReleaseEvidence{
+		Channel: r.Channel, Version: r.Version, ArchiveName: filepath.Base(r.Archive),
+		ArchiveSHA256: r.ArchiveSHA256, ManifestSHA256: r.ManifestSHA256,
+		ReleaseID: r.ReleaseID, Target: r.Target,
+	})
 }
 
 func activateNativeHandoff(ctx context.Context, current NativeInstallation, selection release.NativeUpgradeSelection,
