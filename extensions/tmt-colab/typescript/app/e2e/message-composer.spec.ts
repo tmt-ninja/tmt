@@ -1,8 +1,175 @@
 import { chatAction, pageAction } from '../test/page-actions.js';
 import { expect, test, type Page } from '@playwright/test';
 import { mkdirSync, writeFileSync } from 'node:fs';
+import { id } from '../test/ask-fixtures.js';
+import { capturePath } from './captures.js';
 
 const fixture = '/test/message-composer-browser.html';
+for (const width of [1440, 390]) {
+  for (const theme of ['light', 'dark'] as const) {
+    test(`Chat and comment paste each produce one editable block citation at ${width} ${theme}`, async ({
+      page,
+    }) => {
+      await page.setViewportSize({ width, height: 900 });
+      const normalMotion = process.env.COLAB_CITATION_NORMAL_MOTION === '1';
+      await page.emulateMedia({
+        colorScheme: theme,
+        reducedMotion: normalMotion ? 'no-preference' : 'reduce',
+      });
+      await page.addInitScript((value) => {
+        document.documentElement.dataset.theme = value;
+      }, theme);
+      await page.route('**/src/main.tsx', (route) =>
+        route.fulfill({ body: '', contentType: 'text/javascript' }),
+      );
+      await page.goto('/');
+      await page.evaluate(async () => {
+        const path = '/test/ask-page-browser.tsx';
+        await (await import(path)).mount({ structuredOutline: true, creator: true });
+      });
+      const target = page.locator(`[data-block-id="${id(101)}"]`);
+      await expect(target.getByRole('heading', { name: 'Overview', exact: true })).toBeVisible();
+      // This fixture is comment-capable and has no edit menu. The mounted test covers copying.
+      const href = await page.evaluate(async (blockId) => {
+        const path = '/test/ask-page-browser.tsx';
+        return (await import(path)).blockCitationHref(blockId);
+      }, id(101));
+      expect(href).toMatch(new RegExp(`[?&#]anchor=block-${id(101)}$`));
+      await chatAction(page).click();
+      const chat = page.getByTestId('chat-panel');
+      if (width === 390) {
+        const editor = chat.getByRole('combobox', { name: 'Message', exact: true });
+        await expect(editor).toBeInViewport({ ratio: 1 });
+        const settled = await editor.evaluate(async (field) => {
+          const sheet = field.closest('.tmt-side-panel')!;
+          const finite = sheet
+            .getAnimations({ subtree: true })
+            .filter((animation) => animation.effect?.getComputedTiming().iterations !== Infinity);
+          await Promise.allSettled(finite.map((animation) => animation.finished));
+          const bar = document.querySelector('.tmt-ui-topbar')!;
+          const measure = () => {
+            const bounds = field.getBoundingClientRect();
+            return {
+              barTop: bar.getBoundingClientRect().top,
+              fieldTop: bounds.top,
+              fieldBottom: bounds.bottom,
+              viewportHeight: innerHeight,
+            };
+          };
+          const frames = [];
+          for (let frame = 0; frame < 6; frame++) {
+            frames.push(
+              await new Promise<ReturnType<typeof measure>>((resolve) =>
+                requestAnimationFrame(() => resolve(measure())),
+              ),
+            );
+          }
+          return frames;
+        });
+        for (const layout of settled) {
+          expect(layout.barTop).toBeGreaterThanOrEqual(0);
+          expect(layout.barTop).toBeLessThan(24);
+          expect(layout.fieldTop).toBeGreaterThan(0);
+          expect(layout.fieldBottom).toBeLessThanOrEqual(layout.viewportHeight);
+        }
+      }
+      const paste = async (input: import('@playwright/test').Locator, value: string) => {
+        await input.evaluate((node, text) => {
+          const data = new DataTransfer();
+          data.setData('text/plain', text);
+          node.dispatchEvent(
+            new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }),
+          );
+        }, value);
+      };
+      const token = `colab://block/${id(1)}/${id(101)}`;
+      const deleted = `colab://block/${id(1)}/${id(999)}`;
+      const checkDraft = async (panel: import('@playwright/test').Locator) => {
+        const input = panel.getByRole('combobox', { name: 'Message', exact: true });
+        await input.focus();
+        await input.press(process.platform === 'darwin' ? 'Meta+ArrowRight' : 'End');
+        await input.pressSequentially('Before ');
+        const recipients = await input.locator('.agent-chip').allTextContents();
+        for (const value of [href, token]) {
+          await paste(input, value);
+          const chip = input.getByRole('button', { name: 'Jump to Overview', exact: true });
+          await expect(chip).toHaveCount(1);
+          await expect(chip).toHaveText('Overview');
+          await expect(chip.locator('svg[aria-hidden="true"]')).toHaveCount(1);
+          await expect(chip).toBeInViewport({ ratio: 1 });
+          await expect(input).toBeInViewport({ ratio: 1 });
+          if (width === 390 && panel === chat) {
+            await expect
+              .poll(async () => {
+                const bar = await page.locator('.tmt-ui-topbar:visible').boundingBox();
+                const field = await input.boundingBox();
+                return (
+                  !!bar &&
+                  !!field &&
+                  bar.y >= 0 &&
+                  bar.y < 24 &&
+                  field.y > 0 &&
+                  field.y + field.height <= 900
+                );
+              })
+              .toBe(true);
+          }
+          await expect(input).toContainText('Before');
+          expect(await input.locator('.agent-chip').allTextContents()).toEqual(recipients);
+          await page.screenshot({
+            animations: normalMotion ? 'allow' : 'disabled',
+            path: capturePath(
+              `block-citation-draft-${width}-${theme}-${value === token ? 'token' : 'url'}-${panel === chat ? 'chat' : 'comment'}.png`,
+            ),
+          });
+          await input
+            .getByRole('button', { name: 'Remove block reference: Overview', exact: true })
+            .click();
+          await expect(input.locator('[data-block-reference]')).toHaveCount(0);
+        }
+        await paste(input, deleted);
+        await expect(
+          input.getByRole('button', { name: 'Deleted block', exact: true }),
+        ).toBeDisabled();
+      };
+      await checkDraft(chat);
+      await page
+        .locator('.tmt-side-panel')
+        .getByRole('button', { name: 'Close (Esc)', exact: true })
+        .click();
+      if (width === 390) {
+        const mode = page.getByRole('button', { name: 'Selection mode', exact: true });
+        await mode.click();
+        await expect(mode).toHaveAttribute('aria-pressed', 'true');
+        const heading = target.getByRole('heading', { name: 'Overview', exact: true });
+        await heading.scrollIntoViewIfNeeded();
+        const range = await heading.evaluate((node) => {
+          const range = document.createRange();
+          range.selectNodeContents(node);
+          const { left, right, top, height } = range.getBoundingClientRect();
+          return { left, right, y: top + height / 2 };
+        });
+        await page.mouse.move(range.left + 1, range.y);
+        await page.mouse.down();
+        await page.mouse.move(range.right - 1, range.y, { steps: 12 });
+        await page.mouse.up();
+      } else {
+        await target.hover();
+        await target.getByRole('button', { name: 'Comment on block', exact: true }).click();
+      }
+      const comment = page.getByRole('dialog', { name: 'Annotate selection', exact: true });
+      await checkDraft(comment);
+      const proof = await page.evaluate(async () => {
+        const path = '/test/ask-page-browser.tsx';
+        const fixture = await import(path);
+        return { sends: fixture.proof().sends, threads: fixture.discussionProof() };
+      });
+      expect(proof.sends).toEqual([]);
+      expect(proof.threads ?? []).toHaveLength(0);
+    });
+  }
+}
+
 for (const width of [1440, 390]) {
   for (const theme of ['light', 'dark'] as const) {
     test(`mention choices use available viewport outside the popover: ${width}px ${theme}`, async ({

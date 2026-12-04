@@ -41,6 +41,97 @@ async function selectBlockByFocus(block: Locator) {
   await expect(block).toHaveAttribute('data-selected', '');
 }
 
+test('copied block deep link scrolls to and highlights the admitted block', async () => {
+  await withWorld(async (world) => {
+    const door = await startDoor(world, await freePort());
+    const browser = await pairBrowser(world, 'block-deep-link-owner');
+    const cli = (args: string[]) =>
+      JSON.parse(run(world, world.binaries.colab, [...args, '--json']));
+    const created = cli(['page', 'create', '--title', 'Block deep links', '--no-open']);
+    const insert = (type: string, value: string) =>
+      cli(['block', 'insert', created.pageId, '--type', type, '--text', value])
+        .blockIds[0] as string;
+    const first = insert('heading', 'Before the fold');
+    for (let index = 1; index <= 24; index++) insert('paragraph', `Context ${index}`);
+    const blockId = insert('heading', 'Reference target');
+    for (let index = 1; index <= 4; index++) insert('paragraph', `Closing note ${index}`);
+    const selector = (id: string) => `.structured-page-stage [data-block-id="${id}"]`;
+    let href = '';
+    for (const width of [1440, 390]) {
+      for (const theme of ['light', 'dark'] as const) {
+        const page = await browser.context.newPage();
+        await page.setViewportSize({ width, height: 800 });
+        await page.emulateMedia({ colorScheme: theme, reducedMotion: 'reduce' });
+        await page.addInitScript(() => {
+          let link = '';
+          Object.defineProperty(navigator, 'clipboard', {
+            configurable: true,
+            value: {
+              writeText: async (value: string) => {
+                link = value;
+              },
+              readText: async () => link,
+            },
+          });
+        });
+        await page.goto(new URL(created.path, `${door.address}/`).href);
+        const target = page.locator(selector(blockId));
+        await expect(target).toHaveText('Reference target');
+        await expect(target).not.toBeInViewport();
+        await target.scrollIntoViewIfNeeded();
+        await target.hover();
+        await target.getByRole('button', { name: 'Block actions', exact: true }).click();
+        const copy = page.getByRole('menuitem', { name: 'Copy link to block', exact: true });
+        await expect(copy).toBeVisible();
+        await page.screenshot({ path: capturePath(`block-link-menu-${width}-${theme}.png`) });
+        await copy.click();
+        href = await page.evaluate(() => navigator.clipboard.readText());
+        const url = new URL(href);
+        expect(href).toBe(url.href);
+        expect(url.origin).toBe(new URL(door.address).origin);
+        expect(url.username + url.password).toBe('');
+        expect(url.href).not.toMatch(/[?&#](?:seed|token|cap)=/u);
+        expect(url.href).toMatch(new RegExp(`[?&#]anchor=block-${blockId}$`));
+        if (width === 1440 && theme === 'light') {
+          await openChat(page);
+          const chat = page.getByTestId('chat-panel');
+          const composer = chat.getByRole('combobox', { name: 'Message', exact: true });
+          await composer.focus();
+          await composer.evaluate(async (node) => {
+            const data = new DataTransfer();
+            data.setData('text/plain', await navigator.clipboard.readText());
+            node.dispatchEvent(
+              new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }),
+            );
+          });
+          const chip = composer.locator('[data-block-reference]');
+          await expect(chip).toHaveCount(1);
+          await expect(chip).toHaveAttribute('data-block-reference', blockId);
+          await expect(chip).toHaveAttribute('data-state', 'live');
+          await expect(chip).toHaveText('Reference target');
+          await expect(chip).toHaveAccessibleName('Jump to Reference target');
+          await expect(chip.locator('svg[aria-hidden="true"]')).toHaveCount(1);
+          await expect(chat.getByTestId('comment-entry')).toHaveCount(0);
+          await page.screenshot({ path: capturePath('block-link-copy-paste-1440-light.png') });
+        }
+        await page.goto(href);
+        await expect(target).toHaveAttribute('data-arrived', '');
+        await expect(target).toBeInViewport();
+        await expect(page.locator(selector(first))).not.toBeInViewport();
+        await page.screenshot({ path: capturePath(`block-link-arrival-${width}-${theme}.png`) });
+        await expect(target).not.toHaveAttribute('data-arrived', '');
+        await page.close();
+      }
+    }
+    cli(['block', 'delete', created.pageId, blockId]);
+    const stale = await browser.context.newPage();
+    await stale.goto(href);
+    await expect(stale.locator(selector(first))).toBeInViewport();
+    await expect(stale.locator('.structured-page-stage [data-arrived]')).toHaveCount(0);
+    await stale.close();
+  });
+});
+
 test('the mounted page bar uses the shell padding and the collapsed outline shows progress', async () => {
   await withWorld(async (world) => {
     const door = await startDoor(world, await freePort());

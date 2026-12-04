@@ -2939,15 +2939,38 @@ function OpenPage({
     const block = structuredBlocks.find((candidate) => candidate.id === anchor.block);
     return block?.id;
   };
+  const blockDeepLink = useCallback(
+    (block: string) =>
+      new URL(
+        routing.pageHref(snapshot.id, { anchor: `block-${block}` }),
+        new URL(window.location.pathname, window.location.origin),
+      ).href,
+    [routing, snapshot.id],
+  );
+  const copyBlockLink = useCallback(
+    async (block: string) => {
+      try {
+        await navigator.clipboard.writeText(blockDeepLink(block));
+        showTemplateToast(text.blockActions.linkCopied);
+      } catch {
+        showTemplateToast(text.blockActions.linkCopyFailed);
+      }
+    },
+    [blockDeepLink, showTemplateToast],
+  );
   const replyBlockScope = useMemo(
     () =>
       view.pageType === 'blocks' && view.blocks
         ? {
             pageId: snapshot.id,
             blocks: new Map(structuredBlocks.map((block) => [block.id, block])),
+            rowIds: new Set(
+              Object.keys(view.blocks).filter((id) => view.blocks?.[id].type === 'row'),
+            ),
+            hrefForBlock: blockDeepLink,
           }
         : undefined,
-    [snapshot.id, structuredBlocks, view.pageType, view.blocks],
+    [snapshot.id, structuredBlocks, view.pageType, view.blocks, blockDeepLink],
   );
   // A block anchor whose block the page deleted (#6725); HTML anchors are never gone.
   const anchorGone = (anchor: ThreadAnchor) =>
@@ -4032,6 +4055,7 @@ function OpenPage({
                     blockPageHref={(page, block) =>
                       `${new URL(routing.pageHref(page), window.location.href).href}#block-${block}`
                     }
+                    onCopyBlockLink={embedded ? undefined : copyBlockLink}
                     pageViewSource={pageViewSource}
                     mountMockup={mountMockup}
                     fillMockupPreview={!!mountedShell && mountedBlockPage && !compactBar}

@@ -1,3 +1,4 @@
+import { markBlockArrival } from './reply-block-references.js';
 import {
   FRAME_MARKER_GAP,
   FRAME_MARKER_LANE,
@@ -308,6 +309,7 @@ export interface StructuredPageProps {
   onHoverMention?(entry: string): void;
   /** Where a mark naming a block on another page points (#6208); it opens through `onLink`. */
   blockPageHref?(page: string, block: string): string;
+  canCopyBlockLink?(id: string): boolean;
   anchorBlock?: string;
   /** Files dropped or pasted on the page, after the block they landed on (#6202). */
   onAttach?(files: File[], after?: string): void;
@@ -371,6 +373,8 @@ export function StructuredPage(props: StructuredPageProps) {
   }, [anchor]);
   useEffect(() => {
     if (!anchor || jumpedToAnchor.current) return;
+    const block = props.tree.get(anchor);
+    if (!block || block.deleted || block.type === 'row') return;
     const target = root.current?.querySelector<HTMLElement>(
       `[data-block-id="${CSS.escape(anchor)}"]`,
     );
@@ -378,6 +382,7 @@ export function StructuredPage(props: StructuredPageProps) {
     if (!target) return;
     jumpedToAnchor.current = true;
     target.scrollIntoView({ block: 'start' });
+    markBlockArrival(target);
   }, [anchor, props.tree]);
   const [hovered, setHovered] = useState<string>();
   // The last block the pointer entered: typing hides its handle, and the next move shows it again.
@@ -977,6 +982,7 @@ function Blocks({
           active={rest.blockMenu.active}
           list={rest.blockMenu.list}
           canComment={!!rest.onAnnotateBlock}
+          canCopy={!!rest.canCopyBlockLink?.(block.id)}
           onAction={rest.onAction}
           onHoverAction={rest.onHoverAction}
           onClose={rest.onCloseBlockMenu}
@@ -1146,6 +1152,7 @@ function ActionsPopover({
   active,
   list,
   canComment,
+  canCopy,
   onAction,
   onHoverAction,
   onClose,
@@ -1155,6 +1162,7 @@ function ActionsPopover({
   /** Turn into's own list is open (#6742). */
   list?: 'turn-into';
   canComment: boolean;
+  canCopy: boolean;
   onAction?(action: BlockMenuAction, id: string): void;
   onHoverAction?(action: string): void;
   onClose?(): void;
@@ -1229,15 +1237,19 @@ function ActionsPopover({
             );
           })}
         {!list &&
-          blockMenuActions(block, undefined, canComment)
+          blockMenuActions(block, undefined, canComment, canCopy)
             .filter((id) => !id.startsWith('progress-'))
             .map((id) => {
               // Turn into (#6742) opens its list in this menu; the rest are the catalog's actions.
               const action = actions.find((entry) => entry.id === id);
               const label =
-                id === 'comment' || id === 'edit-question' || id === 'turn-into'
+                id === 'comment' ||
+                id === 'copy-link' ||
+                id === 'edit-question' ||
+                id === 'turn-into'
                   ? {
                       comment: strings.blockActions.comment,
+                      'copy-link': strings.blockActions.copyLink,
                       'edit-question': strings.blockActions.editQuestion,
                       'turn-into': strings.blockActions.turnInto,
                     }[id]

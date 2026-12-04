@@ -1,7 +1,11 @@
 import { expect, it } from 'vite-plus/test';
 import type { BlockRecord } from '../src/block-model.js';
 import { parseMarkdown } from '../src/markdown.js';
-import { projectReplyBlockReferences } from '../src/reply-block-references.js';
+import {
+  blockReference,
+  blockReferenceRanges,
+  projectReplyBlockReferences,
+} from '../src/reply-block-references.js';
 
 const pageId = '10000000-0000-4000-8000-000000000001';
 const otherPage = '10000000-0000-4000-8000-000000000002';
@@ -83,4 +87,40 @@ it('admits at most sixteen distinct references without hiding the remainder', ()
   const result = project(source);
   expect(result.references).toHaveLength(16);
   expect(result.body).toEqual(parseMarkdown(token(17), 'https://colab.example'));
+});
+
+it('adopts each same-page deep link or token and refuses foreign, malformed and table-row targets', () => {
+  const hrefForBlock = (blockId: string) =>
+    `https://colab.example/colab/p/${pageId}#anchor=block-${blockId}`;
+  const scope = {
+    pageId,
+    blocks: new Map([[id(1), block(1, 'heading', 'Current heading')]]),
+    rowIds: new Set([id(2)]),
+    hrefForBlock,
+  };
+  const live = { blockId: id(1), label: 'Current heading', state: 'live' };
+  for (const value of [token(1), hrefForBlock(id(1))]) {
+    expect(blockReference(value, scope)).toEqual(live);
+    expect(blockReferenceRanges(`Go to ${value}.`, scope)).toEqual([
+      { reference: live, start: 6, end: value.length + 6 },
+    ]);
+    expect(
+      projectReplyBlockReferences(parseMarkdown(value, 'https://colab.example'), scope),
+    ).toEqual({ body: [], references: [live] });
+  }
+  for (const value of [
+    token(1, otherPage),
+    token(2),
+    hrefForBlock(id(2)),
+    hrefForBlock(id(1)).replace(pageId, otherPage),
+    hrefForBlock(id(1)).replace('colab.example', 'other.example'),
+    hrefForBlock(id(1)).replace('colab.example/', 'colab.example/?seed=token#'),
+    hrefForBlock(id(1)) + '&anchor=extra',
+  ])
+    expect(blockReference(value, scope)).toBeUndefined();
+  expect(blockReference(hrefForBlock(id(3)), scope)).toEqual({
+    blockId: id(3),
+    label: 'Deleted block',
+    state: 'deleted',
+  });
 });

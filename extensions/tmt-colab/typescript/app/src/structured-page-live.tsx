@@ -79,6 +79,7 @@ export function LiveStructuredPage({
   onSettle,
   mentionPages,
   blockPageHref,
+  onCopyBlockLink,
   annotationMode,
   sections,
   onAnnotateBlock,
@@ -121,6 +122,7 @@ export function LiveStructuredPage({
   mentionPages?: MentionPages;
   /** Where a block on another page is, for its chip. */
   blockPageHref?(page: string, block: string): string;
+  onCopyBlockLink?(id: string): void;
   annotationMode?: boolean;
   sections?: StructuredPageProps['sections'];
   onAnnotateBlock?(text: string | undefined, block: HTMLElement, whole: boolean): void;
@@ -323,6 +325,7 @@ export function LiveStructuredPage({
     toast,
     undo,
     blockMenu,
+    canCopyBlockLink,
     act,
     move,
     openBlockMenu,
@@ -351,6 +354,7 @@ export function LiveStructuredPage({
     !write && held,
     !editable,
     !!onAnnotateBlock,
+    onCopyBlockLink,
   );
   settled.current = settle;
   useBlocker({
@@ -564,6 +568,7 @@ export function LiveStructuredPage({
       choosing={choosing}
       onDownloadFile={onDownloadFile}
       blockPageHref={blockPageHref}
+      canCopyBlockLink={canCopyBlockLink}
       mention={mention}
       onPickMention={pickMention}
       onHoverMention={hoverMention}
