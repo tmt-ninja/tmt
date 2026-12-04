@@ -218,6 +218,22 @@ test('#7104 Toggle opens and closes with Enter and Space without replacing its c
   await expect(detail).toBeHidden();
   await summary.focus();
   await summary.press('Enter');
+  await expect(summary).toHaveCSS('outline-style', 'solid');
+  const focusMatchesTokens = await summary.evaluate((element) => {
+    const reference = document.createElement('span');
+    reference.style.outline = 'var(--tmt-ui-focus-width) solid var(--tmt-ui-color-focus)';
+    reference.style.borderRadius = 'var(--tmt-ui-radius-field)';
+    element.append(reference);
+    const actual = getComputedStyle(element);
+    const expected = getComputedStyle(reference);
+    const matches =
+      actual.outlineColor === expected.outlineColor &&
+      actual.outlineWidth === expected.outlineWidth &&
+      actual.borderRadius === expected.borderRadius;
+    reference.remove();
+    return matches;
+  });
+  expect(focusMatchesTokens).toBe(true);
   await expect(detail).toHaveText('Nested detail');
   await expect(detail).toBeVisible();
   await expect(chevron).toHaveCSS('transform', 'matrix(0, 1, -1, 0, 0, 0)');
@@ -225,6 +241,10 @@ test('#7104 Toggle opens and closes with Enter and Space without replacing its c
   await expect(detail).toHaveCount(1);
   await expect(detail).toBeHidden();
   await expect(summary).toBeFocused();
+  await summary.evaluate((element) => element.blur());
+  await summary.click();
+  await expect(summary).toHaveCSS('outline-style', 'none');
+  await expect(detail).toBeVisible();
 });
 
 test('#7104 quote, divider and Toggle draw together', async ({ page }) => {

@@ -333,7 +333,11 @@
   display: flex;
   align-items: baseline;
   gap: var(--tmt-ui-space-xs);
+  border-radius: var(--tmt-ui-radius-field);
   list-style: none;
+}
+.tmt-ui-disclosure[data-slot='card-block'] > summary:focus:not(:focus-visible) {
+  outline: none;
 }
 .tmt-ui-disclosure[data-slot='card-block'] > summary::-webkit-details-marker {
   display: none;

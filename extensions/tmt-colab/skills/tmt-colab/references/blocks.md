@@ -17,11 +17,14 @@ should read, which block to use when, colour meanings and three worked pages are
 | Content | Block type |
 | --- | --- |
 | Body prose | `paragraph` |
+| Quoted passage that can carry inline marks | `quote` |
+| Horizontal break between parts of the document | `divider` |
 | Section or inline ticket heading (levels 2-3) | `heading` |
 | Bulleted or numbered items (nested up to 2 levels) | `list` |
 | Checkable task or acceptance item | `todo` |
 | Tabular data (add rows with `block table`) | `table` |
-| Grouped region or collapsible section | `card` |
+| Grouped region | `card` |
+| Toggle with a title and child blocks | `card` with `collapsible: true` (insert children with `--parent CARD`) |
 | Decision or question awaiting a reader's answer | `question` |
 | Status banner, warning, or highlighted notice | `callout` |
 | Shell command, config, or source snippet | `code` |
