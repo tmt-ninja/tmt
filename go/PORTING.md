@@ -3398,8 +3398,12 @@ remove or keep (lead final gap review).
   check Release and Actions, linked and oversized inputs and refusal order.
   Slice 3c builds the compiled snapshot from the existing embedded schema
   evidence. Only a published return observes the supplied Core root at
-  this boundary. The read-only heap VFS avoids disk SHM access even when
+  this boundary. The handoff-only heap VFS avoids disk SHM access even when
   an index exists, and refuses if database, WAL or journal evidence drifts.
+  Native uses a normal read-only SQLite snapshot with a 100 ms busy timeout
+  for both paths, so an indexed WAL may advance without invalidating native's
+  read. Go keeps that snapshot behavior for upgrade preview and uses the
+  more conservative drift refusal only for handoff admission.
   Private snapshots pin missing roots, current lineage, future indexed and
   unindexed WAL, downgrade refusal, and compiled mismatch before local
   observation. Handoff: go-1/cli48c-wip. Next scope historical Actions

@@ -147,8 +147,10 @@ func withReadOnlyDatabase(ctx context.Context, root home.Root, use string, waitM
 	return withReadOnlyDatabaseUsing(ctx, root, use, waitMs, withExistingSQLiteReadOnly, read)
 }
 
+type readOnlySQLiteObserver func(context.Context, *os.Root, string, uint64, func(*sql.Tx) error) error
+
 func withReadOnlyDatabaseUsing(ctx context.Context, root home.Root, use string, waitMs uint64,
-	snapshot func(context.Context, *os.Root, string, uint64, func(*sql.Tx) error) error, read func(records) error,
+	snapshot readOnlySQLiteObserver, read func(records) error,
 ) error {
 	if err := ctx.Err(); err != nil {
 		return err

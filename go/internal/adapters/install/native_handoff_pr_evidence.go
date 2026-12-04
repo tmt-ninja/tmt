@@ -283,7 +283,7 @@ func observeNativePRLocalTransfer(ctx context.Context, root home.Root, input []b
 	if transfer.evidence.Release == nil {
 		return transfer, nil
 	}
-	local, err := storage.ReadApplicationSchema(ctx, root)
+	local, err := storage.ReadApplicationSchemaForHandoff(ctx, root)
 	if err != nil {
 		return nativePRLocalTransfer{}, errUnknownNativePRSchema
 	}
