@@ -4737,6 +4737,26 @@ both runtimes after receiving sync was added.
   rename and retirement coverage. `dispatch.show` shares the receipt projection.
 - [ ] Finish local API v1 operation admission, response parity,
   and remaining CLI composition.
+  Native-pair audit (go-3, 2026-12-05). Method: native api.rs lists 75
+  operations. An operation counts as paired when a Go test with a native
+  arm (TMT_GO_PARITY_NATIVE, forEachAPIRuntime or forEachLiveAPIRuntime)
+  calls it, excluding capability-list membership checks, or when a
+  typescript-parity allowlist case calls it. Being paired means some
+  input is compared, not every branch. 71 are paired: skills.install and
+  skills.remove through three TS cases, and orchestration.job.run through
+  `TestAPIJobRunMatchesNativeBytes` (an unbound owner: refusals, a manual
+  run and its replay, a routine slot and its repeat, a paused job). Not
+  paired yet:
+  - [ ] digest.checklist.claim (turn_boundary and idle on a seeded held
+    checklist, then the claimed:false repeat; Go-only shapes in
+    digest_claim_test.go; ~1 h, no host).
+  - [ ] digest.checklist.flush. Storage-only rows: the whenBusy
+    null/true/false refusals and no-op answers (~45 min). Live row: the
+    delivering flush into an idle member, on the live tmux or built-in
+    world (+1 h).
+  - [ ] digest.wake.step. Storage-only rows: the budget and limit bounds
+    and an empty-candidate step (~30 min). Live row: a wake typed into a
+    pane (+1.5 h).
   Native `api_command.rs::call` fences an open session even on invalid envelopes, and `api.rs::Session::run` fences immediately after opening storage. `TestOpenAPISessionFencesObservedSchemaAdvance` pins stale precedence for malformed, unsupported-version and invalid model input. `TestAPISessionStopsOnMalformedFrameAfterSchemaAdvance` pairs Go and native through framed stdio on private databases, requiring one stale response and session closure before the pipelined frame.
   **Handoff — API v1:** Stdio, typed operations, schema fencing and lifecycle delivery are wired. Continue the operation-specific admission and response audit against native Rust.
 - [x] Port `consumption.limits` and `consumption.changes`.

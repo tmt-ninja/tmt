@@ -1137,6 +1137,98 @@ func TestAPIRetainedRoomAnswersMatchNativeBytes(t *testing.T) {
 	}
 }
 
+// TestAPIJobRunMatchesNativeBytes pairs orchestration.job.run, the API twin
+// of `orch job send`, for an owner with no binding, so a run only queues
+// its request: refused inputs (revision 0, an operation id without
+// consent), an unknown job, a stale revision, a consented manual run and
+// its exact replay, a routine slot and its repeat, and a paused job, each
+// attributed to Alice, after an envelope that names no originator.
+// Masked: the job's UUID, a routine slot's derived operation id, created
+// request ids and *Ms clock values.
+func TestAPIJobRunMatchesNativeBytes(t *testing.T) {
+	clock := regexp.MustCompile(`"([a-zA-Z]+Ms)":\d+`)
+	requests := regexp.MustCompile(`req_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}`)
+	derived := regexp.MustCompile(`"operationId":"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"`)
+	const operation = "55555555-5555-4555-8555-555555555555"
+	unknown := randomUUID(t)
+	// A routine slot on the job's 60 s grid, the same for every runtime.
+	slot := time.Now().UnixMilli()/60_000*60_000 - 60_000
+	answers := map[string][]string{}
+	forEachAPIRuntime(t, func(t *testing.T, w *apiWorld) {
+		alice := w.identity("Alice")
+		file := filepath.Join(w.sandbox, "job.json")
+		if err := os.WriteFile(file, []byte(`{"ownerIdentityId":"`+alice+`","message":"Report the build",`+
+			`"schedule":{"kind":"every","zone":"UTC","seconds":60,"anchorMs":0}}`), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		added := w.jsonCLI("orch", "job", "add", "--file", file, "--yes")
+		job, _ := added["job"].(map[string]any)
+		id, _ := job["id"].(string)
+		revision, _ := job["revision"].(float64)
+		if id == "" {
+			t.Fatalf("job add = %v", added)
+		}
+		var seen []string
+		var got []string
+		// An attributed write names one identity (native api.rs `writing`).
+		identity := "Alice"
+		run := func(label string, input map[string]any) {
+			wire := map[string]any{"version": 1, "operation": "orchestration.job.run", "input": input}
+			if identity != "" {
+				wire["identity"] = identity
+			}
+			envelope, err := json.Marshal(wire)
+			if err != nil {
+				t.Fatal(err)
+			}
+			res := w.runCli(envelope, "api")
+			text := strings.NewReplacer(id, "<job>", alice, "<alice>", unknown, "<unknown>").Replace(string(res.Stdout))
+			// A routine slot's operation id derives from the job's UUID,
+			// which differs per runtime; the manual one is fixed.
+			text = derived.ReplaceAllStringFunc(text, func(field string) string {
+				if strings.Contains(field, operation) {
+					return field
+				}
+				return `"operationId":"<derived>"`
+			})
+			text = requests.ReplaceAllStringFunc(text, func(request string) string {
+				index := slices.Index(seen, request)
+				if index < 0 {
+					seen, index = append(seen, request), len(seen)
+				}
+				return fmt.Sprintf("<req-%d>", index+1)
+			})
+			got = append(got, fmt.Sprintf("%s -> %d %s|%s", label, res.ExitCode, clock.ReplaceAllString(text, `"$1":0`), res.Stderr))
+		}
+		identity = ""
+		run("no originator", map[string]any{"jobId": id, "revision": revision, "slotMs": slot})
+		identity = "Alice"
+		run("revision 0", map[string]any{"jobId": id, "revision": 0, "slotMs": slot})
+		run("operation without consent", map[string]any{"jobId": id, "revision": revision, "slotMs": slot, "manualOperationId": operation})
+		run("unknown job", map[string]any{"jobId": unknown, "revision": 1, "slotMs": slot})
+		run("stale revision", map[string]any{"jobId": id, "revision": revision + 1, "slotMs": slot})
+		run("manual", map[string]any{"jobId": id, "revision": revision, "slotMs": slot, "manualOperationId": operation, "consent": true})
+		run("manual replay", map[string]any{"jobId": id, "revision": revision, "slotMs": slot, "manualOperationId": operation, "consent": true})
+		run("routine slot", map[string]any{"jobId": id, "revision": revision, "slotMs": slot})
+		run("routine repeat", map[string]any{"jobId": id, "revision": revision, "slotMs": slot})
+		paused := w.jsonCLI("orch", "job", "pause", "j1", "--yes")
+		pausedJob, _ := paused["job"].(map[string]any)
+		next, _ := pausedJob["revision"].(float64)
+		run("paused", map[string]any{"jobId": id, "revision": next, "slotMs": slot + 60_000})
+		answers[w.rt.name] = got
+	})
+	for _, line := range answers["go"] {
+		t.Logf("go: %s", line)
+	}
+	if native, ok := answers["native"]; ok {
+		for i, goAnswer := range answers["go"] {
+			if goAnswer != native[i] {
+				t.Errorf("job run differs\n    go: %s\nnative: %s", goAnswer, native[i])
+			}
+		}
+	}
+}
+
 func TestAPIWakeTurnsMatchNativeBytes(t *testing.T) {
 	answers := map[string]string{}
 	forEachAPIRuntime(t, func(t *testing.T, w *apiWorld) {
