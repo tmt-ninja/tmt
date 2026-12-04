@@ -4037,8 +4037,13 @@ remove or keep (lead final gap review).
   competing marker can report `launch:endpoint` in the Claude parent
   after caller, session and remembered checks
   (`provider_hook_command.rs:1250-1283`). No launcher probe or handoff
-  follows. Worker, ordinary Stop and built-in PTY retain the live
-  endpoint requirement. Handoff:
+  follows. Ordinary Stop and built-in PTY retain the active endpoint
+  requirement. A Claude launch-only worker uses this full proof before
+  ingest and claim when the setup-owned Stop observer is absent
+  (`digest_hook_command.rs:70-98`, `provider_hook_command.rs:737-747`).
+  Setup-owned worker capture still uses its existing proof and ordering.
+  Follow-up: split setup-owned capture from the full pre-claim proof.
+  Handoff:
   go-1/next-wip, remaining caller, process and continuation diagnostics
   still open. Focused checks only.
 - [x] `CLI-49h`. Antigravity legacy `__focus-hook` restart notice.

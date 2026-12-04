@@ -176,7 +176,7 @@ func TestClaudeDigestNamesOnlyProvedCallerAndBindingRefusals(t *testing.T) {
 				t.Fatalf("unexpected process probe: %v", spec.Args)
 				return ports.Bounded{}, nil
 			})
-			mode := claudeDigestWorker
+			mode := claudeDigestBeforeCapture
 			if tc.ordinary {
 				mode = claudeOrdinaryStop
 			}
@@ -227,6 +227,24 @@ func (f *claudeRememberedFixture) ReadResume(id core.IdentityID) (*core.ResumeSn
 	return f.remembered, f.rememberedErr
 }
 
+type claudeDigestWorkerFixture struct {
+	*claudeRememberedFixture
+	hookCaptureFixture
+	digestWorkerBoundaryStore
+	fittingReads int
+	launch       *core.DigestLaunchFence
+}
+
+func (f *claudeDigestWorkerFixture) ClaimableItems(ctx context.Context, q core.DigestClaimableQuery) (core.DigestChecklistPage, error) {
+	f.fittingReads++
+	return f.digestWorkerBoundaryStore.ClaimableItems(ctx, q)
+}
+
+func (f *claudeDigestWorkerFixture) Claim(ctx context.Context, q core.DigestClaim) (*core.DigestChecklist, error) {
+	f.launch = q.Launch
+	return f.digestWorkerBoundaryStore.Claim(ctx, q)
+}
+
 func TestClaudeDigestCallerProcessRefusals(t *testing.T) {
 	const session = "exact-session"
 	const panePID, mainPID, ownerPID = 90000001, 90000002, 90000003
@@ -246,24 +264,25 @@ func TestClaudeDigestCallerProcessRefusals(t *testing.T) {
 	}}}
 	failure := errors.New("private spy error")
 	for _, tc := range []struct {
-		name, state                   string
-		callerErr, launcherErr        error
-		ancestryExit, probes          int
-		expired, ordinary, rechecking bool
-		reported                      string
-		noReportedPID, wantProof      bool
-		reusedPID, differentPID       bool
-		storedSession                 string
-		noStoredSession, noRuntime    bool
-		parent, noSelection           bool
-		noSnapshot, mismatchedBinding bool
-		rememberedDriver              core.DriverName
-		rememberedSession             string
-		rememberedErr                 error
-		ownerState                    string
-		markerState                   string
-		reusedOwner, expireOnOwner    bool
-		want                          hookDigestRefusal
+		name, state                      string
+		callerErr, launcherErr           error
+		ancestryExit, probes             int
+		expired, ordinary, rechecking    bool
+		reported                         string
+		noReportedPID, wantProof         bool
+		reusedPID, differentPID          bool
+		storedSession                    string
+		noStoredSession, noRuntime       bool
+		parent, noSelection              bool
+		noSnapshot, mismatchedBinding    bool
+		rememberedDriver                 core.DriverName
+		rememberedSession                string
+		rememberedErr                    error
+		worker, setupObserver, wantClaim bool
+		ownerState                       string
+		markerState                      string
+		reusedOwner, expireOnOwner       bool
+		want                             hookDigestRefusal
 	}{
 		{name: "caller lookup fails", callerErr: failure, probes: 1, want: "launch:caller:process"},
 		{name: "caller lookup expires", callerErr: failure, probes: 1, expired: true, want: "launch:deadline"},
@@ -336,7 +355,16 @@ func TestClaudeDigestCallerProcessRefusals(t *testing.T) {
 		{name: "parent missing snapshot stays quiet", parent: true, noSnapshot: true},
 		{name: "parent inconsistent snapshot stays quiet", parent: true, mismatchedBinding: true},
 		{name: "parent remembered snapshot busy", parent: true, rememberedErr: &storage.BusyError{}, want: "launch:caller:storage_busy"},
-		{name: "worker makes no extra query with a stale selection", noSelection: true, state: "S", probes: 3, wantProof: true},
+		{name: "capture proof makes no extra query with a stale selection", noSelection: true, state: "S", probes: 3, wantProof: true},
+		{name: "launch-only worker checks remembered selection before claim", worker: true, noSelection: true, state: "S",
+			probes: 2, want: "launch:remembered"},
+		{name: "launch-only worker checks inactive marker before claim", worker: true, markerState: "empty", state: "S",
+			probes: 2, want: "launch:endpoint"},
+		{name: "launch-only worker checks owner before claim", worker: true, ownerState: "T", state: "S",
+			probes: 3, want: "launch:owner_not_live"},
+		{name: "launch-only worker claims after full proof", worker: true, state: "S", probes: 3, wantClaim: true},
+		{name: "setup-owned worker prepares capture with no extra remembered read", worker: true, setupObserver: true,
+			noSelection: true, state: "S", probes: 3},
 		{name: "ordinary Stop caller error stays raw", callerErr: failure, ordinary: true, probes: 1},
 		{name: "ordinary Stop ancestry exit stays quiet", ancestryExit: 1, ordinary: true, probes: 1},
 	} {
@@ -414,11 +442,13 @@ func TestClaudeDigestCallerProcessRefusals(t *testing.T) {
 				callerBindingRepo: callerBindingRepo{row: current},
 				t:                 t, remembered: remembered, rememberedErr: tc.rememberedErr,
 			}
-			mode, wantRememberedReads := claudeDigestWorker, 0
+			mode, wantRememberedReads := claudeDigestBeforeCapture, 0
 			if tc.ordinary {
 				mode = claudeOrdinaryStop
 			} else if tc.rechecking || tc.parent {
-				mode, wantRememberedReads = claudeDigestParent, 1
+				mode, wantRememberedReads = claudeDigestFullProof, 1
+			} else if tc.worker && !tc.setupObserver {
+				wantRememberedReads = 1
 			}
 			observedPID := mainPID
 			if tc.differentPID {
@@ -470,7 +500,40 @@ func TestClaudeDigestCallerProcessRefusals(t *testing.T) {
 				_, observed, err = app.proveClaudeStop(ctx, home.Root{}, store, claude.Stop{Session: session}, nil, runner, mode)
 				return observed.PID != 0
 			}
-			if tc.rechecking {
+			if tc.worker {
+				worker := &claudeDigestWorkerFixture{
+					claudeRememberedFixture: store,
+					digestWorkerBoundaryStore: digestWorkerBoundaryStore{
+						items: []core.DigestItem{{Sequence: 7}},
+					},
+				}
+				var root home.Root // Invalid for ingest unless the full proof should pass.
+				if tc.wantClaim {
+					dir := filepath.Join(t.TempDir(), "state")
+					if err := os.Mkdir(dir, 0o700); err != nil {
+						t.Fatal(err)
+					}
+					root = home.Root{Dir: dir, Database: filepath.Join(dir, flavor.DatabaseName)}
+				}
+				closes := 0
+				err = app.prepareClaudeDigestFromStore(ctx, root, nil, claude.Stop{Session: session}, nil, worker,
+					func() error { closes++; return nil }, runner, tc.setupObserver)
+				if (worker.input.Expected.ID != "") != tc.setupObserver || worker.commit != nil {
+					t.Fatalf("capture input = %+v, commit = %+v", worker.input, worker.commit)
+				}
+				wantClaims := 0
+				if tc.wantClaim {
+					wantClaims = 1
+					if worker.launch == nil || worker.launch.Expected.ID != binding.ID ||
+						worker.launch.ProviderSession != session || worker.launch.Driver != core.DriverClaude {
+						t.Fatalf("claim launch fence = %+v, worker error = %v", worker.launch, err)
+					}
+				}
+				if worker.fittingReads != wantClaims || worker.claims != wantClaims || closes != wantClaims {
+					t.Fatalf("fitting reads = %d, claims = %d, closes = %d, want %d each",
+						worker.fittingReads, worker.claims, closes, wantClaims)
+				}
+			} else if tc.rechecking {
 				batch := core.DigestChecklist{ID: "batch", IdentityID: identity.ID, AttemptToken: "attempt", State: core.DigestStateClaimed}
 				claims := &claudeDigestFixture{}
 				_, publishErr := publishStopDigest(ctx, claims, digest.ClaimedChecklist{Batch: batch, Text: "held"},
@@ -575,7 +638,7 @@ func TestClaudeDigestRejectsMalformedHostPIDBeforeCallerProof(t *testing.T) {
 				t.Fatalf("unexpected process proof: %v", spec.Args)
 				return ports.Bounded{}, nil
 			})
-			mode := claudeDigestWorker
+			mode := claudeDigestBeforeCapture
 			if tc.ordinary {
 				mode = claudeOrdinaryStop
 			}
@@ -649,11 +712,11 @@ func TestClaudeDigestCallerStorageRefusals(t *testing.T) {
 				t.Fatalf("process probe after failed storage read: %v", spec.Args)
 				return ports.Bounded{}, nil
 			})
-			mode := claudeDigestWorker
+			mode := claudeDigestBeforeCapture
 			if tc.ordinary {
 				mode = claudeOrdinaryStop
 			} else if tc.rechecking {
-				mode = claudeDigestParent
+				mode = claudeDigestFullProof
 			}
 			var proofErr error
 			recheck := func(ctx context.Context) bool {

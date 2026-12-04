@@ -116,7 +116,7 @@ func (app application) runDigestHook(ctx context.Context, root home.Root, inv in
 	}
 	defer closeStore()
 	if handoff == nil {
-		_, main, err := app.proveClaudeStop(ctx, root, store, stop, launch, process.Runner{}, claudeDigestParent)
+		_, main, err := app.proveClaudeStop(ctx, root, store, stop, launch, process.Runner{}, claudeDigestFullProof)
 		learning = finishLegacyDigestNotice(ctx, root, out, core.DriverClaude, stop.Session, main.PID != 0, err, learning)
 		return 0
 	}
@@ -129,7 +129,7 @@ func (app application) runDigestHook(ctx context.Context, root home.Root, inv in
 	}
 	var proofRefusal hookDigestRefusal
 	recheck := func(ctx context.Context) bool {
-		_, main, err := app.proveClaudeStop(ctx, root, store, stop, &handoff.Launch, process.Runner{}, claudeDigestParent)
+		_, main, err := app.proveClaudeStop(ctx, root, store, stop, &handoff.Launch, process.Runner{}, claudeDigestFullProof)
 		_ = errors.As(err, &proofRefusal)
 		return err == nil && main.PID != 0
 	}
@@ -165,11 +165,21 @@ func (app application) prepareClaudeDigestHandoff(ctx context.Context, root home
 		return nil
 	}
 	defer closeStore()
-	capture, main, err := app.proveClaudeStop(ctx, root, store, stop, launch, runner, claudeDigestWorker)
+	return app.prepareClaudeDigestFromStore(ctx, root, out, stop, launch, store, closeStore, runner, claude.HasSetupStopObserver())
+}
+
+func (app application) prepareClaudeDigestFromStore(ctx context.Context, root home.Root, out *os.File, stop claude.Stop,
+	launch *core.HookCaptureLaunch, store hookDigestStore, closeStore func() error, runner ports.Process, setupObserver bool,
+) error {
+	mode := claudeDigestFullProof
+	if setupObserver {
+		mode = claudeDigestBeforeCapture
+	}
+	capture, main, err := app.proveClaudeStop(ctx, root, store, stop, launch, runner, mode)
 	if err != nil || main.PID == 0 {
 		return err
 	}
-	if claude.HasSetupStopObserver() {
+	if setupObserver {
 		committed, err := app.recordClaudeStop(ctx, root, store, capture, stop, main)
 		if err != nil {
 			return hookDigestRefusal("capture_failed")
@@ -229,8 +239,8 @@ type claudeStopProofMode uint8
 
 const (
 	claudeOrdinaryStop claudeStopProofMode = iota
-	claudeDigestWorker
-	claudeDigestParent
+	claudeDigestBeforeCapture
+	claudeDigestFullProof
 )
 
 func (app application) proveClaudeStop(ctx context.Context, root home.Root, store ports.Store, stop claude.Stop, scope *core.HookCaptureLaunch,
@@ -269,7 +279,7 @@ func (app application) proveClaudeStop(ctx context.Context, root home.Root, stor
 		launch = &hookCoordinates{IdentityID: scope.IdentityID, BindingID: scope.BindingID, StartupInput: scope.StartupInput,
 			Owner: core.ProcessIncarnation{PID: scope.OwnerPID, StartIdentity: scope.OwnerStart}}
 	}
-	capture, selection, remembered, err := selectHookCapture(ctx, store, launch, claim, probe, mode == claudeDigestParent)
+	capture, selection, remembered, err := selectHookCapture(ctx, store, launch, claim, probe, mode == claudeDigestFullProof)
 	if err != nil {
 		if forDigest {
 			return claude.StartupCapture{}, core.ProcessIncarnation{}, digestCallerStorageRefusal(ctx, err)
@@ -292,7 +302,7 @@ func (app application) proveClaudeStop(ctx context.Context, root home.Root, stor
 	}
 	rememberedMismatch, inactiveMarker := false, false
 	var checkOwner func(context.Context, runtime.Observation, error) error
-	if mode == claudeDigestParent {
+	if mode == claudeDigestFullProof {
 		if remembered == nil || remembered.Identity.ID != capture.Identity.ID ||
 			!reflect.DeepEqual(remembered.PriorBinding, &capture.Binding) {
 			return claude.StartupCapture{}, core.ProcessIncarnation{}, nil
