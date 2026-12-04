@@ -243,6 +243,10 @@ func TestNameFallbackReconcilesPriorBindingMatchesNative(t *testing.T) {
 	checkPriorBindingCases(t, "name")
 }
 
+func TestNameFallbackReconcilesTemporaryNameMatchesNative(t *testing.T) {
+	checkPriorBindingCases(t, "name temporary")
+}
+
 func TestMarkedReconcilesPriorBindingMatchesNative(t *testing.T) {
 	checkPriorBindingCases(t, "marked")
 }
@@ -289,7 +293,7 @@ printf '%s %s %s\n' "$verb" "$previous" "$last" >> "$TMT_GO_RESUME_ARGV"
 			if action == "add" {
 				scenarios = append(scenarios, "accepted legacy")
 			}
-			if action == "add temporary" {
+			if action == "add temporary" || action == "name temporary" {
 				scenarios = []string{"active", "marker mismatch", "lost replacement", "unknown", "promote"}
 			}
 			if action == "name" {
@@ -341,8 +345,8 @@ func checkPriorBindingCase(t *testing.T, ctx context.Context, executable, bin, a
 
 	const session = "ed3e0815-19b0-468f-897d-c4217150d2df"
 	worker := core.Identity{ID: "11111111-1111-4111-8111-111111111111", Name: "Worker", CanonicalName: "worker", Lifetime: core.LifetimeSaved}
-	temporaryAdd := action == "add temporary"
-	if temporaryAdd {
+	temporary := action == "add temporary" || action == "name temporary"
+	if temporary {
 		worker.Lifetime = core.LifetimeTemporary
 	}
 	automatic := scenario == "auto collision" || scenario == "auto unverified"
@@ -365,7 +369,7 @@ func checkPriorBindingCase(t *testing.T, ctx context.Context, executable, bin, a
 	write(`INSERT INTO identity_session_preferences
 		(identity_id,preferred_harness,remembered_harness,runtime_mode,provider_session_id,stale_at_ms)
 		VALUES(?,'codex','codex','embedded',?,2000)`, worker.ID, session)
-	if temporaryAdd {
+	if temporary {
 		write("INSERT INTO role_profiles(identity_id,content,updated_at) VALUES(?,'private role','2100')", worker.ID)
 	}
 
@@ -414,6 +418,14 @@ case "$6" in
   name)
     [ "${TMUX%%,*}" = "$7" ] && [ -n "$TMUX_PANE" ] || exit 97
     "$1" name -- Worker > "$3" 2>&1
+    ;;
+  'name temporary')
+    [ "${TMUX%%,*}" = "$7" ] && [ -n "$TMUX_PANE" ] || exit 97
+    if [ "$8" = promote ]; then
+      "$1" name --json --save -- Worker > "$3" 2> "$3.stderr"
+    else
+      "$1" name --json -- Worker > "$3" 2> "$3.stderr"
+    fi
     ;;
   marked)
     [ "${TMUX%%,*}" = "$7" ] && [ -n "$TMUX_PANE" ] || exit 97
@@ -515,27 +527,33 @@ IFS= read -r keep
 		return err == nil, err
 	})
 	argv, argvErr := os.ReadFile(argvPath)
-	if temporaryAdd {
+	if temporary {
+		defer func() {
+			if t.Failed() {
+				stderr, err := os.ReadFile(statusPath + ".output.stderr")
+				t.Logf("%s stderr=%q (%v)", action, stderr, err)
+			}
+		}()
 		result, err := os.ReadFile(statusPath + ".output")
 		if err != nil || !os.IsNotExist(argvErr) {
-			t.Fatalf("temporary add result=%q (%v), provider argv=%q (%v)", result, err, argv, argvErr)
+			t.Fatalf("%s result=%q (%v), provider argv=%q (%v)", action, result, err, argv, argvErr)
 		}
 		probe, err := host.ProbeBinding(ctx, destination)
 		if err != nil || len(probe.Panes) != 1 || probe.Panes[0].Marker == nil {
-			t.Fatalf("temporary add destination: %+v, %v, output=%s", probe, err, result)
+			t.Fatalf("%s destination: %+v, %v, output=%s", action, probe, err, result)
 		}
 		if scenario != "lost replacement" {
 			prior, err := host.ProbeBinding(ctx, previous)
 			if err != nil || len(prior.Panes) != 1 {
-				t.Fatalf("temporary add prior pane: %+v, %v", prior, err)
+				t.Fatalf("%s prior pane: %+v, %v", action, prior, err)
 			}
 			marker := prior.Panes[0].Marker
 			if scenario == "active" && (marker == nil || marker.BindingID != old || marker.IdentityID != worker.ID) ||
 				scenario != "active" && marker != nil {
-				t.Fatalf("temporary add changed the prior marker: %+v", marker)
+				t.Fatalf("%s changed the prior marker: %+v", action, marker)
 			}
 		}
-		checkTemporaryAddRows(t, read, worker.ID, other.ID, old, session, scenario, status, result, *probe.Panes[0].Marker)
+		checkTemporaryNameRows(t, read, worker.ID, other.ID, old, session, scenario, status, result, *probe.Panes[0].Marker)
 		return
 	}
 	if mutate {
@@ -603,7 +621,7 @@ IFS= read -r keep
 	}
 }
 
-func checkTemporaryAddRows(t *testing.T, read func(string, ...any) string, oldID, occupant core.IdentityID,
+func checkTemporaryNameRows(t *testing.T, read func(string, ...any) string, oldID, occupant core.IdentityID,
 	oldBinding core.BindingID, session, scenario, status string, raw []byte, marker core.BindingMarker,
 ) {
 	t.Helper()
@@ -614,11 +632,11 @@ func checkTemporaryAddRows(t *testing.T, read func(string, ...any) string, oldID
 		} `json:"error"`
 	}
 	if err := json.Unmarshal(raw, &report); err != nil {
-		t.Fatalf("temporary add: status=%s output=%q: %v", status, raw, err)
+		t.Fatalf("temporary name: status=%s output=%q: %v", status, raw, err)
 	}
 	if read("SELECT count(*) FROM binding_reservations") != "0" ||
 		read("SELECT content FROM role_profiles WHERE identity_id=?", oldID) != "private role" {
-		t.Fatal("temporary add leaked a reservation or removed the original role")
+		t.Fatal("temporary name leaked a reservation or removed the original role")
 	}
 	oldLifetime := read("SELECT lifetime FROM identities WHERE id=?", oldID)
 	active := core.IdentityID(read("SELECT id FROM identities WHERE canonical_name='worker' AND retired_at_ms IS NULL"))

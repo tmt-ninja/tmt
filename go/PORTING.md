@@ -2380,9 +2380,14 @@ remove or keep (lead final gap review).
   `TestNameFallbackReconcilesPriorBindingMatchesNative` pins the fallback
   touch, both detaches surviving later refusal, exact bind, and unchanged
   rows after a collision or an unverified automatic source.
-- [ ] `CLI-29b2` follow-up: `name` fallback on a temporary identity.
-  Native temporary lifetime reconciliation remains separate from the
-  saved-name path and the automatic rename.
+- [x] `CLI-29b2` follow-up: `name` fallback on a temporary identity.
+  When the automatic rename probe returns no identity, ordinary name
+  binding uses the temporary reconciliation, preservation and promotion
+  path shared with add. `TestNameFallbackReconcilesTemporaryNameMatchesNative`
+  covers the same five private rows. The automatic collision and
+  unverified-source controls continue to run first. Pre-reservation
+  replacement creation and abandonment on a later refusal remain tracked
+  with the ordinary add gap.
 - [x] `CLI-29b2` follow-up: `marked` with an existing saved name
   (`binding_command.rs::operation` → `bind_identity_with_creation_at`).
   Reconcile after the frozen marked-pane and legacy checks, then recheck

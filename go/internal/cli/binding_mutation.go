@@ -48,7 +48,7 @@ type bindingSelection struct {
 	// agent incarnation a verified stop ended, whose binding may still be
 	// active on another pane and is replaced by this one.
 	moving *core.ProcessIncarnation
-	// Only ordinary add opts in to pre-bind temporary lifetime transitions.
+	// Only ordinary add and name fallback opt in to pre-bind temporary lifetime transitions.
 	reconcileTemporaryName bool
 }
 
@@ -180,6 +180,7 @@ func (b bindingCLI) bind(ctx context.Context, ref ports.PaneRef, caller callerCl
 			return b.reuseBinding(ctx, auto, selected, key, true)
 		}
 		selected.reconcileSavedName = true
+		selected.reconcileTemporaryName = true
 	}
 	var legacy string
 	if pane.Marker == nil {
