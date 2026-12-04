@@ -152,7 +152,7 @@ func (o Observer) proveEmbeddedCodexHook(ctx context.Context, identity core.Iden
 		}
 	}
 	liveOwner, err := o.Observe(ctx, owner.PID)
-	if running && checkOwner != nil {
+	if (running || o.CheckAwaitingCodexRuntime) && checkOwner != nil {
 		if checkErr := checkOwner(liveOwner, err); checkErr != nil {
 			return Incarnation{}, checkErr
 		}

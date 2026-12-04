@@ -1464,6 +1464,22 @@ func TestEmbeddedCodexDigestPreservesCallerSnapshotRefusals(t *testing.T) {
 			wantProbes: 1, wantReads: 1, refusal: "launch:caller:process"},
 		{name: "awaiting caller error after deadline precedes runtime fence", awaiting: "ended", supplied: true,
 			processFailure: true, expireOnProcess: true, wantProbes: 1, wantReads: 1, refusal: "launch:deadline"},
+		{name: "active awaiting stopped owner settles scoped recheck unsent", awaiting: "cleared", supplied: true, rechecking: true,
+			ownerState: "T", activeProcessProbes: 7, wantProbes: 1, wantReads: 1, refusal: "launch:binding"},
+		{name: "active awaiting gone owner keeps binding refusal after deadline", awaiting: "resumed",
+			ownerState: "Z", expireOnOwner: true, activeProcessProbes: 7, wantProbes: 1, wantReads: 1, refusal: "launch:binding"},
+		{name: "active awaiting unknown owner reports binding refusal", awaiting: "ended", ownerState: "?",
+			activeProcessProbes: 7, wantProbes: 1, wantReads: 1, refusal: "launch:binding"},
+		{name: "active awaiting reused owner reports binding refusal", awaiting: "cleared", reusedOwner: true,
+			activeProcessProbes: 7, wantProbes: 1, wantReads: 1, refusal: "launch:binding"},
+		{name: "active awaiting owner error reports continuation refusal", awaiting: "resumed", ownerErr: failure,
+			activeProcessProbes: 7, wantProbes: 1, wantReads: 1, refusal: "launch:continuation:owner_probe"},
+		{name: "active awaiting owner error at deadline reports deadline", awaiting: "ended", ownerErr: failure,
+			expireOnOwner: true, activeProcessProbes: 7, wantProbes: 1, wantReads: 1, refusal: "launch:deadline"},
+		{name: "active awaiting exact owner retains placement and binding refusal", awaiting: "ended", ownerState: "S",
+			activeProcessProbes: 8, wantProbes: 1, wantReads: 1, refusal: "launch:binding"},
+		{name: "active awaiting placement error after exact owner stays raw", awaiting: "ended", placementErr: failure,
+			activeProcessProbes: 8, wantProbes: 1, wantReads: 1},
 		{name: "caller process failure after deadline", processFailure: true, expireOnProcess: true,
 			wantProbes: 1, wantReads: 1, refusal: "launch:deadline"},
 	} {
@@ -1606,6 +1622,10 @@ func TestEmbeddedCodexDigestPreservesCallerSnapshotRefusals(t *testing.T) {
 				},
 			}}
 			processProbes := 0
+			activeRememberedReads := 1
+			if tc.awaiting != "" {
+				activeRememberedReads = 0
+			}
 			runner := digestWorkerRun(func(_ context.Context, spec ports.ProcessSpec) (ports.Bounded, error) {
 				processProbes++
 				if tc.unboundCaller != "" {
@@ -1653,8 +1673,8 @@ func TestEmbeddedCodexDigestPreservesCallerSnapshotRefusals(t *testing.T) {
 				if tc.runtimeDrift || tc.success || tc.activeProcessProbes != 0 {
 					switch {
 					case spec.Args[0] == "-A":
-						if processProbes == 8 && store.rememberedReads != 1 {
-							t.Fatal("final placement check ran before remembered lookup")
+						if processProbes == 8 && store.rememberedReads != activeRememberedReads {
+							t.Fatalf("placement check after %d remembered reads, want %d", store.rememberedReads, activeRememberedReads)
 						}
 						if processProbes == 8 && (tc.placementDrift || tc.placementErr != nil) {
 							return ports.Bounded{}, tc.placementErr
@@ -1667,8 +1687,8 @@ func TestEmbeddedCodexDigestPreservesCallerSnapshotRefusals(t *testing.T) {
 						}
 						return ports.Bounded{Stdout: []byte("Sun Jan 2 00:00:00 2000 S\n")}, nil
 					case len(spec.Args) == 6 && spec.Args[1] == "46" && (tc.success || tc.activeProcessProbes >= 7):
-						if processProbes == 7 && store.rememberedReads != 1 {
-							t.Fatal("owner probe ran before remembered lookup")
+						if processProbes == 7 && store.rememberedReads != activeRememberedReads {
+							t.Fatalf("owner probe after %d remembered reads, want %d", store.rememberedReads, activeRememberedReads)
 						}
 						state := tc.ownerState
 						if state == "" {

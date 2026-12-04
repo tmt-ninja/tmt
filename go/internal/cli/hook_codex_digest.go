@@ -296,7 +296,16 @@ func (app application) withCodexDigestLaunch(ctx context.Context, root home.Root
 			verifiedLaunch, err = verifyCodexDigestEvidence(ctx, store, evidenceFor(main), session, scope)
 			return verifiedLaunch != nil, err
 		}, func(observation runtime.Observation, err error) error {
-			return digestOwnerRefusal(ctx, owner, observation, err)
+			if !matchingAwaiting {
+				return digestOwnerRefusal(ctx, owner, observation, err)
+			}
+			if err != nil {
+				return digestContinuationOwnerProbeRefusal(ctx)
+			}
+			if observation.Match(owner) != runtime.Alive {
+				return hookDigestRefusal("launch:binding")
+			}
+			return nil
 		})
 	if errors.Is(err, runtime.ErrEmbeddedCodexDigestAwaitingRuntimeMismatch) {
 		return hookDigestRefusal("launch:binding")

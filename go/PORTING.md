@@ -4171,6 +4171,12 @@ remove or keep (lead final gap review).
   check the session key and reread the remembered thread before
   `launch:endpoint` (`provider_hook_command.rs:969-1017,1250-1283`).
   Fakes pin storage, session and remembered precedence without owner proof or claim.
+  Matching active awaiting Codex launches use the native continuation
+  owner-probe diagnostic with deadline precedence. A completed observation
+  that cannot confirm the owner reports `launch:binding`
+  (`provider_hook_command.rs:2205-2229,2273-2290`).
+  - [ ] Codex awaiting-session continuation writer and fresh proof after
+    the exact live launcher. Match native commit, close, read and recheck.
   Handoff:
   go-1/next-wip, remaining caller, process and continuation diagnostics
   still open. Focused checks only.
