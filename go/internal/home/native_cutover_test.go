@@ -50,7 +50,8 @@ func TestClassifyNativeRootCutoverPrivateSelection(t *testing.T) {
 			if test.want != "" {
 				want = &nativeRootCutover{former: filepath.Join(world, test.want), current: current}
 			}
-			if err != nil || !reflect.DeepEqual(got, want) {
+			if err != nil || (got == nil) != (want == nil) || got != nil &&
+				(got.former != want.former || got.current != want.current || !got.source.IsDir()) {
 				t.Fatalf("candidate = %+v (%v), want %+v", got, err, want)
 			}
 			if _, err := os.Lstat(current); !errors.Is(err, fs.ErrNotExist) {
