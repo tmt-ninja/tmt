@@ -174,7 +174,21 @@ func (s *requestSession) openOpsAuxiliary(ctx context.Context, id core.IdentityI
 	case err != nil:
 		return nil, &Fault{Code: "TERMINAL_OPEN_FAILED", Message: fmt.Sprintf("Nothing was started: no terminal was opened: %v.", err)}
 	}
-	return map[string]any{"identityId": id, "terminalId": terminal.ID, "socket": terminal.Socket, "pane": terminal.ID, "directory": directory}, nil
+	return opsTerminalOpened{TerminalID: terminal.ID, Socket: terminal.Socket, Pane: terminal.ID, Directory: directory,
+		IdentityID: id}, nil
+}
+
+// opsTerminalOpened is native api/terminal.rs open's answer: terminal_json
+// (terminalId, socket, pane, busy, createdMs, shell), then identityId and
+// directory appended, then busy, createdMs, shell and program removed. With
+// serde_json's preserve_order, Map::remove is swap_remove, which leaves this
+// order.
+type opsTerminalOpened struct {
+	TerminalID string          `json:"terminalId"`
+	Socket     string          `json:"socket"`
+	Pane       string          `json:"pane"`
+	Directory  string          `json:"directory"`
+	IdentityID core.IdentityID `json:"identityId"`
 }
 
 func (s *requestSession) listOpsAuxiliaryMany(ctx context.Context, ids []core.IdentityID) (any, *Fault) {

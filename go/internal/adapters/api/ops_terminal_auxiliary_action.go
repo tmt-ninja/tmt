@@ -38,7 +38,11 @@ func respondOpsAuxiliaryClose(ctx context.Context, root home.Root, request Reque
 	case err != nil:
 		return nil, &Fault{Code: "API_UNAVAILABLE", Message: fmt.Sprintf("The terminal may still be running: %v.", err)}
 	default:
-		return map[string]any{"terminalId": input.ID, "closed": true}, nil
+		// Native json! order (preserve_order): terminalId, then closed.
+		return struct {
+			TerminalID string `json:"terminalId"`
+			Closed     bool   `json:"closed"`
+		}{input.ID, true}, nil
 	}
 }
 
@@ -68,7 +72,12 @@ func (s *requestSession) respondOpsAuxiliaryRun(ctx context.Context, request Req
 	}
 	switch result {
 	case ptyprotocol.TerminalRunSubmitted:
-		return map[string]any{"identityId": input.IdentityID, "terminalId": input.TerminalID, "submitted": true}, nil
+		// Native json! order (preserve_order): identityId, terminalId, submitted.
+		return struct {
+			IdentityID core.IdentityID `json:"identityId"`
+			TerminalID string          `json:"terminalId"`
+			Submitted  bool            `json:"submitted"`
+		}{input.IdentityID, input.TerminalID, true}, nil
 	case ptyprotocol.TerminalRunBusy:
 		return nil, &Fault{Code: "TERMINAL_BUSY", Message: "The terminal's shell is not idle; nothing was submitted."}
 	case ptyprotocol.TerminalRunEnded:

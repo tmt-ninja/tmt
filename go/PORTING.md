@@ -2718,7 +2718,16 @@ remove or keep (lead final gap review).
     seeded records (a form, a kept reply, a retained room). pane.screen on a
     live host runs as the unchanged `test/e2e/pane-screen.e2e.test.ts` case
     in the typescript-parity allowlist (go-3, 12-05, lead mandate for that
-    go.yml line).
+    go.yml line). Slice 2 (`TestAPIMemberTerminalsMatchNativeBytes`, a live
+    world per runtime: its own private tmux server with a named shell
+    member and a short /tmp sandbox, since terminal sockets are
+    <root>/pty/term_<32 hex>.sock): terminal.list (one and batch),
+    terminal.open, terminal.stream on a tmux member, terminal.close and its
+    misses. Fixed to native order: terminal.open's answer (terminal_json,
+    then identityId and directory, then four fields swap_removed under
+    preserve_order: terminalId, socket, pane, directory, identityId),
+    terminal.close (terminalId, closed) and terminal.run (identityId,
+    terminalId, submitted; its live row is slice 3).
   `identity.remove` follows native verified_stop remove_by_id: the active
   marker clears through the binding's own host (tmux and built-in members in
   the shared writer, an external driver right after the retire), then
