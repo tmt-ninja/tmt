@@ -175,11 +175,17 @@ type BindingReservation struct {
 	ExpiresAtMs       uint64
 }
 
+// LaunchTransition is native session::SessionTransition, stored in
+// bindings.last_transition.
 type LaunchTransition string
 
 const (
-	LaunchTransitionStarted LaunchTransition = "started"
-	LaunchTransitionResumed LaunchTransition = "resumed"
+	LaunchTransitionStarted   LaunchTransition = "started"
+	LaunchTransitionResumed   LaunchTransition = "resumed"
+	LaunchTransitionCleared   LaunchTransition = "cleared"
+	LaunchTransitionCompacted LaunchTransition = "compacted"
+	LaunchTransitionForked    LaunchTransition = "forked"
+	LaunchTransitionEnded     LaunchTransition = "ended"
 )
 
 // PlainProgramName is native session::plain_program_name: the last

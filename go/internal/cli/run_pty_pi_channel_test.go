@@ -98,6 +98,14 @@ func verifyPTYPiChannelSendNow(t *testing.T, ctx context.Context, store *storage
 	if err != nil || !strings.Contains(string(record), `"foreground":{"pid":`) {
 		t.Fatalf("Pi enrollment record %s: %v", record, err)
 	}
+	// The hook admits the session before its parent's advisory workspace
+	// capture returns, and Pi runs that hook synchronously, so the channel
+	// extension may not listen yet. Its socket is the readiness signal.
+	socketPath := filepath.Join(root.Dir, "channels", "pi", string(binding.ID)+".sock")
+	waitForPrivateFake(t, ctx, func() (bool, error) {
+		info, err := os.Stat(socketPath)
+		return err == nil && info.Mode()&os.ModeSocket != 0, nil
+	})
 	sender := core.IdentityID("60000000-0000-4000-8000-000000000011")
 	if err := store.Write(ctx, func(tx ports.StoreTx) error {
 		return tx.Identities().Insert(core.Identity{ID: sender, Name: "Sender", CanonicalName: "sender", Lifetime: core.LifetimeSaved}, hookNowMs())

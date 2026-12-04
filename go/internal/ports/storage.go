@@ -83,6 +83,7 @@ type BindingRepo interface {
 	// a read snapshot. Release the transaction before the verified host close.
 	CanClosePane(expected core.Binding, observedAtMs uint64) (bool, error)
 	ObserveLaunchActivity(LaunchActivityObservation) (bool, error)
+	ObserveClaudeLifecycle(ClaudeLifecycleObservation) (bool, error)
 	ObserveCodexHook(CodexHookObservation) (bool, error)
 	ReadAgyHookTarget(core.EndpointKey) (*AgyHookTarget, error)
 	ReadAgyRememberedStart(session string) (*core.ResumeSnapshot, error)
@@ -105,6 +106,15 @@ type DigestPromptObservation struct {
 	Owner, Runtime  core.ProcessIncarnation
 	ProviderSession string
 	ObservedAtMs    uint64
+}
+
+// ClaudeLifecycleObservation is native commit_session for a Claude lifecycle
+// proposal: Next replaces Expected's session columns only while the whole
+// binding is still Expected.
+type ClaudeLifecycleObservation struct {
+	Expected     core.Binding
+	Next         core.BindingSessionState
+	ObservedAtMs uint64
 }
 
 // LaunchActivityObservation contains startup evidence verified outside SQLite.

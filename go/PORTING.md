@@ -2794,15 +2794,30 @@ remove or keep (lead final gap review).
   Open: Codex hook paths do not name their server yet (rebase onto go-2's
   codex-cb first); Agy tool activity names none (its storage reports only
   waitingSince); `--caller-session` stays NOT_PORTED (caller_session_command
-  worker). Divergence: an undecodable payload (for example empty stdin) is
-  native Err (worker exit 1, parent lifecycle line) but Go's Claude path
-  returns a silent success in both. Case 891 waits on Claude SessionEnd: Go's
-  Claude hook has no non-start lifecycle (hook_callback.go, CLI-29 NOT
-  PORTED), so SessionEnd commits nothing and names no server. Its paired test
-  is on `origin/go-3/cli34-891-wip` with the fixture fixed to exec the
-  scripted parent as `claude` (the e2e image copies claude-hook-fixture to
-  `claude`, and admission finds the provider by that process name);
-  SessionStart, UserPromptSubmit and Stop already pass on Go.
+  worker). Because Pi runs its hook synchronously and the parent captures
+  after the session commit, the Pi channel may listen only after that
+  capture; the pi-channel reentry case waits for the channel socket first.
+  Claude non-start lifecycle (go-3, 12-05, lead mandate for core): native
+  drivers/claude.rs decode_hook is `claude.DecodeLifecycle`; a SessionEnd
+  (clear, resume, logout, prompt_input_exit, other) proves the pane's main
+  Claude, proposes ClaudeObservation::propose's non-starting state through
+  core `BindingSessionState.Transition` (native binding/session.rs
+  transition; `HoldSwitch` is hold_switch for the starting clear/resume
+  slice), and commits with storage `ObserveClaudeLifecycle` (whole-binding
+  fence, one session CAS, capture batches closed once the runtime leaves
+  running or the key changes). Only a recorded `ended` runtime refuses an
+  end: a repeated end of the same key on an unknown runtime commits again, as
+  go-2's hosted probe3 shows for Codex. A refused proposal or commit, an
+  unreadable input and a payload no decoder admits are native's Err (worker
+  exit 1, parent lifecycle line); native ACTIVITY_EVENTS stay silent until
+  CLI-29 ports them. Case 891
+  (`TestWorkspaceCaptureAdmittedLaunchResumeAndProviderHookObservations`)
+  runs the scripted parent as `claude`, as the e2e image installs
+  claude-hook-fixture. Still open: Claude SessionStart clear, compact and
+  fork (the starting proposals). Follow-up for one owner (go-2's area):
+  storage/codex_hook.go implements the same session rules inline in SQL
+  (TestCodexHookEmbeddedTransitions*); it should move onto the core
+  Transition/HoldSwitch functions.
   Handoff (go-3 park, 12-03 10:00 CST). Restore and capture are done and
   green on ubuntu and macOS (dispatch 46989531613). Remaining TS case:
   891 (launch, resume and hook capture). 891's paired test with a Go

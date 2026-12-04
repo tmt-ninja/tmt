@@ -1,0 +1,70 @@
+package core
+
+// sessionKeyIs is native `self.key == Some(key)`: the observed key is the
+// recorded runtime incarnation and its provider session, if any.
+func (s BindingSessionState) sessionKeyIs(runtime ProcessIncarnation, session *string) bool {
+	if s.Runtime == nil || *s.Runtime != runtime {
+		return false
+	}
+	if s.ProviderSessionID == nil || session == nil {
+		return s.ProviderSessionID == nil && session == nil
+	}
+	return *s.ProviderSessionID == *session
+}
+
+func (s BindingSessionState) lastIs(transition LaunchTransition) bool {
+	return s.LastTransition != nil && *s.LastTransition == string(transition)
+}
+
+// Transition is native BindingSessionState::transition (binding/session.rs):
+// an end, compaction, clear or resume of the exact observed key. An ended
+// runtime refuses; after a recorded end only another end applies. A next
+// session renames the key only for a clear or resume. An end leaves the
+// runtime unknown; anything else keeps it running.
+func (s BindingSessionState) Transition(runtime ProcessIncarnation, session *string, transition LaunchTransition,
+	next *string,
+) (BindingSessionState, bool) {
+	if !s.sessionKeyIs(runtime, session) || s.RuntimeState == "ended" {
+		return BindingSessionState{}, false
+	}
+	if s.RuntimeState == "unknown" && s.lastIs(LaunchTransitionEnded) && transition != LaunchTransitionEnded {
+		return BindingSessionState{}, false
+	}
+	switch transition {
+	case LaunchTransitionEnded, LaunchTransitionCompacted, LaunchTransitionCleared, LaunchTransitionResumed:
+	default:
+		return BindingSessionState{}, false
+	}
+	if next != nil && transition != LaunchTransitionCleared && transition != LaunchTransitionResumed {
+		return BindingSessionState{}, false
+	}
+	out := s
+	if next != nil {
+		value := *next
+		out.ProviderSessionID = &value
+	}
+	last := string(transition)
+	out.LastTransition = &last
+	out.RuntimeState = "running"
+	if transition == LaunchTransitionEnded {
+		out.RuntimeState = "unknown"
+	}
+	return out, true
+}
+
+// HoldSwitch is native BindingSessionState::hold_switch: a launch-owned
+// running runtime whose same process starts another conversation by clear or
+// resume before its matching end is held as unknown until that end.
+func (s BindingSessionState) HoldSwitch(runtime ProcessIncarnation, session *string, transition LaunchTransition,
+) (BindingSessionState, bool) {
+	if s.Runtime == nil || s.RuntimeState != "running" || s.LaunchOwner == nil || *s.Runtime != runtime ||
+		s.ProviderSessionID == nil || session != nil && *s.ProviderSessionID == *session ||
+		transition != LaunchTransitionCleared && transition != LaunchTransitionResumed {
+		return BindingSessionState{}, false
+	}
+	out := s
+	out.RuntimeState = "unknown"
+	last := string(transition)
+	out.LastTransition = &last
+	return out, true
+}

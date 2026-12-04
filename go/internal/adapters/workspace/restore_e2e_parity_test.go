@@ -2771,3 +2771,205 @@ func TestWorkspaceRestoreWaitsForARestoredPaneDirectoryAndRefusesOneThatNeverSet
 		t.Fatalf("refusal differs\n    go: %s\nnative: %s", refusals["go"], native)
 	}
 }
+
+// restoreScriptedClaudeSource is the scripted parent of native
+// examples/claude-hook-fixture.rs that case 891 uses: it runs each scenario
+// step against the pinned CLI, holding at a checkpoint until released, and
+// stages its {code, stdout, stderr} report. No provider is involved.
+const restoreScriptedClaudeSource = `package main
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"os"
+	"os/exec"
+	"time"
+)
+
+type step struct {
+	Args       []string        ` + "`json:\"args\"`" + `
+	Input      json.RawMessage ` + "`json:\"input\"`" + `
+	Checkpoint string          ` + "`json:\"checkpoint\"`" + `
+}
+
+func main() {
+	if len(os.Args) != 4 {
+		os.Exit(96)
+	}
+	data, err := os.ReadFile(os.Args[2])
+	var steps []step
+	if err != nil || json.Unmarshal(data, &steps) != nil {
+		os.Exit(96)
+	}
+	results := []map[string]any{}
+	for _, s := range steps {
+		if s.Checkpoint != "" {
+			if os.WriteFile(s.Checkpoint, []byte("ready"), 0600) != nil {
+				os.Exit(95)
+			}
+			limit := time.Now().Add(10 * time.Second)
+			for {
+				state, _ := os.ReadFile(s.Checkpoint)
+				if string(state) == "continue" {
+					break
+				}
+				if time.Now().After(limit) {
+					os.Exit(94)
+				}
+				time.Sleep(5 * time.Millisecond)
+			}
+		}
+		cmd := exec.Command(os.Args[1], s.Args...)
+		if len(s.Input) != 0 {
+			cmd.Stdin = bytes.NewReader(s.Input)
+		}
+		var stdout, stderr bytes.Buffer
+		cmd.Stdout, cmd.Stderr = &stdout, &stderr
+		code := 0
+		if err := cmd.Run(); err != nil {
+			var exit *exec.ExitError
+			if !errors.As(err, &exit) {
+				os.Exit(93)
+			}
+			code = exit.ExitCode()
+		}
+		results = append(results, map[string]any{"code": code, "stdout": stdout.String(), "stderr": stderr.String()})
+	}
+	report, _ := json.Marshal(results)
+	stage := os.Args[3] + ".pending"
+	if os.WriteFile(stage, report, 0600) != nil || os.Rename(stage, os.Args[3]) != nil {
+		os.Exit(92)
+	}
+}
+`
+
+func TestWorkspaceCaptureAdmittedLaunchResumeAndProviderHookObservations(t *testing.T) {
+	withRestoreWorld(t, func(t *testing.T, w *restoreWorld) {
+		pane := w.createShellPane("snapshot-provider")
+		const session = "33333333-3333-4333-8333-333333333333"
+		scenario := filepath.Join(w.root, "provider-scenario.json")
+		report := filepath.Join(w.root, "provider-report.json")
+		checkpoint := filepath.Join(w.root, "provider-checkpoint")
+		home := filepath.Join(w.root, "provider-home")
+		if err := os.Mkdir(home, 0700); err != nil {
+			t.Fatal(err)
+		}
+		step := func(event, source string) map[string]any {
+			input := map[string]any{"hook_event_name": event, "session_id": session}
+			if event == "SessionStart" {
+				input["source"] = source
+			} else {
+				input["reason"] = source
+			}
+			// Inspect the admitted worker result independently of optional parent
+			// capture headroom.
+			return map[string]any{"args": []string{"__hook", "claude", "--worker", "--work-budget-ms", "2000"}, "input": input}
+		}
+		writeScenario := func(source string) {
+			data, _ := json.Marshal([]any{
+				map[string]any{"args": []string{"whoami", "--json"}, "checkpoint": checkpoint},
+				step("SessionStart", source),
+				map[string]any{"args": []string{"whoami", "--json"}},
+				step("UserPromptSubmit", ""),
+				step("Stop", ""),
+				step("SessionEnd", "other"),
+			})
+			if err := os.WriteFile(scenario, data, 0600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		// The e2e image installs claude-hook-fixture as `claude`: hook admission
+		// finds the provider in the caller's ancestry by that process name.
+		fake := w.restoreProgram("claude", restoreScriptedClaudeSource)
+		script := "#!/bin/sh\nexec " + shellWord(fake) + " " + shellWord(w.rt.executable) + " " + shellWord(scenario) + " " + shellWord(report) + "\n"
+		if err := os.WriteFile(filepath.Join(w.wrapperDir, "claude"), []byte(script), 0700); err != nil {
+			t.Fatal(err)
+		}
+		for _, launch := range []struct {
+			source string
+			args   []string
+		}{
+			{"startup", []string{"run", "-s", "Snapshot Runner", "claude"}},
+			{"resume", []string{"resume", "Snapshot Runner"}},
+		} {
+			writeScenario(launch.source)
+			_ = os.Remove(checkpoint)
+			_ = os.Remove(report)
+			status := filepath.Join(w.root, launch.source+".status")
+			// The fixture's panes lack the wrapper dir on PATH; pass the
+			// private PATH so claude resolves to the scripted parent.
+			w.submitForeground(pane, launch.args, status, "HOME="+home, "PATH="+w.paneEnv)
+			if got := w.waitForFileContent(checkpoint, launch.source+" provider ready"); got != "ready" {
+				t.Fatalf("checkpoint = %q", got)
+			}
+			// The scripted child holds before any CLI callback. Wait for the native
+			// launch admission independently, as the normal hook parent would do.
+			w.waitFor(5*time.Second, launch.source+" native launch admitted", func() bool {
+				rows := w.tableRows("SELECT runtime_state FROM bindings WHERE pane_id = ?", pane)
+				return len(rows) == 1 && rows[0]["runtime_state"] == "running"
+			})
+			// No hook parent has captured yet: this is the pre-spawn launch event.
+			identity, _ := w.snapshotPane(pane)["identity"].(map[string]any)
+			wantSession := any(nil)
+			if launch.source == "resume" {
+				wantSession = session
+			}
+			if identity["name"] != "Snapshot Runner" || identity["lifetime"] != "saved" || identity["session"] != wantSession {
+				t.Fatalf("%s launch identity = %v", launch.source, identity)
+			}
+			if err := os.WriteFile(checkpoint, []byte("continue"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			// Six finite CLI calls run after the checkpoint, including four
+			// admitted workers with their two-second work budgets.
+			if got := w.waitForFileContent(status, launch.source+" provider exit"); got != "0" {
+				t.Fatalf("%s status = %q", launch.source, got)
+			}
+			var results []struct {
+				Code           int
+				Stdout, Stderr string
+			}
+			if err := json.Unmarshal(w.readFile(report), &results); err != nil || len(results) != 6 {
+				t.Fatalf("report = %s (%v)", w.readFile(report), err)
+			}
+			for index, result := range results {
+				if result.Code != 0 || result.Stderr != "" {
+					t.Fatalf("%s step %d = %+v", launch.source, index, result)
+				}
+			}
+			var whoami struct{ ID string }
+			if err := json.Unmarshal([]byte(results[2].Stdout), &whoami); err != nil || whoami.ID == "" {
+				t.Fatalf("whoami = %q", results[2].Stdout)
+			}
+			hook := func(index int) map[string]any {
+				var value map[string]any
+				if err := json.Unmarshal([]byte(results[index].Stdout), &value); err != nil {
+					t.Fatalf("hook %d stdout = %q", index, results[index].Stdout)
+				}
+				return value
+			}
+			var context struct {
+				HookSpecificOutput struct{ AdditionalContext string }
+			}
+			start, _ := hook(1)["context"].(string)
+			if err := json.Unmarshal([]byte(start), &context); err != nil || !strings.Contains(context.HookSpecificOutput.AdditionalContext, whoami.ID) {
+				t.Fatalf("SessionStart context = %q", start)
+			}
+			if hook(5)["context"] != "" {
+				t.Fatalf("SessionEnd context = %v", hook(5)["context"])
+			}
+			for _, index := range []int{1, 3, 4, 5} {
+				workspace, _ := hook(index)["workspace"].(map[string]any)
+				if workspace["socket"] != w.socket || workspace["pid"] != float64(w.serverPID) {
+					t.Fatalf("%s hook %d workspace = %v", launch.source, index, workspace)
+				}
+			}
+			// Completion capture independently reflects the durable hook session.
+			identity, _ = w.snapshotPane(pane)["identity"].(map[string]any)
+			if identity["id"] != whoami.ID || identity["harness"] != "claude" || identity["session"] != session {
+				t.Fatalf("%s completion identity = %v", launch.source, identity)
+			}
+		}
+	})
+}

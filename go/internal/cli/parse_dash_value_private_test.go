@@ -365,8 +365,10 @@ func TestOptionValueStartingWithDashMatchesNative(t *testing.T) {
 		// Native execute(worker=true) fails a spent budget with exit 1 and the
 		// lifecycle line; the budget parser caps at MAXIMUM_HOOK_WORK_BUDGET_MS.
 		"hook worker spent budget": {"__hook", "pi", "--worker", "--work-budget-ms", "0"},
-		"hook worker over budget":  {"__hook", "claude", "--worker", "--work-budget-ms", "2001"},
-		"hook worker budget text":  {"__hook", "claude", "--worker", "--work-budget-ms", "+5"},
+		// Native observe: a payload no decoder admits is Err (here empty stdin).
+		"hook worker undecodable": {"__hook", "claude", "--worker"},
+		"hook worker over budget": {"__hook", "claude", "--worker", "--work-budget-ms", "2001"},
+		"hook worker budget text": {"__hook", "claude", "--worker", "--work-budget-ms", "+5"},
 	}
 	// Go-only rows run only in Go: native panics on a bare `tmt workspace`
 	// (status 101, parser.rs:997, #7153), and a valid caller-session line that

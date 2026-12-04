@@ -186,6 +186,10 @@ func (app application) dispatchHook(ctx context.Context, root home.Root, inv inv
 		if provider == "codex" {
 			return codexHookReport{}
 		}
+		if provider == "claude" {
+			// Native execute: an unreadable input is Err.
+			return app.hookFailed(provider, nil, false)
+		}
 		return hookReport{}
 	}
 	if provider == "agy" {
@@ -222,6 +226,13 @@ func (app application) dispatchHook(ctx context.Context, root home.Root, inv inv
 		return hookReport{}
 	}
 	prompt := claude.PromptSession(body) != ""
+	lifecycle, decoded := claude.DecodeLifecycle(body)
+	// Native observe: a payload no turn, prompt, activity or lifecycle decoder
+	// admits is Err. Activity events stay silent until CLI-29 ports them.
+	if !prompt && !decoded && !claude.IsActivityEvent(body) {
+		return app.hookFailed("claude", body, false)
+	}
+	ending := decoded && !lifecycle.Starting
 	if !ok && !inv.has("activity-only") && claude.IsStartupHook(body) {
 		context, failed := app.unboundStartContext(ctx, root, "claude", nil)
 		if failed {
@@ -229,7 +240,8 @@ func (app application) dispatchHook(ctx context.Context, root home.Root, inv inv
 		}
 		return hookReport{context: context}
 	}
-	if !ok || inv.has("activity-only") || !prompt && !claude.IsStartupHook(body) {
+	// NOT PORTED (CLI-34 A, second commit): SessionStart clear, compact and fork.
+	if !ok || inv.has("activity-only") || !prompt && !ending && !claude.IsStartupHook(body) {
 		return hookReport{}
 	}
 	claim, probe, failure, builtin := app.observeBuiltinHookCaller(ctx, root)
@@ -260,6 +272,17 @@ func (app application) dispatchHook(ctx context.Context, root home.Root, inv inv
 	}
 	if prompt {
 		if admitted, err := claude.AdmitDigestPrompt(ctx, body, capture, observer, store); err == nil && admitted {
+			noteHookWorkspace(ctx, capture.Binding.Server)
+		}
+	} else if ending {
+		// Native observe_bound_lifecycle_event: a refused or failed commit is
+		// Err; a committed end refreshes the badge and names its server.
+		committed, err := claude.ObserveEnd(ctx, lifecycle, capture, observer, store)
+		if err != nil {
+			return app.hookFailed("claude", body, false)
+		}
+		if committed {
+			app.refreshHookPaneBadge(ctx, root, capture.Binding)
 			noteHookWorkspace(ctx, capture.Binding.Server)
 		}
 	} else if committed, err := claude.AdmitStartup(ctx, body, capture, observer, store); err == nil && committed {

@@ -171,8 +171,11 @@ func TestProviderHookIsHiddenAndDispatchesSilently(t *testing.T) {
 	if _, failure := parse([]string{"__hook", "gemini"}); failure == nil || failure.Code != "USAGE_ERROR" {
 		t.Fatalf("unsupported hook provider = %+v", failure)
 	}
+	// Native execute: an empty payload decodes as no event, which is Err for
+	// every provider (provider_hook_command.rs observe 1484-1491): the
+	// provider-facing hook still exits 0 and prints only the lifecycle line.
 	for _, fixture := range []struct{ provider, diagnostic string }{
-		{"claude", ""},
+		{"claude", flavor.Binary + ": lifecycle context unavailable; continuing without context.\n"},
 		{"codex", flavor.Binary + ": lifecycle context unavailable; continuing without context.\n"},
 	} {
 		stdin, err := os.Open(os.DevNull)

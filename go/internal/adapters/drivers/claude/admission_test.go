@@ -39,12 +39,18 @@ type activityRepo struct {
 	ports.BindingRepo
 	calls   []ports.LaunchActivityObservation
 	prompts []ports.DigestPromptObservation
+	ends    []ports.ClaudeLifecycleObservation
 	ok      bool
 	err     error
 }
 
 func (r *activityRepo) ObserveLaunchActivity(observation ports.LaunchActivityObservation) (bool, error) {
 	r.calls = append(r.calls, observation)
+	return r.ok, r.err
+}
+
+func (r *activityRepo) ObserveClaudeLifecycle(observation ports.ClaudeLifecycleObservation) (bool, error) {
+	r.ends = append(r.ends, observation)
 	return r.ok, r.err
 }
 
