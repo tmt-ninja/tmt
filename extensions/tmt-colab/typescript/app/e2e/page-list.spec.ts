@@ -1087,9 +1087,10 @@ test('the module menu is the fixed list: All pages and Templates, Shortcuts with
   await mount(page);
   // A wide screen's module rows are in the menu floated from the pill (#6997).
   const menu = await openModuleNavigation(page);
-  // Active pages shown: 4, two of which wait on the viewer.
-  await expect(menu.locator('a[data-id="all"]')).toHaveText(/List\s*4/);
-  await expect(menu.locator('.tmt-ui-rail-sub-group')).toHaveText(['Work', 'ShortcutsManage']);
+  const all = menu.locator('a[data-id="all"]');
+  await expect(all.locator('.tmt-ui-module-menu-label')).toHaveText('All pages');
+  await expect(all.locator('.tmt-ui-shell-count')).toHaveText('4');
+  await expect(menu.locator('.tmt-ui-rail-sub-group')).toHaveText(['Colab', 'ShortcutsManage']);
   await expect(menu.getByRole('button', { name: 'Manage', exact: true })).toBeVisible();
   await expect(menu.getByRole('button', { name: 'New shortcut' })).toHaveCount(0);
   expect(
@@ -1126,7 +1127,7 @@ test('the module menu is the fixed list: All pages and Templates, Shortcuts with
   await mount(page, 'shells');
   await openModuleNavigation(page);
   await expect(menu.locator('.tmt-ui-rail-sub-group')).toHaveText([
-    'Work',
+    'Colab',
     'ShortcutsManage',
     'Dashboards',
   ]);
@@ -1211,7 +1212,8 @@ for (const theme of ['light', 'dark'] as const) {
     }, theme);
     await openModuleNavigation(page);
     const row = moduleMenu(page).locator('a[data-id="all"]');
-    await expect(row).toHaveText(/List\s*4/);
+    await expect(row.locator('.tmt-ui-module-menu-label')).toHaveText('All pages');
+    await expect(row.locator('.tmt-ui-shell-count')).toHaveText('4');
     // At rest: open settings so All pages is not the selected row.
     await moduleMenu(page).locator('a[data-id="colab-settings"]').click();
     // The pick closed the floated menu (#6997); open it again, the pointer resting off the rows at
