@@ -578,7 +578,7 @@ var (
 // savedShellProcess reads the saved terminal's recorded shell incarnation.
 func (w *liveAPIWorld) savedShellProcess(id string) (int, sys.ProcessStart) {
 	w.t.Helper()
-	db, err := sql.Open("sqlite", "file:"+filepath.Join(w.root, w.rt.database)+"?mode=ro")
+	db, err := sql.Open("sqlite", readOnlyOracleDSN(filepath.Join(w.root, w.rt.database)))
 	if err != nil {
 		w.t.Fatal(err)
 	}

@@ -139,7 +139,7 @@ func (w *builtinAPIWorld) track(pid int) {
 
 // binding reads the member's identity id and runtime state from the store.
 func (w *builtinAPIWorld) binding() (string, string) {
-	db, err := sql.Open("sqlite", "file:"+filepath.Join(w.root, w.rt.database)+"?mode=ro")
+	db, err := sql.Open("sqlite", readOnlyOracleDSN(filepath.Join(w.root, w.rt.database)))
 	if err != nil {
 		return "", ""
 	}
@@ -416,7 +416,7 @@ func stopAgentOutcome(t *testing.T, rt apiRuntime, bin string, closing bool, uui
 		return res
 	}
 	query := func(statement string, dest ...any) bool {
-		db, err := sql.Open("sqlite", "file:"+filepath.Join(root, rt.database)+"?mode=ro")
+		db, err := sql.Open("sqlite", readOnlyOracleDSN(filepath.Join(root, rt.database)))
 		if err != nil {
 			return false
 		}

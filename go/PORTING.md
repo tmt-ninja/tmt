@@ -3037,6 +3037,16 @@ remove or keep (lead final gap review).
     samples /dev/ttys* every 10 s. On failure it prints both kernel log
     lines and the holders of /dev/ttys*. Dispatch it again at the next real
     hit: the devfs line confirms (1), and a count near 511 confirms (2).
+  - [ ] Test oracle reads (handoff to go-1): read-only oracle opens need a
+    bounded busy_timeout. With modernc's default of 0, a Core process
+    holding the WAL recover lock fails the read with SQLITE_BUSY_RECOVERY
+    (261); probe run 47405840430 hit it in
+    TestWorkspaceCaptureAdmittedLaunchResumeAndProviderHookObservations/go.
+    The api and workspace packages now open through `readOnlyOracleDSN`
+    (`_pragma=busy_timeout(5000)`), and so does test/parity. Still on a zero
+    timeout: internal/cli/run_pi_managed_test.go (piSnapshotDSN) and
+    test/e2e/exchange_test.go:347. Production read-only opens keep a zero
+    timeout, as native storage does.
 - [x] `CLI-35` Compose `tick` runs, status and timer controls.
   Bare timer matches native preview, help remains read-only and preview
   refuses consent flags. Human holder JSON follows native declaration order.

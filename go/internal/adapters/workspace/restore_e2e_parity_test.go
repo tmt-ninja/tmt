@@ -1872,7 +1872,7 @@ func TestWorkspaceRestoreStartsExactResumeAndLiteralBoardArgvLeavesMissingStaleC
 				})
 				if resumeStarted {
 					w.waitFor(5*time.Second, "foreground resume completion stored", func() bool {
-						oracle, err := sql.Open("sqlite", "file:"+w.database()+"?mode=ro")
+						oracle, err := sql.Open("sqlite", readOnlyOracleDSN(w.database()))
 						if err != nil {
 							return false
 						}
@@ -2025,9 +2025,17 @@ func traceCommands(data []byte) []string {
 }
 
 // tableRows reads whole rows, for the TS durable-state comparisons.
+// readOnlyOracleDSN opens the state database read-only for test oracles.
+// The bounded busy_timeout lets SQLite's busy handler retry a transient
+// SQLITE_BUSY or SQLITE_BUSY_RECOVERY while a Core process holds the WAL
+// recover lock; with modernc's default of 0 a single overlap failed the read.
+func readOnlyOracleDSN(path string) string {
+	return "file:" + path + "?mode=ro&_pragma=busy_timeout(5000)"
+}
+
 func (w *restoreWorld) tableRows(query string, args ...any) []map[string]any {
 	w.t.Helper()
-	db, err := sql.Open("sqlite", "file:"+w.database()+"?mode=ro")
+	db, err := sql.Open("sqlite", readOnlyOracleDSN(w.database()))
 	if err != nil {
 		w.t.Fatal(err)
 	}

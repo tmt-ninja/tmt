@@ -57,7 +57,7 @@ func runNative(t *testing.T, native, nativeHome string, args ...string) {
 // schema returns the user-visible schema objects, one normalized line each.
 func schema(t *testing.T, path string) []string {
 	t.Helper()
-	db, err := sql.Open("sqlite", "file:"+path+"?mode=ro")
+	db, err := sql.Open("sqlite", "file:"+path+"?mode=ro&_pragma=busy_timeout(5000)") // bounded retry of a transient busy
 	if err != nil {
 		t.Fatal(err)
 	}

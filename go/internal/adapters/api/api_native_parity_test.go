@@ -161,9 +161,17 @@ func (w *apiWorld) requireOK(res ports.Bounded, label string) {
 
 // everyTable is api.test.ts everyTable: every user table's rows, read
 // without the implementation.
+// readOnlyOracleDSN opens the state database read-only for test oracles.
+// The bounded busy_timeout lets SQLite's busy handler retry a transient
+// SQLITE_BUSY or SQLITE_BUSY_RECOVERY while a Core process holds the WAL
+// recover lock; with modernc's default of 0 a single overlap failed the read.
+func readOnlyOracleDSN(path string) string {
+	return "file:" + path + "?mode=ro&_pragma=busy_timeout(5000)"
+}
+
 func (w *apiWorld) everyTable() map[string][]map[string]any {
 	w.t.Helper()
-	db, err := sql.Open("sqlite", "file:"+w.database+"?mode=ro")
+	db, err := sql.Open("sqlite", readOnlyOracleDSN(w.database))
 	if err != nil {
 		w.t.Fatal(err)
 	}
