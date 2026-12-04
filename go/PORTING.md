@@ -4003,8 +4003,11 @@ remove or keep (lead final gap review).
   server now reports `launch:caller` for Agy and Claude, with deadline
   precedence (`provider_hook_command.rs:1102-1110,1364-1371`). The
   shared fixture pins no pane, storage or process proof and a
-  definitely-unsent Claude recheck. Built-in PTY and ordinary Stop are
-  unchanged. Handoff:
+  definitely-unsent Claude recheck. Claude Digest rejects malformed
+  present `CLAUDE_PID` as `launch:host` before caller resolution
+  (`drivers/claude.rs:31-43,839-847`, `claude/caller_session.rs:18-20`,
+  `provider_hook_command.rs:1172-1178`). Fake checks pin native PID text
+  bounds, quiet absence and unchanged ordinary Stop. Handoff:
   go-1/next-wip, remaining caller, process and continuation diagnostics
   still open. Focused checks only.
 - [x] `CLI-49h`. Antigravity legacy `__focus-hook` restart notice.

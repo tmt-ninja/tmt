@@ -192,6 +192,82 @@ func TestClaudeDigestNamesOnlyProvedCallerAndBindingRefusals(t *testing.T) {
 	}
 }
 
+func TestClaudeDigestRejectsMalformedHostPIDBeforeCallerProof(t *testing.T) {
+	const socket = "/tmp/private-test"
+	for _, tc := range []struct {
+		name            string
+		raw             *string
+		ordinary        bool
+		want            hookDigestRefusal
+		wantCallerProbe bool
+	}{
+		{name: "absent", want: "launch:caller_probe", wantCallerProbe: true},
+		{name: "empty", raw: new(""), want: "launch:host"},
+		{name: "zero", raw: new("0"), want: "launch:host"},
+		{name: "negative", raw: new("-1"), want: "launch:host"},
+		{name: "double sign", raw: new("++42"), want: "launch:host"},
+		{name: "whitespace", raw: new(" 42"), want: "launch:host"},
+		{name: "nondecimal", raw: new("0x2a"), want: "launch:host"},
+		{name: "invalid UTF-8", raw: new(string([]byte{0xff})), want: "launch:host"},
+		{name: "overflow", raw: new("4294967296"), want: "launch:host"},
+		{name: "valid signed text", raw: new("+42"), want: "launch:caller_probe", wantCallerProbe: true},
+		{name: "valid minimum", raw: new("1"), want: "launch:caller_probe", wantCallerProbe: true},
+		{name: "valid maximum", raw: new("4294967295"), want: "launch:caller_probe", wantCallerProbe: true},
+		{name: "ordinary Stop with malformed PID", raw: new("no PID"), ordinary: true, wantCallerProbe: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			pidReads, probes := 0, 0
+			app := application{caller: callerSelector{
+				lookup: func(key string) (string, bool) {
+					if key == "CLAUDE_PID" {
+						pidReads++
+						if tc.raw == nil {
+							return "", false
+						}
+						return *tc.raw, true
+					}
+					if !tc.wantCallerProbe {
+						t.Fatalf("caller resolution read %s after malformed host evidence", key)
+					}
+					switch key {
+					case "TMUX":
+						return socket + ",42,0", true
+					case "TMUX_PANE":
+						return "%9", true
+					default:
+						return "", false
+					}
+				},
+				probe: func(_ context.Context, ref ports.PaneRef) (core.EndpointProbe, error) {
+					probes++
+					if !tc.wantCallerProbe || ref.Server != socket || ref.PaneID != "%9" {
+						t.Fatalf("unexpected pane probe: %+v", ref)
+					}
+					return core.EndpointProbe{}, errors.New("private snapshot failure")
+				},
+			}}
+			runner := digestWorkerRun(func(_ context.Context, spec ports.ProcessSpec) (ports.Bounded, error) {
+				t.Fatalf("unexpected process proof: %v", spec.Args)
+				return ports.Bounded{}, nil
+			})
+			_, main, err := app.proveClaudeStop(t.Context(), home.Root{}, refusingHookStore{t: t},
+				claude.Stop{Session: "session"}, nil, runner, !tc.ordinary)
+			var stderr bytes.Buffer
+			if err != nil {
+				if status := reportDigestWorkerFailure(&stderr, err); status != 1 {
+					t.Fatalf("worker refusal status = %d", status)
+				}
+			}
+			if main.PID != 0 || pidReads > 1 || (pidReads == 1) == tc.ordinary ||
+				probes > 1 || (probes == 1) != tc.wantCallerProbe || stderr.String() != string(tc.want) ||
+				(err != nil) != (tc.want != "") {
+				t.Fatalf("main = %+v, PID reads = %d, probes = %d, error = %v, stderr = %q, want %q",
+					main, pidReads, probes, err, stderr.String(), tc.want)
+			}
+		})
+	}
+}
+
 type digestCallerReadFailure struct {
 	ports.Store
 	reads int

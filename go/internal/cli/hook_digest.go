@@ -5,6 +5,8 @@ import (
 	"errors"
 	"io"
 	"os"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/digest"
@@ -225,6 +227,15 @@ func (app application) observeClaudeStop(ctx context.Context, root home.Root, st
 func (app application) proveClaudeStop(ctx context.Context, root home.Root, store ports.Store, stop claude.Stop, scope *core.HookCaptureLaunch,
 	runner ports.Process, forDigest bool,
 ) (claude.StartupCapture, core.ProcessIncarnation, error) {
+	if forDigest && app.caller.lookup != nil {
+		if raw, present := app.caller.lookup("CLAUDE_PID"); present {
+			// Native host_evidence accepts a nonzero u32, including a leading plus.
+			pid, err := strconv.ParseUint(strings.TrimPrefix(raw, "+"), 10, 32)
+			if err != nil || pid == 0 {
+				return claude.StartupCapture{}, core.ProcessIncarnation{}, hookDigestRefusal("launch:host")
+			}
+		}
+	}
 	claim, probe, failure, probed := app.observeBuiltinHookCaller(ctx, root)
 	if !probed {
 		var observationErr error
