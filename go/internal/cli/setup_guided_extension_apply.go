@@ -11,7 +11,9 @@ import (
 
 // applyGuidedExtensionProduct settles one selected, consented product. The
 // caller owns selection, dependency admission and consent.
-func (app application) applyGuidedExtensionProduct(ctx context.Context, root home.Root, userHome, prefix, product string) guidedSetupProductOutcome {
+func (app application) applyGuidedExtensionProduct(ctx context.Context, root home.Root, userHome, prefix, product string,
+	observe func(release.NativeProgress),
+) guidedSetupProductOutcome {
 	if flavor.Trial {
 		return guidedSetupProductOutcome{failure: bindingFailure("NATIVE_INSTALL_TRIAL_REFUSED", install.ErrTrialInstallation.Error(), 1)}
 	}
@@ -28,8 +30,8 @@ func (app application) applyGuidedExtensionProduct(ctx context.Context, root hom
 		var err error
 		// Guided setup supplies no exact version. It uses the ordinary
 		// installer, including its policy when a release appears meanwhile.
-		installed, err = install.InstallPublishedExtension(ctx, product, prefix, "", release.NativeAlpha, Version,
-			app.publishedExtensionAcquirer(), app.remoteUpgradeHooks())
+		installed, err = install.InstallPublishedExtensionObserved(ctx, product, prefix, "", release.NativeAlpha, Version,
+			app.publishedExtensionAcquirer(), app.remoteUpgradeHooks(), observe)
 		if err != nil {
 			return guidedSetupProductOutcome{failure: extensionInstallFailure("EXTENSION_INSTALL_FAILED", installed, err)}
 		}

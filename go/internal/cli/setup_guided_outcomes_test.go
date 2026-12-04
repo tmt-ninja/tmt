@@ -1,11 +1,15 @@
 package cli
 
 import (
+	"bytes"
 	"encoding/json"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/install"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/release"
+	"github.com/tmt-ninja/tmt/go/internal/clistyle"
 )
 
 func TestGuidedSetupAppliedJSONOutcomeOrder(t *testing.T) {
@@ -172,5 +176,110 @@ func TestGuidedSetupOnlyResolvesAdmittedProducts(t *testing.T) {
 		!reflect.DeepEqual(calls, []string{"remote"}) ||
 		!reflect.DeepEqual(notices, []string{"ops:failed", "remote:interrupted", "colab:skipped"}) {
 		t.Fatalf("calls=%v notices=%v status=%d report=%+v error=%v", calls, notices, status, report, err)
+	}
+}
+
+func TestGuidedSetupProgressSettlesBeforeProductRows(t *testing.T) {
+	extensions := guidedExtensionPlan{
+		{product: "ops", selected: true}, {product: "remote", selected: true},
+		{product: "colab", selected: true}, {product: "digest", selected: true},
+	}
+	for _, test := range []struct {
+		name, skillStatus, terminalDetail, finalLine string
+		asJSON                                       bool
+		remoteStatus                                 int
+		wantStatus                                   int
+	}{
+		{name: "success", skillStatus: "current", terminalDetail: "release and bundled skills ready", finalLine: "✓ ops: installed\n"},
+		{name: "skill warning", skillStatus: "warning", terminalDetail: "installed; skills need attention", finalLine: "warning: ops: needs attention:", wantStatus: 1},
+		{name: "independent failure", skillStatus: "current", terminalDetail: "release and bundled skills ready", finalLine: "✓ ops: installed\n", remoteStatus: 1, wantStatus: 1},
+		{name: "cancelled", skillStatus: "current", terminalDetail: "release and bundled skills ready", finalLine: "✓ ops: installed\n", remoteStatus: 130, wantStatus: 130},
+		{name: "JSON quiet", skillStatus: "current", asJSON: true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			var buffer bytes.Buffer
+			var calls []string
+			var write func(string, string, string, guidedSetupProductOutcome) error
+			if !test.asJSON {
+				write = func(product, status, reason string, outcome guidedSetupProductOutcome) error {
+					return writeGuidedProductResult(&buffer, clistyle.Terminal{}, product, status, reason, outcome)
+				}
+			}
+			report, status, err := collectGuidedSetupWithProgress(install.GuidedSetupHooks{}, extensions, guidedSetupAgentOutcome{}, &buffer,
+				func(product string, observe func(release.NativeProgress)) guidedSetupProductOutcome {
+					calls = append(calls, product)
+					if (observe == nil) != test.asJSON {
+						t.Fatal("observer does not match output mode")
+					}
+					switch product {
+					case "ops":
+						if observe != nil {
+							total := uint64(128)
+							for _, event := range []release.NativeProgress{
+								{Kind: "selected", Version: "1.2.3-alpha.4", ArchiveBytes: total},
+								{Kind: "download", ReceivedBytes: total, TotalBytes: &total},
+								{Kind: "downloaded"}, {Kind: "verifying"}, {Kind: "verified"},
+								{Kind: "activating"}, {Kind: "activated"},
+							} {
+								observe(event)
+							}
+						}
+						return guidedSetupProductOutcome{payload: guidedSetupOutcomePayload(product, true, test.skillStatus)}
+					case "remote":
+						if test.remoteStatus != 0 {
+							return guidedSetupProductOutcome{failure: bindingFailure("EXTENSION_INSTALL_FAILED", "private fixture refusal", test.remoteStatus)}
+						}
+					}
+					return guidedSetupProductOutcome{payload: guidedSetupOutcomePayload(product, false, "current")}
+				}, write)
+			if err != nil || status != test.wantStatus || len(report.Extensions) != len(extensions) {
+				t.Fatalf("guided report status = %d, err=%v, rows=%d", status, err, len(report.Extensions))
+			}
+			wantCalls := []string{"ops", "remote", "colab", "digest"}
+			if test.remoteStatus == 130 {
+				wantCalls = []string{"ops", "remote"}
+			} else if test.remoteStatus != 0 {
+				wantCalls = []string{"ops", "remote", "digest"}
+			}
+			if !reflect.DeepEqual(calls, wantCalls) {
+				t.Fatalf("unexpected admitted products: %v, want %v", calls, wantCalls)
+			}
+			if test.asJSON {
+				if buffer.Len() != 0 {
+					t.Fatalf("JSON path printed progress: %q", &buffer)
+				}
+				return
+			}
+			output := buffer.String()
+			wantOrder := []string{"Set up ops 1.2.3-alpha.4", "checking release record and archive",
+				"checksum matches the release record; archive checked", "publishing verified release",
+				"settling bundled agent skills", test.terminalDetail, test.finalLine}
+			for _, part := range wantOrder {
+				_, remaining, ok := strings.Cut(output, part)
+				if !ok {
+					t.Fatalf("missing or out-of-order %q in %q", part, &buffer)
+				}
+				output = remaining
+			}
+			if strings.Contains(buffer.String(), "Set up colab") || strings.Contains(buffer.String(), "Set up digest") {
+				t.Fatalf("unchanged or skipped product drew progress: %q", &buffer)
+			}
+			if test.remoteStatus != 0 {
+				wantFailure := "warning: remote: failed: private fixture refusal"
+				if test.remoteStatus == 130 {
+					wantFailure = "warning: remote: interrupted: private fixture refusal"
+				}
+				wantOrder = []string{"Set up remote", "stopped; inspect the reported installation outcome", wantFailure, "warning: colab: skipped:"}
+				for _, part := range wantOrder {
+					_, remaining, ok := strings.Cut(output, part)
+					if !ok {
+						t.Fatalf("missing or out-of-order %q in %q", part, &buffer)
+					}
+					output = remaining
+				}
+			} else if strings.Contains(buffer.String(), "Set up remote") {
+				t.Fatalf("current Remote drew progress: %q", &buffer)
+			}
+		})
 	}
 }

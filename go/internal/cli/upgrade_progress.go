@@ -71,27 +71,9 @@ func (p *upgradeProgress) observeExtension(record extensionProgressRecord) {
 }
 
 func (p *upgradeProgress) observeExtensionWithVerb(record extensionProgressRecord, verb string) {
-	if p == nil {
-		return
-	}
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	if p.closed {
-		return
-	}
-	title := verb + " " + record.Product
-	block := p.products[record.Product]
-	if block == nil {
-		block = &upgradeProgressBlock{view: p.region.Add(title), started: p.now()}
-		p.products[record.Product] = block
-	}
 	event := record.Event
 	if event.Kind == "settled" || event.Kind == "failed" {
-		block.settle(event.Kind == "failed", event.Warning != nil && *event.Warning)
-		p.draw(p.now())
-		if p.hidden && !p.running() {
-			p.restoreCursor()
-		}
+		p.settleProduct(record.Product, verb, event.Kind == "failed", event.Warning != nil && *event.Warning)
 		return
 	}
 	progress := release.NativeProgress{Kind: event.Kind, Version: event.Version}
@@ -104,7 +86,44 @@ func (p *upgradeProgress) observeExtensionWithVerb(record extensionProgressRecor
 	if event.TotalBytes != nil {
 		progress.TotalBytes = *event.TotalBytes
 	}
-	p.observeBlock(block, title, progress)
+	p.observeProduct(record.Product, verb, progress)
+}
+
+func (p *upgradeProgress) observeProduct(product, verb string, event release.NativeProgress) {
+	if p == nil {
+		return
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if !p.closed {
+		title := verb + " " + product
+		p.observeBlock(p.productBlock(product, title), title, event)
+	}
+}
+
+func (p *upgradeProgress) settleProduct(product, verb string, failed, warning bool) {
+	if p == nil {
+		return
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if !p.closed {
+		p.productBlock(product, verb+" "+product).settle(failed, warning)
+		p.draw(p.now())
+		if p.hidden && !p.running() {
+			p.restoreCursor()
+		}
+	}
+}
+
+// productBlock is called with the renderer mutex held.
+func (p *upgradeProgress) productBlock(product, title string) *upgradeProgressBlock {
+	block := p.products[product]
+	if block == nil {
+		block = &upgradeProgressBlock{view: p.region.Add(title), started: p.now()}
+		p.products[product] = block
+	}
+	return block
 }
 
 func (p *upgradeProgress) observe(event release.NativeProgress) {

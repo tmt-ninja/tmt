@@ -133,7 +133,16 @@ func admitLocalExtensionCLI(product, running string, candidate localExtensionArc
 // policy. The caller owns consent.
 func InstallPublishedExtension(ctx context.Context, product, prefix, exact string, channel release.NativeChannel,
 	running string, acquire release.ExtensionArchiveAcquirer, remote *RemoteUpgradeHooks) (LocalExtensionInstallation, error) {
-	return installPublishedExtension(ctx, product, prefix, exact, channel, running, acquire, remote, false, nil)
+	return InstallPublishedExtensionObserved(ctx, product, prefix, exact, channel, running, acquire, remote, nil)
+}
+
+// InstallPublishedExtensionObserved uses ordinary publication admission and
+// reports the fresh acquisition and publication events to its caller.
+func InstallPublishedExtensionObserved(ctx context.Context, product, prefix, exact string, channel release.NativeChannel,
+	running string, acquire release.ExtensionArchiveAcquirer, remote *RemoteUpgradeHooks,
+	observe func(release.NativeProgress),
+) (LocalExtensionInstallation, error) {
+	return installPublishedExtension(ctx, product, prefix, exact, channel, running, acquire, remote, false, observe)
 }
 
 // InstallApprovedMissingExtension installs the exact alpha release from a

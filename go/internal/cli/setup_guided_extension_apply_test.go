@@ -161,7 +161,7 @@ func TestGuidedExtensionWriterKeepsInvalidOrDriftedRelease(t *testing.T) {
 		t.Fatal(err)
 	}
 	before = snapshotInstallFixture(t, fixture.world)
-	out = app.applyGuidedExtensionProduct(t.Context(), fixture.root, fixture.env["HOME"], fixture.prefix, "colab")
+	out = app.applyGuidedExtensionProduct(t.Context(), fixture.root, fixture.env["HOME"], fixture.prefix, "colab", nil)
 	if out.failure == nil || out.failure.Code != "EXTENSION_INSTALLATION_INVALID" ||
 		!strings.Contains(out.failure.Message, "Finish removal with: tmt extension rm colab --yes") {
 		t.Fatalf("partial release result = %+v", out.failure)
@@ -195,22 +195,29 @@ func TestGuidedExtensionWriterUsesOrdinaryAlphaAcquisition(t *testing.T) {
 	manifest, archive := privateExtensionArchive(t, "ops", name, target, version, "")
 	calls := 0
 	app := application{extensionAcquire: func(_ context.Context, product string, channel release.NativeChannel, exact, gotTarget string,
-		_ func(release.NativeProgress), checks release.ExtensionArchiveChecks) (release.NativeReleaseEvidence, error) {
+		observe func(release.NativeProgress), checks release.ExtensionArchiveChecks) (release.NativeReleaseEvidence, error) {
 		calls++
 		if product != "ops" || channel != release.NativeAlpha || exact != "" || gotTarget != target || checks.SkipVerification != nil {
 			t.Fatalf("guided acquisition product=%s channel=%s exact=%q target=%s", product, channel, exact, gotTarget)
 		}
+		if observe == nil {
+			t.Fatal("guided fresh acquisition lost its observer")
+		}
+		observe(release.NativeProgress{Kind: "selected", Version: version, ArchiveBytes: uint64(len(archive))})
 		evidence := release.NativeReleaseEvidence{Channel: channel, Version: version, ReleaseID: 1, Target: target, ArchiveName: name,
 			ArchiveSHA256: fmt.Sprintf("%x", sha256.Sum256(archive)), ManifestSHA256: fmt.Sprintf("%x", sha256.Sum256(manifest))}
 		return evidence, checks.Verify(evidence, manifest, archive)
 	}}
-	out := app.applyGuidedExtensionProduct(t.Context(), root, homeDir, prefix, "ops")
-	if out.failure != nil || calls != 1 || out.payload.get("changed") != true || out.payload.get("version") != version {
+	var events []string
+	observe := func(event release.NativeProgress) { events = append(events, event.Kind) }
+	out := app.applyGuidedExtensionProduct(t.Context(), root, homeDir, prefix, "ops", observe)
+	if out.failure != nil || calls != 1 || !reflect.DeepEqual(events, []string{"selected", "activating", "activated"}) || out.payload.get("changed") != true || out.payload.get("version") != version {
 		t.Fatalf("fresh result = %+v, calls=%d, failure=%v", out.payload, calls, out.failure)
 	}
 	before := snapshotInstallFixture(t, world)
-	out = app.applyGuidedExtensionProduct(t.Context(), root, homeDir, prefix, "ops")
-	if out.failure != nil || calls != 1 || out.payload.get("changed") != false {
+	events = nil
+	out = app.applyGuidedExtensionProduct(t.Context(), root, homeDir, prefix, "ops", observe)
+	if out.failure != nil || calls != 1 || len(events) != 0 || out.payload.get("changed") != false {
 		t.Fatalf("settled result = %+v, calls=%d, failure=%v", out.payload, calls, out.failure)
 	}
 	if after := snapshotInstallFixture(t, world); !reflect.DeepEqual(before, after) {

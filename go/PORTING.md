@@ -3577,10 +3577,14 @@ remove or keep (lead final gap review).
   selected products. The guarded public-command fixtures pair refusal,
   installed skill repair and current replay with native while preserving
   the private prefix. The selector test pins dependency toggling,
-  cancellation and restoration before consent. Go renders the settled
-  product rows and notices. Native also streams installer progress
-  during acquisition in human mode. Handoff: hosted full gate and lead
-  push clearance pending.
+  cancellation and restoration before consent. Guided setup streams
+  per-product `Set up` progress from the ordinary installer in human mode,
+  then settles it before the product row, matching
+  `guided/extensions.rs::apply_with`. Existing current and withheld rows
+  produce no progress; JSON remains quiet. Standalone extension install
+  retains its silent acquisition path. `TestGuidedSetupProgressSettlesBeforeProductRows`
+  pins event order, warning and failure settlement, dependency skips,
+  interruption, and quiet JSON. Handoff: go-1/cli41b-wip, hosted gate pending.
 - [ ] `CLI-48e late occupancy`. Native guided setup passes
   `selected=None` in `extension_install_command/setup.rs::apply_at`.
   An installation appearing before the ordinary installer's own

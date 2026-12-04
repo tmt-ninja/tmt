@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/install"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/release"
 	"github.com/tmt-ninja/tmt/go/internal/clistyle"
 	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/invoke"
@@ -148,9 +149,9 @@ func (app application) applyGuidedSetup(ctx context.Context, command guidedSetup
 			return writeGuidedProductResult(stdout, terminal, product, status, reason, outcome)
 		}
 	}
-	report, status, err := collectGuidedSetupApplied(command.agents, command.extensions, agentOutcome, nil,
-		func(product string) guidedSetupProductOutcome {
-			return app.applyGuidedExtensionProduct(ctx, command.root, command.userHome, command.prefix, product)
+	report, status, err := collectGuidedSetupWithProgress(command.agents, command.extensions, agentOutcome, stdout,
+		func(product string, observe func(release.NativeProgress)) guidedSetupProductOutcome {
+			return app.applyGuidedExtensionProduct(ctx, command.root, command.userHome, command.prefix, product, observe)
 		}, writeProduct)
 	if err != nil {
 		return 1, err
@@ -177,6 +178,41 @@ func (app application) applyGuidedSetup(ctx context.Context, command guidedSetup
 		return 1, err
 	}
 	return status, writeGuidedSetupNext(stdout, terminal, guidance)
+}
+
+// collectGuidedSetupWithProgress gives each human product a separate view.
+// A nil row writer selects the quiet JSON path.
+func collectGuidedSetupWithProgress(plan install.GuidedSetupHooks, extensions guidedExtensionPlan, agents guidedSetupAgentOutcome,
+	stdout io.Writer, resolve func(string, func(release.NativeProgress)) guidedSetupProductOutcome,
+	write func(string, string, string, guidedSetupProductOutcome) error,
+) (guidedSetupAppliedReport, int, error) {
+	if write == nil {
+		return collectGuidedSetupApplied(plan, extensions, agents, nil,
+			func(product string) guidedSetupProductOutcome { return resolve(product, nil) }, nil)
+	}
+	var view *upgradeProgress
+	defer func() { view.close() }()
+	openView := func() *upgradeProgress {
+		if view == nil {
+			view = newExtensionUpgradeProgress(stdout, false)
+		}
+		return view
+	}
+	return collectGuidedSetupApplied(plan, extensions, agents, nil,
+		func(product string) guidedSetupProductOutcome {
+			return resolve(product, func(event release.NativeProgress) {
+				openView().observeProduct(product, "Set up", event)
+			})
+		}, func(product, status, reason string, outcome guidedSetupProductOutcome) error {
+			if outcome.failure != nil {
+				openView().settleProduct(product, "Set up", true, false)
+			} else if outcome.payload.get("changed") == true {
+				openView().settleProduct(product, "Set up", false, status == "needs_attention")
+			}
+			view.close()
+			view = nil
+			return write(product, status, reason, outcome)
+		})
 }
 
 func writeGuidedAgentResults(w io.Writer, terminal clistyle.Terminal, userHome string, report install.GuidedSetupAgentReport) error {
