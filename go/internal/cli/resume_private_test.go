@@ -314,6 +314,8 @@ func TestSavedReplacementRefusesConcurrentReuseOfVacantName(t *testing.T) {
 	}
 }
 
+const lostUnsavedRefused = "lost unsaved refused"
+
 func checkPriorBindingCases(t *testing.T, action string) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 90*time.Second)
@@ -357,7 +359,7 @@ printf '%s %s %s\n' "$verb" "$previous" "$last" >> "$TMT_GO_RESUME_ARGV"
 				scenarios = append(scenarios, "accepted legacy")
 			}
 			if action == "add temporary" || action == "name temporary" || action == "marked temporary" {
-				scenarios = []string{"active", "marker mismatch", "lost replacement", "unknown", "promote", "lost saved replacement", "lost saved refused"}
+				scenarios = []string{"active", "marker mismatch", "lost replacement", "unknown", "promote", "lost saved replacement", "lost saved refused", lostUnsavedRefused}
 			}
 			if action == "name" {
 				scenarios = append(scenarios, "auto collision", "auto unverified")
@@ -367,14 +369,14 @@ printf '%s %s %s\n' "$verb" "$previous" "$last" >> "$TMT_GO_RESUME_ARGV"
 			}
 			for _, scenario := range scenarios {
 				t.Run(scenario, func(t *testing.T) {
-					checkPriorBindingCase(t, ctx, runtime.executable, bin, action, scenario)
+					checkPriorBindingCase(t, ctx, runtime.executable, bin, action, scenario, runtime.name == "Rust")
 				})
 			}
 		})
 	}
 }
 
-func checkPriorBindingCase(t *testing.T, ctx context.Context, executable, bin, action, scenario string) {
+func checkPriorBindingCase(t *testing.T, ctx context.Context, executable, bin, action, scenario string, native bool) {
 	t.Helper()
 	server := tmuxtest.Start(t)
 	world := t.TempDir()
@@ -567,7 +569,8 @@ IFS= read -r keep
 	}
 	accepted := scenario == "accepted" || scenario == "accepted legacy" || scenario == "mark moved" ||
 		scenario == "lost replacement" || scenario == "lost saved replacement"
-	priorGone := accepted || scenario == "lost" || scenario == "lost saved refused" || scenario == "target drift"
+	priorGone := accepted || scenario == "lost" || scenario == "lost saved refused" ||
+		scenario == lostUnsavedRefused || scenario == "target drift"
 	if priorGone {
 		server.Run("kill-pane", "-t", previous.PaneID)
 	}
@@ -583,6 +586,14 @@ IFS= read -r keep
 	}
 	if action == "marked" || action == "marked temporary" {
 		server.Run("select-pane", "-t", target.PaneID, "-m")
+	}
+	var occupiedMarker core.BindingMarker
+	if scenario == lostUnsavedRefused {
+		probe, err := host.ProbeBinding(ctx, destination)
+		if err != nil || len(probe.Panes) != 1 || probe.Panes[0].Marker == nil {
+			t.Fatalf("expected occupied destination before refusal: %+v, %v", probe, err)
+		}
+		occupiedMarker = *probe.Panes[0].Marker
 	}
 	server.Run("send-keys", "-t", destination.PaneID, "Enter")
 	var status string
@@ -620,6 +631,13 @@ IFS= read -r keep
 				scenario != "active" && marker != nil {
 				t.Fatalf("%s changed the prior marker: %+v", action, marker)
 			}
+		}
+		if scenario == lostUnsavedRefused {
+			if *probe.Panes[0].Marker != occupiedMarker {
+				t.Fatalf("refusal changed the destination marker: %+v, want %+v", probe.Panes[0].Marker, occupiedMarker)
+			}
+			checkUnsavedReplacementAbandonment(t, read, worker.ID, old, occupiedMarker, status, result, native)
+			return
 		}
 		checkTemporaryNameRows(t, read, worker.ID, other.ID, old, session, scenario, status, result, *probe.Panes[0].Marker)
 		return
@@ -686,6 +704,46 @@ IFS= read -r keep
 	if read("SELECT provider_session_id FROM identity_session_preferences WHERE identity_id=?", worker.ID) != session ||
 		read("SELECT count(*) FROM binding_reservations") != "0" {
 		t.Fatal("binding changed the remembered session or leaked a reservation")
+	}
+}
+
+// Native records a second retired UUID. Go currently never inserts the
+// replacement because the destination refusal arrives before reservation.
+func checkUnsavedReplacementAbandonment(t *testing.T, read func(string, ...any) string, oldID core.IdentityID,
+	oldBinding core.BindingID, occupied core.BindingMarker, status string, raw []byte, native bool,
+) {
+	t.Helper()
+	var report struct {
+		Error struct {
+			Code string `json:"code"`
+		} `json:"error"`
+	}
+	if err := json.Unmarshal(raw, &report); err != nil || status != "5" || report.Error.Code != "PANE_ALREADY_BOUND" {
+		t.Fatalf("occupied destination: status=%q output=%q err=%v", status, raw, err)
+	}
+	if read("SELECT count(*) FROM binding_reservations") != "0" ||
+		read("SELECT count(*) FROM bindings WHERE id=? AND identity_id=?", occupied.BindingID, occupied.IdentityID) != "1" ||
+		read("SELECT count(*) FROM bindings WHERE id=? OR identity_id=?", oldBinding, oldID) != "0" ||
+		read("SELECT content FROM role_profiles WHERE identity_id=?", oldID) != "private role" ||
+		read("SELECT count(*) FROM identities WHERE id=? AND lifetime='temporary' AND retired_at_ms IS NOT NULL", oldID) != "1" ||
+		read("SELECT count(*) FROM identities WHERE canonical_name='worker' AND retired_at_ms IS NULL") != "0" {
+		t.Fatal("occupied refusal changed its binding, lost prior content, or left an active name or reservation")
+	}
+	count := read("SELECT count(*) FROM identities WHERE canonical_name='worker'")
+	if !native {
+		if count != "1" {
+			t.Fatalf("Go unexpectedly recorded a replacement: worker rows=%s, want 1", count)
+		}
+		return
+	}
+	if count != "2" {
+		t.Fatalf("native worker rows=%s, want the old and abandoned identities", count)
+	}
+	replacement := read("SELECT id FROM identities WHERE canonical_name='worker' AND id<>?", oldID)
+	if !core.ValidUUID(replacement) ||
+		read("SELECT count(*) FROM identities WHERE id=? AND lifetime='temporary' AND retired_at_ms IS NOT NULL", replacement) != "1" ||
+		read("SELECT count(*) FROM bindings WHERE identity_id=?", replacement) != "0" {
+		t.Fatalf("native replacement %q was not retired as an unbound temporary identity", replacement)
 	}
 }
 
