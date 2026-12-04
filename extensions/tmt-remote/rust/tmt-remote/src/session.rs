@@ -1433,3 +1433,108 @@ mod restart_tests {
         });
     }
 }
+
+#[cfg(test)]
+mod maintenance_tests {
+    use super::*;
+    use crate::state::{Layout, MachineKey};
+    use crate::store::{Grant, SUPPORTED_SCOPES, uuid_v4};
+
+    #[test]
+    fn a_maintenance_pass_reads_each_device_grant_once_and_ends_only_that_devices_sessions() {
+        let root = std::env::temp_dir().join(format!("t7227-m-{}", uuid_v4().unwrap()));
+        let layout = Layout::open(&root).unwrap();
+        let serving = layout.serve_lock().unwrap();
+        let machine_key = MachineKey::open(&layout).unwrap();
+        let mut store = Store::open(&serving).unwrap();
+        let machine = store.machine().unwrap();
+        let now = now_ms().unwrap();
+        let devices: Vec<Grant> = (0..3u8)
+            .map(|key| Grant {
+                client_id: uuid_v4().unwrap(),
+                public_key: [key; 32],
+                kind: "cli".into(),
+                origin: "cli".into(),
+                name: "Test device".into(),
+                agents: "all".into(),
+                scopes: SUPPORTED_SCOPES.iter().map(|s| (*s).into()).collect(),
+                mode: "direct".into(),
+                issued_at_ms: now,
+                expires_at_ms: None,
+                revision: 1,
+                disabled: false,
+            })
+            .collect();
+        for device in &devices {
+            store.insert_grant(device).unwrap();
+        }
+        let store = Arc::new(Mutex::new(store));
+        let clock = Arc::new(Mutex::new(Instant::now()));
+        let tick = Arc::clone(&clock);
+        let sessions = DoorSessions::new(
+            machine.id,
+            uuid_v4().unwrap(),
+            "http://127.0.0.1:32100".into(),
+            format!("{}/x/", machine.route_prefix),
+            machine_key,
+            Arc::clone(&store),
+            Duration::from_secs(43200),
+        )
+        .with_clock(Arc::new(move || *tick.lock().unwrap()));
+        let reads = || {
+            store
+                .lock()
+                .unwrap()
+                .grant_reads
+                .swap(0, std::sync::atomic::Ordering::Relaxed)
+        };
+        {
+            let mut live = sessions.live.lock().unwrap();
+            for device in &devices {
+                for _ in 0..4 {
+                    let id = uuid_v4().unwrap();
+                    live.by_session.insert(
+                        id.clone(),
+                        Session {
+                            id,
+                            client_id: device.client_id.clone(),
+                            busy: Arc::new(AtomicBool::new(false)),
+                            token: None,
+                            grant_revision: 1,
+                            state: Arc::new(SessionState::default()),
+                        },
+                    );
+                }
+            }
+        }
+        // Twelve live sessions on three devices: the scan reads three grants.
+        reads();
+        sessions.maintain().unwrap();
+        assert_eq!(reads(), devices.len());
+        assert_eq!(sessions.live.lock().unwrap().by_session.len(), 12);
+        // The first device is revoked: only its four sessions end at the next pass.
+        store
+            .lock()
+            .unwrap()
+            .connection
+            .execute(
+                "UPDATE grants SET disabled=1 WHERE client_id=?1",
+                [&devices[0].client_id],
+            )
+            .unwrap();
+        *clock.lock().unwrap() += crate::limits::SESSION_MAINTENANCE_INTERVAL;
+        sessions.maintain().unwrap();
+        let live = sessions.live.lock().unwrap();
+        assert_eq!(live.by_session.len(), 8);
+        assert!(
+            live.by_session
+                .values()
+                .all(|session| session.client_id != devices[0].client_id)
+        );
+        drop(live);
+        drop(sessions);
+        drop(store);
+        drop(serving);
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+}

@@ -470,10 +470,8 @@ pub(crate) fn stream_response(
     let mut remaining = len;
     while remaining != 0 {
         let count = remaining.min(buffer.len());
-        if !current() {
-            return Err(std::io::ErrorKind::PermissionDenied.into());
-        }
         let bytes = &mut buffer[..count];
+        // A disk read discloses nothing; the fence is checked before each write attempt.
         read_at(offset, bytes)?;
         write_response_bytes(socket, bytes, deadline, &current)?;
         offset += count as u64;

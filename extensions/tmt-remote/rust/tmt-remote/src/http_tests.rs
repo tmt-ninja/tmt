@@ -388,3 +388,45 @@ fn a_body_is_admitted_only_at_its_exact_length() {
     stop.store(true, Ordering::Release);
     server.join().unwrap();
 }
+
+#[test]
+fn authority_lost_between_a_read_and_its_write_sends_nothing_of_that_chunk() {
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    let mut peer = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+    let (mut socket, _) = listener.accept().unwrap();
+    let reader = thread::spawn(move || {
+        let mut all = Vec::new();
+        let _ = peer.read_to_end(&mut all);
+        all
+    });
+    let chunk = 32 * 1024u64;
+    let lost = AtomicBool::new(false);
+    let result = stream_response(
+        &mut socket,
+        200,
+        &[],
+        ByteRange {
+            offset: 0,
+            len: 3 * chunk,
+        },
+        Instant::now() + limits::RESPONSE,
+        || !lost.load(Ordering::Acquire),
+        |offset, bytes| {
+            // Authority ends while the second chunk is being read from disk.
+            if offset == chunk {
+                lost.store(true, Ordering::Release);
+            }
+            bytes.fill(if offset == 0 { b'a' } else { b'b' });
+            Ok(())
+        },
+    );
+    assert_eq!(
+        result.unwrap_err().kind(),
+        std::io::ErrorKind::PermissionDenied
+    );
+    socket.shutdown(Shutdown::Both).unwrap();
+    let sent = reader.join().unwrap();
+    let body = &sent[sent.windows(4).position(|w| w == b"\r\n\r\n").unwrap() + 4..];
+    assert_eq!(body.len() as u64, chunk, "only the first chunk was written");
+    assert!(body.iter().all(|byte| *byte == b'a'));
+}
