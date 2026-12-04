@@ -118,6 +118,15 @@ func (r bindingRows) observeAdmittedCodexHook(event ports.CodexHookObservation, 
 	sameThread := session.ProviderSessionID != nil && *session.ProviderSessionID == event.Session
 	turnover := session.RuntimeState == "unknown" && session.LastTransition != nil && *session.LastTransition == "ended"
 	if event.Kind == core.CodexHookEnded {
+		if turnover && sameThread {
+			// Native commit_session rewrites the unchanged ended row through
+			// set_state (storage/bindings/session.rs:434-456): one matched row
+			// commits, and the change-cursor trigger (schema/086.sql) skips an
+			// identical row. A committed non-running state fences open capture
+			// batches again (storage/bindings.rs:281-286).
+			err := r.closeBindingCapture(binding.ID, event.ObservedAtMs)
+			return err == nil, err
+		}
 		if session.RuntimeState != "running" || !sameThread {
 			return false, nil
 		}
