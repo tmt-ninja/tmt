@@ -140,7 +140,8 @@ var orchParityJobID = regexp.MustCompile(`"(id|jobId)":"[0-9a-f]{8}-[0-9a-f]{4}-
 // guard keeps caller discovery off the default tmux namespace, so every
 // actor is a person, native identity_context::optional) and returns each
 // step's status and masked output. Files are written into the world after
-// the identities exist; "<Alice>" and "<Bob>" in them become their ids.
+// the identities exist; "<Alice>" and "<Bob>" in them become their ids,
+// and a body "<symlink>NAME" makes the file a symbolic link to NAME.
 // Identity ids print as their names; instants, digests and clocks are
 // masked, and with maskJobIDs a job's random UUID in an "id" or "jobId"
 // field is numbered by first use; identity and plan ids are never masked.
@@ -179,6 +180,12 @@ func runOrchParitySteps(t *testing.T, ctx context.Context, runtimes []orchParity
 			names[created.Identity.ID], ids[name] = name, created.Identity.ID
 		}
 		for name, body := range files {
+			if target, ok := strings.CutPrefix(body, "<symlink>"); ok {
+				if err := os.Symlink(target, filepath.Join(world, name)); err != nil {
+					t.Fatal(err)
+				}
+				continue
+			}
 			body = strings.NewReplacer("<Alice>", ids["Alice"], "<Bob>", ids["Bob"]).Replace(body)
 			if err := os.WriteFile(filepath.Join(world, name), []byte(body), 0o600); err != nil {
 				t.Fatal(err)
