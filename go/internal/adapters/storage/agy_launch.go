@@ -135,38 +135,7 @@ func (r bindingRows) ContinueAgySession(event ports.AgySessionContinuation) (boo
 	if err != nil || fingerprint != event.Target.PreferencesFingerprint {
 		return false, err
 	}
-	changed, err := affectedOne(r.exec(`UPDATE bindings SET runtime_state='running',observed_provider_session_id=?,
-		plain_program=NULL,runtime_start_refusal=NULL WHERE id=?`, event.Session, expected.ID))
-	if err := requiredMutation(changed, err, "Antigravity continuation binding changed"); err != nil {
-		return false, err
-	}
-	if state.ProviderSessionID == nil || *state.ProviderSessionID != event.Session {
-		if state.ProviderSessionID != nil {
-			if err := endDigestContinuation(r.records, expected.IdentityID, event.ObservedAtMs); err != nil {
-				return false, err
-			}
-		}
-		if err := r.closeBindingCapture(expected.ID, event.ObservedAtMs); err != nil {
-			return false, err
-		}
-	}
-	// Native remember does not select a preferred driver or promote its
-	// retained row. Only current same-driver state carries forward.
-	if err := r.retainOtherLaunchDriver(expected.IdentityID, agyDriver); err != nil {
-		return false, err
-	}
-	if _, err := r.exec("DELETE FROM identity_resume_records WHERE identity_id=? AND harness='agy'", expected.IdentityID); err != nil {
-		return false, err
-	}
-	_, err = r.exec(`INSERT INTO identity_session_preferences(identity_id,remembered_harness,runtime_mode,provider_session_id)
-		VALUES (?,'agy','default',?)
-		ON CONFLICT(identity_id) DO UPDATE SET
-			channel=CASE WHEN remembered_harness IS NULL OR remembered_harness='agy' THEN channel END,
-			driver_state=CASE WHEN remembered_harness='agy' THEN driver_state END,
-			driver_state_version=CASE WHEN remembered_harness='agy' THEN driver_state_version END,
-			remembered_harness='agy',runtime_mode='default',provider_session_id=excluded.provider_session_id,
-			stale_at_ms=NULL,resume_pending_at_ms=NULL`, expected.IdentityID, event.Session)
-	return err == nil, err
+	return r.continueOwnedSession(*expected, agyDriver, event.Session, event.ObservedAtMs, "Antigravity continuation binding changed")
 }
 
 func matchesAgyPending(intent storedLaunchIntent, child core.ProcessIncarnation) bool {

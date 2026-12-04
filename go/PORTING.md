@@ -4081,8 +4081,12 @@ remove or keep (lead final gap review).
   - [ ] Claude awaiting-session continuation writer and fresh recheck.
     Port the exact same-runtime, owned-session transition and refusal
     mapping from `provider_hook_command.rs::continue_awaiting_session`.
-    Start with a storage reuse and boundary scope; the current slice
-    only classifies a proved runtime mismatch.
+    Dormant `BindingRepo.ContinueClaudeSession` uses the existing
+    `ReadResume` fence for current and retained preferences and shares
+    the transactional state and remember mutation with Agy. Private
+    fixtures pin key transitions, drift and rollback. Next: compose
+    live owner proof, bounded write/close and the fresh claim proof,
+    then pair the Claude callback and durable rows with native.
 - [x] `CLI-49h`. Antigravity legacy `__focus-hook` restart notice.
   `runAgyDigest` uses the native `AgyLifecycle::encode_hook_notice` shape
   after exact launch proof on the empty path and after the active-attempt

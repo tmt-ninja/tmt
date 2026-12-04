@@ -149,6 +149,72 @@ func (r bindingRows) adoptLateLaunchSession(observation ports.LaunchActivityObse
 	return err == nil, err
 }
 
+// ContinueClaudeSession applies a proved same-runtime continuation in the
+// caller's write transaction. The binding and all preferences are fenced.
+func (r bindingRows) ContinueClaudeSession(event ports.ClaudeSessionContinuation) (bool, error) {
+	expected := &event.Expected
+	state := expected.Session
+	if expected.Server.Host != "tmux" || state.RuntimeState != "unknown" || state.LastTransition == nil ||
+		state.PlainProgram != nil || state.Runtime == nil || *state.Runtime != event.Runtime ||
+		state.LaunchOwner == nil || *state.LaunchOwner != event.Owner ||
+		!safeTime(event.Runtime.PID) || !validStart(event.Runtime.StartIdentity) ||
+		!safeTime(event.Owner.PID) || !validStart(event.Owner.StartIdentity) ||
+		!validStart(event.Session) || !safeTime(event.ObservedAtMs) {
+		return false, nil
+	}
+	switch *state.LastTransition {
+	case "cleared", "resumed", "ended":
+	default:
+		return false, nil
+	}
+	current, err := r.ReadResume(expected.IdentityID)
+	if err != nil || current == nil || !matchBinding(current.PriorBinding, expected, false) ||
+		current.Fence != event.PreferencesFence {
+		return false, err
+	}
+	return r.continueOwnedSession(*expected, core.DriverClaude, event.Session, event.ObservedAtMs, "Claude continuation binding changed")
+}
+
+// continueOwnedSession implements native continue_session and remember after
+// the caller's exact binding and preference checks.
+func (r bindingRows) continueOwnedSession(expected core.Binding, driver core.DriverName, session string,
+	observedAtMs uint64, bindingChanged string,
+) (bool, error) {
+	state := expected.Session
+	changed, err := affectedOne(r.exec(`UPDATE bindings SET runtime_state='running',observed_provider_session_id=?,
+		plain_program=NULL,runtime_start_refusal=NULL WHERE id=?`, session, expected.ID))
+	if err := requiredMutation(changed, err, bindingChanged); err != nil {
+		return false, err
+	}
+	if state.ProviderSessionID == nil || *state.ProviderSessionID != session {
+		if state.ProviderSessionID != nil {
+			if err := endDigestContinuation(r.records, expected.IdentityID, observedAtMs); err != nil {
+				return false, err
+			}
+		}
+		if err := r.closeBindingCapture(expected.ID, observedAtMs); err != nil {
+			return false, err
+		}
+	}
+	// Native remember does not select a preferred driver or promote its
+	// retained row. Only current same-driver state carries forward.
+	if err := r.retainOtherLaunchDriver(expected.IdentityID, driver); err != nil {
+		return false, err
+	}
+	if _, err := r.exec("DELETE FROM identity_resume_records WHERE identity_id=? AND harness=?", expected.IdentityID, driver); err != nil {
+		return false, err
+	}
+	_, err = r.exec(`INSERT INTO identity_session_preferences(identity_id,remembered_harness,runtime_mode,provider_session_id)
+		VALUES (?1,?2,'default',?3)
+		ON CONFLICT(identity_id) DO UPDATE SET
+			channel=CASE WHEN remembered_harness IS NULL OR remembered_harness=excluded.remembered_harness THEN channel END,
+			driver_state=CASE WHEN remembered_harness=excluded.remembered_harness THEN driver_state END,
+			driver_state_version=CASE WHEN remembered_harness=excluded.remembered_harness THEN driver_state_version END,
+			remembered_harness=excluded.remembered_harness,runtime_mode=excluded.runtime_mode,provider_session_id=excluded.provider_session_id,
+			stale_at_ms=NULL,resume_pending_at_ms=NULL`, expected.IdentityID, driver, session)
+	return err == nil, err
+}
+
 // The fingerprint matches the native ordered JSON arrays of stored preference
 // and resume rows. Include inactive harnesses and NULL values in the fence.
 func launchPreferencesFingerprint(r records, binding core.BindingID) (string, error) {
