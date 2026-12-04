@@ -78,8 +78,8 @@ func InspectFootprint(ctx context.Context, root home.Root) (Footprint, error) {
 		return Footprint{}, err
 	}
 	directory := filepath.Clean(root.Dir)
-	database := filepath.Join(directory, home.DatabaseName)
-	if !filepath.IsAbs(directory) || filepath.Clean(root.Database) != database {
+	database := filepath.Clean(root.Database)
+	if !filepath.IsAbs(directory) || !home.IsDatabaseOf(directory, database) {
 		return Footprint{}, errors.New("invalid tmt-go database path")
 	}
 	result := Footprint{DataRoot: directory, DatabasePath: database, NotesPath: filepath.Join(directory, "notes"),

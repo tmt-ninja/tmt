@@ -148,8 +148,8 @@ func withReadOnlyDatabase(ctx context.Context, root home.Root, use string, waitM
 		return err
 	}
 	directory := filepath.Clean(root.Dir)
-	database := filepath.Join(directory, home.DatabaseName)
-	if !filepath.IsAbs(directory) || filepath.Clean(root.Database) != database {
+	database := filepath.Clean(root.Database)
+	if !filepath.IsAbs(directory) || !home.IsDatabaseOf(directory, database) {
 		return errors.New("invalid tmt-go database path")
 	}
 	base, err := os.OpenRoot(directory)
@@ -160,7 +160,7 @@ func withReadOnlyDatabase(ctx context.Context, root home.Root, use string, waitM
 		return err
 	}
 	defer base.Close()
-	file, err := base.Lstat(home.DatabaseName)
+	file, err := base.Lstat(filepath.Base(database))
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil
 	}

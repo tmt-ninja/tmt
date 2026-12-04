@@ -104,7 +104,7 @@ func provisionHookQueue(ctx context.Context, mainPath string) error {
 }
 
 func hookQueuePath(mainPath string) (string, error) {
-	if !filepath.IsAbs(mainPath) || filepath.Base(mainPath) != home.DatabaseName {
+	if !filepath.IsAbs(mainPath) || !home.IsDatabaseOf(filepath.Dir(mainPath), mainPath) {
 		return "", errors.New("invalid tmt-go hook queue root")
 	}
 	directory, err := filepath.EvalSymlinks(filepath.Dir(mainPath))

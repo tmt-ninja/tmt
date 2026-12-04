@@ -25,6 +25,35 @@ const DatabaseName = flavor.DatabaseName
 // nativeDatabaseNames are the native store files; their presence marks a native root.
 var nativeDatabaseNames = []string{"tmt.db", "tmux-team.db"}
 
+// FormerDatabaseName is the Core database's basename before #2292.
+const FormerDatabaseName = "tmux-team.db"
+
+// DatabaseIn is native config/paths.rs database_in for the merged build:
+// tmt.db when it exists, else the former name when only that exists, else
+// tmt.db (a new store), so no reader creates an empty database beside an
+// existing one. The isolated flavor keeps its own single name.
+func DatabaseIn(dir string) string {
+	current := filepath.Join(dir, DatabaseName)
+	if !flavor.NativeCompatible {
+		return current
+	}
+	former := filepath.Join(dir, FormerDatabaseName)
+	if _, err := os.Lstat(current); err != nil {
+		if _, err := os.Lstat(former); err == nil {
+			return former
+		}
+	}
+	return current
+}
+
+// IsDatabaseOf reports whether database is one of dir's store names: tmt.db,
+// or in the merged build the former name that DatabaseIn may select.
+func IsDatabaseOf(dir, database string) bool {
+	database = filepath.Clean(database)
+	return database == filepath.Join(dir, DatabaseName) ||
+		flavor.NativeCompatible && database == filepath.Join(dir, FormerDatabaseName)
+}
+
 // Root is the resolved, guarded tmt-go data root.
 type Root struct {
 	Dir      string // absolute data and config directory
@@ -58,7 +87,7 @@ func Resolve(env Env, userHome string) (Root, error) {
 	if err != nil {
 		return Root{}, fmt.Errorf("resolve %s: %w", EnvHome, err)
 	}
-	root := Root{Dir: abs, Database: filepath.Join(abs, DatabaseName), Config: filepath.Join(abs, "config.json"), TrialNative: flavor.Trial}
+	root := Root{Dir: abs, Database: DatabaseIn(abs), Config: filepath.Join(abs, "config.json"), TrialNative: flavor.Trial}
 	if err := Guard(root, env, userHome); err != nil {
 		return Root{}, err
 	}

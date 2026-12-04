@@ -42,7 +42,7 @@ func CompactDatabase(ctx context.Context, root home.Root) (Compaction, error) {
 }
 
 func compactDatabase(ctx context.Context, root home.Root, available func(string) (uint64, error)) (result Compaction, err error) {
-	if !filepath.IsAbs(root.Dir) || filepath.Clean(root.Database) != filepath.Join(root.Dir, home.DatabaseName) {
+	if !filepath.IsAbs(root.Dir) || !home.IsDatabaseOf(root.Dir, root.Database) {
 		return Compaction{}, errors.New("invalid tmt-go database path")
 	}
 	if err := ctx.Err(); err != nil {
