@@ -347,6 +347,7 @@ describe('release-mode.mjs', () => {
 });
 
 describe('deferred release cadence', () => {
+  const historyInputs = { ...cadenceInputs, repository: 'tmt-ninja/tmt' };
   const workflowPath = '.github/workflows/release.yml';
   const time = (minutes: number) => new Date(NOW - minutes * 60_000).toISOString();
   const origin = { ...workflowRun(10, 56, 'push'), path: workflowPath, created_at: time(56) };
@@ -359,8 +360,8 @@ describe('deferred release cadence', () => {
     status: 'in_progress',
     conclusion: null,
   };
-  const originInput = { ...cadenceInputs, runId: '10', attempt: '1', event: 'push', ref: MAIN };
-  const resumeInput = { ...cadenceInputs, attempt: '1', origin: '10/1' };
+  const originInput = { ...historyInputs, runId: '10', attempt: '1', event: 'push', ref: MAIN };
+  const resumeInput = { ...historyInputs, attempt: '1', origin: '10/1' };
   const originJob = {
     name: 'Cut releases from main',
     conclusion: 'success',
@@ -391,7 +392,7 @@ describe('deferred release cadence', () => {
       jobs: new Map<string, object[]>([['10/1', [originJob]]]),
     };
     const execute = (_executable: string, args: string[]) => {
-      const route = args[1].replace('repos/pj-tmt/tmt/', '').split('?')[0];
+      const route = args[1].replace('repos/tmt-ninja/tmt/', '').split('?')[0];
       if (route === state.unreadable) throw new Error('API unavailable');
       if (route === 'environments/release-deferred')
         return JSON.stringify({
@@ -478,7 +479,7 @@ describe('deferred release cadence', () => {
       conclusion: 'success',
     };
     state.jobs.set('999/1', [admitted(1)]);
-    expect(pushCadence({ ...cadenceInputs, runId: '12' }, execute)).toEqual({
+    expect(pushCadence({ ...historyInputs, runId: '12' }, execute)).toEqual({
       live: false,
       reason: 'cadence',
     });
