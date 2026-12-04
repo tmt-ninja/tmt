@@ -423,11 +423,17 @@
       }
     },
     "release.yml": {
+      "deferred-wait": {
+        "steps": ["name:Record that the deferred wait completed"],
+        "sha256": "7e80dfa338ac67ade9ab1b9045cd00a29c3bb2efd49007ad6c209ee98a6c3caa",
+        "releaseOnly": "GitHub's protected main-only environment enforces the live wait without holding a runner. Pre-merge tooling tests pin the workflow handoff and exercise the independent cadence floor, coalescing and origin evidence with fake REST responses."
+      },
       "cut": {
         "steps": [
           "uses:actions/checkout@v4",
           "id:mode",
           "name:Admit live release cut",
+          "name:Request deferred release cut",
           "uses:./.github/actions/setup-tooling",
           "name:Install reviewed release parsing and rendering dependencies",
           "name:Install the pinned metadata toolchain",
@@ -435,7 +441,7 @@
           "name:Draft immutable source cuts and dispatch their native gates",
           "uses:actions/upload-artifact@v4"
         ],
-        "sha256": "ed2aac455e3b7792907ebc73697180d3a29ae1c20a34313b519f8962c4545cba",
+        "sha256": "845e2fc4fded2bbc60af515601edea4975e8e6c63711884e97d0d3f6c57923fc",
         "releaseOnly": "Cadence, draft visibility and concurrent allocation/recovery admission depend on live main and release state, and the planner needs a token that sees drafts, which no pull request holds. The pure cut planner is tested pre-merge; the commit-title input that once broke it is checked on every pull request (#1643)."
       }
     },

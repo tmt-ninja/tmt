@@ -27,8 +27,9 @@ manual dispatch. Under the serialized `release-cut` group, a push proceeds only
 when no admitted live cut started within the preceding 55 minutes. The gate reads
 `release.yml` runs created within the preceding three hours through bounded,
 paginated REST requests, so accumulated older history does not grow request cost.
-Within that window, schedule and live dispatch runs count, as do pushes with the successful `Admit live release cut`
-step. Dry dispatches and cadence-skipped pushes do not count. A cancelled push
+Within that window, schedule and live owner dispatch runs count, as do pushes with the successful
+`Admit live release cut` step and deferred cuts at their actual admission time.
+Dry dispatches and cadence-skipped pushes do not count. A cancelled push
 with a complete zero-job attempt never reached admission and does not count;
 other missing or ambiguous job evidence still fails closed. Dispatch run names
 record dry/live mode because the runs API does not expose dispatch inputs. A
@@ -37,9 +38,15 @@ The current run and pending runs that have not started are excluded. API errors,
 missing evidence or incomplete pagination fail the push closed with a clear
 message; no draft or native dispatch follows. A recent live cut instead exits
 successfully as `cadence`, reports the skip in the summary and skips cut work.
-Skipped work remains unallocated and is picked up by the next push, schedule or
-dispatch. The last merges of a quiet period wait for that next trigger; cadence
-admission creates no timer or delayed run.
+Only a successful cadence skip on main enqueues a deferred run. Its push summary
+links the run and the `release-cut-deferred-main` key. A second skip joins the
+existing pending run with its original timer. The protected `release-deferred`
+environment waits 55 minutes outside the cut lock, without holding a runner.
+After the wait the run acquires `release-cut`, verifies the environment and the
+origin's exact successful skip attempt, and independently checks 55 elapsed minutes.
+A newer live admission supersedes it. Otherwise it reads fresh main and uses the
+usual allocation path, including the no-change exit. Missing protection or
+incomplete history fails closed.
 Schedule and owner dispatch keep their existing behavior and bypass push cadence.
 
 An admitted run captures main HEAD, complete

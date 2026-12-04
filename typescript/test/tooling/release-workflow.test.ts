@@ -395,7 +395,10 @@ describe('independent release-tag concurrency guard', () => {
       const workflow = read(`.github/workflows/${file}`);
       const groups = [...workflow.matchAll(/^\s*group:\s*(.+)$/gm)].map((match) => match[1]);
       if (file === 'release.yml') {
-        expect(groups).toEqual(['release-cut']); // Only allocation is serialized.
+        expect(groups).toEqual([
+          "${{ github.event_name == 'workflow_dispatch' && inputs.deferred_origin != '' && 'release-cut-deferred-main' || 'release-cut' }}",
+          "${{ needs.deferred-wait.result == 'success' && 'release-cut' || format('release-cut-job-{0}', github.run_id) }}",
+        ]);
       } else if (file === 'release-index-bootstrap.yml') {
         // Historical pointer writes are serialized; this workflow publishes no release.
         expect(groups).toEqual(['release-index-bootstrap']);
@@ -930,7 +933,7 @@ describe('live main release cuts (release.yml)', () => {
     expect(release).toContain("- cron: '17 * * * *'");
     expect(release.split(/^jobs:/m)[0]).not.toMatch(/paths(?:-ignore)?:/);
     expect(release).toMatch(/dry_run:\n(?: {8}[^\n]*\n)*? {8}default: true/);
-    expect(release).toContain('group: release-cut');
+    expect(release).toContain("|| 'release-cut' }}");
     expect(release).toContain('cancel-in-progress: false');
   });
   it('records admission after the gate and skips all cut work on cadence', () => {
@@ -941,13 +944,33 @@ describe('live main release cuts (release.yml)', () => {
     );
     expect(cut).toContain("if: steps.mode.outputs.live == 'true'");
     expect(cut).toMatch(
-      /name: Draft immutable source cuts and dispatch their native gates\n        if: steps.mode.outputs.reason != 'cadence'/
+      /name: Draft immutable source cuts and dispatch their native gates\n        if: steps.mode.outputs.live == 'true' \|\| steps.mode.outputs.dry == 'true'/
     );
-    expect(cut).toContain("if: always() && steps.mode.outputs.reason != 'cadence'");
+    expect(cut).toContain(
+      "if: always() && (steps.mode.outputs.live == 'true' || steps.mode.outputs.dry == 'true')"
+    );
+  });
+  it('requests a protected deferred run only from a cadence-skipped push', () => {
+    const wait = job(release, 'deferred-wait');
+    const cut = job(release, 'cut');
+    expect(wait).toContain(
+      "github.event_name == 'workflow_dispatch' && inputs.deferred_origin != ''"
+    );
+    expect(wait).toContain('environment: release-deferred');
+    expect(wait).toContain('permissions: {}');
+    expect(wait).not.toContain('concurrency:');
+    expect(cut).toContain('needs: deferred-wait');
+    expect(cut).toContain(
+      "inputs.deferred_origin != '' && needs.deferred-wait.result == 'success'"
+    );
+    expect(cut).toContain(
+      "name: Request deferred release cut\n        if: github.event_name == 'push' && steps.mode.outputs.reason == 'cadence'"
+    );
+    expect(cut).toContain('node typescript/scripts/release-mode.mjs enqueue');
   });
   it('captures trusted main with frozen rendering dependencies and bounded REST mutation only', () => {
     const cut = job(release, 'cut');
-    expect(cut).toContain("if: github.ref == 'refs/heads/main'");
+    expect(cut).toContain("!cancelled() && github.ref == 'refs/heads/main'");
     expect(cut).toContain('environment: release');
     expect(cut).toContain('persist-credentials: false');
     expect(cut).toContain('fetch-depth: 0');

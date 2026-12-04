@@ -168,7 +168,7 @@ verification uses Vite's emitted metadata, kept outside served and archived inve
 ### Main release cuts
 
 A release is a product-prefixed tag on a main commit. `release.yml` admits main
-pushes by cadence, with hourly backup and manual dispatch. Each allocated tag owns an
+pushes by cadence, with a deferred cut after a cadence skip, hourly backup and manual dispatch. Each allocated tag owns an
 independent pipeline; allocation, failed-draft replacement and predecessor history are in
 the [main-cut reference](.agents/skills/tmt-release/references/main-cuts.md#cut-allocation).
 

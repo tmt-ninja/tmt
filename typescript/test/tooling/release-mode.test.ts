@@ -5,7 +5,12 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vite-plus/test';
-import { pushCadence, releaseMode } from '../../scripts/release-mode.mjs';
+import {
+  enqueueDeferred,
+  pushCadence,
+  releaseMode,
+  resumeDeferred,
+} from '../../scripts/release-mode.mjs';
 
 const script = fileURLToPath(new URL('../../scripts/release-mode.mjs', import.meta.url));
 const MAIN = 'refs/heads/main';
@@ -265,7 +270,7 @@ describe('release-mode.mjs', () => {
   it.each(['schedule'])('reports automatic %s as live', (event) => {
     const result = run({ EVENT: event, REF: MAIN });
     expect(result.status).toBe(0);
-    expect(result.output).toBe('live=true\nreason=hourly cuts and recovery\n');
+    expect(result.output).toBe('live=true\nreason=hourly cuts and recovery\ndry=false\n');
   });
 
   it('exits successfully as cadence with no live admission output', () => {
@@ -283,7 +288,7 @@ describe('release-mode.mjs', () => {
       }
     );
     expect(result.status).toBe(0);
-    expect(result.output).toBe('live=false\nreason=cadence\n');
+    expect(result.output).toBe('live=false\nreason=cadence\ndry=false\n');
     expect(result.summary).toContain('Release cut skipped: cadence');
   });
   it('fails closed without any admission output when the REST command fails', () => {
@@ -321,7 +326,7 @@ describe('release-mode.mjs', () => {
       RELEASE_APP_ID: '12345',
       RELEASE_APP_PRIVATE_KEY: 'key-material',
     });
-    expect(result.output).toBe('live=true\nreason=hourly cuts and recovery\n');
+    expect(result.output).toBe('live=true\nreason=hourly cuts and recovery\ndry=false\n');
     expect(result.stderr + result.summary).not.toContain('key-material');
     expect(result.stderr + result.summary).not.toContain('12345');
   });
@@ -338,5 +343,182 @@ describe('release-mode.mjs', () => {
     expect(elsewhere.status).toBe(1);
     expect(elsewhere.output).toBe('');
     expect(elsewhere.stderr).toContain(`not on ${BRANCH}`);
+  });
+});
+
+describe('deferred release cadence', () => {
+  const workflowPath = '.github/workflows/release.yml';
+  const time = (minutes: number) => new Date(NOW - minutes * 60_000).toISOString();
+  const origin = { ...workflowRun(10, 56, 'push'), path: workflowPath, created_at: time(56) };
+  const deferred = {
+    ...workflowRun(999, 54, 'workflow_dispatch'),
+    path: workflowPath,
+    created_at: time(55),
+    display_title: 'Release cut (deferred 10/1)',
+    actor: { login: 'github-actions[bot]' },
+    status: 'in_progress',
+    conclusion: null,
+  };
+  const originInput = { ...cadenceInputs, runId: '10', attempt: '1', event: 'push', ref: MAIN };
+  const resumeInput = { ...cadenceInputs, attempt: '1', origin: '10/1' };
+  const originJob = {
+    name: 'Cut releases from main',
+    conclusion: 'success',
+    steps: [
+      {
+        name: 'Decide whether this run changes anything',
+        conclusion: 'success',
+        completed_at: time(55),
+      },
+      { name: 'Admit live release cut', conclusion: 'skipped' },
+      { name: 'Request deferred release cut', conclusion: 'success' },
+    ],
+  };
+  const admitted = (minutes: number) => ({
+    name: 'Cut releases from main',
+    status: 'completed',
+    steps: [{ name: 'Admit live release cut', conclusion: 'success', started_at: time(minutes) }],
+  });
+  function fixture() {
+    const state = {
+      runs: [origin, deferred] as ReturnType<typeof workflowRun>[],
+      visible: true,
+      exposeOnDispatch: true,
+      timer: 55,
+      branches: [{ type: 'branch', name: 'main' }],
+      unreadable: '',
+      posts: 0,
+      jobs: new Map<string, object[]>([['10/1', [originJob]]]),
+    };
+    const execute = (_executable: string, args: string[]) => {
+      const route = args[1].replace('repos/pj-tmt/tmt/', '').split('?')[0];
+      if (route === state.unreadable) throw new Error('API unavailable');
+      if (route === 'environments/release-deferred')
+        return JSON.stringify({
+          name: 'release-deferred',
+          can_admins_bypass: false,
+          protection_rules: [
+            { type: 'wait_timer', wait_timer: state.timer },
+            { type: 'branch_policy' },
+          ],
+          deployment_branch_policy: { protected_branches: false, custom_branch_policies: true },
+        });
+      if (route.endsWith('/deployment-branch-policies'))
+        return JSON.stringify({
+          total_count: state.branches.length,
+          branch_policies: state.branches,
+        });
+      if (route.endsWith('/dispatches')) {
+        expect(args).toContain('POST');
+        expect(args).toContain('ref=main');
+        expect(args).toContain('inputs[deferred_origin]=10/1');
+        state.posts++;
+        state.visible = state.exposeOnDispatch;
+        return '{"workflow_run_id":999}';
+      }
+      if (route === 'actions/workflows/release.yml/runs') {
+        const runs = state.visible ? state.runs : state.runs.filter(({ id }) => id !== 999);
+        return JSON.stringify({ total_count: runs.length, workflow_runs: runs });
+      }
+      const request = /^actions\/runs\/(\d+)\/attempts\/(\d+)(\/jobs)?$/.exec(route);
+      if (!request) throw new Error(`Unexpected fixture route: ${route}`);
+      const [, id, attempt, jobs] = request;
+      if (jobs) {
+        const rows = state.jobs.get(`${id}/${attempt}`) ?? [];
+        return JSON.stringify({ total_count: rows.length, jobs: rows });
+      }
+      return JSON.stringify(state.runs.find((run) => String(run.id) === id));
+    };
+    return { state, execute };
+  }
+  const noWait = async () => {};
+
+  it('confirms one dispatch after a cadence skip and admits it after the timer', async () => {
+    const { state, execute } = fixture();
+    state.visible = false;
+    expect(
+      pushCadence(originInput, (_command, args) => {
+        if (args[1].includes('/workflows/')) {
+          return JSON.stringify({ total_count: 1, workflow_runs: [workflowRun(11)] });
+        }
+        return execute(_command, args);
+      })
+    ).toEqual({ live: false, reason: 'cadence' });
+    expect(await enqueueDeferred(originInput, execute, noWait)).toMatchObject({
+      id: 999,
+      display_title: 'Release cut (deferred 10/1)',
+    });
+    expect(await enqueueDeferred({ ...originInput, runId: '12' }, execute, noWait)).toMatchObject({
+      id: 999,
+      display_title: 'Release cut (deferred 10/1)',
+    });
+    expect(state.posts).toBe(1);
+    expect(resumeDeferred(resumeInput, execute)).toEqual({
+      live: true,
+      reason: 'deferred push cadence elapsed',
+    });
+  });
+
+  it.each(['push', 'schedule', 'workflow_dispatch'])(
+    'is superseded by a newer admitted %s cut',
+    (event) => {
+      const { state, execute } = fixture();
+      state.runs.push(workflowRun(11, 45, event));
+      state.jobs.set('11/1', [admitted(44)]);
+      expect(resumeDeferred(resumeInput, execute)).toEqual({ live: false, reason: 'superseded' });
+    }
+  );
+
+  it('counts deferred admission time for subsequent pushes rather than timer start', () => {
+    const { state, execute } = fixture();
+    state.runs[1] = {
+      ...deferred,
+      run_started_at: time(60),
+      status: 'completed',
+      conclusion: 'success',
+    };
+    state.jobs.set('999/1', [admitted(1)]);
+    expect(pushCadence({ ...cadenceInputs, runId: '12' }, execute)).toEqual({
+      live: false,
+      reason: 'cadence',
+    });
+  });
+
+  it('rejects an early resume independently of the environment', () => {
+    const { execute } = fixture();
+    expect(() => resumeDeferred({ ...resumeInput, now: NOW - 1 }, execute)).toThrow(
+      '55-minute cadence floor'
+    );
+  });
+
+  it('fails closed on unreadable or wrong environment protection before dispatch or admission', async () => {
+    const { state, execute } = fixture();
+    state.timer = 54;
+    await expect(enqueueDeferred(originInput, execute, noWait)).rejects.toThrow(
+      'release-deferred protection'
+    );
+    expect(() => resumeDeferred(resumeInput, execute)).toThrow('release-deferred protection');
+    state.timer = 55;
+    state.branches.push({ type: 'tag', name: 'main' });
+    expect(() => resumeDeferred(resumeInput, execute)).toThrow('release-deferred protection');
+    state.unreadable = 'environments/release-deferred';
+    await expect(enqueueDeferred(originInput, execute, noWait)).rejects.toThrow('API unavailable');
+    expect(state.posts).toBe(0);
+  });
+
+  it('fails closed on missing or unreadable exact-attempt history', () => {
+    const { state, execute } = fixture();
+    state.runs.push(workflowRun(11, 45, 'push'));
+    expect(() => resumeDeferred(resumeInput, execute)).toThrow('no cut admission evidence');
+    state.unreadable = 'actions/runs/10/attempts/1/jobs';
+    expect(() => resumeDeferred(resumeInput, execute)).toThrow('API unavailable');
+  });
+
+  it('reports dispatch confirmation failure without dispatching again', async () => {
+    const { state, execute } = fixture();
+    state.visible = false;
+    state.exposeOnDispatch = false;
+    await expect(enqueueDeferred(originInput, execute, noWait)).rejects.toThrow('not visible');
+    expect(state.posts).toBe(1);
   });
 });
