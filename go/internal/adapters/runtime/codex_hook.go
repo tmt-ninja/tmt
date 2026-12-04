@@ -36,19 +36,21 @@ var ErrEmbeddedCodexDigestAwaitingRuntimeMismatch = errors.New("embedded Codex D
 func (o Observer) ProveEmbeddedCodexHook(ctx context.Context, identity core.Identity, binding core.Binding,
 	probe core.EndpointProbe, owner Incarnation, caller int,
 ) (Incarnation, error) {
-	return o.proveEmbeddedCodexHook(ctx, identity, binding, probe, owner, caller, nil)
+	return o.proveEmbeddedCodexHook(ctx, identity, binding, probe, owner, caller, nil, nil)
 }
 
 // ProveEmbeddedCodexDigestHook checks an admitted running caller before
 // observing its launcher and confirming its foreground placement.
 func (o Observer) ProveEmbeddedCodexDigestHook(ctx context.Context, identity core.Identity, binding core.Binding,
 	probe core.EndpointProbe, owner Incarnation, caller int, beforeOwner func(Incarnation) (bool, error),
+	checkOwner func(Observation, error) error,
 ) (Incarnation, error) {
-	return o.proveEmbeddedCodexHook(ctx, identity, binding, probe, owner, caller, beforeOwner)
+	return o.proveEmbeddedCodexHook(ctx, identity, binding, probe, owner, caller, beforeOwner, checkOwner)
 }
 
 func (o Observer) proveEmbeddedCodexHook(ctx context.Context, identity core.Identity, binding core.Binding,
 	probe core.EndpointProbe, owner Incarnation, caller int, beforeOwner func(Incarnation) (bool, error),
+	checkOwner func(Observation, error) error,
 ) (Incarnation, error) {
 	if !owner.Valid() || !validPID(caller) || binding.PanePID == 0 || binding.PanePID > math.MaxInt32 {
 		return Incarnation{}, nil
@@ -150,6 +152,11 @@ func (o Observer) proveEmbeddedCodexHook(ctx context.Context, identity core.Iden
 		}
 	}
 	liveOwner, err := o.Observe(ctx, owner.PID)
+	if running && checkOwner != nil {
+		if checkErr := checkOwner(liveOwner, err); checkErr != nil {
+			return Incarnation{}, checkErr
+		}
+	}
 	if err != nil || liveOwner.Match(owner) != Alive {
 		return Incarnation{}, err
 	}

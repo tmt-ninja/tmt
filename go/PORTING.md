@@ -4097,8 +4097,11 @@ remove or keep (lead final gap review).
   Codex reads the remembered thread once after caller/session proof and
   before the owner probe, then keeps the final placement recheck before
   claim. Fakes pin storage/deadline precedence and definitely-unsent
-  settlement after selection drift. Owner error mapping and shared Codex
-  ordering remain open.
+  settlement after selection drift. Active embedded Codex shares the
+  native owner, not-live and owner-probe refusal mapping, with deadline
+  precedence (`provider_hook_command.rs:1279-1285,1375-1393`). Fakes pin
+  that a refusal prevents the placement recheck and claim. Shared Codex
+  ordering remains open.
   Setup-owned Codex Stop capture runs unscoped before the fresh scoped
   worker proof. An unavailable proof or preparation falls through, and
   only prepared publication failure stops the worker

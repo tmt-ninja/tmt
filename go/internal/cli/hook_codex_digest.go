@@ -295,6 +295,8 @@ func (app application) withCodexDigestLaunch(ctx context.Context, root home.Root
 			var err error
 			verifiedLaunch, err = verifyCodexDigestEvidence(ctx, store, evidenceFor(main), session, scope)
 			return verifiedLaunch != nil, err
+		}, func(observation runtime.Observation, err error) error {
+			return digestOwnerRefusal(ctx, owner, observation, err)
 		})
 	if errors.Is(err, runtime.ErrEmbeddedCodexDigestAwaitingRuntimeMismatch) {
 		return hookDigestRefusal("launch:binding")
