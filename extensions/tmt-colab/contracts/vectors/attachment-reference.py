@@ -51,9 +51,10 @@ def generate():
         body = dict(header=b64(header), nonce=b64(bytes(12)), ciphertext=b64(cipher), signature=b64(signature))
         payload = wire(body).encode()
         d = dict(version=1, attachmentId=ident(65 if namespace == 'content' else 66), space=space, page=page, epoch='1', namespace=namespace, objectId=object_id, authorDevice=author, membershipRevision='2', source=dict(kind='document', sourceDigest=source_digest) if namespace == 'content' else dict(kind='message', writerId=author, messageId=ident(70), messageRevision='1'), envelopeHash=sha(lp(b'tmt-colab-envelope-hash-v1', header, bytes(12), cipher, signature)).hex(), signature=b64(signature), payloadSha256=sha(payload).hex(), payloadBytes=str(len(payload)), plaintextBytes=str(len(plain)), filename='cat \U0001f408.bin', mediaType='application/octet-stream')
-        return d, payload
-    d, raw = asset('content', '01' * 32)
-    message, own_raw = asset('own', '02' * 32)
+        binary = b'TCOB\x02' + struct.pack('>H', len(header)) + header + signature + cipher
+        return d, payload, binary
+    d, raw, document_binary = asset('content', '01' * 32)
+    message, own_raw, message_binary = asset('own', '02' * 32)
     manifest = dict(version=1, space=space, page=page, snapshotId=ident(80), authorDevice=author, membershipRevision='2', sourceDigest=source_digest, attachments=[d, message])
     cases = []
     def case(name, op, value, admit, **extra):
@@ -63,6 +64,16 @@ def generate():
     for name, value, payload in [('document', d, raw), ('message', message, own_raw)]:
         case(name, 'descriptor', value, True, canonical=wire(value), inputBytes=b64(descriptor_input(value)), hash=sha(descriptor_input(value)).hex())
         case(name+'-asset', 'open', value, True, payload=b64(payload))
+    for name, descriptor, payload in [
+        ('document', d, document_binary), ('message', message, message_binary),
+    ]:
+        bound = dict(descriptor, payloadBytes=str(len(payload)), payloadSha256=sha(payload).hex())
+        case(name + '-asset-binary', 'open', bound, True, payload=b64(payload))
+        case(name + '-binary-with-json-binding', 'open', descriptor, False, payload=b64(payload))
+    future = document_binary[:4] + bytes([3]) + document_binary[5:]
+    case('unknown-binary-version', 'open',
+         dict(d, payloadBytes=str(len(future)), payloadSha256=sha(future).hex()),
+         False, payload=b64(future))
     case('snapshot-manifest', 'manifest', manifest, True, inputBytes=b64(manifest_input(manifest)), hash=sha(manifest_input(manifest)).hex())
     changes = dict(version=2, attachmentId=ident(65).upper().replace('4000', '3000'), space='a'*31, page=ident(2).replace('4000','3000'), epoch='01', namespace='other', objectId='AF'*32, authorDevice=ident(18).replace('4000','3000'), membershipRevision='0', source=dict(kind='document', sourceDigest='ab'*31), envelopeHash='ab'*31, signature='AA', payloadSha256='ab'*31, payloadBytes='12582913', plaintextBytes='8388609', filename='\U0001f408'*64, mediaType='image/PNG', unknown='extra')
     for key, replacement in changes.items():

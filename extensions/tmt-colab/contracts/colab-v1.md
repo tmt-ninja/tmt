@@ -422,7 +422,7 @@ signature, then the ciphertext with its tag (at least 16 bytes, within the kind'
 limit). The nonce is not stored: the suite fixes it at 12 zero bytes, and the signature input and
 envelope hash below still include them, so a v1 and a v2 envelope of one object have the same
 hash and signature. The v1 JSON form is used only where it is signed or not yet moved: Firestore
-rows, attachment objects, signed write packets (their packet hash binds the exact v1 bytes, and
+rows, legacy attachment objects, signed write packets (their packet hash binds the exact v1 bytes, and
 admission stores the v2 form) and frozen vectors. Schema 22 rewrites every stored v1 object
 envelope (receipts, checkpoints, baselines) as v2 when the serve opens the store, in the migration
 transaction and after the `.pre-v21.bak` copy; a row whose hash would change is left as it was.
