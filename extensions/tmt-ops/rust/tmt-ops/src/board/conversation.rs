@@ -15,7 +15,7 @@ use ratatui::{
     layout::Rect,
     text::{Line, Span},
 };
-use tmt_cli_style::Role;
+use tmt_cli_style::{Role, mark::Mark};
 use tmt_tui::components::strip;
 use unicode_width::UnicodeWidthStr;
 
@@ -994,7 +994,16 @@ pub(in crate::board) fn paint_kept_replies(
     } else {
         "⏎ jump · Space expand · → unpin"
     };
-    paint_kept_rule(frame, rule_area, "⚑ Kept replies", note, look);
+    let keep_mark = Mark::KeepReply.glyph(app.glyphs);
+    paint_kept_rule(
+        frame,
+        rule_area,
+        &format!("{keep_mark} Kept replies"),
+        note,
+        look,
+    );
+    let unpin_label = format!(" {keep_mark} unpin ");
+    let unpin_width = unpin_label.width();
 
     let mut y = kept_area.y + 1;
     let mut painted_lines = Vec::new();
@@ -1009,10 +1018,9 @@ pub(in crate::board) fn paint_kept_replies(
         let expanded = app.kept_replies.expanded_key.as_deref() == Some(item.key.as_str());
         let marker = if expanded { "▾ " } else { "▸ " };
         let age = crate::requests::age(now, item.at_ms);
-        let unpin_label = " ⚑ unpin ";
-        let show_unpin = usize::from(row_rect.width) >= unpin_label.width() + 12;
+        let show_unpin = usize::from(row_rect.width) >= unpin_width + 12;
         let text_budget = if show_unpin {
-            usize::from(row_rect.width).saturating_sub(unpin_label.width() + 2)
+            usize::from(row_rect.width).saturating_sub(unpin_width + 2)
         } else {
             usize::from(row_rect.width)
         };
@@ -1043,16 +1051,16 @@ pub(in crate::board) fn paint_kept_replies(
                 .role(Role::Code)
                 .patch(look.role(Role::Track))
                 .patch(look.role(keycap_role));
-            row_spans.push(Span::styled(unpin_label, button_style));
+            row_spans.push(Span::styled(unpin_label.as_str(), button_style));
             let trailing =
-                usize::from(row_rect.width).saturating_sub(text_budget + 1 + unpin_label.width());
+                usize::from(row_rect.width).saturating_sub(text_budget + 1 + unpin_width);
             if trailing > 0 {
                 row_spans.push(Span::styled(" ".repeat(trailing), style));
             }
             unpin_rect = Some(Rect::new(
                 row_rect.x + (text_budget + 1) as u16,
                 row_rect.y,
-                unpin_label.width() as u16,
+                unpin_width as u16,
                 1,
             ));
         }
@@ -1321,7 +1329,8 @@ fn render_target(
         0
     };
     let base_text = format!("{state_words} · {} · {role}", sanitize(&squad));
-    let kept_suffix = (kept_count > 0).then(|| format!("⚑ {kept_count} kept"));
+    let kept_suffix = (kept_count > 0)
+        .then(|| format!("{} {kept_count} kept", Mark::KeepReply.glyph(app.glyphs)));
     let full_text = match kept_suffix.as_deref() {
         Some(kept) => format!("{base_text} · {kept}"),
         None => base_text.clone(),
@@ -1754,7 +1763,7 @@ fn render_target(
     if let Some(picker) = app.kept_replies.picker.as_ref()
         && Some(picker.member_id.as_str()) == row["id"].as_str()
     {
-        super::kept_replies::keep_picker::paint(frame, picker, body, look);
+        super::kept_replies::keep_picker::paint(frame, picker, body, look, app.glyphs);
     }
     state.painted_answers = painted_answers;
     state.response_area = Some(body);
@@ -1784,6 +1793,8 @@ fn keep_hits(
     if !app.keep_message_capable() {
         return Vec::new();
     }
+    let mark = Mark::KeepReply.glyph(app.glyphs);
+    let keep_label = format!("{mark} keep");
     let mut hits = Vec::new();
     for reply in keepable.iter().filter(|reply| !reply.kept) {
         let start = reply.rows.start.max(visible.start);
@@ -1800,9 +1811,9 @@ fn keep_hits(
         );
         // The label, a cell before the time, and a cell after the names.
         let label = if reply.free >= 6 + 2 {
-            Some("⚑ keep")
+            Some(keep_label.as_str())
         } else if reply.free >= 3 {
-            Some("⚑")
+            Some(mark)
         } else {
             None
         };

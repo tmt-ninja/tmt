@@ -191,6 +191,7 @@ stays Unicode and `NO_COLOR` never changes glyphs. Each ASCII form is distinct:
 | `✓`        | `+`   | done                                                                                      |
 | `◐`        | `%`   | in review, waiting on someone else                                                        |
 | `▪`        | `$`   | a plain program, not an agent                                                             |
+| `⚑`        | `&`   | keep the reply to this message                                                           |
 | `✗`        | `x`   | failed or blocked                                                                         |
 | `!`        | `!`   | warning                                                                                   |
 | `?`        |       | a detected pane with no identity, dim (`tmt ls --detected` only)                          |

@@ -800,7 +800,7 @@ impl App {
             if let Some(reason) = reason
                 && self.kept_replies.notified_unkept.insert(request.to_owned())
             {
-                self.set_notice(Some(format!("Reply not kept: {reason}. ^T retries.")), true);
+                self.set_notice(Some(format!("Reply not kept: {reason}.")), true);
             }
         }
         self.row_details.agent_sent.push((key, sent));

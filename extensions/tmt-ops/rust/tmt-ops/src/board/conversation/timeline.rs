@@ -189,8 +189,9 @@ impl<'a> Paint<'a> {
             } else {
                 Role::Accent
             };
+            let mark = tmt_cli_style::mark::Mark::KeepReply.glyph(self.glyphs);
             line.spans
-                .insert(at, Span::styled("⚑ ", self.look.role(role)));
+                .insert(at, Span::styled(format!("{mark} "), self.look.role(role)));
         }
         if muted {
             mute(&mut line, self.look);

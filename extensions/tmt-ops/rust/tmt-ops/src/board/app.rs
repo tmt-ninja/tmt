@@ -4884,14 +4884,12 @@ impl App {
         if typing
             && key.modifiers.contains(KeyModifiers::ALT)
             && let Some(action) = event_name(key).and_then(|name| self.bindings().remove(&name))
+            && action.verb != Verb::Ui(crate::action::OpsUiAction::KeepReply)
         {
             return self.perform(&action);
         }
-        if self.input.is_some()
-            && !self.modal_open()
-            && self
-                .composer_projection()
-                .is_some_and(|projection| projection.focused)
+        if owner == super::shell::OpsInputOwner::Composer
+            && self.owns_keep_reply_key()
             && let Some(action) = event_name(key).and_then(|name| self.bindings().remove(&name))
             && action.verb == Verb::Ui(crate::action::OpsUiAction::KeepReply)
         {

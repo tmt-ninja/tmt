@@ -1520,6 +1520,10 @@ impl App {
             return effect;
         }
         if let Some(action) = event_name(key).and_then(|name| self.bindings().remove(&name)) {
+            if action.verb == Verb::Ui(OpsUiAction::KeepReply) {
+                // Only the focused Talk composer dispatches this action.
+                return Effect::None;
+            }
             if self.shell.tab == OpsTab::Activity
                 && action.verb == crate::action::Verb::Ui(OpsUiAction::OrchestrationSection)
                 && (key.code == KeyCode::BackTab

@@ -448,7 +448,7 @@ fn build_defaults(scope: OpsKeyScope) -> Bindings {
             ("T", "pane-talk"),
             ("M", "pane-measure"),
             ("ctrl-g", "member-back"),
-            ("ctrl-t", "keep-reply"),
+            ("ctrl-k", "keep-reply"),
         ]
     } else {
         vec![
@@ -498,7 +498,7 @@ fn build_defaults(scope: OpsKeyScope) -> Bindings {
         OpsKeyScope::Member => entries.extend([
             ("r", "rename"),
             ("enter", "talk"),
-            ("ctrl-t", "keep-reply"),
+            ("ctrl-k", "keep-reply"),
             ("z", "jump"),
             ("o", "open"),
             ("x", "remove-member"),

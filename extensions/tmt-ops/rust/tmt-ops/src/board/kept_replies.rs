@@ -627,15 +627,20 @@ impl super::app::App {
             })
     }
 
-    pub(in crate::board) fn toggle_keep_reply(&mut self) -> super::app::Effect {
-        let focused_talk = self
-            .composer_projection()
-            .is_some_and(|projection| projection.focused)
+    pub(in crate::board) fn owns_keep_reply_key(&self) -> bool {
+        !self.modal_open()
+            && self.workspace_input_owner() == super::shell::OpsInputOwner::Composer
+            && self
+                .composer_projection()
+                .is_some_and(|projection| projection.focused)
             && self.input.as_ref().is_some_and(|input| {
                 matches!(input.compose, super::app::Compose::Talk { .. })
                     && super::composer::shell_prefix(input.text.as_str()).is_none()
-            });
-        if !focused_talk {
+            })
+    }
+
+    pub(in crate::board) fn toggle_keep_reply(&mut self) -> super::app::Effect {
+        if !self.owns_keep_reply_key() {
             return self
                 .say("Keep reply is only available while composing a one-to-one Talk message.");
         }
@@ -1208,15 +1213,23 @@ pub(in crate::board) mod tests {
 
     #[test]
     fn named_action_parses_and_capability_gates_toggle_and_send() {
+        use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+
         assert_eq!(
             crate::action::OpsUiAction::parse("keep-reply"),
             Some(crate::action::OpsUiAction::KeepReply)
         );
         let mut app = crate::board::app::workspace::tests::board();
-        assert_eq!(app.composer_keep_reply_key().as_deref(), Some("^T"));
+        assert_eq!(app.composer_keep_reply_key().as_deref(), Some("^K"));
+        let keep_key = KeyEvent::new(KeyCode::Char('k'), KeyModifiers::CONTROL);
+        assert_eq!(app.key(keep_key), crate::board::app::Effect::None);
+        assert!(
+            app.notice.is_none(),
+            "the Agents list does not own Keep reply"
+        );
         app.focus_composer();
         // Without Core capability, toggling explains the requirement and leaves keep_reply false.
-        let _ = app.toggle_keep_reply();
+        let _ = app.key(keep_key);
         assert!(!app.input.as_ref().unwrap().keep_reply);
         assert!(
             app.notice
@@ -1226,16 +1239,58 @@ pub(in crate::board) mod tests {
 
         // Enable capability, toggle on, then disable capability: sending must refuse unmarked send.
         app.kept_replies.supported = Some(true);
-        let _ = app.toggle_keep_reply();
+        let _ = app.key(keep_key);
         assert!(app.input.as_ref().unwrap().keep_reply);
         app.kept_replies.supported = Some(false);
         app.input.as_mut().unwrap().text = "hello".into();
-        let effect = app.key(ratatui::crossterm::event::KeyEvent::new(
-            ratatui::crossterm::event::KeyCode::Enter,
-            ratatui::crossterm::event::KeyModifiers::NONE,
-        ));
+        let effect = app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
         assert_eq!(effect, crate::board::app::Effect::None);
         assert!(app.input.as_ref().unwrap().keep_reply);
+    }
+
+    #[test]
+    fn kept_replies_keyboard_walk_paints_the_selected_row_at_each_width() {
+        use ratatui::{
+            Terminal,
+            backend::TestBackend,
+            crossterm::event::{KeyCode, KeyEvent, KeyModifiers},
+        };
+
+        for width in [160, 100, 80, 60] {
+            let look = crate::look::Look::default();
+            let mut app = home_scene("kept-reply-list", look, crate::status::now_ms());
+            let mut terminal = Terminal::new(TestBackend::new(width, 40)).unwrap();
+            for (code, expected) in [
+                (KeyCode::Up, "k2"),
+                (KeyCode::Down, "k1"),
+                (KeyCode::Down, "k1"),
+                (KeyCode::Up, "k2"),
+            ] {
+                terminal
+                    .draw(|frame| crate::board::view::render(frame, &app))
+                    .unwrap();
+                assert_eq!(
+                    app.key(KeyEvent::new(code, KeyModifiers::NONE)),
+                    crate::board::app::Effect::None,
+                    "{code:?} at {width} columns"
+                );
+                terminal
+                    .draw(|frame| crate::board::view::render(frame, &app))
+                    .unwrap();
+                assert_eq!(app.kept_replies.selected_key.as_deref(), Some(expected));
+                assert!(app.kept_replies.focused);
+                let hits = app.kept_replies.hits.borrow();
+                let row = hits
+                    .iter()
+                    .find(|hit| hit.key == expected)
+                    .unwrap_or_else(|| panic!("selected reply must be drawn at {width} columns"));
+                let cell = &terminal.backend().buffer()[(row.area.x, row.area.y)];
+                assert_eq!(
+                    cell.bg,
+                    look.role(tmt_cli_style::Role::Selection).bg.unwrap()
+                );
+            }
+        }
     }
 
     #[test]
@@ -1376,10 +1431,7 @@ pub(in crate::board) mod tests {
             "passthrough": { "state": "no_answer", "folded": false }
         })];
         app.apply_sent(key.clone(), Ok(sent.clone()));
-        assert_eq!(
-            app.notice.as_deref(),
-            Some("Reply not kept: no answer. ^T retries.")
-        );
+        assert_eq!(app.notice.as_deref(), Some("Reply not kept: no answer."));
         // Repeating the same refresh does not re-emit the notice once cleared.
         app.set_notice(None, false);
         app.apply_sent(key, Ok(sent));

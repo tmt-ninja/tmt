@@ -72,7 +72,10 @@ pub(super) fn render_header(
     if kept_count > 0 {
         status.spans.push(Span::styled(" · ", look.role(Role::Dim)));
         status.spans.push(Span::styled(
-            format!("⚑ {kept_count} kept"),
+            format!(
+                "{} {kept_count} kept",
+                tmt_cli_style::mark::Mark::KeepReply.glyph(app.glyphs)
+            ),
             look.role(Role::Waiting),
         ));
     }
