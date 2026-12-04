@@ -2742,7 +2742,7 @@ remove or keep (lead final gap review).
     unchanged `test/native/api.test.ts` cases in the typescript-parity
     allowlist. Still open: terminal.command.run and keep on a framed session
     (`tmt api --session`), saved terminals that exist (move, openShell,
-    remove), and identity.stop of a running agent. Built-in slice, live
+    remove). Built-in slice, live
     rows (`TestAPIBuiltinMemberResumeAndRelaunchMatchNativeBytes`, a world
     per runtime with its own `__pty-serve` supervisor running
     `run --host pty --save Member` and a gate-file program, no tmux, launch
@@ -2752,6 +2752,11 @@ remove or keep (lead final gap review).
     stream once it ended. Offline rows (`TestAPIOfflineRelaunchMatchesNativeBytes`,
     native relaunch_offline for an identity with no binding): shell needs a
     kept terminal, resume and new need a recorded folder; nothing starts.
+    Stop of a running agent (`TestAPIStopRunningAgentMatchesNativeBytes`):
+    a built-in `run --host pty --save -- Agent claude` with the fakeclaude
+    fixture, its session remembered by the SessionStart hook, then
+    identity.stop keeping the pane (and a repeat) and closing it, with the
+    fake's exact pid survival per row.
   `identity.remove` follows native verified_stop remove_by_id: the active
   marker clears through the binding's own host (tmux and built-in members in
   the shared writer, an external driver right after the retire), then

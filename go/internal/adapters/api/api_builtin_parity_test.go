@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/pty"
+	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 	"github.com/tmt-ninja/tmt/go/internal/sys"
@@ -340,4 +341,160 @@ func TestAPIOfflineRelaunchMatchesNativeBytes(t *testing.T) {
 			}
 		}
 	}
+}
+
+// TestAPIStopRunningAgentMatchesNativeBytes is the batch-2 stop of a running
+// agent: a built-in `run --host pty --save -- Agent claude` with the
+// fakeclaude fixture (private PATH and CLAUDE_CONFIG_DIR, never a real
+// provider), its session remembered by the SessionStart hook, then
+// identity.stop. One world keeps the pane (close=false, then a repeat),
+// another closes it (close=true). Each row records whether the fake's exact
+// pid survived. Cleanup ends the world's exact supervisor; a leak fails.
+func TestAPIStopRunningAgentMatchesNativeBytes(t *testing.T) {
+	fake := filepath.Join(t.TempDir(), "claude")
+	args := []string{"-o", fake}
+	if flavor.NativeCompatible {
+		args = append(args, "-tags", "nativecompat")
+	}
+	if body, err := clitest.FixtureBuild(t.Context(), append(args, "../../../test/fixtures/fakeclaude")...).CombinedOutput(); err != nil {
+		t.Fatalf("build fakeclaude: %v\n%s", err, body)
+	}
+	uuid := regexp.MustCompile(`[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}`)
+	answers := map[string][]string{}
+	forEachLiveAPIRuntimeBinaries(t, func(t *testing.T, rt apiRuntime) {
+		var got []string
+		for _, closing := range []bool{false, true} {
+			got = append(got, stopAgentOutcome(t, rt, filepath.Dir(fake), closing, uuid)...)
+		}
+		answers[rt.name] = got
+	})
+	for _, line := range answers["go"] {
+		t.Logf("go: %s", line)
+	}
+	if native, ok := answers["native"]; ok {
+		for i, goAnswer := range answers["go"] {
+			if goAnswer != native[i] {
+				t.Errorf("stop of a running agent differs\n    go: %s\nnative: %s", goAnswer, native[i])
+			}
+		}
+	}
+}
+
+func stopAgentOutcome(t *testing.T, rt apiRuntime, bin string, closing bool, uuid *regexp.Regexp) []string {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
+	defer cancel()
+	short, err := os.MkdirTemp("/tmp", "tmtapi-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(short) })
+	sandbox, err := filepath.EvalSymlinks(short)
+	if err != nil {
+		t.Fatal(err)
+	}
+	root, claudeDir := filepath.Join(sandbox, "state"), filepath.Join(sandbox, "claude-fixture")
+	for _, dir := range []string{root, claudeDir, filepath.Join(sandbox, "home")} {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	env := append(tmuxtest.GuardEnv(), "HOME="+filepath.Join(sandbox, "home"),
+		"XDG_CONFIG_HOME="+filepath.Join(sandbox, "config"), rt.homeKey+"="+root, "PATH="+bin+":"+clitest.ToolPath,
+		"SHELL=/bin/sh", "TMT_EXECUTABLE="+rt.executable, "TMUX=", "TMUX_PANE=", "TMT_PTY_PANE=", "TMT_PTY_SOCKET=",
+		"TMT_FAKE_CLAUDE="+claudeDir, "CLAUDE_CONFIG_DIR="+filepath.Join(sandbox, "claude-config"))
+	run := func(stdin string, args ...string) ports.Bounded {
+		res, err := clitest.RunSpec(ctx, ports.ProcessSpec{Path: rt.executable, Args: args, Dir: sandbox, Env: env,
+			Stdin: []byte(stdin), Timeout: 30 * time.Second, MaxOut: 4 << 20})
+		if err != nil {
+			t.Fatalf("%v: %v", args, err)
+		}
+		return res
+	}
+	query := func(statement string, dest ...any) bool {
+		db, err := sql.Open("sqlite", "file:"+filepath.Join(root, rt.database)+"?mode=ro")
+		if err != nil {
+			return false
+		}
+		defer db.Close()
+		return db.QueryRowContext(ctx, statement).Scan(dest...) == nil
+	}
+	waitFor := func(label string, ready func() bool) {
+		t.Helper()
+		bounded, stop := context.WithTimeout(ctx, 20*time.Second)
+		defer stop()
+		for !ready() {
+			select {
+			case <-bounded.Done():
+				t.Fatalf("%s: timed out waiting for %s", rt.name, label)
+			case <-time.After(25 * time.Millisecond):
+			}
+		}
+	}
+	tracked := map[int]sys.ProcessStart{}
+	track := func(pid int) {
+		if starts, ok := sys.ReadProcessStarts(ctx, []int{pid}); ok && len(starts) == 1 {
+			tracked[pid] = starts[0]
+		}
+	}
+	var supervisor int
+	t.Cleanup(func() {
+		if start, ok := tracked[supervisor]; ok && processLiveAt(supervisor, start) {
+			_ = syscall.Kill(supervisor, syscall.SIGTERM)
+		}
+		deadline := time.Now().Add(5 * time.Second)
+		for pid, start := range tracked {
+			for processLiveAt(pid, start) {
+				if time.Now().After(deadline) {
+					t.Errorf("%s leaked process %d", rt.name, pid)
+					break
+				}
+				time.Sleep(25 * time.Millisecond)
+			}
+		}
+	})
+	launched := run("", "run", "--host", "pty", "--save", "--", "Agent", "claude")
+	if !query(`SELECT server_pid FROM bindings`, &supervisor) || supervisor <= 0 {
+		t.Fatalf("%s run = %d %s %s", rt.name, launched.ExitCode, launched.Stdout, launched.Stderr)
+	}
+	track(supervisor)
+	for _, child := range childPIDs(supervisor) {
+		track(child)
+	}
+	var pane, id string
+	waitFor("the agent's binding", func() bool {
+		return query(`SELECT b.pane_id, b.identity_id FROM bindings b JOIN identities i ON i.id = b.identity_id
+			WHERE i.canonical_name = 'agent'`, &pane, &id)
+	})
+	waitFor("the fake's ready report", func() bool { _, err := os.Stat(filepath.Join(claudeDir, "ready")); return err == nil })
+	evidence, err := pty.ObservePane(ctx, home.Root{Dir: root}, pane)
+	if err != nil {
+		t.Fatalf("%s pane evidence: %v", rt.name, err)
+	}
+	if _, err := pty.DeliverPane(ctx, home.Root{Dir: root}, evidence, "startup", 50*time.Millisecond); err != nil {
+		t.Fatalf("%s startup step: %v", rt.name, err)
+	}
+	var remembered string
+	waitFor("the remembered session", func() bool {
+		return query(`SELECT provider_session_id FROM identity_session_preferences WHERE provider_session_id IS NOT NULL`, &remembered)
+	})
+	var fakePID int
+	if !query(`SELECT runtime_pid FROM bindings`, &fakePID) || fakePID <= 0 {
+		t.Fatalf("%s: no recorded agent process", rt.name)
+	}
+	track(fakePID)
+	fakeStart := tracked[fakePID]
+	var got []string
+	stop := func() {
+		input := fmt.Sprintf(`{"identityId":"%s","expectedName":"Agent","close":%t}`, id, closing)
+		res := run(`{"version":1,"operation":"identity.stop","input":`+input+`}`, "api")
+		answer := strings.NewReplacer(id, "<agent>", root, "<root>").Replace(strings.TrimSpace(string(res.Stdout)))
+		got = append(got, fmt.Sprintf("close=%t stop -> %d %s|%s | fake alive=%t", closing, res.ExitCode,
+			uuid.ReplaceAllString(answer, "<id>"), res.Stderr, processLiveAt(fakePID, fakeStart)))
+	}
+	stop()
+	if !closing {
+		stop()
+	}
+	return got
 }
