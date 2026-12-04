@@ -238,7 +238,7 @@ func proveAgyDigestLaunch(ctx context.Context, store ports.Store, endpoint core.
 	}
 	if target == nil {
 		if allowContinuation && missing {
-			return nil, agyDigestPaneCallerRefusal(ctx, endpoint, probe, runner, "launch:caller")
+			return nil, agyDigestPaneCallerRefusal(ctx, endpoint, probe, runner, nil, "launch:caller")
 		}
 		return nil, nil
 	}
@@ -247,11 +247,21 @@ func proveAgyDigestLaunch(ctx context.Context, store ports.Store, endpoint core.
 		return nil, nil
 	}
 	if binding.Session.LaunchOwner == nil {
-		if !allowContinuation || scope != nil || runtimeFence != nil ||
-			binding.Session.RuntimeState != "running" || binding.Session.PlainProgram != nil {
+		if !allowContinuation || binding.Session.RuntimeState != "running" || binding.Session.PlainProgram != nil {
 			return nil, nil
 		}
-		return nil, agyDigestBindingRefusal(ctx, selected.Identity, binding, probe, runner)
+		if scope == nil {
+			if runtimeFence != nil {
+				return nil, nil
+			}
+			return nil, agyDigestBindingRefusal(ctx, selected.Identity, binding, probe, runner, nil)
+		}
+		recorded := binding.Session.Runtime
+		if !validDigestHookLaunch(*scope) || scope.IdentityID != binding.IdentityID || scope.BindingID != binding.ID ||
+			recorded == nil || !validHookIncarnation(*recorded) {
+			return nil, nil
+		}
+		return nil, agyDigestBindingRefusal(ctx, selected.Identity, binding, probe, runner, recorded)
 	}
 	owner := *binding.Session.LaunchOwner
 	launch := core.HookCaptureLaunch{
@@ -277,7 +287,7 @@ func proveAgyDigestLaunch(ctx context.Context, store ports.Store, endpoint core.
 				!validHookIncarnation(owner) {
 				return nil, nil
 			}
-			return nil, agyDigestBindingRefusal(ctx, selected.Identity, binding, probe, runner)
+			return nil, agyDigestBindingRefusal(ctx, selected.Identity, binding, probe, runner, nil)
 		}
 		remembered := agyDigestRemembered(selected, session)
 		if !allowContinuation && !remembered {
@@ -320,7 +330,7 @@ func proveAgyDigestLaunch(ctx context.Context, store ports.Store, endpoint core.
 		return nil, nil
 	}
 	if scopeMismatch {
-		return nil, agyDigestBindingRefusal(ctx, selected.Identity, binding, probe, runner)
+		return nil, agyDigestBindingRefusal(ctx, selected.Identity, binding, probe, runner, nil)
 	}
 	main, err := agy.ProveDigestOwner(ctx, observer, os.Getpid(), selected.Identity, binding, probe, owner)
 	if errors.Is(err, agy.ErrDigestSessionMismatch) || errors.Is(err, agy.ErrDigestOwnerUnconfirmed) {
@@ -383,18 +393,18 @@ func agyDigestMarkerRefusal(ctx context.Context, observer runtime.Observer, bind
 	return nil
 }
 
-func agyDigestBindingRefusal(ctx context.Context, identity core.Identity, binding core.Binding, probe core.EndpointProbe, runner ports.Process) error {
+func agyDigestBindingRefusal(ctx context.Context, identity core.Identity, binding core.Binding, probe core.EndpointProbe, runner ports.Process, expected *core.ProcessIncarnation) error {
 	state, pane := core.EvaluateBinding(identity, &binding, probe)
 	if state != core.BindingActive || pane == nil || pane.Incarnation == nil ||
 		binding.PaneIncarnation == nil || *binding.PaneIncarnation != *pane.Incarnation {
 		return nil
 	}
-	return agyDigestPaneCallerRefusal(ctx, binding.EndpointKey(), probe, runner, "launch:binding")
+	return agyDigestPaneCallerRefusal(ctx, binding.EndpointKey(), probe, runner, expected, "launch:binding")
 }
 
 // agyDigestPaneCallerRefusal verifies who made a callback before reporting a known refusal.
 func agyDigestPaneCallerRefusal(ctx context.Context, endpoint core.EndpointKey, probe core.EndpointProbe,
-	runner ports.Process, refusal hookDigestRefusal,
+	runner ports.Process, expected *core.ProcessIncarnation, refusal hookDigestRefusal,
 ) error {
 	if probe.State != core.EndpointProbeLive || endpoint.Host != "tmux" || probe.Server.Host != endpoint.Host ||
 		endpoint.ServerID == "" || probe.Server.ID != endpoint.ServerID || probe.Server.PID == 0 ||
@@ -410,7 +420,7 @@ func agyDigestPaneCallerRefusal(ctx context.Context, endpoint core.EndpointKey, 
 	if err != nil {
 		return agyDigestCallerProcessRefusal(ctx)
 	}
-	if main.Valid() {
+	if main.Valid() && (expected == nil || main.PID == int(expected.PID) && main.Start == expected.StartIdentity) {
 		return refusal
 	}
 	return nil

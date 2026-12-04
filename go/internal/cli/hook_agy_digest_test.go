@@ -637,7 +637,41 @@ func TestAgyDigestAdmissionUsesOneExactReadBeforeProcessProof(t *testing.T) {
 			wantQueries: []string{"endpoint", "resume"}},
 		{name: "missing launcher without exact pane start stays quiet", mutate: ownerless, discoverLaunch: true, missingPaneStart: true,
 			wantQueries: []string{"endpoint", "resume"}},
-		{name: "missing launcher with supplied scope stays quiet", mutate: ownerless,
+		{name: "missing launcher with exact supplied scope", mutate: ownerless,
+			wantQueries: []string{"endpoint", "resume"}, processQueries: 2, wantRefusal: "launch:binding"},
+		{name: "missing launcher with exact supplied scope during claimed recheck", mutate: ownerless, runtimeFence: &main,
+			wantQueries: []string{"endpoint", "resume"}, processQueries: 2, wantRefusal: "launch:binding"},
+		{name: "claimed runtime differs from ownerless binding", mutate: ownerless,
+			runtimeFence: &core.ProcessIncarnation{PID: runtimePID, StartIdentity: "other"},
+			wantQueries:  []string{"endpoint", "resume"}},
+		{name: "supplied scope with missing launcher precedes session and selection", mutate: func(f *agyDigestSnapshotFixture, scope *core.HookCaptureLaunch) {
+			ownerless(f, scope)
+			setStoredSession(f, new("other-session"))
+			f.resume.Selected = nil
+		}, wantQueries: []string{"endpoint", "resume"}, processQueries: 2, wantRefusal: "launch:binding"},
+		{name: "supplied scope with missing launcher preserves probe error", mutate: ownerless,
+			ancestryError: errors.New("private ancestry probe failed"),
+			wantQueries:   []string{"endpoint", "resume"}, processQueries: 1, wantRefusal: "launch:caller:process"},
+		{name: "supplied scope with missing launcher preserves probe deadline", mutate: ownerless, expireDuringAncestryProbe: true,
+			ancestryError: errors.New("private ancestry probe failed"),
+			wantQueries:   []string{"endpoint", "resume"}, processQueries: 1, wantRefusal: "launch:deadline"},
+		{name: "supplied scope with missing launcher and unproved caller stays quiet", mutate: ownerless, noAncestry: true,
+			wantQueries: []string{"endpoint", "resume"}, processQueries: 1},
+		{name: "supplied scope with missing launcher and changed caller stays quiet", mutate: ownerless, changedRuntime: true,
+			wantQueries: []string{"endpoint", "resume"}, processQueries: 2},
+		{name: "supplied scope with missing launcher and wrong marker stays quiet", mutate: ownerless, markerBinding: otherID,
+			wantQueries: []string{"endpoint", "resume"}},
+		{name: "malformed supplied scope with missing launcher stays quiet", mutate: func(f *agyDigestSnapshotFixture, scope *core.HookCaptureLaunch) {
+			ownerless(f, scope)
+			scope.OwnerPID = 0
+		}, wantQueries: []string{"endpoint", "resume"}},
+		{name: "conflicting supplied scope with missing launcher stays quiet", mutate: func(f *agyDigestSnapshotFixture, scope *core.HookCaptureLaunch) {
+			ownerless(f, scope)
+			scope.BindingID = otherID
+		}, wantQueries: []string{"endpoint", "resume"}},
+		{name: "supplied scope with missing launcher during capture stays quiet", mutate: ownerless, captureOnly: true,
+			wantQueries: []string{"endpoint", "resume"}},
+		{name: "supplied scope with missing launcher while awaiting stays quiet", mutate: ownerless, awaiting: true,
 			wantQueries: []string{"endpoint", "resume"}},
 		{name: "missing launcher with claimed runtime stays quiet", mutate: ownerless, discoverLaunch: true, runtimeFence: &main,
 			wantQueries: []string{"endpoint", "resume"}},

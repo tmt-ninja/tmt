@@ -3966,7 +3966,12 @@ remove or keep (lead final gap review).
   on the exact running pane reports `launch:endpoint` only after
   the independent caller matches the recorded runtime and session
   (`provider_hook_command.rs:1250-1277`). The fixture pins no launcher
-  probe, writes or handoff, and quiet ambiguous evidence. Handoff:
+  probe, writes or handoff, and quiet ambiguous evidence. A valid supplied
+  launch for an exact running binding with a missing stored owner reports
+  `launch:binding` after caller runtime proof, ahead of session and selection
+  checks (`provider_hook_command.rs:1201-1225,1250-1260`). The fixture pins
+  caller probe errors and deadline, quiet incomplete or conflicting evidence,
+  and a definitely-unsent claimed recheck without a handoff. Handoff:
   go-1/next-wip, remaining caller, process and continuation diagnostics
   still open. Focused checks only.
 - [x] `CLI-49h`. Antigravity legacy `__focus-hook` restart notice.
