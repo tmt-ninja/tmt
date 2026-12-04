@@ -76,6 +76,27 @@ func DeliverExternal(ctx context.Context, root home.Root, runner ports.Process, 
 	})
 }
 
+// SendExternal is native ExternalDriver session send to a bound agent
+// (host/external/session.rs prompt, then input_at): the driver's prompt
+// when it offers one, and the staged input only when prompt is unsupported
+// or finds no agent. ready, when set, rechecks the recipient before each
+// attempt; false sends nothing.
+func SendExternal(ctx context.Context, root home.Root, runner ports.Process, identity core.Identity, binding core.Binding,
+	text string, beforeSubmit time.Duration, ready func(context.Context) bool,
+) (ports.DeliveryOutcome, error) {
+	if ready != nil && !ready(ctx) {
+		return ports.DeliveryNotStarted, nil
+	}
+	outcome, err := PromptExternal(ctx, root, runner, identity, binding, text)
+	if outcome != ports.DeliveryNotStarted || !errors.Is(err, ErrExternalPromptUnsupported) {
+		return outcome, err
+	}
+	if ready != nil && !ready(ctx) {
+		return ports.DeliveryNotStarted, nil
+	}
+	return DeliverExternal(ctx, root, runner, identity, binding, text, beforeSubmit)
+}
+
 // InputExternalPane is native Host::send on an external host for a Pane
 // route (host/external/session.rs send -> input_at): the pane was refreshed
 // before preparation, so no marker or identity is verified here. A driver

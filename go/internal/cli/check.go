@@ -262,7 +262,7 @@ func (app application) flushCheckDigest(ctx context.Context, root home.Root, ide
 			case "pty":
 				return pty.DeliverMember(ctx, root, identity, binding, text, delay)
 			default:
-				return host.DeliverExternal(ctx, root, process.Runner{}, identity, binding, text, delay)
+				return host.SendExternal(ctx, root, process.Runner{}, identity, binding, text, delay, nil)
 			}
 		}
 		send := func(ctx context.Context, text string) (ports.DeliveryOutcome, bool, error) {

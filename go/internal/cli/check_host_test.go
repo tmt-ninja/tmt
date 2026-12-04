@@ -174,7 +174,7 @@ esac
 		`pinned Worker: status=0 {"target":"` + identityID + `","pane":"fixture_1","lines":7,"output":"worker screen line","identity":{"name":"Worker","canonicalName":"worker"}}`,
 		`pinned Other: status=5 {"error":{"code":"IDENTITY_CHANGED","message":"The identity ` + identityID + ` is now named 'Worker', not 'Other'."}}`,
 		"digest held: [] calls=0 message=0",
-		"digest after: [delivered summary=false] calls=2 message=1",
+		"digest after: [delivered summary=false] calls=1 message=1",
 		`Worker: status=0 {"target":"Worker","pane":"fixture_1","lines":7,"output":"worker screen line","identity":{"name":"Worker","canonicalName":"worker"}}`,
 		`fx1: status=0 {"target":"fx1","pane":"fixture_1","lines":7,"output":"worker screen line","identity":{"name":"Worker","canonicalName":"worker"}}`,
 		`fx2: status=0 {"target":"fx2","pane":"fixture_2","lines":7,"output":"open pane line"}`,

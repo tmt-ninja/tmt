@@ -316,17 +316,9 @@ func sendNowExternalProbe(ctx context.Context, root home.Root, runner ports.Proc
 func sendNowExternalInput(ctx context.Context, root home.Root, runner ports.Process, recipient core.Identity, binding core.Binding,
 	text string, delay time.Duration,
 ) (ports.DeliveryOutcome, error) {
-	if !sendNowRuntimeReady(ctx, binding) {
-		return ports.DeliveryNotStarted, nil
-	}
-	outcome, err := host.PromptExternal(ctx, root, runner, recipient, binding, text)
-	if outcome != ports.DeliveryNotStarted || !errors.Is(err, host.ErrExternalPromptUnsupported) {
-		return outcome, err
-	}
-	if !sendNowRuntimeReady(ctx, binding) {
-		return ports.DeliveryNotStarted, nil
-	}
-	return host.DeliverExternal(ctx, root, runner, recipient, binding, text, delay)
+	return host.SendExternal(ctx, root, runner, recipient, binding, text, delay, func(ctx context.Context) bool {
+		return sendNowRuntimeReady(ctx, binding)
+	})
 }
 
 func sendNowMemberRefusal(ctx context.Context, root home.Root, recipient core.Identity, binding core.Binding) string {

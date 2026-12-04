@@ -145,7 +145,7 @@ esac
 	}
 	got := results["go"]
 	for _, want := range []string{
-		"add fresh: status=0 ",
+		`add fresh: status=0 {"bound":true,"id":"<uuid>","name":"Fresh","pane":"fixture_2","lifetime":"temporary","agentName":{"status":"not_linked"},"session":{"unbound":null}}`,
 		`ls: status=0 {"target":"fx2","identity":{"id":"<uuid>","name":"Fresh"`,
 		`add other: status=5 {"error":{"code":"PANE_ALREADY_BOUND"`,
 		`add missing: status=3 {"error":{"code":"PANE_NOT_FOUND","message":"Pane target 'fx9' was not found."}}`,
