@@ -4021,7 +4021,10 @@ remove or keep (lead final gap review).
   before the launcher probe or final deadline
   (`provider_hook_command.rs:1257-1260,1279-1285`). The fake fixture pins
   PID reuse, a different live PID, reported-PID precedence, and a
-  definitely-unsent recheck. Handoff:
+  definitely-unsent recheck. An absent or different stored provider
+  session follows the same order after caller verification. Ordinary
+  Stop and Prompt still refuse a session mismatch before probing.
+  Handoff:
   go-1/next-wip, remaining caller, process and continuation diagnostics
   still open. Focused checks only.
 - [x] `CLI-49h`. Antigravity legacy `__focus-hook` restart notice.

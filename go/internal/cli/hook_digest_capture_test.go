@@ -220,6 +220,8 @@ func TestClaudeDigestCallerProcessRefusals(t *testing.T) {
 		reported                      string
 		noReportedPID, wantProof      bool
 		reusedPID, differentPID       bool
+		storedSession                 string
+		noStoredSession, noRuntime    bool
 		want                          hookDigestRefusal
 	}{
 		{name: "caller lookup fails", callerErr: failure, probes: 1, want: "launch:caller:process"},
@@ -239,6 +241,16 @@ func TestClaudeDigestCallerProcessRefusals(t *testing.T) {
 			probes: 2, want: "launch:session"},
 		{name: "caller locator mismatch precedes runtime drift", state: "S", differentPID: true,
 			probes: 2, want: "launch:caller:process"},
+		{name: "missing provider session after caller proof", state: "S", noStoredSession: true,
+			probes: 2, want: "launch:session"},
+		{name: "different provider session during claimed recheck", state: "S", storedSession: "other-session", rechecking: true,
+			probes: 2, want: "launch:session"},
+		{name: "caller probe error precedes provider session mismatch", callerErr: failure, noStoredSession: true,
+			probes: 1, want: "launch:caller:process"},
+		{name: "unknown caller with missing session stays quiet", state: "?", noStoredSession: true, probes: 2},
+		{name: "missing recorded runtime stays quiet", noRuntime: true, noStoredSession: true},
+		{name: "ordinary Stop missing session stays quiet without probing", ordinary: true, noStoredSession: true},
+		{name: "ordinary Stop different session stays quiet without probing", ordinary: true, storedSession: "other-session"},
 		{name: "matching plus-prefixed locator", state: "S", reported: "+90000002", probes: 3, wantProof: true},
 		{name: "no reported PID accepts exact caller", state: "S", noReportedPID: true, probes: 3, wantProof: true},
 		{name: "launcher observation failure stays raw", state: "S", launcherErr: failure, probes: 3},
@@ -264,9 +276,18 @@ func TestClaudeDigestCallerProcessRefusals(t *testing.T) {
 				},
 				probe: func(context.Context, ports.PaneRef) (core.EndpointProbe, error) { return probe, nil },
 			}}
+			current := binding
+			if tc.noStoredSession {
+				current.Session.ProviderSessionID = nil
+			} else if tc.storedSession != "" {
+				current.Session.ProviderSessionID = &tc.storedSession
+			}
+			if tc.noRuntime {
+				current.Session.Runtime = nil
+			}
 			store := callerTestStore{tx: callerTestTx{
 				identityTxFake: identityTxFake{records: identities.records},
-				bindings:       callerBindingRepo{row: binding},
+				bindings:       callerBindingRepo{row: current},
 			}}
 			observedPID := mainPID
 			if tc.differentPID {

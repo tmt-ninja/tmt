@@ -133,11 +133,20 @@ func recordedIncarnation(value *core.ProcessIncarnation) runtime.Incarnation {
 func proveAdmittedHook(ctx context.Context, session string, capture StartupCapture, observer readinessObserver,
 	hookPID int, reportedPID string, hasReportedPID bool,
 ) (core.ProcessIncarnation, error) {
+	recorded := capture.Binding.Session.ProviderSessionID
+	if session == "" || recorded == nil || *recorded != session {
+		return core.ProcessIncarnation{}, nil
+	}
+	return proveAdmittedRuntime(ctx, capture, observer, hookPID, reportedPID, hasReportedPID)
+}
+
+func proveAdmittedRuntime(ctx context.Context, capture StartupCapture, observer readinessObserver,
+	hookPID int, reportedPID string, hasReportedPID bool,
+) (core.ProcessIncarnation, error) {
 	recorded := capture.Binding.Session
 	expected := recordedIncarnation(recorded.Runtime)
-	if session == "" || recorded.RuntimeState != "running" || recorded.PlainProgram != nil || !expected.Valid() ||
-		recorded.LaunchOwner == nil || *recorded.LaunchOwner != capture.Owner ||
-		recorded.ProviderSessionID == nil || *recorded.ProviderSessionID != session {
+	if recorded.RuntimeState != "running" || recorded.PlainProgram != nil || !expected.Valid() ||
+		recorded.LaunchOwner == nil || *recorded.LaunchOwner != capture.Owner {
 		return core.ProcessIncarnation{}, nil
 	}
 	main, err := proveManagedHook(ctx, capture.Identity, capture.Binding, capture.Probe,

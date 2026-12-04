@@ -77,19 +77,25 @@ func ProveStop(ctx context.Context, stop Stop, capture StartupCapture, observer 
 
 // ProveDigestStop verifies an admitted Stop against the validated caller PID, if nonzero.
 func ProveDigestStop(ctx context.Context, stop Stop, capture StartupCapture, observer runtime.Observer, reportedPID uint32) (core.ProcessIncarnation, error) {
+	if stop.Session == "" {
+		return core.ProcessIncarnation{}, nil
+	}
+	recorded := capture.Binding.Session
 	observer.ReportCallerProbeFailure = true
 	caller := digestCallerObserver{
 		readinessObserver: observer,
 		reportedPID:       reportedPID,
-		expectedRuntime:   recordedIncarnation(capture.Binding.Session.Runtime),
+		expectedRuntime:   recordedIncarnation(recorded.Runtime),
+		sessionMismatch:   recorded.ProviderSessionID == nil || *recorded.ProviderSessionID != stop.Session,
 	}
-	return proveAdmittedHook(ctx, stop.Session, capture, caller, os.Getpid(), "", false)
+	return proveAdmittedRuntime(ctx, capture, caller, os.Getpid(), "", false)
 }
 
 type digestCallerObserver struct {
 	readinessObserver
 	reportedPID     uint32
 	expectedRuntime runtime.Incarnation
+	sessionMismatch bool
 }
 
 func (o digestCallerObserver) MainInPane(ctx context.Context, caller, pane int, provider string) (runtime.Incarnation, error) {
@@ -103,14 +109,14 @@ func (o digestCallerObserver) MainInPane(ctx context.Context, caller, pane int, 
 	if o.reportedPID != 0 && uint64(main.PID) != uint64(o.reportedPID) {
 		return runtime.Incarnation{}, &DigestCallerProbeError{err: errors.New("reported Claude PID differs from the observed caller")}
 	}
-	if main != o.expectedRuntime {
+	if main != o.expectedRuntime || o.sessionMismatch {
 		return runtime.Incarnation{}, ErrDigestSessionMismatch
 	}
 	return main, nil
 }
 
-// ErrDigestSessionMismatch reports a live caller that differs from the recorded session runtime.
-var ErrDigestSessionMismatch = errors.New("Claude Digest caller differs from the recorded session runtime")
+// ErrDigestSessionMismatch reports a proved caller or provider session that differs from the recorded session key.
+var ErrDigestSessionMismatch = errors.New("Claude Digest caller or session differs from the recorded session key")
 
 // DigestCallerProbeError identifies an error observing the caller, before the launcher probe.
 type DigestCallerProbeError struct {

@@ -3,6 +3,7 @@
 package claude
 
 import (
+	"errors"
 	"reflect"
 	"strings"
 	"testing"
@@ -54,12 +55,13 @@ func TestClaudeDigestPromptUsesExactAdmissionAndLeavesStopSeparate(t *testing.T)
 		Panes: []core.PaneObservation{{ID: binding.PaneID, PID: binding.PanePID, Incarnation: new(start), Marker: &marker}}}
 	for _, tc := range []struct {
 		name, event, reportedPID, runtimeStart string
-		wantWrite                              bool
+		wantWrite, sessionMismatch             bool
 	}{
-		{"verified prompt", "UserPromptSubmit", "20", start, true},
-		{"blocked Stop is not a prompt", "Stop", "20", start, false},
-		{"unverified provider PID", "UserPromptSubmit", "21", start, false},
-		{"reused runtime PID", "UserPromptSubmit", "20", later, false},
+		{"verified prompt", "UserPromptSubmit", "20", start, true, false},
+		{"blocked Stop is not a prompt", "Stop", "20", start, false, false},
+		{"unverified provider PID", "UserPromptSubmit", "21", start, false, false},
+		{"reused runtime PID", "UserPromptSubmit", "20", later, false, false},
+		{"different provider session refuses before probing", "UserPromptSubmit", "20", start, false, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			capture := StartupCapture{Identity: identity, Binding: binding, Probe: probe, Owner: owner, ObservedAtMs: 123}
@@ -67,9 +69,14 @@ func TestClaudeDigestPromptUsesExactAdmissionAndLeavesStopSeparate(t *testing.T)
 				main:  runtime.Incarnation{PID: int(child.PID), Start: tc.runtimeStart},
 				owner: runtime.Observation{State: runtime.Alive, Incarnation: runtime.Incarnation{PID: int(owner.PID), Start: start}},
 			}
+			var observer readinessObserver = processes
+			if tc.sessionMismatch {
+				capture.Binding.Session.ProviderSessionID = new("other-session")
+				observer = digestStopProbe{startupProbe: processes, err: errors.New("unexpected caller proof")}
+			}
 			store := &activityStore{repo: activityRepo{ok: true}}
 			body := []byte(strings.Replace(promptFixture, "UserPromptSubmit", tc.event, 1))
-			got, err := admitDigestPrompt(t.Context(), body, capture, processes, store, 40, tc.reportedPID, true)
+			got, err := admitDigestPrompt(t.Context(), body, capture, observer, store, 40, tc.reportedPID, true)
 			if err != nil || got != tc.wantWrite {
 				t.Fatalf("prompt admission = %t, %v", got, err)
 			}
