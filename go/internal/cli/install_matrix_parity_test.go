@@ -130,19 +130,19 @@ func TestInstallProviderMatrixMatchesNative(t *testing.T) {
 // store files and are left out.
 func installMatrixTree(t *testing.T, world string, masks ...string) string {
 	t.Helper()
-	// Each install draws a random release id. It is masked only as the id a
-	// product's current link names, in paths, link targets and contents, so
-	// any other id still differs. The masks apply before sorting, so a
-	// masked settings backup name sorts the same in both runtimes.
+	// Each install draws a random release id, the name of its directory
+	// under a product's releases/ (kept after its current link goes). Only
+	// those names are masked, in paths, link targets and contents, so any
+	// other id still differs. The masks apply before sorting, so a masked
+	// settings backup name sorts the same in both runtimes.
 	masks = slices.Clone(masks)
 	if err := filepath.WalkDir(world, func(path string, entry fs.DirEntry, err error) error {
-		if err != nil || entry.Name() != "current" || entry.Type()&fs.ModeSymlink == 0 {
+		if err != nil || !entry.IsDir() || filepath.Base(filepath.Dir(path)) != "releases" ||
+			filepath.Base(filepath.Dir(filepath.Dir(filepath.Dir(path)))) != "lib" {
 			return err
 		}
-		if target, err := os.Readlink(path); err == nil && strings.HasPrefix(target, "releases/") {
-			masks = append(masks, strings.TrimPrefix(target, "releases/"), "<release>")
-		}
-		return nil
+		masks = append(masks, entry.Name(), "<release>")
+		return filepath.SkipDir
 	}); err != nil {
 		t.Fatal(err)
 	}
