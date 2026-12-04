@@ -118,21 +118,47 @@ IFS= read -r keep
 	}
 	worker := initial.IdentityID
 	const first = "60000000-0000-4000-8000-000000000001"
-	const second = "60000000-0000-4000-8000-000000000002"
 	const unavailable = flavor.Binary + ": lifecycle context unavailable; continuing without context.\n"
-	for _, tc := range []struct{ stage, state, transition, session, diagnostic string }{
+	db, err := sql.Open("sqlite", root.Database)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	// Activity and Digest run on the admitted first thread (the fake's @1
+	// stages), before the SessionEnd.
+	run := func(stage string) string {
+		stage += "@1"
+		server.Run("send-keys", "-t", pane.PaneID, "-l", stage)
+		server.Run("send-keys", "-t", pane.PaneID, "Enter")
+		output := readStage(stage)
+		waitPrivateHookCaptures(t, ctx, root)
+		return output
+	}
+	// After the SessionEnd, native Learning::defer refuses every start of the
+	// admitted launch, so the binding stays on the ended first thread; ends
+	// for that thread stay quiet (hosted native probe 183218907f).
+	for i, tc := range []struct{ stage, state, transition, session, diagnostic string }{
 		{"start", "running", "started", first, ""},
+		{"activity", "", "", "", ""},
 		{"end", "unknown", "ended", first, ""},
-		{"resume", "running", "resumed", second, ""},
-		{"stale-end", "running", "resumed", second, unavailable},
-		{"compact", "running", "compacted", second, ""},
-		{"stale-compact", "running", "compacted", second, unavailable},
-		{"resume-end", "unknown", "ended", second, ""},
-		{"clear", "running", "cleared", first, ""},
-		{"stale-fork", "running", "cleared", first, unavailable},
+		{"resume", "unknown", "ended", first, unavailable},
+		{"stale-end", "unknown", "ended", first, ""},
+		{"compact", "unknown", "ended", first, unavailable},
+		{"stale-compact", "unknown", "ended", first, unavailable},
+		{"resume-end", "unknown", "ended", first, unavailable},
+		{"clear", "unknown", "ended", first, unavailable},
+		{"stale-fork", "unknown", "ended", first, unavailable},
 		{"clear-end", "unknown", "ended", first, ""},
-		{"fork", "running", "forked", second, ""},
+		{"fork", "unknown", "ended", first, unavailable},
 	} {
+		if tc.stage == "activity" {
+			if i != 1 {
+				t.Fatal("activity must follow the first start")
+			}
+			assertPrivateCodexActivity(t, ctx, store, db, worker, run)
+			assertPrivateCodexDigest(t, ctx, store, db, worker, run)
+			continue
+		}
 		t.Logf("callback stage: %s", tc.stage)
 		wantBadge := "Worker (tmt)"
 		if tc.state == "running" {
@@ -166,24 +192,6 @@ IFS= read -r keep
 			t.Fatalf("%s binding session = %+v", tc.stage, state)
 		}
 	}
-	binding, err := readBinding()
-	if err != nil || binding == nil {
-		t.Fatalf("read Codex binding before activity: %v", err)
-	}
-	db, err := sql.Open("sqlite", root.Database)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
-	run := func(stage string) string {
-		server.Run("send-keys", "-t", pane.PaneID, "-l", stage)
-		server.Run("send-keys", "-t", pane.PaneID, "Enter")
-		output := readStage(stage)
-		waitPrivateHookCaptures(t, ctx, root)
-		return output
-	}
-	assertPrivateCodexActivity(t, ctx, store, db, binding.IdentityID, run)
-	assertPrivateCodexDigest(t, ctx, store, db, binding.IdentityID, run)
 	server.Run("send-keys", "-t", pane.PaneID, "-l", "quit")
 	server.Run("send-keys", "-t", pane.PaneID, "Enter")
 	if status := readStage("run-exit"); status != "0\n" {
@@ -194,7 +202,7 @@ IFS= read -r keep
 		t.Fatalf("reaped Codex binding = %+v, %v", settled, err)
 	}
 	state := settled.Session
-	if state.RuntimeState != "ended" || state.ProviderSessionID == nil || *state.ProviderSessionID != second ||
+	if state.RuntimeState != "ended" || state.ProviderSessionID == nil || *state.ProviderSessionID != first ||
 		state.Runtime == nil || *state.Runtime != runtime || state.LaunchOwner == nil || *state.LaunchOwner != owner {
 		t.Fatalf("reaped Codex binding session = %+v", state)
 	}
