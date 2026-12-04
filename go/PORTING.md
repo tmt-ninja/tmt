@@ -4762,8 +4762,11 @@ both runtimes after receiving sync was added.
   - [ ] digest.wake.step. Storage-only rows are paired by
     `TestAPIWakeStepOfflineMatchesNativeBytes`: the budget and limit
     bounds, a fractional budget and an unknown field, an empty world, and a
-    due held request for an unbound member. Still open, live: a wake typed
-    into a pane (~1.5 h).
+    due held request for an unbound member. The live row is
+    `TestAPIWakeStepLiveMatchesNativeBytes` (two steps with a held, due
+    request for the live member Peer, whose pane runs cat; it compares each
+    answer and what reached the pane). It has run only in hosted CI, not yet
+    green.
   Native `api_command.rs::call` fences an open session even on invalid envelopes, and `api.rs::Session::run` fences immediately after opening storage. `TestOpenAPISessionFencesObservedSchemaAdvance` pins stale precedence for malformed, unsupported-version and invalid model input. `TestAPISessionStopsOnMalformedFrameAfterSchemaAdvance` pairs Go and native through framed stdio on private databases, requiring one stale response and session closure before the pipelined frame.
   **Handoff — API v1:** Stdio, typed operations, schema fencing and lifecycle delivery are wired. Continue the operation-specific admission and response audit against native Rust.
 - [x] Port `consumption.limits` and `consumption.changes`.

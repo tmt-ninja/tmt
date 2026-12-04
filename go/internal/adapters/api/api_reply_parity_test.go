@@ -202,3 +202,37 @@ func TestAPIChecklistFlushLiveMatchesNativeBytes(t *testing.T) {
 		}
 	}
 }
+
+// TestAPIWakeStepLiveMatchesNativeBytes is the live row of digest.wake.step:
+// with a held, due request for the live member Peer, whose pane runs cat,
+// one step and then a second one are taken. Each answer is compared, and
+// so is what reached the pane, read with a bounded wait only after an
+// answer that reports a wake. Masked: ids, *Ms clock values and the root.
+func TestAPIWakeStepLiveMatchesNativeBytes(t *testing.T) {
+	clock := regexp.MustCompile(`("[a-zA-Z]*(Ms|At)"):\d+`)
+	uuid := regexp.MustCompile(`[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}`)
+	const message = "Held for the live wake"
+	answers := map[string][]string{}
+	forEachLiveAPIRuntime(t, func(t *testing.T, w *liveAPIWorld) {
+		delivered, call := digestLiveWorld(t, w, message)
+		var got []string
+		for _, label := range []string{"first step", "second step"} {
+			status, answer := call("", "digest.wake.step", `{"budgetMs":2000,"limit":8}`, "")
+			waking := status == 0 && !strings.Contains(answer, `"nothing_due"`)
+			text := strings.NewReplacer(w.root, "<root>", w.memberID, "<member>").Replace(answer)
+			text = clock.ReplaceAllString(uuid.ReplaceAllString(text, "<id>"), `$1:0`)
+			got = append(got, fmt.Sprintf("%s -> %d %s | pane %s", label, status, text, deliveredText(t, delivered, message, waking)))
+		}
+		answers[w.rt.name] = got
+	})
+	for _, line := range answers["go"] {
+		t.Logf("go: %s", line)
+	}
+	if native, ok := answers["native"]; ok {
+		for i, goAnswer := range answers["go"] {
+			if goAnswer != native[i] {
+				t.Errorf("live wake step differs\n    go: %s\nnative: %s", goAnswer, native[i])
+			}
+		}
+	}
+}
