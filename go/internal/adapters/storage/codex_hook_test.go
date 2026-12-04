@@ -222,7 +222,7 @@ func TestCodexHookAdmittedLifecycleKeepsExactKeyAndOwner(t *testing.T) {
 		t.Fatalf("provider end capture fence = %d, %v", closed, err)
 	}
 	ended.Expected = *boundary.PriorBinding
-	observeCodexFixture(t, store, ended, false)
+	observeCodexFixture(t, store, ended, true) // Native set_state matches the unchanged ended row.
 
 	resumed := ended
 	resumed.Kind, resumed.Session, resumed.ObservedAtMs, resumed.Model = core.CodexHookResumed, "another-thread", 3010, "--invalid"
