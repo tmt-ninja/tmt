@@ -137,8 +137,14 @@ pub(in crate::board) struct Terminals {
     queued: VecDeque<Task>,
     /// A task is on the lane; the next waits for its result.
     out: bool,
-    /// Every member was listed once after the board started.
+    /// Every member was listed once after the board started; cleared to list them all again
+    /// for a terminal a message named that no list has shown (#7189).
     swept: bool,
+    /// Those named terminals: `false` until a list of every member is out, then `true`; one
+    /// still missing after that list returns is called ended.
+    asked: BTreeMap<String, bool>,
+    /// Named terminals that list of every member did not show.
+    absent: std::collections::BTreeSet<String>,
     /// Core is asked on its own: the start sweep and the selected member's re-list. Always on
     /// in production; the test default turns it off so a strict stand-in lane sees only the
     /// jobs a test asks for (#6301).
@@ -158,6 +164,8 @@ impl Default for Terminals {
             queued: VecDeque::new(),
             out: false,
             swept: false,
+            asked: BTreeMap::new(),
+            absent: std::collections::BTreeSet::new(),
             automatic: !cfg!(test),
             typing: None,
             panel: RefCell::new(None),
@@ -193,6 +201,13 @@ impl Terminals {
 
     pub(in crate::board) fn row(&self, identity: &str, terminal: &str) -> Option<&Row> {
         self.rows(identity).iter().find(|row| row.id == terminal)
+    }
+
+    /// Every listed terminal row with its member, members in id order and rows oldest first.
+    pub(in crate::board) fn all(&self) -> impl Iterator<Item = (&str, &Row)> {
+        self.members.iter().flat_map(|(identity, member)| {
+            member.rows.iter().map(move |row| (identity.as_str(), row))
+        })
     }
 
     /// The member and row of `terminal`, wherever it is listed.
@@ -249,6 +264,27 @@ impl Terminals {
         before != member.rows.len()
     }
 
+    /// A message named this terminal and no list has shown it: list every member once for it.
+    /// An id already asked about, listed or found absent asks nothing.
+    pub(in crate::board) fn ask(&mut self, terminal: &str) {
+        if self.find(terminal).is_some()
+            || self.absent.contains(terminal)
+            || self.asked.contains_key(terminal)
+        {
+            return;
+        }
+        self.asked.insert(terminal.to_owned(), false);
+        self.swept = false;
+    }
+
+    /// Terminals the board saw end or found absent; a mention of one reads `terminal ended`.
+    pub(in crate::board) fn ended(&self) -> impl Iterator<Item = &str> {
+        self.all()
+            .filter(|(_, row)| row.ended)
+            .map(|(_, row)| row.id.as_str())
+            .chain(self.absent.iter().map(String::as_str))
+    }
+
     /// The next Core call for the lane, if one is due: what the person asked for first, then one
     /// list of every member after start, then the selected member's list when it is old.
     pub(in crate::board) fn offer(
@@ -266,6 +302,9 @@ impl Terminals {
             }
             if !self.swept && !members.is_empty() {
                 self.swept = true;
+                for out in self.asked.values_mut() {
+                    *out = true;
+                }
                 return Some(Task::List(members.to_vec()));
             }
             let identity = selected?;
@@ -288,6 +327,19 @@ impl Terminals {
             Completed::Listed(lists) => {
                 for (identity, list) in lists {
                     self.listed(&identity, list, now_ms);
+                }
+                // Only the list of every member is out while an asked terminal waits on it.
+                let answered: Vec<_> = self
+                    .asked
+                    .iter()
+                    .filter(|(_, out)| **out)
+                    .map(|(id, _)| id.clone())
+                    .collect();
+                for id in answered {
+                    self.asked.remove(&id);
+                    if self.find(&id).is_none() {
+                        self.absent.insert(id);
+                    }
                 }
                 Applied::default()
             }

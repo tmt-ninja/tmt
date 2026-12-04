@@ -1102,4 +1102,83 @@ mod board {
         assert!(app.apply_terminal(1, StreamEvent::Connecting { attempt: 2 }));
         assert_eq!(hints(&app, 200).as_deref(), connecting);
     }
+
+    /// A message can name a terminal before any list shows it: unknown is not ended (#7189).
+    #[test]
+    fn a_named_unlisted_terminal_waits_for_one_list_then_reads_live_or_ended() {
+        use ratatui::{Terminal, backend::TestBackend};
+        let live = "term_0123456789abcdef0123456789abcdef";
+        let absent = "term_fedcba9876543210fedcba9876543210";
+        let mut app = built_in(board());
+        app.terminals = super::automatic();
+        app.references = crate::board::inventory::Inventory::from_listed(&Ok(serde_json::json!({
+            "identities": [{"id": MEMBER, "name": "worker", "canonicalName": "worker"}]
+        })));
+        // The start sweep returns before the agent opens its terminal.
+        let Some(Task::List(everyone)) = app.terminals_offer() else {
+            panic!("the start sweep lists every member");
+        };
+        app.terminals_done(Completed::Listed(
+            everyone
+                .iter()
+                .map(|identity| (identity.clone(), List::Terminals(Vec::new())))
+                .collect(),
+        ));
+        app.view.as_mut().unwrap().replies = vec![serde_json::json!({
+            "recipientId": MEMBER, "requestId": "unlisted",
+            "response": format!("Logs are in tmt/terminal/{live}; tmt/terminal/{absent} too."),
+        })];
+        app.focus = 1;
+        let draw = |app: &App| {
+            let mut terminal = Terminal::new(TestBackend::new(160, 40)).unwrap();
+            terminal
+                .draw(|frame| crate::board::view::render(frame, app))
+                .unwrap();
+            terminal
+                .backend()
+                .buffer()
+                .content()
+                .iter()
+                .map(|cell| cell.symbol())
+                .collect::<String>()
+        };
+        let screen = draw(&app);
+        assert!(
+            screen.contains("Logs are in terminal not listed yet; terminal not listed yet too."),
+            "{screen}"
+        );
+        // Neither has an owner yet, so the transcript paints no link for them.
+        let reply = format!("tmt/terminal/{live} tmt/terminal/{absent}");
+        assert!(
+            crate::board::member_links::resolve(&reply, &app.references)
+                .iter()
+                .all(|mention| mention.identity.is_empty()),
+            "a terminal not listed yet is no link"
+        );
+        // Both names ask for one list of every member, on the existing lane.
+        assert!(matches!(app.terminals_offer(), Some(Task::List(asked)) if asked == everyone));
+        assert!(app.terminals_offer().is_none(), "one list is out at a time");
+        app.terminals_done(Completed::Listed(vec![(
+            MEMBER.into(),
+            List::Terminals(vec![super::super::Listed {
+                id: live.into(),
+                socket: "/nonexistent/live.sock".into(),
+                busy: false,
+                created_ms: 0,
+                shell: Some("zsh".into()),
+                program: None,
+                name: Some("Build".into()),
+            }]),
+        )]));
+        let screen = draw(&app);
+        assert!(
+            screen.contains("Logs are in worker > Build; terminal ended too."),
+            "{screen}"
+        );
+        // Painting the same message again asks nothing more.
+        draw(&app);
+        app.terminals_offer();
+        assert!(app.terminals.asked.is_empty());
+        assert!(app.terminals.swept);
+    }
 }

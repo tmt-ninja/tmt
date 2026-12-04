@@ -1968,6 +1968,7 @@ impl App {
                 && !self.references.agents.is_empty())
         {
             self.references = references;
+            self.sync_terminal_links();
         }
         self.squad_keys = snapshot.squad_keys;
 
@@ -4308,6 +4309,7 @@ impl App {
                 super::member_links::Target::File(path) => self.file_popover(&path, anchor),
                 super::member_links::Target::Command(shown) => self.command_popover(&shown, anchor),
                 super::member_links::Target::Member(_)
+                | super::member_links::Target::Terminal(_)
                 | super::member_links::Target::Work(_)
                 | super::member_links::Target::Checklist(_)
                 | super::member_links::Target::FenceCopy { .. }

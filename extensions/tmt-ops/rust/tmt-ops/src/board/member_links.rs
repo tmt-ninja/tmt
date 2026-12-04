@@ -8,8 +8,24 @@ use std::ops::Range;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct Resolved {
     pub range: Range<usize>,
+    /// The mentioned member, or a live terminal's owner; empty for an ended terminal.
     pub identity: String,
     pub name: String,
+    /// The terminal id of a `tmt/terminal/<id>` reference.
+    pub terminal: Option<String>,
+}
+
+/// A terminal reference the board has not listed yet: not a link, and not called ended.
+pub(super) const TERMINAL_UNLISTED: &str = "terminal not listed yet";
+
+/// `term_` and 32 lowercase hex digits, the id Core gives an extra terminal.
+fn terminal_id(text: &str) -> Option<&str> {
+    let id = text.get(..37)?;
+    (id.starts_with("term_")
+        && id[5..]
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte)))
+    .then_some(id)
 }
 
 /// Full-width punctuation ends a link: CJK prose puts it right after an address, with no space.
@@ -99,6 +115,38 @@ pub(super) fn resolve(text: &str, inventory: &Inventory) -> Vec<Resolved> {
                 range: start..end,
                 identity: id.to_owned(),
                 name: super::notes::sanitize(&agent.name),
+                terminal: None,
+            });
+            continue;
+        }
+        // `tmt/terminal/<id>` names a member terminal (#7189): `member > name` while the board
+        // lists it, `terminal ended` once it saw it end, and muted until a list says which.
+        // The same boundaries as a `tmt/` mention apply.
+        if let Some(rest) = text[start..].strip_prefix(super::mentions::TERMINAL_REFERENCE)
+            && let Some(id) = terminal_id(rest)
+            && !text[..start]
+                .chars()
+                .next_back()
+                .is_some_and(|ch| word_char(ch) || matches!(ch, '@' | '/' | '.' | '~'))
+            && !rest[id.len()..].chars().next().is_some_and(word_char)
+        {
+            end = start + super::mentions::TERMINAL_REFERENCE.len() + id.len();
+            let link = inventory.terminals.get(id);
+            let name = match link {
+                Some(link) => link.label.clone(),
+                None if inventory.ended_terminals.contains(id) => "terminal ended".into(),
+                None => {
+                    if let Ok(mut unknown) = inventory.unknown_terminals.lock() {
+                        unknown.insert(id.to_owned());
+                    }
+                    TERMINAL_UNLISTED.into()
+                }
+            };
+            found.push(Resolved {
+                range: start..end,
+                identity: link.map_or_else(String::new, |link| link.identity.clone()),
+                name,
+                terminal: Some(id.to_owned()),
             });
             continue;
         }
@@ -160,6 +208,7 @@ pub(super) fn resolve(text: &str, inventory: &Inventory) -> Vec<Resolved> {
             } else {
                 text[start..end].to_owned()
             },
+            terminal: None,
         });
     }
     found
@@ -182,6 +231,8 @@ impl FenceKey {
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum Target {
     Member(String),
+    /// A live member terminal; Enter or a click selects its row in Agents.
+    Terminal(String),
     Checklist(String),
     Work(String),
     Url(String),
@@ -901,6 +952,9 @@ impl App {
             });
             return Effect::None;
         }
+        if let Target::Terminal(terminal) = &hit.target {
+            return self.terminal_link_action(terminal);
+        }
         let Target::Member(identity) = &hit.target else {
             return self.open_url_link(&hit);
         };
@@ -1218,6 +1272,38 @@ impl App {
             };
             return self.perform_member_host(&action, target);
         }
+        self.show_in_agents(target)
+    }
+
+    /// Selects a live terminal's row in Agents, which shows that terminal on the right as
+    /// arrowing to the row does, keeping the draft (#7189). An ended one only says so.
+    pub(super) fn terminal_link_action(&mut self, terminal: &str) -> Effect {
+        let Some(identity) = self
+            .terminals
+            .find(terminal)
+            .filter(|(_, row)| !row.ended)
+            .map(|(identity, _)| identity.to_owned())
+        else {
+            return self.say("terminal ended");
+        };
+        let Some(member) = self.member_link_target(&identity) else {
+            return self.say("This member is unavailable; refresh the board.");
+        };
+        let Some(target) = super::member_terminals::target(&member, terminal) else {
+            return self.say("terminal ended");
+        };
+        // Agents selects roster rows only: reveal the member first, then select its terminal
+        // row as a terminal result does, which shows that terminal on the right.
+        let effect = self.show_in_agents(&member);
+        if self.workspace.selected.as_ref() == Some(&member) {
+            self.workspace.set_member_folded(&member, false);
+            self.workspace.selected = Some(target);
+            self.invalidate_frame_geometry();
+        }
+        effect
+    }
+
+    fn show_in_agents(&mut self, target: &OpsTarget) -> Effect {
         // An explicit navigation is session-only. It never changes shared hide
         // preferences or loses a retained conversation draft.
         self.remember_draft();
@@ -1295,6 +1381,10 @@ pub(super) fn paint_plain_hits(
         .plain(source, app.look(), &app.references);
     let mut links = Vec::new();
     for (occurrence, link) in resolved.iter().enumerate() {
+        // A one-line row shows the raw reference; only the transcript names the terminal.
+        if link.terminal.is_some() {
+            continue;
+        }
         let source_column = unicode_width::UnicodeWidthStr::width(&source[..link.range.start]);
         if source_column >= usize::from(area.width) {
             break;

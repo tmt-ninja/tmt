@@ -11,6 +11,20 @@ pub(super) struct Inventory {
     pub generation: std::sync::Arc<()>,
     pub agents: BTreeMap<String, Agent>,
     pub error: Option<String>,
+    /// Live member terminals by id: owner identity and `member > name`. The board fills it
+    /// from its `terminal.list` rows.
+    pub terminals: BTreeMap<String, TerminalLink>,
+    /// Terminals the board saw end, or found absent from a list asked for them.
+    pub ended_terminals: std::collections::BTreeSet<String>,
+    /// Terminal ids a message named that are neither live nor ended; the board drains them and
+    /// lists every member once for them (#7189). Shared by clones of one listing.
+    pub unknown_terminals: std::sync::Arc<std::sync::Mutex<std::collections::BTreeSet<String>>>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct TerminalLink {
+    pub identity: String,
+    pub label: String,
 }
 #[derive(Clone, Debug, Default)]
 pub(super) struct Agent {
@@ -147,6 +161,9 @@ impl Inventory {
             candidates,
             agents,
             error: listed.as_ref().err().map(ToString::to_string),
+            terminals: BTreeMap::new(),
+            ended_terminals: Default::default(),
+            unknown_terminals: Default::default(),
         }
     }
 }

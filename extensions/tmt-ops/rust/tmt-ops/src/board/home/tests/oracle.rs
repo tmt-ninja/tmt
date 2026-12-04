@@ -1218,6 +1218,17 @@ fn paste_frames(styles: &mut Styles) -> Vec<Value> {
     )
 }
 
+/// Member terminals in the Talk mention picker and in a sent message (#7189).
+fn terminal_mention_frames(styles: &mut Styles) -> Vec<Value> {
+    scene_group(
+        styles,
+        crate::board::mentions::tests::TERMINAL_SCENES,
+        |_| grid(&[160, 100, 80], &[36]),
+        crate::board::mentions::tests::terminal_scene,
+        |_, _| {},
+    )
+}
+
 /// Dropped files become chips in the same composer; the scenes use fixed, synthetic paths.
 fn file_chip_frames(styles: &mut Styles) -> Vec<Value> {
     scene_group(
@@ -2214,6 +2225,8 @@ macro_rules! oracle_groups {
         $group!(8, 64, held_frames($styles));
         $group!(7, 48, digest_owner_frames($styles));
         $group!(8, 360, terminal_key_frames($styles));
+        // Appended last so earlier frames keep their partition indexes (#7189).
+        $group!(7, 24, terminal_mention_frames($styles));
     };
 }
 
