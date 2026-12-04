@@ -9,9 +9,11 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	goruntime "runtime"
 	"slices"
 	"strconv"
@@ -128,6 +130,245 @@ func TestPTYServeReentryConfirmsCommittedRuntime(t *testing.T) {
 		t.Run(resume, func(t *testing.T) {
 			verifyPTYReentry(t, resume)
 		})
+	}
+}
+
+func TestPTYCallerContextMatchesNative(t *testing.T) {
+	native := os.Getenv("TMT_GO_PARITY_NATIVE")
+	if !flavor.NativeCompatible || flavor.Trial || native == "" {
+		t.Skip("merged nativecompat and configured native oracle required")
+	}
+	if !filepath.IsAbs(native) {
+		t.Fatal("native context oracle must be an absolute path")
+	}
+	// Keep the AF_UNIX name short on both platforms.
+	t.Setenv("TMPDIR", "/tmp")
+	world, err := os.MkdirTemp("", "g1-ctx-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := os.RemoveAll(world); err != nil {
+			t.Error(err)
+		}
+	})
+	root := storagetest.Seed(t, filepath.Join(world, "state"))
+	ctx, cancel := context.WithTimeout(t.Context(), 35*time.Second)
+	defer cancel()
+	bin := filepath.Join(world, flavor.Binary)
+	buildPrivateFixture(t, ctx, bin, "../../cmd/tmt-go")
+
+	writeScript := func(name, body string) string {
+		t.Helper()
+		path := filepath.Join(world, name)
+		if err := os.WriteFile(path, []byte(body), 0700); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	writeScript("tmt-contextfixture", `#!/bin/sh
+[ "$1 $2" = "__tmt-hooks 1" ] || exit 2
+case "$3" in
+capabilities) printf 'TMT-HOOKS/1\ncontext_v1\n' ;;
+context) : > "$CONTEXT_WORLD/contributed"; printf '{"summary":"private context"}\n' ;;
+*) exit 2 ;;
+esac
+`)
+	member := writeScript("context-member", `#!/bin/sh
+run_context() (
+    if [ "$scenario" = stale ]; then
+        TMT_PTY_SOCKET="$CONTEXT_WORLD/stale.sock"
+        export TMT_PTY_SOCKET
+    fi
+    executable=$1
+    output=$2
+    shift 2
+    "$executable" whoami --context "$@" > "$output.out" 2> "$output.err"
+    printf '%s\n' "$?" > "$output.status"
+)
+while IFS= read -r scenario; do
+    case "$scenario" in
+    quit) exit 0 ;;
+    marked|stale|unmarked) ;;
+    *) exit 2 ;;
+    esac
+    run_context "$GO_CONTEXT_BIN" "$CONTEXT_WORLD/$scenario-go-json" --json
+    run_context "$RUST_CONTEXT_BIN" "$CONTEXT_WORLD/$scenario-rust-json" --json
+    run_context "$GO_CONTEXT_BIN" "$CONTEXT_WORLD/$scenario-go-human"
+    run_context "$RUST_CONTEXT_BIN" "$CONTEXT_WORLD/$scenario-rust-human"
+    : > "$CONTEXT_WORLD/$scenario.done"
+done
+`)
+	env := append(tmuxtest.GuardEnv(),
+		"HOME="+filepath.Join(world, "home"), "XDG_CONFIG_HOME="+filepath.Join(world, "config"),
+		"TMT_HOME="+root.Dir, "TMT_GO_HOME="+filepath.Join(world, "isolated-unused"),
+		"PATH="+world+":"+clitest.ToolPath, "NO_COLOR=1",
+		"TMUX=", "TMUX_PANE=", "TMT_PTY_PANE=", "TMT_PTY_SOCKET=",
+		"TMT_EXECUTABLE="+bin, "CONTEXT_WORLD="+world, "GO_CONTEXT_BIN="+bin, "RUST_CONTEXT_BIN="+native)
+	enable := exec.CommandContext(ctx, bin, "extension", "hooks", "enable", "contextfixture", "--json")
+	enable.Dir, enable.Env = world, env
+	if out, err := clitest.CombinedOutput(enable); err != nil {
+		t.Fatalf("enable private context contribution: %v, %s", err, out)
+	}
+	const pane = "pty_0123456789abcdef0123456789abcdef"
+	deadline, _ := ctx.Deadline()
+	supervisorCtx, cancelSupervisor := context.WithDeadline(context.WithoutCancel(ctx), deadline.Add(6*time.Second))
+	defer cancelSupervisor()
+	supervisor := exec.CommandContext(supervisorCtx, bin, "__pty-serve", filepath.Join(root.Dir, "pty"), pane, "80", "24", bin,
+		"run", "--host", "pty", "--no-channel", "--save", "--", "Member", member)
+	supervisor.Dir, supervisor.Env = world, env
+	stdout, err := supervisor.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := stdout.(*os.File).SetReadDeadline(deadline); err != nil {
+		t.Fatal(err)
+	}
+	var diagnostics focusTerminalOutput
+	supervisor.Stderr = &diagnostics
+	// Both commands in context-member inherit this guarded environment from
+	// the supervisor. The stale control only replaces the private PTY socket.
+	if err := clitest.Start(supervisor); err != nil {
+		t.Fatal(err)
+	}
+	var programPID int
+	defer func() {
+		cleanupManagedAgyPTYLauncher(t, root, pane, supervisor.Process.Pid, programPID)
+		_ = supervisor.Process.Kill()
+		_ = supervisor.Wait()
+	}()
+	ready, err := bufio.NewReader(stdout).ReadString('\n')
+	if _, scan := fmt.Sscanf(ready, "ready %d", &programPID); err != nil || scan != nil || programPID <= 0 {
+		t.Fatalf("supervisor readiness = %q: %v, stderr: %s", ready, err, diagnostics.String())
+	}
+	result, err := pty.AwaitMemberLaunch(ctx, root, pane, uint64(supervisor.Process.Pid))
+	if err != nil || result.Exited != nil || result.Marker == "" {
+		t.Fatalf("context member launch = %+v: %v, stderr: %s", result, err, diagnostics.String())
+	}
+
+	observe := func(t *testing.T) pty.PaneEvidence {
+		t.Helper()
+		current, err := pty.ObservePane(ctx, root, pane)
+		if err != nil || !current.Running || current.Supervisor.PID != uint64(supervisor.Process.Pid) {
+			t.Fatalf("private PTY evidence = %+v, %v", current, err)
+		}
+		return current
+	}
+	marked := observe(t)
+	server := core.ServerEvidence{Host: "pty", Socket: marked.Socket, PID: marked.Supervisor.PID, StartTime: marked.Supervisor.StartIdentity}
+	discovery, err := storage.ReadExternalDiscovery(ctx, root, server)
+	if err != nil || discovery.ServerID == nil || marked.Marker == nil || marked.Marker.ServerID != *discovery.ServerID {
+		t.Fatalf("private PTY has no exact recorded server and marker: %+v, %v", marked, err)
+	}
+	server.ID = *discovery.ServerID
+	endpoint := core.EndpointKey{Host: server.Host, ServerID: server.ID, PaneID: pane}
+	stored, err := storage.ReadCallerContext(ctx, root, endpoint, hookNowMs())
+	if err != nil || stored == nil {
+		t.Fatalf("private PTY has no stored caller context: %+v, %v", stored, err)
+	}
+	probe := core.EndpointProbe{State: core.EndpointProbeLive, Server: server, Panes: []core.PaneObservation{{
+		ID: pane, PID: marked.Pane.PID, Incarnation: &marked.Pane.StartIdentity, Marker: marked.Marker,
+	}}}
+	if state, _ := core.EvaluateBinding(stored.Identity, &stored.Binding, probe); state != core.BindingActive {
+		t.Fatalf("fixture caller binding is %v, want active", state)
+	}
+
+	for _, scenario := range []string{"marked", "stale", "unmarked"} {
+		t.Run(scenario, func(t *testing.T) {
+			if scenario == "unmarked" {
+				clearPTYContextFixtureBinding(t, ctx, root, *stored)
+			}
+			before := observe(t)
+			if (before.Marker == nil) != (scenario == "unmarked") {
+				t.Fatalf("unexpected marker before %s: %+v", scenario, before.Marker)
+			}
+			dbBefore := ptyContextDatabaseFiles(t, root.Database)
+			if outcome, err := pty.DeliverPane(ctx, root, before, scenario, 0); err != nil || outcome != ports.DeliveryDelivered {
+				t.Fatalf("trigger %s: %v, %v", scenario, outcome, err)
+			}
+			waitForPrivateFake(t, ctx, func() (bool, error) {
+				_, err := os.Stat(filepath.Join(world, scenario+".done"))
+				if os.IsNotExist(err) {
+					return false, nil
+				}
+				return err == nil, err
+			})
+			if after := observe(t); !reflect.DeepEqual(after, before) {
+				t.Errorf("PTY evidence changed: before %+v, after %+v", before, after)
+			}
+			if !reflect.DeepEqual(ptyContextDatabaseFiles(t, root.Database), dbBefore) {
+				t.Error("context command changed private SQLite bytes or file presence")
+			}
+			if _, err := os.Lstat(filepath.Join(world, "contributed")); !os.IsNotExist(err) {
+				t.Errorf("context contribution ran or could not be checked: %v", err)
+			}
+			for _, mode := range []string{"json", "human"} {
+				checkPTYContextOutput(t, world, scenario, mode)
+			}
+		})
+	}
+}
+
+func clearPTYContextFixtureBinding(t *testing.T, ctx context.Context, root home.Root, stored core.CallerContextSnapshot) {
+	t.Helper()
+	if cleared, err := pty.ClearMemberBinding(ctx, root, stored.Identity, stored.Binding); err != nil || !cleared {
+		t.Fatalf("clear private PTY marker: %t, %v", cleared, err)
+	}
+	db, err := sql.Open("sqlite", root.Database)
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, err := db.ExecContext(ctx, "DELETE FROM bindings WHERE id=?", stored.Binding.ID)
+	closeErr := db.Close()
+	if err := errors.Join(err, closeErr); err != nil {
+		t.Fatal(err)
+	}
+	if count, err := result.RowsAffected(); err != nil || count != 1 {
+		t.Fatalf("remove fixture binding: %d rows, %v", count, err)
+	}
+}
+
+func ptyContextDatabaseFiles(t *testing.T, database string) map[string][]byte {
+	t.Helper()
+	files := make(map[string][]byte)
+	for _, suffix := range []string{"", "-wal", "-journal"} {
+		data, err := os.ReadFile(database + suffix)
+		if err == nil {
+			files[suffix] = data
+		} else if suffix == "" || !os.IsNotExist(err) {
+			t.Fatal(err)
+		}
+	}
+	return files
+}
+
+func checkPTYContextOutput(t *testing.T, world, scenario, mode string) {
+	t.Helper()
+	type result struct{ status, stdout, stderr string }
+	read := func(engine string) result {
+		t.Helper()
+		readFile := func(suffix string) string {
+			t.Helper()
+			path := filepath.Join(world, scenario+"-"+engine+"-"+mode+suffix)
+			data, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return string(data)
+		}
+		return result{readFile(".status"), readFile(".out"), readFile(".err")}
+	}
+	goResult, native := read("go"), read("rust")
+	t.Logf("%s Go=%+q Rust=%+q", mode, goResult, native)
+	if goResult != native {
+		t.Errorf("%s context differs: Go=%+q Rust=%+q", mode, goResult, native)
+	}
+	want := result{status: "0\n"}
+	if mode == "json" {
+		want.stdout = "{\"bound\":false,\"status\":\"unavailable\"}\n"
+	}
+	if native != want {
+		t.Errorf("%s native unavailable report: got %+q, want %+q", mode, native, want)
 	}
 }
 
