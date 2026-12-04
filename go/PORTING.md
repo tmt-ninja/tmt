@@ -4104,7 +4104,11 @@ remove or keep (lead final gap review).
   Codex Digest re-observes the exact owner once after the remembered
   session check and before claim (`provider_hook_command.rs:1262-1285`).
   Fakes pin owner refusals, deadline and definitely-unsent parent
-  settlement. Earlier shared-caller refusal ordering remains open.
+  settlement. Only the initial shared Digest binding snapshot maps
+  storage errors to caller storage, busy, or deadline refusals
+  (`provider_hook_command.rs:877-890,1324-1351`). Private-input tests
+  pin one read, quiet misses, and unchanged ordinary, lease and host
+  errors. Shared pane and process refusal ordering remains open.
   Setup-owned Codex Stop capture runs unscoped before the fresh scoped
   worker proof. An unavailable proof or preparation falls through, and
   only prepared publication failure stops the worker

@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/channel"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/digest"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/drivers/claude"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/drivers/codex"
@@ -2116,6 +2117,124 @@ func TestOrdinaryCodexStopAndInterruptKeepCaptureResults(t *testing.T) {
 				!reflect.DeepEqual(store.input, want) {
 				t.Fatalf("capture = %t, %v, input = %+v, commit = %+v; want %t, %v, %+v",
 					got, err, store.input, store.commit, tc.prepared, tc.prepareErr, want)
+			}
+		})
+	}
+}
+
+func TestSharedCodexDigestClassifiesOnlyInitialSnapshotErrors(t *testing.T) {
+	const bindingID = "40000000-0000-4000-8000-000000000001"
+	const generation = "40000000-0000-4000-8000-000000000002"
+	const serverID = "40000000-0000-4000-8000-000000000003"
+	const session = "40000000-0000-4000-8000-000000000004"
+	failure := errors.New("private shared hook failure")
+	busy := &storage.BusyError{}
+	for _, tc := range []struct {
+		name                                         string
+		readErr, probeErr, processErr, want          error
+		ordinary, expired, badLease, missingIdentity bool
+		reads, probes, processes                     int
+	}{
+		{name: "busy snapshot", readErr: busy, want: hookDigestRefusal("launch:caller:storage_busy"), reads: 1},
+		{name: "generic snapshot error", readErr: failure, want: hookDigestRefusal("launch:caller:storage"), reads: 1},
+		{name: "deadline wins over busy snapshot", readErr: busy, expired: true, want: hookDigestRefusal("launch:deadline"), reads: 1},
+		{name: "ordinary snapshot error stays raw", ordinary: true, readErr: busy, want: busy, reads: 1},
+		{name: "malformed lease error stays raw", badLease: true, want: channel.ErrEnrollment},
+		{name: "missing identity stays quiet", missingIdentity: true, reads: 1},
+		{name: "host error stays raw", probeErr: failure, want: failure, reads: 1, probes: 1},
+		{name: "process proof error stays raw", processErr: failure, want: failure, reads: 1, probes: 1, processes: 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := home.Root{Dir: t.TempDir()}
+			identities, identity, _ := requestIdentitiesFixture()
+			socket := filepath.Join(root.Dir, "fixture.sock")
+			owner := core.ProcessIncarnation{PID: 46, StartIdentity: hookStart}
+			main := core.ProcessIncarnation{PID: 45, StartIdentity: hookStart}
+			server := core.ServerEvidence{Host: "tmux", ID: serverID, Socket: socket, PID: 42, StartTime: hookStart}
+			binding := core.Binding{ID: bindingID, IdentityID: identity.ID, Server: server, PaneID: "%9",
+				PanePID: 44, PaneIncarnation: new(hookStart),
+				Session: core.BindingSessionState{RuntimeState: "running", LaunchOwner: &owner,
+					Runtime: &main, ProviderSessionID: new(session)}}
+			record := fmt.Sprintf(`{
+				"version":1,"bindingId":%q,"generation":%q,
+				"attribution":{"identityId":%q,"host":"tmux","serverId":%q,"socketPath":%q,
+					"server":{"pid":42,"start":%q},"paneId":"%%9","panePid":44},
+				"launchOwner":{"pid":46,"start":%q},
+				"foreground":{"state":"known","process":{"pid":45,"start":%q}},
+				"ready":{"server":{"pid":47,"start":%q},"port":8123,"thread":%q}
+			}`, bindingID, generation, identity.ID, serverID, socket, hookStart, hookStart, hookStart, hookStart, session)
+			if tc.badLease {
+				record = "{}"
+			}
+			leaseDir := filepath.Join(channel.ClaudeDirectory(root), "codex")
+			if err := os.MkdirAll(leaseDir, 0700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(leaseDir, bindingID+".json"), []byte(record), 0600); err != nil {
+				t.Fatal(err)
+			}
+			ctx := &agyDigestProbeDeadline{Context: t.Context(), deadline: time.Now().Add(time.Minute)}
+			store := &claudeRememberedFixture{t: t, callerBindingRepo: callerBindingRepo{row: binding}}
+			if !tc.missingIdentity {
+				store.callerTestTx.identityTxFake = identityTxFake{records: identities.records}
+			}
+			if tc.readErr != nil {
+				store.readFailure = func() error {
+					if tc.expired {
+						ctx.deadline = time.Now().Add(-time.Second)
+					}
+					return tc.readErr
+				}
+			}
+			lookup := func(key string) (string, bool) {
+				switch key {
+				case "TMT_CODEX_CHANNEL_BINDING":
+					return bindingID, true
+				case "TMT_CODEX_CHANNEL_GENERATION":
+					return generation, true
+				default:
+					t.Fatalf("unexpected caller lookup %q", key)
+					return "", false
+				}
+			}
+			probes, processes := 0, 0
+			app := application{store: store, caller: callerSelector{lookup: lookup,
+				probe: func(_ context.Context, pane ports.PaneRef) (core.EndpointProbe, error) {
+					probes++
+					if pane.Server != socket || pane.PaneID != binding.PaneID || probes > tc.probes {
+						t.Fatalf("unexpected host probe %+v", pane)
+					}
+					marker := binding.Marker(*identity)
+					return core.EndpointProbe{State: core.EndpointProbeLive, Server: server, Panes: []core.PaneObservation{
+						{ID: binding.PaneID, PID: binding.PanePID, Incarnation: new(hookStart), Marker: &marker},
+					}}, tc.probeErr
+				},
+			}}
+			runner := digestWorkerRun(func(context.Context, ports.ProcessSpec) (ports.Bounded, error) {
+				processes++
+				if processes > tc.processes {
+					t.Fatal("unexpected process probe")
+				}
+				return ports.Bounded{}, tc.processErr
+			})
+			apply := func(core.HookCaptureLaunch, codexHookEvidence) error {
+				t.Fatal("refused proof reached apply")
+				return nil
+			}
+			var err error
+			if tc.ordinary {
+				scope, _ := channel.ReadCodexHookScope(lookup)
+				err = app.withSharedCodexHook(ctx, root, scope, session, true, false, runner,
+					func(ports.Store, codexHookEvidence) error {
+						return apply(core.HookCaptureLaunch{}, codexHookEvidence{})
+					})
+			} else {
+				err = app.withCodexDigestLaunch(ctx, root, session, nil, runner, apply)
+			}
+			if !errors.Is(err, tc.want) || store.reads != tc.reads || store.rememberedReads != 0 ||
+				probes != tc.probes || processes != tc.processes {
+				t.Fatalf("proof = %v after %d reads, %d host and %d process probes, want %v after %d, %d and %d",
+					err, store.reads, probes, processes, tc.want, tc.reads, tc.probes, tc.processes)
 			}
 		})
 	}

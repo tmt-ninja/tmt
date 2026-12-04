@@ -189,7 +189,8 @@ func (app application) withCodexDigestLaunch(ctx context.Context, root home.Root
 	}
 	if shared, present := channel.ReadCodexHookScope(app.caller.lookup); present {
 		observer := runtime.Observer{Process: runner}
-		return app.withSharedCodexHook(ctx, root, shared, session, true, false, runner,
+		return app.withSharedCodexHookSnapshot(ctx, root, shared, session, true, false, runner,
+			func(err error) error { return digestCallerStorageRefusal(ctx, err) },
 			func(store ports.Store, evidence codexHookEvidence) error {
 				return applySharedCodexDigestEvidence(ctx, store, evidence, session, scope, observer, apply)
 			})

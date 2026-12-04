@@ -14,6 +14,13 @@ import (
 func (app application) withSharedCodexHook(ctx context.Context, root home.Root, scope channel.CodexHookScope,
 	session string, wait, drainBeforeSnapshot bool, runner ports.Process, apply func(ports.Store, codexHookEvidence) error,
 ) error {
+	return app.withSharedCodexHookSnapshot(ctx, root, scope, session, wait, drainBeforeSnapshot, runner, nil, apply)
+}
+
+func (app application) withSharedCodexHookSnapshot(ctx context.Context, root home.Root, scope channel.CodexHookScope,
+	session string, wait, drainBeforeSnapshot bool, runner ports.Process,
+	classifyReadError func(error) error, apply func(ports.Store, codexHookEvidence) error,
+) error {
 	lease, err := channel.FindCodexHookLease(ctx, root, scope, session, wait)
 	if err != nil || lease == nil || app.caller.probe == nil {
 		return err
@@ -38,6 +45,9 @@ func (app application) withSharedCodexHook(ctx context.Context, root home.Root, 
 		return err
 	})
 	if err != nil {
+		if classifyReadError != nil {
+			return classifyReadError(err)
+		}
 		return err
 	}
 	if binding == nil || !lease.MatchesBinding(*identity, *binding) {
