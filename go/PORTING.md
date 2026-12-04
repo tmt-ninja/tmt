@@ -3407,8 +3407,10 @@ remove or keep (lead final gap review).
   observation. Only content changes to a pre-existing SHM inode are allowed
   on the indexed WAL, because SQLite may update read marks. The namespace
   and all other bytes, including DB, WAL and journal, remain exact.
-  Handoff: go-1/cli48c-wip. Next scope historical Actions
-  provenance validation. Command wiring waits for all admission gates.
+  Slice 4a checks the historical Actions identity, eligibility, producer,
+  exact CLI release coordinates, candidate artifact and preparation evidence.
+  Handoff: go-1/cli48c-wip. Next validate the captured observation and
+  schema admission. Command wiring waits for all admission gates.
 - [x] `CLI-48d`. Native offline `__native-install` arguments and dispatch.
   The merged entry handles archive/manifest/prefix/channel/product and
   pin/unpin over the verified offline adapters. Trial refuses before opening

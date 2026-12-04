@@ -6,6 +6,7 @@ import (
 	"encoding/json/jsontext"
 	json "encoding/json/v2"
 	"errors"
+	"fmt"
 	"math"
 	"path/filepath"
 	"runtime"
@@ -403,4 +404,64 @@ func validNativePRSourcePath(path string) bool {
 		}
 	}
 	return true
+}
+
+// validateCandidate follows the identity, eligibility and artifact checks in
+// native pr_receipt.rs against supplied CLI release coordinates.
+func (e nativePRActionsEvidence) validateCandidate(transfer nativeHandoffRequest) error {
+	if e.PR == 0 || e.PR > math.MaxInt32 {
+		return errors.New("Invalid installed PR identity.")
+	}
+	if !lowerHexNativePR(e.HeadSHA, 40) || e.Producer.RunID == 0 {
+		return errors.New("Invalid installed PR source identity.")
+	}
+	epoch := e.Eligibility
+	if epoch.Label != "rc-build" || !positiveNativePR(epoch.LabelID) || !positiveNativePR(epoch.EnabledEventID) ||
+		!positiveNativePR(epoch.EnabledAtMS) || epoch.EnabledAtMS%1000 != 0 {
+		return errors.New("Invalid PR eligibility epoch.")
+	}
+	candidate := e.Candidate
+	channel := release.NativeChannel("pr" + strconv.FormatUint(uint64(e.PR), 10))
+	if (e.Repository != "tmt-ninja/tmt" && e.Repository != "pj-tmt/tmt") ||
+		!positiveNativePR(e.RepositoryID) || !positiveNativePR(e.CatalogArtifactID) ||
+		!lowerHexNativePR(e.CatalogZipSHA256, 64) || !lowerHexNativePR(e.CatalogSHA256, 64) ||
+		transfer.Channel != channel || candidate.Product != "cli" || candidate.Target != transfer.Target ||
+		candidate.Version != transfer.Version || candidate.Archive.Name != filepath.Base(transfer.Archive) ||
+		candidate.Archive.SHA256 != transfer.ArchiveSHA256 || e.Producer.WorkflowPath != ".github/workflows/pr-rc.yml" ||
+		!positiveNativePR(e.Producer.WorkflowID) || !positiveNativePR(e.Producer.RunID) ||
+		e.Producer.RunAttempt < 1 || e.Producer.RunAttempt > 100 ||
+		!lowerHexNativePR(e.Producer.ToolingSHA, 40) || !lowerHexNativePR(e.Producer.WorkflowSHA256, 64) {
+		return errors.New("Installed PR provenance does not match its release.")
+	}
+	return candidate.validateCLI(e.PR, e.HeadSHA, e.Producer)
+}
+
+func (c nativePRCandidate) validateCLI(pr uint32, head string, producer nativePRProducer) error {
+	// The release coordinates above already bind the candidate to Product::Cli.
+	payload := c.PayloadArtifact
+	verification := c.Verification
+	_, validVersion := parseExtensionVersion(c.Version)
+	if !slices.Contains([]string{"aarch64-apple-darwin", "aarch64-unknown-linux-musl", "x86_64-apple-darwin", "x86_64-unknown-linux-musl"}, c.Target) ||
+		len(c.Version) > 128 || !validVersion ||
+		!positiveNativePR(payload.ID) || !lowerHexNativePR(payload.ZipSHA256, 64) ||
+		payload.ZipBytes == 0 || payload.ZipBytes > 69<<20 ||
+		payload.Name != fmt.Sprintf("tmt-pr-rc-payload-v2-pr%d-cli-%s-%d-a%d", pr, c.Target, producer.RunID, producer.RunAttempt) ||
+		!c.DistManifest.matches("dist-manifest.json", 4<<20) ||
+		!c.Archive.matches("tmt-cli-"+c.Target+".tar.gz", 64<<20) ||
+		!positiveNativePR(verification.PrepareRunID) || verification.PrepareRunAttempt < 1 || verification.PrepareRunAttempt > 100 ||
+		!lowerHexNativePR(verification.PrepareToolingSHA, 40) || verification.SourceSHA != head || !verification.Complete {
+		return errors.New("Invalid, duplicate or incomplete PR candidate evidence.")
+	}
+	if c.ApplicationSchema.SourceSHA != head {
+		return errors.New("Invalid PR application-schema evidence.")
+	}
+	return c.ApplicationSchema.validateCLI()
+}
+
+func (m nativePRArchiveMember) matches(name string, maximum uint64) bool {
+	return m.Name == name && lowerHexNativePR(m.SHA256, 64) && m.Bytes > 0 && m.Bytes <= maximum
+}
+
+func positiveNativePR(value uint64) bool {
+	return value > 0 && value <= (1<<53)-1
 }

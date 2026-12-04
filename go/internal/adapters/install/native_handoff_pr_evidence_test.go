@@ -510,3 +510,99 @@ func testNativePRLocalSchemaReadOnly(t *testing.T, published, actions, unmatched
 		check(t, unindexed, published, downgrade)
 	})
 }
+
+func testHistoricalActionsEvidence() (nativePRActionsEvidence, nativeHandoffRequest) {
+	head := strings.Repeat("a", 40)
+	digest := strings.Repeat("b", 64)
+	const target = "x86_64-unknown-linux-musl"
+	const version = "1.2.3-rc.1+fixture"
+	const name = "tmt-cli-" + target + ".tar.gz"
+	transfer := nativeHandoffRequest{
+		Target: target, Version: version, Channel: "pr42", Archive: "/private/" + name, ArchiveSHA256: digest,
+	}
+	evidence := nativePRActionsEvidence{
+		Repository: "tmt-ninja/tmt", RepositoryID: 5, PR: 42, HeadSHA: head,
+		Producer: nativePRProducer{
+			WorkflowID: 7, WorkflowPath: ".github/workflows/pr-rc.yml", WorkflowSHA256: digest,
+			ToolingSHA: head, RunID: 9001, RunAttempt: 2,
+		},
+		Eligibility:       nativePREligibility{Label: "rc-build", LabelID: 9, EnabledEventID: 11, EnabledAtMS: 1000},
+		CatalogArtifactID: 13, CatalogZipSHA256: digest, CatalogSHA256: digest,
+		Candidate: nativePRCandidate{
+			Product: "cli", Target: target, Version: version,
+			ApplicationSchema: nativePRApplicationSchema{
+				SchemaVersion: 1, Product: "cli", SourceSHA: head,
+				Databases:   []nativePRDatabaseSchema{{Domain: "tmt-core-db", Version: 101}},
+				SourceFiles: []nativePRSourceFile{{Path: "schema/001.sql", SHA256: digest}},
+			},
+			PayloadArtifact: nativePRPayloadArtifact{ID: 17, Name: "tmt-pr-rc-payload-v2-pr42-cli-" + target + "-9001-a2", ZipSHA256: digest, ZipBytes: 69 << 20},
+			DistManifest:    nativePRArchiveMember{Name: "dist-manifest.json", SHA256: digest, Bytes: 4 << 20},
+			Archive:         nativePRArchiveMember{Name: name, SHA256: digest, Bytes: 64 << 20},
+			Verification:    nativePRVerification{PrepareRunID: 19, PrepareRunAttempt: 100, PrepareToolingSHA: head, SourceSHA: head, Complete: true},
+		},
+	}
+	return evidence, transfer
+}
+
+func TestHistoricalNativePRActionsCandidate(t *testing.T) {
+	const (
+		identity = "Invalid installed PR identity."
+		source   = "Invalid installed PR source identity."
+		epoch    = "Invalid PR eligibility epoch."
+		binding  = "Installed PR provenance does not match its release."
+		invalid  = "Invalid, duplicate or incomplete PR candidate evidence."
+		schema   = "Invalid PR application-schema evidence."
+	)
+	for _, test := range []struct {
+		name   string
+		change func(*nativePRActionsEvidence, *nativeHandoffRequest)
+		want   string
+	}{
+		{name: "current repository and exact size ceilings"},
+		{"previous repository", func(e *nativePRActionsEvidence, _ *nativeHandoffRequest) { e.Repository = "pj-tmt/tmt" }, ""},
+		{"historical release-only repository", func(e *nativePRActionsEvidence, _ *nativeHandoffRequest) { e.Repository = "wkh237/tmt" }, binding},
+		{"PR identity before other errors", func(e *nativePRActionsEvidence, _ *nativeHandoffRequest) {
+			e.PR, e.HeadSHA, e.Eligibility.Label = 1<<31, "", ""
+		}, identity},
+		{"source identity before eligibility", func(e *nativePRActionsEvidence, _ *nativeHandoffRequest) {
+			e.Producer.RunID, e.Eligibility.Label = 0, ""
+		}, source},
+		{"eligibility before release binding", func(e *nativePRActionsEvidence, r *nativeHandoffRequest) {
+			e.Eligibility.EnabledAtMS, r.Target = 1001, ""
+		}, epoch},
+		{"safe integer ceiling", func(e *nativePRActionsEvidence, _ *nativeHandoffRequest) { e.RepositoryID = (1 << 53) - 1 }, ""},
+		{"unsafe producer run", func(e *nativePRActionsEvidence, _ *nativeHandoffRequest) { e.Producer.RunID = 1 << 53 }, binding},
+		{"channel bind", func(_ *nativePRActionsEvidence, r *nativeHandoffRequest) { r.Channel = "pr43" }, binding},
+		{"archive bind precedes preparation", func(e *nativePRActionsEvidence, r *nativeHandoffRequest) {
+			r.ArchiveSHA256, e.Candidate.Verification.Complete = "", false
+		}, binding},
+		{"non-native target", func(e *nativePRActionsEvidence, r *nativeHandoffRequest) {
+			e.Candidate.Target, r.Target = "other", "other"
+		}, invalid},
+		{"malformed release version", func(e *nativePRActionsEvidence, r *nativeHandoffRequest) {
+			e.Candidate.Version, r.Version = "1.2.3-01", "1.2.3-01"
+		}, invalid},
+		{"payload name binds producer attempt", func(e *nativePRActionsEvidence, _ *nativeHandoffRequest) { e.Producer.RunAttempt++ }, invalid},
+		{"payload ZIP exceeds ceiling", func(e *nativePRActionsEvidence, _ *nativeHandoffRequest) { e.Candidate.PayloadArtifact.ZipBytes++ }, invalid},
+		{"manifest exceeds ceiling", func(e *nativePRActionsEvidence, _ *nativeHandoffRequest) { e.Candidate.DistManifest.Bytes++ }, invalid},
+		{"archive exceeds ceiling", func(e *nativePRActionsEvidence, _ *nativeHandoffRequest) { e.Candidate.Archive.Bytes++ }, invalid},
+		{"preparation incomplete", func(e *nativePRActionsEvidence, _ *nativeHandoffRequest) { e.Candidate.Verification.Complete = false }, invalid},
+		{"preparation head drift", func(e *nativePRActionsEvidence, _ *nativeHandoffRequest) {
+			e.Candidate.Verification.SourceSHA = strings.Repeat("b", 40)
+		}, invalid},
+		{"schema head drift", func(e *nativePRActionsEvidence, _ *nativeHandoffRequest) {
+			e.Candidate.ApplicationSchema.SourceSHA = strings.Repeat("b", 40)
+		}, schema},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			evidence, transfer := testHistoricalActionsEvidence()
+			if test.change != nil {
+				test.change(&evidence, &transfer)
+			}
+			err := evidence.validateCandidate(transfer)
+			if test.want == "" && err != nil || test.want != "" && (err == nil || err.Error() != test.want) {
+				t.Fatalf("historical candidate error = %v, want %q", err, test.want)
+			}
+		})
+	}
+}
