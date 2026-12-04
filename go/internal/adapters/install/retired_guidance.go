@@ -67,44 +67,26 @@ func retireFormerEntry(state *os.Root, root home.Root, path, assetRoot, current,
 		return intent, "", err
 	}
 	defer directory.Close()
-	link, err := directory.Readlink(skills.FormerMain)
-	if err != nil {
-		return intent, "", err
-	}
-	if !ownsGuidanceLink(root, directoryPath, link, skills.FormerMain) {
-		return intent, former, nil
+	observed, conflict, err := observeFormerGuidance(directory, root, path, assetRoot, main)
+	if err != nil || conflict != "" || observed.link == "" {
+		return intent, conflict, err
 	}
 	target := filepath.Join(path, main)
-	entry := filepath.Join(directoryPath, main)
-	if containsPath(entry, assetRoot) || containsPath(assetRoot, entry) {
-		return intent, "", fmt.Errorf("Skill target overlaps bundled source: %s", target)
-	}
-	prior, linkErr := directory.Readlink(main)
-	if linkErr == nil {
-		if !ownsGuidanceLink(root, directoryPath, prior, main) {
-			return intent, target, nil
-		}
-	} else if !errors.Is(linkErr, fs.ErrNotExist) {
-		if _, statErr := directory.Lstat(main); statErr == nil {
-			return intent, target, nil
-		}
-		return intent, "", linkErr
-	}
 
 	retained := mergedGuideIntent(intent, []string{target})
 	if err := writeGuideIntent(state, intent, retained); err != nil {
 		return intent, "", err
 	}
 	changed := false
-	priorSource, _ := resolveExistingAncestors(absoluteFrom(directoryPath, prior))
+	priorSource, _ := resolveExistingAncestors(absoluteFrom(directoryPath, observed.prior))
 	if priorSource != current {
 		changed, err = publishGuide(directory, main, current, replaceGuideLeaf)
 		if err != nil {
 			return retained, "", err
 		}
 	}
-	if seen, err := directory.Readlink(skills.FormerMain); err != nil || seen != link ||
-		!ownsGuidanceLink(root, directoryPath, link, skills.FormerMain) {
+	if seen, err := directory.Readlink(skills.FormerMain); err != nil || seen != observed.link ||
+		!ownsGuidanceLink(root, directoryPath, observed.link, skills.FormerMain) {
 		return retained, former, nil
 	}
 	if err := directory.Remove(skills.FormerMain); err != nil {
@@ -116,6 +98,53 @@ func retireFormerEntry(state *os.Root, root home.Root, path, assetRoot, current,
 	}
 	report.Installed = append(report.Installed, GuidePublication{Skill: main, Target: target, Changed: changed})
 	return remainder, "", nil
+}
+
+type formerGuidanceObservation struct {
+	link  string
+	prior string
+}
+
+// observeFormerGuidance only classifies the former leaf and its replacement.
+// Empty link and conflict with no error means the former leaf is missing.
+func observeFormerGuidance(directory *os.Root, root home.Root, path, assetRoot, main string) (formerGuidanceObservation, string, error) {
+	former := filepath.Join(path, skills.FormerMain)
+	info, err := directory.Lstat(skills.FormerMain)
+	if errors.Is(err, fs.ErrNotExist) {
+		return formerGuidanceObservation{}, "", nil
+	}
+	if err != nil {
+		return formerGuidanceObservation{}, "", err
+	}
+	if info.Mode()&os.ModeSymlink == 0 {
+		return formerGuidanceObservation{}, former, nil
+	}
+	link, err := directory.Readlink(skills.FormerMain)
+	if err != nil {
+		return formerGuidanceObservation{}, "", err
+	}
+	directoryPath := directory.Name()
+	if !ownsGuidanceLink(root, directoryPath, link, skills.FormerMain) {
+		return formerGuidanceObservation{}, former, nil
+	}
+	target := filepath.Join(path, main)
+	entry := filepath.Join(directoryPath, main)
+	if containsPath(entry, assetRoot) || containsPath(assetRoot, entry) {
+		return formerGuidanceObservation{}, "", fmt.Errorf("Skill target overlaps bundled source: %s", target)
+	}
+	prior, err := directory.Readlink(main)
+	switch {
+	case err == nil:
+		if !ownsGuidanceLink(root, directoryPath, prior, main) {
+			return formerGuidanceObservation{}, target, nil
+		}
+	case !errors.Is(err, fs.ErrNotExist):
+		if _, statErr := directory.Lstat(main); statErr == nil {
+			return formerGuidanceObservation{}, target, nil
+		}
+		return formerGuidanceObservation{}, "", err
+	}
+	return formerGuidanceObservation{link: link, prior: prior}, "", nil
 }
 
 func ownsGuidanceLink(root home.Root, directory, link, name string) bool {
