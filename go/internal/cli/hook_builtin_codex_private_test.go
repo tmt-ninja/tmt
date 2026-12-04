@@ -114,12 +114,13 @@ func builtinCodexHooksOutcome(t *testing.T, ctx context.Context, runtimeName, ex
 			_, _ = pty.DeliverPane(ctx, root, pane, text, 50*time.Millisecond)
 		}
 	}
-	// row is the member's runtime state, last transition and provider thread
-	// (1 or 2 for the fixture's two threads).
+	// row is the member's runtime state, last transition, provider thread
+	// (1 or 2 for the fixture's two threads) and any recorded start refusal
+	// (native record_start_refusal).
 	row := func(ctx context.Context) string {
-		var state, transition, session sql.NullString
-		query(ctx, `SELECT runtime_state, last_transition, observed_provider_session_id FROM bindings`,
-			&state, &transition, &session)
+		var state, transition, session, refusal sql.NullString
+		query(ctx, `SELECT runtime_state, last_transition, observed_provider_session_id, runtime_start_refusal FROM bindings`,
+			&state, &transition, &session, &refusal)
 		thread := "none"
 		switch session.String {
 		case "60000000-0000-4000-8000-000000000001":
@@ -127,7 +128,11 @@ func builtinCodexHooksOutcome(t *testing.T, ctx context.Context, runtimeName, ex
 		case "60000000-0000-4000-8000-000000000002":
 			thread = "2"
 		}
-		return state.String + "/" + transition.String + "/" + thread
+		text := state.String + "/" + transition.String + "/" + thread
+		if refusal.Valid {
+			text += "/refused:" + builtinHookMask.ReplaceAllString(refusal.String, "<id>")
+		}
+		return text
 	}
 	supervisor := 0
 	closeMember := func(ctx context.Context) {
