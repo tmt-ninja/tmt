@@ -3964,11 +3964,12 @@ remove or keep (lead final gap review).
   capture-only and drifted cases stay quiet. The fixture pins a
   definitely-unsent claimed recheck. With a well-formed competing marker
   on the exact running pane and a proved recorded caller runtime, Digest
-  reports `launch:session`, `launch:remembered` or `launch:endpoint` in
-  native order (`provider_hook_command.rs:1250-1279`). The fixture pins
+  reports `launch:binding` for valid mismatched launch coordinates, then
+  checks `launch:session`, `launch:remembered` and `launch:endpoint` in native
+  order (`provider_hook_command.rs:1172-1174,1250-1279`). The fixture pins
   caller probe error precedence, no launcher probe, writes or handoff,
-  definitely-unsent settlement, and quiet ambiguous evidence. A valid supplied
-  launch for an exact running binding with a missing stored owner reports
+  definitely-unsent settlement, and quiet malformed scopes or ambiguous
+  evidence. A valid supplied launch with a missing stored owner reports
   `launch:binding` after caller runtime proof, ahead of session and selection
   checks (`provider_hook_command.rs:1201-1225,1250-1260`). The fixture pins
   caller probe errors and deadline, quiet incomplete or conflicting evidence,

@@ -535,8 +535,29 @@ func TestAgyDigestAdmissionUsesOneExactReadBeforeProcessProof(t *testing.T) {
 			wantQueries: []string{"endpoint", "resume"}},
 		{name: "competing marker without exact pane start stays quiet", markerBinding: otherID, missingPaneStart: true,
 			wantQueries: []string{"endpoint", "resume"}},
-		{name: "competing marker with different supplied coordinates stays quiet", markerBinding: otherID, mutate: differentOwner,
-			wantQueries: []string{"endpoint", "resume"}},
+		{name: "different supplied owner precedes competing marker", markerBinding: otherID, mutate: differentOwner,
+			wantQueries: []string{"endpoint", "resume"}, processQueries: 2, wantRefusal: "launch:binding"},
+		{name: "different supplied identity precedes session and competing marker", markerBinding: otherID,
+			mutate: func(f *agyDigestSnapshotFixture, scope *core.HookCaptureLaunch) {
+				scope.IdentityID = otherID
+				setStoredSession(f, nil)
+				f.resume.Selected = nil
+			}, wantQueries: []string{"endpoint", "resume"}, processQueries: 2, wantRefusal: "launch:binding"},
+		{name: "different supplied binding precedes competing marker during claimed recheck", markerBinding: otherID, runtimeFence: &main,
+			mutate: func(_ *agyDigestSnapshotFixture, scope *core.HookCaptureLaunch) {
+				scope.BindingID = otherID
+			}, wantQueries: []string{"endpoint", "resume"}, processQueries: 2, wantRefusal: "launch:binding"},
+		{name: "competing marker with malformed supplied coordinates stays quiet", markerBinding: otherID,
+			mutate: func(_ *agyDigestSnapshotFixture, scope *core.HookCaptureLaunch) {
+				scope.BindingID = "invalid"
+			}, wantQueries: []string{"endpoint", "resume"}},
+		{name: "competing marker with different supplied owner and unproved caller stays quiet", markerBinding: otherID,
+			mutate: differentOwner, noAncestry: true, wantQueries: []string{"endpoint", "resume"}, processQueries: 1},
+		{name: "competing marker with different supplied owner and runtime drift stays quiet", markerBinding: otherID,
+			mutate: differentOwner, changedRuntime: true, wantQueries: []string{"endpoint", "resume"}, processQueries: 2},
+		{name: "caller probe error precedes supplied owner drift and competing marker", markerBinding: otherID,
+			mutate: differentOwner, ancestryError: errors.New("private caller probe failed"),
+			wantQueries: []string{"endpoint", "resume"}, processQueries: 1, wantRefusal: "launch:caller:process"},
 		{name: "different stored session precedes competing marker during claimed recheck", markerBinding: otherID, runtimeFence: &main,
 			mutate: func(f *agyDigestSnapshotFixture, _ *core.HookCaptureLaunch) {
 				setStoredSession(f, new("other-session"))

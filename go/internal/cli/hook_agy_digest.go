@@ -293,11 +293,14 @@ func proveAgyDigestLaunch(ctx context.Context, store ports.Store, endpoint core.
 		if !allowContinuation && !remembered {
 			return nil, nil
 		}
-		if allowContinuation && !scopeMismatch && binding.Session.PlainProgram == nil &&
+		if allowContinuation && binding.Session.PlainProgram == nil &&
 			agyDigestConflictingMarker(selected.Identity, binding, probe) {
 			matches, err := proveAgyDigestMarkerCaller(ctx, observer, binding, owner)
 			if !matches {
 				return nil, err
+			}
+			if scopeMismatch {
+				return nil, hookDigestRefusal("launch:binding")
 			}
 			if binding.Session.ProviderSessionID == nil || *binding.Session.ProviderSessionID != session {
 				return nil, hookDigestRefusal("launch:session")
