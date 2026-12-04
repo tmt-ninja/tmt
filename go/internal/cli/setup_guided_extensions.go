@@ -29,8 +29,12 @@ func readGuidedExtensionPlan(root home.Root, prefix string) guidedExtensionPlan 
 }
 
 func readGuidedExtensionRow(root home.Root, prefix, product string) guidedExtensionRow {
-	row := guidedExtensionRow{product: product, selected: true}
 	installed := install.ReadExtensionInstallation(prefix, product, Version)
+	return planGuidedExtensionRow(root, prefix, product, installed)
+}
+
+func planGuidedExtensionRow(root home.Root, prefix, product string, installed install.ExtensionInstallation) guidedExtensionRow {
+	row := guidedExtensionRow{product: product, selected: true}
 	if installed.Missing {
 		return row
 	}
