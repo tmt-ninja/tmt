@@ -3384,8 +3384,11 @@ remove or keep (lead final gap review).
   `pr_receipt.rs::admit_databases` to `release.AdmitNativeCLISchemas`.
   Pure tests pin the exact Core domain and version bounds, unknown evidence
   before downgrade, downgrade before schema-ahead consent, and the admitted
-  coordinates. Handoff: pure policy on go-1/cli48c-wip. Next scope the bounded
-  PR handoff envelope and provenance. There is no command caller yet.
+  coordinates. Slice 2a adds dormant 64 KiB framing for outer protocol 2
+  with transfer 1 and outer 4 with transfer 3, following `handoff.rs` and
+  the `pr_json.rs` structural limits. The tagged evidence is still raw.
+  Handoff: go-1/cli48c-wip. Next scope typed Release and Actions evidence
+  and transfer cross-checks. No command caller until all admission gates land.
 - [x] `CLI-48d`. Native offline `__native-install` arguments and dispatch.
   The merged entry handles archive/manifest/prefix/channel/product and
   pin/unpin over the verified offline adapters. Trial refuses before opening

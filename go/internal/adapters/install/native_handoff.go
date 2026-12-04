@@ -1,10 +1,12 @@
 package install
 
 import (
+	"bytes"
 	"context"
 	"encoding/json/jsontext"
 	json "encoding/json/v2"
 	"errors"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -90,6 +92,100 @@ func decodePublishedNativeHandoff(input []byte, protocol uint32) (nativeHandoffR
 		return nativeHandoffRequest{}, errors.New("Invalid expected current release UUID.")
 	}
 	return request, nil
+}
+
+const nativePRHandoffLimit = 64 << 10
+
+var errInvalidNativePRJSON = errors.New("Invalid or excessive PR metadata JSON.")
+
+// nativePRHandoffEnvelope carries the framed transfer and raw provenance.
+// Callers still need to decode the evidence and prove acquisition and schema.
+type nativePRHandoffEnvelope struct {
+	Protocol        uint32
+	Transfer        nativeHandoffRequest
+	ProvenanceKind  string
+	Evidence        jsontext.Value
+	ExplicitChannel bool
+}
+
+func decodeNativePRHandoffEnvelope(input []byte, protocol uint32) (nativePRHandoffEnvelope, error) {
+	if len(input) > nativePRHandoffLimit {
+		return nativePRHandoffEnvelope{}, errors.New("Installer handoff exceeds its bound.")
+	}
+	var transferProtocol uint32
+	switch protocol {
+	case 2:
+		transferProtocol = nativeLegacyHandoffVersion
+	case 4:
+		transferProtocol = NativeHandoffVersion
+	default:
+		return nativePRHandoffEnvelope{}, errors.New("Unsupported native installer handoff.")
+	}
+
+	top, err := scanNativePRJSON(input)
+	if err != nil || top != '{' {
+		return nativePRHandoffEnvelope{}, errInvalidNativePRJSON
+	}
+	var wire struct {
+		Protocol   *uint32        `json:"protocol"`
+		Transfer   jsontext.Value `json:"transfer"`
+		Provenance struct {
+			Kind     string         `json:"kind"`
+			Evidence jsontext.Value `json:"evidence"`
+		} `json:"provenance"`
+		ExplicitChannel *bool `json:"explicit_channel"`
+	}
+	if err := json.Unmarshal(input, &wire, json.RejectUnknownMembers(true)); err != nil ||
+		wire.Protocol == nil || wire.ExplicitChannel == nil || wire.Provenance.Evidence.Kind() != '{' ||
+		wire.Provenance.Kind != "github-release" && wire.Provenance.Kind != "github-actions" {
+		return nativePRHandoffEnvelope{}, errInvalidNativePRJSON
+	}
+	var transfer nativeHandoffRequest
+	var fields map[string]jsontext.Value
+	if err := json.Unmarshal(wire.Transfer, &fields); err != nil || len(fields) != 12 {
+		return nativePRHandoffEnvelope{}, errInvalidNativePRJSON
+	}
+	for _, value := range fields {
+		if value.Kind() == 'n' {
+			return nativePRHandoffEnvelope{}, errInvalidNativePRJSON
+		}
+	}
+	if err := json.Unmarshal(wire.Transfer, &transfer, json.RejectUnknownMembers(true)); err != nil {
+		return nativePRHandoffEnvelope{}, errInvalidNativePRJSON
+	}
+	if *wire.Protocol != protocol {
+		return nativePRHandoffEnvelope{}, errors.New("Unsupported PR installer handoff.")
+	}
+	if transfer.Protocol != transferProtocol {
+		return nativePRHandoffEnvelope{}, errors.New("Unsupported native installer handoff.")
+	}
+	return nativePRHandoffEnvelope{
+		Protocol: protocol, Transfer: transfer, ProvenanceKind: wire.Provenance.Kind,
+		Evidence: wire.Provenance.Evidence, ExplicitChannel: *wire.ExplicitChannel,
+	}, nil
+}
+
+// scanNativePRJSON follows native pr_json.rs. Typed decoders also unmarshal
+// the whole document to enforce the one-value rule and their required fields.
+func scanNativePRJSON(body []byte) (jsontext.Kind, error) {
+	decoder := jsontext.NewDecoder(bytes.NewReader(body))
+	top := decoder.PeekKind()
+	for {
+		depth := decoder.StackDepth()
+		kind, count := decoder.StackIndex(depth)
+		token, err := decoder.ReadToken()
+		if errors.Is(err, io.EOF) {
+			return top, nil
+		}
+		switch token.Kind() {
+		case '}', ']':
+			depth--
+		}
+		if err != nil || depth > 12 ||
+			(kind == '{' && count%2 == 0 && token.Kind() == '"' && token.String() == "$serde_json::private::Number") {
+			return top, errInvalidNativePRJSON
+		}
+	}
 }
 
 // legacyNativeHandoffRoot follows native legacy_target. An empty result

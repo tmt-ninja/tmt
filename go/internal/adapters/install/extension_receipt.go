@@ -3,7 +3,6 @@
 package install
 
 import (
-	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json/jsontext"
@@ -416,7 +415,6 @@ func readExtensionReceipt(active *os.File, prefix, id, product, binary string) (
 }
 
 var errInvalidExtensionReceipt = errors.New("Invalid native installation receipt.")
-var errInvalidExtensionReceiptJSON = errors.New("Invalid or excessive PR metadata JSON.")
 
 type extensionReceiptMetadata struct {
 	fields       map[string]jsontext.Value
@@ -427,32 +425,18 @@ type extensionReceiptMetadata struct {
 // through provenance. Later reads validate the file inventory and declaration.
 func decodeExtensionReceipt(body []byte, prefix, id string) (extensionReceiptMetadata, error) {
 	var receipt extensionReceiptMetadata
-	decoder := jsontext.NewDecoder(bytes.NewReader(body))
-	top := decoder.PeekKind()
-	for {
-		depth := decoder.StackDepth()
-		kind, count := decoder.StackIndex(depth)
-		token, err := decoder.ReadToken()
-		if errors.Is(err, io.EOF) {
-			break
-		}
-		switch token.Kind() {
-		case '}', ']':
-			depth--
-		}
-		if err != nil || depth > 12 ||
-			(kind == '{' && count%2 == 0 && token.Kind() == '"' && token.String() == "$serde_json::private::Number") {
-			return receipt, errInvalidExtensionReceiptJSON
-		}
+	top, err := scanNativePRJSON(body)
+	if err != nil {
+		return receipt, err
 	}
 	if top != '{' {
 		if !jsontext.Value(body).IsValid() {
-			return receipt, errInvalidExtensionReceiptJSON
+			return receipt, errInvalidNativePRJSON
 		}
 		return receipt, errors.New("Native receipt ownership does not match its installation.")
 	}
 	if err := json.Unmarshal(body, &receipt.fields); err != nil {
-		return receipt, errInvalidExtensionReceiptJSON
+		return receipt, errInvalidNativePRJSON
 	}
 	fields := receipt.fields
 	if string(fields["schema_version"]) != "1" {

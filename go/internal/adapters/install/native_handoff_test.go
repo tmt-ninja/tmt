@@ -322,3 +322,83 @@ func TestLegacyNativeHandoffLayoutSelectionPreservesPrivatePrefix(t *testing.T) 
 		})
 	}
 }
+
+func TestDecodeNativePRHandoffEnvelope(t *testing.T) {
+	const (
+		transfer = `{"protocol":1,"archive":"/private/cli.tar.gz","manifest":"/private/manifest.json","prefix":"/private/prefix","target":"x86_64-unknown-linux-gnu","version":"1.2.3-alpha.4","archive_sha256":"archive","manifest_sha256":"manifest","channel":"pr12","pin":"preserve","expected_current":"8faaf368-2d20-4720-aa0f-7731aa7dbf54","release_id":18446744073709551615}`
+		evidence = `{"release_id":18446744073709551615}`
+	)
+	base := `{"protocol":2,"transfer":` + transfer + `,"provenance":{"kind":"github-release","evidence":` + evidence + `},"explicit_channel":false}`
+	moved := strings.Replace(strings.Replace(base, `"protocol":2`, `"protocol":4`, 1), `"protocol":1`, `"protocol":3`, 1)
+	actions := strings.Replace(strings.Replace(moved, "github-release", "github-actions", 1), `"explicit_channel":false`, `"explicit_channel":true`, 1)
+	nested := func(levels int) string {
+		payload := `{"nested":` + strings.Repeat("[", levels) + "0" + strings.Repeat("]", levels) + "}"
+		return strings.Replace(base, evidence, payload, 1)
+	}
+	atLimit := base + strings.Repeat(" ", nativePRHandoffLimit-len(base))
+	for _, test := range []struct {
+		name, wire string
+		outer      uint32
+		inner      uint32
+		kind       string
+		explicit   bool
+	}{
+		{name: "legacy release with implicit channel", wire: base, outer: 2, inner: 1, kind: "github-release"},
+		{name: "current Actions with explicit channel", wire: actions, outer: 4, inner: 3, kind: "github-actions", explicit: true},
+		{name: "exact size limit", wire: atLimit, outer: 2, inner: 1, kind: "github-release"},
+		{name: "root zero nesting limit", wire: nested(9), outer: 2, inner: 1, kind: "github-release"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			got, err := decodeNativePRHandoffEnvelope([]byte(test.wire), test.outer)
+			if err != nil || got.Protocol != test.outer || got.Transfer.Protocol != test.inner ||
+				got.ProvenanceKind != test.kind || got.ExplicitChannel != test.explicit ||
+				got.Transfer.ReleaseID != ^uint64(0) || got.Transfer.Channel != "pr12" {
+				t.Fatalf("framing = %+v, %v", got, err)
+			}
+			if nested(9) != test.wire && string(got.Evidence) != evidence {
+				t.Fatalf("raw evidence = %s, want %s", got.Evidence, evidence)
+			}
+		})
+	}
+
+	for _, test := range []struct {
+		name, wire string
+		outer      uint32
+		want       string
+	}{
+		{name: "wrong outer for legacy wrapper", wire: base, outer: 4, want: "Unsupported PR installer handoff."},
+		{name: "wrong outer for current wrapper", wire: moved, outer: 2, want: "Unsupported PR installer handoff."},
+		{name: "current wrapper with legacy transfer", wire: strings.Replace(moved, `"protocol":3`, `"protocol":1`, 1), outer: 4, want: "Unsupported native installer handoff."},
+		{name: "legacy wrapper with current transfer", wire: strings.Replace(base, `"protocol":1`, `"protocol":3`, 1), outer: 2, want: "Unsupported native installer handoff."},
+		{name: "non-PR protocol", wire: base, outer: 1, want: "Unsupported native installer handoff."},
+		{name: "exceeds size limit", wire: atLimit + " ", outer: 2, want: "Installer handoff exceeds its bound."},
+		{name: "exceeds depth limit", wire: nested(10), outer: 2},
+		{name: "trailing value", wire: base + "{}", outer: 2},
+		{name: "invalid UTF-8", wire: strings.Replace(base, "private", "\xff", 1), outer: 2},
+		{name: "duplicate escaped key", wire: strings.Replace(base, evidence, `{"a":1,"\u0061":2}`, 1), outer: 2},
+		{name: "reserved key", wire: strings.Replace(base, evidence, `{"$serde_json::private::Number":"1"}`, 1), outer: 2},
+		{name: "unknown envelope field", wire: `{"extra":0,` + base[1:], outer: 2},
+		{name: "unknown provenance field", wire: strings.Replace(base, `{"kind":`, `{"extra":0,"kind":`, 1), outer: 2},
+		{name: "unknown provenance kind", wire: strings.Replace(base, "github-release", "local-archive", 1), outer: 2},
+		{name: "null provenance evidence", wire: strings.Replace(base, evidence, "null", 1), outer: 2},
+		{name: "non-object provenance evidence", wire: strings.Replace(base, evidence, "[]", 1), outer: 2},
+		{name: "missing explicit intent", wire: strings.Replace(base, `,"explicit_channel":false`, "", 1), outer: 2},
+		{name: "null explicit intent", wire: strings.Replace(base, "false", "null", 1), outer: 2},
+		{name: "non-boolean explicit intent", wire: strings.Replace(base, "false", `"false"`, 1), outer: 2},
+		{name: "missing transfer field", wire: strings.Replace(base, `"pin":"preserve",`, "", 1), outer: 2},
+		{name: "null transfer field", wire: strings.Replace(base, `"pin":"preserve"`, `"pin":null`, 1), outer: 2},
+		{name: "unknown transfer field", wire: strings.Replace(base, `"pin":`, `"other":`, 1), outer: 2},
+		{name: "uint64 overflow", wire: strings.Replace(base, "18446744073709551615", "18446744073709551616", 1), outer: 2},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			want := test.want
+			if want == "" {
+				want = "Invalid or excessive PR metadata JSON."
+			}
+			got, err := decodeNativePRHandoffEnvelope([]byte(test.wire), test.outer)
+			if err == nil || err.Error() != want || got.Protocol != 0 || got.Evidence != nil {
+				t.Fatalf("framing = %+v, %v, want zero value and %q", got, err, want)
+			}
+		})
+	}
+}
