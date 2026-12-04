@@ -15,6 +15,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/output"
+	"github.com/tmt-ninja/tmt/go/internal/sys"
 )
 
 func (app application) runAdapterCommand(ctx context.Context, args []string, stdout, stderr io.Writer) (int, bool) {
@@ -71,6 +72,11 @@ func (app application) runAdapterCommand(ctx context.Context, args []string, std
 		if failed != nil {
 			failed()
 		}
+		// Native extension_command.rs reports a failed exec as a plain
+		// error line naming the executable, whatever the tail asked for.
+		failure = &output.Failure{Code: "EXTENSION_EXEC_FAILED", Status: 1,
+			Message: fmt.Sprintf("Could not execute extension '%s': %s", path, sys.NativeFileErrorText(err))}
+		return publish(stdout, stderr, failure, false), true
 	}
 	failure := &output.Failure{Code: "EXTENSION_EXEC_FAILED", Message: err.Error(), Status: 1}
 	return publish(stdout, stderr, failure, asJSON), true
