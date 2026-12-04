@@ -70,7 +70,7 @@ func (app application) runExtensionInstall(ctx context.Context, inv invocation, 
 			return fail("USAGE_ERROR", "Local extension installation requires the stable or alpha channel.", 1)
 		}
 	}
-	prefix, failure := standaloneExtensionPrefix(inv)
+	prefix, failure := standaloneExtensionPrefix(inv, remoteInstallPrefix)
 	if failure != nil {
 		return publish(stdout, stderr, failure, inv.json)
 	}
@@ -141,11 +141,27 @@ func firstExtensionInstallTmuxOffer(product string, fresh bool) string {
 	return ""
 }
 
-func standaloneExtensionPrefix(inv invocation) (string, *output.Failure) {
+func standaloneExtensionPrefix(inv invocation, defaultPrefix func() (string, error)) (string, *output.Failure) {
+	if !flavor.NativeCompatible {
+		explicit := inv.options["prefix"]
+		if explicit == "" {
+			return "", bindingFailure("ISOLATED_EXTENSION_PREFIX_REQUIRED",
+				"Choose an explicit --prefix outside the native installation.", 1)
+		}
+		native, err := defaultPrefix()
+		if err != nil {
+			return "", bindingFailure("ISOLATED_EXTENSION_PREFIX_REFUSED", err.Error(), 1)
+		}
+		prefix, err := install.IsolatedExtensionPrefix(explicit, native)
+		if err != nil {
+			return "", bindingFailure("ISOLATED_EXTENSION_PREFIX_REFUSED", err.Error(), 1)
+		}
+		return prefix, nil
+	}
 	if inv.has("prefix") {
 		return inv.options["prefix"], nil
 	}
-	prefix, err := remoteInstallPrefix()
+	prefix, err := defaultPrefix()
 	if err != nil {
 		return "", bindingFailure("EXTENSION_INSTALL_FAILED", err.Error(), 1)
 	}
@@ -330,16 +346,26 @@ func (app application) runExtensionRemove(ctx context.Context, inv invocation, s
 	if !slices.ContainsFunc(officialExtensions, func(product extensionProduct) bool { return product.name == name }) {
 		return fail("EXTENSION_UNKNOWN", fmt.Sprintf("Unknown extension '%s'. Official extensions: ops, remote, colab, digest.", name))
 	}
+	var prefix string
+	if !flavor.NativeCompatible {
+		var failure *output.Failure
+		prefix, failure = standaloneExtensionPrefix(inv, remoteInstallPrefix)
+		if failure != nil {
+			return publish(stdout, stderr, failure, inv.json)
+		}
+	}
 	question := "Remove the " + name + " extension's commands (releases and data are kept)"
 	if !inv.has("yes") && !app.extensionConsentInteractive(inv, stderr) {
 		return fail("EXTENSION_CONSENT_REQUIRED", question+" requires explicit --yes; no changes were made.")
 	}
-	prefix := inv.options["prefix"]
-	if !inv.has("prefix") {
-		var err error
-		prefix, err = remoteInstallPrefix()
-		if err != nil {
-			return fail("EXTENSION_UNINSTALL_FAILED", err.Error())
+	if flavor.NativeCompatible {
+		prefix = inv.options["prefix"]
+		if !inv.has("prefix") {
+			var err error
+			prefix, err = remoteInstallPrefix()
+			if err != nil {
+				return fail("EXTENSION_UNINSTALL_FAILED", err.Error())
+			}
 		}
 	}
 	root, failure := adapterRoot()
@@ -446,7 +472,7 @@ func (app application) runExtensionUpgrade(ctx context.Context, inv invocation, 
 	if inv.has("to") && exact == "" {
 		return fail("USAGE_ERROR", "Select a valid exact version or unpin, not both.", 1)
 	}
-	prefix, failure := standaloneExtensionPrefix(inv)
+	prefix, failure := standaloneExtensionPrefix(inv, remoteInstallPrefix)
 	if failure != nil {
 		return publish(stdout, stderr, failure, inv.json)
 	}

@@ -211,6 +211,32 @@ func publishGuidanceDirectory(report *GuidanceReport, directory checkedGuidanceT
 	return nil
 }
 
+// IsolatedExtensionPrefix admits an explicit prefix outside the native
+// installation, including aliases through existing parents of missing paths.
+func IsolatedExtensionPrefix(requested, native string) (string, error) {
+	requested, err := filepath.Abs(requested)
+	if err != nil {
+		return "", err
+	}
+	const refusal = "Choose an explicit --prefix outside the native installation."
+	if containsPath(native, requested) || containsPath(requested, native) {
+		return "", errors.New(refusal)
+	}
+	prefix, err := resolveExistingAncestors(requested)
+	if err != nil {
+		return "", err
+	}
+	actualNative, err := resolveExistingAncestors(native)
+	if err != nil {
+		return "", err
+	}
+	if containsPath(actualNative, prefix) || containsPath(prefix, actualNative) ||
+		containsPath(native, prefix) || containsPath(prefix, native) {
+		return "", errors.New(refusal)
+	}
+	return prefix, nil
+}
+
 func resolveExistingAncestors(path string) (string, error) {
 	var suffix []string
 	for path != "" {

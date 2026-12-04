@@ -1023,6 +1023,9 @@ func TestFrozenProviderApplyPreservesLateGuide(t *testing.T) {
 }
 
 func TestCompleteExtensionWorkerAppliesInNativeOrder(t *testing.T) {
+	if !flavor.NativeCompatible {
+		t.Skip("shared installation workers require the merged nativecompat build")
+	}
 	if flavor.Trial {
 		t.Skip("trial refuses worker apply")
 	}
@@ -1128,6 +1131,9 @@ func TestCompleteExtensionWorkerAppliesInNativeOrder(t *testing.T) {
 }
 
 func TestCompleteExtensionWorkerPlanReadFallback(t *testing.T) {
+	if !flavor.NativeCompatible {
+		t.Skip("shared installation workers require the merged nativecompat build")
+	}
 	if flavor.Trial {
 		t.Skip("trial refuses the worker before reading")
 	}

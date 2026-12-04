@@ -129,6 +129,9 @@ func TestUpgradeSkillsValidatesTheBoundedActivatedWorker(t *testing.T) {
 }
 
 func TestGuidanceRefreshWorkerRefusesLinkedProviderPaths(t *testing.T) {
+	if !flavor.NativeCompatible {
+		t.Skip("shared installation workers require the merged nativecompat build")
+	}
 	world, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -165,6 +168,9 @@ func TestGuidanceRefreshWorkerRefusesLinkedProviderPaths(t *testing.T) {
 }
 
 func TestGuidanceRefreshWorkerKeepsOnlyManagedPiAndHerdr(t *testing.T) {
+	if !flavor.NativeCompatible {
+		t.Skip("shared installation workers require the merged nativecompat build")
+	}
 	runFixture := func(t *testing.T, native string) []string {
 		t.Helper()
 		world, err := filepath.EvalSymlinks(t.TempDir())
@@ -313,6 +319,9 @@ esac
 }
 
 func TestGuidanceRefreshWorkerConvertsRecordedFormerSkill(t *testing.T) {
+	if !flavor.NativeCompatible {
+		t.Skip("shared installation workers require the merged nativecompat build")
+	}
 	for _, scenario := range []string{"verified", "missing", "edited", "occupied"} {
 		t.Run(scenario, func(t *testing.T) {
 			runFixture := func(t *testing.T, native string) []string {

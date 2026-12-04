@@ -93,6 +93,9 @@ func buildExtensionPlanCore(t *testing.T) []byte {
 }
 
 func TestExtensionUpgradePlanUsesVerifiedPrefixAndBoundedDiscovery(t *testing.T) {
+	if !flavor.NativeCompatible {
+		t.Skip("shared installation workers require the merged nativecompat build")
+	}
 	if flavor.Trial {
 		t.Skip("trial refuses the worker before reading its inputs")
 	}
@@ -426,6 +429,9 @@ func TestDecodeFrozenExtensionTargetsMatchesProtocolShape(t *testing.T) {
 }
 
 func TestExtensionUpgradeApplyBindsPredecessorAndFrozenTarget(t *testing.T) {
+	if !flavor.NativeCompatible {
+		t.Skip("shared installation workers require the merged nativecompat build")
+	}
 	if flavor.Trial {
 		t.Skip("trial refuses the worker")
 	}
@@ -608,6 +614,9 @@ type extensionProgressWriter func([]byte) (int, error)
 func (f extensionProgressWriter) Write(data []byte) (int, error) { return f(data) }
 
 func TestExtensionUpgradeWorkerRefreshesExactOwnedSkills(t *testing.T) {
+	if !flavor.NativeCompatible {
+		t.Skip("shared installation workers require the merged nativecompat build")
+	}
 	if flavor.Trial {
 		t.Skip("trial refuses the worker before activation")
 	}

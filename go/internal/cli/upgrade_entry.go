@@ -97,8 +97,10 @@ func (app application) runUpgrade(ctx context.Context, invocation invocation, st
 		if !proceed {
 			return 0
 		}
-		report.recordCompleteUpgrade(finishCompleteExtensionUpgrade(ctx, runner, env, current.Executable(), current.Prefix(), plan, consent, stdout, stderr, invocation.json))
-		report.retiredSquadHint = retiredSquadUpgradeHint(current.Prefix())
+		if flavor.NativeCompatible {
+			report.recordCompleteUpgrade(finishCompleteExtensionUpgrade(ctx, runner, env, current.Executable(), current.Prefix(), plan, consent, stdout, stderr, invocation.json))
+			report.retiredSquadHint = retiredSquadUpgradeHint(current.Prefix())
+		}
 		return publish(stdout, stderr, report, invocation.json)
 	}
 
@@ -136,7 +138,7 @@ func (app application) runUpgrade(ctx context.Context, invocation invocation, st
 	}
 	finish := func(progress *upgradeProgress, active string) int {
 		report.finishActivatedUpgrade(ctx, runner, progress, current.Executable(), active, env)
-		if report.failure == nil {
+		if flavor.NativeCompatible && report.failure == nil {
 			result := finishCompleteExtensionUpgrade(ctx, runner, env, active, current.Prefix(), complete,
 				extensionConsent, stdout, stderr, invocation.json)
 			report.recordCompleteUpgrade(result)
@@ -216,6 +218,9 @@ func retiredSquadUpgradeHint(prefix string) string {
 }
 
 func (app application) preparePublicCompleteUpgrade(ctx context.Context, prefix string, pinned bool) (*completeExtensionUpgradePlan, *output.Failure) {
+	if !flavor.NativeCompatible {
+		return &completeExtensionUpgradePlan{installed: &extensionUpgradePlan{}}, nil
+	}
 	root, failure := adapterRoot()
 	if failure != nil {
 		return nil, failure
@@ -230,6 +235,18 @@ func (app application) preparePublicCompleteUpgrade(ctx context.Context, prefix 
 }
 
 func (r *upgradeReport) finishActivatedUpgrade(ctx context.Context, runner ports.Process, progress *upgradeProgress, running, active string, env []string) {
+	if !flavor.NativeCompatible {
+		if ctx.Err() != nil {
+			progress.settle(true, false)
+			r.failure = &upgradeFailure{Code: "NATIVE_UPGRADE_INTERRUPTED", Message: "Binary installation completed; upgrade was interrupted.", Cause: ctx.Err().Error()}
+			r.exitStatus = 130
+		} else if r.changed {
+			progress.settle(false, false)
+		} else {
+			progress.close()
+		}
+		return
+	}
 	if ctx.Err() == nil {
 		r.skills = observeUpgradeSkills(ctx, runner, active, env)
 	}

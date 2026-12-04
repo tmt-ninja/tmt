@@ -2082,7 +2082,11 @@ func TestStandaloneExtensionPreConsentAdmissionMatchesNative(t *testing.T) {
 			}}
 			var stdout, stderr bytes.Buffer
 			status := app.run(t.Context(), args, &stdout, &stderr)
-			want, err := json.Marshal(bindingFailure(test.code, test.message, 1).JSON())
+			code, message := test.code, test.message
+			if !flavor.NativeCompatible && test.defaultPrefix {
+				code, message = "ISOLATED_EXTENSION_PREFIX_REQUIRED", "Choose an explicit --prefix outside the native installation."
+			}
+			want, err := json.Marshal(bindingFailure(code, message, 1).JSON())
 			must(err)
 			if status != 1 || stderr.Len() != 0 || stdout.String() != string(want)+"\n" {
 				t.Fatalf("Go admission = %d %q %q, want %s", status, &stdout, &stderr, want)
@@ -2288,5 +2292,100 @@ func TestStandaloneExtensionFirstInstallTmuxOfferMatchesNative(t *testing.T) {
 				})
 			}
 		})
+	}
+}
+
+func TestIsolatedStandalonePrefixAndWorkersRefuseBeforeEffects(t *testing.T) {
+	if flavor.NativeCompatible {
+		t.Skip("only the isolated flavor refuses these entry points")
+	}
+	if prefix, failure := standaloneExtensionPrefix(invocation{}, func() (string, error) {
+		t.Fatal("an omitted prefix resolved the native default")
+		return "", nil
+	}); prefix != "" || failure == nil || failure.Code != "ISOLATED_EXTENSION_PREFIX_REQUIRED" {
+		t.Fatalf("prefix=%q failure=%+v", prefix, failure)
+	}
+	app := application{
+		extensionLatest: func(context.Context, string, release.NativeChannel) (string, error) {
+			t.Fatal("isolated command reached extension discovery")
+			return "", nil
+		},
+		extensionAcquire: func(context.Context, string, release.NativeChannel, string, string,
+			func(release.NativeProgress), release.ExtensionArchiveChecks) (release.NativeReleaseEvidence, error) {
+			t.Fatal("isolated command reached extension acquisition")
+			return release.NativeReleaseEvidence{}, nil
+		},
+		upgradeRunner: extensionTestRunner(func(context.Context, ports.ProcessSpec) (ports.Bounded, error) {
+			t.Fatal("isolated command dispatched a worker")
+			return ports.Bounded{}, nil
+		}),
+	}
+	for _, tc := range []struct {
+		args []string
+		code string
+	}{
+		{[]string{"extension", "install", "ops", "--yes"}, "ISOLATED_EXTENSION_PREFIX_REQUIRED"},
+		{[]string{"extension", "install", "ops", "--repair", "--yes"}, "ISOLATED_EXTENSION_PREFIX_REQUIRED"},
+		{[]string{"extension", "upgrade", "ops", "--unpin", "--yes"}, "ISOLATED_EXTENSION_PREFIX_REQUIRED"},
+		{[]string{"extension", "rm", "ops"}, "ISOLATED_EXTENSION_PREFIX_REQUIRED"},
+		{[]string{"extension", "uninstall", "ops", "--yes"}, "ISOLATED_EXTENSION_PREFIX_REQUIRED"},
+		{[]string{"__native-upgrade-extensions", "--yes", "--complete"}, "ISOLATED_INSTALLATION_REFUSED"},
+		{[]string{"__native-upgrade-extensions", "--plan"}, "ISOLATED_INSTALLATION_REFUSED"},
+		{[]string{"__native-refresh-skills", "--managed"}, "ISOLATED_INSTALLATION_REFUSED"},
+		{[]string{"__native-refresh-skills"}, "ISOLATED_INSTALLATION_REFUSED"},
+		{[]string{"__native-refresh-integrations"}, "ISOLATED_INSTALLATION_REFUSED"},
+	} {
+		var stdout, stderr bytes.Buffer
+		status := app.run(t.Context(), append(tc.args, "--json"), &stdout, &stderr)
+		if status != 1 || stderr.Len() != 0 || !bytes.Contains(stdout.Bytes(), []byte("\"code\":\""+tc.code+"\"")) {
+			t.Errorf("%q: status=%d stdout=%q stderr=%q", tc.args, status, &stdout, &stderr)
+		}
+	}
+	plan, failure := app.preparePublicCompleteUpgrade(t.Context(), "/unread-native-prefix", false)
+	if failure != nil || plan == nil || completeUpgradeHasActions(plan) {
+		t.Fatalf("isolated upgrade plan=%+v failure=%+v", plan, failure)
+	}
+	report := upgradeReport{changed: true}
+	report.finishActivatedUpgrade(t.Context(), app.upgradeRunner, nil, "/former", "/active", nil)
+	if report.skills != nil || report.integrations != nil || report.databaseCompaction != nil {
+		t.Fatalf("isolated self-upgrade reported shared work: %+v", report)
+	}
+}
+
+func TestIsolatedStandalonePrefixRejectsCanonicalOverlap(t *testing.T) {
+	if flavor.NativeCompatible {
+		t.Skip("only the isolated flavor fences explicit prefixes")
+	}
+	world, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	homeDir := filepath.Join(world, "home")
+	native := filepath.Join(homeDir, ".local")
+	alias := filepath.Join(world, "alias")
+	for _, path := range []string{filepath.Join(native, "bin"), filepath.Join(native, "lib", "tmt-ops")} {
+		if err := os.MkdirAll(path, 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Symlink(native, alias); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(native, "bin", "tmt-ops"), []byte("native sentinel"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	before := snapshotInstallFixture(t, world)
+	for _, path := range []string{native, homeDir, filepath.Join(native, "missing"), alias, filepath.Join(alias, "missing", "prefix")} {
+		inv := invocation{options: map[string]string{"prefix": path}}
+		prefix, failure := standaloneExtensionPrefix(inv, func() (string, error) { return native, nil })
+		if prefix != "" || failure == nil || failure.Code != "ISOLATED_EXTENSION_PREFIX_REFUSED" {
+			t.Errorf("overlap %q: prefix=%q failure=%+v", path, prefix, failure)
+		}
+	}
+	private := filepath.Join(world, "private", "not-yet-created")
+	prefix, failure := standaloneExtensionPrefix(invocation{options: map[string]string{"prefix": private}},
+		func() (string, error) { return native, nil })
+	if prefix != private || failure != nil || !maps.Equal(before, snapshotInstallFixture(t, world)) {
+		t.Fatalf("explicit private prefix=%q failure=%+v or inspection changed the fixture", prefix, failure)
 	}
 }

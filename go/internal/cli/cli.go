@@ -175,6 +175,14 @@ func (app application) execute(ctx context.Context, invocation invocation, stdou
 		}
 	}
 
+	if !flavor.NativeCompatible {
+		switch invocation.path[0] {
+		case "__native-refresh-integrations", "__native-refresh-skills", "__native-upgrade-extensions":
+			return publish(stdout, stderr, bindingFailure("ISOLATED_INSTALLATION_REFUSED",
+				"This worker can change shared installation state and requires the merged tmt build.", 1), invocation.json)
+		}
+	}
+
 	if invocation.path[0] == "__native-upgrade-extensions" {
 		return app.runExtensionUpgradeWorker(ctx, invocation, stdout, stderr)
 	}

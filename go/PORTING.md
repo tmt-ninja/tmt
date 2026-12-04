@@ -3053,11 +3053,20 @@ remove or keep (lead final gap review).
   candidate comparisons cover Bash and Zsh. The interactive missing-product
   offer is tracked below; managed receipt guidance is under
   CLI-40.
+- [ ] Isolated installation fences. Slice 1 requires a disjoint explicit
+  extension writer prefix in default builds and rejects canonical overlap
+  with the native prefix. Isolated self-upgrade keeps its own release
+  activation and does not plan shared offers or dispatch native refresh
+  workers. Direct shared worker entries refuse before inputs or discovery.
+  `TestIsolatedStandalonePrefix*` pins the default admission and disjoint
+  prefix. Handoff: go-1/isolation-wip, provider and skills admission next,
+  then hosted verification.
 - [ ] `CLI-43 interactive install offer`. Native
   `extension_command/missing.rs::execute` offers an official PATH miss only
-  to a verified human terminal caller. Go composes the same bounded Alpha
-  pointer/record preview, default-yes consent and ordinary unpinned install
-  with active-receipt skill settlement. Decline exits before effects; the
+  to a verified human terminal caller. Only merged Go offers it; isolated
+  and trial refuse before preview or prefix resolution. The merged path
+  uses a bounded Alpha pointer/record preview, default-yes consent and
+  ordinary unpinned install with active-receipt skill settlement. Decline exits before effects; the
   original command is quoted for display after installation and never replayed.
   `TestAdapterCommandEntry` pairs the piped, help and JSON refusals with the
   native binary when configured. `TestMissingExtensionOffer*` and

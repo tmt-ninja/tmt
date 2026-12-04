@@ -159,6 +159,9 @@ func TestPinnedUpgradeRetiredSquadHintMatchesNative(t *testing.T) {
 }
 
 func TestCompletedUpgradeChecksPrivateClaudePicker(t *testing.T) {
+	if !flavor.NativeCompatible {
+		t.Skip("shared installation workers require the merged nativecompat build")
+	}
 	if flavor.Trial {
 		t.Skip("the trial refuses upgrade before the report")
 	}
@@ -883,6 +886,9 @@ func (s fixtureCoreUpgradeSource) Acquire(context.Context, release.NativeUpgrade
 }
 
 func TestPublicUpgradeComposesCompletePlan(t *testing.T) {
+	if !flavor.NativeCompatible {
+		t.Skip("shared installation workers require the merged nativecompat build")
+	}
 	if flavor.Trial {
 		t.Skip("the trial refuses before installation inspection")
 	}
@@ -1308,6 +1314,9 @@ func TestPublicUpgradeComposesCompletePlan(t *testing.T) {
 }
 
 func TestActivatedUpgradeWorkersUseCapturedEnvironment(t *testing.T) {
+	if !flavor.NativeCompatible {
+		t.Skip("shared installation workers require the merged nativecompat build")
+	}
 	if flavor.Trial {
 		t.Skip("trial refuses public upgrade before dispatch")
 	}
