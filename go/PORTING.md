@@ -2927,9 +2927,14 @@ remove or keep (lead final gap review).
   only the preflight and still needs the existing locked checks.
   `TestStandaloneExtensionPreConsentAdmissionMatchesNative` pins diagnostics
   and unchanged private namespaces. Its Rust comparisons run in hosted
-  native-pairs. Handoff: go-1/cli41b-wip. Next: first-install tmux offer and
-  published install progress in extension_install_command. Use private
-  prefixes and fixture-only acquisition.
+  native-pairs. Slice 2 pins the existing print-only Ops offer: a changed
+  first install emits one human line when TMUX is present, before agent-skill
+  guidance. JSON, replacement, replay and non-Ops omit it. The hosted pair
+  sets TMUX only in guarded children, uses an asserted non-host socket
+  pathname without a server, and uses fake-only PATH with failing command
+  stubs. Handoff: go-1/cli41b-wip. Next trace published install progress
+  in extension_install_command. Use private prefixes and fixture-only
+  acquisition.
 - [x] `CLI-41c`. Release pruning. Ben authorized on 12-02 (Colab 4a0ea428 questions), in the merged build only.
   Native `publication.rs::publish_with_finalization` and `retention.rs::prune`
   map to one locked post-finalization step for in-place CLI upgrades and

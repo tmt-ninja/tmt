@@ -25,8 +25,10 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/adapters/skills"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/home"
+	"github.com/tmt-ninja/tmt/go/internal/invoke"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 	"github.com/tmt-ninja/tmt/go/test/clitest"
+	"github.com/tmt-ninja/tmt/go/test/tmuxtest"
 )
 
 func blockPublishedExtensionTransportForTests() {
@@ -2107,6 +2109,184 @@ func TestStandaloneExtensionPreConsentAdmissionMatchesNative(t *testing.T) {
 					t.Fatal("Rust pre-consent admission changed the private namespace")
 				}
 			})
+		})
+	}
+}
+
+func TestStandaloneExtensionTmuxOfferRendering(t *testing.T) {
+	const offer = "On tmux, Ops can add prefix keys: S opens the board, B opens it beside your pane, G goes back to it after a jump. See what would be written: tmt ops hotkeys install --print"
+	report := localExtensionInstallReport{
+		product: "ops", version: "1.2.3", executable: "/fixture/bin/tmt-ops", changed: true,
+		offer: offer, hint: "Publish its agent skills with: tmt extension install ops --skills --yes",
+	}
+	var human bytes.Buffer
+	if err := report.Human(&human); err != nil {
+		t.Fatal(err)
+	}
+	want := "✓ Installed ops 1.2.3 at /fixture/bin/tmt-ops\n" + offer + "\n" + report.hint + "\n"
+	if human.String() != want {
+		t.Fatalf("offer placement = %q, want %q", &human, want)
+	}
+	body, err := json.Marshal(report.JSON())
+	if err != nil || bytes.Contains(body, []byte("hotkeys")) || !bytes.Contains(body, []byte(report.hint)) {
+		t.Fatalf("offer leaked into JSON or skill hint was lost: %s (%v)", body, err)
+	}
+}
+
+func TestStandaloneExtensionFirstInstallTmuxOfferMatchesNative(t *testing.T) {
+	if flavor.Trial {
+		t.Skip("trial refuses installations")
+	}
+	target, ok := release.NativeTarget(runtime.GOOS, runtime.GOARCH)
+	if !ok {
+		t.Fatal("unsupported fixture target")
+	}
+	binary := cachedFixtureBuild(t.Context(), "../../cmd/tmt-go")
+	if binary.err != nil {
+		t.Fatal(binary.err)
+	}
+	native := os.Getenv("TMT_GO_PARITY_NATIVE")
+	type offerCase struct {
+		name, product, tmux        string
+		seed, replace, json, offer bool
+	}
+	for _, test := range []offerCase{
+		{name: "fresh Ops", product: "ops", tmux: "private", offer: true},
+		{name: "empty TMUX", product: "ops", tmux: "empty", offer: true},
+		{name: "TMUX absent", product: "ops"},
+		{name: "non-Ops", product: "digest", tmux: "private"},
+		{name: "unchanged replay", product: "ops", tmux: "private", seed: true},
+		{name: "changed replacement", product: "ops", tmux: "private", seed: true, replace: true},
+		{name: "JSON omits offer", product: "ops", tmux: "private", json: true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			var goOutput string
+			for _, implementation := range []struct{ name, path string }{{"Go", binary.path}, {"Rust", native}} {
+				t.Run(implementation.name, func(t *testing.T) {
+					if implementation.name == "Rust" && (native == "" || !flavor.NativeCompatible) {
+						t.Skip("merged native oracle not configured")
+					}
+					world, err := filepath.EvalSymlinks(t.TempDir())
+					if err != nil {
+						t.Fatal(err)
+					}
+					must := func(err error) {
+						t.Helper()
+						if err != nil {
+							t.Fatal(err)
+						}
+					}
+					env := installProviderFixture(t, world)
+					env["TMT_GO_HOME"] = filepath.Join(world, "go-state")
+					env["HTTP_PROXY"], env["HTTPS_PROXY"] = "http://127.0.0.1:1", "http://127.0.0.1:1"
+					marker := filepath.Join(world, "unexpected-exec")
+					env["TMT_OFFER_UNEXPECTED_EXEC"] = marker
+					stub := "#!/bin/sh\nprintf '%s\\n' \"$0\" >> \"$TMT_OFFER_UNEXPECTED_EXEC\"\nexit 98\n"
+					for _, name := range []string{"tmux", "brew", "apt", "apt-get", "port", "dnf", "yum", "pacman", "pkg", "sudo", "tmt", "tmt-go", "tmt-ops"} {
+						must(os.WriteFile(filepath.Join(env["PATH"], name), []byte(stub), 0700))
+					}
+					socket := filepath.Join(world, "no-server.sock")
+					host, err := invoke.IsTmuxTestHostSocket(os.Getenv(invoke.TmuxGuardEnv), socket)
+					must(err)
+					if host || socket == tmuxtest.HostDefaultSocket() {
+						t.Fatal("offer sentinel points to host tmux")
+					}
+					prefix := env["PREFIX"]
+					archiveFor := func(version string) []string {
+						t.Helper()
+						name := "tmt-" + test.product + "-" + target + ".tar.gz"
+						manifest, archive := privateExtensionArchive(t, test.product, name, target, version, "",
+							map[string]string{"skills/offer-fixture/SKILL.md": "private bundled skill\n", "tmt-" + test.product: stub})
+						dir := filepath.Join(world, "input-"+version)
+						must(os.Mkdir(dir, 0700))
+						archivePath, manifestPath := filepath.Join(dir, name), filepath.Join(dir, "dist-manifest.json")
+						must(os.WriteFile(archivePath, archive, 0600))
+						must(os.WriteFile(manifestPath, manifest, 0600))
+						return []string{"extension", "install", test.product, "--yes", "--channel", "stable",
+							"--prefix", prefix, "--archive", archivePath, "--manifest", manifestPath}
+					}
+					base := archiveFor("1.2.3")
+					args, version := base, "1.2.3"
+					if test.replace {
+						version = "1.2.4"
+						args = archiveFor(version)
+					}
+					snapshotOutsidePrefix := func() map[string]installFixtureEntry {
+						t.Helper()
+						state := snapshotInstallFixture(t, world)
+						for path := range state {
+							if path == prefix || strings.HasPrefix(path, prefix+string(os.PathSeparator)) {
+								delete(state, path)
+							}
+						}
+						return state
+					}
+					protected := snapshotOutsidePrefix()
+					run := func(args []string, tmuxEnv string) string {
+						t.Helper()
+						var entries []string
+						for k, v := range env {
+							entries = append(entries, k+"="+v)
+						}
+						switch tmuxEnv {
+						case "private":
+							entries = append(entries, "TMUX="+socket+",987654,0")
+						case "empty":
+							entries = append(entries, "TMUX=")
+						}
+						out, err := clitest.RunSpec(t.Context(), ports.ProcessSpec{
+							Path: implementation.path, Args: args, Env: entries, Dir: world, Timeout: 8 * time.Second, MaxOut: 16 << 10,
+						})
+						must(err)
+						if out.Truncated || out.ExitCode != 0 || len(out.Stderr) != 0 {
+							t.Fatalf("local offer fixture = %d %q %q", out.ExitCode, out.Stdout, out.Stderr)
+						}
+						if _, err := os.Lstat(marker); !os.IsNotExist(err) {
+							t.Fatalf("offer executed a fake child or wrote its marker: %v", err)
+						}
+						if _, err := os.Lstat(socket); !os.IsNotExist(err) {
+							t.Fatalf("offer created a socket: %v", err)
+						}
+						if !maps.Equal(protected, snapshotOutsidePrefix()) {
+							t.Fatal("offer changed state outside the private installation")
+						}
+						return strings.ReplaceAll(string(out.Stdout), prefix, "/fixture/prefix")
+					}
+					command := flavor.Binary
+					if implementation.name == "Rust" {
+						command = "tmt"
+					}
+					hint := "Publish its agent skills with: " + command + " extension install " + test.product + " --skills --yes\n"
+					if test.seed {
+						run(base, "")
+					}
+					if test.json {
+						args = append(args, "--json")
+					}
+					out := run(args, test.tmux)
+					if test.json {
+						if strings.Contains(out, "hotkeys") || !strings.Contains(out, strings.TrimSpace(hint)) {
+							t.Fatalf("offer entered JSON or skill guidance was lost: %q", out)
+						}
+					} else {
+						want := fmt.Sprintf("✓ Installed %s %s at /fixture/prefix/bin/tmt-%s\n", test.product, version, test.product)
+						if test.seed && !test.replace {
+							want = fmt.Sprintf("%s %s is already installed.\n", test.product, version)
+						}
+						if test.offer {
+							want += "On tmux, Ops can add prefix keys: S opens the board, B opens it beside your pane, G goes back to it after a jump. See what would be written: " + command + " ops hotkeys install --print\n"
+						}
+						if out != want+hint {
+							t.Fatalf("human offer = %q, want %q", out, want+hint)
+						}
+					}
+					if implementation.name == "Go" {
+						goOutput = out
+					} else if out != goOutput {
+						t.Fatalf("Go offer %q differs from Rust %q", goOutput, out)
+					}
+				})
+			}
 		})
 	}
 }
