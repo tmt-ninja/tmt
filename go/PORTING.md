@@ -2023,18 +2023,13 @@ remove or keep (lead final gap review).
   every after-end start, and TestPrivateEmbeddedCodexSessionEndThenResume
   now pins those rows, with activity and Digest asserted on the running
   first thread (fake stages `<stage>@1`). Next: port external launch.
-  Isolation-era difference (revisit when home/ moves to the native root at
-  the trial): Go overlays the data root and `TMT_EXECUTABLE` onto every
-  managed provider (cli/hook_launch.go:104, Codex channel
-  run_foreground.go:117). Native sets `TMT_EXECUTABLE` only for extensions
-  (extension_command.rs:71, extension_hooks.rs:302) and its hooks select
-  their core from what they inherit (core_executable.rs:40-44). The data
-  root overlay keeps an isolated member's hooks on TMT_GO_HOME. Hook
-  re-entry does not need `TMT_EXECUTABLE`: registrations name the absolute
-  launcher, and no Go hook path reads it (invoke.InvokingTMT has no caller;
-  the Codex channel supervisor gets its own overlay, codex_supervisor.go:114).
-  Only the private provider fakes read it, so dropping it would mean the
-  tests pass it explicitly.
+  Like native, a managed provider inherits the core selector instead of
+  receiving `TMT_EXECUTABLE` (native sets it only for extensions,
+  extension_command.rs:71); hook registrations name the launcher, and
+  private fakes get it from their test env. Isolation-era difference
+  (revisit when home/ moves to the native root at the trial): Go still
+  overlays the data root (cli/hook_launch.go, Codex channel
+  run_foreground.go) so an isolated member's hooks stay on TMT_GO_HOME.
 - [x] Shared retained thread previews in live request frames. The output fixture ports `request_frame.rs::the_thread_line_is_one_display_normalized_bounded_line` and verifies the frame preserves the exact child bytes after the one-line prefix.
 - [ ] `CLI-26` Support bare provider launches, automatic names and remembered or configured launch selection.
   Handoff. Explicit managed command launch is wired. Port native bare driver, auto-name and remembered/configured command selection before binding.

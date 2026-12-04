@@ -101,7 +101,10 @@ func (c hookLaunchCoordinator) prepare(ctx context.Context, root home.Root, bind
 			env = append(env, entry)
 		}
 	}
-	overlay := []string{home.EnvHome + "=" + root.Dir, "TMT_EXECUTABLE=" + executable}
+	// Like native, the provider inherits the invoking environment's core
+	// selector instead of receiving one; its hooks name the launcher
+	// explicitly. The data root keeps an isolated member's hooks on it.
+	overlay := []string{home.EnvHome + "=" + root.Dir}
 	var hooksInstalled bool
 	switch provider {
 	case core.DriverClaude:

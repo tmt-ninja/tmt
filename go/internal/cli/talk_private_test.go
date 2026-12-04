@@ -63,7 +63,8 @@ IFS= read -r ignored || exit
 "$1" run --save Worker "$2"
 printf '%s\n' "$?" > "$4"
 IFS= read -r ignored`, "fixture", binary, fake, exitFile, secondExit},
-			Env: clitest.RequireEnvironment(t, append(tmuxtest.GuardEnv(), "HOME="+privateHome, flavor.EnvHome+"="+rootDir, "PATH="+clitest.ToolPath)),
+			Env: clitest.RequireEnvironment(t, append(tmuxtest.GuardEnv(), "HOME="+privateHome, flavor.EnvHome+"="+rootDir, "PATH="+clitest.ToolPath,
+				"TMT_EXECUTABLE="+binary)),
 		},
 	})
 	if err != nil {
@@ -264,7 +265,8 @@ IFS= read -r ignored`, "fixture", binary, fake, exitFile, secondExit},
 			Args: []string{"-c", `/bin/stty -echo || exit
 "$1" run --save Owned "$2"
 IFS= read -r ignored`, "fixture", binary, fake},
-			Env: clitest.RequireEnvironment(t, append(tmuxtest.GuardEnv(), "HOME="+privateHome, flavor.EnvHome+"="+rootDir, "PATH="+clitest.ToolPath)),
+			Env: clitest.RequireEnvironment(t, append(tmuxtest.GuardEnv(), "HOME="+privateHome, flavor.EnvHome+"="+rootDir, "PATH="+clitest.ToolPath,
+				"TMT_EXECUTABLE="+binary)),
 		},
 	}, owned)
 	if err != nil {

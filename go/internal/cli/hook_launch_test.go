@@ -118,7 +118,9 @@ func TestPrepareHookLaunchScopesHooksAndRecordsIntentBeforeSpawn(t *testing.T) {
 				}
 				return
 			}
-			if err != nil || intent == nil || command.Path != input.Path || !slices.Contains(command.Env, "TMT_EXECUTABLE="+executable) ||
+			if err != nil || intent == nil || command.Path != input.Path ||
+				// Like native, the provider keeps the inherited core selector.
+				!slices.Contains(command.Env, "TMT_EXECUTABLE=/old/tmt") || slices.Contains(command.Env, "TMT_EXECUTABLE="+executable) ||
 				!slices.Contains(command.Env, home.EnvHome+"="+root.Dir) || !slices.Contains(input.Env, hookLaunchEnv+"=old") {
 				t.Fatalf("prepared command path %q, intent %+v, error %v", command.Path, intent, err)
 			}

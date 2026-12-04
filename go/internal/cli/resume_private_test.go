@@ -138,7 +138,8 @@ done
 "$1" resume -- "$2" 2>"$4"
 printf '%s\n' "$?" > "$3"
 IFS= read -r ignored`, "fixture", binary, string(identity), statusPath, diagnostics, fakeBin, world},
-			Env: clitest.RequireEnvironment(t, append(tmuxtest.GuardEnv(), "HOME="+world, home.EnvHome+"="+root.Dir, "PATH="+fakeBin+":/usr/bin:/bin"))}})
+			Env: clitest.RequireEnvironment(t, append(tmuxtest.GuardEnv(), "HOME="+world, home.EnvHome+"="+root.Dir, "PATH="+fakeBin+":/usr/bin:/bin",
+				"TMT_EXECUTABLE="+binary))}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -446,7 +447,7 @@ func checkPriorBindingCase(t *testing.T, ctx context.Context, executable, bin, a
 	statusPath, argvPath := filepath.Join(world, "status"), filepath.Join(world, "argv")
 	path := bin + ":" + clitest.ToolPath
 	env := append(tmuxtest.GuardEnv(), "HOME="+world, flavor.EnvHome+"="+root.Dir,
-		"CODEX_HOME="+filepath.Join(world, "codex-home"), "TMT_GO_RESUME_ARGV="+argvPath)
+		"CODEX_HOME="+filepath.Join(world, "codex-home"), "TMT_GO_RESUME_ARGV="+argvPath, "TMT_EXECUTABLE="+executable)
 	var marked ports.PaneRef
 	var otherMark string
 	var initialTargetPID uint64
