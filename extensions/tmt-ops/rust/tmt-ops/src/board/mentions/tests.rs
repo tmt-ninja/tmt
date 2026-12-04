@@ -917,6 +917,10 @@ fn keyboard_walk_the_terminal_picker_stops_at_both_ends_and_esc_keeps_the_query(
         for shown in ["docs > Build", "docs > Terminal 2", "busy cargo"] {
             assert!(screen.contains(shown), "{width}: {shown} in {screen}");
         }
+        assert!(
+            !screen.contains("tmt/docs >"),
+            "{width}: a terminal is no tmt/ name"
+        );
         key(&mut app, KeyCode::Esc);
         assert!(!app.mentions.completion.open());
         assert_eq!(app.input.as_ref().unwrap().text.as_str(), "@docs");
@@ -974,7 +978,7 @@ pub(in crate::board) fn terminal_scene(
         app.view.as_mut().unwrap().replies = vec![serde_json::json!({
             "recipientId": MEMBER, "requestId": "terminal-mention",
             "response": format!(
-                "Build output is in tmt/terminal/{BUILD}; the old shell tmt/terminal/term_{} ended.",
+                "Build output is in tmt/terminal/{BUILD}; tmt/terminal/term_{} was the old shell.",
                 "ab".repeat(16)
             ),
         })];

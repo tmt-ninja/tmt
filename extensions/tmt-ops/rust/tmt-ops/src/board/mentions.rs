@@ -558,10 +558,15 @@ pub(super) fn render(frame: &mut Frame, app: &App) {
                     style.patch(look.role(Role::Muted)),
                 ));
             } else {
-                spans.push(Span::styled(
-                    if app.mentions.hash { "#" } else { TRIGGER },
-                    style,
-                ));
+                // A terminal is not a tmt/ name: its row keeps the column without the prefix.
+                let prefix = if app.mentions.hash {
+                    "#"
+                } else if candidate.id.starts_with(TERMINAL_ID) {
+                    "    "
+                } else {
+                    TRIGGER
+                };
+                spans.push(Span::styled(prefix, style));
                 let mut at = 0;
                 for matched in completion.matched_ranges(start + usize::from(row)) {
                     spans.push(Span::styled(&candidate.label[at..matched.start], style));
