@@ -366,14 +366,33 @@ func clapSubcommandNames(chain []*commandSpec) []string {
 	return names
 }
 
-// unrecognizedSubcommand is clap's InvalidSubcommand for a nested command:
-// similar subcommands as a tip, and the command's help usage.
+// unrecognizedSubcommand is clap's InvalidSubcommand: similar public
+// subcommands as a tip, and the command's help usage.
 func (s *argumentScan) unrecognizedSubcommand(chain []*commandSpec, token string) {
 	if s.problem != "" {
 		return
 	}
 	message := "error: unrecognized subcommand '" + token + "'"
-	switch candidates := clapSimilar(token, clapSubcommandNames(chain)); len(candidates) {
+	// Native diagnostics.rs parser_error_context: clap suggests among every
+	// subcommand, hidden ones included, then the hidden ones are dropped;
+	// when nothing public remains, the error points at help instead.
+	visible := clapSubcommandNames(chain)
+	names := slices.Clone(visible)
+	for _, child := range chain[len(chain)-1].children {
+		if !slices.Contains(visible, child.name) {
+			names = append(names, child.name)
+		}
+	}
+	similar := clapSimilar(token, names)
+	candidates := slices.DeleteFunc(slices.Clone(similar), func(name string) bool { return !slices.Contains(visible, name) })
+	if len(similar) != 0 && len(candidates) == 0 {
+		if len(chain) == 1 {
+			s.problemHint = "Run " + flavor.Binary + " help to see the commands and options."
+		} else {
+			s.problemHint = "Run " + flavor.Binary + " help " + strings.Join(chainNames(chain), " ") + " to see its options."
+		}
+	}
+	switch len(candidates) {
 	case 0:
 	case 1:
 		message += "\n\n  tip: a similar subcommand exists: '" + candidates[0] + "'"
