@@ -270,7 +270,7 @@ func TestAgyIndependentPTYStartupFencesIncarnation(t *testing.T) {
 	observe(replacement, false)
 	writeBindingTest(t, store, func(tx ports.StoreTx) error {
 		got, err := tx.Bindings().RecordAgyStartRefusal(ports.AgyStartRefusalObservation{
-			Target: initial, Reason: ports.AgyStartPaneProcess, Session: event.Session, ObservedAtMs: 11_000,
+			Target: initial, Reason: ports.StartRefusalPaneProcess, Session: event.Session, ObservedAtMs: 11_000,
 		})
 		requireBindingChange(t, got, err, false)
 		return nil
@@ -1269,15 +1269,15 @@ func TestAgyStartRefusalFencesDiagnosticAndNativeHousekeeping(t *testing.T) {
 	parallelStorageFixture(t)
 	for _, tc := range []struct {
 		name, state, drift string
-		reason             ports.AgyStartRefusalReason
+		reason             ports.StartRefusalReason
 		written, rollback  bool
 	}{
-		{name: "running changes only diagnostic", state: "running", reason: ports.AgyStartPreviousLive, written: true},
-		{name: "non-running closes capture and continuation", state: "unknown", reason: ports.AgyStartPreviousUnknown, written: true},
-		{name: "capture failure rolls back everything", state: "unknown", reason: ports.AgyStartPaneProcess, rollback: true},
-		{name: "binding drift", state: "running", reason: ports.AgyStartPreviousLive, drift: "UPDATE bindings SET pane_incarnation='replacement'"},
-		{name: "current preferences drift", state: "running", reason: ports.AgyStartPreviousLive, drift: "UPDATE identity_session_preferences SET channel=1"},
-		{name: "retained preferences drift", state: "running", reason: ports.AgyStartPreviousLive,
+		{name: "running changes only diagnostic", state: "running", reason: ports.StartRefusalPreviousLive, written: true},
+		{name: "non-running closes capture and continuation", state: "unknown", reason: ports.StartRefusalPreviousUnknown, written: true},
+		{name: "capture failure rolls back everything", state: "unknown", reason: ports.StartRefusalPaneProcess, rollback: true},
+		{name: "binding drift", state: "running", reason: ports.StartRefusalPreviousLive, drift: "UPDATE bindings SET pane_incarnation='replacement'"},
+		{name: "current preferences drift", state: "running", reason: ports.StartRefusalPreviousLive, drift: "UPDATE identity_session_preferences SET channel=1"},
+		{name: "retained preferences drift", state: "running", reason: ports.StartRefusalPreviousLive,
 			drift: `INSERT INTO identity_resume_records(identity_id,harness,runtime_mode,provider_session_id)
 				SELECT identity_id,'codex','embedded','retained' FROM bindings`},
 		{name: "invalid reason", state: "running", reason: "invalid"},

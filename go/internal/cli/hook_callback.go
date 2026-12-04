@@ -240,7 +240,6 @@ func (app application) dispatchHook(ctx context.Context, root home.Root, inv inv
 		}
 		return hookReport{context: context}
 	}
-	// NOT PORTED (CLI-34 A, second commit): SessionStart clear, compact and fork.
 	if !ok || inv.has("activity-only") || !prompt && !ending && !claude.IsStartupHook(body) {
 		return hookReport{}
 	}
@@ -285,7 +284,9 @@ func (app application) dispatchHook(ctx context.Context, root home.Root, inv inv
 			app.refreshHookPaneBadge(ctx, root, capture.Binding)
 			noteHookWorkspace(ctx, capture.Binding.Server)
 		}
-	} else if committed, err := claude.AdmitStartup(ctx, body, capture, observer, store); err == nil && committed {
+	} else if committed, err := claude.AdmitStartup(ctx, body, capture, observer, store); err != nil {
+		return app.hookFailed("claude", body, false)
+	} else if committed {
 		noteHookWorkspace(ctx, capture.Binding.Server)
 		context, available := hookStartContext(ctx, root, capture.Binding, claude.StartupSession(body), capture.Probe, false)
 		app.refreshHookPaneBadge(ctx, root, capture.Binding)

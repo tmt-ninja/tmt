@@ -129,8 +129,9 @@ func decodeStartup(input []byte) startup {
 		transition = core.LaunchTransitionCompacted
 	case "clear":
 		transition = core.LaunchTransitionCleared
+	case "fork":
+		transition = core.LaunchTransitionForked
 	default:
-		// NOT PORTED (CLI-34 A step 3): fork starts.
 		return startup{}
 	}
 	// Native decode_hook: only a startup or resume start is startup-ready.

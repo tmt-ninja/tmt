@@ -853,6 +853,13 @@ func TestLateClaudeStartupConfirmsExactPendingResume(t *testing.T) {
 			ProviderSession: "another-session", Transition: core.LaunchTransitionResumed, ObservedAtMs: 2650}
 		ok, err := repo.ObserveLaunchActivity(observation)
 		requireBindingChange(t, ok, err, false)
+		// The refused start recorded admission_refused on the binding, so the
+		// next hook captures it afresh.
+		refused, err := repo.FindByIdentity(binding.IdentityID)
+		if err != nil || refused == nil || refused.Session.StartRefusal == nil {
+			t.Fatalf("refused start = %+v, %v", refused, err)
+		}
+		observation.Expected = *refused
 		observation.ProviderSession = savedResumeSession
 		ok, err = repo.ObserveLaunchActivity(observation)
 		requireBindingChange(t, ok, err, true)

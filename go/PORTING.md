@@ -2842,21 +2842,33 @@ remove or keep (lead final gap review).
   the driver state's activity and consumption (after_compaction then
   after_launch_start, compactedLaunchDocument shared with Codex's
   compaction), a sessionless launch is named by it (name_launch through
-  adoptLateLaunchSession), and anything else admits nothing. Step 2,
-  SessionStart clear and resume of the same launch-owned process
-  (observeClaudeSwitch, same owner): the same conversation takes core
-  Transition; a clear to another conversation of the running key is held
-  (HoldSwitch: unknown, key kept, capture batches closed) until its end;
-  after the matching clear or resume end the key is renamed to the next
-  conversation; each remembers the session and associates the preset like
-  the other starts; a clear never names an unnamed launch. Open question
-  (hosted native probe needed): native propose would also hold a resume to
-  another conversation of the running key, but the hosted pair
+  adoptLateLaunchSession), and anything else admits nothing. Steps 2-3
+  follow native observe_bound_lifecycle_event_with for these launch-owned
+  hooks. Unless the binding runs this launch's exact process
+  (running, same owner and process), native Learning::defer
+  (session_learning.rs 637-755; TMT_LAUNCH_OBSERVATION makes every tmt-run
+  Claude hook a learner, and Claude host evidence is always Independent)
+  only stages the start: an intent row takes it, the same pending start is
+  success, another pending start settles the row as a storage conflict, and
+  everything else (row admitted, settled, expired or missing) is Err with no
+  refusal (stageLaunchActivity). For the running exact process
+  ClaudeObservation::propose decides (observeClaudeSwitch, observeClaudeFork,
+  observeCompacted): a clear or resume of the same conversation is a plain
+  transition, a clear to another conversation is held (HoldSwitch: unknown,
+  key kept, capture batches closed), a fork names an unnamed launch (core
+  Admit, owner kept, usage from context tokens), and a committed start clears
+  any recorded refusal. A start propose refuses records admission_refused
+  through the one start-refusal writer (recordStartRefusal, shared with Agy;
+  provider_hook_command.rs 1750-1765), and every uncommitted start is the
+  hook's Err (claude.ErrLifecycleRefused). Native propose would also hold a
+  resume to another conversation of the running key, but the hosted pair
   TestClaudeResumeStartupForAnotherSessionMatchesNative records native
-  refusing that keyed foreign start, so Go keeps refusing it. Still open:
-  SessionStart fork and after-end admission (step 3), and start refusals
-  stay silent in Go where native records AdmissionRefused and fails the
-  hook. Follow-up for one owner (go-2's area):
+  refusing that keyed foreign start, so Go refuses it (native's reason is not
+  yet located). Candidate upstream issue (lead raises it with Core; pinned
+  by TestClaudeClearInRunMatchesNative): /clear in a tmt run Claude fails
+  the hook (defer Err): the end commits (unknown, cleared), the next start is
+  deferred against the admitted launch row and fails, so the binding never
+  learns the new conversation. Follow-up for one owner (go-2's area):
   storage/codex_hook.go implements the same session rules inline in SQL
   (TestCodexHookEmbeddedTransitions*); it should move onto the core
   Transition/HoldSwitch functions.

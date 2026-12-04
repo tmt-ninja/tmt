@@ -68,3 +68,36 @@ func (s BindingSessionState) HoldSwitch(runtime ProcessIncarnation, session *str
 	out.LastTransition = &last
 	return out, true
 }
+
+// Admit is native BindingSessionState::admit for a live process: a started,
+// resumed or forked conversation (or a clear right after a recorded end of
+// the same process) becomes the running key. The same process keeps its
+// launch owner; an ended runtime, or another conversation of a named key
+// without that turnover, refuses.
+func (s BindingSessionState) Admit(runtime ProcessIncarnation, session *string, transition LaunchTransition,
+) (BindingSessionState, bool) {
+	same := s.Runtime != nil && *s.Runtime == runtime
+	turnover := same && s.RuntimeState == "unknown" && s.lastIs(LaunchTransitionEnded)
+	switch {
+	case transition == LaunchTransitionStarted || transition == LaunchTransitionResumed || transition == LaunchTransitionForked:
+	case turnover && transition == LaunchTransitionCleared:
+	default:
+		return BindingSessionState{}, false
+	}
+	if same && (s.RuntimeState == "ended" ||
+		s.ProviderSessionID != nil && (session == nil || *s.ProviderSessionID != *session) && !turnover) {
+		return BindingSessionState{}, false
+	}
+	value := runtime
+	last := string(transition)
+	out := BindingSessionState{RuntimeState: "running", LastTransition: &last, Runtime: &value}
+	if session != nil {
+		named := *session
+		out.ProviderSessionID = &named
+	}
+	if same && s.LaunchOwner != nil {
+		owner := *s.LaunchOwner
+		out.LaunchOwner = &owner
+	}
+	return out, true
+}

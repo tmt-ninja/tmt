@@ -155,7 +155,7 @@ func (app application) runAgyHook(ctx context.Context, root home.Root, body []by
 		*pane.Incarnation != *binding.PaneIncarnation {
 		return hookReport{}
 	}
-	refuse := func(session string, reason ports.AgyStartRefusalReason) output.Report {
+	refuse := func(session string, reason ports.StartRefusalReason) output.Report {
 		recordAgyStartRefusal(ctx, store, *target, session, reason)
 		return app.hookFailed("agy", body, false)
 	}
@@ -183,7 +183,7 @@ func (app application) runAgyHook(ctx context.Context, root home.Root, body []by
 	proved, err := observer.MainInPane(ctx, callerPID, int(binding.PanePID), "agy")
 	if err != nil || !proved.Valid() {
 		if independentStart && binding.Session.PlainProgram == nil && (!independentPTY || binding.Session.Runtime == nil) {
-			return refuse(startup.Session, ports.AgyStartProcessUnverified)
+			return refuse(startup.Session, ports.StartRefusalProcessUnverified)
 		}
 		if launch == nil && isPrompt {
 			return app.hookFailed("agy", body, false)
@@ -320,7 +320,7 @@ func (app application) runAgyHook(ctx context.Context, root home.Root, body []by
 	evidence := ports.RuntimeIncumbentUnproved
 	if owner == nil {
 		var attempt bool
-		var reason ports.AgyStartRefusalReason
+		var reason ports.StartRefusalReason
 		attempt, evidence, reason = classifyAgyStart(ctx, store, observer, *target, incarnation, startup.Session, false)
 		if reason.Valid() {
 			return refuse(startup.Session, reason)
@@ -672,7 +672,7 @@ func commitAgyHookContinuation(ctx context.Context, store ports.Store, target po
 // lifecycle paths. A failed or out-of-scope attempt is not a native refusal.
 func classifyAgyStart(ctx context.Context, store ports.Store, observer runtime.Observer, target ports.AgyHookTarget,
 	candidate core.ProcessIncarnation, session string, firstPrompt bool,
-) (attempt bool, evidence ports.RuntimeIncumbentEvidence, reason ports.AgyStartRefusalReason) {
+) (attempt bool, evidence ports.RuntimeIncumbentEvidence, reason ports.StartRefusalReason) {
 	binding := target.Binding
 	old := binding.Session
 	plain := old.PlainProgram != nil
@@ -702,7 +702,7 @@ func classifyAgyStart(ctx context.Context, store ports.Store, observer runtime.O
 	if plainExecPrompt {
 		// Native tries the Resumed lifecycle fallback for the remembered
 		// first prompt, but the plain runtime has no owner to name a session.
-		return false, evidence, ports.AgyStartAdmissionRefused
+		return false, evidence, ports.StartRefusalAdmissionRefused
 	}
 	sameProcess := old.Runtime != nil && *old.Runtime == candidate
 	if firstPrompt && sameProcess && old.RuntimeState == "running" &&
@@ -729,7 +729,7 @@ func classifyAgyStart(ctx context.Context, store ports.Store, observer runtime.O
 		recorded = &remembered.Driver
 	}
 	if !plain && recorded != nil && *recorded != core.DriverAgy {
-		return false, evidence, ports.AgyStartDriverMismatch
+		return false, evidence, ports.StartRefusalDriverMismatch
 	}
 	samePTYStart := binding.Server.Host == "pty" && sameProcess && !firstPrompt && !samePlain
 	if samePTYStart && (old.LaunchOwner != nil || old.ProviderSessionID == nil || remembered == nil ||
@@ -739,11 +739,11 @@ func classifyAgyStart(ctx context.Context, store ports.Store, observer runtime.O
 	// Native refused_start reaches the pane-process check only for a new
 	// runtime. Here the admitted same-process exception is scoped to PTY.
 	if candidate.PID == binding.PanePID && !samePlain && !samePTYStart && (!firstPrompt || !sameProcess) {
-		return false, evidence, ports.AgyStartPaneProcess
+		return false, evidence, ports.StartRefusalPaneProcess
 	}
 	if sameProcess {
 		if old.RuntimeState == "ended" {
-			return false, evidence, ports.AgyStartAdmissionRefused
+			return false, evidence, ports.StartRefusalAdmissionRefused
 		}
 		if samePlain {
 			return true, evidence, ""
@@ -758,27 +758,27 @@ func classifyAgyStart(ctx context.Context, store ports.Store, observer runtime.O
 		turnover := unknown && old.LastTransition != nil && (*old.LastTransition == "ended" ||
 			firstPrompt && *old.LastTransition == "resumed")
 		if *old.ProviderSessionID != session && !turnover {
-			return false, evidence, ports.AgyStartAdmissionRefused
+			return false, evidence, ports.StartRefusalAdmissionRefused
 		}
 		return true, evidence, ""
 	}
 	ended := old.LastTransition != nil && *old.LastTransition == "ended"
 	if !plain && old.Runtime != nil {
 		if evidence == ports.RuntimeIncumbentUnproved {
-			return false, evidence, ports.AgyStartPreviousUnknown
+			return false, evidence, ports.StartRefusalPreviousUnknown
 		}
 		if evidence == ports.RuntimeIncumbentAlive && !ended && old.RuntimeState != "ended" {
-			return false, evidence, ports.AgyStartPreviousLive
+			return false, evidence, ports.StartRefusalPreviousLive
 		}
 	}
 	// Native rechecks the movable candidate after inspecting the incumbent.
 	current, err := observer.MainInPane(ctx, int(candidate.PID), int(binding.PanePID), "agy")
 	if err != nil || (core.ProcessIncarnation{PID: uint64(current.PID), StartIdentity: current.Start}) != candidate {
-		return false, evidence, ports.AgyStartProcessUnverified
+		return false, evidence, ports.StartRefusalProcessUnverified
 	}
 	if old.Runtime != nil && (evidence == ports.RuntimeIncumbentUnproved ||
 		evidence == ports.RuntimeIncumbentAlive && !ended) {
-		return false, evidence, ports.AgyStartAdmissionRefused
+		return false, evidence, ports.StartRefusalAdmissionRefused
 	}
 	if remembered != nil && remembered.Driver == core.DriverAgy && remembered.Mode != "default" {
 		return
@@ -786,7 +786,7 @@ func classifyAgyStart(ctx context.Context, store ports.Store, observer runtime.O
 	return true, evidence, ""
 }
 
-func recordAgyStartRefusal(ctx context.Context, store ports.Store, target ports.AgyHookTarget, session string, reason ports.AgyStartRefusalReason) {
+func recordAgyStartRefusal(ctx context.Context, store ports.Store, target ports.AgyHookTarget, session string, reason ports.StartRefusalReason) {
 	_ = hookCommit(ctx, store, func(tx ports.StoreTx) error {
 		_, err := tx.Bindings().RecordAgyStartRefusal(ports.AgyStartRefusalObservation{
 			Target: target, Session: session, Reason: reason, ObservedAtMs: hookNowMs(),
