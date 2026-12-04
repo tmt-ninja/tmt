@@ -245,7 +245,8 @@ func isLegacyBindingMarker(document map[string]json.RawMessage) bool {
 func (c Client) writeBindingDocument(ctx context.Context, binding core.Binding, raw string, document map[string]json.RawMessage) (bool, error) {
 	pane := ports.PaneRef{Server: binding.Server.Socket, PaneID: binding.PaneID}
 	option := "-p -t " + pane.PaneID + " " + AgentOption
-	command := "set-option -u " + option
+	// Native tmux/binding.rs:183-190 words the two branches exactly so.
+	command := "set-option -pu -t " + pane.PaneID + " " + AgentOption
 	if document != nil {
 		encoded, err := json.Marshal(document)
 		if err != nil {
