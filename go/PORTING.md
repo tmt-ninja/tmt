@@ -3101,8 +3101,10 @@ remove or keep (lead final gap review).
   (native setup::removal: the recorded and each hook driver's settings file,
   remove/forget/keep, a hooks-only file deleted, the Claude allowance mod,
   the record entry and setup's lock, with settings backups listed as kept
-  and setup-record.json and its lock removed afterwards), the prefix's
-  commands and files, the --purge data, TMT's Pi extension (a marked
+  and setup-record.json and its lock removed afterwards), every official
+  extension's exact command link and real lib/tmt-<name> directory in the
+  selected prefix (native Product::ALL order, CLI last), the prefix's own
+  CLI commands and files, the --purge data, TMT's Pi extension (a marked
   directory, rechecked after it is set aside; anything else at its path is
   kept), the managed Herdr back key block (every other byte kept), and
   (native skill_installation::uninstall) the installed skill links proven
@@ -3112,12 +3114,11 @@ remove or keep (lead final gap review).
   human and JSON form (`TestUninstallInstalledGuidanceMatchesNative`:
   without --yes, --yes, its repeat, --purge --yes). Its first world has
   Claude and Codex setup, TMT's Pi extension, the Herdr back key and an
-  extension (installed from a local archive) that owns a skill; its purge
-  world has the keeps: an edited Codex hook, an unparsable Agy file, a
-  recorded hook for an unknown driver and a foreign Pi extension. A guard
-  refuses any HOME, XDG, data, provider, settings or prefix path outside the
-  test's world. Open: removing an extension's own product files from the
-  prefix is outside this pair (its prefix is separate).
+  extension, installed from a local archive into the uninstall prefix, that
+  owns a skill; its purge world has the keeps: an edited Codex hook, an
+  unparsable Agy file, a recorded hook for an unknown driver and a foreign
+  Pi extension. A guard refuses any HOME, XDG, data, provider, settings or
+  prefix path outside the test's world.
 - [x] `CLI-40` Official extension receipt inventory and release checking.
   Local `extension ls` and `--prefix` reuse the verified receipt reader.
   Native `extension_install_command/setup.rs::inventory` and `list_upgrade.rs::listing`

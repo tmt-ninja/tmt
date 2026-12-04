@@ -73,17 +73,18 @@ func uninstallWorldGuard(t *testing.T, world, realHome string, env map[string]st
 
 // TestUninstallInstalledGuidanceMatchesNative pairs uninstall where there
 // is something to remove. Each runtime's world is seeded by its own
-// "install all" and one identity, and --prefix names an absent private
-// prefix so no executable is touched. Rows, in human and in JSON form:
-// uninstall without --yes, uninstall --yes, its repeat, and in a new world
-// uninstall --purge --yes. Every row compares the status, stdout, stderr
-// and the world tree after it (the data directories by existence). Only
-// the world root and the binary name are masked. The world guard runs
-// before any row, the real-home stat guard after each arm. The seed
-// sets up Claude and Codex hooks in both worlds. The first world adds TMT's
-// Pi extension, the Herdr back key and an extension that owns a skill. The
-// purge world adds the keeps: an edited Codex hook, an unparsable Agy file,
-// a recorded hook for an unknown driver and a foreign Pi extension.
+// "install all" and one identity, and --prefix names a private prefix
+// that holds only the test's own extension install, never the CLI. Rows,
+// in human and in JSON form: uninstall without --yes, uninstall --yes,
+// its repeat, and in a new world uninstall --purge --yes. Every row
+// compares the status, stdout, stderr and the world tree after it (the
+// data directories by existence). Only the world root and the binary name
+// are masked. The world guard runs before any row, the real-home stat
+// guard after each arm. The seed sets up Claude and Codex hooks in both
+// worlds. The first world adds TMT's Pi extension, the Herdr back key and
+// an extension (installed into the uninstall prefix) that owns a skill.
+// The purge world adds the keeps: an edited Codex hook, an unparsable Agy
+// file, a recorded hook for an unknown driver and a foreign Pi extension.
 func TestUninstallInstalledGuidanceMatchesNative(t *testing.T) {
 	if !flavor.NativeCompatible {
 		t.Skip("shared installation targets require merged nativecompat")
@@ -118,7 +119,9 @@ func TestUninstallInstalledGuidanceMatchesNative(t *testing.T) {
 			// tmt, and publish extension skills only from a store in HOME.
 			env["TMT_HOME"] = filepath.Join(env["HOME"], "state", "tmt")
 			env["TMT_GO_HOME"] = filepath.Join(env["HOME"], "state-go", "tmt")
-			prefix := filepath.Join(root, "absent-prefix")
+			// The uninstall prefix holds only an extension the test installs
+			// into it; the CLI itself is never installed there.
+			prefix := filepath.Join(root, "prefix-under-test")
 			// Herdr's config check is a fixture that accepts any existing file.
 			env["HERDR_CONFIG_PATH"] = filepath.Join(root, "herdr.toml")
 			if err := os.WriteFile(env["HERDR_CONFIG_PATH"], []byte("[ui]\ntheme = \"dark\"\n"), 0600); err != nil {
@@ -168,7 +171,7 @@ func TestUninstallInstalledGuidanceMatchesNative(t *testing.T) {
 					}
 				}
 				seeds = append(seeds, []string{"install", "pi", "--extension", "--yes"}, []string{"install", "herdr", "--yes"},
-					[]string{"extension", "install", "ops", "--prefix", filepath.Join(root, "ext-prefix"),
+					[]string{"extension", "install", "ops", "--prefix", prefix,
 						"--archive", archivePath, "--manifest", manifestPath, "--skills", "--yes"})
 			} else if err := os.MkdirAll(filepath.Join(env["PI_CODING_AGENT_DIR"], "extensions", "tmt"), 0700); err != nil {
 				t.Fatal(err)
@@ -217,6 +220,13 @@ func TestUninstallInstalledGuidanceMatchesNative(t *testing.T) {
 			if body, err := os.ReadFile(claudeSettings); err != nil || !strings.Contains(string(body), `"theme":"dark"`) ||
 				strings.Contains(string(body), "__hook") {
 				t.Fatalf("claude settings after uninstall = %q (%v)", body, err)
+			}
+			// The extension's command and files go with TMT, as native
+			// removes every product in the prefix before the CLI.
+			for _, path := range []string{filepath.Join(prefix, "bin", "tmt-ops"), filepath.Join(prefix, "lib", "tmt-ops")} {
+				if _, err := os.Lstat(path); !errors.Is(err, os.ErrNotExist) {
+					t.Fatalf("extension product left after uninstall: %s (%v)", path, err)
+				}
 			}
 			// The extension's own skill link goes with TMT's.
 			if _, err := os.Lstat(filepath.Join(env["CLAUDE_CONFIG_DIR"], "skills", "ops-test")); !errors.Is(err, os.ErrNotExist) {

@@ -43,6 +43,7 @@ type NativeUninstallPlan struct {
 	piExtension  bool
 	herdrKeys    string
 	hooks        []hookStep
+	extensions   []extensionProductRemoval
 }
 
 type nativeUninstallLauncher struct {
@@ -122,6 +123,22 @@ func PlanNativeUninstall(executable, requestedPrefix, userHome string, root home
 		plan.Kept = append(plan.Kept, NativeUninstallKeep{Path: target, Reason: "it is no longer TMT's link"})
 	}
 	plan.skills = len(removal.removed) != 0 || len(removal.kept) != 0
+
+	// Native removes every official extension in the prefix before the CLI.
+	if plan.extensions, err = planExtensionProductsUninstall(absolute); err != nil {
+		return plan, err
+	}
+	for _, product := range plan.extensions {
+		for _, link := range product.links {
+			plan.Entries = append(plan.Entries, NativeUninstallEntry{Path: link, Kind: "command"})
+		}
+		if product.root {
+			plan.Entries = append(plan.Entries, NativeUninstallEntry{Path: product.namespace, Kind: "files"})
+		}
+		for _, link := range product.kept {
+			plan.Kept = append(plan.Kept, NativeUninstallKeep{Path: link, Reason: "it is not TMT's command"})
+		}
+	}
 
 	namespace := filepath.Join(absolute, "lib", flavor.Binary)
 	managed, managedErr := ReadNativeInstallation(filepath.Join(namespace, "current", flavor.Binary))

@@ -60,6 +60,16 @@ func (p NativeUninstallPlan) Apply(ctx context.Context) (NativeUninstallResult, 
 			return result, err
 		}
 	}
+	for _, product := range p.extensions {
+		if len(product.links) == 0 && !product.root {
+			continue
+		}
+		removed, err := removeExtensionProduct(p.prefix, product)
+		result.Removed = append(result.Removed, removed...)
+		if err != nil {
+			return result, err
+		}
+	}
 	if p.installation != nil {
 		if err := p.removeInstallation(ctx, &result); err != nil {
 			return result, err
