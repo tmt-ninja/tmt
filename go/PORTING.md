@@ -3097,7 +3097,19 @@ remove or keep (lead final gap review).
   activate) can be paired only through extracted text unless native gains
   a test-only release seam. That is Core's decision.
 - [ ] `CLI-39` Compose `uninstall` with go-4.
-  Handoff. Uninstall CLI is delegated to go-4 and has scoped removal consent. Verify remaining native modes in the owner’s section.
+  Uninstall plans and removes the prefix's commands and files, the
+  --purge data, and (native skill_installation::uninstall) the installed
+  skill links proven TMT's by install's retirement proof, keeping retired
+  bundle names and unproven recorded targets. Native pairs: the empty
+  prefix in JSON (`TestUninstallEmptyPrivatePrefixMatchesMainJSON`) and
+  installed guidance in human and JSON form
+  (`TestUninstallInstalledGuidanceMatchesNative`: without --yes, --yes,
+  its repeat, --purge --yes), behind a guard that refuses any HOME, XDG,
+  data, provider or prefix path outside the test's world. Open, not yet in
+  Go's plan, in order: the Pi extension remove and keep (~45 min); hooks
+  remove, forget and keep with settings backups, plus the setup record
+  files (~2 h); the Herdr back keys (~30 min). Extension-owned skills go
+  through RemoveOwnedSkills and are not yet paired.
 - [x] `CLI-40` Official extension receipt inventory and release checking.
   Local `extension ls` and `--prefix` reuse the verified receipt reader.
   Native `extension_install_command/setup.rs::inventory` and `list_upgrade.rs::listing`

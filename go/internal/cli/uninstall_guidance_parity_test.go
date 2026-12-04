@@ -1,0 +1,200 @@
+package cli
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/tmt-ninja/tmt/go/internal/flavor"
+	"github.com/tmt-ninja/tmt/go/internal/invoke"
+	"github.com/tmt-ninja/tmt/go/test/clitest"
+	"github.com/tmt-ninja/tmt/go/test/tmuxtest"
+)
+
+// uninstallWorldGuard refuses, before any uninstall row runs, a world whose
+// HOME, XDG_*, TMT_HOME, TMT_GO_HOME, provider directories or prefix does
+// not resolve under the world's own temp directory, or that equals or
+// contains the real home. uninstall --yes deletes, so this prevents damage
+// that the later mtime guard could only detect.
+func uninstallWorldGuard(t *testing.T, world, realHome string, env map[string]string, prefix string) {
+	t.Helper()
+	resolve := func(path string) string {
+		// An absent path resolves through its nearest existing ancestor.
+		suffix := ""
+		for {
+			resolved, err := filepath.EvalSymlinks(path)
+			if err == nil {
+				return filepath.Join(resolved, suffix)
+			}
+			if !errors.Is(err, os.ErrNotExist) || filepath.Dir(path) == path {
+				t.Fatalf("uninstall guard: cannot resolve %s: %v", path, err)
+			}
+			suffix = filepath.Join(filepath.Base(path), suffix)
+			path = filepath.Dir(path)
+		}
+	}
+	base, home := resolve(world), resolve(realHome)
+	under := func(path, root string) bool {
+		relative, err := filepath.Rel(root, path)
+		return err == nil && relative != ".." && !strings.HasPrefix(relative, "../")
+	}
+	checked := map[string]string{"--prefix": prefix}
+	for _, name := range []string{"HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME",
+		"TMT_HOME", "TMT_GO_HOME", "CLAUDE_CONFIG_DIR", "CODEX_HOME", "GEMINI_CLI_HOME", "PI_CODING_AGENT_DIR",
+		"OPENCODE_CONFIG_DIR", "ANTIGRAVITY_APP_DATA_DIR"} {
+		value, ok := env[name]
+		if !ok || value == "" {
+			t.Fatalf("uninstall guard: %s is not set to a private path", name)
+		}
+		checked[name] = value
+	}
+	for name, value := range checked {
+		path := resolve(value)
+		if !under(path, base) || path == base || under(home, path) || under(path, home) {
+			t.Fatalf("uninstall guard: %s=%s (%s) is not private to %s or touches the real home %s", name, value, path, base, home)
+		}
+	}
+}
+
+// TestUninstallInstalledGuidanceMatchesNative pairs uninstall where there
+// is something to remove. Each runtime's world is seeded by its own
+// "install all" and one identity, and --prefix names an absent private
+// prefix so no executable is touched. Rows, in human and in JSON form:
+// uninstall without --yes, uninstall --yes, its repeat, and in a new world
+// uninstall --purge --yes. Every row compares the status, stdout, stderr
+// and the world tree after it (the data directories by existence). Only
+// the world root and the binary name are masked. The world guard runs
+// before any row, the real-home stat guard after each arm. The seed
+// publishes skills only (no hooks, no Pi extension, no Herdr keys), so the
+// rows cover native's skills removal; those other parts are open in
+// PORTING CLI-39.
+func TestUninstallInstalledGuidanceMatchesNative(t *testing.T) {
+	if !flavor.NativeCompatible {
+		t.Skip("shared installation targets require merged nativecompat")
+	}
+	realHome, err := os.UserHomeDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	before := realGuidanceSnapshot(realHome)
+	type invoker func(args ...string) (int, string, string)
+	type arm func(t *testing.T, world string, env map[string]string) invoker
+	tree := func(world string) string {
+		lines := installMatrixTree(t, world)
+		for _, dir := range []string{"state", "state-go"} {
+			_, err := os.Lstat(filepath.Join(world, dir, "tmt"))
+			lines += fmt.Sprintf("\n%s exists=%t", dir, err == nil)
+		}
+		return lines
+	}
+	sequence := func(t *testing.T, json bool, run arm, binary string) []string {
+		t.Helper()
+		var rows []string
+		world := func(purge bool) {
+			root := t.TempDir()
+			env := installProviderFixture(t, root)
+			// Both runtimes delete a data directory only when it is named tmt.
+			env["TMT_HOME"] = filepath.Join(root, "state", "tmt")
+			env["TMT_GO_HOME"] = filepath.Join(root, "state-go", "tmt")
+			prefix := filepath.Join(root, "absent-prefix")
+			invoke := run(t, root, env)
+			uninstallWorldGuard(t, root, realHome, env, prefix)
+			for _, seed := range [][]string{{"install", "all"}, {"identity", "create", "Keeper"}} {
+				if status, stdout, stderr := invoke(seed...); status != 0 {
+					t.Fatalf("seed %v = %d %s %s", seed, status, stdout, stderr)
+				}
+			}
+			mask := strings.NewReplacer(root, "<world>", "run "+binary+" ", "run <tmt> ", "Usage: "+binary+" ", "Usage: <tmt> ")
+			step := func(args ...string) {
+				args = append([]string{"uninstall", "--prefix", prefix}, args...)
+				if json {
+					args = append(args, "--json")
+				}
+				status, stdout, stderr := invoke(args...)
+				rows = append(rows, fmt.Sprintf("%s -> %d stdout=%q stderr=%q\n%s", strings.Join(args[3:], " "), status,
+					mask.Replace(stdout), mask.Replace(stderr), mask.Replace(tree(root))))
+			}
+			if purge {
+				step("--purge", "--yes")
+				return
+			}
+			step()
+			step("--yes")
+			step("--yes")
+		}
+		world(false)
+		world(true)
+		return rows
+	}
+	goArm := func(t *testing.T, world string, env map[string]string) invoker {
+		for name, value := range env {
+			t.Setenv(name, value)
+		}
+		if home, err := invoke.UserHomeDir(); err != nil || home != env["HOME"] {
+			t.Fatalf("Go would resolve the user home to %q (%v), not the world's %q", home, err, env["HOME"])
+		}
+		return func(args ...string) (int, string, string) {
+			var stdout, stderr bytes.Buffer
+			app := application{hookFlusherExecutable: filepath.Join(world, "unmanaged")}
+			status := app.run(t.Context(), args, &stdout, &stderr)
+			return status, stdout.String(), stderr.String()
+		}
+	}
+	results := map[string]map[bool][]string{"go": {}, "native": {}}
+	for _, json := range []bool{false, true} {
+		results["go"][json] = sequence(t, json, goArm, flavor.Binary)
+	}
+	if after := realGuidanceSnapshot(realHome); after != before {
+		t.Fatalf("the Go arm changed the real home's guidance targets:\nbefore %s\nafter  %s", before, after)
+	}
+	native := os.Getenv("TMT_GO_PARITY_NATIVE")
+	if native == "" {
+		for _, row := range results["go"][false] {
+			t.Logf("go: %s", strings.SplitN(row, "\n", 2)[0])
+		}
+		return
+	}
+	nativeArm := func(t *testing.T, world string, env map[string]string) invoker {
+		list := tmuxtest.GuardEnv()
+		for name, value := range env {
+			list = append(list, name+"="+value)
+		}
+		return func(args ...string) (int, string, string) {
+			ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
+			defer cancel()
+			cmd := exec.CommandContext(ctx, native, args...)
+			cmd.Dir, cmd.Env = world, list
+			var stdout, stderr bytes.Buffer
+			cmd.Stdout, cmd.Stderr = &stdout, &stderr
+			err := clitest.Run(cmd)
+			status := 0
+			var exit *exec.ExitError
+			if errors.As(err, &exit) {
+				status = exit.ExitCode()
+			} else if err != nil {
+				t.Fatalf("native %v: %v", args, err)
+			}
+			return status, stdout.String(), stderr.String()
+		}
+	}
+	for _, json := range []bool{false, true} {
+		results["native"][json] = sequence(t, json, nativeArm, "tmt")
+	}
+	if after := realGuidanceSnapshot(realHome); after != before {
+		t.Fatalf("the native arm changed the real home's guidance targets:\nbefore %s\nafter  %s", before, after)
+	}
+	for _, json := range []bool{false, true} {
+		for i, goRow := range results["go"][json] {
+			if nativeRow := results["native"][json][i]; goRow != nativeRow {
+				t.Errorf("json=%t row %d differs\n    go: %s\nnative: %s", json, i, goRow, nativeRow)
+			}
+		}
+	}
+}
