@@ -251,6 +251,10 @@ func TestMarkedReconcilesPriorBindingMatchesNative(t *testing.T) {
 	checkPriorBindingCases(t, "marked")
 }
 
+func TestMarkedReconcilesTemporaryNameMatchesNative(t *testing.T) {
+	checkPriorBindingCases(t, "marked temporary")
+}
+
 func checkPriorBindingCases(t *testing.T, action string) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 90*time.Second)
@@ -293,7 +297,7 @@ printf '%s %s %s\n' "$verb" "$previous" "$last" >> "$TMT_GO_RESUME_ARGV"
 			if action == "add" {
 				scenarios = append(scenarios, "accepted legacy")
 			}
-			if action == "add temporary" || action == "name temporary" {
+			if action == "add temporary" || action == "name temporary" || action == "marked temporary" {
 				scenarios = []string{"active", "marker mismatch", "lost replacement", "unknown", "promote"}
 			}
 			if action == "name" {
@@ -345,7 +349,7 @@ func checkPriorBindingCase(t *testing.T, ctx context.Context, executable, bin, a
 
 	const session = "ed3e0815-19b0-468f-897d-c4217150d2df"
 	worker := core.Identity{ID: "11111111-1111-4111-8111-111111111111", Name: "Worker", CanonicalName: "worker", Lifetime: core.LifetimeSaved}
-	temporary := action == "add temporary" || action == "name temporary"
+	temporary := action == "add temporary" || action == "name temporary" || action == "marked temporary"
 	if temporary {
 		worker.Lifetime = core.LifetimeTemporary
 	}
@@ -419,12 +423,13 @@ case "$6" in
     [ "${TMUX%%,*}" = "$7" ] && [ -n "$TMUX_PANE" ] || exit 97
     "$1" name -- Worker > "$3" 2>&1
     ;;
-  'name temporary')
+  'name temporary'|'marked temporary')
     [ "${TMUX%%,*}" = "$7" ] && [ -n "$TMUX_PANE" ] || exit 97
+    command=${6% temporary}
     if [ "$8" = promote ]; then
-      "$1" name --json --save -- Worker > "$3" 2> "$3.stderr"
+      "$1" "$command" --json --save -- Worker > "$3" 2> "$3.stderr"
     else
-      "$1" name --json -- Worker > "$3" 2> "$3.stderr"
+      "$1" "$command" --json -- Worker > "$3" 2> "$3.stderr"
     fi
     ;;
   marked)
@@ -513,7 +518,7 @@ IFS= read -r keep
 	if mutate {
 		target = marked
 	}
-	if action == "marked" {
+	if action == "marked" || action == "marked temporary" {
 		server.Run("select-pane", "-t", target.PaneID, "-m")
 	}
 	server.Run("send-keys", "-t", destination.PaneID, "Enter")

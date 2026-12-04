@@ -2396,8 +2396,12 @@ remove or keep (lead final gap review).
   refusal, and exact rebind. Both runtimes refuse a changed pane process
   at conditional publication and retain the committed detach. A moved
   mark still binds the original pane.
-- [ ] `CLI-29b2` follow-up: `marked` of a temporary identity. Leave its
-  retirement and promotion reconciliation with the other named callers.
+- [x] `CLI-29b2` follow-up: `marked` of a temporary identity.
+  The frozen marked-pane selection uses the same exact temporary lifetime
+  reconciliation as ordinary add and the name fallback, after the legacy
+  marker check. `TestMarkedReconcilesTemporaryNameMatchesNative` covers
+  the five temporary rows with the marked destination. The saved-name
+  fixture still tests mark movement and changed pane evidence.
 - [x] `CLI-29c`. Agy Stop transcript fallback and usage observations.
   `agy.ResolveStopFinal` mirrors native `turn_observation` and
   `runtime/transcript.rs::latest_pair` for the final projection. It uses
