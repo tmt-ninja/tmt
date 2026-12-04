@@ -3866,11 +3866,15 @@ remove or keep (lead final gap review).
   Agy regressions are pending. An exact refreshed snapshot is followed
   by one owner observation within the same callback deadline, matching
   native `owner_check` after continuation. The pure
-  `TestAgyDigestContinuationOwnerRefusals` pins live reuse, non-live and
+  `TestAgyDigestOwnerRefusals` pins live reuse, non-live and
   unavailable probes, and deadline precedence. The snapshot fixture
   confirms the probe runs after the read closes and only on exact evidence.
-  Handoff: go-1/cli49g2-wip, remaining caller, process, ordinary owner and
-  continuation diagnostics still open. Hosted verification pending.
+  Already-running Agy Digest uses the same typed owner gate after the
+  existing callback-process proof, with one total owner probe. The
+  capture-only path retains its conservative owner result.
+  `TestAgyDigestAdmissionUsesOneExactReadBeforeProcessProof` pins the two
+  paths and exact worker refusals. Handoff: go-1/cli49g2-wip, remaining
+  caller, process and continuation diagnostics still open. Hosted pending.
 - [x] `CLI-49h`. Antigravity legacy `__focus-hook` restart notice.
   `runAgyDigest` uses the native `AgyLifecycle::encode_hook_notice` shape
   after exact launch proof on the empty path and after the active-attempt

@@ -234,9 +234,18 @@ func proveAgyDigestLaunch(ctx context.Context, store ports.Store, endpoint core.
 		if !agyDigestRemembered(selected, session) {
 			return nil, nil
 		}
-		main, err := agy.ProveDigestStop(ctx, observer, os.Getpid(), selected.Identity, binding, probe, session, owner)
+		prove := agy.ProveDigestStop
+		if allowContinuation {
+			prove = agy.ProveDigestStopProcess
+		}
+		main, err := prove(ctx, observer, os.Getpid(), selected.Identity, binding, probe, session, owner)
 		if err != nil || main.PID == 0 {
 			return nil, err
+		}
+		if allowContinuation {
+			if err := checkAgyDigestOwner(ctx, owner, observer.Observe); err != nil {
+				return nil, err
+			}
 		}
 		return &agyDigestLaunchEvidence{launch: launch, binding: binding, runtime: main, selection: target.CaptureSelectionFingerprint}, nil
 	}
@@ -291,7 +300,7 @@ func finishAgyDigestContinuation(ctx context.Context, store ports.Store, endpoin
 	evidence, _ := core.EvaluateBinding(remembered.Identity, &binding, probe)
 	switch evidence {
 	case core.BindingActive:
-		if err := checkAgyDigestContinuationOwner(ctx, owner, observeOwner); err != nil {
+		if err := checkAgyDigestOwner(ctx, owner, observeOwner); err != nil {
 			return nil, err
 		}
 		return &agyDigestLaunchEvidence{launch: launch, binding: binding, runtime: main,
@@ -305,7 +314,7 @@ func finishAgyDigestContinuation(ctx context.Context, store ports.Store, endpoin
 
 // Only a live observation of the same PID with a different valid start
 // means reuse. Suspended, gone and zombie observations have their own result.
-func checkAgyDigestContinuationOwner(ctx context.Context, owner core.ProcessIncarnation,
+func checkAgyDigestOwner(ctx context.Context, owner core.ProcessIncarnation,
 	observe func(context.Context, int) (runtime.Observation, error),
 ) error {
 	expected := runtime.Incarnation{PID: int(owner.PID), Start: owner.StartIdentity}

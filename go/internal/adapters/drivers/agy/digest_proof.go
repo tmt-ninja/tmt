@@ -21,6 +21,18 @@ type digestProcessObserver interface {
 func ProveDigestStop(ctx context.Context, observer digestProcessObserver, callerPID int, identity core.Identity,
 	binding core.Binding, probe core.EndpointProbe, sessionID string, owner core.ProcessIncarnation,
 ) (core.ProcessIncarnation, error) {
+	main, err := ProveDigestStopProcess(ctx, observer, callerPID, identity, binding, probe, sessionID, owner)
+	if err != nil || main.PID == 0 {
+		return main, err
+	}
+	return confirmDigestLiveOwner(ctx, observer, main, owner)
+}
+
+// ProveDigestStopProcess verifies the running session, endpoint and callback
+// process. A successful caller must still verify the recorded owner's liveness.
+func ProveDigestStopProcess(ctx context.Context, observer digestProcessObserver, callerPID int, identity core.Identity,
+	binding core.Binding, probe core.EndpointProbe, sessionID string, owner core.ProcessIncarnation,
+) (core.ProcessIncarnation, error) {
 	if err := ctx.Err(); err != nil {
 		return core.ProcessIncarnation{}, err
 	}
@@ -29,12 +41,22 @@ func ProveDigestStop(ctx context.Context, observer digestProcessObserver, caller
 		session.ProviderSessionID == nil || *session.ProviderSessionID != sessionID {
 		return core.ProcessIncarnation{}, nil
 	}
-	return ProveDigestOwner(ctx, observer, callerPID, identity, binding, probe, owner)
+	return proveDigestProcess(ctx, observer, callerPID, identity, binding, probe, owner)
 }
 
 // ProveDigestOwner verifies the processes and endpoint before the Digest
 // caller checks or continues its bound session.
 func ProveDigestOwner(ctx context.Context, observer digestProcessObserver, callerPID int, identity core.Identity,
+	binding core.Binding, probe core.EndpointProbe, owner core.ProcessIncarnation,
+) (core.ProcessIncarnation, error) {
+	main, err := proveDigestProcess(ctx, observer, callerPID, identity, binding, probe, owner)
+	if err != nil || main.PID == 0 {
+		return main, err
+	}
+	return confirmDigestLiveOwner(ctx, observer, main, owner)
+}
+
+func proveDigestProcess(ctx context.Context, observer digestProcessObserver, callerPID int, identity core.Identity,
 	binding core.Binding, probe core.EndpointProbe, owner core.ProcessIncarnation,
 ) (core.ProcessIncarnation, error) {
 	if err := ctx.Err(); err != nil {
@@ -62,6 +84,11 @@ func ProveDigestOwner(ctx context.Context, observer digestProcessObserver, calle
 	if err != nil || main != expected {
 		return core.ProcessIncarnation{}, err
 	}
+	return *session.Runtime, nil
+}
+
+func confirmDigestLiveOwner(ctx context.Context, observer digestProcessObserver, main, owner core.ProcessIncarnation) (core.ProcessIncarnation, error) {
+	originalOwner := digestIncarnation(owner)
 	liveOwner, err := observer.Observe(ctx, originalOwner.PID)
 	if err != nil || liveOwner.Match(originalOwner) != runtime.Alive {
 		return core.ProcessIncarnation{}, err
@@ -69,7 +96,7 @@ func ProveDigestOwner(ctx context.Context, observer digestProcessObserver, calle
 	if err := ctx.Err(); err != nil {
 		return core.ProcessIncarnation{}, err
 	}
-	return *session.Runtime, nil
+	return main, nil
 }
 
 func digestIncarnation(process core.ProcessIncarnation) runtime.Incarnation {

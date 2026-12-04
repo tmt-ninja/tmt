@@ -167,13 +167,35 @@ func TestAgyDigestAdmissionUsesOneExactReadBeforeProcessProof(t *testing.T) {
 		Panes: []core.PaneObservation{{ID: binding.PaneID, PID: panePID, Incarnation: new(token), Marker: &marker}}}
 	launch := core.HookCaptureLaunch{IdentityID: identity.ID, BindingID: binding.ID, OwnerPID: ownerPID, OwnerStart: token}
 	for _, tc := range []struct {
-		name         string
-		mutate       func(*agyDigestSnapshotFixture, *core.HookCaptureLaunch)
-		runtimeFence *core.ProcessIncarnation
-		wantQueries  []string
-		wantProof    bool
+		name                                       string
+		mutate                                     func(*agyDigestSnapshotFixture, *core.HookCaptureLaunch)
+		runtimeFence                               *core.ProcessIncarnation
+		wantQueries                                []string
+		wantProof                                  bool
+		processQueries                             int
+		ownerOutput                                string
+		ownerError                                 error
+		wantRefusal                                hookDigestRefusal
+		captureOnly, wrongEndpoint, changedRuntime bool
 	}{
-		{name: "exact", wantQueries: []string{"endpoint", "resume"}, wantProof: true},
+		{name: "exact", wantQueries: []string{"endpoint", "resume"}, wantProof: true, processQueries: 3, ownerOutput: start + " S\n"},
+		{name: "wrong stored session", wantQueries: []string{"endpoint", "resume"}, mutate: func(f *agyDigestSnapshotFixture, _ *core.HookCaptureLaunch) {
+			for _, b := range []*core.Binding{f.binding, f.resume.PriorBinding} {
+				b.Session.ProviderSessionID = new("other-session")
+			}
+		}},
+		{name: "wrong endpoint", wantQueries: []string{"endpoint", "resume"}, wrongEndpoint: true},
+		{name: "runtime changed", wantQueries: []string{"endpoint", "resume"}, processQueries: 2, changedRuntime: true},
+		{name: "owner reuse", wantQueries: []string{"endpoint", "resume"}, processQueries: 3,
+			ownerOutput: "Mon Jan 1 00:00:01 2024 S\n", wantRefusal: "launch:owner"},
+		{name: "stopped owner", wantQueries: []string{"endpoint", "resume"}, processQueries: 3,
+			ownerOutput: start + " T\n", wantRefusal: "launch:owner_not_live"},
+		{name: "zombie owner", wantQueries: []string{"endpoint", "resume"}, processQueries: 3,
+			ownerOutput: start + " Z\n", wantRefusal: "launch:owner_not_live"},
+		{name: "unknown owner", wantQueries: []string{"endpoint", "resume"}, processQueries: 3, wantRefusal: "launch:owner_probe"},
+		{name: "failed owner probe", wantQueries: []string{"endpoint", "resume"}, processQueries: 3,
+			ownerError: errors.New("private failure"), wantRefusal: "launch:owner_probe"},
+		{name: "capture-only keeps unproved owner quiet", wantQueries: []string{"endpoint", "resume"}, processQueries: 3, captureOnly: true},
 		{name: "missing endpoint", mutate: func(f *agyDigestSnapshotFixture, _ *core.HookCaptureLaunch) { f.binding = nil },
 			wantQueries: []string{"endpoint"}},
 		{name: "endpoint row moved", mutate: func(f *agyDigestSnapshotFixture, _ *core.HookCaptureLaunch) { f.binding.PaneID = "%4" },
@@ -213,9 +235,14 @@ func TestAgyDigestAdmissionUsesOneExactReadBeforeProcessProof(t *testing.T) {
 			if tc.mutate != nil {
 				tc.mutate(f, &scope)
 			}
+			endpointProbe := probe
+			endpointProbe.Panes = slices.Clone(probe.Panes)
+			if tc.wrongEndpoint {
+				endpointProbe.Panes[0].Marker = nil
+			}
 			queries := 0
 			runner := digestWorkerRun(func(_ context.Context, spec ports.ProcessSpec) (ports.Bounded, error) {
-				if f.inRead || !tc.wantProof {
+				if f.inRead || queries >= tc.processQueries {
 					t.Fatalf("host proof ran inside a read or after refused storage: %v", spec.Args)
 				}
 				queries++
@@ -223,17 +250,33 @@ func TestAgyDigestAdmissionUsesOneExactReadBeforeProcessProof(t *testing.T) {
 					return ports.Bounded{Stdout: fmt.Appendf(nil, "%d %d tmt-go\n%d %d agy\n%d 1 sh\n",
 						os.Getpid(), runtimePID, runtimePID, panePID, panePID)}, nil
 				}
-				if len(spec.Args) == 6 && (queries == 2 && spec.Args[1] == fmt.Sprint(runtimePID) ||
-					queries == 3 && spec.Args[1] == fmt.Sprint(ownerPID)) {
+				if len(spec.Args) == 6 && queries == 2 && spec.Args[1] == fmt.Sprint(runtimePID) {
+					if tc.changedRuntime {
+						return ports.Bounded{Stdout: []byte("Mon Jan 1 00:00:01 2024 S\n")}, nil
+					}
 					return ports.Bounded{Stdout: []byte(start + " S\n")}, nil
+				}
+				if len(spec.Args) == 6 && queries == 3 && spec.Args[1] == fmt.Sprint(ownerPID) {
+					return ports.Bounded{Stdout: []byte(tc.ownerOutput)}, tc.ownerError
 				}
 				t.Fatalf("unexpected process probe %v", spec.Args)
 				return ports.Bounded{}, nil
 			})
-			got, err := proveAgyDigestLaunch(t.Context(), f, f.endpoint, probe, session, &scope, tc.runtimeFence, true, runner)
-			if !errors.Is(err, f.closeErr) || f.reads != 1 || !slices.Equal(f.queries, tc.wantQueries) ||
-				(got != nil) != tc.wantProof {
-				t.Fatalf("admission = %+v, %v, snapshots = %d, queries = %v", got, err, f.reads, f.queries)
+			got, err := proveAgyDigestLaunch(t.Context(), f, f.endpoint, endpointProbe, session, &scope, tc.runtimeFence, !tc.captureOnly, runner)
+			var wantErr error = f.closeErr
+			if tc.wantRefusal != "" {
+				wantErr = tc.wantRefusal
+			}
+			if !errors.Is(err, wantErr) || f.reads != 1 || !slices.Equal(f.queries, tc.wantQueries) ||
+				(got != nil) != tc.wantProof || queries != tc.processQueries {
+				t.Fatalf("admission = %+v, %v, snapshots = %d, queries = %v, process queries=%d (want %d)",
+					got, err, f.reads, f.queries, queries, tc.processQueries)
+			}
+			if tc.wantRefusal != "" {
+				var stderr strings.Builder
+				if reportDigestWorkerFailure(&stderr, err) != 1 || stderr.String() != string(tc.wantRefusal) {
+					t.Fatalf("worker refusal=%q, want %q", &stderr, tc.wantRefusal)
+				}
 			}
 			if tc.runtimeFence != nil {
 				batch := core.DigestChecklist{IdentityID: identity.ID, ID: "claimed", AttemptToken: "exact", State: core.DigestStateClaimed}
@@ -384,7 +427,7 @@ func TestAgyDigestPostContinuationRefusalPrecedence(t *testing.T) {
 	}
 }
 
-func TestAgyDigestContinuationOwnerRefusals(t *testing.T) {
+func TestAgyDigestOwnerRefusals(t *testing.T) {
 	const oldStart = "ps-v1:Mon Jan 1 00:00:00 2024"
 	const newStart = "ps-v1:Mon Jan 1 00:00:01 2024"
 	owner := core.ProcessIncarnation{PID: 41, StartIdentity: oldStart}
@@ -418,7 +461,7 @@ func TestAgyDigestContinuationOwnerRefusals(t *testing.T) {
 				ctx = expired
 			}
 			calls := 0
-			err := checkAgyDigestContinuationOwner(ctx, owner, func(observedCtx context.Context, pid int) (runtime.Observation, error) {
+			err := checkAgyDigestOwner(ctx, owner, func(observedCtx context.Context, pid int) (runtime.Observation, error) {
 				calls++
 				if pid != int(owner.PID) || observedCtx != ctx {
 					t.Fatal("owner check changed the recorded PID or callback budget")
