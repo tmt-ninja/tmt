@@ -197,6 +197,12 @@ func builtinCodexHooksOutcome(t *testing.T, ctx context.Context, runtimeName, ex
 		send(ctx, stage)
 		output := wait(stage)
 		b.WriteString(stage + "=" + row(ctx) + " [" + mask(output) + "] ")
+		// PROBE (not for merge): the launch learning row after each stage.
+		var status, step, reason, detail, transition sql.NullString
+		query(ctx, `SELECT status, step, reason, detail, provider_transition FROM launch_observations`,
+			&status, &step, &reason, &detail, &transition)
+		t.Logf("%s probe %s: launch_observations status=%s step=%s reason=%s detail=%s transition=%s",
+			runtimeName, stage, status.String, step.String, reason.String, detail.String, transition.String)
 	}
 	send(ctx, "quit")
 	final := "unknown"
