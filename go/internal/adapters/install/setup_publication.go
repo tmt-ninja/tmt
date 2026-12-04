@@ -49,15 +49,18 @@ func (p setupFilePlan) confirm() error {
 			return err
 		}
 	}
-	read := readSetupSettingsEvidence
+	checkTarget := func(target string) error {
+		if target != p.target {
+			return setupInputChanged
+		}
+		return nil
+	}
+	read := func(provider guidanceProvider) ([]byte, string, error) {
+		return readSetupSettingsForTarget(provider, checkTarget)
+	}
 	if p.newScope {
 		read = func(provider guidanceProvider) ([]byte, string, error) {
-			return readUpgradeSetupSettings(provider, func(target string) error {
-				if target != p.target {
-					return setupInputChanged
-				}
-				return nil
-			})
+			return readUpgradeSetupSettings(provider, checkTarget)
 		}
 	}
 	current, target, err := read(p.provider)

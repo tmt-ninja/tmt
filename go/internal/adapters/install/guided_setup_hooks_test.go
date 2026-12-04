@@ -231,7 +231,9 @@ func TestGuidedSetupClaudeAllowanceMatchesNative(t *testing.T) {
 			if tc.step != "" {
 				want = &GuidedSetupAllowance{Path: mod.target, Step: tc.step}
 			}
-			if err != nil || !reflect.DeepEqual(plan.Allowance, want) ||
+			matches := plan.Allowance == nil && want == nil ||
+				plan.Allowance != nil && want != nil && plan.Allowance.Path == want.Path && plan.Allowance.Step == want.Step
+			if err != nil || !matches ||
 				(len(plan.Kept) == 1 && len(plan.Files) == 0) != tc.invalidHook {
 				t.Fatalf("guided plan = %+v, allowance = %+v; want %+v (%v)", plan, plan.Allowance, want, err)
 			}

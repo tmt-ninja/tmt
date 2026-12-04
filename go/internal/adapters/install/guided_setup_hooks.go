@@ -9,6 +9,7 @@ import (
 )
 
 type GuidedSetupHooks struct {
+	root        home.Root
 	Detections  []GuidedSetupProvider
 	CoreSkills  []GuidedCoreSkill
 	OwnedSkills []GuidedOwnedSkill
@@ -31,6 +32,7 @@ type GuidedSetupKept struct {
 type GuidedSetupAllowance struct {
 	Path string
 	Step GuidedAllowanceStep
+	mod  providerMod
 }
 
 type GuidedAllowanceStep string
@@ -67,6 +69,7 @@ func PlanGuidedSetupHooks(root home.Root, userHome, cwd string, path []string,
 	}
 	sortSetupHooks(record.Hooks)
 	sortSetupLaunchChoices(record.PerLaunch)
+	result.root = root
 	providers, _ := providerGuidanceTargets(userHome, cwd, getenv)
 	result.Detections = detectGuidedSetupProviders(providers, cwd, path)
 	result.CoreSkills, result.OwnedSkills, err = planGuidedSetupSkills(absoluteFrom(cwd, root.Dir), providers, result.Detections)
@@ -130,5 +133,5 @@ func planGuidedClaudeAllowance(provider guidanceProvider, wanted bool) (*GuidedS
 	default:
 		return nil, nil
 	}
-	return &GuidedSetupAllowance{Path: mod.target, Step: step}, nil
+	return &GuidedSetupAllowance{Path: mod.target, Step: step, mod: mod}, nil
 }

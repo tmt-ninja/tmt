@@ -358,12 +358,7 @@ func (p SetupPlan) Apply() (SetupChange, error) {
 	entry := usage.SetupHookConsent{Driver: result.Provider, Settings: result.SettingsPath,
 		Launcher: result.Launcher, Usage: &result.Usage}
 	remember := func(record *usage.SetupRecord) {
-		record.Hooks = slices.DeleteFunc(record.Hooks, func(h usage.SetupHookConsent) bool {
-			return h.Driver == entry.Driver && h.Settings == entry.Settings
-		})
-		if !p.removing {
-			record.Hooks = append(record.Hooks, entry)
-		}
+		rememberSetupHook(record, entry, p.removing)
 	}
 	applySettings := func() error {
 		backup, err := p.file.apply()
@@ -407,6 +402,15 @@ func (p SetupPlan) Apply() (SetupChange, error) {
 		result.Warnings = []string{warning}
 	}
 	return result, nil
+}
+
+func rememberSetupHook(record *usage.SetupRecord, entry usage.SetupHookConsent, removing bool) {
+	record.Hooks = slices.DeleteFunc(record.Hooks, func(h usage.SetupHookConsent) bool {
+		return h.Driver == entry.Driver && h.Settings == entry.Settings
+	})
+	if !removing {
+		record.Hooks = append(record.Hooks, entry)
+	}
 }
 
 func sortSetupHooks(hooks []usage.SetupHookConsent) {
