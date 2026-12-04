@@ -782,3 +782,113 @@ func TestPublishedNativeHTTPSDoesNotEnableActionsAuthentication(t *testing.T) {
 		t.Fatal("published release transport enabled Actions blob redirects")
 	}
 }
+
+func TestPublishedNativeHTTPRefusalContract(t *testing.T) {
+	const download = "https://github.com/tmt-ninja/tmt/releases/download/fixture"
+	canceled, cancel := context.WithCancel(t.Context())
+	cancel()
+	for _, test := range []struct {
+		name, initial, location, want string
+		ctx                           context.Context
+		status, calls                 int
+		size                          int64
+		body                          io.Reader
+		sendError                     bool
+		sentinel                      error
+	}{
+		{name: "scheme", initial: "http://github.com/download", want: "release URL is not approved"},
+		{name: "credentials in URL", initial: "https://user@github.com/download", want: "release URL is not approved"},
+		{name: "fragment", initial: download + "#fragment", want: "release URL is not approved"},
+		{name: "port", initial: "https://github.com:444/download", want: "release URL is not approved"},
+		{name: "foreign host", initial: "https://example.invalid/download", want: "release URL is not approved"},
+		{name: "missing request context", initial: download, want: "invalid native release request"},
+		{name: "transport", ctx: t.Context(), sendError: true, calls: 1, want: "HTTPS release request failed"},
+		{name: "canceled transport", ctx: canceled, sendError: true, calls: 1, want: "context canceled", sentinel: context.Canceled},
+		{name: "redirect without location", ctx: t.Context(), status: 302, calls: 1, want: "redirect has no location"},
+		{name: "redirect cap", ctx: t.Context(), status: 302, calls: 4, location: download, want: "too many HTTPS redirects"},
+		{name: "relative redirect", ctx: t.Context(), status: 302, calls: 1, location: "/relative", want: "redirect location is not approved"},
+		{name: "download origin to API", ctx: t.Context(), status: 302, calls: 1, location: "https://api.github.com/fixture", want: "release download cannot redirect to api.github.com"},
+		{name: "404 sentinel", ctx: t.Context(), status: 404, calls: 1, want: "release not found", sentinel: errNativeReleaseNotFound},
+		{name: "status", ctx: t.Context(), status: 403, calls: 1, want: "HTTPS release request returned 403"},
+		{name: "declared size", ctx: t.Context(), status: 200, calls: 1, size: 5, body: iotest.ErrReader(errors.New("must not read")), want: "release response exceeds its byte bound"},
+		{name: "streamed size", ctx: t.Context(), status: 200, calls: 1, size: -1, body: strings.NewReader("12345"), want: "release response exceeds its byte bound"},
+		{name: "read error", ctx: t.Context(), status: 200, calls: 1, body: iotest.ErrReader(errors.New("private transport detail")), want: "could not read release response"},
+		{name: "canceled read", ctx: canceled, status: 200, calls: 1, body: iotest.ErrReader(errors.New("private transport detail")), want: "context canceled", sentinel: context.Canceled},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			count := 0
+			client := &http.Client{
+				Transport: nativeFixtureTransport(func(req *http.Request) (*http.Response, error) {
+					count++
+					if req.Method != http.MethodGet || req.Header.Get("User-Agent") != "tmt" ||
+						req.Header.Get("Accept") != "application/octet-stream" || req.Header.Get("Authorization") != "" {
+						t.Fatal("unexpected published request")
+					}
+					if test.sendError {
+						return nil, errors.New("private transport detail")
+					}
+					body := test.body
+					if body == nil {
+						body = strings.NewReader("")
+					}
+					return &http.Response{
+						StatusCode: test.status, Header: http.Header{"Location": {test.location}},
+						Body: io.NopCloser(body), ContentLength: test.size,
+					}, nil
+				}),
+				CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+			}
+			initial := test.initial
+			if initial == "" {
+				initial = download
+			}
+			got, err := nativeHTTPSGet(client)(test.ctx, initial, "application/octet-stream", 4, nil)
+			if count != test.calls || got != nil || err == nil || err.Error() != test.want ||
+				test.sentinel != nil && err != test.sentinel {
+				t.Fatalf("published refusal = %q, %v, %d requests, want nil, %q, %d", got, err, count, test.want, test.calls)
+			}
+		})
+	}
+}
+
+func TestPublishedNativeHTTPProgressAfterRedirect(t *testing.T) {
+	const download = "https://github.com/tmt-ninja/tmt/releases/download/fixture"
+	for _, test := range []struct {
+		name string
+		size int64
+	}{{"known total", 3}, {"unknown total", -1}} {
+		t.Run(test.name, func(t *testing.T) {
+			hosts := []string{"github.com", "raw.githubusercontent.com", "release-assets.githubusercontent.com", "objects.githubusercontent.com"}
+			var next int
+			client := &http.Client{
+				Transport: nativeFixtureTransport(func(req *http.Request) (*http.Response, error) {
+					if next >= len(hosts) || req.URL.Hostname() != hosts[next] {
+						t.Fatal("unexpected published redirect hop")
+					}
+					next++
+					if next == len(hosts) {
+						return &http.Response{
+							StatusCode: 200, Header: make(http.Header), ContentLength: test.size,
+							Body: io.NopCloser(iotest.OneByteReader(strings.NewReader("abc"))),
+						}, nil
+					}
+					return &http.Response{
+						StatusCode: 302, Header: http.Header{"Location": {"https://" + hosts[next] + "/fixture"}},
+						Body: io.NopCloser(iotest.ErrReader(errors.New("redirect body must not be read"))),
+					}, nil
+				}),
+				CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+			}
+			var observed []uint64
+			body, err := nativeHTTPSGet(client)(t.Context(), download, "application/octet-stream", 3, func(received uint64, total *uint64) {
+				if test.size < 0 && total != nil || test.size >= 0 && (total == nil || *total != uint64(test.size)) {
+					t.Fatal("unexpected progress total")
+				}
+				observed = append(observed, received)
+			})
+			if err != nil || string(body) != "abc" || next != len(hosts) || !reflect.DeepEqual(observed, []uint64{1, 2, 3}) {
+				t.Fatalf("published progress = %v (%v), %d hops, bytes %q", observed, err, next, body)
+			}
+		})
+	}
+}
