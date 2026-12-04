@@ -4117,6 +4117,10 @@ remove or keep (lead final gap review).
   after the independent argv and incarnation proof and before the
   launcher probe (`provider_hook_command.rs:1250-1283`). Fakes pin a
   different PID, PID reuse, shared argv refusal and unsent settlement.
+  The initial embedded Codex Digest binding read maps busy and storage
+  failures with deadline precedence (`provider_hook_command.rs:1133-1141,1336-1351`).
+  Fakes pin no process or claim on read failure, definitely-unsent parent
+  settlement and matching successful evidence from `prepareCodexHook`.
   Handoff:
   go-1/next-wip, remaining caller, process and continuation diagnostics
   still open. Focused checks only.

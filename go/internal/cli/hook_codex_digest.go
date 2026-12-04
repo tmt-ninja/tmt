@@ -200,8 +200,16 @@ func (app application) withCodexDigestLaunch(ctx context.Context, root home.Root
 		return err
 	}
 	defer closeStore()
-	evidence, err := prepareCodexHook(ctx, store, coordinates, claim, probe,
-		runtime.Observer{Process: runner, ReportCallerProbeFailure: true}, os.Getpid(), codex.LifecycleHook{Session: session})
+	capture, err := loadHookCapture(ctx, store, coordinates, claim, probe)
+	if err != nil {
+		return digestCallerStorageRefusal(ctx, err)
+	}
+	if capture.Binding.ID == "" || !validHookIncarnation(capture.Owner) {
+		return nil
+	}
+	owner := runtime.Incarnation{PID: int(capture.Owner.PID), Start: capture.Owner.StartIdentity}
+	observer := runtime.Observer{Process: runner, ReportCallerProbeFailure: true}
+	main, err := observer.ProveEmbeddedCodexHook(ctx, capture.Identity, capture.Binding, probe, owner, os.Getpid())
 	if errors.Is(err, runtime.ErrEmbeddedCodexDigestSessionMismatch) {
 		return hookDigestRefusal("launch:session")
 	}
@@ -209,10 +217,18 @@ func (app application) withCodexDigestLaunch(ctx context.Context, root home.Root
 	if errors.As(err, &callerProbe) {
 		return digestCallerProcessRefusal(ctx)
 	}
-	if err != nil || evidence == nil {
+	if err != nil || !main.Valid() {
 		return err
 	}
-	return applyCodexDigestEvidence(ctx, store, *evidence, session, scope, apply)
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	evidence := codexHookEvidence{
+		expected: capture.Binding, owner: capture.Owner,
+		main:       core.ProcessIncarnation{PID: uint64(main.PID), StartIdentity: main.Start},
+		observedAt: capture.ObservedAtMs, mode: core.ResumeRuntimeEmbedded, probe: capture.Probe,
+	}
+	return applyCodexDigestEvidence(ctx, store, evidence, session, scope, apply)
 }
 
 // applyCodexDigestEvidence names only checks made after the host and provider

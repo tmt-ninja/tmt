@@ -265,11 +265,15 @@ type claudeRememberedFixture struct {
 	reads, rememberedReads int
 	remembered             *core.ResumeSnapshot
 	rememberedErr          error
+	readFailure            func() error
 	continued              int
 }
 
 func (f *claudeRememberedFixture) Read(_ context.Context, fn func(ports.StoreTx) error) error {
 	f.reads++
+	if f.readFailure != nil {
+		return f.readFailure()
+	}
 	f.inRead = true
 	defer func() { f.inRead = false }()
 	return fn(f)
@@ -1228,11 +1232,11 @@ func TestEmbeddedCodexDigestPreservesCallerSnapshotRefusals(t *testing.T) {
 	failure := errors.New("private endpoint probe failure")
 	for _, tc := range []struct {
 		name                                         string
-		probeErr                                     error
+		probeErr, readErr                            error
 		retry, expire, commandExit, malformed, drift bool
 		pinned, unobserved, rechecking               bool
 		processFailure, expireOnProcess              bool
-		runtimeDrift                                 bool
+		runtimeDrift, expireOnRead, success          bool
 		wantProbes, wantReads                        int
 		refusal                                      hookDigestRefusal
 	}{
@@ -1246,6 +1250,13 @@ func TestEmbeddedCodexDigestPreservesCallerSnapshotRefusals(t *testing.T) {
 		{name: "malformed selector stays quiet", malformed: true},
 		{name: "unproved server drift stays quiet", drift: true, wantProbes: 1},
 		{name: "exact snapshot reaches one storage read", wantProbes: 1, wantReads: 1},
+		{name: "busy snapshot settles recheck unsent", readErr: &storage.BusyError{}, rechecking: true,
+			wantProbes: 1, wantReads: 1, refusal: "launch:caller:storage_busy"},
+		{name: "generic snapshot error", readErr: failure, wantProbes: 1, wantReads: 1,
+			refusal: "launch:caller:storage"},
+		{name: "deadline during busy snapshot", readErr: &storage.BusyError{}, expireOnRead: true,
+			wantProbes: 1, wantReads: 1, refusal: "launch:deadline"},
+		{name: "proof agrees with ordinary preparation", success: true, wantProbes: 1, wantReads: 2},
 		{name: "explicit caller process failure settles recheck unsent", processFailure: true, rechecking: true,
 			wantProbes: 1, wantReads: 1, refusal: "launch:caller:process"},
 		{name: "proved runtime drift settles recheck unsent", runtimeDrift: true, rechecking: true,
@@ -1266,13 +1277,26 @@ func TestEmbeddedCodexDigestPreservesCallerSnapshotRefusals(t *testing.T) {
 			resolutions, discoveries, probes := 0, 0, 0
 			store := &claudeRememberedFixture{t: t}
 			var marker *core.BindingMarker
-			if tc.processFailure || tc.runtimeDrift {
+			if tc.readErr != nil {
+				store.readFailure = func() error {
+					if tc.expireOnRead {
+						ctx.deadline = time.Now().Add(-time.Second)
+					}
+					return tc.readErr
+				}
+			}
+			if tc.processFailure || tc.runtimeDrift || tc.success {
 				identities, identity, _ := requestIdentitiesFixture()
 				owner := core.ProcessIncarnation{PID: 46, StartIdentity: hookStart}
 				main := core.ProcessIncarnation{PID: 45, StartIdentity: hookStart}
 				binding := core.Binding{ID: "binding", IdentityID: identity.ID, Server: server, PaneID: ref.PaneID,
 					PanePID: 44, PaneIncarnation: new(hookStart),
-					Session: core.BindingSessionState{RuntimeState: "running", LaunchOwner: &owner, Runtime: &main}}
+					Session: core.BindingSessionState{RuntimeState: "running", LaunchOwner: &owner, Runtime: &main,
+						ProviderSessionID: new("session")}}
+				if tc.success {
+					store.remembered = &core.ResumeSnapshot{Identity: *identity, PriorBinding: &binding,
+						Selected: &core.ResumeSession{Driver: core.DriverCodex, ProviderSession: "session"}}
+				}
 				marker = new(binding.Marker(*identity))
 				store.callerTestTx.identityTxFake = identityTxFake{records: identities.records}
 				store.callerBindingRepo.row = binding
@@ -1333,12 +1357,15 @@ func TestEmbeddedCodexDigestPreservesCallerSnapshotRefusals(t *testing.T) {
 					}
 					return ports.Bounded{}, failure
 				}
-				if tc.runtimeDrift {
+				if tc.runtimeDrift || tc.success {
 					switch {
-					case processProbes == 1 && spec.Args[0] == "-A":
+					case spec.Args[0] == "-A":
 						return ports.Bounded{Stdout: fmt.Appendf(nil,
 							"44 1 44 45 sh\n46 44 45 45 tmt-go\n45 46 45 45 codex\n%d 45 45 45 tmt-go\n", os.Getpid())}, nil
-					case len(spec.Args) == 6 && spec.Args[1] == "45":
+					case len(spec.Args) == 6 && (spec.Args[1] == "45" || tc.success && spec.Args[1] == "46"):
+						if tc.success {
+							return ports.Bounded{Stdout: []byte("Sat Jan 1 00:00:00 2000 S\n")}, nil
+						}
 						return ports.Bounded{Stdout: []byte("Sun Jan 2 00:00:00 2000 S\n")}, nil
 					case len(spec.Args) == 4 && spec.Args[1] == "45" && spec.Args[3] == "comm=":
 						return ports.Bounded{Stdout: []byte("/fixture/codex\n")}, nil
@@ -1349,10 +1376,15 @@ func TestEmbeddedCodexDigestPreservesCallerSnapshotRefusals(t *testing.T) {
 				t.Fatalf("unexpected process probe: %v", spec.Args)
 				return ports.Bounded{}, nil
 			})
+			var applied *codexHookEvidence
+			before := hookNowMs()
 			prove := func(ctx context.Context) error {
 				return app.withCodexDigestLaunch(ctx, home.Root{}, "session", nil, runner,
-					func(core.HookCaptureLaunch, codexHookEvidence) error {
-						t.Fatal("unproved snapshot reached Digest apply")
+					func(_ core.HookCaptureLaunch, evidence codexHookEvidence) error {
+						if !tc.success || applied != nil {
+							t.Fatal("unexpected Digest apply")
+						}
+						applied = &evidence
 						return nil
 					})
 			}
@@ -1381,11 +1413,40 @@ func TestEmbeddedCodexDigestPreservesCallerSnapshotRefusals(t *testing.T) {
 			if tc.runtimeDrift {
 				wantProcessProbes = 6
 			}
+			wantRememberedReads := 0
+			if tc.success {
+				wantProcessProbes = 8
+				wantRememberedReads = 1
+			}
 			if resolutions != 1 || (discoveries == 1) != (tc.pinned || tc.unobserved) ||
-				probes != tc.wantProbes || store.reads != tc.wantReads || store.rememberedReads != 0 ||
+				probes != tc.wantProbes || store.reads != tc.wantReads || store.rememberedReads != wantRememberedReads ||
 				processProbes != wantProcessProbes {
 				t.Fatalf("caller resolutions=%d discoveries=%d probes=%d process probes=%d storage reads=%d/%d",
 					resolutions, discoveries, probes, processProbes, store.reads, store.rememberedReads)
+			}
+			if tc.success {
+				if err != nil || applied == nil {
+					t.Fatalf("Digest proof = %+v, %v", applied, err)
+				}
+				probe := core.EndpointProbe{State: core.EndpointProbeLive, Server: server, Panes: []core.PaneObservation{
+					{ID: ref.PaneID, PID: 44, Incarnation: new(hookStart), Marker: marker},
+				}}
+				want, err := prepareCodexHook(ctx, store, nil, callerClaim{pane: ref}, probe,
+					runtime.Observer{Process: runner, ReportCallerProbeFailure: true}, os.Getpid(), codex.LifecycleHook{Session: "session"})
+				if err != nil || want == nil {
+					t.Fatalf("ordinary preparation = %+v, %v", want, err)
+				}
+				after := hookNowMs()
+				if applied.observedAt < before || applied.observedAt > after ||
+					want.observedAt < applied.observedAt || want.observedAt > after {
+					t.Fatalf("capture times = %d and %d outside ordered interval [%d, %d]",
+						applied.observedAt, want.observedAt, before, after)
+				}
+				// Each preparation takes its own timestamp.
+				want.observedAt = applied.observedAt
+				if !reflect.DeepEqual(applied, want) {
+					t.Fatalf("Digest evidence = %+v, ordinary preparation = %+v", applied, want)
+				}
 			}
 			var stderr bytes.Buffer
 			if err != nil {
