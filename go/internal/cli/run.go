@@ -264,6 +264,11 @@ func prepareAgentRun(ctx context.Context, root home.Root, inv invocation, herdrC
 	if host := inv.options["host"]; host != "" && host != "tmux" && host != "pty" && (herdrCaller == nil || !herdrCaller()) {
 		return runPlan{}, externalHostRefused(host)
 	}
+	// Native run_observed: an explicit tmux host when Host::for_caller
+	// elects the caller's herdr pane is not the caller's host either.
+	if inv.options["host"] == "tmux" && herdrCaller != nil && herdrCaller() {
+		return runPlan{}, externalHostRefused("tmux")
+	}
 	executable, err := exec.LookPath(inv.operands[1])
 	if err != nil {
 		return runPlan{}, bindingFailure("RUN_LAUNCH_FAILED", "Could not find the requested executable. No agent was launched.", 1)

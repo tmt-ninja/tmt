@@ -549,10 +549,13 @@ remove or keep (lead final gap review).
       (run.go). Open without a refusal: a run with no --host in a herdr pane
       (native Host::for_caller elects herdr), native agent_name's name-agent
       attempts after admission, and the caller workspace event.
-    - [ ] `tmt run --host tmux NAME AGENT` inside a herdr pane: native
-      run_command refuses an explicit host other than the caller's ("The
-      caller is not in the requested tmux host; ..."); Go accepts it
-      (prepareAgentRun checks only external hosts). Found in CLI-25 slice 2.
+    - [x] `tmt run --host tmux NAME AGENT` inside a herdr pane: native
+      run_command run_observed refuses an explicit host other than the
+      caller's elected host ("The caller is not in the requested tmux host;
+      ..." HOST_NOT_AVAILABLE 3 with its suggestion), after settings
+      admission; prepareAgentRun does the same through externalHostRefused
+      (CLI-27; TestRunHostTmuxFromHerdrPaneMatchesNative, no tmux: the
+      caller shell reports itself as the herdr pane's shell).
     - [x] `tmt __hook PROVIDER --worker` moved to go-3 (from CLI-01 by lead
       12-05); see the hook worker entry under CLI-34.
     - [ ] `tmt __native-install --archive A --manifest M --prefix P --channel C`

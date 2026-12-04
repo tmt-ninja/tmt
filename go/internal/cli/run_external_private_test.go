@@ -15,6 +15,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/invoke"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 	"github.com/tmt-ninja/tmt/go/test/clitest"
+	"github.com/tmt-ninja/tmt/go/test/storagetest"
 	"github.com/tmt-ninja/tmt/go/test/tmuxtest"
 )
 
@@ -230,4 +231,93 @@ func herdrBindingRow(t *testing.T, ctx context.Context, root home.Root) string {
 		return "none"
 	}
 	return transport + "/" + pane + "/" + name + "/" + state.String
+}
+
+// TestRunHostTmuxFromHerdrPaneMatchesNative pins native run_command.rs
+// run_observed: when Host::for_caller elects the caller's herdr pane, an
+// explicit --host tmux is not the caller's host, so the launch is refused
+// after settings admission, with nothing recorded. The caller is a shell
+// whose own PID the fake herdr driver reports as the pane's shell, so the
+// ancestry is real without a terminal; no tmux runs.
+func TestRunHostTmuxFromHerdrPaneMatchesNative(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
+	defer cancel()
+	bin, err := os.MkdirTemp("/tmp", "g2-ht-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(bin) })
+	launcher := filepath.Join(bin, flavor.Binary)
+	buildPrivateFixture(t, ctx, launcher, "../../cmd/tmt-go")
+	buildPrivateFixture(t, ctx, filepath.Join(bin, "claude"), "../../test/fixtures/fakeclaude")
+	results := map[string]string{}
+	for _, rt := range []struct{ name, executable, rootKey string }{
+		{"go", launcher, flavor.EnvHome},
+		{"native", os.Getenv("TMT_GO_PARITY_NATIVE"), "TMT_HOME"},
+	} {
+		if rt.executable == "" || (rt.name == "native" && !flavor.NativeCompatible) {
+			continue
+		}
+		// No socket is opened, so the world may live in the test's temp root.
+		world := t.TempDir()
+		root := storagetest.Seed(t, filepath.Join(world, "state"))
+		write := func(name, body string) {
+			t.Helper()
+			if err := os.WriteFile(filepath.Join(world, name), []byte(body), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		socket := filepath.Join(world, "herdr.sock")
+		write("capabilities", `{"ok":{"protocols":[1],"kind":"host","name":"herdr","version":"0.0.0-test","ops":["caller","server","snapshot","publish","clear"],"paneId":{"prefix":"herdr-"},"target":"h{n}","callerEnv":["FIXTURE_HERDR_PANE"],"conditionalPublish":true}}`)
+		write("marker", "null")
+		write("server", fmt.Sprintf(`{"ok":{"server":{"socket":%q,"pid":%d,"startTime":"opaque"}}}`, socket, os.Getpid()))
+		driver := filepath.Join(world, "tmt-driver-herdr")
+		if err := os.WriteFile(driver, []byte(herdrFixtureDriver), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		env := clitest.RequireEnvironment(t, invoke.OverlayEnv(tmuxtest.GuardEnv(), []string{
+			"HOME=" + filepath.Join(world, "home"), "XDG_CONFIG_HOME=" + filepath.Join(world, "config"),
+			rt.rootKey + "=" + root.Dir, flavor.EnvHome + "=" + root.Dir,
+			"PATH=" + bin + ":" + clitest.ToolPath, "TMT_PTY_PANE=", "TMT_PTY_SOCKET=",
+			"HERDR_PANE_ID=", "HERDR_SOCKET_PATH=", "HERDR_ENV=",
+		}))
+		installed, err := clitest.RunSpec(ctx, ports.ProcessSpec{Path: rt.executable, Args: []string{"driver", "install", driver, "--yes"},
+			Env: env, Dir: world, Timeout: 10 * time.Second, MaxOut: 4096})
+		if err != nil || installed.ExitCode != 0 {
+			t.Fatalf("%s install private herdr driver: %+v, %v", rt.name, installed, err)
+		}
+		// The shell records itself as the herdr pane's shell, then runs the
+		// launch as its child.
+		script := `printf '{"ok":{"pane":{"id":"herdr-1","socket":"%s","shellPid":%d}}}' "$2" "$$" > "$3/caller"
+printf '{"ok":{"panes":[{"id":"herdr-1","panePid":%d,"command":"sh","target":"h1","cwd":null,"agentName":null,"suggestedName":null,"marker":__MARKER__}]}}' "$$" > "$3/snapshot"
+FIXTURE_HERDR_PANE=herdr-1 "$1" run --host tmux --save -- Member claude
+printf '%s' "$?" > "$3/status"`
+		ran, err := clitest.RunSpec(ctx, ports.ProcessSpec{Path: "/bin/sh", Args: []string{"-c", script, "caller", rt.executable, socket, world},
+			Env: env, Dir: world, Timeout: 30 * time.Second, MaxOut: 8192})
+		if err != nil {
+			t.Fatalf("%s run: %v", rt.name, err)
+		}
+		status, _ := os.ReadFile(filepath.Join(world, "status"))
+		db, err := sql.Open("sqlite", piSnapshotDSN(root))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var identities int
+		if err := db.QueryRowContext(ctx, `SELECT count(*) FROM identities`).Scan(&identities); err != nil {
+			t.Fatal(err)
+		}
+		_ = db.Close()
+		stderr := strings.ReplaceAll(strings.TrimSpace(string(ran.Stderr)), filepath.Base(rt.executable), "<tmt>")
+		results[rt.name] = fmt.Sprintf("status=%s identities=%d stdout=%s stderr=%s", status, identities,
+			strings.TrimSpace(string(ran.Stdout)), stderr)
+		t.Logf("%s: %s", rt.name, results[rt.name])
+	}
+	want := "status=3 identities=0 stdout= stderr=error: The caller is not in the requested tmux host; no member was launched and no fallback was used\n" +
+		"hint: Run the same command in a pane of the requested host, or select the built-in host"
+	if results["go"] != want {
+		t.Fatalf("Go --host tmux from herdr = %s\nwant %s", results["go"], want)
+	}
+	if native, ok := results["native"]; ok && native != results["go"] {
+		t.Fatalf("--host tmux from herdr\nGo:     %s\nnative: %s", results["go"], native)
+	}
 }
