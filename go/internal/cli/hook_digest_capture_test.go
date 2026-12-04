@@ -1234,16 +1234,17 @@ func TestEmbeddedCodexDigestPreservesCallerSnapshotRefusals(t *testing.T) {
 	ref := ports.PaneRef{Server: server.Socket, PaneID: "%9"}
 	failure := errors.New("private endpoint probe failure")
 	for _, tc := range []struct {
-		name, unboundCaller, conflict, awaiting, markerState     string
-		probeErr, readErr                                        error
-		retry, expire, commandExit, malformed, drift             bool
-		pinned, unobserved, rechecking                           bool
-		processFailure, expireOnProcess                          bool
-		runtimeDrift, differentRuntimePID, expireOnRead, success bool
-		marked, missingOwner, paneDrift, supplied                bool
-		ended, unknown, plain, paneRuntime                       bool
-		wantProbes, wantReads, wantUnboundProbes                 int
-		refusal                                                  hookDigestRefusal
+		name, unboundCaller, conflict, awaiting, markerState         string
+		probeErr, readErr, ownerErr                                  error
+		retry, expire, commandExit, malformed, drift                 bool
+		pinned, unobserved, rechecking                               bool
+		processFailure, expireOnProcess, expireOnOwner, reusedCaller bool
+		runtimeDrift, differentRuntimePID, expireOnRead, success     bool
+		marked, missingOwner, paneDrift, supplied                    bool
+		ended, unknown, plain, paneRuntime                           bool
+		ownerState                                                   string
+		wantProbes, wantReads, wantUnboundProbes                     int
+		refusal                                                      hookDigestRefusal
 	}{
 		{name: "explicit failure", probeErr: failure, wantProbes: 1, refusal: "launch:caller_probe", rechecking: true},
 		{name: "deadline wins over explicit failure", probeErr: failure, expire: true, wantProbes: 1, refusal: "launch:deadline"},
@@ -1353,7 +1354,27 @@ func TestEmbeddedCodexDigestPreservesCallerSnapshotRefusals(t *testing.T) {
 			wantProbes: 1, wantReads: 1},
 		{name: "scope conflict on empty marker with pane-owned runtime stays quiet", conflict: "binding", markerState: "empty", paneRuntime: true,
 			wantProbes: 1, wantReads: 1},
-		{name: "matching launch on empty marker stays quiet", supplied: true, markerState: "empty", wantProbes: 1, wantReads: 1},
+		{name: "matching running launch on empty marker stays quiet", supplied: true, markerState: "empty", wantProbes: 1, wantReads: 1},
+		{name: "matching awaiting launch on empty marker observes live owner and settles unsent", supplied: true,
+			awaiting: "cleared", markerState: "empty", unboundCaller: "live", ownerState: "S", rechecking: true,
+			wantProbes: 1, wantReads: 1, wantUnboundProbes: 3, refusal: "launch:binding"},
+		{name: "discovered awaiting launch on competing marker observes stopped owner", awaiting: "resumed", markerState: "competing",
+			unboundCaller: "live", ownerState: "T", wantProbes: 1, wantReads: 1, wantUnboundProbes: 3, refusal: "launch:binding"},
+		{name: "awaiting empty marker with unknown owner", awaiting: "ended", markerState: "empty", unboundCaller: "live", ownerState: "?",
+			wantProbes: 1, wantReads: 1, wantUnboundProbes: 3, refusal: "launch:binding"},
+		{name: "awaiting competing marker with owner probe error", awaiting: "ended", markerState: "competing",
+			unboundCaller: "live", ownerErr: failure, wantProbes: 1, wantReads: 1, wantUnboundProbes: 3, refusal: "launch:continuation:owner_probe"},
+		{name: "awaiting empty marker with expired owner probe error", awaiting: "ended", markerState: "empty",
+			unboundCaller: "live", ownerErr: failure, expireOnOwner: true, wantProbes: 1, wantReads: 1, wantUnboundProbes: 3, refusal: "launch:deadline"},
+		{name: "awaiting empty marker with different runtime PID refuses before owner", awaiting: "cleared", markerState: "empty",
+			unboundCaller: "live", differentRuntimePID: true, wantProbes: 1, wantReads: 1, wantUnboundProbes: 2, refusal: "launch:binding"},
+		{name: "awaiting competing marker with reused runtime PID refuses before owner", awaiting: "resumed", markerState: "competing",
+			unboundCaller: "live", reusedCaller: true, wantProbes: 1, wantReads: 1, wantUnboundProbes: 2, refusal: "launch:binding"},
+		{name: "awaiting empty marker with unproved caller refuses before owner", awaiting: "ended", markerState: "empty",
+			unboundCaller: "?", wantProbes: 1, wantReads: 1, wantUnboundProbes: 2, refusal: "launch:caller:process"},
+		{name: "awaiting with unknown marker stays quiet", awaiting: "ended", markerState: "unknown", wantProbes: 1, wantReads: 1},
+		{name: "matching awaiting scope with pane drift stays quiet", supplied: true, awaiting: "ended", markerState: "empty", paneDrift: true,
+			wantProbes: 1, wantReads: 1},
 		{name: "ownerless discovery on competing marker stays quiet", missingOwner: true, markerState: "competing",
 			wantProbes: 1, wantReads: 1},
 		{name: "unbound caller inventory error", unboundCaller: "error", wantProbes: 1, wantReads: 1,
@@ -1547,7 +1568,16 @@ func TestEmbeddedCodexDigestPreservesCallerSnapshotRefusals(t *testing.T) {
 						if state == "live" {
 							state = "S"
 						}
-						return ports.Bounded{Stdout: fmt.Appendf(nil, "Sat Jan 1 00:00:00 2000 %s\n", state)}, nil
+						start := "Sat Jan 1 00:00:00 2000"
+						if tc.reusedCaller {
+							start = "Sun Jan 2 00:00:00 2000"
+						}
+						return ports.Bounded{Stdout: fmt.Appendf(nil, "%s %s\n", start, state)}, nil
+					case len(spec.Args) == 6 && spec.Args[1] == "46" && (tc.ownerState != "" || tc.ownerErr != nil):
+						if tc.expireOnOwner {
+							ctx.deadline = time.Now().Add(-time.Second)
+						}
+						return ports.Bounded{Stdout: fmt.Appendf(nil, "Sat Jan 1 00:00:00 2000 %s\n", tc.ownerState)}, tc.ownerErr
 					}
 				}
 				if tc.processFailure && processProbes == 1 &&

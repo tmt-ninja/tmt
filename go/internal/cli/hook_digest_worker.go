@@ -168,6 +168,13 @@ func digestTmuxCallerRefusal(ctx context.Context, probed bool, err error) error 
 	return nil
 }
 
+func digestContinuationOwnerProbeRefusal(ctx context.Context) hookDigestRefusal {
+	if deadline, bounded := ctx.Deadline(); bounded && !time.Now().Before(deadline) {
+		return hookDigestRefusal("launch:deadline")
+	}
+	return hookDigestRefusal("launch:continuation:owner_probe")
+}
+
 // Only a live observation of the same PID with a different valid start
 // means reuse. Suspended, gone and zombie observations have their own result.
 func digestOwnerRefusal(ctx context.Context, expected runtime.Incarnation, observation runtime.Observation, err error) error {

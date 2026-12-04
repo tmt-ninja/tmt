@@ -213,17 +213,24 @@ func (app application) withCodexDigestLaunch(ctx context.Context, root home.Root
 	scopeConflict := selection == hookCaptureConflictingCoordinates || ownerConflict
 	inactiveBinding := selection == 0 && capture.Binding.ID != "" && digestInactiveBinding(capture.Binding) &&
 		(scope == nil || !ownerConflict && validDigestHookLaunch(*scope))
+	awaitingOwnedRuntime := hookAwaitingNextSession(sessionState) && sessionState.PlainProgram == nil &&
+		sessionState.Runtime.PID != capture.Binding.PanePID && validHookIncarnation(*sessionState.Runtime) &&
+		storedOwner != nil && validHookIncarnation(*storedOwner)
+	matchingAwaiting := selection == 0 && awaitingOwnedRuntime && *storedOwner == capture.Owner &&
+		(scope == nil || validDigestHookLaunch(*scope))
+	awaitingInactiveMarker := matchingAwaiting && session != "" &&
+		core.ValidUUID(string(capture.Binding.ID)) && core.ValidUUID(string(capture.Binding.IdentityID)) &&
+		digestInactiveMarker(capture.Identity, capture.Binding, probe)
 	var callerRefusal hookDigestRefusal
 	switch {
 	case selection == hookCaptureNoBinding:
 		callerRefusal = "launch:caller"
+	case awaitingInactiveMarker:
+		callerRefusal = "launch:binding"
 	case selection == hookCaptureNoOwner || scopeConflict || inactiveBinding:
 		if selection != hookCaptureNoOwner && !inactiveBinding {
-			awaitingConflict := hookAwaitingNextSession(sessionState) &&
-				sessionState.Runtime.PID != capture.Binding.PanePID && validHookIncarnation(*sessionState.Runtime) &&
-				storedOwner != nil && validHookIncarnation(*storedOwner)
 			if scope == nil || !validDigestHookLaunch(*scope) || sessionState.PlainProgram != nil ||
-				sessionState.RuntimeState != "running" && !awaitingConflict {
+				sessionState.RuntimeState != "running" && !awaitingOwnedRuntime {
 				return nil
 			}
 		}
@@ -246,20 +253,23 @@ func (app application) withCodexDigestLaunch(ctx context.Context, root home.Root
 			if err != nil {
 				return digestCallerProcessRefusal(ctx)
 			}
-			if main.Valid() {
-				return callerRefusal
+			if !main.Valid() {
+				return nil
 			}
-			return nil
+			if awaitingInactiveMarker && uint64(main.PID) == sessionState.Runtime.PID && main.Start == sessionState.Runtime.StartIdentity {
+				// Native probes the owner before the inactive marker prevents continuation.
+				if _, err := observer.Observe(ctx, int(storedOwner.PID)); err != nil {
+					return digestContinuationOwnerProbeRefusal(ctx)
+				}
+			}
+			return callerRefusal
 		}
 		return nil
 	}
 	if capture.Binding.ID == "" || !validHookIncarnation(capture.Owner) {
 		return nil
 	}
-	observer.CheckAwaitingCodexRuntime = selection == 0 && hookAwaitingNextSession(sessionState) &&
-		sessionState.PlainProgram == nil && sessionState.Runtime.PID != capture.Binding.PanePID &&
-		validHookIncarnation(*sessionState.Runtime) && storedOwner != nil && *storedOwner == capture.Owner &&
-		(scope == nil || validDigestHookLaunch(*scope))
+	observer.CheckAwaitingCodexRuntime = matchingAwaiting
 	owner := runtime.Incarnation{PID: int(capture.Owner.PID), Start: capture.Owner.StartIdentity}
 	main, err := observer.ProveEmbeddedCodexHook(ctx, capture.Identity, capture.Binding, probe, owner, os.Getpid())
 	if errors.Is(err, runtime.ErrEmbeddedCodexDigestAwaitingRuntimeMismatch) {

@@ -335,7 +335,7 @@ func proveAgyDigestLaunch(ctx context.Context, store ports.Store, endpoint core.
 		}
 		// Native observes the owner before the inactive endpoint prevents continuation.
 		if _, err := observer.Observe(ctx, int(owner.PID)); err != nil {
-			return nil, agyDigestContinuationOwnerProbeRefusal(ctx)
+			return nil, digestContinuationOwnerProbeRefusal(ctx)
 		}
 		return nil, hookDigestRefusal("launch:binding")
 	}
@@ -348,7 +348,7 @@ func proveAgyDigestLaunch(ctx context.Context, store ports.Store, endpoint core.
 	}
 	var ownerProbe *agy.DigestOwnerProbeError
 	if errors.As(err, &ownerProbe) {
-		return nil, agyDigestContinuationOwnerProbeRefusal(ctx)
+		return nil, digestContinuationOwnerProbeRefusal(ctx)
 	}
 	if err != nil || main.PID == 0 {
 		return nil, agyDigestCallerProcessFailure(ctx, err)
@@ -376,13 +376,6 @@ func proveAgyDigestMarkerCaller(ctx context.Context, observer runtime.Observer, 
 		return core.ProcessIncarnation{}, nil
 	}
 	return core.ProcessIncarnation{PID: uint64(main.PID), StartIdentity: main.Start}, nil
-}
-
-func agyDigestContinuationOwnerProbeRefusal(ctx context.Context) hookDigestRefusal {
-	if deadline, bounded := ctx.Deadline(); bounded && !time.Now().Before(deadline) {
-		return hookDigestRefusal("launch:deadline")
-	}
-	return hookDigestRefusal("launch:continuation:owner_probe")
 }
 
 func agyDigestBindingRefusal(ctx context.Context, identity core.Identity, binding core.Binding, probe core.EndpointProbe, runner ports.Process, expected *core.ProcessIncarnation) error {

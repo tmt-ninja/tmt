@@ -4158,6 +4158,10 @@ remove or keep (lead final gap review).
   exact pane when its marker is observed empty or competing
   (`provider_hook_command.rs:969-1017,2197-2203,1250-1283`). Fakes cover
   running and awaiting rows and keep unknown, foreign and drifted markers quiet.
+  On the same inactive marker, matching awaiting launches refuse runtime
+  drift before probing the owner. With the same runtime, one owner observation
+  precedes refusal, with native continuation-owner error and deadline precedence
+  (`provider_hook_command.rs:2205-2229,2273-2290`). No writer or claim is reached.
   Handoff:
   go-1/next-wip, remaining caller, process and continuation diagnostics
   still open. Focused checks only.
