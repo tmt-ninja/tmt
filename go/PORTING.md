@@ -4065,7 +4065,12 @@ remove or keep (lead final gap review).
   launcher incarnation or absent recorded owner with matching supplied
   IDs follows the same proof and `launch:binding` ordering. Fakes cover
   owner PID/start, process and deadline precedence, drift, and
-  definitely-unsent settlement without a launcher probe or claim. Handoff:
+  definitely-unsent settlement without a launcher probe or claim.
+  Exact owned Claude tmux bindings recorded as ended or unknown outside
+  awaiting-next-session also prove the caller before `launch:binding`
+  (`binding/session.rs:565-575`, `provider_hook_command.rs:2197-2203,1250-1260`).
+  Fakes cover all three awaiting transitions, process/deadline precedence,
+  and definitely-unsent settlement after a refused recheck. Handoff:
   go-1/next-wip, remaining caller, process and continuation diagnostics
   still open. Focused checks only.
 - [x] `CLI-49h`. Antigravity legacy `__focus-hook` restart notice.

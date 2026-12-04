@@ -251,7 +251,7 @@ func proveAgyDigestLaunch(ctx context.Context, store ports.Store, endpoint core.
 		IdentityID: binding.IdentityID, BindingID: binding.ID,
 		OwnerPID: owner.PID, OwnerStart: owner.StartIdentity,
 	}
-	awaiting := agyAwaitingSession(binding.Session)
+	awaiting := hookAwaitingNextSession(binding.Session)
 	scopeMismatch := false
 	if scope != nil {
 		launch.StartupInput = scope.StartupInput

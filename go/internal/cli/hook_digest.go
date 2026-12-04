@@ -292,9 +292,10 @@ func (app application) proveClaudeStop(ctx context.Context, root home.Root, stor
 		return claude.StartupCapture{}, core.ProcessIncarnation{}, hookDigestRefusal("launch:caller")
 	case hookCaptureWrongBinding:
 		return claude.StartupCapture{}, core.ProcessIncarnation{}, hookDigestRefusal("launch:binding")
-	case hookCaptureBindingRefusalNeedsCaller:
+	case hookCaptureBindingRefusalNeedsCaller, hookCaptureInactiveBindingNeedsCaller:
 		binding := &capture.Binding
-		if binding.Session.RuntimeState != "running" || binding.Session.PlainProgram != nil || binding.PaneIncarnation == nil {
+		if binding.PaneIncarnation == nil || binding.Session.PlainProgram != nil ||
+			selection == hookCaptureBindingRefusalNeedsCaller && binding.Session.RuntimeState != "running" {
 			return claude.StartupCapture{}, core.ProcessIncarnation{}, nil
 		}
 		if evidence, _ := core.EvaluateBinding(capture.Identity, binding, probe); evidence != core.BindingActive {
@@ -340,6 +341,15 @@ func (app application) proveClaudeStop(ctx context.Context, root home.Root, stor
 		return capture, main, claudeDigestCallerProcessRefusal(ctx)
 	}
 	return capture, main, err
+}
+
+// claudeDigestInactiveBinding excludes rows that may continue a provider session.
+func claudeDigestInactiveBinding(binding core.Binding) bool {
+	state := binding.Session
+	return (state.RuntimeState == "unknown" || state.RuntimeState == "ended") &&
+		state.PlainProgram == nil && state.Runtime != nil && state.Runtime.PID != binding.PanePID &&
+		validHookIncarnation(*state.Runtime) && state.LaunchOwner != nil && validHookIncarnation(*state.LaunchOwner) &&
+		!hookAwaitingNextSession(state)
 }
 
 // claudeDigestTmuxCallerRefusal proves the caller before reporting a refusal from storage.

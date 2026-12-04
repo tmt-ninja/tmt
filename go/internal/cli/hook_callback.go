@@ -278,6 +278,7 @@ const (
 	hookCaptureNoBinding hookCaptureSelection = iota + 1
 	hookCaptureWrongBinding
 	hookCaptureBindingRefusalNeedsCaller
+	hookCaptureInactiveBindingNeedsCaller
 )
 
 // selectHookCapture keeps exact misses distinct from incomplete storage data.
@@ -315,6 +316,11 @@ func selectHookCapture(ctx context.Context, store ports.Store, launch *hookCoord
 				capture = claude.StartupCapture{Identity: *identity, Binding: *binding, Probe: probe}
 				selection = hookCaptureBindingRefusalNeedsCaller
 			}
+			return nil
+		}
+		if proveRefusalCaller && claudeDigestInactiveBinding(*binding) {
+			capture = claude.StartupCapture{Identity: *identity, Binding: *binding, Probe: probe}
+			selection = hookCaptureInactiveBindingNeedsCaller
 			return nil
 		}
 		var owner core.ProcessIncarnation

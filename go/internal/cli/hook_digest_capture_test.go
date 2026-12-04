@@ -351,8 +351,8 @@ func TestClaudeDigestCallerProcessRefusals(t *testing.T) {
 		reported                                              string
 		noReportedPID, wantProof                              bool
 		reusedPID, differentPID                               bool
-		storedSession                                         string
-		noStoredSession, noRuntime                            bool
+		storedSession, runtimeState, lastTransition           string
+		noStoredSession, noRuntime, noRememberedRead          bool
 		parent, noSelection                                   bool
 		noSnapshot, mismatchedBinding, noOwner                bool
 		rememberedDriver                                      core.DriverName
@@ -484,6 +484,22 @@ func TestClaudeDigestCallerProcessRefusals(t *testing.T) {
 			state: "S", probes: 3, wantProof: true},
 		{name: "ordinary Stop supplied owner mismatch stays quiet", ordinary: true, scopeKind: "owner PID"},
 		{name: "unscoped capture proof supplied owner mismatch stays quiet", scopeKind: "owner start"},
+		{name: "ended binding refuses worker before claim", worker: true, runtimeState: "ended",
+			noRememberedRead: true, noStoredSession: true, noSelection: true, state: "S", probes: 2, want: "launch:binding"},
+		{name: "unknown nonawaiting binding refuses claimed recheck", rechecking: true, runtimeState: "unknown",
+			noRememberedRead: true, state: "S", probes: 2, want: "launch:binding"},
+		{name: "unknown cleared binding remains awaiting", parent: true, runtimeState: "unknown", lastTransition: "cleared"},
+		{name: "unknown resumed binding remains awaiting", parent: true, runtimeState: "unknown", lastTransition: "resumed"},
+		{name: "unknown ended transition remains awaiting", parent: true, runtimeState: "unknown", lastTransition: "ended"},
+		{name: "ended binding yields to process failure", parent: true, runtimeState: "ended", noRememberedRead: true,
+			callerErr: failure, probes: 1, want: "launch:caller:process"},
+		{name: "ended binding yields to process deadline", parent: true, runtimeState: "ended", noRememberedRead: true,
+			callerErr: failure, expired: true, probes: 1, want: "launch:deadline"},
+		{name: "ended binding with pane drift stays quiet", parent: true, runtimeState: "ended", noRememberedRead: true, markerState: "drift"},
+		{name: "ended binding with mismatched supplied coordinates stays quiet", parent: true, runtimeState: "ended", scopeKind: "binding"},
+		{name: "ended binding with missing runtime stays quiet", parent: true, runtimeState: "ended", noRuntime: true},
+		{name: "ordinary Stop keeps ended binding refusal quiet", ordinary: true, runtimeState: "ended"},
+		{name: "BeforeDigest keeps ended binding refusal quiet", runtimeState: "ended"},
 		{name: "launch-only worker checks remembered selection before claim", worker: true, noSelection: true, state: "S",
 			probes: 2, want: "launch:remembered"},
 		{name: "launch-only worker checks inactive marker before claim", worker: true, markerState: "empty", state: "S",
@@ -550,6 +566,12 @@ func TestClaudeDigestCallerProcessRefusals(t *testing.T) {
 				probe: func(context.Context, ports.PaneRef) (core.EndpointProbe, error) { return snapshot, nil },
 			}}
 			current := binding
+			if tc.runtimeState != "" {
+				current.Session.RuntimeState = tc.runtimeState
+			}
+			if tc.lastTransition != "" {
+				current.Session.LastTransition = &tc.lastTransition
+			}
 			if tc.unbound {
 				current = core.Binding{}
 			}
@@ -602,7 +624,7 @@ func TestClaudeDigestCallerProcessRefusals(t *testing.T) {
 					wantRememberedReads = 0
 				}
 			}
-			if tc.noOwner || tc.scopeKind != "" && tc.scopeKind != "same" {
+			if tc.noOwner || tc.noRememberedRead || tc.scopeKind != "" && tc.scopeKind != "same" {
 				wantRememberedReads = 0
 			}
 			observedPID := mainPID

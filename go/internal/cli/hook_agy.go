@@ -261,7 +261,7 @@ func (app application) runAgyHook(ctx context.Context, root home.Root, body []by
 			return hookReport{}
 		}
 		switch {
-		case owner != nil && agyAwaitingSession(binding.Session):
+		case owner != nil && hookAwaitingNextSession(binding.Session):
 			target = continueAgyHookSession(ctx, store, *target, probe, *owner, incarnation, stop.Session)
 		case owner == nil && !stop.Interrupted && binding.Session == (core.BindingSessionState{RuntimeState: "unknown"}):
 			target = adoptAgySession(ctx, store, *target, incarnation, stop.Session)
@@ -272,7 +272,7 @@ func (app application) runAgyHook(ctx context.Context, root home.Root, body []by
 		app.captureAgyStop(ctx, root, store, *target, owner, incarnation, stop, activityOnly)
 		return hookReport{}
 	}
-	if owner != nil && (isPrompt || isTool) && agyAwaitingSession(binding.Session) {
+	if owner != nil && (isPrompt || isTool) && hookAwaitingNextSession(binding.Session) {
 		session := prompt.Session
 		if isTool {
 			session = tool.Session
@@ -617,7 +617,7 @@ func agyPTYCallerProbe(ctx context.Context, root home.Root, pane pty.PaneEvidenc
 	return claim, probe, nil
 }
 
-func agyAwaitingSession(state core.BindingSessionState) bool {
+func hookAwaitingNextSession(state core.BindingSessionState) bool {
 	if state.RuntimeState != "unknown" || state.Runtime == nil || state.LastTransition == nil {
 		return false
 	}
