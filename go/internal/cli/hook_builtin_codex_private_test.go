@@ -69,6 +69,9 @@ func builtinCodexHooksOutcome(t *testing.T, ctx context.Context, runtimeName, ex
 	if err := os.Mkdir(providerHome, 0o700); err != nil {
 		t.Fatal(err)
 	}
+	// As on tmux, the provider home already owns a Stop hook, so the launch
+	// adds only the Digest Stop callback (native digest.rs compose).
+	installPrivateCodexStop(t, providerHome, executable)
 	root, err := home.Resolve(func(key string) (string, bool) {
 		if key == flavor.EnvHome {
 			return filepath.Join(world, "state"), true
