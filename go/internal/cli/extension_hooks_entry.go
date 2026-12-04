@@ -49,6 +49,17 @@ func (r extensionHooksReport) Human(w io.Writer) error {
 	return err
 }
 
+func extensionHooksDisableReport(name string, changed bool) extensionHooksReport {
+	text := fmt.Sprintf("Hooks for %s were not enabled.", name)
+	if changed {
+		text = fmt.Sprintf("Disabled hooks for %s.", name)
+	}
+	return extensionHooksReport{
+		document: extensionReportDocument{{"name", name}, {"changed", changed}},
+		text:     text, changed: changed,
+	}
+}
+
 func runExtensionHooks(ctx context.Context, root home.Root, inv invocation) output.Report {
 	if len(inv.path) == 2 {
 		command := flavor.Binary + " extension hooks"
@@ -78,14 +89,7 @@ func runExtensionHooks(ctx context.Context, root home.Root, inv invocation) outp
 		if err != nil {
 			return extensionHooksFailure(err)
 		}
-		text := fmt.Sprintf("Hooks for %s were not enabled.", name)
-		if changed {
-			text = fmt.Sprintf("Disabled hooks for %s.", name)
-		}
-		return extensionHooksReport{
-			document: map[string]any{"name": name, "changed": changed},
-			text:     text, changed: changed,
-		}
+		return extensionHooksDisableReport(name, changed)
 	case "ls":
 		consents, err := exthooks.List(root)
 		if err != nil {

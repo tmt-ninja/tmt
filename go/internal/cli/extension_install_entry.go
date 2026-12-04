@@ -437,12 +437,14 @@ type extensionRemoveReport struct {
 func (r extensionRemoveReport) ExitStatus() int            { return 0 }
 func (r extensionRemoveReport) HumanStream() output.Stream { return output.Stdout }
 func (r extensionRemoveReport) JSON() any {
-	document := map[string]any{"extension": r.name, "installed": false, "changed": r.changed,
-		"skillsRemoved": r.skills.Removed, "skillsKept": r.skills.Kept, "kept": []string{"releases", "hookConsent"}}
-	if len(r.affects) != 0 {
-		document["affects"] = r.affects
+	document := orderedCompleteObject{
+		{"extension", r.name}, {"installed", false}, {"changed", r.changed},
+		{"skillsRemoved", r.skills.Removed}, {"skillsKept", r.skills.Kept}, {"kept", []string{"releases", "hookConsent"}},
 	}
-	return document
+	if len(r.affects) != 0 {
+		document = document.set("affects", r.affects)
+	}
+	return extensionReportDocument(document)
 }
 
 func (r extensionRemoveReport) Human(w io.Writer) error {
@@ -604,7 +606,14 @@ func (r localExtensionInstallReport) MarshalJSON() ([]byte, error) {
 	if skills, ok := document["skills"].(map[string]any); ok {
 		row = row.set("skills", orderedExtensionInstallSkills(skills))
 	}
-	return jsonv2.Marshal(row, jsonv2.FormatNilSliceAsNull(true), jsonv2.FormatNilMapAsNull(true))
+	return extensionReportDocument(row).MarshalJSON()
+}
+
+// extensionReportDocument preserves native field order through the CLI's JSON encoder.
+type extensionReportDocument orderedCompleteObject
+
+func (r extensionReportDocument) MarshalJSON() ([]byte, error) {
+	return jsonv2.Marshal(orderedCompleteObject(r), jsonv2.FormatNilSliceAsNull(true), jsonv2.FormatNilMapAsNull(true))
 }
 
 func (r localExtensionInstallReport) reportDocument() map[string]any {

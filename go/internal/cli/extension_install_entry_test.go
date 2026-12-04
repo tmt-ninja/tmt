@@ -26,6 +26,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/invoke"
+	"github.com/tmt-ninja/tmt/go/internal/output"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 	"github.com/tmt-ninja/tmt/go/test/clitest"
 	"github.com/tmt-ninja/tmt/go/test/tmuxtest"
@@ -2180,6 +2181,33 @@ func TestStandaloneExtensionReportNativeJSONOrder(t *testing.T) {
 			}
 			var stdout, stderr bytes.Buffer
 			status := publish(&stdout, &stderr, report, true)
+			if status != 0 || stderr.Len() != 0 || stdout.String() != tc.want+"\n" {
+				t.Fatalf("status=%d stderr=%q stdout=%q, want %s", status, &stderr, &stdout, tc.want)
+			}
+		})
+	}
+}
+
+func TestExtensionRemoveAndHooksDisableNativeJSONOrder(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		report output.Report
+		want   string
+	}{
+		{"removed with affected uses", extensionRemoveReport{
+			name: "remote", changed: true,
+			skills:  install.OwnedRemoval{Removed: []string{"/fixture/old"}, Kept: []string{"/fixture/active"}},
+			affects: []install.ExtensionAffectedUse{{Extension: "colab", Feature: "links", Label: "Links"}},
+		}, `{"extension":"remote","installed":false,"changed":true,"skillsRemoved":["/fixture/old"],"skillsKept":["/fixture/active"],"kept":["releases","hookConsent"],"affects":[{"extension":"colab","feature":"links","label":"Links"}]}`},
+		{"already removed", extensionRemoveReport{
+			name: "remote", skills: install.OwnedRemoval{Removed: []string{}, Kept: []string{}},
+		}, `{"extension":"remote","installed":false,"changed":false,"skillsRemoved":[],"skillsKept":[],"kept":["releases","hookConsent"]}`},
+		{"hooks disabled", extensionHooksDisableReport("remote", true), `{"name":"remote","changed":true}`},
+		{"hooks already disabled", extensionHooksDisableReport("remote", false), `{"name":"remote","changed":false}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var stdout, stderr bytes.Buffer
+			status := publish(&stdout, &stderr, tc.report, true)
 			if status != 0 || stderr.Len() != 0 || stdout.String() != tc.want+"\n" {
 				t.Fatalf("status=%d stderr=%q stdout=%q, want %s", status, &stderr, &stdout, tc.want)
 			}
