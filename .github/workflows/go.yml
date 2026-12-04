@@ -60,6 +60,14 @@ jobs:
           start=$(date +%s)
           go build ./...
           echo "${{ matrix.os }} build: $(( $(date +%s) - start ))s" >> "$GITHUB_STEP_SUMMARY"
+      - name: pty sampler (ENXIO probe, macOS only)
+        # Probe branch only (go-3/enxio-probe, never poc/go): read-only count
+        # of allocated pty replicas every 10 s, bounded to 25 minutes.
+        if: runner.os == 'macOS'
+        run: |
+          f="$RUNNER_TEMP/ttys-samples.txt"
+          nohup sh -c 'i=0; while [ $i -lt 150 ]; do echo "$(date -u +%H:%M:%S) $(ls /dev/ttys* 2>/dev/null | wc -l)"; i=$((i+1)); sleep 10; done' > "$f" 2>&1 &
+          echo "sampler started"
       - name: test
         run: |
           start=$(date +%s)
@@ -67,6 +75,26 @@ jobs:
           # 8 minutes on macOS runners. Per-test deadlines are unchanged.
           env -u TMUX -u TMUX_PANE go test -count=1 -timeout 14m ./...
           echo "${{ matrix.os }} test: $(( $(date +%s) - start ))s" >> "$GITHUB_STEP_SUMMARY"
+      - name: pty samples (ENXIO probe)
+        if: always() && runner.os == 'macOS'
+        run: |
+          cat "$RUNNER_TEMP/ttys-samples.txt" || true
+          sort -k2 -n "$RUNNER_TEMP/ttys-samples.txt" | tail -1 | sed 's/^/peak: /' || true
+      - name: pty holders on failure (ENXIO probe)
+        if: failure() && runner.os == 'macOS'
+        run: |
+          echo "== allocated replicas: $(ls /dev/ttys* 2>/dev/null | wc -l)"
+          echo "== kernel ptmx_max log"
+          sudo -n log show --last 30m --style compact --predicate 'eventMessage CONTAINS "ptmx_max limit"' 2>&1 | tail -20 || true
+          echo "== holders by command and parent command"
+          sudo -n lsof -nP -t /dev/ttys* 2>/dev/null | sort -u > "$RUNNER_TEMP/holders.txt" || true
+          echo "holder processes: $(wc -l < "$RUNNER_TEMP/holders.txt")"
+          while read -r pid; do
+            ppid=$(ps -o ppid= -p "$pid" 2>/dev/null | tr -d ' ')
+            echo "$(ps -o comm= -p "$pid" 2>/dev/null) <- $(ps -o comm= -p "$ppid" 2>/dev/null) (ppid $ppid)"
+          done < "$RUNNER_TEMP/holders.txt" | sort | uniq -c | sort -rn | head -60
+          echo "== holders with their start and args"
+          while read -r pid; do ps -o pid=,ppid=,lstart=,args= -p "$pid" 2>/dev/null; done < "$RUNNER_TEMP/holders.txt" | head -40 | cut -c1-300
       - name: fish completion
         # CLI-43: fish has no local runner; check syntax and one runtime
         # completion of the nativecompat script in a private home.
