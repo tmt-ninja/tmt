@@ -4878,8 +4878,19 @@ both runtimes after receiving sync was added.
     (CLI-36's consented hook boundary), and skill-refresh's two cases
     (managed skill refresh). extension-command's exec failure was a gap
     too and is fixed: Go now reports native's "Could not execute
-    extension '<path>': <io error>" line. 48 expanded it.each names are
-    prepared for the next pass.
+    extension '<path>': <io error>" line. Second pass: 35 expanded it.each
+    names and 9 Core candidates. Four it.each templates stay out, known
+    blocked: setup's stderr TTY consent rows (a terminal), driver-consent's
+    declining rows (driver approval, CLI-42, go-1), and installation's
+    explicit install for each of 8 providers (held back in triage; its
+    blocker is not yet confirmed, so run it alone before adding it).
+    extension-install.test.ts and setup-guided.test.ts are off the Go
+    allowlist for now (run 47436719459 failed both suites identically on
+    native and Go): their beforeAll builds release fixtures from
+    rust/target/debug/tmt-colab, which the parity image
+    (typescript/test/e2e/Dockerfile) never builds; earlier runs loaded only
+    because the cached target dir happened to hold it. They return once the
+    e2e image builds tmt-colab (reported to the e2e squad).
   - Digest, reply batching, talk completion and attention (CLI-20, CLI-49):
     49 cases; owner go-1; size M. Files: digest-delivery 16, reply-batching
     12, talk-completion(e2e) 10, exchange-attention(e2e) 7,
