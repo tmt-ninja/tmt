@@ -3014,28 +3014,29 @@ remove or keep (lead final gap review).
     internal/adapters/workspace had run for 120-140 s while other packages
     (internal/cli, ~450 s of private tmux servers) ran beside it.
     Mechanism, ranked from Apple's public xnu (bsd/kern/tty_ptmx.c,
-    tty_dev.c): (1) most likely the pty clone cap. posix_openpt reaches
-    ptcopen, and ptmx_get_ioctl(PF_OPEN_M) returns NULL, so ENXIO, once
-    pis_total - pis_free >= ptmx_max (511, PTMX_MAX_DEFAULT; the kernel logs
-    "ptmx_get_ioctl failed due to ptmx_max limit"). A minor is freed only
-    on the last close of both its master and replica (ptmx_free_ioctl), so
-    any process still holding a replica, such as a test shell or child that
-    outlived its tmux server, keeps its minor. The job-start count (16
-    ttys) does not measure the count at failure. The new-window hit has no
-    Go step before the fork, which fits a job-wide cap and not the restore
-    path. (2) Less likely: ptsopen's ENXIO on the replica open after
-    ptsname, which needs the just-allocated slot to vanish; nothing in
-    tmux's openpty can free it in between. (3) Unlikely now: the Go-only
-    TerminalForeground replica open and close before respawn. It cannot
-    exhaust minors, and it does not explain the new-window hit. Not a
-    native divergence.
-    Gated experiment (a dispatch, no test or product change): in the macOS
-    job, sample `ls /dev/ttys* | wc -l` every 10 s in the background
-    during `go test`. On failure, print
-    `log show --last 20m --predicate 'eventMessage CONTAINS "ptmx_max limit"'`
-    and the processes holding /dev/ttys* (`lsof -t /dev/ttys*` grouped by
-    command and parent). A count near 511 and that log line confirm (1);
-    the holders then name the test that leaks replicas, which is the fix.
+    tty_dev.c): (1) most likely, reuse of a just-freed minor. ptmx_clone
+    hands out the lowest free minor, and ptmx_free_ioctl marks the slot
+    free under DEVFS_LOCK but removes the old /dev/ttysN (devfs_remove)
+    only after unlocking. A pty that is closed and at once reopened gets
+    the same minor while the old node is still being torn down: that is
+    respawn-pane -k (tmux closes the old master and calls forkpty at once)
+    and window churn in a bulk test. The new node's devfs_make_node then
+    fails, and the kernel logs "devfs_make_node() call failed for
+    ptmx_get_ioctl()". openpty's open of /dev/ttysN can then land on the
+    dying node: ENXIO, or ENOENT once it is gone. This is not Go-specific,
+    but Go's extra replica open before respawn (TerminalForeground) could
+    widen the window. A fix candidate (reading the foreground without
+    opening the replica) waits for evidence. (2) Weakened: the clone cap.
+    ENXIO comes once pis_total - pis_free >= ptmx_max (511), with the log
+    line "ptmx_get_ioctl failed due to ptmx_max limit". devfs keeps exactly
+    one /dev/ttysN per allocated minor, so `ls /dev/ttys*` measures the
+    count. Three probe runs of go-3/enxio-probe (47399071338 and two on
+    75526f4b47) were green on macOS, and the count peaked at 27, 26 and 48.
+    (3) Unlikely: the replica open itself exhausting minors.
+    The probe branch go-3/enxio-probe (75526f4b47; never for poc/go)
+    samples /dev/ttys* every 10 s. On failure it prints both kernel log
+    lines and the holders of /dev/ttys*. Dispatch it again at the next real
+    hit: the devfs line confirms (1), and a count near 511 confirms (2).
 - [x] `CLI-35` Compose `tick` runs, status and timer controls.
   Bare timer matches native preview, help remains read-only and preview
   refuses consent flags. Human holder JSON follows native declaration order.
