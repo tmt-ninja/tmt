@@ -78,6 +78,16 @@ func prepareCodexHook(ctx context.Context, store ports.Store, launch *hookCoordi
 		refusesCodexThreadTransition(session, event) {
 		return nil, errCodexHookUnavailable
 	}
+	// Native Learning::defer (session_learning.rs:637-747): a launch's start
+	// on an embedded provider is admitted directly only while its binding
+	// runs this exact process for this owner. Once the launch is admitted,
+	// any other start (for example after a SessionEnd) cannot be staged
+	// again and is refused; an unadmitted launch keeps the pending path.
+	if launch != nil && event.Transition != codex.HookEnded &&
+		session.LaunchOwner != nil && *session.LaunchOwner == capture.Owner &&
+		(session.RuntimeState != "running" || session.Runtime == nil || *session.Runtime != incarnation) {
+		return nil, errCodexHookUnavailable
+	}
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
