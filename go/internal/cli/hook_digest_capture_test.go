@@ -1231,25 +1231,45 @@ func TestEmbeddedCodexDigestPreservesCallerSnapshotRefusals(t *testing.T) {
 	ref := ports.PaneRef{Server: server.Socket, PaneID: "%9"}
 	failure := errors.New("private endpoint probe failure")
 	for _, tc := range []struct {
-		name                                         string
+		name, unboundCaller                          string
 		probeErr, readErr                            error
 		retry, expire, commandExit, malformed, drift bool
 		pinned, unobserved, rechecking               bool
 		processFailure, expireOnProcess              bool
 		runtimeDrift, expireOnRead, success          bool
-		wantProbes, wantReads                        int
+		marked, missingOwner                         bool
+		wantProbes, wantReads, wantUnboundProbes     int
 		refusal                                      hookDigestRefusal
 	}{
 		{name: "explicit failure", probeErr: failure, wantProbes: 1, refusal: "launch:caller_probe", rechecking: true},
 		{name: "deadline wins over explicit failure", probeErr: failure, expire: true, wantProbes: 1, refusal: "launch:deadline"},
-		{name: "command error recovers with one storage read", commandExit: true, retry: true, wantProbes: 2, wantReads: 1},
-		{name: "missing pane recovers with one storage read", retry: true, wantProbes: 2, wantReads: 1},
+		{name: "command error recovers with one storage read", commandExit: true, retry: true, wantProbes: 2, wantReads: 1,
+			unboundCaller: "live", wantUnboundProbes: 2, refusal: "launch:caller"},
+		{name: "missing pane recovers with one storage read", retry: true, wantProbes: 2, wantReads: 1,
+			unboundCaller: "live", wantUnboundProbes: 2, refusal: "launch:caller"},
 		{name: "missing pane exhausts retry budget", retry: true, expire: true, wantProbes: 2, refusal: "launch:deadline"},
 		{name: "pinned caller pane has different PID", pinned: true, wantProbes: 1, refusal: "launch:caller:pane"},
 		{name: "selected caller unobserved", unobserved: true, refusal: "launch:caller"},
 		{name: "malformed selector stays quiet", malformed: true},
 		{name: "unproved server drift stays quiet", drift: true, wantProbes: 1},
-		{name: "exact snapshot reaches one storage read", wantProbes: 1, wantReads: 1},
+		{name: "unbound pane settles recheck unsent", unboundCaller: "live", rechecking: true, wantProbes: 1, wantReads: 1,
+			wantUnboundProbes: 2, refusal: "launch:caller"},
+		{name: "unbound marked pane", unboundCaller: "live", marked: true, wantProbes: 1, wantReads: 1,
+			wantUnboundProbes: 2, refusal: "launch:caller"},
+		{name: "bound row without owner stays quiet", missingOwner: true, wantProbes: 1, wantReads: 1},
+		{name: "unbound caller inventory error", unboundCaller: "error", wantProbes: 1, wantReads: 1,
+			wantUnboundProbes: 1, refusal: "launch:caller:process"},
+		{name: "unbound caller nonzero inventory", unboundCaller: "nonzero", wantProbes: 1, wantReads: 1,
+			wantUnboundProbes: 1, refusal: "launch:caller:process"},
+		{name: "unbound caller absent stays quiet", unboundCaller: "absent", wantProbes: 1, wantReads: 1, wantUnboundProbes: 1},
+		{name: "unbound caller nested stays quiet", unboundCaller: "nested", wantProbes: 1, wantReads: 1, wantUnboundProbes: 1},
+		{name: "unbound caller unknown stays quiet", unboundCaller: "?", wantProbes: 1, wantReads: 1, wantUnboundProbes: 2},
+		{name: "unbound caller stopped", unboundCaller: "T", wantProbes: 1, wantReads: 1,
+			wantUnboundProbes: 2, refusal: "launch:caller:process"},
+		{name: "unbound caller gone", unboundCaller: "Z", wantProbes: 1, wantReads: 1,
+			wantUnboundProbes: 2, refusal: "launch:caller:process"},
+		{name: "unbound caller fails after deadline", unboundCaller: "error", expireOnProcess: true, wantProbes: 1, wantReads: 1,
+			wantUnboundProbes: 1, refusal: "launch:deadline"},
 		{name: "busy snapshot settles recheck unsent", readErr: &storage.BusyError{}, rechecking: true,
 			wantProbes: 1, wantReads: 1, refusal: "launch:caller:storage_busy"},
 		{name: "generic snapshot error", readErr: failure, wantProbes: 1, wantReads: 1,
@@ -1285,7 +1305,7 @@ func TestEmbeddedCodexDigestPreservesCallerSnapshotRefusals(t *testing.T) {
 					return tc.readErr
 				}
 			}
-			if tc.processFailure || tc.runtimeDrift || tc.success {
+			if tc.processFailure || tc.runtimeDrift || tc.success || tc.marked || tc.missingOwner {
 				identities, identity, _ := requestIdentitiesFixture()
 				owner := core.ProcessIncarnation{PID: 46, StartIdentity: hookStart}
 				main := core.ProcessIncarnation{PID: 45, StartIdentity: hookStart}
@@ -1299,7 +1319,12 @@ func TestEmbeddedCodexDigestPreservesCallerSnapshotRefusals(t *testing.T) {
 				}
 				marker = new(binding.Marker(*identity))
 				store.callerTestTx.identityTxFake = identityTxFake{records: identities.records}
-				store.callerBindingRepo.row = binding
+				if !tc.marked {
+					if tc.missingOwner {
+						binding.Session.LaunchOwner = nil
+					}
+					store.callerBindingRepo.row = binding
+				}
 			}
 			app := application{store: store, caller: callerSelector{
 				lookup: func(key string) (string, bool) {
@@ -1351,6 +1376,32 @@ func TestEmbeddedCodexDigestPreservesCallerSnapshotRefusals(t *testing.T) {
 			processProbes := 0
 			runner := digestWorkerRun(func(_ context.Context, spec ports.ProcessSpec) (ports.Bounded, error) {
 				processProbes++
+				if tc.unboundCaller != "" {
+					switch {
+					case slices.Equal(spec.Args, []string{"-A", "-o", "pid=,ppid=,comm="}):
+						if tc.expireOnProcess {
+							ctx.deadline = time.Now().Add(-time.Second)
+						}
+						switch tc.unboundCaller {
+						case "absent":
+							return ports.Bounded{}, nil
+						case "nonzero":
+							return ports.Bounded{ExitCode: 1}, nil
+						case "error":
+							return ports.Bounded{}, failure
+						case "nested":
+							return ports.Bounded{Stdout: fmt.Appendf(nil, "44 1 sh\n46 44 codex\n45 46 codex\n%d 45 tmt-go\n", os.Getpid())}, nil
+						default:
+							return ports.Bounded{Stdout: fmt.Appendf(nil, "44 1 sh\n45 44 codex\n%d 45 tmt-go\n", os.Getpid())}, nil
+						}
+					case len(spec.Args) == 6 && spec.Args[1] == "45":
+						state := tc.unboundCaller
+						if state == "live" {
+							state = "S"
+						}
+						return ports.Bounded{Stdout: fmt.Appendf(nil, "Sat Jan 1 00:00:00 2000 %s\n", state)}, nil
+					}
+				}
 				if tc.processFailure && processProbes == 1 && len(spec.Args) > 0 && spec.Args[0] == "-A" {
 					if tc.expireOnProcess {
 						ctx.deadline = time.Now().Add(-time.Second)
@@ -1406,7 +1457,7 @@ func TestEmbeddedCodexDigestPreservesCallerSnapshotRefusals(t *testing.T) {
 			} else {
 				err = prove(ctx)
 			}
-			wantProcessProbes := 0
+			wantProcessProbes := tc.wantUnboundProbes
 			if tc.processFailure {
 				wantProcessProbes = 1
 			}

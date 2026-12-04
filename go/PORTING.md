@@ -4121,6 +4121,13 @@ remove or keep (lead final gap review).
   failures with deadline precedence (`provider_hook_command.rs:1133-1141,1336-1351`).
   Fakes pin no process or claim on read failure, definitely-unsent parent
   settlement and matching successful evidence from `prepareCodexHook`.
+  An exact no-binding read checks the main Codex caller on the same pane
+  before returning `launch:caller`, with or without a pane marker. Explicit
+  process failures use the caller-process detail with deadline precedence.
+  Fakes pin one read, quiet inconclusive evidence and the unsent recheck.
+  Remaining gap: Go keeps absent, nested and unknown caller evidence quiet;
+  native maps an empty result from `observe_main_in_pane` to a process
+  refusal (`runtime/evidence.rs:117-136,175-188`, `provider_hook_command.rs:969-984`).
   Handoff:
   go-1/next-wip, remaining caller, process and continuation diagnostics
   still open. Focused checks only.

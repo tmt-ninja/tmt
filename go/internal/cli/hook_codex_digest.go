@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"math"
 	"os"
 	"reflect"
 
@@ -200,15 +201,31 @@ func (app application) withCodexDigestLaunch(ctx context.Context, root home.Root
 		return err
 	}
 	defer closeStore()
-	capture, err := loadHookCapture(ctx, store, coordinates, claim, probe)
+	capture, selection, _, err := selectHookCapture(ctx, store, coordinates, claim, probe, false)
 	if err != nil {
 		return digestCallerStorageRefusal(ctx, err)
+	}
+	observer := runtime.Observer{Process: runner, ReportCallerProbeFailure: true}
+	if selection == hookCaptureNoBinding {
+		for _, pane := range probe.Panes {
+			if pane.ID != claim.pane.PaneID || !claim.matchesEndpoint(probe.Server, &pane) || pane.PID == 0 || pane.PID > math.MaxInt32 {
+				continue
+			}
+			main, err := observer.MainInPane(ctx, os.Getpid(), int(pane.PID), "codex")
+			if err != nil {
+				return digestCallerProcessRefusal(ctx)
+			}
+			if main.Valid() {
+				return hookDigestRefusal("launch:caller")
+			}
+			return nil
+		}
+		return nil
 	}
 	if capture.Binding.ID == "" || !validHookIncarnation(capture.Owner) {
 		return nil
 	}
 	owner := runtime.Incarnation{PID: int(capture.Owner.PID), Start: capture.Owner.StartIdentity}
-	observer := runtime.Observer{Process: runner, ReportCallerProbeFailure: true}
 	main, err := observer.ProveEmbeddedCodexHook(ctx, capture.Identity, capture.Binding, probe, owner, os.Getpid())
 	if errors.Is(err, runtime.ErrEmbeddedCodexDigestSessionMismatch) {
 		return hookDigestRefusal("launch:session")
