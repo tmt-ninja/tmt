@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -162,22 +163,19 @@ esac
 		identities := func() string {
 			t.Helper()
 			var names []string
-			// NOT PORTED: native abandon_creation retires the temporary
-			// identity a refused bind created; Go refuses before creating.
-			// Only live identities are compared.
-			rows, err := db.QueryContext(ctx, `SELECT i.canonical_name, b.pane_id IS NOT NULL
-				FROM identities i LEFT JOIN bindings b ON b.identity_id = i.id WHERE i.retired_at_ms IS NULL ORDER BY 1, 2`)
+			rows, err := db.QueryContext(ctx, `SELECT i.canonical_name, i.retired_at_ms IS NOT NULL, b.pane_id IS NOT NULL
+				FROM identities i LEFT JOIN bindings b ON b.identity_id = i.id ORDER BY 1, 2, 3`)
 			if err != nil {
 				t.Fatal(err)
 			}
 			defer rows.Close()
 			for rows.Next() {
 				var name string
-				var bound bool
-				if err := rows.Scan(&name, &bound); err != nil {
+				var retired, bound bool
+				if err := rows.Scan(&name, &retired, &bound); err != nil {
 					t.Fatal(err)
 				}
-				names = append(names, fmt.Sprintf("%s(bound=%t)", name, bound))
+				names = append(names, fmt.Sprintf("%s(retired=%t,bound=%t)", name, retired, bound))
 			}
 			return strings.Join(names, ",")
 		}
@@ -247,15 +245,15 @@ esac
 		`add other: status=5 {"error":{"code":"PANE_ALREADY_BOUND"`,
 		`add auto: status=5 {"error":{"code":"PANE_ALREADY_BOUND"`,
 		`mv: status=0 {"renamed":true,"previousName":"Fresh"`,
-		"identities: renamed(bound=true)",
+		"identities: renamed(retired=false,bound=true)",
 		`add unmarked: status=0 {"bound":true,"id":"<uuid>","name":"Renamed","pane":"fixture_2","lifetime":"temporary"`,
 		"unmarked identity kept: true",
 		`add lost: status=0 {"bound":true,"id":"<uuid>","name":"Renamed","pane":"fixture_2","lifetime":"temporary"`,
-		"identities lost: renamed(bound=true)",
+		"identities lost: renamed(retired=false,bound=true),renamed(retired=true,bound=false)",
 		"lost identity replaced: true",
 		"marker lost names Renamed: true",
 		`add unknown: status=1 {"error":{"code":"RECONCILIATION_FAILED"`,
-		"identities unknown: renamed(bound=true)",
+		"identities unknown: renamed(retired=false,bound=true),renamed(retired=true,bound=false)",
 		`add owned marker: status=1 {"error":{"code":"RECONCILIATION_FAILED"`,
 		`add orphan: status=0 {"bound":true,"id":"<uuid>","name":"Claimed","pane":"fixture_2","lifetime":"temporary"`,
 		`ls orphan: status=0 {"target":"fx2","identity":{"id":"<uuid>","name":"Claimed"`,
@@ -266,6 +264,30 @@ esac
 		if !strings.Contains(got, want) {
 			t.Fatalf("Go add of an external target, missing %s:\n%s", want, got)
 		}
+	}
+	if native, ok := results["native"]; ok {
+		// Known difference, go/PORTING.md GO1-03 "NOT PORTED: native
+		// abandon_creation": native created Other ('add other') and Renamed
+		// ('add auto') before refusing PANE_ALREADY_BOUND and retired them;
+		// Go refuses before creating. Each identities line of native must
+		// hold exactly those two extra retired rows.
+		lines := strings.Split(native, "\n")
+		for i, line := range lines {
+			label, rows, ok := strings.Cut(line, ": ")
+			if !ok || !strings.HasPrefix(label, "identities") {
+				continue
+			}
+			kept := strings.Split(rows, ",")
+			for _, abandoned := range []string{"other(retired=true,bound=false)", "renamed(retired=true,bound=false)"} {
+				at := slices.Index(kept, abandoned)
+				if at < 0 {
+					t.Fatalf("native %s lacks the abandoned row %s: %s", label, abandoned, rows)
+				}
+				kept = slices.Delete(kept, at, at+1)
+			}
+			lines[i] = label + ": " + strings.Join(kept, ",")
+		}
+		native = strings.Join(lines, "\n")
 	}
 	if native, ok := results["native"]; ok && native != got {
 		t.Fatalf("add external target\nGo:\n%s\nnative:\n%s", got, native)

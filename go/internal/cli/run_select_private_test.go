@@ -82,6 +82,16 @@ func TestRunCommandSelectionMatchesNative(t *testing.T) {
 	}
 	if native, ok := results["native"]; ok {
 		for _, mode := range modes {
+			if mode == "bare-add" {
+				// Known difference, go/PORTING.md GO1-03 "NOT PORTED: native
+				// abandon_creation": native created 'renamed' before the
+				// refusal and retired it; Go refuses before creating.
+				known := " identities=claude-<auto>,renamed "
+				if !strings.Contains(native[mode], known) {
+					t.Fatalf("native bare-add lacks the retired 'renamed' row: %s", native[mode])
+				}
+				native[mode] = strings.Replace(native[mode], known, " identities=claude-<auto> ", 1)
+			}
 			if native[mode] != results["go"][mode] {
 				t.Fatalf("run %s\nGo:     %s\nnative: %s", mode, results["go"][mode], native[mode])
 			}
@@ -197,10 +207,7 @@ IFS= read -r keep
 		t.Fatal(err)
 	}
 	var names []string
-	// NOT PORTED: native abandon_creation retires the temporary identity a
-	// refused bind created (bare-add); Go refuses before creating. Only live
-	// identities are compared.
-	rows, err := db.QueryContext(ctx, `SELECT canonical_name FROM identities WHERE retired_at_ms IS NULL ORDER BY canonical_name`)
+	rows, err := db.QueryContext(ctx, `SELECT canonical_name FROM identities ORDER BY canonical_name`)
 	if err != nil {
 		t.Fatal(err)
 	}
