@@ -4,6 +4,7 @@ package cli
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"os"
@@ -138,6 +139,32 @@ esac
 			}
 			lines = append(lines, step.label+": "+run(args...))
 		}
+		// GO1-03: Fresh, still bound to fx2, as an automatic identity (the
+		// same row update in both arms): native Bind's name_auto_identity
+		// renames it instead of binding another identity.
+		db, err := sql.Open("sqlite", root.Database)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := db.ExecContext(ctx, `UPDATE identities SET auto_named=1 WHERE canonical_name='fresh'`); err != nil {
+			t.Fatal(err)
+		}
+		lines = append(lines, "add auto: "+run("add", "fx2", "Renamed", "--json"), "ls auto: "+run("ls", "fx2", "--json"))
+		var names []string
+		rows, err := db.QueryContext(ctx, `SELECT canonical_name FROM identities ORDER BY canonical_name`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for rows.Next() {
+			var name string
+			if err := rows.Scan(&name); err != nil {
+				t.Fatal(err)
+			}
+			names = append(names, name)
+		}
+		_ = rows.Close()
+		_ = db.Close()
+		lines = append(lines, "identities: "+strings.Join(names, ","))
 		marker, _ := os.ReadFile(filepath.Join(state, "marker"))
 		lines = append(lines, "marker names Fresh: "+fmt.Sprint(strings.Contains(string(marker), `"name":"Fresh"`)))
 		results[tc.flavor] = strings.Join(lines, "\n")
@@ -148,6 +175,8 @@ esac
 		`add fresh: status=0 {"bound":true,"id":"<uuid>","name":"Fresh","pane":"fixture_2","lifetime":"temporary","agentName":{"status":"not_linked"},"session":{"unbound":null}}`,
 		`ls: status=0 {"target":"fx2","identity":{"id":"<uuid>","name":"Fresh"`,
 		`add other: status=5 {"error":{"code":"PANE_ALREADY_BOUND"`,
+		`add auto: status=0 {"bound":true,"id":"<uuid>","name":"Renamed"`,
+		"identities: renamed",
 		`add missing: status=3 {"error":{"code":"PANE_NOT_FOUND","message":"Pane target 'fx9' was not found."}}`,
 		"marker names Fresh: true",
 	} {

@@ -124,6 +124,15 @@ func (b bindingCLI) bindExternal(ctx context.Context, target guardedExternalTarg
 	if failure := recheck(); failure != nil {
 		return bindingEntry{}, false, false, failure
 	}
+	// Native Bind: name_auto_identity before bind_with_origin (plain add only;
+	// guarded add never sets reuseAuto).
+	observedProbe := core.EndpointProbe{State: core.EndpointProbeLive, Server: server, Panes: []core.PaneObservation{{
+		ID: pane, PID: fence.process.PID, Incarnation: &fence.process.StartIdentity, Marker: fence.marker,
+	}}}
+	key := core.EndpointKey{Host: server.Host, ServerID: server.ID, PaneID: pane}
+	if entry, found, failure := b.reuseAutomatic(ctx, key, observedProbe, selected); failure != nil || found {
+		return entry, found, true, failure
+	}
 	existing, occupied, failure := b.guardedOwner(ctx, target.observation, selected)
 	if failure != nil {
 		return bindingEntry{}, false, false, failure

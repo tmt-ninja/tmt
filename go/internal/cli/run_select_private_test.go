@@ -47,7 +47,7 @@ func TestRunCommandSelectionMatchesNative(t *testing.T) {
 	if native := os.Getenv("TMT_GO_PARITY_NATIVE"); flavor.NativeCompatible && native != "" {
 		runtimes = append(runtimes, runtimeCase{"native", native, "TMT_HOME"})
 	}
-	modes := []string{"bare", "bare-save", "remembered", "none", "collision", "dash"}
+	modes := []string{"bare", "bare-save", "remembered", "none", "collision", "dash", "bare-add"}
 	results := map[string]map[string]string{}
 	for _, rt := range runtimes {
 		results[rt.name] = map[string]string{}
@@ -68,6 +68,9 @@ func TestRunCommandSelectionMatchesNative(t *testing.T) {
 		"collision": {"run=5 ", "'claude' is both an identity and a registered command. Use `<tmt> run claude claude` to launch that identity",
 			"launched=false"},
 		"dash": {"run=1 ", "The command must not start with '-'. TMT options go before the name", "launched=false"},
+		// GO1-03: native Bind's name_auto_identity renames the running
+		// automatic identity on an explicit add of its pane.
+		"bare-add": {"run=0 ", "identities=renamed", "pane=A", "launched=true", `add={"bound":true,"id":"<id>","name":"Renamed"`},
 	}
 	for mode, parts := range want {
 		for _, part := range parts {
@@ -116,7 +119,7 @@ remembered)
   until [ -e "$2.go" ]; do /bin/sleep 0.02; done
   "$1" run Worker 2> "$2.err" ;;
 collision) "$1" identity create claude > /dev/null 2> "$2.pre.err"; "$1" run claude 2> "$2.err" ;;
-bare) "$1" run claude 2> "$2.err" ;;
+bare|bare-add) "$1" run claude 2> "$2.err" ;;
 bare-save) "$1" run --save claude 2> "$2.err" ;;
 none) "$1" run Worker 2> "$2.err" ;;
 dash) "$1" run Worker -x 2> "$2.err" ;;
@@ -171,8 +174,16 @@ IFS= read -r keep
 		}
 	}
 	poll("run ready or exit", func() bool { return exists(filepath.Join(claudeDir, "ready")) || exists(steps+".out") })
+	added := ""
 	if exists(filepath.Join(claudeDir, "ready")) {
 		launched = true
+		if mode == "bare-add" {
+			cmd := exec.CommandContext(ctx, executable, "add", pane.PaneID, "Renamed", "--socket", server.Socket, "--json")
+			cmd.Dir, cmd.Env = world, clitest.RequireEnvironment(t, env)
+			out, _ := clitest.CombinedOutput(cmd)
+			added = " add=" + regexp.MustCompile(`[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}`).
+				ReplaceAllString(strings.ReplaceAll(strings.TrimSpace(string(out)), pane.PaneID, "<pane>"), "<id>")
+		}
 		finish()
 	}
 	poll("run exit", func() bool { return exists(steps + ".out") })
@@ -211,5 +222,5 @@ IFS= read -r keep
 	text = automaticRunName.ReplaceAllString(text, "claude-<auto>")
 	text = strings.ReplaceAll(text, server.Socket, "<socket>")
 	return "run=" + strings.TrimSpace(string(status)) + " " + text + " identities=" + strings.Join(names, ",") +
-		" pane=" + paneName + " launched=" + map[bool]string{true: "true", false: "false"}[launched]
+		" pane=" + paneName + " launched=" + map[bool]string{true: "true", false: "false"}[launched] + added
 }

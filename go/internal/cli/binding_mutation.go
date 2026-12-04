@@ -29,11 +29,14 @@ import (
 const bindingLeaseMs = 10_000
 
 type bindingSelection struct {
-	name               core.ValidatedName
-	id                 core.IdentityID
-	save               bool
-	autoNamed          bool
-	renameAuto         bool
+	name       core.ValidatedName
+	id         core.IdentityID
+	save       bool
+	autoNamed  bool
+	renameAuto bool
+	// reuseAuto is native Bind's name_auto_identity for a plain add: an
+	// automatic identity on the pane is renamed instead of refused.
+	reuseAuto          bool
 	reconcileSavedName bool
 	savedNameEntry     *bindingEntry
 	resume             *core.ResumeSnapshot
@@ -58,7 +61,7 @@ type orphanBindingRecovery struct {
 }
 
 func (b bindingCLI) bindCommand(ctx context.Context, inv invocation) output.Report {
-	selection := bindingSelection{save: inv.has("save"), renameAuto: inv.path[0] == "name"}
+	selection := bindingSelection{save: inv.has("save"), renameAuto: inv.path[0] == "name", reuseAuto: inv.path[0] == "add"}
 	var ref ports.PaneRef
 	var caller callerClaim
 	var rawName string
@@ -238,14 +241,10 @@ func (b bindingCLI) bind(ctx context.Context, ref ports.PaneRef, caller callerCl
 		return bindingEntry{}, bindingUnverified()
 	}
 	key := core.EndpointKey{Host: "tmux", ServerID: probe.Server.ID, PaneID: ref.PaneID}
+	if entry, found, failure := b.reuseAutomatic(ctx, key, probe, selected); failure != nil || found {
+		return entry, failure
+	}
 	if selected.renameAuto {
-		auto, failure := b.readAutomaticBinding(ctx, key, probe, selected)
-		if failure != nil {
-			return bindingEntry{}, failure
-		}
-		if auto.identity != nil {
-			return b.reuseBinding(ctx, auto, selected, key, true)
-		}
 		selected.reconcileSavedName = true
 		selected.reconcileTemporaryName = true
 	}
@@ -424,6 +423,23 @@ func (b bindingCLI) bind(ctx context.Context, ref ports.PaneRef, caller callerCl
 // readAutomaticBinding is the first branch of native name_auto_identity.
 // A recorded automatic identity must be verified and renamed or refused
 // before the requested name can enter the ordinary binding path.
+// reuseAutomatic is native core name_auto_identity (operations.rs:1448-1511)
+// for any host: for name, or a plain add, an Active automatic identity on
+// the observed pane is renamed to the requested name (saved with --save)
+// instead of binding another one.
+func (b bindingCLI) reuseAutomatic(ctx context.Context, key core.EndpointKey, probe core.EndpointProbe, selected bindingSelection,
+) (bindingEntry, bool, *output.Failure) {
+	if !selected.renameAuto && !selected.reuseAuto {
+		return bindingEntry{}, false, nil
+	}
+	auto, failure := b.readAutomaticBinding(ctx, key, probe, selected)
+	if failure != nil || auto.identity == nil {
+		return bindingEntry{}, false, failure
+	}
+	entry, failure := b.reuseBinding(ctx, auto, selected, key, true)
+	return entry, true, failure
+}
+
 func (b bindingCLI) readAutomaticBinding(ctx context.Context, key core.EndpointKey, probe core.EndpointProbe,
 	selected bindingSelection,
 ) (bindingEntry, *output.Failure) {
