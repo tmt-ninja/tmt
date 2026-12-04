@@ -140,9 +140,9 @@ func builtinCodexHooksOutcome(t *testing.T, ctx context.Context, runtimeName, ex
 		return text
 	}
 	supervisor := 0
-	// The member as run recorded it, so teardown can still close its exact
-	// supervisor through the product close path once rm has removed the
-	// identity (rm's terminal close is advisory, native close_kept_terminal).
+	// The member as run recorded it: after the leak check has judged rm,
+	// teardown closes that exact supervisor so a failing run leaves nothing
+	// behind on the runner.
 	var member core.Binding
 	var removals []string
 	closeMember := func(ctx context.Context) {
@@ -151,9 +151,6 @@ func builtinCodexHooksOutcome(t *testing.T, ctx context.Context, runtimeName, ex
 		out, err := clitest.CombinedOutput(cmd)
 		if len(removals) < 3 {
 			removals = append(removals, fmt.Sprintf("%v %s", err, strings.TrimSpace(string(out))))
-		}
-		if member.Server.PID != 0 {
-			_ = pty.CloseRemovedMember(ctx, root, member)
 		}
 	}
 	t.Cleanup(func() {
@@ -178,6 +175,11 @@ func builtinCodexHooksOutcome(t *testing.T, ctx context.Context, runtimeName, ex
 		}
 		if !socketGone() || !gone() {
 			t.Errorf("%s: LEAK: member supervisor pid %d (socket gone %v) in %s; rm: %q", runtimeName, supervisor, socketGone(), root.Dir, removals)
+			// Only after the assertion: close the exact recorded incarnation
+			// through the product close path, never a kill.
+			if member.Server.PID != 0 {
+				_ = pty.CloseRemovedMember(context.WithoutCancel(ctx), root, member)
+			}
 		}
 	})
 	cmd := exec.CommandContext(ctx, executable, "run", "--host", "pty", "--save", "--", "Worker", "codex")
