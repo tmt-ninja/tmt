@@ -238,6 +238,32 @@ func prepareFirstPartyRenewal(ctx context.Context, runner ports.Process, executa
 	return &firstPartyRenewal{before: approved, after: current.record}, nil
 }
 
+// commitFirstPartyRenewal preserves the original approval under the registry
+// lock only if the exact record observed before the probe still holds.
+func commitFirstPartyRenewal(ctx context.Context, root home.Root, renewal firstPartyRenewal) (driverRecord, error) {
+	current := renewal.after
+	current.ApprovedAtMs = renewal.before.ApprovedAtMs
+	err := updateDriverRegistry(ctx, root, func(registry *driverRegistry) (bool, error) {
+		if !slices.ContainsFunc(registry.Drivers, func(record driverRecord) bool {
+			return reflect.DeepEqual(record, renewal.before)
+		}) {
+			return false, errors.New("the approval changed while it was being updated")
+		}
+		registry.Drivers = slices.DeleteFunc(registry.Drivers, func(record driverRecord) bool {
+			return record.Name == current.Name
+		})
+		registry.Drivers = append(registry.Drivers, current)
+		slices.SortFunc(registry.Drivers, func(a, b driverRecord) int {
+			return cmp.Compare(a.Name, b.Name)
+		})
+		return true, nil
+	})
+	if err != nil {
+		return driverRecord{}, &firstPartyDriverGap{"changed", err.Error()}
+	}
+	return current, nil
+}
+
 func readRuntimeApprovalLocations(ctx context.Context, driver *externalDriver, declaration *driverprotocol.RuntimeDeclaration,
 	userHome string, env []string,
 ) (driverprotocol.LocationsResponse, error) {

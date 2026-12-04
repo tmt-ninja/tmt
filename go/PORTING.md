@@ -3065,9 +3065,17 @@ remove or keep (lead final gap review).
   companion probe follows native `registry::shipped_current` using the active
   receipt, one bounded capabilities request on drift, and no registry access
   or runtime locations. `TestPrepareFirstPartyRenewalUsesOnlyActiveReceipt`
-  pins trust and refusal order on private prefixes. Locked adoption, caller
-  and target routing remain open.
-  The read-only inventory still reports release drift as changed.
+  pins trust and refusal order on private prefixes. Compatible adoption
+  follows `registry::resolve_first_party`: under the existing registry
+  lock, recheck the recorded approval, preserve its approval timestamp
+  and publish the sorted replacement. Go also requires the checked
+  declaration's stored JSON bytes to match, so a concurrent
+  formatting-only rewrite can refuse a renewal native would accept.
+  `TestCommitFirstPartyRenewalKeepsExactApprovalUnderLock` pins removal,
+  replacement and contention without a registry write.
+  `TestFirstPartyRenewalRegistryMatchesNative` compares the typed durable
+  rows on one private receipt and fake driver. The probe and writer have no
+  production callers yet. Inventory, caller and target routing remain open.
 - [x] `CLI-43` Compose external command dispatch, prefix diagnostics and dynamic completion.
   Installed extension help uses the native opaque tail plus `--help`, keeps
   core precedence, and skips workspace dispatch markers. The unchanged
