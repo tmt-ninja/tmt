@@ -4895,7 +4895,7 @@ both runtimes after receiving sync was added.
   adapter, callers, sessions, run harness; go-2, 2026-12-05, read-only).
   Matching the go.yml typescript-parity allowlist against the it()/test()
   titles of the area's 25 files leaves 96 cases (the audit's 111 counted
-  before later allowlist additions). Each case was read for what it drives
+  before later allowlist additions). Lines are each case's it() title line. Each case was read for what it drives
   and which seams it needs; a candidate still has to pass an allowlist trial
   run on both runtimes before it is listed.
   - Covered by a Go-native pair (1): binding:383 (malformed guarded
@@ -4911,7 +4911,7 @@ both runtimes after receiving sync was added.
       LD_PRELOAD fcntl interposer (fixtures/sqlite-close-gate.c); Go is
       CGO-free and calls fcntl directly, so the gate never holds. These
       need a Go-native pair with its own seam.
-    - binding-reconciliation:408 asserts native abandon_creation (the
+    - binding-reconciliation:409 asserts native abandon_creation (the
       refused bind's created identity retired, the name reusable), which is
       NOT PORTED (GO1-03).
     - performance-baseline:270 and large-session:113 assert native timing
@@ -4922,24 +4922,24 @@ both runtimes after receiving sync was added.
     tmux-trace:7 and tmux-trace:58 exercise the E2E fixture (cleanup after a
     throw, barrier failure, foreign-socket refusal). They are cheap to list
     and give no Go signal.
-  - Allowlist candidates, Go has the behavior (47): binding:76, :104,
-    :286, :366, :400; smoke:13, :75, :99, :124; caller-context:179, :267,
-    :324, :369; caller-pane-budget:76, :90; caller-isolation:7 (it borrows the
+  - Allowlist candidates, Go has the behavior (47): binding:76, :105,
+    :287, :366, :401; smoke:13, :76, :100, :125; caller-context:180, :268,
+    :325, :370; caller-pane-budget:76, :91; caller-isolation:8 (it borrows the
     native runtime-caller example only as a process shape);
-    multi-server:90, :319, :348, :429; binding-reconciliation:142, :172,
-    :228, :268, :545, :565; publication-race:164, :285, :349 (barriers sit in
-    the tmux wrapper, binary-neutral); capture-limits:7, :24, :45;
-    session-routing:253, :300, :364, :411; transport-safety:62, :121, :224,
-    :262; preamble-lifecycle:108, :257; grouped-session:302, :338;
-    nested-host-hooks:100, :118; direct-session:145.
+    multi-server:91, :320, :349, :430; binding-reconciliation:143, :173,
+    :229, :269, :546, :566; publication-race:164, :286, :350 (barriers sit in
+    the tmux wrapper, binary-neutral); capture-limits:7, :25, :46;
+    session-routing:254, :301, :364, :412; transport-safety:62, :122, :225,
+    :263; preamble-lifecycle:108, :258; grouped-session:302, :339;
+    nested-host-hooks:101, :119; direct-session:146.
   - Allowlist candidates that need a check first (30): pane-badge (15:
     Go has the tmux badge, the settings and the border hint, but the
     user-override and owner-option protocol is not paired), run-harness:144,
-    :299, :415, :619, :657, :840, :1200 (job control, wrapper resume and
-    preset; :657's collision message is paired by
+    :300, :416, :620, :658, :841, :1201 (job control, wrapper resume and
+    preset; :658's collision message is paired by
     `TestRunCommandSelectionMatchesNative`, not its launch), hand-resume
     (5 describe.each blocks over tmux and pty hosts and Claude and Codex),
-    runtime-caller:41, :121 and driver-switch:16.
+    runtime-caller:41, :122 and driver-switch:16.
   Next for go-2: one allowlist trial of the 47 plus the 6 self-tests on a
   dispatch, then the 30 by area (pane badge first), each failure ported
   toward native or reclassified here.
