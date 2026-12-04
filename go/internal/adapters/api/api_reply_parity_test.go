@@ -149,6 +149,9 @@ func digestLiveWorld(t *testing.T, w *liveAPIWorld, message string) (string, fun
 // deliveredText waits, bounded, for the pane's file to hold text when the
 // answer reports a delivery, and returns what Peer received: whether the
 // message arrived and whether a reply command with a receipt came with it.
+// Known limit, the same for both runtimes: after an answer that reports no
+// delivery the file is read once without waiting, so a runtime that typed
+// despite answering not_idle could still show received=false.
 func deliveredText(t *testing.T, path, message string, delivering bool) string {
 	t.Helper()
 	if !delivering {
