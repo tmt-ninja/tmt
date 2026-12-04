@@ -413,6 +413,7 @@ export async function pageAsks(
     issuedAt: view.intent.issuedAt,
     machine: view.intent.machine,
     state: view.state,
+    ...(view.intentOnly ? { intentOnly: view.intentOnly } : {}),
     reason: view.reason,
     requestId: view.requestId,
     canTrack: canPublish && view.writer === admission.registration.deviceId,

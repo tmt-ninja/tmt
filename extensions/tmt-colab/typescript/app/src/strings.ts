@@ -695,6 +695,12 @@ export const text = {
   threadShowInPage: 'Show in the page',
   /** The text equivalent of the dot an agent chip shows while its agent works. */
   agentWorking: 'working',
+  chatSending: 'sending',
+  chatHeld: 'held',
+  chatWaiting: 'waiting',
+  chatFinished: 'finished',
+  chatActivityUnknown: 'activity unknown',
+  chatAgentSending: 'Sending',
   agentTypingStatus: (name: string) => `${name} is working on a reply`,
   recoveryRequired: 'Reconnect to resume live updates.',
   reconnecting: 'Reconnecting…',

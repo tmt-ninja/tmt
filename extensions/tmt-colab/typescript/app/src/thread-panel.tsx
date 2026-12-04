@@ -57,7 +57,11 @@ import {
  * Host-owned echoes, in send order. A landed echo stays, and its verified record stays hidden,
  * until a mark that has shown has had its hold (`busyMarkHoldMs`); then the record takes its place.
  */
-export function useMessageEcho(comments: readonly CommentView[], asks: readonly PageAsk[]) {
+export function useMessageEcho(
+  comments: readonly CommentView[],
+  asks: readonly PageAsk[],
+  holdBusyMark = true,
+) {
   const [echoes, setEchoes] = useState<readonly MessageEcho[]>([]);
   const [host] = useState<MessageEchoHost>(() => ({
     show: (echo) =>
@@ -74,7 +78,7 @@ export function useMessageEcho(comments: readonly CommentView[], asks: readonly 
     const timers = landed.map((echo) => {
       const now = Date.now();
       // A mark shows from busyMarkDelayMs after the echo; once shown it keeps its hold.
-      const markShown = now - echo.at >= busyMarkDelayMs;
+      const markShown = holdBusyMark && now - echo.at >= busyMarkDelayMs;
       const wait = markShown ? Math.max(0, echo.at + busyMarkDelayMs + busyMarkHoldMs - now) : 0;
       return setTimeout(() => {
         setEchoes((previous) => previous.filter((value) => value.local !== echo.local));
@@ -95,10 +99,8 @@ export function useMessageEcho(comments: readonly CommentView[], asks: readonly 
 }
 
 export function MessageEchoTurn({ echo, writer }: { echo: MessageEcho; writer?: string }) {
-  const marked = useBusyMark(!echo.failure);
-  // The mark has no words and follows the shared busy-mark delay. Chat's bubble has no byline for
-  // the viewer's own message, so there it stands on the status line under the bubble (#7026).
   const chat = useContext(ConversationPresentation) === 'chat';
+  const marked = useBusyMark(!chat && !echo.failure);
   const mark = !echo.failure && !echo.recipients.length && (
     <span className="comment-echo-mark" aria-hidden="true" data-shown={marked || undefined}>
       {' '}
@@ -114,8 +116,19 @@ export function MessageEchoTurn({ echo, writer }: { echo: MessageEcho; writer?: 
       className="comment"
       data-testid="comment-echo"
       data-echo={echo.failure ? 'failed' : 'pending'}
-      // The verified record's message actions take this slot; holding it keeps the row's height.
-      actions={<span className="comment-echo-actions" aria-hidden="true" />}
+      // Reserve the verified menu's inline slot so the bubble keeps its width on admission.
+      actions={
+        chat && !echo.failure ? (
+          <>
+            {echo.recipients.length === 1 && (
+              <span className="chat-echo-recheck" aria-hidden="true" />
+            )}
+            <span className="chat-turn-menu" aria-hidden="true" />
+          </>
+        ) : (
+          <span className="comment-echo-actions" aria-hidden="true" />
+        )
+      }
       meta={!chat && mark}
       status={
         echo.failure ? (
@@ -147,11 +160,11 @@ export function MessageEchoTurn({ echo, writer }: { echo: MessageEcho; writer?: 
               />
             </span>
           </span>
-        ) : echo.recipients.length > 0 ? (
+        ) : !chat && echo.recipients.length > 0 ? (
           <>
-            {echo.recipients.map((recipient, index) => (
-              <span key={index}>
-                <span className="conversation-status" aria-label={`Ask ${recipient}`}>
+            {echo.recipients.map(({ machine, agent, agentName }) => (
+              <span key={`${machine}:${agent}`}>
+                <span className="conversation-status" aria-label={`Ask ${agentName}`}>
                   <span className="ask-state" data-tone="waiting">
                     <span
                       className="comment-echo-mark"
@@ -166,13 +179,15 @@ export function MessageEchoTurn({ echo, writer }: { echo: MessageEcho; writer?: 
               </span>
             ))}
           </>
-        ) : chat && mark ? (
-          mark
         ) : undefined
       }
-      delivery={!echo.failure && echo.recipients.length ? <div /> : undefined}
+      delivery={!chat && !echo.failure && echo.recipients.length ? <div /> : undefined}
     >
-      <MarkdownText className="comment-body" value={echo.body} names={echo.recipients} />
+      <MarkdownText
+        className="comment-body"
+        value={echo.body}
+        names={echo.recipients.map((recipient) => recipient.agentName)}
+      />
       <EchoAttachments attachments={echo.attachments} local={echo.local} />
     </ConversationTurn>
   );
@@ -202,6 +217,7 @@ export function DiscussionComment({
   mentionedNames,
   status,
   delivery,
+  deliveryActions,
   attachments = true,
   answerText,
 }: {
@@ -215,9 +231,11 @@ export function DiscussionComment({
   mentionedNames?: readonly string[];
   status?: ReactNode;
   delivery?: ReactNode;
+  deliveryActions?: ReactNode;
   binding?: ThreadBinding;
   blocked: boolean;
 }) {
+  const chat = useContext(ConversationPresentation) === 'chat';
   const [editing, setEditing] = useState(false),
     [draft, setDraft] = useState(comment.body),
     [editRevision, setEditRevision] = useState(comment.revision);
@@ -249,6 +267,22 @@ export function DiscussionComment({
       )
       .finally(() => setBusy(false));
   };
+  const messageMenu = menu.length > 0 && !comment.deleted && !editing && (
+    <BrowserMenu
+      label="Message actions"
+      items={menu}
+      onSelect={(key) => {
+        if (key === 'edit') {
+          setDraft(comment.body);
+          setEditRevision(comment.revision);
+          setEditing(true);
+        } else if (key === 'delete')
+          action(() => binding!.deleteComment(comment.ref, comment.revision));
+      }}
+    />
+  );
+  const menuAction =
+    chat && messageMenu ? <span className="chat-turn-menu">{messageMenu}</span> : messageMenu;
   return (
     <ConversationTurn
       role="user"
@@ -273,21 +307,13 @@ export function DiscussionComment({
       data-writer={comment.ref.writer}
       meta={!comment.deleted && comment.revision !== '1' && <> · {text.commentEdited}</>}
       actions={
-        menu.length > 0 &&
-        !comment.deleted &&
-        !editing && (
-          <BrowserMenu
-            label="Message actions"
-            items={menu}
-            onSelect={(key) => {
-              if (key === 'edit') {
-                setDraft(comment.body);
-                setEditRevision(comment.revision);
-                setEditing(true);
-              } else if (key === 'delete')
-                action(() => binding!.deleteComment(comment.ref, comment.revision));
-            }}
-          />
+        deliveryActions ? (
+          <>
+            <div className="chat-delivery-actions">{deliveryActions}</div>
+            {menuAction}
+          </>
+        ) : (
+          menuAction
         )
       }
       status={status}
@@ -426,7 +452,7 @@ export function CommentExchange({
           },
         }
       : undefined;
-  const user = (status?: ReactNode, delivery?: ReactNode) => (
+  const user = (status?: ReactNode, delivery?: ReactNode, deliveryActions?: ReactNode) => (
     <DiscussionComment
       readOnly={readOnly}
       comment={comment}
@@ -438,6 +464,7 @@ export function CommentExchange({
       answerText={answerText}
       status={status}
       delivery={delivery}
+      deliveryActions={deliveryActions}
     />
   );
   // One element for the message before and after its first Ask record (#5911).

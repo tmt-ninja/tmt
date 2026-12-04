@@ -4844,8 +4844,15 @@ Attach and recipient controls at the start of its row and a primary `Send` (the 
 `Posts as a comment.` appears only without a recipient. In Chat, a manually edited
 draft without the creator mention hides the creator-default toggle; a fresh default-only
 draft shows it again. The stored preference and send decision are unchanged. Failed delivery shows
-`✗ Not delivered` and the existing ask-again action labelled `Retry`; waiting,
-held and uncertain states retain their existing recovery and announcements.
+`✗ Not delivered` and the existing ask-again action labelled `Retry` on the message.
+Chat shows pending agent delivery once, at the end of the conversation: one three-dot
+placeholder keyed by the machine and agent, including during the initial send and an
+approval hold. It updates in place through delivery and keeps the ordinary turn spacing.
+Replies still appear under their original messages. The placeholder disappears when that
+agent has no remaining pending messages. Recovery actions stay bound to their original
+operation, and the optimistic display does not admit a delivery or release a draft.
+An owned Chat bubble has its message menu on its leading side. The control is
+reachable by keyboard and takes no vertical space outside the bubble's normal turn.
 Thread actions retain their existing Lucide icons and accessible labels. Agent activity follows the bounded working-state observation above; after its two-hour horizon the status is static and keeps its accepted ledger state and read-only recheck action. No
 elapsed time authorizes a resend or changes durable ordering. Chat text never enters
 the author-code renderer; highlights carry only anchor IDs, quote selectors and bounded paint-only ordinals.

@@ -417,6 +417,7 @@ export function AnnotationInput({
     let ownsSend = false;
     let origin: Awaited<ReturnType<ThreadBinding['create']>> | undefined;
     let echoed: MessageEcho | undefined;
+    let awaitingRetention: string | undefined;
     let failedReference: MessageSendReference | undefined;
     let retained: string | undefined;
     // With an echo, a failure before the record is reported once, on the failed row.
@@ -451,11 +452,33 @@ export function AnnotationInput({
       setBusy(true);
       const oversized = byteLength(captured.value) > COMMENT_BYTES;
       retained = fromUnsentRow ? unsentRef.current?.retained : undefined;
+      // Capture the echo once. A retry keeps its row's identity. Before retention, Chat only
+      // presents the recipients' status; the composer still owns and displays the draft.
+      const retried = unsentRef.current;
+      const sendEcho = echoHost
+        ? messageEcho(
+            captured.value,
+            [],
+            captured.destinations.map(({ machine, agent, agentName }) => ({
+              machine,
+              agent,
+              agentName,
+            })),
+          )
+        : undefined;
+      if (sendEcho && retried) {
+        sendEcho.local = retried.echo.local;
+        sendEcho.at = retried.echo.at;
+      }
       // After a refusal, an explicit second Send acknowledges the missing recovery copy.
       if (!oversized && pendingMessages && !retained && retention !== 'failed') {
         // The echo may replace the composer only after its text is recoverable on reload.
         window.addEventListener('beforeunload', warnBeforeLeaving);
         setRetention('pending');
+        if (chat && sendEcho?.recipients.length && !retried) {
+          awaitingRetention = sendEcho.local;
+          echoHost?.show({ ...sendEcho, awaitingRetention: true });
+        }
         retained = await pendingMessages
           .retain(
             chat ? 'chat' : 'comment',
@@ -470,17 +493,14 @@ export function AnnotationInput({
         window.removeEventListener('beforeunload', warnBeforeLeaving);
         setRetention(undefined);
       }
-      if (echoHost) {
-        const retried = unsentRef.current;
+      if (echoHost && sendEcho) {
         if (retried) {
           unsentRef.current = undefined;
           setUnsent(undefined);
         }
-        // The echo and the cleared composer appear in the same frame. A retry is the same message:
-        // it keeps its echo's ID and time, so its row stays where it is (#5911).
-        echoed = messageEcho(
-          captured.value,
-          separate
+        echoed = {
+          ...sendEcho,
+          attachments: separate
             ? []
             : files.getSnapshot().chips.map(({ id, filename, mediaType, size }) => ({
                 id,
@@ -489,10 +509,9 @@ export function AnnotationInput({
                 size,
                 preview: files.preview(id),
               })),
-          captured.destinations.map((destination) => destination.agentName),
-        );
-        if (retried) echoed = { ...echoed, local: retried.echo.local, at: retried.echo.at };
+        };
         echoHost.show(echoed);
+        awaitingRetention = undefined;
         setEchoing(true);
         if (!separate && sameComposerContent(current, latestEdit.current)) clearDraft();
       }
@@ -540,13 +559,17 @@ export function AnnotationInput({
           conversation: captured.conversation,
         },
         undefined,
-        (operationId, outcome) => {
+        (operationId, outcome, { machine, agent }) => {
           if (
             outcome.adopted === true &&
             outcome.state !== 'preview' &&
             outcome.state !== 'preparing'
           )
-            deliveries.push({ operationId, state: outcome.state });
+            deliveries.push({ operationId, state: outcome.state, recipient: { machine, agent } });
+          if (echoed) {
+            echoed = { ...echoed, deliveries: [...deliveries] };
+            echoHost?.show(echoed);
+          }
         },
       );
       if (echoed) echoed = { ...echoed, deliveries };
@@ -575,6 +598,7 @@ export function AnnotationInput({
         setBusy(false);
         setEchoing(false);
       }
+      if (awaitingRetention) echoHost?.remove(awaitingRetention);
       if (echoed && origin) echoHost?.show({ ...echoed, sending: false });
       if (echoed && !origin) {
         // Not recorded: the echo becomes the failed row, which holds this exact draft.

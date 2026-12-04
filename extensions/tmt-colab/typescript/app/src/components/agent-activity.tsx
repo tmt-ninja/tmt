@@ -33,7 +33,7 @@ export function useActivityPresentation(): Presentation {
 
 /** How long the record's agent has been working on it, while it is: Core's state of the message
  * when Core has one, the agent's own activity otherwise. Undefined while it is not working. */
-export function agentWorking(presentation: Presentation, record: PageAsk): number | undefined {
+function agentWorking(presentation: Presentation, record: PageAsk): number | undefined {
   if (record.reply !== undefined || record.state !== 'accepted' || record.resultUnavailable)
     return undefined;
   const activity = activityAt(presentation.observation, record, presentation.now);
@@ -44,19 +44,79 @@ export function agentWorking(presentation: Presentation, record: PageAsk): numbe
   return activity?.kind === 'working' ? activity.elapsedMs : 0;
 }
 
-/** Chat's one sign that the agent is on it (#7026, m11 ②): the shared typing bubble on the agent's
- * side, in place of the line under the person's message. */
-export function AgentTyping({ record, elapsedMs }: { record: PageAsk; elapsedMs: number }) {
-  const name = record.agentName || text.askAgentLabel;
-  const elapsed = elapsedMs > 0 ? duration(elapsedMs, true) : '';
-  // It takes a turn's row, so it keeps the panel's inline inset as every message bubble does.
+export function isChatPending(record: PageAsk, state?: ObservedMessageState) {
   return (
-    <div className="conversation-turn" data-turn-role="agent">
-      <BrowserChatTyping
-        name={name}
-        activity={elapsed ? `${text.agentWorking} · ${elapsed}` : text.agentWorking}
-        status={text.agentTypingStatus(name)}
-      />
+    record.reply === undefined &&
+    !record.resultUnavailable &&
+    (record.state === 'dispatching' ||
+      record.state === 'held' ||
+      (record.state === 'accepted' &&
+        state?.state !== 'not_sent' &&
+        state?.state !== 'unconfirmed'))
+  );
+}
+
+export function ChatAgentPlaceholder({
+  recipient,
+  name = text.askAgentLabel,
+  state,
+  record,
+}: {
+  recipient: string;
+  name?: string;
+  state: 'dispatching' | 'held' | 'accepted';
+  record?: PageAsk;
+}) {
+  const presentation = useActivityPresentation();
+  const shared = record && presentation.messages?.[record.operationId];
+  const working = record && agentWorking(presentation, record);
+  const sending = state === 'dispatching' || shared?.sendNow?.phase === 'sending';
+  const observed = record && activityAt(presentation.observation, record, presentation.now);
+  const held = state === 'held';
+  const elapsed = working === undefined || working === 0 ? '' : duration(working, true);
+  const remaining =
+    shared?.state === 'batched' &&
+    !sending &&
+    !(shared.sendNow?.phase === 'outcome' && shared.sendNow.outcome === 'unconfirmed')
+      ? remainingAt(shared, presentation.now)
+      : null;
+  const activeStatus = (() => {
+    if (shared && working === undefined) return stateWording(shared);
+    if (observed?.kind === 'queued')
+      return `${name} ${text.agentQueued(duration(observed.elapsedMs, false))}`;
+    if (observed?.kind === 'finished')
+      return `${name} ${text.agentFinished(duration(observed.elapsedMs, false))}`;
+    if (observed?.kind === 'unknown') return `${name}${text.agentActivityUnknown}`;
+    return text.agentTypingStatus(name || text.askAgentLabel);
+  })();
+  const status = held
+    ? text.askApproval
+    : state === 'dispatching'
+      ? text.chatAgentSending
+      : activeStatus;
+  const activity = sending
+    ? text.chatSending
+    : held
+      ? text.chatHeld
+      : remaining !== null
+        ? text.messageStateIn(clock(remaining))
+        : elapsed
+          ? `${text.agentWorking} · ${elapsed}`
+          : observed?.kind === 'queued' || shared?.state === 'batched' || shared?.state === 'sent'
+            ? text.chatWaiting
+            : observed?.kind === 'finished'
+              ? text.chatFinished
+              : observed?.kind === 'unknown'
+                ? text.chatActivityUnknown
+                : text.agentWorking;
+  return (
+    <div
+      className="conversation-turn"
+      data-turn-role="agent"
+      data-testid="chat-agent-placeholder"
+      data-recipient={recipient}
+    >
+      <BrowserChatTyping name={name || text.askAgentLabel} activity={activity} status={status} />
     </div>
   );
 }
