@@ -210,8 +210,20 @@ func proveAgyDigestLaunch(ctx context.Context, store ports.Store, endpoint core.
 		return nil, nil
 	}
 	target, selected, _, err := readAgyDigestTarget(ctx, store, endpoint)
-	if err != nil || target == nil {
-		return nil, err
+	if err != nil {
+		if !allowContinuation {
+			return nil, err
+		}
+		if deadline, bounded := ctx.Deadline(); bounded && !time.Now().Before(deadline) {
+			return nil, hookDigestRefusal("launch:deadline")
+		}
+		if storage.IsBusy(err) {
+			return nil, hookDigestRefusal("launch:caller:storage_busy")
+		}
+		return nil, hookDigestRefusal("launch:caller:storage")
+	}
+	if target == nil {
+		return nil, nil
 	}
 	binding := target.Binding
 	if binding.Session.LaunchOwner == nil ||

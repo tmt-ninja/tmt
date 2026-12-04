@@ -3879,8 +3879,14 @@ remove or keep (lead final gap review).
   (`provider_hook_command.rs:2215-2228,2273-2290`); inconclusive and
   non-live observations stay quiet. The same fixture pins both tokens,
   the separate ancestry failure, and one owner observation before the
-  write. Handoff: go-1/cli49g2-wip, remaining caller, process and
-  continuation diagnostics still open. Hosted pending.
+  write. Initial Agy Digest caller snapshot errors emit
+  `launch:caller:storage_busy` for SQLite contention or
+  `launch:caller:storage` for other errors, with deadline precedence
+  (`provider_hook_command.rs:1133-1141,1336-1351`). The fake snapshot fixture
+  pins no process proof or continuation write, plus definitely-unsent
+  settlement after a failed claimed recheck.
+  Handoff: go-1/cli49g2-wip, remaining caller, process and continuation
+  diagnostics still open. Hosted pending.
 - [x] `CLI-49h`. Antigravity legacy `__focus-hook` restart notice.
   `runAgyDigest` uses the native `AgyLifecycle::encode_hook_notice` shape
   after exact launch proof on the empty path and after the active-attempt

@@ -196,6 +196,7 @@ func TestAgyDigestAdmissionUsesOneExactReadBeforeProcessProof(t *testing.T) {
 		ownerError, ancestryError                  error
 		wantRefusal                                hookDigestRefusal
 		awaiting, expireDuringOwnerProbe           bool
+		expiredSnapshot                            bool
 		wantContinuation                           bool
 		captureOnly, wrongEndpoint, changedRuntime bool
 	}{
@@ -255,7 +256,19 @@ func TestAgyDigestAdmissionUsesOneExactReadBeforeProcessProof(t *testing.T) {
 			}, wantQueries: []string{"endpoint", "resume"}},
 		{name: "failed snapshot close", mutate: func(f *agyDigestSnapshotFixture, _ *core.HookCaptureLaunch) {
 			f.closeErr = errors.New("fixture snapshot close failed")
-		}, wantQueries: []string{"endpoint", "resume"}},
+		}, wantQueries: []string{"endpoint", "resume"}, wantRefusal: "launch:caller:storage"},
+		{name: "busy snapshot during claimed recheck", runtimeFence: &main,
+			mutate: func(f *agyDigestSnapshotFixture, _ *core.HookCaptureLaunch) {
+				f.closeErr = &storage.BusyError{}
+			}, wantQueries: []string{"endpoint", "resume"}, wantRefusal: "launch:caller:storage_busy"},
+		{name: "busy snapshot after deadline", expiredSnapshot: true,
+			mutate: func(f *agyDigestSnapshotFixture, _ *core.HookCaptureLaunch) {
+				f.closeErr = &storage.BusyError{}
+			}, wantQueries: []string{"endpoint", "resume"}, wantRefusal: "launch:deadline"},
+		{name: "capture-only keeps snapshot error unclassified", captureOnly: true,
+			mutate: func(f *agyDigestSnapshotFixture, _ *core.HookCaptureLaunch) {
+				f.closeErr = &storage.BusyError{}
+			}, wantQueries: []string{"endpoint", "resume"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			current, byIdentity, scope := binding, binding, launch
@@ -280,6 +293,9 @@ func TestAgyDigestAdmissionUsesOneExactReadBeforeProcessProof(t *testing.T) {
 			}
 			queries := 0
 			ctx := &agyDigestProbeDeadline{Context: t.Context(), deadline: time.Now().Add(time.Minute)}
+			if tc.expiredSnapshot {
+				ctx.deadline = time.Now().Add(-time.Second)
+			}
 			runner := digestWorkerRun(func(_ context.Context, spec ports.ProcessSpec) (ports.Bounded, error) {
 				if f.inRead || queries >= tc.processQueries {
 					t.Fatalf("host proof ran inside a read or after refused storage: %v", spec.Args)
