@@ -2122,7 +2122,7 @@ func TestOrdinaryCodexStopAndInterruptKeepCaptureResults(t *testing.T) {
 	}
 }
 
-func TestSharedCodexDigestClassifiesSnapshotAndPaneErrors(t *testing.T) {
+func TestSharedCodexDigestRefusalOrdering(t *testing.T) {
 	const bindingID = "40000000-0000-4000-8000-000000000001"
 	const generation = "40000000-0000-4000-8000-000000000002"
 	const serverID = "40000000-0000-4000-8000-000000000003"
@@ -2136,6 +2136,9 @@ func TestSharedCodexDigestClassifiesSnapshotAndPaneErrors(t *testing.T) {
 		expireProbe, badMarker, movedPane            bool
 		endpoint                                     *core.EndpointProbeState
 		reads, probes, processes                     int
+		ownerState, foregroundState, serverState     string
+		foregroundError, expireForeground            bool
+		rewriteLeaseAt                               int
 	}{
 		{name: "busy snapshot", readErr: busy, want: hookDigestRefusal("launch:caller:storage_busy"), reads: 1},
 		{name: "generic snapshot error", readErr: failure, want: hookDigestRefusal("launch:caller:storage"), reads: 1},
@@ -2156,7 +2159,22 @@ func TestSharedCodexDigestClassifiesSnapshotAndPaneErrors(t *testing.T) {
 		{name: "ordinary dead pane stays quiet", ordinary: true, endpoint: new(core.EndpointProbeDead), reads: 1, probes: 1},
 		{name: "live marker mismatch stays quiet", badMarker: true, reads: 1, probes: 1},
 		{name: "live pane incarnation mismatch stays quiet", movedPane: true, reads: 1, probes: 1},
-		{name: "process proof error stays raw", processErr: failure, want: failure, reads: 1, probes: 1, processes: 1},
+		{name: "app-server ancestry error stays raw", processErr: failure, want: failure, reads: 1, probes: 1, processes: 1},
+		{name: "unproved app-server stays quiet", serverState: "Z", reads: 1, probes: 1, processes: 2},
+		{name: "owner refusal stops before foreground and lease reread", ownerState: "T", rewriteLeaseAt: 6,
+			want: hookDigestRefusal("launch:process"), reads: 1, probes: 1, processes: 6},
+		{name: "foreground refusal stops before lease reread", foregroundState: "Z", rewriteLeaseAt: 7,
+			want: hookDigestRefusal("launch:process"), reads: 1, probes: 1, processes: 7},
+		{name: "foreground observation error is a process refusal", foregroundError: true,
+			want: hookDigestRefusal("launch:process"), reads: 1, probes: 1, processes: 7},
+		{name: "failed foreground at deadline still names activity process", foregroundError: true, expireForeground: true,
+			want: hookDigestRefusal("launch:process"), reads: 1, probes: 1, processes: 7},
+		{name: "ordinary owner refusal stays quiet", ordinary: true, ownerState: "T", rewriteLeaseAt: 6,
+			reads: 1, probes: 1, processes: 6},
+		{name: "ordinary foreground refusal stays quiet", ordinary: true, foregroundState: "Z", rewriteLeaseAt: 7,
+			reads: 1, probes: 1, processes: 7},
+		{name: "lease reread error stays raw after live owner and foreground", rewriteLeaseAt: 7,
+			want: channel.ErrEnrollment, reads: 1, probes: 1, processes: 7},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			root := home.Root{Dir: t.TempDir()}
@@ -2184,7 +2202,8 @@ func TestSharedCodexDigestClassifiesSnapshotAndPaneErrors(t *testing.T) {
 			if err := os.MkdirAll(leaseDir, 0700); err != nil {
 				t.Fatal(err)
 			}
-			if err := os.WriteFile(filepath.Join(leaseDir, bindingID+".json"), []byte(record), 0600); err != nil {
+			leaseFile := filepath.Join(leaseDir, bindingID+".json")
+			if err := os.WriteFile(leaseFile, []byte(record), 0600); err != nil {
 				t.Fatal(err)
 			}
 			ctx := &agyDigestProbeDeadline{Context: t.Context(), deadline: time.Now().Add(time.Minute)}
@@ -2237,12 +2256,47 @@ func TestSharedCodexDigestClassifiesSnapshotAndPaneErrors(t *testing.T) {
 					}}, tc.probeErr
 				},
 			}}
-			runner := digestWorkerRun(func(context.Context, ports.ProcessSpec) (ports.Bounded, error) {
+			observe := func(pid string) []string { return []string{"-p", pid, "-o", "lstart=", "-o", "stat="} }
+			steps := []struct {
+				args   []string
+				stdout string
+				state  string
+				err    error
+			}{
+				{args: []string{"-A", "-o", "pid=,ppid=,comm="},
+					stdout: fmt.Sprintf("%d 47 tmt-go\n47 1 /fixture/codex\n1 0 init\n", os.Getpid()), err: tc.processErr},
+				{args: observe("47"), state: tc.serverState},
+				{args: []string{"-p", "47", "-o", "comm="}, stdout: "/fixture/codex\n"},
+				{args: []string{"-p", "47", "-o", "args="}, stdout: "/fixture/codex app-server\n"},
+				{args: observe("47"), state: "S"},
+				{args: observe("46"), state: tc.ownerState},
+				{args: observe("45"), state: tc.foregroundState},
+			}
+			if tc.foregroundError {
+				steps[6].err = failure
+			}
+			runner := digestWorkerRun(func(_ context.Context, spec ports.ProcessSpec) (ports.Bounded, error) {
 				processes++
-				if processes > tc.processes {
-					t.Fatal("unexpected process probe")
+				if processes > tc.processes || !slices.Equal(spec.Args, steps[processes-1].args) {
+					t.Fatalf("unexpected process probe %d: %v", processes, spec.Args)
 				}
-				return ports.Bounded{}, tc.processErr
+				if processes == tc.rewriteLeaseAt {
+					if err := os.WriteFile(leaseFile, []byte("{}"), 0600); err != nil {
+						t.Fatal(err)
+					}
+				}
+				if processes == 7 && tc.expireForeground {
+					ctx.deadline = time.Now().Add(-time.Second)
+				}
+				step := steps[processes-1]
+				if step.stdout == "" {
+					state := step.state
+					if state == "" {
+						state = "S"
+					}
+					step.stdout = strings.TrimPrefix(hookStart, "ps-v1:") + " " + state + "\n"
+				}
+				return ports.Bounded{Stdout: []byte(step.stdout)}, step.err
 			})
 			apply := func(core.HookCaptureLaunch, codexHookEvidence) error {
 				t.Fatal("refused proof reached apply")

@@ -96,10 +96,27 @@ func FindCodexHookLease(ctx context.Context, root home.Root, scope CodexHookScop
 	}
 }
 
+// ErrCodexDigestForegroundUnproved reports that the exact app-server was
+// proved, but the lease owner or foreground runtime is no longer proved live.
+var ErrCodexDigestForegroundUnproved = errors.New("shared Codex foreground or owner is not proved live")
+
 // Prove maps the actual app-server callback to the existing recorded
 // foreground key. It never grants admission to the server itself.
 func (l CodexHookLease) Prove(ctx context.Context, identity core.Identity, binding core.Binding,
 	probe core.EndpointProbe, observer runtime.Observer, caller int,
+) (bool, error) {
+	return l.prove(ctx, identity, binding, probe, observer, caller, false)
+}
+
+// ProveDigest distinguishes the activity liveness refusal for full Digest.
+func (l CodexHookLease) ProveDigest(ctx context.Context, identity core.Identity, binding core.Binding,
+	probe core.EndpointProbe, observer runtime.Observer, caller int,
+) (bool, error) {
+	return l.prove(ctx, identity, binding, probe, observer, caller, true)
+}
+
+func (l CodexHookLease) prove(ctx context.Context, identity core.Identity, binding core.Binding,
+	probe core.EndpointProbe, observer runtime.Observer, caller int, fullDigest bool,
 ) (bool, error) {
 	state, pane := core.EvaluateBinding(identity, &binding, probe)
 	if !l.MatchesBinding(identity, binding) || state != core.BindingActive || pane == nil ||
@@ -121,6 +138,9 @@ func (l CodexHookLease) Prove(ctx context.Context, identity core.Identity, bindi
 	}
 	if processState(ctx, observer, r.LaunchOwner) != runtime.Alive ||
 		processState(ctx, observer, *r.Foreground.Process) != runtime.Alive {
+		if fullDigest {
+			return false, ErrCodexDigestForegroundUnproved
+		}
 		return false, nil
 	}
 	dir, err := openCodexDir(l.root, false)

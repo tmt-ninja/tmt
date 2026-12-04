@@ -4111,8 +4111,12 @@ remove or keep (lead final gap review).
   A shared Digest host probe error or non-live endpoint reports the
   native pane refusal with deadline precedence
   (`provider_hook_command.rs:925-940,1336-1351`). Live snapshots still
-  pass through the same lease proof. Shared process refusal ordering
-  remains open.
+  pass through the same lease proof. After exact shared app-server proof,
+  a failed owner or foreground liveness observation reports
+  `launch:process` in full Digest (`codex/channel_hooks.rs:229-258`,
+  `provider_hook_command.rs:1222-1225`). The owner is observed first,
+  and either failure stops before the lease reread or claim. Ordinary
+  hooks stay quiet. Earlier app-server caller diagnostics remain open.
   Setup-owned Codex Stop capture runs unscoped before the fresh scoped
   worker proof. An unavailable proof or preparation falls through, and
   only prepared publication failure stops the worker

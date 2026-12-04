@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"os"
 	"time"
 
@@ -65,7 +66,14 @@ func (app application) withSharedCodexHookProof(ctx context.Context, root home.R
 		return err
 	}
 	observer := runtime.Observer{Process: runner}
-	proved, err := lease.Prove(ctx, *identity, *binding, probe, observer, os.Getpid())
+	prove := lease.Prove
+	if fullDigest {
+		prove = lease.ProveDigest
+	}
+	proved, err := prove(ctx, *identity, *binding, probe, observer, os.Getpid())
+	if fullDigest && errors.Is(err, channel.ErrCodexDigestForegroundUnproved) {
+		return hookDigestRefusal("launch:process")
+	}
 	if err != nil || !proved {
 		return err
 	}
