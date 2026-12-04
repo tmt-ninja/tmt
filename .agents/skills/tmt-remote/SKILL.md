@@ -1,6 +1,6 @@
 ---
 name: tmt-remote
-description: Build, run and verify the Remote door (`tmt-remote`, `tmt remote ...`), and its embedded browser client. Load when changing extensions/tmt-remote or running its checks. Owner - the tmt-remote squad.
+description: Build, run and verify the Remote door (`tmt-remote`, `tmt remote ...`), and its embedded browser client. Load when changing extensions/tmt-remote or running its checks. Owner - tmt-core (tmt-lead).
 ---
 
 # Remote development
@@ -47,6 +47,11 @@ with Colab; [tmt-colab](../tmt-colab/SKILL.md) links here for it.
   [tmt-layout](../tmt-layout/SKILL.md) checks, generated release configuration and
   CI-scope checks.
 - Keep run evidence in the issue or PR, not in this skill.
+- GUI PRs regenerate `assets/remote-v1.js`, `settings-v1.js` and `settings.css` from
+  `design/browser-ui` and `remote-client` source. The Remote reviewer checks that the hunks map
+  1:1 to that source, that no fetch, API path, storage, WebSocket or route identifier changed, that
+  Remote and browser-ui paths have no main drift since the PR base, and that the required checks
+  passed. When two such PRs collide, the second to land regenerates and needs a new OK.
 
 ## Verify
 

@@ -6,7 +6,7 @@ through Firestore have native invite/join and a one-way public Core sender throu
 with offline and emulator qualification. Composed two-way final delivery and real-account acceptance remain separate. Cloudflare remains proposed. Native encryption and automatic key renewal enable no access by themselves.
 Shipped means published code with fixture/emulator proof; real-account acceptance remains open.
 This document owns host-driver authentication, local device identity/grants, wire values, operations,
-the extension channel API and backend bindings. Remote owns this contract; tmt-lead reviews changed core contracts and cross-squad
+the extension channel API and backend bindings. tmt-lead owns this contract and reviews its changes and cross-squad
 seams before runtime/SDK code. The
 [security design](https://github.com/wkh237/tmt/issues/478#issuecomment-5910827518),
 [M1 ruling](https://github.com/wkh237/tmt/issues/478#issuecomment-5911118171) and
