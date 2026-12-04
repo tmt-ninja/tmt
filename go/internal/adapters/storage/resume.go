@@ -39,6 +39,29 @@ func (r bindingRows) ReadResume(id core.IdentityID) (*core.ResumeSnapshot, error
 	return snapshot, nil
 }
 
+// ReadBoundResumeBySession matches native context_by_provider_session_until.
+// Both the binding and the current driver preference must name the session.
+func (r bindingRows) ReadBoundResumeBySession(driver core.DriverName, session string) (*core.ResumeSnapshot, error) {
+	if !validResumeToken(string(driver)) || !validStart(session) {
+		return nil, nil
+	}
+	ids, err := scanRows(r.records, `SELECT b.identity_id FROM bindings b
+		JOIN identities i ON i.id = b.identity_id
+		JOIN identity_session_preferences p ON p.identity_id = b.identity_id
+		WHERE i.retired_at_ms IS NULL
+		  AND b.observed_provider_session_id = ?1
+		  AND p.provider_session_id = ?1 AND p.remembered_harness = ?2 LIMIT 2`,
+		func(row scanner) (core.IdentityID, error) {
+			var id core.IdentityID
+			err := row.Scan(&id)
+			return id, err
+		}, session, driver)
+	if err != nil || len(ids) != 1 {
+		return nil, err
+	}
+	return r.ReadResume(ids[0])
+}
+
 func (r bindingRows) ReadResumeDriver(id core.IdentityID, driver core.DriverName) (*core.ResumeSnapshot, error) {
 	if !driver.HasNativeResumeRuntime() {
 		return nil, &core.RequestFailure{Code: "RESUME_UNSUPPORTED", Status: 1,

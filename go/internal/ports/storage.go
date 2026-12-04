@@ -32,6 +32,8 @@ type BindingRepo interface {
 
 	// ReadResume captures saved coordinates for the exact active UUID.
 	ReadResume(core.IdentityID) (*core.ResumeSnapshot, error)
+	// ReadBoundResumeBySession returns the sole current bound session in this read snapshot.
+	ReadBoundResumeBySession(driver core.DriverName, session string) (*core.ResumeSnapshot, error)
 	// ReadResumeDriver projects the explicit driver choice without selecting it.
 	ReadResumeDriver(core.IdentityID, core.DriverName) (*core.ResumeSnapshot, error)
 	// ActivateResumeDriver selects the same choice after the verified bind or move.

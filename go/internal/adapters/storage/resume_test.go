@@ -1,6 +1,7 @@
 package storage
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
@@ -49,6 +50,82 @@ func requireResumeFailure(t *testing.T, err error, code, reason string) {
 	if !errors.As(err, &failure) || failure.Code != code || failure.Reason != reason || failure.Message == "" {
 		t.Fatalf("resume failure = %#v (%v), want %s/%s", failure, err, code, reason)
 	}
+}
+
+// Native shared_mapping_requires_current_driver_session_and_refuses_ambiguity.
+func TestReadBoundResumeBySessionRequiresSoleCurrentBinding(t *testing.T) {
+	parallelStorageFixture(t)
+	store := bindingFixture(t)
+	const session = "shared-thread"
+	check := func(driver core.DriverName, thread string, want core.IdentityID) {
+		t.Helper()
+		before := noticeChanges(t, store)
+		dbBefore, walBefore := contextTestBytes(t, store.path), contextTestBytes(t, store.path+"-wal")
+		if err := store.Read(t.Context(), func(tx ports.StoreTx) error {
+			got, err := tx.Bindings().ReadBoundResumeBySession(driver, thread)
+			if err != nil {
+				return err
+			}
+			if want == "" {
+				if got != nil {
+					t.Fatalf("lookup %q/%q selected %+v", driver, thread, got)
+				}
+				return nil
+			}
+			current, err := tx.Bindings().ReadResume(want)
+			if err != nil {
+				return err
+			}
+			if got == nil || got.Identity.ID != want || got.PriorBinding == nil ||
+				got.Selected == nil || got.Selected.Driver != driver || got.Selected.ProviderSession != thread ||
+				!reflect.DeepEqual(got, current) {
+				t.Fatalf("lookup %q/%q = %+v, want exact snapshot %+v", driver, thread, got, current)
+			}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		requireNoNoticeWrites(t, store, before)
+		if !bytes.Equal(dbBefore, contextTestBytes(t, store.path)) || !bytes.Equal(walBefore, contextTestBytes(t, store.path+"-wal")) {
+			t.Fatal("provider-session lookup changed database or WAL bytes")
+		}
+	}
+	remember := func(id core.IdentityID, driver core.DriverName) {
+		t.Helper()
+		editResumeFixture(t, store, `INSERT INTO identity_session_preferences
+			(identity_id,preferred_harness,remembered_harness,runtime_mode,provider_session_id)
+			VALUES (?,'pi',?,'embedded',?)`, id, driver, session)
+	}
+	observe := func(id core.BindingID) {
+		t.Helper()
+		editResumeFixture(t, store, `UPDATE bindings SET runtime_pid=20,runtime_start_identity='start',
+			observed_provider_session_id=? WHERE id=?`, session, id)
+	}
+
+	check(core.DriverCodex, session, "")
+	remember(bindingOwnerID, core.DriverCodex)
+	check(core.DriverCodex, session, "") // Remembered without a binding.
+	publishBindingFixture(t, store, reservationFixture(bindingID1, bindingOwnerID, "%1"))
+	check(core.DriverCodex, session, "") // Bound, but the thread was not observed.
+	observe(bindingID1)
+	check(core.DriverCodex, session, bindingOwnerID)
+	check(core.DriverClaude, session, "")
+	check(core.DriverCodex, "other", "")
+	check(core.DriverCodex, "", "")
+	check(core.DriverCodex, "thread\x00", "")
+	check(core.DriverName("bad driver"), session, "")
+
+	publishBindingFixture(t, store, reservationFixture(bindingID2, bindingOtherID, "%2"))
+	observe(bindingID2)
+	editResumeFixture(t, store, `INSERT INTO identity_resume_records
+		(identity_id,harness,runtime_mode,provider_session_id) VALUES (?,'codex','embedded',?)`, bindingOtherID, session)
+	check(core.DriverCodex, session, bindingOwnerID) // Observed with only a retained preference.
+	remember(bindingOtherID, core.DriverCodex)
+	check(core.DriverCodex, session, "") // Two current candidates.
+	editResumeFixture(t, store, "UPDATE identities SET retired_at_ms=2000 WHERE id=?", bindingOwnerID)
+	check(core.DriverCodex, session, bindingOtherID) // A temporary identity with an exact current binding qualifies.
+	editResumeFixture(t, store, `UPDATE identity_session_preferences SET provider_session_id='other' WHERE identity_id=?`, bindingOtherID)
+	check(core.DriverCodex, session, "")
 }
 
 func TestReadResumePinsExactActiveIdentityAndStoredEvidence(t *testing.T) {

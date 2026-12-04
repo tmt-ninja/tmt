@@ -4128,8 +4128,11 @@ remove or keep (lead final gap review).
   unsupported observations use the embedded proof. The live pane
   caller is compared with the independently attributed host PID before
   argv and launch/session checks, including refusal-only paths
-  (`provider_hook_command.rs:969-1002`). Native shared missing-lease and
-  session-lookup diagnostics and host evidence reuse remain open.
+  (`provider_hook_command.rs:969-1002`). A dormant provider-session
+  reader returns only the sole bound identity with the same observed
+  and currently remembered driver session
+  (`storage/context.rs:245-265`). Using it for shared missing-lease
+  diagnostics and reusing host evidence remain open.
   Setup-owned Codex Stop capture runs unscoped before the fresh scoped
   worker proof. An unavailable proof or preparation falls through, and
   only prepared publication failure stops the worker
