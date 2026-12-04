@@ -2851,15 +2851,38 @@ the job-style advisory wake in orch_job_wake.go; decide whether to keep it
     snapshot x2.
   - The command's own failure (6): answer, exchange, exchange listen,
     identity, notes, response.
-  - Silent (6): allowance, completion x2, context, session_learning,
-    workspace_snapshot.
-  - A closure or ? mapping, each to read (44): api, appearance, binding x4,
-    caller_session, config, consumption_sample, digest_hook x2, driver x2,
-    exchange_flow, extension_hooks, extension skills x3, hook_flush, host,
-    init, install, mcp, native rename, orch, profile, provider_hook x3,
-    reply_notice x2, request_observer, room, session_learning, guided
-    upgrade, skill_refresh, skill_reminder x2, storage, tick x2, workspace,
-    workspace_hook, workspace restore.
+  - Silent (9): allowance, completion x2, context, session_learning,
+    workspace_snapshot, provider hook observation, Digest hook, consumption
+    sample.
+  The other 41 sites, read and classified (12-05):
+  - Raw text through Failure::from, ? or explicit (10): driver
+    install/list/remove, extension hooks, host, config, init, install, skill
+    refresh (in its report), builtin workspace restore, extension skills x2
+    (global_dir and publication).
+  - The command's own failure (9): exchange flow (X_ERROR 'Could not read
+    exchange flow.'), profile (its error_code, 'Could not discover profile
+    storage.'), tick status and execute (CONFIG_ERROR 'Could not resolve
+    clock paths.'), orch and room (CONFIG_ERROR 'Could not resolve
+    configuration paths.'), storage (STORAGE_REPORT_FAILED 'Could not read
+    the local stores: <error>.'), mcp (MCP_UNAVAILABLE 'The local MCP server
+    could not continue.'), api (Fault::unavailable per request).
+  - Text inside a report, command continues (2): native upgrade rename hints
+    ('Pane option cutover unavailable: <error>; rebind each affected pane
+    with tmt this <name>'), guided setup upgrade (each approved row failed
+    with the error text).
+  - Silent, the step is skipped (13): skill reminders x2, session learning,
+    driver auto-approval, binding remove and rebind workspace refresh x2,
+    binding host registration (paths as an Option), binding session
+    completion, workspace hook capture, workspace command refresh, provider
+    hook pending ingest, appearance, retired squad consent.
+  - Detached workers (7; an io error ends the worker, nothing user-facing):
+    hook flush, request observer, reply notice x2, caller session
+    ('storage'), provider hook caller probe (CallerProbeFailure::Config,
+    fail open), Digest hook worker (DigestStop::WorkerConfig).
+  extension-context's two e2e rows: Go's Claude and Codex hooks lack native
+  context_command::render_prompt for a verified UserPromptSubmit (extension
+  lines and incoming attention), and Go's SessionStart never ran the fixture
+  extension (cause unsettled); routed to go-1's 11:00 list (CLI-29).
   Landed: poc/go is 8219a1b3c0 (12-05 ~08:40 JST). It holds the CLI-30 batch
   2 API pairs; the Digest claim, flush and wake.step pairs, offline and
   live; the orch pairs and why producers and the live 'orch job send' pair,
