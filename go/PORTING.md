@@ -1984,8 +1984,18 @@ remove or keep (lead final gap review).
   caller first (native provider_hook_command observed_hook_pane uses
   Host::for_verified_caller for every provider); `TestCodexBuiltinHooksMatchNative`
   pins start, end, resume and a refused stale end against native.
-  Handoff. Fresh, saved and kept built-in re-entry, Pi, Claude and Codex
-  callbacks are wired. Port external launch.
+  Handoff (go-2, parked 12-04 09:00, branch go-2/codex-cb, NOT GREEN):
+  the hook_codex.go hunk is one change in withCodexHookEvidence
+  (observeBuiltinHookCaller first, observeHook only without TMT_PTY_*;
+  go-1's file, name it in the push note). The new test fails on Go before
+  any callback: `run --host pty --save -- Worker codex` started the member,
+  but the fake Codex hook fixture never wrote provider-ready and the binding
+  was ended/ended at once. Next: read the member's screen or the fake's
+  stderr; likely the Go built-in Codex launch omits the `-c hooks=` observer
+  override that checkFakeObserverRegistration requires, or drops
+  CODEX_HOME/TMT_GO_CODEX_HOOK_FIXTURE from the member environment. Compare
+  with the native arm (not yet run), then gate archtest + internal/cli both
+  flavors. Port external launch.
 - [x] Shared retained thread previews in live request frames. The output fixture ports `request_frame.rs::the_thread_line_is_one_display_normalized_bounded_line` and verifies the frame preserves the exact child bytes after the one-line prefix.
 - [ ] `CLI-26` Support bare provider launches, automatic names and remembered or configured launch selection.
   Handoff. Explicit managed command launch is wired. Port native bare driver, auto-name and remembered/configured command selection before binding.
