@@ -447,9 +447,12 @@ func (s *argumentScan) invalidValue(chain []*commandSpec, id, value string) {
 	if s.problem != "" {
 		return
 	}
-	if chain[len(chain)-1].name == "__pty-serve" && (id == "cols" || id == "rows") {
-		s.invalidPTYSizeOperand(chain, id, value)
-		return
+	if chain[len(chain)-1].name == "__pty-serve" {
+		switch id {
+		case "cols", "rows", "member-pid", "created-ms":
+			s.invalidPTYNumber(chain, id, value)
+			return
+		}
 	}
 	rules := clapRulesFor(chain)
 	values, ok := rules.values[id]
@@ -473,8 +476,16 @@ func (s *argumentScan) invalidValue(chain []*commandSpec, id, value string) {
 }
 
 // Native clap parses u16 positionals as i64 before checking the u16 range.
-func (s *argumentScan) invalidPTYSizeOperand(chain []*commandSpec, id, value string) {
-	number, err := strconv.ParseInt(value, 10, 64)
+// The optional terminal fields use u64 directly.
+func (s *argumentScan) invalidPTYNumber(chain []*commandSpec, id, value string) {
+	position := id == "cols" || id == "rows"
+	var number int64
+	var err error
+	if position {
+		number, err = strconv.ParseInt(value, 10, 64)
+	} else {
+		_, err = parsePTYUnsigned(value, 64)
+	}
 	var reason string
 	switch {
 	case value == "":
@@ -485,12 +496,17 @@ func (s *argumentScan) invalidPTYSizeOperand(chain []*commandSpec, id, value str
 		reason = "number too large to fit in target type"
 	case err != nil:
 		reason = "invalid digit found in string"
-	case number < 0 || number > 65535:
+	case position && (number < 0 || number > 65535):
 		reason = fmt.Sprintf("%d is not in 0..=65535", number)
 	default:
 		return
 	}
 	s.problem = fmt.Sprintf("error: invalid value '%s' for '%s': %s\n", value, clapDisplay(chain, id, false), reason)
+}
+
+func parsePTYUnsigned(value string, bits int) (uint64, error) {
+	// Rust's unsigned decimal parser accepts one leading plus.
+	return strconv.ParseUint(strings.TrimPrefix(value, "+"), 10, bits)
 }
 
 // clapDirectConflicts is clap gather_arg_direct_conflicts: the argument's

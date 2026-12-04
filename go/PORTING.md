@@ -3160,10 +3160,14 @@ remove or keep (lead final gap review).
   worker applies the 1–1000 PTY limit (`grammar/launch.rs:162-165`).
   `TestPTYServeValidatesTypedSizeBeforeWorker` pins first-error precedence
   and the opaque program tail; the guarded parser pair compares both reports.
+  Optional `--member-pid` and `--created-ms` use clap's u64 validation at
+  scan time (`grammar/launch.rs:140-155`).
+  `TestPTYServeValidatesOptionalNumbersDuringScan` pins unsigned validation
+  before owner requirements and accepted numeric spellings.
   Channel, reply notice and bounded request observer entry points are wired.
   Handoff. Relative directory admission, search permissions, directory drift
-  before child chdir, dash/flag attribution at the trailing boundary, and
-  typed diagnostics for the optional numeric flags remain open.
+  before child chdir, and dash/flag attribution at the trailing boundary
+  remain open.
 - [x] `CLI-48` Compose stable/alpha managed upgrade, recorded hook and guidance refresh, and database maintenance.
   The nativecompat `__native-rename-database` worker follows
   `storage/database_rename.rs`. It holds one zero-wait SQLite connection

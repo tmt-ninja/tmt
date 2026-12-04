@@ -74,6 +74,31 @@ func TestPTYServeValidatesTypedSizeBeforeWorker(t *testing.T) {
 	}
 }
 
+func TestPTYServeValidatesOptionalNumbersDuringScan(t *testing.T) {
+	operands := []string{"d", savedShellWorkerID, "80", "24", "/bin/false"}
+	for _, tc := range []struct{ option, value, reason string }{
+		{"member-pid", "-1", "invalid digit found in string"},
+		{"created-ms", "", "cannot parse integer from empty string"},
+		{"created-ms", "18446744073709551616", "number too large to fit in target type"},
+	} {
+		args := append([]string{"__pty-serve", "--json", "--" + tc.option + "=" + tc.value}, operands...)
+		inv, failure := parse(args)
+		want := fmt.Sprintf("error: invalid value '%s' for '--%s <%s>': %s\n", tc.value, tc.option, tc.option, tc.reason)
+		if failure == nil || failure.Code != "USAGE_ERROR" || failure.Status != 1 || failure.Message != want || !inv.json {
+			t.Errorf("%q = %+v, json=%t, want %q", args, failure, inv.json, want)
+		}
+	}
+	args := append([]string{"__pty-serve", "--terminal-owner", "11111111-1111-4111-8111-111111111111",
+		"--member-pid", "+00", "--created-ms", "+18446744073709551615"}, operands...)
+	inv, failure := parse(args)
+	if failure != nil || !slices.Equal(inv.operands, operands) || savedShellHasMemberOwner(savedShellWorkerID, inv) {
+		t.Fatalf("valid optional values rejected: %+v, %v", inv, failure)
+	}
+	if created, err := parsePTYUnsigned(inv.options["created-ms"], 64); err != nil || created != ^uint64(0) {
+		t.Fatalf("creation timestamp = %d, %v", created, err)
+	}
+}
+
 func TestPTYServeRefusesInvalidSizeBeforeStarting(t *testing.T) {
 	inv, failure := parse([]string{"__pty-serve", "/private/root/pty", "pty_member", "1001", "24", "/absolute/tmt"})
 	if failure != nil {

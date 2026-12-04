@@ -12,7 +12,6 @@ import (
 	"path/filepath"
 	"reflect"
 	"slices"
-	"strconv"
 	"strings"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/host"
@@ -33,8 +32,8 @@ import (
 
 func runPTYServe(ctx context.Context, root home.Root, inv invocation, stdout, stderr io.Writer) int {
 	directory, id := inv.operands[0], inv.operands[1]
-	cols, colsErr := strconv.ParseUint(strings.TrimPrefix(inv.operands[2], "+"), 10, 16)
-	rows, rowsErr := strconv.ParseUint(strings.TrimPrefix(inv.operands[3], "+"), 10, 16)
+	cols, colsErr := parsePTYUnsigned(inv.operands[2], 16)
+	rows, rowsErr := parsePTYUnsigned(inv.operands[3], 16)
 	size, sizeErr := ptyprotocol.NewSize(uint16(cols), uint16(rows))
 	if colsErr != nil || rowsErr != nil || sizeErr != nil {
 		return publish(stdout, stderr, bindingFailure("PTY_SIZE_INVALID", "A terminal is 1 to 1000 columns and rows.", 2), false)
@@ -82,7 +81,7 @@ func savedShellHasMemberOwner(id string, inv invocation) bool {
 		return false
 	}
 	// The parser has already checked the optional native u64 operand.
-	pid, _ := optionalDecimal(inv, "member-pid", 0, ^uint64(0))
+	pid, _ := parsePTYUnsigned(inv.options["member-pid"], 64)
 	return pid != 0 || inv.options["member-start"] != ""
 }
 
@@ -100,8 +99,8 @@ func terminalDirectoryUnavailable(path string) bool {
 }
 
 func serveAuxiliaryPTY(ctx context.Context, root home.Root, inv invocation, id string, size ptyprotocol.Size, spec ports.ProcessSpec, ready func(uint32) error) error {
-	created, failure := optionalDecimal(inv, "created-ms", 0, ^uint64(0))
-	if failure != "" {
+	created, err := parsePTYUnsigned(inv.options["created-ms"], 64)
+	if err != nil && inv.has("created-ms") {
 		return os.ErrInvalid
 	}
 	spec.Dir = inv.options["terminal-directory"]
@@ -114,7 +113,7 @@ func serveAuxiliaryPTY(ctx context.Context, root home.Root, inv invocation, id s
 	if pty.IsSavedShellID(id) {
 		return pty.ServeSavedShell(ctx, root, id, size, spec, owner, created, ready)
 	}
-	pid, err := strconv.ParseUint(inv.options["member-pid"], 10, 31)
+	pid, err := parsePTYUnsigned(inv.options["member-pid"], 31)
 	if err != nil {
 		return os.ErrInvalid
 	}
