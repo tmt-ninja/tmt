@@ -83,6 +83,9 @@ type startup struct {
 	session    string
 	transition core.LaunchTransition
 	idle       bool
+	// model is the provider-reported active model, unvalidated (native
+	// ClaudeObservation.model); storage keeps only a valid one.
+	model *string
 }
 
 // IsStartupHook recognizes the primary startup or resume envelope before the
@@ -104,6 +107,7 @@ func decodeStartup(input []byte) startup {
 		Name    string          `json:"hook_event_name"`
 		Session string          `json:"session_id"`
 		Source  string          `json:"source"`
+		Model   *string         `json:"model"`
 		Prompt  json.RawMessage `json:"prompt_id"`
 		Agent   json.RawMessage `json:"agent_id"`
 	}
@@ -120,7 +124,7 @@ func decodeStartup(input []byte) startup {
 	default:
 		return startup{}
 	}
-	return startup{session: event.Session, transition: transition, idle: event.Prompt == nil}
+	return startup{session: event.Session, transition: transition, idle: event.Prompt == nil, model: event.Model}
 }
 
 func recordedIncarnation(value *core.ProcessIncarnation) runtime.Incarnation {

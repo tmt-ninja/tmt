@@ -306,7 +306,50 @@ type launchActivity struct {
 	LastActivityMs uint64  `json:"lastActivityMs"`
 }
 
+// reportedStartModel is the valid model a start reported (native
+// driver_state::started filters with valid_model), or nil.
+func reportedStartModel(observation ports.LaunchActivityObservation) *string {
+	if observation.Model == nil || !validHookModel(*observation.Model) {
+		return nil
+	}
+	return observation.Model
+}
+
+// applyStartModel records a reported start model as both the remembered and
+// the observed model (native driver_state::started); without one the
+// document keeps its previous model.
+func applyStartModel(document map[string]json.RawMessage, observation ports.LaunchActivityObservation) error {
+	model := reportedStartModel(observation)
+	if model == nil {
+		return nil
+	}
+	encoded, err := json.Marshal(*model)
+	if err != nil {
+		return err
+	}
+	document["model"] = encoded
+	return recordHookModel(document, *model, observation.ObservedAtMs)
+}
+
+// startModelDocument rewrites only the start model; the observed model makes
+// it the observed version unless startup idle is suppressed (native
+// Document::write).
+func startModelDocument(document map[string]json.RawMessage, observation ports.LaunchActivityObservation) (string, uint16, error) {
+	if err := applyStartModel(document, observation); err != nil {
+		return "", 0, err
+	}
+	version := uint16(5)
+	if document["noStartupIdle"] != nil {
+		version = 6
+	}
+	encoded, err := encodeDriverState(document)
+	return encoded, version, err
+}
+
 func initialActivityDocument(document map[string]json.RawMessage, observation ports.LaunchActivityObservation) (string, uint16, error) {
+	if err := applyStartModel(document, observation); err != nil {
+		return "", 0, err
+	}
 	runtime, session := observation.Runtime, observation.ProviderSession
 	if observation.InitialIdle {
 		return activityDocument(document, launchActivity{
@@ -398,19 +441,28 @@ func (r bindingRows) observeAdmitted(observation ports.LaunchActivityObservation
 	if pending != nil {
 		return r.adoptLateLaunchSession(observation)
 	}
-	if !observation.InitialIdle {
+	reported := reportedStartModel(observation) != nil
+	if !observation.InitialIdle && !reported {
 		return true, nil
 	}
 	document, previous, valid := loadActivityDocument(old, version)
 	if !valid {
-		return false, nil
+		return !observation.InitialIdle, nil
 	}
-	if previous != nil && ((previous.PID == observation.Runtime.PID && previous.Start == observation.Runtime.StartIdentity) ||
-		previous.LastActivityMs >= observation.ObservedAtMs) {
-		// Existing matching activity outranks a replay of startup.
-		return true, nil
+	var encoded string
+	var next uint16
+	if observation.InitialIdle && (previous == nil || (previous.PID != observation.Runtime.PID || previous.Start != observation.Runtime.StartIdentity) &&
+		previous.LastActivityMs < observation.ObservedAtMs) {
+		encoded, next, err = initialActivityDocument(document, observation)
+	} else {
+		// Existing matching activity outranks a replay of startup, and a
+		// start without startup idle keeps the activity it has; the reported
+		// model still replaces the remembered one (native after_start).
+		if !reported {
+			return true, nil
+		}
+		encoded, next, err = startModelDocument(document, observation)
 	}
-	encoded, next, err := initialActivityDocument(document, observation)
 	if err != nil {
 		return false, err
 	}

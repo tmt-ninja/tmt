@@ -116,6 +116,10 @@ type LaunchActivityObservation struct {
 	Transition      core.LaunchTransition
 	InitialIdle     bool
 	ObservedAtMs    uint64
+	// Model is the start payload's reported model, unvalidated. Like native
+	// driver_state::after_start, a valid one becomes the remembered and the
+	// observed model; otherwise the previous model stays.
+	Model *string
 }
 
 // CodexHookObservation carries external proof of the exact launch owner and
