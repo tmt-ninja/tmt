@@ -2363,9 +2363,16 @@ remove or keep (lead final gap review).
   refusal, unknown evidence, and exact rebind with an empty or legacy
   destination marker. Guarded `add --expect` uses native's separate
   `bind_guarded` operation.
-- [ ] `CLI-29b2` follow-up: ordinary `add` of a temporary identity.
-  Native reconciles before any retirement or promotion. The
-  saved-identity slice leaves that lifetime transition open.
+- [x] `CLI-29b2` follow-up: ordinary tmux `add` of a temporary identity.
+  The exact prior entry commits an active touch, an endpoint-loss retirement
+  preserving identity content, or a marker-mismatch detach before destination
+  reservation. `--save` promotes the surviving identity before final destination
+  validation. `TestOrdinaryAddReconcilesTemporaryNameMatchesNative` covers
+  the three prior-entry outcomes, unknown refusal, and promotion surviving
+  an occupied destination.
+- [ ] `CLI-29b2` follow-up: the lost temporary `add` name after a later
+  destination refusal. Port native `bind_with_origin`'s pre-reservation
+  replacement creation and `abandon_creation` cleanup for definite refusal.
 - [x] `CLI-29b2` follow-up: `name` of an existing saved identity when
   native `name_auto_identity` falls through to
   `bind_identity_with_creation`. Verify the automatic source and check

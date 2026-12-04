@@ -19,6 +19,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/home"
+	"github.com/tmt-ninja/tmt/go/internal/invoke"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 	"github.com/tmt-ninja/tmt/go/test/clitest"
 	"github.com/tmt-ninja/tmt/go/test/storagetest"
@@ -234,6 +235,10 @@ func TestOrdinaryAddReconcilesPriorBindingMatchesNative(t *testing.T) {
 	checkPriorBindingCases(t, "add")
 }
 
+func TestOrdinaryAddReconcilesTemporaryNameMatchesNative(t *testing.T) {
+	checkPriorBindingCases(t, "add temporary")
+}
+
 func TestNameFallbackReconcilesPriorBindingMatchesNative(t *testing.T) {
 	checkPriorBindingCases(t, "name")
 }
@@ -284,6 +289,9 @@ printf '%s %s %s\n' "$verb" "$previous" "$last" >> "$TMT_GO_RESUME_ARGV"
 			if action == "add" {
 				scenarios = append(scenarios, "accepted legacy")
 			}
+			if action == "add temporary" {
+				scenarios = []string{"active", "marker mismatch", "lost replacement", "unknown", "promote"}
+			}
 			if action == "name" {
 				scenarios = append(scenarios, "auto collision", "auto unverified")
 			}
@@ -333,6 +341,10 @@ func checkPriorBindingCase(t *testing.T, ctx context.Context, executable, bin, a
 
 	const session = "ed3e0815-19b0-468f-897d-c4217150d2df"
 	worker := core.Identity{ID: "11111111-1111-4111-8111-111111111111", Name: "Worker", CanonicalName: "worker", Lifetime: core.LifetimeSaved}
+	temporaryAdd := action == "add temporary"
+	if temporaryAdd {
+		worker.Lifetime = core.LifetimeTemporary
+	}
 	automatic := scenario == "auto collision" || scenario == "auto unverified"
 	other := core.Identity{ID: "22222222-2222-4222-8222-222222222222", Name: "Other", CanonicalName: "other",
 		Lifetime: core.LifetimeSaved, AutoNamed: automatic}
@@ -353,6 +365,9 @@ func checkPriorBindingCase(t *testing.T, ctx context.Context, executable, bin, a
 	write(`INSERT INTO identity_session_preferences
 		(identity_id,preferred_harness,remembered_harness,runtime_mode,provider_session_id,stale_at_ms)
 		VALUES(?,'codex','codex','embedded',?,2000)`, worker.ID, session)
+	if temporaryAdd {
+		write("INSERT INTO role_profiles(identity_id,content,updated_at) VALUES(?,'private role','2100')", worker.ID)
+	}
 
 	statusPath, argvPath := filepath.Join(world, "status"), filepath.Join(world, "argv")
 	path := bin + ":" + clitest.ToolPath
@@ -375,7 +390,8 @@ func checkPriorBindingCase(t *testing.T, ctx context.Context, executable, bin, a
 		path = shim + ":" + path
 		env = append(env, shimEnv...)
 	}
-	env = append(env, "PATH="+path)
+	env = clitest.RequireEnvironment(t, append(env, "PATH="+path))
+	guardedPath, _ := invoke.EnvValue(env, "PATH")
 	destination, err := host.Launch(ctx, ports.LaunchSpec{Server: server.Socket, Session: "t", Window: "run-destination", Dir: world,
 		Command: ports.ProcessSpec{Path: "/bin/sh", Args: []string{"-c", `
 PATH="$4"; export PATH
@@ -386,6 +402,14 @@ case "$6" in
   add)
     [ "${TMUX%%,*}" = "$7" ] && [ -n "$TMUX_PANE" ] || exit 97
     "$1" add -- "$TMUX_PANE" Worker > "$3" 2>&1
+    ;;
+  'add temporary')
+    [ "${TMUX%%,*}" = "$7" ] && [ -n "$TMUX_PANE" ] || exit 97
+    if [ "$8" = promote ]; then
+      "$1" add --json --save -- "$TMUX_PANE" Worker > "$3" 2>&1
+    else
+      "$1" add --json -- "$TMUX_PANE" Worker > "$3" 2>&1
+    fi
     ;;
   name)
     [ "${TMUX%%,*}" = "$7" ] && [ -n "$TMUX_PANE" ] || exit 97
@@ -399,8 +423,8 @@ case "$6" in
 esac
 printf '%s\n' "$?" > "$2.tmp" && /bin/mv "$2.tmp" "$2"
 IFS= read -r keep
-`, "fixture", executable, statusPath, statusPath + ".output", path, filepath.Join(bin, "codex"), action, server.Socket},
-			Env: clitest.RequireEnvironment(t, env)}})
+`, "fixture", executable, statusPath, statusPath + ".output", guardedPath, filepath.Join(bin, "codex"), action, server.Socket, scenario},
+			Env: env}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -463,7 +487,7 @@ IFS= read -r keep
 		}
 		return
 	}
-	accepted := scenario == "accepted" || scenario == "accepted legacy" || scenario == "mark moved"
+	accepted := scenario == "accepted" || scenario == "accepted legacy" || scenario == "mark moved" || scenario == "lost replacement"
 	if scenario == "lost" || accepted || scenario == "target drift" {
 		server.Run("kill-pane", "-t", previous.PaneID)
 	}
@@ -491,6 +515,29 @@ IFS= read -r keep
 		return err == nil, err
 	})
 	argv, argvErr := os.ReadFile(argvPath)
+	if temporaryAdd {
+		result, err := os.ReadFile(statusPath + ".output")
+		if err != nil || !os.IsNotExist(argvErr) {
+			t.Fatalf("temporary add result=%q (%v), provider argv=%q (%v)", result, err, argv, argvErr)
+		}
+		probe, err := host.ProbeBinding(ctx, destination)
+		if err != nil || len(probe.Panes) != 1 || probe.Panes[0].Marker == nil {
+			t.Fatalf("temporary add destination: %+v, %v, output=%s", probe, err, result)
+		}
+		if scenario != "lost replacement" {
+			prior, err := host.ProbeBinding(ctx, previous)
+			if err != nil || len(prior.Panes) != 1 {
+				t.Fatalf("temporary add prior pane: %+v, %v", prior, err)
+			}
+			marker := prior.Panes[0].Marker
+			if scenario == "active" && (marker == nil || marker.BindingID != old || marker.IdentityID != worker.ID) ||
+				scenario != "active" && marker != nil {
+				t.Fatalf("temporary add changed the prior marker: %+v", marker)
+			}
+		}
+		checkTemporaryAddRows(t, read, worker.ID, other.ID, old, session, scenario, status, result, *probe.Panes[0].Marker)
+		return
+	}
 	if mutate {
 		if _, err := os.Stat(filepath.Join(world, "changed")); err != nil {
 			output, _ := os.ReadFile(statusPath + ".output")
@@ -553,6 +600,57 @@ IFS= read -r keep
 	if read("SELECT provider_session_id FROM identity_session_preferences WHERE identity_id=?", worker.ID) != session ||
 		read("SELECT count(*) FROM binding_reservations") != "0" {
 		t.Fatal("binding changed the remembered session or leaked a reservation")
+	}
+}
+
+func checkTemporaryAddRows(t *testing.T, read func(string, ...any) string, oldID, occupant core.IdentityID,
+	oldBinding core.BindingID, session, scenario, status string, raw []byte, marker core.BindingMarker,
+) {
+	t.Helper()
+	var report struct {
+		ID    core.IdentityID `json:"id"`
+		Error struct {
+			Code string `json:"code"`
+		} `json:"error"`
+	}
+	if err := json.Unmarshal(raw, &report); err != nil {
+		t.Fatalf("temporary add: status=%s output=%q: %v", status, raw, err)
+	}
+	if read("SELECT count(*) FROM binding_reservations") != "0" ||
+		read("SELECT content FROM role_profiles WHERE identity_id=?", oldID) != "private role" {
+		t.Fatal("temporary add leaked a reservation or removed the original role")
+	}
+	oldLifetime := read("SELECT lifetime FROM identities WHERE id=?", oldID)
+	active := core.IdentityID(read("SELECT id FROM identities WHERE canonical_name='worker' AND retired_at_ms IS NULL"))
+	preference := read("SELECT COALESCE((SELECT provider_session_id FROM identity_session_preferences WHERE identity_id=?),'')", oldID)
+	binding := read(`SELECT COALESCE((SELECT CASE WHEN last_verified_at='2100' THEN 'unchanged' ELSE 'touched' END
+		FROM bindings WHERE id=?),'detached')`, oldBinding)
+	if scenario == "lost replacement" {
+		if status != "0" || report.Error.Code != "" || active == oldID || !core.ValidUUID(string(active)) ||
+			report.ID != active || marker.IdentityID != active || oldLifetime != "temporary" ||
+			read("SELECT count(*) FROM identities WHERE id=? AND retired_at_ms IS NOT NULL", oldID) != "1" ||
+			read("SELECT lifetime FROM identities WHERE id=?", active) != "temporary" ||
+			read("SELECT id FROM bindings WHERE identity_id=?", active) != string(marker.BindingID) ||
+			binding != "detached" || preference != "" {
+			t.Fatalf("temporary replacement: status=%s output=%s active=%s mark=%+v old=%s old binding=%s old session=%q",
+				status, raw, active, marker, oldLifetime, binding, preference)
+		}
+		return
+	}
+	wantStatus, wantCode, wantBinding, wantLifetime := "5", "PANE_ALREADY_BOUND", "detached", "temporary"
+	switch scenario {
+	case "active":
+		wantBinding = "touched"
+	case "unknown":
+		wantStatus, wantCode, wantBinding = "1", "RECONCILIATION_FAILED", "unchanged"
+	case "promote":
+		wantLifetime = "saved"
+	}
+	if status != wantStatus || report.Error.Code != wantCode || active != oldID || oldLifetime != wantLifetime ||
+		binding != wantBinding || preference != session || marker.IdentityID != occupant ||
+		read("SELECT id FROM bindings WHERE identity_id=?", occupant) != string(marker.BindingID) {
+		t.Fatalf("temporary %s: status=%s output=%s active=%s lifetime=%s old binding=%s session=%q mark=%+v",
+			scenario, status, raw, active, oldLifetime, binding, preference, marker)
 	}
 }
 

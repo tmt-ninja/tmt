@@ -48,6 +48,8 @@ type bindingSelection struct {
 	// agent incarnation a verified stop ended, whose binding may still be
 	// active on another pane and is replaced by this one.
 	moving *core.ProcessIncarnation
+	// Only ordinary add opts in to pre-bind temporary lifetime transitions.
+	reconcileTemporaryName bool
 }
 
 type orphanBindingRecovery struct {
@@ -92,6 +94,7 @@ func (b bindingCLI) bindCommand(ctx context.Context, inv invocation) output.Repo
 	// Guarded add is dispatched before bindCommand. Run, resume, restore and
 	// marked use the default refusal below.
 	selection.reconcileSavedName = inv.path[0] == "add" && !inv.has("expect")
+	selection.reconcileTemporaryName = selection.reconcileSavedName
 	selection.explicitLegacy = selection.reconcileSavedName || inv.path[0] == "name"
 	entry, failure := b.bind(ctx, ref, caller, selection)
 	if failure != nil {
@@ -204,7 +207,11 @@ func (b bindingCLI) bind(ctx context.Context, ref ports.PaneRef, caller callerCl
 		if err != nil {
 			return bindingEntry{}, bindingRejected(err)
 		}
-		selected, err = b.reconcileSavedNameBinding(ctx, b.root, selected, prior)
+		if selected.reconcileTemporaryName && prior.identity != nil && prior.identity.Lifetime == core.LifetimeTemporary {
+			selected, err = b.reconcileTemporaryNameBinding(ctx, selected, prior)
+		} else {
+			selected, err = b.reconcileSavedNameBinding(ctx, b.root, selected, prior)
+		}
 		if err != nil {
 			return bindingEntry{}, bindingRejected(err)
 		}
@@ -559,7 +566,8 @@ func (b bindingCLI) reconcileSavedNameBinding(ctx context.Context, root home.Roo
 
 func (b bindingCLI) reconcilePriorEntry(ctx context.Context, selection bindingSelection, prior bindingEntry, probe core.EndpointProbe) (bindingEntry, error) {
 	state, _ := core.EvaluateBinding(*prior.identity, prior.binding, probe)
-	if state == core.BindingUnknown || state != core.BindingActive && prior.identity.Lifetime != core.LifetimeSaved {
+	if state == core.BindingUnknown ||
+		state != core.BindingActive && prior.identity.Lifetime != core.LifetimeSaved && !selection.reconcileTemporaryName {
 		return bindingEntry{}, bindingUnverified()
 	}
 	var successor bindingEntry
@@ -578,6 +586,37 @@ func (b bindingCLI) reconcilePriorEntry(ctx context.Context, selection bindingSe
 		return nil
 	})
 	return successor, err
+}
+
+// Native bind_with_origin commits reconciliation, then promotes a surviving
+// name before checking whether the destination can accept the binding.
+func (b bindingCLI) reconcileTemporaryNameBinding(ctx context.Context, selection bindingSelection, prior bindingEntry) (bindingSelection, error) {
+	selection.savedNameEntry = &prior
+	current := prior
+	if prior.binding != nil {
+		var err error
+		current, err = b.reconcilePriorEntry(ctx, selection, prior, b.probePriorBinding(ctx, b.root, *prior.binding))
+		if err != nil {
+			return bindingSelection{}, err
+		}
+	}
+	selection.savedNameEntry = &current
+	if selection.save && current.identity != nil {
+		var promoted *core.Identity
+		err := b.store.Write(ctx, func(tx ports.StoreTx) error {
+			if err := verifyBindingLaunchSelection(tx, selection); err != nil {
+				return err
+			}
+			var err error
+			promoted, err = promoteBindingIdentity(tx, current.identity.ID, b.now())
+			return err
+		})
+		if err != nil {
+			return bindingSelection{}, err
+		}
+		current.identity = promoted
+	}
+	return selection, nil
 }
 
 func (b bindingCLI) probePriorBinding(ctx context.Context, root home.Root, old core.Binding) core.EndpointProbe {
