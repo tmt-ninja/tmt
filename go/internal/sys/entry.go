@@ -4,6 +4,7 @@ package sys
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"strings"
 
@@ -76,4 +77,18 @@ func UnlinkEntry(dir *os.File, name string, directory bool) error {
 		return &os.PathError{Op: "unlinkat", Path: name, Err: unlinkErr}
 	}
 	return nil
+}
+
+// NativeFileErrorText presents the errno and message used by native
+// std::io::Error without Go's additional operation and path.
+func NativeFileErrorText(err error) string {
+	var errno unix.Errno
+	if !errors.As(err, &errno) {
+		return err.Error()
+	}
+	text := errno.Error()
+	if text != "" {
+		text = strings.ToUpper(text[:1]) + text[1:]
+	}
+	return fmt.Sprintf("%s (os error %d)", text, int(errno))
 }

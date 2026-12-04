@@ -11,10 +11,36 @@ import (
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/release"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
+	"github.com/tmt-ninja/tmt/go/internal/sys"
 )
 
 var ErrExtensionNotInstalled = errors.New("Extension is not installed.")
 var ErrExtensionUpgradePlanChanged = errors.New("Extension installation changed after approval.")
+
+// ErrExtensionCommandMissing indicates an activation without its command leaf.
+var ErrExtensionCommandMissing = errors.New("Extension activation has no command link.")
+
+// InspectExtensionUpgradePresence mirrors the standalone pre-consent lstat
+// checks. Presence does not verify a receipt or grant publication authority.
+func InspectExtensionUpgradePresence(prefix, product string) (bool, error) {
+	binary := "tmt-" + product
+	_, err := os.Lstat(filepath.Join(prefix, "bin", binary))
+	if err == nil {
+		return true, nil
+	}
+	if !errors.Is(err, os.ErrNotExist) {
+		return false, errors.New(sys.NativeFileErrorText(err))
+	}
+	_, err = os.Lstat(filepath.Join(prefix, "lib", binary, "current"))
+	switch {
+	case err == nil:
+		return false, ErrExtensionCommandMissing
+	case errors.Is(err, os.ErrNotExist):
+		return false, nil
+	default:
+		return false, errors.New(sys.NativeFileErrorText(err))
+	}
+}
 
 type ExtensionPinAction uint8
 

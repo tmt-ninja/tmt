@@ -2919,11 +2919,17 @@ remove or keep (lead final gap review).
 - [ ] `CLI-41a`. Explicit PR-channel extension install and upgrade.
   Reuse CLI-48c's authenticated candidate and receipt verification. Native
   `repair.rs::repair_with` refuses fallback for a PR receipt; preserve it.
-- [ ] `CLI-41b`. Standalone extension admission and presentation. Match native
-  upgrade's installed/partial-slot refusal before consent, install's prefix
-  resolution before consent, and the first-install tmux offer and published
-  install progress in extension_install_command. Use private prefixes and
-  fixture-only acquisition.
+- [ ] `CLI-41b`. Standalone extension admission and presentation.
+  Slice 1 resolves the prefix before install and upgrade consent using the
+  existing prefix owner. Upgrade mirrors native `installed` with lstat of
+  the exact command leaf and then, only when absent, the activation leaf.
+  Missing and partial slots refuse before consent. A present leaf passes
+  only the preflight and still needs the existing locked checks.
+  `TestStandaloneExtensionPreConsentAdmissionMatchesNative` pins diagnostics
+  and unchanged private namespaces. Its Rust comparisons run in hosted
+  native-pairs. Handoff: go-1/cli41b-wip. Next: first-install tmux offer and
+  published install progress in extension_install_command. Use private
+  prefixes and fixture-only acquisition.
 - [x] `CLI-41c`. Release pruning. Ben authorized on 12-02 (Colab 4a0ea428 questions), in the merged build only.
   Native `publication.rs::publish_with_finalization` and `retention.rs::prune`
   map to one locked post-finalization step for in-place CLI upgrades and

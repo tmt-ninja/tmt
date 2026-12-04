@@ -70,6 +70,10 @@ func (app application) runExtensionInstall(ctx context.Context, inv invocation, 
 			return fail("USAGE_ERROR", "Local extension installation requires the stable or alpha channel.", 1)
 		}
 	}
+	prefix, failure := standaloneExtensionPrefix(inv)
+	if failure != nil {
+		return publish(stdout, stderr, failure, inv.json)
+	}
 	var skillRoot home.Root
 	var userHome string
 	if inv.has("skills") {
@@ -97,14 +101,6 @@ func (app application) runExtensionInstall(ctx context.Context, inv invocation, 
 	}
 	if !accepted {
 		return 0
-	}
-	prefix := inv.options["prefix"]
-	if !inv.has("prefix") {
-		var err error
-		prefix, err = remoteInstallPrefix()
-		if err != nil {
-			return fail("EXTENSION_INSTALL_FAILED", err.Error(), 1)
-		}
 	}
 	var result install.LocalExtensionInstallation
 	var retained *string
@@ -138,6 +134,17 @@ func (app application) runExtensionInstall(ctx context.Context, inv invocation, 
 		report.hint = "Publish its agent skills with: " + flavor.Binary + " extension install " + name + " --skills --yes"
 	}
 	return publish(stdout, stderr, report, inv.json)
+}
+
+func standaloneExtensionPrefix(inv invocation) (string, *output.Failure) {
+	if inv.has("prefix") {
+		return inv.options["prefix"], nil
+	}
+	prefix, err := remoteInstallPrefix()
+	if err != nil {
+		return "", bindingFailure("EXTENSION_INSTALL_FAILED", err.Error(), 1)
+	}
+	return prefix, nil
 }
 
 func extensionInstallFailure(code string, result install.LocalExtensionInstallation, err error) *output.Failure {
@@ -434,13 +441,19 @@ func (app application) runExtensionUpgrade(ctx context.Context, inv invocation, 
 	if inv.has("to") && exact == "" {
 		return fail("USAGE_ERROR", "Select a valid exact version or unpin, not both.", 1)
 	}
-	prefix := inv.options["prefix"]
-	if !inv.has("prefix") {
-		var err error
-		prefix, err = remoteInstallPrefix()
-		if err != nil {
-			return fail("EXTENSION_UPGRADE_FAILED", err.Error(), 1)
-		}
+	prefix, failure := standaloneExtensionPrefix(inv)
+	if failure != nil {
+		return publish(stdout, stderr, failure, inv.json)
+	}
+	installed, err := install.InspectExtensionUpgradePresence(prefix, name)
+	switch {
+	case errors.Is(err, install.ErrExtensionCommandMissing):
+		return fail("EXTENSION_INSTALLATION_INVALID", fmt.Sprintf(
+			"%s has an activation but no command link. Finish removal with: %s extension rm %s --yes", name, flavor.Binary, name), 1)
+	case err != nil:
+		return fail("EXTENSION_INSTALLATION_INVALID", err.Error()+" Inspect with: "+flavor.Binary+" extension ls", 1)
+	case !installed:
+		return fail("EXTENSION_NOT_INSTALLED", fmt.Sprintf("%s is not installed. Install it with: %s extension install %s", name, flavor.Binary, name), 1)
 	}
 	var affects []install.ExtensionAffectedUse
 	if exact != "" {

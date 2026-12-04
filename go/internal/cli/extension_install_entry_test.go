@@ -2002,3 +2002,111 @@ func TestRemoteRestartHintPreservesActivatedFailure(t *testing.T) {
 		t.Fatalf("worker failure projection = %+v", worker)
 	}
 }
+
+func TestStandaloneExtensionPreConsentAdmissionMatchesNative(t *testing.T) {
+	if flavor.Trial {
+		t.Skip("trial refuses before the standalone preflight")
+	}
+	native := os.Getenv("TMT_GO_PARITY_NATIVE")
+	for _, test := range []struct {
+		name, verb, layout, code, message string
+		defaultPrefix                     bool
+	}{
+		{"absent upgrade", "upgrade", "", "EXTENSION_NOT_INSTALLED",
+			"ops is not installed. Install it with: " + flavor.Binary + " extension install ops", false},
+		{"partial default prefix", "upgrade", "partial", "EXTENSION_INSTALLATION_INVALID",
+			"ops has an activation but no command link. Finish removal with: " + flavor.Binary + " extension rm ops --yes", true},
+		{"dangling command", "upgrade", "dangling", "EXTENSION_CONSENT_REQUIRED",
+			"Update the ops extension requires explicit --yes; no changes were made.", false},
+		{"foreign command", "upgrade", "foreign", "EXTENSION_CONSENT_REQUIRED",
+			"Update the ops extension requires explicit --yes; no changes were made.", false},
+		{"invalid bin parent", "upgrade", "invalid bin", "EXTENSION_INSTALLATION_INVALID",
+			"Not a directory (os error 20) Inspect with: " + flavor.Binary + " extension ls", false},
+		{"invalid current parent", "upgrade", "invalid current", "EXTENSION_INSTALLATION_INVALID",
+			"Not a directory (os error 20) Inspect with: " + flavor.Binary + " extension ls", false},
+		{"default install without consent", "install", "", "EXTENSION_CONSENT_REQUIRED",
+			"Install the verified ops extension requires explicit --yes; no changes were made.", true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			world := t.TempDir()
+			env := installProviderFixture(t, world)
+			env["TMT_GO_HOME"] = filepath.Join(world, "go-state")
+			env["HTTP_PROXY"], env["HTTPS_PROXY"] = "http://127.0.0.1:1", "http://127.0.0.1:1"
+			for key, value := range env {
+				t.Setenv(key, value)
+			}
+			prefix := filepath.Join(world, "absent-prefix")
+			args := []string{"extension", test.verb, "ops", "--json"}
+			if test.defaultPrefix {
+				prefix = filepath.Join(env["HOME"], ".local")
+			} else {
+				args = append(args, "--prefix", prefix)
+			}
+			must := func(err error) {
+				t.Helper()
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			command := filepath.Join(prefix, "bin", "tmt-ops")
+			control := filepath.Join(prefix, "lib", "tmt-ops")
+			switch test.layout {
+			case "partial":
+				must(os.MkdirAll(control, 0700))
+				must(os.Symlink("releases/absent", filepath.Join(control, "current")))
+			case "dangling", "foreign":
+				must(os.MkdirAll(filepath.Dir(command), 0700))
+				must(os.MkdirAll(filepath.Dir(control), 0700))
+				// If the preflight inspects current despite an existing command,
+				// following this ancestor would fail with a symlink loop.
+				must(os.Symlink("tmt-ops", control))
+				if test.layout == "dangling" {
+					must(os.Symlink("../lib/tmt-ops/current/tmt-ops", command))
+				} else {
+					must(os.WriteFile(command, []byte("private foreign sentinel"), 0600))
+				}
+			case "invalid bin":
+				must(os.Mkdir(prefix, 0700))
+				must(os.WriteFile(filepath.Join(prefix, "bin"), []byte("private bin sentinel"), 0600))
+			case "invalid current":
+				must(os.MkdirAll(filepath.Dir(control), 0700))
+				must(os.WriteFile(control, []byte("private control sentinel"), 0600))
+			}
+			before := snapshotInstallFixture(t, world)
+			app := application{extensionAcquire: func(context.Context, string, release.NativeChannel, string, string,
+				func(release.NativeProgress), release.ExtensionArchiveChecks) (release.NativeReleaseEvidence, error) {
+				t.Fatal("pre-consent outcome allowed acquisition")
+				return release.NativeReleaseEvidence{}, nil
+			}}
+			var stdout, stderr bytes.Buffer
+			status := app.run(t.Context(), args, &stdout, &stderr)
+			want, err := json.Marshal(bindingFailure(test.code, test.message, 1).JSON())
+			must(err)
+			if status != 1 || stderr.Len() != 0 || stdout.String() != string(want)+"\n" {
+				t.Fatalf("Go admission = %d %q %q, want %s", status, &stdout, &stderr, want)
+			}
+			if !maps.Equal(before, snapshotInstallFixture(t, world)) {
+				t.Fatal("Go pre-consent admission changed the private namespace")
+			}
+			t.Run("Rust", func(t *testing.T) {
+				if native == "" || !flavor.NativeCompatible {
+					t.Skip("merged native oracle not configured")
+				}
+				var entries []string
+				for key, value := range env {
+					entries = append(entries, key+"="+value)
+				}
+				out, err := clitest.RunSpec(t.Context(), ports.ProcessSpec{
+					Path: native, Args: args, Dir: world, Env: entries, Timeout: 8 * time.Second, MaxOut: 16 << 10,
+				})
+				must(err)
+				if out.Truncated || out.ExitCode != status || len(out.Stderr) != 0 || !bytes.Equal(out.Stdout, stdout.Bytes()) {
+					t.Fatalf("Rust admission = %d %q %q, Go %q", out.ExitCode, out.Stdout, out.Stderr, &stdout)
+				}
+				if !maps.Equal(before, snapshotInstallFixture(t, world)) {
+					t.Fatal("Rust pre-consent admission changed the private namespace")
+				}
+			})
+		})
+	}
+}
