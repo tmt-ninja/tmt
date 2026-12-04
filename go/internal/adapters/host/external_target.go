@@ -32,13 +32,12 @@ func (a ExternalApprovals) TargetHost(text string) string {
 	return ""
 }
 
-// ResolveTarget resolves target text on the named host for a caller outside
-// that host: one `server` call with no socket, then `resolve-target` on its
-// socket, within one second (native host/external/caller.rs resolve_target).
-// A driver that is not approved, lacks either op, or does not claim the
-// syntax is ErrDriverUnavailable.
-// NOT PORTED (CLI-24): a caller inside the external host, whose own socket
-// native uses instead of the `server` call.
+// ResolveTarget resolves target text on the named host: one `server` call
+// with no socket, then `resolve-target` on its socket, within one second
+// (native host/external/caller.rs resolve_target). Native Host::for_target
+// (host.rs:645-657) builds its host without a caller, so a caller inside the
+// external host gets the same calls. A driver that is not approved, lacks
+// either op, or does not claim the syntax is ErrDriverUnavailable.
 func (a ExternalApprovals) ResolveTarget(ctx context.Context, runner ports.Process, hostName, target string) (ResolvedExternalTarget, error) {
 	ctx, cancel := context.WithTimeout(ctx, time.Second)
 	defer cancel()
