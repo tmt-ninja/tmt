@@ -214,9 +214,11 @@ for (const width of [390, 320])
     const bar = page.locator('.tmt-ui-topbar:visible');
     const status = page.locator('.page-mobile-title:visible .page-meta-state');
     await expect(status).toBeVisible();
-    // The sticky title ellipsizes and the metadata state stays inside the viewport.
-    const title = bar.locator('.tmt-ui-topbar-title-current');
-    expect(await title.evaluate((node) => node.scrollWidth > node.clientWidth)).toBe(true);
+    // The long title stays in the page at rest and ellipsizes in the pill after scrolling.
+    await expect(bar.locator('.tmt-ui-topbar-title-current')).toBeHidden();
+    await expect(page.locator('.page-mobile-title:visible h1')).toContainText(
+      'Release plan for the hosted reader and pairing',
+    );
     const state = (await status.boundingBox())!;
     expect(state.width).toBeGreaterThan(0);
     expect(state.x + state.width).toBeLessThanOrEqual(width);
@@ -228,6 +230,13 @@ for (const width of [390, 320])
     await page.keyboard.press('Escape');
     if (!(await page.locator('.page-status-details:visible').count())) await openDetails(page);
     await page.screenshot({ path: capturePath(`shared-long-title-sheet-${width}.png`) });
+    await page.keyboard.press('Escape');
+    await page.evaluate(() => window.scrollTo(0, 600));
+    const title = bar.locator('.tmt-ui-shell-pill-title');
+    await expect(title).toHaveText('Release plan for the hosted reader and pairing');
+    await expect(title).toBeVisible();
+    await expect(title).toHaveCSS('text-overflow', 'ellipsis');
+    expect(await title.evaluate((node) => node.scrollWidth > node.clientWidth)).toBe(true);
     await page.keyboard.press('Escape');
     await moreAction(page).click();
     await expect(page.getByRole('menuitem', { name: /^(Pin to top|Unpin)$/ })).toBeVisible();
@@ -347,9 +356,10 @@ for (const width of [1440, 390])
       // The structured stage gives the title its desktop inset before any Copy action.
       await expect(page.locator('#work-page-fixture .structured-page-stage')).toBeVisible();
       await page.evaluate(() => document.fonts.ready);
-      // The phone keeps its copy control in the resting bar. Desktop names only the project.
-      if (width === 390) await expect(topNumber).toBeVisible();
-      else await expect(topNumber).toHaveCount(0);
+      // The page heading owns the visible copy control on both wide and compact screens.
+      await expect(topNumber).toHaveCount(0);
+      await expect(pageNumber).toBeVisible();
+      await expect(pageNumber).toHaveAccessibleDescription('Copy work number');
       await page.evaluate(() => navigator.clipboard.writeText('before menu'));
       await page.evaluate(() => window.scrollTo(0, 600));
       const capsule = bar.getByRole('button', {
@@ -367,8 +377,8 @@ for (const width of [1440, 390])
       await expect(capsule).toHaveAttribute('aria-expanded', 'false');
       await page.evaluate(() => window.scrollTo(0, 0));
       await expect(capsule).toHaveCount(0);
-      if (width === 390) await expect(topNumber).toBeVisible();
-      else await expect(topNumber).toHaveCount(0);
+      await expect(topNumber).toHaveCount(0);
+      await expect(pageNumber).toBeVisible();
 
       const before = await title.boundingBox();
       await pageNumber.click();
@@ -760,18 +770,10 @@ for (const width of [1440, 390])
       await expectBareChrome();
       await frame('mid');
 
-      if (width === 390) {
-        // A focused control in the bar title hands focus to the pill when the title joins it. A
-        // wide bar shows no title while the page's heading is in view, so the phone bar holds it.
-        const focused = await bar.locator('.tmt-ui-topbar-title').evaluate((node) => {
-          const control = node.querySelector<HTMLElement>('.colab-work-number')!;
-          control.focus({ preventScroll: true });
-          const focused = document.activeElement === control;
-          window.scrollTo(0, 600);
-          return focused;
-        });
-        expect(focused).toBe(true);
-      } else await page.evaluate(() => window.scrollTo(0, 600));
+      // The same focused pill owns the module at rest and the page identity after it joins.
+      await pill.focus();
+      await expect(pill).toBeFocused();
+      await page.evaluate(() => window.scrollTo(0, 600));
       const label = capsule.locator('.tmt-ui-shell-pill-title');
       await expect(label).toHaveText('Release plan');
       await expect(capsule.locator('.tmt-ui-shell-pill-ticket')).toHaveText('COLAB-128');
@@ -811,7 +813,7 @@ for (const width of [1440, 390])
       expect(text.y).toBeGreaterThan(bounds.y);
       expect(text.y + text.height).toBeLessThanOrEqual(bounds.y + bounds.height);
       await frame('scrolled');
-      if (width === 390) await expect(pill).toBeFocused();
+      await expect(pill).toBeFocused();
 
       await pill.press('Enter');
       await expect(pill).toHaveAttribute('aria-expanded', 'true');

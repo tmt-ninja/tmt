@@ -82,7 +82,9 @@ async function newSystem(page: Page) {
     .click();
 }
 async function chromePaint(page: Page) {
-  // The bar's pill is the shell's own control there (#7026).
+  // Compare resting paint. Closing the pill can leave the pointer over it, which paints hover.
+  const { width, height } = page.viewportSize()!;
+  await page.mouse.move(width - 1, height - 1);
   return page
     .locator('.tmt-ui-shell-open:visible')
     .first()

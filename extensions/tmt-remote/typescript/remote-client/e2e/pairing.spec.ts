@@ -1803,25 +1803,15 @@ test('browser pages consume shared presentation in both schemes and fit desktop 
           });
           if (state === 'landing') {
             expect(header.titleInBar).toBe(true);
-            const mixed = await page.evaluate(
-              ({ paper, sheet }) => {
-                const probe = document.createElement('span');
-                probe.style.backgroundColor = `color-mix(in srgb, ${paper} 95%, ${sheet})`;
-                document.body.append(probe);
-                const value = getComputedStyle(probe).backgroundColor;
-                probe.remove();
-                return value;
-              },
-              {
-                paper: tokenRgb('surface', 'paper', colorScheme),
-                sheet: tokenRgb('surface', 'sheet', colorScheme),
-              },
-            );
-            expect(header.background).toBe(mixed);
-          } else
-            expect(header.background).toBe(
-              state === 'error' ? tokenRgb('surface', 'sheet', colorScheme) : 'rgba(0, 0, 0, 0)',
-            );
+            const shellBar = page.locator('.tmt-ui-shell-bar:visible');
+            await expect(shellBar).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+            expect(
+              await shellBar.evaluate((node) => getComputedStyle(node, '::after').content),
+            ).toBe('none');
+          }
+          expect(header.background).toBe(
+            state === 'error' ? tokenRgb('surface', 'sheet', colorScheme) : 'rgba(0, 0, 0, 0)',
+          );
           expect(header.title).toMatchObject({
             size: headerTokens['title-size'],
             weight: state === 'landing' ? '600' : headerTokens['title-weight'],
@@ -5700,24 +5690,28 @@ test('My Remotes is the one list and keeps settings drafts across origin switche
     await page.goto(`${origin}/remote/`);
     await expect(page.locator('#state-label')).toHaveText('Connected');
     const first = await identity();
-    const menu = modulePages(page);
-    // Overview has no temporary rail row; the shared shell selects the Remote module itself.
+    const menu = remoteSections(page);
+    const expectOverviewCurrent = async () => {
+      await expect(page.locator('nav.tmt-ui-rail a[data-id="remote"]')).toHaveAttribute(
+        'data-module-current',
+        '',
+      );
+      await expect(menu.locator('a[data-id="overview"]')).toHaveAttribute('aria-current', 'page');
+      await expect(page.locator('nav.tmt-ui-rail [aria-current="page"]')).toHaveCount(1);
+    };
+    // The Remote module stays active and the leading section names the current page.
     await page.goto(`${origin}/remote/overview`);
-    await expect(page.locator('nav.tmt-ui-rail a[data-id="remote"]')).toHaveAttribute(
-      'aria-current',
-      'page',
-    );
+    await expectOverviewCurrent();
     await sdk('add', ['studio', `${origin}/`]);
     await sdk('add', ['desk', `${secondOrigin}/`]);
     await page.reload();
     await expect(page.locator('#state-label')).toHaveText('Connected');
-    const currentItem = page.locator('nav.tmt-ui-rail a[data-id="remote"]');
     const foreignItem = page.getByRole('link', {
       name: 'Open desk',
       exact: true,
       includeHidden: true,
     });
-    await expect(currentItem).toHaveAttribute('aria-current', 'page');
+    await expectOverviewCurrent();
     await openModuleMenu(page);
     await expect(menu.locator('a', { hasText: /^Open desk/ })).toHaveCount(0);
     await menu.getByRole('link', { name: 'My Remotes · 2 total', exact: true }).click();
@@ -5805,10 +5799,7 @@ test('My Remotes is the one list and keeps settings drafts across origin switche
     expect(await identity()).toEqual(second);
     // A public handoff opens the target door's Overview; the global list stays separate.
     await expect(page).toHaveURL(`${secondOrigin}/remote/overview`);
-    await expect(page.locator('nav.tmt-ui-rail a[data-id="remote"]')).toHaveAttribute(
-      'aria-current',
-      'page',
-    );
+    await expectOverviewCurrent();
     await openModuleMenu(page);
     await menu.getByRole('link', { name: 'My Remotes · 2 total', exact: true }).click();
     await page.getByRole('link', { name: 'Open studio', exact: true }).click();

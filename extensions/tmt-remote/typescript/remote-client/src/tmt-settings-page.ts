@@ -267,7 +267,8 @@ export function tmtSettingsPage(shell: RemoteShell, source: SettingsSource = set
   const paint = () => {
     if (!live()) return;
     const section = current();
-    shell.setTitle('', [], 'TMT settings');
+    const heading = SECTIONS.find((item) => item.id === section)!.label;
+    shell.setTitle('', [], 'TMT settings', [], heading);
     if (settings) {
       note.replaceChildren();
       // Only General keeps the page-level sample note; the other sections label their own records.

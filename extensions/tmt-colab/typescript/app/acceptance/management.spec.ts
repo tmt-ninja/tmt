@@ -486,7 +486,8 @@ test('sidebar shortcuts reorder and delete survive a real served-page reload', a
       page.getByText('This preview uses local sample pages.', { exact: false }),
     ).toHaveCount(0);
     // Colab's own pages sit in the menu the pill opens (#7026); its rows read while it is closed.
-    const rail = page.locator('nav.tmt-ui-rail .tmt-ui-rail-sub');
+    const rail = page.locator('nav.tmt-ui-rail');
+    const list = rail.locator('.tmt-ui-rail-leading a[data-id="all"]');
     for (const name of ['First shortcut', 'Second shortcut']) {
       await page.getByRole('button', { name: 'Save as shortcut', exact: true }).click();
       const save = page.getByRole('dialog', { name: 'Save as shortcut', exact: true });
@@ -494,7 +495,10 @@ test('sidebar shortcuts reorder and delete survive a real served-page reload', a
       await save.getByRole('button', { name: 'Save', exact: true }).click();
       await expect(save).not.toBeVisible();
       await openShellMenu(page);
-      await rail.getByRole('link', { name: /^All pages(?: · .+)?$/ }).click();
+      await expect(list).toHaveAccessibleName(/^List(?: · .+)?$/);
+      await list.click();
+      await expect(homeList(page)).toBeVisible();
+      await expect(list).toHaveAttribute('aria-current', 'page');
     }
     const labels = rail.locator('a[data-id^="shortcut:"] .tmt-ui-module-menu-label');
     await expect(labels).toHaveText(['First shortcut', 'Second shortcut']);

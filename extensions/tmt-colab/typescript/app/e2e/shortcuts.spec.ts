@@ -43,7 +43,7 @@ const record = (page: Page) =>
     return JSON.parse(localStorage.getItem(`tmt-colab-shortcuts-v1:${pageListSpace}`) ?? 'null');
   });
 /** The sidebar group owns the Manage entry point. */
-const rail = (page: Page) => page.locator('#list-fixture .tmt-ui-rail-sub');
+const rail = (page: Page) => page.locator('#list-fixture nav.tmt-ui-rail');
 const manageShortcuts = (page: Page) =>
   rail(page).getByRole('button', { name: 'Manage', exact: true });
 const railShortcuts = (page: Page) => rail(page).locator('a[data-id^="shortcut:"]');
@@ -207,7 +207,10 @@ test('Save current filters, edit the shortcut, retain drafts on failed storage a
   await dialog.getByRole('button', { name: 'Save', exact: true }).click();
   await expect(dialog).not.toBeVisible();
   const hero = page.locator('.page-list-actions:visible');
-  await expect(page.locator('#list-fixture header').first()).toContainText('My work');
+  await expect(
+    page.locator('#list-fixture').getByRole('heading', { name: 'My work', level: 2, exact: true }),
+  ).toBeVisible();
+  await expect(page.locator('#list-fixture .tmt-ui-topbar')).not.toContainText('My work');
   await expect(page.locator('#list-fixture .page-list-search-box')).toContainText(
     'Include archived',
   );

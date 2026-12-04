@@ -15,6 +15,7 @@ export interface RemoteShell {
     ancestors?: readonly string[],
     documentTitle?: string,
     chips?: readonly string[],
+    hiddenTitle?: string,
   ): void;
   /**
    * Read the owner's composed shell once: at `address` when the page already holds the door's
@@ -43,12 +44,13 @@ export function setRouteTitle(
   ancestors: readonly string[] = [],
   documentTitle = title,
   chips: readonly string[] = [],
+  hiddenTitle = documentTitle,
 ): void {
   if (!slot.topBarReady()) return;
   slot.setTitle(documentTitle);
   const target = slot.setTopBar().title;
   const visible = Boolean(title || ancestors.length);
-  const label = visible ? [...ancestors, title].filter(Boolean).join(' / ') : documentTitle;
+  const label = visible ? [...ancestors, title].filter(Boolean).join(' / ') : hiddenTitle;
   const existing = target.querySelector('h1');
   if (
     existing?.getAttribute('aria-label') === label &&
@@ -66,7 +68,7 @@ export function setRouteTitle(
     if (!visible) {
       // A module's top page shows no crumb in the bar (#7113) while keeping its page heading.
       heading.className = 'tmt-ui-visually-hidden';
-      heading.textContent = documentTitle;
+      heading.textContent = label;
     } else {
       if (ancestors.length) {
         const prefix = document.createElement('span');
@@ -115,8 +117,8 @@ export function hostRemote(
     signal && {
       setMenu: (menu, select) => slot.setMenu(menu, select),
       navigate: (href, options) => slot.navigate(href, options),
-      setTitle: (title, ancestors, documentTitle, chips) =>
-        setRouteTitle(slot, title, ancestors, documentTitle, chips),
+      setTitle: (title, ancestors, documentTitle, chips, hiddenTitle) =>
+        setRouteTitle(slot, title, ancestors, documentTitle, chips, hiddenTitle),
       describe: (address) => slot.describe(address),
       described: (listener) => slot.described(listener),
       observedSession: (session) => {

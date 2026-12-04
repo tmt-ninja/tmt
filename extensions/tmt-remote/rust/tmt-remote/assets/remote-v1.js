@@ -5108,12 +5108,12 @@ function patchShape(live, next) {
 //#region src/remote-shell.ts
 /** Remote's routes inside the one TMT web app (design/browser-ui `shell-host.ts`). */
 /** Routes supply plain title segments; the shared leaf owns layout and phone truncation. */
-function setRouteTitle(slot, title, ancestors = [], documentTitle = title, chips = []) {
+function setRouteTitle(slot, title, ancestors = [], documentTitle = title, chips = [], hiddenTitle = documentTitle) {
 	if (!slot.topBarReady()) return;
 	slot.setTitle(documentTitle);
 	const target = slot.setTopBar().title;
 	const visible = Boolean(title || ancestors.length);
-	const label = visible ? [...ancestors, title].filter(Boolean).join(" / ") : documentTitle;
+	const label = visible ? [...ancestors, title].filter(Boolean).join(" / ") : hiddenTitle;
 	const existing = target.querySelector("h1");
 	if (existing?.getAttribute("aria-label") === label && existing.classList.contains("tmt-ui-visually-hidden") === !visible && (target.querySelector(".tmt-ui-topbar-title-chips")?.textContent ?? "") === chips.join("")) return;
 	if (existing?.getAttribute("aria-label") !== label || existing.classList.contains("tmt-ui-visually-hidden") !== !visible) {
@@ -5122,7 +5122,7 @@ function setRouteTitle(slot, title, ancestors = [], documentTitle = title, chips
 		heading.tabIndex = -1;
 		if (!visible) {
 			heading.className = "tmt-ui-visually-hidden";
-			heading.textContent = documentTitle;
+			heading.textContent = label;
 		} else {
 			if (ancestors.length) {
 				const prefix = document.createElement("span");
@@ -5161,7 +5161,7 @@ function hostRemote(slot, signal, observedSession, holdNavigation, connection) {
 	current = slot && signal && {
 		setMenu: (menu, select) => slot.setMenu(menu, select),
 		navigate: (href, options) => slot.navigate(href, options),
-		setTitle: (title, ancestors, documentTitle, chips) => setRouteTitle(slot, title, ancestors, documentTitle, chips),
+		setTitle: (title, ancestors, documentTitle, chips, hiddenTitle) => setRouteTitle(slot, title, ancestors, documentTitle, chips, hiddenTitle),
 		describe: (address) => slot.describe(address),
 		described: (listener) => slot.described(listener),
 		observedSession: (session) => {
@@ -11522,7 +11522,8 @@ function tmtSettingsPage(shell, source = settingsSource) {
 	const paint = () => {
 		if (!live()) return;
 		const section = current();
-		shell.setTitle("", [], "TMT settings");
+		const heading = SECTIONS.find((item) => item.id === section).label;
+		shell.setTitle("", [], "TMT settings", [], heading);
 		if (settings) {
 			note.replaceChildren();
 			note.hidden = !settings.sample || section !== "general";

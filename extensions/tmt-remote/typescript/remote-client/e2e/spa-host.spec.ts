@@ -1528,7 +1528,7 @@ test.describe('Settings General website presentation', () => {
           const general = page.locator('#tmt-settings-page');
           await expect(general).toHaveClass(/tmt-ui-page/);
           await expect(
-            page.getByRole('heading', { name: 'TMT settings', exact: true }),
+            page.getByRole('heading', { name: 'General', exact: true, level: 1 }),
           ).toHaveClass(/\btmt-ui-visually-hidden\b/);
           await expect(page.locator('.tmt-settings-sections [aria-current="page"]')).toHaveText(
             'General',

@@ -181,8 +181,8 @@ for (const width of [1440, 390, 320])
       }, theme);
       // Router screens render in Colab's own shell: the shared top bar (Search, the page's actions,
       // Theme, Remote) with the page's title row as content under it; reader, mounted and native
-      // screens keep the standalone fixed header. Each kind shares one chrome; a page route's bar is
-      // the flat one, which reserves no background (Ben, 12-02) and otherwise matches the rest.
+      // screens keep the standalone fixed header. Each kind shares one chrome. The shell's bar
+      // reserves no background on any route (#7158).
       const references = new Map<boolean, { background?: unknown }>();
       let cardReference: unknown;
       let actionReference: unknown;
@@ -231,17 +231,17 @@ for (const width of [1440, 390, 320])
             expect(screen.startsWith('reader-')).toBe(true);
             await expect(page.locator('.tmt-ui-header:visible .tmt-ui-actions')).toHaveCount(0);
           }
-          const flat =
-            shelled &&
-            (await page.locator('.tmt-ui-shell-bar[data-flat-topbar="flat"]').count()) > 0;
-          if (flat) expect(frame.background, `${screen} bar background`).toBe('rgba(0, 0, 0, 0)');
-          else if (!references.has(shelled)) references.set(shelled, frame);
-          const reference = references.get(shelled);
-          expect(reference, `${screen} reference`).toBeDefined();
-          expect(flat ? { ...frame, background: reference!.background } : frame, screen).toEqual({
-            ...reference,
-            gap: tokens.header.gap,
-          });
+          if (shelled) {
+            const bar = page.locator('.tmt-ui-shell-bar:visible');
+            await expect(bar).toHaveAttribute('data-flat-topbar', 'flat');
+            await expect(bar).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+            expect(frame.background, `${screen} bar background`).toBe('rgba(0, 0, 0, 0)');
+            expect(await bar.evaluate((node) => getComputedStyle(node, '::after').content)).toBe(
+              'none',
+            );
+          }
+          if (!references.has(shelled)) references.set(shelled, frame);
+          expect(frame, screen).toEqual({ ...references.get(shelled), gap: tokens.header.gap });
           expect(current.height).toBe(headerHeight);
           if (shelled) {
             // Top views of a module (Work List: pages/archived/empty) omit the top-bar crumb
