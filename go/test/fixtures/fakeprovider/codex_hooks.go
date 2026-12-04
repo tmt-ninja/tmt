@@ -45,15 +45,31 @@ func runCodexHookFixture(dir, executable string) error {
 		if stage == "quit" {
 			return nil
 		}
-		payload := payloads[stage]
+		// An activity stage runs on the second thread unless it names one:
+		// "<stage>@1" or "<stage>@2". Any other suffix is refused.
+		name, thread := stage, second
+		if base, suffix, found := strings.Cut(stage, "@"); found {
+			switch suffix {
+			case "1":
+				thread = first
+			case "2":
+			default:
+				return fmt.Errorf("unknown fake Codex thread in stage %q", stage)
+			}
+			name = base
+		}
+		payload := ""
+		if name == stage {
+			payload = payloads[stage]
+		}
 		if payload == "" {
-			payload = codexActivityFixturePayload(stage, second)
+			payload = codexActivityFixturePayload(name, thread)
 		}
 		if payload == "" {
 			return fmt.Errorf("unknown fake Codex callback stage %q", stage)
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		command := exec.CommandContext(ctx, executable, fakeCodexHookArgs(stage)...)
+		command := exec.CommandContext(ctx, executable, fakeCodexHookArgs(name)...)
 		command.Stdin = strings.NewReader(payload)
 		output, err := command.CombinedOutput()
 		cancel()
