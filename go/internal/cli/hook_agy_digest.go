@@ -235,14 +235,17 @@ func proveAgyDigestLaunch(ctx context.Context, store ports.Store, endpoint core.
 		IdentityID: binding.IdentityID, BindingID: binding.ID,
 		OwnerPID: owner.PID, OwnerStart: owner.StartIdentity,
 	}
+	awaiting := agyAwaitingSession(binding.Session)
+	scopeMismatch := false
 	if scope != nil {
 		launch.StartupInput = scope.StartupInput
-		if launch != *scope {
+		scopeMismatch = launch != *scope
+		if scopeMismatch && (!allowContinuation || awaiting || !validDigestHookLaunch(*scope)) {
 			return nil, nil
 		}
 	}
 	observer := runtime.Observer{Process: runner}
-	if !agyAwaitingSession(binding.Session) {
+	if !awaiting {
 		remembered := agyDigestRemembered(selected, session)
 		if !allowContinuation && !remembered {
 			return nil, nil
@@ -252,9 +255,13 @@ func proveAgyDigestLaunch(ctx context.Context, store ports.Store, endpoint core.
 			prove = agy.ProveDigestStopProcess
 		}
 		main, err := prove(ctx, observer, os.Getpid(), selected.Identity, binding, probe, session, owner)
+		sessionMismatch := errors.Is(err, agy.ErrDigestSessionMismatch)
+		if scopeMismatch && (sessionMismatch || err == nil && main.PID != 0) {
+			return nil, hookDigestRefusal("launch:binding")
+		}
 		if err != nil || main.PID == 0 {
 			if allowContinuation {
-				if errors.Is(err, agy.ErrDigestSessionMismatch) {
+				if sessionMismatch {
 					return nil, hookDigestRefusal("launch:session")
 				}
 				return nil, agyDigestCallerProcessFailure(ctx, err)

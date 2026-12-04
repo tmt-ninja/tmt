@@ -173,11 +173,12 @@ func TestAgyDigestAdmissionUsesOneExactReadBeforeProcessProof(t *testing.T) {
 	const panePID, runtimePID, ownerPID = 90000001, 90000002, 90000003
 	const start = "Mon Jan 1 00:00:00 2024"
 	const token = "ps-v1:" + start
-	identity := core.Identity{ID: "identity", Name: "Worker", CanonicalName: "worker"}
+	const otherID = "00000000-0000-4000-8000-000000000003"
+	identity := core.Identity{ID: "00000000-0000-4000-8000-000000000001", Name: "Worker", CanonicalName: "worker"}
 	main := core.ProcessIncarnation{PID: runtimePID, StartIdentity: token}
 	owner := core.ProcessIncarnation{PID: ownerPID, StartIdentity: token}
 	binding := core.Binding{
-		ID: "binding", IdentityID: identity.ID, PaneID: "%3", PanePID: panePID, PaneIncarnation: new(token),
+		ID: "00000000-0000-4000-8000-000000000002", IdentityID: identity.ID, PaneID: "%3", PanePID: panePID, PaneIncarnation: new(token),
 		Server:  core.ServerEvidence{Host: "tmux", ID: "server", Socket: "/tmp/fixture.sock", PID: 90000004, StartTime: token},
 		Session: core.BindingSessionState{RuntimeState: "running", Runtime: &main, LaunchOwner: &owner, ProviderSessionID: new(session)},
 	}
@@ -188,6 +189,9 @@ func TestAgyDigestAdmissionUsesOneExactReadBeforeProcessProof(t *testing.T) {
 	setStoredSession := func(f *agyDigestSnapshotFixture, id *string) {
 		f.binding.Session.ProviderSessionID = id
 		f.resume.PriorBinding.Session.ProviderSessionID = id
+	}
+	differentOwner := func(_ *agyDigestSnapshotFixture, scope *core.HookCaptureLaunch) {
+		scope.OwnerStart = "ps-v1:Mon Jan 1 00:00:01 2024"
 	}
 	for _, tc := range []struct {
 		name                                          string
@@ -297,8 +301,27 @@ func TestAgyDigestAdmissionUsesOneExactReadBeforeProcessProof(t *testing.T) {
 			mutate: func(f *agyDigestSnapshotFixture, _ *core.HookCaptureLaunch) {
 				f.resume.Selected = nil
 			}, wantQueries: []string{"endpoint", "resume"}},
-		{name: "different supplied owner", mutate: func(_ *agyDigestSnapshotFixture, scope *core.HookCaptureLaunch) {
-			scope.OwnerStart = "old"
+		{name: "different supplied identity", mutate: func(_ *agyDigestSnapshotFixture, scope *core.HookCaptureLaunch) {
+			scope.IdentityID = otherID
+		}, wantQueries: []string{"endpoint", "resume"}, processQueries: 2, wantRefusal: "launch:binding"},
+		{name: "different supplied binding during claimed recheck", runtimeFence: &main,
+			mutate: func(_ *agyDigestSnapshotFixture, scope *core.HookCaptureLaunch) {
+				scope.BindingID = otherID
+			}, wantQueries: []string{"endpoint", "resume"}, processQueries: 2, wantRefusal: "launch:binding"},
+		{name: "different supplied owner", mutate: differentOwner,
+			wantQueries: []string{"endpoint", "resume"}, processQueries: 2, wantRefusal: "launch:binding"},
+		{name: "proved scope mismatch precedes session mismatch", mutate: differentOwner, changedRuntime: true,
+			wantQueries: []string{"endpoint", "resume"}, processQueries: 2, wantRefusal: "launch:binding"},
+		{name: "probe error precedes scope mismatch", mutate: differentOwner, ancestryError: errors.New("private ancestry probe failed"),
+			wantQueries: []string{"endpoint", "resume"}, processQueries: 1, wantRefusal: "launch:caller:process"},
+		{name: "unproved caller with different scope stays quiet", mutate: differentOwner, noAncestry: true,
+			wantQueries: []string{"endpoint", "resume"}, processQueries: 1},
+		{name: "capture-only refuses different scope before process proof", mutate: differentOwner, captureOnly: true,
+			wantQueries: []string{"endpoint", "resume"}},
+		{name: "awaiting refuses different scope before process proof", mutate: differentOwner, awaiting: true,
+			wantQueries: []string{"endpoint", "resume"}},
+		{name: "malformed supplied scope stays quiet", mutate: func(_ *agyDigestSnapshotFixture, scope *core.HookCaptureLaunch) {
+			scope.OwnerStart = "invalid"
 		}, wantQueries: []string{"endpoint", "resume"}},
 		{name: "claimed runtime drift", runtimeFence: &core.ProcessIncarnation{PID: runtimePID, StartIdentity: "claimed-start"},
 			mutate: func(f *agyDigestSnapshotFixture, _ *core.HookCaptureLaunch) {
