@@ -16,6 +16,8 @@ Work has **Home** and **List** tabs. Home starts with **Pages only**, showing ac
 
 The **tmt** pill shows a green dot while this browser is paired. It opens a menu with Search, Home, the modules and their pages, settings, the theme and the pairing line. On wide screens the menu floats over the page; on a phone it fills the window. ⌘K (Ctrl+K off macOS) opens Search directly, and Escape closes the menu. On wide screens, the outline sits to the left of the page when there is room. Open **Chat**, **Comments** and **More** from the side rail.
 
+On wide screens, the reading column is centered in the space to the left of the side rail or a panel that pushes the page inward.
+
 On a block page with an agent, **Tidy** opens the **To-dos** tab. **Send** asks the agent to tidy the whole page, even if there are no to-dos. An agent that’s already working disables **Send**. When the pill shows the page agent’s activity, a spinner means working, a muted dot means idle, a waiting-colored dot means unknown and a ring means offline.
 
 ### How a browser reaches an agent
@@ -27,5 +29,7 @@ Colab runs as a local service mounted through Remote. A browser connects through
 Run `tmt colab serve` to start the local space in the background. It attaches to a running Remote door or starts one. The command prints the space link; `tmt colab stop` stops the space. Pages are stored locally with encrypted content.
 
 For the block types Colab accepts, their properties and insert examples, run `tmt colab block types`.
+
+Colab turns bare `https://` and `http://` URLs into links in block text. In the browser, type a space or press Enter after the URL, or paste it. Table cells also display their links and other inline formatting.
 
 [Remote](/extensions/remote) owns browser pairing and Firestore deployment. Pairing, sharing and sending permissions are separate choices made by the person who owns the machine.

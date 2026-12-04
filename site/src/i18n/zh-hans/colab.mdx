@@ -1,6 +1,6 @@
 ---
 source: site/src/chapters/colab.mdx
-sourceRevision: acb9e04e78cee3493634e8d0e53d00c571e85f09
+sourceRevision: 1df270d68415e5c23ee4723b727ee8688ab2a325
 title: Colab：整个团队共用一个页面
 ---
 
@@ -22,6 +22,8 @@ Work 有 **Home** 和 **List** 两个标签页。Home 默认使用 **Pages only*
 
 浏览器配对后，**tmt** 胶囊会显示绿点。点击它会打开菜单，其中包含搜索、Home、各模块及其页面、设置、主题和配对行。宽屏上菜单浮在页面之上，手机上则占满窗口。⌘K（非 macOS 为 Ctrl+K）直接打开搜索，Escape 关闭菜单。宽屏有足够空间时，大纲显示在页面左侧。页面的工具栏可以打开 **Chat**、**Comments** 和 **More**。
 
+宽屏上，正文栏在侧边工具栏左侧的空间中居中。若打开的面板会挤压页面，正文栏改为在该面板左侧的空间中居中。
+
 在有 agent 的块页面上，点击 **Tidy** 会打开 **To-dos** 标签页。即使没有待办，点击 **Send** 也可以请 agent 整理整个页面。agent 正在工作时，**Send** 不可用。胶囊显示页面 agent 状态时，旋转图标表示工作中，低亮圆点表示空闲，等待色圆点表示状态未知，圆环表示离线。
 
 <Mdx.h3 id="how-a-browser-reaches-an-agent">浏览器如何联系 agent</Mdx.h3>
@@ -33,5 +35,7 @@ Colab 作为本地服务运行，通过 Remote 挂载。浏览器经由该入口
 运行 `tmt colab serve`，在后台启动本地 space。它会连接已运行的 Remote door，或启动一个。命令会显示 space 链接；`tmt colab stop` 停止该 space。页面内容以加密形式存储在本地。
 
 运行 `tmt colab block types` 可查看 Colab 支持的块类型、属性和插入示例。
+
+Colab 会把块文本中直接写入的 `https://` 或 `http://` URL 转为链接。在浏览器里，可以在 URL 后输入空格或按 Enter，也可以直接粘贴 URL。表格单元格也会显示链接和其他行内格式。
 
 浏览器配对与 Firestore 部署由 [Remote](/extensions/remote) 负责。配对、共享与发送权限是分别作出的选择，由机器所有者决定。
