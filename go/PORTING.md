@@ -3884,9 +3884,14 @@ remove or keep (lead final gap review).
   `launch:caller:storage` for other errors, with deadline precedence
   (`provider_hook_command.rs:1133-1141,1336-1351`). The fake snapshot fixture
   pins no process proof or continuation write, plus definitely-unsent
-  settlement after a failed claimed recheck.
-  Handoff: go-1/cli49g2-wip, remaining caller, process and continuation
-  diagnostics still open. Hosted pending.
+  settlement after a failed claimed recheck. Failed observations of the
+  Agy caller process emit `launch:caller:process` with deadline precedence
+  on running and awaiting Digest admission
+  (`provider_hook_command.rs:969-984,1336-1351`). The fake runner pins the
+  tokens with no launcher observation, continuation write or handoff.
+  Capture-only retains the original error, and missing or mismatched
+  incarnations stay quiet. Handoff: go-1/next-wip, remaining caller,
+  process and continuation diagnostics still open. Focused checks only.
 - [x] `CLI-49h`. Antigravity legacy `__focus-hook` restart notice.
   `runAgyDigest` uses the native `AgyLifecycle::encode_hook_notice` shape
   after exact launch proof on the empty path and after the active-attempt

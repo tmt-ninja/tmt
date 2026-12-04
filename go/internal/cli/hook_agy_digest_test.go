@@ -196,6 +196,7 @@ func TestAgyDigestAdmissionUsesOneExactReadBeforeProcessProof(t *testing.T) {
 		ownerError, ancestryError                  error
 		wantRefusal                                hookDigestRefusal
 		awaiting, expireDuringOwnerProbe           bool
+		expireDuringAncestryProbe, noAncestry      bool
 		expiredSnapshot                            bool
 		wantContinuation                           bool
 		captureOnly, wrongEndpoint, changedRuntime bool
@@ -222,8 +223,16 @@ func TestAgyDigestAdmissionUsesOneExactReadBeforeProcessProof(t *testing.T) {
 			ownerError: errors.New("private owner probe failed"), wantRefusal: "launch:continuation:owner_probe"},
 		{name: "awaiting owner probe expired", awaiting: true, expireDuringOwnerProbe: true, wantQueries: []string{"endpoint", "resume"}, processQueries: 3,
 			ownerError: errors.New("private owner probe failed"), wantRefusal: "launch:deadline"},
+		{name: "running ancestry probe failed", wantQueries: []string{"endpoint", "resume"}, processQueries: 1,
+			ancestryError: errors.New("private ancestry probe failed"), wantRefusal: "launch:caller:process"},
 		{name: "awaiting ancestry probe failed", awaiting: true, wantQueries: []string{"endpoint", "resume"}, processQueries: 1,
+			ancestryError: errors.New("private ancestry probe failed"), wantRefusal: "launch:caller:process"},
+		{name: "awaiting ancestry probe expired", awaiting: true, expireDuringAncestryProbe: true,
+			wantQueries: []string{"endpoint", "resume"}, processQueries: 1,
+			ancestryError: errors.New("private ancestry probe failed"), wantRefusal: "launch:deadline"},
+		{name: "capture-only ancestry probe error stays raw", captureOnly: true, wantQueries: []string{"endpoint", "resume"}, processQueries: 1,
 			ancestryError: errors.New("private ancestry probe failed")},
+		{name: "no caller ancestry stays quiet", noAncestry: true, wantQueries: []string{"endpoint", "resume"}, processQueries: 1},
 		{name: "awaiting owner unknown", awaiting: true, wantQueries: []string{"endpoint", "resume"}, processQueries: 3},
 		{name: "awaiting owner suspended", awaiting: true, wantQueries: []string{"endpoint", "resume"}, processQueries: 3,
 			ownerOutput: start + " T\n"},
@@ -302,7 +311,10 @@ func TestAgyDigestAdmissionUsesOneExactReadBeforeProcessProof(t *testing.T) {
 				}
 				queries++
 				if slices.Equal(spec.Args, []string{"-A", "-o", "pid=,ppid=,comm="}) {
-					if tc.ancestryError != nil {
+					if tc.expireDuringAncestryProbe {
+						ctx.deadline = time.Now().Add(-time.Second)
+					}
+					if tc.ancestryError != nil || tc.noAncestry {
 						return ports.Bounded{}, tc.ancestryError
 					}
 					return ports.Bounded{Stdout: fmt.Appendf(nil, "%d %d tmt-go\n%d %d agy\n%d 1 sh\n",
@@ -325,8 +337,11 @@ func TestAgyDigestAdmissionUsesOneExactReadBeforeProcessProof(t *testing.T) {
 			})
 			got, err := proveAgyDigestLaunch(ctx, f, f.endpoint, endpointProbe, session, &scope, tc.runtimeFence, !tc.captureOnly, runner)
 			var wantErr error = f.closeErr
-			if tc.ancestryError != nil {
+			if tc.captureOnly && tc.ancestryError != nil {
 				wantErr = tc.ancestryError
+				if err != tc.ancestryError {
+					t.Fatalf("capture-only error=%v, want original %v", err, tc.ancestryError)
+				}
 			}
 			if tc.wantRefusal != "" {
 				wantErr = tc.wantRefusal

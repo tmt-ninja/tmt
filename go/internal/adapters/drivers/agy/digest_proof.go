@@ -22,6 +22,9 @@ func ProveDigestStop(ctx context.Context, observer digestProcessObserver, caller
 	binding core.Binding, probe core.EndpointProbe, sessionID string, owner core.ProcessIncarnation,
 ) (core.ProcessIncarnation, error) {
 	main, err := ProveDigestStopProcess(ctx, observer, callerPID, identity, binding, probe, sessionID, owner)
+	if callerProbe, ok := err.(*DigestCallerProbeError); ok {
+		return main, callerProbe.Unwrap()
+	}
 	if err != nil || main.PID == 0 {
 		return main, err
 	}
@@ -81,11 +84,22 @@ func proveDigestProcess(ctx context.Context, observer digestProcessObserver, cal
 		return core.ProcessIncarnation{}, nil
 	}
 	main, err := observer.MainInPane(ctx, callerPID, int(binding.PanePID), "agy")
-	if err != nil || main != expected {
-		return core.ProcessIncarnation{}, err
+	if err != nil {
+		return core.ProcessIncarnation{}, &DigestCallerProbeError{err: err}
+	}
+	if main != expected {
+		return core.ProcessIncarnation{}, nil
 	}
 	return *session.Runtime, nil
 }
+
+// DigestCallerProbeError reports a failed observation of the caller in its pane.
+type DigestCallerProbeError struct {
+	err error
+}
+
+func (e *DigestCallerProbeError) Error() string { return e.err.Error() }
+func (e *DigestCallerProbeError) Unwrap() error { return e.err }
 
 // DigestOwnerProbeError reports a failed observation of the recorded launcher.
 type DigestOwnerProbeError struct {

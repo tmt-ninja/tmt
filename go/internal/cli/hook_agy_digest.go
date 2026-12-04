@@ -252,6 +252,9 @@ func proveAgyDigestLaunch(ctx context.Context, store ports.Store, endpoint core.
 		}
 		main, err := prove(ctx, observer, os.Getpid(), selected.Identity, binding, probe, session, owner)
 		if err != nil || main.PID == 0 {
+			if allowContinuation {
+				return nil, agyDigestCallerProcessFailure(ctx, err)
+			}
 			return nil, err
 		}
 		if allowContinuation {
@@ -273,7 +276,7 @@ func proveAgyDigestLaunch(ctx context.Context, store ports.Store, endpoint core.
 		return nil, hookDigestRefusal("launch:continuation:owner_probe")
 	}
 	if err != nil || main.PID == 0 {
-		return nil, err
+		return nil, agyDigestCallerProcessFailure(ctx, err)
 	}
 	expected, changed, err := commitAgyHookContinuation(ctx, store, *target, owner, main, session)
 	if err != nil {
@@ -360,6 +363,17 @@ func checkAgyDigestOwner(ctx context.Context, owner core.ProcessIncarnation,
 		return hookDigestRefusal("launch:deadline")
 	}
 	return hookDigestRefusal("launch:owner_probe")
+}
+
+func agyDigestCallerProcessFailure(ctx context.Context, err error) error {
+	var probe *agy.DigestCallerProbeError
+	if !errors.As(err, &probe) {
+		return err
+	}
+	if deadline, bounded := ctx.Deadline(); bounded && !time.Now().Before(deadline) {
+		return hookDigestRefusal("launch:deadline")
+	}
+	return hookDigestRefusal("launch:caller:process")
 }
 
 func agyDigestContinuationFailure(ctx context.Context, stage string, err error) hookDigestRefusal {
