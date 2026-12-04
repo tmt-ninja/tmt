@@ -221,6 +221,53 @@ func parseNativePRHandoffChannel(value string) (release.NativeChannel, bool) {
 	return release.NativeChannel(value), found && err == nil && parsed > 0 && strconv.FormatUint(parsed, 10) == number
 }
 
+// nativePRLocalTransfer carries content verified against the handoff and
+// the supplied compiled schema. It confers no authority to publish.
+type nativePRLocalTransfer struct {
+	evidence nativePRHandoffEvidence
+	artifact localCLIArchive
+	schema   nativePRApplicationSchema
+}
+
+func verifyNativePRLocalTransfer(input []byte, protocol uint32, compiled nativePRApplicationSchema) (nativePRLocalTransfer, error) {
+	evidence, err := decodeNativePRHandoffEvidence(input, protocol)
+	if err != nil {
+		return nativePRLocalTransfer{}, err
+	}
+	transfer := evidence.Transfer
+	manifest, archive, err := release.ReadNativePRTransfer(transfer.Manifest, transfer.Archive, transfer.ManifestSHA256)
+	if err != nil {
+		return nativePRLocalTransfer{}, err
+	}
+	name := filepath.Base(transfer.Archive)
+	if !validExtensionArchiveName(name) {
+		return nativePRLocalTransfer{}, errors.New("Invalid native archive filename.")
+	}
+	version, digest, _, err := localNativeArchiveMetadata(manifest, "tmt-cli", name, transfer.Target)
+	if err != nil {
+		return nativePRLocalTransfer{}, err
+	}
+	files, executables, err := release.DecodeOfflineNativeCLIArchive(name, digest, manifest, archive)
+	if err != nil {
+		return nativePRLocalTransfer{}, err
+	}
+	if version != transfer.Version || digest != transfer.ArchiveSHA256 {
+		return nativePRLocalTransfer{}, errors.New("Installer handoff release mismatch.")
+	}
+	schema, err := verifyNativePRManifestSchema(manifest, compiled, evidence.Actions)
+	if err != nil {
+		return nativePRLocalTransfer{}, err
+	}
+	return nativePRLocalTransfer{
+		evidence: evidence,
+		artifact: localCLIArchive{
+			name: name, target: transfer.Target, version: version, digest: digest,
+			files: files, executable: executables,
+		},
+		schema: schema,
+	}, nil
+}
+
 var errUnknownNativePRSchema = errors.New("Candidate, latest alpha and local application schemas must all be known.")
 
 func verifyNativePRManifestSchema(manifest []byte, compiled nativePRApplicationSchema, actions *nativePRActionsEvidence) (nativePRApplicationSchema, error) {

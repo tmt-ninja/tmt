@@ -1,8 +1,11 @@
 package install
 
 import (
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"os"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
@@ -264,5 +267,111 @@ func TestVerifyNativePRManifestSchema(t *testing.T) {
 	}
 	if _, err := verifyNativePRManifestSchema(manifest(raw), compiled, &nativePRActionsEvidence{}); err == nil || err.Error() != provenance {
 		t.Fatalf("Actions mismatch after compiled match: %v", err)
+	}
+}
+
+func TestVerifyNativePRLocalTransfer(t *testing.T) {
+	transfer := testNativePRTransfer(t, 3)
+	transfer = stageNativeHandoffFixture(t, t.TempDir(), transfer.ExpectedCurrent, release.NativeReleaseEvidence{
+		Target: transfer.Target, Version: transfer.Version, ArchiveName: "private-cli.tar.gz", ReleaseID: testPRHandoffReleaseID,
+		Channel: release.NativeAlpha,
+	}, map[string][]byte{
+		"tmt": []byte("private payload"), "LICENSE": []byte("license"),
+		"NATIVE-INSTALL.md": []byte("guide"), "THIRD-PARTY-NOTICES.txt": []byte("notices"),
+	})
+	compiled := nativePRApplicationSchema{
+		SchemaVersion: 1, Product: "cli", SourceSHA: strings.Repeat("a", 40),
+		Databases:   []nativePRDatabaseSchema{{Domain: "tmt-core-db", Version: 101}},
+		SourceFiles: []nativePRSourceFile{{Path: "migrations.go", SHA256: strings.Repeat("b", 64)}},
+	}
+	body, err := os.ReadFile(transfer.Manifest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var manifest map[string]json.RawMessage
+	if err := json.Unmarshal(body, &manifest); err != nil {
+		t.Fatal(err)
+	}
+	manifest["tmt_application_schema"], err = json.Marshal(compiled)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, err = json.Marshal(manifest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(transfer.Manifest, body, 0600); err != nil {
+		t.Fatal(err)
+	}
+	transfer.ManifestSHA256 = fmt.Sprintf("%x", sha256.Sum256(body))
+	releaseWire := func(request nativeHandoffRequest) []byte {
+		proof := fmt.Sprintf(`{"release_id":%d,"manifest_sha256":%q}`, request.ReleaseID, request.ManifestSHA256)
+		return testNativePREvidenceWire(t, 4, request, "github-release", proof, false)
+	}
+	got, err := verifyNativePRLocalTransfer(releaseWire(transfer), 4, compiled)
+	if err != nil || got.artifact.name != filepath.Base(transfer.Archive) ||
+		got.artifact.version != transfer.Version || got.artifact.digest != transfer.ArchiveSHA256 ||
+		string(got.artifact.files["tmt"]) != "private payload" || !got.artifact.executable["tmt"] ||
+		!got.schema.equal(compiled) {
+		t.Fatalf("published return transfer = %+v, %v", got, err)
+	}
+
+	var actions nativePRActionsEvidence
+	if err := json.Unmarshal([]byte(testPRHandoffActions), &actions); err != nil {
+		t.Fatal(err)
+	}
+	actions.Candidate.ApplicationSchema = compiled
+	actions.Candidate.DistManifest.SHA256 = transfer.ManifestSHA256
+	proof, err := json.Marshal(actions)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pr := transfer
+	pr.ReleaseID, pr.Channel = 0, "pr42"
+	wire := testNativePREvidenceWire(t, 4, pr, "github-actions", string(proof), true)
+	got, err = verifyNativePRLocalTransfer(wire, 4, compiled)
+	if err != nil || got.evidence.Actions == nil || got.evidence.Transfer.ReleaseID != 0 ||
+		got.evidence.Transfer.Channel != "pr42" || !got.schema.equal(compiled) {
+		t.Fatalf("Actions transfer = %+v, %v", got, err)
+	}
+
+	linked := filepath.Join(t.TempDir(), "linked")
+	if err := os.Symlink(transfer.Archive, linked); err != nil {
+		t.Fatal(err)
+	}
+	linkedManifest := filepath.Join(t.TempDir(), "manifest.json")
+	if err := os.Symlink(transfer.Manifest, linkedManifest); err != nil {
+		t.Fatal(err)
+	}
+	oversized := filepath.Join(t.TempDir(), "manifest.json")
+	if err := os.WriteFile(oversized, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Truncate(oversized, (4<<20)+1); err != nil {
+		t.Fatal(err)
+	}
+	for _, test := range []struct {
+		name   string
+		change func(*nativeHandoffRequest)
+		want   string
+	}{
+		{"manifest checksum before archive read", func(r *nativeHandoffRequest) { r.ManifestSHA256, r.Archive = "wrong", linked }, "Installer handoff manifest checksum mismatch."},
+		{"archive symlink before schema", func(r *nativeHandoffRequest) { r.Archive = linked }, "Could not read a regular input file."},
+		{"manifest symlink", func(r *nativeHandoffRequest) { r.Manifest = linkedManifest }, "Could not read a regular input file."},
+		{"oversized manifest", func(r *nativeHandoffRequest) { r.Manifest = oversized }, "File exceeds the input bound."},
+		{"version before schema", func(r *nativeHandoffRequest) { r.Version = "1.2.3-alpha.10" }, "Installer handoff release mismatch."},
+		{"transfer archive digest before schema", func(r *nativeHandoffRequest) { r.ArchiveSHA256 = "wrong" }, "Installer handoff release mismatch."},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			request := transfer
+			test.change(&request)
+			got, err := verifyNativePRLocalTransfer(releaseWire(request), 4, nativePRApplicationSchema{})
+			if err == nil || err.Error() != test.want || got.artifact.files != nil {
+				t.Fatalf("transfer = %+v, %v, want no payload and %q", got, err, test.want)
+			}
+		})
+	}
+	if _, err := os.Stat(filepath.Join(transfer.Prefix, "lib")); !os.IsNotExist(err) {
+		t.Fatalf("local verification touched install namespace: %v", err)
 	}
 }

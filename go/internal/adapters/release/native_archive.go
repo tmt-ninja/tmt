@@ -362,6 +362,43 @@ func VerifyNativeTransfer(archivePath, manifestPath string, evidence NativeRelea
 	}, body)
 }
 
+// ReadNativePRTransfer reads the staged manifest and archive once. The
+// manifest checksum is checked before the archive is opened. The caller
+// admits the archive inventory and PR evidence before using the payload.
+func ReadNativePRTransfer(manifestPath, archivePath, manifestSHA256 string) (manifest, archive []byte, err error) {
+	if !filepath.IsAbs(manifestPath) || !filepath.IsAbs(archivePath) {
+		return nil, nil, errors.New("Installer handoff paths must be absolute.")
+	}
+	manifest, err = readNativePRTransferFile(manifestPath, nativeManifestLimit)
+	if err != nil {
+		return nil, nil, err
+	}
+	if fmt.Sprintf("%x", sha256.Sum256(manifest)) != manifestSHA256 {
+		return nil, nil, errors.New("Installer handoff manifest checksum mismatch.")
+	}
+	archive, err = readNativePRTransferFile(archivePath, nativeArchiveLimit)
+	if err != nil {
+		return nil, nil, err
+	}
+	return manifest, archive, nil
+}
+
+var (
+	errNativeTransferStatBound = errors.New("Installer handoff requires a bounded regular file.")
+	errNativeTransferReadBound = errors.New("Installer handoff exceeds its bound.")
+)
+
+func readNativePRTransferFile(path string, limit int64) ([]byte, error) {
+	body, err := readNativeTransferFile(path, limit)
+	if err == nil {
+		return body, nil
+	}
+	if errors.Is(err, errNativeTransferStatBound) || errors.Is(err, errNativeTransferReadBound) {
+		return nil, errors.New("File exceeds the input bound.")
+	}
+	return nil, errors.New("Could not read a regular input file.")
+}
+
 func readNativeTransferFile(path string, limit int64) ([]byte, error) {
 	file, err := sys.OpenReadOnlyNoFollow(path)
 	if err != nil {
@@ -372,15 +409,18 @@ func readNativeTransferFile(path string, limit int64) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	if !info.Mode().IsRegular() || info.Size() > limit {
+	if !info.Mode().IsRegular() {
 		return nil, errors.New("Installer handoff requires a bounded regular file.")
+	}
+	if info.Size() > limit {
+		return nil, errNativeTransferStatBound
 	}
 	body, err := io.ReadAll(io.LimitReader(file, limit+1))
 	if err != nil {
 		return nil, err
 	}
 	if int64(len(body)) > limit {
-		return nil, errors.New("Installer handoff exceeds its bound.")
+		return nil, errNativeTransferReadBound
 	}
 	return body, nil
 }

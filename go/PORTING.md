@@ -3392,8 +3392,12 @@ remove or keep (lead final gap review).
   both wrappers, exact integers and booleans, nested malformed fields and
   refusal precedence. Slice 3a validates the bounded manifest schema
   against supplied compiled closure and Actions evidence in native order.
-  Handoff: go-1/cli48c-wip. Next verify the local transfer bytes before
-  schema comparison. Command wiring waits for all admission gates.
+  Slice 3b reads staged manifest and archive once with bounded no-follow
+  reads, checks the native archive row, inventory, version and digest, and
+  passes the same manifest bytes into that comparison. Private fixtures
+  check Release and Actions, linked and oversized inputs and refusal order.
+  Handoff: go-1/cli48c-wip. Next scope compiled and local schema observation.
+  Command wiring waits for historical Actions and the remaining admission gates.
 - [x] `CLI-48d`. Native offline `__native-install` arguments and dispatch.
   The merged entry handles archive/manifest/prefix/channel/product and
   pin/unpin over the verified offline adapters. Trial refuses before opening
