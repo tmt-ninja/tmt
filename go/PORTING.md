@@ -4061,7 +4061,11 @@ remove or keep (lead final gap review).
   identity or binding ID uses that same exact tmux caller proof before
   `launch:binding` (`provider_hook_command.rs:1172-1194,1250-1260,2197-2203`).
   Fakes pin both coordinates and the setup-owned worker's fresh proof
-  after capture, with no continuation or claim. Handoff:
+  after capture, with no continuation or claim. A different supplied
+  launcher incarnation or absent recorded owner with matching supplied
+  IDs follows the same proof and `launch:binding` ordering. Fakes cover
+  owner PID/start, process and deadline precedence, drift, and
+  definitely-unsent settlement without a launcher probe or claim. Handoff:
   go-1/next-wip, remaining caller, process and continuation diagnostics
   still open. Focused checks only.
 - [x] `CLI-49h`. Antigravity legacy `__focus-hook` restart notice.

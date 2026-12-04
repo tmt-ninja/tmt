@@ -360,7 +360,7 @@ func TestClaudeDigestCallerProcessRefusals(t *testing.T) {
 		rememberedErr                                         error
 		worker, setupObserver, wantClaim, unbound             bool
 		preparedCapture, driftOnCommit                        bool
-		wrongScope                                            string
+		scopeKind                                             string
 		capturePrepareErr, capturePublishErr, captureProofErr error
 		ownerState                                            string
 		markerState                                           string
@@ -457,18 +457,33 @@ func TestClaudeDigestCallerProcessRefusals(t *testing.T) {
 			markerState: "empty"},
 		{name: "ordinary Stop missing owner keeps early refusal", noOwner: true, ordinary: true, want: "launch:binding"},
 		{name: "unscoped capture missing owner keeps early refusal", noOwner: true, want: "launch:binding"},
-		{name: "proved caller precedes supplied identity mismatch", parent: true, wrongScope: "identity",
+		{name: "proved caller precedes supplied identity mismatch", parent: true, scopeKind: "identity",
 			noStoredSession: true, noSelection: true, state: "S", probes: 2, want: "launch:binding"},
-		{name: "supplied binding mismatch yields to process failure", parent: true, wrongScope: "binding",
+		{name: "supplied binding mismatch yields to process failure", parent: true, scopeKind: "binding",
 			callerErr: failure, probes: 1, want: "launch:caller:process"},
-		{name: "supplied identity mismatch yields to expired process probe", parent: true, wrongScope: "identity",
+		{name: "supplied identity mismatch yields to expired process probe", parent: true, scopeKind: "identity",
 			callerErr: failure, expired: true, probes: 1, want: "launch:deadline"},
-		{name: "supplied binding mismatch yields to reported PID mismatch", parent: true, wrongScope: "binding",
+		{name: "supplied binding mismatch yields to reported PID mismatch", parent: true, scopeKind: "binding",
 			reported: "90000004", state: "S", probes: 2, want: "launch:caller:process"},
-		{name: "supplied binding mismatch with inconclusive caller stays quiet", parent: true, wrongScope: "binding",
+		{name: "supplied binding mismatch with inconclusive caller stays quiet", parent: true, scopeKind: "binding",
 			state: "?", probes: 2},
-		{name: "supplied identity mismatch with drift stays quiet", parent: true, wrongScope: "identity", markerState: "drift"},
-		{name: "ordinary supplied binding mismatch keeps early refusal", ordinary: true, wrongScope: "binding", want: "launch:binding"},
+		{name: "supplied identity mismatch with drift stays quiet", parent: true, scopeKind: "identity", markerState: "drift"},
+		{name: "ordinary supplied binding mismatch keeps early refusal", ordinary: true, scopeKind: "binding", want: "launch:binding"},
+		{name: "worker proves caller before refusing different supplied owner PID", worker: true, scopeKind: "owner PID",
+			state: "S", probes: 2, noStoredSession: true, noSelection: true, want: "launch:binding"},
+		{name: "claimed recheck refuses same owner PID with a different start", rechecking: true, scopeKind: "owner start",
+			state: "S", probes: 2, want: "launch:binding"},
+		{name: "parent refuses absent stored owner for supplied matching IDs", parent: true, scopeKind: "same", noOwner: true,
+			state: "S", probes: 2, want: "launch:binding"},
+		{name: "parent owner mismatch yields to process error", parent: true, scopeKind: "owner PID",
+			callerErr: failure, probes: 1, want: "launch:caller:process"},
+		{name: "parent owner mismatch yields to PID mismatch at deadline", parent: true, scopeKind: "owner start",
+			reported: "90000004", expired: true, state: "S", probes: 2, want: "launch:deadline"},
+		{name: "parent owner mismatch with drift stays quiet", parent: true, scopeKind: "owner start", markerState: "drift"},
+		{name: "parent matching supplied owner still proves the launch", parent: true, scopeKind: "same",
+			state: "S", probes: 3, wantProof: true},
+		{name: "ordinary Stop supplied owner mismatch stays quiet", ordinary: true, scopeKind: "owner PID"},
+		{name: "unscoped capture proof supplied owner mismatch stays quiet", scopeKind: "owner start"},
 		{name: "launch-only worker checks remembered selection before claim", worker: true, noSelection: true, state: "S",
 			probes: 2, want: "launch:remembered"},
 		{name: "launch-only worker checks inactive marker before claim", worker: true, markerState: "empty", state: "S",
@@ -488,7 +503,7 @@ func TestClaudeDigestCallerProcessRefusals(t *testing.T) {
 		{name: "setup-owned capture is followed by fresh remembered refusal", worker: true, setupObserver: true, preparedCapture: true,
 			driftOnCommit: true, state: "S", probes: 5, want: "launch:remembered"},
 		{name: "setup-owned capture precedes refusing a different supplied binding", worker: true, setupObserver: true, preparedCapture: true,
-			wrongScope: "binding", state: "S", probes: 5, want: "launch:binding"},
+			scopeKind: "binding", state: "S", probes: 5, want: "launch:binding"},
 		{name: "ordinary Stop caller error stays raw", callerErr: failure, ordinary: true, probes: 1},
 		{name: "ordinary Stop ancestry exit stays quiet", ancestryExit: 1, ordinary: true, probes: 1},
 	} {
@@ -587,7 +602,7 @@ func TestClaudeDigestCallerProcessRefusals(t *testing.T) {
 					wantRememberedReads = 0
 				}
 			}
-			if tc.noOwner || tc.wrongScope != "" {
+			if tc.noOwner || tc.scopeKind != "" && tc.scopeKind != "same" {
 				wantRememberedReads = 0
 			}
 			observedPID := mainPID
@@ -638,14 +653,18 @@ func TestClaudeDigestCallerProcessRefusals(t *testing.T) {
 				}
 			})
 			var scope *core.HookCaptureLaunch
-			if tc.wrongScope != "" {
+			if tc.scopeKind != "" {
 				scope = &core.HookCaptureLaunch{BindingID: binding.ID, IdentityID: identity.ID,
 					OwnerPID: owner.PID, OwnerStart: owner.StartIdentity}
-				switch tc.wrongScope {
+				switch tc.scopeKind {
 				case "binding":
 					scope.BindingID = "00000000-0000-4000-8000-000000000004"
 				case "identity":
 					scope.IdentityID = "00000000-0000-4000-8000-000000000004"
+				case "owner PID":
+					scope.OwnerPID++
+				case "owner start":
+					scope.OwnerStart = "ps-v1:Sun Jan 2 00:00:00 2000"
 				}
 			}
 			var err error

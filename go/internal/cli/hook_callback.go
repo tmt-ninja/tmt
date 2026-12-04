@@ -305,10 +305,13 @@ func selectHookCapture(ctx context.Context, store ports.Store, launch *hookCoord
 		if err != nil || identity == nil || identity.ID != binding.IdentityID {
 			return err
 		}
+		storedOwner := binding.Session.LaunchOwner
+		proveRefusalCaller := readRemembered && probe.Server.Host == "tmux"
 		wrongBinding := launch != nil && (binding.ID != launch.BindingID || binding.IdentityID != launch.IdentityID)
-		if wrongBinding || launch == nil && binding.Session.LaunchOwner == nil {
+		wrongOwner := proveRefusalCaller && launch != nil && (storedOwner == nil || *storedOwner != launch.Owner)
+		if wrongBinding || wrongOwner || launch == nil && storedOwner == nil {
 			selection = hookCaptureWrongBinding
-			if readRemembered && probe.Server.Host == "tmux" {
+			if proveRefusalCaller {
 				capture = claude.StartupCapture{Identity: *identity, Binding: *binding, Probe: probe}
 				selection = hookCaptureBindingRefusalNeedsCaller
 			}
@@ -319,7 +322,7 @@ func selectHookCapture(ctx context.Context, store ports.Store, launch *hookCoord
 		if launch != nil {
 			owner, startupInput = launch.Owner, launch.StartupInput
 		} else {
-			owner = *binding.Session.LaunchOwner
+			owner = *storedOwner
 		}
 		capture = claude.StartupCapture{Identity: *identity, Binding: *binding, Probe: probe,
 			Owner: owner, StartupInput: startupInput, ObservedAtMs: uint64(time.Now().UnixMilli())}
