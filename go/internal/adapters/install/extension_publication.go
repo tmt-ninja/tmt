@@ -782,7 +782,7 @@ func writeLocalExtensionStage(ctx context.Context, stage *os.Root, prefix, binar
 		}
 		receipt.FileSHA256[name] = fmt.Sprintf("%x", sha256.Sum256(file.body))
 	}
-	body, err := json.Marshal(receipt)
+	body, err := json.Marshal(receipt, json.Deterministic(true), jsontext.WithIndent("  "))
 	if err != nil {
 		return err
 	}

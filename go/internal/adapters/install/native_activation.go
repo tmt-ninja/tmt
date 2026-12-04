@@ -3,6 +3,7 @@ package install
 import (
 	"context"
 	"crypto/sha256"
+	"encoding/json/jsontext"
 	json "encoding/json/v2"
 	"errors"
 	"fmt"
@@ -290,7 +291,7 @@ func publishNativePayloadWithReceipt(ctx context.Context, root *os.Root, directo
 			}
 			receipt.FileSHA256[name] = fmt.Sprintf("%x", sha256.Sum256(body))
 		}
-		body, err := json.Marshal(receipt)
+		body, err := json.Marshal(receipt, json.Deterministic(true), jsontext.WithIndent("  "))
 		if err != nil {
 			return err
 		}
