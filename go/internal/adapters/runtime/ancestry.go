@@ -4,6 +4,7 @@ package runtime
 
 import (
 	"context"
+	"fmt"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -21,8 +22,14 @@ func (o Observer) MainInPane(ctx context.Context, caller, pane int, provider str
 		return Incarnation{}, nil
 	}
 	got, err := o.queryPS(ctx, ancestryLimit, "-A", "-o", "pid=,ppid=,comm=")
-	if err != nil || got.ExitCode != 0 {
+	if err != nil {
 		return Incarnation{}, err
+	}
+	if got.ExitCode != 0 {
+		if o.ReportAncestryCommandExit {
+			return Incarnation{}, fmt.Errorf("process ancestry inventory exited with status %d", got.ExitCode)
+		}
+		return Incarnation{}, nil
 	}
 	pid := mainPID(got.Stdout, caller, pane, provider)
 	if pid == 0 {

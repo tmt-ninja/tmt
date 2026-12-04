@@ -461,6 +461,7 @@ func TestAgyDigestAdmissionUsesOneExactReadBeforeProcessProof(t *testing.T) {
 		ownerOutput                                   string
 		nonRunningState                               string
 		ownerError, ancestryError                     error
+		ancestryExit                                  int
 		wantRefusal                                   hookDigestRefusal
 		awaiting, expireDuringOwnerProbe              bool
 		expireDuringAncestryProbe, noAncestry         bool
@@ -661,6 +662,16 @@ func TestAgyDigestAdmissionUsesOneExactReadBeforeProcessProof(t *testing.T) {
 			ownerError: errors.New("private owner probe failed"), wantRefusal: "launch:continuation:owner_probe"},
 		{name: "awaiting owner probe expired", awaiting: true, expireDuringOwnerProbe: true, wantQueries: []string{"endpoint", "resume"}, processQueries: 3,
 			ownerError: errors.New("private owner probe failed"), wantRefusal: "launch:deadline"},
+		{name: "running ancestry inventory exits nonzero during claimed recheck", runtimeFence: &main, ancestryExit: 1,
+			wantQueries: []string{"endpoint", "resume"}, processQueries: 1, wantRefusal: "launch:caller:process"},
+		{name: "awaiting ancestry inventory exits nonzero after deadline", awaiting: true, ancestryExit: 1, expireDuringAncestryProbe: true,
+			wantQueries: []string{"endpoint", "resume"}, processQueries: 1, wantRefusal: "launch:deadline"},
+		{name: "ancestry inventory exits nonzero on a competing marker", markerBinding: otherID, ancestryExit: 1,
+			wantQueries: []string{"endpoint", "resume"}, processQueries: 1, wantRefusal: "launch:caller:process"},
+		{name: "ancestry inventory exits nonzero on an unbound pane", mutate: unbound, ancestryExit: 1,
+			wantQueries: []string{"endpoint"}, processQueries: 1, wantRefusal: "launch:caller:process"},
+		{name: "capture-only ancestry exit stays quiet", captureOnly: true, ancestryExit: 1,
+			wantQueries: []string{"endpoint", "resume"}, processQueries: 1},
 		{name: "running ancestry probe failed", wantQueries: []string{"endpoint", "resume"}, processQueries: 1,
 			ancestryError: errors.New("private ancestry probe failed"), wantRefusal: "launch:caller:process"},
 		{name: "awaiting ancestry probe failed", awaiting: true, wantQueries: []string{"endpoint", "resume"}, processQueries: 1,
@@ -927,7 +938,7 @@ func TestAgyDigestAdmissionUsesOneExactReadBeforeProcessProof(t *testing.T) {
 					if tc.ancestryError != nil || tc.noAncestry {
 						return ports.Bounded{}, tc.ancestryError
 					}
-					return ports.Bounded{Stdout: fmt.Appendf(nil, "%d %d tmt-go\n%d %d agy\n%d 1 sh\n",
+					return ports.Bounded{ExitCode: tc.ancestryExit, Stdout: fmt.Appendf(nil, "%d %d tmt-go\n%d %d agy\n%d 1 sh\n",
 						os.Getpid(), observedPID, observedPID, panePID, panePID)}, nil
 				}
 				if len(spec.Args) == 6 && queries == 2 && spec.Args[1] == fmt.Sprint(observedPID) {
