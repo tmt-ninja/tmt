@@ -523,25 +523,28 @@ func TestShippedHerdrCommandAdmissionMatchesNative(t *testing.T) {
 		name, oldSource, receipt, currentOp, notice string
 		args                                        []string
 		locator, decline, lock, adopted             bool
-		probes                                      int
+		goProbes, rustProbes                        int
 	}{
 		{name: "absent without caller", receipt: "valid"},
-		{name: "first approval", receipt: "valid", locator: true, adopted: true, probes: 1, notice: first},
-		{name: "compatible on ordinary command", receipt: "valid", oldSource: "firstParty", adopted: true, probes: 1},
-		{name: "compatible on driver ls", receipt: "valid", oldSource: "firstParty", adopted: true, probes: 1, args: []string{"driver", "ls"}},
-		{name: "widened without caller", receipt: "valid", oldSource: "firstParty", currentOp: "focus", adopted: true, probes: 1, notice: widened},
+		{name: "first approval", receipt: "valid", locator: true, adopted: true, goProbes: 1, rustProbes: 1, notice: first},
+		{name: "compatible on ordinary command", receipt: "valid", oldSource: "firstParty", adopted: true, goProbes: 1, rustProbes: 2},
+		{name: "compatible on driver ls", receipt: "valid", oldSource: "firstParty", adopted: true, goProbes: 1, rustProbes: 1, args: []string{"driver", "ls"}},
+		{name: "widened without caller", receipt: "valid", oldSource: "firstParty", currentOp: "focus", adopted: true, goProbes: 1, rustProbes: 1, notice: widened},
 		// Native's registration and state read each try a widened candidate on
 		// driver ls. Go shares the one result across the inventory decision.
-		{name: "widened on driver ls", receipt: "valid", oldSource: "firstParty", currentOp: "focus", probes: 1, args: []string{"driver", "ls"}},
+		{name: "widened on driver ls", receipt: "valid", oldSource: "firstParty", currentOp: "focus", goProbes: 1, rustProbes: 2, args: []string{"driver", "ls"}},
 		{name: "declined", receipt: "valid", locator: true, decline: true},
 		{name: "path approval", receipt: "valid", locator: true, oldSource: "path"},
 		{name: "missing companion", receipt: "missing", locator: true},
 		{name: "wrong receipt digest", receipt: "wrong", locator: true},
-		{name: "lock lost", receipt: "valid", locator: true, lock: true, probes: 1},
+		{name: "lock lost", receipt: "valid", locator: true, lock: true, goProbes: 1, rustProbes: 1},
 		{name: "discover keeps registry untouched", receipt: "valid", locator: true, args: []string{"discover", "--host", "herdr"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			for _, tool := range []struct{ name, path string }{{"Go", goBinary}, {"Rust", native}} {
+			for _, tool := range []struct {
+				name, path string
+				probes     int
+			}{{"Go", goBinary, tc.goProbes}, {"Rust", native, tc.rustProbes}} {
 				t.Run(tool.name, func(t *testing.T) {
 					prefix, err := filepath.EvalSymlinks(t.TempDir())
 					if err != nil {
@@ -615,13 +618,9 @@ printf '%%s\n' '{"ok":`+caps+`}'
 					if string(result.Stderr) != tc.notice {
 						t.Fatalf("stderr = %q, want %q", result.Stderr, tc.notice)
 					}
-					probes := tc.probes
-					if tool.name == "Rust" && tc.name == "widened on driver ls" {
-						probes = 2
-					}
 					log, err := os.ReadFile(trace)
-					if err != nil && !os.IsNotExist(err) || string(log) != strings.Repeat("probe\n", probes) {
-						t.Fatalf("probe trace = %q (%v), want %d probes", log, err, probes)
+					if err != nil && !os.IsNotExist(err) || string(log) != strings.Repeat("probe\n", tool.probes) {
+						t.Fatalf("probe trace = %q (%v), want %d probes", log, err, tool.probes)
 					}
 					data, err := os.ReadFile(registryPath)
 					if !tc.adopted {

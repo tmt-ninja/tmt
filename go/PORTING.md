@@ -3094,8 +3094,13 @@ remove or keep (lead final gap review).
   post-commit stderr notice. Default and trial leave approvals alone.
   `TestShippedHerdrCommandAdmissionMatchesNative` covers first, quiet
   renewal, widened, decline, path, digest, lock and discovery cases on
-  private managed releases. Go shares the widened probe for `driver ls`,
-  where native registration and listing can each probe. Go also keeps
+  private managed releases. Compatible renewal on an ordinary command
+  uses one receipt-bound probe in Go. Native `main.rs:163-168` runs
+  `approve_shipped_automatically` first, which probes without publishing
+  a compatible candidate (`registry.rs:401-409`). `register_approved`
+  then probes again and adopts it through `host/external.rs:67-84` and
+  `registry.rs:676-707`. Go also probes once for a widened `driver ls`
+  row where native registration and listing can each probe. Go keeps
   detected listings, workspace recovery, explicit driver management and
   paths that bypass ordinary dispatch on their existing approval policy.
   The remaining non-tmux caller and target routing gaps stay open.
