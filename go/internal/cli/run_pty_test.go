@@ -722,7 +722,7 @@ func TestPTYStartReportsReentryFailureAndClosesPrivateSocket(t *testing.T) {
 }
 
 func TestPTYServeReentryConfirmsCommittedRuntime(t *testing.T) {
-	for _, resume := range []string{"run", "run detached", "resume", "resume detached", "new", "kept", "send-now", "talk", "native-talk", "direct-talk", "native-direct-talk", "unbound-talk", "native-unbound-talk", "channel-drift", "focus", "pi", "pi-channel"} {
+	for _, resume := range []string{"run", "run detached", "resume", "resume detached", "new", "kept", "send-now", "talk", "native-talk", "direct-talk", "native-direct-talk", "unbound-talk", "native-unbound-talk", "channel-drift", "focus", "pi", "pi-channel", "check", "native-check"} {
 		t.Run(resume, func(t *testing.T) {
 			verifyPTYReentry(t, resume)
 		})
@@ -1505,6 +1505,14 @@ func verifyPTYReentry(t *testing.T, launch string) {
 		}
 		verifyPTYTalk(t, ctx, store, cmd, executable, recipient, unbound, root, *entry.identity, *entry.binding)
 	}
+	if checker, rest, ok := strings.Cut(launch, "check"); ok && rest == "" {
+		executable := bin
+		if checker == "native-" {
+			// The trial mix: native check reads a Go-supervised member.
+			executable = os.Getenv("TMT_GO_PARITY_NATIVE")
+		}
+		verifyPTYCheck(t, ctx, cmd, executable, root, *entry.identity, *entry.binding)
+	}
 	if launch == "channel-drift" {
 		verifyPTYChannelRefresh(t, ctx, root, world, store, *entry.identity, *entry.binding)
 	}
@@ -1881,6 +1889,64 @@ func verifyPTYTalk(t *testing.T, ctx context.Context, store *storage.Storage, su
 	}
 	// The fake provider answers one request and exits, so each launch takes one talk.
 	check(bin, "private built-in talk")
+}
+
+// CLI-14: check reads a built-in member by name and by its pty_ pane ID like
+// native check_command.rs (target.rs resolve, then host/pty.rs capture: one
+// Capture and the last lines of the screen), and a missing pty_ pane is
+// PANE_NOT_FOUND. The native case runs native check on the same kind of
+// Go-supervised member.
+func verifyPTYCheck(t *testing.T, ctx context.Context, supervisor *exec.Cmd, executable string, root home.Root,
+	identity core.Identity, binding core.Binding,
+) {
+	t.Helper()
+	run := func(args ...string) (int, []byte) {
+		t.Helper()
+		cmd := exec.CommandContext(ctx, executable, args...)
+		cmd.Dir, cmd.Env = supervisor.Dir, supervisor.Env
+		out, err := clitest.CombinedOutput(cmd)
+		var exit *exec.ExitError
+		if errors.As(err, &exit) {
+			return exit.ExitCode(), out
+		} else if err != nil {
+			t.Fatal(err)
+		}
+		return 0, out
+	}
+	for _, target := range []string{"Member", binding.PaneID} {
+		// The screen settles once the fake provider has drawn; compare the
+		// capture with the screen read around it.
+		waitForPrivateFake(t, ctx, func() (bool, error) {
+			_, before, err := pty.ReadMemberScreen(ctx, root, identity, binding)
+			if err != nil {
+				return false, err
+			}
+			status, out := run("check", target, "--lines", "3", "--capture-only", "--json")
+			_, after, err := pty.ReadMemberScreen(ctx, root, identity, binding)
+			if err != nil || before != after {
+				return false, err
+			}
+			var report struct {
+				Target, Pane, Output string
+				Lines                uint64
+				Identity             *struct{ Name, CanonicalName string }
+			}
+			if status != 0 || json.Unmarshal(out, &report) != nil {
+				t.Fatalf("%s check %s = %d %s", executable, target, status, out)
+			}
+			if report.Target != target || report.Pane != binding.PaneID || report.Lines != 3 || report.Identity == nil ||
+				report.Identity.Name != string(identity.Name) || report.Identity.CanonicalName != identity.CanonicalName {
+				t.Fatalf("%s check %s report %s", executable, target, out)
+			}
+			return report.Output == pty.TailLines(before, 3), nil
+		})
+	}
+	const missing = "pty_ffffffffffffffffffffffffffffffff"
+	status, out := run("check", missing, "--json")
+	if want := `{"error":{"code":"PANE_NOT_FOUND","message":"Pane target '` + missing + `' was not found."}}`; status != 3 ||
+		strings.TrimSpace(string(out)) != want {
+		t.Fatalf("%s check missing pty pane = %d %s, want %s", executable, status, out, want)
+	}
 }
 
 type privateWakeReadHook struct {

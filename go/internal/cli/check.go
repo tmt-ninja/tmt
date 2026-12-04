@@ -7,12 +7,14 @@ import (
 	"io"
 	"os"
 	"reflect"
+	"strings"
 	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/delivery"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/digest"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/host"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pty"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/tmux"
 	"github.com/tmt-ninja/tmt/go/internal/clistyle"
@@ -112,6 +114,9 @@ func (app application) check(ctx context.Context, root home.Root, inv invocation
 	if name := approvals.TargetHost(core.TargetText(target)); direct && name != "" {
 		return app.checkExternalTarget(ctx, root, approvals, name, target, lines)
 	}
+	if direct && strings.HasPrefix(core.TargetText(target), "pty_") {
+		return app.checkPTYTarget(ctx, root, target, lines)
+	}
 	if direct {
 		return app.checkDirect(ctx, target, lines)
 	}
@@ -125,9 +130,11 @@ func (app application) check(ctx context.Context, root home.Root, inv invocation
 	if hostName := binding.Server.Host; hostName != "tmux" && hostName != "pty" && !pinned {
 		return app.checkExternalMember(ctx, root, target, *identity, *binding, lines)
 	}
-	// NOT PORTED (CLI-14): a named built-in (pty) member, which native
-	// captures through host/pty.rs capture, and a pinned --expect-name check
-	// on an external host.
+	if binding.Server.Host == "pty" && !pinned {
+		return app.checkPTYMember(ctx, root, target, *identity, *binding, lines)
+	}
+	// NOT PORTED (CLI-14): a pinned --expect-name check on an external or
+	// built-in host.
 	pane := ports.PaneRef{Server: binding.Server.Socket, PaneID: binding.PaneID}
 	if app.caller.probe == nil || binding.Server.Host != "tmux" {
 		return checkEndpointFailure()
@@ -394,4 +401,59 @@ func externalCaptureFailure(hostName, paneID string, err error) *output.Failure 
 	default:
 		return &output.Failure{Code: "ERROR", Status: 1, Message: prefix + err.Error()}
 	}
+}
+
+// checkPTYMember is native check_command.rs for a name bound on the built-in
+// host: the member is observed through its supervisor like talk's built-in
+// path, then host/pty.rs capture reads the pane.
+// NOT PORTED (CLI-14): native current_presence's reconcile of a built-in
+// binding (Go reads it without repairs, as every built-in path does) and
+// Digest flush_idle before the capture.
+func (app application) checkPTYMember(ctx context.Context, root home.Root, target string, identity core.Identity,
+	binding core.Binding, lines uint64,
+) output.Report {
+	state, err := pty.ReadTerminalState(ctx, root, identity, binding)
+	if err != nil {
+		return directPTYEvidenceFailure()
+	}
+	// A kept terminal stays present after its program ends.
+	if state.Ended == nil && !state.Shell {
+		if live, _ := core.EvaluateBinding(identity, &binding, state.Probe); live != core.BindingActive {
+			return inactiveCheckTarget(target)
+		}
+	}
+	return capturePTYCheck(ctx, target, binding.Server.Socket, binding.PaneID, lines, &identity)
+}
+
+// checkPTYTarget is native check_command.rs for a pty_ pane: target.rs
+// resolve with Host::for_target on the built-in host (shared with talk),
+// then host/pty.rs capture.
+func (app application) checkPTYTarget(ctx context.Context, root home.Root, target string, lines uint64) output.Report {
+	pane, failure := app.resolveDirectPTYPane(ctx, root, target, false)
+	if failure != nil {
+		return failure
+	}
+	return capturePTYCheck(ctx, target, pane.snapshot.Pane.Server, pane.snapshot.Pane.PaneID, lines, pane.recipient)
+}
+
+func capturePTYCheck(ctx context.Context, target, socket, paneID string, lines uint64, identity *core.Identity) output.Report {
+	text, err := pty.CapturePane(ctx, socket, paneID, lines)
+	if err != nil {
+		// Native capture_failure for the built-in host, an external host
+		// named pty: a refused reply is HostError::Evidence Display.
+		message := fmt.Sprintf("Failed to capture pane %s on host pty: ", paneID)
+		if errors.Is(err, pty.ErrCaptureRefused) {
+			message += "Host driver pty: the supervisor refused capture."
+		} else {
+			// NOT PORTED (CLI-14): HostError::Pty Display ("Built-in host:
+			// <io error>") with Rust's io error text.
+			message += "Built-in host: " + err.Error()
+		}
+		return &output.Failure{Code: "ERROR", Message: message, Status: 1}
+	}
+	result := checkReport{Target: target, Pane: paneID, Lines: lines, Output: text}
+	if identity != nil {
+		result.Identity = &output.TargetIdentity{Name: string(identity.Name), CanonicalName: identity.CanonicalName}
+	}
+	return result
 }
