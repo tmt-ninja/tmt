@@ -277,7 +277,11 @@ esac
 			if !ok || !strings.HasPrefix(label, "identities") {
 				continue
 			}
-			kept := strings.Split(rows, ",")
+			// Each row is name(retired=…,bound=…); split between rows only.
+			kept := strings.Split(rows, "),")
+			for k := range kept[:len(kept)-1] {
+				kept[k] += ")"
+			}
 			for _, abandoned := range []string{"other(retired=true,bound=false)", "renamed(retired=true,bound=false)"} {
 				at := slices.Index(kept, abandoned)
 				if at < 0 {
@@ -287,7 +291,7 @@ esac
 			}
 			lines[i] = label + ": " + strings.Join(kept, ",")
 		}
-		native = strings.Join(lines, "\n")
+		results["native"] = strings.Join(lines, "\n")
 	}
 	if native, ok := results["native"]; ok && native != got {
 		t.Fatalf("add external target\nGo:\n%s\nnative:\n%s", got, native)
