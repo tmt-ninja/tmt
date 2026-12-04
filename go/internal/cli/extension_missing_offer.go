@@ -35,7 +35,7 @@ type missingExtensionOfferUI struct {
 }
 
 func (s callerSelector) mayOfferMissingExtension(ctx context.Context, interaction clistyle.Interaction, pid int, help bool) bool {
-	return !flavor.Trial && !help && s.mayPromptUpgrade(ctx, interaction, pid)
+	return flavor.NativeCompatible && !flavor.Trial && !help && s.mayPromptUpgrade(ctx, interaction, pid)
 }
 
 // prepareMissingExtensionOffer presents one offer after the caller has been
@@ -150,7 +150,7 @@ func missingOfficialExtensionContext(args []string) (json, help bool) {
 }
 
 func (app application) runMissingOfficialExtension(ctx context.Context, product string, original []string,
-	help bool, stdout, stderr io.Writer,
+	help bool, stdout, stderr io.Writer, resolvePrefix func() (string, error),
 ) int {
 	asJSON, requestedHelp := missingOfficialExtensionContext(original)
 	screen := app.upgradeScreen(invocation{json: asJSON}, stdout, stderr)
@@ -166,7 +166,7 @@ func (app application) runMissingOfficialExtension(ctx context.Context, product 
 	target, _ := release.NativeTarget(runtime.GOOS, runtime.GOARCH)
 	userHome, _ := invoke.UserHomeDir()
 	ui := missingExtensionOfferUI{input: screen.input, stdout: stdout, stderr: stderr, terminal: screen.style, userHome: userHome}
-	offer, failure := ui.prepareMissingExtensionOffer(ctx, product, original, target, preview, remoteInstallPrefix)
+	offer, failure := ui.prepareMissingExtensionOffer(ctx, product, original, target, preview, resolvePrefix)
 	if failure != nil {
 		return publish(stdout, stderr, failure, false)
 	}

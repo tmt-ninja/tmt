@@ -87,7 +87,7 @@ func missingOfficialExtension(name string) *output.Failure {
 func (app application) runMissingExtension(ctx context.Context, stdout, stderr io.Writer, name string, args []string, help bool, searchPath string) int {
 	for _, product := range officialExtensions {
 		if product.name == name {
-			return app.runMissingOfficialExtension(ctx, name, args, help, stdout, stderr)
+			return app.runMissingOfficialExtension(ctx, name, args, help, stdout, stderr, remoteInstallPrefix)
 		}
 	}
 	scan, _ := scanArguments(args)

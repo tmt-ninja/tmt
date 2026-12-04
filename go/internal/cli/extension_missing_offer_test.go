@@ -24,6 +24,7 @@ import (
 )
 
 func TestMissingExtensionOfferAdmission(t *testing.T) {
+	enabled := flavor.NativeCompatible && !flavor.Trial
 	for _, tc := range []struct {
 		name                    string
 		marked                  string
@@ -56,11 +57,11 @@ func TestMissingExtensionOfferAdmission(t *testing.T) {
 				}),
 			}
 			wantScans := 0
-			if tc.readsCaller && !flavor.Trial {
+			if tc.readsCaller && enabled {
 				wantScans = 1
 			}
-			if got := caller.mayOfferMissingExtension(t.Context(), interaction, 101, tc.help); got != (tc.want && !flavor.Trial) || scans != wantScans {
-				t.Fatalf("eligible=%t, ancestry calls=%d, want %t and %d", got, scans, tc.want && !flavor.Trial, wantScans)
+			if got := caller.mayOfferMissingExtension(t.Context(), interaction, 101, tc.help); got != (tc.want && enabled) || scans != wantScans {
+				t.Fatalf("eligible=%t, ancestry calls=%d, want %t and %d", got, scans, tc.want && enabled, wantScans)
 			}
 		})
 	}
@@ -207,9 +208,48 @@ func TestMissingExtensionOfferSuccessNotices(t *testing.T) {
 	}
 }
 
+func TestMissingExtensionOfferRefusesBeforePrefixOutsideMerged(t *testing.T) {
+	if flavor.NativeCompatible && !flavor.Trial {
+		t.Skip("merged nativecompat can offer an install")
+	}
+	for _, args := range [][]string{{"ops", "board"}, {"--force", "ops", "board"}} {
+		input := strings.NewReader("yes\n")
+		var stdout, stderr bytes.Buffer
+		app := application{
+			upgradeTerminal: &upgradeTerminal{
+				interaction: clistyle.Interaction{Stdin: true, Stdout: true, Stderr: true},
+				input:       input,
+			},
+			caller: callerSelector{
+				lookup: func(string) (string, bool) {
+					t.Fatal("refused flavor inspected caller environment")
+					return "", false
+				},
+				ancestry: extensionTestRunner(func(context.Context, ports.ProcessSpec) (ports.Bounded, error) {
+					t.Fatal("refused flavor inspected caller ancestry")
+					return ports.Bounded{}, nil
+				}),
+			},
+			extensionPreview: func(context.Context, string, string) (release.NativeExtensionPreview, error) {
+				t.Fatal("refused flavor requested preview metadata")
+				return release.NativeExtensionPreview{}, nil
+			},
+		}
+		status := app.runMissingOfficialExtension(t.Context(), "ops", args, false, &stdout, &stderr, func() (string, error) {
+			t.Fatal("refused flavor resolved the native install prefix")
+			return "", nil
+		})
+		failure := missingOfficialExtension("ops")
+		want := "error: " + strings.TrimSuffix(failure.Message, ".") + "\nhint: " + failure.Suggestion + "\n"
+		if status != 3 || stdout.Len() != 0 || stderr.String() != want || input.Len() != 4 {
+			t.Fatalf("refusal %q: status=%d stdout=%q stderr=%q unread=%d", args, status, &stdout, &stderr, input.Len())
+		}
+	}
+}
+
 func TestMissingExtensionOfferPrivateRoute(t *testing.T) {
-	if flavor.Trial {
-		t.Skip("trial cannot reach the consented path")
+	if !flavor.NativeCompatible || flavor.Trial {
+		t.Skip("the consented path is available only in merged nativecompat")
 	}
 	for _, tc := range []struct {
 		name   string
