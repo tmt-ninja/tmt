@@ -1949,7 +1949,7 @@ remove or keep (lead final gap review).
 - [ ] `CLI-20` Ordinary named tmux `check` flushes eligible Digest work before capture. Native `check_command.rs::run` and `digest.rs::flush_idle` map to the shared checklist claim, exact settlement, quiet-result gate, and verified idle launch. An unmanaged pane with no recorded driver takes one guarded full checklist. `TestOrdinaryCheckDeliversDueChecklistOnceBeforeCapture` verifies no input or claim for capture-only, the exact retained prompt in the private peer, an intact capture result, and one delivered full checklist across two ordinary checks. It passed against native Rust and nativecompat Go.
   A direct tmux lookup deadline now reports the native exit 1 and
   `RECONCILIATION_FAILED` with `Could not execute tmux operation (ETIMEDOUT).`
-  before capture. `TestDirectCheckLookupLimitsMatchNativeFailure` maps
+  before capture. `TestDirectCheckLookupErrorsMatchNativeFailure` maps
   native `binding_error.rs::expired_target_lookup_preserves_the_cli_error_without_terminal_writes`
   and pins the unchanged absent, cleanup-unconfirmed and success paths.
   The same direct lookup maps a typed output cap with confirmed cleanup
@@ -1959,7 +1959,10 @@ remove or keep (lead final gap review).
   kernel-confirmed permission denial reports native exit 1
   TMUX_PERMISSION_DENIED and the sandbox advisory. The fake-runner fixture
   uses a non-root effective UID and an owned Unix socket without running
-  tmux. Other lookup failure classification stays open.
+  tmux. A selected executable that cannot start with typed ENOENT also
+  reports native exit 1 and RECONCILIATION_FAILED before capture
+  (tmux/mod.rs TmuxError::fmt). Initial PATH lookup and other execution
+  failures stay open.
   Handoff. Expand native ordinary fallback for basic drivers and managed Pi without startup-idle support, channel delivery and host/target parity. Bound pane selectors and non-tmux check resolution still need their host adapters.
 - [x] `CLI-21` Read and rebucket content-free exchange flow. Rust `parser/tests/messaging.rs::exchange_flow_has_a_bounded_window_and_no_identity_selector` → `TestExchangeFlowNativeDurationAndSelectorRules`. Native `exchange_flow_command.rs` JSON name exclusion and UTC human totals → `TestExchangeFlowJSONDoesNotReadCallerOrIdentityNames` and `TestExchangeFlowHumanUsesCurrentNamesAndUTCBucketTotals`. Main Rust and nativecompat Go were cross-checked on independent snapshots of one offline exchange for matching human bytes and JSON rows.
 - [x] `CLI-22` Resolve `x listen` participant names by exact UUID, including

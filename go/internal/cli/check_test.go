@@ -64,7 +64,7 @@ func (run checkPaneLookupRunner) Run(ctx context.Context, spec ports.ProcessSpec
 	return run(ctx, spec)
 }
 
-func TestDirectCheckLookupLimitsMatchNativeFailure(t *testing.T) {
+func TestDirectCheckLookupErrorsMatchNativeFailure(t *testing.T) {
 	const target = "%4"
 	root := t.TempDir()
 	socket := filepath.Join(root, "private.sock")
@@ -86,6 +86,16 @@ func TestDirectCheckLookupLimitsMatchNativeFailure(t *testing.T) {
 			human: "error: Could not execute tmux operation (ENOBUFS)\n"},
 		{name: "output limit with unconfirmed cleanup", reply: ports.Bounded{Truncated: true},
 			err:    errors.Join(process.ErrOutputLimit, process.ErrChildCleanupUnconfirmed),
+			status: 3, json: missing, human: "error: Pane target '%4' was not found\n"},
+		{name: "executable missing at spawn", err: errors.Join(process.ErrChildNotStarted, os.ErrNotExist), status: 1,
+			json:  `{"error":{"code":"RECONCILIATION_FAILED","message":"Could not execute tmux operation (ENOENT)."}}` + "\n",
+			human: "error: Could not execute tmux operation (ENOENT)\n"},
+		{name: "ENOENT without spawn evidence", err: os.ErrNotExist,
+			status: 3, json: missing, human: "error: Pane target '%4' was not found\n"},
+		{name: "spawn failed without ENOENT", err: errors.Join(process.ErrChildNotStarted, os.ErrPermission),
+			status: 3, json: missing, human: "error: Pane target '%4' was not found\n"},
+		{name: "spawn ENOENT with unconfirmed cleanup",
+			err:    errors.Join(process.ErrChildNotStarted, os.ErrNotExist, process.ErrChildCleanupUnconfirmed),
 			status: 3, json: missing, human: "error: Pane target '%4' was not found\n"},
 		{name: "completed missing pane", reply: ports.Bounded{ExitCode: 1}, status: 3, json: missing,
 			human: "error: Pane target '%4' was not found\n"},
