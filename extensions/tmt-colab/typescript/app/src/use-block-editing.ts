@@ -970,11 +970,11 @@ export function useBlockEditing(
   /** Start editing `id`, the caret at `at` (where a click landed on its text) or at its end. */
   const focus = useCallback(
     (id: string, at?: number) => {
+      const block = tree.get(id);
+      if (!block || block.text === undefined) return;
       setSelection(undefined);
       if (sync.current?.id === id && !sync.current.cell) return;
       flush();
-      const block = tree.get(id);
-      if (!block || block.text === undefined) return;
       const end = [...block.text].length;
       open(new BlockTextSync(id, block.text), at === undefined ? end : Math.min(at, end));
     },
@@ -2035,11 +2035,9 @@ export function useBlockEditing(
       const recorded = direction === 'undo' ? history.current.undo() : history.current.redo();
       if (!recorded) return;
       const tree = treeRef.current;
-      // Undo leaves a divider's ID as a tombstone. Redo restores that same block.
+      // Undo leaves inserted IDs as tombstones. Redo restores those same blocks.
       const ops: BlockOp[] = recorded.map((op) =>
-        op.op === 'insert' && op.type === 'divider' && tree.get(op.id)?.deleted
-          ? { op: 'restore', id: op.id }
-          : op,
+        op.op === 'insert' && tree.get(op.id)?.deleted ? { op: 'restore', id: op.id } : op,
       );
       if (fits && !fits(ops)) {
         if (direction === 'undo') history.current.redo();
@@ -2165,22 +2163,17 @@ export function useBlockEditing(
   );
   /** Delete these blocks: they go at once, and the status line offers Undo. */
   const deleteIds = useCallback(
-    (chosen: readonly string[]) => {
+    (chosen: readonly string[], readingOrder?: readonly string[]) => {
       const before = treeRef.current;
       const ops = deleteBlocks(before, chosen);
       if (!ops.length) return;
       // The block after the deleted ones (else the one before) takes the selection, so the keys
       // and ⌘Z stay on the page.
-      const ids = before.flat().map((block) => block.id);
-      const gone = new Set(chosen);
+      const ids = readingOrder ?? before.flat().map((block) => block.id);
+      const stays = (id: string) => !ops.some((op) => before.within(id, op.id));
       const last = Math.max(...chosen.map((id) => ids.indexOf(id)));
       const first = Math.min(...chosen.map((id) => ids.indexOf(id)));
-      const next =
-        ids.slice(last + 1).find((id) => !gone.has(id)) ??
-        ids
-          .slice(0, first)
-          .reverse()
-          .find((id) => !gone.has(id));
+      const next = ids.slice(last + 1).find(stays) ?? ids.slice(0, first).reverse().find(stays);
       setSelection(next ? selectBlock(next) : undefined);
       clearTimeout(toastTimer.current);
       setToast((now) => ({ count: ops.length, id: (now?.id ?? 0) + 1 }));
@@ -2366,6 +2359,15 @@ export function useBlockEditing(
       }
       const action = blockKeyAction(event, selecting);
       if (!selection || !selecting) return false;
+      const tree = treeRef.current;
+      // A native disclosure can change without a page write. Read the visible order from
+      // the document so a closed card's descendants cannot take keyboard selection.
+      const ids = Array.from(
+        event.currentTarget.querySelectorAll<HTMLElement>(
+          '[data-block-id]:not(details[data-slot="card-block"]:not([open]) *)',
+        ),
+        (block) => block.dataset.blockId!,
+      ).filter((id) => tree.visible(id));
       if (
         event.key === 'Tab' &&
         !event.altKey &&
@@ -2374,8 +2376,7 @@ export function useBlockEditing(
         target instanceof HTMLElement &&
         target.dataset.blockId === selection.focus
       ) {
-        const tree = treeRef.current;
-        const items = selectedIds(tree, selection).filter((id) => {
+        const items = selectedIds(tree, selection, ids).filter((id) => {
           const type = tree.get(id)?.type;
           return type === 'list' || type === 'todo';
         });
@@ -2385,13 +2386,12 @@ export function useBlockEditing(
           return true;
         }
       }
-      const ids = treeRef.current.flat().map((block) => block.id);
       switch (action) {
         case 'menu':
           openBlockMenu(selection.focus);
           return true;
         case 'delete':
-          deleteIds(selectedIds(treeRef.current, selection));
+          deleteIds(selectedIds(tree, selection, ids), ids);
           return true;
         case 'escape':
           setSelection(undefined);
@@ -2406,11 +2406,7 @@ export function useBlockEditing(
         case 'extend-previous':
         case 'extend-next':
           setSelection(
-            extendSelection(
-              treeRef.current,
-              selection,
-              action === 'extend-previous' ? 'up' : 'down',
-            ),
+            extendSelection(tree, selection, action === 'extend-previous' ? 'up' : 'down', ids),
           );
           return true;
         case 'previous':
