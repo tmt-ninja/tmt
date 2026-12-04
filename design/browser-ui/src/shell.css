@@ -895,8 +895,15 @@ nav.tmt-ui-rail .tmt-ui-rail-group-action:disabled {
   background: var(--tmt-ui-color-secondary);
 }
 /* BEGIN app shell */
+/* Route group names remain readable when the phone menu is narrow. */
+.tmt-ui-rail-leading .tmt-ui-module-menu-label {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
 /* The flat bar shares the page canvas, at rest and scrolled: content passes under the bare bar
    area, and only the pill keeps its own fill. */
+.tmt-ui-shell[data-hosted-topbar] .tmt-ui-shell-bar,
+.tmt-ui-shell[data-hosted-topbar] .tmt-ui-shell-bar > .tmt-ui-topbar,
 .tmt-ui-shell-bar[data-flat-topbar='flat'],
 .tmt-ui-shell-bar[data-flat-topbar='flat'] > .tmt-ui-topbar {
   background: transparent;
@@ -1019,5 +1026,17 @@ nav.tmt-ui-rail .tmt-ui-rail-group-action:disabled {
   .tmt-ui-topbar[data-pill-title] :is(.tmt-ui-shell-open-module, .tmt-ui-shell-pill-ticket) {
     display: none;
   }
+}
+/* A locked section still opens its explanation. Its label and trailing lock stay muted. */
+.tmt-ui-rail-sub-item:has(> [data-menu-lock]) {
+  color: var(--tmt-ui-color-secondary);
+}
+.tmt-ui-rail-sub-item > [data-menu-lock] {
+  display: inline-flex;
+  flex: none;
+}
+[data-menu-lock] > .tmt-ui-shell-icon {
+  width: var(--tmt-ui-rail-sub-icon-size);
+  height: var(--tmt-ui-rail-sub-icon-size);
 }
 /* END app shell */

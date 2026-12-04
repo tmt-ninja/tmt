@@ -43,7 +43,7 @@ const record = (page: Page) =>
     return JSON.parse(localStorage.getItem(`tmt-colab-shortcuts-v1:${pageListSpace}`) ?? 'null');
   });
 /** The sidebar group owns the Manage entry point. */
-const rail = (page: Page) => page.locator('#list-fixture .tmt-ui-rail-sub');
+const rail = (page: Page) => page.locator('#list-fixture nav.tmt-ui-rail');
 const manageShortcuts = (page: Page) =>
   rail(page).getByRole('button', { name: 'Manage', exact: true });
 const railShortcuts = (page: Page) => rail(page).locator('a[data-id^="shortcut:"]');
@@ -143,6 +143,7 @@ for (const width of [390, 1440])
       await openWideMenu(page);
       if (width === 390) await page.getByRole('button', { name: /^tmt · / }).click();
       await expect(rail(page).locator('.tmt-ui-rail-sub-group > span')).toHaveText([
+        'Colab',
         'Shortcuts',
         'Dashboards',
       ]);
@@ -207,7 +208,10 @@ test('Save current filters, edit the shortcut, retain drafts on failed storage a
   await dialog.getByRole('button', { name: 'Save', exact: true }).click();
   await expect(dialog).not.toBeVisible();
   const hero = page.locator('.page-list-actions:visible');
-  await expect(page.locator('#list-fixture header').first()).toContainText('My work');
+  await expect(
+    page.locator('#list-fixture').getByRole('heading', { name: 'My work', level: 2, exact: true }),
+  ).toBeVisible();
+  await expect(page.locator('#list-fixture .tmt-ui-topbar')).not.toContainText('My work');
   await expect(page.locator('#list-fixture .page-list-search-box')).toContainText(
     'Include archived',
   );
@@ -610,10 +614,11 @@ test('the side menu lists the shortcuts, selects exactly one row and opens the l
   await save.getByRole('textbox', { name: 'Name', exact: true }).fill('Mine');
   await save.getByRole('button', { name: 'Save', exact: true }).click();
   await expect(railShortcuts(page).locator('.tmt-ui-module-menu-label')).toHaveText(['Mine']);
-  // The list now shows the shortcut, so its row is the one selected and the bar names it.
+  // The list now shows the shortcut, so its row is selected and the content heading names it.
   await expect(selected(page)).toHaveCount(1);
   await expect(railShortcuts(page)).toHaveAttribute('aria-current', 'page');
-  await expect(page.locator('#list-fixture .colab-work-list-scope')).toHaveText('Mine');
+  await expect(page.locator('#list-fixture .colab-catalog-title')).toHaveText('Mine');
+  await expect(page.locator('#list-fixture .tmt-ui-topbar-title')).not.toContainText('Mine');
   // A page opened from that list keeps the shortcut selected.
   await page
     .locator('#list-fixture .page-list-table [data-page-id] .tmt-ui-list-title > a')

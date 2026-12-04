@@ -274,6 +274,11 @@ test('Structured page chrome keeps the live count and title readable at desktop 
           shellBar.locator('.colab-crumb-group > .colab-title-divider:last-child'),
         ).toBeHidden();
         if (width === 390) {
+          await expect(shellBar.locator('.tmt-ui-topbar-title-current')).toBeHidden();
+          await expect(titleRow.getByRole('heading', { name: title })).toBeVisible();
+          const copy = titleRow.getByRole('button', { name: 'SPEC-1', exact: true });
+          await expect(copy).toBeVisible();
+          await expect(copy).toHaveAccessibleDescription('Copy work number');
           const outline = page.locator('.structured-layout > .page-outline');
           await expect(outline).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
           await expect(outline).toHaveCSS('border-top-width', '0px');
@@ -359,7 +364,7 @@ test('Structured page chrome keeps the live count and title readable at desktop 
       }
     }
 
-    // A native host route uses the standard surface, even after leaving a flat Colab route.
+    // The same shell uses a bare surface on Settings and when returning to Colab.
     await page.setViewportSize({ width: 1440, height: 900 });
     await shellBar.evaluate((node) => node.setAttribute('data-surface-test', 'same-shell'));
     await shellBar.locator('.tmt-ui-shell-open').click();
@@ -367,7 +372,11 @@ test('Structured page chrome keeps the live count and title readable at desktop 
     await expect(page.locator('#tmt-settings-page')).toBeVisible();
     await expect(shellBar).toHaveAttribute('data-surface-test', 'same-shell');
     await expect(shellBar).not.toHaveAttribute('data-flat-topbar');
-    await expect(shellBar).not.toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+    await expect(shellBar).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+    await expect(shellBar.locator('.tmt-ui-topbar')).toHaveCSS(
+      'background-color',
+      'rgba(0, 0, 0, 0)',
+    );
     // The shell top bar stays flat (no resting hairline) on every route (#7113).
     expect(await shellBar.evaluate((node) => getComputedStyle(node, '::after').content)).toBe(
       'none',

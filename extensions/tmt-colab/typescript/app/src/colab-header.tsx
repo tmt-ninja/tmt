@@ -284,7 +284,7 @@ export function ColabHeader({
       <BrowserTopBar
         // A page reserves no bar background (Ben, 12-02): no fill and no rule behind the bar, at
         // rest or scrolled, for block and HTML pages alike; only the pill keeps its own fill.
-        surface={pageRoute ? 'flat' : undefined}
+        surface="flat"
         pillAgent={pillAgent}
         pillTitle={
           (structuredPage ? !titleAway : pageRoute && scrolled)
@@ -300,6 +300,7 @@ export function ColabHeader({
               role="group"
               aria-label={`${identity ?? text.product} · ${accessibleTitle ?? title}`}
               data-title-away={titleAway ? '' : undefined}
+              data-block-title={structuredPage ? '' : undefined}
             >
               {titleVisible && (
                 <TitleElement

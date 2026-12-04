@@ -323,6 +323,11 @@ button.colab-work-number:focus-visible {
     display: none;
   }
 }
+@media (max-width: 900px) {
+  .colab-topbar-identity[data-block-title][data-title-away] .tmt-ui-topbar-title-current {
+    display: none;
+  }
+}
 .colab-topbar-icon {
   margin-inline-end: 6px;
   font-size: 15px;
@@ -369,13 +374,4 @@ button.colab-work-number:focus-visible {
 }
 .tmt-ui-topbar-title-prefix .colab-crumb-group {
   display: inline-flex;
-}
-.colab-work-list-scope {
-  display: block;
-  max-inline-size: min(22ch, 20vw);
-  overflow: hidden;
-  color: var(--tmt-ui-color-secondary);
-  font-size: var(--tmt-ui-caption-size);
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }

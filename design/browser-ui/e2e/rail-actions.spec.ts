@@ -102,9 +102,14 @@ for (const renderer of ['native', 'react'])
         await page.keyboard.press('Alt+ArrowUp');
         await expect(host).toHaveAttribute('data-reorder-requests', '3');
         await expect(host).toHaveAttribute('data-host-order', 'project,empty,notes');
+        const shortcuts = rail.getByRole('list', { name: 'Shortcuts', exact: true });
+        await expect(row('all')).toHaveCount(1);
+        await expect(link('all').locator('.tmt-ui-module-menu-label')).toHaveText('All pages');
+        await expect(link('all')).toBeVisible();
+        await expect(shortcuts.locator('li[data-menu-item="all"]')).toHaveCount(0);
         expect(
-          await rail
-            .locator('li[data-menu-item]')
+          await shortcuts
+            .locator(':scope > li[data-menu-item]')
             .evaluateAll((nodes) => nodes.map((node) => (node as HTMLElement).dataset.menuItem)),
         ).toEqual(['project', 'empty', 'notes']);
         await command('Toggle held reorder requests');

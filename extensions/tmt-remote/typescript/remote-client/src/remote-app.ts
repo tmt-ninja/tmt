@@ -8,8 +8,6 @@ import type { RemoteShell } from './remote-shell.js';
 import { commandCopy } from './command-copy.js';
 import { joinPage } from './join-page.js';
 import { invitationFromInput } from './invite-page.js';
-import { createIcon } from '@tmt/browser-ui/glyph';
-import { browserUiClasses as c } from '@tmt/browser-ui/static';
 import { createPageSubheader } from '@tmt/browser-ui/list-table';
 
 export interface RemotePages {
@@ -86,8 +84,6 @@ export async function remoteApp(
   const models = [...main.querySelectorAll<HTMLElement>(':scope > [data-page]')];
   const registry = remoteRegistryPage(undefined, shell);
   const listActions = main.querySelector<HTMLElement>('.remote-head-actions');
-  // The list already owns its content action row; its identity is now in the common bar.
-  main.querySelector('#remote-head .settings-title')?.remove();
   const started = new Map<RemoteItem['page'], Promise<void>>();
   let shown: RemoteItem | undefined;
   let observed: RemoteRegistryView | undefined;
@@ -96,10 +92,10 @@ export async function remoteApp(
   let summarySession: Session | undefined;
   let summaryGeneration = 0;
   let observeSession: ((session: Session) => void) | undefined;
-  const tabs = REMOTE_ITEMS.filter((item) => !['remotes', 'create', 'join'].includes(item.id));
+  const sections = REMOTE_ITEMS.filter((item) => !['remotes', 'create', 'join'].includes(item.id));
   const frame = document.createElement('div');
   frame.id = 'remote-context';
-  frame.className = `tmt-page remote-context ${c.tabs}`;
+  frame.className = `tmt-page remote-context`;
   frame.dataset.shellContentColumn = 'padded';
   const overviewHead = document.createElement('div');
   overviewHead.id = 'remote-overview-head';
@@ -112,17 +108,15 @@ export async function remoteApp(
   overviewSubtitle.id = 'remote-overview-subtitle';
   overviewSubtitle.className = 'tmt-ui-page-subtitle';
   overviewHead.append(overviewTitle, overviewSubtitle);
+  const contextIdentity = document.createElement('p');
+  contextIdentity.id = 'remote-section-identity';
+  contextIdentity.className = 'tmt-ui-page-subtitle';
   const needsYou = document.createElement('p');
   needsYou.id = 'remote-needs-you';
   needsYou.hidden = true;
   let reportedNeeds: number | undefined;
   const designation = document.createElement('p');
   designation.id = 'remote-designation';
-  const strip = document.createElement('div');
-  strip.className = c.tabList;
-  strip.setAttribute('role', 'tablist');
-  strip.setAttribute('aria-label', 'This Remote');
-  const buttons = new Map<string, HTMLButtonElement>();
   const panels = new Map<string, HTMLElement>();
   const globalPanel = document.createElement('div');
   const subheaders = new Map<RemoteItem['id'], HTMLElement>();
@@ -153,45 +147,11 @@ export async function remoteApp(
     );
   }
   document.getElementById('firestore-title')?.classList.add('tmt-ui-visually-hidden');
-  for (const item of tabs) {
-    const button = document.createElement('button');
-    button.id = `remote-tab-${item.id}`;
-    button.className = c.tab;
-    button.type = 'button';
-    button.setAttribute('role', 'tab');
-    button.setAttribute('aria-controls', `remote-panel-${item.id}`);
-    button.addEventListener('click', () => shell.navigate(new URL(item.path, location.href).href), {
-      signal: shell.signal,
-    });
-    button.addEventListener(
-      'keydown',
-      (event) => {
-        const index = tabs.indexOf(item);
-        const next =
-          event.key === 'Home'
-            ? tabs[0]
-            : event.key === 'End'
-              ? tabs.at(-1)
-              : event.key === 'ArrowRight'
-                ? tabs[(index + 1) % tabs.length]
-                : event.key === 'ArrowLeft'
-                  ? tabs[(index + tabs.length - 1) % tabs.length]
-                  : undefined;
-        if (!next) return;
-        event.preventDefault();
-        shell.navigate(new URL(next.path, location.href).href);
-        // Navigation can be refused by a retained draft; never steal focus from that explanation.
-        if (remoteItem(location.pathname)?.id === next.id) buttons.get(next.id)?.focus();
-      },
-      { signal: shell.signal },
-    );
-    buttons.set(item.id, button);
-    strip.append(button);
-    const panel = document.createElement('div');
+  for (const item of sections) {
+    const panel = document.createElement('section');
     panel.id = `remote-panel-${item.id}`;
-    panel.className = `${c.tabPanel} remote-tab-content`;
-    panel.setAttribute('role', 'tabpanel');
-    panel.setAttribute('aria-labelledby', button.id);
+    panel.className = 'remote-tab-content';
+    panel.setAttribute('aria-label', item.title);
     panel.hidden = true;
     panels.set(item.id, panel);
   }
@@ -205,20 +165,9 @@ export async function remoteApp(
   const request = document.createElement('div');
   locked.append(lockTitle, lockReason, request);
   let requestText = '';
-  frame.append(overviewHead, designation, needsYou, strip);
+  frame.append(overviewHead, contextIdentity, designation, needsYou);
   main.prepend(frame, globalPanel, ...panels.values());
 
-  function keepTabVisible(): void {
-    const button = shown && buttons.get(shown.id);
-    if (!button || frame.hidden) return;
-    const delta = button.getBoundingClientRect().left - strip.getBoundingClientRect().left;
-    if (delta < 0) strip.scrollLeft += delta;
-    else if (delta + button.offsetWidth > strip.clientWidth)
-      strip.scrollLeft += delta + button.offsetWidth - strip.clientWidth;
-  }
-  const resize = new ResizeObserver(keepTabVisible);
-  resize.observe(strip);
-  shell.signal.addEventListener('abort', () => resize.disconnect(), { once: true });
   function layout(): void {
     if (!shown) return;
     main.dataset.remoteView = shown.id;
@@ -243,61 +192,16 @@ export async function remoteApp(
     frame.hidden = global;
     overviewHead.hidden = shown.id !== 'overview';
     overviewSubtitle.textContent = `${observed?.current.name ?? 'This machine'} · ${observed?.current.roleLabel ?? 'Role unknown'}`;
-    if (shown.id === 'overview') {
-      shell.setTitle('', [], shown.title);
-    } else {
-      shell.setTitle(
-        shown.title,
-        global
-          ? []
-          : [
-              `${observed?.current.name ?? 'This machine'} · ${observed?.current.roleLabel ?? 'Role unknown'}`,
-            ],
-      );
-    }
+    contextIdentity.hidden = global || shown.id === 'overview';
+    contextIdentity.textContent = overviewSubtitle.textContent;
+    shell.setTitle('', [], shown.title);
     designation.textContent =
       role === 'owner'
         ? 'This browser manages this Remote.'
         : role === 'user'
           ? 'Read-only in this browser. Ask the admin to make changes.'
           : 'Access is not confirmed. Check again before making changes.';
-    for (const item of tabs) {
-      const button = buttons.get(item.id)!;
-      const policy = remoteTabAccess(item, role);
-      const selected = item === shown;
-      button.setAttribute('aria-selected', String(selected));
-      button.tabIndex = selected ? 0 : -1;
-      const label = policy.locked ? `Locked · ${item.label}` : item.label;
-      if (button.dataset.tabLabel !== label) {
-        button.dataset.tabLabel = label;
-        button.replaceChildren();
-        if (policy.locked) button.append(createIcon('lock'));
-        const text = document.createElement('span');
-        text.className = c.tabLabel;
-        text.textContent = label;
-        button.append(text);
-      }
-      if (item.id === 'members') {
-        const previous = button.querySelector(`.${c.tabCount}`);
-        const total = memberSummary?.memberCount;
-        if (total == null) {
-          previous?.remove();
-          button.removeAttribute('aria-label');
-        } else {
-          const count = previous ?? document.createElement('span');
-          count.className = c.tabCount;
-          count.textContent = String(total);
-          count.setAttribute('aria-hidden', 'true');
-          if (!previous) button.append(count);
-          button.setAttribute(
-            'aria-label',
-            `${label} · ${total} ${total === 1 ? 'person' : 'people'}`,
-          );
-        }
-      }
-      panels.get(item.id)!.hidden = !selected;
-    }
-    keepTabVisible();
+    for (const [id, section] of panels) section.hidden = id !== shown.id;
     globalPanel.hidden = !global;
     const panel = global ? globalPanel : panels.get(shown.id)!;
     const header = subheaders.get(shown.id);

@@ -62,8 +62,8 @@ async function adopt(slot: ShellSlot, html: string): Promise<() => void> {
   const pageId = page.documentElement.dataset.tmtPage ?? '';
   document.documentElement.dataset.tmtPage = pageId;
   const pageTitle = page.title.replace(/ · TMT$/, '');
-  // Module top pages (Home, Digest) are already named by the pill and show no crumb (#7113).
-  setRouteTitle(slot, pageId === 'home' || pageId === 'digest' ? '' : pageTitle, [], pageTitle);
+  const hasPillIdentity = ['home', 'digest', 'tmt-settings'].includes(pageId);
+  setRouteTitle(slot, hasPillIdentity ? '' : pageTitle, [], pageTitle);
   return release;
 }
 
@@ -154,7 +154,7 @@ async function adoptRemote(
     ),
   );
   adoptBar(slot, bar);
-  setRouteTitle(slot, remoteItem(location.pathname)?.title ?? '', [], 'Remote');
+  setRouteTitle(slot, '', [], remoteItem(location.pathname)?.title ?? 'Remote');
   document.documentElement.dataset.tmtPage = 'landing';
   return () => {
     releaseLanding();

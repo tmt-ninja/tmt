@@ -10,6 +10,7 @@ import { getTheme, subscribeTheme } from './theme.js';
 import { getRouteApi, Link, useLocation, useRouter } from '@tanstack/react-router';
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { useOwnerActivity } from './use-owner-activity.js';
+import { HomePinnedPages } from './home-titles.js';
 import { AppHeader } from './app-header.js';
 import { useHomeSpace, useSpaceTitle } from './home-space.js';
 import { NewPageDialog } from './new-page-dialog.js';
@@ -324,7 +325,7 @@ export function WorkHome() {
   const space = workRoute.useLoaderData();
   const { transport } = rootRoute.useRouteContext();
   const router = useRouter();
-  const { pages } = useHomeSpace(space);
+  const { pages, hints: titleHints } = useHomeSpace(space);
   const now = space.readAt;
   // The view is the URL (#6612): each change is a history entry, so Back and Forward restore it.
   const search = workRoute.useSearch();
@@ -483,6 +484,13 @@ export function WorkHome() {
           />
         ) : (
           <>
+            {transport.management && (
+              <HomePinnedPages
+                pages={pages}
+                projects={scope === undefined ? [] : [scope]}
+                hints={titleHints}
+              />
+            )}
             {view === 'pages' && all.length > 0 && (
               <ul className="work-home-overview" aria-label={t.now}>
                 {(['working', 'needs-you', 'blocked'] as const).map((status) => (

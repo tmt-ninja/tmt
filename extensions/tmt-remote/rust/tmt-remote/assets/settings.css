@@ -213,15 +213,11 @@
   .remote-head-actions { align-self: flex-start; flex-wrap: wrap; }
 }
 
-/* Domain layout only; tab behavior and visual roles remain the shared static contract. */
+/* Remote context and section layout. */
 .remote-context { margin-bottom: var(--tmt-ui-space-m); }
 .remote-context > p { margin-bottom: var(--tmt-ui-space-m); }
 [data-remote-view='overview'] .remote-context {
   padding-inline: 0;
-}
-[data-remote-view='overview'] .remote-context .tmt-ui-tab-list {
-  width: fit-content;
-  max-width: 100%;
 }
 .remote-head-actions a[data-variant='primary'] { text-decoration: none; }
 
@@ -263,7 +259,6 @@
 .join-guide .join-note { color: var(--tmt-ui-color-secondary); border-top: 1px solid var(--tmt-ui-surface-rule); padding-top: var(--tmt-ui-space-m); }
 
 /* Shared display rules must not reveal owner-only controls or inactive subheaders. */
-.remote-context [role='tab'][hidden],
 .tmt-ui-subheader[hidden],
 .tmt-ui-subheader-actions > [hidden] {
   display: none;

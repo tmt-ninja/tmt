@@ -165,7 +165,7 @@ view's `rail.paired` is true) at every width (#7026). It opens the menu (`nav.tm
 `data-nav-open` on the shell) over a page that never moves: from 901px a 288px float at the top
 left under a light scrim, through 900px the window less an 8px inset. Nothing is drawn beside the
 page at rest and nothing stores a menu state. The menu owns one scroll column: its head (mark,
-wordmark, Close menu) stays sticky, then Search, the rail, and the foot (TMT settings, the
+wordmark, Close menu) stays sticky, then any leading route group, Search, the rail, and the foot (TMT settings, the
 Light / Auto / Dark group and the pairing line, which links to Remote and adds Remote's live
 sessions once the root installs its controls). Opening focuses the current row; Escape, a pick, a
 press outside and focus moving on to a control outside close it, and focus returns to the pill.
@@ -213,6 +213,8 @@ An optional `leading` node replaces the glyph in its column; its `label` is incl
 accessible name. The shell clones the decorative node and leaves its meaning to the host.
 Module rows show nonzero attention as a dot with its count in the accessible name and tooltip.
 Optional `ShellMenuItem.icon` adds a decorative leading icon; rows without one retain their indent.
+A `locked` section has a muted label and trailing lock. Its link still opens the section’s
+read-only explanation, and `note` supplies the accessible description.
 A group may supply `fallbackIcon` for iconless rows; an explicit row icon wins. Colab uses
 `layout-dashboard` for its dashboard group, independently of the group label.
 Group headings use sentence case, label typography and `rail-group-height`.
@@ -256,6 +258,11 @@ shared `rail-sub-indent` (8px). A current child is the selected row while its pa
 expanded; a collapsed parent of the current child shows as the selected row instead
 (`visibleCurrent`). `emphasis: 'unread'` makes the label bold primary ink and adds
 "unread" to its accessible name. It is never a colour, and the `count` slot is unchanged.
+A route can place a `ShellMenuGroup` before shared navigation with `leading: true` on both widths,
+including when the module provides Home. Labels wrap in that group. Its current row uses
+`aria-current` and Home/End focus its first or last link. The mounted app's bar stays transparent
+as the route changes.
+
 In the module menu, ArrowUp/Down move between visible rows. ArrowRight opens a parent, or
 enters it when it is open; ArrowLeft closes an open parent or returns from a child to its
 parent. Enter follows a link or activates the focused disclosure. Menus without

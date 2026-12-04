@@ -58,21 +58,33 @@ async function open(page: Page, owner = true, routeBase = base, terminal = false
   await page.goto(`${routeBase}/`);
   await expect.poll(() => systemNames(page)).toContain('Acme');
 }
-/** The header crumb's DS menu: open it, choose a system by name, or read its names. */
-const systemMenu = (page: Page) => page.getByRole('button', { name: /^Design system/ });
+const systemMenu = (page: Page) => page.locator('.tmt-ui-shell-open:visible');
+const systemLinks = (page: Page) => page.locator('.tmt-ui-rail-leading').getByRole('link');
+async function openSystemMenu(page: Page) {
+  const trigger = systemMenu(page);
+  if ((await trigger.getAttribute('aria-expanded')) !== 'true') await trigger.click();
+}
 async function systemNames(page: Page): Promise<string[]> {
-  await systemMenu(page).click();
-  const names = await page.getByRole('menuitemradio').allTextContents();
+  await openSystemMenu(page);
+  const names = await systemLinks(page).allTextContents();
   await page.keyboard.press('Escape');
-  // A checked row draws its mark after the name.
-  return names.map((name) => name.replace(/✓$/, '').trim());
+  return names.map((name) => name.trim());
 }
 async function pickSystem(page: Page, name: string) {
-  await systemMenu(page).click();
-  await page.getByRole('menuitemradio', { name, exact: true }).click();
+  await openSystemMenu(page);
+  await page.locator('.tmt-ui-rail-leading').getByRole('link', { name, exact: true }).click();
+}
+async function newSystem(page: Page) {
+  await openSystemMenu(page);
+  await page
+    .locator('.tmt-ui-rail-leading')
+    .getByRole('button', { name: 'New design system', exact: true })
+    .click();
 }
 async function chromePaint(page: Page) {
-  // The bar's pill is the shell's own control there (#7026).
+  // Compare resting paint. Closing the pill can leave the pointer over it, which paints hover.
+  const { width, height } = page.viewportSize()!;
+  await page.mouse.move(width - 1, height - 1);
   return page
     .locator('.tmt-ui-shell-open:visible')
     .first()
@@ -478,11 +490,15 @@ for (const width of [1440, 390])
       await page.emulateMedia({ colorScheme: theme });
       await open(page);
       await expect(page.locator('.tmt-ui-rail [aria-current="page"]')).toHaveCount(1);
-      await expect(page.locator('.tmt-ui-rail [aria-current="page"]')).toHaveText('Design');
+      await expect(page.locator('.tmt-ui-rail [aria-current="page"]')).toHaveText('tmt GUI');
       await expect(page.locator('.colab-route .tmt-ui-rail-sub')).toHaveCount(0);
+      await openSystemMenu(page);
       await expect(
-        page.getByRole('button', { name: 'New design system', exact: true }),
+        page
+          .locator('.tmt-ui-rail-leading')
+          .getByRole('button', { name: 'New design system', exact: true }),
       ).toBeVisible();
+      await page.keyboard.press('Escape');
       await openGuiButton(page);
       await capture(page, `design-gui-button-${width}-${theme}.png`);
       await expectGuiBrand(page);
@@ -496,7 +512,7 @@ for (const width of [1440, 390])
       await expect(page.locator('.docs-main h1')).toContainText('Roles');
       await expect(page.locator('tmt-tui-frame').first()).toContainText('worker');
       await capture(page, `design-tui-roles-${width}-${theme}.png`);
-      await page.getByRole('button', { name: 'New design system', exact: true }).click();
+      await newSystem(page);
       const dialog = page.getByRole('dialog', { name: 'New design system', exact: true });
       await expect(dialog).toBeVisible();
       await dialog.getByRole('textbox', { name: 'Name', exact: true }).fill('Brio');
@@ -515,14 +531,14 @@ for (const width of [1440, 390])
       await expect(designFrame(page).getByRole('link', { name: /brio-button/ })).toBeVisible();
       await expect(page.getByRole('button', { name: 'Chat', exact: true })).toBeVisible();
       await expect(page.getByRole('button', { name: /^Comments/ })).toBeVisible();
-      // The crumb shows the whole system name, not a clipped stub.
-      await expect(systemMenu(page)).toContainText('Brio');
-      expect(
-        await systemMenu(page).evaluate((node) => node.scrollWidth <= node.clientWidth + 1),
-      ).toBe(true);
+      await openSystemMenu(page);
+      const chosen = page.locator('.tmt-ui-rail-leading a[aria-current="page"]');
+      await expect(chosen).toHaveText('Brio');
+      await expect(chosen).toHaveAccessibleName('Brio');
+      await page.keyboard.press('Escape');
       await capture(page, `design-user-home-${width}-${theme}.png`);
       await page.getByRole('button', { name: 'Publish 0.1.1', exact: true }).click();
-      await expect(page.locator('.tmt-ui-topbar-status [role="status"]')).toContainText(
+      await expect(page.locator('.design-document-header [role="status"]')).toContainText(
         'Published 0.1.1.',
       );
       await expect(page.getByRole('button', { name: 'Publish 0.1.2', exact: true })).toHaveCount(0);
@@ -677,9 +693,12 @@ for (const width of [1440, 390])
       await page.locator('.tmt-ui-rail').getByRole('link', { name: 'Colab', exact: true }).click();
       await expect(page.locator('.design-workspace')).toHaveCount(0);
       await expect(page).toHaveURL(/\/colab\/$/);
-      await expect(
-        page.getByRole('tablist', { name: 'Work' }).getByRole('tab', { name: 'List', exact: true }),
-      ).toHaveAttribute('aria-selected', 'true');
+      await railMenu(page);
+      await expect(page.locator('.tmt-ui-rail-leading a[data-id="all"]')).toHaveAttribute(
+        'aria-current',
+        'page',
+      );
+      await page.keyboard.press('Escape');
       expect(
         await chromePaint(page),
         'scoped docs CSS leaves Colab common controls unchanged',
@@ -708,7 +727,12 @@ test('read-only Design viewers can select a tree but cannot create or publish', 
   page,
 }) => {
   await open(page, false);
-  await expect(page.getByRole('button', { name: 'New design system', exact: true })).toHaveCount(0);
+  await openSystemMenu(page);
+  await expect(
+    page
+      .locator('.tmt-ui-rail-leading')
+      .getByRole('button', { name: 'New design system', exact: true }),
+  ).toHaveCount(0);
   await pickSystem(page, 'Acme');
   await expect(designFrame(page).getByRole('heading', { name: 'Acme', exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: /^Publish / })).toHaveCount(0);
@@ -729,7 +753,7 @@ test('a refused Publish remains visible, keeps the version and supports an expli
   await page.getByRole('button', { name: 'Publish 0.1.1', exact: true }).click();
   await expect(page.getByRole('alert')).toContainText('Fixture upload refused');
   await expect(page.getByRole('button', { name: 'Publish 0.1.1', exact: true })).toBeDisabled();
-  await expect(page.locator('.tmt-ui-topbar-status [role="status"]')).toHaveCount(0);
+  await expect(page.locator('.design-document-header [role="status"]')).toHaveCount(0);
   await page.evaluate(
     () =>
       ((
@@ -739,7 +763,7 @@ test('a refused Publish remains visible, keeps the version and supports an expli
   await page.getByRole('button', { name: 'Reload design systems', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Publish 0.1.1', exact: true })).toBeEnabled();
   await page.getByRole('button', { name: 'Publish 0.1.1', exact: true }).click();
-  await expect(page.locator('.tmt-ui-topbar-status [role="status"]')).toContainText(
+  await expect(page.locator('.design-document-header [role="status"]')).toContainText(
     'Published 0.1.1.',
   );
   await expect(page.getByRole('button', { name: 'Publish 0.1.2', exact: true })).toHaveCount(0);
@@ -754,31 +778,16 @@ test('the Published notice sits in the header over the content, then goes away (
   await page.getByRole('button', { name: 'Publish 0.1.1', exact: true }).click();
   const notice = page.getByRole('status').filter({ hasText: 'Published 0.1.1.' });
   await expect(notice).toBeVisible();
-  // It is the header's own status line, in the bar and not a paragraph above the page tree.
-  await expect(page.locator('.tmt-ui-topbar-status').getByRole('status')).toHaveText(
+  await expect(page.locator('.design-document-header').getByRole('status')).toHaveText(
     'Published 0.1.1.',
   );
-  // Design's one heading is the bar's left-group title, as in every module (#5629).
+  await expect(page.locator('.tmt-ui-topbar').getByRole('status')).toHaveCount(0);
   await expect(page.locator('h1')).toHaveCount(1);
-  await expect(page.locator('.tmt-ui-topbar-navigation h1.design-header-title')).toHaveCount(1);
-  const geometry = await page.evaluate(() => {
-    const box = (selector: string) => document.querySelector(selector)!.getBoundingClientRect();
-    const status = [...document.querySelectorAll('[role="status"]')].find((node) =>
-      node.textContent?.includes('Published 0.1.1.'),
-    )!;
-    const note = status.getBoundingClientRect();
-    return {
-      note: { left: note.left, right: note.right, top: note.top, bottom: note.bottom },
-      bar: box('.tmt-ui-topbar'),
-      title: box('.design-header-title'),
-      viewport: innerWidth,
-    };
-  });
-  // Inside the bar's height, clear of the window edge and past the title it follows.
-  expect(geometry.note.top).toBeGreaterThanOrEqual(geometry.bar.top - 1);
-  expect(geometry.note.bottom).toBeLessThanOrEqual(geometry.bar.bottom + 1);
-  expect(geometry.note.left).toBeGreaterThanOrEqual(geometry.title.right);
-  expect(geometry.note.right).toBeLessThanOrEqual(geometry.viewport - 16);
+  await expect(page.locator('.tmt-ui-topbar-navigation h1')).toHaveAccessibleName('Design');
+  const bar = (await page.locator('.tmt-ui-topbar').boundingBox())!;
+  const note = (await notice.boundingBox())!;
+  expect(note.y).toBeGreaterThanOrEqual(bar.y + bar.height);
+  expect(note.x + note.width).toBeLessThanOrEqual((page.viewportSize()?.width ?? 1440) - 16);
   // Like the page's other status lines it goes after a while; an unchanged draft stays published.
   await expect(notice).toHaveCount(0, { timeout: 12_000 });
   await expect(page.getByRole('button', { name: 'Publish 0.1.2', exact: true })).toHaveCount(0);
@@ -895,24 +904,23 @@ test('standalone Design keeps its docs, system cards and editing links on their 
   );
 });
 
-test('the header crumb opens the DS menu from the keyboard and closes on Escape', async ({
+test('the pill opens the design-system group from the keyboard and closes on Escape', async ({
   page,
 }) => {
   await open(page);
-  await expect(page.locator('.design-header-title select')).toHaveCount(0);
+  await expect(
+    page.locator('.tmt-ui-topbar').getByRole('button', { name: /^Design system/ }),
+  ).toHaveCount(0);
   const trigger = systemMenu(page);
   await trigger.focus();
-  await page.keyboard.press('Enter');
-  const items = page.getByRole('menuitemradio');
-  await expect(items.first()).toBeVisible();
-  await expect(page.getByRole('menuitemradio', { name: 'tmt GUI', exact: true })).toHaveAttribute(
-    'aria-checked',
-    'true',
-  );
+  await trigger.press('Enter');
+  const current = systemLinks(page).filter({ hasText: 'tmt GUI' });
+  await expect(current).toHaveAttribute('aria-current', 'page');
+  await expect(current).toBeFocused();
   await page.keyboard.press('ArrowDown');
-  await expect(page.locator(':focus')).toHaveAttribute('role', 'menuitemradio');
+  await expect(systemLinks(page).filter({ hasText: 'tmt TUI' })).toBeFocused();
   await page.keyboard.press('Escape');
-  await expect(items).toHaveCount(0);
+  await expect(systemLinks(page).first()).toBeHidden();
   await expect(trigger).toBeFocused();
 });
 
@@ -1109,7 +1117,7 @@ for (const stage of ['progress', 'stalled'] as const) {
       window.setTimeout = ((callback: TimerHandler, delay?: number, ...args: unknown[]) =>
         original(callback, delay === 60_000 ? 1_000 : delay, ...args)) as typeof window.setTimeout;
     });
-    await page.getByRole('button', { name: 'New design system', exact: true }).click();
+    await newSystem(page);
     const dialog = page.getByRole('dialog', { name: 'New design system', exact: true });
     await dialog.getByRole('textbox', { name: 'Name', exact: true }).fill('Brio');
     await dialog.getByRole('textbox', { name: 'Tag prefix', exact: true }).fill('brio');
@@ -1136,7 +1144,7 @@ for (const stage of ['progress', 'stalled'] as const) {
       );
     await dialog.getByRole('button', { name: 'Close', exact: true }).click();
     await expect(dialog).toHaveCount(0);
-    await page.getByRole('button', { name: 'New design system', exact: true }).click();
+    await newSystem(page);
     await expect(dialog.getByRole('button', { name: 'Creating…', exact: true })).toBeDisabled();
     await expect(dialog.getByRole('textbox', { name: 'Name', exact: true })).toHaveValue('Brio');
     await dialog.getByRole('button', { name: 'Close', exact: true }).click();
@@ -1166,7 +1174,7 @@ test('a refused create offers retry; an unknown outcome offers a status check', 
   await page.evaluate(() => {
     (window as any).designFixture.controls.refuseCreate = true;
   });
-  await page.getByRole('button', { name: 'New design system', exact: true }).click();
+  await newSystem(page);
   let dialog = page.getByRole('dialog', { name: 'New design system', exact: true });
   await dialog.getByRole('button', { name: 'Create', exact: true }).click();
   await expect(dialog.getByRole('alert')).toHaveText('Fixture creation refused');
@@ -1176,7 +1184,7 @@ test('a refused create offers retry; an unknown outcome offers a status check', 
   await page.evaluate(() => {
     (window as any).designFixture.controls.unknownCreate = true;
   });
-  await page.getByRole('button', { name: 'New design system', exact: true }).click();
+  await newSystem(page);
   dialog = page.getByRole('dialog', { name: 'New design system', exact: true });
   await dialog.getByRole('button', { name: 'Create', exact: true }).click();
   await expect(dialog.getByRole('alert')).toHaveText(
@@ -1187,7 +1195,7 @@ test('a refused create offers retry; an unknown outcome offers a status check', 
   await expect(dialog.getByRole('button', { name: 'Close', exact: true })).toBeEnabled();
   const beforeResume = await page.evaluate(() => (window as any).designFixture.pages.size);
   await dialog.getByRole('button', { name: 'Close', exact: true }).click();
-  await page.getByRole('button', { name: 'New design system', exact: true }).click();
+  await newSystem(page);
   dialog = page.getByRole('dialog', { name: 'New design system', exact: true });
   await dialog.getByRole('button', { name: 'Resume', exact: true }).click();
   await expect(dialog.getByRole('alert')).toHaveText(
@@ -1206,7 +1214,7 @@ for (const width of [1440, 390]) {
       await page.evaluate(() => {
         (window as any).designFixture.controls.unknownCreate = true;
       });
-      await page.getByRole('button', { name: 'New design system', exact: true }).click();
+      await newSystem(page);
       const dialog = page.getByRole('dialog', { name: 'New design system', exact: true });
       await dialog.getByRole('button', { name: 'Create', exact: true }).click();
       await expect(dialog.getByRole('button', { name: 'Resume', exact: true })).toBeEnabled();
@@ -1228,7 +1236,7 @@ for (const width of [1440, 390]) {
               ...args,
             )) as typeof window.setTimeout;
         });
-        await page.getByRole('button', { name: 'New design system', exact: true }).click();
+        await newSystem(page);
         const dialog = page.getByRole('dialog', { name: 'New design system', exact: true });
         await dialog.getByRole('button', { name: 'Create', exact: true }).click();
         await expect(dialog.getByRole('status')).toHaveText(

@@ -1,5 +1,5 @@
-import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { Plus } from 'lucide-react';
+import { lazy, Suspense, useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import type { ShellMenu } from '@tmt/browser-ui/shell';
 import { BrowserAction, BrowserMenu } from '@tmt/browser-ui/react';
 import type { PageTransport } from './transport.js';
 import {
@@ -129,12 +129,18 @@ export function DesignLibrary({
   path,
   anchor,
   navigate,
+  shell,
 }: {
   transport: PageTransport;
   path: string;
   /** The open page's anchor, if the link named one. */
   anchor?: string;
   navigate(href: string): void;
+  shell(
+    menu: ShellMenu,
+    content: ReactNode,
+    select: (id: string, href: string) => boolean,
+  ): ReactNode;
 }) {
   const base = designBase();
   const [systems, setSystems] = useState<DesignSystemEntry[]>();
@@ -149,21 +155,6 @@ export function DesignLibrary({
   // The release the header shows for each system in place of its draft (#5967).
   const [shown, setShown] = useState<Readonly<Record<string, string>>>({});
   const workspace = useRef<HTMLElement>(null);
-  useLayoutEffect(() => {
-    const section = workspace.current;
-    const bar = section?.closest('.tmt-ui-shell')?.querySelector('.tmt-ui-shell-bar');
-    if (!section || !bar) return;
-    // The phone header wraps its actions. The content owns scrolling below its actual height.
-    const resize = () =>
-      section.style.setProperty(
-        '--design-header-height',
-        `${bar.getBoundingClientRect().height}px`,
-      );
-    resize();
-    const observer = new ResizeObserver(resize);
-    observer.observe(bar);
-    return () => observer.disconnect();
-  }, []);
   const read = useRef<AbortController | null>(null);
   const refresh = useCallback(async () => {
     read.current?.abort();
@@ -314,108 +305,108 @@ export function DesignLibrary({
     setNavOpen(false);
     open(href);
   };
-  return (
-    <>
-      <DesignHeader
-        system={current}
-        systems={[
-          { id: 'gui', name: 'tmt GUI' },
-          { id: 'tui', name: 'tmt TUI' },
+  const systemsMenu: ShellMenu = {
+    title: 'Design',
+    groups: [
+      {
+        leading: true,
+        label: 'Design system',
+        items: [
+          { id: 'gui', label: 'tmt GUI', href: `${base}/ds/gui` },
+          { id: 'tui', label: 'tmt TUI', href: `${base}/ds/tui` },
           ...(userPath && !selected
             ? [
                 {
                   id: 'unknown',
-                  name: loading ? 'Loading design system…' : 'Unknown design system',
+                  label: loading ? 'Loading design system…' : 'Unknown design system',
+                  href: path,
+                  disabled: true,
                 },
               ]
             : []),
-          ...(systems ?? []).map((entry) => ({ id: `user:${entry.id}`, name: entry.name })),
-        ]}
-        onSelect={(id) =>
-          go(
-            id.startsWith('user:')
-              ? `${base}/systems/${encodeURIComponent(id.slice(5))}`
-              : `${base}/ds/${id}`,
-          )
-        }
-        status={
-          notice && notice.system === selected?.id ? (
-            <span className="design-notice" role="status">
-              {notice.text}
-            </span>
-          ) : undefined
-        }
-        actions={
-          <>
-            {selected && !selected.builtIn && (
-              <BrowserMenu
-                label="Shown version"
-                valueLabel={shownVersion ? `Release ${shownVersion}` : 'Draft'}
-                items={[
-                  {
-                    key: '',
-                    label: 'Draft',
-                    role: 'menuitemradio' as const,
-                    checked: !shownVersion,
-                  },
-                  ...[...selected.config.releases].reverse().map((release) => ({
-                    key: release.version,
-                    label: `Release ${release.version}`,
-                    role: 'menuitemradio' as const,
-                    checked: release.version === shownVersion,
-                  })),
-                ]}
-                onSelect={(version) => {
-                  const { [selected.id]: _left, ...rest } = shown;
-                  setShown(version ? { ...rest, [selected.id]: version } : rest);
-                }}
-              />
-            )}
-            {page && !selected?.builtIn && (
-              <a
-                className={browserUiClasses.action}
-                data-variant="text"
-                href={new URL(`/colab/pages/${encodeURIComponent(page.id)}`, location.href).href}
-              >
-                Open in Colab
-              </a>
-            )}
-            {transport.management ? (
-              <>
-                <span className="design-new-system">
-                  <BrowserAction
-                    type="button"
-                    variant="secondary"
-                    label="New design system"
-                    leadingIcon={<Plus aria-hidden="true" />}
-                    disabled={publishing || loading}
-                    onActivate={() => {
-                      setNotice(undefined);
-                      setCreating(true);
-                    }}
-                  />
-                </span>
-                {selected && !selected.builtIn && !unchanged && (
-                  <BrowserAction
-                    type="button"
-                    variant="primary"
-                    label={`Publish ${selected.next}`}
-                    disabled={publishing || loading || error !== undefined}
-                    busy={publishing}
-                    onActivate={() => void publish()}
-                  />
-                )}
-              </>
-            ) : undefined}
-          </>
-        }
-      />
+          ...(systems ?? []).map((entry) => ({
+            id: `user:${entry.id}`,
+            label: entry.name,
+            href: `${base}/systems/${encodeURIComponent(entry.id)}`,
+          })),
+        ].map((item) => ({ ...item, current: item.id === current })),
+        add: transport.management
+          ? {
+              label: 'New design system',
+              onActivate: () => {
+                setNotice(undefined);
+                setCreating(true);
+              },
+              disabledReason: publishing || loading ? 'Design systems are updating.' : undefined,
+            }
+          : undefined,
+      },
+    ],
+  };
+  const content = (
+    <>
       <section
         ref={workspace}
         className="design-workspace"
         data-shell-content-column
         aria-label="Design system library"
       >
+        <DesignHeader
+          status={
+            notice && notice.system === selected?.id ? (
+              <span className="design-notice" role="status">
+                {notice.text}
+              </span>
+            ) : undefined
+          }
+          actions={
+            <>
+              {selected && !selected.builtIn && (
+                <BrowserMenu
+                  label="Shown version"
+                  valueLabel={shownVersion ? `Release ${shownVersion}` : 'Draft'}
+                  items={[
+                    {
+                      key: '',
+                      label: 'Draft',
+                      role: 'menuitemradio' as const,
+                      checked: !shownVersion,
+                    },
+                    ...[...selected.config.releases].reverse().map((release) => ({
+                      key: release.version,
+                      label: `Release ${release.version}`,
+                      role: 'menuitemradio' as const,
+                      checked: release.version === shownVersion,
+                    })),
+                  ]}
+                  onSelect={(version) => {
+                    const { [selected.id]: _left, ...rest } = shown;
+                    setShown(version ? { ...rest, [selected.id]: version } : rest);
+                  }}
+                />
+              )}
+              {page && !selected?.builtIn && (
+                <a
+                  className={browserUiClasses.action}
+                  data-variant="text"
+                  href={new URL(`/colab/pages/${encodeURIComponent(page.id)}`, location.href).href}
+                >
+                  Open in Colab
+                </a>
+              )}
+              {transport.management && selected && !selected.builtIn && !unchanged && (
+                <BrowserAction
+                  type="button"
+                  variant="primary"
+                  label={`Publish ${selected.next}`}
+                  disabled={publishing || loading || error !== undefined}
+                  busy={publishing}
+                  onActivate={() => void publish()}
+                />
+              )}
+            </>
+          }
+        />
         {error && (
           <p className="design-feedback" role="alert">
             {error}{' '}
@@ -522,4 +513,9 @@ export function DesignLibrary({
       )}
     </>
   );
+  return shell(systemsMenu, content, (id, href) => {
+    if (!systemsMenu.groups[0]?.items.some((item) => item.id === id)) return false;
+    if (id !== current) go(href);
+    return true;
+  });
 }

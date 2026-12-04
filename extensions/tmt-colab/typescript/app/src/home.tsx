@@ -82,7 +82,7 @@ import {
   type Condition,
   type SearchEdit,
 } from './page-list-search.js';
-import { HomeTitleLink } from './home-titles.js';
+import { HomePinnedPages, HomeTitleLink } from './home-titles.js';
 import { PAGE_LIMIT } from './page-projects.js';
 import {
   Button,
@@ -96,7 +96,6 @@ import {
 import {
   PageListTable,
   PageListControls,
-  PageListPins,
   PageListTabs,
   PageListBulkActions,
   PageListRowMenu,
@@ -1235,17 +1234,7 @@ export function Home({ routeId }: { routeId: '/' | '/work/list' }) {
       data-compact={compact ? '' : undefined}
       ref={section}
     >
-      <AppHeader
-        workView="list"
-        remote={{ deviceName: transport.backendName }}
-        headingSuffix={
-          listScope && (
-            <span className="colab-work-list-scope" title={listScope}>
-              {listScope}
-            </span>
-          )
-        }
-      />
+      <AppHeader workView="list" remote={{ deviceName: transport.backendName }} />
       <header className="colab-catalog-head">
         <h2 className="colab-catalog-title">{listScope ?? t.allPages}</h2>
         <UiTheme theme={theme}>{listActions}</UiTheme>
@@ -1301,26 +1290,11 @@ export function Home({ routeId }: { routeId: '/' | '/work/list' }) {
           onSaved={savedShortcut}
         />
       )}
-      <UiTheme theme={theme}>
-        <PageListPins
-          label={t.pinnedPages}
-          pages={(port && !archived
-            ? inProjects(
-                homePages.filter((page) => page.pinned && !page.archived),
-                filter.projects,
-              )
-            : []
-          ).map((page) => {
-            const stage = pageStage(page);
-            return {
-              id: page.id,
-              title: <HomeTitleLink page={page} hints={titleHints} />,
-              projects: page.projects ?? [],
-              stage: page.archived ? text.archived : stage ? t.stageNames[stage] : undefined,
-            };
-          })}
-        />
-      </UiTheme>
+      {port && !archived && (
+        <UiTheme theme={theme}>
+          <HomePinnedPages pages={homePages} projects={filter.projects} hints={titleHints} />
+        </UiTheme>
+      )}
       <NewPageDialog
         open={newPage}
         onClose={() => setNewPage(false)}

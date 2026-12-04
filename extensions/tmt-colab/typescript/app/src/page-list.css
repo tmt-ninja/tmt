@@ -1,7 +1,6 @@
 /* Work, All pages and Templates share the same content column. */
 .home[data-page-list],
-.colab-catalog-column,
-.colab-work-tabs > .tmt-ui-tabs > .tmt-ui-tabs-header {
+.colab-catalog-column {
   --colab-catalog-gutter: var(--tmt-ui-ref-space-5);
   box-sizing: border-box;
   inline-size: 100%;
@@ -11,8 +10,7 @@
 }
 @media (max-width: 760px) {
   .home[data-page-list],
-  .colab-catalog-column,
-  .colab-work-tabs > .tmt-ui-tabs > .tmt-ui-tabs-header {
+  .colab-catalog-column {
     --colab-catalog-gutter: var(--tmt-ui-ref-space-4);
   }
 }

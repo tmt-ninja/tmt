@@ -452,7 +452,7 @@ export function remoteRegistryPage(
             : entry.url;
         open.title = !entry.thisMachine ? blocked() : '';
       }
-      menu(projection);
+      menu(projection, visibleSummary?.memberCount ?? undefined);
       return;
     }
     rowMenus.forEach((item) => item.dispose());
@@ -563,7 +563,7 @@ export function remoteRegistryPage(
         return row;
       }),
     );
-    menu(projection);
+    menu(projection, visibleSummary?.memberCount ?? undefined);
   };
   const render = async (): Promise<void> => {
     try {

@@ -48,7 +48,7 @@ const search = (page: Page) => app(page).getByRole('combobox', { name: 'Search p
 const requests = (page: Page) => page.evaluate(() => window.__projectRequests);
 /** The shell's module menu: All pages, Shortcuts, then Colab settings, nested under Colab in the
  * rail (and in the phone drawer). */
-const moduleMenu = (page: Page) => app(page).locator('.tmt-ui-rail-sub:visible');
+const moduleMenu = (page: Page) => app(page).locator('nav.tmt-ui-rail:visible');
 /** A project picked from Filter is a token in the search field, the same one typing makes. */
 const scopeTrigger = (page: Page, value = 'All pages') =>
   value === 'All pages'
@@ -1087,19 +1087,20 @@ test('the module menu is the fixed list: All pages and Templates, Shortcuts with
   await mount(page);
   // A wide screen's module rows are in the menu floated from the pill (#6997).
   const menu = await openModuleNavigation(page);
-  // Active pages shown: 4, two of which wait on the viewer.
-  await expect(menu.locator('a[data-id="all"]')).toHaveText(/All pages\s*4/);
-  await expect(menu.locator('.tmt-ui-rail-sub-group')).toHaveText(['ShortcutsManage']);
+  const all = menu.locator('a[data-id="all"]');
+  await expect(all.locator('.tmt-ui-module-menu-label')).toHaveText('All pages');
+  await expect(all.locator('.tmt-ui-shell-count')).toHaveText('4');
+  await expect(menu.locator('.tmt-ui-rail-sub-group')).toHaveText(['Colab', 'ShortcutsManage']);
   await expect(menu.getByRole('button', { name: 'Manage', exact: true })).toBeVisible();
   await expect(menu.getByRole('button', { name: 'New shortcut' })).toHaveCount(0);
   expect(
     await menu
-      .locator('a[data-id]')
+      .locator('.tmt-ui-rail-sub a[data-id]')
       .evaluateAll((nodes) => nodes.map((node) => (node as HTMLElement).dataset.id)),
-  ).toEqual(['all', 'templates', 'colab-settings']);
+  ).toEqual(['work-home', 'all', 'templates', 'colab-settings']);
   // Templates is a fixed Colab row with All pages, above the Shortcuts heading, never in its group.
   const templatesRow = (await menu.locator('a[data-id="templates"]').boundingBox())!;
-  const shortcutsHeading = (await menu.locator('.tmt-ui-rail-sub-group').first().boundingBox())!;
+  const shortcutsHeading = (await menu.getByText('Shortcuts', { exact: true }).boundingBox())!;
   expect(templatesRow.y + templatesRow.height).toBeLessThanOrEqual(shortcutsHeading.y);
   await expect(
     menu.getByRole('list', { name: 'Shortcuts' }).locator('a[data-id="templates"]'),
@@ -1126,14 +1127,15 @@ test('the module menu is the fixed list: All pages and Templates, Shortcuts with
   await mount(page, 'shells');
   await openModuleNavigation(page);
   await expect(menu.locator('.tmt-ui-rail-sub-group')).toHaveText([
+    'Colab',
     'ShortcutsManage',
     'Dashboards',
   ]);
   expect(
     await menu
-      .locator('a[data-id]')
+      .locator('.tmt-ui-rail-sub a[data-id]')
       .evaluateAll((nodes) => nodes.map((node) => (node as HTMLElement).dataset.id!.split(':')[0])),
-  ).toEqual(['all', 'templates', 'shell', 'colab-settings']);
+  ).toEqual(['work-home', 'all', 'templates', 'shell', 'colab-settings']);
   const shell = menu.locator('a[data-id^="shell:"]');
   await expect(shell).toHaveText('Reading shell');
   const dashboardIcon = shell.locator(':scope > svg.tmt-ui-shell-icon');
@@ -1210,7 +1212,8 @@ for (const theme of ['light', 'dark'] as const) {
     }, theme);
     await openModuleNavigation(page);
     const row = moduleMenu(page).locator('a[data-id="all"]');
-    await expect(row).toHaveText(/All pages\s*4/);
+    await expect(row.locator('.tmt-ui-module-menu-label')).toHaveText('All pages');
+    await expect(row.locator('.tmt-ui-shell-count')).toHaveText('4');
     // At rest: open settings so All pages is not the selected row.
     await moduleMenu(page).locator('a[data-id="colab-settings"]').click();
     // The pick closed the floated menu (#6997); open it again, the pointer resting off the rows at
@@ -2149,9 +2152,7 @@ for (const width of [1440, 390, 320])
         await entry.click();
         // Work List is a top view: no top-bar crumb (#7113); the catalogue heading names the scope.
         await expect(app(page).locator('.tmt-ui-topbar-title-current')).toHaveCount(0);
-        const scope = app(page).locator('.colab-work-list-scope');
-        await expect(scope).toHaveText(name);
-        await expect(scope).toHaveAttribute('title', name);
+        await expect(app(page).locator('.tmt-ui-topbar-title')).not.toContainText(name);
         await expect(app(page).locator('.colab-catalog-title')).toHaveText(name);
         const create = app(page)
           .locator('.page-list-create')
