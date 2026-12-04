@@ -7,9 +7,11 @@ import (
 	"os"
 	"reflect"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/channel"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/digest"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/drivers/codex"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/invoke"
@@ -183,10 +185,27 @@ func (app application) withCodexDigestLaunch(ctx context.Context, root home.Root
 			Owner: core.ProcessIncarnation{PID: scope.OwnerPID, StartIdentity: scope.OwnerStart},
 		}
 	}
-	return app.withCodexHookEvidence(ctx, root, coordinates, codex.LifecycleHook{Session: session}, false, runner,
-		func(store ports.Store, evidence codexHookEvidence) error {
-			return applyCodexDigestEvidence(ctx, store, evidence, session, scope, apply)
-		})
+	if shared, present := channel.ReadCodexHookScope(app.caller.lookup); present {
+		return app.withSharedCodexHook(ctx, root, shared, session, true, false, runner,
+			func(store ports.Store, evidence codexHookEvidence) error {
+				return applyCodexDigestEvidence(ctx, store, evidence, session, scope, apply)
+			})
+	}
+	claim, probe, failure, probed, observationErr := app.caller.observeCallerWithError(ctx, true)
+	if failure != nil {
+		return digestTmuxCallerRefusal(ctx, probed, observationErr)
+	}
+	store, closeStore, err := app.openCodexHookStore(ctx, root)
+	if err != nil || store == nil {
+		return err
+	}
+	defer closeStore()
+	evidence, err := prepareCodexHook(ctx, store, coordinates, claim, probe,
+		runtime.Observer{Process: runner}, os.Getpid(), codex.LifecycleHook{Session: session})
+	if err != nil || evidence == nil {
+		return err
+	}
+	return applyCodexDigestEvidence(ctx, store, *evidence, session, scope, apply)
 }
 
 // applyCodexDigestEvidence names only checks made after the host and provider

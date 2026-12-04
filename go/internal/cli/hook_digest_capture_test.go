@@ -1222,6 +1222,133 @@ func TestClaudeDigestCallerStorageRefusals(t *testing.T) {
 	}
 }
 
+func TestEmbeddedCodexDigestPreservesCallerSnapshotRefusals(t *testing.T) {
+	server := core.ServerEvidence{Host: "tmux", Socket: "/tmp/private-test", ID: "fixture", PID: 42, StartTime: "1700000000"}
+	ref := ports.PaneRef{Server: server.Socket, PaneID: "%9"}
+	failure := errors.New("private endpoint probe failure")
+	for _, tc := range []struct {
+		name                                         string
+		probeErr                                     error
+		retry, expire, commandExit, malformed, drift bool
+		pinned, unobserved, rechecking               bool
+		wantProbes, wantReads                        int
+		refusal                                      hookDigestRefusal
+	}{
+		{name: "explicit failure", probeErr: failure, wantProbes: 1, refusal: "launch:caller_probe", rechecking: true},
+		{name: "deadline wins over explicit failure", probeErr: failure, expire: true, wantProbes: 1, refusal: "launch:deadline"},
+		{name: "command error recovers with one storage read", commandExit: true, retry: true, wantProbes: 2, wantReads: 1},
+		{name: "missing pane recovers with one storage read", retry: true, wantProbes: 2, wantReads: 1},
+		{name: "missing pane exhausts retry budget", retry: true, expire: true, wantProbes: 2, refusal: "launch:deadline"},
+		{name: "pinned caller pane has different PID", pinned: true, wantProbes: 1, refusal: "launch:caller:pane"},
+		{name: "selected caller unobserved", unobserved: true, refusal: "launch:caller"},
+		{name: "malformed selector stays quiet", malformed: true},
+		{name: "unproved server drift stays quiet", drift: true, wantProbes: 1},
+		{name: "exact snapshot reaches one storage read", wantProbes: 1, wantReads: 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			deadline := time.Now().Add(time.Minute)
+			ctx := &agyDigestProbeDeadline{Context: t.Context(), deadline: deadline}
+			env := map[string]string{"TMUX": server.Socket + ",42,0", "TMUX_PANE": ref.PaneID}
+			if tc.malformed {
+				env["TMUX_PANE"] = "bad-pane"
+			}
+			if tc.pinned || tc.unobserved {
+				delete(env, "TMUX_PANE")
+			}
+			resolutions, discoveries, probes := 0, 0, 0
+			store := &claudeRememberedFixture{t: t}
+			app := application{store: store, caller: callerSelector{
+				lookup: func(key string) (string, bool) {
+					if key == "TMUX" {
+						resolutions++
+					}
+					value, ok := env[key]
+					return value, ok
+				},
+				discover: func(_ context.Context, socket string, pid uint64, pane string, _ int) (tmux.PaneSnapshot, error) {
+					discoveries++
+					if (!tc.pinned && !tc.unobserved) || socket != ref.Server || pid != server.PID || pane != "" {
+						t.Fatalf("unexpected caller discovery: %s/%d/%q", socket, pid, pane)
+					}
+					if tc.unobserved {
+						return tmux.PaneSnapshot{}, tmux.ErrCallerUnobserved
+					}
+					return tmux.PaneSnapshot{Pane: ref, Server: server, Process: core.ProcessIncarnation{PID: 43, StartIdentity: hookStart}}, nil
+				},
+				probe: func(probeCtx context.Context, pane ports.PaneRef) (core.EndpointProbe, error) {
+					probes++
+					gotDeadline, bounded := probeCtx.Deadline()
+					if pane != ref || !bounded || !gotDeadline.Equal(deadline) || probes > tc.wantProbes {
+						t.Fatalf("unexpected probe %d for %+v with deadline %v", probes, pane, gotDeadline)
+					}
+					if tc.expire && probes == tc.wantProbes {
+						ctx.deadline = time.Now().Add(-time.Second)
+					}
+					if tc.retry && probes == 1 && tc.commandExit {
+						client := tmux.Client{Path: "/fixture/tmux", Process: digestWorkerRun(func(context.Context, ports.ProcessSpec) (ports.Bounded, error) {
+							return ports.Bounded{ExitCode: 1}, nil
+						})}
+						_, err := client.ProbeBinding(probeCtx, ref)
+						if !tmux.IsCommandFailure(err) {
+							t.Fatalf("expected tmux command failure, got %v", err)
+						}
+						return core.EndpointProbe{}, err
+					}
+					probe := core.EndpointProbe{State: core.EndpointProbeLive, Server: server}
+					if tc.drift {
+						probe.Server.PID++
+					}
+					if !tc.retry || probes > 1 && !tc.expire {
+						probe.Panes = []core.PaneObservation{{ID: ref.PaneID, PID: 44, Incarnation: new(hookStart)}}
+					}
+					return probe, tc.probeErr
+				},
+			}}
+			runner := digestWorkerRun(func(_ context.Context, spec ports.ProcessSpec) (ports.Bounded, error) {
+				t.Fatalf("unexpected process probe: %v", spec.Args)
+				return ports.Bounded{}, nil
+			})
+			prove := func(ctx context.Context) error {
+				return app.withCodexDigestLaunch(ctx, home.Root{}, "session", nil, runner,
+					func(core.HookCaptureLaunch, codexHookEvidence) error {
+						t.Fatal("unproved snapshot reached Digest apply")
+						return nil
+					})
+			}
+			var err error
+			if tc.rechecking {
+				batch := core.DigestChecklist{ID: "batch", IdentityID: "worker", AttemptToken: "attempt", State: core.DigestStateClaimed}
+				claims := &claudeDigestFixture{}
+				_, publishErr := publishStopDigest(ctx, claims, digest.ClaimedChecklist{Batch: batch, Text: "held"},
+					func(ctx context.Context) bool { err = prove(ctx); return err == nil }, nil,
+					func(context.Context, []byte) (int, error) {
+						t.Fatal("caller refusal wrote a handoff")
+						return 0, nil
+					}, func() uint64 { return 10 })
+				want := core.DigestSettlement{IdentityID: batch.IdentityID, ChecklistID: batch.ID, AttemptToken: batch.AttemptToken,
+					Outcome: core.DigestStateDefinitelyUnsent, NowMs: 10}
+				if publishErr != nil || !slices.Equal(claims.settled, []core.DigestSettlement{want}) {
+					t.Fatalf("parent settlement = %+v, error = %v", claims.settled, publishErr)
+				}
+			} else {
+				err = prove(ctx)
+			}
+			if resolutions != 1 || (discoveries == 1) != (tc.pinned || tc.unobserved) ||
+				probes != tc.wantProbes || store.reads != tc.wantReads || store.rememberedReads != 0 {
+				t.Fatalf("caller resolutions=%d discoveries=%d probes=%d storage reads=%d/%d",
+					resolutions, discoveries, probes, store.reads, store.rememberedReads)
+			}
+			var stderr bytes.Buffer
+			if err != nil {
+				reportDigestWorkerFailure(&stderr, err)
+			}
+			if stderr.String() != string(tc.refusal) || (err != nil) != (tc.refusal != "") {
+				t.Fatalf("caller refusal = %v / %q, want %q", err, stderr.String(), tc.refusal)
+			}
+		})
+	}
+}
+
 type codexTerminalCaptureFixture struct {
 	*claudeRememberedFixture
 	hookCaptureFixture

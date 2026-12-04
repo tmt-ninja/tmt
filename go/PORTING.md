@@ -4103,6 +4103,11 @@ remove or keep (lead final gap review).
   (`digest_hook_command.rs:70-98`, `provider_hook_command.rs:535-542,737-774`).
   The same terminal preparer retains ordinary Stop and Interrupt results.
   Fake cases pin both modes, fresh scope/selection and publication order.
+  Full embedded Codex Digest now preserves exact tmux caller snapshot
+  refusals using the bounded retry and the same successful observation
+  (`provider_hook_command.rs:1102-1128,1303-1351,1364-1371`).
+  Fakes pin missing/replaced panes, explicit errors and definitely-unsent
+  recheck. The shared lease, ordinary hooks and BeforeDigest are unchanged.
   Handoff:
   go-1/next-wip, remaining caller, process and continuation diagnostics
   still open. Focused checks only.
