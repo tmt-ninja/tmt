@@ -2044,7 +2044,7 @@ remove or keep (lead final gap review).
   run_foreground.go) so an isolated member's hooks stay on TMT_GO_HOME.
 - [x] Shared retained thread previews in live request frames. The output fixture ports `request_frame.rs::the_thread_line_is_one_display_normalized_bounded_line` and verifies the frame preserves the exact child bytes after the one-line prefix.
 - [ ] `CLI-26` Support bare provider launches, automatic names and remembered or configured launch selection.
-  Handoff. Explicit managed command launch is wired. Port native bare driver, auto-name and remembered/configured command selection before binding.
+  Handoff. Ported in 679d477f36 (run.go selectRunCommand: native run.rs naming and resume.rs select_command_in; a fresh run has no configured default, LaunchPreset only replays on resume). TestRunCommandSelectionMatchesNative pairs bare, bare-save, remembered, none, collision and dash for Claude on tmux. A bare provider on the built-in host (`run --host pty --save -- codex`, the fake Codex) binds a saved codex-<12 hex> identity and shows native's automatic-name line on the member terminal; native lists that member identically (TestPTYServeReentryConfirmsCommittedRuntime/bare). Open before ticking: a bare Pi row (fakepi on tmux, CI-only).
 - [ ] `CLI-27` Launch arbitrary foreground programs and remaining managed drivers.
   Plain programs and basic drivers landed on tmux (go-2, 12-02) and in a
   built-in member (go-2, 12-03); see the run checklist above.

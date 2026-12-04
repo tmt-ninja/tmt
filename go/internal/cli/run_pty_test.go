@@ -15,6 +15,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	goruntime "runtime"
 	"slices"
 	"strconv"
@@ -722,7 +723,7 @@ func TestPTYStartReportsReentryFailureAndClosesPrivateSocket(t *testing.T) {
 }
 
 func TestPTYServeReentryConfirmsCommittedRuntime(t *testing.T) {
-	for _, resume := range []string{"run", "run detached", "resume", "resume detached", "new", "kept", "send-now", "talk", "native-talk", "direct-talk", "native-direct-talk", "unbound-talk", "native-unbound-talk", "channel-drift", "focus", "pi", "pi-channel", "check", "native-check"} {
+	for _, resume := range []string{"run", "run detached", "resume", "resume detached", "new", "kept", "send-now", "talk", "native-talk", "direct-talk", "native-direct-talk", "unbound-talk", "native-unbound-talk", "channel-drift", "focus", "pi", "pi-channel", "check", "native-check", "bare"} {
 		t.Run(resume, func(t *testing.T) {
 			verifyPTYReentry(t, resume)
 		})
@@ -1341,6 +1342,10 @@ func verifyPTYReentry(t *testing.T, launch string) {
 		}
 		reentry = []string{"run", "--host", "pty", "--channel", "--save", "--", "Member", provider}
 	}
+	if launch == "bare" {
+		// CLI-26: a bare registered provider (the fake named codex on PATH).
+		reentry = []string{"run", "--host", "pty", "--save", "--", "codex"}
+	}
 	if launch == "run detached" || launch == "resume detached" {
 		tmux, err := exec.LookPath("tmux")
 		if err != nil {
@@ -1428,7 +1433,28 @@ func verifyPTYReentry(t *testing.T, launch string) {
 		t.Fatal(err)
 	}
 	defer store.Close()
-	entry := readPrivatePTYEntry(t, ctx, store)
+	var entry bindingEntry
+	if launch == "bare" {
+		entry = verifyBarePTYLaunch(t, ctx, root, store, id)
+		if native := os.Getenv("TMT_GO_PARITY_NATIVE"); flavor.NativeCompatible && native != "" {
+			// Native reads the automatic member Go launched the same way.
+			list := func(executable string) string {
+				t.Helper()
+				reader := exec.CommandContext(ctx, executable, "ls", string(entry.identity.Name), "--json")
+				reader.Dir, reader.Env = cmd.Dir, cmd.Env
+				out, err := clitest.CombinedOutput(reader)
+				if err != nil {
+					t.Fatalf("%s ls: %v %s", executable, err, out)
+				}
+				return string(out)
+			}
+			if goList, nativeList := list(bin), list(native); goList != nativeList {
+				t.Fatalf("bare member listing\nGo:     %s\nnative: %s", goList, nativeList)
+			}
+		}
+	} else {
+		entry = readPrivatePTYEntry(t, ctx, store)
+	}
 	if entry.binding == nil || entry.binding.PaneID != id || entry.binding.Server.Host != "pty" ||
 		entry.binding.Session.RuntimeState != "running" || entry.binding.Session.Runtime == nil {
 		t.Fatalf("launch did not confirm an admitted binding: %+v", entry.binding)
@@ -2097,4 +2123,30 @@ func privatePTYResumeIdentity(t *testing.T, ctx context.Context, root home.Root,
 		t.Fatal(err)
 	}
 	return id
+}
+
+// verifyBarePTYLaunch pins native run.rs naming on the built-in host: a bare
+// registered provider binds a saved automatic identity <provider>-<12 hex>
+// (bind_auto_identity) and reports the automatic-name line on the member's
+// terminal before the agent starts (run.rs:688-695).
+func verifyBarePTYLaunch(t *testing.T, ctx context.Context, root home.Root, store ports.Store, pane string) bindingEntry {
+	t.Helper()
+	var entry bindingEntry
+	if err := store.Read(ctx, func(tx ports.StoreTx) error {
+		var err error
+		entry, err = readPTYBindingEntry(tx, pane)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if entry.identity == nil || !regexp.MustCompile(`^codex-[0-9a-f]{12}$`).MatchString(string(entry.identity.Name)) ||
+		entry.identity.Lifetime != core.LifetimeSaved {
+		t.Fatalf("bare provider identity: %+v", entry.identity)
+	}
+	want := "Saved name: " + string(entry.identity.Name) + "; name this agent with " + flavor.Binary + " this <name>"
+	waitForPrivateFake(t, ctx, func() (bool, error) {
+		_, screen, err := pty.ReadMemberScreen(ctx, root, *entry.identity, *entry.binding)
+		return strings.Contains(screen, want), err
+	})
+	return entry
 }
