@@ -4047,7 +4047,12 @@ remove or keep (lead final gap review).
   publication failure stops the worker
   (`digest_hook_command.rs:70-98`, `provider_hook_command.rs:535-542,759-774`).
   Ordinary Stop keeps its capture preparation result. Fake cases pin
-  stage ordering and the exact claim fence. Handoff:
+  stage ordering and the exact claim fence. On an exact unbound tmux
+  endpoint, full Claude Digest verification now proves the live in-pane
+  caller and checks the reported PID before emitting `launch:caller`
+  (`provider_hook_command.rs:969-1012,1364-1371`). Source-mapped fakes pin
+  probe failures, deadline precedence, quiet incomplete evidence and the
+  existing ordinary Stop and unscoped capture paths. Handoff:
   go-1/next-wip, remaining caller, process and continuation diagnostics
   still open. Focused checks only.
 - [x] `CLI-49h`. Antigravity legacy `__focus-hook` restart notice.

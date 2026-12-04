@@ -90,7 +90,10 @@ func TestClaudeDigestNamesOnlyProvedCallerAndBindingRefusals(t *testing.T) {
 	scope := &core.HookCaptureLaunch{IdentityID: identity.ID, BindingID: "different", OwnerPID: owner.PID, OwnerStart: owner.StartIdentity}
 	for _, tc := range []struct {
 		name                                 string
-		envPane                              string
+		envPane, reported                    string
+		full, marked, incomplete, noProcess  bool
+		processErr, expireOnProcess          bool
+		wantProcessProbes                    int
 		binding                              core.Binding
 		scope                                *core.HookCaptureLaunch
 		probeErr                             error
@@ -100,6 +103,21 @@ func TestClaudeDigestNamesOnlyProvedCallerAndBindingRefusals(t *testing.T) {
 		refusal                              hookDigestRefusal
 	}{
 		{name: "unbound exact endpoint", envPane: "%9", wantProbes: 1, wantRead: true, refusal: "launch:caller"},
+		{name: "full proof unmarked", envPane: "%9", full: true, reported: "+90000003", wantProbes: 1,
+			wantRead: true, wantProcessProbes: 2, refusal: "launch:caller"},
+		{name: "full proof marked", envPane: "%9", full: true, marked: true, wantProbes: 1,
+			wantRead: true, wantProcessProbes: 2, refusal: "launch:caller"},
+		{name: "full proof wrong reported PID", envPane: "%9", full: true, reported: "90000004", wantProbes: 1,
+			wantRead: true, wantProcessProbes: 2, refusal: "launch:caller:process"},
+		{name: "full proof explicit process error", envPane: "%9", full: true, processErr: true, wantProbes: 1,
+			wantRead: true, wantProcessProbes: 1, refusal: "launch:caller:process"},
+		{name: "full proof expired process probe", envPane: "%9", full: true, processErr: true, expireOnProcess: true,
+			wantProbes: 1, wantRead: true, wantProcessProbes: 1, refusal: "launch:deadline"},
+		{name: "full proof incomplete pane", envPane: "%9", full: true, incomplete: true, wantProbes: 1, wantRead: true},
+		{name: "full proof no process evidence", envPane: "%9", full: true, noProcess: true, wantProbes: 1,
+			wantRead: true, wantProcessProbes: 1},
+		{name: "ordinary exact unbound endpoint stays one shot", envPane: "%9", ordinary: true, wantProbes: 1,
+			wantRead: true, refusal: "launch:caller"},
 		{name: "supplied binding differs", envPane: "%9", binding: bound, scope: scope, wantProbes: 1, wantRead: true, refusal: "launch:binding"},
 		{name: "discovery found no owner", envPane: "%9", binding: core.Binding{ID: bound.ID, IdentityID: identity.ID, Server: server, PaneID: "%9"}, wantProbes: 1, wantRead: true, refusal: "launch:binding"},
 		{name: "exhausted endpoint probe", envPane: "%9", probeErr: context.DeadlineExceeded, exhausted: true, wantProbes: 1, refusal: "launch:deadline"},
@@ -125,6 +143,9 @@ func TestClaudeDigestNamesOnlyProvedCallerAndBindingRefusals(t *testing.T) {
 			ctx := &agyDigestProbeDeadline{Context: t.Context(), deadline: deadline}
 			probes, resolutions, discoveries := 0, 0, 0
 			env := map[string]string{"TMUX": server.Socket + ",42,0", "TMUX_PANE": tc.envPane}
+			if tc.reported != "" {
+				env["CLAUDE_PID"] = tc.reported
+			}
 			if tc.pinned {
 				delete(env, "TMUX_PANE")
 			}
@@ -165,7 +186,14 @@ func TestClaudeDigestNamesOnlyProvedCallerAndBindingRefusals(t *testing.T) {
 					}
 					probe := core.EndpointProbe{State: core.EndpointProbeLive, Server: server}
 					if probes > tc.failures {
-						probe.Panes = []core.PaneObservation{{ID: ref.PaneID, PID: 44, Incarnation: new(hookStart)}}
+						pane := core.PaneObservation{ID: ref.PaneID, PID: 44}
+						if !tc.incomplete {
+							pane.Incarnation = new(hookStart)
+						}
+						if tc.marked {
+							pane.Marker = &core.BindingMarker{IdentityID: identity.ID, BindingID: bound.ID, ServerID: server.ID, PanePID: pane.PID}
+						}
+						probe.Panes = []core.PaneObservation{pane}
 					}
 					return probe, tc.probeErr
 				},
@@ -177,13 +205,34 @@ func TestClaudeDigestNamesOnlyProvedCallerAndBindingRefusals(t *testing.T) {
 					bindings:       callerBindingRepo{row: tc.binding},
 				}}
 			}
+			processProbes := 0
 			runner := digestWorkerRun(func(_ context.Context, spec ports.ProcessSpec) (ports.Bounded, error) {
+				processProbes++
+				if processProbes <= tc.wantProcessProbes {
+					switch {
+					case slices.Equal(spec.Args, []string{"-A", "-o", "pid=,ppid=,comm="}):
+						if tc.expireOnProcess {
+							ctx.deadline = time.Now().Add(-time.Second)
+						}
+						if tc.processErr {
+							return ports.Bounded{}, errors.New("private process probe failed")
+						}
+						if tc.noProcess {
+							return ports.Bounded{Stdout: []byte("44 1 sh\n")}, nil
+						}
+						return ports.Bounded{Stdout: fmt.Appendf(nil, "%d 90000003 tmt-go\n90000003 44 claude\n44 1 sh\n", os.Getpid())}, nil
+					case len(spec.Args) == 6 && spec.Args[1] == "90000003":
+						return ports.Bounded{Stdout: []byte(strings.TrimPrefix(hookStart, "ps-v1:") + " S\n")}, nil
+					}
+				}
 				t.Fatalf("unexpected process probe: %v", spec.Args)
 				return ports.Bounded{}, nil
 			})
 			mode := claudeDigestBeforeCapture
 			if tc.ordinary {
 				mode = claudeOrdinaryStop
+			} else if tc.full {
+				mode = claudeDigestFullProof
 			}
 			_, main, err := app.proveClaudeStop(ctx, home.Root{}, store, claude.Stop{Session: "session"}, tc.scope, runner, mode)
 			if resolutions != 1 || (discoveries == 1) != tc.pinned {
@@ -195,9 +244,10 @@ func TestClaudeDigestNamesOnlyProvedCallerAndBindingRefusals(t *testing.T) {
 					t.Fatalf("worker refusal status = %d", status)
 				}
 			}
-			if main.PID != 0 || probes != tc.wantProbes || stderr.String() != string(tc.refusal) ||
-				(err != nil) != (tc.refusal != "") {
-				t.Fatalf("main = %+v after %d probes, error = %v, stderr = %q, want %q", main, probes, err, stderr.String(), tc.refusal)
+			if main.PID != 0 || probes != tc.wantProbes || processProbes != tc.wantProcessProbes ||
+				stderr.String() != string(tc.refusal) || (err != nil) != (tc.refusal != "") {
+				t.Fatalf("main = %+v after %d pane and %d process probes, error = %v, stderr = %q, want %q",
+					main, probes, processProbes, err, stderr.String(), tc.refusal)
 			}
 		})
 	}
@@ -308,7 +358,7 @@ func TestClaudeDigestCallerProcessRefusals(t *testing.T) {
 		rememberedDriver                                      core.DriverName
 		rememberedSession                                     string
 		rememberedErr                                         error
-		worker, setupObserver, wantClaim                      bool
+		worker, setupObserver, wantClaim, unbound             bool
 		preparedCapture, driftOnCommit, wrongWorkerScope      bool
 		capturePrepareErr, capturePublishErr, captureProofErr error
 		ownerState                                            string
@@ -388,6 +438,8 @@ func TestClaudeDigestCallerProcessRefusals(t *testing.T) {
 		{name: "parent inconsistent snapshot stays quiet", parent: true, mismatchedBinding: true},
 		{name: "parent remembered snapshot busy", parent: true, rememberedErr: &storage.BusyError{}, want: "launch:caller:storage_busy"},
 		{name: "capture proof makes no extra query with a stale selection", noSelection: true, state: "S", probes: 3, wantProof: true},
+		{name: "launch-only worker refuses a proved unbound caller before claim", worker: true, unbound: true,
+			state: "S", probes: 2, want: "launch:caller"},
 		{name: "launch-only worker checks remembered selection before claim", worker: true, noSelection: true, state: "S",
 			probes: 2, want: "launch:remembered"},
 		{name: "launch-only worker checks inactive marker before claim", worker: true, markerState: "empty", state: "S",
@@ -454,6 +506,9 @@ func TestClaudeDigestCallerProcessRefusals(t *testing.T) {
 				probe: func(context.Context, ports.PaneRef) (core.EndpointProbe, error) { return snapshot, nil },
 			}}
 			current := binding
+			if tc.unbound {
+				current = core.Binding{}
+			}
 			if tc.noStoredSession {
 				current.Session.ProviderSessionID = nil
 			} else if tc.storedSession != "" {
@@ -496,7 +551,7 @@ func TestClaudeDigestCallerProcessRefusals(t *testing.T) {
 				if tc.setupObserver && tc.capturePublishErr == nil {
 					wantSnapshotReads, wantPIDReads = 2, 2
 				}
-				if tc.capturePublishErr != nil || tc.wrongWorkerScope {
+				if tc.capturePublishErr != nil || tc.wrongWorkerScope || tc.unbound {
 					wantRememberedReads = 0
 				}
 			}

@@ -286,6 +286,9 @@ func (app application) proveClaudeStop(ctx context.Context, root home.Root, stor
 	}
 	switch selection {
 	case hookCaptureNoBinding:
+		if mode == claudeDigestFullProof && probe.Server.Host == "tmux" {
+			return claude.StartupCapture{}, core.ProcessIncarnation{}, claudeDigestUnboundRefusal(ctx, claim, probe, runner, reportedPID)
+		}
 		return claude.StartupCapture{}, core.ProcessIncarnation{}, hookDigestRefusal("launch:caller")
 	case hookCaptureWrongBinding:
 		return claude.StartupCapture{}, core.ProcessIncarnation{}, hookDigestRefusal("launch:binding")
@@ -325,12 +328,38 @@ func (app application) proveClaudeStop(ctx context.Context, root home.Root, stor
 	}
 	var callerProbe *claude.DigestCallerProbeError
 	if errors.As(err, &callerProbe) {
-		if deadline, bounded := ctx.Deadline(); bounded && !time.Now().Before(deadline) {
-			return capture, main, hookDigestRefusal("launch:deadline")
-		}
-		return capture, main, hookDigestRefusal("launch:caller:process")
+		return capture, main, claudeDigestCallerProcessRefusal(ctx)
 	}
 	return capture, main, err
+}
+
+// claudeDigestUnboundRefusal proves the caller before classifying the exact storage miss.
+func claudeDigestUnboundRefusal(ctx context.Context, claim callerClaim, probe core.EndpointProbe,
+	runner ports.Process, reportedPID uint32,
+) error {
+	if !claim.matchesProbe(probe) || probe.Server.ID == "" || probe.Server.StartTime == "" || len(probe.Panes) != 1 {
+		return nil
+	}
+	pane := probe.Panes[0]
+	if pane.Incarnation == nil || !validHookIncarnation(core.ProcessIncarnation{PID: pane.PID, StartIdentity: *pane.Incarnation}) {
+		return nil
+	}
+	observer := runtime.Observer{Process: runner, ReportCallerProbeFailure: true}
+	main, err := observer.MainInPane(ctx, os.Getpid(), int(pane.PID), "claude")
+	if err != nil || main.Valid() && reportedPID != 0 && uint64(main.PID) != uint64(reportedPID) {
+		return claudeDigestCallerProcessRefusal(ctx)
+	}
+	if !main.Valid() {
+		return nil
+	}
+	return hookDigestRefusal("launch:caller")
+}
+
+func claudeDigestCallerProcessRefusal(ctx context.Context) hookDigestRefusal {
+	if deadline, bounded := ctx.Deadline(); bounded && !time.Now().Before(deadline) {
+		return hookDigestRefusal("launch:deadline")
+	}
+	return hookDigestRefusal("launch:caller:process")
 }
 
 // recordClaudeStop verifies the evidence once more against a read snapshot
