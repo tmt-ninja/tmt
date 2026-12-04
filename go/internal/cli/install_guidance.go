@@ -132,9 +132,6 @@ func (app application) runInstallGuidance(ctx context.Context, root home.Root, i
 	var report install.GuidanceReport
 	var err error
 	if explicit {
-		if len(inv.operands) != 0 || directory == "" {
-			return bindingFailure("ERROR", "Skill installation failed: Use a non-empty --dir without a provider or all.", 1)
-		}
 		if flavor.NativeCompatible {
 			report, err = install.InstallGuidance(root, directory)
 		} else {

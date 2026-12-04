@@ -361,6 +361,9 @@ func publicPath(path []string) ([]string, error) {
 }
 
 func validateCommand(command *commandSpec, parsed invocation) string {
+	if slices.Equal(parsed.path, []string{"install"}) {
+		return installUsage(parsed)
+	}
 	if command.summary == "" {
 		return ""
 	}
@@ -505,6 +508,21 @@ var clapConstraints = map[string]clapRules{
 	"orch job import": {required: []string{"file", "source-id", "digest"}},
 	"orch job add":    {required: []string{"file"}},
 	"orch job edit":   {required: []string{"file"}},
+}
+
+// installUsage is native parser.rs's typed translation for install, which
+// refuses before any effect.
+func installUsage(parsed invocation) string {
+	directory, explicit := parsed.options["dir"]
+	switch {
+	case !explicit:
+		return ""
+	case strings.TrimSpace(directory) == "":
+		return "Install directory must not be empty."
+	case len(parsed.operands) != 0:
+		return "The --dir option cannot be combined with an agent or all."
+	}
+	return ""
 }
 
 func validateOperands(parsed invocation) string {

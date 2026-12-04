@@ -365,6 +365,7 @@ jobs:
                   ("test/native/api.test.ts", "advances the change cursor for every change to the identity roster and never for listing it"),
                   ("test/native/api.test.ts", "projects one room roster exactly like the ordinary reads, without mutation"),
                   ("test/native/api.test.ts", "reads only saved-identity notebooks without creating missing files"),
+                  ("test/native/installation.test.ts", "rejects unknown providers and --dir conflicts before filesystem effects"),
               ],
               "e2e": [
                   ("test/e2e/binding-reconciliation.e2e.test.ts", "shows a reserved identity offline during publication and active after activation"),
