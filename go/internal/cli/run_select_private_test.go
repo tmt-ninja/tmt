@@ -178,8 +178,12 @@ IFS= read -r keep
 	if exists(filepath.Join(claudeDir, "ready")) {
 		launched = true
 		if mode == "bare-add" {
-			cmd := exec.CommandContext(ctx, executable, "add", pane.PaneID, "Renamed", "--socket", server.Socket, "--json")
-			cmd.Dir, cmd.Env = world, clitest.RequireEnvironment(t, env)
+			// Native grammar/presence.rs:69-73: --socket requires --expect (the
+			// guarded form), so a plain add names the pane on the caller's
+			// server, the asserted private one, through its TMUX claim.
+			claim := server.Socket + "," + strings.TrimSpace(server.Run("display-message", "-p", "#{pid}")) + ",0"
+			cmd := exec.CommandContext(ctx, executable, "add", pane.PaneID, "Renamed", "--json")
+			cmd.Dir, cmd.Env = world, clitest.RequireEnvironment(t, append(env, "TMUX="+claim, "TMUX_PANE="+pane.PaneID))
 			out, _ := clitest.CombinedOutput(cmd)
 			added = " add=" + regexp.MustCompile(`[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}`).
 				ReplaceAllString(strings.ReplaceAll(strings.TrimSpace(string(out)), pane.PaneID, "<pane>"), "<id>")
