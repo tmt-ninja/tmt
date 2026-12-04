@@ -72,9 +72,9 @@ func uninstallWorldGuard(t *testing.T, world, realHome string, env map[string]st
 // and the world tree after it (the data directories by existence). Only
 // the world root and the binary name are masked. The world guard runs
 // before any row, the real-home stat guard after each arm. The seed
-// publishes skills only (no hooks, no Pi extension, no Herdr keys), so the
-// rows cover native's skills removal; those other parts are open in
-// PORTING CLI-39.
+// publishes skills and TMT's Pi extension (a foreign directory at the
+// extension's path in the purge world), but no hooks or Herdr keys; those
+// parts are open in PORTING CLI-39.
 func TestUninstallInstalledGuidanceMatchesNative(t *testing.T) {
 	if !flavor.NativeCompatible {
 		t.Skip("shared installation targets require merged nativecompat")
@@ -106,7 +106,15 @@ func TestUninstallInstalledGuidanceMatchesNative(t *testing.T) {
 			prefix := filepath.Join(root, "absent-prefix")
 			invoke := run(t, root, env)
 			uninstallWorldGuard(t, root, realHome, env, prefix)
-			for _, seed := range [][]string{{"install", "all"}, {"identity", "create", "Keeper"}} {
+			// The first world gets TMT's Pi extension, the purge world a
+			// foreign directory at its path, which uninstall must keep.
+			seeds := [][]string{{"install", "all"}, {"identity", "create", "Keeper"}}
+			if !purge {
+				seeds = append(seeds, []string{"install", "pi", "--extension", "--yes"})
+			} else if err := os.MkdirAll(filepath.Join(env["PI_CODING_AGENT_DIR"], "extensions", "tmt"), 0700); err != nil {
+				t.Fatal(err)
+			}
+			for _, seed := range seeds {
 				if status, stdout, stderr := invoke(seed...); status != 0 {
 					t.Fatalf("seed %v = %d %s %s", seed, status, stdout, stderr)
 				}

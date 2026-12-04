@@ -3098,15 +3098,18 @@ remove or keep (lead final gap review).
   a test-only release seam. That is Core's decision.
 - [ ] `CLI-39` Compose `uninstall` with go-4.
   Uninstall plans and removes the prefix's commands and files, the
-  --purge data, and (native skill_installation::uninstall) the installed
-  skill links proven TMT's by install's retirement proof, keeping retired
-  bundle names and unproven recorded targets. Native pairs: the empty
+  --purge data, TMT's Pi extension (a marked directory, rechecked after it
+  is set aside; anything else at its path is kept), and (native
+  skill_installation::uninstall) the installed skill links proven TMT's by
+  install's retirement proof, keeping retired bundle names and unproven
+  recorded targets. Native pairs: the empty
   prefix in JSON (`TestUninstallEmptyPrivatePrefixMatchesMainJSON`) and
   installed guidance in human and JSON form
   (`TestUninstallInstalledGuidanceMatchesNative`: without --yes, --yes,
-  its repeat, --purge --yes), behind a guard that refuses any HOME, XDG,
+  its repeat, --purge --yes, with TMT's Pi extension in the first world
+  and a foreign one in the purge world), behind a guard that refuses any HOME, XDG,
   data, provider or prefix path outside the test's world. Open, not yet in
-  Go's plan, in order: the Pi extension remove and keep (~45 min); hooks
+  Go's plan, in order: hooks
   remove, forget and keep with settings backups, plus the setup record
   files (~2 h); the Herdr back keys (~30 min). Extension-owned skills go
   through RemoveOwnedSkills and are not yet paired.

@@ -38,6 +38,7 @@ type NativeUninstallPlan struct {
 	root         home.Root
 	userHome     string
 	skills       bool
+	piExtension  bool
 }
 
 type nativeUninstallLauncher struct {
@@ -74,7 +75,18 @@ func PlanNativeUninstall(executable, requestedPrefix, userHome string, root home
 	}
 	plan.prefix = absolute
 	plan.root, plan.userHome = root, userHome
-	// Native lists skills before the prefix's products, in removal order.
+	// Native lists the Pi extension, then skills, before the prefix's
+	// products, in removal order.
+	piTarget, piManaged, piForeign, err := planPiExtensionUninstall(userHome)
+	if err != nil {
+		return plan, err
+	}
+	if piManaged {
+		plan.Entries = append(plan.Entries, NativeUninstallEntry{Path: piTarget, Kind: "extension"})
+	} else if piForeign {
+		plan.Kept = append(plan.Kept, NativeUninstallKeep{Path: piTarget, Reason: "it is not TMT's extension"})
+	}
+	plan.piExtension = piManaged
 	removal, err := planSkillsUninstall(root, userHome)
 	if err != nil {
 		return plan, err

@@ -28,6 +28,15 @@ func (p NativeUninstallPlan) Apply(ctx context.Context) (NativeUninstallResult, 
 			return result, err
 		}
 	}
+	if p.piExtension {
+		removed, err := uninstallPiExtension(p.userHome)
+		if removed != "" {
+			result.Removed = append(result.Removed, removed)
+		}
+		if err != nil {
+			return result, err
+		}
+	}
 	if p.skills {
 		removal, err := uninstallSkills(p.root, p.userHome)
 		result.Removed = append(result.Removed, removal.removed...)
