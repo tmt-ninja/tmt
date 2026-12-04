@@ -3484,8 +3484,20 @@ remove or keep (lead final gap review).
   quietly skips missing and malformed blocks. Go retains its existing
   regular non-executable file check, so a configuration native would
   read can instead produce a read error. Private tests cover precedence
-  and preserve the namespace and bytes. Next: connect the existing-owned
-  Pi and Herdr refresh publishers in native order after the Core refresh.
+  and preserve the namespace and bytes. After successful Core refresh
+  and release of the managed installation lock, the worker refreshes the
+  owned Pi bridge, then an existing Herdr block, following
+  `skill_refresh_command.rs::execute`. Neither step creates an integration.
+  A Pi error preserves earlier report rows and stops Herdr. Failure
+  after Herdr selection leaves its bytes alone and records the path
+  as skipped. Go keeps its verified running-binary launcher fence, so
+  an unrelated executable on PATH cannot become the hook launcher.
+  Go refuses invalid UTF-8 and an executable-named Herdr destination.
+  Pi pins the existing parent identity and refuses a replacement during
+  opening, where native observes the path by name. The guarded
+  `TestGuidanceRefreshWorkerKeepsOnlyManagedPiAndHerdr` pair pins empty and
+  foreign no-ops, stale publication, current replay, linked config and
+  validator refusal, and Pi failure before Herdr. Hosted gate pending.
 - [ ] `CLI-48g`. Retired tmux-team skill conversion during managed refresh.
   Reuse the explicit install's verified former-name retirement; native
   `skill_installation/refresh.rs` calls `retired::replace` and preserves
