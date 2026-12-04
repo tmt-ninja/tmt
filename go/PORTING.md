@@ -4057,7 +4057,11 @@ remove or keep (lead final gap review).
   reporting a missing launch owner as `launch:binding`
   (`provider_hook_command.rs:969-1002,1178-1208`). Fake checks pin
   process and deadline precedence, quiet drift, and refusal before the
-  remembered lookup, launcher probe or claim. Handoff:
+  remembered lookup, launcher probe or claim. A conflicting supplied
+  identity or binding ID uses that same exact tmux caller proof before
+  `launch:binding` (`provider_hook_command.rs:1172-1194,1250-1260,2197-2203`).
+  Fakes pin both coordinates and the setup-owned worker's fresh proof
+  after capture, with no continuation or claim. Handoff:
   go-1/next-wip, remaining caller, process and continuation diagnostics
   still open. Focused checks only.
 - [x] `CLI-49h`. Antigravity legacy `__focus-hook` restart notice.

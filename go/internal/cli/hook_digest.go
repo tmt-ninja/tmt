@@ -292,7 +292,7 @@ func (app application) proveClaudeStop(ctx context.Context, root home.Root, stor
 		return claude.StartupCapture{}, core.ProcessIncarnation{}, hookDigestRefusal("launch:caller")
 	case hookCaptureWrongBinding:
 		return claude.StartupCapture{}, core.ProcessIncarnation{}, hookDigestRefusal("launch:binding")
-	case hookCaptureNoOwner:
+	case hookCaptureBindingRefusalNeedsCaller:
 		binding := &capture.Binding
 		if binding.Session.RuntimeState != "running" || binding.Session.PlainProgram != nil || binding.PaneIncarnation == nil {
 			return claude.StartupCapture{}, core.ProcessIncarnation{}, nil

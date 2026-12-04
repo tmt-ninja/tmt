@@ -335,7 +335,7 @@ func TestClaudeDigestCallerProcessRefusals(t *testing.T) {
 	owner := core.ProcessIncarnation{PID: ownerPID, StartIdentity: hookStart}
 	main := core.ProcessIncarnation{PID: mainPID, StartIdentity: hookStart}
 	binding := core.Binding{
-		ID: "bound", IdentityID: identity.ID, Server: server, PaneID: "%9", PanePID: panePID, PaneIncarnation: new(hookStart),
+		ID: "00000000-0000-4000-8000-000000000002", IdentityID: identity.ID, Server: server, PaneID: "%9", PanePID: panePID, PaneIncarnation: new(hookStart),
 		Session: core.BindingSessionState{RuntimeState: "running", ProviderSessionID: new(session), Runtime: &main, LaunchOwner: &owner},
 	}
 	marker := binding.Marker(*identity)
@@ -359,7 +359,8 @@ func TestClaudeDigestCallerProcessRefusals(t *testing.T) {
 		rememberedSession                                     string
 		rememberedErr                                         error
 		worker, setupObserver, wantClaim, unbound             bool
-		preparedCapture, driftOnCommit, wrongWorkerScope      bool
+		preparedCapture, driftOnCommit                        bool
+		wrongScope                                            string
 		capturePrepareErr, capturePublishErr, captureProofErr error
 		ownerState                                            string
 		markerState                                           string
@@ -456,6 +457,18 @@ func TestClaudeDigestCallerProcessRefusals(t *testing.T) {
 			markerState: "empty"},
 		{name: "ordinary Stop missing owner keeps early refusal", noOwner: true, ordinary: true, want: "launch:binding"},
 		{name: "unscoped capture missing owner keeps early refusal", noOwner: true, want: "launch:binding"},
+		{name: "proved caller precedes supplied identity mismatch", parent: true, wrongScope: "identity",
+			noStoredSession: true, noSelection: true, state: "S", probes: 2, want: "launch:binding"},
+		{name: "supplied binding mismatch yields to process failure", parent: true, wrongScope: "binding",
+			callerErr: failure, probes: 1, want: "launch:caller:process"},
+		{name: "supplied identity mismatch yields to expired process probe", parent: true, wrongScope: "identity",
+			callerErr: failure, expired: true, probes: 1, want: "launch:deadline"},
+		{name: "supplied binding mismatch yields to reported PID mismatch", parent: true, wrongScope: "binding",
+			reported: "90000004", state: "S", probes: 2, want: "launch:caller:process"},
+		{name: "supplied binding mismatch with inconclusive caller stays quiet", parent: true, wrongScope: "binding",
+			state: "?", probes: 2},
+		{name: "supplied identity mismatch with drift stays quiet", parent: true, wrongScope: "identity", markerState: "drift"},
+		{name: "ordinary supplied binding mismatch keeps early refusal", ordinary: true, wrongScope: "binding", want: "launch:binding"},
 		{name: "launch-only worker checks remembered selection before claim", worker: true, noSelection: true, state: "S",
 			probes: 2, want: "launch:remembered"},
 		{name: "launch-only worker checks inactive marker before claim", worker: true, markerState: "empty", state: "S",
@@ -475,7 +488,7 @@ func TestClaudeDigestCallerProcessRefusals(t *testing.T) {
 		{name: "setup-owned capture is followed by fresh remembered refusal", worker: true, setupObserver: true, preparedCapture: true,
 			driftOnCommit: true, state: "S", probes: 5, want: "launch:remembered"},
 		{name: "setup-owned capture precedes refusing a different supplied binding", worker: true, setupObserver: true, preparedCapture: true,
-			wrongWorkerScope: true, state: "S", probes: 3, want: "launch:binding"},
+			wrongScope: "binding", state: "S", probes: 5, want: "launch:binding"},
 		{name: "ordinary Stop caller error stays raw", callerErr: failure, ordinary: true, probes: 1},
 		{name: "ordinary Stop ancestry exit stays quiet", ancestryExit: 1, ordinary: true, probes: 1},
 	} {
@@ -570,11 +583,11 @@ func TestClaudeDigestCallerProcessRefusals(t *testing.T) {
 				if tc.setupObserver && tc.capturePublishErr == nil {
 					wantSnapshotReads, wantPIDReads = 2, 2
 				}
-				if tc.capturePublishErr != nil || tc.wrongWorkerScope || tc.unbound {
+				if tc.capturePublishErr != nil || tc.unbound {
 					wantRememberedReads = 0
 				}
 			}
-			if tc.noOwner {
+			if tc.noOwner || tc.wrongScope != "" {
 				wantRememberedReads = 0
 			}
 			observedPID := mainPID
@@ -624,10 +637,21 @@ func TestClaudeDigestCallerProcessRefusals(t *testing.T) {
 					return ports.Bounded{}, nil
 				}
 			})
+			var scope *core.HookCaptureLaunch
+			if tc.wrongScope != "" {
+				scope = &core.HookCaptureLaunch{BindingID: binding.ID, IdentityID: identity.ID,
+					OwnerPID: owner.PID, OwnerStart: owner.StartIdentity}
+				switch tc.wrongScope {
+				case "binding":
+					scope.BindingID = "00000000-0000-4000-8000-000000000004"
+				case "identity":
+					scope.IdentityID = "00000000-0000-4000-8000-000000000004"
+				}
+			}
 			var err error
 			recheck := func(ctx context.Context) bool {
 				var observed core.ProcessIncarnation
-				_, observed, err = app.proveClaudeStop(ctx, home.Root{}, store, claude.Stop{Session: session}, nil, runner, mode)
+				_, observed, err = app.proveClaudeStop(ctx, home.Root{}, store, claude.Stop{Session: session}, scope, runner, mode)
 				return observed.PID != 0
 			}
 			if tc.worker {
@@ -648,11 +672,6 @@ func TestClaudeDigestCallerProcessRefusals(t *testing.T) {
 						t.Fatal(err)
 					}
 					root = home.Root{Dir: dir, Database: filepath.Join(dir, flavor.DatabaseName)}
-				}
-				var scope *core.HookCaptureLaunch
-				if tc.wrongWorkerScope {
-					scope = &core.HookCaptureLaunch{BindingID: "00000000-0000-4000-8000-000000000004", IdentityID: identity.ID,
-						OwnerPID: owner.PID, OwnerStart: owner.StartIdentity}
 				}
 				closes := 0
 				err = app.prepareClaudeDigestFromStore(ctx, root, nil, claude.Stop{Session: session}, scope, worker,

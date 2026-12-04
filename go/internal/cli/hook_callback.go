@@ -277,7 +277,7 @@ type hookCaptureSelection uint8
 const (
 	hookCaptureNoBinding hookCaptureSelection = iota + 1
 	hookCaptureWrongBinding
-	hookCaptureNoOwner
+	hookCaptureBindingRefusalNeedsCaller
 )
 
 // selectHookCapture keeps exact misses distinct from incomplete storage data.
@@ -305,23 +305,21 @@ func selectHookCapture(ctx context.Context, store ports.Store, launch *hookCoord
 		if err != nil || identity == nil || identity.ID != binding.IdentityID {
 			return err
 		}
-		var owner core.ProcessIncarnation
-		var startupInput bool
-		if launch != nil {
-			if binding.ID != launch.BindingID || binding.IdentityID != launch.IdentityID {
-				selection = hookCaptureWrongBinding
-				return nil
-			}
-			owner, startupInput = launch.Owner, launch.StartupInput
-		} else if binding.Session.LaunchOwner != nil {
-			owner = *binding.Session.LaunchOwner
-		} else {
+		wrongBinding := launch != nil && (binding.ID != launch.BindingID || binding.IdentityID != launch.IdentityID)
+		if wrongBinding || launch == nil && binding.Session.LaunchOwner == nil {
 			selection = hookCaptureWrongBinding
 			if readRemembered && probe.Server.Host == "tmux" {
 				capture = claude.StartupCapture{Identity: *identity, Binding: *binding, Probe: probe}
-				selection = hookCaptureNoOwner
+				selection = hookCaptureBindingRefusalNeedsCaller
 			}
 			return nil
+		}
+		var owner core.ProcessIncarnation
+		var startupInput bool
+		if launch != nil {
+			owner, startupInput = launch.Owner, launch.StartupInput
+		} else {
+			owner = *binding.Session.LaunchOwner
 		}
 		capture = claude.StartupCapture{Identity: *identity, Binding: *binding, Probe: probe,
 			Owner: owner, StartupInput: startupInput, ObservedAtMs: uint64(time.Now().UnixMilli())}
