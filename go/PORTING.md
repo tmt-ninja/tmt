@@ -2749,8 +2749,9 @@ remove or keep (lead final gap review).
     confirmed through the shared pty protocol, cleanup by exact recorded
     pids): terminal.stream and terminal.resume on the live member,
     terminal.relaunch refused while its program runs, then relaunch and
-    stream once it ended. Open: the offline rows (an identity with no
-    binding: relaunch shell and resume).
+    stream once it ended. Offline rows (`TestAPIOfflineRelaunchMatchesNativeBytes`,
+    native relaunch_offline for an identity with no binding): shell needs a
+    kept terminal, resume and new need a recorded folder; nothing starts.
   `identity.remove` follows native verified_stop remove_by_id: the active
   marker clears through the binding's own host (tmux and built-in members in
   the shared writer, an external driver right after the retire), then

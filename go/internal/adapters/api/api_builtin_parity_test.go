@@ -290,3 +290,54 @@ func TestAPIBuiltinMemberResumeAndRelaunchMatchNativeBytes(t *testing.T) {
 		}
 	}
 }
+
+// TestAPIOfflineRelaunchMatchesNativeBytes is the built-in slice's offline
+// rows: native relaunch_offline for an identity with no binding. A shell
+// needs a kept terminal, and a resume or new session needs the folder the
+// built-in capture recorded; with none, nothing starts.
+func TestAPIOfflineRelaunchMatchesNativeBytes(t *testing.T) {
+	answers := map[string][]string{}
+	forEachLiveAPIRuntimeBinaries(t, func(t *testing.T, rt apiRuntime) {
+		ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
+		defer cancel()
+		sandbox := t.TempDir()
+		root := filepath.Join(sandbox, "state")
+		env := append(tmuxtest.GuardEnv(), "HOME="+filepath.Join(sandbox, "home"),
+			"XDG_CONFIG_HOME="+filepath.Join(sandbox, "config"), rt.homeKey+"="+root, "PATH="+clitest.ToolPath,
+			"SHELL=/bin/sh", "TMT_EXECUTABLE="+rt.executable, "TMUX=", "TMUX_PANE=")
+		run := func(stdin string, args ...string) ports.Bounded {
+			res, err := clitest.RunSpec(ctx, ports.ProcessSpec{Path: rt.executable, Args: args, Dir: sandbox, Env: env,
+				Stdin: []byte(stdin), Timeout: 20 * time.Second, MaxOut: 4 << 20})
+			if err != nil {
+				t.Fatalf("%v: %v", args, err)
+			}
+			return res
+		}
+		created := run("", "identity", "create", "Offline", "--json")
+		id := regexp.MustCompile(`[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}`).FindString(string(created.Stdout))
+		if created.ExitCode != 0 || id == "" {
+			t.Fatalf("identity create = %d %s %s", created.ExitCode, created.Stdout, created.Stderr)
+		}
+		var got []string
+		for _, kind := range []string{"shell", "resume", "new"} {
+			input := `{"identityId":"` + id + `","kind":"` + kind + `"}`
+			res := run(`{"version":1,"operation":"terminal.relaunch","input":`+input+`}`, "api")
+			got = append(got, fmt.Sprintf("relaunch %s -> %d %s|%s", kind, res.ExitCode,
+				strings.ReplaceAll(strings.TrimSpace(string(res.Stdout)), id, "<offline>"), res.Stderr))
+		}
+		if entries, err := os.ReadDir(filepath.Join(root, "pty")); err == nil && len(entries) != 0 {
+			t.Errorf("%s: an offline relaunch left pty files %v", rt.name, entries)
+		}
+		answers[rt.name] = got
+	})
+	for _, line := range answers["go"] {
+		t.Logf("go: %s", line)
+	}
+	if native, ok := answers["native"]; ok {
+		for i, goAnswer := range answers["go"] {
+			if goAnswer != native[i] {
+				t.Errorf("offline relaunch differs\n    go: %s\nnative: %s", goAnswer, native[i])
+			}
+		}
+	}
+}
