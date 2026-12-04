@@ -19,7 +19,7 @@ import (
 
 const session = "55555555-5555-4555-8555-555555555555"
 
-// clearedSession is the conversation a /clear starts.
+// clearedSession is the conversation a /clear or resume-other starts.
 const clearedSession = "66666666-6666-4666-8666-666666666666"
 
 func main() {
@@ -107,15 +107,20 @@ func run() error {
 			if err := turn(binary, fixture, launch, step); err != nil {
 				return err
 			}
-		case "clear":
-			// /clear: the current conversation's end, then the next one's
-			// start. Each callback's exit status and output are reported,
-			// since a runtime may fail either one.
-			var outcome strings.Builder
-			for _, callback := range []map[string]any{
+		case "clear", "resume-other":
+			// clear: /clear, the current conversation's end, then the next
+			// one's start. resume-other: a resume of another conversation
+			// that arrives before any end. Each callback's exit status and
+			// output are reported, since a runtime may fail either one.
+			callbacks := []map[string]any{
 				{"hook_event_name": "SessionEnd", "reason": "clear", "session_id": session},
 				{"hook_event_name": "SessionStart", "source": "clear", "session_id": clearedSession},
-			} {
+			}
+			if step == "resume-other" {
+				callbacks = []map[string]any{{"hook_event_name": "SessionStart", "source": "resume", "session_id": clearedSession}}
+			}
+			var outcome strings.Builder
+			for _, callback := range callbacks {
 				status, out := probe(binary, callback)
 				fmt.Fprintf(&outcome, "%s status=%d output=%q\n", callback["hook_event_name"], status, out)
 			}
