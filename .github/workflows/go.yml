@@ -416,6 +416,8 @@ jobs:
                   ("test/native/setup.test.ts", "refuses absolute Claude settings symlinks with actionable human and JSON guidance"),
                   ("test/native/setup.test.ts", "refuses relative Claude settings symlinks with actionable human and JSON guidance"),
                   ("test/native/setup.test.ts", "refuses dangling Claude settings symlinks with actionable human and JSON guidance"),
+                  ("test/native/legacy-extension-skills.test.ts", "preserves historical links on install, refresh and default uninstall (dangling=false)"),
+                  ("test/native/legacy-extension-skills.test.ts", "preserves historical links on install, refresh and default uninstall (dangling=true)"),
               ],
               "e2e": [
                   ("test/e2e/binding-reconciliation.e2e.test.ts", "shows a reserved identity offline during publication and active after activation"),

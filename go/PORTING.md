@@ -4873,10 +4873,11 @@ both runtimes after receiving sync was added.
     image lacks rust/target/debug/tmt-digest). setup's three 'refuses <kind>
     Claude settings symlinks' rows are fixed and back: a Claude settings
     file that is itself a link is now refused with native read_settings's
-    text before the linked-path checks. Go gaps to port: legacy-extension-skills' two
-    dangling rows (Go's uninstall document lacks native's data.deleted),
-    and extension-context's two e2e rows (the fixture never records a
-    ctxfix call on Go).
+    text before the linked-path checks. legacy-extension-skills' two
+    dangling rows are back too: run 47439951661 ran on f0f76e12d2, before
+    cli39's uninstall port (e81fe49247), where Go's uninstall removed and
+    kept nothing. Still out, a Go gap: extension-context's two e2e rows (the
+    fixture never records a ctxfix call on Go).
   - Digest, reply batching, talk completion and attention (CLI-20, CLI-49):
     49 cases; owner go-1; size M. Files: digest-delivery 16, reply-batching
     12, talk-completion(e2e) 10, exchange-attention(e2e) 7,
