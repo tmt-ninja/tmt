@@ -8,6 +8,7 @@ import (
 	"errors"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/install"
+	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/home"
 )
 
@@ -21,7 +22,15 @@ func skillConsentFault() *Fault {
 	}
 }
 
+func isolatedSkillPublicationFault() *Fault {
+	return &Fault{Code: "ISOLATED_INSTALLATION_REFUSED",
+		Message: "Shared agent skill publication requires the merged tmt build."}
+}
+
 func respondSkillInstall(root home.Root, raw jsontext.Value) (any, *Fault) {
+	if !flavor.NativeCompatible {
+		return nil, isolatedSkillPublicationFault()
+	}
 	type file struct {
 		Path    *string `json:"path"`
 		Content *string `json:"content"`
@@ -72,6 +81,9 @@ func respondSkillInstall(root home.Root, raw jsontext.Value) (any, *Fault) {
 }
 
 func respondSkillRemove(root home.Root, raw jsontext.Value) (any, *Fault) {
+	if !flavor.NativeCompatible {
+		return nil, isolatedSkillPublicationFault()
+	}
 	var input struct {
 		Owner   *string    `json:"owner"`
 		Consent *bool      `json:"consent"`

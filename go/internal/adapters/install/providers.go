@@ -89,7 +89,7 @@ func InstallProviderGuidance(ctx context.Context, root home.Root, name string, f
 		}
 		targets = append(targets, guidanceTarget{directory: shared})
 	}
-	report, err := publishGuidance(root, targets, force)
+	report, err := publishGuidance(root, targets, force, false)
 	if err == nil && slices.ContainsFunc(report.Installed, func(item GuidePublication) bool {
 		return item.Agent == "claude"
 	}) {

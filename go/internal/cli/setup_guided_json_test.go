@@ -128,6 +128,9 @@ func TestGuidedSetupCurrentJSONIntegrationsAndWarnings(t *testing.T) {
 }
 
 func TestGuidedSetupCurrentJSONMatchesNative(t *testing.T) {
+	if !flavor.NativeCompatible {
+		t.Skip("shared installation targets require merged nativecompat")
+	}
 	native := os.Getenv("TMT_GO_PARITY_NATIVE")
 	if native == "" {
 		t.Skip("native setup oracle unavailable")

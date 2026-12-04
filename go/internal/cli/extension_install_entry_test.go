@@ -1007,6 +1007,9 @@ func TestExtensionAffectsNamesOnlyCurrentlyWorkingFeatures(t *testing.T) {
 }
 
 func TestExtensionRemoveConsentAndOwnedSkills(t *testing.T) {
+	if !flavor.NativeCompatible {
+		t.Skip("shared installation targets require merged nativecompat")
+	}
 	if flavor.Trial {
 		t.Skip("trial removal refusal is covered separately")
 	}
@@ -1265,6 +1268,9 @@ func snapshotInstallFixture(t *testing.T, world string) map[string]installFixtur
 }
 
 func TestExtensionExplicitSkillsUsesOwnedPublisher(t *testing.T) {
+	if !flavor.NativeCompatible {
+		t.Skip("shared installation targets require merged nativecompat")
+	}
 	if flavor.Trial {
 		t.Skip("trial extension installation is covered separately")
 	}
@@ -1465,6 +1471,9 @@ func TestExtensionExplicitSkillsUsesOwnedPublisher(t *testing.T) {
 }
 
 func TestExtensionUpgradeRefreshesOnlyOwnedSkills(t *testing.T) {
+	if !flavor.NativeCompatible {
+		t.Skip("shared installation targets require merged nativecompat")
+	}
 	if flavor.Trial {
 		t.Skip("trial refuses extension activation")
 	}
@@ -1754,6 +1763,9 @@ printf '%s\n' '{"outcome":"restarted","reason":null}'
 	for _, tc := range []string{"published upgrade", "published install", "local replacement", "fresh", "pinned", "repair", "drift", "non-remote",
 		"frozen", "frozen stale", "frozen pinned", "frozen drift", "frozen unchanged"} {
 		t.Run(tc, func(t *testing.T) {
+			if !flavor.NativeCompatible && strings.HasPrefix(tc, "frozen") {
+				t.Skip("the shared extension worker requires merged nativecompat")
+			}
 			world, err := filepath.EvalSymlinks(t.TempDir())
 			if err != nil {
 				t.Fatal(err)
@@ -2261,6 +2273,9 @@ func TestStandaloneExtensionFirstInstallTmuxOfferMatchesNative(t *testing.T) {
 						command = "tmt"
 					}
 					hint := "Publish its agent skills with: " + command + " extension install " + test.product + " --skills --yes\n"
+					if !flavor.NativeCompatible {
+						hint = ""
+					}
 					if test.seed {
 						run(base, "")
 					}
@@ -2269,7 +2284,7 @@ func TestStandaloneExtensionFirstInstallTmuxOfferMatchesNative(t *testing.T) {
 					}
 					out := run(args, test.tmux)
 					if test.json {
-						if strings.Contains(out, "hotkeys") || !strings.Contains(out, strings.TrimSpace(hint)) {
+						if strings.Contains(out, "hotkeys") || strings.Contains(out, "Publish its agent skills with:") != (hint != "") {
 							t.Fatalf("offer entered JSON or skill guidance was lost: %q", out)
 						}
 					} else {

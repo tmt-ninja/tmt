@@ -23,6 +23,9 @@ import (
 )
 
 func TestGuidedExtensionWriterMatchesNativeInstalledRows(t *testing.T) {
+	if !flavor.NativeCompatible {
+		t.Skip("shared installation targets require merged nativecompat")
+	}
 	goFixture := prepareGuidedExtensionWriterFixture(t, false)
 	before := snapshotInstallFixture(t, goFixture.prefix)
 	app := application{extensionAcquire: unexpectedGuidedAcquisition(t)}

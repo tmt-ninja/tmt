@@ -106,11 +106,19 @@ func writePiInstallReport(w io.Writer, report install.PiExtensionReport) error {
 	return clistyle.WriteHint(w, terminal, "upgrading Pi takes effect after the next "+flavor.Binary+" upgrade or "+flavor.Binary+" install pi")
 }
 
+func isolatedSharedInstallFailure() *output.Failure {
+	return bindingFailure("ISOLATED_INSTALLATION_REFUSED",
+		"This command changes shared installation state. Use the merged tmt build.", 1)
+}
+
 func (app application) runInstallGuidance(ctx context.Context, root home.Root, inv invocation, stderr io.Writer) output.Report {
 	directory, explicit := inv.options["dir"]
 	provider := ""
 	if len(inv.operands) != 0 {
 		provider = strings.ToLower(inv.operands[0])
+	}
+	if !flavor.NativeCompatible && !explicit {
+		return isolatedSharedInstallFailure()
 	}
 	if provider == "herdr" {
 		if explicit || inv.has("force") || inv.has("extension") {
@@ -127,7 +135,11 @@ func (app application) runInstallGuidance(ctx context.Context, root home.Root, i
 		if len(inv.operands) != 0 || directory == "" {
 			return bindingFailure("ERROR", "Skill installation failed: Use a non-empty --dir without a provider or all.", 1)
 		}
-		report, err = install.InstallGuidance(root, directory)
+		if flavor.NativeCompatible {
+			report, err = install.InstallGuidance(root, directory)
+		} else {
+			report, err = install.InstallPrivateGuidance(root, directory)
+		}
 	} else {
 		if inv.has("extension") && provider != "" && provider != "all" && provider != "pi" {
 			return bindingFailure("INVALID_ARGUMENT", "Only Pi supports installing a user extension.", 2)

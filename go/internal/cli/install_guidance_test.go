@@ -42,6 +42,9 @@ func TestInstallExplicitGuidanceMatchesNativeTargetsAndRepeat(t *testing.T) {
 		t.Fatal(err)
 	}
 	target := filepath.Join(world, "go skills")
+	if !flavor.NativeCompatible {
+		target = filepath.Join(goRoot, "go skills")
+	}
 	app := systemApplication()
 	run := func(wantStatus int, args ...string) []byte {
 		t.Helper()
@@ -164,6 +167,9 @@ func readInstallRegistry(t *testing.T, state, target string) []string {
 }
 
 func TestInstallAllRetainsProviderOrderForSharedTargets(t *testing.T) {
+	if !flavor.NativeCompatible {
+		t.Skip("shared installation targets require merged nativecompat")
+	}
 	goWorld := t.TempDir()
 	goEnv := installProviderFixture(t, goWorld)
 	for name, value := range goEnv {
@@ -233,6 +239,9 @@ func TestInstallAllRetainsProviderOrderForSharedTargets(t *testing.T) {
 }
 
 func TestInstallDetectsConfigAndPATHWithoutTreatingSharedRootAsProvider(t *testing.T) {
+	if !flavor.NativeCompatible {
+		t.Skip("shared installation targets require merged nativecompat")
+	}
 	world := t.TempDir()
 	env := installProviderFixture(t, world)
 	env["CODEX_HOME"] = filepath.Join(env["HOME"], ".agents")
@@ -332,6 +341,9 @@ func normalizedInstallTargets(t *testing.T, body []byte, world string) []install
 }
 
 func TestInstallRetiresOnlyProvenFormerGuidanceInSelectedAndRegisteredRoots(t *testing.T) {
+	if !flavor.NativeCompatible {
+		t.Skip("shared installation targets require merged nativecompat")
+	}
 	setup := func(t *testing.T, world, root string) (string, string) {
 		t.Helper()
 		body := []byte("---\nname: tmux-team\n---\nEarlier managed guidance.\n")
@@ -431,6 +443,9 @@ func TestInstallRetiresOnlyProvenFormerGuidanceInSelectedAndRegisteredRoots(t *t
 }
 
 func TestInstallLegacyClaudeGuidanceKeepsOrBacksUpOnlyNativeTarget(t *testing.T) {
+	if !flavor.NativeCompatible {
+		t.Skip("shared installation targets require merged nativecompat")
+	}
 	body := []byte("saved Claude command\n")
 	seed := func(t *testing.T, config string) string {
 		t.Helper()
@@ -572,6 +587,9 @@ func requirePrivatePickerClaude(t *testing.T, path, directory string) {
 }
 
 func TestInstallClaudePickerHintUsesOnlyBoundedLocalList(t *testing.T) {
+	if !flavor.NativeCompatible {
+		t.Skip("shared installation targets require merged nativecompat")
+	}
 	prepare := func(t *testing.T, world string) map[string]string {
 		t.Helper()
 		env := installProviderFixture(t, world)
@@ -642,6 +660,9 @@ func TestInstallClaudePickerHintUsesOnlyBoundedLocalList(t *testing.T) {
 }
 
 func TestInstallPiExtensionConsentAndNativeManagedBytes(t *testing.T) {
+	if !flavor.NativeCompatible {
+		t.Skip("shared installation targets require merged nativecompat")
+	}
 	type fixture struct {
 		world, entry string
 		env          map[string]string
@@ -793,5 +814,80 @@ func TestInstallPiExtensionConsentAndNativeManagedBytes(t *testing.T) {
 		}
 		decode(run(t, f, executable, "1.5.2-pre.1", 0), "refreshed")
 		readInstalled(t, f.entry, false)
+	}
+}
+
+func TestIsolatedSharedInstallRefusesBeforePlanning(t *testing.T) {
+	if flavor.NativeCompatible {
+		t.Skip("shared installation admission is specific to the isolated flavor")
+	}
+	world := t.TempDir()
+	env := installProviderFixture(t, world)
+	root := filepath.Join(world, "isolated")
+	setPairedInstallFixtureRoot(env, root, false)
+	for key, value := range env {
+		t.Setenv(key, value)
+	}
+	for _, path := range []string{filepath.Join(env["HOME"], ".local"), env["CLAUDE_CONFIG_DIR"],
+		env["CODEX_HOME"], env["ANTIGRAVITY_APP_DATA_DIR"], env["PI_CODING_AGENT_DIR"]} {
+		// A loop fails if planning attempts to read a shared path, and keeps
+		// this fixture independent of providers on the test machine.
+		if err := os.Symlink(filepath.Base(path), path); err != nil {
+			t.Fatal(err)
+		}
+	}
+	before := snapshotInstallFixture(t, world)
+	app := application{extensionAcquire: unexpectedGuidedAcquisition(t)}
+	for _, args := range [][]string{
+		{"setup", "--yes"}, {"setup", "claude", "--yes"}, {"setup", "codex", "--yes", "--remove"},
+		{"setup", "agy", "--yes"}, {"install"}, {"install", "all", "--force"}, {"install", "codex"},
+		{"install", "herdr", "--yes"}, {"install", "pi", "--extension", "--yes"},
+		{"extension", "install", "ops", "--yes", "--skills", "--prefix", env["PREFIX"]},
+	} {
+		var stdout, stderr bytes.Buffer
+		status := app.run(t.Context(), append(args, "--json"), &stdout, &stderr)
+		if status != 1 || stderr.Len() != 0 || !bytes.Contains(stdout.Bytes(), []byte("\"code\":\"ISOLATED_INSTALLATION_REFUSED\"")) {
+			t.Errorf("%q: status=%d stdout=%q stderr=%q", args, status, &stdout, &stderr)
+		}
+	}
+	if after := snapshotInstallFixture(t, world); !reflect.DeepEqual(before, after) {
+		t.Fatal("refused shared installation changed the private fixture")
+	}
+}
+
+func TestIsolatedGuidanceRejectsExternalAndLinkedTargets(t *testing.T) {
+	if flavor.NativeCompatible {
+		t.Skip("isolated install requires a private explicit destination")
+	}
+	world := t.TempDir()
+	root := filepath.Join(world, "isolated")
+	outside := filepath.Join(world, "provider")
+	for _, path := range []string{root, outside} {
+		if err := os.Mkdir(path, 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	alias := filepath.Join(root, "linked")
+	if err := os.Symlink(outside, alias); err != nil {
+		t.Fatal(err)
+	}
+	before := snapshotInstallFixture(t, world)
+	for _, path := range []string{root, outside, filepath.Join(alias, "missing")} {
+		if _, err := install.InstallPrivateGuidance(home.Root{Dir: root}, path); err == nil ||
+			!strings.Contains(err.Error(), "Choose a --dir inside the isolated data root.") {
+			t.Errorf("explicit directory %q returned %v", path, err)
+		}
+	}
+	// Setting the isolated root itself to a native install directory
+	// cannot make that directory an allowed target.
+	privateHome := filepath.Join(world, "home")
+	t.Setenv("HOME", privateHome)
+	nativeBin := filepath.Join(privateHome, ".local", "bin")
+	if _, err := install.InstallPrivateGuidance(home.Root{Dir: nativeBin}, filepath.Join(nativeBin, "skills")); err == nil ||
+		!strings.Contains(err.Error(), "overlaps a shared installation directory") {
+		t.Fatalf("native state override returned %v", err)
+	}
+	if after := snapshotInstallFixture(t, world); !reflect.DeepEqual(before, after) {
+		t.Fatal("refused skill destinations changed the private fixture")
 	}
 }

@@ -3059,8 +3059,16 @@ remove or keep (lead final gap review).
   activation and does not plan shared offers or dispatch native refresh
   workers. Direct shared worker entries refuse before inputs or discovery.
   `TestIsolatedStandalonePrefix*` pins the default admission and disjoint
-  prefix. Handoff: go-1/isolation-wip, provider and skills admission next,
-  then hosted verification.
+  prefix. Slice 2 refuses isolated guided/file-provider setup, shared skill
+  writers and Herdr/Pi publication before planning. Standalone isolated
+  extension writers leave shared skill targets and their ledger alone.
+  Setup status and isolated per-launch Pi consent remain available. For
+  explicit `install --dir`, the resolved directory must be a strict child
+  of the isolated state root, which must be disjoint from native install
+  and provider roots. The writer opens the destination relative to that
+  state directory and excludes recorded former shared targets. The isolated
+  CLI/API refusal fixtures pin consent and force bypasses and unchanged
+  namespaces. Handoff: go-1/isolation-wip, hosted verification pending.
 - [ ] `CLI-43 interactive install offer`. Native
   `extension_command/missing.rs::execute` offers an official PATH miss only
   to a verified human terminal caller. Only merged Go offers it; isolated

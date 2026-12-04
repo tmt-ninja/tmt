@@ -18,6 +18,9 @@ import (
 )
 
 func TestInstallHerdrNativeConsentChecksAndPreservesDotfilesLink(t *testing.T) {
+	if !flavor.NativeCompatible {
+		t.Skip("shared installation targets require merged nativecompat")
+	}
 	type fixture struct {
 		env               map[string]string
 		world, link, real string

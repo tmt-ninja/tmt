@@ -271,6 +271,9 @@ func TestClaudeSetupPublishesOnlyOwnedAllowance(t *testing.T) {
 
 func requireConsentedNativeSetup(t *testing.T, provider string) {
 	t.Helper()
+	if !flavor.NativeCompatible {
+		t.Skip("provider file setup requires the merged nativecompat build")
+	}
 	type snapshot struct {
 		settings, record, allowance string
 	}

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"database/sql"
 	"encoding/json"
+	"encoding/json/jsontext"
 	"os"
 	"path/filepath"
 	"slices"
@@ -11,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
+	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/test/storagetest"
 )
@@ -175,5 +177,28 @@ func TestWorkspaceCaptureAPIEmptyInputAndNoStore(t *testing.T) {
 	}
 	if _, err := os.Lstat(root); !os.IsNotExist(err) || session.store != nil {
 		t.Fatalf("workspace backstop created state: %v", err)
+	}
+}
+
+func TestIsolatedSkillAPIRefusesSharedWrites(t *testing.T) {
+	if flavor.NativeCompatible {
+		t.Skip("shared skill admission is specific to the isolated flavor")
+	}
+	root := home.Root{Dir: filepath.Join(t.TempDir(), "absent")}
+	installInput := jsontext.Value("{\"owner\":\"ops\",\"consent\":true,\"force\":true,\"skills\":[{\"name\":\"example\",\"files\":[{\"path\":\"SKILL.md\",\"content\":\"private\"}]}]}")
+	removeInput := jsontext.Value("{\"owner\":\"ops\",\"consent\":true}")
+	for _, tc := range []struct {
+		fn    func(home.Root, jsontext.Value) (any, *Fault)
+		input jsontext.Value
+	}{
+		{respondSkillInstall, installInput},
+		{respondSkillRemove, removeInput},
+	} {
+		if value, fault := tc.fn(root, tc.input); value != nil || fault == nil || fault.Code != "ISOLATED_INSTALLATION_REFUSED" {
+			t.Fatalf("skill write returned %+v, %+v", value, fault)
+		}
+	}
+	if _, err := os.Lstat(root.Dir); !os.IsNotExist(err) {
+		t.Fatalf("refused API mutation touched its root: %v", err)
 	}
 }

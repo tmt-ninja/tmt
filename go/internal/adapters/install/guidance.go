@@ -15,6 +15,7 @@ import (
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/skills"
 	"github.com/tmt-ninja/tmt/go/internal/home"
+	"github.com/tmt-ninja/tmt/go/internal/invoke"
 	"github.com/tmt-ninja/tmt/go/internal/sys"
 )
 
@@ -46,10 +47,20 @@ var invalidIntent = errors.New("Invalid or oversized skill installation manifest
 // InstallGuidance publishes the bundled names beneath one explicitly selected
 // skills directory. The persistent registry records intent, never authority.
 func InstallGuidance(root home.Root, directory string) (GuidanceReport, error) {
+	return installGuidance(root, directory, false)
+}
+
+// InstallPrivateGuidance publishes only into an explicitly selected subdirectory
+// of the isolated state root. It does not walk former shared targets.
+func InstallPrivateGuidance(root home.Root, directory string) (GuidanceReport, error) {
+	return installGuidance(root, directory, true)
+}
+
+func installGuidance(root home.Root, directory string, private bool) (GuidanceReport, error) {
 	if directory == "" {
 		return GuidanceReport{}, errors.New("Skill installation failed: Use a non-empty --dir without a provider or all.")
 	}
-	return publishGuidance(root, []guidanceTarget{{directory: directory}}, false)
+	return publishGuidance(root, []guidanceTarget{{directory: directory}}, false, private)
 }
 
 type guidanceTarget struct {
@@ -61,10 +72,11 @@ type guidanceTarget struct {
 
 type checkedGuidanceTarget struct {
 	guidanceTarget
-	actual string
+	actual          string
+	privateRelative string
 }
 
-func publishGuidance(root home.Root, selected []guidanceTarget, force bool) (report GuidanceReport, err error) {
+func publishGuidance(root home.Root, selected []guidanceTarget, force, private bool) (report GuidanceReport, err error) {
 	defer func() {
 		if err != nil {
 			message := "Skill installation failed: " + err.Error()
@@ -84,6 +96,11 @@ func publishGuidance(root home.Root, selected []guidanceTarget, force bool) (rep
 	if err != nil {
 		return report, err
 	}
+	if private {
+		if err := guardPrivateGuidanceRoot(global); err != nil {
+			return report, err
+		}
+	}
 	source, err := resolveExistingAncestors(filepath.Join(global, "skill-assets"))
 	if err != nil {
 		return report, err
@@ -100,6 +117,16 @@ func publishGuidance(root home.Root, selected []guidanceTarget, force bool) (rep
 		if err != nil {
 			return report, err
 		}
+		var privateRelative string
+		if private {
+			if actualDir == global || !containsPath(global, actualDir) {
+				return report, errors.New("Choose a --dir inside the isolated data root.")
+			}
+			privateRelative, err = filepath.Rel(global, actualDir)
+			if err != nil {
+				return report, err
+			}
+		}
 		for _, name := range names {
 			target := filepath.Join(actualDir, name)
 			if !utf8.ValidString(targetDir) || containsPath(target, source) || containsPath(source, target) {
@@ -111,7 +138,7 @@ func publishGuidance(root home.Root, selected []guidanceTarget, force bool) (rep
 			targets = append(targets, filepath.Join(targetDir, name))
 		}
 		selection.directory = targetDir
-		directories = append(directories, checkedGuidanceTarget{guidanceTarget: selection, actual: actualDir})
+		directories = append(directories, checkedGuidanceTarget{guidanceTarget: selection, actual: actualDir, privateRelative: privateRelative})
 	}
 	err = withSkillInstallLock(global, func(state *os.Root, stateDir *os.File) error {
 		intent, err := readGuideIntent(stateDir)
@@ -122,21 +149,59 @@ func publishGuidance(root home.Root, selected []guidanceTarget, force bool) (rep
 		if err != nil {
 			return err
 		}
-		intent, err = retireFormerGuidance(state, home.Root{Dir: global}, source, generation, intent, directories, &report)
-		if err != nil {
-			return err
+		if !private {
+			intent, err = retireFormerGuidance(state, home.Root{Dir: global}, source, generation, intent, directories, &report)
+			if err != nil {
+				return err
+			}
 		}
 		if err := rememberGuideIntent(state, intent, targets); err != nil {
 			return err
 		}
 		for _, directory := range directories {
-			if err := publishGuidanceDirectory(&report, directory, generation, source, names, force); err != nil {
+			if err := publishGuidanceDirectory(state, &report, directory, generation, source, names, force); err != nil {
 				return err
 			}
 		}
 		return nil
 	})
 	return report, err
+}
+
+// An explicit state override must not turn a native install or agent path into
+// an isolated skill anchor. This check resolves paths without reading settings.
+func guardPrivateGuidanceRoot(global string) error {
+	userHome, err := invoke.UserHomeDir()
+	if err != nil {
+		return err
+	}
+	cwd, err := os.Getwd()
+	if err != nil {
+		return err
+	}
+	providers, shared := providerGuidanceTargets(userHome, cwd, invoke.Getenv)
+	protected := []string{
+		filepath.Join(userHome, ".local", "bin"), filepath.Join(userHome, ".local", "lib"),
+		filepath.Join(userHome, ".claude"), filepath.Join(userHome, ".codex"),
+		filepath.Join(userHome, ".gemini"), filepath.Join(userHome, ".pi"), shared,
+	}
+	for _, provider := range providers {
+		protected = append(protected, provider.config...)
+		protected = append(protected, provider.directory)
+	}
+	if herdr := herdrConfigPath(invoke.LookupEnv); filepath.IsAbs(herdr) {
+		protected = append(protected, filepath.Dir(herdr))
+	}
+	for _, path := range protected {
+		resolved, err := resolveExistingAncestors(path)
+		if err != nil {
+			return err
+		}
+		if containsPath(resolved, global) || containsPath(global, resolved) {
+			return errors.New("The isolated skill root overlaps a shared installation directory.")
+		}
+	}
+	return nil
 }
 
 func withSkillInstallLock(global string, work func(*os.Root, *os.File) error) (err error) {
@@ -175,11 +240,22 @@ func withSkillInstallLock(global string, work func(*os.Root, *os.File) error) (e
 	return work(state, stateDir)
 }
 
-func publishGuidanceDirectory(report *GuidanceReport, directory checkedGuidanceTarget, generation, sourceRoot string, names []string, force bool) error {
-	if err := os.MkdirAll(directory.actual, 0755); err != nil {
-		return err
+func publishGuidanceDirectory(state *os.Root, report *GuidanceReport, directory checkedGuidanceTarget, generation, sourceRoot string, names []string, force bool) error {
+	var destination *os.Root
+	var err error
+	if directory.privateRelative != "" {
+		// Keep creation and publication beneath the already-open isolated
+		// state directory even if a path component changes after planning.
+		if err := state.MkdirAll(directory.privateRelative, 0755); err != nil {
+			return err
+		}
+		destination, err = state.OpenRoot(directory.privateRelative)
+	} else {
+		if err := os.MkdirAll(directory.actual, 0755); err != nil {
+			return err
+		}
+		destination, err = os.OpenRoot(directory.actual)
 	}
-	destination, err := os.OpenRoot(directory.actual)
 	if err != nil {
 		return err
 	}

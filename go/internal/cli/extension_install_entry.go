@@ -54,6 +54,9 @@ func (app application) runExtensionInstall(ctx context.Context, inv invocation, 
 	if flavor.Trial {
 		return fail("NATIVE_INSTALL_TRIAL_REFUSED", install.ErrTrialInstallation.Error(), 1)
 	}
+	if !flavor.NativeCompatible && inv.has("skills") {
+		return publish(stdout, stderr, isolatedSharedInstallFailure(), inv.json)
+	}
 	name := inv.operands[0]
 	if !slices.ContainsFunc(officialExtensions, func(product extensionProduct) bool { return product.name == name }) {
 		return fail("EXTENSION_UNKNOWN", fmt.Sprintf("Unknown extension '%s'. Official extensions: ops, remote, colab, digest.", name), 1)
@@ -128,7 +131,7 @@ func (app application) runExtensionInstall(ctx context.Context, inv invocation, 
 	report.offer = firstExtensionInstallTmuxOffer(name, result.Fresh)
 	if inv.has("skills") {
 		report.publication = settleExtensionSkills(prefix, name, skillRoot, userHome, result, false)
-	} else if len(result.Skills) != 0 {
+	} else if flavor.NativeCompatible && len(result.Skills) != 0 {
 		report.hint = "Publish its agent skills with: " + flavor.Binary + " extension install " + name + " --skills --yes"
 	}
 	return publish(stdout, stderr, report, inv.json)
@@ -368,13 +371,19 @@ func (app application) runExtensionRemove(ctx context.Context, inv invocation, s
 			}
 		}
 	}
-	root, failure := adapterRoot()
-	if failure != nil {
-		return publish(stdout, stderr, failure, inv.json)
-	}
-	owners, err := skills.ReadOwners(root.Dir)
-	if err != nil {
-		return fail("EXTENSION_SKILLS_FAILED", err.Error())
+	var root home.Root
+	var owners map[string]skills.OwnerRecord
+	if flavor.NativeCompatible {
+		var failure *output.Failure
+		root, failure = adapterRoot()
+		if failure != nil {
+			return publish(stdout, stderr, failure, inv.json)
+		}
+		var err error
+		owners, err = skills.ReadOwners(root.Dir)
+		if err != nil {
+			return fail("EXTENSION_SKILLS_FAILED", err.Error())
+		}
 	}
 	affects := extensionAffects(prefix, name, "")
 	question += extensionAffectsWarning(affects) + extensionOwnedSkillsWarning(owners, name)
@@ -389,9 +398,12 @@ func (app application) runExtensionRemove(ctx context.Context, inv invocation, s
 	if err != nil {
 		return fail("EXTENSION_UNINSTALL_FAILED", err.Error())
 	}
-	removed, err := install.RemoveOwnedSkills(root, name, nil)
-	if err != nil {
-		return fail("EXTENSION_SKILLS_FAILED", fmt.Sprintf("Removed the %s extension's commands, but not all of its agent skills: %s", name, err))
+	removed := install.OwnedRemoval{Removed: []string{}, Kept: []string{}}
+	if flavor.NativeCompatible {
+		removed, err = install.RemoveOwnedSkills(root, name, nil)
+		if err != nil {
+			return fail("EXTENSION_SKILLS_FAILED", fmt.Sprintf("Removed the %s extension's commands, but not all of its agent skills: %s", name, err))
+		}
 	}
 	report := extensionRemoveReport{name: name, prefix: prefix, changed: changed || len(removed.Removed) != 0,
 		skills: removed, affects: affects}
@@ -529,7 +541,7 @@ func (app application) runExtensionUpgrade(ctx context.Context, inv invocation, 
 	}
 	report := localExtensionInstallReport{product: name, executable: result.Executable, version: result.Version,
 		upgrade: true, changed: result.Changed, pinnedUpgrade: result.SkippedPinned, affects: affects, restartHint: result.RestartHint}
-	if !result.SkippedPinned {
+	if flavor.NativeCompatible && !result.SkippedPinned {
 		report.publication = refreshExtensionSkills(prefix, name, result.LocalExtensionInstallation)
 	}
 	return publish(stdout, stderr, report, inv.json)

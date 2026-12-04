@@ -20,6 +20,9 @@ const setupAnswersNote = "Chat answers: after each turn, TMT keeps this agent's 
 
 func (app application) runSetup(ctx context.Context, root home.Root, userHome string, inv invocation, stdout, stderr io.Writer) int {
 	if !inv.has("status") && len(inv.operands) == 0 {
+		if !flavor.NativeCompatible {
+			return publish(stdout, stderr, isolatedSharedInstallFailure(), inv.json)
+		}
 		return app.runGuidedSetup(ctx, root, userHome, inv, stdout, stderr)
 	}
 	if inv.has("status") || len(inv.operands) != 1 {
@@ -54,6 +57,9 @@ func (app application) runSetup(ctx context.Context, root home.Root, userHome st
 		}
 		enabled := flag == "usage"
 		requested = &enabled
+	}
+	if !flavor.NativeCompatible && provider != "pi" {
+		return publish(stdout, stderr, isolatedSharedInstallFailure(), inv.json)
 	}
 	var plan install.SetupPlan
 	var err error
