@@ -67,7 +67,7 @@ for (const width of [1440, 800])
         else {
           await page
             .getByRole('listbox', { name: 'Insert a block' })
-            .getByRole('option', { name: /^Paragraph/ })
+            .getByRole('option', { name: 'Text Plain text /text', exact: true })
             .click();
           await expect
             .poll(() =>

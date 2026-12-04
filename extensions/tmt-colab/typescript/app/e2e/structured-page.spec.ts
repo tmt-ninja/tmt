@@ -987,7 +987,7 @@ test('the insert menu keeps the keys’ row under a resting pointer and takes a 
   await editor.press('/');
   const insert = page.getByRole('listbox', { name: 'Insert a block' });
   await restingHover(insert.getByRole('option', { name: /Table/ }));
-  await expect(insert.getByRole('option', { selected: true })).toHaveText(/Paragraph/);
+  await expect(insert.getByRole('option', { selected: true })).toHaveText('TextPlain text/text');
   await insert.getByRole('option', { name: /Table/ }).hover();
   await expect(insert.getByRole('option', { selected: true })).toHaveText(/Table/);
 });
