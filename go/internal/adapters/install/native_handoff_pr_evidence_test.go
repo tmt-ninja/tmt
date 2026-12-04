@@ -615,7 +615,6 @@ func TestHistoricalNativePRActionsAdmission(t *testing.T) {
 		ahead     = "The candidate schema is ahead of the latest alpha; explicit schema-ahead consent is required."
 		downgrade = "The selected application schema is older than local data; wait for a compatible release."
 	)
-	digest := strings.Repeat("c", 64)
 	for _, test := range []struct {
 		name   string
 		change func(*nativePRActionsEvidence)
@@ -657,24 +656,105 @@ func TestHistoricalNativePRActionsAdmission(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			evidence, transfer := testHistoricalActionsEvidence()
-			alpha := evidence.Candidate.ApplicationSchema
-			alpha.SourceSHA = strings.Repeat("d", 40)
-			alpha.Databases = []nativePRDatabaseSchema{{Domain: "tmt-core-db", Version: 101}}
-			evidence.Admission = nativePRAdmission{
-				ObservedAtMS: 2000, PublishedAtMS: 1000, ExpiresAtMS: 1000 + 3*24*60*60*1000,
-				PullSHA256: digest, TimelineSHA256: digest, InitialPullSHA256: digest, InitialTimelineSHA256: digest,
-				CatalogInventorySHA256: digest, ProducerRunSHA256: digest, CatalogMetadataSHA256: digest, PayloadMetadataSHA256: digest,
-				LatestAlpha: nativePRAlphaEvidence{
-					ReleaseID: 23, Version: "1.2.3-alpha", ManifestSHA256: digest, ApplicationSchema: alpha,
-				},
-				LocalSchemas: []nativePRDatabaseSchema{{Domain: "tmt-core-db", Version: 101}},
-			}
+			evidence.Admission = fixtureNativePRHistoricalAdmission(evidence)
 			if test.change != nil {
 				test.change(&evidence)
 			}
 			err := evidence.validateHistorical(transfer)
 			if test.want == "" && err != nil || test.want != "" && (err == nil || err.Error() != test.want) {
 				t.Fatalf("historical admission error = %v, want %q", err, test.want)
+			}
+		})
+	}
+}
+
+func fixtureNativePRHistoricalAdmission(evidence nativePRActionsEvidence) nativePRAdmission {
+	digest := strings.Repeat("b", 64)
+	alpha := evidence.Candidate.ApplicationSchema
+	alpha.SourceSHA = strings.Repeat("d", 40)
+	alpha.Databases = []nativePRDatabaseSchema{{Domain: "tmt-core-db", Version: 101}}
+	return nativePRAdmission{
+		ObservedAtMS: 2000, PublishedAtMS: 1000, ExpiresAtMS: 1000 + 3*24*60*60*1000,
+		PullSHA256: digest, TimelineSHA256: digest, InitialPullSHA256: digest, InitialTimelineSHA256: digest,
+		CatalogInventorySHA256: digest, ProducerRunSHA256: digest, CatalogMetadataSHA256: digest, PayloadMetadataSHA256: digest,
+		LatestAlpha: nativePRAlphaEvidence{
+			ReleaseID: 23, Version: "1.2.3-alpha", ManifestSHA256: digest, ApplicationSchema: alpha,
+		},
+		LocalSchemas: []nativePRDatabaseSchema{{Domain: "tmt-core-db", Version: 101}},
+	}
+}
+
+func TestNativePRSuccessorPlan(t *testing.T) {
+	before := nativePRIdentity{number: 42, head: strings.Repeat("a", 40), run: 9001}
+	newer := nativePRIdentity{number: 42, head: strings.Repeat("b", 40), run: 9002}
+	stale := nativePRIdentity{number: 42, head: newer.head, run: before.run}
+	other := nativePRIdentity{number: 43, head: newer.head, run: newer.run}
+	current := release.NativeInstalledVersion{Version: "2.1.0-rc.1+fixture", Channel: "pr42"}
+	for _, test := range []struct {
+		name, candidate, pin, want string
+		channel                    release.NativeChannel
+		after                      *nativePRIdentity
+		explicit, pinned           bool
+	}{
+		{"exact replay", current.Version, "preserve", "", "pr42", &before, false, false},
+		{"newer run", "2.1.0-rc.2", "preserve", "", "pr42", &newer, false, false},
+		{"rebased same run", "2.1.0-rc.2", "preserve", "The PR candidate must be newer than the installed run.", "pr42", &stale, false, false},
+		{"build-only change", "2.1.0-rc.1+other", "preserve", "A different PR candidate at the same archived version requires an explicitly selected different channel.", "pr42", &newer, true, false},
+		{"same run different version", "2.1.0-rc.2", "preserve", "Select a valid exact version or unpin, not both.", "pr42", &before, false, false},
+		{"wrong receipt PR", "2.1.0-rc.2", "preserve", "PR channel policy requires matching PR, head and run evidence.", "pr42", &other, true, false},
+		{"implicit cross PR", "2.1.0-rc.2", "preserve", "Explicitly select a different channel to switch a PR installation.", "pr43", &other, false, false},
+		{"explicit cross PR", "2.1.0-rc.2", "preserve", "", "pr43", &other, true, false},
+		{"published return", "1.0.0-alpha.9", "clear", "", release.NativeAlpha, nil, true, true},
+		{"published return preserves pin", "1.0.0-alpha.9", "preserve", "The installation is pinned; explicitly select a version or unpin it.", release.NativeAlpha, nil, true, true},
+		{"numeric downgrade", "2.0.0", "pin", "Native installation does not permit a version downgrade.", "pr42", &newer, true, false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			state := current
+			if test.pinned {
+				state.PinnedVersion = state.Version
+			}
+			next, err := planNativePRVersion(&state, test.candidate, test.channel, test.pin, &before, test.after, test.explicit)
+			if test.want != "" {
+				if err == nil || err.Error() != test.want || next.Version != "" {
+					t.Fatalf("plan = %+v, %v, want %q", next, err, test.want)
+				}
+			} else if err != nil || next.Version != test.candidate || next.Channel != test.channel || next.PinnedVersion != "" {
+				t.Fatalf("plan = %+v, %v", next, err)
+			}
+		})
+	}
+}
+
+func TestNativePRReceiptSourceBindsHistoricalEvidence(t *testing.T) {
+	proof, transfer := testHistoricalActionsEvidence()
+	proof.Admission = fixtureNativePRHistoricalAdmission(proof)
+	wire, err := encodeNativePRReceiptSource(proof)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, test := range []struct {
+		name, source string
+		channel      release.NativeChannel
+		valid        bool
+	}{
+		{"current repository", string(wire), transfer.Channel, true},
+		{"previous repository", strings.Replace(string(wire), `"repository":"tmt-ninja/tmt"`, `"repository":"pj-tmt/tmt"`, 1), transfer.Channel, true},
+		{"wrong repository", strings.Replace(string(wire), `"repository":"tmt-ninja/tmt"`, `"repository":"other/tmt"`, 1), transfer.Channel, false},
+		{"missing evidence", `{"kind":"github-actions","repository":"tmt-ninja/tmt"}`, transfer.Channel, false},
+		{"extra field", `{"extra":true,` + string(wire[1:]), transfer.Channel, false},
+		{"channel drift", string(wire), "pr43", false},
+		{"published channel cannot adopt Actions", string(wire), release.NativeStable, false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			receipt := nativeInstallReceipt{Channel: test.channel, Version: transfer.Version, Target: transfer.Target,
+				Archive: filepath.Base(transfer.Archive), ArchiveSHA256: transfer.ArchiveSHA256, Source: []byte(test.source)}
+			got, err := receipt.prEvidence()
+			if test.valid {
+				if err != nil || got == nil || *got.identity() != *proof.identity() {
+					t.Fatalf("historical receipt refused: %v", err)
+				}
+			} else if err == nil || got != nil {
+				t.Fatal("invalid receipt evidence accepted")
 			}
 		})
 	}

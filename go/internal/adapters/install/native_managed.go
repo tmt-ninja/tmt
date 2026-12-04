@@ -23,6 +23,9 @@ import (
 
 const nativeReceiptName = "receipt.json"
 const nativeReceiptLimit = 256 << 10
+
+// Native's CLI limit includes room for the two bounded PR schema closures.
+const nativePRReceiptLimit = 275456
 const nativeInstalledFileLimit = 128 << 20
 
 var errNativeUpgradeUnmanaged = errors.New("This executable is not a managed native installation. Use its original package manager (for example brew upgrade tmux-team), or install the official native release into a separate prefix. Do not overwrite npm/pnpm/brew files.")
@@ -292,6 +295,13 @@ func (r nativeInstallReceipt) state() (release.NativeInstalledVersion, error) {
 		}
 		return state, nil
 	}
+	if flavor.NativeCompatible && prNumber(r.Channel) != 0 {
+		if _, valid := admitNativePRVersion(state.Version, state.Channel); !valid ||
+			state.PinnedVersion != "" && state.PinnedVersion != state.Version {
+			return state, errors.New("Installed version, channel and pin disagree.")
+		}
+		return state, nil
+	}
 	return state, state.Validate()
 }
 
@@ -314,7 +324,11 @@ func checkNativeCommandLink(path string, allowed ...string) error {
 
 func readNativeInstallReceipt(directory *os.File, prefix, id string) (nativeInstallReceipt, error) {
 	var receipt nativeInstallReceipt
-	data := readProviderFile(directory, nativeReceiptName, nativeReceiptLimit)
+	limit := nativeReceiptLimit
+	if flavor.NativeCompatible {
+		limit = nativePRReceiptLimit
+	}
+	data := readProviderFile(directory, nativeReceiptName, limit)
 	if err := json.Unmarshal(data, &receipt, json.RejectUnknownMembers(true)); err != nil {
 		return receipt, errors.New("Invalid native installation receipt.")
 	}
@@ -335,6 +349,12 @@ func readNativeInstallReceipt(directory *os.File, prefix, id string) (nativeInst
 	}
 	if receipt.Archive != "tmt-cli-"+target+".tar.gz" {
 		return receipt, errors.New("Native receipt digest or target metadata is invalid.")
+	}
+	if flavor.NativeCompatible {
+		evidence, err := receipt.prEvidence()
+		if err != nil || evidence != nil {
+			return receipt, err
+		}
 	}
 	var source nativeInstallSource
 	if err := json.Unmarshal(receipt.Source, &source, json.RejectUnknownMembers(true)); err != nil ||

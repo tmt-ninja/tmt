@@ -3438,8 +3438,10 @@ remove or keep (lead final gap review).
   public alpha asset hops credential-free, and reads the supplied Core root via
   ReadApplicationSchema after fresh admission and alpha evidence. The fixture
   pins header confinement, pagination and redaction, and unchanged private
-  database bytes and namespace. Handoff: go-1/cli48c-wip. Next scope transfer
-  and publication. Reuse nativeHandoffEnv at the later child boundary.
+  database bytes and namespace. Slice 6a adds the native PR successor policy
+  and typed historical Actions receipt source, with the native CLI receipt
+  read bound. Handoff: go-1/cli48c-wip. Next bind the locked transfer to the
+  existing publication helper. Reuse nativeHandoffEnv at the later child boundary.
   Command wiring waits for all admission gates.
 - [x] `CLI-48d`. Native offline `__native-install` arguments and dispatch.
   The merged entry handles archive/manifest/prefix/channel/product and
