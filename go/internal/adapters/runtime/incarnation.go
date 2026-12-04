@@ -69,8 +69,9 @@ func (o Observation) Match(expected Incarnation) State {
 
 type Observer struct {
 	Process ports.Process
-	// ReportAncestryCommandExit distinguishes a failed inventory from no caller evidence.
-	ReportAncestryCommandExit bool
+	// ReportCallerProbeFailure distinguishes an ancestry command failure or a
+	// known non-live caller from missing evidence.
+	ReportCallerProbeFailure bool
 }
 
 const probeLimit = 512

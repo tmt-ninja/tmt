@@ -458,7 +458,7 @@ func TestAgyDigestAdmissionUsesOneExactReadBeforeProcessProof(t *testing.T) {
 		wantQueries                                   []string
 		wantProof                                     bool
 		processQueries                                int
-		ownerOutput                                   string
+		ownerOutput, callerState                      string
 		nonRunningState                               string
 		ownerError, ancestryError                     error
 		ancestryExit                                  int
@@ -662,6 +662,16 @@ func TestAgyDigestAdmissionUsesOneExactReadBeforeProcessProof(t *testing.T) {
 			ownerError: errors.New("private owner probe failed"), wantRefusal: "launch:continuation:owner_probe"},
 		{name: "awaiting owner probe expired", awaiting: true, expireDuringOwnerProbe: true, wantQueries: []string{"endpoint", "resume"}, processQueries: 3,
 			ownerError: errors.New("private owner probe failed"), wantRefusal: "launch:deadline"},
+		{name: "stopped caller during claimed recheck", runtimeFence: &main, callerState: "T",
+			wantQueries: []string{"endpoint", "resume"}, processQueries: 2, wantRefusal: "launch:caller:process"},
+		{name: "gone caller with competing marker", markerBinding: otherID, callerState: "Z",
+			wantQueries: []string{"endpoint", "resume"}, processQueries: 2, wantRefusal: "launch:caller:process"},
+		{name: "awaiting stopped caller observed after deadline", awaiting: true, callerState: "T", expireDuringRuntimeProbe: true,
+			wantQueries: []string{"endpoint", "resume"}, processQueries: 2, wantRefusal: "launch:deadline"},
+		{name: "caller with unknown process state stays quiet", callerState: "?",
+			wantQueries: []string{"endpoint", "resume"}, processQueries: 2},
+		{name: "capture-only stopped caller stays quiet", captureOnly: true, callerState: "T",
+			wantQueries: []string{"endpoint", "resume"}, processQueries: 2},
 		{name: "running ancestry inventory exits nonzero during claimed recheck", runtimeFence: &main, ancestryExit: 1,
 			wantQueries: []string{"endpoint", "resume"}, processQueries: 1, wantRefusal: "launch:caller:process"},
 		{name: "awaiting ancestry inventory exits nonzero after deadline", awaiting: true, ancestryExit: 1, expireDuringAncestryProbe: true,
@@ -948,7 +958,11 @@ func TestAgyDigestAdmissionUsesOneExactReadBeforeProcessProof(t *testing.T) {
 					if tc.changedRuntime {
 						return ports.Bounded{Stdout: []byte("Mon Jan 1 00:00:01 2024 S\n")}, nil
 					}
-					return ports.Bounded{Stdout: []byte(start + " S\n")}, nil
+					state := tc.callerState
+					if state == "" {
+						state = "S"
+					}
+					return ports.Bounded{Stdout: []byte(start + " " + state + "\n")}, nil
 				}
 				if len(spec.Args) == 6 && queries == 3 && spec.Args[1] == fmt.Sprint(ownerPID) {
 					if tc.expireDuringOwnerProbe {

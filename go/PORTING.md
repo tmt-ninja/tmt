@@ -3985,12 +3985,13 @@ remove or keep (lead final gap review).
   (`binding/observation.rs:71-73`). Unobserved or malformed markers stay
   quiet. The pure parser and fake Digest cases pin the distinction and a
   definitely-unsent claimed recheck. Agy Digest admission and recheck
-  distinguish a nonzero ancestry inventory exit from a successful empty
-  inventory (`runtime/evidence.rs:117-136`). The fake cases pin
-  `launch:caller:process`, deadline precedence and definitely-unsent
-  settlement. Capture-only, Agy lifecycle, Claude readiness, hook context,
-  stop and resume-move observers still treat a nonzero ancestry exit like
-  an inventory with no caller. Handoff:
+  distinguish a failed ancestry inventory or a proved stopped or gone
+  caller from a successful inventory with no caller
+  (`runtime/evidence.rs:117-136`). The fake cases pin
+  `launch:caller:process`, deadline precedence, quiet unknown state and
+  definitely-unsent settlement. Capture-only, Agy lifecycle, Claude
+  readiness, hook context, stop and resume-move observers still treat
+  these cases like an inventory with no caller. Handoff:
   go-1/next-wip, remaining caller, process and continuation diagnostics
   still open. Focused checks only.
 - [x] `CLI-49h`. Antigravity legacy `__focus-hook` restart notice.

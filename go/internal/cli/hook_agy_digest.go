@@ -277,7 +277,7 @@ func proveAgyDigestLaunch(ctx context.Context, store ports.Store, endpoint core.
 			return nil, nil
 		}
 	}
-	observer := runtime.Observer{Process: runner, ReportAncestryCommandExit: allowContinuation}
+	observer := runtime.Observer{Process: runner, ReportCallerProbeFailure: allowContinuation}
 	if !awaiting {
 		state := binding.Session.RuntimeState
 		if allowContinuation && state != "running" {
@@ -452,7 +452,7 @@ func agyDigestPaneCallerRefusal(ctx context.Context, endpoint core.EndpointKey, 
 		!validHookIncarnation(core.ProcessIncarnation{PID: pane.PID, StartIdentity: *pane.Incarnation}) {
 		return nil
 	}
-	observer := runtime.Observer{Process: runner, ReportAncestryCommandExit: true}
+	observer := runtime.Observer{Process: runner, ReportCallerProbeFailure: true}
 	main, err := observer.MainInPane(ctx, os.Getpid(), int(pane.PID), "agy")
 	if err != nil {
 		return agyDigestCallerProcessRefusal(ctx)

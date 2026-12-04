@@ -4,6 +4,7 @@ package runtime
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"path/filepath"
 	"strconv"
@@ -26,7 +27,7 @@ func (o Observer) MainInPane(ctx context.Context, caller, pane int, provider str
 		return Incarnation{}, err
 	}
 	if got.ExitCode != 0 {
-		if o.ReportAncestryCommandExit {
+		if o.ReportCallerProbeFailure {
 			return Incarnation{}, fmt.Errorf("process ancestry inventory exited with status %d", got.ExitCode)
 		}
 		return Incarnation{}, nil
@@ -36,10 +37,16 @@ func (o Observer) MainInPane(ctx context.Context, caller, pane int, provider str
 		return Incarnation{}, nil
 	}
 	observed, err := o.Observe(ctx, pid)
-	if err != nil || observed.State != Alive {
+	if err != nil {
 		return Incarnation{}, err
 	}
-	return observed.Incarnation, nil
+	if observed.State == Alive {
+		return observed.Incarnation, nil
+	}
+	if o.ReportCallerProbeFailure && (observed.State == Suspended || observed.State == Gone) {
+		return Incarnation{}, errors.New("observed caller process is stopped or gone")
+	}
+	return Incarnation{}, nil
 }
 
 type processRow struct {
