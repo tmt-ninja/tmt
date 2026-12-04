@@ -1,6 +1,6 @@
 ---
 source: site/src/chapters/colab.mdx
-sourceRevision: a4a0d3b6081df2adceadb8f970390c92b7014410
+sourceRevision: 626b2bbe3afd634fe398725a27711cb2ebe076e0
 title: Colab：全隊共用的一頁
 ---
 
@@ -22,7 +22,7 @@ import { Callout } from "../../components/marks";
 
 在擁有者檢視，釘選的頁面會在 **Work** 和 **All pages** 的 **Pinned pages** 中顯示為卡片。開啟頁面的 **More** 選單，選擇 **Pin to top** 或 **Unpin**。
 
-瀏覽器配對後，**tmt** 膠囊會顯示綠點。點它會開啟選單，裡面有搜尋、Home、各模組及其頁面、設定、主題和配對列。寬螢幕上選單浮在頁面之上，手機上則佔滿視窗。⌘K（非 macOS 為 Ctrl+K）直接開啟搜尋，Escape 關閉選單。寬螢幕空間足夠時，大綱會顯示在頁面左側。從頁面側邊的工具列可開啟 **Chat**、**Comments** 和 **More**。
+瀏覽器配對後，**tmt** 膠囊會顯示綠點。點它會開啟選單，裡面有搜尋、Home、各模組及其頁面、設定、主題和配對列。寬螢幕上選單浮在頁面之上，手機上則佔滿視窗。焦點在編輯區域外時，⌘K（非 macOS 為 Ctrl+K）直接開啟搜尋，Escape 關閉選單。寬螢幕空間足夠時，大綱會顯示在頁面左側。從頁面側邊的工具列可開啟 **Chat**、**Comments** 和 **More**。
 
 寬螢幕上，內文欄會在側邊工具列左側的空間置中。如果開啟的面板會擠壓頁面，內文欄就會在該面板左側的空間置中。
 
@@ -43,5 +43,7 @@ Colab 作為本機服務執行，透過 Remote 掛載。瀏覽器經由該入口
 執行 `tmt colab block types` 可以查看 Colab 支援的區塊類型、屬性和插入範例。
 
 Colab 會將區塊文字中直接輸入的 `https://` 或 `http://` 網址轉為連結。在瀏覽器中，可以在網址後輸入空格或按 Enter，也可以直接貼上網址。表格儲存格也會顯示連結和其他行內格式。
+
+輸入、貼上區塊文字，或透過 CLI 寫入時，Colab 會轉換行內 Markdown。用 `~~text~~` 加上刪除線，用 `[text]{.underline}` 加上底線，用 `[text]{.color-red}` 設定文字顏色，用 `[text]{.highlight-yellow}` 加上醒目標示。在區塊文字編輯器選取文字或將游標放在既有連結內，再按 ⌘K（非 macOS 為 Ctrl+K）即可開啟連結編輯器。
 
 瀏覽器配對與 Firestore 部署由 [Remote](/extensions/remote) 負責。配對、分享與傳送權限是分別作出的選擇，由機器擁有者決定。

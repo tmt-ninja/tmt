@@ -1,6 +1,6 @@
 ---
 source: site/src/chapters/squad.mdx
-sourceRevision: b18b5442e9927c30dcaa04ab706e3e18d3f21858
+sourceRevision: dabb5b7ffe7dc441764ddc1ad20ea9273b4bc57b
 title: Ops：lead、メンバーとワークスペース
 ---
 
@@ -33,14 +33,14 @@ Agents で `m` を押すとメンバーを移動できます。矢印キーで�
 
 <Mdx.h3 id="the-workspace">ワークスペース</Mdx.h3>
 
-**Agents** は squad／メンバーツリーと選択中の会話の上に、全幅の Usage 領域を表示します。Squad を選ぶとメンバーを、メンバーを選ぶと **Talk**、**Measure**、**Checklist** を確認できます。Common pool には、どの Ops squad にも属していない identity が入ります。そのメンバーには squad の会話チェックリストがありません。2 つ目のタブ **Activity** には、使用量、Digest、Core のルーティングルール、squad のジョブがあります。ポリシーの考え方は [Orchestration](/working/orchestration) を参照してください。
+**Agents** では左列の squad／メンバーツリーの上に Usage 領域を表示し、右列は上から選択中の会話を表示します。縦に並ぶレイアウトでは、Usage 領域は上部の全幅に表示されます。Squad を選ぶとメンバーを、メンバーを選ぶと **Talk**、**Measure**、**Checklist** を確認できます。Common pool には、どの Ops squad にも属していない identity が入ります。そのメンバーには squad の会話チェックリストがありません。2 つ目のタブ **Activity** には、使用量、Digest、Core のルーティングルール、squad のジョブがあります。ポリシーの考え方は [Orchestration](/working/orchestration) を参照してください。
 
 <Code>{`
 OPS / UI · Agents
-Usage: observed totals and provider limits
-Squads / members       │ Talk · Measure · Checklist
-▾ product              │ builder
-  reviewer             │ Request and reply history
+Usage / allowance      │ Talk · Measure · Checklist
+Squads / members       │ builder
+▾ product              │ Request and reply history
+  reviewer             │
   builder              │
 Common pool            │ Message to builder
 `}</Code>
@@ -67,7 +67,7 @@ Board は情報をバックグラウンドで更新します。読み取りが�
 
 <Mdx.h3 id="activity-usage-rules-and-jobs">Activity：使用量、ルール、ジョブ</Mdx.h3>
 
-Activity の上部には、使用量のグラフと利用枠が横幅いっぱいに表示されます。その下は、左に **Agents by TOK**、右に **Who can talk to whom** マトリクス、選択内容の説明パネル、下部のページ切り替え欄が並びます。端末が狭いと各領域が縦に並び、フォーカス中の領域だけが開きます。Tab と Shift+Tab で、表示されているグラフ、agent 一覧、マトリクス、ページ切り替え欄の間を移動します。
+端末が200列以上の場合、Activity の左列では、使用量のグラフと利用枠が **Agents by TOK** の上に並びます。右列は上から下まで使い、**Who can talk to whom** マトリクス、説明パネル、下部のページ切り替え欄を表示します。120〜199列では、グラフと利用枠が2列の上に全幅で表示されます。120列未満では、その下に各領域が縦に並び、フォーカス中の領域だけが開きます。Tab と Shift+Tab で、表示されているグラフ、agent 一覧、マトリクス、ページ切り替え欄の間を移動します。
 
 マトリクスでは、送信できるか、待つ必要があるか、ブロックされているかが分かります。数字はこの時間帯のメッセージ数です。マトリクスで `s` を押すと、別の squad や Leads に切り替えられます。説明パネルには、選択中の agent の既定値と異なる設定、経路の送信状態・件数・上限と受信側のバッチ、またはルールの説明が表示されます。
 
@@ -89,7 +89,7 @@ Talk で `!command` を送信すると、そのメンバーの確認済みディ
 
 実行中のコマンドのパネルは Esc で隠せます。エディターの外で `!` を押すと、パネルが再表示されます。
 
-1対1の Talk では、作成中に Ctrl+K を押すと、下書きの **Keep reply** を切り替えられます。`K` で既存の返事を選べます。保持した返事は、そのメンバーの Talk で確認できます。
+1対1の Talk では、作成中に Ctrl+K を押すと、下書きの **Keep reply** を切り替えられます。`K` で既存の返事を選べます。保持した返事は、そのメンバーの Talk で確認できます。固定を外すには、保持した返事を選んで `x` を押します。
 
 追加ターミナルをメンションするには、Talk で `@` を入力します。候補には `member > name` と表示されます。選ぶと `tmt/terminal/<id>` の参照が挿入され、送信先はそのままです。送信済みメッセージで稼働中のターミナルへのメンションをクリックするか、選択して Enter を押すと、下書きを残したまま **Agents** の該当行を開けます。
 

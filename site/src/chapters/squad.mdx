@@ -26,14 +26,14 @@ In Agents, `m` picks up a member for a move. Use the arrows to choose the positi
 
 ### The workspace
 
-**Agents** shows a full-width Usage band above a squad/member tree and the selected conversation. Select a squad to inspect its members, or a member for **Talk**, **Measure** and **Checklist**. The Common pool contains identities with no Ops squad membership; a pool member has no squad conversation checklist. **Activity**, the second tab, holds usage, Digest, Core's routing rules and squad jobs; see [Orchestration](/working/orchestration) for the policy model.
+**Agents** puts the Usage band above the squad/member tree in the left column. The selected conversation fills the right column from the top. In a stacked layout, the Usage band spans the top. Select a squad to inspect its members, or a member for **Talk**, **Measure** and **Checklist**. The Common pool contains identities with no Ops squad membership; a pool member has no squad conversation checklist. **Activity**, the second tab, holds usage, Digest, Core's routing rules and squad jobs; see [Orchestration](/working/orchestration) for the policy model.
 
 <Code>{`
 OPS / UI · Agents
-Usage: observed totals and provider limits
-Squads / members       │ Talk · Measure · Checklist
-▾ product              │ builder
-  reviewer             │ Request and reply history
+Usage / allowance      │ Talk · Measure · Checklist
+Squads / members       │ builder
+▾ product              │ Request and reply history
+  reviewer             │
   builder              │
 Common pool            │ Message to builder
 `}</Code>
@@ -59,7 +59,7 @@ Read the footer and `?` for the keys available on the selected target. Your conf
 
 ### Activity: usage, rules and jobs
 
-Activity puts the usage chart and allowance across the top. Below, **Agents by TOK** is on the left. The right column holds the **Who can talk to whom** matrix, a context panel and the bottom deck. On narrow terminals the areas stack and only the focused area opens. Tab and Shift+Tab move between the chart, agent list, matrix and deck when those areas are visible.
+At 200 columns or wider, Activity puts the usage chart and allowance above **Agents by TOK** in the left column. The full-height right column contains **Who can talk to whom**, the context panel and the bottom deck. At 120–199 columns, the chart and allowance span the top above the two columns. Below 120, the areas stack under that band and only the focused area opens. Tab and Shift+Tab move between the chart, agent list, matrix and deck when those areas are visible.
 
 The matrix shows who can send, who has to wait and who is blocked. The count shows messages this hour. Press `s` in the matrix to switch squads or view Leads. The context panel explains the selected agent’s non-default settings, the selected route’s sending status, count, limit and receiver’s batch, or the selected rule.
 
@@ -81,7 +81,7 @@ Submit `!command` in Talk to run a shell command in that member’s verified dir
 
 While a command is running, Esc hides its panel. Press `!` outside the editor to bring the panel back.
 
-In one-to-one Talk, press Ctrl+K while composing to toggle **Keep reply** for the draft. Use `K` to select an existing reply. Find kept replies in the member’s Talk view.
+In one-to-one Talk, press Ctrl+K while composing to toggle **Keep reply** for the draft. Use `K` to select an existing reply. Find kept replies in the member’s Talk view. Select a kept reply and press `x` to unpin it.
 
 Type `@` in Talk to mention an extra terminal. The picker shows it as `member > name`. Choosing it inserts the `tmt/terminal/<id>` reference without changing the recipient. In a sent message, click a live terminal mention or select it and press Enter to open that terminal’s row in **Agents** while keeping your draft.
 
