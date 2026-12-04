@@ -3433,8 +3433,14 @@ remove or keep (lead final gap review).
   evidence once for either apply or preview. Drift refuses before schema
   reads. Slice 5b-3b binds latest alpha and local schema after the fresh
   observation, validates the captured admission and seals the native tuple
-  fingerprint. Handoff: go-1/cli48c-wip. Next scope the credential boundary
-  and shared local schema reader. Command wiring waits for all admission gates.
+  fingerprint. The dormant credential composer requires invocation auth before
+  discovery, uses distinct metadata and Actions ZIP transport operations, keeps
+  public alpha asset hops credential-free, and reads the supplied Core root via
+  ReadApplicationSchema after fresh admission and alpha evidence. The fixture
+  pins header confinement, pagination and redaction, and unchanged private
+  database bytes and namespace. Handoff: go-1/cli48c-wip. Next scope transfer
+  and publication. Reuse nativeHandoffEnv at the later child boundary.
+  Command wiring waits for all admission gates.
 - [x] `CLI-48d`. Native offline `__native-install` arguments and dispatch.
   The merged entry handles archive/manifest/prefix/channel/product and
   pin/unpin over the verified offline adapters. Trial refuses before opening

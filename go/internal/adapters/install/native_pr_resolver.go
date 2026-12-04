@@ -14,11 +14,14 @@ import (
 	"io"
 	"io/fs"
 	"math"
+	"net/http"
 	"slices"
 	"strings"
 	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/release"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
+	"github.com/tmt-ninja/tmt/go/internal/home"
 )
 
 const (
@@ -38,13 +41,14 @@ type nativePRMetadataGET func(ctx context.Context, url, accept string, limit int
 
 type nativePRMetadataReader struct {
 	get       nativePRMetadataGET
+	getZIP    func(context.Context, string, int) ([]byte, error)
 	deadline  time.Time
 	requests  int
 	remaining int
 }
 
-func newNativePRMetadataReader(get nativePRMetadataGET, deadline time.Time) *nativePRMetadataReader {
-	return &nativePRMetadataReader{get: get, deadline: deadline, remaining: nativePRMetadataLimit}
+func newNativePRMetadataReader(get nativePRMetadataGET, getZIP func(context.Context, string, int) ([]byte, error), deadline time.Time) *nativePRMetadataReader {
+	return &nativePRMetadataReader{get: get, getZIP: getZIP, deadline: deadline, remaining: nativePRMetadataLimit}
 }
 
 // metadata tracks native pr_resolver.rs::Api::metadata. It retains the raw
@@ -580,7 +584,7 @@ func (r *nativePRMetadataReader) zip(ctx context.Context, metadata jsontext.Valu
 		return nil, err
 	}
 	url := fmt.Sprintf("%s/actions/artifacts/%d/zip", nativePRAPIRoot, id)
-	body, _, err := r.get(ctx, url, "application/vnd.github+json", maximum)
+	body, err := r.getZIP(ctx, url, maximum)
 	if err != nil {
 		return nil, err
 	}
@@ -870,6 +874,50 @@ func readNativePRZIPMember(file *zip.File, expected nativePRArchiveMember, bound
 		return nil
 	}
 	return contents
+}
+
+type nativePRResolveRequest struct {
+	root          home.Root
+	pr            uint32
+	target, exact string
+	apply, optIn  bool
+	deadline      time.Time
+}
+
+// resolveNativePR composes acquisition and admission for one invocation.
+// The resolved evidence has no publication or child environment authority.
+func resolveNativePR(ctx context.Context, request nativePRResolveRequest, client *http.Client,
+	lookup home.Env, now func() (uint64, error),
+) (nativePRResolvedAdmission, error) {
+	source, err := release.NewNativeActionsSource(client, lookup)
+	if err != nil {
+		return nativePRResolvedAdmission{}, err
+	}
+	api := newNativePRMetadataReader(source.ReadMetadata, source.ReadArtifactZIP, request.deadline)
+	initial, err := readNativePRInitialObservation(ctx, api, request.pr)
+	if err != nil {
+		return nativePRResolvedAdmission{}, err
+	}
+	frozen, err := selectNativePRCatalogMetadata(ctx, api, request.pr)
+	if err != nil {
+		return nativePRResolvedAdmission{}, err
+	}
+	selected, err := selectNativePRPayloadMetadata(ctx, api, frozen, initial, request.pr, request.target, request.exact, now)
+	if err != nil {
+		return nativePRResolvedAdmission{}, err
+	}
+	return resolveNativePRAdmission(ctx, api, request.pr, initial, frozen, selected, request.apply, request.optIn,
+		nativePRAdmissionSources{
+			alpha: source.ReadLatestAlphaManifest,
+			local: func(ctx context.Context) ([]nativePRDatabaseSchema, error) {
+				version, err := storage.ReadApplicationSchema(ctx, request.root)
+				if err != nil {
+					return nil, errUnknownNativePRSchema
+				}
+				return []nativePRDatabaseSchema{{Domain: "tmt-core-db", Version: version}}, nil
+			},
+			now: now,
+		})
 }
 
 type nativePRAdmissionSources struct {

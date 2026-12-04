@@ -114,6 +114,38 @@ func newNativeActionsHTTPS(client *http.Client, lookup func(string) (string, boo
 	return nativeActionsHTTPS{client: &copy, token: token}, nil
 }
 
+// NativeActionsSource is the invocation-scoped transport for PR acquisition.
+type NativeActionsSource struct {
+	https nativeActionsHTTPS
+}
+
+func NewNativeActionsSource(client *http.Client, lookup func(string) (string, bool)) (*NativeActionsSource, error) {
+	https, err := newNativeActionsHTTPS(client, lookup)
+	if err != nil {
+		return nil, err
+	}
+	return &NativeActionsSource{https: https}, nil
+}
+
+func (s *NativeActionsSource) ReadMetadata(ctx context.Context, raw, accept string, limit int) ([]byte, string, error) {
+	if !strings.HasPrefix(raw, "https://api.github.com/repos/"+repository+"/") {
+		return nil, "", errors.New("release URL is not approved")
+	}
+	response, err := s.https.get(ctx, raw, accept, limit)
+	return response.body, response.link, err
+}
+
+func (s *NativeActionsSource) ReadArtifactZIP(ctx context.Context, raw string, limit int) ([]byte, error) {
+	response, err := s.https.zip(ctx, raw, limit, nil)
+	return response.body, err
+}
+
+func (s *NativeActionsSource) ReadLatestAlphaManifest(ctx context.Context, target string) (NativeAlphaManifest, error) {
+	// The current alpha index, record and manifest are public assets.
+	source := NativeSource{get: nativeHTTPSGet(s.https.client)}
+	return source.ReadLatestAlphaManifest(ctx, target)
+}
+
 func (c nativeActionsHTTPS) get(ctx context.Context, raw, accept string, limit int) (nativeHTTPResponse, error) {
 	if c.token == "" {
 		return nativeHTTPResponse{}, errMissingNativeActionsAuth

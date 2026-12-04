@@ -8,12 +8,20 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
+	"maps"
+	"net/http"
+	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/release"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
+	"github.com/tmt-ninja/tmt/go/internal/home"
+	"github.com/tmt-ninja/tmt/go/test/storagetest"
 )
 
 const fixtureNativePRPull = ` {
@@ -26,6 +34,13 @@ const fixtureNativePRPull = ` {
 const fixtureNativePREnabled = `{"label":{"name":"rc-build"},"id":6202,"event":"labeled","created_at":"2026-10-06T15:00:00Z"}`
 const fixtureNativePRDisabled = `{"label":{"name":"rc-build"},"id":6201,"event":"unlabeled","created_at":"2026-10-06T14:00:00Z"}`
 
+func fixtureNativePRMetadataReader(get nativePRMetadataGET, deadline time.Time) *nativePRMetadataReader {
+	return newNativePRMetadataReader(get, func(ctx context.Context, url string, limit int) ([]byte, error) {
+		body, _, err := get(ctx, url, "application/vnd.github+json", limit)
+		return body, err
+	}, deadline)
+}
+
 func TestNativePRInitialObservationUsesExactRoutesAndOriginalBytes(t *testing.T) {
 	deadline := time.Now().Add(time.Minute)
 	pull := []byte(fixtureNativePRPull)
@@ -33,7 +48,7 @@ func TestNativePRInitialObservationUsesExactRoutesAndOriginalBytes(t *testing.T)
 	routes := []string{"/pulls/234", "/issues/234/timeline?per_page=100&page=1"}
 	expectedLimit := nativePRMetadataLimit
 	calls := 0
-	api := newNativePRMetadataReader(func(ctx context.Context, url, accept string, limit int) ([]byte, string, error) {
+	api := fixtureNativePRMetadataReader(func(ctx context.Context, url, accept string, limit int) ([]byte, string, error) {
 		requestDeadline, hasDeadline := ctx.Deadline()
 		if calls >= len(routes) || url != nativePRAPIRoot+routes[calls] ||
 			accept != "application/vnd.github+json" || !hasDeadline || !requestDeadline.Equal(deadline) ||
@@ -87,7 +102,7 @@ func TestNativePRInitialObservationRefusalOrder(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			calls := 0
-			api := newNativePRMetadataReader(func(_ context.Context, _, _ string, _ int) ([]byte, string, error) {
+			api := fixtureNativePRMetadataReader(func(_ context.Context, _, _ string, _ int) ([]byte, string, error) {
 				calls++
 				switch calls {
 				case 1:
@@ -111,7 +126,7 @@ func TestNativePRMetadataLimits(t *testing.T) {
 	const limit = "PR candidate metadata discovery exceeds its bound."
 	t.Run("request count", func(t *testing.T) {
 		calls := 0
-		api := newNativePRMetadataReader(func(_ context.Context, _, _ string, _ int) ([]byte, string, error) {
+		api := fixtureNativePRMetadataReader(func(_ context.Context, _, _ string, _ int) ([]byte, string, error) {
 			calls++
 			return []byte("{}"), "", nil
 		}, time.Now().Add(time.Minute))
@@ -127,7 +142,7 @@ func TestNativePRMetadataLimits(t *testing.T) {
 	t.Run("cumulative byte bound", func(t *testing.T) {
 		calls := 0
 		body := append([]byte("{}"), bytes.Repeat([]byte(" "), nativePRMetadataLimit/2-2)...)
-		api := newNativePRMetadataReader(func(_ context.Context, _, _ string, maximum int) ([]byte, string, error) {
+		api := fixtureNativePRMetadataReader(func(_ context.Context, _, _ string, maximum int) ([]byte, string, error) {
 			if maximum != nativePRMetadataLimit-calls*len(body) {
 				t.Fatalf("GET limit = %d", maximum)
 			}
@@ -144,7 +159,7 @@ func TestNativePRMetadataLimits(t *testing.T) {
 		}
 	})
 	t.Run("deadline before GET", func(t *testing.T) {
-		api := newNativePRMetadataReader(func(_ context.Context, _, _ string, _ int) ([]byte, string, error) {
+		api := fixtureNativePRMetadataReader(func(_ context.Context, _, _ string, _ int) ([]byte, string, error) {
 			t.Fatal("expired observation reached the transport")
 			return nil, "", nil
 		}, time.Now().Add(-time.Second))
@@ -164,7 +179,7 @@ func TestNativePRMetadataLimits(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			calls := 0
-			api := newNativePRMetadataReader(func(_ context.Context, _, _ string, _ int) ([]byte, string, error) {
+			api := fixtureNativePRMetadataReader(func(_ context.Context, _, _ string, _ int) ([]byte, string, error) {
 				calls++
 				return []byte(test.body), test.link, test.getErr
 			}, time.Now().Add(time.Minute))
@@ -232,7 +247,7 @@ func TestSelectNativePRCatalogMetadata(t *testing.T) {
 			if test.run != "" {
 				responses[trustedRun] = test.run
 			}
-			api := newNativePRMetadataReader(func(_ context.Context, url, _ string, _ int) ([]byte, string, error) {
+			api := fixtureNativePRMetadataReader(func(_ context.Context, url, _ string, _ int) ([]byte, string, error) {
 				if calls >= len(test.calls) || url != nativePRAPIRoot+"/"+test.calls[calls] {
 					t.Fatalf("unexpected request %d: %s", calls, url)
 				}
@@ -272,7 +287,7 @@ func TestNativePRCatalogInventoryBoundsAndMetadataEquality(t *testing.T) {
 		{"overbound generations", fixturePRInventory(nineRuns...), "PR catalog run inventory exceeds its bound."},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			api := newNativePRMetadataReader(func(_ context.Context, url, _ string, _ int) ([]byte, string, error) {
+			api := fixtureNativePRMetadataReader(func(_ context.Context, url, _ string, _ int) ([]byte, string, error) {
 				if url != nativePRAPIRoot+"/"+fixturePRInventoryRoute {
 					t.Fatal("invalid inventory reached later requests")
 				}
@@ -439,7 +454,7 @@ func TestSelectNativePRPayloadMetadataDoesNotDownloadPayload(t *testing.T) {
 				},
 			}
 			calls := 0
-			api := newNativePRMetadataReader(func(_ context.Context, url, accept string, limit int) ([]byte, string, error) {
+			api := fixtureNativePRMetadataReader(func(_ context.Context, url, accept string, limit int) ([]byte, string, error) {
 				calls++
 				switch {
 				case calls == 1 && url == nativePRAPIRoot+"/"+catalogZIPRoute && limit == nativePRCatalogZIPMax:
@@ -612,7 +627,7 @@ func TestNativePRAdmissionDownloadsOnlyForApplyAndRereadsOnce(t *testing.T) {
 				responses[test.route] = []byte(test.replacement)
 			}
 			calls := 0
-			api := newNativePRMetadataReader(func(_ context.Context, url, _ string, limit int) ([]byte, string, error) {
+			api := fixtureNativePRMetadataReader(func(_ context.Context, url, _ string, limit int) ([]byte, string, error) {
 				if calls >= len(routes) || url != nativePRAPIRoot+"/"+routes[calls] {
 					t.Fatalf("unexpected request %d: %s", calls, url)
 				}
@@ -735,7 +750,7 @@ func TestResolveNativePRAdmissionCapturesOrderedSchemaEvidence(t *testing.T) {
 				bodies[payloadRoute] = []byte(strings.Replace(payload, "false", "true", 1))
 			}
 			var sequence []string
-			api := newNativePRMetadataReader(func(_ context.Context, url, _ string, _ int) ([]byte, string, error) {
+			api := fixtureNativePRMetadataReader(func(_ context.Context, url, _ string, _ int) ([]byte, string, error) {
 				i := len(sequence)
 				if i >= len(routes) || url != nativePRAPIRoot+"/"+routes[i] {
 					t.Fatalf("unexpected observation %q", url)
@@ -809,4 +824,231 @@ func fixturePRAdmissionManifest(t *testing.T, candidate nativePRCandidate, versi
 		t.Fatal(err)
 	}
 	return body
+}
+
+type nativePRFixtureTransport func(*http.Request) (*http.Response, error)
+
+func (transport nativePRFixtureTransport) RoundTrip(request *http.Request) (*http.Response, error) {
+	return transport(request)
+}
+
+func TestResolveNativePRComposesCredentialAndSchemaBoundary(t *testing.T) {
+	const token = "synthetic-PR-credential"
+	const second = "synthetic-secondary"
+	const pullRoute = "pulls/42"
+	const timelineRoute = "issues/42/timeline?per_page=100&page=1"
+	const inventoryRoute = "actions/artifacts?name=tmt-pr-rc-catalog-v2-pr42&per_page=100&page=1"
+	const runRoute = "actions/runs/9001"
+	const catalogRoute = "actions/artifacts/8201"
+	const payloadRoute = "actions/artifacts/1003"
+	const catalogBlob = "https://fixture.blob.core.windows.net/container/catalog.zip?signature=synthetic"
+	const payloadBlob = "https://fixture.blob.core.windows.net/container/payload.zip?signature=synthetic"
+	catalog := fixturePRCatalogDocument()
+	pull := []byte(strings.Replace(fixtureNativePRPull, "234", "42", 1))
+	timeline := []byte("[" + fixtureNativePREnabled + "]")
+	epoch, err := nativePREligibilityFromAPI(pull, timeline)
+	if err != nil {
+		t.Fatal(err)
+	}
+	catalog.Eligibility = epoch
+	catalog.PublishedAtMS, catalog.ExpiresAtMS = epoch.EnabledAtMS, epoch.EnabledAtMS+60000
+	candidate := &catalog.Candidates[3]
+	archive := []byte("synthetic archive")
+	candidate.Archive.Bytes, candidate.Archive.SHA256 = uint64(len(archive)), nativePRDigest(archive)
+	candidate.ApplicationSchema.Databases = []nativePRDatabaseSchema{{Domain: "tmt-core-db", Version: uint32(storage.SchemaVersion)}}
+	manifest := fixturePRAdmissionManifest(t, *candidate, candidate.Version, candidate.ApplicationSchema)
+	candidate.DistManifest.Bytes, candidate.DistManifest.SHA256 = uint64(len(manifest)), nativePRDigest(manifest)
+	payloadZIP := fixtureNativePRPayloadZIP(t, candidate.DistManifest, candidate.Archive, manifest, archive)
+	candidate.PayloadArtifact.ZipBytes, candidate.PayloadArtifact.ZipSHA256 = uint64(len(payloadZIP)), nativePRDigest(payloadZIP)
+	raw, err := json.Marshal(catalog)
+	if err != nil {
+		t.Fatal(err)
+	}
+	catalogZIP := fixturePRCatalogZIP(t, "catalog.json", 0, 0644, raw, false)
+	catalogMetadata := fixturePRArtifact(8201, 9001, "tmt-pr-rc-catalog-v2-pr42", uint64(len(catalogZIP)), nativePRDigest(catalogZIP))
+	payloadMetadata := fixturePRArtifact(candidate.PayloadArtifact.ID, 9001, candidate.PayloadArtifact.Name,
+		uint64(len(payloadZIP)), nativePRDigest(payloadZIP))
+	alphaURLs, alphaBodies := fixtureNativePRAlphaRoutes(t, *candidate)
+	knownBodies := map[string][]byte{
+		pullRoute: pull, timelineRoute: timeline, inventoryRoute: []byte(fixturePRInventory(catalogMetadata)),
+		runRoute: []byte(fixturePRRun(9001, nativePRWorkflowID)), catalogRoute: []byte(catalogMetadata),
+		payloadRoute: []byte(payloadMetadata), fixturePRWorkflowRoute: []byte(`{"id":380603134,"path":".github/workflows/pr-rc.yml"}`),
+	}
+	public := map[string][]byte{catalogBlob: catalogZIP, payloadBlob: payloadZIP}
+	for i, rawURL := range alphaURLs {
+		public[rawURL] = alphaBodies[i]
+	}
+
+	lookup := home.Env(func(key string) (string, bool) {
+		switch key {
+		case "GH_TOKEN":
+			return token, true
+		case "GITHUB_TOKEN":
+			return second, true
+		default:
+			t.Fatal("unexpected credential key")
+			return "", false
+		}
+	})
+	world := t.TempDir()
+	missingDir := filepath.Join(world, "missing")
+	missing := home.Root{Dir: missingDir, Database: filepath.Join(missingDir, home.DatabaseName)}
+	current := storagetest.Seed(t, filepath.Join(world, "current"))
+	for _, test := range []struct {
+		name, want                                string
+		apply, missing, transportError, paginated bool
+	}{
+		{name: "preview"},
+		{name: "apply", apply: true},
+		{name: "missing private schema", missing: true, want: errUnknownNativePRSchema.Error()},
+		{name: "redacted transport error", transportError: true, want: "HTTPS release request failed"},
+		{name: "incomplete metadata", paginated: true, want: "PR candidate metadata inventory is incomplete."},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			apiURL := func(route string) string { return nativePRAPIRoot + "/" + route }
+			catalogZIPURL, payloadZIPURL := apiURL(catalogRoute+"/zip"), apiURL(payloadRoute+"/zip")
+			routes := []string{apiURL(pullRoute), apiURL(timelineRoute), apiURL(inventoryRoute), apiURL(runRoute),
+				apiURL(fixturePRWorkflowRoute), apiURL(catalogRoute), catalogZIPURL, catalogBlob, apiURL(payloadRoute)}
+			if test.apply {
+				routes = append(routes, payloadZIPURL, payloadBlob)
+			}
+			routes = append(routes, apiURL(pullRoute), apiURL(timelineRoute), apiURL(inventoryRoute), apiURL(runRoute), apiURL(catalogRoute), apiURL(payloadRoute))
+			routes = append(routes, alphaURLs...)
+			if test.transportError || test.paginated {
+				routes = routes[:1]
+			}
+			calls := 0
+			client := &http.Client{Transport: nativePRFixtureTransport(func(request *http.Request) (*http.Response, error) {
+				raw := request.URL.String()
+				if calls >= len(routes) || raw != routes[calls] || request.Method != http.MethodGet {
+					t.Fatalf("unexpected synthetic request at %d: %s", calls, raw)
+				}
+				calls++
+				route, isAPI := strings.CutPrefix(raw, nativePRAPIRoot+"/")
+				wantAuth := ""
+				if isAPI {
+					wantAuth = "Bearer " + token
+				}
+				if request.Header.Get("Authorization") != wantAuth {
+					t.Fatal("credential escaped its API hop or used the wrong source")
+				}
+				if test.transportError {
+					return nil, errors.New("private failure " + token)
+				}
+				header := make(http.Header)
+				if test.paginated {
+					header.Set("Link", "<https://fixture.invalid/page>; rel=next")
+				}
+				body := public[raw]
+				status := http.StatusOK
+				switch raw {
+				case catalogZIPURL:
+					status = http.StatusFound
+					header.Set("Location", catalogBlob)
+				case payloadZIPURL:
+					status = http.StatusFound
+					header.Set("Location", payloadBlob)
+				default:
+					if isAPI {
+						body = knownBodies[route]
+					}
+				}
+				return &http.Response{StatusCode: status, Header: header, Body: io.NopCloser(bytes.NewReader(body)), ContentLength: int64(len(body))}, nil
+			})}
+			root := current
+			if test.missing {
+				root = missing
+			}
+			before := snapshotNativeInspection(t, world)
+			got, err := resolveNativePR(t.Context(), nativePRResolveRequest{
+				root: root, pr: 42, target: candidate.Target, exact: candidate.Version, apply: test.apply, deadline: time.Now().Add(time.Minute),
+			}, client, lookup, func() (uint64, error) { return catalog.PublishedAtMS + 1000, nil })
+			if calls != len(routes) {
+				t.Fatalf("observed %d of %d expected requests, error: %v", calls, len(routes), err)
+			}
+			if !maps.Equal(before, snapshotNativeInspection(t, world)) {
+				t.Fatal("schema observation changed private bytes or namespace")
+			}
+			if test.want != "" {
+				if err == nil || err.Error() != test.want || got.fingerprint != "" || got.payload.archive != nil {
+					t.Fatalf("expected redacted refusal %q", test.want)
+				}
+				return
+			}
+			if err != nil || got.fingerprint == "" ||
+				!slices.Equal(got.provenance.Admission.LocalSchemas, candidate.ApplicationSchema.Databases) ||
+				test.apply && !bytes.Equal(got.payload.archive, archive) || !test.apply && got.payload.archive != nil {
+				t.Fatalf("unexpected resolver result, error: %v", err)
+			}
+			wire, err := json.Marshal(got.provenance)
+			if err != nil || bytes.Contains(wire, []byte(token)) || bytes.Contains(wire, []byte(second)) {
+				t.Fatal("credential leaked into resolver evidence")
+			}
+		})
+	}
+
+	for _, primary := range []string{"", token + "\n"} {
+		t.Run(fmt.Sprintf("credential refusal length %d", len(primary)), func(t *testing.T) {
+			client := &http.Client{Transport: nativePRFixtureTransport(func(*http.Request) (*http.Response, error) {
+				t.Fatal("credential refusal performed HTTP")
+				return nil, nil
+			})}
+			request := nativePRResolveRequest{root: missing, pr: 42, target: candidate.Target, deadline: time.Now().Add(time.Minute)}
+			before := snapshotNativeInspection(t, world)
+			got, err := resolveNativePR(t.Context(), request, client, func(key string) (string, bool) {
+				if key == "GH_TOKEN" {
+					return primary, primary != ""
+				}
+				return second, primary != ""
+			}, func() (uint64, error) {
+				t.Fatal("credential refusal reached admission clock")
+				return 0, nil
+			})
+			if err == nil || !strings.HasPrefix(err.Error(), "PR channels require GitHub Actions read authentication:") ||
+				strings.Contains(err.Error(), token) || got.fingerprint != "" || !maps.Equal(before, snapshotNativeInspection(t, world)) {
+				t.Fatal("expected redacted credential refusal with the private namespace unchanged")
+			}
+		})
+	}
+	env := []string{"PATH=/private/bin", "GH_TOKEN=" + token, "TMT_HOME=/private/core", "GITHUB_TOKEN=" + second}
+	if !slices.Equal(nativeHandoffEnv(env), []string{env[0], env[2]}) || env[1] != "GH_TOKEN="+token || env[3] != "GITHUB_TOKEN="+second {
+		t.Fatal("child credential stripping did not preserve the invocation environment")
+	}
+}
+
+func fixtureNativePRAlphaRoutes(t *testing.T, candidate nativePRCandidate) ([]string, [][]byte) {
+	t.Helper()
+	const index = "https://raw.githubusercontent.com/tmt-ninja/tmt/release-index/"
+	const releaseURL = "https://github.com/tmt-ninja/tmt/releases/download/v1.2.3-alpha.8/"
+	const tag = "v1.2.3-alpha.8"
+	const version = "1.2.3-alpha.8"
+	schema := candidate.ApplicationSchema
+	schema.SourceSHA = strings.Repeat("d", 40)
+	manifest := fixturePRAdmissionManifest(t, candidate, version, schema)
+	asset := func(name, url string, body []byte) map[string]any {
+		return map[string]any{"name": name, "url": url, "size": len(body), "sha256": nativePRDigest(body)}
+	}
+	marshal := func(value map[string]any) []byte {
+		t.Helper()
+		raw, err := json.Marshal(value)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return raw
+	}
+	archives := map[string]any{}
+	for _, target := range nativePRTargets {
+		name := "tmt-cli-" + target + ".tar.gz"
+		archives[target] = asset(name, releaseURL+name, []byte("unused alpha archive"))
+	}
+	record := marshal(map[string]any{
+		"schemaVersion": 1, "product": "cli", "tag": tag, "version": version, "releaseId": 71,
+		"sourceSha": schema.SourceSHA, "manifest": asset("dist-manifest.json", releaseURL+"dist-manifest.json", manifest), "archives": archives,
+	})
+	recordURL := index + "records/" + tag + ".json"
+	pointer := marshal(map[string]any{
+		"schemaVersion": 1, "product": "cli", "tag": tag, "version": version, "channel": "alpha",
+		"record": asset("tmt-release-record.json", recordURL, record),
+	})
+	return []string{index + "channels/cli/alpha.json", recordURL, releaseURL + "dist-manifest.json"}, [][]byte{pointer, record, manifest}
 }
