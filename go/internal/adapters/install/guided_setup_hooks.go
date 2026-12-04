@@ -42,6 +42,16 @@ const (
 	GuidedAllowanceBlocked GuidedAllowanceStep = "blocked"
 )
 
+// ActivationNote is shown for a mod scheduled for installation or refresh.
+func (a GuidedSetupAllowance) ActivationNote() string {
+	switch a.Step {
+	case GuidedAllowanceInstall, GuidedAllowanceRefresh:
+		return claudeAllowanceActivation
+	default:
+		return ""
+	}
+}
+
 // PlanGuidedSetupHooks freezes the skill targets, file hooks, per-launch
 // choices and Claude allowance step from one provider and environment snapshot.
 func PlanGuidedSetupHooks(root home.Root, userHome, cwd string, path []string,

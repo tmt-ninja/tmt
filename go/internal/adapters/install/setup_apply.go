@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime/usage"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
@@ -262,6 +263,14 @@ func (p SetupPlan) SettingsPreviewPaths() (target, backupDirectory string) {
 		return "", ""
 	}
 	return p.file.target, filepath.Join(filepath.Dir(p.file.provider.settings), setupBackupDirectory)
+}
+
+// BackupWarning reads the advisory for this file hook's backup directory.
+func (p SetupPlan) BackupWarning() string {
+	if p.file.provider.settings == "" {
+		return ""
+	}
+	return setupBackupWarning(p.file.provider.settings)
 }
 
 func confirmClaudeSetupPaths(settings string) error {
@@ -540,7 +549,7 @@ func setupBackupWarning(settings string) string {
 	for count <= 32 {
 		names, err := f.Readdirnames(64)
 		for _, name := range names {
-			if strings.HasPrefix(name, "settings.tmt-backup-") && strings.HasSuffix(name, ".json") {
+			if utf8.ValidString(name) && strings.HasPrefix(name, "settings.tmt-backup-") && strings.HasSuffix(name, ".json") {
 				count++
 			}
 		}

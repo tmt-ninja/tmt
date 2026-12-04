@@ -3441,8 +3441,11 @@ remove or keep (lead final gap review).
   native section and notice order before consent.
   `TestGuidedSetupFullPreviewMatchesNative` pairs complete stdout on
   private homes, accounting for the isolated flavor's launcher spelling
-  in usage hints. JSON completion, command wiring, consent and
-  application remain open.
+  in usage hints. The read-only JSON completion projection preserves
+  native plan and extension field order, optional diagnostics and backup
+  advisories. `TestGuidedSetupCurrentJSONMatchesNative` pairs the current
+  report on private ready releases with no file-hook adoption. Applied
+  results, command wiring, consent and application remain open.
 - [ ] `CLI-48f`. Managed Pi and Herdr refresh. Port skill_refresh_command's
   existing-owned-only Pi bridge and Herdr managed back-key refreshes into
   the worker report. Use the existing explicit installation owners and fake
