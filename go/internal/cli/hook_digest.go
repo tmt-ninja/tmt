@@ -319,7 +319,7 @@ func (app application) proveClaudeStop(ctx context.Context, root home.Root, stor
 	if capture.Binding.ID == "" {
 		return claude.StartupCapture{}, core.ProcessIncarnation{}, nil
 	}
-	observer := runtime.Observer{Process: runner}
+	observer := runtime.Observer{Process: runner, RequireLiveCaller: mode == claudeDigestFullProof}
 	if !forDigest {
 		main, err := claude.ProveStop(ctx, stop, capture, observer)
 		return capture, main, err
@@ -543,7 +543,7 @@ func proveClaudeDigestTmuxCaller(ctx context.Context, claim callerClaim, probe c
 	if pane.Incarnation == nil || !validHookIncarnation(core.ProcessIncarnation{PID: pane.PID, StartIdentity: *pane.Incarnation}) {
 		return runtime.Incarnation{}, nil
 	}
-	observer := runtime.Observer{Process: runner, ReportCallerProbeFailure: true}
+	observer := runtime.Observer{Process: runner, ReportCallerProbeFailure: true, RequireLiveCaller: true}
 	main, err := observer.MainInPane(ctx, os.Getpid(), int(pane.PID), "claude")
 	if err != nil || main.Valid() && reportedPID != 0 && uint64(main.PID) != uint64(reportedPID) {
 		return runtime.Incarnation{}, digestCallerProcessRefusal(ctx)

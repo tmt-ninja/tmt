@@ -31,8 +31,8 @@ func TestEmbeddedCodexHookRequiresExactOwnerAndForeground(t *testing.T) {
 		{"shared server outside pane", strings.Replace(snapshot, "20 15 20 20 codex", "20 1 20 0 codex", 1), 40, 15, 0},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			if got := embeddedCodexHookPID(parseProcessRows([]byte(test.rows), true), test.caller, 10, test.own); got != test.want {
-				t.Fatalf("provider PID = %d, want %d", got, test.want)
+			if got, placed := embeddedCodexHookPlacement(parseProcessRows([]byte(test.rows), true), test.caller, 10, test.own); placed != (test.want != 0) || placed && got != test.want {
+				t.Fatalf("provider PID = %d, placed = %t, want placed PID %d", got, placed, test.want)
 			}
 		})
 	}
@@ -59,11 +59,11 @@ func TestEmbeddedCodexHookRechecksIncarnationsAndPlacement(t *testing.T) {
 	}}}
 	failure := errors.New("private process probe failure")
 	for _, test := range []struct {
-		name, pidReuse, args, failStage, callerStatus  string
-		move, optIn, noCandidate, nonzero              bool
-		differentPID, sessionMismatch, stopBeforeOwner bool
-		wantErr, callerError                           bool
-		want                                           int
+		name, pidReuse, args, failStage, callerStatus                     string
+		move, optIn, noCandidate, nonzero, requireLive                    bool
+		differentPID, sessionMismatch, stopBeforeOwner, misplaced, nested bool
+		wantErr, callerError                                              bool
+		want                                                              int
 	}{
 		{name: "owned", want: 20},
 		{name: "runtime PID reused", pidReuse: "20"},
@@ -75,7 +75,14 @@ func TestEmbeddedCodexHookRechecksIncarnationsAndPlacement(t *testing.T) {
 		{name: "ordinary inventory error remains raw", failStage: "initial", wantErr: true},
 		{name: "nonzero initial inventory typed", optIn: true, nonzero: true, wantErr: true, callerError: true},
 		{name: "ordinary nonzero inventory stays quiet", nonzero: true},
-		{name: "empty inventory stays quiet", optIn: true, noCandidate: true},
+		{name: "empty inventory stays quiet outside full Digest", optIn: true, noCandidate: true},
+		{name: "full Digest absent caller", optIn: true, requireLive: true, noCandidate: true, wantErr: true, callerError: true},
+		{name: "full Digest nested caller", optIn: true, requireLive: true, nested: true, wantErr: true, callerError: true},
+		{name: "full Digest unknown caller", optIn: true, requireLive: true, callerStatus: "?", wantErr: true, callerError: true, stopBeforeOwner: true},
+		{name: "full Digest proved caller with wrong placement keeps launch refusal", optIn: true, requireLive: true, misplaced: true, stopBeforeOwner: true},
+		{name: "full Digest unknown caller precedes wrong placement", optIn: true, requireLive: true, misplaced: true,
+			callerStatus: "?", wantErr: true, callerError: true, stopBeforeOwner: true},
+		{name: "full Digest late placement error stays raw", optIn: true, requireLive: true, failStage: "later", wantErr: true},
 		{name: "initial caller observation error typed", optIn: true, failStage: "caller", wantErr: true, callerError: true},
 		{name: "stopped caller typed", optIn: true, callerStatus: "T", wantErr: true, callerError: true},
 		{name: "gone caller typed", optIn: true, callerStatus: "Z", wantErr: true, callerError: true},
@@ -100,7 +107,7 @@ func TestEmbeddedCodexHookRechecksIncarnationsAndPlacement(t *testing.T) {
 			if test.differentPID {
 				expected.Session.Runtime = &core.ProcessIncarnation{PID: 21, StartIdentity: start}
 			}
-			observer := Observer{ReportCallerProbeFailure: test.optIn, Process: codexHookProbeRunner(func(spec ports.ProcessSpec) (ports.Bounded, error) {
+			observer := Observer{ReportCallerProbeFailure: test.optIn, RequireLiveCaller: test.requireLive, Process: codexHookProbeRunner(func(spec ports.ProcessSpec) (ports.Bounded, error) {
 				if spec.Args[0] == "-A" {
 					snapshots++
 					if test.stopBeforeOwner && snapshots > 1 {
@@ -115,6 +122,12 @@ func TestEmbeddedCodexHookRechecksIncarnationsAndPlacement(t *testing.T) {
 					selected := codexHookSnapshot
 					if test.noCandidate {
 						selected = ""
+					}
+					if test.nested {
+						selected = strings.Replace(selected, "30 20 20 20 sh", "30 20 20 20 codex", 1)
+					}
+					if test.misplaced {
+						selected = strings.Replace(selected, "20 15 20 20", "20 15 21 20", 1)
 					}
 					if test.move && snapshots == 2 {
 						selected = strings.Replace(selected, "40 30 20 20", "40 50 20 20", 1)

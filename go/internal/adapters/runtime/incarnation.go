@@ -72,6 +72,8 @@ type Observer struct {
 	// ReportCallerProbeFailure distinguishes an ancestry command failure or a
 	// known non-live caller from missing evidence.
 	ReportCallerProbeFailure bool
+	// RequireLiveCaller also reports inconclusive main-process evidence.
+	RequireLiveCaller bool
 }
 
 const probeLimit = 512

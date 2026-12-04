@@ -205,7 +205,7 @@ func (app application) withCodexDigestLaunch(ctx context.Context, root home.Root
 	if err != nil {
 		return digestCallerStorageRefusal(ctx, err)
 	}
-	observer := runtime.Observer{Process: runner, ReportCallerProbeFailure: true}
+	observer := runtime.Observer{Process: runner, ReportCallerProbeFailure: true, RequireLiveCaller: true}
 	if selection == hookCaptureNoBinding {
 		for _, pane := range probe.Panes {
 			if pane.ID != claim.pane.PaneID || !claim.matchesEndpoint(probe.Server, &pane) || pane.PID == 0 || pane.PID > math.MaxInt32 {

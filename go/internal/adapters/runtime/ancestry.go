@@ -34,6 +34,9 @@ func (o Observer) MainInPane(ctx context.Context, caller, pane int, provider str
 	}
 	pid := mainPID(got.Stdout, caller, pane, provider)
 	if pid == 0 {
+		if o.RequireLiveCaller {
+			return Incarnation{}, errors.New("main caller process not found")
+		}
 		return Incarnation{}, nil
 	}
 	observed, err := o.Observe(ctx, pid)
@@ -43,8 +46,8 @@ func (o Observer) MainInPane(ctx context.Context, caller, pane int, provider str
 	if observed.State == Alive {
 		return observed.Incarnation, nil
 	}
-	if o.ReportCallerProbeFailure && (observed.State == Suspended || observed.State == Gone) {
-		return Incarnation{}, errors.New("observed caller process is stopped or gone")
+	if o.RequireLiveCaller || o.ReportCallerProbeFailure && (observed.State == Suspended || observed.State == Gone) {
+		return Incarnation{}, errors.New("observed caller process could not be confirmed live")
 	}
 	return Incarnation{}, nil
 }

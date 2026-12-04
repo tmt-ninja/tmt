@@ -4124,10 +4124,11 @@ remove or keep (lead final gap review).
   An exact no-binding read checks the main Codex caller on the same pane
   before returning `launch:caller`, with or without a pane marker. Explicit
   process failures use the caller-process detail with deadline precedence.
-  Fakes pin one read, quiet inconclusive evidence and the unsent recheck.
-  Remaining gap: Go keeps absent, nested and unknown caller evidence quiet;
-  native maps an empty result from `observe_main_in_pane` to a process
-  refusal (`runtime/evidence.rs:117-136,175-188`, `provider_hook_command.rs:969-984`).
+  Fakes pin one read and the unsent recheck. Full Claude, Agy and embedded
+  Codex Digest proofs map absent, nested and unknown main callers to the same
+  process refusal (`runtime/evidence.rs:117-136,175-188`, `provider_hook_command.rs:969-984`).
+  Codex keeps the later foreground/owner-placement filter separate. Ordinary
+  hooks, BeforeDigest and shared Codex retain their existing proof modes.
   Handoff:
   go-1/next-wip, remaining caller, process and continuation diagnostics
   still open. Focused checks only.

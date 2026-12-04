@@ -53,40 +53,50 @@ func (o Observer) ProveEmbeddedCodexHook(ctx context.Context, identity core.Iden
 	default:
 		return Incarnation{}, nil
 	}
-	readMain := func(reportProbeFailure bool) (int, error) {
+	readMain := func(reportProbeFailure bool) (int, bool, error) {
 		got, err := o.queryPS(ctx, ancestryLimit, "-A", "-o", "pid=,ppid=,pgid=,tpgid=,comm=")
 		if reportProbeFailure {
 			if err == nil && got.ExitCode != 0 {
 				err = fmt.Errorf("Codex caller inventory exited with status %d", got.ExitCode)
 			}
 			if err != nil {
-				return 0, &EmbeddedCodexCallerProbeError{err: err}
+				return 0, false, &EmbeddedCodexCallerProbeError{err: err}
 			}
 		}
 		if err != nil || got.ExitCode != 0 {
-			return 0, err
+			return 0, false, err
 		}
 		rows := parseProcessRows(got.Stdout, true)
-		return embeddedCodexHookPID(rows, caller, int(binding.PanePID), owner.PID), nil
+		main, placed := embeddedCodexHookPlacement(rows, caller, int(binding.PanePID), owner.PID)
+		return main, placed, nil
 	}
 	reportSessionMismatch := running && o.ReportCallerProbeFailure && session.Runtime.PID <= math.MaxInt32 &&
 		(Incarnation{PID: int(session.Runtime.PID), Start: session.Runtime.StartIdentity}).Valid()
-	main, err := readMain(o.ReportCallerProbeFailure)
-	pidMismatch := running && session.Runtime.PID != uint64(main)
-	if err != nil || main == 0 || pidMismatch && !reportSessionMismatch {
+	main, placed, err := readMain(o.ReportCallerProbeFailure)
+	if err != nil {
 		return Incarnation{}, err
 	}
+	if main == 0 {
+		if o.RequireLiveCaller {
+			return Incarnation{}, &EmbeddedCodexCallerProbeError{err: errors.New("main Codex caller process not found")}
+		}
+		return Incarnation{}, nil
+	}
+	pidMismatch := running && session.Runtime.PID != uint64(main)
+	if !o.RequireLiveCaller && (!placed || pidMismatch && !reportSessionMismatch) {
+		return Incarnation{}, nil
+	}
 	live, err := o.Observe(ctx, main)
-	if o.ReportCallerProbeFailure {
-		if err == nil && (live.State == Suspended || live.State == Gone) {
-			err = errors.New("observed Codex caller is stopped or gone")
+	if o.ReportCallerProbeFailure || o.RequireLiveCaller {
+		if err == nil && live.State != Alive && (o.RequireLiveCaller || live.State == Suspended || live.State == Gone) {
+			err = errors.New("observed Codex caller could not be confirmed live")
 		}
 		if err != nil {
 			return Incarnation{}, &EmbeddedCodexCallerProbeError{err: err}
 		}
 	}
 	sessionMismatch := pidMismatch || running && session.Runtime.StartIdentity != live.Incarnation.Start
-	if err != nil || live.State != Alive || sessionMismatch && !reportSessionMismatch {
+	if err != nil || live.State != Alive || !placed || sessionMismatch && !reportSessionMismatch {
 		return Incarnation{}, err
 	}
 	var parsed bool
@@ -115,20 +125,18 @@ func (o Observer) ProveEmbeddedCodexHook(ctx context.Context, identity core.Iden
 	if err != nil || liveOwner.Match(owner) != Alive {
 		return Incarnation{}, err
 	}
-	confirmed, err := readMain(false)
-	if err != nil || confirmed != main {
+	confirmed, stillPlaced, err := readMain(false)
+	if err != nil || !stillPlaced || confirmed != main {
 		return Incarnation{}, err
 	}
 	return live.Incarnation, nil
 }
 
-func embeddedCodexHookPID(rows map[int]processRow, caller, pane, owner int) int {
+func embeddedCodexHookPlacement(rows map[int]processRow, caller, pane, owner int) (int, bool) {
 	main := findMain(rows, caller, pane, "codex")
-	if main == 0 || main == caller || main == owner ||
-		foregroundProvider(rows, main, pane) != "codex" || !processDescends(rows, main, owner) {
-		return 0
-	}
-	return main
+	placed := main != 0 && main != caller && main != owner &&
+		foregroundProvider(rows, main, pane) == "codex" && processDescends(rows, main, owner)
+	return main, placed
 }
 
 // Native fences any app-server word after the independently observed argv[0]

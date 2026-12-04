@@ -534,10 +534,10 @@ func TestAgyDigestAdmissionUsesOneExactReadBeforeProcessProof(t *testing.T) {
 			mutate: func(f *agyDigestSnapshotFixture, _ *core.HookCaptureLaunch) {
 				setStoredSession(f, new("other-session"))
 			}, wantQueries: []string{"endpoint", "resume"}, processQueries: 1, wantRefusal: "launch:caller:process"},
-		{name: "unproved caller with wrong stored session stays quiet", noAncestry: true,
+		{name: "unproved caller with wrong stored session reports caller process failure", noAncestry: true,
 			mutate: func(f *agyDigestSnapshotFixture, _ *core.HookCaptureLaunch) {
 				setStoredSession(f, new("other-session"))
-			}, wantQueries: []string{"endpoint", "resume"}, processQueries: 1},
+			}, wantQueries: []string{"endpoint", "resume"}, processQueries: 1, wantRefusal: "launch:caller:process"},
 		{name: "capture-only wrong stored session refuses before process proof", captureOnly: true,
 			mutate: func(f *agyDigestSnapshotFixture, _ *core.HookCaptureLaunch) {
 				setStoredSession(f, new("other-session"))
@@ -549,8 +549,8 @@ func TestAgyDigestAdmissionUsesOneExactReadBeforeProcessProof(t *testing.T) {
 		{name: "non-running binding with expired caller probe", nonRunningState: "ended", expireDuringAncestryProbe: true,
 			ancestryError: errors.New("private ancestry probe failed"),
 			wantQueries:   []string{"endpoint", "resume"}, processQueries: 1, wantRefusal: "launch:deadline"},
-		{name: "unproved caller on non-running binding remains quiet", nonRunningState: "ended", noAncestry: true,
-			wantQueries: []string{"endpoint", "resume"}, processQueries: 1},
+		{name: "unproved caller on non-running binding reports caller process failure", nonRunningState: "ended", noAncestry: true,
+			wantQueries: []string{"endpoint", "resume"}, processQueries: 1, wantRefusal: "launch:caller:process"},
 		{name: "non-running binding without runtime remains quiet", nonRunningState: "unknown",
 			mutate: func(f *agyDigestSnapshotFixture, _ *core.HookCaptureLaunch) {
 				f.binding.Session.Runtime, f.resume.PriorBinding.Session.Runtime = nil, nil
@@ -581,8 +581,8 @@ func TestAgyDigestAdmissionUsesOneExactReadBeforeProcessProof(t *testing.T) {
 			wantQueries: []string{"endpoint", "resume"}},
 		{name: "explicit competing marker during claimed recheck", markerBinding: otherID, runtimeFence: &main,
 			wantQueries: []string{"endpoint", "resume"}, processQueries: 2, wantRefusal: "launch:endpoint"},
-		{name: "competing marker with no caller proof stays quiet", markerBinding: otherID, noAncestry: true,
-			wantQueries: []string{"endpoint", "resume"}, processQueries: 1},
+		{name: "competing marker with no caller proof reports caller process failure", markerBinding: otherID, noAncestry: true,
+			wantQueries: []string{"endpoint", "resume"}, processQueries: 1, wantRefusal: "launch:caller:process"},
 		{name: "reused runtime precedes competing marker during claimed recheck", markerBinding: otherID, changedRuntime: true,
 			runtimeFence: &main, wantQueries: []string{"endpoint", "resume"}, processQueries: 2, wantRefusal: "launch:session"},
 		{name: "different live PID precedes competing marker", markerBinding: otherID, differentRuntimePID: true,
@@ -611,8 +611,8 @@ func TestAgyDigestAdmissionUsesOneExactReadBeforeProcessProof(t *testing.T) {
 			mutate: func(_ *agyDigestSnapshotFixture, scope *core.HookCaptureLaunch) {
 				scope.BindingID = "invalid"
 			}, wantQueries: []string{"endpoint", "resume"}},
-		{name: "competing marker with different supplied owner and unproved caller stays quiet", markerBinding: otherID,
-			mutate: differentOwner, noAncestry: true, wantQueries: []string{"endpoint", "resume"}, processQueries: 1},
+		{name: "competing marker with different supplied owner and unproved caller reports caller process failure", markerBinding: otherID,
+			mutate: differentOwner, noAncestry: true, wantQueries: []string{"endpoint", "resume"}, processQueries: 1, wantRefusal: "launch:caller:process"},
 		{name: "different supplied owner precedes runtime drift and competing marker", markerBinding: otherID,
 			mutate: differentOwner, changedRuntime: true, wantQueries: []string{"endpoint", "resume"},
 			processQueries: 2, wantRefusal: "launch:binding"},
@@ -649,7 +649,7 @@ func TestAgyDigestAdmissionUsesOneExactReadBeforeProcessProof(t *testing.T) {
 		{name: "competing marker with different session requires a proved caller", markerBinding: otherID, noAncestry: true,
 			mutate: func(f *agyDigestSnapshotFixture, _ *core.HookCaptureLaunch) {
 				setStoredSession(f, new("other-session"))
-			}, wantQueries: []string{"endpoint", "resume"}, processQueries: 1},
+			}, wantQueries: []string{"endpoint", "resume"}, processQueries: 1, wantRefusal: "launch:caller:process"},
 		{name: "awaiting competing marker with exact live owner during claimed recheck", markerBinding: otherID, awaiting: true,
 			runtimeFence: &main, ownerOutput: start + " S\n", wantQueries: []string{"endpoint", "resume"},
 			processQueries: 3, wantRefusal: "launch:binding"},
@@ -664,16 +664,16 @@ func TestAgyDigestAdmissionUsesOneExactReadBeforeProcessProof(t *testing.T) {
 		{name: "awaiting competing marker preserves caller probe error", markerBinding: otherID, awaiting: true,
 			ancestryError: errors.New("private caller probe failed"), wantQueries: []string{"endpoint", "resume"},
 			processQueries: 1, wantRefusal: "launch:caller:process"},
-		{name: "awaiting competing marker without a caller stays quiet", markerBinding: otherID, awaiting: true, noAncestry: true,
-			wantQueries: []string{"endpoint", "resume"}, processQueries: 1},
+		{name: "awaiting competing marker without a caller reports caller process failure", markerBinding: otherID, awaiting: true, noAncestry: true,
+			wantQueries: []string{"endpoint", "resume"}, processQueries: 1, wantRefusal: "launch:caller:process"},
 		{name: "awaiting competing marker with reused runtime stops before owner probe", markerBinding: otherID, awaiting: true, changedRuntime: true,
 			wantQueries: []string{"endpoint", "resume"}, processQueries: 2, wantRefusal: "launch:binding"},
 		{name: "awaiting competing marker with different live PID stops before owner probe", markerBinding: otherID, awaiting: true, differentRuntimePID: true,
 			wantQueries: []string{"endpoint", "resume"}, processQueries: 2, wantRefusal: "launch:binding"},
 		{name: "awaiting competing marker with different scope stops before owner probe", markerBinding: otherID, awaiting: true, mutate: differentOwner,
 			wantQueries: []string{"endpoint", "resume"}, processQueries: 2, wantRefusal: "launch:binding"},
-		{name: "awaiting competing marker with different scope and no caller stays quiet", markerBinding: otherID, awaiting: true, mutate: differentOwner,
-			noAncestry: true, wantQueries: []string{"endpoint", "resume"}, processQueries: 1},
+		{name: "awaiting competing marker with different scope and no caller reports caller process failure", markerBinding: otherID, awaiting: true, mutate: differentOwner,
+			noAncestry: true, wantQueries: []string{"endpoint", "resume"}, processQueries: 1, wantRefusal: "launch:caller:process"},
 		{name: "awaiting competing marker without exact pane start stays quiet", markerBinding: otherID, awaiting: true, missingPaneStart: true,
 			wantQueries: []string{"endpoint", "resume"}},
 		{name: "awaiting malformed marker stays quiet", markerBinding: "invalid", awaiting: true,
@@ -715,8 +715,12 @@ func TestAgyDigestAdmissionUsesOneExactReadBeforeProcessProof(t *testing.T) {
 			wantQueries: []string{"endpoint", "resume"}, processQueries: 2, wantRefusal: "launch:caller:process"},
 		{name: "awaiting stopped caller observed after deadline", awaiting: true, callerState: "T", expireDuringRuntimeProbe: true,
 			wantQueries: []string{"endpoint", "resume"}, processQueries: 2, wantRefusal: "launch:deadline"},
-		{name: "caller with unknown process state stays quiet", callerState: "?",
+		{name: "caller with unknown process state reports caller process failure", callerState: "?",
+			wantQueries: []string{"endpoint", "resume"}, processQueries: 2, wantRefusal: "launch:caller:process"},
+		{name: "capture-only unknown caller stays quiet", captureOnly: true, callerState: "?",
 			wantQueries: []string{"endpoint", "resume"}, processQueries: 2},
+		{name: "awaiting unknown caller observed after deadline", awaiting: true, callerState: "?", expireDuringRuntimeProbe: true,
+			wantQueries: []string{"endpoint", "resume"}, processQueries: 2, wantRefusal: "launch:deadline"},
 		{name: "capture-only stopped caller stays quiet", captureOnly: true, callerState: "T",
 			wantQueries: []string{"endpoint", "resume"}, processQueries: 2},
 		{name: "running ancestry inventory exits nonzero during claimed recheck", runtimeFence: &main, ancestryExit: 1,
@@ -738,9 +742,9 @@ func TestAgyDigestAdmissionUsesOneExactReadBeforeProcessProof(t *testing.T) {
 			ancestryError: errors.New("private ancestry probe failed"), wantRefusal: "launch:deadline"},
 		{name: "capture-only ancestry probe error stays raw", captureOnly: true, wantQueries: []string{"endpoint", "resume"}, processQueries: 1,
 			ancestryError: errors.New("private ancestry probe failed")},
-		{name: "no caller ancestry stays quiet", noAncestry: true, wantQueries: []string{"endpoint", "resume"}, processQueries: 1},
+		{name: "no caller ancestry reports caller process failure", noAncestry: true, wantQueries: []string{"endpoint", "resume"}, processQueries: 1, wantRefusal: "launch:caller:process"},
 		{name: "awaiting caller proof unavailable", awaiting: true, noAncestry: true,
-			wantQueries: []string{"endpoint", "resume"}, processQueries: 1},
+			wantQueries: []string{"endpoint", "resume"}, processQueries: 1, wantRefusal: "launch:caller:process"},
 		{name: "awaiting owner unknown", awaiting: true, wantQueries: []string{"endpoint", "resume"}, processQueries: 3,
 			wantRefusal: "launch:binding"},
 		{name: "awaiting owner suspended", awaiting: true, wantQueries: []string{"endpoint", "resume"}, processQueries: 3,
@@ -761,8 +765,8 @@ func TestAgyDigestAdmissionUsesOneExactReadBeforeProcessProof(t *testing.T) {
 			wantQueries: []string{"endpoint"}, processQueries: 2, wantRefusal: "launch:caller"},
 		{name: "unbound unmarked pane during claimed recheck", mutate: unbound, wrongEndpoint: true, runtimeFence: &main,
 			wantQueries: []string{"endpoint"}, processQueries: 2, wantRefusal: "launch:caller"},
-		{name: "unbound pane with no proved caller stays quiet", mutate: unbound, noAncestry: true,
-			wantQueries: []string{"endpoint"}, processQueries: 1},
+		{name: "unbound pane with no proved caller reports caller process failure", mutate: unbound, noAncestry: true,
+			wantQueries: []string{"endpoint"}, processQueries: 1, wantRefusal: "launch:caller:process"},
 		{name: "unbound pane with failed process proof", mutate: unbound, ancestryError: errors.New("private ancestry probe failed"),
 			wantQueries: []string{"endpoint"}, processQueries: 1, wantRefusal: "launch:caller:process"},
 		{name: "unbound pane with failed process proof after deadline", mutate: unbound, expireDuringAncestryProbe: true,
@@ -778,8 +782,8 @@ func TestAgyDigestAdmissionUsesOneExactReadBeforeProcessProof(t *testing.T) {
 				setStoredSession(f, new("other-session"))
 				f.resume.Selected = nil
 			}, wantQueries: []string{"endpoint", "resume"}, processQueries: 2, wantRefusal: "launch:binding"},
-		{name: "missing launcher with unproved caller stays quiet", mutate: ownerless, discoverLaunch: true, noAncestry: true,
-			wantQueries: []string{"endpoint", "resume"}, processQueries: 1},
+		{name: "missing launcher with unproved caller reports caller process failure", mutate: ownerless, discoverLaunch: true, noAncestry: true,
+			wantQueries: []string{"endpoint", "resume"}, processQueries: 1, wantRefusal: "launch:caller:process"},
 		{name: "missing launcher preserves caller process error", mutate: ownerless, discoverLaunch: true,
 			ancestryError: errors.New("private ancestry probe failed"),
 			wantQueries:   []string{"endpoint", "resume"}, processQueries: 1, wantRefusal: "launch:caller:process"},
@@ -808,8 +812,8 @@ func TestAgyDigestAdmissionUsesOneExactReadBeforeProcessProof(t *testing.T) {
 		{name: "supplied scope with missing launcher preserves probe deadline", mutate: ownerless, expireDuringAncestryProbe: true,
 			ancestryError: errors.New("private ancestry probe failed"),
 			wantQueries:   []string{"endpoint", "resume"}, processQueries: 1, wantRefusal: "launch:deadline"},
-		{name: "supplied scope with missing launcher and unproved caller stays quiet", mutate: ownerless, noAncestry: true,
-			wantQueries: []string{"endpoint", "resume"}, processQueries: 1},
+		{name: "supplied scope with missing launcher and unproved caller reports caller process failure", mutate: ownerless, noAncestry: true,
+			wantQueries: []string{"endpoint", "resume"}, processQueries: 1, wantRefusal: "launch:caller:process"},
 		{name: "supplied scope with missing launcher and changed caller stays quiet", mutate: ownerless, changedRuntime: true,
 			wantQueries: []string{"endpoint", "resume"}, processQueries: 2},
 		{name: "supplied scope with missing launcher and wrong marker stays quiet", mutate: ownerless, markerBinding: otherID,
@@ -857,10 +861,10 @@ func TestAgyDigestAdmissionUsesOneExactReadBeforeProcessProof(t *testing.T) {
 			mutate: func(f *agyDigestSnapshotFixture, _ *core.HookCaptureLaunch) {
 				f.resume.Selected = nil
 			}, wantQueries: []string{"endpoint", "resume"}, processQueries: 2, wantRefusal: "launch:session"},
-		{name: "unproved caller with missing selection stays quiet", noAncestry: true,
+		{name: "unproved caller with missing selection reports caller process failure", noAncestry: true,
 			mutate: func(f *agyDigestSnapshotFixture, _ *core.HookCaptureLaunch) {
 				f.resume.Selected = nil
-			}, wantQueries: []string{"endpoint", "resume"}, processQueries: 1},
+			}, wantQueries: []string{"endpoint", "resume"}, processQueries: 1, wantRefusal: "launch:caller:process"},
 		{name: "capture-only missing selection refuses before process proof", captureOnly: true,
 			mutate: func(f *agyDigestSnapshotFixture, _ *core.HookCaptureLaunch) {
 				f.resume.Selected = nil
@@ -878,8 +882,8 @@ func TestAgyDigestAdmissionUsesOneExactReadBeforeProcessProof(t *testing.T) {
 			wantQueries: []string{"endpoint", "resume"}, processQueries: 2, wantRefusal: "launch:binding"},
 		{name: "probe error precedes scope mismatch", mutate: differentOwner, ancestryError: errors.New("private ancestry probe failed"),
 			wantQueries: []string{"endpoint", "resume"}, processQueries: 1, wantRefusal: "launch:caller:process"},
-		{name: "unproved caller with different scope stays quiet", mutate: differentOwner, noAncestry: true,
-			wantQueries: []string{"endpoint", "resume"}, processQueries: 1},
+		{name: "unproved caller with different scope reports caller process failure", mutate: differentOwner, noAncestry: true,
+			wantQueries: []string{"endpoint", "resume"}, processQueries: 1, wantRefusal: "launch:caller:process"},
 		{name: "capture-only refuses different scope before process proof", mutate: differentOwner, captureOnly: true,
 			wantQueries: []string{"endpoint", "resume"}},
 		{name: "awaiting different owner scope after caller proof", mutate: differentOwner, awaiting: true,
@@ -892,8 +896,8 @@ func TestAgyDigestAdmissionUsesOneExactReadBeforeProcessProof(t *testing.T) {
 			mutate: func(_ *agyDigestSnapshotFixture, scope *core.HookCaptureLaunch) {
 				scope.IdentityID = otherID
 			}, wantQueries: []string{"endpoint", "resume"}, processQueries: 2, wantRefusal: "launch:binding"},
-		{name: "awaiting different scope with missing caller stays quiet", mutate: differentOwner, awaiting: true, noAncestry: true,
-			wantQueries: []string{"endpoint", "resume"}, processQueries: 1},
+		{name: "awaiting different scope with missing caller reports caller process failure", mutate: differentOwner, awaiting: true, noAncestry: true,
+			wantQueries: []string{"endpoint", "resume"}, processQueries: 1, wantRefusal: "launch:caller:process"},
 		{name: "awaiting different scope preserves process error", mutate: differentOwner, awaiting: true,
 			ancestryError: errors.New("private ancestry probe failed"), wantQueries: []string{"endpoint", "resume"},
 			processQueries: 1, wantRefusal: "launch:caller:process"},
