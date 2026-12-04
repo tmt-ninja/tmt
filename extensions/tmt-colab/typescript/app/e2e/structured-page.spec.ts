@@ -1563,6 +1563,97 @@ test('a bare URL links on a space, on Enter and on paste, and undo takes the lin
   await expect(next.getByRole('link')).toHaveText(['https://c.example/x']);
 });
 
+test('a narrow table never breaks a column heading inside a word (#7235)', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const host = await mountFixture(page);
+  await page.evaluate(() =>
+    window.agentBatch([
+      {
+        op: 'insert',
+        id: 'options',
+        type: 'table',
+        parent: 'root',
+        after: null,
+        props: {
+          columns: [
+            { id: 'option', name: 'Option' },
+            { id: 'phone', name: 'Phone' },
+            { id: 'cost', name: 'Cost' },
+          ],
+        },
+      },
+      ...[
+        ['List', 'Reads well', 'Small'],
+        ['Grid', 'Two columns, cramped', 'Medium'],
+        ['List and grid toggle', 'Reads well', 'Large'],
+      ].map(([option, phone, cost], index) => ({
+        op: 'table' as const,
+        id: 'options',
+        action: 'add-row' as const,
+        row: `option-${index}`,
+        cells: { option: option!, phone: phone!, cost: cost! },
+      })),
+    ]),
+  );
+  const headings = host.locator('[data-block-id="options"] thead th:not([data-row-actions])');
+  // Each column name lies on one line box: the column is never narrower than its word.
+  const lines = () =>
+    headings.evaluateAll((cells) =>
+      cells.map((cell) => {
+        const name = document.createTreeWalker(cell, NodeFilter.SHOW_TEXT).nextNode()!;
+        const range = document.createRange();
+        range.selectNodeContents(name);
+        return {
+          text: name.textContent,
+          lines: new Set([...range.getClientRects()].map((rect) => Math.round(rect.top))).size,
+        };
+      }),
+    );
+  const named = (...names: string[]) => names.map((text) => ({ text, lines: 1 }));
+  await expect.poll(lines).toEqual(named('Option', 'Phone', 'Cost'));
+  for (const colorScheme of ['light', 'dark'] as const) {
+    await page.emulateMedia({ colorScheme });
+    expect(await lines()).toEqual(named('Option', 'Phone', 'Cost'));
+    // A cell still wraps between its words.
+    await expect(
+      host.locator(
+        '[data-block-id="options"] [data-cell-row="option-2"][data-cell-column="option"]',
+      ),
+    ).toHaveText('List and grid toggle');
+    if (process.env.COLAB_CAPTURE_DIR)
+      await host
+        .locator('[data-block-id="options"]')
+        .screenshot({ path: capturePath(`table-heading-390-${colorScheme}.png`) });
+  }
+  // A heading word wider than the table scrolls the table sideways inside its own frame.
+  await page.evaluate(() =>
+    window.agentBatch([
+      {
+        op: 'props',
+        id: 'options',
+        set: {
+          columns: [
+            { id: 'option', name: 'Option' },
+            { id: 'phone', name: 'Internationalisation_configuration_identifier' },
+            { id: 'cost', name: 'Cost' },
+          ],
+        },
+        unset: [],
+      },
+    ]),
+  );
+  await expect
+    .poll(lines)
+    .toEqual(named('Option', 'Internationalisation_configuration_identifier', 'Cost'));
+  const frame = host.locator('[data-block-id="options"] .tmt-block-table');
+  const fits = await frame.evaluate((element) => ({
+    scrolls: element.scrollWidth > element.clientWidth,
+    inside: element.getBoundingClientRect().right <= document.documentElement.clientWidth,
+    page: document.documentElement.scrollWidth <= document.documentElement.clientWidth,
+  }));
+  expect(fits).toEqual({ scrolls: true, inside: true, page: true });
+});
+
 test('a table cell draws its marks, and a URL typed into it links once the cell is saved (#7202)', async ({
   page,
 }) => {
