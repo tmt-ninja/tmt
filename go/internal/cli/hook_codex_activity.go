@@ -19,7 +19,12 @@ func (app application) runCodexActivity(ctx context.Context, root home.Root, lau
 	}
 	err := app.withCodexHookEvidence(ctx, root, launch, codex.LifecycleHook{Session: event.Session}, event.Kind == codex.HookTurnStarted, process.Runner{},
 		func(store ports.Store, evidence codexHookEvidence) error {
-			_, err := app.commitCodexActivity(ctx, root, store, evidence, event, activityOnly)
+			committed, err := app.commitCodexActivity(ctx, root, store, evidence, event, activityOnly)
+			// Native execute: an admitted main event, or a committed or
+			// duplicate turn capture, names its server.
+			if err == nil && committed {
+				noteHookWorkspace(ctx, evidence.expected.Server)
+			}
 			return err
 		})
 	// Terminal callbacks, including main Interrupt, are quiet on refusal.
