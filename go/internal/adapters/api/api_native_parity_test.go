@@ -1229,6 +1229,61 @@ func TestAPIJobRunMatchesNativeBytes(t *testing.T) {
 	}
 }
 
+// TestAPIChecklistClaimMatchesNativeBytes pairs digest.checklist.claim on a
+// held request, seeded only through the public API: Lead sets Worker's
+// Digest policy, Sender dispatches to Worker, and Worker's checklist is
+// made due. Rows: an invalid opportunity, a claim before due, the due
+// mark, a turn_boundary claim with its page, the active-claim repeat and
+// an idle claim. Masked: created ids, attempt tokens and *Ms clock values.
+func TestAPIChecklistClaimMatchesNativeBytes(t *testing.T) {
+	clock := regexp.MustCompile(`"([a-zA-Z]+Ms)":\d+`)
+	uuid := regexp.MustCompile(`[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}`)
+	token := regexp.MustCompile(`"attemptToken":"[^"]*"`)
+	receipt := regexp.MustCompile(`--receipt [A-Za-z0-9_-]+`)
+	answers := map[string][]string{}
+	forEachAPIRuntime(t, func(t *testing.T, w *apiWorld) {
+		worker, sender, lead := w.identity("Worker"), w.identity("Sender"), w.identity("Lead")
+		until := time.Now().UnixMilli() + 3_600_000
+		var seen []string
+		var got []string
+		call := func(label, operation string, input map[string]any, identity ...string) {
+			res := w.api(operation, input, identity...)
+			text := strings.NewReplacer(worker, "<worker>", sender, "<sender>", lead, "<lead>").Replace(string(res.stdout))
+			text = uuid.ReplaceAllStringFunc(text, func(id string) string {
+				index := slices.Index(seen, id)
+				if index < 0 {
+					seen, index = append(seen, id), len(seen)
+				}
+				return fmt.Sprintf("<id-%d>", index+1)
+			})
+			text = token.ReplaceAllString(text, `"attemptToken":"<token>"`)
+			text = receipt.ReplaceAllString(text, "--receipt <receipt>")
+			got = append(got, fmt.Sprintf("%s -> %d %s", label, res.status, clock.ReplaceAllString(text, `"$1":0`)))
+		}
+		call("policy", "digest.policy.set", map[string]any{"identityId": worker, "ownerIdentityId": lead,
+			"setterIdentityId": lead, "expectedRevision": 0, "untilMs": until})
+		call("dispatch", "dispatch.create", map[string]any{"operationId": "77777777-7777-4777-8777-777777777777",
+			"recipientIds": []string{worker}, "message": "exact prompt 🌙\nsecond line"}, sender)
+		call("bad opportunity", "digest.checklist.claim", map[string]any{"identityId": worker, "opportunity": "soon"})
+		call("claim before due", "digest.checklist.claim", map[string]any{"identityId": worker, "opportunity": "turn_boundary"})
+		call("due", "digest.checklist.dueNow", map[string]any{"identityId": worker})
+		call("claim", "digest.checklist.claim", map[string]any{"identityId": worker, "opportunity": "turn_boundary"})
+		call("claim again", "digest.checklist.claim", map[string]any{"identityId": worker, "opportunity": "turn_boundary"})
+		call("claim idle", "digest.checklist.claim", map[string]any{"identityId": worker, "opportunity": "idle"})
+		answers[w.rt.name] = got
+	})
+	for _, line := range answers["go"] {
+		t.Logf("go: %s", line)
+	}
+	if native, ok := answers["native"]; ok {
+		for i, goAnswer := range answers["go"] {
+			if goAnswer != native[i] {
+				t.Errorf("checklist claim differs\n    go: %s\nnative: %s", goAnswer, native[i])
+			}
+		}
+	}
+}
+
 func TestAPIWakeTurnsMatchNativeBytes(t *testing.T) {
 	answers := map[string]string{}
 	forEachAPIRuntime(t, func(t *testing.T, w *apiWorld) {

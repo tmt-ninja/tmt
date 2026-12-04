@@ -4746,10 +4746,11 @@ both runtimes after receiving sync was added.
   skills.remove through three TS cases, and orchestration.job.run through
   `TestAPIJobRunMatchesNativeBytes` (an unbound owner: refusals, a manual
   run and its replay, a routine slot and its repeat, a paused job). Not
-  paired yet:
-  - [ ] digest.checklist.claim (turn_boundary and idle on a seeded held
-    checklist, then the claimed:false repeat; Go-only shapes in
-    digest_claim_test.go; ~1 h, no host).
+  paired yet (Digest, go-1's area: a divergence found here goes to go-1):
+  digest.checklist.claim is paired by `TestAPIChecklistClaimMatchesNativeBytes`,
+    seeded only through the API (digest.policy.set, dispatch.create,
+    digest.checklist.dueNow): an invalid opportunity, a turn_boundary claim,
+    the due mark, then turn_boundary again, its repeat, and idle.
   - [ ] digest.checklist.flush. Storage-only rows: the whenBusy
     null/true/false refusals and no-op answers (~45 min). Live row: the
     delivering flush into an idle member, on the live tmux or built-in
