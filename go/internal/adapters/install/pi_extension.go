@@ -4,6 +4,8 @@ import (
 	"context"
 	_ "embed"
 	json "encoding/json/v2"
+	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -101,6 +103,55 @@ func (p PiExtension) Apply(consent func(string) (string, error)) (PiExtensionRep
 		report.Status = "installed"
 	}
 	return report, nil
+}
+
+// RefreshPiExtension updates only the previously installed managed bridge.
+// In contrast to explicit installation, its publisher receives an existing
+// parent directory and cannot recreate one that disappears after observation.
+func RefreshPiExtension(ctx context.Context) (*RefreshedGuidance, error) {
+	extension, err := PreparePiExtension(ctx)
+	if err != nil {
+		return nil, err
+	}
+	mod := extension.mod
+	if entry, err := os.Lstat(mod.target); errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	} else if err != nil {
+		return nil, err
+	} else if !entry.IsDir() {
+		return nil, nil
+	}
+	parent := filepath.Dir(mod.target)
+	info, err := os.Lstat(parent)
+	if err != nil {
+		return nil, err
+	}
+	if !info.IsDir() {
+		return nil, nil
+	}
+	root, err := os.OpenRoot(parent)
+	if err != nil {
+		return nil, err
+	}
+	defer root.Close()
+	if opened, err := root.Stat("."); err != nil || !os.SameFile(info, opened) {
+		return nil, fmt.Errorf("Pi extension directory changed: %s", parent)
+	}
+	state, err := mod.stateAt(root, filepath.Base(mod.target))
+	if err != nil {
+		return nil, err
+	}
+	switch state {
+	case modCurrent:
+		return &RefreshedGuidance{Target: extension.Path()}, nil
+	case modStale:
+		if err := mod.publishAt(root, state); err != nil {
+			return nil, err
+		}
+		return &RefreshedGuidance{Target: extension.Path(), Changed: true}, nil
+	default:
+		return nil, nil
+	}
 }
 
 func piAgentDirectory(userHome, cwd, configured string) string {

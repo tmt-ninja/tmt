@@ -183,7 +183,7 @@ func (app application) execute(ctx context.Context, invocation invocation, stdou
 	}
 
 	if invocation.path[0] == "__native-refresh-skills" {
-		return app.runGuidanceRefresh(invocation, stdout, stderr)
+		return app.runGuidanceRefresh(ctx, invocation, stdout, stderr)
 	}
 
 	if invocation.path[0] == "__native-rename-database" && flavor.NativeCompatible {
