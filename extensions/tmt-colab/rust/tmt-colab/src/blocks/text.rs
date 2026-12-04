@@ -237,6 +237,66 @@ impl RichText {
         json!({"s": self.string(), "marks": marks})
     }
 
+    /// The bare URLs a writer links when it autolinks (#7202), as `(from, to, url)` on scalar
+    /// offsets: a token of non-space, non-control characters that starts with `https://` or
+    /// `http://`, after any opening bracket or quote, without its trailing punctuation or an
+    /// unmatched `)` or `]`. Each passes the link mark's rule and overlaps no `link` or `code`
+    /// mark. Mirrors `autolinks` in `blocks.ts`; `blocks-v1.json` holds the shared cases.
+    pub fn autolinks(&self) -> Vec<(usize, usize, String)> {
+        const CODE: usize = 2;
+        const LINK: usize = 3;
+        let breaks = |c: char| c.is_control() || c.is_whitespace();
+        let chars = &self.chars;
+        let mut out = Vec::new();
+        let mut at = 0;
+        while at < chars.len() {
+            if breaks(chars[at]) {
+                at += 1;
+                continue;
+            }
+            let mut end = at;
+            while end < chars.len() && !breaks(chars[end]) {
+                end += 1;
+            }
+            let mut start = at;
+            while start < end && matches!(chars[start], '(' | '[' | '<' | '"' | '\'') {
+                start += 1;
+            }
+            let token: String = chars[start..end].iter().collect();
+            if token.starts_with("https://") || token.starts_with("http://") {
+                let mut stop = end;
+                while stop > start {
+                    let count = |c: char| chars[start..stop].iter().filter(|&&x| x == c).count();
+                    let last = chars[stop - 1];
+                    let unmatched = match last {
+                        ')' => count('(') < count(')'),
+                        ']' => count('[') < count(']'),
+                        _ => false,
+                    };
+                    if unmatched
+                        || matches!(
+                            last,
+                            '.' | ',' | ';' | ':' | '!' | '?' | '*' | '>' | '"' | '\''
+                        )
+                    {
+                        stop -= 1;
+                    } else {
+                        break;
+                    }
+                }
+                let url: String = chars[start..stop].iter().collect();
+                let covered = self.attrs[start..stop]
+                    .iter()
+                    .any(|attrs| attrs.get(CODE) != 0 || attrs.get(LINK) != 0);
+                if safe_url(&url, &LINK_SCHEMES[..2]) && !covered {
+                    out.push((start, stop, url));
+                }
+            }
+            at = end;
+        }
+        out
+    }
+
     /// Replace `[from, to)` by unmarked text, as the decoder writes an edit: the new characters
     /// carry no mark, and a range that spanned the edit is split around it.
     pub fn splice(&mut self, from: usize, to: usize, replacement: &str) {
@@ -303,6 +363,31 @@ pub fn plain_value(value: &str) -> Value {
 
 pub fn empty_value() -> Value {
     plain_value("")
+}
+
+#[cfg(test)]
+mod autolink_tests {
+    use super::*;
+
+    /// The shared cases the browser's `autolinks` runs too: `blocks-reference.py` writes them.
+    #[test]
+    fn autolinks_follow_the_shared_vectors() {
+        let vectors: Value =
+            serde_json::from_str(include_str!("../../../../contracts/vectors/blocks-v1.json"))
+                .unwrap();
+        let cases = vectors["autolink"].as_array().unwrap();
+        assert!(cases.len() >= 20);
+        for case in cases {
+            let value = json!({"s": case["text"], "marks": case.get("marks").cloned().unwrap_or_else(|| json!([]))});
+            let text = RichText::from_value(&value, true, 1 << 20).unwrap();
+            let links: Vec<Value> = text
+                .autolinks()
+                .into_iter()
+                .map(|(from, to, value)| json!({"from": from, "to": to, "value": value}))
+                .collect();
+            assert_eq!(Value::Array(links), case["links"], "{}", case["name"]);
+        }
+    }
 }
 
 #[cfg(test)]

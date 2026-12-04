@@ -101,6 +101,70 @@ export function attachmentToken(value: unknown): string | null {
 export function imageSource(value: unknown): boolean {
   return attachmentToken(value) !== null || safeUrl(value, LINK_SCHEMES.slice(0, 1));
 }
+/** What ends a URL token: a control character or a space, the characters the URL rule refuses. */
+const URL_BREAK = /[\p{Cc} \u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]/u;
+const URL_OPENERS = new Set(['(', '[', '<', '"', "'"]);
+const URL_TRAILING = new Set(['.', ',', ';', ':', '!', '?', '*', '>', '"', "'"]);
+const URL_CLOSERS: Readonly<Record<string, string>> = { ')': '(', ']': '[' };
+const count = (text: string, char: string) => text.split(char).length - 1;
+/** One link mark autolinking adds, on scalar offsets. */
+export interface Autolink {
+  from: number;
+  to: number;
+  value: string;
+}
+/**
+ * The bare URLs in `text` a writer links when it autolinks (#7202): a token of non-space,
+ * non-control characters that starts with `https://` or `http://`, after any opening bracket or
+ * quote, without its trailing punctuation or an unmatched `)` or `]`. Each passes the link mark's
+ * rule and overlaps no `link` or `code` mark. Mirrors `RichText::autolinks` in `blocks/text.rs`;
+ * `blocks-v1.json` holds the shared cases.
+ */
+export function autolinks(text: string, marks: readonly Mark[] = []): Autolink[] {
+  const chars = Array.from(text);
+  const covered = (from: number, to: number) =>
+    marks.some(
+      (run) => (run.mark === 'link' || run.mark === 'code') && run.from < to && run.to > from,
+    );
+  const out: Autolink[] = [];
+  let at = 0;
+  while (at < chars.length) {
+    if (URL_BREAK.test(chars[at]!)) {
+      at += 1;
+      continue;
+    }
+    let end = at;
+    while (end < chars.length && !URL_BREAK.test(chars[end]!)) end += 1;
+    let start = at;
+    while (start < end && URL_OPENERS.has(chars[start]!)) start += 1;
+    if (/^https?:\/\//.test(chars.slice(start, end).join(''))) {
+      let stop = end;
+      while (stop > start) {
+        const last = chars[stop - 1]!;
+        const opener = URL_CLOSERS[last];
+        const url = chars.slice(start, stop).join('');
+        if (URL_TRAILING.has(last) || (opener && count(url, opener) < count(url, last))) stop -= 1;
+        else break;
+      }
+      const value = chars.slice(start, stop).join('');
+      if (safeUrl(value, LINK_SCHEMES.slice(0, 2)) && !covered(start, stop))
+        out.push({ from: start, to: stop, value });
+    }
+    at = end;
+  }
+  return out;
+}
+/** The bare URL a space or line break typed at `at` completes: the last one in the text before
+ * `at`, when nothing but its trailing punctuation comes between them. */
+export function autolinkBefore(
+  text: string,
+  marks: readonly Mark[],
+  at: number,
+): Autolink | undefined {
+  const head = Array.from(text).slice(0, at);
+  const last = autolinks(head.join(''), marks).at(-1);
+  return last && !head.slice(last.to).some((char) => URL_BREAK.test(char)) ? last : undefined;
+}
 /** A file's `href`: an attachment reference or a link's URL. */
 export function fileHref(value: unknown): boolean {
   return attachmentToken(value) !== null || safeUrl(value, LINK_SCHEMES);

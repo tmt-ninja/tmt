@@ -75,6 +75,8 @@ export interface BlockRecord {
   readonly deleted: boolean;
   /** A table row's cells by column ID, as plain text. */
   readonly cells?: Readonly<Record<string, string>>;
+  /** A cell's inline marks by column ID, when it has any (#7202). */
+  readonly cellMarks?: Readonly<Record<string, readonly Mark[]>>;
 }
 
 /** A table column: a stable ID and its header. */
@@ -133,6 +135,8 @@ export type TableAction =
       readonly text: string;
       readonly base?: string;
       readonly overlap?: 'both' | 'remote';
+      /** The serve links the bare URLs the cell's new text writes (#7202). */
+      readonly autolink?: boolean;
     }
   | {
       readonly action: 'add-column';

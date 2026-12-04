@@ -131,9 +131,10 @@ const SPEC_PAGE: BlockRecord[] = (() => {
         .sort((a, b) => a.from - b.from || a.to - b.to),
     };
   };
-  const row = (id: string, name: string, use: string): BlockRecord => ({
+  const row = (id: string, name: string, use: string, marks?: Mark[]): BlockRecord => ({
     ...block(id, 'row', undefined, {}, 'table'),
     cells: { name, use },
+    ...(marks && { cellMarks: { use: marks } }),
   });
   return [
     block('card', 'card', undefined, { title: '一句話' }),
@@ -177,7 +178,12 @@ const SPEC_PAGE: BlockRecord[] = (() => {
     }),
     row('r1', '小標題', '## 和 ###'),
     row('r2', '段落', '一般文字'),
-    row('r3', '卡片／區段', '唯一能放其他區塊的區塊'),
+    // A cell carries the same marks as a block's text (#7202).
+    row('r3', '卡片／區段', '唯一能放其他區塊的區塊', [
+      { from: 0, to: 2, mark: 'bold' },
+      { from: 4, to: 6, mark: 'italic' },
+      { from: 9, to: 11, mark: 'code' },
+    ]),
     block('look', 'heading', '文件的樣子', { level: 2 }),
     block('l1', 'list', '區塊之間沒有框線，只有卡片畫框。'),
     block('l2', 'list', '滑過或選取是淡色底。'),

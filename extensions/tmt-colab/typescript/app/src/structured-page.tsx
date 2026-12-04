@@ -1595,8 +1595,8 @@ function MockupCanvas({
 }
 
 /**
- * A table block: its cells are plain text, each edited in place as a block's text is (the one
- * editor moves to the focused cell), and a table with no rows offers Add a row. A click on a cell
+ * A table block: its cells draw their marks at rest and are edited in place as a block's text is
+ * (the one editor moves to the focused cell), and a table with no rows offers Add a row. A click on a cell
  * focuses it; the row and column come from the cell's own marker, never from its text.
  */
 const COLUMN_MENU = ['rename', 'move-left', 'move-right', 'add', 'remove'] as const;
@@ -1621,6 +1621,8 @@ function Table({
   onRowAction,
   onColumnAction,
   references,
+  onLink,
+  blockPageHref,
 }: StructuredPageProps & { block: BlockRecord }) {
   const columns = tableColumns(block.props);
   const rows = tree.rows(block.id);
@@ -1787,8 +1789,13 @@ function Table({
               <span key={column.id} data-cell-row={row.id} data-cell-column={column.id}>
                 <MarkedText
                   text={value}
-                  derivedLinks={references && ticketLinks(value, undefined, references.href)}
+                  marks={row.cellMarks?.[column.id]}
+                  derivedLinks={
+                    references && ticketLinks(value, row.cellMarks?.[column.id], references.href)
+                  }
                   onDerivedLink={references?.open}
+                  blockHref={(id, page) => (page ? blockPageHref?.(page, id) : `#block-${id}`)}
+                  onLink={onLink}
                 />
               </span>
             );

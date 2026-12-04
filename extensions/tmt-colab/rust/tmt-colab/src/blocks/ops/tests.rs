@@ -374,6 +374,80 @@ fn marks_are_set_cleared_and_split_by_an_edit() {
 }
 
 #[test]
+fn autolink_links_the_urls_an_op_writes() {
+    let link = |from: u64, to: u64, url: &str| json!({"from": from, "to": to, "mark": "link", "value": url});
+    // An inserted block's text: each bare URL, without its sentence's full stop.
+    let a = must(
+        &empty(),
+        json!([
+            {"op": "insert", "id": bid(1), "type": "paragraph", "text": "See https://a.example. And (https://b.example/x)", "autolink": true},
+            {"op": "insert", "id": bid(2), "type": "paragraph", "text": "No https://c.example"},
+            {"op": "insert", "id": bid(3), "type": "code", "text": "https://d.example", "autolink": true},
+        ]),
+    );
+    assert_eq!(
+        a.next[bid(1)]["text"]["marks"],
+        json!([
+            link(4, 21, "https://a.example"),
+            link(28, 47, "https://b.example/x")
+        ])
+    );
+    assert_eq!(a.next[bid(2)]["text"]["marks"], json!([])); // not asked
+    assert_eq!(a.next[bid(3)]["text"]["marks"], json!([])); // code text carries no marks
+    schema::validate(&a.next).unwrap();
+
+    // A replace links only what it wrote: a bare URL elsewhere in the text stays as it is.
+    let base = page_with_text("old https://keep.example and x");
+    let b = must(
+        &base,
+        json!([{"op": "text", "id": bid(1), "replace": {"find": "and x", "with": "and https://new.example"}, "autolink": true}]),
+    );
+    assert_eq!(
+        b.next[bid(1)]["text"]["marks"],
+        json!([link(29, 48, "https://new.example")])
+    );
+
+    // A merged set: each hunk's text lands where the earlier hunks moved it.
+    let c = must(
+        &base,
+        json!([{"op": "text", "id": bid(1), "base": "old https://keep.example and x", "set": "older https://keep.example and http://y.example", "autolink": true}]),
+    );
+    assert_eq!(
+        text_of(&c.next),
+        "older https://keep.example and http://y.example"
+    );
+    assert_eq!(
+        c.next[bid(1)]["text"]["marks"],
+        json!([link(31, 47, "http://y.example")])
+    );
+
+    // A table's new and set cells.
+    let table = must(&empty(), json!([
+        {"op": "insert", "id": bid(1), "type": "table", "props": {"columns": [{"id": "a", "name": "Link"}]}},
+    ])).next;
+    let d = must(
+        &table,
+        json!([
+            {"op": "table", "id": bid(1), "action": "add-row", "row": bid(10), "cells": {"a": "https://row.example"}, "autolink": true},
+            {"op": "table", "id": bid(1), "action": "add-row", "row": bid(11), "cells": {"a": "plain"}},
+            {"op": "table", "id": bid(1), "action": "set-cell", "row": bid(11), "column": "a", "text": "see https://cell.example", "autolink": true},
+        ]),
+    );
+    assert_eq!(
+        d.next[bid(10)]["cells"]["a"]["marks"],
+        json!([link(0, 19, "https://row.example")])
+    );
+    assert_eq!(
+        d.next[bid(11)]["cells"]["a"]["marks"],
+        json!([link(4, 24, "https://cell.example")])
+    );
+    assert_eq!(
+        run(&base, json!([{"op": "text", "id": bid(1), "replace": {"find": "and x", "with": "and y"}, "autolink": "yes"}])).unwrap_err(),
+        Refusal::Invalid
+    );
+}
+
+#[test]
 fn delete_is_a_tombstone_and_restore_brings_it_back() {
     let base = must(
         &empty(),

@@ -1456,6 +1456,112 @@ test('marks draw at rest, toggle with the format keys and link a pasted URL', as
   await expect(rest.getByRole('link')).toHaveCount(0);
 });
 
+test('a bare URL links on a space, on Enter and on paste, and undo takes the link back first (#7202)', async ({
+  page,
+}) => {
+  const plan = await mountFixture(page);
+  const first = plan.locator('[data-block-id="p"]');
+  await first.click();
+  const editor = first.locator('[contenteditable="true"]');
+  await editor.press('End');
+  const links = () =>
+    page.evaluate(() => window.sent.filter((op) => 'format' in op && op.format.mark === 'link'));
+  const link = (id: string, from: number, to: number, value: string | null) => ({
+    op: 'text',
+    id,
+    format: { from, to, mark: 'link', value },
+  });
+  // The space after the URL links it, without the sentence's full stop.
+  await editor.pressSequentially(' See https://example.com/a.', { delay: 20 });
+  await editor.press('Space');
+  await expect.poll(links).toEqual([link('p', 20, 41, 'https://example.com/a')]);
+  await expect(editor.getByText('https://example.com/a', { exact: true })).toHaveCSS(
+    'text-decoration-line',
+    'underline',
+  );
+  await expect
+    .poll(() => page.evaluate(() => window.serveText('p')))
+    .toBe('Ship the stack. See https://example.com/a. ');
+  // ⌘Z takes the link back and keeps the text.
+  await editor.press('ControlOrMeta+z');
+  await expect
+    .poll(links)
+    .toEqual([link('p', 20, 41, 'https://example.com/a'), link('p', 20, 41, null)]);
+  await expect
+    .poll(() => page.evaluate(() => window.serveText('p')))
+    .toBe('Ship the stack. See https://example.com/a. ');
+  // Enter after a URL links it in the block it stays in; the URL taken back stays plain.
+  const blocks = plan.locator('[data-block-id]');
+  const count = await blocks.count();
+  await editor.press('End');
+  await editor.pressSequentially('and http://b.example', { delay: 20 });
+  await editor.press('Enter');
+  await expect
+    .poll(links)
+    .toEqual([
+      link('p', 20, 41, 'https://example.com/a'),
+      link('p', 20, 41, null),
+      link('p', 47, 63, 'http://b.example'),
+    ]);
+  await expect(blocks).toHaveCount(count + 1);
+  const next = blocks.nth(2);
+  const id = (await next.getAttribute('data-block-id'))!;
+  await expect(next.locator('[contenteditable="true"]')).toBeFocused();
+  // A URL pasted at the caret is linked too.
+  await next.locator('[contenteditable="true"]').evaluate((node) => {
+    const data = new DataTransfer();
+    data.setData('text/plain', 'docs: https://c.example/x');
+    node.dispatchEvent(
+      new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }),
+    );
+  });
+  await expect
+    .poll(() => page.evaluate((one) => window.serveText(one), id))
+    .toBe('docs: https://c.example/x');
+  await expect
+    .poll(async () => (await links()).at(-1))
+    .toEqual(link(id, 6, 25, 'https://c.example/x'));
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('Escape');
+  await expect(first.getByRole('link')).toHaveText(['http://b.example']);
+  await expect(next.getByRole('link')).toHaveText(['https://c.example/x']);
+});
+
+test('a table cell draws its marks, and a URL typed into it links once the cell is saved (#7202)', async ({
+  page,
+}) => {
+  const host = await mountFixture(page, 'spec');
+  const table = host.locator('[data-block-id="table"]');
+  const cell = (row: string) => table.locator(`[data-cell-row="${row}"][data-cell-column="use"]`);
+  await expect(cell('r3').locator('strong')).toHaveText('唯一');
+  await expect(cell('r3').locator('em')).toHaveText('其他');
+  await expect(cell('r3').locator('code')).toHaveText('區塊');
+  await expect(cell('r3')).toHaveText('唯一能放其他區塊的區塊');
+  await table.getByText('一般文字').click();
+  const editor = table.locator('[contenteditable="true"]');
+  await editor.press('End');
+  await editor.pressSequentially(' https://example.com/cell.', { delay: 20 });
+  await editor.press('Escape');
+  await expect
+    .poll(() => page.evaluate(() => window.sent.at(-1)))
+    .toEqual({
+      op: 'table',
+      id: 'table',
+      action: 'set-cell',
+      row: 'r2',
+      column: 'use',
+      text: '一般文字 https://example.com/cell.',
+      base: '一般文字',
+      overlap: 'both',
+      autolink: true,
+    });
+  await expect(editor).toHaveCount(0);
+  const link = cell('r2').getByRole('link');
+  await expect(link).toHaveText('https://example.com/cell');
+  await expect(link).toHaveAttribute('href', 'https://example.com/cell');
+  await expect(cell('r2')).toHaveText('一般文字 https://example.com/cell.');
+});
+
 test('numbered lists count their runs, Tab indents, and a to-do ticks', async ({ page }) => {
   const host = await mountFixture(page, 'spec');
   const marker = (id: string) =>
@@ -2597,6 +2703,7 @@ test('a table cell edits in place, Tab walks the cells and adds a row, and the t
     text: '一般文字和清單',
     base: '一般文字',
     overlap: 'both',
+    autolink: true,
   });
   // An agent edits the same cell while the person types: both edits are kept.
   await editor.pressSequentially('！', { delay: 20 });

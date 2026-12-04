@@ -608,8 +608,11 @@
   overflow-x: auto;
   white-space: pre;
 }
-/* Inline marks on a block's text (MarkedText). */
+/* Inline marks on a block's text (MarkedText). Inline code keeps the line's height: its mono face
+   at 0.9em would otherwise grow the line box by a pixel, so a table row or a paragraph with a chip
+   stands taller than one without (#7202). */
 .tmt-block-inline-code {
+  line-height: 1;
   padding: 0 4px;
   border-radius: var(--tmt-ui-radius-field);
   background: var(--tmt-ui-surface-selection);

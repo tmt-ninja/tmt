@@ -3379,6 +3379,17 @@ with a space are refused with the whole batch, so neither renderer ever writes o
 `<a href>`. A work bundle's tickets stay `https://github.com/` links. `blocks-v1.json` holds the
 refusals (`an image source …`, `a file link …`).
 
+Autolinking (#7202) turns a bare URL into a `link` mark when its text is written. A URL is a token of
+non-space, non-control characters that starts with lower-case `https://` or `http://`, after any
+opening `(`, `[`, `<` or quote. Trailing `.,;:!?*>` and quotes, and a `)` or `]` without its opener in
+the URL, stay out of it. It must pass the link mark's rule and overlap no `link` or `code` mark;
+`mailto:` is not autolinked. `RichText::autolinks` (`blocks/text.rs`) and `autolinks` (`blocks.ts`)
+implement it, and `blocks-v1.json` (`autolink`) holds the shared cases. An op with `autolink: true`
+links each such URL that overlaps the text it wrote, with `format` steps in the same batch; the command
+line sets it on every op that writes text unless the op says otherwise. The browser links a URL when a
+space or Enter is typed right after it (the link is its own undo step) and the URLs in pasted text.
+Stored text is not rewritten: an older bare URL is linked when an edit writes it again.
+
 #### Limits
 
 | Bound                                               | Value                                           |
@@ -3431,15 +3442,15 @@ doubt. Without `appliedThrough` (an older serve) the tab waits for the reply's
 revision as before. A batch that has not completed after 2 s, or waits behind one that has not, says
 so in the page's status line until it does.
 
-| Op                  | Shape                                                                                                                                                                                                |
-| ------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `insert`            | `{id, type, parent?, after?, props?, text?}`; `parent` defaults to `root`; `after` absent = last, `null` = first, else a child of `parent`; `row` is never insertable                                |
-| `move`              | `{id, parent, after?}`: the subtree moves; the last move wins                                                                                                                                        |
-| `props`             | `{id, set?: {key: value}, unset?: [key]}`: per key, checked against the type's schema                                                                                                                |
-| `text`              | `{id, cell?}` with one of `replace: {find, with}` (`find` must occur exactly once), `set` with `base` and optional `overlap` ([merge](#block-text-merge)), or `format: {from, to, mark, value}`      |
-| `delete`, `restore` | `{id}`; both are idempotent                                                                                                                                                                          |
-| `retype`            | `{id, type, props?, level?}`: a live block turns into another [retype type](#retype-6742) in place; `props` is the new type's complete props, else the shared ones stay and `level` sets a heading's |
-| `table`             | `{id, action}` with `add-row`, `remove-row`, `set-cell` (`row`, `column`, `text`, optional `base` and `overlap`), `add-column`, `rename-column`, `move-column` or `remove-column`                    |
+| Op                  | Shape                                                                                                                                                                                                                        |
+| ------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `insert`            | `{id, type, parent?, after?, props?, text?, autolink?}`; `parent` defaults to `root`; `after` absent = last, `null` = first, else a child of `parent`; `row` is never insertable                                             |
+| `move`              | `{id, parent, after?}`: the subtree moves; the last move wins                                                                                                                                                                |
+| `props`             | `{id, set?: {key: value}, unset?: [key]}`: per key, checked against the type's schema                                                                                                                                        |
+| `text`              | `{id, cell?, autolink?}` with one of `replace: {find, with}` (`find` must occur exactly once), `set` with `base` and optional `overlap` ([merge](#block-text-merge)), or `format: {from, to, mark, value}`                   |
+| `delete`, `restore` | `{id}`; both are idempotent                                                                                                                                                                                                  |
+| `retype`            | `{id, type, props?, level?}`: a live block turns into another [retype type](#retype-6742) in place; `props` is the new type's complete props, else the shared ones stay and `level` sets a heading's                         |
+| `table`             | `{id, action}` with `add-row`, `remove-row`, `set-cell` (`row`, `column`, `text`, optional `base` and `overlap`), `add-column`, `rename-column`, `move-column` or `remove-column`; `add-row` and `set-cell` take `autolink?` |
 
 The receipt lists `ops` (`{op, id}` for each op) and `droppedHunks` (`{id, from, to, text}`; empty when
 nothing overlapped). A batch with an attachment change also lists `attachments` (`{set, remove}`,

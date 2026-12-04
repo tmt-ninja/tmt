@@ -557,10 +557,11 @@ describe('paste (#6742)', () => {
         { type: 'paragraph', text: 'Three', marks: [] },
       ],
     });
-    // One paragraph, a lone link, or anything pasted into code is the editor's own paste.
+    // One paragraph with no URL, or anything pasted into code, is the editor's own paste.
     expect(pasted('paragraph', '', 'One line\nand another')).toBeUndefined();
-    expect(pasted('paragraph', '', ' https://github.com/tmt-ninja/tmt/pull/1 ')).toBeUndefined();
+    expect(pasted('paragraph', '', 'write to mailto:a@b.example')).toBeUndefined();
     expect(pasted('code', '', 'a\n\nb')).toBeUndefined();
+    expect(pasted('code', '', 'https://a.example')).toBeUndefined();
     // A diagram's source is plain too: Mermaid text never turns into blocks (#6746), though the same
     // text pasted into a paragraph would.
     expect(pasted('paragraph', '', 'flowchart LR\n\nA --> B')).toBeDefined();
@@ -571,6 +572,51 @@ describe('paste (#6742)', () => {
     expect(pasted('paragraph', '', many.split('\n\n').slice(1).join('\n\n'))).toHaveProperty(
       'blocks',
     );
+  });
+  it('links the bare URLs it pastes, except in code and in text already linked (#7202)', () => {
+    const link = (from: number, to: number, value: string) => ({ from, to, mark: 'link', value });
+    // A lone URL at the caret, and one in a line of text.
+    expect(pasted('paragraph', '', ' https://github.com/tmt-ninja/tmt/pull/1 ')).toEqual({
+      blocks: [
+        {
+          type: 'paragraph',
+          text: ' https://github.com/tmt-ninja/tmt/pull/1 ',
+          marks: [link(1, 40, 'https://github.com/tmt-ninja/tmt/pull/1')],
+        },
+      ],
+    });
+    expect(pasted('todo', '', 'Read https://a.example.')).toEqual({
+      blocks: [
+        {
+          type: 'paragraph',
+          text: 'Read https://a.example.',
+          marks: [link(5, 22, 'https://a.example')],
+        },
+      ],
+    });
+    // Code keeps its mark; the URL a Markdown link's text shows is linked.
+    expect(
+      pasted(
+        'paragraph',
+        '',
+        '- see `https://x.example` and https://y.example\n- [docs](https://d.example)',
+      ),
+    ).toEqual({
+      blocks: [
+        {
+          type: 'list',
+          text: 'see https://x.example and https://y.example',
+          marks: [{ from: 4, to: 21, mark: 'code' }, link(26, 43, 'https://y.example')],
+          props: { style: 'bullet' },
+        },
+        {
+          type: 'list',
+          text: 'docs (https://d.example)',
+          marks: [link(6, 23, 'https://d.example')],
+          props: { style: 'bullet' },
+        },
+      ],
+    });
   });
   it('keeps nested Markdown list styles, depths, sibling order and scalar marks', () => {
     expect(
