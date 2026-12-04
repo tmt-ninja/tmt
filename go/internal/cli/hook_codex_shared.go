@@ -71,8 +71,13 @@ func (app application) withSharedCodexHookProof(ctx context.Context, root home.R
 		prove = lease.ProveDigest
 	}
 	proved, err := prove(ctx, *identity, *binding, probe, observer, os.Getpid())
-	if fullDigest && errors.Is(err, channel.ErrCodexDigestForegroundUnproved) {
-		return hookDigestRefusal("launch:process")
+	if fullDigest {
+		switch {
+		case errors.Is(err, runtime.ErrSharedCodexDigestCallerUnobserved):
+			return digestCallerProcessRefusal(ctx)
+		case errors.Is(err, channel.ErrCodexDigestForegroundUnproved):
+			return hookDigestRefusal("launch:process")
+		}
 	}
 	if err != nil || !proved {
 		return err

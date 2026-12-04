@@ -108,7 +108,7 @@ func (l CodexHookLease) Prove(ctx context.Context, identity core.Identity, bindi
 	return l.prove(ctx, identity, binding, probe, observer, caller, false)
 }
 
-// ProveDigest distinguishes the activity liveness refusal for full Digest.
+// ProveDigest distinguishes app-server and activity liveness refusals for full Digest.
 func (l CodexHookLease) ProveDigest(ctx context.Context, identity core.Identity, binding core.Binding,
 	probe core.EndpointProbe, observer runtime.Observer, caller int,
 ) (bool, error) {
@@ -132,7 +132,11 @@ func (l CodexHookLease) prove(ctx context.Context, identity core.Identity, bindi
 		*r.Foreground.Process == r.Ready.Server {
 		return false, nil
 	}
-	server, err := observer.ProveSharedCodexHook(ctx, caller, r.Ready.Server.incarnation())
+	proveServer := observer.ProveSharedCodexHook
+	if fullDigest {
+		proveServer = observer.ProveSharedCodexDigestHook
+	}
+	server, err := proveServer(ctx, caller, r.Ready.Server.incarnation())
 	if err != nil || !server {
 		return false, err
 	}

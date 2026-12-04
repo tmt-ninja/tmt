@@ -193,9 +193,29 @@ func embeddedCodexHookCommand(command, args string) (embedded, parsed bool) {
 	return !slices.Contains(strings.Fields(tail), "app-server"), true
 }
 
+// ErrSharedCodexDigestCallerUnobserved is the first app-server process
+// observation's refusal after ancestry admits the recorded server PID.
+var ErrSharedCodexDigestCallerUnobserved = errors.New("shared Codex Digest app-server is not observed live")
+
 // ProveSharedCodexHook pins the ready server's exact live incarnation,
 // command and position on the callback's own ancestry.
 func (o Observer) ProveSharedCodexHook(ctx context.Context, caller int, server Incarnation) (bool, error) {
+	return o.proveSharedCodexHook(ctx, caller, server, nil)
+}
+
+// ProveSharedCodexDigestHook names an unavailable first app-server sample.
+func (o Observer) ProveSharedCodexDigestHook(ctx context.Context, caller int, server Incarnation) (bool, error) {
+	return o.proveSharedCodexHook(ctx, caller, server, func(observation Observation, err error) error {
+		if err != nil || observation.State != Alive {
+			return ErrSharedCodexDigestCallerUnobserved
+		}
+		return nil
+	})
+}
+
+func (o Observer) proveSharedCodexHook(ctx context.Context, caller int, server Incarnation,
+	checkInitial func(Observation, error) error,
+) (bool, error) {
 	if caller == server.PID || !server.Valid() {
 		return false, nil
 	}
@@ -203,8 +223,8 @@ func (o Observer) ProveSharedCodexHook(ctx context.Context, caller int, server I
 	if err != nil || !slices.Contains(chain, server.PID) {
 		return false, err
 	}
-	return o.ProbeLaunchCommand(ctx, server, func(command, args string) bool {
+	return o.probeLaunchCommand(ctx, server, func(command, args string) bool {
 		embedded, parsed := embeddedCodexHookCommand(command, args)
 		return parsed && !embedded
-	})
+	}, checkInitial)
 }

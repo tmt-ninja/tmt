@@ -16,10 +16,21 @@ import (
 // ProbeLaunchCommand observes only the pinned launcher. The matcher consumes
 // bounded process arguments immediately without sending them to output.
 func (o Observer) ProbeLaunchCommand(ctx context.Context, launch Incarnation, match func(command, args string) bool) (bool, error) {
+	return o.probeLaunchCommand(ctx, launch, match, nil)
+}
+
+func (o Observer) probeLaunchCommand(ctx context.Context, launch Incarnation, match func(command, args string) bool,
+	checkInitial func(Observation, error) error,
+) (bool, error) {
 	if !launch.Valid() {
 		return false, nil
 	}
 	live, err := o.Observe(ctx, launch.PID)
+	if checkInitial != nil {
+		if refusal := checkInitial(live, err); refusal != nil {
+			return false, refusal
+		}
+	}
 	if err != nil || live.Match(launch) != Alive {
 		return false, err
 	}

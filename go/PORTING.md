@@ -4116,7 +4116,11 @@ remove or keep (lead final gap review).
   `launch:process` in full Digest (`codex/channel_hooks.rs:229-258`,
   `provider_hook_command.rs:1222-1225`). The owner is observed first,
   and either failure stops before the lease reread or claim. Ordinary
-  hooks stay quiet. Earlier app-server caller diagnostics remain open.
+  hooks stay quiet. After the existing shared app-server ancestry fence,
+  a failed first incarnation observation reports `launch:caller:process`
+  with deadline precedence (`provider_hook_command.rs:938-948,1336-1351`).
+  Live PID reuse, argv and the final incarnation recheck keep their
+  existing outcomes. Native host attribution ordering remains open.
   Setup-owned Codex Stop capture runs unscoped before the fresh scoped
   worker proof. An unavailable proof or preparation falls through, and
   only prepared publication failure stops the worker

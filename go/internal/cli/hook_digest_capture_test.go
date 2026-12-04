@@ -2136,9 +2136,9 @@ func TestSharedCodexDigestRefusalOrdering(t *testing.T) {
 		expireProbe, badMarker, movedPane            bool
 		endpoint                                     *core.EndpointProbeState
 		reads, probes, processes                     int
-		ownerState, foregroundState, serverState     string
-		foregroundError, expireForeground            bool
-		rewriteLeaseAt                               int
+		ownerState, foregroundState                  string
+		serverState, serverStart, finalServerState   string
+		rewriteLeaseAt, processErrAt, expireAt       int
 	}{
 		{name: "busy snapshot", readErr: busy, want: hookDigestRefusal("launch:caller:storage_busy"), reads: 1},
 		{name: "generic snapshot error", readErr: failure, want: hookDigestRefusal("launch:caller:storage"), reads: 1},
@@ -2159,15 +2159,35 @@ func TestSharedCodexDigestRefusalOrdering(t *testing.T) {
 		{name: "ordinary dead pane stays quiet", ordinary: true, endpoint: new(core.EndpointProbeDead), reads: 1, probes: 1},
 		{name: "live marker mismatch stays quiet", badMarker: true, reads: 1, probes: 1},
 		{name: "live pane incarnation mismatch stays quiet", movedPane: true, reads: 1, probes: 1},
-		{name: "app-server ancestry error stays raw", processErr: failure, want: failure, reads: 1, probes: 1, processes: 1},
-		{name: "unproved app-server stays quiet", serverState: "Z", reads: 1, probes: 1, processes: 2},
+		{name: "app-server ancestry error stays raw", processErr: failure, processErrAt: 1, want: failure, reads: 1, probes: 1, processes: 1},
+		{name: "first app-server observation error", processErr: failure, processErrAt: 2,
+			want: hookDigestRefusal("launch:caller:process"), reads: 1, probes: 1, processes: 2},
+		{name: "deadline wins over first app-server observation error", processErr: failure, processErrAt: 2, expireAt: 2,
+			want: hookDigestRefusal("launch:deadline"), reads: 1, probes: 1, processes: 2},
+		{name: "first app-server observation is stopped", serverState: "T",
+			want: hookDigestRefusal("launch:caller:process"), reads: 1, probes: 1, processes: 2},
+		{name: "first app-server observation is zombie", serverState: "Z",
+			want: hookDigestRefusal("launch:caller:process"), reads: 1, probes: 1, processes: 2},
+		{name: "first app-server observation is unknown", serverState: "?",
+			want: hookDigestRefusal("launch:caller:process"), reads: 1, probes: 1, processes: 2},
+		{name: "ordinary non-live app-server stays quiet", ordinary: true, serverState: "Z", reads: 1, probes: 1, processes: 2},
+		{name: "ordinary first app-server observation error stays raw", ordinary: true, processErr: failure, processErrAt: 2,
+			want: failure, reads: 1, probes: 1, processes: 2},
+		{name: "live app-server with reused PID stays quiet", serverStart: "Sun Jan 2 00:00:00 2000",
+			reads: 1, probes: 1, processes: 2},
+		{name: "app-server argv error stays raw", processErr: failure, processErrAt: 4, want: failure,
+			reads: 1, probes: 1, processes: 4},
+		{name: "final app-server observation error stays raw", processErr: failure, processErrAt: 5, want: failure,
+			reads: 1, probes: 1, processes: 5},
+		{name: "final app-server observation stays quiet when non-live", finalServerState: "Z",
+			reads: 1, probes: 1, processes: 5},
 		{name: "owner refusal stops before foreground and lease reread", ownerState: "T", rewriteLeaseAt: 6,
 			want: hookDigestRefusal("launch:process"), reads: 1, probes: 1, processes: 6},
 		{name: "foreground refusal stops before lease reread", foregroundState: "Z", rewriteLeaseAt: 7,
 			want: hookDigestRefusal("launch:process"), reads: 1, probes: 1, processes: 7},
-		{name: "foreground observation error is a process refusal", foregroundError: true,
+		{name: "foreground observation error is a process refusal", processErr: failure, processErrAt: 7,
 			want: hookDigestRefusal("launch:process"), reads: 1, probes: 1, processes: 7},
-		{name: "failed foreground at deadline still names activity process", foregroundError: true, expireForeground: true,
+		{name: "failed foreground at deadline still names activity process", processErr: failure, processErrAt: 7, expireAt: 7,
 			want: hookDigestRefusal("launch:process"), reads: 1, probes: 1, processes: 7},
 		{name: "ordinary owner refusal stays quiet", ordinary: true, ownerState: "T", rewriteLeaseAt: 6,
 			reads: 1, probes: 1, processes: 6},
@@ -2261,19 +2281,16 @@ func TestSharedCodexDigestRefusalOrdering(t *testing.T) {
 				args   []string
 				stdout string
 				state  string
-				err    error
+				start  string
 			}{
 				{args: []string{"-A", "-o", "pid=,ppid=,comm="},
-					stdout: fmt.Sprintf("%d 47 tmt-go\n47 1 /fixture/codex\n1 0 init\n", os.Getpid()), err: tc.processErr},
-				{args: observe("47"), state: tc.serverState},
+					stdout: fmt.Sprintf("%d 47 tmt-go\n47 1 /fixture/codex\n1 0 init\n", os.Getpid())},
+				{args: observe("47"), state: tc.serverState, start: tc.serverStart},
 				{args: []string{"-p", "47", "-o", "comm="}, stdout: "/fixture/codex\n"},
 				{args: []string{"-p", "47", "-o", "args="}, stdout: "/fixture/codex app-server\n"},
-				{args: observe("47"), state: "S"},
+				{args: observe("47"), state: tc.finalServerState},
 				{args: observe("46"), state: tc.ownerState},
 				{args: observe("45"), state: tc.foregroundState},
-			}
-			if tc.foregroundError {
-				steps[6].err = failure
 			}
 			runner := digestWorkerRun(func(_ context.Context, spec ports.ProcessSpec) (ports.Bounded, error) {
 				processes++
@@ -2285,18 +2302,24 @@ func TestSharedCodexDigestRefusalOrdering(t *testing.T) {
 						t.Fatal(err)
 					}
 				}
-				if processes == 7 && tc.expireForeground {
+				if processes == tc.expireAt {
 					ctx.deadline = time.Now().Add(-time.Second)
+				}
+				if processes == tc.processErrAt {
+					return ports.Bounded{}, tc.processErr
 				}
 				step := steps[processes-1]
 				if step.stdout == "" {
-					state := step.state
+					state, start := step.state, step.start
 					if state == "" {
 						state = "S"
 					}
-					step.stdout = strings.TrimPrefix(hookStart, "ps-v1:") + " " + state + "\n"
+					if start == "" {
+						start = strings.TrimPrefix(hookStart, "ps-v1:")
+					}
+					step.stdout = start + " " + state + "\n"
 				}
-				return ports.Bounded{Stdout: []byte(step.stdout)}, step.err
+				return ports.Bounded{Stdout: []byte(step.stdout)}, nil
 			})
 			apply := func(core.HookCaptureLaunch, codexHookEvidence) error {
 				t.Fatal("refused proof reached apply")
