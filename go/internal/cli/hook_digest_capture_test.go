@@ -197,7 +197,8 @@ func TestClaudeDigestNamesOnlyProvedCallerAndBindingRefusals(t *testing.T) {
 func TestClaudeDigestCallerProcessRefusals(t *testing.T) {
 	const session = "exact-session"
 	const panePID, mainPID, ownerPID = 90000001, 90000002, 90000003
-	t.Setenv("CLAUDE_PID", fmt.Sprint(mainPID))
+	// Digest must use the injected locator, even when the ambient value differs.
+	t.Setenv("CLAUDE_PID", fmt.Sprint(ownerPID))
 	identities, identity, _ := requestIdentitiesFixture()
 	server := core.ServerEvidence{Host: "tmux", ID: "fixture", Socket: "/tmp/private-test", PID: 42, StartTime: "1700000000"}
 	owner := core.ProcessIncarnation{PID: ownerPID, StartIdentity: hookStart}
@@ -216,6 +217,8 @@ func TestClaudeDigestCallerProcessRefusals(t *testing.T) {
 		callerErr, launcherErr        error
 		ancestryExit, probes          int
 		expired, ordinary, rechecking bool
+		reported                      string
+		noReportedPID, wantProof      bool
 		want                          hookDigestRefusal
 	}{
 		{name: "caller lookup fails", callerErr: failure, probes: 1, want: "launch:caller:process"},
@@ -223,7 +226,12 @@ func TestClaudeDigestCallerProcessRefusals(t *testing.T) {
 		{name: "ancestry command exits nonzero", ancestryExit: 1, probes: 1, want: "launch:caller:process"},
 		{name: "stopped caller during claimed recheck", state: "T", probes: 2, rechecking: true, want: "launch:caller:process"},
 		{name: "gone caller", state: "Z", probes: 2, want: "launch:caller:process"},
-		{name: "unknown caller stays quiet", state: "?", probes: 2},
+		{name: "unknown caller stays quiet", state: "?", probes: 2, reported: "90000004"},
+		{name: "valid PID mismatch during claimed recheck", state: "S", reported: "90000004", probes: 2, rechecking: true, want: "launch:caller:process"},
+		{name: "u32 above OS process range cannot match", state: "S", reported: "4294967295", probes: 2, want: "launch:caller:process"},
+		{name: "PID mismatch at deadline", state: "S", reported: "90000004", probes: 2, expired: true, want: "launch:deadline"},
+		{name: "matching plus-prefixed locator", state: "S", reported: "+90000002", probes: 3, wantProof: true},
+		{name: "no reported PID accepts exact caller", state: "S", noReportedPID: true, probes: 3, wantProof: true},
 		{name: "launcher observation failure stays raw", state: "S", launcherErr: failure, probes: 3},
 		{name: "ordinary Stop caller error stays raw", callerErr: failure, ordinary: true, probes: 1},
 		{name: "ordinary Stop ancestry exit stays quiet", ancestryExit: 1, ordinary: true, probes: 1},
@@ -231,9 +239,21 @@ func TestClaudeDigestCallerProcessRefusals(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := &agyDigestProbeDeadline{Context: t.Context(), deadline: time.Now().Add(time.Minute)}
 			env := map[string]string{"TMUX": server.Socket + ",42,0", "TMUX_PANE": binding.PaneID, "CLAUDE_PID": fmt.Sprint(mainPID)}
+			if tc.noReportedPID {
+				delete(env, "CLAUDE_PID")
+			} else if tc.reported != "" {
+				env["CLAUDE_PID"] = tc.reported
+			}
+			pidReads := 0
 			app := application{caller: callerSelector{
-				lookup: func(key string) (string, bool) { value, ok := env[key]; return value, ok },
-				probe:  func(context.Context, ports.PaneRef) (core.EndpointProbe, error) { return probe, nil },
+				lookup: func(key string) (string, bool) {
+					if key == "CLAUDE_PID" {
+						pidReads++
+					}
+					value, ok := env[key]
+					return value, ok
+				},
+				probe: func(context.Context, ports.PaneRef) (core.EndpointProbe, error) { return probe, nil },
 			}}
 			store := callerTestStore{tx: callerTestTx{
 				identityTxFake: identityTxFake{records: identities.records},
@@ -255,7 +275,10 @@ func TestClaudeDigestCallerProcessRefusals(t *testing.T) {
 				case len(spec.Args) == 6 && spec.Args[1] == fmt.Sprint(mainPID):
 					return ports.Bounded{Stdout: []byte(strings.TrimPrefix(hookStart, "ps-v1:") + " " + tc.state + "\n")}, nil
 				case len(spec.Args) == 6 && spec.Args[1] == fmt.Sprint(ownerPID):
-					return ports.Bounded{}, tc.launcherErr
+					if tc.launcherErr != nil {
+						return ports.Bounded{}, tc.launcherErr
+					}
+					return ports.Bounded{Stdout: []byte(strings.TrimPrefix(hookStart, "ps-v1:") + " S\n")}, nil
 				default:
 					t.Fatalf("unexpected process probe: %v", spec.Args)
 					return ports.Bounded{}, nil
@@ -280,8 +303,15 @@ func TestClaudeDigestCallerProcessRefusals(t *testing.T) {
 				if publishErr != nil || !slices.Equal(claims.settled, []core.DigestSettlement{want}) {
 					t.Fatalf("parent settlement = %+v, error = %v", claims.settled, publishErr)
 				}
-			} else if recheck(ctx) {
-				t.Fatal("refused caller proved a launch")
+			} else if got := recheck(ctx); got != tc.wantProof {
+				t.Fatalf("caller proof = %t, want %t", got, tc.wantProof)
+			}
+			wantPIDReads := 1
+			if tc.ordinary {
+				wantPIDReads = 0
+			}
+			if pidReads != wantPIDReads {
+				t.Fatalf("PID locator reads = %d, want %d", pidReads, wantPIDReads)
 			}
 			var stderr bytes.Buffer
 			if err != nil {

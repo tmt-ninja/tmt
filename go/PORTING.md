@@ -4013,7 +4013,10 @@ remove or keep (lead final gap review).
   (`provider_hook_command.rs:969-984,1336-1351`). The existing admission
   checks and launcher observation stay in place. Fake checks pin deadline
   precedence, launcher errors kept separate, and no handoff on a refused
-  claimed recheck. Handoff:
+  claimed recheck. A valid `CLAUDE_PID` is read once and compared to the
+  proved live caller before the launcher probe
+  (`provider_hook_command.rs:985-1002`). The same fake fixture pins a
+  mismatch, matching plus-prefixed PID, and absent locator. Handoff:
   go-1/next-wip, remaining caller, process and continuation diagnostics
   still open. Focused checks only.
 - [x] `CLI-49h`. Antigravity legacy `__focus-hook` restart notice.

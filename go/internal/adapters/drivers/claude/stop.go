@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
+	"errors"
 	"os"
 	"strings"
 	"unicode"
@@ -74,21 +75,25 @@ func ProveStop(ctx context.Context, stop Stop, capture StartupCapture, observer 
 	return proveAdmittedHook(ctx, stop.Session, capture, observer, os.Getpid(), reportedPID, present)
 }
 
-// ProveDigestStop verifies an admitted Stop and identifies caller probe failures.
-func ProveDigestStop(ctx context.Context, stop Stop, capture StartupCapture, observer runtime.Observer) (core.ProcessIncarnation, error) {
-	reportedPID, present := os.LookupEnv("CLAUDE_PID")
+// ProveDigestStop verifies an admitted Stop against the validated caller PID, if nonzero.
+func ProveDigestStop(ctx context.Context, stop Stop, capture StartupCapture, observer runtime.Observer, reportedPID uint32) (core.ProcessIncarnation, error) {
 	observer.ReportCallerProbeFailure = true
-	return proveAdmittedHook(ctx, stop.Session, capture, digestCallerObserver{observer}, os.Getpid(), reportedPID, present)
+	caller := digestCallerObserver{readinessObserver: observer, reportedPID: reportedPID}
+	return proveAdmittedHook(ctx, stop.Session, capture, caller, os.Getpid(), "", false)
 }
 
 type digestCallerObserver struct {
 	readinessObserver
+	reportedPID uint32
 }
 
 func (o digestCallerObserver) MainInPane(ctx context.Context, caller, pane int, provider string) (runtime.Incarnation, error) {
 	main, err := o.readinessObserver.MainInPane(ctx, caller, pane, provider)
 	if err != nil {
 		return runtime.Incarnation{}, &DigestCallerProbeError{err: err}
+	}
+	if main.Valid() && o.reportedPID != 0 && uint64(main.PID) != uint64(o.reportedPID) {
+		return runtime.Incarnation{}, &DigestCallerProbeError{err: errors.New("reported Claude PID differs from the observed caller")}
 	}
 	return main, nil
 }

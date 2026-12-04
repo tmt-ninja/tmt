@@ -78,7 +78,7 @@ func TestClaudeDigestTagsOnlyCallerProbeErrors(t *testing.T) {
 	failure := errors.New("private ancestry failure")
 	owner := runtime.Observation{State: runtime.Alive, Incarnation: runtime.Incarnation{PID: 1, Start: "fixture"}}
 	for _, want := range []error{nil, failure} {
-		observer := digestCallerObserver{digestStopProbe{startupProbe: startupProbe{owner: owner}, err: want}}
+		observer := digestCallerObserver{readinessObserver: digestStopProbe{startupProbe: startupProbe{owner: owner}, err: want}}
 		main, err := observer.MainInPane(t.Context(), 3, 2, "claude")
 		var tagged *DigestCallerProbeError
 		if main.Valid() || !errors.Is(err, want) || errors.As(err, &tagged) != (want != nil) {

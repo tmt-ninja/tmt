@@ -227,6 +227,7 @@ func (app application) observeClaudeStop(ctx context.Context, root home.Root, st
 func (app application) proveClaudeStop(ctx context.Context, root home.Root, store ports.Store, stop claude.Stop, scope *core.HookCaptureLaunch,
 	runner ports.Process, forDigest bool,
 ) (claude.StartupCapture, core.ProcessIncarnation, error) {
+	var reportedPID uint32
 	if forDigest && app.caller.lookup != nil {
 		if raw, present := app.caller.lookup("CLAUDE_PID"); present {
 			// Native host_evidence accepts a nonzero u32, including a leading plus.
@@ -234,6 +235,7 @@ func (app application) proveClaudeStop(ctx context.Context, root home.Root, stor
 			if err != nil || pid == 0 {
 				return claude.StartupCapture{}, core.ProcessIncarnation{}, hookDigestRefusal("launch:host")
 			}
+			reportedPID = uint32(pid)
 		}
 	}
 	claim, probe, failure, probed := app.observeBuiltinHookCaller(ctx, root)
@@ -278,7 +280,7 @@ func (app application) proveClaudeStop(ctx context.Context, root home.Root, stor
 		main, err := claude.ProveStop(ctx, stop, capture, observer)
 		return capture, main, err
 	}
-	main, err := claude.ProveDigestStop(ctx, stop, capture, observer)
+	main, err := claude.ProveDigestStop(ctx, stop, capture, observer, reportedPID)
 	var callerProbe *claude.DigestCallerProbeError
 	if errors.As(err, &callerProbe) {
 		if deadline, bounded := ctx.Deadline(); bounded && !time.Now().Before(deadline) {
