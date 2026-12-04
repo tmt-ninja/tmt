@@ -35,6 +35,16 @@ func OpenEntryNoFollow(dir *os.File, name string, flags int, perm os.FileMode) (
 	return os.NewFile(uintptr(fd), name), nil
 }
 
+// CheckSearchAccess checks execute permission using the effective
+// credentials, without opening the path for reading.
+func CheckSearchAccess(path string) error {
+	const executeAccess = 1 // POSIX X_OK
+	if err := unix.Faccessat(unix.AT_FDCWD, path, executeAccess, unix.AT_EACCESS); err != nil {
+		return &os.PathError{Op: "faccessat", Path: path, Err: err}
+	}
+	return nil
+}
+
 // PhysicalWorkingDirectory returns the kernel's current directory without
 // consulting the shell's PWD alias.
 func PhysicalWorkingDirectory() (string, error) {

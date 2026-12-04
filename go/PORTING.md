@@ -3166,10 +3166,14 @@ remove or keep (lead final gap review).
   with an absent nested root and checks the new directories and the preserved
   mode of an existing ancestor.
   `TestPTYServeTerminalDirectoryRefusalMatchesNative` pairs omitted, missing,
-  regular-file, dangling-link and missing relative directories for both
-  terminal forms. The worker reports the native directory refusal before
-  opening a socket. Relative terminal launch directories resolve against
-  the worker's cwd without cleaning the operand's path components or changing
+  regular-file, dangling-link, missing relative and non-searchable
+  directories for both terminal forms. The worker reports the native
+  directory refusal before opening a socket. It checks search access with
+  effective credentials, and the guarded pair admits execute-only
+  directories. On older Linux without `faccessat2`, x/sys may emulate the
+  permission check with inode mode bits and miss ACL permissions. Relative
+  terminal launch directories resolve against the worker's cwd without
+  cleaning the operand's path components or changing
   the worker's cwd, matching the child placement in `pty_serve_command.rs:43`.
   `TestPTYServeRelativeTerminalDirectoryMatchesNative` pairs the child's
   physical cwd for a relative directory and a symlink followed by `..`.
@@ -3188,8 +3192,7 @@ remove or keep (lead final gap review).
   `TestPTYServeProgramBoundaryMatchesNative` pairs these routing decisions
   through the size and saved-owner refusals on absent private roots.
   Channel, reply notice and bounded request observer entry points are wired.
-  Handoff. Directory search permissions and drift before child chdir
-  remain open.
+  Handoff. Directory drift before child chdir remains open.
 - [x] `CLI-48` Compose stable/alpha managed upgrade, recorded hook and guidance refresh, and database maintenance.
   The nativecompat `__native-rename-database` worker follows
   `storage/database_rename.rs`. It holds one zero-wait SQLite connection

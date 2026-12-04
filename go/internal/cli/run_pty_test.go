@@ -271,6 +271,33 @@ func TestResolveTerminalDirectoryPreservesRelativeComponents(t *testing.T) {
 	}
 }
 
+func TestResolveTerminalDirectoryChecksSearchPermission(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Fatal("directory search permission fixture requires a non-root effective UID")
+	}
+	path := t.TempDir()
+	setPTYFixtureDirectoryMode(t, path, 0600)
+	if got, err := resolveTerminalDirectory(path); !errors.Is(err, os.ErrPermission) || got != "" {
+		t.Fatalf("non-searchable directory = %q, %v, want permission refusal", got, err)
+	}
+	setPTYFixtureDirectoryMode(t, path, 0100)
+	if got, err := resolveTerminalDirectory(path); err != nil || got != path {
+		t.Fatalf("execute-only directory = %q, %v, want %q", got, err, path)
+	}
+}
+
+func setPTYFixtureDirectoryMode(t *testing.T, path string, mode os.FileMode) {
+	t.Helper()
+	if err := os.Chmod(path, mode); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := os.Chmod(path, 0700); err != nil {
+			t.Error(err)
+		}
+	})
+}
+
 func TestPTYServeTerminalDirectoryRefusalMatchesNative(t *testing.T) {
 	bin := cachedFixtureBuild(t.Context(), "../../cmd/tmt-go")
 	if bin.err != nil {
@@ -286,8 +313,11 @@ func TestPTYServeTerminalDirectoryRefusalMatchesNative(t *testing.T) {
 		{"saved shell", savedShellWorkerID},
 	} {
 		t.Run(terminal.name, func(t *testing.T) {
-			for _, cwd := range []string{"omitted", "missing", "missing relative", "regular file", "dangling link"} {
+			for _, cwd := range []string{"omitted", "missing", "missing relative", "regular file", "dangling link", "non-searchable directory"} {
 				t.Run(cwd, func(t *testing.T) {
+					if cwd == "non-searchable directory" && os.Geteuid() == 0 {
+						t.Fatal("directory search permission fixture requires a non-root effective UID")
+					}
 					checkPTYTerminalRefusalPair(t, bin.path, terminal.id, 1, "The member's launch directory could not be entered", func(t *testing.T, world string) []string {
 						var options []string
 						if terminal.id != savedShellWorkerID {
@@ -300,6 +330,11 @@ func TestPTYServeTerminalDirectoryRefusalMatchesNative(t *testing.T) {
 						switch cwd {
 						case "missing relative":
 							path = "requested-cwd"
+						case "non-searchable directory":
+							if err := os.Mkdir(path, 0700); err != nil {
+								t.Fatal(err)
+							}
+							setPTYFixtureDirectoryMode(t, path, 0600)
 						case "regular file":
 							if err := os.WriteFile(path, nil, 0600); err != nil {
 								t.Fatal(err)
@@ -386,11 +421,11 @@ func TestPTYServeAuxiliaryCreatedTimeMatchesNative(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Run("Go", func(t *testing.T) {
-				verifyPTYTerminalWorker(t, bin.path, flavor.EnvHome, ownerProcess.Incarnation, tc.value, tc.want, "")
+				verifyPTYTerminalWorker(t, bin.path, flavor.EnvHome, ownerProcess.Incarnation, tc.value, tc.want, "", 0)
 			})
 			if native := os.Getenv("TMT_GO_PARITY_NATIVE"); flavor.NativeCompatible && native != "" {
 				t.Run("Rust", func(t *testing.T) {
-					verifyPTYTerminalWorker(t, native, "TMT_HOME", ownerProcess.Incarnation, tc.value, tc.want, "")
+					verifyPTYTerminalWorker(t, native, "TMT_HOME", ownerProcess.Incarnation, tc.value, tc.want, "", 0)
 				})
 			}
 		})
@@ -414,14 +449,24 @@ func TestPTYServeRelativeTerminalDirectoryMatchesNative(t *testing.T) {
 		{"auxiliary", member.Incarnation},
 		{"saved shell", runtime.Incarnation{}},
 	} {
-		for _, relative := range []string{"target", "link/.."} {
-			t.Run(terminal.name+"/"+relative, func(t *testing.T) {
+		for _, tc := range []struct {
+			name, relative string
+			mode           os.FileMode
+		}{
+			{name: "relative directory", relative: "target"},
+			{name: "symlink then dot-dot", relative: "link/.."},
+			{name: "execute-only directory", relative: "target", mode: 0100},
+		} {
+			t.Run(terminal.name+"/"+tc.name, func(t *testing.T) {
+				if tc.mode != 0 && os.Geteuid() == 0 {
+					t.Fatal("directory search permission fixture requires a non-root effective UID")
+				}
 				t.Run("Go", func(t *testing.T) {
-					verifyPTYTerminalWorker(t, bin.path, flavor.EnvHome, terminal.owner, "42", 42, relative)
+					verifyPTYTerminalWorker(t, bin.path, flavor.EnvHome, terminal.owner, "42", 42, tc.relative, tc.mode)
 				})
 				if native := os.Getenv("TMT_GO_PARITY_NATIVE"); flavor.NativeCompatible && native != "" {
 					t.Run("Rust", func(t *testing.T) {
-						verifyPTYTerminalWorker(t, native, "TMT_HOME", terminal.owner, "42", 42, relative)
+						verifyPTYTerminalWorker(t, native, "TMT_HOME", terminal.owner, "42", 42, tc.relative, tc.mode)
 					})
 				}
 			})
@@ -429,7 +474,7 @@ func TestPTYServeRelativeTerminalDirectoryMatchesNative(t *testing.T) {
 	}
 }
 
-func verifyPTYTerminalWorker(t *testing.T, executable, rootKey string, ownerProcess runtime.Incarnation, value string, want uint64, relative string) {
+func verifyPTYTerminalWorker(t *testing.T, executable, rootKey string, ownerProcess runtime.Incarnation, value string, want uint64, relative string, cwdMode os.FileMode) {
 	t.Helper()
 	// Keep the built-in socket below the native AF_UNIX path limit.
 	world, err := os.MkdirTemp("/tmp", "g1-at-")
@@ -473,14 +518,18 @@ func verifyPTYTerminalWorker(t *testing.T, executable, rootKey string, ownerProc
 		if err := os.Symlink("target/nested", filepath.Join(world, "link")); err != nil {
 			t.Fatal(err)
 		}
-		wantCwd, err = filepath.EvalSymlinks(target)
-		if err != nil {
-			t.Fatal(err)
-		}
 		launchDirectory = relative
-		cwdFile = filepath.Join(world, "child-cwd")
-		program = []string{"/bin/sh", "-c",
-			"/bin/pwd -P > \"$1.tmp\" && /bin/mv \"$1.tmp\" \"$1\" && exec /bin/cat", "fixture", cwdFile}
+		if cwdMode != 0 {
+			setPTYFixtureDirectoryMode(t, target, cwdMode)
+		} else {
+			wantCwd, err = filepath.EvalSymlinks(target)
+			if err != nil {
+				t.Fatal(err)
+			}
+			cwdFile = filepath.Join(world, "child-cwd")
+			program = []string{"/bin/sh", "-c",
+				"/bin/pwd -P > \"$1.tmp\" && /bin/mv \"$1.tmp\" \"$1\" && exec /bin/cat", "fixture", cwdFile}
+		}
 	}
 	args = append(args, "--terminal-directory", launchDirectory)
 	if value != "" {

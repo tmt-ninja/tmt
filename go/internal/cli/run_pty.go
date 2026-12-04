@@ -104,12 +104,8 @@ func resolveTerminalDirectory(path string) (string, error) {
 		// Preserve components such as link/.. for the kernel to resolve.
 		path = cwd + string(filepath.Separator) + path
 	}
-	info, err := os.Stat(path)
-	if err != nil {
+	if err := pty.CheckTerminalLaunchDirectory(path); err != nil {
 		return "", err
-	}
-	if !info.IsDir() {
-		return "", os.ErrInvalid
 	}
 	return path, nil
 }

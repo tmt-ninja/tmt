@@ -54,6 +54,18 @@ func validTerminalOwner(id string) bool {
 	return core.ValidUUID(id) && id != "00000000-0000-0000-0000-000000000000"
 }
 
+// CheckTerminalLaunchDirectory preflights a terminal cwd before socket setup.
+func CheckTerminalLaunchDirectory(path string) error {
+	info, err := os.Stat(path)
+	if err != nil {
+		return err
+	}
+	if !info.IsDir() {
+		return os.ErrInvalid
+	}
+	return sys.CheckSearchAccess(path)
+}
+
 // ServeAuxiliary runs a shell in the member's launch directory. It owns only
 // its own PTY child, and closes the endpoint when that child or its owner exits.
 func ServeAuxiliary(ctx context.Context, root home.Root, id string, size ptyprotocol.Size, spec ports.ProcessSpec, owner AuxiliaryOwner, ready func(uint32) error) error {
