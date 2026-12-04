@@ -1378,6 +1378,12 @@ test('keyboard activation of a selected block mention opens its destination', as
   });
 });
 
+const tokens = JSON.parse(
+  fs.readFileSync(new URL('../../../../../design/tokens/tokens.json', import.meta.url), 'utf8'),
+).browser;
+const rgb = (hex: string) =>
+  `rgb(${[1, 3, 5].map((at) => parseInt(hex.slice(at, at + 2), 16)).join(', ')})`;
+
 test('an agent writes inline Markdown and spans with the CLI; the page and its export draw the marks from tokens (#7218)', async () => {
   await withWorld(async (world) => {
     const door = await startDoor(world, await freePort());
@@ -1444,11 +1450,6 @@ test('an agent writes inline Markdown and spans with the CLI; the page and its e
     await expect(page.locator(`[data-block-id="${colors}"] [data-color]`)).toHaveText(hues);
     await expect(page.locator(`[data-block-id="${highlights}"] mark`)).toHaveText(hues);
     await expect(page.locator(`[data-block-id="${todo}"] mark`)).toHaveText('Review');
-    const tokens = JSON.parse(
-      fs.readFileSync(new URL('../../../../../design/tokens/tokens.json', import.meta.url), 'utf8'),
-    ).browser;
-    const rgb = (hex: string) =>
-      `rgb(${[1, 3, 5].map((at) => parseInt(hex.slice(at, at + 2), 16)).join(', ')})`;
     const blocked = block.locator('[data-color="red"]');
     // The export writes names, never values, and Colab draws them from the same tokens.
     const out = fs.mkdtempSync(path.join(os.tmpdir(), 'inline-marks-export-'));
@@ -1563,16 +1564,14 @@ test('CLI quote and divider markers and an explicit Toggle draw in the page and 
           await view.setViewportSize({ width, height: 900 });
           await view.emulateMedia({ colorScheme: theme, reducedMotion: 'reduce' });
         }
-        const primary = (node: Element) => {
-          const probe = node.ownerDocument.createElement('span');
-          probe.style.color = 'var(--tmt-ui-color-text)';
-          node.append(probe);
-          const equal = getComputedStyle(node).color === getComputedStyle(probe).color;
-          probe.remove();
-          return equal;
-        };
-        expect(await block(quote).locator('blockquote').evaluate(primary)).toBe(true);
-        expect(await frame.locator('blockquote').evaluate(primary)).toBe(true);
+        // Wait for the requested palette to reach the iframe before capturing it.
+        const ink = rgb(tokens.color.text[theme]);
+        await expect(block(quote).locator('blockquote')).toHaveCSS('color', ink);
+        await expect(frame.locator('blockquote')).toHaveCSS('color', ink);
+        await expect(frame.locator('body')).toHaveCSS(
+          'background-color',
+          rgb(tokens.surface.paper[theme]),
+        );
         if (process.env.COLAB_CAPTURE_DIR) {
           await page.screenshot({ path: capturePath(`7104-native-${width}-${theme}.png`) });
           await exportPage.screenshot({ path: capturePath(`7104-export-${width}-${theme}.png`) });
