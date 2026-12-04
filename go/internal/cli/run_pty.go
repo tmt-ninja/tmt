@@ -376,7 +376,9 @@ func (b bindingCLI) bindPTY(ctx context.Context, root home.Root, evidence pty.Me
 	snapshot := *prior
 	resumePrior := snapshot != nil && snapshot.PriorBinding != nil
 	namedSaved := selected.reconcileSavedName && existing.identity != nil && existing.identity.Lifetime == core.LifetimeSaved
-	if !evidence.Relaunching && (resumePrior || namedSaved && existing.binding != nil) {
+	namedTemporary := selected.reconcileTemporaryName && existing.identity != nil && existing.identity.Lifetime == core.LifetimeTemporary
+	reconcileNamed := !evidence.Relaunching && (namedSaved || namedTemporary)
+	if !evidence.Relaunching && (resumePrior || reconcileNamed && existing.binding != nil) {
 		fresh, err := pty.ObserveMemberCaller(ctx, root, evidence.PaneID, evidence.Socket, os.Getpid())
 		if err != nil || fresh == nil || fresh.Relaunching || fresh.Supervisor != evidence.Supervisor ||
 			fresh.Program != evidence.Program || !reflect.DeepEqual(fresh.Marker, evidence.Marker) {
@@ -390,8 +392,12 @@ func (b bindingCLI) bindPTY(ctx context.Context, root home.Root, evidence pty.Me
 			existing.binding = (*prior).PriorBinding
 		}
 	}
-	if namedSaved && !evidence.Relaunching {
-		selected, err = b.reconcileSavedNameBinding(ctx, root, selected, existing)
+	if reconcileNamed {
+		if namedTemporary {
+			selected, err = b.reconcileTemporaryNameBinding(ctx, selected, existing)
+		} else {
+			selected, err = b.reconcileSavedNameBinding(ctx, root, selected, existing)
+		}
 		if err != nil {
 			return bindingEntry{}, bindingRejected(err)
 		}
@@ -442,6 +448,10 @@ func (b bindingCLI) bindPTY(ctx context.Context, root home.Root, evidence pty.Me
 	identity, reservation, failure := b.reserveBinding(ctx, selected, existing, target)
 	if failure != nil {
 		return bindingEntry{}, failure
+	}
+	if reconcileNamed && namedTemporary && existing.identity == nil {
+		// Freeze the replacement inserted by reservation before activation.
+		selected.savedNameEntry = &bindingEntry{identity: identity}
 	}
 	published, err := evidence.PublishBinding(ctx, root, reservation.Target, *identity, expected)
 	if err == nil && !published {

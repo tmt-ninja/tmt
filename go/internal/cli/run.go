@@ -425,6 +425,7 @@ func (app application) runProvider(ctx context.Context, root home.Root, inv invo
 		plan.binding.reconcileTemporaryName = !autoNamed
 		entry, failure = bindings.bind(ctx, claim.pane, claim, plan.binding)
 	default:
+		plan.binding.reconcileTemporaryName = !autoNamed
 		entry, failure = bindings.bindPTY(ctx, root, *member, plan.binding)
 	}
 	if failure != nil {

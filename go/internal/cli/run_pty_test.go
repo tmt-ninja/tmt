@@ -728,6 +728,167 @@ func TestPTYServeReentryConfirmsCommittedRuntime(t *testing.T) {
 	}
 }
 
+func TestNamedPTYRunReconcilesTemporaryNameMatchesNative(t *testing.T) {
+	t.Setenv("TMPDIR", "/tmp")
+	bin := cachedFixtureBuild(t.Context(), "../../cmd/tmt-go")
+	if bin.err != nil {
+		t.Fatal(bin.err)
+	}
+	for _, tc := range []struct {
+		name       string
+		lost, save bool
+	}{
+		{name: "marker mismatch"},
+		{name: "lost temporary replacement", lost: true},
+		{name: "lost saved replacement", lost: true, save: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Run("Go", func(t *testing.T) {
+				verifyNamedPTYTemporaryRun(t, bin.path, bin.path, tc.lost, tc.save)
+			})
+			if native := os.Getenv("TMT_GO_PARITY_NATIVE"); flavor.NativeCompatible && !flavor.Trial && native != "" {
+				t.Run("Rust", func(t *testing.T) {
+					verifyNamedPTYTemporaryRun(t, bin.path, native, tc.lost, tc.save)
+				})
+			}
+		})
+	}
+}
+
+func verifyNamedPTYTemporaryRun(t *testing.T, goBinary, executable string, lost, save bool) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), 25*time.Second)
+	defer cancel()
+	world, err := os.MkdirTemp("/tmp", "g1-pr-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := os.RemoveAll(world); err != nil {
+			t.Error(err)
+		}
+	})
+	root := storagetest.Seed(t, filepath.Join(world, "state"))
+	tmuxBinary, err := exec.LookPath("tmux")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(tmuxBinary, filepath.Join(world, "tmux")); err != nil {
+		t.Fatal(err)
+	}
+	const oldID core.IdentityID = "60000000-0000-4000-8000-000000000010"
+	store, err := storage.Open(ctx, root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	insertErr := store.Write(ctx, func(tx ports.StoreTx) error {
+		return tx.Identities().Insert(core.Identity{ID: oldID, Name: "Member", CanonicalName: "member", Lifetime: core.LifetimeTemporary}, 1000)
+	})
+	if err := errors.Join(insertErr, store.Close()); err != nil {
+		t.Fatal(err)
+	}
+	db, err := sql.Open("sqlite", root.Database)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.ExecContext(ctx, "INSERT INTO role_profiles(identity_id,content,updated_at) VALUES(?,'private role','2000')", oldID); err != nil {
+		t.Fatal(err)
+	}
+	seedUnmarkedPriorForPTYRun(t, ctx, root, oldID, lost)
+
+	const pane = "pty_0123456789abcdef0123456789abcdef"
+	args := []string{"__pty-serve", filepath.Join(root.Dir, "pty"), pane, "80", "24", executable, "run", "--host", "pty", "--no-channel"}
+	if save {
+		args = append(args, "--save")
+	}
+	args = append(args, "--", "Member", "/bin/sh", "-c", "IFS= read -r line && [ \"$line\" = quit ]")
+	deadline, _ := ctx.Deadline()
+	supervisorCtx, cancelSupervisor := context.WithDeadline(context.WithoutCancel(ctx), deadline.Add(6*time.Second))
+	defer cancelSupervisor()
+	cmd := exec.CommandContext(supervisorCtx, goBinary, args...)
+	cmd.Dir = world
+	cmd.Env = invoke.OverlayEnv(tmuxtest.GuardEnv(), []string{
+		"HOME=" + filepath.Join(world, "home"), "XDG_CONFIG_HOME=" + filepath.Join(world, "config"),
+		"TMT_HOME=" + filepath.Join(world, "native-unused"), "TMT_GO_HOME=" + filepath.Join(world, "isolated-unused"),
+		flavor.EnvHome + "=" + root.Dir, "PATH=" + world + ":" + clitest.ToolPath,
+		"TMT_EXECUTABLE=" + executable, "TMUX=", "TMUX_PANE=", "TMT_PTY_PANE=", "TMT_PTY_SOCKET=",
+	})
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := stdout.(*os.File).SetReadDeadline(deadline); err != nil {
+		t.Fatal(err)
+	}
+	var diagnostics focusTerminalOutput
+	cmd.Stderr = &diagnostics
+	if err := clitest.Start(cmd); err != nil {
+		t.Fatal(err)
+	}
+	var launcherPID int
+	defer func() {
+		cleanupManagedAgyPTYLauncher(t, root, pane, cmd.Process.Pid, launcherPID)
+		_ = cmd.Process.Kill()
+		_ = cmd.Wait()
+	}()
+	ready, err := bufio.NewReader(stdout).ReadString('\n')
+	if _, scanErr := fmt.Sscanf(ready, "ready %d", &launcherPID); err != nil || scanErr != nil || launcherPID <= 0 {
+		t.Fatalf("supervisor readiness %q: %v, stderr=%s", ready, err, diagnostics.String())
+	}
+	result, err := pty.AwaitMemberLaunch(ctx, root, pane, uint64(cmd.Process.Pid))
+	if err != nil || result.Exited != nil || result.Marker == "" {
+		t.Fatalf("temporary PTY launch: %+v, %v, stderr=%s", result, err, diagnostics.String())
+	}
+	evidence, err := pty.ObservePane(ctx, root, pane)
+	if err != nil || !evidence.Running || evidence.Marker == nil || evidence.Supervisor.PID != uint64(cmd.Process.Pid) {
+		t.Fatalf("private temporary PTY evidence: %+v, %v", evidence, err)
+	}
+	store, err = storage.Open(ctx, root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	entry := readPrivatePTYEntry(t, ctx, store)
+	lifetime := core.LifetimeTemporary
+	if save {
+		lifetime = core.LifetimeSaved
+	}
+	if entry.identity == nil || entry.identity.Lifetime != lifetime || (entry.identity.ID != oldID) != lost ||
+		entry.binding == nil || entry.binding.ID == "44444444-4444-4444-8444-444444444444" ||
+		entry.binding.Server.Host != "pty" || entry.binding.PaneID != pane || entry.binding.Session.Runtime == nil ||
+		entry.binding.Session.RuntimeState != "running" || *evidence.Marker != entry.binding.Marker(*entry.identity) {
+		t.Fatalf("temporary PTY binding = %+v, marker=%+v, lost=%t, lifetime=%s", entry, evidence.Marker, lost, lifetime)
+	}
+	var retired bool
+	var role string
+	var oldBindings, reservations int
+	if err := db.QueryRowContext(ctx, "SELECT retired_at_ms IS NOT NULL FROM identities WHERE id=?", oldID).Scan(&retired); err != nil || retired != lost {
+		t.Fatalf("prior retirement=%t, %v, want %t", retired, err, lost)
+	}
+	if err := db.QueryRowContext(ctx, "SELECT content FROM role_profiles WHERE identity_id=?", oldID).Scan(&role); err != nil || role != "private role" {
+		t.Fatalf("prior role=%q, %v", role, err)
+	}
+	if err := db.QueryRowContext(ctx, "SELECT count(*) FROM bindings WHERE id='44444444-4444-4444-8444-444444444444'").Scan(&oldBindings); err != nil || oldBindings != 0 {
+		t.Fatalf("prior binding count=%d, %v", oldBindings, err)
+	}
+	if err := db.QueryRowContext(ctx, "SELECT count(*) FROM binding_reservations").Scan(&reservations); err != nil || reservations != 0 {
+		t.Fatalf("temporary PTY launch reservations=%d, %v", reservations, err)
+	}
+	child := runtime.Incarnation{PID: int(entry.binding.Session.Runtime.PID), Start: entry.binding.Session.Runtime.StartIdentity}
+	launcher := runtime.Incarnation{PID: launcherPID, Start: evidence.Pane.StartIdentity}
+	if evidence.Pane.PID != uint64(launcherPID) || !launcher.Valid() || !child.Valid() {
+		t.Fatalf("unverified fixture launcher or child: %+v, %+v, pane=%+v", launcher, child, evidence.Pane)
+	}
+	if outcome, err := pty.DeliverPane(ctx, root, evidence, "quit", 0); err != nil || outcome != ports.DeliveryDelivered {
+		t.Fatalf("finish private PTY child: %v, %v", outcome, err)
+	}
+	observer := runtime.Observer{Process: process.Runner{}}
+	if !waitManagedAgyPTYLauncher(ctx, observer, child) || !waitManagedAgyPTYLauncher(ctx, observer, launcher) {
+		t.Fatal("temporary PTY child or launcher did not reap")
+	}
+}
+
 func TestPTYCallerContextMatchesNative(t *testing.T) {
 	native := os.Getenv("TMT_GO_PARITY_NATIVE")
 	if !flavor.NativeCompatible || flavor.Trial || native == "" {
@@ -1031,12 +1192,12 @@ func verifyPTYReentry(t *testing.T, launch string) {
 	}
 	if launch == "run detached" {
 		identity := privatePTYResumeIdentity(t, ctx, root, session)
-		seedUnmarkedPriorForPTYRun(t, ctx, root, identity)
+		seedUnmarkedPriorForPTYRun(t, ctx, root, identity, false)
 	}
 	if launch == "resume" || launch == "resume detached" || launch == "new" {
 		identity := privatePTYResumeIdentity(t, ctx, root, session)
 		if launch == "resume detached" {
-			seedUnmarkedPriorForPTYRun(t, ctx, root, identity)
+			seedUnmarkedPriorForPTYRun(t, ctx, root, identity, false)
 		}
 		reentry = []string{"resume", "--host", "pty"}
 		if launch == "new" {
@@ -1622,7 +1783,7 @@ func verifyPTYChannelRefresh(t *testing.T, ctx context.Context, root home.Root, 
 	})
 }
 
-func seedUnmarkedPriorForPTYRun(t *testing.T, ctx context.Context, root home.Root, identity core.IdentityID) {
+func seedUnmarkedPriorForPTYRun(t *testing.T, ctx context.Context, root home.Root, identity core.IdentityID, lost bool) {
 	t.Helper()
 	server := tmuxtest.Start(t)
 	client, err := newTmuxClient()
@@ -1653,6 +1814,10 @@ func seedUnmarkedPriorForPTYRun(t *testing.T, ctx context.Context, root home.Roo
 		WHEN NEW.old_binding_id IS NOT NULL OR EXISTS(SELECT 1 FROM bindings WHERE identity_id=NEW.identity_id)
 		BEGIN SELECT RAISE(ABORT,'old attachment survived until reserve'); END`); err != nil {
 		t.Fatal(err)
+	}
+	if lost {
+		server.Run("new-window", "-d", "-t", "t:", "/bin/cat")
+		server.Run("kill-pane", "-t", ref.PaneID)
 	}
 }
 

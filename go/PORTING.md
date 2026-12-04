@@ -2356,10 +2356,13 @@ remove or keep (lead final gap review).
   pane reservation. `TestNamedRunReconcilesTemporaryNameMatchesNative`
   covers three refusal rows, a lost-name replacement launching once,
   and an unbound saved replacement after an occupied-pane refusal.
-- [ ] `CLI-29b2` follow-up: explicitly named fresh `run` of a temporary
-  identity in the built-in PTY uses the separate `bindPTY` path and
-  still needs the temporary lifetime transitions. Generated names skip
-  temporary-name reconciliation.
+- [x] `CLI-29b2` follow-up: explicitly named fresh `run` of a temporary
+  identity in the built-in PTY reuses the exact prior-entry reconciliation
+  after verifying the member, and pins any replacement through activation.
+  `TestNamedPTYRunReconcilesTemporaryNameMatchesNative` covers a live
+  marker mismatch and lost-name replacement with and without `--save`.
+  Generated names and kept relaunches skip temporary-name reconciliation.
+  PTY occupied-destination diagnostics remain separate.
 - [x] `CLI-29b2` follow-up: ordinary tmux `add` of an existing saved name
   (`binding_command.rs::operation` → `bind_identity_with_creation`).
   Reuse the frozen name and binding verification after target and legacy
