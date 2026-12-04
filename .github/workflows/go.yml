@@ -104,6 +104,37 @@ jobs:
           env -u TMUX -u TMUX_PANE go test -race -count=1 -timeout 25m ./...
           echo "race: $(( $(date +%s) - start ))s" >> "$GITHUB_STEP_SUMMARY"
 
+  # The nativecompat flavor against the native oracle built from this ref's
+  # rust tree: the Go/native paired comparisons (TMT_GO_PARITY_NATIVE) that
+  # otherwise run only in the local gate (12-04: host memory gate).
+  native-pairs:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      CGO_ENABLED: '0'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go/go.mod
+          cache-dependency-path: go/go.sum
+      - name: tmux
+        run: sudo apt-get install -y tmux >/dev/null
+      - name: native oracle
+        working-directory: rust
+        run: |
+          start=$(date +%s)
+          cargo build -j 4 --locked -p tmt-cli --bin tmt
+          ./target/debug/tmt --version
+          echo "native build: $(( $(date +%s) - start ))s" >> "$GITHUB_STEP_SUMMARY"
+      - name: nativecompat pairs
+        run: |
+          start=$(date +%s)
+          export TMT_GO_PARITY_NATIVE="$GITHUB_WORKSPACE/rust/target/debug/tmt"
+          env -u TMUX -u TMUX_PANE go test -tags nativecompat -count=1 -timeout 25m ./...
+          echo "nativecompat: $(( $(date +%s) - start ))s" >> "$GITHUB_STEP_SUMMARY"
+
   # Only the newest head needs installable artifacts (tmt-go upgrade takes the
   # newest successful run), so older dist jobs are cancelled.
   dist:
