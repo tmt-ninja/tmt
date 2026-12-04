@@ -312,6 +312,11 @@ func verifyAuxiliaryCreatedTime(t *testing.T, executable, rootKey string, ownerP
 		}
 	})
 	root := home.Root{Dir: filepath.Join(world, "state")}
+	// The Go worker opens the existing Core root before creating pty/.
+	// Its normal launcher already opened that root to stage the startup log.
+	if err := os.Mkdir(root.Dir, 0700); err != nil {
+		t.Fatal(err)
+	}
 	directory := filepath.Join(root.Dir, "pty")
 	const id = "term_0123456789abcdef0123456789abcdef"
 	const owner core.IdentityID = "11111111-1111-4111-8111-111111111111"
