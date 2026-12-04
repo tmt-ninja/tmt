@@ -211,110 +211,27 @@ func channelUnboundPane(target string) *output.Failure {
 	return failure
 }
 
-// channelExternalTargetBinding is native target.rs resolve for a target in an
-// approved external host's syntax: Host::for_target, resolve_servers and
-// resolve_target, then binding::pane_presence (tmt-core
-// binding/observation.rs:217-257). Presence snapshots the pane on the
-// resolved server, keys that server by its observed incarnation through the
-// host_servers record (storage/host_servers.rs host_server_id), and names the
-// binding recorded for this host, pane and server only while it is active.
+// channelExternalTargetBinding names the active binding of a target in an
+// approved external host's syntax; a live pane without one has no channel
+// enrollment (native channel_command.rs binding).
 func channelExternalTargetBinding(ctx context.Context, root home.Root, store ports.Store, approvals host.ExternalApprovals,
 	name, target string,
 ) (string, *output.Failure) {
-	runner := process.Runner{}
-	resolved, err := approvals.ResolveTarget(ctx, runner, name, core.TargetText(target))
-	if errors.Is(err, host.ErrDriverUnavailable) {
-		// The recorded syntax outlives a drifted executable; native
-		// resolve_servers then gets HostError::Unavailable (host.rs:422).
-		return "", bindingFailure("RECONCILIATION_FAILED", "Host driver "+name+" is not installed.", 1)
+	presence, failure := resolveExternalTarget(ctx, root, store, approvals, name, target)
+	if failure != nil {
+		return "", failure
 	}
-	if err != nil {
-		return "", externalEndpointFailure(err, nil)
-	}
-	if resolved.PaneID == "" {
-		return "", bindingPaneMissing(target)
-	}
-	seen, err := host.DiscoverExternal(ctx, root, runner, name, resolved.Socket, resolved.PaneID)
-	if err != nil {
-		return "", externalEndpointFailure(err, nil)
-	}
-	if seen.Source != "ok" || seen.Truncated || seen.Socket != resolved.Socket {
-		return "", checkEndpointFailure()
-	}
-	if len(seen.Candidates) != 1 || seen.Candidates[0].ID != resolved.PaneID {
-		return "", bindingPaneMissing(target)
-	}
-	recorder, ok := store.(externalServerRecorder)
-	if !ok {
-		return "", checkEndpointFailure()
-	}
-	serverID, err := recorder.HostServerID(ctx, storage.HostServerIncarnation{Host: name, SocketPath: seen.Socket,
-		ServerPID: seen.Server.PID, ServerStartTime: seen.Server.StartIdentity}, uint64(wallClock{}.NowMs()))
-	if err != nil {
-		return "", checkEndpointFailure()
-	}
-	read := func() (bindingEntry, error) {
-		var entry bindingEntry
-		err := store.Read(ctx, func(tx ports.StoreTx) error {
-			bindings, err := tx.Bindings().List()
-			if err != nil {
-				return err
-			}
-			for _, binding := range bindings {
-				if binding.Server.Host == name && binding.PaneID == resolved.PaneID && binding.Server.ID == serverID {
-					entry.binding = &binding
-					entry.identity, err = tx.Identities().FindByID(binding.IdentityID)
-					return err
-				}
-			}
-			return nil
-		})
-		return entry, err
-	}
-	entry, err := read()
-	if err != nil {
-		return "", checkIdentityFailure(err)
-	}
-	if entry.identity == nil || entry.binding == nil {
+	if presence.active.binding == nil {
 		return "", channelUnboundPane(target)
 	}
-	probe, err := host.ProbeExternalBinding(ctx, root, runner, *entry.binding)
-	if err != nil {
-		return "", externalEndpointFailure(err, nil)
-	}
-	if probe.State == core.EndpointProbeUnknown {
-		return "", checkEndpointFailure()
-	}
-	reconciled, err := channelReconcile(ctx, store, entry, probe)
-	if err != nil {
-		return "", checkIdentityFailure(err)
-	}
-	if reconciled.state != core.BindingActive || reconciled.entry.binding == nil {
-		return "", channelUnboundPane(target)
-	}
-	return string(reconciled.entry.binding.ID), nil
-}
-
-// channelReconcile is native binding/observation.rs reconcile_observed for a
-// channel target: in one write it re-reads the identity, applies the scoped
-// probe of that binding's own pane only to the unchanged row or a row it
-// shows active, and repairs that row like reconcile (touch when active,
-// retire a lost temporary identity, detach a lost or mismatched binding).
-func channelReconcile(ctx context.Context, store ports.Store, observed bindingEntry, probe core.EndpointProbe) (reconciledBinding, error) {
-	var reconciled reconciledBinding
-	err := store.Write(ctx, func(tx ports.StoreTx) error {
-		var err error
-		reconciled, err = reconcileListedBinding(tx, observed, probe, uint64(wallClock{}.NowMs()))
-		return err
-	})
-	return reconciled, err
+	return string(presence.active.binding.ID), nil
 }
 
 // channelReconciledName is native target.rs resolve_identity after
 // current_identity_presence: an active row names its binding; otherwise the
 // committed record decides between "is not active" and "was not found".
 func channelReconciledName(ctx context.Context, store ports.Store, entry bindingEntry, probe core.EndpointProbe, target string) (string, *output.Failure) {
-	reconciled, err := channelReconcile(ctx, store, entry, probe)
+	reconciled, err := reconcileTargetEntry(ctx, store, entry, probe)
 	if err != nil {
 		return "", checkIdentityFailure(err)
 	}

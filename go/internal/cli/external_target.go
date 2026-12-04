@@ -1,0 +1,123 @@
+package cli
+
+import (
+	"context"
+	"errors"
+
+	"github.com/tmt-ninja/tmt/go/internal/adapters/host"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
+	"github.com/tmt-ninja/tmt/go/internal/core"
+	"github.com/tmt-ninja/tmt/go/internal/home"
+	"github.com/tmt-ninja/tmt/go/internal/output"
+	"github.com/tmt-ninja/tmt/go/internal/ports"
+)
+
+// externalTargetPresence is native binding::pane_presence for a target in an
+// approved external host's syntax: the observed pane on its resolved server
+// and, while it is active, the binding recorded there.
+type externalTargetPresence struct {
+	server core.ServerEvidence // Carries the host_servers ID.
+	pane   host.ExternalPane
+	active bindingEntry // Empty when no active binding names the pane.
+}
+
+// resolveExternalTarget is native target.rs resolve for a target in an
+// approved external host's syntax: Host::for_target, resolve_servers and
+// resolve_target, then binding::pane_presence (tmt-core
+// binding/observation.rs:217-257). Presence snapshots the pane on the
+// resolved server, keys that server by its observed incarnation through the
+// host_servers record (storage/host_servers.rs host_server_id), and
+// reconciles the binding recorded for this host, pane and server; it is
+// named only while active. channel and talk share it.
+func resolveExternalTarget(ctx context.Context, root home.Root, store ports.Store, approvals host.ExternalApprovals,
+	name, target string,
+) (externalTargetPresence, *output.Failure) {
+	var presence externalTargetPresence
+	runner := process.Runner{}
+	resolved, err := approvals.ResolveTarget(ctx, runner, name, core.TargetText(target))
+	if errors.Is(err, host.ErrDriverUnavailable) {
+		// The recorded syntax outlives a drifted executable; native
+		// resolve_servers then gets HostError::Unavailable (host.rs:422).
+		return presence, bindingFailure("RECONCILIATION_FAILED", "Host driver "+name+" is not installed.", 1)
+	}
+	if err != nil {
+		return presence, externalEndpointFailure(err, nil)
+	}
+	if resolved.PaneID == "" {
+		return presence, bindingPaneMissing(target)
+	}
+	seen, err := host.DiscoverExternal(ctx, root, runner, name, resolved.Socket, resolved.PaneID)
+	if err != nil {
+		return presence, externalEndpointFailure(err, nil)
+	}
+	if seen.Source != "ok" || seen.Truncated || seen.Socket != resolved.Socket {
+		return presence, checkEndpointFailure()
+	}
+	if len(seen.Candidates) != 1 || seen.Candidates[0].ID != resolved.PaneID {
+		return presence, bindingPaneMissing(target)
+	}
+	recorder, ok := store.(externalServerRecorder)
+	if !ok {
+		return presence, checkEndpointFailure()
+	}
+	serverID, err := recorder.HostServerID(ctx, storage.HostServerIncarnation{Host: name, SocketPath: seen.Socket,
+		ServerPID: seen.Server.PID, ServerStartTime: seen.Server.StartIdentity}, uint64(wallClock{}.NowMs()))
+	if err != nil {
+		return presence, checkEndpointFailure()
+	}
+	presence.server = core.ServerEvidence{Host: name, ID: serverID, Socket: seen.Socket,
+		PID: seen.Server.PID, StartTime: seen.Server.StartIdentity}
+	presence.pane = seen.Candidates[0]
+	var entry bindingEntry
+	err = store.Read(ctx, func(tx ports.StoreTx) error {
+		bindings, err := tx.Bindings().List()
+		if err != nil {
+			return err
+		}
+		for _, binding := range bindings {
+			if binding.Server.Host == name && binding.PaneID == resolved.PaneID && binding.Server.ID == serverID {
+				entry.binding = &binding
+				entry.identity, err = tx.Identities().FindByID(binding.IdentityID)
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return presence, checkIdentityFailure(err)
+	}
+	if entry.identity == nil || entry.binding == nil {
+		return presence, nil
+	}
+	probe, err := host.ProbeExternalBinding(ctx, root, runner, *entry.binding)
+	if err != nil {
+		return presence, externalEndpointFailure(err, nil)
+	}
+	if probe.State == core.EndpointProbeUnknown {
+		return presence, checkEndpointFailure()
+	}
+	reconciled, err := reconcileTargetEntry(ctx, store, entry, probe)
+	if err != nil {
+		return presence, checkIdentityFailure(err)
+	}
+	if reconciled.state == core.BindingActive && reconciled.entry.binding != nil {
+		presence.active = reconciled.entry
+	}
+	return presence, nil
+}
+
+// reconcileTargetEntry is native binding/observation.rs reconcile_observed
+// for a resolved target: in one write it re-reads the identity, applies the
+// scoped probe of that binding's own pane only to the unchanged row or a row
+// it shows active, and repairs that row like reconcile (touch when active,
+// retire a lost temporary identity, detach a lost or mismatched binding).
+func reconcileTargetEntry(ctx context.Context, store ports.Store, observed bindingEntry, probe core.EndpointProbe) (reconciledBinding, error) {
+	var reconciled reconciledBinding
+	err := store.Write(ctx, func(tx ports.StoreTx) error {
+		var err error
+		reconciled, err = reconcileListedBinding(tx, observed, probe, uint64(wallClock{}.NowMs()))
+		return err
+	})
+	return reconciled, err
+}

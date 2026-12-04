@@ -16,6 +16,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/delivery"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/host"
 	"github.com/tmt-ninja/tmt/go/internal/clistyle"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
@@ -253,6 +254,8 @@ func (app application) talk(ctx context.Context, plan talkPlan) output.Report {
 	var binding *core.Binding
 	var directPane bool
 	var room *core.MeetingRoom
+	// Native names::is_pane_target reads every approved host's target syntax.
+	approvals := host.ReadExternalApprovals(plan.root)
 	err := app.store.Read(ctx, func(tx ports.StoreTx) error {
 		var err error
 		if plan.room != nil {
@@ -262,7 +265,7 @@ func (app application) talk(ctx context.Context, plan talkPlan) output.Report {
 			}
 		}
 		records := tx.Identities()
-		directPane, err = core.AddressesPane(records, plan.target)
+		directPane, err = approvals.Targets().AddressesPane(records, plan.target)
 		if err != nil {
 			return err
 		}
@@ -303,7 +306,20 @@ func (app application) talk(ctx context.Context, plan talkPlan) output.Report {
 	}
 
 	var pane directTalkPane
-	if directPane {
+	if name := approvals.TargetHost(core.TargetText(plan.target)); directPane && name != "" {
+		// Native talk preparation resolves the target like channel (target.rs
+		// resolve); an active binding takes the Inbox route.
+		presence, failure := resolveExternalTarget(ctx, plan.root, app.store, approvals, name, plan.target)
+		if failure != nil {
+			return failure
+		}
+		if presence.active.binding == nil {
+			// NOT PORTED (CLI-14 slice 3b): native target.rs refresh and the
+			// Pane route's input on an external host.
+			return bindingFailure("NOT_PORTED", fmt.Sprintf("Talk to an unbound %s pane is not yet ported.", name), 2)
+		}
+		recipient, binding = presence.active.identity, presence.active.binding
+	} else if directPane {
 		pane, failure = app.resolveDirectTalkPane(ctx, plan.root, plan.target, room == nil && !plan.passthrough)
 		if failure != nil {
 			return failure
