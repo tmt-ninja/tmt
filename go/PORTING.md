@@ -455,8 +455,10 @@ stays with the launch intent path. Following native, an event on an unknown
 state that did not follow an end (not produced by Codex hooks today) is now
 a transition instead of a refusal.
 
-orch_job_wake advisory wake has no native counterpart; decide whether to
-remove or keep (lead final gap review).
+A job run wakes its owner through the API dispatch wake, as native job
+execution calls dispatch::wake_direct (e925ef772f). mcp_direct still uses
+the job-style advisory wake in orch_job_wake.go; decide whether to keep it
+(lead final gap review).
     (6) Found by `TestInboxLimitBoundsMatchNative` (which pins `inbox
     --limit 0` and `201`: both runtimes refuse with the same text, and Go's
     parser keeps unset and 0 apart): an option value that starts with `-`,
@@ -2828,17 +2830,91 @@ remove or keep (lead final gap review).
   host from that row (cli/api_identity_action.go), so only the later move
   exists, and Go answers IDENTITY_CONFLICT as native does. Native `tmt rm` is
   remove_by_name on the caller's host session, with no server check.
-  Handoff (go-3 park, 12-04 11:00 JST). The batch-1 audit, the settle_cwd
-  pair and the strict non-object admission pair passed vet in all three
-  flavors but have not been through the full default and nativecompat
-  suites: the host stayed under the free-memory gate. They wait on branch
-  go-3/night-1204-wip; gate them, rebase and push. Next: batch 2 above. For go-1:
-  `adapters/skills/inventory.go` now returns ordered structs (native
-  agent_skills.rs order), a struct-order change only. CLI-24 (channel
-  inspect and recover) is not started.
+  Handoff (go-3 park, 12-05 10:00 JST; replaces the 12-04 entry).
+  Item 1, go-3/cli48i-wip (d700dcc2a9, on 42d05f2243, needs a rebase; HELD,
+  never for poc/go until the mapping below is done). It runs native's root
+  cutover (home.PlanNativeRootCutover plus
+  install.PrepareManagedNativeRootCutover) once per process before ordinary
+  commands open state, with clitest.NewDefaultRootWorld and
+  TestDefaultRootCutoverMatchesNative. Run 47421595839: native refuses the
+  three former-root rows too and creates nothing, but each native command
+  renders a ConfigPaths::discover failure its own way, so Go's one
+  INTERNAL_ERROR differs (identity: IDENTITY_ERROR "Could not complete the
+  identity operation.", exit 1), and Go's hooks would fail loudly where
+  native's stay silent. Agreed design: keep the one sync.Once pre-check,
+  return its error as the root-resolution error, let each family render it
+  as native does, and add a hidden-hook row beside the identity row.
+  Native's 78 non-test discover() sites in tmt-cli/src, by mapping:
+  - Failure::from, INTERNAL_ERROR with the raw text (22): attach, binding,
+    channel, check, focus, resume x2, room dispatch, run, send_now, setup
+    x5, stop, talk, talk remote, uninstall, workspace show, workspace
+    snapshot x2.
+  - The command's own failure (6): answer, exchange, exchange listen,
+    identity, notes, response.
+  - Silent (6): allowance, completion x2, context, session_learning,
+    workspace_snapshot.
+  - A closure or ? mapping, each to read (44): api, appearance, binding x4,
+    caller_session, config, consumption_sample, digest_hook x2, driver x2,
+    exchange_flow, extension_hooks, extension skills x3, hook_flush, host,
+    init, install, mcp, native rename, orch, profile, provider_hook x3,
+    reply_notice x2, request_observer, room, session_learning, guided
+    upgrade, skill_refresh, skill_reminder x2, storage, tick x2, workspace,
+    workspace_hook, workspace restore.
+  Landed: poc/go is 8219a1b3c0 (12-05 ~08:40 JST). It holds the CLI-30 batch
+  2 API pairs; the Digest claim, flush and wake.step pairs, offline and
+  live; the orch pairs and why producers and the live 'orch job send' pair,
+  with a job run waking its owner through the API dispatch wake like native
+  dispatch::wake_direct (CLI-33); the install matrix (CLI-37); upgrade's
+  human refusals (CLI-38); native Digest paste closing; uninstall of hooks,
+  the Claude mod, the Pi extension, the Herdr key, skill links and official
+  extensions, the applied guided setup and extension lifecycle human pairs,
+  deterministic indented release receipts and native skill lines
+  (CLI-39/36/41); the install-area gaps (install --dir usage errors, hidden
+  subcommand suggestions, the refresh worker's operand refusal, the
+  former-name Core database #2292, the linked Claude settings refusal, the
+  extension exec failure line); and the TypeScript parity allowlist at 243
+  cases on both runtimes (132 the night before).
+  Next Go items: extension-context's two e2e rows (the ctxfix-calls fixture
+  file is never written on Go), then the remaining TS audit groups. Held
+  with reasons in PORTING: extension-install.test.ts, setup-guided.test.ts
+  and setup's 32-backup case until the parity image builds tmt-colab and
+  tmt-digest (e2e issue draft, ~/dev/enotempty-issue-draft.md); four
+  known-blocked it.each templates. Not ported, with reasons: skill-refresh's
+  'over occupied entries' (native deletes a user-owned target without a
+  backup; Go keeps it as a conflict, stricter than native; tmt-go-lead
+  raises it with Core and Ben) and setup's stalled probe (native's PATH-tmux
+  caller probe when TMUX is unset; in go-2's handoff).
+  On any red pair row, fix toward native; a Digest row goes to go-1.
+  CLI-34's case 891 landed in poc/go (98d328dd34); go-3/cli34-891-wip is
+  superseded and can be deleted.
+  For go-1 (Digest): the paste closing is native now
+  (output.RequestWithReply, one SharedClosingGuidance after the last
+  replyable item, the line counted in the fitting budget), and the
+  test-oracle busy_timeout sites on the CLI-34 line remain theirs.
+  For Core: native's unmanaged root-move refusal prints 'files.. Run'
+  (rename.rs formats a cause that already ends with a period); Go matches
+  the bytes, so a fix starts in native.
+  Reserved for the final gap review: Go's restore guardAt (CLI-34), #7163's
+  empty-array admission, mcp_direct's job-style advisory wake, and native's
+  hard-wired release source (CLI-38). The macOS ENXIO probe
+  (go-3/enxio-probe 75526f4b47, never for poc/go) waits for the next real
+  hit. The host-templates ENOTEMPTY flake is a harness race in
+  typescript/test/support (it hit the native arm too); the issue draft for
+  the e2e squad is with tmt-go-lead. Core issue #7245 (/clear defer) is
+  mirrored as native.
 - [x] `CLI-32` Compose durable `room send` and `room broadcast` over the frozen roster and immutable receipt.
 - [ ] `CLI-33` Compose `orch` jobs, plans, previews, lead and route mutations, retained talks and focus with go-4.
-  Handoff. Orchestration CLI is delegated to go-4. Consume only approved shared dispatch and identity seams from this CLI section.
+  Every native orch command is dispatched in Go. Native pairs:
+  TestOrchConfigWriteMatchesNative (focus, leads, plan writes, route allow,
+  talks resume), TestOrchJobsAndReadsMatchNative (the job lifecycle, the
+  overview, plan, preview, why, routes and talks reads),
+  TestOrchJobImportMatchesNative (a fixture in native's legacy format with
+  its framed digest) and TestOrchJobSendMatchesNative (an unbound owner,
+  queued only); they share runOrchParitySteps. A live 'orch job send' into
+  a member whose pane runs cat is TestOrchJobSendLiveMatchesNativeBytes
+  (api package, hosted CI only). Its first run found Go's job wake
+  needing a live provider driver; a job run now uses the API dispatch
+  wake, like native dispatch::wake_direct.
 - [ ] `CLI-34` Compose `workspace` save, inspect, listing, restore and removal (go-3 from 12-03).
   Method: each TS case is ported 1:1 as a paired native/Go test named after it
   (`internal/cli/workspace_show_parity_test.go`). The fake tmux tripwire comes
@@ -2880,7 +2956,9 @@ remove or keep (lead final gap review).
   (capture-meter.ts's meter through `api workspace.capture`: one list-panes,
   no ps, recovery bytes, inodes and mtimes kept, then the publish control).
   :448 tests the TS harness's StageBudget, not tmt: harness-only, no Go row.
-  Case 891 (run, resume and hook capture) remains, with gaps reported to the lead.
+  Case 891 (run, resume and hook capture) is paired by
+  `TestWorkspaceCaptureAdmittedLaunchResumeAndProviderHookObservations`
+  (see below).
   A bare `tmt workspace` keeps clap's usage error (#7153).
   Capture ancestry (12-04) is native tmux/workspace.rs native_path:
   `workspace/native_ancestry.go` walks each link in-process over
@@ -2987,15 +3065,6 @@ remove or keep (lead final gap review).
   requires each repeat to leave identities, preferences, bindings except
   last_verified_at, and the pane's options unchanged. Refusal and
   unchanged-topology cases keep a plain `name`.
-  Handoff (go-3 park, 12-03 10:00 CST). Restore and capture are done and
-  green on ubuntu and macOS (dispatch 46989531613). Remaining TS case:
-  891 (launch, resume and hook capture). 891's paired test with a Go
-  port of examples/claude-hook-fixture.rs is backed up on
-  `origin/go-3/cli34-891-wip`. It needs the fixture's private PATH (pane
-  PATH lacks the wrapper dir) and stops at Go's unported
-  `__hook claude --worker`; native's worker also exits 1 there on macOS
-  ("lifecycle context unavailable"), likely a missing worker env in the
-  fixture, not yet traced.
   - [x] Tmux restore failure text. At live socket inspection,
     `BeginWorkspaceRestore` retains the command cause and displays native's
     socket permission or ordinary tmux exit summary. `runWorkspaceRestore`
