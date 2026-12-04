@@ -1291,9 +1291,7 @@ export function Home({ routeId }: { routeId: '/' | '/work/list' }) {
         />
       )}
       {port && !archived && (
-        <UiTheme theme={theme}>
-          <HomePinnedPages pages={homePages} projects={filter.projects} hints={titleHints} />
-        </UiTheme>
+        <HomePinnedPages pages={homePages} projects={filter.projects} hints={titleHints} />
       )}
       <NewPageDialog
         open={newPage}

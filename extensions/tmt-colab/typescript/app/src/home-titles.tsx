@@ -1,12 +1,14 @@
 import { pageLinkKey } from './page-link.js';
 import { Link } from '@tanstack/react-router';
-import { useEffect, useRef, type MouseEvent, type RefObject } from 'react';
+import { useEffect, useRef, useSyncExternalStore, type MouseEvent, type RefObject } from 'react';
 import { PageListPins } from '@tmt/browser-ui/data-table';
+import { UiTheme } from '@tmt/browser-ui/ui';
 import { pageStage } from './list-stage.js';
 import { inProjects } from './project-scope.js';
 import { text } from './strings.js';
 import { pageTitle } from './page-index.js';
 import { visibleElement } from './visible-element.js';
+import { getTheme, subscribeTheme } from './theme.js';
 import type { PageSummary, PageTransport, TitleReadBudget } from './transport.js';
 
 export const HOME_TITLE_PAGES = 24;
@@ -128,23 +130,27 @@ export function HomePinnedPages({
   projects: readonly string[];
   hints?: HomeTitleHints;
 }) {
+  const theme = useSyncExternalStore(subscribeTheme, getTheme, () => 'light' as const);
   const pinned = inProjects(
     pages.filter((page) => page.pinned && !page.archived),
     projects,
   );
+  if (!pinned.length) return null;
   const labels = text.pageList;
   return (
-    <PageListPins
-      label={labels.pinnedPages}
-      pages={pinned.map((page) => {
-        const stage = pageStage(page);
-        return {
-          id: page.id,
-          title: <HomeTitleLink page={page} hints={hints} />,
-          projects: page.projects ?? [],
-          stage: stage ? labels.stageNames[stage] : undefined,
-        };
-      })}
-    />
+    <UiTheme theme={theme}>
+      <PageListPins
+        label={labels.pinnedPages}
+        pages={pinned.map((page) => {
+          const stage = pageStage(page);
+          return {
+            id: page.id,
+            title: <HomeTitleLink page={page} hints={hints} />,
+            projects: page.projects ?? [],
+            stage: stage ? labels.stageNames[stage] : undefined,
+          };
+        })}
+      />
+    </UiTheme>
   );
 }
