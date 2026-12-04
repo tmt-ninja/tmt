@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"syscall"
 	"testing"
 )
 
@@ -42,5 +43,24 @@ func TestExecReturnsReplacementError(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "absent")
 	if err := Exec(path, []string{path}, nil); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("Exec with absent path returned %v", err)
+	}
+}
+
+func TestExecPermissionErrnoDistinguishesExactCauses(t *testing.T) {
+	for _, tc := range []struct {
+		err  error
+		want string
+	}{
+		{syscall.EACCES, "EACCES"},
+		{syscall.EPERM, "EPERM"},
+		{&os.PathError{Op: "fork/exec", Path: "/private/tmux", Err: syscall.EACCES}, "EACCES"},
+		{errors.Join(errors.New("child did not start"), syscall.EPERM), "EPERM"},
+		{os.ErrPermission, ""},
+		{syscall.ENOENT, ""},
+		{nil, ""},
+	} {
+		if got := ExecPermissionErrno(tc.err); got != tc.want {
+			t.Errorf("ExecPermissionErrno(%v) = %q, want %q", tc.err, got, tc.want)
+		}
 	}
 }

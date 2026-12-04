@@ -73,6 +73,11 @@ var ErrChildCleanupUnconfirmed = errors.New("child cleanup unconfirmed")
 // ErrChildNotStarted classifies an operating-system refusal to start a child.
 var ErrChildNotStarted = errors.New("child did not start")
 
+// ExecPermissionErrno identifies the exact OS permission cause, if present.
+func ExecPermissionErrno(err error) string {
+	return sys.ExecPermissionErrno(err)
+}
+
 func (r Runner) Run(ctx context.Context, spec ports.ProcessSpec) (ports.Bounded, error) {
 	if !filepath.IsAbs(spec.Path) {
 		return ports.Bounded{}, errors.New("child executable must be absolute")

@@ -92,7 +92,7 @@ func TestDirectCheckLookupErrorsMatchNativeFailure(t *testing.T) {
 			human: "error: Could not execute tmux operation (ENOENT)\n"},
 		{name: "ENOENT without spawn evidence", err: os.ErrNotExist,
 			status: 3, json: missing, human: "error: Pane target '%4' was not found\n"},
-		{name: "spawn failed without ENOENT", err: errors.Join(process.ErrChildNotStarted, os.ErrPermission),
+		{name: "spawn failed with generic permission", err: errors.Join(process.ErrChildNotStarted, os.ErrPermission),
 			status: 3, json: missing, human: "error: Pane target '%4' was not found\n"},
 		{name: "spawn ENOENT with unconfirmed cleanup",
 			err:    errors.Join(process.ErrChildNotStarted, os.ErrNotExist, process.ErrChildCleanupUnconfirmed),
@@ -158,6 +158,63 @@ func TestDirectCheckLookupErrorsMatchNativeFailure(t *testing.T) {
 				t.Fatalf("lookups=%d captures=%d; want one lookup and %d captures", lookups, captures, wantCaptures)
 			}
 		})
+	}
+}
+
+func TestDirectCheckReportsSpawnPermissionErrno(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Fatal("the private executable permission fixture requires a non-root effective UID")
+	}
+	const pane = "%4"
+	root := t.TempDir()
+	executable := filepath.Join(root, "denied")
+	if err := os.WriteFile(executable, []byte("fixture"), 0000); err != nil {
+		t.Fatal(err)
+	}
+	file, denied := os.Open(executable)
+	if file != nil {
+		_ = file.Close()
+	}
+	if !errors.Is(denied, os.ErrPermission) {
+		t.Fatalf("private fixture did not produce a permission denial: %v", denied)
+	}
+
+	socket := filepath.Join(root, "synthetic.sock")
+	calls := 0
+	client := tmux.Client{Path: executable, Process: checkPaneLookupRunner(func(_ context.Context, spec ports.ProcessSpec) (ports.Bounded, error) {
+		calls++
+		if spec.Path != executable {
+			t.Fatalf("unexpected executable: %s", spec.Path)
+		}
+		return ports.Bounded{}, errors.Join(process.ErrChildNotStarted, denied)
+	})}
+	app := application{
+		tmux: func() (tmux.Client, error) { return client, nil },
+		caller: callerSelector{lookup: func(key string) (string, bool) {
+			switch key {
+			case "TMUX":
+				return socket + ",42,0", true
+			case "TMUX_PANE":
+				return pane, true
+			default:
+				return "", false
+			}
+		}},
+		live: liveTalkHost{capture: func(context.Context, ports.PaneRef, ports.CaptureOpts) (ports.Screen, error) {
+			t.Fatal("spawn refusal reached capture")
+			return ports.Screen{}, nil
+		}},
+	}
+	report := app.checkDirect(t.Context(), pane, 2)
+	var stdout, stderr bytes.Buffer
+	const want = `{"error":{"code":"RECONCILIATION_FAILED","message":"Could not execute tmux operation (EACCES)."}}` + "\n"
+	if status := publish(&stdout, &stderr, report, true); status != 1 || stdout.String() != want || stderr.Len() != 0 {
+		t.Fatalf("JSON: status=%d stdout=%q stderr=%q", status, &stdout, &stderr)
+	}
+	stdout.Reset()
+	if status := publish(&stdout, &stderr, report, false); status != 1 || stdout.Len() != 0 ||
+		stderr.String() != "error: Could not execute tmux operation (EACCES)\n" || calls != 1 {
+		t.Fatalf("human: status=%d stdout=%q stderr=%q lookups=%d", status, &stdout, &stderr, calls)
 	}
 }
 

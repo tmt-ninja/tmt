@@ -1959,10 +1959,11 @@ remove or keep (lead final gap review).
   kernel-confirmed permission denial reports native exit 1
   TMUX_PERMISSION_DENIED and the sandbox advisory. The fake-runner fixture
   uses a non-root effective UID and an owned Unix socket without running
-  tmux. A selected executable that cannot start with typed ENOENT also
-  reports native exit 1 and RECONCILIATION_FAILED before capture
-  (tmux/mod.rs TmuxError::fmt). Initial PATH lookup and other execution
-  failures stay open.
+  tmux. A selected executable that cannot start with typed ENOENT,
+  EACCES or EPERM also reports native exit 1 and RECONCILIATION_FAILED
+  before capture (tmux/mod.rs TmuxError::fmt). The sys classifier keeps
+  EACCES and EPERM distinct from a generic permission error. Initial PATH
+  lookup and other execution failures stay open.
   Handoff. Expand native ordinary fallback for basic drivers and managed Pi without startup-idle support, channel delivery and host/target parity. Bound pane selectors and non-tmux check resolution still need their host adapters.
 - [x] `CLI-21` Read and rebucket content-free exchange flow. Rust `parser/tests/messaging.rs::exchange_flow_has_a_bounded_window_and_no_identity_selector` → `TestExchangeFlowNativeDurationAndSelectorRules`. Native `exchange_flow_command.rs` JSON name exclusion and UTC human totals → `TestExchangeFlowJSONDoesNotReadCallerOrIdentityNames` and `TestExchangeFlowHumanUsesCurrentNamesAndUTCBucketTotals`. Main Rust and nativecompat Go were cross-checked on independent snapshots of one offline exchange for matching human bytes and JSON rows.
 - [x] `CLI-22` Resolve `x listen` participant names by exact UUID, including
