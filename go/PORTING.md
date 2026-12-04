@@ -3374,12 +3374,18 @@ remove or keep (lead final gap review).
   `TestLegacyNativeHandoffSameLayoutMatchesNative` pairs the probe, former
   publication and retention, replay, foreign-link refusal, and exact current
   receipt checks after a move on private prefixes. Handoff: implemented on
-  go-1/cli48b-wip, pending hosted native-pair verification and lead review
-  of the current-layout predecessor check.
+  go-1/cli48b-wip, pending hosted native-pair verification. The current-layout
+  predecessor check goes to the final gap review with the CLI-48d archive fence.
 - [ ] `CLI-48c`. PR acquisition, receipt and installer handoffs 2 and 4.
   Complete the preparation proof, authenticated target and latest-alpha
   evidence, compiled/manifest schema agreement, local schema fencing and
   published transition from a PR receipt. This also unblocks CLI-41a.
+  Slice 1 maps `native_install/pr.rs::admit_schema` and
+  `pr_receipt.rs::admit_databases` to `release.AdmitNativeCLISchemas`.
+  Pure tests pin the exact Core domain and version bounds, unknown evidence
+  before downgrade, downgrade before schema-ahead consent, and the admitted
+  coordinates. Handoff: pure policy on go-1/cli48c-wip. Next scope the bounded
+  PR handoff envelope and provenance. There is no command caller yet.
 - [x] `CLI-48d`. Native offline `__native-install` arguments and dispatch.
   The merged entry handles archive/manifest/prefix/channel/product and
   pin/unpin over the verified offline adapters. Trial refuses before opening
@@ -3396,8 +3402,9 @@ remove or keep (lead final gap review).
   The current-layout writer deliberately checks Go executable identity before
   opening the prefix. This is stricter than native: an offline archive whose
   executable is a Rust build cannot be installed by tmt-go's
-  `__native-install`. Final gap review will decide whether to retain this
-  check. The first former-only move uses new-then-former install locks and
+  `__native-install`. The final gap review includes this check and the
+  CLI-48b current-layout protocol 1 refusal of a Rust predecessor under
+  lib/tmt. The first former-only move uses new-then-former install locks and
   publishes even at the same version. It preserves the former namespace
   except for creating an absent mode-0600 lock, as native does.
   The merged direct extension command verifies the local archive and CLI

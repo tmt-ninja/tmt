@@ -3,6 +3,7 @@ package release
 import (
 	"cmp"
 	"errors"
+	"math"
 	"strings"
 )
 
@@ -139,4 +140,55 @@ func (v nativeVersion) compare(other nativeVersion) int {
 	default:
 		return cmp.Compare(*v.alpha, *other.alpha)
 	}
+}
+
+// NativeDatabaseSchema carries a database domain and its observed version.
+// A nil version means the version is unknown, while zero is valid evidence.
+type NativeDatabaseSchema struct {
+	Domain  string
+	Version *uint32
+}
+
+// NativeSchemaAdmission records the exact schema evidence and explicit consent.
+type NativeSchemaAdmission struct {
+	Candidate   uint32
+	LatestAlpha uint32
+	Local       uint32
+	OptedIn     bool
+}
+
+func (a NativeSchemaAdmission) AheadOfAlpha() bool {
+	return a.Candidate > a.LatestAlpha
+}
+
+// AdmitNativeCLISchemas applies the native PR schema rule to supplied evidence.
+// The caller owns the provenance and freshness of each observation.
+func AdmitNativeCLISchemas(candidate, latestAlpha, local []NativeDatabaseSchema, optedIn bool) (NativeSchemaAdmission, error) {
+	candidateVersion, candidateOK := nativeCoreSchemaVersion(candidate)
+	alphaVersion, alphaOK := nativeCoreSchemaVersion(latestAlpha)
+	localVersion, localOK := nativeCoreSchemaVersion(local)
+	if !candidateOK || !alphaOK || !localOK {
+		return NativeSchemaAdmission{}, errors.New("Candidate, latest alpha and local application schemas must all be known.")
+	}
+	if candidateVersion < localVersion {
+		return NativeSchemaAdmission{}, errors.New("The selected application schema is older than local data; wait for a compatible release.")
+	}
+	admitted := NativeSchemaAdmission{
+		Candidate:   candidateVersion,
+		LatestAlpha: alphaVersion,
+		Local:       localVersion,
+		OptedIn:     optedIn,
+	}
+	if admitted.AheadOfAlpha() && !optedIn {
+		return NativeSchemaAdmission{}, errors.New("The candidate schema is ahead of the latest alpha; explicit schema-ahead consent is required.")
+	}
+	return admitted, nil
+}
+
+func nativeCoreSchemaVersion(evidence []NativeDatabaseSchema) (uint32, bool) {
+	if len(evidence) != 1 || evidence[0].Domain != "tmt-core-db" || evidence[0].Version == nil ||
+		*evidence[0].Version > math.MaxInt32 {
+		return 0, false
+	}
+	return *evidence[0].Version, true
 }
