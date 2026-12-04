@@ -543,8 +543,8 @@ remove or keep (lead final gap review).
       run_command refuses an explicit host other than the caller's ("The
       caller is not in the requested tmux host; ..."); Go accepts it
       (prepareAgentRun checks only external hosts). Found in CLI-25 slice 2.
-    - [ ] `tmt __hook PROVIDER --worker` (native's detached hook worker,
-      provider_hook_command.rs; cli.go). Go-only pinned row.
+    - [x] `tmt __hook PROVIDER --worker` moved to go-3 (from CLI-01 by lead
+      12-05); see the hook worker entry under CLI-34.
     - [ ] `tmt __native-install --archive A --manifest M --prefix P --channel C`
       (native's direct offline installation; native_handoff_entry.go).
       Go-only pinned row.
@@ -2772,6 +2772,37 @@ remove or keep (lead final gap review).
   the foreground-extension case asserts the capture runs no ps on both
   runtimes. The e2e wrappers are warmed before measured commands (a new
   executable's first exec on macOS cost 185-300 ms inside that budget).
+  Hook worker and hook capture (go-3, 12-05; row from CLI-01 by lead
+  12-05). `__hook P --worker` (cli.go, hook_worker.go) is native
+  provider_hook_command.rs execute(worker=true) in process: deadline
+  hook_worker_duration (default and cap 2000 ms, no parent reserve), stdout
+  workspace_hook::Observation `{"version":1,"context":..,"workspace":
+  {host,id,socket,pid,start}|null}` in native's preserve_order, failure with
+  no stdout, the lifecycle line unless a turn ended, exit 1. The parent stays
+  in process (Go-only; there is no self-spawn, so native's worker_arguments
+  rows have no Go row and there is no probe group to abort). Observations
+  name their server as native does (lifecycle commit, prompt or activity
+  main event, turn capture committed or duplicate) for Claude, Pi and Agy
+  through hookBudgetState; a turn end's unpublished capture fails the worker
+  silently. After publishing, the parent runs workspace.CaptureHook (native
+  capture_hook: tmux coalesces per server incarnation on capture-attempt.json,
+  built-in per period via admit_period) under min(publication deadline,
+  now+200 ms) only when the remainder exceeds HOOK_CAPTURE_BOUND 1.2 s plus
+  HOOK_RESERVE 200 ms. The work-budget-ms value parser is native's for
+  `__hook` and `__digest-hook` (clap invalid-value text), paired in
+  TestOptionValueStartingWithDashMatchesNative with a spent-budget worker.
+  Open: Codex hook paths do not name their server yet (rebase onto go-2's
+  codex-cb first); Agy tool activity names none (its storage reports only
+  waitingSince); `--caller-session` stays NOT_PORTED (caller_session_command
+  worker). Divergence: an undecodable payload (for example empty stdin) is
+  native Err (worker exit 1, parent lifecycle line) but Go's Claude path
+  returns a silent success in both. Case 891 waits on Claude SessionEnd: Go's
+  Claude hook has no non-start lifecycle (hook_callback.go, CLI-29 NOT
+  PORTED), so SessionEnd commits nothing and names no server. Its paired test
+  is on `origin/go-3/cli34-891-wip` with the fixture fixed to exec the
+  scripted parent as `claude` (the e2e image copies claude-hook-fixture to
+  `claude`, and admission finds the provider by that process name);
+  SessionStart, UserPromptSubmit and Stop already pass on Go.
   Handoff (go-3 park, 12-03 10:00 CST). Restore and capture are done and
   green on ubuntu and macOS (dispatch 46989531613). Remaining TS case:
   891 (launch, resume and hook capture). 891's paired test with a Go

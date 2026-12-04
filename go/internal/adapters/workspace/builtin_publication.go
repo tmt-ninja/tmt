@@ -17,6 +17,14 @@ import (
 // publishBuiltinEvent serializes acquisition and capture before committing any
 // generation. An existing launcher root supplies the authority for the store.
 func publishBuiltinEvent(ctx context.Context, root home.Root, capture func(context.Context) (BuiltinSnapshot, error)) (bool, error) {
+	return publishBuiltinGated(ctx, root, nil, capture)
+}
+
+// publishBuiltinGated is native publish_gated for the built-in store: admit,
+// when given, runs under the publication lock before the previous read.
+func publishBuiltinGated(ctx context.Context, root home.Root, admit func(*publicationStore) (bool, error),
+	capture func(context.Context) (BuiltinSnapshot, error),
+) (bool, error) {
 	ctx, cancel := context.WithTimeout(ctx, CaptureBudget)
 	defer cancel()
 	enabled, err := config.WorkspaceCaptureEnabled(root)
@@ -37,6 +45,11 @@ func publishBuiltinEvent(ctx context.Context, root home.Root, capture func(conte
 		return false, err
 	}
 	defer store.close()
+	if admit != nil {
+		if admitted, err := admit(store); err != nil || !admitted {
+			return false, err
+		}
+	}
 	latest, baseline, catalogue, err := store.builtinPrevious()
 	if err != nil {
 		return false, err

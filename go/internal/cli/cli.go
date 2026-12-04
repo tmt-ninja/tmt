@@ -354,11 +354,14 @@ func (app application) execute(ctx context.Context, invocation invocation, stdou
 	case "run":
 		return app.runProvider(ctx, root, invocation, stdout, stderr)
 	case "__hook":
-		if invocation.has("worker") {
-			// NOT PORTED: native's detached hook worker (provider_hook_command.rs).
-			return publish(stdout, stderr, bindingFailure("NOT_PORTED", "Command '__hook --worker' is not yet ported.", 2), invocation.json)
+		if invocation.has("caller-session") {
+			// NOT PORTED: native caller_session_command::worker (post-output session discovery).
+			return publish(stdout, stderr, bindingFailure("NOT_PORTED", "Command '__hook --caller-session' is not yet ported.", 2), invocation.json)
 		}
-		return publish(stdout, stderr, app.runHook(ctx, root, invocation), invocation.json)
+		if invocation.has("worker") {
+			return app.runHookWorker(ctx, root, invocation, stdout, stderr)
+		}
+		return app.runHookParent(ctx, root, invocation, stdout, stderr)
 	case "__channel-server":
 		if invocation.operands[0] == "claude" {
 			return app.serveClaudeChannel(ctx, root, invocation.operands, stdout)

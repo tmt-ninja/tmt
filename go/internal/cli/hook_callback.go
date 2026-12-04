@@ -107,6 +107,24 @@ func (hookReport) HumanStream() output.Stream { return output.Stdout }
 func (hookReport) ExitStatus() int            { return 0 }
 
 func (app application) runHook(ctx context.Context, root home.Root, inv invocation) output.Report {
+	return app.observeHook(ctx, root, inv, false).report
+}
+
+// hookRun is one callback's provider-facing report plus native execute's
+// Observation evidence: the admitted server, a silent turn-end Err, and the
+// parent's publication deadline for its advisory capture.
+type hookRun struct {
+	report      output.Report
+	workspace   *core.ServerEvidence
+	failed      bool
+	turnEnd     bool
+	publication time.Time
+}
+
+// observeHook is native execute up to its result. A worker (native
+// `__hook P --worker`) uses hook_worker_duration from the start with no
+// parent reserve; the parent keeps its in-process observation (Go-only).
+func (app application) observeHook(ctx context.Context, root home.Root, inv invocation, worker bool) hookRun {
 	// Native provider_hook_command.rs:57 starts the budget at the top of
 	// execute, after argument parsing; hookStarted only overrides it in tests.
 	started := app.hookStarted
@@ -115,39 +133,47 @@ func (app application) runHook(ctx context.Context, root home.Root, inv invocati
 	}
 	// NOT PORTED (CLI-29): Remaining activity, remembered-session rebind and Agy context.
 	if len(inv.operands) != 1 || app.caller.lookup == nil || app.stdin == nil {
-		return hookReport{}
+		return hookRun{report: hookReport{}}
 	}
 	provider := inv.operands[0]
 	if provider != "claude" && provider != "codex" && provider != "pi" && provider != "agy" {
-		return hookReport{}
+		return hookRun{report: hookReport{}}
 	}
 	raw, _ := app.caller.lookup(hookLaunchEnv)
 	launch, ok := decodeHookCoordinates(raw)
 	if raw != "" && !ok {
 		if provider == "agy" {
-			return hookReport{context: "{}"}
+			return hookRun{report: hookReport{context: "{}"}}
 		}
 		if provider == "pi" {
-			return piHookReport{unavailable: true}
+			return hookRun{report: piHookReport{unavailable: true}}
 		}
-		return hookReport{}
+		return hookRun{report: hookReport{}}
 	}
-	deadline := hookWorkDeadline(started, provider == "codex" && codexChannelHook(app.caller.lookup))
+	codexChannel := provider == "codex" && codexChannelHook(app.caller.lookup)
+	deadline := hookWorkDeadline(started, codexChannel)
+	publication := deadline.Add(hookParentReserve)
+	if worker {
+		deadline = started.Add(hookWorkerDuration(inv.options["work-budget-ms"]))
+		publication = deadline
+	}
 	ctx, cancel := context.WithDeadline(ctx, deadline)
 	defer cancel()
 	ctx, budget := withHookBudget(ctx)
 	const limit = 64 * 1024
 	body, err := process.ReadInputStdinFor(app.stdin, limit, time.Until(deadline))
 	if ctx.Err() != nil {
-		return app.hookFailed(provider, nil, true)
+		return hookRun{report: app.hookFailed(provider, nil, true), failed: true}
 	}
 	report := app.dispatchHook(ctx, root, inv, provider, body, err, launch, ok)
+	run := hookRun{report: report, workspace: budget.workspace, failed: budget.failed || hookReportFailed(report),
+		turnEnd: hookTurnEnd(provider, body), publication: publication}
 	// Native kills its worker at the work deadline (Reason::BudgetTimeout); a
 	// result that arrives later is discarded for the provider's failure output.
 	if spent := !time.Now().Before(deadline); spent || budget.refused {
-		return app.hookFailed(provider, body, spent)
+		run.report, run.failed, run.workspace = app.hookFailed(provider, body, spent), true, nil
 	}
-	return report
+	return run
 }
 
 func (app application) dispatchHook(ctx context.Context, root home.Root, inv invocation, provider string, body []byte,
@@ -233,8 +259,11 @@ func (app application) dispatchHook(ctx context.Context, root home.Root, inv inv
 		return hookReport{}
 	}
 	if prompt {
-		_, _ = claude.AdmitDigestPrompt(ctx, body, capture, observer, store)
+		if admitted, err := claude.AdmitDigestPrompt(ctx, body, capture, observer, store); err == nil && admitted {
+			noteHookWorkspace(ctx, capture.Binding.Server)
+		}
 	} else if committed, err := claude.AdmitStartup(ctx, body, capture, observer, store); err == nil && committed {
+		noteHookWorkspace(ctx, capture.Binding.Server)
 		context, available := hookStartContext(ctx, root, capture.Binding, claude.StartupSession(body), capture.Probe, false)
 		app.refreshHookPaneBadge(ctx, root, capture.Binding)
 		rememberClaudeStartupSource(ctx, root, store, body, capture)

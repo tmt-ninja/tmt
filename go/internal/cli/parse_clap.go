@@ -447,6 +447,10 @@ func (s *argumentScan) invalidValue(chain []*commandSpec, id, value string) {
 	if s.problem != "" {
 		return
 	}
+	if name := chain[len(chain)-1].name; id == "work-budget-ms" && (name == "__hook" || name == "__digest-hook") {
+		s.invalidWorkBudget(chain, id, value)
+		return
+	}
 	if chain[len(chain)-1].name == "__pty-serve" {
 		switch id {
 		case "cols", "rows", "member-pid", "created-ms":
@@ -499,6 +503,22 @@ func (s *argumentScan) invalidPTYNumber(chain []*commandSpec, id, value string) 
 	case position && (number < 0 || number > 65535):
 		reason = fmt.Sprintf("%d is not in 0..=65535", number)
 	default:
+		return
+	}
+	s.problem = fmt.Sprintf("error: invalid value '%s' for '%s': %s\n", value, clapDisplay(chain, id, false), reason)
+}
+
+// invalidWorkBudget is native grammar/installation.rs's work-budget-ms
+// value parser, shared by both lifecycle callbacks.
+func (s *argumentScan) invalidWorkBudget(chain []*commandSpec, id, value string) {
+	var reason string
+	if value == "" || strings.Trim(value, "0123456789") != "" {
+		reason = "work budget must be decimal milliseconds"
+	} else if budget, err := strconv.ParseUint(value, 10, 64); err != nil {
+		reason = "work budget is too large"
+	} else if budget > uint64(hookBudget.Milliseconds()) {
+		reason = "work budget exceeds the worker maximum"
+	} else {
 		return
 	}
 	s.problem = fmt.Sprintf("error: invalid value '%s' for '%s': %s\n", value, clapDisplay(chain, id, false), reason)
