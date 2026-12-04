@@ -1150,7 +1150,8 @@ for (const width of [1440, 390]) {
       for (const surface of ['chat', 'thread'] as const) {
         await mount(page, surface, 'replied');
         const window = page.getByTestId(surface === 'chat' ? 'chat-panel' : 'comment-thread');
-        const agent = window.locator('.conversation-turn[data-turn-role="agent"]');
+        const agent = window.getByRole('article', { name: 'Agent reply', exact: true });
+        await expect(agent).toHaveCount(1);
         const editor = window.locator('[contenteditable="true"]');
         const retained = await agent.elementHandle();
         await expect(agent).not.toHaveAttribute('data-running-driver');
@@ -1171,6 +1172,7 @@ for (const width of [1440, 390]) {
         for (const driver of ['claude', 'codex'] as const) {
           await run(page, 'driverObservation', { driver, held: true });
           await run(page, 'settleDriverObservation');
+          if (surface === 'chat') await expect(agentPlaceholder(window)).toHaveCount(1);
           await expect(agent).not.toHaveAttribute('data-running-driver');
           await expect(agent.locator('.agent-chip-driver')).toHaveCount(0);
           expect(await edge()).toBe(finishedEdge);

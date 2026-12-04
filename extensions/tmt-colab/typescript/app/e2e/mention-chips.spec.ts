@@ -146,7 +146,14 @@ for (const width of [1440, 390])
           expect(sent.writes).toBe(1);
           expect(sent.captured[0]).toMatchObject({ body: `${name} ` });
           expect(sent.captured[1]).toMatchObject({ comment: `${name} ` });
-          await expect(page.getByTestId('ask-entry')).toContainText('Waiting for approval');
+          // This composer fixture mounts AskPanel alone. ChatPanel owns the tail bubble.
+          const entry = page.getByTestId('ask-entry');
+          await expect(entry).toHaveCount(1);
+          await expect(entry).toHaveAttribute('data-ledger-state', 'held');
+          await expect(
+            entry.getByRole('button', { name: 'Check again', exact: true }),
+          ).toBeVisible();
+          await expect(entry.getByTestId('ask-state')).toHaveCount(0);
         }
       });
 

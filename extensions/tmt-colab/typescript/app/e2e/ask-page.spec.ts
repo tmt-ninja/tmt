@@ -122,23 +122,27 @@ test('Chat shows held, pending, replied and display-only reply timeout without c
   await mount(page);
   await page.evaluate(() => (document.documentElement.dataset.theme = 'dark'));
   await run(page, 'syncRecords', 'held');
-  // Every state is a Lucide mark plus its word, the mark colored by the state's role.
-  const state = (tone: string) =>
-    page.getByTestId('ask-state').first().locator(`.ask-state[data-tone="${tone}"]`);
-  await expect(page.getByTestId('ask-state').first()).toContainText('Waiting for approval');
-  await expect(state('held').locator('.ask-state-mark svg.lucide')).toBeVisible();
+  const entry = page.locator(`[data-testid="ask-entry"][data-operation-id="${id(21)}"]`);
+  const placeholder = page.getByTestId('chat-agent-placeholder');
+  const status = placeholder.getByRole('status');
+  await expect(entry).toHaveAttribute('data-ledger-state', 'held');
+  await expect(status).toHaveText('Waiting for approval');
+  await expect(entry.getByTestId('ask-state')).toHaveCount(0);
+  const retained = await placeholder.elementHandle();
   await page.screenshot({ path: '/tmp/1730-390-dark-held.png' });
   await run(page, 'pending');
-  await expect(page.getByTestId('ask-state').first()).toContainText('Sent');
-  await expect(state('waiting').locator('.ask-state-mark svg.lucide')).toBeHidden();
+  await expect(entry).toHaveAttribute('data-ledger-state', 'accepted');
+  await expect(status).toHaveText('Agent 1 is working on a reply');
+  await expect(entry.getByTestId('ask-state')).toHaveCount(0);
+  expect(await placeholder.evaluate((node, original) => node === original, retained)).toBe(true);
   await page.screenshot({ path: '/tmp/1730-390-dark-waiting.png' });
   await page.clock.fastForward(2 * 60 * 60 * 1000 + 1);
-  await expect(page.getByTestId('ask-state').first()).toContainText('Sent');
-  await expect(state('waiting').locator('.ask-state-mark svg.lucide')).toBeHidden();
-  await expect(page.getByTestId('ask-state').first()).toHaveAttribute('data-state', 'accepted');
+  await expect(entry).toHaveAttribute('data-ledger-state', 'accepted');
+  await expect(status).toHaveText('Agent 1 is working on a reply');
+  expect(await placeholder.evaluate((node, original) => node === original, retained)).toBe(true);
   await page.screenshot({ path: '/tmp/1645-chromium-390-dark-timeout.png' });
   await run(page, 'syncRecords', 'accepted');
-  await expect(page.getByTestId('ask-state')).toHaveCount(0);
+  await expect(placeholder).toHaveCount(0);
   await expect(page.getByTestId('ask-reply')).toHaveCount(2);
   await expect(
     page.getByTestId('ask-entry').locator('[data-turn-role="agent"] .tmt-chat-bubble-meta').first(),
