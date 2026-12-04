@@ -188,9 +188,10 @@ func (app application) withCodexDigestLaunch(ctx context.Context, root home.Root
 		}
 	}
 	if shared, present := channel.ReadCodexHookScope(app.caller.lookup); present {
+		observer := runtime.Observer{Process: runner}
 		return app.withSharedCodexHook(ctx, root, shared, session, true, false, runner,
 			func(store ports.Store, evidence codexHookEvidence) error {
-				return applyCodexDigestEvidence(ctx, store, evidence, session, scope, apply)
+				return applySharedCodexDigestEvidence(ctx, store, evidence, session, scope, observer, apply)
 			})
 	}
 	claim, probe, failure, probed, observationErr := app.caller.observeCallerWithError(ctx, true)
@@ -379,9 +380,7 @@ func continueCodexDigest(ctx context.Context, readStore ports.Store, openWriter 
 	if err != nil {
 		return err
 	}
-	owner := runtime.Incarnation{PID: int(evidence.owner.PID), Start: evidence.owner.StartIdentity}
-	observation, err := observer.Observe(ctx, owner.PID)
-	if err := digestOwnerRefusal(ctx, owner, observation, err); err != nil {
+	if err := recheckCodexDigestOwner(ctx, observer, evidence.owner); err != nil {
 		return err
 	}
 	evidence.expected = *fresh.PriorBinding
@@ -391,6 +390,27 @@ func continueCodexDigest(ctx context.Context, readStore ports.Store, openWriter 
 		launch.StartupInput = scope.StartupInput
 	}
 	return apply(launch, evidence)
+}
+
+// Shared runtime attribution proves the owner as part of the lease proof.
+// Native observes that same owner again after the remembered-session check.
+func applySharedCodexDigestEvidence(ctx context.Context, store ports.Store, evidence codexHookEvidence,
+	session string, scope *core.HookCaptureLaunch, observer runtime.Observer,
+	apply func(core.HookCaptureLaunch, codexHookEvidence) error,
+) error {
+	return applyCodexDigestEvidence(ctx, store, evidence, session, scope,
+		func(launch core.HookCaptureLaunch, proof codexHookEvidence) error {
+			if err := recheckCodexDigestOwner(ctx, observer, proof.owner); err != nil {
+				return err
+			}
+			return apply(launch, proof)
+		})
+}
+
+func recheckCodexDigestOwner(ctx context.Context, observer runtime.Observer, expected core.ProcessIncarnation) error {
+	owner := runtime.Incarnation{PID: int(expected.PID), Start: expected.StartIdentity}
+	observation, err := observer.Observe(ctx, owner.PID)
+	return digestOwnerRefusal(ctx, owner, observation, err)
 }
 
 func applyCodexDigestEvidence(ctx context.Context, store ports.Store, evidence codexHookEvidence,

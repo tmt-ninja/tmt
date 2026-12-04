@@ -4100,8 +4100,11 @@ remove or keep (lead final gap review).
   settlement after selection drift. Active embedded Codex shares the
   native owner, not-live and owner-probe refusal mapping, with deadline
   precedence (`provider_hook_command.rs:1279-1285,1375-1393`). Fakes pin
-  that a refusal prevents the placement recheck and claim. Shared Codex
-  ordering remains open.
+  that a refusal prevents the placement recheck and claim. Full shared
+  Codex Digest re-observes the exact owner once after the remembered
+  session check and before claim (`provider_hook_command.rs:1262-1285`).
+  Fakes pin owner refusals, deadline and definitely-unsent parent
+  settlement. Earlier shared-caller refusal ordering remains open.
   Setup-owned Codex Stop capture runs unscoped before the fresh scoped
   worker proof. An unavailable proof or preparation falls through, and
   only prepared publication failure stops the worker

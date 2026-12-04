@@ -2125,16 +2125,16 @@ func TestOrdinaryCodexStopAndInterruptKeepCaptureResults(t *testing.T) {
 // comparing the exact provider session and runtime incarnation.
 func TestCodexDigestNamesProvedBindingSessionAndRememberedRefusals(t *testing.T) {
 	owner := core.ProcessIncarnation{PID: 42, StartIdentity: hookStart}
-	runtime := core.ProcessIncarnation{PID: 43, StartIdentity: hookStart}
+	main := core.ProcessIncarnation{PID: 43, StartIdentity: hookStart}
 	const session = "exact-thread"
 	launch := core.HookCaptureLaunch{
 		IdentityID: "identity", BindingID: "binding", OwnerPID: owner.PID, OwnerStart: owner.StartIdentity, StartupInput: true,
 	}
 	verified := codexHookEvidence{
 		expected: core.Binding{ID: launch.BindingID, IdentityID: launch.IdentityID, Session: core.BindingSessionState{
-			RuntimeState: "running", LaunchOwner: &owner, ProviderSessionID: new(session), Runtime: &runtime,
+			RuntimeState: "running", LaunchOwner: &owner, ProviderSessionID: new(session), Runtime: &main,
 		}},
-		main: runtime, owner: owner,
+		main: main, owner: owner,
 	}
 	for _, tc := range []struct {
 		name                            string
@@ -2144,10 +2144,33 @@ func TestCodexDigestNamesProvedBindingSessionAndRememberedRefusals(t *testing.T)
 		readErr                         error
 		wantRead, wantApply, rechecking bool
 		noSnapshot, expired             bool
+		wantOwner, expireOwner          bool
+		ownerState, ownerStart          string
+		ownerErr                        error
 		want                            hookDigestRefusal
 	}{
 		{name: "exact embedded", mode: core.ResumeRuntimeEmbedded, wantRead: true, wantApply: true},
-		{name: "exact shared", mode: core.ResumeRuntimeShared, wantRead: true, wantApply: true},
+		{name: "exact shared", mode: core.ResumeRuntimeShared, wantRead: true, wantOwner: true, wantApply: true},
+		{name: "shared owner reuse settles claimed recheck unsent", mode: core.ResumeRuntimeShared,
+			wantRead: true, wantOwner: true, rechecking: true, ownerStart: "Sun Jan 2 00:00:00 2000", want: "launch:owner"},
+		{name: "shared owner stopped", mode: core.ResumeRuntimeShared, wantRead: true, wantOwner: true,
+			ownerState: "T", want: "launch:owner_not_live"},
+		{name: "shared owner zombie", mode: core.ResumeRuntimeShared, wantRead: true, wantOwner: true,
+			ownerState: "Z", want: "launch:owner_not_live"},
+		{name: "shared owner unknown", mode: core.ResumeRuntimeShared, wantRead: true, wantOwner: true,
+			ownerState: "?", want: "launch:owner_probe"},
+		{name: "shared owner probe error", mode: core.ResumeRuntimeShared, wantRead: true, wantOwner: true,
+			ownerErr: errors.New("private process probe failure"), want: "launch:owner_probe"},
+		{name: "shared owner probe error at deadline", mode: core.ResumeRuntimeShared, wantRead: true, wantOwner: true,
+			ownerErr: errors.New("private process probe failure"), expireOwner: true, want: "launch:deadline"},
+		{name: "exact shared owner after deadline", mode: core.ResumeRuntimeShared, wantRead: true, wantOwner: true,
+			expireOwner: true, want: "launch:deadline"},
+		{name: "shared binding refusal precedes final owner", mode: core.ResumeRuntimeShared,
+			change: func(_ *codexHookEvidence, s *core.HookCaptureLaunch) { s.BindingID = "replaced" }, want: "launch:binding"},
+		{name: "shared session refusal precedes final owner", mode: core.ResumeRuntimeShared,
+			change: func(e *codexHookEvidence, _ *core.HookCaptureLaunch) {
+				e.expected.Session.ProviderSessionID = new("replaced")
+			}, want: "launch:session"},
 		{name: "current thread missing", wantRead: true, want: "launch:remembered", changeSnapshot: func(s *core.ResumeSnapshot) {
 			s.Selected = nil
 		}},
@@ -2178,7 +2201,7 @@ func TestCodexDigestNamesProvedBindingSessionAndRememberedRefusals(t *testing.T)
 			e.expected.Session.ProviderSessionID = new("old-thread")
 		}, want: "launch:session"},
 		{name: "runtime drift", change: func(e *codexHookEvidence, _ *core.HookCaptureLaunch) {
-			e.expected.Session.Runtime = &core.ProcessIncarnation{PID: runtime.PID, StartIdentity: "old"}
+			e.expected.Session.Runtime = &core.ProcessIncarnation{PID: main.PID, StartIdentity: "old"}
 		}, want: "launch:session"},
 		{name: "both fences drift", change: func(e *codexHookEvidence, s *core.HookCaptureLaunch) {
 			s.OwnerPID++
@@ -2210,17 +2233,42 @@ func TestCodexDigestNamesProvedBindingSessionAndRememberedRefusals(t *testing.T)
 			if tc.expired {
 				ctx.deadline = time.Now().Add(-time.Second)
 			}
-			calls := 0
+			calls, ownerProbes := 0, 0
 			accepted := errors.New("accepted evidence")
+			runner := digestWorkerRun(func(_ context.Context, spec ports.ProcessSpec) (ports.Bounded, error) {
+				ownerProbes++
+				if store.reads != 1 || store.rememberedReads != 1 || store.inRead ||
+					len(spec.Args) != 6 || spec.Args[1] != "42" {
+					t.Fatalf("unexpected final owner probe %v after %d/%d reads", spec.Args, store.reads, store.rememberedReads)
+				}
+				if tc.expireOwner {
+					ctx.deadline = time.Now().Add(-time.Second)
+				}
+				if tc.ownerErr != nil {
+					return ports.Bounded{}, tc.ownerErr
+				}
+				state, start := tc.ownerState, tc.ownerStart
+				if state == "" {
+					state = "S"
+				}
+				if start == "" {
+					start = strings.TrimPrefix(hookStart, "ps-v1:")
+				}
+				return ports.Bounded{Stdout: fmt.Appendf(nil, "%s %s\n", start, state)}, nil
+			})
+			apply := func(got core.HookCaptureLaunch, proof codexHookEvidence) error {
+				calls++
+				if got != scope || !reflect.DeepEqual(proof, evidence) ||
+					tc.mode == core.ResumeRuntimeShared && ownerProbes != 1 {
+					t.Fatalf("accepted launch = %+v, proof = %+v, owner probes = %d", got, proof, ownerProbes)
+				}
+				return accepted
+			}
 			prove := func(ctx context.Context) error {
-				return applyCodexDigestEvidence(ctx, store, evidence, session, &scope,
-					func(got core.HookCaptureLaunch, proof codexHookEvidence) error {
-						calls++
-						if got != scope || proof.main != runtime || proof.mode != tc.mode {
-							t.Fatalf("accepted launch = %+v, proof = %+v", got, proof)
-						}
-						return accepted
-					})
+				if tc.mode == core.ResumeRuntimeShared {
+					return applySharedCodexDigestEvidence(ctx, store, evidence, session, &scope, runtime.Observer{Process: runner}, apply)
+				}
+				return applyCodexDigestEvidence(ctx, store, evidence, session, &scope, apply)
 			}
 			var err error
 			if tc.rechecking {
@@ -2229,7 +2277,7 @@ func TestCodexDigestNamesProvedBindingSessionAndRememberedRefusals(t *testing.T)
 				_, publishErr := publishStopDigest(ctx, claims, digest.ClaimedChecklist{Batch: batch, Text: "held"},
 					func(ctx context.Context) bool { err = prove(ctx); return err == nil }, nil,
 					func(context.Context, []byte) (int, error) {
-						t.Fatal("changed remembered thread published a handoff")
+						t.Fatal("refused shared proof published a handoff")
 						return 0, nil
 					}, func() uint64 { return 10 })
 				want := core.DigestSettlement{IdentityID: identity.ID, ChecklistID: batch.ID, AttemptToken: batch.AttemptToken,
@@ -2246,6 +2294,9 @@ func TestCodexDigestNamesProvedBindingSessionAndRememberedRefusals(t *testing.T)
 			}
 			if store.reads != wantReads || store.rememberedReads != wantReads {
 				t.Fatalf("reads = %d/%d, want %d", store.reads, store.rememberedReads, wantReads)
+			}
+			if ownerProbes > 1 || (ownerProbes == 1) != tc.wantOwner {
+				t.Fatalf("final owner probes = %d, want one: %t", ownerProbes, tc.wantOwner)
 			}
 			if tc.wantApply {
 				if calls != 1 || err != accepted {
