@@ -3409,8 +3409,12 @@ remove or keep (lead final gap review).
   and all other bytes, including DB, WAL and journal, remain exact.
   Slice 4a checks the historical Actions identity, eligibility, producer,
   exact CLI release coordinates, candidate artifact and preparation evidence.
-  Handoff: go-1/cli48c-wip. Next validate the captured observation and
-  schema admission. Command wiring waits for all admission gates.
+  Slice 4b validates the captured availability window, manifest digests,
+  latest alpha and schema-ahead consent using the recorded observation time.
+  Pure tests cover historic expiry, the exact three-day cap, and refusal
+  order through missing evidence and data downgrade. Handoff:
+  go-1/cli48c-wip. Next scope authenticated acquisition and the actual
+  local schema recheck. Command wiring waits for all admission gates.
 - [x] `CLI-48d`. Native offline `__native-install` arguments and dispatch.
   The merged entry handles archive/manifest/prefix/channel/product and
   pin/unpin over the verified offline adapters. Trial refuses before opening

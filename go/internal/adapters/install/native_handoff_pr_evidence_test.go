@@ -606,3 +606,76 @@ func TestHistoricalNativePRActionsCandidate(t *testing.T) {
 		})
 	}
 }
+
+func TestHistoricalNativePRActionsAdmission(t *testing.T) {
+	const (
+		invalid   = "Invalid installed PR admission observation."
+		schema    = "Invalid PR application-schema evidence."
+		unknown   = "Candidate, latest alpha and local application schemas must all be known."
+		ahead     = "The candidate schema is ahead of the latest alpha; explicit schema-ahead consent is required."
+		downgrade = "The selected application schema is older than local data; wait for a compatible release."
+	)
+	digest := strings.Repeat("c", 64)
+	for _, test := range []struct {
+		name   string
+		change func(*nativePRActionsEvidence)
+		want   string
+	}{
+		{name: "old observation and exact three-day lifetime"},
+		{"published after observation", func(e *nativePRActionsEvidence) { e.Admission.PublishedAtMS = 2001 }, invalid},
+		{"published before eligibility", func(e *nativePRActionsEvidence) { e.Admission.PublishedAtMS = 999 }, invalid},
+		{"expires at observation", func(e *nativePRActionsEvidence) { e.Admission.ExpiresAtMS = e.Admission.ObservedAtMS }, invalid},
+		{"TTL exceeds three days", func(e *nativePRActionsEvidence) { e.Admission.ExpiresAtMS++ }, invalid},
+		{"timestamp exceeds safe integer", func(e *nativePRActionsEvidence) { e.Admission.ObservedAtMS = 1 << 53 }, invalid},
+		{"stale pull digest", func(e *nativePRActionsEvidence) { e.Admission.InitialPullSHA256 = "" }, invalid},
+		{"malformed payload digest", func(e *nativePRActionsEvidence) { e.Admission.PayloadMetadataSHA256 = strings.Repeat("C", 64) }, invalid},
+		{"missing alpha release", func(e *nativePRActionsEvidence) { e.Admission.LatestAlpha.ReleaseID = 0 }, invalid},
+		{"numeric alpha prerelease", func(e *nativePRActionsEvidence) { e.Admission.LatestAlpha.Version = "1.2.3-alpha.9+fixture" }, ""},
+		{"published stable is not alpha", func(e *nativePRActionsEvidence) { e.Admission.LatestAlpha.Version = "1.2.3" }, invalid},
+		{"non-alpha prerelease", func(e *nativePRActionsEvidence) { e.Admission.LatestAlpha.Version = "1.2.3-alpha-preview" }, invalid},
+		{"alpha schema before missing local", func(e *nativePRActionsEvidence) {
+			e.Admission.LatestAlpha.ApplicationSchema.SourceSHA, e.Admission.LocalSchemas = "", nil
+		}, schema},
+		{"missing local despite consent", func(e *nativePRActionsEvidence) { e.Admission.LocalSchemas, e.Admission.SchemaAheadOptIn = nil, true }, unknown},
+		{"captured schema ahead", func(e *nativePRActionsEvidence) { e.Admission.LatestAlpha.ApplicationSchema.Databases[0].Version-- }, ahead},
+		{"captured schema ahead with consent", func(e *nativePRActionsEvidence) {
+			e.Admission.LatestAlpha.ApplicationSchema.Databases[0].Version--
+			e.Admission.SchemaAheadOptIn = true
+		}, ""},
+		{"downgrade takes precedence over missing consent", func(e *nativePRActionsEvidence) {
+			e.Admission.LatestAlpha.ApplicationSchema.Databases[0].Version--
+			e.Admission.LocalSchemas[0].Version++
+		}, downgrade},
+		{"consent cannot authorize downgrade", func(e *nativePRActionsEvidence) {
+			e.Admission.LocalSchemas[0].Version++
+			e.Admission.SchemaAheadOptIn = true
+		}, downgrade},
+		{"candidate before expired observation", func(e *nativePRActionsEvidence) {
+			e.Candidate.Verification.Complete = false
+			e.Admission.ExpiresAtMS = e.Admission.ObservedAtMS
+		}, "Invalid, duplicate or incomplete PR candidate evidence."},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			evidence, transfer := testHistoricalActionsEvidence()
+			alpha := evidence.Candidate.ApplicationSchema
+			alpha.SourceSHA = strings.Repeat("d", 40)
+			alpha.Databases = []nativePRDatabaseSchema{{Domain: "tmt-core-db", Version: 101}}
+			evidence.Admission = nativePRAdmission{
+				ObservedAtMS: 2000, PublishedAtMS: 1000, ExpiresAtMS: 1000 + 3*24*60*60*1000,
+				PullSHA256: digest, TimelineSHA256: digest, InitialPullSHA256: digest, InitialTimelineSHA256: digest,
+				CatalogInventorySHA256: digest, ProducerRunSHA256: digest, CatalogMetadataSHA256: digest, PayloadMetadataSHA256: digest,
+				LatestAlpha: nativePRAlphaEvidence{
+					ReleaseID: 23, Version: "1.2.3-alpha", ManifestSHA256: digest, ApplicationSchema: alpha,
+				},
+				LocalSchemas: []nativePRDatabaseSchema{{Domain: "tmt-core-db", Version: 101}},
+			}
+			if test.change != nil {
+				test.change(&evidence)
+			}
+			err := evidence.validateHistorical(transfer)
+			if test.want == "" && err != nil || test.want != "" && (err == nil || err.Error() != test.want) {
+				t.Fatalf("historical admission error = %v, want %q", err, test.want)
+			}
+		})
+	}
+}

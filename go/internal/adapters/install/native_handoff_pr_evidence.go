@@ -288,10 +288,7 @@ func observeNativePRLocalTransfer(ctx context.Context, root home.Root, input []b
 	if err != nil {
 		return nativePRLocalTransfer{}, errUnknownNativePRSchema
 	}
-	candidate := make([]release.NativeDatabaseSchema, 0, len(transfer.schema.Databases))
-	for _, domain := range transfer.schema.Databases {
-		candidate = append(candidate, release.NativeDatabaseSchema{Domain: domain.Domain, Version: &domain.Version})
-	}
+	candidate := nativePRSchemaDomains(transfer.schema.Databases)
 	observed := []release.NativeDatabaseSchema{{Domain: "tmt-core-db", Version: &local}}
 	if _, err := release.AdmitNativeCLISchemas(candidate, candidate, observed, false); err != nil {
 		return nativePRLocalTransfer{}, err
@@ -464,4 +461,49 @@ func (m nativePRArchiveMember) matches(name string, maximum uint64) bool {
 
 func positiveNativePR(value uint64) bool {
 	return value > 0 && value <= (1<<53)-1
+}
+
+// validateHistorical checks the captured receipt evidence without contacting
+// GitHub or using today's clock. It does not authorize installation.
+func (e nativePRActionsEvidence) validateHistorical(transfer nativeHandoffRequest) error {
+	if err := e.validateCandidate(transfer); err != nil {
+		return err
+	}
+	observed := e.Admission
+	alpha := observed.LatestAlpha
+	version, validVersion := parseExtensionVersion(alpha.Version)
+	const maxLifetimeMS = 3 * 24 * 60 * 60 * 1000
+	if !positiveNativePR(observed.ObservedAtMS) || !positiveNativePR(observed.PublishedAtMS) ||
+		!positiveNativePR(observed.ExpiresAtMS) || observed.PublishedAtMS > observed.ObservedAtMS ||
+		e.Eligibility.EnabledAtMS > observed.PublishedAtMS || observed.ExpiresAtMS <= observed.ObservedAtMS ||
+		observed.ExpiresAtMS-observed.PublishedAtMS > maxLifetimeMS ||
+		!positiveNativePR(alpha.ReleaseID) || !lowerHexNativePR(alpha.ManifestSHA256, 64) ||
+		!validVersion || len(version.pre) == 0 || version.pre[0] != "alpha" {
+		return errors.New("Invalid installed PR admission observation.")
+	}
+	for _, digest := range []string{
+		observed.PullSHA256, observed.TimelineSHA256, observed.InitialPullSHA256, observed.InitialTimelineSHA256,
+		observed.CatalogInventorySHA256, observed.ProducerRunSHA256, observed.CatalogMetadataSHA256, observed.PayloadMetadataSHA256,
+	} {
+		if !lowerHexNativePR(digest, 64) {
+			return errors.New("Invalid installed PR admission observation.")
+		}
+	}
+	if err := alpha.ApplicationSchema.validateCLI(); err != nil {
+		return err
+	}
+	_, err := release.AdmitNativeCLISchemas(
+		nativePRSchemaDomains(e.Candidate.ApplicationSchema.Databases),
+		nativePRSchemaDomains(alpha.ApplicationSchema.Databases),
+		nativePRSchemaDomains(observed.LocalSchemas), observed.SchemaAheadOptIn,
+	)
+	return err
+}
+
+func nativePRSchemaDomains(domains []nativePRDatabaseSchema) []release.NativeDatabaseSchema {
+	result := make([]release.NativeDatabaseSchema, 0, len(domains))
+	for _, domain := range domains {
+		result = append(result, release.NativeDatabaseSchema{Domain: domain.Domain, Version: &domain.Version})
+	}
+	return result
 }
