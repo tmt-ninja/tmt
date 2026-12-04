@@ -47,12 +47,40 @@ func openTerminal(ctx context.Context, root home.Root, identity core.Identity, b
 }
 
 func openTerminalState(ctx context.Context, root home.Root, identity core.Identity, binding core.Binding, runningOnly bool, runner ports.Process) (*TerminalConnection, TerminalState, error) {
+	if identity.ID == "" {
+		return nil, TerminalState{}, ErrTerminalUnverified
+	}
+	return inspectMember(ctx, root, binding, runningOnly, func(ctx context.Context, answer ptyprotocol.ControlReply) (core.EndpointProbe, error) {
+		return verifyTerminal(ctx, identity, binding, answer, runner)
+	})
+}
+
+// SnapshotMember is native PtyDriver::snapshot (host/pty.rs:545-636) of a
+// recorded member: the supervisor's one pane as it is now, with its marker
+// whatever it names, for reconcile_observed. Any error is an endpoint
+// failure and never evidence that the binding was lost.
+func SnapshotMember(ctx context.Context, root home.Root, binding core.Binding) (core.EndpointProbe, error) {
+	member, state, err := inspectMember(ctx, root, binding, false, func(ctx context.Context, answer ptyprotocol.ControlReply) (core.EndpointProbe, error) {
+		return snapshotFromState(ctx, binding, answer, process.Runner{})
+	})
+	if err != nil {
+		return core.EndpointProbe{}, err
+	}
+	_ = member.Close()
+	return state.Probe, nil
+}
+
+// inspectMember dials the exact member socket under the resolved root,
+// inspects it once and judges the answer with observe.
+func inspectMember(ctx context.Context, root home.Root, binding core.Binding, runningOnly bool,
+	observe func(context.Context, ptyprotocol.ControlReply) (core.EndpointProbe, error),
+) (*TerminalConnection, TerminalState, error) {
 	var state TerminalState
 	ctx, cancel := context.WithTimeout(ctx, terminalBudget)
 	defer cancel()
 	pane, server := binding.PaneID, binding.Server
 	if !filepath.IsAbs(root.Dir) || server.Host != "pty" || !validMember(pane) ||
-		identity.ID == "" || binding.ID == "" || server.ID == "" || server.PID == 0 || server.PID > (1<<31)-1 ||
+		binding.ID == "" || server.ID == "" || server.PID == 0 || server.PID > (1<<31)-1 ||
 		binding.PanePID == 0 || binding.PanePID > (1<<31)-1 {
 		return nil, state, ErrTerminalUnverified
 	}
@@ -83,7 +111,7 @@ func openTerminalState(ctx context.Context, root home.Root, identity core.Identi
 		if runningOnly && (answer.Ended != nil || answer.Shell) {
 			return ErrTerminalUnverified
 		}
-		probe, err := verifyTerminal(ctx, identity, binding, answer, runner)
+		probe, err := observe(ctx, answer)
 		if err != nil {
 			return err
 		}
@@ -171,8 +199,28 @@ func privateTerminalPath(path string, kind os.FileMode) bool {
 }
 
 func verifyTerminal(ctx context.Context, identity core.Identity, binding core.Binding, state ptyprotocol.ControlReply, runner ports.Process) (core.EndpointProbe, error) {
-	if state.Tag != ptyprotocol.ReplyState || state.Marker == nil || state.Relaunching ||
-		uint64(state.SupervisorPID) != binding.Server.PID || uint64(state.PanePID) != binding.PanePID {
+	if state.Marker == nil || uint64(state.PanePID) != binding.PanePID ||
+		state.Ended == nil && !state.Shell && binding.PaneIncarnation == nil {
+		return core.EndpointProbe{}, ErrTerminalUnverified
+	}
+	probe, err := snapshotFromState(ctx, binding, state, runner)
+	if err != nil {
+		return core.EndpointProbe{}, err
+	}
+	probe.Server.ID = probe.Panes[0].Marker.ServerID
+	if proof, _ := core.EvaluateBinding(identity, &binding, probe); proof != core.BindingActive {
+		return core.EndpointProbe{}, ErrTerminalUnverified
+	}
+	return probe, nil
+}
+
+// snapshotFromState is native PtyDriver::snapshot_from: a relaunching
+// launcher is inconclusive, a running program must be the supervisor's
+// child, and the supervisor must be the recorded incarnation. The one pane
+// carries its live incarnation (none for a kept terminal) and the marker
+// as the supervisor reports it.
+func snapshotFromState(ctx context.Context, binding core.Binding, state ptyprotocol.ControlReply, runner ports.Process) (core.EndpointProbe, error) {
+	if state.Tag != ptyprotocol.ReplyState || state.Relaunching || uint64(state.SupervisorPID) != binding.Server.PID {
 		return core.EndpointProbe{}, ErrTerminalUnverified
 	}
 	marker, err := terminalMarker(state.Marker)
@@ -184,7 +232,7 @@ func verifyTerminal(ctx context.Context, identity core.Identity, binding core.Bi
 	observer := runtime.Observer{Process: runner}
 	if running {
 		ok, err := observer.IsProcessParent(ctx, int(state.PanePID), int(state.SupervisorPID))
-		if err != nil || !ok || binding.PaneIncarnation == nil {
+		if err != nil || !ok {
 			return core.EndpointProbe{}, ErrTerminalUnverified
 		}
 		pids = append(pids, int(state.PanePID))
@@ -202,13 +250,9 @@ func verifyTerminal(ctx context.Context, identity core.Identity, binding core.Bi
 		paneStart = &start
 	}
 	server := binding.Server
-	server.ID, server.PID, server.StartTime = marker.ServerID, uint64(state.SupervisorPID), starts[pids[0]].Start
-	probe := core.EndpointProbe{State: core.EndpointProbeLive, Server: server,
-		Panes: []core.PaneObservation{{ID: binding.PaneID, PID: uint64(state.PanePID), Incarnation: paneStart, Marker: marker}}}
-	if proof, _ := core.EvaluateBinding(identity, &binding, probe); proof != core.BindingActive {
-		return core.EndpointProbe{}, ErrTerminalUnverified
-	}
-	return probe, nil
+	server.PID, server.StartTime = uint64(state.SupervisorPID), starts[pids[0]].Start
+	return core.EndpointProbe{State: core.EndpointProbeLive, Server: server,
+		Panes: []core.PaneObservation{{ID: binding.PaneID, PID: uint64(state.PanePID), Incarnation: paneStart, Marker: marker}}}, nil
 }
 
 func terminalMarker(text *string) (*core.BindingMarker, error) {

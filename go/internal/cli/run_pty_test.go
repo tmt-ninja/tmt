@@ -1511,7 +1511,7 @@ func verifyPTYReentry(t *testing.T, launch string) {
 			// The trial mix: native check reads a Go-supervised member.
 			executable = os.Getenv("TMT_GO_PARITY_NATIVE")
 		}
-		verifyPTYCheck(t, ctx, cmd, executable, root, *entry.identity, *entry.binding)
+		verifyPTYCheck(t, ctx, cmd, executable, root, store, *entry.identity, *entry.binding)
 	}
 	if launch == "channel-drift" {
 		verifyPTYChannelRefresh(t, ctx, root, world, store, *entry.identity, *entry.binding)
@@ -1897,7 +1897,7 @@ func verifyPTYTalk(t *testing.T, ctx context.Context, store *storage.Storage, su
 // PANE_NOT_FOUND. The native case runs native check on the same kind of
 // Go-supervised member.
 func verifyPTYCheck(t *testing.T, ctx context.Context, supervisor *exec.Cmd, executable string, root home.Root,
-	identity core.Identity, binding core.Binding,
+	store ports.Store, identity core.Identity, binding core.Binding,
 ) {
 	t.Helper()
 	run := func(args ...string) (int, []byte) {
@@ -1946,6 +1946,20 @@ func verifyPTYCheck(t *testing.T, ctx context.Context, supervisor *exec.Cmd, exe
 	if want := `{"error":{"code":"PANE_NOT_FOUND","message":"Pane target '` + missing + `' was not found."}}`; status != 3 ||
 		strings.TrimSpace(string(out)) != want {
 		t.Fatalf("%s check missing pty pane = %d %s, want %s", executable, status, out, want)
+	}
+	// CLI-14: a live supervisor whose marker no longer names the member is
+	// native reconcile_observed on its snapshot (current_name_presence): the
+	// name is inactive and the lost binding is detached from the identity.
+	// The marker is cleared through native conditional_clear on the member.
+	if cleared, err := pty.ClearMemberBinding(ctx, root, identity, binding); err != nil || !cleared {
+		t.Fatalf("clear the member marker: %v %v", cleared, err)
+	}
+	status, out = run("check", "Member", "--capture-only", "--json")
+	after := readPrivatePTYEntry(t, ctx, store)
+	if want := `{"error":{"code":"NAME_NOT_FOUND","message":"Identity 'Member' is not active."}}`; status != 3 ||
+		strings.TrimSpace(string(out)) != want || after.identity == nil || after.binding != nil {
+		t.Fatalf("%s check of a member whose marker was cleared = %d %s, want %s; identity %+v binding %+v",
+			executable, status, out, want, after.identity, after.binding)
 	}
 }
 

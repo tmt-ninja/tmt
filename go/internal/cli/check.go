@@ -412,17 +412,25 @@ func externalCaptureFailure(hostName, paneID string, err error) *output.Failure 
 func (app application) checkPTYMember(ctx context.Context, root home.Root, target string, identity core.Identity,
 	binding core.Binding, lines uint64,
 ) output.Report {
-	state, err := pty.ReadTerminalState(ctx, root, identity, binding)
+	// Native current_name_presence: the supervisor's snapshot, then
+	// reconcile_observed; a snapshot error repairs nothing. A kept terminal
+	// stays present after its program ends (its pane has no incarnation).
+	probe, err := pty.SnapshotMember(ctx, root, binding)
 	if err != nil {
 		return directPTYEvidenceFailure()
 	}
-	// A kept terminal stays present after its program ends.
-	if state.Ended == nil && !state.Shell {
-		if live, _ := core.EvaluateBinding(identity, &binding, state.Probe); live != core.BindingActive {
-			return inactiveCheckTarget(target)
-		}
+	reconciled, err := reconcileTargetEntry(ctx, app.store, bindingEntry{identity: &identity, binding: &binding}, probe)
+	if err != nil {
+		return checkIdentityFailure(err)
 	}
-	return capturePTYCheck(ctx, target, binding.Server.Socket, binding.PaneID, lines, &identity)
+	if reconciled.state != core.BindingActive || reconciled.entry.binding == nil {
+		if reconciled.entry.identity == nil {
+			return identityMissing(target)
+		}
+		return inactiveCheckTarget(target)
+	}
+	current := reconciled.entry
+	return capturePTYCheck(ctx, target, current.binding.Server.Socket, current.binding.PaneID, lines, current.identity)
 }
 
 // checkPTYTarget is native check_command.rs for a pty_ pane: target.rs

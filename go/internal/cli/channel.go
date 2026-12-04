@@ -125,12 +125,13 @@ func (app application) channelTargetBinding(ctx context.Context, root home.Root,
 		}
 		return channelReconciledName(ctx, store, entry, probe, target)
 	case "pty":
-		// NOT PORTED (CLI-24): native current_presence reconciles a pty
-		// binding against its supervisor snapshot; Go reads terminal state
-		// and never repairs the row here.
-		if _, err := pty.ReadTerminalState(ctx, root, *entry.identity, *entry.binding); err != nil {
+		// Native current_name_presence: the supervisor's snapshot, then
+		// reconcile_observed; a snapshot error repairs nothing.
+		probe, err := pty.SnapshotMember(ctx, root, *entry.binding)
+		if err != nil {
 			return "", checkEndpointFailure()
 		}
+		return channelReconciledName(ctx, store, entry, probe, target)
 	default:
 		// Native target.rs resolve_identity observes the binding through its
 		// approved host driver before naming the enrollment.
@@ -146,23 +147,6 @@ func (app application) channelTargetBinding(ctx context.Context, root home.Root,
 		}
 		return channelReconciledName(ctx, store, entry, probe, target)
 	}
-	err = store.Read(ctx, func(tx ports.StoreTx) error {
-		var fresh bindingEntry
-		var err error
-		if direct {
-			fresh, err = readPTYBindingEntry(tx, paneID)
-		} else {
-			fresh, err = readBindingEntry(tx, target, approvals.Targets())
-		}
-		if err == nil && !sameBindingEntryForCLI(entry, fresh) {
-			return channelMissingTarget(target, fresh.identity != nil)
-		}
-		return err
-	})
-	if err != nil {
-		return "", checkIdentityFailure(err)
-	}
-	return string(entry.binding.ID), nil
 }
 
 func (app application) channelPaneBinding(ctx context.Context, store ports.Store, target string) (string, *output.Failure) {
