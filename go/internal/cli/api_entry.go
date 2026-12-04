@@ -81,6 +81,9 @@ func adapterRoot() (home.Root, *output.Failure) {
 	if err != nil {
 		return home.Root{}, &output.Failure{Code: "HOME_UNKNOWN", Message: err.Error(), Status: 1}
 	}
+	if failure := prepareOrdinaryRoot("", userHome); failure != nil {
+		return home.Root{}, failure
+	}
 	root, err := home.Resolve(invoke.LookupEnv, userHome)
 	if err != nil {
 		return home.Root{}, &output.Failure{Code: "NATIVE_ROOT_REFUSED", Message: err.Error(), Status: 2}

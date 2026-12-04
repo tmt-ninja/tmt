@@ -12,3 +12,7 @@ const nativeWorkerCutover = false
 func (application) activatedWorkerRoot(bool, string) (home.Root, *output.Failure) {
 	return adapterRoot()
 }
+
+// prepareOrdinaryRoot is a no-op outside the merged build: the isolated
+// flavor never reads or moves the native default roots.
+func prepareOrdinaryRoot(string, string) *output.Failure { return nil }

@@ -4,6 +4,7 @@ package cli
 
 import (
 	"os"
+	"sync"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/install"
 	"github.com/tmt-ninja/tmt/go/internal/home"
@@ -35,4 +36,34 @@ func (app application) activatedWorkerRoot(managed bool, failureCode string) (ho
 		return home.Root{}, bindingFailure(failureCode, err.Error(), 1)
 	}
 	return root, nil
+}
+
+var ordinaryRootCutover struct {
+	once sync.Once
+	err  error
+}
+
+// prepareOrdinaryRoot is native ConfigPaths::discover's rename::prepare for
+// every ordinary command: once per process and before any state opens, the
+// default root is classified, a former default moves only for this managed
+// executable, and an unmanaged one refuses with native's text. An explicit
+// TMT_HOME skips it. The classifier and mover are the upgrade workers' own.
+func prepareOrdinaryRoot(executable, userHome string) *output.Failure {
+	ordinaryRootCutover.once.Do(func() {
+		if executable == "" {
+			executable, ordinaryRootCutover.err = os.Executable()
+			if ordinaryRootCutover.err != nil {
+				return
+			}
+		}
+		cwd, err := os.Getwd()
+		if err == nil {
+			_, err = install.PrepareManagedNativeRootCutover(invoke.LookupEnv, cwd, userHome, executable)
+		}
+		ordinaryRootCutover.err = err
+	})
+	if ordinaryRootCutover.err != nil {
+		return &output.Failure{Code: "INTERNAL_ERROR", Message: ordinaryRootCutover.err.Error(), Status: 1}
+	}
+	return nil
 }

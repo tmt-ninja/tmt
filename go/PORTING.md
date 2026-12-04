@@ -4142,10 +4142,22 @@ remove or keep (lead final gap review).
   their guarded behavior and companion environment. Fake runners pin
   worker order, bounds and absent, empty and explicit home overrides.
   Private in-process fixtures pin the unmanaged refusal and skill intent
-  carried in the moved directory. The subprocess guard requires explicit
-  roots, so default-root native pairing still needs a sanctioned fixture.
-  Ordinary discovery and former-basename fallback remain separate.
-  Hosted gate pending.
+  carried in the moved directory. In the merged build every ordinary
+  command now runs the same classifier, admission and mover once per
+  process before any state opens (cli.go and adapterRoot through
+  prepareOrdinaryRoot), as native ConfigPaths::discover runs
+  rename::prepare; an explicit TMT_HOME skips it, and an unmanaged
+  executable only refuses. Before this, Go initialized a new empty
+  ~/.config/tmt beside a tmux-team era root. The sanctioned
+  clitest.NewDefaultRootWorld (one caller, kept by archtest) runs children
+  with only HOME, PATH and the tmux namespace:
+  `TestDefaultRootCutoverMatchesNative` pairs fresh, preferred former,
+  legacy former, former database beside current, and current alone with
+  unmanaged executables, so its rows are the refusals; the managed move
+  stays pinned by the private mover fixtures above.
+  `TestDefaultRootIsolatedFlavorIgnoresLegacyRoots` proves the isolated
+  flavor still ignores every former native default. The former-basename
+  database fallback remains separate. Hosted gate pending.
 - [x] `CLI-48j`. Former-prefix retirement. Ben authorized on 12-02
   (Colab 4a0ea428 questions), in the merged build only. Native
   `native_install/mod.rs::activate` and `former_prefix.rs::retire` map to the

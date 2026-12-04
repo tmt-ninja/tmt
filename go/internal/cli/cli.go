@@ -224,6 +224,9 @@ func (app application) execute(ctx context.Context, invocation invocation, stdou
 		failure := &output.Failure{Code: "HOME_UNKNOWN", Message: err.Error(), Status: 1}
 		return publish(stdout, stderr, failure, invocation.json)
 	}
+	if failure := prepareOrdinaryRoot(app.hookFlusherExecutable, userHome); failure != nil {
+		return publish(stdout, stderr, failure, invocation.json)
+	}
 	root, err := home.Resolve(invoke.LookupEnv, userHome)
 	if err != nil {
 		failure := &output.Failure{Code: "NATIVE_ROOT_REFUSED", Message: err.Error(), Status: 2}
