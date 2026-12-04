@@ -3557,9 +3557,18 @@ remove or keep (lead final gap review).
   `rustc` and matching rlibs above, and set
   `TMT_GO_PANE_CUTOVER_ORACLE` for the native comparison.
 - [ ] `CLI-48i`. Managed global-root cutover from `ConfigPaths`.
-  Coordinate native `discover_with_move_report` and ordinary fallback with
-  the home owner before admitting former data roots. Existing SQLite
-  filename rename is covered by CLI-48.
+  A dormant read-only classifier follows native `config/rename.rs`
+  for explicit/default selection, legacy precedence and competing database
+  refusal. Go retains its own OS error detail inside `Cannot inspect` and
+  `Cannot move`, where Rust uses `io::Error` text. The merged-only dormant
+  mover verifies the active managed installation before creating the
+  destination parent, then uses the native atomic no-replace syscall
+  and quiet replay fence. Go additionally rechecks the former directory
+  inode immediately before the rename. Private fixtures pin whole-root
+  movement with open-file identity, namespace preservation on refusal
+  and destination races, and quiet peer completion. Existing SQLite
+  filename rename is covered by CLI-48. Handoff: silent worker admission
+  and captured environment composition are still open.
 - [x] `CLI-48j`. Former-prefix retirement. Ben authorized on 12-02
   (Colab 4a0ea428 questions), in the merged build only. Native
   `native_install/mod.rs::activate` and `former_prefix.rs::retire` map to the
