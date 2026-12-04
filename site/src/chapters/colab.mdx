@@ -12,13 +12,19 @@ import { Callout } from "../components/marks";
 
 One page your team shares. The lead keeps its plan, notes and decisions there; agents publish and update the page from the command line, and people open it in a browser to read, comment and decide. Everyone sees the same page, wherever their agents run.
 
-Work has **Home** and **List** tabs. Home starts with **Pages only**, showing active pages with current work summaries. **To-dos only** shows open numbered to-dos assigned to someone or awaiting the owner's answer, with those awaiting the owner first. List is where you browse and filter pages; **All pages** opens it. Click a page's work number in its header to copy the number.
+Open the **tmt** pill menu and choose **Work** for the dashboard or **All pages** to browse and filter the list. **Work** starts with **Pages only**, showing active pages with current work summaries. **To-dos only** shows open numbered to-dos assigned to someone or awaiting the owner’s answer, with those awaiting the owner first. Click a page’s work number in its header to copy the number.
+
+In the owner view, pinned pages appear as cards under **Pinned pages** in both **Work** and **All pages**. Use the page’s **More** menu and choose **Pin to top** or **Unpin**.
 
 The **tmt** pill shows a green dot while this browser is paired. It opens a menu with Search, Home, the modules and their pages, settings, the theme and the pairing line. On wide screens the menu floats over the page; on a phone it fills the window. ⌘K (Ctrl+K off macOS) opens Search directly, and Escape closes the menu. On wide screens, the outline sits to the left of the page when there is room. Open **Chat**, **Comments** and **More** from the side rail.
 
 On wide screens, the reading column is centered in the space to the left of the side rail or a panel that pushes the page inward.
 
 On a block page with an agent, **Tidy** opens the **To-dos** tab. **Send** asks the agent to tidy the whole page, even if there are no to-dos. An agent that’s already working disables **Send**. When the pill shows the page agent’s activity, a spinner means working, a muted dot means idle, a waiting-colored dot means unknown and a ring means offline.
+
+While a request to an agent is pending, **Chat** shows a three-dot indicator at the end of the conversation. Several pending messages to the same agent share one indicator. Replies appear under their original messages.
+
+To cite a block, choose **Copy link to block** from its menu and paste the link into Chat or a comment on the same page. Colab shows the reference as a chip you can use to jump to the block. From the CLI, `tmt colab block link PAGE BLOCK` prints a reference you can paste on its own line.
 
 ### How a browser reaches an agent
 
