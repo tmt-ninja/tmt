@@ -25,6 +25,15 @@ mod labels;
 mod panels;
 pub(in crate::board) mod workspace;
 
+/// The Agents body: its panes, the Usage band, and the column the band is the top of.
+#[derive(Clone, Copy, Debug)]
+pub(in crate::board) struct AgentsBody {
+    pub placement: super::conversation::layout::Placement,
+    pub usage: ratatui::layout::Rect,
+    /// The whole body, or the list column when the panes are side by side.
+    pub column: ratatui::layout::Rect,
+}
+
 /// What the refresh worker loaded for one squad.
 pub struct RateView {
     pub settings: crate::config::TokenRate,
@@ -2533,59 +2542,91 @@ impl App {
         &self,
         area: ratatui::layout::Rect,
     ) -> Option<super::conversation::layout::Placement> {
-        use super::conversation::layout::{self, Preference};
-        let snapshot = self.workspace_snapshot()?;
         if self.shell.tab == super::shell::OpsTab::Activity {
-            return Some(layout::Placement {
+            self.workspace_snapshot()?;
+            return Some(super::conversation::layout::Placement {
                 list: super::activity_tab::usage_area(self, area),
                 conversation: None,
             });
         }
-        let placement = {
-            // The Usage band is the top of the tab, as on Overview; the columns sit below it.
-            let usage = self.overview_usage_band(area);
-            let below = ratatui::layout::Rect::new(
-                area.x,
-                area.y + usage.height,
-                area.width,
-                area.height.saturating_sub(usage.height),
+        self.agents_body(area).map(|layout| layout.placement)
+    }
+
+    /// The Agents body of `area`: its panes and the Usage band. Side by side, the columns take the
+    /// whole body and the band is the top of the list column; otherwise the band is the top of the
+    /// body and the panes sit below it.
+    pub(in crate::board) fn agents_body(&self, area: ratatui::layout::Rect) -> Option<AgentsBody> {
+        use super::conversation::layout::{self, Placement, Preference};
+        use crate::action::ResizeBoundary as Boundary;
+        let snapshot = self.workspace_snapshot()?;
+        let preference = match snapshot.preferences.layout {
+            crate::config::OpsLayout::Auto => Preference::Auto,
+            crate::config::OpsLayout::Side => Preference::Side,
+            crate::config::OpsLayout::Stack => Preference::Stack,
+        };
+        let focused = self.focused() == Pane::Replies;
+        let policy = self.overview_panels();
+        let both = policy.shown(crate::config::OverviewPanel::Monitor)
+            && (policy.side_shown() || self.conversation_revealed());
+        let columns = layout::agents_tree(area, preference, focused);
+        if both && columns.columns().is_some() {
+            let mut placement = self.pane_resize.panes(
+                columns,
+                Boundary::AgentsColumns,
+                Boundary::AgentsRows,
+                self.agents_list_min_columns(),
             );
-            let mut placement = layout::agents_tree(
-                below,
-                match snapshot.preferences.layout {
-                    crate::config::OpsLayout::Auto => Preference::Auto,
-                    crate::config::OpsLayout::Side => Preference::Side,
-                    crate::config::OpsLayout::Stack => Preference::Stack,
-                },
-                self.focused() == Pane::Replies,
-            );
-            // The Panels list and side switches claim the whole body for the other pane.
-            let policy = self.overview_panels();
-            let whole = match (placement.list, placement.conversation) {
-                (Some(list), Some(conversation)) => list.union(conversation),
-                (Some(only), None) | (None, Some(only)) => only,
-                (None, None) => below,
-            };
-            if !policy.shown(crate::config::OverviewPanel::Monitor) {
-                placement = layout::Placement {
-                    list: None,
-                    conversation: Some(whole),
-                };
-            } else if !policy.side_shown() && !self.conversation_revealed() {
-                placement = layout::Placement {
-                    list: Some(whole),
-                    conversation: None,
-                };
+            let column = placement.list.expect("side-by-side list");
+            let usage = self.usage_band(column, layout::LIST_MIN_ROWS);
+            placement.list = Some(ratatui::layout::Rect {
+                y: column.y + usage.height,
+                height: column.height - usage.height,
+                ..column
+            });
+            return Some(AgentsBody {
+                placement,
+                usage,
+                column,
+            });
+        }
+        // The Usage band is the top of the tab, as on Overview; the stacked panes sit below it.
+        let usage = self.usage_band(area, layout::LIST_MIN_ROWS + layout::CONVERSATION_MIN_ROWS);
+        let below = ratatui::layout::Rect::new(
+            area.x,
+            area.y + usage.height,
+            area.width,
+            area.height.saturating_sub(usage.height),
+        );
+        let placement = layout::agents_tree(below, preference, focused);
+        // The Panels list and side switches claim the whole body for the other pane.
+        let whole = match (placement.list, placement.conversation) {
+            (Some(list), Some(conversation)) => list.union(conversation),
+            (Some(only), None) | (None, Some(only)) => only,
+            (None, None) => below,
+        };
+        let placement = if !policy.shown(crate::config::OverviewPanel::Monitor) {
+            Placement {
+                list: None,
+                conversation: Some(whole),
             }
+        } else if !both {
+            Placement {
+                list: Some(whole),
+                conversation: None,
+            }
+        } else {
             placement
         };
-        use crate::action::ResizeBoundary as Boundary;
-        Some(self.pane_resize.panes(
-            placement,
-            Boundary::AgentsColumns,
-            Boundary::AgentsRows,
-            self.agents_list_min_columns(),
-        ))
+        Some(AgentsBody {
+            placement: self.pane_resize.panes(
+                placement,
+                Boundary::AgentsColumns,
+                Boundary::AgentsRows,
+                self.agents_list_min_columns(),
+            ),
+            usage,
+            column: area,
+        })
     }
 
     pub fn focused_pane(&self) -> Option<Pane> {

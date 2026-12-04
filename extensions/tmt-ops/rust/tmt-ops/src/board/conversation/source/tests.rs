@@ -532,7 +532,9 @@ fn agents_list_uses_observed_state_and_keeps_task_and_next_in_squad_board() {
             .chunks(160)
             .filter_map(|cells| {
                 let line: String = cells.iter().map(|cell| cell.symbol()).collect();
-                line.split_once('│').map(|(_, detail)| detail.to_owned())
+                // The list's section rule joins the divider as ┤.
+                line.split_once(['│', '┤'])
+                    .map(|(_, detail)| detail.to_owned())
             })
             .collect::<Vec<_>>()
             .join("\n");

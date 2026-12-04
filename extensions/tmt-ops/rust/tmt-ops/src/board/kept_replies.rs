@@ -710,9 +710,9 @@ impl super::app::App {
                 self.kept_replies.jump = None;
                 Some(super::app::Effect::None)
             }
-            (KeyCode::Enter, KeyModifiers::NONE) => {
+            (code @ (KeyCode::Enter | KeyCode::Char('x')), KeyModifiers::NONE) => {
                 let item = self.kept_replies.selected_item()?;
-                if self.kept_replies.unpin_focused {
+                if code == KeyCode::Char('x') || self.kept_replies.unpin_focused {
                     return Some(super::app::Effect::Act(super::app::Request::KeptRemove {
                         member_id,
                         key: item.key.clone(),
@@ -724,8 +724,8 @@ impl super::app::App {
                 let key = self.kept_replies.selected_item()?.key.clone();
                 Some(self.toggle_kept_inline(member_id, key))
             }
-            // Swallow single-letter keys while the kept strip has focus so
-            // board-level member actions (like `x` close) cannot fire.
+            // Swallow other single-letter keys while the kept strip has focus
+            // so board-level member actions cannot fire.
             (KeyCode::Char(_), KeyModifiers::NONE | KeyModifiers::SHIFT) => {
                 Some(super::app::Effect::None)
             }
@@ -1305,6 +1305,8 @@ pub(in crate::board) mod tests {
         app.focus = 1;
         app.scrolls.restore([(crate::config::Pane::Replies, 0)]);
 
+        let unpin_key = KeyEvent::new(KeyCode::Char('x'), KeyModifiers::NONE);
+        assert_eq!(app.kept_replies_key(unpin_key), None);
         assert_eq!(
             app.kept_replies_key(KeyEvent::new(KeyCode::Up, KeyModifiers::NONE)),
             Some(crate::board::app::Effect::None)
@@ -1346,13 +1348,18 @@ pub(in crate::board) mod tests {
         assert_eq!(app.kept_replies.expanded_key, None);
         assert!(app.kept_replies.reader.is_none());
 
-        // Single-letter board keys like `x` must not fire while the kept strip is focused.
-        assert_eq!(
-            app.key(KeyEvent::new(KeyCode::Char('x'), KeyModifiers::NONE)),
-            crate::board::app::Effect::None
-        );
+        let remove = crate::board::app::Effect::Act(crate::board::app::Request::KeptRemove {
+            member_id: member_id.clone(),
+            key: "k1".into(),
+        });
+        assert_eq!(app.key(unpin_key), remove);
         assert!(!app.modal_open());
         assert_eq!(app.kept_replies.items.len(), 2);
+
+        // Failed remove leaves the selected reply visible.
+        app.finished_kept_remove(&member_id, "k1", Err("not found".into()));
+        assert_eq!(app.kept_replies.items.len(), 2);
+        assert_eq!(app.kept_replies.selected_key.as_deref(), Some("k1"));
 
         // Right focuses the unpin button; Enter unpins.
         assert_eq!(
@@ -1362,16 +1369,8 @@ pub(in crate::board) mod tests {
         assert!(app.kept_replies.unpin_focused);
         assert_eq!(
             app.kept_replies_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)),
-            Some(crate::board::app::Effect::Act(
-                crate::board::app::Request::KeptRemove {
-                    member_id: member_id.clone(),
-                    key: "k1".into(),
-                }
-            ))
+            Some(remove)
         );
-
-        // Failed remove keeps the item intact.
-        app.finished_kept_remove(&member_id, "k1", Err("not found".into()));
         assert_eq!(app.kept_replies.items.len(), 2);
 
         // Confirmed remove drops only k1 and emits the unpin notice.
@@ -1387,6 +1386,12 @@ pub(in crate::board) mod tests {
         );
         assert!(!app.kept_replies.focused);
         assert!(!app.kept_replies.unpin_focused);
+        assert_eq!(app.kept_replies_key(unpin_key), None);
+
+        app.focus_composer();
+        assert_eq!(app.key(unpin_key), crate::board::app::Effect::None);
+        assert_eq!(app.input.as_ref().unwrap().text.as_str(), "x");
+        assert_eq!(app.kept_replies.items.len(), 1);
     }
 
     #[test]

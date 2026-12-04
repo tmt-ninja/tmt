@@ -1817,6 +1817,54 @@ fn held_frames(styles: &mut Styles) -> Vec<Value> {
     frames
 }
 
+/// The Activity tab with the Digest spec's populated summary over the roster's matrix.
+fn activity_populated(look: crate::look::Look) -> App {
+    let mut app = crate::board::digest_dashboard::tests::impact::capture_case("digest-spec", look);
+    app.orchestration =
+        crate::board::orchestration::tests::captures::case("orchestration-roster", look)
+            .orchestration;
+    app
+}
+
+/// The narrowest two-column Agents and Activity frames, at the tallest and shortest heights
+/// that keep the rule under the tab strip, and Activity on both sides of the width where its
+/// summary band moves into the left column.
+fn two_column_frames(styles: &mut Styles) -> Vec<Value> {
+    let mut frames = Vec::new();
+    for (look_name, look) in looks() {
+        for height in [36, 24] {
+            let app = crate::board::work_references::tests::agents_work(look);
+            frames.push(capture_frame(
+                &app,
+                "agents-work",
+                look_name,
+                120,
+                height,
+                styles,
+            ));
+            frames.push(capture_frame(
+                &activity_populated(look),
+                "activity-populated",
+                look_name,
+                120,
+                height,
+                styles,
+            ));
+        }
+        for width in [199, 200] {
+            frames.push(capture_frame(
+                &activity_populated(look),
+                "activity-populated",
+                look_name,
+                width,
+                36,
+                styles,
+            ));
+        }
+    }
+    frames
+}
+
 fn agents_work_frames(styles: &mut Styles) -> Vec<Value> {
     let mut frames = Vec::new();
     for (look_name, look) in looks() {
@@ -2227,6 +2275,7 @@ macro_rules! oracle_groups {
         $group!(8, 360, terminal_key_frames($styles));
         // Appended last so earlier frames keep their partition indexes (#7189).
         $group!(7, 24, terminal_mention_frames($styles));
+        $group!(7, 24, two_column_frames($styles));
     };
 }
 

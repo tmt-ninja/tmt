@@ -21,6 +21,15 @@ pub struct Placement {
     pub conversation: Option<Rect>,
 }
 
+impl Placement {
+    /// The list and the conversation when they are columns, the list on the left. Its top may sit
+    /// below the conversation's: the Agents Usage band is the top of the list column.
+    pub fn columns(&self) -> Option<(Rect, Rect)> {
+        let (list, conversation) = (self.list?, self.conversation?);
+        (list.x < conversation.x).then_some((list, conversation))
+    }
+}
+
 /// Agents-only geometry; The list's controls sit on its own section rule.
 pub fn agents_tree(area: Rect, preference: Preference, conversation_focused: bool) -> Placement {
     let body = area;

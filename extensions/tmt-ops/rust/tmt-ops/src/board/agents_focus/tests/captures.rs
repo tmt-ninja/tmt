@@ -407,7 +407,8 @@ fn approved_focus_geometry_has_cell_captures_at_both_widths_and_all_looks() {
                     );
                     let pane = app.conversation.borrow().pane.unwrap();
                     if width == 148 {
-                        assert_eq!((pane.x, pane.y, pane.width), (71, 9, 77));
+                        // Side by side, the conversation starts at the body top, beside the Usage band.
+                        assert_eq!((pane.x, pane.y, pane.width), (71, 3, 77));
                     } else {
                         assert_eq!(pane.x, 0);
                         assert!(pane.y > 8);

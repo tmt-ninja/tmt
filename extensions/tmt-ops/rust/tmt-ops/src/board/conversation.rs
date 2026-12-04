@@ -986,13 +986,13 @@ pub(in crate::board) fn paint_kept_replies(
     let note = if !app.kept_replies.focused {
         "↑ select"
     } else if app.kept_replies.unpin_focused {
-        "⏎ unpin · ← back"
+        "x unpin · ⏎ unpin · ← back"
     } else if app.kept_replies.expanded_key.is_some()
         && app.kept_replies.expanded_key == app.kept_replies.selected_key
     {
-        "⏎ jump · Space collapse · → unpin"
+        "⏎ jump · Space collapse · x unpin"
     } else {
-        "⏎ jump · Space expand · → unpin"
+        "⏎ jump · Space expand · x unpin"
     };
     let keep_mark = Mark::KeepReply.glyph(app.glyphs);
     paint_kept_rule(

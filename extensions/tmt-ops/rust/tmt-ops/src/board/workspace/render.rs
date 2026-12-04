@@ -148,13 +148,11 @@ pub(in crate::board) fn render(frame: &mut Frame, app: &App, area: Rect) {
     let now = crate::status::now_instant();
     let now_ms = crate::status::now_ms();
     app.agents_live.begin(app, now);
-    if matches!(app.shell.tab, OpsTab::Agents) {
-        crate::board::overview::chart::host::render_panel(
-            frame,
-            app,
-            app.overview_usage_band(area),
-            now_ms,
-        );
+    let agents = matches!(app.shell.tab, OpsTab::Agents)
+        .then(|| app.agents_body(area))
+        .flatten();
+    if let Some(layout) = agents {
+        crate::board::overview::chart::host::render_panel(frame, app, layout.usage, now_ms);
     }
     let Some(placement) = app.workspace_placement(area) else {
         app.agents_live.finish();
@@ -169,8 +167,8 @@ pub(in crate::board) fn render(frame: &mut Frame, app: &App, area: Rect) {
         app.agents_list_min_columns(),
         frame.area(),
     );
-    if matches!(app.shell.tab, OpsTab::Agents) {
-        let usage = app.overview_usage_band(area);
+    if let Some(layout) = agents {
+        let (usage, column) = (layout.usage, layout.column);
         if usage.height > 1
             && app
                 .overview_panels()
@@ -178,23 +176,23 @@ pub(in crate::board) fn render(frame: &mut Frame, app: &App, area: Rect) {
         {
             let min = crate::board::overview::chart::host::overview_demand(
                 app,
-                area.width.saturating_sub(1),
-                area.height,
+                column.width.saturating_sub(1),
+                column.height,
                 now_ms,
             );
             app.pane_resize.record(
                 crate::board::pane_resize::Boundary {
                     id: Boundary::AgentsUsage,
                     hit: Rect::new(
-                        area.x,
+                        column.x,
                         usage.bottom(),
                         placement.list.map_or(0, |list| list.width),
                         1,
                     ),
-                    total: area.height,
+                    total: column.height,
                     before: usage.height,
                     min,
-                    max: area
+                    max: column
                         .height
                         .saturating_sub(crate::board::overview::composition::minimum_height()),
                 },
@@ -202,22 +200,17 @@ pub(in crate::board) fn render(frame: &mut Frame, app: &App, area: Rect) {
             );
         }
     }
-    if app.shell.tab == OpsTab::Agents
-        && let (Some(list), Some(detail)) = (placement.list, placement.conversation)
-        && list.y == detail.y
-    {
+    let split = placement.columns().filter(|_| agents.is_some());
+    if let Some((list, detail)) = split {
+        // The divider runs the whole body, beside the Usage band too.
         crate::board::divider::paint(
             frame.buffer_mut(),
-            Rect::new(list.right(), list.y, 1, list.height),
-            true,
+            Rect::new(list.right(), detail.y, 1, detail.height),
             app.look(),
         );
     }
     if let Some(list) = placement.list {
-        let split = placement
-            .conversation
-            .is_some_and(|detail| list.y == detail.y);
-        tree(frame, app, list, split, now, now_ms);
+        tree(frame, app, list, split.is_some(), now, now_ms);
     }
     app.agents_live.finish();
     app.conversation.borrow_mut().pane = placement.conversation;
@@ -260,6 +253,12 @@ pub(in crate::board) fn render(frame: &mut Frame, app: &App, area: Rect) {
                 Rect::new(x, detail.y, width, 1),
                 Line::styled("─".repeat(usize::from(width)), app.look().role(Role::Dim)),
             );
+        }
+    }
+    // The panes' title rules join the divider before the focused one is marked.
+    if let Some((list, detail)) = split {
+        for y in [detail.y, list.y] {
+            crate::board::divider::join(frame.buffer_mut(), list.right(), y, app.look());
         }
     }
     if app.shell.tab == OpsTab::Agents {

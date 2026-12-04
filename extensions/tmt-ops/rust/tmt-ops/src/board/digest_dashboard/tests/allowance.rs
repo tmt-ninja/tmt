@@ -56,6 +56,10 @@ fn claude() -> Standing {
     )
 }
 
+/// The widest screen whose summary band spans the whole frame; from 200 the band draws in a
+/// 100-column left column instead.
+const FULL_BAND: u16 = 199;
+
 fn buffer(app: &mut App, width: u16, height: u16) -> Buffer {
     let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
     crate::status::with_now_ms(NOW, || {
@@ -108,7 +112,7 @@ fn a_row_shows_left_the_worst_projection_and_the_reset() {
     let view = app.view.as_mut().unwrap();
     view.look = crate::look::Look::default();
     view.home.as_mut().unwrap().workspace.squad_looks.clear();
-    let frame = buffer(&mut app, 240, 40);
+    let frame = buffer(&mut app, FULL_BAND, 40);
     let rows = rows(&frame);
     assert!(
         rows.iter().any(|row| row.contains("Allowance Claude")),
@@ -177,7 +181,7 @@ fn only_a_window_that_runs_out_takes_the_attention_colour() {
     let view = app.view.as_mut().unwrap();
     view.look = crate::look::Look::default();
     view.home.as_mut().unwrap().workspace.squad_looks.clear();
-    let buffer = buffer(&mut app, 240, 40);
+    let buffer = buffer(&mut app, FULL_BAND, 40);
     let rows = rows(&buffer);
     let blocked = app
         .look()
@@ -224,7 +228,7 @@ fn a_stale_reading_is_not_quoted_and_an_unsampled_provider_has_no_row() {
     };
     let fresh_without_rates = standing("openai", 55.0, 100, 60_000, Rates::default());
     let mut app = digest(vec![claude(), stale, unsampled, fresh_without_rates]);
-    let rows = rows(&buffer(&mut app, 240, 40));
+    let rows = rows(&buffer(&mut app, FULL_BAND, 40));
     assert_eq!(
         row_of(&rows, "Muse"),
         ["Muse", "—", "no", "recent", "reading"]
@@ -574,4 +578,30 @@ fn allowance_budget_rows_distinguish_missing_floors_and_exact_spend() {
         ]),
         "retired members unread, future_reason_id"
     );
+}
+
+#[test]
+fn from_200_columns_the_band_draws_as_a_100_column_screen_draws_it() {
+    let stale = standing("muse", 81.0, 100, 3 * HOUR, Rates::default());
+    let fresh = standing("openai", 55.0, 100, 60_000, Rates::default());
+    let mut app = digest(vec![claude(), stale, fresh]);
+    let narrow = rows(&buffer(&mut app, 100, 40));
+    for width in [200, 240] {
+        let wide = rows(&buffer(&mut app, width, 40));
+        // The band and budgets run from the body top down to the Agents rule.
+        let end = narrow
+            .iter()
+            .position(|row| row.contains("Agents by TOK"))
+            .expect("the 100-column Agents rule");
+        assert!(
+            narrow[..end]
+                .iter()
+                .any(|row| row.contains("Allowance Claude"))
+        );
+        for y in 3..end {
+            let left: String = wide[y].chars().take(100).collect();
+            assert_eq!(left, narrow[y], "{width}: row {y}");
+        }
+        assert!(wide[end].contains("Agents by TOK"), "{width}");
+    }
 }

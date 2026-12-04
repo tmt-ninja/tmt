@@ -167,6 +167,19 @@ fn workspace_bands(area: Rect) -> [Rect; 7] {
     .areas(area)
 }
 
+/// The x of the divider between the body's two columns, when the tab draws two.
+fn column_divider(app: &App, body: Rect) -> Option<u16> {
+    app.workspace_snapshot()?;
+    match app.shell.tab {
+        OpsTab::Activity => super::activity_tab::divider(app, body),
+        OpsTab::Agents => app
+            .agents_body(body)?
+            .placement
+            .columns()
+            .map(|(list, _)| list.right()),
+    }
+}
+
 /// A launch scope shows as a chip at the right end of the tab strip on both tabs,
 /// `Scope: product ×`, in the first wording that fits after the tabs; its × is the
 /// one control that clears the scope (as Esc does).
@@ -338,7 +351,14 @@ pub(in crate::board) fn render_frame(
         );
     }
     app.provider_answer.action_hit.set(None);
+    // Read before the body paints: the Agents layout resolves the usage chart at its width.
+    let divider = (workspace && limits.height > 0)
+        .then(|| column_divider(app, body))
+        .flatten();
     panes::render_body(frame, app, body);
+    if let Some(x) = divider {
+        super::divider::top_rule(frame.buffer_mut(), limits, x, look);
+    }
     app.member_links.borrow_mut().finish_frame();
     waiting::inline_prompt(frame, app, body);
     if !app.modal_open()
