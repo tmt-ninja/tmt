@@ -27,6 +27,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/adapters/pty"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/tmux"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/home"
@@ -765,7 +766,11 @@ func TestPTYCallerContextMatchesNative(t *testing.T) {
 [ "$1 $2" = "__tmt-hooks 1" ] || exit 2
 case "$3" in
 capabilities) printf 'TMT-HOOKS/1\ncontext_v1\n' ;;
-context) : > "$CONTEXT_WORLD/contributed"; printf '{"summary":"private context"}\n' ;;
+context)
+    case "$CONTEXT_OUTPUT" in "$CONTEXT_WORLD/"*) ;; *) exit 2 ;; esac
+    /bin/cat > "$CONTEXT_OUTPUT.contributed" || exit 2
+    printf '{"summary":"private context"}\n'
+    ;;
 *) exit 2 ;;
 esac
 `)
@@ -775,8 +780,17 @@ run_context() (
         TMT_PTY_SOCKET="$CONTEXT_WORLD/stale.sock"
         export TMT_PTY_SOCKET
     fi
+    case "$scenario" in
+    tmux-only) unset TMT_PTY_PANE TMT_PTY_SOCKET ;;
+    esac
+    case "$scenario" in
+    tmux-only|competing)
+        export TMUX="$CONTEXT_TMUX" TMUX_PANE="$CONTEXT_TMUX_PANE"
+        ;;
+    esac
     executable=$1
     output=$2
+    export CONTEXT_OUTPUT="$output"
     shift 2
     "$executable" whoami --context "$@" > "$output.out" 2> "$output.err"
     printf '%s\n' "$?" > "$output.status"
@@ -784,7 +798,7 @@ run_context() (
 while IFS= read -r scenario; do
     case "$scenario" in
     quit) exit 0 ;;
-    marked|stale|unmarked) ;;
+    marked|stale|unmarked|tmux-only|competing) ;;
     *) exit 2 ;;
     esac
     run_context "$GO_CONTEXT_BIN" "$CONTEXT_WORLD/$scenario-go-json" --json
@@ -805,6 +819,41 @@ done
 	if out, err := clitest.CombinedOutput(enable); err != nil {
 		t.Fatalf("enable private context contribution: %v, %s", err, out)
 	}
+	tmuxServer := tmuxtest.Start(t)
+	tmuxPane := strings.TrimSpace(tmuxServer.Run("display-message", "-p", "#{pane_id}"))
+	tmuxPID := strings.TrimSpace(tmuxServer.Run("display-message", "-p", "#{pid}"))
+	if !validCallerPane(tmuxPane) || tmuxPID == "" {
+		t.Fatalf("private tmux locator: pane=%q, PID=%q", tmuxPane, tmuxPID)
+	}
+	if err := invoke.CheckTmuxTestObservedSocket(tmuxServer.Socket, env); err != nil {
+		t.Fatalf("private tmux locator: %v", err)
+	}
+	locator := tmuxServer.Socket + "," + tmuxPID + ",0"
+	bind := exec.CommandContext(ctx, bin, "name", "--save", "--json", "--", "Competing Tmux")
+	bind.Dir = world
+	bind.Env = invoke.OverlayEnv(env, []string{"TMUX=" + locator, "TMUX_PANE=" + tmuxPane})
+	if out, err := clitest.CombinedOutput(bind); err != nil {
+		t.Fatalf("bind private competing tmux identity: %v, %s", err, out)
+	}
+	tmuxClient, err := newTmuxClient()
+	if err != nil {
+		t.Fatal(err)
+	}
+	tmuxEvidence := func(t *testing.T) tmux.PaneSnapshot {
+		t.Helper()
+		page, err := tmuxClient.Discover(ctx, tmuxServer.Socket, tmuxPane)
+		if err != nil || page.Truncated || len(page.Candidates) != 1 {
+			t.Fatalf("observe competing private tmux pane: %+v, %v", page, err)
+		}
+		pane := page.Candidates[0]
+		if pane.Marker == nil || pane.Marker.Name != "Competing Tmux" || pane.Server.ID == "" {
+			t.Fatalf("expected the private competing tmux binding: %+v", pane)
+		}
+		return pane
+	}
+	tmuxBefore := tmuxEvidence(t)
+	env = append(env, "CONTEXT_TMUX="+locator, "CONTEXT_TMUX_PANE="+tmuxPane)
+
 	const pane = "pty_0123456789abcdef0123456789abcdef"
 	deadline, _ := ctx.Deadline()
 	supervisorCtx, cancelSupervisor := context.WithDeadline(context.WithoutCancel(ctx), deadline.Add(6*time.Second))
@@ -821,8 +870,8 @@ done
 	}
 	var diagnostics focusTerminalOutput
 	supervisor.Stderr = &diagnostics
-	// Both commands in context-member inherit this guarded environment from
-	// the supervisor. The stale control only replaces the private PTY socket.
+	// Both commands inherit guarded roots and sockets from the supervisor.
+	// Only the targeted fixture subshells set the competing tmux locator.
 	if err := clitest.Start(supervisor); err != nil {
 		t.Fatal(err)
 	}
@@ -868,7 +917,7 @@ done
 		t.Fatalf("fixture caller binding is %v, want active", state)
 	}
 
-	for _, scenario := range []string{"marked", "stale", "unmarked"} {
+	for _, scenario := range []string{"marked", "stale", "tmux-only", "competing", "unmarked"} {
 		t.Run(scenario, func(t *testing.T) {
 			if scenario == "unmarked" {
 				clearPTYContextFixtureBinding(t, ctx, root, *stored)
@@ -894,11 +943,11 @@ done
 			if !reflect.DeepEqual(ptyContextDatabaseFiles(t, root.Database), dbBefore) {
 				t.Error("context command changed private SQLite bytes or file presence")
 			}
-			if _, err := os.Lstat(filepath.Join(world, "contributed")); !os.IsNotExist(err) {
-				t.Errorf("context contribution ran or could not be checked: %v", err)
+			if after := tmuxEvidence(t); !reflect.DeepEqual(after, tmuxBefore) {
+				t.Errorf("competing tmux evidence changed: before %+v, after %+v", tmuxBefore, after)
 			}
 			for _, mode := range []string{"json", "human"} {
-				checkPTYContextOutput(t, world, scenario, mode)
+				checkPTYContextOutput(t, world, scenario, mode, tmuxBefore.Marker.IdentityID)
 			}
 		})
 	}
@@ -937,14 +986,14 @@ func ptyContextDatabaseFiles(t *testing.T, database string) map[string][]byte {
 	return files
 }
 
-func checkPTYContextOutput(t *testing.T, world, scenario, mode string) {
+func checkPTYContextOutput(t *testing.T, world, scenario, mode string, tmuxID core.IdentityID) {
 	t.Helper()
 	type result struct{ status, stdout, stderr string }
-	read := func(engine string) result {
+	read := func(which, engine string) result {
 		t.Helper()
 		readFile := func(suffix string) string {
 			t.Helper()
-			path := filepath.Join(world, scenario+"-"+engine+"-"+mode+suffix)
+			path := filepath.Join(world, which+"-"+engine+"-"+mode+suffix)
 			data, err := os.ReadFile(path)
 			if err != nil {
 				t.Fatal(err)
@@ -953,17 +1002,55 @@ func checkPTYContextOutput(t *testing.T, world, scenario, mode string) {
 		}
 		return result{readFile(".status"), readFile(".out"), readFile(".err")}
 	}
-	goResult, native := read("go"), read("rust")
+	goResult, native := read(scenario, "go"), read(scenario, "rust")
 	t.Logf("%s Go=%+q Rust=%+q", mode, goResult, native)
-	if goResult != native {
-		t.Errorf("%s context differs: Go=%+q Rust=%+q", mode, goResult, native)
-	}
-	want := result{status: "0\n"}
+	wantUnavailable := result{status: "0\n"}
 	if mode == "json" {
-		want.stdout = "{\"bound\":false,\"status\":\"unavailable\"}\n"
+		wantUnavailable.stdout = "{\"bound\":false,\"status\":\"unavailable\"}\n"
 	}
-	if native != want {
-		t.Errorf("%s native unavailable report: got %+q, want %+q", mode, native, want)
+	switch scenario {
+	case "tmux-only":
+		for _, control := range []result{goResult, native} {
+			if control.status != "0\n" || control.stderr != "" {
+				t.Errorf("tmux control failed: %+q", control)
+			}
+			if mode == "json" {
+				var doc callerContextDocument
+				if err := json.Unmarshal([]byte(control.stdout), &doc); err != nil || !doc.Bound ||
+					doc.ID != tmuxID || doc.Name != "Competing Tmux" {
+					t.Errorf("tmux control = %q, %v, want bound competing identity %s", control.stdout, err, tmuxID)
+				}
+			} else if !strings.HasPrefix(control.stdout, "TMT identity: \"Competing Tmux\" (saved)\n") {
+				t.Errorf("tmux control = %q, want saved competing identity", control.stdout)
+			}
+		}
+	case "competing":
+		if want := read("tmux-only", "go"); goResult != want {
+			t.Errorf("Go competing result = %+q, want unrelated tmux control %+q", goResult, want)
+		}
+		if native != wantUnavailable {
+			t.Errorf("Rust competing result = %+q, want unavailable %+q", native, wantUnavailable)
+		}
+	default:
+		if goResult != wantUnavailable || native != wantUnavailable {
+			t.Errorf("PTY-only result: Go=%+q Rust=%+q, want %+q", goResult, native, wantUnavailable)
+		}
+	}
+
+	for _, engine := range []string{"go", "rust"} {
+		path := filepath.Join(world, scenario+"-"+engine+"-"+mode+".contributed")
+		input, err := os.ReadFile(path)
+		if scenario == "tmux-only" || scenario == "competing" && engine == "go" {
+			var request struct {
+				IdentityID core.IdentityID `json:"identityId"`
+				Version    int             `json:"version"`
+			}
+			if err != nil || json.Unmarshal(input, &request) != nil || request.IdentityID != tmuxID || request.Version != 1 {
+				t.Errorf("%s contribution input = %q, %v, want identity %s version 1", engine, input, err, tmuxID)
+			}
+		} else if !os.IsNotExist(err) {
+			t.Errorf("%s context contribution ran or could not be checked: %q, %v", engine, input, err)
+		}
 	}
 }
 
