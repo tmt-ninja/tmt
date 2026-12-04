@@ -269,6 +269,16 @@ func proveAgyDigestLaunch(ctx context.Context, store ports.Store, endpoint core.
 	}
 	observer := runtime.Observer{Process: runner}
 	if !awaiting {
+		state := binding.Session.RuntimeState
+		if allowContinuation && state != "running" {
+			recorded := binding.Session.Runtime
+			if state != "unknown" && state != "ended" || scopeMismatch || binding.Session.PlainProgram != nil ||
+				recorded == nil || recorded.PID == binding.PanePID || !validHookIncarnation(*recorded) ||
+				!validHookIncarnation(owner) {
+				return nil, nil
+			}
+			return nil, agyDigestBindingRefusal(ctx, selected.Identity, binding, probe, runner)
+		}
 		remembered := agyDigestRemembered(selected, session)
 		if !allowContinuation && !remembered {
 			return nil, nil

@@ -3957,8 +3957,14 @@ remove or keep (lead final gap review).
   binding or owner also reports `launch:binding` after exact bound caller
   proof (`provider_hook_command.rs:2197-2203,1244-1255`). Fake cases pin
   no owner probe/write, and quiet drifted endpoints, malformed scope
-  and unproved callers. Handoff: go-1/next-wip, remaining caller, process
-  and continuation diagnostics still open. Focused checks only.
+  and unproved callers. Owned Agy bindings recorded as unknown or ended
+  outside awaiting continuation report `launch:binding` after exact
+  caller proof (`binding/session.rs:565-575`,
+  `provider_hook_command.rs:2197-2203,1250-1255`). Plain, incomplete,
+  capture-only and drifted cases stay quiet. The fixture pins a
+  definitely-unsent claimed recheck. Handoff: go-1/next-wip, remaining
+  caller, process and continuation diagnostics still open. Focused
+  checks only.
 - [x] `CLI-49h`. Antigravity legacy `__focus-hook` restart notice.
   `runAgyDigest` uses the native `AgyLifecycle::encode_hook_notice` shape
   after exact launch proof on the empty path and after the active-attempt

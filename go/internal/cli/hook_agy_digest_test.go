@@ -459,6 +459,7 @@ func TestAgyDigestAdmissionUsesOneExactReadBeforeProcessProof(t *testing.T) {
 		wantProof                                     bool
 		processQueries                                int
 		ownerOutput                                   string
+		nonRunningState                               string
 		ownerError, ancestryError                     error
 		wantRefusal                                   hookDigestRefusal
 		awaiting, expireDuringOwnerProbe              bool
@@ -491,6 +492,32 @@ func TestAgyDigestAdmissionUsesOneExactReadBeforeProcessProof(t *testing.T) {
 			mutate: func(f *agyDigestSnapshotFixture, _ *core.HookCaptureLaunch) {
 				setStoredSession(f, new("other-session"))
 			}, wantQueries: []string{"endpoint", "resume"}},
+		{name: "non-awaiting unknown state refuses after caller proof", nonRunningState: "unknown",
+			wantQueries: []string{"endpoint", "resume"}, processQueries: 2, wantRefusal: "launch:binding"},
+		{name: "ended state during claimed recheck", nonRunningState: "ended", runtimeFence: &main,
+			wantQueries: []string{"endpoint", "resume"}, processQueries: 2, wantRefusal: "launch:binding"},
+		{name: "non-running binding with expired caller probe", nonRunningState: "ended", expireDuringAncestryProbe: true,
+			ancestryError: errors.New("private ancestry probe failed"),
+			wantQueries:   []string{"endpoint", "resume"}, processQueries: 1, wantRefusal: "launch:deadline"},
+		{name: "unproved caller on non-running binding remains quiet", nonRunningState: "ended", noAncestry: true,
+			wantQueries: []string{"endpoint", "resume"}, processQueries: 1},
+		{name: "non-running binding without runtime remains quiet", nonRunningState: "unknown",
+			mutate: func(f *agyDigestSnapshotFixture, _ *core.HookCaptureLaunch) {
+				f.binding.Session.Runtime, f.resume.PriorBinding.Session.Runtime = nil, nil
+			}, wantQueries: []string{"endpoint", "resume"}},
+		{name: "non-running plain binding remains quiet", nonRunningState: "ended",
+			mutate: func(f *agyDigestSnapshotFixture, _ *core.HookCaptureLaunch) {
+				f.binding.Session.PlainProgram, f.resume.PriorBinding.Session.PlainProgram = new("sh"), new("sh")
+			}, wantQueries: []string{"endpoint", "resume"}},
+		{name: "non-running directly pane-owned runtime remains quiet", nonRunningState: "unknown",
+			mutate: func(f *agyDigestSnapshotFixture, _ *core.HookCaptureLaunch) {
+				paneRuntime := core.ProcessIncarnation{PID: panePID, StartIdentity: token}
+				f.binding.Session.Runtime, f.resume.PriorBinding.Session.Runtime = &paneRuntime, &paneRuntime
+			}, wantQueries: []string{"endpoint", "resume"}},
+		{name: "non-running capture-only remains quiet", nonRunningState: "ended", captureOnly: true,
+			wantQueries: []string{"endpoint", "resume"}},
+		{name: "non-running binding with drifted endpoint remains quiet", nonRunningState: "ended", wrongEndpoint: true,
+			wantQueries: []string{"endpoint", "resume"}},
 		{name: "wrong endpoint", wantQueries: []string{"endpoint", "resume"}, wrongEndpoint: true},
 		{name: "running PID reused", wantQueries: []string{"endpoint", "resume"}, processQueries: 2,
 			changedRuntime: true, wantRefusal: "launch:session"},
@@ -695,6 +722,10 @@ func TestAgyDigestAdmissionUsesOneExactReadBeforeProcessProof(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			current, byIdentity, scope := binding, binding, launch
+			if tc.nonRunningState != "" {
+				current.Session.RuntimeState = tc.nonRunningState
+				byIdentity.Session.RuntimeState = tc.nonRunningState
+			}
 			if tc.awaiting {
 				current.Session.RuntimeState = "unknown"
 				current.Session.ProviderSessionID = nil
