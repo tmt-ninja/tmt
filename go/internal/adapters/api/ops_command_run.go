@@ -98,8 +98,9 @@ func validOpsCommandCwd(cwd string) bool {
 	return filepath.IsAbs(cwd) && len(cwd) <= 4096 && !strings.ContainsRune(cwd, 0)
 }
 
+// opsCommandResult is native api/command.rs's answer: the terminal summary
+// with its output, then runId appended last.
 type opsCommandResult struct {
-	RunID     string `json:"runId"`
 	Command   string `json:"command"`
 	Cwd       string `json:"cwd"`
 	StartedMs uint64 `json:"startedMs"`
@@ -110,6 +111,7 @@ type opsCommandResult struct {
 	Truncated bool   `json:"truncated"`
 	Stdout    string `json:"stdout"`
 	Stderr    string `json:"stderr"`
+	RunID     string `json:"runId"`
 }
 
 func (s *requestSession) respondOpsCommandRun(ctx context.Context, request Request, session *opsCommandSession) (any, *Fault, error) {

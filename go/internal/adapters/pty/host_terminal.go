@@ -101,6 +101,47 @@ func CloseVerifiedMember(ctx context.Context, root home.Root, identity core.Iden
 	})
 }
 
+// settlePoll is native host/pty.rs CLOSE_POLL.
+const settlePoll = 50 * time.Millisecond
+
+// SettleEndedProgram is native host/pty.rs settle_ended_program: after a
+// stop, it waits until the supervisor no longer reports the binding's
+// program running (ended, a shell, or another supervisor or launcher), or
+// until ctx ends. Advisory: the close that follows decides on its own.
+func SettleEndedProgram(ctx context.Context, root home.Root, binding core.Binding) {
+	path := filepath.Join(root.Dir, "pty", binding.PaneID+".sock")
+	if binding.Server.Host != "pty" || !filepath.IsAbs(root.Dir) || !validMember(binding.PaneID) ||
+		binding.Server.Socket != path || binding.Server.PID == 0 || binding.Server.PID > (1<<31)-1 {
+		return
+	}
+	for {
+		running := false
+		if client, err := dialMember(ctx, path, binding.Server.PID); err == nil {
+			_ = client.withDeadline(ctx, func() error {
+				if err := client.hello(); err != nil {
+					return err
+				}
+				state, err := client.control(ptyprotocol.Control{Tag: ptyprotocol.ControlInspect})
+				if err != nil || state.Tag != ptyprotocol.ReplyState {
+					return errors.Join(err, errTerminalProtocol)
+				}
+				running = state.Ended == nil && !state.Shell && uint64(state.SupervisorPID) == binding.Server.PID &&
+					uint64(state.PanePID) == binding.PanePID
+				return nil
+			})
+			_ = client.Close()
+		}
+		if !running {
+			return
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(settlePoll):
+		}
+	}
+}
+
 // ClearMemberBinding is native conditional_clear on a built-in member: the
 // exact authenticated member clears its marker only while it still
 // advertises this binding; the supervisor compares the key again.

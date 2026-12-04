@@ -12,7 +12,6 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
-	"syscall"
 	"testing"
 	"time"
 
@@ -190,7 +189,7 @@ func (w *builtinAPIWorld) stop(supervisor *exec.Cmd) {
 	}
 	if starts, ok := sys.ReadProcessStarts(context.Background(), []int{supervisor.Process.Pid}); ok && len(starts) == 1 &&
 		starts[0].Seconds == w.tracked[supervisor.Process.Pid].Seconds {
-		_ = supervisor.Process.Signal(syscall.SIGTERM)
+		_ = sys.TerminateProcess(supervisor.Process)
 	}
 	done := make(chan struct{})
 	go func() { _ = supervisor.Wait(); close(done) }()
@@ -218,14 +217,15 @@ func processLiveAt(pid int, start sys.ProcessStart) bool {
 	return ok && len(current) == 1 && current[0].Seconds == start.Seconds && current[0].State != 'X' && current[0].State != 'Z'
 }
 
-// childPIDs lists the direct children of pid through ps.
+// childPIDs lists the direct children of pid through a bounded ps.
 func childPIDs(pid int) []int {
-	out, err := exec.Command("/bin/ps", "-A", "-o", "pid=,ppid=").Output()
-	if err != nil {
+	res, err := clitest.RunSpec(context.Background(), ports.ProcessSpec{Path: "/bin/ps", Args: []string{"-A", "-o", "pid=,ppid="},
+		Timeout: 10 * time.Second, MaxOut: 4 << 20})
+	if err != nil || res.ExitCode != 0 {
 		return nil
 	}
 	var children []int
-	for _, line := range strings.Split(string(out), "\n") {
+	for _, line := range strings.Split(string(res.Stdout), "\n") {
 		var child, parent int
 		if _, err := fmt.Sscanf(strings.TrimSpace(line), "%d %d", &child, &parent); err == nil && parent == pid {
 			children = append(children, child)
@@ -270,9 +270,13 @@ func TestAPIBuiltinMemberResumeAndRelaunchMatchNativeBytes(t *testing.T) {
 		if err := os.WriteFile(w.gate, nil, 0o600); err != nil {
 			t.Fatal(err)
 		}
-		w.waitFor("the member's program to end", func() bool {
+		// Readiness is the supervisor's own report that the program ended:
+		// the launcher records the end in the store before it exits, so the
+		// binding row alone runs ahead of the supervisor.
+		w.waitFor("the supervisor to report the program's end", func() bool {
 			_, state := w.binding()
-			return state != "running"
+			status, answer := w.api("terminal.stream", member)
+			return state != "running" && status == 0 && strings.Contains(answer, `"ended":{`)
 		})
 		call("terminal.relaunch", `{"identityId":"`+w.memberID+`","kind":"shell"}`)
 		call("terminal.stream", member)
@@ -440,7 +444,9 @@ func stopAgentOutcome(t *testing.T, rt apiRuntime, bin string, closing bool, uui
 	var supervisor int
 	t.Cleanup(func() {
 		if start, ok := tracked[supervisor]; ok && processLiveAt(supervisor, start) {
-			_ = syscall.Kill(supervisor, syscall.SIGTERM)
+			if process, err := os.FindProcess(supervisor); err == nil {
+				_ = sys.TerminateProcess(process)
+			}
 		}
 		deadline := time.Now().Add(5 * time.Second)
 		for pid, start := range tracked {
@@ -494,6 +500,12 @@ func stopAgentOutcome(t *testing.T, rt apiRuntime, bin string, closing bool, uui
 	}
 	stop()
 	if !closing {
+		// The repeat follows the supervisor's own report that the stopped
+		// program ended, not the moment the first answer returned.
+		waitFor("the supervisor to report the stopped program's end", func() bool {
+			res := run(`{"version":1,"operation":"terminal.stream","input":{"identityId":"`+id+`"}}`, "api")
+			return res.ExitCode == 0 && strings.Contains(string(res.Stdout), `"ended":{`)
+		})
 		stop()
 	}
 	return got

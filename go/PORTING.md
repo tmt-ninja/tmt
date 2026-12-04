@@ -2773,6 +2773,15 @@ remove or keep (lead final gap review).
     stream once it ended. Offline rows (`TestAPIOfflineRelaunchMatchesNativeBytes`,
     native relaunch_offline for an identity with no binding): shell needs a
     kept terminal, resume and new need a recorded folder; nothing starts.
+    Both built-in pairs take readiness from the supervisor's own report
+    that the program ended (terminal.stream answers `ended`): the launcher
+    records the end in the store before it exits, so the binding row runs
+    ahead of the supervisor. After that, relaunch kind shell opens a shell on
+    the kept terminal and stream reports foreground shell, as native. The
+    API stop with close on a built-in member now settles first (native
+    host/pty.rs settle_ended_program, pty.SettleEndedProgram within
+    STOP_ALLOWANCE 3 s) and so closes the pane (`pane: closed`) where it was
+    kept before.
     Stop of a running agent (`TestAPIStopRunningAgentMatchesNativeBytes`):
     a built-in `run --host pty --save -- Agent claude` with the fakeclaude
     fixture, its session remembered by the SessionStart hook, then
