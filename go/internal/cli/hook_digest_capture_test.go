@@ -1234,13 +1234,14 @@ func TestEmbeddedCodexDigestPreservesCallerSnapshotRefusals(t *testing.T) {
 	ref := ports.PaneRef{Server: server.Socket, PaneID: "%9"}
 	failure := errors.New("private endpoint probe failure")
 	for _, tc := range []struct {
-		name, unboundCaller                          string
+		name, unboundCaller, conflict                string
 		probeErr, readErr                            error
 		retry, expire, commandExit, malformed, drift bool
 		pinned, unobserved, rechecking               bool
 		processFailure, expireOnProcess              bool
 		runtimeDrift, expireOnRead, success          bool
 		marked, missingOwner, paneDrift, supplied    bool
+		ended                                        bool
 		wantProbes, wantReads, wantUnboundProbes     int
 		refusal                                      hookDigestRefusal
 	}{
@@ -1273,6 +1274,18 @@ func TestEmbeddedCodexDigestPreservesCallerSnapshotRefusals(t *testing.T) {
 			wantProbes: 1, wantReads: 1},
 		{name: "supplied coordinates with missing stored owner stay quiet", missingOwner: true, supplied: true,
 			wantProbes: 1, wantReads: 1},
+		{name: "conflicting identity after caller proof", conflict: "identity", unboundCaller: "live",
+			wantProbes: 1, wantReads: 1, wantUnboundProbes: 2, refusal: "launch:binding"},
+		{name: "conflicting binding settles scoped recheck unsent", conflict: "binding", unboundCaller: "live",
+			rechecking: true, wantProbes: 1, wantReads: 1, wantUnboundProbes: 2, refusal: "launch:binding"},
+		{name: "unknown caller precedes conflicting binding", conflict: "binding", unboundCaller: "?",
+			wantProbes: 1, wantReads: 1, wantUnboundProbes: 2, refusal: "launch:caller:process"},
+		{name: "caller deadline precedes conflicting identity", conflict: "identity", unboundCaller: "absent", expireOnProcess: true,
+			wantProbes: 1, wantReads: 1, wantUnboundProbes: 1, refusal: "launch:deadline"},
+		{name: "conflicting binding with drifted pane stays quiet", conflict: "binding", paneDrift: true, wantProbes: 1, wantReads: 1},
+		{name: "conflicting binding with ended binding stays quiet", conflict: "binding", ended: true, wantProbes: 1, wantReads: 1},
+		{name: "malformed supplied binding stays quiet", conflict: "malformed", wantProbes: 1, wantReads: 1},
+		{name: "matching IDs with different supplied owner stay quiet", conflict: "owner", wantProbes: 1, wantReads: 1},
 		{name: "unbound caller inventory error", unboundCaller: "error", wantProbes: 1, wantReads: 1,
 			wantUnboundProbes: 1, refusal: "launch:caller:process"},
 		{name: "unbound caller nonzero inventory", unboundCaller: "nonzero", wantProbes: 1, wantReads: 1,
@@ -1324,14 +1337,17 @@ func TestEmbeddedCodexDigestPreservesCallerSnapshotRefusals(t *testing.T) {
 					return tc.readErr
 				}
 			}
-			if tc.processFailure || tc.runtimeDrift || tc.success || tc.marked || tc.missingOwner {
+			if tc.processFailure || tc.runtimeDrift || tc.success || tc.marked || tc.missingOwner || tc.conflict != "" {
 				identities, identity, _ := requestIdentitiesFixture()
 				owner := core.ProcessIncarnation{PID: 46, StartIdentity: hookStart}
 				main := core.ProcessIncarnation{PID: 45, StartIdentity: hookStart}
-				binding := core.Binding{ID: "binding", IdentityID: identity.ID, Server: server, PaneID: ref.PaneID,
+				binding := core.Binding{ID: "00000000-0000-4000-8000-000000000004", IdentityID: identity.ID, Server: server, PaneID: ref.PaneID,
 					PanePID: 44, PaneIncarnation: new(hookStart),
 					Session: core.BindingSessionState{RuntimeState: "running", LaunchOwner: &owner, Runtime: &main,
 						ProviderSessionID: new("session")}}
+				if tc.ended {
+					binding.Session.RuntimeState = "ended"
+				}
 				if tc.success {
 					store.remembered = &core.ResumeSnapshot{Identity: *identity, PriorBinding: &binding,
 						Selected: &core.ResumeSession{Driver: core.DriverCodex, ProviderSession: "session"}}
@@ -1453,9 +1469,19 @@ func TestEmbeddedCodexDigestPreservesCallerSnapshotRefusals(t *testing.T) {
 			var applied *codexHookEvidence
 			before := hookNowMs()
 			var scope *core.HookCaptureLaunch
-			if tc.supplied {
+			if tc.supplied || tc.conflict != "" {
 				binding := store.callerBindingRepo.row
 				scope = &core.HookCaptureLaunch{IdentityID: binding.IdentityID, BindingID: binding.ID, OwnerPID: 46, OwnerStart: hookStart}
+				switch tc.conflict {
+				case "identity":
+					scope.IdentityID = "00000000-0000-4000-8000-000000000005"
+				case "binding":
+					scope.BindingID = "00000000-0000-4000-8000-000000000005"
+				case "malformed":
+					scope.BindingID = "invalid"
+				case "owner":
+					scope.OwnerPID++
+				}
 			}
 			prove := func(ctx context.Context) error {
 				return app.withCodexDigestLaunch(ctx, home.Root{}, "session", scope, runner,
@@ -1527,15 +1553,21 @@ func TestEmbeddedCodexDigestPreservesCallerSnapshotRefusals(t *testing.T) {
 					t.Fatalf("Digest evidence = %+v, ordinary preparation = %+v", applied, want)
 				}
 			}
-			if tc.missingOwner && !tc.supplied && !tc.paneDrift && !tc.expireOnProcess {
+			if tc.missingOwner && !tc.supplied && !tc.paneDrift && !tc.expireOnProcess ||
+				tc.conflict == "identity" && !tc.expireOnProcess || tc.conflict == "binding" {
+				var coordinates *hookCoordinates
+				if scope != nil {
+					coordinates = &hookCoordinates{IdentityID: scope.IdentityID, BindingID: scope.BindingID,
+						Owner: core.ProcessIncarnation{PID: scope.OwnerPID, StartIdentity: scope.OwnerStart}}
+				}
 				probe := core.EndpointProbe{Server: server}
-				ordinary, err := prepareCodexHook(ctx, store, nil, callerClaim{pane: ref}, probe,
+				ordinary, err := prepareCodexHook(ctx, store, coordinates, callerClaim{pane: ref}, probe,
 					codexHookProofFunc(func(core.Binding, runtime.Incarnation, int) (runtime.Incarnation, error) {
-						t.Fatal("ordinary preparation probed an ownerless binding")
+						t.Fatal("ordinary preparation probed a refused binding")
 						return runtime.Incarnation{}, nil
 					}), os.Getpid(), codex.LifecycleHook{Session: "session"})
 				if err != nil || ordinary != nil {
-					t.Fatalf("ordinary ownerless preparation = %+v, %v", ordinary, err)
+					t.Fatalf("ordinary refused preparation = %+v, %v", ordinary, err)
 				}
 			}
 			var stderr bytes.Buffer

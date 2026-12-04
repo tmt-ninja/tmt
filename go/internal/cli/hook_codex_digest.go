@@ -210,7 +210,11 @@ func (app application) withCodexDigestLaunch(ctx context.Context, root home.Root
 	switch selection {
 	case hookCaptureNoBinding:
 		callerRefusal = "launch:caller"
-	case hookCaptureNoOwner:
+	case hookCaptureNoOwner, hookCaptureConflictingCoordinates:
+		if selection == hookCaptureConflictingCoordinates && (scope == nil || !validDigestHookLaunch(*scope) ||
+			capture.Binding.Session.RuntimeState != "running" || capture.Binding.Session.PlainProgram != nil) {
+			return nil
+		}
 		state, pane := core.EvaluateBinding(capture.Identity, &capture.Binding, probe)
 		if state != core.BindingActive || pane == nil || pane.Incarnation == nil || capture.Binding.PaneIncarnation == nil ||
 			*pane.Incarnation != *capture.Binding.PaneIncarnation {

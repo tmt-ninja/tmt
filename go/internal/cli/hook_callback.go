@@ -269,7 +269,7 @@ func loadHookCapture(ctx context.Context, store ports.Store, launch *hookCoordin
 	probe core.EndpointProbe,
 ) (claude.StartupCapture, error) {
 	capture, selection, _, err := selectHookCapture(ctx, store, launch, claim, probe, false)
-	if selection == hookCaptureNoOwner {
+	if selection == hookCaptureNoOwner || selection == hookCaptureConflictingCoordinates {
 		return claude.StartupCapture{}, err
 	}
 	return capture, err
@@ -280,6 +280,7 @@ type hookCaptureSelection uint8
 const (
 	hookCaptureNoBinding hookCaptureSelection = iota + 1
 	hookCaptureNoOwner
+	hookCaptureConflictingCoordinates
 	hookCaptureWrongBinding
 	hookCaptureBindingRefusalNeedsCaller
 	hookCaptureInactiveBindingNeedsCaller
@@ -315,9 +316,12 @@ func selectHookCapture(ctx context.Context, store ports.Store, launch *hookCoord
 		wrongBinding := launch != nil && (binding.ID != launch.BindingID || binding.IdentityID != launch.IdentityID)
 		wrongOwner := proveRefusalCaller && launch != nil && (storedOwner == nil || *storedOwner != launch.Owner)
 		missingOwner := launch == nil && storedOwner == nil
-		if missingOwner && !readRemembered {
+		if !readRemembered && (missingOwner || wrongBinding) {
 			capture = claude.StartupCapture{Identity: *identity, Binding: *binding, Probe: probe}
 			selection = hookCaptureNoOwner
+			if wrongBinding {
+				selection = hookCaptureConflictingCoordinates
+			}
 			return nil
 		}
 		if wrongBinding || wrongOwner || missingOwner {
