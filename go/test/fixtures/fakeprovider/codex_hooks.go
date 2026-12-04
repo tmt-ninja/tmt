@@ -8,6 +8,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -18,8 +20,10 @@ func runCodexHookFixture(dir, executable string) error {
 	if !privateReplyExecutable(executable) || !filepath.IsAbs(dir) {
 		return errors.New("fake Codex hooks require a private fixture and explicit launcher")
 	}
-	if err := checkFakeObserverRegistration(os.Args[1:], executable); err != nil {
-		return err
+	registration := checkFakeObserverRegistration(os.Args[1:], executable)
+	writeLaunchProbe(dir, executable, registration)
+	if registration != nil {
+		return registration
 	}
 	const first = "60000000-0000-4000-8000-000000000001"
 	const second = "60000000-0000-4000-8000-000000000002"
@@ -180,4 +184,27 @@ func fakeCodexHookArgs(stage string) []string {
 		return []string{"__digest-hook", "codex", "--discover-launch"}
 	}
 	return []string{"__hook", "codex"}
+}
+
+// writeLaunchProbe records, inside the private fixture world only, the argv
+// the launcher passed and the names (never the values) of the environment,
+// so a paired test can compare how each runtime starts the provider.
+func writeLaunchProbe(dir, executable string, registration error) {
+	var b strings.Builder
+	b.WriteString("argv:")
+	for _, arg := range os.Args[1:] {
+		if strings.HasPrefix(arg, "hooks=") {
+			arg = "hooks=" + strings.ReplaceAll(strings.TrimPrefix(arg, "hooks="), executable, "<launcher>")
+		}
+		b.WriteString(" " + strconv.Quote(arg))
+	}
+	names := make([]string, 0, len(os.Environ()))
+	for _, entry := range os.Environ() {
+		name, _, _ := strings.Cut(entry, "=")
+		names = append(names, name)
+	}
+	slices.Sort(names)
+	b.WriteString("\nenv: " + strings.Join(names, " "))
+	b.WriteString("\nregistration: " + fmt.Sprint(registration) + "\n")
+	_ = os.WriteFile(filepath.Join(dir, "launch-probe"), []byte(b.String()), 0600)
 }

@@ -175,10 +175,15 @@ func builtinCodexHooksOutcome(t *testing.T, ctx context.Context, runtimeName, ex
 			case <-time.After(25 * time.Millisecond):
 			}
 		}
-		t.Fatalf("%s: fake Codex never reported %s (binding %s)", runtimeName, name, row(ctx))
+		probe, _ := os.ReadFile(filepath.Join(world, "launch-probe"))
+		t.Fatalf("%s: fake Codex never reported %s (binding %s)\nlaunch probe:\n%s", runtimeName, name, row(ctx),
+			strings.ReplaceAll(string(probe), world, "<world>"))
 		return nil
 	}
 	wait("provider-ready")
+	if probe, err := os.ReadFile(filepath.Join(world, "launch-probe")); err == nil {
+		t.Logf("%s launch probe:\n%s", runtimeName, strings.ReplaceAll(string(probe), world, "<world>"))
+	}
 	mask := func(data []byte) string {
 		text := strings.Join(strings.Fields(string(data)), " ")
 		text = strings.ReplaceAll(text, world, "<world>")
