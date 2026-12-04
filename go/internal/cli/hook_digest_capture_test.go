@@ -1383,6 +1383,8 @@ func TestEmbeddedCodexDigestPreservesCallerSnapshotRefusals(t *testing.T) {
 		activeProcessProbes                                          int
 		wantProbes, wantReads, wantUnboundProbes                     int
 		refusal                                                      hookDigestRefusal
+		hostPID                                                      int
+		expireOnCaller                                               bool
 	}{
 		{name: "explicit failure", probeErr: failure, wantProbes: 1, refusal: "launch:caller_probe", rechecking: true},
 		{name: "deadline wins over explicit failure", probeErr: failure, expire: true, wantProbes: 1, refusal: "launch:deadline"},
@@ -1559,7 +1561,21 @@ func TestEmbeddedCodexDigestPreservesCallerSnapshotRefusals(t *testing.T) {
 			refusal: "launch:caller:storage"},
 		{name: "deadline during busy snapshot", readErr: &storage.BusyError{}, expireOnRead: true,
 			wantProbes: 1, wantReads: 1, refusal: "launch:deadline"},
-		{name: "proof agrees with ordinary preparation", success: true, wantProbes: 1, wantReads: 2},
+		{name: "matching host PID proof agrees with ordinary preparation", hostPID: 45, success: true, wantProbes: 1, wantReads: 2},
+		{name: "zero host PID proof stays unchanged", success: true, wantProbes: 1, wantReads: 2},
+		{name: "independent host mismatch precedes running session proof", hostPID: 48, badSession: true, supplied: true,
+			activeProcessProbes: 2, rechecking: true, wantProbes: 1, wantReads: 1, refusal: "launch:caller:process"},
+		{name: "deadline wins over independent host mismatch", hostPID: 48, expireOnCaller: true,
+			activeProcessProbes: 2, wantProbes: 1, wantReads: 1, refusal: "launch:deadline"},
+		{name: "independent host mismatch precedes awaiting continuation", hostPID: 48, awaiting: "resumed",
+			activeProcessProbes: 2, wantProbes: 1, wantReads: 1, awaitingSnapshot: true, refusal: "launch:caller:process"},
+		{name: "independent host mismatch precedes unbound caller refusal", hostPID: 48, unboundCaller: "live",
+			wantProbes: 1, wantReads: 1, wantUnboundProbes: 2, refusal: "launch:caller:process"},
+		{name: "matching host PID keeps unbound caller refusal", hostPID: 45, unboundCaller: "live",
+			wantProbes: 1, wantReads: 1, wantUnboundProbes: 2, refusal: "launch:caller"},
+		{name: "independent host mismatch precedes inactive awaiting owner", hostPID: 48, awaiting: "ended",
+			markerState: "empty", unboundCaller: "live", ownerState: "S",
+			wantProbes: 1, wantReads: 1, wantUnboundProbes: 2, refusal: "launch:caller:process"},
 		{name: "active remembered mismatch settles scoped recheck before owner", supplied: true, rechecking: true,
 			rememberedState: "different", activeProcessProbes: 6, wantProbes: 1, wantReads: 2, refusal: "launch:remembered"},
 		{name: "active remembered snapshot drift stays quiet without owner probe", rememberedState: "drift",
@@ -1761,6 +1777,9 @@ func TestEmbeddedCodexDigestPreservesCallerSnapshotRefusals(t *testing.T) {
 			activeRememberedReads := 1
 			runner := digestWorkerRun(func(_ context.Context, spec ports.ProcessSpec) (ports.Bounded, error) {
 				processProbes++
+				if tc.expireOnCaller && processProbes == 2 {
+					ctx.deadline = time.Now().Add(-time.Second)
+				}
 				if tc.unboundCaller != "" {
 					switch {
 					case slices.Equal(spec.Args, []string{"-A", "-o", "pid=,ppid=,comm="}):
@@ -1869,7 +1888,7 @@ func TestEmbeddedCodexDigestPreservesCallerSnapshotRefusals(t *testing.T) {
 				}
 			}
 			prove := func(ctx context.Context) error {
-				return app.withEmbeddedCodexDigestLaunch(ctx, home.Root{}, "session", scope, runner,
+				return app.withEmbeddedCodexDigestLaunch(ctx, home.Root{}, "session", scope, runner, tc.hostPID,
 					func(_ core.HookCaptureLaunch, evidence codexHookEvidence) error {
 						if !tc.success || applied != nil || processProbes != 8 || store.rememberedReads != 1 {
 							t.Fatal("unexpected Digest apply")

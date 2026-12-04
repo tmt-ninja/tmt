@@ -204,7 +204,11 @@ func (app application) withCodexDigestHostLaunch(ctx context.Context, root home.
 	apply func(core.HookCaptureLaunch, codexHookEvidence) error,
 ) error {
 	if host.Kind != runtime.CodexDigestHostShared {
-		return app.withEmbeddedCodexDigestLaunch(ctx, root, session, scope, runner, apply)
+		var hostPID int
+		if host.Kind == runtime.CodexDigestHostIndependent {
+			hostPID = host.PID
+		}
+		return app.withEmbeddedCodexDigestLaunch(ctx, root, session, scope, runner, hostPID, apply)
 	}
 	shared, present := channel.ReadCodexHookScope(app.caller.lookup)
 	if !present || host.PID <= 0 {
@@ -218,7 +222,7 @@ func (app application) withCodexDigestHostLaunch(ctx context.Context, root home.
 }
 
 func (app application) withEmbeddedCodexDigestLaunch(ctx context.Context, root home.Root, session string,
-	scope *core.HookCaptureLaunch, runner ports.Process, apply func(core.HookCaptureLaunch, codexHookEvidence) error,
+	scope *core.HookCaptureLaunch, runner ports.Process, hostPID int, apply func(core.HookCaptureLaunch, codexHookEvidence) error,
 ) error {
 	var coordinates *hookCoordinates
 	if scope != nil {
@@ -305,6 +309,9 @@ func (app application) withEmbeddedCodexDigestLaunch(ctx context.Context, root h
 			if !main.Valid() {
 				return nil
 			}
+			if hostPID != 0 && main.PID != hostPID {
+				return digestCallerProcessRefusal(ctx)
+			}
 			if runningInactiveMarker {
 				// A proved inactive marker can only refuse, even with an exact thread.
 				return applyCodexDigestEvidence(ctx, store, evidenceFor(main), session, scope,
@@ -326,7 +333,7 @@ func (app application) withEmbeddedCodexDigestLaunch(ctx context.Context, root h
 	observer.CheckAwaitingCodexRuntime = matchingAwaiting
 	owner := runtime.Incarnation{PID: int(capture.Owner.PID), Start: capture.Owner.StartIdentity}
 	var verifiedLaunch *core.HookCaptureLaunch
-	main, err := observer.ProveEmbeddedCodexDigestHook(ctx, capture.Identity, capture.Binding, probe, owner, os.Getpid(),
+	main, err := observer.ProveEmbeddedCodexDigestHook(ctx, capture.Identity, capture.Binding, probe, owner, os.Getpid(), hostPID,
 		func(main runtime.Incarnation) (bool, error) {
 			var err error
 			verifiedLaunch, err = verifyCodexDigestEvidence(ctx, store, evidenceFor(main), session, scope)

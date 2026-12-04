@@ -4125,9 +4125,11 @@ remove or keep (lead final gap review).
   of argv per Codex ancestor (`codex/caller.rs:52-124`). Full Digest
   uses that result before caller storage. Shared callbacks require an
   exact channel lease and the observed ready-server PID. Independent and
-  unsupported observations use the embedded proof. Native shared
-  missing-lease/session-lookup diagnostics and the independent PID
-  cross-check and evidence reuse remain open.
+  unsupported observations use the embedded proof. The live pane
+  caller is compared with the independently attributed host PID before
+  argv and launch/session checks, including refusal-only paths
+  (`provider_hook_command.rs:969-1002`). Native shared missing-lease and
+  session-lookup diagnostics and host evidence reuse remain open.
   Setup-owned Codex Stop capture runs unscoped before the fresh scoped
   worker proof. An unavailable proof or preparation falls through, and
   only prepared publication failure stops the worker
