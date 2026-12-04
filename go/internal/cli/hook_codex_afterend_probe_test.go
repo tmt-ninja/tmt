@@ -36,13 +36,14 @@ func TestProbeEmbeddedCodexAfterEndMatchesNative(t *testing.T) {
 	if err := os.Symlink(tmuxPath, filepath.Join(bin, "tmux")); err != nil {
 		t.Fatal(err)
 	}
-	runtimes := map[string]string{"go": launcher}
+	runtimes := [][2]string{{"go", launcher}}
 	if native := os.Getenv("TMT_GO_PARITY_NATIVE"); flavor.NativeCompatible && native != "" {
-		runtimes["native"] = native
+		runtimes = append(runtimes, [2]string{"native", native})
 	}
 	results := map[string][]string{}
-	for name, executable := range runtimes {
-		results[name] = probeEmbeddedAfterEnd(t, ctx, name, executable, bin, fake)
+	for _, rt := range runtimes {
+		t.Logf("arm %s", rt[0])
+		results[rt[0]] = probeEmbeddedAfterEnd(t, ctx, rt[0], rt[1], bin, fake)
 	}
 	for i, row := range results["go"] {
 		t.Logf("go     %s", row)
@@ -79,7 +80,7 @@ printf '%s\n' "$?" > "$4/run-exit.tmp" && /bin/mv "$4/run-exit.tmp" "$4/run-exit
 IFS= read -r keep
 `, "fixture", bin, executable, fake, world},
 			Env: clitest.RequireEnvironment(t, append(tmuxtest.GuardEnv(), flavor.EnvHome+"="+root.Dir, "TMT_HOME="+root.Dir,
-				"HOME="+world, "CODEX_HOME="+providerHome, "TMT_GO_CODEX_HOOK_FIXTURE="+world))}})
+				"HOME="+world, "CODEX_HOME="+providerHome, "TMT_GO_CODEX_HOOK_FIXTURE="+world, "TMT_EXECUTABLE="+executable))}})
 	if err != nil {
 		t.Fatal(err)
 	}
