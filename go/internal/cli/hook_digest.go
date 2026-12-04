@@ -408,7 +408,7 @@ func continueClaudeDigest(ctx context.Context, readStore ports.Store,
 		return claude.StartupCapture{}, core.ProcessIncarnation{}, hookDigestRefusal("launch:binding")
 	}
 
-	event := ports.ClaudeSessionContinuation{Expected: *binding, PreferencesFence: fence,
+	event := ports.OwnedSessionContinuation{Expected: *binding, PreferencesFence: fence,
 		Owner: capture.Owner, Runtime: *recorded, Session: session, ObservedAtMs: hookNowMs()}
 	if err := commitClaudeDigestContinuation(ctx, openWriter, event); err != nil {
 		return claude.StartupCapture{}, core.ProcessIncarnation{}, err
@@ -437,7 +437,7 @@ func (app application) openClaudeContinuationStore(ctx context.Context, root hom
 }
 
 func commitClaudeDigestContinuation(ctx context.Context, openWriter func(context.Context) (ports.Store, func() error, error),
-	event ports.ClaudeSessionContinuation,
+	event ports.OwnedSessionContinuation,
 ) error {
 	writer, closeWriter, err := openWriter(ctx)
 	if err != nil {
@@ -468,7 +468,7 @@ func commitClaudeDigestContinuation(ctx context.Context, openWriter func(context
 	return nil
 }
 
-func readContinuedClaudeDigest(ctx context.Context, store ports.Store, event ports.ClaudeSessionContinuation,
+func readContinuedClaudeDigest(ctx context.Context, store ports.Store, event ports.OwnedSessionContinuation,
 	probe core.EndpointProbe,
 ) (*core.ResumeSnapshot, error) {
 	var fresh *core.ResumeSnapshot

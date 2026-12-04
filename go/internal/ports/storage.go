@@ -86,7 +86,8 @@ type BindingRepo interface {
 	ReadAgyRememberedStart(session string) (*core.ResumeSnapshot, error)
 	ObserveAgyStartup(AgyStartupObservation) (bool, error)
 	ContinueAgySession(AgySessionContinuation) (bool, error)
-	ContinueClaudeSession(ClaudeSessionContinuation) (bool, error)
+	ContinueClaudeSession(OwnedSessionContinuation) (bool, error)
+	ContinueCodexSession(OwnedSessionContinuation) (bool, error)
 	RecordAgyStartRefusal(AgyStartRefusalObservation) (bool, error)
 	ObserveAgyPreInvocation(AgyPreInvocationObservation) (bool, error)
 	ObserveAgyToolActivity(AgyToolActivityObservation) (*uint64, error)
@@ -165,9 +166,9 @@ type AgySessionContinuation struct {
 	ObservedAtMs   uint64
 }
 
-// ClaudeSessionContinuation binds the proved Claude process to the frozen
+// OwnedSessionContinuation binds a proved same-runtime continuation to the frozen
 // binding and current and retained preferences from ReadResume.
-type ClaudeSessionContinuation struct {
+type OwnedSessionContinuation struct {
 	Expected         core.Binding
 	PreferencesFence core.ResumeFence
 	Owner, Runtime   core.ProcessIncarnation

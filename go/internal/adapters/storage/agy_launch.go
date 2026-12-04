@@ -135,7 +135,7 @@ func (r bindingRows) ContinueAgySession(event ports.AgySessionContinuation) (boo
 	if err != nil || fingerprint != event.Target.PreferencesFingerprint {
 		return false, err
 	}
-	return r.continueOwnedSession(*expected, agyDriver, event.Session, event.ObservedAtMs, "Antigravity continuation binding changed")
+	return r.continueOwnedSession(*expected, agyDriver, "default", event.Session, event.ObservedAtMs, "Antigravity continuation binding changed")
 }
 
 func matchesAgyPending(intent storedLaunchIntent, child core.ProcessIncarnation) bool {

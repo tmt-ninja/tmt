@@ -1,6 +1,7 @@
 package storage
 
 import (
+	"fmt"
 	"reflect"
 	"strings"
 	"testing"
@@ -130,42 +131,83 @@ func TestDigestContinuationEndsOnlyWhenReplacementRuntimeIsAdmitted(t *testing.T
 // The native Agy pair uses the same production mutation for its own driver.
 func TestClaudeContinuationFencesExactOwnedSessionAndPreferences(t *testing.T) {
 	parallelStorageFixture(t)
-	for _, tc := range []struct {
+	testOwnedContinuation(t, core.DriverClaude, "default", ports.BindingRepo.ContinueClaudeSession)
+}
+
+func TestCodexContinuationFencesExactOwnedSessionAndPreferences(t *testing.T) {
+	parallelStorageFixture(t)
+	testOwnedContinuation(t, core.DriverCodex, core.ResumeRuntimeEmbedded, ports.BindingRepo.ContinueCodexSession)
+}
+
+func testOwnedContinuation(t *testing.T, driver core.DriverName, mode core.ResumeRuntimeMode,
+	continueSession func(ports.BindingRepo, ports.OwnedSessionContinuation) (bool, error),
+) {
+	t.Helper()
+	type continuationCase struct {
 		name, mutation string
+		transition     string
+		runtimePID     uint64
 		oldSession     *string
 		nextSession    string
 		wantCommit     bool
 		foreignCurrent bool
 		wantError      bool
-	}{
+	}
+	cases := []continuationCase{
 		{name: "same session keeps capture and continuation", oldSession: new("old"), nextSession: "old", wantCommit: true},
 		{name: "new session closes capture and continuation", oldSession: new("old"), nextSession: "next", wantCommit: true},
 		{name: "first known session only closes capture", nextSession: "next", wantCommit: true},
-		{name: "prior driver retained without selecting Claude", oldSession: new("old"), nextSession: "next", wantCommit: true, foreignCurrent: true},
+		{name: "prior driver retained without selecting new driver", oldSession: new("old"), nextSession: "next", wantCommit: true, foreignCurrent: true},
+		{name: "resumed transition preserved", transition: "resumed", oldSession: new("old"), nextSession: "next", wantCommit: true},
+		{name: "ended transition preserved", transition: "ended", oldSession: new("old"), nextSession: "next", wantCommit: true},
+		{name: "non-awaiting transition refuses", transition: "started"},
 		{name: "binding drift", mutation: "UPDATE bindings SET pane_incarnation='replaced'"},
+		{name: "runtime drift", mutation: "UPDATE bindings SET runtime_start_identity='reused'"},
 		{name: "owner drift", mutation: "UPDATE bindings SET launch_owner_start_identity='reused'"},
 		{name: "current preference drift", mutation: "UPDATE identity_session_preferences SET channel=0"},
 		{name: "retained preference drift", mutation: "UPDATE identity_resume_records SET channel=1"},
 		{name: "preferences error rolls back state and both closures", oldSession: new("old"), wantError: true,
-			mutation: `CREATE TRIGGER fail_claude_continuation BEFORE UPDATE ON identity_session_preferences
+			mutation: `CREATE TRIGGER fail_owned_continuation BEFORE UPDATE ON identity_session_preferences
 				BEGIN SELECT RAISE(ABORT,'fixture: remember failed'); END`},
-	} {
+	}
+	if driver == core.DriverCodex {
+		cases = append(cases, continuationCase{name: "pane-owned runtime refuses", runtimePID: 789},
+			continuationCase{name: "owner cannot also be runtime", runtimePID: 42})
+	}
+	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			store, _ := piHookFixture(t)
-			editResumeFixture(t, store, `UPDATE bindings SET runtime_state='unknown',last_transition='cleared',
-				runtime_pid=120,runtime_start_identity='claude-child',observed_provider_session_id=?,
-				launch_owner_pid=42,launch_owner_start_identity='owner'`, tc.oldSession)
-			currentDriver := core.DriverClaude
+			transition := tc.transition
+			if transition == "" {
+				transition = "cleared"
+			}
+			pid := tc.runtimePID
+			if pid == 0 {
+				pid = 120
+			}
+			editResumeFixture(t, store, `UPDATE bindings SET runtime_state='unknown',last_transition=?,
+				runtime_pid=?,runtime_start_identity='child',observed_provider_session_id=?,
+				launch_owner_pid=42,launch_owner_start_identity='owner'`, transition, pid, tc.oldSession)
+			otherDriver := core.DriverCodex
+			if driver == core.DriverCodex {
+				otherDriver = core.DriverClaude
+			}
+			currentDriver, currentMode := driver, mode
 			if tc.foreignCurrent {
-				currentDriver = core.DriverCodex
+				currentDriver, currentMode = otherDriver, "default"
+				if otherDriver == core.DriverCodex {
+					currentMode = core.ResumeRuntimeEmbedded
+				}
+			} else if driver == core.DriverCodex {
+				currentMode = core.ResumeRuntimeShared
 			}
 			editResumeFixture(t, store, `INSERT INTO identity_session_preferences(identity_id,preferred_harness,remembered_harness,
 				runtime_mode,provider_session_id,driver_state_version,driver_state,stale_at_ms,resume_pending_at_ms,channel)
-				VALUES (?,'codex',?,'default','remembered',1,'{"model":"fixture"}',10,20,1)`, bindingOwnerID, currentDriver)
+				VALUES (?,?,?,?,'remembered',1,'{"model":"fixture"}',10,20,1)`, bindingOwnerID, otherDriver, currentDriver, currentMode)
 			editResumeFixture(t, store, `INSERT INTO identity_resume_records(identity_id,harness,runtime_mode,provider_session_id,channel)
 				VALUES (?,'agy','default','retained',0)`, bindingOwnerID)
 			editResumeFixture(t, store, `INSERT INTO capture_batches(id,identity_id,binding_id,driver,session_id,runtime_pid,runtime_start,created_ms)
-				VALUES ('prior',?,?,'claude','old',120,'claude-child',100)`, bindingOwnerID, bindingID1)
+				VALUES ('prior',?,?,?,'old',?,'child',100)`, bindingOwnerID, bindingID1, driver, pid)
 			handOverDigestContinuation(t, store, digestTestChecklist, digestTestToken, core.DigestStateDelivered)
 			var snapshot *core.ResumeSnapshot
 			if err := store.Read(t.Context(), func(tx ports.StoreTx) error {
@@ -179,14 +221,14 @@ func TestClaudeContinuationFencesExactOwnedSessionAndPreferences(t *testing.T) {
 				editResumeFixture(t, store, tc.mutation)
 			}
 			before := agyStartupRows(t, store)
-			event := ports.ClaudeSessionContinuation{Expected: *snapshot.PriorBinding, PreferencesFence: snapshot.Fence,
+			event := ports.OwnedSessionContinuation{Expected: *snapshot.PriorBinding, PreferencesFence: snapshot.Fence,
 				Owner: *snapshot.PriorBinding.Session.LaunchOwner, Runtime: *snapshot.PriorBinding.Session.Runtime,
 				Session: "next", ObservedAtMs: 10_000}
 			if tc.nextSession != "" {
 				event.Session = tc.nextSession
 			}
 			err := store.Write(t.Context(), func(tx ports.StoreTx) error {
-				got, err := tx.Bindings().ContinueClaudeSession(event)
+				got, err := continueSession(tx.Bindings(), event)
 				if got != tc.wantCommit {
 					t.Errorf("continued = %t, want %t", got, tc.wantCommit)
 				}
@@ -230,11 +272,11 @@ func TestClaudeContinuationFencesExactOwnedSessionAndPreferences(t *testing.T) {
 				bindingOwnerID).Scan(&retained); err != nil {
 				t.Fatal(err)
 			}
-			wantCurrent := `["codex",1,"claude","default","` + event.Session + `",{"model":"fixture"},1,null,null]`
+			wantCurrent := fmt.Sprintf(`[%q,1,%q,%q,%q,{"model":"fixture"},1,null,null]`, otherDriver, driver, mode, event.Session)
 			wantRetained := `[["agy","retained",0]]`
 			if tc.foreignCurrent {
-				wantCurrent = `["codex",null,"claude","default","next",null,null,null,null]`
-				wantRetained = `[["agy","retained",0],["codex","remembered",1]]`
+				wantCurrent = fmt.Sprintf(`[%q,null,%q,%q,%q,null,null,null,null]`, otherDriver, driver, mode, event.Session)
+				wantRetained = fmt.Sprintf(`[["agy","retained",0],[%q,"remembered",1]]`, otherDriver)
 			}
 			if current != wantCurrent || retained != wantRetained {
 				t.Fatalf("preferences = %s / %s, want %s / %s", current, retained, wantCurrent, wantRetained)

@@ -151,7 +151,21 @@ func (r bindingRows) adoptLateLaunchSession(observation ports.LaunchActivityObse
 
 // ContinueClaudeSession applies a proved same-runtime continuation in the
 // caller's write transaction. The binding and all preferences are fenced.
-func (r bindingRows) ContinueClaudeSession(event ports.ClaudeSessionContinuation) (bool, error) {
+func (r bindingRows) ContinueClaudeSession(event ports.OwnedSessionContinuation) (bool, error) {
+	return r.continueTmuxSession(event, core.DriverClaude, "default", "Claude continuation binding changed")
+}
+
+// ContinueCodexSession remembers the exact embedded runtime's next session.
+func (r bindingRows) ContinueCodexSession(event ports.OwnedSessionContinuation) (bool, error) {
+	if event.Runtime.PID == event.Expected.PanePID || event.Runtime.PID == event.Owner.PID {
+		return false, nil
+	}
+	return r.continueTmuxSession(event, core.DriverCodex, core.ResumeRuntimeEmbedded, "Codex continuation binding changed")
+}
+
+func (r bindingRows) continueTmuxSession(event ports.OwnedSessionContinuation, driver core.DriverName,
+	mode core.ResumeRuntimeMode, bindingChanged string,
+) (bool, error) {
 	expected := &event.Expected
 	state := expected.Session
 	if expected.Server.Host != "tmux" || state.RuntimeState != "unknown" || state.LastTransition == nil ||
@@ -172,12 +186,12 @@ func (r bindingRows) ContinueClaudeSession(event ports.ClaudeSessionContinuation
 		current.Fence != event.PreferencesFence {
 		return false, err
 	}
-	return r.continueOwnedSession(*expected, core.DriverClaude, event.Session, event.ObservedAtMs, "Claude continuation binding changed")
+	return r.continueOwnedSession(*expected, driver, mode, event.Session, event.ObservedAtMs, bindingChanged)
 }
 
 // continueOwnedSession implements native continue_session and remember after
 // the caller's exact binding and preference checks.
-func (r bindingRows) continueOwnedSession(expected core.Binding, driver core.DriverName, session string,
+func (r bindingRows) continueOwnedSession(expected core.Binding, driver core.DriverName, mode core.ResumeRuntimeMode, session string,
 	observedAtMs uint64, bindingChanged string,
 ) (bool, error) {
 	state := expected.Session
@@ -205,13 +219,13 @@ func (r bindingRows) continueOwnedSession(expected core.Binding, driver core.Dri
 		return false, err
 	}
 	_, err = r.exec(`INSERT INTO identity_session_preferences(identity_id,remembered_harness,runtime_mode,provider_session_id)
-		VALUES (?1,?2,'default',?3)
+		VALUES (?1,?2,?3,?4)
 		ON CONFLICT(identity_id) DO UPDATE SET
 			channel=CASE WHEN remembered_harness IS NULL OR remembered_harness=excluded.remembered_harness THEN channel END,
 			driver_state=CASE WHEN remembered_harness=excluded.remembered_harness THEN driver_state END,
 			driver_state_version=CASE WHEN remembered_harness=excluded.remembered_harness THEN driver_state_version END,
 			remembered_harness=excluded.remembered_harness,runtime_mode=excluded.runtime_mode,provider_session_id=excluded.provider_session_id,
-			stale_at_ms=NULL,resume_pending_at_ms=NULL`, expected.IdentityID, driver, session)
+			stale_at_ms=NULL,resume_pending_at_ms=NULL`, expected.IdentityID, driver, mode, session)
 	return err == nil, err
 }
 

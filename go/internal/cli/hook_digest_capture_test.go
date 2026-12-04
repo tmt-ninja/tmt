@@ -283,7 +283,7 @@ func (f *claudeRememberedFixture) Write(_ context.Context, fn func(ports.StoreTx
 	return fn(f)
 }
 
-func (f *claudeRememberedFixture) ContinueClaudeSession(event ports.ClaudeSessionContinuation) (bool, error) {
+func (f *claudeRememberedFixture) ContinueClaudeSession(event ports.OwnedSessionContinuation) (bool, error) {
 	f.t.Helper()
 	if f.inRead || f.reads != 1 || f.rememberedReads != 1 || !reflect.DeepEqual(event.Expected, f.row) ||
 		f.remembered.Fence != event.PreferencesFence || f.continued != 0 ||
@@ -316,7 +316,7 @@ type claudeContinuationFixture struct {
 
 	t        *testing.T
 	steps    *[]string
-	event    ports.ClaudeSessionContinuation
+	event    ports.OwnedSessionContinuation
 	fresh    *core.ResumeSnapshot
 	changed  bool
 	writeErr error
@@ -335,7 +335,7 @@ func (f *claudeContinuationFixture) Read(_ context.Context, fn func(ports.StoreT
 	return fn(f)
 }
 
-func (f *claudeContinuationFixture) ContinueClaudeSession(event ports.ClaudeSessionContinuation) (bool, error) {
+func (f *claudeContinuationFixture) ContinueClaudeSession(event ports.OwnedSessionContinuation) (bool, error) {
 	if !reflect.DeepEqual(event.Expected, f.event.Expected) ||
 		event.Owner != f.event.Owner || event.Runtime != f.event.Runtime ||
 		event.Session != f.event.Session || event.PreferencesFence != f.event.PreferencesFence || event.ObservedAtMs == 0 {
@@ -369,7 +369,7 @@ func TestClaudeDigestContinuationOrdersEffectsAndFreshProof(t *testing.T) {
 	claim := callerClaim{pane: ports.PaneRef{Server: server.Socket, PaneID: awaiting.PaneID}, serverPID: server.PID}
 	capture := claude.StartupCapture{Identity: *identity, Binding: awaiting, Probe: probe, Owner: owner}
 	fence := core.ResumeFence{Version: 2, Digest: [32]byte{1}}
-	event := ports.ClaudeSessionContinuation{Expected: awaiting, PreferencesFence: fence, Owner: owner, Runtime: main, Session: session}
+	event := ports.OwnedSessionContinuation{Expected: awaiting, PreferencesFence: fence, Owner: owner, Runtime: main, Session: session}
 	spyError := errors.New("fixture error")
 	busy := &storage.BusyError{}
 	for _, tc := range []struct {

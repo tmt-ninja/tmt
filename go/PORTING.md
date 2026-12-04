@@ -4175,8 +4175,13 @@ remove or keep (lead final gap review).
   owner-probe diagnostic with deadline precedence. A completed observation
   that cannot confirm the owner reports `launch:binding`
   (`provider_hook_command.rs:2205-2229,2273-2290`).
-  - [ ] Codex awaiting-session continuation writer and fresh proof after
-    the exact live launcher. Match native commit, close, read and recheck.
+  - [x] Codex awaiting-session continuation storage (74a). The dormant
+    writer compares the exact owned tmux binding and full resume fence
+    in one transaction, then remembers the session in embedded mode
+    (`provider_hook_command.rs:2197-2250`).
+  - [ ] Codex awaiting-session continuation composition (74b). Wire the
+    exact live launcher proof, then match native commit, close, fresh read
+    and owner recheck before claim.
   Handoff:
   go-1/next-wip, remaining caller, process and continuation diagnostics
   still open. Focused checks only.
