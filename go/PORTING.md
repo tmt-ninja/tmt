@@ -3174,9 +3174,15 @@ remove or keep (lead final gap review).
   scan time (`grammar/launch.rs:140-155`).
   `TestPTYServeValidatesOptionalNumbersDuringScan` pins unsigned validation
   before owner requirements and accepted numeric spellings.
+  The opaque tail starts at the first program value, after the four scalar
+  operands. Known flags still parse before that value. An unknown dash token
+  can start the program, and a later separator stays in argv
+  (`grammar/launch.rs:162-173`, `TestPTYServeStartsOpaqueTailAtProgram`).
+  `TestPTYServeProgramBoundaryMatchesNative` pairs these routing decisions
+  through the size and saved-owner refusals on absent private roots.
   Channel, reply notice and bounded request observer entry points are wired.
-  Handoff. Directory search permissions, drift before child chdir, and
-  dash/flag attribution at the trailing parser boundary remain open.
+  Handoff. Directory search permissions and drift before child chdir
+  remain open.
 - [x] `CLI-48` Compose stable/alpha managed upgrade, recorded hook and guidance refresh, and database maintenance.
   The nativecompat `__native-rename-database` worker follows
   `storage/database_rename.rs`. It holds one zero-wait SQLite connection

@@ -53,6 +53,76 @@ func TestPTYServePreservesReentryArguments(t *testing.T) {
 	}
 }
 
+func TestPTYServeStartsOpaqueTailAtProgram(t *testing.T) {
+	const owner = "11111111-1111-4111-8111-111111111111"
+	for _, tc := range []struct {
+		name, program string
+		between, tail []string
+		options       map[string]string
+	}{
+		{name: "interleaved options", program: "/bin/false", between: []string{"--terminal-owner", owner},
+			tail:    []string{"--created-ms", "42", "/bin/false", "--", "--member-pid=bad"},
+			options: map[string]string{"terminal-owner": owner, "created-ms": "42"}},
+		{name: "known option before program", program: "/bin/false",
+			tail: []string{"--json", "/bin/false", "--terminal-owner"}, options: map[string]string{"json": ""}},
+		{name: "unknown long program", program: "--command=value", tail: []string{"--command=value", "--json"}},
+		{name: "unknown short program", program: "-q", tail: []string{"-q", "--json"}},
+		{name: "mixed short program", program: "-hq", tail: []string{"-hq", "--json"}},
+		{name: "single dash program", program: "-", tail: []string{"-", "--json"}},
+		{name: "explicit delimiter", program: "--json", tail: []string{"--", "--json", "--"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			args := append([]string{"__pty-serve", "d"}, tc.between...)
+			args = append(args, savedShellWorkerID, "80", "24")
+			args = append(args, tc.tail...)
+			programAt := slices.Index(tc.tail, tc.program)
+			want := append([]string{"d", savedShellWorkerID, "80", "24"}, tc.tail[programAt:]...)
+			inv, failure := parse(args)
+			if failure != nil || !slices.Equal(inv.operands, want) || len(inv.options) != len(tc.options) {
+				t.Fatalf("operands=%q options=%v failure=%v, want %q %v", inv.operands, inv.options, failure, want, tc.options)
+			}
+			for key, value := range tc.options {
+				if got, ok := inv.options[key]; !ok || got != value {
+					t.Errorf("option %q = %q, present=%v, want %q", key, got, ok, value)
+				}
+			}
+		})
+	}
+	for _, unknown := range []string{"--command", "-q"} {
+		if _, failure := parse([]string{"__pty-serve", "d", unknown, savedShellWorkerID, "80", "24", "/bin/false"}); failure == nil ||
+			!strings.Contains(failure.Message, "unexpected argument '"+unknown+"'") {
+			t.Errorf("unknown option before the program slot = %v, want refusal for %q", failure, unknown)
+		}
+	}
+}
+
+func TestPTYServeProgramBoundaryMatchesNative(t *testing.T) {
+	bin := cachedFixtureBuild(t.Context(), "../../cmd/tmt-go")
+	if bin.err != nil {
+		t.Fatal(bin.err)
+	}
+	const sizeRefusal = "A terminal is 1 to 1000 columns and rows"
+	for _, tc := range []struct {
+		name, cols, message string
+		between, program    []string
+	}{
+		{"interleaved terminal owner and scoped option", "80", "A saved shell has no member owner",
+			[]string{"--terminal-owner", "11111111-1111-4111-8111-111111111111"}, []string{"--member-pid", "42", "/bin/false"}},
+		{"unknown long program", "1001", sizeRefusal, nil, []string{"--command=value", "--member-pid=bad"}},
+		{"unknown short cluster program", "1001", sizeRefusal, nil, []string{"-hq", "--member-pid=bad"}},
+		{"plain program preserves trailing flags", "1001", sizeRefusal, nil, []string{"/bin/false", "--", "--member-pid=bad"}},
+		{"explicit delimiter starts program", "1001", sizeRefusal, nil, []string{"--", "--member-pid=bad"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			checkPTYWorkerRefusalPair(t, bin.path, 2, tc.message, func(_ *testing.T, _, directory, _ string) []string {
+				args := append([]string{"__pty-serve", directory}, tc.between...)
+				args = append(args, savedShellWorkerID, tc.cols, "24")
+				return append(args, tc.program...)
+			})
+		})
+	}
+}
+
 func TestPTYServeValidatesTypedSizeBeforeWorker(t *testing.T) {
 	for _, tc := range []struct{ cols, rows, operand, value, reason string }{
 		{"abc", "65536", "cols", "abc", "invalid digit found in string"},
@@ -249,16 +319,23 @@ func TestPTYServeTerminalDirectoryRefusalMatchesNative(t *testing.T) {
 
 func checkPTYTerminalRefusalPair(t *testing.T, goBinary, terminalID string, status int, message string, options func(*testing.T, string) []string) {
 	t.Helper()
+	checkPTYWorkerRefusalPair(t, goBinary, status, message, func(t *testing.T, world, directory, marker string) []string {
+		args := []string{"__pty-serve", "--terminal-owner", "11111111-1111-4111-8111-111111111111", "--created-ms", "42"}
+		args = append(args, options(t, world)...)
+		return append(args, directory, terminalID, "80", "24", "/bin/sh", "-c",
+			"printf started > \"$1\"", "fixture", marker)
+	})
+}
+
+func checkPTYWorkerRefusalPair(t *testing.T, goBinary string, status int, message string, arguments func(*testing.T, string, string, string) []string) {
+	t.Helper()
 	run := func(executable, rootKey string) string {
 		t.Helper()
 		world := t.TempDir()
 		root := filepath.Join(world, "state")
 		directory := filepath.Join(root, "pty")
 		marker := filepath.Join(world, "child-started")
-		args := []string{"__pty-serve", "--terminal-owner", "11111111-1111-4111-8111-111111111111", "--created-ms", "42"}
-		args = append(args, options(t, world)...)
-		args = append(args, directory, terminalID, "80", "24", "/bin/sh", "-c",
-			`printf started > "$1"`, "fixture", marker)
+		args := arguments(t, world, directory, marker)
 		ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 		defer cancel()
 		cmd := exec.CommandContext(ctx, executable, args...)

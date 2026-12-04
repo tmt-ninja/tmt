@@ -157,12 +157,33 @@ func (s *argumentScan) setValue(chain []*commandSpec, opt *optionSpec, value str
 	}
 }
 
+// ptyProgramStarts matches clap's hyphen-valued trailing program operand.
+func ptyProgramStarts(chain []*commandSpec, token string) bool {
+	switch {
+	case token == "--":
+		return false
+	case strings.HasPrefix(token, "--"):
+		name, _, _ := strings.Cut(token[2:], "=")
+		return findOption(chain, name, 0) == nil
+	case strings.HasPrefix(token, "-") && token != "-":
+		return strings.ContainsFunc(token[1:], func(short rune) bool {
+			return findOption(chain, "", short) == nil
+		})
+	default:
+		return true
+	}
+}
+
 func scanArguments(args []string) (argumentScan, *commandSpec) {
 	scan := argumentScan{invocation: invocation{options: make(map[string]string)}}
 	command := &grammar
 	chain := []*commandSpec{command}
 	for i := 0; i < len(args); i++ {
 		token := args[i]
+		if command.name == "__pty-serve" && len(scan.operands) == len(command.operands)-1 && ptyProgramStarts(chain, token) {
+			scan.addOperands(chain, args[i:]...)
+			break
+		}
 		switch {
 		case token == "--":
 			if command.name == "focus" && len(scan.operands) == 0 && i+1 < len(args) {
@@ -227,7 +248,7 @@ func scanArguments(args []string) (argumentScan, *commandSpec) {
 				scan.unknownArgument(chain, token, clapValue, nil)
 			}
 			scan.addOperands(chain, token)
-			if command.trailing && command.name != "help" {
+			if command.trailing && command.name != "help" && command.name != "__pty-serve" {
 				scan.addOperands(chain, args[i+1:]...)
 				i = len(args)
 			}
