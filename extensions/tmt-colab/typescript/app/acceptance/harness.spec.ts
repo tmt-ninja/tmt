@@ -590,6 +590,7 @@ test('harness: teardown waits for the recipient and its tmt run pane before stop
 
 // A slow pane remains a failure even though the rest of cleanup still runs.
 test('harness: an unfinished recipient pane is reported without relaxing the leak guard', async () => {
+  const { alive } = await import('./harness/process.js');
   await expect(
     withWorld(async (world) => {
       world.tmux(['set-option', '-g', 'default-shell', '/bin/bash']);
@@ -597,10 +598,19 @@ test('harness: an unfinished recipient pane is reported without relaxing the lea
         driver: 'claude',
         stopGated: true,
       });
-      const leaks = await world.dispose();
-      expect(leaks).toContain(
-        `agent pane ${recipient.pane}: Timed out: agent pane ${recipient.pane} completion`,
+      const wrapperPid = Number(
+        world.tmux(['display-message', '-p', '-t', recipient.pane, '#{pane_pid}']).trim(),
       );
+      const providerPid = Number(recipient.rows().find((row) => row.event === 'ready')?.pid);
+      expect(wrapperPid).toBeGreaterThan(0);
+      expect(providerPid).toBeGreaterThan(0);
+      const leaks = await world.dispose();
+      // The pane's hangup ends the wrapper and the provider before anything is scanned (#7213).
+      expect(leaks).toEqual([
+        `agent pane ${recipient.pane}: Timed out: agent pane ${recipient.pane} completion`,
+      ]);
+      expect(alive(providerPid)).toBe(false);
+      expect(alive(wrapperPid)).toBe(false);
       expect(fs.existsSync(world.root)).toBe(false);
     }),
   ).rejects.toThrow(/agent pane %\d+: Timed out: agent pane %\d+ completion/);
