@@ -450,7 +450,7 @@ test('Tidy opens the To-dos tab, and only its trusted Send sends the fixed Chat 
   });
 });
 
-test('verified Chat and annotation citations follow a block through delete and restore', async () => {
+test('human and agent Chat and annotation citations follow a block through delete and restore', async () => {
   await withWorld(async (world) => {
     const door = await startDoor(world, await freePort());
     const agent = await world.startAgent('citation-agent', { gated: true });
@@ -475,14 +475,17 @@ colab://block/${created.pageId}/${unknown}
 
 ${foreign}`;
     const page = await openPage(door, browser, created);
-    const chip = page.locator(`[data-block-reference="${target}"]`);
+    const cited = `[data-block-reference="${target}"]`;
+    const part = (panel: ReturnType<typeof page.locator>, role: 'agent' | 'user') =>
+      panel.locator(`[data-turn-role="${role}"] ${cited}`);
     const release = async (index: number, panel: ReturnType<typeof page.locator>) => {
       await until(() => agent.received().length === index + 1, 'citation request received');
       const file = path.join(agent.gate, `${agent.received()[index].requestId}.release`);
       fs.writeFileSync(`${file}.pending`, body);
       fs.renameSync(`${file}.pending`, file);
-      const shown = panel.locator(`[data-block-reference="${target}"]`);
-      await expect(shown).toHaveText('↳ Jump to Release criteria');
+      const shown = part(panel, 'agent');
+      await expect(shown).toHaveText('Release criteria');
+      await expect(shown).toHaveAccessibleName('Jump to Release criteria');
       await expect(shown).toHaveAttribute('data-state', 'live');
       await expect(panel.locator(`[data-block-reference="${unknown}"]`)).toHaveAttribute(
         'data-state',
@@ -491,14 +494,34 @@ ${foreign}`;
       await expect(panel.getByTestId('ask-reply')).toContainText(foreign);
     };
 
-    await sendChat(page, await composeChat(page, agent, 'Where should I look?'));
-    await release(0, page.getByTestId('chat-panel'));
+    const chat = page.getByTestId('chat-panel');
+    const chatMessage = `Where should I look?\n\n${reference}`;
+    const sent = await composeChat(page, agent, chatMessage);
+    await sendChat(page, sent);
+    await release(0, chat);
+    expect(sent.delivered()).toContain(reference);
+    const human = part(chat, 'user');
+    const agentChip = part(chat, 'agent');
+    await expect(human).toHaveText('Release criteria');
+    await expect(human).toHaveAccessibleName('Jump to Release criteria');
+    await expect(human).toHaveAttribute('data-state', 'live');
+    await human.focus();
+    await page.keyboard.press('Enter');
+    const heading = page.locator(`[data-block-id="${target}"]`);
+    await expect(heading).toHaveAttribute('data-arrived', '');
+    await expect(heading).toBeInViewport();
     cli(['block', 'delete', created.pageId, target]);
-    await expect(chip).toHaveAttribute('data-state', 'deleted');
-    await expect(chip).toHaveText('Deleted block');
+    for (const chip of [human, agentChip]) {
+      await expect(chip).toHaveAttribute('data-state', 'deleted');
+      await expect(chip).toHaveText('Deleted block');
+      await expect(chip).toBeDisabled();
+    }
     cli(['block', 'restore', created.pageId, target]);
-    await expect(chip).toHaveAttribute('data-state', 'live');
-    await expect(chip).toHaveText('↳ Jump to Release criteria');
+    for (const chip of [human, agentChip]) {
+      await expect(chip).toHaveAttribute('data-state', 'live');
+      await expect(chip).toHaveText('Release criteria');
+      await expect(chip).toHaveAccessibleName('Jump to Release criteria');
+    }
     await page
       .locator('.tmt-side-panel')
       .getByRole('button', { name: 'Close (Esc)', exact: true })
@@ -509,11 +532,13 @@ ${foreign}`;
     await paragraph.getByRole('button', { name: 'Comment on block', exact: true }).click();
     const popover = page.getByRole('dialog', { name: 'Annotate selection' });
     const input = await annotationInput(popover, agent.name);
-    await input.fill(`@${agent.name} Which block has the criteria?`);
+    await input.fill(`@${agent.name} Which block has the criteria?\n\n${reference}`);
     await popover
       .getByRole('button', { name: /^(?:Send(?: · to .+)?|Comment)$/, exact: true })
       .click();
     await release(1, popover);
+    await expect(part(popover, 'user')).toHaveText('Release criteria');
+    await expect(part(popover, 'user')).toHaveAccessibleName('Jump to Release criteria');
     const replies = () => agent.rows().filter((entry) => entry.event === 'replied');
     await until(() => replies().length === 2, 'both signed replies recorded');
     expect(replies().map((entry) => entry.body)).toEqual([body, body]);

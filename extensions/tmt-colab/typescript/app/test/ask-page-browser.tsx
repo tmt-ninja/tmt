@@ -1623,6 +1623,18 @@ export function agentResolves() {
 export function seenProof() {
   return seenOpens;
 }
+export function blockCitationHref(blockId: string): string {
+  if (!appRouter) throw new Error('Fixture page not mounted');
+  const route = appRouter.buildLocation({
+    to: '/pages/$pageId',
+    params: { pageId: id(1) },
+    search: { anchor: `block-${blockId}` },
+  });
+  return new URL(
+    appRouter.history.createHref(route.publicHref),
+    new URL(location.pathname, location.origin),
+  ).href;
+}
 export function proof() {
   return { sends: dispatched.flatMap((remote) => remote.sends), actions };
 }

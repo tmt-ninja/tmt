@@ -251,7 +251,8 @@ test('a Chat reply cites blocks as chips under its bubble, and only a live one j
   await chatAction(page).click();
   const bubble = chatRegion(page).locator('.tmt-chat-bubble[data-side="agent"]').first();
   const chips = bubble.locator('.tmt-chat-bubble-references > button');
-  await expect(chips).toHaveText(['↳ Jump to Overview', 'Deleted block']);
+  await expect(chips).toHaveText(['Overview', 'Deleted block']);
+  await expect(chips.first()).toHaveAccessibleName('Jump to Overview');
   // A citation inside a sentence reads as its block's name there, never a gap (#7026).
   await expect(bubble.getByTestId('ask-reply')).toHaveText('See Overview and Deleted block.');
   // A block the page no longer has is named, inert.

@@ -4833,10 +4833,15 @@ resolution and the same live non-row check as `page open --block`. It performs
 no write, network lookup or browser handoff. The token is host-independent and grants
 no authority. HTML pages, deleted blocks, table rows and unknown IDs cannot be minted.
 
-The reply's signed text and CLI read output retain the token unchanged. In Chat and
-annotation history, the trusted parent projects up to 16 distinct canonical same-page
-tokens in the reply's Markdown text into `{blockId,label,state}`. Code and formatted
-links retain literal text, as do cross-page, malformed and over-budget tokens. The
+The block menu copies a single HTTP(S) deep link for a visible structured block.
+Opening that link uses ordinary page admission and the existing block anchor to scroll
+to and briefly highlight its live target. A Chat or comment draft can represent either
+the bare token or the same-page deep link as a block chip while retaining plain text
+for send, drafts and CLI read output. In Chat and annotation history, the trusted parent
+projects up to 16 distinct canonical same-page references in human or agent Markdown
+text into `{blockId,label,state}`. Code and formatted links retain literal text, as
+do cross-page, malformed and over-budget references. HTML pages and table rows do not
+participate. The
 current visible structured projection supplies the heading text, the first 40
 characters of other block text, or the block type. Never use a title supplied by a
 reply. An absent block resolves to a muted, inert Deleted block chip and becomes live

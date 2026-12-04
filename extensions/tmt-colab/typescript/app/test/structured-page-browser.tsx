@@ -619,6 +619,7 @@ export function mount(
     follows?: boolean;
     /** Hold the mockup design system until the fixture releases it. */
     slowMockup?: boolean;
+    copyBlockLink?: boolean;
   } = {},
 ) {
   document.getElementById('root')?.setAttribute('hidden', '');
@@ -1196,6 +1197,7 @@ export function mount(
       toast,
       undo,
       blockMenu,
+      canCopyBlockLink,
       act,
       move,
       openBlockMenu,
@@ -1223,6 +1225,12 @@ export function mount(
       undefined,
       held,
       blocked,
+      false,
+      options.copyBlockLink
+        ? (id) => {
+            void navigator.clipboard.writeText(`https://colab.example/p/page#anchor=block-${id}`);
+          }
+        : undefined,
     );
     return (
       <section ref={subscribe}>
@@ -1286,6 +1294,7 @@ export function mount(
           onFilesRefused={refuseFiles}
           onUndo={undo}
           blockMenu={blockMenu}
+          canCopyBlockLink={canCopyBlockLink}
           onAction={act}
           onHoverAction={hoverBlockMenu}
           onCloseBlockMenu={closeBlockMenu}

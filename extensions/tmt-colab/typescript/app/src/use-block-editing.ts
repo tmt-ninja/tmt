@@ -146,6 +146,7 @@ export type BlockMenuAction =
   | (typeof BLOCK_MENU_ACTIONS)[number]
   | (typeof HEADING_MENU_ACTIONS)[number]
   | 'edit-question'
+  | 'copy-link'
   | 'comment'
   | 'turn-into'
   | 'turn-back'
@@ -159,6 +160,7 @@ export function blockMenuActions(
   block?: { type: string; props: Record<string, unknown> },
   list?: 'turn-into',
   canComment = false,
+  canCopy = false,
 ): readonly BlockMenuAction[] {
   const retype = Boolean(block && (RETYPE_TYPES as readonly string[]).includes(block.type));
   if (list === 'turn-into' && block && retype)
@@ -175,7 +177,11 @@ export function blockMenuActions(
       : retype
         ? ['move-up', 'move-down', 'duplicate', 'turn-into', 'delete']
         : BLOCK_MENU_ACTIONS;
-  const actions: readonly BlockMenuAction[] = canComment ? ['comment', ...own] : own;
+  const actions: readonly BlockMenuAction[] = [
+    ...(canComment ? (['comment'] as const) : []),
+    ...(canCopy ? (['copy-link'] as const) : []),
+    ...own,
+  ];
   if (block?.type !== 'heading') return actions;
   const current = block.props.progress === 'off' ? 'progress-off' : 'progress-auto';
   return [...actions, ...HEADING_MENU_ACTIONS.filter((action) => action !== current)];
@@ -380,6 +386,7 @@ export function useBlockEditing(
    * batches on their way, which land or fail once it takes edits again (#6820). */
   blocked = false,
   canComment = false,
+  copyBlockLink?: (id: string) => void,
 ) {
   /** This tab's batches on their way: the page draws them at once and drops each when the page's
    * view shows it (`shownAt`: the view order of its commit), or when it was refused (#6249). A
@@ -1952,6 +1959,11 @@ export function useBlockEditing(
     [gesture],
   );
 
+  const canCopyBlockLink = useCallback(
+    (id: string) => !!copyBlockLink && pageTree.visible(id),
+    [copyBlockLink, pageTree],
+  );
+
   /** A block menu action, or its key, on `id`. */
   const act = useCallback(
     (action: BlockMenuAction, id: string) => {
@@ -1972,6 +1984,10 @@ export function useBlockEditing(
         return;
       }
       if (action === 'comment') return;
+      if (action === 'copy-link') {
+        if (canCopyBlockLink(id)) copyBlockLink?.(id);
+        return;
+      }
       if (action.startsWith('turn-')) {
         gesture(retypeBlock(tree, id, action.slice('turn-'.length) as TurnInto));
         setSelection(selectBlock(id));
@@ -1999,7 +2015,7 @@ export function useBlockEditing(
       const copy = ops[0]?.op === 'insert' ? ops[0].id : undefined;
       if (copy) setSelection(selectBlock(copy));
     },
-    [deleteIds, gesture],
+    [canCopyBlockLink, copyBlockLink, deleteIds, gesture],
   );
 
   /** A drop from the handle: `id` goes to `index` among `parent`'s children. */
@@ -2090,7 +2106,12 @@ export function useBlockEditing(
           setBlockMenu({
             ...menuOn,
             active: nextBlockMenuItem(
-              blockMenuActions(treeRef.current.get(menuOn.id), menuOn.list, canComment),
+              blockMenuActions(
+                treeRef.current.get(menuOn.id),
+                menuOn.list,
+                canComment,
+                canCopyBlockLink(menuOn.id),
+              ),
               menuOn.active,
               event.key,
             ),
@@ -2203,6 +2224,7 @@ export function useBlockEditing(
       act,
       openBlockMenu,
       canComment,
+      canCopyBlockLink,
       gesture,
     ],
   );
@@ -2292,6 +2314,7 @@ export function useBlockEditing(
     selectionRequest: selection,
     pageKey,
     blockMenu,
+    canCopyBlockLink,
     act,
     move,
     openBlockMenu,

@@ -24,6 +24,7 @@ import { ConversationPresentation } from './components/conversation-presentation
 import { conversationRecordKey } from './conversation-record-key.js';
 import { threadNotificationDestination } from './reply-notification-context.js';
 import { MarkdownText } from './components/markdown-text.js';
+import { useBlockReferenceText } from './components/reply-text.js';
 import { EchoAttachments, MessageAttachments } from './message-attachments.js';
 import { ConversationTurn } from './components/conversation-turn.js';
 import { isOpenThread } from './thread-status-view.js';
@@ -99,6 +100,7 @@ export function useMessageEcho(
 }
 
 export function MessageEchoTurn({ echo, writer }: { echo: MessageEcho; writer?: string }) {
+  const echoedCitations = useBlockReferenceText(echo.body);
   const chat = useContext(ConversationPresentation) === 'chat';
   const marked = useBusyMark(!chat && !echo.failure);
   const mark = !echo.failure && !echo.recipients.length && (
@@ -114,6 +116,7 @@ export function MessageEchoTurn({ echo, writer }: { echo: MessageEcho; writer?: 
       at={echo.at}
       authorTitle={writer}
       className="comment"
+      references={echoedCitations.references}
       data-testid="comment-echo"
       data-echo={echo.failure ? 'failed' : 'pending'}
       // Reserve the verified menu's inline slot so the bubble keeps its width on admission.
@@ -186,6 +189,7 @@ export function MessageEchoTurn({ echo, writer }: { echo: MessageEcho; writer?: 
       <MarkdownText
         className="comment-body"
         value={echo.body}
+        tree={echoedCitations.tree}
         names={echo.recipients.map((recipient) => recipient.agentName)}
       />
       <EchoAttachments attachments={echo.attachments} local={echo.local} />
@@ -283,9 +287,13 @@ export function DiscussionComment({
   );
   const menuAction =
     chat && messageMenu ? <span className="chat-turn-menu">{messageMenu}</span> : messageMenu;
+  const citations = useBlockReferenceText(
+    comment.deleted || editing || answerText !== undefined ? '' : comment.body,
+  );
   return (
     <ConversationTurn
       role="user"
+      references={citations.references}
       author={
         answerText !== undefined
           ? 'Your answer'
@@ -381,6 +389,7 @@ export function DiscussionComment({
                   <MarkdownText
                     className="comment-body"
                     value={comment.body}
+                    tree={citations.tree}
                     names={mentionedNames}
                   />
                   {attachments && (

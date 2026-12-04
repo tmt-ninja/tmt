@@ -9,16 +9,21 @@ export interface ReplyBlockReference {
   state: 'live' | 'deleted';
 }
 
-interface ReplyBlockScope {
+export interface ReplyBlockScope {
   pageId: string;
   blocks: ReadonlyMap<string, BlockRecord>;
+  rowIds?: ReadonlySet<string>;
+  hrefForBlock?(id: string): string;
 }
 
 /** Supplied by the trusted page parent from the current verified, visible block projection. */
 export const ReplyBlockReferenceContext = createContext<ReplyBlockScope | undefined>(undefined);
 
 const MAX_REFERENCES = 16;
-const TOKEN = /(?<!\S)colab:\/\/block\/([a-f0-9-]{36})\/([a-f0-9-]{36})(?=$|\s|[.,;!?](?=$|\s))/gu;
+const REFERENCE =
+  /(?<!\S)(?:colab:\/\/block\/[a-f0-9-]{36}\/[a-f0-9-]{36}|https?:\/\/[^\s<>]+?)(?=$|\s|[.,;!?](?=$|\s))/gu;
+const TOKEN = /^colab:\/\/block\/([a-f0-9-]{36})\/([a-f0-9-]{36})$/u;
+const URL_BLOCK = /(?:[#?&]anchor=)block-([a-f0-9-]{36})$/u;
 
 /** A block's short name: a heading's text, else its first 40 characters, else its type. */
 export function blockLabel(block: BlockRecord): string {
@@ -29,24 +34,37 @@ export function blockLabel(block: BlockRecord): string {
   return characters.length > 40 ? `${characters.slice(0, 40).join('')}…` : line;
 }
 
+/** Resolve either citation spelling against the admitted page, without opening the URL. */
+export function blockReference(
+  value: string,
+  scope: ReplyBlockScope,
+): ReplyBlockReference | undefined {
+  const token = TOKEN.exec(value);
+  const blockId = token?.[2] ?? URL_BLOCK.exec(value)?.[1];
+  if (!blockId || !validMarkValue('block', `${scope.pageId}/${blockId}`)) return;
+  if (token ? token[1] !== scope.pageId : value !== scope.hrefForBlock?.(blockId)) return;
+  const block = scope.blocks.get(blockId);
+  if (scope.rowIds?.has(blockId) || block?.type === 'row') return;
+  return block && !block.deleted
+    ? { blockId, label: blockLabel(block), state: 'live' }
+    : { blockId, label: 'Deleted block', state: 'deleted' };
+}
+
+export function blockReferenceRanges(value: string, scope: ReplyBlockScope) {
+  const references = new Set<string>();
+  return [...value.matchAll(REFERENCE)].flatMap((match) => {
+    const reference = blockReference(match[0], scope);
+    if (!reference || (!references.has(reference.blockId) && references.size === MAX_REFERENCES))
+      return [];
+    references.add(reference.blockId);
+    return [{ reference, start: match.index, end: match.index + match[0].length }];
+  });
+}
+
 /** Project the Markdown body for display, leaving the admitted reply string untouched. Code
  * and formatted links keep their literal text. Only this page's token can supply a chip. */
 export function projectReplyBlockReferences(tree: readonly Block[], scope: ReplyBlockScope) {
   const references = new Map<string, ReplyBlockReference>();
-  // The label an admitted token reads as, or undefined to leave the token as text.
-  const admit = (pageId: string, blockId: string): string | undefined => {
-    if (pageId !== scope.pageId || !validMarkValue('block', `${pageId}/${blockId}`))
-      return undefined;
-    const known = references.get(blockId);
-    if (known) return known.label;
-    if (references.size === MAX_REFERENCES) return undefined;
-    const block = scope.blocks.get(blockId);
-    const reference: ReplyBlockReference = block
-      ? { blockId, label: blockLabel(block), state: 'live' }
-      : { blockId, label: 'Deleted block', state: 'deleted' };
-    references.set(blockId, reference);
-    return reference.label;
-  };
   const inline = (nodes: readonly Inline[]): Inline[] =>
     nodes.flatMap((node): Inline[] => {
       if (node.kind === 'strong' || node.kind === 'emphasis') {
@@ -57,13 +75,13 @@ export function projectReplyBlockReferences(tree: readonly Block[], scope: Reply
       let bare = '';
       let labelled = '';
       let last = 0;
-      for (const match of node.value.matchAll(TOKEN)) {
-        const label = admit(match[1], match[2]);
-        if (label === undefined) continue;
-        const before = node.value.slice(last, match.index);
+      for (const { reference, start, end } of blockReferenceRanges(node.value, scope)) {
+        if (!references.has(reference.blockId) && references.size === MAX_REFERENCES) continue;
+        references.set(reference.blockId, reference);
+        const before = node.value.slice(last, start);
         bare += before;
-        labelled += before + label;
-        last = match.index + match[0].length;
+        labelled += before + reference.label;
+        last = end;
       }
       if (!last) return [node];
       const rest = node.value.slice(last);
@@ -102,6 +120,10 @@ export function revealReplyBlock(scope: ReplyBlockScope, blockId: string) {
   );
   if (!node || !node.getClientRects().length) return;
   node.scrollIntoView({ block: 'center', behavior: 'instant' });
+  markBlockArrival(node);
+}
+
+export function markBlockArrival(node: HTMLElement) {
   node.setAttribute('data-arrived', '');
   window.setTimeout(() => node.removeAttribute('data-arrived'), ARRIVAL_MS);
 }

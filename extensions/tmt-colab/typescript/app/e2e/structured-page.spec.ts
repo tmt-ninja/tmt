@@ -497,6 +497,42 @@ test('typing in a block draws it pixel for pixel as at rest, in valid markup', a
   expect(errors.filter((error) => error.includes('cannot be a descendant'))).toEqual([]);
 });
 
+test('Copy link to block copies one canonical URL by pointer and keyboard', async ({ page }) => {
+  await page.goto('/');
+  await page.evaluate(async () => {
+    const clipboard: string[] = [];
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: {
+        writeText: async (value: string) => void clipboard.push(value),
+        readText: async () => clipboard.join('\n'),
+      },
+    });
+    const path = '/test/structured-page-browser.tsx';
+    (await import(path)).mount('plan', { copyBlockLink: true });
+  });
+  const block = page.locator('[data-block-id="p"]');
+  const menu = page.getByRole('menu', { name: 'Block actions', exact: true });
+  const copy = menu.getByRole('menuitem', { name: 'Copy link to block', exact: true });
+  const href = 'https://colab.example/p/page#anchor=block-p';
+  const clipboard = () => page.evaluate(() => navigator.clipboard.readText());
+  await block.hover();
+  await block.getByRole('button', { name: 'Block actions', exact: true }).click();
+  await expect(copy).toHaveCount(1);
+  await copy.click();
+  await expect.poll(clipboard).toBe(href);
+  await expect(menu).toHaveCount(0);
+  await block.focus();
+  await page.keyboard.press('Shift+F10');
+  await expect(copy).toBeVisible();
+  await page.keyboard.press('Home');
+  await expect(menu).toHaveAttribute('aria-activedescendant', 'block-action-copy-link');
+  await page.keyboard.press('Enter');
+  await expect.poll(clipboard).toBe(`${href}\n${href}`);
+  await expect(menu).toHaveCount(0);
+  expect(await page.evaluate(() => window.sent)).toEqual([]);
+});
+
 test('the handle opens the block menu, moves and duplicates, and its grip drags a block', async ({
   page,
 }) => {

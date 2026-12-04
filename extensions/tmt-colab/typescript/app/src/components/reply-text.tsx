@@ -1,14 +1,61 @@
+import { CornerDownRight } from 'lucide-react';
 import { useContext, useMemo, type ReactNode } from 'react';
 import { MAX_SOURCE, parseMarkdown } from '../markdown.js';
 import {
   projectReplyBlockReferences,
   ReplyBlockReferenceContext,
   revealReplyBlock,
+  type ReplyBlockReference,
+  type ReplyBlockScope,
 } from '../reply-block-references.js';
 import { MarkdownText } from './markdown-text.js';
 
-/** The same verified agent reply projection feeds Chat and annotation histories. The turn places
- * the body and the cited blocks: Chat's bubble has its own row for the chips (#7026). */
+/** The admitted parent supplies the current label and decides if the cited block can be jumped to. */
+export function BlockReferenceChip({
+  reference,
+  scope,
+}: {
+  reference: ReplyBlockReference;
+  scope: ReplyBlockScope;
+}) {
+  const { blockId, label, state } = reference;
+  return (
+    <button
+      type="button"
+      className="reply-block-reference"
+      data-block-reference={blockId}
+      data-state={state}
+      disabled={state === 'deleted'}
+      aria-label={state === 'live' ? `Jump to ${label}` : undefined}
+      onClick={(event) => {
+        if (event.isTrusted && state === 'live') revealReplyBlock(scope, blockId);
+      }}
+    >
+      {state === 'live' && <CornerDownRight aria-hidden="true" />}
+      <span>{label}</span>
+    </button>
+  );
+}
+
+export function useBlockReferenceText(value: string) {
+  const scope = useContext(ReplyBlockReferenceContext);
+  const projected = useMemo(
+    () =>
+      scope && value.length <= MAX_SOURCE && /colab:\/\/block\/|https?:\/\//u.test(value)
+        ? projectReplyBlockReferences(parseMarkdown(value, location.origin), scope)
+        : undefined,
+    [value, scope],
+  );
+  const references =
+    scope && projected?.references.length
+      ? projected.references.map((reference) => (
+          <BlockReferenceChip key={reference.blockId} reference={reference} scope={scope} />
+        ))
+      : undefined;
+  return { tree: projected?.body, references };
+}
+
+/** The agent and human turns share citation projection. The body keeps the reply-specific byline. */
 export function ReplyText({
   value,
   name,
@@ -18,51 +65,15 @@ export function ReplyText({
   name: string;
   children(reply: { body: ReactNode; references?: ReactNode }): ReactNode;
 }) {
-  const scope = useContext(ReplyBlockReferenceContext);
-  const projected = useMemo(() => {
-    if (!scope || value.length > MAX_SOURCE || !value.includes('colab://block/')) return undefined;
-    return projectReplyBlockReferences(parseMarkdown(value, location.origin), scope);
-  }, [value, scope]);
+  const { tree, references } = useBlockReferenceText(value);
   const body = (
     <MarkdownText
       value={value}
-      tree={projected?.body}
+      tree={tree}
       names={[name]}
       data-testid="ask-reply"
       data-empty={value === ''}
     />
   );
-  const references =
-    scope && projected && projected.references.length > 0
-      ? projected.references.map(({ blockId, label, state }) =>
-          state === 'live' ? (
-            <button
-              type="button"
-              className="reply-block-reference"
-              data-block-reference={blockId}
-              data-state={state}
-              key={blockId}
-              onClick={(event) => {
-                // The page may have changed since the reply drew: only a block that is still
-                // there now scrolls into view and flashes.
-                if (event.isTrusted) revealReplyBlock(scope, blockId);
-              }}
-            >
-              {`↳ Jump to ${label}`}
-            </button>
-          ) : (
-            <button
-              type="button"
-              className="reply-block-reference"
-              data-block-reference={blockId}
-              data-state={state}
-              key={blockId}
-              disabled
-            >
-              {label}
-            </button>
-          ),
-        )
-      : undefined;
   return children({ body, references });
 }
