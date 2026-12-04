@@ -4889,88 +4889,88 @@ both runtimes after receiving sync was added.
     identity-context(e2e) 1, identity-retention(e2e) 1, identity-status(e2e)
     1, recent-responses(e2e) 1, remote-recovery(e2e) 1,
     response-integrity(e2e) 1, skill-reminder(e2e) 1.
+  - go-2 area triage, case by case (bindings, hosts, tmux
+    adapter, callers, sessions, run harness; go-2, 2026-12-05, read-only).
+    Matching the go.yml typescript-parity allowlist against the it()/test()
+    titles of the area's 25 files leaves 96 cases (the audit's 111 counted
+    before later allowlist additions). Lines are each case's it() title line. Each case was read for what it drives
+    and which seams it needs; a candidate still has to pass an allowlist trial
+    run on both runtimes before it is listed.
+    - Covered by a Go-native pair (1): binding:383 (malformed guarded
+      selectors refused in the parser) is
+      `TestGuardedAddValidatesSelectorsBeforeAdmission`.
+    - Blocked (12):
+      - tmux-adapter:28, :73, :105, :182, :271, :359 and
+        transport-adapter:132 run the Docker-built native adapter probe
+        (TMT_TEST_TMUX_PROBE) as TMT_TEST_CLI: they test the Rust tmux adapter
+        crate, not the CLI. Go's counterpart is `internal/adapters/tmux`'s own
+        tests; never allowlistable.
+      - run-harness:935 and :1112 gate SQLite's close checkpoint lock with an
+        LD_PRELOAD fcntl interposer (fixtures/sqlite-close-gate.c); Go is
+        CGO-free and calls fcntl directly, so the gate never holds. These
+        need a Go-native pair with its own seam.
+      - binding-reconciliation:409 asserts native abandon_creation (the
+        refused bind's created identity retired, the name reusable), which is
+        NOT PORTED (GO1-03); :143 too (see the trial below).
+      - performance-baseline:270 and large-session:113 assert native timing
+        and tmux fan-out budgets. Listing them needs a decision on whether
+        Go must match native call counts.
+    - Harness self-tests, binary-neutral (6): smoke:143,
+      multi-server:81, publication-race:390, binding-reconciliation:123,
+      tmux-trace:7 and tmux-trace:58 exercise the E2E fixture (cleanup after a
+      throw, barrier failure, foreign-socket refusal). They are cheap to list
+      and give no Go signal.
+    - Allowlist candidates, Go has the behavior (47): binding:76, :105,
+      :287, :366, :401; smoke:13, :76, :100, :125; caller-context:180, :268,
+      :325, :370; caller-pane-budget:76, :91; caller-isolation:8 (it borrows the
+      native runtime-caller example only as a process shape);
+      multi-server:91, :320, :349, :430; binding-reconciliation:143, :173,
+      :229, :269, :546, :566; publication-race:164, :286, :350 (barriers sit in
+      the tmux wrapper, binary-neutral); capture-limits:7, :25, :46;
+      session-routing:254, :301, :364, :412; transport-safety:62, :122, :225,
+      :263; preamble-lifecycle:108, :258; grouped-session:302, :339;
+      nested-host-hooks:101, :119; direct-session:146.
+    - Allowlist candidates that need a check first (30): pane-badge (15:
+      Go has the tmux badge, the settings and the border hint, but the
+      user-override and owner-option protocol is not paired), run-harness:144,
+      :300, :416, :620, :658, :841, :1201 (job control, wrapper resume and
+      preset; :658's collision message is paired by
+      `TestRunCommandSelectionMatchesNative`, not its launch), hand-resume
+      (5 describe.each blocks over tmux and pty hosts and Claude and Codex),
+      runtime-caller:41, :122 and driver-switch:16.
+    Trial (go-2/ts-allow-binding, typescript-parity run 47424134459): 37 of
+    the 53 passed on Go, native clean. Of the 16 Go failures:
+    - Ported and green on the rerun (run 47432837783): smoke:13 (bare
+      --version), transport-safety:62 (native set-buffer staging and literal
+      fallback), publication-race:350 (native marker-clear wording). With the
+      first run's 37, 40 cases stay in the allowlist.
+    - Reclassified blocked: binding-reconciliation:143. Native creates the
+      named identity before observe_for_binding refuses (Unverified), so an
+      offline temporary Bob remains; Go refuses before creating. This is the
+      same create-before-observe order as the abandon_creation item above.
+    - Removed from the allowlist after the rerun, still failing on Go; each
+      is a port item, not a skip (failure, then tentative cause):
+      - binding-reconciliation:229: `ls` makes 2 list-panes calls, native 1;
+        Go's listPaneDetails reads all panes again, native takes details from
+        its one scoped query.
+      - caller-context:268 and :325: the error object still differs from
+        native's exact PANE_NOT_FOUND or IDENTITY_REQUIRED shape for a stale,
+        aliased, foreign or outside caller (storage is no longer created).
+      - transport-safety:122 and :263: the uncertain paste or submit error
+        object differs from native's (`{code: 1, json: {error}}` shape).
+      - direct-session:146: times out waiting for the output-first provider
+        exit; Go does not flush the user result before its optional probe.
+      - grouped-session:302 and :339: no caller row; grouped-session and
+        linked-window caller evidence is not deduplicated like native.
+      - nested-host-hooks:101 (the hook prints no JSON for tmux inside an
+        external pane) and :119 (an unanswering external driver is not
+        refused).
+      - preamble-lifecycle:258: the mock agent never sees the expected
+        request; causal preambles for named and bound targets differ.
+      - session-routing:301: TIMEOUT recovering a fresh plain runtime after
+        an ended shell.
   Native `api_command.rs::call` fences an open session even on invalid envelopes, and `api.rs::Session::run` fences immediately after opening storage. `TestOpenAPISessionFencesObservedSchemaAdvance` pins stale precedence for malformed, unsupported-version and invalid model input. `TestAPISessionStopsOnMalformedFrameAfterSchemaAdvance` pairs Go and native through framed stdio on private databases, requiring one stale response and session closure before the pipelined frame.
   **Handoff — API v1:** Stdio, typed operations, schema fencing and lifecycle delivery are wired. Continue the operation-specific admission and response audit against native Rust.
-- [ ] TypeScript parity audit, go-2 area triage (bindings, hosts, tmux
-  adapter, callers, sessions, run harness; go-2, 2026-12-05, read-only).
-  Matching the go.yml typescript-parity allowlist against the it()/test()
-  titles of the area's 25 files leaves 96 cases (the audit's 111 counted
-  before later allowlist additions). Lines are each case's it() title line. Each case was read for what it drives
-  and which seams it needs; a candidate still has to pass an allowlist trial
-  run on both runtimes before it is listed.
-  - Covered by a Go-native pair (1): binding:383 (malformed guarded
-    selectors refused in the parser) is
-    `TestGuardedAddValidatesSelectorsBeforeAdmission`.
-  - Blocked (12):
-    - tmux-adapter:28, :73, :105, :182, :271, :359 and
-      transport-adapter:132 run the Docker-built native adapter probe
-      (TMT_TEST_TMUX_PROBE) as TMT_TEST_CLI: they test the Rust tmux adapter
-      crate, not the CLI. Go's counterpart is `internal/adapters/tmux`'s own
-      tests; never allowlistable.
-    - run-harness:935 and :1112 gate SQLite's close checkpoint lock with an
-      LD_PRELOAD fcntl interposer (fixtures/sqlite-close-gate.c); Go is
-      CGO-free and calls fcntl directly, so the gate never holds. These
-      need a Go-native pair with its own seam.
-    - binding-reconciliation:409 asserts native abandon_creation (the
-      refused bind's created identity retired, the name reusable), which is
-      NOT PORTED (GO1-03); :143 too (see the trial below).
-    - performance-baseline:270 and large-session:113 assert native timing
-      and tmux fan-out budgets. Listing them needs a decision on whether
-      Go must match native call counts.
-  - Harness self-tests, binary-neutral (6): smoke:143,
-    multi-server:81, publication-race:390, binding-reconciliation:123,
-    tmux-trace:7 and tmux-trace:58 exercise the E2E fixture (cleanup after a
-    throw, barrier failure, foreign-socket refusal). They are cheap to list
-    and give no Go signal.
-  - Allowlist candidates, Go has the behavior (47): binding:76, :105,
-    :287, :366, :401; smoke:13, :76, :100, :125; caller-context:180, :268,
-    :325, :370; caller-pane-budget:76, :91; caller-isolation:8 (it borrows the
-    native runtime-caller example only as a process shape);
-    multi-server:91, :320, :349, :430; binding-reconciliation:143, :173,
-    :229, :269, :546, :566; publication-race:164, :286, :350 (barriers sit in
-    the tmux wrapper, binary-neutral); capture-limits:7, :25, :46;
-    session-routing:254, :301, :364, :412; transport-safety:62, :122, :225,
-    :263; preamble-lifecycle:108, :258; grouped-session:302, :339;
-    nested-host-hooks:101, :119; direct-session:146.
-  - Allowlist candidates that need a check first (30): pane-badge (15:
-    Go has the tmux badge, the settings and the border hint, but the
-    user-override and owner-option protocol is not paired), run-harness:144,
-    :300, :416, :620, :658, :841, :1201 (job control, wrapper resume and
-    preset; :658's collision message is paired by
-    `TestRunCommandSelectionMatchesNative`, not its launch), hand-resume
-    (5 describe.each blocks over tmux and pty hosts and Claude and Codex),
-    runtime-caller:41, :122 and driver-switch:16.
-  Trial (go-2/ts-allow-binding, typescript-parity run 47424134459): 37 of
-  the 53 passed on Go, native clean. Of the 16 Go failures:
-  - Ported and green on the rerun (run 47432837783): smoke:13 (bare
-    --version), transport-safety:62 (native set-buffer staging and literal
-    fallback), publication-race:350 (native marker-clear wording). With the
-    first run's 37, 40 cases stay in the allowlist.
-  - Reclassified blocked: binding-reconciliation:143. Native creates the
-    named identity before observe_for_binding refuses (Unverified), so an
-    offline temporary Bob remains; Go refuses before creating. This is the
-    same create-before-observe order as the abandon_creation item above.
-  - Removed from the allowlist after the rerun, still failing on Go; each
-    is a port item, not a skip (failure, then tentative cause):
-    - binding-reconciliation:229: `ls` makes 2 list-panes calls, native 1;
-      Go's listPaneDetails reads all panes again, native takes details from
-      its one scoped query.
-    - caller-context:268 and :325: the error object still differs from
-      native's exact PANE_NOT_FOUND or IDENTITY_REQUIRED shape for a stale,
-      aliased, foreign or outside caller (storage is no longer created).
-    - transport-safety:122 and :263: the uncertain paste or submit error
-      object differs from native's (`{code: 1, json: {error}}` shape).
-    - direct-session:146: times out waiting for the output-first provider
-      exit; Go does not flush the user result before its optional probe.
-    - grouped-session:302 and :339: no caller row; grouped-session and
-      linked-window caller evidence is not deduplicated like native.
-    - nested-host-hooks:101 (the hook prints no JSON for tmux inside an
-      external pane) and :119 (an unanswering external driver is not
-      refused).
-    - preamble-lifecycle:258: the mock agent never sees the expected
-      request; causal preambles for named and bound targets differ.
-    - session-routing:301: TIMEOUT recovering a fresh plain runtime after
-      an ended shell.
 - [x] Port `consumption.limits` and `consumption.changes`.
   Storage-free `consumption.limits` mirrors `claude/allowance.rs::accounts` and `api/consumption.rs::limits`: 8 KiB push and 1 MiB selected-cache no-follow reads, only account UUID metadata (never credentials), opaque key, cache ties and expired/known reasons. `TestConsumptionLimitsMatchesNativeWithoutOpeningStorage` pairs both sources and proves no SQLite open; the selected-file fixture covers links, oversize and no fallback.
   `consumption.changes` uses `UsageChangesReader` (native sampler stamp,
