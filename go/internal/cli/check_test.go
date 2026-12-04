@@ -64,7 +64,7 @@ func (run checkPaneLookupRunner) Run(ctx context.Context, spec ports.ProcessSpec
 	return run(ctx, spec)
 }
 
-func TestDirectCheckLookupTimeoutMatchesNativeFailure(t *testing.T) {
+func TestDirectCheckLookupLimitsMatchNativeFailure(t *testing.T) {
 	const target = "%4"
 	root := t.TempDir()
 	socket := filepath.Join(root, "private.sock")
@@ -81,6 +81,12 @@ func TestDirectCheckLookupTimeoutMatchesNativeFailure(t *testing.T) {
 		{name: "timed out", err: context.DeadlineExceeded, status: 1,
 			json:  `{"error":{"code":"RECONCILIATION_FAILED","message":"Could not execute tmux operation (ETIMEDOUT)."}}` + "\n",
 			human: "error: Could not execute tmux operation (ETIMEDOUT)\n"},
+		{name: "output limit", reply: ports.Bounded{Truncated: true}, err: process.ErrOutputLimit, status: 1,
+			json:  `{"error":{"code":"RECONCILIATION_FAILED","message":"Could not execute tmux operation (ENOBUFS)."}}` + "\n",
+			human: "error: Could not execute tmux operation (ENOBUFS)\n"},
+		{name: "output limit with unconfirmed cleanup", reply: ports.Bounded{Truncated: true},
+			err:    errors.Join(process.ErrOutputLimit, process.ErrChildCleanupUnconfirmed),
+			status: 3, json: missing, human: "error: Pane target '%4' was not found\n"},
 		{name: "completed missing pane", reply: ports.Bounded{ExitCode: 1}, status: 3, json: missing,
 			human: "error: Pane target '%4' was not found\n"},
 		{name: "cleanup not confirmed", err: errors.Join(context.DeadlineExceeded, process.ErrChildCleanupUnconfirmed),

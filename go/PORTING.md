@@ -1949,9 +1949,12 @@ remove or keep (lead final gap review).
 - [ ] `CLI-20` Ordinary named tmux `check` flushes eligible Digest work before capture. Native `check_command.rs::run` and `digest.rs::flush_idle` map to the shared checklist claim, exact settlement, quiet-result gate, and verified idle launch. An unmanaged pane with no recorded driver takes one guarded full checklist. `TestOrdinaryCheckDeliversDueChecklistOnceBeforeCapture` verifies no input or claim for capture-only, the exact retained prompt in the private peer, an intact capture result, and one delivered full checklist across two ordinary checks. It passed against native Rust and nativecompat Go.
   A direct tmux lookup deadline now reports the native exit 1 and
   `RECONCILIATION_FAILED` with `Could not execute tmux operation (ETIMEDOUT).`
-  before capture. `TestDirectCheckLookupTimeoutMatchesNativeFailure` maps
+  before capture. `TestDirectCheckLookupLimitsMatchNativeFailure` maps
   native `binding_error.rs::expired_target_lookup_preserves_the_cli_error_without_terminal_writes`
   and pins the unchanged absent, cleanup-unconfirmed and success paths.
+  The same direct lookup maps a typed output cap with confirmed cleanup
+  to native exit 1 and RECONCILIATION_FAILED with ENOBUFS
+  (tmux/mod.rs TmuxError::fmt), before capture.
   A completed lookup that names the exact selected socket and has a
   kernel-confirmed permission denial reports native exit 1
   TMUX_PERMISSION_DENIED and the sandbox advisory. The fake-runner fixture

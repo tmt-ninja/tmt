@@ -267,6 +267,9 @@ func (app application) checkDirect(ctx context.Context, target string, lines uin
 	if errors.Is(err, context.DeadlineExceeded) && !errors.Is(err, process.ErrChildCleanupUnconfirmed) {
 		return bindingFailure("RECONCILIATION_FAILED", "Could not execute tmux operation (ETIMEDOUT).", 1)
 	}
+	if errors.Is(err, process.ErrOutputLimit) && !errors.Is(err, process.ErrChildCleanupUnconfirmed) {
+		return bindingFailure("RECONCILIATION_FAILED", "Could not execute tmux operation (ENOBUFS).", 1)
+	}
 	if err != nil {
 		return &output.Failure{Code: "PANE_NOT_FOUND", Message: fmt.Sprintf("Pane target '%s' was not found.", target), Status: 3}
 	}
