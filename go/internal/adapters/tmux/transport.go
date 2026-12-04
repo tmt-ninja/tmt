@@ -62,11 +62,13 @@ func (c Client) Deliver(ctx context.Context, pane ports.PaneRef, in ports.Delive
 	}
 	if _, err := c.run(ctx, pane.Server, sendMaxBytes, nil, "paste-buffer", "-d", "-p", "-b", buffer, "-t", pane.PaneID); err != nil {
 		cleanup()
-		return ports.DeliveryUncertain, err
+		return ports.DeliveryUncertain, delivery.AtStage(delivery.StagePaste, err)
 	}
+	// Native tmux/transport.rs: a literal step fails in Literal, a key or a
+	// pause before it in Submit.
 	if len(in.Submit) > 0 && in.BeforeSubmit > 0 {
 		if err := waitForSubmit(ctx, in.BeforeSubmit); err != nil {
-			return ports.DeliveryUncertain, err
+			return ports.DeliveryUncertain, delivery.AtStage(delivery.StageSubmit, err)
 		}
 	}
 	for _, step := range in.Submit {
@@ -79,11 +81,15 @@ func (c Client) Deliver(ctx context.Context, pane ports.PaneRef, in ports.Delive
 			args = append(args, "-l", "--", tmuxArg(delivery.PaneInputText(step.Literal)))
 		}
 		if _, err := c.run(ctx, pane.Server, sendMaxBytes, nil, args...); err != nil {
-			return ports.DeliveryUncertain, err
+			stage := delivery.StageSubmit
+			if step.Literal != "" {
+				stage = delivery.StageLiteral
+			}
+			return ports.DeliveryUncertain, delivery.AtStage(stage, err)
 		}
 		if step.Pause > 0 {
 			if err := waitForSubmit(ctx, step.Pause); err != nil {
-				return ports.DeliveryUncertain, err
+				return ports.DeliveryUncertain, delivery.AtStage(delivery.StageSubmit, err)
 			}
 		}
 	}

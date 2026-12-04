@@ -186,8 +186,11 @@ func TestDirectPaneTalkRefusesReplacementBeforePaste(t *testing.T) {
 		t.Fatal(failure)
 	}
 	report, ok := app.runRequest(t.Context(), root, inv, nil).(*output.Failure)
+	// Native talk_command.rs Pane route (:556-595): DeliveryError Display in
+	// the prepare stage, and no delivery state (correlated, :181-188).
 	if !ok || calls != 1 || report.Code != "DELIVERY_PREPARATION_FAILED" ||
-		report.Request == nil || report.Request.RequestID == "" || report.Request.DeliveryState != "not_delivered" {
+		report.Message != "Message preparation failed before pane input." || report.Stage != "prepare" ||
+		report.Request == nil || report.Request.RequestID == "" || report.Request.DeliveryState != "" {
 		t.Fatalf("changed endpoint was not refused cleanly: calls=%d, report=%+v", calls, report)
 	}
 	if strings.Contains(server.Run("capture-pane", "-p", "-t", pane), prompt) {

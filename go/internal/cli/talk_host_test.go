@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -319,9 +320,17 @@ esac
 		// A refused paste sent nothing.
 		report, out = run("talk", "fx3", "refused pane talk", "--detach", "--identity", "Sender", "--json")
 		failure, _ := report["error"].(map[string]any)
-		request, _ := failure["request"].(map[string]any)
-		row += fmt.Sprintf("\nfx3: %s code=%v message=%v delivery=%v", strings.Fields(out)[0], failure["code"], failure["message"],
-			request["deliveryState"])
+		request, _ := report["request"].(map[string]any)
+		if request == nil {
+			request, _ = failure["request"].(map[string]any)
+		}
+		requestID := regexp.MustCompile(`req_[0-9a-f-]+`).FindString(out)
+		if requestID == "" {
+			requestID = "<no request id>"
+		}
+		suggestion, _ := failure["suggestion"].(string)
+		row += fmt.Sprintf("\nfx3: %s code=%v message=%v stage=%v delivery=%v suggestion=%s", strings.Fields(out)[0], failure["code"],
+			failure["message"], failure["stage"], request["deliveryState"], strings.NewReplacer(requestID, "<id>", "'"+filepath.Base(tc.executable)+" ", "'<tmt> ").Replace(suggestion))
 		results[tc.flavor] = row
 		t.Logf("%s\n%s", tc.flavor, results[tc.flavor])
 	}
@@ -329,7 +338,7 @@ esac
 	if got := results["go"]; !strings.HasPrefix(got, "fx1: status=sent pane="+paneID+" ") ||
 		!strings.Contains(got, " prompts=1 of 1 writes") || !strings.Contains(got, want) ||
 		!strings.Contains(got, "fx2: status=sent pane=fixture_2 inputs=[paste enter]") ||
-		!strings.Contains(got, "fx3: status=1 code=DELIVERY_PREPARATION_FAILED") {
+		!strings.Contains(got, "fx3: status=1 code=DELIVERY_PREPARATION_FAILED message=Message preparation failed before pane input. stage=prepare delivery=<nil> suggestion=Inspect with '<tmt> result <id>' and '<tmt> check fx3' before deciding whether to retry.") {
 		t.Fatalf("Go talk to an external target:\n%s", got)
 	}
 	if native, ok := results["native"]; ok && native != results["go"] {

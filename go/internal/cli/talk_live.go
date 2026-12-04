@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"errors"
+	"fmt"
 	"reflect"
 	"time"
 
@@ -17,6 +18,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/tmux"
 	"github.com/tmt-ninja/tmt/go/internal/core"
+	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/output"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
@@ -514,11 +516,17 @@ func (app application) sendTalkFrame(ctx context.Context, plan talkPlan, target 
 	if delivered == ports.DeliveryDelivered && err != nil {
 		delivered = ports.DeliveryUncertain
 	}
+	if delivered == ports.DeliveryUncertain && target.Binding == nil && !handled {
+		return delivered, paneRouteFailure(report, delivered, err)
+	}
 	if delivered != ports.DeliveryNotStarted {
 		return delivered, nil
 	}
 	if blocked := talkPasteRefusal(report, err); blocked != nil {
 		return delivered, blocked
+	}
+	if target.Binding == nil && !handled && app.live.deliver != nil {
+		return delivered, paneRouteFailure(report, delivered, err)
 	}
 	failure := report.observerFailure("DELIVERY_PREPARATION_FAILED", "No message was delivered live.", 1)
 	if errors.Is(err, errCodexChannelDelivery) {
@@ -530,6 +538,31 @@ func (app application) sendTalkFrame(ctx context.Context, plan talkPlan, target 
 	}
 	failure.Request.DeliveryState = "not_delivered"
 	return delivered, failure
+}
+
+// paneRouteFailure is native talk_command.rs's failure for a Pane route
+// (:556-595, Host::send): DeliveryError Display (host/delivery.rs:87-103)
+// with its stage and the non-inbox inspection suggestion (:138-146), and no
+// delivery state. Every host's Pane route uses it; the Inbox route keeps its
+// own texts.
+func paneRouteFailure(report *talkReport, outcome ports.DeliveryOutcome, err error) *output.Failure {
+	stage := delivery.FailedStage(err)
+	code, message := "DELIVERY_PREPARATION_FAILED", "Message preparation failed before pane input."
+	if outcome == ports.DeliveryUncertain {
+		if stage == delivery.StagePrepare {
+			stage = delivery.StagePaste // An uncertain input began its paste.
+		}
+		code, message = "DELIVERY_UNCERTAIN", "Message delivery is uncertain during "+stage+"."
+	}
+	if errors.Is(err, process.ErrChildCleanupUnconfirmed) {
+		message += " Subprocess cleanup also failed."
+	}
+	failure := report.observerFailure(code, message, 1)
+	failure.Request.DeliveryState = ""
+	failure.Stage = stage
+	failure.Suggestion = fmt.Sprintf("Inspect with '%s result %s' and '%s check %s' before deciding whether to retry.",
+		flavor.Binary, report.RequestID, flavor.Binary, report.Target)
+	return failure
 }
 
 // Native talk_command.rs::nothing_pasted preserves the pane record's
@@ -667,12 +700,10 @@ func (app application) sendExternalPaneFrame(ctx context.Context, plan talkPlan,
 	if delivered == ports.DeliveryDelivered && err != nil {
 		delivered = ports.DeliveryUncertain
 	}
-	if delivered != ports.DeliveryNotStarted {
+	if delivered == ports.DeliveryDelivered {
 		return delivered, nil
 	}
-	failure := report.observerFailure("DELIVERY_PREPARATION_FAILED", "No message was delivered live.", 1)
-	failure.Request.DeliveryState = "not_delivered"
-	return delivered, failure
+	return delivered, paneRouteFailure(report, delivered, err)
 }
 
 // sendPTYPaneFrame is native's Pane route on the built-in host: raw input
@@ -692,10 +723,8 @@ func (app application) sendPTYPaneFrame(ctx context.Context, plan talkPlan, targ
 	if delivered == ports.DeliveryDelivered && err != nil {
 		delivered = ports.DeliveryUncertain
 	}
-	if delivered != ports.DeliveryNotStarted {
+	if delivered == ports.DeliveryDelivered {
 		return delivered, nil
 	}
-	failure := report.observerFailure("DELIVERY_PREPARATION_FAILED", "No message was delivered live.", 1)
-	failure.Request.DeliveryState = "not_delivered"
-	return delivered, failure
+	return delivered, paneRouteFailure(report, delivered, err)
 }

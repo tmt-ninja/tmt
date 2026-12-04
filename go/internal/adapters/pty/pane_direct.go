@@ -76,14 +76,18 @@ func DeliverPane(ctx context.Context, root home.Root, pane PaneEvidence, text st
 	}
 	if text != "" {
 		if outcome, err := paneInput(ctx, path, ptyprotocol.Control{Tag: ptyprotocol.ControlPaste, Data: []byte(text)}); err != nil {
+			if outcome == ports.DeliveryUncertain {
+				err = delivery.AtStage(delivery.StagePaste, err)
+			}
 			return outcome, err
 		}
 	}
+	// Native host/pty.rs input: the pause and Enter fail in Submit.
 	if err := delivery.WaitBeforeSubmit(ctx, beforeSubmit); err != nil {
-		return ports.DeliveryUncertain, err
+		return ports.DeliveryUncertain, delivery.AtStage(delivery.StageSubmit, err)
 	}
 	if _, err := paneInput(ctx, path, ptyprotocol.Control{Tag: ptyprotocol.ControlEnter}); err != nil {
-		return ports.DeliveryUncertain, err
+		return ports.DeliveryUncertain, delivery.AtStage(delivery.StageSubmit, err)
 	}
 	return ports.DeliveryDelivered, nil
 }

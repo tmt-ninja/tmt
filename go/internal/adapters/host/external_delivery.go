@@ -112,19 +112,20 @@ func (d *externalDriver) inputStaged(ctx context.Context, socket, paneID, text s
 				return ports.DeliveryNotStarted, err
 			}
 		}
-		return ports.DeliveryUncertain, err
+		return ports.DeliveryUncertain, delivery.AtStage(delivery.StagePaste, err)
 	}
+	// Native input_at: everything after the paste fails in Submit.
 	if err := delivery.WaitBeforeSubmit(ctx, beforeSubmit); err != nil {
-		return ports.DeliveryUncertain, err
+		return ports.DeliveryUncertain, delivery.AtStage(delivery.StageSubmit, err)
 	}
 	if beforeEnter != nil {
 		if err := beforeEnter(); err != nil {
-			return ports.DeliveryUncertain, err
+			return ports.DeliveryUncertain, delivery.AtStage(delivery.StageSubmit, err)
 		}
 	}
 	request.Text, request.Enter = "", true
 	if err := d.deliver(ctx, driverprotocol.OpInput, request); err != nil {
-		return ports.DeliveryUncertain, err
+		return ports.DeliveryUncertain, delivery.AtStage(delivery.StageSubmit, err)
 	}
 	return ports.DeliveryDelivered, nil
 }
