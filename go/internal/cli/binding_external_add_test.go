@@ -244,7 +244,7 @@ esac
 		`ls: status=0 {"target":"fx2","identity":{"id":"<uuid>","name":"Fresh"`,
 		`add other: status=5 {"error":{"code":"PANE_ALREADY_BOUND"`,
 		`add auto: status=5 {"error":{"code":"PANE_ALREADY_BOUND"`,
-		`mv: status=0 {"renamed":true,"previousName":"Fresh"`,
+		`mv: status=0 {"renamed":true,"previousName":"Fresh","identity":{"id":"<uuid>","name":"Renamed","canonicalName":"renamed","lifetime":"temporary"},"pane":{"id":"fixture_2","updated":true},"agentName":{"status":"not_linked"}}`,
 		"identities: renamed(retired=false,bound=true)",
 		`add unmarked: status=0 {"bound":true,"id":"<uuid>","name":"Renamed","pane":"fixture_2","lifetime":"temporary"`,
 		"unmarked identity kept: true",

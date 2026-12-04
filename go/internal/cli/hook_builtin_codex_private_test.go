@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"database/sql"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -13,6 +14,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/pty"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime"
+	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/invoke"
@@ -138,10 +140,21 @@ func builtinCodexHooksOutcome(t *testing.T, ctx context.Context, runtimeName, ex
 		return text
 	}
 	supervisor := 0
+	// The member as run recorded it, so teardown can still close its exact
+	// supervisor through the product close path once rm has removed the
+	// identity (rm's terminal close is advisory, native close_kept_terminal).
+	var member core.Binding
+	var removals []string
 	closeMember := func(ctx context.Context) {
-		cmd := exec.CommandContext(ctx, executable, "rm", "Worker", "--force")
+		cmd := exec.CommandContext(ctx, executable, "rm", "Worker", "--force", "--json")
 		cmd.Dir, cmd.Env = world, env
-		_, _ = clitest.CombinedOutput(cmd)
+		out, err := clitest.CombinedOutput(cmd)
+		if len(removals) < 3 {
+			removals = append(removals, fmt.Sprintf("%v %s", err, strings.TrimSpace(string(out))))
+		}
+		if member.Server.PID != 0 {
+			_ = pty.CloseRemovedMember(ctx, root, member)
+		}
 	}
 	t.Cleanup(func() {
 		cleanup, stop := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
@@ -164,7 +177,7 @@ func builtinCodexHooksOutcome(t *testing.T, ctx context.Context, runtimeName, ex
 			}
 		}
 		if !socketGone() || !gone() {
-			t.Errorf("%s: LEAK: member supervisor pid %d (socket gone %v) in %s", runtimeName, supervisor, socketGone(), root.Dir)
+			t.Errorf("%s: LEAK: member supervisor pid %d (socket gone %v) in %s; rm: %q", runtimeName, supervisor, socketGone(), root.Dir, removals)
 		}
 	})
 	cmd := exec.CommandContext(ctx, executable, "run", "--host", "pty", "--save", "--", "Worker", "codex")
@@ -172,6 +185,9 @@ func builtinCodexHooksOutcome(t *testing.T, ctx context.Context, runtimeName, ex
 	out, err := clitest.CombinedOutput(cmd)
 	t.Logf("%s run: %v %s", runtimeName, err, out)
 	query(ctx, `SELECT server_pid FROM bindings`, &supervisor)
+	var pane, socket, start string
+	query(ctx, `SELECT pane_id, socket_path, server_start_time FROM bindings`, &pane, &socket, &start)
+	member = core.Binding{PaneID: pane, Server: core.ServerEvidence{Host: "pty", Socket: socket, PID: uint64(supervisor), StartTime: start}}
 	wait := func(name string) []byte {
 		t.Helper()
 		path := filepath.Join(world, name)

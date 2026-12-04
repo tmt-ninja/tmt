@@ -1100,6 +1100,29 @@ func (b bindingCLI) rename(ctx context.Context, selector, change string) output.
 		if refreshed != host.MarkerAbsent {
 			pane = &refresh{ID: entry.binding.PaneID, Updated: refreshed == host.MarkerUpdated}
 		}
+		// Native name_bound_agent after a changed Renamed on an external host
+		// (binding_command.rs:456-500), as after an external bind.
+		endpoint, err := host.ReadExternalApprovals(b.root).OpenAdoption(ctx, process.Runner{}, entry.binding.PaneID)
+		if errors.Is(err, process.ErrChildCleanupUnconfirmed) {
+			return bindingFailure("CLEANUP_ERROR", "Could not clean up cosmetic operation resources. Effects may already have occurred.", 1)
+		}
+		if err == nil && endpoint != nil {
+			names, failure := guardedNameExternalAgent(ctx, endpoint, *entry.binding, *renamed)
+			if failure != nil {
+				return failure
+			}
+			return guardedAddSuccess{bindingReport{server: server, document: struct {
+				Renamed      bool                `json:"renamed"`
+				PreviousName core.Name           `json:"previousName"`
+				Identity     identityDocument    `json:"identity"`
+				Pane         *refresh            `json:"pane"`
+				AgentName    map[string]string   `json:"agentName,omitempty"`
+				Warnings     []map[string]string `json:"warnings,omitempty"`
+			}{changed, entry.identity.Name, identityJSON(renamed), pane, names.agentName, names.warnings},
+				render: func(w io.Writer) error {
+					return success(w, fmt.Sprintf("Renamed %s to %s", entry.identity.Name, renamed.Name))
+				}}, names.diagnostic, names.hint}
+		}
 	} else if changed && entry.binding != nil {
 		server = workspaceBindingServer(entry.binding)
 		probe := b.recordedProbe(ctx, *entry.binding)
