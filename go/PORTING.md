@@ -4913,7 +4913,7 @@ both runtimes after receiving sync was added.
       need a Go-native pair with its own seam.
     - binding-reconciliation:409 asserts native abandon_creation (the
       refused bind's created identity retired, the name reusable), which is
-      NOT PORTED (GO1-03).
+      NOT PORTED (GO1-03); :143 too (see the trial below).
     - performance-baseline:270 and large-session:113 assert native timing
       and tmux fan-out budgets. Listing them needs a decision on whether
       Go must match native call counts.
@@ -4940,9 +4940,21 @@ both runtimes after receiving sync was added.
     `TestRunCommandSelectionMatchesNative`, not its launch), hand-resume
     (5 describe.each blocks over tmux and pty hosts and Claude and Codex),
     runtime-caller:41, :122 and driver-switch:16.
-  Next for go-2: one allowlist trial of the 47 plus the 6 self-tests on a
-  dispatch, then the 30 by area (pane badge first), each failure ported
-  toward native or reclassified here.
+  Trial (go-2/ts-allow-binding, typescript-parity run 47424134459): 37 of
+  the 53 passed on Go, native clean. Of the 16 Go failures:
+  - Ported, to be confirmed by a rerun: smoke:13 (bare --version),
+    caller-context:325 and likely :268 (caller resolved before storage),
+    transport-safety:62, :122, :263 (native set-buffer staging and literal
+    fallback), publication-race:350 (native marker-clear wording).
+  - Reclassified blocked: binding-reconciliation:143. Native creates the
+    named identity before observe_for_binding refuses (Unverified), so an
+    offline temporary Bob remains; Go refuses before creating. This is the
+    same create-before-observe order as the abandon_creation item above.
+  - Still to port (tmux, confirm in CI): binding-reconciliation:229 (Go's
+    `ls` runs a second, unscoped list-panes for pane details; native reads
+    them from its one scoped query), grouped-session:302, :339 (grouped
+    and linked caller evidence), nested-host-hooks:101, :119,
+    preamble-lifecycle:258, session-routing:301, direct-session:146.
 - [x] Port `consumption.limits` and `consumption.changes`.
   Storage-free `consumption.limits` mirrors `claude/allowance.rs::accounts` and `api/consumption.rs::limits`: 8 KiB push and 1 MiB selected-cache no-follow reads, only account UUID metadata (never credentials), opaque key, cache ties and expired/known reasons. `TestConsumptionLimitsMatchesNativeWithoutOpeningStorage` pairs both sources and proves no SQLite open; the selected-file fixture covers links, oversize and no fallback.
   `consumption.changes` uses `UsageChangesReader` (native sampler stamp,
