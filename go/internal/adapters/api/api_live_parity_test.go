@@ -39,7 +39,9 @@ type liveAPIWorld struct {
 	memberID string
 }
 
-func forEachLiveAPIRuntime(t *testing.T, test func(t *testing.T, w *liveAPIWorld)) {
+// forEachLiveAPIRuntimeBinaries builds the private Go Core once and runs
+// test for it and, with TMT_GO_PARITY_NATIVE, for native.
+func forEachLiveAPIRuntimeBinaries(t *testing.T, test func(t *testing.T, rt apiRuntime)) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 120*time.Second)
 	t.Cleanup(cancel)
@@ -59,48 +61,57 @@ func forEachLiveAPIRuntime(t *testing.T, test func(t *testing.T, w *liveAPIWorld
 			if rt.executable == "" {
 				t.Skip("set TMT_GO_PARITY_NATIVE to a rebuilt native tmt")
 			}
-			// Terminal sockets sit at <root>/pty/term_<32 hex>.sock, so the
-			// sandbox is short (unix socket paths are length-limited); tmux
-			// and process cwds report physical paths.
-			short, err := os.MkdirTemp("/tmp", "tmtapi-")
-			if err != nil {
-				t.Fatal(err)
-			}
-			t.Cleanup(func() { _ = os.RemoveAll(short) })
-			sandbox, err := filepath.EvalSymlinks(short)
-			if err != nil {
-				t.Fatal(err)
-			}
-			root := filepath.Join(sandbox, "state")
-			homeDir := filepath.Join(sandbox, "home")
-			if err := os.Mkdir(homeDir, 0o700); err != nil {
-				t.Fatal(err)
-			}
-			server := tmuxtest.Start(t)
-			paneEnv, err := providerblock.Guard(tmuxtest.SystemPath)
-			if err != nil {
-				t.Fatal(err)
-			}
-			server.Run("new-session", "-d", "-s", "live", "-c", sandbox, "-e", "PATH="+paneEnv)
-			pane := strings.TrimSpace(server.Run("display-message", "-p", "-t", "live:0.0", "#{pane_id}"))
-			serverPID := strings.TrimSpace(server.Run("display-message", "-p", "#{pid}"))
-			if socket := strings.TrimSpace(server.Run("display-message", "-p", "#{socket_path}")); socket != server.Socket {
-				t.Fatalf("private server socket %q, want %q", socket, server.Socket)
-			}
-			session := strings.TrimPrefix(strings.TrimSpace(server.Run("display-message", "-p", "-t", pane, "#{session_id}")), "$")
-			outside := append(tmuxtest.GuardEnv(), "HOME="+homeDir, "XDG_CONFIG_HOME="+filepath.Join(sandbox, "config"),
-				rt.homeKey+"="+root, "PATH="+clitest.ToolPath, "SHELL=/bin/sh", "TMT_AGENT=1")
-			w := &liveAPIWorld{t: t, ctx: ctx, rt: rt, root: root, sandbox: sandbox, server: server, pane: pane,
-				outside: outside, inPane: append(slices.Clone(outside), "TMUX="+server.Socket+","+serverPID+","+session, "TMUX_PANE="+pane)}
-			var bound struct{ ID string }
-			res := w.run(w.inPane, nil, "name", "Peer", "--json")
-			if res.ExitCode != 0 || json.Unmarshal(res.Stdout, &bound) != nil || bound.ID == "" {
-				t.Fatalf("name Peer = %d %s %s", res.ExitCode, res.Stdout, res.Stderr)
-			}
-			w.memberID = bound.ID
-			test(t, w)
+			test(t, rt)
 		})
 	}
+}
+
+func forEachLiveAPIRuntime(t *testing.T, test func(t *testing.T, w *liveAPIWorld)) {
+	t.Helper()
+	forEachLiveAPIRuntimeBinaries(t, func(t *testing.T, rt apiRuntime) {
+		ctx, cancel := context.WithTimeout(t.Context(), 90*time.Second)
+		t.Cleanup(cancel)
+		// Terminal sockets sit at <root>/pty/term_<32 hex>.sock, so the
+		// sandbox is short (unix socket paths are length-limited); tmux
+		// and process cwds report physical paths.
+		short, err := os.MkdirTemp("/tmp", "tmtapi-")
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = os.RemoveAll(short) })
+		sandbox, err := filepath.EvalSymlinks(short)
+		if err != nil {
+			t.Fatal(err)
+		}
+		root := filepath.Join(sandbox, "state")
+		homeDir := filepath.Join(sandbox, "home")
+		if err := os.Mkdir(homeDir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		server := tmuxtest.Start(t)
+		paneEnv, err := providerblock.Guard(tmuxtest.SystemPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		server.Run("new-session", "-d", "-s", "live", "-c", sandbox, "-e", "PATH="+paneEnv)
+		pane := strings.TrimSpace(server.Run("display-message", "-p", "-t", "live:0.0", "#{pane_id}"))
+		serverPID := strings.TrimSpace(server.Run("display-message", "-p", "#{pid}"))
+		if socket := strings.TrimSpace(server.Run("display-message", "-p", "#{socket_path}")); socket != server.Socket {
+			t.Fatalf("private server socket %q, want %q", socket, server.Socket)
+		}
+		session := strings.TrimPrefix(strings.TrimSpace(server.Run("display-message", "-p", "-t", pane, "#{session_id}")), "$")
+		outside := append(tmuxtest.GuardEnv(), "HOME="+homeDir, "XDG_CONFIG_HOME="+filepath.Join(sandbox, "config"),
+			rt.homeKey+"="+root, "PATH="+clitest.ToolPath, "SHELL=/bin/sh", "TMT_AGENT=1")
+		w := &liveAPIWorld{t: t, ctx: ctx, rt: rt, root: root, sandbox: sandbox, server: server, pane: pane,
+			outside: outside, inPane: append(slices.Clone(outside), "TMUX="+server.Socket+","+serverPID+","+session, "TMUX_PANE="+pane)}
+		var bound struct{ ID string }
+		res := w.run(w.inPane, nil, "name", "Peer", "--json")
+		if res.ExitCode != 0 || json.Unmarshal(res.Stdout, &bound) != nil || bound.ID == "" {
+			t.Fatalf("name Peer = %d %s %s", res.ExitCode, res.Stdout, res.Stderr)
+		}
+		w.memberID = bound.ID
+		test(t, w)
+	})
 }
 
 func (w *liveAPIWorld) run(env []string, stdin []byte, args ...string) ports.Bounded {
@@ -125,6 +136,11 @@ func (w *liveAPIWorld) api(operation, input string) (int, string) {
 // supervisor outlives its runtime's subtest.
 func (w *liveAPIWorld) closeAll() {
 	w.t.Helper()
+	// t.Context is cancelled before cleanups run; this cleanup is bounded on
+	// its own.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(w.ctx), 30*time.Second)
+	defer cancel()
+	w.ctx = ctx
 	_, answer := w.api("terminal.list", `{"identityId":"`+w.memberID+`"}`)
 	for _, id := range liveTerminalID.FindAllString(answer, -1) {
 		w.api("terminal.close", `{"terminalId":"`+id+`","force":true}`)
