@@ -144,13 +144,11 @@ func TestGuidedSetupCurrentJSONMatchesNative(t *testing.T) {
 	search := strings.Join([]string{bin, filepath.Join(prefix, "bin")}, string(os.PathListSeparator))
 	env := map[string]string{
 		"HOME": userHome, "XDG_CONFIG_HOME": filepath.Join(userHome, "xdg"), "PATH": search,
-		"TMT_HOME": root.Dir, "TMT_GO_HOME": root.Dir,
 		"PI_CODING_AGENT_DIR": filepath.Dir(skillRoot),
 	}
-	environment := make([]string, 0, len(env))
+	setPairedInstallFixtureRoot(env, root.Dir, false)
 	for key, value := range env {
 		t.Setenv(key, value)
-		environment = append(environment, key+"="+value)
 	}
 	must := func(err error) {
 		t.Helper()
@@ -216,6 +214,11 @@ func TestGuidedSetupCurrentJSONMatchesNative(t *testing.T) {
 			must(os.Remove(target))
 			must(os.Symlink(filepath.Join(root.Dir, "skill-assets", fmt.Sprintf("%x", digest.Sum(nil)), name), target))
 		}
+	}
+	setPairedInstallFixtureRoot(env, root.Dir, true)
+	environment := make([]string, 0, len(env))
+	for key, value := range env {
+		environment = append(environment, key+"="+value)
 	}
 	before = snapshotInstallFixture(t, world)
 	out, err := clitest.RunSpec(t.Context(), ports.ProcessSpec{

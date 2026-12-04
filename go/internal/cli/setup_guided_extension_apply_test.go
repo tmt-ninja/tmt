@@ -23,7 +23,7 @@ import (
 )
 
 func TestGuidedExtensionWriterMatchesNativeInstalledRows(t *testing.T) {
-	goFixture := prepareGuidedExtensionWriterFixture(t)
+	goFixture := prepareGuidedExtensionWriterFixture(t, false)
 	before := snapshotInstallFixture(t, goFixture.prefix)
 	app := application{extensionAcquire: unexpectedGuidedAcquisition(t)}
 	runGo := func(want int, args ...string) []byte {
@@ -60,7 +60,7 @@ func TestGuidedExtensionWriterMatchesNativeInstalledRows(t *testing.T) {
 		if native == "" {
 			t.Skip("native setup oracle unavailable")
 		}
-		fixture := prepareGuidedExtensionWriterFixture(t)
+		fixture := prepareGuidedExtensionWriterFixture(t, true)
 		before := snapshotInstallFixture(t, fixture.prefix)
 		environment := make([]string, 0, len(fixture.env))
 		for key, value := range fixture.env {
@@ -129,7 +129,7 @@ func TestGuidedExtensionWriterMatchesNativeInstalledRows(t *testing.T) {
 }
 
 func TestGuidedExtensionWriterKeepsInvalidOrDriftedRelease(t *testing.T) {
-	fixture := prepareGuidedExtensionWriterFixture(t)
+	fixture := prepareGuidedExtensionWriterFixture(t, false)
 	app := application{extensionAcquire: unexpectedGuidedAcquisition(t)}
 	ops := install.ReadExtensionInstallation(fixture.prefix, "ops", Version).SelectedRelease()
 	path := filepath.Join(fixture.prefix, "lib", "tmt-ops", "current", "receipt.json")
@@ -224,7 +224,7 @@ type guidedExtensionWriterFixture struct {
 	env           map[string]string
 }
 
-func prepareGuidedExtensionWriterFixture(t *testing.T) guidedExtensionWriterFixture {
+func prepareGuidedExtensionWriterFixture(t *testing.T, native bool) guidedExtensionWriterFixture {
 	t.Helper()
 	if flavor.Trial {
 		t.Skip("private release fixture requires ordinary publication")
@@ -236,7 +236,7 @@ func prepareGuidedExtensionWriterFixture(t *testing.T) guidedExtensionWriterFixt
 	env := installProviderFixture(t, world)
 	prefix := filepath.Join(env["HOME"], ".local")
 	root := home.Root{Dir: filepath.Join(env["HOME"], "core")}
-	env["TMT_HOME"], env["TMT_GO_HOME"] = root.Dir, root.Dir
+	setPairedInstallFixtureRoot(env, root.Dir, native)
 	for _, name := range []string{"HTTPS_PROXY", "HTTP_PROXY", "ALL_PROXY", "https_proxy", "http_proxy", "all_proxy"} {
 		env[name] = "http://127.0.0.1:1"
 	}
