@@ -1241,7 +1241,7 @@ func TestEmbeddedCodexDigestPreservesCallerSnapshotRefusals(t *testing.T) {
 		processFailure, expireOnProcess              bool
 		runtimeDrift, expireOnRead, success          bool
 		marked, missingOwner, paneDrift, supplied    bool
-		ended                                        bool
+		ended, unknown, awaiting, plain, paneRuntime bool
 		wantProbes, wantReads, wantUnboundProbes     int
 		refusal                                      hookDigestRefusal
 	}{
@@ -1300,6 +1300,21 @@ func TestEmbeddedCodexDigestPreservesCallerSnapshotRefusals(t *testing.T) {
 			wantProbes: 1, wantReads: 1},
 		{name: "supplied owner conflict with ended binding stays quiet", conflict: "owner PID", ended: true,
 			wantProbes: 1, wantReads: 1},
+		{name: "ended binding after live caller proof", ended: true, unboundCaller: "live",
+			wantProbes: 1, wantReads: 1, wantUnboundProbes: 2, refusal: "launch:binding"},
+		{name: "unknown binding outside continuation settles scoped recheck unsent", unknown: true, supplied: true,
+			unboundCaller: "live", rechecking: true, wantProbes: 1, wantReads: 1, wantUnboundProbes: 2, refusal: "launch:binding"},
+		{name: "unknown caller precedes ended binding refusal", ended: true, unboundCaller: "?",
+			wantProbes: 1, wantReads: 1, wantUnboundProbes: 2, refusal: "launch:caller:process"},
+		{name: "caller deadline precedes ended binding refusal", ended: true, unboundCaller: "absent", expireOnProcess: true,
+			wantProbes: 1, wantReads: 1, wantUnboundProbes: 1, refusal: "launch:deadline"},
+		{name: "ended binding on changed pane stays quiet", ended: true, paneDrift: true, wantProbes: 1, wantReads: 1},
+		{name: "awaiting binding retains embedded probe", unknown: true, awaiting: true, processFailure: true,
+			wantProbes: 1, wantReads: 1, refusal: "launch:caller:process"},
+		{name: "ended plain binding retains embedded probe", ended: true, plain: true, processFailure: true,
+			wantProbes: 1, wantReads: 1, refusal: "launch:caller:process"},
+		{name: "ended pane-owned runtime retains embedded probe", ended: true, paneRuntime: true, processFailure: true,
+			wantProbes: 1, wantReads: 1, refusal: "launch:caller:process"},
 		{name: "unbound caller inventory error", unboundCaller: "error", wantProbes: 1, wantReads: 1,
 			wantUnboundProbes: 1, refusal: "launch:caller:process"},
 		{name: "unbound caller nonzero inventory", unboundCaller: "nonzero", wantProbes: 1, wantReads: 1,
@@ -1351,7 +1366,7 @@ func TestEmbeddedCodexDigestPreservesCallerSnapshotRefusals(t *testing.T) {
 					return tc.readErr
 				}
 			}
-			if tc.processFailure || tc.runtimeDrift || tc.success || tc.marked || tc.missingOwner || tc.conflict != "" {
+			if tc.processFailure || tc.runtimeDrift || tc.success || tc.marked || tc.missingOwner || tc.conflict != "" || tc.ended || tc.unknown {
 				identities, identity, _ := requestIdentitiesFixture()
 				owner := core.ProcessIncarnation{PID: 46, StartIdentity: hookStart}
 				main := core.ProcessIncarnation{PID: 45, StartIdentity: hookStart}
@@ -1359,8 +1374,20 @@ func TestEmbeddedCodexDigestPreservesCallerSnapshotRefusals(t *testing.T) {
 					PanePID: 44, PaneIncarnation: new(hookStart),
 					Session: core.BindingSessionState{RuntimeState: "running", LaunchOwner: &owner, Runtime: &main,
 						ProviderSessionID: new("session")}}
-				if tc.ended {
+				switch {
+				case tc.ended:
 					binding.Session.RuntimeState = "ended"
+				case tc.unknown:
+					binding.Session.RuntimeState = "unknown"
+				}
+				if tc.awaiting {
+					binding.Session.LastTransition = new("ended")
+				}
+				if tc.plain {
+					binding.Session.PlainProgram = new("sh")
+				}
+				if tc.paneRuntime {
+					main.PID = binding.PanePID
 				}
 				if tc.success {
 					store.remembered = &core.ResumeSnapshot{Identity: *identity, PriorBinding: &binding,
@@ -1455,7 +1482,8 @@ func TestEmbeddedCodexDigestPreservesCallerSnapshotRefusals(t *testing.T) {
 						return ports.Bounded{Stdout: fmt.Appendf(nil, "Sat Jan 1 00:00:00 2000 %s\n", state)}, nil
 					}
 				}
-				if tc.processFailure && processProbes == 1 && len(spec.Args) > 0 && spec.Args[0] == "-A" {
+				if tc.processFailure && processProbes == 1 &&
+					slices.Equal(spec.Args, []string{"-A", "-o", "pid=,ppid=,pgid=,tpgid=,comm="}) {
 					if tc.expireOnProcess {
 						ctx.deadline = time.Now().Add(-time.Second)
 					}

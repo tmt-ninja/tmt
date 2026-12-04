@@ -4141,6 +4141,11 @@ remove or keep (lead final gap review).
   launcher PID or start uses that same proof before `launch:binding`
   (`provider_hook_command.rs:1201-1225,1250-1260`). Fakes pin caller and
   deadline precedence, quiet pane drift and refusal before any launcher probe.
+  Ended and unknown owned bindings outside awaiting-next-session also use
+  the same caller proof on an exact active pane before `launch:binding`
+  (`binding/session.rs:565-575`, `provider_hook_command.rs:2197-2203,1250-1256`).
+  Fakes pin both states, caller/deadline ordering and the unsent scoped recheck.
+  Awaiting, plain and pane-owned runtimes keep their existing proof path.
   Handoff:
   go-1/next-wip, remaining caller, process and continuation diagnostics
   still open. Focused checks only.

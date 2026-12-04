@@ -361,8 +361,8 @@ func (app application) proveClaudeStop(ctx context.Context, root home.Root, stor
 	return capture, main, err
 }
 
-// claudeDigestInactiveBinding excludes rows that may continue a provider session.
-func claudeDigestInactiveBinding(binding core.Binding) bool {
+// digestInactiveBinding excludes rows that may continue a provider session.
+func digestInactiveBinding(binding core.Binding) bool {
 	state := binding.Session
 	return (state.RuntimeState == "unknown" || state.RuntimeState == "ended") &&
 		state.PlainProgram == nil && state.Runtime != nil && state.Runtime.PID != binding.PanePID &&

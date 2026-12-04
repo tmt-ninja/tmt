@@ -210,12 +210,14 @@ func (app application) withCodexDigestLaunch(ctx context.Context, root home.Root
 	storedOwner := sessionState.LaunchOwner
 	ownerConflict := scope != nil && selection == 0 && capture.Binding.ID != "" &&
 		(storedOwner == nil || *storedOwner != capture.Owner)
+	inactiveBinding := selection == 0 && capture.Binding.ID != "" && digestInactiveBinding(capture.Binding) &&
+		(scope == nil || !ownerConflict && validDigestHookLaunch(*scope))
 	var callerRefusal hookDigestRefusal
 	switch {
 	case selection == hookCaptureNoBinding:
 		callerRefusal = "launch:caller"
-	case selection == hookCaptureNoOwner || selection == hookCaptureConflictingCoordinates || ownerConflict:
-		if selection != hookCaptureNoOwner && (scope == nil || !validDigestHookLaunch(*scope) ||
+	case selection == hookCaptureNoOwner || selection == hookCaptureConflictingCoordinates || ownerConflict || inactiveBinding:
+		if selection != hookCaptureNoOwner && !inactiveBinding && (scope == nil || !validDigestHookLaunch(*scope) ||
 			sessionState.RuntimeState != "running" || sessionState.PlainProgram != nil) {
 			return nil
 		}
