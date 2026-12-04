@@ -100,7 +100,8 @@ func (app application) run(ctx context.Context, args []string, stdout, stderr io
 	case invocation.help:
 		err = renderHelp(stdout, invocation.path)
 	case invocation.version:
-		_, err = fmt.Fprintf(stdout, flavor.Binary+" %s\n", Version)
+		// Native main.rs Invocation::Version: the version alone.
+		_, err = fmt.Fprintf(stdout, "%s\n", Version)
 	case invocation.path[0] == "learn":
 		err = writeLearn(stdout, invocation)
 	case invocation.path[0] == "__completion-script":

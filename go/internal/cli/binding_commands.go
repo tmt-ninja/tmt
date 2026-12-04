@@ -49,7 +49,9 @@ type bindingCLI struct {
 	process  func(context.Context, int) (runtime.Observation, error)
 	ancestry func(context.Context, int, int, int) (bool, error)
 	here     *tmux.PaneSnapshot
-	now      func() uint64
+	// caller is the caller pane a command resolved before opening storage.
+	caller *callerClaim
+	now    func() uint64
 }
 
 // runBinding is the invocation boundary for delegated binding commands.
@@ -78,6 +80,15 @@ func (app application) runBinding(ctx context.Context, root home.Root, inv invoc
 		if failure != nil {
 			return failure
 		}
+	}
+	if inv.path[0] == "name" || inv.path[0] == "whoami" {
+		// Native binding preflight resolves the caller pane before storage,
+		// so an outside or stale caller leaves no database behind.
+		claim, failure := cli.callerClaim(ctx)
+		if failure != nil {
+			return failure
+		}
+		cli.caller = &claim
 	}
 	if cli.store == nil {
 		opened, err := storage.Open(ctx, root)
@@ -299,6 +310,9 @@ func boundIdentityJSON(identity *core.Identity, pane string) boundIdentityDocume
 }
 
 func (b bindingCLI) callerClaim(ctx context.Context) (callerClaim, *output.Failure) {
+	if b.caller != nil {
+		return *b.caller, nil
+	}
 	claim, failure := resolveCallerClaim(ctx, b.lookup, b.discover)
 	if failure != nil {
 		return callerClaim{}, bindingFailure("PANE_NOT_FOUND", "Not running inside a resolvable tmux pane.", 3)

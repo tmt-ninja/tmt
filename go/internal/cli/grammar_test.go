@@ -102,7 +102,7 @@ func TestHelpAndVersionUseNoDataRoot(t *testing.T) {
 		}
 	}
 	var stdout, stderr bytes.Buffer
-	if status := Main([]string{"-V"}, &stdout, &stderr); status != 0 || stdout.String() != flavor.Binary+" "+Version+"\n" || stderr.Len() != 0 {
+	if status := Main([]string{"-V"}, &stdout, &stderr); status != 0 || stdout.String() != Version+"\n" || stderr.Len() != 0 {
 		t.Fatalf("exit %d, stdout %q, stderr %q", status, &stdout, &stderr)
 	}
 }
