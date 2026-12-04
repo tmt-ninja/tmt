@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/channel"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/host"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/pty"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
@@ -77,7 +78,11 @@ func (app application) channelTargetBinding(ctx context.Context, root home.Root,
 	var entry bindingEntry
 	var direct bool
 	paneID := core.TargetText(target)
-	host, _ := (core.HostTargets{}).PaneIDHost(paneID)
+	paneHost, _ := (core.HostTargets{}).PaneIDHost(paneID)
+	// NOT PORTED (CLI-24): an approved external host's target syntax (native
+	// names::is_pane_target, target.rs resolve pane branch through
+	// Host::for_target and resolve_target). Its pane IDs alone are names, as
+	// native host.rs is_target reads only pty pane IDs.
 	err := store.Read(ctx, func(tx ports.StoreTx) error {
 		var err error
 		direct, err = core.AddressesPane(tx.Identities(), target)
@@ -86,7 +91,7 @@ func (app application) channelTargetBinding(ctx context.Context, root home.Root,
 		}
 		if !direct {
 			entry, err = readBindingEntry(tx, target, core.HostTargets{})
-		} else if host == "pty" {
+		} else if paneHost == "pty" {
 			entry, err = readPTYBindingEntry(tx, paneID)
 		}
 		return err
@@ -94,7 +99,7 @@ func (app application) channelTargetBinding(ctx context.Context, root home.Root,
 	if err != nil {
 		return "", checkIdentityFailure(err)
 	}
-	if direct && host != "pty" {
+	if direct && paneHost != "pty" {
 		return app.channelPaneBinding(ctx, store, target)
 	}
 	if entry.identity == nil || entry.binding == nil {
@@ -125,8 +130,21 @@ func (app application) channelTargetBinding(ctx context.Context, root home.Root,
 			return "", checkEndpointFailure()
 		}
 	default:
-		// NOT PORTED (CLI-24): Approved external host target reconciliation.
-		return "", checkEndpointFailure()
+		// Native target.rs resolve_identity observes the binding through its
+		// approved host driver before naming the enrollment.
+		probe, err := host.ProbeExternalBinding(ctx, root, process.Runner{}, *entry.binding)
+		if errors.Is(err, host.ErrDriverUnavailable) {
+			return "", externalRecipientUnavailable(entry.binding.Server.Host)
+		}
+		if err != nil || probe.State == core.EndpointProbeUnknown {
+			// NOT PORTED (CLI-24): native endpoint_failure's driver error text
+			// and the restore-access suggestion for other external errors.
+			return "", checkEndpointFailure()
+		}
+		state, _ := core.EvaluateBinding(*entry.identity, entry.binding, probe)
+		if state != core.BindingActive {
+			return "", channelMissingTarget(target, true)
+		}
 	}
 	err = store.Read(ctx, func(tx ports.StoreTx) error {
 		var fresh bindingEntry
@@ -187,6 +205,15 @@ func (app application) channelPaneBinding(ctx context.Context, store ports.Store
 		return "", failure
 	}
 	return string(seen.Marker.BindingID), nil
+}
+
+// externalRecipientUnavailable is native target.rs recipient_failure for an
+// external host whose driver is unavailable or not approved.
+func externalRecipientUnavailable(name string) *output.Failure {
+	failure := bindingFailure("RECONCILIATION_FAILED",
+		fmt.Sprintf("Host driver '%s' is unavailable or not approved. No pane input occurred.", name), 1)
+	failure.Suggestion = "Run " + flavor.Binary + " driver install <driver-path> to review and approve the driver, then retry this command."
+	return failure
 }
 
 func channelMissingTarget(target string, inactive bool) *output.Failure {
