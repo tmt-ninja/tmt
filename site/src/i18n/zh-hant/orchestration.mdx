@@ -1,6 +1,6 @@
 ---
 source: site/src/chapters/orchestration.mdx
-sourceRevision: 0d747fdce8b9c97447922e988eb5fae64ec1d2ef
+sourceRevision: cf07d49a544f77448b2c8d9f647cd2ccb8682346
 title: Orchestration：計畫、訊息與工作
 ---
 
@@ -90,7 +90,7 @@ $ tmt tick run
 $ tmt tick timer preview
 `}</Cmd>
 
-工作歸屬於 agent，包含排程與訊息。透過 `tmt orch job` 查看、新增、編輯、暫停、恢復、重新指派或移除工作；變更在徵求同意前會先預覽。手動暫停會持續到明確恢復為止。例行工作政策的保留可保存一個已觀察到的時段以便稍後放行，與手動暫停分開處理。請求被接受不代表已經送達或完成。
+Core 儲存排程工作，包括在 Ops 建立的工作。工作歸屬於 agent，包含排程與訊息。透過 `tmt orch job` 查看、新增、編輯、暫停、恢復、重新指派或移除工作；變更在徵求同意前會先預覽。手動暫停會持續到明確恢復為止。例行工作政策的保留可保存一個已觀察到的時段以便稍後放行，與手動暫停分開處理。請求被接受不代表已經送達或完成。
 
 `tmt tick` 執行目前分鐘的工作、Digest 與工作區擷取；`tmt tick run` 在前景保持時鐘執行，直到被中斷。Ops board 也可以負責時鐘。同一時間只有一個時鐘持有租約；沒有時鐘執行的時間不會產生待補跑的積壓。系統不會自動安裝計時器。若需要可選的使用者層級計時器，請先查看 `tmt tick timer preview`；安裝或移除均需你的同意。計時器每分鐘執行一次有限的 tick，不會啟動獨立的 Ops 閒置提醒 worker。
 

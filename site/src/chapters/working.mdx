@@ -111,6 +111,8 @@ $ tmt focus --client        # which client would move, and which pane it shows
 
 `tmt focus --json` records where you were and which client moved, so a script can return. Outside tmux, or when no client shows your session, `focus` changes nothing and says why.
 
+For a member’s extra terminals, run `tmt terminal ls <member>` and use a listed reference with `tmt terminal read <tmt/terminal/id>`. It prints the visible screen as text without scrollback or changes to the terminal’s size or input.
+
 ### Recover requests
 
 After a timeout, a detach, a restart or a lost pane, your requests are still there. `tmt x` lists the ones you started that you haven't acknowledged. Requests sent to you are in `tmt inbox`; add `--incoming` to `x show`, `x ack` and `x ackall` to work with those.

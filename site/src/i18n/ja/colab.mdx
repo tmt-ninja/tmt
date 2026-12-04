@@ -1,6 +1,6 @@
 ---
 source: site/src/chapters/colab.mdx
-sourceRevision: b7b82e7fbfe158684b9a1f41a1cabb4c3e410178
+sourceRevision: acb9e04e78cee3493634e8d0e53d00c571e85f09
 title: チームで共有する1つのページ
 ---
 
@@ -22,6 +22,8 @@ import { components as Mdx } from "../../components/mdx";
 Work には **Home** と **List** タブがあります。Home は **Pages only** で始まり、現在の作業概要があるアクティブなページを表示します。**To-dos only** は、担当者がいるか owner の回答を待つ未完了の番号付き to-do を表示し、owner 待ちを先に並べます。List ではページを閲覧・絞り込みでき、**All pages** からも開けます。ページのヘッダーにある作業番号をクリックすると、番号をコピーできます。
 
 **tmt** ピルには、このブラウザーがペアリング済みのときに緑の点が表示されます。ピルを押すと、検索、Home、各モジュールとそのページ、設定、テーマ、ペアリング行をまとめたメニューが開きます。広い画面ではメニューがページの上に重なり、スマートフォンではウィンドウ全体に広がります。⌘K（macOS 以外では Ctrl+K）で検索を直接開き、Escape でメニューを閉じます。広い画面で余裕があれば、アウトラインはページの左側に表示されます。ページのサイドレールから **Chat**、**Comments**、**More** を開けます。
+
+agent がいるブロックページでは、**Tidy** から **To-dos** タブを開けます。To-do がなくても **Send** でページ全体の整理を agent に依頼できます。agent が作業中は **Send** を使えません。ピルにページの agent の状態が表示される場合、スピナーは作業中、控えめな点はアイドル、待機色の点は状態不明、輪はオフラインを示します。
 
 <Mdx.h3 id="how-a-browser-reaches-an-agent">ブラウザーから agent へ届ける仕組み</Mdx.h3>
 

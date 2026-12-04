@@ -1,6 +1,6 @@
 ---
 source: site/src/chapters/colab.mdx
-sourceRevision: b7b82e7fbfe158684b9a1f41a1cabb4c3e410178
+sourceRevision: acb9e04e78cee3493634e8d0e53d00c571e85f09
 title: Colab：整个团队共用一个页面
 ---
 
@@ -21,6 +21,8 @@ import { Callout } from "../../components/marks";
 Work 有 **Home** 和 **List** 两个标签页。Home 默认使用 **Pages only**，显示具有当前工作摘要的活跃页面。**To-dos only** 显示已分配负责人或等待所有者回答的未完成编号待办事项，等待所有者的排在前面。List 用于浏览和筛选页面，**All pages** 也会打开它。点击页面标题栏中的工作编号即可复制编号。
 
 浏览器配对后，**tmt** 胶囊会显示绿点。点击它会打开菜单，其中包含搜索、Home、各模块及其页面、设置、主题和配对行。宽屏上菜单浮在页面之上，手机上则占满窗口。⌘K（非 macOS 为 Ctrl+K）直接打开搜索，Escape 关闭菜单。宽屏有足够空间时，大纲显示在页面左侧。页面的工具栏可以打开 **Chat**、**Comments** 和 **More**。
+
+在有 agent 的块页面上，点击 **Tidy** 会打开 **To-dos** 标签页。即使没有待办，点击 **Send** 也可以请 agent 整理整个页面。agent 正在工作时，**Send** 不可用。胶囊显示页面 agent 状态时，旋转图标表示工作中，低亮圆点表示空闲，等待色圆点表示状态未知，圆环表示离线。
 
 <Mdx.h3 id="how-a-browser-reaches-an-agent">浏览器如何联系 agent</Mdx.h3>
 

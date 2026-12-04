@@ -83,7 +83,7 @@ $ tmt tick run
 $ tmt tick timer preview
 `}</Cmd>
 
-Jobs belong to agents and carry a schedule and message. Inspect, add, edit, pause, resume, reassign or remove them through `tmt orch job`; changes preview before consent. A manual pause remains until explicitly resumed. A routine policy hold can retain one observed slot for release; it is separate from a manual pause. Acceptance of a request does not mean delivery or completion.
+Core stores scheduled jobs, including jobs created in Ops. Jobs belong to agents and carry a schedule and message. Inspect, add, edit, pause, resume, reassign or remove them through `tmt orch job`; changes preview before consent. A manual pause remains until explicitly resumed. A routine policy hold can retain one observed slot for release; it is separate from a manual pause. Acceptance of a request does not mean delivery or completion.
 
 `tmt tick` runs the current minute's jobs, Digest and workspace capture; `tmt tick run` holds the clock in the foreground until interrupted. An Ops board can also hold the clock. Only one clock owns the lease, and time with no clock does not create a backlog to replay. No timer is installed automatically. If you want an optional per-user timer, inspect `tmt tick timer preview` first; installing or removing it requires your consent. The timer runs a finite tick each minute, without starting the separate Ops idle-alert worker.
 

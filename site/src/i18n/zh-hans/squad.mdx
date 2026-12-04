@@ -1,6 +1,6 @@
 ---
 source: site/src/chapters/squad.mdx
-sourceRevision: 7c353207c2bd59a46845937503e41f69749a17e1
+sourceRevision: 35c9c4ed18680a157e800396e6af395666406a38
 title: Ops：lead、成员与工作区
 ---
 
@@ -79,7 +79,11 @@ Digest 行以 `● on` 或 `○ off` 显示全局开关，近期没有 tick 时�
 
 阅读较早的输出会暂停自动跟随。**Jump to latest** 或 End 可回到最新消息。回复与窗格输出会分别标注。若送达状态不确定，请先检查请求再决定是否重发。
 
+Talk 显示 Core 报告的送达状态，包括消息是否在等待批量投递，或送达尚未确认。
+
 在 Talk 中提交 `!command` 可在该成员经过验证的目录中运行 shell 命令。`!!` 是别名。输出实时显示在 **Run command** 中。运行结束后按 `s`，将命令、状态和捕获的最后最多 200 行输出作为单独的 Talk 消息发送给原成员。草稿留在编辑器中。命令的 **Run…** 操作会打开同一窗口并填入命令。
+
+命令运行时可以按 Esc 隐藏面板。在编辑器外按 `!` 可重新打开面板。
 
 在一对一 Talk 中，可在撰写时选择 **Keep reply**，或按 `K` 选择已有回复。保留的回复可在该成员的 Talk 视图中查看。
 
@@ -159,6 +163,8 @@ $ tmt ops squad config show --squad product
 
 看板主题与命令行颜色分别配置。在 Settings 选择 **Theme**，应用到所有看板或所选 squad。即使使用 `NO_COLOR`，文字、符号与焦点提示仍会传达含义；颜色本身不能证明工作中、受阻或等待状态。Basic driver 无法报告与 full driver 相同的活动／模型细节，看板会标注这项限制。
 
+有效字符区域设置不是 UTF-8 时，包括 `C` 和 `POSIX`，CLI 和看板使用 ASCII 状态标记。它们依次读取 `LC_ALL`、`LC_CTYPE` 和 `LANG`，使用第一个非空值。UTF-8 或未设置时使用 Unicode 标记。
+
 <Mdx.h3 id="jumping-between-members">切换到成员</Mdx.h3>
 
 在看板对话与跳到 agent 终端是不同操作。请使用所选成员可用的跳转操作，或在你的 tmux client 执行下列命令。跳转会改变你看到的画面，不会改变收件人的工作；返回则回到该次 squad 跳转的起点。
@@ -169,6 +175,8 @@ $ tmt ops squad back
 `}</Cmd>
 
 打开成员的 Session 信息，查看目标及准备执行的 resume 或 move 命令。
+
+要重命名仍在运行的额外终端，在 **Agents** 中选择成员下方对应的终端行，然后按 `e`（**Rename**）。
 
 <Mdx.h3 id="skills-for-your-lead">给 lead 的 skill</Mdx.h3>
 

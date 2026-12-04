@@ -75,7 +75,11 @@ Enter sends from the composer. Alt+Enter or Ctrl+J inserts a newline; Shift+Ente
 
 Reading older output pauses follow. **Jump to latest** or End returns to the newest messages. Replies and pane output are labeled separately. If delivery is uncertain, inspect the request before sending again.
 
+Talk shows the delivery status it gets from Core, including whether a message is waiting for a batch or delivery is unconfirmed.
+
 Submit `!command` in Talk to run a shell command in that member’s verified directory. `!!` is an alias. Output appears live in **Run command**. After a run finishes, press `s` to send the command, status and up to the last 200 captured lines to the original member as a separate Talk message. Your draft stays in the editor. A command’s **Run…** action opens the same window with the command filled in.
+
+While a command is running, Esc hides its panel. Press `!` outside the editor to bring the panel back.
 
 In one-to-one Talk, use **Keep reply** when composing or select an existing reply with `K`. Find kept replies in the member’s Talk view.
 
@@ -157,6 +161,8 @@ Custom rows, columns, sections and `[tabs.<name>]` configurations still describe
 
 The board theme is separate from command-line colors. Choose **Theme** in Settings; scope it to all boards or the selected squad. Words, symbols and focus cues carry the meaning even with `NO_COLOR`; color alone never establishes working, blocked or waiting state. Basic drivers cannot report the same activity/model detail as full drivers, and the board labels that limitation.
 
+The CLI and board use ASCII state marks when the effective character locale is non-UTF-8, including `C` and `POSIX`. They check the first nonempty value of `LC_ALL`, `LC_CTYPE` and `LANG`, in that order. UTF-8 and unset locales use Unicode marks.
+
 ### Jumping between members
 
 Talking in the board and jumping to the agent's terminal are different actions. Use the selected member's available jump action, or the commands below in your tmux client. Jumping changes your view, not the recipient's work; return goes back to where that squad jump started.
@@ -167,6 +173,8 @@ $ tmt ops squad back
 `}</Cmd>
 
 Open a member's Session information to review its target and proposed resume or move command.
+
+To rename a live extra terminal, select its row under the member in **Agents** and press `e` for **Rename**.
 
 ### Skills for your lead
 

@@ -1,6 +1,6 @@
 ---
 source: site/src/chapters/working.mdx
-sourceRevision: a7fbc544bfd081907e6c5672bda67ccfc476f92e
+sourceRevision: 5bbcb5d8f7465f9fd09acc8b2581f6665e30d35b
 title: 起動して、送り、返事を受け取る
 ---
 
@@ -123,6 +123,8 @@ $ tmt focus --client        # which client would move, and which pane it shows
 `}</Cmd>
 
 `tmt focus --json` は移動前の場所と移動したクライアントを記録するので、スクリプトで元に戻れます。tmux の外や、自分のセッションを表示するクライアントがない場合、`focus` は何も変えず理由を伝えます。
+
+`tmt terminal ls <member>` でメンバーの追加ターミナルを一覧表示できます。一覧に出た参照を `tmt terminal read <tmt/terminal/id>` に渡すと、現在見えている画面をテキストで読めます。スクロールバックは含まれず、ターミナルのサイズや入力には影響しません。
 
 <Mdx.h3 id="recover-requests">リクエストを取り出す</Mdx.h3>
 
