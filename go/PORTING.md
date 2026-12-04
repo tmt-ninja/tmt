@@ -3440,8 +3440,14 @@ remove or keep (lead final gap review).
   pins header confinement, pagination and redaction, and unchanged private
   database bytes and namespace. Slice 6a adds the native PR successor policy
   and typed historical Actions receipt source, with the native CLI receipt
-  read bound. Handoff: go-1/cli48c-wip. Next bind the locked transfer to the
-  existing publication helper. Reuse nativeHandoffEnv at the later child boundary.
+  read bound. Slice 6b binds the dormant merged-only child transfer to the
+  existing CLI publisher, with the expected receipt, typed successor and
+  fresh local schema checked under the installation locks before staging.
+  Protocol 2 preserves the former layout when active there; protocol 4 can
+  move it. Existing Go executable and inode fences apply. The private native
+  fixture uses each binary's own compiled schema closure, and hosted parity
+  remains pending. Handoff: go-1/cli48c-wip. Next add pure protocol 4 parent
+  framing. Reuse nativeHandoffEnv at the later child boundary.
   Command wiring waits for all admission gates.
 - [x] `CLI-48d`. Native offline `__native-install` arguments and dispatch.
   The merged entry handles archive/manifest/prefix/channel/product and

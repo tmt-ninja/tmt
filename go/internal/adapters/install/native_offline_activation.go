@@ -45,12 +45,34 @@ func InstallOfflineCLI(ctx context.Context, archive, manifest, prefix, target st
 	if err := ctx.Err(); err != nil {
 		return report, err
 	}
-	return activateOfflineCLI(ctx, prefix, candidate, channel, pin, unpin)
+	result, err := activateNativeCLI(ctx, prefix, candidate, nativeCLIActivationPolicy{
+		plan: func(current *release.NativeInstalledVersion, _ *nativeInstallReceipt) (release.NativeInstalledVersion, error) {
+			return planOfflineNativeVersion(current, candidate.version, channel, pin, unpin)
+		},
+		source: []byte(`"local-archive"`),
+	})
+	return result.OfflineCLIInstallation, err
 }
 
-func activateOfflineCLI(ctx context.Context, requested string, candidate localCLIArchive,
-	channel release.NativeChannel, pin, unpin bool) (OfflineCLIInstallation, error) {
-	var report OfflineCLIInstallation
+type nativeCLIActivationPolicy struct {
+	plan     func(*release.NativeInstalledVersion, *nativeInstallReceipt) (release.NativeInstalledVersion, error)
+	admit    func(*nativeInstallReceipt) error
+	source   []byte
+	expected string
+	channel  release.NativeChannel
+	explicit bool
+	legacy   bool
+	actions  bool
+}
+
+type nativeCLIPublication struct {
+	OfflineCLIInstallation
+	activeExecutable string
+}
+
+func activateNativeCLI(ctx context.Context, requested string, candidate localCLIArchive,
+	policy nativeCLIActivationPolicy) (nativeCLIPublication, error) {
+	var report nativeCLIPublication
 	prefix, err := openOfflineCLIPrefix(requested)
 	if err != nil {
 		return report, err
@@ -66,7 +88,18 @@ func activateOfflineCLI(ctx context.Context, requested string, candidate localCL
 		return report, err
 	}
 	defer bin.Close()
-	root, err := openNativeChildDirectory(lib, "tmt", 0700)
+	namespace := "tmt"
+	if policy.legacy {
+		former, err := legacyNativeHandoffRoot(prefix.Name())
+		if err != nil {
+			return report, err
+		}
+		if former != "" {
+			namespace = "tmux-team"
+		}
+	}
+	legacyLayout := namespace == "tmux-team"
+	root, err := openNativeChildDirectory(lib, namespace, 0700)
 	if err != nil {
 		return report, err
 	}
@@ -91,7 +124,7 @@ func activateOfflineCLI(ctx context.Context, requested string, candidate localCL
 		return report, err
 	}
 	defer lock.Close()
-	current, err := readOfflineCLICurrent(root, releases, prefix.Name())
+	current, err := readOfflineCLICurrent(root, releases, prefix.Name(), policy.expected != "" && !legacyLayout)
 	if err != nil {
 		return report, err
 	}
@@ -99,7 +132,7 @@ func activateOfflineCLI(ctx context.Context, requested string, candidate localCL
 	confirmFormer := func() error { return nil }
 	var formerDirectory, formerLock *os.File
 	formerPath := filepath.Join(lib.Name(), "tmux-team")
-	if _, err := lib.Lstat("tmux-team"); err == nil {
+	if _, err := lib.Lstat("tmux-team"); !legacyLayout && err == nil {
 		former, err := openNativeChildDirectory(lib, "tmux-team", 0)
 		if err != nil {
 			return report, err
@@ -123,10 +156,11 @@ func activateOfflineCLI(ctx context.Context, requested string, candidate localCL
 			return report, err
 		}
 		if selected == nil {
-			if observed == nil {
+			if observed != nil {
+				selected = &observed.receipt
+			} else if policy.expected == "" {
 				return report, errors.New("The former installation has no current release.")
 			}
-			selected = &observed.receipt
 		}
 		confirmFormer = func() error {
 			if err := confirmNativeDirectory(formerDirectory, former.Name()); err != nil {
@@ -141,11 +175,23 @@ func activateOfflineCLI(ctx context.Context, requested string, candidate localCL
 			}
 			return nil
 		}
-	} else if !errors.Is(err, fs.ErrNotExist) {
+	} else if !legacyLayout && !errors.Is(err, fs.ErrNotExist) {
 		return report, err
 	}
+	if policy.expected != "" && (selected == nil || selected.ReleaseID != policy.expected) {
+		return report, errLegacyHandoffChanged
+	}
 	hasFormer := formerLock != nil
-	if err := offlineCLICommandLinks(bin, current != nil, hasFormer, false); err != nil {
+	checkLinks := func() error {
+		if legacyLayout {
+			if _, err := lib.Lstat("tmt/current"); !errors.Is(err, fs.ErrNotExist) {
+				return errLegacyHandoffChanged
+			}
+			return checkNativeInspectionLinks(prefix.Name(), false)
+		}
+		return offlineCLICommandLinks(bin, current != nil, hasFormer, false)
+	}
+	if err := checkLinks(); err != nil {
 		return report, err
 	}
 	var currentState *release.NativeInstalledVersion
@@ -169,29 +215,30 @@ func activateOfflineCLI(ctx context.Context, requested string, candidate localCL
 			return verifyNativeInstallPayload(dir, receipt, false)
 		}}
 	}
-	next, err := planOfflineNativeVersion(currentState, candidate.version, channel, pin, unpin)
+	next, err := policy.plan(currentState, selected)
 	if err != nil {
 		return report, err
 	}
-	if selected != nil && (selected.Target != candidate.target || selected.Version == candidate.version &&
+	crossPR := selected != nil && policy.explicit && selected.Channel != policy.channel &&
+		(policy.actions || prNumber(selected.Channel) != 0)
+	if selected != nil && (selected.Target != candidate.target || selected.Version == candidate.version && !crossPR &&
 		(selected.Archive != candidate.name || selected.ArchiveSHA256 != candidate.digest || !equalNativePayload(*selected, candidate.files))) {
 		return report, errors.New("Installed target or equal-version artifact integrity does not match.")
 	}
-	report = OfflineCLIInstallation{Executable: filepath.Join(bin.Name(), "tmt"), Version: candidate.version}
+	if policy.admit != nil {
+		if err := policy.admit(selected); err != nil {
+			return report, err
+		}
+	}
+	report.OfflineCLIInstallation = OfflineCLIInstallation{Executable: filepath.Join(bin.Name(), "tmt"), Version: candidate.version}
 	finalize := func() error {
+		if legacyLayout {
+			return ensureLegacyNativeLinks(prefix.Name())
+		}
 		if err := offlineCLICommandLinks(bin, true, hasFormer, false); err != nil {
 			return err
 		}
 		return offlineCLICommandLinks(bin, true, hasFormer, true)
-	}
-	if current != nil && next == *currentState {
-		if err := ctx.Err(); err != nil {
-			return report, err
-		}
-		if err := confirmFormer(); err != nil {
-			return report, err
-		}
-		return report, finalize()
 	}
 	confirm := func() error {
 		freshReleases, err := openNativeChildDirectory(root, "releases", 0)
@@ -199,7 +246,7 @@ func activateOfflineCLI(ctx context.Context, requested string, candidate localCL
 			return err
 		}
 		defer freshReleases.Close()
-		observed, err := readOfflineCLICurrent(root, freshReleases, prefix.Name())
+		observed, err := readOfflineCLICurrent(root, freshReleases, prefix.Name(), policy.expected != "" && !legacyLayout)
 		if err != nil {
 			return err
 		}
@@ -209,7 +256,24 @@ func activateOfflineCLI(ctx context.Context, requested string, candidate localCL
 		if err := confirmFormer(); err != nil {
 			return err
 		}
-		return offlineCLICommandLinks(bin, current != nil, hasFormer, false)
+		return checkLinks()
+	}
+	if current != nil && next == *currentState {
+		if err := ctx.Err(); err != nil {
+			return report, err
+		}
+		confirmReplay := confirmFormer
+		if policy.expected != "" {
+			confirmReplay = confirm
+		}
+		if err := confirmReplay(); err != nil {
+			return report, err
+		}
+		if err := finalize(); err != nil {
+			return report, err
+		}
+		report.activeExecutable = filepath.Join(root.Name(), "releases", current.ReleaseID, "tmt")
+		return report, nil
 	}
 	result, err := publishNativePayloadWithReceipt(ctx, root, directory, next, candidate.files, candidate.executable,
 		func(id string) (nativeInstallReceipt, error) {
@@ -221,11 +285,12 @@ func activateOfflineCLI(ctx context.Context, requested string, candidate localCL
 			return nativeInstallReceipt{
 				SchemaVersion: 1, ReleaseID: id, Prefix: prefix.Name(), Version: next.Version,
 				Channel: next.Channel, PinnedVersion: pinJSON, Archive: candidate.name, Target: candidate.target,
-				ArchiveSHA256: candidate.digest, FileSHA256: make(map[string]string), Source: []byte(`"local-archive"`),
+				ArchiveSHA256: candidate.digest, FileSHA256: make(map[string]string), Source: policy.source,
 			}, err
 		}, nil, confirm, finalize, retention)
 	report.Changed = result.Changed
-	if err == nil && result.Changed && current != nil && hasFormer {
+	report.activeExecutable = result.ActiveExecutable
+	if err == nil && result.Changed && current != nil && hasFormer && !policy.legacy {
 		_ = formerLock.Close()
 		id := filepath.Base(filepath.Dir(result.ActiveExecutable))
 		_ = retireNativeFormerLayout(root, prefix.Name(), formerPath, id, formerDirectory, retention.verify)
@@ -259,7 +324,7 @@ func openOfflineCLIPrefix(requested string) (*os.Root, error) {
 	return openNativeChildDirectory(parent, filepath.Base(absolute), 0700)
 }
 
-func readOfflineCLICurrent(root, releases *os.Root, prefix string) (*nativeInstallReceipt, error) {
+func readOfflineCLICurrent(root, releases *os.Root, prefix string, checkGo bool) (*nativeInstallReceipt, error) {
 	target, err := root.Readlink("current")
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, nil
@@ -285,7 +350,7 @@ func readOfflineCLICurrent(root, releases *os.Root, prefix string) (*nativeInsta
 	if err != nil {
 		return nil, err
 	}
-	if err := verifyNativeInstallPayload(directory, receipt, false); err != nil {
+	if err := verifyNativeInstallPayload(directory, receipt, checkGo); err != nil {
 		return nil, err
 	}
 	return &receipt, nil
