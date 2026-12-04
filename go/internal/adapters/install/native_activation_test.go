@@ -104,7 +104,9 @@ func TestNativeManagedActivationPreservesRunnablePredecessorAndNativeNeighbor(t 
 	probe := func(want string) {
 		t.Helper()
 		result := runNativeManagedFixture(t, launcher, "--version")
-		if strings.TrimSpace(string(result.Stdout)) != flavor.Binary+" "+want {
+		// Native prints the bare version (tmt-cli main.rs:287-288); its own
+		// probe trims it (native_install/upgrade_artifact_tests.rs:205-209).
+		if strings.TrimSpace(string(result.Stdout)) != want {
 			t.Fatalf("active binary version = %q, want %s", result.Stdout, want)
 		}
 	}
