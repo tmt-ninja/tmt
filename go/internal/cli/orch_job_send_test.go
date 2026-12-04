@@ -78,8 +78,8 @@ var buildJobWakeFixtures = sync.OnceValues(func() ([]jobWakeFixture, error) {
 })
 
 // Maps the native manual-send receipt, sticky pause and held-slot assertions,
-// with actual advisory pane input confined to the private fixture server.
-func TestJobSendPrivateWakePreservesAttentionAndNeverReplays(t *testing.T) {
+// with the owner's wake confined to the private fixture server.
+func TestJobSendPrivateWakeDeliversTheRequestAndNeverReplays(t *testing.T) {
 	tmuxPath, err := exec.LookPath("tmux")
 	if err != nil {
 		t.Skip("tmux is required for private job delivery")
@@ -238,11 +238,14 @@ exec "$1/$3" run --save Worker "$1/codex"`
 		t.Fatalf("job acceptance = %+v", created)
 	}
 	requestID := item["requestId"].(string)
-	notice := jobWakeNotice(core.DispatchItem{RequestID: core.RequestID(requestID), RecipientID: core.IdentityID(worker)},
-		core.OrchJobRunWake{SenderName: "Scheduler", Message: message})
+	// Native job execution wakes the owner with dispatch::wake_direct, the
+	// same one-shot wake as a direct request: a short request arrives whole
+	// with its reply command. The fake Codex answers that frame once and
+	// exits, so the delivery is proved by its reply.
 	waitForPrivateFake(t, ctx, func() (bool, error) {
-		screen, err := client.Capture(ctx, pane, ports.CaptureOpts{})
-		return strings.Contains(screen.Text, notice), err
+		var answered bool
+		err := db.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM request_responses WHERE request_id=?)", requestID).Scan(&answered)
+		return answered, err
 	})
 	duplicate := runAPI(0, map[string]any{"jobId": id, "revision": revision, "slotMs": slot, "manualOperationId": op, "consent": true})
 	recovered := duplicate["dispatch"].(map[string]any)
@@ -257,22 +260,13 @@ exec "$1/$3" run --save Worker "$1/codex"`
 	if conflict["error"].(map[string]any)["code"] != "ORCH_CONFLICT" || requests() != 1 {
 		t.Fatalf("manual operation reused for a different job: %+v", conflict)
 	}
-	var unsettled bool
-	var settled, attemptStatus string
-	var captureCount int
-	err = db.QueryRowContext(ctx, `SELECT recipient_attention_revision > recipient_attention_acknowledged_revision,
-		wake_state, status, (SELECT COUNT(*) FROM capture_entries WHERE request_id=request_attempts.request_id)
-		FROM request_attempts WHERE request_id=?`, requestID).Scan(&unsettled, &settled, &attemptStatus, &captureCount)
-	if err != nil || !unsettled || settled != "sent" || attemptStatus != "queued" || captureCount != 0 {
-		t.Fatalf("advisory wake changed request: pending=%v wake=%s status=%s captures=%d err=%v", unsettled, settled, attemptStatus, captureCount, err)
+	var settled string
+	if err := db.QueryRowContext(ctx, "SELECT wake_state FROM request_attempts WHERE request_id=?", requestID).Scan(&settled); err != nil || settled != "sent" {
+		t.Fatalf("job wake state = %q (%v)", settled, err)
 	}
 	shown := parseJobSendObject(t, invoke(0, nil, "orch", "job", "show", id, "--json"))["job"].(map[string]any)
 	if shown["manualPause"].(map[string]any)["by"] != "manual" || shown["heldSlot"].(map[string]any)["atMs"] != float64(1000) {
 		t.Fatalf("manual send changed pause or hold: %+v", shown)
-	}
-	screen, err := client.Capture(ctx, pane, ports.CaptureOpts{})
-	if err != nil || strings.Count(screen.Text, notice) != 1 {
-		t.Fatalf("expected one advisory notice in private pane: %q, %v", screen.Text, err)
 	}
 }
 

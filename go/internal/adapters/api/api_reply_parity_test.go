@@ -255,10 +255,14 @@ func TestAPIWakeStepLiveMatchesNativeBytes(t *testing.T) {
 // Each answer is compared, and so is what reached the pane (whether the
 // job's message and a receipt arrived), read with a bounded wait only after
 // an answer that reports a delivery. orch_job_wake stays out of scope.
-// Masked: ids, *Ms clock values, the member and the root.
+// Masked: ids, *Ms clock values, the preview digest, the member and the
+// root.
 func TestOrchJobSendLiveMatchesNativeBytes(t *testing.T) {
 	clock := regexp.MustCompile(`("[a-zA-Z]*(Ms|At)"):\d+`)
 	uuid := regexp.MustCompile(`[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}`)
+	// The preview digest covers the owner's random id, as in the offline orch
+	// pairs (orchWriteDigest).
+	digest := regexp.MustCompile(`"previewDigest":"[0-9a-f]*"`)
 	const message = "Report the live build"
 	const operation = "55555555-5555-4555-8555-555555555555"
 	answers := map[string][]string{}
@@ -276,6 +280,7 @@ func TestOrchJobSendLiveMatchesNativeBytes(t *testing.T) {
 			text := strings.NewReplacer(w.root, "<root>", w.sandbox, "<sandbox>", w.memberID, "<member>").Replace(
 				strings.TrimSpace(string(res.Stdout)) + "|" + strings.TrimSpace(string(res.Stderr)))
 			text = clock.ReplaceAllString(uuid.ReplaceAllString(text, "<id>"), `$1:0`)
+			text = digest.ReplaceAllString(text, `"previewDigest":"<digest>"`)
 			got = append(got, fmt.Sprintf("%s -> %d %s", label, res.ExitCode, text))
 			return string(res.Stdout)
 		}
