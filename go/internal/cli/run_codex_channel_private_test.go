@@ -68,6 +68,15 @@ func verifyPrivateCodexChannelReply(t *testing.T, c codexChannelCase) {
 		buildPrivateFixture(t, ctx, executable, "../../cmd/tmt-go")
 	}
 	implementation := filepath.Join(bin, "codex-channel-fixture")
+	if c.npm {
+		// Native observes the launcher's direct child by the name codex
+		// (evidence.rs observe_direct_main_child), as codex_launcher.rs's
+		// native/codex (here provider/codex, apart from the TMT_HOME decoy).
+		implementation = filepath.Join(world, "provider", "codex")
+		if err := os.Mkdir(filepath.Dir(implementation), 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
 	buildPrivateFixture(t, ctx, implementation, "../../test/fixtures/fakeprovider")
 	var launcherEnv []string
 	if c.npm {
