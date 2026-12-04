@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/install"
 	"github.com/tmt-ninja/tmt/go/internal/clistyle"
@@ -45,6 +46,188 @@ func readGuidedSetupCommand(root home.Root, userHome string, inv invocation) (gu
 		root: root, userHome: userHome, prefix: prefix, searchPath: searchPath,
 		agents: agents, extensions: readGuidedExtensionPlan(root, prefix),
 	}, nil
+}
+
+func (app application) runGuidedSetup(ctx context.Context, root home.Root, userHome string, inv invocation, stdout, stderr io.Writer) int {
+	fail := func(err error) int { return guidedSetupReportFailure(inv, stdout, stderr, err).status }
+	command, err := readGuidedSetupCommand(root, userHome, inv)
+	if err != nil {
+		return fail(err)
+	}
+	screen := app.upgradeScreen(inv, stdout, stderr)
+	decision := command.begin(ctx, inv, screen, stdout, stderr)
+	if decision.next == guidedSetupSelect {
+		accepted, err := command.extensions.choose(screen, stdout)
+		if err != nil {
+			return fail(err)
+		}
+		if !accepted {
+			if _, err := fmt.Fprintln(stdout, "No changes made."); err != nil {
+				return fail(err)
+			}
+			return 0
+		}
+		decision = command.afterSelection(ctx, inv, screen, stdout, stderr)
+	}
+	switch decision.next {
+	case guidedSetupFinished:
+		return decision.status
+	case guidedSetupAdopt:
+		if err := command.agents.AdoptCurrentHooks(); err != nil {
+			return fail(err)
+		}
+		if err := command.writeCurrent(ctx, inv, screen.style, stdout); err != nil {
+			return fail(err)
+		}
+		return 0
+	case guidedSetupAsk:
+		accepted, err := askGuidedSetupConsent(screen.input, stdout, stderr)
+		if err != nil {
+			return fail(err)
+		}
+		if !accepted {
+			return 0
+		}
+	}
+	status, err := app.applyGuidedSetup(ctx, command, inv, screen.style, stdout)
+	if err != nil {
+		return fail(err)
+	}
+	return status
+}
+
+func (p guidedExtensionPlan) choose(screen upgradeTerminal, stdout io.Writer) (bool, error) {
+	labels := make([]string, 0, len(p))
+	for _, row := range p {
+		labels = append(labels, fmt.Sprintf("%-7s %s", row.label(), row.description()))
+	}
+	return chooseInstallOffers(screen, stdout, labels, func(i int) string {
+		if p[i].selected {
+			return "x"
+		}
+		return " "
+	}, func(i int) string {
+		return p.toggle(p[i].product)
+	})
+}
+
+func askGuidedSetupConsent(input io.Reader, stdout, stderr io.Writer) (bool, error) {
+	if buffer, ok := stdout.(interface{ Flush() error }); ok {
+		if err := buffer.Flush(); err != nil {
+			return false, err
+		}
+	}
+	if _, err := io.WriteString(stderr, "Apply all of this? [y/N] "); err != nil {
+		return false, err
+	}
+	if buffer, ok := stderr.(interface{ Flush() error }); ok {
+		if err := buffer.Flush(); err != nil {
+			return false, err
+		}
+	}
+	approved, err := readConsentAnswer(input, false)
+	if err != nil || approved {
+		return approved, err
+	}
+	_, err = fmt.Fprintln(stderr, "No changes made.")
+	return false, err
+}
+
+func (app application) applyGuidedSetup(ctx context.Context, command guidedSetupCommand, inv invocation, terminal clistyle.Terminal, stdout io.Writer) (int, error) {
+	agents := command.agents.ApplyAgents()
+	agentOutcome := guidedSetupAgentOutcome{skipped: agents.Skipped}
+	for _, err := range agents.Errors {
+		agentOutcome.errors = append(agentOutcome.errors, guidedSetupError{Code: "SETUP_ERROR", Message: err.Error()})
+	}
+	var writeProduct func(string, string, string, guidedSetupProductOutcome) error
+	if !inv.json {
+		if err := writeGuidedAgentResults(stdout, terminal, command.userHome, agents); err != nil {
+			agentOutcome = guidedSetupAgentOutcome{errors: []guidedSetupError{{Code: "SETUP_ERROR", Message: err.Error()}}}
+		}
+		writeProduct = func(product, status, reason string, outcome guidedSetupProductOutcome) error {
+			return writeGuidedProductResult(stdout, terminal, product, status, reason, outcome)
+		}
+	}
+	report, status, err := collectGuidedSetupApplied(command.agents, command.extensions, agentOutcome, nil,
+		func(product string) guidedSetupProductOutcome {
+			return app.applyGuidedExtensionProduct(ctx, command.root, command.userHome, command.prefix, product)
+		}, writeProduct)
+	if err != nil {
+		return 1, err
+	}
+	guidance := command.guidance(ctx, report.confirmed)
+	if inv.json {
+		report.Guidance.Actions = append([]extensionAction{}, guidance...)
+		return status, writeGuidedSetupJSON(stdout, report)
+	}
+	for _, failure := range report.AgentErrors {
+		if err := clistyle.WriteWarning(stdout, terminal, failure.Message, ""); err != nil {
+			return 1, err
+		}
+	}
+	if err := clistyle.WriteHint(stdout, terminal, fmt.Sprintf("%d extension(s) ready; reload your agents so they read the new skills", report.ready)); err != nil {
+		return 1, err
+	}
+	if report.Error != nil {
+		if err := clistyle.WriteWarning(stdout, terminal, "Completed items were kept. Rerun: tmt setup --yes", ""); err != nil {
+			return 1, err
+		}
+	}
+	if err := writeGuidedSetupBackupWarnings(stdout, terminal, command.agents.Files); err != nil {
+		return 1, err
+	}
+	return status, writeGuidedSetupNext(stdout, terminal, guidance)
+}
+
+func writeGuidedAgentResults(w io.Writer, terminal clistyle.Terminal, userHome string, report install.GuidedSetupAgentReport) error {
+	for _, line := range report.Done {
+		if err := clistyle.WriteSuccess(w, terminal, line); err != nil {
+			return err
+		}
+	}
+	for _, line := range report.Notes {
+		if _, err := fmt.Fprintln(w, line); err != nil {
+			return err
+		}
+	}
+	for _, path := range report.Skipped {
+		if err := clistyle.WriteWarning(w, terminal, fmt.Sprintf("Left %s as it is; it changed after planning", clistyle.HomePath(path, userHome)), ""); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func writeGuidedProductResult(w io.Writer, terminal clistyle.Terminal, product, status, reason string, outcome guidedSetupProductOutcome) error {
+	line := product + ": " + strings.ReplaceAll(status, "_", " ")
+	switch status {
+	case "current", "installed":
+		if err := clistyle.WriteSuccess(w, terminal, line); err != nil {
+			return err
+		}
+	default:
+		if outcome.failure != nil {
+			reason = outcome.failure.Message
+		} else if reason == "" {
+			skills, _ := outcome.payload.get("skills").(orderedCompleteObject)
+			warning, _ := skills.get("warning").(orderedCompleteObject)
+			reason, _ = warning.get("message").(string)
+		}
+		if reason == "" {
+			reason = "Rerun: tmt setup --yes"
+		}
+		if err := clistyle.WriteWarning(w, terminal, line+": "+reason, ""); err != nil {
+			return err
+		}
+	}
+	for _, field := range []string{"restartHint", "retiredSquadHint"} {
+		if hint, ok := outcome.payload.get(field).(string); ok {
+			if err := clistyle.WriteHint(w, terminal, hint); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 type guidedSetupStep uint8
@@ -113,7 +296,7 @@ func guidedSetupAgentsCurrent(plan install.GuidedSetupHooks) bool {
 	})
 }
 
-func (c guidedSetupCommand) guidance(ctx context.Context) []extensionAction {
+func (c guidedSetupCommand) guidance(ctx context.Context, confirmed map[string]string) []extensionAction {
 	agent := ""
 	for _, detection := range c.agents.Detections {
 		if detection.State == install.GuidedSetupProviderPresent {
@@ -121,11 +304,11 @@ func (c guidedSetupCommand) guidance(ctx context.Context) []extensionAction {
 			break
 		}
 	}
-	return readExtensionListing(ctx, c.prefix, "", c.searchPath, agent, nil).Guidance.Actions
+	return readExtensionListing(ctx, c.prefix, "", c.searchPath, agent, nil, confirmed).Guidance.Actions
 }
 
 func (c guidedSetupCommand) writeCurrent(ctx context.Context, inv invocation, terminal clistyle.Terminal, stdout io.Writer) error {
-	guidance := c.guidance(ctx)
+	guidance := c.guidance(ctx, nil)
 	if inv.json {
 		return writeGuidedSetupJSON(stdout, guidedSetupCurrentDocument(c.agents, c.extensions, guidance))
 	}

@@ -102,3 +102,43 @@ func TestGuidedSetupReadOnlyRefusesInvalidRecord(t *testing.T) {
 		t.Fatal("invalid record refusal changed the private fixture")
 	}
 }
+
+func TestGuidedSetupSelectionRestoresTerminalBeforeConsent(t *testing.T) {
+	for _, test := range []struct {
+		name, keys string
+		accepted   bool
+	}{
+		{name: "review", keys: " \rno\n", accepted: true},
+		{name: "cancel", keys: "\x03yes\n"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			plan := guidedExtensionPlan{{product: "remote", selected: true}, {product: "colab", selected: true}}
+			raw := false
+			screen := upgradeTerminal{
+				input: strings.NewReader(test.keys),
+				enterRaw: func() (func() error, error) {
+					raw = true
+					return func() error { raw = false; return nil }, nil
+				},
+			}
+			var stdout, stderr bytes.Buffer
+			accepted, err := plan.choose(screen, &stdout)
+			if err != nil || accepted != test.accepted || raw {
+				t.Fatalf("selection = %t, raw = %t, error = %v", accepted, raw, err)
+			}
+			if !accepted {
+				if screen.input.(*strings.Reader).Len() != len("yes\n") {
+					t.Fatal("selection consumed the answer after cancellation")
+				}
+				return
+			}
+			if plan[0].selected || plan[1].selected || !strings.Contains(stdout.String(), "Colab was unchecked because it needs Remote.") {
+				t.Fatalf("dependency selection = %+v, output = %q", plan, &stdout)
+			}
+			approved, err := askGuidedSetupConsent(screen.input, &stdout, &stderr)
+			if err != nil || approved || stderr.String() != "Apply all of this? [y/N] No changes made.\n" {
+				t.Fatalf("consent = %t, output = %q, error = %v", approved, &stderr, err)
+			}
+		})
+	}
+}
