@@ -32,8 +32,15 @@ func (r bindingRows) ObserveLaunchActivity(observation ports.LaunchActivityObser
 		if *session.ProviderSessionID != observation.ProviderSession {
 			return false, nil
 		}
+		if observation.Transition == core.LaunchTransitionCompacted {
+			return r.observeCompacted(current, observation)
+		}
 		return r.observeAdmitted(observation)
 	case "unknown", "ended":
+		// Native admits a compaction only on its running key (propose).
+		if observation.Transition == core.LaunchTransitionCompacted {
+			return false, nil
+		}
 		return r.stageLaunchActivity(observation)
 	default:
 		return false, nil
@@ -44,7 +51,71 @@ func validLaunchObservation(observation ports.LaunchActivityObservation) bool {
 	return safeTime(observation.ObservedAtMs) && safeTime(observation.Owner.PID) && validStart(observation.Owner.StartIdentity) &&
 		safeTime(observation.Runtime.PID) && validStart(observation.Runtime.StartIdentity) &&
 		validStart(observation.ProviderSession) &&
-		(observation.Transition == core.LaunchTransitionStarted || observation.Transition == core.LaunchTransitionResumed)
+		(observation.Transition == core.LaunchTransitionStarted || observation.Transition == core.LaunchTransitionResumed ||
+			observation.Transition == core.LaunchTransitionCompacted)
+}
+
+// observeCompacted is native ClaudeObservation::propose for a compaction of
+// the running key (BindingSessionState::transition) committed with
+// commit_session's remembered launch state: the binding records the
+// compaction and the driver state keeps its source counters and turn
+// evidence (after_compaction, after_launch_start).
+func (r bindingRows) observeCompacted(current *core.Binding, observation ports.LaunchActivityObservation) (bool, error) {
+	session := observation.ProviderSession
+	next, ok := current.Session.Transition(observation.Runtime, &session, core.LaunchTransitionCompacted, nil)
+	if !ok {
+		return false, nil
+	}
+	var old *string
+	var version *uint16
+	err := r.one(`SELECT driver_state, driver_state_version FROM identity_session_preferences
+		WHERE identity_id = ? AND remembered_harness = ? AND provider_session_id = ?`,
+		current.IdentityID, core.DriverClaude, session).Scan(&old, &version)
+	if isNoRows(err) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	encoded, nextVersion, err := compactedClaudeDocument(old, version, observation)
+	if err != nil {
+		return false, err
+	}
+	changed, err := affectedOne(r.exec(`UPDATE bindings SET last_transition = ?1
+		WHERE id = ?2 AND runtime_state = 'running' AND last_transition IS ?3 AND runtime_pid = ?4
+			AND runtime_start_identity = ?5 AND observed_provider_session_id = ?6`,
+		*next.LastTransition, current.ID, current.Session.LastTransition, observation.Runtime.PID,
+		observation.Runtime.StartIdentity, session))
+	if err != nil || !changed {
+		return false, err
+	}
+	ok, err = affectedOne(r.exec(`UPDATE identity_session_preferences SET driver_state = ?1, driver_state_version = ?2
+		WHERE identity_id = ?3 AND remembered_harness = ?4 AND provider_session_id = ?5
+			AND driver_state IS ?6 AND driver_state_version IS ?7`,
+		encoded, nextVersion, current.IdentityID, core.DriverClaude, session, old, version))
+	err = requiredMutation(ok, err, "Claude compaction preferences changed")
+	return err == nil, err
+}
+
+// compactedClaudeDocument is native Claude driver_state for a Compacted
+// start: started(model, no usage, previous consumption and activity), then
+// after_launch_start with no startup readiness.
+func compactedClaudeDocument(raw *string, version *uint16, observation ports.LaunchActivityObservation) (string, uint16, error) {
+	document, _, valid := loadActivityDocument(raw, version)
+	if !valid {
+		document = make(map[string]json.RawMessage)
+	}
+	started, err := startedDocument(document, observation)
+	if err != nil {
+		return "", 0, err
+	}
+	previous := &decodedDriverState{}
+	if raw != nil && version != nil && valid {
+		if decoded := readDriverState(&core.ResumeDriverState{Version: *version, JSON: *raw}); decoded != nil {
+			previous = decoded
+		}
+	}
+	return compactedLaunchDocument(started, previous, observation.ProviderSession, observation.Runtime)
 }
 
 func (r bindingRows) stageLaunchActivity(observation ports.LaunchActivityObservation) (bool, error) {
@@ -132,6 +203,10 @@ func (r bindingRows) adoptLateLaunchSession(observation ports.LaunchActivityObse
 		return false, nil
 	}
 	encoded, next, err := launchStartDocument(document, previous, observation)
+	if observation.Transition == core.LaunchTransitionCompacted {
+		// Native name_launch admits a compaction that names the launch.
+		encoded, next, err = compactedClaudeDocument(old, version, observation)
+	}
 	if err != nil {
 		return false, err
 	}

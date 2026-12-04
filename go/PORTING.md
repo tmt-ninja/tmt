@@ -2794,9 +2794,10 @@ remove or keep (lead final gap review).
   Open: Codex hook paths do not name their server yet (rebase onto go-2's
   codex-cb first); Agy tool activity names none (its storage reports only
   waitingSince); `--caller-session` stays NOT_PORTED (caller_session_command
-  worker). Because Pi runs its hook synchronously and the parent captures
-  after the session commit, the Pi channel may listen only after that
-  capture; the pi-channel reentry case waits for the channel socket first.
+  worker). In both runtimes the parent captures after the session commit
+  and Pi runs its hook synchronously, so the Pi channel listens only after
+  that capture: channel readiness trails session admission, and the
+  pi-channel reentry case waits for the channel socket first.
   Claude non-start lifecycle (go-3, 12-05, lead mandate for core): native
   drivers/claude.rs decode_hook is `claude.DecodeLifecycle`; a SessionEnd
   (clear, resume, logout, prompt_input_exit, other) proves the pane's main
@@ -2813,8 +2814,15 @@ remove or keep (lead final gap review).
   CLI-29 ports them. Case 891
   (`TestWorkspaceCaptureAdmittedLaunchResumeAndProviderHookObservations`)
   runs the scripted parent as `claude`, as the e2e image installs
-  claude-hook-fixture. Still open: Claude SessionStart clear, compact and
-  fork (the starting proposals). Follow-up for one owner (go-2's area):
+  claude-hook-fixture. SessionStart compact (step 1 of the starts) goes
+  through the existing start owner, storage ObserveLaunchActivity: a
+  compaction of the running launch-owned key takes core Transition and keeps
+  the driver state's activity and consumption (after_compaction then
+  after_launch_start, compactedLaunchDocument shared with Codex's
+  compaction), a sessionless launch is named by it (name_launch through
+  adoptLateLaunchSession), and anything else admits nothing. Still open:
+  SessionStart clear and fork (steps 2-3), and start refusals stay silent in
+  Go where native records AdmissionRefused and fails the hook (step 3). Follow-up for one owner (go-2's area):
   storage/codex_hook.go implements the same session rules inline in SQL
   (TestCodexHookEmbeddedTransitions*); it should move onto the core
   Transition/HoldSwitch functions.

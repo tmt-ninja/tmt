@@ -121,3 +121,16 @@ func TestClaudeEndProposalMatchesNative(t *testing.T) {
 		t.Fatal("a starting event took the end proposal")
 	}
 }
+
+// Native decode_hook: a compaction is a start, never startup-ready; clear and
+// fork starts wait for the next steps.
+func TestClaudeStartupDecodesCompactionWithoutReadiness(t *testing.T) {
+	compact := decodeStartup(lifecyclePayload(t, map[string]any{"hook_event_name": "SessionStart", "source": "compact", "session_id": "current"}))
+	if compact.session != "current" || compact.transition != core.LaunchTransitionCompacted || compact.idle {
+		t.Fatalf("compact start = %+v", compact)
+	}
+	startup := decodeStartup(lifecyclePayload(t, map[string]any{"hook_event_name": "SessionStart", "source": "startup", "session_id": "current"}))
+	if !startup.idle || startup.transition != core.LaunchTransitionStarted {
+		t.Fatalf("startup = %+v", startup)
+	}
+}

@@ -125,10 +125,15 @@ func decodeStartup(input []byte) startup {
 		transition = core.LaunchTransitionStarted
 	case "resume":
 		transition = core.LaunchTransitionResumed
+	case "compact":
+		transition = core.LaunchTransitionCompacted
 	default:
+		// NOT PORTED (CLI-34 A steps 2-3): clear and fork starts.
 		return startup{}
 	}
-	result := startup{session: event.Session, transition: transition, idle: event.Prompt == nil, model: event.Model}
+	// Native decode_hook: only a startup or resume start is startup-ready.
+	ready := transition != core.LaunchTransitionCompacted && event.Prompt == nil
+	result := startup{session: event.Session, transition: transition, idle: ready, model: event.Model}
 	var tokens uint64
 	if event.Tokens != nil && json.Unmarshal(event.Tokens, &tokens) == nil {
 		result.contextTokens = &tokens

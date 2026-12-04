@@ -240,9 +240,17 @@ func (r bindingRows) codexStartDocument(event ports.CodexHookObservation) (strin
 	return suppressStartupIdle(document, event.Session, event.Runtime)
 }
 
-// Compaction leaves the source counters and turn evidence intact. Version
-// selection and optional-field trimming follow native driver_state::Document.
 func codexCompactedDocument(document map[string]json.RawMessage, previous *decodedDriverState, event ports.CodexHookObservation) (string, uint16, error) {
+	return compactedLaunchDocument(document, previous, event.Session, event.Runtime)
+}
+
+// compactedLaunchDocument is native driver_state::after_compaction then
+// after_launch_start for a launch-owned start that is never startup-ready:
+// compaction leaves the source counters and turn evidence intact. Version
+// selection and optional-field trimming follow native driver_state::Document.
+func compactedLaunchDocument(document map[string]json.RawMessage, previous *decodedDriverState, session string,
+	runtime core.ProcessIncarnation,
+) (string, uint16, error) {
 	if previous.activity != nil {
 		activity, err := json.Marshal(previous.activity)
 		if err != nil {
@@ -253,9 +261,9 @@ func codexCompactedDocument(document map[string]json.RawMessage, previous *decod
 	if previous.consumption != nil {
 		document["consumption"] = json.RawMessage(previous.consumption)
 	}
-	if previous.activity == nil || previous.activity.PID != event.Runtime.PID ||
-		previous.activity.Start != event.Runtime.StartIdentity {
-		encoded, version, err := suppressStartupIdle(document, event.Session, event.Runtime)
+	if previous.activity == nil || previous.activity.PID != runtime.PID ||
+		previous.activity.Start != runtime.StartIdentity {
+		encoded, version, err := suppressStartupIdle(document, session, runtime)
 		if !errors.Is(err, errOversizedDriverState) {
 			return encoded, version, err
 		}
