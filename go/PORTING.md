@@ -4070,9 +4070,19 @@ remove or keep (lead final gap review).
   awaiting-next-session also prove the caller before `launch:binding`
   (`binding/session.rs:565-575`, `provider_hook_command.rs:2197-2203,1250-1260`).
   Fakes cover all three awaiting transitions, process/deadline precedence,
-  and definitely-unsent settlement after a refused recheck. Handoff:
+  and definitely-unsent settlement after a refused recheck. An awaiting
+  Claude binding reports `launch:binding` for a different proved live
+  runtime before any launcher probe (`binding/session.rs:582-589`,
+  `provider_hook_command.rs:2205-2214,1250-1260`). Matching runtime stays
+  quiet; fake cases pin PID reuse, process/deadline precedence and
+  definitely-unsent claimed recheck. Handoff:
   go-1/next-wip, remaining caller, process and continuation diagnostics
   still open. Focused checks only.
+  - [ ] Claude awaiting-session continuation writer and fresh recheck.
+    Port the exact same-runtime, owned-session transition and refusal
+    mapping from `provider_hook_command.rs::continue_awaiting_session`.
+    Start with a storage reuse and boundary scope; the current slice
+    only classifies a proved runtime mismatch.
 - [x] `CLI-49h`. Antigravity legacy `__focus-hook` restart notice.
   `runAgyDigest` uses the native `AgyLifecycle::encode_hook_notice` shape
   after exact launch proof on the empty path and after the active-attempt

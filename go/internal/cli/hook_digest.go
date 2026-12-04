@@ -318,6 +318,9 @@ func (app application) proveClaudeStop(ctx context.Context, root home.Root, stor
 			!reflect.DeepEqual(remembered.PriorBinding, &capture.Binding) {
 			return claude.StartupCapture{}, core.ProcessIncarnation{}, nil
 		}
+		if probe.Server.Host == "tmux" && hookAwaitingNextSession(capture.Binding.Session) {
+			return claude.StartupCapture{}, core.ProcessIncarnation{}, claudeDigestAwaitingRefusal(ctx, capture, claim, probe, runner, reportedPID)
+		}
 		selected := remembered.Selected
 		rememberedMismatch = selected == nil || selected.Driver != core.DriverClaude || selected.ProviderSession != stop.Session
 		inactiveMarker = probe.Server.Host == "tmux" && digestInactiveMarker(capture.Identity, capture.Binding, probe)
@@ -352,26 +355,56 @@ func claudeDigestInactiveBinding(binding core.Binding) bool {
 		!hookAwaitingNextSession(state)
 }
 
+// claudeDigestAwaitingRefusal names runtime drift without attempting continuation.
+func claudeDigestAwaitingRefusal(ctx context.Context, capture claude.StartupCapture, claim callerClaim, probe core.EndpointProbe,
+	runner ports.Process, reportedPID uint32,
+) error {
+	binding := &capture.Binding
+	recorded := binding.Session.Runtime
+	if binding.Session.PlainProgram != nil || binding.PaneIncarnation == nil ||
+		recorded == nil || !validHookIncarnation(*recorded) || !validHookIncarnation(capture.Owner) {
+		return nil
+	}
+	if evidence, _ := core.EvaluateBinding(capture.Identity, binding, probe); evidence != core.BindingActive {
+		return nil
+	}
+	main, err := proveClaudeDigestTmuxCaller(ctx, claim, probe, runner, reportedPID)
+	if err != nil {
+		return err
+	}
+	if main.Valid() && (uint64(main.PID) != recorded.PID || main.Start != recorded.StartIdentity) {
+		return hookDigestRefusal("launch:binding")
+	}
+	return nil
+}
+
 // claudeDigestTmuxCallerRefusal proves the caller before reporting a refusal from storage.
 func claudeDigestTmuxCallerRefusal(ctx context.Context, claim callerClaim, probe core.EndpointProbe,
 	runner ports.Process, reportedPID uint32, refusal hookDigestRefusal,
 ) error {
+	main, err := proveClaudeDigestTmuxCaller(ctx, claim, probe, runner, reportedPID)
+	if err != nil || !main.Valid() {
+		return err
+	}
+	return refusal
+}
+
+func proveClaudeDigestTmuxCaller(ctx context.Context, claim callerClaim, probe core.EndpointProbe,
+	runner ports.Process, reportedPID uint32,
+) (runtime.Incarnation, error) {
 	if !claim.matchesProbe(probe) || probe.Server.ID == "" || probe.Server.StartTime == "" || len(probe.Panes) != 1 {
-		return nil
+		return runtime.Incarnation{}, nil
 	}
 	pane := probe.Panes[0]
 	if pane.Incarnation == nil || !validHookIncarnation(core.ProcessIncarnation{PID: pane.PID, StartIdentity: *pane.Incarnation}) {
-		return nil
+		return runtime.Incarnation{}, nil
 	}
 	observer := runtime.Observer{Process: runner, ReportCallerProbeFailure: true}
 	main, err := observer.MainInPane(ctx, os.Getpid(), int(pane.PID), "claude")
 	if err != nil || main.Valid() && reportedPID != 0 && uint64(main.PID) != uint64(reportedPID) {
-		return claudeDigestCallerProcessRefusal(ctx)
+		return runtime.Incarnation{}, claudeDigestCallerProcessRefusal(ctx)
 	}
-	if !main.Valid() {
-		return nil
-	}
-	return refusal
+	return main, nil
 }
 
 func claudeDigestCallerProcessRefusal(ctx context.Context) hookDigestRefusal {
