@@ -446,24 +446,24 @@ func checkNativeManifest(body []byte, target, version string, archive nativeAsse
 	return checkNativeProductManifest(body, "tmt-cli", target, version, archive)
 }
 
-// Published extensions verify the syntactically valid manifest checksum
-// against acquired bytes at artifact verification time, as native does.
-func checkNativeProductManifest(body []byte, app, target, version string, archive nativeAsset) error {
-	var manifest struct {
-		Artifacts map[string]struct {
-			Kind          string            `json:"kind"`
-			Name          string            `json:"name"`
-			TargetTriples []string          `json:"target_triples"`
-			Checksums     map[string]string `json:"checksums"`
-		} `json:"artifacts"`
-		Releases []struct {
-			AppName    string   `json:"app_name"`
-			AppVersion string   `json:"app_version"`
-			Artifacts  []string `json:"artifacts"`
-		} `json:"releases"`
-	}
+type nativeProductManifest struct {
+	Artifacts map[string]struct {
+		Kind          string            `json:"kind"`
+		Name          string            `json:"name"`
+		TargetTriples []string          `json:"target_triples"`
+		Checksums     map[string]string `json:"checksums"`
+	} `json:"artifacts"`
+	Releases []struct {
+		AppName    string   `json:"app_name"`
+		AppVersion string   `json:"app_version"`
+		Artifacts  []string `json:"artifacts"`
+	} `json:"releases"`
+}
+
+func readNativeProductManifest(body []byte, app string) (nativeProductManifest, error) {
+	var manifest nativeProductManifest
 	if len(body) > nativeManifestLimit {
-		return errors.New("Invalid native manifest JSON.")
+		return nativeProductManifest{}, errors.New("Invalid native manifest JSON.")
 	}
 	var err error
 	if app == "tmt-cli" {
@@ -472,11 +472,15 @@ func checkNativeProductManifest(body []byte, app, target, version string, archiv
 		err = jsonv2.Unmarshal(body, &manifest, jsontext.AllowDuplicateNames(true))
 	}
 	if err != nil {
-		return errors.New("Invalid native manifest JSON.")
+		return nativeProductManifest{}, errors.New("Invalid native manifest JSON.")
 	}
 	if manifest.Releases == nil || manifest.Artifacts == nil {
-		return errors.New("Native manifest releases or artifacts are missing.")
+		return nativeProductManifest{}, errors.New("Native manifest releases or artifacts are missing.")
 	}
+	return manifest, nil
+}
+
+func (manifest nativeProductManifest) selectArchive(app, target string) (string, error) {
 	match := ""
 	for name, item := range manifest.Artifacts {
 		if item.Kind != "executable-zip" || !slices.Equal(item.TargetTriples, []string{target}) {
@@ -485,7 +489,7 @@ func checkNativeProductManifest(body []byte, app, target, version string, archiv
 		for _, item := range manifest.Releases {
 			if item.AppName == app && slices.Contains(item.Artifacts, name) {
 				if match != "" && match != name {
-					return errors.New("Native manifest must select exactly one target archive.")
+					return "", errors.New("Native manifest must select exactly one target archive.")
 				}
 				match = name
 				break
@@ -493,7 +497,55 @@ func checkNativeProductManifest(body []byte, app, target, version string, archiv
 		}
 	}
 	if match == "" {
-		return errors.New("Native manifest must select exactly one target archive.")
+		return "", errors.New("Native manifest must select exactly one target archive.")
+	}
+	return match, nil
+}
+
+// SelectNativeCLIArchive returns the manifest's unique CLI selection. In
+// a PR transfer the frozen artifact evidence binds the archive bytes.
+func SelectNativeCLIArchive(body []byte, target string) (name, version string, err error) {
+	const app = "tmt-cli"
+	manifest, err := readNativeProductManifest(body, app)
+	if err != nil {
+		return "", "", err
+	}
+	match, err := manifest.selectArchive(app, target)
+	if err != nil {
+		return "", "", err
+	}
+	entry := manifest.Artifacts[match]
+	if entry.Name != match {
+		return "", "", errors.New("Native archive metadata or target does not match.")
+	}
+	if !lowerHex(entry.Checksums["sha256"], 64) {
+		return "", "", errors.New("Native archive requires a SHA-256 checksum.")
+	}
+	matches := 0
+	for _, row := range manifest.Releases {
+		if slices.Contains(row.Artifacts, match) {
+			matches++
+			if row.AppName == app {
+				version = row.AppVersion
+			}
+		}
+	}
+	if matches != 1 || version == "" {
+		return "", "", errors.New("Native archive must belong to exactly one TMT release.")
+	}
+	return match, version, nil
+}
+
+// Published extensions verify the syntactically valid manifest checksum
+// against acquired bytes at artifact verification time, as native does.
+func checkNativeProductManifest(body []byte, app, target, version string, archive nativeAsset) error {
+	manifest, err := readNativeProductManifest(body, app)
+	if err != nil {
+		return err
+	}
+	match, err := manifest.selectArchive(app, target)
+	if err != nil {
+		return err
 	}
 	entry := manifest.Artifacts[match]
 	if match != archive.Name || entry.Name != match || app == "tmt-cli" && entry.Checksums["sha256"] != archive.SHA256 {

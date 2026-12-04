@@ -17,6 +17,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/tmt-ninja/tmt/go/internal/adapters/release"
 )
 
 const (
@@ -696,4 +698,176 @@ func parseNativePRCatalog(raw []byte, pr uint32, head string, millis uint64) (na
 		}
 	}
 	return catalog, nil
+}
+
+type nativePRFreshObservation struct {
+	pull, timeline, inventory, run, catalog, payload jsontext.Value
+}
+
+type nativePRPayload struct {
+	manifest []byte
+	archive  []byte
+}
+
+func observeNativePRAdmission(ctx context.Context, api *nativePRMetadataReader, pr uint32,
+	initial nativePRInitialObservation, frozen nativePRCatalogSelection, selected nativePRPayloadSelection, apply bool,
+) (nativePRPayload, nativePRFreshObservation, error) {
+	var payload nativePRPayload
+	if apply {
+		var err error
+		payload, err = downloadNativePRPayload(ctx, api, selected)
+		if err != nil {
+			return nativePRPayload{}, nativePRFreshObservation{}, err
+		}
+	}
+	fresh, err := readNativePRFreshObservation(ctx, api, pr, initial, frozen, selected)
+	if err != nil {
+		return nativePRPayload{}, nativePRFreshObservation{}, err
+	}
+	return payload, fresh, nil
+}
+
+func downloadNativePRPayload(ctx context.Context, api *nativePRMetadataReader, selected nativePRPayloadSelection) (nativePRPayload, error) {
+	body, err := api.zip(ctx, selected.payloadMetadata, nativePRPayloadZIPMax)
+	if err != nil {
+		return nativePRPayload{}, err
+	}
+	candidate := selected.candidate
+	payload, err := readNativePRPayloadZIP(body, candidate.DistManifest, candidate.Archive)
+	if err != nil {
+		return nativePRPayload{}, err
+	}
+	name, version, err := release.SelectNativeCLIArchive(payload.manifest, candidate.Target)
+	if err != nil {
+		return nativePRPayload{}, err
+	}
+	if _, ok := parseExtensionVersion(version); !ok {
+		return nativePRPayload{}, errors.New("Native release version is invalid.")
+	}
+	if name != candidate.Archive.Name || version != candidate.Version {
+		return nativePRPayload{}, errors.New("Catalog and native cargo-dist selection disagree.")
+	}
+	return payload, nil
+}
+
+func readNativePRFreshObservation(ctx context.Context, api *nativePRMetadataReader, pr uint32,
+	initial nativePRInitialObservation, frozen nativePRCatalogSelection, selected nativePRPayloadSelection,
+) (nativePRFreshObservation, error) {
+	pull, err := api.metadata(ctx, fmt.Sprintf("pulls/%d", pr))
+	if err != nil {
+		return nativePRFreshObservation{}, err
+	}
+	head, err := nativePRPullHead(pull, pr)
+	if err != nil {
+		return nativePRFreshObservation{}, err
+	}
+	if head != initial.head {
+		return nativePRFreshObservation{}, errors.New("PR head changed before admission.")
+	}
+	timeline, err := api.metadata(ctx, fmt.Sprintf("issues/%d/timeline?per_page=100&page=1", pr))
+	if err != nil {
+		return nativePRFreshObservation{}, err
+	}
+	epoch, err := nativePREligibilityFromAPI(pull, timeline)
+	if err != nil {
+		return nativePRFreshObservation{}, err
+	}
+	if epoch != initial.epoch {
+		return nativePRFreshObservation{}, errors.New("PR eligibility epoch changed before admission.")
+	}
+	inventory, err := api.metadata(ctx, frozen.inventoryRoute)
+	if err != nil {
+		return nativePRFreshObservation{}, err
+	}
+	if _, err := readNativePRCatalogInventory(inventory, fmt.Sprintf("tmt-pr-rc-catalog-v2-pr%d", pr)); err != nil {
+		return nativePRFreshObservation{}, err
+	}
+	run, err := api.metadata(ctx, frozen.runRoute)
+	if err != nil {
+		return nativePRFreshObservation{}, err
+	}
+	catalog, err := api.metadata(ctx, frozen.catalogRoute)
+	if err != nil {
+		return nativePRFreshObservation{}, err
+	}
+	payload, err := api.metadata(ctx, selected.payloadRoute)
+	if err != nil {
+		return nativePRFreshObservation{}, err
+	}
+	if !sameNativePRMetadata(inventory, frozen.inventory) || !sameNativePRMetadata(run, frozen.run) ||
+		!sameNativePRMetadata(catalog, frozen.metadata) || !sameNativePRMetadata(payload, selected.payloadMetadata) {
+		return nativePRFreshObservation{}, errors.New("PR candidate changed before its admission snapshot.")
+	}
+	return nativePRFreshObservation{pull: pull, timeline: timeline, inventory: inventory, run: run, catalog: catalog, payload: payload}, nil
+}
+
+func readNativePRPayloadZIP(body []byte, manifest, archive nativePRArchiveMember) (nativePRPayload, error) {
+	bad := errors.New("Actions ZIP does not match its fixed member inventory.")
+	if len(body) > nativePRPayloadZIPMax {
+		return nativePRPayload{}, bad
+	}
+	if err := checkNativePRZIPInventory(body, 2); err != nil {
+		return nativePRPayload{}, err
+	}
+	decoded, err := zip.NewReader(bytes.NewReader(body), int64(len(body)))
+	if err != nil || len(decoded.File) != 2 || !nativePRZIPRangesDisjoint(decoded.File, len(body)) {
+		return nativePRPayload{}, bad
+	}
+	var payload nativePRPayload
+	for _, file := range decoded.File {
+		switch {
+		case file.Name == manifest.Name && payload.manifest == nil:
+			payload.manifest = readNativePRZIPMember(file, manifest, 4<<20)
+		case file.Name == archive.Name && payload.archive == nil:
+			payload.archive = readNativePRZIPMember(file, archive, 64<<20)
+		default:
+			return nativePRPayload{}, bad
+		}
+	}
+	if payload.manifest == nil || payload.archive == nil {
+		return nativePRPayload{}, bad
+	}
+	return payload, nil
+}
+
+// Like native zip::ZipArchive::has_overlapping_files, compare nonempty
+// compressed ranges before permitting either member to expand.
+func nativePRZIPRangesDisjoint(files []*zip.File, size int) bool {
+	type span struct{ start, end uint64 }
+	var ranges []span
+	for _, file := range files {
+		if file.CompressedSize64 == 0 {
+			continue
+		}
+		offset, err := file.DataOffset()
+		if err != nil || offset < 0 || offset > int64(size) || file.CompressedSize64 > uint64(int64(size)-offset) {
+			return false
+		}
+		current := span{uint64(offset), uint64(offset) + file.CompressedSize64}
+		for _, previous := range ranges {
+			if previous.start <= current.end && current.start <= previous.end {
+				return false
+			}
+		}
+		ranges = append(ranges, current)
+	}
+	return true
+}
+
+func readNativePRZIPMember(file *zip.File, expected nativePRArchiveMember, bound uint64) []byte {
+	mode := file.Mode()
+	if file.Flags&1 != 0 || !mode.IsRegular() || mode&(fs.ModeSetuid|fs.ModeSetgid|fs.ModeSticky) != 0 ||
+		expected.Bytes == 0 || expected.Bytes > bound || file.UncompressedSize64 != expected.Bytes {
+		return nil
+	}
+	reader, err := file.Open()
+	if err != nil {
+		return nil
+	}
+	defer reader.Close()
+	contents, err := io.ReadAll(io.LimitReader(reader, int64(expected.Bytes)+1))
+	if err != nil || uint64(len(contents)) != expected.Bytes || nativePRDigest(contents) != expected.SHA256 {
+		return nil
+	}
+	return contents
 }

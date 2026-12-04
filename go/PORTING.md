@@ -3428,9 +3428,11 @@ remove or keep (lead final gap review).
   Slice 5b-2b authenticates the fixed-member catalog ZIP against its
   observed size and digest, validates every declared product group, and
   freezes the exact CLI candidate and payload metadata. This slice only
-  downloads the catalog ZIP. Handoff: go-1/cli48c-wip. Next scope payload
-  ZIP, one fresh admission observation and alpha/local schema evidence.
-  Command wiring waits for all admission gates.
+  downloads the catalog ZIP. Slice 5b-3a verifies the two fixed payload ZIP
+  members only for apply, then reads the pull, epoch, inventory and artifact
+  evidence once for either apply or preview. Drift refuses before schema
+  reads. Handoff: go-1/cli48c-wip. Next bind alpha/local schema and seal the
+  captured admission fingerprint. Command wiring waits for all admission gates.
 - [x] `CLI-48d`. Native offline `__native-install` arguments and dispatch.
   The merged entry handles archive/manifest/prefix/channel/product and
   pin/unpin over the verified offline adapters. Trial refuses before opening

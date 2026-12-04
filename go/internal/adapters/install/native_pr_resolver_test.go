@@ -4,6 +4,7 @@ import (
 	"archive/zip"
 	"bytes"
 	"context"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -467,6 +468,177 @@ func TestSelectNativePRPayloadMetadataDoesNotDownloadPayload(t *testing.T) {
 				got.catalogDigest != nativePRDigest(raw) || got.catalogZIPDigest != nativePRDigest(archive) ||
 				string(got.payloadMetadata) != payload || got.payloadRoute != payloadRoute {
 				t.Fatalf("payload metadata selection = %+v, %v", got, err)
+			}
+		})
+	}
+}
+
+func fixtureNativePRPayloadZIP(t *testing.T, manifest, archive nativePRArchiveMember, manifestBytes, archiveBytes []byte) []byte {
+	t.Helper()
+	var body bytes.Buffer
+	writer := zip.NewWriter(&body)
+	for _, file := range []struct {
+		name string
+		body []byte
+	}{{manifest.Name, manifestBytes}, {archive.Name, archiveBytes}} {
+		member, err := writer.Create(file.name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := member.Write(file.body); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := writer.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return body.Bytes()
+}
+
+func TestNativePRPayloadZIPRequiresDisjointExactMembers(t *testing.T) {
+	a, b := []byte("manifest"), []byte("archive")
+	manifest := nativePRArchiveMember{Name: "dist-manifest.json", Bytes: uint64(len(a)), SHA256: nativePRDigest(a)}
+	archive := nativePRArchiveMember{Name: "tmt-cli-fixture.tar.gz", Bytes: uint64(len(b)), SHA256: nativePRDigest(b)}
+	zipped := fixtureNativePRPayloadZIP(t, manifest, archive, a, b)
+	got, err := readNativePRPayloadZIP(zipped, manifest, archive)
+	if err != nil || !bytes.Equal(got.manifest, a) || !bytes.Equal(got.archive, b) {
+		t.Fatalf("payload members = %+v, %v", got, err)
+	}
+	overlap := bytes.Clone(zipped)
+	end := len(overlap) - 22
+	central := int(binary.LittleEndian.Uint32(overlap[end+16:]))
+	first := overlap[central:]
+	second := first[46+int(binary.LittleEndian.Uint16(first[28:]))+
+		int(binary.LittleEndian.Uint16(first[30:]))+int(binary.LittleEndian.Uint16(first[32:])):]
+	copy(second[42:46], first[42:46])
+	badDigest := archive
+	badDigest.SHA256 = nativePRDigest(a)
+	badSize := archive
+	badSize.Bytes++
+	badName := archive
+	badName.Name = "../" + badName.Name
+	for _, test := range []struct {
+		name   string
+		body   []byte
+		member nativePRArchiveMember
+	}{
+		{"overlap", overlap, archive},
+		{"size mismatch", zipped, badSize},
+		{"digest mismatch", zipped, badDigest},
+		{"non-root name", fixtureNativePRPayloadZIP(t, manifest, badName, a, b), archive},
+		{"duplicate basename", fixtureNativePRPayloadZIP(t, manifest, manifest, a, b), archive},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			if got, err := readNativePRPayloadZIP(test.body, manifest, test.member); err == nil ||
+				err.Error() != "Actions ZIP does not match its fixed member inventory." || got.manifest != nil || got.archive != nil {
+				t.Fatalf("payload = %+v, %v", got, err)
+			}
+		})
+	}
+}
+
+func TestNativePRAdmissionDownloadsOnlyForApplyAndRereadsOnce(t *testing.T) {
+	const payloadRoute = "actions/artifacts/1003"
+	const timelineRoute = "issues/234/timeline?per_page=100&page=1"
+	const runRoute = "actions/runs/9001"
+	const catalogRoute = "actions/artifacts/8201"
+	const pullRoute = "pulls/234"
+	const zipRoute = payloadRoute + "/zip"
+	base := fixturePRCatalogDocument()
+	candidate := base.Candidates[3]
+	archiveBytes := []byte("private archive bytes")
+	digest := nativePRDigest(archiveBytes)
+	manifest, err := json.Marshal(map[string]any{
+		"artifacts": map[string]any{candidate.Archive.Name: map[string]any{
+			"kind": "executable-zip", "name": candidate.Archive.Name, "target_triples": []string{candidate.Target},
+			"checksums": map[string]string{"sha256": digest},
+		}},
+		"releases": []any{map[string]any{
+			"app_name": "tmt-cli", "app_version": candidate.Version, "artifacts": []string{candidate.Archive.Name},
+		}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	candidate.Archive.SHA256, candidate.Archive.Bytes = digest, uint64(len(archiveBytes))
+	candidate.DistManifest.SHA256, candidate.DistManifest.Bytes = nativePRDigest(manifest), uint64(len(manifest))
+	zipBytes := fixtureNativePRPayloadZIP(t, candidate.DistManifest, candidate.Archive, manifest, archiveBytes)
+	pull, timeline := []byte(fixtureNativePRPull), []byte("["+fixtureNativePREnabled+"]")
+	epoch, err := nativePREligibilityFromAPI(pull, timeline)
+	if err != nil {
+		t.Fatal(err)
+	}
+	initial := nativePRInitialObservation{head: strings.Repeat("a", 40), epoch: epoch, pull: pull, timeline: timeline}
+	catalog := fixturePRArtifact(8201, 9001, fixturePRCatalogName, 19, digest)
+	oldInventory := fixturePRInventory(catalog)
+	oldRun := fixturePRRun(9001, nativePRWorkflowID)
+	payloadMetadata := fixturePRArtifact(1003, 9001, candidate.PayloadArtifact.Name, uint64(len(zipBytes)), nativePRDigest(zipBytes))
+	frozen := nativePRCatalogSelection{inventoryRoute: fixturePRInventoryRoute, runRoute: runRoute, catalogRoute: catalogRoute,
+		inventory: []byte(oldInventory), run: []byte(oldRun), metadata: []byte(catalog)}
+	selected := nativePRPayloadSelection{candidate: candidate, payloadRoute: payloadRoute, payloadMetadata: []byte(payloadMetadata)}
+	for _, test := range []struct {
+		name, route, replacement, want string
+		apply                          bool
+		freshCalls                     int
+	}{
+		{name: "preview only", freshCalls: 6},
+		{name: "apply before observation", apply: true, freshCalls: 6},
+		{name: "head changed", route: pullRoute, replacement: strings.Replace(fixtureNativePRPull, initial.head, strings.Repeat("b", 40), 1),
+			want: "PR head changed before admission.", freshCalls: 1},
+		{name: "epoch changed", route: timelineRoute, replacement: "[" + strings.Replace(fixtureNativePREnabled, "6202", "6203", 1) + "]",
+			want: "PR eligibility epoch changed before admission.", freshCalls: 2},
+		{name: "inventory invalid", route: fixturePRInventoryRoute, replacement: `{"total_count":1,"artifacts":[]}`,
+			want: "Named PR catalog inventory is incomplete or excessive.", freshCalls: 3},
+		{name: "run changed", route: runRoute, replacement: strings.Replace(oldRun, `"run_attempt":2`, `"run_attempt":3`, 1),
+			want: "PR candidate changed before its admission snapshot.", freshCalls: 6},
+		{name: "catalog changed", route: catalogRoute, replacement: strings.Replace(catalog, "false", "true", 1),
+			want: "PR candidate changed before its admission snapshot.", freshCalls: 6},
+		{name: "payload metadata changed", route: payloadRoute, replacement: strings.Replace(payloadMetadata, "false", "true", 1),
+			want: "PR candidate changed before its admission snapshot.", freshCalls: 6},
+		{name: "payload ZIP digest before fresh reads", route: zipRoute, replacement: "corrupt", want: "Actions ZIP does not match authenticated artifact metadata.", apply: true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			routes := []string{pullRoute, timelineRoute, fixturePRInventoryRoute, runRoute, catalogRoute, payloadRoute}
+			if test.apply {
+				routes = append([]string{zipRoute}, routes...)
+			}
+			responses := map[string][]byte{
+				pullRoute: pull, timelineRoute: timeline, fixturePRInventoryRoute: []byte(oldInventory),
+				runRoute: []byte(oldRun), catalogRoute: []byte(catalog), payloadRoute: []byte(payloadMetadata), zipRoute: zipBytes,
+			}
+			if test.route != "" {
+				responses[test.route] = []byte(test.replacement)
+			}
+			calls := 0
+			api := newNativePRMetadataReader(func(_ context.Context, url, _ string, limit int) ([]byte, string, error) {
+				if calls >= len(routes) || url != nativePRAPIRoot+"/"+routes[calls] {
+					t.Fatalf("unexpected request %d: %s", calls, url)
+				}
+				route := routes[calls]
+				calls++
+				if route == zipRoute && limit != nativePRPayloadZIPMax {
+					t.Fatalf("payload GET limit = %d", limit)
+				}
+				return responses[route], "", nil
+			}, time.Now().Add(time.Minute))
+			got, fresh, err := observeNativePRAdmission(t.Context(), api, 234, initial, frozen, selected, test.apply)
+			expected := test.freshCalls
+			if test.apply {
+				expected++
+			}
+			if calls != expected || api.requests != test.freshCalls {
+				t.Fatalf("calls %d, metadata %d, want %d and %d", calls, api.requests, expected, test.freshCalls)
+			}
+			if test.want != "" {
+				if err == nil || err.Error() != test.want || got.manifest != nil || fresh.pull != nil {
+					t.Fatalf("observation = %+v, %+v, %v, want %q", got, fresh, err, test.want)
+				}
+				return
+			}
+			if err != nil || !bytes.Equal(fresh.payload, []byte(payloadMetadata)) ||
+				test.apply && (!bytes.Equal(got.manifest, manifest) || !bytes.Equal(got.archive, archiveBytes)) ||
+				!test.apply && (got.manifest != nil || got.archive != nil) {
+				t.Fatalf("observation = %+v, %+v, %v", got, fresh, err)
 			}
 		})
 	}
