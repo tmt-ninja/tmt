@@ -598,16 +598,21 @@ func (r localExtensionInstallReport) JSON() any                  { return r }
 
 // MarshalJSON preserves native field order through the CLI's JSON encoder.
 func (r localExtensionInstallReport) MarshalJSON() ([]byte, error) {
-	document := r.installationDocument()
-	if r.restartHint != "" {
-		document["restartHint"] = r.restartHint
-	}
+	document := r.reportDocument()
 	row := orderCompleteFields(document, "extension", "installed", "changed", "version", "skippedPinned",
 		"executable", "retainedRelease", "skills", "restartHint", "affects")
 	if skills, ok := document["skills"].(map[string]any); ok {
 		row = row.set("skills", orderedExtensionInstallSkills(skills))
 	}
 	return jsonv2.Marshal(row, jsonv2.FormatNilSliceAsNull(true), jsonv2.FormatNilMapAsNull(true))
+}
+
+func (r localExtensionInstallReport) reportDocument() map[string]any {
+	document := r.installationDocument()
+	if r.restartHint != "" {
+		document["restartHint"] = r.restartHint
+	}
+	return document
 }
 
 func orderedExtensionInstallSkills(skills map[string]any) orderedCompleteObject {

@@ -361,11 +361,11 @@ type extensionUpgradeApplyReport struct {
 }
 
 type extensionUpgradeApplyRow struct {
-	Product string                     `json:"product"`
-	Status  string                     `json:"status"`
-	Version string                     `json:"version,omitempty"`
-	Details any                        `json:"details,omitempty"`
-	Error   *extensionUpgradePlanError `json:"error,omitempty"`
+	Product string                       `json:"product"`
+	Status  string                       `json:"status"`
+	Version string                       `json:"version,omitempty"`
+	Details *localExtensionInstallReport `json:"details,omitempty"`
+	Error   *extensionUpgradePlanError   `json:"error,omitempty"`
 }
 
 type prefetchedExtensionUpgrade struct {
@@ -454,7 +454,7 @@ func (app application) applyInstalledExtensionUpgrade(ctx context.Context, prefi
 				details.restartHint = hint
 			}
 		}
-		applied.Details = details.JSON()
+		applied.Details = &details
 	}
 	sender.settle(err != nil, warning)
 	return applied, err

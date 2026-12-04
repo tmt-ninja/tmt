@@ -1022,6 +1022,26 @@ func TestFrozenProviderApplyPreservesLateGuide(t *testing.T) {
 	}
 }
 
+func TestCompleteInstalledUpgradeEncodesTypedDetails(t *testing.T) {
+	const version = "1.2.3-alpha.5"
+	row := extensionUpgradeApplyRow{
+		Product: "ops", Status: "changed", Version: version,
+		Details: &localExtensionInstallReport{
+			product: "ops", version: version, executable: "/fixture/bin/tmt-ops", changed: true, upgrade: true,
+			restartHint: "Restart Ops", publication: newExtensionSkillPublication([]string{"tmt-ops"}),
+		},
+	}
+	const want = `{"product":"ops","status":"changed","version":"1.2.3-alpha.5","details":{"extension":"ops","installed":true,"changed":true,"version":"1.2.3-alpha.5","skippedPinned":false,"executable":"/fixture/bin/tmt-ops","skills":{"status":"current","available":["tmt-ops"],"published":[],"removed":[]},"restartHint":"Restart Ops"}}`
+	got, err := jsonv2.Marshal(completeInstalledUpgradeOutcome(row))
+	if err != nil || string(got) != want {
+		t.Fatalf("complete worker row = %s (%v), want %s", got, err, want)
+	}
+	got, err = json.Marshal(row)
+	if err != nil || string(got) != want {
+		t.Fatalf("legacy worker row = %s (%v), want %s", got, err, want)
+	}
+}
+
 func TestCompleteExtensionWorkerAppliesInNativeOrder(t *testing.T) {
 	if !flavor.NativeCompatible {
 		t.Skip("shared installation workers require the merged nativecompat build")

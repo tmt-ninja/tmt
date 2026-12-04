@@ -605,7 +605,7 @@ func (app application) applyCompleteExtensionUpgradePlan(ctx context.Context, ro
 		cached, buffered := prefetched[row.Product]
 		delete(prefetched, row.Product)
 		applied, err := app.applyInstalledExtensionUpgrade(ctx, prefix, row, cached, buffered, progress)
-		outcome := orderedCompleteObject{{"product", row.Product}, {"status", applied.Status}}
+		var outcome orderedCompleteObject
 		if err != nil {
 			interrupted = errors.Is(err, context.Canceled)
 			failure := applied.Error
@@ -619,10 +619,11 @@ func (app application) applyCompleteExtensionUpgradePlan(ctx context.Context, ro
 					failure.Message = "Extension update interrupted before activation. Inspect with: tmt extension ls"
 				}
 			}
-			outcome = append(outcome, orderedCompleteField{"error", failure}, orderedCompleteField{"interrupted", interrupted})
+			outcome = orderedCompleteObject{
+				{"product", row.Product}, {"status", applied.Status}, {"error", failure}, {"interrupted", interrupted},
+			}
 		} else {
-			outcome = append(outcome, orderedCompleteField{"version", applied.Version},
-				orderedCompleteField{"details", orderedCompleteInstallDetails(applied.Details.(map[string]any))})
+			outcome = completeInstalledUpgradeOutcome(applied)
 		}
 		products = append(products, outcome)
 	}
@@ -634,6 +635,14 @@ func (app application) applyCompleteExtensionUpgradePlan(ctx context.Context, ro
 		products = append(products, row)
 	}
 	return completeExtensionApplyResult{Products: products, Providers: providers, Interrupted: interrupted}, nil
+}
+
+func completeInstalledUpgradeOutcome(applied extensionUpgradeApplyRow) orderedCompleteObject {
+	row := orderedCompleteObject{{"product", applied.Product}, {"status", applied.Status}, {"version", applied.Version}}
+	if applied.Details != nil {
+		row = row.set("details", orderedCompleteInstallDetails(applied.Details.reportDocument()))
+	}
+	return row
 }
 
 func orderedCompleteInstallDetails(details map[string]any) orderedCompleteObject {
