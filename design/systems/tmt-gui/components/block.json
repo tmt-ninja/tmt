@@ -11,6 +11,8 @@
       "enum": [
         "heading",
         "text",
+        "quote",
+        "divider",
         "list-item",
         "todo",
         "table",

@@ -241,6 +241,11 @@ fn block(out: &mut String, all: &Map<String, Value>, id: &str, block: &Value) {
     let kind = block["type"].as_str().unwrap_or_default();
     match kind {
         "paragraph" => out.push_str(&format!("<p>{}</p>\n", rich(&block["text"]))),
+        "quote" => out.push_str(&format!(
+            "<blockquote>{}</blockquote>\n",
+            rich(&block["text"])
+        )),
+        "divider" => out.push_str("<hr>\n"),
         "heading" => {
             let level = if props["level"] == 3 { 3 } else { 2 };
             out.push_str(&format!("<h{level}>{}</h{level}>\n", rich(&block["text"])));
@@ -592,6 +597,36 @@ mod tests {
         tombstone["deleted"] = json!(1_700_000_000_000u64);
         vec![
             ("an empty page", doc(vec![])),
+            (
+                "quoted marks, a divider, and a quote in a collapsed card",
+                doc(vec![
+                    (
+                        1,
+                        block(
+                            "quote",
+                            root,
+                            "V",
+                            json!({}),
+                            Some(rich(
+                                "Quoted text",
+                                json!([{"from": 0, "to": 6, "mark": "bold"}]),
+                            )),
+                        ),
+                    ),
+                    (2, block("divider", root, "W", json!({}), None)),
+                    (
+                        3,
+                        block(
+                            "card",
+                            root,
+                            "X",
+                            json!({"title": "Details", "collapsible": true, "collapsed": true}),
+                            None,
+                        ),
+                    ),
+                    (4, item(&id(3), "V", "quote", json!({}), "Nested quote")),
+                ]),
+            ),
             (
                 "a block mark naming a block on another page",
                 doc(vec![(

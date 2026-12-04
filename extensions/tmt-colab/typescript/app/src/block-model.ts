@@ -29,6 +29,7 @@ export const canHold = (parent: EntryType, child: EntryType) =>
 /** Types with a text body (`text`, a Y.Text in the page document). */
 export const TEXT_TYPES: ReadonlySet<EntryType> = new Set<EntryType>([
   'heading',
+  'quote',
   'paragraph',
   'list',
   'todo',
@@ -42,7 +43,14 @@ export const TEXT_TYPES: ReadonlySet<EntryType> = new Set<EntryType>([
 export const INSERT_TYPES: Readonly<Record<string, BlockType>> = {
   text: 'paragraph',
   heading: 'heading',
+  'heading-3': 'heading',
+  quote: 'quote',
+  divider: 'divider',
+  callout: 'callout',
+  toggle: 'card',
   table: 'table',
+  diagram: 'diagram',
+  chart: 'chart',
   'bulleted-list': 'list',
   'numbered-list': 'list',
   todo: 'todo',

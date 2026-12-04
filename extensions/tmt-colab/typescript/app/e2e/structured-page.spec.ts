@@ -68,12 +68,226 @@ test('the empty page insert control opens the normal block menu', async ({ page 
   await expect(menu).toHaveCount(0);
   expect(await page.evaluate(() => window.sent)).toHaveLength(0);
   await host.getByRole('button', { name: 'Insert block' }).click();
-  await menu.getByRole('option', { name: /Heading/ }).click();
+  await menu.locator('#block-insert-heading').click();
   await expect.poll(() => page.evaluate(() => window.sent.length)).toBe(1);
   expect((await page.evaluate(() => window.sent))[0]).toMatchObject({
     op: 'insert',
     type: 'heading',
   });
+});
+
+for (const width of [1440, 390]) {
+  test(`#7104 insert menu has the exact document groups, rows and keys at ${width}`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height: 900 });
+    const host = await mountFixture(page, 'spec');
+    const id = 'e0000000-0000-4000-8000-000000000004';
+    await page.evaluate(
+      (id) =>
+        window.agentBatch([
+          { op: 'insert', id, type: 'paragraph', parent: 'root', after: 'l2', text: '' },
+        ]),
+      id,
+    );
+    await host.locator(`[data-block-id="${id}"]`).click();
+    const editor = host.locator(`[data-block-id="${id}"] [contenteditable="true"]`);
+    await editor.press('/');
+    const menu = host.getByRole('listbox', { name: 'Insert a block' });
+    await expect(menu).toBeVisible();
+    await expect(menu.locator('[data-slot="block-menu-group"]')).toHaveText([
+      'Basic',
+      'Structure',
+      'Media',
+    ]);
+    const options = menu.getByRole('option');
+    await expect(options).toHaveCount(16);
+    expect(
+      await options.evaluateAll((rows) =>
+        rows.map((row) => [
+          row.querySelector('.tmt-block-menu-label')?.firstChild?.textContent,
+          row.querySelector('kbd')?.textContent,
+        ]),
+      ),
+    ).toEqual([
+      ['Text', '/text'],
+      ['Heading 2', '##'],
+      ['Heading 3', '###'],
+      ['Bulleted list', '-'],
+      ['Numbered list', '1.'],
+      ['To-do', '[]'],
+      ['Quote', '>'],
+      ['Divider', '---'],
+      ['Callout', '!!'],
+      ['Toggle', '/toggle'],
+      ['Table', '/table'],
+      ['Code', '```'],
+      ['Question', '/q'],
+      ['Diagram', '/diagram'],
+      ['Chart', '/chart'],
+      ['Image or file', '/file'],
+    ]);
+    if (process.env.COLAB_CAPTURE_DIR) {
+      for (const theme of ['light', 'dark'] as const) {
+        await page.emulateMedia({ colorScheme: theme, reducedMotion: 'reduce' });
+        await page.evaluate((value) => (document.documentElement.dataset.theme = value), theme);
+        await page.screenshot({ path: capturePath(`7104-menu-${width}-${theme}.png`) });
+      }
+    }
+  });
+}
+
+for (const [marker, kind] of [
+  ['## ', 'heading'],
+  ['### ', 'heading'],
+  ['- ', 'list-item'],
+  ['* ', 'list-item'],
+  ['1. ', 'list-item'],
+  ['[] ', 'todo'],
+  ['> ', 'quote'],
+  ['--- ', 'divider'],
+  ['```', 'code'],
+  ['!! ', 'callout'],
+] as const) {
+  test(`#7104 typing ${JSON.stringify(marker)} makes ${kind} and undo restores the literal`, async ({
+    page,
+  }) => {
+    const host = await mountFixture(page);
+    const block = host.locator('[data-block-id="e"]');
+    await block.click();
+    const editor = block.locator('[contenteditable="true"]');
+    await editor.pressSequentially(marker);
+    const converted = host.locator(`[data-block-id][data-kind="${kind}"]`);
+    if (kind === 'divider') {
+      await expect(converted).toHaveCount(1);
+      await expect(converted.locator('hr')).toBeVisible();
+      await expect(block).toHaveCount(0);
+      await expect(converted).toBeFocused();
+      await converted.press('ControlOrMeta+z');
+    } else {
+      await expect(block).toHaveAttribute('data-kind', kind);
+      await expect(editor).toBeEmpty();
+      await editor.press('ControlOrMeta+z');
+    }
+    await expect(block).toHaveAttribute('data-kind', 'text');
+    await expect(editor).toBeFocused();
+    await expect.poll(() => editor.evaluate((node) => node.textContent)).toBe(marker);
+    if (kind === 'divider') {
+      await editor.press('ControlOrMeta+Shift+z');
+      await expect(converted).toHaveCount(1);
+      await expect(block).toHaveCount(0);
+    }
+  });
+}
+
+test('#7104 Toggle opens and closes with Enter and Space without replacing its child', async ({
+  page,
+}) => {
+  const host = await mountFixture(page);
+  const id = 'e0000000-0000-4000-8000-000000000005';
+  const child = 'e0000000-0000-4000-8000-000000000006';
+  await page.evaluate(
+    ({ id, child }) =>
+      window.agentBatch([
+        {
+          op: 'insert',
+          id,
+          type: 'card',
+          parent: 'root',
+          after: 'e',
+          props: { title: 'Details', collapsible: true, collapsed: true },
+        },
+        {
+          op: 'insert',
+          id: child,
+          type: 'paragraph',
+          parent: id,
+          after: null,
+          text: 'Nested detail',
+        },
+      ]),
+    { id, child },
+  );
+  const details = host.locator(`[data-block-id="${id}"] details`);
+  const summary = details.locator('summary');
+  await expect(summary).toHaveText('Details');
+  const chevron = summary.locator('.tmt-block-toggle-chevron');
+  await expect(chevron).toBeVisible();
+  await expect(chevron).toHaveCSS('transform', 'none');
+  const detail = details.locator(`[data-block-id="${child}"]`);
+  await expect(detail).toBeHidden();
+  await summary.focus();
+  await summary.press('Enter');
+  await expect(detail).toHaveText('Nested detail');
+  await expect(detail).toBeVisible();
+  await expect(chevron).toHaveCSS('transform', 'matrix(0, 1, -1, 0, 0, 0)');
+  await summary.press('Space');
+  await expect(detail).toHaveCount(1);
+  await expect(detail).toBeHidden();
+  await expect(summary).toBeFocused();
+});
+
+test('#7104 quote, divider and Toggle draw together', async ({ page }) => {
+  const host = await mountFixture(page, 'empty');
+  const ids = ['007', '008', '009', '010'].map(
+    (last) => `e0000000-0000-4000-8000-000000000${last}`,
+  );
+  await page.evaluate(
+    ([quote, divider, toggle, child]) =>
+      window.agentBatch([
+        {
+          op: 'insert',
+          id: quote!,
+          type: 'quote',
+          parent: 'root',
+          after: null,
+          text: 'Make the change easy to review.',
+        },
+        { op: 'insert', id: divider!, type: 'divider', parent: 'root', after: quote!, props: {} },
+        {
+          op: 'insert',
+          id: toggle!,
+          type: 'card',
+          parent: 'root',
+          after: divider!,
+          props: { title: 'Additional context', collapsible: true },
+        },
+        {
+          op: 'insert',
+          id: child!,
+          type: 'paragraph',
+          parent: toggle!,
+          after: null,
+          text: 'A detail inside the toggle.',
+        },
+      ]),
+    ids,
+  );
+  const quote = host.locator('blockquote');
+  await expect(quote).toHaveText('Make the change easy to review.');
+  const hasPrimaryColor = () =>
+    quote.evaluate((element) => {
+      const expected = document.createElement('span');
+      expected.style.color = 'var(--tmt-ui-color-text)';
+      element.append(expected);
+      const equal = getComputedStyle(element).color === getComputedStyle(expected).color;
+      expected.remove();
+      return equal;
+    });
+  expect(await hasPrimaryColor()).toBe(true);
+  await expect(host.getByRole('separator')).toHaveCount(1);
+  await expect(host.locator('details summary')).toHaveText('Additional context');
+  await expect(host.getByText('A detail inside the toggle.', { exact: true })).toBeVisible();
+  if (process.env.COLAB_CAPTURE_DIR) {
+    for (const width of [1440, 390]) {
+      await page.setViewportSize({ width, height: 900 });
+      for (const theme of ['light', 'dark'] as const) {
+        await page.emulateMedia({ colorScheme: theme, reducedMotion: 'reduce' });
+        await page.evaluate((value) => (document.documentElement.dataset.theme = value), theme);
+        await page.screenshot({ path: capturePath(`7104-blocks-${width}-${theme}.png`) });
+      }
+    }
+  }
 });
 
 test('a refused first insert keeps the text for retry', async ({ page }) => {
@@ -638,6 +852,7 @@ test('Turn into changes a block in place, keeping its ID and text, and one ⌘Z 
     'Heading 3',
     'List',
     'To-do',
+    'Quote',
     'Callout',
     'Code',
   ]);

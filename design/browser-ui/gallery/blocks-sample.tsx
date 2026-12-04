@@ -5,8 +5,10 @@ import {
   Callout,
   CardBlock,
   CodeBlock,
+  DividerBlock,
   HeadingBlock,
   ListItemBlock,
+  QuoteBlock,
   TableBlock,
   TextBlock,
   TodoBlock,
@@ -164,6 +166,8 @@ export const partStates: Record<string, [string, ReactNode][]> = {
     ],
     ['Empty', <TextBlock key="k3" />],
   ],
+  quote: [['Quote', <QuoteBlock key="quote">Make the change easy to review.</QuoteBlock>]],
+  divider: [['Horizontal rule', <DividerBlock key="divider" />]],
   'list-item': [
     [
       'Bullets, nested',

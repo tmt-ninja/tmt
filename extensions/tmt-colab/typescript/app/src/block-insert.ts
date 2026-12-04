@@ -5,6 +5,7 @@ export interface InsertEntry {
   readonly id: string;
   readonly label: string;
   readonly shortcut: string;
+  readonly group?: string;
 }
 
 /**

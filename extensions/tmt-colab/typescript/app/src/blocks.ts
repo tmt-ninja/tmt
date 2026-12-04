@@ -16,6 +16,8 @@ import {
 
 export const BLOCK_TYPES = [
   'paragraph',
+  'quote',
+  'divider',
   'heading',
   'list',
   'todo',
@@ -344,6 +346,7 @@ export function richFromRuns(runs: Run[]): RichText {
 export function hasText(type: string): boolean {
   return [
     'paragraph',
+    'quote',
     'heading',
     'list',
     'todo',
@@ -354,7 +357,7 @@ export function hasText(type: string): boolean {
   ].includes(type);
 }
 export function richType(type: string): boolean {
-  return ['paragraph', 'heading', 'list', 'todo', 'callout'].includes(type);
+  return ['paragraph', 'heading', 'list', 'todo', 'quote', 'callout'].includes(type);
 }
 
 /** A key that never ends in `0` and sorts by plain string order. */
@@ -492,6 +495,8 @@ function markup(value: unknown) {
 }
 
 const SCHEMA: Record<string, Record<string, Prop>> = {
+  quote: {},
+  divider: {},
   paragraph: { tone: choice('default', 'muted') },
   // `done` is the retired hand mark (#6997): older pages may hold it, it counts for nothing, and the
   // serve refuses an op that writes it.
@@ -592,7 +597,15 @@ function propsBytes(type: string): number {
 
 /** The props of one block: only keys of its type's schema, each valid, within the type's size. */
 /** The types a block may change between, keeping its ID, text and what points at it (#6742). */
-export const RETYPE_TYPES = ['paragraph', 'heading', 'list', 'todo', 'callout', 'code'] as const;
+export const RETYPE_TYPES = [
+  'paragraph',
+  'heading',
+  'list',
+  'todo',
+  'quote',
+  'callout',
+  'code',
+] as const;
 
 /** Whether a block of `type` may hold the prop `name` with this `value`: a retype keeps a prop the
  * two types share only when its value is one the new type allows (#6742). */

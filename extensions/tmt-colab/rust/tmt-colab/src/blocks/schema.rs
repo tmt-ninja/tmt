@@ -177,9 +177,9 @@ impl BlockTypeSpec {
 
 const INDENT: Prop = Prop::Int(0, 2);
 
-/// The single declarative table of all fifteen insertable block types. A table's rows are blocks
+/// The single declarative table of all insertable block types. A table's rows are blocks
 /// too (type `row`), but only `table add-row` makes one.
-pub const BLOCK_TYPES: [BlockTypeSpec; 15] = [
+pub const BLOCK_TYPES: [BlockTypeSpec; 17] = [
     BlockTypeSpec {
         name: "paragraph",
         purpose: "Body prose paragraph (supports rich text marks).",
@@ -193,6 +193,28 @@ pub const BLOCK_TYPES: [BlockTypeSpec; 15] = [
         example: BlockExample {
             props: None,
             text: Some("Key update."),
+        },
+    },
+    BlockTypeSpec {
+        name: "quote",
+        purpose: "A quoted passage with rich text marks.",
+        has_text: true,
+        rich: true,
+        props: &[],
+        example: BlockExample {
+            props: None,
+            text: Some("A quoted passage."),
+        },
+    },
+    BlockTypeSpec {
+        name: "divider",
+        purpose: "A horizontal break between parts of the document.",
+        has_text: false,
+        rich: false,
+        props: &[],
+        example: BlockExample {
+            props: None,
+            text: None,
         },
     },
     BlockTypeSpec {
@@ -507,8 +529,8 @@ const fn type_names<const N: usize>(specs: &[BlockTypeSpec; N]) -> [&'static str
     out
 }
 
-/// The fifteen block types a page can insert, derived directly from [`BLOCK_TYPES`].
-pub const TYPES: [&str; 15] = type_names(&BLOCK_TYPES);
+/// The block types a page can insert, derived directly from [`BLOCK_TYPES`].
+pub const TYPES: [&str; 17] = type_names(&BLOCK_TYPES);
 pub const ROW: &str = "row";
 /// The parent of a block that sits on the page itself.
 pub const ROOT: &str = "root";
@@ -523,7 +545,15 @@ pub fn has_text(block_type: &str) -> bool {
     type_spec(block_type).is_some_and(|spec| spec.has_text)
 }
 /// The types a block may change between, keeping its ID, its text and what points at it (#6742).
-pub const RETYPE: [&str; 6] = ["paragraph", "heading", "list", "todo", "callout", "code"];
+pub const RETYPE: [&str; 7] = [
+    "paragraph",
+    "heading",
+    "list",
+    "todo",
+    "quote",
+    "callout",
+    "code",
+];
 
 /// Whether a block of `block_type` may hold the prop `name` with this `value`: a retype keeps a
 /// prop the two types share only when its value is one the new type allows (#6742).

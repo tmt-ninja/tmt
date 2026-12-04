@@ -172,6 +172,8 @@ describe('buildBundle', () => {
       'tmt-ui-block',
       'tmt-ui-block-menu',
       'tmt-ui-heading-block',
+      'tmt-ui-quote-block',
+      'tmt-ui-divider-block',
       'tmt-ui-text-block',
       'tmt-ui-list-item',
       'tmt-ui-todo',

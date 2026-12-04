@@ -116,6 +116,14 @@
     "status": "stable"
    },
    {
+    "tag": "quote-block",
+    "status": "stable"
+   },
+   {
+    "tag": "divider-block",
+    "status": "stable"
+   },
+   {
     "tag": "text-block",
     "status": "stable"
    },
@@ -1311,6 +1319,8 @@
      "enum": [
       "heading",
       "text",
+      "quote",
+      "divider",
       "list-item",
       "todo",
       "table",
@@ -1470,6 +1480,54 @@
     "HeadingBlock"
    ],
    "source": "// Runtime 4 supplies the real browser-ui HeadingBlock.\nexport default ({ React, ui }) => (props) => React.createElement(ui.HeadingBlock, props);\n",
+   "css": ""
+  },
+  {
+   "schema": 1,
+   "kind": "component",
+   "tag": "quote-block",
+   "props": {},
+   "slots": [
+    "default"
+   ],
+   "examples": [
+    {
+     "title": "Quote",
+     "markup": "<tmt-ui-block-document><tmt-ui-block label=\"Quote\" kind=\"quote\"><tmt-ui-quote-block>Make the change easy to review.</tmt-ui-quote-block></tmt-ui-block></tmt-ui-block-document>",
+     "widths": [
+      1440,
+      390
+     ]
+    }
+   ],
+   "uiParts": [
+    "QuoteBlock"
+   ],
+   "source": "export default ({ React, ui }) => (props) => React.createElement(ui.QuoteBlock, props);\n",
+   "css": ""
+  },
+  {
+   "schema": 1,
+   "kind": "component",
+   "tag": "divider-block",
+   "props": {},
+   "slots": [
+    "default"
+   ],
+   "examples": [
+    {
+     "title": "Divider",
+     "markup": "<tmt-ui-block-document><tmt-ui-block label=\"Divider\" kind=\"divider\"><tmt-ui-divider-block></tmt-ui-divider-block></tmt-ui-block></tmt-ui-block-document>",
+     "widths": [
+      1440,
+      390
+     ]
+    }
+   ],
+   "uiParts": [
+    "DividerBlock"
+   ],
+   "source": "export default ({ React, ui }) => (props) => React.createElement(ui.DividerBlock, props);\n",
    "css": ""
   },
   {
@@ -1661,6 +1719,12 @@
     },
     "meta": {
      "type": "string"
+    },
+    "collapsible": {
+     "type": "boolean"
+    },
+    "collapsed": {
+     "type": "boolean"
     }
    },
    "slots": [
@@ -1678,6 +1742,14 @@
     {
      "title": "Section: a label, no frame",
      "markup": "<tmt-ui-block-document><tmt-ui-block label=\"Section\" kind=\"card\"><tmt-ui-card-block variant=\"section\" heading=\"Section\"><tmt-ui-text-block>Only a label heading and no frame.</tmt-ui-text-block></tmt-ui-card-block></tmt-ui-block></tmt-ui-block-document>",
+     "widths": [
+      1440,
+      390
+     ]
+    },
+    {
+     "title": "Toggle with nested content",
+     "markup": "<tmt-ui-block-document><tmt-ui-block label=\"Toggle\" kind=\"card\"><tmt-ui-card-block heading=\"Additional context\" collapsible collapsed><tmt-ui-text-block>The details are available on request.</tmt-ui-text-block></tmt-ui-card-block></tmt-ui-block></tmt-ui-block-document>",
      "widths": [
       1440,
       390

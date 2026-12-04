@@ -66,6 +66,8 @@ ok("every type with its smallest value", {
     bid(13): block("page-view", pos="h"),
     bid(14): block("chart", pos="i", props={"kind": "meter", "title": "t", "categories": ["a"], "series": [{"name": "Left", "values": [55]}]}),
     bid(15): block("diagram", pos="j", text=rich("flowchart LR\n  A --> B")),
+    bid(16): block("quote", pos="k", text=rich("Quoted text", [{"from": 0, "to": 6, "mark": "bold"}])),
+    bid(17): block("divider", pos="m"),
 })
 ok("props at their edges", {
     bid(1): block("heading", props={"level": 3, "progress": "done"}, text=rich("h")),
@@ -140,6 +142,8 @@ bad("a block that is not an object", {bid(1): "paragraph"})
 bad("a field outside the closed set", {bid(1): para(extra=1)})
 bad("a missing field", {bid(1): {"type": "paragraph", "parent": "root", "pos": "V", "text": rich("")}})
 bad("an unknown type", {bid(1): block("banner")})
+bad("a divider with text", {bid(1): block("divider", text=rich("not a divider"))})
+bad("a quote without text", {bid(1): block("quote")})
 bad("a row at the top level", {bid(1): block("row", cells={})})
 bad("a block that is its own parent", {bid(1): para(parent=bid(1))})
 bad("a parent that is not on the page", {bid(1): para(parent=bid(2))})

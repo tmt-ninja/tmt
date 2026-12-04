@@ -290,6 +290,7 @@ export type TurnInto =
   | 'heading-3'
   | 'list'
   | 'todo'
+  | 'quote'
   | 'callout'
   | 'code';
 

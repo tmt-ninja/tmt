@@ -19,7 +19,7 @@ const rows = (html: string) =>
         description: text(
           /<small class="tmt-block-menu-description">(.*?)<\/small>/.exec(row)?.[1],
         ),
-        shortcut: text(/<kbd class="tmt-block-kbd">(.*?)<\/kbd>/.exec(row)?.[1]),
+        shortcut: text(/<kbd class="tmt-block-kbd"[^>]*>(.*?)<\/kbd>/.exec(row)?.[1]),
         icon: /^<div data-slot="block-menu-item"[^>]*><span class="tmt-block-menu-icon"[^>]*><svg/.test(
           row,
         ),
@@ -34,7 +34,7 @@ describe('BlockMenu catalog rows', () => {
     const doc = markup({
       label: 'Insert block',
       placement: 'sheet',
-      items: ['code', 'Paragraph', ' Table ', 'Callout'],
+      items: ['code', 'Paragraph', ' Table ', 'Callout', 'Archive'],
       activeItem: 'table',
     });
     expect(rows(doc)).toEqual([
@@ -62,9 +62,17 @@ describe('BlockMenu catalog rows', () => {
         active: true,
         danger: false,
       },
-      // A label outside the catalog stays a plain row.
       {
         label: 'Callout',
+        description: 'Draw attention to a note',
+        shortcut: '!!',
+        icon: true,
+        active: false,
+        danger: false,
+      },
+      // A label outside the catalog stays a plain row.
+      {
+        label: 'Archive',
         description: undefined,
         shortcut: undefined,
         icon: false,
@@ -72,8 +80,9 @@ describe('BlockMenu catalog rows', () => {
         danger: false,
       },
     ]);
-    expect(all(doc, /data-slot="block-menu-group"[^>]*>([^<]*)</g)).toEqual(['Structure', 'Basic']);
-    expect(all(doc, /role="group" aria-label="([^"]*)"/g)).toEqual(['Structure', 'Basic']);
+    const groups = ['Structure', 'Basic', 'Structure', 'Basic'];
+    expect(all(doc, /data-slot="block-menu-group"[^>]*>([^<]*)</g)).toEqual(groups);
+    expect(all(doc, /role="group" aria-label="([^"]*)"/g)).toEqual(groups);
   });
 
   it('shows no heading when every catalog row is in one group', () => {
@@ -138,6 +147,7 @@ describe('BlockMenu catalog rows', () => {
         'text:段落',
         'code:程式碼:檔案或指令',
         'table:表格',
+        'quote:引用',
       ],
       activeItem: 'table',
     });
@@ -166,6 +176,7 @@ describe('BlockMenu catalog rows', () => {
         icon: true,
         active: true,
       },
+      { label: '引用', description: undefined, shortcut: '&gt;', icon: true, active: false },
     ]);
     // Runs keep the given order: Basic, Structure, Basic again; each run is headed by its new name.
     expect(all(doc, /data-slot="block-menu-group"[^>]*>([^<]*)</g)).toEqual([
