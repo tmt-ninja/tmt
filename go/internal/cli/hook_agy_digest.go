@@ -167,14 +167,22 @@ type agyDigestLaunchEvidence struct {
 
 // readAgyDigestTarget freezes the endpoint, binding and remembered selection
 // in one read before the callback checks live process evidence.
-func readAgyDigestTarget(ctx context.Context, store ports.Store, endpoint core.EndpointKey) (*ports.AgyHookTarget, *core.ResumeSnapshot, error) {
+func readAgyDigestTarget(ctx context.Context, store ports.Store, endpoint core.EndpointKey) (*ports.AgyHookTarget, *core.ResumeSnapshot, bool, error) {
+	var missing bool
 	var target *ports.AgyHookTarget
 	var selected *core.ResumeSnapshot
 	err := store.Read(ctx, func(tx ports.StoreTx) error {
 		repo := tx.Bindings()
 		candidate, err := repo.ReadAgyHookTarget(endpoint)
-		if err != nil || candidate == nil || candidate.Binding.EndpointKey() != endpoint || candidate.CaptureSelectionFingerprint == "" {
+		if err != nil {
 			return err
+		}
+		if candidate == nil {
+			missing = true
+			return nil
+		}
+		if candidate.Binding.EndpointKey() != endpoint || candidate.CaptureSelectionFingerprint == "" {
+			return nil
 		}
 		binding := &candidate.Binding
 		remembered, err := repo.ReadResume(binding.IdentityID)
@@ -185,7 +193,7 @@ func readAgyDigestTarget(ctx context.Context, store ports.Store, endpoint core.E
 		target, selected = candidate, remembered
 		return nil
 	})
-	return target, selected, err
+	return target, selected, missing, err
 }
 
 func agyDigestRemembered(selected *core.ResumeSnapshot, session string) bool {
@@ -200,7 +208,7 @@ func proveAgyDigestLaunch(ctx context.Context, store ports.Store, endpoint core.
 	if session == "" || runner == nil {
 		return nil, nil
 	}
-	target, selected, err := readAgyDigestTarget(ctx, store, endpoint)
+	target, selected, _, err := readAgyDigestTarget(ctx, store, endpoint)
 	if err != nil || target == nil {
 		return nil, err
 	}
@@ -245,18 +253,49 @@ func proveAgyDigestLaunch(ctx context.Context, store ports.Store, endpoint core.
 	if !changed {
 		return nil, nil
 	}
-	fresh, remembered, err := readAgyDigestTarget(ctx, store, endpoint)
+	return finishAgyDigestContinuation(ctx, store, endpoint, probe, launch, owner, main, session, expected)
+}
+
+// Match the final coordinate checks in native verified_digest_launch once
+// continuation has committed. Unrelated drift still refuses the exact handoff.
+func finishAgyDigestContinuation(ctx context.Context, store ports.Store, endpoint core.EndpointKey, probe core.EndpointProbe,
+	launch core.HookCaptureLaunch, owner, main core.ProcessIncarnation, session string, expected core.Binding,
+) (*agyDigestLaunchEvidence, error) {
+	fresh, remembered, missing, err := readAgyDigestTarget(ctx, store, endpoint)
 	if err != nil {
 		return nil, agyDigestContinuationFailure(ctx, "read", err)
 	}
-	if fresh == nil || !reflect.DeepEqual(fresh.Binding, expected) || !agyDigestRemembered(remembered, session) {
+	if missing {
+		return nil, hookDigestRefusal("launch:binding")
+	}
+	if fresh == nil {
 		return nil, nil
 	}
-	if state, _ := core.EvaluateBinding(remembered.Identity, &fresh.Binding, probe); state != core.BindingActive {
+	binding := fresh.Binding
+	state := binding.Session
+	if binding.ID != launch.BindingID || binding.IdentityID != launch.IdentityID ||
+		state.RuntimeState != "running" || state.LaunchOwner == nil || *state.LaunchOwner != owner {
+		return nil, hookDigestRefusal("launch:binding")
+	}
+	if state.Runtime == nil || *state.Runtime != main || state.ProviderSessionID == nil || *state.ProviderSessionID != session {
+		return nil, hookDigestRefusal("launch:session")
+	}
+	if !reflect.DeepEqual(binding, expected) {
 		return nil, nil
 	}
-	return &agyDigestLaunchEvidence{launch: launch, binding: fresh.Binding, runtime: main,
-		selection: fresh.CaptureSelectionFingerprint}, nil
+	if !agyDigestRemembered(remembered, session) {
+		return nil, hookDigestRefusal("launch:remembered")
+	}
+	evidence, _ := core.EvaluateBinding(remembered.Identity, &binding, probe)
+	switch evidence {
+	case core.BindingActive:
+		return &agyDigestLaunchEvidence{launch: launch, binding: binding, runtime: main,
+			selection: fresh.CaptureSelectionFingerprint}, nil
+	case core.BindingEndpointLost, core.BindingMarkerMismatch:
+		return nil, hookDigestRefusal("launch:endpoint")
+	default:
+		return nil, nil
+	}
 }
 
 func agyDigestContinuationFailure(ctx context.Context, stage string, err error) hookDigestRefusal {

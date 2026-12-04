@@ -3834,6 +3834,14 @@ remove or keep (lead final gap review).
   `verified_digest_launch` and `continuation_refusal`. Wire only proved
   caller/config/host/pane/storage/process, owner and continuation failures
   into the existing typed report and launch row. Keep claims unchanged.
+  Agy's post-continuation snapshot now names definite binding, session,
+  remembered selection and endpoint refusals in native order
+  (`provider_hook_command.rs:1244-1278`); unrelated or ambiguous drift
+  remains quiet. `TestAgyDigestPostContinuationRefusalPrecedence` maps
+  injected snapshots to worker tokens and pins refusal without handoff
+  evidence. This slice is source-mapped with fake snapshots; hosted paired
+  Agy regressions are pending. Handoff: go-1/cli49g-wip, remaining caller,
+  process, owner and continuation diagnostics still open.
 - [x] `CLI-49h`. Antigravity legacy `__focus-hook` restart notice.
   `runAgyDigest` uses the native `AgyLifecycle::encode_hook_notice` shape
   after exact launch proof on the empty path and after the active-attempt

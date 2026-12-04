@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/digest"
@@ -250,6 +251,113 @@ func TestAgyDigestAdmissionUsesOneExactReadBeforeProcessProof(t *testing.T) {
 			}
 			if tc.wantProof && (queries != 3 || got.launch != launch || got.runtime != main || got.selection != "exact-selection" || !reflect.DeepEqual(got.binding, binding)) {
 				t.Fatalf("proved evidence = %+v after %d queries", got, queries)
+			}
+		})
+	}
+}
+
+func TestAgyDigestPostContinuationRefusalPrecedence(t *testing.T) {
+	const session = "proved-session"
+	owner := core.ProcessIncarnation{PID: 41, StartIdentity: "owner-start"}
+	main := core.ProcessIncarnation{PID: 42, StartIdentity: "main-start"}
+	identity := core.Identity{ID: "identity", Name: "Worker", CanonicalName: "worker"}
+	expected := core.Binding{
+		ID: "binding", IdentityID: identity.ID, PaneID: "%3", PanePID: 43, PaneIncarnation: new("pane-start"),
+		Server: core.ServerEvidence{Host: "tmux", ID: "server", Socket: "/tmp/fixture.sock", PID: 44, StartTime: "server-start"},
+		Session: core.BindingSessionState{
+			RuntimeState: "running", LaunchOwner: &owner, Runtime: &main, ProviderSessionID: new(session),
+		},
+	}
+	launch := core.HookCaptureLaunch{BindingID: expected.ID, IdentityID: identity.ID, OwnerPID: owner.PID, OwnerStart: owner.StartIdentity}
+	for _, tc := range []struct {
+		name   string
+		mutate func(*agyDigestSnapshotFixture, *core.EndpointProbe)
+		want   hookDigestRefusal
+		proved bool
+	}{
+		{name: "exact", proved: true},
+		{name: "missing binding", mutate: func(f *agyDigestSnapshotFixture, _ *core.EndpointProbe) {
+			f.binding = nil
+		}, want: "launch:binding"},
+		{name: "binding before session and remembered", mutate: func(f *agyDigestSnapshotFixture, _ *core.EndpointProbe) {
+			f.binding.Session.LaunchOwner = nil
+			f.binding.Session.Runtime = nil
+			f.resume.Selected = nil
+		}, want: "launch:binding"},
+		{name: "binding coordinate changed", mutate: func(f *agyDigestSnapshotFixture, _ *core.EndpointProbe) {
+			f.binding.ID = "replacement"
+		}, want: "launch:binding"},
+		{name: "binding no longer running", mutate: func(f *agyDigestSnapshotFixture, _ *core.EndpointProbe) {
+			f.binding.Session.RuntimeState = "ended"
+		}, want: "launch:binding"},
+		{name: "runtime before remembered", mutate: func(f *agyDigestSnapshotFixture, _ *core.EndpointProbe) {
+			f.binding.Session.Runtime = new(core.ProcessIncarnation{PID: main.PID, StartIdentity: "reused"})
+			f.resume.Selected = nil
+		}, want: "launch:session"},
+		{name: "different provider session", mutate: func(f *agyDigestSnapshotFixture, _ *core.EndpointProbe) {
+			f.binding.Session.ProviderSessionID = new("replacement-session")
+		}, want: "launch:session"},
+		{name: "remembered before endpoint", mutate: func(f *agyDigestSnapshotFixture, probe *core.EndpointProbe) {
+			f.resume.Selected = nil
+			probe.Panes[0].Marker = nil
+		}, want: "launch:remembered"},
+		{name: "different remembered driver", mutate: func(f *agyDigestSnapshotFixture, _ *core.EndpointProbe) {
+			f.resume.Selected.Driver = core.DriverCodex
+		}, want: "launch:remembered"},
+		{name: "endpoint marker gone", mutate: func(_ *agyDigestSnapshotFixture, probe *core.EndpointProbe) {
+			probe.Panes[0].Marker = nil
+		}, want: "launch:endpoint"},
+		{name: "unknown endpoint", mutate: func(_ *agyDigestSnapshotFixture, probe *core.EndpointProbe) {
+			probe.Server.ID = "unknown-server"
+		}},
+		{name: "unrelated binding drift", mutate: func(f *agyDigestSnapshotFixture, _ *core.EndpointProbe) {
+			f.binding.Session.LastTransition = new("different")
+		}},
+		{name: "unpaired snapshot", mutate: func(f *agyDigestSnapshotFixture, _ *core.EndpointProbe) {
+			old := *f.binding
+			old.Session.Runtime = nil
+			f.resume.PriorBinding = &old
+		}},
+		{name: "read error wins over missing", mutate: func(f *agyDigestSnapshotFixture, _ *core.EndpointProbe) {
+			f.binding = nil
+			f.closeErr = &storage.BusyError{}
+		}, want: "launch:continuation:read:busy"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			current := expected
+			f := &agyDigestSnapshotFixture{binding: &current, endpoint: expected.EndpointKey(),
+				resume: &core.ResumeSnapshot{Identity: identity, PriorBinding: &current,
+					Selected: &core.ResumeSession{Driver: core.DriverAgy, ProviderSession: session}}}
+			marker := expected.Marker(identity)
+			probe := core.EndpointProbe{State: core.EndpointProbeLive, Server: expected.Server,
+				Panes: []core.PaneObservation{{ID: expected.PaneID, PID: expected.PanePID, Incarnation: expected.PaneIncarnation, Marker: &marker}}}
+			if tc.mutate != nil {
+				tc.mutate(f, &probe)
+			}
+			got, err := finishAgyDigestContinuation(t.Context(), f, f.endpoint, probe, launch, owner, main, session, expected)
+			if f.reads != 1 || f.inRead {
+				t.Fatalf("snapshot reads=%d, still open=%t", f.reads, f.inRead)
+			}
+			if tc.proved {
+				if err != nil || got == nil || got.launch != launch || got.runtime != main ||
+					got.selection != "exact-selection" || !reflect.DeepEqual(got.binding, expected) {
+					t.Fatalf("admitted evidence=%+v, err=%v", got, err)
+				}
+				return
+			}
+			if got != nil {
+				t.Fatalf("refused snapshot returned handoff evidence: %+v", got)
+			}
+			if tc.want == "" {
+				if err != nil {
+					t.Fatalf("ambiguous evidence was named: %v", err)
+				}
+				return
+			}
+			var stderr strings.Builder
+			if err != tc.want || reportDigestWorkerFailure(&stderr, err) != 1 || stderr.String() != string(tc.want) ||
+				digestRefusalFromWorker([]byte(stderr.String())) != tc.want {
+				t.Fatalf("worker refusal=%q (%v), want %q", stderr.String(), err, tc.want)
 			}
 		})
 	}
