@@ -4644,6 +4644,7 @@ test('the agent picked in the question editor receives the answer, and the creat
       .poll(() => menu.getByRole('menuitem').evaluateAll((items) => items.map((item) => item.id)))
       .toEqual([
         'block-action-comment',
+        'block-action-copy-link',
         'block-action-move-up',
         'block-action-move-down',
         'block-action-duplicate',
