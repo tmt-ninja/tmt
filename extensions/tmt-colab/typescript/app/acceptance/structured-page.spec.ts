@@ -1742,6 +1742,42 @@ test('a replacement owner pairing offers the old device’s kept typing without 
       await expect(discard).toBeEnabled();
     }
     expect(await mutations.jsonValue()).toEqual({ withdrawn: false, offers: 1 });
+
+    // A real epoch advance replaces the mounted binding while the same owner and draft persist.
+    const epoch = () =>
+      BigInt(JSON.parse(run(world, colab, ['show', create.pageId, '--json'])).page.epoch as string);
+    const temporaryLink = JSON.parse(
+      run(world, colab, ['share', 'link', 'add', create.pageId, '--yes', '--json']),
+    ) as { linkId: string };
+    const beforeEpoch = epoch();
+    run(world, colab, [
+      'share',
+      'link',
+      'remove',
+      create.pageId,
+      temporaryLink.linkId,
+      '--yes',
+      '--json',
+    ]);
+    expect(epoch()).toBe(beforeEpoch + 1n);
+    const epochMarker = 'Published after the epoch advance';
+    run(world, colab, [
+      'block',
+      'insert',
+      create.pageId,
+      '--type',
+      'paragraph',
+      '--text',
+      epochMarker,
+      '--json',
+    ]);
+    await expect(reopened.getByText(epochMarker, { exact: true })).toBeVisible({ timeout: 30_000 });
+    await expect(reopened.locator('.page-connection .status-label')).toHaveText('Live');
+    await expect(notice).toHaveCount(1);
+    await expect(keep).toBeEnabled();
+    await expect(discard).toBeEnabled();
+    expect(await mutations.jsonValue()).toEqual({ withdrawn: false, offers: 1 });
+    expect(savedText()).toBe('Before');
     await mutations.dispose();
     await notice.getByRole('button', { name: 'Keep and continue' }).click();
     await expect.poll(savedText, { timeout: 30_000 }).toBe('Before kept through pairing');

@@ -29,6 +29,26 @@ import type { MentionPages } from './mention-pages.js';
 /** The live page's block write (`PageBinding.blocks`). */
 type BlockWrite = NonNullable<PageBinding['blocks']>;
 
+interface DraftOfferScope {
+  recovery: BlockDraftSession;
+  ownerRoot?: string;
+}
+
+function sameDraftOffer(
+  previous: DraftOfferScope | undefined,
+  recovery: BlockDraftSession | undefined,
+  ownerRoot: string | undefined,
+): boolean {
+  return (
+    !!previous &&
+    !!recovery &&
+    previous.ownerRoot === ownerRoot &&
+    (ownerRoot === undefined
+      ? previous.recovery === recovery
+      : previous.recovery.page === recovery.page)
+  );
+}
+
 /**
  * A structured page (`pageType` `blocks`, #6005) over its live binding: the fold projection's
  * `blocks` root draws through `StructuredPage`, and typing goes out as block batches
@@ -150,18 +170,16 @@ export function LiveStructuredPage({
   }, [write, held]);
   const [restored, setRestored] = useState<BlockDraft[]>([]);
   const ownerRoot = recovery?.store.recoveryOwner?.();
-  const [offerScope, setOfferScope] = useState<{
-    recovery: BlockDraftSession;
-    ownerRoot?: string;
-    issues: DraftRecoveryIssue[];
-  }>();
-  const currentOffer =
-    !!offerScope && offerScope.recovery === recovery && offerScope.ownerRoot === ownerRoot;
+  const [offerScope, setOfferScope] = useState<
+    DraftOfferScope & { issues: DraftRecoveryIssue[] }
+  >();
+  // An epoch reopen replaces the binding. Keep the same owner's visible offer in place while
+  // the replacement store verifies the draft before its actions can run (#7214).
+  const currentOffer = sameDraftOffer(offerScope, recovery, ownerRoot);
   const ownerSession = recovery?.store.ownerDraftSession?.();
   const ownerRecoveryHeld = !!ownerRoot && !ownerSession;
-  const offeredGenerations = useRef<{ recovery: BlockDraftSession; key: string } | undefined>(
-    undefined,
-  );
+  const offerReady = currentOffer && offerScope?.recovery === recovery && !ownerRecoveryHeld;
+  const offeredGenerations = useRef<(DraftOfferScope & { key: string }) | undefined>(undefined);
   const [clearFailed, setClearFailed] = useState<ReadonlySet<string>>(new Set());
   /** Waits for this tab's typing and batches on their way to land or fail (set once the editing
    * hook below exists). */
@@ -190,22 +208,20 @@ export function LiveStructuredPage({
             if (!result || !stillCurrent()) return;
             const offered = restorable(recovery.page, result.drafts);
             setOfferScope((previous) => {
-              if (previous?.recovery !== recovery || previous.ownerRoot !== ownerRoot)
+              if (!previous || !sameDraftOffer(previous, recovery, ownerRoot))
                 return { recovery, ownerRoot, issues: result.issues };
               const known = new Set(previous.issues.map(({ id }) => id));
               const added = result.issues.filter(({ id }) => !known.has(id));
-              return added.length
-                ? { ...previous, issues: [...previous.issues, ...added] }
+              return added.length || previous.recovery !== recovery
+                ? { recovery, ownerRoot, issues: [...previous.issues, ...added] }
                 : previous;
             });
             setRestored(offered);
             const key = JSON.stringify(offered.map(({ generation }) => generation).sort());
-            if (
-              offeredGenerations.current?.recovery === recovery &&
-              offeredGenerations.current.key === key
-            )
+            const previousOffer = offeredGenerations.current;
+            offeredGenerations.current = { recovery, ownerRoot, key };
+            if (previousOffer?.key === key && sameDraftOffer(previousOffer, recovery, ownerRoot))
               return;
-            offeredGenerations.current = { recovery, key };
             // What a reload offers, for a check that nothing landed comes back (#6749).
             window.dispatchEvent(
               new CustomEvent('colab:block-drafts-offered', { detail: { count: offered.length } }),
@@ -214,7 +230,7 @@ export function LiveStructuredPage({
           () => {},
         );
     },
-    [ownerRoot, ownerSession, recovery],
+    [ownerRoot, ownerSession, recovery, setOfferScope],
   );
   useEffect(() => {
     let active = true;
@@ -225,9 +241,9 @@ export function LiveStructuredPage({
     };
   }, [offer, ownerRecoveryHeld, recovery]);
   useEffect(() => {
-    if (!currentOffer || ownerRecoveryHeld || !recovery || !offerScope?.issues.length) return;
+    if (!offerReady || !recovery || !offerScope?.issues.length) return;
     void recovery.store.markRecoveryIssuesSeen?.(recovery.page, offerScope.issues).catch(() => {});
-  }, [currentOffer, offerScope, ownerRecoveryHeld, recovery]);
+  }, [offerReady, offerScope, recovery]);
   const send = useCallback(
     async (ops: BlockOp[], stored?: readonly StoredAttachment[]) => {
       if (!write && !held) throw new Error('Page editing unavailable');
@@ -366,12 +382,13 @@ export function LiveStructuredPage({
   const dismiss = useCallback(
     async (draft: BlockDraft) => {
       if (
-        !currentOffer ||
-        recovery?.store.recoveryOwner?.() !== ownerRoot ||
-        (ownerRoot && !recovery?.store.ownerDraftSession?.())
+        !offerReady ||
+        !recovery ||
+        recovery.store.recoveryOwner?.() !== ownerRoot ||
+        (ownerRoot && !recovery.store.ownerDraftSession?.())
       )
         return;
-      if (await recovery?.store.clear(recovery.page, draft)) {
+      if (await recovery.store.clear(recovery.page, draft)) {
         setRestored((entries) => entries.filter((e) => e !== draft));
         setClearFailed((previous) => {
           const next = new Set(previous);
@@ -383,7 +400,7 @@ export function LiveStructuredPage({
         setRecoveryError(strings.blockEdit.notApplied);
       }
     },
-    [currentOffer, ownerRoot, recovery],
+    [offerReady, ownerRoot, recovery],
   );
   const present = (draft: BlockDraft) => {
     if (!tree.holds(draft.id, draft.cell?.table)) return undefined;
@@ -394,9 +411,10 @@ export function LiveStructuredPage({
   const keep = async (draft: BlockDraft) => {
     if (
       !editable ||
-      !currentOffer ||
-      recovery?.store.recoveryOwner?.() !== ownerRoot ||
-      (ownerRoot && !recovery?.store.ownerDraftSession?.()) ||
+      !offerReady ||
+      !recovery ||
+      recovery.store.recoveryOwner?.() !== ownerRoot ||
+      (ownerRoot && !recovery.store.ownerDraftSession?.()) ||
       busy.current.has(draft.target)
     )
       return;
@@ -442,13 +460,13 @@ export function LiveStructuredPage({
   };
   const [recoveryError, setRecoveryError] = useState('');
   useEffect(() => {
-    if (!currentOffer) return;
+    if (!offerReady) return;
     for (const draft of restored) {
       const block = records.find((b) => b.id === draft.id && !b.deleted);
       const shown = draft.cell ? block?.cells?.[draft.cell.column] : block?.text;
       if (block && heldByPage(draft, shown ?? '')) void dismiss(draft);
     }
-  }, [currentOffer, records, restored, dismiss]);
+  }, [offerReady, records, restored, dismiss]);
   useEffect(() => {
     onDrawn?.(tree.flat());
   }, [tree, onDrawn]);
@@ -480,7 +498,7 @@ export function LiveStructuredPage({
       }
       onRestore={keep}
       onForget={dismiss}
-      recoveryHeld={ownerRecoveryHeld}
+      recoveryHeld={ownerRecoveryHeld || (currentOffer && !offerReady)}
       drafts={drafts}
       onDraftChange={changeDraft}
       onKeepDraft={keepDraft}
