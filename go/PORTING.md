@@ -4891,6 +4891,16 @@ both runtimes after receiving sync was added.
     (typescript/test/e2e/Dockerfile) never builds; earlier runs loaded only
     because the cached target dir happened to hold it. They return once the
     e2e image builds tmt-colab (reported to the e2e squad).
+    Third pass (run 47439951661): 8 more leave the allowlist. setup's
+    'guided setup publishes beyond 32 backups' fails on native too (the
+    image lacks rust/target/debug/tmt-digest). Go gaps to port: setup's
+    three 'refuses <kind> Claude settings symlinks' rows (Go refuses at the
+    Claude mod's linked-path check with "Refusing linked Claude setup
+    path" before native's read_settings text, which names the link, its
+    target and "Edit the target manually"), legacy-extension-skills' two
+    dangling rows (Go's uninstall document lacks native's data.deleted),
+    and extension-context's two e2e rows (the fixture never records a
+    ctxfix call on Go).
   - Digest, reply batching, talk completion and attention (CLI-20, CLI-49):
     49 cases; owner go-1; size M. Files: digest-delivery 16, reply-batching
     12, talk-completion(e2e) 10, exchange-attention(e2e) 7,
