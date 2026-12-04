@@ -62,6 +62,8 @@ func (b bindingCLI) bindCommand(ctx context.Context, inv invocation) output.Repo
 	var ref ports.PaneRef
 	var caller callerClaim
 	var rawName string
+	var externalTarget, externalHost string
+	approvals := host.ReadExternalApprovals(b.root)
 	if selection.renameAuto {
 		claim, failure := b.callerClaim(ctx)
 		if failure != nil {
@@ -79,10 +81,15 @@ func (b bindingCLI) bindCommand(ctx context.Context, inv invocation) output.Repo
 			failure.Suggestion = fmt.Sprintf("Use: "+flavor.Binary+" add %s %s", core.CommandWord(rawName), core.CommandWord(target))
 			return failure
 		}
-		var failure *output.Failure
-		ref, failure = b.resolve(ctx, inv.options["socket"], target)
-		if failure != nil {
-			return failure
+		if name := approvals.TargetHost(core.TargetText(target)); name != "" {
+			// Native preflight: Host::for_target(pane).resolve_target.
+			externalTarget, externalHost = target, name
+		} else {
+			var failure *output.Failure
+			ref, failure = b.resolve(ctx, inv.options["socket"], target)
+			if failure != nil {
+				return failure
+			}
 		}
 	}
 	name, err := b.targets.ValidateName(rawName)
@@ -96,11 +103,58 @@ func (b bindingCLI) bindCommand(ctx context.Context, inv invocation) output.Repo
 	selection.reconcileSavedName = inv.path[0] == "add" && !inv.has("expect")
 	selection.reconcileTemporaryName = selection.reconcileSavedName
 	selection.explicitLegacy = selection.reconcileSavedName || inv.path[0] == "name"
+	if externalHost != "" {
+		entry, failure := b.bindExternalTarget(ctx, approvals, externalHost, externalTarget, selection)
+		if failure != nil {
+			return failure
+		}
+		return bindingSuccess(entry)
+	}
 	entry, failure := b.bind(ctx, ref, caller, selection)
 	if failure != nil {
 		return failure
 	}
 	return bindingSuccess(entry)
+}
+
+// bindExternalTarget is native add for a target in an approved external
+// host's syntax: preflight resolve_target, then core
+// bind_identity_with_creation through the host's session, here the shared
+// bindExternal with a recheck that the observed pane is unchanged.
+// NOT PORTED (GO1-03): name_auto_identity reuse, claiming a stale marker on
+// the pane, rebinding a lost temporary identity (native retires it first)
+// and pane cosmetics; guardedOwner refuses each rather than binding.
+func (b bindingCLI) bindExternalTarget(ctx context.Context, approvals host.ExternalApprovals, name, target string,
+	selection bindingSelection,
+) (bindingEntry, *output.Failure) {
+	runner := process.Runner{}
+	resolved, err := approvals.ResolveTarget(ctx, runner, name, core.TargetText(target))
+	if errors.Is(err, host.ErrDriverUnavailable) {
+		return bindingEntry{}, bindingFailure("RECONCILIATION_FAILED", "Host driver "+name+" is not installed.", 1)
+	}
+	if err != nil {
+		return bindingEntry{}, externalEndpointFailure(err, nil)
+	}
+	if resolved.PaneID == "" {
+		return bindingEntry{}, bindingPaneMissing(target)
+	}
+	endpoint, err := approvals.OpenAdoption(ctx, runner, resolved.PaneID)
+	if err != nil {
+		return bindingEntry{}, guardedDriverFailure(err)
+	}
+	if endpoint == nil {
+		return bindingEntry{}, bindingFailure("RECONCILIATION_FAILED", "Host driver "+name+" is not installed.", 1)
+	}
+	observed, failure := observeGuardedExternal(ctx, endpoint, resolved.Socket, resolved.PaneID)
+	if failure != nil {
+		return bindingEntry{}, failure
+	}
+	unchanged := func(current discoveryCandidate) bool {
+		return current.fence.server == observed.fence.server && current.fence.process == observed.fence.process &&
+			reflect.DeepEqual(current.fence.marker, observed.fence.marker)
+	}
+	entry, _, _, failure := b.bindExternal(ctx, guardedExternalTarget{endpoint, observed}, selection, unchanged, resolved.Socket)
+	return entry, failure
 }
 
 func bindingSuccess(entry bindingEntry) output.Report {

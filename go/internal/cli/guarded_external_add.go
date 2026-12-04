@@ -75,6 +75,20 @@ func observeGuardedExternal(ctx context.Context, endpoint *host.ExternalAdoption
 }
 
 func (b bindingCLI) bindGuardedExternal(ctx context.Context, target guardedExternalTarget, selected bindingSelection, expect string) (bindingEntry, bool, bool, *output.Failure) {
+	pane, server := target.observation.row.Pane, target.observation.fence.server
+	return b.bindExternal(ctx, target, selected, func(current discoveryCandidate) bool {
+		return discoveryDigest(current.fence, pane, discoveryDriver(current.row.Display.Command)) == expect
+	}, server.Socket)
+}
+
+// bindExternal is the one external-host bind: it verifies the observed
+// server, keys it in host_servers, applies the owner rules, reserves and
+// publishes through the adoption's CAS, and rechecks the pane between the
+// steps with unchanged, which guarded add answers with its digest and plain
+// add with the observed fence.
+func (b bindingCLI) bindExternal(ctx context.Context, target guardedExternalTarget, selected bindingSelection,
+	unchanged func(discoveryCandidate) bool, socket string,
+) (bindingEntry, bool, bool, *output.Failure) {
 	recorder, ok := b.store.(externalServerRecorder)
 	if !ok {
 		return bindingEntry{}, false, false, bindingUnverified()
@@ -83,11 +97,11 @@ func (b bindingCLI) bindGuardedExternal(ctx context.Context, target guardedExter
 	server := fence.server
 	endpoint := target.endpoint
 	recheck := func() *output.Failure {
-		current, failure := observeGuardedExternal(ctx, endpoint, server.Socket, pane)
+		current, failure := observeGuardedExternal(ctx, endpoint, socket, pane)
 		if failure != nil {
 			return failure
 		}
-		if discoveryDigest(current.fence, pane, discoveryDriver(current.row.Display.Command)) != expect {
+		if !unchanged(current) {
 			return guardedHostPaneChanged(server.Host)
 		}
 		return nil
