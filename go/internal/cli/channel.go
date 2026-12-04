@@ -123,11 +123,11 @@ func (app application) channelTargetBinding(ctx context.Context, root home.Root,
 		if err != nil || probe.State == core.EndpointProbeUnknown {
 			return "", checkEndpointFailure()
 		}
-		state, _ := core.EvaluateBinding(*entry.identity, entry.binding, probe)
-		if state != core.BindingActive {
-			return "", channelMissingTarget(target, true)
-		}
+		return channelReconciledName(ctx, store, entry, probe, target)
 	case "pty":
+		// NOT PORTED (CLI-24): native current_presence reconciles a pty
+		// binding against its supervisor snapshot; Go reads terminal state
+		// and never repairs the row here.
 		if _, err := pty.ReadTerminalState(ctx, root, *entry.identity, *entry.binding); err != nil {
 			return "", checkEndpointFailure()
 		}
@@ -144,10 +144,7 @@ func (app application) channelTargetBinding(ctx context.Context, root home.Root,
 		if probe.State == core.EndpointProbeUnknown {
 			return "", checkEndpointFailure()
 		}
-		state, _ := core.EvaluateBinding(*entry.identity, entry.binding, probe)
-		if state != core.BindingActive {
-			return "", channelMissingTarget(target, true)
-		}
+		return channelReconciledName(ctx, store, entry, probe, target)
 	}
 	err = store.Read(ctx, func(tx ports.StoreTx) error {
 		var fresh bindingEntry
@@ -221,7 +218,6 @@ func channelUnboundPane(target string) *output.Failure {
 // resolved server, keys that server by its observed incarnation through the
 // host_servers record (storage/host_servers.rs host_server_id), and names the
 // binding recorded for this host, pane and server only while it is active.
-// NOT PORTED (CLI-24): reconcile_observed's stored repairs.
 func channelExternalTargetBinding(ctx context.Context, root home.Root, store ports.Store, approvals host.ExternalApprovals,
 	name, target string,
 ) (string, *output.Failure) {
@@ -284,17 +280,43 @@ func channelExternalTargetBinding(ctx context.Context, root home.Root, store por
 	if probe.State == core.EndpointProbeUnknown {
 		return "", checkEndpointFailure()
 	}
-	if state, _ := core.EvaluateBinding(*entry.identity, entry.binding, probe); state != core.BindingActive {
-		return "", channelUnboundPane(target)
-	}
-	fresh, err := read()
+	reconciled, err := channelReconcile(ctx, store, entry, probe)
 	if err != nil {
 		return "", checkIdentityFailure(err)
 	}
-	if !sameBindingEntryForCLI(entry, fresh) {
+	if reconciled.state != core.BindingActive || reconciled.entry.binding == nil {
 		return "", channelUnboundPane(target)
 	}
-	return string(entry.binding.ID), nil
+	return string(reconciled.entry.binding.ID), nil
+}
+
+// channelReconcile is native binding/observation.rs reconcile_observed for a
+// channel target: in one write it re-reads the identity, applies the scoped
+// probe of that binding's own pane only to the unchanged row or a row it
+// shows active, and repairs that row like reconcile (touch when active,
+// retire a lost temporary identity, detach a lost or mismatched binding).
+func channelReconcile(ctx context.Context, store ports.Store, observed bindingEntry, probe core.EndpointProbe) (reconciledBinding, error) {
+	var reconciled reconciledBinding
+	err := store.Write(ctx, func(tx ports.StoreTx) error {
+		var err error
+		reconciled, err = reconcileListedBinding(tx, observed, probe, uint64(wallClock{}.NowMs()))
+		return err
+	})
+	return reconciled, err
+}
+
+// channelReconciledName is native target.rs resolve_identity after
+// current_identity_presence: an active row names its binding; otherwise the
+// committed record decides between "is not active" and "was not found".
+func channelReconciledName(ctx context.Context, store ports.Store, entry bindingEntry, probe core.EndpointProbe, target string) (string, *output.Failure) {
+	reconciled, err := channelReconcile(ctx, store, entry, probe)
+	if err != nil {
+		return "", checkIdentityFailure(err)
+	}
+	if reconciled.state == core.BindingActive && reconciled.entry.binding != nil {
+		return string(reconciled.entry.binding.ID), nil
+	}
+	return "", channelMissingTarget(target, reconciled.entry.identity != nil)
 }
 
 // externalEndpointFailure is native binding_error.rs endpoint_failure for an
