@@ -64,6 +64,85 @@ func (run checkPaneLookupRunner) Run(ctx context.Context, spec ports.ProcessSpec
 	return run(ctx, spec)
 }
 
+func TestDirectCheckExactPaneUsesSocketWithoutCallerPane(t *testing.T) {
+	root := t.TempDir()
+	socket := filepath.Join(root, "private.sock")
+	valid := socket + ",42,0"
+	const target = "%4"
+	for _, tc := range []struct {
+		name, target, tmux, callerPane string
+		wantCapture                    bool
+	}{
+		{name: "exact pane with no caller pane", target: target, tmux: valid, wantCapture: true},
+		{name: "exact pane with malformed caller pane", target: target, tmux: valid, callerPane: "stale", wantCapture: true},
+		{name: "exact pane with different caller pane", target: target, tmux: valid, callerPane: "%9", wantCapture: true},
+		{name: "exact pane with no socket locator", target: target, callerPane: "%9"},
+		{name: "exact pane with malformed socket locator", target: target, tmux: socket + ",bad,0", callerPane: "%9"},
+		{name: "indexed pane with complete locator", target: "0.1", tmux: valid, callerPane: "%9", wantCapture: true},
+		{name: "indexed pane with no caller pane", target: "0.1", tmux: valid},
+		{name: "indexed pane with malformed caller pane", target: "0.1", tmux: valid, callerPane: "stale"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			lookups, captures, paneLocatorReads := 0, 0, 0
+			client := tmux.Client{Path: filepath.Join(root, "fake-tmux"),
+				Process: checkPaneLookupRunner(func(_ context.Context, spec ports.ProcessSpec) (ports.Bounded, error) {
+					lookups++
+					want := []string{"-u", "-S", socket, "display-message", "-p", "-t", tc.target}
+					if len(spec.Args) != len(want)+1 || !slices.Equal(spec.Args[:len(want)], want) {
+						t.Fatalf("lookup did not use the selected socket and target: %q", spec.Args)
+					}
+					return ports.Bounded{Stdout: []byte(socket + "\t" + target + "\n")}, nil
+				}),
+			}
+			app := application{
+				tmux: func() (tmux.Client, error) {
+					if !tc.wantCapture {
+						t.Fatal("invalid locator reached tmux client acquisition")
+					}
+					return client, nil
+				},
+				caller: callerSelector{lookup: func(key string) (string, bool) {
+					switch key {
+					case "TMUX":
+						return tc.tmux, tc.tmux != ""
+					case "TMUX_PANE":
+						paneLocatorReads++
+						return tc.callerPane, tc.callerPane != ""
+					default:
+						return "", false
+					}
+				}},
+				live: liveTalkHost{capture: func(_ context.Context, pane ports.PaneRef, options ports.CaptureOpts) (ports.Screen, error) {
+					captures++
+					if pane != (ports.PaneRef{Server: socket, PaneID: target}) || options.Lines != 2 {
+						t.Fatalf("capture = %+v %+v", pane, options)
+					}
+					return ports.Screen{Pane: pane, Text: "private capture"}, nil
+				}},
+			}
+			report := app.checkDirect(t.Context(), tc.target, 2)
+			if tc.target == target && paneLocatorReads != 0 {
+				t.Fatalf("exact pane read TMUX_PANE %d times", paneLocatorReads)
+			}
+			var stdout, stderr bytes.Buffer
+			status := publish(&stdout, &stderr, report, true)
+			if !tc.wantCapture {
+				const want = `{"error":{"code":"PANE_NOT_FOUND","message":"Could not verify the caller pane."}}` + "\n"
+				if status != 3 || stdout.String() != want || stderr.Len() != 0 || lookups != 0 || captures != 0 {
+					t.Fatalf("refusal: status=%d stdout=%q stderr=%q lookups=%d captures=%d", status, &stdout, &stderr, lookups, captures)
+				}
+				return
+			}
+			var document checkReport
+			if err := json.Unmarshal(stdout.Bytes(), &document); status != 0 || stderr.Len() != 0 ||
+				err != nil || document.Target != tc.target || document.Pane != target || document.Lines != 2 ||
+				document.Output != "private capture" || document.Identity != nil || lookups != 1 || captures != 1 {
+				t.Fatalf("capture: status=%d stdout=%q stderr=%q lookups=%d captures=%d (%v)", status, &stdout, &stderr, lookups, captures, err)
+			}
+		})
+	}
+}
+
 func TestDirectCheckLookupErrorsMatchNativeFailure(t *testing.T) {
 	const target = "%4"
 	root := t.TempDir()

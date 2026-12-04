@@ -252,17 +252,22 @@ func (app application) checkDirect(ctx context.Context, target string, lines uin
 		return callerPaneMissing()
 	}
 	raw, _ := app.caller.lookup("TMUX")
-	paneID, _ := app.caller.lookup("TMUX_PANE")
-	claim, ok := parseCallerClaim(raw, paneID)
+	socket, _, _, ok := parseTmuxClaim(raw)
 	if !ok {
 		return callerPaneMissing()
+	}
+	if !validCallerPane(core.TargetText(target)) {
+		paneID, _ := app.caller.lookup("TMUX_PANE")
+		if !validCallerPane(paneID) {
+			return callerPaneMissing()
+		}
 	}
 	client, err := app.tmux()
 	if err != nil {
 		return checkEndpointFailure()
 	}
-	pane, err := client.ResolvePane(ctx, claim.pane.Server, target)
-	if tmux.PaneLookupSocketPermissionDenied(ctx, claim.pane.Server, err) {
+	pane, err := client.ResolvePane(ctx, socket, target)
+	if tmux.PaneLookupSocketPermissionDenied(ctx, socket, err) {
 		return bindingFailure("TMUX_PERMISSION_DENIED", "TMT cannot access the tmux socket. An agent sandbox may be blocking it: rerun this same command with the provider's escalation, or allow the socket. No pane input occurred.", 1)
 	}
 	if errors.Is(err, context.DeadlineExceeded) && !errors.Is(err, process.ErrChildCleanupUnconfirmed) {
