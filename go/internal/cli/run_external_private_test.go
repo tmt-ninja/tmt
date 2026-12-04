@@ -74,23 +74,28 @@ func TestRunInHerdrPaneMatchesNative(t *testing.T) {
 	if native := os.Getenv("TMT_GO_PARITY_NATIVE"); flavor.NativeCompatible && native != "" {
 		runtimes = append(runtimes, runtimeCase{"native", native, "TMT_HOME"})
 	}
-	results := map[string]string{}
-	for _, rt := range runtimes {
-		results[rt.name] = herdrRunOutcome(t, ctx, rt.executable, rt.rootKey, bin)
-		t.Logf("%s: %s", rt.name, results[rt.name])
-	}
-	for _, part := range []string{"run=0 ", "during=herdr/herdr-1/Member/running", "marker=Member",
-		"final=herdr/herdr-1/Member/ended"} {
-		if !strings.Contains(results["go"], part) {
-			t.Fatalf("Go run in herdr = %s; missing %q", results["go"], part)
+	// "explicit" names --host herdr; "elected" names no host, so native
+	// Host::for_caller elects the caller's herdr pane (run_observed).
+	for _, mode := range []string{"explicit", "elected"} {
+		host := map[string]string{"explicit": "--host herdr", "elected": ""}[mode]
+		results := map[string]string{}
+		for _, rt := range runtimes {
+			results[rt.name] = herdrRunOutcome(t, ctx, rt.executable, rt.rootKey, bin, host)
+			t.Logf("%s %s: %s", rt.name, mode, results[rt.name])
 		}
-	}
-	if native, ok := results["native"]; ok && native != results["go"] {
-		t.Fatalf("run in herdr\nGo:     %s\nnative: %s", results["go"], native)
+		for _, part := range []string{"run=0 ", "during=herdr/herdr-1/Member/running", "marker=Member",
+			"final=herdr/herdr-1/Member/ended"} {
+			if !strings.Contains(results["go"], part) {
+				t.Fatalf("Go run in herdr (%s) = %s; missing %q", mode, results["go"], part)
+			}
+		}
+		if native, ok := results["native"]; ok && native != results["go"] {
+			t.Fatalf("run in herdr (%s)\nGo:     %s\nnative: %s", mode, results["go"], native)
+		}
 	}
 }
 
-func herdrRunOutcome(t *testing.T, ctx context.Context, executable, rootKey, bin string) string {
+func herdrRunOutcome(t *testing.T, ctx context.Context, executable, rootKey, bin, host string) string {
 	t.Helper()
 	world, err := os.MkdirTemp("/tmp", "g2-hr-")
 	if err != nil {
@@ -162,14 +167,14 @@ func herdrRunOutcome(t *testing.T, ctx context.Context, executable, rootKey, bin
 	// launch in the foreground with no tmux caller, and keeps its status.
 	server := tmuxtest.Start(t)
 	script := `while [ ! -f go ]; do sleep 0.05; done
-env -u TMUX -u TMUX_PANE FIXTURE_HERDR_PANE=herdr-1 "$1" run --host herdr --save -- Member claude
+env -u TMUX -u TMUX_PANE FIXTURE_HERDR_PANE=herdr-1 "$1" run $2 --save -- Member claude
 printf '%s' "$?" > status
 while [ ! -f done ]; do sleep 0.05; done`
 	pane := strings.TrimSpace(server.Run("new-window", "-d", "-t", "=t:", "-c", world, "-P", "-F", "#{pane_id}",
 		"env", "-i", "PATH="+bin+":"+clitest.ToolPath, "HOME="+filepath.Join(world, "home"),
 		"XDG_CONFIG_HOME="+filepath.Join(world, "config"), rootKey+"="+root.Dir, flavor.EnvHome+"="+root.Dir,
 		"TMT_EXECUTABLE="+executable, "TMT_FAKE_CLAUDE="+claudeDir, "CLAUDE_CONFIG_DIR="+filepath.Join(world, "claude-config"),
-		"/bin/sh", "-c", script, "herdr-pane", executable))
+		"/bin/sh", "-c", script, "herdr-pane", executable, host))
 	t.Cleanup(func() {
 		_ = os.WriteFile(filepath.Join(world, "done"), nil, 0o600)
 		if !exists("status") {

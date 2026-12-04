@@ -261,6 +261,11 @@ func prepareAgentRun(ctx context.Context, root home.Root, inv invocation, herdrC
 	if !admitLaunchSettings(filepath.Base(inv.operands[1]), inv.options["model"], inv.options["effort"]) {
 		return runPlan{}, settingsRefused()
 	}
+	// Native run_observed: with no --host, Host::for_caller may elect the
+	// caller's herdr pane, which then launches as an explicit herdr run.
+	if inv.options["host"] == "" && herdrCaller != nil && herdrCaller() {
+		inv.options["host"] = "herdr"
+	}
 	if host := inv.options["host"]; host != "" && host != "tmux" && host != "pty" && (herdrCaller == nil || !herdrCaller()) {
 		return runPlan{}, externalHostRefused(host)
 	}
