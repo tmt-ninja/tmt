@@ -329,23 +329,41 @@ test('an @agent comment on a design-system example becomes a live patch of that 
   });
 });
 
-
 test('hosted Colab, Digest and Design share the route content and title start (#7220)', async () => {
   test.setTimeout(240_000);
   await withWorld(async (world) => {
     const door = await startDoor(world, await freePort());
     const owner = await pairBrowser(world, 'design-content-alignment');
     const colab = JSON.parse(
-      run(world, world.binaries.colab, ['page', 'create', '--title', 'Colab content reference', '--no-open', '--json']),
+      run(world, world.binaries.colab, [
+        'page',
+        'create',
+        '--title',
+        'Colab content reference',
+        '--no-open',
+        '--json',
+      ]),
     ) as { pageId: string; path: string };
-    run(world, world.binaries.colab, ['block', 'insert', colab.pageId, '--type', 'paragraph', '--text', 'Private geometry reference.', '--json']);
+    run(world, world.binaries.colab, [
+      'block',
+      'insert',
+      colab.pageId,
+      '--type',
+      'paragraph',
+      '--text',
+      'Private geometry reference.',
+      '--json',
+    ]);
     const page = await owner.context.newPage();
     const go = (path: string) => page.goto(new URL(path, door.origin).href);
     await page.setViewportSize({ width: 1440, height: 900 });
     await go('/design/');
     await expect(page.locator('.design-workspace')).toBeVisible();
     await page.locator('.tmt-ui-shell-bar:visible .tmt-ui-shell-open').click();
-    await page.locator('.tmt-ui-rail-leading').getByRole('button', { name: 'New design system', exact: true }).click();
+    await page
+      .locator('.tmt-ui-rail-leading')
+      .getByRole('button', { name: 'New design system', exact: true })
+      .click();
     const dialog = page.getByRole('dialog', { name: 'New design system', exact: true });
     await dialog.getByRole('textbox', { name: 'Name', exact: true }).fill('Brio');
     await dialog.getByRole('textbox', { name: 'Tag prefix', exact: true }).fill('brio');
@@ -358,10 +376,30 @@ test('hosted Colab, Digest and Design share the route content and title start (#
     const rendered = page.frameLocator('.design-workspace .canvas iframe');
     const routes = [
       { name: 'colab', path: colab.path, heading: page.locator('.page-mobile-title h1') },
-      { name: 'digest', path: '/digest/', heading: page.getByRole('heading', { level: 2, name: 'Digest', exact: true }) },
-      { name: 'gui', path: '/design/ds/gui', heading: rendered.getByRole('heading', { level: 1, name: 'tmt GUI', exact: true }) },
-      { name: 'tui', path: '/design/ds/tui', heading: page.getByRole('heading', { level: 1, name: 'TMT TUI design system', exact: true }) },
-      { name: 'user', path: userSystem, heading: rendered.getByRole('heading', { level: 1, name: 'Brio', exact: true }) },
+      {
+        name: 'digest',
+        path: '/digest/',
+        heading: page.getByRole('heading', { level: 2, name: 'Digest', exact: true }),
+      },
+      {
+        name: 'gui',
+        path: '/design/ds/gui',
+        heading: rendered.getByRole('heading', { level: 1, name: 'tmt GUI', exact: true }),
+      },
+      {
+        name: 'tui',
+        path: '/design/ds/tui',
+        heading: page.getByRole('heading', {
+          level: 1,
+          name: 'TMT TUI design system',
+          exact: true,
+        }),
+      },
+      {
+        name: 'user',
+        path: userSystem,
+        heading: rendered.getByRole('heading', { level: 1, name: 'Brio', exact: true }),
+      },
     ];
 
     for (const width of [1440, 390]) {
@@ -379,15 +417,21 @@ test('hosted Colab, Digest and Design share the route content and title start (#
             const bar = page.locator('.tmt-ui-shell-bar:visible');
             await expect(bar.locator('.tmt-ui-shell-open')).toBeVisible();
             await expect(bar).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
-            expect(await bar.evaluate((node) => getComputedStyle(node, '::after').content)).toBe('none');
+            expect(await bar.evaluate((node) => getComputedStyle(node, '::after').content)).toBe(
+              'none',
+            );
             const content = await page.locator('.tmt-ui-shell-main').boundingBox();
             const heading = await route.heading.boundingBox();
             expect(content?.y).toBe(contentTop);
             expect(heading?.y).toBe(headingTop + (route.name === 'user' && width === 390 ? 40 : 0));
             if (route.name === 'user') {
               const controls = page.locator('.design-document-header');
-              await expect(controls.getByRole('button', { name: /^Shown version: Draft$/ })).toBeVisible();
-              await expect(controls.getByRole('link', { name: 'Open in Colab', exact: true })).toBeVisible();
+              await expect(
+                controls.getByRole('button', { name: /^Shown version: Draft$/ }),
+              ).toBeVisible();
+              await expect(
+                controls.getByRole('link', { name: 'Open in Colab', exact: true }),
+              ).toBeVisible();
               await expect(controls.getByRole('button', { name: /^Publish / })).toBeVisible();
               const actions = await controls.boundingBox();
               const document = await frame.boundingBox();
@@ -403,7 +447,10 @@ test('hosted Colab, Digest and Design share the route content and title start (#
               }
             }
             if (process.env.COLAB_CAPTURE_DIR) {
-              await page.screenshot({ path: capturePath(`7220-${route.name}-${width}-${theme}.png`), animations: 'disabled' });
+              await page.screenshot({
+                path: capturePath(`7220-${route.name}-${width}-${theme}.png`),
+                animations: 'disabled',
+              });
             }
           });
         }

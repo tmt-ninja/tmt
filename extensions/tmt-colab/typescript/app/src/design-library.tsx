@@ -476,16 +476,16 @@ export function DesignLibrary({
                 <div className="design-page">
                   {page ? (
                     <ShownReleaseContext.Provider value={shownRelease}>
-                    <DesignPage
-                      key={`${page.id}@${shownVersion ?? 'draft'}`}
-                      transport={transport}
-                      pageId={page.id}
-                      shipped={selected.builtIn ? builtIn?.page(page.id) : undefined}
-                      system={selected}
-                      base={base}
-                      anchor={anchor}
-                      navigate={go}
-                    />
+                      <DesignPage
+                        key={`${page.id}@${shownVersion ?? 'draft'}`}
+                        transport={transport}
+                        pageId={page.id}
+                        shipped={selected.builtIn ? builtIn?.page(page.id) : undefined}
+                        system={selected}
+                        base={base}
+                        anchor={anchor}
+                        navigate={go}
+                      />
                     </ShownReleaseContext.Provider>
                   ) : (
                     <p role="alert">This page is not in the selected design-system tree.</p>
