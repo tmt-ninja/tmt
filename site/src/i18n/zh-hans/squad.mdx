@@ -1,6 +1,6 @@
 ---
 source: site/src/chapters/squad.mdx
-sourceRevision: b18b5442e9927c30dcaa04ab706e3e18d3f21858
+sourceRevision: dabb5b7ffe7dc441764ddc1ad20ea9273b4bc57b
 title: Ops：lead、成员与工作区
 ---
 
@@ -32,14 +32,14 @@ Ops 看板使用你配置的用户身份。`tmt ops squad me` 显示该身份；
 
 <Mdx.h3 id="the-workspace">工作区</Mdx.h3>
 
-**Agents** 在 squad／成员树状列表与所选对话上方，显示横跨整个宽度的 Usage 区域。选择 squad 可查看成员；选择成员可查看 **Talk**、**Measure** 与 **Checklist**。Common pool 收录未加入任何 Ops squad 的身份；其中的成员没有 squad 对话清单。第二个标签页 **Activity** 收录用量、Digest、Core 的路由规则与 squad 定时任务；策略模型请参阅 [Orchestration](/working/orchestration)。
+**Agents** 将 Usage 区域放在左列 squad／成员树状列表上方，所选对话从顶部开始占据右列。采用纵向布局时，Usage 区域横跨顶部。选择 squad 可查看成员；选择成员可查看 **Talk**、**Measure** 与 **Checklist**。Common pool 收录未加入任何 Ops squad 的身份；其中的成员没有 squad 对话清单。第二个标签页 **Activity** 收录用量、Digest、Core 的路由规则与 squad 定时任务；策略模型请参阅 [Orchestration](/working/orchestration)。
 
 <Code>{`
 OPS / UI · Agents
-Usage: observed totals and provider limits
-Squads / members       │ Talk · Measure · Checklist
-▾ product              │ builder
-  reviewer             │ Request and reply history
+Usage / allowance      │ Talk · Measure · Checklist
+Squads / members       │ builder
+▾ product              │ Request and reply history
+  reviewer             │
   builder              │
 Common pool            │ Message to builder
 `}</Code>
@@ -63,7 +63,7 @@ Common pool            │ Message to builder
 
 <Mdx.h3 id="activity-usage-rules-and-jobs">Activity：用量、规则与定时任务</Mdx.h3>
 
-Activity 顶部横跨整个宽度，显示用量图表和额度。下方左侧是 **Agents by TOK**，右侧依次为 **Who can talk to whom** 矩阵、说明面板和底部切换区。终端较窄时，各区域纵向排列，只有聚焦的区域会展开。Tab 和 Shift+Tab 在可见的图表、agent 列表、矩阵和底部切换区之间移动焦点。
+终端宽度达到 200 列时，Activity 在左列的 **Agents by TOK** 上方显示用量图表和额度。右列占用整个高度，依次显示 **Who can talk to whom** 矩阵、说明面板和底部切换区。宽度为 120–199 列时，图表和额度横跨两列顶部。低于 120 列时，各区域在下方纵向排列，只有聚焦的区域会展开。Tab 和 Shift+Tab 在可见的图表、agent 列表、矩阵和底部切换区之间移动焦点。
 
 矩阵显示哪些方向可以发送、需要等待或被阻止，数字表示本小时的消息数。在矩阵中按 `s` 可以切换 squad 或查看 Leads。说明面板会根据所选内容，显示 agent 的非默认设置、路由的发送状态、消息数、上限和接收方的批处理情况，或规则说明。
 
@@ -85,7 +85,7 @@ Talk 显示 Core 报告的送达状态，包括消息是否在等待批量投递
 
 命令运行时可以按 Esc 隐藏面板。在编辑器外按 `!` 可重新打开面板。
 
-在一对一 Talk 中，撰写时按 Ctrl+K 可切换草稿的 **Keep reply** 设置。按 `K` 可选择已有回复。保留的回复可在该成员的 Talk 视图中查看。
+在一对一 Talk 中，撰写时按 Ctrl+K 可切换草稿的 **Keep reply** 设置。按 `K` 可选择已有回复。保留的回复可在该成员的 Talk 视图中查看。选中保留的回复后按 `x` 可取消固定。
 
 在 Talk 中输入 `@` 可以提及额外终端。候选项显示为 `member > name`。选中后会插入 `tmt/terminal/<id>` 引用，接收者保持不变。在已发消息中，点击仍在运行的终端引用，或选中它后按 Enter，即可打开 **Agents** 中对应的终端行，同时保留草稿。
 
