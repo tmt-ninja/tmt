@@ -1,5 +1,7 @@
 .design-workspace {
-  height: var(--tmt-ui-shell-content-height);
+  box-sizing: border-box;
+  height: var(--tmt-ui-scroll-under-height, var(--tmt-ui-shell-content-height));
+  padding-block-start: var(--tmt-ui-scroll-under-inset, 0px);
   overflow: auto;
   min-width: 0;
 }
@@ -31,7 +33,7 @@
   font-size: var(--tmt-ui-ref-size-3);
   /* The nav is its own scroller, as on the docs site: scrolling a page leaves it where it is. */
   position: sticky;
-  top: var(--tmt-ui-space-l);
+  top: calc(var(--tmt-ui-scroll-under-inset, 0px) + var(--tmt-ui-space-l));
   align-self: start;
   box-sizing: border-box;
   max-height: calc(var(--tmt-ui-shell-content-height) - var(--tmt-ui-space-l));

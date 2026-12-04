@@ -377,6 +377,17 @@ test('hosted Colab, Digest and Design share the route content and title start (#
     const routes = [
       { name: 'colab', path: colab.path, heading: page.locator('.page-mobile-title h1') },
       {
+        name: 'all-pages',
+        path: '/colab/work/list',
+        heading: page.getByRole('heading', { level: 2, name: 'All pages', exact: true }),
+      },
+      ...(['Pages only', 'To-dos only'] as const).map((mode) => ({
+        name: mode === 'Pages only' ? 'work' : 'to-dos',
+        path: '/colab/work',
+        heading: page.getByRole('heading', { level: 1, name: 'Work', exact: true }),
+        mode,
+      })),
+      {
         name: 'digest',
         path: '/digest/',
         heading: page.getByRole('heading', { level: 2, name: 'Digest', exact: true }),
@@ -413,6 +424,13 @@ test('hosted Colab, Digest and Design share the route content and title start (#
             await go(route.path);
             await expect(route.heading).toHaveCount(1, { timeout: 15_000 });
             await expect(route.heading).toBeVisible();
+            if ('mode' in route && route.mode) {
+              const mode = page
+                .getByRole('group', { name: 'Work Home view', exact: true })
+                .getByRole('button', { name: route.mode, exact: true });
+              await mode.click();
+              await expect(mode).toHaveAttribute('aria-pressed', 'true');
+            }
             await route.heading.evaluate(() => document.fonts.ready.then(() => undefined));
             const bar = page.locator('.tmt-ui-shell-bar:visible');
             await expect(bar.locator('.tmt-ui-shell-open')).toBeVisible();

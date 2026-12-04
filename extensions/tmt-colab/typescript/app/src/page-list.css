@@ -19,7 +19,7 @@
   display: flex;
   flex: none;
   flex-wrap: wrap;
-  align-items: center;
+  align-items: flex-start;
   justify-content: space-between;
   gap: var(--tmt-ui-space-s);
   color: var(--tmt-ui-color-text);
@@ -65,7 +65,10 @@
   overscroll-behavior: contain;
   /* Control height changes must not move the scroll offset across the observed boundary. */
   overflow-anchor: none;
-  padding-block: var(--colab-list-top) 120px;
+  padding-block: calc(var(--tmt-ui-scroll-under-inset, 0px) + var(--colab-list-top)) 120px;
+}
+.home[data-page-list][data-shell-scroll-under] {
+  height: calc(var(--tmt-ui-scroll-under-height, 100dvh) - var(--colab-footer-height, 0px));
 }
 .home[data-page-list] > .colab-catalog-head {
   margin-block-end: var(--tmt-ui-space-m);
@@ -619,7 +622,7 @@
 }
 .page-list-controls {
   position: sticky;
-  top: calc(-1 * var(--colab-list-top));
+  top: var(--tmt-ui-shell-pill-top, calc(-1 * var(--colab-list-top)));
   z-index: 3;
 }
 .page-list-compact-create {
@@ -639,6 +642,11 @@
   background: var(--tmt-ui-surface-paper);
   border-bottom: var(--tmt-ui-rule-width) solid var(--tmt-ui-surface-rule);
   animation: page-list-compact-in var(--tmt-ui-motion-base) var(--tmt-ui-motion-ease-out);
+}
+.tmt-ui-shell .home[data-shell-scroll-under][data-compact] .page-list-controls {
+  padding-inline-start: calc(var(--tmt-ui-shell-open-width) + var(--tmt-ui-shell-bar-padding));
+  background: transparent;
+  animation: none;
 }
 .home[data-compact] .page-list-search {
   flex: 1 1 0;

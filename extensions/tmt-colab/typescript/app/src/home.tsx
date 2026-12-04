@@ -302,10 +302,13 @@ export function Home({ routeId }: { routeId: '/' | '/work/list' }) {
   useEffect(() => {
     const root = section.current;
     const boundary = controlsBoundary.current;
-    if (!root || !boundary) return;
+    const controls = root?.querySelector<HTMLElement>('.page-list-controls');
+    if (!root || !boundary || !controls) return;
     // Observe normal flow, never the sticky row: its changing height must not move the trigger.
     const measure = () => {
-      const next = boundary.getBoundingClientRect().bottom <= root.getBoundingClientRect().top;
+      const inset = Math.max(0, Number.parseFloat(getComputedStyle(controls).top) || 0);
+      const next =
+        boundary.getBoundingClientRect().bottom <= root.getBoundingClientRect().top + inset;
       const active = document.activeElement;
       if (active instanceof HTMLElement && root.contains(active)) {
         if (next && active.closest('.page-list-create'))
@@ -1230,6 +1233,7 @@ export function Home({ routeId }: { routeId: '/' | '/work/list' }) {
     <section
       className="home tmt-ui-page"
       data-page-list
+      data-shell-scroll-under="inner"
       data-shell-content-column="padded"
       data-compact={compact ? '' : undefined}
       ref={section}

@@ -901,6 +901,24 @@ nav.tmt-ui-rail .tmt-ui-rail-group-action:disabled {
   --tmt-ui-shell-content-height: calc(
     100dvh - var(--tmt-ui-shell-bar-height) - var(--tmt-ui-shell-lead)
   );
+  --tmt-ui-shell-pill-top: calc((var(--tmt-ui-header-height) - var(--tmt-ui-control-size)) / 2);
+}
+/* Inner scrollers can extend under the floating bar. Their padding preserves the first
+   content position at rest, and scrolls away with the document. */
+.tmt-ui-shell [data-shell-scroll-under='inner'] {
+  --tmt-ui-scroll-under-inset: var(--tmt-ui-shell-bar-height);
+  --tmt-ui-scroll-under-height: calc(
+    var(--tmt-ui-shell-content-height) + var(--tmt-ui-scroll-under-inset)
+  );
+  margin-block-start: calc(-1 * var(--tmt-ui-scroll-under-inset));
+}
+.tmt-ui-shell:has([data-shell-scroll-under]) .tmt-ui-shell-bar[data-flat-topbar] {
+  pointer-events: none;
+}
+.tmt-ui-shell:has([data-shell-scroll-under])
+  .tmt-ui-shell-bar[data-flat-topbar]
+  :is(button, a[href], input, select, textarea, [role='button'], [role='link']) {
+  pointer-events: auto;
 }
 /* A route's first margin belongs inside its content box, even on a short page. */
 .tmt-ui-shell[data-hosted-topbar] .tmt-ui-shell-main {

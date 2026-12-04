@@ -429,7 +429,7 @@ export function WorkHome() {
   const busiest = Math.max(1, ...chart.cells.map((entry) => entry.count));
 
   return (
-    <section className="work-home tmt-ui-page" data-work-home>
+    <section className="work-home" data-work-home data-shell-scroll-under="window">
       <AppHeader workView="home" remote={{ deviceName: transport.backendName }} />
       <div className="work-home-body colab-catalog-column" data-shell-content-column="padded">
         <div className="work-home-head">
