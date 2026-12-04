@@ -5,14 +5,21 @@ package host
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/release"
 	"github.com/tmt-ninja/tmt/go/internal/driverprotocol"
+	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 )
@@ -190,4 +197,136 @@ func TestFirstPartyApprovalExpansionMatchesNative(t *testing.T) {
 	if got := firstPartyApprovalExpansion(1, &noLaunch, &approved); got != "it now opens panes with a command you have not approved" {
 		t.Fatalf("new launch = %q, want fresh-approval reason", got)
 	}
+}
+
+func TestPrepareFirstPartyRenewalUsesOnlyActiveReceipt(t *testing.T) {
+	for _, tc := range []struct {
+		name, receipt, probeName, op, state, reason string
+		unchanged, unsafe                           bool
+		calls                                       int
+	}{
+		{name: "not managed", state: "missing", reason: "this tmt is not a managed installation:"},
+		{name: "companion missing", receipt: "missing", state: "missing", reason: "this tmt release ships no herdr driver"},
+		{name: "matching path and digest", receipt: "valid", unchanged: true},
+		{name: "receipt digest mismatch", receipt: "wrong", state: "changed", reason: "does not match its release receipt"},
+		{name: "writable executable", receipt: "valid", unsafe: true, state: "changed", reason: "must be owned by you and not writable by others"},
+		{name: "renamed after upgrade", receipt: "valid", probeName: "other", op: "snapshot", calls: 1, state: "changed", reason: "the shipped driver now calls itself other"},
+		{name: "compatible changed receipt", receipt: "valid", probeName: "herdr", op: "snapshot", calls: 1},
+		{name: "widened capabilities", receipt: "valid", probeName: "herdr", op: "focus", calls: 1, state: "changed", reason: "the upgraded driver needs approval again: it now also runs focus"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, record := fixtureDriverApproval(t)
+			record.Name, record.Source = "herdr", "firstParty"
+			record.Capabilities = []byte(`{"kind":"host","name":"herdr","version":"1","protocols":[1],"ops":["snapshot"],"paneId":{"prefix":"herdr-"}}`)
+			prefix, err := filepath.EvalSymlinks(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			executable := filepath.Join(prefix, flavor.Binary)
+			var path, digest string
+			if tc.receipt != "" {
+				executable, path, digest = fixtureFirstPartyRelease(t, prefix, []byte("fake core"), []byte("#!/bin/sh\nexit 97\n"), tc.receipt)
+			}
+			if tc.unchanged {
+				record.Path, record.Digest = path, digest
+			}
+			if tc.unsafe {
+				if err := os.Chmod(path, 0770); err != nil {
+					t.Fatal(err)
+				}
+			}
+			env := []string{"HOME=" + prefix, "PATH=/usr/bin:/bin"}
+			calls := 0
+			runner := externalRunner(func(_ context.Context, spec ports.ProcessSpec) (ports.Bounded, error) {
+				calls++
+				want := []string{"TMT_DRIVER_CALL=1", path, "__tmt-driver", "1", "capabilities"}
+				if spec.Path != "/usr/bin/env" || !reflect.DeepEqual(spec.Args, want) ||
+					!reflect.DeepEqual(spec.Env, env) || spec.Dir != "" ||
+					spec.Timeout != 10*time.Second || spec.MaxOut != 4096 ||
+					string(spec.Stdin) != `{"deadlineMs":1000}` {
+					t.Fatalf("unexpected capability call: %+v", spec)
+				}
+				return fixtureHostAnswer(t, driverprotocol.Capabilities{
+					Kind: "host", Name: tc.probeName, Version: "2", Protocols: []uint32{1}, Ops: []string{tc.op},
+					PaneID: driverprotocol.PaneIDSyntax{Prefix: "herdr-"},
+				}), nil
+			})
+			renewal, err := prepareFirstPartyRenewal(t.Context(), runner, executable, record, env)
+			if calls != tc.calls {
+				t.Fatalf("capabilities calls = %d, want %d (%v)", calls, tc.calls, err)
+			}
+			if tc.state != "" {
+				var gap *firstPartyDriverGap
+				if renewal != nil || !errors.As(err, &gap) || gap.state != tc.state || !strings.Contains(gap.reason, tc.reason) {
+					t.Fatalf("renewal=%+v error=%v, want %s with %q", renewal, err, tc.state, tc.reason)
+				}
+			} else if tc.unchanged {
+				if renewal != nil || err != nil {
+					t.Fatalf("matching receipt returned %+v (%v)", renewal, err)
+				}
+			} else if err != nil || renewal == nil || !reflect.DeepEqual(renewal.before, record) ||
+				renewal.after.Path != path || renewal.after.Digest != digest || renewal.after.Source != "firstParty" ||
+				renewal.after.Locations != nil {
+				t.Fatalf("compatible renewal = %+v (%v)", renewal, err)
+			}
+		})
+	}
+}
+
+func fixtureFirstPartyRelease(t *testing.T, prefix string, executable, companion []byte, receipt string) (string, string, string) {
+	t.Helper()
+	const id = "b28484aa-b05d-45ed-a4da-915f7d943cc6"
+	root := filepath.Join(prefix, "lib", flavor.Binary)
+	directory := filepath.Join(root, "releases", id)
+	bin := filepath.Join(prefix, "bin")
+	for _, path := range []string{directory, bin} {
+		if err := os.MkdirAll(path, 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Symlink(filepath.Join("releases", id), filepath.Join(root, "current")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join("..", "lib", flavor.Binary, "current", flavor.Binary), filepath.Join(bin, flavor.Binary)); err != nil {
+		t.Fatal(err)
+	}
+	files := map[string][]byte{
+		flavor.Binary: executable, "LICENSE": []byte("fixture"),
+		"NATIVE-INSTALL.md": []byte("fixture"), "THIRD-PARTY-NOTICES.txt": []byte("fixture"),
+	}
+	if receipt != "missing" {
+		files["tmt-driver-herdr"] = companion
+	}
+	hashes := map[string]string{}
+	for name, data := range files {
+		mode := os.FileMode(0600)
+		if name == flavor.Binary || name == "tmt-driver-herdr" {
+			mode = 0700
+		}
+		if err := os.WriteFile(filepath.Join(directory, name), data, mode); err != nil {
+			t.Fatal(err)
+		}
+		hashes[name] = fmt.Sprintf("%x", sha256.Sum256(data))
+	}
+	target, ok := release.NativeTarget(runtime.GOOS, runtime.GOARCH)
+	if !ok {
+		t.Fatal("unknown fixture target")
+	}
+	digest := hashes["tmt-driver-herdr"]
+	if receipt == "wrong" {
+		hashes["tmt-driver-herdr"] = strings.Repeat("0", 64)
+	}
+	data, err := json.Marshal(map[string]any{
+		"schema_version": 1, "release_id": id, "prefix": prefix, "version": "1.2.3-alpha.4",
+		"channel": "alpha", "pinned_version": "1.2.3-alpha.4",
+		"archive": "tmt-cli-" + target + ".tar.gz", "archive_sha256": strings.Repeat("0", 64),
+		"target": target, "file_sha256": hashes, "source": "local-archive",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(directory, "receipt.json"), data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	return filepath.Join(directory, flavor.Binary), filepath.Join(directory, "tmt-driver-herdr"), digest
 }

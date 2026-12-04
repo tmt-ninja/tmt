@@ -57,23 +57,52 @@ func (a DriverApproval) Entry() DriverInventoryEntry {
 // path or an explicit first-party name. It inspects capabilities and runtime
 // locations without writing the registry.
 func InspectDriver(ctx context.Context, root home.Root, runner ports.Process, path, userHome string, env []string) (DriverApproval, error) {
-	var approval DriverApproval
 	var expectedName, expectedDigest string
 	if path == "herdr" {
 		executable, err := os.Executable()
 		if err != nil {
-			return approval, fmt.Errorf("%w: Could not locate %s.", ErrDriverRefused, flavor.Binary)
+			return DriverApproval{}, fmt.Errorf("%w: Could not locate %s.", ErrDriverRefused, flavor.Binary)
 		}
 		companion, digest, err := install.ReadActiveNativeCompanion(executable, "tmt-driver-herdr")
 		if err != nil {
-			return approval, fmt.Errorf("%w: The herdr driver ships only with a managed native installation (%s). Approve a driver executable with: %s driver install <path>",
+			return DriverApproval{}, fmt.Errorf("%w: The herdr driver ships only with a managed native installation (%s). Approve a driver executable with: %s driver install <path>",
 				ErrDriverRefused, err, flavor.Binary)
 		}
 		if companion == "" {
-			return approval, fmt.Errorf("%w: This %s release ships no herdr driver.", ErrDriverRefused, flavor.Binary)
+			return DriverApproval{}, fmt.Errorf("%w: This %s release ships no herdr driver.", ErrDriverRefused, flavor.Binary)
 		}
 		path, expectedName, expectedDigest = companion, "herdr", digest
 	}
+	approval, err := describeDriver(ctx, runner, path, expectedName, expectedDigest, env)
+	if err != nil {
+		return DriverApproval{}, err
+	}
+	records, err := readDriverRegistry(root)
+	if err != nil {
+		return DriverApproval{}, err
+	}
+	if err := approval.admit(records); err != nil {
+		return DriverApproval{}, err
+	}
+	if approval.runtime != nil {
+		locations, err := readRuntimeApprovalLocations(ctx, &externalDriver{record: approval.record, runner: runner, env: env}, approval.declaration, userHome, env)
+		if err != nil {
+			return DriverApproval{}, err
+		}
+		approval.record.Locations, err = json.Marshal(locations)
+		if err != nil {
+			return DriverApproval{}, err
+		}
+	}
+	return approval, nil
+}
+
+// describeDriver inspects the executable and probes its declaration before
+// callers consult the registry or request runtime locations.
+func describeDriver(ctx context.Context, runner ports.Process, path, expectedName, expectedDigest string,
+	env []string,
+) (DriverApproval, error) {
+	var approval DriverApproval
 	path, err := filepath.Abs(path)
 	if err != nil {
 		return approval, err
@@ -160,24 +189,53 @@ func InspectDriver(ctx context.Context, root home.Root, runner ports.Process, pa
 	}
 	d.record.Digest = digest
 	approval.record = d.record
-	records, err := readDriverRegistry(root)
-	if err != nil {
-		return DriverApproval{}, err
-	}
-	if err := approval.admit(records); err != nil {
-		return DriverApproval{}, err
-	}
-	if approval.runtime != nil {
-		locations, err := readRuntimeApprovalLocations(ctx, &d, approval.declaration, userHome, env)
-		if err != nil {
-			return DriverApproval{}, err
-		}
-		approval.record.Locations, err = json.Marshal(locations)
-		if err != nil {
-			return DriverApproval{}, err
-		}
-	}
 	return approval, nil
+}
+
+type firstPartyDriverGap struct {
+	state  string
+	reason string
+}
+
+func (gap *firstPartyDriverGap) Error() string { return gap.reason }
+
+type firstPartyRenewal struct {
+	before driverRecord
+	after  driverRecord
+}
+
+// prepareFirstPartyRenewal resolves the active companion as native
+// shipped_current does. A matching receipt needs no capability probe.
+func prepareFirstPartyRenewal(ctx context.Context, runner ports.Process, executable string,
+	approved driverRecord, env []string,
+) (*firstPartyRenewal, error) {
+	path, digest, err := install.ReadActiveNativeCompanion(executable, "tmt-driver-"+approved.Name)
+	switch {
+	case err != nil:
+		return nil, &firstPartyDriverGap{"missing", "this tmt is not a managed installation: " + err.Error()}
+	case path == "":
+		return nil, &firstPartyDriverGap{"missing", fmt.Sprintf("this tmt release ships no %s driver", approved.Name)}
+	case path == approved.Path && digest == approved.Digest:
+		return nil, nil
+	}
+	// Check the name after describing the receipt-bound file so the renewal
+	// diagnostic can match native independently of explicit install wording.
+	current, err := describeDriver(ctx, runner, path, "", digest, env)
+	if err != nil {
+		return nil, &firstPartyDriverGap{"changed", err.Error()}
+	}
+	if current.record.Name != approved.Name {
+		return nil, &firstPartyDriverGap{"changed", "the shipped driver now calls itself " + current.record.Name}
+	}
+	caps, _, err := driverDeclaration(approved)
+	if err != nil {
+		return nil, &firstPartyDriverGap{"changed", err.Error()}
+	}
+	if reason := firstPartyApprovalExpansion(approved.Protocol, caps, current.caps); reason != "" {
+		return nil, &firstPartyDriverGap{"changed", "the upgraded driver needs approval again: " + reason}
+	}
+	current.record.Source = "firstParty"
+	return &firstPartyRenewal{before: approved, after: current.record}, nil
 }
 
 func readRuntimeApprovalLocations(ctx context.Context, driver *externalDriver, declaration *driverprotocol.RuntimeDeclaration,

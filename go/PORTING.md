@@ -3062,7 +3062,11 @@ remove or keep (lead final gap review).
   `TestFirstPartyApprovalExpansionMatchesNative`). It keeps the approved
   protocol, exact syntax and launch approval, and permits removing
   operations, environment keys or the launch template. The verified
-  companion probe, locked adoption, caller and target routing remain open.
+  companion probe follows native `registry::shipped_current` using the active
+  receipt, one bounded capabilities request on drift, and no registry access
+  or runtime locations. `TestPrepareFirstPartyRenewalUsesOnlyActiveReceipt`
+  pins trust and refusal order on private prefixes. Locked adoption, caller
+  and target routing remain open.
   The read-only inventory still reports release drift as changed.
 - [x] `CLI-43` Compose external command dispatch, prefix diagnostics and dynamic completion.
   Installed extension help uses the native opaque tail plus `--help`, keeps
