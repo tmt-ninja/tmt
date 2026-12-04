@@ -157,6 +157,8 @@ func (app application) runCodexLifecycle(ctx context.Context, root home.Root, bo
 	if !available {
 		return codexHookReport{}
 	}
+	// Native observe_bound_lifecycle_event: a committed lifecycle names its server.
+	noteHookWorkspace(ctx, refresh.Server)
 	return report
 }
 
