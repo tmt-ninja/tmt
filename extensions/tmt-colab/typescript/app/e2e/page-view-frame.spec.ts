@@ -1216,7 +1216,7 @@ test('the block-menu tag draws catalog rows with icon, description, shortcut and
     document.body.prepend(host);
     await mountRenderer(
       host,
-      `<meta name="tmt-ds" content="tmt-gui@0.1.0#${release.hash}"><tmt-ui-block-menu label="Insert block" placement="sheet" items="Paragraph, Table, Code, Callout, Unlisted row" active="Table"></tmt-ui-block-menu><tmt-ui-block-menu label="Block actions" kind="actions" items="Duplicate, Delete"></tmt-ui-block-menu><tmt-ui-block-menu label="插入區塊" items="group:basic:基本, table:表格, group:structure:結構, code:程式碼:檔案或指令" hints hint-labels="選, 插入, 關閉"></tmt-ui-block-menu><tmt-ui-block-menu label="Plain hints" items="Table" hints></tmt-ui-block-menu><tmt-ui-mockup-block id="zh-stage" toolbar-labels="自訂, 亮, 暗, 檢視"><p>內容</p></tmt-ui-mockup-block><tmt-ui-mockup-block id="short-stage" toolbar-labels="自訂, 亮, 暗"><p>內容</p></tmt-ui-mockup-block>`,
+      `<meta name="tmt-ds" content="tmt-gui@0.1.0#${release.hash}"><tmt-ui-block-menu label="Insert block" placement="sheet" items="Paragraph, Table, Code, Callout, Unlisted row" active="Table"></tmt-ui-block-menu><tmt-ui-block-menu label="Block actions" kind="actions" items="Duplicate, Delete"></tmt-ui-block-menu><tmt-ui-block-menu label="插入區塊" items="group:basic:基本, quote:引文, group:structure:結構, table:表格, code:程式碼:檔案或指令" hints hint-labels="選, 插入, 關閉"></tmt-ui-block-menu><tmt-ui-block-menu label="Plain hints" items="Table" hints></tmt-ui-block-menu><tmt-ui-mockup-block id="zh-stage" toolbar-labels="自訂, 亮, 暗, 檢視"><p>內容</p></tmt-ui-mockup-block><tmt-ui-mockup-block id="short-stage" toolbar-labels="自訂, 亮, 暗"><p>內容</p></tmt-ui-mockup-block>`,
       {
         signal: new AbortController().signal,
         onState: () => {},
@@ -1265,7 +1265,10 @@ test('the block-menu tag draws catalog rows with icon, description, shortcut and
   // A localized menu mixes in no English: a relabelled row drops the catalog description or
   // takes its own, and `hint-labels` names the footer hints; without it they stay English.
   const localized = frame.getByRole('listbox', { name: '插入區塊' });
-  await expect(localized.getByRole('group')).toHaveText([/^基本/, /^結構/]);
+  await expect(localized.getByRole('group')).toHaveText([
+    '基本引文>',
+    '結構表格/table程式碼檔案或指令```',
+  ]);
   const relabelled = localized.getByRole('option', { name: /表格/ });
   await expect(relabelled.locator('kbd')).toHaveText('/table');
   await expect(relabelled.locator('.tmt-block-menu-description')).toHaveCount(0);
