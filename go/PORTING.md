@@ -4891,6 +4891,58 @@ both runtimes after receiving sync was added.
     response-integrity(e2e) 1, skill-reminder(e2e) 1.
   Native `api_command.rs::call` fences an open session even on invalid envelopes, and `api.rs::Session::run` fences immediately after opening storage. `TestOpenAPISessionFencesObservedSchemaAdvance` pins stale precedence for malformed, unsupported-version and invalid model input. `TestAPISessionStopsOnMalformedFrameAfterSchemaAdvance` pairs Go and native through framed stdio on private databases, requiring one stale response and session closure before the pipelined frame.
   **Handoff — API v1:** Stdio, typed operations, schema fencing and lifecycle delivery are wired. Continue the operation-specific admission and response audit against native Rust.
+- [ ] TypeScript parity audit, go-2 area triage (bindings, hosts, tmux
+  adapter, callers, sessions, run harness; go-2, 2026-12-05, read-only).
+  Matching the go.yml typescript-parity allowlist against the it()/test()
+  titles of the area's 25 files leaves 96 cases (the audit's 111 counted
+  before later allowlist additions). Each case was read for what it drives
+  and which seams it needs; a candidate still has to pass an allowlist trial
+  run on both runtimes before it is listed.
+  - Covered by a Go-native pair (1): binding:383 (malformed guarded
+    selectors refused in the parser) is
+    `TestGuardedAddValidatesSelectorsBeforeAdmission`.
+  - Blocked (12):
+    - tmux-adapter:28, :73, :105, :182, :271, :359 and
+      transport-adapter:132 run the Docker-built native adapter probe
+      (TMT_TEST_TMUX_PROBE) as TMT_TEST_CLI: they test the Rust tmux adapter
+      crate, not the CLI. Go's counterpart is `internal/adapters/tmux`'s own
+      tests; never allowlistable.
+    - run-harness:935 and :1112 gate SQLite's close checkpoint lock with an
+      LD_PRELOAD fcntl interposer (fixtures/sqlite-close-gate.c); Go is
+      CGO-free and calls fcntl directly, so the gate never holds. These
+      need a Go-native pair with its own seam.
+    - binding-reconciliation:408 asserts native abandon_creation (the
+      refused bind's created identity retired, the name reusable), which is
+      NOT PORTED (GO1-03).
+    - performance-baseline:270 and large-session:113 assert native timing
+      and tmux fan-out budgets. Listing them needs a decision on whether
+      Go must match native call counts.
+  - Harness self-tests, binary-neutral (6): smoke:143,
+    multi-server:81, publication-race:390, binding-reconciliation:123,
+    tmux-trace:7 and tmux-trace:58 exercise the E2E fixture (cleanup after a
+    throw, barrier failure, foreign-socket refusal). They are cheap to list
+    and give no Go signal.
+  - Allowlist candidates, Go has the behavior (47): binding:76, :104,
+    :286, :366, :400; smoke:13, :75, :99, :124; caller-context:179, :267,
+    :324, :369; caller-pane-budget:76, :90; caller-isolation:7 (it borrows the
+    native runtime-caller example only as a process shape);
+    multi-server:90, :319, :348, :429; binding-reconciliation:142, :172,
+    :228, :268, :545, :565; publication-race:164, :285, :349 (barriers sit in
+    the tmux wrapper, binary-neutral); capture-limits:7, :24, :45;
+    session-routing:253, :300, :364, :411; transport-safety:62, :121, :224,
+    :262; preamble-lifecycle:108, :257; grouped-session:302, :338;
+    nested-host-hooks:100, :118; direct-session:145.
+  - Allowlist candidates that need a check first (30): pane-badge (15:
+    Go has the tmux badge, the settings and the border hint, but the
+    user-override and owner-option protocol is not paired), run-harness:144,
+    :299, :415, :619, :657, :840, :1200 (job control, wrapper resume and
+    preset; :657's collision message is paired by
+    `TestRunCommandSelectionMatchesNative`, not its launch), hand-resume
+    (5 describe.each blocks over tmux and pty hosts and Claude and Codex),
+    runtime-caller:41, :121 and driver-switch:16.
+  Next for go-2: one allowlist trial of the 47 plus the 6 self-tests on a
+  dispatch, then the 30 by area (pane badge first), each failure ported
+  toward native or reclassified here.
 - [x] Port `consumption.limits` and `consumption.changes`.
   Storage-free `consumption.limits` mirrors `claude/allowance.rs::accounts` and `api/consumption.rs::limits`: 8 KiB push and 1 MiB selected-cache no-follow reads, only account UUID metadata (never credentials), opaque key, cache ties and expired/known reasons. `TestConsumptionLimitsMatchesNativeWithoutOpeningStorage` pairs both sources and proves no SQLite open; the selected-file fixture covers links, oversize and no fallback.
   `consumption.changes` uses `UsageChangesReader` (native sampler stamp,
