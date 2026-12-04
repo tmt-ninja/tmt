@@ -3083,7 +3083,19 @@ remove or keep (lead final gap review).
   home's guidance targets stay unchanged. It has run only in hosted CI,
   not yet green.
 - [ ] `CLI-38` Compose `upgrade` and its update alias with version selection, preview and consent.
-  Handoff. Upgrade CLI is delegated to go-4. Preserve its approved bare/value parsing separately from launch channel flags.
+  Upgrade is dispatched in full (entry, preview, consent, progress,
+  integrations, pane and root cutover, extension plans). Native pairs: the
+  unmanaged and invalid refusals in JSON
+  (`TestUpgradeUnmanagedAndInvalidArgumentsMatchMainWithoutReleaseRequests`)
+  and in human form (`TestUpgradeHumanRefusalsMatchNative`, behind a
+  loopback-only proxy and a real-home stat guard), the pinned retired-squad
+  hint, the pane cutover and the schema export; the preview and progress
+  frames are pinned to text extracted from native.
+  Final review item: native's release source is hard-wired
+  (`release_http.rs` allows only GitHub and Azure blob hosts, with no
+  override), so an offline managed upgrade (discover, preview, consent,
+  activate) can be paired only through extracted text unless native gains
+  a test-only release seam. That is Core's decision.
 - [ ] `CLI-39` Compose `uninstall` with go-4.
   Handoff. Uninstall CLI is delegated to go-4 and has scoped removal consent. Verify remaining native modes in the owner’s section.
 - [x] `CLI-40` Official extension receipt inventory and release checking.
