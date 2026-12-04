@@ -2842,9 +2842,21 @@ remove or keep (lead final gap review).
   the driver state's activity and consumption (after_compaction then
   after_launch_start, compactedLaunchDocument shared with Codex's
   compaction), a sessionless launch is named by it (name_launch through
-  adoptLateLaunchSession), and anything else admits nothing. Still open:
-  SessionStart clear and fork (steps 2-3), and start refusals stay silent in
-  Go where native records AdmissionRefused and fails the hook (step 3). Follow-up for one owner (go-2's area):
+  adoptLateLaunchSession), and anything else admits nothing. Step 2,
+  SessionStart clear and resume of the same launch-owned process
+  (observeClaudeSwitch, same owner): the same conversation takes core
+  Transition; a clear to another conversation of the running key is held
+  (HoldSwitch: unknown, key kept, capture batches closed) until its end;
+  after the matching clear or resume end the key is renamed to the next
+  conversation; each remembers the session and associates the preset like
+  the other starts; a clear never names an unnamed launch. Open question
+  (hosted native probe needed): native propose would also hold a resume to
+  another conversation of the running key, but the hosted pair
+  TestClaudeResumeStartupForAnotherSessionMatchesNative records native
+  refusing that keyed foreign start, so Go keeps refusing it. Still open:
+  SessionStart fork and after-end admission (step 3), and start refusals
+  stay silent in Go where native records AdmissionRefused and fails the
+  hook. Follow-up for one owner (go-2's area):
   storage/codex_hook.go implements the same session rules inline in SQL
   (TestCodexHookEmbeddedTransitions*); it should move onto the core
   Transition/HoldSwitch functions.
