@@ -199,9 +199,12 @@ type firstPartyDriverGap struct {
 
 func (gap *firstPartyDriverGap) Error() string { return gap.reason }
 
+const shippedHerdr = "herdr"
+
 type firstPartyRenewal struct {
-	before driverRecord
-	after  driverRecord
+	before    driverRecord
+	after     DriverApproval
+	expansion string
 }
 
 // prepareFirstPartyRenewal resolves the active companion as native
@@ -209,6 +212,10 @@ type firstPartyRenewal struct {
 func prepareFirstPartyRenewal(ctx context.Context, runner ports.Process, executable string,
 	approved driverRecord, env []string,
 ) (*firstPartyRenewal, error) {
+	caps, _, err := driverDeclaration(approved)
+	if err != nil {
+		return nil, &firstPartyDriverGap{"changed", err.Error()}
+	}
 	path, digest, err := install.ReadActiveNativeCompanion(executable, "tmt-driver-"+approved.Name)
 	switch {
 	case err != nil:
@@ -218,30 +225,110 @@ func prepareFirstPartyRenewal(ctx context.Context, runner ports.Process, executa
 	case path == approved.Path && digest == approved.Digest:
 		return nil, nil
 	}
-	// Check the name after describing the receipt-bound file so the renewal
-	// diagnostic can match native independently of explicit install wording.
+	current, err := describeShippedDriver(ctx, runner, approved.Name, path, digest, env)
+	if err != nil {
+		return nil, err
+	}
+	expansion := firstPartyApprovalExpansion(approved.Protocol, caps, current.caps)
+	return &firstPartyRenewal{before: approved, after: current, expansion: expansion}, nil
+}
+
+func describeShippedDriver(ctx context.Context, runner ports.Process, name, path, digest string, env []string) (DriverApproval, error) {
 	current, err := describeDriver(ctx, runner, path, "", digest, env)
 	if err != nil {
-		return nil, &firstPartyDriverGap{"changed", err.Error()}
+		reason := err.Error()
+		for _, category := range []error{ErrDriverUnsafe, ErrDriverRefused} {
+			if errors.Is(err, category) {
+				reason = strings.TrimPrefix(reason, category.Error()+": ")
+			}
+		}
+		return DriverApproval{}, &firstPartyDriverGap{"changed", reason}
 	}
-	if current.record.Name != approved.Name {
-		return nil, &firstPartyDriverGap{"changed", "the shipped driver now calls itself " + current.record.Name}
-	}
-	caps, _, err := driverDeclaration(approved)
-	if err != nil {
-		return nil, &firstPartyDriverGap{"changed", err.Error()}
-	}
-	if reason := firstPartyApprovalExpansion(approved.Protocol, caps, current.caps); reason != "" {
-		return nil, &firstPartyDriverGap{"changed", "the upgraded driver needs approval again: " + reason}
+	if current.record.Name != name {
+		return DriverApproval{}, &firstPartyDriverGap{"changed", "the shipped driver now calls itself " + current.record.Name}
 	}
 	current.record.Source = "firstParty"
-	return &firstPartyRenewal{before: approved, after: current.record}, nil
+	return current, nil
+}
+
+// RefreshShippedHerdr runs the ordinary CLI's compatible renewal and the
+// first/widened approval policy. Its result is a notice for a committed approval.
+func RefreshShippedHerdr(ctx context.Context, root home.Root, runner ports.Process, executable string, env []string) string {
+	if !flavor.NativeCompatible || flavor.Trial || executable == "" {
+		return ""
+	}
+	_, pane := invoke.EnvValue(env, "HERDR_PANE_ID")
+	_, socket := invoke.EnvValue(env, "HERDR_SOCKET_PATH")
+	return refreshShippedHerdr(ctx, root, runner, executable, env, pane && socket)
+}
+
+func refreshShippedHerdr(ctx context.Context, root home.Root, runner ports.Process, executable string, env []string, hostPresent bool) string {
+	registry, err := readDriverRegistryDocument(root)
+	if err != nil || slices.Contains(registry.Declined, shippedHerdr) {
+		return ""
+	}
+	index := slices.IndexFunc(registry.Drivers, func(record driverRecord) bool { return record.Name == shippedHerdr })
+	if index < 0 {
+		if !hostPresent {
+			return ""
+		}
+		path, digest, err := install.ReadActiveNativeCompanion(executable, "tmt-driver-"+shippedHerdr)
+		if err != nil || path == "" {
+			return ""
+		}
+		current, err := describeShippedDriver(ctx, runner, shippedHerdr, path, digest, env)
+		if err != nil || current.caps == nil || current.admit(registry.Drivers) != nil ||
+			!commitAutomaticDriverApproval(ctx, root, current, nil) {
+			return ""
+		}
+		return "Approved host driver herdr automatically: it ships with this tmt. Remove it with: tmt driver rm herdr"
+	}
+	approved := registry.Drivers[index]
+	if approved.Source != "firstParty" {
+		return ""
+	}
+	renewal, err := prepareFirstPartyRenewal(ctx, runner, executable, approved, env)
+	if err != nil || renewal == nil {
+		return ""
+	}
+	if renewal.expansion == "" {
+		_, _ = commitFirstPartyRenewal(ctx, root, *renewal)
+		return ""
+	}
+	if renewal.after.caps == nil || !commitAutomaticDriverApproval(ctx, root, renewal.after, &approved) {
+		return ""
+	}
+	return fmt.Sprintf("Approved host driver herdr again after an upgrade: %s. Remove it with: tmt driver rm herdr", renewal.expansion)
+}
+
+func commitAutomaticDriverApproval(ctx context.Context, root home.Root, approval DriverApproval, expected *driverRecord) bool {
+	committed := false
+	err := updateDriverRegistry(ctx, root, func(registry *driverRegistry) (bool, error) {
+		index := slices.IndexFunc(registry.Drivers, func(record driverRecord) bool { return record.Name == approval.record.Name })
+		if slices.Contains(registry.Declined, approval.record.Name) ||
+			(expected == nil && index >= 0) ||
+			(expected != nil && (index < 0 || !reflect.DeepEqual(registry.Drivers[index], *expected))) {
+			return false, nil
+		}
+		if err := approval.admit(registry.Drivers); err != nil {
+			return false, err
+		}
+		stamp := uint64(time.Now().UnixMilli())
+		approval.record.ApprovedAtMs = &stamp
+		replaceDriverApproval(registry, approval.record)
+		committed = true
+		return true, nil
+	})
+	return err == nil && committed
 }
 
 // commitFirstPartyRenewal preserves the original approval under the registry
 // lock only if the exact record observed before the probe still holds.
 func commitFirstPartyRenewal(ctx context.Context, root home.Root, renewal firstPartyRenewal) (driverRecord, error) {
-	current := renewal.after
+	if renewal.expansion != "" {
+		return driverRecord{}, &firstPartyDriverGap{"changed", "the upgraded driver needs approval again: " + renewal.expansion}
+	}
+	current := renewal.after.record
 	current.ApprovedAtMs = renewal.before.ApprovedAtMs
 	err := updateDriverRegistry(ctx, root, func(registry *driverRegistry) (bool, error) {
 		if !slices.ContainsFunc(registry.Drivers, func(record driverRecord) bool {
@@ -249,13 +336,7 @@ func commitFirstPartyRenewal(ctx context.Context, root home.Root, renewal firstP
 		}) {
 			return false, errors.New("the approval changed while it was being updated")
 		}
-		registry.Drivers = slices.DeleteFunc(registry.Drivers, func(record driverRecord) bool {
-			return record.Name == current.Name
-		})
-		registry.Drivers = append(registry.Drivers, current)
-		slices.SortFunc(registry.Drivers, func(a, b driverRecord) int {
-			return cmp.Compare(a.Name, b.Name)
-		})
+		replaceDriverApproval(registry, current)
 		return true, nil
 	})
 	if err != nil {
@@ -302,13 +383,7 @@ func CommitDriverApproval(ctx context.Context, root home.Root, approval DriverAp
 		}
 		stamp := uint64(time.Now().UnixMilli())
 		approval.record.ApprovedAtMs = &stamp
-		registry.Drivers = slices.DeleteFunc(registry.Drivers, func(record driverRecord) bool {
-			return record.Name == approval.record.Name
-		})
-		registry.Drivers = append(registry.Drivers, approval.record)
-		slices.SortFunc(registry.Drivers, func(a, b driverRecord) int {
-			return cmp.Compare(a.Name, b.Name)
-		})
+		replaceDriverApproval(registry, approval.record)
 		registry.Declined = slices.DeleteFunc(registry.Declined, func(name string) bool {
 			return name == approval.record.Name
 		})
@@ -318,6 +393,16 @@ func CommitDriverApproval(ctx context.Context, root home.Root, approval DriverAp
 		return DriverInventoryEntry{}, err
 	}
 	return approval.Entry(), nil
+}
+
+func replaceDriverApproval(registry *driverRegistry, current driverRecord) {
+	registry.Drivers = slices.DeleteFunc(registry.Drivers, func(record driverRecord) bool {
+		return record.Name == current.Name
+	})
+	registry.Drivers = append(registry.Drivers, current)
+	slices.SortFunc(registry.Drivers, func(a, b driverRecord) int {
+		return cmp.Compare(a.Name, b.Name)
+	})
 }
 
 // firstPartyApprovalExpansion mirrors native registry::beyond. It returns

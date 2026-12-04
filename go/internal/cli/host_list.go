@@ -105,7 +105,10 @@ func (r driverListReport) Human(w io.Writer) error {
 }
 
 func driverInventory(ctx context.Context, root home.Root) ([]host.DriverInventoryEntry, *output.Failure) {
-	entries, err := host.ReadDriverInventory(ctx, root)
+	return driverInventoryResult(host.ReadDriverInventory(ctx, root))
+}
+
+func driverInventoryResult(entries []host.DriverInventoryEntry, err error) ([]host.DriverInventoryEntry, *output.Failure) {
 	switch {
 	case errors.Is(err, host.ErrDriverRegistryInvalid), errors.Is(err, host.ErrDriverRegistryVersion):
 		return nil, bindingFailure("DRIVER_REGISTRY_INVALID", err.Error(), 1)
@@ -119,11 +122,49 @@ func driverInventory(ctx context.Context, root home.Root) ([]host.DriverInventor
 }
 
 func listDrivers(ctx context.Context, root home.Root, userHome string) output.Report {
-	entries, failure := driverInventory(ctx, root)
+	var entries []host.DriverInventoryEntry
+	var failure *output.Failure
+	if flavor.NativeCompatible && !flavor.Trial {
+		executable, _ := os.Executable()
+		entries, failure = driverInventoryResult(host.ReadDriverInventoryWithRenewal(ctx, root, process.Runner{}, executable, os.Environ()))
+	} else {
+		entries, failure = driverInventory(ctx, root)
+	}
 	if failure != nil {
 		return failure
 	}
 	return driverListReport{entries: entries, userHome: userHome}
+}
+
+// Automatic approval runs before ordinary host routing and grammar reads.
+// Driver ls owns a separate compatible-only path.
+func refreshShippedHostApproval(ctx context.Context, root home.Root, inv invocation, stderr io.Writer) {
+	if !flavor.NativeCompatible || flavor.Trial || !shippedHostApprovalEligible(inv) {
+		return
+	}
+	executable, err := os.Executable()
+	if err != nil {
+		return
+	}
+	if notice := host.RefreshShippedHerdr(ctx, root, process.Runner{}, executable, os.Environ()); notice != "" {
+		_ = success(stderr, notice)
+	}
+}
+
+func shippedHostApprovalEligible(inv invocation) bool {
+	if inv.help || inv.version || len(inv.path) == 0 || strings.HasPrefix(inv.path[0], "__") {
+		return false
+	}
+	switch inv.path[0] {
+	case "api", "completion", "discover", "driver", "extension", "learn", "mcp", "workspace":
+		return false
+	case "add":
+		return !inv.has("expect")
+	case "ls":
+		return !inv.has("detected")
+	default:
+		return true
+	}
 }
 
 type driverRemovalReport struct {

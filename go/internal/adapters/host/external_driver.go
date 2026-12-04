@@ -23,6 +23,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/adapters/install"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/driverprotocol"
+	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/hostgrammar"
 	"github.com/tmt-ninja/tmt/go/internal/invoke"
@@ -60,24 +61,28 @@ type driverRegistry struct {
 }
 
 func readDriverRegistry(root home.Root) ([]driverRecord, error) {
+	registry, err := readDriverRegistryDocument(root)
+	return registry.Drivers, err
+}
+
+func readDriverRegistryDocument(root home.Root) (driverRegistry, error) {
 	if !filepath.IsAbs(root.Dir) {
-		return nil, os.ErrInvalid
+		return driverRegistry{}, os.ErrInvalid
 	}
 	dir, err := os.OpenRoot(root.Dir)
 	if errors.Is(err, fs.ErrNotExist) {
-		return nil, nil
+		return driverRegistry{}, nil
 	}
 	if err != nil {
-		return nil, err
+		return driverRegistry{}, err
 	}
 	defer dir.Close()
 	handle, err := dir.Open(".")
 	if err != nil {
-		return nil, err
+		return driverRegistry{}, err
 	}
 	defer handle.Close()
-	registry, err := readDriverRegistryAt(handle)
-	return registry.Drivers, err
+	return readDriverRegistryAt(handle)
 }
 
 func readDriverRegistryAt(handle *os.File) (driverRegistry, error) {
@@ -274,7 +279,7 @@ func driverDeclaration(record driverRecord) (*driverprotocol.Capabilities, *driv
 }
 
 // DriverInventoryEntry describes a recorded approval and the current trust of
-// its executable. A read never runs a driver or renews a recorded approval.
+// its executable.
 type DriverInventoryEntry struct {
 	Name         string
 	Path         string
@@ -290,24 +295,52 @@ type DriverInventoryEntry struct {
 }
 
 func ReadDriverInventory(ctx context.Context, root home.Root) ([]DriverInventoryEntry, error) {
-	records, err := readDriverRegistry(root)
+	return readDriverInventory(ctx, root, nil, "", nil)
+}
+
+// ReadDriverInventoryWithRenewal is the merged driver ls entry. It can adopt
+// compatible shipped replacements but never grants a first or wider approval.
+func ReadDriverInventoryWithRenewal(ctx context.Context, root home.Root, runner ports.Process, executable string, env []string) ([]DriverInventoryEntry, error) {
+	if !flavor.NativeCompatible || flavor.Trial {
+		return ReadDriverInventory(ctx, root)
+	}
+	return readDriverInventory(ctx, root, runner, executable, env)
+}
+
+func readDriverInventory(ctx context.Context, root home.Root, runner ports.Process, executable string, env []string) ([]DriverInventoryEntry, error) {
+	registry, err := readDriverRegistryDocument(root)
 	if err != nil {
 		return nil, err
 	}
-	entries := make([]DriverInventoryEntry, 0, len(records))
-	for _, record := range records {
+	entries := make([]DriverInventoryEntry, 0, len(registry.Drivers))
+	for _, record := range registry.Drivers {
 		if err := ctx.Err(); err != nil {
 			return nil, err
+		}
+		host, runtime, err := driverDeclaration(record)
+		if err != nil {
+			return nil, err
+		}
+		var state string
+		var reason *string
+		if runner != nil && record.Name == shippedHerdr && record.Source == "firstParty" &&
+			!slices.Contains(registry.Declined, record.Name) {
+			previous := record
+			record, state, reason = inventoryAfterFirstPartyRenewal(ctx, root, runner, executable, record, env)
+			if previous.Digest != record.Digest || previous.Path != record.Path {
+				host, runtime, err = driverDeclaration(record)
+				if err != nil {
+					return nil, err
+				}
+			}
+		} else {
+			state, reason = driverInventoryState(ctx, record)
 		}
 		entry := DriverInventoryEntry{
 			Name: record.Name, Path: record.Path, Digest: record.Digest, Protocol: record.Protocol,
 			ApprovedAtMs: *record.ApprovedAtMs, FirstParty: record.Source == "firstParty", Locations: record.Locations,
+			State: state, Reason: reason, Host: host, Runtime: runtime,
 		}
-		entry.Host, entry.Runtime, err = driverDeclaration(record)
-		if err != nil {
-			return nil, err
-		}
-		entry.State, entry.Reason = driverInventoryState(ctx, record)
 		entries = append(entries, entry)
 	}
 	return entries, ctx.Err()
@@ -329,23 +362,11 @@ func driverInventoryState(ctx context.Context, record driverRecord) (string, *st
 			reason := fmt.Sprintf("this tmt release ships no %s driver", record.Name)
 			return "missing", &reason
 		case path != record.Path || digest != record.Digest:
-			// NOT PORTED (CLI-42): Native can verify and adopt a compatible
-			// release upgrade by probing the current shipped driver.
+			// Read-only admission reports drift without probing a replacement.
 			reason := "the shipped driver has changed since it was approved"
 			return "changed", &reason
 		}
-		// The active release receipt pins the digest at the shipped path.
-		// A metadata-only change does not supersede a matching receipt.
-		fingerprint, err := sys.FingerprintPath(record.Path)
-		if err == nil && fingerprint.Mode&0170000 == 0100000 {
-			record.Fingerprint = fingerprint
-			driver := externalDriver{record: record}
-			if driver.verifyDigest(ctx) {
-				return "ok", nil
-			}
-		}
-		reason := "the shipped driver doesn't match its release receipt"
-		return "changed", &reason
+		return shippedDriverDigestState(ctx, record)
 	}
 	if _, err := os.Lstat(record.Path); errors.Is(err, fs.ErrNotExist) {
 		reason := "nothing is at the approved path"
@@ -356,6 +377,42 @@ func driverInventoryState(ctx context.Context, record driverRecord) (string, *st
 		return "ok", nil
 	}
 	reason := "the executable changed since it was approved"
+	return "changed", &reason
+}
+
+func inventoryAfterFirstPartyRenewal(ctx context.Context, root home.Root, runner ports.Process, executable string, record driverRecord, env []string) (driverRecord, string, *string) {
+	renewal, err := prepareFirstPartyRenewal(ctx, runner, executable, record, env)
+	if err == nil && renewal != nil {
+		var updated driverRecord
+		updated, err = commitFirstPartyRenewal(ctx, root, *renewal)
+		if err == nil {
+			record = updated
+		}
+	}
+	if err != nil {
+		var gap *firstPartyDriverGap
+		if errors.As(err, &gap) {
+			return record, gap.state, &gap.reason
+		}
+		reason := err.Error()
+		return record, "changed", &reason
+	}
+	state, reason := shippedDriverDigestState(ctx, record)
+	return record, state, reason
+}
+
+func shippedDriverDigestState(ctx context.Context, record driverRecord) (string, *string) {
+	// The active release receipt pins the digest at the shipped path.
+	// A metadata-only change does not supersede a matching receipt.
+	fingerprint, err := sys.FingerprintPath(record.Path)
+	if err == nil && fingerprint.Mode&0170000 == 0100000 {
+		record.Fingerprint = fingerprint
+		driver := externalDriver{record: record}
+		if driver.verifyDigest(ctx) {
+			return "ok", nil
+		}
+	}
+	reason := "the shipped driver doesn't match its release receipt"
 	return "changed", &reason
 }
 

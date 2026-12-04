@@ -258,6 +258,17 @@ func TestPrepareFirstPartyRenewalUsesOnlyActiveReceipt(t *testing.T) {
 			if calls != tc.calls {
 				t.Fatalf("capabilities calls = %d, want %d (%v)", calls, tc.calls, err)
 			}
+			if renewal != nil && renewal.expansion != "" {
+				var updated driverRecord
+				updated, err = commitFirstPartyRenewal(t.Context(), home.Root{Dir: filepath.Join(prefix, "untouched")}, *renewal)
+				if updated.Name != "" {
+					t.Fatalf("compatible writer accepted widened declaration: %+v", updated)
+				}
+				if _, stat := os.Stat(filepath.Join(prefix, "untouched")); !os.IsNotExist(stat) {
+					t.Fatalf("widened declaration entered the writer: %v", stat)
+				}
+				renewal = nil
+			}
 			if tc.state != "" {
 				var gap *firstPartyDriverGap
 				if renewal != nil || !errors.As(err, &gap) || gap.state != tc.state || !strings.Contains(gap.reason, tc.reason) {
@@ -268,8 +279,8 @@ func TestPrepareFirstPartyRenewalUsesOnlyActiveReceipt(t *testing.T) {
 					t.Fatalf("matching receipt returned %+v (%v)", renewal, err)
 				}
 			} else if err != nil || renewal == nil || !reflect.DeepEqual(renewal.before, record) ||
-				renewal.after.Path != path || renewal.after.Digest != digest || renewal.after.Source != "firstParty" ||
-				renewal.after.Locations != nil {
+				renewal.after.record.Path != path || renewal.after.record.Digest != digest || renewal.after.record.Source != "firstParty" ||
+				renewal.after.record.Locations != nil {
 				t.Fatalf("compatible renewal = %+v (%v)", renewal, err)
 			}
 		})
@@ -370,7 +381,7 @@ func TestCommitFirstPartyRenewalKeepsExactApprovalUnderLock(t *testing.T) {
 				}
 			}
 			before := writeRenewalRegistryFixture(t, root, held)
-			got, err := commitFirstPartyRenewal(t.Context(), root, firstPartyRenewal{before: record, after: after})
+			got, err := commitFirstPartyRenewal(t.Context(), root, firstPartyRenewal{before: record, after: DriverApproval{record: after}})
 			if tc.refusal != "" {
 				var gap *firstPartyDriverGap
 				if !errors.As(err, &gap) || gap.state != "changed" || !strings.Contains(gap.reason, tc.refusal) {
@@ -476,5 +487,170 @@ func TestFirstPartyRenewalRegistryMatchesNative(t *testing.T) {
 	if !reflect.DeepEqual(goRow, nativeRow) || !reflect.DeepEqual(goCaps, nativeCaps) ||
 		*goRow.ApprovedAtMs != *old.ApprovedAtMs || goCaps.Version != "2" {
 		t.Fatalf("Go row %+v %+v differs from native %+v %+v", goRow, goCaps, nativeRow, nativeCaps)
+	}
+}
+
+func TestShippedHerdrDoesNotProbeOutsideMergedFlavor(t *testing.T) {
+	if flavor.NativeCompatible && !flavor.Trial {
+		t.Skip("isolated and trial flavors only")
+	}
+	root := home.Root{Dir: filepath.Join(t.TempDir(), "missing")}
+	spy := externalRunner(func(context.Context, ports.ProcessSpec) (ports.Bounded, error) {
+		t.Fatal("non-merged build attempted to run a driver")
+		return ports.Bounded{}, nil
+	})
+	if notice := RefreshShippedHerdr(t.Context(), root, spy, "/unmanaged",
+		[]string{"HERDR_PANE_ID=herdr-1", "HERDR_SOCKET_PATH=/unused"}); notice != "" {
+		t.Fatalf("unexpected approval notice %q", notice)
+	}
+	if _, err := os.Stat(root.Dir); !os.IsNotExist(err) {
+		t.Fatalf("non-merged build created the approval root: %v", err)
+	}
+}
+
+func TestShippedHerdrCommandAdmissionMatchesNative(t *testing.T) {
+	native := os.Getenv("TMT_GO_PARITY_NATIVE")
+	if native == "" || !flavor.NativeCompatible || flavor.Trial {
+		t.Skip("merged flavor and native oracle required")
+	}
+	goBinary := filepath.Join(t.TempDir(), flavor.Binary)
+	if logs, err := clitest.FixtureBuild(t.Context(), "-tags=nativecompat", "-o", goBinary, "../../../cmd/tmt-go").CombinedOutput(); err != nil {
+		t.Fatalf("build Go fixture: %v\n%s", err, logs)
+	}
+	const first = "✓ Approved host driver herdr automatically: it ships with this tmt. Remove it with: tmt driver rm herdr\n"
+	const widened = "✓ Approved host driver herdr again after an upgrade: it now also runs focus. Remove it with: tmt driver rm herdr\n"
+	for _, tc := range []struct {
+		name, oldSource, receipt, currentOp, notice string
+		args                                        []string
+		locator, decline, lock, adopted             bool
+		probes                                      int
+	}{
+		{name: "absent without caller", receipt: "valid"},
+		{name: "first approval", receipt: "valid", locator: true, adopted: true, probes: 1, notice: first},
+		{name: "compatible on ordinary command", receipt: "valid", oldSource: "firstParty", adopted: true, probes: 1},
+		{name: "compatible on driver ls", receipt: "valid", oldSource: "firstParty", adopted: true, probes: 1, args: []string{"driver", "ls"}},
+		{name: "widened without caller", receipt: "valid", oldSource: "firstParty", currentOp: "focus", adopted: true, probes: 1, notice: widened},
+		// Native's registration and state read each try a widened candidate on
+		// driver ls. Go shares the one result across the inventory decision.
+		{name: "widened on driver ls", receipt: "valid", oldSource: "firstParty", currentOp: "focus", probes: 1, args: []string{"driver", "ls"}},
+		{name: "declined", receipt: "valid", locator: true, decline: true},
+		{name: "path approval", receipt: "valid", locator: true, oldSource: "path"},
+		{name: "missing companion", receipt: "missing", locator: true},
+		{name: "wrong receipt digest", receipt: "wrong", locator: true},
+		{name: "lock lost", receipt: "valid", locator: true, lock: true, probes: 1},
+		{name: "discover keeps registry untouched", receipt: "valid", locator: true, args: []string{"discover", "--host", "herdr"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			for _, tool := range []struct{ name, path string }{{"Go", goBinary}, {"Rust", native}} {
+				t.Run(tool.name, func(t *testing.T) {
+					prefix, err := filepath.EvalSymlinks(t.TempDir())
+					if err != nil {
+						t.Fatal(err)
+					}
+					core, err := os.ReadFile(tool.path)
+					if err != nil {
+						t.Fatal(err)
+					}
+					op := tc.currentOp
+					if op == "" {
+						op = "snapshot"
+					}
+					const caps = `{"kind":"host","name":"herdr","version":"2","protocols":[1],"ops":["%s"],"paneId":{"prefix":"herdr-"},"callerEnv":["HERDR_PANE_ID","HERDR_SOCKET_PATH"]}`
+					script := fmt.Sprintf(`#!/bin/sh
+[ "$TMT_DRIVER_CALL/$1/$2/$3" = '1/__tmt-driver/1/capabilities' ] || exit 91
+printf 'probe\n' >> "$HERDR_FIXTURE_TRACE"
+printf '%%s\n' '{"ok":`+caps+`}'
+`, op)
+					executable, companion, digest := fixtureFirstPartyRelease(t, prefix, core, []byte(script), tc.receipt)
+					root := home.Root{Dir: filepath.Join(prefix, "state")}
+					registryPath := filepath.Join(root.Dir, "drivers.json")
+					var before []byte
+					if tc.oldSource != "" {
+						_, old := fixtureDriverApproval(t)
+						old.Name, old.Source = shippedHerdr, tc.oldSource
+						old.Capabilities = []byte(`{"kind":"host","name":"herdr","version":"1","protocols":[1],"ops":["snapshot"],"paneId":{"prefix":"herdr-"},"callerEnv":["HERDR_PANE_ID","HERDR_SOCKET_PATH"]}`)
+						before = writeRenewalRegistryFixture(t, root, []driverRecord{old})
+					}
+					if tc.decline {
+						if err := os.Mkdir(root.Dir, 0700); err != nil {
+							t.Fatal(err)
+						}
+						before = []byte(`{"version":1,"drivers":[],"declined":["herdr"]}`)
+						if err := os.WriteFile(registryPath, before, 0600); err != nil {
+							t.Fatal(err)
+						}
+					}
+					if tc.lock {
+						if err := os.Mkdir(root.Dir, 0700); err != nil {
+							t.Fatal(err)
+						}
+						lock, err := os.OpenFile(filepath.Join(root.Dir, "drivers.lock"), os.O_CREATE|os.O_RDWR, 0600)
+						if err != nil {
+							t.Fatal(err)
+						}
+						defer lock.Close()
+						if held, err := sys.TryLockExclusive(lock); err != nil || !held {
+							t.Fatalf("fixture could not hold the registry lock: %v", err)
+						}
+					}
+					trace := filepath.Join(prefix, "probes")
+					env := append(tmuxtest.GuardEnv(), "HOME="+filepath.Join(prefix, "home"),
+						"XDG_CONFIG_HOME="+filepath.Join(prefix, "config"), "PATH="+clitest.ToolPath,
+						"TMT_HOME="+root.Dir, "TMT_GO_HOME="+filepath.Join(prefix, "unused-state"),
+						"HERDR_FIXTURE_TRACE="+trace)
+					if tc.locator {
+						env = append(env, "HERDR_PANE_ID=herdr-1", "HERDR_SOCKET_PATH="+filepath.Join(prefix, "fake.socket"))
+					}
+					args := tc.args
+					if args == nil {
+						args = []string{"host", "templates"}
+					}
+					result, err := clitest.RunSpec(t.Context(), ports.ProcessSpec{
+						Path: executable, Args: append(args, "--json"), Env: env, Dir: prefix,
+						Timeout: 30 * time.Second, MaxOut: 16384,
+					})
+					if err != nil || result.ExitCode != 0 || result.Truncated || !json.Valid(result.Stdout) {
+						t.Fatalf("%v stdout = %s, stderr = %s, exit = %d (%v)", args, result.Stdout, result.Stderr, result.ExitCode, err)
+					}
+					if string(result.Stderr) != tc.notice {
+						t.Fatalf("stderr = %q, want %q", result.Stderr, tc.notice)
+					}
+					probes := tc.probes
+					if tool.name == "Rust" && tc.name == "widened on driver ls" {
+						probes = 2
+					}
+					log, err := os.ReadFile(trace)
+					if err != nil && !os.IsNotExist(err) || string(log) != strings.Repeat("probe\n", probes) {
+						t.Fatalf("probe trace = %q (%v), want %d probes", log, err, probes)
+					}
+					data, err := os.ReadFile(registryPath)
+					if !tc.adopted {
+						if before == nil && !os.IsNotExist(err) || before != nil && (err != nil || !bytes.Equal(data, before)) {
+							t.Fatalf("registry changed = %s (%v)", data, err)
+						}
+						if tc.name == "widened on driver ls" && !bytes.Contains(result.Stdout, []byte("the upgraded driver needs approval again: it now also runs focus")) {
+							t.Fatalf("widened inventory omitted the reason: %s", result.Stdout)
+						}
+						return
+					}
+					records, err := readDriverRegistry(root)
+					if err != nil || len(records) != 1 {
+						t.Fatalf("registry after admission = %+v (%v)", records, err)
+					}
+					row := records[0]
+					host, _, err := driverDeclaration(row)
+					wantStampPreserved := tc.notice == ""
+					if err != nil || host == nil || row.Name != shippedHerdr || row.Source != "firstParty" ||
+						row.Path != companion || row.Digest != digest || host.Version != "2" ||
+						!reflect.DeepEqual(host.Ops, []string{op}) || (*row.ApprovedAtMs == 1) != wantStampPreserved {
+						t.Fatalf("adopted row = %+v, host = %+v (%v)", row, host, err)
+					}
+					if args[0] == "host" && (!bytes.Contains(result.Stdout, []byte(`"host":"herdr"`)) ||
+						!bytes.Contains(result.Stdout, []byte(`"state":"ok"`))) {
+						t.Fatalf("ordinary host routing did not see the approval: %s", result.Stdout)
+					}
+				})
+			}
+		})
 	}
 }

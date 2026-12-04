@@ -328,3 +328,32 @@ printf '%s\n' '{"ok":{"protocols":[1],"kind":"host","name":"herdr","version":"0.
 		})
 	}
 }
+
+func TestShippedHostApprovalEligibility(t *testing.T) {
+	for _, tc := range []struct {
+		args []string
+		want bool
+	}{
+		{args: []string{"host", "templates", "--json"}, want: true},
+		{args: []string{"config", "show"}, want: true},
+		{args: []string{"driver", "ls", "--json"}},
+		{args: []string{"driver", "rm", "herdr"}},
+		{args: []string{"discover", "--host", "herdr"}},
+		{args: []string{"workspace", "show"}},
+		{args: []string{"ls", "--detected"}},
+		{args: []string{"api", "--help"}},
+		{args: []string{"__flush", "fixture"}},
+		{args: []string{"--version"}},
+	} {
+		inv, failure := parse(tc.args)
+		if failure != nil {
+			t.Fatalf("parse %v: %+v", tc.args, failure)
+		}
+		if got := shippedHostApprovalEligible(inv); got != tc.want {
+			t.Fatalf("eligible %v = %t, want %t", tc.args, got, tc.want)
+		}
+	}
+	if shippedHostApprovalEligible(invocation{path: []string{"add"}, options: map[string]string{"expect": "fixture"}}) {
+		t.Fatal("guarded add reached automatic approval")
+	}
+}

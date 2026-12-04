@@ -229,6 +229,7 @@ func (app application) execute(ctx context.Context, invocation invocation, stdou
 		failure := &output.Failure{Code: "NATIVE_ROOT_REFUSED", Message: err.Error(), Status: 2}
 		return publish(stdout, stderr, failure, invocation.json)
 	}
+	refreshShippedHostApproval(ctx, root, invocation, stderr)
 	if workspaceRefreshEligible(invocation) {
 		defer func() {
 			if buffered, ok := stdout.(interface{ Flush() error }); ok && buffered.Flush() != nil {

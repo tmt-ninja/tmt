@@ -3074,8 +3074,18 @@ remove or keep (lead final gap review).
   `TestCommitFirstPartyRenewalKeepsExactApprovalUnderLock` pins removal,
   replacement and contention without a registry write.
   `TestFirstPartyRenewalRegistryMatchesNative` compares the typed durable
-  rows on one private receipt and fake driver. The probe and writer have no
-  production callers yet. Inventory, caller and target routing remain open.
+  rows on one private receipt and fake driver. The merged CLI now uses
+  compatible renewal in `driver ls` and before ordinary host admission.
+  Ordinary admission also maps `registry::approve_shipped` and
+  `replace_unless_changed` to one first or widened Herdr approval and a
+  post-commit stderr notice. Default and trial leave approvals alone.
+  `TestShippedHerdrCommandAdmissionMatchesNative` covers first, quiet
+  renewal, widened, decline, path, digest, lock and discovery cases on
+  private managed releases. Go shares the widened probe for `driver ls`,
+  where native registration and listing can each probe. Go also keeps
+  detected listings, workspace recovery, explicit driver management and
+  paths that bypass ordinary dispatch on their existing approval policy.
+  The remaining non-tmux caller and target routing gaps stay open.
 - [x] `CLI-43` Compose external command dispatch, prefix diagnostics and dynamic completion.
   Installed extension help uses the native opaque tail plus `--help`, keeps
   core precedence, and skips workspace dispatch markers. The unchanged
