@@ -370,13 +370,8 @@ func TestGuidanceRefreshWorkerConvertsRecordedFormerSkill(t *testing.T) {
 				switch scenario {
 				case "verified":
 					// Native retired.rs remembers the successor and forgets only
-					// the former target. The existing registry encoders differ
-					// in key order, so pin each writer's bytes.
-					if native == "" {
-						expectedIntent = fmt.Appendf(nil, `{"targets":[%q],"version":1}`, main)
-					} else {
-						expectedIntent = fmt.Appendf(nil, `{"version":1,"targets":[%q]}`, main)
-					}
+					// the former target.
+					expectedIntent = fmt.Appendf(nil, `{"version":1,"targets":[%q]}`, main)
 					if !strings.Contains(report, `"target":"<fixture>/skills/tmt","changed":true`) {
 						t.Fatalf("conversion report = %s", report)
 					}
