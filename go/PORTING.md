@@ -2740,9 +2740,17 @@ remove or keep (lead final gap review).
     session, keeping or closing, with the pane's survival compared by its
     exact pid. skills.install and skills.remove already run as three
     unchanged `test/native/api.test.ts` cases in the typescript-parity
-    allowlist. Still open: terminal.command.run and keep on a framed session
-    (`tmt api --session`), saved terminals that exist (move, openShell,
-    remove). Built-in slice, live
+    allowlist. Framed session slice
+    (`TestAPISavedTerminalCommandsMatchNativeBytes`): on `tmt api
+    --session`, read frame by frame, terminal.command.run with a member
+    target once per session (SESSION_USED after), keep and its repeat,
+    then the saved terminal's list, get, move local and back, openShell
+    (its shell's exact pid verified gone after the forced removal), remove
+    at a stale and the current revision, and a streamed local run's
+    commandOutput frames. Fixed to native order: the saved placement
+    (internally tagged: kind, then its fields; Go's json/v2 map order was
+    not even stable) and openShell's answer (terminalId, revision, shellId,
+    socket, cwd). Batch 2 is complete pending the pairs. Built-in slice, live
     rows (`TestAPIBuiltinMemberResumeAndRelaunchMatchNativeBytes`, a world
     per runtime with its own `__pty-serve` supervisor running
     `run --host pty --save Member` and a gate-file program, no tmux, launch

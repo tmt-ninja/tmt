@@ -34,14 +34,25 @@ type opsSavedTerminalDocument struct {
 }
 
 func projectOpsSavedTerminal(row core.SavedTerminal) opsSavedTerminalDocument {
+	// Native storage/saved_terminal.rs SavedPlacement is internally tagged:
+	// the "kind" tag, then each variant's fields in declaration order.
 	var placement any
 	switch {
 	case row.IdentityID != nil:
-		placement = map[string]any{"kind": "member", "identityId": row.IdentityID, "roomId": row.RoomID}
+		placement = struct {
+			Kind       string           `json:"kind"`
+			IdentityID *core.IdentityID `json:"identityId"`
+			RoomID     *core.RoomID     `json:"roomId"`
+		}{"member", row.IdentityID, row.RoomID}
 	case row.RoomID != nil:
-		placement = map[string]any{"kind": "room", "roomId": row.RoomID}
+		placement = struct {
+			Kind   string       `json:"kind"`
+			RoomID *core.RoomID `json:"roomId"`
+		}{"room", row.RoomID}
 	default:
-		placement = map[string]any{"kind": "local"}
+		placement = struct {
+			Kind string `json:"kind"`
+		}{"local"}
 	}
 	return opsSavedTerminalDocument{TerminalID: row.ID, Revision: row.Revision, Command: row.Command, Cwd: row.Cwd,
 		StartedMs: row.StartedMs, EndedMs: row.EndedMs, ExitCode: row.ExitCode, Signal: row.Signal,

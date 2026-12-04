@@ -23,8 +23,8 @@ func TestOpsSavedTerminalPlacementAndNullableFields(t *testing.T) {
 	}{
 		{nil, nil, `{"kind":"local"}`},
 		{nil, &room, `{"kind":"room","roomId":"22222222-2222-4222-8222-222222222222"}`},
-		{&member, nil, `{"identityId":"11111111-1111-4111-8111-111111111111","kind":"member","roomId":null}`},
-		{&member, &room, `{"identityId":"11111111-1111-4111-8111-111111111111","kind":"member","roomId":"22222222-2222-4222-8222-222222222222"}`},
+		{&member, nil, `{"kind":"member","identityId":"11111111-1111-4111-8111-111111111111","roomId":null}`},
+		{&member, &room, `{"kind":"member","identityId":"11111111-1111-4111-8111-111111111111","roomId":"22222222-2222-4222-8222-222222222222"}`},
 	} {
 		const id = "33333333-3333-4333-8333-333333333333"
 		projected := projectOpsSavedTerminal(core.SavedTerminal{ID: id, Revision: 3, Command: "exit 0",

@@ -169,8 +169,14 @@ func savedShellProcess(view *pty.SavedShellView) *core.ProcessIncarnation {
 }
 
 func savedShellAttachment(state *storage.SavedTerminalState, view *pty.SavedShellView) any {
-	return map[string]any{"terminalId": state.ID, "revision": state.Revision, "shellId": view.ID,
-		"socket": view.Socket, "cwd": state.Cwd}
+	// Native api/terminal.rs saved_attachment json! order (preserve_order).
+	return struct {
+		TerminalID string `json:"terminalId"`
+		Revision   uint64 `json:"revision"`
+		ShellID    string `json:"shellId"`
+		Socket     string `json:"socket"`
+		Cwd        string `json:"cwd"`
+	}{state.ID, uint64(state.Revision), view.ID, view.Socket, state.Cwd}
 }
 
 func savedShellFault(err error) *Fault {

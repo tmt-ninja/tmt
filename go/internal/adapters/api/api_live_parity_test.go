@@ -3,10 +3,14 @@
 package api
 
 import (
+	"bufio"
 	"context"
+	"database/sql"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -17,6 +21,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
+	"github.com/tmt-ninja/tmt/go/internal/sys"
 	"github.com/tmt-ninja/tmt/go/test/clitest"
 	"github.com/tmt-ninja/tmt/go/test/providerblock"
 	"github.com/tmt-ninja/tmt/go/test/tmuxtest"
@@ -361,4 +366,248 @@ func TestAPIMemberShellAndStopMatchNativeBytes(t *testing.T) {
 			t.Errorf("live shell or stop answer differs\n    go: %s\nnative: %s", goAnswer, native[i])
 		}
 	}
+}
+
+// liveAPISession is one `tmt api --session` on the live world: each frame
+// is written only after the previous answer was read, and every read is
+// bounded.
+type liveAPISession struct {
+	t      *testing.T
+	cmd    *exec.Cmd
+	stdin  io.WriteCloser
+	frames chan string
+}
+
+func (w *liveAPIWorld) session() *liveAPISession {
+	w.t.Helper()
+	cmd := exec.CommandContext(w.ctx, w.rt.executable, "api", "--session")
+	cmd.Dir, cmd.Env = w.sandbox, w.outside
+	stdin, err := cmd.StdinPipe()
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	if err := clitest.Start(cmd); err != nil {
+		w.t.Fatal(err)
+	}
+	frames := make(chan string, 64)
+	go func() {
+		reader := bufio.NewReader(stdout)
+		for {
+			line, err := reader.ReadString('\n')
+			if line != "" {
+				frames <- strings.TrimSuffix(line, "\n")
+			}
+			if err != nil {
+				close(frames)
+				return
+			}
+		}
+	}()
+	s := &liveAPISession{t: w.t, cmd: cmd, stdin: stdin, frames: frames}
+	w.t.Cleanup(func() { _ = stdin.Close(); _ = cmd.Wait() })
+	return s
+}
+
+// request writes one frame and returns every frame up to its final answer:
+// commandOutput progress frames, then the answer.
+func (s *liveAPISession) request(operation, input string) []string {
+	s.t.Helper()
+	if _, err := io.WriteString(s.stdin, `{"version":1,"operation":"`+operation+`","input":`+input+"}\n"); err != nil {
+		s.t.Fatalf("%s: %v", operation, err)
+	}
+	var out []string
+	for {
+		select {
+		case frame, ok := <-s.frames:
+			if !ok {
+				return append(out, "<closed>")
+			}
+			out = append(out, frame)
+			if !strings.HasPrefix(frame, `{"commandOutput"`) {
+				return out
+			}
+		case <-time.After(20 * time.Second):
+			s.t.Fatalf("%s: no answer within 20 s", operation)
+		}
+	}
+}
+
+// end closes stdin and returns the session's exit status.
+func (s *liveAPISession) end() int {
+	s.t.Helper()
+	_ = s.stdin.Close()
+	done := make(chan error, 1)
+	go func() { done <- s.cmd.Wait() }()
+	select {
+	case <-done:
+	case <-time.After(20 * time.Second):
+		s.t.Fatal("the session did not end after stdin closed")
+	}
+	return s.cmd.ProcessState.ExitCode()
+}
+
+// TestAPISavedTerminalCommandsMatchNativeBytes is CLI-30 batch 2's framed
+// session slice: terminal.command.run and keep on `tmt api --session`
+// (once per session, then the saved result kept), the saved terminal's
+// list, get, move, openShell and remove by revision, and a streamed run's
+// progress frames. Only ids, the state root, times and run ids are
+// normalized.
+func TestAPISavedTerminalCommandsMatchNativeBytes(t *testing.T) {
+	clock := regexp.MustCompile(`("[a-zA-Z]*(Ms|At)"):\d+`)
+	uuid := regexp.MustCompile(`[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}`)
+	answers := map[string][]string{}
+	forEachLiveAPIRuntime(t, func(t *testing.T, w *liveAPIWorld) {
+		t.Cleanup(w.closeAll)
+		var ids []string
+		normalize := func(text string) string {
+			text = strings.NewReplacer(w.root, "<root>", w.sandbox, "<sandbox>", w.memberID, "<member>").Replace(text)
+			for _, id := range uuid.FindAllString(text, -1) {
+				if !slices.Contains(ids, id) {
+					ids = append(ids, id)
+				}
+			}
+			for i, id := range ids {
+				text = strings.ReplaceAll(text, id, fmt.Sprintf("<id-%d>", i+1))
+			}
+			for _, id := range liveTerminalID.FindAllString(text, -1) {
+				text = strings.ReplaceAll(text, id, "<terminal>")
+			}
+			text = savedShellID.ReplaceAllString(text, "<shell>")
+			text = incarnationField.ReplaceAllString(text, `"paneIncarnation":"<incarnation>"`)
+			return clock.ReplaceAllString(text, `$1:0`)
+		}
+		var got []string
+		record := func(label string, frames ...string) {
+			got = append(got, label+" -> "+normalize(strings.Join(frames, " || ")))
+		}
+		field := func(frame, name string) any {
+			var value map[string]any
+			_ = json.Unmarshal([]byte(frame), &value)
+			return value[name]
+		}
+
+		session := w.session()
+		target := session.request("terminal.command.target", `{"identityId":"`+w.memberID+`"}`)
+		record("target", target...)
+		var observed struct{ Cwd, BindingID, PaneIncarnation string }
+		_ = json.Unmarshal([]byte(target[len(target)-1]), &observed)
+		memberTarget, _ := json.Marshal(map[string]any{"kind": "member", "identityId": w.memberID,
+			"cwd": observed.Cwd, "bindingId": observed.BindingID, "paneIncarnation": observed.PaneIncarnation})
+		run := `{"command":"printf out; printf err >&2; exit 2","target":` + string(memberTarget) + `}`
+		ran := session.request("terminal.command.run", run)
+		record("run", ran...)
+		record("run again", session.request("terminal.command.run", run)...)
+		runID, _ := field(ran[len(ran)-1], "runId").(string)
+		kept := session.request("terminal.command.keep", `{"runId":"`+runID+`"}`)
+		record("keep", kept...)
+		record("keep again", session.request("terminal.command.keep", `{"runId":"`+runID+`"}`)...)
+		got = append(got, fmt.Sprintf("session exit -> %d", session.end()))
+
+		savedID, _ := field(kept[len(kept)-1], "terminalId").(string)
+		revision := func(frame string) int {
+			value, _ := field(frame, "revision").(float64)
+			return int(value)
+		}
+		current := revision(kept[len(kept)-1])
+		call := func(label, operation, input string) string {
+			status, answer := w.api(operation, input)
+			got = append(got, fmt.Sprintf("%s -> %d %s", label, status, normalize(answer)))
+			return strings.SplitN(answer, "|", 2)[0]
+		}
+		call("saved.list", "terminal.saved.list", `{}`)
+		call("saved.get", "terminal.saved.get", `{"terminalId":"`+savedID+`"}`)
+		moved := call("saved.move local", "terminal.saved.move",
+			fmt.Sprintf(`{"terminalId":"%s","expectedRevision":%d,"placement":{"kind":"local"}}`, savedID, current))
+		current = revision(moved)
+		moved = call("saved.move member", "terminal.saved.move",
+			fmt.Sprintf(`{"terminalId":"%s","expectedRevision":%d,"placement":{"kind":"member","identityId":"%s"}}`,
+				savedID, current, w.memberID))
+		current = revision(moved)
+		call("saved.openShell", "terminal.saved.openShell",
+			fmt.Sprintf(`{"terminalId":"%s","expectedRevision":%d}`, savedID, current))
+		// The saved shell's exact process, recorded on the saved terminal.
+		shellPID, shellStart := w.savedShellProcess(savedID)
+		listed := call("saved.list after shell", "terminal.saved.list", `{}`)
+		if latest := uuidRevision(listed, savedID); latest > 0 {
+			current = latest
+		}
+		call("saved.remove stale", "terminal.saved.remove",
+			fmt.Sprintf(`{"terminalId":"%s","expectedRevision":%d}`, savedID, current+7))
+		call("saved.remove", "terminal.saved.remove",
+			fmt.Sprintf(`{"terminalId":"%s","expectedRevision":%d,"force":true}`, savedID, current))
+		if shellPID > 0 {
+			deadline := time.Now().Add(5 * time.Second)
+			for processLiveAt(shellPID, shellStart) {
+				if time.Now().After(deadline) {
+					t.Fatalf("%s: the saved shell %d survived its forced removal", w.rt.name, shellPID)
+				}
+				time.Sleep(25 * time.Millisecond)
+			}
+		}
+		got = append(got, fmt.Sprintf("saved shell recorded -> %t", shellPID > 0))
+		call("saved.list after remove", "terminal.saved.list", `{}`)
+
+		streamed := w.session()
+		local, _ := json.Marshal(map[string]any{"kind": "local", "cwd": w.sandbox})
+		record("stream run", streamed.request("terminal.command.run",
+			`{"command":"printf a; printf b >&2","target":`+string(local)+`,"stream":true}`)...)
+		got = append(got, fmt.Sprintf("stream session exit -> %d", streamed.end()))
+		answers[w.rt.name] = got
+	})
+	for _, line := range answers["go"] {
+		t.Logf("go: %s", line)
+	}
+	if native, ok := answers["native"]; ok {
+		for i, goAnswer := range answers["go"] {
+			if goAnswer != native[i] {
+				t.Errorf("saved terminal answer differs\n    go: %s\nnative: %s", goAnswer, native[i])
+			}
+		}
+	}
+}
+
+var (
+	incarnationField = regexp.MustCompile(`"paneIncarnation":"[^"]*"`)
+	savedShellID     = regexp.MustCompile(`saved_[0-9a-f]{32}`)
+)
+
+// savedShellProcess reads the saved terminal's recorded shell incarnation.
+func (w *liveAPIWorld) savedShellProcess(id string) (int, sys.ProcessStart) {
+	w.t.Helper()
+	db, err := sql.Open("sqlite", "file:"+filepath.Join(w.root, w.rt.database)+"?mode=ro")
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	defer db.Close()
+	var pid sql.NullInt64
+	if err := db.QueryRowContext(w.ctx, "SELECT shell_pid FROM saved_terminals WHERE terminal_id=?", id).Scan(&pid); err != nil ||
+		!pid.Valid || pid.Int64 <= 0 {
+		return 0, sys.ProcessStart{}
+	}
+	starts, ok := sys.ReadProcessStarts(w.ctx, []int{int(pid.Int64)})
+	if !ok || len(starts) != 1 {
+		return int(pid.Int64), sys.ProcessStart{}
+	}
+	return int(pid.Int64), starts[0]
+}
+
+// uuidRevision reads one saved terminal's revision from a saved.list answer.
+func uuidRevision(answer, id string) int {
+	var list struct {
+		Terminals []struct {
+			TerminalID string `json:"terminalId"`
+			Revision   int    `json:"revision"`
+		} `json:"terminals"`
+	}
+	_ = json.Unmarshal([]byte(answer), &list)
+	for _, terminal := range list.Terminals {
+		if terminal.TerminalID == id {
+			return terminal.Revision
+		}
+	}
+	return 0
 }
