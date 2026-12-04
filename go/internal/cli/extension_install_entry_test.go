@@ -2352,7 +2352,12 @@ func TestIsolatedStandalonePrefixAndWorkersRefuseBeforeEffects(t *testing.T) {
 	} {
 		var stdout, stderr bytes.Buffer
 		status := app.run(t.Context(), append(tc.args, "--json"), &stdout, &stderr)
-		if status != 1 || stderr.Len() != 0 || !bytes.Contains(stdout.Bytes(), []byte("\"code\":\""+tc.code+"\"")) {
+		message := "Choose an explicit --prefix outside the native installation."
+		if tc.code == "ISOLATED_INSTALLATION_REFUSED" {
+			message = "This worker can change shared installation state and requires the merged tmt build."
+		}
+		want := `{"error":{"code":"` + tc.code + `","message":"` + message + `"}}` + "\n"
+		if status != 1 || stderr.Len() != 0 || stdout.String() != want {
 			t.Errorf("%q: status=%d stdout=%q stderr=%q", tc.args, status, &stdout, &stderr)
 		}
 	}

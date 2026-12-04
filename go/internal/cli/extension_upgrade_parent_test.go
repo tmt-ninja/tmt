@@ -45,45 +45,47 @@ func TestReadExtensionUpgradeChildPlanUsesPrivateExecutable(t *testing.T) {
 	}
 	env = append(env, "HTTPS_PROXY=http://127.0.0.1:1", "HTTP_PROXY=http://127.0.0.1:1", "ALL_PROXY=http://127.0.0.1:1")
 	approved := []byte(emptyExtensionPlan)
-	probe := []string{"__native-upgrade-extensions", "--json", "--plan", "--progress"}
-	before := snapshotInstallFixture(t, world)
+	if flavor.NativeCompatible {
+		probe := []string{"__native-upgrade-extensions", "--json", "--plan", "--progress"}
+		before := snapshotInstallFixture(t, world)
 
-	for _, legacy := range []bool{false, true} {
-		var argv [][]string
-		guarded := extensionTestRunner(func(ctx context.Context, spec ports.ProcessSpec) (ports.Bounded, error) {
-			argv = append(argv, spec.Args)
-			relative, err := filepath.Rel(prefix, spec.Path)
-			resolved, resolveErr := filepath.EvalSymlinks(spec.Path)
-			if err != nil || resolveErr != nil || relative == "." || !filepath.IsLocal(relative) ||
-				resolved != spec.Path || spec.Path != active.Executable() || spec.Path == launcher ||
-				!slices.Equal(spec.Env, env) || !bytes.Equal(spec.Stdin, approved) ||
-				spec.Timeout != 180*time.Second || spec.MaxOut != 64<<10 {
-				t.Fatalf("parent probe escaped the exact private worker or input contract: %q %v", spec.Path, spec.Args)
+		for _, legacy := range []bool{false, true} {
+			var argv [][]string
+			guarded := extensionTestRunner(func(ctx context.Context, spec ports.ProcessSpec) (ports.Bounded, error) {
+				argv = append(argv, spec.Args)
+				relative, err := filepath.Rel(prefix, spec.Path)
+				resolved, resolveErr := filepath.EvalSymlinks(spec.Path)
+				if err != nil || resolveErr != nil || relative == "." || !filepath.IsLocal(relative) ||
+					resolved != spec.Path || spec.Path != active.Executable() || spec.Path == launcher ||
+					!slices.Equal(spec.Env, env) || !bytes.Equal(spec.Stdin, approved) ||
+					spec.Timeout != 180*time.Second || spec.MaxOut != 64<<10 {
+					t.Fatalf("parent probe escaped the exact private worker or input contract: %q %v", spec.Path, spec.Args)
+				}
+				if legacy && len(argv) == 1 {
+					// Model an older parser's completed exit with usage diagnostics.
+					// Any real child below is still the same receipt-bound fixture.
+					return ports.Bounded{ExitCode: 2, Stderr: []byte("unknown option --progress\n")}, nil
+				}
+				spec.Dir = world
+				return clitest.RunSpec(ctx, spec)
+			})
+			result, err := readExtensionUpgradeChildPlan(t.Context(), guarded, active, env, approved)
+			if err != nil || result.plan == nil || result.progress == legacy || !json.Valid(result.document) {
+				t.Fatalf("legacy=%v: %+v, %v", legacy, result, err)
 			}
-			if legacy && len(argv) == 1 {
-				// Model an older parser's completed exit with usage diagnostics.
-				// Any real child below is still the same receipt-bound fixture.
-				return ports.Bounded{ExitCode: 2, Stderr: []byte("unknown option --progress\n")}, nil
+			wantArgv := [][]string{probe}
+			if legacy {
+				wantArgv = append(wantArgv, probe[:3])
 			}
-			spec.Dir = world
-			return clitest.RunSpec(ctx, spec)
-		})
-		result, err := readExtensionUpgradeChildPlan(t.Context(), guarded, active, env, approved)
-		if err != nil || result.plan == nil || result.progress == legacy || !json.Valid(result.document) {
-			t.Fatalf("legacy=%v: %+v, %v", legacy, result, err)
+			if !reflect.DeepEqual(argv, wantArgv) || len(result.plan.Products) != 1 ||
+				result.plan.Products[0].Status != "skippedPinned" ||
+				!bytes.Contains(result.document, []byte("tmt extension upgrade ops --unpin")) {
+				t.Fatalf("legacy=%v: args %q, document %s", legacy, argv, result.document)
+			}
 		}
-		wantArgv := [][]string{probe}
-		if legacy {
-			wantArgv = append(wantArgv, probe[:3])
+		if !reflect.DeepEqual(before, snapshotInstallFixture(t, world)) {
+			t.Fatal("read-only parent planning changed the private fixture")
 		}
-		if !reflect.DeepEqual(argv, wantArgv) || len(result.plan.Products) != 1 ||
-			result.plan.Products[0].Status != "skippedPinned" ||
-			!bytes.Contains(result.document, []byte("tmt extension upgrade ops --unpin")) {
-			t.Fatalf("legacy=%v: args %q, document %s", legacy, argv, result.document)
-		}
-	}
-	if !reflect.DeepEqual(before, snapshotInstallFixture(t, world)) {
-		t.Fatal("read-only parent planning changed the private fixture")
 	}
 
 	t.Run("refuse-malformed-and-uncertain", func(t *testing.T) {
@@ -207,39 +209,41 @@ func TestApplyExtensionUpgradeChildPlanUsesExactPrivateWorker(t *testing.T) {
 	revalidation := []byte(`{"products":[{"product":"digest","status":"skippedPinned","version":"1.0.0","hint":"new wording"}],"pending":[` + ops + `]}`)
 	expectedInput := `{"products":[],"pending":[` + ops + `]}`
 	plan := extensionUpgradeChildPlan{active: active, plan: decodeExtensionUpgradePlan(revalidation)}
-	before := snapshotInstallFixture(t, world)
-	for _, progress := range []bool{false, true} {
-		plan.progress = progress
-		calls := 0
-		wantArgs := []string{"__native-upgrade-extensions", "--json", "--yes"}
-		if progress {
-			wantArgs = append(wantArgs, "--progress")
-		}
-		guarded := extensionTestRunner(func(ctx context.Context, spec ports.ProcessSpec) (ports.Bounded, error) {
-			calls++
-			relative, err := filepath.Rel(prefix, spec.Path)
-			resolved, resolveErr := filepath.EvalSymlinks(spec.Path)
-			if err != nil || resolveErr != nil || relative == "." || !filepath.IsLocal(relative) ||
-				spec.Path != resolved || spec.Path != active.Executable() || spec.Path == launcher ||
-				!slices.Equal(spec.Args, wantArgs) || string(spec.Stdin) != expectedInput || !slices.Equal(spec.Env, env) ||
-				spec.Timeout != 180*time.Second || spec.MaxOut != 64<<10 {
-				t.Fatalf("apply fixture escaped its exact path or request: %q %v", spec.Path, spec.Args)
+	if flavor.NativeCompatible {
+		before := snapshotInstallFixture(t, world)
+		for _, progress := range []bool{false, true} {
+			plan.progress = progress
+			calls := 0
+			wantArgs := []string{"__native-upgrade-extensions", "--json", "--yes"}
+			if progress {
+				wantArgs = append(wantArgs, "--progress")
 			}
-			spec.Dir = world
-			if progress && (spec.MaxStderr != 1<<20 || spec.ObserveStderr == nil) ||
-				!progress && (spec.MaxStderr != 0 || spec.ObserveStderr != nil) {
-				t.Fatal("incorrect stderr stream admission")
+			guarded := extensionTestRunner(func(ctx context.Context, spec ports.ProcessSpec) (ports.Bounded, error) {
+				calls++
+				relative, err := filepath.Rel(prefix, spec.Path)
+				resolved, resolveErr := filepath.EvalSymlinks(spec.Path)
+				if err != nil || resolveErr != nil || relative == "." || !filepath.IsLocal(relative) ||
+					spec.Path != resolved || spec.Path != active.Executable() || spec.Path == launcher ||
+					!slices.Equal(spec.Args, wantArgs) || string(spec.Stdin) != expectedInput || !slices.Equal(spec.Env, env) ||
+					spec.Timeout != 180*time.Second || spec.MaxOut != 64<<10 {
+					t.Fatalf("apply fixture escaped its exact path or request: %q %v", spec.Path, spec.Args)
+				}
+				spec.Dir = world
+				if progress && (spec.MaxStderr != 1<<20 || spec.ObserveStderr == nil) ||
+					!progress && (spec.MaxStderr != 0 || spec.ObserveStderr != nil) {
+					t.Fatal("incorrect stderr stream admission")
+				}
+				out, err := clitest.RunSpec(ctx, spec)
+				if progress && string(out.Stderr) != `{"version":1,"product":"ops","event":{"kind":"failed"}}`+"\n" {
+					t.Fatalf("private stale worker progress = %q", out.Stderr)
+				}
+				return out, err
+			})
+			result, err := applyExtensionUpgradeChildPlan(t.Context(), guarded, env, approved, plan, nil)
+			if err != nil || calls != 1 || !bytes.Contains(result, []byte("EXTENSION_UPGRADE_PLAN_INVALID")) ||
+				!reflect.DeepEqual(before, snapshotInstallFixture(t, world)) {
+				t.Fatalf("progress=%v: verified stale apply = %s, %v, calls %d", progress, result, err, calls)
 			}
-			out, err := clitest.RunSpec(ctx, spec)
-			if progress && string(out.Stderr) != `{"version":1,"product":"ops","event":{"kind":"failed"}}`+"\n" {
-				t.Fatalf("private stale worker progress = %q", out.Stderr)
-			}
-			return out, err
-		})
-		result, err := applyExtensionUpgradeChildPlan(t.Context(), guarded, env, approved, plan, nil)
-		if err != nil || calls != 1 || !bytes.Contains(result, []byte("EXTENSION_UPGRADE_PLAN_INVALID")) ||
-			!reflect.DeepEqual(before, snapshotInstallFixture(t, world)) {
-			t.Fatalf("progress=%v: verified stale apply = %s, %v, calls %d", progress, result, err, calls)
 		}
 	}
 
@@ -519,7 +523,6 @@ func TestRevalidateCompleteExtensionChildPlan(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	before := snapshotInstallFixture(t, world)
 	assertPrivate := func(t *testing.T, spec ports.ProcessSpec) {
 		t.Helper()
 		relative, err := filepath.Rel(prefix, spec.Path)
@@ -530,46 +533,49 @@ func TestRevalidateCompleteExtensionChildPlan(t *testing.T) {
 			t.Fatalf("probe escaped the exact private executable or process contract: %q, %v", spec.Path, spec.Args)
 		}
 	}
-	for _, legacy := range []bool{false, true} {
-		var args [][]string
-		runner := extensionTestRunner(func(ctx context.Context, spec ports.ProcessSpec) (ports.Bounded, error) {
-			assertPrivate(t, spec)
-			args = append(args, spec.Args)
-			if len(args) == 1 {
-				if !slices.Equal(spec.Args, checked) || !bytes.Equal(spec.Stdin, wire) {
-					t.Fatalf("v2 probe changed the frozen input or argv: %v, %s", spec.Args, spec.Stdin)
+	if flavor.NativeCompatible {
+		before := snapshotInstallFixture(t, world)
+		for _, legacy := range []bool{false, true} {
+			var args [][]string
+			runner := extensionTestRunner(func(ctx context.Context, spec ports.ProcessSpec) (ports.Bounded, error) {
+				assertPrivate(t, spec)
+				args = append(args, spec.Args)
+				if len(args) == 1 {
+					if !slices.Equal(spec.Args, checked) || !bytes.Equal(spec.Stdin, wire) {
+						t.Fatalf("v2 probe changed the frozen input or argv: %v, %s", spec.Args, spec.Stdin)
+					}
+					if legacy {
+						// A clean old parser rejection may carry diagnostic output.
+						return ports.Bounded{ExitCode: 2, Stderr: []byte("unknown option --complete\n")}, nil
+					}
+				} else if len(args) != 2 || !legacy || !slices.Equal(spec.Args, old) {
+					t.Fatalf("unexpected call %d: %v", len(args), spec.Args)
+				} else if legacy := decodeExtensionUpgradePlan(spec.Stdin); legacy == nil || len(legacy.Products) != 1 ||
+					legacy.Products[0].Product != "ops" {
+					t.Fatalf("fallback did not send just the frozen installed plan: %s", spec.Stdin)
+				} else if !bytes.Contains(spec.Stdin, []byte("tmt extension upgrade ops --unpin")) {
+					t.Fatalf("fallback lost the installed report fields: %s", spec.Stdin)
 				}
-				if legacy {
-					// A clean old parser rejection may carry diagnostic output.
-					return ports.Bounded{ExitCode: 2, Stderr: []byte("unknown option --complete\n")}, nil
+				spec.Dir = world
+				out, err := clitest.RunSpec(ctx, spec)
+				if !legacy && err == nil && !bytes.Contains(out.Stdout, []byte(`"status":"pending","selected":true`)) {
+					t.Fatalf("fixture did not return differing presentation selections: %s", out.Stdout)
 				}
-			} else if len(args) != 2 || !legacy || !slices.Equal(spec.Args, old) {
-				t.Fatalf("unexpected call %d: %v", len(args), spec.Args)
-			} else if legacy := decodeExtensionUpgradePlan(spec.Stdin); legacy == nil || len(legacy.Products) != 1 ||
-				legacy.Products[0].Product != "ops" {
-				t.Fatalf("fallback did not send just the frozen installed plan: %s", spec.Stdin)
-			} else if !bytes.Contains(spec.Stdin, []byte("tmt extension upgrade ops --unpin")) {
-				t.Fatalf("fallback lost the installed report fields: %s", spec.Stdin)
+				return out, err
+			})
+			got, err := revalidateCompleteExtensionChildPlan(t.Context(), runner, active, env, frozen)
+			if err != nil || got.active.Executable() != active.Executable() || !bytes.Equal(got.document, wire) ||
+				(got.legacy != nil) != legacy || !bytes.Contains(got.document, []byte(`"status":"pending","selected":false`)) {
+				t.Fatalf("legacy=%t probe=%+v (%v)", legacy, got, err)
 			}
-			spec.Dir = world
-			out, err := clitest.RunSpec(ctx, spec)
-			if !legacy && err == nil && !bytes.Contains(out.Stdout, []byte(`"status":"pending","selected":true`)) {
-				t.Fatalf("fixture did not return differing presentation selections: %s", out.Stdout)
+			if legacy && (len(args) != 2 || got.legacy.plan == nil || got.legacy.plan.Products[0].Status != "skippedPinned") ||
+				!legacy && len(args) != 1 {
+				t.Fatalf("legacy=%t calls=%v probe=%+v", legacy, args, got)
 			}
-			return out, err
-		})
-		got, err := revalidateCompleteExtensionChildPlan(t.Context(), runner, active, env, frozen)
-		if err != nil || got.active.Executable() != active.Executable() || !bytes.Equal(got.document, wire) ||
-			(got.legacy != nil) != legacy || !bytes.Contains(got.document, []byte(`"status":"pending","selected":false`)) {
-			t.Fatalf("legacy=%t probe=%+v (%v)", legacy, got, err)
 		}
-		if legacy && (len(args) != 2 || got.legacy.plan == nil || got.legacy.plan.Products[0].Status != "skippedPinned") ||
-			!legacy && len(args) != 1 {
-			t.Fatalf("legacy=%t calls=%v probe=%+v", legacy, args, got)
+		if !reflect.DeepEqual(before, snapshotInstallFixture(t, world)) {
+			t.Fatal("read-only probes changed the private fixture")
 		}
-	}
-	if !reflect.DeepEqual(before, snapshotInstallFixture(t, world)) {
-		t.Fatal("read-only probes changed the private fixture")
 	}
 
 	capability := []byte(completeExtensionUpgradeCapability)
@@ -780,19 +786,21 @@ func TestApplyCompleteExtensionChildPlanUsesExactPrivateWorker(t *testing.T) {
 			t.Fatalf("unexpected private apply spec: %q %v", spec.Path, spec.Args)
 		}
 	}
-	before := snapshotInstallFixture(t, world)
-	calls := 0
-	guarded := extensionTestRunner(func(ctx context.Context, spec ports.ProcessSpec) (ports.Bounded, error) {
-		calls++
-		check(t, spec)
-		spec.Dir = world
-		return clitest.RunSpec(ctx, spec)
-	})
-	result, err := applyCompleteExtensionChildPlan(t.Context(), guarded, env, revalidated, nil)
-	if err != nil || calls != 1 || len(result.Products) != 1 || len(result.Providers) != 0 || result.Interrupted ||
-		!bytes.Contains(result.Products[0], []byte("Remote is not ready; Colab needs Remote.")) ||
-		!reflect.DeepEqual(before, snapshotInstallFixture(t, world)) {
-		t.Fatalf("private dependency refusal: %+v %v calls=%d", result, err, calls)
+	if flavor.NativeCompatible {
+		before := snapshotInstallFixture(t, world)
+		calls := 0
+		guarded := extensionTestRunner(func(ctx context.Context, spec ports.ProcessSpec) (ports.Bounded, error) {
+			calls++
+			check(t, spec)
+			spec.Dir = world
+			return clitest.RunSpec(ctx, spec)
+		})
+		result, err := applyCompleteExtensionChildPlan(t.Context(), guarded, env, revalidated, nil)
+		if err != nil || calls != 1 || len(result.Products) != 1 || len(result.Providers) != 0 || result.Interrupted ||
+			!bytes.Contains(result.Products[0], []byte("Remote is not ready; Colab needs Remote.")) ||
+			!reflect.DeepEqual(before, snapshotInstallFixture(t, world)) {
+			t.Fatalf("private dependency refusal: %+v %v calls=%d", result, err, calls)
+		}
 	}
 
 	const changed = `{"products":[{"product":"colab","status":"changed","version":"1.2.3-alpha.4"}],"providers":[],"interrupted":false}`

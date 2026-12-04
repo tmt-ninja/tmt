@@ -221,16 +221,29 @@ func TestNativeManagedActivationPreservesRunnablePredecessorAndNativeNeighbor(t 
 		t.Fatalf("handoff admitted a superseded receipt: %v", err)
 	}
 	refreshRoot := filepath.Join(t.TempDir(), "refresh-state")
-	refresh := invokeNativeManagedFixture(t, selected.Executable(), refreshRoot,
-		"__native-refresh-skills", "--managed", "--json")
-	if refresh.ExitCode != 0 || len(refresh.Stderr) != 0 ||
-		string(refresh.Stdout) != "{\"refreshed\":[],\"skipped\":[],\"conflicts\":[]}\n" {
-		t.Fatalf("managed refresh worker = %s %s (exit %d)", refresh.Stdout, refresh.Stderr, refresh.ExitCode)
+	if flavor.NativeCompatible {
+		refresh := invokeNativeManagedFixture(t, selected.Executable(), refreshRoot,
+			"__native-refresh-skills", "--managed", "--json")
+		if refresh.ExitCode != 0 || len(refresh.Stderr) != 0 ||
+			string(refresh.Stdout) != "{\"refreshed\":[],\"skipped\":[],\"conflicts\":[]}\n" {
+			t.Fatalf("managed refresh worker = %s %s (exit %d)", refresh.Stdout, refresh.Stderr, refresh.ExitCode)
+		}
+		testRecordedIntegrationWorker(t, selected.Executable(), current.Executable())
+	} else {
+		const refusal = `{"error":{"code":"ISOLATED_INSTALLATION_REFUSED","message":"This worker can change shared installation state and requires the merged tmt build."}}` + "\n"
+		for _, args := range [][]string{
+			{"__native-refresh-skills", "--managed", "--json"},
+			{"__native-refresh-integrations", "--json"},
+		} {
+			out := invokeNativeManagedFixture(t, selected.Executable(), refreshRoot, args...)
+			if out.ExitCode != 1 || len(out.Stderr) != 0 || string(out.Stdout) != refusal {
+				t.Fatalf("isolated refresh %q = %s %s (exit %d)", args, out.Stdout, out.Stderr, out.ExitCode)
+			}
+		}
 	}
 	if _, err := os.Lstat(refreshRoot); !os.IsNotExist(err) {
 		t.Fatalf("managed refresh provisioned a fresh root: %v", err)
 	}
-	testRecordedIntegrationWorker(t, selected.Executable(), current.Executable())
 	if err := withActiveNativeRelease(current.Executable(), func() error {
 		t.Fatal("superseded release obtained managed guidance authority")
 		return nil

@@ -196,10 +196,21 @@ func TestSetupStatusReadsNativeSettingsAndConsentWithoutWrites(t *testing.T) {
 	if len(single.Integrations) != 1 || !reflect.DeepEqual(single.Integrations[0], full.Integrations[3]) {
 		t.Fatalf("explicit Pi status = %+v", single)
 	}
-	blocked := run(t, goFixture, "", 1, "setup", "claude", "--usage", "--yes", "--json")
-	if !bytes.Contains(blocked, []byte("launcher on PATH before setup")) {
-		t.Fatalf("missing launcher refusal = %s", blocked)
-	}
+	t.Run("provider settings write admission", func(t *testing.T) {
+		// This is the consented settings writer. The status calls above
+		// and below still require full read-only reports in both flavors.
+		blocked := run(t, goFixture, "", 1, "setup", "claude", "--usage", "--yes", "--json")
+		if flavor.NativeCompatible {
+			if !bytes.Contains(blocked, []byte("launcher on PATH before setup")) {
+				t.Fatalf("missing launcher refusal = %s", blocked)
+			}
+		} else {
+			const refusal = `{"error":{"code":"ISOLATED_INSTALLATION_REFUSED","message":"This command changes shared installation state. Use the merged tmt build."}}` + "\n"
+			if string(blocked) != refusal {
+				t.Fatalf("isolated provider write refusal = %s", blocked)
+			}
+		}
+	})
 	checkFiles(t, goFixture)
 
 	installAllowanceFixture(t, goFixture)
