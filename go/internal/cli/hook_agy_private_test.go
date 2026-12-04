@@ -492,6 +492,14 @@ func TestPrivateAgyInitialPromptAdoptionMatchesNative(t *testing.T) {
 		{name: "remembered resume with failed prompt", remembered: true, preferred: new("agy"), channel: new(false)},
 		{name: "remembered later invocation", remembered: true, preferred: new("agy"), channel: new(false)},
 		{name: "remembered pane process", remembered: true, execPane: true, preferred: new("agy")},
+		{name: "plain exec first prompt with matching remembered thread", execPane: true,
+			plainPrompt: &agyPlainPromptProbe{stage: "adopt-first", remembered: "agy-fixture-session"}},
+		{name: "plain exec first prompt with no remembered thread", execPane: true,
+			plainPrompt: &agyPlainPromptProbe{stage: "adopt-first"}},
+		{name: "plain exec later prompt with matching remembered thread", execPane: true,
+			plainPrompt: &agyPlainPromptProbe{stage: "adopt-later", remembered: "agy-fixture-session"}},
+		{name: "plain exec first prompt with wrong remembered thread", execPane: true,
+			plainPrompt: &agyPlainPromptProbe{stage: "adopt-first", remembered: "other-session"}},
 		{name: "driver mismatch before pane process", execPane: true, preferred: new("codex"), refusal: "driver_mismatch"},
 		{name: "replace gone with SessionStart", replacement: &agyReplacementFixture{old: "gone", callback: "startup", want: "started"}},
 		{name: "replace reused PID with first prompt", replacement: &agyReplacementFixture{old: "reused", callback: "adopt-first", want: "resumed"}},
@@ -573,13 +581,13 @@ func checkPrivateAgyAdoptionFixtures(t *testing.T, fixtures []agyAdoptionFixture
 			t.Run("Go", func(t *testing.T) {
 				goFixture := tc
 				goFixture.skipStop = tc.skipStop || tc.stalePaneStart
-				goRows = goFixture.run(t, ctx, world, launcher, fake)
+				goRows = goFixture.run(t, ctx, world, launcher, fake, false)
 			})
 			t.Run("Rust", func(t *testing.T) {
 				if !flavor.NativeCompatible || native == "" {
 					t.Skip("nativecompat and configured native oracle required")
 				}
-				rustRows := tc.run(t, ctx, world, native, fake)
+				rustRows := tc.run(t, ctx, world, native, fake, true)
 				// Each run already pins its exact stored outcome, including
 				// the intentional difference for a stale stored pane start.
 				if !tc.stalePaneStart && rustRows != goRows {
@@ -597,11 +605,12 @@ type agyAdoptionFixture struct {
 	channel                                                        *bool
 	stop, refusal                                                  string
 	firstPrompt                                                    *agyFirstPromptFixture
+	plainPrompt                                                    *agyPlainPromptProbe
 	replacement                                                    *agyReplacementFixture
 	skipStop, installStop, seedTurn, missingMarker, stalePaneStart bool
 }
 
-func (f agyAdoptionFixture) run(t *testing.T, ctx context.Context, world, executable, fake string) string {
+func (f agyAdoptionFixture) run(t *testing.T, ctx context.Context, world, executable, fake string, native bool) string {
 	t.Helper()
 	private := t.TempDir()
 	root := storagetest.Seed(t, filepath.Join(private, "state"))
@@ -735,6 +744,9 @@ func (f agyAdoptionFixture) run(t *testing.T, ctx context.Context, world, execut
 		send(stage)
 		return read(stage)
 	}
+	if f.plainPrompt != nil {
+		return f.plainPrompt.run(t, ctx, binding, db, native, callback, read, write)
+	}
 	if f.execPane && (f.replacement == nil || !f.replacement.plain) {
 		var runtimePID, session *string
 		since := hookNowMs()
@@ -819,13 +831,7 @@ func (f agyAdoptionFixture) run(t *testing.T, ctx context.Context, world, execut
 		})
 		return f.stopRows(t, ctx, db, ready)
 	}
-	now := hookNowMs()
-	write(`INSERT INTO request_attempts(attempt_id,request_id,route_kind,recipient_identity_id,
-		wait_active,status,inject_preamble,cadence_reserved,prepared_at_ms,expires_at_ms,retention_expires_at_ms,
-		message_text,message_bytes,message_expires_at_ms,wake_state,recipient_attention_revision)
-		VALUES ('33333333-3333-4333-8333-333333333333','req_22222222-2222-4222-8222-222222222222',
-		'inbox',?,0,'queued',0,0,?,?,?,?,?,?,'sent',1)`,
-		member, now, now+60_000, now+60_000, "hello agy", 9, now+60_000)
+	seedAgyAdoptionIncoming(write, member)
 	stage, hasTurn := "adopt-first", true
 	switch f.name {
 	case "promptless":
@@ -918,6 +924,81 @@ func (f agyAdoptionFixture) run(t *testing.T, ctx context.Context, world, execut
 		return response + "\n" + rows + "\n" + replay
 	}
 	return response + "\n" + rows
+}
+
+func seedAgyAdoptionIncoming(write func(string, ...any), member core.IdentityID) {
+	now := hookNowMs()
+	write(`INSERT INTO request_attempts(attempt_id,request_id,route_kind,recipient_identity_id,
+		wait_active,status,inject_preamble,cadence_reserved,prepared_at_ms,expires_at_ms,retention_expires_at_ms,
+		message_text,message_bytes,message_expires_at_ms,wake_state,recipient_attention_revision)
+		VALUES ('33333333-3333-4333-8333-333333333333','req_22222222-2222-4222-8222-222222222222',
+		'inbox',?,0,'queued',0,0,?,?,?,?,?,?,'sent',1)`,
+		member, now, now+60_000, now+60_000, "hello agy", 9, now+60_000)
+}
+
+type agyPlainPromptProbe struct {
+	stage, remembered string
+}
+
+func (p agyPlainPromptProbe) run(t *testing.T, ctx context.Context, binding core.Binding, db *sql.DB,
+	native bool, callback, read func(string) string, write func(string, ...any),
+) string {
+	t.Helper()
+	const session = "agy-fixture-session"
+	// The live Agy is the pane shell's exact post-exec incarnation, while
+	// Core still remembers that incarnation as a sessionless plain shell.
+	write(`UPDATE bindings SET runtime_state='running',last_transition='started',runtime_pid=?,
+		runtime_start_identity=?,plain_program='sh' WHERE id=?`, binding.PanePID, *binding.PaneIncarnation, binding.ID)
+	if p.remembered != "" {
+		write(`INSERT INTO identity_session_preferences(identity_id,preferred_harness,channel,remembered_harness,
+			runtime_mode,provider_session_id,stale_at_ms,resume_pending_at_ms)
+			VALUES (?,'agy',0,'agy','default',?,1,2)`, binding.IdentityID, p.remembered)
+	}
+	seedAgyAdoptionIncoming(write, binding.IdentityID)
+
+	snapshot := func() (rows, refusal string) {
+		t.Helper()
+		if err := db.QueryRowContext(ctx, `SELECT json_array(
+			b.runtime_state,b.last_transition,b.plain_program,
+			COALESCE(b.runtime_pid=?,0),COALESCE(b.runtime_start_identity=?,0),
+			b.observed_provider_session_id,b.launch_owner_pid,b.launch_owner_start_identity,
+			CASE WHEN p.identity_id IS NOT NULL THEN json_array(
+				p.preferred_harness,p.channel,p.remembered_harness,p.runtime_mode,p.provider_session_id,
+				p.driver_state_version,p.driver_state,p.stale_at_ms,p.resume_pending_at_ms) END,
+			(SELECT COUNT(*) FROM identity_resume_records WHERE identity_id=b.identity_id),
+			(SELECT COUNT(*) FROM request_turns),
+			(SELECT COUNT(*) FROM wake_turns WHERE identity_id=b.identity_id),
+			(SELECT COUNT(*) FROM capture_batches WHERE identity_id=b.identity_id),
+			(SELECT COUNT(*) FROM capture_entries WHERE identity_id=b.identity_id),
+			(SELECT COUNT(*) FROM hook_capture_receipts),
+			(SELECT COUNT(*) FROM recent_responses WHERE identity_id=b.identity_id)),
+			COALESCE(json_remove(b.runtime_start_refusal,'$.atMs'),'null')
+			FROM bindings b LEFT JOIN identity_session_preferences p USING(identity_id) WHERE b.id=?`,
+			binding.PanePID, *binding.PaneIncarnation, binding.ID).Scan(&rows, &refusal); err != nil {
+			t.Fatal(err)
+		}
+		return rows, refusal
+	}
+	before, initialRefusal := snapshot()
+	if !strings.HasPrefix(before, `["running","started","sh",1,1,null,null,null,`) || initialRefusal != "null" {
+		t.Fatalf("plain-exec precondition: rows=%s refusal=%s", before, initialRefusal)
+	}
+	since := hookNowMs()
+	out, diagnostics := callback(p.stage), read(p.stage+"-stderr")
+	after, refusal := snapshot()
+	t.Logf("plain-exec %s (remembered %q): stdout=%q stderr=%q before=%s after=%s refusal=%s",
+		p.stage, p.remembered, out, diagnostics, before, after, refusal)
+	if after != before || out != "{}" {
+		t.Errorf("plain-exec prompt changed session or capture state: %s -> %s, stdout=%q", before, after, out)
+	}
+	if native && p.stage == "adopt-first" && p.remembered == session {
+		// Native invokes the Resumed lifecycle fallback, but a running,
+		// sessionless plain runtime has no owner for name_launch.
+		assertAgyStartRefusal(t, ctx, db, diagnostics, "admission_refused", since)
+	} else if refusal != "null" || diagnostics != "" {
+		t.Errorf("plain-exec prompt changed refusal: row=%s stderr=%q", refusal, diagnostics)
+	}
+	return out + "\n" + diagnostics + "\n" + after + "\n" + refusal
 }
 
 func (f agyAdoptionFixture) stopRows(t *testing.T, ctx context.Context, db *sql.DB, ready string) string {
