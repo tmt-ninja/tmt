@@ -3422,8 +3422,11 @@ remove or keep (lead final gap review).
   Slice 5b-1 bounds metadata requests and bytes, preserves the raw
   responses, and validates the initial official PR head and eligibility
   epoch. Fake GET tests pin refusal order, complete inventory and time
-  bounds. Handoff: go-1/cli48c-wip. Next scope trusted run and catalog
-  selection. Command wiring waits for all admission gates.
+  bounds. Slice 5b-2a validates the complete named inventory, selects
+  the newest reviewed producer, and rechecks the exact workflow and catalog
+  metadata. It refuses trusted failures without falling back.
+  Handoff: go-1/cli48c-wip. Next verify the fixed-member catalog ZIP and
+  selected payload metadata. Command wiring waits for all admission gates.
 - [x] `CLI-48d`. Native offline `__native-install` arguments and dispatch.
   The merged entry handles archive/manifest/prefix/channel/product and
   pin/unpin over the verified offline adapters. Trial refuses before opening
