@@ -1869,7 +1869,7 @@ func TestEmbeddedCodexDigestPreservesCallerSnapshotRefusals(t *testing.T) {
 				}
 			}
 			prove := func(ctx context.Context) error {
-				return app.withCodexDigestLaunch(ctx, home.Root{}, "session", scope, runner,
+				return app.withEmbeddedCodexDigestLaunch(ctx, home.Root{}, "session", scope, runner,
 					func(_ core.HookCaptureLaunch, evidence codexHookEvidence) error {
 						if !tc.success || applied != nil || processProbes != 8 || store.rememberedReads != 1 {
 							t.Fatal("unexpected Digest apply")
@@ -2139,7 +2139,21 @@ func TestSharedCodexDigestRefusalOrdering(t *testing.T) {
 		ownerState, foregroundState                  string
 		serverState, serverStart, finalServerState   string
 		rewriteLeaseAt, processErrAt, expireAt       int
+		hostRoute                                    string
+		missingLocator, staleLocator                 bool
+		hostProbes                                   int
 	}{
+		{name: "routing observation error stops before caller proof", hostRoute: "error", hostProbes: 1,
+			want: hookDigestRefusal("launch:host")},
+		{name: "observed shared host reaches its exact lease", hostRoute: "shared", hostProbes: 2, readErr: busy,
+			want: hookDigestRefusal("launch:caller:storage_busy"), reads: 1},
+		{name: "observed shared host without locator stays quiet", hostRoute: "shared", hostProbes: 2, missingLocator: true},
+		{name: "observed shared host with stale generation stays quiet", hostRoute: "shared", hostProbes: 2, staleLocator: true},
+		{name: "observed shared PID different from ready lease stays quiet", hostRoute: "shared-reused", hostProbes: 2},
+		{name: "observed independent host ignores ambient locator", hostRoute: "independent", hostProbes: 2, probeErr: failure,
+			probes: 1, want: hookDigestRefusal("launch:caller_probe")},
+		{name: "unsupported host ignores ambient locator", hostRoute: "unsupported", hostProbes: 1, probeErr: failure,
+			probes: 1, want: hookDigestRefusal("launch:caller_probe")},
 		{name: "busy snapshot", readErr: busy, want: hookDigestRefusal("launch:caller:storage_busy"), reads: 1},
 		{name: "generic snapshot error", readErr: failure, want: hookDigestRefusal("launch:caller:storage"), reads: 1},
 		{name: "deadline wins over busy snapshot", readErr: busy, expired: true, want: hookDigestRefusal("launch:deadline"), reads: 1},
@@ -2241,16 +2255,34 @@ func TestSharedCodexDigestRefusalOrdering(t *testing.T) {
 			}
 			lookup := func(key string) (string, bool) {
 				switch key {
-				case "TMT_CODEX_CHANNEL_BINDING":
-					return bindingID, true
-				case "TMT_CODEX_CHANNEL_GENERATION":
+				case "TMT_CODEX_CHANNEL_BINDING", "TMT_CODEX_CHANNEL_GENERATION":
+					if tc.hostRoute == "independent" || tc.hostRoute == "unsupported" || tc.hostRoute == "error" {
+						t.Fatalf("host route %s consulted the shared locator", tc.hostRoute)
+					}
+					if tc.missingLocator {
+						return "", false
+					}
+					if key == "TMT_CODEX_CHANNEL_BINDING" {
+						return bindingID, true
+					}
+					if tc.staleLocator {
+						return "40000000-0000-4000-8000-000000000099", true
+					}
 					return generation, true
+				case "TMUX":
+					if tc.hostRoute == "independent" || tc.hostRoute == "unsupported" {
+						return socket + ",42,0", true
+					}
+					t.Fatal("shared or failed host proof reached embedded routing")
+					return "", false
+				case "TMUX_PANE":
+					return binding.PaneID, true
 				default:
 					t.Fatalf("unexpected caller lookup %q", key)
 					return "", false
 				}
 			}
-			probes, processes := 0, 0
+			probes, processes, hostProbes := 0, 0, 0
 			app := application{store: store, caller: callerSelector{lookup: lookup,
 				probe: func(_ context.Context, pane ports.PaneRef) (core.EndpointProbe, error) {
 					probes++
@@ -2293,6 +2325,35 @@ func TestSharedCodexDigestRefusalOrdering(t *testing.T) {
 				{args: observe("45"), state: tc.foregroundState},
 			}
 			runner := digestWorkerRun(func(_ context.Context, spec ports.ProcessSpec) (ports.Bounded, error) {
+				if hostProbes < tc.hostProbes {
+					hostProbes++
+					if store.reads != 0 || probes != 0 {
+						t.Fatal("caller proof began before host attribution completed")
+					}
+					pid := "47"
+					if tc.hostRoute == "shared-reused" {
+						pid = "48"
+					}
+					if hostProbes == 1 {
+						if !slices.Equal(spec.Args, []string{"-A", "-o", "pid=,ppid=,comm="}) {
+							t.Fatalf("unexpected host attribution probe %v", spec.Args)
+						}
+						if tc.hostRoute == "error" {
+							return ports.Bounded{}, failure
+						}
+						if tc.hostRoute == "unsupported" {
+							return ports.Bounded{Stdout: fmt.Appendf(nil, "%d 1 tmt-go\n", os.Getpid())}, nil
+						}
+						return ports.Bounded{Stdout: fmt.Appendf(nil, "%d %s tmt-go\n%s 1 /fixture/codex\n", os.Getpid(), pid, pid)}, nil
+					}
+					if !slices.Equal(spec.Args, []string{"-o", "args=", "-p", pid}) {
+						t.Fatalf("unexpected host attribution argv probe %v", spec.Args)
+					}
+					if tc.hostRoute == "independent" {
+						return ports.Bounded{Stdout: []byte("/fixture/codex exec\n")}, nil
+					}
+					return ports.Bounded{Stdout: []byte("/fixture/codex app-server\n")}, nil
+				}
 				processes++
 				if processes > tc.processes || !slices.Equal(spec.Args, steps[processes-1].args) {
 					t.Fatalf("unexpected process probe %d: %v", processes, spec.Args)
@@ -2332,13 +2393,16 @@ func TestSharedCodexDigestRefusalOrdering(t *testing.T) {
 					func(ports.Store, codexHookEvidence) error {
 						return apply(core.HookCaptureLaunch{}, codexHookEvidence{})
 					})
-			} else {
+			} else if tc.hostRoute != "" {
 				err = app.withCodexDigestLaunch(ctx, root, session, nil, runner, apply)
+			} else {
+				host := runtime.CodexDigestHostEvidence{Kind: runtime.CodexDigestHostShared, PID: 47}
+				err = app.withCodexDigestHostLaunch(ctx, root, session, nil, runner, host, apply)
 			}
 			if !errors.Is(err, tc.want) || store.reads != tc.reads || store.rememberedReads != 0 ||
-				probes != tc.probes || processes != tc.processes {
-				t.Fatalf("proof = %v after %d reads, %d host and %d process probes, want %v after %d, %d and %d",
-					err, store.reads, probes, processes, tc.want, tc.reads, tc.probes, tc.processes)
+				probes != tc.probes || processes != tc.processes || hostProbes != tc.hostProbes {
+				t.Fatalf("proof = %v after %d attribution probes, %d reads, %d pane and %d process probes, want %v after %d, %d, %d and %d",
+					err, hostProbes, store.reads, probes, processes, tc.want, tc.hostProbes, tc.reads, tc.probes, tc.processes)
 			}
 		})
 	}

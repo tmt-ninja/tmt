@@ -51,6 +51,11 @@ func (l CodexHookLease) IdentityID() core.IdentityID {
 	return core.IdentityID(l.record.Attribution.IdentityID)
 }
 
+// MatchesReadyServerPID ties host attribution to the exact lease candidate.
+func (l CodexHookLease) MatchesReadyServerPID(pid int) bool {
+	return pid > 0 && l.record.Ready != nil && l.record.Ready.Server.PID == uint64(pid)
+}
+
 func (l CodexHookLease) MatchesBinding(identity core.Identity, binding core.Binding) bool {
 	return string(binding.ID) == l.record.BindingID && identity.ID == binding.IdentityID &&
 		l.record.Attribution != nil && *l.record.Attribution == *codexAttributionFor(identity, binding)

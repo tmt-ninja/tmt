@@ -16,16 +16,20 @@ import (
 func (app application) withSharedCodexHook(ctx context.Context, root home.Root, scope channel.CodexHookScope,
 	session string, wait, drainBeforeSnapshot bool, runner ports.Process, apply func(ports.Store, codexHookEvidence) error,
 ) error {
-	return app.withSharedCodexHookProof(ctx, root, scope, session, wait, drainBeforeSnapshot, runner, false, apply)
+	return app.withSharedCodexHookProof(ctx, root, scope, session, wait, drainBeforeSnapshot, runner, 0, apply)
 }
 
 func (app application) withSharedCodexHookProof(ctx context.Context, root home.Root, scope channel.CodexHookScope,
 	session string, wait, drainBeforeSnapshot bool, runner ports.Process,
-	fullDigest bool, apply func(ports.Store, codexHookEvidence) error,
+	digestHostPID int, apply func(ports.Store, codexHookEvidence) error,
 ) error {
 	lease, err := channel.FindCodexHookLease(ctx, root, scope, session, wait)
 	if err != nil || lease == nil || app.caller.probe == nil {
 		return err
+	}
+	fullDigest := digestHostPID != 0
+	if fullDigest && !lease.MatchesReadyServerPID(digestHostPID) {
+		return nil
 	}
 	store, closeStore, err := app.openCodexHookStore(ctx, root)
 	if err != nil || store == nil {
