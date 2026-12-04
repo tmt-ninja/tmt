@@ -2732,9 +2732,11 @@ remove or keep (lead final gap review).
   identity.meta.apply, identity.rename. Fixed by it: the digest answers
   (policy view, stats, dueNow, checklist read and history, items, claim) and
   identity.meta.apply and identity.rename now keep native json! order.
-  - [ ] Open: batch 2, the live-host operations (terminal.*, shell.run,
-    identity.stop) and skills.install/remove; and valid inputs that find
-    seeded records. A kept reply is `TestAPIKeptRepliesMatchNativeBytes`; a
+  Batch 2 is paired: the live-host operations (terminal.*, shell.run,
+    identity.stop) and skills.install/remove (three TS cases in the
+    typescript-parity allowlist), and valid inputs that find seeded
+    records. Only a seeded form is left; it needs CLI-29's activity hooks
+    (go-1). A kept reply is `TestAPIKeptRepliesMatchNativeBytes`; a
     retained room is `TestAPIRetainedRoomAnswersMatchNativeBytes` (rename,
     retire at a stale and the current revision, roster by the retired name
     and id, write and retire again); a form needs the Claude activity hooks
