@@ -98,6 +98,10 @@ jobs:
           cache-dependency-path: go/go.sum
       - name: tmux
         run: sudo apt-get install -y tmux >/dev/null
+      # Fixture builds of cmd/tmt-go run without -race under this job's env;
+      # -race test compiles never fill that cache, so warm it once here.
+      - name: warm fixture build cache
+        run: go build ./... && go build -tags nativecompat ./...
       - name: race
         run: |
           start=$(date +%s)

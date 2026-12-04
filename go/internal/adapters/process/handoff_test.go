@@ -46,9 +46,10 @@ func TestWriteHandoffDistinguishesBlockedPartialAndExpired(t *testing.T) {
 	if n, err := WriteHandoff(expired, write, []byte("nothing")); n != 0 || !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("expired handoff = %d, %v", n, err)
 	}
+	// Allocate before the deadline starts: it bounds only the handoff.
+	payload := bytes.Repeat([]byte("x"), 4*1024*1024)
 	ctx, stop := context.WithTimeout(t.Context(), 80*time.Millisecond)
 	defer stop()
-	payload := bytes.Repeat([]byte("x"), 4*1024*1024)
 	n, err := WriteHandoff(ctx, write, payload)
 	if n <= 0 || n >= len(payload) || !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("blocked handoff = %d, %v", n, err)
