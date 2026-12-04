@@ -429,6 +429,7 @@ jobs:
                   ("test/e2e/workspace-snapshot.e2e.test.ts", "captures a manual layout edit only after the configured interval, with zero retaining event-only mode"),
                   ("test/e2e/workspace-snapshot.e2e.test.ts", "does not trust inherited pane coordinates from a process outside its native ancestry"),
                   ("test/e2e/workspace-snapshot.e2e.test.ts", "refuses startup after its created shell is replaced and preserves that live process"),
+                  ("test/e2e/pane-screen.e2e.test.ts", "reads a bound pane with its colors, and names a missing identity or pane"),
               ],
           }
           project = "/workspace/typescript"

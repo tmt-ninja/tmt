@@ -2713,9 +2713,12 @@ remove or keep (lead final gap review).
   identity.meta.apply, identity.rename. Fixed by it: the digest answers
   (policy view, stats, dueNow, checklist read and history, items, claim) and
   identity.meta.apply and identity.rename now keep native json! order.
-  - [ ] Open: batch 2, the live-host operations (terminal.*, pane.screen,
-    shell.run, identity.stop) and skills.install/remove; and valid inputs
-    that find seeded records (a form, a kept reply, a retained room).
+  - [ ] Open: batch 2, the live-host operations (terminal.*, shell.run,
+    identity.stop) and skills.install/remove; and valid inputs that find
+    seeded records (a form, a kept reply, a retained room). pane.screen on a
+    live host runs as the unchanged `test/e2e/pane-screen.e2e.test.ts` case
+    in the typescript-parity allowlist (go-3, 12-05, lead mandate for that
+    go.yml line).
   `identity.remove` follows native verified_stop remove_by_id: the active
   marker clears through the binding's own host (tmux and built-in members in
   the shared writer, an external driver right after the retire), then
