@@ -15,7 +15,7 @@ import (
 // reads (CLI-33): a job's add, list, show, pause, resume, reassign, edit
 // and removal, each previewed and consented as native does, in JSON and
 // human form, on the config-write harness (private worlds, no tmux
-// server). Job UUIDs are numbered by first use; instants, digests and
+// server). Job UUIDs in id and jobId fields are numbered by first use; instants, digests and
 // identity ids are masked as in TestOrchConfigWriteMatchesNative.
 func TestOrchJobsAndReadsMatchNative(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 120*time.Second)
