@@ -422,6 +422,7 @@ func (app application) runProvider(ctx context.Context, root home.Root, inv invo
 	case herdr != nil:
 		entry, failure = bindings.bindExternalCaller(ctx, root, herdr, plan.binding)
 	case member == nil:
+		plan.binding.reconcileTemporaryName = !autoNamed
 		entry, failure = bindings.bind(ctx, claim.pane, claim, plan.binding)
 	default:
 		entry, failure = bindings.bindPTY(ctx, root, *member, plan.binding)

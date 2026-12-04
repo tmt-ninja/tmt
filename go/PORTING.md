@@ -2351,10 +2351,15 @@ remove or keep (lead final gap review).
   pins the three writes surviving destination refusal, unknown and
   drift refusals, and one fresh launch. The `run_detached` PTY re-entry
   fixture requires detach before reservation.
+- [x] `CLI-29b2` follow-up: explicitly named fresh `run` of a temporary
+  identity in tmux uses the shared reconciliation and promotion before
+  pane reservation. `TestNamedRunReconcilesTemporaryNameMatchesNative`
+  covers three refusal rows, a lost-name replacement launching once,
+  and an unbound saved replacement after an occupied-pane refusal.
 - [ ] `CLI-29b2` follow-up: explicitly named fresh `run` of a temporary
-  identity. Native `bind_with_origin` still reconciles before any
-  retirement or promotion. The saved-identity slice leaves that
-  lifetime transition open. Generated names skip pre-bind reconciliation.
+  identity in the built-in PTY uses the separate `bindPTY` path and
+  still needs the temporary lifetime transitions. Generated names skip
+  temporary-name reconciliation.
 - [x] `CLI-29b2` follow-up: ordinary tmux `add` of an existing saved name
   (`binding_command.rs::operation` → `bind_identity_with_creation`).
   Reuse the frozen name and binding verification after target and legacy

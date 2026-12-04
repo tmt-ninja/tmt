@@ -232,6 +232,10 @@ func TestNamedRunReconcilesPriorBindingMatchesNative(t *testing.T) {
 	checkPriorBindingCases(t, "run")
 }
 
+func TestNamedRunReconcilesTemporaryNameMatchesNative(t *testing.T) {
+	checkPriorBindingCases(t, "run temporary")
+}
+
 func TestOrdinaryAddReconcilesPriorBindingMatchesNative(t *testing.T) {
 	checkPriorBindingCases(t, "add")
 }
@@ -359,6 +363,9 @@ printf '%s %s %s\n' "$verb" "$previous" "$last" >> "$TMT_GO_RESUME_ARGV"
 			if action == "add temporary" || action == "name temporary" || action == "marked temporary" {
 				scenarios = []string{"active", "marker mismatch", "lost replacement", "unknown", "promote", "lost saved replacement", "lost saved refused"}
 			}
+			if action == "run temporary" {
+				scenarios = []string{"active", "marker mismatch", "lost replacement", "unknown", "lost saved refused"}
+			}
 			if action == "name" {
 				scenarios = append(scenarios, "auto collision", "auto unverified")
 			}
@@ -408,7 +415,7 @@ func checkPriorBindingCase(t *testing.T, ctx context.Context, executable, bin, a
 
 	const session = "ed3e0815-19b0-468f-897d-c4217150d2df"
 	worker := core.Identity{ID: "11111111-1111-4111-8111-111111111111", Name: "Worker", CanonicalName: "worker", Lifetime: core.LifetimeSaved}
-	temporary := action == "add temporary" || action == "name temporary" || action == "marked temporary"
+	temporary := strings.HasSuffix(action, " temporary")
 	if temporary {
 		worker.Lifetime = core.LifetimeTemporary
 	}
@@ -466,6 +473,14 @@ PATH="$4"; export PATH
 IFS= read -r gate || exit
 case "$6" in
   run) "$1" run -- Worker codex fixture-fresh > "$3" 2>&1 ;;
+  'run temporary')
+    [ "${TMUX%%,*}" = "$7" ] && [ -n "$TMUX_PANE" ] || exit 97
+    if [ "$8" = 'lost saved refused' ]; then
+      "$1" run --save -- Worker codex fixture-fresh > "$3" 2> "$3.stderr"
+    else
+      "$1" run -- Worker codex fixture-fresh > "$3" 2> "$3.stderr"
+    fi
+    ;;
   add)
     [ "${TMUX%%,*}" = "$7" ] && [ -n "$TMUX_PANE" ] || exit 97
     "$1" add -- "$TMUX_PANE" Worker > "$3" 2>&1
@@ -603,7 +618,12 @@ IFS= read -r keep
 			}
 		}()
 		result, err := os.ReadFile(statusPath + ".output")
-		if err != nil || !os.IsNotExist(argvErr) {
+		didRun := action == "run temporary" && scenario == "lost replacement"
+		argvOK := os.IsNotExist(argvErr)
+		if didRun {
+			argvOK = argvErr == nil && string(argv) == "fresh fixture-fresh\n"
+		}
+		if err != nil || !argvOK {
 			t.Fatalf("%s result=%q (%v), provider argv=%q (%v)", action, result, err, argv, argvErr)
 		}
 		probe, err := host.ProbeBinding(ctx, destination)
@@ -621,7 +641,14 @@ IFS= read -r keep
 				t.Fatalf("%s changed the prior marker: %+v", action, marker)
 			}
 		}
-		checkTemporaryNameRows(t, read, worker.ID, other.ID, old, session, scenario, status, result, *probe.Panes[0].Marker)
+		human := action == "run temporary"
+		if human {
+			result, err = os.ReadFile(statusPath + ".output.stderr")
+			if err != nil {
+				t.Fatal(err)
+			}
+		}
+		checkTemporaryNameRows(t, read, worker.ID, other.ID, old, session, scenario, status, result, *probe.Panes[0].Marker, human)
 		return
 	}
 	if mutate {
@@ -690,18 +717,9 @@ IFS= read -r keep
 }
 
 func checkTemporaryNameRows(t *testing.T, read func(string, ...any) string, oldID, occupant core.IdentityID,
-	oldBinding core.BindingID, session, scenario, status string, raw []byte, marker core.BindingMarker,
+	oldBinding core.BindingID, session, scenario, status string, raw []byte, marker core.BindingMarker, human bool,
 ) {
 	t.Helper()
-	var report struct {
-		ID    core.IdentityID `json:"id"`
-		Error struct {
-			Code string `json:"code"`
-		} `json:"error"`
-	}
-	if err := json.Unmarshal(raw, &report); err != nil {
-		t.Fatalf("temporary name: status=%s output=%q: %v", status, raw, err)
-	}
 	if read("SELECT count(*) FROM binding_reservations") != "0" ||
 		read("SELECT content FROM role_profiles WHERE identity_id=?", oldID) != "private role" {
 		t.Fatal("temporary name leaked a reservation or removed the original role")
@@ -724,14 +742,17 @@ func checkTemporaryNameRows(t *testing.T, read func(string, ...any) string, oldI
 				status, raw, active, marker, oldLifetime, binding, preference)
 		}
 		if scenario == "lost saved refused" {
-			if status != "5" || report.Error.Code != "PANE_ALREADY_BOUND" || marker.IdentityID != occupant ||
+			checkTemporaryNameOutcome(t, status, raw, human, "5", "PANE_ALREADY_BOUND", "")
+			if marker.IdentityID != occupant ||
 				read("SELECT id FROM bindings WHERE identity_id=?", occupant) != string(marker.BindingID) ||
 				read("SELECT count(*) FROM bindings WHERE identity_id=?", active) != "0" {
 				t.Fatalf("saved replacement after refusal: status=%s output=%s active=%s mark=%+v", status, raw, active, marker)
 			}
-		} else if status != "0" || report.Error.Code != "" || report.ID != active || marker.IdentityID != active ||
-			read("SELECT id FROM bindings WHERE identity_id=?", active) != string(marker.BindingID) {
-			t.Fatalf("replacement bind: status=%s output=%s active=%s mark=%+v", status, raw, active, marker)
+		} else {
+			checkTemporaryNameOutcome(t, status, raw, human, "0", "", active)
+			if marker.IdentityID != active || read("SELECT id FROM bindings WHERE identity_id=?", active) != string(marker.BindingID) {
+				t.Fatalf("replacement bind: status=%s output=%s active=%s mark=%+v", status, raw, active, marker)
+			}
 		}
 		return
 	}
@@ -744,11 +765,38 @@ func checkTemporaryNameRows(t *testing.T, read func(string, ...any) string, oldI
 	case "promote":
 		wantLifetime = "saved"
 	}
-	if status != wantStatus || report.Error.Code != wantCode || active != oldID || oldLifetime != wantLifetime ||
+	checkTemporaryNameOutcome(t, status, raw, human, wantStatus, wantCode, "")
+	if active != oldID || oldLifetime != wantLifetime ||
 		binding != wantBinding || preference != session || marker.IdentityID != occupant ||
 		read("SELECT id FROM bindings WHERE identity_id=?", occupant) != string(marker.BindingID) {
 		t.Fatalf("temporary %s: status=%s output=%s active=%s lifetime=%s old binding=%s session=%q mark=%+v",
 			scenario, status, raw, active, oldLifetime, binding, preference, marker)
+	}
+}
+
+func checkTemporaryNameOutcome(t *testing.T, status string, raw []byte, human bool, wantStatus, wantCode string, wantID core.IdentityID) {
+	t.Helper()
+	if status != wantStatus {
+		t.Fatalf("temporary name: status=%s output=%q, want status %s", status, raw, wantStatus)
+	}
+	if human {
+		messages := map[string]string{
+			"PANE_ALREADY_BOUND":    "Pane is already bound to another name.",
+			"RECONCILIATION_FAILED": "Could not verify the identity binding. No successful binding change is claimed.",
+		}
+		if wantCode != "" && !strings.Contains(string(raw), messages[wantCode]) {
+			t.Fatalf("temporary run stderr=%q, want %q", raw, messages[wantCode])
+		}
+		return
+	}
+	var report struct {
+		ID    core.IdentityID `json:"id"`
+		Error struct {
+			Code string `json:"code"`
+		} `json:"error"`
+	}
+	if err := json.Unmarshal(raw, &report); err != nil || report.Error.Code != wantCode || wantID != "" && report.ID != wantID {
+		t.Fatalf("temporary name output=%q (%v), want code=%q id=%q", raw, err, wantCode, wantID)
 	}
 }
 
