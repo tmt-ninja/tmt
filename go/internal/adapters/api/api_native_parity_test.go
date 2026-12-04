@@ -1068,6 +1068,67 @@ func TestAPIConsumptionRollupMatchesNativeBytes(t *testing.T) {
 	}
 }
 
+// TestAPIRetainedRoomAnswersMatchNativeBytes is the batch-1 valid inputs
+// that find a retained room: a conditional rename, retirement at a stale
+// and the current revision, then the roster by the retired name and id, a
+// write and a second retirement of the retired room. Each answer's status
+// and bytes are compared; masked: created ids and *Ms clock values.
+func TestAPIRetainedRoomAnswersMatchNativeBytes(t *testing.T) {
+	clock := regexp.MustCompile(`"([a-zA-Z]+(Ms|At))":\d+`)
+	answers := map[string][]string{}
+	forEachAPIRuntime(t, func(t *testing.T, w *apiWorld) {
+		alice := w.identity("Alice")
+		created := w.jsonCLI("room", "create", "Squad")
+		w.jsonCLI("room", "join", "Squad", "--identity", alice)
+		room, _ := created["room"].(map[string]any)
+		id, _ := room["id"].(string)
+		if id == "" {
+			t.Fatalf("room create = %v", created)
+		}
+		revision := func(body []byte) float64 {
+			var value map[string]any
+			_ = json.Unmarshal(body, &value)
+			if room, ok := value["room"].(map[string]any); ok {
+				value = room
+			}
+			current, _ := value["revision"].(float64)
+			return current
+		}
+		var got []string
+		call := func(label, operation string, input any, identity ...string) apiResult {
+			res := w.api(operation, input, identity...)
+			text := strings.NewReplacer(id, "<room>", alice, "<alice>").Replace(string(res.stdout))
+			got = append(got, fmt.Sprintf("%s -> %d %s", label, res.status, clock.ReplaceAllString(text, `"$1":0`)))
+			return res
+		}
+		roster := call("roster", "rooms.roster", map[string]any{"room": "Squad"})
+		current := revision(roster.stdout)
+		renamed := call("write rename", "rooms.write", map[string]any{"roomId": id,
+			"room": map[string]any{"expectedRevision": current, "name": "Crew", "memberIds": []string{alice}}}, "Alice")
+		if next := revision(renamed.stdout); next > 0 {
+			current = next
+		}
+		call("retire stale", "rooms.retire", map[string]any{"roomId": id, "expectedRevision": current + 5}, "Alice")
+		call("retire", "rooms.retire", map[string]any{"roomId": id, "expectedRevision": current}, "Alice")
+		call("roster by name", "rooms.roster", map[string]any{"room": "Crew"})
+		call("roster by id", "rooms.roster", map[string]any{"room": id})
+		call("write retired", "rooms.write", map[string]any{"roomId": id,
+			"room": map[string]any{"expectedRevision": current + 1, "name": "Again", "memberIds": []string{alice}}}, "Alice")
+		call("retire again", "rooms.retire", map[string]any{"roomId": id, "expectedRevision": current + 1}, "Alice")
+		answers[w.rt.name] = got
+	})
+	for _, line := range answers["go"] {
+		t.Logf("go: %s", line)
+	}
+	if native, ok := answers["native"]; ok {
+		for i, goAnswer := range answers["go"] {
+			if goAnswer != native[i] {
+				t.Errorf("retained room answer differs\n    go: %s\nnative: %s", goAnswer, native[i])
+			}
+		}
+	}
+}
+
 func TestAPIWakeTurnsMatchNativeBytes(t *testing.T) {
 	answers := map[string]string{}
 	forEachAPIRuntime(t, func(t *testing.T, w *apiWorld) {

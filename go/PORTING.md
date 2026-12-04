@@ -2724,7 +2724,11 @@ remove or keep (lead final gap review).
   identity.meta.apply and identity.rename now keep native json! order.
   - [ ] Open: batch 2, the live-host operations (terminal.*, shell.run,
     identity.stop) and skills.install/remove; and valid inputs that find
-    seeded records (a form, a kept reply, a retained room). pane.screen on a
+    seeded records. A kept reply is `TestAPIKeptRepliesMatchNativeBytes`; a
+    retained room is `TestAPIRetainedRoomAnswersMatchNativeBytes` (rename,
+    retire at a stale and the current revision, roster by the retired name
+    and id, write and retire again); a form needs the Claude activity hooks
+    (CLI-29, go-1). pane.screen on a
     live host runs as the unchanged `test/e2e/pane-screen.e2e.test.ts` case
     in the typescript-parity allowlist (go-3, 12-05, lead mandate for that
     go.yml line). Slice 2 (`TestAPIMemberTerminalsMatchNativeBytes`, a live
