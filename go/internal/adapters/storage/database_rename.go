@@ -44,7 +44,7 @@ func refuseDatabaseRename(reason string) DatabaseRename {
 // observe the names but leaves the one-time migration to native tmt.
 func RenameDatabase(ctx context.Context, root home.Root) (DatabaseRename, error) {
 	const current = "tmt.db"
-	if !filepath.IsAbs(root.Dir) || root.Database != filepath.Join(root.Dir, current) || home.DatabaseName != current {
+	if !filepath.IsAbs(root.Dir) || !home.IsDatabaseOf(root.Dir, root.Database) || home.DatabaseName != current {
 		return DatabaseRename{}, errors.New("invalid native database path")
 	}
 	if err := ctx.Err(); err != nil {

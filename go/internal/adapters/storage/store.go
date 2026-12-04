@@ -46,7 +46,7 @@ func (e *BusyError) Unwrap() error   { return e.cause }
 func (e *BusyError) Retryable() bool { return true }
 
 func Open(ctx context.Context, root home.Root) (*Storage, error) {
-	if !filepath.IsAbs(root.Dir) || filepath.Clean(root.Database) != filepath.Join(root.Dir, home.DatabaseName) {
+	if !filepath.IsAbs(root.Dir) || !home.IsDatabaseOf(root.Dir, root.Database) {
 		return nil, errors.New("invalid tmt-go database path")
 	}
 	if root.TrialNative {

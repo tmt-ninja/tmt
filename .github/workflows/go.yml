@@ -368,6 +368,7 @@ jobs:
                   ("test/native/installation.test.ts", "rejects unknown providers and --dir conflicts before filesystem effects"),
                   ("test/native/extension-command.test.ts", "keeps hidden suggestions out of human and JSON errors while preserving public suggestions"),
                   ("test/native/skill-refresh.test.ts", "keeps a never-installed home unchanged and hides internal grammar"),
+                  ("test/native/database-rename.test.ts", "keeps a former-name store working, renames it only when nothing holds it, and leaves a link"),
               ],
               "e2e": [
                   ("test/e2e/binding-reconciliation.e2e.test.ts", "shows a reserved identity offline during publication and active after activation"),

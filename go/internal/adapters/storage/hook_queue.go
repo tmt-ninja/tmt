@@ -78,11 +78,11 @@ func OpenHookQueue(ctx context.Context, root home.Root, wait time.Duration) (*Ho
 			return nil, errors.Join(err, db.Close())
 		}
 	}
-	return &HookQueue{db: db, path: path, mainPath: filepath.Join(filepath.Dir(path), home.DatabaseName), trial: trial}, nil
+	return &HookQueue{db: db, path: path, mainPath: home.DatabaseIn(filepath.Dir(path)), trial: trial}, nil
 }
 
 func existingHookQueuePath(root home.Root) (string, error) {
-	if !filepath.IsAbs(root.Dir) || filepath.Clean(root.Database) != filepath.Join(root.Dir, home.DatabaseName) {
+	if !filepath.IsAbs(root.Dir) || !home.IsDatabaseOf(root.Dir, root.Database) {
 		return "", errors.New("invalid tmt-go database path")
 	}
 	path, err := hookQueuePath(root.Database)
