@@ -3476,7 +3476,16 @@ remove or keep (lead final gap review).
 - [ ] `CLI-48f`. Managed Pi and Herdr refresh. Port skill_refresh_command's
   existing-owned-only Pi bridge and Herdr managed back-key refreshes into
   the worker report. Use the existing explicit installation owners and fake
-  homes; coordinate Pi ownership with go-2.
+  homes. The lead granted `adapters/install/pi_extension.go` for this
+  worker slice. Herdr's read-only classifier shares the explicit install
+  block parser and native precedence for an exact block, stale block,
+  edited markers and a user binding outside the block. Managed config
+  discovery preserves the original path for a dotfiles symlink and
+  quietly skips missing and malformed blocks. Go retains its existing
+  regular non-executable file check, so a configuration native would
+  read can instead produce a read error. Private tests cover precedence
+  and preserve the namespace and bytes. Next: connect the existing-owned
+  Pi and Herdr refresh publishers in native order after the Core refresh.
 - [ ] `CLI-48g`. Retired tmux-team skill conversion during managed refresh.
   Reuse the explicit install's verified former-name retirement; native
   `skill_installation/refresh.rs` calls `retired::replace` and preserves
