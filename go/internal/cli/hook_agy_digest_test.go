@@ -120,6 +120,7 @@ type agyDigestSnapshotFixture struct {
 	queries      []string
 	closeErr     error
 	writes       int
+	continueErr  error
 	continuation *ports.AgySessionContinuation
 }
 
@@ -138,7 +139,7 @@ func (f *agyDigestSnapshotFixture) Write(_ context.Context, fn func(ports.StoreT
 
 func (f *agyDigestSnapshotFixture) ContinueAgySession(input ports.AgySessionContinuation) (bool, error) {
 	f.continuation = &input
-	return false, nil
+	return false, f.continueErr
 }
 
 func (f *agyDigestSnapshotFixture) Bindings() ports.BindingRepo { return f }
@@ -528,8 +529,14 @@ func TestAgyDigestAdmissionUsesOneExactReadBeforeProcessProof(t *testing.T) {
 		{name: "awaiting owner unknown", awaiting: true, wantQueries: []string{"endpoint", "resume"}, processQueries: 3},
 		{name: "awaiting owner suspended", awaiting: true, wantQueries: []string{"endpoint", "resume"}, processQueries: 3,
 			ownerOutput: start + " T\n"},
-		{name: "awaiting owner exact", awaiting: true, wantQueries: []string{"endpoint", "resume"}, processQueries: 3,
-			ownerOutput: start + " S\n", wantContinuation: true},
+		{name: "awaiting continuation declined during claimed recheck", awaiting: true, runtimeFence: &main,
+			wantQueries: []string{"endpoint", "resume"}, processQueries: 3,
+			ownerOutput: start + " S\n", wantContinuation: true, wantRefusal: "launch:binding"},
+		{name: "awaiting continuation write error keeps its diagnostic", awaiting: true,
+			mutate: func(f *agyDigestSnapshotFixture, _ *core.HookCaptureLaunch) {
+				f.continueErr = errors.New("private continuation write failed")
+			}, wantQueries: []string{"endpoint", "resume"}, processQueries: 3,
+			ownerOutput: start + " S\n", wantContinuation: true, wantRefusal: "launch:continuation:write:error"},
 		{name: "unbound marked pane after exact caller proof", mutate: unbound,
 			wantQueries: []string{"endpoint"}, processQueries: 2, wantRefusal: "launch:caller"},
 		{name: "unbound unmarked pane during claimed recheck", mutate: unbound, wrongEndpoint: true, runtimeFence: &main,
@@ -718,6 +725,7 @@ func TestAgyDigestAdmissionUsesOneExactReadBeforeProcessProof(t *testing.T) {
 			if tc.discoverLaunch {
 				supplied = nil
 			}
+			bindingBefore := current
 			got, err := proveAgyDigestLaunch(ctx, f, f.endpoint, endpointProbe, session, supplied, tc.runtimeFence, !tc.captureOnly, runner)
 			var wantErr error = f.closeErr
 			if tc.captureOnly && tc.ancestryError != nil {
@@ -743,8 +751,11 @@ func TestAgyDigestAdmissionUsesOneExactReadBeforeProcessProof(t *testing.T) {
 			if tc.wantContinuation {
 				input := f.continuation
 				if f.writes != 1 || input == nil || input.Owner != owner || input.Runtime != main || input.Session != session ||
-					!reflect.DeepEqual(input.Target.Binding, current) {
+					!reflect.DeepEqual(input.Target.Binding, bindingBefore) {
 					t.Fatalf("continuation writes=%d, input=%+v", f.writes, input)
+				}
+				if !reflect.DeepEqual(f.binding, &bindingBefore) {
+					t.Fatalf("refused continuation changed the binding: %+v", f.binding)
 				}
 			} else if f.writes != 0 || f.continuation != nil {
 				t.Fatalf("non-continuation wrote %d times: %+v", f.writes, f.continuation)

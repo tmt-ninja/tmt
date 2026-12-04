@@ -3939,7 +3939,11 @@ remove or keep (lead final gap review).
   succeeds (`provider_hook_command.rs:1178-1208`). The fixture pins
   binding precedence over session and remembered selection, with no
   launcher observation. Supplied/claimed, capture-only, non-running,
-  plain and endpoint-drift cases stay quiet. Handoff: go-1/next-wip,
+  plain and endpoint-drift cases stay quiet. A declined continuation
+  compare-and-set emits `launch:binding` from the original awaiting
+  snapshot (`provider_hook_command.rs:2231-2253,1227-1255`). The fixture
+  pins no reread or mutation, definitely-unsent claimed settlement, and
+  preservation of write-error diagnostics. Handoff: go-1/next-wip,
   remaining caller, process and continuation diagnostics still open.
   Focused checks only.
 - [x] `CLI-49h`. Antigravity legacy `__focus-hook` restart notice.

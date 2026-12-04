@@ -325,7 +325,7 @@ func proveAgyDigestLaunch(ctx context.Context, store ports.Store, endpoint core.
 		return nil, agyDigestContinuationFailure(ctx, "write", err)
 	}
 	if !changed {
-		return nil, nil
+		return nil, hookDigestRefusal("launch:binding")
 	}
 	return finishAgyDigestContinuation(ctx, store, endpoint, probe, launch, owner, main, session, expected, observer.Observe)
 }
