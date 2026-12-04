@@ -24,8 +24,9 @@ import (
 // observed_hook_pane for Codex callbacks inside a built-in member:
 // Host::for_verified_caller resolves the member (host::pty::caller) when
 // TMT_PTY_PANE and TMT_PTY_SOCKET are set, so the embedded Codex lifecycle
-// admits, ends, resumes and refuses a stale end on the member's binding as
-// on tmux. The provider is the private fake Codex hook fixture.
+// admits and ends on the member's binding and then, as on tmux, refuses the
+// launch's after-end resume. The provider is the private fake Codex hook
+// fixture.
 func TestCodexBuiltinHooksMatchNative(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 180*time.Second)
 	defer cancel()
@@ -47,8 +48,10 @@ func TestCodexBuiltinHooksMatchNative(t *testing.T) {
 		results[rt.name] = builtinCodexHooksOutcome(t, ctx, rt.name, rt.executable, rt.rootKey, bin)
 		t.Logf("%s: %s", rt.name, results[rt.name])
 	}
-	for _, part := range []string{"start=running/started/1", "end=unknown/ended/1", "resume=running/resumed/2",
-		"stale-end=running/resumed/2", "final=ended"} {
+	// After SessionEnd native refuses the launch's next start (Learning::defer),
+	// so the binding stays on the ended first thread.
+	for _, part := range []string{"start=running/started/1", "end=unknown/ended/1", "resume=unknown/ended/1 [" + flavor.Binary + ": lifecycle context unavailable",
+		"stale-end=unknown/ended/1 []", "final=ended"} {
 		if !strings.Contains(results["go"], part) {
 			t.Fatalf("Go Codex callbacks inside the built-in member = %s; missing %q", results["go"], part)
 		}
