@@ -283,6 +283,11 @@ func proveAgyDigestLaunch(ctx context.Context, store ports.Store, endpoint core.
 		if !allowContinuation && !remembered {
 			return nil, nil
 		}
+		if allowContinuation && !scopeMismatch && remembered && binding.Session.PlainProgram == nil &&
+			binding.Session.ProviderSessionID != nil && *binding.Session.ProviderSessionID == session &&
+			agyDigestConflictingMarker(selected.Identity, binding, probe) {
+			return nil, agyDigestMarkerRefusal(ctx, observer, binding, owner)
+		}
 		prove := agy.ProveDigestStop
 		if allowContinuation {
 			prove = agy.ProveDigestStopProcess
@@ -339,6 +344,43 @@ func proveAgyDigestLaunch(ctx context.Context, store ports.Store, endpoint core.
 		return nil, hookDigestRefusal("launch:binding")
 	}
 	return finishAgyDigestContinuation(ctx, store, endpoint, probe, launch, owner, main, session, expected, observer.Observe)
+}
+
+// agyDigestConflictingMarker requires a positively observed competing binding on the same live pane.
+func agyDigestConflictingMarker(identity core.Identity, binding core.Binding, probe core.EndpointProbe) bool {
+	if len(probe.Panes) != 1 {
+		return false
+	}
+	pane := probe.Panes[0]
+	marker := pane.Marker
+	if marker == nil || marker.IdentityID == binding.IdentityID && marker.BindingID == binding.ID ||
+		marker.ServerID != binding.Server.ID || marker.PanePID != binding.PanePID ||
+		!core.ValidUUID(string(marker.IdentityID)) || !core.ValidUUID(string(marker.BindingID)) ||
+		pane.Incarnation == nil || binding.PaneIncarnation == nil || *pane.Incarnation != *binding.PaneIncarnation ||
+		!validHookIncarnation(core.ProcessIncarnation{PID: pane.PID, StartIdentity: *pane.Incarnation}) {
+		return false
+	}
+	name, err := core.ValidateExistingName(string(marker.Name))
+	if err != nil || name.CanonicalName() != marker.CanonicalName {
+		return false
+	}
+	state, _ := core.EvaluateBinding(identity, &binding, probe)
+	return state == core.BindingMarkerMismatch
+}
+
+func agyDigestMarkerRefusal(ctx context.Context, observer runtime.Observer, binding core.Binding, owner core.ProcessIncarnation) error {
+	recorded := binding.Session.Runtime
+	if recorded == nil || !validHookIncarnation(*recorded) || !validHookIncarnation(owner) {
+		return nil
+	}
+	main, err := observer.MainInPane(ctx, os.Getpid(), int(binding.PanePID), "agy")
+	if err != nil {
+		return agyDigestCallerProcessRefusal(ctx)
+	}
+	if main.PID == int(recorded.PID) && main.Start == recorded.StartIdentity {
+		return hookDigestRefusal("launch:endpoint")
+	}
+	return nil
 }
 
 func agyDigestBindingRefusal(ctx context.Context, identity core.Identity, binding core.Binding, probe core.EndpointProbe, runner ports.Process) error {

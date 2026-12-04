@@ -469,6 +469,8 @@ func TestAgyDigestAdmissionUsesOneExactReadBeforeProcessProof(t *testing.T) {
 		wantContinuation                              bool
 		captureOnly, wrongEndpoint, changedRuntime    bool
 		missingPaneStart, discoverLaunch              bool
+		markerBinding                                 core.BindingID
+		wrongServer                                   bool
 	}{
 		{name: "exact", wantQueries: []string{"endpoint", "resume"}, wantProof: true, processQueries: 3, ownerOutput: start + " S\n"},
 		{name: "different stored session during claimed recheck", runtimeFence: &main,
@@ -519,6 +521,34 @@ func TestAgyDigestAdmissionUsesOneExactReadBeforeProcessProof(t *testing.T) {
 		{name: "non-running binding with drifted endpoint remains quiet", nonRunningState: "ended", wrongEndpoint: true,
 			wantQueries: []string{"endpoint", "resume"}},
 		{name: "wrong endpoint", wantQueries: []string{"endpoint", "resume"}, wrongEndpoint: true},
+		{name: "explicit competing marker during claimed recheck", markerBinding: otherID, runtimeFence: &main,
+			wantQueries: []string{"endpoint", "resume"}, processQueries: 2, wantRefusal: "launch:endpoint"},
+		{name: "competing marker with no caller proof stays quiet", markerBinding: otherID, noAncestry: true,
+			wantQueries: []string{"endpoint", "resume"}, processQueries: 1},
+		{name: "competing marker with different caller stays quiet", markerBinding: otherID, changedRuntime: true,
+			wantQueries: []string{"endpoint", "resume"}, processQueries: 2},
+		{name: "competing marker preserves caller probe error", markerBinding: otherID,
+			ancestryError: errors.New("private ancestry probe failed"),
+			wantQueries:   []string{"endpoint", "resume"}, processQueries: 1, wantRefusal: "launch:caller:process"},
+		{name: "malformed marker stays quiet", markerBinding: "invalid", wantQueries: []string{"endpoint", "resume"}},
+		{name: "competing marker on another server stays quiet", markerBinding: otherID, wrongServer: true,
+			wantQueries: []string{"endpoint", "resume"}},
+		{name: "competing marker without exact pane start stays quiet", markerBinding: otherID, missingPaneStart: true,
+			wantQueries: []string{"endpoint", "resume"}},
+		{name: "competing marker with different supplied coordinates stays quiet", markerBinding: otherID, mutate: differentOwner,
+			wantQueries: []string{"endpoint", "resume"}},
+		{name: "competing marker with different stored session stays quiet", markerBinding: otherID,
+			mutate: func(f *agyDigestSnapshotFixture, _ *core.HookCaptureLaunch) {
+				setStoredSession(f, new("other-session"))
+			}, wantQueries: []string{"endpoint", "resume"}},
+		{name: "competing marker with different remembered selection stays quiet", markerBinding: otherID,
+			mutate: func(f *agyDigestSnapshotFixture, _ *core.HookCaptureLaunch) {
+				f.resume.Selected = nil
+			}, wantQueries: []string{"endpoint", "resume"}},
+		{name: "competing marker during awaiting continuation stays quiet", markerBinding: otherID, awaiting: true,
+			wantQueries: []string{"endpoint", "resume"}},
+		{name: "competing marker during capture stays quiet", markerBinding: otherID, captureOnly: true,
+			wantQueries: []string{"endpoint", "resume"}},
 		{name: "running PID reused", wantQueries: []string{"endpoint", "resume"}, processQueries: 2,
 			changedRuntime: true, wantRefusal: "launch:session"},
 		{name: "different running PID during claimed recheck", wantQueries: []string{"endpoint", "resume"}, processQueries: 2,
@@ -742,6 +772,14 @@ func TestAgyDigestAdmissionUsesOneExactReadBeforeProcessProof(t *testing.T) {
 			}
 			endpointProbe := probe
 			endpointProbe.Panes = slices.Clone(probe.Panes)
+			if tc.markerBinding != "" {
+				competingMarker := marker
+				competingMarker.BindingID = tc.markerBinding
+				endpointProbe.Panes[0].Marker = &competingMarker
+			}
+			if tc.wrongServer {
+				endpointProbe.Server.ID = "different-server"
+			}
 			if tc.wrongEndpoint {
 				endpointProbe.Panes[0].Marker = nil
 			}
