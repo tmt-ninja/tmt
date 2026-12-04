@@ -298,12 +298,19 @@ func (r *extensionSkillPublication) human(w io.Writer) error {
 	if r == nil {
 		return nil
 	}
+	// Native published_lines: every line is a success, paths below HOME
+	// read from ~, and a replaced folder names its backup.
+	userHome, _ := invoke.UserHomeDir()
 	for _, item := range r.published {
+		verb := "Kept current"
 		if item.Changed {
-			if err := clistyle.WriteSuccess(w, outputTerminal(w), fmt.Sprintf("Published agent skill %s at %s", item.Name, item.Target)); err != nil {
-				return err
-			}
-		} else if _, err := fmt.Fprintf(w, "Kept current agent skill %s at %s\n", item.Name, item.Target); err != nil {
+			verb = "Published"
+		}
+		line := fmt.Sprintf("%s agent skill %s at %s", verb, item.Name, clistyle.HomePath(item.Target, userHome))
+		if item.Backup != nil {
+			line += fmt.Sprintf(" (previous folder backed up to %s)", clistyle.HomePath(*item.Backup, userHome))
+		}
+		if err := clistyle.WriteSuccess(w, outputTerminal(w), line); err != nil {
 			return err
 		}
 	}
@@ -358,10 +365,9 @@ func (app application) runExtensionRemove(ctx context.Context, inv invocation, s
 			return publish(stdout, stderr, failure, inv.json)
 		}
 	}
+	// As native, the refusal without --yes names everything the question
+	// does, including the agent skills the extension owns.
 	question := "Remove the " + name + " extension's commands (releases and data are kept)"
-	if !inv.has("yes") && !app.extensionConsentInteractive(inv, stderr) {
-		return fail("EXTENSION_CONSENT_REQUIRED", question+" requires explicit --yes; no changes were made.")
-	}
 	if flavor.NativeCompatible {
 		prefix = inv.options["prefix"]
 		if !inv.has("prefix") {
