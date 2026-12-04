@@ -11,6 +11,12 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 )
 
+// ObserveLaunchActivity is native observe_bound_lifecycle_event_with for a
+// launch-owned Claude start. Unless the binding already runs this launch's
+// exact process, native Learning::defer only stages the start on the launch
+// row (session_learning.rs:637-755). Otherwise ClaudeObservation::propose
+// decides, and a start it refuses records admission_refused. Anything that
+// returns false is native's Err.
 func (r bindingRows) ObserveLaunchActivity(observation ports.LaunchActivityObservation) (bool, error) {
 	if !validLaunchObservation(observation) {
 		return false, nil
@@ -19,48 +25,42 @@ func (r bindingRows) ObserveLaunchActivity(observation ports.LaunchActivityObser
 	if err != nil || !matchBinding(current, &observation.Expected, false) {
 		return false, err
 	}
-	switch current.Session.RuntimeState {
-	case "running":
-		session := current.Session
-		if session.Runtime == nil || *session.Runtime != observation.Runtime ||
-			session.LaunchOwner == nil || *session.LaunchOwner != observation.Owner || session.PlainProgram != nil {
-			return false, nil
-		}
-		if session.ProviderSessionID == nil {
-			// Native name_launch names a launch only by a resume or compaction;
-			// a clear of an unnamed key has no held conversation to switch.
-			if observation.Transition == core.LaunchTransitionCleared {
-				return false, nil
-			}
-			return r.adoptLateLaunchSession(observation)
-		}
-		if *session.ProviderSessionID != observation.ProviderSession || observation.Transition == core.LaunchTransitionCleared {
-			return r.observeClaudeSwitch(current, observation)
-		}
-		if observation.Transition == core.LaunchTransitionCompacted {
-			return r.observeCompacted(current, observation)
-		}
-		return r.observeAdmitted(observation)
-	case "unknown", "ended":
-		// Native admits a compaction only on its running key (propose).
-		if observation.Transition == core.LaunchTransitionCompacted {
-			return false, nil
-		}
-		// After the matching clear or resume end, the same process names
-		// its next conversation (propose's post-end transition).
-		if session := current.Session; session.RuntimeState == "unknown" && session.Runtime != nil &&
-			*session.Runtime == observation.Runtime && session.LastTransition != nil &&
-			*session.LastTransition == string(observation.Transition) &&
-			(observation.Transition == core.LaunchTransitionCleared || observation.Transition == core.LaunchTransitionResumed) {
-			return r.observeClaudeSwitch(current, observation)
-		}
-		if observation.Transition == core.LaunchTransitionCleared {
-			return false, nil
-		}
+	session := current.Session
+	if session.RuntimeState != "running" || session.Runtime == nil || *session.Runtime != observation.Runtime ||
+		session.LaunchOwner == nil || *session.LaunchOwner != observation.Owner {
 		return r.stageLaunchActivity(observation)
-	default:
+	}
+	if session.PlainProgram != nil {
 		return false, nil
 	}
+	if session.ProviderSessionID == nil {
+		switch observation.Transition {
+		case core.LaunchTransitionCleared:
+			// Native name_launch names a launch only by a resume or
+			// compaction, and admit takes a clear only after an end.
+			return r.refuseClaudeStart(current, observation)
+		case core.LaunchTransitionForked:
+			return r.observeClaudeFork(current, observation)
+		}
+		return r.adoptLateLaunchSession(observation)
+	}
+	switch {
+	case observation.Transition == core.LaunchTransitionForked:
+		return r.observeClaudeFork(current, observation)
+	case observation.Transition == core.LaunchTransitionCompacted:
+		return r.observeCompacted(current, observation)
+	case observation.Transition == core.LaunchTransitionCleared || *session.ProviderSessionID != observation.ProviderSession:
+		return r.observeClaudeSwitch(current, observation)
+	}
+	return r.observeAdmitted(observation)
+}
+
+// refuseClaudeStart is native's None proposal for a verified start: it
+// records admission_refused on the binding this transaction matched.
+func (r bindingRows) refuseClaudeStart(current *core.Binding, observation ports.LaunchActivityObservation) (bool, error) {
+	_, err := r.recordStartRefusal(current, core.DriverClaude, observation.ProviderSession,
+		ports.StartRefusalAdmissionRefused, observation.ObservedAtMs)
+	return false, err
 }
 
 func validLaunchObservation(observation ports.LaunchActivityObservation) bool {
@@ -68,40 +68,53 @@ func validLaunchObservation(observation ports.LaunchActivityObservation) bool {
 		safeTime(observation.Runtime.PID) && validStart(observation.Runtime.StartIdentity) &&
 		validStart(observation.ProviderSession) &&
 		(observation.Transition == core.LaunchTransitionStarted || observation.Transition == core.LaunchTransitionResumed ||
-			observation.Transition == core.LaunchTransitionCompacted || observation.Transition == core.LaunchTransitionCleared)
+			observation.Transition == core.LaunchTransitionCompacted || observation.Transition == core.LaunchTransitionCleared ||
+			observation.Transition == core.LaunchTransitionForked)
 }
 
-// observeClaudeSwitch is native ClaudeObservation::propose for a clear or
-// resume start of the same launch-owned process, committed with
-// commit_session's remembered launch state. A different conversation of the
-// running key is held (hold_switch) until its end; after that matching end
-// the key is renamed (transition with the next session); a clear of the same
-// conversation is a plain transition. Every other case admits nothing.
+// observeClaudeSwitch is native ClaudeObservation::propose for a start of
+// the same launch-owned running process that is a clear, or names another
+// conversation: a clear or resume of the same conversation is a plain
+// transition, and a clear to another conversation is held (hold_switch)
+// until its end. Native would also hold a resume to another conversation,
+// but the hosted pair TestClaudeResumeStartupForAnotherSessionMatchesNative
+// records native refusing that keyed foreign start, so Go refuses it with
+// every other start of another conversation (admit refuses a named key).
 func (r bindingRows) observeClaudeSwitch(current *core.Binding, observation ports.LaunchActivityObservation) (bool, error) {
-	state, transition := current.Session, observation.Transition
-	if transition != core.LaunchTransitionCleared && transition != core.LaunchTransitionResumed ||
-		state.Runtime == nil || *state.Runtime != observation.Runtime || state.LaunchOwner == nil ||
-		*state.LaunchOwner != observation.Owner || state.PlainProgram != nil || state.ProviderSessionID == nil {
-		return false, nil
-	}
-	session := observation.ProviderSession
+	state, transition, session := current.Session, observation.Transition, observation.ProviderSession
 	var next core.BindingSessionState
-	var ok bool
+	ok := false
 	switch {
 	case *state.ProviderSessionID == session:
 		next, ok = state.Transition(observation.Runtime, &session, transition, nil)
-	case state.RuntimeState == "running" && transition == core.LaunchTransitionCleared:
-		// Native propose also holds a resume to another conversation here,
-		// but the hosted pair TestClaudeResumeStartupForAnotherSessionMatchesNative
-		// records native refusing a keyed resume launch's foreign start; Go
-		// keeps that refusal until a hosted probe names native's reason.
+	case transition == core.LaunchTransitionCleared:
 		next, ok = state.HoldSwitch(observation.Runtime, &session, transition)
-	case state.RuntimeState == "unknown" && state.LastTransition != nil && *state.LastTransition == string(transition):
-		next, ok = state.Transition(observation.Runtime, state.ProviderSessionID, transition, &session)
 	}
 	if !ok {
-		return false, nil
+		return r.refuseClaudeStart(current, observation)
 	}
+	return r.commitClaudeStart(current, observation, next)
+}
+
+// observeClaudeFork is native propose for a fork of the same launch-owned
+// running process: core admit (an unnamed key is named, a named key admits
+// only its own conversation), committed like the other starts.
+func (r bindingRows) observeClaudeFork(current *core.Binding, observation ports.LaunchActivityObservation) (bool, error) {
+	session := observation.ProviderSession
+	next, ok := current.Session.Admit(observation.Runtime, &session, core.LaunchTransitionForked)
+	if !ok {
+		return r.refuseClaudeStart(current, observation)
+	}
+	return r.commitClaudeStart(current, observation, next)
+}
+
+// commitClaudeStart is native commit_session for a proposed Claude start:
+// one binding CAS, then the remembered session and launch state, the
+// capture fence and the preset association.
+func (r bindingRows) commitClaudeStart(current *core.Binding, observation ports.LaunchActivityObservation,
+	next core.BindingSessionState,
+) (bool, error) {
+	state, session := current.Session, observation.ProviderSession
 	var old *string
 	var version *uint16
 	err := r.one(`SELECT driver_state, driver_state_version FROM identity_session_preferences
@@ -117,7 +130,7 @@ func (r bindingRows) observeClaudeSwitch(current *core.Binding, observation port
 	if err != nil {
 		return false, err
 	}
-	changed, err := affectedOne(r.exec(`UPDATE bindings SET runtime_state=?1, last_transition=?2, observed_provider_session_id=?3
+	changed, err := affectedOne(r.exec(`UPDATE bindings SET runtime_start_refusal=NULL, runtime_state=?1, last_transition=?2, observed_provider_session_id=?3
 		WHERE id=?4 AND runtime_state=?5 AND last_transition IS ?6 AND runtime_pid=?7 AND runtime_start_identity=?8
 			AND observed_provider_session_id IS ?9`,
 		next.RuntimeState, *next.LastTransition, next.ProviderSessionID, current.ID, state.RuntimeState,
@@ -149,7 +162,7 @@ func (r bindingRows) observeCompacted(current *core.Binding, observation ports.L
 	session := observation.ProviderSession
 	next, ok := current.Session.Transition(observation.Runtime, &session, core.LaunchTransitionCompacted, nil)
 	if !ok {
-		return false, nil
+		return r.refuseClaudeStart(current, observation)
 	}
 	var old *string
 	var version *uint16
@@ -166,7 +179,7 @@ func (r bindingRows) observeCompacted(current *core.Binding, observation ports.L
 	if err != nil {
 		return false, err
 	}
-	changed, err := affectedOne(r.exec(`UPDATE bindings SET last_transition = ?1
+	changed, err := affectedOne(r.exec(`UPDATE bindings SET runtime_start_refusal = NULL, last_transition = ?1
 		WHERE id = ?2 AND runtime_state = 'running' AND last_transition IS ?3 AND runtime_pid = ?4
 			AND runtime_start_identity = ?5 AND observed_provider_session_id = ?6`,
 		*next.LastTransition, current.ID, current.Session.LastTransition, observation.Runtime.PID,
@@ -205,12 +218,15 @@ func compactedClaudeDocument(raw *string, version *uint16, observation ports.Lau
 
 func (r bindingRows) stageLaunchActivity(observation ports.LaunchActivityObservation) (bool, error) {
 	binding, owner, now := observation.Expected.ID, observation.Owner, observation.ObservedAtMs
-	var storedDigest string
+	var storedDigest, status string
 	var starts uint64
-	err := r.one(`SELECT preferences_fingerprint, created_at_ms FROM launch_observations
-		WHERE binding_id = ?1 AND owner_pid = ?2 AND owner_start = ?3 AND driver = ?4 AND status = 'intent'
+	var pendingPID *uint64
+	var pendingStart, pendingSession, pendingTransition *string
+	err := r.one(`SELECT preferences_fingerprint, created_at_ms, status, provider_pid, provider_start, provider_session,
+		provider_transition FROM launch_observations
+		WHERE binding_id = ?1 AND owner_pid = ?2 AND owner_start = ?3 AND driver = ?4 AND status IN ('intent', 'pending')
 			AND created_at_ms <= ?5 AND expires_at_ms > ?5`, binding, owner.PID, owner.StartIdentity, core.DriverClaude, now).
-		Scan(&storedDigest, &starts)
+		Scan(&storedDigest, &starts, &status, &pendingPID, &pendingStart, &pendingSession, &pendingTransition)
 	if isNoRows(err) {
 		return false, nil
 	}
@@ -220,6 +236,18 @@ func (r bindingRows) stageLaunchActivity(observation ports.LaunchActivityObserva
 	matches, err := r.launchObservationMatchesPreferences(observation, storedDigest, starts)
 	if err != nil || !matches {
 		return false, err
+	}
+	if status == "pending" {
+		// Native defer: the same staged start is already deferred; any other
+		// settles the launch as a storage conflict.
+		if pendingPID != nil && *pendingPID == observation.Runtime.PID && pendingStart != nil &&
+			*pendingStart == observation.Runtime.StartIdentity && pendingSession != nil &&
+			*pendingSession == observation.ProviderSession && pendingTransition != nil &&
+			*pendingTransition == string(observation.Transition) {
+			return true, nil
+		}
+		changed, err := r.settleProviderLaunchIntent(binding, owner, "settled", new("storage"), new("conflict"))
+		return false, requiredMutation(changed, err, "Claude launch changed during a conflicting start")
 	}
 	encoded, version, err := launchStartDocument(nil, nil, observation)
 	if err != nil {
@@ -295,7 +323,7 @@ func (r bindingRows) adoptLateLaunchSession(observation ports.LaunchActivityObse
 	if err != nil {
 		return false, err
 	}
-	changed, err := affectedOne(r.exec(`UPDATE bindings SET observed_provider_session_id=?1, last_transition=?2
+	changed, err := affectedOne(r.exec(`UPDATE bindings SET runtime_start_refusal=NULL, observed_provider_session_id=?1, last_transition=?2
 		WHERE id=?3 AND identity_id=?4 AND observed_provider_session_id IS ?5`,
 		observation.ProviderSession, observation.Transition, binding.ID, binding.IdentityID, binding.Session.ProviderSessionID))
 	if err != nil || !changed {
@@ -496,8 +524,8 @@ func startedDocument(previous map[string]json.RawMessage, observation ports.Laun
 			document["model"] = raw
 		}
 	}
-	if tokens := observation.ContextTokens; tokens != nil && observation.Transition == core.LaunchTransitionResumed &&
-		core.ValidJSSafeInteger(*tokens) && safeTime(observation.ObservedAtMs) && observation.ObservedAtMs > 0 {
+	if tokens := observation.ContextTokens; tokens != nil && (observation.Transition == core.LaunchTransitionResumed ||
+		observation.Transition == core.LaunchTransitionForked) && core.ValidJSSafeInteger(*tokens) && safeTime(observation.ObservedAtMs) && observation.ObservedAtMs > 0 {
 		encoded, err := json.Marshal(struct {
 			Tokens       uint64 `json:"tokens"`
 			ObservedAtMs uint64 `json:"observedAtMs"`
@@ -620,10 +648,16 @@ func (r bindingRows) observeAdmitted(observation ports.LaunchActivityObservation
 	if err != nil {
 		return false, err
 	}
-	return affectedOne(r.exec(`UPDATE identity_session_preferences SET driver_state = ?1, driver_state_version = ?2
+	changed, err := affectedOne(r.exec(`UPDATE identity_session_preferences SET driver_state = ?1, driver_state_version = ?2
 		WHERE identity_id = ?3 AND remembered_harness = ?4 AND provider_session_id = ?5
 			AND driver_state IS ?6 AND driver_state_version IS ?7`,
 		encoded, next, observation.Expected.IdentityID, core.DriverClaude, observation.ProviderSession, old, version))
+	if err != nil || !changed {
+		return false, err
+	}
+	// Native commit_session clears the start refusal on every committed start.
+	_, err = r.exec("UPDATE bindings SET runtime_start_refusal = NULL WHERE id = ?", observation.Expected.ID)
+	return err == nil, err
 }
 
 func runtimeActivityDocument(document map[string]json.RawMessage, next *launchActivity) (string, uint16, error) {

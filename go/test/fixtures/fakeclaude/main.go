@@ -19,6 +19,9 @@ import (
 
 const session = "55555555-5555-4555-8555-555555555555"
 
+// clearedSession is the conversation a /clear starts.
+const clearedSession = "66666666-6666-4666-8666-666666666666"
+
 func main() {
 	if err := run(); err != nil {
 		fmt.Fprintln(os.Stderr, err)
@@ -102,6 +105,21 @@ func run() error {
 			}
 		case "digest", "continued":
 			if err := turn(binary, fixture, launch, step); err != nil {
+				return err
+			}
+		case "clear":
+			// /clear: the current conversation's end, then the next one's
+			// start. Each callback's exit status and output are reported,
+			// since a runtime may fail either one.
+			var outcome strings.Builder
+			for _, callback := range []map[string]any{
+				{"hook_event_name": "SessionEnd", "reason": "clear", "session_id": session},
+				{"hook_event_name": "SessionStart", "source": "clear", "session_id": clearedSession},
+			} {
+				status, out := probe(binary, callback)
+				fmt.Fprintf(&outcome, "%s status=%d output=%q\n", callback["hook_event_name"], status, out)
+			}
+			if err := report(fixture, step, []byte(outcome.String())); err != nil {
 				return err
 			}
 		case "exit":
@@ -214,6 +232,30 @@ func invoke(binary string, args []string, body map[string]any) ([]byte, error) {
 		return nil, fmt.Errorf("callback failed: %w: %s", err, out)
 	}
 	return out, nil
+}
+
+// probe runs one `__hook claude` callback with an exact body and returns its
+// exit status and combined output instead of failing the fixture.
+func probe(binary string, body map[string]any) (int, string) {
+	data, err := json.Marshal(body)
+	if err != nil {
+		return -1, err.Error()
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, binary, "__hook", "claude")
+	cmd.Env = append(os.Environ(), "CLAUDE_PID="+strconv.Itoa(os.Getpid()))
+	cmd.Stdin = strings.NewReader(string(data))
+	out, err := cmd.CombinedOutput()
+	var exit *exec.ExitError
+	switch {
+	case err == nil:
+		return 0, string(out)
+	case errors.As(err, &exit):
+		return exit.ExitCode(), string(out)
+	default:
+		return -1, err.Error()
+	}
 }
 
 func report(fixture, name string, data []byte) error {

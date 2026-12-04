@@ -299,13 +299,25 @@ func (r bindingRows) RecordAgyStartRefusal(event ports.AgyStartRefusalObservatio
 	if err != nil || fingerprint != event.Target.PreferencesFingerprint {
 		return false, err
 	}
+	return r.recordStartRefusal(expected, agyDriver, event.Session, event.Reason, event.ObservedAtMs)
+}
+
+// recordStartRefusal is native record_start_refusal's write for a binding the
+// caller matched in this transaction: set_session_state with only the start
+// refusal changed, which also leaves a non-running runtime's input closed.
+func (r bindingRows) recordStartRefusal(expected *core.Binding, driver core.DriverName, session string,
+	reason ports.StartRefusalReason, observedAtMs uint64,
+) (bool, error) {
+	if !reason.Valid() || !validStart(session) || !safeTime(observedAtMs) {
+		return false, nil
+	}
 	// Native bindings/session.rs uses serde_json's preserved insertion order.
 	document, err := jsonv2.Marshal(struct {
-		Driver  core.DriverName             `json:"driver"`
-		Session string                      `json:"session"`
-		Reason  ports.AgyStartRefusalReason `json:"reason"`
-		AtMs    uint64                      `json:"atMs"`
-	}{agyDriver, event.Session, event.Reason, event.ObservedAtMs})
+		Driver  core.DriverName          `json:"driver"`
+		Session string                   `json:"session"`
+		Reason  ports.StartRefusalReason `json:"reason"`
+		AtMs    uint64                   `json:"atMs"`
+	}{driver, session, reason, observedAtMs})
 	if err != nil {
 		return false, err
 	}
@@ -314,11 +326,11 @@ func (r bindingRows) RecordAgyStartRefusal(event ports.AgyStartRefusalObservatio
 	if err != nil || !ok || expected.Session.RuntimeState == "running" {
 		return ok, err
 	}
-	if err := endDigestContinuation(r.records, expected.IdentityID, event.ObservedAtMs); err != nil {
+	if err := endDigestContinuation(r.records, expected.IdentityID, observedAtMs); err != nil {
 		return false, err
 	}
 	_, err = r.exec("UPDATE capture_batches SET closed_ms=? WHERE binding_id=? AND closed_ms IS NULL",
-		event.ObservedAtMs, expected.ID)
+		observedAtMs, expected.ID)
 	return err == nil, err
 }
 

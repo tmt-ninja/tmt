@@ -26,6 +26,8 @@ type StartupCapture struct {
 
 // AdmitStartup verifies a Claude callback and sends one observation to the
 // binding CAS. A staged observation does not yet establish deliverability.
+// An unproven caller observes nothing (false, nil); a proven start the writer
+// does not commit or stage is ErrLifecycleRefused.
 func AdmitStartup(ctx context.Context, payload []byte, capture StartupCapture, observer runtime.Observer, store ports.Store) (bool, error) {
 	reportedPID, present := os.LookupEnv("CLAUDE_PID")
 	return admitStartup(ctx, payload, capture, observer, store, os.Getpid(), reportedPID, present)
@@ -40,29 +42,10 @@ func admitStartup(ctx context.Context, payload []byte, capture StartupCapture, o
 		return false, nil
 	}
 	binding := capture.Binding
-	recorded := binding.Session
-	switch recorded.RuntimeState {
-	case "running":
-		// Native propose: only a clear or resume start may name another
-		// conversation of the running key (held until its end).
-		switching := event.transition == core.LaunchTransitionCleared || event.transition == core.LaunchTransitionResumed
-		if recorded.LaunchOwner == nil || *recorded.LaunchOwner != capture.Owner || recorded.PlainProgram != nil ||
-			recorded.ProviderSessionID != nil && *recorded.ProviderSessionID != event.session && !switching ||
-			!recordedIncarnation(recorded.Runtime).Valid() {
-			return false, nil
-		}
-	case "unknown", "ended":
-		// The writer must still find and compare the exact existing launch intent.
-	default:
-		return false, nil
-	}
 	main, err := proveManagedHook(ctx, capture.Identity, binding, capture.Probe, recordedIncarnation(&capture.Owner),
 		observer, hookPID, reportedPID, hasReportedPID)
 	if err != nil || !main.Valid() {
 		return false, err
-	}
-	if recorded.RuntimeState == "running" && main != recordedIncarnation(recorded.Runtime) {
-		return false, nil
 	}
 	if store == nil {
 		return false, errors.New("Claude startup requires a binding activity writer")
@@ -83,5 +66,13 @@ func admitStartup(ctx context.Context, payload []byte, capture StartupCapture, o
 		recordedOK, err = tx.Bindings().ObserveLaunchActivity(observation)
 		return err
 	})
-	return err == nil && recordedOK, err
+	if err != nil {
+		return false, err
+	}
+	// Native: a start the launch row does not defer, or that propose or the
+	// commit refuses, is Err (the writer recorded any admission refusal).
+	if !recordedOK {
+		return false, ErrLifecycleRefused
+	}
+	return true, nil
 }

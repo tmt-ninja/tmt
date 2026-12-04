@@ -194,22 +194,23 @@ type OwnedSessionContinuation struct {
 	ObservedAtMs     uint64
 }
 
-// AgyStartRefusalReason is the bounded native diagnostic for an independent start.
-type AgyStartRefusalReason string
+// StartRefusalReason is native StartRefusalReason: the bounded diagnostic a
+// refused provider start records on its binding.
+type StartRefusalReason string
 
 const (
-	AgyStartDriverMismatch    AgyStartRefusalReason = "driver_mismatch"
-	AgyStartPaneProcess       AgyStartRefusalReason = "pane_process"
-	AgyStartPreviousUnknown   AgyStartRefusalReason = "previous_session_unknown"
-	AgyStartPreviousLive      AgyStartRefusalReason = "previous_session_live"
-	AgyStartProcessUnverified AgyStartRefusalReason = "private_process_unverified"
-	AgyStartAdmissionRefused  AgyStartRefusalReason = "admission_refused"
+	StartRefusalDriverMismatch    StartRefusalReason = "driver_mismatch"
+	StartRefusalPaneProcess       StartRefusalReason = "pane_process"
+	StartRefusalPreviousUnknown   StartRefusalReason = "previous_session_unknown"
+	StartRefusalPreviousLive      StartRefusalReason = "previous_session_live"
+	StartRefusalProcessUnverified StartRefusalReason = "private_process_unverified"
+	StartRefusalAdmissionRefused  StartRefusalReason = "admission_refused"
 )
 
-func (r AgyStartRefusalReason) Valid() bool {
+func (r StartRefusalReason) Valid() bool {
 	switch r {
-	case AgyStartDriverMismatch, AgyStartPaneProcess, AgyStartPreviousUnknown,
-		AgyStartPreviousLive, AgyStartProcessUnverified, AgyStartAdmissionRefused:
+	case StartRefusalDriverMismatch, StartRefusalPaneProcess, StartRefusalPreviousUnknown,
+		StartRefusalPreviousLive, StartRefusalProcessUnverified, StartRefusalAdmissionRefused:
 		return true
 	default:
 		return false
@@ -221,7 +222,7 @@ func (r AgyStartRefusalReason) Valid() bool {
 type AgyStartRefusalObservation struct {
 	Target       AgyHookTarget
 	Session      string
-	Reason       AgyStartRefusalReason
+	Reason       StartRefusalReason
 	ObservedAtMs uint64
 }
 

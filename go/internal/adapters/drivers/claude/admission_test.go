@@ -93,9 +93,11 @@ func TestAdmitStartupUsesOneExactCAS(t *testing.T) {
 		commitErr  error
 		transition core.LaunchTransition
 		idle       bool
+		refused    bool
 	}{
 		{name: "stage pending", body: payload, pid: "20", write: true, storeOK: true, idle: true},
-		{name: "stale transaction", body: payload, pid: "20", write: true, idle: true},
+		// Native: a proven start the writer neither commits nor stages is Err.
+		{name: "stale transaction", body: payload, pid: "20", write: true, idle: true, refused: true},
 		{name: "writer error", body: payload, pid: "20", write: true, storeErr: writerErr, idle: true},
 		{name: "commit error", body: payload, pid: "20", write: true, storeOK: true, commitErr: writerErr, idle: true},
 		{name: "resume uses typed transition", body: `{"hook_event_name":"SessionStart","source":"resume","session_id":"exact-session"}`,
@@ -111,12 +113,14 @@ func TestAdmitStartupUsesOneExactCAS(t *testing.T) {
 		{name: "late startup of exact sessionless runtime", body: payload, pid: "20", write: true, storeOK: true, idle: true, change: func(c *StartupCapture) {
 			c.Binding.Session = core.BindingSessionState{RuntimeState: "running", Runtime: &child, LaunchOwner: &owner}
 		}},
-		{name: "late startup of different runtime", body: payload, pid: "20", change: func(c *StartupCapture) {
+		// The writer owns native's defer and propose: another runtime and
+		// another session reach it, and its refusal is Err.
+		{name: "late startup of different runtime", body: payload, pid: "20", write: true, idle: true, refused: true, change: func(c *StartupCapture) {
 			other := child
 			other.PID++
 			c.Binding.Session = core.BindingSessionState{RuntimeState: "running", Runtime: &other, LaunchOwner: &owner}
 		}},
-		{name: "already admitted different session", body: payload, pid: "20", change: func(c *StartupCapture) {
+		{name: "already admitted different session", body: payload, pid: "20", write: true, idle: true, refused: true, change: func(c *StartupCapture) {
 			session := "different"
 			c.Binding.Session = core.BindingSessionState{RuntimeState: "running", Runtime: &child, LaunchOwner: &owner, ProviderSessionID: &session}
 		}},
@@ -131,6 +135,9 @@ func TestAdmitStartupUsesOneExactCAS(t *testing.T) {
 			wantErr := tc.storeErr
 			if wantErr == nil {
 				wantErr = tc.commitErr
+			}
+			if tc.refused {
+				wantErr = ErrLifecycleRefused
 			}
 			if got != (tc.storeOK && wantErr == nil) || !errors.Is(err, wantErr) {
 				t.Fatalf("admission = %t, %v", got, err)

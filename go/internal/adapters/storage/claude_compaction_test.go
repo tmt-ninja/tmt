@@ -41,8 +41,10 @@ func TestClaudeCompactionKeepsTheRunningKeyLikeNative(t *testing.T) {
 			return nil
 		})
 	}
+	// A compaction of another conversation is refused and recorded, which
+	// changes the binding: the next hook captures it afresh.
 	observe(binding, "other", false)
-	observe(binding, "current", true)
+	observe(readClaudeLifecycleBinding(t, store, published.IdentityID), "current", true)
 	compacted := readClaudeLifecycleBinding(t, store, published.IdentityID)
 	if s := compacted.Session; s.RuntimeState != "running" || *s.LastTransition != "compacted" ||
 		*s.ProviderSessionID != "current" || s.Runtime.PID != 777 {

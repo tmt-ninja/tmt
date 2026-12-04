@@ -48,7 +48,8 @@ func TestLaunchActivityStagesOnlyExistingUnexpiredMatchingIntent(t *testing.T) {
 		t.Fatal(err)
 	}
 	observe(observation, true)
-	observe(observation, false)
+	// Native Learning::defer: the same staged start is already deferred.
+	observe(observation, true)
 
 	var status, runtimeState, transition string
 	var driverState []byte
@@ -66,6 +67,16 @@ func TestLaunchActivityStagesOnlyExistingUnexpiredMatchingIntent(t *testing.T) {
 		state.Activity.Session != observation.ProviderSession || state.Activity.SinceMs != observation.ObservedAtMs {
 		t.Fatalf("staged activity = %+v, %v", state, err)
 	}
+	// Any other start settles the launch as a storage conflict, and the
+	// settled row stages nothing more.
+	conflict := observation
+	conflict.ProviderSession = "other-session"
+	observe(conflict, false)
+	if err := store.db.QueryRowContext(t.Context(), `SELECT status FROM launch_observations WHERE binding_id=?`, binding.ID).
+		Scan(&status); err != nil || status != "settled" {
+		t.Fatalf("conflicting start left status %q, %v", status, err)
+	}
+	observe(observation, false)
 }
 
 func TestAdmittedLaunchActivityPreservesAnyExistingExactTurn(t *testing.T) {

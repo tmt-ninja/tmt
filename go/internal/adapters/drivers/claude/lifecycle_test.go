@@ -122,8 +122,8 @@ func TestClaudeEndProposalMatchesNative(t *testing.T) {
 	}
 }
 
-// Native decode_hook: compaction and clear are starts, never startup-ready;
-// fork waits for step 3.
+// Native decode_hook: compaction, clear and fork are starts, never
+// startup-ready; a fork carries its reported context usage.
 func TestClaudeStartupDecodesCompactionWithoutReadiness(t *testing.T) {
 	compact := decodeStartup(lifecyclePayload(t, map[string]any{"hook_event_name": "SessionStart", "source": "compact", "session_id": "current"}))
 	if compact.session != "current" || compact.transition != core.LaunchTransitionCompacted || compact.idle {
@@ -133,8 +133,11 @@ func TestClaudeStartupDecodesCompactionWithoutReadiness(t *testing.T) {
 	if clear.session != "next" || clear.transition != core.LaunchTransitionCleared || clear.idle {
 		t.Fatalf("clear start = %+v", clear)
 	}
-	if fork := decodeStartup(lifecyclePayload(t, map[string]any{"hook_event_name": "SessionStart", "source": "fork", "session_id": "f"})); fork.session != "" {
-		t.Fatalf("fork start decoded before step 3: %+v", fork)
+	tokens := uint64(42)
+	if fork := decodeStartup(lifecyclePayload(t, map[string]any{"hook_event_name": "SessionStart", "source": "fork",
+		"session_id": "f", "context_tokens": tokens})); fork.session != "f" || fork.transition != core.LaunchTransitionForked ||
+		fork.idle || fork.contextTokens == nil || *fork.contextTokens != tokens {
+		t.Fatalf("fork start = %+v", fork)
 	}
 	startup := decodeStartup(lifecyclePayload(t, map[string]any{"hook_event_name": "SessionStart", "source": "startup", "session_id": "current"}))
 	if !startup.idle || startup.transition != core.LaunchTransitionStarted {
