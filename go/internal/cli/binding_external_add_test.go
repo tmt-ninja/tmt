@@ -74,15 +74,17 @@ snapshot)
   *) printf '%%s\n' '{"ok":{"panes":[]}}' ;;
   esac ;;
 publish)
+  # Driver protocol wire.rs PublishRequest: expectedBindingId compares the
+  # marker with this ID, empty meaning no marker, and the binding's own ID
+  # also permits an idempotent retry.
   case "$request" in
-  *'"expectedBindingId":""'*) ;;
-  *) printf '%%s\n' '{"error":{"code":"refused","message":"fixture publishes only to an unbound pane"}}'; exit 0 ;;
+  *'"expectedBindingId":"'*) ;;
+  *) printf '%%s\n' '{"error":{"code":"refused","message":"fixture publishes only conditionally"}}'; exit 0 ;;
   esac
-  # Driver protocol wire.rs PublishRequest: an empty expectedBindingId means
-  # no marker, and the binding's own ID also permits an idempotent retry.
+  expected=$(printf '%%s' "$request" | sed -n 's/.*"expectedBindingId":"\([^"]*\)".*/\1/p')
   current=$(sed -n 's/.*"bindingId":"\([^"]*\)".*/\1/p' "$state/marker")
   wanted=$(printf '%%s' "$request" | sed -n 's/.*"marker":{[^}]*"bindingId":"\([^"]*\)".*/\1/p')
-  if [ "$(cat "$state/marker")" != null ] && [ "$current" != "$wanted" ]; then
+  if [ "$current" != "$expected" ] && [ "$current" != "$wanted" ]; then
     printf '%%s\n' '{"error":{"code":"refused","message":"fixture pane is bound"}}'
     exit 0
   fi
@@ -219,6 +221,16 @@ esac
 			t.Fatal(err)
 		}
 		lines = append(lines, "add unknown: "+run("add", "fx2", "Renamed", "--json"), "identities unknown: "+identities())
+		// GO1-03: fx2's marker still names that binding, which exists (now on
+		// fixture_8), so native observe_for_binding refuses to claim it.
+		lines = append(lines, "add owned marker: "+run("add", "fx2", "Claimed", "--json"))
+		// Its binding row gone, the marker is an orphan (operations.rs:404-414):
+		// a plain add replaces it through publish_if with that binding expected.
+		if _, err := db.ExecContext(ctx, `DELETE FROM bindings WHERE pane_id='fixture_8'`); err != nil {
+			t.Fatal(err)
+		}
+		lines = append(lines, "add orphan: "+run("add", "fx2", "Claimed", "--json"), "ls orphan: "+run("ls", "fx2", "--json"),
+			"marker orphan names Claimed: "+markerNames("Claimed"))
 		_ = db.Close()
 		results[tc.flavor] = strings.Join(lines, "\n")
 		t.Logf("%s\n%s", tc.flavor, results[tc.flavor])
@@ -238,6 +250,10 @@ esac
 		"marker lost names Renamed: true",
 		`add unknown: status=1 {"error":{"code":"RECONCILIATION_FAILED"`,
 		"identities unknown: renamed(retired=false,bound=true),renamed(retired=true,bound=false)",
+		`add owned marker: status=1 {"error":{"code":"RECONCILIATION_FAILED"`,
+		`add orphan: status=0 {"bound":true,"id":"<uuid>","name":"Claimed","pane":"fixture_2","lifetime":"temporary"`,
+		`ls orphan: status=0 {"target":"fx2","identity":{"id":"<uuid>","name":"Claimed"`,
+		"marker orphan names Claimed: true",
 		`add missing: status=3 {"error":{"code":"PANE_NOT_FOUND","message":"Pane target 'fx9' was not found."}}`,
 		"marker names Renamed: true",
 	} {

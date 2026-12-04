@@ -98,17 +98,39 @@ func (a *ExternalAdoption) ProbeBinding(ctx context.Context, binding core.Bindin
 }
 
 func (a *ExternalAdoption) PublishBinding(ctx context.Context, binding core.Binding, identity core.Identity) (bool, error) {
+	return a.publishReplacing(ctx, binding, identity, nil)
+}
+
+// PublishBindingReplacingOrphan is native publish_if with the orphan
+// marker's binding as expected (core observe_for_binding orphan_marker): it
+// publishes only while that exact marker is still on the pane.
+func (a *ExternalAdoption) PublishBindingReplacingOrphan(ctx context.Context, binding core.Binding, identity core.Identity,
+	orphan core.BindingMarker,
+) (bool, error) {
+	return a.publishReplacing(ctx, binding, identity, &orphan)
+}
+
+func (a *ExternalAdoption) publishReplacing(ctx context.Context, binding core.Binding, identity core.Identity,
+	orphan *core.BindingMarker,
+) (bool, error) {
 	probe, err := a.ProbeBinding(ctx, binding)
 	if err != nil {
 		return false, err
 	}
 	pane := focusPaneEvidence(probe, a.pane)
 	if binding.IdentityID != identity.ID || binding.PaneIncarnation == nil || pane.ID == "" ||
-		pane.PID != binding.PanePID || *pane.Incarnation != *binding.PaneIncarnation || pane.Marker != nil {
+		pane.PID != binding.PanePID || *pane.Incarnation != *binding.PaneIncarnation ||
+		(orphan == nil) != (pane.Marker == nil) || orphan != nil && *pane.Marker != *orphan {
 		return false, nil
 	}
-	// Conditional publication requires the pane to remain unbound.
-	err = a.driver.deliver(ctx, driverprotocol.OpPublish, publishRequest(binding, identity, true))
+	// Conditional publication requires the pane to remain unbound, or to
+	// still carry the exact orphan marker this bind replaces.
+	request := publishRequest(binding, identity, true)
+	if orphan != nil {
+		expected := string(orphan.BindingID)
+		request.ExpectedBindingID = &expected
+	}
+	err = a.driver.deliver(ctx, driverprotocol.OpPublish, request)
 	var refusal *driverprotocol.DriverError
 	if errors.As(err, &refusal) && refusal.Code == driverprotocol.ErrorRefused {
 		return false, nil

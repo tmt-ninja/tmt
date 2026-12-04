@@ -17,6 +17,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/output"
+	"github.com/tmt-ninja/tmt/go/internal/ports"
 )
 
 type guardedExternalTarget struct {
@@ -139,6 +140,34 @@ func (b bindingCLI) bindExternal(ctx context.Context, target guardedExternalTarg
 	if err != nil {
 		return bindingEntry{}, false, false, bindingRejected(err)
 	}
+	if fence.marker != nil && selected.reconcileSavedName {
+		// Native observe_for_binding: a plain add may claim an orphan marker.
+		key := core.EndpointKey{Host: server.Host, ServerID: server.ID, PaneID: pane}
+		var occupant *core.Binding
+		var owned bool
+		var published *core.BindingReservation
+		err := b.store.Read(ctx, func(tx ports.StoreTx) error {
+			var err error
+			if occupant, err = tx.Bindings().FindByEndpoint(key); err != nil || occupant != nil {
+				return err
+			}
+			if owned, err = tx.Bindings().BindingExists(fence.marker.BindingID); err != nil || !owned {
+				return err
+			}
+			published, err = tx.Bindings().FindReservationByEndpoint(key)
+			return err
+		})
+		if err != nil {
+			return bindingEntry{}, false, false, bindingRejected(err)
+		}
+		if occupant == nil {
+			orphan, failure := b.orphanRecovery(ctx, *fence.marker, server, owned, published)
+			if failure != nil {
+				return bindingEntry{}, false, false, failure
+			}
+			selected.orphan = orphan
+		}
+	}
 	existing, occupied, failure := b.guardedOwner(ctx, target.observation, selected)
 	if failure != nil {
 		return bindingEntry{}, false, false, failure
@@ -157,8 +186,13 @@ func (b bindingCLI) bindExternal(ctx context.Context, target guardedExternalTarg
 		return bindingEntry{}, false, true, failure
 	}
 	selected = selected.reserved(identity)
-	entry, failure := b.publishGuardedReservation(ctx, *identity, reservation, existing.binding, selected,
-		bindingPublication{endpoint.PublishBinding, endpoint.ProbeBinding, endpoint.ClearBinding}, recheck)
+	publication := bindingPublication{endpoint.PublishBinding, endpoint.ProbeBinding, endpoint.ClearBinding}
+	if orphan := selected.orphan; orphan != nil {
+		publication.publish = func(ctx context.Context, binding core.Binding, identity core.Identity) (bool, error) {
+			return endpoint.PublishBindingReplacingOrphan(ctx, binding, identity, orphan.marker)
+		}
+	}
+	entry, failure := b.publishGuardedReservation(ctx, *identity, reservation, existing.binding, selected, publication, recheck)
 	return entry, false, true, failure
 }
 

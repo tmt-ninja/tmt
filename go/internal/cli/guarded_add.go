@@ -234,7 +234,9 @@ func (b bindingCLI) guardedOwner(ctx context.Context, target discoveryCandidate,
 		}
 		return existing, true, nil
 	}
-	if fence.marker != nil {
+	// Only a plain add's verified orphan claim (orphanRecovery) may replace
+	// a marker; guarded add never sets one.
+	if fence.marker != nil && (selected.orphan == nil || selected.orphan.marker != *fence.marker) {
 		return bindingEntry{}, false, bindingUnverified()
 	}
 	if existing.binding != nil {

@@ -346,24 +346,11 @@ func (b bindingCLI) bind(ctx context.Context, ref ports.PaneRef, caller callerCl
 		return bindingEntry{}, bindingUnverified()
 	}
 	if pane.Marker != nil {
-		marker := *pane.Marker
-		if !validOrphanMarker(marker, probe.Server) {
-			return bindingEntry{}, bindingUnverified()
+		orphan, failure := b.orphanRecovery(ctx, *pane.Marker, probe.Server, markerOwned, publishedReservation)
+		if failure != nil {
+			return bindingEntry{}, failure
 		}
-		selected.orphan = &orphanBindingRecovery{marker: marker}
-		if markerOwned {
-			// A pending publication can become orphaned only after its
-			// exact publisher is gone or its lease expired.
-			if publishedReservation == nil ||
-				publishedReservation.Target.ID != marker.BindingID ||
-				publishedReservation.Target.IdentityID != marker.IdentityID ||
-				publishedReservation.Target.Server != probe.Server ||
-				publishedReservation.Target.PanePID != marker.PanePID ||
-				!b.stalePublisher(ctx, *publishedReservation) {
-				return bindingEntry{}, bindingUnverified()
-			}
-			selected.orphan.stale = publishedReservation
-		}
+		selected.orphan = orphan
 	}
 	if existing.binding != nil && !movedBinding(existing.binding, selected.moving) {
 		switch state, _ := core.EvaluateBinding(*existing.identity, existing.binding, b.recordedProbe(ctx, *existing.binding)); state {
@@ -454,6 +441,34 @@ func (b bindingCLI) readAutomaticBinding(ctx context.Context, key core.EndpointK
 		return nil
 	})
 	return automatic, bindingRejected(err)
+}
+
+// orphanRecovery is native observe_for_binding's orphan_marker
+// (tmt-core binding/operations.rs:404-414 and its stale reservation check):
+// a well-formed marker on this server whose binding no longer exists may be
+// replaced by a conditional publication; one whose binding is still a pending
+// reservation only after that exact publisher is gone or its lease expired.
+// owned and published are read with the occupant, in the caller's
+// transaction; tmux and external plain add share it.
+func (b bindingCLI) orphanRecovery(ctx context.Context, marker core.BindingMarker, server core.ServerEvidence,
+	owned bool, published *core.BindingReservation,
+) (*orphanBindingRecovery, *output.Failure) {
+	if !validOrphanMarker(marker, server) {
+		return nil, bindingUnverified()
+	}
+	orphan := &orphanBindingRecovery{marker: marker}
+	if owned {
+		if published == nil ||
+			published.Target.ID != marker.BindingID ||
+			published.Target.IdentityID != marker.IdentityID ||
+			published.Target.Server != server ||
+			published.Target.PanePID != marker.PanePID ||
+			!b.stalePublisher(ctx, *published) {
+			return nil, bindingUnverified()
+		}
+		orphan.stale = published
+	}
+	return orphan, nil
 }
 
 func validOrphanMarker(marker core.BindingMarker, server core.ServerEvidence) bool {
