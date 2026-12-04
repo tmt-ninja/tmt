@@ -1448,7 +1448,7 @@ func verifyPTYReentry(t *testing.T, launch string) {
 		t.Fatalf("pty server ID %s, registry %s", entry.binding.Server.ID, id)
 	}
 	if launch == "pi-channel" {
-		entry = awaitPrivatePiSession(t, ctx, store)
+		entry = awaitPrivatePiSession(t, ctx, store, root, world, cmd, &diagnostic)
 	}
 	boundSession := entry.binding.Session.ProviderSessionID
 	switch launch {
