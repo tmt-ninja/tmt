@@ -370,6 +370,8 @@ jobs:
                   ("test/e2e/claude-channel.e2e.test.ts", "delivers to an enrolled session through the channel only, records uncertainty and completes on the durable reply"),
                   ("test/e2e/claude-channel.e2e.test.ts", "an opted-in session that never completes its handshake is not ready and is never pasted to"),
                   ("test/e2e/claude-channel.e2e.test.ts", "a launch that never published its foreground is unknown and blocks only its own pane, at both paste sites, until its named recovery is run"),
+                  ("test/e2e/claude-channel.e2e.test.ts", "resumes a saved bound Claude identity with remembered channel=true and persists explicit overrides"),
+                  ("test/e2e/claude-channel.e2e.test.ts", "resumes a saved bound Claude identity with remembered channel=false and persists explicit overrides"),
                   ("test/e2e/run-harness.e2e.test.ts", "resumes only the exact remembered session, never starts fresh and marks only trustworthy failures stale"),
                   ("test/e2e/caller-context.e2e.test.ts", "discovers the originating pane from a real tmux child process with missing TMUX_PANE"),
                   ("test/e2e/caller-context.e2e.test.ts", "discovers the originating pane from a real tmux child process with missing TMUX and TMUX_PANE"),
