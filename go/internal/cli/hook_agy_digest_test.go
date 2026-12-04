@@ -261,6 +261,89 @@ func TestAgyDigestCallerSnapshotRefusals(t *testing.T) {
 	}
 }
 
+func TestAgyDigestPinnedCallerPaneRefusals(t *testing.T) {
+	const start = "ps-v1:Mon Jan 1 00:00:00 2024"
+	const newer = "ps-v1:Mon Jan 1 00:00:01 2024"
+	server := core.ServerEvidence{Host: "tmux", Socket: "/tmp/private-test", ID: "test-server", PID: 42, StartTime: start}
+	ref := ports.PaneRef{Server: server.Socket, PaneID: "%9"}
+	pinned := core.ProcessIncarnation{PID: 45, StartIdentity: start}
+	for _, tc := range []struct {
+		name                                           string
+		panePID                                        uint64
+		paneStart                                      *string
+		differentServer, expired, captureOnly, ambient bool
+		wantReads                                      int
+		refusal                                        hookDigestRefusal
+	}{
+		{name: "proved different PID", panePID: 46, paneStart: new(newer), refusal: "launch:caller:pane"},
+		{name: "proved different PID after deadline", panePID: 46, paneStart: new(newer), expired: true, refusal: "launch:deadline"},
+		{name: "exact pinned pane", panePID: pinned.PID, paneStart: new(start), wantReads: 1},
+		{name: "same PID with different start", panePID: pinned.PID, paneStart: new(newer)},
+		{name: "different server", panePID: 46, paneStart: new(newer), differentServer: true},
+		{name: "replacement with missing start", panePID: 46},
+		{name: "replacement with invalid start", panePID: 46, paneStart: new("invalid")},
+		{name: "capture only", panePID: 46, paneStart: new(newer), captureOnly: true},
+		{name: "ambient claim has no process pin", panePID: 46, paneStart: new(newer), ambient: true, wantReads: 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			store := &agyDigestSnapshotFixture{endpoint: core.EndpointKey{Host: server.Host, ServerID: server.ID, PaneID: ref.PaneID}}
+			ctx := &agyDigestProbeDeadline{Context: t.Context(), deadline: time.Now().Add(time.Minute)}
+			discoveries, probes := 0, 0
+			env := map[string]string{}
+			if tc.ambient {
+				env["TMUX"], env["TMUX_PANE"] = server.Socket+",42,0", ref.PaneID
+			}
+			app := application{caller: callerSelector{
+				lookup: func(key string) (string, bool) { value, ok := env[key]; return value, ok },
+				discover: func(_ context.Context, socket string, pid uint64, pane string, caller int) (tmux.PaneSnapshot, error) {
+					discoveries++
+					if tc.ambient || discoveries > 1 || socket != "" || pid != 0 || pane != "" || caller != os.Getpid() {
+						t.Fatalf("unexpected discovery: %q, %d, %q, %d (call %d)", socket, pid, pane, caller, discoveries)
+					}
+					return tmux.PaneSnapshot{Pane: ref, Server: server, Process: pinned}, nil
+				},
+				probe: func(_ context.Context, actual ports.PaneRef) (core.EndpointProbe, error) {
+					probes++
+					if actual != ref || probes > 1 {
+						t.Fatalf("unexpected pane probe: %+v (call %d)", actual, probes)
+					}
+					if tc.expired {
+						ctx.deadline = time.Now().Add(-time.Second)
+					}
+					observed := server
+					if tc.differentServer {
+						observed.ID = "different-server"
+					}
+					return core.EndpointProbe{State: core.EndpointProbeLive, Server: observed,
+						Panes: []core.PaneObservation{{ID: ref.PaneID, PID: tc.panePID, Incarnation: tc.paneStart}}}, nil
+				},
+			}}
+			failRunner := digestWorkerRun(func(_ context.Context, spec ports.ProcessSpec) (ports.Bounded, error) {
+				t.Fatalf("unexpected process proof: %+v", spec)
+				return ports.Bounded{}, nil
+			})
+			got, err := app.observeAgyDigestLaunch(ctx, store, "exact-session", nil, nil, !tc.captureOnly, failRunner)
+			var wantErr error
+			if tc.refusal != "" {
+				wantErr = tc.refusal
+				var stderr strings.Builder
+				if reportDigestWorkerFailure(&stderr, err) != 1 || stderr.String() != string(tc.refusal) {
+					t.Fatalf("worker refusal=%q, want %q", &stderr, tc.refusal)
+				}
+			}
+			wantDiscoveries := 1
+			if tc.ambient {
+				wantDiscoveries = 0
+			}
+			if got != nil || !errors.Is(err, wantErr) || discoveries != wantDiscoveries || probes != 1 ||
+				store.reads != tc.wantReads || store.writes != 0 {
+				t.Fatalf("launch=%+v error=%v discoveries=%d probes=%d reads=%d writes=%d",
+					got, err, discoveries, probes, store.reads, store.writes)
+			}
+		})
+	}
+}
+
 func TestAgyDigestAdmissionUsesOneExactReadBeforeProcessProof(t *testing.T) {
 	const session = "exact-session"
 	const panePID, runtimePID, ownerPID = 90000001, 90000002, 90000003

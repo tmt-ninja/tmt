@@ -152,8 +152,13 @@ func (app application) observeAgyDigestLaunch(ctx context.Context, store ports.S
 		if probed && (ctx.Err() == context.DeadlineExceeded || allowContinuation && bounded && !time.Now().Before(deadline)) {
 			return nil, hookDigestRefusal("launch:deadline")
 		}
-		if allowContinuation && probeErr != nil && !tmux.IsCommandFailure(probeErr) {
-			return nil, hookDigestRefusal("launch:caller_probe")
+		if allowContinuation && probeErr != nil {
+			if errors.Is(probeErr, errPinnedCallerPanePID) {
+				return nil, hookDigestRefusal("launch:caller:pane")
+			}
+			if !tmux.IsCommandFailure(probeErr) {
+				return nil, hookDigestRefusal("launch:caller_probe")
+			}
 		}
 		return nil, nil
 	}

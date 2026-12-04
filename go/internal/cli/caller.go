@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -159,6 +160,8 @@ func (s callerSelector) observeHookPane(ctx context.Context, claim callerClaim) 
 	return probe, failure
 }
 
+var errPinnedCallerPanePID = errors.New("pinned tmux caller pane PID changed")
+
 func (s callerSelector) probeCallerPane(ctx context.Context, claim callerClaim, retry bool) (core.EndpointProbe, *output.Failure, error) {
 	for {
 		observed, err := s.probe(ctx, claim.pane)
@@ -167,6 +170,9 @@ func (s callerSelector) probeCallerPane(ctx context.Context, claim callerClaim, 
 		}
 		if !retry {
 			return core.EndpointProbe{}, callerPaneMissing(), err
+		}
+		if err == nil && claim.pinnedPanePIDChanged(observed) {
+			return core.EndpointProbe{}, callerPaneMissing(), errPinnedCallerPanePID
 		}
 		missing := err == nil && !slices.ContainsFunc(observed.Panes, func(pane core.PaneObservation) bool {
 			return pane.ID == claim.pane.PaneID
@@ -243,6 +249,17 @@ func (c callerClaim) matchesProbe(probe core.EndpointProbe) bool {
 		}
 	}
 	return false
+}
+
+// pinnedPanePIDChanged recognizes a replacement only on the exact discovered server and pane.
+func (c callerClaim) pinnedPanePIDChanged(probe core.EndpointProbe) bool {
+	if !validHookIncarnation(c.process) || c.server.ID == "" ||
+		probe.State != core.EndpointProbeLive || !c.matchesServer(probe.Server) || len(probe.Panes) != 1 {
+		return false
+	}
+	pane := probe.Panes[0]
+	return pane.ID == c.pane.PaneID && pane.PID != c.process.PID && pane.Incarnation != nil &&
+		validHookIncarnation(core.ProcessIncarnation{PID: pane.PID, StartIdentity: *pane.Incarnation})
 }
 
 func (c callerClaim) matchesEndpoint(server core.ServerEvidence, pane *core.PaneObservation) bool {

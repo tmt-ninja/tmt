@@ -3918,8 +3918,14 @@ remove or keep (lead final gap review).
   pane or command failure within the original deadline, with one caller
   resolution. `TestAgyDigestCallerSnapshotRefusals` pins recovery and
   deadline exhaustion, immediate refusal on other errors, quiet drift
-  and one-shot capture-only. Handoff: go-1/next-wip, remaining caller,
-  process and continuation diagnostics still open. Focused checks only.
+  and one-shot capture-only. A changed PID on the exact caller pane and
+  server, with valid discovered and observed process starts, now emits
+  `launch:caller:pane` with deadline precedence
+  (`provider_hook_command.rs:1122-1128,1336-1351`).
+  `TestAgyDigestPinnedCallerPaneRefusals` pins definite drift and the
+  quieter same-PID, wrong-server, unpinned and incomplete cases.
+  Handoff: go-1/next-wip, remaining caller, process and continuation
+  diagnostics still open. Focused checks only.
 - [x] `CLI-49h`. Antigravity legacy `__focus-hook` restart notice.
   `runAgyDigest` uses the native `AgyLifecycle::encode_hook_notice` shape
   after exact launch proof on the empty path and after the active-attempt
