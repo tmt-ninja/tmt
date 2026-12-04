@@ -109,16 +109,21 @@ type nativePRHandoffEnvelope struct {
 }
 
 func decodeNativePRHandoffEnvelope(input []byte, protocol uint32) (nativePRHandoffEnvelope, error) {
+	envelope, err := parseNativePRHandoffEnvelope(input, protocol)
+	if err != nil {
+		return nativePRHandoffEnvelope{}, err
+	}
+	if err := envelope.checkProtocol(protocol); err != nil {
+		return nativePRHandoffEnvelope{}, err
+	}
+	return envelope, nil
+}
+
+func parseNativePRHandoffEnvelope(input []byte, protocol uint32) (nativePRHandoffEnvelope, error) {
 	if len(input) > nativePRHandoffLimit {
 		return nativePRHandoffEnvelope{}, errors.New("Installer handoff exceeds its bound.")
 	}
-	var transferProtocol uint32
-	switch protocol {
-	case 2:
-		transferProtocol = nativeLegacyHandoffVersion
-	case 4:
-		transferProtocol = NativeHandoffVersion
-	default:
+	if protocol != 2 && protocol != 4 {
 		return nativePRHandoffEnvelope{}, errors.New("Unsupported native installer handoff.")
 	}
 
@@ -153,16 +158,24 @@ func decodeNativePRHandoffEnvelope(input []byte, protocol uint32) (nativePRHando
 	if err := json.Unmarshal(wire.Transfer, &transfer, json.RejectUnknownMembers(true)); err != nil {
 		return nativePRHandoffEnvelope{}, errInvalidNativePRJSON
 	}
-	if *wire.Protocol != protocol {
-		return nativePRHandoffEnvelope{}, errors.New("Unsupported PR installer handoff.")
-	}
-	if transfer.Protocol != transferProtocol {
-		return nativePRHandoffEnvelope{}, errors.New("Unsupported native installer handoff.")
-	}
 	return nativePRHandoffEnvelope{
-		Protocol: protocol, Transfer: transfer, ProvenanceKind: wire.Provenance.Kind,
+		Protocol: *wire.Protocol, Transfer: transfer, ProvenanceKind: wire.Provenance.Kind,
 		Evidence: wire.Provenance.Evidence, ExplicitChannel: *wire.ExplicitChannel,
 	}, nil
+}
+
+func (envelope nativePRHandoffEnvelope) checkProtocol(protocol uint32) error {
+	if envelope.Protocol != protocol {
+		return errors.New("Unsupported PR installer handoff.")
+	}
+	transferProtocol := uint32(NativeHandoffVersion)
+	if protocol == 2 {
+		transferProtocol = nativeLegacyHandoffVersion
+	}
+	if envelope.Transfer.Protocol != transferProtocol {
+		return errors.New("Unsupported native installer handoff.")
+	}
+	return nil
 }
 
 // scanNativePRJSON follows native pr_json.rs. Typed decoders also unmarshal
