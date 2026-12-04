@@ -201,7 +201,11 @@ func (app application) withCodexDigestLaunch(ctx context.Context, root home.Root
 	}
 	defer closeStore()
 	evidence, err := prepareCodexHook(ctx, store, coordinates, claim, probe,
-		runtime.Observer{Process: runner}, os.Getpid(), codex.LifecycleHook{Session: session})
+		runtime.Observer{Process: runner, ReportCallerProbeFailure: true}, os.Getpid(), codex.LifecycleHook{Session: session})
+	var callerProbe *runtime.EmbeddedCodexCallerProbeError
+	if errors.As(err, &callerProbe) {
+		return digestCallerProcessRefusal(ctx)
+	}
 	if err != nil || evidence == nil {
 		return err
 	}

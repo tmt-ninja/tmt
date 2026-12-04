@@ -5,6 +5,7 @@ package runtime
 import (
 	"context"
 	"errors"
+	"fmt"
 	"math"
 	"path/filepath"
 	"slices"
@@ -13,6 +14,13 @@ import (
 
 	"github.com/tmt-ninja/tmt/go/internal/core"
 )
+
+// EmbeddedCodexCallerProbeError distinguishes the initial caller probe
+// from later argv, launcher and placement checks.
+type EmbeddedCodexCallerProbeError struct{ err error }
+
+func (e *EmbeddedCodexCallerProbeError) Error() string { return e.err.Error() }
+func (e *EmbeddedCodexCallerProbeError) Unwrap() error { return e.err }
 
 // ProveEmbeddedCodexHook verifies a callback inside the exact managed
 // foreground. Callers supply the captured owner and a fresh pane probe.
@@ -40,19 +48,35 @@ func (o Observer) ProveEmbeddedCodexHook(ctx context.Context, identity core.Iden
 	default:
 		return Incarnation{}, nil
 	}
-	readMain := func() (int, error) {
+	readMain := func(reportProbeFailure bool) (int, error) {
 		got, err := o.queryPS(ctx, ancestryLimit, "-A", "-o", "pid=,ppid=,pgid=,tpgid=,comm=")
+		if reportProbeFailure {
+			if err == nil && got.ExitCode != 0 {
+				err = fmt.Errorf("Codex caller inventory exited with status %d", got.ExitCode)
+			}
+			if err != nil {
+				return 0, &EmbeddedCodexCallerProbeError{err: err}
+			}
+		}
 		if err != nil || got.ExitCode != 0 {
 			return 0, err
 		}
 		rows := parseProcessRows(got.Stdout, true)
 		return embeddedCodexHookPID(rows, caller, int(binding.PanePID), owner.PID), nil
 	}
-	main, err := readMain()
+	main, err := readMain(o.ReportCallerProbeFailure)
 	if err != nil || main == 0 || session.RuntimeState == "running" && session.Runtime.PID != uint64(main) {
 		return Incarnation{}, err
 	}
 	live, err := o.Observe(ctx, main)
+	if o.ReportCallerProbeFailure {
+		if err == nil && (live.State == Suspended || live.State == Gone) {
+			err = errors.New("observed Codex caller is stopped or gone")
+		}
+		if err != nil {
+			return Incarnation{}, &EmbeddedCodexCallerProbeError{err: err}
+		}
+	}
 	if err != nil || live.State != Alive ||
 		session.RuntimeState == "running" && session.Runtime.StartIdentity != live.Incarnation.Start {
 		return Incarnation{}, err
@@ -77,7 +101,7 @@ func (o Observer) ProveEmbeddedCodexHook(ctx context.Context, identity core.Iden
 	if err != nil || liveOwner.Match(owner) != Alive {
 		return Incarnation{}, err
 	}
-	confirmed, err := readMain()
+	confirmed, err := readMain(false)
 	if err != nil || confirmed != main {
 		return Incarnation{}, err
 	}

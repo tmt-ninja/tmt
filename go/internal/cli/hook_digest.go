@@ -356,7 +356,7 @@ func (app application) proveClaudeStop(ctx context.Context, root home.Root, stor
 	}
 	var callerProbe *claude.DigestCallerProbeError
 	if errors.As(err, &callerProbe) {
-		return capture, main, claudeDigestCallerProcessRefusal(ctx)
+		return capture, main, digestCallerProcessRefusal(ctx)
 	}
 	return capture, main, err
 }
@@ -546,12 +546,12 @@ func proveClaudeDigestTmuxCaller(ctx context.Context, claim callerClaim, probe c
 	observer := runtime.Observer{Process: runner, ReportCallerProbeFailure: true}
 	main, err := observer.MainInPane(ctx, os.Getpid(), int(pane.PID), "claude")
 	if err != nil || main.Valid() && reportedPID != 0 && uint64(main.PID) != uint64(reportedPID) {
-		return runtime.Incarnation{}, claudeDigestCallerProcessRefusal(ctx)
+		return runtime.Incarnation{}, digestCallerProcessRefusal(ctx)
 	}
 	return main, nil
 }
 
-func claudeDigestCallerProcessRefusal(ctx context.Context) hookDigestRefusal {
+func digestCallerProcessRefusal(ctx context.Context) hookDigestRefusal {
 	if deadline, bounded := ctx.Deadline(); bounded && !time.Now().Before(deadline) {
 		return hookDigestRefusal("launch:deadline")
 	}

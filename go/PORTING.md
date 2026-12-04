@@ -4108,6 +4108,11 @@ remove or keep (lead final gap review).
   (`provider_hook_command.rs:1102-1128,1303-1351,1364-1371`).
   Fakes pin missing/replaced panes, explicit errors and definitely-unsent
   recheck. The shared lease, ordinary hooks and BeforeDigest are unchanged.
+  Embedded Codex Digest names explicit initial process inventory or
+  caller incarnation observation failures as `launch:caller:process`.
+  The opt-in keeps argv, launcher and later placement checks separate
+  (`runtime/evidence.rs:117-136`, `provider_hook_command.rs:969-984,1336-1351`).
+  Fakes pin deadline precedence and definitely-unsent parent settlement.
   Handoff:
   go-1/next-wip, remaining caller, process and continuation diagnostics
   still open. Focused checks only.

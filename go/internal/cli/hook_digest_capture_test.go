@@ -1231,6 +1231,7 @@ func TestEmbeddedCodexDigestPreservesCallerSnapshotRefusals(t *testing.T) {
 		probeErr                                     error
 		retry, expire, commandExit, malformed, drift bool
 		pinned, unobserved, rechecking               bool
+		processFailure, expireOnProcess              bool
 		wantProbes, wantReads                        int
 		refusal                                      hookDigestRefusal
 	}{
@@ -1244,6 +1245,10 @@ func TestEmbeddedCodexDigestPreservesCallerSnapshotRefusals(t *testing.T) {
 		{name: "malformed selector stays quiet", malformed: true},
 		{name: "unproved server drift stays quiet", drift: true, wantProbes: 1},
 		{name: "exact snapshot reaches one storage read", wantProbes: 1, wantReads: 1},
+		{name: "explicit caller process failure settles recheck unsent", processFailure: true, rechecking: true,
+			wantProbes: 1, wantReads: 1, refusal: "launch:caller:process"},
+		{name: "caller process failure after deadline", processFailure: true, expireOnProcess: true,
+			wantProbes: 1, wantReads: 1, refusal: "launch:deadline"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			deadline := time.Now().Add(time.Minute)
@@ -1257,6 +1262,18 @@ func TestEmbeddedCodexDigestPreservesCallerSnapshotRefusals(t *testing.T) {
 			}
 			resolutions, discoveries, probes := 0, 0, 0
 			store := &claudeRememberedFixture{t: t}
+			var marker *core.BindingMarker
+			if tc.processFailure {
+				identities, identity, _ := requestIdentitiesFixture()
+				owner := core.ProcessIncarnation{PID: 46, StartIdentity: hookStart}
+				main := core.ProcessIncarnation{PID: 45, StartIdentity: hookStart}
+				binding := core.Binding{ID: "binding", IdentityID: identity.ID, Server: server, PaneID: ref.PaneID,
+					PanePID: 44, PaneIncarnation: new(hookStart),
+					Session: core.BindingSessionState{RuntimeState: "running", LaunchOwner: &owner, Runtime: &main}}
+				marker = new(binding.Marker(*identity))
+				store.callerTestTx.identityTxFake = identityTxFake{records: identities.records}
+				store.callerBindingRepo.row = binding
+			}
 			app := application{store: store, caller: callerSelector{
 				lookup: func(key string) (string, bool) {
 					if key == "TMUX" {
@@ -1299,12 +1316,20 @@ func TestEmbeddedCodexDigestPreservesCallerSnapshotRefusals(t *testing.T) {
 						probe.Server.PID++
 					}
 					if !tc.retry || probes > 1 && !tc.expire {
-						probe.Panes = []core.PaneObservation{{ID: ref.PaneID, PID: 44, Incarnation: new(hookStart)}}
+						probe.Panes = []core.PaneObservation{{ID: ref.PaneID, PID: 44, Incarnation: new(hookStart), Marker: marker}}
 					}
 					return probe, tc.probeErr
 				},
 			}}
+			processProbes := 0
 			runner := digestWorkerRun(func(_ context.Context, spec ports.ProcessSpec) (ports.Bounded, error) {
+				processProbes++
+				if tc.processFailure && processProbes == 1 && len(spec.Args) > 0 && spec.Args[0] == "-A" {
+					if tc.expireOnProcess {
+						ctx.deadline = time.Now().Add(-time.Second)
+					}
+					return ports.Bounded{}, failure
+				}
 				t.Fatalf("unexpected process probe: %v", spec.Args)
 				return ports.Bounded{}, nil
 			})
@@ -1334,7 +1359,8 @@ func TestEmbeddedCodexDigestPreservesCallerSnapshotRefusals(t *testing.T) {
 				err = prove(ctx)
 			}
 			if resolutions != 1 || (discoveries == 1) != (tc.pinned || tc.unobserved) ||
-				probes != tc.wantProbes || store.reads != tc.wantReads || store.rememberedReads != 0 {
+				probes != tc.wantProbes || store.reads != tc.wantReads || store.rememberedReads != 0 ||
+				(processProbes == 1) != tc.processFailure {
 				t.Fatalf("caller resolutions=%d discoveries=%d probes=%d storage reads=%d/%d",
 					resolutions, discoveries, probes, store.reads, store.rememberedReads)
 			}
