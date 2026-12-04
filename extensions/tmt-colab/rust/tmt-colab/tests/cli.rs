@@ -11013,6 +11013,68 @@ fn block_writes_store_the_inline_markdown_they_write_as_marks() {
 }
 
 #[test]
+fn block_writes_admit_quote_and_divider_markdown_and_explicit_document_types() {
+    let pilot = Pilot::new(None);
+    let created = pilot.call(&["page", "create", "--title", "Document blocks", "--json"]);
+    let page = created["pageId"].as_str().unwrap();
+    let insert = |kind: &str, args: &[&str]| {
+        let mut cmd = vec!["block", "insert", page, "--type", kind];
+        cmd.extend_from_slice(args);
+        cmd.push("--json");
+        pilot.call(&cmd)["blockIds"][0].as_str().unwrap().to_owned()
+    };
+    let get = |block: &str| pilot.call(&["block", "get", page, block, "--json"])["block"].clone();
+    let quote = insert("paragraph", &["--text", "> **Quoted** text"]);
+    let divider = insert("paragraph", &["--text=---"]);
+    assert_eq!(get(&quote)["type"], "quote");
+    assert_eq!(
+        get(&quote)["text"],
+        json!({"s":"Quoted text","marks":[{"from":0,"to":6,"mark":"bold"}]})
+    );
+    assert_eq!(get(&divider)["type"], "divider");
+    assert!(get(&divider).get("text").is_none());
+    let edit = insert("paragraph", &["--text", "Replace this"]);
+    pilot.call(&[
+        "block",
+        "text",
+        page,
+        &edit,
+        "--find",
+        "Replace this",
+        "--replace=---",
+        "--json",
+    ]);
+    assert_eq!(get(&edit)["type"], "divider");
+    assert!(get(&edit).get("text").is_none());
+    let opt_out = insert("paragraph", &["--text", "> Literal", "--no-markdown"]);
+    assert_eq!(get(&opt_out)["type"], "paragraph");
+    assert_eq!(get(&opt_out)["text"]["s"], "> Literal");
+    let escaped = insert("paragraph", &["--text", r"\---"]);
+    assert_eq!(get(&escaped)["type"], "paragraph");
+    assert_eq!(get(&escaped)["text"]["s"], "---");
+
+    let direct_quote = insert("quote", &["--text", "Direct quote"]);
+    let direct_divider = insert("divider", &[]);
+    let toggle = insert(
+        "card",
+        &[
+            "--props",
+            r#"{"title":"Details","collapsible":true,"collapsed":true}"#,
+        ],
+    );
+    let child = insert(
+        "paragraph",
+        &["--parent", &toggle, "--text", "Nested detail"],
+    );
+    assert_eq!(get(&direct_quote)["type"], "quote");
+    assert_eq!(get(&direct_divider)["type"], "divider");
+    assert_eq!(
+        get(&toggle)["props"],
+        json!({"title":"Details","collapsible":true,"collapsed":true})
+    );
+    assert_eq!(get(&child)["parent"], toggle);
+}
+#[test]
 fn paragraph_list_marker_hints_match_block_writes_and_page_check() {
     let pilot = Pilot::new(None);
     let created = pilot.call(&["page", "create", "--title", "Lists", "--json"]);

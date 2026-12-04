@@ -50,11 +50,6 @@
     text-decoration-thickness: var(--tmt-ui-rule-width);
     text-underline-offset: 0.15em;
   }
-  & blockquote {
-    padding-left: var(--tmt-ui-space-l);
-    border-left: var(--tmt-ui-indicator-width) solid var(--tmt-ui-color-edge);
-    color: var(--tmt-ui-color-secondary);
-  }
   & hr {
     margin: var(--tmt-ui-space-xl) 0;
     border: 0;
@@ -74,6 +69,10 @@
     color: var(--tmt-ui-color-secondary);
     font-size: var(--tmt-ui-type-caption-size);
     line-height: var(--tmt-ui-type-caption-line-height);
+  }
+  & blockquote {
+    padding-left: var(--tmt-ui-space-l);
+    border-left: var(--tmt-ui-indicator-width) solid var(--tmt-ui-color-edge);
   }
   /* Code wraps rather than scrolling sideways, so a phone never pans a block. */
   & code {

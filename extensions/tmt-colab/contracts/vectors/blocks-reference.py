@@ -391,7 +391,7 @@ link_case("bold text is linked too", "https://x.example", [{"from": 0, "to": 17,
 # of the rule, checked against the hand-written expectation of every case.
 MARK_ORDER = ["bold", "italic", "code", "strike", "underline", "link", "agent", "block", "color", "highlight"]
 PALETTE = ["grey", "brown", "orange", "yellow", "green", "blue", "purple", "pink", "red"]
-ESCAPABLE = set("\\*_`~[]{}()")
+ESCAPABLE = set("\\*_`~[]{}()>-")
 LINK_SCHEMES = ("https://", "http://", "mailto:")
 
 
@@ -653,6 +653,7 @@ md_case("four asterisks stay literal", "****", "****", [])
 md_case("one tilde stays literal", "~a~", "~a~", [])
 md_case("two backticks stay literal", "``a``", "``a``", [])
 md_case("escapes keep their character", "2 \\* 3 \\* 4", "2 * 3 * 4", [])
+md_case("escaped paragraph markers stay literal", "\\> quote and \\---", "> quote and ---", [])
 md_case("an escaped asterisk inside bold", "**a\\*b**", "a*b", [m(0, 3, "bold")])
 md_case("nothing crosses a line feed", "**a\nb**", "**a\nb**", [])
 md_case("each line converts on its own", "**a**\n*b*", "a\nb", [m(0, 1, "bold"), m(2, 3, "italic")])
@@ -673,7 +674,7 @@ doc = {
     "invalid": invalid,
     "autolinkDescription": "Bare URLs that become `link` marks when a writer asks for autolinking (#7202): a token of non-space, non-control characters that starts with `https://` or `http://` (lower-case), after any opening `(`, `[`, `<` or quote, with trailing `.,;:!?*>` and quotes, and a `)` or `]` without its opener in the URL, left out. It must hold something after the scheme, pass the link mark's 2048-byte rule, and not overlap a `link` or `code` mark. `mailto:` is not autolinked. Offsets count scalar values. `links` are the marks the writer adds.",
     "autolink": autolink,
-    "markdownDescription": "Inline Markdown that becomes marks when a writer asks for it (#7218): `**bold**`, `*italic*`, `_italic_`, `~~strike~~`, `` `code` `` (literal content), `[text](url)` when the URL passes the link rule, and the Pandoc span `[text]{.underline .color-<name> .highlight-<name>}` (palette names, each kind once). A delimiter run counts only at its exact length (1 for `*`, `_` and a backtick, 2 for `**` and `~~`) and a closer matches its opener's run; an opener is followed by a non-space and a closer is preceded by one; `_` never opens or closes inside a word; nothing crosses a line feed; a backslash before one of ``\\ * _ ` ~ [ ] { } ( )`` keeps it literal. Only a construct with a character in a `written` span (default: the whole text) converts, and none under a `code` mark. Offsets count scalar values. `expect` is the canonical text after the conversion.",
+    "markdownDescription": "Inline Markdown that becomes marks when a writer asks for it (#7218): `**bold**`, `*italic*`, `_italic_`, `~~strike~~`, `` `code` `` (literal content), `[text](url)` when the URL passes the link rule, and the Pandoc span `[text]{.underline .color-<name> .highlight-<name>}` (palette names, each kind once). A delimiter run counts only at its exact length (1 for `*`, `_` and a backtick, 2 for `**` and `~~`) and a closer matches its opener's run; an opener is followed by a non-space and a closer is preceded by one; `_` never opens or closes inside a word; nothing crosses a line feed; a backslash before one of ``\\ * _ ` ~ [ ] { } ( ) > -`` keeps it literal. Only a construct with a character in a `written` span (default: the whole text) converts, and none under a `code` mark. Offsets count scalar values. `expect` is the canonical text after the conversion.",
     "markdown": markdown,
 }
 text = json.dumps(doc, ensure_ascii=False, indent=2) + "\n"

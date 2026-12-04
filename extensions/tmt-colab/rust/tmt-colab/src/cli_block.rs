@@ -65,11 +65,11 @@ fn flag(name: &'static str, help: &'static str) -> Arg {
         .action(ArgAction::SetTrue)
         .help(help)
 }
-/// Text writes read inline Markdown by default (#7218); this keeps it as typed.
+/// Text writes read Markdown by default (#7218, #7104); this keeps it as typed.
 fn no_markdown() -> Arg {
     flag(
         "no-markdown",
-        "Keep Markdown as typed: no **bold**, *italic*, ~~strike~~, `code`, [link](url) or [text]{.class} becomes a mark",
+        "Keep Markdown as typed, including paragraph quote and divider markers and inline formatting",
     )
 }
 fn option(name: &'static str, value: &'static str, help: &'static str) -> Arg {
@@ -197,7 +197,7 @@ pub fn command() -> Command {
         spec(
             "retype",
             "Turn a text block into another text type",
-            "In place: the block keeps its ID, its text and everything that points at it (discussion threads, block mentions, to-do numbers). Only between paragraph, heading, list, todo, callout and code. Props both types have stay (a list's and a to-do's indent); --level sets a heading's. Into code, the marks go.",
+            "In place: the block keeps its ID, its text and everything that points at it (discussion threads, block mentions, to-do numbers). Only between paragraph, heading, list, todo, quote, callout and code. Props both types have stay (a list's and a to-do's indent); --level sets a heading's. Into code, the marks go.",
             example!("tmt colab block retype 10000000-0000-4000-8000-000000000001 20000000-0000-4000-8000-000000000002 --type heading --level 3"),
         )
         .arg(page())
@@ -376,8 +376,8 @@ fn require_heading(args: &ArgMatches) -> Result<()> {
     }
 }
 
-/// Every op that writes text links the bare URLs it writes (#7202) and reads the inline Markdown it
-/// writes (#7218), unless it says `"autolink"` or `"markdown"` itself: a block's text, a replace or
+/// Every op that writes text links the bare URLs it writes (#7202) and reads the Markdown it
+/// writes (#7218, #7104), unless it says `"autolink"` or `"markdown"` itself: a block's text, a replace or
 /// set, and a table's new or set cells. `--no-markdown` turns the Markdown default off.
 fn inline_writes(mut ops: Value, markdown: bool) -> Value {
     for op in ops.as_array_mut().into_iter().flatten() {

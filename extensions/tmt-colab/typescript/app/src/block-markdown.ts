@@ -9,7 +9,7 @@
  * - A delimiter run counts only at its exact length (1 for `*`, `_` and a backtick; 2 for `**` and
  *   `~~`), and a closer matches its opener's run. An opener is followed by a non-space and a closer
  *   is preceded by one; `_` never opens or closes inside a word. Nothing crosses a line feed.
- * - `\` before one of ``\ * _ ` ~ [ ] { } ( )`` keeps that character literal.
+ * - `\` before one of ``\ * _ ` ~ [ ] { } ( ) > -`` keeps that character literal.
  *
  * Only a construct with a character in a written span converts, and none under a `code` mark, so
  * literal asterisks in text a writer did not write stay as they are. Offsets count scalar values.
@@ -27,7 +27,7 @@ interface Node {
   children: Node[];
 }
 
-const ESCAPABLE = new Set(['\\', '*', '_', '`', '~', '[', ']', '{', '}', '(', ')']);
+const ESCAPABLE = new Set(['\\', '*', '_', '`', '~', '[', ']', '{', '}', '(', ')', '>', '-']);
 /** Rust's `char::is_whitespace` (Unicode White_Space), which `\s` is not: it takes U+FEFF. */
 const SPACE = /[\t\n\v\f\r \u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]/u;
 /** Rust's `char::is_alphanumeric`. */
