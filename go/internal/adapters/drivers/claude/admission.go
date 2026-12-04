@@ -72,6 +72,7 @@ func admitStartup(ctx context.Context, payload []byte, capture StartupCapture, o
 		Runtime:         core.ProcessIncarnation{PID: uint64(main.PID), StartIdentity: main.Start},
 		ProviderSession: event.session, Transition: event.transition,
 		InitialIdle: capture.StartupInput && event.idle, ObservedAtMs: capture.ObservedAtMs, Model: event.model,
+		ContextTokens: event.contextTokens,
 	}
 	var recordedOK bool
 	err = store.Write(ctx, func(tx ports.StoreTx) error {

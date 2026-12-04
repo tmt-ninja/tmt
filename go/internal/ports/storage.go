@@ -120,6 +120,8 @@ type LaunchActivityObservation struct {
 	// driver_state::after_start, a valid one becomes the remembered and the
 	// observed model; otherwise the previous model stays.
 	Model *string
+	// ContextTokens is a resumed start's reported context usage, if any.
+	ContextTokens *uint64
 }
 
 // CodexHookObservation carries external proof of the exact launch owner and
