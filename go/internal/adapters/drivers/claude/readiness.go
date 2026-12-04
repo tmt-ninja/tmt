@@ -86,6 +86,9 @@ type startup struct {
 	// model is the provider-reported active model, unvalidated (native
 	// ClaudeObservation.model); storage keeps only a valid one.
 	model *string
+	// contextTokens is the documented resumed-start usage; any other shape
+	// is ignored (native serde_json::Value::as_u64).
+	contextTokens *uint64
 }
 
 // IsStartupHook recognizes the primary startup or resume envelope before the
@@ -108,6 +111,7 @@ func decodeStartup(input []byte) startup {
 		Session string          `json:"session_id"`
 		Source  string          `json:"source"`
 		Model   *string         `json:"model"`
+		Tokens  json.RawMessage `json:"context_tokens"`
 		Prompt  json.RawMessage `json:"prompt_id"`
 		Agent   json.RawMessage `json:"agent_id"`
 	}
@@ -124,7 +128,12 @@ func decodeStartup(input []byte) startup {
 	default:
 		return startup{}
 	}
-	return startup{session: event.Session, transition: transition, idle: event.Prompt == nil, model: event.Model}
+	result := startup{session: event.Session, transition: transition, idle: event.Prompt == nil, model: event.Model}
+	var tokens uint64
+	if event.Tokens != nil && json.Unmarshal(event.Tokens, &tokens) == nil {
+		result.contextTokens = &tokens
+	}
+	return result
 }
 
 func recordedIncarnation(value *core.ProcessIncarnation) runtime.Incarnation {

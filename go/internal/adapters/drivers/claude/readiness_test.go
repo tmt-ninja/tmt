@@ -80,21 +80,24 @@ func TestClaudeInitialIdleRequiresExactLiveManagedLaunch(t *testing.T) {
 }
 
 // Native claude.rs ClaudeObservation carries the start payload's model as
-// reported (driver_state::after_start validates it later); a model that is
-// not a string refuses the whole payload, as serde does.
+// reported (driver_state::after_start validates it later) and context_tokens
+// only as an unsigned integer; a model that is not a string refuses the
+// whole payload, as serde does.
 func TestClaudeStartupDecodesReportedModel(t *testing.T) {
 	for _, tc := range []struct {
 		payload, session string
 		model            *string
+		tokens           *uint64
 	}{
-		{`{"hook_event_name":"SessionStart","source":"resume","session_id":"s","model":"model-a"}`, "s", new("model-a")},
-		{`{"hook_event_name":"SessionStart","source":"startup","session_id":"s"}`, "s", nil},
-		{`{"hook_event_name":"SessionStart","source":"startup","session_id":"s","model":null}`, "s", nil},
-		{`{"hook_event_name":"SessionStart","source":"startup","session_id":"s","model":7}`, "", nil},
+		{`{"hook_event_name":"SessionStart","source":"resume","session_id":"s","model":"model-a","context_tokens":42}`, "s", new("model-a"), new(uint64(42))},
+		{`{"hook_event_name":"SessionStart","source":"startup","session_id":"s","context_tokens":"42"}`, "s", nil, nil},
+		{`{"hook_event_name":"SessionStart","source":"startup","session_id":"s","model":null,"context_tokens":4.5}`, "s", nil, nil},
+		{`{"hook_event_name":"SessionStart","source":"startup","session_id":"s","model":7}`, "", nil, nil},
 	} {
 		got := decodeStartup([]byte(tc.payload))
-		if got.session != tc.session || (got.model == nil) != (tc.model == nil) || got.model != nil && *got.model != *tc.model {
-			t.Errorf("%s: session %q model %v", tc.payload, got.session, got.model)
+		if got.session != tc.session || (got.model == nil) != (tc.model == nil) || got.model != nil && *got.model != *tc.model ||
+			(got.contextTokens == nil) != (tc.tokens == nil) || got.contextTokens != nil && *got.contextTokens != *tc.tokens {
+			t.Errorf("%s: session %q model %v tokens %v", tc.payload, got.session, got.model, got.contextTokens)
 		}
 	}
 }
