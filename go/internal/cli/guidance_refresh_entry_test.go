@@ -347,10 +347,8 @@ func TestGuidanceRefreshWorkerConvertsRecordedFormerSkill(t *testing.T) {
 					old = []byte("private edits")
 				}
 				must(os.WriteFile(filepath.Join(source, "SKILL.md"), old, 0600))
-				intent := func(path string) []byte {
-					return fmt.Appendf(nil, `{"version":1,"targets":[%q]}`, path)
-				}
-				must(os.WriteFile(registry, intent(former), 0600))
+				originalIntent := fmt.Appendf(nil, `{"version":1,"targets":[%q]}`, former)
+				must(os.WriteFile(registry, originalIntent, 0600))
 				if scenario != "missing" {
 					must(os.Symlink(source, former))
 				}
@@ -368,10 +366,17 @@ func TestGuidanceRefreshWorkerConvertsRecordedFormerSkill(t *testing.T) {
 					return strings.ReplaceAll(string(body), world, "<fixture>")
 				}
 				report := run(status)
-				expectedIntent := former
+				expectedIntent := originalIntent
 				switch scenario {
 				case "verified":
-					expectedIntent = main
+					// Native retired.rs remembers the successor and forgets only
+					// the former target. The existing registry encoders differ
+					// in key order, so pin each writer's bytes.
+					if native == "" {
+						expectedIntent = fmt.Appendf(nil, `{"targets":[%q],"version":1}`, main)
+					} else {
+						expectedIntent = fmt.Appendf(nil, `{"version":1,"targets":[%q]}`, main)
+					}
 					if !strings.Contains(report, `"target":"<fixture>/skills/tmt","changed":true`) {
 						t.Fatalf("conversion report = %s", report)
 					}
@@ -403,7 +408,7 @@ func TestGuidanceRefreshWorkerConvertsRecordedFormerSkill(t *testing.T) {
 						t.Fatalf("protected former link changed: %q (%v)", link, err)
 					}
 				}
-				if body, err := os.ReadFile(registry); err != nil || !bytes.Equal(body, intent(expectedIntent)) {
+				if body, err := os.ReadFile(registry); err != nil || !bytes.Equal(body, expectedIntent) {
 					t.Fatalf("skill intent = %q (%v)", body, err)
 				}
 				if body, err := os.ReadFile(filepath.Join(source, "SKILL.md")); err != nil || !bytes.Equal(body, old) {
