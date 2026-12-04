@@ -456,11 +456,6 @@ func (r bindingRows) observeAdmitted(observation ports.LaunchActivityObservation
 	if !valid {
 		return !observation.InitialIdle, nil
 	}
-	if previous != nil && (previous.PID != observation.Runtime.PID || previous.Start != observation.Runtime.StartIdentity) &&
-		previous.LastActivityMs >= observation.ObservedAtMs {
-		// Newer activity of another process outranks a replay of startup.
-		return true, nil
-	}
 	encoded, next, err := launchStartDocument(document, previous, observation)
 	if err != nil {
 		return false, err
