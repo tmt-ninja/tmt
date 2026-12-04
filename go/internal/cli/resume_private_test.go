@@ -406,9 +406,9 @@ case "$6" in
   'add temporary')
     [ "${TMUX%%,*}" = "$7" ] && [ -n "$TMUX_PANE" ] || exit 97
     if [ "$8" = promote ]; then
-      "$1" add --json --save -- "$TMUX_PANE" Worker > "$3" 2>&1
+      "$1" add --json --save -- "$TMUX_PANE" Worker > "$3" 2> "$3.stderr"
     else
-      "$1" add --json -- "$TMUX_PANE" Worker > "$3" 2>&1
+      "$1" add --json -- "$TMUX_PANE" Worker > "$3" 2> "$3.stderr"
     fi
     ;;
   name)

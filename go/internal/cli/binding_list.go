@@ -535,7 +535,7 @@ func reconcileBindingEntry(tx ports.StoreTx, current bindingEntry, state core.Bi
 	case state == core.BindingEndpointLost && current.identity.Lifetime == core.LifetimeTemporary:
 		changed, err = tx.Identities().Retire(*current.identity, current.binding, false, now)
 		if changed && err == nil {
-			return reconciledBinding{state: state}, nil
+			return reconciledBinding{}, nil
 		}
 	case state == core.BindingEndpointLost || state == core.BindingMarkerMismatch:
 		changed, err = bindings.Detach(*current.binding, now)

@@ -334,6 +334,11 @@ func (b bindingCLI) bind(ctx context.Context, ref ports.PaneRef, caller callerCl
 	if failure != nil {
 		return bindingEntry{}, failure
 	}
+	if selected.reconcileTemporaryName && selected.savedNameEntry != nil && selected.savedNameEntry.identity == nil {
+		// Reservation has created the replacement. Activation must compare
+		// the new unbound identity, not the vacancy left by retirement.
+		selected.savedNameEntry = &bindingEntry{identity: identity}
+	}
 	endpoint := b.tmuxPublication()
 	switch {
 	case legacy != "":
@@ -579,7 +584,8 @@ func (b bindingCLI) reconcilePriorEntry(ctx context.Context, selection bindingSe
 		if err != nil {
 			return err
 		}
-		if result.state != state {
+		retired := state == core.BindingEndpointLost && prior.identity.Lifetime == core.LifetimeTemporary && result.entry.identity == nil
+		if result.state != state && !retired {
 			return bindingUnverified()
 		}
 		successor = result.entry
