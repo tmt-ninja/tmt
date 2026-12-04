@@ -84,8 +84,8 @@ jobs:
         if: failure() && runner.os == 'macOS'
         run: |
           echo "== allocated replicas: $(ls /dev/ttys* 2>/dev/null | wc -l)"
-          echo "== kernel ptmx_max log"
-          sudo -n log show --last 30m --style compact --predicate 'eventMessage CONTAINS "ptmx_max limit"' 2>&1 | tail -20 || true
+          echo "== kernel ptmx_max and devfs_make_node log"
+          sudo -n log show --last 30m --style compact --predicate 'eventMessage CONTAINS "ptmx_max limit" OR eventMessage CONTAINS "devfs_make_node() call failed"' 2>&1 | tail -20 || true
           echo "== holders by command and parent command"
           sudo -n lsof -nP -t /dev/ttys* 2>/dev/null | sort -u > "$RUNNER_TEMP/holders.txt" || true
           echo "holder processes: $(wc -l < "$RUNNER_TEMP/holders.txt")"
