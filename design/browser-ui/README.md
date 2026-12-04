@@ -1046,11 +1046,12 @@ the root graph (`./react`) and reuses its parts rather than copying markup: `Bro
   and no description, so a page in another language mixes in no English; `<id>:<text>:<description>`
   adds the row's own description; the tag's `hint-labels` names its three footer hints the same
   way. `group:<id>:<heading>` renames a group heading
-  (`basic`, `structure`). Any other entry, including a malformed one, is a plain row.
+  (`basic`, `structure`, `media`). Any other entry, including a malformed one, is a plain row.
 - Content: `HeadingBlock` (levels 2 and 3 only; the page title is the GUI header's),
-  `TextBlock`, `ListItemBlock`, `TodoBlock` (`BrowserCheckbox`), `TableBlock` (columns marked
+  `TextBlock`, `QuoteBlock` (semantic quote with a logical start rule), `DividerBlock` (semantic
+  horizontal rule), `ListItemBlock`, `TodoBlock` (`BrowserCheckbox`), `TableBlock` (columns marked
   `hideNarrow` leave the view below 480px of the block's own width), `CardBlock` (the only
-  framed and nesting block, one level, no resting shadow), `Callout` (the tinted notice as a note
+  framed and nesting block, one level, no resting shadow; collapsible cards use a native disclosure), `Callout` (the tinted notice as a note
   in four tones, each with its mark and word, `calloutLabels`), `CodeBlock` (header with filename,
   language and Copy; the `command` variant is `BrowserCommand`), `CodeTextBlock` (a page's code
   block: the same box and body around the page's own text or editor, with no head),
@@ -1077,7 +1078,8 @@ the root graph (`./react`) and reuses its parts rather than copying markup: `Bro
   change image and a downward swipe closes it, as Escape does.
 
 The tmt GUI system ports them as `tmt-ui-block-document`, `tmt-ui-block`, `tmt-ui-block-menu`,
-`tmt-ui-heading-block`, `tmt-ui-text-block`, `tmt-ui-list-item`, `tmt-ui-todo`,
+`tmt-ui-heading-block`, `tmt-ui-text-block`, `tmt-ui-quote-block`, `tmt-ui-divider-block`,
+`tmt-ui-list-item`, `tmt-ui-todo`,
 `tmt-ui-table-block`, `tmt-ui-card-block`, `tmt-ui-callout`, `tmt-ui-code-block`,
 `tmt-ui-block-mention` and `tmt-ui-block-toast`; `block-document` carries `blocks.css` for all
 of them. The additional tags are `tmt-ui-question-block`, `tmt-ui-image-block`,

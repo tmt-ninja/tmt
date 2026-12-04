@@ -1496,6 +1496,21 @@ mod blocks_doc {
         }
 
         #[test]
+        fn paragraph_divider_markdown_converges_against_a_text_retype() {
+            let id = bid(1);
+            let base = json!([{"op":"insert","id":id,"type":"paragraph","text":"Old text"}]);
+            let divider = json!([{"op":"text","id":id,"replace":{"find":"Old text","with":"---"},"markdown":true}]);
+            let heading = json!([{"op":"retype","id":id,"type":"heading","level":3}]);
+            for (one, two) in [(&divider, &heading), (&heading, &divider)] {
+                let (a, b) = diverge(base.clone(), one.clone(), two.clone());
+                assert_eq!(a, b);
+                schema::validate(&a).unwrap();
+                assert_eq!(a[&id]["type"], "divider");
+                assert!(a[&id].get("text").is_none());
+            }
+        }
+
+        #[test]
         fn two_writers_converge_and_each_update_replays_alone() {
             let one = page();
             run(

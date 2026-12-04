@@ -1,0 +1,22 @@
+{
+  "schema": 1,
+  "kind": "component",
+  "tag": "divider-block",
+  "source": "divider-block.js",
+  "props": {},
+  "slots": ["default"],
+  "css": "button.css",
+  "examples": [
+    {
+      "title": "Divider",
+      "markup": "<tmt-ui-block-document><tmt-ui-block label=\"Divider\" kind=\"divider\"><tmt-ui-divider-block></tmt-ui-divider-block></tmt-ui-block></tmt-ui-block-document>",
+      "widths": [
+        1440,
+        390
+      ]
+    }
+  ],
+  "uiParts": [
+    "DividerBlock"
+  ]
+}

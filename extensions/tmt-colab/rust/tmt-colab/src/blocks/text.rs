@@ -322,6 +322,13 @@ impl RichText {
         out
     }
 
+    pub(crate) fn block_marker(
+        &self,
+        written: &[(usize, usize)],
+    ) -> Option<super::markdown::BlockMarker> {
+        super::markdown::block_marker(&self.chars, &|at| self.attrs[at].get(CODE) != 0, written)
+    }
+
     /// Convert the inline Markdown that touches the `written` spans ([`super::markdown`], #7218):
     /// drop its delimiters and escapes and set its marks. The result says what changed, so a
     /// writer can send the same steps.

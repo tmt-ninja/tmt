@@ -254,6 +254,10 @@ function render1(all: Json, id: string, block: Json, surface: Surface): string {
   switch (block.type) {
     case 'paragraph':
       return `<p>${rich(block.text)}</p>\n`;
+    case 'quote':
+      return `<blockquote>${rich(block.text)}</blockquote>\n`;
+    case 'divider':
+      return '<hr>\n';
     case 'heading': {
       const level = props.level === 3 ? 3 : 2;
       return `<h${level}>${rich(block.text)}</h${level}>\n`;

@@ -122,6 +122,10 @@
      "path": "components/dialog"
     },
     {
+     "title": "Divider block",
+     "path": "components/divider-block"
+    },
+    {
      "title": "Dropdown menu",
      "path": "components/dropdown-menu"
     },
@@ -184,6 +188,10 @@
     {
      "title": "Question block",
      "path": "components/question-block"
+    },
+    {
+     "title": "Quote block",
+     "path": "components/quote-block"
     },
     {
      "title": "Rich input",

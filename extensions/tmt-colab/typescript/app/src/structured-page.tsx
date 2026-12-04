@@ -12,6 +12,7 @@ import '@tmt/browser-ui/ui.css';
 import type { SectionSummary } from './bootstrap.js';
 import { sectionProgress } from './section-view.js';
 import {
+  Fragment,
   useCallback,
   useEffect,
   useId,
@@ -55,8 +56,10 @@ import {
   calloutLabels,
   CardBlock,
   CodeTextBlock,
+  DividerBlock,
   HeadingBlock,
   ListItemBlock,
+  QuoteBlock,
   TableBlock,
   TextBlock,
   TodoBlock,
@@ -116,6 +119,8 @@ const INSERT_ROWS = new Map(
 /** The design system's look for each block type the editor draws so far (#6005 step 1). */
 const KIND: Partial<Record<BlockRecord['type'], BlockKind>> = {
   paragraph: 'text',
+  quote: 'quote',
+  divider: 'divider',
   heading: 'heading',
   list: 'list-item',
   todo: 'todo',
@@ -846,7 +851,7 @@ function Blocks({
         // The handle, a menu and a control in the block (a to-do's checkbox) take their own click.
         if (
           target.closest(
-            '[data-slot="block-handle"], [data-slot="block-menu"], input, button, a[href]',
+            '[data-slot="block-handle"], [data-slot="block-menu"], input, button, a[href], summary',
           )
         )
           return;
@@ -1356,25 +1361,30 @@ function InsertPopover({
         placement={sheet ? 'sheet' : side}
         activeId={menu.active && `block-insert-${menu.active}`}
       >
-        {menu.entries.map((entry) => {
+        {menu.entries.map((entry, index) => {
           const row = INSERT_ROWS.get(entry.id);
+          const group = entry.group;
           return (
-            <BlockMenuItem
-              key={entry.id}
-              id={`block-insert-${entry.id}`}
-              icon={row?.icon}
-              description={row?.description}
-              shortcut={entry.shortcut}
-              active={entry.id === menu.active}
-              onMouseMove={movedOver(onHover, entry.id)}
-              // Choosing never takes focus from the editor.
-              onMouseDown={(event) => {
-                event.preventDefault();
-                onPick?.(entry.id);
-              }}
-            >
-              {entry.label}
-            </BlockMenuItem>
+            <Fragment key={entry.id}>
+              {group && menu.entries[index - 1]?.group !== group && (
+                <BlockMenuGroup>{group}</BlockMenuGroup>
+              )}
+              <BlockMenuItem
+                id={`block-insert-${entry.id}`}
+                icon={row?.icon}
+                description={row?.description}
+                shortcut={entry.shortcut}
+                active={entry.id === menu.active}
+                onMouseMove={movedOver(onHover, entry.id)}
+                // Choosing never takes focus from the editor.
+                onMouseDown={(event) => {
+                  event.preventDefault();
+                  onPick?.(entry.id);
+                }}
+              >
+                {entry.label}
+              </BlockMenuItem>
+            </Fragment>
           );
         })}
         {menu.entries.length === 0 && <BlockMenuEmpty>{strings.blockInsert.empty}</BlockMenuEmpty>}
@@ -1967,6 +1977,8 @@ function Content({
           variant={block.props.variant === 'section' ? 'section' : 'card'}
           title={typeof block.props.title === 'string' ? block.props.title : undefined}
           meta={typeof block.props.meta === 'string' ? block.props.meta : undefined}
+          collapsible={block.props.collapsible === true}
+          collapsed={block.props.collapsed === true}
         >
           <Blocks
             tree={tree}
@@ -1992,6 +2004,10 @@ function Content({
           {text}
         </Callout>
       );
+    case 'quote':
+      return <QuoteBlock>{text}</QuoteBlock>;
+    case 'divider':
+      return <DividerBlock />;
     case 'paragraph':
       return (
         <TextBlock placeholder="" editing={typing}>

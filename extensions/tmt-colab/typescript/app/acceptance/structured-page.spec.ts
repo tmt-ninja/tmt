@@ -1378,6 +1378,12 @@ test('keyboard activation of a selected block mention opens its destination', as
   });
 });
 
+const tokens = JSON.parse(
+  fs.readFileSync(new URL('../../../../../design/tokens/tokens.json', import.meta.url), 'utf8'),
+).browser;
+const rgb = (hex: string) =>
+  `rgb(${[1, 3, 5].map((at) => parseInt(hex.slice(at, at + 2), 16)).join(', ')})`;
+
 test('an agent writes inline Markdown and spans with the CLI; the page and its export draw the marks from tokens (#7218)', async () => {
   await withWorld(async (world) => {
     const door = await startDoor(world, await freePort());
@@ -1444,11 +1450,6 @@ test('an agent writes inline Markdown and spans with the CLI; the page and its e
     await expect(page.locator(`[data-block-id="${colors}"] [data-color]`)).toHaveText(hues);
     await expect(page.locator(`[data-block-id="${highlights}"] mark`)).toHaveText(hues);
     await expect(page.locator(`[data-block-id="${todo}"] mark`)).toHaveText('Review');
-    const tokens = JSON.parse(
-      fs.readFileSync(new URL('../../../../../design/tokens/tokens.json', import.meta.url), 'utf8'),
-    ).browser;
-    const rgb = (hex: string) =>
-      `rgb(${[1, 3, 5].map((at) => parseInt(hex.slice(at, at + 2), 16)).join(', ')})`;
     const blocked = block.locator('[data-color="red"]');
     // The export writes names, never values, and Colab draws them from the same tokens.
     const out = fs.mkdtempSync(path.join(os.tmpdir(), 'inline-marks-export-'));
@@ -1495,6 +1496,88 @@ test('an agent writes inline Markdown and spans with the CLI; the page and its e
           });
         }
       }
+  });
+});
+
+test('CLI quote and divider markers and an explicit Toggle draw in the page and its export (#7104)', async () => {
+  await withWorld(async (world) => {
+    const door = await startDoor(world, await freePort());
+    const owner = await pairBrowser(world, 'document-blocks-owner');
+    const cli = (args: string[]) =>
+      JSON.parse(run(world, world.binaries.colab, [...args, '--json']));
+    const { pageId, path: pagePath } = cli([
+      'page',
+      'create',
+      '--title',
+      'Document blocks',
+      '--no-open',
+    ]);
+    const insert = (kind: string, ...args: string[]) =>
+      cli(['block', 'insert', pageId, '--type', kind, ...args]).blockIds[0] as string;
+    const quote = insert('paragraph', '--text', '> **Quoted** text');
+    const divider = insert('paragraph', '--text=---');
+    const edited = insert('paragraph', '--text', 'Replace this');
+    const literal = insert('paragraph', '--text', '> Literal', '--no-markdown');
+    const toggle = insert(
+      'card',
+      '--props',
+      '{"title":"Additional context","collapsible":true,"collapsed":true}',
+    );
+    const child = insert('paragraph', '--parent', toggle, '--text', 'Nested detail');
+    const page = await owner.context.newPage();
+    await page.goto(new URL(pagePath, door.origin).href);
+    const block = (id: string) => page.locator(`[data-block-id="${id}"]`);
+    await expect(block(quote).locator('blockquote strong')).toHaveText('Quoted');
+    await expect(block(divider).getByRole('separator')).toHaveCount(1);
+    await expect(block(literal)).toHaveText('> Literal');
+    await expect(block(edited)).toHaveText('Replace this');
+    cli(['block', 'text', pageId, edited, '--find', 'Replace this', '--replace=---']);
+    await expect(block(edited).getByRole('separator')).toHaveCount(1);
+    await page.reload();
+    await expect(block(edited).getByRole('separator')).toHaveCount(1);
+    const summary = block(toggle).locator('summary');
+    await expect(summary).toHaveText('Additional context');
+    await expect(block(child)).toBeHidden();
+    await summary.focus();
+    await summary.press('Enter');
+    await expect(block(child)).toBeVisible();
+
+    const output = fs.mkdtempSync(path.join(world.root, 'document-blocks-export-'));
+    const exported = cli(['export', pageId, '--dir', output]);
+    const html = fs.readFileSync(path.join(exported.directory as string, 'page.html'), 'utf8');
+    expect(html).toContain('<blockquote><strong>Quoted</strong> text</blockquote>');
+    expect(html.match(/<hr>/g)).toHaveLength(2);
+    expect(html).toContain(
+      '<details class="tmt-ui-disclosure"><summary>Additional context</summary>',
+    );
+    const copy = createPage(world, 'Document blocks export', html);
+    const exportPage = await owner.context.newPage();
+    await exportPage.goto(new URL(copy.path, door.origin).href);
+    const frame = exportPage.frameLocator('iframe');
+    await expect(frame.locator('blockquote')).toHaveText('Quoted text');
+    await expect(frame.locator('hr')).toHaveCount(2);
+    await expect(frame.locator('details summary')).toHaveText('Additional context');
+
+    for (const width of [1440, 390]) {
+      for (const theme of ['light', 'dark'] as const) {
+        for (const view of [page, exportPage]) {
+          await view.setViewportSize({ width, height: 900 });
+          await view.emulateMedia({ colorScheme: theme, reducedMotion: 'reduce' });
+        }
+        // Wait for the requested palette to reach the iframe before capturing it.
+        const ink = rgb(tokens.color.text[theme]);
+        await expect(block(quote).locator('blockquote')).toHaveCSS('color', ink);
+        await expect(frame.locator('blockquote')).toHaveCSS('color', ink);
+        await expect(frame.locator('body')).toHaveCSS(
+          'background-color',
+          rgb(tokens.surface.paper[theme]),
+        );
+        if (process.env.COLAB_CAPTURE_DIR) {
+          await page.screenshot({ path: capturePath(`7104-native-${width}-${theme}.png`) });
+          await exportPage.screenshot({ path: capturePath(`7104-export-${width}-${theme}.png`) });
+        }
+      }
+    }
   });
 });
 

@@ -16,9 +16,12 @@ export interface BlockSelection {
 const order = (tree: BlockTree) => tree.flat().map((block) => block.id);
 
 /** The selected blocks in reading order. */
-export function selectedIds(tree: BlockTree, selection: BlockSelection | undefined): string[] {
+export function selectedIds(
+  tree: BlockTree,
+  selection: BlockSelection | undefined,
+  ids: readonly string[] = order(tree),
+): string[] {
   if (!selection) return [];
-  const ids = order(tree);
   const from = ids.indexOf(selection.anchor);
   const to = ids.indexOf(selection.focus);
   if (from < 0 && to < 0) return [];
@@ -36,8 +39,8 @@ export function extendSelection(
   tree: BlockTree,
   selection: BlockSelection,
   direction: 'up' | 'down',
+  ids: readonly string[] = order(tree),
 ): BlockSelection {
-  const ids = order(tree);
   const at = ids.indexOf(selection.focus);
   if (at < 0) return selection;
   const next = ids[Math.max(0, Math.min(ids.length - 1, at + (direction === 'up' ? -1 : 1)))]!;

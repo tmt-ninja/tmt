@@ -2,6 +2,7 @@
 //! `apply` checks a batch of ops against the current `blocks` value, in order, and returns the
 //! next value, the receipt and the normalized steps the decoder replays on the Yjs document as
 //! granular edits. One bad op refuses the whole batch. No Yjs, storage or authority here.
+use super::markdown::BlockMarker;
 use super::{
     merge, pos,
     schema::{self, ROOT, ROW, TYPES},
@@ -325,12 +326,32 @@ impl Editing {
         if block_type == "question" && props.get("group").is_some() {
             return Err(Refusal::QuestionGroup);
         }
+        let (markdown, autolink) = (markdowning(op)?, autolinking(op)?);
         let mut block =
             json!({"type": block_type, "parent": parent, "pos": position, "props": props});
+        let mut landed_type = block_type;
         match (schema::has_text(block_type), op.get("text")) {
             (true, given) => {
                 let body = given.map_or(Ok(""), |v| plain_text(v, limits::BLOCK_TEXT_BYTES))?;
-                block["text"] = plain_value(body);
+                let mut body = body;
+                if markdown && block_type == "paragraph" {
+                    let text = RichText::plain(body);
+                    if let Some(marker) = text.block_marker(&[(0, text.len())]) {
+                        schema::validate_props(block_type, &block["props"])?;
+                        landed_type = match marker {
+                            BlockMarker::Quote => {
+                                body = &body[2..];
+                                "quote"
+                            }
+                            BlockMarker::Divider => "divider",
+                        };
+                        block["type"] = json!(landed_type);
+                        block["props"] = json!({});
+                    }
+                }
+                if schema::has_text(landed_type) {
+                    block["text"] = plain_value(body);
+                }
             }
             (false, None) => {}
             (false, Some(_)) => return Err(Refusal::Invalid),
@@ -340,8 +361,7 @@ impl Editing {
             block: block.clone(),
         });
         self.doc.insert(key.into(), block);
-        let writes = markdowning(op)? || autolinking(op)?;
-        if writes && schema::rich(block_type) {
+        if (markdown || autolink) && schema::rich(landed_type) {
             let mut text = self.text_of(key, None)?;
             let written = vec![(0, text.len())];
             self.inline_written(op, key, None, &mut text, written)?;
@@ -632,8 +652,53 @@ impl Editing {
                 value,
             });
         }
-        let writes = markdowning(op)? || autolinking(op)?;
-        if writes && (column.is_some() || schema::rich(self.block_type(key)?)) {
+        let (markdown, autolink) = (markdowning(op)?, autolinking(op)?);
+        if markdown
+            && column.is_none()
+            && self.block_type(key)? == "paragraph"
+            && self.block(key)?.get("deleted").is_none()
+            && let Some(marker) = current.block_marker(&written)
+        {
+            match marker {
+                BlockMarker::Quote => {
+                    current.splice(0, 2, "");
+                    self.steps.push(Step::Splice {
+                        id: key.into(),
+                        column: None,
+                        from: 0,
+                        to: 2,
+                        text: String::new(),
+                    });
+                    for (from, to) in &mut written {
+                        *from = from.saturating_sub(2);
+                        *to = to.saturating_sub(2);
+                    }
+                    let block = self.doc.get_mut(key).ok_or(Refusal::NotFound)?;
+                    block["type"] = json!("quote");
+                    block["props"] = json!({});
+                    self.steps.push(Step::Retype {
+                        id: key.into(),
+                        block_type: "quote".into(),
+                        props: Map::new(),
+                        text: None,
+                    });
+                }
+                BlockMarker::Divider => {
+                    // Replace the whole record at the same ID. A concurrent retype or text
+                    // write still targets the old map, so it cannot leave a divider with text.
+                    let block = self.doc.get_mut(key).ok_or(Refusal::NotFound)?;
+                    *block = json!({
+                        "type": "divider", "parent": block["parent"], "pos": block["pos"], "props": {},
+                    });
+                    self.steps.push(Step::Put {
+                        id: key.into(),
+                        block: block.clone(),
+                    });
+                    return Ok(());
+                }
+            }
+        }
+        if (markdown || autolink) && (column.is_some() || schema::rich(self.block_type(key)?)) {
             self.inline_written(op, key, column, &mut current, written)?;
         }
         self.store_text(key, column, &current)?;

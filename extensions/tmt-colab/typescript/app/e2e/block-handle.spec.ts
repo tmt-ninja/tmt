@@ -150,7 +150,7 @@ for (const block of ['two', 'nested'] as const)
       else {
         await page
           .getByRole('listbox', { name: 'Insert a block' })
-          .getByRole('option', { name: /^Paragraph/ })
+          .getByRole('option', { name: 'Text Plain text /text', exact: true })
           .click();
         await expect
           .poll(() =>

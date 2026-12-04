@@ -25,6 +25,9 @@ block carries what, and how much colour it uses. Commands, props and the Markdow
 | `chart` | Numbers across categories or periods (`bar`, `stacked-bar`) or progress to a total (`meter`) | A single number (write it), or more series than a reader can name |
 | `diagram` | A flow, a sequence or a set of states | A list drawn as boxes |
 | `card` | A group of blocks that belong together, such as a `section` card around a question and its context | A frame around one paragraph |
+| `quote` | A short passage from a review, decision or source | Your own summary of the passage |
+| `divider` | A break between distinct parts of a page | A line under every heading |
+| Toggle (`card` with `collapsible: true`) | Optional evidence or reproduction steps behind a clear title | The outcome, recommendation or next step |
 | `question` | One decision, next to the context it needs | Several decisions in one block, or a question the page answers itself |
 | `todo` | Work that someone checks off. It drives the section's progress | Status words in a list |
 | `image` | Evidence: screenshots before and after, each with a caption that says what to look at | Decoration |
@@ -101,14 +104,18 @@ Context, the options compared in one table, a recommendation, then the question.
 
 ### Review page
 
-One review callout, what changed with its evidence, the proposal, then findings as to-dos.
+One review callout, the change and its original feedback, the proposal, then findings as to-dos.
+Put optional verification details in a Toggle beside the proposal.
 
 ```json
 [
   {"op":"insert","id":"40000000-0000-4000-8000-000000000001","type":"callout","props":{"tone":"review","heading":"Ready for review"},"text":"The settings panel moves into one sheet on phones."},
   {"op":"insert","id":"40000000-0000-4000-8000-000000000002","type":"heading","props":{"level":2},"text":"What changed"},
+  {"op":"insert","id":"40000000-0000-4000-8000-000000000003","type":"quote","text":"Keep every setting on one sheet at phone width."},
   {"op":"insert","id":"40000000-0000-4000-8000-000000000004","type":"heading","props":{"level":2},"text":"Proposal"},
   {"op":"insert","id":"40000000-0000-4000-8000-000000000005","type":"mockup","props":{"system":"tmt-gui","preset":"390","markup":"<main><h1>Settings</h1><p>Every option on one sheet.</p><tmt-ui-button>Save</tmt-ui-button></main>"}},
+  {"op":"insert","id":"40000000-0000-4000-8000-000000000009","type":"card","props":{"title":"Verification details","collapsible":true,"collapsed":true}},
+  {"op":"insert","id":"40000000-0000-4000-8000-000000000010","type":"paragraph","parent":"40000000-0000-4000-8000-000000000009","text":"At 390 px, tab from the last option to Save and confirm that focus stays in the sheet."},
   {"op":"insert","id":"40000000-0000-4000-8000-000000000006","type":"heading","props":{"level":2},"text":"Findings"},
   {"op":"insert","id":"40000000-0000-4000-8000-000000000007","type":"todo","text":"Save sits under the fold at `390` px"},
   {"op":"insert","id":"40000000-0000-4000-8000-000000000008","type":"todo","props":{"checked":true},"text":"Labels match the [style guide](https://example.com/style)"}

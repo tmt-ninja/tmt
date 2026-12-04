@@ -236,6 +236,14 @@
     ]
    },
    {
+    "slug": "divider-block",
+    "title": "Divider block",
+    "html": "<div class=\"tmt-design-docs\"><tmt-ui-component-docs page=\"components/divider-block\"></tmt-ui-component-docs></div>",
+    "path": "components/divider-block",
+    "description": "A horizontal rule between document sections.",
+    "usage": "import { DividerBlock } from '@tmt/browser-ui/blocks';\n\n<DividerBlock />"
+   },
+   {
     "slug": "dropdown-menu",
     "title": "Dropdown menu",
     "html": "<div class=\"tmt-design-docs\"><tmt-ui-component-docs page=\"components/dropdown-menu\"></tmt-ui-component-docs></div>",
@@ -362,6 +370,14 @@
     "path": "components/question-block",
     "description": "A presentational question with choices or a short answer; Other provides a text answer. QuestionBlockEditor edits the title, kind and choices in the same box, with Other as the fixed last choice. In Colab, use tmt-question for persistent questions and answers.",
     "usage": "import { QuestionBlock } from '@tmt/browser-ui/blocks';\nimport '@tmt/browser-ui/blocks.css';\n\n<QuestionBlock title=\"Which screen first?\" agent=\"gui-lead\" choices={['Insert', 'Handle']} onSend={sendAnswer} />"
+   },
+   {
+    "slug": "quote-block",
+    "title": "Quote block",
+    "html": "<div class=\"tmt-design-docs\"><tmt-ui-component-docs page=\"components/quote-block\"></tmt-ui-component-docs></div>",
+    "path": "components/quote-block",
+    "description": "A quoted passage with a logical start rule.",
+    "usage": "import { QuoteBlock } from '@tmt/browser-ui/blocks';\n\n<QuoteBlock>Make the change easy to review.</QuoteBlock>"
    },
    {
     "slug": "rich-input",

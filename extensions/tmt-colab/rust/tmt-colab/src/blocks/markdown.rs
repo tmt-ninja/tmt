@@ -8,7 +8,7 @@
 //! - A delimiter run counts only at its exact length (1 for `*`, `_` and a backtick; 2 for `**` and
 //!   `~~`), and a closer matches its opener's run. An opener is followed by a non-space and a closer
 //!   is preceded by one; `_` never opens or closes inside a word. Nothing crosses a line feed.
-//! - `\` before one of ``\ * _ ` ~ [ ] { } ( )`` keeps that character literal.
+//! - `\` before one of ``\ * _ ` ~ [ ] { } ( ) > -`` keeps that character literal.
 //!
 //! Only a construct with a character in a written span converts, and none under a `code` mark, so
 //! literal asterisks in text an op did not write stay as they are. Offsets count scalar values.
@@ -17,7 +17,43 @@ use super::text::{LINK_SCHEMES, PALETTE, safe_url};
 /// The marks a bracket's tail sets: a mark name and its value, if it takes one.
 type TailMarks = Vec<(&'static str, Option<String>)>;
 
-const ESCAPABLE: [char; 11] = ['\\', '*', '_', '`', '~', '[', ']', '{', '}', '(', ')'];
+const ESCAPABLE: [char; 13] = [
+    '\\', '*', '_', '`', '~', '[', ']', '{', '}', '(', ')', '>', '-',
+];
+
+/// Markdown that changes the kind of a paragraph, rather than marking its text.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum BlockMarker {
+    Quote,
+    Divider,
+}
+
+pub(super) fn block_marker(
+    chars: &[char],
+    coded: &impl Fn(usize) -> bool,
+    written: &[(usize, usize)],
+) -> Option<BlockMarker> {
+    let (kind, end) = match chars {
+        ['>', ' ', rest @ ..] if rest.iter().any(|c| !c.is_whitespace()) => (BlockMarker::Quote, 2),
+        ['-', '-', '-', rest @ ..]
+            if rest.iter().all(|c| matches!(c, ' ' | '\t' | '\r' | '\n')) =>
+        {
+            (BlockMarker::Divider, 3)
+        }
+        _ => return None,
+    };
+    let touched = written.iter().any(|&(from, to)| from < to && from < end);
+    (touched && !(0..end).any(coded)).then_some(kind)
+}
+
+/// Advice for a paragraph kept as literal markup by a CLI write or a page check.
+pub fn paragraph_marker_hint(source: &str) -> Option<&'static str> {
+    let chars: Vec<_> = source.chars().collect();
+    match block_marker(&chars, &|_| false, &[(0, chars.len())])? {
+        BlockMarker::Quote => Some("quote-marker-paragraph"),
+        BlockMarker::Divider => Some("divider-marker-paragraph"),
+    }
+}
 
 /// One construct in the source, by its character offsets.
 #[derive(Debug)]

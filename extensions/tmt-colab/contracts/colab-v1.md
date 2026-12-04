@@ -3283,7 +3283,7 @@ below; any other key, type or shape is refused.
 
 | Key       | Value                                                                                                                                                            |
 | --------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `type`    | One of the fifteen types below, or the internal `row`; changes only by `retype` between the six [retype types](#retype-6742)                                     |
+| `type`    | One of the types below, or the internal `row`. Changes by [retype](#retype-6742) or through a paragraph Markdown marker (#7104)                                  |
 | `parent`  | `root` or the ID of a `card`; a card never holds a card; a `row`'s parent is its table                                                                           |
 | `pos`     | Fractional sort key: 1 to 64 characters of `0-9A-Za-z`, never ending in `0`; siblings order by `(pos, id)`, so two writers that pick one key keep a stable order |
 | `props`   | Nested `Y.Map` of plain values; only the keys of the type's schema                                                                                               |
@@ -3297,6 +3297,8 @@ back with it on `restore`.
 | Type          | Text  | Props (all optional unless noted)                                                                                                                              |
 | ------------- | ----- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `paragraph`   | rich  | `tone` `default\|muted`                                                                                                                                        |
+| `quote`       | rich  | None. Drawn as a quoted passage.                                                                                                                               |
+| `divider`     | none  | None. Drawn as a horizontal rule.                                                                                                                              |
 | `heading`     | rich  | `level` 2 or 3, `progress` `off` (absent: its section counts automatically, #6619; a stored `done` counts nothing, #6997)                                      |
 | `list`        | rich  | `style` `bullet\|number`, `indent` 0-2                                                                                                                         |
 | `todo`        | rich  | `checked`, `assignee` (128 bytes), `due` (`YYYY-MM-DD`), `thread` (the comment thread whose Ask made it, #6474), `indent` 0-2                                  |
@@ -3418,6 +3420,15 @@ conversion is its own undo step), the inline Markdown in pasted plain text (a pa
 nothing converts in a plain block. A rendering (`blocks::html`, `renderBlocks`) writes `<s>`, `<u>`,
 `<span data-color="<name>">` and `<mark data-highlight="<name>">`, and Colab's editorial layer draws
 the names from the tokens.
+
+A paragraph insert or text write with `markdown: true` also admits two structural markers (#7104).
+A leading `> ` with nonblank content makes a rich-text `quote`. Its payload uses the same inline
+rule and written offsets. A standalone `---` makes a text-free `divider`. The marker must overlap
+text the op wrote after merge and must be outside code marks. Other block types, table cells and
+escaped markers keep their structure. The CLI default and its opt-outs are the same as for inline
+marks. A conversion preserves the block ID and its landed place. The text edit for a divider
+replaces its block record as a unit, so changes to the old record by a concurrent writer do not
+attach text to the divider.
 
 #### Limits
 
@@ -3576,11 +3587,11 @@ tombstone still restores, and the question registry and state come across).
 
 #### Retype (#6742)
 
-A block of one of the six retype types, `paragraph`, `heading`, `list`, `todo`, `callout` and `code`,
+A block of one of the retype types, `paragraph`, `heading`, `list`, `todo`, `quote`, `callout` and `code`,
 turns into another of them in place with the `retype` op (`tmt colab block retype`, and Turn into in
 the block actions menu). It keeps its ID, its `parent` and `pos`, and its `Y.Text`, so what points at
 the block stays: discussion threads anchored to it, `block` mention marks on this or other pages, Work
-orders and to-do numbers keyed `pageId:blockId`. Any other type never changes. The op sets `type` and
+orders and to-do numbers keyed `pageId:blockId`. The explicit `retype` op accepts only those types. It sets `type` and
 the props, as one gesture:
 
 | From → to       | Props after the op                                                          |

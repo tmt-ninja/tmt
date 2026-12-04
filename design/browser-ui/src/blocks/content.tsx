@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react';
-import { Check, Copy } from 'lucide-react';
+import { Check, ChevronRight, Copy } from 'lucide-react';
+import { BrowserDisclosure } from '../disclosure.js';
 import { BrowserCheckbox } from '../checkbox.js';
 import { BrowserCommand } from '../command.js';
 import { BrowserNotice } from '../notice.js';
@@ -70,6 +71,18 @@ export function TextBlock({
       {children}
     </Tag>
   );
+}
+
+export function QuoteBlock({ children }: { children?: ReactNode }) {
+  return (
+    <blockquote data-slot="quote-block" className="tmt-block-quote">
+      {children}
+    </blockquote>
+  );
+}
+
+export function DividerBlock() {
+  return <hr data-slot="divider-block" className="tmt-block-divider" />;
 }
 
 export interface ListItemBlockProps {
@@ -241,12 +254,39 @@ export interface CardBlockProps {
   variant?: 'card' | 'section';
   title?: ReactNode;
   meta?: ReactNode;
+  collapsible?: boolean;
+  /** Initial disclosure state when the card is collapsible. */
+  collapsed?: boolean;
   /** Its child blocks: one level only, never another card. */
   children?: ReactNode;
 }
 
 /** The only block that nests, and the only one that draws a frame. */
-export function CardBlock({ variant = 'card', title, meta, children }: CardBlockProps) {
+export function CardBlock({
+  variant = 'card',
+  title,
+  meta,
+  collapsible,
+  collapsed,
+  children,
+}: CardBlockProps) {
+  if (collapsible) {
+    return (
+      <BrowserDisclosure
+        data-slot="card-block"
+        open={!collapsed}
+        summary={
+          <>
+            <ChevronRight aria-hidden="true" className="tmt-block-toggle-chevron" />
+            <span>{title || 'Toggle'}</span>
+          </>
+        }
+      >
+        {meta !== undefined && <span className="tmt-block-card-meta">{meta}</span>}
+        <div className="tmt-block-card-body">{children}</div>
+      </BrowserDisclosure>
+    );
+  }
   return (
     <section data-slot="card-block" className="tmt-block-card" data-variant={variant}>
       {(title !== undefined || meta !== undefined) && (

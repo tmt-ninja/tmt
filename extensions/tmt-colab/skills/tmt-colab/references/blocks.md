@@ -17,11 +17,14 @@ should read, which block to use when, colour meanings and three worked pages are
 | Content | Block type |
 | --- | --- |
 | Body prose | `paragraph` |
+| Quoted passage that can carry inline marks | `quote` |
+| Horizontal break between parts of the document | `divider` |
 | Section or inline ticket heading (levels 2-3) | `heading` |
 | Bulleted or numbered items (nested up to 2 levels) | `list` |
 | Checkable task or acceptance item | `todo` |
 | Tabular data (add rows with `block table`) | `table` |
-| Grouped region or collapsible section | `card` |
+| Grouped region | `card` |
+| Toggle with a title and child blocks | `card` with `collapsible: true` (insert children with `--parent CARD`) |
 | Decision or question awaiting a reader's answer | `question` |
 | Status banner, warning, or highlighted notice | `callout` |
 | Shell command, config, or source snippet | `code` |
@@ -72,9 +75,23 @@ Classes combine in one span: `[Blocked]{.color-red .highlight-red}`. Colours are
 `grey`, `brown`, `orange`, `yellow`, `green`, `blue`, `purple`, `pink`, `red`; a hex or CSS value is
 refused, and an unknown class leaves the span as typed. A construct stays on one line, an opener is
 followed by a non-space and a closer is preceded by one, and `_` inside a word stays literal
-(`snake_case`). Put a backslash before one of ``\ * _ ` ~ [ ] { } ( )`` to keep it literal. Only what the command
+(`snake_case`). Put a backslash before one of ``\ * _ ` ~ [ ] { } ( ) > -`` to keep it literal. Only what the command
 writes converts: older text keeps its asterisks. `--no-markdown` (or `"markdown": false` on a batch
 op) writes text exactly as given, and a `code` block never converts.
+
+Use `> ` at the start of a paragraph to make a quote, or write a standalone `---` to make a
+divider. The quote still supports inline marks. A marker elsewhere in prose stays literal. Write
+`\>` or `\---` for a literal marker, or use `--no-markdown` to keep the entire input as written.
+Use the explicit types if you already know the block you want.
+
+```sh
+tmt colab block insert PAGE --type quote --text 'A quoted passage.' --json
+tmt colab block insert PAGE --type divider --json
+tmt colab block insert PAGE --type card --props '{"title":"Details","collapsible":true}' --json
+tmt colab block insert PAGE --type paragraph --parent CARD --text 'Additional context.' --json
+tmt colab block insert PAGE --type paragraph --text '> **Quoted** text.' --json
+tmt colab block insert PAGE --type paragraph --text=--- --json
+```
 
 The range form sets or clears one mark on existing text: `block text ... --mark bold --from 0 --to 5`
 (offsets in characters; `--value` for `link`, `agent`, `block`, `color` and `highlight`; `--clear` to

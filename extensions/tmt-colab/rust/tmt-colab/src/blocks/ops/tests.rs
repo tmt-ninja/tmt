@@ -566,6 +566,80 @@ fn markdown_turns_what_an_op_writes_into_marks() {
     );
 }
 
+#[test]
+fn paragraph_markdown_turns_written_leading_markers_into_document_blocks() {
+    let initial = must(
+        &empty(),
+        json!([
+            {"op":"insert", "id":bid(1), "type":"paragraph", "text":"> **Quoted** text", "markdown":true},
+            {"op":"insert", "id":bid(2), "type":"paragraph", "text":"---", "markdown":true},
+            {"op":"insert", "id":bid(3), "type":"paragraph", "text":"Original."},
+            {"op":"insert", "id":bid(4), "type":"paragraph", "text":"Replace this"},
+            {"op":"insert", "id":bid(5), "type":"paragraph", "text":"> Old marker"},
+            {"op":"insert", "id":bid(6), "type":"paragraph", "text":r"\> Literal", "markdown":true},
+            {"op":"insert", "id":bid(7), "type":"paragraph", "text":r"\---", "markdown":true},
+            {"op":"insert", "id":bid(8), "type":"code", "text":"---", "markdown":true},
+            {"op":"insert", "id":bid(9), "type":"paragraph", "text":"> Opt out", "markdown":false},
+            {"op":"insert", "id":bid(10), "type":"paragraph", "text":"--- inline", "markdown":true},
+            {"op":"insert", "id":bid(11), "type":"table", "props":{"columns":[{"id":"a","name":"Note"}]}},
+            {"op":"table", "id":bid(11), "action":"add-row", "row":bid(12), "cells":{"a":"> **Cell**"}, "markdown":true}
+        ]),
+    );
+    let base = initial.next;
+    assert_eq!(base[bid(1)]["type"], "quote");
+    assert_eq!(
+        base[bid(1)]["text"],
+        json!({
+            "s":"Quoted text","marks":[{"from":0,"to":6,"mark":"bold"}]
+        })
+    );
+    assert_eq!(base[bid(2)]["type"], "divider");
+    assert!(base[bid(2)].get("text").is_none());
+    assert_eq!(
+        base[bid(12)]["cells"]["a"],
+        json!({
+            "s":"> Cell","marks":[{"from":2,"to":6,"mark":"bold"}]
+        })
+    );
+    for (id, kind, text) in [
+        (6, "paragraph", "> Literal"),
+        (7, "paragraph", "---"),
+        (8, "code", "---"),
+        (9, "paragraph", "> Opt out"),
+        (10, "paragraph", "--- inline"),
+    ] {
+        assert_eq!(base[bid(id)]["type"], kind);
+        assert_eq!(base[bid(id)]["text"]["s"], text);
+    }
+
+    let remote = must(&base, json!([
+        {"op":"text", "id":bid(3), "replace":{"find":"Original.","with":"Original. Remote addition."}}
+    ])).next;
+    let changed = must(
+        &remote,
+        json!([
+            {"op":"text", "id":bid(3), "base":"Original.", "set":"> Original.", "markdown":true},
+            {"op":"text", "id":bid(4), "replace":{"find":"Replace this","with":"---"}, "markdown":true},
+            {"op":"text", "id":bid(5), "replace":{"find":"marker","with":"**marker**"}, "markdown":true},
+            {"op":"text", "id":bid(6), "replace":{"find":"Literal","with":"Still literal"}, "markdown":true},
+            {"op":"text", "id":bid(7), "base":"---", "set":"--- ", "markdown":true}
+        ]),
+    );
+    assert_eq!(changed.next[bid(3)]["type"], "quote");
+    assert_eq!(
+        changed.next[bid(3)]["text"]["s"],
+        "Original. Remote addition."
+    );
+    assert_eq!(changed.next[bid(4)]["type"], "divider");
+    assert!(changed.next[bid(4)].get("text").is_none());
+    assert_eq!(changed.next[bid(4)]["pos"], remote[bid(4)]["pos"]);
+    assert_eq!(changed.next[bid(5)]["type"], "paragraph");
+    assert_eq!(changed.next[bid(5)]["text"]["s"], "> Old marker");
+    assert_eq!(changed.next[bid(6)]["type"], "paragraph");
+    assert_eq!(changed.next[bid(7)]["type"], "paragraph");
+    schema::validate(&changed.next).unwrap();
+}
+
 fn text_of_block(doc: &Value, n: u32) -> String {
     doc[bid(n)]["text"]["s"].as_str().unwrap().to_owned()
 }

@@ -129,7 +129,7 @@ export interface BlockDocumentProps {
 /** <tmt-ui-block>: props from its schema, slots as nodes. */
 export interface BlockProps {
   label?: string;
-  kind?: "heading" | "text" | "list-item" | "todo" | "table" | "card" | "callout" | "code";
+  kind?: "heading" | "text" | "quote" | "divider" | "list-item" | "todo" | "table" | "card" | "callout" | "code";
   state?: "idle" | "hover" | "selected" | "dragging";
   selected?: boolean;
   readonly?: boolean;
@@ -152,6 +152,18 @@ export interface BlockMenuProps {
 /** <tmt-ui-heading-block>: props from its schema, slots as nodes. */
 export interface HeadingBlockProps {
   level?: "2" | "3";
+  children?: ReactNode;
+}
+
+/** <tmt-ui-quote-block>: props from its schema, slots as nodes. */
+export interface QuoteBlockProps {
+
+  children?: ReactNode;
+}
+
+/** <tmt-ui-divider-block>: props from its schema, slots as nodes. */
+export interface DividerBlockProps {
+
   children?: ReactNode;
 }
 
@@ -194,6 +206,8 @@ export interface CardBlockProps {
   variant?: "card" | "section";
   heading?: string;
   meta?: string;
+  collapsible?: boolean;
+  collapsed?: boolean;
   children?: ReactNode;
 }
 

@@ -752,16 +752,18 @@ describe('the insert menu', () => {
     { id: 'heading', label: 'Heading', shortcut: '##' },
     { id: 'table', label: 'Table', shortcut: '/table' },
     { id: 'todo', label: 'To-do', shortcut: '[]' },
+    { id: 'quote', label: 'Quote', shortcut: '>' },
     { id: 'question', label: 'Question', shortcut: '/q' },
     { id: 'code', label: 'Code', shortcut: '```' },
     { id: 'someday', label: 'Something new', shortcut: '/new' },
   ];
   const shown = (query: string) => filterInsert(catalog, query).map((entry) => entry.id);
-  it('filters as the person types, label starts first, and leaves out what it cannot make', () => {
-    expect(shown('')).toEqual(['text', 'heading', 'table', 'todo', 'question', 'code']);
+  it('filters as the person types, ranks exact shortcuts first, and leaves out unmakeable entries', () => {
+    expect(shown('')).toEqual(['text', 'heading', 'table', 'todo', 'quote', 'question', 'code']);
     expect(shown('/ta')).toEqual(['table']);
     expect(shown('do')).toEqual(['todo']);
-    expect(shown('q')).toEqual(['question']);
+    expect(shown('/q')).toEqual(['question', 'quote']);
+    expect(shown('/quo')).toEqual(['quote']);
     expect(shown('text')).toEqual(['text']);
     expect(shown('PARA')).toEqual(['text']);
     expect(shown('new')).toEqual([]);

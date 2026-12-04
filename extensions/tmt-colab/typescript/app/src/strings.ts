@@ -141,6 +141,7 @@ export const text = {
       'heading-3': 'Heading 3',
       list: 'List',
       todo: 'To-do',
+      quote: 'Quote',
       callout: 'Callout',
       code: 'Code',
     },

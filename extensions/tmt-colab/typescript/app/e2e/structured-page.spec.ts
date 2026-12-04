@@ -68,12 +68,366 @@ test('the empty page insert control opens the normal block menu', async ({ page 
   await expect(menu).toHaveCount(0);
   expect(await page.evaluate(() => window.sent)).toHaveLength(0);
   await host.getByRole('button', { name: 'Insert block' }).click();
-  await menu.getByRole('option', { name: /Heading/ }).click();
+  await menu.locator('#block-insert-heading').click();
   await expect.poll(() => page.evaluate(() => window.sent.length)).toBe(1);
   expect((await page.evaluate(() => window.sent))[0]).toMatchObject({
     op: 'insert',
     type: 'heading',
   });
+});
+
+for (const width of [1440, 390]) {
+  test(`#7104 insert menu has the exact document groups, rows and keys at ${width}`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height: 900 });
+    const host = await mountFixture(page, 'spec');
+    const id = 'e0000000-0000-4000-8000-000000000004';
+    await page.evaluate(
+      (id) =>
+        window.agentBatch([
+          { op: 'insert', id, type: 'paragraph', parent: 'root', after: 'l2', text: '' },
+        ]),
+      id,
+    );
+    await host.locator(`[data-block-id="${id}"]`).click();
+    const editor = host.locator(`[data-block-id="${id}"] [contenteditable="true"]`);
+    await editor.press('/');
+    const menu = host.getByRole('listbox', { name: 'Insert a block' });
+    await expect(menu).toBeVisible();
+    await expect(menu.locator('[data-slot="block-menu-group"]')).toHaveText([
+      'Basic',
+      'Structure',
+      'Media',
+    ]);
+    const options = menu.getByRole('option');
+    await expect(options).toHaveCount(16);
+    expect(
+      await options.evaluateAll((rows) =>
+        rows.map((row) => [
+          row.querySelector('.tmt-block-menu-label')?.firstChild?.textContent,
+          row.querySelector('kbd')?.textContent,
+        ]),
+      ),
+    ).toEqual([
+      ['Text', '/text'],
+      ['Heading 2', '##'],
+      ['Heading 3', '###'],
+      ['Bulleted list', '-'],
+      ['Numbered list', '1.'],
+      ['To-do', '[]'],
+      ['Quote', '>'],
+      ['Divider', '---'],
+      ['Callout', '!!'],
+      ['Toggle', '/toggle'],
+      ['Table', '/table'],
+      ['Code', '```'],
+      ['Question', '/q'],
+      ['Diagram', '/diagram'],
+      ['Chart', '/chart'],
+      ['Image or file', '/file'],
+    ]);
+    if (process.env.COLAB_CAPTURE_DIR) {
+      for (const theme of ['light', 'dark'] as const) {
+        await page.emulateMedia({ colorScheme: theme, reducedMotion: 'reduce' });
+        await page.evaluate((value) => (document.documentElement.dataset.theme = value), theme);
+        await page.screenshot({ path: capturePath(`7104-menu-${width}-${theme}.png`) });
+      }
+    }
+  });
+}
+
+for (const [marker, kind] of [
+  ['## ', 'heading'],
+  ['### ', 'heading'],
+  ['- ', 'list-item'],
+  ['* ', 'list-item'],
+  ['1. ', 'list-item'],
+  ['[] ', 'todo'],
+  ['> ', 'quote'],
+  ['--- ', 'divider'],
+  ['```', 'code'],
+  ['!! ', 'callout'],
+] as const) {
+  test(`#7104 typing ${JSON.stringify(marker)} makes ${kind} and undo restores the literal`, async ({
+    page,
+  }) => {
+    const host = await mountFixture(page);
+    const block = host.locator('[data-block-id="e"]');
+    await block.click();
+    const editor = block.locator('[contenteditable="true"]');
+    await editor.pressSequentially(marker);
+    const converted = host.locator(`[data-block-id][data-kind="${kind}"]`);
+    if (kind === 'divider') {
+      await expect(converted).toHaveCount(1);
+      await expect(converted.locator('hr')).toBeVisible();
+      await expect(block).toHaveCount(0);
+      await expect(converted).toBeFocused();
+      await converted.press('ControlOrMeta+z');
+    } else {
+      await expect(block).toHaveAttribute('data-kind', kind);
+      await expect(editor).toBeEmpty();
+      await editor.press('ControlOrMeta+z');
+    }
+    await expect(block).toHaveAttribute('data-kind', 'text');
+    await expect(editor).toBeFocused();
+    await expect.poll(() => editor.evaluate((node) => node.textContent)).toBe(marker);
+    if (kind === 'divider') {
+      await editor.press('ControlOrMeta+Shift+z');
+      await expect(converted).toHaveCount(1);
+      await expect(block).toHaveCount(0);
+    }
+  });
+}
+
+test('#7104 Toggle opens and closes with Enter and Space without replacing its child', async ({
+  page,
+}) => {
+  const host = await mountFixture(page);
+  const id = 'e0000000-0000-4000-8000-000000000005';
+  const child = 'e0000000-0000-4000-8000-000000000006';
+  await page.evaluate(
+    ({ id, child }) =>
+      window.agentBatch([
+        {
+          op: 'insert',
+          id,
+          type: 'card',
+          parent: 'root',
+          after: 'e',
+          props: { title: 'Details', collapsible: true, collapsed: true },
+        },
+        {
+          op: 'insert',
+          id: child,
+          type: 'paragraph',
+          parent: id,
+          after: null,
+          text: 'Nested detail',
+        },
+      ]),
+    { id, child },
+  );
+  const details = host.locator(`[data-block-id="${id}"] details`);
+  const summary = details.locator('summary');
+  await expect(summary).toHaveText('Details');
+  const chevron = summary.locator('.tmt-block-toggle-chevron');
+  await expect(chevron).toBeVisible();
+  await expect(chevron).toHaveCSS('transform', 'none');
+  const detail = details.locator(`[data-block-id="${child}"]`);
+  await expect(detail).toBeHidden();
+  await summary.focus();
+  await summary.press('Enter');
+  await expect(summary).toHaveCSS('outline-style', 'solid');
+  const focusMatchesTokens = await summary.evaluate((element) => {
+    const reference = document.createElement('span');
+    reference.style.outline = 'var(--tmt-ui-focus-width) solid var(--tmt-ui-color-focus)';
+    reference.style.borderRadius = 'var(--tmt-ui-radius-field)';
+    element.append(reference);
+    const actual = getComputedStyle(element);
+    const expected = getComputedStyle(reference);
+    const matches =
+      actual.outlineColor === expected.outlineColor &&
+      actual.outlineWidth === expected.outlineWidth &&
+      actual.borderRadius === expected.borderRadius;
+    reference.remove();
+    return matches;
+  });
+  expect(focusMatchesTokens).toBe(true);
+  await expect(detail).toHaveText('Nested detail');
+  await expect(detail).toBeVisible();
+  await expect(chevron).toHaveCSS('transform', 'matrix(0, 1, -1, 0, 0, 0)');
+  await summary.press('Space');
+  await expect(detail).toHaveCount(1);
+  await expect(detail).toBeHidden();
+  await expect(summary).toBeFocused();
+  await summary.evaluate((element) => element.blur());
+  await summary.click();
+  await expect(summary).toHaveCSS('outline-style', 'none');
+  await expect(detail).toBeVisible();
+});
+
+test('#7104 keyboard selection skips a closed Toggle and Delete leaves its child intact', async ({
+  page,
+}) => {
+  const host = await mountFixture(page);
+  const id = 'e0000000-0000-4000-8000-000000000011';
+  const child = 'e0000000-0000-4000-8000-000000000012';
+  await page.evaluate(
+    ({ id, child }) =>
+      window.agentBatch([
+        {
+          op: 'insert',
+          id,
+          type: 'card',
+          parent: 'root',
+          after: 'p',
+          props: { title: 'Details', collapsible: true, collapsed: true },
+        },
+        { op: 'insert', id: child, type: 'paragraph', parent: id, after: null, text: 'Keep me' },
+      ]),
+    { id, child },
+  );
+  const before = host.locator('[data-block-id="p"]');
+  const toggle = host.locator(`[data-block-id="${id}"]`);
+  const detail = host.locator(`[data-block-id="${child}"]`);
+  const after = host.locator('[data-block-id="e"]');
+  const summary = toggle.locator('summary');
+  const selectToggle = async () => {
+    await before.click();
+    await before.locator('[contenteditable="true"]').press('Escape');
+    await page.keyboard.press('ArrowDown');
+    await expect(toggle).toBeFocused();
+  };
+  await expect(detail).toBeHidden();
+  await selectToggle();
+  await page.keyboard.press('Shift+ArrowDown');
+  await expect(after).toBeFocused();
+  await expect(toggle).toHaveAttribute('data-selected', '');
+  await expect(after).toHaveAttribute('data-selected', '');
+  await page.keyboard.press('ArrowUp');
+  await expect(toggle).toBeFocused();
+
+  // The reader's local open state, independent of the saved collapsed prop, controls the order.
+  await summary.click();
+  await expect(detail).toBeVisible();
+  await selectToggle();
+  await page.keyboard.press('ArrowDown');
+  await expect(detail).toBeFocused();
+  await summary.click();
+  await expect(detail).toBeHidden();
+  await selectToggle();
+  await page.keyboard.press('ArrowDown');
+  await expect(after).toBeFocused();
+  await page.keyboard.press('Delete');
+  await expect(after).toHaveCount(0);
+  await expect
+    .poll(() => page.evaluate(() => window.sent.filter((op) => op.op === 'delete')))
+    .toEqual([{ op: 'delete', id: 'e' }]);
+  await summary.click();
+  await expect(detail).toBeVisible();
+  await expect(detail).toHaveText('Keep me');
+});
+
+for (const [query, kind, count] of [
+  ['toggle', 'card', 2],
+  ['quote', 'quote', 1],
+] as const) {
+  test(`#7104 undo and redo a slash ${query} insert restores the original IDs`, async ({
+    page,
+  }) => {
+    const host = await mountFixture(page);
+    const original = host.locator('[data-block-id="e"]');
+    await original.click();
+    await original.locator('[contenteditable="true"]').pressSequentially(`/${query}`);
+    await page.keyboard.press('Enter');
+
+    const replacements = () => page.evaluate(() => window.sent.filter((op) => op.op === 'insert'));
+    await expect.poll(async () => (await replacements()).length).toBe(count);
+    const inserted = await replacements();
+    const ids = inserted.map((op) => op.id);
+    const block = (id: string) => host.locator(`[data-block-id="${id}"]`);
+    await expect(original).toHaveCount(0);
+    await expect(block(ids[0]!)).toHaveAttribute('data-kind', kind);
+    if (query === 'toggle') {
+      expect(inserted[1]).toMatchObject({ parent: ids[0], type: 'paragraph' });
+      await expect(block(ids[0]!).locator(`[data-block-id="${ids[1]}"]`)).toBeVisible();
+    }
+    await page.keyboard.press('ControlOrMeta+z');
+    for (const id of ids) await expect(block(id)).toHaveCount(0);
+    await expect(original).toBeVisible();
+    const beforeRedo = await page.evaluate(() => window.sent.length);
+    await page.keyboard.press('ControlOrMeta+Shift+z');
+    await expect(original).toHaveCount(0);
+    for (const id of ids) await expect(block(id)).toBeVisible();
+    await expect
+      .poll(() => page.evaluate((at) => window.sent.slice(at), beforeRedo))
+      .toEqual([
+        { op: 'restore', id: ids[0] },
+        { op: 'delete', id: 'e' },
+        ...ids.slice(1).map((id) => ({ op: 'restore', id })),
+      ]);
+  });
+}
+
+test('#7104 Enter on a selected divider keeps selection and arrow navigation', async ({ page }) => {
+  const host = await mountFixture(page);
+  const empty = host.locator('[data-block-id="e"]');
+  await empty.click();
+  await empty.locator('[contenteditable="true"]').pressSequentially('--- ');
+  const divider = host.locator('[data-block-id][data-kind="divider"]');
+  await expect(divider).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(divider).toBeFocused();
+  await expect(divider).toHaveAttribute('data-selected', '');
+  await expect(host.locator('[contenteditable="true"]')).toHaveCount(0);
+  await page.keyboard.press('ArrowUp');
+  await expect(host.locator('[data-block-id="p"]')).toBeFocused();
+  await page.keyboard.press('ArrowDown');
+  await expect(divider).toBeFocused();
+});
+
+test('#7104 quote, divider and Toggle draw together', async ({ page }) => {
+  const host = await mountFixture(page, 'empty');
+  const ids = ['007', '008', '009', '010'].map(
+    (last) => `e0000000-0000-4000-8000-000000000${last}`,
+  );
+  await page.evaluate(
+    ([quote, divider, toggle, child]) =>
+      window.agentBatch([
+        {
+          op: 'insert',
+          id: quote!,
+          type: 'quote',
+          parent: 'root',
+          after: null,
+          text: 'Make the change easy to review.',
+        },
+        { op: 'insert', id: divider!, type: 'divider', parent: 'root', after: quote!, props: {} },
+        {
+          op: 'insert',
+          id: toggle!,
+          type: 'card',
+          parent: 'root',
+          after: divider!,
+          props: { title: 'Additional context', collapsible: true },
+        },
+        {
+          op: 'insert',
+          id: child!,
+          type: 'paragraph',
+          parent: toggle!,
+          after: null,
+          text: 'A detail inside the toggle.',
+        },
+      ]),
+    ids,
+  );
+  const quote = host.locator('blockquote');
+  await expect(quote).toHaveText('Make the change easy to review.');
+  const hasPrimaryColor = () =>
+    quote.evaluate((element) => {
+      const expected = document.createElement('span');
+      expected.style.color = 'var(--tmt-ui-color-text)';
+      element.append(expected);
+      const equal = getComputedStyle(element).color === getComputedStyle(expected).color;
+      expected.remove();
+      return equal;
+    });
+  expect(await hasPrimaryColor()).toBe(true);
+  await expect(host.getByRole('separator')).toHaveCount(1);
+  await expect(host.locator('details summary')).toHaveText('Additional context');
+  await expect(host.getByText('A detail inside the toggle.', { exact: true })).toBeVisible();
+  if (process.env.COLAB_CAPTURE_DIR) {
+    for (const width of [1440, 390]) {
+      await page.setViewportSize({ width, height: 900 });
+      for (const theme of ['light', 'dark'] as const) {
+        await page.emulateMedia({ colorScheme: theme, reducedMotion: 'reduce' });
+        await page.evaluate((value) => (document.documentElement.dataset.theme = value), theme);
+        await page.screenshot({ path: capturePath(`7104-blocks-${width}-${theme}.png`) });
+      }
+    }
+  }
 });
 
 test('a refused first insert keeps the text for retry', async ({ page }) => {
@@ -394,17 +748,27 @@ test('/ in an empty paragraph opens the insert menu, which filters and inserts',
   await editor.press('/');
   const menu = page.getByRole('listbox', { name: 'Insert a block' });
   await expect(menu.getByRole('option')).toHaveText([
-    /Paragraph/,
-    /Heading/,
-    /Table/,
-    /Bulleted list/,
-    /Numbered list/,
-    /To-do/,
-    /Question/,
-    /Code/,
+    'TextPlain text/text',
+    'Heading 2Section heading##',
+    'Heading 3Subsection heading###',
+    'Bulleted listUnordered items-',
+    'Numbered listItems in order1.',
+    'To-doItems to check off[]',
+    'QuoteQuoted passage>',
+    'DividerSeparate sections---',
+    'CalloutDraw attention to a note!!',
+    'ToggleCollapsible section/toggle',
+    'TableColumns and rows/table',
+    'CodeA file or a command```',
+    'QuestionChoices or a short answer/q',
+    'DiagramDraw from Mermaid source/diagram',
+    'ChartVisualize data/chart',
   ]);
   await editor.pressSequentially('to', { delay: 20 });
-  await expect(menu.getByRole('option')).toHaveText([/To-do/]);
+  await expect(menu.getByRole('option')).toHaveText([
+    'To-doItems to check off[]',
+    'ToggleCollapsible section/toggle',
+  ]);
   // Esc closes and keeps what was typed.
   await editor.press('Escape');
   await expect(menu).toHaveCount(0);
@@ -413,7 +777,9 @@ test('/ in an empty paragraph opens the insert menu, which filters and inserts',
   for (let i = 0; i < 3; i++) await editor.press('Backspace');
   await editor.press('/');
   await editor.pressSequentially('he', { delay: 20 });
-  await expect(menu.getByRole('option', { selected: true })).toHaveText(/Heading/);
+  await expect(menu.getByRole('option', { selected: true })).toHaveText(
+    'Heading 2Section heading##',
+  );
   await editor.press('Enter');
   await expect(menu).toHaveCount(0);
   // The heading replaced the slash paragraph and holds the editor.
@@ -638,6 +1004,7 @@ test('Turn into changes a block in place, keeping its ID and text, and one ⌘Z 
     'Heading 3',
     'List',
     'To-do',
+    'Quote',
     'Callout',
     'Code',
   ]);
@@ -752,7 +1119,7 @@ test('the insert menu keeps the keys’ row under a resting pointer and takes a 
   await editor.press('/');
   const insert = page.getByRole('listbox', { name: 'Insert a block' });
   await restingHover(insert.getByRole('option', { name: /Table/ }));
-  await expect(insert.getByRole('option', { selected: true })).toHaveText(/Paragraph/);
+  await expect(insert.getByRole('option', { selected: true })).toHaveText('TextPlain text/text');
   await insert.getByRole('option', { name: /Table/ }).hover();
   await expect(insert.getByRole('option', { selected: true })).toHaveText(/Table/);
 });
@@ -3714,9 +4081,14 @@ async function insertQuestion(page: import('@playwright/test').Page) {
   await expect(editor).toHaveText('');
   await editor.press('/');
   await editor.pressSequentially('q', { delay: 20 });
-  await expect(
-    page.getByRole('listbox', { name: 'Insert a block' }).getByRole('option'),
-  ).toHaveText([/Question/]);
+  const menu = page.getByRole('listbox', { name: 'Insert a block' });
+  await expect(menu.getByRole('option')).toHaveText([
+    'QuestionChoices or a short answer/q',
+    'QuoteQuoted passage>',
+  ]);
+  await expect(menu.getByRole('option', { selected: true })).toHaveText(
+    'QuestionChoices or a short answer/q',
+  );
   await editor.press('Enter');
   const edit = host.getByRole('group', { name: 'Edit question' });
   await expect(edit.getByLabel('Question')).toBeFocused();

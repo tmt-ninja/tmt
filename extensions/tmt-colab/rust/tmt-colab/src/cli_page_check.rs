@@ -191,6 +191,8 @@ fn hint_message(code: &str) -> &'static str {
         "list-marker-paragraph" => {
             "A paragraph begins with a list marker. Use a list block with style bullet or number; see tmt colab skill blocks."
         }
+        "quote-marker-paragraph" => "Use a quote block for a quoted passage.",
+        "divider-marker-paragraph" => "Use a divider block for a horizontal break.",
         "space-design-unchecked" => {
             "Component checks were skipped. Run tmt colab serve and make sure the pinned draft or release is readable."
         }
@@ -454,12 +456,29 @@ pub(crate) fn block_batch_hints(ops: &Value) -> Vec<Hint> {
                 letter.len() == 1 && letter.as_bytes()[0].is_ascii_alphabetic()
             })
     });
-    marked_paragraph
+    use tmt_colab::blocks::markdown::paragraph_marker_hint;
+
+    let mut hints: Vec<_> = marked_paragraph
         .then_some(Hint {
             code: "list-marker-paragraph",
         })
         .into_iter()
-        .collect()
+        .collect();
+    for op in ops.as_array().into_iter().flatten() {
+        if op["op"] != "insert" || op["type"] != "paragraph" || op["markdown"] == true {
+            continue;
+        }
+        let Some(source) = op["text"].as_str() else {
+            continue;
+        };
+        let Some(code) = paragraph_marker_hint(source) else {
+            continue;
+        };
+        if !hints.iter().any(|hint| hint.code == code) {
+            hints.push(Hint { code });
+        }
+    }
+    hints
 }
 
 /// `tmt colab page check`; `store` is the local state, present only when `--page` needs it.

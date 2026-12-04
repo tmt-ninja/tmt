@@ -66,6 +66,8 @@ ok("every type with its smallest value", {
     bid(13): block("page-view", pos="h"),
     bid(14): block("chart", pos="i", props={"kind": "meter", "title": "t", "categories": ["a"], "series": [{"name": "Left", "values": [55]}]}),
     bid(15): block("diagram", pos="j", text=rich("flowchart LR\n  A --> B")),
+    bid(16): block("quote", pos="k", text=rich("Quoted text", [{"from": 0, "to": 6, "mark": "bold"}])),
+    bid(17): block("divider", pos="m"),
 })
 ok("props at their edges", {
     bid(1): block("heading", props={"level": 3, "progress": "done"}, text=rich("h")),
@@ -140,6 +142,8 @@ bad("a block that is not an object", {bid(1): "paragraph"})
 bad("a field outside the closed set", {bid(1): para(extra=1)})
 bad("a missing field", {bid(1): {"type": "paragraph", "parent": "root", "pos": "V", "text": rich("")}})
 bad("an unknown type", {bid(1): block("banner")})
+bad("a divider with text", {bid(1): block("divider", text=rich("not a divider"))})
+bad("a quote without text", {bid(1): block("quote")})
 bad("a row at the top level", {bid(1): block("row", cells={})})
 bad("a block that is its own parent", {bid(1): para(parent=bid(1))})
 bad("a parent that is not on the page", {bid(1): para(parent=bid(2))})
@@ -387,7 +391,7 @@ link_case("bold text is linked too", "https://x.example", [{"from": 0, "to": 17,
 # of the rule, checked against the hand-written expectation of every case.
 MARK_ORDER = ["bold", "italic", "code", "strike", "underline", "link", "agent", "block", "color", "highlight"]
 PALETTE = ["grey", "brown", "orange", "yellow", "green", "blue", "purple", "pink", "red"]
-ESCAPABLE = set("\\*_`~[]{}()")
+ESCAPABLE = set("\\*_`~[]{}()>-")
 LINK_SCHEMES = ("https://", "http://", "mailto:")
 
 
@@ -649,6 +653,7 @@ md_case("four asterisks stay literal", "****", "****", [])
 md_case("one tilde stays literal", "~a~", "~a~", [])
 md_case("two backticks stay literal", "``a``", "``a``", [])
 md_case("escapes keep their character", "2 \\* 3 \\* 4", "2 * 3 * 4", [])
+md_case("escaped paragraph markers stay literal", "\\> quote and \\---", "> quote and ---", [])
 md_case("an escaped asterisk inside bold", "**a\\*b**", "a*b", [m(0, 3, "bold")])
 md_case("nothing crosses a line feed", "**a\nb**", "**a\nb**", [])
 md_case("each line converts on its own", "**a**\n*b*", "a\nb", [m(0, 1, "bold"), m(2, 3, "italic")])
@@ -669,7 +674,7 @@ doc = {
     "invalid": invalid,
     "autolinkDescription": "Bare URLs that become `link` marks when a writer asks for autolinking (#7202): a token of non-space, non-control characters that starts with `https://` or `http://` (lower-case), after any opening `(`, `[`, `<` or quote, with trailing `.,;:!?*>` and quotes, and a `)` or `]` without its opener in the URL, left out. It must hold something after the scheme, pass the link mark's 2048-byte rule, and not overlap a `link` or `code` mark. `mailto:` is not autolinked. Offsets count scalar values. `links` are the marks the writer adds.",
     "autolink": autolink,
-    "markdownDescription": "Inline Markdown that becomes marks when a writer asks for it (#7218): `**bold**`, `*italic*`, `_italic_`, `~~strike~~`, `` `code` `` (literal content), `[text](url)` when the URL passes the link rule, and the Pandoc span `[text]{.underline .color-<name> .highlight-<name>}` (palette names, each kind once). A delimiter run counts only at its exact length (1 for `*`, `_` and a backtick, 2 for `**` and `~~`) and a closer matches its opener's run; an opener is followed by a non-space and a closer is preceded by one; `_` never opens or closes inside a word; nothing crosses a line feed; a backslash before one of ``\\ * _ ` ~ [ ] { } ( )`` keeps it literal. Only a construct with a character in a `written` span (default: the whole text) converts, and none under a `code` mark. Offsets count scalar values. `expect` is the canonical text after the conversion.",
+    "markdownDescription": "Inline Markdown that becomes marks when a writer asks for it (#7218): `**bold**`, `*italic*`, `_italic_`, `~~strike~~`, `` `code` `` (literal content), `[text](url)` when the URL passes the link rule, and the Pandoc span `[text]{.underline .color-<name> .highlight-<name>}` (palette names, each kind once). A delimiter run counts only at its exact length (1 for `*`, `_` and a backtick, 2 for `**` and `~~`) and a closer matches its opener's run; an opener is followed by a non-space and a closer is preceded by one; `_` never opens or closes inside a word; nothing crosses a line feed; a backslash before one of ``\\ * _ ` ~ [ ] { } ( ) > -`` keeps it literal. Only a construct with a character in a `written` span (default: the whole text) converts, and none under a `code` mark. Offsets count scalar values. `expect` is the canonical text after the conversion.",
     "markdown": markdown,
 }
 text = json.dumps(doc, ensure_ascii=False, indent=2) + "\n"

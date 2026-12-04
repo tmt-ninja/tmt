@@ -687,6 +687,8 @@
      "enum": [
       "heading",
       "text",
+      "quote",
+      "divider",
       "list-item",
       "todo",
       "table",
@@ -819,6 +821,42 @@
    ],
    "css": "",
    "code": "// Runtime 4 supplies the real browser-ui HeadingBlock.\nreturn ({ React, ui }) => (props) => React.createElement(ui.HeadingBlock, props);\n"
+  },
+  {
+   "tag": "tmt-ui-quote-block",
+   "props": {},
+   "slots": [
+    "default"
+   ],
+   "uiParts": [
+    "QuoteBlock"
+   ],
+   "examples": [
+    {
+     "title": "Quote",
+     "markup": "<tmt-ui-block-document><tmt-ui-block label=\"Quote\" kind=\"quote\"><tmt-ui-quote-block>Make the change easy to review.</tmt-ui-quote-block></tmt-ui-block></tmt-ui-block-document>"
+    }
+   ],
+   "css": "",
+   "code": "return ({ React, ui }) => (props) => React.createElement(ui.QuoteBlock, props);\n"
+  },
+  {
+   "tag": "tmt-ui-divider-block",
+   "props": {},
+   "slots": [
+    "default"
+   ],
+   "uiParts": [
+    "DividerBlock"
+   ],
+   "examples": [
+    {
+     "title": "Divider",
+     "markup": "<tmt-ui-block-document><tmt-ui-block label=\"Divider\" kind=\"divider\"><tmt-ui-divider-block></tmt-ui-divider-block></tmt-ui-block></tmt-ui-block-document>"
+    }
+   ],
+   "css": "",
+   "code": "return ({ React, ui }) => (props) => React.createElement(ui.DividerBlock, props);\n"
   },
   {
    "tag": "tmt-ui-text-block",
@@ -979,6 +1017,12 @@
     },
     "meta": {
      "type": "string"
+    },
+    "collapsible": {
+     "type": "boolean"
+    },
+    "collapsed": {
+     "type": "boolean"
     }
    },
    "slots": [
@@ -995,6 +1039,10 @@
     {
      "title": "Section: a label, no frame",
      "markup": "<tmt-ui-block-document><tmt-ui-block label=\"Section\" kind=\"card\"><tmt-ui-card-block variant=\"section\" heading=\"Section\"><tmt-ui-text-block>Only a label heading and no frame.</tmt-ui-text-block></tmt-ui-card-block></tmt-ui-block></tmt-ui-block-document>"
+    },
+    {
+     "title": "Toggle with nested content",
+     "markup": "<tmt-ui-block-document><tmt-ui-block label=\"Toggle\" kind=\"card\"><tmt-ui-card-block heading=\"Additional context\" collapsible collapsed><tmt-ui-text-block>The details are available on request.</tmt-ui-text-block></tmt-ui-card-block></tmt-ui-block></tmt-ui-block-document>"
     }
    ],
    "css": "",
@@ -3275,5 +3323,5 @@
    "code": "return ({ React, ui }) => function StatusLine({ items = '[]' }) {\n  let parsed;\n  try { parsed = JSON.parse(items); } catch { parsed = []; }\n  const safe = Array.isArray(parsed) ? parsed.filter((item) => item && ['working', 'waiting', 'review', 'blocked'].includes(item.tone) && typeof item.label === 'string').slice(0, 20) : [];\n  return React.createElement(ui.BrowserStatusLine, { items: safe });\n};\n"
   }
  ],
- "hash": "sha256-2a5dc3cfe0643c9339f216eb5d499022c244efafc815af1b93f8ab136075b1ad"
+ "hash": "sha256-06c09c362e35ba932856f069dc2cd1ae20c2ea0790f975bd6e05f14941596f81"
 }

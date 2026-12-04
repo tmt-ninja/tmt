@@ -84,7 +84,7 @@ import { type MentionPages, PAGE_READ_MS } from './mention-pages.js';
 
 /** The insert menu's entries: the design system's catalog, the one the menu draws. */
 const INSERT_ENTRIES: readonly InsertEntry[] = insertGroups.flatMap((group) =>
-  group.items.map(({ id, label, shortcut }) => ({ id, label, shortcut })),
+  group.items.map(({ id, label, shortcut }) => ({ id, label, shortcut, group: group.name })),
 );
 
 /** The text `current` edits as `tree` draws it: a block's text, or a cell's; none when the tree
@@ -143,6 +143,7 @@ export const TURN_INTO: readonly TurnInto[] = [
   'heading-3',
   'list',
   'todo',
+  'quote',
   'callout',
   'code',
 ];
@@ -203,9 +204,39 @@ export const SAVE_SLOW_MS = 2000;
 /** The format keys with ⌘ (Ctrl elsewhere) on a selected range: each toggles its mark. */
 function insertProps(entry: string, type: string): Record<string, unknown> | undefined {
   if (type === 'question') return newQuestionProps();
+  if (type === 'heading') return { level: entry === 'heading-3' ? 3 : 2 };
   if (type === 'list') return { style: entry === 'numbered-list' ? 'number' : 'bullet' };
+  if (entry === 'toggle') return { title: 'Toggle', collapsible: true };
+  if (type === 'chart') {
+    return {
+      kind: 'bar',
+      title: 'Chart',
+      categories: ['Category'],
+      series: [{ name: 'Series', values: [null] }],
+    };
+  }
   return undefined;
 }
+
+/** The first child gives a new toggle an editable body immediately. */
+function appendToggleChild(ops: BlockOp[], parent: string): string {
+  const id = crypto.randomUUID();
+  ops.push({ op: 'insert', id, parent, after: null, type: 'paragraph', text: '' });
+  return id;
+}
+
+const BLOCK_START = new Map([
+  ['## ', 'heading'],
+  ['### ', 'heading-3'],
+  ['- ', 'bulleted-list'],
+  ['* ', 'bulleted-list'],
+  ['1. ', 'numbered-list'],
+  ['[] ', 'todo'],
+  ['> ', 'quote'],
+  ['--- ', 'divider'],
+  ['```', 'code'],
+  ['!! ', 'callout'],
+]);
 
 const FORMAT_KEYS: Readonly<Record<string, 'bold' | 'italic' | 'code'>> = {
   b: 'bold',
@@ -490,9 +521,14 @@ export function useBlockEditing(
   /** The @ the caret is in (#6203): its scalar offset in the block's text, what follows it, and the
    * active entry. */
   /** The insert menu's entries this page offers: "Image or file" only where files can be added. */
+  const menuAnchor = insertAt?.after ?? menuAt?.id;
+  const nestedInsert = menuAnchor !== undefined && tree.parentOf(menuAnchor) !== PAGE_PARENT;
   const insertEntries = useMemo(
-    () => (files ? INSERT_ENTRIES : INSERT_ENTRIES.filter((entry) => entry.id !== 'file')),
-    [files],
+    () =>
+      INSERT_ENTRIES.filter(
+        ({ id }) => (files || id !== 'file') && (!nestedInsert || id !== 'toggle'),
+      ),
+    [files, nestedInsert],
   );
   const insertRef = useRef(insertEntries);
   insertRef.current = insertEntries;
@@ -934,11 +970,11 @@ export function useBlockEditing(
   /** Start editing `id`, the caret at `at` (where a click landed on its text) or at its end. */
   const focus = useCallback(
     (id: string, at?: number) => {
+      const block = tree.get(id);
+      if (!block || block.text === undefined) return;
       setSelection(undefined);
       if (sync.current?.id === id && !sync.current.cell) return;
       flush();
-      const block = tree.get(id);
-      if (!block || block.text === undefined) return;
       const end = [...block.text].length;
       open(new BlockTextSync(id, block.text), at === undefined ? end : Math.min(at, end));
     },
@@ -1345,10 +1381,10 @@ export function useBlockEditing(
     },
     [flush, out, typedOps],
   );
-  /** Space after a typed list marker converts the paragraph in place. Undo restores the literal
-   * marker and space as one step, even if the typing had not reached the page. */
-  const convertList = useCallback(
-    async (current: BlockTextSync, marker: string) => {
+  /** A block-start marker converts the paragraph. Undo restores the literal marker as one step,
+   * even if the typing had not reached the page. */
+  const convertStart = useCallback(
+    async (current: BlockTextSync, marker: string, entry: string) => {
       clearTimeout(timer.current);
       await inflight.current;
       if (sync.current !== current) return;
@@ -1368,11 +1404,36 @@ export function useBlockEditing(
         flush();
         return;
       }
+      const type = insertType(entry);
+      if (type === 'divider') {
+        if (text) {
+          flush();
+          return;
+        }
+        const divider = crypto.randomUUID();
+        const replace: BlockOp[] = [
+          insertBlock(treeRef.current, { id: divider, type, after: current.id }),
+          { op: 'delete', id: current.id },
+        ];
+        history.current.record(new BlockTree([before]), replace);
+        const typing = typedOps(current, false);
+        sync.current = undefined;
+        setEditing(undefined);
+        setSelection(selectBlock(divider));
+        if (!(await out(undefined, [...typing, ...replace])) && !sync.current) {
+          const back = new BlockTextSync(current.id, base);
+          back.typed(literal);
+          open(back, marker.length);
+          setSelection(undefined);
+        }
+        return;
+      }
+      const props = insertProps(entry, type);
       const retype: BlockOp = {
         op: 'retype',
         id: current.id,
-        type: 'list',
-        props: { style: marker === '1. ' ? 'number' : 'bullet' },
+        type,
+        ...(props && { props }),
       };
       history.current.record(new BlockTree([before]), [current.operation(text, literal), retype]);
       current.typed(text);
@@ -1390,7 +1451,7 @@ export function useBlockEditing(
         });
       }
     },
-    [flush, out, typedOps],
+    [flush, open, out, typedOps],
   );
   /** A URL pasted over a selected range links the range. */
   const pasteUrl = useCallback(
@@ -1553,12 +1614,13 @@ export function useBlockEditing(
             props: insertProps(entry, type),
           }),
         ];
+        const focus = entry === 'toggle' ? appendToggleChild(ops, newId) : text ? newId : undefined;
         history.current.record(treeRef.current, ops);
-        if (text) {
-          arriving.current = newId;
-          open(new BlockTextSync(newId, ''), 0);
+        if (focus) {
+          arriving.current = focus;
+          open(new BlockTextSync(focus, ''), 0);
         } else if (type === 'question') setAuthoring(newId);
-        if (!(await out(undefined, ops)) && arriving.current === newId)
+        if (!(await out(undefined, ops)) && arriving.current === focus)
           arriving.current = undefined;
         return;
       }
@@ -1591,16 +1653,17 @@ export function useBlockEditing(
         }),
         { op: 'delete', id: current.id },
       ];
+      const focus = entry === 'toggle' ? appendToggleChild(ops, newId) : text ? newId : undefined;
       history.current.record(treeRef.current, ops);
-      if (text) {
-        arriving.current = newId;
-        open(new BlockTextSync(newId, ''), 0);
+      if (focus) {
+        arriving.current = focus;
+        open(new BlockTextSync(focus, ''), 0);
       } else {
         sync.current = undefined;
         setEditing(undefined);
         if (question) setAuthoring(newId);
       }
-      if (!(await out(undefined, ops)) && arriving.current === newId) arriving.current = undefined;
+      if (!(await out(undefined, ops)) && arriving.current === focus) arriving.current = undefined;
     },
     [open, out, flush],
   );
@@ -1868,14 +1931,23 @@ export function useBlockEditing(
       )
         // The slash is typed as usual; what follows it filters the menu.
         setMenuAt({ id, query: '/' });
-      if (event.key === ' ' && collapsed && block.type === 'paragraph' && !menu && !mention) {
-        const prefix = [...text].slice(0, at).join('');
-        if (prefix === '-' || prefix === '*' || prefix === '1.') {
-          const literal = prefix + ' ' + [...text].slice(at).join('');
+      if (
+        (event.key === ' ' || event.key === '`') &&
+        collapsed &&
+        block.type === 'paragraph' &&
+        !menu &&
+        !mention
+      ) {
+        const chars = [...text];
+        const marker = chars.slice(0, at).join('') + event.key;
+        const rest = chars.slice(at).join('');
+        const entry = BLOCK_START.get(marker);
+        if (entry && (entry !== 'divider' || !rest)) {
+          const literal = marker + rest;
           if (byteLength(literal) <= BLOCK_TEXT_BYTES) {
             current.typed(literal);
             showRef.current(current, { text: literal, caret: at + 1, from: text, dropped: false });
-            void convertList(current, prefix + ' ');
+            void convertStart(current, marker, entry);
             return true;
           }
         }
@@ -1947,7 +2019,7 @@ export function useBlockEditing(
       settle,
       format,
       indent,
-      convertList,
+      convertStart,
       linkTyped,
       markdownTyped,
       mentionRows,
@@ -1960,8 +2032,13 @@ export function useBlockEditing(
    * others wrote meanwhile. A restored block is selected again. */
   const replay = useCallback(
     (direction: 'undo' | 'redo') => {
-      const ops = direction === 'undo' ? history.current.undo() : history.current.redo();
-      if (!ops) return;
+      const recorded = direction === 'undo' ? history.current.undo() : history.current.redo();
+      if (!recorded) return;
+      const tree = treeRef.current;
+      // Undo leaves inserted IDs as tombstones. Redo restores those same blocks.
+      const ops: BlockOp[] = recorded.map((op) =>
+        op.op === 'insert' && tree.get(op.id)?.deleted ? { op: 'restore', id: op.id } : op,
+      );
       if (fits && !fits(ops)) {
         if (direction === 'undo') history.current.redo();
         else history.current.undo();
@@ -1989,12 +2066,33 @@ export function useBlockEditing(
       }
       clearTimeout(toastTimer.current);
       setToast(undefined);
+      const [restore, remove] = ops;
+      if (ops.length === 2 && restore?.op === 'restore' && remove?.op === 'delete') {
+        const restored = tree.get(restore.id);
+        const removed = tree.get(remove.id);
+        if (
+          restored?.type === 'paragraph' &&
+          restored.text?.startsWith('--- ') &&
+          removed?.type === 'divider'
+        ) {
+          arriving.current = restored.id;
+          open(new BlockTextSync(restored.id, restored.text), '--- '.length);
+          setSelection(undefined);
+        } else if (
+          restored?.type === 'divider' &&
+          removed?.type === 'paragraph' &&
+          sync.current?.id === removed.id
+        ) {
+          sync.current = undefined;
+          setEditing(undefined);
+        }
+      }
       const restored = ops.filter((op) => op.op === 'restore').map((op) => op.id);
-      if (restored.length)
+      if (restored.length && sync.current?.id !== restored[0])
         setSelection({ anchor: restored[0]!, focus: restored[restored.length - 1]! });
       void out(undefined, ops);
     },
-    [out, fits],
+    [out, fits, open],
   );
   replayRef.current = replay;
   const undo = useCallback(() => replay('undo'), [replay]);
@@ -2065,22 +2163,17 @@ export function useBlockEditing(
   );
   /** Delete these blocks: they go at once, and the status line offers Undo. */
   const deleteIds = useCallback(
-    (chosen: readonly string[]) => {
+    (chosen: readonly string[], readingOrder?: readonly string[]) => {
       const before = treeRef.current;
       const ops = deleteBlocks(before, chosen);
       if (!ops.length) return;
       // The block after the deleted ones (else the one before) takes the selection, so the keys
       // and ⌘Z stay on the page.
-      const ids = before.flat().map((block) => block.id);
-      const gone = new Set(chosen);
+      const ids = readingOrder ?? before.flat().map((block) => block.id);
+      const stays = (id: string) => !ops.some((op) => before.within(id, op.id));
       const last = Math.max(...chosen.map((id) => ids.indexOf(id)));
       const first = Math.min(...chosen.map((id) => ids.indexOf(id)));
-      const next =
-        ids.slice(last + 1).find((id) => !gone.has(id)) ??
-        ids
-          .slice(0, first)
-          .reverse()
-          .find((id) => !gone.has(id));
+      const next = ids.slice(last + 1).find(stays) ?? ids.slice(0, first).reverse().find(stays);
       setSelection(next ? selectBlock(next) : undefined);
       clearTimeout(toastTimer.current);
       setToast((now) => ({ count: ops.length, id: (now?.id ?? 0) + 1 }));
@@ -2225,7 +2318,7 @@ export function useBlockEditing(
       const target = event.target;
       if (
         target instanceof Element &&
-        (target.closest('input, textarea, select') ||
+        (target.closest('input, textarea, select, summary') ||
           (target instanceof HTMLElement &&
             target.isContentEditable &&
             !target.closest('.tmt-block-editor-text')))
@@ -2266,6 +2359,15 @@ export function useBlockEditing(
       }
       const action = blockKeyAction(event, selecting);
       if (!selection || !selecting) return false;
+      const tree = treeRef.current;
+      // A native disclosure can change without a page write. Read the visible order from
+      // the document so a closed card's descendants cannot take keyboard selection.
+      const ids = Array.from(
+        event.currentTarget.querySelectorAll<HTMLElement>(
+          '[data-block-id]:not(details[data-slot="card-block"]:not([open]) *)',
+        ),
+        (block) => block.dataset.blockId!,
+      ).filter((id) => tree.visible(id));
       if (
         event.key === 'Tab' &&
         !event.altKey &&
@@ -2274,8 +2376,7 @@ export function useBlockEditing(
         target instanceof HTMLElement &&
         target.dataset.blockId === selection.focus
       ) {
-        const tree = treeRef.current;
-        const items = selectedIds(tree, selection).filter((id) => {
+        const items = selectedIds(tree, selection, ids).filter((id) => {
           const type = tree.get(id)?.type;
           return type === 'list' || type === 'todo';
         });
@@ -2285,13 +2386,12 @@ export function useBlockEditing(
           return true;
         }
       }
-      const ids = treeRef.current.flat().map((block) => block.id);
       switch (action) {
         case 'menu':
           openBlockMenu(selection.focus);
           return true;
         case 'delete':
-          deleteIds(selectedIds(treeRef.current, selection));
+          deleteIds(selectedIds(tree, selection, ids), ids);
           return true;
         case 'escape':
           setSelection(undefined);
@@ -2306,11 +2406,7 @@ export function useBlockEditing(
         case 'extend-previous':
         case 'extend-next':
           setSelection(
-            extendSelection(
-              treeRef.current,
-              selection,
-              action === 'extend-previous' ? 'up' : 'down',
-            ),
+            extendSelection(tree, selection, action === 'extend-previous' ? 'up' : 'down', ids),
           );
           return true;
         case 'previous':
