@@ -161,12 +161,18 @@ esac
 		for _, target := range []string{"fx1", "fx2", "fx9"} {
 			lines = append(lines, "ls "+target+": "+run("ls", target, "--json"))
 		}
+		// CLI-14: a pinned capture (native target.rs resolve_capture).
+		for _, name := range []string{"Worker", "Other"} {
+			lines = append(lines, "pinned "+name+": "+run("check", identityID, "--expect-name", name, "--lines", "7", "--capture-only", "--json"))
+		}
 		lines = append(lines, checkExternalDigestRows(t, ctx, root, identityID, trace, run)...)
 		results[tc.flavor] = strings.Join(lines, "\n")
 		t.Logf("%s\n%s", tc.flavor, results[tc.flavor])
 	}
 	got := results["go"]
 	for _, want := range []string{
+		`pinned Worker: status=0 {"target":"` + identityID + `","pane":"fixture_1","lines":7,"output":"worker screen line","identity":{"name":"Worker","canonicalName":"worker"}}`,
+		`pinned Other: status=5 {"error":{"code":"IDENTITY_CHANGED","message":"The identity ` + identityID + ` is now named 'Worker', not 'Other'."}}`,
 		"digest held: [] calls=0 message=0",
 		"digest after: [delivered summary=false] calls=2 message=1",
 		`Worker: status=0 {"target":"Worker","pane":"fixture_1","lines":7,"output":"worker screen line","identity":{"name":"Worker","canonicalName":"worker"}}`,

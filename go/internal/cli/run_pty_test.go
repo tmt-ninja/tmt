@@ -1947,6 +1947,18 @@ func verifyPTYCheck(t *testing.T, ctx context.Context, supervisor *exec.Cmd, exe
 		strings.TrimSpace(string(out)) != want {
 		t.Fatalf("%s check missing pty pane = %d %s, want %s", executable, status, out, want)
 	}
+	// CLI-14: a pinned capture of the member (native target.rs
+	// resolve_capture), then a pin to another name.
+	status, out = run("check", string(identity.ID), "--expect-name", "Member", "--lines", "3", "--capture-only", "--json")
+	if status != 0 || !strings.Contains(string(out), `"target":"`+string(identity.ID)+`","pane":"`+binding.PaneID+`"`) ||
+		!strings.Contains(string(out), `"identity":{"name":"Member","canonicalName":"member"}`) {
+		t.Fatalf("%s pinned check = %d %s", executable, status, out)
+	}
+	status, out = run("check", string(identity.ID), "--expect-name", "Other", "--capture-only", "--json")
+	if want := `{"error":{"code":"IDENTITY_CHANGED","message":"The identity ` + string(identity.ID) + ` is now named 'Member', not 'Other'."}}`; status != 5 ||
+		strings.TrimSpace(string(out)) != want {
+		t.Fatalf("%s pinned check of another name = %d %s, want %s", executable, status, out, want)
+	}
 	// CLI-14: a live supervisor whose marker no longer names the member is
 	// native reconcile_observed on its snapshot (current_name_presence): the
 	// name is inactive and the lost binding is detached from the identity.

@@ -134,14 +134,16 @@ func (app application) check(ctx context.Context, root home.Root, inv invocation
 		delay := timerSeconds(settings["pasteEnterDelayMs"].value.(float64) / 1000)
 		flush = &delay
 	}
-	if hostName := binding.Server.Host; hostName != "tmux" && hostName != "pty" && !pinned {
-		return app.checkExternalMember(ctx, root, target, *identity, *binding, lines, flush)
+	var pin *string
+	if pinned {
+		pin = &expected
 	}
-	if binding.Server.Host == "pty" && !pinned {
-		return app.checkPTYMember(ctx, root, target, *identity, *binding, lines, flush)
+	if hostName := binding.Server.Host; hostName != "tmux" && hostName != "pty" {
+		return app.checkExternalMember(ctx, root, target, *identity, *binding, lines, flush, pin)
 	}
-	// NOT PORTED (CLI-14): a pinned --expect-name check on an external or
-	// built-in host.
+	if binding.Server.Host == "pty" {
+		return app.checkPTYMember(ctx, root, target, *identity, *binding, lines, flush, pin)
+	}
 	pane := ports.PaneRef{Server: binding.Server.Socket, PaneID: binding.PaneID}
 	if app.caller.probe == nil || binding.Server.Host != "tmux" {
 		return checkEndpointFailure()
@@ -152,22 +154,9 @@ func (app application) check(ctx context.Context, root home.Root, inv invocation
 	}
 	state, observed := core.EvaluateBinding(*identity, binding, probe)
 	if pinned {
-		var fresh *core.Identity
-		var freshBinding *core.Binding
-		err := app.store.Read(ctx, func(tx ports.StoreTx) error {
-			var err error
-			fresh, err = readPinnedIdentity(tx.Identities(), identity.ID, expected)
-			if err != nil {
-				return err
-			}
-			freshBinding, err = tx.Bindings().FindByIdentity(identity.ID)
-			return err
-		})
-		if err != nil {
-			return checkIdentityFailure(err)
-		}
-		if !reflect.DeepEqual(freshBinding, binding) {
-			return bindingFailure("IDENTITY_CHANGED", "The selected identity changed before capture.", 5)
+		fresh, failure := app.pinnedRecheck(ctx, identity.ID, expected, binding)
+		if failure != nil {
+			return failure
 		}
 		identity = fresh
 	}
@@ -178,6 +167,47 @@ func (app application) check(ctx context.Context, root home.Root, inv invocation
 		return failure
 	}
 	return app.captureCheck(ctx, target, pane, lines, identity)
+}
+
+// pinnedRecheck is native target.rs resolve_capture's pin after presence:
+// pinned_identity again, then the selected identity unchanged (here its
+// binding row as observed). A nil binding skips the binding comparison, for
+// native's recheck after a NAME_NOT_FOUND presence.
+func (app application) pinnedRecheck(ctx context.Context, id core.IdentityID, expected string, binding *core.Binding,
+) (*core.Identity, *output.Failure) {
+	var fresh *core.Identity
+	var freshBinding *core.Binding
+	err := app.store.Read(ctx, func(tx ports.StoreTx) error {
+		var err error
+		fresh, err = readPinnedIdentity(tx.Identities(), id, expected)
+		if err != nil {
+			return err
+		}
+		freshBinding, err = tx.Bindings().FindByIdentity(id)
+		return err
+	})
+	if err != nil {
+		return nil, checkIdentityFailure(err)
+	}
+	if binding != nil && !reflect.DeepEqual(freshBinding, binding) {
+		return nil, bindingFailure("IDENTITY_CHANGED", "The selected identity changed before capture.", 5)
+	}
+	return fresh, nil
+}
+
+// pinnedReconciled applies native's pin order to a reconciled non-tmux
+// member: a pin failure wins over an inactive name, and an active member is
+// captured with the freshly pinned identity.
+func (app application) pinnedReconciled(ctx context.Context, id core.IdentityID, reconciled reconciledBinding, expected *string,
+) (*core.Identity, *output.Failure) {
+	if expected == nil {
+		return reconciled.entry.identity, nil
+	}
+	if reconciled.state != core.BindingActive || reconciled.entry.binding == nil {
+		_, failure := app.pinnedRecheck(ctx, id, *expected, nil)
+		return nil, failure
+	}
+	return app.pinnedRecheck(ctx, id, *expected, reconciled.entry.binding)
 }
 
 // flushBeforeCheck is native check_command.rs digest::flush_idle for the
@@ -364,7 +394,7 @@ func (app application) captureCheck(ctx context.Context, target string, pane por
 // binding through its approved driver, then Host::capture reads the pane.
 // NOT PORTED (CLI-14): digest flush_idle before the capture.
 func (app application) checkExternalMember(ctx context.Context, root home.Root, target string, identity core.Identity,
-	binding core.Binding, lines uint64, flush *time.Duration,
+	binding core.Binding, lines uint64, flush *time.Duration, pin *string,
 ) output.Report {
 	probe, err := host.ProbeExternalBinding(ctx, root, process.Runner{}, binding)
 	if errors.Is(err, host.ErrDriverUnavailable) {
@@ -380,6 +410,10 @@ func (app application) checkExternalMember(ctx context.Context, root home.Root, 
 	if err != nil {
 		return checkIdentityFailure(err)
 	}
+	pinnedIdentity, failure := app.pinnedReconciled(ctx, identity.ID, reconciled, pin)
+	if failure != nil {
+		return failure
+	}
 	if reconciled.state != core.BindingActive || reconciled.entry.binding == nil {
 		if reconciled.entry.identity == nil {
 			return identityMissing(target)
@@ -387,6 +421,7 @@ func (app application) checkExternalMember(ctx context.Context, root home.Root, 
 		return inactiveCheckTarget(target)
 	}
 	current := reconciled.entry
+	current.identity = pinnedIdentity
 	if failure := app.flushBeforeCheck(ctx, root, *current.identity, *current.binding,
 		ports.PaneRef{Server: current.binding.Server.Socket, PaneID: current.binding.PaneID}, flush); failure != nil {
 		return failure
@@ -450,7 +485,7 @@ func externalCaptureFailure(hostName, paneID string, err error) *output.Failure 
 // binding (Go reads it without repairs, as every built-in path does) and
 // Digest flush_idle before the capture.
 func (app application) checkPTYMember(ctx context.Context, root home.Root, target string, identity core.Identity,
-	binding core.Binding, lines uint64, flush *time.Duration,
+	binding core.Binding, lines uint64, flush *time.Duration, pin *string,
 ) output.Report {
 	// Native current_name_presence: the supervisor's snapshot, then
 	// reconcile_observed; a snapshot error repairs nothing. A kept terminal
@@ -463,6 +498,10 @@ func (app application) checkPTYMember(ctx context.Context, root home.Root, targe
 	if err != nil {
 		return checkIdentityFailure(err)
 	}
+	pinnedIdentity, failure := app.pinnedReconciled(ctx, identity.ID, reconciled, pin)
+	if failure != nil {
+		return failure
+	}
 	if reconciled.state != core.BindingActive || reconciled.entry.binding == nil {
 		if reconciled.entry.identity == nil {
 			return identityMissing(target)
@@ -470,6 +509,7 @@ func (app application) checkPTYMember(ctx context.Context, root home.Root, targe
 		return inactiveCheckTarget(target)
 	}
 	current := reconciled.entry
+	current.identity = pinnedIdentity
 	if failure := app.flushBeforeCheck(ctx, root, *current.identity, *current.binding,
 		ports.PaneRef{Server: current.binding.Server.Socket, PaneID: current.binding.PaneID}, flush); failure != nil {
 		return failure
