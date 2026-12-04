@@ -72,9 +72,11 @@ func ClaimChecklistWithStage(ctx context.Context, store ports.DigestStore, input
 		return nil, ChecklistFitting, err
 	}
 	var through uint64
-	size := len(checklistHeader)
+	// The shared closing line is counted whether or not this prefix needs it.
+	size := len(checklistHeader) + len(sharedGuidance)
 	for i, item := range page.Items {
-		added := len(checklistBlock(item))
+		block, _ := checklistBlock(item)
+		added := len(block)
 		if i > 0 {
 			added += len(separator)
 		}
@@ -109,11 +111,17 @@ func renderClaim(ctx context.Context, store ports.DigestStore, batch core.Digest
 		if batch.Projection == core.DigestProjectionFull && len(page.Items) > 0 && page.Total == uint64(len(page.Items)) {
 			var text strings.Builder
 			text.WriteString(checklistHeader)
+			replyable := false
 			for i, item := range page.Items {
 				if i > 0 {
 					text.WriteString(separator)
 				}
-				text.WriteString(checklistBlock(item))
+				block, reply := checklistBlock(item)
+				replyable = replyable || reply
+				text.WriteString(block)
+			}
+			if replyable {
+				text.WriteString(sharedGuidance)
 			}
 			if text.Len() <= checklistLimit || len(page.Items) == 1 && !requireFirstFit {
 				return &ClaimedChecklist{Batch: batch, Page: page, Text: text.String()}, nil
@@ -155,7 +163,13 @@ func summaryText(counts core.DigestSummaryCounts) string {
 	return fmt.Sprintf("you have %d messages, %d urgent: %s inbox", counts.IncomingCount, counts.UrgentCount, flavor.Binary)
 }
 
-func checklistBlock(item core.DigestItem) string {
+// sharedGuidance is the paste's one closing line after its last item, when
+// any item has a reply command (native digest.rs shared_guidance).
+const sharedGuidance = separator + output.SharedClosingGuidance
+
+// checklistBlock is one item exactly as its live delivery reads, and
+// whether it carries a reply command the shared closing guidance speaks for.
+func checklistBlock(item core.DigestItem) (string, bool) {
 	id := string(item.RequestID)
 	suffix, prefixed := strings.CutPrefix(id, "req_")
 	safeID := prefixed && core.ValidUUID(suffix)
@@ -174,11 +188,11 @@ func checklistBlock(item core.DigestItem) string {
 	}
 	if item.Source == core.DigestSourceResult {
 		if !safeID || item.Final.Response == nil {
-			return unavailable
+			return unavailable, false
 		}
-		return output.NewReplyNotice(name, id, id, item.Prompt, item.Final.Response).Full()
+		return output.NewReplyNotice(name, id, id, item.Prompt, item.Final.Response).Full(), false
 	}
-	body := unavailable
+	body, reply := unavailable, false
 	if item.Prompt != nil {
 		body = *item.Prompt + separator + inspect
 		if safeID && item.Source == core.DigestSourceIncoming && item.Reply != nil {
@@ -186,10 +200,10 @@ func checklistBlock(item core.DigestItem) string {
 			if root := item.ThreadRoot; root != nil {
 				thread = &output.RequestThreadRoot{RequestID: string(root.RequestID), Text: root.Text}
 			}
-			body = output.RequestFrame(*item.Prompt, plain, string(item.RequestID), string(item.Reply.Receipt), thread)
+			body, reply = output.RequestWithReply(*item.Prompt, plain, string(item.RequestID), string(item.Reply.Receipt), thread), true
 		}
 	}
-	return fmt.Sprintf("▚ %s · %s\n%s", item.Kind, name, body)
+	return fmt.Sprintf("▚ %s · %s\n%s", item.Kind, name, body), reply
 }
 
 // Preview is a display-only single line for checklist JSON and sender names.

@@ -79,8 +79,10 @@ func TestClaimMeasuresThreadRootAndRefusesOversizeFirstItemForStop(t *testing.T)
 		Source: core.DigestSourceIncoming, Kind: core.DigestKindFyi,
 		Prompt: &message, Reply: &core.DigestReplyProof{Receipt: "v2_fixture"},
 	}
-	// A complete unthreaded item is exactly at the native byte limit.
-	message += strings.Repeat("x", checklistLimit-len(checklistHeader)-len(checklistBlock(item)))
+	// A complete unthreaded item, with the paste's shared closing line, is
+	// exactly at the native byte limit.
+	block, _ := checklistBlock(item)
+	message += strings.Repeat("x", checklistLimit-len(checklistHeader)-len(block)-len(sharedGuidance))
 	rootText := "Thread root"
 	for _, tc := range []struct {
 		name string

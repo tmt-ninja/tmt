@@ -172,14 +172,28 @@ func ReplyCommand(requestID, receipt string) string {
 	return flavor.Binary + " reply " + requestID + " --receipt " + receipt + " --message <text>"
 }
 
-// RequestFrame appends the reply command to an exact retained message.
-// Validated request IDs and receipts are converted to text by the callers.
+// ClosingGuidance is what a single delivery says once after its reply
+// command (native request_frame.rs CLOSING_GUIDANCE).
+const ClosingGuidance = "Submit your response with the command above. Chat output alone does not complete the request. Your reply is the answer: do not repeat it in your pane or say you replied elsewhere. Report submission errors."
+
+// SharedClosingGuidance is what a Digest paste says once, after its last
+// item, for every request in it (native SHARED_CLOSING_GUIDANCE).
+const SharedClosingGuidance = "Submit each response with the reply command in its own item above. Chat output alone does not complete a request. Your reply is the answer: do not repeat it in your pane or say you replied elsewhere. Report submission errors."
+
+// RequestFrame appends the reply command and the closing guidance to an
+// exact retained message. Validated request IDs and receipts are converted
+// to text by the callers.
 func RequestFrame(message, sender, requestID, receipt string, thread *RequestThreadRoot) string {
+	return RequestWithReply(message, sender, requestID, receipt, thread) + "\n" + ClosingGuidance
+}
+
+// RequestWithReply is the message and its receipt-bound reply command
+// without the closing guidance a Digest paste states once for all items.
+func RequestWithReply(message, sender, requestID, receipt string, thread *RequestThreadRoot) string {
 	if thread != nil {
 		message = threadReplyLine(*thread) + "\n" + message
 	}
-	return fmt.Sprintf("%s\n\n<tmt-reply from=\"%s\">\n%s\n</tmt-reply>\n"+
-		"Submit your response with the command above. Chat output alone does not complete the request. Your reply is the answer: do not repeat it in your pane or say you replied elsewhere. Report submission errors.",
+	return fmt.Sprintf("%s\n\n<tmt-reply from=\"%s\">\n%s\n</tmt-reply>",
 		message, requestSenderEscape.Replace(sender), ReplyCommand(requestID, receipt))
 }
 
