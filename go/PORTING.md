@@ -3746,7 +3746,7 @@ remove or keep (lead final gap review).
   An installation appearing before the ordinary installer's own
   observation may be upgraded. The Go guided writer uses ordinary
   installation as well. Keep this native behavior for final gap review.
-- [ ] `CLI-48f`. Managed Pi and Herdr refresh. Port skill_refresh_command's
+- [x] `CLI-48f`. Managed Pi and Herdr refresh. Port skill_refresh_command's
   existing-owned-only Pi bridge and Herdr managed back-key refreshes into
   the worker report. Use the existing explicit installation owners and fake
   homes. The lead granted `adapters/install/pi_extension.go` for this
@@ -3770,8 +3770,9 @@ remove or keep (lead final gap review).
   opening, where native observes the path by name. The guarded
   `TestGuidanceRefreshWorkerKeepsOnlyManagedPiAndHerdr` pair pins empty and
   foreign no-ops, stale publication, current replay, linked config and
-  validator refusal, and Pi failure before Herdr. Hosted gate pending.
-- [ ] `CLI-48g`. Retired tmux-team skill conversion during managed refresh.
+  validator refusal, and Pi failure before Herdr. Hosted go.yml run 47285572980 on
+  `9b1e6e5a2d` passed all jobs, including native-pairs.
+- [x] `CLI-48g`. Retired tmux-team skill conversion during managed refresh.
   The managed worker follows native `skill_installation/refresh.rs` and
   `retired::replace` under the existing skill-install lock. It considers
   only a present, recorded former link, proves its retained source and
@@ -3783,7 +3784,8 @@ remove or keep (lead final gap review).
   The guarded `TestGuidanceRefreshWorkerConvertsRecordedFormerSkill` pair
   checks conversion/replay, missing, edited and occupied rows, registry
   bytes and the retained source. The private settlement test pins
-  publication failure and an edit during publication. Hosted gate pending.
+  publication failure and an edit during publication. Hosted go.yml run 47285572980 on
+  `9b1e6e5a2d` passed all jobs, including native-pairs.
 - [x] `CLI-48h`. Post-upgrade compatibility reporting. The retired Squad
   notice uses native `native_upgrade_command.rs::finish` and
   `extension_install_command/skills.rs::retired_squad_note`. The pinned
