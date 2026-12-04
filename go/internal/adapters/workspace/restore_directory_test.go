@@ -64,3 +64,29 @@ func TestSettleDirectoryRereadsAnyMismatchUntilTheSettleBound(t *testing.T) {
 		t.Fatalf("deadline read = %v after %d reads", err, reads)
 	}
 }
+
+func TestRestoreSessionFailureReportsOnlyProvedPartialSession(t *testing.T) {
+	const label = `Session "work": restore stopped`
+	refusal := errors.New("restore stopped")
+	punctuated := errors.New("restore stopped.")
+	native, alternate := "$4", "work-restored"
+	for _, test := range []struct {
+		name           string
+		id, restoredAs *string
+		merge          bool
+		cause          error
+		want           string
+	}{
+		{"no session evidence", nil, nil, false, refusal, label},
+		{"created", &native, nil, false, refusal, label + ". Session work ($4) was left part restored; close that session yourself before restoring again"},
+		{"created beside existing", &native, &alternate, false, punctuated, label + ". Session work-restored ($4) was left part restored; close that session yourself before restoring again"},
+		{"merged", &native, &alternate, true, refusal, label + ". Windows already added to your session work-restored ($4) stay; close them yourself before restoring again"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			row := RestoreSessionResult{Name: "work", Native: test.id, RestoredAs: test.restoredAs}
+			if got := restoreSessionFailure(row, test.merge, test.cause); got != test.want {
+				t.Fatalf("message = %q, want %q", got, test.want)
+			}
+		})
+	}
+}

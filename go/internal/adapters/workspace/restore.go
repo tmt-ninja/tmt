@@ -147,7 +147,7 @@ func (r PreparedLayout) Restore(ctx context.Context, client tmux.Client, root ho
 			}
 			if err := state.applySession(ctx, plan, fresh[plan.name], &row); err != nil {
 				row.Action = "partial"
-				state.result.Failures = append(state.result.Failures, fmt.Sprintf("Session %q: %s", row.Name, err))
+				state.result.Failures = append(state.result.Failures, restoreSessionFailure(row, plan.action == "merge", err))
 			}
 		}
 		state.result.Sessions = append(state.result.Sessions, row)
@@ -165,6 +165,26 @@ func (r PreparedLayout) Restore(ctx context.Context, client tmux.Client, root ho
 		}
 	}
 	return state.result, nil
+}
+
+// restoreSessionFailure mirrors native partial_note at the session boundary,
+// where both the restored session ID and the merge decision are known.
+func restoreSessionFailure(row RestoreSessionResult, merged bool, err error) string {
+	message := fmt.Sprintf("Session %q: %s", row.Name, err)
+	if row.Native == nil {
+		return message
+	}
+	if !strings.HasSuffix(message, ".") {
+		message += "."
+	}
+	name := row.Name
+	if row.RestoredAs != nil {
+		name = *row.RestoredAs
+	}
+	if merged {
+		return message + fmt.Sprintf(" Windows already added to your session %s (%s) stay; close them yourself before restoring again", name, *row.Native)
+	}
+	return message + fmt.Sprintf(" Session %s (%s) was left part restored; close that session yourself before restoring again", name, *row.Native)
 }
 
 type restoreApplication struct {
