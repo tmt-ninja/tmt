@@ -3135,10 +3135,16 @@ remove or keep (lead final gap review).
   boundaries with a scripted runner. Database rename is tracked under
   CLI-48. The public status command only observes footprint.
 - [ ] `CLI-47` The ordinary hidden `__pty-serve` member worker accepts the
-  native re-entry argv and reports one owned readiness line. Extra-terminal
-  ownership operands remain open. Channel, reply notice and bounded request
-  observer entry points are wired.
-  Handoff. Ordinary hidden PTY supervisor is wired. Add extra-terminal owner operands only with the exact member ownership and lifecycle seam.
+  native re-entry argv and reports one owned readiness line. Auxiliary and
+  saved-shell forms use the terminal owner and the lifecycle checks covered
+  by the private terminal API wire fixtures above. The saved-shell form
+  refuses a nonzero member PID or a nonempty member start with exit 2 before
+  entering the launch directory or opening the socket
+  (`pty_serve_command.rs:36-50`, `TestPTYServeSavedShellOwnerRefusalMatchesNative`).
+  Channel, reply notice and bounded request observer entry points are wired.
+  Handoff. Native launch-directory admission and failure text, omitted
+  `--created-ms` defaulting, and positional numeric parser diagnostics
+  remain open.
 - [x] `CLI-48` Compose stable/alpha managed upgrade, recorded hook and guidance refresh, and database maintenance.
   The nativecompat `__native-rename-database` worker follows
   `storage/database_rename.rs`. It holds one zero-wait SQLite connection

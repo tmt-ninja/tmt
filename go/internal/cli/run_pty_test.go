@@ -62,6 +62,103 @@ func TestPTYServeRefusesInvalidSizeBeforeStarting(t *testing.T) {
 	}
 }
 
+const savedShellWorkerID = "saved_0123456789abcdef0123456789abcdef"
+
+func TestSavedShellMemberOwnerUsesNumericPID(t *testing.T) {
+	for _, tc := range []struct {
+		name, id string
+		options  []string
+		refuse   bool
+	}{
+		{name: "omitted", id: savedShellWorkerID},
+		{name: "zero", id: savedShellWorkerID, options: []string{"--member-pid", "0"}},
+		{name: "padded zero", id: savedShellWorkerID, options: []string{"--member-pid", "000"}},
+		{name: "nonzero", id: savedShellWorkerID, options: []string{"--member-pid", "42"}, refuse: true},
+		{name: "nonempty start", id: savedShellWorkerID, options: []string{"--member-start", "member-start"}, refuse: true},
+		{name: "auxiliary member", id: "term_0123456789abcdef0123456789abcdef",
+			options: []string{"--member-pid", "42", "--member-start", "member-start"}},
+		{name: "ordinary member", id: "pty_0123456789abcdef0123456789abcdef"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			args := []string{"__pty-serve"}
+			if tc.name != "ordinary member" {
+				args = append(args, "--terminal-owner", "11111111-1111-4111-8111-111111111111")
+			}
+			args = append(args, tc.options...)
+			args = append(args, "/private/root/pty", tc.id, "80", "24", "/bin/sh")
+			inv, failure := parse(args)
+			if failure != nil {
+				t.Fatal(failure)
+			}
+			if got := savedShellHasMemberOwner(tc.id, inv); got != tc.refuse {
+				t.Fatalf("saved-shell owner refusal = %t, want %t", got, tc.refuse)
+			}
+		})
+	}
+}
+
+func TestPTYServeSavedShellOwnerRefusalMatchesNative(t *testing.T) {
+	bin := cachedFixtureBuild(t.Context(), "../../cmd/tmt-go")
+	if bin.err != nil {
+		t.Fatal(bin.err)
+	}
+	for _, tc := range []struct {
+		name       string
+		options    []string
+		missingCwd bool
+	}{
+		{name: "member PID", options: []string{"--member-pid", "42"}},
+		{name: "member start", options: []string{"--member-start", "member-start"}},
+		{name: "both precede missing cwd", options: []string{"--member-pid", "42", "--member-start", "member-start"}, missingCwd: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			run := func(executable, rootKey string) string {
+				t.Helper()
+				world := t.TempDir()
+				root := filepath.Join(world, "state")
+				directory := filepath.Join(root, "pty")
+				marker := filepath.Join(world, "child-started")
+				cwd := world
+				if tc.missingCwd {
+					cwd = filepath.Join(world, "missing-cwd")
+				}
+				args := []string{"__pty-serve", "--terminal-owner", "11111111-1111-4111-8111-111111111111",
+					"--terminal-directory", cwd, "--created-ms", "42"}
+				args = append(args, tc.options...)
+				args = append(args, directory, savedShellWorkerID, "80", "24", "/bin/sh", "-c",
+					`printf started > "$1"`, "fixture", marker)
+				ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+				defer cancel()
+				cmd := exec.CommandContext(ctx, executable, args...)
+				cmd.Dir = world
+				cmd.Env = append(tmuxtest.GuardEnv(), "HOME="+filepath.Join(world, "home"),
+					"XDG_CONFIG_HOME="+filepath.Join(world, "config"), rootKey+"="+root,
+					"PATH="+clitest.ToolPath, "TMUX=", "TMUX_PANE=", "NO_COLOR=1")
+				var stderr bytes.Buffer
+				cmd.Stderr = &stderr
+				stdout, err := clitest.Output(cmd)
+				var exit *exec.ExitError
+				if !errors.As(err, &exit) || exit.ExitCode() != 2 || len(stdout) != 0 ||
+					!strings.Contains(stderr.String(), "A saved shell has no member owner") {
+					t.Fatalf("exit=%v stdout=%q stderr=%q", err, stdout, &stderr)
+				}
+				for _, path := range []string{marker, directory} {
+					if _, err := os.Lstat(path); !os.IsNotExist(err) {
+						t.Errorf("refusal touched %s: %v", path, err)
+					}
+				}
+				return stderr.String()
+			}
+			goStderr := run(bin.path, flavor.EnvHome)
+			if native := os.Getenv("TMT_GO_PARITY_NATIVE"); flavor.NativeCompatible && native != "" {
+				if nativeStderr := run(native, "TMT_HOME"); nativeStderr != goStderr {
+					t.Fatalf("saved-shell refusal differs: Go=%q Rust=%q", goStderr, nativeStderr)
+				}
+			}
+		})
+	}
+}
+
 func TestPTYLaunchArgumentsMatchNativeReentry(t *testing.T) {
 	for _, tc := range []struct {
 		inv    invocation

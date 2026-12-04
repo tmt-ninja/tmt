@@ -45,6 +45,9 @@ func runPTYServe(ctx context.Context, root home.Root, inv invocation, stdout, st
 		auxiliary && !pty.IsAuxiliaryID(id) && !pty.IsSavedShellID(id) {
 		return publish(stdout, stderr, bindingFailure("PTY_SERVE_FAILED", "The member supervisor could not run.", 1), false)
 	}
+	if savedShellHasMemberOwner(id, inv) {
+		return publish(stdout, stderr, bindingFailure("PTY_SERVE_FAILED", "A saved shell has no member owner.", 2), false)
+	}
 	err := process.EnterDetachedSession()
 	if err == nil {
 		ready := func(pid uint32) error {
@@ -71,6 +74,15 @@ func runPTYServe(ctx context.Context, root home.Root, inv invocation, stdout, st
 	}
 }
 
+func savedShellHasMemberOwner(id string, inv invocation) bool {
+	if !inv.has("terminal-owner") || !pty.IsSavedShellID(id) {
+		return false
+	}
+	// The parser has already checked the optional native u64 operand.
+	pid, _ := optionalDecimal(inv, "member-pid", 0, ^uint64(0))
+	return pid != 0 || inv.options["member-start"] != ""
+}
+
 func serveAuxiliaryPTY(ctx context.Context, root home.Root, inv invocation, id string, size ptyprotocol.Size, spec ports.ProcessSpec, ready func(uint32) error) error {
 	created, err := strconv.ParseUint(inv.options["created-ms"], 10, 64)
 	if err != nil {
@@ -84,9 +96,6 @@ func serveAuxiliaryPTY(ctx context.Context, root home.Root, inv invocation, id s
 	spec.Env = ptyServeEnvironment(omit)
 	owner := inv.options["terminal-owner"]
 	if pty.IsSavedShellID(id) {
-		if pid := inv.options["member-pid"]; pid != "" && pid != "0" || inv.options["member-start"] != "" {
-			return os.ErrInvalid
-		}
 		return pty.ServeSavedShell(ctx, root, id, size, spec, owner, created, ready)
 	}
 	pid, err := strconv.ParseUint(inv.options["member-pid"], 10, 31)
