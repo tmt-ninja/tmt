@@ -69,12 +69,23 @@ type guidedSetupExtensionFailure struct {
 }
 
 type guidedSetupError struct {
-	Code    string `json:"code"`
-	Message string `json:"message"`
+	Code       string             `json:"code"`
+	Message    string             `json:"message"`
+	Reason     string             `json:"reason,omitempty"`
+	Current    map[string]*string `json:"current,omitempty"`
+	Suggestion string             `json:"suggestion,omitempty"`
 }
 
 // guidedSetupCurrentDocument projects the native report without settling setup.
 func guidedSetupCurrentDocument(plan install.GuidedSetupHooks, extensions guidedExtensionPlan, guidance []extensionAction) guidedSetupDocument {
+	document := newGuidedSetupDocument(plan, guidance)
+	for _, row := range extensions {
+		document.Extensions = append(document.Extensions, currentGuidedExtensionJSON(row))
+	}
+	return document
+}
+
+func newGuidedSetupDocument(plan install.GuidedSetupHooks, guidance []extensionAction) guidedSetupDocument {
 	document := guidedSetupDocument{
 		DetectedProviders: []string{}, Integrations: []guidedSetupIntegration{}, Agents: []guidedSetupAgent{},
 		Plan: []guidedSetupAction{}, Kept: []guidedSetupKept{}, Skipped: []string{}, Extensions: []any{},
@@ -117,9 +128,6 @@ func guidedSetupCurrentDocument(plan install.GuidedSetupHooks, extensions guided
 	}
 	for _, kept := range plan.Kept {
 		document.Kept = append(document.Kept, guidedSetupKept{Path: kept.Path, Reason: kept.Reason})
-	}
-	for _, row := range extensions {
-		document.Extensions = append(document.Extensions, currentGuidedExtensionJSON(row))
 	}
 	return document
 }
