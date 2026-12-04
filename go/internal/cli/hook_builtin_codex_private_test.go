@@ -3,9 +3,11 @@ package cli
 import (
 	"context"
 	"database/sql"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -203,6 +205,24 @@ func builtinCodexHooksOutcome(t *testing.T, ctx context.Context, runtimeName, ex
 			&status, &step, &reason, &detail, &transition)
 		t.Logf("%s probe %s: launch_observations status=%s step=%s reason=%s detail=%s transition=%s",
 			runtimeName, stage, status.String, step.String, reason.String, detail.String, transition.String)
+		var ownerPID, runtimePID, launchOwnerPID sql.NullInt64
+		query(ctx, `SELECT owner_pid FROM launch_observations`, &ownerPID)
+		query(ctx, `SELECT runtime_pid, launch_owner_pid FROM bindings`, &runtimePID, &launchOwnerPID)
+		chain := ""
+		for pid := runtimePID.Int64; pid > 1 && len(chain) < 600; {
+			out, _ := exec.CommandContext(ctx, "/bin/ps", "-o", "ppid=,comm=", "-p", fmt.Sprint(pid)).Output()
+			fields := strings.Fields(string(out))
+			if len(fields) < 2 {
+				chain += fmt.Sprintf(" %d:gone", pid)
+				break
+			}
+			chain += fmt.Sprintf(" %d:%s", pid, filepath.Base(fields[1]))
+			next, _ := strconv.ParseInt(fields[0], 10, 64)
+			pid = next
+		}
+		ownerAlive := exec.CommandContext(ctx, "/bin/kill", "-0", fmt.Sprint(ownerPID.Int64)).Run() == nil
+		t.Logf("%s probe %s: owner=%d alive=%v binding launch_owner=%d runtime=%d chain:%s",
+			runtimeName, stage, ownerPID.Int64, ownerAlive, launchOwnerPID.Int64, runtimePID.Int64, chain)
 	}
 	send(ctx, "quit")
 	final := "unknown"
