@@ -35,6 +35,9 @@ type NativeUninstallPlan struct {
 	dataInfo     fs.FileInfo
 	dataTarget   string
 	launchers    []nativeUninstallLauncher
+	root         home.Root
+	userHome     string
+	skills       bool
 }
 
 type nativeUninstallLauncher struct {
@@ -70,6 +73,19 @@ func PlanNativeUninstall(executable, requestedPrefix, userHome string, root home
 		return plan, err
 	}
 	plan.prefix = absolute
+	plan.root, plan.userHome = root, userHome
+	// Native lists skills before the prefix's products, in removal order.
+	removal, err := planSkillsUninstall(root, userHome)
+	if err != nil {
+		return plan, err
+	}
+	for _, target := range removal.removed {
+		plan.Entries = append(plan.Entries, NativeUninstallEntry{Path: target, Kind: "skill"})
+	}
+	for _, target := range removal.kept {
+		plan.Kept = append(plan.Kept, NativeUninstallKeep{Path: target, Reason: "it is no longer TMT's link"})
+	}
+	plan.skills = len(removal.removed) != 0 || len(removal.kept) != 0
 
 	namespace := filepath.Join(absolute, "lib", flavor.Binary)
 	managed, managedErr := ReadNativeInstallation(filepath.Join(namespace, "current", flavor.Binary))

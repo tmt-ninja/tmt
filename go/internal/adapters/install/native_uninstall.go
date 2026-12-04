@@ -28,6 +28,13 @@ func (p NativeUninstallPlan) Apply(ctx context.Context) (NativeUninstallResult, 
 			return result, err
 		}
 	}
+	if p.skills {
+		removal, err := uninstallSkills(p.root, p.userHome)
+		result.Removed = append(result.Removed, removal.removed...)
+		if err != nil {
+			return result, err
+		}
+	}
 	if p.installation != nil {
 		if err := p.removeInstallation(ctx, &result); err != nil {
 			return result, err
