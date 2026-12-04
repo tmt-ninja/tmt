@@ -45,6 +45,10 @@ func runCodexHookFixture(dir, executable string) error {
 		if stage == "quit" {
 			return nil
 		}
+		// "worker:<stage>" runs that stage's callback as `__hook codex
+		// --worker` and reports its exit status and stdout, failed or not.
+		report := stage
+		stage, worker := strings.CutPrefix(stage, "worker:")
 		// An activity stage runs on the second thread unless it names one:
 		// "<stage>@1" or "<stage>@2". Any other suffix is refused.
 		name, thread := stage, second
@@ -69,15 +73,31 @@ func runCodexHookFixture(dir, executable string) error {
 			return fmt.Errorf("unknown fake Codex callback stage %q", stage)
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		command := exec.CommandContext(ctx, executable, fakeCodexHookArgs(name)...)
+		args := fakeCodexHookArgs(name)
+		if worker {
+			args = []string{"__hook", "codex", "--worker"}
+		}
+		command := exec.CommandContext(ctx, executable, args...)
 		command.Stdin = strings.NewReader(payload)
-		output, err := command.CombinedOutput()
+		var output []byte
+		var err error
+		if worker {
+			output, err = command.Output()
+			var exit *exec.ExitError
+			status := 0
+			if errors.As(err, &exit) {
+				status, err = exit.ExitCode(), nil
+			}
+			output = append([]byte(fmt.Sprintf("status=%d\n", status)), output...)
+		} else {
+			output, err = command.CombinedOutput()
+		}
 		cancel()
 		if err != nil {
 			return fmt.Errorf("fake Codex callback failed: %w", err)
 		}
 		// Write the result atomically so the test only observes a settled hook.
-		path := filepath.Join(dir, stage)
+		path := filepath.Join(dir, strings.ReplaceAll(report, ":", "-"))
 		if err := os.WriteFile(path+".tmp", output, 0600); err != nil {
 			return err
 		}
