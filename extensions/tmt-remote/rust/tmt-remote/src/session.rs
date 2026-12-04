@@ -196,8 +196,17 @@ impl DoorSessions {
     /// Admit one `session.open` control from `/append`. Unauthenticated failures
     /// are opaque; a verified fresh control can receive a signed rejected-open reply.
     pub fn open(&self, request_origin: Option<&str>, body: &[u8]) -> Option<Opened> {
+        let message = SignedMessage::decode(body, crate::limits::PAIR_BODY_BYTES)?;
+        self.open_message(request_origin, &message)
+    }
+    /// [`Self::open`] for a message the caller already decoded within `PAIR_BODY_BYTES`.
+    pub fn open_message(
+        &self,
+        request_origin: Option<&str>,
+        message: &SignedMessage,
+    ) -> Option<Opened> {
         let now = now_ms().ok()?;
-        let mut control = self.control(request_origin, body, now)?;
+        let mut control = self.control(request_origin, message, now)?;
         let root = self.store.lock().ok()?.data_root.clone();
         let limit = crate::settings::read_or_default(&root).sessions_per_device();
         let (token, response) = {
@@ -399,16 +408,20 @@ impl DoorSessions {
     }
     /// Strict fresh-open admission under a retained valid grant's key, even after
     /// revocation/expiry. Nothing is recorded or disclosed before its signature verifies.
-    fn control(&self, request_origin: Option<&str>, body: &[u8], now: u64) -> Option<Control> {
-        let message = SignedMessage::decode(body, crate::limits::PAIR_BODY_BYTES)?;
+    fn control(
+        &self,
+        request_origin: Option<&str>,
+        message: &SignedMessage,
+        now: u64,
+    ) -> Option<Control> {
         let envelope = message.envelope();
         if envelope.kind != "control" || envelope.operation != "session.open" {
             return None;
         }
-        let grant = self.authenticate_key(request_origin, &message, now)?;
+        let grant = self.authenticate_key(request_origin, message, now)?;
         let nonce = client_nonce(&message.input)?;
         Some(Control {
-            message,
+            message: message.clone(),
             grant,
             nonce,
         })
@@ -456,7 +469,7 @@ impl DoorSessions {
         }
         crypto::verify_signature(
             &grant.public_key,
-            &canonical::envelope(&envelope).ok()?,
+            message.signing_bytes(),
             &message.signature,
         )
         .ok()?;
@@ -473,6 +486,15 @@ impl DoorSessions {
     ) -> Result<MessagePermit, MessageRefusal> {
         let message =
             SignedMessage::decode(bytes, payload_limit).ok_or(MessageRefusal::Unauthenticated)?;
+        self.admit_message(action, request_origin, message)
+    }
+    /// [`Self::admit`] for a message the caller already decoded within its payload limit.
+    pub fn admit_message(
+        self: &Arc<Self>,
+        action: BindingAction,
+        request_origin: Option<&str>,
+        message: SignedMessage,
+    ) -> Result<MessagePermit, MessageRefusal> {
         let now = now_ms().map_err(|_| MessageRefusal::Unauthenticated)?;
         let grant = self
             .authenticate(request_origin, &message, now)
@@ -973,8 +995,15 @@ impl DoorSessions {
         let mut ended = Vec::new();
         {
             let store = self.store.lock().map_err(crate::store::database)?;
+            // One grant read per device in this pass; each session keeps its own reason.
+            let mut grants = std::collections::HashMap::new();
             for session in live.by_session.values() {
-                let grant = store.grant(&session.client_id)?;
+                let grant = match grants.entry(session.client_id.as_str()) {
+                    std::collections::hash_map::Entry::Occupied(entry) => entry.into_mut(),
+                    std::collections::hash_map::Entry::Vacant(entry) => {
+                        entry.insert(store.grant(&session.client_id)?)
+                    }
+                };
                 if let Some(reason) =
                     EndReason::authority(grant.as_ref(), session.grant_revision, now)
                         .or_else(|| self.expired(session).then_some(EndReason::Idle))

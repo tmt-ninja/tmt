@@ -217,3 +217,174 @@ fn object_http_accepts_one_satisfiable_byte_range() {
     }
     assert_eq!(byte_range("bytes=0-", 0), None);
 }
+
+/// Holds every handled request until released, so the door can be filled to its cap.
+struct Gated(Arc<(std::sync::Mutex<bool>, std::sync::Condvar)>);
+impl Handler for Gated {
+    fn admit(&self, _: &Head<'_>) -> Result<usize, Reply> {
+        Ok(usize::MAX)
+    }
+    fn handle(&self, _: Request, _: &mut TcpStream) -> Option<Reply> {
+        let (open, released) = &*self.0;
+        let mut open = open.lock().unwrap();
+        while !*open {
+            open = released.wait(open).unwrap();
+        }
+        Some(Reply::empty(200))
+    }
+}
+struct Full {
+    addr: SocketAddr,
+    gate: Arc<(std::sync::Mutex<bool>, std::sync::Condvar)>,
+    held: Vec<TcpStream>,
+    stop: Arc<AtomicBool>,
+    server: thread::JoinHandle<()>,
+}
+/// A door whose 32 workers are all busy.
+fn full_door() -> Full {
+    let door = Door::bind(0).unwrap();
+    let addr = door.socket_addr().unwrap();
+    let gate = Arc::new((std::sync::Mutex::new(false), std::sync::Condvar::new()));
+    let stop = Arc::new(AtomicBool::new(false));
+    let flag = Arc::clone(&stop);
+    let handler = Arc::new(Gated(Arc::clone(&gate)));
+    let server = thread::spawn(move || door.run(&flag, handler).unwrap());
+    let held = (0..limits::SOCKETS).map(|_| connect(addr, true)).collect();
+    // The 33rd request is refused only once all 32 are being handled.
+    let mut probe = connect(addr, true);
+    assert_eq!(reply_status(&mut probe), 429);
+    Full {
+        addr,
+        gate,
+        held,
+        stop,
+        server,
+    }
+}
+impl Full {
+    fn finish(self) {
+        let (open, released) = &*self.gate;
+        *open.lock().unwrap() = true;
+        released.notify_all();
+        for mut held in self.held {
+            assert_eq!(reply_status(&mut held), 200);
+        }
+        self.stop.store(true, Ordering::Release);
+        self.server.join().unwrap();
+    }
+}
+/// Sends one empty request; `close` also ends the client's write half.
+fn connect(addr: SocketAddr, close: bool) -> TcpStream {
+    let mut stream = TcpStream::connect(addr).unwrap();
+    stream
+        .set_read_timeout(Some(std::time::Duration::from_secs(8)))
+        .unwrap();
+    stream.write_all(head(addr, 0).as_bytes()).unwrap();
+    if close {
+        stream.shutdown(Shutdown::Write).unwrap();
+    }
+    stream
+}
+/// The reply's status, or 0 when the door closed the connection without one.
+fn reply_status(stream: &mut TcpStream) -> u16 {
+    let mut reply = Vec::new();
+    let _ = stream.read_to_end(&mut reply);
+    std::str::from_utf8(&reply)
+        .ok()
+        .and_then(|text| text.get(9..12))
+        .and_then(|code| code.parse().ok())
+        .unwrap_or(0)
+}
+
+#[test]
+fn finished_workers_free_their_slots_before_a_capacity_refusal() {
+    let mut workers: Vec<Worker> = (0..limits::SOCKETS)
+        .map(|_| {
+            let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+            Worker {
+                socket: TcpStream::connect(listener.local_addr().unwrap()).unwrap(),
+                handle: thread::spawn(|| {}),
+            }
+        })
+        .collect();
+    wait_until(|| workers.iter().all(|worker| worker.handle.is_finished()));
+    reap(&mut workers).unwrap();
+    assert!(workers.is_empty());
+}
+
+#[test]
+fn a_refused_peer_that_stays_open_delays_no_other_refusal() {
+    let full = full_door();
+    // These peers never end their write half, so their drains run to the deadline.
+    let stuck: Vec<_> = (0..3).map(|_| connect(full.addr, false)).collect();
+    let started = Instant::now();
+    let mut next = connect(full.addr, true);
+    assert_eq!(reply_status(&mut next), 429);
+    assert!(
+        started.elapsed() < limits::RESPONSE / 2,
+        "{:?}",
+        started.elapsed()
+    );
+    drop(stuck);
+    full.finish();
+}
+
+#[test]
+fn a_full_refusal_queue_closes_new_refusals_at_once_and_stop_does_not_wait() {
+    let full = full_door();
+    // Fill the waiting set with answered peers that stay open, then the queue behind it.
+    let mut stuck = Vec::new();
+    for _ in 0..limits::QUEUED_REFUSALS {
+        let mut peer = connect(full.addr, false);
+        assert_eq!(reply_status(&mut peer), 429);
+        stuck.push(peer);
+    }
+    for _ in 0..limits::QUEUED_REFUSALS {
+        stuck.push(connect(full.addr, false));
+    }
+    let started = Instant::now();
+    let mut next = connect(full.addr, true);
+    // No reply is written: the socket is closed rather than queued or answered later.
+    assert_eq!(reply_status(&mut next), 0);
+    assert!(
+        started.elapsed() < limits::RESPONSE / 2,
+        "{:?}",
+        started.elapsed()
+    );
+    // Stopping closes queued and waiting refusals without running out their deadlines.
+    let stopped = Instant::now();
+    full.finish();
+    assert!(
+        stopped.elapsed() < limits::RESPONSE,
+        "{:?}",
+        stopped.elapsed()
+    );
+    drop(stuck);
+}
+
+#[test]
+fn a_body_is_admitted_only_at_its_exact_length() {
+    let door = Door::bind(0).unwrap();
+    let addr = door.socket_addr().unwrap();
+    let stop = Arc::new(AtomicBool::new(false));
+    let flag = Arc::clone(&stop);
+    let server = thread::spawn(move || door.run(&flag, Arc::new(Permissive)).unwrap());
+    let send = |head_size: usize, body: &[u8]| {
+        let mut stream = TcpStream::connect(addr).unwrap();
+        stream
+            .set_read_timeout(Some(std::time::Duration::from_secs(8)))
+            .unwrap();
+        stream.write_all(head(addr, head_size).as_bytes()).unwrap();
+        stream.write_all(body).unwrap();
+        stream.shutdown(Shutdown::Write).unwrap();
+        reply_status(&mut stream)
+    };
+    // A body larger than one read arrives whole.
+    assert_eq!(send(200_000, &vec![b'x'; 200_000]), 200);
+    // A tail beyond the declared length, or an early end, is refused.
+    assert_eq!(send(2, b"{}x"), 400);
+    assert_eq!(send(200_000, &vec![b'x'; 200_001]), 400);
+    assert_eq!(send(10, b"{}"), 400);
+    stop.store(true, Ordering::Release);
+    server.join().unwrap();
+}

@@ -64,6 +64,8 @@ pub const NATIVE_SYNC_SERVE_WRITES: usize = 4;
 
 /// Concurrent unauthenticated edge connections.
 pub const SOCKETS: usize = 32;
+/// Capacity refusals waiting for the refusal writer; beyond this they are closed unanswered.
+pub const QUEUED_REFUSALS: usize = 16;
 pub const HEADER_BYTES: usize = 8 * 1024;
 pub const HEADER_FIELDS: usize = 32;
 /// Unauthenticated `/r/` attempts admitted per minute.

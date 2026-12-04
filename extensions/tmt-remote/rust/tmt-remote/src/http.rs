@@ -11,6 +11,7 @@ use std::{
     sync::{
         Arc,
         atomic::{AtomicBool, AtomicUsize, Ordering},
+        mpsc::{SyncSender, TrySendError, sync_channel},
     },
     thread::{self, JoinHandle},
     time::Instant,
@@ -130,6 +131,129 @@ struct Worker {
     socket: TcpStream,
     handle: JoinHandle<()>,
 }
+/// Join finished workers so their slots are free again.
+fn reap(workers: &mut Vec<Worker>) -> Result<(), RemoteError> {
+    for i in (0..workers.len()).rev() {
+        if workers[i].handle.is_finished() {
+            workers
+                .swap_remove(i)
+                .handle
+                .join()
+                .map_err(|_| worker_failure())?;
+        }
+    }
+    Ok(())
+}
+/// Capacity refusals are answered by one thread, never by the accept loop. The reply is
+/// written at once; the thread then waits for each refused peer's EOF together, with the
+/// same deadline and drain budget as any reply, so a peer that keeps its connection open
+/// delays no accept and no other refusal. Queue and waiting set are both bounded; beyond
+/// them a refused socket is closed at once.
+struct Refusals {
+    queue: Option<SyncSender<TcpStream>>,
+    stopping: Arc<AtomicBool>,
+    handle: JoinHandle<()>,
+}
+struct Draining {
+    socket: TcpStream,
+    deadline: Instant,
+    budget: usize,
+}
+impl Refusals {
+    fn start() -> std::io::Result<Self> {
+        let (queue, sockets) = sync_channel::<TcpStream>(limits::QUEUED_REFUSALS);
+        let stopping = Arc::new(AtomicBool::new(false));
+        let stop = Arc::clone(&stopping);
+        let handle = thread::Builder::new()
+            .name("remote-http-refuse".into())
+            .spawn(move || refuse_until_stopped(&sockets, &stop))?;
+        Ok(Self {
+            queue: Some(queue),
+            stopping,
+            handle,
+        })
+    }
+    fn refuse(&self, socket: TcpStream) {
+        let queue = self.queue.as_ref().expect("refusals run until stop");
+        if let Err(TrySendError::Full(socket) | TrySendError::Disconnected(socket)) =
+            queue.try_send(socket)
+        {
+            let _ = socket.shutdown(Shutdown::Both);
+        }
+    }
+    /// Sockets still queued or draining are closed without waiting.
+    fn stop(mut self) -> bool {
+        self.stopping.store(true, Ordering::Release);
+        self.queue = None;
+        self.handle.join().is_err()
+    }
+}
+fn refuse_until_stopped(sockets: &std::sync::mpsc::Receiver<TcpStream>, stop: &AtomicBool) {
+    let mut draining: Vec<Draining> = Vec::new();
+    while !stop.load(Ordering::Acquire) {
+        // Take new refusals only while the waiting set has room; the queue holds the rest.
+        while draining.len() < limits::QUEUED_REFUSALS {
+            let next = if draining.is_empty() {
+                sockets
+                    .recv_timeout(REFUSAL_TICK)
+                    .map_err(|e| e == std::sync::mpsc::RecvTimeoutError::Disconnected)
+            } else {
+                sockets
+                    .try_recv()
+                    .map_err(|e| e == std::sync::mpsc::TryRecvError::Disconnected)
+            };
+            match next {
+                Ok(socket) => draining.extend(refusal(socket)),
+                Err(true) if draining.is_empty() => return,
+                Err(_) => break,
+            }
+        }
+        if draining.is_empty() {
+            continue;
+        }
+        let mut events: Vec<PollFd<'_>> = draining
+            .iter()
+            .map(|d| PollFd::new(d.socket.as_fd(), PollFlags::POLLIN))
+            .collect();
+        let _ = poll(&mut events, REFUSAL_TICK.as_millis() as u16);
+        drop(events);
+        let now = Instant::now();
+        draining.retain_mut(|d| now < d.deadline && drain(d));
+    }
+}
+/// Write the 429 and half-close; the peer's EOF is then awaited with the others.
+fn refusal(mut socket: TcpStream) -> Option<Draining> {
+    let deadline = Instant::now() + limits::RESPONSE;
+    let reply = Reply::empty(429);
+    let head = head(reply.status, &reply.headers, Some(reply.body.len()));
+    write_response_bytes(&mut socket, head.as_bytes(), deadline, || true).ok()?;
+    write_response_bytes(&mut socket, &reply.body, deadline, || true).ok()?;
+    socket.shutdown(Shutdown::Write).ok()?;
+    socket.set_nonblocking(true).ok()?;
+    Some(Draining {
+        socket,
+        deadline,
+        budget: limits::DRAIN_BYTES,
+    })
+}
+/// Discard what is readable now; keep waiting only while the peer has not sent EOF.
+fn drain(draining: &mut Draining) -> bool {
+    let mut discarded = [0; 1024];
+    while draining.budget != 0 {
+        let size = draining.budget.min(discarded.len());
+        match draining.socket.read(&mut discarded[..size]) {
+            Ok(0) => return false,
+            Ok(n) => draining.budget -= n,
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => return true,
+            Err(_) => return false,
+        }
+    }
+    false
+}
+/// How long the refusal thread sleeps between checks of its queue and waiting peers.
+const REFUSAL_TICK: std::time::Duration = std::time::Duration::from_millis(10);
+
 impl Door {
     pub fn bind(port: u16) -> Result<Self, RemoteError> {
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, port)).map_err(|error| {
@@ -157,18 +281,11 @@ impl Door {
     /// Serve until `stop`; shutdown closes retained sockets before joining workers.
     pub fn run(self, stop: &AtomicBool, handler: Arc<dyn Handler>) -> Result<(), RemoteError> {
         let mut workers: Vec<Worker> = Vec::new();
+        let refusals = Refusals::start()?;
         let result = (|| -> Result<(), RemoteError> {
             while !stop.load(Ordering::Acquire) {
                 handler.maintain()?;
-                for i in (0..workers.len()).rev() {
-                    if workers[i].handle.is_finished() {
-                        workers
-                            .swap_remove(i)
-                            .handle
-                            .join()
-                            .map_err(|_| worker_failure())?;
-                    }
-                }
+                reap(&mut workers)?;
                 let mut events = [PollFd::new(self.listener.as_fd(), PollFlags::POLLIN)];
                 match poll(&mut events, 100u16) {
                     Ok(_) => {}
@@ -187,7 +304,11 @@ impl Door {
                     }
                     socket.set_nonblocking(false)?;
                     if workers.len() == limits::SOCKETS {
-                        let _ = response(&mut socket, &Reply::empty(429));
+                        // Workers that finished during this batch free their slots first.
+                        reap(&mut workers)?;
+                    }
+                    if workers.len() == limits::SOCKETS {
+                        refusals.refuse(socket);
                         continue;
                     }
                     let retained = socket.try_clone()?;
@@ -216,12 +337,12 @@ impl Door {
             Ok(())
         })();
         drop(self.listener);
+        let mut panicked = refusals.stop();
         handler.shutdown();
         // Close retained handles before joining, interrupting blocked reads/writes.
         for worker in &workers {
             let _ = worker.socket.shutdown(Shutdown::Both);
         }
-        let mut panicked = false;
         for worker in workers {
             panicked |= worker.handle.join().is_err();
         }
@@ -481,9 +602,11 @@ fn acquire(
         if bytes.len() >= limits::HEADER_BYTES {
             return Err(Reply::empty(413));
         }
+        // Only the new bytes, and the three before them, can complete the terminator.
+        let from = bytes.len().saturating_sub(3);
         read(socket, &mut bytes, &mut chunk, deadline)?;
-        if let Some(p) = bytes.windows(4).position(|w| w == b"\r\n\r\n") {
-            break p + 4;
+        if let Some(p) = bytes[from..].windows(4).position(|w| w == b"\r\n\r\n") {
+            break from + p + 4;
         }
     };
     if end > limits::HEADER_BYTES {
@@ -594,18 +717,27 @@ fn acquire(
         body: Vec::new(),
         _reserved: reserved,
     };
-    // Header borrows end here; the body is acquired only after admission.
-    while bytes.len() < end + size {
-        read(socket, &mut bytes, &mut chunk, deadline)?;
-    }
-    if bytes.len() != end + size {
+    // Header borrows end here; the body is acquired only after admission, into one
+    // buffer of the admitted size. Each read asks for one byte more than remains, so a
+    // pipelined or overlong tail in the same read is refused as before.
+    if bytes.len() > end + size {
         return Err(Reply::empty(400));
     }
-    Ok(Request {
-        body: bytes.split_off(end),
-        ..request
-    })
+    let mut body = Vec::with_capacity(size);
+    body.extend_from_slice(&bytes[end..]);
+    drop(bytes);
+    let mut chunk = vec![0; size.saturating_sub(body.len()).min(BODY_CHUNK - 1) + 1];
+    while body.len() < size {
+        let want = (size - body.len() + 1).min(chunk.len());
+        read(socket, &mut body, &mut chunk[..want], deadline)?;
+    }
+    if body.len() != size {
+        return Err(Reply::empty(400));
+    }
+    Ok(Request { body, ..request })
 }
+/// Largest single body read; a body never needs more than one such buffer per worker.
+const BODY_CHUNK: usize = 64 * 1024;
 fn read(
     socket: &mut TcpStream,
     bytes: &mut Vec<u8>,
