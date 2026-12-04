@@ -130,7 +130,7 @@ printf '%s\n' "$?" > "$1/run-exit.tmp" && /bin/mv "$1/run-exit.tmp" "$1/run-exit
 IFS= read -r keep
 `, "fixture", world, executable, fake},
 			Env: clitest.RequireEnvironment(t, append(append(tmuxtest.GuardEnv(), flavor.EnvHome+"="+root.Dir, "HOME="+caseHome, "CODEX_HOME="+filepath.Join(world, "codex-home"),
-				"CLAUDE_CONFIG_DIR="+filepath.Join(world, "claude"), "GEMINI_CLI_HOME="+filepath.Join(world, "gemini"), "TMT_GO_CODEX_FIXTURE="+world), launcherEnv...))}})
+				"CLAUDE_CONFIG_DIR="+filepath.Join(world, "claude"), "GEMINI_CLI_HOME="+filepath.Join(world, "gemini"), "TMT_GO_CODEX_FIXTURE="+world, "TMT_EXECUTABLE="+executable), launcherEnv...))}})
 	if err != nil {
 		t.Fatal(err)
 	}

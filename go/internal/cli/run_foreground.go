@@ -112,11 +112,7 @@ func (app application) launchForeground(ctx context.Context, root home.Root, sto
 			}
 		}()
 		command = lease.Command()
-		if executable, err := os.Executable(); err == nil {
-			command.Env = invoke.OverlayEnv(command.Env, []string{
-				home.EnvHome + "=" + root.Dir, "TMT_EXECUTABLE=" + executable,
-			})
-		}
+		command.Env = invoke.OverlayEnv(command.Env, []string{home.EnvHome + "=" + root.Dir})
 	}
 	if plan.claudeChannel {
 		claudeLease, err = enrollClaudeLaunch(ctx, runner, root, entry, probe, intent, command)

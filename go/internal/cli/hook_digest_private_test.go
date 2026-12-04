@@ -230,7 +230,8 @@ func TestPrivateClaudeStopPublishesAndClosesExactContinuation(t *testing.T) {
 	}
 	pane, err := host.Launch(ctx, ports.LaunchSpec{Server: server.Socket, Session: "t", Window: "claude-stop", Dir: world,
 		Command: ports.ProcessSpec{Path: "/bin/sh", Args: []string{"-c", `/bin/stty -echo && "$1" run --save Worker "$2"; printf '\nfixture-launch-exit=%s\n' "$?"; IFS= read -r keep`, "fixture", launcher, fake},
-			Env: clitest.RequireEnvironment(t, append(tmuxtest.GuardEnv(), "HOME="+world, flavor.EnvHome+"="+root.Dir, "PATH="+clitest.ToolPath, "CLAUDE_CONFIG_DIR="+config, "TMT_FAKE_CLAUDE="+bin))}})
+			Env: clitest.RequireEnvironment(t, append(tmuxtest.GuardEnv(), "HOME="+world, flavor.EnvHome+"="+root.Dir, "PATH="+clitest.ToolPath, "CLAUDE_CONFIG_DIR="+config, "TMT_FAKE_CLAUDE="+bin,
+				"TMT_EXECUTABLE="+launcher))}})
 	if err != nil {
 		t.Fatal(err)
 	}
