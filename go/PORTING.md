@@ -2559,9 +2559,14 @@ remove or keep (lead final gap review).
   Keep Go's hook-time fence for now. Evidence:
   `TestIndependentAgyExternalPromptAndToolsMatchNative`, nested tmux case.
 - [ ] `CLI-29g`. Agy plain-exec prompts and unscoped owned activity.
-  Trace the first PreInvocation from a recorded plain runtime and later
-  independent callbacks that match a retained owner after SessionStart.
-  Reuse the exact current binding and runtime proof without inferring scope.
+  First PreInvocation from the exact running sessionless plain tmux pane
+  records `admission_refused` and emits the native lifecycle warning when
+  the remembered Agy thread matches. It leaves the runtime, preferences,
+  turns and captures unchanged. `TestPrivateAgyInitialPromptAdoptionMatchesNative`
+  pairs that refusal with absent, wrong-thread and later-invocation controls
+  (native evidence from hosted run 47322860514).
+  Handoff. Later independent callbacks that match a retained owner after
+  SessionStart still need exact binding and runtime proof without inferred scope.
 - [ ] `CLI-30` Compose `api` over its stdio server and typed operations (go-3 from 12-03).
   All 60 operations of native `api.rs` are registered in Go. Batch A (12-03):
   the ten `typescript/test/native/api.test.ts` cases that the TS-parity

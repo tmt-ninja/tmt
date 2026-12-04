@@ -676,7 +676,9 @@ func classifyAgyStart(ctx context.Context, store ports.Store, observer runtime.O
 	old := binding.Session
 	plain := old.PlainProgram != nil
 	samePlain := !firstPrompt && binding.MatchesSessionlessPlainRuntime(candidate)
-	if plain && (firstPrompt || old.Runtime == nil || *old.Runtime == candidate && !samePlain) {
+	plainExecPrompt := firstPrompt && binding.Server.Host == "tmux" && old.RuntimeState == "running" &&
+		old.LaunchOwner == nil && candidate.PID == binding.PanePID && binding.MatchesSessionlessPlainRuntime(candidate)
+	if plain && !plainExecPrompt && (firstPrompt || old.Runtime == nil || *old.Runtime == candidate && !samePlain) {
 		return
 	}
 	var preferences *core.ResumeSnapshot
@@ -695,6 +697,11 @@ func classifyAgyStart(ctx context.Context, store ports.Store, observer runtime.O
 	remembered := preferences.Selected
 	if firstPrompt && (remembered == nil || remembered.Driver != core.DriverAgy || remembered.ProviderSession != session) {
 		return
+	}
+	if plainExecPrompt {
+		// Native tries the Resumed lifecycle fallback for the remembered
+		// first prompt, but the plain runtime has no owner to name a session.
+		return false, evidence, ports.AgyStartAdmissionRefused
 	}
 	sameProcess := old.Runtime != nil && *old.Runtime == candidate
 	if firstPrompt && sameProcess && old.RuntimeState == "running" &&
