@@ -4081,6 +4081,11 @@ remove or keep (lead final gap review).
   (`provider_hook_command.rs:969-1002,1250-1260,2197-2203`). Fakes pin
   each coordinate, process/deadline precedence, quiet incomplete
   evidence and refusal without owner observation, write or claim.
+  A proved empty or competing marker on the same awaiting pane also
+  reports `launch:binding`. Scope or runtime drift stops after caller
+  proof; exact scope and runtime first allow one bounded owner probe
+  (`provider_hook_command.rs:2197-2229,1250-1260`). Neither path can
+  open the writer or claim. Fakes pin marker and probe precedence.
   Handoff:
   go-1/next-wip, remaining caller, process and continuation diagnostics
   still open. Focused checks only.

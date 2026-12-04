@@ -297,14 +297,16 @@ func (app application) proveClaudeStop(ctx context.Context, root home.Root, stor
 		if binding.PaneIncarnation == nil || binding.Session.PlainProgram != nil {
 			return claude.StartupCapture{}, core.ProcessIncarnation{}, nil
 		}
-		if selection == hookCaptureBindingRefusalNeedsCaller && binding.Session.RuntimeState != "running" {
+		awaitingScopeConflict := selection == hookCaptureBindingRefusalNeedsCaller && binding.Session.RuntimeState != "running"
+		if awaitingScopeConflict {
 			state := binding.Session
 			if scope == nil || !validDigestHookLaunch(*scope) || !hookAwaitingNextSession(state) ||
 				!validHookIncarnation(*state.Runtime) || state.LaunchOwner == nil || !validHookIncarnation(*state.LaunchOwner) {
 				return claude.StartupCapture{}, core.ProcessIncarnation{}, nil
 			}
 		}
-		if evidence, _ := core.EvaluateBinding(capture.Identity, binding, probe); evidence != core.BindingActive {
+		if evidence, _ := core.EvaluateBinding(capture.Identity, binding, probe); evidence != core.BindingActive &&
+			(!awaitingScopeConflict || !digestInactiveMarker(capture.Identity, *binding, probe)) {
 			return claude.StartupCapture{}, core.ProcessIncarnation{}, nil
 		}
 		return claude.StartupCapture{}, core.ProcessIncarnation{}, claudeDigestTmuxCallerRefusal(ctx, claim, probe, runner, reportedPID, "launch:binding")
@@ -375,7 +377,9 @@ func continueClaudeDigest(ctx context.Context, readStore ports.Store,
 		recorded == nil || !validHookIncarnation(*recorded) || !validHookIncarnation(capture.Owner) {
 		return claude.StartupCapture{}, core.ProcessIncarnation{}, nil
 	}
-	if evidence, _ := core.EvaluateBinding(capture.Identity, binding, capture.Probe); evidence != core.BindingActive {
+	evidence, _ := core.EvaluateBinding(capture.Identity, binding, capture.Probe)
+	inactiveMarker := evidence != core.BindingActive && digestInactiveMarker(capture.Identity, *binding, capture.Probe)
+	if evidence != core.BindingActive && !inactiveMarker {
 		return claude.StartupCapture{}, core.ProcessIncarnation{}, nil
 	}
 	main, err := proveClaudeDigestTmuxCaller(ctx, claim, capture.Probe, observer.Process, reportedPID)
@@ -393,7 +397,9 @@ func continueClaudeDigest(ctx context.Context, readStore ports.Store,
 		}
 		return claude.StartupCapture{}, core.ProcessIncarnation{}, hookDigestRefusal("launch:continuation:owner_probe")
 	}
-	if observed.Match(owner) != runtime.Alive {
+	// An exact inactive marker permits diagnosis only. Native observes the
+	// owner before checking the endpoint, then declines continuation.
+	if observed.Match(owner) != runtime.Alive || inactiveMarker {
 		return claude.StartupCapture{}, core.ProcessIncarnation{}, hookDigestRefusal("launch:binding")
 	}
 
