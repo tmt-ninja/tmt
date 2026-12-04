@@ -74,9 +74,16 @@ func ReadWhy(ctx context.Context, reader ports.OrchReader, query core.OrchJourna
 		Items: items, NextBefore: page.NextBefore,
 		Coverage: JournalCoverage{
 			RetentionMs: 30 * core.RetentionDayMs, RetainedAfterMs: page.RetainedAfterMs,
-			LiveProducers: true, Producers: []string{"digest_claim", "digest_settlement"},
+			LiveProducers: true, Producers: journalProducers(),
 		},
 	}, nil
+}
+
+// journalProducers is native read.rs's fixed producer list for every why
+// subject, in its order.
+func journalProducers() []string {
+	return []string{"receiving_hold", "digest_claim", "digest_settlement", "route_restricted",
+		"route_grant", "talk_limit", "talk_resumed", "talk_hold_expired"}
 }
 
 func readFailure(err error) *core.RequestFailure {

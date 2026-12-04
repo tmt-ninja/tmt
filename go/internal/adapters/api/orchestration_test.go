@@ -114,7 +114,8 @@ func TestWhyReadsTransactionalEventsAndPreservesUncertainty(t *testing.T) {
 	empty := read("")
 	if empty.SchemaVersion != 1 || empty.Subject.ID != whyIdentity || empty.Items == nil || len(empty.Items) != 0 || empty.NextBefore != nil ||
 		!empty.Coverage.LiveProducers || empty.Coverage.HistoryComplete ||
-		!reflect.DeepEqual(empty.Coverage.Producers, []string{"digest_claim", "digest_settlement"}) {
+		!reflect.DeepEqual(empty.Coverage.Producers, []string{"receiving_hold", "digest_claim", "digest_settlement", "route_restricted",
+			"route_grant", "talk_limit", "talk_resumed", "talk_hold_expired"}) {
 		t.Fatalf("empty page = %+v", empty)
 	}
 	db, err := sql.Open("sqlite", dbPath)
