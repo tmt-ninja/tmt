@@ -3963,9 +3963,10 @@ remove or keep (lead final gap review).
   `provider_hook_command.rs:2197-2203,1250-1255`). Plain, incomplete,
   capture-only and drifted cases stay quiet. The fixture pins a
   definitely-unsent claimed recheck. With a well-formed competing marker
-  on the exact running pane and a proved recorded caller runtime, Digest
+  on the exact running pane and a proved live caller runtime, Digest
   reports `launch:binding` for valid mismatched launch coordinates, then
-  checks `launch:session`, `launch:remembered` and `launch:endpoint` in native
+  checks `launch:session` (including runtime drift), `launch:remembered` and
+  `launch:endpoint` in native
   order (`provider_hook_command.rs:1172-1174,1250-1279`). The fixture pins
   caller probe error precedence, no launcher probe, writes or handoff,
   definitely-unsent settlement, and quiet malformed scopes or ambiguous
@@ -3974,11 +3975,12 @@ remove or keep (lead final gap review).
   checks (`provider_hook_command.rs:1201-1225,1250-1260`). The fixture pins
   caller probe errors and deadline, quiet incomplete or conflicting evidence,
   and a definitely-unsent claimed recheck without a handoff. Awaiting
-  Digest with an exact competing marker checks the caller runtime, then
-  probes the owner once before reporting `launch:binding`
+  Digest with an exact competing marker and a proved caller reports
+  `launch:binding` before the owner probe for valid scope or runtime drift.
+  Matching callers keep the one owner probe before the same refusal
   (`provider_hook_command.rs:2197-2228,1244-1255`). The fixture pins
   probe-error and deadline precedence, no write or handoff, and quiet
-  incomplete or conflicting evidence. Handoff:
+  incomplete evidence. Handoff:
   go-1/next-wip, remaining caller, process and continuation diagnostics
   still open. Focused checks only.
 - [x] `CLI-49h`. Antigravity legacy `__focus-hook` restart notice.

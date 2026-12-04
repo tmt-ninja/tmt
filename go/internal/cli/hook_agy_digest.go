@@ -295,14 +295,14 @@ func proveAgyDigestLaunch(ctx context.Context, store ports.Store, endpoint core.
 		}
 		if allowContinuation && binding.Session.PlainProgram == nil &&
 			agyDigestConflictingMarker(selected.Identity, binding, probe) {
-			matches, err := proveAgyDigestMarkerCaller(ctx, observer, binding, owner)
-			if !matches {
+			main, err := proveAgyDigestMarkerCaller(ctx, observer, binding, owner)
+			if main.PID == 0 {
 				return nil, err
 			}
 			if scopeMismatch {
 				return nil, hookDigestRefusal("launch:binding")
 			}
-			if binding.Session.ProviderSessionID == nil || *binding.Session.ProviderSessionID != session {
+			if main != *binding.Session.Runtime || binding.Session.ProviderSessionID == nil || *binding.Session.ProviderSessionID != session {
 				return nil, hookDigestRefusal("launch:session")
 			}
 			if !remembered {
@@ -341,20 +341,23 @@ func proveAgyDigestLaunch(ctx context.Context, store ports.Store, endpoint core.
 	if !allowContinuation || binding.Session.Runtime.PID == binding.PanePID {
 		return nil, nil
 	}
-	if scopeMismatch {
-		return nil, agyDigestBindingRefusal(ctx, selected.Identity, binding, probe, runner, nil)
-	}
 	if binding.Session.PlainProgram == nil && validDigestHookLaunch(launch) &&
 		agyDigestConflictingMarker(selected.Identity, binding, probe) {
-		matches, err := proveAgyDigestMarkerCaller(ctx, observer, binding, owner)
-		if !matches {
+		main, err := proveAgyDigestMarkerCaller(ctx, observer, binding, owner)
+		if main.PID == 0 {
 			return nil, err
+		}
+		if scopeMismatch || main != *binding.Session.Runtime {
+			return nil, hookDigestRefusal("launch:binding")
 		}
 		// Native observes the owner before the inactive endpoint prevents continuation.
 		if _, err := observer.Observe(ctx, int(owner.PID)); err != nil {
 			return nil, agyDigestContinuationOwnerProbeRefusal(ctx)
 		}
 		return nil, hookDigestRefusal("launch:binding")
+	}
+	if scopeMismatch {
+		return nil, agyDigestBindingRefusal(ctx, selected.Identity, binding, probe, runner, nil)
 	}
 	main, err := agy.ProveDigestOwner(ctx, observer, os.Getpid(), selected.Identity, binding, probe, owner)
 	if errors.Is(err, agy.ErrDigestSessionMismatch) || errors.Is(err, agy.ErrDigestOwnerUnconfirmed) {
@@ -399,16 +402,19 @@ func agyDigestConflictingMarker(identity core.Identity, binding core.Binding, pr
 	return state == core.BindingMarkerMismatch
 }
 
-func proveAgyDigestMarkerCaller(ctx context.Context, observer runtime.Observer, binding core.Binding, owner core.ProcessIncarnation) (bool, error) {
+func proveAgyDigestMarkerCaller(ctx context.Context, observer runtime.Observer, binding core.Binding, owner core.ProcessIncarnation) (core.ProcessIncarnation, error) {
 	recorded := binding.Session.Runtime
 	if recorded == nil || !validHookIncarnation(*recorded) || !validHookIncarnation(owner) {
-		return false, nil
+		return core.ProcessIncarnation{}, nil
 	}
 	main, err := observer.MainInPane(ctx, os.Getpid(), int(binding.PanePID), "agy")
 	if err != nil {
-		return false, agyDigestCallerProcessRefusal(ctx)
+		return core.ProcessIncarnation{}, agyDigestCallerProcessRefusal(ctx)
 	}
-	return main.PID == int(recorded.PID) && main.Start == recorded.StartIdentity, nil
+	if !main.Valid() {
+		return core.ProcessIncarnation{}, nil
+	}
+	return core.ProcessIncarnation{PID: uint64(main.PID), StartIdentity: main.Start}, nil
 }
 
 func agyDigestContinuationOwnerProbeRefusal(ctx context.Context) hookDigestRefusal {
