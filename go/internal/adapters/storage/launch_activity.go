@@ -27,10 +27,15 @@ func (r bindingRows) ObserveLaunchActivity(observation ports.LaunchActivityObser
 			return false, nil
 		}
 		if session.ProviderSessionID == nil {
+			// Native name_launch names a launch only by a resume or compaction;
+			// a clear of an unnamed key has no held conversation to switch.
+			if observation.Transition == core.LaunchTransitionCleared {
+				return false, nil
+			}
 			return r.adoptLateLaunchSession(observation)
 		}
-		if *session.ProviderSessionID != observation.ProviderSession {
-			return false, nil
+		if *session.ProviderSessionID != observation.ProviderSession || observation.Transition == core.LaunchTransitionCleared {
+			return r.observeClaudeSwitch(current, observation)
 		}
 		if observation.Transition == core.LaunchTransitionCompacted {
 			return r.observeCompacted(current, observation)
@@ -39,6 +44,17 @@ func (r bindingRows) ObserveLaunchActivity(observation ports.LaunchActivityObser
 	case "unknown", "ended":
 		// Native admits a compaction only on its running key (propose).
 		if observation.Transition == core.LaunchTransitionCompacted {
+			return false, nil
+		}
+		// After the matching clear or resume end, the same process names
+		// its next conversation (propose's post-end transition).
+		if session := current.Session; session.RuntimeState == "unknown" && session.Runtime != nil &&
+			*session.Runtime == observation.Runtime && session.LastTransition != nil &&
+			*session.LastTransition == string(observation.Transition) &&
+			(observation.Transition == core.LaunchTransitionCleared || observation.Transition == core.LaunchTransitionResumed) {
+			return r.observeClaudeSwitch(current, observation)
+		}
+		if observation.Transition == core.LaunchTransitionCleared {
 			return false, nil
 		}
 		return r.stageLaunchActivity(observation)
@@ -52,7 +68,76 @@ func validLaunchObservation(observation ports.LaunchActivityObservation) bool {
 		safeTime(observation.Runtime.PID) && validStart(observation.Runtime.StartIdentity) &&
 		validStart(observation.ProviderSession) &&
 		(observation.Transition == core.LaunchTransitionStarted || observation.Transition == core.LaunchTransitionResumed ||
-			observation.Transition == core.LaunchTransitionCompacted)
+			observation.Transition == core.LaunchTransitionCompacted || observation.Transition == core.LaunchTransitionCleared)
+}
+
+// observeClaudeSwitch is native ClaudeObservation::propose for a clear or
+// resume start of the same launch-owned process, committed with
+// commit_session's remembered launch state. A different conversation of the
+// running key is held (hold_switch) until its end; after that matching end
+// the key is renamed (transition with the next session); a clear of the same
+// conversation is a plain transition. Every other case admits nothing.
+func (r bindingRows) observeClaudeSwitch(current *core.Binding, observation ports.LaunchActivityObservation) (bool, error) {
+	state, transition := current.Session, observation.Transition
+	if transition != core.LaunchTransitionCleared && transition != core.LaunchTransitionResumed ||
+		state.Runtime == nil || *state.Runtime != observation.Runtime || state.LaunchOwner == nil ||
+		*state.LaunchOwner != observation.Owner || state.PlainProgram != nil || state.ProviderSessionID == nil {
+		return false, nil
+	}
+	session := observation.ProviderSession
+	var next core.BindingSessionState
+	var ok bool
+	switch {
+	case *state.ProviderSessionID == session:
+		next, ok = state.Transition(observation.Runtime, &session, transition, nil)
+	case state.RuntimeState == "running" && transition == core.LaunchTransitionCleared:
+		// Native propose also holds a resume to another conversation here,
+		// but the hosted pair TestClaudeResumeStartupForAnotherSessionMatchesNative
+		// records native refusing a keyed resume launch's foreign start; Go
+		// keeps that refusal until a hosted probe names native's reason.
+		next, ok = state.HoldSwitch(observation.Runtime, &session, transition)
+	case state.RuntimeState == "unknown" && state.LastTransition != nil && *state.LastTransition == string(transition):
+		next, ok = state.Transition(observation.Runtime, state.ProviderSessionID, transition, &session)
+	}
+	if !ok {
+		return false, nil
+	}
+	var old *string
+	var version *uint16
+	err := r.one(`SELECT driver_state, driver_state_version FROM identity_session_preferences
+		WHERE identity_id=? AND remembered_harness=?`, current.IdentityID, core.DriverClaude).Scan(&old, &version)
+	if err != nil && !isNoRows(err) {
+		return false, err
+	}
+	document, previous, valid := loadActivityDocument(old, version)
+	if !valid {
+		return false, nil
+	}
+	encoded, nextVersion, err := launchStartDocument(document, previous, observation)
+	if err != nil {
+		return false, err
+	}
+	changed, err := affectedOne(r.exec(`UPDATE bindings SET runtime_state=?1, last_transition=?2, observed_provider_session_id=?3
+		WHERE id=?4 AND runtime_state=?5 AND last_transition IS ?6 AND runtime_pid=?7 AND runtime_start_identity=?8
+			AND observed_provider_session_id IS ?9`,
+		next.RuntimeState, *next.LastTransition, next.ProviderSessionID, current.ID, state.RuntimeState,
+		state.LastTransition, observation.Runtime.PID, observation.Runtime.StartIdentity, state.ProviderSessionID))
+	if err != nil || !changed {
+		return false, err
+	}
+	if err := r.rememberDriverSession(current.IdentityID, core.DriverClaude, "default", session, &encoded, &nextVersion); err != nil {
+		return false, err
+	}
+	// Native set_session_state fences input batches when the runtime leaves
+	// running or the observed key changes.
+	if next.RuntimeState != "running" || !sameOptionalString(next.ProviderSessionID, state.ProviderSessionID) {
+		if err := r.closeBindingCapture(current.ID, observation.ObservedAtMs); err != nil {
+			return false, err
+		}
+	}
+	// provider_hook_command.rs:1789-1806: a starting commit associates the preset.
+	err = r.associateCurrentLaunch(current.IdentityID, nil)
+	return err == nil, err
 }
 
 // observeCompacted is native ClaudeObservation::propose for a compaction of

@@ -43,8 +43,11 @@ func admitStartup(ctx context.Context, payload []byte, capture StartupCapture, o
 	recorded := binding.Session
 	switch recorded.RuntimeState {
 	case "running":
+		// Native propose: only a clear or resume start may name another
+		// conversation of the running key (held until its end).
+		switching := event.transition == core.LaunchTransitionCleared || event.transition == core.LaunchTransitionResumed
 		if recorded.LaunchOwner == nil || *recorded.LaunchOwner != capture.Owner || recorded.PlainProgram != nil ||
-			recorded.ProviderSessionID != nil && *recorded.ProviderSessionID != event.session ||
+			recorded.ProviderSessionID != nil && *recorded.ProviderSessionID != event.session && !switching ||
 			!recordedIncarnation(recorded.Runtime).Valid() {
 			return false, nil
 		}
