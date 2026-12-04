@@ -122,8 +122,9 @@
     z-index: 2;
     margin-inline: var(--tmt-ui-space-xs) var(--tmt-ui-space-l);
   }
+  /* Pages sits at the top-right of the built-in frame without narrowing its document. */
   .design-page {
-    grid-area: 1 / 1;
+    grid-area: 1 / 1 / auto / -1;
   }
   /* The document controls form one 40px phone row before the authored title. The same
      16px title inset applies below it, with no second heading in the host. */

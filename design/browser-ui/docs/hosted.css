@@ -61,7 +61,9 @@
   }
   :root[data-chrome='hosted'] .docs-main {
     grid-area: 1 / 1;
-    padding-inline-end: var(--tmt-ui-space-2xl);
+  }
+  :root[data-chrome='hosted'] .docs-article h1 {
+    padding-inline-end: calc(var(--tmt-ui-space-2xl) - var(--tmt-ui-space-l));
   }
   :root[data-chrome='hosted'] .docs-hosted-menu {
     position: absolute;

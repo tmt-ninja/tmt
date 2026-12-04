@@ -424,6 +424,16 @@ test('hosted Colab, Digest and Design share the route content and title start (#
             const heading = await route.heading.boundingBox();
             expect(content?.y).toBe(contentTop);
             expect(heading?.y).toBe(headingTop + (route.name === 'user' && width === 390 ? 40 : 0));
+            if (width === 390) {
+              // Keep the same reading widths as the original routes, with the Pages/Menu
+              // affordance occupying only the top line.
+              if (route.name === 'gui' || route.name === 'user') {
+                expect((await frame.boundingBox())?.width).toBe(390);
+                expect(heading?.width).toBe(330);
+              } else if (route.name === 'tui') {
+                expect((await page.locator('.docs-article').boundingBox())?.width).toBe(358);
+              }
+            }
             if (route.name === 'user') {
               const controls = page.locator('.design-document-header');
               await expect(
