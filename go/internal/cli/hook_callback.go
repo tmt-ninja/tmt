@@ -268,7 +268,7 @@ func readHookCapture(ctx context.Context, store ports.Store, launch *hookCoordin
 func loadHookCapture(ctx context.Context, store ports.Store, launch *hookCoordinates, claim callerClaim,
 	probe core.EndpointProbe,
 ) (claude.StartupCapture, error) {
-	capture, selection, _, err := selectHookCapture(ctx, store, launch, claim, probe, false)
+	capture, selection, _, err := selectHookCapture(ctx, store, launch, claim, probe, false, nil)
 	if selection == hookCaptureNoOwner || selection == hookCaptureConflictingCoordinates {
 		return claude.StartupCapture{}, err
 	}
@@ -288,7 +288,7 @@ const (
 
 // selectHookCapture keeps exact misses distinct from incomplete storage data.
 func selectHookCapture(ctx context.Context, store ports.Store, launch *hookCoordinates, claim callerClaim,
-	probe core.EndpointProbe, readRemembered bool,
+	probe core.EndpointProbe, readRemembered bool, readAwaiting func(claude.StartupCapture) bool,
 ) (claude.StartupCapture, hookCaptureSelection, *core.ResumeSnapshot, error) {
 	key := core.EndpointKey{Host: probe.Server.Host, ServerID: probe.Server.ID, PaneID: claim.pane.PaneID}
 	var capture claude.StartupCapture
@@ -346,7 +346,7 @@ func selectHookCapture(ctx context.Context, store ports.Store, launch *hookCoord
 		}
 		capture = claude.StartupCapture{Identity: *identity, Binding: *binding, Probe: probe,
 			Owner: owner, StartupInput: startupInput, ObservedAtMs: uint64(time.Now().UnixMilli())}
-		if readRemembered {
+		if readRemembered || readAwaiting != nil && readAwaiting(capture) {
 			remembered, err = repo.ReadResume(identity.ID)
 			return err
 		}

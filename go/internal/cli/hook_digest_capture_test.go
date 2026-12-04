@@ -336,6 +336,11 @@ func (f *claudeContinuationFixture) Read(_ context.Context, fn func(ports.StoreT
 }
 
 func (f *claudeContinuationFixture) ContinueClaudeSession(event ports.OwnedSessionContinuation) (bool, error) {
+	return f.recordContinuation(event)
+}
+
+func (f *claudeContinuationFixture) recordContinuation(event ports.OwnedSessionContinuation) (bool, error) {
+	f.t.Helper()
 	if !reflect.DeepEqual(event.Expected, f.event.Expected) ||
 		event.Owner != f.event.Owner || event.Runtime != f.event.Runtime ||
 		event.Session != f.event.Session || event.PreferencesFence != f.event.PreferencesFence || event.ObservedAtMs == 0 {
@@ -349,6 +354,136 @@ func (f *claudeContinuationFixture) ReadResume(id core.IdentityID) (*core.Resume
 		f.t.Fatalf("continuation read identity = %q", id)
 	}
 	return f.fresh, f.readErr
+}
+
+type codexContinuationFixture struct {
+	claudeContinuationFixture
+}
+
+func (f *codexContinuationFixture) Bindings() ports.BindingRepo { return f }
+
+func (f *codexContinuationFixture) Write(_ context.Context, fn func(ports.StoreTx) error) error {
+	*f.steps = append(*f.steps, "write")
+	return fn(f)
+}
+
+func (*codexContinuationFixture) ContinueClaudeSession(ports.OwnedSessionContinuation) (bool, error) {
+	panic("Codex must use the Codex continuation writer")
+}
+
+func (f *codexContinuationFixture) ContinueCodexSession(event ports.OwnedSessionContinuation) (bool, error) {
+	return f.recordContinuation(event)
+}
+
+func TestCodexDigestContinuationOrdersEffectsAndFreshProof(t *testing.T) {
+	const session = "next-session"
+	_, identity, _ := requestIdentitiesFixture()
+	server := core.ServerEvidence{Host: "tmux", ID: "fixture", Socket: "/tmp/private-test", PID: 42, StartTime: "1700000000"}
+	main := core.ProcessIncarnation{PID: 45, StartIdentity: hookStart}
+	owner := core.ProcessIncarnation{PID: 46, StartIdentity: hookStart}
+	awaiting := core.Binding{ID: "00000000-0000-4000-8000-000000000003", IdentityID: identity.ID,
+		Server: server, PaneID: "%9", PanePID: 44, PaneIncarnation: new(hookStart),
+		Session: core.BindingSessionState{RuntimeState: "unknown", LastTransition: new("cleared"),
+			ProviderSessionID: new("old-session"), Runtime: &main, LaunchOwner: &owner}}
+	marker := awaiting.Marker(*identity)
+	probe := core.EndpointProbe{State: core.EndpointProbeLive, Server: server, Panes: []core.PaneObservation{
+		{ID: awaiting.PaneID, PID: awaiting.PanePID, Incarnation: new(hookStart), Marker: &marker},
+	}}
+	evidence := codexHookEvidence{expected: awaiting, owner: owner, main: main, probe: probe, mode: core.ResumeRuntimeEmbedded}
+	fence := core.ResumeFence{Version: 2, Digest: [32]byte{1}}
+	event := ports.OwnedSessionContinuation{Expected: awaiting, PreferencesFence: fence, Owner: owner, Runtime: main, Session: session}
+	scope := core.HookCaptureLaunch{IdentityID: identity.ID, BindingID: awaiting.ID,
+		OwnerPID: owner.PID, OwnerStart: owner.StartIdentity, StartupInput: true}
+	failure := errors.New("fixture error")
+	busy := &storage.BusyError{}
+	for _, tc := range []struct {
+		name, steps, refusal                                   string
+		openErr, writeErr, closeErr, readErr                   error
+		drift                                                  func(*core.ResumeSnapshot)
+		casMiss, staleInitial, ownerGone, ownerError, deadline bool
+	}{
+		{name: "fresh evidence reaches claim", steps: "open write close read owner claim"},
+		{name: "initial snapshot drift", staleInitial: true, refusal: "launch:binding"},
+		{name: "writer open busy", steps: "open", openErr: busy, refusal: "launch:continuation:open:busy"},
+		{name: "write error wins over close", steps: "open write close", writeErr: failure, closeErr: busy, refusal: "launch:continuation:write:error"},
+		{name: "CAS miss wins over close", steps: "open write close", casMiss: true, closeErr: busy, refusal: "launch:binding"},
+		{name: "close error prevents fresh read", steps: "open write close", closeErr: busy, refusal: "launch:continuation:close:busy"},
+		{name: "fresh read error", steps: "open write close read", readErr: failure, refusal: "launch:continuation:read:error"},
+		{name: "fresh binding drift", steps: "open write close read", refusal: "launch:binding",
+			drift: func(s *core.ResumeSnapshot) { s.PriorBinding.Session.LaunchOwner = nil }},
+		{name: "fresh runtime drift", steps: "open write close read", refusal: "launch:session",
+			drift: func(s *core.ResumeSnapshot) { s.PriorBinding.Session.Runtime = nil }},
+		{name: "fresh remembered thread drift", steps: "open write close read", refusal: "launch:remembered",
+			drift: func(s *core.ResumeSnapshot) { s.Selected.ProviderSession = "different" }},
+		{name: "fresh endpoint drift", steps: "open write close read", refusal: "launch:endpoint",
+			drift: func(s *core.ResumeSnapshot) { s.PriorBinding.PaneIncarnation = nil }},
+		{name: "final owner gone", steps: "open write close read owner", ownerGone: true, refusal: "launch:owner_not_live"},
+		{name: "final owner probe failure", steps: "open write close read owner", ownerError: true, refusal: "launch:owner_probe"},
+		{name: "final deadline", steps: "open write close read owner", deadline: true, refusal: "launch:deadline"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := &agyDigestProbeDeadline{Context: t.Context(), deadline: time.Now().Add(time.Minute)}
+			snapshot := &core.ResumeSnapshot{Identity: *identity, PriorBinding: &awaiting, Fence: fence}
+			if tc.staleInitial {
+				snapshot.PriorBinding = nil
+			}
+			var steps []string
+			continued := awaiting
+			continued.Session.RuntimeState, continued.Session.ProviderSessionID = "running", new(session)
+			fresh := &core.ResumeSnapshot{Identity: *identity, PriorBinding: &continued,
+				Selected: &core.ResumeSession{Driver: core.DriverCodex, Mode: core.ResumeRuntimeEmbedded, ProviderSession: session}}
+			if tc.drift != nil {
+				tc.drift(fresh)
+			}
+			readStore := &claudeContinuationFixture{t: t, steps: &steps, event: event, fresh: fresh, readErr: tc.readErr}
+			writer := &codexContinuationFixture{claudeContinuationFixture{
+				t: t, steps: &steps, event: event, changed: !tc.casMiss, writeErr: tc.writeErr,
+			}}
+			open := func(context.Context) (ports.Store, func() error, error) {
+				steps = append(steps, "open")
+				if tc.openErr != nil {
+					return nil, nil, tc.openErr
+				}
+				return writer, func() error {
+					steps = append(steps, "close")
+					return tc.closeErr
+				}, nil
+			}
+			runner := digestWorkerRun(func(_ context.Context, spec ports.ProcessSpec) (ports.Bounded, error) {
+				steps = append(steps, "owner")
+				if len(spec.Args) != 6 || spec.Args[1] != "46" {
+					t.Fatalf("unexpected probe %v", spec.Args)
+				}
+				if tc.ownerError {
+					return ports.Bounded{}, failure
+				}
+				if tc.deadline {
+					ctx.deadline = time.Now().Add(-time.Second)
+				}
+				state := "S"
+				if tc.ownerGone {
+					state = "Z"
+				}
+				return ports.Bounded{Stdout: []byte(strings.TrimPrefix(hookStart, "ps-v1:") + " " + state + "\n")}, nil
+			})
+			err := continueCodexDigest(ctx, readStore, open, snapshot, evidence, session, &scope, runtime.Observer{Process: runner},
+				func(launch core.HookCaptureLaunch, got codexHookEvidence) error {
+					steps = append(steps, "claim")
+					want := evidence
+					want.expected = continued
+					if launch != scope || !reflect.DeepEqual(got, want) {
+						t.Fatalf("claim launch/evidence = %+v / %+v, want %+v / %+v", launch, got, scope, want)
+					}
+					return nil
+				})
+			if joined := strings.Join(steps, " "); joined != tc.steps {
+				t.Fatalf("steps = %q, want %q", joined, tc.steps)
+			}
+			if tc.refusal == "" && err != nil || tc.refusal != "" && !errors.Is(err, hookDigestRefusal(tc.refusal)) {
+				t.Fatalf("refusal = %v, want %q", err, tc.refusal)
+			}
+		})
+	}
 }
 
 func TestClaudeDigestContinuationOrdersEffectsAndFreshProof(t *testing.T) {
@@ -1241,7 +1376,7 @@ func TestEmbeddedCodexDigestPreservesCallerSnapshotRefusals(t *testing.T) {
 		processFailure, expireOnProcess, expireOnOwner, reusedCaller bool
 		runtimeDrift, differentRuntimePID, expireOnRead, success     bool
 		marked, missingOwner, paneDrift, supplied                    bool
-		ended, unknown, plain, paneRuntime                           bool
+		ended, unknown, plain, paneRuntime, awaitingSnapshot         bool
 		ownerState, rememberedState                                  string
 		badSession, placementDrift, reusedOwner                      bool
 		activeProcessProbes                                          int
@@ -1313,7 +1448,7 @@ func TestEmbeddedCodexDigestPreservesCallerSnapshotRefusals(t *testing.T) {
 			wantProbes: 1, wantReads: 1, wantUnboundProbes: 1, refusal: "launch:deadline"},
 		{name: "ended binding on changed pane stays quiet", ended: true, paneDrift: true, wantProbes: 1, wantReads: 1},
 		{name: "awaiting binding retains embedded probe", awaiting: "ended", processFailure: true,
-			wantProbes: 1, wantReads: 1, refusal: "launch:caller:process"},
+			wantProbes: 1, wantReads: 1, awaitingSnapshot: true, refusal: "launch:caller:process"},
 		{name: "ended plain binding retains embedded probe", ended: true, plain: true, processFailure: true,
 			wantProbes: 1, wantReads: 1, refusal: "launch:caller:process"},
 		{name: "ended pane-owned runtime retains embedded probe", ended: true, paneRuntime: true, processFailure: true,
@@ -1457,29 +1592,29 @@ func TestEmbeddedCodexDigestPreservesCallerSnapshotRefusals(t *testing.T) {
 		{name: "proved runtime drift settles recheck unsent", runtimeDrift: true, rechecking: true,
 			wantProbes: 1, wantReads: 1, refusal: "launch:session"},
 		{name: "awaiting reused PID settles scoped recheck unsent", awaiting: "cleared", supplied: true, runtimeDrift: true,
-			rechecking: true, wantProbes: 1, wantReads: 1, refusal: "launch:binding"},
+			rechecking: true, wantProbes: 1, wantReads: 1, awaitingSnapshot: true, refusal: "launch:binding"},
 		{name: "awaiting different PID refuses before launcher", awaiting: "resumed", runtimeDrift: true, differentRuntimePID: true,
-			wantProbes: 1, wantReads: 1, refusal: "launch:binding"},
+			wantProbes: 1, wantReads: 1, awaitingSnapshot: true, refusal: "launch:binding"},
 		{name: "awaiting caller error precedes runtime fence", awaiting: "ended", supplied: true, processFailure: true,
-			wantProbes: 1, wantReads: 1, refusal: "launch:caller:process"},
+			wantProbes: 1, wantReads: 1, awaitingSnapshot: true, refusal: "launch:caller:process"},
 		{name: "awaiting caller error after deadline precedes runtime fence", awaiting: "ended", supplied: true,
-			processFailure: true, expireOnProcess: true, wantProbes: 1, wantReads: 1, refusal: "launch:deadline"},
+			processFailure: true, expireOnProcess: true, wantProbes: 1, wantReads: 1, awaitingSnapshot: true, refusal: "launch:deadline"},
 		{name: "active awaiting stopped owner settles scoped recheck unsent", awaiting: "cleared", supplied: true, rechecking: true,
-			ownerState: "T", activeProcessProbes: 7, wantProbes: 1, wantReads: 1, refusal: "launch:binding"},
+			ownerState: "T", activeProcessProbes: 7, wantProbes: 1, wantReads: 1, awaitingSnapshot: true, refusal: "launch:binding"},
 		{name: "active awaiting gone owner keeps binding refusal after deadline", awaiting: "resumed",
-			ownerState: "Z", expireOnOwner: true, activeProcessProbes: 7, wantProbes: 1, wantReads: 1, refusal: "launch:binding"},
+			ownerState: "Z", expireOnOwner: true, activeProcessProbes: 7, wantProbes: 1, wantReads: 1, awaitingSnapshot: true, refusal: "launch:binding"},
 		{name: "active awaiting unknown owner reports binding refusal", awaiting: "ended", ownerState: "?",
-			activeProcessProbes: 7, wantProbes: 1, wantReads: 1, refusal: "launch:binding"},
+			activeProcessProbes: 7, wantProbes: 1, wantReads: 1, awaitingSnapshot: true, refusal: "launch:binding"},
 		{name: "active awaiting reused owner reports binding refusal", awaiting: "cleared", reusedOwner: true,
-			activeProcessProbes: 7, wantProbes: 1, wantReads: 1, refusal: "launch:binding"},
+			activeProcessProbes: 7, wantProbes: 1, wantReads: 1, awaitingSnapshot: true, refusal: "launch:binding"},
 		{name: "active awaiting owner error reports continuation refusal", awaiting: "resumed", ownerErr: failure,
-			activeProcessProbes: 7, wantProbes: 1, wantReads: 1, refusal: "launch:continuation:owner_probe"},
+			activeProcessProbes: 7, wantProbes: 1, wantReads: 1, awaitingSnapshot: true, refusal: "launch:continuation:owner_probe"},
 		{name: "active awaiting owner error at deadline reports deadline", awaiting: "ended", ownerErr: failure,
-			expireOnOwner: true, activeProcessProbes: 7, wantProbes: 1, wantReads: 1, refusal: "launch:deadline"},
+			expireOnOwner: true, activeProcessProbes: 7, wantProbes: 1, wantReads: 1, awaitingSnapshot: true, refusal: "launch:deadline"},
 		{name: "active awaiting exact owner retains placement and binding refusal", awaiting: "ended", ownerState: "S",
-			activeProcessProbes: 8, wantProbes: 1, wantReads: 1, refusal: "launch:binding"},
+			activeProcessProbes: 8, wantProbes: 1, wantReads: 1, awaitingSnapshot: true, refusal: "launch:binding"},
 		{name: "active awaiting placement error after exact owner stays raw", awaiting: "ended", placementErr: failure,
-			activeProcessProbes: 8, wantProbes: 1, wantReads: 1},
+			activeProcessProbes: 8, wantProbes: 1, wantReads: 1, awaitingSnapshot: true},
 		{name: "caller process failure after deadline", processFailure: true, expireOnProcess: true,
 			wantProbes: 1, wantReads: 1, refusal: "launch:deadline"},
 	} {
@@ -1623,9 +1758,6 @@ func TestEmbeddedCodexDigestPreservesCallerSnapshotRefusals(t *testing.T) {
 			}}
 			processProbes := 0
 			activeRememberedReads := 1
-			if tc.awaiting != "" {
-				activeRememberedReads = 0
-			}
 			runner := digestWorkerRun(func(_ context.Context, spec ports.ProcessSpec) (ports.Bounded, error) {
 				processProbes++
 				if tc.unboundCaller != "" {
@@ -1774,7 +1906,7 @@ func TestEmbeddedCodexDigestPreservesCallerSnapshotRefusals(t *testing.T) {
 				wantProcessProbes = tc.activeProcessProbes
 			}
 			wantRememberedReads := 0
-			if tc.wantReads == 2 {
+			if tc.wantReads == 2 || tc.awaitingSnapshot {
 				wantRememberedReads = 1
 			}
 			if tc.success {

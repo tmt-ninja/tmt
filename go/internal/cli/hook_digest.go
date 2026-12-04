@@ -277,7 +277,7 @@ func (app application) proveClaudeStop(ctx context.Context, root home.Root, stor
 		launch = &hookCoordinates{IdentityID: scope.IdentityID, BindingID: scope.BindingID, StartupInput: scope.StartupInput,
 			Owner: core.ProcessIncarnation{PID: scope.OwnerPID, StartIdentity: scope.OwnerStart}}
 	}
-	capture, selection, remembered, err := selectHookCapture(ctx, store, launch, claim, probe, mode == claudeDigestFullProof)
+	capture, selection, remembered, err := selectHookCapture(ctx, store, launch, claim, probe, mode == claudeDigestFullProof, nil)
 	if err != nil {
 		if forDigest {
 			return claude.StartupCapture{}, core.ProcessIncarnation{}, digestCallerStorageRefusal(ctx, err)
@@ -410,10 +410,10 @@ func continueClaudeDigest(ctx context.Context, readStore ports.Store,
 
 	event := ports.OwnedSessionContinuation{Expected: *binding, PreferencesFence: fence,
 		Owner: capture.Owner, Runtime: *recorded, Session: session, ObservedAtMs: hookNowMs()}
-	if err := commitClaudeDigestContinuation(ctx, openWriter, event); err != nil {
+	if err := commitDigestContinuation(ctx, openWriter, event, ports.BindingRepo.ContinueClaudeSession); err != nil {
 		return claude.StartupCapture{}, core.ProcessIncarnation{}, err
 	}
-	fresh, err := readContinuedClaudeDigest(ctx, readStore, event, capture.Probe)
+	fresh, err := readContinuedDigest(ctx, readStore, event, capture.Probe, core.DriverClaude, "default")
 	if err != nil {
 		return claude.StartupCapture{}, core.ProcessIncarnation{}, err
 	}
@@ -429,6 +429,10 @@ func (app application) openClaudeContinuationStore(ctx context.Context, root hom
 	if app.store != nil {
 		return app.store, func() error { return nil }, nil
 	}
+	return openDigestContinuationStore(ctx, root)
+}
+
+func openDigestContinuationStore(ctx context.Context, root home.Root) (ports.Store, func() error, error) {
 	writer, err := openExistingHookStore(ctx, root)
 	if err != nil || writer == nil {
 		return nil, nil, err
@@ -436,12 +440,12 @@ func (app application) openClaudeContinuationStore(ctx context.Context, root hom
 	return writer, writer.Close, nil
 }
 
-func commitClaudeDigestContinuation(ctx context.Context, openWriter func(context.Context) (ports.Store, func() error, error),
-	event ports.OwnedSessionContinuation,
+func commitDigestContinuation(ctx context.Context, openWriter func(context.Context) (ports.Store, func() error, error),
+	event ports.OwnedSessionContinuation, write func(ports.BindingRepo, ports.OwnedSessionContinuation) (bool, error),
 ) error {
 	writer, closeWriter, err := openWriter(ctx)
 	if err != nil {
-		return claudeDigestContinuationFailure(ctx, "open", err)
+		return ownedDigestContinuationFailure(ctx, "open", err)
 	}
 	if writer == nil {
 		if !hookCommitAllowed(ctx) {
@@ -452,24 +456,24 @@ func commitClaudeDigestContinuation(ctx context.Context, openWriter func(context
 	var changed bool
 	err = hookCommit(ctx, writer, func(tx ports.StoreTx) error {
 		var err error
-		changed, err = tx.Bindings().ContinueClaudeSession(event)
+		changed, err = write(tx.Bindings(), event)
 		return err
 	})
 	closeErr := closeWriter()
 	if err != nil {
-		return claudeDigestContinuationFailure(ctx, "write", err)
+		return ownedDigestContinuationFailure(ctx, "write", err)
 	}
 	if !changed {
 		return hookDigestRefusal("launch:binding")
 	}
 	if closeErr != nil {
-		return claudeDigestContinuationFailure(ctx, "close", closeErr)
+		return ownedDigestContinuationFailure(ctx, "close", closeErr)
 	}
 	return nil
 }
 
-func readContinuedClaudeDigest(ctx context.Context, store ports.Store, event ports.OwnedSessionContinuation,
-	probe core.EndpointProbe,
+func readContinuedDigest(ctx context.Context, store ports.Store, event ports.OwnedSessionContinuation,
+	probe core.EndpointProbe, driver core.DriverName, requiredMode core.ResumeRuntimeMode,
 ) (*core.ResumeSnapshot, error) {
 	var fresh *core.ResumeSnapshot
 	if err := store.Read(ctx, func(tx ports.StoreTx) error {
@@ -477,7 +481,7 @@ func readContinuedClaudeDigest(ctx context.Context, store ports.Store, event por
 		fresh, err = tx.Bindings().ReadResume(event.Expected.IdentityID)
 		return err
 	}); err != nil {
-		return nil, claudeDigestContinuationFailure(ctx, "read", err)
+		return nil, ownedDigestContinuationFailure(ctx, "read", err)
 	}
 	if fresh == nil || fresh.Identity.ID != event.Expected.IdentityID || fresh.PriorBinding == nil {
 		return nil, hookDigestRefusal("launch:binding")
@@ -491,8 +495,8 @@ func readContinuedClaudeDigest(ctx context.Context, store ports.Store, event por
 	if state.Runtime == nil || *state.Runtime != event.Runtime || state.ProviderSessionID == nil || *state.ProviderSessionID != event.Session {
 		return nil, hookDigestRefusal("launch:session")
 	}
-	if selected := fresh.Selected; selected == nil || selected.Driver != core.DriverClaude ||
-		selected.Mode != "default" || selected.ProviderSession != event.Session {
+	if selected := fresh.Selected; selected == nil || selected.Driver != driver ||
+		requiredMode != "" && selected.Mode != requiredMode || selected.ProviderSession != event.Session {
 		return nil, hookDigestRefusal("launch:remembered")
 	}
 	if evidence, _ := core.EvaluateBinding(fresh.Identity, binding, probe); evidence != core.BindingActive ||
@@ -504,13 +508,13 @@ func readContinuedClaudeDigest(ctx context.Context, store ports.Store, event por
 	expected.Session.RuntimeState = "running"
 	expected.Session.ProviderSessionID = &event.Session
 	expected.Session.PlainProgram, expected.Session.StartRefusal = nil, nil
-	if !reflect.DeepEqual(*binding, expected) {
+	if driver == core.DriverClaude && !reflect.DeepEqual(*binding, expected) {
 		return nil, hookDigestRefusal("launch:binding")
 	}
 	return fresh, nil
 }
 
-func claudeDigestContinuationFailure(ctx context.Context, stage string, err error) hookDigestRefusal {
+func ownedDigestContinuationFailure(ctx context.Context, stage string, err error) hookDigestRefusal {
 	if claudeDigestDeadlineExpired(ctx) {
 		return hookDigestRefusal("launch:deadline")
 	}

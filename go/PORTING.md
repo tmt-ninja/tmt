@@ -4179,9 +4179,13 @@ remove or keep (lead final gap review).
     writer compares the exact owned tmux binding and full resume fence
     in one transaction, then remembers the session in embedded mode
     (`provider_hook_command.rs:2197-2250`).
-  - [ ] Codex awaiting-session continuation composition (74b). Wire the
-    exact live launcher proof, then match native commit, close, fresh read
-    and owner recheck before claim.
+  - [x] Codex awaiting-session continuation composition (74b). Full
+    embedded tmux Digest freezes the preference fence with the binding,
+    proves the same runtime and owner, closes its distinct writer, then
+    rereads the binding and checks the owner before claim
+    (`provider_hook_command.rs:1157-1285,2197-2260`). Fakes pin phase order
+    and refusal, with a private Go/Rust pair for continued rows and claim
+    (`TestCodexAwaitingDigestContinuationMatchesNative`, hosted gate).
   Handoff:
   go-1/next-wip, remaining caller, process and continuation diagnostics
   still open. Focused checks only.

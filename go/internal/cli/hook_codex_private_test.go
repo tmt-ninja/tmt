@@ -20,6 +20,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 	"github.com/tmt-ninja/tmt/go/test/clitest"
+	"github.com/tmt-ninja/tmt/go/test/providerblock"
 	"github.com/tmt-ninja/tmt/go/test/storagetest"
 	"github.com/tmt-ninja/tmt/go/test/tmuxtest"
 )
@@ -197,6 +198,156 @@ IFS= read -r keep
 		state.Runtime == nil || *state.Runtime != runtime || state.LaunchOwner == nil || *state.LaunchOwner != owner {
 		t.Fatalf("reaped Codex binding session = %+v", state)
 	}
+}
+
+func TestCodexAwaitingDigestContinuationMatchesNative(t *testing.T) {
+	native := os.Getenv("TMT_GO_PARITY_NATIVE")
+	if !flavor.NativeCompatible || flavor.Trial || native == "" {
+		t.Skip("merged nativecompat and configured native oracle required")
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 120*time.Second)
+	defer cancel()
+	bin := t.TempDir()
+	goCore, fake := filepath.Join(bin, flavor.Binary), filepath.Join(bin, "codex")
+	buildPrivateFixture(t, ctx, goCore, "../../cmd/tmt-go")
+	buildPrivateFixture(t, ctx, fake, "../../test/fixtures/fakeprovider")
+	tmuxPath, err := exec.LookPath("tmux")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(tmuxPath, filepath.Join(bin, "tmux")); err != nil {
+		t.Fatal(err)
+	}
+	var goRows string
+	t.Run("Go", func(t *testing.T) { goRows = privateCodexAwaitingDigestRows(t, ctx, bin, fake, goCore) })
+	t.Run("Rust", func(t *testing.T) {
+		if rows := privateCodexAwaitingDigestRows(t, ctx, bin, fake, native); goRows != "" && rows != goRows {
+			t.Fatalf("Codex continuation rows differ\nGo:   %s\nRust: %s", goRows, rows)
+		}
+	})
+}
+
+func privateCodexAwaitingDigestRows(t *testing.T, ctx context.Context, bin, fake, executable string) string {
+	t.Helper()
+	const first = "60000000-0000-4000-8000-000000000001"
+	const second = "60000000-0000-4000-8000-000000000002"
+	world := t.TempDir()
+	root := storagetest.Seed(t, filepath.Join(world, "state"))
+	providerHome := filepath.Join(world, "codex")
+	if err := os.Mkdir(providerHome, 0700); err != nil {
+		t.Fatal(err)
+	}
+	installPrivateCodexStop(t, providerHome, executable)
+	server := tmuxtest.Start(t)
+	panePath, err := providerblock.Guard(bin + ":" + clitest.ToolPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	env := append(tmuxtest.GuardEnv(), "HOME="+world, "XDG_CONFIG_HOME="+filepath.Join(world, "xdg"),
+		"TMT_HOME="+root.Dir, "TMT_GO_HOME="+filepath.Join(world, "unused-go-root"), "PATH="+panePath,
+		"CODEX_HOME="+providerHome, "TMT_EXECUTABLE="+executable, "TMT_GO_CODEX_HOOK_FIXTURE="+world)
+	host, err := newTmuxClient()
+	if err != nil {
+		t.Fatal(err)
+	}
+	exitFile := filepath.Join(world, "run-exit")
+	pane, err := host.Launch(ctx, ports.LaunchSpec{Server: server.Socket, Session: "t", Window: "codex-awaiting", Dir: world,
+		Command: ports.ProcessSpec{Path: "/bin/sh", Args: []string{"-c", `
+PATH="$1"; export PATH
+[ "$(command -v codex)" = "$3" ] || exit 97
+/bin/stty -echo || exit
+"$2" run --save --no-channel Worker "$3"
+printf '%s\n' "$?" > "$4.tmp" && /bin/mv "$4.tmp" "$4"
+IFS= read -r keep
+`, "fixture", panePath, executable, fake, exitFile}, Env: clitest.RequireEnvironment(t, env)}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	send := func(stage string) {
+		server.Run("send-keys", "-t", pane.PaneID, "-l", stage)
+		server.Run("send-keys", "-t", pane.PaneID, "Enter")
+	}
+	t.Cleanup(func() {
+		if t.Failed() {
+			t.Log(server.Run("capture-pane", "-p", "-t", pane.PaneID))
+		}
+		if _, err := os.Stat(exitFile); os.IsNotExist(err) {
+			send("quit")
+		}
+		waitPrivateLaunchSettled(t, exitFile, root)
+	})
+	readStage := func(stage string) []byte {
+		t.Helper()
+		var contents []byte
+		waitForPrivateFake(t, ctx, func() (bool, error) {
+			var err error
+			contents, err = os.ReadFile(filepath.Join(world, stage))
+			if os.IsNotExist(err) {
+				return false, nil
+			}
+			return err == nil, err
+		})
+		return contents
+	}
+	readStage("provider-ready")
+	send("start")
+	readStage("start")
+	waitPrivateHookCaptures(t, ctx, root)
+
+	store, err := storage.Open(ctx, root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	var initial *core.Binding
+	err = store.Read(ctx, func(tx ports.StoreTx) error {
+		identity, err := tx.Identities().FindByCanonicalName("worker")
+		if err != nil || identity == nil {
+			return err
+		}
+		initial, err = tx.Bindings().FindByIdentity(identity.ID)
+		return err
+	})
+	if err != nil || initial == nil || initial.Server.Socket != pane.Server || initial.PaneID != pane.PaneID ||
+		initial.Session.RuntimeState != "running" || initial.Session.Runtime == nil || initial.Session.LaunchOwner == nil ||
+		initial.Session.ProviderSessionID == nil || *initial.Session.ProviderSessionID != first {
+		t.Fatalf("initial Codex binding = %+v, %v", initial, err)
+	}
+	db, err := sql.Open("sqlite", root.Database)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	db.SetMaxOpenConns(1)
+	if _, err := db.ExecContext(ctx, "PRAGMA busy_timeout=5000"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.ExecContext(ctx, `UPDATE bindings SET runtime_state='unknown',last_transition='cleared' WHERE id=?`,
+		initial.ID); err != nil {
+		t.Fatal(err)
+	}
+	seedPrivateDigestItem(t, ctx, store, db, initial.IdentityID)
+	send("digest-offer")
+	raw := readStage("digest-offer")
+	var notice struct{ Decision, Reason string }
+	if err := json.Unmarshal(raw, &notice); err != nil || notice.Decision != "block" ||
+		!strings.Contains(notice.Reason, "Private pending Digest item") {
+		t.Fatalf("Codex awaiting Digest output = %q, %v", raw, err)
+	}
+	var rows string
+	if err := db.QueryRowContext(ctx, `SELECT json_array(b.runtime_state,b.last_transition,b.observed_provider_session_id,
+		p.remembered_harness,p.runtime_mode,p.provider_session_id,b.runtime_pid=?,b.runtime_start_identity=?,
+		b.launch_owner_pid=?,b.launch_owner_start_identity=?,
+		json((SELECT json_group_array(state) FROM focus_checklists WHERE identity_id=b.identity_id)))
+		FROM bindings b JOIN identity_session_preferences p USING(identity_id) WHERE b.id=?`,
+		initial.Session.Runtime.PID, initial.Session.Runtime.StartIdentity, initial.Session.LaunchOwner.PID,
+		initial.Session.LaunchOwner.StartIdentity, initial.ID).Scan(&rows); err != nil {
+		t.Fatal(err)
+	}
+	if want := `["running","cleared","` + second + `","codex","embedded","` + second + `",1,1,1,1,["delivered"]]`; rows != want {
+		t.Fatalf("Codex continuation rows = %s, want %s", rows, want)
+	}
+	return rows
 }
 
 func assertPrivateCodexActivity(t *testing.T, ctx context.Context, store ports.Store, db *sql.DB, identity core.IdentityID,

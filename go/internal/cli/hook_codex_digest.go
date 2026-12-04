@@ -10,6 +10,7 @@ import (
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/channel"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/digest"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/drivers/claude"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/drivers/codex"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime"
@@ -201,7 +202,8 @@ func (app application) withCodexDigestLaunch(ctx context.Context, root home.Root
 		return err
 	}
 	defer closeStore()
-	capture, selection, _, err := selectHookCapture(ctx, store, coordinates, claim, probe, false)
+	capture, selection, awaiting, err := selectHookCapture(ctx, store, coordinates, claim, probe, false,
+		func(capture claude.StartupCapture) bool { return codexDigestCanContinue(capture, scope) })
 	if err != nil {
 		return digestCallerStorageRefusal(ctx, err)
 	}
@@ -327,7 +329,68 @@ func (app application) withCodexDigestLaunch(ctx context.Context, root home.Root
 	if verifiedLaunch != nil {
 		return apply(*verifiedLaunch, evidence)
 	}
+	if matchingAwaiting && awaiting != nil {
+		// The Digest store may already be held by the worker or parent.
+		// The continuation has its own writer and closes it before rereading.
+		openWriter := func(ctx context.Context) (ports.Store, func() error, error) {
+			return openDigestContinuationStore(ctx, root)
+		}
+		return continueCodexDigest(ctx, store, openWriter, awaiting, evidence, session, scope, observer, apply)
+	}
 	return applyCodexDigestEvidence(ctx, store, evidence, session, scope, apply)
+}
+
+// Only an exact active awaiting binding needs its preferences frozen in the
+// initial read. The caller and owner still have to be proved before writing.
+func codexDigestCanContinue(capture claude.StartupCapture, scope *core.HookCaptureLaunch) bool {
+	binding := capture.Binding
+	state := binding.Session
+	if binding.Server.Host != "tmux" || state.PlainProgram != nil || !hookAwaitingNextSession(state) ||
+		state.Runtime == nil || !validHookIncarnation(*state.Runtime) ||
+		state.Runtime.PID == binding.PanePID || state.Runtime.PID == capture.Owner.PID ||
+		state.LaunchOwner == nil || *state.LaunchOwner != capture.Owner {
+		return false
+	}
+	launch := core.HookCaptureLaunch{IdentityID: binding.IdentityID, BindingID: binding.ID,
+		OwnerPID: capture.Owner.PID, OwnerStart: capture.Owner.StartIdentity, StartupInput: capture.StartupInput}
+	if !validDigestHookLaunch(launch) || scope != nil && *scope != launch {
+		return false
+	}
+	endpoint, pane := core.EvaluateBinding(capture.Identity, &binding, capture.Probe)
+	return endpoint == core.BindingActive && pane != nil && pane.Incarnation != nil &&
+		binding.PaneIncarnation != nil && *pane.Incarnation == *binding.PaneIncarnation
+}
+
+func continueCodexDigest(ctx context.Context, readStore ports.Store, openWriter func(context.Context) (ports.Store, func() error, error),
+	awaiting *core.ResumeSnapshot, evidence codexHookEvidence, session string, scope *core.HookCaptureLaunch, observer runtime.Observer,
+	apply func(core.HookCaptureLaunch, codexHookEvidence) error,
+) error {
+	if awaiting.Identity.ID != evidence.expected.IdentityID || !reflect.DeepEqual(awaiting.PriorBinding, &evidence.expected) {
+		return hookDigestRefusal("launch:binding")
+	}
+	event := ports.OwnedSessionContinuation{Expected: evidence.expected, PreferencesFence: awaiting.Fence,
+		Owner: evidence.owner, Runtime: evidence.main, Session: session, ObservedAtMs: hookNowMs()}
+	if err := commitDigestContinuation(ctx, openWriter, event, ports.BindingRepo.ContinueCodexSession); err != nil {
+		return err
+	}
+	// Native's fresh proof checks the harness and session. The writer sets
+	// embedded mode, but verified_digest_launch does not compare the mode.
+	fresh, err := readContinuedDigest(ctx, readStore, event, evidence.probe, core.DriverCodex, "")
+	if err != nil {
+		return err
+	}
+	owner := runtime.Incarnation{PID: int(evidence.owner.PID), Start: evidence.owner.StartIdentity}
+	observation, err := observer.Observe(ctx, owner.PID)
+	if err := digestOwnerRefusal(ctx, owner, observation, err); err != nil {
+		return err
+	}
+	evidence.expected = *fresh.PriorBinding
+	launch := core.HookCaptureLaunch{IdentityID: evidence.expected.IdentityID, BindingID: evidence.expected.ID,
+		OwnerPID: evidence.owner.PID, OwnerStart: evidence.owner.StartIdentity}
+	if scope != nil {
+		launch.StartupInput = scope.StartupInput
+	}
+	return apply(launch, evidence)
 }
 
 func applyCodexDigestEvidence(ctx context.Context, store ports.Store, evidence codexHookEvidence,
