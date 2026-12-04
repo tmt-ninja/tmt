@@ -22,6 +22,10 @@ type EmbeddedCodexCallerProbeError struct{ err error }
 func (e *EmbeddedCodexCallerProbeError) Error() string { return e.err.Error() }
 func (e *EmbeddedCodexCallerProbeError) Unwrap() error { return e.err }
 
+// ErrEmbeddedCodexDigestSessionMismatch reports a proved independent
+// caller whose live incarnation differs from the running binding.
+var ErrEmbeddedCodexDigestSessionMismatch = errors.New("embedded Codex Digest caller differs from the recorded runtime")
+
 // ProveEmbeddedCodexHook verifies a callback inside the exact managed
 // foreground. Callers supply the captured owner and a fresh pane probe.
 // Shared app-server callbacks require separate channel enrollment evidence.
@@ -37,6 +41,7 @@ func (o Observer) ProveEmbeddedCodexHook(ctx context.Context, identity core.Iden
 		return Incarnation{}, nil
 	}
 	session := binding.Session
+	running := session.RuntimeState == "running"
 	switch session.RuntimeState {
 	case "running":
 		if session.PlainProgram != nil || session.Runtime == nil || session.LaunchOwner == nil ||
@@ -64,8 +69,11 @@ func (o Observer) ProveEmbeddedCodexHook(ctx context.Context, identity core.Iden
 		rows := parseProcessRows(got.Stdout, true)
 		return embeddedCodexHookPID(rows, caller, int(binding.PanePID), owner.PID), nil
 	}
+	reportSessionMismatch := running && o.ReportCallerProbeFailure && session.Runtime.PID <= math.MaxInt32 &&
+		(Incarnation{PID: int(session.Runtime.PID), Start: session.Runtime.StartIdentity}).Valid()
 	main, err := readMain(o.ReportCallerProbeFailure)
-	if err != nil || main == 0 || session.RuntimeState == "running" && session.Runtime.PID != uint64(main) {
+	pidMismatch := running && session.Runtime.PID != uint64(main)
+	if err != nil || main == 0 || pidMismatch && !reportSessionMismatch {
 		return Incarnation{}, err
 	}
 	live, err := o.Observe(ctx, main)
@@ -77,8 +85,8 @@ func (o Observer) ProveEmbeddedCodexHook(ctx context.Context, identity core.Iden
 			return Incarnation{}, &EmbeddedCodexCallerProbeError{err: err}
 		}
 	}
-	if err != nil || live.State != Alive ||
-		session.RuntimeState == "running" && session.Runtime.StartIdentity != live.Incarnation.Start {
+	sessionMismatch := pidMismatch || running && session.Runtime.StartIdentity != live.Incarnation.Start
+	if err != nil || live.State != Alive || sessionMismatch && !reportSessionMismatch {
 		return Incarnation{}, err
 	}
 	var parsed bool
@@ -91,11 +99,17 @@ func (o Observer) ProveEmbeddedCodexHook(ctx context.Context, identity core.Iden
 		return Incarnation{}, err
 	}
 	if !parsed {
+		if sessionMismatch {
+			return Incarnation{}, nil
+		}
 		return Incarnation{}, errors.New("Codex process arguments unavailable")
 	}
 	if !independent {
 		// A shared server is proved through its private channel record.
 		return Incarnation{}, nil
+	}
+	if sessionMismatch {
+		return Incarnation{}, ErrEmbeddedCodexDigestSessionMismatch
 	}
 	liveOwner, err := o.Observe(ctx, owner.PID)
 	if err != nil || liveOwner.Match(owner) != Alive {

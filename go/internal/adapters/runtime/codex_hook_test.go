@@ -59,10 +59,11 @@ func TestEmbeddedCodexHookRechecksIncarnationsAndPlacement(t *testing.T) {
 	}}}
 	failure := errors.New("private process probe failure")
 	for _, test := range []struct {
-		name, pidReuse, args, failStage, callerStatus string
-		move, optIn, noCandidate, nonzero             bool
-		wantErr, callerError                          bool
-		want                                          int
+		name, pidReuse, args, failStage, callerStatus  string
+		move, optIn, noCandidate, nonzero              bool
+		differentPID, sessionMismatch, stopBeforeOwner bool
+		wantErr, callerError                           bool
+		want                                           int
 	}{
 		{name: "owned", want: 20},
 		{name: "runtime PID reused", pidReuse: "20"},
@@ -80,16 +81,31 @@ func TestEmbeddedCodexHookRechecksIncarnationsAndPlacement(t *testing.T) {
 		{name: "gone caller typed", optIn: true, callerStatus: "Z", wantErr: true, callerError: true},
 		{name: "unknown caller stays quiet", optIn: true, callerStatus: "?"},
 		{name: "ordinary stopped caller stays quiet", callerStatus: "T"},
-		{name: "runtime reuse remains quiet when opted in", optIn: true, pidReuse: "20"},
+		{name: "proved reused runtime is a session refusal", optIn: true, pidReuse: "20",
+			wantErr: true, sessionMismatch: true, stopBeforeOwner: true},
+		{name: "proved different runtime PID is a session refusal", optIn: true, differentPID: true,
+			wantErr: true, sessionMismatch: true, stopBeforeOwner: true},
+		{name: "ordinary different PID stays quiet", differentPID: true, stopBeforeOwner: true},
+		{name: "different app-server PID stays quiet", optIn: true, differentPID: true,
+			args: "/fixture/codex app-server", stopBeforeOwner: true},
+		{name: "different PID with inconclusive argv stays quiet", optIn: true, differentPID: true,
+			args: "/fixture/other", stopBeforeOwner: true},
 		{name: "owner error stays raw", optIn: true, failStage: "owner", wantErr: true},
 		{name: "placement recheck error stays raw", optIn: true, failStage: "later", wantErr: true},
 		{name: "argv error stays raw", optIn: true, args: "/fixture/other", wantErr: true},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			snapshots := 0
+			expected := binding
+			if test.differentPID {
+				expected.Session.Runtime = &core.ProcessIncarnation{PID: 21, StartIdentity: start}
+			}
 			observer := Observer{ReportCallerProbeFailure: test.optIn, Process: codexHookProbeRunner(func(spec ports.ProcessSpec) (ports.Bounded, error) {
 				if spec.Args[0] == "-A" {
 					snapshots++
+					if test.stopBeforeOwner && snapshots > 1 {
+						t.Fatal("refused session reached the placement recheck")
+					}
 					if test.failStage == "initial" && snapshots == 1 || test.failStage == "later" && snapshots == 2 {
 						return ports.Bounded{}, failure
 					}
@@ -104,6 +120,9 @@ func TestEmbeddedCodexHookRechecksIncarnationsAndPlacement(t *testing.T) {
 						selected = strings.Replace(selected, "40 30 20 20", "40 50 20 20", 1)
 					}
 					return ports.Bounded{Stdout: []byte(selected)}, nil
+				}
+				if test.stopBeforeOwner && spec.Args[1] == "15" {
+					t.Fatal("refused session reached the launcher probe")
 				}
 				switch spec.Args[3] {
 				case "comm=":
@@ -126,9 +145,10 @@ func TestEmbeddedCodexHookRechecksIncarnationsAndPlacement(t *testing.T) {
 				}
 				return ports.Bounded{Stdout: []byte(live)}, nil
 			})}
-			got, err := observer.ProveEmbeddedCodexHook(t.Context(), identity, binding, probe, Incarnation{PID: 15, Start: start}, 40)
+			got, err := observer.ProveEmbeddedCodexHook(t.Context(), identity, expected, probe, Incarnation{PID: 15, Start: start}, 40)
 			var callerError *EmbeddedCodexCallerProbeError
-			if (err != nil) != test.wantErr || errors.As(err, &callerError) != test.callerError || got.PID != test.want {
+			if (err != nil) != test.wantErr || errors.As(err, &callerError) != test.callerError ||
+				errors.Is(err, ErrEmbeddedCodexDigestSessionMismatch) != test.sessionMismatch || got.PID != test.want {
 				t.Fatalf("proof = %+v, %v, want PID %d and typed caller error %t", got, err, test.want, test.callerError)
 			}
 		})

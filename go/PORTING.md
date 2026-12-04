@@ -4113,6 +4113,10 @@ remove or keep (lead final gap review).
   The opt-in keeps argv, launcher and later placement checks separate
   (`runtime/evidence.rs:117-136`, `provider_hook_command.rs:969-984,1336-1351`).
   Fakes pin deadline precedence and definitely-unsent parent settlement.
+  A different live embedded Codex runtime reports `launch:session`
+  after the independent argv and incarnation proof and before the
+  launcher probe (`provider_hook_command.rs:1250-1283`). Fakes pin a
+  different PID, PID reuse, shared argv refusal and unsent settlement.
   Handoff:
   go-1/next-wip, remaining caller, process and continuation diagnostics
   still open. Focused checks only.
