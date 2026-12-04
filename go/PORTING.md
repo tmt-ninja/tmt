@@ -2362,7 +2362,10 @@ remove or keep (lead final gap review).
   `TestNamedPTYRunReconcilesTemporaryNameMatchesNative` covers a live
   marker mismatch and lost-name replacement with and without `--save`.
   Generated names and kept relaunches skip temporary-name reconciliation.
-  PTY occupied-destination diagnostics remain separate.
+  The same fixture covers a verified different PTY occupant refusing the
+  launch with PANE_ALREADY_BOUND, while a created saved successor stays
+  unbound. Unproved occupants and absent unsaved successors retain the
+  existing refusal and remain separate parity gaps.
 - [x] `CLI-29b2` follow-up: ordinary tmux `add` of an existing saved name
   (`binding_command.rs::operation` → `bind_identity_with_creation`).
   Reuse the frozen name and binding verification after target and legacy

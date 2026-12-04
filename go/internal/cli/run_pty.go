@@ -421,6 +421,9 @@ func (b bindingCLI) bindPTY(ctx context.Context, root home.Root, evidence pty.Me
 		// A kept terminal clears its public key while its exact launcher runs.
 		// Storage still compares the old binding on both reservation and activation.
 	} else if evidence.Marker != nil {
+		if reconcileNamed && namedTemporary && existing.identity != nil && evidence.Marker.IdentityID != existing.identity.ID {
+			return bindingEntry{}, b.occupiedPTYRunRefusal(ctx, selected, existing.identity.ID, server, evidence)
+		}
 		if existing.binding == nil || existing.identity == nil {
 			return bindingEntry{}, bindingUnverified()
 		}
@@ -471,6 +474,53 @@ func (b bindingCLI) bindPTY(ctx context.Context, root home.Root, evidence pty.Me
 		_, _ = b.clearMarker(ctx, *old, *identity)
 	}
 	return result, failure
+}
+
+// occupiedPTYRunRefusal diagnoses a different exact owner without claiming
+// the destination or changing the reconciled name.
+func (b bindingCLI) occupiedPTYRunRefusal(ctx context.Context, selected bindingSelection, identity core.IdentityID,
+	server core.ServerEvidence, evidence pty.MemberCallerEvidence,
+) *output.Failure {
+	key := core.EndpointKey{Host: server.Host, ServerID: server.ID, PaneID: evidence.PaneID}
+	probe := core.EndpointProbe{State: core.EndpointProbeLive, Server: server, Panes: []core.PaneObservation{{
+		ID: evidence.PaneID, PID: evidence.Program.PID, Incarnation: &evidence.Program.StartIdentity, Marker: evidence.Marker,
+	}}}
+	err := b.store.Read(ctx, func(tx ports.StoreTx) error {
+		if err := verifyBindingLaunchSelection(tx, selected); err != nil {
+			return err
+		}
+		bindings := tx.Bindings()
+		occupied, err := bindings.FindByEndpoint(key)
+		if err != nil {
+			return err
+		}
+		if occupied == nil || occupied.Server != server || occupied.IdentityID == identity {
+			return bindingUnverified()
+		}
+		owner, err := tx.Identities().FindByID(occupied.IdentityID)
+		if err != nil {
+			return err
+		}
+		if owner == nil {
+			return bindingUnverified()
+		}
+		if state, _ := core.EvaluateBinding(*owner, occupied, probe); state != core.BindingActive {
+			return bindingUnverified()
+		}
+		pendingPane, err := bindings.FindReservationByEndpoint(key)
+		if err != nil {
+			return err
+		}
+		pendingIdentity, err := bindings.FindReservationByIdentity(identity)
+		if err != nil {
+			return err
+		}
+		if pendingPane != nil || pendingIdentity != nil {
+			return bindingUnverified()
+		}
+		return bindingFailure("PANE_ALREADY_BOUND", "Pane is already bound to another name.", 5)
+	})
+	return bindingRejected(err)
 }
 
 // ptyServer is the member's server evidence. Native host/pty.rs resolve

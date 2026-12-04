@@ -735,27 +735,29 @@ func TestNamedPTYRunReconcilesTemporaryNameMatchesNative(t *testing.T) {
 		t.Fatal(bin.err)
 	}
 	for _, tc := range []struct {
-		name       string
-		lost, save bool
+		name                 string
+		lost, save, occupied bool
 	}{
 		{name: "marker mismatch"},
 		{name: "lost temporary replacement", lost: true},
 		{name: "lost saved replacement", lost: true, save: true},
+		{name: "occupied temporary", occupied: true},
+		{name: "occupied saved replacement", lost: true, save: true, occupied: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Run("Go", func(t *testing.T) {
-				verifyNamedPTYTemporaryRun(t, bin.path, bin.path, tc.lost, tc.save)
+				verifyNamedPTYTemporaryRun(t, bin.path, bin.path, tc.lost, tc.save, tc.occupied)
 			})
 			if native := os.Getenv("TMT_GO_PARITY_NATIVE"); flavor.NativeCompatible && !flavor.Trial && native != "" {
 				t.Run("Rust", func(t *testing.T) {
-					verifyNamedPTYTemporaryRun(t, bin.path, native, tc.lost, tc.save)
+					verifyNamedPTYTemporaryRun(t, bin.path, native, tc.lost, tc.save, tc.occupied)
 				})
 			}
 		})
 	}
 }
 
-func verifyNamedPTYTemporaryRun(t *testing.T, goBinary, executable string, lost, save bool) {
+func verifyNamedPTYTemporaryRun(t *testing.T, goBinary, executable string, lost, save, occupied bool) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 25*time.Second)
 	defer cancel()
@@ -795,14 +797,31 @@ func verifyNamedPTYTemporaryRun(t *testing.T, goBinary, executable string, lost,
 	if _, err := db.ExecContext(ctx, "INSERT INTO role_profiles(identity_id,content,updated_at) VALUES(?,'private role','2000')", oldID); err != nil {
 		t.Fatal(err)
 	}
-	seedUnmarkedPriorForPTYRun(t, ctx, root, oldID, lost)
+	if !occupied || lost {
+		seedUnmarkedPriorForPTYRun(t, ctx, root, oldID, lost)
+	}
 
 	const pane = "pty_0123456789abcdef0123456789abcdef"
-	args := []string{"__pty-serve", filepath.Join(root.Dir, "pty"), pane, "80", "24", executable, "run", "--host", "pty", "--no-channel"}
+	const finish = "IFS= read -r line && [ \"$line\" = quit ]"
+	launch := []string{executable, "run", "--host", "pty", "--no-channel"}
 	if save {
-		args = append(args, "--save")
+		launch = append(launch, "--save")
 	}
-	args = append(args, "--", "Member", "/bin/sh", "-c", "IFS= read -r line && [ \"$line\" = quit ]")
+	if occupied {
+		nested := append(launch, "--", "Member", "/bin/sh", "-c", ": > \"$1\"", "fixture", filepath.Join(world, "unexpected-launch"))
+		const occupiedProgram = `work=$1
+shift
+IFS= read -r gate || exit 2
+[ "$gate" = bind ] || exit 2
+"$@" > "$work/nested.stdout" 2> "$work/nested.stderr"
+printf '%s\n' "$?" > "$work/nested.status.tmp" && /bin/mv "$work/nested.status.tmp" "$work/nested.status"
+` + finish
+		launch = append([]string{goBinary, "run", "--host", "pty", "--no-channel", "--save",
+			"--", "Occupant", "/bin/sh", "-c", occupiedProgram, "fixture", world}, nested...)
+	} else {
+		launch = append(launch, "--", "Member", "/bin/sh", "-c", finish)
+	}
+	args := append([]string{"__pty-serve", filepath.Join(root.Dir, "pty"), pane, "80", "24"}, launch...)
 	deadline, _ := ctx.Deadline()
 	supervisorCtx, cancelSupervisor := context.WithDeadline(context.WithoutCancel(ctx), deadline.Add(6*time.Second))
 	defer cancelSupervisor()
@@ -849,16 +868,45 @@ func verifyNamedPTYTemporaryRun(t *testing.T, goBinary, executable string, lost,
 		t.Fatal(err)
 	}
 	defer store.Close()
-	entry := readPrivatePTYEntry(t, ctx, store)
+	callerName := "Member"
+	if occupied {
+		callerName = "Occupant"
+	}
+	readCaller := func() bindingEntry {
+		t.Helper()
+		var entry bindingEntry
+		if err := store.Read(ctx, func(tx ports.StoreTx) error {
+			var err error
+			entry, err = readBindingEntry(tx, callerName, core.HostTargets{})
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return entry
+	}
+	entry := readCaller()
+	if entry.identity == nil || entry.binding == nil || entry.binding.ID == "44444444-4444-4444-8444-444444444444" ||
+		entry.binding.Server.Host != "pty" || entry.binding.PaneID != pane || entry.binding.Session.Runtime == nil ||
+		entry.binding.Session.RuntimeState != "running" || *evidence.Marker != entry.binding.Marker(*entry.identity) {
+		t.Fatalf("temporary PTY caller binding = %+v, marker=%+v", entry, evidence.Marker)
+	}
+	member := entry
+	if occupied {
+		checkNestedPTYOccupiedRefusal(t, ctx, root, world, evidence)
+		if current := readCaller(); !reflect.DeepEqual(current, entry) {
+			t.Fatalf("occupied destination row changed: before=%+v after=%+v", entry, current)
+		}
+		member = readPrivatePTYEntry(t, ctx, store)
+		if member.binding != nil {
+			t.Fatalf("refused temporary name acquired a binding: %+v", member.binding)
+		}
+	}
 	lifetime := core.LifetimeTemporary
 	if save {
 		lifetime = core.LifetimeSaved
 	}
-	if entry.identity == nil || entry.identity.Lifetime != lifetime || (entry.identity.ID != oldID) != lost ||
-		entry.binding == nil || entry.binding.ID == "44444444-4444-4444-8444-444444444444" ||
-		entry.binding.Server.Host != "pty" || entry.binding.PaneID != pane || entry.binding.Session.Runtime == nil ||
-		entry.binding.Session.RuntimeState != "running" || *evidence.Marker != entry.binding.Marker(*entry.identity) {
-		t.Fatalf("temporary PTY binding = %+v, marker=%+v, lost=%t, lifetime=%s", entry, evidence.Marker, lost, lifetime)
+	if member.identity == nil || member.identity.Lifetime != lifetime || (member.identity.ID != oldID) != lost {
+		t.Fatalf("temporary PTY identity = %+v, lost=%t, lifetime=%s", member.identity, lost, lifetime)
 	}
 	var retired bool
 	var role string
@@ -886,6 +934,38 @@ func verifyNamedPTYTemporaryRun(t *testing.T, goBinary, executable string, lost,
 	observer := runtime.Observer{Process: process.Runner{}}
 	if !waitManagedAgyPTYLauncher(ctx, observer, child) || !waitManagedAgyPTYLauncher(ctx, observer, launcher) {
 		t.Fatal("temporary PTY child or launcher did not reap")
+	}
+}
+
+func checkNestedPTYOccupiedRefusal(t *testing.T, ctx context.Context, root home.Root, world string, before pty.PaneEvidence) {
+	t.Helper()
+	if outcome, err := pty.DeliverPane(ctx, root, before, "bind", 0); err != nil || outcome != ports.DeliveryDelivered {
+		t.Fatalf("invoke private occupied PTY run: %v, %v", outcome, err)
+	}
+	statusPath := filepath.Join(world, "nested.status")
+	waitForPrivateFake(t, ctx, func() (bool, error) {
+		_, err := os.Stat(statusPath)
+		if os.IsNotExist(err) {
+			return false, nil
+		}
+		return err == nil, err
+	})
+	read := func(name string) string {
+		t.Helper()
+		data, err := os.ReadFile(filepath.Join(world, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(data)
+	}
+	if status, stdout, stderr := read("nested.status"), read("nested.stdout"), read("nested.stderr"); status != "5\n" || stdout != "" || stderr != "error: Pane is already bound to another name.\n" {
+		t.Fatalf("occupied refusal: status=%q stdout=%q stderr=%q", status, stdout, stderr)
+	}
+	if _, err := os.Lstat(filepath.Join(world, "unexpected-launch")); !os.IsNotExist(err) {
+		t.Fatalf("refused command started the fixture child: %v", err)
+	}
+	if after, err := pty.ObservePane(ctx, root, before.PaneID); err != nil || !reflect.DeepEqual(after, before) {
+		t.Fatalf("occupied pane evidence changed: before=%+v after=%+v err=%v", before, after, err)
 	}
 }
 
