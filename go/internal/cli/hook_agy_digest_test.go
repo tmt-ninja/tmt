@@ -470,7 +470,7 @@ func TestAgyDigestAdmissionUsesOneExactReadBeforeProcessProof(t *testing.T) {
 		captureOnly, wrongEndpoint, changedRuntime    bool
 		missingPaneStart, discoverLaunch              bool
 		markerBinding                                 core.BindingID
-		wrongServer                                   bool
+		wrongServer, emptyMarker                      bool
 	}{
 		{name: "exact", wantQueries: []string{"endpoint", "resume"}, wantProof: true, processQueries: 3, ownerOutput: start + " S\n"},
 		{name: "different stored session during claimed recheck", runtimeFence: &main,
@@ -520,7 +520,17 @@ func TestAgyDigestAdmissionUsesOneExactReadBeforeProcessProof(t *testing.T) {
 			wantQueries: []string{"endpoint", "resume"}},
 		{name: "non-running binding with drifted endpoint remains quiet", nonRunningState: "ended", wrongEndpoint: true,
 			wantQueries: []string{"endpoint", "resume"}},
-		{name: "wrong endpoint", wantQueries: []string{"endpoint", "resume"}, wrongEndpoint: true},
+		{name: "unknown marker stays quiet", wantQueries: []string{"endpoint", "resume"}, wrongEndpoint: true},
+		{name: "observed empty marker during claimed recheck", emptyMarker: true, runtimeFence: &main,
+			wantQueries: []string{"endpoint", "resume"}, processQueries: 2, wantRefusal: "launch:endpoint"},
+		{name: "observed empty marker during awaiting", emptyMarker: true, awaiting: true, ownerOutput: start + " S\n",
+			wantQueries: []string{"endpoint", "resume"}, processQueries: 3, wantRefusal: "launch:binding"},
+		{name: "unknown marker during awaiting stays quiet", wrongEndpoint: true, awaiting: true,
+			wantQueries: []string{"endpoint", "resume"}},
+		{name: "observed empty marker without exact pane start stays quiet", emptyMarker: true, missingPaneStart: true,
+			wantQueries: []string{"endpoint", "resume"}},
+		{name: "observed empty marker during capture stays quiet", emptyMarker: true, captureOnly: true,
+			wantQueries: []string{"endpoint", "resume"}},
 		{name: "explicit competing marker during claimed recheck", markerBinding: otherID, runtimeFence: &main,
 			wantQueries: []string{"endpoint", "resume"}, processQueries: 2, wantRefusal: "launch:endpoint"},
 		{name: "competing marker with no caller proof stays quiet", markerBinding: otherID, noAncestry: true,
@@ -889,8 +899,9 @@ func TestAgyDigestAdmissionUsesOneExactReadBeforeProcessProof(t *testing.T) {
 			if tc.wrongServer {
 				endpointProbe.Server.ID = "different-server"
 			}
-			if tc.wrongEndpoint {
+			if tc.wrongEndpoint || tc.emptyMarker {
 				endpointProbe.Panes[0].Marker = nil
+				endpointProbe.Panes[0].MarkerEmpty = tc.emptyMarker
 			}
 			if tc.missingPaneStart {
 				endpointProbe.Panes[0].Incarnation = nil

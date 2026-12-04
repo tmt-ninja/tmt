@@ -83,6 +83,7 @@ type PaneObservation struct {
 	PID         uint64
 	Incarnation *string
 	Marker      *BindingMarker
+	MarkerEmpty bool // The host observed an empty marker field.
 }
 
 type EndpointProbeState uint8

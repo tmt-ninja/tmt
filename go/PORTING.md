@@ -3980,7 +3980,11 @@ remove or keep (lead final gap review).
   Matching callers keep the one owner probe before the same refusal
   (`provider_hook_command.rs:2197-2228,1244-1255`). The fixture pins
   probe-error and deadline precedence, no write or handoff, and quiet
-  incomplete evidence. Handoff:
+  incomplete evidence. A stable tmux probe with an explicitly empty
+  marker field follows the same running and awaiting refusal order
+  (`binding/observation.rs:71-73`). Unobserved or malformed markers stay
+  quiet. The pure parser and fake Digest cases pin the distinction and a
+  definitely-unsent claimed recheck. Handoff:
   go-1/next-wip, remaining caller, process and continuation diagnostics
   still open. Focused checks only.
 - [x] `CLI-49h`. Antigravity legacy `__focus-hook` restart notice.

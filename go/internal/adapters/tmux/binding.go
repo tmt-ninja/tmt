@@ -279,7 +279,9 @@ func parseBindingRow(row []string, socket string) (core.ServerEvidence, core.Pan
 	if !ok || !decimal(row[5]) || err != nil || pid == 0 {
 		return core.ServerEvidence{}, core.PaneObservation{}, false
 	}
-	return server, core.PaneObservation{ID: row[4], PID: pid, Marker: bindingMarker(row[6])}, true
+	return server, core.PaneObservation{
+		ID: row[4], PID: pid, Marker: bindingMarker(row[6]), MarkerEmpty: row[6] == "",
+	}, true
 }
 
 func parseBindingServer(row []string, socket string) (core.ServerEvidence, bool) {

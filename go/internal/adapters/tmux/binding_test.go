@@ -238,6 +238,27 @@ func TestProbeBindingRejectsChangedSnapshot(t *testing.T) {
 	}
 }
 
+func TestBindingRowDistinguishesEmptyAndMalformedMarker(t *testing.T) {
+	const socket = "/private-test/socket"
+	valid := `{"version":1,"globalIdentity":{"name":"member","canonicalName":"member","identityId":"i","bindingId":"b","serverId":"s","panePid":102}}`
+	for _, tc := range []struct {
+		name, marker  string
+		empty, parsed bool
+	}{
+		{name: "empty", empty: true},
+		{name: "malformed", marker: "{broken"},
+		{name: "whitespace", marker: " "},
+		{name: "valid", marker: valid, parsed: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, pane, ok := parseBindingRow([]string{socket, testServerID, "101", "1700000000", "%1", "102", tc.marker}, socket)
+			if !ok || pane.MarkerEmpty != tc.empty || (pane.Marker != nil) != tc.parsed {
+				t.Fatalf("parsed pane = %+v, ok = %v", pane, ok)
+			}
+		})
+	}
+}
+
 func TestBindingMarkerRejectsAmbiguousJSON(t *testing.T) {
 	marker := `{"name":"member","canonicalName":"member","identityId":"i","bindingId":"b","serverId":"s","panePid":10}`
 	if got := bindingMarker(`{"version":1,"globalIdentity":` + marker + `}`); got == nil || got.PanePID != 10 {
