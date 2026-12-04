@@ -19,6 +19,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/adapters/install"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/skills"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
+	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/invoke"
 	"github.com/tmt-ninja/tmt/go/test/clitest"
 	"github.com/tmt-ninja/tmt/go/test/tmuxtest"
@@ -282,6 +283,31 @@ func installProviderFixture(t *testing.T, world string) map[string]string {
 		}
 	}
 	return env
+}
+
+// setPairedInstallFixtureRoot gives the selected runtime the seeded root
+// while keeping the other flavor's override private and disjoint.
+func setPairedInstallFixtureRoot(env map[string]string, root string, native bool) {
+	env["TMT_HOME"], env["TMT_GO_HOME"] = root, root+"-unused-go"
+	if !native && !flavor.NativeCompatible {
+		env["TMT_HOME"], env["TMT_GO_HOME"] = root+"-unused-native", root
+	}
+}
+
+func TestPairedInstallFixtureRootIsAdmitted(t *testing.T) {
+	world := t.TempDir()
+	seed := filepath.Join(world, "seeded")
+	env := map[string]string{"XDG_CONFIG_HOME": filepath.Join(world, "xdg")}
+	setPairedInstallFixtureRoot(env, seed, false)
+	root, err := home.Resolve(func(name string) (string, bool) { value, ok := env[name]; return value, ok }, world)
+	if err != nil || root.Dir != seed || env["TMT_HOME"] == env["TMT_GO_HOME"] {
+		t.Fatalf("Go fixture root = %q (%v), native override = %q, Go override = %q",
+			root.Dir, err, env["TMT_HOME"], env["TMT_GO_HOME"])
+	}
+	setPairedInstallFixtureRoot(env, seed, true)
+	if env["TMT_HOME"] != seed || env["TMT_GO_HOME"] == seed {
+		t.Fatalf("native fixture root = %q, Go override = %q", env["TMT_HOME"], env["TMT_GO_HOME"])
+	}
 }
 
 func normalizedInstallTargets(t *testing.T, body []byte, world string) []install.GuidePublication {
