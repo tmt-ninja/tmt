@@ -6156,9 +6156,11 @@ test('Home and TMT settings render in the shell and fit both sizes and themes', 
     await rail
       .getByRole('link', { name: 'TMT settings', exact: true, includeHidden: true })
       .click();
-    // The settings page is sectioned: the module menu lists the sections and the title names
-    // the current one.
-    await expect(page.getByRole('heading', { level: 1 })).toHaveText('TMT settings');
+    // The current Settings section owns the accessible heading without drawing a crumb.
+    await expect(page.getByRole('heading', { level: 1 })).toHaveText('General');
+    await expect(page.getByRole('heading', { level: 1, name: 'General', exact: true })).toHaveClass(
+      'tmt-ui-visually-hidden',
+    );
     await expect(page.locator('.tmt-settings-sections [aria-current="page"]')).toHaveText(
       'General',
     );
@@ -6626,7 +6628,14 @@ test('Remote tab frame keeps unknown, Member locks and designated Admin separate
     // Registry updates and tab changes must not issue another summary for this session.
     expect(operations.filter((op) => op === 'remote.members.summary')).toHaveLength(1);
     await page.reload();
-    await openRemoteSections(page);
+    // Reload first mounts the shared shell. Wait for the admitted route and its current menu row
+    // before opening the pill so this tests focus on the Remote sections rather than the fallback.
+    await expect(page.locator('#opening-form')).toBeVisible();
+    await expect(tabs.locator('a[data-id="settings"]')).toHaveAttribute('aria-current', 'page');
+    const pill = page.locator('.tmt-ui-shell-open:visible');
+    await expect(pill).toHaveAttribute('aria-expanded', 'false');
+    await pill.press('Enter');
+    await expect(pill).toHaveAttribute('aria-expanded', 'true');
     const settings = tabs.getByRole('link', { name: 'Settings', exact: true });
     await expect(settings).toHaveAttribute('aria-current', 'page');
     await expect(settings).toBeFocused();
