@@ -3108,16 +3108,16 @@ remove or keep (lead final gap review).
   (native skill_installation::uninstall) the installed skill links proven
   TMT's by install's retirement proof, keeping retired bundle names and
   unproven recorded targets. Native pairs: the empty prefix in JSON
-  (`TestUninstallEmptyPrivatePrefixMatchesMainJSON`) and installed guidance
-  in human and JSON form (`TestUninstallInstalledGuidanceMatchesNative`:
-  without --yes, --yes, its repeat, --purge --yes; the first world adds
-  Claude and Codex setup, TMT's Pi extension and the Herdr back key, the
-  purge world an edited Codex hook and a foreign extension), behind a guard
-  that refuses any HOME, XDG, data, provider, settings or prefix path
-  outside the test's world. Open: extension-owned skills go through
-  RemoveOwnedSkills and are not yet paired; a recorded hook for a driver Go
-  does not know, and an unreadable settings file, are kept by the code but
-  not paired.
+  (`TestUninstallEmptyPrivatePrefixMatchesMainJSON`) and installed state in
+  human and JSON form (`TestUninstallInstalledGuidanceMatchesNative`:
+  without --yes, --yes, its repeat, --purge --yes). Its first world has
+  Claude and Codex setup, TMT's Pi extension, the Herdr back key and an
+  extension (installed from a local archive) that owns a skill; its purge
+  world has the keeps: an edited Codex hook, an unparsable Agy file, a
+  recorded hook for an unknown driver and a foreign Pi extension. A guard
+  refuses any HOME, XDG, data, provider, settings or prefix path outside the
+  test's world. Open: removing an extension's own product files from the
+  prefix is outside this pair (its prefix is separate).
 - [x] `CLI-40` Official extension receipt inventory and release checking.
   Local `extension ls` and `--prefix` reuse the verified receipt reader.
   Native `extension_install_command/setup.rs::inventory` and `list_upgrade.rs::listing`

@@ -10,11 +10,13 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/release"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/invoke"
 	"github.com/tmt-ninja/tmt/go/test/clitest"
@@ -78,9 +80,10 @@ func uninstallWorldGuard(t *testing.T, world, realHome string, env map[string]st
 // and the world tree after it (the data directories by existence). Only
 // the world root and the binary name are masked. The world guard runs
 // before any row, the real-home stat guard after each arm. The seed
-// publishes skills, TMT's Pi extension and the Herdr back key in the first
-// world (a foreign directory at the extension's path in the purge world),
-// but no hooks, which are open in PORTING CLI-39.
+// sets up Claude and Codex hooks in both worlds. The first world adds TMT's
+// Pi extension, the Herdr back key and an extension that owns a skill. The
+// purge world adds the keeps: an edited Codex hook, an unparsable Agy file,
+// a recorded hook for an unknown driver and a foreign Pi extension.
 func TestUninstallInstalledGuidanceMatchesNative(t *testing.T) {
 	if !flavor.NativeCompatible {
 		t.Skip("shared installation targets require merged nativecompat")
@@ -95,7 +98,7 @@ func TestUninstallInstalledGuidanceMatchesNative(t *testing.T) {
 	tree := func(world, executable string) string {
 		// A managed Herdr block names the runtime's own executable.
 		lines := installMatrixTree(t, world, filepath.Join(world, "fake-bin", "tmt"), "<tmt>", executable, "<tmt>")
-		for _, dir := range []string{"state", "state-go"} {
+		for _, dir := range []string{"home/state", "home/state-go"} {
 			_, err := os.Lstat(filepath.Join(world, dir, "tmt"))
 			lines += fmt.Sprintf("\n%s exists=%t", dir, err == nil)
 		}
@@ -111,9 +114,10 @@ func TestUninstallInstalledGuidanceMatchesNative(t *testing.T) {
 				t.Fatal(err)
 			}
 			env := installProviderFixture(t, root)
-			// Both runtimes delete a data directory only when it is named tmt.
-			env["TMT_HOME"] = filepath.Join(root, "state", "tmt")
-			env["TMT_GO_HOME"] = filepath.Join(root, "state-go", "tmt")
+			// Both runtimes delete a data directory only when it is named
+			// tmt, and publish extension skills only from a store in HOME.
+			env["TMT_HOME"] = filepath.Join(env["HOME"], "state", "tmt")
+			env["TMT_GO_HOME"] = filepath.Join(env["HOME"], "state-go", "tmt")
 			prefix := filepath.Join(root, "absent-prefix")
 			// Herdr's config check is a fixture that accepts any existing file.
 			env["HERDR_CONFIG_PATH"] = filepath.Join(root, "herdr.toml")
@@ -148,7 +152,24 @@ func TestUninstallInstalledGuidanceMatchesNative(t *testing.T) {
 			seeds := [][]string{{"install", "all"}, {"identity", "create", "Keeper"},
 				{"setup", "claude", "--yes"}, {"setup", "codex", "--yes"}}
 			if !purge {
-				seeds = append(seeds, []string{"install", "pi", "--extension", "--yes"}, []string{"install", "herdr", "--yes"})
+				// An extension that owns a skill, through the real local
+				// extension install path into its own private prefix.
+				target, ok := release.NativeTarget(runtime.GOOS, runtime.GOARCH)
+				if !ok {
+					t.Fatal("unsupported archive target")
+				}
+				name := "tmt-ops-" + target + ".tar.gz"
+				manifest, archive := privateExtensionArchive(t, "ops", name, target, "1.2.3-alpha.4", "",
+					map[string]string{"skills/ops-test/SKILL.md": "private bundled skill\n"})
+				manifestPath, archivePath := filepath.Join(root, "manifest.json"), filepath.Join(root, name)
+				for path, body := range map[string][]byte{manifestPath: manifest, archivePath: archive} {
+					if err := os.WriteFile(path, body, 0600); err != nil {
+						t.Fatal(err)
+					}
+				}
+				seeds = append(seeds, []string{"install", "pi", "--extension", "--yes"}, []string{"install", "herdr", "--yes"},
+					[]string{"extension", "install", "ops", "--prefix", filepath.Join(root, "ext-prefix"),
+						"--archive", archivePath, "--manifest", manifestPath, "--skills", "--yes"})
 			} else if err := os.MkdirAll(filepath.Join(env["PI_CODING_AGENT_DIR"], "extensions", "tmt"), 0700); err != nil {
 				t.Fatal(err)
 			}
@@ -158,8 +179,18 @@ func TestUninstallInstalledGuidanceMatchesNative(t *testing.T) {
 				}
 			}
 			if purge {
-				// A duplicated TMT hook reads as edited, which uninstall keeps.
+				// A duplicated TMT hook reads as edited, which uninstall keeps;
+				// so are an unparsable settings file and a recorded hook for a
+				// driver this TMT does not know.
 				duplicateFirstSetupHook(t, codexHooks)
+				agyHooks := filepath.Join(env["HOME"], ".gemini", "config", "hooks.json")
+				if err := os.MkdirAll(filepath.Dir(agyHooks), 0700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(agyHooks, []byte("{"), 0600); err != nil {
+					t.Fatal(err)
+				}
+				recordUnknownSetupDriver(t, filepath.Join(env["TMT_HOME"], "setup-record.json"), filepath.Join(root, "zed", "settings.json"), launcher)
 			}
 			replacer := strings.NewReplacer(launcher, "<tmt>", root, "<world>", "run "+binary+" ", "run <tmt> ", "Usage: "+binary+" ", "Usage: <tmt> ")
 			mask := backupMask{replacer}
@@ -186,6 +217,10 @@ func TestUninstallInstalledGuidanceMatchesNative(t *testing.T) {
 			if body, err := os.ReadFile(claudeSettings); err != nil || !strings.Contains(string(body), `"theme":"dark"`) ||
 				strings.Contains(string(body), "__hook") {
 				t.Fatalf("claude settings after uninstall = %q (%v)", body, err)
+			}
+			// The extension's own skill link goes with TMT's.
+			if _, err := os.Lstat(filepath.Join(env["CLAUDE_CONFIG_DIR"], "skills", "ops-test")); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("extension-owned skill left after uninstall: %v", err)
 			}
 			// Removing the back key restores the user's own bytes exactly.
 			if body, err := os.ReadFile(env["HERDR_CONFIG_PATH"]); err != nil || string(body) != "[ui]\ntheme = \"dark\"\n" {
@@ -308,4 +343,27 @@ func duplicateFirstSetupHook(t *testing.T, path string) {
 		}
 	}
 	t.Fatalf("no setup hook to duplicate in %s: %s", path, body)
+}
+
+// recordUnknownSetupDriver adds a setup record entry for a driver no TMT
+// build knows, keeping the record's other fields.
+func recordUnknownSetupDriver(t *testing.T, path, settings, launcher string) {
+	t.Helper()
+	body, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var record map[string]any
+	if err := json.Unmarshal(body, &record); err != nil {
+		t.Fatal(err)
+	}
+	hooks, _ := record["hooks"].([]any)
+	record["hooks"] = append(hooks, map[string]any{"driver": "zed", "settings": settings, "launcher": launcher})
+	edited, err := json.Marshal(record)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, edited, 0600); err != nil {
+		t.Fatal(err)
+	}
 }
