@@ -15,3 +15,5 @@ func runNativeOfflineInstall(_ context.Context, inv invocation, stdout, stderr i
 }
 
 var legacyNativeHandoffInstaller func(context.Context, []byte) (*install.NativeHandoffInstallation, error)
+
+var prNativeHandoffInstaller func(context.Context, []byte, uint32) (*install.NativeHandoffInstallation, error)

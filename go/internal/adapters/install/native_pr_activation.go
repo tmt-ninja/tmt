@@ -14,9 +14,9 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/home"
 )
 
-// installNativePRHandoff serves the candidate side once command wiring admits
-// the protocol. The supplied Core root is resolved by that caller.
-func installNativePRHandoff(ctx context.Context, root home.Root, input []byte, protocol uint32) (*NativeHandoffInstallation, error) {
+// InstallNativePRHandoff serves the merged candidate for protocols 2 and 4.
+// The caller supplies the resolved Core root.
+func InstallNativePRHandoff(ctx context.Context, root home.Root, input []byte, protocol uint32) (*NativeHandoffInstallation, error) {
 	transfer, err := observeNativePRLocalTransfer(ctx, root, input, protocol)
 	if err != nil {
 		return nil, err

@@ -74,3 +74,13 @@ func runNativeOfflineInstall(ctx context.Context, inv invocation, stdout, stderr
 }
 
 var legacyNativeHandoffInstaller = install.InstallLegacyNativeHandoff
+
+var prNativeHandoffInstaller = runNativePRHandoff
+
+func runNativePRHandoff(ctx context.Context, input []byte, protocol uint32) (*install.NativeHandoffInstallation, error) {
+	root, failure := adapterRoot()
+	if failure != nil {
+		return nil, errors.New(failure.Message)
+	}
+	return install.InstallNativePRHandoff(ctx, root, input, protocol)
+}

@@ -3455,8 +3455,12 @@ remove or keep (lead final gap review).
   wiring is deferred to the merge and is a final gap-review item. The
   current PR RC producer packages Rust CLI archives, which the Go executable
   fence refuses; Ben decides a compatible Go PR artifact producer or a
-  reviewed cross-runtime policy. Handoff: go-1/cli48c-wip. Next add the
-  merged-only hidden protocol 2/4 child route (7b).
+  reviewed cross-runtime policy. Slice 7b admits hidden protocols 2 and 4
+  only in merged builds. The JSON probe precedes stdin and any root lookup.
+  Transfer uses the 5-second, 64 KiB stdin bound. Trial refuses first and the
+  default flavor retains its existing refusal. The private publication pair
+  uses the actual hidden route in both runtimes. Handoff: go-1/cli48c-wip.
+  Await the hosted native pairs; public upgrade remains dormant.
 - [x] `CLI-48d`. Native offline `__native-install` arguments and dispatch.
   The merged entry handles archive/manifest/prefix/channel/product and
   pin/unpin over the verified offline adapters. Trial refuses before opening

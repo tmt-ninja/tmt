@@ -659,6 +659,8 @@ func TestTrialWorkerDeclinesFormerNameAndAcceptsNativeLink(t *testing.T) {
 }
 
 func TestLegacyNativeHandoffProbe(t *testing.T) {
+	// Probe has no Core-root dependency, even when user-home resolution fails.
+	t.Setenv("HOME", "")
 	for _, version := range []string{"1", "2", "3", "4"} {
 		t.Run(version, func(t *testing.T) {
 			var stdout, stderr bytes.Buffer
@@ -669,7 +671,7 @@ func TestLegacyNativeHandoffProbe(t *testing.T) {
 				if status != 1 || !strings.Contains(stdout.String(), "NATIVE_INSTALL_TRIAL_REFUSED") || stderr.Len() != 0 {
 					t.Fatalf("trial probe exit=%d stdout=%q stderr=%q", status, stdout.String(), stderr.String())
 				}
-			case flavor.NativeCompatible && (version == "1" || version == "3"):
+			case flavor.NativeCompatible:
 				want := "{\"protocol\":" + version + "}\n"
 				if status != 0 || stdout.String() != want || stderr.Len() != 0 {
 					t.Fatalf("probe exit=%d stdout=%q stderr=%q, want %q", status, stdout.String(), stderr.String(), want)
@@ -680,6 +682,75 @@ func TestLegacyNativeHandoffProbe(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestNativePRHandoffEntryBoundsAndFlavor(t *testing.T) {
+	for _, protocol := range []string{"2", "4"} {
+		for _, size := range []int{install.NativeHandoffLimit + 1, install.NativePRHandoffLimit + 1} {
+			t.Run(fmt.Sprintf("%s/%d", protocol, size), func(t *testing.T) {
+				path := filepath.Join(t.TempDir(), "transfer")
+				if err := os.WriteFile(path, bytes.Repeat([]byte("x"), size), 0600); err != nil {
+					t.Fatal(err)
+				}
+				stdin, err := os.Open(path)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer stdin.Close()
+				var stdout, stderr bytes.Buffer
+				app := application{stdin: stdin}
+				status := app.run(t.Context(), []string{"__native-install", "--handoff-version", protocol, "--json"}, &stdout, &stderr)
+				if status != 1 || stderr.Len() != 0 {
+					t.Fatalf("handoff exit=%d stdout=%q stderr=%q", status, &stdout, &stderr)
+				}
+				offset, err := stdin.Seek(0, io.SeekCurrent)
+				if err != nil {
+					t.Fatal(err)
+				}
+				switch {
+				case flavor.Trial:
+					if offset != 0 || !strings.Contains(stdout.String(), "NATIVE_INSTALL_TRIAL_REFUSED") {
+						t.Fatalf("trial touched handoff stdin or returned the wrong refusal: offset=%d, %q", offset, &stdout)
+					}
+				case !flavor.NativeCompatible:
+					if offset != 0 || !strings.Contains(stdout.String(), "USAGE_ERROR") {
+						t.Fatalf("default touched handoff stdin or returned the wrong refusal: offset=%d, %q", offset, &stdout)
+					}
+				case size > install.NativePRHandoffLimit:
+					if !strings.Contains(stdout.String(), "Installer handoff exceeds its bound.") {
+						t.Fatalf("oversized PR handoff: %q", &stdout)
+					}
+				default:
+					want := "{\"protocol\":" + protocol + ",\"installation\":null,\"error\":\"Invalid or excessive PR metadata JSON.\"}\n"
+					if offset != int64(size) || stdout.String() != want {
+						t.Fatalf("PR handoff below its own limit: offset=%d, %q", offset, &stdout)
+					}
+				}
+			})
+		}
+	}
+}
+
+func TestNativePRPublicUpgradeRemainsDormant(t *testing.T) {
+	app := application{
+		hookFlusherExecutable: filepath.Join(t.TempDir(), "absent"),
+		upgradeSource: fixtureCoreUpgradeSource{
+			metadata: func() (release.NativeUpgradeMetadata, error) { panic("dormant PR upgrade read metadata") },
+			acquire:  func() (release.NativeCandidate, error) { panic("dormant PR upgrade acquired a payload") },
+		},
+		upgradeRunner: extensionTestRunner(func(context.Context, ports.ProcessSpec) (ports.Bounded, error) {
+			panic("dormant PR upgrade started a child")
+		}),
+	}
+	var stdout, stderr bytes.Buffer
+	status := app.run(t.Context(), []string{"upgrade", "--channel", "pr42", "--allow-schema-ahead", "--yes", "--json"}, &stdout, &stderr)
+	want := "Native PR upgrade admission is unavailable."
+	if flavor.Trial {
+		want = "NATIVE_UPGRADE_TRIAL_REFUSED"
+	}
+	if status != 1 || stderr.Len() != 0 || !strings.Contains(stdout.String(), want) {
+		t.Fatalf("PR public guard exit=%d stdout=%q stderr=%q", status, &stdout, &stderr)
 	}
 }
 

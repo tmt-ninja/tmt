@@ -55,9 +55,12 @@ func TestNativePRLockedTransferMatchesNative(t *testing.T) {
 		t.Run(mode.name, func(t *testing.T) {
 			for _, implementation := range []string{"Go", "Rust"} {
 				t.Run(implementation, func(t *testing.T) {
-					oracle := os.Getenv("TMT_GO_PARITY_NATIVE")
-					if implementation == "Rust" && oracle == "" {
-						t.Skip("native installer oracle unavailable")
+					oracle := binary
+					if implementation == "Rust" {
+						oracle = os.Getenv("TMT_GO_PARITY_NATIVE")
+						if oracle == "" {
+							t.Skip("native installer oracle unavailable")
+						}
 					}
 					must := func(err error) {
 						t.Helper()
@@ -146,29 +149,20 @@ func TestNativePRLockedTransferMatchesNative(t *testing.T) {
 						wire, err := json.Marshal(map[string]any{"protocol": mode.protocol, "transfer": req,
 							"provenance": map[string]any{"kind": "github-actions", "evidence": proof}, "explicit_channel": true})
 						must(err)
-						var installed *NativeHandoffInstallation
+						out := run(wire, "__native-install", "--handoff-version", fmt.Sprint(mode.protocol), "--json")
+						var decoded struct {
+							Protocol     uint32
+							Installation *NativeHandoffInstallation
+							Error        *string
+						}
+						must(json.Unmarshal(out.Stdout, &decoded))
+						if decoded.Protocol != mode.protocol || (out.ExitCode == 0) != (decoded.Error == nil) {
+							t.Fatalf("transfer response = %s (status %d)", out.Stdout, out.ExitCode)
+						}
+						installed := decoded.Installation
 						got := ""
-						if implementation == "Go" {
-							var err error
-							installed, err = installNativePRHandoff(t.Context(), root, wire, mode.protocol)
-							if err != nil {
-								got = err.Error()
-							}
-						} else {
-							out := run(wire, "__native-install", "--handoff-version", fmt.Sprint(mode.protocol), "--json")
-							var decoded struct {
-								Protocol     uint32
-								Installation *NativeHandoffInstallation
-								Error        *string
-							}
-							must(json.Unmarshal(out.Stdout, &decoded))
-							if decoded.Protocol != mode.protocol || (out.ExitCode == 0) != (decoded.Error == nil) {
-								t.Fatalf("native transfer response = %s (status %d)", out.Stdout, out.ExitCode)
-							}
-							installed = decoded.Installation
-							if decoded.Error != nil {
-								got = *decoded.Error
-							}
+						if decoded.Error != nil {
+							got = *decoded.Error
 						}
 						if got != want || (installed == nil) != (want != "") {
 							t.Fatalf("publication error = %q, want %q", got, want)

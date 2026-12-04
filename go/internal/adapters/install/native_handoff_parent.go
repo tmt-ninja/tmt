@@ -169,6 +169,9 @@ func runNativeHandoffProcess(ctx context.Context, runner ports.Process, env []st
 			return NativeActivation{}, err
 		}
 	}
+	if protocol == nativeMovedPRHandoffVersion && ctx.Err() != nil {
+		return NativeActivation{}, ctx.Err()
+	}
 	spec.Args, spec.Stdin, spec.Timeout = append(args, "--json"), input, 60*time.Second
 	// After transfer starts the bounded child owns the transaction. A parent
 	// interrupt is reported after it settles, from the result it actually gave.

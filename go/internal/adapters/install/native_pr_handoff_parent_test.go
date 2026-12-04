@@ -130,12 +130,13 @@ func TestNativePRParentProcessFences(t *testing.T) {
 	input := []byte("verified frame")
 	stale := errors.New("fixture changed before activation")
 	for _, test := range []struct {
-		name, probe, want       string
-		cancels, stale, partial bool
+		name, probe, want                            string
+		cancels, cancelDuringConfirm, stale, partial bool
 	}{
 		{name: "probe drift", probe: `{"protocol":3}`, want: ErrNativeHandoffUnsupported.Error()},
 		{name: "duplicate probe field", probe: `{"protocol":4,"protocol":4}`, want: ErrNativeHandoffUnsupported.Error()},
 		{name: "cancel before transfer", probe: `{"protocol":4}`, cancels: true, want: context.Canceled.Error()},
+		{name: "cancel during recheck", probe: `{"protocol":4}`, cancelDuringConfirm: true, want: context.Canceled.Error()},
 		{name: "receipt drift", probe: `{"protocol":4}`, stale: true, want: stale.Error()},
 		{name: "partial activation", probe: `{"protocol":4}`, partial: true, want: "fixture durability failure"},
 		{name: "success", probe: `{"protocol":4}`},
@@ -181,6 +182,9 @@ func TestNativePRParentProcessFences(t *testing.T) {
 			got, err := runNativeHandoffProcess(ctx, runner, env, stage, current, next, nativeMovedPRHandoffVersion, nativePRHandoffLimit,
 				func() ([]byte, error) { return input, nil }, func() error {
 					confirmed = true
+					if test.cancelDuringConfirm {
+						cancel()
+					}
 					if test.stale {
 						return stale
 					}

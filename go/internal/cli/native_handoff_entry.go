@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"strconv"
 	"strings"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/install"
@@ -60,13 +61,22 @@ func (app application) runNativeHandoff(ctx context.Context, inv invocation, std
 	if !inv.has("handoff-version") {
 		return runNativeOfflineInstall(ctx, inv, stdout, stderr)
 	}
-	protocol := install.NativeHandoffVersion
+	protocol, limit := install.NativeHandoffVersion, install.NativeHandoffLimit
 	installer := install.InstallNativeHandoff
 	switch inv.options["handoff-version"] {
 	case "3":
 	case "1":
 		protocol = 1
 		installer = legacyNativeHandoffInstaller
+	case "2", "4":
+		protocol, _ = strconv.Atoi(inv.options["handoff-version"])
+		limit = install.NativePRHandoffLimit
+		installer = nil
+		if prNativeHandoffInstaller != nil {
+			installer = func(ctx context.Context, input []byte) (*install.NativeHandoffInstallation, error) {
+				return prNativeHandoffInstaller(ctx, input, uint32(protocol))
+			}
+		}
 	default:
 		installer = nil
 	}
@@ -82,11 +92,11 @@ func (app application) runNativeHandoff(ctx context.Context, inv invocation, std
 	if app.stdin == nil {
 		return publish(stdout, stderr, bindingFailure("NATIVE_INSTALL_FAILED", "Could not read installer handoff input.", 1), true)
 	}
-	input, err := process.ReadInputStdin(app.stdin, install.NativeHandoffLimit)
+	input, err := process.ReadInputStdin(app.stdin, limit)
 	if err != nil {
 		return publish(stdout, stderr, bindingFailure("NATIVE_INSTALL_FAILED", err.Error(), 1), true)
 	}
-	if len(input) > install.NativeHandoffLimit {
+	if len(input) > limit {
 		return publish(stdout, stderr, bindingFailure("NATIVE_INSTALL_FAILED", "Installer handoff exceeds its bound.", 1), true)
 	}
 	ctx, stop := interrupt.NotifyTermination(ctx)

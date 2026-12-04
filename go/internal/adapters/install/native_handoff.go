@@ -94,7 +94,10 @@ func decodePublishedNativeHandoff(input []byte, protocol uint32) (nativeHandoffR
 	return request, nil
 }
 
-const nativePRHandoffLimit = 64 << 10
+// NativePRHandoffLimit is the shared request and report bound for protocols 2 and 4.
+const NativePRHandoffLimit = 64 << 10
+
+const nativePRHandoffLimit = NativePRHandoffLimit
 
 var errInvalidNativePRJSON = errors.New("Invalid or excessive PR metadata JSON.")
 
