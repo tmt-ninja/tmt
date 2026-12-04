@@ -55,6 +55,243 @@ async function mount(page: Page, surface: 'thread' | 'chat', state = 'waiting') 
     await arrived(page.getByTestId('chat-panel'));
   }
 }
+const agentPlaceholder = (chat: Locator) => chat.getByTestId('chat-agent-placeholder');
+const agentStatus = (chat: Locator) => agentPlaceholder(chat).getByRole('status');
+
+test('Chat keeps the same agent placeholder from Send through approval and work until the reply', async ({
+  page,
+}) => {
+  await page.goto('/');
+  await run(page, 'mount', {
+    creator: true,
+    observeSend: true,
+    holdChatForApproval: true,
+    holdChatIntent: true,
+  });
+  const host = page.locator('#ask-page-fixture');
+  await expect(host.locator('.status')).toContainText('Live');
+  await (await pageAction(host, 'Chat')).click();
+  const chat = page.getByTestId('chat-panel');
+  const editor = chat.getByRole('combobox', { name: 'Message', exact: true });
+  await editor.pressSequentially('First message.');
+  const transitions = await chat.evaluateHandle((root) => {
+    const events = { mounted: 0, removed: 0, messageStatus: false };
+    const bubble = '[data-testid="chat-agent-placeholder"]';
+    const oldStatus = '.tmt-chat-message-status, .comment-echo-mark';
+    const contains = (node: Node, selector: string) =>
+      node instanceof Element && (node.matches(selector) || !!node.querySelector(selector));
+    new MutationObserver((records) => {
+      for (const record of records) {
+        for (const node of record.addedNodes) {
+          if (contains(node, bubble)) events.mounted++;
+          if (contains(node, oldStatus) && !contains(node, '[data-echo="failed"]'))
+            events.messageStatus = true;
+        }
+        for (const node of record.removedNodes) if (contains(node, bubble)) events.removed++;
+      }
+    }).observe(root, { childList: true, subtree: true });
+    return events;
+  });
+  await run(page, 'holdReply');
+  await editor.press('Enter');
+  await expect(agentStatus(chat)).toHaveText('Sending');
+  const original = await agentPlaceholder(chat).elementHandle();
+  const recipient = await agentPlaceholder(chat).getAttribute('data-recipient');
+  const assertOne = async (label: string) => {
+    await expect(agentStatus(chat)).toHaveText(label);
+    await expect(agentPlaceholder(chat)).toHaveAttribute('data-recipient', recipient!);
+    expect(await agentPlaceholder(chat).evaluate((node, first) => node === first, original)).toBe(
+      true,
+    );
+    await expect(chat.locator('.tmt-chat-message-status, .comment-echo-mark')).toHaveCount(0);
+    await expect(chat.getByText('Sent', { exact: true })).toHaveCount(0);
+  };
+  await assertOne('Sending');
+  await run(page, 'releaseReply');
+  await expect.poll(() => run(page, 'chatIntentWaiting')).toBe(true);
+  await assertOne('Sending');
+  await run(page, 'finishChatIntent');
+  await assertOne('Waiting for approval');
+  await run(page, 'advanceChatOperation', 'accepted');
+  await assertOne('Agent 1 is working on a reply');
+  await run(page, 'advanceChatOperation', 'replied');
+  await expect(chat.getByTestId('ask-reply')).toHaveText('Reply to the first message.');
+  await expect(agentPlaceholder(chat)).toHaveCount(0);
+  expect((await run(page, 'proof')).sends).toHaveLength(1); // Approval did not cause a second send on this client.
+  expect(await transitions.jsonValue()).toEqual({ mounted: 1, removed: 1, messageStatus: false });
+});
+
+test('Chat leaves only the failed message status and Retry sends the same draft once', async ({
+  page,
+}) => {
+  await page.goto('/');
+  await run(page, 'mount', { creator: true, observeSend: true });
+  const host = page.locator('#ask-page-fixture');
+  await expect(host.locator('.status')).toContainText('Live');
+  await (await pageAction(host, 'Chat')).click();
+  const chat = page.getByTestId('chat-panel');
+  const editor = chat.getByRole('combobox', { name: 'Message', exact: true });
+  await editor.pressSequentially('Keep the failed draft.');
+  await run(page, 'holdReply');
+  await editor.press('Enter');
+  await expect(agentStatus(chat)).toHaveText('Sending');
+  await run(page, 'failNextReply');
+  await run(page, 'releaseReply');
+  const failed = chat.getByTestId('comment-echo');
+  await expect(failed).toHaveAttribute('data-echo', 'failed');
+  await expect(failed.locator('.comment-body')).toHaveText('Agent 1 Keep the failed draft.');
+  await expect(failed.getByRole('alert')).toHaveText('✗ Not sent. (ref S12)');
+  await expect(chat.locator('.tmt-chat-message-status')).toHaveCount(1);
+  await expect(agentPlaceholder(chat)).toHaveCount(0);
+  expect((await run(page, 'proof')).sends).toHaveLength(0);
+  await failed.getByRole('button', { name: 'Retry', exact: true }).click();
+  await expect(chat.getByTestId('comment-entry').locator('.comment-body')).toHaveText(
+    'Agent 1 Keep the failed draft.',
+  );
+  await expect(agentStatus(chat)).toHaveText('Agent 1 is working on a reply');
+  await expect(chat.locator('.tmt-chat-message-status')).toHaveCount(0);
+  expect((await run(page, 'proof')).sends).toHaveLength(1);
+});
+
+for (const width of [1440, 390])
+  for (const theme of ['light', 'dark'] as const)
+    test(`Chat keeps one tail placeholder per agent as queued replies arrive at ${width} ${theme}`, async ({
+      page,
+    }) => {
+      await page.setViewportSize({ width, height: 900 });
+      await page.emulateMedia({ colorScheme: theme });
+      await mount(page, 'chat');
+      const chat = page.getByTestId('chat-panel');
+      const turns = chat.locator('.conversation-turn');
+      await run(page, 'queuedChat', { replied: 0 });
+      await expect(agentStatus(chat)).toHaveText('Atlas is working on a reply');
+      await expect(turns.last()).toHaveAttribute('data-testid', 'chat-agent-placeholder');
+      await expect(chat.getByTestId('ask-state')).toHaveCount(0);
+      await expect(chat.locator('.tmt-chat-message-status')).toHaveCount(0);
+      const gap = await turns.evaluateAll((nodes) => {
+        const boxes = nodes.map((node) =>
+          node.querySelector('.tmt-chat-bubble')!.getBoundingClientRect(),
+        );
+        return {
+          message: boxes[2].top - boxes[1].bottom,
+          placeholder: boxes[3].top - boxes[2].bottom,
+        };
+      });
+      expect(gap.message).toBeCloseTo(16, 0);
+      expect(gap.placeholder).toBeCloseTo(16, 0);
+      mkdirSync(captureDir, { recursive: true });
+      await capture(page, chat, `chat-agent-placeholder-${width}-${theme}`);
+      const original = await agentPlaceholder(chat).elementHandle();
+      await run(page, 'queuedChat', { replied: 1 });
+      await expect(chat.getByTestId('ask-entry').first().getByTestId('ask-reply')).toHaveText(
+        'Reply to message 1.',
+      );
+      await expect(agentStatus(chat)).toHaveText('Atlas is working on a reply');
+      await expect(turns.last()).toHaveAttribute('data-testid', 'chat-agent-placeholder');
+      expect(await agentPlaceholder(chat).evaluate((node, first) => node === first, original)).toBe(
+        true,
+      );
+      await run(page, 'queuedChat', { replied: 3 });
+      await expect(chat.getByTestId('ask-reply')).toHaveText([
+        'Reply to message 1.',
+        'Reply to message 2.',
+        'Reply to message 3.',
+      ]);
+      await expect(agentPlaceholder(chat)).toHaveCount(0);
+      await run(page, 'queuedChat', { replied: 0, twoAgents: true });
+      await expect(agentStatus(chat)).toHaveText([
+        'Atlas is working on a reply',
+        'Atlas is working on a reply',
+      ]);
+      await expect(turns.nth(3)).toHaveAttribute('data-testid', 'chat-agent-placeholder');
+      await expect(turns.nth(4)).toHaveAttribute('data-testid', 'chat-agent-placeholder');
+    });
+
+for (const width of [1440, 390])
+  test(`Chat message menu opens by keyboard from beside its own bubble at ${width}`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height: 900 });
+    await mount(page, 'chat');
+    await run(page, 'queuedChat', { replied: 0 });
+    const chat = page.getByTestId('chat-panel');
+    const turn = chat.getByTestId('comment-entry').first();
+    const menu = turn.getByRole('button', { name: 'Message actions', exact: true });
+    await page.mouse.move(0, 0);
+    await expect(menu).toHaveCSS('opacity', '0');
+    await turn.locator('.tmt-chat-bubble').hover();
+    await expect(menu).toHaveCSS('opacity', '1');
+    await page.mouse.move(0, 0);
+    await chat.locator('.conversation-messages').focus();
+    await page.keyboard.press('Tab');
+    await expect(menu).toBeFocused();
+    await expect(menu).toHaveCSS('opacity', '1');
+    const [button, bubble] = await Promise.all([
+      menu.boundingBox(),
+      turn.locator('.tmt-chat-bubble').boundingBox(),
+    ]);
+    expect(bubble!.x - button!.x - button!.width).toBeCloseTo(4, 0);
+    expect(button!.y + button!.height / 2).toBeCloseTo(bubble!.y + bubble!.height / 2, 0);
+    await page.keyboard.press('Enter');
+    await expect(turn.getByRole('menuitem')).toHaveText(['Delete']);
+    await page.keyboard.press('Escape');
+    await expect(menu).toBeFocused();
+    await expect(turn.getByRole('menuitem')).toHaveCount(0);
+  });
+
+for (const width of [1440, 390])
+  test(`Chat Check again hit target stays clear of adjacent turns and menus at ${width}`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height: 900 });
+    await mount(page, 'chat');
+    await run(page, 'queuedChat', { replied: 0, trackMiddle: true });
+    const chat = page.getByTestId('chat-panel');
+    const turns = chat.getByTestId('comment-entry');
+    await expect(turns).toHaveCount(3);
+    const check = turns.nth(1).getByRole('button', { name: 'Check again', exact: true });
+    await expect(check).toBeEnabled();
+    const geometry = await check.evaluate((button) => {
+      const turn = button.closest('[data-testid="comment-entry"]')!;
+      const siblings = [
+        ...turn.closest('.chat-panel')!.querySelectorAll('[data-testid="comment-entry"]'),
+      ];
+      const [previous, , next] = siblings;
+      const target = button.getBoundingClientRect();
+      const hit = (control: Element, x: number, y: number) =>
+        control.contains(document.elementFromPoint(x, y));
+      const x = target.x + target.width / 2;
+      const menuHits = [previous, next].map((neighbor) => {
+        const menu = neighbor.querySelector('button[aria-label="Message actions"]')!;
+        const box = menu.getBoundingClientRect();
+        return {
+          hit: hit(menu, box.x + box.width / 2, box.y + box.height / 2),
+          disjoint: box.bottom <= target.top || box.top >= target.bottom,
+        };
+      });
+      return {
+        width: target.width,
+        height: target.height,
+        top: hit(button, x, target.top + 0.5),
+        bottom: hit(button, x, target.bottom - 0.5),
+        previousClearance: target.top - previous.getBoundingClientRect().bottom,
+        nextClearance: next.getBoundingClientRect().top - target.bottom,
+        menuHits,
+      };
+    });
+    const size = width === 390 ? 44 : 34;
+    expect(geometry.width).toBeCloseTo(size, 0);
+    expect(geometry.height).toBeCloseTo(size, 0);
+    expect(geometry.top).toBe(true);
+    expect(geometry.bottom).toBe(true);
+    expect(geometry.previousClearance).toBeGreaterThanOrEqual(0);
+    expect(geometry.nextClearance).toBeGreaterThanOrEqual(0);
+    expect(geometry.menuHits).toEqual([
+      { hit: true, disjoint: true },
+      { hit: true, disjoint: true },
+    ]);
+  });
+
 async function annotate(page: Page) {
   await page.goto('/');
   await run(page, 'mount');
@@ -211,15 +448,18 @@ for (const width of [1440, 390]) {
       // thread's, and Check again beside them, centred on the line and a 44px target on a phone.
       const chat = page.getByTestId('chat-panel');
       for (const [state, label] of [
-        ['waiting', 'Sent'],
+        ['waiting', 'Atlas is working on a reply'],
         ['held', 'Waiting for approval'],
         ['replied', ''],
         ['failed', 'Not delivered'],
         ['uncertain', 'Delivery unconfirmed'],
       ]) {
         await run(page, 'conversation', { surface: 'chat', state });
-        const status = chat.getByTestId('ask-state');
-        const check = chat.getByRole('button', { name: text.askRecheck });
+        const active = state === 'waiting' || state === 'held';
+        const status = active ? agentStatus(chat) : chat.getByTestId('ask-state');
+        const check = chat.getByRole('button', { name: text.askRecheck, exact: true });
+        await expect(agentPlaceholder(chat)).toHaveCount(active ? 1 : 0);
+        if (active) await expect(chat.getByTestId('ask-state')).toHaveCount(0);
         if (state === 'replied') {
           await expect(status).toHaveCount(0);
           await expect(check).toHaveCount(0);
@@ -231,9 +471,14 @@ for (const width of [1440, 390]) {
           await expect(chat.locator('.ask-supporting')).toHaveText(text.askUncertain);
         if (state !== 'waiting' && state !== 'held' && state !== 'uncertain') continue;
         await expect(check).toBeEnabled();
-        const s = (await status.boundingBox())!,
-          c = (await check.boundingBox())!;
-        expect(Math.abs(s.y + s.height / 2 - c.y - c.height / 2)).toBeLessThan(1);
+        const c = (await check.boundingBox())!;
+        if (active) {
+          const row = (await agentPlaceholder(chat).boundingBox())!;
+          expect(c.y + c.height).toBeLessThanOrEqual(row.y + 1);
+        } else {
+          const line = (await status.boundingBox())!;
+          expect(Math.abs(line.y + line.height / 2 - c.y - c.height / 2)).toBeLessThan(1);
+        }
         if (width === 390) {
           expect(c.width).toBeGreaterThanOrEqual(44);
           expect(c.height).toBeGreaterThanOrEqual(44);
@@ -585,23 +830,21 @@ test('editable mention chips send only their original text; annotation keeps its
   expect((await run(page, 'proof')).sends).toHaveLength(1);
 });
 
-test('a long agent label wraps below the message without clipping or hiding Check again', async ({
+test('a long agent label wraps in the Chat placeholder without clipping or hiding Check again', async ({
   page,
 }) => {
   await page.setViewportSize({ width: 390, height: 900 });
   await mount(page, 'chat');
   const name = 'LongAgentLabel'.repeat(8);
   await run(page, 'conversation', { surface: 'chat', state: 'waiting', agentName: name });
-  const user = page.locator('.conversation-turn[data-turn-role="user"]');
+  const chat = page.getByTestId('chat-panel');
   await run(page, 'conversationActivity', { kind: 'unknown' });
-  await expect(user.getByTestId('ask-state')).toHaveText(
-    `✓ sent · ${name}'s activity is not reported`,
-  );
-  // Chat's status sits under the person's bubble in the shared chat message (#7026).
-  const geometry = await user.locator('.tmt-chat-message-status').evaluate((node) => {
+  await expect(agentStatus(chat)).toHaveText(`${name}'s activity is not reported`);
+  await expect(chat.getByTestId('ask-state')).toHaveCount(0);
+  const geometry = await agentStatus(chat).evaluate((node) => {
     const style = getComputedStyle(node);
     const body = node
-      .closest('.tmt-chat-message')!
+      .closest('.conversation-messages')!
       .querySelector('.tmt-chat-bubble-body')!
       .getBoundingClientRect();
     return {
@@ -615,7 +858,7 @@ test('a long agent label wraps below the message without clipping or hiding Chec
   expect(geometry.scroll).toBeLessThanOrEqual(geometry.width + 1);
   expect(geometry.top).toBeGreaterThanOrEqual(geometry.bodyBottom);
   expect(geometry.overflow).not.toBe('ellipsis');
-  await expect(user.getByRole('button', { name: text.askRecheck })).toBeInViewport();
+  await expect(chat.getByRole('button', { name: text.askRecheck, exact: true })).toBeInViewport();
   expect((await run(page, 'proof')).sends).toEqual([]);
 });
 
@@ -907,7 +1150,8 @@ for (const width of [1440, 390]) {
       for (const surface of ['chat', 'thread'] as const) {
         await mount(page, surface, 'replied');
         const window = page.getByTestId(surface === 'chat' ? 'chat-panel' : 'comment-thread');
-        const agent = window.locator('.conversation-turn[data-turn-role="agent"]');
+        const agent = window.getByRole('article', { name: 'Agent reply', exact: true });
+        await expect(agent).toHaveCount(1);
         const editor = window.locator('[contenteditable="true"]');
         const retained = await agent.elementHandle();
         await expect(agent).not.toHaveAttribute('data-running-driver');
@@ -928,6 +1172,7 @@ for (const width of [1440, 390]) {
         for (const driver of ['claude', 'codex'] as const) {
           await run(page, 'driverObservation', { driver, held: true });
           await run(page, 'settleDriverObservation');
+          if (surface === 'chat') await expect(agentPlaceholder(window)).toHaveCount(1);
           await expect(agent).not.toHaveAttribute('data-running-driver');
           await expect(agent.locator('.agent-chip-driver')).toHaveCount(0);
           expect(await edge()).toBe(finishedEdge);
@@ -1128,7 +1373,9 @@ for (const surface of ['chat', 'thread'] as const)
       const window =
         surface === 'chat' ? page.getByTestId('chat-panel') : page.getByTestId('comment-thread');
       const status = window.getByTestId('ask-state');
-      await expect(status).toHaveText('Sent');
+      await expect(surface === 'chat' ? agentStatus(window) : status).toHaveText(
+        surface === 'chat' ? 'Atlas is working on a reply' : 'Sent',
+      );
       const before = await run(page, 'proof');
       for (const [state, expected, mark] of [
         [
@@ -1168,10 +1415,23 @@ for (const surface of ['chat', 'thread'] as const)
         ],
       ] as const) {
         await run(page, 'conversationMessageState', { state });
-        if (surface === 'chat' && state.state === 'working') {
-          // Chat says it once, as the typing bubble on the agent's side (#7026, m11 ②).
-          await expect(window.locator('.tmt-chat-typing')).toHaveCount(1);
+        if (surface === 'chat' && state.state !== 'not_sent' && state.state !== 'unconfirmed') {
+          const label =
+            state.state === 'working'
+              ? 'Atlas is working on a reply'
+              : state.reason.text[0].toUpperCase() + state.reason.text.slice(1);
+          await expect(agentStatus(window)).toHaveText(label);
+          if (state.state === 'batched')
+            await expect(agentPlaceholder(window).locator('.tmt-chat-bubble-meta')).toHaveText(
+              /^Atlas · in 2:[0-5]\d$/,
+            );
           await expect(status).toHaveCount(0);
+          await expect(
+            window.getByRole('button', { name: text.askRecheck, exact: true }),
+          ).toHaveCount(1);
+          await expect(window.getByRole('button', { name: text.sendNow, exact: true })).toHaveCount(
+            state.canSendNow ? 1 : 0,
+          );
           continue;
         }
         await expect(window.locator('.tmt-chat-typing')).toHaveCount(0);
@@ -1220,8 +1480,11 @@ for (const surface of ['chat', 'thread'] as const)
           { remainingMs: 151_000 },
         ),
       });
-      const first = await status.textContent();
-      await expect.poll(async () => status.textContent()).not.toBe(first);
+      const countdown =
+        surface === 'chat' ? agentPlaceholder(window).locator('.tmt-chat-bubble-meta') : status;
+      await expect(countdown).toContainText('· in 2:');
+      const first = await countdown.textContent();
+      await expect.poll(async () => countdown.textContent()).not.toBe(first);
       // It never goes below zero.
       await run(page, 'conversationMessageState', {
         state: core(
@@ -1232,10 +1495,11 @@ for (const surface of ['chat', 'thread'] as const)
         ),
         ageMs: 60_000,
       });
-      await expect(status).toContainText('· in 0:00');
-      // A state taken away leaves the line it was before.
+      await expect(countdown).toContainText('· in 0:00');
       await run(page, 'conversationMessageState', {});
-      await expect(status).toHaveText('Sent');
+      await expect(surface === 'chat' ? agentStatus(window) : status).toHaveText(
+        surface === 'chat' ? 'Atlas is working on a reply' : 'Sent',
+      );
       expect(await run(page, 'proof')).toEqual(before);
     });
 
@@ -1284,18 +1548,22 @@ for (const surface of ['chat', 'thread'] as const)
       [asked('not-owner'), false],
     ] as const) {
       await run(page, 'conversationMessageState', { state });
-      // Chat shows a working agent as the typing bubble alone (#7026, m11 ②).
-      if (surface === 'chat' && state.state === 'working')
-        await expect(window.locator('.tmt-chat-typing')).toHaveCount(1);
+      const inTail =
+        surface === 'chat' && state.state !== 'unconfirmed' && state.state !== 'not_sent';
+      const status = inTail ? agentStatus(window) : window.getByTestId('ask-state');
+      if (inTail && state.state === 'working')
+        await expect(status).toHaveText('Atlas is working on a reply');
       else
-        await expect(window.getByTestId('ask-state')).toContainText(
-          state.reason.text.slice(0, 1).toUpperCase() + state.reason.text.slice(1, 12),
+        await expect(status).toContainText(
+          state.reason.text[0].toUpperCase() + state.reason.text.slice(1),
         );
       await expect(sendNowButton(window)).toHaveCount(offered ? 1 : 0);
     }
     // No state at all (an older Remote): the line it always was, and no button.
     await run(page, 'conversationMessageState', {});
-    await expect(window.getByTestId('ask-state')).toHaveText('Sent');
+    await expect(
+      surface === 'chat' ? agentStatus(window) : window.getByTestId('ask-state'),
+    ).toHaveText(surface === 'chat' ? 'Atlas is working on a reply' : 'Sent');
     await expect(sendNowButton(window)).toHaveCount(0);
   });
 
@@ -1305,10 +1573,10 @@ for (const surface of ['chat', 'thread'] as const)
     await mount(page, surface, 'held');
     const window =
       surface === 'chat' ? page.getByTestId('chat-panel') : page.getByTestId('comment-thread');
-    await expect(window.getByTestId('ask-state')).toContainText(text.askApproval);
-    // Even a state that says the message may be sent now does not shorten an approval hold.
+    const held = surface === 'chat' ? agentStatus(window) : window.getByTestId('ask-state');
+    await expect(held).toHaveText(text.askApproval);
     await run(page, 'conversationMessageState', { state: asked('sendable') });
-    await expect(window.getByTestId('ask-state')).toContainText(text.askApproval);
+    await expect(held).toHaveText(text.askApproval);
     await expect(sendNowButton(window)).toHaveCount(0);
     expect(await run(page, 'proof')).toMatchObject({ actions: [] });
   });
@@ -1346,13 +1614,16 @@ for (const surface of ['chat', 'thread'] as const)
     await mount(page, surface);
     const window =
       surface === 'chat' ? page.getByTestId('chat-panel') : page.getByTestId('comment-thread');
-    const status = window.getByTestId('ask-state');
+    const status = surface === 'chat' ? agentStatus(window) : window.getByTestId('ask-state');
     const show = (sendNow: unknown) =>
       run(page, 'conversationMessageState', { state: asked('sendable'), sendNow });
     // On its way: the line says so, with the spinner, and the button is disabled.
     await show({ phase: 'sending' });
     await expect(status).toHaveText(text.sendNowSending);
-    await expect(status.locator('.agent-activity-spinner')).toHaveCount(1);
+    if (surface === 'chat') {
+      await expect(status.locator('.tmt-chat-typing-dots > span')).toHaveCount(3);
+      await expect(window.getByTestId('ask-state')).toHaveCount(0);
+    } else await expect(status.locator('.agent-activity-spinner')).toHaveCount(1);
     await expect(window.getByRole('button', { name: text.sendNow })).toBeDisabled();
     // Core refused with its own sentence: drawn as it is, whatever the code; Colab keeps no table of
     // codes. The button reads Try again and Check again stays beside it.
@@ -1437,7 +1708,7 @@ for (const surface of ['chat', 'thread'] as const)
         }, theme);
         const window =
           surface === 'chat' ? page.getByTestId('chat-panel') : page.getByTestId('comment-thread');
-        const status = window.getByTestId('ask-state');
+        const status = surface === 'chat' ? agentStatus(window) : window.getByTestId('ask-state');
         for (const [name, progress, state] of [
           ['batched', undefined, asked('sendable')],
           ['in-flight', { phase: 'sending' }, asked('sendable')],
@@ -1459,14 +1730,13 @@ for (const surface of ['chat', 'thread'] as const)
       });
 
 // A wrapped action starts flush with the status text; the gap applies only on the same line.
-for (const surface of ['chat', 'thread'] as const)
+for (const surface of ['thread'] as const)
   test(`a wrapped Send now or Try again starts flush with the status text: ${surface}`, async ({
     page,
   }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
     await mount(page, surface);
-    const window =
-      surface === 'chat' ? page.getByTestId('chat-panel') : page.getByTestId('comment-thread');
+    const window = page.getByTestId('comment-thread');
     const status = window.getByTestId('ask-state');
     let wrapped = 0;
     for (const width of [1440, 390, 320])
@@ -1504,9 +1774,11 @@ test('the ticking clocks of a state line are hidden from the live region', async
   await mount(page, 'chat');
   const window = page.getByTestId('chat-panel');
   await run(page, 'conversationMessageState', { state: asked('sendable') });
-  const status = window.getByTestId('ask-state');
-  await expect(status).toHaveAttribute('role', 'status');
-  await expect(status.locator('.agent-activity-clock')).toHaveAttribute('aria-hidden', 'true');
+  const status = agentStatus(window);
+  await expect(status).toHaveText('Batched to save usage, sends when the agent finishes this turn');
+  const countdown = agentPlaceholder(window).locator('.tmt-chat-bubble-meta');
+  await expect(countdown).toHaveText(/^Atlas · in 2:[0-5]\d$/);
+  await expect(countdown.getByRole('status')).toHaveCount(0);
   await run(page, 'conversationActivity', { kind: 'working', ageMs: 75_000 });
   await run(page, 'conversationMessageState', {
     state: core('working', 'agent_working', 'the agent has started on it'),
@@ -1573,16 +1845,28 @@ for (const surface of ['chat', 'thread'] as const)
         surface === 'chat' ? page.getByTestId('chat-panel') : page.getByTestId('comment-thread');
       await run(page, 'conversationMessageState', { state: asked('sendable') });
       // Wait for the admitted row and the Chat history's follow-to-bottom update before measuring.
-      await expect(window.getByTestId('ask-state')).toHaveCount(1);
       if (surface === 'chat') {
-        await expect
-          .poll(() =>
-            window
-              .locator('.conversation-messages')
-              .evaluate((node) => Math.abs(node.scrollHeight - node.clientHeight - node.scrollTop)),
-          )
-          .toBeLessThanOrEqual(1);
+        await expect(agentStatus(window)).toHaveText(
+          'Batched to save usage, sends when the agent finishes this turn',
+        );
+        const send = window.getByRole('button', { name: text.sendNow, exact: true });
+        const check = window.getByRole('button', { name: text.askRecheck, exact: true });
+        const [button, recheck, placeholder] = await Promise.all([
+          send.boundingBox(),
+          check.boundingBox(),
+          agentPlaceholder(window).boundingBox(),
+        ]);
+        expect(button!.y + button!.height).toBeLessThanOrEqual(placeholder!.y + 1);
+        expect(recheck!.x).toBeGreaterThanOrEqual(button!.x + button!.width);
+        if (width <= 390) {
+          expect(button!.height).toBeGreaterThanOrEqual(44);
+          expect(button!.width).toBeGreaterThanOrEqual(44);
+          expect(recheck!.height).toBeGreaterThanOrEqual(44);
+          expect(recheck!.width).toBeGreaterThanOrEqual(44);
+        }
+        return;
       }
+      await expect(window.getByTestId('ask-state')).toHaveCount(1);
       const [clockNode, sendNode, checkNode] = await Promise.all([
         window.getByTestId('ask-state').locator('.agent-activity-clock').elementHandle(),
         window.getByRole('button', { name: text.sendNow }).elementHandle(),
@@ -1635,8 +1919,6 @@ for (const surface of ['chat', 'thread'] as const)
         expect(Math.abs(send!.y + send!.height / 2 - (clock.y + clock.height / 2))).toBeLessThan(
           send!.height / 2,
         );
-      if (surface === 'chat' && width <= 390)
-        await page.screenshot({ path: test.info().outputPath('status-actions.png') });
     });
 
 // A batched line runs to several lines in a narrow Chat; the control follows its last word.
@@ -1658,6 +1940,24 @@ for (const surface of ['chat', 'thread'] as const)
           { remainingMs: 151_000 },
         ),
       });
+      if (surface === 'chat') {
+        const check = window.getByRole('button', { name: 'Check again', exact: true });
+        const placeholder = agentPlaceholder(window);
+        await expect(placeholder.locator('.tmt-chat-bubble-meta')).toHaveText(
+          /^Atlas · in 2:[0-5]\d$/,
+        );
+        await expect(check).toHaveCount(1);
+        const [action, row, bubble] = await Promise.all([
+          check.boundingBox(),
+          placeholder.boundingBox(),
+          window.locator('.tmt-chat-bubble[data-side="own"]').boundingBox(),
+        ]);
+        expect(action!.x + action!.width).toBeLessThan(bubble!.x);
+        expect(action!.y + action!.height / 2).toBeCloseTo(bubble!.y + bubble!.height / 2, 0);
+        expect(action!.y + action!.height).toBeLessThanOrEqual(row!.y + 1);
+        if (width === 390) expect(action!.height).toBeGreaterThanOrEqual(44);
+        return;
+      }
       const clockLine = window.getByTestId('ask-state').locator('.agent-activity-clock');
       await expect(clockLine).toContainText('· in 2:');
       const button = window.getByRole('button', { name: text.askRecheck });
@@ -1708,10 +2008,12 @@ for (const surface of ['chat', 'thread'] as const)
         }, theme);
         const window =
           surface === 'chat' ? page.getByTestId('chat-panel') : page.getByTestId('comment-thread');
-        const status = window.getByTestId('ask-state');
-        await expect(status).toHaveText('Sent');
+        const status = surface === 'chat' ? agentStatus(window) : window.getByTestId('ask-state');
+        await expect(status).toHaveText(
+          surface === 'chat' ? 'Atlas is working on a reply' : 'Sent',
+        );
         await expect(status.locator('.agent-activity-spinner')).toHaveCount(0);
-        expect(await turning(window)).toBe(0);
+        expect(await turning(window)).toBe(surface === 'chat' ? 3 : 0);
         const before = await run(page, 'proof');
         for (const [kind, label] of [
           ['working', /Atlas is working · 3:0[5-9]/],
@@ -1720,18 +2022,27 @@ for (const surface of ['chat', 'thread'] as const)
           ['unknown', /sent · Atlas's activity is not reported/],
         ] as const) {
           await run(page, 'conversationActivity', { kind });
-          if (surface === 'chat' && kind === 'working') {
-            // Chat's one sign of a working agent is the typing bubble on its side; the line under
-            // the person's message goes (#7026, m11 ②).
-            const typing = window.locator('.tmt-chat-bubble[data-side="agent"]').filter({
-              has: page.locator('.tmt-chat-typing'),
-            });
-            await expect(typing).toHaveCount(1);
-            await expect(typing.locator('.tmt-chat-bubble-meta')).toHaveText(
-              /^Atlas · working · 3:0[5-9]$/,
-            );
-            await expect(typing.getByRole('status')).toHaveText('Atlas is working on a reply');
-            await expect(status).toHaveCount(0);
+          if (surface === 'chat') {
+            const labels = {
+              working: 'Atlas is working on a reply',
+              queued: 'Atlas is finishing an earlier turn · 3m',
+              finished: 'Atlas finished without replying · 3m ago',
+              unknown: "Atlas's activity is not reported",
+            };
+            await expect(status).toHaveText(labels[kind]);
+            await expect(status.locator('.tmt-chat-typing-dots > span')).toHaveCount(3);
+            await expect(window.getByTestId('ask-state')).toHaveCount(0);
+            if (kind === 'working') {
+              await expect(agentPlaceholder(window).locator('.tmt-chat-bubble-meta')).toHaveText(
+                /^Atlas · working · 3:0[5-9]$/,
+              );
+              await page.emulateMedia({ reducedMotion: 'reduce' });
+              await expect(status.locator('.tmt-chat-typing-dots > span').first()).toHaveCSS(
+                'animation-name',
+                'none',
+              );
+              await page.emulateMedia({ reducedMotion: 'no-preference' });
+            }
             continue;
           }
           await expect(window.locator('.tmt-chat-typing')).toHaveCount(0);
@@ -1778,10 +2089,16 @@ for (const surface of ['chat', 'thread'] as const)
           }
         }
         await run(page, 'conversationActivity', { kind: 'working', ageMs: 120_000 });
-        await expect(status).toContainText("sent · Atlas's activity is not reported");
+        await expect(status).toContainText(
+          surface === 'chat'
+            ? "Atlas's activity is not reported"
+            : "sent · Atlas's activity is not reported",
+        );
         await expect(status.locator('.agent-activity-spinner')).toHaveCount(0);
         await run(page, 'conversationActivity', { kind: 'working', active: false });
-        await expect(status).toHaveText('Sent');
+        await expect(status).toHaveText(
+          surface === 'chat' ? 'Atlas is working on a reply' : 'Sent',
+        );
         expect(await run(page, 'proof')).toEqual(before);
         await run(page, 'conversation', { surface, state: 'replied' });
         await expect(window.getByTestId('ask-reply')).toHaveText(reply);
@@ -1836,7 +2153,8 @@ for (const surface of ['chat', 'thread'] as const)
             ),
           ).toBe(true);
         }
-        await expect(window.getByTestId('ask-state')).toContainText('finishing an earlier turn');
+        const status = surface === 'chat' ? agentStatus(window) : window.getByTestId('ask-state');
+        await expect(status).toContainText('finishing an earlier turn');
         const captures = process.env.COLAB_ACTIVITY_CAPTURE_DIR;
         if (captures) {
           mkdirSync(captures, { recursive: true });
@@ -1844,7 +2162,9 @@ for (const surface of ['chat', 'thread'] as const)
         }
         // A known working agent with an unclassifiable turn clock keeps plain Sent.
         await run(page, 'conversationActivity', { kind: 'sent', chipState: 'working' });
-        await expect(window.getByTestId('ask-state')).toHaveText('Sent');
+        await expect(status).toHaveText(
+          surface === 'chat' ? 'Agent 1 is working on a reply' : 'Sent',
+        );
         await expect(input.locator('.agent-chip-mark[data-working]')).toBeVisible();
         expect(await turning(window)).toBe(0);
         if (captures)

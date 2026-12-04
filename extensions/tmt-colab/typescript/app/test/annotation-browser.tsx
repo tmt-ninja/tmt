@@ -364,6 +364,7 @@ export function mount(
                   issuedAt: view.intent.issuedAt,
                   machine: view.intent.machine,
                   state: view.state,
+                  ...(view.intentOnly ? { intentOnly: view.intentOnly } : {}),
                   reason: view.reason,
                   canTrack: true,
                 })),

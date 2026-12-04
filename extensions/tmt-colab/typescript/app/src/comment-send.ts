@@ -23,7 +23,11 @@ export async function sendCommentAsks(
     conversation?: CommentContext['conversation'];
   },
   batch?: AnswerBatchContext,
-  settled?: (operationId: string, outcome: Awaited<ReturnType<PreviewAttempt['send']>>) => void,
+  settled?: (
+    operationId: string,
+    outcome: Awaited<ReturnType<PreviewAttempt['send']>>,
+    destination: AgentDestination,
+  ) => void,
 ): Promise<MessageSendFailure[]> {
   const failures: MessageSendFailure[] = [];
   for (const destination of destinations) {
@@ -49,7 +53,7 @@ export async function sendCommentAsks(
     }
     try {
       const result = await attempt.send();
-      settled?.(attempt.preview.view.operationId, result);
+      settled?.(attempt.preview.view.operationId, result, destination);
       if (
         result.adopted === false ||
         (result.adopted === undefined && result.state === 'uncertain')

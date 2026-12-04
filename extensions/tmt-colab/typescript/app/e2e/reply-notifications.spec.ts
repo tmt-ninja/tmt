@@ -223,7 +223,9 @@ test('an open Chat at the end suppresses the toast after closing; scrolled-away 
   // The outgoing turn exists before the reader leaves the end. Its final reply
   // must not be mistaken for a newly sent own turn that intentionally follows.
   const index = await run(page, 'arrive', { destination: 'Chat', pending: true });
-  await expect(page.getByTestId('chat-panel').getByTestId('ask-state')).toBeVisible();
+  await expect(
+    page.getByTestId('chat-panel').getByTestId('chat-agent-placeholder').getByRole('status'),
+  ).toBeVisible();
   await history.evaluate(async (node) => {
     node.scrollTop = 100;
     await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
@@ -248,7 +250,7 @@ test('Chat New messages attention clears at the history end without changing the
   const chat = page.getByTestId('chat-panel');
   const history = chat.locator('.conversation-messages');
   const index = await run(page, 'arrive', { destination: 'Chat', pending: true });
-  await expect(chat.getByTestId('ask-state')).toBeVisible();
+  await expect(chat.getByTestId('chat-agent-placeholder').getByRole('status')).toBeVisible();
   await history.evaluate(async (node) => {
     node.scrollTop = 100;
     await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));

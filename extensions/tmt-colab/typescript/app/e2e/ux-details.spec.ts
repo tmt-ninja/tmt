@@ -100,8 +100,14 @@ for (const width of [1440, 390])
       await expect(page.locator('.annotation-hint[role="status"]')).not.toContainText('Checking');
       await multi.fill('@alpha @beta Review this page.');
       await multi.press('Enter');
-      await expect(page.getByTestId('ask-state')).toHaveCount(2);
-      if (phase === 'after') await expect(page.getByTestId('ask-state').last()).toHaveText('Sent');
+      if (phase === 'before') await expect(page.getByTestId('ask-state')).toHaveCount(2);
+      else {
+        await expect(page.getByTestId('ask-state')).toHaveCount(0);
+        await expect(page.getByTestId('chat-agent-placeholder').getByRole('status')).toHaveText([
+          'Waiting for approval',
+          'beta is working on a reply',
+        ]);
+      }
       await shot('5-recipient-status');
 
       await page.goto('/');

@@ -163,8 +163,9 @@ test('page-visible device Chat threads send exact bytes once, preserve drafts, k
       'data-ledger-state',
       'accepted',
     );
-    await expect(askEntry(first, sent.operationId).getByTestId('ask-state')).toHaveText(
-      '✓ Delivered',
+    await expect(askEntry(first, sent.operationId).getByTestId('ask-state')).toHaveCount(0);
+    await expect(panel.getByTestId('chat-agent-placeholder').getByRole('status')).toHaveText(
+      'Delivered',
     );
     const requestId = agent.received()[0].requestId as string;
     fs.writeFileSync(`${agent.gate}/${requestId}.release`, '');
@@ -423,12 +424,10 @@ test('Tidy opens the To-dos tab, and only its trusted Send sends the fixed Chat 
     await until(() => creator.received().length === 1, 'one checklist Chat request');
     expect(creator.received()[0].message).toContain(prompt);
     expect(other.received()).toHaveLength(0);
-    // The plain fixture agent has no activity telemetry. Chat labels its accepted, unreplied
-    // delivery "Delivered" and keeps it in the waiting state.
-    const waiting = panel.locator(
-      '[data-testid="ask-state"][data-state="accepted"] .ask-state[data-tone="waiting"]',
-    );
-    await expect(waiting).toContainText('Delivered');
+    await expect(panel.getByTestId('ask-entry')).toHaveAttribute('data-ledger-state', 'accepted');
+    await expect(panel.getByTestId('ask-state')).toHaveCount(0);
+    const waiting = panel.getByTestId('chat-agent-placeholder').getByRole('status');
+    await expect(waiting).toHaveText('Delivered');
 
     if (captureDirectory) {
       await page.screenshot({

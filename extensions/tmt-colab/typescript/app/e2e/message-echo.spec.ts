@@ -48,7 +48,15 @@ for (const surface of ['reply', 'chat'])
         await input.pressSequentially('@alpha A stable message.');
         await run(page, 'holdAskPublication');
         await page.evaluate(() => {
-          const frames: { y: number; height: number; composerY: number; problem: boolean }[] = [];
+          const frames: {
+            y: number;
+            height: number;
+            composerY: number;
+            problem: boolean;
+            placeholders: number;
+            echo: boolean;
+            verified: number;
+          }[] = [];
           let frame = 0;
           const sample = () => {
             const turn = document.querySelector(
@@ -62,6 +70,10 @@ for (const surface of ['reply', 'chat'])
                 height: box.height,
                 composerY: composer.getBoundingClientRect().y,
                 problem: !!document.querySelector('[data-tone="problem"]'),
+                placeholders: document.querySelectorAll('[data-testid="chat-agent-placeholder"]')
+                  .length,
+                echo: turn.getAttribute('data-testid') === 'comment-echo',
+                verified: document.querySelectorAll('[data-testid="comment-entry"]').length,
               });
             }
             frame = requestAnimationFrame(sample);
@@ -88,7 +100,15 @@ for (const surface of ['reply', 'chat'])
         await run(page, 'releaseAskPublication');
         await expect(page.getByTestId('comment-entry')).toHaveCount(1);
         await expect(echo(page)).toHaveCount(0);
-        await expect(page.getByTestId('ask-state')).toHaveAttribute('data-state', 'accepted');
+        await expect(page.getByTestId('ask-entry')).toHaveAttribute(
+          'data-ledger-state',
+          'accepted',
+        );
+        if (surface === 'chat')
+          await expect(page.getByTestId('chat-agent-placeholder').getByRole('status')).toHaveText(
+            'alpha is working on a reply',
+          );
+        else await expect(page.getByTestId('ask-state')).toHaveAttribute('data-state', 'accepted');
         const after = (await page.getByTestId('comment-entry').boundingBox())!;
         const composeAfter = (await page.locator('.annotation-compose').boundingBox())!;
         await page.screenshot({
@@ -104,6 +124,9 @@ for (const surface of ['reply', 'chat'])
               height: number;
               composerY: number;
               problem: boolean;
+              placeholders: number;
+              echo: boolean;
+              verified: number;
             }[];
           };
           const frames = state.stopSendFrames!();
@@ -115,7 +138,8 @@ for (const surface of ['reply', 'chat'])
           expect(frame.problem).toBe(false);
           expect(frame.y).toBeCloseTo(before.y, 0);
           expect(frame.height).toBeCloseTo(before.height, 0);
-          expect(frame.composerY).toBeCloseTo(composeBefore.y, 0);
+          expect(frame.composerY, JSON.stringify(frame)).toBeCloseTo(composeBefore.y, 0);
+          if (surface === 'chat') expect(frame.placeholders).toBe(1);
         }
       });
 
@@ -151,9 +175,14 @@ for (const surface of ['reply', 'chat']) {
     await expect(input).not.toHaveAttribute('aria-disabled', 'true');
     await expect(input).toHaveAttribute('contenteditable', 'true');
     const mark = echo(page).locator('.comment-echo-mark');
-    await expect(mark).toHaveCSS('visibility', 'hidden');
-    await expect(mark).toHaveCSS('visibility', 'visible');
-    await expect(mark).toHaveText('');
+    if (surface === 'chat') {
+      await expect(mark).toHaveCount(0);
+      await expect(page.getByTestId('chat-agent-placeholder')).toHaveCount(0);
+    } else {
+      await expect(mark).toHaveCSS('visibility', 'hidden');
+      await expect(mark).toHaveCSS('visibility', 'visible');
+      await expect(mark).toHaveText('');
+    }
     await run(page, 'releaseWrite');
   });
 
@@ -269,7 +298,7 @@ for (const surface of ['reply', 'chat']) {
       expect(await run(page, 'proof')).toMatchObject({ writes: 0, sends: [] });
     });
 
-  test(`${surface}: a record landing just after the mark shows keeps the mark for its hold`, async ({
+  test(`${surface}: a record landing at 450 ms replaces the echo only after its visible mark hold, if shown`, async ({
     page,
   }) => {
     const input = await mount(page, surface);
@@ -278,7 +307,8 @@ for (const surface of ['reply', 'chat']) {
     const sentAt = await page.evaluate(() => performance.now());
     await input.press('Enter');
     const mark = echo(page).locator('.comment-echo-mark');
-    await expect(mark).toHaveAttribute('data-shown');
+    if (surface === 'chat') await expect(mark).toHaveCount(0);
+    else await expect(mark).toHaveAttribute('data-shown');
     await page.waitForFunction((at) => performance.now() - at >= 450, sentAt);
     await run(page, 'releaseWrite');
     await expect.poll(async () => (await run(page, 'editingProof')).captured).toHaveLength(1);
@@ -298,8 +328,11 @@ for (const surface of ['reply', 'chat']) {
     await expect(echo(page)).toHaveCount(0);
     await expect(page.getByTestId('comment-entry')).toContainText('Landing at 450 ms.');
     const gone = Number(await page.evaluate(() => document.body.dataset.echoGone));
-    // Shown at 400 ms, the mark holds 400 ms: the echo stays until at least 800 ms.
-    expect(gone - sentAt).toBeGreaterThanOrEqual(800);
+    // A shown thread mark holds 400 ms. A plain Chat echo shows no mark and gives way to the record.
+    if (surface === 'chat') {
+      expect(gone - sentAt).toBeGreaterThanOrEqual(450);
+      await expect(page.getByTestId('chat-agent-placeholder')).toHaveCount(0);
+    } else expect(gone - sentAt).toBeGreaterThanOrEqual(800);
     expect(await page.evaluate(() => document.body.dataset.echoBoth)).toBeUndefined();
   });
 

@@ -136,6 +136,14 @@ export function finishSendNow() {
   sendNowGate = undefined;
 }
 let prepareRelease: (() => void) | undefined;
+let releaseChatIntent: (() => void) | undefined;
+export function chatIntentWaiting() {
+  return !!releaseChatIntent;
+}
+export function finishChatIntent() {
+  releaseChatIntent?.();
+  releaseChatIntent = undefined;
+}
 let preparing: Promise<void> | undefined;
 let finishDirectory: (() => void) | undefined;
 let failNextStatus = false;
@@ -303,6 +311,8 @@ export async function mount(
     dismissQuestions?: boolean;
     /** Expose each real Ask own-publication for pending-send lifecycle scenarios. */
     observeSend?: boolean;
+    holdChatForApproval?: boolean;
+    holdChatIntent?: boolean;
     /** Viewer-owned records survive this private fixture's reload. */
     persistAttention?: boolean;
     /** Comment-capable binding without the independent Ask facade. */
@@ -758,7 +768,7 @@ export async function mount(
       };
       const fixture = fixtureAttempt(captured, input.destination, {
         retryOf: input.retryOf,
-        mode: askRefusals-- > 0 ? 'refused' : 'accepted',
+        mode: askRefusals-- > 0 ? 'refused' : options.holdChatForApproval ? 'held' : 'accepted',
         ...(options.observeSend
           ? {
               published: async (
@@ -776,10 +786,15 @@ export async function mount(
                   issuedAt: view.intent.issuedAt,
                   machine: view.intent.machine,
                   state: view.state,
+                  ...(view.intentOnly ? { intentOnly: view.intentOnly } : {}),
                   canTrack: true,
                 }));
                 current = { ...current, asks: records };
                 emit();
+                if (options.holdChatIntent && views.some((view) => view.intentOnly))
+                  await new Promise<void>((resolve) => {
+                    releaseChatIntent = resolve;
+                  });
               },
             }
           : {}),
@@ -1879,6 +1894,55 @@ export function conversation(options: {
     agentActivity: undefined,
     messageStates: undefined,
   };
+  emit();
+}
+
+/** Advance the first observed Chat operation as if the owner approved it or a reply arrived. */
+export function advanceChatOperation(state: 'accepted' | 'replied') {
+  const first = current.asks![0];
+  records = current.asks!.map((record) =>
+    record === first
+      ? {
+          ...record,
+          state: 'accepted',
+          ...(state === 'replied' ? { reply: 'Reply to the first message.' } : {}),
+        }
+      : record,
+  );
+  current = { ...current, asks: records };
+  emit();
+}
+
+export function queuedChat(options: {
+  replied: number;
+  twoAgents?: boolean;
+  trackMiddle?: boolean;
+}) {
+  conversation({ surface: 'chat', state: 'waiting' });
+  const thread = current.threads![0];
+  const first = current.asks![0];
+  const comments = [1, 2, 3].map((turn) => {
+    const message = thread.comments[0];
+    const messageId = id(60 + turn);
+    return {
+      ...message,
+      messageId,
+      ref: { ...message.ref, id: messageId },
+      at: String(Number(message.at) + turn),
+      body: `Queued message ${turn}.`,
+    };
+  });
+  records = comments.map((message, index) => ({
+    ...first,
+    operationId: id(70 + index),
+    messageIds: [message.messageId],
+    issuedAt: Number(message.at),
+    agent: options.twoAgents && index === 2 ? id(9) : first.agent,
+    message: message.body,
+    canTrack: options.trackMiddle === true && index === 1,
+    ...(index < options.replied ? { reply: `Reply to message ${index + 1}.` } : {}),
+  }));
+  current = { ...current, threads: [{ ...thread, comments }], asks: records };
   emit();
 }
 
