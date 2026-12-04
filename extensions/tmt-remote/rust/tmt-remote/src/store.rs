@@ -42,6 +42,9 @@ pub struct Store {
     pub(crate) connection: Connection,
     pub(crate) data_root: std::path::PathBuf,
     pub(crate) carrier_capacity: i64,
+    /// Grant reads, so a test can count what a pass reads.
+    #[cfg(test)]
+    pub(crate) grant_reads: std::sync::atomic::AtomicUsize,
 }
 /// Stable per-machine identity.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -109,6 +112,8 @@ impl Store {
         Ok(Self {
             connection,
             carrier_capacity,
+            #[cfg(test)]
+            grant_reads: Default::default(),
             data_root: layout
                 .directory
                 .parent()
@@ -471,6 +476,9 @@ impl Store {
         Ok(member_id)
     }
     pub fn grant(&self, client_id: &str) -> Result<Option<Grant>, RemoteError> {
+        #[cfg(test)]
+        self.grant_reads
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         match self.connection.query_row(
             &format!("SELECT {GRANT_COLUMNS} FROM grants WHERE client_id = ?1"),
             [client_id],
@@ -1218,6 +1226,7 @@ mod tests {
             connection,
             data_root: root.clone(),
             carrier_capacity: crate::journal::OPERATIONS,
+            grant_reads: Default::default(),
         };
         store.machine().unwrap();
         let grant = Grant {
