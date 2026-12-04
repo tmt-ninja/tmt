@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/host"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/pty"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/tmux"
@@ -471,7 +472,8 @@ type reconciledBinding struct {
 func observeListedBindings(ctx context.Context, entries []bindingEntry, selectedSocket string, probe listingProbe) (map[core.ServerEvidence]core.EndpointProbe, error) {
 	groups := make(map[core.ServerEvidence][]string)
 	for _, entry := range entries {
-		if binding := entry.binding; binding != nil && (binding.Server.Host == "tmux" || binding.Server.Host == "pty") {
+		// Native list_presence observes every recorded server, whatever host.
+		if binding := entry.binding; binding != nil && binding.Server.Host != "" {
 			groups[binding.Server] = append(groups[binding.Server], binding.PaneID)
 		}
 	}
@@ -643,9 +645,21 @@ func (b bindingCLI) listRows(ctx context.Context, inv invocation, room *core.Mee
 			members[entry.binding.Server] = *entry.binding
 		}
 	}
+	external := make(map[core.ServerEvidence]map[string]host.ExternalPane)
 	var err error
 	observations, err = observeListedBindings(ctx, entries, b.socket(""),
 		func(ctx context.Context, server core.ServerEvidence, ids []string) (core.EndpointProbe, error) {
+			if server.Host != "tmux" && server.Host != "pty" {
+				// Native ExternalDriver::probe through the approved driver.
+				probe, rows, err := host.ProbeExternalServer(ctx, b.root, process.Runner{}, server, ids)
+				if err == nil && probe.State == core.EndpointProbeLive {
+					external[server] = make(map[string]host.ExternalPane, len(rows))
+					for _, row := range rows {
+						external[server][row.ID] = row
+					}
+				}
+				return probe, err
+			}
 			if server.Host == "pty" {
 				// Native PtyDriver::probe through the member's supervisor.
 				probe, cwd, err := pty.ProbeMember(ctx, b.root, members[server])
@@ -716,6 +730,11 @@ func (b bindingCLI) listRows(ctx context.Context, inv invocation, room *core.Mee
 	rows := make([]bindingPresence, 0, len(visible))
 	for _, entry := range visible {
 		row := listedBindingPresence(entry.entry, entry.state, entry.paneDetails(panes))
+		if binding := entry.entry.binding; row.pane != nil && binding != nil {
+			if observed, ok := external[binding.Server][binding.PaneID]; ok {
+				row.pane = externalPaneDocument(binding.Server.Host, observed)
+			}
+		}
 		if b.here != nil && (row.pane == nil || row.pane.Location == nil || row.pane.Location.Session != b.here.Session ||
 			row.binding.Server.Socket != b.here.Pane.Server || row.binding.Server.PID != b.here.Server.PID) {
 			continue
@@ -1110,18 +1129,24 @@ func (b bindingCLI) listExternalTarget(ctx context.Context, approvals host.Exter
 	if failure != nil {
 		return failure
 	}
-	observed := presence.pane
-	pane := &bindingPaneDocument{ID: observed.ID, Command: observed.Command, CWD: observed.CWD,
-		Location: &bindingLocationDocument{Host: name}, AgentName: observed.AgentName}
-	if observed.Target != nil {
-		pane.Target = *observed.Target
-	}
+	pane := externalPaneDocument(name, presence.pane)
 	var identity *identityDocument
 	if presence.active.identity != nil {
 		document := identityJSON(presence.active.identity)
 		identity = &document
 	}
 	return paneTargetReport(target, identity, pane)
+}
+
+// externalPaneDocument is native pane_document for an external host's pane
+// observation: only the host as its location.
+func externalPaneDocument(name string, observed host.ExternalPane) *bindingPaneDocument {
+	pane := &bindingPaneDocument{ID: observed.ID, Command: observed.Command, CWD: observed.CWD,
+		Location: &bindingLocationDocument{Host: name}, AgentName: observed.AgentName}
+	if observed.Target != nil {
+		pane.Target = *observed.Target
+	}
+	return pane
 }
 
 func paneTargetReport(target string, identity *identityDocument, pane *bindingPaneDocument) output.Report {

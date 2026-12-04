@@ -165,12 +165,17 @@ esac
 		for _, name := range []string{"Worker", "Other"} {
 			lines = append(lines, "pinned "+name+": "+run("check", identityID, "--expect-name", name, "--lines", "7", "--capture-only", "--json"))
 		}
+		// Native list_presence probes the external server once for all its
+		// bindings (ExternalDriver::probe), for a name and for the full list.
+		lines = append(lines, "ls Worker: "+run("ls", "Worker", "--json"), "ls: "+run("ls", "--json"))
 		lines = append(lines, checkExternalDigestRows(t, ctx, root, identityID, trace, run)...)
 		results[tc.flavor] = strings.Join(lines, "\n")
 		t.Logf("%s\n%s", tc.flavor, results[tc.flavor])
 	}
 	got := results["go"]
 	for _, want := range []string{
+		`"presence":"active","pane":{"id":"fixture_1","command":"claude","target":"fx1","location":{"host":"fixture"}}`,
+		`"address":"fixture:fixture_1","driver":"fixture"`,
 		`pinned Worker: status=0 {"target":"` + identityID + `","pane":"fixture_1","lines":7,"output":"worker screen line","identity":{"name":"Worker","canonicalName":"worker"}}`,
 		`pinned Other: status=5 {"error":{"code":"IDENTITY_CHANGED","message":"The identity ` + identityID + ` is now named 'Worker', not 'Other'."}}`,
 		"digest held: [] calls=0 message=0",

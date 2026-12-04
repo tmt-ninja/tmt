@@ -286,7 +286,7 @@ func ProbeExternalBindingForRebind(ctx context.Context, root home.Root, runner p
 	if err != nil {
 		return core.EndpointProbe{}, err
 	}
-	return driver.observeScopedPanes(ctx, binding.Server, []string{binding.PaneID}, nil, true)
+	return driver.observeScopedPanes(ctx, binding.Server, []string{binding.PaneID}, nil, true, nil)
 }
 
 // ClearExternalBinding retires only the recorded marker via the host CAS.
@@ -315,10 +315,58 @@ func externalBindingDriver(ctx context.Context, root home.Root, runner ports.Pro
 }
 
 func (d *externalDriver) observePanesWithDirectory(ctx context.Context, server core.ServerEvidence, panes []string, cwd *string) (core.EndpointProbe, error) {
-	return d.observeScopedPanes(ctx, server, panes, cwd, false)
+	return d.observeScopedPanes(ctx, server, panes, cwd, false, nil)
 }
 
-func (d *externalDriver) observeScopedPanes(ctx context.Context, server core.ServerEvidence, panes []string, cwd *string, requireStarts bool) (core.EndpointProbe, error) {
+// ProbeExternalServer is native ExternalDriver::probe
+// (host/external/session.rs:611-646) for presence listing: a driver that is
+// not installed or approved is Unknown (native Unavailable), a recorded
+// server another process now holds or that is gone is Dead, a snapshot the
+// driver cannot give is Unknown, and otherwise the scoped snapshot is Live,
+// with each observed pane's display row.
+func ProbeExternalServer(ctx context.Context, root home.Root, runner ports.Process, server core.ServerEvidence, panes []string,
+) (core.EndpointProbe, []ExternalPane, error) {
+	unknown := core.EndpointProbe{}
+	if !validFocusServer(server) {
+		return unknown, nil, nil
+	}
+	driver, _, err := externalDriverFor(ctx, root, runner, server.Host)
+	if errors.Is(err, process.ErrChildCleanupUnconfirmed) {
+		return unknown, nil, err
+	}
+	if err != nil || driver == nil || !driver.supports(driverprotocol.OpSnapshot) {
+		return unknown, nil, nil
+	}
+	observed, err := (runtime.Observer{Process: runner}).Observe(ctx, int(server.PID))
+	if errors.Is(err, process.ErrChildCleanupUnconfirmed) {
+		return unknown, nil, err
+	}
+	switch observed.Match(runtime.Incarnation{PID: int(server.PID), Start: server.StartTime}) {
+	case runtime.Gone:
+		return core.EndpointProbe{State: core.EndpointProbeDead}, nil, nil
+	case runtime.Unknown:
+		return unknown, nil, nil
+	}
+	var rows []ExternalPane
+	probe, err := driver.observeScopedPanes(ctx, server, panes, nil, false, func(pane driverprotocol.Pane) {
+		row := ExternalPane{ID: pane.ID, PID: pane.PanePID, Target: pane.Target, Command: pane.Command, AgentName: pane.AgentName}
+		if pane.Cwd != nil {
+			row.CWD = *pane.Cwd
+		}
+		rows = append(rows, row)
+	})
+	if errors.Is(err, process.ErrChildCleanupUnconfirmed) {
+		return unknown, nil, err
+	}
+	if err != nil {
+		return unknown, nil, nil
+	}
+	return probe, rows, nil
+}
+
+func (d *externalDriver) observeScopedPanes(ctx context.Context, server core.ServerEvidence, panes []string, cwd *string, requireStarts bool,
+	display func(driverprotocol.Pane),
+) (core.EndpointProbe, error) {
 	// Native external/session.rs::observe uses a scoped snapshot and local
 	// process starts. The driver's own server tokens are not evidence.
 	result := core.EndpointProbe{Server: server}
@@ -353,6 +401,9 @@ func (d *externalDriver) observeScopedPanes(ctx context.Context, server core.Ser
 		}
 		if cwd != nil && len(panes) == 1 && pane.ID == panes[0] && pane.Cwd != nil {
 			*cwd = *pane.Cwd
+		}
+		if display != nil {
+			display(pane)
 		}
 		result.Panes = append(result.Panes, core.PaneObservation{
 			ID: pane.ID, PID: pane.PanePID, Incarnation: &start.Start, Marker: externalMarker(pane.Marker),
