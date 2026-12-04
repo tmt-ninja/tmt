@@ -114,12 +114,12 @@ func (s callerSelector) observe(ctx context.Context) (callerClaim, core.Endpoint
 
 // observeCaller preserves whether the one-shot endpoint probe actually ran.
 func (s callerSelector) observeCaller(ctx context.Context) (callerClaim, core.EndpointProbe, *output.Failure, bool) {
-	claim, probe, failure, probed, _ := s.observeCallerWithProbeError(ctx)
+	claim, probe, failure, probed, _ := s.observeCallerWithProbeError(ctx, false)
 	return claim, probe, failure, probed
 }
 
 // observeCallerWithProbeError keeps the probe error separate from claim and evidence failures.
-func (s callerSelector) observeCallerWithProbeError(ctx context.Context) (callerClaim, core.EndpointProbe, *output.Failure, bool, error) {
+func (s callerSelector) observeCallerWithProbeError(ctx context.Context, retry bool) (callerClaim, core.EndpointProbe, *output.Failure, bool, error) {
 	if s.lookup == nil || s.probe == nil {
 		return callerClaim{}, core.EndpointProbe{}, identityRequired(), false, nil
 	}
@@ -127,9 +127,9 @@ func (s callerSelector) observeCallerWithProbeError(ctx context.Context) (caller
 	if failure != nil {
 		return callerClaim{}, core.EndpointProbe{}, failure, false, nil
 	}
-	observed, err := s.probe(ctx, claim.pane)
-	if err != nil || observed.Server.ID == "" || observed.Server.StartTime == "" || !claim.matchesProbe(observed) {
-		return callerClaim{}, core.EndpointProbe{}, callerPaneMissing(), true, err
+	observed, failure, err := s.probeCallerPane(ctx, claim, retry)
+	if failure != nil {
+		return callerClaim{}, core.EndpointProbe{}, failure, true, err
 	}
 	return claim, observed, nil, true, nil
 }
@@ -150,40 +150,38 @@ func (s callerSelector) observeHook(ctx context.Context) (callerClaim, core.Endp
 // claimed: native observed_hook_pane gives Caller::Unobserved for a callback
 // with no pane to observe, and a failure once a claimed pane cannot be proved.
 func (s callerSelector) observeHookCaller(ctx context.Context) (callerClaim, core.EndpointProbe, *output.Failure, bool) {
-	if s.lookup == nil || s.probe == nil {
-		return callerClaim{}, core.EndpointProbe{}, identityRequired(), false
-	}
-	claim, failure := resolveCallerClaim(ctx, s.lookup, s.discover)
-	if failure != nil {
-		return callerClaim{}, core.EndpointProbe{}, failure, false
-	}
-	probe, failure := s.observeHookPane(ctx, claim)
-	if failure != nil {
-		return callerClaim{}, core.EndpointProbe{}, failure, true
-	}
-	return claim, probe, nil, true
+	claim, probe, failure, probed, _ := s.observeCallerWithProbeError(ctx, true)
+	return claim, probe, failure, probed
 }
 
 func (s callerSelector) observeHookPane(ctx context.Context, claim callerClaim) (core.EndpointProbe, *output.Failure) {
+	probe, failure, _ := s.probeCallerPane(ctx, claim, true)
+	return probe, failure
+}
+
+func (s callerSelector) probeCallerPane(ctx context.Context, claim callerClaim, retry bool) (core.EndpointProbe, *output.Failure, error) {
 	for {
 		observed, err := s.probe(ctx, claim.pane)
 		if err == nil && observed.Server.ID != "" && observed.Server.StartTime != "" && claim.matchesProbe(observed) {
-			return observed, nil
+			return observed, nil, nil
+		}
+		if !retry {
+			return core.EndpointProbe{}, callerPaneMissing(), err
 		}
 		missing := err == nil && !slices.ContainsFunc(observed.Panes, func(pane core.PaneObservation) bool {
 			return pane.ID == claim.pane.PaneID
 		})
 		deadline, bounded := ctx.Deadline()
 		if !missing && !tmux.IsCommandFailure(err) || !bounded {
-			return core.EndpointProbe{}, callerPaneMissing()
+			return core.EndpointProbe{}, callerPaneMissing(), err
 		}
 		remaining := time.Until(deadline)
 		if remaining <= 0 {
-			return core.EndpointProbe{}, callerPaneMissing()
+			return core.EndpointProbe{}, callerPaneMissing(), err
 		}
 		select {
 		case <-ctx.Done():
-			return core.EndpointProbe{}, callerPaneMissing()
+			return core.EndpointProbe{}, callerPaneMissing(), err
 		case <-time.After(min(remaining, hookSnapshotPollStep)):
 		}
 	}

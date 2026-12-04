@@ -174,55 +174,69 @@ func TestAgyDigestCallerSnapshotRefusals(t *testing.T) {
 	pane := core.PaneObservation{ID: "%9", PID: 45}
 	probeFailure := errors.New("private snapshot inspection failed")
 	for _, tc := range []struct {
-		name                                                   string
-		probeErr                                               error
-		tmuxExit, expired, malformed, captureOnly, missingPane bool
-		wantProbes, wantReads                                  int
-		refusal                                                hookDigestRefusal
+		name                                           string
+		probeErr                                       error
+		tmuxExit, malformed, captureOnly, drift        bool
+		failures, expireOnProbe, wantProbes, wantReads int
+		refusal                                        hookDigestRefusal
 	}{
-		{name: "explicit snapshot failure", probeErr: probeFailure, wantProbes: 1, refusal: "launch:caller_probe"},
-		{name: "expired snapshot failure", probeErr: probeFailure, expired: true, wantProbes: 1, refusal: "launch:deadline"},
-		{name: "tmux command failure", tmuxExit: true, wantProbes: 1},
+		{name: "explicit snapshot failure", probeErr: probeFailure, failures: 1, wantProbes: 1, refusal: "launch:caller_probe"},
+		{name: "expired snapshot failure", probeErr: probeFailure, failures: 1, expireOnProbe: 1, wantProbes: 1, refusal: "launch:deadline"},
+		{name: "tmux command failure recovers", tmuxExit: true, failures: 1, wantProbes: 2, wantReads: 1},
+		{name: "missing pane recovers", failures: 1, wantProbes: 2, wantReads: 1},
+		{name: "tmux command failure exhausts deadline", tmuxExit: true, failures: 2, expireOnProbe: 2, wantProbes: 2, refusal: "launch:deadline"},
+		{name: "missing pane exhausts deadline", failures: 2, expireOnProbe: 2, wantProbes: 2, refusal: "launch:deadline"},
 		{name: "malformed caller claim", malformed: true},
-		{name: "successful snapshot with missing pane", missingPane: true, wantProbes: 1},
-		{name: "capture-only snapshot failure", probeErr: probeFailure, captureOnly: true, wantProbes: 1},
+		{name: "drifted snapshot stays quiet", drift: true, wantProbes: 1},
+		{name: "capture-only snapshot failure", probeErr: probeFailure, failures: 1, captureOnly: true, wantProbes: 1},
+		{name: "capture-only missing pane does not retry", failures: 1, captureOnly: true, wantProbes: 1},
+		{name: "capture-only command failure does not retry", tmuxExit: true, failures: 1, captureOnly: true, wantProbes: 1},
 		{name: "successful exact snapshot reaches binding read", wantProbes: 1, wantReads: 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			store := &agyDigestSnapshotFixture{endpoint: core.EndpointKey{Host: server.Host, ServerID: server.ID, PaneID: pane.ID}}
 			deadline := time.Now().Add(time.Minute)
-			if tc.expired {
-				deadline = time.Now().Add(-time.Second)
-			}
 			ctx := &agyDigestProbeDeadline{Context: t.Context(), deadline: deadline}
 			env := map[string]string{"TMUX": server.Socket + ",42,0", "TMUX_PANE": pane.ID}
 			if tc.malformed {
 				env["TMUX_PANE"] = "bad-pane"
 			}
-			probes := 0
+			probes, claims := 0, 0
 			app := application{caller: callerSelector{
-				lookup: func(key string) (string, bool) { value, ok := env[key]; return value, ok },
-				probe: func(ctx context.Context, ref ports.PaneRef) (core.EndpointProbe, error) {
-					probes++
-					if ref.Server != server.Socket || ref.PaneID != pane.ID || probes > tc.wantProbes {
-						t.Fatalf("unexpected snapshot probe: %+v (call %d)", ref, probes)
+				lookup: func(key string) (string, bool) {
+					if key == "TMUX" {
+						claims++
 					}
-					if tc.tmuxExit {
+					value, ok := env[key]
+					return value, ok
+				},
+				probe: func(probeCtx context.Context, ref ports.PaneRef) (core.EndpointProbe, error) {
+					probes++
+					probeDeadline, bounded := probeCtx.Deadline()
+					if ref.Server != server.Socket || ref.PaneID != pane.ID || probes > tc.wantProbes ||
+						!bounded || !probeDeadline.Equal(deadline) {
+						t.Fatalf("unexpected snapshot probe: %+v (call %d, deadline %v)", ref, probes, probeDeadline)
+					}
+					if probes == tc.expireOnProbe {
+						ctx.deadline = time.Now().Add(-time.Second)
+					}
+					if probes <= tc.failures && tc.tmuxExit {
 						client := tmux.Client{Path: "/bin/false", Process: digestWorkerRun(func(context.Context, ports.ProcessSpec) (ports.Bounded, error) {
 							return ports.Bounded{ExitCode: 1}, nil
 						})}
-						_, err := client.ProbeBinding(ctx, ref)
+						_, err := client.ProbeBinding(probeCtx, ref)
 						if !tmux.IsCommandFailure(err) {
 							t.Fatalf("fixture expected a tmux command failure, got %v", err)
 						}
 						return core.EndpointProbe{}, err
 					}
-					if tc.probeErr != nil {
-						return core.EndpointProbe{}, tc.probeErr
-					}
 					snapshot := core.EndpointProbe{State: core.EndpointProbeLive, Server: server}
-					if !tc.missingPane {
-						snapshot.Panes = []core.PaneObservation{pane}
+					if probes <= tc.failures {
+						return snapshot, tc.probeErr
+					}
+					snapshot.Panes = []core.PaneObservation{pane}
+					if tc.drift {
+						snapshot.Server.PID++
 					}
 					return snapshot, nil
 				},
@@ -240,8 +254,8 @@ func TestAgyDigestCallerSnapshotRefusals(t *testing.T) {
 					t.Fatalf("worker refusal=%q, want %q", &stderr, tc.refusal)
 				}
 			}
-			if got != nil || !errors.Is(err, wantErr) || probes != tc.wantProbes || store.reads != tc.wantReads || store.writes != 0 {
-				t.Fatalf("launch=%+v error=%v probes=%d reads=%d writes=%d", got, err, probes, store.reads, store.writes)
+			if got != nil || !errors.Is(err, wantErr) || probes != tc.wantProbes || claims != 1 || store.reads != tc.wantReads || store.writes != 0 {
+				t.Fatalf("launch=%+v error=%v probes=%d claims=%d reads=%d writes=%d", got, err, probes, claims, store.reads, store.writes)
 			}
 		})
 	}

@@ -146,15 +146,13 @@ func (app application) prepareAgyDigestHandoff(ctx context.Context, root home.Ro
 func (app application) observeAgyDigestLaunch(ctx context.Context, store ports.Store, session string,
 	scope *core.HookCaptureLaunch, runtimeFence *core.ProcessIncarnation, allowContinuation bool, runner ports.Process,
 ) (*agyDigestLaunchEvidence, error) {
-	claim, probe, failure, probed, probeErr := app.caller.observeCallerWithProbeError(ctx)
+	claim, probe, failure, probed, probeErr := app.caller.observeCallerWithProbeError(ctx, allowContinuation)
 	if failure != nil {
-		if probed && ctx.Err() == context.DeadlineExceeded {
+		deadline, bounded := ctx.Deadline()
+		if probed && (ctx.Err() == context.DeadlineExceeded || allowContinuation && bounded && !time.Now().Before(deadline)) {
 			return nil, hookDigestRefusal("launch:deadline")
 		}
 		if allowContinuation && probeErr != nil && !tmux.IsCommandFailure(probeErr) {
-			if deadline, bounded := ctx.Deadline(); bounded && !time.Now().Before(deadline) {
-				return nil, hookDigestRefusal("launch:deadline")
-			}
 			return nil, hookDigestRefusal("launch:caller_probe")
 		}
 		return nil, nil

@@ -3914,11 +3914,12 @@ remove or keep (lead final gap review).
   and a definitely-unsent claimed recheck. Explicit non-command errors
   from the one-shot Agy caller snapshot now emit `launch:caller_probe`
   with deadline precedence (`provider_hook_command.rs:1303-1351`).
-  `TestAgyDigestCallerSnapshotRefusals` pins the distinction from command
-  failures, selector refusal, and no-error missing panes, with no reads
-  or process proof after refusal. Capture-only and retry behavior stay
-  unchanged. Handoff: go-1/next-wip, remaining caller, process and
-  continuation diagnostics still open. Focused checks only.
+  Agy Digest reuses the lifecycle hook's 10 ms retries for a missing
+  pane or command failure within the original deadline, with one caller
+  resolution. `TestAgyDigestCallerSnapshotRefusals` pins recovery and
+  deadline exhaustion, immediate refusal on other errors, quiet drift
+  and one-shot capture-only. Handoff: go-1/next-wip, remaining caller,
+  process and continuation diagnostics still open. Focused checks only.
 - [x] `CLI-49h`. Antigravity legacy `__focus-hook` restart notice.
   `runAgyDigest` uses the native `AgyLifecycle::encode_hook_notice` shape
   after exact launch proof on the empty path and after the active-attempt
