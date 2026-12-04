@@ -125,7 +125,10 @@ jobs:
         working-directory: rust
         run: |
           start=$(date +%s)
-          cargo build -j 4 --locked -p tmt-cli --bin tmt
+          # No debuginfo: fixtures install this binary as a release file, and
+          # native receipts bound each file at 128 MiB (artifact EXPANDED_LIMIT).
+          CARGO_PROFILE_DEV_DEBUG=0 cargo build -j 4 --locked -p tmt-cli --bin tmt
+          ls -l target/debug/tmt
           ./target/debug/tmt --version
           echo "native build: $(( $(date +%s) - start ))s" >> "$GITHUB_STEP_SUMMARY"
       - name: nativecompat pairs
