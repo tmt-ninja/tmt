@@ -29,7 +29,7 @@ func (app application) runUninstall(ctx context.Context, inv invocation, root ho
 		return fail("UNINSTALL_ERROR", err.Error(), "")
 	}
 	report := uninstallReport{plan: plan, removed: []string{}, userHome: userHome}
-	if len(plan.Entries) == 0 {
+	if plan.Empty() {
 		return publish(stdout, stderr, report, inv.json)
 	}
 	if !inv.json {
@@ -59,7 +59,7 @@ func (app application) runUninstall(ctx context.Context, inv invocation, root ho
 		return fail("UNINSTALL_ERROR", fmt.Sprintf("Uninstall stopped after removing %d item(s): %s", len(result.Removed), err),
 			"fix the cause, then run "+flavor.Binary+" uninstall again; completed steps are not repeated")
 	}
-	report.removed, report.deleted = result.Removed, result.Deleted
+	report.removed, report.deleted, report.done = result.Removed, result.Deleted, true
 	return publish(stdout, stderr, report, inv.json)
 }
 
@@ -94,7 +94,16 @@ type uninstallReport struct {
 	plan     install.NativeUninstallPlan
 	removed  []string
 	deleted  bool
+	done     bool
 	userHome string
+}
+
+// kept lists settings backups as they are on disk once removal ran.
+func (r uninstallReport) kept() []install.NativeUninstallKeep {
+	if r.done {
+		return r.plan.KeptNow()
+	}
+	return r.plan.Kept
 }
 
 func (r uninstallReport) ExitStatus() int            { return 0 }
@@ -104,7 +113,7 @@ func (r uninstallReport) JSON() any {
 		Removed []string                      `json:"removed"`
 		Kept    []install.NativeUninstallKeep `json:"kept"`
 		Data    uninstallData                 `json:"data"`
-	}{r.removed, r.plan.Kept, uninstallData{r.plan.Data, r.deleted}}
+	}{r.removed, r.kept(), uninstallData{r.plan.Data, r.deleted}}
 }
 
 type uninstallData struct {
@@ -113,7 +122,7 @@ type uninstallData struct {
 }
 
 func (r uninstallReport) Human(w io.Writer) error {
-	if len(r.plan.Entries) == 0 {
+	if r.plan.Empty() {
 		_, err := io.WriteString(w, "TMT is not installed here; nothing to remove.\n")
 		return err
 	}
@@ -129,10 +138,10 @@ func (r uninstallReport) Human(w io.Writer) error {
 }
 
 func (r uninstallReport) HumanDiagnostic(w io.Writer) error {
-	if len(r.plan.Entries) == 0 {
+	if r.plan.Empty() {
 		return nil
 	}
-	for _, entry := range r.plan.Kept {
+	for _, entry := range r.kept() {
 		if err := warn(w, "Kept "+entry.Path+": "+entry.Reason); err != nil {
 			return err
 		}

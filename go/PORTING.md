@@ -3097,23 +3097,27 @@ remove or keep (lead final gap review).
   activate) can be paired only through extracted text unless native gains
   a test-only release seam. That is Core's decision.
 - [ ] `CLI-39` Compose `uninstall` with go-4.
-  Uninstall plans and removes the prefix's commands and files, the
-  --purge data, TMT's Pi extension (a marked directory, rechecked after it
-  is set aside; anything else at its path is kept), the managed Herdr back
-  key block (every other byte kept), and (native
-  skill_installation::uninstall) the installed skill links proven TMT's by
-  install's retirement proof, keeping retired bundle names and unproven
-  recorded targets. Native pairs: the empty
-  prefix in JSON (`TestUninstallEmptyPrivatePrefixMatchesMainJSON`) and
-  installed guidance in human and JSON form
-  (`TestUninstallInstalledGuidanceMatchesNative`: without --yes, --yes,
-  its repeat, --purge --yes, with TMT's Pi extension and the Herdr back
-  key in the first world and a foreign extension in the purge world), behind a guard that refuses any HOME, XDG,
-  data, provider or prefix path outside the test's world. Open, not yet in
-  Go's plan, in order: hooks
-  remove, forget and keep with settings backups, plus the setup record
-  files (~2 h). Extension-owned skills go
-  through RemoveOwnedSkills and are not yet paired.
+  Uninstall plans and removes, in native's order, TMT's provider hooks
+  (native setup::removal: the recorded and each hook driver's settings file,
+  remove/forget/keep, a hooks-only file deleted, the Claude allowance mod,
+  the record entry and setup's lock, with settings backups listed as kept
+  and setup-record.json and its lock removed afterwards), the prefix's
+  commands and files, the --purge data, TMT's Pi extension (a marked
+  directory, rechecked after it is set aside; anything else at its path is
+  kept), the managed Herdr back key block (every other byte kept), and
+  (native skill_installation::uninstall) the installed skill links proven
+  TMT's by install's retirement proof, keeping retired bundle names and
+  unproven recorded targets. Native pairs: the empty prefix in JSON
+  (`TestUninstallEmptyPrivatePrefixMatchesMainJSON`) and installed guidance
+  in human and JSON form (`TestUninstallInstalledGuidanceMatchesNative`:
+  without --yes, --yes, its repeat, --purge --yes; the first world adds
+  Claude and Codex setup, TMT's Pi extension and the Herdr back key, the
+  purge world an edited Codex hook and a foreign extension), behind a guard
+  that refuses any HOME, XDG, data, provider, settings or prefix path
+  outside the test's world. Open: extension-owned skills go through
+  RemoveOwnedSkills and are not yet paired; a recorded hook for a driver Go
+  does not know, and an unreadable settings file, are kept by the code but
+  not paired.
 - [x] `CLI-40` Official extension receipt inventory and release checking.
   Local `extension ls` and `--prefix` reuse the verified receipt reader.
   Native `extension_install_command/setup.rs::inventory` and `list_upgrade.rs::listing`

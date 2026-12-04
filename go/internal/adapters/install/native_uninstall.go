@@ -28,6 +28,13 @@ func (p NativeUninstallPlan) Apply(ctx context.Context) (NativeUninstallResult, 
 			return result, err
 		}
 	}
+	for _, step := range p.hooks {
+		removed, err := removeHooks(p.root, step)
+		result.Removed = append(result.Removed, removed...)
+		if err != nil {
+			return result, err
+		}
+	}
 	if p.piExtension {
 		removed, err := uninstallPiExtension(p.userHome)
 		if removed != "" {
@@ -57,6 +64,9 @@ func (p NativeUninstallPlan) Apply(ctx context.Context) (NativeUninstallResult, 
 		if err := p.removeInstallation(ctx, &result); err != nil {
 			return result, err
 		}
+	}
+	if err := removeSetupRecord(p.root); err != nil {
+		return result, err
 	}
 	if p.dataInfo != nil {
 		if err := ctx.Err(); err != nil {

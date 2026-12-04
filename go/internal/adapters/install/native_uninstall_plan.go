@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
@@ -41,6 +42,7 @@ type NativeUninstallPlan struct {
 	skills       bool
 	piExtension  bool
 	herdrKeys    string
+	hooks        []hookStep
 }
 
 type nativeUninstallLauncher struct {
@@ -77,8 +79,22 @@ func PlanNativeUninstall(executable, requestedPrefix, userHome string, root home
 	}
 	plan.prefix = absolute
 	plan.root, plan.userHome = root, userHome
-	// Native lists the Pi extension, then skills, before the prefix's
-	// products, in removal order.
+	// Native lists hooks and their mods, the Pi extension, the Herdr keys,
+	// then skills, before the prefix's products, in removal order.
+	if plan.hooks, err = planHookRemoval(root, userHome); err != nil {
+		return plan, err
+	}
+	for _, step := range plan.hooks {
+		switch step.kind {
+		case hookStepRemove:
+			plan.Entries = append(plan.Entries, NativeUninstallEntry{Path: step.settings, Kind: "hooks"})
+		case hookStepKeep:
+			plan.Kept = append(plan.Kept, NativeUninstallKeep{Path: step.settings, Reason: step.reason})
+		}
+		if step.mod != nil && step.kind != hookStepKeep {
+			plan.Entries = append(plan.Entries, NativeUninstallEntry{Path: step.mod.target, Kind: "mod"})
+		}
+	}
 	piTarget, piManaged, piForeign, err := planPiExtensionUninstall(userHome)
 	if err != nil {
 		return plan, err
@@ -143,6 +159,7 @@ func PlanNativeUninstall(executable, requestedPrefix, userHome string, root home
 	if plan.installation != nil {
 		plan.Entries = append(plan.Entries, NativeUninstallEntry{Path: managed.root, Kind: "files"})
 	}
+	plan.Kept = append(plan.Kept, plan.backupKeeps()...)
 
 	info, err := os.Lstat(root.Dir)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -173,4 +190,31 @@ func PlanNativeUninstall(executable, requestedPrefix, userHome string, root home
 func pathContains(parent, child string) bool {
 	relative, err := filepath.Rel(parent, child)
 	return err == nil && relative != ".." && !strings.HasPrefix(relative, ".."+string(filepath.Separator))
+}
+
+const settingsBackupReason = "backup of your settings before TMT removed its hooks"
+
+func (p NativeUninstallPlan) backupKeeps() []NativeUninstallKeep {
+	var keeps []NativeUninstallKeep
+	for _, backup := range settingsBackups(p.hooks) {
+		keeps = append(keeps, NativeUninstallKeep{Path: backup, Reason: settingsBackupReason})
+	}
+	return keeps
+}
+
+// Empty is native Plan::is_empty: nothing to remove and no recorded hook
+// to forget.
+func (p NativeUninstallPlan) Empty() bool {
+	return len(p.Entries) == 0 && !slices.ContainsFunc(p.hooks, func(step hookStep) bool {
+		return step.kind == hookStepForget
+	})
+}
+
+// KeptNow lists what stays with settings backups as they are on disk now,
+// so a call after removal includes the ones it wrote, as native kept().
+func (p NativeUninstallPlan) KeptNow() []NativeUninstallKeep {
+	kept := slices.DeleteFunc(slices.Clone(p.Kept), func(keep NativeUninstallKeep) bool {
+		return keep.Reason == settingsBackupReason
+	})
+	return append(kept, p.backupKeeps()...)
 }

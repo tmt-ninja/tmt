@@ -155,7 +155,7 @@ func installMatrixTree(t *testing.T, world string, masks ...string) string {
 			if err != nil {
 				return err
 			}
-			text := strings.NewReplacer(append([]string{world, "<world>"}, masks...)...).Replace(string(body))
+			text := strings.NewReplacer(append(slices.Clone(masks), world, "<world>")...).Replace(string(body))
 			line += fmt.Sprintf(" %x", sha256.Sum256([]byte(text)))
 		}
 		lines = append(lines, line)

@@ -3,11 +3,14 @@ package cli
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -23,7 +26,7 @@ import (
 // not resolve under the world's own temp directory, or that equals or
 // contains the real home. uninstall --yes deletes, so this prevents damage
 // that the later mtime guard could only detect.
-func uninstallWorldGuard(t *testing.T, world, realHome string, env map[string]string, prefix string) {
+func uninstallWorldGuard(t *testing.T, world, realHome string, env map[string]string, prefix string, settings ...string) {
 	t.Helper()
 	resolve := func(path string) string {
 		// An absent path resolves through its nearest existing ancestor.
@@ -46,6 +49,9 @@ func uninstallWorldGuard(t *testing.T, world, realHome string, env map[string]st
 		return err == nil && relative != ".." && !strings.HasPrefix(relative, "../")
 	}
 	checked := map[string]string{"--prefix": prefix}
+	for _, path := range settings {
+		checked["settings "+path] = path
+	}
 	for _, name := range []string{"HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME",
 		"TMT_HOME", "TMT_GO_HOME", "CLAUDE_CONFIG_DIR", "CODEX_HOME", "GEMINI_CLI_HOME", "PI_CODING_AGENT_DIR",
 		"OPENCODE_CONFIG_DIR", "ANTIGRAVITY_APP_DATA_DIR", "HERDR_CONFIG_PATH"} {
@@ -88,7 +94,7 @@ func TestUninstallInstalledGuidanceMatchesNative(t *testing.T) {
 	type arm func(t *testing.T, world string, env map[string]string) invoker
 	tree := func(world, executable string) string {
 		// A managed Herdr block names the runtime's own executable.
-		lines := installMatrixTree(t, world, executable, "<tmt>")
+		lines := installMatrixTree(t, world, filepath.Join(world, "fake-bin", "tmt"), "<tmt>", executable, "<tmt>")
 		for _, dir := range []string{"state", "state-go"} {
 			_, err := os.Lstat(filepath.Join(world, dir, "tmt"))
 			lines += fmt.Sprintf("\n%s exists=%t", dir, err == nil)
@@ -99,7 +105,11 @@ func TestUninstallInstalledGuidanceMatchesNative(t *testing.T) {
 		t.Helper()
 		var rows []string
 		world := func(purge bool) {
-			root := t.TempDir()
+			// Claude setup refuses a linked path, and macOS links /var.
+			root, err := filepath.EvalSymlinks(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
 			env := installProviderFixture(t, root)
 			// Both runtimes delete a data directory only when it is named tmt.
 			env["TMT_HOME"] = filepath.Join(root, "state", "tmt")
@@ -114,11 +124,29 @@ func TestUninstallInstalledGuidanceMatchesNative(t *testing.T) {
 			if err := os.WriteFile(filepath.Join(env["PATH"], "herdr"), []byte(check), 0700); err != nil {
 				t.Fatal(err)
 			}
+			// Setup needs a stable launcher on PATH. It only records the
+			// path; a stub that refuses to run keeps any stray call inert
+			// (the Go arm's own executable is the test binary).
+			launcher := filepath.Join(env["PATH"], "tmt")
+			if err := os.WriteFile(launcher, []byte("#!/bin/sh\nexit 97\n"), 0700); err != nil {
+				t.Fatal(err)
+			}
+			claudeSettings := filepath.Join(env["CLAUDE_CONFIG_DIR"], "settings.json")
+			codexHooks := filepath.Join(env["CODEX_HOME"], "hooks.json")
+			if err := os.MkdirAll(env["CLAUDE_CONFIG_DIR"], 0700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(claudeSettings, []byte("{\"theme\":\"dark\"}\n"), 0600); err != nil {
+				t.Fatal(err)
+			}
 			invoke := run(t, root, env)
-			uninstallWorldGuard(t, root, realHome, env, prefix)
+			// Every settings path setup writes is checked before setup runs.
+			uninstallWorldGuard(t, root, realHome, env, prefix, claudeSettings, codexHooks,
+				filepath.Join(env["HOME"], ".codex", "hooks.json"), filepath.Join(env["HOME"], ".gemini", "config", "hooks.json"))
 			// The first world gets TMT's Pi extension, the purge world a
 			// foreign directory at its path, which uninstall must keep.
-			seeds := [][]string{{"install", "all"}, {"identity", "create", "Keeper"}}
+			seeds := [][]string{{"install", "all"}, {"identity", "create", "Keeper"},
+				{"setup", "claude", "--yes"}, {"setup", "codex", "--yes"}}
 			if !purge {
 				seeds = append(seeds, []string{"install", "pi", "--extension", "--yes"}, []string{"install", "herdr", "--yes"})
 			} else if err := os.MkdirAll(filepath.Join(env["PI_CODING_AGENT_DIR"], "extensions", "tmt"), 0700); err != nil {
@@ -129,7 +157,12 @@ func TestUninstallInstalledGuidanceMatchesNative(t *testing.T) {
 					t.Fatalf("seed %v = %d %s %s", seed, status, stdout, stderr)
 				}
 			}
-			mask := strings.NewReplacer(root, "<world>", "run "+binary+" ", "run <tmt> ", "Usage: "+binary+" ", "Usage: <tmt> ")
+			if purge {
+				// A duplicated TMT hook reads as edited, which uninstall keeps.
+				duplicateFirstSetupHook(t, codexHooks)
+			}
+			replacer := strings.NewReplacer(launcher, "<tmt>", root, "<world>", "run "+binary+" ", "run <tmt> ", "Usage: "+binary+" ", "Usage: <tmt> ")
+			mask := backupMask{replacer}
 			step := func(args ...string) {
 				args = append([]string{"uninstall", "--prefix", prefix}, args...)
 				if json {
@@ -145,6 +178,15 @@ func TestUninstallInstalledGuidanceMatchesNative(t *testing.T) {
 			}
 			step()
 			step("--yes")
+			// A file that held only TMT's hooks is deleted; one with the
+			// user's own settings stays with them.
+			if _, err := os.Lstat(codexHooks); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("codex hooks file left after uninstall: %v", err)
+			}
+			if body, err := os.ReadFile(claudeSettings); err != nil || !strings.Contains(string(body), `"theme":"dark"`) ||
+				strings.Contains(string(body), "__hook") {
+				t.Fatalf("claude settings after uninstall = %q (%v)", body, err)
+			}
 			// Removing the back key restores the user's own bytes exactly.
 			if body, err := os.ReadFile(env["HERDR_CONFIG_PATH"]); err != nil || string(body) != "[ui]\ntheme = \"dark\"\n" {
 				t.Fatalf("Herdr config after uninstall = %q (%v)", body, err)
@@ -223,4 +265,47 @@ func TestUninstallInstalledGuidanceMatchesNative(t *testing.T) {
 			}
 		}
 	}
+}
+
+// backupMask also masks the random id in settings backup names.
+type backupMask struct{ *strings.Replacer }
+
+var settingsBackupName = regexp.MustCompile(`settings\.tmt-backup-[0-9A-Za-z-]+\.json`)
+
+func (m backupMask) Replace(text string) string {
+	return settingsBackupName.ReplaceAllString(m.Replacer.Replace(text), "settings.tmt-backup-<id>.json")
+}
+
+// duplicateFirstSetupHook repeats the first entry of the first event in a
+// settings file's hooks object, the shape setup reads as an edited hook.
+func duplicateFirstSetupHook(t *testing.T, path string) {
+	t.Helper()
+	body, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var document map[string]any
+	if err := json.Unmarshal(body, &document); err != nil {
+		t.Fatal(err)
+	}
+	hooks, _ := document["hooks"].(map[string]any)
+	events := make([]string, 0, len(hooks))
+	for name := range hooks {
+		events = append(events, name)
+	}
+	slices.Sort(events)
+	for _, name := range events {
+		if entries, ok := hooks[name].([]any); ok && len(entries) != 0 {
+			hooks[name] = append(entries, entries[0])
+			edited, err := json.Marshal(document)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(path, edited, 0600); err != nil {
+				t.Fatal(err)
+			}
+			return
+		}
+	}
+	t.Fatalf("no setup hook to duplicate in %s: %s", path, body)
 }
