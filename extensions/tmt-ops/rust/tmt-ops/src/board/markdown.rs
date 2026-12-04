@@ -307,7 +307,7 @@ impl Renderer<'_> {
                     ));
                 }
                 let target = match &mention.terminal {
-                    // An ended terminal says so and is not a link.
+                    // An ended or not yet listed terminal says so and is not a link.
                     Some(_) if mention.identity.is_empty() => None,
                     Some(terminal) => Some(super::member_links::Target::Terminal(terminal.clone())),
                     None => Some(super::member_links::Target::Member(mention.identity)),

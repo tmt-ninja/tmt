@@ -15,6 +15,9 @@ pub(super) struct Resolved {
     pub terminal: Option<String>,
 }
 
+/// A terminal reference the board has not listed yet: not a link, and not called ended.
+pub(super) const TERMINAL_UNLISTED: &str = "terminal not listed yet";
+
 /// `term_` and 32 lowercase hex digits, the id Core gives an extra terminal.
 fn terminal_id(text: &str) -> Option<&str> {
     let id = text.get(..37)?;
@@ -116,8 +119,9 @@ pub(super) fn resolve(text: &str, inventory: &Inventory) -> Vec<Resolved> {
             });
             continue;
         }
-        // `tmt/terminal/<id>` names a member terminal (#7189): readable while the board lists
-        // it, `terminal ended` otherwise. The same boundaries as a `tmt/` mention apply.
+        // `tmt/terminal/<id>` names a member terminal (#7189): `member > name` while the board
+        // lists it, `terminal ended` once it saw it end, and muted until a list says which.
+        // The same boundaries as a `tmt/` mention apply.
         if let Some(rest) = text[start..].strip_prefix(super::mentions::TERMINAL_REFERENCE)
             && let Some(id) = terminal_id(rest)
             && !text[..start]
@@ -128,10 +132,20 @@ pub(super) fn resolve(text: &str, inventory: &Inventory) -> Vec<Resolved> {
         {
             end = start + super::mentions::TERMINAL_REFERENCE.len() + id.len();
             let link = inventory.terminals.get(id);
+            let name = match link {
+                Some(link) => link.label.clone(),
+                None if inventory.ended_terminals.contains(id) => "terminal ended".into(),
+                None => {
+                    if let Ok(mut unknown) = inventory.unknown_terminals.lock() {
+                        unknown.insert(id.to_owned());
+                    }
+                    TERMINAL_UNLISTED.into()
+                }
+            };
             found.push(Resolved {
                 range: start..end,
                 identity: link.map_or_else(String::new, |link| link.identity.clone()),
-                name: link.map_or_else(|| "terminal ended".into(), |link| link.label.clone()),
+                name,
                 terminal: Some(id.to_owned()),
             });
             continue;

@@ -240,8 +240,11 @@ impl App {
                 ))
             })
             .collect();
-        if links != self.references.terminals {
+        let ended: std::collections::BTreeSet<_> =
+            self.terminals.ended().map(str::to_owned).collect();
+        if links != self.references.terminals || ended != self.references.ended_terminals {
             self.references.terminals = links;
+            self.references.ended_terminals = ended;
             self.references.generation = Default::default();
         }
     }

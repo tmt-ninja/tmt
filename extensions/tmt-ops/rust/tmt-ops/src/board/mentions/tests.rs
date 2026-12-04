@@ -856,6 +856,8 @@ fn only_message_fields_offer_terminals_and_an_ended_terminal_is_not_offered() {
 #[test]
 fn a_sent_terminal_reference_reads_as_member_and_name_or_terminal_ended() {
     let mut app = app();
+    // SECOND was listed, then a re-list no longer had it: the board saw it end.
+    with_terminals(&mut app, &[BUILD, SECOND]);
     with_terminals(&mut app, &[BUILD]);
     let text = format!("see tmt/terminal/{BUILD} and tmt/terminal/{SECOND}.");
     let mapped = crate::board::markdown::render_conversation_with_members(
@@ -970,6 +972,14 @@ pub(in crate::board) fn terminal_scene(
         )]),
         0,
     );
+    // The old shell belonged to a member that has left the roster: listed once, then gone.
+    let old = format!("term_{}", "ab".repeat(16));
+    for terminals in [vec![listed(&old, None, false)], Vec::new()] {
+        app.terminals.finished(
+            Completed::Listed(vec![("former-member".into(), List::Terminals(terminals))]),
+            0,
+        );
+    }
     app.sync_terminal_links();
     if scene == "talk-terminal-mention-menu" {
         app.ask(
@@ -984,8 +994,7 @@ pub(in crate::board) fn terminal_scene(
         app.view.as_mut().unwrap().replies = vec![serde_json::json!({
             "recipientId": MEMBER, "requestId": "terminal-mention",
             "response": format!(
-                "Build output is in tmt/terminal/{BUILD}; tmt/terminal/term_{} was the old shell.",
-                "ab".repeat(16)
+                "Build output is in tmt/terminal/{BUILD}; tmt/terminal/{old} was the old shell."
             ),
         })];
         app.focus = 1;

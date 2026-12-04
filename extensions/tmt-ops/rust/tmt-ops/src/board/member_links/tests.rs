@@ -144,8 +144,24 @@ mod parser_tests {
                 label: "Ada > Build".into(),
             },
         );
+        inventory.ended_terminals.insert(gone.into());
         let text = format!("tmt/terminal/{live}。 (tmt/terminal/{gone})");
         let links = resolve(&text, &inventory);
+        // An id no list has shown is not called ended; resolving it asks the board to list.
+        let unknown = "term_00000000000000000000000000000000";
+        let pending = resolve(&format!("tmt/terminal/{unknown}"), &inventory);
+        assert_eq!(
+            (pending[0].name.as_str(), pending[0].identity.as_str()),
+            (TERMINAL_UNLISTED, "")
+        );
+        assert!(
+            inventory
+                .unknown_terminals
+                .lock()
+                .unwrap()
+                .contains(unknown)
+        );
+        assert!(!inventory.unknown_terminals.lock().unwrap().contains(gone));
         let shown: Vec<_> = links
             .iter()
             .map(|link| {
@@ -475,6 +491,24 @@ mod interaction_tests {
                 )]),
                 0,
             );
+            // `gone` belonged to a member no longer listed with it: the board saw it end.
+            for terminals in [
+                vec![Listed {
+                    id: gone.into(),
+                    socket: "/nonexistent/gone.sock".into(),
+                    busy: false,
+                    created_ms: 0,
+                    shell: None,
+                    program: None,
+                    name: None,
+                }],
+                Vec::new(),
+            ] {
+                app.terminals.finished(
+                    Completed::Listed(vec![("former".into(), List::Terminals(terminals))]),
+                    0,
+                );
+            }
             app.sync_terminal_links();
             app.view.as_mut().unwrap().replies = vec![serde_json::json!({
                 "recipientId": MEMBER, "requestId": "terminal-link",

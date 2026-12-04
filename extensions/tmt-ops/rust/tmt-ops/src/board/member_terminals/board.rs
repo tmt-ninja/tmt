@@ -67,6 +67,16 @@ impl App {
         if self.loading() {
             return None;
         }
+        // Terminals a painted message named that the board has not listed (#7189).
+        let unknown = self
+            .references
+            .unknown_terminals
+            .lock()
+            .map(|mut unknown| std::mem::take(&mut *unknown))
+            .unwrap_or_default();
+        for terminal in unknown {
+            self.terminals.ask(&terminal);
+        }
         let members = self.bound_members();
         let selected = self
             .terminals_owner()
