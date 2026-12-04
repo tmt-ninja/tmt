@@ -4969,6 +4969,13 @@ both runtimes after receiving sync was added.
         request; causal preambles for named and bound targets differ.
       - session-routing:301: TIMEOUT recovering a fresh plain runtime after
         an ended shell.
+      **Handoff (go-2 park, 12-05 08:30 JST):** land b187509e56 (run
+      47440331209). Next: the 12 removed cases above, transport-safety:122
+      and :263 first (delivery safety), each re-added once green; then the
+      hook caller with no TMUX (native Host::for_verified_caller runs PATH
+      tmux for the caller pane by ancestry, then fails open; Go starts no
+      probe); watch macOS TestCodexSessionStartContextMatchesNative (first
+      start hook empty: wait on the committed binding, never a sleep).
   Native `api_command.rs::call` fences an open session even on invalid envelopes, and `api.rs::Session::run` fences immediately after opening storage. `TestOpenAPISessionFencesObservedSchemaAdvance` pins stale precedence for malformed, unsupported-version and invalid model input. `TestAPISessionStopsOnMalformedFrameAfterSchemaAdvance` pairs Go and native through framed stdio on private databases, requiring one stale response and session closure before the pipelined frame.
   **Handoff — API v1:** Stdio, typed operations, schema fencing and lifecycle delivery are wired. Continue the operation-specific admission and response audit against native Rust.
 - [x] Port `consumption.limits` and `consumption.changes`.
