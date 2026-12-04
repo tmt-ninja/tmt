@@ -4843,6 +4843,20 @@ both runtimes after receiving sync was added.
     legacy-extension-skills 2, skill-refresh 2, driver-consent(e2e) 2,
     extension-context(e2e) 2, extension-upgrade-notice(e2e) 2,
     extension-api(e2e) 1.
+    First pass (go-3/ts-allow-install, run 47422460658): 60 of the 73
+    candidates run on Go; 13 stay out. Seven fail on native too because
+    the parity image lacks a fixture: extension-upgrade-proof's argv case
+    needs examples/recording-cli-fixture, and six uninstall cases need the
+    tmt-driver-herdr binary beside tmt. Six are Go gaps, each to port: the
+    database-rename case (Go creates an empty database beside the former
+    basename, #2292), extension-command's hidden-suggestion hint, the
+    installation case's USAGE_ERROR for unknown providers and --dir
+    conflicts (Go answers ERROR), setup's stalled probe and its descendant
+    (CLI-36's consented hook boundary), and skill-refresh's two cases
+    (managed skill refresh). extension-command's exec failure was a gap
+    too and is fixed: Go now reports native's "Could not execute
+    extension '<path>': <io error>" line. 48 expanded it.each names are
+    prepared for the next pass.
   - Digest, reply batching, talk completion and attention (CLI-20, CLI-49):
     49 cases; owner go-1; size M. Files: digest-delivery 16, reply-batching
     12, talk-completion(e2e) 10, exchange-attention(e2e) 7,
