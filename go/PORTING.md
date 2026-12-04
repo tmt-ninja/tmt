@@ -3396,8 +3396,14 @@ remove or keep (lead final gap review).
   reads, checks the native archive row, inventory, version and digest, and
   passes the same manifest bytes into that comparison. Private fixtures
   check Release and Actions, linked and oversized inputs and refusal order.
-  Handoff: go-1/cli48c-wip. Next scope compiled and local schema observation.
-  Command wiring waits for historical Actions and the remaining admission gates.
+  Slice 3c builds the compiled snapshot from the existing embedded schema
+  evidence. Only a published return observes the supplied Core root at
+  this boundary. The read-only heap VFS avoids disk SHM access even when
+  an index exists, and refuses if database, WAL or journal evidence drifts.
+  Private snapshots pin missing roots, current lineage, future indexed and
+  unindexed WAL, downgrade refusal, and compiled mismatch before local
+  observation. Handoff: go-1/cli48c-wip. Next scope historical Actions
+  provenance validation. Command wiring waits for all admission gates.
 - [x] `CLI-48d`. Native offline `__native-install` arguments and dispatch.
   The merged entry handles archive/manifest/prefix/channel/product and
   pin/unpin over the verified offline adapters. Trial refuses before opening

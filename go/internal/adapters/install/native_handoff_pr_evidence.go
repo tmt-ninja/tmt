@@ -2,6 +2,7 @@ package install
 
 import (
 	"bytes"
+	"context"
 	"encoding/json/jsontext"
 	json "encoding/json/v2"
 	"errors"
@@ -13,6 +14,8 @@ import (
 	"strings"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/release"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
+	"github.com/tmt-ninja/tmt/go/internal/home"
 )
 
 // These are the handoff evidence shapes in native_install/{receipt,pr_receipt,pr_catalog}.rs.
@@ -229,7 +232,9 @@ type nativePRLocalTransfer struct {
 	schema   nativePRApplicationSchema
 }
 
-func verifyNativePRLocalTransfer(input []byte, protocol uint32, compiled nativePRApplicationSchema) (nativePRLocalTransfer, error) {
+func verifyNativePRLocalTransfer(input []byte, protocol uint32,
+	compiled func(string) (nativePRApplicationSchema, error),
+) (nativePRLocalTransfer, error) {
 	evidence, err := decodeNativePRHandoffEvidence(input, protocol)
 	if err != nil {
 		return nativePRLocalTransfer{}, err
@@ -268,9 +273,53 @@ func verifyNativePRLocalTransfer(input []byte, protocol uint32, compiled nativeP
 	}, nil
 }
 
+// observeNativePRLocalTransfer applies the pre-activation schema fence.
+// Only the published return reads the supplied Core root in this phase.
+func observeNativePRLocalTransfer(ctx context.Context, root home.Root, input []byte, protocol uint32) (nativePRLocalTransfer, error) {
+	transfer, err := verifyNativePRLocalTransfer(input, protocol, compiledNativePRSchema)
+	if err != nil {
+		return nativePRLocalTransfer{}, err
+	}
+	if transfer.evidence.Release == nil {
+		return transfer, nil
+	}
+	local, err := storage.ReadApplicationSchema(ctx, root)
+	if err != nil {
+		return nativePRLocalTransfer{}, errUnknownNativePRSchema
+	}
+	candidate := make([]release.NativeDatabaseSchema, 0, len(transfer.schema.Databases))
+	for _, domain := range transfer.schema.Databases {
+		candidate = append(candidate, release.NativeDatabaseSchema{Domain: domain.Domain, Version: &domain.Version})
+	}
+	observed := []release.NativeDatabaseSchema{{Domain: "tmt-core-db", Version: &local}}
+	if _, err := release.AdmitNativeCLISchemas(candidate, candidate, observed, false); err != nil {
+		return nativePRLocalTransfer{}, err
+	}
+	return transfer, nil
+}
+
+func compiledNativePRSchema(sourceSHA string) (nativePRApplicationSchema, error) {
+	files, err := storage.CompiledSchemaSources()
+	if err != nil {
+		return nativePRApplicationSchema{}, err
+	}
+	schema := nativePRApplicationSchema{
+		SchemaVersion: 1, Product: "cli", SourceSHA: sourceSHA,
+		Databases:   []nativePRDatabaseSchema{{Domain: "tmt-core-db", Version: uint32(storage.SchemaVersion)}},
+		SourceFiles: make([]nativePRSourceFile, 0, len(files)),
+	}
+	for _, file := range files {
+		schema.SourceFiles = append(schema.SourceFiles, nativePRSourceFile{Path: file.Path, SHA256: file.SHA256})
+	}
+	if err := schema.validateCLI(); err != nil {
+		return nativePRApplicationSchema{}, err
+	}
+	return schema, nil
+}
+
 var errUnknownNativePRSchema = errors.New("Candidate, latest alpha and local application schemas must all be known.")
 
-func verifyNativePRManifestSchema(manifest []byte, compiled nativePRApplicationSchema, actions *nativePRActionsEvidence) (nativePRApplicationSchema, error) {
+func verifyNativePRManifestSchema(manifest []byte, compiled func(string) (nativePRApplicationSchema, error), actions *nativePRActionsEvidence) (nativePRApplicationSchema, error) {
 	const manifestLimit = 4 << 20
 	if len(manifest) > manifestLimit {
 		return nativePRApplicationSchema{}, errInvalidNativePRJSON
@@ -296,7 +345,11 @@ func verifyNativePRManifestSchema(manifest []byte, compiled nativePRApplicationS
 	if err := schema.validateCLI(); err != nil {
 		return nativePRApplicationSchema{}, err
 	}
-	if !schema.equal(compiled) {
+	expected, err := compiled(schema.SourceSHA)
+	if err != nil {
+		return nativePRApplicationSchema{}, err
+	}
+	if !schema.equal(expected) {
 		return nativePRApplicationSchema{}, errors.New("Candidate manifest schema does not match this compiled binary and source closure.")
 	}
 	if actions != nil && !schema.equal(actions.Candidate.ApplicationSchema) {

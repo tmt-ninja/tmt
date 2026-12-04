@@ -55,16 +55,7 @@ func observeWALWithoutIndex(ctx context.Context, root *os.Root, name string, wal
 	if !main.Mode().IsRegular() {
 		return errors.New("invalid inspection database file")
 	}
-	vfsName, handle, err := vfs.New(root.FS())
-	if err != nil {
-		return err
-	}
-	defer func() { err = errors.Join(err, handle.Close()) }()
-
-	parameters.Set("vfs", vfsName)
-	parameters.Add("_pragma", "locking_mode(EXCLUSIVE)")
-	dsn := url.URL{Scheme: "file", Opaque: url.PathEscape(name), RawQuery: parameters.Encode()}
-	if err := readOnlySQLiteSnapshot(ctx, dsn.String(), read); err != nil {
+	if err := readSQLiteHeapSnapshot(ctx, root, name, parameters, read); err != nil {
 		return err
 	}
 	for _, file := range []struct {
@@ -90,6 +81,67 @@ func observeWALWithoutIndex(ctx context.Context, root *os.Root, name string, wal
 		return err
 	}
 	return nil
+}
+
+// observeApplicationSQLite never opens the disk shared-memory index. The
+// heap-index VFS cannot lock or change the files, so reject a drifting lineage.
+func observeApplicationSQLite(ctx context.Context, root *os.Root, path string, waitMs uint64, read func(*sql.Tx) error) error {
+	name := filepath.Base(path)
+	type observedFile struct {
+		name string
+		info fs.FileInfo
+	}
+	var files []observedFile
+	for _, suffix := range []string{"", "-wal", "-journal"} {
+		entry := name + suffix
+		info, err := root.Lstat(entry)
+		if errors.Is(err, fs.ErrNotExist) && suffix != "" {
+			files = append(files, observedFile{name: entry})
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		if !info.Mode().IsRegular() {
+			return errors.New("invalid application schema database file")
+		}
+		files = append(files, observedFile{name: entry, info: info})
+	}
+
+	parameters := url.Values{"mode": {"ro"}, "_pragma": {fmt.Sprintf("busy_timeout(%d)", waitMs)}}
+	if files[1].info == nil && files[2].info == nil {
+		parameters.Set("immutable", "1")
+	}
+	if err := readSQLiteHeapSnapshot(ctx, root, name, parameters, read); err != nil {
+		return err
+	}
+	for _, file := range files {
+		info, err := root.Lstat(file.name)
+		if file.info == nil && errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return err
+		}
+		if file.info == nil || info == nil || !os.SameFile(file.info, info) ||
+			file.info.Size() != info.Size() || !file.info.ModTime().Equal(info.ModTime()) {
+			return errInspectionWALChanged
+		}
+	}
+	return nil
+}
+
+func readSQLiteHeapSnapshot(ctx context.Context, root *os.Root, name string, parameters url.Values, read func(*sql.Tx) error) (err error) {
+	vfsName, handle, err := vfs.New(root.FS())
+	if err != nil {
+		return err
+	}
+	defer func() { err = errors.Join(err, handle.Close()) }()
+
+	parameters.Set("vfs", vfsName)
+	parameters.Add("_pragma", "locking_mode(EXCLUSIVE)")
+	dsn := url.URL{Scheme: "file", Opaque: url.PathEscape(name), RawQuery: parameters.Encode()}
+	return readOnlySQLiteSnapshot(ctx, dsn.String(), read)
 }
 
 func readOnlySQLiteSnapshot(ctx context.Context, dsn string, read func(*sql.Tx) error) (err error) {

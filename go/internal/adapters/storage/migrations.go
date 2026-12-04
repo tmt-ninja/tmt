@@ -287,7 +287,7 @@ var errUnknownApplicationSchema = errors.New("application schema history is miss
 // for installer admission, never an authorization to open them for runtime use.
 func ReadApplicationSchema(ctx context.Context, root home.Root) (uint32, error) {
 	var version uint32
-	err := withReadOnlyDatabase(ctx, root, "application schema", 100, func(r records) error {
+	err := withReadOnlyDatabaseUsing(ctx, root, "application schema", 100, observeApplicationSQLite, func(r records) error {
 		var err error
 		version, err = observedApplicationSchema(ctx, r.tx)
 		return err

@@ -2,8 +2,11 @@ package install
 
 import (
 	"crypto/sha256"
+	"database/sql"
 	"encoding/json"
 	"fmt"
+	"maps"
+	"net/url"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -11,6 +14,9 @@ import (
 	"testing"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/release"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
+	"github.com/tmt-ninja/tmt/go/internal/home"
+	"github.com/tmt-ninja/tmt/go/test/storagetest"
 )
 
 // Use native field names independently of the Go decoder. These bytes prove
@@ -192,6 +198,10 @@ func TestParseNativePRHandoffChannel(t *testing.T) {
 	}
 }
 
+func suppliedPRSchema(schema nativePRApplicationSchema) func(string) (nativePRApplicationSchema, error) {
+	return func(string) (nativePRApplicationSchema, error) { return schema, nil }
+}
+
 func TestVerifyNativePRManifestSchema(t *testing.T) {
 	sourceSHA := strings.Repeat("1", 40)
 	firstDigest, secondDigest := strings.Repeat("a", 64), strings.Repeat("b", 64)
@@ -215,7 +225,7 @@ func TestVerifyNativePRManifestSchema(t *testing.T) {
 	}
 
 	for _, actions := range []*nativePRActionsEvidence{nil, {Candidate: nativePRCandidate{ApplicationSchema: compiled}}} {
-		got, err := verifyNativePRManifestSchema(manifest(raw), compiled, actions)
+		got, err := verifyNativePRManifestSchema(manifest(raw), suppliedPRSchema(compiled), actions)
 		if err != nil || !got.equal(compiled) {
 			t.Fatalf("matching closure = %+v, %v", got, err)
 		}
@@ -250,7 +260,7 @@ func TestVerifyNativePRManifestSchema(t *testing.T) {
 		{"changed database version", manifest(strings.Replace(raw, "101", "102", 1)), closure},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			got, err := verifyNativePRManifestSchema(test.manifest, compiled, &nativePRActionsEvidence{})
+			got, err := verifyNativePRManifestSchema(test.manifest, suppliedPRSchema(compiled), &nativePRActionsEvidence{})
 			if err == nil || err.Error() != test.want || !got.equal(nativePRApplicationSchema{}) {
 				t.Fatalf("schema = %+v, %v, want zero and %q", got, err, test.want)
 			}
@@ -259,13 +269,13 @@ func TestVerifyNativePRManifestSchema(t *testing.T) {
 
 	body := manifest(raw)
 	atLimit := append(body, []byte(strings.Repeat(" ", (4<<20)-len(body)))...)
-	if _, err := verifyNativePRManifestSchema(atLimit, compiled, nil); err != nil {
+	if _, err := verifyNativePRManifestSchema(atLimit, suppliedPRSchema(compiled), nil); err != nil {
 		t.Fatalf("manifest at size limit: %v", err)
 	}
-	if _, err := verifyNativePRManifestSchema(append(atLimit, ' '), compiled, nil); err != errInvalidNativePRJSON {
+	if _, err := verifyNativePRManifestSchema(append(atLimit, ' '), suppliedPRSchema(compiled), nil); err != errInvalidNativePRJSON {
 		t.Fatalf("oversized manifest: %v", err)
 	}
-	if _, err := verifyNativePRManifestSchema(manifest(raw), compiled, &nativePRActionsEvidence{}); err == nil || err.Error() != provenance {
+	if _, err := verifyNativePRManifestSchema(manifest(raw), suppliedPRSchema(compiled), &nativePRActionsEvidence{}); err == nil || err.Error() != provenance {
 		t.Fatalf("Actions mismatch after compiled match: %v", err)
 	}
 }
@@ -279,10 +289,9 @@ func TestVerifyNativePRLocalTransfer(t *testing.T) {
 		"tmt": []byte("private payload"), "LICENSE": []byte("license"),
 		"NATIVE-INSTALL.md": []byte("guide"), "THIRD-PARTY-NOTICES.txt": []byte("notices"),
 	})
-	compiled := nativePRApplicationSchema{
-		SchemaVersion: 1, Product: "cli", SourceSHA: strings.Repeat("a", 40),
-		Databases:   []nativePRDatabaseSchema{{Domain: "tmt-core-db", Version: 101}},
-		SourceFiles: []nativePRSourceFile{{Path: "migrations.go", SHA256: strings.Repeat("b", 64)}},
+	compiled, err := compiledNativePRSchema(strings.Repeat("a", 40))
+	if err != nil {
+		t.Fatal(err)
 	}
 	body, err := os.ReadFile(transfer.Manifest)
 	if err != nil {
@@ -308,7 +317,7 @@ func TestVerifyNativePRLocalTransfer(t *testing.T) {
 		proof := fmt.Sprintf(`{"release_id":%d,"manifest_sha256":%q}`, request.ReleaseID, request.ManifestSHA256)
 		return testNativePREvidenceWire(t, 4, request, "github-release", proof, false)
 	}
-	got, err := verifyNativePRLocalTransfer(releaseWire(transfer), 4, compiled)
+	got, err := verifyNativePRLocalTransfer(releaseWire(transfer), 4, suppliedPRSchema(compiled))
 	if err != nil || got.artifact.name != filepath.Base(transfer.Archive) ||
 		got.artifact.version != transfer.Version || got.artifact.digest != transfer.ArchiveSHA256 ||
 		string(got.artifact.files["tmt"]) != "private payload" || !got.artifact.executable["tmt"] ||
@@ -329,7 +338,7 @@ func TestVerifyNativePRLocalTransfer(t *testing.T) {
 	pr := transfer
 	pr.ReleaseID, pr.Channel = 0, "pr42"
 	wire := testNativePREvidenceWire(t, 4, pr, "github-actions", string(proof), true)
-	got, err = verifyNativePRLocalTransfer(wire, 4, compiled)
+	got, err = verifyNativePRLocalTransfer(wire, 4, suppliedPRSchema(compiled))
 	if err != nil || got.evidence.Actions == nil || got.evidence.Transfer.ReleaseID != 0 ||
 		got.evidence.Transfer.Channel != "pr42" || !got.schema.equal(compiled) {
 		t.Fatalf("Actions transfer = %+v, %v", got, err)
@@ -365,7 +374,7 @@ func TestVerifyNativePRLocalTransfer(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			request := transfer
 			test.change(&request)
-			got, err := verifyNativePRLocalTransfer(releaseWire(request), 4, nativePRApplicationSchema{})
+			got, err := verifyNativePRLocalTransfer(releaseWire(request), 4, suppliedPRSchema(nativePRApplicationSchema{}))
 			if err == nil || err.Error() != test.want || got.artifact.files != nil {
 				t.Fatalf("transfer = %+v, %v, want no payload and %q", got, err, test.want)
 			}
@@ -374,4 +383,107 @@ func TestVerifyNativePRLocalTransfer(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(transfer.Prefix, "lib")); !os.IsNotExist(err) {
 		t.Fatalf("local verification touched install namespace: %v", err)
 	}
+
+	t.Run("local schema observation", func(t *testing.T) {
+		unmatched := compiled
+		unmatched.Databases = []nativePRDatabaseSchema{{Domain: "tmt-core-db", Version: uint32(storage.SchemaVersion + 1)}}
+		manifest["tmt_application_schema"], err = json.Marshal(unmatched)
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, err := json.Marshal(manifest)
+		if err != nil {
+			t.Fatal(err)
+		}
+		request := transfer
+		request.Manifest = filepath.Join(t.TempDir(), "manifest.json")
+		request.ManifestSHA256 = fmt.Sprintf("%x", sha256.Sum256(body))
+		if err := os.WriteFile(request.Manifest, body, 0600); err != nil {
+			t.Fatal(err)
+		}
+		testNativePRLocalSchemaReadOnly(t, releaseWire(transfer), wire, releaseWire(request))
+	})
+}
+
+func testNativePRLocalSchemaReadOnly(t *testing.T, published, actions, unmatched []byte) {
+	t.Helper()
+	world := t.TempDir()
+	missingDir := filepath.Join(world, "missing")
+	missing := home.Root{Dir: missingDir, Database: filepath.Join(missingDir, home.DatabaseName)}
+	check := func(t *testing.T, root home.Root, wire []byte, refusal string) {
+		t.Helper()
+		before := snapshotNativeInspection(t, world)
+		got, err := observeNativePRLocalTransfer(t.Context(), root, wire, 4)
+		if after := snapshotNativeInspection(t, world); !maps.Equal(before, after) {
+			t.Fatalf("private namespace changed: before=%v after=%v", before, after)
+		}
+		if refusal != "" {
+			if err == nil || err.Error() != refusal || got.artifact.files != nil {
+				t.Fatalf("transfer = %+v, %v, want no payload and %q", got, err, refusal)
+			}
+			return
+		}
+		if err != nil || string(got.artifact.files["tmt"]) != "private payload" {
+			t.Fatalf("transfer = %+v, %v", got, err)
+		}
+	}
+	t.Run("missing directory", func(t *testing.T) {
+		check(t, missing, published, errUnknownNativePRSchema.Error())
+	})
+	t.Run("present empty directory", func(t *testing.T) {
+		if err := os.Mkdir(missingDir, 0700); err != nil {
+			t.Fatal(err)
+		}
+		check(t, missing, published, errUnknownNativePRSchema.Error())
+	})
+	t.Run("compiled mismatch before missing database", func(t *testing.T) {
+		check(t, missing, unmatched, "Candidate manifest schema does not match this compiled binary and source closure.")
+	})
+	t.Run("Actions ignores missing database", func(t *testing.T) {
+		check(t, missing, actions, "")
+	})
+
+	current := storagetest.Seed(t, filepath.Join(world, "current"))
+	t.Run("same without sidecars", func(t *testing.T) {
+		check(t, current, published, "")
+	})
+	dsn := url.URL{Scheme: "file", Path: current.Database, RawQuery: "mode=rw&_pragma=journal_mode(WAL)&_pragma=wal_autocheckpoint(0)"}
+	writer, err := sql.Open("sqlite", dsn.String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := writer.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	if _, err := writer.ExecContext(t.Context(), "INSERT INTO _migrations VALUES (?, 'future', 'now')", storage.SchemaVersion+1); err != nil {
+		t.Fatal(err)
+	}
+	const downgrade = "The selected application schema is older than local data; wait for a compatible release."
+	t.Run("future indexed WAL refuses downgrade and preserves SHM", func(t *testing.T) {
+		for _, suffix := range []string{"-wal", "-shm"} {
+			if _, err := os.Stat(current.Database + suffix); err != nil {
+				t.Fatal(err)
+			}
+		}
+		check(t, current, published, downgrade)
+	})
+	t.Run("future unindexed WAL refuses downgrade without creating SHM", func(t *testing.T) {
+		unindexedDir := filepath.Join(world, "unindexed")
+		if err := os.Mkdir(unindexedDir, 0700); err != nil {
+			t.Fatal(err)
+		}
+		unindexed := home.Root{Dir: unindexedDir, Database: filepath.Join(unindexedDir, home.DatabaseName)}
+		for _, suffix := range []string{"", "-wal"} {
+			body, err := os.ReadFile(current.Database + suffix)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(unindexed.Database+suffix, body, 0600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		check(t, unindexed, published, downgrade)
+	})
 }
