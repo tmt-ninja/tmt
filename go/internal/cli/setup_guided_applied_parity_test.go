@@ -1,0 +1,190 @@
+package cli
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/tmt-ninja/tmt/go/internal/adapters/release"
+	"github.com/tmt-ninja/tmt/go/internal/flavor"
+	"github.com/tmt-ninja/tmt/go/test/clitest"
+	"github.com/tmt-ninja/tmt/go/test/tmuxtest"
+)
+
+// TestGuidedSetupAppliedMatchesNative pairs Ben's first-run path, the
+// applied guided setup: 'setup --yes', its repeat and then 'setup --json',
+// in human and in JSON form, each form in a fresh private world. Claude,
+// Codex and Pi are on the world PATH, and Claude's settings already hold a
+// user setting. Guided setup selects every official extension, so all four
+// are installed first from local archives into the world's default prefix
+// (HOME/.local) and --yes acquires nothing; a loopback-only proxy fails any
+// acquisition loudly. Every row compares the status, stdout, stderr and the
+// world tree. Only the world root, the launcher and backup ids are masked.
+// The world guard runs before setup, the real-home stat guard after each arm.
+func TestGuidedSetupAppliedMatchesNative(t *testing.T) {
+	if !flavor.NativeCompatible {
+		t.Skip("shared installation targets require merged nativecompat")
+	}
+	if flavor.Trial {
+		t.Skip("trial setup is covered separately")
+	}
+	realHome, err := os.UserHomeDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	before := realGuidanceSnapshot(realHome)
+	goExecutable, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	target, ok := release.NativeTarget(runtime.GOOS, runtime.GOARCH)
+	if !ok {
+		t.Fatal("unsupported archive target")
+	}
+	type invoker func(args ...string) (int, string, string)
+	type arm func(t *testing.T, world string, env map[string]string) invoker
+	sequence := func(t *testing.T, json bool, run arm, executable string) []string {
+		t.Helper()
+		root, err := filepath.EvalSymlinks(t.TempDir())
+		if err != nil {
+			t.Fatal(err)
+		}
+		env := installProviderFixture(t, root)
+		env["TMT_HOME"] = filepath.Join(env["HOME"], "state", "tmt")
+		env["TMT_GO_HOME"] = filepath.Join(env["HOME"], "state-go", "tmt")
+		env["HTTPS_PROXY"], env["HTTP_PROXY"] = "http://127.0.0.1:1", "http://127.0.0.1:1"
+		env["HERDR_CONFIG_PATH"] = filepath.Join(root, "herdr.toml")
+		prefix := filepath.Join(env["HOME"], ".local")
+		launcher := filepath.Join(env["PATH"], "tmt")
+		for _, name := range []string{"tmt", "claude", "codex", "pi"} {
+			if err := os.WriteFile(filepath.Join(env["PATH"], name), []byte("#!/bin/sh\nexit 97\n"), 0700); err != nil {
+				t.Fatal(err)
+			}
+		}
+		claudeSettings := filepath.Join(env["CLAUDE_CONFIG_DIR"], "settings.json")
+		if err := os.MkdirAll(env["CLAUDE_CONFIG_DIR"], 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(claudeSettings, []byte("{\"theme\":\"dark\"}\n"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		invoke := run(t, root, env)
+		// Every path setup or the extension installs write is checked first.
+		uninstallWorldGuard(t, root, realHome, env, prefix, claudeSettings, filepath.Join(env["CODEX_HOME"], "hooks.json"),
+			filepath.Join(env["HOME"], ".codex", "hooks.json"), filepath.Join(env["HOME"], ".gemini", "config", "hooks.json"),
+			filepath.Join(env["PI_CODING_AGENT_DIR"], "extensions"))
+		for _, product := range uninstallExtensionProductNames {
+			name := "tmt-" + product + "-" + target + ".tar.gz"
+			manifest, archive := privateExtensionArchive(t, product, name, target, "1.2.3-alpha.4", "",
+				map[string]string{"skills/" + product + "-test/SKILL.md": "private bundled skill\n"})
+			manifestPath, archivePath := filepath.Join(root, product+"-manifest.json"), filepath.Join(root, name)
+			for path, body := range map[string][]byte{manifestPath: manifest, archivePath: archive} {
+				if err := os.WriteFile(path, body, 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			args := []string{"extension", "install", product, "--prefix", prefix, "--archive", archivePath,
+				"--manifest", manifestPath, "--skills", "--yes"}
+			if status, stdout, stderr := invoke(args...); status != 0 {
+				t.Fatalf("seed %v = %d %s %s", args, status, stdout, stderr)
+			}
+		}
+		replacer := strings.NewReplacer(launcher, "<tmt>", root, "<world>")
+		mask := backupMask{replacer}
+		var rows []string
+		step := func(args ...string) {
+			status, stdout, stderr := invoke(args...)
+			tree := installMatrixTree(t, root, launcher, "<tmt>", executable, "<tmt>")
+			rows = append(rows, fmt.Sprintf("%s -> %d stdout=%q stderr=%q\n%s", strings.Join(args, " "), status,
+				mask.Replace(stdout), mask.Replace(stderr), mask.Replace(tree)))
+		}
+		form := func(args ...string) []string {
+			if json {
+				return append(args, "--json")
+			}
+			return args
+		}
+		step(form("setup", "--yes")...)
+		// The user's own Claude setting stays beside TMT's hooks.
+		if body, err := os.ReadFile(claudeSettings); err != nil || !strings.Contains(string(body), `"theme"`) ||
+			!strings.Contains(string(body), "__hook") {
+			t.Fatalf("claude settings after setup = %q (%v)", body, err)
+		}
+		step(form("setup", "--yes")...)
+		step("setup", "--json")
+		return rows
+	}
+	goArm := func(t *testing.T, world string, env map[string]string) invoker {
+		for name, value := range env {
+			t.Setenv(name, value)
+		}
+		return func(args ...string) (int, string, string) {
+			var stdout, stderr bytes.Buffer
+			app := application{hookFlusherExecutable: filepath.Join(world, "unmanaged")}
+			status := app.run(t.Context(), args, &stdout, &stderr)
+			return status, stdout.String(), stderr.String()
+		}
+	}
+	results := map[string]map[bool][]string{"go": {}, "native": {}}
+	for _, json := range []bool{false, true} {
+		results["go"][json] = sequence(t, json, goArm, goExecutable)
+	}
+	if after := realGuidanceSnapshot(realHome); after != before {
+		t.Fatalf("the Go arm changed the real home's guidance targets:\nbefore %s\nafter  %s", before, after)
+	}
+	native := os.Getenv("TMT_GO_PARITY_NATIVE")
+	if native == "" {
+		for _, row := range results["go"][false] {
+			t.Logf("go: %s", strings.SplitN(row, "\n", 2)[0])
+		}
+		return
+	}
+	nativeArm := func(t *testing.T, world string, env map[string]string) invoker {
+		list := tmuxtest.GuardEnv()
+		for name, value := range env {
+			list = append(list, name+"="+value)
+		}
+		return func(args ...string) (int, string, string) {
+			ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+			defer cancel()
+			cmd := exec.CommandContext(ctx, native, args...)
+			cmd.Dir, cmd.Env = world, list
+			var stdout, stderr bytes.Buffer
+			cmd.Stdout, cmd.Stderr = &stdout, &stderr
+			err := clitest.Run(cmd)
+			status := 0
+			var exit *exec.ExitError
+			if errors.As(err, &exit) {
+				status = exit.ExitCode()
+			} else if err != nil {
+				t.Fatalf("native %v: %v", args, err)
+			}
+			return status, stdout.String(), stderr.String()
+		}
+	}
+	for _, json := range []bool{false, true} {
+		results["native"][json] = sequence(t, json, nativeArm, native)
+	}
+	if after := realGuidanceSnapshot(realHome); after != before {
+		t.Fatalf("the native arm changed the real home's guidance targets:\nbefore %s\nafter  %s", before, after)
+	}
+	for _, json := range []bool{false, true} {
+		for i, goRow := range results["go"][json] {
+			if nativeRow := results["native"][json][i]; goRow != nativeRow {
+				t.Errorf("json=%t row %d differs\n    go: %s\nnative: %s", json, i, goRow, nativeRow)
+			}
+		}
+	}
+}
+
+// uninstallExtensionProductNames are the official extensions guided setup
+// offers, in native's product order.
+var uninstallExtensionProductNames = []string{"ops", "remote", "colab", "digest"}

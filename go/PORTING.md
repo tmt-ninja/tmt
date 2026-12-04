@@ -3072,7 +3072,13 @@ remove or keep (lead final gap review).
 - [x] `CLI-36` Compose explicit native provider `setup` and read-only status.
   Claude, Codex and Agy publish consented hook settings and Pi records
   per-launch consent. Native `driver/descriptor.rs::GEMINI` has no hooks.
-  Guided setup remains in the managed installation handoff.
+  Guided setup is paired by its preview
+  (`TestGuidedSetupFullPreviewMatchesNative`), its read-only JSON
+  (`TestGuidedSetupCurrentJSONMatchesNative`) and its applied form
+  (`TestGuidedSetupAppliedMatchesNative`: 'setup --yes', its repeat and
+  'setup --json', in human and JSON form, with Claude, Codex and Pi on
+  PATH and the four official extensions pre-installed from local archives
+  so nothing is acquired; a loopback-only proxy fences the network).
 - [ ] `CLI-37` Compose `install` with managed skill ownership, approved provider integrations and the Herdr back key.
   Install is dispatched in full: guidance by --dir, by provider, all and
   bare, the picker hint, the Pi extension and the Herdr back key, each with
