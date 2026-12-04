@@ -150,3 +150,27 @@ func guidedSetupOutcomePayload(product string, changed bool, skillStatus string)
 		{"skills", orderedCompleteObject{{"status", skillStatus}}},
 	}
 }
+
+func TestGuidedSetupOnlyResolvesAdmittedProducts(t *testing.T) {
+	plan := guidedExtensionPlan{
+		{product: "ops", selected: true, failure: bindingFailure("EXTENSION_INSTALLATION_INVALID", "already refused", 1)},
+		{product: "remote", selected: true},
+		{product: "colab", selected: true},
+		{product: "digest"},
+	}
+	var calls, notices []string
+	report, status, err := collectGuidedSetupApplied(install.GuidedSetupHooks{}, plan, guidedSetupAgentOutcome{}, nil,
+		func(product string) guidedSetupProductOutcome {
+			calls = append(calls, product)
+			return guidedSetupProductOutcome{failure: bindingFailure("EXTENSION_INSTALL_FAILED", "cancelled", 130)}
+		},
+		func(product, status, _ string, _ guidedSetupProductOutcome) error {
+			notices = append(notices, product+":"+status)
+			return nil
+		})
+	if err != nil || status != 130 || report.Error == nil || report.ready != 0 ||
+		!reflect.DeepEqual(calls, []string{"remote"}) ||
+		!reflect.DeepEqual(notices, []string{"ops:failed", "remote:interrupted", "colab:skipped"}) {
+		t.Fatalf("calls=%v notices=%v status=%d report=%+v error=%v", calls, notices, status, report, err)
+	}
+}

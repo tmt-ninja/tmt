@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -17,8 +18,10 @@ import (
 const setupUsageNote = "Usage and recent responses: after each turn, TMT reads token counts and keeps this agent's answers on this computer (up to 1,000 per agent, 16 KiB each, for 7 days). Use --no-usage to stop collecting."
 const setupAnswersNote = "Chat answers: after each turn, TMT keeps this agent's answers on this computer (up to 1,000 per agent, 16 KiB each, for 7 days). No usage data is read or stored."
 
-// NOT PORTED (CLI-36): guided setup.
-func (app application) runSetup(root home.Root, inv invocation, stdout, stderr io.Writer) int {
+func (app application) runSetup(ctx context.Context, root home.Root, userHome string, inv invocation, stdout, stderr io.Writer) int {
+	if !inv.has("status") && len(inv.operands) == 0 {
+		return app.runGuidedSetup(ctx, root, userHome, inv, stdout, stderr)
+	}
 	if inv.has("status") || len(inv.operands) != 1 {
 		return publish(stdout, stderr, runSetupStatus(root, inv), inv.json)
 	}

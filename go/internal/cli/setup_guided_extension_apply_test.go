@@ -5,7 +5,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
-	jsonv2 "encoding/json/v2"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -27,20 +26,35 @@ func TestGuidedExtensionWriterMatchesNativeInstalledRows(t *testing.T) {
 	goFixture := prepareGuidedExtensionWriterFixture(t)
 	before := snapshotInstallFixture(t, goFixture.prefix)
 	app := application{extensionAcquire: unexpectedGuidedAcquisition(t)}
-	plan := readGuidedExtensionPlan(goFixture.root, goFixture.prefix)
-	outcomes := make(map[string]guidedSetupProductOutcome)
-	for _, product := range officialExtensions {
-		outcome := app.applyGuidedExtensionProduct(t.Context(), goFixture.root, goFixture.env["HOME"], goFixture.prefix, product.name)
-		if outcome.failure != nil {
-			t.Fatalf("%s: %v", product.name, outcome.failure)
+	runGo := func(want int, args ...string) []byte {
+		t.Helper()
+		var stdout, stderr bytes.Buffer
+		if status := app.run(t.Context(), args, &stdout, &stderr); status != want || stderr.Len() != 0 {
+			t.Fatalf("Go %v: exit=%d stdout=%q stderr=%q", args, status, &stdout, &stderr)
 		}
-		outcomes[product.name] = outcome
+		return stdout.Bytes()
 	}
-	report, status, err := guidedSetupAppliedDocument(install.GuidedSetupHooks{}, plan, guidedSetupAgentOutcome{}, outcomes, nil)
-	if err != nil || status != 0 {
-		t.Fatalf("installed results = %+v (%d, %v)", report, status, err)
+	unchanged := snapshotInstallFixture(t, goFixture.world)
+	const refusal = `{"error":{"code":"SETUP_CONSENT_REQUIRED","message":"` + guidedSetupConsentRefusal + `"}}` + "\n"
+	if got := runGo(1, "setup", "--json"); string(got) != refusal {
+		t.Fatalf("Go consent refusal = %q", got)
+	}
+	if after := snapshotInstallFixture(t, goFixture.world); !reflect.DeepEqual(unchanged, after) {
+		t.Fatal("Go consent refusal changed the private namespace")
+	}
+	applied := runGo(0, "setup", "--yes", "--json")
+	if !bytes.Contains(applied, []byte(`"applied":true`)) {
+		t.Fatalf("Go setup did not report application: %s", applied)
 	}
 	goFixture.checkSettlement(t, before)
+	unchanged = snapshotInstallFixture(t, goFixture.world)
+	current := runGo(0, "setup", "--json")
+	if !bytes.Contains(current, []byte(`"applied":false`)) {
+		t.Fatalf("Go setup did not report current: %s", current)
+	}
+	if after := snapshotInstallFixture(t, goFixture.world); !reflect.DeepEqual(unchanged, after) {
+		t.Fatal("Go replay changed the current private namespace")
+	}
 	t.Run("native", func(t *testing.T) {
 		native := os.Getenv("TMT_GO_PARITY_NATIVE")
 		if native == "" {
@@ -70,24 +84,46 @@ func TestGuidedExtensionWriterMatchesNativeInstalledRows(t *testing.T) {
 				t.Fatalf("native setup could attempt acquisition: %+v", inventory.Extensions)
 			}
 		}
+		unchanged := snapshotInstallFixture(t, fixture.world)
+		spec.Args = []string{"setup", "--json"}
+		declined, err := clitest.RunSpec(t.Context(), spec)
+		if err != nil || declined.ExitCode != 1 || declined.Truncated ||
+			string(declined.Stdout) != refusal || len(declined.Stderr) != 0 {
+			t.Fatalf("native consent refusal: exit=%d stdout=%q stderr=%q error=%v", declined.ExitCode, declined.Stdout, declined.Stderr, err)
+		}
+		if after := snapshotInstallFixture(t, fixture.world); !reflect.DeepEqual(unchanged, after) {
+			t.Fatal("native consent refusal changed the private namespace")
+		}
 		spec.Args = []string{"setup", "--yes", "--json"}
 		out, err := clitest.RunSpec(t.Context(), spec)
 		var nativeReport struct {
-			Applied    bool            `json:"applied"`
-			Extensions json.RawMessage `json:"extensions"`
+			Applied bool `json:"applied"`
 		}
 		if err != nil || out.ExitCode != 0 || out.Truncated || len(out.Stderr) != 0 ||
 			json.Unmarshal(out.Stdout, &nativeReport) != nil || !nativeReport.Applied {
 			t.Fatalf("native installed setup: exit=%d stdout=%q stderr=%q error=%v", out.ExitCode, out.Stdout, out.Stderr, err)
 		}
 		fixture.checkSettlement(t, before)
-		got, err := jsonv2.Marshal(report.Extensions)
-		if err != nil {
-			t.Fatal(err)
+		compare := func(goReport, nativeReport []byte) {
+			t.Helper()
+			actual := normalizeGuidedExtensionFixture(goReport, goFixture.world)
+			want := normalizeGuidedExtensionFixture(nativeReport, fixture.world)
+			want = strings.ReplaceAll(want, `"argv":["tmt",`, `"argv":["`+flavor.Binary+`",`)
+			if actual != want {
+				t.Fatalf("guided setup reports differ\nGo: %s\nNative: %s", actual, want)
+			}
 		}
-		if actual, want := normalizeGuidedExtensionFixture(got, goFixture.world),
-			normalizeGuidedExtensionFixture(nativeReport.Extensions, fixture.world); actual != want {
-			t.Fatalf("installed results differ\nGo: %s\nNative: %s", actual, want)
+		compare(applied, out.Stdout)
+
+		unchanged = snapshotInstallFixture(t, fixture.world)
+		spec.Args = []string{"setup", "--json"}
+		out, err = clitest.RunSpec(t.Context(), spec)
+		if err != nil || out.ExitCode != 0 || out.Truncated || len(out.Stderr) != 0 {
+			t.Fatalf("native current replay: exit=%d stdout=%q stderr=%q error=%v", out.ExitCode, out.Stdout, out.Stderr, err)
+		}
+		compare(current, out.Stdout)
+		if after := snapshotInstallFixture(t, fixture.world); !reflect.DeepEqual(unchanged, after) {
+			t.Fatal("native replay changed the current private namespace")
 		}
 	})
 }
@@ -215,8 +251,10 @@ func prepareGuidedExtensionWriterFixture(t *testing.T) guidedExtensionWriterFixt
 		}
 	}
 	must(os.Mkdir(env["CODEX_HOME"], 0700))
-	fake := []byte("#!/bin/sh\n: > unexpected-extension-exec\nexit 97\n")
-	must(os.WriteFile(filepath.Join(env["PATH"], "tmt"), fake, 0700))
+	fake := []byte("#!/bin/sh\n: > " + install.ExtensionCommandWord(filepath.Join(world, "unexpected-extension-exec")) + "\nexit 97\n")
+	for _, name := range []string{"tmt", flavor.Binary} {
+		must(os.WriteFile(filepath.Join(env["PATH"], name), fake, 0700))
+	}
 	for _, product := range officialExtensions[1:] {
 		binary := "tmt-" + product.name
 		writeExtensionPlanRelease(t, prefix, product.name, binary, "", fake)

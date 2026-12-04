@@ -138,10 +138,10 @@ func (app application) listExtensions(ctx context.Context, inv invocation, searc
 	if userHome != "" && canonicalExtensionPath(prefix) != canonicalExtensionPath(defaultPrefix) {
 		prefixArg = prefix
 	}
-	return readExtensionListing(ctx, prefix, prefixArg, searchPath, install.DetectedGuidanceAgent(searchPath), latest)
+	return readExtensionListing(ctx, prefix, prefixArg, searchPath, install.DetectedGuidanceAgent(searchPath), latest, nil)
 }
 
-func readExtensionListing(ctx context.Context, prefix, prefixArg, searchPath, agent string, latest extensionLatestVersion) extensionListReport {
+func readExtensionListing(ctx context.Context, prefix, prefixArg, searchPath, agent string, latest extensionLatestVersion, confirmed map[string]string) extensionListReport {
 	report := extensionListReport{}
 	var recovery []extensionAction
 	for _, product := range officialExtensions {
@@ -205,10 +205,12 @@ func readExtensionListing(ctx context.Context, prefix, prefixArg, searchPath, ag
 			default:
 				row.Update = "current"
 			}
-			if row.Installed {
-				selected, found := invoke.FindExecutable(command, searchPath)
-				row.onPath = found && canonicalExtensionPath(selected) == canonicalExtensionPath(path)
-			}
+		} else if version, ok := confirmed[product.name]; ok && row.Version != nil && version == *row.Version {
+			row.Update = "current"
+		}
+		if row.Installed && (latest != nil || row.Update == "current") {
+			selected, found := invoke.FindExecutable(command, searchPath)
+			row.onPath = found && canonicalExtensionPath(selected) == canonicalExtensionPath(path)
 		}
 		report.Extensions = append(report.Extensions, row)
 	}

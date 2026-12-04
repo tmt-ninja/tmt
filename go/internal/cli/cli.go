@@ -229,7 +229,7 @@ func (app application) execute(ctx context.Context, invocation invocation, stdou
 	case "uninstall":
 		return app.runUninstall(ctx, invocation, root, userHome, stdout, stderr)
 	case "setup":
-		return app.runSetup(root, invocation, stdout, stderr)
+		return app.runSetup(ctx, root, userHome, invocation, stdout, stderr)
 	case "mcp":
 		return app.runMCP(ctx, root, invocation, stdout, stderr)
 	case "workspace":
