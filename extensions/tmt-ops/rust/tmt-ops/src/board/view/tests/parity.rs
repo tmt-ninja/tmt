@@ -187,10 +187,6 @@ fn baseline() -> Value {
 #[test]
 fn markup_slices_preserve_frozen_board_and_list_bytes() {
     let actual = serde_json::to_string(&baseline()).unwrap();
-    println!(
-        "SNAPSHOT_EXPORT parity {}",
-        serde_json::to_string(&actual).unwrap()
-    );
     assert_eq!(actual, include_str!("parity.json").trim_end());
 }
 

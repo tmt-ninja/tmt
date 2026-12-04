@@ -578,11 +578,6 @@ fn snapshots() -> Value {
 
 #[test]
 fn split_squad_tab_snapshots_at_each_width() {
-    println!(
-        "SNAPSHOT_EXPORT cron {}",
-        serde_json::to_string(&(serde_json::to_string_pretty(&snapshots()).unwrap() + "\n"))
-            .unwrap()
-    );
     assert_eq!(
         snapshots(),
         serde_json::from_str::<Value>(include_str!("cron_snapshots.json")).unwrap()
