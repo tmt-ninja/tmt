@@ -4073,20 +4073,21 @@ remove or keep (lead final gap review).
   and definitely-unsent settlement after a refused recheck. An awaiting
   Claude binding reports `launch:binding` for a different proved live
   runtime before any launcher probe (`binding/session.rs:582-589`,
-  `provider_hook_command.rs:2205-2214,1250-1260`). Matching runtime stays
-  quiet; fake cases pin PID reuse, process/deadline precedence and
-  definitely-unsent claimed recheck. Handoff:
+  `provider_hook_command.rs:2205-2214,1250-1260`). Fake cases pin PID
+  reuse, process/deadline precedence and definitely-unsent claimed
+  recheck. Matching runtime proceeds to the continuation proof below.
+  Handoff:
   go-1/next-wip, remaining caller, process and continuation diagnostics
   still open. Focused checks only.
-  - [ ] Claude awaiting-session continuation writer and fresh recheck.
-    Port the exact same-runtime, owned-session transition and refusal
-    mapping from `provider_hook_command.rs::continue_awaiting_session`.
-    Dormant `BindingRepo.ContinueClaudeSession` uses the existing
-    `ReadResume` fence for current and retained preferences and shares
-    the transactional state and remember mutation with Agy. Private
-    fixtures pin key transitions, drift and rollback. Next: compose
-    live owner proof, bounded write/close and the fresh claim proof,
-    then pair the Claude callback and durable rows with native.
+  - [x] Claude tmux awaiting-session continuation writer and fresh recheck.
+    Full Digest verifies the same runtime and exact owner, opens and
+    closes the bounded writer, then checks the freshly committed binding,
+    remembered session, endpoint and owner before claim
+    (`provider_hook_command.rs:2197-2260,1250-1285`). The storage writer
+    shares the native state and remember mutation with Agy. Fakes pin
+    phase order, rollback, refusal and the fresh fence. The guarded
+    native pair covers same/new sessions and reused-runtime refusal.
+    PTY and unscoped capture paths retain their existing behavior.
 - [x] `CLI-49h`. Antigravity legacy `__focus-hook` restart notice.
   `runAgyDigest` uses the native `AgyLifecycle::encode_hook_notice` shape
   after exact launch proof on the empty path and after the active-attempt

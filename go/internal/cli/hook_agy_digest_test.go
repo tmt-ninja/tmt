@@ -1276,7 +1276,7 @@ func TestAgyDigestContinuationFailureTokens(t *testing.T) {
 		{"read", &storage.BusyError{}, "launch:continuation:read:busy"},
 		{"write", errHookCommitBudget, "launch:deadline"},
 	} {
-		if got := agyDigestContinuationFailure(t.Context(), tc.stage, tc.err); got != tc.want ||
+		if got := digestContinuationFailure(t.Context(), tc.stage, tc.err); got != tc.want ||
 			digestRefusalFromWorker([]byte(got)) != tc.want {
 			t.Fatalf("continuation %s refusal = %q, want %q", tc.stage, got, tc.want)
 		}

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -14,6 +15,7 @@ import (
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/digest"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/drivers/claude"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/tmux"
 	"github.com/tmt-ninja/tmt/go/internal/core"
@@ -262,6 +264,7 @@ type claudeRememberedFixture struct {
 	reads, rememberedReads int
 	remembered             *core.ResumeSnapshot
 	rememberedErr          error
+	continued              int
 }
 
 func (f *claudeRememberedFixture) Read(_ context.Context, fn func(ports.StoreTx) error) error {
@@ -269,6 +272,25 @@ func (f *claudeRememberedFixture) Read(_ context.Context, fn func(ports.StoreTx)
 	f.inRead = true
 	defer func() { f.inRead = false }()
 	return fn(f)
+}
+
+func (f *claudeRememberedFixture) Write(_ context.Context, fn func(ports.StoreTx) error) error {
+	return fn(f)
+}
+
+func (f *claudeRememberedFixture) ContinueClaudeSession(event ports.ClaudeSessionContinuation) (bool, error) {
+	f.t.Helper()
+	if f.inRead || f.reads != 1 || f.rememberedReads != 1 || !reflect.DeepEqual(event.Expected, f.row) ||
+		f.remembered.Fence != event.PreferencesFence || f.continued != 0 ||
+		*f.row.Session.LaunchOwner != event.Owner || *f.row.Session.Runtime != event.Runtime {
+		f.t.Fatalf("unexpected continuation %+v after %d/%d reads and %d writes",
+			event, f.reads, f.rememberedReads, f.continued)
+	}
+	f.continued++
+	f.row.Session.RuntimeState, f.row.Session.ProviderSessionID = "running", &event.Session
+	f.remembered.PriorBinding = &f.row
+	f.remembered.Selected = &core.ResumeSession{Driver: core.DriverClaude, Mode: "default", ProviderSession: event.Session}
+	return true, nil
 }
 
 func (f *claudeRememberedFixture) Bindings() ports.BindingRepo { return f }
@@ -280,6 +302,159 @@ func (f *claudeRememberedFixture) ReadResume(id core.IdentityID) (*core.ResumeSn
 	}
 	f.rememberedReads++
 	return f.remembered, f.rememberedErr
+}
+
+type claudeContinuationFixture struct {
+	ports.Store
+	ports.StoreTx
+	ports.BindingRepo
+
+	t        *testing.T
+	steps    *[]string
+	event    ports.ClaudeSessionContinuation
+	fresh    *core.ResumeSnapshot
+	changed  bool
+	writeErr error
+	readErr  error
+}
+
+func (f *claudeContinuationFixture) Bindings() ports.BindingRepo { return f }
+
+func (f *claudeContinuationFixture) Write(_ context.Context, fn func(ports.StoreTx) error) error {
+	*f.steps = append(*f.steps, "write")
+	return fn(f)
+}
+
+func (f *claudeContinuationFixture) Read(_ context.Context, fn func(ports.StoreTx) error) error {
+	*f.steps = append(*f.steps, "read")
+	return fn(f)
+}
+
+func (f *claudeContinuationFixture) ContinueClaudeSession(event ports.ClaudeSessionContinuation) (bool, error) {
+	if !reflect.DeepEqual(event.Expected, f.event.Expected) ||
+		event.Owner != f.event.Owner || event.Runtime != f.event.Runtime ||
+		event.Session != f.event.Session || event.PreferencesFence != f.event.PreferencesFence || event.ObservedAtMs == 0 {
+		f.t.Fatalf("continuation event = %+v, want %+v with observed time", event, f.event)
+	}
+	return f.changed, f.writeErr
+}
+
+func (f *claudeContinuationFixture) ReadResume(id core.IdentityID) (*core.ResumeSnapshot, error) {
+	if id != f.event.Expected.IdentityID {
+		f.t.Fatalf("continuation read identity = %q", id)
+	}
+	return f.fresh, f.readErr
+}
+
+func TestClaudeDigestContinuationOrdersEffectsAndFreshProof(t *testing.T) {
+	const panePID, mainPID, ownerPID = 90000001, 90000002, 90000003
+	const session = "new-session"
+	_, identity, _ := requestIdentitiesFixture()
+	server := core.ServerEvidence{Host: "tmux", ID: "fixture", Socket: "/tmp/private-test", PID: 42, StartTime: "1700000000"}
+	main := core.ProcessIncarnation{PID: mainPID, StartIdentity: hookStart}
+	owner := core.ProcessIncarnation{PID: ownerPID, StartIdentity: hookStart}
+	awaiting := core.Binding{ID: "00000000-0000-4000-8000-000000000003", IdentityID: identity.ID,
+		Server: server, PaneID: "%9", PanePID: panePID, PaneIncarnation: new(hookStart),
+		Session: core.BindingSessionState{RuntimeState: "unknown", LastTransition: new("cleared"),
+			ProviderSessionID: new("old-session"), Runtime: &main, LaunchOwner: &owner}}
+	marker := awaiting.Marker(*identity)
+	probe := core.EndpointProbe{State: core.EndpointProbeLive, Server: server, Panes: []core.PaneObservation{
+		{ID: awaiting.PaneID, PID: panePID, Incarnation: new(hookStart), Marker: &marker},
+	}}
+	claim := callerClaim{pane: ports.PaneRef{Server: server.Socket, PaneID: awaiting.PaneID}, serverPID: server.PID}
+	capture := claude.StartupCapture{Identity: *identity, Binding: awaiting, Probe: probe, Owner: owner}
+	fence := core.ResumeFence{Version: 2, Digest: [32]byte{1}}
+	event := ports.ClaudeSessionContinuation{Expected: awaiting, PreferencesFence: fence, Owner: owner, Runtime: main, Session: session}
+	spyError := errors.New("fixture error")
+	busy := &storage.BusyError{}
+	for _, tc := range []struct {
+		name, stages, want                                       string
+		openErr, writeErr, closeErr, readErr                     error
+		declined, ownerErr, ownerGone, expireOwner, finalExpired bool
+		drift                                                    func(*core.ResumeSnapshot)
+	}{
+		{name: "success", stages: "caller owner open write close read owner"},
+		{name: "initial owner error", stages: "caller owner", ownerErr: true, want: "launch:continuation:owner_probe"},
+		{name: "initial owner error after deadline", stages: "caller owner", ownerErr: true, expireOwner: true, want: "launch:deadline"},
+		{name: "initial owner gone", stages: "caller owner", ownerGone: true, want: "launch:binding"},
+		{name: "open busy", stages: "caller owner open", openErr: busy, want: "launch:continuation:open:busy"},
+		{name: "open error", stages: "caller owner open", openErr: spyError, want: "launch:continuation:open:error"},
+		{name: "write wins over close", stages: "caller owner open write close", writeErr: busy, closeErr: spyError, want: "launch:continuation:write:busy"},
+		{name: "declined write ignores close", stages: "caller owner open write close", declined: true, closeErr: spyError, want: "launch:binding"},
+		{name: "committed close busy", stages: "caller owner open write close", closeErr: busy, want: "launch:continuation:close:busy"},
+		{name: "fresh read error", stages: "caller owner open write close read", readErr: spyError, want: "launch:continuation:read:error"},
+		{name: "fresh binding drift", stages: "caller owner open write close read", want: "launch:binding",
+			drift: func(s *core.ResumeSnapshot) { s.PriorBinding.Session.RuntimeState = "unknown" }},
+		{name: "fresh session drift", stages: "caller owner open write close read", want: "launch:session",
+			drift: func(s *core.ResumeSnapshot) { s.PriorBinding.Session.ProviderSessionID = new("drift") }},
+		{name: "fresh selection drift", stages: "caller owner open write close read", want: "launch:remembered",
+			drift: func(s *core.ResumeSnapshot) { s.Selected = nil }},
+		{name: "fresh endpoint drift", stages: "caller owner open write close read", want: "launch:endpoint",
+			drift: func(s *core.ResumeSnapshot) { s.PriorBinding.PaneIncarnation = new("ps-v1:Sun Jan 2 00:00:00 2000") }},
+		{name: "final deadline", stages: "caller owner open write close read owner", finalExpired: true, want: "launch:deadline"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := &agyDigestProbeDeadline{Context: t.Context(), deadline: time.Now().Add(time.Minute)}
+			var steps []string
+			continued := awaiting
+			continued.Session.RuntimeState, continued.Session.ProviderSessionID = "running", new(session)
+			fresh := &core.ResumeSnapshot{Identity: *identity, PriorBinding: &continued,
+				Selected: &core.ResumeSession{Driver: core.DriverClaude, Mode: "default", ProviderSession: session}}
+			if tc.drift != nil {
+				tc.drift(fresh)
+			}
+			writer := &claudeContinuationFixture{t: t, steps: &steps, event: event, fresh: fresh,
+				changed: !tc.declined, writeErr: tc.writeErr, readErr: tc.readErr}
+			openWriter := func(context.Context) (ports.Store, func() error, error) {
+				steps = append(steps, "open")
+				if tc.openErr != nil {
+					return nil, nil, tc.openErr
+				}
+				return writer, func() error {
+					steps = append(steps, "close")
+					return tc.closeErr
+				}, nil
+			}
+			ownerProbes := 0
+			runner := digestWorkerRun(func(_ context.Context, spec ports.ProcessSpec) (ports.Bounded, error) {
+				switch {
+				case slices.Equal(spec.Args, []string{"-A", "-o", "pid=,ppid=,comm="}):
+					steps = append(steps, "caller")
+					return ports.Bounded{Stdout: fmt.Appendf(nil, "%d %d tmt-go\n%d %d claude\n%d 1 sh\n",
+						os.Getpid(), mainPID, mainPID, panePID, panePID)}, nil
+				case len(spec.Args) == 6 && spec.Args[1] == fmt.Sprint(mainPID):
+					return ports.Bounded{Stdout: []byte(strings.TrimPrefix(hookStart, "ps-v1:") + " S\n")}, nil
+				case len(spec.Args) == 6 && spec.Args[1] == fmt.Sprint(ownerPID):
+					steps = append(steps, "owner")
+					ownerProbes++
+					if tc.expireOwner || tc.finalExpired && ownerProbes == 2 {
+						ctx.deadline = time.Now().Add(-time.Second)
+					}
+					if tc.ownerErr {
+						return ports.Bounded{}, spyError
+					}
+					if tc.ownerGone {
+						return ports.Bounded{ExitCode: 1}, nil
+					}
+					return ports.Bounded{Stdout: []byte(strings.TrimPrefix(hookStart, "ps-v1:") + " S\n")}, nil
+				default:
+					t.Fatalf("unexpected process probe: %v", spec.Args)
+					return ports.Bounded{}, nil
+				}
+			})
+			got, proved, err := continueClaudeDigest(ctx, writer, openWriter, capture, fence, claim, runtime.Observer{Process: runner}, mainPID, session)
+			if strings.Join(steps, " ") != tc.stages {
+				t.Fatalf("continuation stages = %v, want %s", steps, tc.stages)
+			}
+			if tc.want == "" {
+				if err != nil || proved != main || !reflect.DeepEqual(got.Binding, continued) {
+					t.Fatalf("continued proof = %+v / %+v, %v", got.Binding, proved, err)
+				}
+			} else if !errors.Is(err, hookDigestRefusal(tc.want)) || proved.PID != 0 || got.Binding.ID != "" {
+				t.Fatalf("refusal = %+v / %+v, %v, want %s", got.Binding, proved, err, tc.want)
+			}
+		})
+	}
 }
 
 type claudeDigestWorkerFixture struct {
@@ -344,28 +519,28 @@ func TestClaudeDigestCallerProcessRefusals(t *testing.T) {
 	}}}
 	failure := errors.New("private spy error")
 	for _, tc := range []struct {
-		name, state                                           string
-		callerErr, launcherErr                                error
-		ancestryExit, probes                                  int
-		expired, ordinary, rechecking                         bool
-		reported                                              string
-		noReportedPID, wantProof                              bool
-		reusedPID, differentPID                               bool
-		storedSession, runtimeState, lastTransition           string
-		noStoredSession, noRuntime, noRememberedRead          bool
-		parent, noSelection                                   bool
-		noSnapshot, mismatchedBinding, noOwner                bool
-		rememberedDriver                                      core.DriverName
-		rememberedSession                                     string
-		rememberedErr                                         error
-		worker, setupObserver, wantClaim, unbound             bool
-		preparedCapture, driftOnCommit                        bool
-		scopeKind                                             string
-		capturePrepareErr, capturePublishErr, captureProofErr error
-		ownerState                                            string
-		markerState                                           string
-		reusedOwner, expireOnOwner                            bool
-		want                                                  hookDigestRefusal
+		name, state                                             string
+		callerErr, launcherErr                                  error
+		ancestryExit, probes                                    int
+		expired, ordinary, rechecking                           bool
+		reported                                                string
+		noReportedPID, wantProof                                bool
+		reusedPID, differentPID                                 bool
+		storedSession, runtimeState, lastTransition             string
+		noStoredSession, noRuntime, noRememberedRead            bool
+		parent, noSelection                                     bool
+		noSnapshot, mismatchedBinding, noOwner                  bool
+		rememberedDriver                                        core.DriverName
+		rememberedSession                                       string
+		rememberedErr                                           error
+		worker, setupObserver, wantClaim, unbound, wantContinue bool
+		preparedCapture, driftOnCommit                          bool
+		scopeKind                                               string
+		capturePrepareErr, capturePublishErr, captureProofErr   error
+		ownerState                                              string
+		markerState                                             string
+		reusedOwner, expireOnOwner                              bool
+		want                                                    hookDigestRefusal
 	}{
 		{name: "caller lookup fails", callerErr: failure, probes: 1, want: "launch:caller:process"},
 		{name: "caller lookup expires", callerErr: failure, probes: 1, expired: true, want: "launch:deadline"},
@@ -488,9 +663,9 @@ func TestClaudeDigestCallerProcessRefusals(t *testing.T) {
 			noRememberedRead: true, noStoredSession: true, noSelection: true, state: "S", probes: 2, want: "launch:binding"},
 		{name: "unknown nonawaiting binding refuses claimed recheck", rechecking: true, runtimeState: "unknown",
 			noRememberedRead: true, state: "S", probes: 2, want: "launch:binding"},
-		{name: "unknown cleared binding remains awaiting", parent: true, runtimeState: "unknown", lastTransition: "cleared", state: "S", probes: 2},
-		{name: "unknown resumed binding remains awaiting", parent: true, runtimeState: "unknown", lastTransition: "resumed", state: "S", probes: 2},
-		{name: "unknown ended transition remains awaiting", parent: true, runtimeState: "unknown", lastTransition: "ended", state: "S", probes: 2},
+		{name: "unknown cleared binding remains awaiting", parent: true, runtimeState: "unknown", lastTransition: "cleared", state: "S", ownerState: "?", probes: 3, want: "launch:binding"},
+		{name: "unknown resumed binding remains awaiting", parent: true, runtimeState: "unknown", lastTransition: "resumed", state: "S", ownerState: "?", probes: 3, want: "launch:binding"},
+		{name: "unknown ended transition remains awaiting", parent: true, runtimeState: "unknown", lastTransition: "ended", state: "S", ownerState: "?", probes: 3, want: "launch:binding"},
 		{name: "awaiting binding refuses different proved runtime", worker: true, runtimeState: "unknown",
 			lastTransition: "cleared", differentPID: true, noReportedPID: true, state: "S", probes: 2, want: "launch:binding"},
 		{name: "awaiting binding refuses reused runtime during claimed recheck", rechecking: true, runtimeState: "unknown",
@@ -524,6 +699,9 @@ func TestClaudeDigestCallerProcessRefusals(t *testing.T) {
 			probes: 2, want: "launch:endpoint"},
 		{name: "launch-only worker checks owner before claim", worker: true, ownerState: "T", state: "S",
 			probes: 3, want: "launch:owner_not_live"},
+		{name: "worker claims with only the freshly continued binding", worker: true, wantContinue: true, wantClaim: true,
+			runtimeState: "unknown", lastTransition: "cleared", storedSession: "old-session", rememberedSession: "old-session",
+			state: "S", probes: 4},
 		{name: "launch-only worker claims after full proof", worker: true, state: "S", probes: 3, wantClaim: true},
 		{name: "setup-owned worker still verifies remembered after no prepared event", worker: true, setupObserver: true,
 			noSelection: true, state: "S", probes: 5, want: "launch:remembered"},
@@ -642,6 +820,10 @@ func TestClaudeDigestCallerProcessRefusals(t *testing.T) {
 					wantRememberedReads = 0
 				}
 			}
+			if tc.wantContinue {
+				wantSnapshotReads, wantRememberedReads = 2, 2
+				app.store = store
+			}
 			if tc.noOwner || tc.noRememberedRead || tc.scopeKind != "" && tc.scopeKind != "same" {
 				wantRememberedReads = 0
 			}
@@ -743,7 +925,9 @@ func TestClaudeDigestCallerProcessRefusals(t *testing.T) {
 				if tc.wantClaim {
 					wantClaims = 1
 					if worker.launch == nil || worker.launch.Expected.ID != binding.ID ||
-						worker.launch.ProviderSession != session || worker.launch.Driver != core.DriverClaude {
+						worker.launch.ProviderSession != session || worker.launch.Driver != core.DriverClaude ||
+						worker.launch.Expected.Session.RuntimeState != "running" ||
+						worker.launch.Expected.Session.ProviderSessionID == nil || *worker.launch.Expected.Session.ProviderSessionID != session {
 						t.Fatalf("claim launch fence = %+v, worker error = %v", worker.launch, err)
 					}
 				}
@@ -783,6 +967,9 @@ func TestClaudeDigestCallerProcessRefusals(t *testing.T) {
 				}
 			} else if (err != nil) != (tc.want != "") {
 				t.Fatalf("error = %v, want %q", err, tc.want)
+			}
+			if (store.continued == 1) != tc.wantContinue {
+				t.Fatalf("continued %d times, want continuation %t", store.continued, tc.wantContinue)
 			}
 			if store.reads != wantSnapshotReads || store.rememberedReads != wantRememberedReads {
 				t.Fatalf("snapshot reads = %d, remembered reads = %d, want %d and %d",

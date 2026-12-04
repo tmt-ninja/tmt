@@ -319,7 +319,9 @@ func (app application) proveClaudeStop(ctx context.Context, root home.Root, stor
 			return claude.StartupCapture{}, core.ProcessIncarnation{}, nil
 		}
 		if probe.Server.Host == "tmux" && hookAwaitingNextSession(capture.Binding.Session) {
-			return claude.StartupCapture{}, core.ProcessIncarnation{}, claudeDigestAwaitingRefusal(ctx, capture, claim, probe, runner, reportedPID)
+			return continueClaudeDigest(ctx, store, func(ctx context.Context) (ports.Store, func() error, error) {
+				return app.openClaudeContinuationStore(ctx, root)
+			}, capture, remembered.Fence, claim, observer, reportedPID, stop.Session)
 		}
 		selected := remembered.Selected
 		rememberedMismatch = selected == nil || selected.Driver != core.DriverClaude || selected.ProviderSession != stop.Session
@@ -355,27 +357,152 @@ func claudeDigestInactiveBinding(binding core.Binding) bool {
 		!hookAwaitingNextSession(state)
 }
 
-// claudeDigestAwaitingRefusal names runtime drift without attempting continuation.
-func claudeDigestAwaitingRefusal(ctx context.Context, capture claude.StartupCapture, claim callerClaim, probe core.EndpointProbe,
-	runner ports.Process, reportedPID uint32,
-) error {
+// continueClaudeDigest keeps the native owner, write, close and fresh-read
+// order. No claim evidence leaves the function until every check passes.
+func continueClaudeDigest(ctx context.Context, readStore ports.Store,
+	openWriter func(context.Context) (ports.Store, func() error, error), capture claude.StartupCapture, fence core.ResumeFence,
+	claim callerClaim, observer runtime.Observer, reportedPID uint32, session string,
+) (claude.StartupCapture, core.ProcessIncarnation, error) {
 	binding := &capture.Binding
 	recorded := binding.Session.Runtime
-	if binding.Session.PlainProgram != nil || binding.PaneIncarnation == nil ||
+	if session == "" || binding.Session.PlainProgram != nil || binding.PaneIncarnation == nil ||
 		recorded == nil || !validHookIncarnation(*recorded) || !validHookIncarnation(capture.Owner) {
-		return nil
+		return claude.StartupCapture{}, core.ProcessIncarnation{}, nil
 	}
-	if evidence, _ := core.EvaluateBinding(capture.Identity, binding, probe); evidence != core.BindingActive {
-		return nil
+	if evidence, _ := core.EvaluateBinding(capture.Identity, binding, capture.Probe); evidence != core.BindingActive {
+		return claude.StartupCapture{}, core.ProcessIncarnation{}, nil
 	}
-	main, err := proveClaudeDigestTmuxCaller(ctx, claim, probe, runner, reportedPID)
+	main, err := proveClaudeDigestTmuxCaller(ctx, claim, capture.Probe, observer.Process, reportedPID)
+	if err != nil || !main.Valid() {
+		return claude.StartupCapture{}, core.ProcessIncarnation{}, err
+	}
+	if uint64(main.PID) != recorded.PID || main.Start != recorded.StartIdentity {
+		return claude.StartupCapture{}, core.ProcessIncarnation{}, hookDigestRefusal("launch:binding")
+	}
+	owner := runtime.Incarnation{PID: int(capture.Owner.PID), Start: capture.Owner.StartIdentity}
+	observed, err := observer.Observe(ctx, owner.PID)
 	if err != nil {
-		return err
+		if claudeDigestDeadlineExpired(ctx) {
+			return claude.StartupCapture{}, core.ProcessIncarnation{}, hookDigestRefusal("launch:deadline")
+		}
+		return claude.StartupCapture{}, core.ProcessIncarnation{}, hookDigestRefusal("launch:continuation:owner_probe")
 	}
-	if main.Valid() && (uint64(main.PID) != recorded.PID || main.Start != recorded.StartIdentity) {
+	if observed.Match(owner) != runtime.Alive {
+		return claude.StartupCapture{}, core.ProcessIncarnation{}, hookDigestRefusal("launch:binding")
+	}
+
+	event := ports.ClaudeSessionContinuation{Expected: *binding, PreferencesFence: fence,
+		Owner: capture.Owner, Runtime: *recorded, Session: session, ObservedAtMs: hookNowMs()}
+	if err := commitClaudeDigestContinuation(ctx, openWriter, event); err != nil {
+		return claude.StartupCapture{}, core.ProcessIncarnation{}, err
+	}
+	fresh, err := readContinuedClaudeDigest(ctx, readStore, event, capture.Probe)
+	if err != nil {
+		return claude.StartupCapture{}, core.ProcessIncarnation{}, err
+	}
+	observed, err = observer.Observe(ctx, owner.PID)
+	if err := digestOwnerRefusal(ctx, owner, observed, err); err != nil {
+		return claude.StartupCapture{}, core.ProcessIncarnation{}, err
+	}
+	capture.Identity, capture.Binding = fresh.Identity, *fresh.PriorBinding
+	return capture, *recorded, nil
+}
+
+func (app application) openClaudeContinuationStore(ctx context.Context, root home.Root) (ports.Store, func() error, error) {
+	if app.store != nil {
+		return app.store, func() error { return nil }, nil
+	}
+	writer, err := openExistingHookStore(ctx, root)
+	if err != nil || writer == nil {
+		return nil, nil, err
+	}
+	return writer, writer.Close, nil
+}
+
+func commitClaudeDigestContinuation(ctx context.Context, openWriter func(context.Context) (ports.Store, func() error, error),
+	event ports.ClaudeSessionContinuation,
+) error {
+	writer, closeWriter, err := openWriter(ctx)
+	if err != nil {
+		return claudeDigestContinuationFailure(ctx, "open", err)
+	}
+	if writer == nil {
+		if !hookCommitAllowed(ctx) {
+			return hookDigestRefusal("launch:deadline")
+		}
+		return hookDigestRefusal("launch:continuation:open:error")
+	}
+	var changed bool
+	err = hookCommit(ctx, writer, func(tx ports.StoreTx) error {
+		var err error
+		changed, err = tx.Bindings().ContinueClaudeSession(event)
+		return err
+	})
+	closeErr := closeWriter()
+	if err != nil {
+		return claudeDigestContinuationFailure(ctx, "write", err)
+	}
+	if !changed {
 		return hookDigestRefusal("launch:binding")
 	}
+	if closeErr != nil {
+		return claudeDigestContinuationFailure(ctx, "close", closeErr)
+	}
 	return nil
+}
+
+func readContinuedClaudeDigest(ctx context.Context, store ports.Store, event ports.ClaudeSessionContinuation,
+	probe core.EndpointProbe,
+) (*core.ResumeSnapshot, error) {
+	var fresh *core.ResumeSnapshot
+	if err := store.Read(ctx, func(tx ports.StoreTx) error {
+		var err error
+		fresh, err = tx.Bindings().ReadResume(event.Expected.IdentityID)
+		return err
+	}); err != nil {
+		return nil, claudeDigestContinuationFailure(ctx, "read", err)
+	}
+	if fresh == nil || fresh.Identity.ID != event.Expected.IdentityID || fresh.PriorBinding == nil {
+		return nil, hookDigestRefusal("launch:binding")
+	}
+	binding := fresh.PriorBinding
+	state := binding.Session
+	if binding.ID != event.Expected.ID || binding.IdentityID != event.Expected.IdentityID ||
+		state.RuntimeState != "running" || state.LaunchOwner == nil || *state.LaunchOwner != event.Owner {
+		return nil, hookDigestRefusal("launch:binding")
+	}
+	if state.Runtime == nil || *state.Runtime != event.Runtime || state.ProviderSessionID == nil || *state.ProviderSessionID != event.Session {
+		return nil, hookDigestRefusal("launch:session")
+	}
+	if selected := fresh.Selected; selected == nil || selected.Driver != core.DriverClaude ||
+		selected.Mode != "default" || selected.ProviderSession != event.Session {
+		return nil, hookDigestRefusal("launch:remembered")
+	}
+	if evidence, _ := core.EvaluateBinding(fresh.Identity, binding, probe); evidence != core.BindingActive ||
+		binding.PaneIncarnation == nil || event.Expected.PaneIncarnation == nil ||
+		*binding.PaneIncarnation != *event.Expected.PaneIncarnation {
+		return nil, hookDigestRefusal("launch:endpoint")
+	}
+	expected := event.Expected
+	expected.Session.RuntimeState = "running"
+	expected.Session.ProviderSessionID = &event.Session
+	expected.Session.PlainProgram, expected.Session.StartRefusal = nil, nil
+	if !reflect.DeepEqual(*binding, expected) {
+		return nil, hookDigestRefusal("launch:binding")
+	}
+	return fresh, nil
+}
+
+func claudeDigestContinuationFailure(ctx context.Context, stage string, err error) hookDigestRefusal {
+	if claudeDigestDeadlineExpired(ctx) {
+		return hookDigestRefusal("launch:deadline")
+	}
+	return digestContinuationFailure(ctx, stage, err)
+}
+
+func claudeDigestDeadlineExpired(ctx context.Context) bool {
+	deadline, bounded := ctx.Deadline()
+	return errors.Is(ctx.Err(), context.DeadlineExceeded) || bounded && !time.Now().Before(deadline)
 }
 
 // claudeDigestTmuxCallerRefusal proves the caller before reporting a refusal from storage.

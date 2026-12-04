@@ -355,7 +355,7 @@ func proveAgyDigestLaunch(ctx context.Context, store ports.Store, endpoint core.
 	}
 	expected, changed, err := commitAgyHookContinuation(ctx, store, *target, owner, main, session)
 	if err != nil {
-		return nil, agyDigestContinuationFailure(ctx, "write", err)
+		return nil, digestContinuationFailure(ctx, "write", err)
 	}
 	if !changed {
 		return nil, hookDigestRefusal("launch:binding")
@@ -427,7 +427,7 @@ func finishAgyDigestContinuation(ctx context.Context, store ports.Store, endpoin
 ) (*agyDigestLaunchEvidence, error) {
 	fresh, remembered, missing, err := readAgyDigestTarget(ctx, store, endpoint)
 	if err != nil {
-		return nil, agyDigestContinuationFailure(ctx, "read", err)
+		return nil, digestContinuationFailure(ctx, "read", err)
 	}
 	if missing {
 		return nil, hookDigestRefusal("launch:binding")
@@ -488,7 +488,7 @@ func agyDigestCallerProcessRefusal(ctx context.Context) hookDigestRefusal {
 	return hookDigestRefusal("launch:caller:process")
 }
 
-func agyDigestContinuationFailure(ctx context.Context, stage string, err error) hookDigestRefusal {
+func digestContinuationFailure(ctx context.Context, stage string, err error) hookDigestRefusal {
 	if ctx.Err() == context.DeadlineExceeded || errors.Is(err, errHookCommitBudget) {
 		return hookDigestRefusal("launch:deadline")
 	}

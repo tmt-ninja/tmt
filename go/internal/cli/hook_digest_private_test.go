@@ -8,6 +8,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -21,6 +22,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 	"github.com/tmt-ninja/tmt/go/test/clitest"
+	"github.com/tmt-ninja/tmt/go/test/providerblock"
 	"github.com/tmt-ninja/tmt/go/test/storagetest"
 	"github.com/tmt-ninja/tmt/go/test/tmuxtest"
 )
@@ -370,6 +372,188 @@ func TestPrivateClaudeStopPublishesAndClosesExactContinuation(t *testing.T) {
 		return len(logs) == 0, err
 	})
 
+}
+
+func TestClaudeAwaitingDigestContinuationMatchesNative(t *testing.T) {
+	native := os.Getenv("TMT_GO_PARITY_NATIVE")
+	if !flavor.NativeCompatible || native == "" {
+		t.Skip("nativecompat and configured native oracle required")
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 120*time.Second)
+	defer cancel()
+	bin := t.TempDir()
+	goCore, fake := filepath.Join(bin, flavor.Binary), filepath.Join(bin, "claude")
+	buildPrivateFixture(t, ctx, goCore, "../../cmd/tmt-go")
+	buildPrivateFixture(t, ctx, fake, "../../test/fixtures/fakeclaude")
+	tmuxPath, err := exec.LookPath("tmux")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(tmuxPath, filepath.Join(bin, "tmux")); err != nil {
+		t.Fatal(err)
+	}
+	for _, scenario := range []string{"same session", "new session", "reused runtime"} {
+		t.Run(scenario, func(t *testing.T) {
+			var goRows string
+			t.Run("Go", func(t *testing.T) { goRows = privateClaudeAwaitingRows(t, ctx, bin, fake, goCore, scenario) })
+			t.Run("Rust", func(t *testing.T) {
+				if got := privateClaudeAwaitingRows(t, ctx, bin, fake, native, scenario); goRows != "" && got != goRows {
+					t.Fatalf("Claude continuation rows differ\nGo:   %s\nRust: %s", goRows, got)
+				}
+			})
+		})
+	}
+}
+
+func privateClaudeAwaitingRows(t *testing.T, ctx context.Context, bin, fake, executable, scenario string) string {
+	t.Helper()
+	const session = "55555555-5555-4555-8555-555555555555"
+	world := t.TempDir()
+	root := storagetest.Seed(t, filepath.Join(world, "state"))
+	fixture := filepath.Join(world, "fake-claude")
+	if err := os.Mkdir(fixture, 0700); err != nil {
+		t.Fatal(err)
+	}
+	server := tmuxtest.Start(t)
+	panePath, err := providerblock.Guard(bin + ":" + clitest.ToolPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	env := append(tmuxtest.GuardEnv(), "HOME="+world, "XDG_CONFIG_HOME="+filepath.Join(world, "xdg"),
+		"TMT_HOME="+root.Dir, "TMT_GO_HOME="+filepath.Join(world, "unused-go-root"),
+		"PATH="+bin+":"+clitest.ToolPath, "CLAUDE_CONFIG_DIR="+filepath.Join(world, "claude"),
+		"TMT_EXECUTABLE="+executable, "TMT_FAKE_CLAUDE="+fixture)
+	host, err := newTmuxClient()
+	if err != nil {
+		t.Fatal(err)
+	}
+	exitFile := filepath.Join(fixture, "launcher-exit")
+	pane, err := host.Launch(ctx, ports.LaunchSpec{Server: server.Socket, Session: "t", Window: "claude-awaiting", Dir: world,
+		Command: ports.ProcessSpec{Path: "/bin/sh", Args: []string{"-c", `
+PATH="$4"; export PATH
+[ "$(command -v claude)" = "$2" ] || exit 97
+/bin/stty -echo || exit
+"$1" run --save --no-channel Worker claude
+printf '%s\n' "$?" > "$3.tmp" && /bin/mv "$3.tmp" "$3"
+IFS= read -r keep
+`, "fixture", executable, fake, exitFile, panePath}, Env: clitest.RequireEnvironment(t, env)}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	send := func(step string) {
+		server.Run("send-keys", "-t", pane.PaneID, "-l", step)
+		server.Run("send-keys", "-t", pane.PaneID, "Enter")
+	}
+	t.Cleanup(func() {
+		if t.Failed() {
+			t.Log(server.Run("capture-pane", "-p", "-t", pane.PaneID))
+		}
+		if _, err := os.Stat(exitFile); os.IsNotExist(err) {
+			send("exit")
+		}
+		waitPrivateLaunchSettled(t, exitFile, root)
+	})
+	waitForPrivateFake(t, ctx, func() (bool, error) {
+		_, err := os.Stat(filepath.Join(fixture, "ready"))
+		if os.IsNotExist(err) {
+			return false, nil
+		}
+		return err == nil, err
+	})
+	store, err := storage.Open(ctx, root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	var initial core.Binding
+	waitForPrivateFake(t, ctx, func() (bool, error) {
+		err := store.Read(ctx, func(tx ports.StoreTx) error {
+			identity, err := tx.Identities().FindByCanonicalName("worker")
+			if err != nil || identity == nil {
+				return err
+			}
+			binding, err := tx.Bindings().FindByIdentity(identity.ID)
+			if err == nil && binding != nil && binding.Server.Socket == pane.Server && binding.PaneID == pane.PaneID &&
+				binding.Session.RuntimeState == "running" && binding.Session.Runtime != nil && binding.Session.LaunchOwner != nil {
+				initial = *binding
+			}
+			return err
+		})
+		return initial.ID != "", err
+	})
+	db, err := sql.Open("sqlite", root.Database)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	db.SetMaxOpenConns(1)
+	if _, err := db.ExecContext(ctx, "PRAGMA busy_timeout=5000"); err != nil {
+		t.Fatal(err)
+	}
+	old := session
+	if scenario != "same session" {
+		old = "77777777-7777-4777-8777-777777777777"
+	}
+	start := initial.Session.Runtime.StartIdentity
+	if scenario == "reused runtime" {
+		start = "ps-v1:Sun Jan 2 00:00:00 2000"
+	}
+	if _, err := db.ExecContext(ctx, `UPDATE bindings SET runtime_state='unknown',last_transition='cleared',
+		observed_provider_session_id=?,runtime_start_identity=? WHERE id=?`, old, start, initial.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.ExecContext(ctx, `INSERT INTO identity_session_preferences
+		(identity_id,preferred_harness,remembered_harness,runtime_mode,provider_session_id)
+		VALUES (?,'claude','claude','default',?)
+		ON CONFLICT(identity_id) DO UPDATE SET remembered_harness='claude',runtime_mode='default',provider_session_id=excluded.provider_session_id`,
+		initial.IdentityID, old); err != nil {
+		t.Fatal(err)
+	}
+	seedPrivateDigestItem(t, ctx, store, db, initial.IdentityID)
+	send("notice-current")
+	var output []byte
+	waitForPrivateFake(t, ctx, func() (bool, error) {
+		var err error
+		output, err = os.ReadFile(filepath.Join(fixture, "notice-current"))
+		if os.IsNotExist(err) {
+			return false, nil
+		}
+		return err == nil, err
+	})
+	var rows string
+	if err := db.QueryRowContext(ctx, `SELECT json_array(b.runtime_state,b.last_transition,b.observed_provider_session_id,
+		p.remembered_harness,p.runtime_mode,p.provider_session_id,b.runtime_start_identity=?,b.launch_owner_start_identity=?,
+		json((SELECT json_group_array(state) FROM focus_checklists WHERE identity_id=b.identity_id)))
+		FROM bindings b JOIN identity_session_preferences p USING(identity_id) WHERE b.id=?`,
+		start, initial.Session.LaunchOwner.StartIdentity, initial.ID).Scan(&rows); err != nil {
+		t.Fatal(err)
+	}
+	if scenario == "reused runtime" {
+		want := `["unknown","cleared","` + old + `","claude","default","` + old + `",1,1,[]]`
+		if len(output) != 0 || rows != want {
+			t.Fatalf("refused continuation output=%q rows=%s, want empty output and %s", output, rows, want)
+		}
+		if _, err := db.ExecContext(ctx, "UPDATE bindings SET runtime_start_identity=? WHERE id=?",
+			initial.Session.Runtime.StartIdentity, initial.ID); err != nil {
+			t.Fatal(err)
+		}
+	} else {
+		var wire struct{ Decision, Reason string }
+		want := `["running","cleared","` + session + `","claude","default","` + session + `",1,1,["delivered"]]`
+		if err := json.Unmarshal(output, &wire); err != nil || wire.Decision != "block" ||
+			!strings.Contains(wire.Reason, "Private pending Digest item") || rows != want {
+			t.Fatalf("continued session output=%q rows=%s, want block and %s", output, rows, want)
+		}
+	}
+	send("exit")
+	waitForPrivateFake(t, ctx, func() (bool, error) {
+		_, err := os.Stat(exitFile)
+		if os.IsNotExist(err) {
+			return false, nil
+		}
+		return err == nil, err
+	})
+	return rows
 }
 
 func seedPrivateDigestItem(t *testing.T, ctx context.Context, store *storage.Storage, db *sql.DB, worker core.IdentityID) {
