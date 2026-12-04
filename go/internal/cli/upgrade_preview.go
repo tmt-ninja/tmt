@@ -235,6 +235,17 @@ func upgradeCheckMark(row map[string]any) string {
 func chooseUpgradeOffers(screen upgradeTerminal, out io.Writer, plan *completeExtensionUpgradePlan,
 	labels []string, rows []map[string]any,
 ) (accepted bool, err error) {
+	return chooseInstallOffers(screen, out, labels, func(i int) string {
+		return upgradeCheckMark(rows[i])
+	}, plan.toggleSelection)
+}
+
+func chooseInstallOffers(screen upgradeTerminal, out io.Writer, labels []string,
+	checkMark func(int) string, toggle func(int) string,
+) (accepted bool, err error) {
+	if len(labels) == 0 {
+		return true, nil
+	}
 	restore, err := screen.enterRaw()
 	if err != nil {
 		return false, err
@@ -256,12 +267,17 @@ func chooseUpgradeOffers(screen upgradeTerminal, out io.Writer, plan *completeEx
 			if i == cursor {
 				marker = ">"
 			}
-			if err := writeLine(fmt.Sprintf("%s [%s] %s", marker, upgradeCheckMark(rows[i]), label)); err != nil {
+			if err := writeLine(fmt.Sprintf("%s [%s] %s", marker, checkMark(i), label)); err != nil {
 				return false, err
 			}
 		}
 		if err := writeLine(reason); err != nil {
 			return false, err
+		}
+		if buffer, ok := out.(interface{ Flush() error }); ok {
+			if err := buffer.Flush(); err != nil {
+				return false, err
+			}
 		}
 		key, err := readUpgradeKey(screen.input)
 		if err != nil {
@@ -277,7 +293,7 @@ func chooseUpgradeOffers(screen upgradeTerminal, out io.Writer, plan *completeEx
 		case upgradeDown:
 			cursor = (cursor + 1) % len(labels)
 		case upgradeToggle:
-			reason = plan.toggleSelection(cursor)
+			reason = toggle(cursor)
 			if reason == "" {
 				reason = controls
 			}

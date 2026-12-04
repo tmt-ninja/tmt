@@ -140,10 +140,12 @@ func TestGuidedSetupCurrentJSONMatchesNative(t *testing.T) {
 	root := home.Root{Dir: filepath.Join(userHome, "core")}
 	prefix := filepath.Join(userHome, ".local")
 	bin := filepath.Join(world, "private-bin")
+	skillRoot := filepath.Join(userHome, ".pi", "agent", "skills")
 	search := strings.Join([]string{bin, filepath.Join(prefix, "bin")}, string(os.PathListSeparator))
 	env := map[string]string{
 		"HOME": userHome, "XDG_CONFIG_HOME": filepath.Join(userHome, "xdg"), "PATH": search,
 		"TMT_HOME": root.Dir, "TMT_GO_HOME": root.Dir,
+		"PI_CODING_AGENT_DIR": filepath.Dir(skillRoot),
 	}
 	environment := make([]string, 0, len(env))
 	for key, value := range env {
@@ -156,7 +158,6 @@ func TestGuidedSetupCurrentJSONMatchesNative(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	skillRoot := filepath.Join(userHome, ".pi", "agent", "skills")
 	for _, dir := range []string{bin, root.Dir, skillRoot} {
 		must(os.MkdirAll(dir, 0700))
 	}
@@ -191,8 +192,14 @@ func TestGuidedSetupCurrentJSONMatchesNative(t *testing.T) {
 		len(plan.Files) != 0 || !document.Integrations[0].Current {
 		t.Fatalf("fixture should already be current without file-hook adoption: %+v", document)
 	}
+	var stdout, stderr bytes.Buffer
+	app := application{extensionAcquire: unexpectedGuidedAcquisition(t)}
+	if status := app.run(t.Context(), []string{"setup", "--json"}, &stdout, &stderr); status != 0 || stderr.Len() != 0 {
+		t.Fatalf("Go current report: exit=%d stdout=%q stderr=%q", status, &stdout, &stderr)
+	}
+	assertGuidedJSON(t, document, stdout.String())
 	if after := snapshotInstallFixture(t, world); !reflect.DeepEqual(before, after) {
-		t.Fatal("Go projection changed the private fixture")
+		t.Fatal("Go current setup changed the private fixture")
 	}
 	if !flavor.NativeCompatible {
 		// The isolated flavor renders different launcher and home names into

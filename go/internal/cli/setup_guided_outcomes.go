@@ -26,6 +26,8 @@ type guidedSetupAppliedReport struct {
 	guidedSetupDocument
 	AgentErrors []guidedSetupError `json:"agentErrors,omitempty"`
 	Error       *guidedSetupError  `json:"error,omitempty"`
+	confirmed   map[string]string
+	ready       int
 }
 
 type guidedSetupAppliedExtensionNotice struct {
@@ -100,7 +102,18 @@ func (p *guidedSetupExtensionProgress) settle(row guidedExtensionRow, outcome gu
 func guidedSetupAppliedDocument(plan install.GuidedSetupHooks, extensions guidedExtensionPlan, agents guidedSetupAgentOutcome,
 	outcomes map[string]guidedSetupProductOutcome, guidance []extensionAction,
 ) (guidedSetupAppliedReport, int, error) {
-	report := guidedSetupAppliedReport{guidedSetupDocument: newGuidedSetupDocument(plan, guidance), AgentErrors: agents.errors}
+	return collectGuidedSetupApplied(plan, extensions, agents, guidance,
+		func(product string) guidedSetupProductOutcome { return outcomes[product] }, nil)
+}
+
+func collectGuidedSetupApplied(plan install.GuidedSetupHooks, extensions guidedExtensionPlan, agents guidedSetupAgentOutcome,
+	guidance []extensionAction, resolve func(string) guidedSetupProductOutcome,
+	write func(product, status, reason string, outcome guidedSetupProductOutcome) error,
+) (guidedSetupAppliedReport, int, error) {
+	report := guidedSetupAppliedReport{
+		guidedSetupDocument: newGuidedSetupDocument(plan, guidance),
+		AgentErrors:         agents.errors, confirmed: make(map[string]string),
+	}
 	report.Applied = true
 	report.Skipped = append(report.Skipped, agents.skipped...)
 	incomplete := len(agents.errors) != 0
@@ -108,19 +121,38 @@ func guidedSetupAppliedDocument(plan install.GuidedSetupHooks, extensions guided
 	for _, row := range extensions {
 		if notice, withheld := progress.withheld(row); withheld {
 			report.Extensions = append(report.Extensions, notice)
-			incomplete = incomplete || notice.Status == "skipped"
+			if notice.Status == "skipped" {
+				incomplete = true
+				if write != nil {
+					if err := write(row.product, notice.Status, notice.Reason, guidedSetupProductOutcome{}); err != nil {
+						return guidedSetupAppliedReport{}, 0, err
+					}
+				}
+			}
 			continue
 		}
-		outcome := outcomes[row.product]
+		var outcome guidedSetupProductOutcome
 		if row.failure != nil {
-			outcome = guidedSetupProductOutcome{failure: bindingFailure(row.failure.Code, row.failure.Message, row.failure.Status)}
+			outcome.failure = bindingFailure(row.failure.Code, row.failure.Message, row.failure.Status)
+		} else {
+			outcome = resolve(row.product)
 		}
 		projected, status, err := progress.settle(row, outcome)
 		if err != nil {
 			return guidedSetupAppliedReport{}, 0, err
 		}
 		report.Extensions = append(report.Extensions, projected)
+		if write != nil {
+			if err := write(row.product, status, "", outcome); err != nil {
+				return guidedSetupAppliedReport{}, 0, err
+			}
+		}
 		switch status {
+		case "installed", "current":
+			report.ready++
+			if version, ok := outcome.payload.get("version").(string); status == "installed" && ok {
+				report.confirmed[row.product] = version
+			}
 		case "failed", "interrupted", "needs_attention":
 			incomplete = true
 		}

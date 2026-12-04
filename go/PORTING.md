@@ -3427,19 +3427,27 @@ remove or keep (lead final gap review).
   report on private ready releases with no file-hook adoption. The pure
   applied projection preserves ordered product outcomes, skipped paths,
   diagnostics and native exit precedence, with selection, interruption
-  and the Remote dependency mirrored in the JSON fixtures. The dormant
+  and the Remote dependency mirrored in the JSON fixtures. The
   agent writer follows native Core, owned links, file hooks, per-launch
   usage, allowance and current hook adoption order. Core publication
   keeps Go's existing regular-file refusal and rechecks the resolved
   target. Owned links use atomic absent-leaf creation. The agent writer
-  and its private fixtures do not acquire extensions. The dormant
+  and its private fixtures do not acquire extensions. The
   extension writer re-observes after consent, preserves installed
   releases and repairs their skills under the selected receipt lock.
   Missing releases use the ordinary Alpha installer with no exact
-  version. The dormant read-only command composer renders the preview
-  and refusal, and only completes an already-current report when no
-  file hooks need adoption. Public wiring, selection, adoption and
-  consented application remain open.
+  version. Operandless non-status setup uses one frozen plan, presents
+  the native-order preview and selector for human use, and restores
+  the terminal before the single consent. JSON stays quiet before the
+  report. The current path adopts exactly unchanged file hooks into
+  TMT's setup record. After consent, the agent writer runs before the
+  selected products. The guarded public-command fixtures pair refusal,
+  installed skill repair and current replay with native while preserving
+  the private prefix. The selector test pins dependency toggling,
+  cancellation and restoration before consent. Go renders the settled
+  product rows and notices. Native also streams installer progress
+  during acquisition in human mode. Handoff: hosted full gate and lead
+  push clearance pending.
 - [ ] `CLI-48e late occupancy`. Native guided setup passes
   `selected=None` in `extension_install_command/setup.rs::apply_at`.
   An installation appearing before the ordinary installer's own
