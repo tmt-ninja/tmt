@@ -92,12 +92,17 @@ func refreshConflictHint(target string) string {
 		target, core.CommandWord(backups), core.CommandWord(template), core.CommandWord(target), core.CommandWord(filepath.Base(target)))
 }
 
-func (app application) runGuidanceRefresh(inv invocation, stdout, stderr io.Writer) int {
+func (app application) runGuidanceRefresh(ctx context.Context, inv invocation, stdout, stderr io.Writer) int {
 	root, failure := adapterRoot()
 	if failure != nil {
 		return publish(stdout, stderr, failure, inv.json)
 	}
 	report, err := install.RefreshGuidance(root, app.hookFlusherExecutable, inv.has("managed"))
+	// Native runs these existing-owned refreshes only after the Core skill
+	// refresh succeeds and releases the active installation lock.
+	if err == nil {
+		err = refreshInstalledIntegrations(ctx, &report)
+	}
 	result := guidanceRefreshOutput{GuidanceRefresh: report}
 	if err != nil {
 		result.Failure = bindingFailure("SKILL_REFRESH_FAILED", err.Error(), 1)
@@ -114,6 +119,24 @@ func (app application) runGuidanceRefresh(inv invocation, stdout, stderr io.Writ
 		return publish(stdout, stderr, result.Failure, false)
 	}
 	return status
+}
+
+func refreshInstalledIntegrations(ctx context.Context, report *install.GuidanceRefresh) error {
+	pi, err := install.RefreshPiExtension(ctx)
+	if err != nil {
+		return err
+	}
+	if pi != nil {
+		report.Refreshed = append(report.Refreshed, *pi)
+	}
+	herdr, skipped, err := install.RefreshHerdrKeys(ctx)
+	if herdr != nil {
+		report.Refreshed = append(report.Refreshed, *herdr)
+	}
+	if skipped != "" {
+		report.Skipped = append(report.Skipped, skipped)
+	}
+	return err
 }
 
 type upgradeSkillsReport struct {

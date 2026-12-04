@@ -119,6 +119,50 @@ func InstallHerdrKeys(ctx context.Context, approve func(path, block string) (boo
 	return report, nil
 }
 
+// RefreshHerdrKeys replaces only an admitted stale block. Once a managed
+// config is selected, a failed refresh is a skipped row rather than a
+// failure of the worker. The original configuration is kept.
+func RefreshHerdrKeys(ctx context.Context) (refreshed *RefreshedGuidance, skipped string, err error) {
+	path, err := managedHerdrConfig(invoke.LookupEnv)
+	if err != nil || path == "" {
+		return nil, "", err
+	}
+	cwd, err := os.Getwd()
+	if err != nil {
+		return nil, "", err
+	}
+	search := filepath.SplitList(invoke.Getenv("PATH"))
+	launcher, err := installLauncher(cwd, search)
+	if err != nil {
+		return nil, "", err
+	}
+	block, err := herdrBackKeyBlock(launcher)
+	if err != nil {
+		return nil, path, nil
+	}
+	original, err := readHerdrConfig(path)
+	if err != nil || !utf8.Valid(original) {
+		return nil, path, nil
+	}
+	text := string(original)
+	state, start, end := classifyHerdrKeys(text, block)
+	switch state {
+	case herdrKeysCurrent:
+		return &RefreshedGuidance{Target: path}, "", nil
+	case herdrKeysStale:
+		next := text[:start] + block + text[end:]
+		reason, err := publishHerdrKeys(path, original, []byte(next), func(candidate string) string {
+			return validateHerdrConfig(ctx, cwd, findProviderCommand(cwd, search, "herdr"), candidate)
+		})
+		if err != nil || reason != "" {
+			return nil, path, nil
+		}
+		return &RefreshedGuidance{Target: path, Changed: true}, "", nil
+	default:
+		return nil, "", nil
+	}
+}
+
 func herdrConfigPath(lookup func(string) (string, bool)) string {
 	if value, ok := lookup("HERDR_CONFIG_PATH"); ok {
 		return value

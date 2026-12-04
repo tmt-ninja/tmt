@@ -4,14 +4,17 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/install"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
@@ -159,4 +162,152 @@ func TestGuidanceRefreshWorkerRefusesLinkedProviderPaths(t *testing.T) {
 	if after, err := os.Readlink(target); err != nil || after != before {
 		t.Fatalf("refusal changed the linked provider: %q %v", after, err)
 	}
+}
+
+func TestGuidanceRefreshWorkerKeepsOnlyManagedPiAndHerdr(t *testing.T) {
+	runFixture := func(t *testing.T, native string) []string {
+		t.Helper()
+		world, err := filepath.EvalSymlinks(t.TempDir())
+		if err != nil {
+			t.Fatal(err)
+		}
+		env := installProviderFixture(t, world)
+		env["TMT_GO_HOME"] = env["TMT_HOME"]
+		bin := env["PATH"]
+		piParent := filepath.Join(env["PI_CODING_AGENT_DIR"], "extensions")
+		pi := filepath.Join(piParent, "tmt")
+		entry := filepath.Join(pi, "index.js")
+		link := filepath.Join(world, "herdr.toml")
+		config := filepath.Join(world, "dotfiles", "config.toml")
+		env["HERDR_CONFIG_PATH"] = link
+		write := func(path, body string, mode os.FileMode) {
+			t.Helper()
+			if err := os.WriteFile(path, []byte(body), mode); err != nil {
+				t.Fatal(err)
+			}
+		}
+		must := func(err error) {
+			t.Helper()
+			if err != nil {
+				t.Fatal(err)
+			}
+		}
+		write(filepath.Join(bin, "pi"), "#!/bin/sh\n[ \"$*\" = --version ] || exit 99\nprintf '1.5.2\\n'\n", 0700)
+		write(filepath.Join(bin, "herdr"), `#!/bin/sh
+[ "$*" = 'config check' ] || exit 99
+case "$HERDR_CONFIG_PATH" in
+  */dotfiles/.config.toml.tmt-*) ;;
+  *) exit 99 ;;
+esac
+[ -f "$HERDR_CONFIG_PATH" ] || exit 99
+[ "$TMT_TEST_HERDR_REFUSE" != 1 ]
+`, 0700)
+		launcher := filepath.Join(bin, "tmt")
+		write(launcher, "#!/bin/sh\nexit 99\n", 0700)
+		if native == "" {
+			launcher, err = os.Executable()
+			must(err)
+		}
+		run := func(want int) []byte {
+			t.Helper()
+			if native == "" {
+				for _, key := range []string{"HERDR_CONFIG_PATH", "TMT_TEST_HERDR_REFUSE"} {
+					t.Setenv(key, env[key])
+				}
+			}
+			return runSetupFixtureCommand(t, world, env, native, want, "__native-refresh-skills", "--json")
+		}
+		if native == "" {
+			for key, value := range env {
+				t.Setenv(key, value)
+			}
+		}
+		wantReport := func(body []byte, want string) string {
+			t.Helper()
+			normalized := strings.ReplaceAll(string(body), world, "<fixture>")
+			if normalized != want+"\n" {
+				t.Fatalf("worker document = %s, want %s", normalized, want)
+			}
+			return normalized
+		}
+		const empty = `{"refreshed":[],"skipped":[],"conflicts":[]}`
+		before := snapshotInstallFixture(t, world)
+		reports := []string{wantReport(run(0), empty)}
+		if !reflect.DeepEqual(before, snapshotInstallFixture(t, world)) {
+			t.Fatal("empty refresh created an integration")
+		}
+
+		must(os.MkdirAll(pi, 0700))
+		write(entry, "user Pi extension", 0600)
+		must(os.MkdirAll(filepath.Dir(config), 0700))
+		must(os.Symlink(config, link))
+		const user = "theme = 'my-theme'\n"
+		write(config, user, 0600)
+		before = snapshotInstallFixture(t, world)
+		reports = append(reports, wantReport(run(0), empty))
+		if !reflect.DeepEqual(before, snapshotInstallFixture(t, world)) {
+			t.Fatal("refresh changed a foreign integration")
+		}
+		write(filepath.Join(pi, ".tmt-managed.json"), `{"owner":"tmt","digest":"prior"}`, 0600)
+		const oldBlock = "# BEGIN tmt herdr keys (managed by tmt install herdr)\nold launcher\n# END tmt herdr keys\n"
+		write(config, oldBlock+user, 0600)
+		const piRow = `{"target":"<fixture>/pi/extensions/tmt/index.js","changed":`
+		const herdrRow = `{"target":"<fixture>/herdr.toml","changed":`
+		reports = append(reports, wantReport(run(0), `{"refreshed":[`+piRow+`true},`+herdrRow+`true}],"skipped":[],"conflicts":[]}`))
+		wantEntry, err := install.RenderPiExtension(launcher, true)
+		must(err)
+		if body, err := os.ReadFile(entry); err != nil || !bytes.Equal(body, wantEntry) {
+			t.Fatalf("Pi entry did not match the built-in bridge for %q (%v)", launcher, err)
+		}
+		if body, err := os.ReadFile(config); err != nil || !strings.Contains(string(body), launcher) ||
+			!strings.HasSuffix(string(body), user) || strings.Contains(string(body), "old launcher") {
+			t.Fatalf("Herdr config did not change only the managed block: %q (%v)", body, err)
+		}
+		if resolved, err := os.Readlink(link); err != nil || resolved != config {
+			t.Fatalf("Herdr config link changed: %q (%v)", resolved, err)
+		}
+		before = snapshotInstallFixture(t, world)
+		reports = append(reports, wantReport(run(0), `{"refreshed":[`+piRow+`false},`+herdrRow+`false}],"skipped":[],"conflicts":[]}`))
+		if !reflect.DeepEqual(before, snapshotInstallFixture(t, world)) {
+			t.Fatal("current refresh changed the namespace")
+		}
+
+		write(config, oldBlock+user, 0600)
+		env["TMT_TEST_HERDR_REFUSE"] = "1"
+		before = snapshotInstallFixture(t, world)
+		reports = append(reports, wantReport(run(0), `{"refreshed":[`+piRow+`false}],"skipped":["<fixture>/herdr.toml"],"conflicts":[]}`))
+		if !reflect.DeepEqual(before, snapshotInstallFixture(t, world)) {
+			t.Fatal("Herdr validator refusal changed the namespace")
+		}
+
+		must(os.Rename(piParent, filepath.Join(world, "retained")))
+		write(piParent, "not an extension directory", 0600)
+		env["TMT_TEST_HERDR_REFUSE"] = ""
+		before = snapshotInstallFixture(t, world)
+		body := run(1)
+		var failure struct {
+			install.GuidanceRefresh
+			Error struct {
+				Code string
+			}
+		}
+		if err := json.Unmarshal(body, &failure); err != nil || failure.Error.Code != "SKILL_REFRESH_FAILED" ||
+			len(failure.Refreshed) != 0 || len(failure.Skipped) != 0 {
+			t.Fatalf("failed Pi observation did not stop Herdr: %s (%v)", body, err)
+		}
+		if !reflect.DeepEqual(before, snapshotInstallFixture(t, world)) {
+			t.Fatal("failed Pi observation allowed another refresh")
+		}
+		return reports
+	}
+	got := runFixture(t, "")
+	t.Run("native", func(t *testing.T) {
+		native := os.Getenv("TMT_GO_PARITY_NATIVE")
+		if native == "" {
+			t.Skip("set TMT_GO_PARITY_NATIVE to the main-derived Rust binary")
+		}
+		if want := runFixture(t, native); !slices.Equal(got, want) {
+			t.Fatalf("worker documents differ\nGo: %q\nRust: %q", got, want)
+		}
+	})
 }

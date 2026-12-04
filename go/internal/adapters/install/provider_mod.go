@@ -166,6 +166,10 @@ func (mod providerMod) publish(expected providerModState) error {
 		return err
 	}
 	defer root.Close()
+	return mod.publishAt(root, expected)
+}
+
+func (mod providerMod) publishAt(root *os.Root, expected providerModState) error {
 	name := filepath.Base(mod.target)
 	stage := ".tmt-mod-" + rand.Text()
 	if err := root.Mkdir(stage, 0755); err != nil {
