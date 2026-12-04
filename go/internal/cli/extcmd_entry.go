@@ -77,15 +77,19 @@ func (app application) runAdapterCommand(ctx context.Context, args []string, std
 	return publish(stdout, stderr, failure, asJSON), true
 }
 
+func missingOfficialExtension(name string) *output.Failure {
+	failure := bindingFailure("EXTENSION_NOT_INSTALLED",
+		fmt.Sprintf("%s %s needs the official extension %q, which is not installed.", flavor.Binary, name, name), 3)
+	failure.Suggestion = fmt.Sprintf("%s extension install %s --yes", flavor.Binary, name)
+	return failure
+}
+
 // The unresolved tail uses Core option arities, unlike the opaque installed tail.
 func publishMissingExtension(stdout, stderr io.Writer, name string, args []string, help bool, searchPath string) int {
 	scan, _ := scanArguments(args)
 	for _, product := range officialExtensions {
 		if product.name == name {
-			failure := bindingFailure("EXTENSION_NOT_INSTALLED",
-				fmt.Sprintf("%s %s needs the official extension %q, which is not installed.", flavor.Binary, name, name), 3)
-			failure.Suggestion = fmt.Sprintf("%s extension install %s --yes", flavor.Binary, name)
-			return publish(stdout, stderr, failure, scan.json)
+			return publish(stdout, stderr, missingOfficialExtension(name), scan.json)
 		}
 	}
 	message := ""

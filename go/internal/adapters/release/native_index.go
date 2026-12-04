@@ -264,6 +264,31 @@ func (s *NativeSource) LatestExtensionVersion(ctx context.Context, product strin
 	return record.Version, nil
 }
 
+// NativeExtensionPreview is the release-index metadata shown before consent.
+type NativeExtensionPreview struct {
+	Version      string
+	ArchiveBytes uint64
+}
+
+// PreviewExtension reads the latest Alpha pointer and record without fetching
+// the manifest or any archive.
+func (s *NativeSource) PreviewExtension(ctx context.Context, product, target string) (NativeExtensionPreview, error) {
+	if !nativeExtensionProduct(product) {
+		return NativeExtensionPreview{}, errors.New("Unknown official extension product.")
+	}
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	record, err := s.latestRecord(ctx, product, NativeAlpha)
+	if err != nil {
+		return NativeExtensionPreview{}, err
+	}
+	archive, found := record.Archives[target]
+	if !found {
+		return NativeExtensionPreview{}, errors.New("Unsupported release-index target.")
+	}
+	return NativeExtensionPreview{Version: record.Version, ArchiveBytes: uint64(archive.Size)}, nil
+}
+
 func nativeExtensionProduct(product string) bool {
 	switch product {
 	case "ops", "remote", "colab", "digest":

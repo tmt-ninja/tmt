@@ -952,3 +952,68 @@ func TestReadLatestAlphaManifestStopsBeforeArchive(t *testing.T) {
 		}
 	}
 }
+
+func TestPreviewExtensionReadsOnlyAlphaMetadata(t *testing.T) {
+	const product = "ops"
+	const version = "1.2.3-alpha.1"
+	const target = "aarch64-apple-darwin"
+	const tag = "tmt-ops-v" + version
+	marshal := func(value any) []byte {
+		t.Helper()
+		body, err := json.Marshal(value)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return body
+	}
+	asset := func(name string, size int) nativeAsset {
+		return nativeAsset{Name: name, URL: nativeReleaseURL(repository, tag+"/"+name), Size: size, SHA256: strings.Repeat("a", 64)}
+	}
+	identity := nativeIdentity{SchemaVersion: 1, Product: product, Tag: tag, Version: version}
+	record := nativeRecord{
+		nativeIdentity: identity, ReleaseID: 19, SourceSHA: strings.Repeat("b", 40),
+		Manifest: asset(nativeManifestName, 12), Archives: make(map[string]nativeAsset),
+	}
+	for i, triple := range nativeTargets {
+		record.Archives[triple] = asset("tmt-ops-"+triple+".tar.gz", 1700+i)
+	}
+	recordBytes := marshal(record)
+	recordURL := nativeIndexURL(repository, "records/"+tag+".json")
+	pointerBytes := marshal(nativePointer{
+		nativeIdentity: identity, Channel: NativeAlpha,
+		Record: nativeAsset{URL: recordURL, Size: len(recordBytes), SHA256: fmt.Sprintf("%x", sha256.Sum256(recordBytes))},
+	})
+	urls := []string{nativeIndexURL(repository, "channels/ops/alpha.json"), recordURL}
+	for _, triple := range []string{target, "unsupported"} {
+		t.Run(triple, func(t *testing.T) {
+			calls := 0
+			source := &NativeSource{get: func(ctx context.Context, url, accept string, limit int, observe nativeDownloadObserver) ([]byte, error) {
+				if calls >= len(urls) || url != urls[calls] {
+					t.Fatalf("unexpected preview request %d: %s", calls, url)
+				}
+				if deadline, ok := ctx.Deadline(); !ok || time.Until(deadline) > 3*time.Second || observe != nil {
+					t.Fatal("preview escaped the three-second metadata deadline")
+				}
+				bodies := [][]byte{pointerBytes, recordBytes}
+				limits := []int{nativePointerLimit, len(recordBytes)}
+				accepts := []string{"application/json", "application/octet-stream"}
+				if limit != limits[calls] || accept != accepts[calls] {
+					t.Fatalf("request %d: accept %q, limit %d", calls, accept, limit)
+				}
+				calls++
+				return bodies[calls-1], nil
+			}}
+			got, err := source.PreviewExtension(t.Context(), product, triple)
+			if calls != 2 {
+				t.Fatalf("preview made %d requests, want 2", calls)
+			}
+			if triple != target {
+				if err == nil || err.Error() != "Unsupported release-index target." || got != (NativeExtensionPreview{}) {
+					t.Fatalf("unsupported preview = %+v, %v", got, err)
+				}
+			} else if err != nil || got != (NativeExtensionPreview{Version: version, ArchiveBytes: uint64(record.Archives[target].Size)}) {
+				t.Fatalf("preview = %+v, %v", got, err)
+			}
+		})
+	}
+}
