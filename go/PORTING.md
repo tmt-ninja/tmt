@@ -4855,6 +4855,17 @@ both runtimes after receiving sync was added.
     legacy-extension-skills 2, skill-refresh 2, driver-consent(e2e) 2,
     extension-context(e2e) 2, extension-upgrade-notice(e2e) 2,
     extension-api(e2e) 1.
+    Install-area gaps (go-3/install-gaps): ported with their TS cases as
+    acceptance tests: install --dir usage errors, hidden subcommand
+    suggestions, the skill refresh worker's operand refusal, and the
+    former-name Core database (#2292). Stricter than native, kept for the
+    final review: skill-refresh.test.ts's 'refreshes bundled names over
+    occupied entries' stays off the Go allowlist, because native refresh.rs
+    replace_link deletes a user-owned file or directory at a registered
+    target without a backup, while Go preserves it as a conflict;
+    tmt-go-lead raises with Core whether native should back up or refuse.
+    setup.test.ts's stalled probe is caller-host discovery (native runs PATH
+    tmux by ancestry when TMUX is unset), routed to go-2.
   - Digest, reply batching, talk completion and attention (CLI-20, CLI-49):
     49 cases; owner go-1; size M. Files: digest-delivery 16, reply-batching
     12, talk-completion(e2e) 10, exchange-attention(e2e) 7,
