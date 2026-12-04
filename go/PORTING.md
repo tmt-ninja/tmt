@@ -2631,10 +2631,11 @@ remove or keep (lead final gap review).
     chosen. Native refuses AGENT_RUNNING (AgentRunning::HostUnobserved); Go
     answers IDENTITY_CONFLICT from the retire's binding check. Nothing is
     removed in either; the code and text differ.
-  Handoff (go-3 park, 12-03 10:00 CST). Next: the open map-built answers
-  above (typed structs in native field order where the shape is fixed; the
-  `orderedObject` in ops_response_timeline.go only where fields vary), then
-  valid-input audits for the operations without TS coverage. For go-1:
+  Handoff (go-3 park, 12-04 11:00 JST). The batch-1 audit, the settle_cwd
+  pair and the strict non-object admission pair passed vet in all three
+  flavors but have not been through the full default and nativecompat
+  suites: the host stayed under the free-memory gate. They wait on branch
+  go-3/night-1204-wip; gate them, rebase and push. Next: batch 2 above. For go-1:
   `adapters/skills/inventory.go` now returns ordered structs (native
   agent_skills.rs order), a struct-order change only. CLI-24 (channel
   inspect and recover) is not started.
@@ -2725,7 +2726,7 @@ remove or keep (lead final gap review).
     to prevent a shifted row from naming another directory, and rejects
     conflicting cwd values across linked appearances.
   - [ ] Divergence for the final gap review: Go's restore guard (`tmux/workspace_restore.go` `guardAt`) is stricter than native `guard`; besides the server it observes the target pane's process and adds `pane_id`, `pane_pid` and `window_id` to the `if-shell` condition, where native checks only the server `pid` and `start_time` (plus the caller's extra conditions).
-  - [x] Restore's cwd check is native settle_cwd (3f2e157862, #7162; cherry-picked into poc/go's rust tree as 4b924c4a8b): `adapters/workspace/restore.go` `settleDirectory` re-reads every 10 ms until the pane reports the saved directory (or the same one through links) and refuses with the last path only after the 2 s settle bound, every read under the restore deadline. The earlier Go-only rule re-read only the server's own cwd, so an empty early read refused at once (CI dispatch 47218810625). Unit-tested with a scripted reader; the paired byte test waits for the rebuilt oracle.
+  - [x] Restore's cwd check is native settle_cwd (3f2e157862, #7162; cherry-picked into poc/go's rust tree as 4b924c4a8b): `adapters/workspace/restore.go` `settleDirectory` re-reads every 10 ms until the pane reports the saved directory (or the same one through links) and refuses with the last path only after the 2 s settle bound, every read under the restore deadline. The earlier Go-only rule re-read only the server's own cwd, so an empty early read refused at once (CI dispatch 47218810625). Unit-tested with a scripted reader and paired with native through a faulted `pane_current_path` read (`TestWorkspaceRestoreWaitsForARestoredPaneDirectoryAndRefusesOneThatNeverSettles`: a late directory completes, a never-settling one refuses after 2 s with the same text).
   - [ ] Open: macOS revival 'respawn pane failed: fork failed: Device not configured' (ENXIO; dispatches 47177252108, 47198759353 and one more, all in `TestWorkspaceRestoreStartsExactResumeAndLiteralBoardArgv...`/go; the runner has kern.tty.ptmx_max 511 and about 16 ptys in use, so not capacity). tmux `respawn-pane -k` sends HUP to the bootstrap shell and calls forkpty at once; openpty opens the new slave in the server before fork, and that open fails. Likely mechanism: macOS hands the just-freed pty index to the new master while the exiting `/bin/sh -i` still holds the old slave. Native runs the same respawn; the one Go-only step before it is `StartRevival`'s `sys.TerminalForeground`, which opens and closes the pane's slave (O_NOCTTY) before respawn. No divergence from native for now (lead 12-04). If it recurs after settle_cwd lands: a bounded macOS stress loop of that test in a dispatch, with and without the TerminalForeground read.
 - [x] `CLI-35` Compose `tick` runs, status and timer controls.
   Bare timer matches native preview, help remains read-only and preview
