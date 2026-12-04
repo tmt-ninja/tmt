@@ -169,3 +169,39 @@ func TestOrchJobImportMatchesNative(t *testing.T) {
 	})
 	compareOrchParity(t, steps, results)
 }
+
+// TestOrchJobSendMatchesNative pins native orch job send (CLI-33) to an
+// owner with no binding, so the request is only queued: the preview, an
+// unknown and an ownerless job, a send under an exact operation id, its
+// receipt replay, and a second send. Request ids are numbered by first
+// use; the operation ids are fixed. No host is involved.
+func TestOrchJobSendMatchesNative(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 120*time.Second)
+	defer cancel()
+	launcher := filepath.Join(t.TempDir(), flavor.Binary)
+	buildPrivateFixture(t, ctx, launcher, "../../cmd/tmt-go")
+	runtimes := []orchParityRuntime{{"go", launcher, flavor.EnvHome}}
+	if native := os.Getenv("TMT_GO_PARITY_NATIVE"); flavor.NativeCompatible && native != "" {
+		runtimes = append(runtimes, orchParityRuntime{"native", native, "TMT_HOME"})
+	}
+	// Every row names its operation id: native generates a random one
+	// otherwise, and prints it in previews and refusals.
+	const first, second = "55555555-5555-4555-8555-555555555555", "66666666-6666-4666-8666-666666666666"
+	schedule := `"schedule":{"kind":"every","zone":"UTC","seconds":60,"anchorMs":0}`
+	steps := [][]string{
+		{"orch", "job", "add", "--file", "owned.json", "--yes", "--json"},
+		{"orch", "job", "add", "--file", "ownerless.json", "--yes", "--json"},
+		{"orch", "job", "send", "j1", "--operation-id", first, "--json"},
+		{"orch", "job", "send", "j9", "--operation-id", first, "--json"},
+		{"orch", "job", "send", "j2", "--yes", "--operation-id", first, "--json"},
+		{"orch", "job", "send", "j1", "--yes", "--operation-id", first, "--json"},
+		{"orch", "job", "send", "j1", "--yes", "--operation-id", first, "--json"},
+		{"orch", "job", "send", "j1", "--yes", "--operation-id", second},
+		{"orch", "job", "show", "j1", "--json"},
+	}
+	results := runOrchParitySteps(t, ctx, runtimes, steps, true, map[string]string{
+		"owned.json":     `{"ownerIdentityId":"<Alice>","message":"Report the build",` + schedule + `}`,
+		"ownerless.json": `{"message":"Nobody owns this",` + schedule + `}`,
+	})
+	compareOrchParity(t, steps, results)
+}

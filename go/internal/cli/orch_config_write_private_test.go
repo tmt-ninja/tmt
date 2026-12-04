@@ -132,8 +132,12 @@ func orchPlanFixture(revision int, enabled bool, name string, priority int) stri
 
 type orchParityRuntime struct{ name, executable, rootKey string }
 
-// orchParityJobID is a job's random UUID where a job answer names it.
-var orchParityJobID = regexp.MustCompile(`"(id|jobId)":"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"`)
+// orchParityJobID is a job's random UUID where a job answer names it, and
+// orchParityRequestID a request id a job send created.
+var (
+	orchParityJobID     = regexp.MustCompile(`"(id|jobId)":"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"`)
+	orchParityRequestID = regexp.MustCompile(`req_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}`)
+)
 
 // runOrchParitySteps runs each step in a fresh private world per runtime
 // (a seeded state root, identities Alice and Bob, no tmux server; the
@@ -144,7 +148,8 @@ var orchParityJobID = regexp.MustCompile(`"(id|jobId)":"[0-9a-f]{8}-[0-9a-f]{4}-
 // and a body "<symlink>NAME" makes the file a symbolic link to NAME.
 // Identity ids print as their names; instants, digests and clocks are
 // masked, and with maskJobIDs a job's random UUID in an "id" or "jobId"
-// field is numbered by first use; identity and plan ids are never masked.
+// field and a created request id are numbered by first use; identity and
+// plan ids are never masked.
 func runOrchParitySteps(t *testing.T, ctx context.Context, runtimes []orchParityRuntime, steps [][]string,
 	maskJobIDs bool, files map[string]string) map[string][]string {
 	t.Helper()
@@ -191,7 +196,7 @@ func runOrchParitySteps(t *testing.T, ctx context.Context, runtimes []orchParity
 				t.Fatal(err)
 			}
 		}
-		var jobs []string
+		var jobs, requests []string
 		for _, step := range steps {
 			if step[0] == "<publish digest>" {
 				db, err := sql.Open("sqlite", (&url.URL{Scheme: "file", Path: root.Database,
@@ -220,6 +225,13 @@ func runOrchParitySteps(t *testing.T, ctx context.Context, runtimes []orchParity
 						jobs, index = append(jobs, id), len(jobs)
 					}
 					return key + `:"<job-` + strconv.Itoa(index+1) + `>"`
+				})
+				text = orchParityRequestID.ReplaceAllStringFunc(text, func(id string) string {
+					index := slices.Index(requests, id)
+					if index < 0 {
+						requests, index = append(requests, id), len(requests)
+					}
+					return "<req-" + strconv.Itoa(index+1) + ">"
 				})
 			}
 			text = orchWriteDigest.ReplaceAllString(text, `"previewDigest":"<digest>"`)
