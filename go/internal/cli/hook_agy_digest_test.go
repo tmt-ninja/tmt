@@ -13,9 +13,11 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/digest"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/drivers/agy"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/home"
@@ -258,7 +260,7 @@ func TestAgyDigestAdmissionUsesOneExactReadBeforeProcessProof(t *testing.T) {
 
 func TestAgyDigestPostContinuationRefusalPrecedence(t *testing.T) {
 	const session = "proved-session"
-	owner := core.ProcessIncarnation{PID: 41, StartIdentity: "owner-start"}
+	owner := core.ProcessIncarnation{PID: 41, StartIdentity: "ps-v1:Mon Jan 1 00:00:00 2024"}
 	main := core.ProcessIncarnation{PID: 42, StartIdentity: "main-start"}
 	identity := core.Identity{ID: "identity", Name: "Worker", CanonicalName: "worker"}
 	expected := core.Binding{
@@ -270,12 +272,14 @@ func TestAgyDigestPostContinuationRefusalPrecedence(t *testing.T) {
 	}
 	launch := core.HookCaptureLaunch{BindingID: expected.ID, IdentityID: identity.ID, OwnerPID: owner.PID, OwnerStart: owner.StartIdentity}
 	for _, tc := range []struct {
-		name   string
-		mutate func(*agyDigestSnapshotFixture, *core.EndpointProbe)
-		want   hookDigestRefusal
-		proved bool
+		name      string
+		mutate    func(*agyDigestSnapshotFixture, *core.EndpointProbe)
+		want      hookDigestRefusal
+		proved    bool
+		ownerGone bool
 	}{
 		{name: "exact", proved: true},
+		{name: "exact snapshot with exited owner", ownerGone: true, want: "launch:owner_not_live"},
 		{name: "missing binding", mutate: func(f *agyDigestSnapshotFixture, _ *core.EndpointProbe) {
 			f.binding = nil
 		}, want: "launch:binding"},
@@ -334,9 +338,26 @@ func TestAgyDigestPostContinuationRefusalPrecedence(t *testing.T) {
 			if tc.mutate != nil {
 				tc.mutate(f, &probe)
 			}
-			got, err := finishAgyDigestContinuation(t.Context(), f, f.endpoint, probe, launch, owner, main, session, expected)
-			if f.reads != 1 || f.inRead {
-				t.Fatalf("snapshot reads=%d, still open=%t", f.reads, f.inRead)
+			ownerProbes := 0
+			got, err := finishAgyDigestContinuation(t.Context(), f, f.endpoint, probe, launch, owner, main, session, expected,
+				func(_ context.Context, pid int) (runtime.Observation, error) {
+					ownerProbes++
+					if f.inRead || pid != int(owner.PID) {
+						t.Fatalf("owner checked in snapshot=%t or wrong pid=%d", f.inRead, pid)
+					}
+					if tc.ownerGone {
+						return runtime.Observation{State: runtime.Gone}, nil
+					}
+					return runtime.Observation{State: runtime.Alive, Incarnation: runtime.Incarnation{
+						PID: pid, Start: owner.StartIdentity,
+					}}, nil
+				})
+			wantProbes := 0
+			if tc.proved || tc.ownerGone {
+				wantProbes = 1
+			}
+			if f.reads != 1 || f.inRead || ownerProbes != wantProbes {
+				t.Fatalf("snapshot reads=%d, still open=%t, owner probes=%d, want %d", f.reads, f.inRead, ownerProbes, wantProbes)
 			}
 			if tc.proved {
 				if err != nil || got == nil || got.launch != launch || got.runtime != main ||
@@ -358,6 +379,64 @@ func TestAgyDigestPostContinuationRefusalPrecedence(t *testing.T) {
 			if err != tc.want || reportDigestWorkerFailure(&stderr, err) != 1 || stderr.String() != string(tc.want) ||
 				digestRefusalFromWorker([]byte(stderr.String())) != tc.want {
 				t.Fatalf("worker refusal=%q (%v), want %q", stderr.String(), err, tc.want)
+			}
+		})
+	}
+}
+
+func TestAgyDigestContinuationOwnerRefusals(t *testing.T) {
+	const oldStart = "ps-v1:Mon Jan 1 00:00:00 2024"
+	const newStart = "ps-v1:Mon Jan 1 00:00:01 2024"
+	owner := core.ProcessIncarnation{PID: 41, StartIdentity: oldStart}
+	exact := runtime.Incarnation{PID: int(owner.PID), Start: oldStart}
+	reused := runtime.Incarnation{PID: int(owner.PID), Start: newStart}
+	for _, tc := range []struct {
+		name        string
+		observation runtime.Observation
+		probeErr    error
+		expired     bool
+		want        hookDigestRefusal
+	}{
+		{name: "exact live", observation: runtime.Observation{State: runtime.Alive, Incarnation: exact}},
+		{name: "live reuse", observation: runtime.Observation{State: runtime.Alive, Incarnation: reused}, want: "launch:owner"},
+		{name: "gone", observation: runtime.Observation{State: runtime.Gone}, want: "launch:owner_not_live"},
+		{name: "stopped", observation: runtime.Observation{State: runtime.Suspended, Incarnation: exact}, want: "launch:owner_not_live"},
+		{name: "zombie", observation: runtime.Observation{State: runtime.UnreapedZombie, Incarnation: exact}, want: "launch:owner_not_live"},
+		{name: "unknown", want: "launch:owner_probe"},
+		{name: "failed probe", probeErr: errors.New("private probe failed"), want: "launch:owner_probe"},
+		{name: "expired failed probe", expired: true, probeErr: context.DeadlineExceeded, want: "launch:deadline"},
+		{name: "expired unknown", expired: true, want: "launch:deadline"},
+		{name: "expired live", expired: true, observation: runtime.Observation{State: runtime.Alive, Incarnation: exact}, want: "launch:deadline"},
+		{name: "expired reuse", expired: true, observation: runtime.Observation{State: runtime.Alive, Incarnation: reused}, want: "launch:owner"},
+		{name: "wrong live PID", observation: runtime.Observation{State: runtime.Alive, Incarnation: runtime.Incarnation{PID: 43, Start: oldStart}}, want: "launch:owner_probe"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			if tc.expired {
+				expired, cancel := context.WithDeadline(ctx, time.Now().Add(-time.Second))
+				defer cancel()
+				ctx = expired
+			}
+			calls := 0
+			err := checkAgyDigestContinuationOwner(ctx, owner, func(observedCtx context.Context, pid int) (runtime.Observation, error) {
+				calls++
+				if pid != int(owner.PID) || observedCtx != ctx {
+					t.Fatal("owner check changed the recorded PID or callback budget")
+				}
+				return tc.observation, tc.probeErr
+			})
+			if calls != 1 {
+				t.Fatalf("owner probes=%d, want 1", calls)
+			}
+			if tc.want == "" {
+				if err != nil {
+					t.Fatalf("exact owner refused: %v", err)
+				}
+				return
+			}
+			var stderr strings.Builder
+			if err != tc.want || reportDigestWorkerFailure(&stderr, err) != 1 || stderr.String() != string(tc.want) {
+				t.Fatalf("owner refusal=%v stderr=%q, want %q", err, &stderr, tc.want)
 			}
 		})
 	}

@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"reflect"
+	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/digest"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/drivers/agy"
@@ -253,13 +254,14 @@ func proveAgyDigestLaunch(ctx context.Context, store ports.Store, endpoint core.
 	if !changed {
 		return nil, nil
 	}
-	return finishAgyDigestContinuation(ctx, store, endpoint, probe, launch, owner, main, session, expected)
+	return finishAgyDigestContinuation(ctx, store, endpoint, probe, launch, owner, main, session, expected, observer.Observe)
 }
 
 // Match the final coordinate checks in native verified_digest_launch once
 // continuation has committed. Unrelated drift still refuses the exact handoff.
 func finishAgyDigestContinuation(ctx context.Context, store ports.Store, endpoint core.EndpointKey, probe core.EndpointProbe,
 	launch core.HookCaptureLaunch, owner, main core.ProcessIncarnation, session string, expected core.Binding,
+	observeOwner func(context.Context, int) (runtime.Observation, error),
 ) (*agyDigestLaunchEvidence, error) {
 	fresh, remembered, missing, err := readAgyDigestTarget(ctx, store, endpoint)
 	if err != nil {
@@ -289,6 +291,9 @@ func finishAgyDigestContinuation(ctx context.Context, store ports.Store, endpoin
 	evidence, _ := core.EvaluateBinding(remembered.Identity, &binding, probe)
 	switch evidence {
 	case core.BindingActive:
+		if err := checkAgyDigestContinuationOwner(ctx, owner, observeOwner); err != nil {
+			return nil, err
+		}
 		return &agyDigestLaunchEvidence{launch: launch, binding: binding, runtime: main,
 			selection: fresh.CaptureSelectionFingerprint}, nil
 	case core.BindingEndpointLost, core.BindingMarkerMismatch:
@@ -296,6 +301,37 @@ func finishAgyDigestContinuation(ctx context.Context, store ports.Store, endpoin
 	default:
 		return nil, nil
 	}
+}
+
+// Only a live observation of the same PID with a different valid start
+// means reuse. Suspended, gone and zombie observations have their own result.
+func checkAgyDigestContinuationOwner(ctx context.Context, owner core.ProcessIncarnation,
+	observe func(context.Context, int) (runtime.Observation, error),
+) error {
+	expected := runtime.Incarnation{PID: int(owner.PID), Start: owner.StartIdentity}
+	observation, err := observe(ctx, expected.PID)
+	deadline, bounded := ctx.Deadline()
+	expired := bounded && !time.Now().Before(deadline)
+	if err == nil {
+		switch observation.State {
+		case runtime.Alive:
+			if observation.Incarnation == expected {
+				if expired {
+					return hookDigestRefusal("launch:deadline")
+				}
+				return ctx.Err()
+			}
+			if observation.Incarnation.PID == expected.PID && observation.Incarnation.Valid() {
+				return hookDigestRefusal("launch:owner")
+			}
+		case runtime.Gone, runtime.Suspended, runtime.UnreapedZombie:
+			return hookDigestRefusal("launch:owner_not_live")
+		}
+	}
+	if expired {
+		return hookDigestRefusal("launch:deadline")
+	}
+	return hookDigestRefusal("launch:owner_probe")
 }
 
 func agyDigestContinuationFailure(ctx context.Context, stage string, err error) hookDigestRefusal {

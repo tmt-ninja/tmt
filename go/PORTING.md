@@ -3863,8 +3863,14 @@ remove or keep (lead final gap review).
   remains quiet. `TestAgyDigestPostContinuationRefusalPrecedence` maps
   injected snapshots to worker tokens and pins refusal without handoff
   evidence. This slice is source-mapped with fake snapshots; hosted paired
-  Agy regressions are pending. Handoff: go-1/cli49g-wip, remaining caller,
-  process, owner and continuation diagnostics still open.
+  Agy regressions are pending. An exact refreshed snapshot is followed
+  by one owner observation within the same callback deadline, matching
+  native `owner_check` after continuation. The pure
+  `TestAgyDigestContinuationOwnerRefusals` pins live reuse, non-live and
+  unavailable probes, and deadline precedence. The snapshot fixture
+  confirms the probe runs after the read closes and only on exact evidence.
+  Handoff: go-1/cli49g2-wip, remaining caller, process, ordinary owner and
+  continuation diagnostics still open. Hosted verification pending.
 - [x] `CLI-49h`. Antigravity legacy `__focus-hook` restart notice.
   `runAgyDigest` uses the native `AgyLifecycle::encode_hook_notice` shape
   after exact launch proof on the empty path and after the active-attempt
