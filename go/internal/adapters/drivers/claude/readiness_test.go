@@ -78,3 +78,23 @@ func TestClaudeInitialIdleRequiresExactLiveManagedLaunch(t *testing.T) {
 		})
 	}
 }
+
+// Native claude.rs ClaudeObservation carries the start payload's model as
+// reported (driver_state::after_start validates it later); a model that is
+// not a string refuses the whole payload, as serde does.
+func TestClaudeStartupDecodesReportedModel(t *testing.T) {
+	for _, tc := range []struct {
+		payload, session string
+		model            *string
+	}{
+		{`{"hook_event_name":"SessionStart","source":"resume","session_id":"s","model":"model-a"}`, "s", new("model-a")},
+		{`{"hook_event_name":"SessionStart","source":"startup","session_id":"s"}`, "s", nil},
+		{`{"hook_event_name":"SessionStart","source":"startup","session_id":"s","model":null}`, "s", nil},
+		{`{"hook_event_name":"SessionStart","source":"startup","session_id":"s","model":7}`, "", nil},
+	} {
+		got := decodeStartup([]byte(tc.payload))
+		if got.session != tc.session || (got.model == nil) != (tc.model == nil) || got.model != nil && *got.model != *tc.model {
+			t.Errorf("%s: session %q model %v", tc.payload, got.session, got.model)
+		}
+	}
+}
