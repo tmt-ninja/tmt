@@ -1027,4 +1027,16 @@ nav.tmt-ui-rail .tmt-ui-rail-group-action:disabled {
     display: none;
   }
 }
+/* A locked section still opens its explanation. Its label and trailing lock stay muted. */
+.tmt-ui-rail-sub-item:has(> [data-menu-lock]) {
+  color: var(--tmt-ui-color-secondary);
+}
+.tmt-ui-rail-sub-item > [data-menu-lock] {
+  display: inline-flex;
+  flex: none;
+}
+[data-menu-lock] > .tmt-ui-shell-icon {
+  width: var(--tmt-ui-rail-sub-icon-size);
+  height: var(--tmt-ui-rail-sub-icon-size);
+}
 /* END app shell */

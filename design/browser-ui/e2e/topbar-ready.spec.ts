@@ -51,3 +51,18 @@ for (const scenario of ['nativeReadiness', 'hostedReadiness', 'reactReadiness'] 
     expect(errors).toEqual([]);
     expect(await page.locator('.tmt-ui-shell').count()).toBe(0);
   });
+
+test('the open leading menu keeps focus when a refresh changes its shape', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto(`${fixturePath}.html`);
+  const result = await page.evaluate(async (path) => {
+    const fixture = await import(/* @vite-ignore */ path);
+    return fixture.leadingMenuFocusDuringRefresh();
+  }, `${fixturePath}.tsx`);
+  expect(result).toEqual({
+    focusedAtOpen: true,
+    replaced: true,
+    focusedAfterRefresh: true,
+    stillOpen: true,
+  });
+});

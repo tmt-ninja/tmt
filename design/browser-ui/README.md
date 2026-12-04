@@ -213,6 +213,8 @@ An optional `leading` node replaces the glyph in its column; its `label` is incl
 accessible name. The shell clones the decorative node and leaves its meaning to the host.
 Module rows show nonzero attention as a dot with its count in the accessible name and tooltip.
 Optional `ShellMenuItem.icon` adds a decorative leading icon; rows without one retain their indent.
+A `locked` section has a muted label and trailing lock. Its link still opens the section’s
+read-only explanation, and `note` supplies the accessible description.
 A group may supply `fallbackIcon` for iconless rows; an explicit row icon wins. Colab uses
 `layout-dashboard` for its dashboard group, independently of the group label.
 Group headings use sentence case, label typography and `rail-group-height`.

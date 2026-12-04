@@ -72,7 +72,8 @@ it('shows the Remote sections first and marks the exact path current', () => {
     expect(group.items.map((item) => item.id)).toEqual(sectionIds);
     expect(group.items.filter((item) => item.current).map((item) => item.id)).toEqual([id]);
     expect(group.items.find((item) => item.id === 'invites')).toMatchObject({
-      label: 'Locked · Invites',
+      label: 'Invites',
+      locked: true,
       note: 'Access is not confirmed. Check again before making changes.',
       href: 'https://door.test/remote/invites',
     });

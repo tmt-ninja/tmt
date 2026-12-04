@@ -6433,10 +6433,24 @@ test('Remote tab frame keeps unknown, Member locks and designated Admin separate
     const tabs = remoteSections(page);
     await openRemoteSections(page);
     await expect(tabs.getByRole('link')).toHaveCount(9);
-    await expect(tabs.getByRole('link', { name: 'Locked · Invites' })).toHaveAccessibleDescription(
-      'Only an admin can invite people to this Remote. Ask the person who manages this Remote.',
-    );
-    await pickRemoteSection(page, 'Locked · Invites');
+    for (const [label, reason] of [
+      [
+        'Invites',
+        'Only an admin can invite people to this Remote. Ask the person who manages this Remote.',
+      ],
+      [
+        'Service & upgrade',
+        "Only an admin can manage this Remote's service and upgrade steps. Ask the person who manages this Remote.",
+      ],
+    ] as const) {
+      const row = tabs.getByRole('link', { name: label, exact: true });
+      await expect(row).toHaveAccessibleDescription(reason);
+      await expect(
+        row.locator('.tmt-ui-module-menu-label + [data-menu-lock] > svg[aria-hidden="true"]'),
+      ).toBeVisible();
+      await expect(row).not.toHaveAttribute('aria-disabled');
+    }
+    await pickRemoteSection(page, 'Invites');
     await expect(page).toHaveURL(`${origin}/remote/invites`);
     await expect(page.locator('#remote-locked')).toContainText(
       'Only an admin can invite people to this Remote.',
@@ -6451,7 +6465,7 @@ test('Remote tab frame keeps unknown, Member locks and designated Admin separate
     expect(operations.filter((op) => op.startsWith('remote.invites.'))).toEqual([]);
     await expect(page.locator('#invitation-confirm')).toBeDisabled();
     await context.grantPermissions(['clipboard-read', 'clipboard-write']);
-    await pickRemoteSection(page, 'Locked · Service & upgrade');
+    await pickRemoteSection(page, 'Service & upgrade');
     await expect(page.locator('#remote-locked')).toContainText(
       "Only an admin can manage this Remote's service and upgrade steps.",
     );

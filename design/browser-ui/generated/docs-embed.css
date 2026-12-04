@@ -5761,4 +5761,16 @@ tmt-tui-frame,
   }
 }
 
+.tmt-ui-rail-sub-item:has(> [data-menu-lock]) {
+  color: var(--tmt-ui-color-secondary);
+}
+.tmt-ui-rail-sub-item > [data-menu-lock] {
+  display: inline-flex;
+  flex: none;
+}
+[data-menu-lock] > .tmt-ui-shell-icon {
+  width: var(--tmt-ui-rail-sub-icon-size);
+  height: var(--tmt-ui-rail-sub-icon-size);
+}
+
 }

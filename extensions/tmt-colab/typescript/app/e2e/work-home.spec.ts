@@ -347,9 +347,9 @@ for (const width of [1440, 390])
         }, url);
       await openWork('/colab/all?stage=all&q=Mockup');
       const branch = page.locator('#list-fixture');
-      const views = branch.locator('.tmt-ui-rail-leading').getByRole('list', { name: 'Work' });
-      const home = views.getByRole('link', { name: 'Home', exact: true });
-      const list = views.getByRole('link', { name: /^List(?: · .+)?$/ });
+      const views = branch.locator('.tmt-ui-rail-leading .tmt-ui-rail-sub-items');
+      const home = views.getByRole('link', { name: 'Work', exact: true });
+      const list = views.getByRole('link', { name: /^All pages · [1-9]\d* total(?:, .+)?$/ });
       await expect(page).toHaveURL(/\/colab\/work\/list\?/);
       await expect(branch.getByRole('tablist', { name: 'Work' })).toHaveCount(0);
       await expect(branch.locator('[data-page-list]')).toBeVisible();
@@ -357,7 +357,10 @@ for (const width of [1440, 390])
       // The drawer, or a wide screen's menu floated from the pill (#6997).
       await openModuleNavigation(page, branch);
       await expect(rail.locator('.tmt-ui-shell-brand-machine')).toBeVisible();
-      await expect(views.getByRole('link')).toHaveCount(2);
+      await expect(views).toHaveAttribute('aria-label', 'Colab');
+      await expect(views.locator('.tmt-ui-module-menu-label')).toHaveText(['Work', 'All pages']);
+      await expect(rail.getByRole('link', { name: 'Home', exact: true })).toHaveCount(1);
+      await expect(list.locator('.tmt-ui-shell-count')).toHaveText(/^[1-9]\d*$/);
       await expect(list).toHaveAttribute('aria-current', 'page');
       expect((await views.boundingBox())!.y).toBeLessThan(
         (await rail.locator('.tmt-ui-rail-item').first().boundingBox())!.y,

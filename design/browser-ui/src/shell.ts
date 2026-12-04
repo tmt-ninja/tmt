@@ -107,6 +107,8 @@ export interface ShellMenuItem {
   icon?: ShellIcon;
   /** Up to two host-owned commands, shown on hover/focus without activating this link. */
   actions?: readonly ShellMenuIconAction[];
+  /** A section that can open its read-only explanation; `note` names the restriction. */
+  locked?: boolean;
   /** Shown but not followed; `note` says why (its tooltip and description). */
   disabled?: boolean;
   note?: string;
@@ -858,6 +860,12 @@ export function mountShell(
       anchor.append(slot);
     } else if (mark) anchor.append(icon(document, mark));
     anchor.append(label);
+    if (item.locked) {
+      const lock = document.createElement('span');
+      lock.setAttribute('data-menu-lock', '');
+      lock.append(icon(document, 'lock'));
+      anchor.append(lock);
+    }
     if (item.emphasis === 'unread') {
       anchor.dataset.emphasis = 'unread';
       const spoken = document.createElement('span');
@@ -956,7 +964,6 @@ export function mountShell(
   // A parent row: its link, a disclosure beside it and, while expanded, one level of children.
   const disclose = (
     row: HTMLLIElement,
-    anchor: HTMLAnchorElement,
     item: ShellMenuItem,
     index: number,
     selected: ShellMenuItem | undefined,
@@ -964,9 +971,7 @@ export function mountShell(
     const live = () => latest.menu?.groups[index]?.items.find((entry) => entry.id === item.id);
     const expanded = item.expanded === true;
     row.classList.add('tmt-ui-rail-menu-row');
-    row.dataset.menuItem = item.id;
     row.dataset.disclosure = expanded ? 'open' : 'closed';
-    anchor.dataset.railPart = 'link';
     const button = document.createElement('button');
     button.type = 'button';
     button.className = 'tmt-ui-rail-group-action tmt-ui-rail-disclosure';
@@ -1094,10 +1099,12 @@ export function mountShell(
           selected,
           group.fallbackIcon,
         );
+        row.dataset.menuItem = item.id;
         row.dataset.menuGroup = String(index);
+        anchor.dataset.railPart = 'link';
         row.append(anchor);
         if (item.actions?.length || group.reorder) controls?.decorate(row, anchor, item);
-        if (item.children?.length) disclose(row, anchor, item, index, selected);
+        if (item.children?.length) disclose(row, item, index, selected);
         entries.append(row);
       }
       if (group.add) {

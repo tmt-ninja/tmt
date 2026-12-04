@@ -1038,11 +1038,12 @@ function remoteMenu(actions, shell = void 0) {
 			const access = remoteTabAccess(route, projection?.current.role);
 			return {
 				id: route.id,
-				label: access.locked ? `Locked · ${route.label}` : route.label,
+				label: route.label,
 				href: href(route.id),
 				current: route.id === showing,
 				total: route.id === "remotes" ? projection?.rows.length : route.id === "members" ? people : void 0,
 				totalLabel: route.id === "members" && people ? `${people} ${people === 1 ? "person" : "people"}` : void 0,
+				locked: access.locked || void 0,
 				note: access.locked ? access.reason : void 0
 			};
 		});

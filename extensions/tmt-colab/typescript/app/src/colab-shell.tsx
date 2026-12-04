@@ -152,14 +152,14 @@ export function ColabShell({
       groups: [
         {
           leading: workMenu,
-          label: workMenu ? text.workHome.title : undefined,
+          label: workMenu ? text.product : undefined,
           items: [
             ...(workMenu
               ? [
                   {
                     id: 'work-home',
                     icon: 'house' as const,
-                    label: text.workHome.homeTab,
+                    label: text.workHome.title,
                     href: href(WORK_HOME_PATH),
                     current: workRoute,
                   },
@@ -168,7 +168,7 @@ export function ColabShell({
             {
               id: 'all',
               icon: 'list',
-              label: workMenu ? text.workHome.listTab : text.pageList.allPages,
+              label: text.pageList.allPages,
               href: href(WORK_LIST_PATH),
               total: all!.count,
               count: all!.waiting ? shellCount(all!.waiting) : undefined,

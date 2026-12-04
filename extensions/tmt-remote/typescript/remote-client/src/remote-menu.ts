@@ -29,7 +29,7 @@ export function remoteMenu(actions: Actions, shell: RemoteShell | undefined = re
       const access = remoteTabAccess(route, projection?.current.role);
       return {
         id: route.id,
-        label: access.locked ? `Locked · ${route.label}` : route.label,
+        label: route.label,
         href: href(route.id),
         current: route.id === showing,
         total:
@@ -42,6 +42,7 @@ export function remoteMenu(actions: Actions, shell: RemoteShell | undefined = re
           route.id === 'members' && people
             ? `${people} ${people === 1 ? 'person' : 'people'}`
             : undefined,
+        locked: access.locked || undefined,
         note: access.locked ? access.reason : undefined,
       };
     });

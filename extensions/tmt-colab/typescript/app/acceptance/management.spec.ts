@@ -495,7 +495,8 @@ test('sidebar shortcuts reorder and delete survive a real served-page reload', a
       await save.getByRole('button', { name: 'Save', exact: true }).click();
       await expect(save).not.toBeVisible();
       await openShellMenu(page);
-      await expect(list).toHaveAccessibleName(/^List(?: · .+)?$/);
+      await expect(list).toHaveAccessibleName(/^All pages · [1-9]\d* total(?:, .+)?$/);
+      await expect(list.locator('.tmt-ui-module-menu-label')).toHaveText('All pages');
       await list.click();
       await expect(homeList(page)).toBeVisible();
       await expect(list).toHaveAttribute('aria-current', 'page');

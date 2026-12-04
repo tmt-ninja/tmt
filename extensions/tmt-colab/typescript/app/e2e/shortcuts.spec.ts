@@ -143,7 +143,7 @@ for (const width of [390, 1440])
       await openWideMenu(page);
       if (width === 390) await page.getByRole('button', { name: /^tmt · / }).click();
       await expect(rail(page).locator('.tmt-ui-rail-sub-group > span')).toHaveText([
-        'Work',
+        'Colab',
         'Shortcuts',
         'Dashboards',
       ]);

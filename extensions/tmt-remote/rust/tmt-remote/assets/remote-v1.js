@@ -4649,6 +4649,12 @@ function mountShell(root, view, select, layerHost) {
 			anchor.append(slot);
 		} else if (mark) anchor.append(icon(document, mark));
 		anchor.append(label);
+		if (item.locked) {
+			const lock = document.createElement("span");
+			lock.setAttribute("data-menu-lock", "");
+			lock.append(icon(document, "lock"));
+			anchor.append(lock);
+		}
 		if (item.emphasis === "unread") {
 			anchor.dataset.emphasis = "unread";
 			const spoken = document.createElement("span");
@@ -4722,13 +4728,11 @@ function mountShell(root, view, select, layerHost) {
 		menuInteractions.push(controls);
 		return controls;
 	};
-	const disclose = (row, anchor, item, index, selected) => {
+	const disclose = (row, item, index, selected) => {
 		const live = () => latest.menu?.groups[index]?.items.find((entry) => entry.id === item.id);
 		const expanded = item.expanded === true;
 		row.classList.add("tmt-ui-rail-menu-row");
-		row.dataset.menuItem = item.id;
 		row.dataset.disclosure = expanded ? "open" : "closed";
-		anchor.dataset.railPart = "link";
 		const button = document.createElement("button");
 		button.type = "button";
 		button.className = "tmt-ui-rail-group-action tmt-ui-rail-disclosure";
@@ -4825,10 +4829,12 @@ function mountShell(root, view, select, layerHost) {
 			for (const item of group.items) {
 				const row = document.createElement("li");
 				const anchor = menuEntry("tmt-ui-module-menu-item tmt-ui-rail-sub-item", item, selected, group.fallbackIcon);
+				row.dataset.menuItem = item.id;
 				row.dataset.menuGroup = String(index);
+				anchor.dataset.railPart = "link";
 				row.append(anchor);
 				if (item.actions?.length || group.reorder) controls?.decorate(row, anchor, item);
-				if (item.children?.length) disclose(row, anchor, item, index, selected);
+				if (item.children?.length) disclose(row, item, index, selected);
 				entries.append(row);
 			}
 			if (group.add) {
@@ -5246,11 +5252,12 @@ function remoteMenu(actions, shell = remoteShell()) {
 			const access = remoteTabAccess(route, projection?.current.role);
 			return {
 				id: route.id,
-				label: access.locked ? `Locked · ${route.label}` : route.label,
+				label: route.label,
 				href: href(route.id),
 				current: route.id === showing,
 				total: route.id === "remotes" ? projection?.rows.length : route.id === "members" ? people : void 0,
 				totalLabel: route.id === "members" && people ? `${people} ${people === 1 ? "person" : "people"}` : void 0,
+				locked: access.locked || void 0,
 				note: access.locked ? access.reason : void 0
 			};
 		});
