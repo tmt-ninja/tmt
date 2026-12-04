@@ -26,6 +26,10 @@ func (e *EmbeddedCodexCallerProbeError) Unwrap() error { return e.err }
 // caller whose live incarnation differs from the running binding.
 var ErrEmbeddedCodexDigestSessionMismatch = errors.New("embedded Codex Digest caller differs from the recorded runtime")
 
+// ErrEmbeddedCodexDigestAwaitingRuntimeMismatch reports an independent
+// caller that cannot continue the awaiting binding's recorded runtime.
+var ErrEmbeddedCodexDigestAwaitingRuntimeMismatch = errors.New("embedded Codex Digest caller cannot continue the awaiting runtime")
+
 // ProveEmbeddedCodexHook verifies a callback inside the exact managed
 // foreground. Callers supply the captured owner and a fresh pane probe.
 // Shared app-server callbacks require separate channel enrollment evidence.
@@ -120,6 +124,10 @@ func (o Observer) ProveEmbeddedCodexHook(ctx context.Context, identity core.Iden
 	}
 	if sessionMismatch {
 		return Incarnation{}, ErrEmbeddedCodexDigestSessionMismatch
+	}
+	if o.CheckAwaitingCodexRuntime && session.Runtime != nil &&
+		(session.Runtime.PID != uint64(live.Incarnation.PID) || session.Runtime.StartIdentity != live.Incarnation.Start) {
+		return Incarnation{}, ErrEmbeddedCodexDigestAwaitingRuntimeMismatch
 	}
 	liveOwner, err := o.Observe(ctx, owner.PID)
 	if err != nil || liveOwner.Match(owner) != Alive {

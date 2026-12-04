@@ -74,6 +74,9 @@ type Observer struct {
 	ReportCallerProbeFailure bool
 	// RequireLiveCaller also reports inconclusive main-process evidence.
 	RequireLiveCaller bool
+	// CheckAwaitingCodexRuntime fences the caller against the recorded
+	// runtime before probing the launcher for full Codex Digest.
+	CheckAwaitingCodexRuntime bool
 }
 
 const probeLimit = 512

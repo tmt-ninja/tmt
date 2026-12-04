@@ -63,6 +63,7 @@ func TestEmbeddedCodexHookRechecksIncarnationsAndPlacement(t *testing.T) {
 		move, optIn, noCandidate, nonzero, requireLive                    bool
 		differentPID, sessionMismatch, stopBeforeOwner, misplaced, nested bool
 		wantErr, callerError                                              bool
+		awaiting, checkAwaiting, awaitingMismatch                         bool
 		want                                                              int
 	}{
 		{name: "owned", want: 20},
@@ -97,6 +98,16 @@ func TestEmbeddedCodexHookRechecksIncarnationsAndPlacement(t *testing.T) {
 			args: "/fixture/codex app-server", stopBeforeOwner: true},
 		{name: "different PID with inconclusive argv stays quiet", optIn: true, differentPID: true,
 			args: "/fixture/other", stopBeforeOwner: true},
+		{name: "awaiting different runtime PID stops before owner", awaiting: true, checkAwaiting: true, differentPID: true,
+			wantErr: true, awaitingMismatch: true, stopBeforeOwner: true},
+		{name: "awaiting reused PID stops before owner", awaiting: true, checkAwaiting: true, pidReuse: "20",
+			wantErr: true, awaitingMismatch: true, stopBeforeOwner: true},
+		{name: "awaiting same runtime still probes launcher", awaiting: true, checkAwaiting: true, failStage: "owner", wantErr: true},
+		{name: "awaiting shared argv yields no runtime mismatch", awaiting: true, checkAwaiting: true, differentPID: true,
+			args: "/fixture/codex app-server", stopBeforeOwner: true},
+		{name: "awaiting inconclusive argv retains raw error", awaiting: true, checkAwaiting: true, differentPID: true,
+			args: "/fixture/other", wantErr: true, stopBeforeOwner: true},
+		{name: "ordinary awaiting runtime drift retains its proof", awaiting: true, differentPID: true, want: 20},
 		{name: "owner error stays raw", optIn: true, failStage: "owner", wantErr: true},
 		{name: "placement recheck error stays raw", optIn: true, failStage: "later", wantErr: true},
 		{name: "argv error stays raw", optIn: true, args: "/fixture/other", wantErr: true},
@@ -104,10 +115,14 @@ func TestEmbeddedCodexHookRechecksIncarnationsAndPlacement(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			snapshots := 0
 			expected := binding
+			if test.awaiting {
+				expected.Session.RuntimeState = "unknown"
+				expected.Session.LastTransition = new("ended")
+			}
 			if test.differentPID {
 				expected.Session.Runtime = &core.ProcessIncarnation{PID: 21, StartIdentity: start}
 			}
-			observer := Observer{ReportCallerProbeFailure: test.optIn, RequireLiveCaller: test.requireLive, Process: codexHookProbeRunner(func(spec ports.ProcessSpec) (ports.Bounded, error) {
+			runner := codexHookProbeRunner(func(spec ports.ProcessSpec) (ports.Bounded, error) {
 				if spec.Args[0] == "-A" {
 					snapshots++
 					if test.stopBeforeOwner && snapshots > 1 {
@@ -157,11 +172,14 @@ func TestEmbeddedCodexHookRechecksIncarnationsAndPlacement(t *testing.T) {
 					return ports.Bounded{Stdout: []byte("Sun Nov 29 10:30:00 2026 " + test.callerStatus)}, nil
 				}
 				return ports.Bounded{Stdout: []byte(live)}, nil
-			})}
+			})
+			observer := Observer{Process: runner, ReportCallerProbeFailure: test.optIn,
+				RequireLiveCaller: test.requireLive, CheckAwaitingCodexRuntime: test.checkAwaiting}
 			got, err := observer.ProveEmbeddedCodexHook(t.Context(), identity, expected, probe, Incarnation{PID: 15, Start: start}, 40)
 			var callerError *EmbeddedCodexCallerProbeError
 			if (err != nil) != test.wantErr || errors.As(err, &callerError) != test.callerError ||
-				errors.Is(err, ErrEmbeddedCodexDigestSessionMismatch) != test.sessionMismatch || got.PID != test.want {
+				errors.Is(err, ErrEmbeddedCodexDigestSessionMismatch) != test.sessionMismatch ||
+				errors.Is(err, ErrEmbeddedCodexDigestAwaitingRuntimeMismatch) != test.awaitingMismatch || got.PID != test.want {
 				t.Fatalf("proof = %+v, %v, want PID %d and typed caller error %t", got, err, test.want, test.callerError)
 			}
 		})

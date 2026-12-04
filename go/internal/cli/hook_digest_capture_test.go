@@ -1234,16 +1234,16 @@ func TestEmbeddedCodexDigestPreservesCallerSnapshotRefusals(t *testing.T) {
 	ref := ports.PaneRef{Server: server.Socket, PaneID: "%9"}
 	failure := errors.New("private endpoint probe failure")
 	for _, tc := range []struct {
-		name, unboundCaller, conflict, awaiting      string
-		probeErr, readErr                            error
-		retry, expire, commandExit, malformed, drift bool
-		pinned, unobserved, rechecking               bool
-		processFailure, expireOnProcess              bool
-		runtimeDrift, expireOnRead, success          bool
-		marked, missingOwner, paneDrift, supplied    bool
-		ended, unknown, plain, paneRuntime           bool
-		wantProbes, wantReads, wantUnboundProbes     int
-		refusal                                      hookDigestRefusal
+		name, unboundCaller, conflict, awaiting                  string
+		probeErr, readErr                                        error
+		retry, expire, commandExit, malformed, drift             bool
+		pinned, unobserved, rechecking                           bool
+		processFailure, expireOnProcess                          bool
+		runtimeDrift, differentRuntimePID, expireOnRead, success bool
+		marked, missingOwner, paneDrift, supplied                bool
+		ended, unknown, plain, paneRuntime                       bool
+		wantProbes, wantReads, wantUnboundProbes                 int
+		refusal                                                  hookDigestRefusal
 	}{
 		{name: "explicit failure", probeErr: failure, wantProbes: 1, refusal: "launch:caller_probe", rechecking: true},
 		{name: "deadline wins over explicit failure", probeErr: failure, expire: true, wantProbes: 1, refusal: "launch:deadline"},
@@ -1360,6 +1360,14 @@ func TestEmbeddedCodexDigestPreservesCallerSnapshotRefusals(t *testing.T) {
 			wantProbes: 1, wantReads: 1, refusal: "launch:caller:process"},
 		{name: "proved runtime drift settles recheck unsent", runtimeDrift: true, rechecking: true,
 			wantProbes: 1, wantReads: 1, refusal: "launch:session"},
+		{name: "awaiting reused PID settles scoped recheck unsent", awaiting: "cleared", supplied: true, runtimeDrift: true,
+			rechecking: true, wantProbes: 1, wantReads: 1, refusal: "launch:binding"},
+		{name: "awaiting different PID refuses before launcher", awaiting: "resumed", runtimeDrift: true, differentRuntimePID: true,
+			wantProbes: 1, wantReads: 1, refusal: "launch:binding"},
+		{name: "awaiting caller error precedes runtime fence", awaiting: "ended", supplied: true, processFailure: true,
+			wantProbes: 1, wantReads: 1, refusal: "launch:caller:process"},
+		{name: "awaiting caller error after deadline precedes runtime fence", awaiting: "ended", supplied: true,
+			processFailure: true, expireOnProcess: true, wantProbes: 1, wantReads: 1, refusal: "launch:deadline"},
 		{name: "caller process failure after deadline", processFailure: true, expireOnProcess: true,
 			wantProbes: 1, wantReads: 1, refusal: "launch:deadline"},
 	} {
@@ -1406,6 +1414,9 @@ func TestEmbeddedCodexDigestPreservesCallerSnapshotRefusals(t *testing.T) {
 				}
 				if tc.paneRuntime {
 					main.PID = binding.PanePID
+				}
+				if tc.differentRuntimePID {
+					main.PID = 47
 				}
 				if tc.success {
 					store.remembered = &core.ResumeSnapshot{Identity: *identity, PriorBinding: &binding,
@@ -1513,7 +1524,7 @@ func TestEmbeddedCodexDigestPreservesCallerSnapshotRefusals(t *testing.T) {
 						return ports.Bounded{Stdout: fmt.Appendf(nil,
 							"44 1 44 45 sh\n46 44 45 45 tmt-go\n45 46 45 45 codex\n%d 45 45 45 tmt-go\n", os.Getpid())}, nil
 					case len(spec.Args) == 6 && (spec.Args[1] == "45" || tc.success && spec.Args[1] == "46"):
-						if tc.success {
+						if tc.success || tc.differentRuntimePID {
 							return ports.Bounded{Stdout: []byte("Sat Jan 1 00:00:00 2000 S\n")}, nil
 						}
 						return ports.Bounded{Stdout: []byte("Sun Jan 2 00:00:00 2000 S\n")}, nil

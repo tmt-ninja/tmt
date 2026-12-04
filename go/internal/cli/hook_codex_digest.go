@@ -252,8 +252,15 @@ func (app application) withCodexDigestLaunch(ctx context.Context, root home.Root
 	if capture.Binding.ID == "" || !validHookIncarnation(capture.Owner) {
 		return nil
 	}
+	observer.CheckAwaitingCodexRuntime = selection == 0 && hookAwaitingNextSession(sessionState) &&
+		sessionState.PlainProgram == nil && sessionState.Runtime.PID != capture.Binding.PanePID &&
+		validHookIncarnation(*sessionState.Runtime) && storedOwner != nil && *storedOwner == capture.Owner &&
+		(scope == nil || validDigestHookLaunch(*scope))
 	owner := runtime.Incarnation{PID: int(capture.Owner.PID), Start: capture.Owner.StartIdentity}
 	main, err := observer.ProveEmbeddedCodexHook(ctx, capture.Identity, capture.Binding, probe, owner, os.Getpid())
+	if errors.Is(err, runtime.ErrEmbeddedCodexDigestAwaitingRuntimeMismatch) {
+		return hookDigestRefusal("launch:binding")
+	}
 	if errors.Is(err, runtime.ErrEmbeddedCodexDigestSessionMismatch) {
 		return hookDigestRefusal("launch:session")
 	}

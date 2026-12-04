@@ -4149,8 +4149,11 @@ remove or keep (lead final gap review).
   exact active pane caller before `launch:binding`
   (`provider_hook_command.rs:2197-2203,1250-1256`). Fakes pin the three
   transitions, caller/deadline precedence, and no continuation or claim.
-  Matching awaiting scopes, plain and pane-owned runtimes keep their
-  existing proof path.
+  Matching awaiting launches also refuse a different proved embedded
+  runtime before launcher observation or continuation
+  (`binding/session.rs:582-589`, `provider_hook_command.rs:2205-2229,1250-1256`).
+  Fakes pin different and reused PIDs, shared argv, a matching runtime
+  reaching the launcher, and definitely-unsent scoped recheck.
   Handoff:
   go-1/next-wip, remaining caller, process and continuation diagnostics
   still open. Focused checks only.
