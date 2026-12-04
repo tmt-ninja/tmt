@@ -2737,11 +2737,13 @@ remove or keep (lead final gap review).
     shell.run in the member's verified directory (stdout, stderr, exit) and
     for an unknown identity, then identity.stop's not-found and conflict
     answers and its refusal for a shell member with no recorded agent
-    session, keeping or closing, with the pane's survival compared. Still
-    open: terminal.command.run and keep on a framed session (`tmt api
-    --session`), saved terminals that exist (move, openShell, remove), a
-    built-in member's resume and relaunch, identity.stop of a running agent,
-    and skills.install/remove.
+    session, keeping or closing, with the pane's survival compared by its
+    exact pid. skills.install and skills.remove already run as three
+    unchanged `test/native/api.test.ts` cases in the typescript-parity
+    allowlist. Still open: terminal.command.run and keep on a framed session
+    (`tmt api --session`), saved terminals that exist (move, openShell,
+    remove), a built-in member's resume and relaunch, and identity.stop of a
+    running agent.
   `identity.remove` follows native verified_stop remove_by_id: the active
   marker clears through the binding's own host (tmux and built-in members in
   the shared writer, an external driver right after the retire), then

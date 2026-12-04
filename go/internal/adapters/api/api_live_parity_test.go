@@ -305,9 +305,12 @@ func TestAPIMemberShellAndStopMatchNativeBytes(t *testing.T) {
 				unknown, "<id>").Replace(text)
 			return clock.ReplaceAllString(text, `$1:0`)
 		}
+		// The member's own pane process, by exact pid: a stop may end only
+		// this private world's member, and a refused stop must leave it.
+		panePID := strings.TrimSpace(w.server.Run("display-message", "-p", "-t", w.pane, "#{pane_pid}"))
 		paneAlive := func() bool {
-			for _, pane := range strings.Fields(w.server.Run("list-panes", "-a", "-F", "#{pane_id}")) {
-				if pane == w.pane {
+			for _, line := range strings.Split(strings.TrimSpace(w.server.Run("list-panes", "-a", "-F", "#{pane_id} #{pane_pid}")), "\n") {
+				if line == w.pane+" "+panePID {
 					return true
 				}
 			}
@@ -325,6 +328,9 @@ func TestAPIMemberShellAndStopMatchNativeBytes(t *testing.T) {
 		call("identity.stop", `{"identityId":"`+w.memberID+`","expectedName":"Other","close":false}`)
 		call("identity.stop", `{"identityId":"`+w.memberID+`","expectedName":"Peer","close":false}`)
 		call("identity.stop", `{"identityId":"`+w.memberID+`","expectedName":"Peer","close":true}`)
+		if strings.Contains(got[len(got)-1], `"error"`) && !paneAlive() {
+			t.Fatalf("%s: a refused stop ended the member's pane process %s", w.rt.name, panePID)
+		}
 		answers[w.rt.name] = got
 	})
 	for _, line := range answers["go"] {
