@@ -172,7 +172,9 @@ press outside and focus moving on to a control outside close it, and focus retur
 A host header without the shared bar leaves the pill its measured `--tmt-ui-shell-open-width`.
 The shell root publishes `--tmt-ui-shell-bar-height` from its bar's border-box layout height.
 Sticky descendants can read it in CSS as the bar or its route content changes. The shell clears
-the property on disposal.
+the property on disposal. Routes with a viewport-sized scroller use
+`--tmt-ui-shell-content-height` for the space available below the shell chrome. Hosted route margins
+stay inside the shared main box.
 The shell and heading metrics follow the concept website: 232px rail, 45px module
 rows, 33px sub-items and a 45px brand mark. Body and display text use
 `Inter, -apple-system, system-ui, "Segoe UI", sans-serif`, without bundled fonts or

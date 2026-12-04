@@ -49,7 +49,7 @@
   overflow-x: auto;
 }
 :root[data-chrome='hosted'] .docs {
-  --docs-viewport: calc(100dvh - var(--design-header-height, var(--tmt-ui-header-height)));
+  --docs-viewport: var(--tmt-ui-shell-content-height, 100dvh);
 }
 /* On a desktop the docs' own top bar is empty (the host's header carries brand, switcher and
    actions), so the outline sits at the top of the workspace. */

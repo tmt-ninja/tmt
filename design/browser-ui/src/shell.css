@@ -7,6 +7,10 @@
      menu's tab row on a phone. Hosts subtract it from their viewport-high minimums. */
   --tmt-ui-module-menu-row-height: 44px;
   --tmt-ui-shell-lead: 0px;
+  /* One viewport's content room, measured separately from the bar's physical layout height. */
+  --tmt-ui-shell-content-height: calc(
+    100dvh - var(--tmt-ui-shell-bar-height, var(--tmt-ui-header-height)) - var(--tmt-ui-shell-lead)
+  );
   /* The pill's width; mountShell measures it for a host header without the shared bar. */
   --tmt-ui-shell-open-width: 0px;
   /* The floating menu's width on a wide screen. */
@@ -114,6 +118,10 @@
 .tmt-ui-shell-main {
   grid-area: 2 / 2;
   min-width: 0;
+}
+.tmt-ui-shell[data-hosted-topbar] .tmt-ui-shell-main {
+  /* A route's first margin belongs inside its content box, even on a short page. */
+  display: flow-root;
 }
 .tmt-ui-shell-loading {
   grid-area: 2 / 2;

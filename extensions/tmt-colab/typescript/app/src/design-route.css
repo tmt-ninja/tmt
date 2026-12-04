@@ -1,5 +1,5 @@
 .design-workspace {
-  height: calc(100dvh - var(--tmt-ui-shell-bar-height, var(--tmt-ui-header-height)));
+  height: var(--tmt-ui-shell-content-height);
   overflow: auto;
   min-width: 0;
 }
@@ -29,7 +29,7 @@
   top: 0;
   align-self: start;
   box-sizing: border-box;
-  max-height: calc(100dvh - var(--tmt-ui-shell-bar-height, var(--tmt-ui-header-height)));
+  max-height: var(--tmt-ui-shell-content-height);
   overflow-y: auto;
   overscroll-behavior: contain;
 }

@@ -368,6 +368,7 @@ body:not(:has(.tmt-ui-shell)) {
    then coverage and method. Product facts and missing evidence come from the existing read. */
 .tmt-page.digest {
   width: min(100% - 64px, 960px);
+  margin-block-start: var(--tmt-ui-space-l);
 }
 .digest-head {
   display: grid;
