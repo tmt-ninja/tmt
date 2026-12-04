@@ -6,7 +6,7 @@ import {
   ROW_TYPE,
   tableColumns,
 } from './block-model.js';
-import { formatMarks, marksThrough } from './block-marks.js';
+import { autolinkedThrough, formatMarks, marksThrough } from './block-marks.js';
 import { posBetween } from './block-pos.js';
 import { BlockTree } from './block-tree.js';
 import { keepsProp } from './blocks.js';
@@ -150,7 +150,16 @@ function tableOp(
       column(op.column);
       const was = current.cells?.[op.column] ?? '';
       const text = textMerge.merge(op.base ?? was, was, op.text, op.overlap).text;
-      map.set(op.row, { ...current, cells: { ...current.cells, [op.column]: text } });
+      const through = op.autolink ? autolinkedThrough : marksThrough;
+      const { [op.column]: kept, ...others } = current.cellMarks ?? {};
+      const marks = through(was, text, kept);
+      const cellMarks = marks.length ? { ...others, [op.column]: marks } : others;
+      const { cellMarks: _held, ...entry } = current;
+      map.set(op.row, {
+        ...entry,
+        cells: { ...current.cells, [op.column]: text },
+        ...(Object.keys(cellMarks).length && { cellMarks }),
+      });
       break;
     }
     default: {

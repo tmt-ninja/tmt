@@ -52,6 +52,7 @@ import {
   BLOCK_CELL_BYTES,
   BLOCK_TEXT_BYTES,
   RETYPE_TYPES,
+  autolinkBefore,
   richType,
   validMarkValue,
 } from './blocks.js';
@@ -1184,6 +1185,41 @@ export function useBlockEditing(
     },
     [out, typedOps],
   );
+  /** A space or Enter typed after a bare URL links it (#7202). The typing goes out first and the
+   * link is a step of its own, so ⌘Z takes the link back before the text. */
+  const linkTyped = useCallback(
+    async (current: BlockTextSync, at: number) => {
+      clearTimeout(timer.current);
+      await inflight.current;
+      if (sync.current !== current) return;
+      const block = treeRef.current.get(current.id);
+      if (!block) return;
+      const ops = typedOps(current);
+      let local: BlockRecord;
+      try {
+        [local] = applyOps([block], ops) as [BlockRecord];
+      } catch {
+        return;
+      }
+      // Linked or code text, or a page that moved under the typing, keeps the typing only.
+      const link =
+        local.text === current.text
+          ? autolinkBefore(current.text, local.marks ?? [], at)
+          : undefined;
+      if (!link) {
+        if (ops.length) await out(current, ops);
+        return;
+      }
+      const op: BlockOp = {
+        op: 'text',
+        id: current.id,
+        format: { from: link.from, to: link.to, mark: 'link', value: link.value },
+      };
+      history.current.record(new BlockTree([local]), [op]);
+      await out(current, [...ops, op]);
+    },
+    [out, typedOps],
+  );
   /** Tab or Shift+Tab in a list item or to-do: its indent moves, with the typing not sent yet. */
   const indent = useCallback(
     async (current: BlockTextSync, by: 1 | -1) => {
@@ -1273,9 +1309,14 @@ export function useBlockEditing(
       if (!block) return;
       const scalars = [...current.text];
       const rest = scalars.slice(0, range.from).join('') + scalars.slice(range.to).join('');
-      if (blocks.length === 1 && !(block.type === 'paragraph' && !rest)) {
+      const [one] = blocks as [PastedBlock];
+      // One paragraph's worth is typing, even into an empty paragraph (a linked URL, say): only
+      // another type replaces an empty paragraph.
+      if (
+        blocks.length === 1 &&
+        (one.type === 'paragraph' || !(block.type === 'paragraph' && !rest))
+      ) {
         // Inline: the pasted text is typing, with its own marks on top.
-        const [one] = blocks as [PastedBlock];
         const head = scalars.slice(0, range.from).join('');
         const text = head + one.text + scalars.slice(range.to).join('');
         const shown = current.text;
@@ -1719,6 +1760,23 @@ export function useBlockEditing(
         }
       }
       if (
+        event.key === ' ' &&
+        collapsed &&
+        richType(block.type) &&
+        !menu &&
+        !mention &&
+        autolinkBefore(text, [], at)
+      ) {
+        const chars = [...text];
+        const typed = [...chars.slice(0, at), ' ', ...chars.slice(at)].join('');
+        if (byteLength(typed) <= BLOCK_TEXT_BYTES) {
+          current.typed(typed);
+          showRef.current(current, { text: typed, caret: at + 1, from: text, dropped: false });
+          void linkTyped(current, at);
+          return true;
+        }
+      }
+      if (
         collapsed &&
         !event.shiftKey &&
         text === '' &&
@@ -1731,7 +1789,10 @@ export function useBlockEditing(
       }
       // A plain block (code, a diagram's source) takes the line feed; a rich one splits.
       if (event.key === 'Enter' && !event.shiftKey && richType(block.type) && collapsed) {
-        void split(current, at);
+        // The link lands before the split, so the split carries it in the text it keeps.
+        if (autolinkBefore(text, [], at))
+          void linkTyped(current, at).then(() => split(current, at));
+        else void split(current, at);
         return true;
       }
       if (event.key === 'Backspace' && at === 0 && collapsed && !event.shiftKey) {
@@ -1750,6 +1811,7 @@ export function useBlockEditing(
       format,
       indent,
       convertList,
+      linkTyped,
       mentionRows,
       pickMention,
       closePage,

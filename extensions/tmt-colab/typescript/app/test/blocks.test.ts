@@ -3,7 +3,7 @@ import * as Y from 'yjs';
 import vectors from '../../../contracts/vectors/blocks-v1.json';
 import pageVectors from '../../../contracts/vectors/blocks-page-v1.json';
 import { canonical } from '../src/closed.js';
-import { richFromRuns, validateBlocks } from '../src/blocks.js';
+import { autolinks, richFromRuns, validateBlocks, type Mark } from '../src/blocks.js';
 import { validateProjection, type DecoderCommand } from '../src/fold-protocol.js';
 
 const page = (blocks: unknown) => ({
@@ -11,6 +11,12 @@ const page = (blocks: unknown) => ({
   title: 'Blocks',
   pageType: 'blocks' as const,
   blocks: blocks as Record<string, unknown>,
+});
+
+// The bare URLs a writer links (#7202), the same cases the native `RichText::autolinks` runs.
+it.each(vectors.autolink)('autolinks: $name', ({ text, links, ...rest }) => {
+  const marks = ('marks' in rest ? rest.marks : []) as Mark[];
+  expect(autolinks(text, marks)).toEqual(links);
 });
 
 it.each(vectors.valid)('accepts: $name', ({ blocks }) => {

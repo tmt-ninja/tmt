@@ -1513,6 +1513,7 @@
 }
 
 .tmt-block-inline-code {
+  line-height: 1;
   padding: 0 4px;
   border-radius: var(--tmt-ui-radius-field);
   background: var(--tmt-ui-surface-selection);

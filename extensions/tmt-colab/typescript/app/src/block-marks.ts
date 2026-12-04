@@ -1,6 +1,6 @@
 import { textMerge } from '@tmt/colab-client';
 import type { BlockOp, TextMark } from './block-model.js';
-import { type Mark, richFromRuns } from './blocks.js';
+import { autolinks, type Mark, richFromRuns } from './blocks.js';
 
 /** One character's marks: a flag mark as `true`, a valued mark as its value. */
 type CharMarks = Partial<Record<TextMark, unknown>>;
@@ -26,6 +26,28 @@ export function marksThrough(before: string, after: string, marks: readonly Mark
   for (const hunk of textMerge.hunks([...before], [...after]).reverse())
     chars.splice(hunk.from, hunk.to - hunk.from, ...Array.from(hunk.text, () => ({})));
   return canonical(after, chars);
+}
+
+/** `marks` through an edit that autolinks (#7202), as the serve's `autolink`: the marks kept, plus a
+ * link on each bare URL that overlaps text the edit wrote, where each hunk's text lands after the
+ * hunks before it. */
+export function autolinkedThrough(
+  before: string,
+  after: string,
+  marks: readonly Mark[] = [],
+): Mark[] {
+  let out = marksThrough(before, after, marks);
+  const written: [number, number][] = [];
+  let moved = 0;
+  for (const hunk of textMerge.hunks([...before], [...after])) {
+    const length = Array.from(hunk.text).length;
+    written.push([hunk.from + moved, hunk.from + moved + length]);
+    moved += length - (hunk.to - hunk.from);
+  }
+  for (const link of autolinks(after, out))
+    if (written.some(([from, to]) => from < to && link.from < to && link.to > from))
+      out = formatMarks(after, out, { ...link, mark: 'link' });
+  return out;
 }
 
 /** `mark` set on scalar `from..to` (`value` `false` or `null` clears it), as a `format` op applies:

@@ -57,7 +57,9 @@ a revision. A batch refused because the page moved before its commit is prepared
 times; `COLAB_STALE_BASE` after the last attempt means the page kept moving, so run it again. Block IDs are generated; `--id` picks one.
 Nothing goes in a block's text as HTML: marks are separate (`block text ... --mark bold --from 0 --to 5`;
 `--value` for `link`, `agent` and `block`, `--clear` to remove). A `block` value is a block ID on
-this page, or `PAGE/ID` for a block on another page.
+this page, or `PAGE/ID` for a block on another page. A bare `https://` or `http://` URL you write
+(insert, replace, set, a table cell, each batch op) becomes a link by itself, without its trailing
+punctuation; a batch op with `"autolink": false` keeps it plain, and `--mark link --clear` unlinks one.
 
 URLs: a link mark and a file's `href` take `https://`, `http://` or `mailto:`, an image's `src` takes
 `https://` only; a file's `href` and an image's `src` also take `colab-attachment:TOKEN` (8 hex

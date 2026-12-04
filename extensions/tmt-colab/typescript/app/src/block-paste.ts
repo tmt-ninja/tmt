@@ -1,5 +1,5 @@
 import { linkHref } from '@tmt/browser-ui/blocks';
-import { richType, type Mark } from './blocks.js';
+import { autolinks, richType, type Mark } from './blocks.js';
 import type { BlockType } from './block-model.js';
 import { MAX_INDENT } from './block-ops.js';
 import { parseMarkdown, type Block, type Inline } from './markdown.js';
@@ -53,20 +53,31 @@ const clean = (text: string) =>
  * inert document (nothing in it loads or runs): headings, list items, paragraphs and preformatted
  * text become blocks; bold, italic, code and http(s)/mailto links stay as marks; anything else pastes
  * as its text, and an element with a `src` (an image, a frame) is dropped. Plain text splits into
- * paragraphs at blank lines; a single line feed stays inside its block. A plain block (code, a
- * diagram's source), one paragraph of plain text, or a lone link is left to the editor's own paste.
+ * paragraphs at blank lines; a single line feed stays inside its block. Bare http(s) URLs in the
+ * text become links (#7202). A plain block (code, a diagram's source), or one paragraph of plain
+ * text with no URL, is left to the editor's own paste.
  */
 export function pasted(into: BlockType, html: string, text: string): Paste {
   if (!richType(into)) return undefined;
-  const plain = text.trim();
-  if (!html.trim() && (!plain || linkHref(plain))) return undefined;
-  const blocks = html.trim() ? fromHtml(html) : fromText(text);
-  if (!blocks) return undefined;
-  if (blocks.length > PASTE_BLOCKS) return { tooLarge: true };
+  if (!html.trim() && !text.trim()) return undefined;
+  const found = html.trim() ? fromHtml(html) : fromText(text);
+  if (found && found.length > PASTE_BLOCKS) return { tooLarge: true };
+  const blocks = (
+    found ?? [{ type: 'paragraph', text: clean(text.replace(/\r\n?/g, '\n')), marks: [] }]
+  ).map(linked);
   // One plain paragraph is the editor's own paste: it keeps today's caret and undo.
   if (blocks.length === 1 && blocks[0]!.type === 'paragraph' && !blocks[0]!.marks.length)
     return undefined;
   return { blocks };
+}
+
+/** A block with its bare URLs linked, except in code. */
+function linked(block: PastedBlock): PastedBlock {
+  if (block.type === 'code') return block;
+  const links = autolinks(block.text, block.marks);
+  if (!links.length) return block;
+  const marks = [...block.marks, ...links.map((link) => ({ ...link, mark: 'link' as const }))];
+  return { ...block, marks };
 }
 
 function fromText(text: string): PastedBlock[] | undefined {

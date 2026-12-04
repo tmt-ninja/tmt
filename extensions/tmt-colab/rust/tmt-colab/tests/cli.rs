@@ -10703,6 +10703,74 @@ fn page_check_explains_block_batch_input() {
 }
 
 #[test]
+fn block_writes_link_the_bare_urls_they_write() {
+    let pilot = Pilot::new(None);
+    let created = pilot.call(&["page", "create", "--title", "Links", "--json"]);
+    let page = created["pageId"].as_str().unwrap();
+    let marks = |block: &str| {
+        pilot.call(&["block", "get", page, block, "--json"])["block"]["text"]["marks"].clone()
+    };
+    let link = |from: u64, to: u64, url: &str| json!({"from": from, "to": to, "mark": "link", "value": url});
+    let inserted = pilot.call(&[
+        "block",
+        "insert",
+        page,
+        "--type",
+        "paragraph",
+        "--text",
+        "Read https://example.com/guide.",
+        "--json",
+    ]);
+    let block = inserted["blockIds"][0].as_str().unwrap();
+    assert_eq!(
+        marks(block),
+        json!([link(5, 30, "https://example.com/guide")])
+    );
+    pilot.call(&[
+        "block",
+        "text",
+        page,
+        block,
+        "--find",
+        "Read",
+        "--replace",
+        "Read http://a.example or",
+        "--json",
+    ]);
+    assert_eq!(
+        marks(block),
+        json!([
+            link(5, 21, "http://a.example"),
+            link(25, 50, "https://example.com/guide")
+        ])
+    );
+    let file = pilot.root.join("ops.json");
+    let ids = [
+        "10000000-0000-4000-8000-000000000071",
+        "10000000-0000-4000-8000-000000000072",
+    ];
+    fs::write(
+        &file,
+        json!([
+            {"op": "insert", "id": ids[0], "type": "todo", "text": "Check https://b.example"},
+            {"op": "insert", "id": ids[1], "type": "paragraph", "text": "https://c.example", "autolink": false},
+        ])
+        .to_string(),
+    )
+    .unwrap();
+    pilot.call(&[
+        "block",
+        "batch",
+        page,
+        "--file",
+        file.to_str().unwrap(),
+        "--json",
+    ]);
+    assert_eq!(marks(ids[0]), json!([link(6, 23, "https://b.example")]));
+    assert_eq!(marks(ids[1]), json!([]));
+}
+
+#[test]
 fn paragraph_list_marker_hints_match_block_writes_and_page_check() {
     let pilot = Pilot::new(None);
     let created = pilot.call(&["page", "create", "--title", "Lists", "--json"]);

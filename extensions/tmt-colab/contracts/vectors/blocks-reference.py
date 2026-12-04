@@ -287,12 +287,92 @@ bad("a deleted flag that is a boolean", {bid(1): para(deleted=True)})
 bad("more blocks than a page holds", {bid(i): para("", pos="V") for i in range(1, 2050)})
 bad("a table with too many rows", {bid(1): block("table"), **{bid(i + 2): block("row", parent=bid(1), cells={}) for i in range(513)}})
 
+# ---- autolink ----------------------------------------------------------------------------------
+# Which bare URLs in rich text become `link` marks when a writer asks for it (#7202): the browser on
+# a space, an Enter or a paste, and the CLI on its writes. An independent model of the rule, checked
+# against the hand-written expectation of every case.
+CLOSERS = {")": "(", "]": "["}
+TRAILING = set(".,;:!?'\"*>")
+OPENERS = set("([<\"'")
+
+
+def autolink_model(s, marks=()):
+    chars = list(s)
+    covered = set()
+    for m in marks:
+        if m["mark"] in ("link", "code"):
+            covered.update(range(m["from"], m["to"]))
+    out = []
+    at = 0
+    while at < len(chars):
+        if chars[at].isspace() or ord(chars[at]) < 0x20 or 0x7F <= ord(chars[at]) < 0xA0:
+            at += 1
+            continue
+        end = at
+        while end < len(chars) and not (chars[end].isspace() or ord(chars[end]) < 0x20 or 0x7F <= ord(chars[end]) < 0xA0):
+            end += 1
+        start = at
+        while start < end and chars[start] in OPENERS:
+            start += 1
+        token = "".join(chars[start:end])
+        scheme = next((p for p in ("https://", "http://") if token.startswith(p)), None)
+        if scheme:
+            stop = end
+            while stop > start:
+                last = chars[stop - 1]
+                url = "".join(chars[start:stop])
+                if last in TRAILING or (last in CLOSERS and url.count(CLOSERS[last]) < url.count(last)):
+                    stop -= 1
+                else:
+                    break
+            url = "".join(chars[start:stop])
+            if len(url) > len(scheme) and len(url.encode()) <= 2048 and not covered & set(range(start, stop)):
+                out.append({"from": start, "to": stop, "value": url})
+        at = end
+    return out
+
+
+autolink = []
+
+
+def link_case(name, s, links, marks=None):
+    case = {"name": name, "text": s, "links": links}
+    if marks:
+        case["marks"] = marks
+    assert autolink_model(s, marks or ()) == links, (name, autolink_model(s, marks or ()))
+    autolink.append(case)
+
+
+link_case("a URL between words", "see https://example.com/a for details", [{"from": 4, "to": 25, "value": "https://example.com/a"}])
+link_case("an http URL", "http://example.com", [{"from": 0, "to": 18, "value": "http://example.com"}])
+link_case("a sentence's full stop stays out", "Read https://example.com.", [{"from": 5, "to": 24, "value": "https://example.com"}])
+link_case("a trailing comma and query stay right", "go to https://a.example/p?q=1&r=2, then", [{"from": 6, "to": 33, "value": "https://a.example/p?q=1&r=2"}])
+link_case("parentheses around a URL stay out", "(https://example.com/x)", [{"from": 1, "to": 22, "value": "https://example.com/x"}])
+link_case("balanced parentheses in a URL stay in", "https://en.wikipedia.org/wiki/Foo_(bar)", [{"from": 0, "to": 39, "value": "https://en.wikipedia.org/wiki/Foo_(bar)"}])
+link_case("quotes around a URL stay out", "\"https://q.example\"", [{"from": 1, "to": 18, "value": "https://q.example"}])
+link_case("two URLs", "http://a.example and https://b.example", [{"from": 0, "to": 16, "value": "http://a.example"}, {"from": 21, "to": 38, "value": "https://b.example"}])
+link_case("a URL after a line break and before a tab", "line\nhttps://n.example\tend", [{"from": 5, "to": 22, "value": "https://n.example"}])
+link_case("offsets count scalar values", "🐈 https://x.example", [{"from": 2, "to": 19, "value": "https://x.example"}])
+link_case("a script URL is not a link", "javascript:alert(1) https://ok.example", [{"from": 20, "to": 38, "value": "https://ok.example"}])
+link_case("mailto is not autolinked", "write to mailto:a@b.example", [])
+link_case("a scheme with nothing after it", "https:// is a prefix", [])
+link_case("an upper-case scheme", "HTTPS://X.EXAMPLE", [])
+link_case("a scheme inside a word", "see:https://x.example", [])
+link_case("a URL over the mark's 2048 bytes", "https://" + "a" * 2041, [])
+link_case("a URL at the mark's 2048 bytes", "https://" + "a" * 2040, [{"from": 0, "to": 2048, "value": "https://" + "a" * 2040}])
+link_case("text already linked stays as it is", "docs https://x.example", [], marks=[{"from": 5, "to": 22, "mark": "link", "value": "https://y.example"}])
+link_case("code stays code", "run https://x.example", [], marks=[{"from": 4, "to": 21, "mark": "code"}])
+link_case("a table cell's two lines, as a browser cell commit or the CLI writes them", "Docs\nhttps://cell.example/a)", [{"from": 5, "to": 27, "value": "https://cell.example/a"}])
+link_case("bold text is linked too", "https://x.example", [{"from": 0, "to": 17, "value": "https://x.example"}], marks=[{"from": 0, "to": 17, "mark": "bold"}])
+
 doc = {
     "format": "tmt-colab-blocks",
     "version": 1,
     "description": "Hand-authored cases for the closed `blocks` value of a structured page (#6004), written by blocks-reference.py. `valid` values are accepted and `invalid` ones refused, each for the one rule its name states. Shared by the native validator and the browser fold validator; limits are the colab-v1 \"Structured pages\" limits.",
     "valid": valid,
     "invalid": invalid,
+    "autolinkDescription": "Bare URLs that become `link` marks when a writer asks for autolinking (#7202): a token of non-space, non-control characters that starts with `https://` or `http://` (lower-case), after any opening `(`, `[`, `<` or quote, with trailing `.,;:!?*>` and quotes, and a `)` or `]` without its opener in the URL, left out. It must hold something after the scheme, pass the link mark's 2048-byte rule, and not overlap a `link` or `code` mark. `mailto:` is not autolinked. Offsets count scalar values. `links` are the marks the writer adds.",
+    "autolink": autolink,
 }
 text = json.dumps(doc, ensure_ascii=False, indent=2) + "\n"
 
@@ -499,7 +579,7 @@ attach_doc = {
 }
 attach_text = json.dumps(attach_doc, ensure_ascii=False, indent=2) + "\n"
 
-outputs = [(OUT, text, f"{len(valid)} valid, {len(invalid)} invalid"), (PAGES, page_text, f"{len(pages)} cases"), (ATTACHMENTS, attach_text, f"{len(cases)} cases")]
+outputs = [(OUT, text, f"{len(valid)} valid, {len(invalid)} invalid, {len(autolink)} autolink"), (PAGES, page_text, f"{len(pages)} cases"), (ATTACHMENTS, attach_text, f"{len(cases)} cases")]
 for path, body, summary in outputs:
     if "--write" in sys.argv:
         path.write_text(body, encoding="utf-8")

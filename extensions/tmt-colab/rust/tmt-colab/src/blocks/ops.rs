@@ -148,6 +148,14 @@ fn after_of(op: &Value) -> Result<After<'_>> {
 fn string(value: &Value) -> Result<&str> {
     Ok(text(value)?)
 }
+/// An op's `autolink`: true asks for the bare URLs its written text touches to be linked (#7202).
+fn autolinking(op: &Value) -> Result<bool> {
+    match op.get("autolink") {
+        None => Ok(false),
+        Some(Value::Bool(on)) => Ok(*on),
+        Some(_) => Err(Refusal::Invalid),
+    }
+}
 fn plain_text(value: &Value, bytes: usize) -> Result<&str> {
     let value = string(value)?;
     require(super::text::valid_text(value, bytes))?;
@@ -163,6 +171,32 @@ impl Editing {
     }
     fn note(&mut self, op: &str, key: &str) {
         self.ops.push(json!({"op": op, "id": key}));
+    }
+
+    /// Link each bare URL in `current` that touches a span the op wrote, `[from, to)` (#7202), as
+    /// the format steps a writer would send.
+    fn link_written(
+        &mut self,
+        key: &str,
+        column: Option<&str>,
+        current: &mut RichText,
+        written: &[(usize, usize)],
+    ) -> Result<()> {
+        for (from, to, url) in current.autolinks() {
+            if !written.iter().any(|&(a, b)| a < b && from < b && to > a) {
+                continue;
+            }
+            current.format(from, to, "link", Some(&url))?;
+            self.steps.push(Step::Format {
+                id: key.into(),
+                column: column.map(str::to_owned),
+                from,
+                to,
+                mark: "link".into(),
+                value: Some(url),
+            });
+        }
+        Ok(())
     }
 
     /// The sort key for a block placed under `parent` after `after`, among the siblings the block
@@ -201,7 +235,7 @@ impl Editing {
         keys(
             op,
             &["op", "id", "type"],
-            &["parent", "after", "props", "text"],
+            &["parent", "after", "props", "text", "autolink"],
         )?;
         let key = id(&op["id"])?;
         let block_type = string(&op["type"])?;
@@ -241,6 +275,12 @@ impl Editing {
             block: block.clone(),
         });
         self.doc.insert(key.into(), block);
+        if autolinking(op)? && schema::rich(block_type) {
+            let mut text = self.text_of(key, None)?;
+            let written = [(0, text.len())];
+            self.link_written(key, None, &mut text, &written)?;
+            self.store_text(key, None, &text)?;
+        }
         self.note("insert", key);
         Ok(())
     }
@@ -432,6 +472,7 @@ impl Editing {
             });
         }
         let owner = || (key.to_owned(), column.map(str::to_owned));
+        let mut written = Vec::new();
         let forms = ["replace", "set", "format"]
             .iter()
             .filter(|f| op.get(**f).is_some())
@@ -451,6 +492,7 @@ impl Editing {
             let from = whole[..at].chars().count();
             let to = from + find.chars().count();
             current.splice(from, to, with);
+            written.push((from, from + with.chars().count()));
             let (id, column) = owner();
             self.steps.push(Step::Splice {
                 id,
@@ -471,8 +513,16 @@ impl Editing {
             let merged = merge::merge_with(base, &whole, set, overlap);
             let (before, after): (Vec<char>, Vec<char>) =
                 (whole.chars().collect(), merged.text.chars().collect());
+            let hunks = merge::hunks(&before, &after);
+            // Where each hunk's text ends up: its start moved by the hunks before it.
+            let mut moved = 0isize;
+            for hunk in &hunks {
+                let from = (hunk.from as isize + moved) as usize;
+                written.push((from, from + hunk.text.len()));
+                moved += hunk.text.len() as isize - (hunk.to - hunk.from) as isize;
+            }
             // Last hunk first, so each offset still counts the text before it as the page holds it.
-            for hunk in merge::hunks(&before, &after).into_iter().rev() {
+            for hunk in hunks.into_iter().rev() {
                 let replacement: String = hunk.text.iter().collect();
                 current.splice(hunk.from, hunk.to, &replacement);
                 let (id, column) = owner();
@@ -514,6 +564,9 @@ impl Editing {
                 value,
             });
         }
+        if autolinking(op)? && (column.is_some() || schema::rich(self.block_type(key)?)) {
+            self.link_written(key, column, &mut current, &written)?;
+        }
         self.store_text(key, column, &current)?;
         Ok(())
     }
@@ -522,7 +575,9 @@ impl Editing {
         keys(
             op,
             &["op", "id"],
-            &["cell", "replace", "set", "base", "overlap", "format"],
+            &[
+                "cell", "replace", "set", "base", "overlap", "format", "autolink",
+            ],
         )?;
         let column = op
             .get("cell")
@@ -572,7 +627,11 @@ impl Editing {
         };
         match action {
             "add-row" => {
-                keys(op, &["op", "id", "action", "row"], &["after", "cells"])?;
+                keys(
+                    op,
+                    &["op", "id", "action", "row"],
+                    &["after", "cells", "autolink"],
+                )?;
                 let row = id(&op["row"])?;
                 require(!self.doc.contains_key(row))?;
                 require(self.doc.len() < limits::BLOCKS).map_err(|_| Refusal::Capacity)?;
@@ -597,6 +656,15 @@ impl Editing {
                     block: block.clone(),
                 });
                 self.doc.insert(row.into(), block);
+                if autolinking(op)? {
+                    let written: Vec<String> = cells.keys().cloned().collect();
+                    for column in written {
+                        let mut text = self.text_of(row, Some(&column))?;
+                        let span = [(0, text.len())];
+                        self.link_written(row, Some(&column), &mut text, &span)?;
+                        self.store_text(row, Some(&column), &text)?;
+                    }
+                }
                 self.note("table.add-row", row);
             }
             "remove-row" => {
@@ -611,7 +679,7 @@ impl Editing {
                 keys(
                     op,
                     &["op", "id", "action", "row", "column", "text"],
-                    &["base", "overlap"],
+                    &["base", "overlap", "autolink"],
                 )?;
                 let row = id(&op["row"])?;
                 require(self.block_type(row)? == ROW && self.block(row)?["parent"] == key)?;
@@ -621,6 +689,9 @@ impl Editing {
                 let mut edit = json!({"id": row, "set": body, "base": op.get("base").cloned().unwrap_or_else(|| json!(current))});
                 if let Some(overlap) = op.get("overlap") {
                     edit["overlap"] = overlap.clone();
+                }
+                if let Some(autolink) = op.get("autolink") {
+                    edit["autolink"] = autolink.clone();
                 }
                 self.text_edit(&edit, Some(column))?;
                 self.note("table.set-cell", row);

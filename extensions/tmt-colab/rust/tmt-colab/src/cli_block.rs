@@ -363,6 +363,27 @@ fn require_heading(args: &ArgMatches) -> Result<()> {
     }
 }
 
+/// Every op that writes text links the bare URLs it writes (#7202), unless it says `"autolink"`
+/// itself: a block's text, a replace or set, and a table's new or set cells.
+fn autolink_writes(mut ops: Value) -> Value {
+    for op in ops.as_array_mut().into_iter().flatten() {
+        let writes = match (op["op"].as_str(), op["action"].as_str()) {
+            (Some("insert"), _) => op.get("text").is_some(),
+            (Some("text"), _) => op.get("replace").is_some() || op.get("set").is_some(),
+            (Some("table"), Some("add-row")) => op.get("cells").is_some(),
+            (Some("table"), Some("set-cell")) => true,
+            _ => false,
+        };
+        if let Some(op) = op
+            .as_object_mut()
+            .filter(|op| writes && !op.contains_key("autolink"))
+        {
+            op.insert("autolink".into(), Value::Bool(true));
+        }
+    }
+    ops
+}
+
 fn ops_for(verb: &str, args: &ArgMatches) -> Result<Value> {
     let id = text_of(args, "id").unwrap_or_default();
     Ok(match verb {
@@ -915,6 +936,7 @@ pub fn run(root: &Path, args: &ArgMatches) -> Result<()> {
     } else {
         ops_for(verb, args)?
     };
+    let ops = autolink_writes(ops);
     let (receipt, blocks) = write_blocks(
         root,
         text_of(args, "page").unwrap_or_default(),

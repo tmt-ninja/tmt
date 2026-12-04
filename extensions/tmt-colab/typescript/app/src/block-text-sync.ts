@@ -111,6 +111,8 @@ export class BlockTextSync {
           text: value,
           base,
           overlap: 'both',
+          // A cell has no mark editing here: the serve links the URLs its typing wrote (#7202).
+          autolink: true,
         }
       : { op: 'text', id: this.id, set: value, base, overlap: 'both' };
   }
