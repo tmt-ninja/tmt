@@ -395,6 +395,40 @@ func (s *NativeSource) Metadata(ctx context.Context, channel NativeChannel, exac
 	}, nil
 }
 
+// NativeAlphaManifest is the authenticated published manifest and its record
+// coordinates. PR admission validates the complete schema carried in Bytes.
+type NativeAlphaManifest struct {
+	ReleaseID      uint64
+	Version        string
+	SourceSHA      string
+	ManifestSHA256 string
+	Bytes          []byte
+}
+
+// ReadLatestAlphaManifest authenticates manifest evidence with the existing
+// release-index and asset owners. It reads no archive.
+func (s *NativeSource) ReadLatestAlphaManifest(ctx context.Context, target string) (NativeAlphaManifest, error) {
+	record, err := s.record(ctx, NativeAlpha, "")
+	if err != nil {
+		return NativeAlphaManifest{}, err
+	}
+	manifest, err := s.fetchAsset(ctx, record.Manifest, nil)
+	if err != nil {
+		return NativeAlphaManifest{}, err
+	}
+	_, version, err := SelectNativeCLIArchive(manifest, target)
+	if err != nil {
+		return NativeAlphaManifest{}, err
+	}
+	if version != record.Version {
+		return NativeAlphaManifest{}, errors.New("Alpha manifest version disagrees with the release index.")
+	}
+	return NativeAlphaManifest{
+		ReleaseID: record.ReleaseID, Version: version, SourceSHA: record.SourceSHA,
+		ManifestSHA256: record.Manifest.SHA256, Bytes: manifest,
+	}, nil
+}
+
 // nativeManifestCoreSchema mirrors manifest_application_schema for the CLI
 // preview. The local reader supplies only tmt-core-db, so additional domains
 // cannot prove a migration here. Incomplete evidence never blocks acquisition.

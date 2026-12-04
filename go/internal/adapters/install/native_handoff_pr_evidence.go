@@ -318,6 +318,27 @@ func compiledNativePRSchema(sourceSHA string) (nativePRApplicationSchema, error)
 var errUnknownNativePRSchema = errors.New("Candidate, latest alpha and local application schemas must all be known.")
 
 func verifyNativePRManifestSchema(manifest []byte, compiled func(string) (nativePRApplicationSchema, error), actions *nativePRActionsEvidence) (nativePRApplicationSchema, error) {
+	schema, err := readNativePRManifestSchema(manifest)
+	if err != nil {
+		return nativePRApplicationSchema{}, err
+	}
+	if err := schema.validate("cli", schema.SourceSHA); err != nil {
+		return nativePRApplicationSchema{}, err
+	}
+	expected, err := compiled(schema.SourceSHA)
+	if err != nil {
+		return nativePRApplicationSchema{}, err
+	}
+	if !schema.equal(expected) {
+		return nativePRApplicationSchema{}, errors.New("Candidate manifest schema does not match this compiled binary and source closure.")
+	}
+	if actions != nil && !schema.equal(actions.Candidate.ApplicationSchema) {
+		return nativePRApplicationSchema{}, errors.New("PR manifest application-schema evidence does not match its provenance.")
+	}
+	return schema, nil
+}
+
+func readNativePRManifestSchema(manifest []byte) (nativePRApplicationSchema, error) {
 	const manifestLimit = 4 << 20
 	if len(manifest) > manifestLimit {
 		return nativePRApplicationSchema{}, errInvalidNativePRJSON
@@ -339,19 +360,6 @@ func verifyNativePRManifestSchema(manifest []byte, compiled func(string) (native
 	if fields["tmt_application_schema"].Kind() != '{' ||
 		!decodeRequiredNativePREvidence(fields["tmt_application_schema"], &schema) {
 		return nativePRApplicationSchema{}, errUnknownNativePRSchema
-	}
-	if err := schema.validate("cli", schema.SourceSHA); err != nil {
-		return nativePRApplicationSchema{}, err
-	}
-	expected, err := compiled(schema.SourceSHA)
-	if err != nil {
-		return nativePRApplicationSchema{}, err
-	}
-	if !schema.equal(expected) {
-		return nativePRApplicationSchema{}, errors.New("Candidate manifest schema does not match this compiled binary and source closure.")
-	}
-	if actions != nil && !schema.equal(actions.Candidate.ApplicationSchema) {
-		return nativePRApplicationSchema{}, errors.New("PR manifest application-schema evidence does not match its provenance.")
 	}
 	return schema, nil
 }

@@ -892,3 +892,63 @@ func TestPublishedNativeHTTPProgressAfterRedirect(t *testing.T) {
 		})
 	}
 }
+
+func TestReadLatestAlphaManifestStopsBeforeArchive(t *testing.T) {
+	const version = "2.1.3-alpha.4"
+	const target = "aarch64-apple-darwin"
+	const tag = "v" + version
+	const name = "tmt-cli-" + target + ".tar.gz"
+	const sourceSHA = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	hash := func(body []byte) string { return fmt.Sprintf("%x", sha256.Sum256(body)) }
+	payload := []byte("private archive")
+	manifest := []byte(fmt.Sprintf(`{"artifacts":{%q:{"kind":"executable-zip","name":%q,"target_triples":[%q],"checksums":{"sha256":%q}}},"releases":[{"app_name":"tmt-cli","app_version":%q,"artifacts":[%q]}]}`,
+		name, name, target, hash(payload), version, name))
+	identity := nativeIdentity{SchemaVersion: 1, Product: "cli", Tag: tag, Version: version}
+	asset := func(name string, bytes []byte) nativeAsset {
+		return nativeAsset{Name: name, URL: nativeReleaseURL(repository, tag+"/"+name), SHA256: hash(bytes), Size: len(bytes)}
+	}
+	record := nativeRecord{nativeIdentity: identity, ReleaseID: 123, SourceSHA: sourceSHA,
+		Manifest: asset(nativeManifestName, manifest), Archives: make(map[string]nativeAsset)}
+	for _, target := range nativeTargets {
+		record.Archives[target] = asset("tmt-cli-"+target+".tar.gz", payload)
+	}
+	recordBytes, err := json.Marshal(record)
+	if err != nil {
+		t.Fatal(err)
+	}
+	recordURL := nativeIndexURL(repository, "records/"+tag+".json")
+	pointer := nativePointer{nativeIdentity: identity, Channel: NativeAlpha,
+		Record: nativeAsset{URL: recordURL, Size: len(recordBytes), SHA256: hash(recordBytes)}}
+	pointerBytes, err := json.Marshal(pointer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	urls := []string{nativeIndexURL(repository, "channels/cli/alpha.json"), recordURL, record.Manifest.URL}
+	for _, tainted := range []bool{false, true} {
+		calls := 0
+		source := &NativeSource{get: func(_ context.Context, url, _ string, _ int, _ nativeDownloadObserver) ([]byte, error) {
+			if calls >= len(urls) || url != urls[calls] {
+				t.Fatalf("unexpected alpha request %d: %s", calls, url)
+			}
+			body := [][]byte{pointerBytes, recordBytes, manifest}[calls]
+			calls++
+			if tainted && calls == 3 {
+				body = bytes.Clone(body)
+				body[0] = ' '
+			}
+			return body, nil
+		}}
+		got, err := source.ReadLatestAlphaManifest(t.Context(), target)
+		if calls != 3 {
+			t.Fatalf("alpha requests = %d, want 3", calls)
+		}
+		if tainted {
+			if err == nil || !strings.Contains(err.Error(), "size and SHA-256") || got.Bytes != nil {
+				t.Fatalf("tainted alpha = %+v, %v", got, err)
+			}
+		} else if err != nil || got.SourceSHA != sourceSHA || got.ReleaseID != 123 || got.Version != version ||
+			got.ManifestSHA256 != hash(manifest) || !bytes.Equal(got.Bytes, manifest) {
+			t.Fatalf("alpha evidence = %+v, %v", got, err)
+		}
+	}
+}

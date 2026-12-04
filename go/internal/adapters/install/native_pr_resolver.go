@@ -871,3 +871,117 @@ func readNativePRZIPMember(file *zip.File, expected nativePRArchiveMember, bound
 	}
 	return contents
 }
+
+type nativePRAdmissionSources struct {
+	alpha func(context.Context, string) (release.NativeAlphaManifest, error)
+	local func(context.Context) ([]nativePRDatabaseSchema, error)
+	now   func() (uint64, error)
+}
+
+type nativePRResolvedAdmission struct {
+	provenance  nativePRActionsEvidence
+	payload     nativePRPayload
+	fingerprint string
+}
+
+func resolveNativePRAdmission(ctx context.Context, api *nativePRMetadataReader, pr uint32,
+	initial nativePRInitialObservation, frozen nativePRCatalogSelection, selected nativePRPayloadSelection,
+	apply, optIn bool, source nativePRAdmissionSources,
+) (nativePRResolvedAdmission, error) {
+	payload, fresh, err := observeNativePRAdmission(ctx, api, pr, initial, frozen, selected, apply)
+	if err != nil {
+		return nativePRResolvedAdmission{}, err
+	}
+
+	ctx, cancel := context.WithDeadline(ctx, api.deadline)
+	defer cancel()
+	candidate := selected.candidate
+	alphaManifest, err := source.alpha(ctx, candidate.Target)
+	if err != nil {
+		return nativePRResolvedAdmission{}, err
+	}
+	alpha, err := readNativePRAlphaEvidence(alphaManifest)
+	if err != nil {
+		return nativePRResolvedAdmission{}, err
+	}
+	local, err := source.local(ctx)
+	if err != nil {
+		return nativePRResolvedAdmission{}, err
+	}
+	if _, err := release.AdmitNativeCLISchemas(
+		nativePRSchemaDomains(candidate.ApplicationSchema.Databases), nativePRSchemaDomains(alpha.ApplicationSchema.Databases),
+		nativePRSchemaDomains(local), optIn,
+	); err != nil {
+		return nativePRResolvedAdmission{}, err
+	}
+	millis, err := source.now()
+	if err != nil {
+		return nativePRResolvedAdmission{}, err
+	}
+	provenance := nativePRActionsEvidence{
+		Repository: "tmt-ninja/tmt", RepositoryID: nativePRRepositoryID, PR: pr, HeadSHA: initial.head,
+		Producer: selected.catalog.Producer, Eligibility: initial.epoch, CatalogArtifactID: frozen.catalogID,
+		CatalogZipSHA256: selected.catalogZIPDigest, CatalogSHA256: selected.catalogDigest, Candidate: candidate,
+		Admission: nativePRAdmission{
+			ObservedAtMS: millis, PublishedAtMS: selected.catalog.PublishedAtMS, ExpiresAtMS: selected.catalog.ExpiresAtMS,
+			PullSHA256: nativePRDigest(fresh.pull), TimelineSHA256: nativePRDigest(fresh.timeline),
+			InitialPullSHA256: nativePRDigest(initial.pull), InitialTimelineSHA256: nativePRDigest(initial.timeline),
+			CatalogInventorySHA256: nativePRDigest(fresh.inventory), ProducerRunSHA256: nativePRDigest(fresh.run),
+			CatalogMetadataSHA256: nativePRDigest(fresh.catalog), PayloadMetadataSHA256: nativePRDigest(fresh.payload),
+			LatestAlpha: alpha, LocalSchemas: slices.Clone(local), SchemaAheadOptIn: optIn,
+		},
+	}
+	transfer := nativeHandoffRequest{
+		Target: candidate.Target, Version: candidate.Version, Archive: candidate.Archive.Name,
+		ArchiveSHA256: candidate.Archive.SHA256, Channel: release.NativeChannel(fmt.Sprintf("pr%d", pr)),
+	}
+	if err := provenance.validateHistorical(transfer); err != nil {
+		return nativePRResolvedAdmission{}, err
+	}
+	if apply {
+		if err := provenance.verifyDownloadedManifest(payload.manifest); err != nil {
+			return nativePRResolvedAdmission{}, err
+		}
+	}
+	fingerprint, err := provenance.fingerprint()
+	if err != nil {
+		return nativePRResolvedAdmission{}, err
+	}
+	return nativePRResolvedAdmission{provenance: provenance, payload: payload, fingerprint: fingerprint}, nil
+}
+
+func readNativePRAlphaEvidence(manifest release.NativeAlphaManifest) (nativePRAlphaEvidence, error) {
+	schema, err := readNativePRManifestSchema(manifest.Bytes)
+	if err != nil {
+		return nativePRAlphaEvidence{}, err
+	}
+	if err := schema.validate("cli", manifest.SourceSHA); err != nil {
+		return nativePRAlphaEvidence{}, err
+	}
+	return nativePRAlphaEvidence{
+		ReleaseID: manifest.ReleaseID, Version: manifest.Version, ManifestSHA256: manifest.ManifestSHA256,
+		ApplicationSchema: schema,
+	}, nil
+}
+
+func (e nativePRActionsEvidence) verifyDownloadedManifest(manifest []byte) error {
+	schema, err := readNativePRManifestSchema(manifest)
+	if errors.Is(err, errInvalidNativePRJSON) {
+		return err
+	}
+	if err != nil || nativePRDigest(manifest) != e.Candidate.DistManifest.SHA256 ||
+		!schema.equal(e.Candidate.ApplicationSchema) {
+		return errors.New("PR manifest application-schema evidence does not match its provenance.")
+	}
+	return nil
+}
+
+func (e nativePRActionsEvidence) fingerprint() (string, error) {
+	// Native release.rs::pr_upgrade_fingerprint serializes this tuple in
+	// declaration order. Admission timestamps and digests are excluded.
+	wire, err := json.Marshal([]any{e.HeadSHA, e.Producer, e.Eligibility, e.Candidate})
+	if err != nil {
+		return "", err
+	}
+	return nativePRDigest(wire), nil
+}

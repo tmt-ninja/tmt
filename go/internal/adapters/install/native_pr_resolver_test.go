@@ -12,6 +12,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/tmt-ninja/tmt/go/internal/adapters/release"
 )
 
 const fixtureNativePRPull = ` {
@@ -642,4 +644,169 @@ func TestNativePRAdmissionDownloadsOnlyForApplyAndRereadsOnce(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestNativePRFingerprintUsesNativeTuple(t *testing.T) {
+	e := nativePRActionsEvidence{HeadSHA: "<fixture>", Producer: nativePRProducer{RunID: 9007199254740993}}
+	const nativeWire = `["<fixture>",{"workflow_id":0,"workflow_path":"","workflow_sha256":"","tooling_sha":"","run_id":9007199254740993,"run_attempt":0},{"label":"","label_id":0,"enabled_event_id":0,"enabled_at_ms":0},{"product":"","target":"","version":"","application_schema":{"schema_version":0,"product":"","source_sha":"","databases":[],"source_files":[]},"payload_artifact":{"id":0,"name":"","zip_sha256":"","zip_bytes":0},"dist_manifest":{"name":"","sha256":"","bytes":0},"archive":{"name":"","sha256":"","bytes":0},"verification":{"prepare_run_id":0,"prepare_run_attempt":0,"prepare_tooling_sha":"","source_sha":"","complete":false}}]`
+	want := nativePRDigest([]byte(nativeWire))
+	check := func(what string, equal bool) {
+		t.Helper()
+		got, err := e.fingerprint()
+		if err != nil || (got == want) != equal {
+			t.Fatalf("%s fingerprint = %s, %v, want equal to the native tuple: %t", what, got, err, equal)
+		}
+	}
+	check("original", true)
+	e.Admission.ObservedAtMS, e.Admission.PullSHA256 = 1000, strings.Repeat("c", 64)
+	check("admission observation changed", true)
+	e.Producer.RunID++
+	check("producer changed", false)
+	e.Producer.RunID--
+	e.Candidate.Version = "1.2.3"
+	check("candidate changed", false)
+}
+
+func TestResolveNativePRAdmissionCapturesOrderedSchemaEvidence(t *testing.T) {
+	catalog := fixturePRCatalogDocument()
+	const pr = 42
+	pull := []byte(strings.Replace(fixtureNativePRPull, "234", "42", 1))
+	timeline := []byte("[" + fixtureNativePREnabled + "]")
+	epoch, err := nativePREligibilityFromAPI(pull, timeline)
+	if err != nil {
+		t.Fatal(err)
+	}
+	catalog.Eligibility = epoch
+	catalog.PublishedAtMS, catalog.ExpiresAtMS = epoch.EnabledAtMS, epoch.EnabledAtMS+60000
+	initial := nativePRInitialObservation{head: catalog.HeadSHA, epoch: epoch, pull: pull, timeline: timeline}
+	const inventoryRoute = "actions/artifacts?name=tmt-pr-rc-catalog-v2-pr42&per_page=100&page=1"
+	const runRoute = "actions/runs/9001"
+	const catalogRoute = "actions/artifacts/8201"
+	const payloadRoute = "actions/artifacts/1003"
+	const zipRoute = payloadRoute + "/zip"
+	digest := strings.Repeat("c", 64)
+	artifact := fixturePRArtifact(8201, 9001, "tmt-pr-rc-catalog-v2-pr42", 19, digest)
+	frozen := nativePRCatalogSelection{catalogID: 8201, inventoryRoute: inventoryRoute, runRoute: runRoute, catalogRoute: catalogRoute,
+		inventory: []byte(fixturePRInventory(artifact)), run: []byte(fixturePRRun(9001, nativePRWorkflowID)), metadata: []byte(artifact)}
+	archiveBytes := []byte("private PR payload")
+	for _, test := range []struct {
+		name, want                                          string
+		apply, optIn, drift, badAlphaSHA, badManifestSchema bool
+		local, alpha                                        uint32
+	}{
+		{name: "preview", local: 101, alpha: 101},
+		{name: "apply", apply: true, local: 101, alpha: 101},
+		{name: "fresh drift before alpha", drift: true, want: "PR candidate changed before its admission snapshot.", local: 101, alpha: 101},
+		{name: "alpha source drift before local", badAlphaSHA: true, want: "Invalid PR application-schema evidence.", local: 101, alpha: 101},
+		{name: "schema ahead needs consent", local: 101, alpha: 100, want: "The candidate schema is ahead of the latest alpha; explicit schema-ahead consent is required."},
+		{name: "schema ahead accepted", local: 101, alpha: 100, optIn: true},
+		{name: "future local refuses even with consent", local: 102, alpha: 100, optIn: true,
+			want: "The selected application schema is older than local data; wait for a compatible release."},
+		{name: "apply manifest provenance", apply: true, local: 101, alpha: 101, badManifestSchema: true,
+			want: "PR manifest application-schema evidence does not match its provenance."},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			candidate := catalog.Candidates[3]
+			schema := candidate.ApplicationSchema
+			if test.badManifestSchema {
+				schema.SourceSHA = strings.Repeat("e", 40)
+			}
+			candidate.Archive.Bytes, candidate.Archive.SHA256 = uint64(len(archiveBytes)), nativePRDigest(archiveBytes)
+			manifest := fixturePRAdmissionManifest(t, candidate, candidate.Version, schema)
+			candidate.DistManifest.Bytes, candidate.DistManifest.SHA256 = uint64(len(manifest)), nativePRDigest(manifest)
+			zipped := fixtureNativePRPayloadZIP(t, candidate.DistManifest, candidate.Archive, manifest, archiveBytes)
+			candidate.PayloadArtifact.ZipBytes, candidate.PayloadArtifact.ZipSHA256 = uint64(len(zipped)), nativePRDigest(zipped)
+			payload := fixturePRArtifact(1003, 9001, candidate.PayloadArtifact.Name, uint64(len(zipped)), nativePRDigest(zipped))
+			selected := nativePRPayloadSelection{
+				catalog: catalog, candidate: candidate, payloadRoute: payloadRoute, payloadMetadata: []byte(payload),
+				catalogZIPDigest: digest, catalogDigest: digest,
+			}
+			pullRoute, timelineRoute := "pulls/42", "issues/42/timeline?per_page=100&page=1"
+			routes := []string{pullRoute, timelineRoute, inventoryRoute, runRoute, catalogRoute, payloadRoute}
+			if test.apply {
+				routes = append([]string{zipRoute}, routes...)
+			}
+			freshPull := append(bytes.Clone(pull), ' ')
+			bodies := map[string][]byte{
+				pullRoute: freshPull, timelineRoute: timeline, inventoryRoute: frozen.inventory, runRoute: frozen.run,
+				catalogRoute: frozen.metadata, payloadRoute: selected.payloadMetadata, zipRoute: zipped,
+			}
+			if test.drift {
+				bodies[payloadRoute] = []byte(strings.Replace(payload, "false", "true", 1))
+			}
+			var sequence []string
+			api := newNativePRMetadataReader(func(_ context.Context, url, _ string, _ int) ([]byte, string, error) {
+				i := len(sequence)
+				if i >= len(routes) || url != nativePRAPIRoot+"/"+routes[i] {
+					t.Fatalf("unexpected observation %q", url)
+				}
+				sequence = append(sequence, routes[i])
+				return bodies[routes[i]], "", nil
+			}, time.Now().Add(time.Minute))
+			alphaSchema := candidate.ApplicationSchema
+			alphaSchema.SourceSHA = strings.Repeat("d", 40)
+			alphaSchema.Databases = []nativePRDatabaseSchema{{Domain: "tmt-core-db", Version: test.alpha}}
+			alphaManifest := fixturePRAdmissionManifest(t, candidate, "1.2.3-alpha", alphaSchema)
+			sources := nativePRAdmissionSources{
+				alpha: func(_ context.Context, target string) (release.NativeAlphaManifest, error) {
+					if len(sequence) != len(routes) || target != candidate.Target || test.drift {
+						t.Fatal("alpha observation preceded fresh evidence")
+					}
+					sequence = append(sequence, "alpha")
+					sourceSHA := alphaSchema.SourceSHA
+					if test.badAlphaSHA {
+						sourceSHA = catalog.HeadSHA
+					}
+					return release.NativeAlphaManifest{ReleaseID: 71, Version: "1.2.3-alpha", SourceSHA: sourceSHA,
+						ManifestSHA256: nativePRDigest(alphaManifest), Bytes: alphaManifest}, nil
+				},
+				local: func(context.Context) ([]nativePRDatabaseSchema, error) {
+					if sequence[len(sequence)-1] != "alpha" || test.badAlphaSHA {
+						t.Fatal("local read preceded verified alpha")
+					}
+					sequence = append(sequence, "local")
+					return []nativePRDatabaseSchema{{Domain: "tmt-core-db", Version: test.local}}, nil
+				},
+				now: func() (uint64, error) {
+					if sequence[len(sequence)-1] != "local" {
+						t.Fatal("observation time preceded local read")
+					}
+					sequence = append(sequence, "clock")
+					return catalog.PublishedAtMS + 1000, nil
+				},
+			}
+			got, err := resolveNativePRAdmission(t.Context(), api, pr, initial, frozen, selected, test.apply, test.optIn, sources)
+			if test.want != "" {
+				if err == nil || err.Error() != test.want || got.fingerprint != "" || got.payload.archive != nil {
+					t.Fatalf("admission = %+v, %v, want %q", got, err, test.want)
+				}
+				return
+			}
+			provenance := got.provenance
+			if err != nil || sequence[len(sequence)-1] != "clock" || got.fingerprint == "" ||
+				provenance.Admission.PullSHA256 != nativePRDigest(freshPull) || provenance.Admission.InitialPullSHA256 != nativePRDigest(pull) ||
+				provenance.Admission.LocalSchemas[0].Version != test.local || provenance.Admission.SchemaAheadOptIn != test.optIn ||
+				test.apply && !bytes.Equal(got.payload.archive, archiveBytes) || !test.apply && got.payload.archive != nil {
+				t.Fatalf("admission = %+v, %v", got, err)
+			}
+		})
+	}
+}
+
+func fixturePRAdmissionManifest(t *testing.T, candidate nativePRCandidate, version string, schema nativePRApplicationSchema) []byte {
+	t.Helper()
+	body, err := json.Marshal(map[string]any{
+		"artifacts": map[string]any{candidate.Archive.Name: map[string]any{
+			"kind": "executable-zip", "name": candidate.Archive.Name, "target_triples": []string{candidate.Target},
+			"checksums": map[string]string{"sha256": candidate.Archive.SHA256},
+		}},
+		"releases": []any{map[string]any{
+			"app_name": "tmt-cli", "app_version": version, "artifacts": []string{candidate.Archive.Name},
+		}},
+		"tmt_application_schema": schema,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return body
 }
