@@ -290,7 +290,7 @@ func (app application) proveClaudeStop(ctx context.Context, root home.Root, stor
 		main, err := claude.ProveStop(ctx, stop, capture, observer)
 		return capture, main, err
 	}
-	rememberedMismatch := false
+	rememberedMismatch, inactiveMarker := false, false
 	var checkOwner func(context.Context, runtime.Observation, error) error
 	if mode == claudeDigestParent {
 		if remembered == nil || remembered.Identity.ID != capture.Identity.ID ||
@@ -299,12 +299,16 @@ func (app application) proveClaudeStop(ctx context.Context, root home.Root, stor
 		}
 		selected := remembered.Selected
 		rememberedMismatch = selected == nil || selected.Driver != core.DriverClaude || selected.ProviderSession != stop.Session
+		inactiveMarker = probe.Server.Host == "tmux" && digestInactiveMarker(capture.Identity, capture.Binding, probe)
 		owner := runtime.Incarnation{PID: int(capture.Owner.PID), Start: capture.Owner.StartIdentity}
 		checkOwner = func(ctx context.Context, observed runtime.Observation, err error) error {
 			return digestOwnerRefusal(ctx, owner, observed, err)
 		}
 	}
-	main, err := claude.ProveDigestStop(ctx, stop, capture, observer, reportedPID, rememberedMismatch, checkOwner)
+	main, err := claude.ProveDigestStop(ctx, stop, capture, observer, reportedPID, rememberedMismatch, inactiveMarker, checkOwner)
+	if errors.Is(err, claude.ErrDigestEndpointMismatch) {
+		return capture, main, hookDigestRefusal("launch:endpoint")
+	}
 	if errors.Is(err, claude.ErrDigestRememberedMismatch) {
 		return capture, main, hookDigestRefusal("launch:remembered")
 	}

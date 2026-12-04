@@ -261,6 +261,7 @@ func TestClaudeDigestCallerProcessRefusals(t *testing.T) {
 		rememberedSession             string
 		rememberedErr                 error
 		ownerState                    string
+		markerState                   string
 		reusedOwner, expireOnOwner    bool
 		want                          hookDigestRefusal
 	}{
@@ -295,6 +296,22 @@ func TestClaudeDigestCallerProcessRefusals(t *testing.T) {
 		{name: "no reported PID accepts exact caller", state: "S", noReportedPID: true, probes: 3, wantProof: true},
 		{name: "launcher observation failure stays raw", state: "S", launcherErr: failure, probes: 3},
 		{name: "parent accepts matching current selection", parent: true, state: "S", probes: 3, wantProof: true},
+		{name: "parent confirmed empty marker settles claimed recheck unsent", rechecking: true, markerState: "empty",
+			state: "S", probes: 2, want: "launch:endpoint"},
+		{name: "parent refuses exact competing marker", parent: true, markerState: "competing", state: "S", probes: 2, want: "launch:endpoint"},
+		{name: "parent caller failure precedes marker refusal", parent: true, markerState: "competing", callerErr: failure,
+			probes: 1, want: "launch:caller:process"},
+		{name: "parent session mismatch precedes marker refusal", parent: true, markerState: "competing", noStoredSession: true,
+			state: "S", probes: 2, want: "launch:session"},
+		{name: "parent remembered mismatch precedes marker refusal", parent: true, markerState: "empty", noSelection: true,
+			state: "S", probes: 2, want: "launch:remembered"},
+		{name: "parent unproved caller on empty marker stays quiet", parent: true, markerState: "empty", state: "?", probes: 2},
+		{name: "parent unobserved marker stays quiet", parent: true, markerState: "unknown"},
+		{name: "parent malformed marker stays quiet", parent: true, markerState: "malformed"},
+		{name: "parent foreign marker stays quiet", parent: true, markerState: "foreign"},
+		{name: "parent pane incarnation drift stays quiet", parent: true, markerState: "drift"},
+		{name: "worker still refuses empty marker without caller probe", markerState: "empty"},
+		{name: "ordinary Stop still refuses empty marker without caller probe", ordinary: true, markerState: "empty"},
 		{name: "parent reused owner still wins after deadline", parent: true, state: "S", reusedOwner: true, expireOnOwner: true,
 			probes: 3, want: "launch:owner"},
 		{name: "parent stopped owner", parent: true, state: "S", ownerState: "T", probes: 3, want: "launch:owner_not_live"},
@@ -331,6 +348,29 @@ func TestClaudeDigestCallerProcessRefusals(t *testing.T) {
 			} else if tc.reported != "" {
 				env["CLAUDE_PID"] = tc.reported
 			}
+			snapshot := probe
+			snapshot.Panes = slices.Clone(probe.Panes)
+			pane := &snapshot.Panes[0]
+			competing := marker
+			competing.BindingID = "00000000-0000-4000-8000-000000000003"
+			switch tc.markerState {
+			case "empty":
+				pane.Marker = nil
+				pane.MarkerEmpty = true
+			case "unknown":
+				pane.Marker = nil
+			case "competing":
+				pane.Marker = &competing
+			case "malformed":
+				competing.BindingID = "invalid"
+				pane.Marker = &competing
+			case "foreign":
+				competing.ServerID = "other-server"
+				pane.Marker = &competing
+			case "drift":
+				pane.Marker = &competing
+				pane.Incarnation = new("ps-v1:Sun Jan 2 00:00:00 2000")
+			}
 			pidReads := 0
 			app := application{caller: callerSelector{
 				lookup: func(key string) (string, bool) {
@@ -340,7 +380,7 @@ func TestClaudeDigestCallerProcessRefusals(t *testing.T) {
 					value, ok := env[key]
 					return value, ok
 				},
-				probe: func(context.Context, ports.PaneRef) (core.EndpointProbe, error) { return probe, nil },
+				probe: func(context.Context, ports.PaneRef) (core.EndpointProbe, error) { return snapshot, nil },
 			}}
 			current := binding
 			if tc.noStoredSession {

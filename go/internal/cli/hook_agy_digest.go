@@ -277,7 +277,7 @@ func proveAgyDigestLaunch(ctx context.Context, store ports.Store, endpoint core.
 			return nil, nil
 		}
 		if allowContinuation && binding.Session.PlainProgram == nil &&
-			agyDigestInactiveMarker(selected.Identity, binding, probe) {
+			digestInactiveMarker(selected.Identity, binding, probe) {
 			main, err := proveAgyDigestMarkerCaller(ctx, observer, binding, owner)
 			if main.PID == 0 {
 				return nil, err
@@ -325,7 +325,7 @@ func proveAgyDigestLaunch(ctx context.Context, store ports.Store, endpoint core.
 		return nil, nil
 	}
 	if binding.Session.PlainProgram == nil && validDigestHookLaunch(launch) &&
-		agyDigestInactiveMarker(selected.Identity, binding, probe) {
+		digestInactiveMarker(selected.Identity, binding, probe) {
 		main, err := proveAgyDigestMarkerCaller(ctx, observer, binding, owner)
 		if main.PID == 0 {
 			return nil, err
@@ -361,33 +361,6 @@ func proveAgyDigestLaunch(ctx context.Context, store ports.Store, endpoint core.
 		return nil, hookDigestRefusal("launch:binding")
 	}
 	return finishAgyDigestContinuation(ctx, store, endpoint, probe, launch, owner, main, session, expected, observer.Observe)
-}
-
-// agyDigestInactiveMarker requires an observed empty or competing marker on the same live pane.
-func agyDigestInactiveMarker(identity core.Identity, binding core.Binding, probe core.EndpointProbe) bool {
-	if len(probe.Panes) != 1 {
-		return false
-	}
-	pane := probe.Panes[0]
-	if pane.Incarnation == nil || binding.PaneIncarnation == nil || *pane.Incarnation != *binding.PaneIncarnation ||
-		!validHookIncarnation(core.ProcessIncarnation{PID: pane.PID, StartIdentity: *pane.Incarnation}) {
-		return false
-	}
-	state, _ := core.EvaluateBinding(identity, &binding, probe)
-	if state != core.BindingMarkerMismatch {
-		return false
-	}
-	marker := pane.Marker
-	if marker == nil {
-		return pane.MarkerEmpty
-	}
-	if marker.IdentityID == binding.IdentityID && marker.BindingID == binding.ID ||
-		marker.ServerID != binding.Server.ID || marker.PanePID != binding.PanePID ||
-		!core.ValidUUID(string(marker.IdentityID)) || !core.ValidUUID(string(marker.BindingID)) {
-		return false
-	}
-	name, err := core.ValidateExistingName(string(marker.Name))
-	return err == nil && name.CanonicalName() == marker.CanonicalName
 }
 
 func proveAgyDigestMarkerCaller(ctx context.Context, observer runtime.Observer, binding core.Binding, owner core.ProcessIncarnation) (core.ProcessIncarnation, error) {

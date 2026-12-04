@@ -4033,8 +4033,12 @@ remove or keep (lead final gap review).
   launcher observation with Agy's owner refusal rules and final deadline
   (`provider_hook_command.rs:1279-1285,1377-1392`). The fixture pins live
   reuse, non-live and unknown owners, and no launcher observation before
-  earlier proofs pass. Worker and ordinary Stop owner behavior stay
-  unchanged. Handoff:
+  earlier proofs pass. An exact tmux pane with a confirmed empty or
+  competing marker can report `launch:endpoint` in the Claude parent
+  after caller, session and remembered checks
+  (`provider_hook_command.rs:1250-1283`). No launcher probe or handoff
+  follows. Worker, ordinary Stop and built-in PTY retain the live
+  endpoint requirement. Handoff:
   go-1/next-wip, remaining caller, process and continuation diagnostics
   still open. Focused checks only.
 - [x] `CLI-49h`. Antigravity legacy `__focus-hook` restart notice.

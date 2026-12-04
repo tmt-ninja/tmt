@@ -77,7 +77,7 @@ func ProveStop(ctx context.Context, stop Stop, capture StartupCapture, observer 
 
 // ProveDigestStop verifies an admitted Stop against the validated caller PID, if nonzero.
 func ProveDigestStop(ctx context.Context, stop Stop, capture StartupCapture, observer runtime.Observer,
-	reportedPID uint32, rememberedMismatch bool, checkOwner func(context.Context, runtime.Observation, error) error,
+	reportedPID uint32, rememberedMismatch, inactiveMarker bool, checkOwner func(context.Context, runtime.Observation, error) error,
 ) (core.ProcessIncarnation, error) {
 	if stop.Session == "" {
 		return core.ProcessIncarnation{}, nil
@@ -87,10 +87,21 @@ func ProveDigestStop(ctx context.Context, stop Stop, capture StartupCapture, obs
 	caller := digestCallerObserver{
 		readinessObserver:  observer,
 		reportedPID:        reportedPID,
-		expectedRuntime:    recordedIncarnation(recorded.Runtime),
+		expectedRuntime:    admittedRuntime(capture),
 		sessionMismatch:    recorded.ProviderSessionID == nil || *recorded.ProviderSessionID != stop.Session,
 		rememberedMismatch: rememberedMismatch,
 		checkOwner:         checkOwner,
+	}
+	if inactiveMarker {
+		// A positively observed inactive marker admits only a refusal on this pane.
+		if !caller.expectedRuntime.Valid() || !recordedIncarnation(&capture.Owner).Valid() {
+			return core.ProcessIncarnation{}, nil
+		}
+		main, err := caller.MainInPane(ctx, os.Getpid(), int(capture.Binding.PanePID), "claude")
+		if err != nil || !main.Valid() {
+			return core.ProcessIncarnation{}, err
+		}
+		return core.ProcessIncarnation{}, ErrDigestEndpointMismatch
 	}
 	return proveAdmittedRuntime(ctx, capture, caller, os.Getpid(), "", false)
 }
@@ -137,6 +148,9 @@ var ErrDigestSessionMismatch = errors.New("Claude Digest caller or session diffe
 
 // ErrDigestRememberedMismatch reports a different current remembered driver or session.
 var ErrDigestRememberedMismatch = errors.New("Claude Digest session differs from the remembered selection")
+
+// ErrDigestEndpointMismatch reports a confirmed inactive marker after caller proof.
+var ErrDigestEndpointMismatch = errors.New("Claude Digest caller pane marker is inactive")
 
 // DigestCallerProbeError identifies an error observing the caller, before the launcher probe.
 type DigestCallerProbeError struct {

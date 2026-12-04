@@ -143,10 +143,8 @@ func proveAdmittedHook(ctx context.Context, session string, capture StartupCaptu
 func proveAdmittedRuntime(ctx context.Context, capture StartupCapture, observer readinessObserver,
 	hookPID int, reportedPID string, hasReportedPID bool,
 ) (core.ProcessIncarnation, error) {
-	recorded := capture.Binding.Session
-	expected := recordedIncarnation(recorded.Runtime)
-	if recorded.RuntimeState != "running" || recorded.PlainProgram != nil || !expected.Valid() ||
-		recorded.LaunchOwner == nil || *recorded.LaunchOwner != capture.Owner {
+	expected := admittedRuntime(capture)
+	if !expected.Valid() {
 		return core.ProcessIncarnation{}, nil
 	}
 	main, err := proveManagedHook(ctx, capture.Identity, capture.Binding, capture.Probe,
@@ -154,5 +152,14 @@ func proveAdmittedRuntime(ctx context.Context, capture StartupCapture, observer 
 	if err != nil || main != expected {
 		return core.ProcessIncarnation{}, err
 	}
-	return *recorded.Runtime, nil
+	return *capture.Binding.Session.Runtime, nil
+}
+
+func admittedRuntime(capture StartupCapture) runtime.Incarnation {
+	recorded := capture.Binding.Session
+	if recorded.RuntimeState != "running" || recorded.PlainProgram != nil ||
+		recorded.LaunchOwner == nil || *recorded.LaunchOwner != capture.Owner {
+		return runtime.Incarnation{}
+	}
+	return recordedIncarnation(recorded.Runtime)
 }
