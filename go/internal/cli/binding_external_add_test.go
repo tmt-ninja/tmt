@@ -77,7 +77,11 @@ publish)
   *'"expectedBindingId":""'*) ;;
   *) printf '%%s\n' '{"error":{"code":"refused","message":"fixture publishes only to an unbound pane"}}'; exit 0 ;;
   esac
-  if [ "$(cat "$state/marker")" != null ]; then
+  # Driver protocol wire.rs PublishRequest: an empty expectedBindingId means
+  # no marker, and the binding's own ID also permits an idempotent retry.
+  current=$(sed -n 's/.*"bindingId":"\([^"]*\)".*/\1/p' "$state/marker")
+  wanted=$(printf '%%s' "$request" | sed -n 's/.*"marker":{[^}]*"bindingId":"\([^"]*\)".*/\1/p')
+  if [ "$(cat "$state/marker")" != null ] && [ "$current" != "$wanted" ]; then
     printf '%%s\n' '{"error":{"code":"refused","message":"fixture pane is bound"}}'
     exit 0
   fi
@@ -166,7 +170,8 @@ esac
 		_ = db.Close()
 		lines = append(lines, "identities: "+strings.Join(names, ","))
 		marker, _ := os.ReadFile(filepath.Join(state, "marker"))
-		lines = append(lines, "marker names Fresh: "+fmt.Sprint(strings.Contains(string(marker), `"name":"Fresh"`)))
+		// Native refresh_marker_name republishes the renamed identity's marker.
+		lines = append(lines, "marker names Renamed: "+fmt.Sprint(strings.Contains(string(marker), `"name":"Renamed"`)))
 		results[tc.flavor] = strings.Join(lines, "\n")
 		t.Logf("%s\n%s", tc.flavor, results[tc.flavor])
 	}
@@ -178,7 +183,7 @@ esac
 		`add auto: status=0 {"bound":true,"id":"<uuid>","name":"Renamed"`,
 		"identities: renamed",
 		`add missing: status=3 {"error":{"code":"PANE_NOT_FOUND","message":"Pane target 'fx9' was not found."}}`,
-		"marker names Fresh: true",
+		"marker names Renamed: true",
 	} {
 		if !strings.Contains(got, want) {
 			t.Fatalf("Go add of an external target, missing %s:\n%s", want, got)

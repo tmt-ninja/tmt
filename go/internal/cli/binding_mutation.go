@@ -176,7 +176,7 @@ func (b bindingCLI) bindExternalTarget(ctx context.Context, approvals host.Exter
 func bindingSuccess(entry bindingEntry) output.Report {
 	return bindingReport{
 		server: workspaceBindingServer(entry.binding),
-		badge:  &paneBadgeUpdate{binding: entry.binding, identity: *entry.identity, hint: true},
+		badge:  &paneBadgeUpdate{binding: entry.binding, identity: *entry.identity, hint: true, explicit: true},
 		document: struct {
 			boundIdentityDocument
 			Session bindingCallerSession `json:"session"`
@@ -1068,7 +1068,7 @@ func (b bindingCLI) rename(ctx context.Context, selector, change string) output.
 			ok, _ := b.host.PublishBinding(ctx, *entry.binding, *renamed)
 			pane = &refresh{ID: entry.binding.PaneID, Updated: ok}
 			if ok {
-				badge = &paneBadgeUpdate{binding: entry.binding, identity: *renamed}
+				badge = &paneBadgeUpdate{binding: entry.binding, identity: *renamed, explicit: true}
 			}
 		}
 	}

@@ -7,8 +7,10 @@ import (
 	"errors"
 	"path/filepath"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/driverprotocol"
+	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/hostgrammar"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 )
@@ -105,14 +107,8 @@ func (a *ExternalAdoption) PublishBinding(ctx context.Context, binding core.Bind
 		pane.PID != binding.PanePID || *pane.Incarnation != *binding.PaneIncarnation || pane.Marker != nil {
 		return false, nil
 	}
-	marker := binding.Marker(identity)
-	empty := "" // Conditional publication requires the pane to remain unbound.
-	err = a.driver.deliver(ctx, driverprotocol.OpPublish, driverprotocol.PublishRequest{
-		Socket: binding.Server.Socket, PaneID: a.pane, PanePID: binding.PanePID, ExpectedBindingID: &empty,
-		Marker: driverprotocol.Marker{Name: string(marker.Name), CanonicalName: marker.CanonicalName,
-			IdentityID: string(marker.IdentityID), BindingID: string(marker.BindingID),
-			ServerID: marker.ServerID, PanePID: marker.PanePID},
-	})
+	// Conditional publication requires the pane to remain unbound.
+	err = a.driver.deliver(ctx, driverprotocol.OpPublish, publishRequest(binding, identity, true))
 	var refusal *driverprotocol.DriverError
 	if errors.As(err, &refusal) && refusal.Code == driverprotocol.ErrorRefused {
 		return false, nil
@@ -151,4 +147,51 @@ func (a *ExternalAdoption) NameAgent(ctx context.Context, binding core.Binding, 
 		Socket: binding.Server.Socket, PaneID: binding.PaneID, PanePID: binding.PanePID, BindingID: string(binding.ID), Name: &name,
 	})
 	return err == nil, err
+}
+
+// publishRequest is native publish_if's request for this binding's marker:
+// with conditional publication, an empty expected binding (no marker, or
+// the binding's own ID as an idempotent retry, driver protocol wire.rs).
+func publishRequest(binding core.Binding, identity core.Identity, conditional bool) driverprotocol.PublishRequest {
+	marker := binding.Marker(identity)
+	request := driverprotocol.PublishRequest{Socket: binding.Server.Socket, PaneID: binding.PaneID, PanePID: binding.PanePID,
+		Marker: driverprotocol.Marker{Name: string(marker.Name), CanonicalName: marker.CanonicalName,
+			IdentityID: string(marker.IdentityID), BindingID: string(marker.BindingID),
+			ServerID: marker.ServerID, PanePID: marker.PanePID}}
+	if conditional {
+		empty := ""
+		request.ExpectedBindingID = &empty
+	}
+	return request
+}
+
+// RefreshExternalMarkerName is native driver.rs refresh_marker_name for a
+// Bound or Renamed binding on an external host: when the pane's marker is
+// this binding's but names the identity's old name, publish it again. Only a
+// cleanup failure is an error; anything else leaves the pane as it is,
+// since a stale marker name never detaches.
+func RefreshExternalMarkerName(ctx context.Context, root home.Root, runner ports.Process, binding core.Binding, identity core.Identity) error {
+	if identity.ID != binding.IdentityID {
+		return nil
+	}
+	swallow := func(err error) error {
+		if errors.Is(err, process.ErrChildCleanupUnconfirmed) {
+			return err
+		}
+		return nil
+	}
+	driver, err := externalBindingDriver(ctx, root, runner, binding, driverprotocol.OpSnapshot)
+	if err != nil {
+		return swallow(err)
+	}
+	probe, err := driver.observePanes(ctx, binding.Server, []string{binding.PaneID})
+	if err != nil {
+		return swallow(err)
+	}
+	marker := focusPaneEvidence(probe, binding.PaneID).Marker
+	if marker == nil || marker.BindingID != binding.ID ||
+		marker.Name == identity.Name && marker.CanonicalName == identity.CanonicalName {
+		return nil
+	}
+	return swallow(driver.deliver(ctx, driverprotocol.OpPublish, publishRequest(binding, identity, driver.caps.ConditionalPublish)))
 }

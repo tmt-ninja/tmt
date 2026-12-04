@@ -182,9 +182,17 @@ type paneBadgeUpdate struct {
 	identity core.Identity
 	ended    bool
 	hint     bool
+	// explicit marks native binding_command.rs Bound or Renamed cosmetics
+	// (add, name, mv), which also refresh an external host's marker name.
+	explicit bool
 }
 
 func (app application) updatePaneBadge(ctx context.Context, root home.Root, update *paneBadgeUpdate) (bool, error) {
+	if update != nil && update.explicit && !update.ended && update.binding != nil &&
+		update.binding.Server.Host != "tmux" && update.binding.Server.Host != "pty" {
+		// Native host.rs update_binding_cosmetics on an external host.
+		return false, host.RefreshExternalMarkerName(ctx, root, process.Runner{}, *update.binding, update.identity)
+	}
 	if app.tmux == nil || update == nil || update.binding == nil || update.binding.Server.Host != "tmux" {
 		return false, nil
 	}
