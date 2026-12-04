@@ -1,6 +1,6 @@
 ---
 source: site/src/chapters/squad.mdx
-sourceRevision: 35c9c4ed18680a157e800396e6af395666406a38
+sourceRevision: b18b5442e9927c30dcaa04ab706e3e18d3f21858
 title: Ops：lead、成員與工作區
 ---
 
@@ -85,7 +85,9 @@ Talk 顯示 Core 回報的送達狀態，包括訊息是否在等待批次傳送
 
 命令執行時可以按 Esc 隱藏面板。在編輯器外按 `!` 可重新開啟面板。
 
-在一對一 Talk 中，可以在撰寫時選擇 **Keep reply**，或按 `K` 選取已有的回覆。保留的回覆可在該成員的 Talk 檢視中查看。
+在一對一 Talk 中，撰寫時按 Ctrl+K 可切換草稿的 **Keep reply** 設定。按 `K` 可選取已有的回覆。保留的回覆可在該成員的 Talk 檢視中查看。
+
+在 Talk 輸入 `@` 就能提及額外的終端機。候選項目顯示為 `member > name`。選取後會插入 `tmt/terminal/<id>` 參照，接收者維持不變。在已傳送的訊息中，點選仍在執行的終端機參照，或選取後按 Enter，即可開啟 **Agents** 中對應的終端機列，同時保留草稿。
 
 成員有待回答的 provider 表單時，會顯示 **◆ form**。按 `f` 或選擇 **Answer form**，可回答 Core 支援的完整表單。只有人可以回答這些表單。遭截斷、過時或只能在終端機回答的表單保持唯讀；終端機專用表單請到成員的終端機回答。送出未獲確認時，請先在該終端機檢查；Ops 不會重送。
 

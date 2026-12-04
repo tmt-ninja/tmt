@@ -1,6 +1,6 @@
 ---
 source: site/src/chapters/squad.mdx
-sourceRevision: 35c9c4ed18680a157e800396e6af395666406a38
+sourceRevision: b18b5442e9927c30dcaa04ab706e3e18d3f21858
 title: Ops：lead、成员与工作区
 ---
 
@@ -85,7 +85,9 @@ Talk 显示 Core 报告的送达状态，包括消息是否在等待批量投递
 
 命令运行时可以按 Esc 隐藏面板。在编辑器外按 `!` 可重新打开面板。
 
-在一对一 Talk 中，可在撰写时选择 **Keep reply**，或按 `K` 选择已有回复。保留的回复可在该成员的 Talk 视图中查看。
+在一对一 Talk 中，撰写时按 Ctrl+K 可切换草稿的 **Keep reply** 设置。按 `K` 可选择已有回复。保留的回复可在该成员的 Talk 视图中查看。
+
+在 Talk 中输入 `@` 可以提及额外终端。候选项显示为 `member > name`。选中后会插入 `tmt/terminal/<id>` 引用，接收者保持不变。在已发消息中，点击仍在运行的终端引用，或选中它后按 Enter，即可打开 **Agents** 中对应的终端行，同时保留草稿。
 
 成员有待回答的提供方表单时，会显示 **◆ form**。按 `f` 或选择 **Answer form**，可回答 Core 支持的完整表单。只有人可以回答这些表单。被截断、过时或只能在终端回答的表单保持只读；终端专用表单请到成员的终端回答。发送未获确认时，请先在该终端检查；Ops 不会重发。
 
