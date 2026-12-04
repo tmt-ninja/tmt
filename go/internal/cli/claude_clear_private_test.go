@@ -27,6 +27,20 @@ import (
 // row, which is already admitted, and the hook fails. Go and native must
 // report the same callback outcomes and leave the same binding.
 func TestClaudeClearInRunMatchesNative(t *testing.T) {
+	pairClaudeSwitchInRun(t, "clear")
+}
+
+// CLI-34: a resume of another conversation that reaches the running exact
+// process before any end. Native ClaudeObservation::propose holds it through
+// hold_switch (the key stays, input waits for the next session) and
+// remembers the next conversation.
+func TestClaudeResumeToAnotherConversationInRunMatchesNative(t *testing.T) {
+	pairClaudeSwitchInRun(t, "resume-other")
+}
+
+// pairClaudeSwitchInRun drives one fakeclaude switch step after a started
+// `tmt run` Claude, in Go and, when paired, in native.
+func pairClaudeSwitchInRun(t *testing.T, step string) {
 	ctx, cancel := context.WithTimeout(t.Context(), 120*time.Second)
 	defer cancel()
 	bin := t.TempDir()
@@ -48,15 +62,15 @@ func TestClaudeClearInRunMatchesNative(t *testing.T) {
 	}
 	results := map[string]string{}
 	for _, rt := range runtimes {
-		results[rt.name] = claudeClearOutcome(t, ctx, rt.executable, rt.rootKey, bin)
+		results[rt.name] = claudeSwitchOutcome(t, ctx, rt.executable, rt.rootKey, bin, step)
 		t.Logf("%s: %s", rt.name, results[rt.name])
 	}
 	if native, ok := results["native"]; ok && native != results["go"] {
-		t.Fatalf("Claude /clear in a tmt run\nGo:     %s\nnative: %s", results["go"], native)
+		t.Fatalf("Claude %s in a tmt run\nGo:     %s\nnative: %s", step, results["go"], native)
 	}
 }
 
-func claudeClearOutcome(t *testing.T, ctx context.Context, executable, rootKey, bin string) string {
+func claudeSwitchOutcome(t *testing.T, ctx context.Context, executable, rootKey, bin, step string) string {
 	t.Helper()
 	server := tmuxtest.Start(t)
 	world := t.TempDir()
@@ -125,16 +139,16 @@ IFS= read -r keep
 		_ = db.QueryRowContext(ctx, `SELECT p.provider_session_id FROM identity_session_preferences p
 			JOIN identities i ON i.id = p.identity_id WHERE i.canonical_name = 'worker'`).Scan(&remembered)
 		return "state=" + state.String + " last=" + transition.String + " bound=" + bound.String +
-			" refusal=" + map[bool]string{true: "set", false: "clear"}[refused] + " remembered=" + remembered.String
+			" refusal=" + map[bool]string{true: "set", false: "none"}[refused] + " remembered=" + remembered.String
 	}
 	poll("claude ready", exists(filepath.Join(claudeDir, "ready")))
 	poll("claude admitted", func() bool { return claudeWorkerRunning(t, ctx, root) })
 	send("startup")
 	poll("claude startup", exists(filepath.Join(claudeDir, "startup")))
 	started := read()
-	send("clear")
-	poll("claude clear", exists(filepath.Join(claudeDir, "clear")))
-	callbacks, err := os.ReadFile(filepath.Join(claudeDir, "clear"))
+	send(step)
+	poll("claude "+step, exists(filepath.Join(claudeDir, step)))
+	callbacks, err := os.ReadFile(filepath.Join(claudeDir, step))
 	if err != nil {
 		t.Fatal(err)
 	}
