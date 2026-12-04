@@ -5,7 +5,7 @@ import { DatabaseSync } from 'node:sqlite';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Page, type Response } from '@playwright/test';
 import { openReaderLink, pairBrowser, startDoor } from './harness/browser.js';
 import {
   patchArgs,
@@ -126,6 +126,40 @@ test('files attached in Chat reach a second paired device, preview and download 
     const door = await startDoor(world, await freePort());
     const author = await pairBrowser(world, 'attach-author');
     const viewer = await pairBrowser(world, 'attach-viewer');
+    const messageMints = new Set<string>();
+    let rangeReads = 0;
+    let mintBytes = 0;
+    let mintReplies = 0;
+    // Colab's upgrade does not negotiate compression. Include RFC 6455 length and mask bytes.
+    const frameBytes = (payload: string, masked: boolean) => {
+      const size = Buffer.byteLength(payload);
+      return size + (size < 126 ? 2 : size <= 65_535 ? 4 : 10) + (masked ? 4 : 0);
+    };
+    const objectResponses: Response[] = [];
+    viewer.context.on('page', (page) =>
+      page.on('websocket', (socket) => {
+        socket.on('framesent', ({ payload }) => {
+          if (typeof payload !== 'string' || !payload.includes('"requestId"')) return;
+          const frame = JSON.parse(payload);
+          if (frame.type !== 'object') return;
+          if (frame.request.method === 'read') rangeReads++;
+          if (frame.request.method === 'httpread') {
+            expect(frame.request.selector.kind).toBe('message');
+            messageMints.add(frame.requestId);
+            mintBytes += frameBytes(payload, true);
+          }
+        });
+        socket.on('framereceived', ({ payload }) => {
+          if (typeof payload !== 'string' || !payload.includes('"object-result"')) return;
+          if (!messageMints.has(JSON.parse(payload).requestId)) return;
+          mintReplies++;
+          mintBytes += frameBytes(payload, false);
+        });
+      }),
+    );
+    viewer.context.on('response', (response) => {
+      if (response.url().includes('/objects/read/')) objectResponses.push(response);
+    });
     const created = createPage(world, 'Attachments', '<h1>Attachments</h1>');
     const first = await openPage(door, author, created);
     const second = await openPage(door, viewer, created);
@@ -203,6 +237,25 @@ test('files attached in Chat reach a second paired device, preview and download 
         if (file === picture) await second.keyboard.press('Escape');
       }
     }
+    let objectBytes = 0;
+    let httpHeaders = 0;
+    for (const response of objectResponses) {
+      expect(response.status()).toBe(200);
+      const body = await response.body();
+      expect(body.length).toBe(Number(response.headers()['content-length']));
+      expect(response.headers().etag).toBe(`"${sha(body)}"`);
+      objectBytes += body.length;
+      const sizes = await response.request().sizes();
+      expect(sizes.responseBodySize).toBe(body.length);
+      httpHeaders += sizes.requestHeadersSize + sizes.responseHeadersSize;
+    }
+    expect(messageMints.size).toBeGreaterThanOrEqual(6);
+    expect(mintReplies).toBe(messageMints.size);
+    expect(objectResponses).toHaveLength(messageMints.size);
+    expect(rangeReads).toBe(0);
+    expect(objectBytes).toBeGreaterThan(2 * (notes.buffer.length + clip.buffer.length));
+    // Even after mint control and HTTP headers, the total is below the base64 body alone.
+    expect(objectBytes + httpHeaders + mintBytes).toBeLessThan((4 * objectBytes) / 3);
   });
 });
 

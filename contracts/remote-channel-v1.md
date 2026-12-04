@@ -2364,6 +2364,11 @@ binds the minted handle to the admitted reference, verified revision, epoch and 
 The Remote lease pins the committed object receipt to the handle and limits its lifetime to
 at most 30 seconds. Failure uses the ordinary observational result codes.
 
+Colab uses a single mint for an exact document-current or message attachment selector on a
+mounted Local page. Negotiated batches remain limited to current document images. Only the
+explicit `http-unavailable` result from the Colab carrier selects the object-channel range
+path. A mint refusal, a failed GET or failed verification ends the read.
+
 The browser uses a same-origin GET under the exact mounted extension's `objects/read/<id>`
 route and sends `tmt-object-proof: <proof>`. Remote validates the two-part handle, expiry,
 established origin/generation and session binding, and confirms the extension's current
