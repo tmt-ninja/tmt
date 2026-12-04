@@ -34,7 +34,10 @@ async function fixture() {
   });
   vi.stubGlobal('indexedDB', {
     open: () =>
-      request({ transaction: () => ({ objectStore: () => ({ get: () => request(record) }) }) }),
+      request({
+        close: () => {},
+        transaction: () => ({ objectStore: () => ({ get: () => request(record) }) }),
+      }),
   });
   vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
     if (url === '/sdk/mount') {
@@ -288,6 +291,7 @@ test('absent pairing is unpaired; unreadable pairing is transient and never admi
         open: () => {
           if (unavailable) throw new Error('storage unavailable');
           return request({
+            close: () => {},
             transaction: () => ({ objectStore: () => ({ get: () => request(undefined) }) }),
           });
         },
