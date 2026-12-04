@@ -39,20 +39,22 @@ var ErrEmbeddedCodexDigestAwaitingRuntimeMismatch = errors.New("embedded Codex D
 func (o Observer) ProveEmbeddedCodexHook(ctx context.Context, identity core.Identity, binding core.Binding,
 	probe core.EndpointProbe, owner Incarnation, caller int,
 ) (Incarnation, error) {
-	return o.proveEmbeddedCodexHook(ctx, identity, binding, probe, owner, caller, 0, nil, nil)
+	return o.proveEmbeddedCodexHook(ctx, identity, binding, probe, owner, caller, 0, nil, nil, nil)
 }
 
-// ProveEmbeddedCodexDigestHook checks an admitted running caller before
-// observing its launcher and confirming its foreground placement.
+// ProveEmbeddedCodexDigestHook checks the verified caller before interpreting
+// its session, observing its launcher and confirming foreground placement.
 func (o Observer) ProveEmbeddedCodexDigestHook(ctx context.Context, identity core.Identity, binding core.Binding,
-	probe core.EndpointProbe, owner Incarnation, caller, hostPID int, beforeOwner func(Incarnation) (bool, error),
+	probe core.EndpointProbe, owner Incarnation, caller, hostPID int, checkProcess func() error,
+	beforeOwner func(Incarnation) (bool, error),
 	checkOwner func(Observation, error) error,
 ) (Incarnation, error) {
-	return o.proveEmbeddedCodexHook(ctx, identity, binding, probe, owner, caller, hostPID, beforeOwner, checkOwner)
+	return o.proveEmbeddedCodexHook(ctx, identity, binding, probe, owner, caller, hostPID, checkProcess, beforeOwner, checkOwner)
 }
 
 func (o Observer) proveEmbeddedCodexHook(ctx context.Context, identity core.Identity, binding core.Binding,
-	probe core.EndpointProbe, owner Incarnation, caller, hostPID int, beforeOwner func(Incarnation) (bool, error),
+	probe core.EndpointProbe, owner Incarnation, caller, hostPID int, checkProcess func() error,
+	beforeOwner func(Incarnation) (bool, error),
 	checkOwner func(Observation, error) error,
 ) (Incarnation, error) {
 	if !owner.Valid() || !validPID(caller) || binding.PanePID == 0 || binding.PanePID > math.MaxInt32 {
@@ -143,6 +145,11 @@ func (o Observer) proveEmbeddedCodexHook(ctx context.Context, identity core.Iden
 	if !independent {
 		// A shared server is proved through its private channel record.
 		return Incarnation{}, nil
+	}
+	if checkProcess != nil {
+		if err := checkProcess(); err != nil {
+			return Incarnation{}, err
+		}
 	}
 	if sessionMismatch {
 		return Incarnation{}, ErrEmbeddedCodexDigestSessionMismatch

@@ -1397,6 +1397,7 @@ func TestEmbeddedCodexDigestPreservesCallerSnapshotRefusals(t *testing.T) {
 		refusal                                                      hookDigestRefusal
 		hostPID                                                      int
 		expireOnCaller                                               bool
+		channelLocator                                               string
 	}{
 		{name: "explicit failure", probeErr: failure, wantProbes: 1, refusal: "launch:caller_probe", rechecking: true},
 		{name: "deadline wins over explicit failure", probeErr: failure, expire: true, wantProbes: 1, refusal: "launch:deadline"},
@@ -1575,6 +1576,27 @@ func TestEmbeddedCodexDigestPreservesCallerSnapshotRefusals(t *testing.T) {
 			wantProbes: 1, wantReads: 1, refusal: "launch:deadline"},
 		{name: "matching host PID proof agrees with ordinary preparation", hostPID: 45, success: true, wantProbes: 1, wantReads: 2},
 		{name: "zero host PID proof stays unchanged", success: true, wantProbes: 1, wantReads: 2},
+		{name: "empty inherited binding refuses before wrong session and remembered read", hostPID: 45,
+			channelLocator: "empty binding", badSession: true, rememberedErr: failure, activeProcessProbes: 6,
+			wantProbes: 1, wantReads: 1, refusal: "launch:process", rechecking: true},
+		{name: "malformed inherited generation refuses even with unsupported host mode", channelLocator: "malformed generation",
+			activeProcessProbes: 6, wantProbes: 1, wantReads: 1, refusal: "launch:process"},
+		{name: "inherited pair refuses before awaiting owner and continuation", hostPID: 45, channelLocator: "pair",
+			awaiting: "resumed", awaitingSnapshot: true, activeProcessProbes: 6, wantProbes: 1, wantReads: 1,
+			refusal: "launch:process"},
+		{name: "inherited pair refuses before inactive marker and remembered thread", hostPID: 45,
+			channelLocator: "pair", markerState: "empty", unboundCaller: "live", rememberedErr: failure,
+			wantProbes: 1, wantReads: 1, wantUnboundProbes: 2, refusal: "launch:process"},
+		{name: "pane failure precedes inherited locator", channelLocator: "pair", probeErr: failure,
+			wantProbes: 1, refusal: "launch:caller_probe"},
+		{name: "storage failure precedes inherited locator", channelLocator: "pair", readErr: failure,
+			wantProbes: 1, wantReads: 1, refusal: "launch:caller:storage"},
+		{name: "unbound caller wins over inherited locator", hostPID: 45, channelLocator: "pair", unboundCaller: "live",
+			wantProbes: 1, wantReads: 1, wantUnboundProbes: 2, refusal: "launch:caller"},
+		{name: "missing launch owner wins over inherited locator", channelLocator: "pair", missingOwner: true, unboundCaller: "live",
+			wantProbes: 1, wantReads: 1, wantUnboundProbes: 2, refusal: "launch:binding"},
+		{name: "different host PID wins over inherited locator", hostPID: 48, channelLocator: "pair", activeProcessProbes: 2,
+			wantProbes: 1, wantReads: 1, refusal: "launch:caller:process"},
 		{name: "independent host mismatch precedes running session proof", hostPID: 48, badSession: true, supplied: true,
 			activeProcessProbes: 2, rechecking: true, wantProbes: 1, wantReads: 1, refusal: "launch:caller:process"},
 		{name: "deadline wins over independent host mismatch", hostPID: 48, expireOnCaller: true,
@@ -1651,6 +1673,15 @@ func TestEmbeddedCodexDigestPreservesCallerSnapshotRefusals(t *testing.T) {
 			deadline := time.Now().Add(time.Minute)
 			ctx := &agyDigestProbeDeadline{Context: t.Context(), deadline: deadline}
 			env := map[string]string{"TMUX": server.Socket + ",42,0", "TMUX_PANE": ref.PaneID}
+			switch tc.channelLocator {
+			case "empty binding":
+				env["TMT_CODEX_CHANNEL_BINDING"] = ""
+			case "malformed generation":
+				env["TMT_CODEX_CHANNEL_GENERATION"] = "invalid"
+			case "pair":
+				env["TMT_CODEX_CHANNEL_BINDING"] = "00000000-0000-4000-8000-000000000004"
+				env["TMT_CODEX_CHANNEL_GENERATION"] = "00000000-0000-4000-8000-000000000005"
+			}
 			if tc.malformed {
 				env["TMUX_PANE"] = "bad-pane"
 			}
@@ -2183,9 +2214,9 @@ func TestSharedCodexDigestRefusalOrdering(t *testing.T) {
 		{name: "observed shared host with stale generation diagnoses a missing context", hostRoute: "shared", hostProbes: 2,
 			staleLocator: true, reads: 1, want: hookDigestRefusal("launch:caller")},
 		{name: "observed shared PID different from ready lease stays quiet", hostRoute: "shared-reused", hostProbes: 2},
-		{name: "observed independent host ignores ambient locator", hostRoute: "independent", hostProbes: 2, probeErr: failure,
+		{name: "observed independent host probes caller before ambient locator refusal", hostRoute: "independent", hostProbes: 2, probeErr: failure,
 			probes: 1, want: hookDigestRefusal("launch:caller_probe")},
-		{name: "unsupported host ignores ambient locator", hostRoute: "unsupported", hostProbes: 1, probeErr: failure,
+		{name: "unsupported host probes caller before ambient locator refusal", hostRoute: "unsupported", hostProbes: 1, probeErr: failure,
 			probes: 1, want: hookDigestRefusal("launch:caller_probe")},
 		{name: "busy snapshot", readErr: busy, want: hookDigestRefusal("launch:caller:storage_busy"), reads: 1},
 		{name: "generic snapshot error", readErr: failure, want: hookDigestRefusal("launch:caller:storage"), reads: 1},

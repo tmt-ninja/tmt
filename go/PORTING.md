@@ -4139,6 +4139,12 @@ remove or keep (lead final gap review).
   order. The fallback cannot claim or continue a session
   (`provider_hook_command.rs:875-948,1201-1225`). Host evidence reuse
   remains open.
+  Full embedded Codex Digest refuses `launch:process` if either inherited
+  channel locator is present after bound caller proof
+  (`codex.rs:705-720`, `codex/channel_hooks.rs:44-95`).
+  `TestEmbeddedCodexDigestPreservesCallerSnapshotRefusals` pins partial,
+  empty and malformed locators and precedence before session, remembered,
+  owner and continuation work, with earlier caller refusals preserved.
   Setup-owned Codex Stop capture runs unscoped before the fresh scoped
   worker proof. An unavailable proof or preparation falls through, and
   only prepared publication failure stops the worker

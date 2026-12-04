@@ -251,6 +251,14 @@ func (app application) withEmbeddedCodexDigestLaunch(ctx context.Context, root h
 	observer := runtime.Observer{Process: runner, ReportCallerProbeFailure: true, RequireLiveCaller: true}
 	sessionState := capture.Binding.Session
 	storedOwner := sessionState.LaunchOwner
+	checkDigestProcess := func() error {
+		// Native digest_process refuses any channel locator on an observed
+		// embedded caller. No lease can establish that caller's process.
+		if _, present := channel.ReadCodexHookScope(app.caller.lookup); present {
+			return hookDigestRefusal("launch:process")
+		}
+		return nil
+	}
 	ownerConflict := scope != nil && selection == 0 && capture.Binding.ID != "" &&
 		(storedOwner == nil || *storedOwner != capture.Owner)
 	scopeConflict := selection == hookCaptureConflictingCoordinates || ownerConflict
@@ -315,6 +323,13 @@ func (app application) withEmbeddedCodexDigestLaunch(ctx context.Context, root h
 			if hostPID != 0 && main.PID != hostPID {
 				return digestCallerProcessRefusal(ctx)
 			}
+			// With no bound context or launch owner, native refuses before
+			// reaching digest_process.
+			if selection != hookCaptureNoBinding && (scope != nil || storedOwner != nil) {
+				if err := checkDigestProcess(); err != nil {
+					return err
+				}
+			}
 			if runningInactiveMarker {
 				// A proved inactive marker can only refuse, even with an exact thread.
 				return applyCodexDigestEvidence(ctx, store, evidenceFor(main), session, scope,
@@ -336,7 +351,7 @@ func (app application) withEmbeddedCodexDigestLaunch(ctx context.Context, root h
 	observer.CheckAwaitingCodexRuntime = matchingAwaiting
 	owner := runtime.Incarnation{PID: int(capture.Owner.PID), Start: capture.Owner.StartIdentity}
 	var verifiedLaunch *core.HookCaptureLaunch
-	main, err := observer.ProveEmbeddedCodexDigestHook(ctx, capture.Identity, capture.Binding, probe, owner, os.Getpid(), hostPID,
+	main, err := observer.ProveEmbeddedCodexDigestHook(ctx, capture.Identity, capture.Binding, probe, owner, os.Getpid(), hostPID, checkDigestProcess,
 		func(main runtime.Incarnation) (bool, error) {
 			var err error
 			verifiedLaunch, err = verifyCodexDigestEvidence(ctx, store, evidenceFor(main), session, scope)
