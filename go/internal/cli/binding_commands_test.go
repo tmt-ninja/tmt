@@ -515,7 +515,12 @@ func TestListHerePinsCallerSessionAndServerBeforeOpeningStorage(t *testing.T) {
 	}
 }
 
+// Native list_presence (tmt-core binding/observation.rs:341-363) groups
+// every recorded server and probes each once within the shared budget; an
+// unavailable host answers Unknown itself (host/driver.rs Unavailable::probe,
+// no external work), so its server reaches the probe too.
 func TestListingMakesOneBoundedProbePerServer(t *testing.T) {
+	unsupported := core.ServerEvidence{Host: "unsupported"}
 	serverA := core.ServerEvidence{Host: "tmux", Socket: "/private/a", ID: "a", PID: 20, StartTime: "1"}
 	serverB := core.ServerEvidence{Host: "tmux", Socket: "/private/b", ID: "b", PID: 21, StartTime: "2"}
 	entries := []bindingEntry{
@@ -523,7 +528,7 @@ func TestListingMakesOneBoundedProbePerServer(t *testing.T) {
 		{binding: &core.Binding{Server: serverB, PaneID: "%2"}},
 		{binding: &core.Binding{Server: serverB, PaneID: "%1"}},
 		{binding: &core.Binding{Server: serverB, PaneID: "%1"}},
-		{binding: &core.Binding{Server: core.ServerEvidence{Host: "unsupported"}, PaneID: "%1"}},
+		{binding: &core.Binding{Server: unsupported, PaneID: "%1"}},
 	}
 	var called []core.ServerEvidence
 	var sharedDeadline time.Time
@@ -532,18 +537,21 @@ func TestListingMakesOneBoundedProbePerServer(t *testing.T) {
 		if !ok || time.Until(deadline) > 3*time.Second {
 			t.Fatalf("unbounded pane probe: %v", deadline)
 		}
-		wantPanes := []string{"%7"}
+		wantPanes := map[core.ServerEvidence][]string{serverB: {"%1", "%2"}, unsupported: {"%1"}, serverA: {"%7"}}[server]
 		if len(called) == 0 {
 			sharedDeadline = deadline
-			wantPanes = []string{"%1", "%2"}
 		}
 		if deadline != sharedDeadline || !slices.Equal(panes, wantPanes) {
 			t.Fatalf("probe %v: deadline %v, panes %v", server, deadline, panes)
 		}
 		called = append(called, server)
+		if server == unsupported {
+			return core.EndpointProbe{}, nil
+		}
 		return core.EndpointProbe{State: core.EndpointProbeLive, Server: server}, nil
 	})
-	if err != nil || len(seen) != 2 || !slices.Equal(called, []core.ServerEvidence{serverB, serverA}) {
+	if err != nil || len(seen) != 3 || seen[unsupported].State != core.EndpointProbeUnknown ||
+		!slices.Equal(called, []core.ServerEvidence{serverB, unsupported, serverA}) {
 		t.Fatalf("observed %v, called %v, error %v", seen, called, err)
 	}
 }
