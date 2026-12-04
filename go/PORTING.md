@@ -3456,7 +3456,10 @@ remove or keep (lead final gap review).
   extension writer re-observes after consent, preserves installed
   releases and repairs their skills under the selected receipt lock.
   Missing releases use the ordinary Alpha installer with no exact
-  version. Command wiring and consent remain open.
+  version. The dormant read-only command composer renders the preview
+  and refusal, and only completes an already-current report when no
+  file hooks need adoption. Public wiring, selection, adoption and
+  consented application remain open.
 - [ ] `CLI-48e late occupancy`. Native guided setup passes
   `selected=None` in `extension_install_command/setup.rs::apply_at`.
   An installation appearing before the ordinary installer's own

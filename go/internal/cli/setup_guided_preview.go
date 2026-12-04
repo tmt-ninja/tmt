@@ -13,6 +13,13 @@ import (
 func writeGuidedSetupPreview(w io.Writer, terminal clistyle.Terminal, userHome string,
 	plan install.GuidedSetupHooks, extensions guidedExtensionPlan,
 ) error {
+	if err := writeGuidedSetupAgentsPreview(w, terminal, userHome, plan); err != nil {
+		return err
+	}
+	return writeGuidedExtensionPreview(w, terminal, extensions)
+}
+
+func writeGuidedSetupAgentsPreview(w io.Writer, terminal clistyle.Terminal, userHome string, plan install.GuidedSetupHooks) error {
 	homePath := func(path string) string { return clistyle.HomePath(path, userHome) }
 	agents := clistyle.NewTable(clistyle.ColumnFixed, clistyle.ColumnName, clistyle.ColumnDetail)
 	var absent []string
@@ -123,19 +130,12 @@ func writeGuidedSetupPreview(w io.Writer, terminal clistyle.Terminal, userHome s
 			return err
 		}
 	}
-	return writeGuidedExtensionPreview(w, terminal, extensions)
+	return nil
 }
 
 func writeGuidedExtensionPreview(w io.Writer, terminal clistyle.Terminal, extensions guidedExtensionPlan) error {
-	if _, err := fmt.Fprintln(w, "Official extensions (bundled agent skills included)"); err != nil {
+	if err := writeGuidedExtensionHeading(w, terminal, extensions); err != nil {
 		return err
-	}
-	for _, row := range extensions {
-		if row.failure != nil {
-			if err := clistyle.WriteWarning(w, terminal, row.product+": "+row.failure.Message, ""); err != nil {
-				return err
-			}
-		}
 	}
 	for _, row := range extensions {
 		selected := " "
@@ -144,6 +144,20 @@ func writeGuidedExtensionPreview(w io.Writer, terminal clistyle.Terminal, extens
 		}
 		if _, err := fmt.Fprintf(w, "  [%s] %-7s %s\n", selected, row.label(), row.description()); err != nil {
 			return err
+		}
+	}
+	return nil
+}
+
+func writeGuidedExtensionHeading(w io.Writer, terminal clistyle.Terminal, extensions guidedExtensionPlan) error {
+	if _, err := fmt.Fprintln(w, "Official extensions (bundled agent skills included)"); err != nil {
+		return err
+	}
+	for _, row := range extensions {
+		if row.failure != nil {
+			if err := clistyle.WriteWarning(w, terminal, row.product+": "+row.failure.Message, ""); err != nil {
+				return err
+			}
 		}
 	}
 	return nil

@@ -138,6 +138,10 @@ func (app application) listExtensions(ctx context.Context, inv invocation, searc
 	if userHome != "" && canonicalExtensionPath(prefix) != canonicalExtensionPath(defaultPrefix) {
 		prefixArg = prefix
 	}
+	return readExtensionListing(ctx, prefix, prefixArg, searchPath, install.DetectedGuidanceAgent(searchPath), latest)
+}
+
+func readExtensionListing(ctx context.Context, prefix, prefixArg, searchPath, agent string, latest extensionLatestVersion) extensionListReport {
 	report := extensionListReport{}
 	var recovery []extensionAction
 	for _, product := range officialExtensions {
@@ -208,13 +212,13 @@ func (app application) listExtensions(ctx context.Context, inv invocation, searc
 		}
 		report.Extensions = append(report.Extensions, row)
 	}
-	report.Guidance.Actions = extensionListActions(report.Extensions, recovery, prefixArg, searchPath)
+	report.Guidance.Actions = extensionListActions(report.Extensions, recovery, prefixArg, agent)
 	return report
 }
 
-func extensionListActions(rows []extensionListRow, recovery []extensionAction, prefixArg, searchPath string) []extensionAction {
+func extensionListActions(rows []extensionListRow, recovery []extensionAction, prefixArg, agent string) []extensionAction {
 	var uses, installs []extensionAction
-	if agent := install.DetectedGuidanceAgent(searchPath); agent != "" {
+	if agent != "" {
 		uses = append(uses, extensionAction{"run-agent", "use", []string{flavor.Binary, "run", agent}, "Start an agent with TMT"})
 	} else {
 		uses = append(uses, extensionAction{"setup", "use", []string{flavor.Binary, "setup"}, "Set up agents and optional features"})
