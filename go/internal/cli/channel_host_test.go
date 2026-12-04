@@ -25,9 +25,11 @@ import (
 // CLI-24: channel inspect names the enrollment of a member bound on an
 // external host through its approved driver (native channel_command.rs
 // binding -> target.rs resolve_identity), and refuses with native
-// recipient_failure while the driver is not approved. A host without target
-// syntax reserves no pane-shaped text, so its pane ID is read as a name
-// (native host.rs is_target). Both runtimes run
+// recipient_failure while the driver is not approved. Text in the host's
+// declared target syntax resolves through the driver (native target.rs
+// resolve, pane branch): the bound pane names its binding on the recorded
+// server, an unmarked pane has none, and an unknown target is no pane. The
+// pane ID alone is still a name (native host.rs is_target). Both runtimes run
 // against the same fixture driver; plain sleepers stand in for the host
 // server and pane, so no tmux server is involved.
 func TestChannelInspectExternalHostTargetMatchesNative(t *testing.T) {
@@ -52,7 +54,7 @@ func TestChannelInspectExternalHostTargetMatchesNative(t *testing.T) {
 		})
 		return observed
 	}
-	server, pane := sleeper(), sleeper()
+	server, pane, unmarked := sleeper(), sleeper(), sleeper()
 	const (
 		identityID = "9cb70dcb-d0ec-45aa-af4c-333177c98941"
 		bindingID  = "c094d147-ccf4-40df-b8b6-32a0d28a9aef"
@@ -65,14 +67,28 @@ func TestChannelInspectExternalHostTargetMatchesNative(t *testing.T) {
 	driver := filepath.Join(world, "fixture-driver")
 	script := fmt.Sprintf(`#!/bin/sh
 [ "$1/$2" = '__tmt-driver/1' ] && [ "$TMT_DRIVER_CALL" = 1 ] || exit 92
-cat >/dev/null
+request=$(cat)
 case "$3" in
-capabilities) printf '%%s\n' '{"ok":{"protocols":[1],"kind":"host","name":"fixture","version":"0.1","ops":["server","snapshot","input","prompt"],"paneId":{"prefix":"fixture_"},"launch":["fixture-open","{session}","{command}"]}}' ;;
+capabilities) printf '%%s\n' '{"ok":{"protocols":[1],"kind":"host","name":"fixture","version":"0.1","ops":["server","resolve-target","snapshot","input","prompt"],"paneId":{"prefix":"fixture_"},"target":"fx{n}","launch":["fixture-open","{session}","{command}"]}}' ;;
 server) printf '%%s\n' '{"ok":{"server":{"socket":"%s","pid":%d,"startTime":"driver-supplied"}}}' ;;
-snapshot) printf '%%s\n' '{"ok":{"panes":[{"id":"%s","target":null,"cwd":null,"command":"claude","panePid":%d,"suggestedName":null,"marker":%s}]}}' ;;
+resolve-target)
+  case "$request" in
+  *'"fx1"'*) printf '%%s\n' '{"ok":{"paneId":"fixture_1"}}' ;;
+  *'"fx2"'*) printf '%%s\n' '{"ok":{"paneId":"fixture_2"}}' ;;
+  *) printf '%%s\n' '{"error":{"code":"not_found","message":"no such pane"}}' ;;
+  esac ;;
+snapshot)
+  first='{"id":"%s","target":"fx1","cwd":null,"command":"claude","panePid":%d,"suggestedName":null,"marker":%s}'
+  second='{"id":"fixture_2","target":"fx2","cwd":null,"command":"sh","panePid":%d,"suggestedName":null,"marker":null}'
+  case "$request" in
+  *'"panes":["fixture_1"]'*) printf '{"ok":{"panes":[%%s]}}\n' "$first" ;;
+  *'"panes":["fixture_2"]'*) printf '{"ok":{"panes":[%%s]}}\n' "$second" ;;
+  *'"panes":['*) printf '%%s\n' '{"ok":{"panes":[]}}' ;;
+  *) printf '{"ok":{"panes":[%%s,%%s]}}\n' "$first" "$second" ;;
+  esac ;;
 *) exit 93 ;;
 esac
-`, socket, server.PID, paneID, pane.PID, marker)
+`, socket, server.PID, paneID, pane.PID, marker, unmarked.PID)
 	if err := os.WriteFile(driver, []byte(script), 0700); err != nil {
 		t.Fatal(err)
 	}
@@ -98,7 +114,9 @@ esac
 			VALUES(?1,'Worker','worker','1','1');
 			INSERT INTO bindings(id,identity_id,transport,pane_id,server_id,socket_path,server_pid,server_start_time,
 				pane_pid,pane_incarnation,bound_at,last_verified_at,runtime_state)
-			VALUES(?2,?1,'fixture',?3,?4,?5,?6,?7,?8,?9,'1','1','unknown')`,
+			VALUES(?2,?1,'fixture',?3,?4,?5,?6,?7,?8,?9,'1','1','unknown');
+			INSERT INTO host_servers(server_id,host,socket_path,server_pid,server_start_time,first_seen_at_ms)
+			VALUES(?4,'fixture',?5,?6,?7,1)`,
 			identityID, bindingID, paneID, serverID, socket, server.PID, server.Start, pane.PID, pane.Start); err != nil {
 			t.Fatal(err)
 		}
@@ -125,14 +143,20 @@ esac
 			t.Fatalf("%s driver install: %s", tc.flavor, out)
 		}
 		approved := run("channel", "inspect", "Worker", "--json")
-		byPane := run("channel", "inspect", paneID, "--json")
-		results[tc.flavor] = "unapproved: " + unapproved + "\napproved: " + approved + "\npane: " + byPane
+		lines := []string{"unapproved: " + unapproved, "approved: " + approved, "pane: " + run("channel", "inspect", paneID, "--json")}
+		for _, target := range []string{"fx1", "fx2", "fx9"} {
+			lines = append(lines, target+": "+run("channel", "inspect", target, "--json"))
+		}
+		results[tc.flavor] = strings.Join(lines, "\n")
 		t.Logf("%s\n%s", tc.flavor, results[tc.flavor])
 	}
 	if got := results["go"]; !strings.Contains(got, `unapproved: status=1 `) ||
 		!strings.Contains(got, "Host driver 'fixture' is unavailable or not approved. No pane input occurred.") ||
 		!strings.Contains(got, `approved: status=0 {"bindingId":"`+bindingID+`","enrollments":[]}`) ||
-		!strings.Contains(got, `pane: status=3 {"error":{"code":"NAME_NOT_FOUND","message":"Identity '`+paneID+`' was not found."`) {
+		!strings.Contains(got, `pane: status=3 {"error":{"code":"NAME_NOT_FOUND","message":"Identity '`+paneID+`' was not found."`) ||
+		!strings.Contains(got, `fx1: status=0 {"bindingId":"`+bindingID+`","enrollments":[]}`) ||
+		!strings.Contains(got, `fx2: status=3 {"error":{"code":"BINDING_NOT_FOUND","message":"'fx2' has no binding, so it names no channel enrollment."`) ||
+		!strings.Contains(got, `fx9: status=3 {"error":{"code":"PANE_NOT_FOUND","message":"Pane target 'fx9' was not found."}}`) {
 		t.Fatalf("Go channel inspect of an external member:\n%s", got)
 	}
 	if native, ok := results["native"]; ok && native != results["go"] {

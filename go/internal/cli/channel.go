@@ -79,13 +79,12 @@ func (app application) channelTargetBinding(ctx context.Context, root home.Root,
 	var direct bool
 	paneID := core.TargetText(target)
 	paneHost, _ := (core.HostTargets{}).PaneIDHost(paneID)
-	// NOT PORTED (CLI-24): an approved external host's target syntax (native
-	// names::is_pane_target, target.rs resolve pane branch through
-	// Host::for_target and resolve_target). Its pane IDs alone are names, as
-	// native host.rs is_target reads only pty pane IDs.
+	// Native names::is_pane_target reads every approved host's target syntax;
+	// an external host's pane IDs alone stay names (host.rs is_target).
+	approvals := host.ReadExternalApprovals(root)
 	err := store.Read(ctx, func(tx ports.StoreTx) error {
 		var err error
-		direct, err = core.AddressesPane(tx.Identities(), target)
+		direct, err = approvals.Targets().AddressesPane(tx.Identities(), target)
 		if err != nil {
 			return err
 		}
@@ -100,6 +99,9 @@ func (app application) channelTargetBinding(ctx context.Context, root home.Root,
 		return "", checkIdentityFailure(err)
 	}
 	if direct && paneHost != "pty" {
+		if name := approvals.TargetHost(paneID); name != "" {
+			return channelExternalTargetBinding(ctx, root, store, approvals, name, target)
+		}
 		return app.channelPaneBinding(ctx, store, target)
 	}
 	if entry.identity == nil || entry.binding == nil {
@@ -200,11 +202,93 @@ func (app application) channelPaneBinding(ctx context.Context, store ports.Store
 		return "", checkEndpointFailure()
 	}
 	if seen.Marker == nil {
-		failure := bindingFailure("BINDING_NOT_FOUND", fmt.Sprintf("'%s' has no binding, so it names no channel enrollment.", target), 3)
-		failure.Suggestion = "Use --binding with the binding ID a talk error printed."
-		return "", failure
+		return "", channelUnboundPane(target)
 	}
 	return string(seen.Marker.BindingID), nil
+}
+
+func channelUnboundPane(target string) *output.Failure {
+	failure := bindingFailure("BINDING_NOT_FOUND", fmt.Sprintf("'%s' has no binding, so it names no channel enrollment.", target), 3)
+	failure.Suggestion = "Use --binding with the binding ID a talk error printed."
+	return failure
+}
+
+// channelExternalTargetBinding is native target.rs resolve for a target in an
+// approved external host's syntax: Host::for_target, resolve_servers and
+// resolve_target, then binding::pane_presence (tmt-core
+// binding/observation.rs:217-257). Presence snapshots the pane on the
+// resolved server, keys that server by its observed incarnation through the
+// host_servers record (storage/host_servers.rs host_server_id), and names the
+// binding recorded for this host, pane and server only while it is active.
+// NOT PORTED (CLI-24): reconcile_observed's stored repairs, and native
+// endpoint_failure text for driver errors.
+func channelExternalTargetBinding(ctx context.Context, root home.Root, store ports.Store, approvals host.ExternalApprovals,
+	name, target string,
+) (string, *output.Failure) {
+	runner := process.Runner{}
+	resolved, err := approvals.ResolveTarget(ctx, runner, name, core.TargetText(target))
+	if err != nil {
+		return "", checkEndpointFailure()
+	}
+	if resolved.PaneID == "" {
+		return "", bindingPaneMissing(target)
+	}
+	seen, err := host.DiscoverExternal(ctx, root, runner, name, resolved.Socket, resolved.PaneID)
+	if err != nil || seen.Source != "ok" || seen.Truncated || seen.Socket != resolved.Socket {
+		return "", checkEndpointFailure()
+	}
+	if len(seen.Candidates) != 1 || seen.Candidates[0].ID != resolved.PaneID {
+		return "", bindingPaneMissing(target)
+	}
+	recorder, ok := store.(externalServerRecorder)
+	if !ok {
+		return "", checkEndpointFailure()
+	}
+	serverID, err := recorder.HostServerID(ctx, storage.HostServerIncarnation{Host: name, SocketPath: seen.Socket,
+		ServerPID: seen.Server.PID, ServerStartTime: seen.Server.StartIdentity}, uint64(wallClock{}.NowMs()))
+	if err != nil {
+		return "", checkEndpointFailure()
+	}
+	read := func() (bindingEntry, error) {
+		var entry bindingEntry
+		err := store.Read(ctx, func(tx ports.StoreTx) error {
+			bindings, err := tx.Bindings().List()
+			if err != nil {
+				return err
+			}
+			for _, binding := range bindings {
+				if binding.Server.Host == name && binding.PaneID == resolved.PaneID && binding.Server.ID == serverID {
+					entry.binding = &binding
+					entry.identity, err = tx.Identities().FindByID(binding.IdentityID)
+					return err
+				}
+			}
+			return nil
+		})
+		return entry, err
+	}
+	entry, err := read()
+	if err != nil {
+		return "", checkIdentityFailure(err)
+	}
+	if entry.identity == nil || entry.binding == nil {
+		return "", channelUnboundPane(target)
+	}
+	probe, err := host.ProbeExternalBinding(ctx, root, runner, *entry.binding)
+	if err != nil || probe.State == core.EndpointProbeUnknown {
+		return "", checkEndpointFailure()
+	}
+	if state, _ := core.EvaluateBinding(*entry.identity, entry.binding, probe); state != core.BindingActive {
+		return "", channelUnboundPane(target)
+	}
+	fresh, err := read()
+	if err != nil {
+		return "", checkIdentityFailure(err)
+	}
+	if !sameBindingEntryForCLI(entry, fresh) {
+		return "", channelUnboundPane(target)
+	}
+	return string(entry.binding.ID), nil
 }
 
 // externalRecipientUnavailable is native target.rs recipient_failure for an
