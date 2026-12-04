@@ -188,7 +188,7 @@ request=$(cat)
 printf '%%s %%s\n' "$3" "$request" >> "$FIXTURE_TRACE"
 case "$3" in
 capabilities) printf '%%s\n' '{"ok":{"protocols":[1],"kind":"host","name":"fixture","version":"0.1","ops":["server","resolve-target","snapshot","input","prompt"],"paneId":{"prefix":"fixture_"},"target":"fx{n}","launch":["fixture-open","{session}","{command}"]}}' ;;
-server) printf '%%s\n' '{"ok":{"server":{"socket":"%s","pid":%d,"startTime":"driver-supplied"}}}' ;;
+server) printf '%%s\n' '{"ok":{"server":{"socket":"%s","pid":%d,"startTime":"%s"}}}' ;;
 resolve-target)
   case "$request" in
   *'"fx1"'*) printf '%%s\n' '{"ok":{"paneId":"fixture_1"}}' ;;
@@ -206,7 +206,7 @@ snapshot)
   esac ;;
 *) exit 93 ;;
 esac
-`, socket, server.PID, paneID, pane.PID, marker, unmarked.PID)
+`, socket, server.PID, server.Start, paneID, pane.PID, marker, unmarked.PID)
 	if err := os.WriteFile(driver, []byte(script), 0700); err != nil {
 		t.Fatal(err)
 	}
