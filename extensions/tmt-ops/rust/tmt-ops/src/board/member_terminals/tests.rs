@@ -1147,12 +1147,12 @@ mod board {
             screen.contains("Logs are in terminal not listed yet; terminal not listed yet too."),
             "{screen}"
         );
+        // Neither has an owner yet, so the transcript paints no link for them.
+        let reply = format!("tmt/terminal/{live} tmt/terminal/{absent}");
         assert!(
-            !app.member_links
-                .borrow()
-                .hits
+            crate::board::member_links::resolve(&reply, &app.references)
                 .iter()
-                .any(|hit| matches!(hit.target, crate::board::member_links::Target::Terminal(_))),
+                .all(|mention| mention.identity.is_empty()),
             "a terminal not listed yet is no link"
         );
         // Both names ask for one list of every member, on the existing lane.
