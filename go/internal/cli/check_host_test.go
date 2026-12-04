@@ -1,0 +1,171 @@
+//go:build darwin || linux
+
+package cli
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime"
+	"github.com/tmt-ninja/tmt/go/internal/flavor"
+	"github.com/tmt-ninja/tmt/go/test/clitest"
+	"github.com/tmt-ninja/tmt/go/test/storagetest"
+	"github.com/tmt-ninja/tmt/go/test/tmuxtest"
+)
+
+// CLI-14: check reads a pane on an approved external host like native
+// check_command.rs: a name bound there (target.rs resolve_identity) and a
+// target in the host's syntax (target.rs resolve, pane branch) are captured
+// through the driver's `capture` (Host::capture), and a refused capture reads
+// as native capture_failure. Go and native run against the same fixture
+// driver; plain sleepers stand in for the host server and panes, no tmux.
+func TestCheckExternalHostPaneMatchesNative(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
+	defer cancel()
+	world := t.TempDir()
+	launcher := filepath.Join(world, flavor.Binary)
+	buildPrivateFixture(t, ctx, launcher, "../../cmd/tmt-go")
+	sleeper := func() runtime.Incarnation {
+		t.Helper()
+		// A plain stand-in process for the host server and panes, not a tmt binary.
+		cmd := exec.CommandContext(ctx, "/bin/sleep", "120")
+		if err := cmd.Start(); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = cmd.Process.Kill(); _ = cmd.Wait() })
+		var observed runtime.Incarnation
+		waitForPrivateFake(t, ctx, func() (bool, error) {
+			found, err := (runtime.Observer{Process: process.Runner{}}).Observe(ctx, cmd.Process.Pid)
+			observed = found.Incarnation
+			return err == nil && observed.Valid(), err
+		})
+		return observed
+	}
+	server, pane, open, refusing := sleeper(), sleeper(), sleeper(), sleeper()
+	const (
+		identityID = "9cb70dcb-d0ec-45aa-af4c-333177c98943"
+		bindingID  = "c094d147-ccf4-40df-b8b6-32a0d28a9ab1"
+		serverID   = "f1f1f1f1-0000-4000-8000-000000000004"
+		paneID     = "fixture_1"
+	)
+	socket := filepath.Join(world, "fixture.sock")
+	marker := fmt.Sprintf(`{"name":"Worker","canonicalName":"worker","identityId":"%s","bindingId":"%s","serverId":"%s","panePid":%d}`,
+		identityID, bindingID, serverID, pane.PID)
+	driver := filepath.Join(world, "fixture-driver")
+	script := fmt.Sprintf(`#!/bin/sh
+[ "$1/$2" = '__tmt-driver/1' ] && [ "$TMT_DRIVER_CALL" = 1 ] || exit 92
+request=$(cat)
+case "$3" in
+capabilities) printf '%%s\n' '{"ok":{"protocols":[1],"kind":"host","name":"fixture","version":"0.1","ops":["server","resolve-target","snapshot","capture"],"paneId":{"prefix":"fixture_"},"target":"fx{n}","launch":["fixture-open","{session}","{command}"]}}' ;;
+server) printf '%%s\n' '{"ok":{"server":{"socket":"%s","pid":%d,"startTime":"driver-supplied"}}}' ;;
+resolve-target)
+  case "$request" in
+  *'"fx1"'*) printf '%%s\n' '{"ok":{"paneId":"fixture_1"}}' ;;
+  *'"fx2"'*) printf '%%s\n' '{"ok":{"paneId":"fixture_2"}}' ;;
+  *'"fx3"'*) printf '%%s\n' '{"ok":{"paneId":"fixture_3"}}' ;;
+  *) printf '%%s\n' '{"error":{"code":"not_found","message":"no such pane"}}' ;;
+  esac ;;
+snapshot)
+  case "$request" in
+  *'"panes":["fixture_2"]'*) printf '%%s\n' '{"ok":{"panes":[{"id":"fixture_2","target":"fx2","cwd":null,"command":"sh","panePid":%d,"suggestedName":null,"marker":null}]}}' ;;
+  *'"panes":["fixture_3"]'*) printf '%%s\n' '{"ok":{"panes":[{"id":"fixture_3","target":"fx3","cwd":null,"command":"sh","panePid":%d,"suggestedName":null,"marker":null}]}}' ;;
+  *) printf '%%s\n' '{"ok":{"panes":[{"id":"%s","target":"fx1","cwd":null,"command":"claude","panePid":%d,"suggestedName":null,"marker":%s}]}}' ;;
+  esac ;;
+capture)
+  case "$request" in
+  *'"paneId":"fixture_3"'*) printf '%%s\n' '{"error":{"code":"failed","message":"fixture capture failed"}}' ;;
+  *'"paneId":"fixture_1"'*'"lines":7'*|*'"lines":7'*'"paneId":"fixture_1"'*) printf '%%s\n' '{"ok":{"text":"worker screen line"}}' ;;
+  *'"paneId":"fixture_2"'*'"lines":7'*|*'"lines":7'*'"paneId":"fixture_2"'*) printf '%%s\n' '{"ok":{"text":"open pane line"}}' ;;
+  *) printf '%%s\n' '{"error":{"code":"bad_request","message":"unexpected capture"}}' ;;
+  esac ;;
+*) exit 93 ;;
+esac
+`, socket, server.PID, open.PID, refusing.PID, paneID, pane.PID, marker)
+	if err := os.WriteFile(driver, []byte(script), 0700); err != nil {
+		t.Fatal(err)
+	}
+	results := map[string]string{}
+	for _, tc := range []struct{ flavor, executable, rootKey string }{
+		{"go", launcher, flavor.EnvHome},
+		{"native", os.Getenv("TMT_GO_PARITY_NATIVE"), "TMT_HOME"},
+	} {
+		if tc.executable == "" || (tc.flavor == "native" && !flavor.NativeCompatible) {
+			continue
+		}
+		private := filepath.Join(world, tc.flavor)
+		home := filepath.Join(private, "home")
+		if err := os.MkdirAll(home, 0700); err != nil {
+			t.Fatal(err)
+		}
+		root := storagetest.Seed(t, filepath.Join(private, "state"))
+		db, err := sql.Open("sqlite", root.Database)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := db.ExecContext(ctx, `INSERT INTO identities(id,name,canonical_name,created_at,updated_at)
+			VALUES(?1,'Worker','worker','1','1');
+			INSERT INTO bindings(id,identity_id,transport,pane_id,server_id,socket_path,server_pid,server_start_time,
+				pane_pid,pane_incarnation,bound_at,last_verified_at,runtime_state)
+			VALUES(?2,?1,'fixture',?3,?4,?5,?6,?7,?8,?9,'1','1','unknown');
+			INSERT INTO host_servers(server_id,host,socket_path,server_pid,server_start_time,first_seen_at_ms)
+			VALUES(?4,'fixture',?5,?6,?7,1)`,
+			identityID, bindingID, paneID, serverID, socket, server.PID, server.Start, pane.PID, pane.Start); err != nil {
+			t.Fatal(err)
+		}
+		_ = db.Close()
+		run := func(args ...string) string {
+			t.Helper()
+			cmd := exec.CommandContext(ctx, tc.executable, args...)
+			cmd.Dir = private
+			cmd.Env = append(tmuxtest.GuardEnv(), "HOME="+home, tc.rootKey+"="+root.Dir,
+				"XDG_CONFIG_HOME="+filepath.Join(private, "config"), "PATH="+clitest.ToolPath)
+			out, err := clitest.CombinedOutput(cmd)
+			status := 0
+			if err != nil {
+				var exit *exec.ExitError
+				if !errors.As(err, &exit) {
+					t.Fatal(err)
+				}
+				status = exit.ExitCode()
+			}
+			return fmt.Sprintf("status=%d %s", status, strings.TrimSpace(string(out)))
+		}
+		if out := run("driver", "install", driver, "--yes", "--json"); !strings.HasPrefix(out, "status=0 ") {
+			t.Fatalf("%s driver install: %s", tc.flavor, out)
+		}
+		var lines []string
+		for _, target := range []string{"Worker", "fx1", "fx2", "fx3", "fx9"} {
+			lines = append(lines, target+": "+run("check", target, "--lines", "7", "--capture-only", "--json"))
+		}
+		// Without --capture-only a named member may flush held Digest work
+		// first; none is held here, so the capture is the same.
+		lines = append(lines, "plain Worker: "+run("check", "Worker", "--lines", "7", "--json"))
+		results[tc.flavor] = strings.Join(lines, "\n")
+		t.Logf("%s\n%s", tc.flavor, results[tc.flavor])
+	}
+	got := results["go"]
+	for _, want := range []string{
+		`Worker: status=0 {"target":"Worker","pane":"fixture_1","lines":7,"output":"worker screen line","identity":{"name":"Worker","canonicalName":"worker"}}`,
+		`fx1: status=0 {"target":"fx1","pane":"fixture_1","lines":7,"output":"worker screen line","identity":{"name":"Worker","canonicalName":"worker"}}`,
+		`fx2: status=0 {"target":"fx2","pane":"fixture_2","lines":7,"output":"open pane line"}`,
+		`fx3: status=1 {"error":{"code":"ERROR","message":"Failed to capture pane fixture_3 on host fixture: the fixture driver answered failed: fixture capture failed"}}`,
+		`plain Worker: status=0 {"target":"Worker","pane":"fixture_1","lines":7,"output":"worker screen line","identity":{"name":"Worker","canonicalName":"worker"}}`,
+		`fx9: status=3 {"error":{"code":"PANE_NOT_FOUND","message":"Pane target 'fx9' was not found."}}`,
+	} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("Go check of an external pane, missing %s:\n%s", want, got)
+		}
+	}
+	if native, ok := results["native"]; ok && native != got {
+		t.Fatalf("check external pane\nGo:\n%s\nnative:\n%s", got, native)
+	}
+}

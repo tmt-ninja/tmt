@@ -11,6 +11,7 @@ import (
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/delivery"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/digest"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/host"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/tmux"
@@ -82,6 +83,8 @@ func (app application) check(ctx context.Context, root home.Root, inv invocation
 	var binding *core.Binding
 	var direct bool
 	expected, pinned := inv.options["expect-name"]
+	// Native names::is_pane_target reads every approved host's target syntax.
+	approvals := host.ReadExternalApprovals(root)
 	err = app.store.Read(ctx, func(tx ports.StoreTx) error {
 		var err error
 		records := tx.Identities()
@@ -91,7 +94,7 @@ func (app application) check(ctx context.Context, root home.Root, inv invocation
 		case inv.has("capture-only") && core.IsCanonicalIdentityID(target):
 			identity, err = records.FindByID(core.IdentityID(target))
 		default:
-			direct, err = core.AddressesPane(records, target)
+			direct, err = approvals.Targets().AddressesPane(records, target)
 			if direct || err != nil {
 				return err
 			}
@@ -106,6 +109,9 @@ func (app application) check(ctx context.Context, root home.Root, inv invocation
 	if err != nil {
 		return checkIdentityFailure(err)
 	}
+	if name := approvals.TargetHost(core.TargetText(target)); direct && name != "" {
+		return app.checkExternalTarget(ctx, root, approvals, name, target, lines)
+	}
 	if direct {
 		return app.checkDirect(ctx, target, lines)
 	}
@@ -116,6 +122,12 @@ func (app application) check(ctx context.Context, root home.Root, inv invocation
 		return inactiveCheckTarget(target)
 	}
 
+	if hostName := binding.Server.Host; hostName != "tmux" && hostName != "pty" && !pinned {
+		return app.checkExternalMember(ctx, root, target, *identity, *binding, lines)
+	}
+	// NOT PORTED (CLI-14): a named built-in (pty) member, which native
+	// captures through host/pty.rs capture, and a pinned --expect-name check
+	// on an external host.
 	pane := ports.PaneRef{Server: binding.Server.Socket, PaneID: binding.PaneID}
 	if app.caller.probe == nil || binding.Server.Host != "tmux" {
 		return checkEndpointFailure()
@@ -304,4 +316,82 @@ func (app application) captureCheck(ctx context.Context, target string, pane por
 		result.Identity = &output.TargetIdentity{Name: string(identity.Name), CanonicalName: identity.CanonicalName}
 	}
 	return result
+}
+
+// checkExternalMember is native check_command.rs for a name bound on an
+// external host: target.rs resolve_identity observes and reconciles the
+// binding through its approved driver, then Host::capture reads the pane.
+// NOT PORTED (CLI-14): digest flush_idle before the capture.
+func (app application) checkExternalMember(ctx context.Context, root home.Root, target string, identity core.Identity,
+	binding core.Binding, lines uint64,
+) output.Report {
+	probe, err := host.ProbeExternalBinding(ctx, root, process.Runner{}, binding)
+	if errors.Is(err, host.ErrDriverUnavailable) {
+		return externalRecipientUnavailable(binding.Server.Host)
+	}
+	if err != nil {
+		return externalEndpointFailure(err, &binding.Server)
+	}
+	if probe.State == core.EndpointProbeUnknown {
+		return checkEndpointFailure()
+	}
+	reconciled, err := reconcileTargetEntry(ctx, app.store, bindingEntry{identity: &identity, binding: &binding}, probe)
+	if err != nil {
+		return checkIdentityFailure(err)
+	}
+	if reconciled.state != core.BindingActive || reconciled.entry.binding == nil {
+		if reconciled.entry.identity == nil {
+			return identityMissing(target)
+		}
+		return inactiveCheckTarget(target)
+	}
+	current := reconciled.entry
+	return captureExternalCheck(ctx, root, target, current.binding.Server, current.binding.PaneID, lines, current.identity)
+}
+
+// checkExternalTarget is native check_command.rs for a target in an approved
+// external host's syntax: target.rs resolve (shared with channel and talk),
+// then Host::capture of the resolved pane.
+// NOT PORTED (CLI-14): digest flush_idle for an active member's pane.
+func (app application) checkExternalTarget(ctx context.Context, root home.Root, approvals host.ExternalApprovals,
+	name, target string, lines uint64,
+) output.Report {
+	presence, failure := resolveExternalTarget(ctx, root, app.store, approvals, name, target)
+	if failure != nil {
+		return failure
+	}
+	return captureExternalCheck(ctx, root, target, presence.server, presence.pane.ID, lines, presence.active.identity)
+}
+
+func captureExternalCheck(ctx context.Context, root home.Root, target string, server core.ServerEvidence, paneID string,
+	lines uint64, identity *core.Identity,
+) output.Report {
+	text, err := host.CaptureExternalPane(ctx, root, process.Runner{}, server, paneID, lines)
+	if err != nil {
+		return externalCaptureFailure(server.Host, paneID, err)
+	}
+	result := checkReport{Target: target, Pane: paneID, Lines: lines, Output: text}
+	if identity != nil {
+		result.Identity = &output.TargetIdentity{Name: string(identity.Name), CanonicalName: identity.CanonicalName}
+	}
+	return result
+}
+
+// externalCaptureFailure is native check_command.rs capture_failure for an
+// external host: a driver refusal names the driver and its answer; another
+// error shows its HostError Display.
+// NOT PORTED (CLI-14): HostError Display for driver process, decode and
+// trust errors, which fall back to the Go error text.
+func externalCaptureFailure(hostName, paneID string, err error) *output.Failure {
+	prefix := fmt.Sprintf("Failed to capture pane %s on host %s: ", paneID, hostName)
+	var refusal *host.DriverRefusal
+	switch {
+	case errors.As(err, &refusal):
+		return &output.Failure{Code: "ERROR", Status: 1,
+			Message: fmt.Sprintf("%sthe %s driver answered %s: %s", prefix, refusal.Driver, refusal.Code, refusal.Message)}
+	case errors.Is(err, host.ErrDriverUnavailable):
+		return &output.Failure{Code: "ERROR", Status: 1, Message: prefix + "Host driver " + hostName + " is not installed."}
+	default:
+		return &output.Failure{Code: "ERROR", Status: 1, Message: prefix + err.Error()}
+	}
 }

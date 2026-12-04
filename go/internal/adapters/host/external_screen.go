@@ -5,6 +5,7 @@ package host
 import (
 	"context"
 	"errors"
+	"math"
 	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime"
@@ -94,4 +95,24 @@ func prepareExternalScreen(ctx context.Context, root home.Root, runner ports.Pro
 	}
 	evidence, _ := core.EvaluateBinding(identity, &binding, probe)
 	return driver, evidence, nil
+}
+
+// CaptureExternalPane is native Host::capture on an external host
+// (host/external/session.rs capture): the last lines of an explicit pane
+// through the approved driver's `capture`, within the op's own deadline. A
+// driver that is not approved or offers no capture is ErrDriverUnavailable
+// (native HostError::Unavailable); its refusal is a DriverRefusal.
+func CaptureExternalPane(ctx context.Context, root home.Root, runner ports.Process, server core.ServerEvidence,
+	paneID string, lines uint64,
+) (string, error) {
+	driver, _, err := externalDriverFor(ctx, root, runner, server.Host)
+	if err != nil {
+		return "", err
+	}
+	if driver == nil || !driver.supports(driverprotocol.OpCapture) || !driver.grammar.IsPaneID(paneID) {
+		return "", ErrDriverUnavailable
+	}
+	reply, err := callExternalDriver[driverprotocol.CaptureRequest, driverprotocol.CaptureResponse](
+		ctx, driver, driverprotocol.CaptureRequest{Socket: server.Socket, PaneID: paneID, Lines: uint32(min(lines, math.MaxUint32))})
+	return reply.Text, err
 }
