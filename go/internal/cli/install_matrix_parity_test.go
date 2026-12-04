@@ -130,6 +130,23 @@ func TestInstallProviderMatrixMatchesNative(t *testing.T) {
 // store files and are left out.
 func installMatrixTree(t *testing.T, world string, masks ...string) string {
 	t.Helper()
+	// Each install draws a random release id. It is masked only as the id a
+	// product's current link names, in paths, link targets and contents, so
+	// any other id still differs. The masks apply before sorting, so a
+	// masked settings backup name sorts the same in both runtimes.
+	masks = slices.Clone(masks)
+	if err := filepath.WalkDir(world, func(path string, entry fs.DirEntry, err error) error {
+		if err != nil || entry.Name() != "current" || entry.Type()&fs.ModeSymlink == 0 {
+			return err
+		}
+		if target, err := os.Readlink(path); err == nil && strings.HasPrefix(target, "releases/") {
+			masks = append(masks, strings.TrimPrefix(target, "releases/"), "<release>")
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	mask := strings.NewReplacer(append(slices.Clone(masks), world, "<world>")...)
 	var lines []string
 	err := filepath.WalkDir(world, func(path string, entry fs.DirEntry, err error) error {
 		if err != nil {
@@ -156,10 +173,9 @@ func installMatrixTree(t *testing.T, world string, masks ...string) string {
 			if err != nil {
 				return err
 			}
-			text := strings.NewReplacer(append(slices.Clone(masks), world, "<world>")...).Replace(string(body))
-			line += fmt.Sprintf(" %x", sha256.Sum256([]byte(text)))
+			line += fmt.Sprintf(" %x", sha256.Sum256([]byte(mask.Replace(string(body)))))
 		}
-		lines = append(lines, line)
+		lines = append(lines, settingsBackupName.ReplaceAllString(mask.Replace(line), "settings.tmt-backup-<id>.json"))
 		return nil
 	})
 	if err != nil {

@@ -100,19 +100,9 @@ func TestUninstallInstalledGuidanceMatchesNative(t *testing.T) {
 	tree := func(world, executable string) string {
 		// A managed Herdr block names the runtime's own executable.
 		masks := []string{filepath.Join(world, "fake-bin", "tmt"), "<tmt>", executable, "<tmt>"}
-		// Each install draws a random release id, and the Pi marker's digest
-		// covers index.js's raw bytes, which name this world's launcher.
-		// Both are masked only as the values they must be: the id the
-		// current link names, and the digest recomputed from index.js.
-		currents, err := filepath.Glob(filepath.Join(world, "*", "lib", "*", "current"))
-		if err != nil {
-			t.Fatal(err)
-		}
-		for _, current := range currents {
-			if target, err := os.Readlink(current); err == nil && strings.HasPrefix(target, "releases/") {
-				masks = append(masks, strings.TrimPrefix(target, "releases/"), "<release>")
-			}
-		}
+		// The Pi marker's digest covers index.js's raw bytes, which name this
+		// world's launcher: it is masked only as the digest recomputed from
+		// index.js, so a wrong digest still differs.
 		if body, err := os.ReadFile(filepath.Join(world, "pi", "extensions", "tmt", "index.js")); err == nil {
 			hash := sha256.New()
 			fmt.Fprintf(hash, "index.js\x00%d\x00", len(body))
