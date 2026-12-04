@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/install"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/driverprotocol"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
@@ -643,28 +644,101 @@ func callExternalDriver[Request any, Answer driverprotocol.Answer[*driverprotoco
 	}
 	answer, refusal, invalid := driverprotocol.Decode[*driverprotocol.Grammar, Answer](d.grammar, output)
 	if invalid != nil {
-		return zero, invalid
+		return zero, &DriverFailure{Driver: d.record.Name, Kind: DriverDecode, Decode: invalid}
 	}
 	if refusal != nil {
-		return zero, &DriverRefusal{Driver: d.record.Name, DriverError: refusal}
+		return zero, &DriverFailure{Driver: d.record.Name, Kind: DriverRefused, DriverError: refusal}
 	}
 	return answer, nil
 }
 
-// DriverRefusal is native HostError::Refused: a driver's error answer, with
-// the driver that gave it. errors.As still reaches the *DriverError, and its
-// text is the protocol error's own; HostText is native's Display.
-type DriverRefusal struct {
+// DriverFailureKind is the native HostError variant of a driver call.
+type DriverFailureKind uint8
+
+const (
+	// DriverRefused is HostError::Refused: the driver answered an error.
+	DriverRefused DriverFailureKind = iota + 1
+	// DriverProcess is CallError::Process: the driver did not run to a
+	// clean exit within its bounds.
+	DriverProcess
+	// DriverDecode is CallError::Decode: the answer broke the protocol.
+	DriverDecode
+)
+
+// DriverFailure is one failed driver call, with the driver that failed.
+// Error keeps the Go text existing matchers read; HostText is native
+// host.rs HostError Display. errors.As still reaches a refusal's
+// *DriverError and a decode's *DecodeError.
+// NOT PORTED (CLI-24): CallError::Untrusted (Go folds a changed executable
+// into ErrDriverUnavailable at call time), Evidence, ServerIds and Process.
+type DriverFailure struct {
 	Driver string
+	Kind   DriverFailureKind
 	*driverprotocol.DriverError
+	Decode *driverprotocol.DecodeError
+	// Command is native CommandFailure's Debug text, empty when Go cannot
+	// name it (a signal exit); cleanup marks an unconfirmed child cleanup.
+	Command string
+	cleanup bool
+	cause   error
 }
 
-func (r *DriverRefusal) Error() string { return r.DriverError.Error() }
+func (f *DriverFailure) Error() string {
+	switch f.Kind {
+	case DriverRefused:
+		return f.DriverError.Error()
+	case DriverDecode:
+		return f.Decode.Error()
+	default:
+		return f.cause.Error()
+	}
+}
 
-func (r *DriverRefusal) Unwrap() error { return r.DriverError }
+func (f *DriverFailure) Unwrap() error {
+	switch f.Kind {
+	case DriverRefused:
+		return f.DriverError
+	case DriverDecode:
+		return f.Decode
+	default:
+		return f.cause
+	}
+}
 
-// HostText is native host.rs HostError::Refused Display.
-func (r *DriverRefusal) HostText() string { return "Host driver " + r.Driver + ": " + r.Message }
+// HostText is native host.rs HostError Display, or empty when Go cannot
+// reproduce it.
+func (f *DriverFailure) HostText() string {
+	switch f.Kind {
+	case DriverRefused:
+		return "Host driver " + f.Driver + ": " + f.Message
+	case DriverDecode:
+		return "Driver " + f.Driver + ": " + f.Decode.Error()
+	default:
+		if f.Command == "" {
+			return ""
+		}
+		text := "Driver " + f.Driver + ": External command failed: " + f.Command
+		if f.cleanup {
+			text += " (cleanup failed)"
+		}
+		return text
+	}
+}
+
+// commandFailure is native process.rs CommandFailure Debug for a driver
+// run's error.
+func commandFailure(err error) string {
+	switch {
+	case errors.Is(err, process.ErrChildNotStarted):
+		return "Spawn"
+	case errors.Is(err, context.DeadlineExceeded):
+		return "Timeout"
+	case errors.Is(err, process.ErrOutputLimit):
+		return "OutputLimit"
+	default:
+		return "Io"
+	}
+}
 
 var errDriverCallNotStarted = errors.New("the host driver call did not start")
 
@@ -693,10 +767,18 @@ func (d *externalDriver) run(ctx context.Context, op driverprotocol.Op, body any
 			strconv.FormatUint(uint64(driverprotocol.Protocol), 10), op.String()},
 	})
 	if err != nil {
-		return nil, fmt.Errorf("driver %s %s: %w", d.record.Name, op, err)
+		return nil, &DriverFailure{Driver: d.record.Name, Kind: DriverProcess, Command: commandFailure(err),
+			cleanup: errors.Is(err, process.ErrChildCleanupUnconfirmed), cause: fmt.Errorf("driver %s %s: %w", d.record.Name, op, err)}
 	}
 	if got.Truncated || got.ExitCode != 0 {
-		return nil, fmt.Errorf("driver %s failed %s", d.record.Name, op)
+		failure := &DriverFailure{Driver: d.record.Name, Kind: DriverProcess, cause: fmt.Errorf("driver %s failed %s", d.record.Name, op)}
+		switch {
+		case got.Truncated:
+			failure.Command = "OutputLimit"
+		case got.ExitCode > 0:
+			failure.Command = fmt.Sprintf("Exit { code: Some(%d), signal: None }", got.ExitCode)
+		}
+		return nil, failure
 	}
 	return got.Stdout, nil
 }

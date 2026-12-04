@@ -101,7 +101,7 @@ func prepareExternalScreen(ctx context.Context, root home.Root, runner ports.Pro
 // (host/external/session.rs capture): the last lines of an explicit pane
 // through the approved driver's `capture`, within the op's own deadline. A
 // driver that is not approved or offers no capture is ErrDriverUnavailable
-// (native HostError::Unavailable); its refusal is a DriverRefusal.
+// (native HostError::Unavailable); its refusal is a DriverRefused DriverFailure.
 func CaptureExternalPane(ctx context.Context, root home.Root, runner ports.Process, server core.ServerEvidence,
 	paneID string, lines uint64,
 ) (string, error) {

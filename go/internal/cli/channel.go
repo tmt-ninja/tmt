@@ -231,14 +231,15 @@ func channelReconciledName(ctx context.Context, store ports.Store, entry binding
 // restore-access suggestion; a target in host syntax does not (target.rs
 // resolve, pane branch). An external host never denies socket permission
 // (host.rs socket_permission_denied), so socket_failure does not apply.
-// NOT PORTED (CLI-24): HostError Display for driver process, decode, trust
-// and evidence errors.
+// A driver's process or decode failure reads as its HostError::Driver
+// Display the same way (host.DriverFailure.HostText).
+// NOT PORTED (CLI-24): HostError Display for trust and evidence errors.
 func externalEndpointFailure(err error, recipient *core.ServerEvidence) *output.Failure {
-	var refusal *host.DriverRefusal
-	if !errors.As(err, &refusal) {
+	var driver *host.DriverFailure
+	if !errors.As(err, &driver) || driver.HostText() == "" {
 		return checkEndpointFailure()
 	}
-	failure := bindingFailure("RECONCILIATION_FAILED", refusal.HostText(), 1)
+	failure := bindingFailure("RECONCILIATION_FAILED", driver.HostText(), 1)
 	if recipient != nil {
 		failure.Suggestion = fmt.Sprintf("Restore access to the %s server at '%s' and retry this command.", recipient.Host, recipient.Socket)
 	}
