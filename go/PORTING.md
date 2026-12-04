@@ -4420,13 +4420,14 @@ both runtimes after receiving sync was added.
   `TestWorkspaceBuiltinPublicationMatchesMainRust` observes the same private
   live Rust PTY from Go, aligns the capture time, and compares the latest bytes,
   generation, and index.
-  Tracked flake, first seen at `4d0785ca72`: `builtin_oracle_test.go:139`
-  reported `latest.json differs`. Native's latest PTY snapshot had
-  `members: []`, while the earlier preferred native generation and Go's
-  snapshot contained the saved member. The captures may have straddled the
-  member's exit. The fixture now holds the private member open independently
-  of stdin and waits for the member-bearing native latest and its committed
-  catalogue entry before observing from Go. All three byte comparisons remain.
+  The fixture holds the private member open independently of stdin and
+  freezes the exact accepted latest, catalogue and immutable generation
+  bytes before observing from Go. Run 47309873214 exposed a mutable-file
+  reread 1027 ms after the accepted member-bearing capture. Native can
+  publish an empty shrink on a later exit or failed live-member proof
+  (`workspace.rs:367-415`); the job log does not distinguish those causes.
+  A private regression advances the reference publication to an empty
+  generation and still checks all three accepted files byte for byte.
   Built-in launch and stop use the existing snapshot writer. Successful CLI
   identity removal updates the protected baseline after publishing its result.
   `TestWorkspaceBuiltinProtectedBaselineFollowsIdentityRemoval` maps native

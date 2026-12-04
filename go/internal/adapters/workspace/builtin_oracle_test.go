@@ -90,7 +90,7 @@ func TestWorkspaceBuiltinPublicationMatchesMainRust(t *testing.T) {
 		t.Fatalf("native built-in fixture: %s (%v)", out, err)
 	}
 	nativeRoot := home.Root{Dir: nativeDir, Database: filepath.Join(nativeDir, home.DatabaseName)}
-	nativeDocument := waitForBuiltinOraclePublication(t, nativeRoot, name)
+	nativePublication := waitForBuiltinOraclePublication(t, nativeRoot, name)
 	read := func(path string) []byte {
 		t.Helper()
 		body, err := os.ReadFile(path)
@@ -124,7 +124,7 @@ func TestWorkspaceBuiltinPublicationMatchesMainRust(t *testing.T) {
 	}
 	// Align only wall time. Identity, binding, cwd and all other member data
 	// came independently from the read-only Go storage and PTY observers.
-	observed.CapturedAtMs = nativeDocument.snapshot.CapturedAtMs
+	observed.CapturedAtMs = nativePublication.document.snapshot.CapturedAtMs
 	root := home.Root{Dir: goDir, Config: filepath.Join(goDir, "config.json")}
 	published, err := publishBuiltinEvent(t.Context(), root, func(context.Context) (BuiltinSnapshot, error) {
 		return observed, nil
@@ -132,18 +132,81 @@ func TestWorkspaceBuiltinPublicationMatchesMainRust(t *testing.T) {
 	if err != nil || !published {
 		t.Fatalf("Go built-in publication: %v (%v)", published, err)
 	}
-	for _, name := range []string{"latest.json", "generations.json", "auto-" + nativeDocument.entry.Digest + ".json"} {
-		built := filepath.Join("workspace", "pty", name)
-		want, got := read(filepath.Join(nativeDir, built)), read(filepath.Join(goDir, built))
-		if !bytes.Equal(want, got) {
-			t.Fatalf("%s differs\nRust: %s\nGo: %s", name, want, got)
+	assertBuiltinOraclePublication(t, root, nativePublication)
+}
+
+type builtinOraclePublication struct {
+	document   BuiltinDocument
+	catalogue  []byte
+	generation []byte
+}
+
+func assertBuiltinOraclePublication(t *testing.T, root home.Root, want builtinOraclePublication) {
+	t.Helper()
+	store, err := openStoreKey(root, builtinStoreKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	for _, file := range []struct {
+		name  string
+		bytes []byte
+	}{
+		{"latest.json", want.document.bytes},
+		{"generations.json", want.catalogue},
+		{"auto-" + want.document.entry.Digest + ".json", want.generation},
+	} {
+		got, err := readPrivateDocument(store, file.name, errSnapshot)
+		if err != nil {
+			t.Fatalf("read Go %s: %v", file.name, err)
+		}
+		if !bytes.Equal(file.bytes, got) {
+			t.Fatalf("%s differs\nReference: %s\nGo: %s", file.name, file.bytes, got)
 		}
 	}
 }
 
-// Native launch readiness can precede capture. Wait for the actual latest
-// snapshot and its catalogue entry; the preferred generation can lag latest.
-func waitForBuiltinOraclePublication(t *testing.T, root home.Root, name string) BuiltinDocument {
+func TestBuiltinOraclePublicationPinsAcceptedGeneration(t *testing.T) {
+	referenceDir, resultDir := t.TempDir(), t.TempDir()
+	reference := home.Root{Dir: referenceDir, Config: filepath.Join(referenceDir, "config.json")}
+	result := home.Root{Dir: resultDir, Config: filepath.Join(resultDir, "config.json")}
+	const name = "CodecWorker"
+	first := BuiltinSnapshot{CapturedAtMs: 17, Members: []BuiltinMember{
+		{Identity: SnapshotIdentity{ID: "saved-id", Name: name, Lifetime: "saved", Binding: "binding-id"}},
+	}}
+	publish := func(root home.Root, snapshot BuiltinSnapshot) {
+		t.Helper()
+		ok, err := publishBuiltinEvent(t.Context(), root, func(context.Context) (BuiltinSnapshot, error) { return snapshot, nil })
+		if err != nil || !ok {
+			t.Fatalf("publish snapshot at %d: %t (%v)", snapshot.CapturedAtMs, ok, err)
+		}
+	}
+	publish(reference, first)
+	accepted, ready, err := readBuiltinOraclePublication(reference, name)
+	if err != nil || !ready {
+		t.Fatalf("accept member-bearing publication: ready=%t error=%v", ready, err)
+	}
+	publish(reference, BuiltinSnapshot{CapturedAtMs: 18})
+	store, err := openStoreKey(reference, builtinStoreKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	latest, err := readBuiltinDocument(store, "latest.json")
+	if err != nil || latest.snapshot.CapturedAtMs != 18 || len(latest.snapshot.Members) != 0 {
+		t.Fatalf("later latest snapshot = %+v (%v)", latest.snapshot, err)
+	}
+	catalogue, err := readPrivateDocument(store, "generations.json", errCatalogue)
+	if err != nil || bytes.Equal(catalogue, accepted.catalogue) {
+		t.Fatalf("later catalogue did not advance: %s (%v)", catalogue, err)
+	}
+	publish(result, first)
+	assertBuiltinOraclePublication(t, result, accepted)
+}
+
+// Native launch readiness can precede capture. Pin the bytes of the accepted
+// generation while waiting so a later publication cannot replace the oracle.
+func waitForBuiltinOraclePublication(t *testing.T, root home.Root, name string) builtinOraclePublication {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
 	defer cancel()
@@ -165,28 +228,42 @@ func waitForBuiltinOraclePublication(t *testing.T, root home.Root, name string) 
 	}
 }
 
-func readBuiltinOraclePublication(root home.Root, name string) (BuiltinDocument, bool, error) {
+func readBuiltinOraclePublication(root home.Root, name string) (builtinOraclePublication, bool, error) {
 	store, err := openStoreKey(root, builtinStoreKey)
 	if err != nil {
-		return BuiltinDocument{}, false, absentOraclePublication(err)
+		return builtinOraclePublication{}, false, absentOraclePublication(err)
 	}
 	defer store.Close()
 	doc, err := readBuiltinDocument(store, "latest.json")
 	if err != nil {
-		return BuiltinDocument{}, false, absentOraclePublication(err)
+		return builtinOraclePublication{}, false, absentOraclePublication(err)
 	}
 	if len(doc.snapshot.Members) == 0 {
-		return BuiltinDocument{}, false, nil
+		return builtinOraclePublication{}, false, nil
 	}
 	if len(doc.snapshot.Members) != 1 || doc.snapshot.Members[0].Identity.Name != name {
-		return BuiltinDocument{}, false, errors.New("native latest contains unexpected members")
+		return builtinOraclePublication{}, false, errors.New("native latest contains unexpected members")
 	}
-	catalogue, err := readCatalogue(store)
-	if err != nil || catalogue == nil || len(catalogue.Entries) == 0 {
-		return BuiltinDocument{}, false, err
+	index, err := readPrivateDocument(store, "generations.json", errCatalogue)
+	if err != nil {
+		return builtinOraclePublication{}, false, absentOraclePublication(err)
+	}
+	catalogue, err := decodeCatalogue(index)
+	if err != nil {
+		return builtinOraclePublication{}, false, err
 	}
 	latest := catalogue.Entries[len(catalogue.Entries)-1]
-	return doc, latest.ID == "g:"+doc.entry.Digest, nil
+	if latest.ID != "g:"+doc.entry.Digest {
+		return builtinOraclePublication{}, false, nil
+	}
+	retained, err := readBuiltinSelection(store, "auto-"+doc.entry.Digest+".json", catalogue, &latest)
+	if err != nil {
+		return builtinOraclePublication{}, false, absentOraclePublication(err)
+	}
+	if !bytes.Equal(doc.bytes, retained.bytes) {
+		return builtinOraclePublication{}, false, errors.New("native latest differs from its committed generation")
+	}
+	return builtinOraclePublication{document: doc, catalogue: index, generation: retained.bytes}, true, nil
 }
 
 func absentOraclePublication(err error) error {
