@@ -2017,6 +2017,13 @@ remove or keep (lead final gap review).
   member); the test lacked the provider-owned Stop hook the tmux test
   installs, so the fake refused the two-group Stop shape. Next: native
   pairing on CI, then port external launch.
+  Candidate fix (not changed): Go overlays `TMT_EXECUTABLE` and the data
+  root onto every managed provider (cli/hook_launch.go:104, Codex channel
+  run_foreground.go:117), so the provider and its hooks inherit them.
+  Native sets `TMT_EXECUTABLE` only for extensions
+  (extension_command.rs:71, extension_hooks.rs:302); a provider's hooks
+  select their core through core_executable.rs:40-44 from what they
+  inherit. Private fakes that need the selector must set it themselves.
 - [x] Shared retained thread previews in live request frames. The output fixture ports `request_frame.rs::the_thread_line_is_one_display_normalized_bounded_line` and verifies the frame preserves the exact child bytes after the one-line prefix.
 - [ ] `CLI-26` Support bare provider launches, automatic names and remembered or configured launch selection.
   Handoff. Explicit managed command launch is wired. Port native bare driver, auto-name and remembered/configured command selection before binding.
