@@ -234,9 +234,7 @@ func scanArguments(args []string) (argumentScan, *commandSpec) {
 					scan.rootExternalAt = i
 					scan.rootExternalJSON = scan.has("json")
 				}
-				if command == &grammar {
-					scan.reject("Unrecognized subcommand '%s'.", token)
-				} else if len(command.children) > 0 && len(command.operands) == 0 {
+				if command == &grammar || len(command.children) > 0 && len(command.operands) == 0 {
 					scan.unrecognizedSubcommand(chain, token)
 				}
 			}

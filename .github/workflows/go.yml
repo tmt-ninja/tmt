@@ -366,6 +366,7 @@ jobs:
                   ("test/native/api.test.ts", "projects one room roster exactly like the ordinary reads, without mutation"),
                   ("test/native/api.test.ts", "reads only saved-identity notebooks without creating missing files"),
                   ("test/native/installation.test.ts", "rejects unknown providers and --dir conflicts before filesystem effects"),
+                  ("test/native/extension-command.test.ts", "keeps hidden suggestions out of human and JSON errors while preserving public suggestions"),
               ],
               "e2e": [
                   ("test/e2e/binding-reconciliation.e2e.test.ts", "shows a reserved identity offline during publication and active after activation"),
