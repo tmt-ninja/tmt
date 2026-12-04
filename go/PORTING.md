@@ -3053,6 +3053,15 @@ remove or keep (lead final gap review).
   candidate comparisons cover Bash and Zsh. Interactive missing-product
   install offers are tracked under CLI-41; managed receipt guidance under
   CLI-40.
+- [ ] `CLI-43 interactive install offer`. Native
+  `extension_command/missing.rs::execute` offers a missing official extension
+  only to a verified human terminal caller. Go currently prints the explicit
+  install hint and exits 3. First scope a dormant preview and consent using
+  bounded release metadata and the existing human caller proof; scope
+  publication and dispatch separately. Consent may install the extension and
+  its bundled skills. The original command is printed for the user to rerun.
+  Help, JSON, unproved callers and trial keep the existing refusal. Handoff:
+  go-1/cli41b-wip, preview scope pending review.
 - [x] `CLI-44` Built-in and recorded external launch templates follow native. The tmux wrapper
   preserves the pane process across the return to a login shell and writes
   the opened-intent marker on the pane it creates. Closing still requires
