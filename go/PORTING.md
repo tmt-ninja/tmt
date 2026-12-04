@@ -444,6 +444,16 @@ the transaction; Go codex_hook.go matchBinding). Parity kept; candidate
 upstream fix for later. The paired GO2-23 test steps the hook after the
 visible admission for that reason.
 
+Codex hook state: storage codex_hook.go takes its admitted-binding decision
+from core ProposeCodex (native drivers/codex.rs propose_with_resume) and
+ProposeCodexChannel (codex/channel_hooks.rs transition), built on the core
+session methods; TestProposeCodexMatchesNativeForTheSameRuntime mirrors the
+native unit cases. The admitted path holds only the binding's own runtime,
+so another process's admission (a gone previous runtime or an owned resume)
+stays with the launch intent path. Following native, an event on an unknown
+state that did not follow an end (not produced by Codex hooks today) is now
+a transition instead of a refusal.
+
 orch_job_wake advisory wake has no native counterpart; decide whether to
 remove or keep (lead final gap review).
     (6) Found by `TestInboxLimitBoundsMatchNative` (which pins `inbox

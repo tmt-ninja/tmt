@@ -116,9 +116,20 @@ func (r bindingRows) observeAdmittedCodexHook(event ports.CodexHookObservation, 
 	binding := event.Expected
 	session := binding.Session
 	sameThread := session.ProviderSessionID != nil && *session.ProviderSessionID == event.Session
-	turnover := session.RuntimeState == "unknown" && session.LastTransition != nil && *session.LastTransition == "ended"
+	transition := core.LaunchTransition(event.Kind)
+	// The core proposal is the one owner of the state decision.
+	var next core.BindingSessionState
+	var ok bool
+	if event.Mode == core.ResumeRuntimeShared {
+		next, ok = session.ProposeCodexChannel(event.Session, transition)
+	} else {
+		next, ok = session.ProposeCodex(event.Runtime, event.Session, transition, event.Kind != core.CodexHookEnded)
+	}
+	if !ok {
+		return false, nil
+	}
 	if event.Kind == core.CodexHookEnded {
-		if turnover && sameThread {
+		if session.RuntimeState == "unknown" && session.LastTransition != nil && *session.LastTransition == "ended" {
 			// Native commit_session rewrites the unchanged ended row through
 			// set_state (storage/bindings/session.rs:434-456): one matched row
 			// commits, and the change-cursor trigger (schema/086.sql) skips an
@@ -126,9 +137,6 @@ func (r bindingRows) observeAdmittedCodexHook(event ports.CodexHookObservation, 
 			// batches again (storage/bindings.rs:281-286).
 			err := r.closeBindingCapture(binding.ID, event.ObservedAtMs)
 			return err == nil, err
-		}
-		if session.RuntimeState != "running" || !sameThread {
-			return false, nil
 		}
 		// Native SessionEnd keeps the observed key and owner. Running can
 		// resume only after another verified observation of that process.
@@ -142,19 +150,6 @@ func (r bindingRows) observeAdmittedCodexHook(event ports.CodexHookObservation, 
 		err = endDigestContinuation(r.records, binding.IdentityID, event.ObservedAtMs)
 		return err == nil, err
 	}
-	if session.RuntimeState != "running" && !turnover {
-		return false, nil
-	}
-	// Compaction refreshes the current conversation and cannot reopen an ended
-	// one. Clear and explicit resume may turn over a named live conversation.
-	if turnover && event.Kind == core.CodexHookCompacted {
-		return false, nil
-	}
-	if !turnover && session.ProviderSessionID != nil && !sameThread &&
-		event.Kind != core.CodexHookCleared && event.Kind != core.CodexHookResumed {
-		return false, nil
-	}
-
 	state, version, err := r.codexStartDocument(event)
 	if err != nil {
 		return false, err
@@ -167,9 +162,10 @@ func (r bindingRows) observeAdmittedCodexHook(event ports.CodexHookObservation, 
 	// A verified channel startup learns the provider state and leaves the
 	// existing transition intact, even if the previous event was a compact.
 	if event.Mode != core.ResumeRuntimeShared || event.Kind != core.CodexHookStarted {
-		ok, err := affectedOne(r.exec(`UPDATE bindings SET runtime_state='running', last_transition=?,
-			observed_provider_session_id=?, runtime_start_refusal=NULL WHERE id=?`, event.Kind, event.Session, binding.ID))
-		if err := requiredMutation(ok, err, "binding changed during Codex observation"); err != nil {
+		updated, err := affectedOne(r.exec(`UPDATE bindings SET runtime_state=?, last_transition=?,
+			observed_provider_session_id=?, runtime_start_refusal=NULL WHERE id=?`,
+			next.RuntimeState, next.LastTransition, next.ProviderSessionID, binding.ID))
+		if err := requiredMutation(updated, err, "binding changed during Codex observation"); err != nil {
 			return false, err
 		}
 	}
@@ -189,7 +185,7 @@ func (r bindingRows) observeAdmittedCodexHook(event ports.CodexHookObservation, 
 	if err != nil {
 		return false, err
 	}
-	ok, err := affectedOne(r.exec(`UPDATE launch_observations SET preferences_fingerprint=?, step=NULL, reason=NULL, detail=NULL
+	ok, err = affectedOne(r.exec(`UPDATE launch_observations SET preferences_fingerprint=?, step=NULL, reason=NULL, detail=NULL
 		WHERE binding_id=? AND owner_pid=? AND owner_start=?`, digest, binding.ID, event.Owner.PID, event.Owner.StartIdentity))
 	if err = requiredMutation(ok, err, "launch changed during Codex observation"); err != nil {
 		return false, err
