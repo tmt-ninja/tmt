@@ -4041,9 +4041,13 @@ remove or keep (lead final gap review).
   requirement. A Claude launch-only worker uses this full proof before
   ingest and claim when the setup-owned Stop observer is absent
   (`digest_hook_command.rs:70-98`, `provider_hook_command.rs:737-747`).
-  Setup-owned worker capture still uses its existing proof and ordering.
-  Follow-up: split setup-owned capture from the full pre-claim proof.
-  Handoff:
+  A setup-owned worker first runs the existing exact managed capture
+  unscoped, then runs a fresh full proof with the supplied or discovered
+  launch. A missed proof or preparation falls through; a prepared
+  publication failure stops the worker
+  (`digest_hook_command.rs:70-98`, `provider_hook_command.rs:535-542,759-774`).
+  Ordinary Stop keeps its capture preparation result. Fake cases pin
+  stage ordering and the exact claim fence. Handoff:
   go-1/next-wip, remaining caller, process and continuation diagnostics
   still open. Focused checks only.
 - [x] `CLI-49h`. Antigravity legacy `__focus-hook` restart notice.

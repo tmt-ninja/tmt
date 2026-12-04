@@ -23,14 +23,15 @@ import (
 )
 
 type hookCaptureFixture struct {
-	input  ports.HookCapturePreparation
-	event  *core.HookCaptureEvent
-	commit *core.HookCaptureEvent
+	input      ports.HookCapturePreparation
+	event      *core.HookCaptureEvent
+	commit     *core.HookCaptureEvent
+	prepareErr error
 }
 
 func (f *hookCaptureFixture) PrepareHookCapture(_ context.Context, input ports.HookCapturePreparation) (*core.HookCaptureEvent, error) {
 	f.input = input
-	return f.event, nil
+	return f.event, f.prepareErr
 }
 
 func (f *hookCaptureFixture) CommitCapture(_ context.Context, event core.HookCaptureEvent) (core.HookCaptureReceipt, error) {
@@ -50,9 +51,13 @@ func TestClaudeContinuedStopCommitsOnlyThePreparedExactCapture(t *testing.T) {
 		ProviderSession: stop.Session, Continuation: true, Final: stop.Final, ObservedAtMs: capture.ObservedAtMs,
 	}
 
-	for _, prepared := range []bool{false, true} {
-		store := &hookCaptureFixture{}
-		if prepared {
+	prepareFailure := errors.New("private capture preparation failed")
+	for _, tc := range []struct {
+		prepared bool
+		err      error
+	}{{}, {prepared: true}, {err: prepareFailure}} {
+		store := &hookCaptureFixture{prepareErr: tc.err}
+		if tc.prepared {
 			store.event = &core.HookCaptureEvent{ID: "exact-prepared-event"}
 		}
 		dir := filepath.Join(t.TempDir(), "state")
@@ -61,10 +66,10 @@ func TestClaudeContinuedStopCommitsOnlyThePreparedExactCapture(t *testing.T) {
 		}
 		root := home.Root{Dir: dir, Database: filepath.Join(dir, flavor.DatabaseName)}
 		got, err := (application{}).recordClaudeStop(t.Context(), root, store, capture, stop, runtime)
-		if err != nil || got != prepared || store.input != want {
-			t.Fatalf("capture result = %t, %v, input = %+v, want %+v", got, err, store.input, want)
+		if !errors.Is(err, tc.err) || got != tc.prepared || store.input != want {
+			t.Fatalf("capture result = %t, %v, input = %+v, want %t, %v, %+v", got, err, store.input, tc.prepared, tc.err, want)
 		}
-		if prepared {
+		if tc.prepared {
 			if store.commit == nil || *store.commit != *store.event {
 				t.Fatalf("commit = %+v, want exact prepared event", store.commit)
 			}
@@ -231,8 +236,33 @@ type claudeDigestWorkerFixture struct {
 	*claudeRememberedFixture
 	hookCaptureFixture
 	digestWorkerBoundaryStore
-	fittingReads int
-	launch       *core.DigestLaunchFence
+	fittingReads  int
+	launch        *core.DigestLaunchFence
+	publishErr    error
+	driftOnCommit bool
+}
+
+func (f *claudeDigestWorkerFixture) PrepareHookCapture(ctx context.Context, p ports.HookCapturePreparation) (*core.HookCaptureEvent, error) {
+	f.t.Helper()
+	if f.reads != 1 || f.rememberedReads != 0 {
+		f.t.Fatalf("reads at capture preparation = %d/%d, want one unscoped proof", f.reads, f.rememberedReads)
+	}
+	return f.hookCaptureFixture.PrepareHookCapture(ctx, p)
+}
+
+func (f *claudeDigestWorkerFixture) CommitCapture(ctx context.Context, event core.HookCaptureEvent) (core.HookCaptureReceipt, error) {
+	f.t.Helper()
+	if f.reads != 1 || f.rememberedReads != 0 {
+		f.t.Fatalf("reads at capture publication = %d/%d, want one unscoped proof", f.reads, f.rememberedReads)
+	}
+	if f.driftOnCommit {
+		f.remembered.Selected = nil
+	}
+	if f.publishErr != nil {
+		f.commit = &event
+		return core.HookCaptureReceipt{}, f.publishErr
+	}
+	return f.hookCaptureFixture.CommitCapture(ctx, event)
 }
 
 func (f *claudeDigestWorkerFixture) ClaimableItems(ctx context.Context, q core.DigestClaimableQuery) (core.DigestChecklistPage, error) {
@@ -264,25 +294,27 @@ func TestClaudeDigestCallerProcessRefusals(t *testing.T) {
 	}}}
 	failure := errors.New("private spy error")
 	for _, tc := range []struct {
-		name, state                      string
-		callerErr, launcherErr           error
-		ancestryExit, probes             int
-		expired, ordinary, rechecking    bool
-		reported                         string
-		noReportedPID, wantProof         bool
-		reusedPID, differentPID          bool
-		storedSession                    string
-		noStoredSession, noRuntime       bool
-		parent, noSelection              bool
-		noSnapshot, mismatchedBinding    bool
-		rememberedDriver                 core.DriverName
-		rememberedSession                string
-		rememberedErr                    error
-		worker, setupObserver, wantClaim bool
-		ownerState                       string
-		markerState                      string
-		reusedOwner, expireOnOwner       bool
-		want                             hookDigestRefusal
+		name, state                                           string
+		callerErr, launcherErr                                error
+		ancestryExit, probes                                  int
+		expired, ordinary, rechecking                         bool
+		reported                                              string
+		noReportedPID, wantProof                              bool
+		reusedPID, differentPID                               bool
+		storedSession                                         string
+		noStoredSession, noRuntime                            bool
+		parent, noSelection                                   bool
+		noSnapshot, mismatchedBinding                         bool
+		rememberedDriver                                      core.DriverName
+		rememberedSession                                     string
+		rememberedErr                                         error
+		worker, setupObserver, wantClaim                      bool
+		preparedCapture, driftOnCommit, wrongWorkerScope      bool
+		capturePrepareErr, capturePublishErr, captureProofErr error
+		ownerState                                            string
+		markerState                                           string
+		reusedOwner, expireOnOwner                            bool
+		want                                                  hookDigestRefusal
 	}{
 		{name: "caller lookup fails", callerErr: failure, probes: 1, want: "launch:caller:process"},
 		{name: "caller lookup expires", callerErr: failure, probes: 1, expired: true, want: "launch:deadline"},
@@ -363,8 +395,19 @@ func TestClaudeDigestCallerProcessRefusals(t *testing.T) {
 		{name: "launch-only worker checks owner before claim", worker: true, ownerState: "T", state: "S",
 			probes: 3, want: "launch:owner_not_live"},
 		{name: "launch-only worker claims after full proof", worker: true, state: "S", probes: 3, wantClaim: true},
-		{name: "setup-owned worker prepares capture with no extra remembered read", worker: true, setupObserver: true,
-			noSelection: true, state: "S", probes: 3},
+		{name: "setup-owned worker still verifies remembered after no prepared event", worker: true, setupObserver: true,
+			noSelection: true, state: "S", probes: 5, want: "launch:remembered"},
+		{name: "setup-owned unprepared capture falls through", worker: true, setupObserver: true, state: "S", probes: 6, wantClaim: true},
+		{name: "setup-owned prepare error falls through", worker: true, setupObserver: true, capturePrepareErr: failure,
+			state: "S", probes: 6, wantClaim: true},
+		{name: "setup-owned inconclusive first proof falls through", worker: true, setupObserver: true, captureProofErr: failure,
+			state: "S", probes: 4, wantClaim: true},
+		{name: "setup-owned publication error stops before fresh proof", worker: true, setupObserver: true, preparedCapture: true,
+			capturePublishErr: failure, state: "S", probes: 3, want: "capture_failed"},
+		{name: "setup-owned capture is followed by fresh remembered refusal", worker: true, setupObserver: true, preparedCapture: true,
+			driftOnCommit: true, state: "S", probes: 5, want: "launch:remembered"},
+		{name: "setup-owned capture precedes refusing a different supplied binding", worker: true, setupObserver: true, preparedCapture: true,
+			wrongWorkerScope: true, state: "S", probes: 3, want: "launch:binding"},
 		{name: "ordinary Stop caller error stays raw", callerErr: failure, ordinary: true, probes: 1},
 		{name: "ordinary Stop ancestry exit stays quiet", ancestryExit: 1, ordinary: true, probes: 1},
 	} {
@@ -443,12 +486,19 @@ func TestClaudeDigestCallerProcessRefusals(t *testing.T) {
 				t:                 t, remembered: remembered, rememberedErr: tc.rememberedErr,
 			}
 			mode, wantRememberedReads := claudeDigestBeforeCapture, 0
+			wantSnapshotReads, wantPIDReads := 1, 1
 			if tc.ordinary {
-				mode = claudeOrdinaryStop
+				mode, wantPIDReads = claudeOrdinaryStop, 0
 			} else if tc.rechecking || tc.parent {
 				mode, wantRememberedReads = claudeDigestFullProof, 1
-			} else if tc.worker && !tc.setupObserver {
+			} else if tc.worker {
 				wantRememberedReads = 1
+				if tc.setupObserver && tc.capturePublishErr == nil {
+					wantSnapshotReads, wantPIDReads = 2, 2
+				}
+				if tc.capturePublishErr != nil || tc.wrongWorkerScope {
+					wantRememberedReads = 0
+				}
 			}
 			observedPID := mainPID
 			if tc.differentPID {
@@ -466,6 +516,9 @@ func TestClaudeDigestCallerProcessRefusals(t *testing.T) {
 				}
 				switch {
 				case slices.Equal(spec.Args, []string{"-A", "-o", "pid=,ppid=,comm="}):
+					if tc.captureProofErr != nil && store.reads == 1 {
+						return ports.Bounded{}, tc.captureProofErr
+					}
 					if tc.expired {
 						ctx.deadline = time.Now().Add(-time.Second)
 					}
@@ -507,19 +560,29 @@ func TestClaudeDigestCallerProcessRefusals(t *testing.T) {
 						items: []core.DigestItem{{Sequence: 7}},
 					},
 				}
-				var root home.Root // Invalid for ingest unless the full proof should pass.
-				if tc.wantClaim {
+				worker.prepareErr, worker.publishErr, worker.driftOnCommit = tc.capturePrepareErr, tc.capturePublishErr, tc.driftOnCommit
+				if tc.preparedCapture {
+					worker.event = &core.HookCaptureEvent{ID: "private-capture"}
+				}
+				var root home.Root
+				if tc.wantClaim || tc.preparedCapture {
 					dir := filepath.Join(t.TempDir(), "state")
 					if err := os.Mkdir(dir, 0o700); err != nil {
 						t.Fatal(err)
 					}
 					root = home.Root{Dir: dir, Database: filepath.Join(dir, flavor.DatabaseName)}
 				}
+				var scope *core.HookCaptureLaunch
+				if tc.wrongWorkerScope {
+					scope = &core.HookCaptureLaunch{BindingID: "00000000-0000-4000-8000-000000000004", IdentityID: identity.ID,
+						OwnerPID: owner.PID, OwnerStart: owner.StartIdentity}
+				}
 				closes := 0
-				err = app.prepareClaudeDigestFromStore(ctx, root, nil, claude.Stop{Session: session}, nil, worker,
+				err = app.prepareClaudeDigestFromStore(ctx, root, nil, claude.Stop{Session: session}, scope, worker,
 					func() error { closes++; return nil }, runner, tc.setupObserver)
-				if (worker.input.Expected.ID != "") != tc.setupObserver || worker.commit != nil {
-					t.Fatalf("capture input = %+v, commit = %+v", worker.input, worker.commit)
+				wantPrepare := tc.setupObserver && tc.captureProofErr == nil
+				if (worker.input.Expected.ID != "") != wantPrepare || (worker.commit != nil) != tc.preparedCapture {
+					t.Fatalf("capture input = %+v, commit = %+v, error = %v", worker.input, worker.commit, err)
 				}
 				wantClaims := 0
 				if tc.wantClaim {
@@ -549,10 +612,6 @@ func TestClaudeDigestCallerProcessRefusals(t *testing.T) {
 			} else if got := recheck(ctx); got != tc.wantProof {
 				t.Fatalf("caller proof = %t, want %t", got, tc.wantProof)
 			}
-			wantPIDReads := 1
-			if tc.ordinary {
-				wantPIDReads = 0
-			}
 			if pidReads != wantPIDReads {
 				t.Fatalf("PID locator reads = %d, want %d", pidReads, wantPIDReads)
 			}
@@ -570,8 +629,9 @@ func TestClaudeDigestCallerProcessRefusals(t *testing.T) {
 			} else if (err != nil) != (tc.want != "") {
 				t.Fatalf("error = %v, want %q", err, tc.want)
 			}
-			if store.reads != 1 || store.rememberedReads != wantRememberedReads {
-				t.Fatalf("snapshot reads = %d, remembered reads = %d, want 1 and %d", store.reads, store.rememberedReads, wantRememberedReads)
+			if store.reads != wantSnapshotReads || store.rememberedReads != wantRememberedReads {
+				t.Fatalf("snapshot reads = %d, remembered reads = %d, want %d and %d",
+					store.reads, store.rememberedReads, wantSnapshotReads, wantRememberedReads)
 			}
 			if probes != tc.probes || stderr.String() != string(tc.want) {
 				t.Fatalf("probes = %d, error = %v, stderr = %q, want %q", probes, err, stderr.String(), tc.want)

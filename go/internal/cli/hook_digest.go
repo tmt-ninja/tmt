@@ -171,22 +171,20 @@ func (app application) prepareClaudeDigestHandoff(ctx context.Context, root home
 func (app application) prepareClaudeDigestFromStore(ctx context.Context, root home.Root, out *os.File, stop claude.Stop,
 	launch *core.HookCaptureLaunch, store hookDigestStore, closeStore func() error, runner ports.Process, setupObserver bool,
 ) error {
-	mode := claudeDigestFullProof
 	if setupObserver {
-		mode = claudeDigestBeforeCapture
+		capture, main, err := app.proveClaudeStop(ctx, root, store, stop, nil, runner, claudeDigestBeforeCapture)
+		if err == nil && main.PID != 0 {
+			event, err := prepareClaudeStopCapture(ctx, store, capture, stop, main)
+			if err == nil && event != nil {
+				if _, err := app.publishPreparedProviderCapture(ctx, root, store, *event); err != nil {
+					return hookDigestRefusal("capture_failed")
+				}
+			}
+		}
 	}
-	capture, main, err := app.proveClaudeStop(ctx, root, store, stop, launch, runner, mode)
+	capture, main, err := app.proveClaudeStop(ctx, root, store, stop, launch, runner, claudeDigestFullProof)
 	if err != nil || main.PID == 0 {
 		return err
-	}
-	if setupObserver {
-		committed, err := app.recordClaudeStop(ctx, root, store, capture, stop, main)
-		if err != nil {
-			return hookDigestRefusal("capture_failed")
-		}
-		if !committed {
-			return nil
-		}
 	}
 	if err := app.drainHookCapturesForDigest(ctx, root, store, capture.Identity.ID); err != nil {
 		return digestWorkerStageFailure("ingest", err)
@@ -340,15 +338,21 @@ func (app application) proveClaudeStop(ctx context.Context, root home.Root, stor
 func (app application) recordClaudeStop(ctx context.Context, root home.Root, store ports.CaptureStore, capture claude.StartupCapture, stop claude.Stop,
 	main core.ProcessIncarnation,
 ) (bool, error) {
-	event, err := store.PrepareHookCapture(ctx, ports.HookCapturePreparation{
-		Expected: capture.Binding, Owner: capture.Owner, Runtime: main, Driver: core.DriverClaude,
-		ProviderSession: stop.Session, Model: stop.Model, Continuation: stop.Continuation,
-		Final: stop.Final, ObservedAtMs: capture.ObservedAtMs,
-	})
+	event, err := prepareClaudeStopCapture(ctx, store, capture, stop, main)
 	if err != nil || event == nil {
 		return false, err
 	}
 	return app.publishPreparedProviderCapture(ctx, root, store, *event)
+}
+
+func prepareClaudeStopCapture(ctx context.Context, store ports.CaptureStore, capture claude.StartupCapture, stop claude.Stop,
+	main core.ProcessIncarnation,
+) (*core.HookCaptureEvent, error) {
+	return store.PrepareHookCapture(ctx, ports.HookCapturePreparation{
+		Expected: capture.Binding, Owner: capture.Owner, Runtime: main, Driver: core.DriverClaude,
+		ProviderSession: stop.Session, Model: stop.Model, Continuation: stop.Continuation,
+		Final: stop.Final, ObservedAtMs: capture.ObservedAtMs,
+	})
 }
 
 func hookNowMs() uint64 { return uint64(time.Now().UnixMilli()) }
