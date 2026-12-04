@@ -20,7 +20,11 @@ import (
 )
 
 func init() {
-	grammar.child("__native-refresh-skills").options = []string{"managed"}
+	command := grammar.child("__native-refresh-skills")
+	// A summary, as native's internal("__native-refresh-skills", ...), makes
+	// the parser refuse operands the worker does not take; it stays hidden.
+	command.summary = "Internal managed skill refresh"
+	command.options = []string{"managed"}
 	options = append(options, optionSpec{name: "managed", help: "Require the active managed installation"})
 }
 
