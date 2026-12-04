@@ -359,7 +359,10 @@ func TestAgyDigestPinnedCallerPaneRefusals(t *testing.T) {
 		{name: "ambient claim has no process pin", panePID: 46, paneStart: new(newer), ambient: true, wantReads: 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			store := &agyDigestSnapshotFixture{endpoint: core.EndpointKey{Host: server.Host, ServerID: server.ID, PaneID: ref.PaneID}}
+			store := &agyDigestSnapshotFixture{
+				endpoint: core.EndpointKey{Host: server.Host, ServerID: server.ID, PaneID: ref.PaneID},
+				binding:  &core.Binding{}, // An incomplete row is different from a proved unbound pane.
+			}
 			ctx := &agyDigestProbeDeadline{Context: t.Context(), deadline: time.Now().Add(time.Minute)}
 			discoveries, probes := 0, 0
 			env := map[string]string{}
@@ -442,6 +445,7 @@ func TestAgyDigestAdmissionUsesOneExactReadBeforeProcessProof(t *testing.T) {
 	differentOwner := func(_ *agyDigestSnapshotFixture, scope *core.HookCaptureLaunch) {
 		scope.OwnerStart = "ps-v1:Mon Jan 1 00:00:01 2024"
 	}
+	unbound := func(f *agyDigestSnapshotFixture, _ *core.HookCaptureLaunch) { f.binding = nil }
 	for _, tc := range []struct {
 		name                                          string
 		mutate                                        func(*agyDigestSnapshotFixture, *core.HookCaptureLaunch)
@@ -458,6 +462,7 @@ func TestAgyDigestAdmissionUsesOneExactReadBeforeProcessProof(t *testing.T) {
 		differentRuntimePID, expireDuringRuntimeProbe bool
 		wantContinuation                              bool
 		captureOnly, wrongEndpoint, changedRuntime    bool
+		missingPaneStart                              bool
 	}{
 		{name: "exact", wantQueries: []string{"endpoint", "resume"}, wantProof: true, processQueries: 3, ownerOutput: start + " S\n"},
 		{name: "different stored session during claimed recheck", runtimeFence: &main,
@@ -521,8 +526,19 @@ func TestAgyDigestAdmissionUsesOneExactReadBeforeProcessProof(t *testing.T) {
 			ownerOutput: start + " T\n"},
 		{name: "awaiting owner exact", awaiting: true, wantQueries: []string{"endpoint", "resume"}, processQueries: 3,
 			ownerOutput: start + " S\n", wantContinuation: true},
-		{name: "missing endpoint", mutate: func(f *agyDigestSnapshotFixture, _ *core.HookCaptureLaunch) { f.binding = nil },
+		{name: "unbound marked pane after exact caller proof", mutate: unbound,
+			wantQueries: []string{"endpoint"}, processQueries: 2, wantRefusal: "launch:caller"},
+		{name: "unbound unmarked pane during claimed recheck", mutate: unbound, wrongEndpoint: true, runtimeFence: &main,
+			wantQueries: []string{"endpoint"}, processQueries: 2, wantRefusal: "launch:caller"},
+		{name: "unbound pane with no proved caller stays quiet", mutate: unbound, noAncestry: true,
+			wantQueries: []string{"endpoint"}, processQueries: 1},
+		{name: "unbound pane with failed process proof", mutate: unbound, ancestryError: errors.New("private ancestry probe failed"),
+			wantQueries: []string{"endpoint"}, processQueries: 1, wantRefusal: "launch:caller:process"},
+		{name: "unbound pane with failed process proof after deadline", mutate: unbound, expireDuringAncestryProbe: true,
+			ancestryError: errors.New("private ancestry probe failed"), wantQueries: []string{"endpoint"}, processQueries: 1, wantRefusal: "launch:deadline"},
+		{name: "unbound pane without a valid pane start stays quiet", mutate: unbound, missingPaneStart: true,
 			wantQueries: []string{"endpoint"}},
+		{name: "unbound capture-only stays quiet", mutate: unbound, captureOnly: true, wantQueries: []string{"endpoint"}},
 		{name: "endpoint row moved", mutate: func(f *agyDigestSnapshotFixture, _ *core.HookCaptureLaunch) { f.binding.PaneID = "%4" },
 			wantQueries: []string{"endpoint"}},
 		{name: "remembered binding differs", mutate: func(f *agyDigestSnapshotFixture, _ *core.HookCaptureLaunch) {
@@ -614,6 +630,9 @@ func TestAgyDigestAdmissionUsesOneExactReadBeforeProcessProof(t *testing.T) {
 			endpointProbe.Panes = slices.Clone(probe.Panes)
 			if tc.wrongEndpoint {
 				endpointProbe.Panes[0].Marker = nil
+			}
+			if tc.missingPaneStart {
+				endpointProbe.Panes[0].Incarnation = nil
 			}
 			observedPID := runtimePID
 			if tc.differentRuntimePID {

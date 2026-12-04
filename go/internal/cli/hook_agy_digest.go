@@ -223,7 +223,7 @@ func proveAgyDigestLaunch(ctx context.Context, store ports.Store, endpoint core.
 	if session == "" || runner == nil {
 		return nil, nil
 	}
-	target, selected, _, err := readAgyDigestTarget(ctx, store, endpoint)
+	target, selected, missing, err := readAgyDigestTarget(ctx, store, endpoint)
 	if err != nil {
 		if !allowContinuation {
 			return nil, err
@@ -237,6 +237,9 @@ func proveAgyDigestLaunch(ctx context.Context, store ports.Store, endpoint core.
 		return nil, hookDigestRefusal("launch:caller:storage")
 	}
 	if target == nil {
+		if allowContinuation && missing {
+			return nil, agyDigestUnboundCallerRefusal(ctx, endpoint, probe, runner)
+		}
 		return nil, nil
 	}
 	binding := target.Binding
@@ -314,6 +317,28 @@ func proveAgyDigestLaunch(ctx context.Context, store ports.Store, endpoint core.
 		return nil, nil
 	}
 	return finishAgyDigestContinuation(ctx, store, endpoint, probe, launch, owner, main, session, expected, observer.Observe)
+}
+
+// A proved unbound caller names the refusal without granting any launch authority.
+func agyDigestUnboundCallerRefusal(ctx context.Context, endpoint core.EndpointKey, probe core.EndpointProbe, runner ports.Process) error {
+	if probe.State != core.EndpointProbeLive || endpoint.Host != "tmux" || probe.Server.Host != endpoint.Host ||
+		endpoint.ServerID == "" || probe.Server.ID != endpoint.ServerID || probe.Server.PID == 0 ||
+		probe.Server.Socket == "" || probe.Server.StartTime == "" || len(probe.Panes) != 1 {
+		return nil
+	}
+	pane := probe.Panes[0]
+	if pane.ID == "" || pane.ID != endpoint.PaneID || pane.Incarnation == nil ||
+		!validHookIncarnation(core.ProcessIncarnation{PID: pane.PID, StartIdentity: *pane.Incarnation}) {
+		return nil
+	}
+	main, err := (runtime.Observer{Process: runner}).MainInPane(ctx, os.Getpid(), int(pane.PID), "agy")
+	if err != nil {
+		return agyDigestCallerProcessRefusal(ctx)
+	}
+	if main.Valid() {
+		return hookDigestRefusal("launch:caller")
+	}
+	return nil
 }
 
 // Match the final coordinate checks in native verified_digest_launch once
@@ -398,6 +423,10 @@ func agyDigestCallerProcessFailure(ctx context.Context, err error) error {
 	if !errors.As(err, &probe) {
 		return err
 	}
+	return agyDigestCallerProcessRefusal(ctx)
+}
+
+func agyDigestCallerProcessRefusal(ctx context.Context) hookDigestRefusal {
 	if deadline, bounded := ctx.Deadline(); bounded && !time.Now().Before(deadline) {
 		return hookDigestRefusal("launch:deadline")
 	}

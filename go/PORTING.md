@@ -3929,8 +3929,13 @@ remove or keep (lead final gap review).
   (`provider_hook_command.rs:949-955,1102-1109,1364-1371`).
   `TestAgyDigestUnobservedCallerRefusals` pins one discovery with no
   pane, storage or process probe. Inconclusive discovery and
-  capture-only stay quiet. Handoff: go-1/next-wip, remaining caller,
-  process and continuation diagnostics still open. Focused checks only.
+  capture-only stay quiet. A definitely unbound pane with exact live
+  Agy caller proof also emits `launch:caller`, whether marked or unmarked
+  (`provider_hook_command.rs:969-984,1004-1012,1364-1371`).
+  The existing fixture pins one endpoint read and no owner probe or
+  binding attempt. Capture-only and inconclusive proof stay quiet.
+  Handoff: go-1/next-wip, remaining caller, process and continuation
+  diagnostics still open. Focused checks only.
 - [x] `CLI-49h`. Antigravity legacy `__focus-hook` restart notice.
   `runAgyDigest` uses the native `AgyLifecycle::encode_hook_notice` shape
   after exact launch proof on the empty path and after the active-attempt
