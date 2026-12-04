@@ -251,12 +251,7 @@ func proveAgyDigestLaunch(ctx context.Context, store ports.Store, endpoint core.
 			binding.Session.RuntimeState != "running" || binding.Session.PlainProgram != nil {
 			return nil, nil
 		}
-		state, pane := core.EvaluateBinding(selected.Identity, &binding, probe)
-		if state != core.BindingActive || pane == nil || pane.Incarnation == nil ||
-			binding.PaneIncarnation == nil || *binding.PaneIncarnation != *pane.Incarnation {
-			return nil, nil
-		}
-		return nil, agyDigestPaneCallerRefusal(ctx, endpoint, probe, runner, "launch:binding")
+		return nil, agyDigestBindingRefusal(ctx, selected.Identity, binding, probe, runner)
 	}
 	owner := *binding.Session.LaunchOwner
 	launch := core.HookCaptureLaunch{
@@ -268,7 +263,7 @@ func proveAgyDigestLaunch(ctx context.Context, store ports.Store, endpoint core.
 	if scope != nil {
 		launch.StartupInput = scope.StartupInput
 		scopeMismatch = launch != *scope
-		if scopeMismatch && (!allowContinuation || awaiting || !validDigestHookLaunch(*scope)) {
+		if scopeMismatch && (!allowContinuation || !validDigestHookLaunch(*scope)) {
 			return nil, nil
 		}
 	}
@@ -309,6 +304,9 @@ func proveAgyDigestLaunch(ctx context.Context, store ports.Store, endpoint core.
 	if !allowContinuation || binding.Session.Runtime.PID == binding.PanePID {
 		return nil, nil
 	}
+	if scopeMismatch {
+		return nil, agyDigestBindingRefusal(ctx, selected.Identity, binding, probe, runner)
+	}
 	main, err := agy.ProveDigestOwner(ctx, observer, os.Getpid(), selected.Identity, binding, probe, owner)
 	if errors.Is(err, agy.ErrDigestSessionMismatch) || errors.Is(err, agy.ErrDigestOwnerUnconfirmed) {
 		return nil, hookDigestRefusal("launch:binding")
@@ -331,6 +329,15 @@ func proveAgyDigestLaunch(ctx context.Context, store ports.Store, endpoint core.
 		return nil, hookDigestRefusal("launch:binding")
 	}
 	return finishAgyDigestContinuation(ctx, store, endpoint, probe, launch, owner, main, session, expected, observer.Observe)
+}
+
+func agyDigestBindingRefusal(ctx context.Context, identity core.Identity, binding core.Binding, probe core.EndpointProbe, runner ports.Process) error {
+	state, pane := core.EvaluateBinding(identity, &binding, probe)
+	if state != core.BindingActive || pane == nil || pane.Incarnation == nil ||
+		binding.PaneIncarnation == nil || *binding.PaneIncarnation != *pane.Incarnation {
+		return nil
+	}
+	return agyDigestPaneCallerRefusal(ctx, binding.EndpointKey(), probe, runner, "launch:binding")
 }
 
 // agyDigestPaneCallerRefusal verifies who made a callback before reporting a known refusal.

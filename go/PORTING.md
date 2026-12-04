@@ -3909,8 +3909,8 @@ remove or keep (lead final gap review).
   recheck. Different supplied identity, binding or owner coordinates on
   running Agy Digest emit `launch:binding` after live caller proof and
   before the session comparison (`provider_hook_command.rs:1172-1194,1250-1260`).
-  Capture-only and awaiting continuation refuse a different scope before
-  probing. The fake fixture pins scope precedence, failed or absent proof,
+  Capture-only refuses a different scope before probing. The fake
+  fixture pins scope precedence, failed or absent proof,
   and a definitely-unsent claimed recheck. Explicit non-command errors
   from the one-shot Agy caller snapshot now emit `launch:caller_probe`
   with deadline precedence (`provider_hook_command.rs:1303-1351`).
@@ -3953,8 +3953,12 @@ remove or keep (lead final gap review).
   the owner (`binding/session.rs:582-589`,
   `provider_hook_command.rs:2205-2214,1244-1255`). The same fixture pins
   reused and different PIDs, with definitely-unsent settlement after a
-  refused recheck. Handoff: go-1/next-wip, remaining caller, process and
-  continuation diagnostics still open. Focused checks only.
+  refused recheck. Awaiting Digest with mismatched supplied identity,
+  binding or owner also reports `launch:binding` after exact bound caller
+  proof (`provider_hook_command.rs:2197-2203,1244-1255`). Fake cases pin
+  no owner probe/write, and quiet drifted endpoints, malformed scope
+  and unproved callers. Handoff: go-1/next-wip, remaining caller, process
+  and continuation diagnostics still open. Focused checks only.
 - [x] `CLI-49h`. Antigravity legacy `__focus-hook` restart notice.
   `runAgyDigest` uses the native `AgyLifecycle::encode_hook_notice` shape
   after exact launch proof on the empty path and after the active-attempt

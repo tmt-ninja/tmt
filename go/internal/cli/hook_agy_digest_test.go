@@ -638,8 +638,36 @@ func TestAgyDigestAdmissionUsesOneExactReadBeforeProcessProof(t *testing.T) {
 			wantQueries: []string{"endpoint", "resume"}, processQueries: 1},
 		{name: "capture-only refuses different scope before process proof", mutate: differentOwner, captureOnly: true,
 			wantQueries: []string{"endpoint", "resume"}},
-		{name: "awaiting refuses different scope before process proof", mutate: differentOwner, awaiting: true,
+		{name: "awaiting different owner scope after caller proof", mutate: differentOwner, awaiting: true,
+			wantQueries: []string{"endpoint", "resume"}, processQueries: 2, wantRefusal: "launch:binding"},
+		{name: "awaiting different binding scope during claimed recheck", awaiting: true, runtimeFence: &main,
+			mutate: func(_ *agyDigestSnapshotFixture, scope *core.HookCaptureLaunch) {
+				scope.BindingID = otherID
+			}, wantQueries: []string{"endpoint", "resume"}, processQueries: 2, wantRefusal: "launch:binding"},
+		{name: "awaiting different identity scope after caller proof", awaiting: true,
+			mutate: func(_ *agyDigestSnapshotFixture, scope *core.HookCaptureLaunch) {
+				scope.IdentityID = otherID
+			}, wantQueries: []string{"endpoint", "resume"}, processQueries: 2, wantRefusal: "launch:binding"},
+		{name: "awaiting different scope with missing caller stays quiet", mutate: differentOwner, awaiting: true, noAncestry: true,
+			wantQueries: []string{"endpoint", "resume"}, processQueries: 1},
+		{name: "awaiting different scope preserves process error", mutate: differentOwner, awaiting: true,
+			ancestryError: errors.New("private ancestry probe failed"), wantQueries: []string{"endpoint", "resume"},
+			processQueries: 1, wantRefusal: "launch:caller:process"},
+		{name: "awaiting different scope with stale marker stays quiet", mutate: differentOwner, awaiting: true, wrongEndpoint: true,
 			wantQueries: []string{"endpoint", "resume"}},
+		{name: "awaiting different scope with missing pane start stays quiet", mutate: differentOwner, awaiting: true, missingPaneStart: true,
+			wantQueries: []string{"endpoint", "resume"}},
+		{name: "awaiting different scope with pane runtime stays quiet", awaiting: true,
+			mutate: func(f *agyDigestSnapshotFixture, scope *core.HookCaptureLaunch) {
+				differentOwner(f, scope)
+				paneRuntime := core.ProcessIncarnation{PID: panePID, StartIdentity: token}
+				f.binding.Session.Runtime = &paneRuntime
+				f.resume.PriorBinding.Session.Runtime = &paneRuntime
+			}, wantQueries: []string{"endpoint", "resume"}},
+		{name: "awaiting malformed supplied scope stays quiet", awaiting: true,
+			mutate: func(_ *agyDigestSnapshotFixture, scope *core.HookCaptureLaunch) {
+				scope.OwnerStart = "invalid"
+			}, wantQueries: []string{"endpoint", "resume"}},
 		{name: "malformed supplied scope stays quiet", mutate: func(_ *agyDigestSnapshotFixture, scope *core.HookCaptureLaunch) {
 			scope.OwnerStart = "invalid"
 		}, wantQueries: []string{"endpoint", "resume"}},
