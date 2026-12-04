@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -190,5 +191,134 @@ func proveNativeHandoffChild(t *testing.T, staged, privateOracle string, selecte
 	replay := run(0)
 	if replay.Changed || replay.ActiveExecutable != installation.ActiveExecutable || confirmNativeCurrent(after) != nil {
 		t.Fatalf("handoff replay changed receipt = %+v", replay)
+	}
+}
+
+func TestDecodePublishedNativeHandoffPinsLegacyProtocolAndBound(t *testing.T) {
+	legacy := nativeHandoffRequest{
+		Protocol: 1, Archive: "/private/archive.tar.gz", Manifest: "/private/manifest.json",
+		Prefix: "/private/installation", Target: "aarch64-apple-darwin", Version: "1.2.3-alpha.4",
+		ArchiveSHA256: strings.Repeat("a", 64), ManifestSHA256: strings.Repeat("b", 64),
+		Channel: release.NativeAlpha, Pin: "preserve",
+		ExpectedCurrent: "8faaf368-2d20-4720-aa0f-7731aa7dbf54", ReleaseID: 42,
+	}
+	body, err := json.Marshal(legacy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	atLimit := append(bytes.Clone(body), bytes.Repeat([]byte(" "), NativeHandoffLimit-len(body))...)
+	protocol := func(version string) []byte {
+		return bytes.Replace(body, []byte(`"protocol":1`), []byte(`"protocol":`+version), 1)
+	}
+	for _, test := range []struct {
+		name  string
+		wire  []byte
+		outer uint32
+		want  bool
+	}{
+		{"legacy", body, 1, true},
+		{"exact legacy limit", atLimit, 1, true},
+		{"oversized legacy", append(bytes.Clone(atLimit), ' '), 1, false},
+		{"current", protocol("3"), 3, true},
+		{"legacy from current caller", body, 3, false},
+		{"current from legacy caller", protocol("3"), 1, false},
+		{"published PR legacy protocol", protocol("2"), 2, false},
+		{"published PR current protocol", protocol("4"), 4, false},
+		{"legacy request has duplicate protocol", append([]byte(`{"protocol":1,`), body[1:]...), 1, false},
+		{"unknown field", append([]byte(`{"extra":true,`), body[1:]...), 1, false},
+		{"missing target", bytes.Replace(body, []byte(`"target":"aarch64-apple-darwin",`), nil, 1), 1, false},
+		{"null version", bytes.Replace(body, []byte(`"version":"1.2.3-alpha.4"`), []byte(`"version":null`), 1), 1, false},
+		{"relative archive", bytes.Replace(body, []byte(`"/private/archive.tar.gz"`), []byte(`"archive.tar.gz"`), 1), 1, false},
+		{"PR channel", bytes.Replace(body, []byte(`"channel":"alpha"`), []byte(`"channel":"pr1"`), 1), 1, false},
+		{"invalid pin", bytes.Replace(body, []byte(`"pin":"preserve"`), []byte(`"pin":"keep"`), 1), 1, false},
+		{"zero release", bytes.Replace(body, []byte(`"release_id":42`), []byte(`"release_id":0`), 1), 1, false},
+		{"bad receipt UUID", bytes.Replace(body, []byte(legacy.ExpectedCurrent), []byte("bad"), 1), 1, false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			got, err := decodePublishedNativeHandoff(test.wire, test.outer)
+			if (err == nil) != test.want {
+				t.Fatalf("protocol %d decoded %+v (%v), success want %t", test.outer, got, err, test.want)
+			}
+			if test.want {
+				want := legacy
+				want.Protocol = test.outer
+				if got != want {
+					t.Fatalf("request = %+v, want %+v", got, want)
+				}
+			}
+		})
+	}
+}
+
+func TestLegacyNativeHandoffLayoutSelectionPreservesPrivatePrefix(t *testing.T) {
+	for _, test := range []struct {
+		name       string
+		wantFormer bool
+		wantErr    bool
+	}{
+		{name: "missing prefix"},
+		{name: "former only", wantFormer: true},
+		{name: "empty replacement", wantFormer: true},
+		{name: "active replacement"},
+		{name: "dangling replacement pointer"},
+		{name: "linked former namespace", wantErr: true},
+		{name: "linked former releases", wantErr: true},
+		{name: "former releases missing", wantErr: true},
+		{name: "replacement parent inspection failure", wantErr: true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			world := t.TempDir()
+			prefix := filepath.Join(world, "prefix")
+			lib := filepath.Join(prefix, "lib")
+			former := filepath.Join(lib, "tmux-team")
+			current := filepath.Join(lib, "tmt")
+			must := func(err error) {
+				t.Helper()
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			if test.name != "missing prefix" {
+				must(os.MkdirAll(filepath.Join(prefix, "bin"), 0700))
+				must(os.MkdirAll(lib, 0700))
+				switch test.name {
+				case "linked former namespace":
+					linked := filepath.Join(world, "linked")
+					must(os.MkdirAll(filepath.Join(linked, "releases"), 0700))
+					must(os.Symlink(linked, former))
+				case "linked former releases":
+					must(os.Mkdir(former, 0700))
+					must(os.Symlink(world, filepath.Join(former, "releases")))
+				case "former releases missing":
+					must(os.Mkdir(former, 0700))
+				default:
+					must(os.MkdirAll(filepath.Join(former, "releases"), 0700))
+				}
+			}
+			switch test.name {
+			case "empty replacement":
+				must(os.Mkdir(current, 0700))
+			case "active replacement":
+				must(os.MkdirAll(filepath.Join(current, "releases", "active"), 0700))
+				must(os.Symlink("releases/active", filepath.Join(current, "current")))
+			case "dangling replacement pointer":
+				must(os.Mkdir(current, 0700))
+				must(os.Symlink("releases/missing", filepath.Join(current, "current")))
+			case "replacement parent inspection failure":
+				must(os.WriteFile(current, []byte("untouched"), 0600))
+			}
+			before := snapshotNativeInspection(t, world)
+			got, err := legacyNativeHandoffRoot(prefix)
+			want := ""
+			if test.wantFormer {
+				want = former
+			}
+			if got != want || (err != nil) != test.wantErr {
+				t.Fatalf("former layout = %q (%v), want %q (error=%t)", got, err, want, test.wantErr)
+			}
+			if after := snapshotNativeInspection(t, world); !reflect.DeepEqual(before, after) {
+				t.Fatal("layout selection changed the private prefix")
+			}
+		})
 	}
 }

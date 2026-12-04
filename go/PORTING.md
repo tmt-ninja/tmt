@@ -3357,8 +3357,17 @@ remove or keep (lead final gap review).
   A private Rust `install_product` probe with the same synthetic Ops
   versions checked link target, generation count, and retained bytes.
   The ordinary inventory still identifies partial installs as such.
-- [ ] `CLI-48b`. Legacy published installer protocol 1. Add the native
-  same-layout handoff while retaining protocol 3's layout and receipt fences.
+- [ ] `CLI-48b`. Legacy published installer protocol 1. The dormant
+  read-only decoder shares the 16 KiB published transfer shape and pins
+  v1/v3 protocol matching, required legacy fields, and PR refusal.
+  The former selector follows native `legacy_target`: any current
+  pointer entry selects the current layout, including a dangling link.
+  Only an absent current pointer and an existing verified former
+  directory layout select the former namespace. The selector does not
+  admit the receipt or create a lock. Private tests pin strict transfer
+  input and unchanged prefix. Next: review the merged-only probe and
+  same-layout publication together. Protocol 3 remains the served and
+  outgoing protocol.
 - [ ] `CLI-48c`. PR acquisition, receipt and installer handoffs 2 and 4.
   Complete the preparation proof, authenticated target and latest-alpha
   evidence, compiled/manifest schema agreement, local schema fencing and

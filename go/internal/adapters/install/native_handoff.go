@@ -2,6 +2,7 @@ package install
 
 import (
 	"context"
+	"encoding/json/jsontext"
 	json "encoding/json/v2"
 	"errors"
 	"io/fs"
@@ -17,6 +18,8 @@ import (
 // managed prefix. The legacy prefix and PR transfer use different versions.
 const NativeHandoffVersion = 3
 const NativeHandoffLimit = 16 << 10
+
+const nativeLegacyHandoffVersion = 1
 
 var ErrTrialInstallation = errors.New("The TMT trial build runs alongside native tmt and cannot replace it. Run upgrade with the installed native tmt executable directly.")
 
@@ -43,6 +46,10 @@ type NativeHandoffInstallation struct {
 }
 
 func decodeNativeHandoff(input []byte) (nativeHandoffRequest, error) {
+	return decodePublishedNativeHandoff(input, NativeHandoffVersion)
+}
+
+func decodePublishedNativeHandoff(input []byte, protocol uint32) (nativeHandoffRequest, error) {
 	if len(input) > NativeHandoffLimit {
 		return nativeHandoffRequest{}, errors.New("Installer handoff exceeds its bound.")
 	}
@@ -50,8 +57,25 @@ func decodeNativeHandoff(input []byte) (nativeHandoffRequest, error) {
 	if err := json.Unmarshal(input, &request, json.RejectUnknownMembers(true)); err != nil {
 		return nativeHandoffRequest{}, err
 	}
-	if request.Protocol != NativeHandoffVersion || request.ReleaseID == 0 {
+	if (protocol != NativeHandoffVersion && protocol != nativeLegacyHandoffVersion) ||
+		request.Protocol != protocol || request.ReleaseID == 0 {
 		return nativeHandoffRequest{}, errors.New("Unsupported native installer handoff.")
+	}
+	if protocol == nativeLegacyHandoffVersion {
+		// Native's published transfer has twelve required, non-null fields.
+		// Keep the existing protocol 3 decoder's behavior during this slice.
+		var fields map[string]jsontext.Value
+		if err := json.Unmarshal(input, &fields); err != nil {
+			return nativeHandoffRequest{}, err
+		}
+		if len(fields) != 12 {
+			return nativeHandoffRequest{}, errors.New("Missing legacy installer handoff field.")
+		}
+		for _, value := range fields {
+			if value.Kind() == 'n' {
+				return nativeHandoffRequest{}, errors.New("Null legacy installer handoff field.")
+			}
+		}
 	}
 	if !filepath.IsAbs(request.Archive) || !filepath.IsAbs(request.Manifest) || !filepath.IsAbs(request.Prefix) {
 		return nativeHandoffRequest{}, errors.New("Installer handoff paths must be absolute.")
@@ -66,6 +90,28 @@ func decodeNativeHandoff(input []byte) (nativeHandoffRequest, error) {
 		return nativeHandoffRequest{}, errors.New("Invalid expected current release UUID.")
 	}
 	return request, nil
+}
+
+// legacyNativeHandoffRoot follows native legacy_target. An empty result
+// selects the current layout. Merely observing a layout does not admit a
+// receipt or confer publication authority.
+func legacyNativeHandoffRoot(prefix string) (string, error) {
+	lib := filepath.Join(prefix, "lib")
+	if _, err := os.Lstat(filepath.Join(lib, "tmt", "current")); err == nil {
+		return "", nil
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return "", err
+	}
+	former := filepath.Join(lib, "tmux-team")
+	if _, err := os.Lstat(former); errors.Is(err, fs.ErrNotExist) {
+		return "", nil
+	} else if err != nil {
+		return "", err
+	}
+	if err := requireNativeDirectories(prefix, lib, filepath.Join(prefix, "bin"), former, filepath.Join(former, "releases")); err != nil {
+		return "", err
+	}
+	return former, nil
 }
 
 func (r nativeHandoffRequest) currentInstallation() (NativeInstallation, error) {
