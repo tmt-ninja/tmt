@@ -185,6 +185,10 @@ func TestAgyDigestAdmissionUsesOneExactReadBeforeProcessProof(t *testing.T) {
 	probe := core.EndpointProbe{State: core.EndpointProbeLive, Server: binding.Server,
 		Panes: []core.PaneObservation{{ID: binding.PaneID, PID: panePID, Incarnation: new(token), Marker: &marker}}}
 	launch := core.HookCaptureLaunch{IdentityID: identity.ID, BindingID: binding.ID, OwnerPID: ownerPID, OwnerStart: token}
+	setStoredSession := func(f *agyDigestSnapshotFixture, id *string) {
+		f.binding.Session.ProviderSessionID = id
+		f.resume.PriorBinding.Session.ProviderSessionID = id
+	}
 	for _, tc := range []struct {
 		name                                          string
 		mutate                                        func(*agyDigestSnapshotFixture, *core.HookCaptureLaunch)
@@ -203,11 +207,27 @@ func TestAgyDigestAdmissionUsesOneExactReadBeforeProcessProof(t *testing.T) {
 		captureOnly, wrongEndpoint, changedRuntime    bool
 	}{
 		{name: "exact", wantQueries: []string{"endpoint", "resume"}, wantProof: true, processQueries: 3, ownerOutput: start + " S\n"},
-		{name: "wrong stored session", wantQueries: []string{"endpoint", "resume"}, mutate: func(f *agyDigestSnapshotFixture, _ *core.HookCaptureLaunch) {
-			for _, b := range []*core.Binding{f.binding, f.resume.PriorBinding} {
-				b.Session.ProviderSessionID = new("other-session")
-			}
-		}},
+		{name: "different stored session during claimed recheck", runtimeFence: &main,
+			mutate: func(f *agyDigestSnapshotFixture, _ *core.HookCaptureLaunch) {
+				setStoredSession(f, new("other-session"))
+			}, wantQueries: []string{"endpoint", "resume"}, processQueries: 2, wantRefusal: "launch:session"},
+		{name: "missing stored session precedes remembered mismatch",
+			mutate: func(f *agyDigestSnapshotFixture, _ *core.HookCaptureLaunch) {
+				setStoredSession(f, nil)
+				f.resume.Selected = nil
+			}, wantQueries: []string{"endpoint", "resume"}, processQueries: 2, wantRefusal: "launch:session"},
+		{name: "caller probe error precedes stored session mismatch", ancestryError: errors.New("private ancestry probe failed"),
+			mutate: func(f *agyDigestSnapshotFixture, _ *core.HookCaptureLaunch) {
+				setStoredSession(f, new("other-session"))
+			}, wantQueries: []string{"endpoint", "resume"}, processQueries: 1, wantRefusal: "launch:caller:process"},
+		{name: "unproved caller with wrong stored session stays quiet", noAncestry: true,
+			mutate: func(f *agyDigestSnapshotFixture, _ *core.HookCaptureLaunch) {
+				setStoredSession(f, new("other-session"))
+			}, wantQueries: []string{"endpoint", "resume"}, processQueries: 1},
+		{name: "capture-only wrong stored session refuses before process proof", captureOnly: true,
+			mutate: func(f *agyDigestSnapshotFixture, _ *core.HookCaptureLaunch) {
+				setStoredSession(f, new("other-session"))
+			}, wantQueries: []string{"endpoint", "resume"}},
 		{name: "wrong endpoint", wantQueries: []string{"endpoint", "resume"}, wrongEndpoint: true},
 		{name: "running PID reused", wantQueries: []string{"endpoint", "resume"}, processQueries: 2,
 			changedRuntime: true, wantRefusal: "launch:session"},

@@ -22,11 +22,14 @@ type digestProcessObserver interface {
 func ProveDigestStop(ctx context.Context, observer digestProcessObserver, callerPID int, identity core.Identity,
 	binding core.Binding, probe core.EndpointProbe, sessionID string, owner core.ProcessIncarnation,
 ) (core.ProcessIncarnation, error) {
+	if !digestSessionMatches(binding.Session, sessionID) {
+		return core.ProcessIncarnation{}, ctx.Err()
+	}
 	main, err := ProveDigestStopProcess(ctx, observer, callerPID, identity, binding, probe, sessionID, owner)
 	if callerProbe, ok := err.(*DigestCallerProbeError); ok {
 		return main, callerProbe.Unwrap()
 	}
-	if err == ErrDigestRuntimeMismatch {
+	if err == ErrDigestSessionMismatch {
 		return core.ProcessIncarnation{}, nil
 	}
 	if err != nil || main.PID == 0 {
@@ -36,7 +39,7 @@ func ProveDigestStop(ctx context.Context, observer digestProcessObserver, caller
 }
 
 // ProveDigestStopProcess verifies the running session, endpoint and callback
-// process. It reports ErrDigestRuntimeMismatch for a different live caller.
+// process. It reports ErrDigestSessionMismatch for a proved session mismatch.
 // A successful caller must still verify the recorded owner's liveness.
 func ProveDigestStopProcess(ctx context.Context, observer digestProcessObserver, callerPID int, identity core.Identity,
 	binding core.Binding, probe core.EndpointProbe, sessionID string, owner core.ProcessIncarnation,
@@ -45,11 +48,21 @@ func ProveDigestStopProcess(ctx context.Context, observer digestProcessObserver,
 		return core.ProcessIncarnation{}, err
 	}
 	session := binding.Session
-	if sessionID == "" || session.RuntimeState != "running" || session.PlainProgram != nil ||
-		session.ProviderSessionID == nil || *session.ProviderSessionID != sessionID {
+	if sessionID == "" || session.RuntimeState != "running" || session.PlainProgram != nil {
 		return core.ProcessIncarnation{}, nil
 	}
-	return proveDigestProcess(ctx, observer, callerPID, identity, binding, probe, owner)
+	main, err := proveDigestProcess(ctx, observer, callerPID, identity, binding, probe, owner)
+	if err != nil || main.PID == 0 {
+		return main, err
+	}
+	if !digestSessionMatches(session, sessionID) {
+		return core.ProcessIncarnation{}, ErrDigestSessionMismatch
+	}
+	return main, nil
+}
+
+func digestSessionMatches(session core.BindingSessionState, sessionID string) bool {
+	return session.ProviderSessionID != nil && *session.ProviderSessionID == sessionID
 }
 
 // ProveDigestOwner verifies the processes and endpoint before the Digest
@@ -58,7 +71,7 @@ func ProveDigestOwner(ctx context.Context, observer digestProcessObserver, calle
 	binding core.Binding, probe core.EndpointProbe, owner core.ProcessIncarnation,
 ) (core.ProcessIncarnation, error) {
 	main, err := proveDigestProcess(ctx, observer, callerPID, identity, binding, probe, owner)
-	if err == ErrDigestRuntimeMismatch {
+	if err == ErrDigestSessionMismatch {
 		return core.ProcessIncarnation{}, nil
 	}
 	if err != nil || main.PID == 0 {
@@ -99,13 +112,13 @@ func proveDigestProcess(ctx context.Context, observer digestProcessObserver, cal
 		return *session.Runtime, nil
 	}
 	if main.Valid() {
-		return core.ProcessIncarnation{}, ErrDigestRuntimeMismatch
+		return core.ProcessIncarnation{}, ErrDigestSessionMismatch
 	}
 	return core.ProcessIncarnation{}, nil
 }
 
-// ErrDigestRuntimeMismatch means the pane's live caller differs from the recorded runtime.
-var ErrDigestRuntimeMismatch = errors.New("Agy Digest caller differs from recorded runtime")
+// ErrDigestSessionMismatch reports a proved mismatch with the recorded running session.
+var ErrDigestSessionMismatch = errors.New("Agy Digest caller differs from recorded session")
 
 // DigestCallerProbeError reports a failed observation of the caller in its pane.
 type DigestCallerProbeError struct {

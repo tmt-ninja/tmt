@@ -3901,9 +3901,13 @@ remove or keep (lead final gap review).
   existing caller process proof before the refusal and skips the launcher
   probe. Capture-only still checks selection first. The fixture pins
   session precedence, quiet unproved callers and definitely-unsent
-  settlement on a refused recheck. Handoff: go-1/next-wip, remaining
-  caller, process and continuation diagnostics still open. Focused checks
-  only.
+  settlement on a refused recheck. A missing or different stored provider
+  session ID also emits `launch:session` after exact live caller proof
+  and before remembered selection (`provider_hook_command.rs:1257-1271`).
+  Capture-only checks the session ID before probing. The same fixture pins
+  probe-error precedence, quiet unproved callers and an unsent claimed
+  recheck. Handoff: go-1/next-wip, remaining caller, process and
+  continuation diagnostics still open. Focused checks only.
 - [x] `CLI-49h`. Antigravity legacy `__focus-hook` restart notice.
   `runAgyDigest` uses the native `AgyLifecycle::encode_hook_notice` shape
   after exact launch proof on the empty path and after the active-attempt
