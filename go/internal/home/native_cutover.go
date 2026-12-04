@@ -10,6 +10,7 @@ import (
 type nativeRootCutover struct {
 	former  string
 	current string
+	source  fs.FileInfo
 }
 
 // classifyNativeRootCutover mirrors the read-only part of native
@@ -56,7 +57,7 @@ func classifyNativeRootCutover(env Env, cwd, userHome string, stat, lstat func(s
 	case !info.IsDir():
 		return nil, refuseNativeCutover(former, current, errors.New("former default is not a directory"))
 	}
-	return &nativeRootCutover{former: former, current: current}, nil
+	return &nativeRootCutover{former: former, current: current, source: info}, nil
 }
 
 func guardNativeCutoverDatabase(current string, lstat func(string) (fs.FileInfo, error)) error {
