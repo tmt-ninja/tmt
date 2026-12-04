@@ -300,7 +300,7 @@ pub const BLOCK_TYPES: [BlockTypeSpec; 17] = [
             PropSpec::opt_default("collapsed", Prop::Bool, "false"),
         ],
         example: BlockExample {
-            props: Some(r#"{"variant":"card","title":"Details"}"#),
+            props: Some(r#"{"title":"Details","collapsible":true}"#),
             text: None,
         },
     },
