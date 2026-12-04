@@ -16,7 +16,11 @@ import (
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
+	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
+	"github.com/tmt-ninja/tmt/go/internal/home"
+	"github.com/tmt-ninja/tmt/go/internal/ports"
 	"github.com/tmt-ninja/tmt/go/test/clitest"
 	"github.com/tmt-ninja/tmt/go/test/storagetest"
 	"github.com/tmt-ninja/tmt/go/test/tmuxtest"
@@ -68,7 +72,7 @@ func TestExternalHostPaneReadsMatchNative(t *testing.T) {
 [ "$1/$2" = '__tmt-driver/1' ] && [ "$TMT_DRIVER_CALL" = 1 ] || exit 92
 request=$(cat)
 case "$3" in
-capabilities) printf '%%s\n' '{"ok":{"protocols":[1],"kind":"host","name":"fixture","version":"0.1","ops":["server","resolve-target","snapshot","capture"],"paneId":{"prefix":"fixture_"},"target":"fx{n}","launch":["fixture-open","{session}","{command}"]}}' ;;
+capabilities) printf '%%s\n' '{"ok":{"protocols":[1],"kind":"host","name":"fixture","version":"0.1","ops":["server","resolve-target","snapshot","capture","input","prompt"],"paneId":{"prefix":"fixture_"},"target":"fx{n}","launch":["fixture-open","{session}","{command}"]}}' ;;
 server) printf '%%s\n' '{"ok":{"server":{"socket":"%s","pid":%d,"startTime":"driver-supplied"}}}' ;;
 resolve-target)
   case "$request" in
@@ -90,6 +94,7 @@ capture)
   *'"paneId":"fixture_2"'*'"lines":7'*|*'"lines":7'*'"paneId":"fixture_2"'*) printf '%%s\n' '{"ok":{"text":"open pane line"}}' ;;
   *) printf '%%s\n' '{"error":{"code":"bad_request","message":"unexpected capture"}}' ;;
   esac ;;
+prompt|input) printf '%%s %%s\n' "$3" "$request" >> "$FIXTURE_TRACE"; printf '%%s\n' '{"ok":{}}' ;;
 *) exit 93 ;;
 esac
 `, socket, server.PID, open.PID, refusing.PID, paneID, pane.PID, marker)
@@ -125,12 +130,13 @@ esac
 			t.Fatal(err)
 		}
 		_ = db.Close()
+		trace := filepath.Join(private, "driver-input")
 		run := func(args ...string) string {
 			t.Helper()
 			cmd := exec.CommandContext(ctx, tc.executable, args...)
 			cmd.Dir = private
 			cmd.Env = append(tmuxtest.GuardEnv(), "HOME="+home, tc.rootKey+"="+root.Dir,
-				"XDG_CONFIG_HOME="+filepath.Join(private, "config"), "PATH="+clitest.ToolPath)
+				"XDG_CONFIG_HOME="+filepath.Join(private, "config"), "PATH="+clitest.ToolPath, "FIXTURE_TRACE="+trace)
 			out, err := clitest.CombinedOutput(cmd)
 			status := 0
 			if err != nil {
@@ -155,11 +161,14 @@ esac
 		for _, target := range []string{"fx1", "fx2", "fx9"} {
 			lines = append(lines, "ls "+target+": "+run("ls", target, "--json"))
 		}
+		lines = append(lines, checkExternalDigestRows(t, ctx, root, identityID, trace, run)...)
 		results[tc.flavor] = strings.Join(lines, "\n")
 		t.Logf("%s\n%s", tc.flavor, results[tc.flavor])
 	}
 	got := results["go"]
 	for _, want := range []string{
+		"digest held: [] calls=0 message=0",
+		"digest after: [delivered summary=false] calls=2 message=1",
 		`Worker: status=0 {"target":"Worker","pane":"fixture_1","lines":7,"output":"worker screen line","identity":{"name":"Worker","canonicalName":"worker"}}`,
 		`fx1: status=0 {"target":"fx1","pane":"fixture_1","lines":7,"output":"worker screen line","identity":{"name":"Worker","canonicalName":"worker"}}`,
 		`fx2: status=0 {"target":"fx2","pane":"fixture_2","lines":7,"output":"open pane line"}`,
@@ -177,4 +186,85 @@ esac
 	if native, ok := results["native"]; ok && native != got {
 		t.Fatalf("check external pane\nGo:\n%s\nnative:\n%s", got, native)
 	}
+}
+
+// checkExternalDigestRows holds one due Digest item for the unmanaged
+// Worker and pairs native check_command.rs digest::flush_idle on the
+// external host: a capture-only check leaves it held, and an ordinary check
+// delivers the full checklist once through the driver before capture.
+func checkExternalDigestRows(t *testing.T, ctx context.Context, root home.Root, identityID, trace string,
+	run func(...string) string,
+) []string {
+	t.Helper()
+	if err := os.WriteFile(root.Config, []byte(`{"defaults":{"pasteEnterDelayMs":0}}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	store, err := storage.Open(ctx, root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	_, _, sender := requestIdentitiesFixture()
+	now := uint64(time.Now().UnixMilli())
+	worker := core.IdentityID(identityID)
+	if err := store.Write(ctx, func(tx ports.StoreTx) error { return tx.Identities().Insert(*sender, now) }); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.WritePolicy(ctx, core.DigestPolicyWrite{
+		IdentityID: worker, OwnerID: sender.ID, SetterID: sender.ID, NowMs: now, UntilMs: now + 60_000,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	// As in the tmux pair, the item is retained while Worker is unbound;
+	// the identical binding row is then restored.
+	db, err := sql.Open("sqlite", root.Database)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	db.SetMaxOpenConns(1)
+	if _, err := db.ExecContext(ctx, `CREATE TEMP TABLE kept AS SELECT * FROM bindings WHERE identity_id=?1;
+		DELETE FROM bindings WHERE identity_id=?1`, identityID); err != nil {
+		t.Fatal(err)
+	}
+	const message = "exact retained external check prompt"
+	held, err := storage.NewRequestService(store, wallClock{}).Enqueue(ctx, core.PrepareRequest{
+		RequestID: "req_b25b4e8d-d3bb-4d7b-ba23-b01ffc8a083f", AttemptID: "a_req_b25b4e8d-d3bb-4d7b-ba23-b01ffc8a083f",
+		Kind: core.RequestKindRequest, Origin: core.RequestOriginAutomation,
+		Originator: core.Originator{Kind: core.OriginatorUnknown}, Recipient: &worker,
+		Route: core.RequestRoute{Kind: core.RequestRouteInbox, Recipient: &worker}, Message: message,
+		ExpiresAtMs: now + 120_000, RetentionDays: 1,
+		DeliveryPolicy: &core.RequestDeliveryPolicy{Kind: core.DigestKindReview, Mode: core.RequestDeliveryRequest, Automatic: true},
+	})
+	if err != nil || held.DigestUntilMs == nil {
+		t.Fatalf("retained request: %+v %v", held, err)
+	}
+	if due, err := store.MarkDue(ctx, core.DigestDueQuery{IdentityID: worker, NowMs: now}); err != nil || due.HeldCount != 1 {
+		t.Fatalf("mark due: %+v %v", due, err)
+	}
+	if _, err := db.ExecContext(ctx, `INSERT INTO bindings SELECT * FROM kept; DROP TABLE kept`); err != nil {
+		t.Fatal(err)
+	}
+	history := func() string {
+		t.Helper()
+		page, err := store.ReadHistory(ctx, core.DigestChecklistQuery{IdentityID: worker, NowMs: uint64(time.Now().UnixMilli()), Limit: 10})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var outcomes []string
+		for _, checklist := range page.Checklists {
+			outcomes = append(outcomes, fmt.Sprintf("%s summary=%v", checklist.Outcome, checklist.Summary != nil))
+		}
+		return fmt.Sprintf("%v", outcomes)
+	}
+	inputs := func() string {
+		data, _ := os.ReadFile(trace)
+		return fmt.Sprintf("calls=%d message=%d", strings.Count(string(data), "\n"), strings.Count(string(data), message))
+	}
+	rows := []string{"digest capture-only: " + run("check", "Worker", "--lines", "7", "--capture-only", "--json")}
+	rows = append(rows, "digest held: "+history()+" "+inputs())
+	for i := range 2 {
+		rows = append(rows, fmt.Sprintf("digest check %d: %s", i+1, run("check", "Worker", "--lines", "7", "--json")))
+	}
+	return append(rows, "digest after: "+history()+" "+inputs())
 }

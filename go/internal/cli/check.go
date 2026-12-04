@@ -127,11 +127,18 @@ func (app application) check(ctx context.Context, root home.Root, inv invocation
 		return inactiveCheckTarget(target)
 	}
 
+	// Native check_command.rs flushes the named identity's idle Digest
+	// before capture, except for a capture-only read.
+	var flush *time.Duration
+	if !inv.has("capture-only") {
+		delay := timerSeconds(settings["pasteEnterDelayMs"].value.(float64) / 1000)
+		flush = &delay
+	}
 	if hostName := binding.Server.Host; hostName != "tmux" && hostName != "pty" && !pinned {
-		return app.checkExternalMember(ctx, root, target, *identity, *binding, lines)
+		return app.checkExternalMember(ctx, root, target, *identity, *binding, lines, flush)
 	}
 	if binding.Server.Host == "pty" && !pinned {
-		return app.checkPTYMember(ctx, root, target, *identity, *binding, lines)
+		return app.checkPTYMember(ctx, root, target, *identity, *binding, lines, flush)
 	}
 	// NOT PORTED (CLI-14): a pinned --expect-name check on an external or
 	// built-in host.
@@ -167,13 +174,24 @@ func (app application) check(ctx context.Context, root home.Root, inv invocation
 	if state != core.BindingActive || observed == nil || binding.PaneIncarnation != nil && observed.Incarnation == nil {
 		return inactiveCheckTarget(target)
 	}
-	if !inv.has("capture-only") {
-		delay := timerSeconds(settings["pasteEnterDelayMs"].value.(float64) / 1000)
-		if err := app.flushCheckDigest(ctx, root, *identity, *binding, pane, delay); err != nil {
-			return bindingFailure("DIGEST_DELIVERY_ERROR", "Could not confirm Digest checklist delivery; inspect the retained checklist before retrying.", 1)
-		}
+	if failure := app.flushBeforeCheck(ctx, root, *identity, *binding, pane, flush); failure != nil {
+		return failure
 	}
 	return app.captureCheck(ctx, target, pane, lines, identity)
+}
+
+// flushBeforeCheck is native check_command.rs digest::flush_idle for the
+// selected identity, on every host; a nil delay is a capture-only read.
+func (app application) flushBeforeCheck(ctx context.Context, root home.Root, identity core.Identity, binding core.Binding,
+	pane ports.PaneRef, delay *time.Duration,
+) *output.Failure {
+	if delay == nil {
+		return nil
+	}
+	if err := app.flushCheckDigest(ctx, root, identity, binding, pane, *delay); err != nil {
+		return bindingFailure("DIGEST_DELIVERY_ERROR", "Could not confirm Digest checklist delivery; inspect the retained checklist before retrying.", 1)
+	}
+	return nil
 }
 
 func (app application) flushCheckDigest(ctx context.Context, root home.Root, identity core.Identity,
@@ -201,22 +219,38 @@ func (app application) flushCheckDigest(ctx context.Context, root home.Root, ide
 		return err
 	}
 	if ordinary {
-		if app.live.deliver == nil {
+		if binding.Server.Host == "tmux" && app.live.deliver == nil {
 			return nil
+		}
+		// Native delivery::send_digest goes through the binding's host, with
+		// the sender each host's talk uses.
+		deliver := func(ctx context.Context, text string) (ports.DeliveryOutcome, error) {
+			switch binding.Server.Host {
+			case "tmux":
+				return app.live.deliver(ctx, root, delivery.PasteTarget{Identity: identity, Binding: &binding, Pane: pane},
+					ports.DeliveryInput{Text: text, BeforeSubmit: delay})
+			case "pty":
+				return pty.DeliverMember(ctx, root, identity, binding, text, delay)
+			default:
+				return host.DeliverExternal(ctx, root, process.Runner{}, identity, binding, text, delay)
+			}
 		}
 		send := func(ctx context.Context, text string) (ports.DeliveryOutcome, bool, error) {
 			fresh, err := app.checkOrdinaryDigestTarget(ctx, identity, binding)
 			if err != nil || !fresh {
 				return ports.DeliveryNotStarted, false, err
 			}
-			outcome, err := app.live.deliver(ctx, root, delivery.PasteTarget{Identity: identity, Binding: &binding, Pane: pane},
-				ports.DeliveryInput{Text: text, BeforeSubmit: delay})
+			outcome, err := deliver(ctx, text)
 			return outcome, false, err
 		}
 		_, err = digest.DeliverChecklist(ctx, store, input, send)
 		return err
 	}
-	if app.tmux == nil {
+	// NOT PORTED (CLI-14): the idle-proof flush on an external or built-in
+	// host. digest.LaunchGuard.verified (adapters/digest/idle.go:60, go-1's
+	// Digest area) admits only a tmux foreground; native idle_entry is
+	// host-neutral.
+	if binding.Server.Host != "tmux" || app.tmux == nil {
 		return nil
 	}
 	client, err := app.tmux()
@@ -330,7 +364,7 @@ func (app application) captureCheck(ctx context.Context, target string, pane por
 // binding through its approved driver, then Host::capture reads the pane.
 // NOT PORTED (CLI-14): digest flush_idle before the capture.
 func (app application) checkExternalMember(ctx context.Context, root home.Root, target string, identity core.Identity,
-	binding core.Binding, lines uint64,
+	binding core.Binding, lines uint64, flush *time.Duration,
 ) output.Report {
 	probe, err := host.ProbeExternalBinding(ctx, root, process.Runner{}, binding)
 	if errors.Is(err, host.ErrDriverUnavailable) {
@@ -353,6 +387,10 @@ func (app application) checkExternalMember(ctx context.Context, root home.Root, 
 		return inactiveCheckTarget(target)
 	}
 	current := reconciled.entry
+	if failure := app.flushBeforeCheck(ctx, root, *current.identity, *current.binding,
+		ports.PaneRef{Server: current.binding.Server.Socket, PaneID: current.binding.PaneID}, flush); failure != nil {
+		return failure
+	}
 	return captureExternalCheck(ctx, root, target, current.binding.Server, current.binding.PaneID, lines, current.identity)
 }
 
@@ -412,7 +450,7 @@ func externalCaptureFailure(hostName, paneID string, err error) *output.Failure 
 // binding (Go reads it without repairs, as every built-in path does) and
 // Digest flush_idle before the capture.
 func (app application) checkPTYMember(ctx context.Context, root home.Root, target string, identity core.Identity,
-	binding core.Binding, lines uint64,
+	binding core.Binding, lines uint64, flush *time.Duration,
 ) output.Report {
 	// Native current_name_presence: the supervisor's snapshot, then
 	// reconcile_observed; a snapshot error repairs nothing. A kept terminal
@@ -432,6 +470,10 @@ func (app application) checkPTYMember(ctx context.Context, root home.Root, targe
 		return inactiveCheckTarget(target)
 	}
 	current := reconciled.entry
+	if failure := app.flushBeforeCheck(ctx, root, *current.identity, *current.binding,
+		ports.PaneRef{Server: current.binding.Server.Socket, PaneID: current.binding.PaneID}, flush); failure != nil {
+		return failure
+	}
 	return capturePTYCheck(ctx, target, current.binding.Server.Socket, current.binding.PaneID, lines, current.identity)
 }
 
