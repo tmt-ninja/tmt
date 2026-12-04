@@ -3971,7 +3971,12 @@ remove or keep (lead final gap review).
   `launch:binding` after caller runtime proof, ahead of session and selection
   checks (`provider_hook_command.rs:1201-1225,1250-1260`). The fixture pins
   caller probe errors and deadline, quiet incomplete or conflicting evidence,
-  and a definitely-unsent claimed recheck without a handoff. Handoff:
+  and a definitely-unsent claimed recheck without a handoff. Awaiting
+  Digest with an exact competing marker checks the caller runtime, then
+  probes the owner once before reporting `launch:binding`
+  (`provider_hook_command.rs:2197-2228,1244-1255`). The fixture pins
+  probe-error and deadline precedence, no write or handoff, and quiet
+  incomplete or conflicting evidence. Handoff:
   go-1/next-wip, remaining caller, process and continuation diagnostics
   still open. Focused checks only.
 - [x] `CLI-49h`. Antigravity legacy `__focus-hook` restart notice.
