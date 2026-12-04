@@ -413,6 +413,9 @@ describe('deferred release cadence', () => {
         expect(args).toContain('POST');
         expect(args).toContain('ref=main');
         expect(args).toContain('inputs[deferred_origin]=10/1');
+        expect(
+          args.some((arg, index) => arg === '-F' && args[index + 1] === 'return_run_details=true')
+        ).toBe(true);
         state.posts++;
         state.visible = state.exposeOnDispatch;
         return '{"workflow_run_id":999}';

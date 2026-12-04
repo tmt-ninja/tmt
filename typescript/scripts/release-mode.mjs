@@ -229,6 +229,8 @@ export async function enqueueDeferred(input, execute = runPackedCommand, delay =
     'ref=main',
     '-f',
     `inputs[deferred_origin]=${origin}`,
+    '-F',
+    'return_run_details=true',
   ]);
   if (!Number.isSafeInteger(dispatch?.workflow_run_id) || dispatch.workflow_run_id <= 0)
     throw new Error('Deferred release dispatch did not return a run identity.');
