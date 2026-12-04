@@ -37,8 +37,8 @@ type GuidanceReport struct {
 }
 
 type guideIntent struct {
-	Targets []string `json:"targets"`
 	Version uint8    `json:"version"`
+	Targets []string `json:"targets"`
 }
 
 var invalidIntent = errors.New("Invalid or oversized skill installation manifest; preserve it for inspection.")
