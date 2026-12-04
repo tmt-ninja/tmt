@@ -338,7 +338,81 @@ func (w *restoreWorld) diagnosePanes() {
 
 func (w *restoreWorld) name(label string) {
 	w.t.Helper()
-	w.requireOK(w.runJSON(restoreRun{}, nil, "name", label, "-s"), "name "+label)
+	w.nameCaptured(restoreRun{}, nil, label)
+}
+
+// nameCapturedAttempts is the fixed number of identical binding events a case
+// may spend on one capture.
+const nameCapturedAttempts = 3
+
+// nameCaptured runs `name <label> -s` for a case whose next step needs this
+// event's own capture in latest.json: the first generation, or one whose
+// topology this binding changes. Both runtimes capture after the binding
+// commits as an advisory step under a 200 ms budget (native
+// workspace::refresh_server, Go refreshBoundWorkspace) and exit 0 when it is
+// skipped; nothing publishes afterwards, so waiting cannot help. A skipped
+// capture is seeded by repeating the identical idempotent bind, which reuses
+// the active binding: the guard proves each repeat changed no durable row
+// other than the binding's last_verified_at touch, and no pane option.
+func (w *restoreWorld) nameCaptured(opts restoreRun, value any, label string) {
+	w.t.Helper()
+	pane := opts.pane
+	if pane == "" {
+		pane = w.pane
+	}
+	state := func() map[string]any {
+		bindings := w.tableRows("SELECT * FROM bindings ORDER BY id")
+		for _, row := range bindings {
+			delete(row, "last_verified_at")
+		}
+		return map[string]any{
+			"identities":  w.tableRows("SELECT * FROM identities ORDER BY id"),
+			"bindings":    bindings,
+			"preferences": w.tableRows("SELECT * FROM identity_session_preferences ORDER BY identity_id"),
+			"pane":        w.tmux("-u", "show-options", "-p", "-t", pane),
+		}
+	}
+	var settled map[string]any
+	for attempt := 1; ; attempt++ {
+		started := time.Now()
+		if attempt > 1 {
+			value = nil
+		}
+		w.requireOK(w.runJSON(opts, value, "name", label, "-s"), "name "+label)
+		if attempt == 1 {
+			settled = state()
+		} else {
+			jsonEqual(w.t, fmt.Sprintf("state after repeated name %q", label), state(), settled)
+		}
+		if w.publishedSince(started) {
+			return
+		}
+		w.t.Logf("name %q attempt %d/%d exited 0 after %s without publishing latest.json (advisory capture skipped)",
+			label, attempt, nameCapturedAttempts, time.Since(started))
+		if attempt == nameCapturedAttempts {
+			w.t.Fatalf("advisory capture skipped %d times after name %q", nameCapturedAttempts, label)
+		}
+	}
+}
+
+// publishedSince reports whether latest.json holds a capture taken at or after
+// started.
+func (w *restoreWorld) publishedSince(started time.Time) bool {
+	w.t.Helper()
+	data, err := os.ReadFile(w.snapshotPath())
+	if errors.Is(err, fs.ErrNotExist) {
+		return false
+	}
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	var snapshot struct {
+		CapturedAtMs int64 `json:"capturedAtMs"`
+	}
+	if err := json.Unmarshal(data, &snapshot); err != nil {
+		w.t.Fatal(err)
+	}
+	return snapshot.CapturedAtMs >= started.UnixMilli()
 }
 
 func (w *restoreWorld) snapshotPath() string {
@@ -2030,7 +2104,7 @@ func TestWorkspaceCaptureRetainsThePreCrashGenerationAfterRestartAndRestoresThat
 		}
 		w.tmux("rename-session", "-t", "e2e", "pre-crash")
 		for index, pane := range panes {
-			w.requireOK(w.runJSON(restoreRun{pane: pane}, nil, "name", fmt.Sprintf("Recovery %d", index), "-s"), "name")
+			w.nameCaptured(restoreRun{pane: pane}, nil, fmt.Sprintf("Recovery %d", index))
 		}
 		rich := w.readSnapshot()
 		var agents int
@@ -2053,7 +2127,7 @@ func TestWorkspaceCaptureRetainsThePreCrashGenerationAfterRestartAndRestoresThat
 		if w.serverPID == oldPID {
 			t.Fatal("server not restarted")
 		}
-		w.requireOK(w.runJSON(restoreRun{}, nil, "name", "After Restart", "-s"), "name after restart")
+		w.nameCaptured(restoreRun{}, nil, "After Restart")
 		if n := len(asMaps(w.readSnapshot()["panes"])); n != 1 {
 			t.Fatalf("latest panes after restart = %d", n)
 		}
@@ -2112,7 +2186,7 @@ func TestWorkspaceCaptureRetainsThePreCrashGenerationAfterRestartAndRestoresThat
 func TestWorkspaceCapturePreviewsCurrentDurableResumeStateWithoutChangingLayoutSnapshotOrIdentityData(t *testing.T) {
 	withRestoreWorld(t, func(t *testing.T, w *restoreWorld) {
 		var bound struct{ ID string }
-		w.requireOK(w.runJSON(restoreRun{}, &bound, "name", "Preview Old Name", "-s"), "name")
+		w.nameCaptured(restoreRun{}, &bound, "Preview Old Name")
 		original := w.readSnapshot()
 		synthetic := w.readSnapshot()
 		sessions := synthetic["sessions"].([]any)
@@ -2207,7 +2281,7 @@ func TestWorkspaceCaptureUnicodeTopologyUnderCAndPreservesRecoveryStateOnMultili
 		}
 		pane := w.tmuxTrim("-u", "new-session", "-d", "-P", "-F", "#{pane_id}", "-s", session, "-n", window, "-c", cwd, "sleep", "300")
 		var bound struct{ ID string }
-		w.requireOK(w.runJSON(restoreRun{locale: "C"}, &bound, "name", "C Locale Seat 雪", "-s"), "name")
+		w.nameCaptured(restoreRun{locale: "C"}, &bound, "C Locale Seat 雪")
 		snapshot := w.readSnapshot()
 		var own, recorded map[string]any
 		for _, value := range asMaps(snapshot["panes"]) {
@@ -2292,7 +2366,7 @@ func TestWorkspaceCaptureLinkedLayoutsAndExactIdentitiesThenReflectsCommittedUnb
 		w.tmux("new-session", "-d", "-s", "linked")
 		w.tmux("link-window", "-s", "e2e:0", "-t", "linked:9")
 		var bound struct{ ID string }
-		w.requireOK(w.runJSON(restoreRun{}, &bound, "name", "Snapshot Seat", "-s"), "name")
+		w.nameCaptured(restoreRun{}, &bound, "Snapshot Seat")
 		snapshot := w.readSnapshot()
 		server := snapshot["server"].(map[string]any)
 		process := server["process"].(map[string]any)
@@ -2349,7 +2423,7 @@ func TestWorkspaceCaptureLinkedLayoutsAndExactIdentitiesThenReflectsCommittedUnb
 
 func TestWorkspaceCaptureKeepsBytesWhileDisabledAndCapturesEventsEvenWithIntervalZero(t *testing.T) {
 	withRestoreWorld(t, func(t *testing.T, w *restoreWorld) {
-		w.requireOK(w.runJSON(restoreRun{}, nil, "name", "Snapshot Policy", "-s"), "name")
+		w.nameCaptured(restoreRun{}, nil, "Snapshot Policy")
 		before := w.readFile(w.snapshotPath())
 		w.requireOK(w.runJSON(restoreRun{}, nil, "config", "set", "--global", "workspace.snapshotEnabled", "false"), "disable")
 		w.requireOK(w.runJSON(restoreRun{}, nil, "unbind"), "unbind")
@@ -2545,7 +2619,7 @@ func TestWorkspaceCaptureClearsTheExactExternalMarkerAfterFailedExecAndPreserves
 
 func TestWorkspaceRefreshCapturesAManualLayoutEditOnlyAfterTheConfiguredIntervalWithZeroRetainingEventOnlyMode(t *testing.T) {
 	withRestoreWorld(t, func(t *testing.T, w *restoreWorld) {
-		w.requireOK(w.run(restoreRun{}, "name", "Refresh Seat", "-s"), "name")
+		w.nameCaptured(restoreRun{}, nil, "Refresh Seat")
 		shell := w.createShellPane("refresh-command-shell")
 		// A large server is where a capture costs a caller real time.
 		for index := range 60 {
@@ -2620,7 +2694,7 @@ func TestWorkspaceRefreshCapturesAManualLayoutEditOnlyAfterTheConfiguredInterval
 
 func TestWorkspaceRefreshDoesNotTrustInheritedPaneCoordinatesFromAProcessOutsideItsNativeAncestry(t *testing.T) {
 	withRestoreWorld(t, func(t *testing.T, w *restoreWorld) {
-		w.requireOK(w.run(restoreRun{}, "name", "Ancestor Seat", "-s"), "name")
+		w.nameCaptured(restoreRun{}, nil, "Ancestor Seat")
 		prior := w.readSnapshot()
 		prior["capturedAtMs"] = 1
 		snapshotBytes := w.recoveryInput(prior)
@@ -2636,7 +2710,7 @@ func TestWorkspaceRefreshDoesNotTrustInheritedPaneCoordinatesFromAProcessOutside
 
 func TestWorkspaceRestoreRefusesStartupAfterItsCreatedShellIsReplacedAndPreservesThatLiveProcess(t *testing.T) {
 	withRestoreWorld(t, func(t *testing.T, w *restoreWorld) {
-		w.requireOK(w.runJSON(restoreRun{}, nil, "name", "Startup Guard Anchor", "-s"), "name")
+		w.nameCaptured(restoreRun{}, nil, "Startup Guard Anchor")
 		saved := w.readSnapshot()
 		for _, session := range asMaps(saved["sessions"]) {
 			session["name"] = "guard-" + session["name"].(string)
@@ -2714,7 +2788,7 @@ func TestWorkspaceCaptureRefusesAValueThatBreaksTheRawTopologyRow(t *testing.T) 
 	} {
 		t.Run(row.name, func(t *testing.T) {
 			withRestoreWorld(t, func(t *testing.T, w *restoreWorld) {
-				w.requireOK(w.runJSON(restoreRun{}, nil, "name", "Raw Row Seat", "-s"), "name")
+				w.nameCaptured(restoreRun{}, nil, "Raw Row Seat")
 				before := w.readFile(w.snapshotPath())
 				if len(asMaps(w.readSnapshot()["windows"])) != 1 {
 					t.Fatal("unexpected starting topology")

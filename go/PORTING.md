@@ -2826,6 +2826,21 @@ remove or keep (lead final gap review).
   storage/codex_hook.go implements the same session rules inline in SQL
   (TestCodexHookEmbeddedTransitions*); it should move onto the core
   Transition/HoldSwitch functions.
+  Capture on `name` is advisory in both runtimes (12-05): native
+  binding_command refresh -> workspace::refresh_server and Go
+  refreshBoundWorkspace capture once after the binding commits under the
+  200 ms CAPTURE_BUDGET, drop any failure and exit 0, and nothing publishes
+  later. On loaded CI runners that skipped the first generation, so cases
+  failed reading latest.json (native-pairs jobs 145114350193, 145122128547).
+  No non-advisory path writes a first generation (`workspace save` copies
+  latest, `api workspace.capture` refreshes only recorded stores, both under
+  the same budget). The restore fixture therefore seeds explicitly:
+  `nameCaptured` requires this event's own capture (`capturedAtMs` at or
+  after the command start) and otherwise repeats the identical idempotent
+  bind, at most 3 attempts, logging each skip with its elapsed time. Its guard
+  requires each repeat to leave identities, preferences, bindings except
+  last_verified_at, and the pane's options unchanged. Refusal and
+  unchanged-topology cases keep a plain `name`.
   Handoff (go-3 park, 12-03 10:00 CST). Restore and capture are done and
   green on ubuntu and macOS (dispatch 46989531613). Remaining TS case:
   891 (launch, resume and hook capture). 891's paired test with a Go
