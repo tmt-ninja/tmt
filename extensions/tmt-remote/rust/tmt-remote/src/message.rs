@@ -51,6 +51,22 @@ impl MessageService {
     pub fn append(&self, origin: Option<&str>, envelope: &[u8]) -> Result<Vec<u8>, Closed> {
         self.handle(BindingAction::Append, origin, envelope)
     }
+    /// The decoded input bound every signed message here is admitted under.
+    pub fn input_limit(&self) -> usize {
+        self.input_limit
+    }
+    /// [`Self::append`] for a message decoded within [`Self::input_limit`].
+    pub fn append_message(
+        &self,
+        origin: Option<&str>,
+        message: crate::wire::SignedMessage,
+    ) -> Result<Vec<u8>, Closed> {
+        self.answer(
+            BindingAction::Append,
+            self.sessions
+                .admit_message(BindingAction::Append, origin, message),
+        )
+    }
     pub fn subscribe(&self, origin: Option<&str>, envelope: &[u8]) -> Result<Vec<u8>, Closed> {
         self.handle(BindingAction::Subscribe, origin, envelope)
     }
@@ -136,10 +152,18 @@ impl MessageService {
         origin: Option<&str>,
         envelope: &[u8],
     ) -> Result<Vec<u8>, Closed> {
-        match self
-            .sessions
-            .admit(action, origin, envelope, self.input_limit)
-        {
+        self.answer(
+            action,
+            self.sessions
+                .admit(action, origin, envelope, self.input_limit),
+        )
+    }
+    fn answer(
+        &self,
+        action: BindingAction,
+        admitted: Result<crate::admission::MessagePermit, MessageRefusal>,
+    ) -> Result<Vec<u8>, Closed> {
+        match admitted {
             Ok(permit) => self
                 .execute(action, permit)
                 .map(|answer| answer.bytes)
