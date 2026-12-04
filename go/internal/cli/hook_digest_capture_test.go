@@ -266,6 +266,9 @@ type claudeRememberedFixture struct {
 	reads, rememberedReads int
 	remembered             *core.ResumeSnapshot
 	rememberedErr          error
+	boundSnapshot          *core.ResumeSnapshot
+	boundSession           string
+	boundReads             int
 	readFailure            func() error
 	continued              int
 }
@@ -308,6 +311,15 @@ func (f *claudeRememberedFixture) ReadResume(id core.IdentityID) (*core.ResumeSn
 	}
 	f.rememberedReads++
 	return f.remembered, f.rememberedErr
+}
+
+func (f *claudeRememberedFixture) ReadBoundResumeBySession(driver core.DriverName, session string) (*core.ResumeSnapshot, error) {
+	f.t.Helper()
+	if !f.inRead || driver != core.DriverCodex || session != f.boundSession || f.boundSession == "" {
+		f.t.Fatalf("unexpected bound session lookup %q/%q", driver, session)
+	}
+	f.boundReads++
+	return f.boundSnapshot, nil
 }
 
 type claudeContinuationFixture struct {
@@ -2166,8 +2178,10 @@ func TestSharedCodexDigestRefusalOrdering(t *testing.T) {
 			want: hookDigestRefusal("launch:host")},
 		{name: "observed shared host reaches its exact lease", hostRoute: "shared", hostProbes: 2, readErr: busy,
 			want: hookDigestRefusal("launch:caller:storage_busy"), reads: 1},
-		{name: "observed shared host without locator stays quiet", hostRoute: "shared", hostProbes: 2, missingLocator: true},
-		{name: "observed shared host with stale generation stays quiet", hostRoute: "shared", hostProbes: 2, staleLocator: true},
+		{name: "observed shared host without locator diagnoses a missing context", hostRoute: "shared", hostProbes: 2,
+			missingLocator: true, reads: 1, want: hookDigestRefusal("launch:caller")},
+		{name: "observed shared host with stale generation diagnoses a missing context", hostRoute: "shared", hostProbes: 2,
+			staleLocator: true, reads: 1, want: hookDigestRefusal("launch:caller")},
 		{name: "observed shared PID different from ready lease stays quiet", hostRoute: "shared-reused", hostProbes: 2},
 		{name: "observed independent host ignores ambient locator", hostRoute: "independent", hostProbes: 2, probeErr: failure,
 			probes: 1, want: hookDigestRefusal("launch:caller_probe")},
@@ -2261,6 +2275,11 @@ func TestSharedCodexDigestRefusalOrdering(t *testing.T) {
 			}
 			ctx := &agyDigestProbeDeadline{Context: t.Context(), deadline: time.Now().Add(time.Minute)}
 			store := &claudeRememberedFixture{t: t, callerBindingRepo: callerBindingRepo{row: binding}}
+			boundReads := 0
+			if tc.missingLocator || tc.staleLocator {
+				store.boundSession = session
+				boundReads = 1
+			}
 			if !tc.missingIdentity {
 				store.callerTestTx.identityTxFake = identityTxFake{records: identities.records}
 			}
@@ -2419,9 +2438,154 @@ func TestSharedCodexDigestRefusalOrdering(t *testing.T) {
 				err = app.withCodexDigestHostLaunch(ctx, root, session, nil, runner, host, apply)
 			}
 			if !errors.Is(err, tc.want) || store.reads != tc.reads || store.rememberedReads != 0 ||
+				store.boundReads != boundReads ||
 				probes != tc.probes || processes != tc.processes || hostProbes != tc.hostProbes {
 				t.Fatalf("proof = %v after %d attribution probes, %d reads, %d pane and %d process probes, want %v after %d, %d, %d and %d",
 					err, hostProbes, store.reads, probes, processes, tc.want, tc.hostProbes, tc.reads, tc.probes, tc.processes)
+			}
+		})
+	}
+}
+
+func TestSharedCodexDigestMissingLeaseOnlyDiagnoses(t *testing.T) {
+	const session = "40000000-0000-4000-8000-000000000004"
+	const hostPID = 47
+	failure := errors.New("private diagnostic failure")
+	busy := &storage.BusyError{}
+	for _, tc := range []struct {
+		name, callerState, want, steps                           string
+		readErr, paneErr, callerErr                              error
+		noMatch, noBinding, external, noOwner, supplied, recheck bool
+		expireRead, expirePane, expireCaller, wrongServer        bool
+	}{
+		{name: "absent or ambiguous snapshot", noMatch: true, want: "launch:caller", steps: "read"},
+		{name: "busy snapshot", readErr: busy, want: "launch:caller:storage_busy", steps: "read"},
+		{name: "failed snapshot", readErr: failure, want: "launch:caller:storage", steps: "read"},
+		{name: "deadline wins over busy snapshot", readErr: busy, expireRead: true, want: "launch:deadline", steps: "read"},
+		{name: "snapshot without binding", noBinding: true, want: "launch:caller:storage", steps: "read"},
+		{name: "external snapshot stays quiet", external: true, steps: "read"},
+		{name: "stored pane unavailable", paneErr: failure, want: "launch:caller:pane", steps: "read pane"},
+		{name: "different observed server", wrongServer: true, want: "launch:caller:pane", steps: "read pane"},
+		{name: "deadline wins over pane error", paneErr: failure, expirePane: true, want: "launch:deadline", steps: "read pane"},
+		{name: "only attributed caller is probed", callerErr: failure, want: "launch:caller:process", steps: "read pane process"},
+		{name: "non-live caller precedes missing owner", callerState: "Z", noOwner: true,
+			want: "launch:caller:process", steps: "read pane process"},
+		{name: "deadline wins over failed caller", callerErr: failure, expireCaller: true,
+			want: "launch:deadline", steps: "read pane process"},
+		{name: "live caller but missing discovered owner", noOwner: true, want: "launch:binding", steps: "read pane process"},
+		{name: "supplied scope still lacks channel activity proof", supplied: true, noOwner: true,
+			want: "launch:process", steps: "read pane process"},
+		{name: "exact live caller without lease settles claimed recheck unsent", recheck: true,
+			want: "launch:process", steps: "read pane process"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := &agyDigestProbeDeadline{Context: t.Context(), deadline: time.Now().Add(time.Minute)}
+			root := home.Root{Dir: t.TempDir()}
+			_, identity, _ := requestIdentitiesFixture()
+			owner := core.ProcessIncarnation{PID: 46, StartIdentity: hookStart}
+			server := core.ServerEvidence{Host: "tmux", ID: "40000000-0000-4000-8000-000000000003",
+				Socket: filepath.Join(root.Dir, "fixture.sock"), PID: 42, StartTime: hookStart}
+			binding := core.Binding{ID: "40000000-0000-4000-8000-000000000001",
+				IdentityID: identity.ID, Server: server, PaneID: "%9",
+				Session: core.BindingSessionState{LaunchOwner: &owner}}
+			if tc.external {
+				binding.Server.Host = "pty"
+			}
+			if tc.noOwner {
+				binding.Session.LaunchOwner = nil
+			}
+			snapshot := &core.ResumeSnapshot{Identity: *identity, PriorBinding: &binding}
+			if tc.noMatch {
+				snapshot = nil
+			} else if tc.noBinding {
+				snapshot.PriorBinding = nil
+			}
+			store := &claudeRememberedFixture{t: t, boundSession: session, boundSnapshot: snapshot}
+			if tc.readErr != nil {
+				store.readFailure = func() error {
+					if tc.expireRead {
+						ctx.deadline = time.Now().Add(-time.Second)
+					}
+					return tc.readErr
+				}
+			}
+			var steps []string
+			app := application{store: store, caller: callerSelector{
+				lookup: func(key string) (string, bool) {
+					if key != "TMT_CODEX_CHANNEL_BINDING" && key != "TMT_CODEX_CHANNEL_GENERATION" {
+						t.Fatalf("lease miss used embedded lookup %q", key)
+					}
+					return "", false
+				},
+				probe: func(_ context.Context, pane ports.PaneRef) (core.EndpointProbe, error) {
+					steps = append(steps, "pane")
+					if store.reads != 1 || store.boundReads != 1 || store.inRead ||
+						pane != (ports.PaneRef{Server: server.Socket, PaneID: binding.PaneID}) {
+						t.Fatalf("unexpected stored pane probe %+v after %d/%d reads", pane, store.reads, store.boundReads)
+					}
+					if tc.expirePane {
+						ctx.deadline = time.Now().Add(-time.Second)
+					}
+					observed := server
+					if tc.wrongServer {
+						observed.PID++
+					}
+					return core.EndpointProbe{State: core.EndpointProbeLive, Server: observed}, tc.paneErr
+				},
+			}}
+			runner := digestWorkerRun(func(_ context.Context, spec ports.ProcessSpec) (ports.Bounded, error) {
+				if strings.Join(steps, " ") != "pane" || !slices.Equal(spec.Args, []string{"-p", "47", "-o", "lstart=", "-o", "stat="}) {
+					t.Fatalf("unexpected process probe %v after %v", spec.Args, steps)
+				}
+				steps = append(steps, "process")
+				if tc.expireCaller {
+					ctx.deadline = time.Now().Add(-time.Second)
+				}
+				state := tc.callerState
+				if state == "" {
+					state = "S"
+				}
+				return ports.Bounded{Stdout: []byte(strings.TrimPrefix(hookStart, "ps-v1:") + " " + state + "\n")}, tc.callerErr
+			})
+			var scope *core.HookCaptureLaunch
+			if tc.supplied {
+				scope = &core.HookCaptureLaunch{IdentityID: identity.ID, BindingID: binding.ID, OwnerPID: owner.PID, OwnerStart: owner.StartIdentity}
+			}
+			host := runtime.CodexDigestHostEvidence{Kind: runtime.CodexDigestHostShared, PID: hostPID}
+			prove := func(ctx context.Context) error {
+				return app.withCodexDigestHostLaunch(ctx, root, session, scope, runner, host,
+					func(core.HookCaptureLaunch, codexHookEvidence) error {
+						t.Fatal("lease-miss diagnostic reached apply")
+						return nil
+					})
+			}
+			var err error
+			if tc.recheck {
+				batch := core.DigestChecklist{ID: "batch", IdentityID: identity.ID, AttemptToken: "attempt", State: core.DigestStateClaimed}
+				claims := &claudeDigestFixture{}
+				_, publishErr := publishStopDigest(ctx, claims, digest.ClaimedChecklist{Batch: batch, Text: "held"},
+					func(ctx context.Context) bool { err = prove(ctx); return err == nil }, nil,
+					func(context.Context, []byte) (int, error) {
+						t.Fatal("lease-miss diagnostic published a handoff")
+						return 0, nil
+					}, func() uint64 { return 10 })
+				want := core.DigestSettlement{IdentityID: identity.ID, ChecklistID: batch.ID, AttemptToken: batch.AttemptToken,
+					Outcome: core.DigestStateDefinitelyUnsent, NowMs: 10}
+				if publishErr != nil || !slices.Equal(claims.settled, []core.DigestSettlement{want}) {
+					t.Fatalf("diagnostic settlement = %+v, %v", claims.settled, publishErr)
+				}
+			} else {
+				err = prove(ctx)
+			}
+			wantReads := 1
+			if tc.readErr != nil {
+				wantReads = 0
+			}
+			gotSteps := strings.Join(append([]string{"read"}, steps...), " ")
+			if store.reads != 1 || store.boundReads != wantReads || store.rememberedReads != 0 || gotSteps != tc.steps ||
+				(tc.want == "" && err != nil || tc.want != "" && !errors.Is(err, hookDigestRefusal(tc.want))) {
+				t.Fatalf("diagnostic = %v, steps %q, reads %d/%d/%d, want %q and %q",
+					err, gotSteps, store.reads, store.boundReads, store.rememberedReads, tc.want, tc.steps)
 			}
 		})
 	}

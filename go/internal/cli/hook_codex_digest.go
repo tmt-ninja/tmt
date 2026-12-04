@@ -210,12 +210,15 @@ func (app application) withCodexDigestHostLaunch(ctx context.Context, root home.
 		}
 		return app.withEmbeddedCodexDigestLaunch(ctx, root, session, scope, runner, hostPID, apply)
 	}
-	shared, present := channel.ReadCodexHookScope(app.caller.lookup)
-	if !present || host.PID <= 0 {
+	if host.PID <= 0 {
 		return nil
 	}
+	shared, _ := channel.ReadCodexHookScope(app.caller.lookup)
 	observer := runtime.Observer{Process: runner}
 	return app.withSharedCodexHookProof(ctx, root, shared, session, true, false, runner, host.PID,
+		func() error {
+			return app.diagnoseMissingSharedCodexLease(ctx, root, session, scope, host.PID, observer)
+		},
 		func(store ports.Store, evidence codexHookEvidence) error {
 			return applySharedCodexDigestEvidence(ctx, store, evidence, session, scope, observer, apply)
 		})

@@ -4128,11 +4128,15 @@ remove or keep (lead final gap review).
   unsupported observations use the embedded proof. The live pane
   caller is compared with the independently attributed host PID before
   argv and launch/session checks, including refusal-only paths
-  (`provider_hook_command.rs:969-1002`). A dormant provider-session
+  (`provider_hook_command.rs:969-1002`). The provider-session
   reader returns only the sole bound identity with the same observed
   and currently remembered driver session
-  (`storage/context.rs:245-265`). Using it for shared missing-lease
-  diagnostics and reusing host evidence remain open.
+  (`storage/context.rs:245-265`). Full shared Digest with a missing
+  locator or ready lease uses that reader only for refusal diagnostics,
+  in caller storage, stored tmux pane, attributed process and launch
+  order. The fallback cannot claim or continue a session
+  (`provider_hook_command.rs:875-948,1201-1225`). Host evidence reuse
+  remains open.
   Setup-owned Codex Stop capture runs unscoped before the fresh scoped
   worker proof. An unavailable proof or preparation falls through, and
   only prepared publication failure stops the worker
