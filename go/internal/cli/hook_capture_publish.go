@@ -14,28 +14,54 @@ import (
 // publishPreparedProviderCapture preserves the prepared event across the
 // durable queue and the native missing/incompatible-queue fallback.
 func (app application) publishPreparedProviderCapture(ctx context.Context, root home.Root, store ports.CaptureStore, event core.HookCaptureEvent) (bool, error) {
-	return app.publishPreparedProviderCaptureWithFailure(ctx, root, store, event, nil)
+	return app.publishPreparedProviderCaptureWithFailure(ctx, root, store, event, nil, nil)
 }
 
+type directCaptureOpener func(context.Context) (ports.CaptureStore, func() error, error)
+
 func (app application) publishPreparedProviderCaptureWithFailure(ctx context.Context, root home.Root,
-	store ports.CaptureStore, event core.HookCaptureEvent, recordFailure func(core.HookPublication, error),
+	store ports.CaptureStore, event core.HookCaptureEvent, openDirect directCaptureOpener,
+	recordFailure func(core.HookPublication, error),
 ) (bool, error) {
-	commit := store.CommitCapture
+	var followUp func(context.Context, core.HookCaptureEvent)
 	if reader, ok := store.(ports.HookUsageStore); ok && event.FollowUp.Usage &&
 		event.Capture != nil && event.Capture.Provider == "agy" && !event.Capture.Interrupted {
-		commit = func(ctx context.Context, event core.HookCaptureEvent) (core.HookCaptureReceipt, error) {
-			receipt, err := store.CommitCapture(ctx, event)
-			if err == nil {
-				// Native runs the same best-effort follow-up after a direct
-				// capture receipt when the queue is incompatible.
-				_ = finishQueuedHookUsage(ctx, root, reader, event, agy.CollectQueuedUsage)
-			}
-			return receipt, err
+		followUp = func(ctx context.Context, event core.HookCaptureEvent) {
+			_ = finishQueuedHookUsage(ctx, root, reader, event, agy.CollectQueuedUsage)
 		}
 	}
 	return settlePreparedProviderCapture(ctx, event, func(ctx context.Context, event core.HookCaptureEvent) (core.HookPublication, error) {
 		return app.publishHookCapture(ctx, root, event)
-	}, commit, recordFailure)
+	}, func(ctx context.Context, event core.HookCaptureEvent) (core.HookCaptureReceipt, error) {
+		return commitDirectProviderCapture(ctx, event, store, openDirect, followUp)
+	}, recordFailure)
+}
+
+func commitDirectProviderCapture(ctx context.Context, event core.HookCaptureEvent, store ports.CaptureStore,
+	openDirect directCaptureOpener, followUp func(context.Context, core.HookCaptureEvent),
+) (core.HookCaptureReceipt, error) {
+	var closeWriter func() error
+	if openDirect != nil {
+		writer, closeDirect, err := openDirect(ctx)
+		if err != nil {
+			return core.HookCaptureReceipt{}, err
+		}
+		if writer == nil {
+			return core.HookCaptureReceipt{}, errors.New("direct capture writer unavailable")
+		}
+		store, closeWriter = writer, closeDirect
+	}
+	receipt, err := store.CommitCapture(ctx, event)
+	if closeWriter != nil {
+		closeErr := closeWriter()
+		if err == nil {
+			err = closeErr
+		}
+	}
+	if err == nil && followUp != nil {
+		followUp(ctx, event)
+	}
+	return receipt, err
 }
 
 func settlePreparedProviderCapture(ctx context.Context, event core.HookCaptureEvent,

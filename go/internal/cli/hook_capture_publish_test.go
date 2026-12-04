@@ -5,12 +5,14 @@ import (
 	"errors"
 	"os"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/home"
+	"github.com/tmt-ninja/tmt/go/internal/ports"
 )
 
 func TestPreparedProviderCaptureReplaysOnlyUnavailableQueue(t *testing.T) {
@@ -119,6 +121,107 @@ func TestPreparedProviderCaptureReportsDirectErrorToSelectedFailureRecorder(t *t
 		if accepted || err != directError || attempts != 1 || failures != wantFailures {
 			t.Fatalf("selected=%t: accepted=%t err=%v attempts=%d failures=%d", selected, accepted, err, attempts, failures)
 		}
+	}
+}
+
+type directCaptureWriterFixture struct {
+	ports.CaptureStore
+	commit func(context.Context, core.HookCaptureEvent) (core.HookCaptureReceipt, error)
+}
+
+func (f directCaptureWriterFixture) CommitCapture(ctx context.Context, event core.HookCaptureEvent) (core.HookCaptureReceipt, error) {
+	return f.commit(ctx, event)
+}
+
+func TestDirectProviderCaptureClosesBeforeFollowUpAndDisposition(t *testing.T) {
+	event := hookFlushTestEvent()
+	event.Capture.Provider = "agy"
+	event.Capture.Admitted = core.HookCaptureCommitted
+	openErr := errors.New("private direct open failure")
+	commitErr := errors.New("private direct commit failure")
+	closeErr := errors.New("private direct close failure")
+	unavailable := core.HookPublication{Status: core.HookPublicationUnpublished}
+	for _, tc := range []struct {
+		name, steps                                       string
+		publication                                       core.HookPublication
+		publishErr, openErr, commitErr, closeErr, wantErr error
+		accepted, absentWriter, borrow                    bool
+	}{
+		{name: "commits once and closes before follow-up", steps: "publish open commit close follow-up",
+			publication: unavailable, publishErr: storage.ErrHookQueueUnavailable, accepted: true},
+		{name: "open failure records without capture", steps: "publish open failure",
+			publication: unavailable, publishErr: storage.ErrHookQueueUnavailable, openErr: openErr, wantErr: openErr},
+		{name: "absent writer records without borrowing", steps: "publish open failure",
+			publication: unavailable, publishErr: storage.ErrHookQueueUnavailable, absentWriter: true},
+		{name: "commit error wins over close error", steps: "publish open commit close failure",
+			publication: unavailable, publishErr: storage.ErrHookQueueUnavailable,
+			commitErr: commitErr, closeErr: closeErr, wantErr: commitErr},
+		{name: "close-only failure skips follow-up after commit", steps: "publish open commit close failure",
+			publication: unavailable, publishErr: storage.ErrHookQueueUnavailable, closeErr: closeErr, wantErr: closeErr},
+		{name: "queued event never opens direct writer", steps: "publish",
+			publication: core.HookPublication{Status: core.HookPublicationQueued}, accepted: true},
+		{name: "recorded receipt never opens direct writer", steps: "publish",
+			publication: core.HookPublication{Status: core.HookPublicationRecorded,
+				Receipt: &core.HookCaptureReceipt{Outcome: core.HookCaptureDuplicate}}, accepted: true},
+		{name: "unknown append never opens direct writer", steps: "publish",
+			publication: core.HookPublication{Status: core.HookPublicationUnknown},
+			publishErr:  storage.ErrHookQueueUnavailable, wantErr: storage.ErrHookQueueUnavailable},
+		{name: "other definite publication failure only records", steps: "publish failure",
+			publication: unavailable, publishErr: os.ErrPermission, wantErr: os.ErrPermission},
+		{name: "existing borrowed path does not take ownership", steps: "publish commit follow-up",
+			publication: unavailable, publishErr: storage.ErrHookQueueUnavailable, borrow: true, accepted: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var steps []string
+			commit := func(_ context.Context, got core.HookCaptureEvent) (core.HookCaptureReceipt, error) {
+				steps = append(steps, "commit")
+				if !reflect.DeepEqual(got, event) {
+					t.Fatal("direct commit changed the prepared event")
+				}
+				return core.HookCaptureReceipt{EventID: got.ID, Outcome: core.HookCaptureCommitted}, tc.commitErr
+			}
+			var borrowed ports.CaptureStore
+			var open directCaptureOpener
+			if tc.borrow {
+				borrowed = directCaptureWriterFixture{commit: commit}
+			} else {
+				open = func(context.Context) (ports.CaptureStore, func() error, error) {
+					steps = append(steps, "open")
+					if tc.absentWriter || tc.openErr != nil {
+						return nil, nil, tc.openErr
+					}
+					return directCaptureWriterFixture{commit: commit}, func() error {
+						steps = append(steps, "close")
+						return tc.closeErr
+					}, nil
+				}
+			}
+			accepted, err := settlePreparedProviderCapture(t.Context(), event,
+				func(_ context.Context, got core.HookCaptureEvent) (core.HookPublication, error) {
+					steps = append(steps, "publish")
+					if !reflect.DeepEqual(got, event) {
+						t.Fatal("publication changed the prepared event")
+					}
+					return tc.publication, tc.publishErr
+				}, func(ctx context.Context, event core.HookCaptureEvent) (core.HookCaptureReceipt, error) {
+					return commitDirectProviderCapture(ctx, event, borrowed, open,
+						func(_ context.Context, got core.HookCaptureEvent) {
+							steps = append(steps, "follow-up")
+							if !reflect.DeepEqual(got, event) {
+								t.Fatal("follow-up changed the prepared event")
+							}
+						})
+				}, func(got core.HookPublication, cause error) {
+					steps = append(steps, "failure")
+					if got != tc.publication || cause == nil || !tc.absentWriter && cause != tc.wantErr {
+						t.Fatalf("failure disposition received %+v, %v", got, cause)
+					}
+				})
+			if accepted != tc.accepted || (!tc.absentWriter && err != tc.wantErr) || (tc.absentWriter && err == nil) ||
+				strings.Join(steps, " ") != tc.steps {
+				t.Fatalf("accepted=%t err=%v stages=%v, want %t %v %q", accepted, err, steps, tc.accepted, tc.wantErr, tc.steps)
+			}
+		})
 	}
 }
 

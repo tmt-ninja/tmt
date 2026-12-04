@@ -1043,7 +1043,17 @@ func (app application) captureAgyStop(ctx context.Context, root home.Root, store
 	if !hookCommitAllowed(ctx) {
 		return
 	}
-	_, _ = app.publishPreparedProviderCaptureWithFailure(ctx, root, capture, *prepared, func(publication core.HookPublication, cause error) {
+	var openDirect directCaptureOpener
+	if !activityOnly && !stop.Interrupted {
+		openDirect = func(ctx context.Context) (ports.CaptureStore, func() error, error) {
+			writer, err := openExistingHookStore(ctx, root)
+			if err != nil || writer == nil {
+				return nil, nil, err
+			}
+			return writer, writer.Close, nil
+		}
+	}
+	_, _ = app.publishPreparedProviderCaptureWithFailure(ctx, root, capture, *prepared, openDirect, func(publication core.HookPublication, cause error) {
 		if prepared.Capture == nil || prepared.Capture.Interrupted || prepared.Capture.Response == nil {
 			return
 		}

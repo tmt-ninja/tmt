@@ -2481,10 +2481,12 @@ remove or keep (lead final gap review).
   same disposition if the Agy final commit fails. A private Core trigger
   pins the paired rows, and the native peer preserves the original event
   ID and commit timestamp when the event already has a receipt.
-  Open: `provider_hook_command.rs::observe_turn` also tries
-  `CapturePublication::record_failure` if the separately opened direct
-  capture writer fails to close. Go's direct callback does not receive
-  that close error. Native keeps the original receipt after a commit.
+  Ordinary Agy Stop opens a separate bounded direct writer only when
+  the queue is definitely missing or incompatible. It closes after
+  capture, gives commit errors precedence over close errors, and passes
+  close failure to the existing disposition before any usage follow-up
+  (`provider_hook_command.rs:565-607`). The original committed receipt
+  still wins. Pure spies pin phase order and the single attempt.
   Ordinary tmux Stop records native `stopped:turn:Stop:unbound_session` for
   a named event and `stopped:unknown:unbound_session` for an unnamed event,
   following `provider_hook_command.rs::observe_turn`, only after the exact caller pane and
