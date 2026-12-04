@@ -323,7 +323,7 @@ func TestGuidanceRefreshWorkerConvertsRecordedFormerSkill(t *testing.T) {
 				}
 				env := installProviderFixture(t, world)
 				root := env["TMT_HOME"]
-				env["TMT_GO_HOME"] = root
+				setPairedInstallFixtureRoot(env, root, native != "")
 				if native == "" {
 					for key, value := range env {
 						t.Setenv(key, value)
