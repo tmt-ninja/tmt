@@ -33,6 +33,7 @@ import { tmtSettingsPage } from './tmt-settings-page.js';
 import { applyStoredTheme } from '@tmt/browser-ui/theme';
 import { navigationSnapshot, RootSearch, type SearchModule } from './root-search.js';
 import { channelFor } from './session-channel.js';
+import { sharedAttempt } from './shared-attempt.js';
 import type { Session } from './device.js';
 
 /** Root-private cancellation; modules still consume the existing shared slot contract. */
@@ -651,29 +652,23 @@ function observedSession(next: object): void {
   publishSearch?.();
 }
 
-let sessionAdmission: { signal: AbortSignal; result: Promise<Session> } | undefined;
+/** Root admissions share one attempt: concurrent callers with different signals open one
+ * session, and a session opened for callers that have all left is ended rather than kept. */
+const admitRoot = sharedAttempt<Session>({
+  start: (signal) =>
+    import('./browser.js').then(({ reopenSession }) => reopenSession(undefined, { signal })),
+  adopt: observedSession,
+  abandon: (unused) => {
+    const channel = channelFor(unused);
+    if (channel) channel.ended = true;
+  },
+});
 /** One root-owned signer, reused by owner reads and DM reads rather than reopened per poll. */
 function rootSession(signal?: AbortSignal): Promise<Session> {
-  if (!signal && sessionAdmission) return sessionAdmission.result;
-  signal ??= new AbortController().signal;
-  signal.throwIfAborted();
+  signal?.throwIfAborted();
   if (session && channelFor(session as Session)?.ended === false)
     return Promise.resolve(session as Session);
-  if (sessionAdmission?.signal === signal) return sessionAdmission.result;
-  const result = import('./browser.js').then(async ({ reopenSession }) => {
-    const next = await reopenSession(undefined, { signal });
-    signal.throwIfAborted();
-    observedSession(next);
-    return next;
-  });
-  const admitted = { signal, result };
-  sessionAdmission = admitted;
-  void result
-    .finally(() => {
-      if (sessionAdmission === admitted) sessionAdmission = undefined;
-    })
-    .catch(() => {});
-  return result;
+  return admitRoot(signal);
 }
 function forgetSession(previous: Session): void {
   if (session !== previous) return;

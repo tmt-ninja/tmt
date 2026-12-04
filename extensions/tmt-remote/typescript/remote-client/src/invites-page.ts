@@ -225,6 +225,15 @@ export function mountInvitesPage(
     box.showModal();
   }
   signal.addEventListener('abort', () => dialog?.close(), { once: true });
+  // Row menus end with the page, not only when the table is drawn again.
+  signal.addEventListener(
+    'abort',
+    () => {
+      menus.forEach((menu) => menu.dispose());
+      menus = [];
+    },
+    { once: true },
+  );
   recover.addEventListener('click', () => void run(() => page.recover()), { signal });
   first.addEventListener('click', () => void refresh(null), { signal });
   more.addEventListener('click', () => void refresh(page.history?.nextCursor ?? null), { signal });

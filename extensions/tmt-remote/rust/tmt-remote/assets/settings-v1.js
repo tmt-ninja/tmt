@@ -1876,10 +1876,13 @@ function request(open) {
 		pending.onerror = () => reject(pending.error ?? /* @__PURE__ */ new Error("Device storage failed."));
 	});
 }
-async function deviceObjects(mode) {
+async function openDevice() {
 	const opening = indexedDB.open("tmt-remote", 1);
 	opening.onupgradeneeded = () => opening.result.createObjectStore("device");
-	return (await request(() => opening)).transaction("device", mode).objectStore("device");
+	return request(() => opening);
+}
+async function deviceObjects(mode) {
+	return (await openDevice()).transaction("device", mode).objectStore("device");
 }
 var REGISTRY = "remotes-v1";
 async function readRegistry() {
@@ -4595,6 +4598,10 @@ function mountInvitesPage(root, page, signal, options) {
 		box.showModal();
 	}
 	signal.addEventListener("abort", () => dialog?.close(), { once: true });
+	signal.addEventListener("abort", () => {
+		menus.forEach((menu) => menu.dispose());
+		menus = [];
+	}, { once: true });
 	recover.addEventListener("click", () => void run(() => page.recover()), { signal });
 	first.addEventListener("click", () => void refresh(null), { signal });
 	more.addEventListener("click", () => void refresh(page.history?.nextCursor ?? null), { signal });

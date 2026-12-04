@@ -43,7 +43,7 @@ export type {
   SealedSyncPort,
   SealedObjectManifest,
 } from './sealed-sync.js';
-import { deviceObjects as store, request } from './browser-store.js';
+import { readDevice, writeDevice } from './browser-store.js';
 import { remoteRegistryPage, type RemoteRegistryPage } from './remote-registry-page.js';
 export { remoteRegistry, RemoteRegistryError } from './remote-registry.js';
 export { shellApp } from './shell-app.js';
@@ -179,12 +179,10 @@ interface Stored {
 }
 
 async function load(): Promise<Stored | undefined> {
-  const objects = await store('readonly');
-  return (await request(() => objects.get(RECORD))) as Stored | undefined;
+  return (await readDevice(RECORD)) as Stored | undefined;
 }
 async function save(record: Stored): Promise<void> {
-  const objects = await store('readwrite');
-  await request(() => objects.put(record, RECORD));
+  await writeDevice(RECORD, record);
 }
 
 /** A stored identity is retained unless the pinned machine proves it is dead. */

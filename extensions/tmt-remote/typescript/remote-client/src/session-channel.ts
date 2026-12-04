@@ -2,12 +2,27 @@ import { base64urlBytes, envelopeSigningBytes } from './canonical-bytes.js';
 import type { DeviceKey, Paired, Session } from './device.js';
 
 const owned = (bytes: Uint8Array): Uint8Array<ArrayBuffer> => new Uint8Array(bytes);
+/** The imported verify key of each channel's private pinned machine-key copy, imported on first
+ * use. Other callers' bytes are never cached, so this holds at most one key per live channel. */
+const channelKeys = new WeakMap<Uint8Array, Promise<CryptoKey> | null>();
+const importVerify = (publicKey: Uint8Array): Promise<CryptoKey> =>
+  crypto.subtle.importKey('raw', owned(publicKey), 'Ed25519', false, ['verify']);
+function verifyKey(publicKey: Uint8Array): Promise<CryptoKey> {
+  const cached = channelKeys.get(publicKey);
+  if (cached === undefined) return importVerify(publicKey);
+  if (cached) return cached;
+  const imported = importVerify(publicKey);
+  channelKeys.set(publicKey, imported);
+  // A failed import is not kept: the next response imports again.
+  imported.catch(() => channelKeys.set(publicKey, null));
+  return imported;
+}
 export async function verifyEd25519(
   publicKey: Uint8Array,
   message: Uint8Array,
   signature: Uint8Array,
 ): Promise<boolean> {
-  const key = await crypto.subtle.importKey('raw', owned(publicKey), 'Ed25519', false, ['verify']);
+  const key = await verifyKey(publicKey);
   return (
     signature.length === 64 &&
     crypto.subtle.verify('Ed25519', key, owned(signature), owned(message))
@@ -35,8 +50,10 @@ export function registerChannel(
   windowId: string,
   fetch: typeof globalThis.fetch,
 ): void {
+  const machinePublicKey = new Uint8Array(paired.machinePublicKey);
+  channelKeys.set(machinePublicKey, null);
   channels.set(session, {
-    paired: { ...paired, machinePublicKey: new Uint8Array(paired.machinePublicKey) },
+    paired: { ...paired, machinePublicKey },
     key,
     windowId,
     sessionId: session.sessionId,

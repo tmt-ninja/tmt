@@ -452,16 +452,31 @@ function base64urlBytes(textValue, length) {
 //#endregion
 //#region src/session-channel.ts
 var owned$1 = (bytes) => new Uint8Array(bytes);
+/** The imported verify key of each channel's private pinned machine-key copy, imported on first
+* use. Other callers' bytes are never cached, so this holds at most one key per live channel. */
+var channelKeys = /* @__PURE__ */ new WeakMap();
+var importVerify = (publicKey) => crypto.subtle.importKey("raw", owned$1(publicKey), "Ed25519", false, ["verify"]);
+function verifyKey(publicKey) {
+	const cached = channelKeys.get(publicKey);
+	if (cached === void 0) return importVerify(publicKey);
+	if (cached) return cached;
+	const imported = importVerify(publicKey);
+	channelKeys.set(publicKey, imported);
+	imported.catch(() => channelKeys.set(publicKey, null));
+	return imported;
+}
 async function verifyEd25519(publicKey, message, signature) {
-	const key = await crypto.subtle.importKey("raw", owned$1(publicKey), "Ed25519", false, ["verify"]);
+	const key = await verifyKey(publicKey);
 	return signature.length === 64 && crypto.subtle.verify("Ed25519", key, owned$1(signature), owned$1(message));
 }
 var channels = /* @__PURE__ */ new WeakMap();
 function registerChannel(session, paired, key, windowId, fetch) {
+	const machinePublicKey = new Uint8Array(paired.machinePublicKey);
+	channelKeys.set(machinePublicKey, null);
 	channels.set(session, {
 		paired: {
 			...paired,
-			machinePublicKey: new Uint8Array(paired.machinePublicKey)
+			machinePublicKey
 		},
 		key,
 		windowId,
@@ -2744,10 +2759,34 @@ function request(open) {
 		pending.onerror = () => reject(pending.error ?? /* @__PURE__ */ new Error("Device storage failed."));
 	});
 }
-async function deviceObjects(mode) {
+async function openDevice() {
 	const opening = indexedDB.open("tmt-remote", 1);
 	opening.onupgradeneeded = () => opening.result.createObjectStore("device");
-	return (await request(() => opening)).transaction("device", mode).objectStore("device");
+	return request(() => opening);
+}
+async function deviceObjects(mode) {
+	return (await openDevice()).transaction("device", mode).objectStore("device");
+}
+/** One device-store transaction; the connection is closed when it ends, on success or failure. */
+async function withDevice(mode, use) {
+	const database = await openDevice();
+	try {
+		return await use(database.transaction("device", mode).objectStore("device"));
+	} finally {
+		database.close();
+	}
+}
+function readDevice(key) {
+	return withDevice("readonly", (objects) => request(() => objects.get(key)));
+}
+/** Resolves once the transaction commits, so a reported save is durable. */
+function writeDevice(key, value) {
+	return withDevice("readwrite", (objects) => new Promise((resolve, reject) => {
+		const transaction = objects.transaction;
+		transaction.oncomplete = () => resolve();
+		transaction.onabort = transaction.onerror = () => reject(transaction.error ?? /* @__PURE__ */ new Error("Device storage failed."));
+		objects.put(value, key);
+	}));
 }
 var REGISTRY = "remotes-v1";
 async function readRegistry() {
@@ -11838,6 +11877,63 @@ var RootSearch = class {
 	}
 };
 //#endregion
+//#region src/shared-attempt.ts
+/** One attempt shared by every waiter. Each waiter leaves with its own signal; the attempt itself
+* is abandoned only when no waiter is left. A result that arrives after that is never adopted:
+* `abandon` releases it instead. */
+function sharedAttempt(steps) {
+	let current;
+	function begin() {
+		const controller = new AbortController();
+		const attempt = {
+			controller,
+			waiters: 0,
+			result: void 0
+		};
+		attempt.result = steps.start(controller.signal).then((value) => {
+			if (controller.signal.aborted) {
+				steps.abandon(value);
+				throw controller.signal.reason;
+			}
+			steps.adopt(value);
+			return value;
+		});
+		current = attempt;
+		attempt.result.finally(() => {
+			if (current === attempt) current = void 0;
+		}).catch(() => {});
+		return attempt;
+	}
+	return (signal) => {
+		signal?.throwIfAborted();
+		const attempt = current ?? begin();
+		attempt.waiters++;
+		if (!signal) return attempt.result;
+		return new Promise((resolve, reject) => {
+			const leave = () => {
+				signal.removeEventListener("abort", aborted);
+				attempt.waiters--;
+			};
+			const aborted = () => {
+				leave();
+				reject(signal.reason);
+				if (attempt.waiters === 0) {
+					if (current === attempt) current = void 0;
+					attempt.controller.abort(signal.reason);
+				}
+			};
+			signal.addEventListener("abort", aborted, { once: true });
+			attempt.result.then((value) => {
+				leave();
+				resolve(value);
+			}, (error) => {
+				leave();
+				reject(error);
+			});
+		});
+	};
+}
+//#endregion
 //#region src/shell-app.ts
 /**
 * The one TMT web app the door serves at every TMT route (#3937): one document, one shell, one
@@ -12341,29 +12437,21 @@ function observedSession(next) {
 	search?.replace();
 	publishSearch?.();
 }
-var sessionAdmission;
+/** Root admissions share one attempt: concurrent callers with different signals open one
+* session, and a session opened for callers that have all left is ended rather than kept. */
+var admitRoot = sharedAttempt({
+	start: (signal) => import("./remote-v1.js").then(({ reopenSession }) => reopenSession(void 0, { signal })),
+	adopt: observedSession,
+	abandon: (unused) => {
+		const channel = channelFor(unused);
+		if (channel) channel.ended = true;
+	}
+});
 /** One root-owned signer, reused by owner reads and DM reads rather than reopened per poll. */
 function rootSession(signal) {
-	if (!signal && sessionAdmission) return sessionAdmission.result;
-	signal ??= new AbortController().signal;
-	signal.throwIfAborted();
+	signal?.throwIfAborted();
 	if (session && channelFor(session)?.ended === false) return Promise.resolve(session);
-	if (sessionAdmission?.signal === signal) return sessionAdmission.result;
-	const result = import("./remote-v1.js").then(async ({ reopenSession }) => {
-		const next = await reopenSession(void 0, { signal });
-		signal.throwIfAborted();
-		observedSession(next);
-		return next;
-	});
-	const admitted = {
-		signal,
-		result
-	};
-	sessionAdmission = admitted;
-	result.finally(() => {
-		if (sessionAdmission === admitted) sessionAdmission = void 0;
-	}).catch(() => {});
-	return result;
+	return admitRoot(signal);
 }
 function forgetSession(previous) {
 	if (session !== previous) return;
@@ -13769,12 +13857,10 @@ var firebaseRemote = {
 var WORDS = bip39_english_default.split("\n").slice(0, 2048);
 var RECORD = "device";
 async function load() {
-	const objects = await deviceObjects("readonly");
-	return await request(() => objects.get(RECORD));
+	return await readDevice(RECORD);
 }
 async function save(record) {
-	const objects = await deviceObjects("readwrite");
-	await request(() => objects.put(record, RECORD));
+	await writeDevice(RECORD, record);
 }
 /** A stored identity is retained unless the pinned machine proves it is dead. */
 async function existingPairing(signal) {
