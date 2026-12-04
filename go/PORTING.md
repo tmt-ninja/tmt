@@ -4107,8 +4107,12 @@ remove or keep (lead final gap review).
   settlement. Only the initial shared Digest binding snapshot maps
   storage errors to caller storage, busy, or deadline refusals
   (`provider_hook_command.rs:877-890,1324-1351`). Private-input tests
-  pin one read, quiet misses, and unchanged ordinary, lease and host
-  errors. Shared pane and process refusal ordering remains open.
+  pin one read, quiet misses and unchanged ordinary and lease errors.
+  A shared Digest host probe error or non-live endpoint reports the
+  native pane refusal with deadline precedence
+  (`provider_hook_command.rs:925-940,1336-1351`). Live snapshots still
+  pass through the same lease proof. Shared process refusal ordering
+  remains open.
   Setup-owned Codex Stop capture runs unscoped before the fresh scoped
   worker proof. An unavailable proof or preparation falls through, and
   only prepared publication failure stops the worker

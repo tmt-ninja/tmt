@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"os"
+	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/channel"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime"
@@ -14,12 +15,12 @@ import (
 func (app application) withSharedCodexHook(ctx context.Context, root home.Root, scope channel.CodexHookScope,
 	session string, wait, drainBeforeSnapshot bool, runner ports.Process, apply func(ports.Store, codexHookEvidence) error,
 ) error {
-	return app.withSharedCodexHookSnapshot(ctx, root, scope, session, wait, drainBeforeSnapshot, runner, nil, apply)
+	return app.withSharedCodexHookProof(ctx, root, scope, session, wait, drainBeforeSnapshot, runner, false, apply)
 }
 
-func (app application) withSharedCodexHookSnapshot(ctx context.Context, root home.Root, scope channel.CodexHookScope,
+func (app application) withSharedCodexHookProof(ctx context.Context, root home.Root, scope channel.CodexHookScope,
 	session string, wait, drainBeforeSnapshot bool, runner ports.Process,
-	classifyReadError func(error) error, apply func(ports.Store, codexHookEvidence) error,
+	fullDigest bool, apply func(ports.Store, codexHookEvidence) error,
 ) error {
 	lease, err := channel.FindCodexHookLease(ctx, root, scope, session, wait)
 	if err != nil || lease == nil || app.caller.probe == nil {
@@ -45,8 +46,8 @@ func (app application) withSharedCodexHookSnapshot(ctx context.Context, root hom
 		return err
 	})
 	if err != nil {
-		if classifyReadError != nil {
-			return classifyReadError(err)
+		if fullDigest {
+			return digestCallerStorageRefusal(ctx, err)
 		}
 		return err
 	}
@@ -54,6 +55,12 @@ func (app application) withSharedCodexHookSnapshot(ctx context.Context, root hom
 		return nil
 	}
 	probe, err := app.caller.probe(ctx, ports.PaneRef{Server: binding.Server.Socket, PaneID: binding.PaneID})
+	if fullDigest && (err != nil || probe.State != core.EndpointProbeLive) {
+		if deadline, bounded := ctx.Deadline(); bounded && !time.Now().Before(deadline) {
+			return hookDigestRefusal("launch:deadline")
+		}
+		return hookDigestRefusal("launch:caller:pane")
+	}
 	if err != nil {
 		return err
 	}

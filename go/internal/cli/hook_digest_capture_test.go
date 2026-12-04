@@ -2122,7 +2122,7 @@ func TestOrdinaryCodexStopAndInterruptKeepCaptureResults(t *testing.T) {
 	}
 }
 
-func TestSharedCodexDigestClassifiesOnlyInitialSnapshotErrors(t *testing.T) {
+func TestSharedCodexDigestClassifiesSnapshotAndPaneErrors(t *testing.T) {
 	const bindingID = "40000000-0000-4000-8000-000000000001"
 	const generation = "40000000-0000-4000-8000-000000000002"
 	const serverID = "40000000-0000-4000-8000-000000000003"
@@ -2133,6 +2133,8 @@ func TestSharedCodexDigestClassifiesOnlyInitialSnapshotErrors(t *testing.T) {
 		name                                         string
 		readErr, probeErr, processErr, want          error
 		ordinary, expired, badLease, missingIdentity bool
+		expireProbe, badMarker, movedPane            bool
+		endpoint                                     *core.EndpointProbeState
 		reads, probes, processes                     int
 	}{
 		{name: "busy snapshot", readErr: busy, want: hookDigestRefusal("launch:caller:storage_busy"), reads: 1},
@@ -2141,7 +2143,19 @@ func TestSharedCodexDigestClassifiesOnlyInitialSnapshotErrors(t *testing.T) {
 		{name: "ordinary snapshot error stays raw", ordinary: true, readErr: busy, want: busy, reads: 1},
 		{name: "malformed lease error stays raw", badLease: true, want: channel.ErrEnrollment},
 		{name: "missing identity stays quiet", missingIdentity: true, reads: 1},
-		{name: "host error stays raw", probeErr: failure, want: failure, reads: 1, probes: 1},
+		{name: "host error reports pane refusal", probeErr: failure, want: hookDigestRefusal("launch:caller:pane"), reads: 1, probes: 1},
+		{name: "dead pane reports pane refusal", endpoint: new(core.EndpointProbeDead),
+			want: hookDigestRefusal("launch:caller:pane"), reads: 1, probes: 1},
+		{name: "unknown pane reports pane refusal", endpoint: new(core.EndpointProbeUnknown),
+			want: hookDigestRefusal("launch:caller:pane"), reads: 1, probes: 1},
+		{name: "deadline wins over host error", expireProbe: true, probeErr: failure,
+			want: hookDigestRefusal("launch:deadline"), reads: 1, probes: 1},
+		{name: "deadline wins over dead pane", expireProbe: true, endpoint: new(core.EndpointProbeDead),
+			want: hookDigestRefusal("launch:deadline"), reads: 1, probes: 1},
+		{name: "ordinary host error stays raw", ordinary: true, probeErr: failure, want: failure, reads: 1, probes: 1},
+		{name: "ordinary dead pane stays quiet", ordinary: true, endpoint: new(core.EndpointProbeDead), reads: 1, probes: 1},
+		{name: "live marker mismatch stays quiet", badMarker: true, reads: 1, probes: 1},
+		{name: "live pane incarnation mismatch stays quiet", movedPane: true, reads: 1, probes: 1},
 		{name: "process proof error stays raw", processErr: failure, want: failure, reads: 1, probes: 1, processes: 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -2204,9 +2218,22 @@ func TestSharedCodexDigestClassifiesOnlyInitialSnapshotErrors(t *testing.T) {
 					if pane.Server != socket || pane.PaneID != binding.PaneID || probes > tc.probes {
 						t.Fatalf("unexpected host probe %+v", pane)
 					}
+					if tc.expireProbe {
+						ctx.deadline = time.Now().Add(-time.Second)
+					}
+					if tc.endpoint != nil {
+						return core.EndpointProbe{State: *tc.endpoint}, tc.probeErr
+					}
 					marker := binding.Marker(*identity)
+					if tc.badMarker {
+						marker.BindingID = "40000000-0000-4000-8000-000000000099"
+					}
+					start := hookStart
+					if tc.movedPane {
+						start = "ps-v1:Sun Jan 2 00:00:00 2000"
+					}
 					return core.EndpointProbe{State: core.EndpointProbeLive, Server: server, Panes: []core.PaneObservation{
-						{ID: binding.PaneID, PID: binding.PanePID, Incarnation: new(hookStart), Marker: &marker},
+						{ID: binding.PaneID, PID: binding.PanePID, Incarnation: &start, Marker: &marker},
 					}}, tc.probeErr
 				},
 			}}
