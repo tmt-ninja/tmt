@@ -3069,6 +3069,12 @@ remove or keep (lead final gap review).
   state directory and excludes recorded former shared targets. The isolated
   CLI/API refusal fixtures pin consent and force bypasses and unchanged
   namespaces. Handoff: go-1/isolation-wip, hosted verification pending.
+- [ ] Isolated Ops hotkeys delegation. The installed Ops companion receives
+  the isolated Core root, but its `hotkeys install` and `hotkeys rm` commands
+  can still modify shared tmux configuration and load keys on a selected
+  live server. The Go dispatcher does not own those effects. Ops owns
+  `extensions/tmt-ops/rust/tmt-ops/src/hotkeys.rs`; the lead is taking this
+  cross-squad isolation limit to Ben. No companion behavior changes here.
 - [ ] `CLI-43 interactive install offer`. Native
   `extension_command/missing.rs::execute` offers an official PATH miss only
   to a verified human terminal caller. Only merged Go offers it; isolated
