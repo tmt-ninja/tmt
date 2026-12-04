@@ -15,7 +15,6 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/tmux"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/invoke"
@@ -148,15 +147,8 @@ func (app application) observeAgyDigestLaunch(ctx context.Context, store ports.S
 ) (*agyDigestLaunchEvidence, error) {
 	claim, probe, failure, probed, observationErr := app.caller.observeCallerWithError(ctx, allowContinuation)
 	if failure != nil {
-		unobserved := allowContinuation && !probed && errors.Is(observationErr, tmux.ErrCallerUnobserved)
-		if unobserved {
-			if err := digestTmuxSnapshotRefusal(ctx, true, nil); err != nil {
-				return nil, err
-			}
-			return nil, hookDigestRefusal("launch:caller")
-		}
 		if allowContinuation {
-			return nil, digestTmuxSnapshotRefusal(ctx, probed, observationErr)
+			return nil, digestTmuxCallerRefusal(ctx, probed, observationErr)
 		}
 		if probed && ctx.Err() == context.DeadlineExceeded {
 			return nil, hookDigestRefusal("launch:deadline")

@@ -17,6 +17,7 @@ import (
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/digest"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/drivers/agy"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/drivers/claude"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/tmux"
@@ -263,18 +264,29 @@ func TestAgyDigestCallerSnapshotRefusals(t *testing.T) {
 }
 
 func TestAgyDigestUnobservedCallerRefusals(t *testing.T) {
+	testDigestUnobservedCallerRefusals(t, core.DriverAgy)
+}
+
+func TestClaudeDigestUnobservedCallerRefusals(t *testing.T) {
+	testDigestUnobservedCallerRefusals(t, core.DriverClaude)
+}
+
+func testDigestUnobservedCallerRefusals(t *testing.T, driver core.DriverName) {
+	t.Helper()
 	const socket = "/tmp/private-test"
 	const serverPID = 42
 	for _, tc := range []struct {
 		name                                         string
 		discoverErr                                  error
 		expired, captureOnly, malformed, noDiscovery bool
+		rechecking                                   bool
 		wantDiscoveries                              int
 		refusal                                      hookDigestRefusal
 	}{
 		{name: "explicitly unobserved on selected server", discoverErr: tmux.ErrCallerUnobserved, wantDiscoveries: 1, refusal: "launch:caller"},
 		{name: "explicitly unobserved after deadline", discoverErr: tmux.ErrCallerUnobserved, expired: true, wantDiscoveries: 1, refusal: "launch:deadline"},
-		{name: "capture-only unobserved caller stays quiet", discoverErr: tmux.ErrCallerUnobserved, captureOnly: true, wantDiscoveries: 1},
+		{name: "unobserved caller stays quiet outside Digest", discoverErr: tmux.ErrCallerUnobserved, captureOnly: true, wantDiscoveries: 1},
+		{name: "unobserved during claimed recheck", discoverErr: tmux.ErrCallerUnobserved, rechecking: true, wantDiscoveries: 1, refusal: "launch:caller"},
 		{name: "unclassified discovery error stays quiet", discoverErr: errors.New("private discovery failed"), wantDiscoveries: 1},
 		{name: "empty evidence without a proved absence stays quiet", wantDiscoveries: 1},
 		{name: "malformed claim stays quiet", malformed: true},
@@ -318,7 +330,36 @@ func TestAgyDigestUnobservedCallerRefusals(t *testing.T) {
 				return ports.Bounded{}, nil
 			})
 			app := application{caller: selector}
-			got, err := app.observeAgyDigestLaunch(ctx, store, "exact-session", nil, nil, !tc.captureOnly, failRunner)
+			var err error
+			verified := false
+			recheck := func(ctx context.Context) bool {
+				if driver == core.DriverClaude {
+					var main core.ProcessIncarnation
+					_, main, err = app.proveClaudeStop(ctx, home.Root{}, store, claude.Stop{Session: "exact-session"}, nil, failRunner, !tc.captureOnly)
+					verified = main.PID != 0
+				} else {
+					var evidence *agyDigestLaunchEvidence
+					evidence, err = app.observeAgyDigestLaunch(ctx, store, "exact-session", nil, nil, !tc.captureOnly, failRunner)
+					verified = evidence != nil
+				}
+				return verified && err == nil
+			}
+			if tc.rechecking && driver == core.DriverClaude {
+				batch := core.DigestChecklist{ID: "batch", IdentityID: "identity", AttemptToken: "attempt", State: core.DigestStateClaimed}
+				claims := &claudeDigestFixture{}
+				_, publishErr := publishStopDigest(ctx, claims, digest.ClaimedChecklist{Batch: batch, Text: "held"},
+					recheck, nil, func(context.Context, []byte) (int, error) {
+						t.Fatal("unobserved caller wrote the handoff")
+						return 0, nil
+					}, func() uint64 { return 10 })
+				want := core.DigestSettlement{IdentityID: batch.IdentityID, ChecklistID: batch.ID, AttemptToken: batch.AttemptToken,
+					Outcome: core.DigestStateDefinitelyUnsent, NowMs: 10}
+				if publishErr != nil || !slices.Equal(claims.settled, []core.DigestSettlement{want}) {
+					t.Fatalf("parent settlement = %+v, error = %v", claims.settled, publishErr)
+				}
+			} else {
+				recheck(ctx)
+			}
 			var wantErr error
 			if tc.refusal != "" {
 				wantErr = tc.refusal
@@ -327,9 +368,9 @@ func TestAgyDigestUnobservedCallerRefusals(t *testing.T) {
 					t.Fatalf("worker refusal=%q, want %q", &stderr, tc.refusal)
 				}
 			}
-			if got != nil || !errors.Is(err, wantErr) || discoveries != tc.wantDiscoveries || store.reads != 0 || store.writes != 0 {
-				t.Fatalf("launch=%+v error=%v discoveries=%d reads=%d writes=%d",
-					got, err, discoveries, store.reads, store.writes)
+			if verified || !errors.Is(err, wantErr) || discoveries != tc.wantDiscoveries || store.reads != 0 || store.writes != 0 {
+				t.Fatalf("verified=%t error=%v discoveries=%d reads=%d writes=%d",
+					verified, err, discoveries, store.reads, store.writes)
 			}
 		})
 	}

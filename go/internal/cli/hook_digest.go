@@ -230,7 +230,7 @@ func (app application) proveClaudeStop(ctx context.Context, root home.Root, stor
 		var observationErr error
 		claim, probe, failure, probed, observationErr = app.caller.observeCallerWithError(ctx, forDigest)
 		if forDigest && failure != nil {
-			return claude.StartupCapture{}, core.ProcessIncarnation{}, digestTmuxSnapshotRefusal(ctx, probed, observationErr)
+			return claude.StartupCapture{}, core.ProcessIncarnation{}, digestTmuxCallerRefusal(ctx, probed, observationErr)
 		}
 	}
 	if failure != nil {

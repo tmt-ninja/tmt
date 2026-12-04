@@ -119,13 +119,17 @@ func reportDigestWorkerFailure(stderr io.Writer, err error) int {
 	return 1
 }
 
-func digestTmuxSnapshotRefusal(ctx context.Context, probed bool, err error) error {
-	if !probed {
+func digestTmuxCallerRefusal(ctx context.Context, probed bool, err error) error {
+	unobserved := !probed && errors.Is(err, tmux.ErrCallerUnobserved)
+	if !probed && !unobserved {
 		return nil
 	}
 	deadline, bounded := ctx.Deadline()
 	if ctx.Err() == context.DeadlineExceeded || bounded && !time.Now().Before(deadline) {
 		return hookDigestRefusal("launch:deadline")
+	}
+	if unobserved {
+		return hookDigestRefusal("launch:caller")
 	}
 	if errors.Is(err, errPinnedCallerPanePID) {
 		return hookDigestRefusal("launch:caller:pane")

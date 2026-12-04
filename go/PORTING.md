@@ -3999,8 +3999,12 @@ remove or keep (lead final gap review).
   Agy's tmux snapshot refusal order and deadline-bounded retries
   (`provider_hook_command.rs:1115-1128,1303-1351`). Fake checks pin
   one caller resolution, recovery and expiry, and no storage or process
-  observation on refusal. Built-in PTY and ordinary Stop are unchanged.
-  Handoff:
+  observation on refusal. Proved caller absence on the selected tmux
+  server now reports `launch:caller` for Agy and Claude, with deadline
+  precedence (`provider_hook_command.rs:1102-1110,1364-1371`). The
+  shared fixture pins no pane, storage or process proof and a
+  definitely-unsent Claude recheck. Built-in PTY and ordinary Stop are
+  unchanged. Handoff:
   go-1/next-wip, remaining caller, process and continuation diagnostics
   still open. Focused checks only.
 - [x] `CLI-49h`. Antigravity legacy `__focus-hook` restart notice.
