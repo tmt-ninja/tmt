@@ -266,4 +266,6 @@ esac
 		results[tc.flavor] = strings.Join(lines, "\n")
 		t.Logf("%s\n%s", tc.flavor, results[tc.flavor])
 	}
+	// PROBE: fail on purpose so a non-verbose CI run prints both arms.
+	t.Fatalf("PROBE results\n== go ==\n%s\n== native ==\n%s", results["go"], results["native"])
 }
