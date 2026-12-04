@@ -4813,10 +4813,26 @@ fn composition_recipes_build_their_pages_as_written() {
     assert_eq!(
         types(&blocks),
         [
-            "callout", "heading", "heading", "mockup", "heading", "todo", "todo"
+            "callout",
+            "heading",
+            "quote",
+            "heading",
+            "mockup",
+            "card",
+            "paragraph",
+            "heading",
+            "todo",
+            "todo"
         ]
     );
     assert_eq!(blocks[0]["props"]["tone"], "review");
+    assert_eq!(
+        blocks[2]["text"]["s"],
+        "Keep every setting on one sheet at phone width."
+    );
+    assert_eq!(blocks[5]["props"]["collapsible"], true);
+    assert_eq!(blocks[5]["props"]["collapsed"], true);
+    assert_eq!(blocks[6]["parent"], blocks[5]["id"]);
 }
 #[test]
 fn html_creation_requires_a_reason_before_template_or_source_reads() {
