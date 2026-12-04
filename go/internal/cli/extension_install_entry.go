@@ -125,22 +125,7 @@ func (app application) runExtensionInstall(ctx context.Context, inv invocation, 
 		result, err = install.InstallPublishedExtension(ctx, name, prefix, inv.options["to"], channel, Version, app.publishedExtensionAcquirer(), app.remoteUpgradeHooks())
 	}
 	if err != nil {
-		var required *install.LocalExtensionCLIRequired
-		if errors.As(err, &required) {
-			failure := bindingFailure(code, err.Error(), 1)
-			failure.Suggestion = flavor.Binary + " upgrade"
-			return publish(stdout, stderr, failure, inv.json)
-		}
-		status := 1
-		if errors.Is(err, context.Canceled) {
-			status = 130
-		}
-		var occupied *install.LocalExtensionSlotConflict
-		if result.Executable == "" && errors.As(err, &occupied) {
-			code = "EXTENSION_INSTALLATION_INVALID"
-		}
-		failure := bindingFailure(code, err.Error()+" Inspect with: "+flavor.Binary+" extension ls", status)
-		return publish(stdout, stderr, retainRemoteRestartHint(failure, result.RestartHint), inv.json)
+		return publish(stdout, stderr, extensionInstallFailure(code, result, err), inv.json)
 	}
 	report := localExtensionInstallReport{product: name, executable: result.Executable, version: result.Version,
 		skills: result.Skills, changed: result.Changed, repair: repair, retained: retained, restartHint: result.RestartHint}
@@ -153,6 +138,25 @@ func (app application) runExtensionInstall(ctx context.Context, inv invocation, 
 		report.hint = "Publish its agent skills with: " + flavor.Binary + " extension install " + name + " --skills --yes"
 	}
 	return publish(stdout, stderr, report, inv.json)
+}
+
+func extensionInstallFailure(code string, result install.LocalExtensionInstallation, err error) *output.Failure {
+	var required *install.LocalExtensionCLIRequired
+	if errors.As(err, &required) {
+		failure := bindingFailure(code, err.Error(), 1)
+		failure.Suggestion = flavor.Binary + " upgrade"
+		return failure
+	}
+	status := 1
+	if errors.Is(err, context.Canceled) {
+		status = 130
+	}
+	var occupied *install.LocalExtensionSlotConflict
+	if result.Executable == "" && errors.As(err, &occupied) {
+		code = "EXTENSION_INSTALLATION_INVALID"
+	}
+	failure := bindingFailure(code, err.Error()+" Inspect with: "+flavor.Binary+" extension ls", status)
+	return retainRemoteRestartHint(failure, result.RestartHint)
 }
 
 type extensionSkillPublication struct {
@@ -185,11 +189,22 @@ func refreshExtensionSkills(prefix, product string, installed install.LocalExten
 
 func settleExtensionSkills(prefix, product string, root home.Root, userHome string,
 	installed install.LocalExtensionInstallation, refreshOwned bool) *extensionSkillPublication {
+	result, err := publishExtensionSkills(prefix, product, root, userHome, installed, refreshOwned)
+	if err != nil {
+		result.warning = bindingFailure("EXTENSION_INSTALLATION_INVALID", err.Error(), 1)
+	}
+	return result
+}
+
+// publishExtensionSkills distinguishes losing the selected receipt from a
+// skill publication warning on a verified release.
+func publishExtensionSkills(prefix, product string, root home.Root, userHome string,
+	installed install.LocalExtensionInstallation, refreshOwned bool) (*extensionSkillPublication, error) {
 	result := newExtensionSkillPublication(installed.Skills)
 	owners, err := skills.ReadOwners(root.Dir)
 	if err != nil {
 		result.warning = bindingFailure("EXTENSION_SKILLS_FAILED", err.Error(), 1)
-		return result
+		return result, nil
 	}
 	if refreshOwned {
 		result.skipped = true
@@ -200,10 +215,10 @@ func settleExtensionSkills(prefix, product string, root home.Root, userHome stri
 			}
 		}
 		if result.skipped {
-			return result
+			return result, nil
 		}
 	}
-	if err := installed.WithPublishedActiveSkills(prefix, product, root, userHome,
+	err = installed.WithPublishedActiveSkills(prefix, product, root, userHome,
 		func(bundle []install.OwnedSkill, published []install.OwnedPublication, err error) {
 			result.available = result.available[:0]
 			for _, skill := range bundle {
@@ -231,10 +246,8 @@ func settleExtensionSkills(prefix, product string, root home.Root, userHome stri
 					result.warning = bindingFailure("EXTENSION_SKILLS_FAILED", err.Error(), 1)
 				}
 			}
-		}); err != nil {
-		result.warning = bindingFailure("EXTENSION_INSTALLATION_INVALID", err.Error(), 1)
-	}
-	return result
+		})
+	return result, err
 }
 
 func (r *extensionSkillPublication) document() map[string]any {

@@ -3432,8 +3432,16 @@ remove or keep (lead final gap review).
   usage, allowance and current hook adoption order. Core publication
   keeps Go's existing regular-file refusal and rechecks the resolved
   target. Owned links use atomic absent-leaf creation. The agent writer
-  and its private fixtures do not acquire extensions. Extension writers,
-  command wiring and consent remain open.
+  and its private fixtures do not acquire extensions. The dormant
+  extension writer re-observes after consent, preserves installed
+  releases and repairs their skills under the selected receipt lock.
+  Missing releases use the ordinary Alpha installer with no exact
+  version. Command wiring and consent remain open.
+- [ ] `CLI-48e late occupancy`. Native guided setup passes
+  `selected=None` in `extension_install_command/setup.rs::apply_at`.
+  An installation appearing before the ordinary installer's own
+  observation may be upgraded. The Go guided writer uses ordinary
+  installation as well. Keep this native behavior for final gap review.
 - [ ] `CLI-48f`. Managed Pi and Herdr refresh. Port skill_refresh_command's
   existing-owned-only Pi bridge and Herdr managed back-key refreshes into
   the worker report. Use the existing explicit installation owners and fake
