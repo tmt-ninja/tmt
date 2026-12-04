@@ -373,12 +373,22 @@ func (w *restoreWorld) nameCaptured(opts restoreRun, value any, label string) {
 		}
 	}
 	var settled map[string]any
+	// PROBE (not for merge): emulate a skipped first capture where no store existed.
+	store := filepath.Dir(w.snapshotPath())
+	_, probeErr := os.Stat(store)
+	probe := errors.Is(probeErr, fs.ErrNotExist)
 	for attempt := 1; ; attempt++ {
 		started := time.Now()
 		if attempt > 1 {
 			value = nil
 		}
 		w.requireOK(w.runJSON(opts, value, "name", label, "-s"), "name "+label)
+		if probe && attempt == 1 {
+			if err := os.RemoveAll(store); err != nil {
+				w.t.Fatal(err)
+			}
+			w.t.Logf("PROBE: removed first capture for %q", label)
+		}
 		if attempt == 1 {
 			settled = state()
 		} else {
