@@ -142,6 +142,13 @@ func (app application) jobAPIExecution(root home.Root) api.JobExecution {
 func (app application) executeOrchJob(ctx context.Context, root home.Root, store *storage.Storage, input orchestration.JobRunRequest, originator core.Originator, settings resolvedConfig) (orchestration.JobRunView, *core.RequestFailure) {
 	service := storage.NewRequestService(store, wallClock{})
 	delay := time.Duration(min(settings["pasteEnterDelayMs"].value.(float64), 500) * float64(time.Millisecond))
+	// A job run wakes its owner as native dispatch::wake_direct does: the same
+	// one-shot wake as a direct request (the whole short request with its
+	// reply command, else the pointer to it), so it shares the API's owner.
+	wake := app.apiDispatchDelivery(root).Wake
 	return orchestration.RunJob(ctx, service, input, originator, settings["exchange.retentionDays"].value.(uint64),
-		app.jobAdvisoryWake(root, store, service, delay))
+		func(ctx context.Context, item core.DispatchItem, run core.OrchJobRunWake) core.WakeState {
+			return wake(ctx, store, service, item, core.DirectDispatchWake{SenderName: run.SenderName, Message: run.Message},
+				core.RequestDeliveryRequest, delay)
+		})
 }

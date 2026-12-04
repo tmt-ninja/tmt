@@ -8,21 +8,11 @@ import (
 	"unicode"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/delivery"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/orchestration"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 )
-
-func (app application) jobAdvisoryWake(root home.Root, store ports.Store, waker ports.AdvisoryWaker, delay time.Duration) orchestration.JobWaker {
-	app.store = store
-	return func(ctx context.Context, item core.DispatchItem, wake core.OrchJobRunWake) core.WakeState {
-		return withAdvisoryWakeClaim(ctx, waker, item, func(proof core.AdvisoryWakeProof) core.WakeState {
-			return app.deliverJobAdvisoryWake(ctx, root, waker, item, proof, wake, delay)
-		})
-	}
-}
 
 func withAdvisoryWakeClaim(ctx context.Context, waker ports.AdvisoryWaker, item core.DispatchItem,
 	deliver func(core.AdvisoryWakeProof) core.WakeState,
