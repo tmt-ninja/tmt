@@ -222,7 +222,7 @@ pub(in crate::board) fn render(frame: &mut Frame, app: &App, area: Rect, surface
     if let Some(picker) = app.kept_replies.picker.as_ref()
         && picker.member_id == id
     {
-        super::super::kept_replies::keep_picker::paint(frame, picker, body, look);
+        super::super::kept_replies::keep_picker::paint(frame, picker, body, look, app.glyphs);
     }
     if question && (session.outgoing.is_empty() || session.tail.is_some()) && footer_rows > 0 {
         strip::paint_left(

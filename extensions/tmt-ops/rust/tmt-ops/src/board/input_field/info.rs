@@ -98,22 +98,19 @@ impl Info<'_> {
     fn hints(&self, words: bool, gap: &str, look: Look) -> Line<'static> {
         let mut items: Vec<(String, String, Role)> = Vec::new();
         if let Some(key) = self.keep_reply_key.as_deref() {
-            let (label, role) = if self.keep_reply {
-                (" ⚑ keeping reply", Role::Waiting)
-            } else {
-                (" keep reply", Role::Muted)
+            let mark = Mark::KeepReply.glyph(self.glyphs);
+            let label = match (words, self.keep_reply) {
+                (true, true) => format!(" {mark} keep reply"),
+                (true, false) => " keep reply".into(),
+                (false, true) => format!(" {mark}"),
+                (false, false) => String::new(),
             };
-            items.push((
-                key.to_owned(),
-                if words {
-                    label.to_owned()
-                } else if self.keep_reply {
-                    " ⚑".to_owned()
-                } else {
-                    String::new()
-                },
-                role,
-            ));
+            let role = if self.keep_reply {
+                Role::Waiting
+            } else {
+                Role::Muted
+            };
+            items.push((key.to_owned(), label, role));
         }
         if self.cut {
             items.push((
@@ -253,7 +250,7 @@ mod tests {
             shell: false,
             checklist: true,
             keep_reply: false,
-            keep_reply_key: Some("^T".into()),
+            keep_reply_key: Some("^K".into()),
             unread: Some(Count::default()),
             context: None,
         };
@@ -266,7 +263,7 @@ mod tests {
             .collect();
         assert!(
             row.trim_end()
-                .ends_with("^T keep reply    @ mention    ^L checklist"),
+                .ends_with("^K keep reply    @ mention    ^L checklist"),
             "{row:?}"
         );
         assert!(!row.contains("open request"), "{row:?}");
@@ -278,15 +275,15 @@ mod tests {
             let byte = text.find(needle).unwrap();
             text[..byte].chars().count()
         };
-        let t_col = cell_at(&row, "^T");
+        let t_col = cell_at(&row, "^K");
         assert_eq!(
             buffer.content[100 + t_col].fg,
             look.role(Role::Accent).fg.unwrap()
         );
         assert_eq!(buffer.content[100 + t_col].bg, ratatui::style::Color::Reset);
 
-        // Active keep_reply renders `^T` (Accent) + ` ⚑ keeping reply` (Waiting).
-        let active = Info {
+        // Active keep_reply renders `^K` (Accent) + ` ⚑ keep reply` (Waiting).
+        let mut active = Info {
             keep_reply: true,
             ..focused
         };
@@ -299,14 +296,32 @@ mod tests {
         assert!(
             active_row
                 .trim_end()
-                .ends_with("^T ⚑ keeping reply    @ mention    ^L checklist"),
+                .ends_with("^K ⚑ keep reply    @ mention    ^L checklist"),
             "{active_row:?}"
         );
-        let flag_col = cell_at(&active_row, "⚑ keeping reply");
+        let flag_col = cell_at(&active_row, "⚑ keep reply");
         assert_eq!(
             active_buf.content[100 + flag_col].fg,
             look.role(Role::Waiting).fg.unwrap()
         );
+        active.glyphs = Glyphs::Ascii;
+        let mut ascii_buf = Buffer::empty(area);
+        active.paint(&mut ascii_buf, area, look, false);
+        let ascii_row: String = ascii_buf.content[100..]
+            .iter()
+            .map(|cell| cell.symbol())
+            .collect();
+        assert!(
+            ascii_row
+                .trim_end()
+                .ends_with("^K & keep reply    @ mention    ^L checklist"),
+            "{ascii_row:?}"
+        );
+        assert_eq!(
+            ascii_buf.content[100 + flag_col].fg,
+            look.role(Role::Waiting).fg.unwrap()
+        );
+        active.glyphs = Glyphs::Unicode;
 
         // Unfocused dims the entire row.
         let unfocused = Info {
@@ -319,7 +334,7 @@ mod tests {
             .iter()
             .map(|cell| cell.symbol())
             .collect();
-        let dim_t = cell_at(&dim_row, "^T");
+        let dim_t = cell_at(&dim_row, "^K");
         assert_eq!(
             dim_buf.content[100 + dim_t].fg,
             look.role(Role::Dim).fg.unwrap()
@@ -348,11 +363,11 @@ mod tests {
         };
         let row80 = render_row(80);
         assert!(
-            row80.contains("^T keep reply    @ mention    ^L checklist"),
+            row80.contains("^K keep reply    @ mention    ^L checklist"),
             "{row80:?}"
         );
         let row60 = render_row(60);
-        assert!(row60.ends_with("^T  @  ^L"), "{row60:?}");
+        assert!(row60.ends_with("^K  @  ^L"), "{row60:?}");
 
         // Selection in Talk composer adds `^X cut`.
         let with_cut = Info {
@@ -366,7 +381,7 @@ mod tests {
         assert!(
             cut_row
                 .trim_end()
-                .ends_with("^T keep reply    ^X cut    @ mention    ^L checklist"),
+                .ends_with("^K keep reply    ^X cut    @ mention    ^L checklist"),
             "{cut_row:?}"
         );
     }

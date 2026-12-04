@@ -26,10 +26,12 @@ pub enum Mark {
     Review,
     /// `▪` a plain program in a pane, not an agent.
     Shell,
+    /// `⚑` keep the reply to this message.
+    KeepReply,
 }
 
 impl Mark {
-    pub const ALL: [Self; 10] = [
+    pub const ALL: [Self; 11] = [
         Self::Running,
         Self::Offline,
         Self::Idle,
@@ -40,6 +42,7 @@ impl Mark {
         Self::Decision,
         Self::Review,
         Self::Shell,
+        Self::KeepReply,
     ];
 
     pub fn symbol(self) -> &'static str {
@@ -54,6 +57,7 @@ impl Mark {
             Self::Decision => "◆",
             Self::Review => "◐",
             Self::Shell => "▪",
+            Self::KeepReply => "⚑",
         }
     }
 
@@ -71,6 +75,7 @@ impl Mark {
             Self::Decision => "#",
             Self::Review => "%",
             Self::Shell => "$",
+            Self::KeepReply => "&",
         }
     }
 
@@ -95,12 +100,13 @@ impl Mark {
             Self::Decision => "waits on your decision",
             Self::Review => "in review, waiting on someone else",
             Self::Shell => "a plain program, not an agent",
+            Self::KeepReply => "keep the reply to this message",
         }
     }
 
     pub fn token(self) -> Token {
         match self {
-            Self::Running | Self::Resumable | Self::Decision => Token::Accent,
+            Self::Running | Self::Resumable | Self::Decision | Self::KeepReply => Token::Accent,
             Self::Done => Token::Ok,
             Self::Offline | Self::Idle | Self::Review | Self::Shell => Token::Dim,
             Self::Failed => Token::Error,
@@ -118,13 +124,19 @@ mod tests {
     fn every_mark_has_its_own_symbol() {
         let symbols = Mark::ALL.map(Mark::symbol);
         assert_eq!(symbols.iter().collect::<BTreeSet<_>>().len(), symbols.len());
-        assert_eq!(symbols, ["●", "○", "◌", "↻", "✓", "✗", "!", "◆", "◐", "▪"]);
+        assert_eq!(
+            symbols,
+            ["●", "○", "◌", "↻", "✓", "✗", "!", "◆", "◐", "▪", "⚑"]
+        );
     }
 
     #[test]
     fn every_mark_has_its_own_single_ascii_character() {
         let ascii = Mark::ALL.map(Mark::ascii);
-        assert_eq!(ascii, ["*", "o", ".", "@", "+", "x", "!", "#", "%", "$"]);
+        assert_eq!(
+            ascii,
+            ["*", "o", ".", "@", "+", "x", "!", "#", "%", "$", "&"]
+        );
         assert_eq!(ascii.iter().collect::<BTreeSet<_>>().len(), ascii.len());
         for mark in Mark::ALL {
             let form = mark.ascii();

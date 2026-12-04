@@ -6,7 +6,7 @@ use ratatui::{
     layout::Rect,
     text::{Line, Span},
 };
-use tmt_cli_style::Role;
+use tmt_cli_style::{Glyphs, Role, mark::Mark};
 
 /// At most this many recent replies are offered.
 pub(in crate::board) const ROWS: usize = 8;
@@ -118,6 +118,7 @@ pub(in crate::board) fn paint(
     picker: &Picker,
     body: Rect,
     look: crate::look::Look,
+    glyphs: Glyphs,
 ) {
     use unicode_width::UnicodeWidthStr;
     let height = u16::try_from(picker.rows.len() + 4).unwrap_or(u16::MAX);
@@ -157,6 +158,7 @@ pub(in crate::board) fn paint(
         spans.push(Span::styled(" │", border));
         Line::from(spans)
     };
+    let kept_mark = format!("{} ", Mark::KeepReply.glyph(glyphs));
     for (index, row) in picker.rows.iter().enumerate() {
         let selected = index == picker.selected;
         let style = if row.kept {
@@ -167,7 +169,7 @@ pub(in crate::board) fn paint(
             look.role(Role::Text)
         };
         let mark = match (row.kept, selected) {
-            (true, _) => "⚑ ",
+            (true, _) => kept_mark.as_str(),
             (false, true) => "› ",
             (false, false) => "  ",
         };
