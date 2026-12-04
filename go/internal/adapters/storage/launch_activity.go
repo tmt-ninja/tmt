@@ -128,7 +128,7 @@ func (r bindingRows) adoptLateLaunchSession(observation ports.LaunchActivityObse
 		return false, err
 	}
 	document, previous, valid := loadActivityDocument(old, version)
-	if !valid || previous != nil && previous.LastActivityMs > now {
+	if !valid {
 		return false, nil
 	}
 	encoded, next, err := launchStartDocument(document, previous, observation)
