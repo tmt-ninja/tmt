@@ -4,15 +4,20 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/exthooks"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pty"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
@@ -70,7 +75,7 @@ func (app application) whoamiContext(ctx context.Context, root home.Root, inv in
 	observation := core.PaneObservation{
 		ID: pane.Pane.PaneID, PID: pane.Process.PID, Incarnation: &pane.Process.StartIdentity, Marker: pane.Marker,
 	}
-	if !claim.matchesEndpoint(pane.Server, &observation) {
+	if !claim.matchesEndpoint(pane.Server, &observation) || app.contextTmuxSuppressed(ctx, root, pane.Process) {
 		return unavailableCallerContext()
 	}
 	// Native treats missing storage as unavailable even when an empty pane is
@@ -100,6 +105,66 @@ func (app application) whoamiContext(ctx context.Context, root home.Root, inv in
 		return unavailableCallerContext()
 	}
 	return report
+}
+
+// contextTmuxSuppressed follows ordinary nested host selection for context:
+// a nearer proved PTY owns the caller, while doubt leaves the tmux path.
+func (app application) contextTmuxSuppressed(ctx context.Context, root home.Root, tmuxPane core.ProcessIncarnation) bool {
+	id, _ := app.caller.lookup("TMT_PTY_PANE")
+	socket, _ := app.caller.lookup("TMT_PTY_SOCKET")
+	tmuxLocator, _ := app.caller.lookup("TMUX")
+	tmuxPaneLocator, _ := app.caller.lookup("TMUX_PANE")
+	if id == "" || socket == "" || tmuxLocator == "" && tmuxPaneLocator == "" {
+		return false
+	}
+	ctx, cancel := context.WithTimeout(ctx, time.Second)
+	defer cancel()
+	observer := runtime.Observer{Process: process.Runner{}}
+	pid := os.Getpid()
+	chain, err := observer.PinnedCallerAncestry(ctx, pid)
+	if err != nil {
+		return errors.Is(err, process.ErrChildCleanupUnconfirmed)
+	}
+	member, err := pty.ObserveMemberCaller(ctx, root, id, socket, pid)
+	if err != nil {
+		return errors.Is(err, process.ErrChildCleanupUnconfirmed)
+	}
+	if member == nil {
+		return false
+	}
+	prefix := contextPTYCallerPrefix(chain, *member, tmuxPane)
+	if len(prefix) == 0 {
+		return false
+	}
+	pids := make([]int, len(prefix))
+	for i, link := range prefix {
+		pids[i] = link.PID
+	}
+	fresh, err := observer.ObserveStarts(ctx, pids)
+	if err != nil {
+		return errors.Is(err, process.ErrChildCleanupUnconfirmed)
+	}
+	return ctx.Err() == nil && !slices.ContainsFunc(prefix, func(link runtime.Incarnation) bool {
+		return fresh[link.PID] != link
+	})
+}
+
+func contextPTYCallerPrefix(chain []runtime.Incarnation, member pty.MemberCallerEvidence, tmuxPane core.ProcessIncarnation) []runtime.Incarnation {
+	depth := member.Depth
+	if member.Relaunching || depth < 0 || depth >= len(chain)-1 {
+		return nil
+	}
+	matches := func(link runtime.Incarnation, expected core.ProcessIncarnation) bool {
+		return uint64(link.PID) == expected.PID && link.Start == expected.StartIdentity
+	}
+	if !matches(chain[depth], member.Program) || !matches(chain[depth+1], member.Supervisor) {
+		return nil
+	}
+	prefix := chain[:depth+1]
+	if slices.ContainsFunc(prefix, func(link runtime.Incarnation) bool { return matches(link, tmuxPane) }) {
+		return nil
+	}
+	return prefix
 }
 
 // verifiedCallerContext is native context_command::verified_document for an

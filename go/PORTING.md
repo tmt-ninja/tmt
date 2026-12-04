@@ -1929,8 +1929,11 @@ remove or keep (lead final gap review).
   stale-locator and unmarked panes. `TestPTYCallerContextMatchesNative`
   verifies both output modes, no extension invocation, and unchanged pane
   evidence and database bytes (hosted native-pairs run 47323925627).
-  Handoff. Competing tmux and PTY locators, external caller proof, and
-  provider startup/prompt context remain open.
+  Competing locators use the verified caller ancestry before context reads:
+  a nearer PTY yields unavailable, and a stale PTY leaves the tmux context.
+  The guarded pair covers both with distinct pane identities, exact output,
+  and tagged extension inputs. External caller proof and provider
+  startup/prompt context remain open.
 - [ ] `CLI-14` Port direct-pane talk on non-tmux hosts. Verified bound tmux panes keep the Inbox route. Unbound tmux panes retain the request against the exact endpoint and require a fresh paste fence. Private Go tests map durable receipt, detach/result, and byte preservation from `durable-talk.e2e.test.ts`, `smoke.e2e.test.ts` and `response-integrity.e2e.test.ts`.
   - Slice 1 done: talk to an identity bound on the built-in terminal or an external host routes by the binding's host through the send-now channel, `pty.DeliverMember` and `host.PromptExternal`/`DeliverExternal` paths (native `delivery.rs::send_messages` with `Host::for_server`), with native MEMBER_PAUSED, MEMBER_ENDED, RECIPIENT_NOT_AGENT and DELIVERY_AWAITING_APPROVAL wording. `TestPTYServeReentryConfirmsCommittedRuntime/talk` (private built-in member), its `native-talk` case (native talk to a Go-supervised member, nativecompat) and `TestTalkDeliversToExternalHostMember` (fixture driver, paired with native) pin it. An unreachable built-in supervisor reports unverified delivery; native reports it as offline only when presence is gone.
   - Slice 2(a) done: a `pty_` target whose supervisor socket is missing is PANE_NOT_FOUND; a live bound member is addressed through its identity (native `target.rs::resolve` with `Host::for_target` and core `pane_presence`). The `direct-talk` and `native-direct-talk` PTY cases pin it. Go built-in binds take the server ID from the shared `host_servers` registry (native `host/pty.rs::resolve`), pinned by the registry check in every PTY reentry case.
@@ -2388,9 +2391,12 @@ remove or keep (lead final gap review).
   leaving the replacement unbound and a free pane binding the replacement.
   Go's exact vacancy fence refuses a concurrent reuse of the name where
   native `create_or_resolve` can resolve the intervening identity.
-- [ ] `CLI-29b2` follow-up: when a lost temporary name is reused without
-  `--save`, port native pre-reservation replacement creation and
-  `abandon_creation` cleanup for definite refusal.
+- [ ] `CLI-29b2` final gap review: after a lost temporary name without
+  `--save`, an occupied pane refuses with the same status in both runtimes.
+  Native commits and retires a second temporary UUID
+  (`binding/operations.rs:217-256,1022-1058`); Go never creates it before
+  reservation. The private probe confirmed the row difference for
+  add, name and marked (run 47337435231). Production change is deferred.
 - [x] `CLI-29b2` follow-up: `name` of an existing saved identity when
   native `name_auto_identity` falls through to
   `bind_identity_with_creation`. Verify the automatic source and check

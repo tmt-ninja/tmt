@@ -14,6 +14,8 @@ import (
 	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/exthooks"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pty"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/home"
@@ -43,6 +45,49 @@ func TestOnlyVerifiedUnboundContextSuggestsBinding(t *testing.T) {
 	}
 	if command := callerContextWork("id'quote", "inbox", 1).Inspect; command != flavor.Binary+" inbox --identity 'id'\\''quote' --json" {
 		t.Fatalf("inbox command = %q", command)
+	}
+}
+
+func TestContextPTYCallerPrefixSelectsOnlyExactNearerPane(t *testing.T) {
+	chain := []runtime.Incarnation{
+		{PID: 7, Start: "caller"}, {PID: 8, Start: "pty"}, {PID: 9, Start: "supervisor"}, {PID: 10, Start: "outer"},
+	}
+	member := pty.MemberCallerEvidence{Depth: 1,
+		Program:    core.ProcessIncarnation{PID: 8, StartIdentity: "pty"},
+		Supervisor: core.ProcessIncarnation{PID: 9, StartIdentity: "supervisor"},
+	}
+	for _, tc := range []struct {
+		name    string
+		tmux    core.ProcessIncarnation
+		wantPTY bool
+	}{
+		{"unrelated tmux", core.ProcessIncarnation{PID: 11, StartIdentity: "unrelated"}, true},
+		{"farther tmux", core.ProcessIncarnation{PID: 10, StartIdentity: "outer"}, true},
+		{"nearer tmux", core.ProcessIncarnation{PID: 7, StartIdentity: "caller"}, false},
+		{"same pane process", core.ProcessIncarnation{PID: 8, StartIdentity: "pty"}, false},
+		{"tmux PID with different start", core.ProcessIncarnation{PID: 7, StartIdentity: "other"}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := contextPTYCallerPrefix(chain, member, tc.tmux)
+			if tc.wantPTY && !slices.Equal(got, chain[:2]) || !tc.wantPTY && got != nil {
+				t.Fatalf("preferred PTY prefix = %v, want PTY=%t", got, tc.wantPTY)
+			}
+		})
+	}
+	unrelated := core.ProcessIncarnation{PID: 11, StartIdentity: "unrelated"}
+	changed := slices.Clone(chain)
+	changed[1].Start = "other program"
+	if got := contextPTYCallerPrefix(changed, member, unrelated); got != nil {
+		t.Errorf("changed program admitted: %v", got)
+	}
+	changed = slices.Clone(chain)
+	changed[2].Start = "other supervisor"
+	if got := contextPTYCallerPrefix(changed, member, unrelated); got != nil {
+		t.Errorf("changed supervisor admitted: %v", got)
+	}
+	member.Relaunching = true
+	if got := contextPTYCallerPrefix(chain, member, unrelated); got != nil {
+		t.Errorf("relaunching member admitted: %v", got)
 	}
 }
 
