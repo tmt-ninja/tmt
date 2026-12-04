@@ -176,7 +176,11 @@ func TestClaudeDigestNamesOnlyProvedCallerAndBindingRefusals(t *testing.T) {
 				t.Fatalf("unexpected process probe: %v", spec.Args)
 				return ports.Bounded{}, nil
 			})
-			_, main, err := app.proveClaudeStop(ctx, home.Root{}, store, claude.Stop{Session: "session"}, tc.scope, runner, !tc.ordinary)
+			mode := claudeDigestWorker
+			if tc.ordinary {
+				mode = claudeOrdinaryStop
+			}
+			_, main, err := app.proveClaudeStop(ctx, home.Root{}, store, claude.Stop{Session: "session"}, tc.scope, runner, mode)
 			if resolutions != 1 || (discoveries == 1) != tc.pinned {
 				t.Fatalf("caller resolved %d times, discoveries = %d", resolutions, discoveries)
 			}
@@ -192,6 +196,35 @@ func TestClaudeDigestNamesOnlyProvedCallerAndBindingRefusals(t *testing.T) {
 			}
 		})
 	}
+}
+
+type claudeRememberedFixture struct {
+	ports.Store
+	callerTestTx
+	callerBindingRepo
+	t                      *testing.T
+	inRead                 bool
+	reads, rememberedReads int
+	remembered             *core.ResumeSnapshot
+	rememberedErr          error
+}
+
+func (f *claudeRememberedFixture) Read(_ context.Context, fn func(ports.StoreTx) error) error {
+	f.reads++
+	f.inRead = true
+	defer func() { f.inRead = false }()
+	return fn(f)
+}
+
+func (f *claudeRememberedFixture) Bindings() ports.BindingRepo { return f }
+
+func (f *claudeRememberedFixture) ReadResume(id core.IdentityID) (*core.ResumeSnapshot, error) {
+	f.t.Helper()
+	if !f.inRead || id != f.row.IdentityID {
+		f.t.Fatalf("remembered lookup outside exact binding snapshot: %q", id)
+	}
+	f.rememberedReads++
+	return f.remembered, f.rememberedErr
 }
 
 func TestClaudeDigestCallerProcessRefusals(t *testing.T) {
@@ -222,6 +255,11 @@ func TestClaudeDigestCallerProcessRefusals(t *testing.T) {
 		reusedPID, differentPID       bool
 		storedSession                 string
 		noStoredSession, noRuntime    bool
+		parent, noSelection           bool
+		noSnapshot, mismatchedBinding bool
+		rememberedDriver              core.DriverName
+		rememberedSession             string
+		rememberedErr                 error
 		want                          hookDigestRefusal
 	}{
 		{name: "caller lookup fails", callerErr: failure, probes: 1, want: "launch:caller:process"},
@@ -254,6 +292,20 @@ func TestClaudeDigestCallerProcessRefusals(t *testing.T) {
 		{name: "matching plus-prefixed locator", state: "S", reported: "+90000002", probes: 3, wantProof: true},
 		{name: "no reported PID accepts exact caller", state: "S", noReportedPID: true, probes: 3, wantProof: true},
 		{name: "launcher observation failure stays raw", state: "S", launcherErr: failure, probes: 3},
+		{name: "parent accepts matching current selection", parent: true, state: "S", probes: 3, wantProof: true},
+		{name: "parent recheck refuses missing selection", rechecking: true, noSelection: true, state: "S", probes: 2, want: "launch:remembered"},
+		{name: "parent recheck refuses selected different driver", rechecking: true, rememberedDriver: core.DriverCodex,
+			state: "S", probes: 2, want: "launch:remembered"},
+		{name: "parent refuses selected different session", parent: true, rememberedSession: "other-session",
+			state: "S", probes: 2, want: "launch:remembered"},
+		{name: "session refusal precedes remembered refusal", parent: true, noStoredSession: true, noSelection: true,
+			state: "S", probes: 2, want: "launch:session"},
+		{name: "unavailable caller precedes remembered refusal", parent: true, noSelection: true, callerErr: failure,
+			probes: 1, want: "launch:caller:process"},
+		{name: "parent missing snapshot stays quiet", parent: true, noSnapshot: true},
+		{name: "parent inconsistent snapshot stays quiet", parent: true, mismatchedBinding: true},
+		{name: "parent remembered snapshot busy", parent: true, rememberedErr: &storage.BusyError{}, want: "launch:caller:storage_busy"},
+		{name: "worker makes no extra query with a stale selection", noSelection: true, state: "S", probes: 3, wantProof: true},
 		{name: "ordinary Stop caller error stays raw", callerErr: failure, ordinary: true, probes: 1},
 		{name: "ordinary Stop ancestry exit stays quiet", ancestryExit: 1, ordinary: true, probes: 1},
 	} {
@@ -285,10 +337,35 @@ func TestClaudeDigestCallerProcessRefusals(t *testing.T) {
 			if tc.noRuntime {
 				current.Session.Runtime = nil
 			}
-			store := callerTestStore{tx: callerTestTx{
-				identityTxFake: identityTxFake{records: identities.records},
-				bindings:       callerBindingRepo{row: current},
-			}}
+			prior := current
+			if tc.mismatchedBinding {
+				prior.ID = "different-binding"
+			}
+			remembered := &core.ResumeSnapshot{Identity: *identity, PriorBinding: &prior,
+				Selected: &core.ResumeSession{Driver: core.DriverClaude, ProviderSession: session}}
+			if tc.rememberedDriver != "" {
+				remembered.Selected.Driver = tc.rememberedDriver
+			}
+			if tc.rememberedSession != "" {
+				remembered.Selected.ProviderSession = tc.rememberedSession
+			}
+			if tc.noSelection {
+				remembered.Selected = nil
+			}
+			if tc.noSnapshot {
+				remembered = nil
+			}
+			store := &claudeRememberedFixture{
+				callerTestTx:      callerTestTx{identityTxFake: identityTxFake{records: identities.records}},
+				callerBindingRepo: callerBindingRepo{row: current},
+				t:                 t, remembered: remembered, rememberedErr: tc.rememberedErr,
+			}
+			mode, wantRememberedReads := claudeDigestWorker, 0
+			if tc.ordinary {
+				mode = claudeOrdinaryStop
+			} else if tc.rechecking || tc.parent {
+				mode, wantRememberedReads = claudeDigestParent, 1
+			}
 			observedPID := mainPID
 			if tc.differentPID {
 				observedPID = 90000004
@@ -300,7 +377,7 @@ func TestClaudeDigestCallerProcessRefusals(t *testing.T) {
 			probes := 0
 			runner := digestWorkerRun(func(_ context.Context, spec ports.ProcessSpec) (ports.Bounded, error) {
 				probes++
-				if probes > tc.probes {
+				if probes > tc.probes || store.inRead {
 					t.Fatalf("unexpected process probe: %v", spec.Args)
 				}
 				switch {
@@ -325,7 +402,7 @@ func TestClaudeDigestCallerProcessRefusals(t *testing.T) {
 			var err error
 			recheck := func(ctx context.Context) bool {
 				var observed core.ProcessIncarnation
-				_, observed, err = app.proveClaudeStop(ctx, home.Root{}, store, claude.Stop{Session: session}, nil, runner, !tc.ordinary)
+				_, observed, err = app.proveClaudeStop(ctx, home.Root{}, store, claude.Stop{Session: session}, nil, runner, mode)
 				return observed.PID != 0
 			}
 			if tc.rechecking {
@@ -364,6 +441,9 @@ func TestClaudeDigestCallerProcessRefusals(t *testing.T) {
 				}
 			} else if (err != nil) != (tc.want != "") {
 				t.Fatalf("error = %v, want %q", err, tc.want)
+			}
+			if store.reads != 1 || store.rememberedReads != wantRememberedReads {
+				t.Fatalf("snapshot reads = %d, remembered reads = %d, want 1 and %d", store.reads, store.rememberedReads, wantRememberedReads)
 			}
 			if probes != tc.probes || stderr.String() != string(tc.want) {
 				t.Fatalf("probes = %d, error = %v, stderr = %q, want %q", probes, err, stderr.String(), tc.want)
@@ -430,8 +510,12 @@ func TestClaudeDigestRejectsMalformedHostPIDBeforeCallerProof(t *testing.T) {
 				t.Fatalf("unexpected process proof: %v", spec.Args)
 				return ports.Bounded{}, nil
 			})
+			mode := claudeDigestWorker
+			if tc.ordinary {
+				mode = claudeOrdinaryStop
+			}
 			_, main, err := app.proveClaudeStop(t.Context(), home.Root{}, refusingHookStore{t: t},
-				claude.Stop{Session: "session"}, nil, runner, !tc.ordinary)
+				claude.Stop{Session: "session"}, nil, runner, mode)
 			var stderr bytes.Buffer
 			if err != nil {
 				if status := reportDigestWorkerFailure(&stderr, err); status != 1 {
@@ -500,10 +584,16 @@ func TestClaudeDigestCallerStorageRefusals(t *testing.T) {
 				t.Fatalf("process probe after failed storage read: %v", spec.Args)
 				return ports.Bounded{}, nil
 			})
+			mode := claudeDigestWorker
+			if tc.ordinary {
+				mode = claudeOrdinaryStop
+			} else if tc.rechecking {
+				mode = claudeDigestParent
+			}
 			var proofErr error
 			recheck := func(ctx context.Context) bool {
 				var main core.ProcessIncarnation
-				_, main, proofErr = app.proveClaudeStop(ctx, home.Root{}, store, claude.Stop{Session: "session"}, nil, runner, !tc.ordinary)
+				_, main, proofErr = app.proveClaudeStop(ctx, home.Root{}, store, claude.Stop{Session: "session"}, nil, runner, mode)
 				return proofErr == nil && main.PID != 0
 			}
 			if tc.rechecking {

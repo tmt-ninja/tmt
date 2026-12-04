@@ -4024,7 +4024,12 @@ remove or keep (lead final gap review).
   definitely-unsent recheck. An absent or different stored provider
   session follows the same order after caller verification. Ordinary
   Stop and Prompt still refuse a session mismatch before probing.
-  Handoff:
+  Claude Digest parent verification reads the remembered selection in
+  the same caller snapshot and reports `launch:remembered` after session
+  proof and before the owner probe (`provider_hook_command.rs:1262-1283`).
+  Worker and ordinary Stop reads stay unchanged. The fixture pins exact
+  remembered selection, no retained-driver fallback and definitely-unsent
+  settlement after drift. Handoff:
   go-1/next-wip, remaining caller, process and continuation diagnostics
   still open. Focused checks only.
 - [x] `CLI-49h`. Antigravity legacy `__focus-hook` restart notice.

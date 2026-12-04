@@ -334,8 +334,14 @@ func testDigestUnobservedCallerRefusals(t *testing.T, driver core.DriverName) {
 			verified := false
 			recheck := func(ctx context.Context) bool {
 				if driver == core.DriverClaude {
+					mode := claudeDigestWorker
+					if tc.captureOnly {
+						mode = claudeOrdinaryStop
+					} else if tc.rechecking {
+						mode = claudeDigestParent
+					}
 					var main core.ProcessIncarnation
-					_, main, err = app.proveClaudeStop(ctx, home.Root{}, store, claude.Stop{Session: "exact-session"}, nil, failRunner, !tc.captureOnly)
+					_, main, err = app.proveClaudeStop(ctx, home.Root{}, store, claude.Stop{Session: "exact-session"}, nil, failRunner, mode)
 					verified = main.PID != 0
 				} else {
 					var evidence *agyDigestLaunchEvidence

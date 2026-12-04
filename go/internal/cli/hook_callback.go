@@ -268,7 +268,7 @@ func readHookCapture(ctx context.Context, store ports.Store, launch *hookCoordin
 func loadHookCapture(ctx context.Context, store ports.Store, launch *hookCoordinates, claim callerClaim,
 	probe core.EndpointProbe,
 ) (claude.StartupCapture, error) {
-	capture, _, err := selectHookCapture(ctx, store, launch, claim, probe)
+	capture, _, _, err := selectHookCapture(ctx, store, launch, claim, probe, false)
 	return capture, err
 }
 
@@ -281,13 +281,15 @@ const (
 
 // selectHookCapture keeps exact misses distinct from incomplete storage data.
 func selectHookCapture(ctx context.Context, store ports.Store, launch *hookCoordinates, claim callerClaim,
-	probe core.EndpointProbe,
-) (claude.StartupCapture, hookCaptureSelection, error) {
+	probe core.EndpointProbe, readRemembered bool,
+) (claude.StartupCapture, hookCaptureSelection, *core.ResumeSnapshot, error) {
 	key := core.EndpointKey{Host: probe.Server.Host, ServerID: probe.Server.ID, PaneID: claim.pane.PaneID}
 	var capture claude.StartupCapture
 	var selection hookCaptureSelection
+	var remembered *core.ResumeSnapshot
 	err := store.Read(ctx, func(tx ports.StoreTx) error {
-		binding, err := tx.Bindings().FindByEndpoint(key)
+		repo := tx.Bindings()
+		binding, err := repo.FindByEndpoint(key)
 		if err != nil {
 			return err
 		}
@@ -318,7 +320,11 @@ func selectHookCapture(ctx context.Context, store ports.Store, launch *hookCoord
 		}
 		capture = claude.StartupCapture{Identity: *identity, Binding: *binding, Probe: probe,
 			Owner: owner, StartupInput: startupInput, ObservedAtMs: uint64(time.Now().UnixMilli())}
+		if readRemembered {
+			remembered, err = repo.ReadResume(identity.ID)
+			return err
+		}
 		return nil
 	})
-	return capture, selection, err
+	return capture, selection, remembered, err
 }

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"os"
+	"reflect"
 	"strconv"
 	"strings"
 	"time"
@@ -115,7 +116,7 @@ func (app application) runDigestHook(ctx context.Context, root home.Root, inv in
 	}
 	defer closeStore()
 	if handoff == nil {
-		_, main, err := app.proveClaudeStop(ctx, root, store, stop, launch, process.Runner{}, true)
+		_, main, err := app.proveClaudeStop(ctx, root, store, stop, launch, process.Runner{}, claudeDigestParent)
 		learning = finishLegacyDigestNotice(ctx, root, out, core.DriverClaude, stop.Session, main.PID != 0, err, learning)
 		return 0
 	}
@@ -128,7 +129,7 @@ func (app application) runDigestHook(ctx context.Context, root home.Root, inv in
 	}
 	var proofRefusal hookDigestRefusal
 	recheck := func(ctx context.Context) bool {
-		_, main, err := app.proveClaudeStop(ctx, root, store, stop, &handoff.Launch, process.Runner{}, true)
+		_, main, err := app.proveClaudeStop(ctx, root, store, stop, &handoff.Launch, process.Runner{}, claudeDigestParent)
 		_ = errors.As(err, &proofRefusal)
 		return err == nil && main.PID != 0
 	}
@@ -164,7 +165,7 @@ func (app application) prepareClaudeDigestHandoff(ctx context.Context, root home
 		return nil
 	}
 	defer closeStore()
-	capture, main, err := app.proveClaudeStop(ctx, root, store, stop, launch, runner, true)
+	capture, main, err := app.proveClaudeStop(ctx, root, store, stop, launch, runner, claudeDigestWorker)
 	if err != nil || main.PID == 0 {
 		return err
 	}
@@ -207,7 +208,7 @@ func (app application) observeClaudeStop(ctx context.Context, root home.Root, st
 		return
 	}
 	defer closeStore()
-	capture, main, err := app.proveClaudeStop(ctx, root, store, stop, launch, process.Runner{}, false)
+	capture, main, err := app.proveClaudeStop(ctx, root, store, stop, launch, process.Runner{}, claudeOrdinaryStop)
 	if err != nil || main.PID == 0 {
 		return
 	}
@@ -224,9 +225,18 @@ func (app application) observeClaudeStop(ctx context.Context, root home.Root, st
 	_, _ = app.recordClaudeStop(ctx, root, store, capture, stop, main)
 }
 
+type claudeStopProofMode uint8
+
+const (
+	claudeOrdinaryStop claudeStopProofMode = iota
+	claudeDigestWorker
+	claudeDigestParent
+)
+
 func (app application) proveClaudeStop(ctx context.Context, root home.Root, store ports.Store, stop claude.Stop, scope *core.HookCaptureLaunch,
-	runner ports.Process, forDigest bool,
+	runner ports.Process, mode claudeStopProofMode,
 ) (claude.StartupCapture, core.ProcessIncarnation, error) {
+	forDigest := mode != claudeOrdinaryStop
 	var reportedPID uint32
 	if forDigest && app.caller.lookup != nil {
 		if raw, present := app.caller.lookup("CLAUDE_PID"); present {
@@ -259,7 +269,7 @@ func (app application) proveClaudeStop(ctx context.Context, root home.Root, stor
 		launch = &hookCoordinates{IdentityID: scope.IdentityID, BindingID: scope.BindingID, StartupInput: scope.StartupInput,
 			Owner: core.ProcessIncarnation{PID: scope.OwnerPID, StartIdentity: scope.OwnerStart}}
 	}
-	capture, selection, err := selectHookCapture(ctx, store, launch, claim, probe)
+	capture, selection, remembered, err := selectHookCapture(ctx, store, launch, claim, probe, mode == claudeDigestParent)
 	if err != nil {
 		if forDigest {
 			return claude.StartupCapture{}, core.ProcessIncarnation{}, digestCallerStorageRefusal(ctx, err)
@@ -280,7 +290,19 @@ func (app application) proveClaudeStop(ctx context.Context, root home.Root, stor
 		main, err := claude.ProveStop(ctx, stop, capture, observer)
 		return capture, main, err
 	}
-	main, err := claude.ProveDigestStop(ctx, stop, capture, observer, reportedPID)
+	rememberedMismatch := false
+	if mode == claudeDigestParent {
+		if remembered == nil || remembered.Identity.ID != capture.Identity.ID ||
+			!reflect.DeepEqual(remembered.PriorBinding, &capture.Binding) {
+			return claude.StartupCapture{}, core.ProcessIncarnation{}, nil
+		}
+		selected := remembered.Selected
+		rememberedMismatch = selected == nil || selected.Driver != core.DriverClaude || selected.ProviderSession != stop.Session
+	}
+	main, err := claude.ProveDigestStop(ctx, stop, capture, observer, reportedPID, rememberedMismatch)
+	if errors.Is(err, claude.ErrDigestRememberedMismatch) {
+		return capture, main, hookDigestRefusal("launch:remembered")
+	}
 	if errors.Is(err, claude.ErrDigestSessionMismatch) {
 		return capture, main, hookDigestRefusal("launch:session")
 	}

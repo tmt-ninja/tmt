@@ -76,26 +76,30 @@ func ProveStop(ctx context.Context, stop Stop, capture StartupCapture, observer 
 }
 
 // ProveDigestStop verifies an admitted Stop against the validated caller PID, if nonzero.
-func ProveDigestStop(ctx context.Context, stop Stop, capture StartupCapture, observer runtime.Observer, reportedPID uint32) (core.ProcessIncarnation, error) {
+func ProveDigestStop(ctx context.Context, stop Stop, capture StartupCapture, observer runtime.Observer,
+	reportedPID uint32, rememberedMismatch bool,
+) (core.ProcessIncarnation, error) {
 	if stop.Session == "" {
 		return core.ProcessIncarnation{}, nil
 	}
 	recorded := capture.Binding.Session
 	observer.ReportCallerProbeFailure = true
 	caller := digestCallerObserver{
-		readinessObserver: observer,
-		reportedPID:       reportedPID,
-		expectedRuntime:   recordedIncarnation(recorded.Runtime),
-		sessionMismatch:   recorded.ProviderSessionID == nil || *recorded.ProviderSessionID != stop.Session,
+		readinessObserver:  observer,
+		reportedPID:        reportedPID,
+		expectedRuntime:    recordedIncarnation(recorded.Runtime),
+		sessionMismatch:    recorded.ProviderSessionID == nil || *recorded.ProviderSessionID != stop.Session,
+		rememberedMismatch: rememberedMismatch,
 	}
 	return proveAdmittedRuntime(ctx, capture, caller, os.Getpid(), "", false)
 }
 
 type digestCallerObserver struct {
 	readinessObserver
-	reportedPID     uint32
-	expectedRuntime runtime.Incarnation
-	sessionMismatch bool
+	reportedPID        uint32
+	expectedRuntime    runtime.Incarnation
+	sessionMismatch    bool
+	rememberedMismatch bool
 }
 
 func (o digestCallerObserver) MainInPane(ctx context.Context, caller, pane int, provider string) (runtime.Incarnation, error) {
@@ -112,11 +116,17 @@ func (o digestCallerObserver) MainInPane(ctx context.Context, caller, pane int, 
 	if main != o.expectedRuntime || o.sessionMismatch {
 		return runtime.Incarnation{}, ErrDigestSessionMismatch
 	}
+	if o.rememberedMismatch {
+		return runtime.Incarnation{}, ErrDigestRememberedMismatch
+	}
 	return main, nil
 }
 
 // ErrDigestSessionMismatch reports a proved caller or provider session that differs from the recorded session key.
 var ErrDigestSessionMismatch = errors.New("Claude Digest caller or session differs from the recorded session key")
+
+// ErrDigestRememberedMismatch reports a different current remembered driver or session.
+var ErrDigestRememberedMismatch = errors.New("Claude Digest session differs from the remembered selection")
 
 // DigestCallerProbeError identifies an error observing the caller, before the launcher probe.
 type DigestCallerProbeError struct {
