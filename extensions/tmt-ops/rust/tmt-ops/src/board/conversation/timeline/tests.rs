@@ -228,7 +228,7 @@ fn hovering_an_own_reply_offers_keep_and_a_click_keeps_it_by_its_key() {
             std::time::Instant::now(),
         );
         assert!(draw(&app, 160).contains("⚑ keep"));
-        assert!(draw(&app, 160).contains("K keep"));
+        assert!(draw(&app, 160).contains(" · K keep · "));
         assert_eq!(
             app.mouse(
                 at(ratatui::crossterm::event::MouseEventKind::Down(
@@ -246,7 +246,7 @@ fn hovering_an_own_reply_offers_keep_and_a_click_keeps_it_by_its_key() {
         app.kept_replies.add_supported = Some(false);
         let frame = draw(&app, 160);
         assert!(app.kept_replies.keep_hits.borrow().is_empty());
-        assert!(!frame.contains("⚑ keep") && !frame.contains("K keep"));
+        assert!(!frame.contains("⚑ keep") && !frame.contains(" · K keep · "));
     })
 }
 
