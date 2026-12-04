@@ -76,26 +76,21 @@ func InstallHerdrKeys(ctx context.Context, approve func(path, block string) (boo
 		return report, nil
 	}
 	text := string(original)
-	start, end, valid := herdrManagedMarkers(text)
-	if !valid {
+	state, start, end := classifyHerdrKeys(text, block)
+	switch state {
+	case herdrKeysEdited:
 		return HerdrKeysReport{}, &HerdrKeysError{
 			Code:    "HERDR_KEYS_EDITED",
 			Message: fmt.Sprintf("The TMT block in %s was edited (its markers are incomplete or repeated); nothing changed.", path),
 		}
-	}
-	if start >= 0 && text[start:end] == block {
+	case herdrKeysCurrent:
 		report.Status = "current"
 		return report, nil
-	}
-	outside := text
-	if start >= 0 {
-		outside = text[:start] + text[end:]
-	}
-	if herdrKeyTaken(outside) {
+	case herdrKeysTaken:
 		return printed("your configuration already binds prefix+G")
 	}
 	var next string
-	if start < 0 {
+	if state == herdrKeysAbsent {
 		ok, err := approve(path, block)
 		if err != nil {
 			return HerdrKeysReport{}, err
@@ -133,6 +128,58 @@ func herdrConfigPath(lookup func(string) (string, bool)) string {
 	}
 	home, _ := lookup("HOME")
 	return filepath.Join(home, ".config", "herdr", "config.toml")
+}
+
+// managedHerdrConfig identifies an already-enrolled config without resolving a
+// launcher. As in native managed_config, incomplete or repeated markers leave
+// the file outside automatic refresh.
+func managedHerdrConfig(lookup func(string) (string, bool)) (string, error) {
+	path := herdrConfigPath(lookup)
+	if !filepath.IsAbs(path) {
+		return "", nil
+	}
+	body, err := readHerdrConfig(path)
+	if err != nil {
+		return "", err
+	}
+	if start, _, valid := herdrManagedMarkers(string(body)); valid && start >= 0 {
+		return path, nil
+	}
+	return "", nil
+}
+
+type herdrKeyState uint8
+
+const (
+	herdrKeysAbsent herdrKeyState = iota
+	herdrKeysCurrent
+	herdrKeysStale
+	herdrKeysEdited
+	herdrKeysTaken
+)
+
+// classifyHerdrKeys compares only the one managed range and the user's
+// prefix+G binding outside it. An exact block takes precedence over a duplicate
+// user binding, matching native state.
+func classifyHerdrKeys(text, block string) (herdrKeyState, int, int) {
+	start, end, valid := herdrManagedMarkers(text)
+	if !valid {
+		return herdrKeysEdited, -1, -1
+	}
+	outside := text
+	if start >= 0 {
+		if text[start:end] == block {
+			return herdrKeysCurrent, start, end
+		}
+		outside = text[:start] + text[end:]
+	}
+	if herdrKeyTaken(outside) {
+		return herdrKeysTaken, start, end
+	}
+	if start >= 0 {
+		return herdrKeysStale, start, end
+	}
+	return herdrKeysAbsent, start, end
 }
 
 func herdrBackKeyBlock(launcher string) (string, error) {
