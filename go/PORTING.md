@@ -4770,6 +4770,11 @@ both runtimes after receiving sync was added.
     seeded only through the API (digest.policy.set, dispatch.create,
     digest.checklist.dueNow): an invalid opportunity, a turn_boundary claim,
     the due mark, then turn_boundary again, its repeat, and idle.
+    Done, for go-1 (Digest), under tmt-go-lead's mandate: a Digest paste
+    now closes like native. Items render with output.RequestWithReply,
+    one SharedClosingGuidance follows the last replyable item after a
+    blank line, and the fitting budget counts that line. A single live
+    delivery keeps output.ClosingGuidance.
   - [ ] digest.checklist.flush. Storage-only rows are paired by
     `TestAPIChecklistFlushOfflineMatchesNativeBytes`: a null and an omitted
     whenBusy, an unknown identity, and false and true before and after the
