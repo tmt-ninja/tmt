@@ -447,7 +447,7 @@ test('hosted Colab, Digest and Design share the route content start, and a marke
       {
         name: 'digest',
         path: '/digest/',
-        heading: page.getByRole('heading', { level: 2, name: 'Digest', exact: true }),
+        heading: page.getByRole('heading', { level: 1, name: 'Digest', exact: true }),
       },
       {
         name: 'gui',
@@ -499,9 +499,15 @@ test('hosted Colab, Digest and Design share the route content start, and a marke
             // starts at the head top. A route that marks its head row puts it in the pill's row
             // on a wide screen and right below the pill on a phone; the others keep the bar's
             // height and their own 16px lead until they adopt (#7305).
-            const pillRow = ['remote', 'all-pages', 'work', 'to-dos', 'gui', 'user'].includes(
-              route.name,
-            );
+            const pillRow = [
+              'remote',
+              'all-pages',
+              'work',
+              'to-dos',
+              'digest',
+              'gui',
+              'user',
+            ].includes(route.name);
             const headTop = pillRow && width === 1440 ? pillTop : barHeight;
             const main = page.locator('.tmt-ui-shell-main');
             const content = await main.boundingBox();
@@ -661,7 +667,7 @@ test('hosted routes scroll behind the floating pill without clipping or blocking
       {
         name: 'digest',
         path: '/digest/',
-        ready: page.getByRole('heading', { level: 2, name: 'Digest', exact: true }),
+        ready: page.getByRole('heading', { level: 1, name: 'Digest', exact: true }),
       },
       { name: 'remote', path: '/remote/overview', ready: page.locator('#remote-overview-head h2') },
       {
