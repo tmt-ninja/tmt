@@ -1,6 +1,6 @@
 name: Release rehearsal
 
-# Rehearses the prepare pipeline (build, assemble, final verification on the four matching hosts)
+# Rehearses the prepare pipeline (build, assemble, final verification on the three matching hosts)
 # on main, so drift in release inputs shows up here and never for the first time in a release.
 # A main push rehearses the products its before..sha diff selects; the nightly and manual runs
 # rehearse every active product, which also covers a superseded or unrehearsed push. Pull requests

@@ -1,3 +1,4 @@
+import { CLI_SCHEMA_TARGETS } from '../../scripts/native-application-schema.mjs';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -91,8 +92,8 @@ function fixture() {
       ),
     })
   );
-  const reports = RC_TARGETS.map((target, i) => {
-    const archive = Buffer.from(ARCHIVES[i], 'base64');
+  const reports = RC_TARGETS.map((target) => {
+    const archive = Buffer.from(ARCHIVES[CLI_SCHEMA_TARGETS.indexOf(target)], 'base64');
     fs.writeFileSync(path.join(directory, `tmt-cli-${target}.tar.gz`), archive);
     fs.writeFileSync(path.join(directory, `${target}-notices.txt`), 'verified notices\n');
     fs.writeFileSync(
@@ -135,7 +136,7 @@ function fixture() {
 }
 
 describe('trusted main PR RC producer', () => {
-  it('stages four unchanged root payloads and the revision-2 Core literal catalog', async () => {
+  it('stages three unchanged root payloads and the revision-2 Core literal catalog', async () => {
     const f = fixture();
     try {
       const candidates = stagePRRCPayloads(f.input);
@@ -358,7 +359,7 @@ describe('trusted main PR RC producer', () => {
           payload,
         })
       ).rejects.toThrow('epoch changed');
-      expect(reads).toBe(4);
+      expect(reads).toBe(3);
       reads = 0;
       await expect(
         buildPRRCCatalog(input, {
@@ -425,6 +426,13 @@ function cleanupFixture() {
           size_in_bytes: 20,
           workflow_run: { id: run.id },
         })),
+        {
+          // A pre-transition payload remains eligible for exact-ID cleanup.
+          id: run.id * 10 + 4,
+          name: `tmt-pr-rc-payload-v2-pr1639-cli-x86_64-apple-darwin-${run.id}-a1`,
+          size_in_bytes: 20,
+          workflow_run: { id: run.id },
+        },
         {
           id: run.id * 10 + 9,
           name: 'ordinary-preparation',

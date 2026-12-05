@@ -9,13 +9,9 @@ arm64, Linux musl x64 and arm64.
   shell installers and upgrade children). `lipo -archs` must show exactly one
   architecture; an arm64 or universal executable cannot satisfy the Intel row, and
   cross-compilation alone is never runtime evidence.
-- `Native Intel verification` (`.github/workflows/native-intel.yml`) supplements Rosetta
-  every Monday and on manual dispatch on `macos-15-intel`: it builds and proves the locked
-  x64 CLI, then installs the latest published CLI alpha through the public installer and
-  runs `tmt upgrade --channel alpha --json`. It is advisory, not a branch-protection check;
-  the infra lead triages failed scheduled runs, and public acquisition errors (including
-  exhausted rate limits) keep the failed conclusion. Dispatch only this non-publishing
-  workflow for the proof, never the release pipeline.
+- `Native Intel verification` (`.github/workflows/native-intel.yml`) exercises the raw CLI on
+  `macos-15-intel` weekly and on manual dispatch. It is advisory and does not run native
+  installation, upgrade or extension installation.
 - CI builds four raw targets once (two macOS, two static musl) and reuses the musl
   executable for both Linux smokes. Preserve the `Packed install (<environment>)` check
   names and the `Native package matrix` aggregator. Each smoke runs outside the checkout

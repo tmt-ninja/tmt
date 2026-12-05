@@ -1,3 +1,4 @@
+import { RC_TARGETS } from '../../scripts/pr-rc-coordinator.mjs';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -163,7 +164,6 @@ describe('one-shot PR RC reader qualification', () => {
       candidates: [
         'aarch64-apple-darwin',
         'aarch64-unknown-linux-musl',
-        'x86_64-apple-darwin',
         'x86_64-unknown-linux-musl',
       ].map((target, index) => ({ target, payload_artifact: { id: FIXTURE.payloads[index] } })),
     };
@@ -175,7 +175,7 @@ describe('one-shot PR RC reader qualification', () => {
       head: FIXTURE.head,
       run: FIXTURE.run,
       catalog: FIXTURE.catalog,
-      payloads: FIXTURE.payloads,
+      payloads: FIXTURE.payloads.slice(0, 3),
       label: FIXTURE.label,
       event: FIXTURE.event,
     });
@@ -631,7 +631,7 @@ function schemaCase(candidateVersion: number, alphaVersion = 3) {
   };
   const catalog = {
     head_sha: FIXTURE.head,
-    candidates: CLI_SCHEMA_TARGETS.map((target) => ({
+    candidates: RC_TARGETS.map((target) => ({
       target,
       application_schema: schema(candidateVersion),
     })),
@@ -680,12 +680,7 @@ describe('selftest schema admission before baseline', () => {
         manifest_sha256: test.record.manifest.sha256,
         schema: 3,
       });
-      expect(result.candidates.map((item) => item.schema)).toEqual([
-        version,
-        version,
-        version,
-        version,
-      ]);
+      expect(result.candidates.map((item) => item.schema)).toEqual([version, version, version]);
       expect(test.reads).toEqual([
         { url: test.pointerUrl, limit: 16 * 1024 },
         { url: test.recordUrl, limit: test.pointer.record.size },
@@ -696,7 +691,7 @@ describe('selftest schema admission before baseline', () => {
   it('stops an ahead or mixed candidate with both schema numbers and the wait instruction', () => {
     for (const mixed of [false, true]) {
       const test = schemaCase(mixed ? 3 : 4);
-      test.catalog.candidates[3].application_schema.databases[0].version = 4;
+      test.catalog.candidates[2].application_schema.databases[0].version = 4;
       expect(() => schemaPreflight(test.catalog, test.get)).toThrow(
         'Candidate application schema 4 is ahead of latest published alpha schema 3 (v5.0.0-alpha.191); wait for a published alpha carrying schema 4 before running the selftest.'
       );

@@ -1,6 +1,6 @@
 name: Native release upgrade proof stages
 
-# The four-host proof of a staged candidate and the conclusion that names why it failed or could
+# The three-host proof of a staged candidate and the conclusion that names why it failed or could
 # not run. Called by `native-release-upgrade.yml` for a draft or published release (after its
 # write-token fetch) and by `native-release-prepare.yml` for a rehearsal candidate (after its
 # read-only local fetch), so both prove with the same jobs. Only successful main Darwin CLI proofs
@@ -52,8 +52,6 @@ jobs:
         include:
           - target: aarch64-apple-darwin
             runner: macos-15
-          - target: x86_64-apple-darwin
-            runner: macos-15
           - target: aarch64-unknown-linux-musl
             runner: ubuntu-24.04-arm
           - target: x86_64-unknown-linux-musl
@@ -80,38 +78,15 @@ jobs:
           persist-credentials: false
           ref: ${{ inputs.sha }}
           path: release-source
-      - name: Require candidate Rosetta tooling
-        if: ${{ matrix.target == 'x86_64-apple-darwin' && !inputs.current-tooling }}
-        run: |
-          if [ ! -x scripts/run-native-verification.sh ]; then
-            echo '::error::candidate predates #547 Rosetta tooling; the owner reruns with native-release rerun=<tag>'
-            exit 1
-          fi
       - name: Set up Node.js and pnpm
         uses: ./.github/actions/setup-tooling
-        with:
-          architecture: ${{ matrix.target == 'x86_64-apple-darwin' && 'x64' || '' }}
       - name: Install verification dependencies
         working-directory: typescript
-        env:
-          TARGET: ${{ matrix.target }}
-        run: |
-          if [ "$TARGET" = x86_64-apple-darwin ]; then
-            "$GITHUB_WORKSPACE/scripts/install-native-verification-dependencies.sh"
-          else
-            pnpm install --frozen-lockfile --ignore-scripts
-          fi
+        run: pnpm install --frozen-lockfile --ignore-scripts
       - name: Install release-cut proof dependencies
         if: ${{ !inputs.current-tooling }}
         working-directory: release-source/typescript
-        env:
-          TARGET: ${{ matrix.target }}
-        run: |
-          if [ "$TARGET" = x86_64-apple-darwin ]; then
-            "$GITHUB_WORKSPACE/scripts/install-native-verification-dependencies.sh"
-          else
-            pnpm install --frozen-lockfile --ignore-scripts
-          fi
+        run: pnpm install --frozen-lockfile --ignore-scripts
       - name: Warm the macOS toolchain lookup
         if: runner.os == 'macOS'
         uses: ./.github/actions/warm-xcrun

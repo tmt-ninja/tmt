@@ -1,7 +1,7 @@
 name: Native Intel verification
 
 # Advisory native coverage for the Intel behavior that Rosetta cannot establish.
-# This workflow builds/installs only in disposable runner state and never publishes.
+# This workflow builds and exercises the raw CLI in disposable runner state.
 on:
   schedule:
     - cron: '43 4 * * 1'
@@ -19,7 +19,7 @@ concurrency:
 
 jobs:
   native-intel:
-    name: Native Intel runtime and public installation
+    name: Native Intel runtime
     runs-on: macos-15-intel
     timeout-minutes: 45
     env:
@@ -58,32 +58,3 @@ jobs:
           node typescript/scripts/verify-native-runtime.mjs \
             --executable "$GITHUB_WORKSPACE/rust/target/$TARGET/release/tmt" \
             --target "$TARGET" --version "$version" --skill skills/tmt/SKILL.md
-      - name: Resolve the latest published CLI alpha
-        id: latest
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          tag=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)
-          TAG="$tag" node --input-type=module -e 'import { isAlphaVersion, versionOfTag } from "./typescript/scripts/release-versions.mjs"; if (!isAlphaVersion(versionOfTag(process.env.TAG, "cli"))) throw new Error("Latest must be a CLI alpha")'
-          echo "tag=$tag" >> "$GITHUB_OUTPUT"
-      - name: Read the published skills as data
-        uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-          ref: ${{ steps.latest.outputs.tag }}
-          path: release-source
-      - name: Prove public installer detection and tmt upgrade on real Intel
-        env:
-          RELEASE_TAG: ${{ steps.latest.outputs.tag }}
-          GITHUB_TOKEN: ${{ github.token }}
-        run: |
-          node typescript/scripts/verify-public-install.mjs --product cli --tag "$RELEASE_TAG" \
-            --source release-source --target "$TARGET" --result-file "$RUNNER_TEMP/native-intel-smoke.json"
-      - name: Keep the public installation conclusion
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: native-intel-public-install
-          path: ${{ runner.temp }}/native-intel-smoke.json
-          if-no-files-found: ignore
-          retention-days: 7
