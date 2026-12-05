@@ -585,7 +585,13 @@ test.describe('the door serving the TMT app', () => {
           await page.evaluate(() => {
             const state = {
               active: true,
-              frames: [] as { rail: number[] | null; bar: number[]; opening: boolean }[],
+              frames: [] as {
+                rail: number[] | null;
+                bar: number[];
+                tools: number[] | null;
+                route: string | undefined;
+                opening: boolean;
+              }[],
             };
             (window as unknown as { switchRecording: typeof state }).switchRecording = state;
             const box = (element: Element) => {
@@ -596,9 +602,15 @@ test.describe('the door serving the TMT app', () => {
               if (!state.active) return;
               const nav = document.querySelector('nav[aria-label="TMT"]')!;
               const bar = document.querySelector('.tmt-ui-shell-bar')!;
+              const tools = document.querySelector('[role="group"][aria-label="Page tools"]');
+              const main = [...document.querySelectorAll<HTMLElement>('.tmt-ui-shell-main')].find(
+                (node) => node.getClientRects().length,
+              );
               state.frames.push({
                 rail: nav.getClientRects().length ? box(nav) : null,
                 bar: box(bar),
+                tools: tools?.getClientRects().length ? box(tools) : null,
+                route: main?.dataset.route,
                 opening: document.body.innerText.includes('Opening space'),
               });
               requestAnimationFrame(sample);
@@ -645,7 +657,13 @@ test.describe('the door serving the TMT app', () => {
               window as unknown as {
                 switchRecording: {
                   active: boolean;
-                  frames: { rail: number[] | null; bar: number[]; opening: boolean }[];
+                  frames: {
+                    rail: number[] | null;
+                    bar: number[];
+                    tools: number[] | null;
+                    route: string | undefined;
+                    opening: boolean;
+                  }[];
                 };
               }
             ).switchRecording;
@@ -653,9 +671,16 @@ test.describe('the door serving the TMT app', () => {
             return state.frames;
           });
           expect(frames.length).toBeGreaterThan(1);
+          const [x, y, , height] = frames[0]!.bar;
           for (const frame of frames) {
             if (frame.rail) expect(frame.rail).toEqual(frames[0]!.rail);
-            expect(frame.bar).toEqual(frames[0]!.bar);
+            // A Colab page shows its page tools from its first frame; Digest has none.
+            expect(frame.tools !== null).toBe(frame.route === 'colab');
+            // The bar keeps its row. From 761 px the shell keeps it clear of the page tools' 56 px
+            // column (#7064), so it ends where that column starts; elsewhere at the window's edge.
+            const column = width > 760 && frame.tools ? frame.tools[0]! : width;
+            if (column !== width) expect(width - column).toBe(56);
+            expect(frame.bar).toEqual([x, y, column - x, height]);
             expect(frame.opening).toBe(false);
           }
           const video = page.video()!;
@@ -939,7 +964,13 @@ test.describe('the door serving the TMT app', () => {
       await input.fill('Anchored note');
       await input.press('Enter');
       await expect(view.locator('[data-colab-thread]')).toHaveCount(1);
+      // Escape puts the new thread's window away and the next one closes Comments (#7026), so the
+      // page leaves at rest, as a fresh open shows it: an open panel pushes the page from 1280 px.
+      const comments = page.locator('.tmt-side-panel');
       await page.keyboard.press('Escape');
+      await expect(comments).toBeVisible();
+      await page.keyboard.press('Escape');
+      await expect(comments).toBeHidden();
       const before = await sockets();
       const registered = await sessions();
       // The renderer is an opaque-origin frame: mark its own window from inside it.
@@ -952,7 +983,8 @@ test.describe('the door serving the TMT app', () => {
       await expect(page.locator('.tmt-ui-shell-main[data-route="digest"]')).toBeVisible();
       expect(await sockets()).toEqual(before);
       expect(await sessions()).toBe(registered);
-      expect(await styles.evaluate((link: HTMLLinkElement) => link.disabled)).toBe(true);
+      // The parsed sheet is kept and switched off, so a return draws with it at once (#7317).
+      expect(await styles.evaluate((link: HTMLLinkElement) => link.sheet?.disabled)).toBe(true);
       // A suspended Colab is as quiet as a background tab: no request of its own for 10 s.
       const requests: string[] = [];
       const record = (request: { url(): string }) => {
@@ -974,7 +1006,7 @@ test.describe('the door serving the TMT app', () => {
       const search = page.getByRole('dialog', { name: 'Search TMT', exact: true });
       await expect(search).toBeVisible();
       await expect(search.getByRole('option', { name: /Kept page/ })).toBeVisible();
-      expect(await styles.evaluate((link: HTMLLinkElement) => link.disabled)).toBe(false);
+      expect(await styles.evaluate((link: HTMLLinkElement) => link.sheet?.disabled)).toBe(false);
       expect(
         await search
           .locator('.quick-switcher-search-mark')
@@ -1000,7 +1032,7 @@ test.describe('the door serving the TMT app', () => {
       expect(await sessions()).toBe(searched.sessions);
       expect(admissions).toBe(1);
       expect(registrations).toBe(1);
-      expect(await styles.evaluate((link: HTMLLinkElement) => link.disabled)).toBe(false);
+      expect(await styles.evaluate((link: HTMLLinkElement) => link.sheet?.disabled)).toBe(false);
       // Resume measures again: the same frame element shows the new text, and the frame and the
       // thread's marker sit where a fresh open puts them.
       expect(await frame.evaluate((node) => (node as HTMLElement & { kept?: boolean }).kept)).toBe(
