@@ -5672,8 +5672,7 @@ replaced.
 
 <a id="firestore-deployment-declaration"></a>
 
-The former deployment declaration is retired. Legacy declaration bytes remain solely as inputs to
-Remote's existing compatibility tests until the Remote producer is retired.
+The former deployment declaration is retired.
 
 ### `tmt colab stop` (#1594)
 

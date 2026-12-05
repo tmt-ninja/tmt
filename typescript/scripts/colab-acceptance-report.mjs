@@ -120,6 +120,47 @@ function ownPublication(attachment) {
   }
 }
 
+// Retain only a closed failure phase, typed cause and elapsed duration for a block file.
+function blockFileFailure(attachment) {
+  const row = attachedRow(attachment, 'colab-block-file-failure');
+  const codes = [
+    'denied',
+    'unavailable',
+    'no-object-channel',
+    'invalid',
+    'conflict',
+    'capacity',
+    'too-large',
+    'unknown',
+    'gone',
+    'not-found',
+    'changed',
+    'stale',
+    'held',
+    'not-applied',
+    'other',
+    'COLAB_STALE_BASE',
+    'COLAB_UNAVAILABLE',
+    'COLAB_CAPACITY',
+    'COLAB_DENIED',
+    'COLAB_CONFLICT',
+    'COLAB_INVALID',
+  ];
+  if (
+    !row ||
+    typeof row !== 'object' ||
+    Array.isArray(row) ||
+    Object.keys(row).length !== 3 ||
+    !['upload', 'publication'].includes(row.phase) ||
+    !codes.includes(row.code) ||
+    !Number.isSafeInteger(row.elapsedMs) ||
+    row.elapsedMs < 0 ||
+    row.elapsedMs > 240_000
+  )
+    return;
+  return { phase: row.phase, code: row.code, elapsedMs: row.elapsedMs };
+}
+
 // Public diagnostics identify the checked-out assertion, never its private values.
 function outcome(spec, result) {
   const value = { status: result.status, duration: result.duration };
@@ -141,6 +182,8 @@ function outcome(spec, result) {
       })
       .slice(0, 4);
     if (states.length) value.liveStates = states;
+    const blockFile = attachments.slice(0, 64).map(blockFileFailure).find(Boolean);
+    if (blockFile) value.blockFileFailure = blockFile;
   }
   const name = path.basename(spec.file ?? '');
   const location = result.errorLocation;

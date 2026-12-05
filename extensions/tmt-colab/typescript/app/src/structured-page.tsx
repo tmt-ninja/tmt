@@ -777,6 +777,7 @@ function Blocks({
         role: 'listitem',
         'aria-level': indents.get(block.id),
       })}
+      data-block-file-failure={JSON.stringify(rest.uploads?.get(block.id)?.diagnostic)}
       data-deleted-draft={rest.drafts?.has(block.id) || undefined}
       label={blockLabel(block)}
       kind={KIND[block.type]}

@@ -4144,6 +4144,16 @@ test('a dropped image and a pasted file upload, list and come back on undo', asy
       } catch (error) {
         // #6274: say which stage the drop stopped at (ignored, tile drawn, upload failed, batch
         // not listed), bounded to one line, then fail as before.
+        const diagnostic = await page
+          .locator('[data-block-file-failure]')
+          .first()
+          .getAttribute('data-block-file-failure', { timeout: 500 })
+          .catch(() => null);
+        if (diagnostic)
+          await test.info().attach('colab-block-file-failure', {
+            body: diagnostic,
+            contentType: 'application/json',
+          });
         const view = await page.evaluate((anchor) => {
           const block = document.querySelector(`[data-block-id="${anchor}"]`);
           return {
@@ -4152,7 +4162,6 @@ test('a dropped image and a pasted file upload, list and come back on undo', asy
             tiles: document.querySelectorAll('.tmt-block-image-placeholder').length,
             failedTiles: document.querySelectorAll('.tmt-block-image-failed').length,
             images: document.querySelectorAll('[data-block-id] img').length,
-            status: document.querySelector('.tmt-block-toast-place')?.textContent?.slice(0, 160),
           };
         }, anchor);
         const blocks = listed().map((block) => ({
