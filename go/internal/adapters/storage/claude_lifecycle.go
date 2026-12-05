@@ -5,6 +5,60 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 )
 
+// ObserveIndependentClaudeStart records after_start for an already learned
+// ownerless key (native provider_hook_command.rs commit_session).
+func (r bindingRows) ObserveIndependentClaudeStart(event ports.IndependentClaudeStart) (bool, error) {
+	expected, runtime, session := event.Expected, event.Runtime, event.ProviderSession
+	state := expected.Session
+	if expected.Server.Host != "tmux" || state.LaunchOwner != nil || state.PlainProgram != nil ||
+		state.RuntimeState != "running" || state.Runtime == nil || *state.Runtime != runtime ||
+		state.ProviderSessionID == nil || *state.ProviderSessionID != session || !validStart(session) ||
+		runtime.PID == 0 || !safeTime(runtime.PID) || !validStart(runtime.StartIdentity) || !safeTime(event.ObservedAtMs) {
+		return false, nil
+	}
+	current, err := r.ReadResume(expected.IdentityID)
+	if err != nil || current == nil || current.Fence != event.Fence || !matchBinding(current.PriorBinding, &expected, false) {
+		return false, err
+	}
+	selected := current.Selected
+	if selected == nil || selected.Driver != core.DriverClaude || selected.Mode != "default" || selected.ProviderSession != session {
+		return false, nil
+	}
+	var raw *string
+	var version *uint16
+	if selected.State != nil {
+		raw, version = &selected.State.JSON, &selected.State.Version
+	}
+	previous, _, _ := loadActivityDocument(raw, version)
+	document, err := startedDocument(previous, ports.LaunchActivityObservation{
+		Model: event.Model, ObservedAtMs: event.ObservedAtMs, Transition: core.LaunchTransitionStarted,
+	})
+	if err != nil {
+		return false, err
+	}
+	var encoded *string
+	var nextVersion *uint16
+	if len(document) > 0 {
+		value, err := encodeDriverState(document)
+		if err != nil {
+			return false, err
+		}
+		encoded, nextVersion = &value, new(uint16(1))
+		if document["observed"] != nil {
+			*nextVersion = 5
+		}
+	}
+	changed, err := affectedOne(r.exec(`UPDATE bindings SET last_transition='started',runtime_start_refusal=NULL
+		WHERE id=? AND runtime_state='running' AND last_transition IS ? AND runtime_pid=? AND runtime_start_identity=?
+		AND observed_provider_session_id=? AND launch_owner_pid IS NULL`, expected.ID, state.LastTransition,
+		runtime.PID, runtime.StartIdentity, session))
+	if err != nil || !changed {
+		return false, err
+	}
+	err = r.rememberDriverSession(expected.IdentityID, core.DriverClaude, "default", session, encoded, nextVersion)
+	return err == nil, err
+}
+
 // ObserveClaudeLifecycle is native commit_session plus set_session_state
 // (provider_hook_command.rs, storage/bindings/session.rs) for a Claude
 // lifecycle proposal: the whole binding must still be the one the hook read,

@@ -350,14 +350,18 @@ func TestIndependentClaudePromptContextMatchesNative(t *testing.T) {
 	}
 	fake := filepath.Join(bin, "claude")
 	buildPrivateFixture(t, ctx, fake, "../../test/fixtures/fakehookcaller")
+	contexts := make(map[string]string)
 	for _, rt := range engines {
 		t.Run(rt.name, func(t *testing.T) {
-			checkIndependentClaudePrompt(t, ctx, fake, rt.binary)
+			contexts[rt.name] = checkIndependentClaudePrompt(t, ctx, fake, rt.binary)
 		})
+	}
+	if native, ok := contexts["Rust"]; ok && contexts["Go"] != native {
+		t.Fatalf("independent SessionStart differs\nGo: %s\nRust: %s", contexts["Go"], native)
 	}
 }
 
-func checkIndependentClaudePrompt(t *testing.T, ctx context.Context, fake, launcher string) {
+func checkIndependentClaudePrompt(t *testing.T, ctx context.Context, fake, launcher string) string {
 	t.Helper()
 	world := t.TempDir()
 	root := storagetest.Seed(t, filepath.Join(world, "state"))
@@ -446,11 +450,10 @@ IFS= read -r keep
 	serverPID := strings.TrimSpace(server.Run("display-message", "-p", "-t", pane.PaneID, "#{pid}"))
 	paneEnv := invoke.OverlayEnv(env, []string{"TMUX=" + server.Socket + "," + serverPID + ",0", "TMUX_PANE=" + pane.PaneID})
 	const session = "11111111-1111-4111-8111-111111111111"
-	event := func(index int, thread string) string {
+	send := func(index int, payload string) string {
 		t.Helper()
 		stage := fmt.Sprintf("event-%d", index)
-		publishFixtureFile(t, filepath.Join(world, stage), []byte(fmt.Sprintf(
-			`{"hook_event_name":"UserPromptSubmit","session_id":%q,"prompt":"private prompt"}`, thread)))
+		publishFixtureFile(t, filepath.Join(world, stage), []byte(payload))
 		read(ctx, stage+".done")
 		out, stderr := read(ctx, stage+".out"), read(ctx, stage+".err")
 		t.Logf("%s stdout=%q stderr=%q", stage, out, stderr)
@@ -458,6 +461,10 @@ IFS= read -r keep
 			t.Fatalf("%s diagnostic = %q", stage, stderr)
 		}
 		return out
+	}
+	event := func(index int, thread string) string {
+		t.Helper()
+		return send(index, fmt.Sprintf(`{"hook_event_name":"UserPromptSubmit","session_id":%q,"prompt":"private prompt"}`, thread))
 	}
 	calls := func(want string) {
 		t.Helper()
@@ -511,6 +518,43 @@ IFS= read -r keep
 	if got := independentContextRow(t, ctx, root.Database, named.ID, pane.PaneID); got != wantRow {
 		t.Fatalf("current and foreign prompts changed admission: %+v", got)
 	}
+	start := send(5, fmt.Sprintf(`{"hook_event_name":"SessionStart","source":"startup","session_id":%q,"model":"claude-test"}`, session))
+	if !strings.HasPrefix(start, `{"hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":"TMT identity: \"Prompt Reader\" (saved)\n`) ||
+		!strings.Contains(start, `Extension ctxfix (informational): \"private independent context\"\n`) {
+		t.Fatalf("same-key startup context = %q", start)
+	}
+	calls("context\ncontext\ncontext\n")
+	if got := independentContextRow(t, ctx, root.Database, named.ID, pane.PaneID); got != wantRow {
+		t.Fatalf("startup changed ownerless session coordinates: %+v", got)
+	}
+	db, err := sql.Open("sqlite", (&url.URL{Scheme: "file", Path: root.Database, RawQuery: "mode=ro&_pragma=busy_timeout%28100%29"}).String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	var version int
+	var document string
+	if err := db.QueryRowContext(ctx, `SELECT driver_state_version,driver_state FROM identity_session_preferences WHERE identity_id=?`,
+		named.ID).Scan(&version, &document); err != nil {
+		t.Fatal(err)
+	}
+	var state map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(document), &state); err != nil || version != 5 || len(state) != 2 ||
+		string(state["model"]) != `"claude-test"` || !strings.HasPrefix(string(state["observed"]), `{"model":"claude-test","observedAtMs":`) {
+		t.Fatalf("ownerless after_start state = v%d %s (%v)", version, document, err)
+	}
+	if got := send(6, fmt.Sprintf(`{"hook_event_name":"SessionEnd","reason":"other","session_id":%q}`, session)); got != "" {
+		t.Fatalf("same-key end = %q", got)
+	}
+	wantRow.state, wantRow.transition = "unknown", "ended"
+	if got := independentContextRow(t, ctx, root.Database, named.ID, pane.PaneID); got != wantRow {
+		t.Fatalf("end session = %+v, want %+v", got, wantRow)
+	}
+	if got := event(7, session); got != "" {
+		t.Fatalf("post-end prompt = %q", got)
+	}
+	calls("context\ncontext\ncontext\n")
+	return strings.ReplaceAll(strings.ReplaceAll(start, world, "<home>"), string(named.ID), "<identity>")
 }
 
 type independentPromptRow struct {

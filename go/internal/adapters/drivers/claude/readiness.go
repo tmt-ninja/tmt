@@ -102,6 +102,15 @@ func StartupSession(input []byte) string {
 	return decodeStartup(input).session
 }
 
+// IndependentStartup decodes the same-key startup fields used by an ownerless hook.
+func IndependentStartup(input []byte) (string, *string) {
+	event := decodeStartup(input)
+	if event.transition != core.LaunchTransitionStarted {
+		return "", nil
+	}
+	return event.session, event.model
+}
+
 func decodeStartup(input []byte) startup {
 	if len(input) > hookInputLimit || !utf8.Valid(input) {
 		return startup{}
