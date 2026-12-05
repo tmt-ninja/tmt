@@ -267,7 +267,7 @@ fn talk_shell_paste_and_shift_enter_submit_one_script_without_folds() {
 
 #[test]
 fn talk_run_sends_exact_bounded_output_to_its_original_member() {
-    let mut app = capture_talk_run("talk-run-result", crate::look::Look::default(), 160);
+    let mut app = capture_talk_run("talk-run-result", crate::look::Look::default(), 100);
     let frozen = app
         .standalone
         .run_recipient
@@ -342,6 +342,48 @@ fn talk_run_sends_exact_bounded_output_to_its_original_member() {
         "a different unsent draft"
     );
     assert_eq!(press(&mut app, KeyCode::Char('s')), Effect::None);
+}
+
+#[test]
+fn public_talk_result_waits_for_the_send_lane_and_attempts_delivery_once() {
+    let mut app = capture_talk_run("talk-run-running", crate::look::Look::default(), 160);
+    let run = app.standalone.run_id;
+    let recipient = app
+        .standalone
+        .run_recipient
+        .as_ref()
+        .unwrap()
+        .draft
+        .draft_key
+        .clone()
+        .unwrap();
+    app.in_flight = 1;
+    assert_eq!(
+        app.standalone_completed(Completed::Run(run, Ok(result()))),
+        Effect::None
+    );
+    assert!(!app.has_outgoing(&recipient));
+    assert_eq!(app.dispatch_queued_run_result(), Effect::None);
+
+    app.in_flight = 0;
+    let Effect::Act(request @ Request::Chat { .. }) = app.dispatch_queued_run_result() else {
+        panic!("the public result must dispatch when the lane frees");
+    };
+    let Request::Chat {
+        sender,
+        recipient: to,
+        ..
+    } = &request
+    else {
+        unreachable!();
+    };
+    assert_eq!((sender, to), (&recipient.0, &recipient.1));
+    assert_eq!(app.outgoing_ticket(&request).unwrap().run, Some(run));
+    assert_eq!(app.dispatch_queued_run_result(), Effect::None);
+    assert_eq!(
+        app.standalone_completed(Completed::Run(run, Ok(result()))),
+        Effect::None
+    );
 }
 
 #[test]

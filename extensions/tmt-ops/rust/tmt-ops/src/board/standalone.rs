@@ -1,6 +1,9 @@
 //! The board's Run command controller. Core owns execution, retained output and shells.
 
-use super::app::{App, Effect, Overlay, Request};
+use super::{
+    app::{App, Effect, Overlay, Request},
+    composer::{RunVisibility, shell_prefix},
+};
 
 mod saved;
 mod worker;
@@ -132,6 +135,7 @@ pub(super) struct Controller {
 
 struct RunRecipient {
     draft: super::app::Input,
+    visibility: RunVisibility,
     button: String,
 }
 
@@ -145,6 +149,7 @@ struct OutputLine {
 enum ResultSend {
     #[default]
     Ready,
+    Queued,
     Sending,
     Resolved,
 }
@@ -312,7 +317,11 @@ impl Controller {
                 Effect::None
             }
             Some(Page::Finished { keeping: true, .. }) => Effect::None,
-            Some(Page::Finished { .. }) if self.result_send == ResultSend::Sending => Effect::None,
+            Some(Page::Finished { .. })
+                if matches!(self.result_send, ResultSend::Queued | ResultSend::Sending) =>
+            {
+                Effect::None
+            }
             _ => {
                 self.shown = false;
                 self.page = None;
@@ -412,7 +421,7 @@ impl Controller {
 
     fn choose(&mut self, index: usize) -> Effect {
         let index = if matches!(self.page, Some(Page::Finished { .. })) {
-            if self.result_send == ResultSend::Sending {
+            if matches!(self.result_send, ResultSend::Queued | ResultSend::Sending) {
                 return Effect::None;
             }
             match self.result_buttons().get(index) {
@@ -456,6 +465,9 @@ impl Controller {
                                 &draft.row_send.as_ref().expect("admitted Talk draft").name,
                             )
                         ),
+                        visibility: shell_prefix(draft.text.as_str())
+                            .expect("admitted Talk script")
+                            .visibility,
                         draft: draft.clone(),
                     });
                 } else if target.input["kind"] != "member"
@@ -661,7 +673,8 @@ impl Controller {
                 &[][..],
             ),
             Some(Page::Finished { result, keeping }) => {
-                let idle = !keeping && self.result_send != ResultSend::Sending;
+                let idle = !keeping
+                    && !matches!(self.result_send, ResultSend::Queued | ResultSend::Sending);
                 let buttons = self
                     .result_buttons()
                     .iter()
@@ -1235,7 +1248,12 @@ impl App {
             Some(Page::Finished { keeping: true, .. }) => {
                 "The previous result is still being kept."
             }
-            Some(Page::Finished { .. }) if self.standalone.result_send == ResultSend::Sending => {
+            Some(Page::Finished { .. })
+                if matches!(
+                    self.standalone.result_send,
+                    ResultSend::Queued | ResultSend::Sending
+                ) =>
+            {
                 "The previous result is still being sent."
             }
             _ if self.standalone.pending => "A saved terminal action is still in progress.",
@@ -1304,7 +1322,24 @@ impl App {
         }
     }
 
+    pub(super) fn dispatch_queued_run_result(&mut self) -> Effect {
+        if self.standalone.result_send != ResultSend::Queued || self.in_flight > 0 {
+            return Effect::None;
+        }
+        // Consume the intent before checking the frozen route. A failed
+        // revalidation is a visible refusal and cannot later dispatch.
+        self.standalone.result_send = ResultSend::Resolved;
+        self.dispatch_run_result()
+    }
+
     fn send_run_result(&mut self) -> Effect {
+        if self.standalone.result_send != ResultSend::Ready || self.in_flight > 0 {
+            return Effect::None;
+        }
+        self.dispatch_run_result()
+    }
+
+    fn dispatch_run_result(&mut self) -> Effect {
         let Some(Page::Finished {
             result,
             keeping: false,
@@ -1312,9 +1347,6 @@ impl App {
         else {
             return Effect::None;
         };
-        if self.standalone.result_send != ResultSend::Ready || self.in_flight > 0 {
-            return Effect::None;
-        }
         let Some(mut draft) = self
             .standalone
             .run_recipient
@@ -1323,11 +1355,9 @@ impl App {
         else {
             return Effect::None;
         };
-        let Some(send) = draft
-            .row_send
-            .as_ref()
-            .filter(|send| send.valid(self, &draft))
-        else {
+        let Some(send) = draft.row_send.as_ref().filter(|send| {
+            send.valid(self, &draft) && self.draft_identity(&draft) == draft.draft_key
+        }) else {
             return self.say("The original Talk member or sender changed; nothing sent.");
         };
         let Some((sender, recipient)) = draft.draft_key.clone() else {
@@ -1530,10 +1560,20 @@ impl App {
                 let was_shown = self.standalone.shown;
                 let legacy = self.standalone.notice.as_deref() == Some(LEGACY_OUTPUT);
                 match result {
-                    Ok(result) => self.standalone.show(Page::Finished {
-                        result,
-                        keeping: false,
-                    }),
+                    Ok(result) => {
+                        self.standalone.show(Page::Finished {
+                            result,
+                            keeping: false,
+                        });
+                        if self
+                            .standalone
+                            .run_recipient
+                            .as_ref()
+                            .is_some_and(|recipient| recipient.visibility == RunVisibility::Public)
+                        {
+                            self.standalone.result_send = ResultSend::Queued;
+                        }
+                    }
                     Err(error) => self.standalone.show(Page::Refused(error.message)),
                 }
                 if legacy {
@@ -1546,6 +1586,7 @@ impl App {
                         false,
                     );
                 }
+                return self.dispatch_queued_run_result();
             }
             Completed::Keep(result) => match result {
                 Ok(value) => {

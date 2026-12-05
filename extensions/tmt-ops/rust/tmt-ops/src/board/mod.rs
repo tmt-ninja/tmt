@@ -2060,6 +2060,11 @@ fn session(
                     }
                     Ok(_) | Err(RecvTimeoutError::Timeout) => Effect::None,
                 };
+                let effect = if effect == Effect::None {
+                    app.dispatch_queued_run_result()
+                } else {
+                    effect
+                };
                 match effect {
                     Effect::Foreground(command) => {
                         app.foreground = Some(command);
