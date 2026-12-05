@@ -27,7 +27,7 @@ fn rename(app: &mut App, name: &str) -> Rename {
 #[test]
 fn rename_shortcut_is_bound_and_hidden_target_cannot_begin() {
     let mut app = board();
-    assert_eq!(app.bindings()["r"].text, "rename");
+    assert_eq!(app.bindings()["e"].text, "rename");
     let tab = OpsTab::Activity;
     app.shell.tab = tab;
     assert_eq!(app.bindings()["r"].text, "release-held");

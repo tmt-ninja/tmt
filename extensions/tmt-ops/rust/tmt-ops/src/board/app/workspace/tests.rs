@@ -1606,7 +1606,7 @@ fn squad_actions_keep_metadata_inert_and_refuse_unobserved_targets() {
             .all(|(_, _, choice)| !matches!(choice, Choice::WorkspaceBegin(_))),
         "actions moved out of panel chrome"
     );
-    assert_eq!(key(&mut app, KeyCode::Char('m')), Effect::None);
+    assert_eq!(key(&mut app, KeyCode::Char('e')), Effect::None);
     let choice = app
         .menu
         .as_ref()

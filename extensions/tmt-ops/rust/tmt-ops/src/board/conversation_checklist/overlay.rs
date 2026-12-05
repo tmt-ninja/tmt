@@ -608,6 +608,13 @@ impl App {
         self.open_notes_with_input(false)
     }
 
+    /// ^L opens the checklist, even from the composer, while the keymap binds it there.
+    pub(in crate::board) fn ctrl_l_is_checklist(&self) -> bool {
+        self.bindings().get("ctrl-l").is_some_and(|action| {
+            action.verb == crate::action::Verb::Ui(crate::action::OpsUiAction::MemberNotes)
+        })
+    }
+
     pub(in crate::board) fn open_notes_from_input(&mut self) -> Effect {
         self.open_notes_with_input(true)
     }

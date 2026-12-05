@@ -1178,14 +1178,12 @@ mod tests {
         });
         assert_eq!(
             agents_hints(&member, 1000).unwrap(),
-            "↑↓←→ move  ⏎ talk  l label  n new  r rename  m move  x close  / search  ? help  q quit"
+            "↑↓←→ move  ⏎ talk  l label  n new  e rename  m move  x close  / search  ? help  q quit"
         );
         let squad = agents_hints(&selected(OpsTarget::Squad(ROOM.into())), 1000).unwrap();
         assert!(
             squad.starts_with("↑↓←→ move  ⏎ ")
-                && squad.contains(
-                    "  n new  r rename  m manage  x delete  N create squad  H Hide squad  "
-                )
+                && squad.contains("  n new  e manage  x delete  N create squad  H Hide squad  ")
                 && squad.ends_with("/ search  ? help  q quit"),
             "{squad}"
         );
@@ -1238,13 +1236,13 @@ mod tests {
             identity_id: MEMBER.into(),
         });
         let line = agents_hints(&app, 100).unwrap();
-        for hint in ["T talk", "M measure", "C checklist"] {
+        for hint in ["T talk", "M measure", "^L checklist"] {
             assert!(!line.contains(hint), "{line}");
         }
         for (key, verb) in [
             ("T", crate::action::OpsUiAction::PaneTalk),
             ("M", crate::action::OpsUiAction::PaneMeasure),
-            ("C", crate::action::OpsUiAction::MemberNotes),
+            ("ctrl-l", crate::action::OpsUiAction::MemberNotes),
         ] {
             assert_eq!(app.bindings()[key].verb, crate::action::Verb::Ui(verb));
         }

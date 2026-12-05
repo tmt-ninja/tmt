@@ -1424,8 +1424,8 @@ mod tests {
             !scoped.contains_key("S"),
             "runtime changes belong in Edit by default"
         );
-        assert!(!scoped.contains_key("e"));
-        assert_eq!(scoped["r"].text, "rename");
+        assert!(!scoped.contains_key("r"));
+        assert_eq!(scoped["e"].text, "rename");
         for (event, action) in scoped {
             assert!(!event.is_empty());
             assert!(!action.description().is_empty());
@@ -1541,10 +1541,14 @@ mod tests {
             for key in ["d", "a", "v"] {
                 assert!(!factory.bindings.contains_key(key), "{scope:?}: {key}");
             }
-            if matches!(scope, OpsKeyScope::Member | OpsKeyScope::Squad) {
-                assert_eq!(factory.bindings["r"].text, "rename");
-            } else {
-                assert!(!factory.bindings.contains_key("r"));
+            // e renames a member and manages a squad or the pool; r is free (#7256).
+            assert!(!factory.bindings.contains_key("r"), "{scope:?}");
+            match scope {
+                OpsKeyScope::Member => assert_eq!(factory.bindings["e"].text, "rename"),
+                OpsKeyScope::Squad | OpsKeyScope::Pool => {
+                    assert_eq!(factory.bindings["e"].text, "manage")
+                }
+                _ => assert!(!factory.bindings.contains_key("e")),
             }
         }
     }
@@ -1730,38 +1734,38 @@ mod tests {
     fn unbound_removes_the_default_of_its_key_in_every_scope_and_layer() {
         for scope in OpsKeyScope::ALL {
             let factory = config("").workspace_keys(scope, None, None).unwrap();
-            let keys = config("[bind]\nC='unbound'\n")
+            let keys = config("[bind]\nctrl-l='unbound'\n")
                 .workspace_keys(scope, None, None)
                 .unwrap();
-            assert!(!keys.bindings.contains_key("C"), "{scope:?}");
-            assert!(!keys.sources.contains_key("C"), "{scope:?}");
+            assert!(!keys.bindings.contains_key("ctrl-l"), "{scope:?}");
+            assert!(!keys.sources.contains_key("ctrl-l"), "{scope:?}");
             assert!(keys.notices.is_empty(), "{scope:?}: {:?}", keys.notices);
             // Nothing else moves.
             let mut expected = factory.bindings.clone();
-            expected.remove("C");
+            expected.remove("ctrl-l");
             assert_eq!(keys.bindings, expected, "{scope:?}");
         }
         // A host table may remove it for that host only, and a later layer may bind it again.
-        let host = config("[bind.tmux]\nC='unbound'\n");
+        let host = config("[bind.tmux]\nctrl-l='unbound'\n");
         assert!(
             !host
                 .workspace_keys(OpsKeyScope::Member, Some("tmux"), None)
                 .unwrap()
                 .bindings
-                .contains_key("C")
+                .contains_key("ctrl-l")
         );
         assert!(
             host.workspace_keys(OpsKeyScope::Member, None, None)
                 .unwrap()
                 .bindings
-                .contains_key("C")
+                .contains_key("ctrl-l")
         );
-        let rebound = config("[bind]\nC='unbound'\n[bind.tmux]\nC='copy'\n");
+        let rebound = config("[bind]\nctrl-l='unbound'\n[bind.tmux]\nctrl-l='copy'\n");
         assert_eq!(
             rebound
                 .workspace_keys(OpsKeyScope::Member, Some("tmux"), None)
                 .unwrap()
-                .bindings["C"]
+                .bindings["ctrl-l"]
                 .verb,
             Verb::Copy
         );
@@ -1878,7 +1882,7 @@ mod tests {
         assert!(!squad.contains_key("p"));
         for scope in [OpsKeyScope::Member, OpsKeyScope::Reader] {
             let keys = config.workspace_keys(scope, None, None).unwrap().bindings;
-            assert_eq!(keys["C"].text, "member-checklist", "{scope:?}");
+            assert_eq!(keys["ctrl-l"].text, "member-checklist", "{scope:?}");
             assert!(!keys.contains_key("N"), "{scope:?}");
         }
         let pool = config
@@ -1931,14 +1935,14 @@ mod tests {
     }
     #[test]
     fn rename_default_accepts_explicit_global_host_and_section_bindings() {
-        let config = config("[bind]\nr='talk'\n[bind.tmux]\nr='open'\n");
-        let section: Bindings = [("r".into(), Action::parse("copy").unwrap())].into();
-        assert_eq!(defaults(OpsKeyScope::Member)["r"].text, "rename");
+        let config = config("[bind]\ne='talk'\n[bind.tmux]\ne='open'\n");
+        let section: Bindings = [("e".into(), Action::parse("copy").unwrap())].into();
+        assert_eq!(defaults(OpsKeyScope::Member)["e"].text, "rename");
         assert_eq!(
             config
                 .workspace_keys(OpsKeyScope::Member, None, None)
                 .unwrap()
-                .bindings["r"]
+                .bindings["e"]
                 .verb,
             Verb::Talk
         );
@@ -1946,7 +1950,7 @@ mod tests {
             config
                 .workspace_keys(OpsKeyScope::Member, Some("tmux"), None)
                 .unwrap()
-                .bindings["r"]
+                .bindings["e"]
                 .verb,
             Verb::Open
         );
@@ -1954,12 +1958,15 @@ mod tests {
             config
                 .workspace_keys(OpsKeyScope::Member, Some("tmux"), Some(&section))
                 .unwrap()
-                .bindings["r"]
+                .bindings["e"]
                 .verb,
             Verb::Copy
         );
         for scope in [OpsKeyScope::Pool, OpsKeyScope::Reader] {
-            assert!(!defaults(scope).contains_key("r"));
+            assert_ne!(
+                defaults(scope).get("e").map(|action| action.text.as_str()),
+                Some("rename")
+            );
         }
     }
     #[test]

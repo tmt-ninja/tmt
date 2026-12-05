@@ -890,7 +890,7 @@ fn activity_footer_fits_help_and_shows_only_focused_controls() {
     for width in [160, 100, 80, 60] {
         let shown = footer(&app, width);
         assert!(shown.contains("? help"), "{shown}");
-        assert!(!shown.contains("p pause"), "{shown}");
+        assert!(!shown.contains("pause/resume"), "{shown}");
     }
     assert_eq!(app.bindings()["a"].text, "allow-once");
     assert_eq!(app.bindings()["r"].text, "release-held");
@@ -900,7 +900,10 @@ fn activity_footer_fits_help_and_shows_only_focused_controls() {
     app.orchestration.deck = super::DeckPage::Jobs;
     let shown = footer(&app, 160);
     assert!(
-        shown.contains("↑↓ job") && shown.contains("p pause") && shown.contains("? help"),
+        shown.contains("↑↓ job")
+            && shown.contains("Space pause/resume")
+            && shown.contains("r run")
+            && shown.contains("? help"),
         "{shown}"
     );
     assert!(!shown.contains("allow once"), "{shown}");
@@ -923,17 +926,10 @@ fn job_keys_confirm_pause_and_run_and_leave_a_tmt_orch_job_read_only() {
         paint(app, 160, 36);
         press(app, Char('y'))
     };
-    // Outside Jobs the job keys name where they act.
-    assert!(matches!(press(&mut app, Char('p')), Effect::None));
-    assert!(
-        app.notice
-            .as_deref()
-            .is_some_and(|n| n.contains("Tab to Jobs"))
-    );
     app.orchestration.section = super::Section::Deck;
     app.orchestration.deck = super::DeckPage::Jobs;
     // The first job by next run: peer's ready j2. Pause confirms first, then sends exactly it.
-    assert!(matches!(press(&mut app, Char('p')), Effect::None));
+    assert!(matches!(press(&mut app, Char(' ')), Effect::None));
     assert_eq!(
         app.confirm.as_ref().unwrap().title(),
         "Pause j2 · UI check?"
@@ -947,7 +943,7 @@ fn job_keys_confirm_pause_and_run_and_leave_a_tmt_orch_job_read_only() {
         panic!("the confirmed pause runs on the lane")
     };
     assert_eq!((key.id.as_str(), revision, op), ("c2", 2, JobOp::Pause));
-    press(&mut app, Char('x'));
+    press(&mut app, Char('r'));
     assert_eq!(
         app.confirm.as_ref().unwrap().title(),
         "Run j2 · UI check now?"
@@ -963,7 +959,7 @@ fn job_keys_confirm_pause_and_run_and_leave_a_tmt_orch_job_read_only() {
     press(&mut app, Down);
     press(&mut app, Down);
     assert_eq!(app.orchestration.selected_job().unwrap().display_id, "j4");
-    assert!(matches!(press(&mut app, Char('x')), Effect::None));
+    assert!(matches!(press(&mut app, Char('r')), Effect::None));
     assert!(app.confirm.is_none());
     assert!(
         app.notice
@@ -974,7 +970,7 @@ fn job_keys_confirm_pause_and_run_and_leave_a_tmt_orch_job_read_only() {
     );
     // A paused job resumes.
     press(&mut app, Down);
-    press(&mut app, Char('p'));
+    press(&mut app, Char(' '));
     assert_eq!(
         app.confirm.as_ref().unwrap().title(),
         "Resume j3 · Archive review?"

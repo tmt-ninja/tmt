@@ -669,13 +669,13 @@ mod tests {
                 app.look(),
             );
             let shown: String = after.content.iter().map(|cell| cell.symbol()).collect();
-            if shown.contains("z open") {
-                assert!(shown.ends_with(" z open "), "{shown}");
+            if shown.contains("J open") {
+                assert!(shown.ends_with(" J open "), "{shown}");
             } else {
                 assert_eq!(shown, name, "hidden hint changed the row at width {width}");
             }
             if width == 40 {
-                assert!(shown.contains("z open"), "{shown}");
+                assert!(shown.contains("J open"), "{shown}");
             }
         }
         row.open_hint = None;

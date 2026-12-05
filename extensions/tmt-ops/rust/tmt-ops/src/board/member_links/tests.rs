@@ -1810,14 +1810,14 @@ fn selected_member_open_hint_uses_the_authored_jump_key_and_hides_when_unavailab
         covered.member_open_hint(&target).is_none(),
         "a menu owns input, so the jump hint is hidden"
     );
-    let app = configured_member("[bind]\nv='jump'\nz='refresh'\n", row.clone());
+    let app = configured_member("[bind]\nv='jump'\nJ='refresh'\n", row.clone());
     assert_eq!(
         app.member_open_hint(&target).unwrap().to_string(),
         " v open"
     );
-    let app = configured_member("[bind]\nz='refresh'\n", row.clone());
+    let app = configured_member("[bind]\nJ='refresh'\n", row.clone());
     assert!(app.member_open_hint(&target).is_none());
-    let app = configured_member("[bind]\nv='jump lead'\nz='refresh'\n", row.clone());
+    let app = configured_member("[bind]\nv='jump lead'\nJ='refresh'\n", row.clone());
     assert!(
         app.member_open_hint(&target).is_none(),
         "a lead shortcut does not open the selected member"

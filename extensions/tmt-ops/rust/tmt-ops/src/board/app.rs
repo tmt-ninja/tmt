@@ -4961,6 +4961,7 @@ impl App {
             && self
                 .composer_projection()
                 .is_some_and(|projection| projection.focused)
+            && !self.ctrl_l_is_checklist()
             && let Some(action) = self.bindings().remove("ctrl-l")
         {
             return self.perform(&action);
@@ -4969,6 +4970,7 @@ impl App {
             && key.code == KeyCode::Char('l')
             && key.modifiers == KeyModifiers::CONTROL
             && self.conversation_checklist_key().is_some()
+            && self.ctrl_l_is_checklist()
             && self
                 .composer_projection()
                 .is_some_and(|projection| projection.focused)
@@ -4979,7 +4981,7 @@ impl App {
             && self.talk_run_reader()
             && key.code == KeyCode::Char('l')
             && key.modifiers == KeyModifiers::CONTROL
-            && !self.bindings().contains_key("ctrl-l")
+            && self.ctrl_l_is_checklist()
         {
             return self.open_notes();
         }

@@ -28,7 +28,7 @@
       "                                                                           │── Conversation ────────────────────────────────────────────────────────────────────",
       "                                                                           │ No current recipient observed.",
       " 1–3 / 3 rows  ·  0 more ↓                               1 squad · 1 agent │",
-      " ↑↓←→ move  ⏎ inspect  n new  r rename  m manage  x delete  N create squad  H Hide squad  / search  ? help  q quit"
+      " ↑↓←→ move  ⏎ inspect  n new  e manage  x delete  N create squad  H Hide squad  / search  ? help  q quit"
     ]
   },
   {
@@ -60,7 +60,7 @@
       " next                                                                                             —",
       "── Conversation ────────────────────────────────────────────────────────────────────────────────────",
       " No current recipient observed.",
-      " ↑↓←→ move  ⏎ inspect  n new  r rename  m manage  x delete  N create squad  / search  ? help  q quit"
+      " ↑↓←→ move  ⏎ inspect  n new  e manage  x delete  N create squad  / search  ? help  q quit"
     ]
   },
   {
@@ -92,7 +92,7 @@
       " next                                                                         —",
       "── Conversation ────────────────────────────────────────────────────────────────",
       " No current recipient observed.",
-      " ↑↓←→ move  ⏎ inspect  n new  r rename  m manage  / search  ? help  q quit"
+      " ↑↓←→ move  ⏎ inspect  n new  e manage  x delete  / search  ? help  q quit"
     ]
   },
   {
@@ -104,7 +104,7 @@
       " ▚ TMT   OPS / UI                                                                                                            w  Snapshots    g  Web   ● 1 online",
       "   1  Agents    2  Activity",
       "───────────────────────────────────────────────────────────────────────────┬────────────────────────────────────────────────────────────────────────────────────",
-      " Usage · last 1h · — tok               Range 1h ▾    5m per bar (auto) ▾   │   T  Talk    M  Measure    C  Checklist",
+      " Usage · last 1h · — tok               Range 1h ▾    5m per bar (auto) ▾   │   T  Talk    M  Measure    ^L  Checklist",
       "                                                             TOK  % of all │ worker  PRODUCT   —  — · tmux                                 ● working  ○ 0 unread",
       "          No token observations yet                            —         — │ worker → Owner                                                          20743d ago",
       "                                                                           │  First response line",
@@ -114,7 +114,7 @@
       "  SQUAD / AGENT ↑             STATE             HELD  ACTIVITY 1h   TOK 1h │",
       " ▸ Common pool                                                           — │",
       " ▾ product                    ●                                          — │",
-      "   └ worker           z open  ⠋ working                                  — │",
+      "   └ worker           J open  ⠋ working                                  — │",
       "                                                                           │",
       "                                                                           │",
       "                                                                           │",
@@ -124,7 +124,7 @@
       "                                                                           │",
       "                                                                           │   ⏎ to message worker · @ mention an agent · # reference work or checklist",
       " 1–3 / 3 rows  ·  0 more ↓                               1 squad · 1 agent │ worker                                                   @ mention    ^L checklist",
-      " ↑↓←→ move  ⏎ talk  l label  n new  r rename  m move  x close  / search  ? help  q quit"
+      " ↑↓←→ move  ⏎ talk  l label  n new  e rename  m move  x close  / search  ? help  q quit"
     ]
   },
   {
@@ -143,9 +143,9 @@
       "",
       "",
       "  SQUAD / AGENT ↑               STATE                HELD  HOST                 ACTIVITY 1h   TOK 1h",
-      "   └ worker             z open  ⠋ working                  —                                       —",
+      "   └ worker             J open  ⠋ working                  —                                       —",
       " 3–3 / 3 rows  ·  0 more ↓                                                        1 squad · 1 agent",
-      "   T  Talk    M  Measure    C  Checklist                                                    ────────",
+      "   T  Talk    M  Measure    ^L  Checklist                                                   ────────",
       " worker  PRODUCT   —  — · tmux                                                 ● working  ○ 0 unread",
       " worker → Owner                                                                          20743d ago",
       "  First response line",
@@ -156,7 +156,7 @@
       "",
       "   ⏎ to message worker · @ mention an agent · # reference work or a checklist item",
       " worker                                                                   @ mention    ^L checklist",
-      " ↑↓←→ move  ⏎ talk  l label  n new  r rename  m move  x close  / search  ? help  q quit"
+      " ↑↓←→ move  ⏎ talk  l label  n new  e rename  m move  x close  / search  ? help  q quit"
     ]
   },
   {
@@ -175,9 +175,9 @@
       "",
       "",
       "  SQUAD / AGENT ↑                STATE                HELD  ACTIVITY 1h   TOK 1h",
-      "   └ worker              z open  ⠋ working                                     —",
+      "   └ worker              J open  ⠋ working                                     —",
       " 3–3 / 3 rows  ·  0 more ↓                                    1 squad · 1 agent",
-      "   T  Talk    M  Measure    C  Checklist                                ────────",
+      "   T  Talk    M  Measure    ^L  Checklist                               ────────",
       " worker  PRODUCT   —  — · tmux                             ● working  ○ 0 unread",
       " worker → Owner                                                      20743d ago",
       "  First response line",
@@ -188,7 +188,7 @@
       "",
       "   ⏎ to message worker · @ mention an agent · # reference work or checklist",
       " worker                                               @ mention    ^L checklist",
-      " ↑↓←→ move  ⏎ talk  n new  r rename  m move  x close  / search  ? help  q quit"
+      " ↑↓←→ move  ⏎ talk  n new  e rename  m move  x close  / search  ? help  q quit"
     ]
   },
   {
@@ -220,7 +220,7 @@
       "                                                                           │── Conversation ────────────────────────────────────────────────────────────────────",
       "                                                                           │ No current recipient observed.",
       " 1–3 / 3 rows  ·  0 more ↓                               1 squad · 1 agent │",
-      " ↑↓←→ move  ⏎ inspect  n new  r rename  m manage  x delete  N create squad  H Hide squad  / search  ? help  q quit"
+      " ↑↓←→ move  ⏎ inspect  n new  e manage  x delete  N create squad  H Hide squad  / search  ? help  q quit"
     ]
   },
   {
@@ -252,7 +252,7 @@
       "                                               │── Conversation ────────────────────────────────────",
       "                                               │ No current recipient observed.",
       " 1–3 / 3 rows  ·  0 more ↓                     │",
-      " ↑↓←→ move  ⏎ inspect  n new  r rename  m manage  x delete  N create squad  / search  ? help  q quit"
+      " ↑↓←→ move  ⏎ inspect  n new  e manage  x delete  N create squad  / search  ? help  q quit"
     ]
   },
   {
@@ -284,7 +284,7 @@
       " next                                                                         —",
       "── Conversation ────────────────────────────────────────────────────────────────",
       " No current recipient observed.",
-      " ↑↓←→ move  ⏎ inspect  n new  r rename  m manage  / search  ? help  q quit"
+      " ↑↓←→ move  ⏎ inspect  n new  e manage  x delete  / search  ? help  q quit"
     ]
   },
   {
@@ -296,7 +296,7 @@
       " ▚ TMT   OPS / UI                                                                                                            w  Snapshots    g  Web   ● 1 online",
       "   1  Agents    2  Activity",
       "───────────────────────────────────────────────────────────────────────────┬────────────────────────────────────────────────────────────────────────────────────",
-      " Usage · last 1h · — tok               Range 1h ▾    5m per bar (auto) ▾   │   T  Talk    M  Measure    C  Checklist",
+      " Usage · last 1h · — tok               Range 1h ▾    5m per bar (auto) ▾   │   T  Talk    M  Measure    ^L  Checklist",
       "                                                             TOK  % of all │ worker  PRODUCT   —  — · tmux                                 ● working  ○ 0 unread",
       "          No token observations yet                            —         — │ worker → Owner                                                          20743d ago",
       "                                                                           │  First response line",
@@ -306,7 +306,7 @@
       "  SQUAD / AGENT ↑             STATE             HELD  ACTIVITY 1h   TOK 1h │",
       " ▸ Common pool                                                           — │",
       " ▾ product                    ●                                          — │",
-      "   └ worker           z open  ⠋ working                                  — │",
+      "   └ worker           J open  ⠋ working                                  — │",
       "                                                                           │",
       "                                                                           │",
       "                                                                           │",
@@ -316,7 +316,7 @@
       "                                                                           │",
       "                                                                           │   ⏎ to message worker · @ mention an agent · # reference work or checklist",
       " 1–3 / 3 rows  ·  0 more ↓                               1 squad · 1 agent │ worker                                                   @ mention    ^L checklist",
-      " ↑↓←→ move  ⏎ talk  l label  n new  r rename  m move  x close  / search  ? help  q quit"
+      " ↑↓←→ move  ⏎ talk  l label  n new  e rename  m move  x close  / search  ? help  q quit"
     ]
   },
   {
@@ -328,7 +328,7 @@
       " ▚ TMT   OPS / UI                                                w  Snapshots    g  Web   ● 1 online",
       "   1  Agents    2  Activity",
       "───────────────────────────────────────────────┬────────────────────────────────────────────────────",
-      " Usage · last 1h · — tok                       │   T  Talk    M  Measure    C  Checklist",
+      " Usage · last 1h · — tok                       │   T  Talk    M  Measure    ^L  Checklist",
       "                                 TOK  % of all │ worker  PRODUCT   —  — · tmux        ● working  ○ 0",
       "          No token observat        —         — │ worker → Owner                          20743d ago",
       "                                               │  First response line",
@@ -338,7 +338,7 @@
       "  SQUAD / AGENT ↑  STATE           HELD  TOK … │",
       " ▸ Common pool                               — │",
       " ▾ product         ●                         — │",
-      "   └ work… z open  ⠋ working                 — │",
+      "   └ work… J open  ⠋ working                 — │",
       "                                               │",
       "                                               │",
       "                                               │",
@@ -348,7 +348,7 @@
       "                                               │",
       "                                               │   ⏎ to message worker · @ mention an agent",
       " 1–3 / 3 rows  ·  0 more ↓                     │ worker                   @ mention    ^L checklist",
-      " ↑↓←→ move  ⏎ talk  l label  n new  r rename  m move  x close  / search  ? help  q quit"
+      " ↑↓←→ move  ⏎ talk  l label  n new  e rename  m move  x close  / search  ? help  q quit"
     ]
   },
   {
@@ -367,9 +367,9 @@
       "",
       "",
       "  SQUAD / AGENT ↑                STATE                HELD  ACTIVITY 1h   TOK 1h",
-      "   └ worker              z open  ⠋ working                                     —",
+      "   └ worker              J open  ⠋ working                                     —",
       " 3–3 / 3 rows  ·  0 more ↓                                    1 squad · 1 agent",
-      "   T  Talk    M  Measure    C  Checklist                                ────────",
+      "   T  Talk    M  Measure    ^L  Checklist                               ────────",
       " worker  PRODUCT   —  — · tmux                             ● working  ○ 0 unread",
       " worker → Owner                                                      20743d ago",
       "  First response line",
@@ -380,7 +380,7 @@
       "",
       "   ⏎ to message worker · @ mention an agent · # reference work or checklist",
       " worker                                               @ mention    ^L checklist",
-      " ↑↓←→ move  ⏎ talk  n new  r rename  m move  x close  / search  ? help  q quit"
+      " ↑↓←→ move  ⏎ talk  n new  e rename  m move  x close  / search  ? help  q quit"
     ]
   },
   {
@@ -412,7 +412,7 @@
       " next                                                                                                                                                         —",
       "── Conversation ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────",
       " No current recipient observed.",
-      " ↑↓←→ move  ⏎ inspect  n new  r rename  m manage  x delete  N create squad  H Hide squad  / search  ? help  q quit"
+      " ↑↓←→ move  ⏎ inspect  n new  e manage  x delete  N create squad  H Hide squad  / search  ? help  q quit"
     ]
   },
   {
@@ -444,7 +444,7 @@
       " next                                                                                             —",
       "── Conversation ────────────────────────────────────────────────────────────────────────────────────",
       " No current recipient observed.",
-      " ↑↓←→ move  ⏎ inspect  n new  r rename  m manage  x delete  N create squad  / search  ? help  q quit"
+      " ↑↓←→ move  ⏎ inspect  n new  e manage  x delete  N create squad  / search  ? help  q quit"
     ]
   },
   {
@@ -476,7 +476,7 @@
       " next                                                                         —",
       "── Conversation ────────────────────────────────────────────────────────────────",
       " No current recipient observed.",
-      " ↑↓←→ move  ⏎ inspect  n new  r rename  m manage  / search  ? help  q quit"
+      " ↑↓←→ move  ⏎ inspect  n new  e manage  x delete  / search  ? help  q quit"
     ]
   },
   {
@@ -495,9 +495,9 @@
       "",
       "",
       "  SQUAD / AGENT ↑                STATE                HELD  HOST                 ACTIVITY 1h   TOK 1h",
-      "   └ worker              z open  ⠋ working                  —                                       —",
+      "   └ worker              J open  ⠋ working                  —                                       —",
       " 3–3 / 3 rows  ·  0 more ↓                                                                                                                    1 squad · 1 agent",
-      "   T  Talk    M  Measure    C  Checklist                                                                                                                ────────",
+      "   T  Talk    M  Measure    ^L  Checklist                                                                                                               ────────",
       " worker  PRODUCT   —  — · tmux                                                                                                             ● working  ○ 0 unread",
       " worker → Owner                                                                                                                                      20743d ago",
       "  First response line",
@@ -508,7 +508,7 @@
       "",
       "   ⏎ to message worker · @ mention an agent · # reference work or a checklist item",
       " worker                                                                                                                               @ mention    ^L checklist",
-      " ↑↓←→ move  ⏎ talk  l label  n new  r rename  m move  x close  / search  ? help  q quit"
+      " ↑↓←→ move  ⏎ talk  l label  n new  e rename  m move  x close  / search  ? help  q quit"
     ]
   },
   {
@@ -527,9 +527,9 @@
       "",
       "",
       "  SQUAD / AGENT ↑               STATE                HELD  HOST                 ACTIVITY 1h   TOK 1h",
-      "   └ worker             z open  ⠋ working                  —                                       —",
+      "   └ worker             J open  ⠋ working                  —                                       —",
       " 3–3 / 3 rows  ·  0 more ↓                                                        1 squad · 1 agent",
-      "   T  Talk    M  Measure    C  Checklist                                                    ────────",
+      "   T  Talk    M  Measure    ^L  Checklist                                                   ────────",
       " worker  PRODUCT   —  — · tmux                                                 ● working  ○ 0 unread",
       " worker → Owner                                                                          20743d ago",
       "  First response line",
@@ -540,7 +540,7 @@
       "",
       "   ⏎ to message worker · @ mention an agent · # reference work or a checklist item",
       " worker                                                                   @ mention    ^L checklist",
-      " ↑↓←→ move  ⏎ talk  l label  n new  r rename  m move  x close  / search  ? help  q quit"
+      " ↑↓←→ move  ⏎ talk  l label  n new  e rename  m move  x close  / search  ? help  q quit"
     ]
   },
   {
@@ -559,9 +559,9 @@
       "",
       "",
       "  SQUAD / AGENT ↑                STATE                HELD  ACTIVITY 1h   TOK 1h",
-      "   └ worker              z open  ⠋ working                                     —",
+      "   └ worker              J open  ⠋ working                                     —",
       " 3–3 / 3 rows  ·  0 more ↓                                    1 squad · 1 agent",
-      "   T  Talk    M  Measure    C  Checklist                                ────────",
+      "   T  Talk    M  Measure    ^L  Checklist                               ────────",
       " worker  PRODUCT   —  — · tmux                             ● working  ○ 0 unread",
       " worker → Owner                                                      20743d ago",
       "  First response line",
@@ -572,7 +572,7 @@
       "",
       "   ⏎ to message worker · @ mention an agent · # reference work or checklist",
       " worker                                               @ mention    ^L checklist",
-      " ↑↓←→ move  ⏎ talk  n new  r rename  m move  x close  / search  ? help  q quit"
+      " ↑↓←→ move  ⏎ talk  n new  e rename  m move  x close  / search  ? help  q quit"
     ]
   }
 ]

@@ -26,13 +26,10 @@ const OPTIONS: [(&str, &str, RightTab); 2] = [
 ];
 
 fn reader_checklist_key(app: &App) -> Option<String> {
-    if app.talk_run_reader()
-        && app.workspace_strip_enabled()
-        && !app.bindings().contains_key("ctrl-l")
-    {
+    if app.talk_run_reader() && app.workspace_strip_enabled() && app.ctrl_l_is_checklist() {
         return Some("^L".into());
     }
-    keycap::key(app, crate::action::OpsUiAction::MemberNotes, "C")
+    keycap::key(app, crate::action::OpsUiAction::MemberNotes, "ctrl-l")
 }
 
 fn checklist_cap(app: &App) -> Option<Span<'static>> {
@@ -42,7 +39,8 @@ fn checklist_cap(app: &App) -> Option<Span<'static>> {
             .composer_projection()
             .is_some_and(|projection| projection.focused)
     {
-        return (!app.bindings().contains_key("ctrl-l"))
+        return app
+            .ctrl_l_is_checklist()
             .then(|| keycap::control_span(app, "^L", action));
     }
     reader_checklist_key(app).map(|key| keycap::control_span(app, &key, action))
@@ -75,7 +73,7 @@ pub(super) fn paint_member_tabs(
             checklist_label.as_str(),
             RightTab::Checklist,
             if app.composer_projection().is_some_and(|p| p.focused) {
-                (!app.bindings().contains_key("ctrl-l")).then(|| "^L".into())
+                app.ctrl_l_is_checklist().then(|| "^L".into())
             } else {
                 reader_checklist_key(app)
             },
