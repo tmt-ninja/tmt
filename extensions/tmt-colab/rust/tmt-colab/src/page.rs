@@ -28,6 +28,10 @@ pub enum Fault {
     StaleBase,
     Invalid,
     Capacity,
+    QuestionCapacity {
+        current: usize,
+        requested: usize,
+    },
     Missing,
     Inactive,
     Denied,
@@ -68,7 +72,7 @@ impl Fault {
         match self {
             Self::StaleBase => "COLAB_STALE_BASE",
             Self::Invalid | Self::ThreadNotFound => "COLAB_INPUT_INVALID",
-            Self::Capacity => "COLAB_CAPACITY",
+            Self::Capacity | Self::QuestionCapacity { .. } => "COLAB_CAPACITY",
             Self::Missing | Self::AttachmentNotFound => "COLAB_STATE_MISSING",
             Self::Inactive => "COLAB_PAGE_INACTIVE",
             Self::Denied => "COLAB_DENIED",
@@ -108,6 +112,13 @@ impl std::fmt::Display for Fault {
                     size(crate::decoder::UPDATE_BYTES),
                     crate::decoder::WRITE_TAIL_UPDATES,
                     size(crate::decoder::WRITE_TAIL_BYTES)
+                );
+            }
+            Self::QuestionCapacity { current, requested } => {
+                return write!(
+                    f,
+                    "This page allows at most {} live question blocks. It currently has {current}, and this write would leave {requested}. Nothing was written.",
+                    crate::limits::QUESTION_PAGE
                 );
             }
             Self::ThreadNotFound => "Thread not found on this page.",
@@ -1069,6 +1080,9 @@ impl From<crate::blocks::ops::Refusal> for Fault {
             Refusal::TextNotFound => Self::BlockTextNotFound,
             Refusal::TextAmbiguous => Self::BlockTextAmbiguous,
             Refusal::Capacity => Self::Capacity,
+            Refusal::QuestionCapacity { current, requested } => {
+                Self::QuestionCapacity { current, requested }
+            }
             Refusal::Markup => Self::BlockMarkup,
             Refusal::Attachment => Self::BlockAttachment,
         }

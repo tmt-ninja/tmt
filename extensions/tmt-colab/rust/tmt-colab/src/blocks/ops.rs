@@ -30,6 +30,10 @@ pub enum Refusal {
     TextNotFound,
     TextAmbiguous,
     Capacity,
+    QuestionCapacity {
+        current: usize,
+        requested: usize,
+    },
     /// A mockup's markup has page-check findings.
     Markup,
     /// An attachment reference no descriptor of the page names, or a descriptor a live block still
