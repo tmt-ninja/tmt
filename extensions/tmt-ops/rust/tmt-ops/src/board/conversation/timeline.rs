@@ -288,7 +288,10 @@ impl<'a> Paint<'a> {
     }
     fn truncated(&mut self, truncated: bool) {
         if truncated {
-            self.caption("◌ answer truncated · full text in the agent's pane");
+            self.caption(&format!(
+                "{} answer truncated · full text in the agent's pane",
+                tmt_cli_style::mark::Mark::Warning.glyph(self.glyphs)
+            ));
         }
     }
     fn original(&mut self, key: &str, start: usize) {
@@ -736,14 +739,20 @@ impl Session {
                                 },
                             );
                             if body.truncated {
-                                paint.caption("◌ input truncated · source not fully retained");
+                                paint.caption(&format!(
+                                    "{} input truncated · source not fully retained",
+                                    tmt_cli_style::mark::Mark::Warning.glyph(paint.glyphs)
+                                ));
                             }
                             paint.original(&input.request, start);
                         } else {
                             paint.caption("○ input text unavailable");
                         }
                         if input.uncertain {
-                            paint.caption("◌ delivery uncertain");
+                            paint.caption(&format!(
+                                "{} delivery uncertain",
+                                tmt_cli_style::mark::Mark::Warning.glyph(paint.glyphs)
+                            ));
                         }
                     }
                     if let Some(last) = inputs.iter().rev().find_map(|entry| match &entry.kind {

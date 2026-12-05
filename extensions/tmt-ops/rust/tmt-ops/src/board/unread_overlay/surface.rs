@@ -96,7 +96,10 @@ impl Overlay {
                 );
                 if truncated {
                     lines.push(caption(
-                        "◌ answer truncated · full text in the agent's pane",
+                        &format!(
+                            "{} answer truncated · full text in the agent's pane",
+                            tmt_cli_style::mark::Mark::Warning.glyph(app.glyphs)
+                        ),
                         look,
                     ));
                 }
