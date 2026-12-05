@@ -24,13 +24,13 @@ pub(super) struct Layout {
 /// The two-column layout starts here; narrower screens stack the areas.
 const TWO_COLUMNS: u16 = 120;
 /// From here the summary band and budgets move into a left column of `BANDS_COLUMN`; narrower
-/// two-column screens keep them across the top.
-const BANDS_IN_COLUMN: u16 = 200;
+/// two-column screens keep them across the top (#7253).
+const BANDS_IN_COLUMN: u16 = 180;
 /// The left column that holds the bands: they draw exactly as on a 100-column screen.
 const BANDS_COLUMN: u16 = 100;
 /// The context panel's rows (heading included): wide screens show the whole explanation.
 fn context_rows(width: u16) -> u16 {
-    if width >= 200 { 5 } else { 4 }
+    if width >= BANDS_IN_COLUMN { 5 } else { 4 }
 }
 
 fn take_top(area: &mut Rect, height: u16) -> Rect {
@@ -453,7 +453,7 @@ mod tests {
             "orchestration-roster",
             crate::look::Look::default(),
         );
-        for width in [80, 119, 120, 160, 199, 200, 250] {
+        for width in [80, 119, 120, 160, 179, 180, 188, 200, 250] {
             for focus in Section::ORDER {
                 let area = Rect::new(0, 2, width, 40);
                 let layout = layout_for(&app, area, focus, 3);

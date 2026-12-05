@@ -1865,6 +1865,23 @@ fn two_column_frames(styles: &mut Styles) -> Vec<Value> {
     frames
 }
 
+/// Ben's width: the bands in the left column from 180 (#7253).
+fn bands_in_column_188_frames(styles: &mut Styles) -> Vec<Value> {
+    looks()
+        .into_iter()
+        .map(|(look_name, look)| {
+            capture_frame(
+                &activity_populated(look),
+                "activity-populated",
+                look_name,
+                188,
+                36,
+                styles,
+            )
+        })
+        .collect()
+}
+
 fn agents_work_frames(styles: &mut Styles) -> Vec<Value> {
     let mut frames = Vec::new();
     for (look_name, look) in looks() {
@@ -2276,6 +2293,7 @@ macro_rules! oracle_groups {
         // Appended last so earlier frames keep their partition indexes (#7189).
         $group!(7, 24, terminal_mention_frames($styles));
         $group!(7, 24, two_column_frames($styles));
+        $group!(7, 4, bands_in_column_188_frames($styles));
     };
 }
 

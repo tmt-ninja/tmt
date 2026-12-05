@@ -56,9 +56,9 @@ fn claude() -> Standing {
     )
 }
 
-/// The widest screen whose summary band spans the whole frame; from 200 the band draws in a
+/// The widest screen whose summary band spans the whole frame; from 180 the band draws in a
 /// 100-column left column instead.
-const FULL_BAND: u16 = 199;
+const FULL_BAND: u16 = 179;
 
 fn buffer(app: &mut App, width: u16, height: u16) -> Buffer {
     let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
@@ -638,12 +638,12 @@ fn allowance_budget_rows_distinguish_missing_floors_and_exact_spend() {
 }
 
 #[test]
-fn from_200_columns_the_band_draws_as_a_100_column_screen_draws_it() {
+fn from_180_columns_the_band_draws_as_a_100_column_screen_draws_it() {
     let stale = standing("muse", 81.0, 100, 3 * HOUR, Rates::default());
     let fresh = standing("openai", 55.0, 100, 60_000, Rates::default());
     let mut app = digest(vec![claude(), stale, fresh]);
     let narrow = rows(&buffer(&mut app, 100, 40));
-    for width in [200, 240] {
+    for width in [180, 188, 240] {
         let wide = rows(&buffer(&mut app, width, 40));
         // The band and budgets run from the body top down to the Agents rule.
         let end = narrow
