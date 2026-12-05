@@ -485,14 +485,18 @@ run_context() (
     if [ "$scenario" != external-only ]; then
         export TMUX="$CONTEXT_TMUX" TMUX_PANE="$CONTEXT_TMUX_PANE"
     fi
-    if [ "$scenario" != tmux-only ]; then export CONTEXT_EXTERNAL_LOCATOR=external-1; fi
+    case "$scenario" in
+    tmux-only) ;;
+    empty) export CONTEXT_EXTERNAL_LOCATOR= ;;
+    *) export CONTEXT_EXTERNAL_LOCATOR=external-1 ;;
+    esac
     "$executable" whoami --context "$@" > "$CONTEXT_RESULT.out" 2> "$CONTEXT_RESULT.err"
     printf '%s\n' "$?" > "$CONTEXT_RESULT.status"
 )
 while IFS= read -r scenario; do
     case "$scenario" in
     quit) exit 0 ;;
-    tmux-only|external-only|nearer|off-chain|null) ;;
+    tmux-only|external-only|nearer|off-chain|null|empty) ;;
     *) exit 2 ;;
     esac
     run_context "$CONTEXT_GO" go json --json
@@ -550,7 +554,7 @@ done
 
 	type result struct{ status, stdout, stderr string }
 	baseline := make(map[string]result)
-	for _, scenario := range []string{"tmux-only", "external-only", "nearer", "off-chain", "null"} {
+	for _, scenario := range []string{"tmux-only", "external-only", "nearer", "off-chain", "null", "empty"} {
 		t.Run(scenario, func(t *testing.T) {
 			caller := fmt.Sprintf(`{"ok":{"pane":{"id":%q,"socket":%q,"shellPid":%d}}}`, externalPane, socket, shellPID)
 			switch scenario {
@@ -584,7 +588,7 @@ done
 					}
 					trace, err := os.ReadFile(filepath.Join(world, tag+".calls"))
 					// External-only has no tmux context to suppress in Go.
-					if scenario != "tmux-only" && (scenario != "external-only" || engine == "native") {
+					if scenario != "tmux-only" && scenario != "empty" && (scenario != "external-only" || engine == "native") {
 						if err != nil || string(trace) != "caller\n" {
 							t.Errorf("%s driver trace = %q (%v), want one caller and no server or snapshot", tag, trace, err)
 						}
