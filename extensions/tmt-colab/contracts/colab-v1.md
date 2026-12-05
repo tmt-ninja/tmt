@@ -3161,6 +3161,14 @@ the quote. Page-wide comments have null anchors.
 After the reader's own wheel, touch, key or pointer press inside it, the frame sends exactly
 `type:"colab.render.input",renderId`, at most once every 250 ms: a cosmetic notice that ends the
 parent's anchor reveal, so a reader scrolling a growing page is never moved back. It grants nothing.
+After a plain press in the content (trusted, primary button, no modifier, not moved, under 500 ms,
+the selection still collapsed, on no highlight, badge, reference chip or editing target, outside
+selection mode), the frame sends exactly `type:"colab.render.content-click",renderId` (#7266). The
+parent admits it only from the bound frame's window with the current `renderId`, with exactly those
+two keys, while that render is bound; anything else is ignored. Page content can send it too, so it
+is cosmetic: its only effect is to close an open saved annotation window, as a press on the page
+around the frame does, keeping its unsent draft for the thread. A press that starts or extends a
+selection sends nothing. It grants nothing.
 
 The parent highlight request on the bound MessagePort contains exactly
 `type:"colab.render.highlight"`, `renderId`, `requestId`, `anchors`, `threadCount`, `draft`,

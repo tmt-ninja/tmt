@@ -293,6 +293,9 @@ export async function mountRenderer(
     ): void;
     onSelection?(text: string, selector?: QuoteSelector | null, rect?: SelectionRect | null): void;
     onAnnotate?(): void;
+    /** A plain press in the page's content, on no annotation (#7266): a cosmetic hint that lets the
+     * page close an open saved annotation, as a press around the frame does. */
+    onContentClick?(): void;
     onToggleSelectionMode?(): void;
     /** Closed-set cosmetic key request; only trusted chrome decides its admitted action. */
     onKey?(key: 'Escape' | '@' | SwitcherKeyRequest): void;
@@ -913,10 +916,12 @@ export async function mountRenderer(
       value.renderId === snapshot.renderId &&
       (value.type === 'colab.render.annotate' ||
         value.type === 'colab.render.toggle-selection' ||
-        value.type === 'colab.render.input')
+        value.type === 'colab.render.input' ||
+        value.type === 'colab.render.content-click')
     ) {
       // The reader's own input inside the frame ends a reveal, as it does on the page.
       if (value.type === 'colab.render.input') anchorReveal?.end();
+      else if (value.type === 'colab.render.content-click') options.onContentClick?.();
       else if (value.type === 'colab.render.toggle-selection') options.onToggleSelectionMode?.();
       else options.onAnnotate?.();
       return;

@@ -333,6 +333,12 @@ export function useAnnotations({
       ),
     );
   }
+  /** A plain press in the page's content (#7266) closes an open saved annotation, as a press around
+   * the frame does; its unsent draft is kept for the next time it opens. A new window follows the
+   * selection instead: clearing the selection closes it unless text was typed. */
+  function onContentClick() {
+    if (annotation?.thread && !environment.modalOpen()) closeAnnotation(false);
+  }
   /** The renderer reports the selection (or that it cleared). */
   function onSelection(
     quote: ThreadAnchor | null | undefined,
@@ -388,6 +394,7 @@ export function useAnnotations({
     closeAnnotation,
     closeRef,
     onSelection,
+    onContentClick,
     openThread,
     continueAnnotation,
   };

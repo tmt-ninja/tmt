@@ -1541,6 +1541,7 @@
               (gesture && performance.now() - gesture.startedAt >= 500)
             )
               return;
+            const pressed = gesture !== undefined && event.detail >= 1;
             const hit = event.detail === 1 && gesture && highlightAt(event.clientX, event.clientY);
             gesture = undefined;
             if (hit) {
@@ -1555,7 +1556,14 @@
               });
               return;
             }
-            if (!selecting) return;
+            if (!selecting) {
+              // A plain press in the content, on no annotation, tells the page (#7266): an open
+              // saved annotation closes, as on a press in the page around the frame. A press that
+              // starts or extends a selection returned above.
+              if (pressed)
+                parent.postMessage({ type: 'colab.render.content-click', renderId }, '*');
+              return;
+            }
             const target = targetAt(event.target);
             if (!target) return;
             event.preventDefault();

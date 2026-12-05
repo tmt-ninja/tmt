@@ -18,6 +18,8 @@ export interface RendererHandlers {
   ): void;
   onTaskCheckbox?: RendererOptions['onTaskCheckbox'];
   onAnnotate(): void;
+  /** A plain press in the frame's content (#7266). */
+  onContentClick?(): void;
   onToggleSelectionMode(): void;
   onKey(key: Parameters<NonNullable<RendererOptions['onKey']>>[0]): void;
   onOpenThread(id: string): void;
@@ -235,6 +237,7 @@ export function usePageRenderer({
         setAnchorsChecked(checked);
       },
       onAnnotate: () => current.current.onAnnotate(),
+      onContentClick: () => current.current.onContentClick?.(),
       onToggleSelectionMode: () => current.current.onToggleSelectionMode(),
       onKey: (key) => current.current.onKey(key),
       onOpenThread: (id) => current.current.onOpenThread(id),
