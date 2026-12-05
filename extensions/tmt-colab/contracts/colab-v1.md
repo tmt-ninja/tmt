@@ -3394,8 +3394,10 @@ Two blocks have a side effect that the batch carries in the same publication:
 
 - A `question` block is registered as a `<tmt-question>` is: the batch that adds it also adds its
   entry to `meta.questions` (`{id: <block id>, state: "open", attribution}`, no `agent`, so it follows
-  the page's creator). More than 50 registered questions on a page is `COLAB_CAPACITY`. Editing the
-  block leaves the entry, and deleting it does too, as removing a `<tmt-question>` from HTML does.
+  the page's creator). A block batch may add live questions only if the resulting page has at most 50. `COLAB_CAPACITY` names the limit and the current and requested live counts. Questions under
+  deleted cards or sections and deleted questions do not count. The registry keeps at most 50
+  entries. Inactive entries can survive a delete for a later restore, but are discarded as needed
+  to register live questions. Existing live entries and answer records are preserved.
   Answers, state and routing are the existing [question metadata](#question-metadata-5052).
 - A `mockup` block's `markup` passes the page check (`tmt colab page check`) when the batch adds or
   changes it, or its `system` or `lock`: any finding refuses the batch as `COLAB_BLOCK_MARKUP`. The

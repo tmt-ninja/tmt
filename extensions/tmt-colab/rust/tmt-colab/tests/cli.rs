@@ -16898,6 +16898,84 @@ fn a_question_block_registers_with_its_publication_offline_and_serving() {
 }
 
 #[test]
+fn question_capacity_counts_live_blocks_instead_of_lifetime_registrations() {
+    let mut pilot = Pilot::new(None);
+    let created = pilot.call(&[
+        "page",
+        "create",
+        "--structured",
+        "--no-open",
+        "--title",
+        "Question capacity",
+        "--json",
+    ]);
+    let page = created["pageId"].as_str().unwrap();
+    let path = pilot.root.join("question-batch.json");
+    let args = [
+        "block",
+        "batch",
+        page,
+        "--file",
+        path.to_str().unwrap(),
+        "--json",
+    ];
+    let batch = |pilot: &Pilot, ops: Vec<Value>| {
+        fs::write(&path, serde_json::to_vec(&ops).unwrap()).unwrap();
+        pilot.call(&args)
+    };
+    let id = |n: u32| format!("30000000-0000-4000-8000-{n:012}");
+    let question = |n, parent: &str| json!({"op":"insert","id":id(n),"type":"question","parent":parent,"text":"Ready?"});
+    let section = id(100);
+    let mut first = vec![json!({"op":"insert","id":section,"type":"card",
+                                "props":{"variant":"section"}})];
+    first.extend((1..=24).map(|n| question(n, &section)));
+    batch(&pilot, first);
+    batch(&pilot, (25..=50).map(|n| question(n, "root")).collect());
+
+    let mut deletes = vec![json!({"op":"delete","id":section})];
+    deletes.extend((25..=44).map(|n| json!({"op":"delete","id":id(n)})));
+    batch(&pilot, deletes);
+    let live_ids = |pilot: &Pilot| {
+        let listed = pilot.call(&["block", "ls", page, "--json"]);
+        let mut ids: Vec<_> = listed["blocks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|block| block["type"] == "question")
+            .map(|block| block["id"].as_str().unwrap().to_owned())
+            .collect();
+        ids.sort();
+        ids
+    };
+    assert_eq!(live_ids(&pilot), (45..=50).map(id).collect::<Vec<_>>());
+
+    batch(&pilot, (51..=75).map(|n| question(n, "root")).collect());
+    batch(&pilot, (76..=94).map(|n| question(n, "root")).collect());
+    let full = (45..=94).map(id).collect::<Vec<_>>();
+    assert_eq!(live_ids(&pilot), full);
+
+    pilot.start();
+    fs::write(&path, serde_json::to_vec(&[question(95, "root")]).unwrap()).unwrap();
+    let refused = pilot.command().args(args).output().unwrap();
+    assert!(!refused.status.success(), "{refused:?}");
+    assert_eq!(
+        serde_json::from_slice::<Value>(&refused.stdout).unwrap(),
+        json!({"error": {
+            "code": "COLAB_CAPACITY",
+            "message": "This page allows at most 50 live question blocks. It currently has 50, and this write would leave 51. Nothing was written."
+        }})
+    );
+    assert_eq!(live_ids(&pilot), full);
+
+    batch(
+        &pilot,
+        vec![json!({"op":"delete","id":id(45)}), question(95, "root")],
+    );
+    assert_eq!(live_ids(&pilot), (46..=95).map(id).collect::<Vec<_>>());
+    pilot.stop();
+}
+
+#[test]
 fn diagram_text_admission_reports_findings_and_keeps_the_whole_batch_atomic() {
     for serving in [false, true] {
         let mut pilot = Pilot::new(None);

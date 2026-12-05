@@ -1,15 +1,30 @@
-//! Question blocks register as an HTML page's `<tmt-question>` does: the batch that adds a question
-//! block also adds its entry to the page's question registry (`meta.questions`), keyed by the block
-//! ID, open, without an `agent` of its own (it follows the page's creator) and attributed to the
-//! writer. Editing the block never touches the entry and deleting the block leaves it, as removing
-//! a `<tmt-question>` from HTML does. The parent's preflight, the decoder's expected projection and
-//! the child's replay all call this one function.
-use super::ops::Refusal;
+//! Question blocks register in the same publication as their block changes. Admission counts
+//! live questions, while inactive entries can preserve routing and state for a later restore
+//! until the registry needs their space. HTML registration follows its own rules.
+use super::{ops::Refusal, schema::ROOT};
 use crate::{limits, question_registry};
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
+use std::collections::BTreeSet;
 
-/// The registry after `next` blocks are added to `before`, or `None` when no question block is new.
-/// A page holds at most [`limits::QUESTION_PAGE`] registered questions.
+fn live_questions(blocks: &Map<String, Value>) -> BTreeSet<&str> {
+    blocks
+        .iter()
+        .filter(|(_, block)| {
+            // The block schema allows a question at the root or under a root card.
+            block["type"] == "question"
+                && block.get("deleted").is_none()
+                && block["parent"].as_str().is_some_and(|parent| {
+                    parent == ROOT
+                        || blocks
+                            .get(parent)
+                            .is_some_and(|card| card.get("deleted").is_none())
+                })
+        })
+        .map(|(id, _)| id.as_str())
+        .collect()
+}
+
+/// The registry after the block batch, or `None` when the entries are unchanged.
 pub fn register(
     meta: &Value,
     before: &Value,
@@ -19,27 +34,44 @@ pub fn register(
     let (Some(before), Some(next)) = (before.as_object(), next.as_object()) else {
         return Ok(None);
     };
-    let mut meta = meta.clone();
-    let mut changed = false;
-    for (id, block) in next {
-        if block["type"] != "question" || before.contains_key(id) {
-            continue;
-        }
-        let entries = meta["questions"].as_array();
-        let known = entries.is_some_and(|entries| entries.iter().any(|entry| entry["id"] == *id));
-        if !known && entries.map_or(0, Vec::len) >= limits::QUESTION_PAGE {
-            return Err(Refusal::Capacity);
-        }
-        meta["questions"] = question_registry::apply_to_page(
-            &meta,
-            "question.add",
-            &json!({ "id": id }),
-            attribution,
-        )
-        .map_err(|_| Refusal::Invalid)?;
-        changed = true;
+    let before = live_questions(before);
+    let next = live_questions(next);
+    if next.is_subset(&before) {
+        // Let a page that merged concurrent inserts above the limit still edit or remove them.
+        return Ok(None);
     }
-    Ok(changed.then(|| meta["questions"].clone()))
+    if next.len() > limits::QUESTION_PAGE {
+        return Err(Refusal::QuestionCapacity {
+            current: before.len(),
+            requested: next.len(),
+        });
+    }
+
+    let mut entries = meta["questions"].as_array().cloned().unwrap_or_default();
+    let new_ids: Vec<_> = next
+        .difference(&before)
+        .filter(|id| !entries.iter().any(|entry| entry["id"] == **id))
+        .collect();
+    if new_ids.is_empty() {
+        return Ok(None);
+    }
+
+    // Retain as much inactive history as fits, evicting oldest inactive entries first.
+    let mut excess = (entries.len() + new_ids.len()).saturating_sub(limits::QUESTION_PAGE);
+    entries.retain(|entry| {
+        if excess > 0 && !entry["id"].as_str().is_some_and(|id| next.contains(id)) {
+            excess -= 1;
+            return false;
+        }
+        true
+    });
+    let mut registry = Value::Array(entries);
+    for id in new_ids {
+        registry =
+            question_registry::apply(&registry, "question.add", &json!({ "id": id }), attribution)
+                .map_err(|_| Refusal::Invalid)?;
+    }
+    Ok(Some(registry))
 }
 
 #[cfg(test)]
@@ -89,30 +121,29 @@ mod tests {
     }
 
     #[test]
-    fn a_registered_id_is_kept_and_a_full_registry_refuses() {
-        let next = blocks(&[(A, "question")]);
-        let mut meta = json!({"questions": []});
-        let first = register(&meta, &blocks(&[]), &next, &attribution())
-            .unwrap()
-            .unwrap();
-        meta["questions"] = first.clone();
-        // The same id again (a purged block inserted anew) keeps its one entry.
-        assert_eq!(
-            register(&meta, &blocks(&[]), &next, &attribution())
-                .unwrap()
-                .unwrap(),
-            first
-        );
-        let full: Vec<Value> = (0..limits::QUESTION_PAGE)
+    fn inactive_entries_make_room_without_changing_live_metadata() {
+        let before = blocks(&[(A, "question")]);
+        let next = blocks(&[(A, "question"), (B, "question")]);
+        let mut entries: Vec<Value> = (0..limits::QUESTION_PAGE - 1)
             .map(|n| {
                 json!({"id": format!("20000000-0000-4000-8000-{n:012}"), "state": "open",
                        "attribution": attribution()})
             })
             .collect();
-        let meta = json!({"questions": full});
+        entries.push(
+            json!({"id": A, "state": "handled", "title": "Keep my title",
+                            "attribution": attribution()}),
+        );
+        let meta = json!({"questions": entries});
+        let got = register(&meta, &before, &next, &attribution())
+            .unwrap()
+            .unwrap();
+        let got = got.as_array().unwrap();
+        assert_eq!(&got[..limits::QUESTION_PAGE - 1], &entries[1..]);
+        assert_eq!(got.last().unwrap()["id"], B);
         assert_eq!(
-            register(&meta, &blocks(&[]), &next, &attribution()),
-            Err(Refusal::Capacity)
+            register(&meta, &blocks(&[]), &before, &attribution()),
+            Ok(None)
         );
     }
 }
