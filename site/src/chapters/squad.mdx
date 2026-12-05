@@ -22,7 +22,7 @@ Choosing a lead also offers to publish the current Ops leads to Core's orchestra
 
 Ops uses your configured user identity for the board. `tmt ops squad me` shows it; `tmt ops squad me ben` sets the same global name as `tmt config set user.name ben --global`. This is independent of which agent leads a squad.
 
-In Agents, `m` picks up a member for a move. Use the arrows to choose the position or squad, then review a cross-squad move before applying it. On a squad row, `x` previews deletion. Confirming moves its agents to Common pool without stopping them.
+In Agents, `m` picks up a member for a move. Use the arrows to choose the position or squad, then review a cross-squad move before applying it. On a squad row, press `x` to review deletion. **Delete** moves its agents to Common pool without stopping them and closes the squad room. When the preview offers a Core leads update, **Delete and publish** includes it in the same confirmation.
 
 ### The workspace
 
@@ -59,9 +59,9 @@ Read the footer and `?` for the keys available on the selected target. Your conf
 
 ### Activity: usage, rules and jobs
 
-At 200 columns or wider, Activity puts the usage chart and allowance above **Agents by TOK** in the left column. The full-height right column contains **Who can talk to whom**, the context panel and the bottom deck. At 120–199 columns, the chart and allowance span the top above the two columns. Below 120, the areas stack under that band and only the focused area opens. Tab and Shift+Tab move between the chart, agent list, matrix and deck when those areas are visible.
+At 180 columns or wider, Activity puts the usage chart and allowance above **Agents by TOK** in the left column. The right column shows **Who can talk to whom**, the **Rules**, **Jobs** or **Owner** deck, then a behavior card for the selection. At 120–179 columns, the chart and allowance span the top above the two columns. Below 120, the areas stack under that band and only the focused area opens. Tab and Shift+Tab move among the chart, agent list, matrix and deck when those areas are visible.
 
-The matrix shows who can send, who has to wait and who is blocked. The count shows messages this hour. Press `s` in the matrix to switch squads or view Leads. The context panel explains the selected agent’s non-default settings, the selected route’s sending status, count, limit and receiver’s batch, or the selected rule.
+The matrix shows who can send, who has to wait and who is blocked. The count shows messages this hour. Press `s` in the matrix to switch squads or view Leads. The behavior card explains the selected agent, route or rule.
 
 Press `[` and `]` to switch the deck between **Rules**, **Jobs** and **Owner**. Review Core’s preview before confirming rule changes. **Jobs** shows scheduled work and lets you pause, run or edit Ops jobs where allowed.
 
@@ -77,7 +77,7 @@ Reading older output pauses follow. **Jump to latest** or End returns to the new
 
 Talk shows the delivery status it gets from Core, including whether a message is waiting for a batch or delivery is unconfirmed.
 
-Submit `!command` in Talk to run a shell command in that member’s verified directory. `!!` is an alias. Output appears live in **Run command**. After a run finishes, press `s` to send the command, status and up to the last 200 captured lines to the original member as a separate Talk message. Your draft stays in the editor. A command’s **Run…** action opens the same window with the command filled in.
+Submit `!command` in Talk to run a shell command in that member’s verified directory. `!!` is an alias. Output appears live in **Run command**. A confirmed multi-line script runs as one unit. After a run finishes, press `s` to send the command, status and up to the last 200 captured lines to the original member as a separate Talk message. Your draft stays in the editor. A command’s **Run…** action opens the same window with the command filled in.
 
 While a command is running, Esc hides its panel. Press `!` outside the editor to bring the panel back.
 

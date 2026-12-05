@@ -1,6 +1,6 @@
 ---
 source: site/src/chapters/colab.mdx
-sourceRevision: 626b2bbe3afd634fe398725a27711cb2ebe076e0
+sourceRevision: da367b0711389253a44d7587e4faacab7de0f817
 title: チームで共有する1つのページ
 ---
 
@@ -42,6 +42,8 @@ Colab は Remote にマウントされるローカルサービスとして動作
 `tmt colab serve` でローカル space をバックグラウンドで起動します。起動済みの Remote door に接続するか、新たに起動します。コマンドは space のリンクを表示し、`tmt colab stop` は space を停止します。ページの内容は暗号化してローカルに保存されます。
 
 Colab が受け付けるブロックの種類とプロパティ、挿入例は `tmt colab block types` で確認できます。
+
+引用文には引用ブロック、節の区切りには区切り線、開閉できるブロックのまとまりにはトグルを使います。モックアップブロックの **Auto** は、幅の広い内容を列に収めます。対応するモックアップでは **Both** でライトとダークのプレビューを表示できます。
 
 Colab はブロック内の `https://` や `http://` で始まる URL を自動でリンクにします。ブラウザーでは、URL の後にスペースを入力するか Enter を押すとリンクになります。貼り付けでもリンクになります。表のセルにもリンクやその他のインライン書式が表示されます。
 

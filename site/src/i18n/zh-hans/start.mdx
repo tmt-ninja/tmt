@@ -1,6 +1,6 @@
 ---
 source: site/src/chapters/start.mdx
-sourceRevision: bea8380371d6853f01b1178f333f9d772f424a26
+sourceRevision: aacb148b765e3cf0a2999d860f16f4f4c4fdc91b
 title: tmt 使用手册
 ---
 
@@ -38,6 +38,8 @@ import { BandHead, Showcase } from "../../home/Showcase";
 <Mdx.h3 id="install-tmt">安装 TMT</Mdx.h3>
 
 <Cmd>{`$ curl -fsSL https://github.com/tmt-ninja/tmt/releases/latest/download/install.sh | sh`}</Cmd>
+
+原生安装程序支持搭载 Apple 芯片的 Mac，以及采用 64 位 Intel、AMD 或 Arm 处理器的 Linux。不支持 Intel Mac。
 
 安装程序将 `tmt` 放到 `~/.local/bin`，在终端中继续执行 `tmt setup`：查找你的 agent，并提供 Ops、Remote、Colab、Digest 及其附带技能。检查所选扩展和计划中的 agent 变更，再统一批准一次。之后随时可运行 `tmt setup` 补齐缺少的项目；setup 不会升级正常的已安装扩展。[设置详情 →](/working#tmt-setup) 如果找不到 `tmt`，将 `~/.local/bin` 加入 PATH 一次即可。
 

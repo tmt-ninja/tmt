@@ -1,6 +1,6 @@
 ---
 source: site/src/chapters/working.mdx
-sourceRevision: 5bbcb5d8f7465f9fd09acc8b2581f6665e30d35b
+sourceRevision: 7a3cf2117ee7aaded4f52bfcbe9d85da213d81a4
 title: 启动、发送、获取 reply
 ---
 
@@ -44,6 +44,8 @@ tmt 只记住 driver 通过 agent 钩子报告的内容。`/clear` 或新会话�
 名称全局通用，未保存时是临时的。`tmt mv` 重命名 identity，并保留它的会话、角色、笔记、元数据、房间和历史。重命名前发送的请求仍能到达，之后的新请求必须使用新名称。`tmt rm` 停用名称，窗格继续运行。已保存的名称需要 `--force`，同时移除角色和前导文本，保留消息往来记录。
 
 记录的 agent 仍在运行、已暂停或无法观察时，`tmt rm` 即使带有 `--force` 也会以 `AGENT_RUNNING` 拒绝。请先运行 `tmt stop <name>`，或在其窗格中退出 agent；如果无法观察 host，先恢复连接再试。手动绑定且没有 agent 记录的窗格仍按通常规则移除。
+
+在内置 host 上，如果 driver 和终端 supervisor 都支持，`tmt stop` 会先尝试通过 driver 的正常退出流程结束 agent。如果 agent 仍在运行，tmt 会核实仍是同一个进程再发送 TERM，必要时再次核实后发送 KILL。
 
 <Cmd>{`
 $ tmt mv reviewer code-review

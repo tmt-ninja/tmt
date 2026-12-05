@@ -1,6 +1,6 @@
 ---
 source: site/src/chapters/colab.mdx
-sourceRevision: 626b2bbe3afd634fe398725a27711cb2ebe076e0
+sourceRevision: da367b0711389253a44d7587e4faacab7de0f817
 title: Colab：全隊共用的一頁
 ---
 
@@ -41,6 +41,8 @@ Colab 作為本機服務執行，透過 Remote 掛載。瀏覽器經由該入口
 執行 `tmt colab serve`，在背景啟動本機 space。它會連接已執行的 Remote door，或啟動一個。指令會顯示 space 連結；`tmt colab stop` 停止該 space。頁面內容以加密形式儲存在本機。
 
 執行 `tmt colab block types` 可以查看 Colab 支援的區塊類型、屬性和插入範例。
+
+用引用區塊呈現引文，用分隔線區隔段落，或用可收合區塊將內容分組，讓讀者展開或收合。在 mockup 區塊中，**Auto** 會將較寬的內容縮放到欄寬以內。如果 mockup 支援主題，**Both** 會顯示淺色和深色預覽。
 
 Colab 會將區塊文字中直接輸入的 `https://` 或 `http://` 網址轉為連結。在瀏覽器中，可以在網址後輸入空格或按 Enter，也可以直接貼上網址。表格儲存格也會顯示連結和其他行內格式。
 

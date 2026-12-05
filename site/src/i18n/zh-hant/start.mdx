@@ -1,6 +1,6 @@
 ---
 source: site/src/chapters/start.mdx
-sourceRevision: bea8380371d6853f01b1178f333f9d772f424a26
+sourceRevision: aacb148b765e3cf0a2999d860f16f4f4c4fdc91b
 title: 給所有 agent 的一條通道
 ---
 
@@ -40,6 +40,8 @@ import { BandHead, Showcase } from "../../home/Showcase";
 <Mdx.h3 id="install-tmt">安裝 TMT</Mdx.h3>
 
 <Cmd>{`$ curl -fsSL https://github.com/tmt-ninja/tmt/releases/latest/download/install.sh | sh`}</Cmd>
+
+原生安裝程式支援搭載 Apple 晶片的 Mac，以及採用 64 位元 Intel、AMD 或 Arm 處理器的 Linux。Intel Mac 已不在支援範圍。
 
 安裝程式會把 `tmt` 放進 `~/.local/bin`，並在終端機中接著執行 `tmt setup`：找出你的 agent，提供 Ops、Remote、Colab、Digest 及其附帶 skill。檢查選取的擴充套件與預計進行的 agent 變更，再一次核准。之後隨時可執行 `tmt setup` 補齊缺少的項目；setup 不會升級正常的已安裝擴充套件。[設定詳情 →](/working#tmt-setup) 如果找不到 `tmt`，請把 `~/.local/bin` 加進 PATH（只需做一次）。
 

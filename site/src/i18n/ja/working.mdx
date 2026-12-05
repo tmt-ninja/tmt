@@ -1,6 +1,6 @@
 ---
 source: site/src/chapters/working.mdx
-sourceRevision: 5bbcb5d8f7465f9fd09acc8b2581f6665e30d35b
+sourceRevision: 7a3cf2117ee7aaded4f52bfcbe9d85da213d81a4
 title: 起動して、送り、返事を受け取る
 ---
 
@@ -48,6 +48,8 @@ agent がセッションを確認する前に再開に失敗すると、tmt は�
 名前は全体で共通で、保存しない限り一時的です。`tmt mv` は名前を変え、会話、role、notes、メタデータ、room、履歴をすべて引き継ぎます。変更前に送られたリクエストは引き続き届きますが、新しいリクエストには新しい名前を使います。`tmt rm` は名前を廃止し、ペインは動かしたままにします。保存済みの名前には `--force` が必要です。その場合は role と preamble も消えますが、やり取りは残ります。
 
 記録された agent が実行中、一時停止中、または状態を確認できない場合、`tmt rm` は `--force` があっても `AGENT_RUNNING` で拒否します。先に `tmt stop <name>` を実行するか、そのペインで agent を終了してください。host を確認できない場合は接続を回復してから再試行します。手動で紐付けたペインに agent の記録がない場合は、通常どおり削除できます。
+
+組み込み host では、driver と端末の supervisor が対応している場合、`tmt stop` はまず driver の正常終了手順を試します。agent が実行を続ける場合は、同じプロセスであることを確認して TERM を送り、必要なら再確認してから KILL を送ります。
 
 <Cmd>{`
 $ tmt mv reviewer code-review
