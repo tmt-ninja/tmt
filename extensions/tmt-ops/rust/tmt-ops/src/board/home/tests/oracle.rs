@@ -2770,38 +2770,6 @@ fn check_oracle_part(part: usize) {
         expected.len(),
         "oracle partition {part}: frame count"
     );
-    // Temporary CI evidence for #7256. Export only decoded differences, then
-    // let the existing parity check fail as usual. This never writes a fixture.
-    for (index, (after, before)) in actual.iter().zip(&expected).enumerate() {
-        if after == before {
-            continue;
-        }
-        let mut changes = serde_json::Map::new();
-        for (field, old) in before.as_object().expect("frame object") {
-            let new = &after[field];
-            if old == new {
-                continue;
-            }
-            let change = if let (Some(old), Some(new)) = (old.as_array(), new.as_array()) {
-                json!(
-                    (0..old.len().max(new.len()))
-                        .filter(|index| old.get(*index) != new.get(*index))
-                        .map(|index| json!([index, old.get(index), new.get(index)]))
-                        .collect::<Vec<_>>()
-                )
-            } else {
-                json!([old, new])
-            };
-            changes.insert(field.clone(), change);
-        }
-        eprintln!(
-            "HOME_DECODED {}",
-            json!({
-                "part": part, "index": index, "state": before["state"], "look": before["look"],
-                "width": before["width"], "height": before["height"], "changes": changes,
-            })
-        );
-    }
     for (actual, expected) in actual.iter().zip(&expected) {
         if actual == expected {
             continue;
@@ -2944,56 +2912,14 @@ fn record_home_oracle() {
             env!("CARGO_MANIFEST_DIR"),
             "/src/board/home/tests/oracle.json"
         ),
-        generated_home_oracle(),
+        serde_json::to_string_pretty(&encode_oracle(
+            captures(),
+            Some(&serde_json::from_str::<Value>(include_str!("oracle.json")).unwrap()),
+        ))
+        .unwrap()
+            + "\n",
     )
     .unwrap();
-}
-
-fn generated_home_oracle() -> String {
-    serde_json::to_string_pretty(&encode_oracle(
-        captures(),
-        Some(&serde_json::from_str::<Value>(include_str!("oracle.json")).unwrap()),
-    ))
-    .unwrap()
-        + "\n"
-}
-
-/// Temporary hosted recording for #7256. Both files and the command are
-/// confined to private test data. The checkout itself is never written.
-#[test]
-fn export_reviewed_home_recording_to_ci() {
-    use std::process::Command;
-
-    let private = std::env::temp_dir().join(format!("home-record-{}", std::process::id()));
-    fs::create_dir(&private).unwrap();
-    let old = private.join("before.json");
-    let new = private.join("after.json");
-    fs::write(&old, include_str!("oracle.json")).unwrap();
-    fs::write(&new, generated_home_oracle()).unwrap();
-    let output = Command::new("git")
-        .args([
-            "diff",
-            "--no-index",
-            "--no-ext-diff",
-            "--no-textconv",
-            "--color=never",
-            "--",
-        ])
-        .arg(&old)
-        .arg(&new)
-        .output();
-    fs::remove_dir_all(private).unwrap();
-    let output = output.unwrap();
-    assert_eq!(output.status.code(), Some(1), "{output:?}");
-    let diff = std::str::from_utf8(&output.stdout).unwrap();
-    let mut hunks = diff.lines().skip_while(|line| !line.starts_with("@@ "));
-    let first = hunks.next().expect("generated oracle patch");
-    eprintln!("HOME_RECORD_BEGIN");
-    for line in std::iter::once(first).chain(hunks) {
-        eprintln!("HOME_RECORD {}", json!(line));
-    }
-    eprintln!("HOME_RECORD_END");
-    panic!("Temporary export: nextest retains the generator patch in failure output.");
 }
 
 #[test]
