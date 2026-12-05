@@ -80,7 +80,7 @@ fn rows_show_state_owner_schedule_and_next_and_expand_in_place() {
     );
     let columns = Columns::for_width(true, 80);
     let screen = paint(rows, columns, 80, 8);
-    assert!(screen[0].contains("● c0"), "{screen:#?}");
+    assert!(screen[0].contains("✓ c0"), "{screen:#?}");
     assert!(screen[0].contains("every 30m"), "{screen:#?}");
     assert!(
         screen[0].contains("Mon 10-05 00:30") && screen[0].contains("tmt-core"),

@@ -298,7 +298,7 @@ fn cursor_uses_the_mark_id_gap_and_tracks_refresh_survivors_without_state_change
                     }
                     assert_eq!(
                         buffer[(row.x, row.y)].symbol(),
-                        if index == 0 { "●" } else { "○" }
+                        if index == 0 { "✓" } else { "○" }
                     );
                     assert_eq!(
                         buffer[(row.x + 1, row.y)].symbol(),
