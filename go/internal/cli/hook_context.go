@@ -86,6 +86,53 @@ func boundedPromptContext(snapshot core.CallerContextSnapshot, contributions []e
 
 var errManagedPromptContextChanged = errors.New("managed prompt context changed before commit")
 
+// Native continue_awaiting_session requires explicit launch coordinates and
+// the same live runtime. Its CAS runs before the ordinary prompt render fence.
+func awaitingManagedPrompt(binding core.Binding, launch *hookCoordinates) bool {
+	state := binding.Session
+	return launch != nil && binding.Server.Host == "tmux" && state.PlainProgram == nil &&
+		launch.IdentityID == binding.IdentityID && launch.BindingID == binding.ID &&
+		state.LaunchOwner != nil && *state.LaunchOwner == launch.Owner && validHookIncarnation(launch.Owner) &&
+		hookAwaitingNextSession(state)
+}
+
+func (app application) continueManagedPrompt(ctx context.Context, root home.Root, store ports.Store,
+	target managedPromptTarget, main core.ProcessIncarnation, now uint64, mode core.ResumeRuntimeMode,
+	write func(ports.BindingRepo, ports.OwnedSessionContinuation) (bool, error),
+) (*core.Binding, error) {
+	state := target.binding.Session
+	if state.LaunchOwner == nil || state.Runtime == nil || *state.Runtime != main {
+		return nil, nil
+	}
+	var snapshot *core.ResumeSnapshot
+	if err := store.Read(ctx, func(tx ports.StoreTx) error {
+		var err error
+		snapshot, err = tx.Bindings().ReadResume(target.binding.IdentityID)
+		return err
+	}); err != nil || snapshot == nil || !reflect.DeepEqual(snapshot.PriorBinding, &target.binding) {
+		return nil, err
+	}
+	if active, _ := core.EvaluateBinding(snapshot.Identity, snapshot.PriorBinding, target.probe); active != core.BindingActive {
+		return nil, nil
+	}
+	event := ports.OwnedSessionContinuation{Expected: target.binding, PreferencesFence: snapshot.Fence,
+		Owner: *state.LaunchOwner, Runtime: main, Session: target.session, ObservedAtMs: now}
+	err := commitDigestContinuation(ctx, func(ctx context.Context) (ports.Store, func() error, error) {
+		return app.openClaudeContinuationStore(ctx, root)
+	}, event, write)
+	if err == hookDigestRefusal("launch:binding") {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	fresh, err := readContinuedDigest(ctx, store, event, target.probe, target.driver, mode)
+	if err != nil {
+		return nil, err
+	}
+	return fresh.PriorBinding, nil
+}
+
 type managedPromptTarget struct {
 	binding core.Binding
 	probe   core.EndpointProbe

@@ -225,7 +225,8 @@ func (app application) dispatchHook(ctx context.Context, root home.Root, inv inv
 		app.observeClaudeStop(ctx, root, stop, scope, inv.has("activity-only"))
 		return hookReport{}
 	}
-	prompt := claude.PromptSession(body) != ""
+	promptSession := claude.PromptSession(body)
+	prompt := promptSession != ""
 	lifecycle, decoded := claude.DecodeLifecycle(body)
 	// Native observe: a payload no turn, prompt, activity or lifecycle decoder
 	// admits is Err. Activity events stay silent until CLI-29 ports them.
@@ -270,11 +271,34 @@ func (app application) dispatchHook(ctx context.Context, root home.Root, inv inv
 		return hookReport{}
 	}
 	if prompt {
-		observation, err := claude.ProveDigestPrompt(ctx, body, capture, observer)
-		if err != nil || observation == nil {
-			return hookReport{}
+		target := managedPromptTarget{capture.Binding, capture.Probe, core.DriverClaude, promptSession}
+		var observation *ports.DigestPromptObservation
+		if awaitingManagedPrompt(capture.Binding, &launch) {
+			main, err := claude.ProveAwaitingPromptRuntime(ctx, capture, observer)
+			if err != nil {
+				return app.hookFailed("claude", body, false)
+			}
+			if main.PID == 0 {
+				return hookReport{}
+			}
+			binding, err := app.continueManagedPrompt(ctx, root, store, target, main, capture.ObservedAtMs,
+				"default", ports.BindingRepo.ContinueClaudeSession)
+			if err != nil {
+				return app.hookFailed("claude", body, false)
+			}
+			if binding == nil {
+				return hookReport{}
+			}
+			target.binding = *binding
+			observation = &ports.DigestPromptObservation{Expected: *binding, Owner: capture.Owner,
+				Runtime: main, ProviderSession: promptSession, ObservedAtMs: capture.ObservedAtMs}
+		} else {
+			var err error
+			observation, err = claude.ProveDigestPrompt(ctx, body, capture, observer)
+			if err != nil || observation == nil {
+				return hookReport{}
+			}
 		}
-		target := managedPromptTarget{capture.Binding, capture.Probe, core.DriverClaude, observation.ProviderSession}
 		text, admitted, err := commitManagedPrompt(ctx, store, target,
 			func() (string, error) { return renderManagedPrompt(ctx, root, target) },
 			func(repo ports.BindingRepo) (bool, error) { return repo.ObserveDigestPrompt(*observation) })

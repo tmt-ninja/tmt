@@ -4,9 +4,11 @@ package cli
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -159,6 +161,26 @@ func (r managedPromptFixtureRepo) ReadResume(core.IdentityID) (*core.ResumeSnaps
 	return new(r.fixture.current), nil
 }
 
+func TestAwaitingManagedPromptRequiresExactLaunch(t *testing.T) {
+	owner := core.ProcessIncarnation{PID: 42, StartIdentity: hookStart}
+	launch := hookCoordinates{IdentityID: "identity", BindingID: "binding", Owner: owner}
+	binding := core.Binding{ID: launch.BindingID, IdentityID: launch.IdentityID, Server: core.ServerEvidence{Host: "tmux"},
+		Session: core.BindingSessionState{RuntimeState: "unknown", LastTransition: new("ended"),
+			Runtime: &core.ProcessIncarnation{PID: 43, StartIdentity: hookStart}, LaunchOwner: &owner}}
+	if !awaitingManagedPrompt(binding, &launch) || awaitingManagedPrompt(binding, nil) {
+		t.Fatal("awaiting session requires a matching launch")
+	}
+	foreign := launch
+	foreign.Owner.StartIdentity = "replaced"
+	if awaitingManagedPrompt(binding, &foreign) {
+		t.Fatal("replaced owner admitted a continuation")
+	}
+	binding.Session.PlainProgram = new("plain")
+	if awaitingManagedPrompt(binding, &launch) {
+		t.Fatal("plain process admitted a continuation")
+	}
+}
+
 func TestManagedProviderPromptContextMatchesNative(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 90*time.Second)
 	defer cancel()
@@ -281,16 +303,33 @@ esac
 					if got := read(tc.end); got != "" {
 						t.Fatalf("end output = %q", got)
 					}
+					assertManagedPromptRuntime(t, ctx, root, "unknown")
 					send(tc.afterEnd)
-					if got := read(tc.afterEnd); got != "" {
-						t.Fatalf("prompt after end = %q", got)
+					if got := read(tc.afterEnd); got != want {
+						t.Fatalf("prompt after end = %q, want %q", got, want)
 					}
-					if got := read("prompt-context.calls"); got != "context\n" {
-						t.Fatalf("extension calls = %q, want one current prompt call", got)
+					assertManagedPromptRuntime(t, ctx, root, "running")
+					if got := read("prompt-context.calls"); got != "context\ncontext\n" {
+						t.Fatalf("extension calls = %q, want current and continued prompt calls", got)
 					}
 				})
 			}
 		})
+	}
+}
+
+func assertManagedPromptRuntime(t *testing.T, ctx context.Context, root home.Root, want string) {
+	t.Helper()
+	dsn := url.URL{Scheme: "file", Path: root.Database, RawQuery: "mode=ro&_pragma=busy_timeout%28100%29"}
+	db, err := sql.Open("sqlite", dsn.String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	var state, transition string
+	if err := db.QueryRowContext(ctx, "SELECT runtime_state,last_transition FROM bindings").Scan(&state, &transition); err != nil ||
+		state != want || transition != "ended" {
+		t.Fatalf("runtime after lifecycle callback = %q/%q (%v), want %s/ended", state, transition, err, want)
 	}
 }
 

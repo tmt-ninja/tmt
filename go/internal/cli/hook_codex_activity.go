@@ -21,10 +21,18 @@ func (app application) runCodexActivity(ctx context.Context, root home.Root, lau
 	err := app.withCodexHookEvidence(ctx, root, launch, codex.LifecycleHook{Session: event.Session}, event.Kind == codex.HookTurnStarted, process.Runner{},
 		func(store ports.Store, evidence codexHookEvidence) error {
 			if event.Kind == codex.HookTurnStarted {
+				target := managedPromptTarget{evidence.expected, evidence.probe, core.DriverCodex, event.Session}
+				if evidence.mode == core.ResumeRuntimeEmbedded && awaitingManagedPrompt(evidence.expected, launch) {
+					binding, err := app.continueManagedPrompt(ctx, root, store, target, evidence.main, evidence.observedAt,
+						core.ResumeRuntimeEmbedded, ports.BindingRepo.ContinueCodexSession)
+					if err != nil || binding == nil {
+						return err
+					}
+					evidence.expected, target.binding = *binding, *binding
+				}
 				if !exactCodexActivitySession(evidence, event.Session) {
 					return nil
 				}
-				target := managedPromptTarget{evidence.expected, evidence.probe, core.DriverCodex, event.Session}
 				context, committed, err := commitManagedPrompt(ctx, store, target,
 					func() (string, error) { return renderManagedPrompt(ctx, root, target) },
 					func(repo ports.BindingRepo) (bool, error) {

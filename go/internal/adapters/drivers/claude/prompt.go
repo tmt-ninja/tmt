@@ -11,8 +11,25 @@ import (
 	"unicode/utf8"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime"
+	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 )
+
+// ProveAwaitingPromptRuntime proves the same live process for a launch-owned
+// prompt that may name a conversation after a lifecycle end.
+func ProveAwaitingPromptRuntime(ctx context.Context, capture StartupCapture, observer runtime.Observer) (core.ProcessIncarnation, error) {
+	recorded := recordedIncarnation(capture.Binding.Session.Runtime)
+	if !recorded.Valid() {
+		return core.ProcessIncarnation{}, nil
+	}
+	reported, present := os.LookupEnv("CLAUDE_PID")
+	main, err := proveManagedHook(ctx, capture.Identity, capture.Binding, capture.Probe,
+		recordedIncarnation(&capture.Owner), observer, os.Getpid(), reported, present)
+	if err != nil || main != recorded {
+		return core.ProcessIncarnation{}, err
+	}
+	return *capture.Binding.Session.Runtime, nil
+}
 
 // PromptSession recognizes the main prompt envelope without retaining the
 // prompt text or reading the transcript path.
