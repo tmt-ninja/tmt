@@ -92,7 +92,7 @@ func TestNonTmuxIdleProofChecksEndpointThenExactProcesses(t *testing.T) {
 	paneStart := start
 	const replacement = "ps-v1:Mon Jan 2 15:04:06 2006"
 	for _, host := range []string{"pty", "fixture"} {
-		for _, state := range []string{"live", "marker drift", "unknown endpoint", "host error", "runtime drift", "owner suspended", "owner error", "post-claim owner drift"} {
+		for _, state := range []string{"live", "marker drift", "unknown endpoint", "host error", "runtime drift", "owner suspended", "owner error", "post-claim owner drift", "ownerless", "ended", "legacy ended", "off-pane ended", "broken ancestry"} {
 			t.Run(host+"/"+state, func(t *testing.T) {
 				session := "remembered-session"
 				binding := core.Binding{
@@ -102,6 +102,18 @@ func TestNonTmuxIdleProofChecksEndpointThenExactProcesses(t *testing.T) {
 						Runtime:     &core.ProcessIncarnation{PID: 40, StartIdentity: start},
 						LaunchOwner: &core.ProcessIncarnation{PID: 41, StartIdentity: start}},
 				}
+				if state == "ownerless" {
+					binding.Session.LaunchOwner = nil
+				}
+				if state == "ended" || state == "off-pane ended" || state == "broken ancestry" {
+					binding.Session.RuntimeState = "ended"
+				}
+				if state == "legacy ended" {
+					ended := "ended"
+					binding.Session.RuntimeState = "unknown"
+					binding.Session.LastTransition = &ended
+				}
+
 				launch := core.DigestLaunchFence{Expected: binding, Driver: core.DriverClaude, ProviderSession: session}
 				marker := &core.BindingMarker{Name: "Worker", CanonicalName: "worker", BindingID: binding.ID,
 					IdentityID: binding.IdentityID, ServerID: binding.Server.ID, PanePID: binding.PanePID}
@@ -149,6 +161,19 @@ func TestNonTmuxIdleProofChecksEndpointThenExactProcesses(t *testing.T) {
 							t.Fatalf("unexpected probe: %d", pid)
 						}
 						return got, nil
+					}, func(_ context.Context, pid int) ([]int, error) {
+						events = append(events, "ancestry")
+						if pid != 40 {
+							t.Fatalf("unexpected ancestry for %d", pid)
+						}
+						switch state {
+						case "off-pane ended":
+							return []int{41, 1}, nil
+						case "broken ancestry":
+							return nil, errors.New("incomplete ancestry")
+						default:
+							return []int{40, 1}, nil
+						}
 					}),
 					send: func(context.Context, core.DigestLaunchFence, string, idleRecheck) (ports.DeliveryOutcome, bool, error) {
 						events = append(events, "send")
@@ -166,16 +191,27 @@ func TestNonTmuxIdleProofChecksEndpointThenExactProcesses(t *testing.T) {
 					want = append(want, "runtime")
 				case "owner suspended", "owner error":
 					want = append(want, "runtime", "owner")
-				case "live", "post-claim owner drift":
-					want = append(want, "runtime", "owner", "read")
+				case "off-pane ended", "broken ancestry":
+					want = append(want, "runtime", "ancestry")
+				case "live", "post-claim owner drift", "ownerless", "ended", "legacy ended":
+					proof := []string{"runtime"}
+					if state == "ended" || state == "legacy ended" {
+						proof = append(proof, "ancestry")
+					}
+					if state != "ownerless" {
+						proof = append(proof, "owner")
+					}
+					want = append(want, proof...)
+					want = append(want, "read")
 					if target == nil {
 						t.Fatalf("exact proof failed: %v", events)
 					}
 					afterClaim = true
 					outcome, started, err := target.Send(t.Context(), "checklist")
 					expected := ports.DeliveryNotStarted
-					want = append(want, "read", "endpoint", "runtime", "owner")
-					if state == "live" {
+					want = append(want, "read", "endpoint")
+					want = append(want, proof...)
+					if state != "post-claim owner drift" {
 						expected = ports.DeliveryDelivered
 						want = append(want, "read", "send")
 					}

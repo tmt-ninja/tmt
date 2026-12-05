@@ -13,35 +13,47 @@ const openDigestContinuation = `identity_id=?1 AND projection='full' AND opportu
 func (s *Storage) DigestIdleBinding(ctx context.Context, id core.IdentityID) (*core.DigestLaunchFence, error) {
 	var fence *core.DigestLaunchFence
 	err := s.transact(ctx, true, func(r records) error {
-		recipient, err := digestRecipientEvidence(r, id)
-		if isNoRows(err) {
-			return nil
-		}
-		if err != nil {
-			return err
-		}
-		binding := recipient.binding
-		if binding == nil || binding.Session.RuntimeState != "running" || binding.Session.LaunchOwner == nil ||
-			binding.Session.PlainProgram != nil || !recipient.currentUsage || !recipient.supportsDigestIdle() {
-			return nil
-		}
-		activity := recipient.activity()
-		if activity == nil || core.DigestPhase(activity.State) != core.DigestPhaseIdle {
-			return nil
-		}
-		var open bool
-		if err := r.one("SELECT EXISTS(SELECT 1 FROM focus_checklists WHERE "+openDigestContinuation+")", id).Scan(&open); err != nil {
-			return err
-		}
-		if !open {
-			fence = &core.DigestLaunchFence{Expected: *binding, Driver: *recipient.driver, ProviderSession: activity.Session}
-		}
-		return nil
+		var err error
+		fence, err = readDigestIdleBinding(r, id)
+		return err
 	})
 	if err != nil {
 		return nil, err
 	}
 	return fence, nil
+}
+
+func readDigestIdleBinding(r records, id core.IdentityID) (*core.DigestLaunchFence, error) {
+	recipient, err := digestRecipientEvidence(r, id)
+	if isNoRows(err) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	binding := recipient.binding
+	if binding == nil || binding.Session.Runtime == nil || binding.Session.PlainProgram != nil ||
+		!recipient.currentUsage || !recipient.supportsDigestIdle() {
+		return nil, nil
+	}
+	session := binding.Session
+	if binding.Server.Host == "tmux" {
+		if session.RuntimeState != "running" || session.LaunchOwner == nil {
+			return nil, nil
+		}
+	} else if session.RuntimeState != "running" && session.RuntimeState != "ended" &&
+		!(session.RuntimeState == "unknown" && session.LastTransition != nil && *session.LastTransition == "ended") {
+		return nil, nil
+	}
+	activity := recipient.activity()
+	if activity == nil || core.DigestPhase(activity.State) != core.DigestPhaseIdle {
+		return nil, nil
+	}
+	var open bool
+	if err := r.one("SELECT EXISTS(SELECT 1 FROM focus_checklists WHERE "+openDigestContinuation+")", id).Scan(&open); err != nil || open {
+		return nil, err
+	}
+	return &core.DigestLaunchFence{Expected: *binding, Driver: *recipient.driver, ProviderSession: activity.Session}, nil
 }
 
 func (d digestRecipient) supportsDigestIdle() bool {

@@ -1,6 +1,8 @@
 package storage
 
 import (
+	"errors"
+	"reflect"
 	"testing"
 
 	"github.com/tmt-ninja/tmt/go/internal/core"
@@ -135,5 +137,45 @@ func TestDigestIdleBindingReadsNativeAgyAndPiActivity(t *testing.T) {
 				t.Fatalf("working activity was admitted as idle: %+v", fence)
 			}
 		})
+	}
+}
+
+func TestNonTmuxDigestIdleClaimKeepsSavedRuntimeAndStopFence(t *testing.T) {
+	parallelStorageFixture(t)
+	store := bindingFixture(t)
+	ctx := t.Context()
+	binding := publishBindingFixture(t, store, reservationFixture(bindingID1, bindingOwnerID, "%1"))
+	seedDigestRequest(t, store, 1, false)
+	editResumeFixture(t, store, `UPDATE bindings SET transport='pty',pane_id='pty_fixture',runtime_state='ended',
+		last_transition='ended',runtime_pid=601,runtime_start_identity='runtime',observed_provider_session_id='session' WHERE id=?`, binding.ID)
+	editResumeFixture(t, store, `INSERT INTO identity_session_preferences
+		(identity_id,preferred_harness,remembered_harness,runtime_mode,provider_session_id,driver_state_version,driver_state)
+		VALUES (?,'claude','claude','default','session',3,
+		'{"activity":{"session":"session","pid":601,"start":"runtime","state":"idle","turn":null,"sinceMs":10000,"lastActivityMs":10000}}')`,
+		bindingOwnerID)
+	if _, err := store.MarkDue(ctx, core.DigestDueQuery{IdentityID: bindingOwnerID, NowMs: 12000}); err != nil {
+		t.Fatal(err)
+	}
+	fence, err := store.DigestIdleBinding(ctx, bindingOwnerID)
+	if err != nil || fence == nil || fence.Expected.Session.RuntimeState != "ended" || fence.Expected.Session.LaunchOwner != nil {
+		t.Fatalf("ended ownerless candidate = %+v, %v", fence, err)
+	}
+	claim := core.DigestClaim{IdentityID: bindingOwnerID, ChecklistID: digestTestChecklist, AttemptToken: digestTestToken,
+		Opportunity: core.DigestOpportunityTurnBoundary, Kind: core.DigestProjectionFull, NowMs: 12000, Launch: fence}
+	if got, err := store.Claim(ctx, claim); got != nil || !errors.Is(err, DigestLaunchBindingChanged) {
+		t.Fatalf("Stop admitted the idle-only row: %+v, %v", got, err)
+	}
+	claim.Opportunity = core.DigestOpportunityIdle
+	editResumeFixture(t, store, "UPDATE bindings SET last_transition='started' WHERE id=?", binding.ID)
+	if got, err := store.Claim(ctx, claim); got != nil || !errors.Is(err, DigestLaunchBindingChanged) {
+		t.Fatalf("idle claim admitted exact row drift: %+v, %v", got, err)
+	}
+	editResumeFixture(t, store, "UPDATE bindings SET last_transition='ended' WHERE id=?", binding.ID)
+	if got, err := store.Claim(ctx, claim); got == nil || err != nil {
+		t.Fatalf("idle claim = %+v, %v", got, err)
+	}
+	after, err := store.DigestIdleBinding(ctx, bindingOwnerID)
+	if err != nil || !reflect.DeepEqual(after, fence) {
+		t.Fatalf("idle claim rewrote saved runtime: before %+v, after %+v, %v", fence, after, err)
 	}
 }
