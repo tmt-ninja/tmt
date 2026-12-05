@@ -580,4 +580,27 @@ fn schema6_session_row_and_grant_survive_multi_session_migration() {
         .unwrap(),
         2
     );
+
+    // A database that already has cloud history must still open for its direct sessions.
+    let carrier = b"test-only archived cloud carrier";
+    db.execute(
+        "INSERT INTO cloud_transport (peer_id, kind, id, carrier, created_ms)
+         VALUES ('retired-peer', 'inbox', 'archived-request', ?1, 1)",
+        [&carrier[..]],
+    )
+    .unwrap();
+    drop(db);
+    drop(Store::open(&layout.serve_lock().unwrap()).unwrap());
+    let reopened = Connection::open(layout.directory.join("remote.db")).unwrap();
+    let (server_sequence, saved_carrier): (String, Vec<u8>) = reopened
+        .query_row(
+            "SELECT sessions.next_server_sequence, cloud_transport.carrier
+             FROM sessions, cloud_transport
+             WHERE sessions.session_id='session' AND cloud_transport.id='archived-request'",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .unwrap();
+    assert_eq!(server_sequence, "9");
+    assert_eq!(saved_carrier, carrier);
 }

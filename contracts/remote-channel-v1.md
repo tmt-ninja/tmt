@@ -3374,30 +3374,6 @@ queries use the automatic collection-scope `createdAt` ascending index and its s
 `__name__` suffix; they require no composite. The superseded admission-service policy above
 is not deployed.
 
-### Proposal: Cloudflare Worker and Durable Objects
-
-**Authentication superseded:** see the [historical proposal status](#superseded-cloud-authentication-proposal).
-
-Only the Worker is publicly reachable. It checks exact route/framing, byte and rate bounds,
-browser Origin (absent for `cli`), live admission projection and the device signature over the
-carrier before forwarding. Unknown, unsigned, expired or revoked operation traffic receives the
-generic pre-auth refusal; syntactically valid ciphertext alone grants nothing. Verification must
-conform to the existing strict Ed25519 profile; native Worker crypto availability is not proof of
-its strict-refusal semantics.
-
-A per-machine Durable Object isolates bounded transport inbox/outbox state and per-device
-connections. Connector authentication is restricted to that machine and is separate from paired
-device proof; only the connector publishes admission projections and responses. The object never
-decides operation authority, decrypts operation payloads or executes core. HTTP/WebSocket success
-means delivery only. Connection admission grants no session or scope, and each application frame
-passes the same checks. Missing projection leases, quota exhaustion and storage failures refuse
-rather than queue invisibly. Invalidating a device projection closes its subscriptions.
-
-Relay objects and blob bindings are separate per declared extension namespace. The
-[extension admission hook](#extension-channel-api) applies to append, subscription, objects and
-awareness before relay effects; an unavailable hook refuses. A shared-page user cannot reach the
-operation object through relay credentials, a namespace alias or a Worker fragment.
-
 ### End-to-end operation encryption
 
 **Implemented library and key lifecycle:** native machine-to-machine descriptor sign/verify,

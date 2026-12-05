@@ -203,13 +203,11 @@ registry, release catalog, process runner, archive parser or memory/MCP layer.
 ## Remote extension
 
 `extensions/tmt-remote` owns the Remote door, its browser SDK and `<dataRoot>/remote/`.
-Behavior: [channel contract](contracts/remote-channel-v1.md) and
-[message v1](contracts/remote-message-v1.md); structure:
+Behavior: [channel contract](contracts/remote-channel-v1.md); structure:
 [tmt-remote architecture](.agents/skills/tmt-remote/references/architecture.md).
 
 - **Core.** Core distrusts Remote. Remote calls only public Core JSON through the absolute
-  `TMT_EXECUTABLE`/`tmt-invoke`. `talk --remote` reaches the serving owner, which dispatches
-  to Core under the same ID; finals are receipt-bound Core `reply`s.
+  `TMT_EXECUTABLE`/`tmt-invoke`.
 - **Extensions.** Only Remote's public CLI, browser SDK and `tmt-extension-objects`; no
   private Remote state.
 - **Colab.** Owner-installed at `/r/<prefix>/x/colab/`; see [Colab](#colab-extension).
