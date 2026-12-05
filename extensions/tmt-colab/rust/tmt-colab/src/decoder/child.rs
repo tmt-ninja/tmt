@@ -1896,6 +1896,10 @@ fn baseline(input: &[u8]) -> Result<(), DecodeFault> {
             .as_ref()
             .is_some_and(|v| !crate::page_state::valid_icon(v))
         || wire
+            .resources
+            .as_ref()
+            .is_some_and(|v| !crate::resources::valid(v))
+        || wire
             .creator
             .as_ref()
             .is_some_and(|v| crate::question_registry::validate_creator(v).is_err())
@@ -1960,6 +1964,7 @@ fn baseline(input: &[u8]) -> Result<(), DecodeFault> {
                 work: wire.work.as_ref(),
                 page_state: wire.page_state.as_ref(),
                 icon: wire.icon.as_ref(),
+                resources: wire.resources.as_ref(),
                 work_fields: wire.work_fields.as_ref(),
                 converted_at: wire.converted_at.as_ref(),
                 legacy_layout: wire.legacy_layout.as_ref(),
@@ -1969,7 +1974,7 @@ fn baseline(input: &[u8]) -> Result<(), DecodeFault> {
             }
             // Work rides on an ordinary page's single baseline update, never on a shell or on the
             // chunked creation of a new page.
-            if (wire.page_state.is_some() || wire.work_fields.is_some())
+            if (wire.page_state.is_some() || wire.work_fields.is_some() || wire.resources.is_some())
                 && (shell.is_some() || chunk_bytes.is_some())
             {
                 return Err(DecodeFault::InvalidInput);
@@ -2084,7 +2089,10 @@ fn baseline(input: &[u8]) -> Result<(), DecodeFault> {
     if producing && projection["meta"].get("pageState") != wire.page_state.as_ref() {
         return Err(DecodeFault::Rejected);
     }
-    if producing && projection["meta"].get("icon") != wire.icon.as_ref() {
+    if producing
+        && (projection["meta"].get("icon") != wire.icon.as_ref()
+            || projection["meta"].get("resources") != wire.resources.as_ref())
+    {
         return Err(DecodeFault::Rejected);
     }
     if producing
@@ -2227,6 +2235,7 @@ struct BaselineMeta<'a> {
     work: Option<&'a Value>,
     page_state: Option<&'a Value>,
     icon: Option<&'a Value>,
+    resources: Option<&'a Value>,
     work_fields: Option<&'a Value>,
     converted_at: Option<&'a Value>,
     legacy_layout: Option<&'a Value>,
@@ -2249,6 +2258,7 @@ impl BaselineMeta<'_> {
             ("fromTemplate", self.from_template),
             ("pageState", self.page_state),
             ("icon", self.icon),
+            ("resources", self.resources),
             ("convertedAt", self.converted_at),
             ("legacyLayout", self.legacy_layout),
         ] {
@@ -2342,6 +2352,7 @@ mod baseline_tests {
                 &BaselineMeta {
                     page_state: None,
                     icon: None,
+                    resources: None,
                     work_fields: None,
                     converted_at: None,
                     legacy_layout: None,

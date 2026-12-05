@@ -32,6 +32,7 @@ export type PageHeaderAction =
   | 'chat'
   | 'comments'
   | 'tidy'
+  | 'resources'
   | 'agents'
   | 'files'
   | 'source'

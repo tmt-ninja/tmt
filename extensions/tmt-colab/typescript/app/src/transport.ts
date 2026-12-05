@@ -99,6 +99,7 @@ export interface PageSnapshot extends PageSummary {
   /** The page's sub-pages and summary (`meta.work`); never on a dashboard. */
   readonly work?: Projection['work'];
   readonly pageState?: Projection['pageState'];
+  readonly resources?: Projection['resources'];
   readonly creator?: Projection['creator'];
   readonly questions?: Projection['questions'];
   readonly creationRecipient?: Projection['creationRecipient'];
@@ -133,6 +134,13 @@ export interface WorkOutcome {
   /** The page a committed `subpage.create` made and attached. */
   childPage?: string;
 }
+export type MetadataRevisionScope =
+  | 'page-state'
+  | 'conversion'
+  | 'title'
+  | 'icon'
+  | { readonly resourceKey: string };
+
 export interface PageBinding {
   /** Local block drafts for a verified mounted page, with live owner admission checked at use. */
   readonly blockDrafts?: import('./block-drafts.js').BlockDraftStore;
@@ -180,8 +188,13 @@ export interface PageBinding {
   /** Freeze the verified revision when opening an editor, never silently retarget a stale choice. */
   metadataRevision?(
     shown: Pick<PageView, 'creator' | 'questions' | 'pageState'> &
-      Partial<Pick<PageView, 'source' | 'pageType' | 'blocks' | 'convertedAt' | 'title' | 'icon'>>,
-    scope?: 'page-state' | 'conversion' | 'title' | 'icon',
+      Partial<
+        Pick<
+          PageView,
+          'source' | 'pageType' | 'blocks' | 'convertedAt' | 'title' | 'icon' | 'resources'
+        >
+      >,
+    scope?: MetadataRevisionScope,
   ): Promise<string>;
   metadata?(
     action: MetadataAction,

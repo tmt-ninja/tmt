@@ -27,7 +27,12 @@ export const MAX_NODES = 4_000;
 const MAX_HREF = 2_048;
 
 class Overflow extends Error {}
-interface Budget {
+interface MarkdownOptions {
+  /** Indexing may keep outside-link labels. Message rendering stays inert for those URLs. */
+  outsideLinks?: boolean;
+  shell?: boolean;
+}
+interface Budget extends MarkdownOptions {
   nodes: number;
 }
 const spend = (budget: Budget) => {
@@ -78,11 +83,11 @@ const plain = (source: string): Block[] =>
     .map((part) => ({ kind: 'paragraph', children: [{ kind: 'text', value: part }] }));
 
 /** The tree of a body; a body that is too large or too deep for the subset stays plain text. */
-export function parseMarkdown(source: string, origin: string): Block[] {
+export function parseMarkdown(source: string, origin: string, options?: MarkdownOptions): Block[] {
   const normalized = source.replace(/\r\n?/g, '\n');
   if (normalized.length > MAX_SOURCE) return plain(normalized);
   try {
-    return blocks(normalized.split('\n'), 0, { nodes: 0 }, origin);
+    return blocks(normalized.split('\n'), 0, { ...options, nodes: 0 }, origin);
   } catch (error) {
     if (error instanceof Overflow) return plain(normalized);
     throw error;
@@ -327,12 +332,13 @@ function inline(source: string, depth: number, budget: Budget, origin: string, l
         const reach = source.slice(end + 1, end + 2 + MAX_HREF);
         const length = reach.indexOf(')');
         const target = length >= 0 ? reach.slice(0, length) : '';
-        const kind = classifyHref(target, origin);
+        const kind = classifyHref(target, origin, budget.shell);
         if (length >= 0 && kind.kind !== 'none') {
           const label = inline(source.slice(i + 1, end - 1), depth + 1, budget, origin, true);
           flush();
           spend(budget);
-          if (kind.kind === 'page') out.push({ kind: 'link', href: kind.href, children: label });
+          if (kind.kind === 'page' || budget.outsideLinks)
+            out.push({ kind: 'link', href: kind.href, children: label });
           // Outside links stay inert until the app confirms them (#4083): the words, then the URL.
           else out.push(...label, { kind: 'text', value: ` (${target})` });
           i = end + 1 + length + 1;

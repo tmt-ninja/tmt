@@ -27,6 +27,163 @@
       "valid": true
     },
     {
+      "name": "an ordinary page keeps resource overrides",
+      "meta": {
+        "resources": {
+          "version": 1,
+          "entries": {
+            "url:0000000000000000000000000000000000000000000000000000000000000000": {
+              "title": "Review",
+              "pinned": true,
+              "removed": true
+            }
+          }
+        }
+      },
+      "valid": true
+    },
+    {
+      "name": "a page of blocks keeps resource overrides",
+      "meta": {
+        "pageType": "blocks",
+        "resources": {
+          "version": 1,
+          "entries": {
+            "url:0000000000000000000000000000000000000000000000000000000000000000": {
+              "title": "Review",
+              "pinned": true,
+              "removed": true
+            }
+          }
+        }
+      },
+      "valid": true
+    },
+    {
+      "name": "a dashboard cannot carry resources",
+      "meta": {
+        "pageType": "shell",
+        "shell": {
+          "version": 1,
+          "items": {},
+          "order": []
+        },
+        "resources": {
+          "version": 1,
+          "entries": {
+            "url:0000000000000000000000000000000000000000000000000000000000000000": {
+              "title": "Review",
+              "pinned": true,
+              "removed": true
+            }
+          }
+        }
+      },
+      "valid": false
+    },
+    {
+      "name": "unsupported resource version",
+      "meta": {
+        "pageType": "blocks",
+        "resources": {
+          "version": 2,
+          "entries": {
+            "url:0000000000000000000000000000000000000000000000000000000000000000": {
+              "title": "Review",
+              "pinned": true,
+              "removed": true
+            }
+          }
+        }
+      },
+      "valid": false
+    },
+    {
+      "name": "empty resource map",
+      "meta": {
+        "pageType": "blocks",
+        "resources": {
+          "version": 1,
+          "entries": {}
+        }
+      },
+      "valid": false
+    },
+    {
+      "name": "raw resource URL",
+      "meta": {
+        "pageType": "blocks",
+        "resources": {
+          "version": 1,
+          "entries": {
+            "https://example.com": {
+              "removed": true
+            }
+          }
+        }
+      },
+      "valid": false
+    },
+    {
+      "name": "empty resource override",
+      "meta": {
+        "pageType": "blocks",
+        "resources": {
+          "version": 1,
+          "entries": {
+            "url:0000000000000000000000000000000000000000000000000000000000000000": {}
+          }
+        }
+      },
+      "valid": false
+    },
+    {
+      "name": "false resource flag",
+      "meta": {
+        "pageType": "blocks",
+        "resources": {
+          "version": 1,
+          "entries": {
+            "url:0000000000000000000000000000000000000000000000000000000000000000": {
+              "pinned": false
+            }
+          }
+        }
+      },
+      "valid": false
+    },
+    {
+      "name": "resource title over its byte limit",
+      "meta": {
+        "pageType": "blocks",
+        "resources": {
+          "version": 1,
+          "entries": {
+            "url:0000000000000000000000000000000000000000000000000000000000000000": {
+              "title": "ééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé"
+            }
+          }
+        }
+      },
+      "valid": false
+    },
+    {
+      "name": "unknown resource field",
+      "meta": {
+        "pageType": "blocks",
+        "resources": {
+          "version": 1,
+          "entries": {
+            "url:0000000000000000000000000000000000000000000000000000000000000000": {
+              "removed": true,
+              "extra": 1
+            }
+          }
+        }
+      },
+      "valid": false
+    },
+    {
       "name": "a page of blocks with attachments",
       "meta": {
         "pageType": "blocks",

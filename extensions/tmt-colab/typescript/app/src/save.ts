@@ -132,6 +132,7 @@ export type MetadataAction =
   | 'page.state'
   | 'page.title'
   | 'page.icon'
+  | 'page.resource'
   | 'page.convert'
   | 'page.revert'
   | 'template.set'

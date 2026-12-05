@@ -164,9 +164,15 @@ import { NeedsYouHeader } from './needs-you-header.js';
 import { shareView } from './share-view.js';
 import { pendingNeedsYou, type NeedsYouCandidate } from './needs-you.js';
 import { needsYouTarget, readNeedsYouAcknowledgements } from './needs-you-acknowledgement.js';
-import { useReplyNotifications } from './use-reply-notifications.js';
+import { REPLY_REVEAL_WAIT_MS, useReplyNotifications } from './use-reply-notifications.js';
 import { ReplyNotificationObserver } from './reply-notifications.js';
-import { ReplyNotificationContext } from './reply-notification-context.js';
+import {
+  ReplyNotificationContext,
+  threadNotificationDestination,
+  type ReplyReveal,
+} from './reply-notification-context.js';
+import type { ResourceOccurrence } from './page-resources.js';
+import { ResourcesPanel } from './resources-panel.js';
 import { AnchorGoneContext, ThreadPanel, ThreadWindow } from './thread-panel.js';
 import { ResolveAllThreads } from './resolve-all-threads.js';
 import { isOpenThread, isStatusThread, openThreadCount } from './thread-status-view.js';
@@ -368,7 +374,7 @@ function PageFloatingActions({
       callout={{
         item: 'select',
         content:
-          panel === 'chat' || panel === 'comments' || panel === 'tidy'
+          panel === 'chat' || panel === 'comments' || panel === 'tidy' || panel === 'resources'
             ? undefined
             : selectQueued
               ? text.discussionPending
@@ -2250,7 +2256,8 @@ function OpenPage({
   }, [canRename, snapshot.id]);
   // Read once, so the annotation windows below keep its narrowing.
   const pageBinding = snapshot.binding;
-  const sidePanelOpen = panel === 'comments' || panel === 'chat' || panel === 'tidy';
+  const sidePanelOpen =
+    panel === 'comments' || panel === 'chat' || panel === 'tidy' || panel === 'resources';
   // Closing the panel puts its window away with its draft kept; nothing floats in its place. A window
   // whose Resolve is still in flight cannot close yet, so it goes once that settles: the panel never
   // leaves an invisible window, its highlight and a hidden Annotate behind (#7064).
@@ -3234,6 +3241,43 @@ function OpenPage({
       return true;
     },
   });
+  const [resourceReveal, setResourceReveal] = useState<{ page: string; request: ReplyReveal }>();
+  const resourceRequest = resourceReveal?.page === snapshot.id ? resourceReveal.request : undefined;
+  useEffect(() => {
+    if (!resourceRequest) return;
+    const timeout = setTimeout(() => {
+      setResourceReveal((current) => (current?.request === resourceRequest ? undefined : current));
+    }, REPLY_REVEAL_WAIT_MS);
+    return () => clearTimeout(timeout);
+  }, [resourceRequest]);
+  const resourceContext = useMemo(
+    () => ({
+      base: publicEntry() ? entryMount().href : location.href,
+      space: space ?? '',
+      page: snapshot.id,
+      shell: inShell(),
+      hrefForPage: (id: string, anchor?: string) =>
+        new URL(routing.pageHref(id, anchor ? { anchor } : undefined), location.href).href,
+      blockScope: replyBlockScope,
+    }),
+    [space, snapshot.id, replyBlockScope, routing],
+  );
+  const openResourceSource = (source: ResourceOccurrence) => {
+    if (statusBusy.current) return;
+    let destination: string;
+    if (source.chat) {
+      if (annotationRef.current) closeRef.current(false);
+      openChat();
+      destination = 'Chat';
+    } else if (source.thread) {
+      openReferenced.current(source.thread, { revealInPage: false });
+      destination = threadNotificationDestination(source.thread.writer, source.thread.id);
+    } else return;
+    setResourceReveal({
+      page: snapshot.id,
+      request: { id: crypto.randomUUID(), destination, recordKey: source.recordKey },
+    });
+  };
   const filterLabels: Record<ThreadFilter, string> = {
     open: text.commentsViewOpen,
     needs: text.needsYouWord,
@@ -4505,7 +4549,7 @@ function OpenPage({
       )}
       <BrowserSidePanel
         id={sidePanelId}
-        open={panel === 'chat' || panel === 'comments' || panel === 'tidy'}
+        open={sidePanelOpen}
         label={text.tidy.panel}
         tabs={[
           {
@@ -4531,12 +4575,19 @@ function OpenPage({
                 },
               ]
             : []),
+          {
+            id: 'resources',
+            label: text.resources.tab,
+            tabId: `${sidePanelId}-resources`,
+            panelId: `${sidePanelId}-resources-panel`,
+          },
         ]}
-        current={panel === 'comments' || panel === 'tidy' ? panel : 'chat'}
+        current={panel === 'comments' || panel === 'tidy' || panel === 'resources' ? panel : 'chat'}
         onTab={(next) => {
           if (next === panel) return;
           if (next === 'chat') toggleChat();
           else if (next === 'tidy') toggleTidy();
+          else if (next === 'resources') show('resources');
           else toggleComments();
         }}
         closeLabel={text.discussionClose}
@@ -4549,14 +4600,39 @@ function OpenPage({
               : floatingChat.current) ?? environment.focusFallback()
         }
         onDismiss={(reason) => {
-          if (panel === 'tidy') close();
+          if (panel === 'tidy' || panel === 'resources') close();
           else if (reason === 'escape') escapeAnnotation.current();
           else if (panel === 'comments') closeComments();
           else closeChat();
         }}
       >
-        {(tab) =>
-          tab.id === 'tidy'
+        {(tab) => {
+          if (tab.id === 'resources')
+            return {
+              body:
+                panel === 'resources' ? (
+                  <ResourcesPanel
+                    key={snapshot.id}
+                    context={resourceContext}
+                    view={view}
+                    binding={pageBinding}
+                    blocked={archived || !!liveError}
+                    openLink={(href) =>
+                      requestPageLink(
+                        {
+                          type: 'colab.render.link',
+                          renderId: crypto.randomUUID(),
+                          href,
+                          newTab: false,
+                        },
+                        true,
+                      )
+                    }
+                    openOriginal={openResourceSource}
+                  />
+                ) : null,
+            };
+          return tab.id === 'tidy'
             ? {
                 body: <TidyTodos groups={todoGroups} counts={todoCounts} />,
                 // A page without to-dos still offers Send: the agent tidies the whole page (Ben, #7157).
@@ -4867,8 +4943,8 @@ function OpenPage({
                       )}
                     </div>
                   ),
-                }
-        }
+                };
+        }}
       </BrowserSidePanel>
     </section>
   );
@@ -4882,6 +4958,12 @@ function OpenPage({
       <ReplyNotificationContext
         value={{
           ...notifications.context,
+          reveal: resourceRequest ?? notifications.context.reveal,
+          current: (id) => resourceRequest?.id === id || notifications.context.current(id),
+          revealed: (id) => {
+            if (resourceRequest?.id === id) setResourceReveal(undefined);
+            else notifications.context.revealed(id);
+          },
           headerBottom: () => toolbar.current?.getBoundingClientRect().bottom ?? 0,
           blockSurface:
             notifications.modalCount || recoveryRequired || quickSwitcher?.open
