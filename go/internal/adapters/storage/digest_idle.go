@@ -32,8 +32,7 @@ func readDigestIdleBinding(r records, id core.IdentityID) (*core.DigestLaunchFen
 		return nil, err
 	}
 	binding := recipient.binding
-	if binding == nil || binding.Session.Runtime == nil || binding.Session.PlainProgram != nil ||
-		!recipient.currentUsage || !recipient.supportsDigestIdle() {
+	if binding == nil || binding.Session.Runtime == nil || binding.Session.PlainProgram != nil {
 		return nil, nil
 	}
 	session := binding.Session
@@ -45,23 +44,52 @@ func readDigestIdleBinding(r records, id core.IdentityID) (*core.DigestLaunchFen
 		!(session.RuntimeState == "unknown" && session.LastTransition != nil && *session.LastTransition == "ended") {
 		return nil, nil
 	}
-	activity := recipient.activity()
-	if activity == nil || core.DigestPhase(activity.State) != core.DigestPhaseIdle {
+	driver, activity := recipient.savedIdleActivity()
+	if activity == nil {
 		return nil, nil
 	}
 	var open bool
 	if err := r.one("SELECT EXISTS(SELECT 1 FROM focus_checklists WHERE "+openDigestContinuation+")", id).Scan(&open); err != nil || open {
 		return nil, err
 	}
-	return &core.DigestLaunchFence{Expected: *binding, Driver: *recipient.driver, ProviderSession: activity.Session}, nil
+	return &core.DigestLaunchFence{Expected: *binding, Driver: driver, ProviderSession: activity.Session}, nil
+}
+
+// Native idle_entry uses remembered activity independently of the usage
+// freshness flags. Keep the existing tmux reader's admission separate.
+func (d digestRecipient) savedIdleActivity() (core.DriverName, *launchActivity) {
+	driver := d.rememberedDriver
+	if d.binding.Server.Host == "tmux" {
+		driver = d.driver
+		if !d.currentUsage {
+			return "", nil
+		}
+	}
+	if !supportsDigestIdleDriver(driver, d.stateVersion) {
+		return "", nil
+	}
+	var activity *launchActivity
+	if d.binding.Server.Host == "tmux" {
+		activity = d.activity()
+	} else if state := readDriverState(&core.ResumeDriverState{Version: *d.stateVersion, JSON: string(d.rawState)}); state != nil {
+		activity = state.activity
+	}
+	if activity == nil || core.DigestPhase(activity.State) != core.DigestPhaseIdle ||
+		!d.matchesSession(activity.Session, activity.PID, activity.Start) {
+		return "", nil
+	}
+	return *driver, activity
 }
 
 func (d digestRecipient) supportsDigestIdle() bool {
-	if d.driver == nil || d.stateVersion == nil || *d.stateVersion < 3 || *d.stateVersion > 6 {
+	return supportsDigestIdleDriver(d.driver, d.stateVersion)
+}
+
+func supportsDigestIdleDriver(driver *core.DriverName, version *uint16) bool {
+	if driver == nil || version == nil || *version < 3 || *version > 6 {
 		return false
 	}
-	// These native lifecycle drivers share the persisted activity document.
-	switch *d.driver {
+	switch *driver {
 	case core.DriverClaude, core.DriverCodex, "agy", "pi":
 		return true
 	default:
