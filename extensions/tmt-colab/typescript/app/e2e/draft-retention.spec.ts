@@ -1,4 +1,4 @@
-import { commentsClose, commentsRegion } from '../test/comments-region.js';
+import { commentsClose, commentsRegion, discussionThread } from '../test/comments-region.js';
 import { chatAction, commentsAction, pageAction } from '../test/page-actions.js';
 import { expect, test, type Page } from '@playwright/test';
 import { text } from '../src/strings.js';
@@ -9,11 +9,12 @@ const source = '<p id="selected">Exact selected text</p>';
 const storageKey = 'colab-fixture-drafts:00000000-0000-4000-8000-000000000001';
 
 type Mode = 'session' | 'failing' | 'split';
-async function mount(page: Page, drafts: Mode) {
-  await page.evaluate(async ({ fixture, drafts }) => (await import(fixture)).mount({ drafts }), {
-    fixture,
-    drafts,
-  });
+async function mount(page: Page, drafts: Mode, holdQuestionView = false) {
+  await page.evaluate(
+    async ({ fixture, drafts, holdQuestionView }) =>
+      (await import(fixture)).mount({ drafts, holdQuestionView }),
+    { fixture, drafts, holdQuestionView },
+  );
   await expect(page.locator('#ask-page-fixture .status')).toContainText('Live');
 }
 async function call(page: Page, method: string, argument?: unknown) {
@@ -86,6 +87,31 @@ for (const width of [1440, 390]) {
     expect((await call(page, 'proof')).sends).toEqual([]);
   });
 }
+
+test('a confirmed annotation waits for its admitted projection before opening the thread', async ({
+  page,
+}) => {
+  await page.goto('/');
+  await mount(page, 'session', true);
+  await select(page);
+  const annotation = page.getByRole('dialog', { name: 'Annotate selection' });
+  const input = annotation.getByRole('combobox', { name: 'Message', exact: true });
+  await input.fill('Recorded before the live view arrives.');
+  await input.press('Enter');
+  await expect(annotation).toHaveCount(0);
+  await expect(
+    commentsRegion(page).getByRole('status').filter({ hasText: text.discussionPending }),
+  ).toBeVisible();
+  await expect(discussionThread(page)).toHaveCount(0);
+  const [record] = await call(page, 'discussionProof');
+  await call(page, 'releaseQuestionView');
+  const thread = discussionThread(page);
+  await expect(thread.getByTestId('comment-entry')).toHaveCount(1);
+  await expect(thread.getByTestId('comment-entry')).toContainText(
+    'Recorded before the live view arrives.',
+  );
+  await expect(thread).toHaveAttribute('data-thread-id', record.threadId);
+});
 
 for (const colorScheme of ['light', 'dark'] as const) {
   test(`a sent annotation opens the same Comments discussion at once in ${colorScheme}`, async ({
@@ -319,9 +345,11 @@ test('closing the panel during a Resolve puts the window away once the status se
   const input = composer.getByRole('combobox', { name: 'Message', exact: true });
   await input.pressSequentially('A comment to resolve.');
   await input.press('Enter');
-  await expect(composer.getByTestId('comment-entry')).toHaveCount(1);
+  const thread = discussionThread(page);
+  await expect(thread.getByTestId('comment-entry')).toHaveCount(1);
+  await expect(composer).toHaveCount(0);
   await call(page, 'holdStatusOnce');
-  await composer.getByRole('button', { name: text.threadResolve, exact: true }).click();
+  await commentsRegion(page).getByRole('button', { name: text.threadResolve, exact: true }).click();
   // The rail's Comments is fenced while the status is busy; the panel's own Close still ends it.
   await page
     .locator('.tmt-side-panel:not([hidden])')
@@ -329,7 +357,7 @@ test('closing the panel during a Resolve puts the window away once the status se
     .click();
   await expect(page.locator('.tmt-side-panel:not([hidden])')).toHaveCount(0);
   await call(page, 'releaseStatus');
-  await expect(composer).toHaveCount(0);
+  await expect(thread).toHaveCount(0);
   // Annotate is back for the next selection.
   await select(page);
   await expect(composer).toBeVisible();

@@ -13,7 +13,15 @@ import path from 'node:path';
 import { ACTIVITY_READ_INTERVAL_MS } from '../src/ask-attempt.js';
 import { text } from '../src/strings.js';
 import { pairBrowser, startDoor } from './harness/browser.js';
-import { createPage, freePort, openChat, openPage, run, selectInRenderer } from './harness/ask.js';
+import {
+  composerText,
+  createPage,
+  freePort,
+  openChat,
+  openPage,
+  run,
+  selectInRenderer,
+} from './harness/ask.js';
 import { disposeActiveWorlds, withWorld } from './harness/with-world.js';
 
 async function comments(page: Page) {
@@ -308,7 +316,7 @@ test('a held annotation closes; a second one opens, keeps its text and sends, an
       await expect(input).toBeEnabled();
       await input.fill(body);
       if (await page.getByRole('listbox').isVisible()) await input.press('Escape');
-      await expect(input).toHaveText(body);
+      await expect.poll(() => composerText(input)).toBe(body);
     };
     const send = () =>
       compose.getByRole('button', { name: /^(?:Send(?: · to .+)?|Comment)$/, exact: true }).click();

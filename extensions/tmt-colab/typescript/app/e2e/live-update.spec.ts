@@ -396,22 +396,31 @@ for (const width of [1440, 390]) {
       await expect(composer).toHaveText('', { useInnerText: true });
       await expect(openPanel(page)).toHaveCount(1);
       expect((await run(page, 'proof')).sends).toHaveLength(0);
-      const region = (await commentsRegion(page).locator('.discussion-region').boundingBox())!;
-      const sent = (await thread.boundingBox())!;
-      expect(Math.abs(sent.x - region.x)).toBeLessThan(2);
-      expect(Math.abs(sent.y - region.y)).toBeLessThan(2);
+      const spacing = await thread.evaluate((node) => {
+        const panel = node.closest('.comments-panel[data-view="discussion"]')!;
+        const status = panel.querySelector('.discussion-status')!;
+        const sent = node.getBoundingClientRect();
+        return {
+          inset: sent.left - panel.getBoundingClientRect().left,
+          padding: parseFloat(getComputedStyle(panel).paddingLeft),
+          afterStatus: sent.top - status.getBoundingClientRect().bottom,
+          statusMargin: parseFloat(getComputedStyle(status).marginBottom),
+        };
+      });
+      expect(spacing.inset).toBe(spacing.padding);
+      expect(spacing.afterStatus).toBe(spacing.statusMargin);
       expect(Math.abs((await page.evaluate(() => window.scrollY)) - scroll)).toBeLessThan(2);
       await annotationInput(thread, 'Agent 1');
       await composer.fill('@Agent 1 Second turn from the same window.');
       await composer.press('Enter');
       await expect(thread.getByTestId('comment-entry')).toHaveCount(2);
       await expect.poll(async () => (await run(page, 'proof')).sends.length).toBe(1);
-      await expect(
-        thread.getByText('Agent 1 Second turn from the same window.', { exact: true }),
-      ).toBeInViewport({ ratio: 1 });
+      const sentBody = thread.getByTestId('comment-entry').last().locator('.comment-body');
+      await expect(sentBody).toHaveText('@Agent 1 Second turn from the same window.');
+      await expect(sentBody).toBeInViewport({ ratio: 1 });
       const threadId = await thread.getAttribute('data-thread-id');
       const editorBox = (await composer.boundingBox())!;
-      const hintBox = (await thread.locator('.annotation-hint').boundingBox())!;
+      const hintBox = (await thread.locator('.annotation-hint[role="status"]').boundingBox())!;
       expect(hintBox.y).toBeGreaterThan(editorBox.y + editorBox.height);
       await page.screenshot({ path: `${captureDir}/window-${width}-${theme}-sent.png` });
       // Shared top-layer menus fit the viewport, independently of the history scroller.
@@ -439,7 +448,7 @@ for (const width of [1440, 390]) {
         )
         .toBeLessThanOrEqual(1);
       expect(await messages.evaluate((node) => node.scrollHeight > node.clientHeight)).toBe(true);
-      const header = thread.locator('.thread-bar');
+      const header = commentsRegion(page).locator('.discussion-caption');
       const headerBefore = (await header.boundingBox())!;
       const inputBefore = (await composer.boundingBox())!;
       await messages.evaluate((node) => {

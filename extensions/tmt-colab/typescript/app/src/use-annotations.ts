@@ -13,6 +13,7 @@ import { pageHidden, addVisibilityListener, removeVisibilityListener } from './p
 export interface Annotation {
   key: string;
   selector: ThreadAnchor | null;
+  htmlAtSelection?: number;
   rectangle: SelectionRect;
   /** Text kept from an earlier close of this selection. */
   restored?: ComposerEdit;
@@ -48,6 +49,7 @@ export function useAnnotations({
   renderer,
   host,
   structuredStage,
+  htmlVersion,
   panels,
 }: {
   snapshot: PageSnapshot;
@@ -56,6 +58,7 @@ export function useAnnotations({
   renderer: RefObject<Awaited<ReturnType<typeof mountRenderer>> | null>;
   host: RefObject<HTMLDivElement | null>;
   structuredStage: RefObject<HTMLDivElement | null>;
+  htmlVersion: number;
   panels: AnnotationPanels;
 }) {
   const environment = usePageEnvironment();
@@ -82,6 +85,7 @@ export function useAnnotations({
   // The annotations whose last send recorded its message; recovery is on its thread from then on.
   const recorded = useRef(new Set<string>());
   const annotationDiscussion = useRef<string>(undefined);
+  const [annotationHandoff, setAnnotationHandoff] = useState<string>();
   const annotationRef = useRef(annotation);
   annotationRef.current = annotation;
   const popover = useRef<HTMLElement>(null);
@@ -109,6 +113,7 @@ export function useAnnotations({
     unsent.current.clear();
     recorded.current.clear();
     annotationDiscussion.current = undefined;
+    setAnnotationHandoff(undefined);
     drafts.current.clear();
     annotationDraft.current = { value: '' };
     statusBusy.current = false;
@@ -155,37 +160,43 @@ export function useAnnotations({
   }, [snapshot.id, transport.drafts]);
   const annotationsRef = useRef(annotations);
   annotationsRef.current = annotations;
-  const annotate = useCallback((diagramReport?: string) => {
-    if (statusBusy.current || !currentSelector.current || !currentRectangle.current) return;
-    const quote = JSON.stringify(currentSelector.current);
-    closeRef.current(false);
-    // Selection mode stays on (#6725): Escape closes this window first and leaves the mode only on
-    // a second press, so annotating block after block needs no toggle each time.
-    // The same quote again shows the hidden annotation whose send failed before it was recorded.
-    const held = annotationsRef.current.find((value) => annotationKey(value) === quote);
-    const rectangle = { ...currentRectangle.current };
-    if (held) {
-      setAnnotations((all) =>
-        all.map((value) => (value.key === held.key ? { ...value, rectangle } : value)),
-      );
-      setVisibleKey(held.key);
-    } else {
-      const key = crypto.randomUUID();
-      setAnnotations((all) => [
-        ...all,
-        {
-          key,
-          selector: structuredClone(currentSelector.current),
-          rectangle,
-          restored: drafts.current.get(quote),
-          diagramReport,
-        },
-      ]);
-      setVisibleKey(key);
-    }
-    setRectangle(null);
-    panelsRef.current.showNewThread();
-  }, []);
+  const annotate = useCallback(
+    (diagramReport?: string) => {
+      if (statusBusy.current || !currentSelector.current || !currentRectangle.current) return;
+      const quote = JSON.stringify(currentSelector.current);
+      closeRef.current(false);
+      // Selection mode stays on (#6725): Escape closes this window first and leaves the mode only on
+      // a second press, so annotating block after block needs no toggle each time.
+      // The same quote again shows the hidden annotation whose send failed before it was recorded.
+      const held = annotationsRef.current.find((value) => annotationKey(value) === quote);
+      const rectangle = { ...currentRectangle.current };
+      if (held) {
+        setAnnotations((all) =>
+          all.map((value) =>
+            value.key === held.key ? { ...value, rectangle, htmlAtSelection: htmlVersion } : value,
+          ),
+        );
+        setVisibleKey(held.key);
+      } else {
+        const key = crypto.randomUUID();
+        setAnnotations((all) => [
+          ...all,
+          {
+            key,
+            selector: structuredClone(currentSelector.current),
+            htmlAtSelection: htmlVersion,
+            rectangle,
+            restored: drafts.current.get(quote),
+            diagramReport,
+          },
+        ]);
+        setVisibleKey(key);
+      }
+      setRectangle(null);
+      panelsRef.current.showNewThread();
+    },
+    [htmlVersion],
+  );
   const annotationKey = (value: Annotation) => JSON.stringify(value.selector);
   /** Every nonblank message is a draft; recipient selection never replaces its bytes. */
   const typed = () =>
@@ -341,8 +352,10 @@ export function useAnnotations({
       clearingSent.current = true;
       renderer.current.clearSelection();
     }
-    annotationDiscussion.current = `${ref.writer}:${ref.id}`;
-    selectThread(ref, false, true);
+    const id = `${ref.writer}:${ref.id}`;
+    annotationDiscussion.current = id;
+    setAnnotationHandoff(id);
+    selectThread(ref, false, false);
   }
   /** A plain content press closes a discussion opened by a new annotation, while a drag keeps it. */
   function onContentClick() {
@@ -406,6 +419,8 @@ export function useAnnotations({
     onContentClick,
     openThread,
     continueAnnotation,
+    annotationHandoff,
+    setAnnotationHandoff,
   };
 }
 

@@ -3,7 +3,12 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { captureDirectory, capturePath } from './captures.js';
 import { text } from '../src/strings.js';
-import { commentsRegion, discussionThread } from '../test/comments-region.js';
+import {
+  backToComments,
+  commentsRegion,
+  discussionThread,
+  openCard,
+} from '../test/comments-region.js';
 const fixture = '/test/ask-page-browser.tsx';
 const captureDir = process.env.COLAB_TURN_CAPTURE_DIR ?? captureDirectory();
 const request = 'Explain <img src=x onerror=alert(1)> in this selection.\nKeep the exact text.';
@@ -820,10 +825,10 @@ test('editable mention chips keep their original text in the confirmed discussio
   const thread = discussionThread(page);
   await expect(thread).toHaveAttribute('data-layout', 'discussion');
   await expect(window).toHaveCount(0);
-  await expect(thread.locator('.comment-body')).toHaveText('Agent 1 Explain this. someone');
+  await expect(thread.locator('.comment-body')).toHaveText('@Agent 1 Explain this. @someone');
   const sent = thread.locator('.comment-body .agent-chip');
   await expect(sent).toHaveCount(2);
-  await expect(sent).toHaveText(['Agent 1', 'someone']);
+  await expect(sent).toHaveText(['@Agent 1', '@someone']);
   await expect(sent.getByRole('button')).toHaveCount(0);
   expect((await run(page, 'proof')).sends).toHaveLength(1);
 });
@@ -871,7 +876,10 @@ async function windowGeometry(window: Locator) {
     const rect = (selector: string) =>
       node.querySelector(selector)!.getBoundingClientRect().toJSON();
     const history = node.querySelector<HTMLElement>('.conversation-messages')!;
-    const quote = node.querySelector('.annotation-quote')!;
+    const quote = node.querySelector('.annotation-quote, .discussion-quote')!;
+    const panel = node.closest('.comments-panel[data-view="discussion"]');
+    const status = panel?.querySelector('.discussion-status');
+    const area = panel?.getBoundingClientRect();
     // m3's unsent card keeps the panel's inset inside the region and draws its own rule (#7089).
     const holder = node.closest('.discussion-annotation');
     return {
@@ -881,7 +889,20 @@ async function windowGeometry(window: Locator) {
       // An unsent window is m3's card, with no title row (#7089).
       header:
         node.querySelector('.conversation-window-bar')?.getBoundingClientRect().toJSON() ?? null,
-      quote: rect('.annotation-quote'),
+      quote: quote.getBoundingClientRect().toJSON(),
+      discussion:
+        panel && area && status
+          ? {
+              top:
+                status.getBoundingClientRect().bottom +
+                parseFloat(getComputedStyle(status).marginBottom),
+              bottom: area.bottom,
+              width:
+                area.width -
+                parseFloat(getComputedStyle(panel).paddingLeft) -
+                parseFloat(getComputedStyle(panel).paddingRight),
+            }
+          : null,
       composer: rect('.conversation-composer'),
       field: rect('[role="combobox"]'),
       send: rect('.message-toolbar-end [data-variant="primary"]'),
@@ -966,7 +987,10 @@ for (const width of [1440, 390])
       await expect(annotation).toHaveCount(0);
       const firstSend = await windowGeometry(continued);
       const region = await regionBox(page);
-      const continuedStyles = await windowStyles(continued);
+      await expect(continued.getByRole('combobox', { name: 'Message', exact: true })).toHaveCSS(
+        'font-size',
+        '13px',
+      );
       const newTurn = (await continued.getByTestId('comment-entry').boundingBox())!;
       // The attached thread has no whole-thread action row: measure the new turn itself.
       await expect(
@@ -976,6 +1000,13 @@ for (const width of [1440, 390])
         const style = getComputedStyle(node);
         return parseFloat(style.marginTop) + parseFloat(style.marginBottom);
       });
+
+      expect(firstSend.field.height).toBe(short.field.height);
+      await backToComments(page).click();
+      await openCard(page);
+      const reopened = await windowGeometry(continued);
+      expect(reopened.field).toEqual(firstSend.field);
+      expect(reopened.composer).toEqual(firstSend.composer);
 
       await annotate(page);
       const longQuote = 'This selected passage must scroll inside the annotation window. '
@@ -1018,13 +1049,9 @@ for (const width of [1440, 390])
       });
       const scrolled = await windowGeometry(annotation);
 
-      // The thread an annotation window continues into keeps that window's own look; an existing
-      // thread opens as the Discussion view in the drawer, which is its own layout.
-      // Its field and the line under it stay; the unsent card's frame and its Cancel and Comment are
-      // m3's, so the bar and Send only appear from the first send (#7089).
-      for (const selector of ['[role="combobox"]', '.annotation-helper'])
-        expect(continuedStyles[selector]).toEqual(annotationStyles[selector]);
+      // The unsent card and the canonical discussion each have their own inset and no inner bar.
       expect(annotationStyles['.conversation-window-bar']).toBeNull();
+      expect(firstSend.header).toBeNull();
       // The quote is a compact footer hint; it never duplicates the long source in history.
       expect(short.history.height).toBe(0);
       // Unsent, the window fits its content at the top of Comments; from its first send it takes the
@@ -1033,15 +1060,10 @@ for (const width of [1440, 390])
       expect(short.cardInset).toBeGreaterThan(0);
       expect(short.window.top).toBeCloseTo(region.top + short.cardInset, 0);
       expect(short.window.bottom).toBeLessThan(region.bottom);
-      expect(firstSend.window.top).toBeCloseTo(region.top, 0);
-      expect(firstSend.window.bottom).toBeCloseTo(region.bottom, 0);
+      expect(firstSend.window.top).toBe(firstSend.discussion!.top);
+      expect(firstSend.window.bottom).toBe(region.bottom);
+      expect(firstSend.window.width).toBe(firstSend.discussion!.width);
       expect(firstSend.history.height).toBeGreaterThanOrEqual(newTurn.height + turnSpacing);
-      // The field widens by the card's inset and rule once the window takes the region (#7089).
-      expect(firstSend.field.width).toBeCloseTo(
-        short.field.width + 2 * (short.cardInset + short.cardRule),
-        0,
-      );
-      expect(firstSend.field.height).toBe(short.field.height);
       expect(long.scrollHeight).toBeLessThanOrEqual(long.clientHeight + 1);
       // A long quote's unsent card keeps the same inset and stays inside the region (#7089).
       expect(long.window.top).toBeCloseTo(region.top + long.cardInset, 0);
@@ -1121,13 +1143,15 @@ for (const width of [1440, 390])
       expect(before.cardInset).toBeGreaterThan(0);
       expect(before.window.top).toBeCloseTo(region.top + before.cardInset, 0);
       expect(before.window.bottom).toBeLessThan(region.bottom);
-      expect(after.window.top).toBeCloseTo(region.top, 0);
-      expect(after.window.bottom).toBeCloseTo(region.bottom, 0);
-      expect(after.field.width).toBeCloseTo(
-        before.field.width + 2 * (before.cardInset + before.cardRule),
-        0,
-      );
+      expect(after.window.top).toBe(after.discussion!.top);
+      expect(after.window.bottom).toBe(region.bottom);
+      expect(after.window.width).toBe(after.discussion!.width);
       expect(after.field.height).toBe(before.field.height);
+      await backToComments(page).click();
+      await openCard(page);
+      const reopened = await windowGeometry(thread);
+      expect(reopened.field).toEqual(after.field);
+      expect(reopened.composer).toEqual(after.composer);
       expect(after.pageScroll).toBe(before.pageScroll);
     });
 

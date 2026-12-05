@@ -816,7 +816,9 @@ for (const surface of ['chat', 'anchored'] as const) {
             });
           await attachmentPage(page, 'releaseReply');
           await expect(echo(page)).toHaveCount(0);
-          const recorded = panel.getByTestId('comment-entry');
+          const recordedPanel = surface === 'anchored' ? discussionThread(page) : panel;
+          if (surface === 'anchored') await expect(panel).toHaveCount(0);
+          const recorded = recordedPanel.getByTestId('comment-entry');
           await expect(recorded).toHaveCount(1);
           await expect(recorded.getByTestId('message-attachment')).toHaveCount(2);
           await expect(recorded.locator('.attachment-thumbnail img')).toBeVisible();
@@ -842,15 +844,20 @@ for (const surface of ['chat', 'anchored'] as const) {
             contentType: 'application/json',
           });
           expect(frames.some((frame) => frame.kind === 'comment-entry')).toBe(true);
+          const firstRecord = frames.find((frame) => frame.kind === 'comment-entry')!;
           for (const frame of frames) {
             expect(frame.rows).toBe(1);
             expect(frame.tiles).toBe(2);
-            expect(Math.abs(frame.y - first.y)).toBeLessThanOrEqual(1);
-            expect(Math.abs(frame.height - first.height)).toBeLessThanOrEqual(1);
+            // The first annotation crosses into the canonical Comments layout once confirmed.
+            // Pin geometry within each surface, including while the thumbnail finishes loading.
+            const reference =
+              surface === 'anchored' && frame.kind === 'comment-entry' ? firstRecord : first;
+            expect(Math.abs(frame.y - reference.y)).toBeLessThanOrEqual(1);
+            expect(Math.abs(frame.height - reference.height)).toBeLessThanOrEqual(1);
             frame.boxes.forEach((box, index) => {
               for (const dimension of ['x', 'y', 'width', 'height'] as const)
                 expect(
-                  Math.abs(box[dimension] - first.boxes[index][dimension]),
+                  Math.abs(box[dimension] - reference.boxes[index][dimension]),
                 ).toBeLessThanOrEqual(1);
             });
           }
@@ -858,7 +865,7 @@ for (const surface of ['chat', 'anchored'] as const) {
             (await attachmentActions(page)).filter((action) => action.startsWith('message:')),
           ).toEqual(['message:Here are the attachments.:2']);
           if (process.env.COLAB_CAPTURE_DIR)
-            await panel.screenshot({
+            await recordedPanel.screenshot({
               path: `${process.env.COLAB_CAPTURE_DIR}/record-${surface}-${width}-${colorScheme}.png`,
             });
         } finally {

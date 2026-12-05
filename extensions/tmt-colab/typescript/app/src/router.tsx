@@ -1989,6 +1989,11 @@ function OpenPage({
     };
   }, [design]);
   binding.current = snapshot.binding;
+  // An unsent selection is attached on the HTML revision it was captured from.
+  const htmlSource = useRef({ source: view.source, revision: 0 });
+  if (htmlSource.current.source !== view.source)
+    htmlSource.current = { source: view.source, revision: htmlSource.current.revision + 1 };
+  const htmlVersion = htmlSource.current.revision;
   const {
     selectionMode: selectionRequested,
     setSelectionMode,
@@ -2022,6 +2027,8 @@ function OpenPage({
     onContentClick,
     openThread,
     continueAnnotation,
+    annotationHandoff,
+    setAnnotationHandoff,
   } = useAnnotations({
     snapshot,
     transport,
@@ -2029,6 +2036,7 @@ function OpenPage({
     renderer,
     host,
     structuredStage,
+    htmlVersion,
     panels: {
       showNewThread,
       showThread,
@@ -2116,15 +2124,58 @@ function OpenPage({
     if (!listed.some((item) => threadKey(item) === key)) setThreadFilter('all');
     openThread(ref, options);
   };
+  // Publication may acknowledge the new thread before it arrives in the admitted live projection.
+  const handoffSelected =
+    annotationHandoff !== undefined &&
+    panel === 'comments' &&
+    !listing &&
+    activeThread === annotationHandoff &&
+    !annotation &&
+    !liveError;
+  const projectedHandoff = handoffSelected
+    ? view.threads?.find((thread) => threadKey(thread) === annotationHandoff)
+    : undefined;
+  const awaitingAnnotation = handoffSelected && !projectedHandoff;
+  useEffect(() => {
+    if (annotationHandoff === undefined || awaitingAnnotation) return;
+    if (projectedHandoff && !projectedHandoff.deleted) {
+      if (!listed.some((thread) => threadKey(thread) === annotationHandoff)) setThreadFilter('all');
+      binding.current?.markThreadStatusSeen?.(projectedHandoff.ref);
+    }
+    setAnnotationHandoff(undefined);
+  }, [
+    annotationHandoff,
+    awaitingAnnotation,
+    projectedHandoff,
+    listed,
+    setThreadFilter,
+    setAnnotationHandoff,
+  ]);
   useEffect(() => {
     // Comments opens to its list (m3, #7089); a thread that leaves the list (deleted, or filtered
-    // out) returns the panel to it. Nothing selects a thread passively.
-    if (panel !== 'comments' || discussionPending || changingStatus || annotation) return;
+    // out) returns the panel to it. A confirmed new thread gets its first projection before this check.
+    if (
+      panel !== 'comments' ||
+      discussionPending ||
+      changingStatus ||
+      annotation ||
+      handoffSelected
+    )
+      return;
     if (activeThread && !listed.some((thread) => threadKey(thread) === activeThread)) {
       returnedToList.current = true;
       setActiveThread(null);
     }
-  }, [panel, annotation, discussionPending, changingStatus, activeThread, listed, setActiveThread]);
+  }, [
+    panel,
+    annotation,
+    discussionPending,
+    changingStatus,
+    handoffSelected,
+    activeThread,
+    listed,
+    setActiveThread,
+  ]);
   const position =
     activeThread === null ? -1 : listed.findIndex((t) => threadKey(t) === activeThread);
   const neighbour = (offset: -1 | 1) => (position < 0 ? undefined : listed[position + offset]);
@@ -4326,9 +4377,9 @@ function OpenPage({
                   !!item.selector && wholeBlocks.current.has(JSON.stringify(item.selector))
                 }
                 attached={
-                  view.pageType === 'blocks' &&
-                  !!item.selector &&
-                  !!locateBlockAnchor(item.selector)
+                  view.pageType === 'blocks'
+                    ? !!item.selector && !!locateBlockAnchor(item.selector)
+                    : item.htmlAtSelection === htmlVersion
                 }
                 anchorsChecked={anchorsChecked}
                 selection={anchorQuote(selector) ?? null}
@@ -4656,7 +4707,7 @@ function OpenPage({
                     >
                       {endedNotice && <div className="panel-notice">{endedNotice}</div>}
                       <div ref={setAnnotationSlot} className="discussion-annotation" />
-                      {discussionPending && !liveError && (
+                      {(discussionPending || awaitingAnnotation) && !liveError && (
                         <p role="status" className="discussion-pending">
                           {text.discussionPending}
                         </p>
@@ -4696,7 +4747,7 @@ function OpenPage({
                           {text.draftsNotSaved}
                         </p>
                       )}
-                      {!discussionPending && (
+                      {!discussionPending && !awaitingAnnotation && (
                         <>
                           {agentResolutionNotice && <p role="status">{agentResolutionNotice}</p>}
                           <AskTodoContext.Provider value={askTodos}>
@@ -4725,6 +4776,7 @@ function OpenPage({
                               }
                               title={view.title || snapshot.title}
                               asks={view.asks ?? []}
+                              observationUnavailable={view.askUnavailable}
                               active={activeThread}
                               concealed={!!annotation || listing}
                               listed={cardOrder(listed, view.asks)}

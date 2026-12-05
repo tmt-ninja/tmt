@@ -1,6 +1,6 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { capturePath } from './captures.js';
-import { commentsClose, commentsRegion } from '../test/comments-region.js';
+import { commentsClose, commentsRegion, discussionThread } from '../test/comments-region.js';
 import { attach } from '../test/attachment-page.js';
 
 /**
@@ -43,7 +43,7 @@ async function open(page: Page) {
   await input.fill('@Agent 1 Please read this');
   await input.press('Enter');
   await expect(page.getByTestId('comment-entry')).toHaveCount(1);
-  return page.getByTestId('comment-thread');
+  return discussionThread(page);
 }
 /** The composer's helper line has said who is asked: its text, and so its line count, is settled. */
 const settled = (thread: Locator) =>
@@ -51,7 +51,7 @@ const settled = (thread: Locator) =>
 const place = (target: Locator) =>
   target.evaluate((node) => {
     const box = node.getBoundingClientRect();
-    return { y: Math.round(box.y), height: Math.round(box.height) };
+    return { y: Math.round(box.y), height: Math.round(box.height), bottom: Math.round(box.bottom) };
   });
 
 test('a reply that arrives grows the thread above a composer that stays where it is', async ({
@@ -60,6 +60,7 @@ test('a reply that arrives grows the thread above a composer that stays where it
   const thread = await open(page);
   const composer = thread.locator('.conversation-composer');
   const input = thread.getByRole('combobox', { name: 'Message', exact: true });
+  await settled(thread);
   await input.click();
   await input.pressSequentially('A draft');
   const before = { composer: await place(composer), window: await place(thread) };
@@ -74,7 +75,8 @@ test('a reply that arrives grows the thread above a composer that stays where it
   expect(after.composer.height).toBe(before.composer.height);
   // The window holds the whole Comments region before and after: its history takes the reply.
   const region = await place(commentsRegion(page).locator('.discussion-region'));
-  for (const box of [before.window, after.window]) expect(box).toEqual(region);
+  expect(before.window).toEqual(after.window);
+  expect(after.window.bottom).toBe(region.bottom);
   const reply = await thread.getByText('Exact associated agent reply.').boundingBox();
   expect(reply!.y + reply!.height).toBeLessThanOrEqual(after.composer.y);
   await expect(input).toBeFocused();
@@ -137,7 +139,7 @@ test('in a long thread a reader at the bottom stays pinned and the composer hold
   page,
 }) => {
   const thread = await history(page);
-  const messages = thread.locator('.thread-messages');
+  const messages = commentsRegion(page).locator('.discussion-region');
   const composer = thread.locator('.conversation-composer');
   await expect.poll(() => distance(messages)).toBeLessThanOrEqual(1);
   // Compare actual coordinates: rounding each side first can turn a subpixel offset into 1px.

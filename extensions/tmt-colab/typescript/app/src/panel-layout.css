@@ -83,6 +83,17 @@
 .discussion-region[data-panel='comments'] > .comments-panel {
   padding-inline: var(--tmt-ui-space-l);
 }
+.discussion-region[data-panel='comments'] > .comments-panel[data-view='discussion']:not([hidden]) {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  min-block-size: 100%;
+}
+.discussion-region[data-panel='comments']
+  > .comments-panel[data-view='discussion']
+  > .comment-thread {
+  flex-shrink: 0;
+}
 .discussion-region[data-panel='comments'] > .comments-panel[data-view='list'] {
   padding-block: var(--tmt-ui-space-l);
 }

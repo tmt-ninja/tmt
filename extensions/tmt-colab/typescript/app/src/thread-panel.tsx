@@ -908,6 +908,7 @@ export function ThreadPanel({
   binding,
   ask,
   asks,
+  observationUnavailable,
   title,
   blocked,
   connectionPresentation,
@@ -937,6 +938,7 @@ export function ThreadPanel({
   binding?: ThreadBinding;
   ask?: AskBinding;
   asks: readonly PageAsk[];
+  observationUnavailable?: boolean;
   title: string;
   blocked: boolean;
   connectionPresentation?: ComposerConnectionPresentation;
@@ -1058,6 +1060,7 @@ export function ThreadPanel({
             binding={binding}
             ask={ask}
             asks={asks}
+            observationUnavailable={observationUnavailable}
             title={title}
             close={close}
             blocked={blocked}

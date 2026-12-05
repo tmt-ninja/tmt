@@ -147,7 +147,7 @@ test('a same-request annotation reply recovers from a visible transient read fai
       Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'visible' });
       document.dispatchEvent(new Event('visibilitychange'));
     });
-    const window = page.getByRole('dialog', { name: 'Annotate selection' });
+    const window = discussionThread(page);
     await expect(
       window.getByText(text.askObservationUnavailable, { exact: true }),
     ).toBeInViewport();
@@ -580,6 +580,10 @@ test('paired writers retain anchored annotation conversations, direct exact send
     await selectThread(first, threadId);
     await (await pageAction(first, 'Source')).click();
     const inserted = '<p style="height:300px">Inserted above.</p>' + html;
+    const hiddenThread = first.locator(
+      `[data-testid="comment-thread"][data-thread-id="${threadId}"]`,
+    );
+    await expect(hiddenThread).toBeHidden();
     const source = first.getByRole('textbox', { name: 'Page source', exact: true });
     await source.fill(inserted);
     await first.getByRole('button', { name: 'Save source', exact: true }).click();
@@ -588,11 +592,11 @@ test('paired writers retain anchored annotation conversations, direct exact send
     await expect(
       second.frameLocator('iframe').getByText('Inserted above.', { exact: true }),
     ).toBeVisible();
-    await expect(t1).toHaveAttribute('data-anchor', 'attached');
+    await expect(hiddenThread).toHaveAttribute('data-anchor', 'attached');
     await source.fill(html.replace('exact quote', 'changed quote'));
     await first.getByRole('button', { name: 'Save source', exact: true }).click();
     await expect(second.frameLocator('iframe').locator('#quote')).toContainText('changed quote');
-    await expect(t1).toHaveAttribute('data-anchor', 'detached');
+    await expect(hiddenThread).toHaveAttribute('data-anchor', 'detached');
     await expect(marker).toHaveCount(0);
     await first.getByRole('button', { name: 'Close Source', exact: true }).click();
     await selectInRenderer(first, '#next');
@@ -767,8 +771,8 @@ test('composer records plain annotations and replies without a recipient, then s
     );
     await expect(thread.getByTestId('comment-entry')).toHaveCount(2);
     const question = `@${agent.name} Explain this exact quote.\n  Keep these spaces and this line.  `;
-    // Sent text draws the mention as the chip, whose icon takes the place of the typed @.
-    const shown = question.replace(`@${agent.name}`, agent.name);
+    // Canonical Discussion keeps the @ in the rendered mention tag.
+    const shown = question;
     await reply.fill(question);
     await inputFor(thread, agent.name);
     await expect.poll(() => composerText(reply)).toBe(question);
