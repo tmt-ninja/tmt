@@ -121,25 +121,28 @@ func (a ExternalApprovals) HookCallerName(lookup func(string) (string, bool)) (s
 
 // ContextExternalCallerWins is the caller-only part of native ordinary host
 // selection. An external winner suppresses tmux context, without resolving
-// an external server or asking for its snapshot.
+// an external server or asking for its snapshot. Its deadline is shared
+// with the tmux proof.
 func (a ExternalApprovals) ContextExternalCallerWins(ctx context.Context, runner ports.Process,
 	pid int, tmuxPane core.ProcessIncarnation, lookup func(string) (string, bool),
 ) (bool, error) {
+	nonempty := func(key string) (string, bool) {
+		value, present := lookup(key)
+		return value, present && value != ""
+	}
 	var names []string
 	for _, approval := range a.records {
 		if approval.reason == "" && slices.ContainsFunc(approval.caps.CallerEnv, func(key string) bool {
-			_, present := lookup(key)
+			_, present := nonempty(key)
 			return present
 		}) {
 			names = append(names, approval.record.Name)
 		}
 	}
-	if len(names) == 0 {
+	if len(names) == 0 || ctx.Err() != nil {
 		return false, nil
 	}
 
-	ctx, cancel := context.WithTimeout(ctx, time.Second)
-	defer cancel()
 	observer := runtime.Observer{Process: runner}
 	chain, err := observer.PinnedCallerAncestry(ctx, pid)
 	if err != nil {
@@ -150,7 +153,7 @@ func (a ExternalApprovals) ContextExternalCallerWins(ctx context.Context, runner
 		if ctx.Err() != nil {
 			return false, nil
 		}
-		caller, err := a.readApprovedCaller(ctx, runner, name, lookup)
+		caller, err := a.readApprovedCaller(ctx, runner, name, nonempty)
 		if errors.Is(err, process.ErrChildCleanupUnconfirmed) {
 			return false, err
 		}

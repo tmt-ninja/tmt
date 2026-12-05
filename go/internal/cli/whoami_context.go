@@ -55,7 +55,9 @@ func (app application) whoamiContext(ctx context.Context, root home.Root, inv in
 	if app.caller.lookup == nil || app.tmux == nil {
 		return unavailableCallerContext()
 	}
-	claim, failure := resolveCallerClaim(ctx, app.caller.lookup, app.caller.discover)
+	selection, cancel := context.WithTimeout(ctx, time.Second)
+	defer cancel()
+	claim, failure := resolveCallerClaim(selection, app.caller.lookup, app.caller.discover)
 	if failure != nil {
 		return unavailableCallerContext()
 	}
@@ -63,7 +65,7 @@ func (app application) whoamiContext(ctx context.Context, root home.Root, inv in
 	if err != nil {
 		return unavailableCallerContext()
 	}
-	page, err := client.Discover(ctx, claim.pane.Server, claim.pane.PaneID)
+	page, err := client.Discover(selection, claim.pane.Server, claim.pane.PaneID)
 	if err != nil || page.Truncated || len(page.Candidates) != 1 {
 		return unavailableCallerContext()
 	}
@@ -77,10 +79,10 @@ func (app application) whoamiContext(ctx context.Context, root home.Root, inv in
 	observation := core.PaneObservation{
 		ID: pane.Pane.PaneID, PID: pane.Process.PID, Incarnation: &pane.Process.StartIdentity, Marker: pane.Marker,
 	}
-	if !claim.matchesEndpoint(pane.Server, &observation) || app.contextTmuxSuppressed(ctx, root, pane.Process) {
+	if !claim.matchesEndpoint(pane.Server, &observation) || app.contextTmuxSuppressed(selection, root, pane.Process) {
 		return unavailableCallerContext()
 	}
-	external, err := host.ReadExternalApprovals(root).ContextExternalCallerWins(ctx, process.Runner{},
+	external, err := host.ReadExternalApprovals(root).ContextExternalCallerWins(selection, process.Runner{},
 		os.Getpid(), pane.Process, app.caller.lookup)
 	if err != nil || external {
 		return unavailableCallerContext()
