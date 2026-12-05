@@ -31,14 +31,15 @@ button {
   border-radius: var(--tmt-ui-radius-card);
   cursor: pointer;
 }
-/* The shell's rail and module menu, and list-row titles, keep the design system's neutral hover. */
+/* The shell's rail and module menu, and list-row titles, keep the design system's neutral hover.
+   A chosen toggle keeps its own colours: the accent would paint a label in its fill (#7297). */
 button:not(.tmt-ui-action):not(.tmt-ui-toggle):not(.tmt-ui-command-copy):not(.tmt-ui-tab):not(
     .question-line
   ):not(.needs-filter-button):not(.work-row-button):not(
     .tmt-ui-rail *,
     .tmt-ui-shell-open,
     .tmt-emoji-picker *
-  ):not(:disabled):hover,
+  ):not(:disabled):not([aria-pressed='true']):not([aria-selected='true']):hover,
 a:not(
     .tmt-ui-action,
     .tmt-ui-rail *,
