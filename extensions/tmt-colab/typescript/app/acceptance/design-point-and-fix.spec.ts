@@ -699,8 +699,11 @@ test('hosted routes scroll behind the floating pill without clipping or blocking
               expect(paint.paper).toBe(paint.canvas);
               expect(paint.paper).not.toBe('rgba(0, 0, 0, 0)');
               expect(paint.top).toBe(0);
-              expect(paint.ruleLeft).toBe(paint.columnLeft);
-              expect(paint.ruleRight).toBe(paint.columnRight);
+              // CSSOM rounds the pseudo-element's inset when serializing it. Compare exact
+              // Chromium layout units (1/64 CSS px), the precision of the actual column rect.
+              const layoutUnit = (px: number) => Math.round(px * 64);
+              expect(layoutUnit(paint.ruleLeft)).toBe(layoutUnit(paint.columnLeft));
+              expect(layoutUnit(paint.ruleRight)).toBe(layoutUnit(paint.columnRight));
             }
             if (crossingRow) {
               await expect
