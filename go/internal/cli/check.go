@@ -276,18 +276,26 @@ func (app application) flushCheckDigest(ctx context.Context, root home.Root, ide
 		_, err = digest.DeliverChecklist(ctx, store, input, send)
 		return err
 	}
-	// NOT PORTED (CLI-14): the idle-proof flush on an external or built-in
-	// host. digest.LaunchGuard.verified (adapters/digest/idle.go:60, go-1's
-	// Digest area) admits only a tmux foreground; native idle_entry is
-	// host-neutral.
-	if binding.Server.Host != "tmux" || app.tmux == nil {
-		return nil
+	var guard digest.LaunchGuard
+	if binding.Server.Host == "tmux" {
+		if app.tmux == nil {
+			return nil
+		}
+		client, err := app.tmux()
+		if err != nil {
+			return err
+		}
+		guard = digest.TmuxLaunchGuard(root, client, store.DigestIdleBinding, delay)
+	} else {
+		guard = digest.NonTmuxLaunchGuard(root, func(ctx context.Context, id core.IdentityID) (*core.DigestLaunchFence, error) {
+			launch, err := store.DigestIdleBinding(ctx, id)
+			if err != nil || launch == nil || !reflect.DeepEqual(launch.Expected, binding) {
+				return nil, err
+			}
+			return launch, nil
+		}, delay)
 	}
-	client, err := app.tmux()
-	if err != nil {
-		return err
-	}
-	target, err := digest.TmuxLaunchGuard(root, client, store.DigestIdleBinding, delay).Prepare(ctx, id)
+	target, err := guard.Prepare(ctx, id)
 	if err != nil || target == nil || !reflect.DeepEqual(target.Launch.Expected, binding) {
 		return err
 	}
@@ -392,7 +400,6 @@ func (app application) captureCheck(ctx context.Context, target string, pane por
 // checkExternalMember is native check_command.rs for a name bound on an
 // external host: target.rs resolve_identity observes and reconciles the
 // binding through its approved driver, then Host::capture reads the pane.
-// NOT PORTED (CLI-14): digest flush_idle before the capture.
 func (app application) checkExternalMember(ctx context.Context, root home.Root, target string, identity core.Identity,
 	binding core.Binding, lines uint64, flush *time.Duration, pin *string,
 ) output.Report {
@@ -481,9 +488,6 @@ func externalCaptureFailure(hostName, paneID string, err error) *output.Failure 
 // checkPTYMember is native check_command.rs for a name bound on the built-in
 // host: the member is observed through its supervisor like talk's built-in
 // path, then host/pty.rs capture reads the pane.
-// NOT PORTED (CLI-14): native current_presence's reconcile of a built-in
-// binding (Go reads it without repairs, as every built-in path does) and
-// Digest flush_idle before the capture.
 func (app application) checkPTYMember(ctx context.Context, root home.Root, target string, identity core.Identity,
 	binding core.Binding, lines uint64, flush *time.Duration, pin *string,
 ) output.Report {

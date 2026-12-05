@@ -1383,6 +1383,9 @@ func verifyPTYReentry(t *testing.T, launch string) {
 		"GEMINI_CLI_HOME=" + filepath.Join(world, "gemini-home"),
 		"TMT_EXECUTABLE=" + bin, "TMT_PTY_PANE=", "TMT_PTY_SOCKET=",
 	})
+	if launch == "check" || launch == "native-check" {
+		cmd.Env = invoke.OverlayEnv(cmd.Env, []string{"TMT_GO_CHECK_INPUT_TRACE=" + filepath.Join(world, "check-input")})
+	}
 	if launch == "channel-drift" {
 		cmd.Env = invoke.OverlayEnv(cmd.Env, []string{"TMT_GO_CODEX_FIXTURE=" + world})
 	}
@@ -1995,6 +1998,29 @@ func verifyPTYCheck(t *testing.T, ctx context.Context, supervisor *exec.Cmd, exe
 		strings.TrimSpace(string(out)) != want {
 		t.Fatalf("%s pinned check of another name = %d %s, want %s", executable, status, out, want)
 	}
+	runtimeKey, ownerKey := binding.Session.Runtime, binding.Session.LaunchOwner
+	if runtimeKey == nil || ownerKey == nil {
+		t.Fatalf("missing exact idle check fixture processes: %+v", binding.Session)
+	}
+	verifyNamedNonTmuxIdleCheck(t, ctx, root, string(identity.ID),
+		runtime.Incarnation{PID: int(runtimeKey.PID), Start: runtimeKey.StartIdentity},
+		runtime.Incarnation{PID: int(ownerKey.PID), Start: ownerKey.StartIdentity},
+		func(captureOnly bool) {
+			args := []string{"check", "Member", "--lines", "3", "--json"}
+			if captureOnly {
+				args = append(args, "--capture-only")
+			}
+			status, out := run(args...)
+			if status != 0 || !strings.Contains(string(out), `"target":"Member","pane":"`+binding.PaneID+`","lines":3`) {
+				t.Fatalf("%s idle check %v = %d %s", executable, args, status, out)
+			}
+		}, func(message string) (int, error) {
+			data, err := os.ReadFile(filepath.Join(supervisor.Dir, "check-input"))
+			if os.IsNotExist(err) {
+				return 0, nil
+			}
+			return strings.Count(string(data), message), err
+		})
 	// CLI-14: a live supervisor whose marker no longer names the member is
 	// native reconcile_observed on its snapshot (current_name_presence): the
 	// name is inactive and the lost binding is detached from the identity.

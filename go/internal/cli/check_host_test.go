@@ -102,14 +102,22 @@ esac
 		t.Fatal(err)
 	}
 	results := map[string]string{}
-	for _, tc := range []struct{ flavor, executable, rootKey string }{
-		{"go", launcher, flavor.EnvHome},
-		{"native", os.Getenv("TMT_GO_PARITY_NATIVE"), "TMT_HOME"},
+	for _, tc := range []struct {
+		flavor, executable, rootKey string
+		managed                     bool
+	}{
+		{"go", launcher, flavor.EnvHome, false},
+		{"native", os.Getenv("TMT_GO_PARITY_NATIVE"), "TMT_HOME", false},
+		{"go", launcher, flavor.EnvHome, true},
+		{"native", os.Getenv("TMT_GO_PARITY_NATIVE"), "TMT_HOME", true},
 	} {
 		if tc.executable == "" || (tc.flavor == "native" && !flavor.NativeCompatible) {
 			continue
 		}
 		private := filepath.Join(world, tc.flavor)
+		if tc.managed {
+			private += "-idle"
+		}
 		home := filepath.Join(private, "home")
 		if err := os.MkdirAll(home, 0700); err != nil {
 			t.Fatal(err)
@@ -150,6 +158,25 @@ esac
 		}
 		if out := run("driver", "install", driver, "--yes", "--json"); !strings.HasPrefix(out, "status=0 ") {
 			t.Fatalf("%s driver install: %s", tc.flavor, out)
+		}
+		if tc.managed {
+			verifyNamedNonTmuxIdleCheck(t, ctx, root, identityID, pane, server, func(captureOnly bool) {
+				args := []string{"check", "Worker", "--lines", "7", "--json"}
+				if captureOnly {
+					args = append(args, "--capture-only")
+				}
+				want := `status=0 {"target":"Worker","pane":"fixture_1","lines":7,"output":"worker screen line","identity":{"name":"Worker","canonicalName":"worker"}}`
+				if got := run(args...); got != want {
+					t.Fatalf("%s idle check %v: %s, want %s", tc.flavor, args, got, want)
+				}
+			}, func(message string) (int, error) {
+				data, err := os.ReadFile(trace)
+				if os.IsNotExist(err) {
+					return 0, nil
+				}
+				return strings.Count(string(data), message), err
+			})
+			continue
 		}
 		var lines []string
 		for _, target := range []string{"Worker", "fx1", "fx2", "fx3", "fx9"} {
@@ -207,55 +234,9 @@ func checkExternalDigestRows(t *testing.T, ctx context.Context, root home.Root, 
 	run func(...string) string,
 ) []string {
 	t.Helper()
-	if err := os.WriteFile(root.Config, []byte(`{"defaults":{"pasteEnterDelayMs":0}}`), 0600); err != nil {
-		t.Fatal(err)
-	}
-	store, err := storage.Open(ctx, root)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer store.Close()
-	_, _, sender := requestIdentitiesFixture()
-	now := uint64(time.Now().UnixMilli())
-	worker := core.IdentityID(identityID)
-	if err := store.Write(ctx, func(tx ports.StoreTx) error { return tx.Identities().Insert(*sender, now) }); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := store.WritePolicy(ctx, core.DigestPolicyWrite{
-		IdentityID: worker, OwnerID: sender.ID, SetterID: sender.ID, NowMs: now, UntilMs: now + 60_000,
-	}); err != nil {
-		t.Fatal(err)
-	}
-	// As in the tmux pair, the item is retained while Worker is unbound;
-	// the identical binding row is then restored.
-	db, err := sql.Open("sqlite", root.Database)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
-	db.SetMaxOpenConns(1)
-	if _, err := db.ExecContext(ctx, `CREATE TEMP TABLE kept AS SELECT * FROM bindings WHERE identity_id=?1;
-		DELETE FROM bindings WHERE identity_id=?1`, identityID); err != nil {
-		t.Fatal(err)
-	}
 	const message = "exact retained external check prompt"
-	held, err := storage.NewRequestService(store, wallClock{}).Enqueue(ctx, core.PrepareRequest{
-		RequestID: "req_b25b4e8d-d3bb-4d7b-ba23-b01ffc8a083f", AttemptID: "a_req_b25b4e8d-d3bb-4d7b-ba23-b01ffc8a083f",
-		Kind: core.RequestKindRequest, Origin: core.RequestOriginAutomation,
-		Originator: core.Originator{Kind: core.OriginatorUnknown}, Recipient: &worker,
-		Route: core.RequestRoute{Kind: core.RequestRouteInbox, Recipient: &worker}, Message: message,
-		ExpiresAtMs: now + 120_000, RetentionDays: 1,
-		DeliveryPolicy: &core.RequestDeliveryPolicy{Kind: core.DigestKindReview, Mode: core.RequestDeliveryRequest, Automatic: true},
-	})
-	if err != nil || held.DigestUntilMs == nil {
-		t.Fatalf("retained request: %+v %v", held, err)
-	}
-	if due, err := store.MarkDue(ctx, core.DigestDueQuery{IdentityID: worker, NowMs: now}); err != nil || due.HeldCount != 1 {
-		t.Fatalf("mark due: %+v %v", due, err)
-	}
-	if _, err := db.ExecContext(ctx, `INSERT INTO bindings SELECT * FROM kept; DROP TABLE kept`); err != nil {
-		t.Fatal(err)
-	}
+	store, _ := seedHeldCheckDigest(t, ctx, root, identityID, message)
+	worker := core.IdentityID(identityID)
 	history := func() string {
 		t.Helper()
 		page, err := store.ReadHistory(ctx, core.DigestChecklistQuery{IdentityID: worker, NowMs: uint64(time.Now().UnixMilli()), Limit: 10})
@@ -278,4 +259,133 @@ func checkExternalDigestRows(t *testing.T, ctx context.Context, root home.Root, 
 		rows = append(rows, fmt.Sprintf("digest check %d: %s", i+1, run("check", "Worker", "--lines", "7", "--json")))
 	}
 	return append(rows, "digest after: "+history()+" "+inputs())
+}
+
+// seedHeldCheckDigest retains a due wake while unbound, then restores the exact
+// endpoint before any public check command opens the database.
+func seedHeldCheckDigest(t *testing.T, ctx context.Context, root home.Root, identityID, message string) (*storage.Storage, *sql.DB) {
+	t.Helper()
+	if err := os.WriteFile(root.Config, []byte(`{"defaults":{"pasteEnterDelayMs":0}}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	store, err := storage.Open(ctx, root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	_, _, sender := requestIdentitiesFixture()
+	now := uint64(time.Now().UnixMilli())
+	worker := core.IdentityID(identityID)
+	if err := store.Write(ctx, func(tx ports.StoreTx) error { return tx.Identities().Insert(*sender, now) }); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.WritePolicy(ctx, core.DigestPolicyWrite{
+		IdentityID: worker, OwnerID: sender.ID, SetterID: sender.ID, NowMs: now, UntilMs: now + 60_000,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	// As in the tmux pair, the item is retained while Worker is unbound;
+	// the identical binding row is then restored.
+	db, err := sql.Open("sqlite", root.Database)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	db.SetMaxOpenConns(1)
+	if _, err := db.ExecContext(ctx, `CREATE TEMP TABLE kept AS SELECT * FROM bindings WHERE identity_id=?1;
+		DELETE FROM bindings WHERE identity_id=?1`, identityID); err != nil {
+		t.Fatal(err)
+	}
+	held, err := storage.NewRequestService(store, wallClock{}).Enqueue(ctx, core.PrepareRequest{
+		RequestID: "req_b25b4e8d-d3bb-4d7b-ba23-b01ffc8a083f", AttemptID: "a_req_b25b4e8d-d3bb-4d7b-ba23-b01ffc8a083f",
+		Kind: core.RequestKindRequest, Origin: core.RequestOriginAutomation,
+		Originator: core.Originator{Kind: core.OriginatorUnknown}, Recipient: &worker,
+		Route: core.RequestRoute{Kind: core.RequestRouteInbox, Recipient: &worker}, Message: message,
+		ExpiresAtMs: now + 120_000, RetentionDays: 1,
+		DeliveryPolicy: &core.RequestDeliveryPolicy{Kind: core.DigestKindReview, Mode: core.RequestDeliveryRequest, Automatic: true},
+	})
+	if err != nil || held.DigestUntilMs == nil {
+		t.Fatalf("retained request: %+v %v", held, err)
+	}
+	if due, err := store.MarkDue(ctx, core.DigestDueQuery{IdentityID: worker, NowMs: now}); err != nil || due.HeldCount != 1 {
+		t.Fatalf("mark due: %+v %v", due, err)
+	}
+	if _, err := db.ExecContext(ctx, `INSERT INTO bindings SELECT * FROM kept; DROP TABLE kept`); err != nil {
+		t.Fatal(err)
+	}
+	return store, db
+}
+
+func verifyNamedNonTmuxIdleCheck(t *testing.T, ctx context.Context, root home.Root, identityID string,
+	child, owner runtime.Incarnation, check func(captureOnly bool), countInput func(string) (int, error),
+) {
+	t.Helper()
+	const message = "exact retained idle check prompt"
+	store, db := seedHeldCheckDigest(t, ctx, root, identityID, message)
+	const session = "fa124b44-ab37-4ba9-afde-3efab8eb32af"
+	edit := func(query string, args ...any) {
+		t.Helper()
+		if _, err := db.ExecContext(ctx, query, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	edit(`UPDATE bindings SET runtime_state='running',observed_provider_session_id=?2,
+		runtime_pid=?3,runtime_start_identity=?4,launch_owner_pid=?5,launch_owner_start_identity=?6
+		WHERE identity_id=?1`, identityID, session, child.PID, child.Start, owner.PID, owner.Start)
+	edit(`INSERT INTO identity_session_preferences
+		(identity_id,preferred_harness,remembered_harness,runtime_mode,provider_session_id,driver_state_version,driver_state)
+		VALUES (?1,'claude','claude','default',?2,3,json_object('activity',
+			json_object('session',?2,'pid',?3,'start',?4,'state','idle','turn',NULL,'sinceMs',?5,'lastActivityMs',?5)))
+		ON CONFLICT(identity_id) DO UPDATE SET preferred_harness=excluded.preferred_harness,
+			remembered_harness=excluded.remembered_harness,runtime_mode=excluded.runtime_mode,
+			provider_session_id=excluded.provider_session_id,driver_state_version=excluded.driver_state_version,
+			driver_state=excluded.driver_state,stale_at_ms=NULL,resume_pending_at_ms=NULL`,
+		identityID, session, child.PID, child.Start, hookNowMs())
+	worker := core.IdentityID(identityID)
+	history := func() []core.DigestHistoryRecord {
+		t.Helper()
+		page, err := store.ReadHistory(ctx, core.DigestChecklistQuery{IdentityID: worker, NowMs: hookNowMs(), Limit: 10})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return page.Checklists
+	}
+	held := func(stage string) {
+		t.Helper()
+		policies, err := store.ReadPolicies(ctx, core.DigestIdentityQuery{IdentityIDs: []core.IdentityID{worker}, NowMs: hookNowMs()})
+		if err != nil || len(policies) != 1 || policies[0].HeldCount != 1 {
+			t.Fatalf("%s lost held item: %+v, %v", stage, policies, err)
+		}
+		if rows := history(); len(rows) != 0 {
+			t.Fatalf("%s made a claim: %+v", stage, rows)
+		}
+		if count, err := countInput(message); err != nil || count != 0 {
+			t.Fatalf("%s sent input: %d, %v", stage, count, err)
+		}
+	}
+	check(true)
+	held("capture-only")
+	edit(`UPDATE identity_session_preferences SET driver_state=json_set(driver_state,'$.activity.state','working')
+		WHERE identity_id=?`, identityID)
+	check(false)
+	held("working")
+	edit(`UPDATE identity_session_preferences SET driver_state=json_set(driver_state,'$.activity.state','idle')
+		WHERE identity_id=?`, identityID)
+	edit(`UPDATE bindings SET launch_owner_start_identity='ps-v1:Mon Jan 2 15:04:05 2006' WHERE identity_id=?`, identityID)
+	check(false)
+	held("owner drift")
+	edit(`UPDATE bindings SET launch_owner_start_identity=?2 WHERE identity_id=?1`, identityID, owner.Start)
+	check(false)
+	check(false)
+	rows := history()
+	if len(rows) != 1 || rows[0].Outcome != core.DigestStateDelivered || rows[0].Summary != nil {
+		t.Fatalf("named idle check must deliver exactly one full checklist: %+v", rows)
+	}
+	waitForPrivateFake(t, ctx, func() (bool, error) {
+		count, err := countInput(message)
+		if count > 1 {
+			return false, fmt.Errorf("idle check sent %d copies", count)
+		}
+		return count == 1, err
+	})
 }
