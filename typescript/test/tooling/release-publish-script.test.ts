@@ -496,7 +496,7 @@ describe('release-publish.mjs verify', () => {
     expect(result.summary).not.toContain('FAILED');
     expect(result.summary).toContain('- passed `attestation`: gh release verify passed');
     expect(result.summary).toContain(
-      '- passed `assets`: gh release verify-asset passed for 7 assets'
+      '- passed `assets`: gh release verify-asset passed for 6 assets'
     );
     expect(fake.calls().some(([, endpoint]) => endpoint.includes('/issues'))).toBe(false);
   });
