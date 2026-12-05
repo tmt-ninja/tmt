@@ -1,6 +1,6 @@
 ---
 source: site/src/chapters/colab.mdx
-sourceRevision: 626b2bbe3afd634fe398725a27711cb2ebe076e0
+sourceRevision: da367b0711389253a44d7587e4faacab7de0f817
 title: Colab：整个团队共用一个页面
 ---
 
@@ -41,6 +41,8 @@ Colab 作为本地服务运行，通过 Remote 挂载。浏览器经由该入口
 运行 `tmt colab serve`，在后台启动本地 space。它会连接已运行的 Remote door，或启动一个。命令会显示 space 链接；`tmt colab stop` 停止该 space。页面内容以加密形式存储在本地。
 
 运行 `tmt colab block types` 可查看 Colab 支持的块类型、属性和插入示例。
+
+用引用块呈现引用内容，用分隔线划分章节，或用折叠块把内容归组，让读者展开或收起。在 mockup 块中，**Auto** 将较宽的内容缩放到可用栏宽。mockup 支持主题时，**Both** 会显示浅色和深色预览。
 
 Colab 会把块文本中直接写入的 `https://` 或 `http://` URL 转为链接。在浏览器里，可以在 URL 后输入空格或按 Enter，也可以直接粘贴 URL。表格单元格也会显示链接和其他行内格式。
 

@@ -38,6 +38,8 @@ Names are global and temporary unless you save them. `tmt mv` renames one and ke
 
 While the recorded agent is alive, suspended or cannot be observed, `tmt rm` refuses with `AGENT_RUNNING`, even with `--force`. Stop it with `tmt stop <name>` or quit it in its pane first; if the host cannot be observed, restore its connection before trying again. A manually bound pane with no recorded agent keeps the ordinary removal behavior.
 
+On the built-in host, `tmt stop` tries the driver’s graceful quit when the driver and terminal supervisor support it. If the agent is still running, tmt verifies the same process before sending TERM, and again before sending KILL if needed.
+
 <Cmd>{`
 $ tmt mv reviewer code-review
 $ tmt rm builder                  # a temporary name

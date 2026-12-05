@@ -1,6 +1,6 @@
 ---
 source: site/src/chapters/start.mdx
-sourceRevision: bea8380371d6853f01b1178f333f9d772f424a26
+sourceRevision: aacb148b765e3cf0a2999d860f16f4f4c4fdc91b
 title: すべての agent に共通の通信経路
 ---
 
@@ -40,6 +40,8 @@ import { BandHead, Showcase } from "../../home/Showcase";
 <Mdx.h3 id="install-tmt">TMT をインストールする</Mdx.h3>
 
 <Cmd>{`$ curl -fsSL https://github.com/tmt-ninja/tmt/releases/latest/download/install.sh | sh`}</Cmd>
+
+ネイティブインストーラーは Apple シリコン搭載 Mac と、64ビット Intel／AMD または Arm の Linux に対応します。Intel Mac は対象外です。
 
 インストーラーは `tmt` を `~/.local/bin` に配置し、端末では続けて `tmt setup` を実行します。agent を検出し、Ops、Remote、Colab、Digest と同梱 skill を提案します。選んだ拡張機能と agent の変更予定を確認し、一度承認します。後からいつでも `tmt setup` で不足を補えます。正常にインストール済みの拡張機能を setup が更新することはありません。[設定の詳細 →](/working#tmt-setup) `tmt` が見つからない場合は、`~/.local/bin` を PATH に一度追加してください。
 

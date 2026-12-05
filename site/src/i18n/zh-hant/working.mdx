@@ -1,6 +1,6 @@
 ---
 source: site/src/chapters/working.mdx
-sourceRevision: 5bbcb5d8f7465f9fd09acc8b2581f6665e30d35b
+sourceRevision: 7a3cf2117ee7aaded4f52bfcbe9d85da213d81a4
 title: 啟動、傳送與取得回覆
 ---
 
@@ -48,6 +48,8 @@ tmt 只記住 driver 透過 agent hook 回報的資訊。`/clear` 或新的 sess
 名稱全域通用，除非儲存，否則都是暫時的。`tmt mv` 會改名並保留所屬的一切：對話、role、notes、metadata、room 與歷史。改名前已傳送的請求仍會到達；新的請求必須使用新名稱。`tmt rm` 停用名稱，但讓窗格繼續執行。已儲存的名稱需要 `--force`，這也會移除 role 與 preamble；訊息往來記錄會保留。
 
 記錄的 agent 仍在執行、已暫停或無法觀察時，`tmt rm` 即使帶有 `--force` 也會以 `AGENT_RUNNING` 拒絕。請先執行 `tmt stop <name>`，或在它的窗格中結束 agent；若無法觀察 host，先恢復連線再試。手動綁定且沒有 agent 記錄的窗格仍按一般規則移除。
+
+在內建 host 上，如果 driver 和終端機 supervisor 都支援，`tmt stop` 會先嘗試讓 agent 透過 driver 的正常程序結束。如果 agent 仍在執行，tmt 會確認是同一個程序後再傳送 TERM，必要時會再次確認後傳送 KILL。
 
 <Cmd>{`
 $ tmt mv reviewer code-review

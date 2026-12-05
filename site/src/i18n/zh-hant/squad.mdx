@@ -1,6 +1,6 @@
 ---
 source: site/src/chapters/squad.mdx
-sourceRevision: dabb5b7ffe7dc441764ddc1ad20ea9273b4bc57b
+sourceRevision: 1c941e7d164d2abbff9fbd81fa24fb67eae14872
 title: Ops：lead、成員與工作區
 ---
 
@@ -28,7 +28,7 @@ $ tmt ops ui
 
 Ops board 使用你設定的使用者身分。`tmt ops squad me` 顯示該身分；`tmt ops squad me ben` 設定的全域名稱與 `tmt config set user.name ben --global` 相同。這與哪個 agent 擔任 squad lead 無關。
 
-在 Agents 按 `m` 可提起要移動的成員。使用方向鍵選擇位置或 squad，跨 squad 移動前要先檢查預覽。在 squad 列按 `x` 可預覽刪除。確認後，agent 會移到 Common pool 並繼續執行。
+在 Agents 按 `m` 可提起要移動的成員。使用方向鍵選擇位置或 squad，跨 squad 移動前要先檢查預覽。在 squad 列按 `x` 檢查刪除預覽。選擇 **Delete** 會將 agent 移到 Common pool 並維持執行，然後關閉 squad 的房間。若預覽提供 Core lead 清單更新，可選 **Delete and publish**，在同一次確認中一併更新。
 
 <Mdx.h3 id="the-workspace">工作區</Mdx.h3>
 
@@ -63,11 +63,11 @@ board 在背景更新資訊。缺少讀數表示未知，不代表閒置或零�
 
 <Mdx.h3 id="activity-usage-rules-and-jobs">Activity：用量、規則與排程工作</Mdx.h3>
 
-終端機寬度達 200 欄時，Activity 會在左欄的 **Agents by TOK** 上方顯示用量圖表和額度。右欄從頂部到底部依序顯示 **Who can talk to whom** 矩陣、說明面板和底部切換區。寬度為 120–199 欄時，圖表和額度會橫跨兩欄頂部。低於 120 欄時，各區塊在下方垂直排列，只有目前聚焦的區塊會展開。Tab 和 Shift+Tab 會在可見的圖表、agent 清單、矩陣和底部切換區之間移動焦點。
+終端機寬度達 180 欄時，Activity 會在左欄的 **Agents by TOK** 上方顯示用量圖表和額度。右欄依序顯示 **Who can talk to whom**、**Rules**／**Jobs**／**Owner** 切換區，以及解釋目前選取項目行為的卡片。寬度為 120–179 欄時，圖表和額度橫跨兩欄頂部。低於 120 欄時，各區塊在下方垂直排列，只有目前聚焦的區塊會展開。Tab 和 Shift+Tab 會在可見的圖表、agent 清單、矩陣和切換區之間移動焦點。
 
-矩陣顯示哪些傳送方向可傳送、需要等待或被封鎖，數字代表這個小時的訊息數。在矩陣中按 `s` 可切換 squad 或查看 Leads。說明面板會依照選取的項目顯示 agent 的非預設設定、路由的傳送狀態、訊息數、上限和接收方的批次處理狀況，或規則說明。
+矩陣顯示哪些傳送方向可傳送、需要等待或被封鎖，數字代表這個小時的訊息數。在矩陣中按 `s` 可切換 squad 或查看 Leads。卡片會說明所選 agent、路由或規則的行為。
 
-按 `[` 和 `]` 在底部切換 **Rules**、**Jobs** 和 **Owner**。確認規則變更前，先查看 Core 的預覽。**Jobs** 顯示排程工作，有權限時可暫停、執行或編輯 Ops 工作。
+按 `[` 和 `]` 切換 **Rules**、**Jobs** 和 **Owner**。確認規則變更前，先查看 Core 的預覽。**Jobs** 顯示排程工作，有權限時可暫停、執行或編輯 Ops 工作。
 
 Digest 行以 `● on` 或 `○ off` 顯示全域開關，近期沒有 tick 時會顯示警告。其中的 `all` 列是唯讀的：請用 `tmt digest global` 變更全域開關，或選擇某個 agent 設定它的 Digest 模式。
 
@@ -81,7 +81,7 @@ Digest 行以 `● on` 或 `○ off` 顯示全域開關，近期沒有 tick 時�
 
 Talk 顯示 Core 回報的送達狀態，包括訊息是否在等待批次傳送，或送達尚未確認。
 
-在 Talk 提交 `!command`，可在該成員已驗證的目錄中執行 shell 命令。`!!` 是別名。輸出即時顯示在 **Run command**。執行結束後按 `s`，會把命令、狀態和擷取的最後最多 200 行輸出，另以一則 Talk 訊息傳給原成員。草稿留在編輯器中。命令的 **Run…** 操作會開啟同一視窗並填入命令。
+在 Talk 提交 `!command`，可在該成員已驗證的目錄中執行 shell 命令。`!!` 是別名。輸出即時顯示在 **Run command**。確認後，多行指令碼會作為一個整體執行。執行結束後按 `s`，會把命令、狀態和擷取的最後最多 200 行輸出，另以一則 Talk 訊息傳給原成員。草稿留在編輯器中。命令的 **Run…** 操作會開啟同一視窗並填入命令。
 
 命令執行時可以按 Esc 隱藏面板。在編輯器外按 `!` 可重新開啟面板。
 
