@@ -269,113 +269,6 @@ fn administrator_names_remote_and_any_member_without_giving_members_administrati
     assert_eq!(core.sends(), 0);
 }
 
-struct Snapshots {
-    store: std::sync::Arc<std::sync::Mutex<tmt_remote::store::Store>>,
-    scopes: std::sync::Mutex<Vec<Option<String>>>,
-}
-impl tmt_remote::members::observations::MemberObservationSource for Snapshots {
-    fn invitation(&self) -> tmt_remote::members::observations::MemberInvitationView {
-        use tmt_remote::members::observations::*;
-        assert!(
-            self.store.try_lock().is_ok(),
-            "coordinator observation must precede Store guards"
-        );
-        MemberInvitationView::Current {
-            expires_at_ms: Some(now_ms().unwrap() + 1000),
-            phase: MemberInvitePhase::Unconfirmed,
-            local_confirmation_known: true,
-            cleanup: MemberInviteCleanup::Unconfirmed,
-        }
-    }
-    fn routes(
-        &self,
-        _: &tmt_remote::store::Store,
-        member: Option<&str>,
-    ) -> tmt_remote::members::observations::MemberRouteView {
-        self.scopes.lock().unwrap().push(member.map(str::to_owned));
-        tmt_remote::members::observations::MemberRouteView::NotRecorded
-    }
-}
-#[test]
-fn member_observations_are_scoped_and_taken_without_store_lock_or_provider_calls() {
-    let owner = OwnerDoor::browser();
-    let core = core_fixture::Core::new();
-    let other = other(&owner);
-    let session = owner.open();
-    let snapshots = Arc::new(Snapshots {
-        store: owner.store.clone(),
-        scopes: std::sync::Mutex::new(Vec::new()),
-    });
-    let app = Arc::new(
-        Arc::try_unwrap(app(&owner, &core))
-            .ok()
-            .unwrap()
-            .with_member_observations(snapshots.clone()),
-    );
-    let own = request(
-        &owner,
-        app.clone(),
-        &session,
-        1,
-        "remote.members.list",
-        json!({"cursor":null,"limit":50}),
-    );
-    assert!(own["invitation"].is_null());
-    assert_eq!(own["routes"]["state"], "not-recorded");
-    let id = owner
-        .store
-        .lock()
-        .unwrap()
-        .member_for_client(&owner.grant.client_id)
-        .unwrap()
-        .unwrap()
-        .member_id;
-    assert_eq!(snapshots.scopes.lock().unwrap().as_slice(), &[Some(id)]);
-    owner
-        .store
-        .lock()
-        .unwrap()
-        .designate(
-            &owner.grant.client_id,
-            &owner.grant.origin,
-            now_ms().unwrap(),
-        )
-        .unwrap();
-    let full = request(
-        &owner,
-        app,
-        &session,
-        2,
-        "remote.members.list",
-        json!({"cursor":null,"limit":50}),
-    );
-    assert_eq!(full["invitation"]["state"], "current");
-    assert_eq!(full["invitation"]["phase"], "unconfirmed");
-    assert_eq!(full["invitation"]["localConfirmationKnown"], true);
-    assert_eq!(full["invitation"]["cleanup"], "unconfirmed");
-    assert_eq!(snapshots.scopes.lock().unwrap().last(), Some(&None));
-    let devices = Devices::new(owner.store.clone(), None);
-    let local = tmt_remote::members::reads::local(
-        &devices,
-        snapshots.as_ref(),
-        "remote.members.list",
-        &json!({"cursor":null,"limit":50}),
-    )
-    .unwrap();
-    assert_eq!(local["administrator"], true);
-    let member = target(&owner, &other.client_id)["memberId"].clone();
-    let machines = tmt_remote::members::reads::local(
-        &devices,
-        snapshots.as_ref(),
-        "remote.members.machines",
-        &json!({"memberId":member,"cursor":null,"limit":50}),
-    )
-    .unwrap();
-    assert!(machines["machines"][0]["liveSessionCount"].is_null());
-    assert!(machines["machines"][0]["lastActivityAtMs"].is_null());
-    assert_eq!(core.sends(), 0);
-}
-
 #[test]
 fn signed_member_sending_and_revoke_keep_policy_and_original_outcomes_in_one_journal() {
     let owner = OwnerDoor::browser();
@@ -561,13 +454,7 @@ fn member_summary_is_signed_browser_only_null_without_designation_and_never_a_mu
     assert_eq!(private, unknown);
     let devices = Devices::new(owner.store.clone(), Some(owner.sessions.clone()));
     assert!(
-        tmt_remote::members::reads::local(
-            &devices,
-            &tmt_remote::members::observations::NoMemberObservations,
-            "remote.members.summary",
-            &json!({})
-        )
-        .is_err()
+        tmt_remote::members::reads::local(&devices, "remote.members.summary", &json!({})).is_err()
     );
     for table in ["operations", "management_receipts"] {
         assert_eq!(

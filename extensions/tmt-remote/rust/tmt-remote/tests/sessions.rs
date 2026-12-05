@@ -2067,7 +2067,7 @@ fn bare_cli_pairing_reads_but_has_a_signed_missing_talk_refusal_before_send_owne
     missing_talk_scope("cli");
 }
 fn missing_talk_scope(kind: &'static str) {
-    let h = Harness::with_evidence(FAST, Arc::new(tmt_remote::readiness::NotConfigured));
+    let h = Harness::with_operations(FAST);
     let mut device = Device::browser(&h, 7);
     if kind == "cli" {
         device.kind = "cli";

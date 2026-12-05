@@ -85,13 +85,9 @@ const APP_ROUTES = [
   '/settings/',
   '/remote',
   '/remote/',
-  '/remote/create',
-  '/remote/join',
   '/remote/overview',
   '/remote/members',
-  '/remote/invites',
   '/remote/my-devices',
-  '/remote/service',
   '/remote/settings',
   '/digest',
   '/digest/',
@@ -401,10 +397,7 @@ test.describe('route identities in the shared top bar', () => {
           '/remote/overview',
           '/remote/members',
           '/remote/my-devices',
-          '/remote/service',
           '/remote/settings',
-          '/remote/create',
-          '/remote/join',
           '/digest',
           '/settings#general',
           '/settings#identities',
@@ -490,15 +483,9 @@ test.describe('route identities in the shared top bar', () => {
                 'data-variant',
                 'primary',
               );
-              await expect(actions.locator(':scope > *').last()).toHaveAttribute(
-                'id',
-                'remote-join',
-              );
               await expect(
-                page
-                  .locator('#remote-head')
-                  .getByRole('button', { name: 'Join a Remote', exact: true }),
-              ).toHaveText('Join');
+                actions.getByRole('button', { name: 'Remember a Remote', exact: true }),
+              ).toBeVisible();
             }
             await page.mouse.move(0, 0);
             await page.screenshot({
@@ -724,13 +711,6 @@ test.describe('the app in a browser', () => {
       shown: '#opening-title',
       hidden: '#remotes',
     },
-    {
-      path: '/remote/service',
-      id: 'service',
-      h1: 'Service & upgrade',
-      shown: '#remote-locked',
-      hidden: '#opening-title',
-    },
   ] as const;
   const litRow = (page: Page) =>
     page
@@ -874,12 +854,10 @@ test.describe('the app in a browser', () => {
     await expect(page.locator('.tmt-ui-shell-main')).toHaveAttribute('data-route', 'digest');
     const remote = page.locator('nav.tmt-ui-rail a[data-id="remote"]');
     const href = new URL((await remote.getAttribute('href'))!, page.url());
-    expect(href.pathname).toBe('/remote/join');
     expect(href.search).toBe('');
     expect(href.hash).toBe('');
     await openModulePages(page);
     await remote.click();
-    expect(new URL(page.url()).pathname).toBe('/remote/join');
     expect(new URL(page.url()).search).toBe('');
     expect(new URL(page.url()).hash).toBe('');
     await page.close();

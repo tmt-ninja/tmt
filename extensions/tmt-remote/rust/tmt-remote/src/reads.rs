@@ -146,24 +146,6 @@ impl Reads {
     fn lock(&self) -> MutexGuard<'_, HashMap<Target, Slot>> {
         self.slots.lock().unwrap_or_else(PoisonError::into_inner)
     }
-    /// The cross-machine summary reads only Ops' public roster, never cron or the broad browser projection.
-    pub fn squad_summary(
-        &self,
-        machine_name: &str,
-    ) -> Result<crate::squads::Summary, crate::error::RemoteError> {
-        let board = self.json(
-            &["ops", "squad", "ls", "--json"],
-            Instant::now() + limits::SQUAD_SUMMARY_READ_WAIT,
-        );
-        let observed_at = now_ms();
-        match board.and_then(|value| {
-            crate::squads::Summary::from_ops(machine_name, observed_at, &value)
-                .map_err(|_| Reason::ReadFailed)
-        }) {
-            Ok(summary) => Ok(summary),
-            Err(_) => crate::squads::Summary::unavailable(machine_name, observed_at),
-        }
-    }
     /// The JSON body to send for `read`, waiting at most `READ_WAIT` in total.
     pub(crate) fn body(&self, read: Target) -> Arc<Vec<u8>> {
         let deadline = Instant::now() + self.wait;

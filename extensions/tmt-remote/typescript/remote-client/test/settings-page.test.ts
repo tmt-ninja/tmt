@@ -112,7 +112,6 @@ test('settings refresh uses bounded admission and renders its verified capacity 
       },
     }),
   }));
-  vi.doMock('../src/firestore-page.js', () => ({ renderFirestore() {} }));
   function node() {
     let text = '';
     const children = new Map<
@@ -179,7 +178,6 @@ test('settings refresh uses bounded admission and renders its verified capacity 
     assert.equal(nodes.get('refresh')!.disabled, false);
   } finally {
     vi.doUnmock('remote-browser-sdk');
-    vi.doUnmock('../src/firestore-page.js');
     vi.unstubAllGlobals();
     vi.resetModules();
   }
@@ -327,7 +325,7 @@ async function registryPage() {
   const body = new Element('body', page);
   body.connected = true;
   const ids = new Map<string, Element>();
-  for (const id of ['remotes', 'remote-list', 'remote-status', 'remote-join', 'remote-head']) {
+  for (const id of ['remotes', 'remote-list', 'remote-status', 'remote-head']) {
     const node = new Element('section', page);
     ids.set(id, node);
     body.append(node);
@@ -452,7 +450,7 @@ async function registryPage() {
     list: tableBody!,
     observe,
     depart: () => lifetime.abort(),
-    add: ids.get('remote-join')!.button('Remember a Remote'),
+    add: headActions.button('Remember a Remote'),
     dialogs,
     title,
     validations,

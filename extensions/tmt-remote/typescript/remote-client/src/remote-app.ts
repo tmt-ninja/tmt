@@ -2,12 +2,9 @@ import type { Session } from './device.js';
 import { members, type MemberSummary } from './members.js';
 /** One mounted Remote model and persistent tab panels; paths are declared in remote-routes. */
 import { remoteRegistryPage, type RemoteRegistryPage } from './remote-registry-page.js';
-import { REMOTE_ITEMS, remoteItem, remoteTabAccess, type RemoteItem } from './remote-routes.js';
+import { REMOTE_ITEMS, remoteItem, type RemoteItem } from './remote-routes.js';
 import type { RemoteRegistryView } from './remote-registry.js';
 import type { RemoteShell } from './remote-shell.js';
-import { commandCopy } from './command-copy.js';
-import { joinPage } from './join-page.js';
-import { invitationFromInput } from './invite-page.js';
 import { createPageSubheader } from '@tmt/browser-ui/list-table';
 
 export interface RemotePages {
@@ -29,58 +26,8 @@ export async function remoteApp(
   settingsStyles: () => Promise<void>,
   pages: () => Promise<RemotePages>,
 ): Promise<void> {
-  // The private invitation fragment is erased before registry handoff can inspect it.
-  function takeJoinFragment(): string {
-    if (location.pathname !== '/remote/join' || !location.hash) return '';
-    const secret = location.hash.slice(1);
-    history.replaceState(null, '', location.pathname + location.search);
-    if (location.hash) throw new Error('Could not clear invitation fragment.');
-    return secret;
-  }
-  let initialInvitation = '';
-  let initialInvalid = false;
-  let initialTimer: ReturnType<typeof setTimeout> | undefined;
-  let unsafeFragment = false;
-  const clearInitial = () => {
-    initialInvitation = '';
-    initialInvalid = false;
-    if (initialTimer !== undefined) clearTimeout(initialTimer);
-    initialTimer = undefined;
-  };
-  const capturePending = () => {
-    if (location.pathname !== '/remote/join') {
-      clearInitial();
-      return;
-    }
-    if (!location.hash) return;
-    clearInitial();
-    try {
-      const selected = invitationFromInput(takeJoinFragment());
-      initialInvitation = selected.token;
-      initialTimer = setTimeout(
-        () => {
-          initialInvitation = '';
-          initialInvalid = true;
-        },
-        Math.max(0, selected.expiry - Date.now()),
-      );
-    } catch {
-      clearInitial();
-      initialInvalid = true;
-      // A failed erase must stop before the registry sees the private fragment.
-      unsafeFragment = !!location.hash;
-    }
-  };
-  capturePending();
-  window.addEventListener('hashchange', capturePending, { signal: shell.signal });
-  window.addEventListener('popstate', capturePending, { signal: shell.signal });
-  shell.signal.addEventListener('abort', clearInitial, { once: true });
   await settingsStyles();
   if (shell.signal.aborted) return;
-  capturePending();
-  window.removeEventListener('hashchange', capturePending);
-  window.removeEventListener('popstate', capturePending);
-  if (unsafeFragment) return;
   const models = [...main.querySelectorAll<HTMLElement>(':scope > [data-page]')];
   const registry = remoteRegistryPage(undefined, shell);
   const listActions = main.querySelector<HTMLElement>('.remote-head-actions');
@@ -92,7 +39,7 @@ export async function remoteApp(
   let summarySession: Session | undefined;
   let summaryGeneration = 0;
   let observeSession: ((session: Session) => void) | undefined;
-  const sections = REMOTE_ITEMS.filter((item) => !['remotes', 'create', 'join'].includes(item.id));
+  const sections = REMOTE_ITEMS.filter((item) => item.id !== 'remotes');
   const frame = document.createElement('div');
   frame.id = 'remote-context';
   frame.className = `tmt-page remote-context`;
@@ -120,33 +67,16 @@ export async function remoteApp(
   const panels = new Map<string, HTMLElement>();
   const globalPanel = document.createElement('div');
   const subheaders = new Map<RemoteItem['id'], HTMLElement>();
-  // People and Invites share the one Invite action; layout moves it into the shown subheader.
-  const invite = main.querySelector<HTMLElement>('#remote-invite');
-  const inviteSlots = new Map<RemoteItem['id'], HTMLElement>();
   for (const item of REMOTE_ITEMS) {
-    if (
-      !['create', 'join', 'members', 'invites', 'my-devices', 'service', 'settings'].includes(
-        item.id,
-      )
-    )
-      continue;
-    const slot = ['members', 'invites'].includes(item.id)
-      ? document.createElement('span')
-      : undefined;
-    if (slot) inviteSlots.set(item.id, slot);
+    if (!['members', 'my-devices', 'settings'].includes(item.id)) continue;
     subheaders.set(
       item.id,
       createPageSubheader({
         title: item.title,
         ...(item.id === 'members' ? { subtitle: 'Sending is off until an admin enables it.' } : {}),
-        ...(item.id === 'invites'
-          ? { subtitle: 'Invitations from the last 7 days · a code works once and expires' }
-          : {}),
-        ...(slot ? { actions: slot } : {}),
       }),
     );
   }
-  document.getElementById('firestore-title')?.classList.add('tmt-ui-visually-hidden');
   for (const item of sections) {
     const panel = document.createElement('section');
     panel.id = `remote-panel-${item.id}`;
@@ -155,16 +85,6 @@ export async function remoteApp(
     panel.hidden = true;
     panels.set(item.id, panel);
   }
-  const locked = document.createElement('section');
-  locked.id = 'remote-locked';
-  locked.className = 'tmt-page';
-  locked.dataset.shellContentColumn = '';
-  const lockTitle = document.createElement('h2');
-  lockTitle.textContent = 'Locked';
-  const lockReason = document.createElement('p');
-  const request = document.createElement('div');
-  locked.append(lockTitle, lockReason, request);
-  let requestText = '';
   frame.append(overviewHead, contextIdentity, designation, needsYou);
   main.prepend(frame, globalPanel, ...panels.values());
 
@@ -180,7 +100,6 @@ export async function remoteApp(
         ? 'Rename in this browser'
         : 'Remember this Remote';
     const role = observed?.current.role;
-    const access = remoteTabAccess(shown, role);
     needsYou.hidden = shown.id !== 'overview' || reportedNeeds === undefined;
     needsYou.textContent =
       reportedNeeds === undefined
@@ -188,7 +107,7 @@ export async function remoteApp(
         : reportedNeeds === 0
           ? 'Nothing needs you.'
           : `${reportedNeeds} ${reportedNeeds === 1 ? 'item needs' : 'items need'} your attention.`;
-    const global = ['remotes', 'create', 'join'].includes(shown.id);
+    const global = shown.id === 'remotes';
     frame.hidden = global;
     overviewHead.hidden = shown.id !== 'overview';
     overviewSubtitle.textContent = `${observed?.current.name ?? 'This machine'} · ${observed?.current.roleLabel ?? 'Role unknown'}`;
@@ -211,8 +130,6 @@ export async function remoteApp(
       peopleSubtitle.textContent = `${total == null ? '' : `${total} ${total === 1 ? 'person' : 'people'} · `}Sending is off until an admin enables it.`;
     }
     for (const [id, value] of subheaders) value.hidden = id !== shown.id;
-    const inviteSlot = inviteSlots.get(shown.id);
-    if (invite && inviteSlot && invite.parentElement !== inviteSlot) inviteSlot.append(invite);
     if (header && header.parentElement !== panel) panel.prepend(header);
     // Move the same retained models, never clone/restart their forms or original outcomes.
     for (const model of models) {
@@ -221,15 +138,6 @@ export async function remoteApp(
     }
     for (const part of main.querySelectorAll<HTMLElement>('[data-view]'))
       part.hidden = !part.dataset.view!.split(' ').includes(shown.id);
-    if (access.locked) {
-      if (locked.parentElement !== panel) panel.prepend(locked);
-      locked.hidden = false;
-      lockReason.textContent = access.reason;
-      if (requestText !== access.request) {
-        requestText = access.request;
-        request.replaceChildren(...(requestText ? [commandCopy(requestText)] : []));
-      }
-    } else locked.hidden = true;
   }
   const localRename = document.getElementById('remote-local-rename');
   localRename?.addEventListener('click', () => registry.renameCurrent(localRename), {
@@ -303,39 +211,11 @@ export async function remoteApp(
     }
     return run;
   }
-  let disposeJoin: (() => void) | undefined;
-  shell.signal.addEventListener('abort', () => disposeJoin?.(), { once: true });
   async function show(): Promise<void> {
     const item = remoteItem(location.pathname);
     if (!item) return;
     const changed = shown !== item;
     const first = !shown;
-    if (changed) {
-      disposeJoin?.();
-      disposeJoin = undefined;
-      if (item.id === 'join') {
-        const target = main.querySelector<HTMLElement>('#remote-join-guide');
-        if (target) {
-          let secret = initialInvitation || takeJoinFragment();
-          let invalid = initialInvalid;
-          clearInitial();
-          if (secret) {
-            try {
-              invitationFromInput(secret);
-            } catch {
-              secret = '';
-              invalid = true;
-            }
-          }
-          disposeJoin = joinPage(
-            target,
-            secret,
-            () => shell.navigate(new URL('/remote/', location.href).href),
-            invalid,
-          );
-        }
-      } else clearInitial();
-    }
     shown = item;
     document.documentElement.dataset.tmtPage = item.page;
     layout();
@@ -345,20 +225,6 @@ export async function remoteApp(
     if (!shell.signal.aborted) await start('settings');
   }
   window.addEventListener('popstate', () => void show().catch(() => {}), { signal: shell.signal });
-  window.addEventListener(
-    'hashchange',
-    () => {
-      if (location.pathname !== '/remote/join' || !location.hash) return;
-      const secret = takeJoinFragment();
-      disposeJoin?.();
-      const target = main.querySelector<HTMLElement>('#remote-join-guide');
-      if (target)
-        disposeJoin = joinPage(target, secret, () =>
-          shell.navigate(new URL('/remote/', location.href).href),
-        );
-    },
-    { signal: shell.signal },
-  );
   shell.signal.addEventListener(
     'abort',
     () => {

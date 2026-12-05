@@ -179,7 +179,6 @@ mod person_tests {
     fn sending(devices: &Devices, reference: &str, enabled: bool) -> Result<Value, RemoteError> {
         let read = crate::members::terminal::read(
             devices,
-            &crate::members::observations::NoMemberObservations,
             &crate::members::terminal::MemberTerminalRead::Resolve {
                 reference: reference.into(),
             },

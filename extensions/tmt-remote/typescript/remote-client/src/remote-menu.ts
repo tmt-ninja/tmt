@@ -3,13 +3,7 @@
 import type { ShellMenuItem } from '@tmt/browser-ui/shell';
 import type { RemoteRegistryView } from './remote-registry.js';
 import { remoteShell, type RemoteShell } from './remote-shell.js';
-import {
-  REMOTE_ITEMS,
-  remoteItem,
-  remotePath,
-  remoteTabAccess,
-  type RemoteView,
-} from './remote-routes.js';
+import { REMOTE_ITEMS, remoteItem, remotePath, type RemoteView } from './remote-routes.js';
 
 interface Actions {
   /** Re-read the registry (another tab may have changed it); the page repaints the menu. */
@@ -26,7 +20,6 @@ export function remoteMenu(actions: Actions, shell: RemoteShell | undefined = re
     const showing = remoteItem(location.pathname)?.id;
     const recovery = view?.action;
     const items: ShellMenuItem[] = REMOTE_ITEMS.map((route) => {
-      const access = remoteTabAccess(route, projection?.current.role);
       return {
         id: route.id,
         label: route.label,
@@ -42,8 +35,6 @@ export function remoteMenu(actions: Actions, shell: RemoteShell | undefined = re
           route.id === 'members' && people
             ? `${people} ${people === 1 ? 'person' : 'people'}`
             : undefined,
-        locked: access.locked || undefined,
-        note: access.locked ? access.reason : undefined,
       };
     });
     shell!.setMenu({

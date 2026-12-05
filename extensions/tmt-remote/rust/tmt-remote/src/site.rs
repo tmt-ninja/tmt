@@ -14,7 +14,6 @@ pub struct Site {
     pub mounts: Arc<Mounts>,
     /// Present while serve can pair browsers; without it those paths are 404.
     pub pages: Option<Pages>,
-    cloud_keys: Option<Arc<crate::cloud_keys::CloudKeys>>,
 }
 impl Site {
     pub fn new(routes: Routes, mounts: Arc<Mounts>, pages: Option<Pages>) -> Self {
@@ -22,12 +21,7 @@ impl Site {
             routes,
             mounts,
             pages,
-            cloud_keys: None,
         }
-    }
-    pub fn with_cloud_keys(mut self, keys: Arc<crate::cloud_keys::CloudKeys>) -> Self {
-        self.cloud_keys = Some(keys);
-        self
     }
 }
 impl Handler for Site {
@@ -72,13 +66,7 @@ impl Handler for Site {
         }
     }
     fn maintain(&self) -> Result<(), crate::error::RemoteError> {
-        self.routes.maintain()?;
-        if let Some(keys) = &self.cloud_keys {
-            // The lifecycle owner retains the fixed failure in CloudKeys::renewal_status;
-            // a cloud-only refusal never stops pairing or repeats stderr on each tick.
-            let _ = keys.maintain((crate::objects::system_clock())());
-        }
-        Ok(())
+        self.routes.maintain()
     }
     fn shutdown(&self) {
         self.routes.shutdown();

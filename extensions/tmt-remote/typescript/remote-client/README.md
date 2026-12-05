@@ -19,17 +19,9 @@ This private module implements the device side of
   signs exact payload bytes and verifies machine signatures, full correlation and
   increasing response sequences. Agent listing includes presence and optional
   core-published `delivery` unchanged; it never infers readiness.
-- `src/budget.ts`: the free-plan Firestore budget guard, the twin of the Rust `firestore_budget`
-  module. `BudgetModel.create(members, writers)` refuses a page the free plan cannot host,
-  `decide` allows, warns or refuses an append before any effect (with the reset time), and
-  `classifyProviderExhausted` keeps a provider `resource-exhausted` answer after a possible write
-  an unknown outcome, never `REMOTE_BUDGET_EXHAUSTED`. Pure: callers pass the clock and keep their
-  own per-day counter, which is per browser and device, so `decide` is a local estimate and the
-  provider's answer is the backstop. `BudgetModel.minFlushIntervalMs()` gives the shortest average
-  interval between flushed updates. The Rust tests and `test/budget.test.ts` share one set of vectors.
 - `src/browser.ts`: the browser entry the door serves as `/sdk/remote-v1.js`. It
   exposes `pairingPage(link)` for the fragment-erasing bootstrap inlined from `assets/pair.js` and gives mounted extension pages `reopenSession`,
-  `operations`, `ClientError`, `RefusalError` and `certifyKey`, whose extension comes from `/sdk/mount`, and the `budget` namespace of `src/budget.ts`.
+  `operations`, `ClientError`, `RefusalError` and `certifyKey`, whose extension comes from `/sdk/mount`.
 
 `conversations(session, {timeoutMs?})` shares that same verified Session lane and opens
 nothing. `read(memberId, {limit?, before?, since?})` reads only the admitted owner-browser
@@ -48,27 +40,6 @@ seen. Older pages and hidden/background reads do not; unread is only Core's `cha
 Ops is visible, without an all-members query or global total. An unread sidebar row reflects
 that last verified conversation observation, not presence. Storage failure and a changed
 viewer reset the relevant evidence to unknown.
-
-`invitations(session)` shares the verified Session lane and opens nothing. Its
-`create({operationId})`, `list({cursor})` and `cancel({operationId,offerId})` methods use
-only the signed owner-browser management path; `pending()` and `decide()` retain the
-existing comparison/confirmation ceremony. `operation(originalId)` reads the immutable
-original after a lost answer and never resends creation or cancellation. Keep the first
-creating response's optional `secret:{code,link}` in the current interaction only;
-recovery/history cannot return it. The SDK validates the existing native carrier through
-`invite-page.ts`, binds its owner/offer/deadline to the signed result, and rejects a
-secret in any recovered original. The [invitation contract](../../../../contracts/remote-channel-v1.md#backend-neutral-invitation-lifecycle)
-owns exact shapes, no-store handling, cancellation codes and bounded metadata retention.
-History is neither presence nor proof of enrollment; a restart-interrupted offer never
-resumes. No SDK method executes a terminal command or adds another provider transport.
-
-The standalone `/join` entry uses `invitePage(code)` from `src/invite-page.ts`, also
-exported by the public SDK. Its Remote-owned bootstrap clears the URL fragment before
-loading resources; the renderer only presents native join instructions and an explicit
-copy action. It creates no Session, Auth request, enrollment or grant, stores no code,
-and returns a disposer for the current interaction. The in-app `/remote/join` guide uses the
-same carrier, validation and copy-only native command, with route-scoped cleanup. This private invitation carrier is
-distinct from the local browser pairing flow below and the public-config `/pair` link.
 
 `parseLink(link, descriptor)` validates `http://127.0.0.1:PORT/remote/pair#CODE` with a
 separately obtained public descriptor. `resolveLink(link, fetch?)` fetches the current
@@ -169,9 +140,8 @@ failure raises `TypeError` before publishing. A plain copied or fabricated
 
 `pnpm build` bundles the browser entry with Vite+ on the aliased Vite core (library mode, unminified) into
 `../../rust/tmt-remote/assets/remote-v1.js`, which the door embeds; commit the
-result. `pnpm test:browser` first builds the lazy Firebase asset with `vp build --config vite.firebase.config.ts`,
-then runs the Playwright Chromium tests with `vp exec playwright test`. Pairing uses
-`rust/target/debug/tmt-remote` (or `TMT_REMOTE_BINARY`); hosted Auth uses an intercepted fixture.
+result. `pnpm test:browser` runs the Playwright Chromium cases. Pairing uses
+`rust/target/debug/tmt-remote` (or `TMT_REMOTE_BINARY`).
 
 Network access goes through an injected fetch. The caller persists the device
 key's opaque `CryptoKey` (the browser page uses IndexedDB structured clone); the
@@ -310,24 +280,11 @@ same-origin `settingsUrl`; recipient allowlist refusals do not claim talk is mis
 ## Remote management
 
 `management(session)` uses the same verified serialized Session channel as `operations(session)`.
-It exposes `settings()` (unchanged) or `settings({firestore:true})`, `devices({cursor,limit})`, `previewRemoveOthers`, `removeOthers`, `set`, `rename`, `talk`, `revoke` and
+It exposes `settings()`, `devices({cursor,limit})`, `previewRemoveOthers`, `removeOthers`, `set`, `rename`, `talk`, `revoke` and
 `operation(originalOperationId)`. Every read and effect retains live-grant admission. The [owning protocol](../../../../contracts/remote-channel-v1.md#remote-management-protocol)
 specifies exact shapes and bounds. Session caps are positive decimal **strings** or null, preserving
 native values beyond JavaScript safe integers; default reads as null (unlimited).
 Values/sources, malformed/default warning and management capabilities come from server admission.
-
-The explicit Firestore read adds `firestoreLayers` and `firestoreBudget` with the optional
-status projections' exact schemas, including the sharing index prerequisite and its fixed reasons/next command.
-Index evidence and tier/quota requirement satisfaction follow the [status-layer contract](../../../../contracts/remote-channel-v1.md#local-cli-discovery).
-It reads recorded setup and dated published limits, never
-provider health or actual usage, and shares the same verified Session lane. Invalid optional
-views are rejected; an old serve may refuse the new input. The settings page isolates this
-optional observation from management access, drafts and original outcomes. `budget` also
-exports `parsePublishedLimits` and `publishedLimitRows` for the dated member; arithmetic and
-per-device estimated counters remain unchanged. Ready sharing includes the fixed note: "Each client stops
-itself before the free-plan limits. TMT does not check the project's remaining quota, so Firebase may still
-refuse requests." The CLI follows the shared style's final-period omission; the page retains the period.
-This adds no wire member or quota probe.
 
 Device pages show the administrator's full inventory or the caller's own member machines,
 omit revoked rows and add nullable durable `lastUsedAtMs`; null means not recorded,
@@ -470,40 +427,6 @@ The error's `detail` is fixed/sanitized; an aborted owner is `transient`/`cancel
 Same machine, browser origin and stored key pins are required; no fallback or new pairing occurs.
 Re-admission of the existing paired key needs no new gesture and never widens its grant.
 
-## Hosted anonymous bootstrap
-
-`firebaseRemote.verifyLink(remoteLink)` validates the canonical descriptor and its checksum
-against the current browser origin without loading Firebase or making a network call.
-It returns `{ origin, publicWebConfig, hostingSite? }`; `hostingSite` appears only for a
-non-default Hosting site. Consumers use the validated `origin`, never a hostname guessed
-from `publicWebConfig.projectId`. This is public configuration, not authentication or
-membership evidence. `firebaseRemote.originLink()` derives the same carrier from the
-bounded same-origin reserved Firebase configuration read. Default-site carriers retain
-their original bytes.
-
-`firebaseRemote.connect(remoteLink, { bytes, digest })` verifies the canonical public-config
-carrier and its same-origin `/__/firebase/init.json` before loading Firebase. `bytes` is the
-extension's frozen deployment declaration; `digest` is its lowercase SHA-256. A mismatched
-or invalid declared resource table refuses before any provider call. Collection names are
-release data, never a Remote-owned list. Public configuration and sign-in grant no space
-membership or operation authority.
-
-The returned owner supports `signInAnonymous()`, `signOut()` and `close()`. Anonymous identity
-persists in this browser origin's local storage; clearing site data requires admission again.
-Concurrent owners of the same public config share one Firebase App/Auth; close releases a
-reference and the last close disposes it without signing other owners out. Sign-out affects
-that shared identity. Bootstrap and Auth observation are bounded to ten seconds; a late
-result cannot publish an identity through a timed-out or closed owner. Provider-disabled
-maps to `REMOTE_SCOPE_DENIED` without a talk-scope claim; throttling maps to
-`REMOTE_RATE_LIMITED`; unverifiable/network results are client errors, not signed device
-revocation evidence. No Google popup/redirect resolver, Auth iframe or GAPI script is loaded.
-
-The local SDK never loads Firebase unless this explicit hosted entry is called. Hosting
-serves `/sdk/remote-v1.js`, lazy `/sdk/remote-firebase-v1.js` and the separate
-`/sdk/THIRD-PARTY-NOTICES-remote.txt`. The door does not embed the lazy asset; attempting hosted
-bootstrap where it is absent returns `REMOTE_STATE_UNAVAILABLE`. Firestore is also confined
-to that lazy asset; local pairing and agent-operation paths remain unchanged.
-
 ## Browser remote references
 
 `remoteRegistry` manages public references, not access: `list()`, `add(name, address)`,
@@ -520,10 +443,7 @@ limits, fragment grammar and privacy rules have one owner in the
 and produces its public handoff. The Remote page erases the fragment before admission and asks before importing. No pairing key or draft
 crosses origins, and registry operations never read or replace the stored device identity.
 Local Open performs no foreign health probe; each origin uses its own pairing. The registry
-list observes only current access and shows other entries as `not checked`. Firebase entries
-validate the existing public remote link without Auth or fetching configuration, then Open
-navigates to that unchanged link; they carry no catalog handoff in this release. This API adds
-no default selection or bound client factory, and no Colab switcher or hosted registry receiver.
+list observes only current access and shows other entries as `not checked`.
 
 Remote's landing/settings pages also use a static native-popover menu over that registry,
 with the current origin's observation in the header and foreign entries still `not checked`.
@@ -531,26 +451,3 @@ Open is same-tab navigation; it neither rebinds a client nor transfers private s
 Settings keeps foreign Open disabled during a request, an unknown original outcome, or an
 unsent device name; Add and Manage remain available. Default selection/projection and a
 bound-client factory are not part of this static consumer.
-
-## Browser sealed-document transport
-
-`SyncContext`, `SyncAuthPort` and `SealedSyncPort` describe extension-scoped reads,
-subscriptions as coalesced wake hints and one declared-target create/put/delete publication. `bindSyncContext`,
-`syncDocumentPath` and `verifySealedObject` perform pure validation only; they do
-not create a Firebase client or enable cloud attachments. Caller-supplied public
-configuration must already be bootstrap-verified. Injected Auth never changes uid
-silently. After `signInAnonymous()`, `auth.sealedSync(space, guard)` returns a frozen bound
-port over the verified declaration. Data uses REST; one memory-only Web SDK listener per
-page interest emits coalesced hints, never content or cursor progress. Retry `next` only on
-`REMOTE_STATE_UNAVAILABLE {state: 'deadline'}`; every other rejection is terminal for the consumer. The caller owns
-positions and same-target reconciliation, and supplies `guard.admit(cost)` before each
-REST read/query/commit or listener start. That guard reserves cost durably or throws the
-frozen budget or scope refusal; no budget ledger is added here. Each commit supplies frozen,
-SDK-validated `mutation:{mode,resource,target}` metadata for caller policy, where `target` is
-the declared document ID. Metadata counts the matching
-listener tail, deliveries including the writer's own, the budget model's writer lookups for commits, three Rules lookups per delivered
-document, separate REST catch-up and fresh-query reconnect cost. `reads: null` means an unbounded matching initial
-listener tail, never zero reads. Native transport/credentials and Colab's relay remain
-separate slices; this API enables neither agent operations nor cloud attachment glue.
-The [contract](../../../../contracts/remote-channel-v1.md#extension-scoped-sealed-document-client)
-owns catch-up, bounds, same-ID recovery and the smaller cloud object profile.
