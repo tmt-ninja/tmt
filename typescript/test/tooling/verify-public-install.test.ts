@@ -344,21 +344,21 @@ describe('public installer fetch retry', () => {
 });
 
 describe('the public installer smoke of a CLI release', () => {
-  it('stops an arm64 install before running it and rejects an upgrade that switches architecture', async () => {
-    const target = 'x86_64-apple-darwin';
-    const control = run({}, { target, architectures: ['x86_64', 'x86_64'] });
+  it('stops an Intel install before running it and rejects an upgrade that switches architecture', async () => {
+    const target = 'aarch64-apple-darwin';
+    const control = run({}, { target, architectures: ['arm64', 'arm64'] });
     expect(failed(await control.results)).toEqual([]);
     expect(control.inspected).toHaveLength(2);
-    const wrongInstall = run({}, { target, architectures: ['arm64'] });
+    const wrongInstall = run({}, { target, architectures: ['x86_64'] });
     expect((await wrongInstall.results).at(-1)).toMatchObject({
       check: 'installed version',
       ok: false,
     });
-    expect((await wrongInstall.results).at(-1)?.reason).toContain('exactly x86_64');
+    expect((await wrongInstall.results).at(-1)?.reason).toContain('exactly arm64');
     expect(wrongInstall.inspected).toHaveLength(1);
-    const wrongUpgrade = run({}, { target, architectures: ['x86_64', 'arm64'] });
+    const wrongUpgrade = run({}, { target, architectures: ['arm64', 'x86_64'] });
     expect((await wrongUpgrade.results).at(-1)).toMatchObject({ check: 'tmt upgrade', ok: false });
-    expect((await wrongUpgrade.results).at(-1)?.reason).toContain('exactly x86_64');
+    expect((await wrongUpgrade.results).at(-1)?.reason).toContain('exactly arm64');
   });
 
   it('passes a release that installs, is selected by PATH, has its skills and is current', async () => {
@@ -861,10 +861,10 @@ describe('the public installer smoke of an extension release', () => {
     });
     const wrong = run(
       { extension: { installs: '0.1.0-alpha.4' } },
-      { product: 'ops', tag, target: 'x86_64-apple-darwin', architectures: ['x86_64', 'arm64'] }
+      { product: 'ops', tag, target: 'aarch64-apple-darwin', architectures: ['arm64', 'x86_64'] }
     );
     expect((await wrong.results).at(-1)).toMatchObject({ check: 'ops install', ok: false });
-    expect((await wrong.results).at(-1)?.reason).toContain('exactly x86_64');
+    expect((await wrong.results).at(-1)?.reason).toContain('exactly arm64');
   });
 
   it('proves the Colab app against the exact published version', async () => {
@@ -891,14 +891,14 @@ describe('the public installer smoke of an extension release', () => {
     });
   });
 
-  it('inspects both the installed CLI driver and extension bytes for an Intel target', async () => {
-    const options = { product: 'ops', tag, target: 'x86_64-apple-darwin' };
-    const control = run({}, { ...options, architectures: ['x86_64', 'x86_64'] });
+  it('inspects both the installed CLI driver and extension bytes for an Apple Silicon target', async () => {
+    const options = { product: 'ops', tag, target: 'aarch64-apple-darwin' };
+    const control = run({}, { ...options, architectures: ['arm64', 'arm64'] });
     expect(failed(await control.results)).toEqual([]);
     expect(control.inspected.map((file) => path.basename(file))).toEqual(['tmt', 'tmt-ops']);
-    const wrong = run({}, { ...options, architectures: ['x86_64', 'arm64'] });
+    const wrong = run({}, { ...options, architectures: ['arm64', 'x86_64'] });
     expect((await wrong.results).at(-1)).toMatchObject({ check: 'ops install', ok: false });
-    expect((await wrong.results).at(-1)?.reason).toContain('exactly x86_64');
+    expect((await wrong.results).at(-1)?.reason).toContain('exactly arm64');
   });
 });
 
@@ -983,9 +983,9 @@ describe('renderSmokeSummary', () => {
 });
 
 describe('public standalone driver smoke', () => {
-  it('inspects the upgraded public CLI and driver archive before Intel approval', async () => {
-    const target = 'x86_64-apple-darwin';
-    const fixtureRoot = mkdtempSync(path.join(base, 'driver-intel-oracle-'));
+  it('inspects the upgraded public CLI and driver archive before Apple Silicon approval', async () => {
+    const target = 'aarch64-apple-darwin';
+    const fixtureRoot = mkdtempSync(path.join(base, 'driver-arm64-oracle-'));
     const archiveName = `tmt-driver-herdr-${target}.tar.gz`;
     const artifact = await createArtifact(
       { root: fixtureRoot },
@@ -1015,7 +1015,7 @@ describe('public standalone driver smoke', () => {
             ),
         }
       );
-    const control = smoke(['x86_64', 'x86_64', 'x86_64']);
+    const control = smoke(['arm64', 'arm64', 'arm64']);
     expect(failed(await control.results)).toEqual([]);
     expect(control.inspected.map((file) => path.basename(file))).toEqual([
       'tmt',
@@ -1023,12 +1023,12 @@ describe('public standalone driver smoke', () => {
       'tmt-driver-herdr',
     ]);
     for (const [architectures, check] of [
-      [['x86_64', 'arm64'], 'current public CLI'],
-      [['x86_64', 'x86_64', 'arm64'], 'driver public archive and approval'],
+      [['arm64', 'x86_64'], 'current public CLI'],
+      [['arm64', 'arm64', 'x86_64'], 'driver public archive and approval'],
     ] as const) {
       const wrong = smoke([...architectures]);
       expect((await wrong.results).at(-1)).toMatchObject({ check, ok: false });
-      expect((await wrong.results).at(-1)?.reason).toContain('exactly x86_64');
+      expect((await wrong.results).at(-1)?.reason).toContain('exactly arm64');
     }
   });
 

@@ -833,7 +833,7 @@ describe('verifyPublication', () => {
       expect(results.find(({ check }) => check === 'assets')).toEqual({
         check: 'assets',
         ok: true,
-        reason: 'gh release verify-asset passed for 7 assets',
+        reason: 'gh release verify-asset passed for 6 assets',
       });
       expect(reads).toBe(3);
       expect(waits).toEqual([15_000, 15_000]);
@@ -1023,7 +1023,7 @@ describe('verifyPublication', () => {
         clock: () => 0,
       });
       expect(releaseRead).toHaveBeenCalledTimes(1);
-      expect(assetRead).toHaveBeenCalledTimes(7);
+      expect(assetRead).toHaveBeenCalledTimes(6);
       expect(sleep).not.toHaveBeenCalled();
       expect(writer).not.toHaveBeenCalled();
       expect(failures(results).attestation).toBe(`gh release verify failed: ${output}`);
@@ -1237,7 +1237,7 @@ describe('verified index and historical backfill', () => {
     expect(writeVerifiedReleaseIndex(input).changed).toBe(true);
     expect(writeVerifiedReleaseIndex(input).changed).toBe(false);
     expect(index.createCommit).toHaveBeenCalledTimes(1);
-    writeFileSync(path.join(verifyDirectory, 'tmt-cli-x86_64-apple-darwin.tar.gz'), 'changed');
+    writeFileSync(path.join(verifyDirectory, 'tmt-cli-aarch64-apple-darwin.tar.gz'), 'changed');
     expect(() => writeVerifiedReleaseIndex(input)).toThrow();
     expect(index.createCommit).toHaveBeenCalledTimes(1);
   });
@@ -1297,10 +1297,18 @@ describe('verified index and historical backfill', () => {
   });
 
   it('historical bootstrap uses every old gate without bypassing the normal mandatory-record verifier', () => {
-    const names = PUBLISHED_ASSETS.filter((name) => name !== 'tmt-release-record.json');
+    const legacyArchive = 'tmt-cli-x86_64-apple-darwin.tar.gz';
+    const names = [
+      ...PUBLISHED_ASSETS.filter((name) => name !== 'tmt-release-record.json'),
+      legacyArchive,
+    ];
     const verified: string[] = [];
     const api = readApi({
       getRelease: () => published({ assets: assets(...names) }),
+      download: (_tag, directory) => {
+        writeRecordFixture(directory, 'cli', TAG, true);
+        return { ok: true, output: '' };
+      },
       verifyAsset: (_tag, file) => {
         verified.push(path.basename(file));
         return { ok: true, output: '' };
@@ -1323,6 +1331,11 @@ describe('verified index and historical backfill', () => {
     expect(verified).toEqual(names);
     expect([...index.documents.keys()]).toEqual(['channels/cli/alpha.json', `records/${TAG}.json`]);
     expect(
+      JSON.parse(index.documents.get(`records/${TAG}.json`)!.toString()).archives
+    ).toMatchObject({
+      'x86_64-apple-darwin': { name: legacyArchive },
+    });
+    expect(
       verifyPublication({
         api,
         product: 'cli',
@@ -1344,7 +1357,7 @@ describe('verified index and historical backfill', () => {
     {
       download: (_tag: string, directory: string) => {
         writeRecordFixture(directory);
-        writeFileSync(path.join(directory, 'tmt-cli-x86_64-apple-darwin.tar.gz'), 'bad');
+        writeFileSync(path.join(directory, 'tmt-cli-aarch64-apple-darwin.tar.gz'), 'bad');
         return { ok: true, output: '' };
       },
     },

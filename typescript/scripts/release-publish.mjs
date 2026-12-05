@@ -525,7 +525,7 @@ export function backfillReleaseIndex({
     'Verified backfill release identity changed'
   );
   const recordBytes = releaseRecordBytes(
-    createReleaseRecord({ product, tag, directory, releaseId, sourceSha })
+    createReleaseRecord({ product, tag, directory, releaseId, sourceSha }, { historical: true })
   );
   assert.deepEqual(
     backfillInventory({ api, product, channel }),

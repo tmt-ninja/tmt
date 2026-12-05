@@ -134,7 +134,7 @@ describe('native runtime proof boundary', () => {
     });
   });
 
-  it('rejects arm64 and universal bytes in an Intel proof even when the process target matches', () => {
+  it('rejects Intel and universal bytes in an arm64 proof even when the process target matches', () => {
     const options = { cwd: '/', env: {} };
     const inspected: string[][] = [];
     const inspect = (architecture: string) => (command: string, args: string[]) => {
@@ -143,17 +143,17 @@ describe('native runtime proof boundary', () => {
       return `${architecture}\n`;
     };
     expect(() =>
-      assertMacOsArchitecture('/candidate/tmt', 'x86_64-apple-darwin', options, inspect('x86_64'))
+      assertMacOsArchitecture('/candidate/tmt', 'aarch64-apple-darwin', options, inspect('arm64'))
     ).not.toThrow();
-    for (const architecture of ['arm64', 'x86_64 arm64', '']) {
+    for (const architecture of ['x86_64', 'x86_64 arm64', '']) {
       expect(() =>
         assertMacOsArchitecture(
           '/candidate/tmt',
-          'x86_64-apple-darwin',
+          'aarch64-apple-darwin',
           options,
           inspect(architecture)
         )
-      ).toThrow('Executable must contain exactly x86_64');
+      ).toThrow('Executable must contain exactly arm64');
     }
     expect(inspected).toEqual(
       Array(4)
@@ -164,13 +164,7 @@ describe('native runtime proof boundary', () => {
         .flat()
     );
     expect(() =>
-      assertMacOsArchitecture('/candidate/tmt', 'aarch64-apple-darwin', options, inspect('arm64'))
-    ).not.toThrow();
-    expect(() =>
-      assertMacOsArchitecture('/candidate/tmt', 'aarch64-apple-darwin', options, inspect('x86_64'))
-    ).toThrow('Executable must contain exactly arm64');
-    expect(() =>
-      assertMacOsArchitecture('/candidate/tmt', 'x86_64-apple-darwin', options, () => {
+      assertMacOsArchitecture('/candidate/tmt', 'aarch64-apple-darwin', options, () => {
         throw new Error('lipo failed');
       })
     ).toThrow('lipo failed');

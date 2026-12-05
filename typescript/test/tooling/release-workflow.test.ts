@@ -253,9 +253,6 @@ describe('compiled CLI schema preparation order', () => {
   }
   function requireSchemaOrder(source: string) {
     const { build, assemble, verify } = blocks(source);
-    expect(build).toContain(
-      "inputs.product == 'cli' && matrix.target == 'x86_64-apple-darwin' && 'x64'"
-    );
     const capture = build.indexOf('name: Capture compiled CLI schema');
     expect(capture).toBeGreaterThan(
       build.indexOf('name: Verify plan, archive and binary versions')
@@ -339,7 +336,7 @@ describe('compiled CLI schema preparation order', () => {
       expect(() => requireTrustedCliPreparation(prepare.replace(verify, changed))).toThrow();
     }
   );
-  it.each(['capture', 'carrier', 'evidence', 'snapshot', 'source', 'rosetta'])(
+  it.each(['capture', 'carrier', 'evidence', 'snapshot', 'source'])(
     'detects removal of the %s obligation',
     (guard) => {
       const changed = prepare.replace(
@@ -349,7 +346,6 @@ describe('compiled CLI schema preparation order', () => {
           evidence: '--schema-evidence',
           snapshot: '--schema-snapshot',
           source: '--source-root "$PWD"',
-          rosetta: "inputs.product == 'cli' && matrix.target == 'x86_64-apple-darwin' && 'x64'",
         }[guard]!,
         'REMOVED'
       );
@@ -527,7 +523,7 @@ describe('release version gate workflow boundaries', () => {
     ]);
     expect(read('.github/actions/setup-tooling/action.yml')).toContain('default: 26.14.0');
   });
-  it('keeps native injection on pinned heads and all four hosts outside PRs, with no publishing privileges', () => {
+  it('keeps native injection on pinned heads and all three hosts outside PRs, with no publishing privileges', () => {
     const injection = read('.github/workflows/release-version-injection.yml');
     expect(injection).toContain('github.event.pull_request.head.sha || github.sha');
     expect(injection).toContain('product: [cli, ops, remote, colab, digest]');
@@ -539,7 +535,7 @@ describe('release version gate workflow boundaries', () => {
     expect(products?.includes('ops')).toBe(
       !!map.components.ops && map.components.ops.release !== false
     );
-    // A PR runs the Linux hosts only; main pushes and the daily schedule keep both macOS hosts (#2547).
+    // A PR runs the Linux hosts only; main pushes and the daily schedule keep the Apple Silicon host (#2547).
     // The host list is chosen per event: an `exclude` would leave product-less macOS include rows.
     const hostLists =
       /host: \$\{\{ fromJSON\(github\.event_name == 'pull_request' && '(\[[^']+\])' \|\| '(\[[^']+\])'\) \}\}/.exec(
@@ -554,11 +550,7 @@ describe('release version gate workflow boundaries', () => {
       { target: 'x86_64-unknown-linux-musl', runner: 'ubuntu-24.04' },
     ];
     expect(pullRequestHosts).toEqual(linux);
-    expect(otherHosts).toEqual([
-      { target: 'aarch64-apple-darwin', runner: 'macos-15' },
-      { target: 'x86_64-apple-darwin', runner: 'macos-15-intel' },
-      ...linux,
-    ]);
+    expect(otherHosts).toEqual([{ target: 'aarch64-apple-darwin', runner: 'macos-15' }, ...linux]);
     expect(injection).not.toMatch(/^ {8}(include|exclude):/m);
     expect(injection).not.toMatch(/matrix\.(target|runner)\b/);
     expect(injection).toMatch(/^ {2}push:\n {4}branches: \[main\]$/m);
@@ -996,10 +988,9 @@ describe('release upgrade proof (native-release-upgrade.yml)', () => {
     );
   });
 
-  it('keeps four build targets and proves install and upgrade on the same three supported hosts', () => {
+  it('builds on the same three targets and proves install and upgrade on the same three supported hosts', () => {
     expect(targets(job(prepare, 'build'))).toEqual([
       ['aarch64-apple-darwin', 'macos-15'],
-      ['x86_64-apple-darwin', 'macos-15'],
       ['aarch64-unknown-linux-musl', 'ubuntu-24.04-arm'],
       ['x86_64-unknown-linux-musl', 'ubuntu-24.04'],
     ]);

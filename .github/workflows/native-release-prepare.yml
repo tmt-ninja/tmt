@@ -1,8 +1,8 @@
 name: Native release prepare
 
 # Build, assemble and final verification of one product's native bundle for an exact source
-# commit: the four target archives, the cargo-dist manifest, notices, bootstrap and the
-# matching-host verifiers (including x64 Node under Rosetta). Called by `native-release-bundle.yml`
+# commit: the three target archives, the cargo-dist manifest, notices, bootstrap and the
+# matching-host verifiers. Called by `native-release-bundle.yml`
 # for a draft release and by `release-rehearsal.yml` and `ci.yml` before merge, so a release never
 # runs a packaging check for the first time. It has no secrets, Environment or write permission on
 # the repository and publishes nothing. Cache behavior: the Rust dependency cache is saved by main
@@ -75,8 +75,6 @@ jobs:
         include:
           - target: aarch64-apple-darwin
             runner: macos-15
-          - target: x86_64-apple-darwin
-            runner: macos-15
           - target: aarch64-unknown-linux-musl
             runner: ubuntu-24.04-arm
           - target: x86_64-unknown-linux-musl
@@ -102,8 +100,6 @@ jobs:
           path: release-source
       - name: Set up Node.js and pnpm
         uses: ./.github/actions/setup-tooling
-        with:
-          architecture: ${{ inputs.product == 'cli' && matrix.target == 'x86_64-apple-darwin' && 'x64' || '' }}
       - name: Install native build dependencies
         if: runner.os == 'Linux'
         uses: ./.github/actions/apt-install
@@ -359,7 +355,6 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Keep the fourth archive in build while Intel installation is unsupported.
         include:
           - target: aarch64-apple-darwin
             runner: macos-15

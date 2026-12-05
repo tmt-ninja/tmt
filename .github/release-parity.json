@@ -148,7 +148,7 @@
           "name:Recheck version-only source after this stage",
           "uses:actions/upload-artifact@v4"
         ],
-        "sha256": "0f1cae1b4402d691d21714593895d4759538a5cc441dd932081affdfcc1cd3d5",
+        "sha256": "60b19f4fa792aa000c002c4b5f13cd51a794526a15fcf29a87be1e851b1b8a49",
         "mainPush": [
           {
             "workflow": "release-rehearsal.yml",
@@ -1236,10 +1236,7 @@
             "value": "full"
           },
           "coverage": "policy",
-          "tests": [
-            "typescript/test/tooling/release-workflow.test.ts",
-            "typescript/test/tooling/intel-verification.test.ts"
-          ]
+          "tests": ["typescript/test/tooling/release-workflow.test.ts"]
         }
       ]
     }

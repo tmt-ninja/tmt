@@ -608,20 +608,14 @@ describe('complete trusted-main verification', () => {
       'aarch64-unknown-linux-musl',
       'x86_64-unknown-linux-musl',
     ]);
-    expect(targets('native-runtime-build-macos')).toEqual([
-      'aarch64-apple-darwin',
-      'x86_64-apple-darwin',
-    ]);
+    expect(targets('native-runtime-build-macos')).toEqual(['aarch64-apple-darwin']);
     expect(targets('packed-native-install')).toEqual([
       'aarch64-unknown-linux-musl',
       'aarch64-unknown-linux-musl',
       'x86_64-unknown-linux-musl',
       'x86_64-unknown-linux-musl',
     ]);
-    expect(targets('packed-native-install-macos')).toEqual([
-      'aarch64-apple-darwin',
-      'x86_64-apple-darwin',
-    ]);
+    expect(targets('packed-native-install-macos')).toEqual(['aarch64-apple-darwin']);
   });
 });
 
@@ -3326,20 +3320,14 @@ describe('required CI gate', () => {
       '- target: x86_64-unknown-linux-musl',
       '- target: aarch64-unknown-linux-musl',
     ]);
-    expect(macBuild.match(/- target: (.+)/g)).toEqual([
-      '- target: x86_64-apple-darwin',
-      '- target: aarch64-apple-darwin',
-    ]);
+    expect(macBuild.match(/- target: (.+)/g)).toEqual(['- target: aarch64-apple-darwin']);
     expect(packed.match(/- label: (.+)/g)).toEqual([
       '- label: Linux glibc x64',
       '- label: Linux glibc arm64',
       '- label: Linux musl x64',
       '- label: Linux musl arm64',
     ]);
-    expect(macPacked.match(/- label: (.+)/g)).toEqual([
-      '- label: macOS x64',
-      '- label: macOS arm64',
-    ]);
+    expect(macPacked.match(/- label: (.+)/g)).toEqual(['- label: macOS arm64']);
     expect(macBuild).toContain(
       "if: needs.changes.outputs.macos == 'true' && needs.changes.outputs.native_scope == 'full'"
     );

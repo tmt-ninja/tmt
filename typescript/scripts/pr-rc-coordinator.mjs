@@ -14,7 +14,7 @@ import {
 } from './native-application-schema.mjs';
 
 export const RC_REPOSITORY = 'tmt-ninja/tmt';
-export const RC_TARGETS = CLI_SCHEMA_TARGETS.filter((target) => target !== 'x86_64-apple-darwin');
+export const RC_TARGETS = CLI_SCHEMA_TARGETS;
 export const PR_RC_REQUIRED_PATHS = Object.freeze([
   '.github/components.json',
   'rust/Cargo.toml',

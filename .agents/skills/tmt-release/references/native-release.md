@@ -40,7 +40,7 @@ missing, oversized or differing evidence prevents publication. Post-publication 
 compares against the resolved tagged commit and includes the asset in GitHub attestation checks;
 failure is reported without rollback. Published historical assets are never backfilled.
 
-The packaging stages (four archive builds, assembly, final install verification on three hosts) live in the
+The packaging stages (build, assemble, final verification on the three matching hosts) live in the
 read-only reusable `.github/workflows/native-release-prepare.yml`, called with an exact source SHA
 by `native-release-bundle.yml` for a draft and by the rehearsal before merge, so a release is never
 the first run of a packaging check. The rehearsal has no secrets, Environment, repository write
@@ -72,9 +72,7 @@ exact tool versions and are developer tools only; Rust dependency caches are per
 and target and written by `main` only. cargo-dist merges the downloaded manifests
 (`dist build --artifacts global --output-format=json --no-local-paths`): never hand-merge
 artifact JSON. For the CLI pass a complete `dist plan` as bootstrap `--plan` so a missing
-matrix target cannot shrink the release. The Intel archive remains in the four-target
-release index during the installer transition. Final install, public smoke, upgrade
-proof and PR RC payloads cover Apple Silicon and both Linux targets.
+matrix target cannot shrink the release.
 
 ## Archive inventory and install facts
 
@@ -127,10 +125,9 @@ unpublished refusals; fake API mutation logs prove blocked candidates are not pu
 version-free; the handbook owns user guidance, and onboarding tests execute its
 PATH block in Bash and Zsh.
 
-Targets are macOS x64/arm64 (deployment target 11.0) and static-musl Linux x64/arm64.
-For macOS x64 follow the [runtime acceptance policy](../../tmt-e2e/references/runtime-smoke-matrix.md):
-arm64 cross-build, complete Rosetta verifier process trees with exact installed-byte
-architecture checks, plus the weekly raw Intel runtime check.
+Targets are macOS arm64 (deployment target 11.0) and static-musl Linux x64/arm64.
+See the [runtime smoke matrix](../../tmt-e2e/references/runtime-smoke-matrix.md) for
+matching-host proof. Historical release records may also contain an Intel macOS archive.
 A deployment target is not evidence of testing every macOS version; report tested hosts.
 
 Manifest SHA-256 checksums detect corruption, not a compromised origin. Local
@@ -413,7 +410,7 @@ candidate execution are exercised by the candidate adapter. Public downloads and
 `tmt upgrade` remain the separate post-publication smoke.
 
 The shared runtime proof, the compiled CLI schema export and the extension, Herdr and managed
-CLI upgrade proofs bound native commands at 60 seconds for cold Rosetta starts; timeout errors
+CLI upgrade proofs bound native commands at 60 seconds for cold process starts; timeout errors
 still abort the proof.
 Keep each prove job's thirteen-minute timeout and per-source bootstrap/adapter plus compile durations.
 Successful main-ref Darwin CLI proofs may seed the purpose-specific adapter dependency cache, reusing the existing compilation when applicable and its environment hash; PRs, Linux and non-CLI proofs only restore. Adapter stderr separately records compile, discovery and each source run's start plus returned/failed elapsed seconds; a returned command is not proof acceptance, and a start without a terminal line has no measured completion. Do not dispatch a publishing workflow to obtain proof.
@@ -426,7 +423,7 @@ announcement tag is the synthetic tag, and every archive must match both its car
 file and the staged digest, so the candidate never vouches for itself. The previous release, declared
 floor and driving CLI still come from published releases only, and a synthetic candidate must be
 newer than the newest published release or the fetch fails. The same proof stages
-(`native-release-upgrade-prove.yml`) then run on the three supported install hosts, including the CLI adapter
+(`native-release-upgrade-prove.yml`) then run on the three hosts, including the CLI adapter
 acceptance. The write-token `fetch` of `native-release-upgrade.yml` is called only by the publication
 bundle on main, so a pull request can only reach the local fetch; the publication path's upgrade
 job keeps its jobs and outputs (`release-workflow.test.ts` evaluates the conditions).
@@ -443,7 +440,7 @@ token that sees drafts.
 Focused checks from the repository root:
 
 ```sh
-(cd typescript && corepack pnpm exec vp test run --config vitest.config.ts test/tooling/release-upgrade.test.ts test/tooling/native-upgrade-proof.test.ts test/tooling/native-release-policy.test.ts test/tooling/native-bootstrap.test.ts test/tooling/intel-verification.test.ts test/tooling/xcrun-warmup.test.ts test/tooling/release-workflow.test.ts test/tooling/repository-layout.test.ts)
+(cd typescript && corepack pnpm exec vp test run --config vitest.config.ts test/tooling/release-upgrade.test.ts test/tooling/native-upgrade-proof.test.ts test/tooling/native-release-policy.test.ts test/tooling/native-bootstrap.test.ts test/tooling/xcrun-warmup.test.ts test/tooling/release-workflow.test.ts test/tooling/repository-layout.test.ts)
 (cd typescript && corepack pnpm check:tooling)
 actionlint .github/workflows/native-release-upgrade.yml .github/workflows/native-release-upgrade-prove.yml .github/workflows/native-release-prepare.yml
 ```
@@ -487,9 +484,9 @@ New CLI preparation requires Core's accepted `__native-schema --source-sha <cut>
 exporter. A source predating it refuses explicitly; existing published schema-less archive
 readers retain their compatibility. The schema carrier supplies no producer trust
 tuple, RC catalog, cleanup qualification or publishing authorization. Exporter integration and
-separately authorized matching-host proof are delivery gates; tooling fixtures prove no native archive.
+separately authorized three-host proof are delivery gates; tooling fixtures prove no native archive.
 
-The existing target jobs export from their verified archive's CLI with matching-host/Rosetta
+The existing target jobs export from their verified archive's CLI with matching-host
 execution and no extra build. `native-application-schema.mjs` checks the strict compact v1 record
 against the exact-cut version snapshot: the complete direct `storage/schema/*.sql` inventory,
 `storage/migrations.rs` and `storage/migrations/host_names.rs`, including the separate indexes input.
@@ -500,7 +497,7 @@ empty PATH and isolated HOME/cwd/config, no credentials, and refuses observed st
 this observation is not an OS sandbox or proof of no external effects. Red roots are retained.
 
 Target evidence binds captured source, binary/output and unchanged archive hashes. After the
-ordinary global cargo-dist merge, all four records must agree before the carrier adds
+ordinary global cargo-dist merge, all three records must agree before the carrier adds
 `tmt_application_schema`, still within the 4 MiB final manifest bound. Bootstrap generation and
 final upload follow; final matching-host archive verification independently exports the extracted
 CLI and compares the whole field and target evidence. It refuses a changed manifest through the
@@ -512,7 +509,7 @@ credentials. Source/tooling proof and actual integrated native preparation remai
 
 `pr-rc.yml` runs reviewed main tooling for an open same-repository PR carrying
 `rc-build`; dispatch supplies the exact head and its first twelve hex characters.
-The label opts into four CLI archive builds and three matching-host install proofs;
+The label opts into CLI preparation on all three native targets and its runner cost;
 per-PR concurrency cancels superseded runs. Existing `native-release-prepare.yml`
 receives the guarded PR head as source data, uses its ordinary verification gates,
 and captures a report after each matching-host final archive/source check.
