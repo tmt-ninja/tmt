@@ -377,7 +377,9 @@ body:not(:has(.tmt-ui-shell)) {
 /* Digest follows the concept website: allowance, chart with legend, activity and messages,
    then coverage and method. Product facts and missing evidence come from the existing read. */
 .tmt-page.digest {
-  width: min(100% - 64px, 960px);
+  --digest-column-max: 960px;
+  --digest-column-inset: var(--tmt-ui-space-2xl);
+  width: min(100% - 2 * var(--digest-column-inset), var(--digest-column-max));
   margin-block-start: var(--tmt-ui-space-l);
 }
 .digest-head {
@@ -388,6 +390,10 @@ body:not(:has(.tmt-ui-shell)) {
   margin-bottom: var(--tmt-ui-space-xl);
 }
 html[data-tmt-page='digest'] main.digest:has(> [data-shell-head-row]) {
+  --tmt-ui-scroll-under-gutter: max(
+    var(--digest-column-inset),
+    calc((100vi - var(--digest-column-max)) / 2)
+  );
   margin-block-start: 0;
 }
 html[data-tmt-page='digest'] .digest-head[data-shell-head-row] {
@@ -399,23 +405,12 @@ html[data-tmt-page='digest'] .digest-head[data-shell-head-row] + .tmt-ui-page-su
 html[data-tmt-page='digest'] .digest-head[data-shell-head-row]:not(:has(.digest-controls)) {
   grid-template-columns: minmax(0, 1fr);
 }
-/* The hosted shell owns the head-row position. */
 @media (width > 900px) {
-  html[data-tmt-page='digest'] .tmt-ui-shell[data-hosted-topbar] .tmt-ui-shell-main:has([data-shell-head-row]) {
-    margin-block-start: calc(-1 * var(--tmt-ui-shell-bar-height));
-    padding-block-start: var(--tmt-ui-shell-head-top);
-  }
-  html[data-tmt-page='digest'] main.digest {
-    --tmt-ui-scroll-under-gutter: max(calc((100vw - 960px) / 2), var(--tmt-ui-space-2xl));
-  }
-  html[data-tmt-page='digest'] .digest-head[data-shell-head-row] {
-    padding-inline-start: max(0px, calc(var(--tmt-ui-shell-pill-inline-end, 0px) + var(--tmt-ui-space-s) - var(--tmt-ui-scroll-under-gutter)));
-  }
   html[data-tmt-page='digest'] .digest-head[data-shell-head-row] .digest-controls {
     align-self: start;
     align-items: center;
     grid-template-rows: minmax(0, 1fr);
-    block-size: calc(var(--tmt-ui-shell-bar-height) - 2 * var(--tmt-ui-shell-pill-top, 0px));
+    block-size: var(--tmt-ui-control-size);
   }
   html[data-tmt-page='digest'] .digest-head[data-shell-head-row] .tmt-ui-tabs-header,
   html[data-tmt-page='digest'] .digest-head[data-shell-head-row] #usage-ranges {
@@ -800,7 +795,7 @@ html[data-tmt-page='digest'] .digest-sections :is(.digest-section-title, .digest
 }
 @media (max-width: 760px) {
   .tmt-page.digest {
-    width: min(100% - 32px, 960px);
+    --digest-column-inset: var(--tmt-ui-space-l);
   }
   html[data-tmt-page='digest'] .digest-token-grid,
   html[data-tmt-page='digest'] .digest-share-groups {
