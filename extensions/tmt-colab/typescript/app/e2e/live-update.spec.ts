@@ -441,30 +441,42 @@ for (const width of [1440, 390]) {
       await latestTurn.getByRole('button', { name: 'Cancel', exact: true }).click();
       await page.evaluate(async (fixture) => (await import(fixture)).windowReply(24), fixture);
       await expect(thread.getByTestId('ask-reply')).toHaveText('Exact associated agent reply.');
-      const messages = thread.locator('.thread-messages');
+      const history = thread.locator('.thread-messages');
+      const scroller = commentsRegion(page).locator('.discussion-region[data-panel="comments"]');
+      await expect(history).toHaveCSS('overflow-y', 'visible');
+      await expect(scroller).toHaveCSS('overflow-y', 'auto');
       await expect
         .poll(() =>
-          messages.evaluate((node) => node.scrollHeight - node.clientHeight - node.scrollTop),
+          scroller.evaluate((node) => node.scrollHeight - node.clientHeight - node.scrollTop),
         )
         .toBeLessThanOrEqual(1);
-      expect(await messages.evaluate((node) => node.scrollHeight > node.clientHeight)).toBe(true);
+      expect(await scroller.evaluate((node) => node.scrollHeight > node.clientHeight)).toBe(true);
       const header = commentsRegion(page).locator('.discussion-caption');
       const headerBefore = (await header.boundingBox())!;
+      const layout = await scroller.evaluate((node) => ({
+        scroller: node.getBoundingClientRect().height,
+        panel: node
+          .querySelector('.comments-panel[data-view="discussion"]:not([hidden])')!
+          .getBoundingClientRect().height,
+      }));
+      expect(layout.panel).toBe(Math.round(layout.panel));
+      expect(layout.scroller).toBe(Math.round(layout.scroller));
       const inputBefore = (await composer.boundingBox())!;
-      await messages.evaluate((node) => {
+      await scroller.evaluate((node) => {
         node.scrollTop = 0;
       });
       expect((await header.boundingBox())!.y).toBe(headerBefore.y);
       expect((await composer.boundingBox())!.y).toBe(inputBefore.y);
+      await expect(composer).toBeInViewport({ ratio: 1 });
       await run(page, 'unrelatedWindowUpdate');
       await expect(
         page.getByRole('heading', { name: 'Unrelated live title', exact: true }),
       ).toBeVisible();
-      expect(await messages.evaluate((node) => node.scrollTop)).toBe(0);
+      expect(await scroller.evaluate((node) => node.scrollTop)).toBe(0);
       await page.screenshot({ path: `${captureDir}/window-${width}-${theme}-history.png` });
       await run(page, 'updateWindowReply');
       await expect(thread.getByTestId('ask-reply')).toHaveText('Updated associated agent reply.');
-      expect(await messages.evaluate((node) => node.scrollTop)).toBe(0);
+      expect(await scroller.evaluate((node) => node.scrollTop)).toBe(0);
       await expect(thread.getByRole('button', { name: 'New messages', exact: true })).toHaveCount(
         0,
       );
@@ -481,7 +493,7 @@ for (const width of [1440, 390]) {
             8
           );
         });
-      expect(await messages.evaluate((node) => node.clientHeight)).toBeGreaterThanOrEqual(
+      expect(await scroller.evaluate((node) => node.clientHeight)).toBeGreaterThanOrEqual(
         readableTurn,
       );
       await page.screenshot({ path: `${captureDir}/window-${width}-${theme}-reply.png` });
@@ -513,9 +525,7 @@ for (const width of [1440, 390]) {
       );
       await expect
         .poll(() =>
-          discussion
-            .locator('.thread-messages')
-            .evaluate((node) => node.scrollHeight - node.clientHeight - node.scrollTop),
+          scroller.evaluate((node) => node.scrollHeight - node.clientHeight - node.scrollTop),
         )
         .toBeLessThanOrEqual(1);
       await expect(discussion.locator('.thread-state')).toHaveAttribute(
