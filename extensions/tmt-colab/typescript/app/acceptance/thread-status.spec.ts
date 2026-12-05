@@ -402,8 +402,14 @@ test('Resolve all writes the fewest own updates that fit: 1, 10 and 50 open comm
       const opened = Date.now();
       const page = await openPage(door, author, created);
       for (let i = 0; i < count; i++) await annotate(page, `Comment ${i}.`, `#q${i}`);
+      // Plain comments can be admitted while the composer is still reading the agent directory.
+      // Wait for the first recorded read without changing the upper bound for the measured batch.
+      await expect
+        .poll(() => agentReads() - readsBefore, {
+          message: `agent directory reads for ${count} comments`,
+        })
+        .toBeGreaterThanOrEqual(1);
       const reads = agentReads() - readsBefore;
-      expect(reads, `agent directory reads for ${count} comments`).toBeGreaterThanOrEqual(1);
       expect(reads, `agent directory reads for ${count} comments`).toBeLessThanOrEqual(
         2 + Math.floor((Date.now() - opened) / ACTIVITY_READ_INTERVAL_MS),
       );
