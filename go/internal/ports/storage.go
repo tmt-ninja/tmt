@@ -124,9 +124,8 @@ type InitialSessionAdoption struct {
 	ObservedAtMs    uint64
 }
 
-// ClaudeLifecycleObservation is native commit_session for a Claude lifecycle
-// proposal: Next replaces Expected's session columns only while the whole
-// binding is still Expected.
+// IndependentClaudeStart carries verified same-key startup evidence and
+// the binding and preference fence read before committing it.
 type IndependentClaudeStart struct {
 	Expected        core.Binding
 	Fence           core.ResumeFence
@@ -136,6 +135,9 @@ type IndependentClaudeStart struct {
 	ObservedAtMs    uint64
 }
 
+// ClaudeLifecycleObservation is native commit_session for a Claude lifecycle
+// proposal: Next replaces Expected's session columns only while the whole
+// binding is still Expected.
 type ClaudeLifecycleObservation struct {
 	Expected     core.Binding
 	Next         core.BindingSessionState
