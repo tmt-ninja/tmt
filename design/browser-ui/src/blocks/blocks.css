@@ -1085,9 +1085,11 @@ a.tmt-block-mention:focus-visible {
     flex-direction: column;
   }
 }
+/* One column whose least width is zero: a row of tiles wider than the host scrolls inside the
+   block, even where the host sizes the block to its content (a centred docs canvas, #7310). */
 .tmt-block-images {
-  display: flex;
-  flex-direction: column;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--tmt-ui-space-s);
   min-width: 0;
 }
@@ -1435,6 +1437,15 @@ a.tmt-block-mention:focus-visible {
 .tmt-block-images figure > .tmt-block-image-failed {
   padding: 16px;
   background: var(--tmt-ui-surface-hover);
+}
+/* A failed tile is framed as its image is (#7310), after the shared frame's
+   border-box: its size is the image's box, and the well's
+   padding and the edge go around it, so both frames are the same slot. */
+.tmt-block-images figure > .tmt-block-image-failed {
+  box-sizing: content-box;
+}
+.tmt-block-images[data-layout='grid'] figure > .tmt-block-image-failed {
+  width: auto;
 }
 :is(.tmt-block-mockup-well, .tmt-block-mockup-full-viewport)[data-arrangement='side'] {
   flex-direction: row;

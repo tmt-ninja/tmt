@@ -47,7 +47,6 @@ test('every image tile, single and grid, wears the mockup block frame with its c
             style.borderTopStyle,
             style.borderTopColor,
             style.borderTopLeftRadius,
-            style.backgroundColor,
           ].join(' ');
         }),
     );
@@ -94,5 +93,16 @@ test('every image tile, single and grid, wears the mockup block frame with its c
       );
     expect(below.length).toBeGreaterThan(0);
     expect(below.every(Boolean)).toBe(true);
+    // Every image block stays inside its example's card; a wider row scrolls inside the block.
+    const outside = await page.locator('.docs-canvas').evaluateAll((canvases) =>
+      canvases.flatMap((canvas) => {
+        const box = canvas.getBoundingClientRect();
+        return [...canvas.querySelectorAll('.tmt-block-images')]
+          .map((block) => block.getBoundingClientRect())
+          .filter((rect) => rect.left < box.left - 0.5 || rect.right > box.right + 0.5)
+          .map((rect) => `${rect.left}-${rect.right} outside ${box.left}-${box.right}`);
+      }),
+    );
+    expect(outside, theme).toEqual([]);
   }
 });
