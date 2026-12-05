@@ -1815,8 +1815,9 @@ impl App {
                         form.targets.insert(0, Target { label, input });
                         form.selected = 0;
                         let talk = form.talk.clone();
+                        let editor_run = !form.fence;
                         if let Some(draft) = talk {
-                            let admitted = if form.fence {
+                            let admitted = if !editor_run {
                                 draft.target() == self.conversation_target().as_ref()
                                     && draft
                                         .row_send
@@ -1826,7 +1827,6 @@ impl App {
                                 self.same_talk_run_draft(&draft)
                             };
                             if admitted {
-                                let editor_run = !form.fence;
                                 let effect = self.standalone.choose(0);
                                 if editor_run && matches!(effect, Effect::Standalone(Task::Run(..)))
                                 {
