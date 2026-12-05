@@ -399,11 +399,11 @@ html[data-tmt-page='digest'] .digest-head[data-shell-head-row] + .tmt-ui-page-su
 html[data-tmt-page='digest'] .digest-head[data-shell-head-row]:not(:has(.digest-controls)) {
   grid-template-columns: minmax(0, 1fr);
 }
-/* The shared pill-row change takes over this content-box fallback. */
+/* The hosted shell owns the head-row position. */
 @media (width > 900px) {
   html[data-tmt-page='digest'] .tmt-ui-shell[data-hosted-topbar] .tmt-ui-shell-main:has([data-shell-head-row]) {
     margin-block-start: calc(-1 * var(--tmt-ui-shell-bar-height));
-    padding-block-start: var(--tmt-ui-shell-head-top, var(--tmt-ui-shell-pill-top, 0px));
+    padding-block-start: var(--tmt-ui-shell-head-top);
   }
   html[data-tmt-page='digest'] main.digest {
     --tmt-ui-scroll-under-gutter: max(calc((100vw - 960px) / 2), var(--tmt-ui-space-2xl));
