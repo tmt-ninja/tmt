@@ -15,6 +15,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/exthooks"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/host"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/pty"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime"
@@ -34,19 +35,20 @@ type callerContextCounts struct {
 	Inspect string `json:"inspect"`
 }
 
+// Keep the wire order from native context_command/presentation.rs::document.
 type callerContextDocument struct {
-	Bound bool `json:"bound"`
+	Bound      bool                           `json:"bound"`
+	ID         core.IdentityID                `json:"id"`
+	Name       core.Name                      `json:"name"`
+	Lifetime   core.Lifetime                  `json:"lifetime"`
+	Role       *string                        `json:"role"`
+	NotesPath  *string                        `json:"notesPath"`
+	Originated callerContextCounts            `json:"originated"`
+	Incoming   callerContextCounts            `json:"incoming"`
+	Extensions []exthooks.ContextContribution `json:"extensions"`
+	Truncated  bool                           `json:"truncated"`
 	// CompactionReminder is set only for SessionStart context after compaction.
-	CompactionReminder string                         `json:"compactionReminder,omitempty"`
-	Extensions         []exthooks.ContextContribution `json:"extensions"`
-	ID                 core.IdentityID                `json:"id"`
-	Incoming           callerContextCounts            `json:"incoming"`
-	Lifetime           core.Lifetime                  `json:"lifetime"`
-	Name               core.Name                      `json:"name"`
-	NotesPath          *string                        `json:"notesPath"`
-	Originated         callerContextCounts            `json:"originated"`
-	Role               *string                        `json:"role"`
-	Truncated          bool                           `json:"truncated"`
+	CompactionReminder string `json:"compactionReminder,omitempty"`
 }
 
 func (app application) whoamiContext(ctx context.Context, root home.Root, inv invocation) output.Report {
@@ -76,6 +78,11 @@ func (app application) whoamiContext(ctx context.Context, root home.Root, inv in
 		ID: pane.Pane.PaneID, PID: pane.Process.PID, Incarnation: &pane.Process.StartIdentity, Marker: pane.Marker,
 	}
 	if !claim.matchesEndpoint(pane.Server, &observation) || app.contextTmuxSuppressed(ctx, root, pane.Process) {
+		return unavailableCallerContext()
+	}
+	external, err := host.ReadExternalApprovals(root).ContextExternalCallerWins(ctx, process.Runner{},
+		os.Getpid(), pane.Process, app.caller.lookup)
+	if err != nil || external {
 		return unavailableCallerContext()
 	}
 	// Native treats missing storage as unavailable even when an empty pane is
@@ -244,8 +251,12 @@ func unavailableCallerContext() bindingReport {
 
 func unboundCallerContext() bindingReport {
 	return bindingReport{
-		document: map[string]any{"bound": false, "status": "unbound", "hint": unboundContextHint},
-		render:   func(w io.Writer) error { _, err := fmt.Fprintln(w, unboundContextHint); return err },
+		document: struct {
+			Bound  bool   `json:"bound"`
+			Status string `json:"status"`
+			Hint   string `json:"hint"`
+		}{Status: "unbound", Hint: unboundContextHint},
+		render: func(w io.Writer) error { _, err := fmt.Fprintln(w, unboundContextHint); return err },
 	}
 }
 

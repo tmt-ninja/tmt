@@ -11,6 +11,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/driverprotocol"
@@ -118,6 +119,87 @@ func (a ExternalApprovals) HookCallerName(lookup func(string) (string, bool)) (s
 	return name, true
 }
 
+// ContextExternalCallerWins is the caller-only part of native ordinary host
+// selection. An external winner suppresses tmux context, without resolving
+// an external server or asking for its snapshot.
+func (a ExternalApprovals) ContextExternalCallerWins(ctx context.Context, runner ports.Process,
+	pid int, tmuxPane core.ProcessIncarnation, lookup func(string) (string, bool),
+) (bool, error) {
+	var names []string
+	for _, approval := range a.records {
+		if approval.reason == "" && slices.ContainsFunc(approval.caps.CallerEnv, func(key string) bool {
+			_, present := lookup(key)
+			return present
+		}) {
+			names = append(names, approval.record.Name)
+		}
+	}
+	if len(names) == 0 {
+		return false, nil
+	}
+
+	ctx, cancel := context.WithTimeout(ctx, time.Second)
+	defer cancel()
+	observer := runtime.Observer{Process: runner}
+	chain, err := observer.PinnedCallerAncestry(ctx, pid)
+	if err != nil {
+		return false, contextCallerCleanupError(err)
+	}
+	winner := len(chain)
+	for _, name := range names {
+		if ctx.Err() != nil {
+			return false, nil
+		}
+		caller, err := a.readApprovedCaller(ctx, runner, name, lookup)
+		if errors.Is(err, process.ErrChildCleanupUnconfirmed) {
+			return false, err
+		}
+		if caller != nil {
+			depth := slices.IndexFunc(chain, func(link runtime.Incarnation) bool {
+				return uint64(link.PID) == caller.ShellPID()
+			})
+			if depth >= 0 && depth < winner {
+				winner = depth
+			}
+		}
+	}
+	prefix := externalContextCallerPrefix(chain, winner, tmuxPane)
+	if len(prefix) == 0 || ctx.Err() != nil {
+		return false, nil
+	}
+	pids := make([]int, len(prefix))
+	for i, link := range prefix {
+		pids[i] = link.PID
+	}
+	fresh, err := observer.ObserveStarts(ctx, pids)
+	if err != nil {
+		return false, contextCallerCleanupError(err)
+	}
+	return ctx.Err() == nil && !slices.ContainsFunc(prefix, func(link runtime.Incarnation) bool {
+		return fresh[link.PID] != link
+	}), nil
+}
+
+func externalContextCallerPrefix(chain []runtime.Incarnation, winner int, tmuxPane core.ProcessIncarnation) []runtime.Incarnation {
+	if winner >= len(chain) {
+		return nil
+	}
+	prefix := chain[:winner+1]
+	if slices.ContainsFunc(prefix, func(link runtime.Incarnation) bool {
+		return uint64(link.PID) == tmuxPane.PID && link.Start == tmuxPane.StartIdentity
+	}) {
+		return nil
+	}
+	return prefix
+}
+
+func contextCallerCleanupError(err error) error {
+	if errors.Is(err, process.ErrChildCleanupUnconfirmed) {
+		return err
+	}
+	return nil
+}
+
 // ExternalHookCaller carries an approved driver's caller answer. Resolving a
 // server or reading its pane is a separate operation for the elected host.
 type ExternalHookCaller struct {
@@ -126,6 +208,13 @@ type ExternalHookCaller struct {
 }
 
 func (a ExternalApprovals) ReadHookCaller(ctx context.Context, runner ports.Process, name string, lookup func(string) (string, bool)) (*ExternalHookCaller, error) {
+	return a.readApprovedCaller(ctx, runner, name, func(key string) (string, bool) {
+		value, set := lookup(key)
+		return value, set && value != ""
+	})
+}
+
+func (a ExternalApprovals) readApprovedCaller(ctx context.Context, runner ports.Process, name string, lookup func(string) (string, bool)) (*ExternalHookCaller, error) {
 	driver, _, err := a.driverFor(ctx, runner, name)
 	if err != nil {
 		return nil, err
@@ -133,10 +222,7 @@ func (a ExternalApprovals) ReadHookCaller(ctx context.Context, runner ports.Proc
 	if driver == nil || !driver.supports(driverprotocol.OpCaller) {
 		return nil, ErrDriverUnavailable
 	}
-	pane, err := driver.readCaller(ctx, func(key string) (string, bool) {
-		value, set := lookup(key)
-		return value, set && value != ""
-	})
+	pane, err := driver.readCaller(ctx, lookup)
 	if err != nil || pane == nil {
 		return nil, err
 	}

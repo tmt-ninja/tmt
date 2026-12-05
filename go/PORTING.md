@@ -1948,8 +1948,18 @@ the job-style advisory wake in orch_job_wake.go; decide whether to keep it
   Competing locators use the verified caller ancestry before context reads:
   a nearer PTY yields unavailable, and a stale PTY leaves the tmux context.
   The guarded pair covers both with distinct pane identities, exact output,
-  and tagged extension inputs. External caller proof and provider
-  startup/prompt context remain open.
+  and tagged extension inputs. For a verified tmux endpoint, the
+  context-only external selector reuses approved caller reads and compares
+  pinned ancestry as in native host/nested.rs::nearest_nested_external.
+  A nearer external caller makes context unavailable before storage or
+  extension contributions, and an off-chain or null answer leaves tmux.
+  The private pair verifies both output modes, including native JSON key
+  order and nullable role, with no external server or snapshot call. Go's
+  external-only path returns unavailable before probing, while native
+  calls the driver then finds no resolved server. The probe in run
+  47465132326 found native creates empty WAL and SHM sidecars on its first
+  bound read; database bytes are unchanged. Provider startup/prompt
+  context remains open.
 - [ ] `CLI-14` Port direct-pane talk on non-tmux hosts. Verified bound tmux panes keep the Inbox route. Unbound tmux panes retain the request against the exact endpoint and require a fresh paste fence. Private Go tests map durable receipt, detach/result, and byte preservation from `durable-talk.e2e.test.ts`, `smoke.e2e.test.ts` and `response-integrity.e2e.test.ts`.
   - Slice 1 done: talk to an identity bound on the built-in terminal or an external host routes by the binding's host through the send-now channel, `pty.DeliverMember` and `host.PromptExternal`/`DeliverExternal` paths (native `delivery.rs::send_messages` with `Host::for_server`), with native MEMBER_PAUSED, MEMBER_ENDED, RECIPIENT_NOT_AGENT and DELIVERY_AWAITING_APPROVAL wording. `TestPTYServeReentryConfirmsCommittedRuntime/talk` (private built-in member), its `native-talk` case (native talk to a Go-supervised member, nativecompat) and `TestTalkDeliversToExternalHostMember` (fixture driver, paired with native) pin it. An unreachable built-in supervisor reports unverified delivery; native reports it as offline only when presence is gone.
   - Slice 2(a) done: a `pty_` target whose supervisor socket is missing is PANE_NOT_FOUND; a live bound member is addressed through its identity (native `target.rs::resolve` with `Host::for_target` and core `pane_presence`). The `direct-talk` and `native-direct-talk` PTY cases pin it. Go built-in binds take the server ID from the shared `host_servers` registry (native `host/pty.rs::resolve`), pinned by the registry check in every PTY reentry case.

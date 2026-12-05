@@ -15,6 +15,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime"
+	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/driverprotocol"
 	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
@@ -27,6 +29,32 @@ type externalRunner func(context.Context, ports.ProcessSpec) (ports.Bounded, err
 
 func (f externalRunner) Run(ctx context.Context, spec ports.ProcessSpec) (ports.Bounded, error) {
 	return f(ctx, spec)
+}
+
+func TestExternalContextCallerPrefix(t *testing.T) {
+	chain := []runtime.Incarnation{
+		{PID: 10, Start: "command"},
+		{PID: 20, Start: "external"},
+		{PID: 30, Start: "tmux"},
+	}
+	for _, tc := range []struct {
+		name   string
+		winner int
+		tmux   core.ProcessIncarnation
+		length int
+	}{
+		{"external nearer", 1, core.ProcessIncarnation{PID: 30, StartIdentity: "tmux"}, 2},
+		{"tmux nearer", 1, core.ProcessIncarnation{PID: 10, StartIdentity: "command"}, 0},
+		{"same shell", 1, core.ProcessIncarnation{PID: 20, StartIdentity: "external"}, 0},
+		{"replaced tmux PID", 1, core.ProcessIncarnation{PID: 20, StartIdentity: "stale"}, 2},
+		{"no external caller on chain", 3, core.ProcessIncarnation{PID: 30, StartIdentity: "tmux"}, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := externalContextCallerPrefix(chain, tc.winner, tc.tmux); !slices.Equal(got, chain[:tc.length]) {
+				t.Fatalf("external prefix = %+v, want %+v", got, chain[:tc.length])
+			}
+		})
+	}
 }
 
 func TestExternalDiscoveryUsesExactSocketAndNativeIncarnations(t *testing.T) {
