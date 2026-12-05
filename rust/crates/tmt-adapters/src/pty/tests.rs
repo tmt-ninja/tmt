@@ -1,7 +1,9 @@
 //! The supervisor against real pseudo-terminals, in this process: the programs
 //! are model-free `sh` one-liners and every client is a real socket connection.
 
-use super::{Connection, Launch, Supervisor, lock_path, socket_path, supervisor::MAX_CLIENTS};
+use super::{
+    Connection, Launch, Supervisor, lock_path, script_path, socket_path, supervisor::MAX_CLIENTS,
+};
 use crate::{private_file::ensure_private_directory, test_support::TestDirectory};
 use nix::{
     sys::signal::{Signal, kill},
@@ -927,6 +929,7 @@ fn host_controls_pin_the_pane_marker_and_keep_only_the_visible_screen() {
             terminal_detail: false,
             terminal_run: false,
             terminal_rename: false,
+            terminal_script: false,
         }
     );
     let deadline = Instant::now() + WAIT;
@@ -1799,6 +1802,7 @@ fn an_extra_terminal_names_its_owner_and_says_when_a_program_holds_it() {
             terminal_detail: true,
             terminal_run: true,
             terminal_rename: true,
+            terminal_script: false,
         }
     );
     assert!(matches!(
@@ -1914,6 +1918,59 @@ fn terminal_command_refuses_a_different_launch_without_typing_into_the_shell() {
     );
     collect(&mut client, says("FENCE-DONE"));
     assert_eq!(std::fs::read_to_string(output).unwrap(), "ok");
+    close(&terminal.directory, &terminal.id);
+}
+
+#[test]
+fn a_multi_line_script_is_one_submission_in_the_same_shell_and_leaves_no_file() {
+    use tmt_pty_protocol::{Control, ControlReply, TerminalRunResult};
+    let terminal = start_terminal(&["/bin/sh", "-i"], alive());
+    let mut client = terminal.connect();
+    assert!(matches!(
+        client.control(Control::Capabilities, WAIT).unwrap(),
+        ControlReply::Capabilities {
+            terminal_script: true,
+            ..
+        }
+    ));
+    client
+        .control(Control::Paste(b"printf 'READY-%s\\n' SHELL".to_vec()), WAIT)
+        .unwrap();
+    client.control(Control::Enter, WAIT).unwrap();
+    collect(&mut client, says("READY-SHELL"));
+    let place = terminal._root.path.join("script-place");
+    std::fs::create_dir(&place).unwrap();
+    let run = |command: String| Control::TerminalRun {
+        owner: "11111111-1111-4111-8111-111111111111".into(),
+        member_pid: 123,
+        member_start: "test-start".into(),
+        command,
+    };
+    // Three lines that only work as one unit in one shell: a directory change and a
+    // variable carry into the last line.
+    let script = format!(
+        "cd '{}'\nscript_word=three-lines\n\tprintf 'SCRIPT-%s-%s\\n' \"$script_word\" \"${{PWD##*/}}\"",
+        place.display()
+    );
+    assert_eq!(
+        client.control(run(script), WAIT).unwrap(),
+        ControlReply::TerminalRan(TerminalRunResult::Submitted)
+    );
+    let seen = collect(&mut client, says("SCRIPT-three-lines-script-place"));
+    assert!(
+        !seen.text.contains("script_word=three-lines"),
+        "the lines were typed at the prompt instead of run as one script: {:?}",
+        seen.text
+    );
+    assert!(!script_path(&terminal.directory, &terminal.id).exists());
+    // The script ran in the terminal's own shell, which keeps what it changed.
+    assert_eq!(
+        client
+            .control(run("printf 'AFTER-%s\\n' \"$script_word\"".into()), WAIT)
+            .unwrap(),
+        ControlReply::TerminalRan(TerminalRunResult::Submitted)
+    );
+    collect(&mut client, says("AFTER-three-lines"));
     close(&terminal.directory, &terminal.id);
 }
 

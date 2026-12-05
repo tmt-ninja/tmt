@@ -11,7 +11,7 @@
 //! serving the same terminal and screen until Core relaunches a program on it
 //! (`Control::Relaunch`) or closes it (`Control::Close`).
 
-use super::{lock_path, socket_path, validate};
+use super::{lock_path, script_path, socket_path, validate};
 use crate::{file_lock, private_file::ensure_private_directory};
 use nix::{
     errno::Errno,
@@ -34,7 +34,7 @@ use std::{
     io::{self, Read, Write},
     os::fd::AsFd,
     os::unix::{
-        fs::PermissionsExt,
+        fs::{OpenOptionsExt, PermissionsExt},
         net::{UnixListener, UnixStream},
     },
     path::{Path, PathBuf},
@@ -138,13 +138,36 @@ fn shell_executable(program: &std::ffi::OsStr) -> Option<PathBuf> {
 struct Files {
     socket: PathBuf,
     lock: PathBuf,
+    /// A submitted script the shell has not read yet; normally it removes the file itself.
+    script: PathBuf,
 }
 
 impl Drop for Files {
     fn drop(&mut self) {
+        let _ = fs::remove_file(&self.script);
         let _ = fs::remove_file(&self.socket);
         let _ = fs::remove_file(&self.lock);
     }
+}
+
+/// Shells whose `$(cat …)`, `&&` and `eval` run a submitted script as one unit.
+fn posix_shell(executable: &Path) -> bool {
+    executable
+        .file_name()
+        .and_then(|name| name.to_str())
+        .is_some_and(|name| {
+            matches!(
+                name,
+                "sh" | "bash" | "dash" | "zsh" | "ksh" | "mksh" | "ash" | "yash"
+            )
+        })
+}
+
+/// One typed line that reads the script, removes its file and runs it in the current shell,
+/// so the lines are one unit and an `exit` in them leaves no file behind (#7254).
+fn script_line(path: &Path) -> String {
+    let quoted = format!("'{}'", path.to_string_lossy().replace('\'', r"'\''"));
+    format!(" __tmt_script=$(cat {quoted}) && rm -f {quoted} && eval \"$__tmt_script\"")
 }
 
 enum Fate {
@@ -402,12 +425,14 @@ impl Supervisor {
                 {
                     continue;
                 }
+                let _ = fs::remove_file(script_path(&directory, other));
                 let _ = fs::remove_file(entry.path());
             }
         }
         let files = Files {
             socket: socket_path(&directory, &id),
             lock: lock_path(&directory, &id),
+            script: script_path(&directory, &id),
         };
         // Holding the lock, a socket file here is a dead supervisor's leftover.
         match fs::remove_file(&files.socket) {
@@ -704,6 +729,28 @@ impl Supervisor {
 
     /// The foreground group when a program other than the terminal's own shell
     /// holds it (#5991); `None` while the shell itself is in the foreground.
+    /// Write a multi-line script to this terminal's private file and return the one line
+    /// that runs it. `None` submits nothing: the shell cannot run scripts, or the file
+    /// could not be created fresh (an earlier script not read yet counts as busy).
+    fn stage_script(&self, script: &str) -> Option<String> {
+        if !self.shell_executable.as_deref().is_some_and(posix_shell) {
+            return None;
+        }
+        let path = &self._files.script;
+        let mut file = fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(path)
+            .ok()?;
+        if file.write_all(script.as_bytes()).is_err() {
+            drop(file);
+            let _ = fs::remove_file(path);
+            return None;
+        }
+        Some(script_line(path))
+    }
+
     fn foreground_job(&self) -> Option<Pid> {
         let child = self.child.as_ref()?;
         tcgetpgrp(self.master.as_fd())
@@ -1136,6 +1183,8 @@ impl Supervisor {
                 terminal_detail: self.terminal.is_some(),
                 terminal_run: self.terminal.is_some(),
                 terminal_rename: member_terminal,
+                terminal_script: self.terminal.is_some()
+                    && self.shell_executable.as_deref().is_some_and(posix_shell),
             },
             Control::TerminalRun {
                 owner,
@@ -1175,16 +1224,24 @@ impl Supervisor {
                             });
                         if !foreground_is_shell || !shell_unchanged || !self.input.is_empty() {
                             TerminalRunResult::Busy
+                        } else if let Some(line) = if command.contains('\n') {
+                            self.stage_script(&command)
                         } else {
+                            Some(command)
+                        } {
                             if self.screen.screen().bracketed_paste() {
                                 self.input.extend(b"\x1b[200~");
                             }
-                            self.input.extend(command.as_bytes());
+                            self.input.extend(line.as_bytes());
                             if self.screen.screen().bracketed_paste() {
                                 self.input.extend(b"\x1b[201~");
                             }
                             self.input.push_back(b'\r');
                             TerminalRunResult::Submitted
+                        } else {
+                            // A shell that cannot run a script (its capability is off), or a
+                            // script file that could not be written: nothing was typed.
+                            TerminalRunResult::Busy
                         }
                     }
                 };

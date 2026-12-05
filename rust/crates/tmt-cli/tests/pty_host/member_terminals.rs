@@ -622,7 +622,7 @@ fn a_member_opens_lists_types_into_and_closes_its_own_terminals() {
     let invalid = call(
         &world,
         "terminal.run",
-        request(&identity, &(command.clone() + "\n")),
+        request(&identity, &(command.clone() + "\r")),
     );
     assert_eq!(invalid["error"]["code"], "API_INPUT_INVALID", "{invalid}");
     assert!(!ran.exists());

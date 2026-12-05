@@ -1010,11 +1010,12 @@ mod tests {
     use serde_json::Value;
 
     #[test]
-    fn shell_run_admits_only_a_bounded_command_and_exact_identity() {
+    fn shell_run_admits_only_a_bounded_script_and_exact_identity() {
         let id = "11111111-1111-4111-8111-111111111111";
         let request =
             |input| json!({"version":1,"operation":"shell.run","input":input}).to_string();
         assert!(decode(&request(json!({"identityId":id,"command":"pwd"}))).is_ok());
+        assert!(decode(&request(json!({"identityId":id,"command":"cd src\n\tpwd"}))).is_ok());
         assert!(
             decode(&request(
                 json!({"identityId":id,"command":"x".repeat(4096)})
@@ -1025,7 +1026,8 @@ mod tests {
         for input in [
             json!({"identityId":"missing","command":"pwd"}),
             json!({"identityId":id,"command":""}),
-            json!({"identityId":id,"command":"a\nb"}),
+            json!({"identityId":id,"command":"a\rb"}),
+            json!({"identityId":id,"command":" \n\t"}),
             json!({"identityId":id,"command":"x".repeat(4097)}),
             json!({"identityId":id,"command":"a\u{202e}b"}),
             json!({"identityId":id,"command":"pwd","cwd":"/tmp"}),
