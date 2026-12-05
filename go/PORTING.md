@@ -2036,6 +2036,18 @@ the job-style advisory wake in orch_job_wake.go; decide whether to keep it
   `TestDirectCheckPATHLookupMatchesNative` pins both refusals with an
   isolated PATH, no tmux process and no capture. Relative paths, unclear
   access and other execution failures retain the existing refusal.
+  - Park handoff (go-1, 2026-12-05). `go-1/check-combined` at
+    `ada9ee37e501798f7ef7eda57e851daf76e95051` is the exact head of
+    [run 47481014699](https://github.com/tmt-ninja/tmt/actions/runs/47481014699).
+    The gate was pending at park time. The lead owns landing that exact
+    head once green. It includes the private advisory socket fixture fix,
+    GO1-03, the GO1-11 hold, and the CLI-20 PATH and bound-selector ports.
+    `go-1/cli20-server-id` carries code commit
+    `03d69deee950f8386ba3b9d7de70d6cb039dc848` directly above it.
+    Six focused pure checks passed. Its guarded private tmux and native
+    pairs await the next hosted gate after work resumes. The stricter
+    Claude `0600` client check stays in the final review above. GO1-11
+    remains pending Ben authorization (wake-turn usage row prune).
   Handoff. Expand native ordinary fallback for basic drivers and managed Pi without startup-idle support, channel delivery and host/target parity. Bound pane selectors and non-tmux check resolution still need their host adapters.
 - [x] `CLI-21` Read and rebucket content-free exchange flow. Rust `parser/tests/messaging.rs::exchange_flow_has_a_bounded_window_and_no_identity_selector` → `TestExchangeFlowNativeDurationAndSelectorRules`. Native `exchange_flow_command.rs` JSON name exclusion and UTC human totals → `TestExchangeFlowJSONDoesNotReadCallerOrIdentityNames` and `TestExchangeFlowHumanUsesCurrentNamesAndUTCBucketTotals`. Main Rust and nativecompat Go were cross-checked on independent snapshots of one offline exchange for matching human bytes and JSON rows.
 - [x] `CLI-22` Resolve `x listen` participant names by exact UUID, including
