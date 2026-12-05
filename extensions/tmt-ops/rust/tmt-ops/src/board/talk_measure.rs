@@ -25,27 +25,27 @@ const OPTIONS: [(&str, &str, RightTab); 2] = [
     ("measure", "Measure", RightTab::Measure),
 ];
 
-fn checklist_key(app: &App) -> Option<String> {
-    let action = crate::action::OpsUiAction::MemberNotes;
-    if !app.modal_open()
-        && app
-            .composer_projection()
-            .is_some_and(|projection| projection.focused)
-    {
-        return (!app.bindings().contains_key("ctrl-l")).then(|| "^L".into());
-    }
+fn reader_checklist_key(app: &App) -> Option<String> {
     if app.talk_run_reader()
         && app.workspace_strip_enabled()
         && !app.bindings().contains_key("ctrl-l")
     {
         return Some("^L".into());
     }
-    keycap::key(app, action, "C")
+    keycap::key(app, crate::action::OpsUiAction::MemberNotes, "C")
 }
 
 fn checklist_cap(app: &App) -> Option<Span<'static>> {
-    checklist_key(app)
-        .map(|key| keycap::control_span(app, &key, crate::action::OpsUiAction::MemberNotes))
+    let action = crate::action::OpsUiAction::MemberNotes;
+    if !app.modal_open()
+        && app
+            .composer_projection()
+            .is_some_and(|projection| projection.focused)
+    {
+        return (!app.bindings().contains_key("ctrl-l"))
+            .then(|| keycap::control_span(app, "^L", action));
+    }
+    reader_checklist_key(app).map(|key| keycap::control_span(app, &key, action))
 }
 
 /// Member panels give the destinations their own row, independent of the title.
@@ -74,7 +74,11 @@ pub(super) fn paint_member_tabs(
         (
             checklist_label.as_str(),
             RightTab::Checklist,
-            checklist_key(app),
+            if app.composer_projection().is_some_and(|p| p.focused) {
+                (!app.bindings().contains_key("ctrl-l")).then(|| "^L".into())
+            } else {
+                reader_checklist_key(app)
+            },
         ),
     ];
     let entries = &entries[..if checklist.is_some() { 3 } else { 2 }];

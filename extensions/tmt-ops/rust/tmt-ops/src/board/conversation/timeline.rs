@@ -446,7 +446,7 @@ impl RunOutline {
         let ascii = paint.glyphs == Glyphs::Ascii;
         let dash = if ascii { "-" } else { "─" };
         let status = super::super::notes::single_line(status);
-        let status = format!(" {} ", fit(&status, inner / 2));
+        let status = format!(" {} ", fit(&status, inner / 2).trim_end());
         let mut spans = vec![Span::raw(" ")];
         if let Some(mark) = mark {
             let glyph = if mark == Mark::Running && !ascii {
@@ -463,7 +463,7 @@ impl RunOutline {
         }
         let text_space = (width - 2)
             .saturating_sub(spans.iter().map(Span::width).sum::<usize>() + status.width() + 1);
-        spans.push(Span::raw(fit(title, text_space)));
+        spans.push(Span::raw(fit(title, text_space).trim_end().to_owned()));
         spans.push(Span::raw(" "));
         let fill = (width - 2)
             .saturating_sub(spans.iter().map(Span::width).sum::<usize>() + status.width());
