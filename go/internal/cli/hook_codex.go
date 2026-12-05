@@ -83,7 +83,8 @@ func prepareCodexHook(ctx context.Context, store ports.Store, launch *hookCoordi
 	// runs this exact process for this owner. Once the launch is admitted,
 	// any other start (for example after a SessionEnd) cannot be staged
 	// again and is refused; an unadmitted launch keeps the pending path.
-	if launch != nil && event.Transition != codex.HookEnded &&
+	// Main activity has no lifecycle transition and gets its own current-session check.
+	if launch != nil && event.Transition != "" && event.Transition != codex.HookEnded &&
 		session.LaunchOwner != nil && *session.LaunchOwner == capture.Owner &&
 		(session.RuntimeState != "running" || session.Runtime == nil || *session.Runtime != incarnation) {
 		return nil, errCodexHookUnavailable

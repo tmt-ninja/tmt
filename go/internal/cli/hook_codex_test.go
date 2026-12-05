@@ -96,6 +96,18 @@ func TestPrepareCodexHookPinsEndToExactThreadAndLaunch(t *testing.T) {
 	if got, err := prepareCodexHook(t.Context(), store, drift, claim, probe, proof, 64, event); got != nil || err != nil || calls != 3 {
 		t.Fatalf("replacement binding = %+v, %v, proof calls %d", got, err, calls)
 	}
+	ended := store
+	ended.tx.bindings.row.Session.RuntimeState = "unknown"
+	ended.tx.bindings.row.Session.LastTransition = new("ended")
+	prompt := codex.LifecycleHook{Session: event.Session}
+	evidence, err := prepareCodexHook(t.Context(), ended, scope, claim, probe, proof, 64, prompt)
+	if err != nil || evidence == nil || exactCodexActivitySession(*evidence, prompt.Session) {
+		t.Fatalf("post-end prompt evidence = %+v, %v, want a quiet non-current session", evidence, err)
+	}
+	start := codex.LifecycleHook{Transition: codex.HookStarted, Session: event.Session}
+	if got, err := prepareCodexHook(t.Context(), ended, scope, claim, probe, proof, 64, start); got != nil || !errors.Is(err, errCodexHookUnavailable) {
+		t.Fatalf("post-end lifecycle start = %+v, %v, want lifecycle refusal", got, err)
+	}
 }
 
 // Native's host rejection, decode failure and turn-end refusal paths must never
