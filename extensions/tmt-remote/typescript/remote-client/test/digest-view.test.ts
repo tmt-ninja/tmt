@@ -406,6 +406,22 @@ it('names what the report cannot see, by cause, most seats first, for the top of
   expect(coverage({ ...day, usage: { ...day.usage, unavailable: [] } }).missing).toEqual([]);
 });
 
+it('uses the display h2 tokens and an extra space step only for Digest analysis headings', () => {
+  const css = readFileSync(
+    new URL('../../../rust/tmt-remote/assets/pages.css', import.meta.url),
+    'utf8',
+  );
+  const section = "html[data-tmt-page='digest'] .digest-sections > .tmt-ui-section";
+  expect(css).toContain(`${section} {
+  padding-block-start: var(--tmt-ui-space-xs);
+}`);
+  expect(css).toContain(`${section} .tmt-ui-section-heading {
+  font: var(--tmt-ui-type-h2-weight) var(--tmt-ui-type-h2-size) /
+    var(--tmt-ui-type-h2-line-height) var(--tmt-ui-font-display);
+  letter-spacing: var(--tmt-ui-type-h2-tracking);
+}`);
+});
+
 it('the product entry never pulls in the sample: no import of the mock from page code', () => {
   for (const file of ['digest-page', 'digest-source', 'digest-view', 'shell-app', 'browser']) {
     const source = readFileSync(new URL(`../src/${file}.ts`, import.meta.url), 'utf8');

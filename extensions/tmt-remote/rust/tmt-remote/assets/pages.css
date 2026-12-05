@@ -479,6 +479,14 @@ html[data-tmt-page='digest'] #digest-summary .tmt-ui-card-meta {
   gap: var(--tmt-ui-space-xl);
   min-width: 0;
 }
+html[data-tmt-page='digest'] .digest-sections > .tmt-ui-section {
+  padding-block-start: var(--tmt-ui-space-xs);
+}
+html[data-tmt-page='digest'] .digest-sections > .tmt-ui-section .tmt-ui-section-heading {
+  font: var(--tmt-ui-type-h2-weight) var(--tmt-ui-type-h2-size) /
+    var(--tmt-ui-type-h2-line-height) var(--tmt-ui-font-display);
+  letter-spacing: var(--tmt-ui-type-h2-tracking);
+}
 .digest-section-title {
   display: grid;
   gap: var(--tmt-ui-space-xs);
