@@ -85,6 +85,7 @@ type BindingRepo interface {
 	ObserveLaunchActivity(LaunchActivityObservation) (bool, error)
 	ObserveClaudeLifecycle(ClaudeLifecycleObservation) (bool, error)
 	ObserveIndependentClaudeStart(IndependentClaudeStart) (bool, error)
+	ReadCaptureSelectionFingerprint(core.BindingID) (string, error)
 	ObserveCodexHook(CodexHookObservation) (bool, error)
 	ReadAgyHookTarget(core.EndpointKey) (*AgyHookTarget, error)
 	ReadAgyRememberedStart(session string) (*core.ResumeSnapshot, error)

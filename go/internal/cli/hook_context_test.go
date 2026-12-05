@@ -298,6 +298,17 @@ esac
 }
 
 func TestIndependentClaudePromptContextMatchesNative(t *testing.T) {
+	checkIndependentClaudeContextPair(t, "")
+}
+
+func TestIndependentClaudeStopMatchesNative(t *testing.T) {
+	for _, mode := range []string{"queued", "missing-queue"} {
+		t.Run(mode, func(t *testing.T) { checkIndependentClaudeContextPair(t, mode) })
+	}
+}
+
+func checkIndependentClaudeContextPair(t *testing.T, stopMode string) {
+	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 90*time.Second)
 	defer cancel()
 	bin := t.TempDir()
@@ -316,7 +327,7 @@ func TestIndependentClaudePromptContextMatchesNative(t *testing.T) {
 	contexts := make(map[string]string)
 	for _, rt := range engines {
 		t.Run(rt.name, func(t *testing.T) {
-			contexts[rt.name] = checkIndependentClaudePrompt(t, ctx, fake, rt.binary)
+			contexts[rt.name] = checkIndependentClaudePrompt(t, ctx, fake, rt.binary, stopMode, rt.name == "Rust")
 		})
 	}
 	if native, ok := contexts["Rust"]; ok && contexts["Go"] != native {
@@ -324,7 +335,7 @@ func TestIndependentClaudePromptContextMatchesNative(t *testing.T) {
 	}
 }
 
-func checkIndependentClaudePrompt(t *testing.T, ctx context.Context, fake, launcher string) string {
+func checkIndependentClaudePrompt(t *testing.T, ctx context.Context, fake, launcher, stopMode string, native bool) string {
 	t.Helper()
 	world := t.TempDir()
 	root := storagetest.Seed(t, filepath.Join(world, "state"))
@@ -400,11 +411,7 @@ IFS= read -r keep
 	}
 	t.Cleanup(func() {
 		publishFixtureFile(t, filepath.Join(world, "stop"), nil)
-		cleanup, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		if status := read(cleanup, "caller-exit"); status != "0\n" {
-			t.Errorf("private provider exited %q", status)
-		}
+		waitPrivateLaunchSettled(t, filepath.Join(world, "caller-exit"), root)
 	})
 	pid, err := strconv.Atoi(read(ctx, "ready"))
 	if err != nil || pid <= 0 {
@@ -506,18 +513,87 @@ IFS= read -r keep
 		string(state["model"]) != `"claude-test"` || !strings.HasPrefix(string(state["observed"]), `{"model":"claude-test","observedAtMs":`) {
 		t.Fatalf("ownerless after_start state = v%d %s (%v)", version, document, err)
 	}
-	if got := send(6, fmt.Sprintf(`{"hook_event_name":"SessionEnd","reason":"other","session_id":%q}`, session)); got != "" {
+	endIndex, wantCalls := 6, "context\ncontext\ncontext\n"
+	if stopMode != "" {
+		checkIndependentClaudeStops(t, ctx, root, db, stopMode, session, want, native, send, event)
+		endIndex, wantCalls = 11, wantCalls+"context\n"
+	}
+	if got := send(endIndex, fmt.Sprintf(`{"hook_event_name":"SessionEnd","reason":"other","session_id":%q}`, session)); got != "" {
 		t.Fatalf("same-key end = %q", got)
 	}
 	wantRow.state, wantRow.transition = "unknown", "ended"
 	if got := independentContextRow(t, ctx, root.Database, named.ID, pane.PaneID); got != wantRow {
 		t.Fatalf("end session = %+v, want %+v", got, wantRow)
 	}
-	if got := event(7, session); got != "" {
+	if got := event(endIndex+1, session); got != "" {
 		t.Fatalf("post-end prompt = %q", got)
 	}
-	calls("context\ncontext\ncontext\n")
+	calls(wantCalls)
 	return strings.ReplaceAll(strings.ReplaceAll(start, world, "<home>"), string(named.ID), "<identity>")
+}
+
+func checkIndependentClaudeStops(t *testing.T, ctx context.Context, root home.Root, db *sql.DB,
+	mode, session, promptContext string, native bool, send, prompt func(int, string) string,
+) {
+	t.Helper()
+	queuePath := filepath.Join(root.Dir, "hook-writes.db")
+	if _, err := os.Lstat(queuePath); err != nil {
+		t.Fatal(err)
+	}
+	if mode == "missing-queue" {
+		for _, suffix := range []string{"", "-wal", "-shm", "-journal"} {
+			if err := os.Remove(queuePath + suffix); err != nil && !os.IsNotExist(err) {
+				t.Fatal(err)
+			}
+		}
+	}
+	stop := func(index int, thread, answer string) {
+		t.Helper()
+		if got := send(index, fmt.Sprintf(`{"hook_event_name":"Stop","session_id":%q,"stop_hook_active":false,"last_assistant_message":%q}`,
+			thread, answer)); got != "" {
+			t.Fatalf("ordinary Stop output = %q", got)
+		}
+		if mode == "queued" {
+			waitPrivateHookCaptures(t, ctx, root)
+			waitForPrivateFake(t, ctx, func() (bool, error) {
+				logs, err := filepath.Glob(filepath.Join(root.Dir, "hook-flush-*.log"))
+				return len(logs) == 0, err
+			})
+		} else if _, err := os.Lstat(queuePath); !os.IsNotExist(err) {
+			t.Fatalf("direct Stop created a hook queue: %v", err)
+		}
+	}
+	rows := func(want string) {
+		t.Helper()
+		var got string
+		if err := db.QueryRowContext(ctx, `SELECT json_array(
+			(SELECT count(*) FROM capture_batches),
+			json((SELECT json_group_array(json_array(outcome,batch_id IS NULL))
+				FROM (SELECT outcome,batch_id FROM hook_capture_receipts ORDER BY outcome))),
+			json((SELECT json_group_array(text) FROM recent_responses)))`).Scan(&got); err != nil || got != want {
+			t.Fatalf("capture rows = %s (%v), want %s", got, err, want)
+		}
+	}
+	// Native begins one input batch per prompt. Go currently begins its
+	// first batch at capture, so prior admissions and receipt coordinates
+	// differ even though the capture outcomes and retained final agree.
+	beforeFinalBatches, finalBatches, unadmittedBatchIsNull := 0, 1, 1
+	if native {
+		beforeFinalBatches, finalBatches, unadmittedBatchIsNull = 2, 3, 0
+	}
+	stop(6, session, "private unadmitted answer")
+	rows(fmt.Sprintf(`[%d,[["no_admitted_start",%d]],[]]`, beforeFinalBatches, unadmittedBatchIsNull))
+	if got := prompt(7, session); got != promptContext {
+		t.Fatalf("prompt before final = %q", got)
+	}
+	stop(8, session, "private final")
+	rows(fmt.Sprintf(`[%d,[["committed",0],["no_admitted_start",%d]],["private final"]]`, finalBatches, unadmittedBatchIsNull))
+	wantFinal := fmt.Sprintf(`[%d,[["committed",0],["duplicate",0],["no_admitted_start",%d]],["private final"]]`,
+		finalBatches, unadmittedBatchIsNull)
+	stop(9, session, "private final")
+	rows(wantFinal)
+	stop(10, "22222222-2222-4222-8222-222222222222", "private foreign final")
+	rows(wantFinal)
 }
 
 type independentPromptRow struct {

@@ -166,7 +166,11 @@ func (s *Storage) readCaptureSnapshot(ctx context.Context, read func(records) er
 
 func prepareCaptureEvent(r records, p ports.HookCapturePreparation) (*core.HookCaptureEvent, error) {
 	pi, agy := p.Driver == piDriver, p.Driver == agyDriver
-	if (pi || agy) && (p.CaptureSelectionFingerprint == "" || p.Turn != nil) ||
+	unowned := p.Owner == (core.ProcessIncarnation{})
+	independentClaude := p.Driver == core.DriverClaude && unowned && p.Expected.Server.Host == "tmux"
+	fenced := pi || agy || independentClaude
+	if fenced && (p.CaptureSelectionFingerprint == "" || p.Turn != nil) ||
+		independentClaude && (p.Interrupted || p.FollowUp.Usage || p.FollowUp.Learning != nil || p.FollowUp.Transcript != nil) ||
 		pi && p.Continuation || agy && p.FollowUp.Learning != nil {
 		return nil, nil
 	}
@@ -176,14 +180,17 @@ func prepareCaptureEvent(r records, p ports.HookCapturePreparation) (*core.HookC
 	}
 	session := binding.Session
 	ownerMatches := session.LaunchOwner != nil && *session.LaunchOwner == p.Owner ||
-		(pi || agy) && session.LaunchOwner == nil && p.Owner == (core.ProcessIncarnation{})
+		fenced && session.LaunchOwner == nil && unowned
 	if !matchBinding(binding, &p.Expected, false) || session.RuntimeState != "running" || !ownerMatches ||
 		session.Runtime == nil || *session.Runtime != p.Runtime ||
 		session.ProviderSessionID == nil || *session.ProviderSessionID != p.ProviderSession {
 		return nil, nil
 	}
+	if independentClaude && (session.PlainProgram != nil || p.Runtime.PID == binding.PanePID &&
+		(binding.PaneIncarnation == nil || *binding.PaneIncarnation != p.Runtime.StartIdentity)) {
+		return nil, nil
+	}
 	if agy {
-		unowned := p.Owner == (core.ProcessIncarnation{})
 		ptyScope := binding.Server.Host == "pty" && (unowned || p.Runtime.PID != p.Owner.PID)
 		externalScope := unowned && externalAgyBinding(binding)
 		if (binding.Server.Host != "tmux" && !ptyScope && !externalScope) || session.PlainProgram != nil ||
@@ -192,7 +199,7 @@ func prepareCaptureEvent(r records, p ports.HookCapturePreparation) (*core.HookC
 			return nil, nil
 		}
 	}
-	if pi || agy {
+	if fenced {
 		fence, err := captureSelectionFingerprint(r, binding.ID)
 		if err != nil || fence != p.CaptureSelectionFingerprint {
 			return nil, err
@@ -209,7 +216,7 @@ func prepareCaptureEvent(r records, p ports.HookCapturePreparation) (*core.HookC
 		FROM identity_session_preferences WHERE identity_id=?`, binding.IdentityID).
 		Scan(&remembered, &providerSession, &mode, &document, &version)
 	if isNoRows(err) || err == nil && (remembered == nil || providerSession == nil ||
-		*remembered != string(p.Driver) || *providerSession != p.ProviderSession || (pi || agy) && (mode == nil || *mode != "default")) {
+		*remembered != string(p.Driver) || *providerSession != p.ProviderSession || fenced && (mode == nil || *mode != "default")) {
 		return nil, nil
 	}
 	if err != nil {
