@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/tmux"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
@@ -49,12 +50,16 @@ func TestResumeDriverSwitchMatchesNative(t *testing.T) {
 	if native := os.Getenv("TMT_GO_PARITY_NATIVE"); flavor.NativeCompatible && native != "" {
 		runtimes = append(runtimes, runtimeCase{"native", native, "TMT_HOME"})
 	}
-	modes := []string{"restore", "alive", "fresh", "channel"}
+	modes := []string{"restore", "alive", "fresh", "channel", "foreign"}
 	results := map[string]map[string]string{}
 	for _, rt := range runtimes {
 		results[rt.name] = map[string]string{}
 		for _, mode := range modes {
-			results[rt.name][mode] = resumeSwitchOutcome(t, ctx, rt.executable, rt.rootKey, bin, claudeFake, codexFake, mode)
+			option := tmux.AgentOption
+			if rt.name == "native" {
+				option = "@tmt.agent"
+			}
+			results[rt.name][mode] = resumeSwitchOutcome(t, ctx, rt.executable, rt.rootKey, option, bin, claudeFake, codexFake, mode)
 			t.Logf("%s %s: %s", rt.name, mode, results[rt.name][mode])
 		}
 	}
@@ -96,8 +101,12 @@ func TestResumeDriverSwitchMatchesNative(t *testing.T) {
 // shell before the switch, so the old agent looks still attached; "fresh"
 // skips the first Claude run; "channel" makes the retained Claude record
 // remember a channel and enables experimental.channel through the runtime's
-// own config command in its private root.
-func resumeSwitchOutcome(t *testing.T, ctx context.Context, executable, rootKey, bin, claudeFake, codexFake, mode string) string {
+// own config command in its private root. "foreign" leaves the pane alive but
+// points its marker at another identity: native's same-pane switch returns
+// from move_binding without moving and binds through bind_existing_identity,
+// whose reconcile_before_bind probes the prior binding first (CLI-29b2), so
+// the row is pinned by the native arm.
+func resumeSwitchOutcome(t *testing.T, ctx context.Context, executable, rootKey, option, bin, claudeFake, codexFake, mode string) string {
 	t.Helper()
 	server := tmuxtest.Start(t)
 	world := t.TempDir()
@@ -227,6 +236,15 @@ IFS= read -r keep
 		}
 		_ = db.Close()
 	}
+	if mode == "foreign" {
+		marker := strings.TrimSpace(server.Run("show-options", "-q", "-p", "-t", pane.PaneID, "-v", option))
+		workerID := switchWorkerID(t, ctx, root)
+		if workerID == "" || !strings.Contains(marker, workerID) {
+			t.Fatalf("pane marker %q does not name Worker %s", marker, workerID)
+		}
+		server.Run("set-option", "-p", "-t", pane.PaneID, option,
+			strings.ReplaceAll(marker, workerID, "77777777-7777-4777-8777-777777777777"))
+	}
 	if mode == "channel" {
 		cmd := exec.CommandContext(ctx, executable, "config", "set", "--global", "experimental.channel", "true")
 		cmd.Env = clitest.RequireEnvironment(t, env)
@@ -329,4 +347,19 @@ func resumeDriverRows(t *testing.T, ctx context.Context, root home.Root) (string
 		retained = append(retained, harness)
 	}
 	return preferred.String, strings.Join(retained, ",")
+}
+
+// switchWorkerID reads Worker's identity id.
+func switchWorkerID(t *testing.T, ctx context.Context, root home.Root) string {
+	t.Helper()
+	db, err := sql.Open("sqlite", piSnapshotDSN(root))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	var id string
+	if err := db.QueryRowContext(ctx, "SELECT id FROM identities WHERE canonical_name = 'worker'").Scan(&id); err != nil {
+		t.Fatal(err)
+	}
+	return id
 }
