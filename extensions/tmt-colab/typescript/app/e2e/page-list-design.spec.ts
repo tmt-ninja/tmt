@@ -114,20 +114,22 @@ for (const width of [390, 1440])
       await expect(root.getByRole('tablist', { name: 'Page views' })).toBeVisible();
       const mixed = root.getByRole('row').filter({ hasText: '夜のレビュー' });
       const long = root.getByRole('row').filter({ hasText: 'A deliberately long page title' });
+      // Access is a fact in the row menu at every width (#7113).
+      await mixed.getByRole('button', { name: /^More for/ }).click();
+      await expect(page.getByText('Access: Shared')).toBeVisible();
       if (width === 390) {
-        await mixed.getByRole('button', { name: /^More for/ }).click();
-        await expect(page.getByText('Access: Shared')).toBeVisible();
         await page.getByRole('menuitem', { name: 'Projects…', exact: true }).click();
         await expect(page.getByRole('menuitemcheckbox').first()).toBeVisible();
         await page.keyboard.press('Escape');
         await root.locator('[data-page-list]').evaluate((node) => (node.scrollTop = 0));
-      } else await expect(mixed).toContainText('Shared');
+      } else await page.keyboard.press('Escape');
       await expect(mixed.locator('.tmt-data-table-sub')).toHaveText('');
       await expect(
         root
           .getByRole('row')
-          .filter({ has: page.getByRole('checkbox', { name: 'Select Review 2', exact: true }) }),
-      ).toContainText('Needs you · 3');
+          .filter({ has: page.getByRole('checkbox', { name: 'Select Review 2', exact: true }) })
+          .locator('.tmt-page-list-waiting'),
+      ).toHaveText('3');
       await expect(long.locator('.tmt-page-list-project-overflow')).toHaveText('+2');
       await expect(long.locator('.tmt-page-list-project-overflow')).toHaveCSS(
         'border-top-width',
@@ -225,9 +227,9 @@ for (const width of [390, 1440])
         // fitted column is no wider than its widest cell content or its header, and the title
         // track is everything else.
         await mount(page, width, theme, 'titles');
-        const author = root.getByRole('columnheader', { name: 'Author' });
+        const waiting = root.getByRole('columnheader', { name: 'Needs you' });
         expect(
-          await author.evaluate((node) => {
+          await waiting.evaluate((node) => {
             const label = node.querySelector('.tmt-data-table-text')!;
             return label.scrollWidth <= label.clientWidth;
           }),
@@ -237,10 +239,9 @@ for (const width of [390, 1440])
           const layout = await titleLayout(root);
           expect(layout.fitted.map((column) => column.name)).toEqual([
             'Project',
-            'Stage',
+            'Progress',
+            'Needs you',
             'Updated',
-            'Author',
-            'Access',
           ]);
           for (const column of layout.fitted)
             expect(column.width, `${column.name} at ${at}`).toBeLessThanOrEqual(column.needs + 2);
@@ -261,18 +262,14 @@ for (const width of [390, 1440])
       await mount(page, width, theme, 'unmanaged');
       const readOnly = root.getByRole('row').filter({ hasText: 'Alpha plan' });
       await expect(readOnly.getByRole('checkbox', { name: 'Select Alpha plan' })).toBeDisabled();
-      await expect(readOnly).toContainText('Read-only');
-      if (width === 1440) {
-        // #6015: the Access cell shows the whole label, not "Read-o…".
-        const label = readOnly.locator('.tmt-data-table-text').filter({ hasText: 'Read-only' });
-        expect(await label.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
-      }
       const searchBox = root.locator('.page-list-search-box > .tmt-rich-input');
       await expect(searchBox).toHaveCSS('border-top-width', '1px');
       expect((await searchBox.boundingBox())!.height).toBeGreaterThanOrEqual(32);
 
       await page.screenshot({ path: await capturePath(`5972-read-only-${width}-${theme}.png`) });
       await readOnly.getByRole('button', { name: /^More for/ }).click();
+      // Access is a whole fact in the row menu (#6015, #7113).
+      await expect(page.getByRole('menu').getByText('Access: Read-only')).toBeVisible();
       await expect(page.getByRole('menuitem', { name: 'Copy page ID' })).toBeEnabled();
       await expect(page.getByRole('menu').locator('.retention-hint')).toBeVisible();
       await page.keyboard.press('Escape');

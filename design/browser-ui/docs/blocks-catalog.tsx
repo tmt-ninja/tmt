@@ -15,6 +15,13 @@ import type { ComponentDoc } from './catalog.js';
 
 const sampleImage =
   'data:image/svg+xml,%3Csvg xmlns="http://www.w3.org/2000/svg" width="320" height="180" viewBox="0 0 320 180"%3E%3Crect width="320" height="180" fill="%23e3e1dc"/%3E%3Crect x="24" y="24" width="272" height="30" fill="%23a29e97"/%3E%3Crect x="24" y="70" width="160" height="80" fill="%23cfccc6"/%3E%3C/svg%3E';
+/** A light page screenshot on a light page (#7310): where a frame must still show the edge. */
+const pageShot =
+  'data:image/svg+xml,%3Csvg xmlns="http://www.w3.org/2000/svg" width="480" height="300" viewBox="0 0 480 300"%3E%3Crect width="480" height="300" fill="%23fbfaf7"/%3E%3Crect x="24" y="20" width="120" height="14" rx="7" fill="%23e6e3dd"/%3E%3Crect x="24" y="56" width="260" height="22" rx="4" fill="%23222"/%3E%3Crect x="24" y="96" width="432" height="10" rx="5" fill="%23e6e3dd"/%3E%3Crect x="24" y="116" width="380" height="10" rx="5" fill="%23e6e3dd"/%3E%3Crect x="24" y="148" width="432" height="1" fill="%23e6e3dd"/%3E%3Crect x="24" y="168" width="200" height="10" rx="5" fill="%23e6e3dd"/%3E%3Crect x="24" y="188" width="300" height="10" rx="5" fill="%23e6e3dd"/%3E%3Crect x="24" y="230" width="84" height="28" rx="6" fill="%23222"/%3E%3C/svg%3E';
+const pageShots = [
+  { src: pageShot, alt: 'All pages, light', caption: 'All pages · 1440 light' },
+  { src: pageShot, alt: 'Home, light', caption: 'Home · 1440 light' },
+];
 const WEEK = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 function QuestionDemo() {
   const [answer, setAnswer] = useState('');
@@ -133,6 +140,21 @@ export const blockComponents: ComponentDoc[] = [
     usage: `${entry('ImageBlock')}<ImageBlock images={images} layout="carousel" />`,
     variants: [
       ['Grid', () => <ImageBlock images={images} layout="grid" />],
+      [
+        'Light screenshots, next to a mockup block',
+        () => (
+          <div className="docs-stack">
+            <ImageBlock images={pageShots.slice(0, 1)} />
+            <ImageBlock images={pageShots} layout="grid" />
+            <MockupBlock>
+              <div style={{ padding: 'var(--tmt-ui-space-m)' }}>
+                <h3>Release 0.4.2</h3>
+                <p>2 checks</p>
+              </div>
+            </MockupBlock>
+          </div>
+        ),
+      ],
       [
         'Loading, failed and not found',
         () => (

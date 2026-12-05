@@ -4837,7 +4837,8 @@ for (const width of [1440, 390])
       // Any other source: never fetched, an honest not-found tile in the image's slot, no Retry.
       await expect(tile('外部圖片')).toHaveText('Image not shown on this page');
       await expect(tile('外部圖片').getByRole('button')).toHaveCount(0);
-      expect(await slot(tile('外部圖片'))).toBe(await slot(drawn.first()));
+      // The same slot: its frame is as tall as the drawn image's frame (#7310).
+      expect(await slot(tile('外部圖片'))).toBe(await slot(drawn.first().locator('xpath=..')));
       expect((await page.evaluate(() => window.imageReads)).sort()).toEqual([
         'a1b2c3d4-0000-4000-8000-000000000001',
         'b2c3d4e5-0000-4000-8000-000000000002',
@@ -4897,7 +4898,8 @@ for (const width of [1440, 390])
       await expect(tile('不在這頁').getByRole('button')).toHaveCount(0);
       // Each failed tile keeps the slot of the images beside it.
       await expect(pics.locator('img')).toHaveCount(2);
-      const height = await slot(pics.locator('img').first());
+      // A failed tile's frame is its image's frame (#7310).
+      const height = await slot(pics.locator('img').first().locator('xpath=..'));
       expect(await slot(tile('讀不到的圖'))).toBe(height);
       expect(await slot(tile('不在這頁'))).toBe(height);
       // Retry is the DS button at its small size, under the copy.

@@ -905,6 +905,37 @@
   }
 }
 
+
+.tmt-page-list-waiting {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 6px;
+  border-radius: var(--tmt-ui-radius-pill);
+  background: var(--tmt-ui-color-text);
+  color: var(--tmt-ui-surface-paper);
+  font-size: var(--tmt-ui-ref-size-1);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.tmt-page-list-none {
+  position: relative;
+  color: var(--tmt-ui-color-secondary);
+}
+
+
+@media (hover: hover) {
+  .tmt-page-list-table:not(:has([data-selected], [data-bulk]))
+    .tmt-data-table-row:not(:hover, :focus-within)
+    > [data-role='select']
+    > [data-slot='checkbox'] {
+    opacity: 0;
+  }
+}
+
 }
 
 /* src/blocks/blocks.css */
@@ -1974,9 +2005,10 @@ a.tmt-block-mention:focus-visible {
     flex-direction: column;
   }
 }
+
 .tmt-block-images {
-  display: flex;
-  flex-direction: column;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--tmt-ui-space-s);
   min-width: 0;
 }
@@ -2022,9 +2054,8 @@ a.tmt-block-mention:focus-visible {
   margin: 0;
 }
 .tmt-block-images figure > button {
-  border: 0;
+  max-width: 100%;
   padding: 0;
-  background: transparent;
   cursor: pointer;
 }
 .tmt-block-images figure img,
@@ -2218,7 +2249,10 @@ a.tmt-block-mention:focus-visible {
     gap: var(--tmt-ui-space-xs);
   }
 }
-.tmt-block-mockup {
+
+.tmt-block-mockup,
+.tmt-block-images figure > button,
+.tmt-block-images figure > .tmt-block-image-failed {
   box-sizing: border-box;
   overflow: clip;
   border: var(--tmt-ui-rule-width) solid var(--tmt-ui-surface-rule);
@@ -2303,8 +2337,21 @@ a.tmt-block-mention:focus-visible {
   flex-direction: column;
   align-items: center;
   gap: 16px;
+}
+
+.tmt-block-mockup-well,
+.tmt-block-mockup-full-viewport,
+.tmt-block-images figure > button,
+.tmt-block-images figure > .tmt-block-image-failed {
   padding: 16px;
   background: var(--tmt-ui-surface-hover);
+}
+
+.tmt-block-images figure > .tmt-block-image-failed {
+  box-sizing: content-box;
+}
+.tmt-block-images[data-layout='grid'] figure > .tmt-block-image-failed {
+  width: auto;
 }
 :is(.tmt-block-mockup-well, .tmt-block-mockup-full-viewport)[data-arrangement='side'] {
   flex-direction: row;

@@ -488,11 +488,17 @@ for (const width of [1440, 390])
       const search = app(page).getByRole('combobox', { name: 'Search pages' });
       await expect(search).toHaveCSS('font-size', '14px');
       expect((await search.boundingBox())!.height).toBe(33);
-      const ordinary = rows(page)
-        .filter({ has: page.locator('.tmt-page-list-stage[data-stage=discussion]') })
-        .first();
-      await expect(ordinary.locator('.tmt-data-table-sub')).toContainText('sub-pages done');
-      await expect(rows(page).locator('.tmt-page-list-stage[data-stage=needs]')).toHaveCount(1);
+      // Sub-pages are the Progress column, not a second line; Needs you is its own column (#7113).
+      await expect(
+        rows(page)
+          .getByRole('img', { name: /^\d+ of \d+ sub-pages done$/ })
+          .first(),
+      ).toBeVisible();
+      await expect(
+        rows(page).locator('.tmt-data-table-sub').filter({ hasText: 'sub-pages' }),
+      ).toHaveCount(0);
+      await expect(rows(page).locator('.tmt-page-list-stage')).toHaveCount(0);
+      await expect(rows(page).locator('.tmt-page-list-waiting')).toHaveCount(1);
       expect(await home.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
       if (width === 390) {
         const first = rows(page).first();

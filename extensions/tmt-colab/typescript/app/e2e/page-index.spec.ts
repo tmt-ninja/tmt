@@ -37,7 +37,8 @@ for (const width of [1440, 390])
       await expect(first.locator('time')).toHaveText('1 hour ago');
       await expect(first.locator('time')).toHaveAttribute('datetime', '2026-10-08T23:00:00.000Z');
       await expect(first.locator('time')).toHaveAttribute('title', /2026/);
-      if (width > 760) await expect(first.locator('[data-role=access]')).toContainText('Shared');
+      // Access is a fact in the row menu at every width (#7113), checked below.
+      await expect(first.locator('[data-role=access]')).toHaveCount(0);
       // The shared grid uses roving row focus; keyboard movement and the menu retain focus.
       await first.focus();
       await page.keyboard.press('ArrowDown');
@@ -50,7 +51,7 @@ for (const width of [1440, 390])
       await actions.click();
       await expect(page.getByRole('menuitem', { name: 'Manage…' })).toBeVisible();
       await expect(page.getByRole('menu').locator('.retention-hint')).toBeVisible();
-      if (width <= 760) await expect(page.getByRole('menu')).toContainText('Access: Shared');
+      await expect(page.getByRole('menu')).toContainText('Access: Shared');
       await page.evaluate(() => {
         Object.defineProperty(navigator, 'clipboard', {
           configurable: true,
@@ -77,7 +78,13 @@ for (const width of [1440, 390])
       await page.screenshot({ path: await capturePath(`2168-few-${width}-${theme}.png`) });
       await fixture.getByRole('tab', { name: /^Archived/ }).click();
       await expect(rows).toHaveCount(2);
-      await expect(rows.locator('.tmt-page-list-stage')).toHaveText(['Archived', 'Archived']);
+      // Each row's stage is a fact in its menu (#7113).
+      await expect(rows.locator('.tmt-page-list-stage')).toHaveCount(0);
+      for (const row of [rows.first(), rows.last()]) {
+        await row.getByRole('button', { name: /^More for/ }).click();
+        await expect(page.getByRole('menu').locator('.tmt-page-list-stage')).toHaveText('Archived');
+        await page.keyboard.press('Escape');
+      }
       await expect(rows.getByRole('link')).toHaveCount(2);
       await expect(
         rows.first().getByRole('link', { name: 'Archived notes', exact: true }),

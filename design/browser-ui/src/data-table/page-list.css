@@ -234,3 +234,35 @@
     pointer-events: none;
   }
 }
+
+/* Needs you (#7113): how many of the page's questions wait on the reader, as a filled count. */
+.tmt-page-list-waiting {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 6px;
+  border-radius: var(--tmt-ui-radius-pill);
+  background: var(--tmt-ui-color-text);
+  color: var(--tmt-ui-surface-paper);
+  font-size: var(--tmt-ui-ref-size-1);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+/* Its spoken word is clipped inside the cell, so it never sizes the page outside the list. */
+.tmt-page-list-none {
+  position: relative;
+  color: var(--tmt-ui-color-secondary);
+}
+
+/* A row's checkbox shows where the pointer or keyboard is, and on every row once one is chosen
+   (#7113); it keeps its column, so nothing moves when it appears. */
+@media (hover: hover) {
+  .tmt-page-list-table:not(:has([data-selected], [data-bulk]))
+    .tmt-data-table-row:not(:hover, :focus-within)
+    > [data-role='select']
+    > [data-slot='checkbox'] {
+    opacity: 0;
+  }
+}
