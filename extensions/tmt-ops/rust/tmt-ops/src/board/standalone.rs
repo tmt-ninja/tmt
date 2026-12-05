@@ -686,12 +686,15 @@ impl Controller {
             }
         }
         if let Event::Key(key) = event {
-            if key.modifiers.is_empty() && matches!(self.page, Some(Page::Finished { .. })) {
-                let button = match key.code {
-                    KeyCode::Char('s') => Some(ResultButton::Send),
-                    KeyCode::Char('k') => Some(ResultButton::Keep),
-                    KeyCode::Char('r') => Some(ResultButton::Again),
-                    KeyCode::Char('e') => Some(ResultButton::Edit),
+            if matches!(self.page, Some(Page::Finished { .. })) {
+                use ratatui::crossterm::event::KeyModifiers;
+                let button = match (key.code, key.modifiers) {
+                    (KeyCode::Char('K'), KeyModifiers::NONE | KeyModifiers::SHIFT) => {
+                        Some(ResultButton::Keep)
+                    }
+                    (KeyCode::Char('s'), KeyModifiers::NONE) => Some(ResultButton::Send),
+                    (KeyCode::Char('r'), KeyModifiers::NONE) => Some(ResultButton::Again),
+                    (KeyCode::Char('e'), KeyModifiers::NONE) => Some(ResultButton::Edit),
                     _ => None,
                 };
                 if let Some(button) = button {
@@ -704,8 +707,8 @@ impl Controller {
             }
             if self.output_page() && key.modifiers.is_empty() {
                 let scroll = match key.code {
-                    KeyCode::Up => Some(OutputScroll::Lines(-1)),
-                    KeyCode::Down => Some(OutputScroll::Lines(1)),
+                    KeyCode::Up | KeyCode::Char('k') => Some(OutputScroll::Lines(-1)),
+                    KeyCode::Down | KeyCode::Char('j') => Some(OutputScroll::Lines(1)),
                     KeyCode::PageUp => Some(OutputScroll::Page(-1)),
                     KeyCode::PageDown => Some(OutputScroll::Page(1)),
                     KeyCode::Home => Some(OutputScroll::Start),
@@ -1205,14 +1208,14 @@ impl Controller {
 fn result_hints_that_fit(talk: bool, width: u16) -> Option<&'static str> {
     if talk {
         return [
-            "s send · k keep · r run again · e edit · Esc close",
+            "s send · K keep · r run again · e edit · Esc close",
             "s send · Esc close",
             "s send",
         ]
         .into_iter()
         .find(|hint| hint.width() <= usize::from(width));
     }
-    let mut hints = "k keep · r run again · e edit · Esc close";
+    let mut hints = "K keep · r run again · e edit · Esc close";
     while hints.width() > usize::from(width) {
         hints = hints.split_once(" · ")?.1;
     }

@@ -342,7 +342,7 @@ fn agents_legend(app: &App) -> Option<Hints> {
             keys: [
                 ("⏎", "Output"),
                 ("r", "Run again"),
-                ("s", "Open a shell here"),
+                ("t", "Open a shell here"),
                 ("m", "Move"),
                 ("x", "Remove"),
             ]

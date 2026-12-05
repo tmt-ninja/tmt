@@ -781,7 +781,7 @@ fn run_window_result_reports_exit_and_duration_with_enter_to_keep_and_escape_to_
         "Keep in list",
         "Run again",
         "Edit",
-        "k keep · r run again · e edit · Esc close",
+        "K keep · r run again · e edit · Esc close",
     ] {
         assert!(text.contains(expected), "missing {expected:?}");
     }
@@ -834,6 +834,32 @@ fn run_result_hints_shorten_from_the_left_and_share_the_button_row() {
             assert!(text.contains(hint), "{width} columns: missing {hint}");
         }
     }
+}
+
+#[test]
+fn saved_run_opens_a_shell_with_t_and_leaves_s_free() {
+    let mut app = capture("run-command-kept", crate::look::Look::default());
+    assert_eq!(
+        app.saved_row_key(KeyEvent::new(KeyCode::Char('s'), KeyModifiers::NONE)),
+        None
+    );
+    assert!(matches!(
+        app.saved_row_key(KeyEvent::new(KeyCode::Char('t'), KeyModifiers::NONE)),
+        Some(Effect::Standalone(Task::Saved(super::SavedTask::Shell(_))))
+    ));
+}
+
+#[test]
+fn standalone_result_uses_capital_k_for_keep() {
+    let mut app = capture("run-command-result", crate::look::Look::default());
+    assert_eq!(press(&mut app, KeyCode::Char('k')), Effect::None);
+    assert!(matches!(
+        app.standalone_event(&Event::Key(KeyEvent::new(
+            KeyCode::Char('K'),
+            KeyModifiers::SHIFT
+        ))),
+        Effect::Standalone(Task::Keep(_))
+    ));
 }
 
 #[test]
