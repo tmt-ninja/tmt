@@ -2848,6 +2848,32 @@ the job-style advisory wake in orch_job_wake.go; decide whether to keep it
   host from that row (cli/api_identity_action.go), so only the later move
   exists, and Go answers IDENTITY_CONFLICT as native does. Native `tmt rm` is
   remove_by_name on the caller's host session, with no server check.
+  Handoff (go-3 day park, 12-05 15:xx JST, Ben's pause via PM). Branch
+  go-3/day, three commits on poc/go d6e17381f7.
+  - Item 1, CLI-30 live host operations: done in code. All 16 native
+    terminal.* and pane.screen operations are registered and byte-paired
+    (batch 2). The board's calls (screen_view.rs pane.screen;
+    terminal_tab/discovery.rs stream, resume, relaunch) are all among them.
+    terminal.command.targets is tmt-remote only, skipped under #7263.
+    Consumer check: 4a3c2823de adds ops.e2e 'shows the selected agent live
+    screen ... (#3536)' to the Go allowlist, run 47480366071 (tmt-go-lead
+    lands it if green). No TS case drives the board's terminal tab.
+  - Item 2, resume move/new/driver switching: GO1-15 steps 1-5c are landed
+    and paired. (b) ca1bba88d6 adds 55 consumer rows to the allowlist:
+    driver-switch 2, run-harness 3 (move, recorded wrapper, auto-name),
+    hand-resume 32 and direct-session 18. Not run yet: its run was cancelled
+    for the park. (a) 1f3f497698 adds a 'foreign' mode to
+    TestResumeDriverSwitchMatchesNative. Native falls through to
+    bind_existing_identity (and so reconcile_before_bind) only when the
+    identity has no binding (a no-op) or on a same-pane switch. The row
+    leaves the pane alive with another identity's marker; the native arm
+    decides whether Go's switch bind needs the reconcile. Not run yet
+    (cancelled). Next: dispatch go-3/day once, then fix toward native or
+    remove rows with reasons.
+  - Item 3, CLI-25/26/27 launch: untouched.
+  - cli48i stays deferred (Ben's root is already ~/.config/tmt);
+    go-3/cli48i-wip kept as is. Superseded branches go-3/enxio-probe and
+    go-3/cli34-891-wip can be deleted.
   Handoff (go-3 park, 12-05 10:00 JST; replaces the 12-04 entry).
   Item 1, go-3/cli48i-wip (d700dcc2a9, on 42d05f2243, needs a rebase; HELD,
   never for poc/go until the mapping below is done). It runs native's root
