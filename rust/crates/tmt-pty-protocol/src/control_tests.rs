@@ -589,6 +589,7 @@ fn a_script_keeps_lines_and_tabs_normalizes_crlf_and_refuses_the_rest() {
         !valid_command("cd /tmp\npwd"),
         "one-line uses stay one line"
     );
+    assert!(staged("cd /tmp\npwd") && staged("printf\tx") && !staged("printf x"));
     for refused in [
         "",
         " \n\t",

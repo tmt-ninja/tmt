@@ -164,10 +164,11 @@ fn posix_shell(executable: &Path) -> bool {
 }
 
 /// One typed line that reads the script, removes its file and runs it in the current shell,
-/// so the lines are one unit and an `exit` in them leaves no file behind (#7254).
+/// so the lines are one unit, an `exit` in them leaves no file behind and no variable is
+/// left in the member's shell (#7254).
 fn script_line(path: &Path) -> String {
     let quoted = format!("'{}'", path.to_string_lossy().replace('\'', r"'\''"));
-    format!(" __tmt_script=$(cat {quoted}) && rm -f {quoted} && eval \"$__tmt_script\"")
+    format!(" eval \"$(cat {quoted} && rm -f {quoted})\"")
 }
 
 enum Fate {
@@ -1224,7 +1225,7 @@ impl Supervisor {
                             });
                         if !foreground_is_shell || !shell_unchanged || !self.input.is_empty() {
                             TerminalRunResult::Busy
-                        } else if let Some(line) = if command.contains('\n') {
+                        } else if let Some(line) = if tmt_pty_protocol::staged(&command) {
                             self.stage_script(&command)
                         } else {
                             Some(command)

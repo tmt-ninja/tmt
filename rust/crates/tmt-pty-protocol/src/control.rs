@@ -71,6 +71,12 @@ pub fn script(command: &str) -> Option<String> {
     .then_some(script)
 }
 
+/// Whether a terminal must run this admitted script from a file rather than type it: a
+/// typed LF would submit early and a typed TAB would ask the shell to complete (#7254).
+pub fn staged(script: &str) -> bool {
+    script.contains(['\n', '\t'])
+}
+
 /// Format characters that hide or reorder what a confirmation shows.
 fn hidden(c: char) -> bool {
     matches!(c, '\u{00ad}' | '\u{034f}' | '\u{061c}' | '\u{180e}' | '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{feff}' | '\u{fff9}'..='\u{fffb}')

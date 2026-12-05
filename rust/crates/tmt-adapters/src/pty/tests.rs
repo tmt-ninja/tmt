@@ -1971,6 +1971,24 @@ fn a_multi_line_script_is_one_submission_in_the_same_shell_and_leaves_no_file() 
         ControlReply::TerminalRan(TerminalRunResult::Submitted)
     );
     collect(&mut client, says("AFTER-three-lines"));
+    // A TAB typed at a prompt asks the shell to complete; a one-line command with one runs
+    // from the file too, and the staging leaves no variable in the shell.
+    assert_eq!(
+        client
+            .control(
+                run("printf 'TAB-%s-[%s]\\n'\tone-line \"${__tmt_script-none}\"".into()),
+                WAIT
+            )
+            .unwrap(),
+        ControlReply::TerminalRan(TerminalRunResult::Submitted)
+    );
+    let seen = collect(&mut client, says("TAB-one-line-[none]"));
+    assert!(
+        seen.text.contains(" eval "),
+        "the TAB command was typed raw: {:?}",
+        seen.text
+    );
+    assert!(!script_path(&terminal.directory, &terminal.id).exists());
     close(&terminal.directory, &terminal.id);
 }
 

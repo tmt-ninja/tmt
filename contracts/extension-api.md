@@ -683,12 +683,12 @@ directory}` once the new supervisor names its owner. `terminalId` and `pane` are
   CRLF becomes LF, where LF and TAB are the only control characters and no bidi or hidden
   formatting characters appear; violations are `API_INPUT_INVALID`. Extensions show the entire
   script, every line, verbatim before offering Run; opening a mention is read-only and choosing
-  Run is the person's confirmation. A one-line command is queued as typed. A multi-line script
-  runs as one unit: the supervisor writes it to an owner-only file beside its socket and queues
-  one line that reads the file, removes it and `eval`s it in the shell, so its lines never reach
-  the prompt one by one. Only a supervisor whose shell is POSIX-compatible offers this; any
-  other, and an older supervisor, refuses a multi-line script with `TERMINAL_RUN_UNSUPPORTED`
-  before anything is queued.
+  Run is the person's confirmation. A command without LF or TAB is queued as typed. One with
+  either runs as one unit: the supervisor writes it to an owner-only file beside its socket and
+  queues one line that `eval`s the file's text after removing it, so no line or TAB reaches the
+  prompt as typed input and no variable is left in the shell. Only a supervisor whose shell is
+  POSIX-compatible offers this; any other, and an older supervisor, refuses such a script with
+  `TERMINAL_RUN_UNSUPPORTED` before anything is queued.
   The operation uses the shell's current directory; no cwd, argv or new process is supplied.
   Core checks the member's current binding, then the terminal supervisor compares its recorded
   identity and owner process PID/start against that launch and checks the shell is in the

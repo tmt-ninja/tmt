@@ -368,7 +368,7 @@ pub(crate) fn run(
     else {
         return Err(RunError::Unsupported);
     };
-    if command.contains('\n') && !terminal_script {
+    if tmt_pty_protocol::staged(command) && !terminal_script {
         return Err(RunError::Unsupported);
     }
     match client
