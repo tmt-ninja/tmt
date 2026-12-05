@@ -446,7 +446,7 @@ describe('checkElements', () => {
       },
     ]);
     expect(findings.map((finding) => findingText[finding.code](finding))).toEqual([
-      '<div>: A data-tmt-ds-scope stage has no height of its own, so it draws nothing. Give <div> a height in its style attribute, for example style="width:390px;height:844px", or remove data-tmt-ds-scope.',
+      '<div>: A data-tmt-ds-scope stage has no height of its own, so it draws nothing. Give <div> a height in its style attribute, for example style="width:390px;height:844px", or in a .class or #id rule of the page\'s <style>; auto does not count. Or remove data-tmt-ds-scope.',
       '<div>: The pinned system has no token with this name. <div> uses --tmt-ui-color-txt. Did you mean --tmt-ui-color-text?',
       '<div>: The pinned system has no token with this name. <div> uses --tmt-ui-surface-raised. Use a token listed by tmt colab design show tmt-gui.',
     ]);

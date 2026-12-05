@@ -1624,10 +1624,12 @@ describe('the design-system page check on a Colab page (#6062)', () => {
     const vectors = (await import('../../../contracts/vectors/design-component-check-v1.json'))
       .default;
     for (const { tag, attrs, codes, ...rest } of vectors) {
-      const text = (rest as { text?: string }).text;
+      const { text, style } = rest as { text?: string; style?: string };
       expect(
         checkPageElements(
           [
+            // The page's own `<style>`, when the case has one (#7287).
+            ...(style === undefined ? [] : [{ tag: 'style', attrs: {}, text: style }]),
             {
               tag,
               attrs: attrs as Record<string, string>,
