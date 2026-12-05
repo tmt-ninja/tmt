@@ -176,10 +176,17 @@ fn real_pane_titles_register_heavy_no_color_and_ascii_focus_cues() {
             title.starts_with(if ascii { "+= " } else { "┏━ " }),
             "{title}"
         );
+        // Focus is the heavy title line (#7256); ▸ marks only fold state. ASCII has no heavier
+        // line, so it keeps `>`.
         assert!(
-            title.contains(if ascii { "> Agents" } else { "▸ Agents" }),
+            title.starts_with(if ascii {
+                "+= > Agents"
+            } else {
+                "┏━ Agents"
+            }),
             "{title}"
         );
+        assert!(!title.contains('▸'), "{title}");
         assert_eq!(glyph_error(&title), None, "{title}");
     }
 }

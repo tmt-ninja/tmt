@@ -905,7 +905,7 @@ fn spec_summary_has_unit_choices_and_one_compact_allowance_row() {
     crate::status::with_now_ms(1_791_600_000_000, || {
         let mut app = capture_case("digest-spec", crate::look::Look::default());
         let shown = paint(&mut app, 160, 36);
-        for expected in ["Digest ● on", "TOK    $", "65%", "out", "Agents by TOK"] {
+        for expected in ["Digest ✓ on", "TOK    $", "65%", "out", "Agents by TOK"] {
             assert!(shown.contains(expected), "missing {expected}: {shown}");
         }
         let allowance = shown

@@ -671,7 +671,7 @@ fn esc_hides_a_running_launch_and_the_status_line_follows_it_to_its_result() {
     assert_eq!(c.stage, Stage::Launching);
     let running = app.notice.clone().unwrap_or_default();
     assert!(
-        running.starts_with("◌ Launching · new-worker.")
+        running.starts_with("⠋ Launching · new-worker.")
             && running.ends_with("n reopens this new member or its result."),
         "{running}"
     );

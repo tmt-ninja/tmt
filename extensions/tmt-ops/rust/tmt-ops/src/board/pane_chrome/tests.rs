@@ -218,7 +218,7 @@ fn long_focused_titles_keep_the_back_hint_and_short_panes_keep_only_the_top_rule
     assert!(title.contains("· Esc back"), "{title}");
     assert_eq!(buffer[(2, 1)].symbol(), "┏");
     let short = (2..52).map(|x| buffer[(x, 9)].symbol()).collect::<String>();
-    assert!(short.starts_with("━━ ▸ "), "{short}");
+    assert!(short.starts_with("━━ long"), "{short}");
     assert_eq!(buffer[(2, 11)].symbol(), " ");
     assert_eq!(buffer[(3, 11)].symbol(), "k");
 }

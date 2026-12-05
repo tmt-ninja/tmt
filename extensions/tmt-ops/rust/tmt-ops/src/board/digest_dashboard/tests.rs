@@ -770,7 +770,7 @@ fn switched_board(enabled: bool, text: &str) -> crate::board::app::App {
 fn activity_shows_the_supplier_switch_but_all_is_read_only() {
     use crate::board::app::Effect;
     for (enabled, text, expected) in [
-        (true, "Digest ● on", "● on"),
+        (true, "Digest ● on", "✓ on"),
         (false, "Digest ○ off", "○ off"),
     ] {
         let mut app = switched_board(enabled, text);
@@ -1668,7 +1668,7 @@ fn the_stopped_tick_notice_is_the_only_waiting_part_of_the_summary_and_outlives_
         row("! No tick for 10 min").fg,
         waiting.fg.unwrap_or_default()
     );
-    assert_eq!(row("● on (auto)").fg, plain.fg.unwrap_or_default());
+    assert_eq!(row("✓ on (auto)").fg, plain.fg.unwrap_or_default());
     assert_ne!(waiting.fg, plain.fg);
     // A narrow strip drops the trailing savings caption before the stopped tick.
     let narrow = {

@@ -835,8 +835,10 @@ fn the_agents_state_track_omits_authored_text_whatever_the_projected_token() {
                         "the Agents row omits authored text: {row_text}"
                     );
                     assert!(row_text.contains(" working"), "{row_text}");
+                    // A working row keeps its ● (#7256); ⠋ marks only an action in progress.
+                    assert!(row_text.contains("● working"), "{row_text}");
                     assert!(
-                        row_text.chars().any(|ch| "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏".contains(ch)),
+                        !row_text.chars().any(|ch| "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏".contains(ch)),
                         "{row_text}"
                     );
                     let state_area = app

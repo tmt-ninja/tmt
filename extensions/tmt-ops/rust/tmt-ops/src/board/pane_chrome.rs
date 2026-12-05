@@ -56,7 +56,7 @@ fn glyphs(focused: bool, ascii: bool) -> Lines {
 }
 
 /// Draws the pane's frame on all four sides and returns the area inside it. The focused pane has a
-/// heavy bright frame and a bold `▸` title; the others keep light dim lines and a secondary title.
+/// heavy bright frame and a bold title; the others keep light dim lines and a secondary title.
 pub(super) fn paint(frame: &mut Frame, app: &App, area: Rect, pane: Pane, title: &str) -> Rect {
     // Preserve navigation space on terminals that cannot afford a frame.
     if area.height < 3 || area.width < 3 {
@@ -156,7 +156,7 @@ pub(super) fn content_area(area: Rect) -> Rect {
 }
 
 /// The Agents tab has no boxed panes: its two columns are told apart by their control rules. The
-/// focused column's rule is heavy and bright and starts with a bold `▸`; the other keeps its light
+/// focused column's rule is heavy and bright and starts with a bold `━`; the other keeps its light
 /// dim line. Chips, search and titles keep their own styling.
 pub(super) fn mark_focused_rule(
     buffer: &mut Buffer,
