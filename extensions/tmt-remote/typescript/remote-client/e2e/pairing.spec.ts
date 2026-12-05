@@ -1743,7 +1743,11 @@ test('browser pages consume shared presentation in both schemes and fit desktop 
                   ':scope > .tmt-ui-shell-content > .tmt-ui-shell-bar',
                 );
                 const barBox = bar?.getBoundingClientRect();
-                const pillBox = bar?.querySelector('.tmt-ui-shell-open')?.getBoundingClientRect();
+                // The legacy pairing header places the same shell pill beside the bar.
+                const pill =
+                  bar?.querySelector('.tmt-ui-shell-open') ??
+                  node.querySelector(':scope > .tmt-ui-shell-open');
+                const pillBox = pill?.getBoundingClientRect();
                 return Array.from(node.style).some((property) => {
                   const value = node.style.getPropertyValue(property).trim();
                   if (property === '--tmt-ui-shell-bar-height')
