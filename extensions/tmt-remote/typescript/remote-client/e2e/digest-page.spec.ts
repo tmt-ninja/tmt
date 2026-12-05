@@ -335,8 +335,25 @@ for (const [name, size] of [
     // of the page while closed (#7026).
     await expect(page.getByRole('button', { name: 'tmt · Digest', exact: true })).toBeVisible();
     await expect(page.getByRole('navigation', { name: 'TMT', exact: true })).toBeHidden();
+    const title = page.getByRole('heading', { name: 'Digest', level: 1, exact: true });
+    const range = page.getByRole('tablist', { name: 'Range' });
+    await expect(range.getByRole('tab')).toHaveText(['24h', '7d', '30d']);
+    const pill = (await page
+      .getByRole('button', { name: 'tmt · Digest', exact: true })
+      .boundingBox())!;
+    const heading = (await title.boundingBox())!;
+    const tabs = (await range.boundingBox())!;
+    const main = (await page.locator('main.digest').boundingBox())!;
+    const bar = (await page.locator('.tmt-ui-shell-bar').boundingBox())!;
+    expect(Math.round((tabs.y + tabs.height / 2) * 64)).toBe((pill.y + pill.height / 2) * 64);
+    expect(heading.x).toBe(main.x);
     const width = await page.locator('#digest-sections').evaluate((node) => node.clientWidth);
     if (name === '1440') {
+      expect(heading.y).toBe(pill.y);
+      expect(tabs.y).toBe(pill.y);
+      expect(tabs.height).toBe(pill.height);
+      expect(tabs.x + tabs.width).toBe(main.x + main.width);
+      await expect(page.locator('[data-shell-head-row] #usage-ranges')).toBeVisible();
       expect(width).toBe(960);
       // Only the observed provider has a card; the token chart still sits beside the ranking.
       const beside = async (left: string, right: string) => {
@@ -352,9 +369,11 @@ for (const [name, size] of [
       expect(messages.y).toBeGreaterThanOrEqual(tokens.y + tokens.height);
       expect(Math.abs(messages.width - tokens.width)).toBeLessThan(1);
     } else {
-      const head = (await page.locator('.digest-head').boundingBox())!;
-      const title = (await page.locator('.digest-head > div').first().boundingBox())!;
-      expect(Math.abs(title.width - head.width)).toBeLessThan(1);
+      await expect(page.locator('[data-shell-head-row] h1')).toHaveText('Digest');
+      await expect(page.locator('.tmt-ui-topbar-actions #usage-ranges')).toBeVisible();
+      expect(heading.y).toBe(bar.y + bar.height);
+      expect(heading.y - (pill.y + pill.height)).toBeGreaterThanOrEqual(8);
+      expect(heading.width).toBe(main.width);
       // One observed provider fits its slot without an invented next-provider card.
       const first = (await page.locator('#digest-provider-codex').boundingBox())!;
       const viewport = (await page.locator('.digest-provider-groups').boundingBox())!;
@@ -430,12 +449,14 @@ test('the sample report paints every card once, in the reference order, with the
   const seats = page.locator('#digest-ranking .digest-seats-head');
   await expect(seats.getByRole('heading', { name: 'Seats', level: 3 })).toBeVisible();
   await expect(seats.getByRole('tablist', { name: 'Seat order' })).toBeVisible();
-  // The sample has partial seats. Its coverage note leads, ahead of every card (#6751 F).
-  await expect(page.locator('#digest-sections > :first-child')).toHaveId('digest-coverage');
+  // With the summaries first, the partial-coverage note still leads the detailed analysis.
+  await expect(page.locator('#digest-sections > :first-child')).toHaveId('digest-summary');
+  await expect(page.locator('#digest-summary + section')).toHaveId('digest-coverage');
   await expect(page.locator('#digest-coverage h2')).toHaveText(
     '1 of 6 seats covers only part of this range. Totals are lower bounds.',
   );
-  const headings = await page.locator('#digest-sections .digest-card h2').allTextContents();
+  await expect(page.locator('#digest-sections .digest-card h2')).toHaveCount(0);
+  const headings = await page.locator('#digest-sections > .tmt-ui-section h2').allTextContents();
   expect(headings).toEqual([
     'Allowance',
     'Provider usage',
@@ -476,6 +497,55 @@ test('the sample report paints every card once, in the reference order, with the
     ).size,
   ).toBe(6);
   expect(errors).toEqual([]);
+});
+
+test('summary a single provider shows cached tokens and only talk and reply', async ({ page }) => {
+  await open(page, '?one-provider');
+  const summary = page.locator('#digest-summary');
+  await expect(summary.locator('dt')).toHaveText(['Codex allowance', 'Tokens', 'Conversations']);
+  await expect(summary.locator('.tmt-ui-status-tile-value')).toHaveText([
+    '45% used',
+    '17.2M in 24h',
+    '389 in 24h',
+  ]);
+  const meter = summary.getByRole('meter');
+  await expect(meter).toHaveCount(1);
+  await expect(meter).toHaveAttribute('aria-valuenow', '45');
+  await expect(summary.locator('.tmt-ui-card-meta').nth(0)).toContainText('Resets in 4d 4h.');
+  await expect(summary.locator('.tmt-ui-card-meta').nth(1)).toHaveText(
+    'Lower bound · Cached 60% of input',
+  );
+  await page.getByRole('tab', { name: '7d', exact: true }).click();
+  await expect(summary.locator('.tmt-ui-status-tile-value')).toHaveText([
+    '45% used',
+    '22.0M in 7d',
+    '389 in 7d',
+  ]);
+});
+
+test('the section’s primary windows agree with both ranked summary meters', async ({ page }) => {
+  await open(page, '?providers=2');
+  const summary = page.locator('#digest-summary');
+  await expect(summary.locator('dt')).toHaveText([
+    'Sample-provider-1 allowance',
+    'Codex allowance',
+    'Conversations',
+  ]);
+  await expect(summary.locator('.tmt-ui-status-tile-value')).toHaveText([
+    '74% used',
+    '45% used',
+    '389 in 24h',
+  ]);
+  await expect(summary.getByRole('meter')).toHaveCount(2);
+  const codex = summary.locator('.tmt-ui-status-tile').filter({ hasText: 'Codex allowance' });
+  const sectionWindow = page.locator('#digest-provider-codex > .digest-provider');
+  await expect(sectionWindow).toContainText('55% left');
+  const windowId = (await sectionWindow.getAttribute('id'))!;
+  await expect(codex).toHaveAttribute(
+    'data-allowance-window',
+    windowId.replace(/^digest-window-/, ''),
+  );
+  await expect(codex.getByRole('meter')).toHaveAttribute('aria-valuenow', '45');
 });
 
 test('the Absolute/Share control swaps the stacked chart for a 100 % one and reads shares', async ({
@@ -666,12 +736,23 @@ test('a team of 24 lists the top 6, one Other row, a single partial note and Sho
   expect(errors).toEqual([]);
 });
 
-test('one provider shares the allowance card with its heading and retains its history', async ({
+test('one provider keeps its history under the allowance heading and a single frame', async ({
   page,
 }) => {
   const errors = await open(page, '?one-provider', { width: 1440, height: 900 });
   const provider = page.locator('#digest-provider-codex');
   await expect(page.locator('#digest-allowance .digest-provider')).toHaveCount(1);
+  await expect(page.locator('#digest-allowance > .digest-allowance-intro h2')).toHaveText(
+    'Allowance',
+  );
+  await expect(page.locator('#digest-allowance > .digest-allowance-intro p')).toHaveText(
+    'Latest known weekly windows. Independent of the usage range.',
+  );
+  await expect(page.locator('#digest-allowance > .tmt-ui-card')).toHaveCSS(
+    'border-top-width',
+    '1px',
+  );
+  await expect(provider).toHaveCSS('border-top-width', '0px');
   await expect(page.locator('#digest-provider-claude')).toHaveCount(0);
   await expect(provider.locator('.tmt-ui-chart')).toBeVisible();
   await expect(provider.locator('.digest-runway')).toContainText('runs out in');
@@ -928,6 +1009,14 @@ test('the product source reads the owner reads and, without an owner session, sa
   await expect(page.locator('#usage-badge')).toBeHidden();
   await expect(page.locator('#digest-sections .tmt-ui-chart')).toHaveCount(0);
   await expect(page.locator('#digest-sections .digest-card')).toHaveCount(0);
+  const summary = page.locator('#digest-summary');
+  await expect(summary.locator('dt')).toHaveText(['Allowance', 'Tokens', 'Conversations']);
+  await expect(summary.locator('.tmt-ui-status-tile-value')).toHaveText(
+    Array(3).fill(
+      'This browser has no owner session for your machine. Pair it from Remote to see your usage.',
+    ),
+  );
+  await expect(summary.getByRole('meter')).toHaveCount(0);
   await expect(page.locator('body')).not.toContainText('Sample data');
   expect(errors).toEqual([]);
 });
@@ -1142,8 +1231,8 @@ test('unavailable seats make the reported total a lower bound and missing allowa
   page,
 }) => {
   await open(page, '?missing-evidence');
-  // Coverage first (#6751 F): the count and the cause lead the page, above every number.
-  const covered = page.locator('#digest-sections > :first-child');
+  // The coverage count and cause follow the summaries and precede every analysis card.
+  const covered = page.locator('#digest-summary + section');
   await expect(covered).toHaveId('digest-coverage');
   await expect(covered.getByRole('heading')).toHaveText(
     '1 seat has no usage in this range. Totals are lower bounds.',

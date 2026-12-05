@@ -1401,9 +1401,32 @@ test.describe('the Digest route on the owner reads', () => {
         'Runs out',
         'Resets in',
       ]);
-      const headline = page.locator('.tmt-ui-topbar-navigation h1');
+      const headline = page.getByRole('heading', { name: 'Digest', level: 1, exact: true });
       await expect(headline).toBeVisible();
       await expect(headline).toHaveCSS('font-family', /Inter, -apple-system, system-ui/);
+      const pill = (await page
+        .getByRole('button', { name: 'tmt · Digest', exact: true })
+        .boundingBox())!;
+      const titleBox = (await headline.boundingBox())!;
+      const rangeBox = (await page.locator('#usage-ranges').boundingBox())!;
+      const main = (await page.locator('main.digest').boundingBox())!;
+      const bar = (await page.locator('.tmt-ui-shell-bar').boundingBox())!;
+      expect(titleBox.x).toBe(main.x);
+      expect(Math.round((rangeBox.y + rangeBox.height / 2) * 64)).toBe(
+        (pill.y + pill.height / 2) * 64,
+      );
+      if (width === 1440) {
+        await expect(page.locator('[data-shell-head-row] #usage-ranges')).toBeVisible();
+        expect(titleBox.y).toBe(pill.y);
+        expect(rangeBox.y).toBe(pill.y);
+        expect(rangeBox.height).toBe(pill.height);
+        expect(rangeBox.x + rangeBox.width).toBe(main.x + main.width);
+      } else {
+        await expect(page.locator('[data-shell-head-row] h1')).toHaveText('Digest');
+        await expect(page.locator('.tmt-ui-topbar-actions #usage-ranges')).toBeVisible();
+        expect(titleBox.y).toBe(bar.y + bar.height);
+        expect(titleBox.y - pill.y - pill.height).toBeGreaterThanOrEqual(8);
+      }
       await expect(provider.locator('.tmt-ui-meter-fill')).toHaveCSS(
         'background-color',
         /rgb\(\d+, \d+, \d+\)/,

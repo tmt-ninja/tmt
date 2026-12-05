@@ -17,6 +17,7 @@ import {
   type UsageRange,
 } from './digest-source.js';
 import {
+  cachedRatio,
   coverage,
   coverageHeading,
   exchange,
@@ -32,6 +33,7 @@ import {
   resetsIn,
   runwayWords,
   savingsView,
+  summaryProviders,
   seatMix,
   tokenSeries,
   tokensOf,
@@ -95,30 +97,38 @@ interface DigestViewState {
   dispose: (() => void)[];
 }
 
-/** A flat sheet with a sentence-case title and an optional right-hand slot in its head. */
+/** The heading and its controls label the section above its sheet. */
+function sectionHeading(title: string): HTMLHeadingElement {
+  const heading = el('h2', ui.sectionHeading, title);
+  heading.dataset.variant = 'title';
+  return heading;
+}
+
+function analysisSection(id: string, head: HTMLElement, body: HTMLElement): HTMLElement {
+  const node = el('section', ui.section);
+  node.id = id;
+  const heading = head.querySelector('h2')!;
+  heading.id = `${id}-title`;
+  node.setAttribute('aria-labelledby', heading.id);
+  node.append(head, body);
+  return node;
+}
+
 function card(
   id: string,
   title: string,
   body: readonly Node[],
   options: { actions?: Node; className?: string; subtitle?: string } = {},
 ): HTMLElement {
-  const node = el(
-    'section',
-    options.className ? `${ui.card} digest-card ${options.className}` : `${ui.card} digest-card`,
-  );
-  node.id = id;
-  node.setAttribute('aria-labelledby', `${id}-title`);
-  const heading = el('h2', ui.cardTitle, title);
-  heading.id = `${id}-title`;
+  const sheet = el('div', [ui.card, 'digest-card', options.className].filter(Boolean).join(' '));
+  sheet.append(...body);
   const head = el('div', ui.cardHead);
-  if (options.subtitle) {
-    const title = el('div', 'digest-section-title');
-    title.append(heading, el('p', 'digest-subtitle', options.subtitle));
-    head.append(title);
-  } else head.append(heading);
+  const label = el('div', 'digest-section-title');
+  label.append(sectionHeading(title));
+  if (options.subtitle) label.append(el('p', 'digest-subtitle', options.subtitle));
+  head.append(label);
   if (options.actions) head.append(options.actions);
-  node.append(head, ...body);
-  return node;
+  return analysisSection(id, head, sheet);
 }
 
 function table(head: readonly string[], rows: readonly (readonly (string | Node)[])[]) {
@@ -347,7 +357,85 @@ function providerFacts(group: ProviderGroup, nowMs: number): HTMLElement[] {
   return facts;
 }
 
-/** Coverage first (#6751 F): which seats the report cannot see, and why, above every number. */
+function summaryCards(report: DigestReport, groups: readonly ProviderGroup[]): HTMLElement {
+  const group = el('dl', ui.statusTiles);
+  group.id = 'digest-summary';
+  group.setAttribute('aria-label', 'Digest summary');
+  const doc = report.document;
+  const allowance = report.allowance;
+  const providers = summaryProviders(groups);
+  const unavailable = report.unavailable ?? 'No usage observations in this range.';
+  const allowanceCard = (view?: ProviderView) => {
+    const label = view ? `${view.provider} allowance` : 'Allowance';
+    if (!view || !allowance)
+      return tile(
+        label,
+        report.unavailable ??
+          report.allowanceUnavailable ??
+          'No weekly allowance observations have been reported.',
+        { numeric: false },
+      );
+    const used = Math.round((100 - view.leftPercent) * 10) / 10;
+    const card = tile(label, `${used}% used`);
+    card.dataset.allowanceWindow = view.key;
+    const meter = el('div', ui.meter);
+    meter.setAttribute('role', 'meter');
+    meter.setAttribute('aria-label', label);
+    meter.setAttribute('aria-valuenow', String(used));
+    const fill = el('div', ui.meterFill);
+    fill.style.setProperty('--tmt-ui-meter-fill', String(used));
+    meter.append(fill);
+    const track = el('dd', 'digest-summary-meter');
+    track.append(meter);
+    card.append(
+      track,
+      el(
+        'dd',
+        ui.cardMeta,
+        `${runwayText(view, allowance.observedAtMs)} Resets in ${resetsIn(view.resetsAtMs, allowance.observedAtMs)}.`,
+      ),
+    );
+    return card;
+  };
+  const totals = { input: 0, output: 0, cached: 0 };
+  for (const { totals: seat } of doc?.usage.seats ?? []) {
+    totals.input += seat.input;
+    totals.output += seat.output;
+    totals.cached += seat.cached;
+  }
+  const knownTokens = Boolean(doc?.usage.seats.length);
+  const tokens = tile(
+    'Tokens',
+    knownTokens ? `${compactCount(tokensOf(totals))} in ${report.range}` : unavailable,
+    { numeric: knownTokens },
+  );
+  const cached = cachedRatio(totals);
+  if (knownTokens && doc) {
+    const seen = coverage(doc);
+    const details = [
+      ...(seen.partialSeats || seen.missingSeats ? ['Lower bound'] : []),
+      ...(cached === null ? [] : [`Cached ${cached}% of input`]),
+    ];
+    if (details.length) tokens.append(el('dd', ui.cardMeta, details.join(' · ')));
+  }
+  const flow = doc ? exchange(doc) : null;
+  const conversations = tile(
+    'Conversations',
+    flow
+      ? `${flow.total.toLocaleString('en-GB')} in ${report.range}`
+      : (report.unavailable ?? 'No message observations in this range.'),
+    { numeric: Boolean(flow) },
+  );
+  if (flow) conversations.append(el('dd', ui.cardMeta, 'Talk and reply between seats'));
+  group.append(
+    allowanceCard(providers[0]),
+    providers[1] ? allowanceCard(providers[1]) : tokens,
+    conversations,
+  );
+  return group;
+}
+
+/** Which seats the report cannot see, and why, before the detailed analysis. */
 function coverageNotice(doc: UsageDocument): HTMLElement | undefined {
   const seen = coverage(doc);
   if (!seen.missingSeats && !seen.partialSeats && !seen.idle.length) return undefined;
@@ -377,32 +465,31 @@ function coverageNotice(doc: UsageDocument): HTMLElement | undefined {
   return node;
 }
 
-function allowanceRow(report: DigestReport, state: DigestViewState): HTMLElement {
+function allowanceRow(
+  report: DigestReport,
+  state: DigestViewState,
+  providers: readonly ProviderGroup[],
+): HTMLElement {
   const doc = report.allowance;
   const intro = el('div', 'digest-allowance-intro');
   intro.append(
-    el('h2', ui.cardTitle, 'Allowance'),
+    sectionHeading('Allowance'),
     el('p', 'digest-subtitle', 'Latest known weekly windows. Independent of the usage range.'),
   );
-  const node = el('section', `${ui.card} digest-card digest-allowance`);
-  node.id = 'digest-allowance';
-  intro.querySelector('h2')!.id = 'digest-allowance-title';
-  node.setAttribute('aria-labelledby', 'digest-allowance-title');
+  const node = el('div', `${ui.card} digest-card digest-allowance`);
   const groups = el('div', 'digest-provider-groups');
   groups.id = 'digest-provider-groups';
   groups.setAttribute('role', 'region');
   groups.setAttribute('aria-label', 'Provider allowances');
-  const providers = providerGroups(doc);
   if (!providers.length) {
     node.append(
-      intro,
       el(
         'p',
         'usage-note',
         report.allowanceUnavailable ?? 'No weekly allowance observations have been reported.',
       ),
     );
-    return node;
+    return analysisSection('digest-allowance', intro, node);
   }
   for (const group of providers) {
     const host = el('div', 'digest-provider-group');
@@ -475,7 +562,7 @@ function allowanceRow(report: DigestReport, state: DigestViewState): HTMLElement
   });
   controls.append(count, previous, next);
   intro.append(controls);
-  node.append(intro, groups);
+  node.append(groups);
   if (report.allowanceUnavailable) node.append(el('p', 'usage-note', report.allowanceUnavailable));
   else if (doc?.limits.some((limit) => !limit.provider))
     node.append(
@@ -485,7 +572,7 @@ function allowanceRow(report: DigestReport, state: DigestViewState): HTMLElement
         'Some allowance windows have no reported provider. Upgrade TMT on your machine to identify them.',
       ),
     );
-  return node;
+  return analysisSection('digest-allowance', intro, node);
 }
 
 /** Cost never decides membership or order: tokens are the primary evidence. */
@@ -1208,6 +1295,35 @@ function fingerprint(report: DigestReport): string {
   });
 }
 
+/** Adopt the in-flow shell heading row, with the same range control in the phone action slot. */
+function mountDigestHeader(tabs: HTMLElement, signal?: AbortSignal): void {
+  const shell = tabs.closest('.tmt-ui-shell');
+  const header = shell?.querySelector('.tmt-ui-topbar');
+  const actions = header?.querySelector('.tmt-ui-topbar-actions');
+  const head = tabs.closest<HTMLElement>('.digest-head');
+  const original = head?.querySelector('.tmt-ui-page-title');
+  const subtitle = head?.querySelector('.tmt-ui-page-subtitle');
+  const controls = tabs.closest('.digest-controls');
+  if (!header || !actions || !head || !original || !subtitle || !controls) return;
+  const heading = el('h1', ui.pageTitle, original.textContent ?? 'Digest');
+  heading.tabIndex = -1;
+  original.replaceWith(heading);
+  head.after(subtitle);
+  head.dataset.shellHeadRow = '';
+  header.querySelector('.tmt-ui-topbar-title h1.tmt-ui-visually-hidden')?.remove();
+  const compact = matchMedia('(max-width: 900px)');
+  const placeRange = () => {
+    const parent = compact.matches ? actions : head;
+    if (controls.parentElement === parent) return;
+    const focused = controls.contains(document.activeElement) ? document.activeElement : null;
+    parent.append(controls);
+    if (focused instanceof HTMLElement) focused.focus({ preventScroll: true });
+  };
+  placeRange();
+  compact.addEventListener('change', placeRange, { signal });
+  signal?.addEventListener('abort', () => controls.remove(), { once: true });
+}
+
 export function digestPage(
   source: DigestSource = createDigestSource(),
   signal?: AbortSignal,
@@ -1290,6 +1406,7 @@ export function digestPage(
     return button;
   });
   tabs.replaceChildren(...buttons);
+  mountDigestHeader(tabs, signal);
   function paint(report: DigestReport, updateNotice = true) {
     rememberView();
     const focusId = panel!.contains(document.activeElement)
@@ -1301,7 +1418,7 @@ export function digestPage(
     badgeLabel.textContent = '';
     if (report.unavailable || !report.document) {
       state.dispose.splice(0).forEach((dispose) => dispose());
-      panel!.replaceChildren(seatsHead);
+      panel!.replaceChildren(summaryCards(report, []), seatsHead);
       if (focusId) document.getElementById(focusId)?.focus({ preventScroll: true });
       return notAvailable(note!, report.unavailable ?? 'Usage is not available.');
     }
@@ -1310,9 +1427,11 @@ export function digestPage(
     state.dispose.splice(0).forEach((dispose) => dispose());
     const covered = coverageNotice(doc);
     const saved = savingsCard(report);
+    const allowanceGroups = providerGroups(report.allowance);
     panel!.replaceChildren(
+      summaryCards(report, allowanceGroups),
       ...(covered ? [covered] : []),
-      allowanceRow(report, state),
+      allowanceRow(report, state, allowanceGroups),
       providerUsageCard(doc),
       tokensCard(doc, state, seatsHead),
       sharesCard(doc),

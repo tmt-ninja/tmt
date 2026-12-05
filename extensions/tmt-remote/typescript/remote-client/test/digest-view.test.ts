@@ -12,6 +12,7 @@ import {
   historyCharts,
   providers,
   providerGroups,
+  summaryProviders,
   windowKey,
   observedAgo,
   ranking,
@@ -125,6 +126,21 @@ it('a one-provider sample has only the Codex weekly window and history', () => {
   const one = mockDocument('24h', { oneProvider: true });
   expect(providers(one).map((view) => view.provider)).toEqual(['Codex']);
   expect(one.limitHistory!.map((history) => history.provider)).toEqual(['codex']);
+});
+
+it('Digest summaries use each provider’s same primary weekly window as the allowance section', () => {
+  const doc = mockDocument('7d');
+  doc.limits = [...doc.limits, { ...doc.limits[0]!, provider: 'other-provider', usedPercent: 80 }];
+  const groups = providerGroups(doc);
+  const codex = groups.find((group) => group.source === 'codex')!;
+  expect(codex.other.map((window) => window.leftPercent)).toContain(26);
+  expect(codex.primary?.leftPercent).toBe(55);
+  const summaries = summaryProviders(groups);
+  expect(summaries.map((window) => [window.source, window.leftPercent])).toEqual([
+    ['other-provider', 20],
+    ['codex', 55],
+  ]);
+  expect(summaries[1]).toBe(codex.primary);
 });
 
 it('exchange counts talk and reply only, ranks by traffic and keeps a known none at zero', () => {
