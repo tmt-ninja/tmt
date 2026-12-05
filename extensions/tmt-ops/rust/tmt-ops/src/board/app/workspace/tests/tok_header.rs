@@ -332,11 +332,14 @@ fn working_turn_timer_ages_while_the_working_mark_stays_still() {
                     .iter()
                     .any(|clock| matches!(clock, ClockSurface::WorkingTurn { motion: true, .. }))
             );
-            assert!(
-                !clocks
-                    .iter()
-                    .any(|clock| matches!(clock, ClockSurface::SquadBreath))
-            );
+            // Motion off also stills the squad breath.
+            if motion_off {
+                assert!(
+                    !clocks
+                        .iter()
+                        .any(|clock| matches!(clock, ClockSurface::SquadBreath))
+                );
+            }
         }
     });
 }
