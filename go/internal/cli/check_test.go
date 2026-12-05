@@ -240,6 +240,111 @@ func TestDirectCheckLookupErrorsMatchNativeFailure(t *testing.T) {
 	}
 }
 
+func TestDirectCheckClassifiesTmuxLookupFailure(t *testing.T) {
+	bin := t.TempDir()
+	tool := filepath.Join(bin, "tmux")
+	path := bin + string(os.PathListSeparator) + filepath.Join(bin, "absent")
+	for _, tc := range []struct {
+		name, path, want string
+		mode             os.FileMode
+		err              error
+	}{
+		{name: "absent", path: path, err: exec.ErrNotFound, want: "ENOENT"},
+		{name: "existing non-executable", path: path, mode: 0600, err: exec.ErrNotFound, want: "EACCES"},
+		{name: "executable appeared after lookup", path: path, mode: 0700, err: exec.ErrNotFound},
+		{name: "relative path refusal", path: ".", err: exec.ErrDot},
+		{name: "relative candidate", path: ".", err: exec.ErrNotFound},
+		{name: "empty path", err: exec.ErrNotFound},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if tc.mode != 0 {
+				if err := os.WriteFile(tool, nil, tc.mode); err != nil {
+					t.Fatal(err)
+				}
+				t.Cleanup(func() {
+					if err := os.Remove(tool); err != nil {
+						t.Error(err)
+					}
+				})
+			}
+			if got := directCheckTmuxLookupErrno(tc.path, tc.err); got != tc.want {
+				t.Fatalf("lookup errno = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestDirectCheckPATHLookupMatchesNative(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Fatal("the private PATH permission fixture requires a non-root effective UID")
+	}
+	binary := cachedFixtureBuild(t.Context(), "../../cmd/tmt-go")
+	if binary.err != nil {
+		t.Fatal(binary.err)
+	}
+	for _, tc := range []struct {
+		name, errno string
+		blocked     bool
+	}{
+		{name: "missing", errno: "ENOENT"},
+		{name: "not executable", errno: "EACCES", blocked: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			for _, implementation := range []struct{ name, path string }{
+				{"Go", binary.path}, {"Rust", os.Getenv("TMT_GO_PARITY_NATIVE")},
+			} {
+				t.Run(implementation.name, func(t *testing.T) {
+					if implementation.path == "" {
+						t.Skip("native oracle not configured")
+					}
+					world, err := filepath.EvalSymlinks(t.TempDir())
+					if err != nil {
+						t.Fatal(err)
+					}
+					bin := filepath.Join(world, "bin")
+					if err := os.Mkdir(bin, 0700); err != nil {
+						t.Fatal(err)
+					}
+					if tc.blocked {
+						script := "#!/bin/sh\nprintf '%s\\n' \"$*\" > unexpected-tmux\n"
+						if err := os.WriteFile(filepath.Join(bin, "tmux"), []byte(script), 0600); err != nil {
+							t.Fatal(err)
+						}
+					}
+					socket := filepath.Join(world, "no-server.sock")
+					host, err := invoke.IsTmuxTestHostSocket(os.Getenv(invoke.TmuxGuardEnv), socket)
+					if err != nil || host || socket == tmuxtest.HostDefaultSocket() {
+						t.Fatalf("fixture must name a private non-host socket: %v", err)
+					}
+					goRoot := storagetest.Seed(t, filepath.Join(world, "go-state"))
+					// Nativecompat Go selects TMT_HOME, while isolated Go
+					// selects TMT_GO_HOME and requires disjoint roots.
+					nativeRoot := filepath.Join(world, "native-state")
+					if implementation.name == "Go" && flavor.NativeCompatible {
+						nativeRoot = goRoot.Dir
+					}
+					result, err := clitest.RunSpec(t.Context(), ports.ProcessSpec{
+						Path: implementation.path, Dir: world, Args: []string{"check", "%4", "--json"},
+						Env: []string{"HOME=" + world, "XDG_CONFIG_HOME=" + filepath.Join(world, "config"),
+							"TMT_HOME=" + nativeRoot, "TMT_GO_HOME=" + goRoot.Dir,
+							"PATH=" + bin, "TMUX=" + socket + ",42,0", "TMUX_PANE=%4"},
+						Timeout: 8 * time.Second, MaxOut: 4096, MaxStderr: 4096,
+					})
+					want := `{"error":{"code":"RECONCILIATION_FAILED","message":"Could not execute tmux operation (` + tc.errno + `)."}}` + "\n"
+					if err != nil || result.Truncated || result.ExitCode != 1 || string(result.Stdout) != want || len(result.Stderr) != 0 {
+						t.Fatalf("lookup = %d %q %q (%v), want %q", result.ExitCode, result.Stdout, result.Stderr, err, want)
+					}
+					for _, path := range []string{socket, filepath.Join(world, "unexpected-tmux")} {
+						if _, err := os.Lstat(path); !os.IsNotExist(err) {
+							t.Fatalf("lookup touched %s: %v", path, err)
+						}
+					}
+				})
+			}
+		})
+	}
+}
+
 func TestDirectCheckReportsSpawnPermissionErrno(t *testing.T) {
 	if os.Geteuid() == 0 {
 		t.Fatal("the private executable permission fixture requires a non-root effective UID")

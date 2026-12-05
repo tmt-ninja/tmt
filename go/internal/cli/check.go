@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"time"
@@ -363,6 +365,9 @@ func (app application) checkDirect(ctx context.Context, target string, lines uin
 	}
 	client, err := app.tmux()
 	if err != nil {
+		if errno := directCheckTmuxLookupErrno(os.Getenv("PATH"), err); errno != "" {
+			return directCheckTmuxExecFailure(errno)
+		}
 		return checkEndpointFailure()
 	}
 	pane, err := client.ResolvePane(ctx, socket, target)
@@ -381,13 +386,53 @@ func (app application) checkDirect(ctx context.Context, target string, lines uin
 			errno = "ENOENT"
 		}
 		if errno != "" {
-			return bindingFailure("RECONCILIATION_FAILED", fmt.Sprintf("Could not execute tmux operation (%s).", errno), 1)
+			return directCheckTmuxExecFailure(errno)
 		}
 	}
 	if err != nil {
 		return &output.Failure{Code: "PANE_NOT_FOUND", Message: fmt.Sprintf("Pane target '%s' was not found.", target), Status: 3}
 	}
 	return app.captureCheck(ctx, target, pane, lines, nil)
+}
+
+func directCheckTmuxExecFailure(errno string) *output.Failure {
+	return bindingFailure("RECONCILIATION_FAILED", fmt.Sprintf("Could not execute tmux operation (%s).", errno), 1)
+}
+
+// LookPath collapses absent and unusable candidates into ErrNotFound. Inspect
+// only absolute PATH entries on that failure, and leave uncertain results and
+// ErrDot on the existing refusal path.
+func directCheckTmuxLookupErrno(path string, err error) string {
+	if !errors.Is(err, exec.ErrNotFound) || path == "" {
+		return ""
+	}
+	permission := ""
+	for _, dir := range filepath.SplitList(path) {
+		if !filepath.IsAbs(dir) {
+			return ""
+		}
+		info, err := os.Stat(filepath.Join(dir, "tmux"))
+		switch {
+		case errors.Is(err, os.ErrNotExist):
+			continue
+		case err != nil:
+			if errno := process.ExecPermissionErrno(err); errno != "" {
+				permission = errno
+				continue
+			}
+			return ""
+		case info.IsDir() || info.Mode().Perm()&0111 == 0:
+			permission = "EACCES"
+		default:
+			// It could have appeared since LookPath failed, or access
+			// could depend on its owner, ACL or the filesystem.
+			return ""
+		}
+	}
+	if permission != "" {
+		return permission
+	}
+	return "ENOENT"
 }
 
 func (app application) captureCheck(ctx context.Context, target string, pane ports.PaneRef, lines uint64, identity *core.Identity) output.Report {
