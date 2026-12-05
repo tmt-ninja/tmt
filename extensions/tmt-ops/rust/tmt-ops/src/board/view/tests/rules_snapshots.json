@@ -5,7 +5,7 @@
     "width": 160,
     "height": 24,
     "lines": [
-      " ▚ TMT   OPS / UI                                                                                                            w  Snapshots    g  Web   ● 1 online",
+      " ▚ TMT   OPS / UI                                                                                                            w  Snapshots    g  Web   ✓ 1 online",
       "   1  Agents    2  Activity",
       "───────────────────────────────────────────────────────────────────────────┬────────────────────────────────────────────────────────────────────────────────────",
       " Usage · last 1h · — tok               Range 1h ▾    5m per bar (auto) ▾   ├─  T  Talk   M  Measure  ── product ──────────────────────────────────── 1 member ──",
@@ -37,7 +37,7 @@
     "width": 100,
     "height": 24,
     "lines": [
-      " ▚ TMT   OPS / UI                                                w  Snapshots    g  Web   ● 1 online",
+      " ▚ TMT   OPS / UI                                                w  Snapshots    g  Web   ✓ 1 online",
       "   1  Agents    2  Activity",
       "",
       " Usage · last 1h · — tok                                        Range 1h ▾    5m per bar (auto) ▾",
@@ -69,7 +69,7 @@
     "width": 80,
     "height": 24,
     "lines": [
-      " ▚ TMT   OPS / UI                            w  Snapshots    g  Web   ● 1 online",
+      " ▚ TMT   OPS / UI                            w  Snapshots    g  Web   ✓ 1 online",
       "   1  Agents    2  Activity",
       "",
       " Usage · last 1h · — tok                    Range 1h ▾    5m per bar (auto) ▾",
@@ -101,11 +101,11 @@
     "width": 160,
     "height": 24,
     "lines": [
-      " ▚ TMT   OPS / UI                                                                                                            w  Snapshots    g  Web   ● 1 online",
+      " ▚ TMT   OPS / UI                                                                                                            w  Snapshots    g  Web   ✓ 1 online",
       "   1  Agents    2  Activity",
       "───────────────────────────────────────────────────────────────────────────┬────────────────────────────────────────────────────────────────────────────────────",
       " Usage · last 1h · — tok               Range 1h ▾    5m per bar (auto) ▾   │   T  Talk    M  Measure    ^L  Checklist",
-      "                                                             TOK  % of all │ worker  PRODUCT   —  — · tmux                                 ● working  ○ 0 unread",
+      "                                                             TOK  % of all │ worker  PRODUCT   —  — · tmux                                   ● working  0 unread",
       "          No token observations yet                            —         — │ worker → Owner                                                          20743d ago",
       "                                                                           │  First response line",
       "                                                                           │  Second response line",
@@ -124,7 +124,7 @@
       "                                                                           │",
       "                                                                           │   ⏎ to message worker · @ mention an agent · # reference work or checklist",
       " 1–3 / 3 rows  ·  0 more ↓                               1 squad · 1 agent │ worker                                                   @ mention    ^L checklist",
-      " ↑↓←→ move  ⏎ talk  l label  n new  e rename  m move  x close  / search  ? help  q quit"
+      " ↑↓←→ move  ⏎ talk  l label  n new  e rename  m move  x remove  / search  ? help  q quit"
     ]
   },
   {
@@ -133,7 +133,7 @@
     "width": 100,
     "height": 24,
     "lines": [
-      " ▚ TMT   OPS / UI                                                w  Snapshots    g  Web   ● 1 online",
+      " ▚ TMT   OPS / UI                                                w  Snapshots    g  Web   ✓ 1 online",
       "   1  Agents    2  Activity",
       "",
       " Usage · last 1h · — tok                                        Range 1h ▾    5m per bar (auto) ▾",
@@ -146,7 +146,7 @@
       "   └ worker             J open  ● working                  —                                       —",
       " 3–3 / 3 rows  ·  0 more ↓                                                        1 squad · 1 agent",
       "   T  Talk    M  Measure    ^L  Checklist                                                   ────────",
-      " worker  PRODUCT   —  — · tmux                                                 ● working  ○ 0 unread",
+      " worker  PRODUCT   —  — · tmux                                                   ● working  0 unread",
       " worker → Owner                                                                          20743d ago",
       "  First response line",
       "  Second response line",
@@ -156,7 +156,7 @@
       "",
       "   ⏎ to message worker · @ mention an agent · # reference work or a checklist item",
       " worker                                                                   @ mention    ^L checklist",
-      " ↑↓←→ move  ⏎ talk  l label  n new  e rename  m move  x close  / search  ? help  q quit"
+      " ↑↓←→ move  ⏎ talk  l label  n new  e rename  m move  x remove  / search  ? help  q quit"
     ]
   },
   {
@@ -165,7 +165,7 @@
     "width": 80,
     "height": 24,
     "lines": [
-      " ▚ TMT   OPS / UI                            w  Snapshots    g  Web   ● 1 online",
+      " ▚ TMT   OPS / UI                            w  Snapshots    g  Web   ✓ 1 online",
       "   1  Agents    2  Activity",
       "",
       " Usage · last 1h · — tok                    Range 1h ▾    5m per bar (auto) ▾",
@@ -178,7 +178,7 @@
       "   └ worker              J open  ● working                                     —",
       " 3–3 / 3 rows  ·  0 more ↓                                    1 squad · 1 agent",
       "   T  Talk    M  Measure    ^L  Checklist                               ────────",
-      " worker  PRODUCT   —  — · tmux                             ● working  ○ 0 unread",
+      " worker  PRODUCT   —  — · tmux                               ● working  0 unread",
       " worker → Owner                                                      20743d ago",
       "  First response line",
       "  Second response line",
@@ -188,7 +188,7 @@
       "",
       "   ⏎ to message worker · @ mention an agent · # reference work or checklist",
       " worker                                               @ mention    ^L checklist",
-      " ↑↓←→ move  ⏎ talk  n new  e rename  m move  x close  / search  ? help  q quit"
+      " ↑↓←→ move  ⏎ talk  n new  e rename  m move  x remove  / search  ? help  q quit"
     ]
   },
   {
@@ -197,7 +197,7 @@
     "width": 160,
     "height": 24,
     "lines": [
-      " ▚ TMT   OPS / UI                                                                                                            w  Snapshots    g  Web   ● 1 online",
+      " ▚ TMT   OPS / UI                                                                                                            w  Snapshots    g  Web   ✓ 1 online",
       "   1  Agents    2  Activity",
       "───────────────────────────────────────────────────────────────────────────┬────────────────────────────────────────────────────────────────────────────────────",
       " Usage · last 1h · — tok               Range 1h ▾    5m per bar (auto) ▾   ├─  T  Talk   M  Measure  ── product ──────────────────────────────────── 1 member ──",
@@ -229,7 +229,7 @@
     "width": 100,
     "height": 24,
     "lines": [
-      " ▚ TMT   OPS / UI                                                w  Snapshots    g  Web   ● 1 online",
+      " ▚ TMT   OPS / UI                                                w  Snapshots    g  Web   ✓ 1 online",
       "   1  Agents    2  Activity",
       "───────────────────────────────────────────────┬────────────────────────────────────────────────────",
       " Usage · last 1h · — tok                       ├─  T  Talk   M  Measure  ── product ──── 1 member ──",
@@ -261,7 +261,7 @@
     "width": 80,
     "height": 24,
     "lines": [
-      " ▚ TMT   OPS / UI                            w  Snapshots    g  Web   ● 1 online",
+      " ▚ TMT   OPS / UI                            w  Snapshots    g  Web   ✓ 1 online",
       "   1  Agents    2  Activity",
       "",
       " Usage · last 1h · — tok                    Range 1h ▾    5m per bar (auto) ▾",
@@ -293,11 +293,11 @@
     "width": 160,
     "height": 24,
     "lines": [
-      " ▚ TMT   OPS / UI                                                                                                            w  Snapshots    g  Web   ● 1 online",
+      " ▚ TMT   OPS / UI                                                                                                            w  Snapshots    g  Web   ✓ 1 online",
       "   1  Agents    2  Activity",
       "───────────────────────────────────────────────────────────────────────────┬────────────────────────────────────────────────────────────────────────────────────",
       " Usage · last 1h · — tok               Range 1h ▾    5m per bar (auto) ▾   │   T  Talk    M  Measure    ^L  Checklist",
-      "                                                             TOK  % of all │ worker  PRODUCT   —  — · tmux                                 ● working  ○ 0 unread",
+      "                                                             TOK  % of all │ worker  PRODUCT   —  — · tmux                                   ● working  0 unread",
       "          No token observations yet                            —         — │ worker → Owner                                                          20743d ago",
       "                                                                           │  First response line",
       "                                                                           │  Second response line",
@@ -316,7 +316,7 @@
       "                                                                           │",
       "                                                                           │   ⏎ to message worker · @ mention an agent · # reference work or checklist",
       " 1–3 / 3 rows  ·  0 more ↓                               1 squad · 1 agent │ worker                                                   @ mention    ^L checklist",
-      " ↑↓←→ move  ⏎ talk  l label  n new  e rename  m move  x close  / search  ? help  q quit"
+      " ↑↓←→ move  ⏎ talk  l label  n new  e rename  m move  x remove  / search  ? help  q quit"
     ]
   },
   {
@@ -325,11 +325,11 @@
     "width": 100,
     "height": 24,
     "lines": [
-      " ▚ TMT   OPS / UI                                                w  Snapshots    g  Web   ● 1 online",
+      " ▚ TMT   OPS / UI                                                w  Snapshots    g  Web   ✓ 1 online",
       "   1  Agents    2  Activity",
       "───────────────────────────────────────────────┬────────────────────────────────────────────────────",
       " Usage · last 1h · — tok                       │   T  Talk    M  Measure    ^L  Checklist",
-      "                                 TOK  % of all │ worker  PRODUCT   —  — · tmux        ● working  ○ 0",
+      "                                 TOK  % of all │ worker  PRODUCT   —  — · tmux   ● working  0 unread",
       "          No token observat        —         — │ worker → Owner                          20743d ago",
       "                                               │  First response line",
       "                                               │  Second response line",
@@ -348,7 +348,7 @@
       "                                               │",
       "                                               │   ⏎ to message worker · @ mention an agent",
       " 1–3 / 3 rows  ·  0 more ↓                     │ worker                   @ mention    ^L checklist",
-      " ↑↓←→ move  ⏎ talk  l label  n new  e rename  m move  x close  / search  ? help  q quit"
+      " ↑↓←→ move  ⏎ talk  l label  n new  e rename  m move  x remove  / search  ? help  q quit"
     ]
   },
   {
@@ -357,7 +357,7 @@
     "width": 80,
     "height": 24,
     "lines": [
-      " ▚ TMT   OPS / UI                            w  Snapshots    g  Web   ● 1 online",
+      " ▚ TMT   OPS / UI                            w  Snapshots    g  Web   ✓ 1 online",
       "   1  Agents    2  Activity",
       "",
       " Usage · last 1h · — tok                    Range 1h ▾    5m per bar (auto) ▾",
@@ -370,7 +370,7 @@
       "   └ worker              J open  ● working                                     —",
       " 3–3 / 3 rows  ·  0 more ↓                                    1 squad · 1 agent",
       "   T  Talk    M  Measure    ^L  Checklist                               ────────",
-      " worker  PRODUCT   —  — · tmux                             ● working  ○ 0 unread",
+      " worker  PRODUCT   —  — · tmux                               ● working  0 unread",
       " worker → Owner                                                      20743d ago",
       "  First response line",
       "  Second response line",
@@ -380,7 +380,7 @@
       "",
       "   ⏎ to message worker · @ mention an agent · # reference work or checklist",
       " worker                                               @ mention    ^L checklist",
-      " ↑↓←→ move  ⏎ talk  n new  e rename  m move  x close  / search  ? help  q quit"
+      " ↑↓←→ move  ⏎ talk  n new  e rename  m move  x remove  / search  ? help  q quit"
     ]
   },
   {
@@ -389,7 +389,7 @@
     "width": 160,
     "height": 24,
     "lines": [
-      " ▚ TMT   OPS / UI                                                                                                            w  Snapshots    g  Web   ● 1 online",
+      " ▚ TMT   OPS / UI                                                                                                            w  Snapshots    g  Web   ✓ 1 online",
       "   1  Agents    2  Activity",
       "",
       " Usage · last 1h · — tok                                                                                                    Range 1h ▾    5m per bar (auto) ▾",
@@ -421,7 +421,7 @@
     "width": 100,
     "height": 24,
     "lines": [
-      " ▚ TMT   OPS / UI                                                w  Snapshots    g  Web   ● 1 online",
+      " ▚ TMT   OPS / UI                                                w  Snapshots    g  Web   ✓ 1 online",
       "   1  Agents    2  Activity",
       "",
       " Usage · last 1h · — tok                                        Range 1h ▾    5m per bar (auto) ▾",
@@ -453,7 +453,7 @@
     "width": 80,
     "height": 24,
     "lines": [
-      " ▚ TMT   OPS / UI                            w  Snapshots    g  Web   ● 1 online",
+      " ▚ TMT   OPS / UI                            w  Snapshots    g  Web   ✓ 1 online",
       "   1  Agents    2  Activity",
       "",
       " Usage · last 1h · — tok                    Range 1h ▾    5m per bar (auto) ▾",
@@ -485,7 +485,7 @@
     "width": 160,
     "height": 24,
     "lines": [
-      " ▚ TMT   OPS / UI                                                                                                            w  Snapshots    g  Web   ● 1 online",
+      " ▚ TMT   OPS / UI                                                                                                            w  Snapshots    g  Web   ✓ 1 online",
       "   1  Agents    2  Activity",
       "",
       " Usage · last 1h · — tok                                                                                                    Range 1h ▾    5m per bar (auto) ▾",
@@ -498,7 +498,7 @@
       "   └ worker              J open  ● working                  —                                       —",
       " 3–3 / 3 rows  ·  0 more ↓                                                                                                                    1 squad · 1 agent",
       "   T  Talk    M  Measure    ^L  Checklist                                                                                                               ────────",
-      " worker  PRODUCT   —  — · tmux                                                                                                             ● working  ○ 0 unread",
+      " worker  PRODUCT   —  — · tmux                                                                                                               ● working  0 unread",
       " worker → Owner                                                                                                                                      20743d ago",
       "  First response line",
       "  Second response line",
@@ -508,7 +508,7 @@
       "",
       "   ⏎ to message worker · @ mention an agent · # reference work or a checklist item",
       " worker                                                                                                                               @ mention    ^L checklist",
-      " ↑↓←→ move  ⏎ talk  l label  n new  e rename  m move  x close  / search  ? help  q quit"
+      " ↑↓←→ move  ⏎ talk  l label  n new  e rename  m move  x remove  / search  ? help  q quit"
     ]
   },
   {
@@ -517,7 +517,7 @@
     "width": 100,
     "height": 24,
     "lines": [
-      " ▚ TMT   OPS / UI                                                w  Snapshots    g  Web   ● 1 online",
+      " ▚ TMT   OPS / UI                                                w  Snapshots    g  Web   ✓ 1 online",
       "   1  Agents    2  Activity",
       "",
       " Usage · last 1h · — tok                                        Range 1h ▾    5m per bar (auto) ▾",
@@ -530,7 +530,7 @@
       "   └ worker             J open  ● working                  —                                       —",
       " 3–3 / 3 rows  ·  0 more ↓                                                        1 squad · 1 agent",
       "   T  Talk    M  Measure    ^L  Checklist                                                   ────────",
-      " worker  PRODUCT   —  — · tmux                                                 ● working  ○ 0 unread",
+      " worker  PRODUCT   —  — · tmux                                                   ● working  0 unread",
       " worker → Owner                                                                          20743d ago",
       "  First response line",
       "  Second response line",
@@ -540,7 +540,7 @@
       "",
       "   ⏎ to message worker · @ mention an agent · # reference work or a checklist item",
       " worker                                                                   @ mention    ^L checklist",
-      " ↑↓←→ move  ⏎ talk  l label  n new  e rename  m move  x close  / search  ? help  q quit"
+      " ↑↓←→ move  ⏎ talk  l label  n new  e rename  m move  x remove  / search  ? help  q quit"
     ]
   },
   {
@@ -549,7 +549,7 @@
     "width": 80,
     "height": 24,
     "lines": [
-      " ▚ TMT   OPS / UI                            w  Snapshots    g  Web   ● 1 online",
+      " ▚ TMT   OPS / UI                            w  Snapshots    g  Web   ✓ 1 online",
       "   1  Agents    2  Activity",
       "",
       " Usage · last 1h · — tok                    Range 1h ▾    5m per bar (auto) ▾",
@@ -562,7 +562,7 @@
       "   └ worker              J open  ● working                                     —",
       " 3–3 / 3 rows  ·  0 more ↓                                    1 squad · 1 agent",
       "   T  Talk    M  Measure    ^L  Checklist                               ────────",
-      " worker  PRODUCT   —  — · tmux                             ● working  ○ 0 unread",
+      " worker  PRODUCT   —  — · tmux                               ● working  0 unread",
       " worker → Owner                                                      20743d ago",
       "  First response line",
       "  Second response line",
@@ -572,7 +572,7 @@
       "",
       "   ⏎ to message worker · @ mention an agent · # reference work or checklist",
       " worker                                               @ mention    ^L checklist",
-      " ↑↓←→ move  ⏎ talk  n new  e rename  m move  x close  / search  ? help  q quit"
+      " ↑↓←→ move  ⏎ talk  n new  e rename  m move  x remove  / search  ? help  q quit"
     ]
   }
 ]
