@@ -202,7 +202,8 @@ fn day_strip(
 
 fn state_mark(state: &str) -> (Mark, Role) {
     match state {
-        "awake" | "focus" => (Mark::Running, Role::Working),
+        // ● is for working only (#7256): an awake state reads as on.
+        "awake" | "focus" => (Mark::Done, Role::Working),
         "low" => (Mark::Idle, Role::Muted),
         _ => (Mark::Offline, Role::Dim),
     }
@@ -538,7 +539,8 @@ pub(in crate::board) fn paint(frame: &mut Frame, app: &App, area: Rect) {
             area.width.saturating_sub(2),
             1,
         );
-        let spans: Vec<Span> = row
+        // A row wider than the card ends with … where it is cut, never a bare clip (#7256).
+        let styled: Vec<Span> = row
             .spans
             .into_iter()
             .map(|(text, role, bold)| {
@@ -553,6 +555,7 @@ pub(in crate::board) fn paint(frame: &mut Frame, app: &App, area: Rect) {
                 )
             })
             .collect();
+        let spans = ellipsized(styled, usize::from(line.width));
         let used: usize = spans.iter().map(Span::width).sum();
         strip::paint_left(frame.buffer_mut(), line, Line::from(spans));
         // The cause sits at the right edge when it fits after the row's own text.
@@ -570,6 +573,38 @@ pub(in crate::board) fn paint(frame: &mut Frame, app: &App, area: Rect) {
             }
         }
     }
+}
+
+/// `spans` within `width` cells; a cut ends with … in the style of the span it cuts.
+fn ellipsized(spans: Vec<Span<'static>>, width: usize) -> Vec<Span<'static>> {
+    use unicode_width::UnicodeWidthChar;
+    if spans.iter().map(Span::width).sum::<usize>() <= width {
+        return spans;
+    }
+    let mut room = width.saturating_sub(1);
+    let mut kept = Vec::new();
+    for span in spans {
+        if span.width() <= room {
+            room -= span.width();
+            kept.push(span);
+            continue;
+        }
+        let mut cut = String::new();
+        for c in span.content.chars() {
+            let w = c.width().unwrap_or(0);
+            if w > room {
+                break;
+            }
+            room -= w;
+            cut.push(c);
+        }
+        kept.push(Span::styled(cut, span.style));
+        if width > 0 {
+            kept.push(Span::styled("…", span.style));
+        }
+        break;
+    }
+    kept
 }
 
 /// The agents the selected rule applies to, for the ▌ marks; empty unless a rule is selected.

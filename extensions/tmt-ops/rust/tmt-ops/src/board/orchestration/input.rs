@@ -703,22 +703,24 @@ impl App {
                     Some("plan.set") => "Save",
                     _ => "Apply",
                 };
-                self.confirm(
-                    title,
-                    lines,
-                    action.into(),
-                    super::super::app::Choice::OrchestrationApply(Box::new(preview)),
-                )
+                let choice = super::super::app::Choice::OrchestrationApply(Box::new(preview));
+                // A reviewed rule edit (Review rule changes) opens on Save; every other confirm
+                // opens on Cancel.
+                if action == "Save" {
+                    self.confirm_reviewed(title, lines, action.into(), choice)
+                } else {
+                    self.confirm(title, lines, action.into(), choice)
+                }
             }
             (Step::Apply(preview), Ok(_)) => {
                 let notice = match preview["mutation"]["kind"].as_str() {
-                    Some("plan.add") => "Plan added",
-                    Some("plan.set") => "Plan saved",
-                    Some("plan.rm") => "Plan deleted",
+                    Some("plan.add") => "Rule added",
+                    Some("plan.set") => "Rule saved",
+                    Some("plan.rm") => "Rule deleted",
                     Some("talks.resume") => "Held talk released",
                     _ => "Orchestration saved",
                 };
-                if notice.starts_with("Plan")
+                if notice.starts_with("Rule")
                     && self
                         .orchestration
                         .form

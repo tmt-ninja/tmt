@@ -72,7 +72,10 @@ fn member_state(app: &App, target: &OpsTarget, width: usize) -> Line<'static> {
         return neutral("—", app.look());
     };
     let Some(label) = app.activity_label(&row) else {
-        return neutral("?", app.look());
+        return neutral(
+            format!("{} unknown", super::state_cell::glyph(None, app.glyphs)),
+            app.look(),
+        );
     };
     let (primary, task, todo) =
         super::workspace::columns::activity_spans(app, &row, &label, width, false);

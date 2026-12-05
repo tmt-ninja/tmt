@@ -118,13 +118,9 @@ impl Member {
 }
 
 impl Label {
-    /// The shown state word: unknown activity has none, only the `?` that the
-    /// glyph also shows, so it never reads as a fault beside the task state.
+    /// The shown state word; unknown activity says so beside its `!` (#7256).
     pub fn word(&self) -> &'static str {
-        match self.state {
-            "unknown" => "?",
-            state => state,
-        }
+        self.state
     }
 
     /// Fits `width` cells as the state words and the muted task text. The task
@@ -138,11 +134,7 @@ impl Label {
             None => word.to_owned(),
         };
         if let Some(task) = self.task.as_ref().filter(|task| *task != self.state) {
-            let tail = if self.state == "unknown" {
-                format!(" {task}")
-            } else {
-                format!(" · {task}")
-            };
+            let tail = format!(" · {task}");
             let room = width.saturating_sub(head.width());
             if tail.width() <= room {
                 return (head, Some(tail));
@@ -355,12 +347,12 @@ mod tests {
         );
         let ended = member(Phase::Ended, None, Some(NOW - 4 * 60_000), None);
         assert_eq!(words(&ended.label(false, NOW), 80), "ended 4m ago");
-        // Unknown has no word and no age: the `?` and then the task state.
+        // Unknown says so and has no age; the task state follows (#7256).
         let unknown = member(Phase::Unknown, None, Some(NOW - 60_000), Some("testing"));
-        assert_eq!(words(&unknown.label(false, NOW), 80), "? testing");
+        assert_eq!(words(&unknown.label(false, NOW), 80), "unknown · testing");
         assert_eq!(unknown.label(false, NOW).state, "unknown");
         let bare = member(Phase::Unknown, None, None, None);
-        assert_eq!(words(&bare.label(false, NOW), 80), "?");
+        assert_eq!(words(&bare.label(false, NOW), 80), "unknown");
         // A waiting request does not replace activity; a stale read never becomes idle.
         let waiting = Member {
             waiting: true,

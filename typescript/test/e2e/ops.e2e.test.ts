@@ -1079,8 +1079,8 @@ exec ${quote(peer)} ${quote(fixture.executables.cli.executable)} ${quote(scenari
             header.slice(0, 75)
           ) &&
           /Talk[ \t]+M[ \t]+Measure[ \t]+[─━]{2} Common pool /.test(title.slice(75)) &&
-          /^[ \t]+├ Ben[ \t]+\?[ \t]/m.test(screen) &&
-          /^[ \t]+└ worker[ \t]+\?[ \t]/m.test(screen)
+          /^[ \t]+├ Ben[ \t]+! unknown[ \t]/m.test(screen) &&
+          /^[ \t]+└ worker[ \t]+! unknown[ \t]/m.test(screen)
         );
       }, shell.pane);
       fixture.tmux(['send-keys', '-t', shell.pane, 'N']);
@@ -2870,7 +2870,7 @@ child.stdout.pipe(process.stdout);
         (screen) =>
           screen.includes('OPS / UI') &&
           screen.includes('1 squad · 2 agents') &&
-          /^[ \t]*[▸▾] product[ \t]+\? \?[ \t]/m.test(screen) &&
+          /^[ \t]*[▸▾] product[ \t]+! ![ \t]/m.test(screen) &&
           screen.includes('2 members'),
         shell.pane
       );

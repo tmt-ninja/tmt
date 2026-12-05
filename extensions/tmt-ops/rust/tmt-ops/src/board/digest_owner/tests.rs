@@ -69,7 +69,7 @@ fn a_stale_plan_keeps_the_card_and_asks_the_owner_again() {
         app.notice.as_deref(),
         Some(
             format!(
-                "Plan changed since this suggestion; ask {} again.",
+                "Rule changed since this suggestion; ask {} again.",
                 owner.name
             )
             .as_str()

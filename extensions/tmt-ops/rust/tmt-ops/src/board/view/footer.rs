@@ -467,7 +467,7 @@ fn agents_legend(app: &App) -> Option<Hints> {
             (Ui::NewMember, "n", "new"),
             (Ui::Rename, "e", "rename"),
             (Ui::OrderMember, "m", "move"),
-            (Ui::RemoveMember, "x", "close"),
+            (Ui::RemoveMember, "x", "remove"),
             (Ui::MemberSession, "R", "resume"),
         ]
     } else {
@@ -512,6 +512,12 @@ fn agents_legend(app: &App) -> Option<Hints> {
             };
             keys.push((key_label(&key).into(), word));
         }
+    }
+    // A zoomed list names its way back, as Activity's z does (#7256).
+    if app.agents_zoom.is_some()
+        && let Some(key) = find(Verb::Ui(Ui::Zoom), "z")
+    {
+        keys.push((key_label(&key).into(), "close".into()));
     }
     let search_word = if app.search.is_empty() {
         "search"
@@ -577,10 +583,10 @@ fn activity_pairs(app: &App, width: usize) -> Vec<Hint> {
             ]);
         }
         Section::Deck if state.deck == DeckPage::Rules => {
-            moves.push(("↑↓".into(), "plan".into()));
+            moves.push(("↑↓".into(), "rule".into()));
             if writable {
                 actions.extend([
-                    (Ui::JobNew, "n", "new plan"),
+                    (Ui::JobNew, "n", "new rule"),
                     (Ui::FocusHour, "f", "focus agent"),
                 ]);
                 if state.selected_plan().is_some() {
@@ -922,9 +928,10 @@ pub(super) fn render(frame: &mut Frame, app: &App, footer: Rect, look: crate::lo
             }
             hints.extend(
                 [
-                    ("a", "add"),
+                    // The overlay's own keys (#7256), as its surface lists them.
+                    ("n", "add"),
                     ("e", "edit"),
-                    ("d", "delete"),
+                    ("x", "delete"),
                     ("Shift+↑↓", "move"),
                 ]
                 .into_iter()
@@ -935,7 +942,7 @@ pub(super) fn render(frame: &mut Frame, app: &App, footer: Rect, look: crate::lo
                 .as_ref()
                 .is_some_and(|controller| controller.selected_can_reference(app))
             {
-                hints.push(("r".into(), "reference".into()));
+                hints.push(("#".into(), "reference".into()));
             }
             hints
         };
@@ -1193,7 +1200,7 @@ mod tests {
         });
         assert_eq!(
             agents_hints(&member, 1000).unwrap(),
-            "↑↓←→ move  ⏎ talk  l label  n new  e rename  m move  x close  / search  ? help  q quit"
+            "↑↓←→ move  ⏎ talk  l label  n new  e rename  m move  x remove  / search  ? help  q quit"
         );
         let squad = agents_hints(&selected(OpsTarget::Squad(ROOM.into())), 1000).unwrap();
         assert!(

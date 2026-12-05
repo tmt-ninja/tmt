@@ -498,7 +498,7 @@ const SPECS: &[OpsUiSpec] = &[
         OrchestrationDay,
         "orchestration-day",
         "day",
-        "show one day of plans and policies on the Orchestration tab",
+        "show one day of rules and policies on the Orchestration tab",
         14
     ),
     spec!(
@@ -519,7 +519,7 @@ const SPECS: &[OpsUiSpec] = &[
         OrchestrationPlans,
         "orchestration-plans",
         "plans",
-        "switch the Orchestration tab between members and plans",
+        "switch the Orchestration tab between members and rules",
         10
     ),
     spec!(
@@ -631,7 +631,7 @@ const SPECS: &[OpsUiSpec] = &[
         OrchestrationEdit,
         "orchestration-edit",
         "edit",
-        "edit the selected job, or show the command that edits the selected plan",
+        "edit the selected job, or show the command that edits the selected rule",
         8
     ),
     spec!(
@@ -645,14 +645,14 @@ const SPECS: &[OpsUiSpec] = &[
         PlanToggle,
         "plan-toggle",
         "on/off",
-        "turn the selected plan on or off, after a confirm",
+        "turn the selected rule on or off, after a confirm",
         7
     ),
     spec!(
         PlanOnly,
         "plan-only",
         "its members",
-        "show only the members the selected plan applies to; again shows all",
+        "show only the members the selected rule applies to; again shows all",
         6
     ),
     spec!(

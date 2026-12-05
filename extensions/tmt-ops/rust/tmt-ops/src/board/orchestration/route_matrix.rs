@@ -161,12 +161,13 @@ pub(in crate::board) fn selected(app: &App) -> Option<(&Member, &Member)> {
 fn receiving(member: &Member, digest_off: bool) -> (String, &'static str, Role) {
     let field = &member.effective.receiving;
     if digest_off {
-        return ("direct".into(), "●", Role::Working);
+        return ("direct".into(), "✓", Role::Working);
     }
     match field.value.as_ref().filter(|_| field.available) {
         Some(value) => {
             let (mark, role) = match value {
-                Receiving::Direct => ("●", Role::Working),
+                // ● is for working only (#7256): direct receiving reads as on.
+                Receiving::Direct => ("✓", Role::Working),
                 Receiving::Auto => ("◌", Role::Muted),
                 Receiving::Batch { .. } => ("◷", Role::MatrixBatch),
                 Receiving::Urgent => ("▲", Role::MatrixUrgent),
@@ -356,7 +357,7 @@ pub(in crate::board) fn paint(frame: &mut Frame, app: &App, area: Rect, narrow: 
         single(
             frame,
             top,
-            "● Digest off · receiving is direct".into(),
+            "○ Digest off · receiving is direct".into(),
             Role::Waiting,
         );
         top += 1;
@@ -1120,7 +1121,7 @@ impl App {
             None => deciding_plan(snapshot, from, to, digest_off(self)),
         };
         let Some(plan) = plan.map(str::to_owned) else {
-            return self.say("No editable plan decides this field.");
+            return self.say("No editable rule decides this field.");
         };
         self.orchestration.plan_selection = Some(plan);
         self.activity_plan_open(false)

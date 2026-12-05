@@ -643,7 +643,7 @@ fn workspace_presence_is_observed_separately_from_member_state_and_missing_data(
             snapshot.shell_counts = snapshot.roster.shell_counts();
             let row = painted_member_row(&app, 100, 24);
             assert!(
-                row.contains("worker") && row.contains(state.unwrap_or("?")),
+                row.contains("worker") && row.contains(state.unwrap_or("! unknown")),
                 "{row}"
             );
             let counts = &app.workspace_snapshot().unwrap().shell_counts;
@@ -3364,7 +3364,7 @@ fn overview_keeps_only_online_in_the_header_and_reports_incomplete_rosters() {
         app.shell.tab = OpsTab::Agents;
 
         let complete = paint(&app, 160, 36).join("\n");
-        assert!(complete.contains("● 150 online"), "{complete}");
+        assert!(complete.contains("✓ 150 online"), "{complete}");
         assert!(
             !complete.lines().next().unwrap().contains("blocked"),
             "{complete}"
@@ -3385,7 +3385,7 @@ fn overview_keeps_only_online_in_the_header_and_reports_incomplete_rosters() {
         app.overview_rows.borrow_mut().clear(); // A real roster receipt invalidates the same cache.
         let partial = paint(&app, 100, 36).join("\n");
         assert!(
-            partial.lines().next().unwrap().contains("● ≥150 online"),
+            partial.lines().next().unwrap().contains("✓ ≥150 online"),
             "{partial}"
         );
         assert!(!partial.contains("Nothing needs you"));
@@ -4513,7 +4513,7 @@ fn named_header_keeps_unknown_attention_before_the_long_layer_caption() {
     let app = capture_case("named-layer-long-partial", crate::look::Look::default());
     for width in [60, 100] {
         let line = paint(&app, width, 36)[0].clone();
-        assert!(line.ends_with("● ≥1 online"), "{line}");
+        assert!(line.ends_with("✓ ≥1 online"), "{line}");
         assert!(
             !line.contains("todo") && !line.contains("blocked"),
             "{line}"
@@ -5486,14 +5486,14 @@ fn counters_state_and_status_turn_stale_together() {
                 "{row} / {header}"
             );
         } else {
-            assert!(team.starts_with('?'), "{case}: {team}");
+            assert!(team.starts_with('!'), "{case}: {team}");
             assert_eq!(
                 (summary.working, summary.unknown_activity),
                 (0, 1),
                 "{case}"
             );
             assert!(
-                row.contains("? stale") && !row.contains("idle"),
+                row.contains("! stale") && !row.contains("idle"),
                 "{case}: {row}"
             );
             assert!(header.contains("stale"), "{case}: {header}");
@@ -5625,7 +5625,7 @@ fn team_glyphs_follow_core_activity_even_when_the_task_is_blocked() {
     let look = crate::look::Look::default();
     for (read, glyph, state) in [
         (Some(now), "●", "working"),
-        (now.checked_sub(Duration::from_secs(16)), "?", "stale"),
+        (now.checked_sub(Duration::from_secs(16)), "!", "stale"),
     ] {
         let mut app = disagreeing_board(false, look);
         app.view.as_mut().unwrap().refresh = Some(Duration::from_secs(5));
@@ -5835,7 +5835,7 @@ fn unread_replies_replace_agents_activity_words_and_keep_authored_state_in_detai
         with_unread_replies(&mut app);
         for width in [160, 82, 60] {
             let tree = painted_member_row(&app, width, 36);
-            assert!(tree.contains("● 2 unread"), "{depth:?} {width}: {tree}");
+            assert!(tree.contains("◆ 2 unread"), "{depth:?} {width}: {tree}");
             assert!(!tree.contains("· blocked"), "{depth:?} {width}: {tree}");
             assert!(!tree.contains("working"), "{depth:?} {width}: {tree}");
         }
@@ -5851,7 +5851,7 @@ fn unread_replies_replace_agents_activity_words_and_keep_authored_state_in_detai
             .find_map(|(y, row)| {
                 let symbols: Vec<_> = row.iter().map(|cell| cell.symbol()).collect();
                 (0..row.len())
-                    .find(|x| symbols[*x..].concat().starts_with("● 2 unread"))
+                    .find(|x| symbols[*x..].concat().starts_with("◆ 2 unread"))
                     .map(|x| y * 160 + x)
             })
             .unwrap();
@@ -5869,7 +5869,7 @@ fn unread_replies_replace_agents_activity_words_and_keep_authored_state_in_detai
         }
         select_squad_lead_detail(&mut app);
         let detail = paint(&app, 160, 36).join("\n");
-        assert!(detail.contains("● 2 unread · blocked"), "{detail}");
+        assert!(detail.contains("◆ 2 unread · blocked"), "{detail}");
     }
 }
 
@@ -5913,9 +5913,9 @@ fn unread_replies_keep_repeated_authored_state_in_detail_only() {
         assert!(!tree.contains(&format!("· {word}")), "{word} tree: {tree}");
 
         with_unread_replies(&mut app);
-        let unread = format!("● 2 unread · {word}");
+        let unread = format!("◆ 2 unread · {word}");
         let tree = painted_member_row(&app, 160, 36);
-        assert!(tree.contains("● 2 unread"), "{word} tree: {tree}");
+        assert!(tree.contains("◆ 2 unread"), "{word} tree: {tree}");
         assert!(!tree.contains(&unread), "{word} tree: {tree}");
         select_squad_lead_detail(&mut app);
         let roster = paint(&app, 160, 44).join("\n");
@@ -5924,7 +5924,7 @@ fn unread_replies_keep_repeated_authored_state_in_detail_only() {
         app.workspace_reconcile();
         for width in [110, 80] {
             let tree = painted_member_row(&app, width, 36);
-            assert!(tree.contains("● 2 unread"), "{word} {width}: {tree}");
+            assert!(tree.contains("◆ 2 unread"), "{word} {width}: {tree}");
             assert!(!tree.contains(&unread), "{word} {width}: {tree}");
         }
     }
@@ -5967,9 +5967,9 @@ fn agents_group_glyphs_use_core_activity_and_room_attention_instead_of_task_stat
     for (phase, waiting, stale, glyph) in [
         (Phase::Working, false, false, '●'),
         (Phase::Idle, false, false, '◌'),
-        (Phase::Unknown, false, false, '?'),
+        (Phase::Unknown, false, false, '!'),
         (Phase::Working, true, false, '●'),
-        (Phase::Working, false, true, '?'),
+        (Phase::Working, false, true, '!'),
     ] {
         let mut app = disagreeing_board(waiting, crate::look::Look::default());
         let snapshot = &mut app.view.as_mut().unwrap().home.as_mut().unwrap().workspace;

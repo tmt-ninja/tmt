@@ -4,11 +4,11 @@
     "width": 160,
     "height": 24,
     "lines": [
-      " ▚ TMT   OPS / UI                                                                                                            w  Snapshots    g  Web   ● 1 online",
+      " ▚ TMT   OPS / UI                                                                                                            w  Snapshots    g  Web   ✓ 1 online",
       "   1  Agents    2  Activity",
       "───────────────────────────────────────────────────────────────────────────┬────────────────────────────────────────────────────────────────────────────────────",
       " Usage · last 1h · — tok               Range 1h ▾    5m per bar (auto) ▾   │   T  Talk    M  Measure    ^L  Checklist",
-      "                                                             TOK  % of all │ alpha  PRODUCT   —  — · tmux                                  ● working  ○ 0 unread",
+      "                                                             TOK  % of all │ alpha  PRODUCT   —  — · tmux                                    ● working  0 unread",
       "          No token observations yet                            —         — │",
       "                                                                           │",
       "                                                                           │",
@@ -27,7 +27,7 @@
       "                                                                           │",
       "                                                                           │   ⏎ to message alpha · @ mention an agent · # reference work or a checklist item",
       " 1–3 / 3 rows  ·  0 more ↓                               1 squad · 1 agent │ alpha                                                    @ mention    ^L checklist",
-      " ↑↓←→ move  ⏎ talk  l label  n new  e rename  m move  x close  / search  ? help  q quit"
+      " ↑↓←→ move  ⏎ talk  l label  n new  e rename  m move  x remove  / search  ? help  q quit"
     ],
     "hits": "[Hit { y: 11, x: 0, width: 75, row: 0 }, Hit { y: 12, x: 0, width: 75, row: 1 }, Hit { y: 13, x: 0, width: 75, row: 2 }]"
   },
@@ -36,7 +36,7 @@
     "width": 100,
     "height": 24,
     "lines": [
-      " ▚ TMT   OPS / UI                                                w  Snapshots    g  Web   ● 1 online",
+      " ▚ TMT   OPS / UI                                                w  Snapshots    g  Web   ✓ 1 online",
       "   1  Agents    2  Activity",
       "",
       " Usage · last 1h · — tok                                        Range 1h ▾    5m per bar (auto) ▾",
@@ -49,7 +49,7 @@
       "   └ alpha              J open  ● working                  —                                       —",
       " 3–3 / 3 rows  ·  0 more ↓                                                        1 squad · 1 agent",
       "   T  Talk    M  Measure    ^L  Checklist                                                   ────────",
-      " alpha  PRODUCT   —  — · tmux                                                  ● working  ○ 0 unread",
+      " alpha  PRODUCT   —  — · tmux                                                    ● working  0 unread",
       "",
       "",
       "",
@@ -59,7 +59,7 @@
       "",
       "   ⏎ to message alpha · @ mention an agent · # reference work or a checklist item",
       " alpha                                                                    @ mention    ^L checklist",
-      " ↑↓←→ move  ⏎ talk  l label  n new  e rename  m move  x close  / search  ? help  q quit"
+      " ↑↓←→ move  ⏎ talk  l label  n new  e rename  m move  x remove  / search  ? help  q quit"
     ],
     "hits": "[Hit { y: 10, x: 0, width: 100, row: 2 }]"
   },
@@ -68,7 +68,7 @@
     "width": 80,
     "height": 24,
     "lines": [
-      " ▚ TMT   OPS / UI                            w  Snapshots    g  Web   ● 1 online",
+      " ▚ TMT   OPS / UI                            w  Snapshots    g  Web   ✓ 1 online",
       "   1  Agents    2  Activity",
       "",
       " Usage · last 1h · — tok                    Range 1h ▾    5m per bar (auto) ▾",
@@ -81,7 +81,7 @@
       "   └ alpha               J open  ● working                                     —",
       " 3–3 / 3 rows  ·  0 more ↓                                    1 squad · 1 agent",
       "   T  Talk    M  Measure    ^L  Checklist                               ────────",
-      " alpha  PRODUCT   —  — · tmux                              ● working  ○ 0 unread",
+      " alpha  PRODUCT   —  — · tmux                                ● working  0 unread",
       "",
       "",
       "",
@@ -91,7 +91,7 @@
       "",
       "   ⏎ to message alpha · @ mention an agent · # reference work or checklist",
       " alpha                                                @ mention    ^L checklist",
-      " ↑↓←→ move  ⏎ talk  n new  e rename  m move  x close  / search  ? help  q quit"
+      " ↑↓←→ move  ⏎ talk  n new  e rename  m move  x remove  / search  ? help  q quit"
     ],
     "hits": "[Hit { y: 10, x: 0, width: 80, row: 2 }]"
   },
@@ -100,11 +100,11 @@
     "width": 160,
     "height": 24,
     "lines": [
-      " ▚ TMT   OPS / UI                                                                                                            w  Snapshots    g  Web   ● 1 online",
+      " ▚ TMT   OPS / UI                                                                                                            w  Snapshots    g  Web   ✓ 1 online",
       "   1  Agents    2  Activity",
       "───────────────────────────────────────────────────────────────────────────┬────────────────────────────────────────────────────────────────────────────────────",
       " Usage · last 1h · — tok               Range 1h ▾    5m per bar (auto) ▾   │   T  Talk    M  Measure    ^L  Checklist",
-      "                                                             TOK  % of all │ alpha  PRODUCT   —  — · tmux                                  ● working  ○ 0 unread",
+      "                                                             TOK  % of all │ alpha  PRODUCT   —  — · tmux                                    ● working  0 unread",
       "          No token observations yet                            —         — │",
       "                                                                           │",
       "                                                                           │",
@@ -118,7 +118,7 @@
       "                                                                           │",
       "                                                                           │",
       "        ┌ cron · product · owner someone ──────────────────────────────────────────────────────────────────────────────────────────────────────────────┐",
-      "        │ ●›c0   product      someone          job for u1                                                       every 30m              Mon 10-05 00:30 │",
+      "        │ ✓›c0   product      someone          job for u1                                                       every 30m              Mon 10-05 00:30 │",
       "        │                                                                                                                                              │",
       "        │ 1 jobs · no clock · tmt ops sq cron run                                                                                                      │",
       "        │ ↑↓ choose  ⏎ open squad  n new  e expand  E edit  p pause  x send  o reassign  d delete  Esc close                                           │",
@@ -132,7 +132,7 @@
     "width": 100,
     "height": 24,
     "lines": [
-      " ▚ TMT   OPS / UI                                                w  Snapshots    g  Web   ● 1 online",
+      " ▚ TMT   OPS / UI                                                w  Snapshots    g  Web   ✓ 1 online",
       "   1  Agents    2  Activity",
       "",
       " Usage · last 1h · — tok                                        Range 1h ▾    5m per bar (auto) ▾",
@@ -145,12 +145,12 @@
       "   └ alpha                      ● working                  —                                       —",
       " 3–3 / 3 rows  ·  0 more ↓                                                        1 squad · 1 agent",
       "   T  Talk    M  Measure    ^L  Checklist                                                   ────────",
-      " alpha  PRODUCT   —  — · tmux                                                  ● working  ○ 0 unread",
+      " alpha  PRODUCT   —  — · tmux                                                    ● working  0 unread",
       "",
       "",
       "",
       "     ┌ cron · product · owner someone ────────────────────────────────────────────────────────┐",
-      "     │ ●›c0   product      someone          every 30m              Mon 10-05 00:30            │",
+      "     │ ✓›c0   product      someone          every 30m              Mon 10-05 00:30            │",
       "     │                                                                                        │",
       "     │ 1 jobs · no clock · tmt ops sq cron run                                                │",
       "     │ ↑↓ choose  ⏎ open squad  n new  e expand  E edit  p pause  x send  Esc close           │",
@@ -164,7 +164,7 @@
     "width": 80,
     "height": 24,
     "lines": [
-      " ▚ TMT   OPS / UI                            w  Snapshots    g  Web   ● 1 online",
+      " ▚ TMT   OPS / UI                            w  Snapshots    g  Web   ✓ 1 online",
       "   1  Agents    2  Activity",
       "",
       " Usage · last 1h · — tok                    Range 1h ▾    5m per bar (auto) ▾",
@@ -177,12 +177,12 @@
       "   └ alpha                       ● working                                     —",
       " 3–3 / 3 rows  ·  0 more ↓                                    1 squad · 1 agent",
       "   T  Talk    M  Measure    ^L  Checklist                               ────────",
-      " alpha  PRODUCT   —  — · tmux                              ● working  ○ 0 unread",
+      " alpha  PRODUCT   —  — · tmux                                ● working  0 unread",
       "",
       "",
       "",
       "┌ cron · product · owner someone ──────────────────────────────────────────────┐",
-      "│ ●›c0   product      someone          every 30m              Mon 10-05 00:30  │",
+      "│ ✓›c0   product      someone          every 30m              Mon 10-05 00:30  │",
       "│                                                                              │",
       "│ 1 jobs · no clock · tmt ops sq cron run                                      │",
       "│ ↑↓ choose  ⏎ open squad  n new  e expand  E edit  p pause  x send  Esc close │",

@@ -785,7 +785,7 @@ pub(in crate::board) fn crud_capture_case(scene: &str, look: crate::look::Look) 
 fn member_footer_uses_effective_crud_bindings_and_never_advertises_future_actions() {
     let mut app = board();
     let text = paint(&app, 150, 43).join("\n");
-    for hint in ["n new", "m move", "e rename", "x close"] {
+    for hint in ["n new", "m move", "e rename", "x remove"] {
         assert!(text.contains(hint), "{hint}: {text}");
     }
     assert!(!text.contains("e edit"), "{text}");
@@ -801,7 +801,11 @@ fn member_footer_uses_effective_crud_bindings_and_never_advertises_future_action
         json!({"id":MEMBER,"name":"worker"}),
     );
     let text = paint(&app, 150, 43).join("\n");
-    assert!(!text.contains("z remove") && !text.contains("d remove"));
+    // The member row names remove by its effective key, as its dialog does (#7256).
+    assert!(
+        text.contains("z remove") && !text.contains("d remove"),
+        "{text}"
+    );
     assert!(super::help_lists(&app, "z"));
 }
 
