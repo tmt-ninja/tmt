@@ -739,7 +739,10 @@ fn refused_jump_uses_the_frozen_uuid_and_keeps_the_explicit_delete_review() {
             pane_reason: None,
         },
     });
-    assert!(paint(&app, 100, 36).contains("z jump"));
+    let screen = paint(&app, 100, 36);
+    assert!(screen.contains("Jump to pane") && screen.contains("⏎ cancel"));
+    assert_eq!(key(&mut app, KeyCode::Left), Effect::None);
+    assert!(paint(&app, 100, 36).contains("⏎ jump to pane"));
     assert_eq!(
         app.key(KeyEvent::new(KeyCode::Char('z'), KeyModifiers::ALT)),
         Effect::None

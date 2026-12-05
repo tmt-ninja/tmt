@@ -26,7 +26,7 @@ pub(crate) struct Frozen {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(in crate::board) struct LeadPreview {
+pub(crate) struct LeadPreview {
     pub room: RoomTarget,
     pub result: Result<Preview, SquadError>,
 }

@@ -366,7 +366,7 @@ fn delete_member_reviews_the_frozen_displayed_name() {
         assert!(text.contains("Delete worker"));
         assert!(text.contains("worker stops and leaves the board."));
         assert!(text.contains("Its conversation and notes are kept."));
-        assert!(text.contains("← ⏎ delete · Esc cancel"));
+        assert!(text.contains("⏎ cancel · ←→ choose"));
         assert!(!text.contains("Copy command"));
         assert!(!text.contains("tmt rm"));
     }
