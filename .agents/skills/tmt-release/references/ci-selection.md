@@ -281,7 +281,9 @@ and always install system dependencies. Dot/JSON reporters share the results art
 per-test durations); refits record source runs/method/variance and verify full
 test-ID equality before changing the split.
 
-`colab-served` runs `e2e/served.spec.ts` against the embedded binary and a private
+`colab-served` runs `e2e/served.spec.ts` and the native suite of every spec importing
+`e2e/isolated-door.ts`. The CI scope test checks the importer inventory and the
+workflow's file and suite filters. The embedded proof uses a private
 expected-byte copy of `dist` (checkout `dist` is hidden and restored by an exit trap) when
 a schedule or manual run exercises the full app, or a PR changes an exact
 serve/door/assets/reader-entry input or an input selected by `selectColabApp`. There

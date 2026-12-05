@@ -335,9 +335,11 @@ jobs:
           cp -R ../extensions/tmt-colab/typescript/app/dist "$COLAB_SERVE_APP_DIR"
           mv ../extensions/tmt-colab/typescript/app/dist "$RUNNER_TEMP/colab-served-checkout"
           trap 'mv "$RUNNER_TEMP/colab-served-checkout" ../extensions/tmt-colab/typescript/app/dist' EXIT
+          native_specs=(e2e/served.spec.ts e2e/spa-links.spec.ts
+            --grep ' served\.spec\.ts | spa-links\.spec\.ts the door serving the TMT app ')
           PLAYWRIGHT_JSON_OUTPUT_FILE="$RUNNER_TEMP/colab-served-results/list.json" \
-            pnpm --filter @tmt/colab-app --fail-if-no-match test:browser e2e/served.spec.ts --list --reporter=json
-          pnpm --filter @tmt/colab-app --fail-if-no-match test:browser e2e/served.spec.ts --workers=1 --reporter=list,json,../../../../design/browser-ui/e2e/web-server-reporter.ts --output "$RUNNER_TEMP/colab-served-results/traces"
+            pnpm --filter @tmt/colab-app --fail-if-no-match test:browser "${native_specs[@]}" --list --reporter=json
+          pnpm --filter @tmt/colab-app --fail-if-no-match test:browser "${native_specs[@]}" --workers=1 --reporter=list,json,../../../../design/browser-ui/e2e/web-server-reporter.ts --output "$RUNNER_TEMP/colab-served-results/traces"
           node scripts/colab-native-spec-report.mjs "$RUNNER_TEMP/colab-served-results/list.json" "$PLAYWRIGHT_JSON_OUTPUT_FILE"
 
   colab-acceptance:

@@ -4423,7 +4423,52 @@ describe('required CI gate', () => {
     expect(served).toContain(
       'trap \'mv "$RUNNER_TEMP/colab-served-checkout" ../extensions/tmt-colab/typescript/app/dist\' EXIT'
     );
-    expect(served).toContain('e2e/served.spec.ts --workers=1 --reporter=list,json');
+    const appPath = 'extensions/tmt-colab/typescript/app';
+    const appRoot = fileURLToPath(new URL(`../../../${appPath}/`, import.meta.url));
+    const door = path.join(appRoot, 'e2e/isolated-door');
+    const doorSuites = { 'e2e/spa-links.spec.ts': 'the door serving the TMT app' };
+    const doorSpecs = readdirSync(path.join(appRoot, 'e2e'), { encoding: 'utf8', recursive: true })
+      .filter((file) => /\.(?:spec|test)\.[cm]?[jt]sx?$/.test(file))
+      .map((file) => `e2e/${file}`)
+      .filter((file) => {
+        const source = path.join(appRoot, file);
+        return imports(source, readFileSync(source, 'utf8')).some(
+          (edge) =>
+            edge.startsWith('.') &&
+            path.resolve(path.dirname(source), edge.replace(/\.[cm]?[jt]sx?$/, '')) === door
+        );
+      })
+      .sort();
+    expect(
+      doorSpecs,
+      'Register each isolated-door spec and its native describe in colab-served'
+    ).toEqual(Object.keys(doorSuites).sort());
+    const grep = [' served\\.spec\\.ts '];
+    for (const [file, title] of Object.entries(doorSuites)) {
+      const source = path.join(appRoot, file);
+      const spec = ts.createSourceFile(file, readFileSync(source, 'utf8'), ts.ScriptTarget.Latest);
+      expect(
+        spec.statements.some(
+          (statement) =>
+            ts.isExpressionStatement(statement) &&
+            ts.isCallExpression(statement.expression) &&
+            statement.expression.expression.getText(spec) === 'test.describe' &&
+            statement.expression.arguments.length > 0 &&
+            ts.isStringLiteralLike(statement.expression.arguments[0]) &&
+            statement.expression.arguments[0].text === title
+        ),
+        `${file} must declare the native describe selected by colab-served`
+      ).toBe(true);
+      expect(selectColabServed([`${appPath}/${file}`]), file).toBe(true);
+      const literal = `${path.basename(file)} ${title}`.replace(/[.*+?^${}()|[\]\\$]/g, '\\$&');
+      grep.push(` ${literal} `);
+    }
+    expect(served).toContain(
+      `native_specs=(e2e/served.spec.ts ${doorSpecs.join(' ')}\n` +
+        `            --grep '${grep.join('|')}')`
+    );
+    expect(served).toContain('test:browser "${native_specs[@]}" --list --reporter=json');
+    expect(served).toContain('test:browser "${native_specs[@]}" --workers=1 --reporter=list,json');
     expect(
       served
         .trim()

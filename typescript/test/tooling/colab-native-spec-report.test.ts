@@ -4,25 +4,21 @@ const { validateNativeSpecReport } = await import(
   new URL('../../scripts/colab-native-spec-report.mjs', import.meta.url).href
 );
 const report = () => ({
-  suites: [
-    {
-      suites: [
-        {
-          specs: [
-            { id: 'served-1', tests: [{ projectId: 'chromium', results: [{ status: 'passed' }] }] },
-          ],
-        },
-      ],
-    },
-  ],
+  suites: ['served-1', 'spa-links-1'].map((id) => ({
+    suites: [
+      {
+        specs: [{ id, tests: [{ projectId: 'chromium', results: [{ status: 'passed' }] }] }],
+      },
+    ],
+  })),
   errors: [] as { message: string }[],
-  stats: { expected: 1, skipped: 0, unexpected: 0, flaky: 0 },
+  stats: { expected: 2, skipped: 0, unexpected: 0, flaky: 0 },
 });
 
-it('requires every listed served case to run once and pass', () => {
+it('requires every listed case across both files to run once and pass', () => {
   expect(validateNativeSpecReport(report(), report())).toEqual({
-    expected: 1,
-    passed: 1,
+    expected: 2,
+    passed: 2,
     skipped: 0,
   });
 });
@@ -34,7 +30,7 @@ it.each(['empty', 'missing', 'skipped', 'failed', 'retried', 'error', 'unexpecte
     const result = report();
     const test = result.suites[0].suites[0].specs[0].tests[0];
     if (kind === 'empty') list.suites = [];
-    if (kind === 'missing') result.suites = [];
+    if (kind === 'missing') result.suites.pop();
     if (kind === 'skipped') {
       test.results[0].status = 'skipped';
       result.stats.skipped = 1;
