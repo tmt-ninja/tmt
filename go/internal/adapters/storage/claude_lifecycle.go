@@ -35,6 +35,10 @@ func (r bindingRows) ObserveIndependentClaudeStart(event ports.IndependentClaude
 	if err != nil || !changed {
 		return false, err
 	}
+	// Native provider_hook_command.rs::commit_session calls launched then
+	// remember for every accepted start, including this same-key ownerless
+	// case. launched selects Claude and clears another driver's channel;
+	// remember resets stale and pending stamps (binding/session.rs).
 	err = r.rememberDriverSession(expected.IdentityID, core.DriverClaude, "default", session, encoded, nextVersion)
 	return err == nil, err
 }
@@ -54,6 +58,9 @@ func independentStartDocument(state *core.ResumeDriverState, model *string, obse
 	}
 	var encoded *string
 	var nextVersion *uint16
+	// Native runtime/driver_state.rs::Document::write selects no document
+	// for empty state, MODEL_STATE_VERSION (1) for a kept model alone, or
+	// OBSERVED_STATE_VERSION (5) for the model reported by this start.
 	if len(document) > 0 {
 		value, err := encodeDriverState(document)
 		if err != nil {

@@ -476,12 +476,13 @@ func launchPreferencesFingerprint(r records, binding core.BindingID) (string, er
 		"SELECT p.* FROM identity_session_preferences p JOIN bindings b ON b.identity_id = p.identity_id WHERE b.id = ?")
 }
 
-// Native queued capture allows the current remembered state to advance
-// between host proof and preparation while fencing the rest of the selection.
+// ReadCaptureSelectionFingerprint reads the selection fence in the caller's snapshot.
 func (r bindingRows) ReadCaptureSelectionFingerprint(binding core.BindingID) (string, error) {
 	return captureSelectionFingerprint(r.records, binding)
 }
 
+// Native queued capture allows the current remembered state to advance
+// between host proof and preparation while fencing the rest of the selection.
 func captureSelectionFingerprint(r records, binding core.BindingID) (string, error) {
 	return fingerprintPreferenceRows(r, binding, `SELECT p.identity_id,p.preferred_harness,p.remembered_harness,
 		p.runtime_mode,p.provider_session_id,p.stale_at_ms,p.resume_pending_at_ms,p.channel
