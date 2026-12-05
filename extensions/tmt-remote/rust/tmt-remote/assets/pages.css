@@ -486,6 +486,7 @@ html[data-tmt-page='digest'] .digest-sections > .tmt-ui-section .tmt-ui-section-
   font: var(--tmt-ui-type-h2-weight) var(--tmt-ui-type-h2-size) /
     var(--tmt-ui-type-h2-line-height) var(--tmt-ui-font-display);
   letter-spacing: var(--tmt-ui-type-h2-tracking);
+  margin-block-end: var(--tmt-ui-space-s);
 }
 .digest-section-title {
   display: grid;
