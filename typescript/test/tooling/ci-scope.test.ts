@@ -270,11 +270,14 @@ describe('complete trusted-main verification', () => {
       needs.changes.outputs![key] = 'false';
       expect(mainFullGatePasses(context, needs), key).toBe(false);
     }
-    for (const key of ['native_scope', 'e2e_shard_1', 'e2e_shard_2']) {
+    for (const key of ['native_scope', 'e2e_shard_1', 'e2e_shard_2', 'e2e_shard_3']) {
       const needs = completeNeeds();
       needs.changes.outputs![key] = '';
       expect(mainFullGatePasses(context, needs), key).toBe(false);
     }
+    const repeated = completeNeeds();
+    repeated.changes.outputs!.e2e_shard_3 = repeated.changes.outputs!.e2e_shard_1;
+    expect(mainFullGatePasses(context, repeated)).toBe(false);
     const extra = completeNeeds();
     extra.unclassified = { result: 'success' };
     expect(mainFullGatePasses(context, extra)).toBe(false);
@@ -1516,6 +1519,7 @@ describe('component map', () => {
       unitTests: 'success',
       e2eShard1: 'success',
       e2eShard2: 'skipped',
+      e2eShard3: 'skipped',
       runtimeBuild: 'success',
       packedInstall: 'skipped',
       macosRuntimeBuild: 'skipped',
@@ -1599,7 +1603,7 @@ describe('component map', () => {
     value.components.ops.scopedChecks.e2eFiles = [];
     const noE2e = parseComponentMap(JSON.stringify(value));
     expect(scopedChecks('ops', noE2e).e2eFiles).toEqual([]);
-    const skipped = { e2eShard1: 'skipped', e2eShard2: 'skipped' };
+    const skipped = { e2eShard1: 'skipped', e2eShard2: 'skipped', e2eShard3: 'skipped' };
     expect(e2eGatePasses('ops', skipped, noE2e)).toBe(true);
     expect(e2eGatePasses('ops', { ...skipped, e2eShard1: 'success' }, noE2e)).toBe(false);
     // Ops itself still names its files, so its first shard must run.
@@ -1870,7 +1874,9 @@ describe('Colab browser-only native scope', () => {
       cwd: root,
       env: process.env,
     });
-    const files = inventory.split('\0').filter((file) => file && selectColabServed([file]));
+    const files = inventory
+      .split('\0')
+      .filter((file) => file && selectColabServed([file], () => false));
     expect(files).toContain(app + 'e2e/served.spec.ts');
     const browserOnly = new Set([
       app + 'src/reader-link.ts',
@@ -1991,6 +1997,7 @@ describe('remote Rust retains full CI coverage', () => {
       unitTests: 'success',
       e2eShard1: 'success',
       e2eShard2: 'success',
+      e2eShard3: 'success',
       runtimeBuild: 'success',
       packedInstall: 'success',
       macosRuntimeBuild: 'success',
@@ -2255,7 +2262,9 @@ describe('CI diff and command integration', () => {
         scoped_native_tests: '',
       });
       // Every retained scenario file is in exactly one of the two shards.
-      const shardFiles = [...full.e2e_shard_1.split(' '), ...full.e2e_shard_2.split(' ')];
+      const shardFiles = [full.e2e_shard_1, full.e2e_shard_2, full.e2e_shard_3].flatMap((files) =>
+        files.split(' ')
+      );
       expect(shardFiles.sort()).toEqual(listE2eFiles());
       expect(stderr.text()).toContain('### CI selection');
       expect(stderr.text()).toContain('native scope full.');
@@ -2292,6 +2301,7 @@ describe('CI diff and command integration', () => {
         scoped_unit_tests: 'false',
         e2e_shard_1: 'ops.e2e.test.ts ops-reminder.e2e.test.ts claude-channel.e2e.test.ts',
         e2e_shard_2: '',
+        e2e_shard_3: '',
       });
       expect(scopedLog.text()).toContain('native scope ops.');
       // A real remote-only git diff must drive the full output consumed by the workflow.
@@ -2407,6 +2417,7 @@ describe('CI diff and command integration', () => {
         expect(fallback, fallback ?? 'Expected a real lockfile comparison').toBeUndefined();
         expect(outputs(stdout.text())).toMatchObject({
           colab_app: expected,
+          colab_served: expected,
           colab_chrome: 'true',
           colab_harness: 'true',
         });
@@ -2631,6 +2642,9 @@ describe('CI diff and command integration', () => {
     'extensions/tmt-colab/typescript/app/src/reader-main.tsx',
     'extensions/tmt-colab/typescript/app/src/reader.ts',
     'extensions/tmt-colab/typescript/app/e2e/served.spec.ts',
+    'extensions/tmt-colab/typescript/app/src/index.tsx',
+    'extensions/tmt-colab/typescript/app/acceptance/page-save.spec.ts',
+    'design/browser-ui/src/browser-shell.tsx',
   ])('selects the native served job for %s', (file) => {
     expect(selectColabServed([file])).toBe(true);
     expect(selectColabServed(['.agents/skills/tmt-dev/references/development.md', file])).toBe(
@@ -2643,8 +2657,9 @@ describe('CI diff and command integration', () => {
     'extensions/tmt-colab/rust/tmt-colab/src/serve_release.rs',
     'extensions/tmt-colab/rust/tmt-colab/src/socket_tests.rs',
     'extensions/tmt-colab/rust/tmt-colab/src/readers/tests.rs',
-    'extensions/tmt-colab/typescript/app/src/index.tsx',
-    'extensions/tmt-colab/typescript/app/acceptance/page-save.spec.ts',
+    'design/browser-ui/docs/tui/browser.spec.ts',
+    'design/browser-ui/docs/tui/playwright.config.ts',
+    'design/browser-ui/docs/tui/README.md',
     '.github/workflows/ci.yml',
     '.agents/skills/tmt-dev/references/development.md',
   ])('does not select the native served job for %s', (file) => {
@@ -2776,6 +2791,7 @@ describe('CI diff and command integration', () => {
         native_scope: 'none',
         e2e_shard_1: '',
         e2e_shard_2: '',
+        e2e_shard_3: '',
       });
       expect(docsRun.evidence).toContain(`${base.slice(0, 12)}..${docs.slice(0, 12)}`);
       expect(docsRun.evidence).toContain('.agents/first.md');
@@ -2787,6 +2803,7 @@ describe('CI diff and command integration', () => {
         native: 'true',
         native_scope: 'ops',
         e2e_shard_2: '',
+        e2e_shard_3: '',
       });
       expect(opsRun.outputs.e2e_shard_1).toBe(
         'ops.e2e.test.ts ops-reminder.e2e.test.ts claude-channel.e2e.test.ts'
@@ -2983,12 +3000,13 @@ describe('required CI gate', () => {
     expect(ciGatePasses(native[0], [...native[1]])).toBe(true);
   });
 
-  /** The results of the eight native jobs, all `success` unless overridden. */
+  /** The results of the nine native jobs, all `success` unless overridden. */
   const native = (overrides: Record<string, string> = {}) => ({
     nativeRust: 'success',
     unitTests: 'success',
     e2eShard1: 'success',
     e2eShard2: 'success',
+    e2eShard3: 'success',
     runtimeBuild: 'success',
     packedInstall: 'success',
     macosRuntimeBuild: 'success',
@@ -3000,6 +3018,7 @@ describe('required CI gate', () => {
     unitTests: 'skipped',
     e2eShard1: 'skipped',
     e2eShard2: 'skipped',
+    e2eShard3: 'skipped',
     runtimeBuild: 'skipped',
     packedInstall: 'skipped',
     macosRuntimeBuild: 'skipped',
@@ -3008,6 +3027,7 @@ describe('required CI gate', () => {
   const opsRun = native({
     unitTests: 'skipped',
     e2eShard2: 'skipped',
+    e2eShard3: 'skipped',
     runtimeBuild: 'skipped',
     packedInstall: 'skipped',
     macosRuntimeBuild: 'skipped',
@@ -3143,36 +3163,20 @@ describe('required CI gate', () => {
 
   describe('Docker E2E gate', () => {
     it.each([
-      ['full', 'success', 'success'],
-      ['ops', 'success', 'skipped'],
-      ['none', 'skipped', 'skipped'],
-    ])(
-      'passes for %s only with the results the selector implies (%s, %s)',
-      (scope, first, second) => {
-        expect(e2eGatePasses(scope, { e2eShard1: first, e2eShard2: second })).toBe(true);
+      ['full', 'success', 'success', 'success'],
+      ['ops', 'success', 'skipped', 'skipped'],
+      ['none', 'skipped', 'skipped', 'skipped'],
+    ])('requires all three exact results for %s', (scope, e2eShard1, e2eShard2, e2eShard3) => {
+      const results = { e2eShard1, e2eShard2, e2eShard3 };
+      expect(e2eGatePasses(scope, results)).toBe(true);
+      expect(e2eGatePasses('', results)).toBe(false);
+      expect(e2eGatePasses('unknown', results)).toBe(false);
+      for (const [key, expected] of Object.entries(results)) {
+        for (const value of ['success', 'skipped', 'cancelled', 'failure', '', undefined]) {
+          if (value === expected) continue;
+          expect(e2eGatePasses(scope, { ...results, [key]: value }), key).toBe(false);
+        }
       }
-    );
-
-    it.each([
-      ['full', 'skipped', 'success', 'a selected shard that was skipped'],
-      ['full', 'success', 'skipped', 'a selected shard that was skipped'],
-      ['full', 'skipped', 'skipped', 'both shards skipped although native work was selected'],
-      ['full', 'cancelled', 'success', 'a cancelled shard'],
-      ['full', 'success', 'cancelled', 'a cancelled shard'],
-      ['full', 'failure', 'success', 'a failed shard'],
-      ['full', 'success', '', 'a missing shard result'],
-      ['full', '', '', 'both results missing'],
-      ['ops', 'skipped', 'skipped', 'the Ops shard skipped'],
-      ['ops', 'cancelled', 'skipped', 'the Ops shard cancelled'],
-      ['ops', 'success', 'success', 'a second shard that must be skipped'],
-      ['ops', 'success', 'failure', 'a second shard that ran and failed'],
-      ['none', 'success', 'skipped', 'a shard that ran although nothing was selected'],
-      ['none', 'skipped', 'success', 'a shard that ran although nothing was selected'],
-      ['none', 'failure', 'failure', 'failed shards although nothing was selected'],
-      ['', 'skipped', 'skipped', 'an unavailable selector scope'],
-      ['unknown', 'success', 'success', 'an unknown scope'],
-    ])('rejects %s with (%s, %s): %s', (scope, first, second) => {
-      expect(e2eGatePasses(scope, { e2eShard1: first, e2eShard2: second })).toBe(false);
     });
 
     it('rejects results that are not there at all', () => {
@@ -3221,26 +3225,28 @@ describe('required CI gate', () => {
       expect(PROCESS_JOBS).toHaveLength(3);
     });
 
-    it('fails the command with the same rules, and needs exactly two shard results', () => {
+    it('fails the command with the same rules, and needs exactly three shard results', () => {
       const io = () => ({
         cwd: fileURLToPath(new URL('../../../', import.meta.url)),
         stdout: { write: () => {} },
         stderr: { write: () => {} },
       });
-      runCiScope(['gate-e2e', 'full', 'success', 'success'], io());
-      runCiScope(['gate-e2e', 'ops', 'success', 'skipped'], io());
-      runCiScope(['gate-e2e', 'none', 'skipped', 'skipped'], io());
+      runCiScope(['gate-e2e', 'full', 'success', 'success', 'success'], io());
+      runCiScope(['gate-e2e', 'ops', 'success', 'skipped', 'skipped'], io());
+      runCiScope(['gate-e2e', 'none', 'skipped', 'skipped', 'skipped'], io());
       for (const args of [
-        ['gate-e2e', 'full', 'success', 'skipped'],
-        ['gate-e2e', 'full', 'success'],
-        ['gate-e2e', 'full', 'success', 'success', 'success'],
-        ['gate-e2e', 'none', 'success', 'skipped'],
-        ['gate-e2e', 'full', 'success', 'cancelled'],
-        ['gate-e2e', '', 'skipped', 'skipped'],
+        ['gate-e2e', 'full', 'success', 'skipped', 'success'],
+        ['gate-e2e', 'full', 'success', 'success'],
+        ['gate-e2e', 'full', 'success', 'success', 'success', 'success'],
+        ['gate-e2e', 'none', 'success', 'skipped', 'skipped'],
+        ['gate-e2e', 'full', 'success', 'success', 'cancelled'],
+        ['gate-e2e', 'full', 'success', 'success', 'skipped'],
+        ['gate-e2e', '', 'skipped', 'skipped', 'skipped'],
       ]) {
         expect(() => runCiScope(args, io()), args.join(' ')).toThrow('Docker E2E shards');
       }
       const queueResults = [
+        'success',
         'success',
         'success',
         'success',
@@ -3272,6 +3278,7 @@ describe('required CI gate', () => {
           'skipped',
           'skipped',
           'skipped',
+          'skipped',
         ],
         io()
       );
@@ -3281,6 +3288,7 @@ describe('required CI gate', () => {
             'gate-native',
             'true',
             'full',
+            'success',
             'success',
             'success',
             'success',
@@ -3492,12 +3500,9 @@ describe('required CI gate', () => {
         .map((line) => line.split('='))
     );
     expect(outputs).toMatchObject({ native: 'true', native_scope: 'full' });
-    const first = outputs.e2e_shard_1.split(' ');
-    const second = outputs.e2e_shard_2.split(' ');
-    expect(first.length).toBeGreaterThan(0);
-    expect(second.length).toBeGreaterThan(0);
-    expect(first.filter((file) => second.includes(file))).toEqual([]);
-    expect([...first, ...second].sort()).toEqual(listE2eFiles());
+    const shards = [outputs.e2e_shard_1, outputs.e2e_shard_2, outputs.e2e_shard_3];
+    for (const files of shards) expect(files).not.toBe('');
+    expect(shards.flatMap((files) => files.split(' ')).sort()).toEqual(listE2eFiles());
     expect(stderr.text()).toContain('Weekly/manual retained-product verification.');
     const workflow = readFileSync(
       new URL('../../../.github/workflows/ci.yml', import.meta.url),
@@ -3860,7 +3865,7 @@ describe('required CI gate', () => {
         }));
 
     const changes = job('changes');
-    for (const output of ['scoped_native_tests', 'e2e_shard_1', 'e2e_shard_2']) {
+    for (const output of ['scoped_native_tests', 'e2e_shard_1', 'e2e_shard_2', 'e2e_shard_3']) {
       expect(changes).toContain(
         `${output}: \${{ steps.mainfull.outputs.${output} || steps.scope.outputs.${output} || steps.queue.outputs.${output} }}`
       );
@@ -3927,7 +3932,7 @@ describe('required CI gate', () => {
     expect(job('native-msrv')).toContain('sh scripts/install-ci-rust.sh "$MSRV" --profile minimal');
     expect(job('native-msrv')).not.toMatch(/install-ci-rust\.sh \d/);
     expect(job('native-msrv')).toContain('cargo +"$MSRV" check --locked --workspace --all-targets');
-    // The E2E suite is two shard jobs; only the first runs for a scoped component that
+    // The E2E suite is three shard jobs; only the first runs for a scoped component that
     // names E2E files, and only the first of a full run also runs the Rust adapter tests.
     // An empty file list would make the harness run every file, so it skips the job.
     expect(job('docker-e2e-shard-1')).toContain(
@@ -3939,22 +3944,22 @@ describe('required CI gate', () => {
     expect(job('docker-e2e-shard-1')).toContain(
       "TMT_E2E_ADAPTER_TESTS: ${{ needs.changes.outputs.native_scope == 'full' && '1' || '0' }}"
     );
-    expect(job('docker-e2e-shard-2')).toContain(
-      "if: needs.changes.outputs.verify == 'true' && needs.changes.outputs.native_scope == 'full'"
-    );
-    expect(job('docker-e2e-shard-2')).toContain(
-      'TMT_E2E_FILES: ${{ needs.changes.outputs.e2e_shard_2 }}'
-    );
-    expect(job('docker-e2e-shard-2')).toContain("TMT_E2E_ADAPTER_TESTS: '0'");
-    // Both shards run the same steps (a YAML alias), so they cannot drift apart.
     expect(job('docker-e2e-shard-1')).toContain('steps: &docker-e2e-steps');
-    expect(job('docker-e2e-shard-2')).toContain('steps: *docker-e2e-steps');
+    for (const index of [2, 3]) {
+      const worker = job(`docker-e2e-shard-${index}`);
+      expect(worker).toContain(
+        `if: needs.changes.outputs.verify == 'true' && needs.changes.outputs.native_scope == 'full' && needs.changes.outputs.e2e_shard_${index} != ''`
+      );
+      expect(worker).toContain(`TMT_E2E_FILES: \${{ needs.changes.outputs.e2e_shard_${index} }}`);
+      expect(worker).toContain("TMT_E2E_ADAPTER_TESTS: '0'");
+      expect(worker).toContain('steps: *docker-e2e-steps');
+    }
     const dockerSteps = job('docker-e2e-shard-1').split('steps: &docker-e2e-steps')[1];
     expect(dockerSteps).toContain('uses: actions/setup-node@v4');
     expect(dockerSteps).toContain('node-version: 26.14.0');
     expect(dockerSteps).toContain('run: node scripts/run-e2e.mjs');
     expect(dockerSteps).not.toMatch(/setup-tooling|pnpm|corepack|Install dependencies/);
-    for (const name of ['docker-e2e-shard-1', 'docker-e2e-shard-2']) {
+    for (const name of ['docker-e2e-shard-1', 'docker-e2e-shard-2', 'docker-e2e-shard-3']) {
       expect(job(name).match(/^ {4}runs-on: (.+)$/gm)).toEqual(['    runs-on: ubuntu-latest']);
     }
     const builder = steps(job('docker-e2e-shard-1')).find((step) =>
@@ -4013,16 +4018,19 @@ describe('required CI gate', () => {
       "await run('docker', ['image', 'rm', '--force', image]"
     );
 
-    // `Docker E2E`, the required check, is a gate over exactly the two shards.
+    // `Docker E2E`, the required check, is a gate over exactly the three shards.
     const e2eGate = job('docker-e2e');
     expect(e2eGate).toContain('name: Docker E2E\n');
-    expect(e2eGate).toContain('needs: [changes, docker-e2e-shard-1, docker-e2e-shard-2]');
+    expect(e2eGate).toContain(
+      'needs: [changes, docker-e2e-shard-1, docker-e2e-shard-2, docker-e2e-shard-3]'
+    );
     // Like the other gates, only for verification events: a seeding run has no gate to satisfy.
     expect(e2eGate).toContain("if: ${{ always() && needs.changes.outputs.verify != 'false' }}");
     expect(e2eGate).toContain('SHARD_1_RESULT: ${{ needs.docker-e2e-shard-1.result }}');
     expect(e2eGate).toContain('SHARD_2_RESULT: ${{ needs.docker-e2e-shard-2.result }}');
+    expect(e2eGate).toContain('SHARD_3_RESULT: ${{ needs.docker-e2e-shard-3.result }}');
     expect(e2eGate).toContain(
-      'ci-scope.mjs gate-e2e "$NATIVE_SCOPE" "$SHARD_1_RESULT" "$SHARD_2_RESULT"'
+      'ci-scope.mjs gate-e2e "$NATIVE_SCOPE" "$SHARD_1_RESULT" "$SHARD_2_RESULT" "$SHARD_3_RESULT"'
     );
     // Each required check name belongs to exactly one job, and no shard reuses one.
     for (const required of [
@@ -4034,7 +4042,7 @@ describe('required CI gate', () => {
     ]) {
       expect(workflow.match(new RegExp(`^ {4}name: ${required}$`, 'gm')), required).toHaveLength(1);
     }
-    expect(workflow.match(/^ {4}name: Docker E2E shard \d\/2$/gm)).toHaveLength(2);
+    expect(workflow.match(/^ {4}name: Docker E2E shard \d\/3$/gm)).toHaveLength(3);
     expect(job('unit-tooling')).toContain(
       'name: runtime-x86_64-unknown-linux-musl\n          path: rust/target/debug'
     );
@@ -4166,13 +4174,14 @@ describe('required CI gate', () => {
     const gate = job('native-install-gate');
     expect(gate).toContain('NATIVE_SCOPE: ${{ needs.changes.outputs.native_scope }}');
     expect(gate).toContain(
-      'ci-scope.mjs gate-native "$MACOS_SELECTED" "$NATIVE_SCOPE" "$CONTRACT_RESULT" "$UNIT_RESULT" "$SHARD_1_RESULT" "$SHARD_2_RESULT" "$BUILD_RESULT" "$MATRIX_RESULT" "$MACOS_BUILD_RESULT" "$MACOS_MATRIX_RESULT"'
+      'ci-scope.mjs gate-native "$MACOS_SELECTED" "$NATIVE_SCOPE" "$CONTRACT_RESULT" "$UNIT_RESULT" "$SHARD_1_RESULT" "$SHARD_2_RESULT" "$SHARD_3_RESULT" "$BUILD_RESULT" "$MATRIX_RESULT" "$MACOS_BUILD_RESULT" "$MACOS_MATRIX_RESULT"'
     );
     for (const [variable, jobName] of [
       ['CONTRACT_RESULT', 'native-rust'],
       ['UNIT_RESULT', 'unit-tests'],
       ['SHARD_1_RESULT', 'docker-e2e-shard-1'],
       ['SHARD_2_RESULT', 'docker-e2e-shard-2'],
+      ['SHARD_3_RESULT', 'docker-e2e-shard-3'],
       ['BUILD_RESULT', 'native-runtime-build'],
       ['MATRIX_RESULT', 'packed-native-install'],
       ['MACOS_BUILD_RESULT', 'native-runtime-build-macos'],
@@ -4390,8 +4399,13 @@ describe('required CI gate', () => {
     expect(workflow).toContain("colab_served: ${{ steps.scope.outputs.colab_served || 'false' }}");
     const served = job('colab-served');
     expect(served).toContain('needs: changes');
-    expect(served).toContain("needs.changes.outputs.colab_served == 'true'");
-    expect(served).toContain("github.event_name == 'pull_request'");
+    expect(served).toContain(
+      "if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || needs.changes.outputs.colab_served == 'true'"
+    );
+    expect(served).toContain(
+      'group: colab-served-${{ github.event.pull_request.number || github.ref }}'
+    );
+    expect(served).toContain("cancel-in-progress: ${{ github.event_name == 'pull_request' }}");
     expect(served).toContain('permissions:\n      contents: read');
     expect(served).toContain('persist-credentials: false');
     expect(served).not.toContain('actions/cache/save');

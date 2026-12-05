@@ -800,8 +800,8 @@ const COLAB_SERVED_INPUTS = new Set([
 ]);
 
 /** Empty/unknown diffs do not select advisory work; weekly/manual runs cover shared drift. */
-export function selectColabServed(paths) {
-  return paths.some((path) => COLAB_SERVED_INPUTS.has(path));
+export function selectColabServed(paths, selectApp = () => selectColabApp(paths)) {
+  return paths.some((path) => COLAB_SERVED_INPUTS.has(path)) || selectApp();
 }
 
 // The cross-screen chrome spec mounts the real router and pages (its fixture imports most of the
@@ -959,12 +959,13 @@ const NATIVE_JOBS = [
   'unitTests',
   'e2eShard1',
   'e2eShard2',
+  'e2eShard3',
   'runtimeBuild',
   'packedInstall',
   'macosRuntimeBuild',
   'macosPackedInstall',
 ];
-const E2E_JOBS = ['e2eShard1', 'e2eShard2'];
+const E2E_JOBS = ['e2eShard1', 'e2eShard2', 'e2eShard3'];
 /** Positional result order accepted by the gate-rust CLI. */
 export const RUST_WORKERS = ['clippy', 'tests', 'process', 'msrv'];
 /** Positional result order accepted by the gate-process CLI. */
@@ -990,6 +991,7 @@ export const MAIN_FULL_JOBS = [
   'unit-tests',
   'docker-e2e-shard-1',
   'docker-e2e-shard-2',
+  'docker-e2e-shard-3',
   'docker-e2e',
   'native-runtime-build',
   'native-runtime-build-macos',
@@ -1151,7 +1153,7 @@ export function notifyMainFullFailure(context, request, { sleep } = {}) {
  * What each native job must have reported for the scope. A scoped component runs
  * its Rust checks, the first E2E shard (which holds them) when it names E2E files,
  * and the Linux runtime builds with tooling unit tests when `unitTests` is true
- * because tooling tests read its sources; the second shard, packed installs and
+ * because tooling tests read its sources; the other shards, packed installs and
  * macOS jobs are skipped because the CLI is unchanged. `none` skips everything. Anything
  * unexpected, including an unknown scope, fails: a selected job that was skipped,
  * cancelled or missing is as wrong as a job that ran when the selector skipped it.
@@ -1175,6 +1177,7 @@ function expectedNativeResults(scope, map, macos = 'true') {
     unitTests,
     e2eShard1: checks.e2eFiles.length > 0 ? 'success' : 'skipped',
     e2eShard2: 'skipped',
+    e2eShard3: 'skipped',
     runtimeBuild: unitTests,
     packedInstall: 'skipped',
     macosRuntimeBuild: 'skipped',
@@ -1196,13 +1199,13 @@ function gatePasses(jobs, scope, results, map, macos) {
   return jobs.every((job) => results[job] === expected[job]);
 }
 
-/** `Native package matrix`: every native job, the two E2E shards included. */
+/** `Native package matrix`: every native job, including all three E2E shards. */
 export function nativeGatePasses(scope, results, macos, map = componentMap()) {
   if (!['true', 'false'].includes(macos)) return false;
   return gatePasses(NATIVE_JOBS, scope, results, map, macos);
 }
 
-/** `Docker E2E`: the two shards alone, with the same expectations. */
+/** `Docker E2E`: the three shards alone, with the same expectations. */
 export function e2eGatePasses(scope, results, map = componentMap()) {
   return gatePasses(E2E_JOBS, scope, results, map);
 }
@@ -1441,7 +1444,8 @@ export function runCiScope(
         parseLockfiles
       )
     );
-  const colabServed = !queue && !seed && !full && selectColabServed(selection.paths);
+  const colabServed =
+    !queue && !seed && !full && selectColabServed(selection.paths, () => colabApp);
   const runtimeProofProduct = (product) =>
     !seed &&
     (full ||
@@ -1477,7 +1481,7 @@ export function runCiScope(
   if (summaryFile) appendFileSync(summaryFile, evidence);
   const { areas, nativeScope } = selection;
   const checks = scopedChecks(nativeScope);
-  const [firstShard, secondShard] = e2eShardFiles(nativeScope, checks.e2eFiles);
+  const [firstShard, secondShard, thirdShard] = e2eShardFiles(nativeScope, checks.e2eFiles);
   stdout.write(
     `native=${areas.native}\n` +
       `colab_harness=${colabHarness}\n` +
@@ -1492,7 +1496,8 @@ export function runCiScope(
       `scoped_native_tests=${checks.nativeTests.join(' ')}\n` +
       `scoped_unit_tests=${checks.unitTests}\n` +
       `e2e_shard_1=${firstShard.join(' ')}\n` +
-      `e2e_shard_2=${secondShard.join(' ')}\n`
+      `e2e_shard_2=${secondShard.join(' ')}\n` +
+      `e2e_shard_3=${thirdShard.join(' ')}\n`
   );
 }
 

@@ -88,13 +88,13 @@ function selectedByVitest(filterLists: string[][]): string[][] {
 }
 
 describe('what the Docker E2E shards select', () => {
-  const [first, second] = e2eShardFiles('full', []);
+  const shards = e2eShardFiles('full', []);
   const anchored = (files: string[]) => files.map((file) => `test/e2e/${file}`).sort();
   let selections: { shardFilters: string[][]; single: string[]; bare: string[] };
   let selected: string[][];
   beforeAll(() => {
     selections = {
-      shardFilters: [first, second].map((files) => filtersOf(pnpmArguments(files.join(' ')))),
+      shardFilters: shards.map((files) => filtersOf(pnpmArguments(files.join(' ')))),
       single: filtersOf(pnpmArguments('routing.e2e.test.ts')),
       // The substring rule itself: the old command line passed the bare name.
       bare: ['routing.e2e.test.ts'],
@@ -103,8 +103,9 @@ describe('what the Docker E2E shards select', () => {
   });
 
   it('hands vitest one anchored path per configured file, and no filter for an empty list', () => {
-    expect(selections.shardFilters[0]).toEqual(first.map((file) => `test/e2e/${file}`));
-    expect(selections.shardFilters[1]).toEqual(second.map((file) => `test/e2e/${file}`));
+    expect(selections.shardFilters).toEqual(
+      shards.map((files) => files.map((file) => `test/e2e/${file}`))
+    );
     expect(selections.single).toEqual(['test/e2e/routing.e2e.test.ts']);
     expect(pnpmArguments('')).toEqual([
       'exec',
@@ -117,21 +118,18 @@ describe('what the Docker E2E shards select', () => {
   });
 
   it('selects exactly the configured files in each shard, none twice and none of another shard', () => {
-    expect(selected[0]).toEqual(anchored(first));
-    expect(selected[1]).toEqual(anchored(second));
-    expect(new Set([...selected[0], ...selected[1]]).size).toBe(
-      selected[0].length + selected[1].length
-    );
-    expect([...selected[0], ...selected[1]].sort()).toEqual(anchored(listE2eFiles()));
+    const shardSelection = selected.slice(0, shards.length);
+    expect(shardSelection).toEqual(shards.map(anchored));
+    expect(shardSelection.flat().sort()).toEqual(anchored(listE2eFiles()));
   });
 
   it('selects one file for a name that is a substring of others', () => {
-    expect(selected[2]).toEqual(['test/e2e/routing.e2e.test.ts']);
+    expect(selected[shards.length]).toEqual(['test/e2e/routing.e2e.test.ts']);
   });
 
   it('is needed: vitest matches a bare file name by substring', () => {
     // If this ever stops holding, the anchoring above is no longer needed, but harmless.
-    expect(selected[3]).toEqual([
+    expect(selected[shards.length + 1]).toEqual([
       'test/e2e/check-routing.e2e.test.ts',
       'test/e2e/routing.e2e.test.ts',
       'test/e2e/session-routing.e2e.test.ts',

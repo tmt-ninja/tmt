@@ -14,10 +14,10 @@ one-test result checks reject silent shrinkage. Ignored real-tmux library cases 
 ignored; Docker scenarios exercise tmux 3.3a-3. Workspace nextest retains the other
 library cases. Adapter compile plus slice execution is shard 1's starting load; a host
 `CARGO_BUILD_JOBS` (a positive count or `default`) limits the image's builds. CI
-runs two shards behind the required `Docker E2E` gate, balanced by
+runs three shards behind the required `Docker E2E` gate, balanced by
 `typescript/test/e2e/shard-weights.json` through `typescript/scripts/e2e-shards.mjs`
 (refresh weights from a full run when shards drift; a guard fails if a scenario is
-in no shard or two).
+missing or assigned more than once).
 
 ## Scenario ownership
 

@@ -275,11 +275,10 @@ jobs:
   colab-served:
     name: Colab native served specs (Chromium)
     needs: changes
-    if: >-
-      github.event_name == 'pull_request' && needs.changes.outputs.colab_served == 'true'
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || needs.changes.outputs.colab_served == 'true'
     concurrency:
-      group: colab-served-${{ github.event.pull_request.number }}
-      cancel-in-progress: true
+      group: colab-served-${{ github.event.pull_request.number || github.ref }}
+      cancel-in-progress: ${{ github.event_name == 'pull_request' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     permissions:

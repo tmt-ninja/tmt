@@ -281,9 +281,10 @@ and always install system dependencies. Dot/JSON reporters share the results art
 per-test durations); refits record source runs/method/variance and verify full
 test-ID equality before changing the split.
 
-`colab-served` PRs run `e2e/served.spec.ts` against the embedded binary and a private
+`colab-served` runs `e2e/served.spec.ts` against the embedded binary and a private
 expected-byte copy of `dist` (checkout `dist` is hidden and restored by an exit trap) when
-`selectColabServed` selects the exact serve/door/assets/reader-entry inputs. There
+a schedule or manual run exercises the full app, or a PR changes an exact
+serve/door/assets/reader-entry input or an input selected by `selectColabApp`. There
 `COLAB_SERVE_REQUIRED=1` fails a missing binary, and the JSON report guard requires every
 listed case to pass exactly once with zero skips; component-only runs keep the named
 missing-native skip. Record the first three real timings on #3126; stop and report if the

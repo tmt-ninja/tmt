@@ -49,6 +49,7 @@ jobs:
       scoped_unit_tests: ${{ steps.mainfull.outputs.scoped_unit_tests || steps.scope.outputs.scoped_unit_tests || steps.queue.outputs.scoped_unit_tests || 'false' }}
       e2e_shard_1: ${{ steps.mainfull.outputs.e2e_shard_1 || steps.scope.outputs.e2e_shard_1 || steps.queue.outputs.e2e_shard_1 }}
       e2e_shard_2: ${{ steps.mainfull.outputs.e2e_shard_2 || steps.scope.outputs.e2e_shard_2 || steps.queue.outputs.e2e_shard_2 }}
+      e2e_shard_3: ${{ steps.mainfull.outputs.e2e_shard_3 || steps.scope.outputs.e2e_shard_3 || steps.queue.outputs.e2e_shard_3 }}
     steps:
       - name: Classify verification and seed events
         id: event
@@ -951,10 +952,9 @@ jobs:
         working-directory: typescript
         run: node scripts/unit-test-consumers.mjs verify "$RUNNER_TEMP/unit-tooling" "$RUNNER_TEMP/unit-shell" | tee -a "$GITHUB_STEP_SUMMARY"
 
-  # The Docker E2E suite runs as two jobs so that the longest required job is
-  # about half as long. `docker-e2e` below is the required check named `Docker E2E`.
+  # The full Docker E2E suite runs as three weighted jobs behind the required `Docker E2E` check.
   docker-e2e-shard-1:
-    name: Docker E2E shard 1/2
+    name: Docker E2E shard 1/3
     needs: changes
     if: needs.changes.outputs.verify == 'true' && needs.changes.outputs.native == 'true' && needs.changes.outputs.e2e_shard_1 != ''
     runs-on: ubuntu-latest
@@ -1023,9 +1023,9 @@ jobs:
         run: node scripts/run-e2e.mjs
 
   docker-e2e-shard-2:
-    name: Docker E2E shard 2/2
+    name: Docker E2E shard 2/3
     needs: changes
-    if: needs.changes.outputs.verify == 'true' && needs.changes.outputs.native_scope == 'full'
+    if: needs.changes.outputs.verify == 'true' && needs.changes.outputs.native_scope == 'full' && needs.changes.outputs.e2e_shard_2 != ''
     runs-on: ubuntu-latest
     timeout-minutes: 20
     env:
@@ -1033,9 +1033,20 @@ jobs:
       TMT_E2E_ADAPTER_TESTS: '0'
     steps: *docker-e2e-steps
 
+  docker-e2e-shard-3:
+    name: Docker E2E shard 3/3
+    needs: changes
+    if: needs.changes.outputs.verify == 'true' && needs.changes.outputs.native_scope == 'full' && needs.changes.outputs.e2e_shard_3 != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      TMT_E2E_FILES: ${{ needs.changes.outputs.e2e_shard_3 }}
+      TMT_E2E_ADAPTER_TESTS: '0'
+    steps: *docker-e2e-steps
+
   docker-e2e:
     name: Docker E2E
-    needs: [changes, docker-e2e-shard-1, docker-e2e-shard-2]
+    needs: [changes, docker-e2e-shard-1, docker-e2e-shard-2, docker-e2e-shard-3]
     if: ${{ always() && needs.changes.outputs.verify != 'false' }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -1051,8 +1062,9 @@ jobs:
           NATIVE_SCOPE: ${{ needs.changes.outputs.native_scope }}
           SHARD_1_RESULT: ${{ needs.docker-e2e-shard-1.result }}
           SHARD_2_RESULT: ${{ needs.docker-e2e-shard-2.result }}
+          SHARD_3_RESULT: ${{ needs.docker-e2e-shard-3.result }}
         run: |
-          node typescript/scripts/ci-scope.mjs gate-e2e "$NATIVE_SCOPE" "$SHARD_1_RESULT" "$SHARD_2_RESULT"
+          node typescript/scripts/ci-scope.mjs gate-e2e "$NATIVE_SCOPE" "$SHARD_1_RESULT" "$SHARD_2_RESULT" "$SHARD_3_RESULT"
 
   native-runtime-build:
     name: Build native runtime (${{ matrix.target }})
@@ -1265,6 +1277,7 @@ jobs:
         unit-tests,
         docker-e2e-shard-1,
         docker-e2e-shard-2,
+        docker-e2e-shard-3,
         native-runtime-build,
         packed-native-install,
         native-runtime-build-macos,
@@ -1285,13 +1298,14 @@ jobs:
           UNIT_RESULT: ${{ needs.unit-tests.result }}
           SHARD_1_RESULT: ${{ needs.docker-e2e-shard-1.result }}
           SHARD_2_RESULT: ${{ needs.docker-e2e-shard-2.result }}
+          SHARD_3_RESULT: ${{ needs.docker-e2e-shard-3.result }}
           BUILD_RESULT: ${{ needs.native-runtime-build.result }}
           MATRIX_RESULT: ${{ needs.packed-native-install.result }}
           MACOS_BUILD_RESULT: ${{ needs.native-runtime-build-macos.result }}
           MACOS_MATRIX_RESULT: ${{ needs.packed-native-install-macos.result }}
           MACOS_SELECTED: ${{ needs.changes.outputs.macos }}
         run: |
-          node typescript/scripts/ci-scope.mjs gate-native "$MACOS_SELECTED" "$NATIVE_SCOPE" "$CONTRACT_RESULT" "$UNIT_RESULT" "$SHARD_1_RESULT" "$SHARD_2_RESULT" "$BUILD_RESULT" "$MATRIX_RESULT" "$MACOS_BUILD_RESULT" "$MACOS_MATRIX_RESULT"
+          node typescript/scripts/ci-scope.mjs gate-native "$MACOS_SELECTED" "$NATIVE_SCOPE" "$CONTRACT_RESULT" "$UNIT_RESULT" "$SHARD_1_RESULT" "$SHARD_2_RESULT" "$SHARD_3_RESULT" "$BUILD_RESULT" "$MATRIX_RESULT" "$MACOS_BUILD_RESULT" "$MACOS_MATRIX_RESULT"
       - name: Require selected dependency notices verification
         env:
           NOTICES_SELECTED: ${{ needs.changes.outputs.native_notices }}
@@ -1329,6 +1343,7 @@ jobs:
       - unit-tests
       - docker-e2e-shard-1
       - docker-e2e-shard-2
+      - docker-e2e-shard-3
       - docker-e2e
       - native-runtime-build
       - native-runtime-build-macos
