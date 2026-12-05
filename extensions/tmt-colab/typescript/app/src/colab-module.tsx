@@ -44,9 +44,12 @@ let shared: { link: HTMLLinkElement; owners: Map<object, boolean> } | undefined;
 /**
  * Link the built module's stylesheet, beside it under the mount (the dev server injects styles).
  * Every user (the route and each search entry) holds it: `pause` marks this user idle while Colab
- * is suspended, and the link is off only while no user needs it, so Colab's rules never reach
+ * is suspended, and the sheet is off only while no user needs it, so Colab's rules never reach
  * another route but a search opened there keeps its styles. `remove` drops this user; the last one
  * takes the link away. A link the page already had before this module is left alone.
+ *
+ * The parsed sheet is switched off, not the link: a disabled link drops its sheet and loads it
+ * again when enabled, so a return would paint a frame without Colab's styles (#7317).
  */
 function stylesheet(): { remove(): void; pause(paused: boolean): void } {
   const none = { remove() {}, pause() {} };
@@ -61,7 +64,10 @@ function stylesheet(): { remove(): void; pause(paused: boolean): void } {
   };
   const owner = {};
   const held = shared;
-  const apply = () => (held.link.disabled = ![...held.owners.values()].includes(true));
+  const apply = () => {
+    if (held.link.sheet) held.link.sheet.disabled = ![...held.owners.values()].includes(true);
+  };
+  if (!held.owners.size) held.link.addEventListener('load', apply);
   held.owners.set(owner, true);
   apply();
   return {
