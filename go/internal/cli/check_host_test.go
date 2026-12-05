@@ -555,6 +555,16 @@ func startCheckUnixAdvisory(t *testing.T, ctx context.Context, socket, driver, g
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = listener.Close() })
+	if err := os.Chmod(socket, 0600); err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Lstat(socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Mode()&os.ModeSocket == 0 || info.Mode().Perm() != 0600 {
+		t.Fatalf("fixture advisory socket mode = %v, want a 0600 socket", info.Mode())
+	}
 	go func() {
 		conn, err := listener.Accept()
 		if err != nil {
