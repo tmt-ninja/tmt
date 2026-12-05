@@ -2336,6 +2336,12 @@ a.tmt-block-mention:focus-visible {
   flex-direction: column;
   align-items: center;
   gap: 16px;
+}
+
+.tmt-block-mockup-well,
+.tmt-block-mockup-full-viewport,
+.tmt-block-images figure > button,
+.tmt-block-images figure > .tmt-block-image-failed {
   padding: 16px;
   background: var(--tmt-ui-surface-hover);
 }

@@ -88,18 +88,25 @@ test('a copied link lands on its stage, and one it cannot read lands on the defa
   await expect(tab(page, 'Archived, 1')).toHaveAttribute('aria-selected', 'true');
 });
 
-test('a row shows its sub-page progress in words, and no workers', async ({ page }) => {
+test('a row shows its sub-page progress as a bar and a count in Progress, and no workers', async ({
+  page,
+}) => {
   await mount(page, 'stages', '/?stage=all');
   const alpha = rows(page).filter({ hasText: 'Alpha plan' });
-  await expect(alpha).toContainText('7 of 10 sub-pages done');
-  await expect(alpha.getByRole('progressbar')).toHaveCount(0);
+  // The Progress column (#7113): one bar named in words, and the count; not under the title.
+  const progress = (row: typeof alpha) => row.locator('.tmt-data-table-cell[data-role=text]');
+  await expect(progress(alpha).getByRole('img', { name: '7 of 10 sub-pages done' })).toBeVisible();
+  await expect(progress(alpha)).toContainText('7/10');
+  await expect(alpha.locator('.tmt-data-table-sub')).not.toContainText('sub-pages');
   await expect(page.getByRole('list', { name: 'Working' })).toHaveCount(0);
-  // A page without sub-pages has no progress count, and a finished one uses the same words.
-  await expect(rows(page).filter({ hasText: 'Gamma notes' }).getByRole('progressbar')).toHaveCount(
-    0,
-  );
+  // A page without sub-pages or to-dos shows a dash, and a finished one the same bar.
+  const gamma = rows(page).filter({ hasText: 'Gamma notes' });
+  await expect(progress(gamma).getByRole('img')).toHaveCount(0);
+  await expect(progress(gamma)).toContainText('—');
   await expect(
-    rows(page).filter({ hasText: 'Delta ops' }).getByText('4 of 4 sub-pages done', { exact: true }),
+    progress(rows(page).filter({ hasText: 'Delta ops' })).getByRole('img', {
+      name: '4 of 4 sub-pages done',
+    }),
   ).toBeVisible();
 });
 

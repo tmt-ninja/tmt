@@ -1426,6 +1426,13 @@ a.tmt-block-mention:focus-visible {
   flex-direction: column;
   align-items: center;
   gap: 16px;
+}
+/* The frame's well: the surface and padding between the frame's edge and what it shows, a
+   mockup's screen or an image (#7310). */
+.tmt-block-mockup-well,
+.tmt-block-mockup-full-viewport,
+.tmt-block-images figure > button,
+.tmt-block-images figure > .tmt-block-image-failed {
   padding: 16px;
   background: var(--tmt-ui-surface-hover);
 }

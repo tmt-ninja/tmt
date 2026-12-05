@@ -57,6 +57,7 @@ import {
   pageStage,
   stageCounts,
   takeStage,
+  listProgress,
   needsYou,
   statusTab,
   type PageStage,
@@ -946,6 +947,7 @@ export function Home({ routeId }: { routeId: '/' | '/work/list' }) {
                 const waiting = needsYou(page);
                 const status = page.summary?.status;
                 const updated = pageUpdate(page.lastUpdateAtMs, now);
+                const progress = listProgress(page);
                 const projectNamesForPage = new Set(page.projects ?? []);
                 return {
                   id: page.id,
@@ -1015,33 +1017,24 @@ export function Home({ routeId }: { routeId: '/' | '/work/list' }) {
                           : stage
                             ? { id: stage, label: t.stageNames[stage] }
                             : undefined,
-                  // The page's to-dos as one continuous bar (#6997), in its own column (#7113).
-                  progress: page.summary?.todoCount && (
+                  // Sub-pages done, else to-dos done (#6997), as one bar in its column (#7113).
+                  progress: progress && (
                     <span className="page-list-todos">
                       <BrowserProgressBar
                         size="s"
-                        share={page.summary.todoCount.done / page.summary.todoCount.total}
-                        label={t.todosDone(
-                          page.summary.todoCount.done,
-                          page.summary.todoCount.total,
+                        share={progress.done / progress.total}
+                        label={(progress.kind === 'subpages' ? t.subpagesDone : t.todosDone)(
+                          progress.done,
+                          progress.total,
                         )}
                       />
                       <span aria-hidden="true">
-                        {page.summary.todoCount.done}/{page.summary.todoCount.total}
+                        {progress.done}/{progress.total}
                       </span>
                     </span>
                   ),
                   waiting: page.summary?.needsYou,
-                  details: (
-                    <>
-                      <WorkFieldDetails fields={page.summary?.fields} />
-                      {page.summary?.work && page.summary.work.total > 0 && (
-                        <span className="page-list-subpages">
-                          {t.subpagesDone(page.summary.work.done, page.summary.work.total)}
-                        </span>
-                      )}
-                    </>
-                  ),
+                  details: <WorkFieldDetails fields={page.summary?.fields} />,
                   updated: updated.label,
                   updatedDateTime: updated.dateTime,
                   updatedTitle: updated.absolute,

@@ -66,6 +66,20 @@ test('every image tile, single and grid, wears the mockup block frame with its c
     const tiles = await frame('.tmt-block-images figure > button');
     expect(tiles.length).toBeGreaterThan(1);
     for (const tile of tiles) expect(tile, theme).toBe(mockup);
+    // Inside the edge, the same well: its padding and surface around the image (#7310).
+    const well = (selector: string) =>
+      page.locator(selector).evaluateAll((nodes) =>
+        nodes
+          .filter((node) => node.getClientRects().length > 0)
+          .map((node) => {
+            const style = getComputedStyle(node);
+            return `${style.paddingTop} ${style.paddingLeft} ${style.backgroundColor}`;
+          }),
+      );
+    const [mockupWell] = await well('.tmt-block-mockup-well');
+    expect(mockupWell).toMatch(/^16px 16px /);
+    for (const tile of await well('.tmt-block-images figure > button'))
+      expect(tile, theme).toBe(mockupWell);
     // A caption sits under its frame, not inside it.
     const below = await page
       .locator('.tmt-block-images figure:has(> figcaption) > button')
