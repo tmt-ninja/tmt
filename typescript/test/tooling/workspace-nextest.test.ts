@@ -328,11 +328,13 @@ describe('compiled workspace partitions', () => {
     expect(partitionCases([...cases].reverse(), 1, 2).map((test) => test.name)).toEqual(['d', 'b']);
     expect(partitionCases(cases, 2, 2).map((test) => test.name)).toEqual(['b', 'd']);
     expect(partitionCases(cases, 3, 3).map((test) => test.name)).toEqual(['c']);
+    expect(partitionCases(cases, 4, 4).map((test) => test.name)).toEqual(['d']);
     for (const [index, total] of [
       [0, 2],
       [3, 2],
       [1, 0],
-      [1, 4],
+      [5, 4],
+      [1, 5],
       [1, 2.5],
     ])
       expect(() => partitionCases(cases, index, total)).toThrow();
@@ -505,7 +507,9 @@ it('keeps the workflow compile-once, VM-isolated and fail-closed under its origi
   expect(caller).toContain('name: Native Rust workspace tests');
   expect(caller).toContain('needs: changes');
   expect(caller).toContain('uses: ./.github/workflows/workspace-partitions.yml');
-  expect(caller).toContain('partitions: 3');
+  expect(caller).toContain(
+    "partitions: ${{ needs.changes.outputs.native_scope == 'full' && 4 || 3 }}"
+  );
   expect(caller).toContain('save-cache: ${{ github.ref');
   const workflow = read('.github/workflows/workspace-partitions.yml');
   const producer = workflow.split('\n  producer:\n')[1].split('\n  consumers:')[0];
@@ -534,12 +538,39 @@ it('keeps the workflow compile-once, VM-isolated and fail-closed under its origi
   expect(aggregate).toContain('test "$PRODUCER_RESULT" = success');
   expect(aggregate).toContain('test "$CONSUMERS_RESULT" = success');
   expect(aggregate).toContain('workspace-nextest.mjs aggregate');
+  expect(aggregate).toContain('EXPECTED_PARTITIONS: ${{ inputs.partitions }}');
   const setup = read('.github/actions/setup-nextest/action.yml');
   expect(setup).toContain(`cargo-nextest-${NEXTEST_VERSION}`);
   expect(setup).toContain('223ba936714cc861a9cdedad5a8eb664dfdd69d6fbdf6cea6aa8184f523290dc');
   // The pinned-archive action owns the download, the cache and the digest check (pinned-archive.test.ts).
   expect(setup).toContain('uses: ./.github/actions/fetch-pinned-archive');
   expect(setup).not.toContain('curl');
+});
+
+it('admits four workers only for full scope through the real workflow command', () => {
+  const workflow = readFileSync(
+    new URL('../../../.github/workflows/workspace-partitions.yml', import.meta.url),
+    'utf8'
+  );
+  const command = workflow.match(/^          (node -e .*?) >> "\$GITHUB_OUTPUT"$/m)?.[1];
+  expect(command).toBeDefined();
+  for (const [scope, count, expected] of [
+    ['full', '2', 'matrix=[1,2]'],
+    ['full', '3', 'matrix=[1,2,3]'],
+    ['full', '4', 'matrix=[1,2,3,4]'],
+    ['ops', '3', 'matrix=[1,2,3]'],
+    ['ops', '4', ''],
+    ['full', '5', ''],
+    ['unknown', '4', ''],
+  ]) {
+    const result = spawnSync('/bin/sh', ['-c', command!], {
+      encoding: 'utf8',
+      env: { ...process.env, SCOPE: scope, K: count },
+      timeout: 5000,
+    });
+    expect(result.status, `${scope}/${count}`).toBe(expected ? 0 : 1);
+    expect(result.stdout.trim()).toBe(expected);
+  }
 });
 
 it('keeps recovery and bounded failure evidence token-free and gives only the collector the read token', () => {
@@ -995,7 +1026,7 @@ describe('successful producer generations and explicit recovery executions', () 
   const base = Date.parse('2026-10-17T19:05:59Z');
   const date = (offset: number) => new Date(base + offset * 1000).toISOString();
   const success = { producer: 'success', consumers: 'success' };
-  const fixture = (k = 3) => {
+  const fixture = (k = 3, rerun = 2) => {
     const cases = Array.from({ length: 6 }, (_, i) => ({
       binary: 'suite',
       name: `case${i}`,
@@ -1053,9 +1084,11 @@ describe('successful producer generations and explicit recovery executions', () 
       job(0, 1, 10, 100),
       ...Array.from({ length: k }, (_, i) => job(i + 1, 1, 100 + i, 101 + i)),
     ];
-    first[2].conclusion = 'failure';
+    first[rerun].conclusion = 'failure';
     const second = first.map((j, i) =>
-      i === 2 ? job(2, 2, 3620, 202) : { ...structuredClone(j), id: j.id + 100, run_attempt: 2 }
+      i === rerun
+        ? job(rerun, 2, 3620, 200 + rerun)
+        : { ...structuredClone(j), id: j.id + 100, run_attempt: 2 }
     );
     const jobs = new Map([
       [1, first],
@@ -1085,11 +1118,11 @@ describe('successful producer generations and explicit recovery executions', () 
       artifact(22, 'workspace-producer-123-1', first[0], receipt.inventory.digest)
     );
     for (let i = 1; i <= k; i++) {
-      const e = i === 2 ? '2' : '1';
+      const e = i === rerun ? '2' : '1';
       const name = resultArtifactName(i, machine(), e);
       metadata.set(`actions/runs/123/artifacts?name=${name}&per_page=2`, {
         total_count: 1,
-        artifacts: [artifact(30 + i, name, i === 2 ? second[i] : first[i], 'e'.repeat(64))],
+        artifacts: [artifact(30 + i, name, i === rerun ? second[i] : first[i], 'e'.repeat(64))],
       });
     }
     const calls: string[] = [];
@@ -1169,6 +1202,60 @@ describe('successful producer generations and explicit recovery executions', () 
     expect(() => aggregatePartitions(f.manifest, f.results(), success)).toThrow(
       'execution identity'
     );
+  });
+
+  it('binds a four-way recovery to the requested count and requires partition 4 evidence', () => {
+    const f = fixture(4, 4);
+    for (const [count, error] of [
+      [3, 'differs from requested partition count'],
+      [5, 'invalid requested partition count'],
+      [NaN, 'invalid requested partition count'],
+    ] as const) {
+      expect(() =>
+        planPartitionRecovery(f.receipt, context('2'), success, f.read, workflowHead, count)
+      ).toThrow(error);
+    }
+    expect(f.calls).toEqual([]);
+    const plan = planPartitionRecovery(f.receipt, context('2'), success, f.read, workflowHead, 4);
+    expect(plan.partitions.map((row) => [row.index, row.attempt, row.artifact?.id])).toEqual([
+      [1, '1', '31'],
+      [2, '1', '32'],
+      [3, '1', '33'],
+      [4, '2', '34'],
+    ]);
+    expect(f.calls).toHaveLength(10);
+    const results = f.results();
+    expect(aggregatePartitions(f.manifest, results, success, plan)).toEqual({
+      passed: 6,
+      ignored: 1,
+      total: 7,
+    });
+    expect(() => aggregatePartitions(f.manifest, results.slice(0, 3), success, plan)).toThrow(
+      'missing/extra partition result'
+    );
+    const stale = { ...results[3], executionIdentity: machine('1') };
+    expect(() =>
+      aggregatePartitions(f.manifest, [...results.slice(0, 3), stale], success, plan)
+    ).toThrow('foreign partition execution identity');
+    f.jobs.get(2)![4].conclusion = 'failure';
+    expect(f.plan).toThrow('latest partition execution failed');
+  });
+
+  it('binds all four results in the first attempt with zero REST discovery', () => {
+    const f = fixture(4);
+    const plan = planPartitionRecovery(
+      f.receipt,
+      context('1'),
+      success,
+      () => {
+        throw Error('REST forbidden');
+      },
+      workflowHead,
+      4
+    );
+    expect(plan.partitions.map((row) => row.attempt)).toEqual(['1', '1', '1', '1']);
+    const results = f.results().map((result) => ({ ...result, executionIdentity: machine() }));
+    expect(aggregatePartitions(f.manifest, results, success, plan).passed).toBe(6);
   });
 
   it('pins the retained-copy shape from run39060975141 rather than trusting rewritten IDs/attempts', () => {

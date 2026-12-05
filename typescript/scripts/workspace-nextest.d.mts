@@ -155,7 +155,8 @@ export function planPartitionRecovery(
   collector: Record<string, string>,
   states: { producer: string; consumers: string },
   read: (resource: string) => unknown,
-  workflowHead?: string
+  workflowHead?: string,
+  expectedPartitions?: number
 ): PartitionSelection;
 
 /** Owns one bounded command and its durable phase evidence. */

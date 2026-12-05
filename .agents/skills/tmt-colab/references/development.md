@@ -284,8 +284,9 @@ embedded assets; restart serve to adopt disk builds.
   `<tmpdir>/colab-app-captures`); never hard-code a host path in a spec.
 - `ci.yml`'s gating `colab-chrome` job runs `e2e/chrome.spec.ts` with the built socket fixture
   and `COLAB_CHROME_REQUIRED=1`, so there a missing fixture fails instead of skipping.
-- The PR-selected `colab-served` job runs `e2e/served.spec.ts` with its
-  embedded executable and a task-owned expected-byte copy. `COLAB_SERVE_REQUIRED=1`
+- The `colab-served` job runs `e2e/served.spec.ts` and the native “the door serving
+  the TMT app” suite from `e2e/spa-links.spec.ts`. The embedded proof uses a
+  task-owned expected-byte copy. `COLAB_SERVE_REQUIRED=1`
   makes missing-native a failure; the list/result JSON guard refuses empty, incomplete
   or skipped runs. The checkout `dist` is restored after the embedded relocation proof.
 - Dev server chrome carries no production CSP (hot reload needs inline scripts); only

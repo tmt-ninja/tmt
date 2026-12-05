@@ -79,6 +79,7 @@ export interface NativeJobResults {
   readonly unitTests: string;
   readonly e2eShard1: string;
   readonly e2eShard2: string;
+  readonly e2eShard3: string;
   readonly runtimeBuild: string;
   readonly packedInstall: string;
   readonly macosRuntimeBuild: string;
@@ -88,6 +89,7 @@ export interface NativeJobResults {
 export interface E2eShardResults {
   readonly e2eShard1: string;
   readonly e2eShard2: string;
+  readonly e2eShard3: string;
 }
 
 export function globToRegExp(glob: string): RegExp;
@@ -118,7 +120,7 @@ export function selectColabApp(
   lockfileAffectsApp?: () => boolean
 ): boolean;
 export function colabAppLockfilesDiffer(...texts: string[]): boolean;
-export function selectColabServed(paths: readonly string[]): boolean;
+export function selectColabServed(paths: readonly string[], selectApp?: () => boolean): boolean;
 export function selectColabChrome(paths: readonly string[], map?: ComponentMap): boolean;
 export function selectBrowserUi(paths: readonly string[]): boolean;
 export function selectRendererProof(paths: readonly string[]): boolean;
