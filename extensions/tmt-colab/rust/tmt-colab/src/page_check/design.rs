@@ -229,13 +229,102 @@ const STAGE_SIZES: [&str; 5] = [
     "aspect-ratio",
 ];
 
-/// Whether a `style` attribute gives its element a block size.
+/// Values that leave a stage with no size of its own (#7287).
+const NO_SIZE: [&str; 7] = [
+    "",
+    "auto",
+    "initial",
+    "inherit",
+    "unset",
+    "revert",
+    "revert-layer",
+];
+
+/// Whether some declarations (a `style` attribute or a rule's body) give an element a block size:
+/// a size property with a real value. `sizesItself` in compiler.mjs is the same rule.
 fn sizes_itself(style: &str) -> bool {
     style.split(';').any(|declaration| {
-        declaration.split_once(':').is_some_and(|(name, _)| {
-            STAGE_SIZES.contains(&name.trim().to_ascii_lowercase().as_str())
+        declaration.split_once(':').is_some_and(|(name, value)| {
+            STAGE_SIZES.contains(&name.trim().to_ascii_lowercase().as_str()) && {
+                let value = value.trim().to_ascii_lowercase();
+                let value = value
+                    .strip_suffix("important")
+                    .and_then(|rest| rest.trim_end().strip_suffix('!'))
+                    .unwrap_or(&value);
+                !NO_SIZE.contains(&value.trim())
+            }
         })
     })
+}
+
+/// The `.class` and `#id` selectors the page's own `<style>` rules size (#7287): a rule's selector
+/// list entry must be exactly one class or one ID. `sizedSelectors` in compiler.mjs; like its
+/// pattern, a rule is the text after one brace and up to the next opening brace, then a body
+/// holding no brace.
+fn sized_selectors(tree: &Tree, elements: &[(Id, usize)]) -> std::collections::HashSet<String> {
+    let mut sized = std::collections::HashSet::new();
+    for &(id, _) in elements {
+        if tree.name(id) != "style" {
+            continue;
+        }
+        let css = without_comments(&tree.text(id));
+        let mut start = 0;
+        let mut at = 0;
+        while let Some(offset) = css[at..].find(['{', '}']) {
+            let brace = at + offset;
+            if css.as_bytes()[brace] == b'}' {
+                start = brace + 1;
+                at = brace + 1;
+                continue;
+            }
+            let after = brace + 1;
+            match css[after..].find(['{', '}']).map(|offset| after + offset) {
+                Some(end) if css.as_bytes()[end] == b'}' => {
+                    if sizes_itself(&css[after..end]) {
+                        sized.extend(
+                            css[start..brace]
+                                .split(',')
+                                .map(str::trim)
+                                .filter(|selector| simple_selector(selector))
+                                .map(str::to_owned),
+                        );
+                    }
+                    start = end + 1;
+                    at = end + 1;
+                }
+                _ => {
+                    start = after;
+                    at = after;
+                }
+            }
+        }
+    }
+    sized
+}
+
+/// CSS with its `/* ... */` comments taken out; an unclosed one stays, as the JS pattern leaves it.
+fn without_comments(css: &str) -> String {
+    let mut out = String::with_capacity(css.len());
+    let mut rest = css;
+    while let Some(open) = rest.find("/*") {
+        let Some(close) = rest[open + 2..].find("*/") else {
+            break;
+        };
+        out.push_str(&rest[..open]);
+        rest = &rest[open + 2 + close + 2..];
+    }
+    out.push_str(rest);
+    out
+}
+
+/// Exactly one class or one ID: `.name` or `#name`, a name that starts with a letter, `_` or `-`.
+fn simple_selector(selector: &str) -> bool {
+    let mut chars = selector.chars();
+    matches!(chars.next(), Some('.' | '#'))
+        && chars
+            .next()
+            .is_some_and(|c| c.is_ascii_alphabetic() || c == '_' || c == '-')
+        && chars.all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
 }
 
 const TOKEN: &str = "--tmt-ui-";
@@ -294,10 +383,19 @@ fn stages_and_tokens(
     warn: &mut impl FnMut(Id, usize, &'static str, String),
 ) {
     let tokens = release_tokens(bundle);
+    let sized = sized_selectors(tree, elements);
     for &(id, ordinal) in elements {
         let tag = tree.name(id);
         if tree.attr(id, "data-tmt-ds-scope").is_some()
             && !sizes_itself(tree.attr(id, "style").unwrap_or_default())
+            && !tree
+                .attr(id, "class")
+                .unwrap_or_default()
+                .split_ascii_whitespace()
+                .any(|name| sized.contains(&format!(".{name}")))
+            && !tree
+                .attr(id, "id")
+                .is_some_and(|value| !value.is_empty() && sized.contains(&format!("#{value}")))
         {
             warn(
                 id,
@@ -566,14 +664,18 @@ mod tests {
                 .map(|(name, value)| format!(" {name}=\"{}\"", value.as_str().unwrap()))
                 .collect::<String>();
             let text = case["text"].as_str().unwrap_or_default();
-            let source =
-                format!("<meta name=\"tmt-ds\" content=\"tmt-gui\">\n<{tag}{attrs}>{text}</{tag}>");
+            // The page's own `<style>`, when the case has one, goes on the line before (#7287).
+            let style = case["style"].as_str();
+            let source = format!(
+                "<meta name=\"tmt-ds\" content=\"tmt-gui\">\n{}<{tag}{attrs}>{text}</{tag}>",
+                style.map_or(String::new(), |css| format!("<style>{css}</style>\n"))
+            );
             let report = crate::page_check::check(&source).unwrap();
             let codes = report
                 .findings
                 .iter()
                 .map(|finding| {
-                    assert_eq!(finding.line, 2);
+                    assert_eq!(finding.line, if style.is_some() { 3 } else { 2 });
                     finding.code
                 })
                 .collect::<Vec<_>>();

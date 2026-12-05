@@ -3412,8 +3412,11 @@ Two blocks have a side effect that the batch carries in the same publication:
 - A `mockup` block's `markup` passes the page check (`tmt colab page check`) when the batch adds or
   changes it, or its `system` or `lock`: any finding refuses the batch as `COLAB_BLOCK_MARKUP`. The
   markup is checked as the frame draws it, with the block's pin written in (#7244), so for the built-in
-  `tmt-gui` the design-system findings refuse it too, among them a `data-tmt-ds-scope` stage whose own
-  `style` sets no height (`ds-scope-unsized`) and a `var(--tmt-ui-…)` the release never names
+  `tmt-gui` the design-system findings refuse it too, among them a `data-tmt-ds-scope` stage with no
+  height (`ds-scope-unsized`: neither its own `style` nor a rule of the page's `<style>` whose selector
+  is exactly one of its classes or its `#id` sets a height, a block size or an aspect ratio, and
+  `auto`, `initial`, `inherit`, `unset`, `revert` or `revert-layer` sets none, #7287) and a
+  `var(--tmt-ui-…)` the release never names
   (`unknown-ds-token`). Another system's release is not at hand, so its markup is checked when drawn.
   The parent admits it before the decoder is asked to prepare the batch, as it does an HTML page's
   source.

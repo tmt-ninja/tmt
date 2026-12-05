@@ -276,8 +276,14 @@ export function checkElements(elements, pin, bundle, pageElements = []) {
     }
   }
   const tokens = releaseTokens(bundle);
+  const sized = sizedSelectors(elements);
   elements.forEach(({ tag, attrs, text }, index) => {
-    if (Object.hasOwn(attrs, 'data-tmt-ds-scope') && !sizesItself(attrs.style))
+    if (
+      Object.hasOwn(attrs, 'data-tmt-ds-scope') &&
+      !sizesItself(attrs.style) &&
+      !(attrs.class ?? '').split(/\s+/).some((name) => name && sized.has(`.${name}`)) &&
+      !(attrs.id && sized.has(`#${attrs.id}`))
+    )
       findings.push({ code: 'ds-scope-unsized', tag, index, system });
     // A system whose CSS names no `--tmt-ui-*` property has no such tokens to check against.
     if (!tokens.size) return;
@@ -293,14 +299,39 @@ export function checkElements(elements, pin, bundle, pageElements = []) {
 
 /** The properties that give a stage a block size of its own. */
 const STAGE_SIZES = new Set(['height', 'block-size', 'min-height', 'min-block-size', 'aspect-ratio']);
-/** Whether a `style` attribute gives its element a block size. */
+/** Values that leave a stage with no size of its own (#7287). */
+const NO_SIZE = new Set(['', 'auto', 'initial', 'inherit', 'unset', 'revert', 'revert-layer']);
+/** Whether some declarations (a `style` attribute or a rule's body) give an element a block size:
+ * a size property with a real value. `sizes_itself` in the Rust page check is the same rule. */
 const sizesItself = (style = '') =>
-  style
-    .split(';')
-    .some((declaration) => {
-      const colon = declaration.indexOf(':');
-      return colon > 0 && STAGE_SIZES.has(declaration.slice(0, colon).trim().toLowerCase());
-    });
+  style.split(';').some((declaration) => {
+    const colon = declaration.indexOf(':');
+    if (colon <= 0 || !STAGE_SIZES.has(declaration.slice(0, colon).trim().toLowerCase()))
+      return false;
+    const value = declaration
+      .slice(colon + 1)
+      .replace(/!\s*important\s*$/i, '')
+      .trim()
+      .toLowerCase();
+    return !NO_SIZE.has(value);
+  });
+/** The `.class` and `#id` selectors the page's own `<style>` rules size (#7287): a rule's selector
+ * list entry must be exactly one class or one ID. `sized_selectors` in the Rust page check. */
+const sizedSelectors = (elements) => {
+  const sized = new Set();
+  for (const { tag, text } of elements) {
+    if (tag !== 'style' || !text) continue;
+    const css = text.replace(/\/\*[\s\S]*?\*\//g, '');
+    for (const [, selectors, body] of css.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+      if (!sizesItself(body)) continue;
+      for (const selector of selectors.split(',')) {
+        const simple = selector.trim();
+        if (/^[.#][A-Za-z_-][\w-]*$/.test(simple)) sized.add(simple);
+      }
+    }
+  }
+  return sized;
+};
 /** A `var()` read of a `--tmt-ui-*` property. */
 const TOKEN_USE = /var\(\s*(--tmt-ui-[A-Za-z0-9_-]+)/g;
 /** Every `--tmt-ui-*` property a release's CSS defines or reads: the tokens a page may read. */
