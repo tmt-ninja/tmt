@@ -200,6 +200,15 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
     verifies the next primary sample includes the admitted child and stores
     its compact member row. Queued Stop keeps the last carry without rescanning.
   - Prompt and final capture integration stays separate from the sample writer.
+  - pending Ben authorization (wake-turn usage row prune). In the merged
+    build only, mirror native `storage/consumption_history/wake_turns.rs::close_started_before`:
+    after closing an eligible wake turn, use the same transaction to delete
+    the oldest 256 rows globally whose `ended_ms` is strictly below the
+    closed turn's end minus 30 days, saturating at zero. Do not prune on a
+    missing eligible turn, prompt opening or read. Keep the existing index
+    and schema. Private fixture checks cover cutoff equality, open and newer
+    rows, the cross-identity cap across successive eligible closes, and
+    rollback of the close and enclosing write on a prune error.
   - Queued `HookCaptureFollowUp` usage is covered by GO1-43.
   - Fine and rollup pruning follows native `consumption_history.rs::prune`
     in the existing sample transaction, on initial sampling or entry into
