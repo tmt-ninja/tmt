@@ -246,7 +246,7 @@ pub(super) fn render_header(
     }
     if host.is_some()
         && app.workspace_selection_visible()
-        && let Some(action) = app.bindings().get("z").cloned()
+        && let Some(action) = app.bindings().get(crate::config::HOST_ACTION_KEY).cloned()
     {
         for (x, width) in [(chip_x, jump_width), (driver_x, driver_width)] {
             if width > 0 {

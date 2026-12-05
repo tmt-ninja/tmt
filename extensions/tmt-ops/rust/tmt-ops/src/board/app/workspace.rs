@@ -853,7 +853,7 @@ impl App {
                 let unchanged = keys.get(&event) == defaults.get(&event);
                 if unchanged
                     && (source.is_some_and(|source| source == "workspace default")
-                        || ((matches!(event.as_str(), "i" | "z")
+                        || (((event == "i" || event == crate::config::HOST_ACTION_KEY)
                             || (self.shell.tab == OpsTab::Activity && event == "u")
                             || (self.shell.tab == OpsTab::Agents && event == "b"))
                             && source.is_none()))
@@ -896,17 +896,18 @@ impl App {
                 Action::parse("talk").expect("factory message action"),
             );
             if let Some(action) = self.workspace_factory_z(Some(&target)) {
-                keys.insert("z".into(), action);
+                keys.insert(crate::config::HOST_ACTION_KEY.into(), action);
             }
         }
         keys
     }
-    /// The tree's factory z follows its recipient.
+    /// The tree's factory host action follows its recipient.
     pub(super) fn workspace_factory_z(&self, recipient: Option<&OpsTarget>) -> Option<Action> {
         if self.shell.tab == OpsTab::Agents && recipient.is_some() {
             Some(Action::parse("jump").expect("factory host action"))
         } else {
-            crate::config::workspace_defaults(self.workspace_scope()).remove("z")
+            crate::config::workspace_defaults(self.workspace_scope())
+                .remove(crate::config::HOST_ACTION_KEY)
         }
     }
     pub(in crate::board) fn workspace_selected_host(&self) -> Option<&str> {
@@ -1150,6 +1151,17 @@ impl App {
         Effect::None
     }
 
+    /// z on Agents: the conversation full screen, or back (#7256).
+    fn zoom_talk(&mut self) -> Effect {
+        if !self.talk_zoomed && self.workspace_selected_member().is_none() {
+            return self.say("Select an agent to zoom its conversation.");
+        }
+        self.talk_zoomed = !self.talk_zoomed;
+        self.invalidate_frame_geometry();
+        self.restore_focus();
+        Effect::None
+    }
+
     pub(in crate::board) fn workspace_action(&mut self, action: OpsUiAction) -> Effect {
         use OpsUiAction::*;
         if self.shell.tab == super::super::shell::OpsTab::Activity
@@ -1230,6 +1242,7 @@ impl App {
             TerminalNew | TerminalType | TerminalFullScreen | TerminalClose | TerminalRename => {
                 return self.terminal_action(action);
             }
+            Zoom => return self.zoom_talk(),
             OrchestrationDay | OrchestrationWeek | OrchestrationMonth | OrchestrationPlans
             | OrchestrationNow | OrchestrationEarlier | OrchestrationLater | AllowOnce
             | FocusHour | EndFocus | ReleaseHeld | Why | OrchestrationSection | JobPause
@@ -1519,6 +1532,9 @@ impl App {
         {
             return effect;
         }
+        if self.talk_zoomed && key.code == KeyCode::Esc && key.modifiers.is_empty() {
+            return self.zoom_talk();
+        }
         if let Some(action) = event_name(key).and_then(|name| self.bindings().remove(&name)) {
             if action.verb == Verb::Ui(OpsUiAction::KeepReply) {
                 // Only the focused Talk composer dispatches this action.
@@ -1534,8 +1550,9 @@ impl App {
             }
             return self.perform(&action);
         }
-        if key.code == KeyCode::Char('C')
-            && key.modifiers.is_empty()
+        // ^L opens the checklist everywhere (#7256).
+        if key.code == KeyCode::Char('l')
+            && key.modifiers == KeyModifiers::CONTROL
             && let Some(OpsTarget::Squad(room)) = self.workspace.selected.clone()
         {
             return self.open_room_checklist(room);
@@ -1760,7 +1777,7 @@ impl App {
             chip: None,
             separator: false,
             key: String::new(),
-            label: "Bindings · z presets".into(),
+            label: format!("Bindings · {} presets", crate::config::HOST_ACTION_KEY),
             choice: Choice::HostAction,
         });
         entries.push(MenuEntry {

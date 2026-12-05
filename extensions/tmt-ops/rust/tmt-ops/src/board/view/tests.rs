@@ -655,9 +655,7 @@ z = "jump"
     );
     let rendered = draw(&app, 120, 30).join("\n");
     assert!(
-        rendered.contains("worker")
-            && rendered.contains("r rename")
-            && !rendered.contains("e edit"),
+        rendered.contains("worker") && !rendered.contains("e edit"),
         "{rendered}"
     );
     let summary = super::super::workspace::render::summary(&app, 120).to_string();
@@ -667,7 +665,6 @@ z = "jump"
     );
     assert!(!app.bindings().contains_key("e"));
     assert_eq!(app.bindings()["z"].verb, crate::action::Verb::Jump);
-    assert_eq!(app.bindings()["r"].text, "rename");
     let help = help_lines(&app).join("\n");
     assert!(
         help.contains("bind.e") && help.contains("'edit' is retired") && help.contains("rename"),

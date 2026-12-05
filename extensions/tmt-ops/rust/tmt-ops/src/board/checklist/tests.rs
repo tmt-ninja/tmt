@@ -325,7 +325,7 @@ fn workspace_checklist_reads_the_visible_room_uuid_and_keeps_its_selection_on_cl
         app.workspace.selected = Some(target.clone());
         app.workspace_reconcile();
         let effect = if matches!(target, OpsTarget::Squad(_)) {
-            app.key(KeyEvent::new(KeyCode::Char('C'), KeyModifiers::NONE))
+            app.key(KeyEvent::new(KeyCode::Char('l'), KeyModifiers::CONTROL))
         } else {
             app.open_checklist()
         };

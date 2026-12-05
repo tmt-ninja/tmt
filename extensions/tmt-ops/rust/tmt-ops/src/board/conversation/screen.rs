@@ -344,7 +344,7 @@ pub(in crate::board) mod tests {
             .join("\n")
     }
     fn press_l(app: &mut App) {
-        app.key(KeyEvent::new(KeyCode::Char('l'), KeyModifiers::NONE));
+        app.key(KeyEvent::new(KeyCode::Char('v'), KeyModifiers::NONE));
     }
     fn screen(text: &str, read_ms: u64) -> Observation {
         let rows = foreign::parse(text);

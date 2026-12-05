@@ -76,6 +76,8 @@ pub(in crate::board) struct State {
     /// The matrix column: the recipient of the selected route.
     pub target: Option<String>,
     pub matrix: route_matrix::Selection,
+    /// The Activity area shown full screen, other than the matrix, which has its own (#7256).
+    pub zoom: Option<Section>,
     /// The last journal read, for the member it was read for.
     /// The Why dialog, while open.
     pub form: Option<Box<plan_form::Form>>,
@@ -154,6 +156,7 @@ impl Default for State {
             selected: None,
             target: None,
             matrix: Default::default(),
+            zoom: None,
             why: None,
             form: None,
             job_text: None,

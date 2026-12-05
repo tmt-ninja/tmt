@@ -138,12 +138,15 @@ impl App {
         let target = crate::board::app::RowTarget::Workspace(row.target.clone());
         if let Some(raw) = self.target_row(&target) {
             let bindings = self.bindings();
-            let host_action = bindings.get("z").map(|action| ("z", action)).or_else(|| {
-                bindings
-                    .iter()
-                    .find(|(_, action)| action.verb == crate::action::Verb::Jump)
-                    .map(|(key, action)| (key.as_str(), action))
-            });
+            let host_action = bindings
+                .get(crate::config::HOST_ACTION_KEY)
+                .map(|action| (crate::config::HOST_ACTION_KEY, action))
+                .or_else(|| {
+                    bindings
+                        .iter()
+                        .find(|(_, action)| action.verb == crate::action::Verb::Jump)
+                        .map(|(key, action)| (key.as_str(), action))
+                });
             lines.push(actions::host_preview(
                 raw,
                 self.driver,

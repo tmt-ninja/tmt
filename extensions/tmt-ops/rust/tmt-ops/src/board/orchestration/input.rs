@@ -68,6 +68,9 @@ impl App {
         let focus = self.orchestration.focus();
         let rules = self.orchestration.on_page(super::DeckPage::Rules);
         let jobs = self.orchestration.on_page(super::DeckPage::Jobs);
+        if action == Ui::Zoom {
+            return Some(self.activity_zoom());
+        }
         if action == Ui::DeckPrevious || action == Ui::DeckNext {
             return Some(self.orchestration_control(Control::Turn(action == Ui::DeckNext)));
         }
@@ -125,6 +128,8 @@ impl App {
             Ui::FocusHour => Control::Focus(true),
             Ui::EndFocus => Control::Focus(false),
             Ui::ReleaseHeld if focus == Section::Matrix => Control::Resume,
+            // r does it now everywhere: release a held pair, or run the selected job (#7256).
+            Ui::ReleaseHeld if jobs => Control::JobRun,
             Ui::ReleaseHeld => return Some(Effect::None),
             Ui::Why if matches!(focus, Section::Chart | Section::Agents) || jobs => {
                 return Some(self.workspace_action(Ui::WorkspaceSnapshots));
@@ -139,6 +144,8 @@ impl App {
             Ui::JobNew if rules => Control::PlanNew,
             Ui::JobNew => return Some(Effect::None),
             Ui::PlanToggle if rules => Control::PlanToggle,
+            // Space turns things on and off: a rule, or a job's pause (#7256).
+            Ui::PlanToggle if jobs => Control::JobPause,
             Ui::PlanToggle => return Some(Effect::None),
             Ui::PlanOnly if jobs => Control::JobOpen,
             Ui::PlanOnly if focus == Section::Agents => {
@@ -285,6 +292,7 @@ impl App {
             }
             Control::SelectSection(section) => {
                 state.section = section;
+                state.zoom = None;
                 if section != super::Section::Matrix {
                     state.matrix.expanded = false;
                 }
@@ -301,6 +309,7 @@ impl App {
                     1
                 };
                 state.section = sections[(at + step) % sections.len()];
+                state.zoom = None;
                 if state.section != super::Section::Matrix {
                     state.matrix.expanded = false;
                 }

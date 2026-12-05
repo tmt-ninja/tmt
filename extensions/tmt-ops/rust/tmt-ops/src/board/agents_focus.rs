@@ -290,7 +290,7 @@ pub(in crate::board) fn render(frame: &mut Frame, app: &App, area: Rect) {
                 app,
                 &app.workspace_bindings(),
                 crate::action::Verb::Jump,
-                "z",
+                crate::config::HOST_ACTION_KEY,
             );
             let terminal_available = raw.is_some_and(|row| {
                 (row["pane"]["location"]["host"] == super::new_member::model::BUILT_IN_HOST

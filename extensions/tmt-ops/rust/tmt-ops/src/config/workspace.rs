@@ -366,6 +366,9 @@ pub struct WorkspaceKeys {
     pub notices: Vec<String>,
 }
 
+/// The key that runs an agent's host action, jump by default (#7256: z zooms a pane).
+pub(crate) const HOST_ACTION_KEY: &str = "J";
+
 pub(crate) fn defaults(scope: OpsKeyScope) -> Bindings {
     default_bindings(scope).clone()
 }
@@ -407,8 +410,7 @@ fn build_defaults(scope: OpsKeyScope) -> Bindings {
             ("w", "why"),
             ("tab", "orchestration-section"),
             ("backtab", "orchestration-section"),
-            ("p", "job-pause"),
-            ("x", "job-run"),
+            ("z", "zoom"),
             ("e", "orchestration-edit"),
             ("n", "job-new"),
             ("space", "plan-toggle"),
@@ -444,11 +446,12 @@ fn build_defaults(scope: OpsKeyScope) -> Bindings {
             ("o", "open"),
             ("D", "digest"),
             ("c", "timers"),
-            ("C", "member-checklist"),
+            ("ctrl-l", "member-checklist"),
             ("T", "pane-talk"),
             ("M", "pane-measure"),
             ("ctrl-g", "member-back"),
             ("ctrl-k", "keep-reply"),
+            ("z", "zoom"),
         ]
     } else {
         vec![
@@ -484,28 +487,29 @@ fn build_defaults(scope: OpsKeyScope) -> Bindings {
     };
     match scope {
         OpsKeyScope::Reader | OpsKeyScope::Orchestration => {}
+        // e renames or edits everywhere; a squad's rename is in its manage menu (#7256).
         OpsKeyScope::Squad => entries.extend([
-            ("r", "rename"),
-            ("z", "jump"),
+            (HOST_ACTION_KEY, "jump"),
             ("o", "open"),
             ("D", "digest"),
-            ("m", "manage"),
+            ("e", "manage"),
             ("N", "create-squad"),
             ("H", "hide-squad"),
             ("S", "show-squad"),
             ("x", "delete-squad"),
         ]),
         OpsKeyScope::Member => entries.extend([
-            ("r", "rename"),
+            ("e", "rename"),
             ("enter", "talk"),
             ("ctrl-k", "keep-reply"),
-            ("z", "jump"),
+            (HOST_ACTION_KEY, "jump"),
             ("o", "open"),
             ("x", "remove-member"),
-            ("C", "member-checklist"),
+            ("ctrl-l", "member-checklist"),
             ("m", "order-member"),
             ("D", "digest"),
             ("t", "terminal-new"),
+            ("z", "zoom"),
         ]),
         OpsKeyScope::Terminal => entries.extend([
             ("t", "terminal-new"),
@@ -515,7 +519,7 @@ fn build_defaults(scope: OpsKeyScope) -> Bindings {
             ("e", "terminal-rename"),
             ("x", "terminal-close"),
         ]),
-        OpsKeyScope::Pool => entries.extend([("m", "manage"), ("N", "create-squad")]),
+        OpsKeyScope::Pool => entries.extend([("e", "manage"), ("N", "create-squad")]),
     }
     if matches!(
         scope,
@@ -1385,7 +1389,7 @@ mod tests {
             .unwrap();
         assert_eq!(selected.sources["o"], "selected squad section.bind");
         assert_eq!(selected.bindings["o"].text, "open {link}");
-        assert_eq!(selected.sources["z"], "workspace default");
+        assert_eq!(selected.sources["J"], "workspace default");
     }
     fn config(text: &str) -> Config {
         Config {
@@ -1828,7 +1832,7 @@ mod tests {
             let factory = config("").workspace_keys(scope, None, None).unwrap();
             assert_eq!(factory.bindings["ctrl-g"].text, "member-back", "{scope:?}");
             if matches!(scope, OpsKeyScope::Squad | OpsKeyScope::Member) {
-                assert_eq!(factory.bindings["z"].text, "jump", "{scope:?}");
+                assert_eq!(factory.bindings["J"].text, "jump", "{scope:?}");
             }
         }
         for (key, warns) in [("x", true), ("ctrl-x", false), ("alt-x", false)] {
@@ -2029,7 +2033,6 @@ mod tests {
                 );
                 assert!(!keys.bindings.contains_key("e"), "{scope:?}");
                 assert_eq!(keys.bindings["z"].verb, Verb::Jump, "{scope:?}");
-                assert_eq!(keys.bindings["r"].text, "rename", "{scope:?}");
             }
             assert_eq!(config.document.to_string(), before);
         }

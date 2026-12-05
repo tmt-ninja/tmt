@@ -659,7 +659,7 @@ mod tests {
                 app.look(),
             );
             let name: String = before.content.iter().map(|cell| cell.symbol()).collect();
-            row.open_hint = Some(Line::from(" z open"));
+            row.open_hint = Some(Line::from(" J open"));
             let mut after = Buffer::empty(area);
             paint(
                 &mut after,

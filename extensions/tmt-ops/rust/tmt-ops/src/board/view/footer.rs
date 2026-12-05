@@ -82,6 +82,10 @@ pub(in crate::board) fn key_label(event: &str) -> &str {
         "tab" => "Tab",
         "pageup" => "PgUp",
         "pagedown" => "PgDn",
+        "ctrl-l" => "^L",
+        "ctrl-k" => "^K",
+        "ctrl-g" => "^G",
+        "ctrl-r" => "^R",
         other => other,
     }
 }
@@ -446,7 +450,7 @@ fn agents_legend(app: &App) -> Option<Hints> {
     let row: &[(Ui, &str, &str)] = if app.workspace_selected_member().is_some() {
         &[
             (Ui::NewMember, "n", "new"),
-            (Ui::Rename, "r", "rename"),
+            (Ui::Rename, "e", "rename"),
             (Ui::OrderMember, "m", "move"),
             (Ui::RemoveMember, "x", "close"),
             (Ui::MemberSession, "R", "resume"),
@@ -461,23 +465,23 @@ fn agents_legend(app: &App) -> Option<Hints> {
             {
                 &[
                     (Ui::NewMember, "n", "new"),
-                    (Ui::Rename, "r", "rename"),
-                    (Ui::Manage, "m", "manage"),
+                    (Ui::Rename, "e", "rename"),
+                    (Ui::Manage, "e", "manage"),
                     (Ui::CreateSquad, "N", "create squad"),
                     (Ui::ShowSquad, "S", ""),
                 ]
             }
             Some(OpsTarget::Squad(_)) => &[
                 (Ui::NewMember, "n", "new"),
-                (Ui::Rename, "r", "rename"),
-                (Ui::Manage, "m", "manage"),
+                (Ui::Rename, "e", "rename"),
+                (Ui::Manage, "e", "manage"),
                 (Ui::DeleteSquad, "x", "delete"),
                 (Ui::CreateSquad, "N", "create squad"),
                 (Ui::HideSquad, "H", ""),
             ],
             Some(OpsTarget::Pool) => &[
                 (Ui::NewMember, "n", "new"),
-                (Ui::Manage, "m", "manage"),
+                (Ui::Manage, "e", "manage"),
                 (Ui::CreateSquad, "N", "create squad"),
             ],
             _ => &[(Ui::NewMember, "n", "new")],
@@ -576,17 +580,17 @@ fn activity_pairs(app: &App, width: usize) -> Vec<Hint> {
         Section::Matrix => {
             moves.extend([
                 ("↑↓←→".into(), "cell".into()),
-                ("s".into(), "squad".into()),
+                ("/".into(), "squad".into()),
                 ("Esc".into(), "agent".into()),
             ]);
             actions.push((Ui::Why, "w", "why"));
             actions.push((
-                Ui::JobRun,
-                "x",
+                Ui::Zoom,
+                "z",
                 if state.matrix.expanded {
                     "close"
                 } else {
-                    "expand"
+                    "zoom"
                 },
             ));
             let (restricted, held) = crate::board::orchestration::route_matrix::actions(app);
@@ -629,8 +633,8 @@ fn activity_pairs(app: &App, width: usize) -> Vec<Hint> {
                 actions.push((Ui::PlanOnly, "enter", "show text"));
                 if job.key.is_some() {
                     actions.extend([
-                        (Ui::JobPause, "p", "pause/resume"),
-                        (Ui::JobRun, "x", "run"),
+                        (Ui::PlanToggle, "space", "pause/resume"),
+                        (Ui::ReleaseHeld, "r", "run"),
                         (Ui::OrchestrationEdit, "e", "edit"),
                     ]);
                 }
@@ -640,6 +644,15 @@ fn activity_pairs(app: &App, width: usize) -> Vec<Hint> {
     }
     if state.focus() == Section::Deck {
         actions.push((Ui::DeckNext, "]", "page"));
+    }
+    // z shows the focused area full screen; the matrix names its own above (#7256).
+    if state.focus() != Section::Matrix {
+        let word = if state.zoom.is_some() {
+            "close"
+        } else {
+            "zoom"
+        };
+        actions.push((Ui::Zoom, "z", word));
     }
     if state.focus() == Section::Agents
         && !bindings.contains_key("h")
