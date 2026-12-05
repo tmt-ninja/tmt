@@ -1,11 +1,5 @@
 import { expect, it } from 'vite-plus/test';
-import {
-  allowCandidates,
-  pendingNeedsYou,
-  unansweredQuestions,
-  type NeedsYouCandidate,
-} from '../src/needs-you.js';
-import type { TerminalSend } from '../src/ask-remote.js';
+import { pendingNeedsYou, unansweredQuestions, type NeedsYouCandidate } from '../src/needs-you.js';
 import type { Question } from '../src/questions.js';
 import type { CommentView } from '../src/thread-records.js';
 
@@ -135,41 +129,4 @@ it('keeps handled attention in the admitted viewer stream and matches the exact 
   expect(
     pendingNeedsYou([{ ...item, version: 'authored-version-two' }], true, handled),
   ).toHaveLength(1);
-});
-
-it('lists each waiting terminal line first, trimmed, and never as acknowledged', () => {
-  const send = (
-    sendId: string,
-    state: TerminalSend['state'],
-    line = 'cargo test',
-  ): TerminalSend => ({
-    sendId,
-    terminalId: `term_${'a'.repeat(32)}`,
-    memberId: 'm',
-    member: 'gui-4',
-    senderId: 's',
-    sender: 'worker',
-    line,
-    createdAtMs: 0,
-    expiresAtMs: 600_000,
-    state,
-  });
-  const allow = allowCandidates(
-    [send('waiting', 'pending', 'x'.repeat(100)), send('typed', 'typed'), send('late', 'pending')],
-    600_000,
-  );
-  expect(allow).toEqual([]);
-  const now = allowCandidates(
-    [send('waiting', 'pending', 'x'.repeat(100)), send('typed', 'typed')],
-    1_000,
-  );
-  expect(now.map(({ id, title, agents }) => [id, title.length, agents])).toEqual([
-    ['waiting', 80, ['worker']],
-  ]);
-  const listed = pendingNeedsYou(
-    [candidate('review', 'waiting', 'review'), ...now],
-    false,
-    new Set(now.map((item) => JSON.stringify([item.kind, item.id, item.title]))),
-  );
-  expect(listed.map(({ id }) => id)).toEqual(['waiting', 'review']);
 });

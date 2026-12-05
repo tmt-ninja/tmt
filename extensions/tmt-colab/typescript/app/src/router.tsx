@@ -160,7 +160,7 @@ import { NewPageDialog } from './new-page-dialog.js';
 import { useQuickSwitcher } from './quick-switcher-context.js';
 import { NeedsYouHeader } from './needs-you-header.js';
 import { shareView } from './share-view.js';
-import { pendingNeedsYou, type NeedsYouCandidate, allowCandidates } from './needs-you.js';
+import { pendingNeedsYou, type NeedsYouCandidate } from './needs-you.js';
 import { needsYouTarget, readNeedsYouAcknowledgements } from './needs-you-acknowledgement.js';
 import { useReplyNotifications } from './use-reply-notifications.js';
 import { ReplyNotificationObserver } from './reply-notifications.js';
@@ -3222,7 +3222,7 @@ function OpenPage({
     ...reviewLayer.navigation,
   ]);
   const needsYouItems: NeedsYouCandidate[] = pendingNeedsYou(
-    [...allowCandidates(terminalSends.sends, terminalSends.now), ...attentionVersions.items],
+    attentionVersions.items,
     view.questions !== undefined,
     attentionScope && attentionBinding
       ? readNeedsYouAcknowledgements(view.own ?? {}, attentionScope, attentionBinding.deviceId)
@@ -3448,7 +3448,6 @@ function OpenPage({
                   attentionVersions.ready
                 }
                 menuFocus={needsYouMenuFocus}
-                terminalSends={terminalSends}
                 href={(item) =>
                   routing.pageHref(
                     snapshot.id,

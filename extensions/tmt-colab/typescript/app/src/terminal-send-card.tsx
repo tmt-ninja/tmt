@@ -20,7 +20,7 @@ export interface TerminalSends {
 
 const EMPTY: Omit<TerminalSends, 'answer'> = { sends: [], now: 0 };
 
-/** One state per Remote session, so the Chat card and the Needs-you card settle together. It
+/** One state per Remote session, so every open card settles together. It
  * reads only while something shows it and the page is visible, and only for a session whose
  * Remote offers terminal sends: the owner's own browser. Any other session never asks. */
 class TerminalSendStore {
@@ -123,19 +123,16 @@ function clock(ms: number): string {
   return new Intl.DateTimeFormat(undefined, { timeStyle: 'short' }).format(new Date(ms));
 }
 
-/** One line an agent asked to type. In Chat it is that agent's own bubble; in the Needs-you
- * dialog (`plain`) the same content, the dialog being its only frame. Waiting, it asks the person
+/** One line an agent asked to type, as that agent's own Chat bubble. Waiting, it asks the person
  * to Allow or Decline; settled, it says how it ended, where and when. */
 export function TerminalSendCard({
   send,
   answer,
   now,
-  plain = false,
 }: {
   send: TerminalSend;
   answer(sendId: string, allow: boolean): Promise<void>;
   now: number;
-  plain?: boolean;
 }) {
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<string>();
@@ -160,7 +157,7 @@ export function TerminalSendCard({
   }
   if (waiting) {
     const content = (
-      <div className="terminal-send" data-state="pending" data-plain={plain || undefined}>
+      <div className="terminal-send" data-state="pending">
         <span className="terminal-send-chip">
           <span aria-hidden="true">◆</span> {text.terminalSend.waiting}
         </span>
@@ -197,9 +194,7 @@ export function TerminalSendCard({
         </div>
       </div>
     );
-    return plain ? (
-      content
-    ) : (
+    return (
       <ConversationTurn role="agent" author={send.sender} at={send.createdAtMs}>
         {content}
       </ConversationTurn>

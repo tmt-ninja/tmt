@@ -363,8 +363,8 @@ export const text = {
   needsYouClearBody: (count: number) => `Mark these ${count} items as handled for you.`,
   needsYouClearFailed:
     'Could not clear every item. Your remaining items are still listed; try again.',
-  needsYouGroup: (kind: 'allow' | 'reading' | 'answer' | 'review', count: number) =>
-    `${kind === 'allow' ? 'Please allow' : kind === 'reading' ? 'Please read' : kind === 'answer' ? 'Please answer' : 'Please confirm'} · ${count}`,
+  needsYouGroup: (kind: 'reading' | 'answer' | 'review', count: number) =>
+    `${kind === 'reading' ? 'Please read' : kind === 'answer' ? 'Please answer' : 'Please confirm'} · ${count}`,
 
   browserUnsupported: 'Unsupported browser',
   browserUpdate: 'Update your browser',
@@ -733,7 +733,6 @@ export const text = {
     nothingTyped: 'nothing was typed',
     failed: 'The answer was not sent. Try again.',
     unavailable: 'Answering is not available in this session.',
-    dialogTitle: 'Allow a terminal line?',
   },
   agentTypingStatus: (name: string) => `${name} is working on a reply`,
   recoveryRequired: 'Reconnect to resume live updates.',
