@@ -1802,7 +1802,7 @@ exec ${quote(peer)} ${quote(fixture.executables.cli.executable)} ${quote(scenari
           ?.split('│')[0];
       const checklistTab = (screen: string) =>
         screen.match(
-          /\bT[ \t]+Talk[ \t]+M[ \t]+Measure[ \t]+C[ \t]+(Checklist(?: [0-9]+)?)[ \t]*$/m
+          /\bT[ \t]+Talk[ \t]+M[ \t]+Measure[ \t]+\^L[ \t]+(Checklist(?: [0-9]+)?)[ \t]*$/m
         )?.[1];
       await fixture.waitForCapture(
         (screen) => screen.includes('OPS / UI') && screen.includes('Scope: product'),
@@ -2722,7 +2722,7 @@ child.stdout.pipe(process.stdout);
 
       // l on the Talk pane shows the live screen.
       fixture.tmux(['send-keys', '-t', shell.pane, 'Tab']);
-      fixture.tmux(['send-keys', '-t', shell.pane, '-l', 'l']);
+      fixture.tmux(['send-keys', '-t', shell.pane, '-l', 'v']);
       await fixture.waitForCapture((current) => current.includes('Live screen'), shell.pane);
       await fixture.waitFor(
         () => screen().includes('red words plain'),
@@ -2745,7 +2745,7 @@ child.stdout.pipe(process.stdout);
       await fixture.waitFor(() => Number(tick()) > first, 10_000, `the screen moves:\n${screen()}`);
 
       // l again returns to the chat and the reads stop.
-      fixture.tmux(['send-keys', '-t', shell.pane, '-l', 'l']);
+      fixture.tmux(['send-keys', '-t', shell.pane, '-l', 'v']);
       await fixture.waitForCapture((current) => !current.includes('Live screen'), shell.pane);
       expect(screen()).not.toContain('red words');
       void member;
