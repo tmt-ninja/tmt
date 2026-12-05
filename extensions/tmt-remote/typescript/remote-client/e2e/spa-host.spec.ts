@@ -429,17 +429,24 @@ test.describe('route identities in the shared top bar', () => {
               window.dispatchEvent(new PopStateEvent('popstate'));
               window.dispatchEvent(new HashChangeEvent('hashchange'));
             }, path);
-            const title = page.locator('.tmt-ui-topbar-navigation h1');
-            await expect(page.locator('h1'), path).toHaveCount(1);
-            await expect(page.locator('.tmt-ui-shell-main h1,.root-title-row'), path).toHaveCount(
-              0,
-            );
+            const digest = path === '/digest';
             const main = page.locator('.tmt-ui-shell-main');
+            const barTitle = page.locator('.tmt-ui-topbar-navigation h1');
+            const title = digest ? main.locator('[data-shell-head-row] h1') : barTitle;
+            await expect(page.locator('h1'), path).toHaveCount(1);
+            await expect(page.locator('.root-title-row'), path).toHaveCount(0);
+            if (digest) {
+              await expect(title, path).toHaveText('Digest');
+              await expect(main.locator('h1'), path).toHaveCount(1);
+              await expect(barTitle, path).toHaveCount(0);
+            } else {
+              await expect(main.locator('h1'), path).toHaveCount(0);
+              await expect(title.locator('.tmt-ui-topbar-title-current'), path).toHaveCount(0);
+              await expect(title.locator('.tmt-ui-topbar-title-prefix'), path).toHaveCount(0);
+              await expect(title, path).toHaveClass(/\btmt-ui-visually-hidden\b/);
+            }
             if (path.startsWith('/remote')) await expect(main).toHaveAttribute('data-remote-view');
             else await expect(main).not.toHaveAttribute('data-remote-view');
-            await expect(title.locator('.tmt-ui-topbar-title-current'), path).toHaveCount(0);
-            await expect(title.locator('.tmt-ui-topbar-title-prefix'), path).toHaveCount(0);
-            await expect(title, path).toHaveClass(/\btmt-ui-visually-hidden\b/);
             await expect(page.locator('.tmt-ui-shell-bar'), path).toHaveCSS(
               'background-color',
               'rgba(0, 0, 0, 0)',
@@ -448,15 +455,29 @@ test.describe('route identities in the shared top bar', () => {
               'background-color',
               'rgba(0, 0, 0, 0)',
             );
-            const geometry = await title.evaluate((node) => {
-              const bar = node.closest('.tmt-ui-topbar')!.getBoundingClientRect();
-              const box = node.getBoundingClientRect();
-              return {
-                inside: box.top >= bar.top && box.bottom <= bar.bottom,
-                overflow: document.documentElement.scrollWidth > innerWidth,
-              };
-            });
-            expect(geometry, path).toEqual({ inside: true, overflow: false });
+            if (digest) {
+              const heading = (await title.boundingBox())!;
+              const pill = (await page.locator('.tmt-ui-topbar .tmt-ui-shell-open').boundingBox())!;
+              const bar = (await page.locator('.tmt-ui-topbar').boundingBox())!;
+              expect(heading.y, path).toBe(width === 1440 ? pill.y : bar.y + bar.height);
+              expect(heading.x, path).toBe((await main.locator('main.digest').boundingBox())!.x);
+              if (width === 390)
+                expect(heading.y - pill.y - pill.height, path).toBeGreaterThanOrEqual(8);
+              expect(
+                await page.evaluate(() => document.documentElement.scrollWidth > innerWidth),
+                path,
+              ).toBe(false);
+            } else {
+              const geometry = await title.evaluate((node) => {
+                const bar = node.closest('.tmt-ui-topbar')!.getBoundingClientRect();
+                const box = node.getBoundingClientRect();
+                return {
+                  inside: box.top >= bar.top && box.bottom <= bar.bottom,
+                  overflow: document.documentElement.scrollWidth > innerWidth,
+                };
+              });
+              expect(geometry, path).toEqual({ inside: true, overflow: false });
+            }
             if (process.env.TMT_REMOTE_CAPTURE_DIR && path === '/digest') {
               await page.screenshot({
                 path: join(
@@ -956,8 +977,7 @@ test.describe('the app in a browser', () => {
     const brand = rail.locator('> .tmt-ui-shell-brand');
     const header = page.getByRole('heading', { level: 1 });
     const open = page.getByRole('button', { name: /^tmt · / });
-    // The brand sits in the bar's pill and the menu's head; the single route heading follows the
-    // pill in the top bar's left group (#7026).
+    // The pill names the module. Digest owns its single heading in the shared content row.
     await expect(page.locator('.root-title-row')).toHaveCount(0);
     await expect(header).toHaveText('Digest');
     await expect(open).toHaveAccessibleName('tmt · Digest');
@@ -974,8 +994,8 @@ test.describe('the app in a browser', () => {
     expect(Math.round(brandBox!.y + brandBox!.height)).toBeLessThanOrEqual(
       Math.round(railBox!.y + railBox!.height),
     );
-    await expect(header).toHaveCSS('font-size', '16px');
-    // The route heading includes its module prefix without repeating the menu's brand.
+    await expect(header).toHaveCSS('font-size', '37px');
+    // The heading has no brand or duplicate module prefix.
     await expect(header.locator('.tmt-ui-wordmark, .tmt-ui-brand')).toHaveCount(0);
     await expect(header).toHaveText('Digest');
     await expect(page.locator('.tmt-ui-module-menu-title')).toHaveCount(0);
