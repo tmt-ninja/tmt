@@ -846,21 +846,19 @@ test.describe('the app in a browser', () => {
       }
   });
 
-  test('the Remote rail never retains invitation query or fragment', async () => {
-    const { page } = await openApp('/remote/join?token=private-query#private-fragment');
-    // The closed menu holds the rail's links: the pill opens it first (#7026).
-    await openModulePages(page);
-    await page.locator('nav.tmt-ui-rail a[data-id="digest"]').click();
-    await expect(page.locator('.tmt-ui-shell-main')).toHaveAttribute('data-route', 'digest');
-    const remote = page.locator('nav.tmt-ui-rail a[data-id="remote"]');
-    const href = new URL((await remote.getAttribute('href'))!, page.url());
-    expect(href.search).toBe('');
-    expect(href.hash).toBe('');
-    await openModulePages(page);
-    await remote.click();
-    expect(new URL(page.url()).search).toBe('');
-    expect(new URL(page.url()).hash).toBe('');
-    await page.close();
+  test('the retired Remote invitation route refuses without exposing the invitation', async () => {
+    const page = await browser.newPage();
+    try {
+      const retired = await page.goto(`${origin}/remote/join`);
+      expect(retired?.status()).toBe(404);
+      const withQuery = await page.goto(
+        `${origin}/remote/join?token=private-query#private-fragment`,
+      );
+      expect(withQuery?.status()).toBe(400);
+      expect(await withQuery!.text()).not.toMatch(/private-query|private-fragment/);
+    } finally {
+      await page.close();
+    }
   });
 
   test('the rail returns to the last Remote location and My Remotes remains explicit', async () => {
