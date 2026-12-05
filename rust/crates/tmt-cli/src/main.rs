@@ -16,6 +16,7 @@ mod consent;
 mod context_command;
 mod discovery_command;
 mod focus_command;
+mod provider_config_command;
 mod resume_command;
 use tmt_adapters::delivery;
 mod diagnostics;
@@ -122,6 +123,9 @@ fn execute(parsed: invocation::Parsed) -> io::Result<u8> {
             "DRIVER_CALL_REFUSED",
             "tmt runs no command for a host driver; a driver gets what it needs in its request.",
         );
+    }
+    if matches!(parsed.invocation, Invocation::ProvidersShow) {
+        return dispatch(parsed);
     }
     // A driver's pane IDs and targets are known once its syntax is registered.
     // Recovery inspection never participates in optional learning/delivery effects.
@@ -309,6 +313,12 @@ fn dispatch(parsed: invocation::Parsed) -> io::Result<u8> {
                 .as_ref()
                 .expect("paired output")
                 .finish(binding_command::prepare_guarded(request));
+        }
+        Invocation::ProvidersShow => {
+            return output
+                .as_ref()
+                .expect("paired output")
+                .finish(provider_config_command::show());
         }
         Invocation::Config(request) => {
             return output

@@ -151,6 +151,7 @@ pub fn grammar_for(drivers: &[&'static DriverDescriptor]) -> Command {
     .subcommand(installation::driver())
     .subcommand(installation::host())
     .subcommand(settings::config())
+    .subcommand(settings::providers())
     .subcommand(identity::preamble())
     .subcommand(requests::exchanges())
     .subcommand(identity::identity())

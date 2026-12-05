@@ -1683,6 +1683,75 @@ Each driver supplies its own entry through the lifecycle slot `launch_choices`, 
 is an empty fallback. An older Core answers the unknown operation with `API_INPUT_INVALID`, and
 a reader then offers free-form entry only.
 
+## Provider launch configuration
+
+`providers.toml` is an optional, user-edited global file for provider launches.
+It is read from `$TMT_HOME/providers.toml`, then `$XDG_CONFIG_HOME/tmt/providers.toml`,
+then `~/.config/tmt/providers.toml` according to the selected global directory.
+Squads and members share the file. A missing file leaves detected defaults in effect.
+TMT only reads this file and applies it to the launched provider process. It writes
+neither the file nor the provider's settings, and changes no parent shell variables.
+The read accepts a regular UTF-8 file up to 64 KiB and refuses a symlink at the file path.
+
+Each table uses a canonical built-in provider ID and accepts optional `command` and
+`env`. `command` is an array beginning with a nonempty executable string, followed
+by literal arguments. `env` is a table of string values keyed by environment name.
+Names use ASCII letters, digits and underscores and cannot start with a digit.
+`TMT_*`, `TMUX` and `TMUX_PANE` are reserved. An empty string sets an empty value.
+The file is never evaluated by a shell.
+
+```toml
+[agy]
+command = ["agy", "--model", "example-model"]
+
+[agy.env]
+EXAMPLE_LIMIT = "500000"
+```
+
+Launch starts with detected defaults. The file can replace the command and overrides
+environment entries by key. Other variables retain their existing values. For a
+registered provider, an explicit executable path takes precedence over the configured
+executable. A nonempty argument tail on the command line replaces the configured
+argument tail as a unit. TMT's explicit model and effort options still go through
+the driver's existing settings handling. The selected provider's admission rules
+apply even when the configured command starts a wrapper. A configured command applies
+to a new `tmt run` only. Resume, restore and driver switch keep the executable and
+arguments selected by the existing launch policy and apply the selected provider's
+file env to the child. Arbitrary passthrough commands ignore file settings.
+File-sourced values are excluded from stored launch presets and TMT diagnostics.
+
+When file env would change the child environment, default channel mode uses the existing
+fenced plain launch fallback if a channel would otherwise be selected. An explicit
+`--channel` refuses with `CHANNEL_UNSUPPORTED` before the provider starts and names
+`providers.toml` as the cause. A resume with a remembered required channel follows
+the same refusal. Command-only overrides still go through normal channel qualification.
+
+`tmt providers show --json` is a local, read-only CLI surface. It opens no database,
+starts no provider, and returns global defaults before per-invocation arguments:
+
+```json
+{
+  "providers": [
+    {
+      "provider": "agy",
+      "command": { "value": ["agy", "--model", "example-model"], "source": "file" },
+      "env": { "EXAMPLE_LIMIT": { "value": "500000", "source": "file" } }
+    }
+  ]
+}
+```
+
+The response lists built-in providers in name order. The command and each environment
+entry report `detected` or `file` independently. `env` is empty when there are no
+provider-specific overrides or defaults to report. Inherited shell variables are
+excluded. Human output labels the same sources.
+
+An unknown provider or key, malformed TOML, an invalid value or a read failure exits 1
+with `PROVIDER_CONFIG_INVALID`. The error message includes the file path and a one-based
+line and column for parse or validation errors. Read errors without a source position
+include the path. The bad input is excluded from the error. Invalid input refuses a
+provider launch, including resume, before starting the member or provider.
+
 ## Dispatch readiness and input safety
 
 This section describes shipped local dispatch behavior and its limits. It does not

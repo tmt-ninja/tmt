@@ -28,6 +28,7 @@ use tmt_adapters::{
         channel::{ChannelPlan, PaneAddress},
         launch_preset::LaunchSettings,
         lifecycle::{NoLifecycle, RuntimeLifecycle},
+        provider_config::ProviderConfig,
     },
     setup::start_hook_installed,
     storage::{Storage, StorageError},
@@ -114,6 +115,7 @@ pub(super) fn run_bound(
     pane: &str,
     request: RunRequest<'_>,
     settings: &Settings,
+    provider_config: &ProviderConfig,
     effect: &mut LaunchEffect,
     observe_owner: impl FnOnce() -> Option<ProcessIncarnation>,
 ) -> Result<u8, Failure> {
@@ -256,6 +258,7 @@ pub(super) fn run_bound(
         },
         &selected_preferences,
         preset.as_ref(),
+        provider_config,
     )?;
     // A fresh start keeps the old session's launcher: a wrapper may own the account.
     let replay = launch
@@ -263,7 +266,7 @@ pub(super) fn run_bound(
         .as_ref()
         .or(selected_preferences.remembered.as_ref().filter(|_| fresh))
         .and_then(|session| preset.as_ref().filter(|preset| preset.matches(session)));
-    let environment = replay
+    let mut environment = replay
         .map(|preset| preset.environment(|key| std::env::var_os(key).is_some()))
         .unwrap_or_default();
     if let Some(session) = &launch.resumed {
@@ -325,6 +328,30 @@ pub(super) fn run_bound(
         .as_ref()
         .map(|session| session.harness.clone())
         .or_else(|| registry.claim(&launch.command.executable));
+    let provider = launch
+        .command
+        .executable
+        .to_str()
+        .and_then(tmt_core::driver::descriptor::for_executable);
+    let file_command = resume.is_none()
+        && provider
+            .is_some_and(|provider| provider_config.apply_command(provider, &mut launch.command));
+    // A resumed wrapper retains the remembered provider even when its executable
+    // is unknown. A fresh switch uses the selected driver's command above.
+    let file_environment = claim
+        .as_ref()
+        .map(|harness| harness.as_str())
+        .or_else(|| provider.map(|driver| driver.name))
+        .map(|name| provider_config.child_environment(name))
+        .unwrap_or_default();
+    let file_settings = file_command || !file_environment.is_empty();
+    let file_env_changes_child = file_environment
+        .iter()
+        .any(|(key, value)| std::env::var_os(key).as_ref() != Some(value));
+    for (key, value) in file_environment {
+        environment.retain(|(existing, _)| existing != &key);
+        environment.push((key, value));
+    }
     let owner = observe_owner();
     if claim.is_some() && owner.is_none() {
         return Err(Failure::new(
@@ -398,17 +425,24 @@ pub(super) fn run_bound(
     };
     let remember_channel =
         launch.resumed.is_none() || channel != crate::invocation::ChannelMode::Default;
-    let mut channel =
-        preflight(&registry, mode, claim.as_ref(), &launch.command, paths).map_err(|error| {
-            if handing_off
-                && channel == crate::invocation::ChannelMode::Default
-                && mode == crate::invocation::ChannelMode::Required
-            {
-                error.suggestion(super::switch_driver::channel_retry(request, switching))
-            } else {
-                channel_preflight_failure(error, channel, mode, name)
-            }
-        })?;
+    let mut channel = preflight(
+        &registry,
+        mode,
+        claim.as_ref(),
+        &launch.command,
+        paths,
+        file_env_changes_child,
+    )
+    .map_err(|error| {
+        if handing_off
+            && channel == crate::invocation::ChannelMode::Default
+            && mode == crate::invocation::ChannelMode::Required
+        {
+            error.suggestion(super::switch_driver::channel_retry(request, switching))
+        } else {
+            channel_preflight_failure(error, channel, mode, name)
+        }
+    })?;
     if handing_off && channel.channel.is_some() {
         return Err(super::switch_driver::channel_refusal(request, switching));
     }
@@ -604,10 +638,15 @@ pub(super) fn run_bound(
         owner.as_ref(),
         &paths.global_dir,
         startup_input,
+        if file_settings { &environment } else { &[] },
     ) {
         Ok(command) => command,
         Err(error) => {
-            let reason = error.to_string().replace(['\r', '\n'], " ");
+            let reason = if file_settings {
+                "provider launch preparation failed".to_owned()
+            } else {
+                error.to_string().replace(['\r', '\n'], " ")
+            };
             diagnostic(&format!(
                 "session-only Digest hooks unavailable for this launch: {reason}; continuing with the original command."
             ));
@@ -766,7 +805,7 @@ pub(super) fn run_bound(
             )
         })
     } else {
-        (launch.resumed.is_none())
+        (launch.resumed.is_none() && !file_settings)
             .then(|| {
                 owner.as_ref().and_then(|owner| {
                     tmt_adapters::runtime::launch_preset::LaunchPreset::capture(
@@ -877,8 +916,7 @@ pub(super) fn run_bound(
             can_admit,
             // Plain only when no driver, full or basic, knows the program: a basic agent
             // runs without a driver session but still reads its messages.
-            plain: claim
-                .is_none()
+            plain: (claim.is_none() && provider.is_none())
                 .then(|| {
                     tmt_core::binding::session::plain_program_name(
                         &launch.command.executable.to_string_lossy(),
@@ -1263,11 +1301,13 @@ fn prepare_launch_hooks(
     owner: Option<&ProcessIncarnation>,
     state_directory: &std::path::Path,
     startup_input: bool,
+    environment: &[(std::ffi::OsString, std::ffi::OsString)],
 ) -> std::io::Result<Option<tmt_adapters::runtime::RuntimeCommand>> {
     let Some(owner) = owner else {
         return Ok(None);
     };
-    let environment = tmt_adapters::skill_installation::ProviderEnvironment::capture()?;
+    let environment = tmt_adapters::skill_installation::ProviderEnvironment::capture()?
+        .with_child_overrides(environment);
     let tmt = tmt_adapters::core_executable::selected()?;
     let launch = tmt_adapters::runtime::hook_protocol::HookLaunch {
         identity_id: binding.identity_id.clone(),

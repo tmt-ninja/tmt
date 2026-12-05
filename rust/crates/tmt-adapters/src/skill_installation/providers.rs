@@ -5,7 +5,9 @@
 use crate::drivers::{DriverDefinition, Locations, Registry};
 use std::{
     collections::BTreeMap,
-    env, fs,
+    env,
+    ffi::OsString,
+    fs,
     path::{Path, PathBuf},
 };
 
@@ -62,6 +64,26 @@ impl ProviderEnvironment {
                 .collect(),
             data_root: None,
         }
+    }
+
+    /// View the intended provider environment without changing the caller's.
+    pub fn with_child_overrides(mut self, overrides: &[(OsString, OsString)]) -> Self {
+        let names = Registry::builtin().env_vars();
+        for (name, value) in overrides {
+            match name.to_str() {
+                Some("HOME") if !value.is_empty() => self.home = PathBuf::from(value),
+                Some("PATH") => self.path = env::split_paths(value).collect(),
+                Some(name) if names.contains(&name) => {
+                    if value.is_empty() {
+                        self.vars.remove(name);
+                    } else {
+                        self.vars.insert(name.into(), PathBuf::from(value));
+                    }
+                }
+                _ => {}
+            }
+        }
+        self
     }
 
     /// Name Core's data directory for readers that keep state of their own. Without it they fall

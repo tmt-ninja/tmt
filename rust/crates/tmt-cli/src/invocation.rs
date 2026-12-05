@@ -193,6 +193,7 @@ pub enum Invocation {
         detach_others: bool,
     },
     Config(ConfigRequest),
+    ProvidersShow,
     ExtensionHooks(ExtensionHooksRequest),
     Driver(DriverRequest),
     Host(HostRequest),
@@ -340,6 +341,7 @@ impl Invocation {
         match self {
             Self::Init
             | Self::Config(..)
+            | Self::ProvidersShow
             | Self::NotesPath { .. }
             | Self::Identity(..)
             | Self::Room(..)
