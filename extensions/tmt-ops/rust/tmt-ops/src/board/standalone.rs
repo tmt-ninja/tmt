@@ -287,6 +287,13 @@ impl Controller {
             ResultSend::Ready if recipient.visibility == RunVisibility::Private => {
                 "Only you".into()
             }
+            ResultSend::Ready if self.running() => {
+                let name = &recipient.draft.row_send.as_ref()?.name;
+                format!(
+                    "{} sees the result when it ends",
+                    super::notes::single_line(name)
+                )
+            }
             ResultSend::Queued | ResultSend::Sending => "Sending result…".into(),
             ResultSend::Resolved if self.result_delivered => {
                 let name = &recipient.draft.row_send.as_ref()?.name;
@@ -1832,7 +1839,7 @@ impl App {
                                 let effect = self.standalone.choose(0);
                                 if editor_run && matches!(effect, Effect::Standalone(Task::Run(..)))
                                 {
-                                    self.remember_draft();
+                                    self.remove_run_draft(&draft);
                                     self.input = None;
                                     self.focus = 1;
                                     self.invalidate_frame_geometry();
@@ -1875,9 +1882,9 @@ impl App {
                     return Effect::None;
                 }
                 if let Some(draft) = self.standalone.run_draft.take()
-                    && result.is_ok()
+                    && result.is_err()
                 {
-                    self.clear_completed_run_draft(&draft);
+                    self.restore_refused_run_draft(&draft);
                 }
                 let was_shown = self.standalone.shown;
                 let legacy = self.standalone.notice.as_deref() == Some(LEGACY_OUTPUT);

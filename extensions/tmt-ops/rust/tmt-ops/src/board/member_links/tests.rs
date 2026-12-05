@@ -2047,3 +2047,51 @@ fn fence_buttons_use_reader_focus_copy_feedback_and_inline_run() {
     ));
     assert!(!app.standalone.shown());
 }
+
+#[test]
+fn inline_run_keys_step_and_clamp_on_painted_controls_at_supported_widths() {
+    use crate::board::standalone::{TalkRunAction, scenes::capture_talk_run};
+    for width in [160, 100, 80, 60] {
+        let mut app = capture_talk_run("talk-run-result", crate::look::Look::default(), 100);
+        let mut terminal =
+            ratatui::Terminal::new(ratatui::backend::TestBackend::new(width, 36)).unwrap();
+        let mut draw = |app: &mut App| {
+            terminal
+                .draw(|frame| {
+                    crate::board::view::prepare(app, frame.area());
+                    crate::board::view::render(frame, app);
+                })
+                .unwrap();
+        };
+        draw(&mut app);
+        let hits: Vec<_> = app
+            .member_links
+            .borrow()
+            .hits
+            .iter()
+            .filter(|hit| hit.reader && matches!(hit.target, Target::TalkRun { .. }))
+            .cloned()
+            .collect();
+        assert!(hits.len() >= 3, "width {width}");
+        let first = hits.first().unwrap();
+        let last = hits.last().unwrap();
+        let Target::TalkRun {
+            run,
+            action: TalkRunAction::Output,
+        } = first.target
+        else {
+            panic!("full output is the first control");
+        };
+        app.focus_talk_run_control(run, TalkRunAction::Output);
+        draw(&mut app);
+        let key = |code| KeyEvent::new(code, KeyModifiers::NONE);
+        assert_eq!(app.member_link_key(key(KeyCode::Up)), Some(Effect::None));
+        assert_eq!(app.member_links.borrow().focused.as_ref(), Some(first));
+        for expected in hits.iter().skip(1) {
+            assert_eq!(app.member_link_key(key(KeyCode::Down)), Some(Effect::None));
+            assert_eq!(app.member_links.borrow().focused.as_ref(), Some(expected));
+        }
+        assert_eq!(app.member_link_key(key(KeyCode::Down)), Some(Effect::None));
+        assert_eq!(app.member_links.borrow().focused.as_ref(), Some(last));
+    }
+}

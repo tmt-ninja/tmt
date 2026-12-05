@@ -416,11 +416,20 @@ impl App {
             input.keep_reply = text.keep_reply;
         }
     }
-    pub(super) fn clear_completed_run_draft(&mut self, input: &Input) {
+    pub(super) fn remove_run_draft(&mut self, input: &Input) {
         if let Some(key) = input.draft_key.as_ref()
             && self.composer.drafts.get(key) == Some(&Draft::from_input(input))
         {
             self.composer.drafts.remove(key);
+        }
+    }
+
+    pub(super) fn restore_refused_run_draft(&mut self, input: &Input) {
+        if let Some(key) = input.draft_key.clone() {
+            self.composer
+                .drafts
+                .entry(key)
+                .or_insert_with(|| Draft::from_input(input));
         }
     }
 

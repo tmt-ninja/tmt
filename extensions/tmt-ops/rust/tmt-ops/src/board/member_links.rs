@@ -1242,6 +1242,27 @@ impl App {
                     }
                 })
             };
+            if let Some(run) = run.filter(|_| key.modifiers.is_empty()) {
+                let step = match key.code {
+                    KeyCode::Up | KeyCode::Char('k') => -1,
+                    KeyCode::Down | KeyCode::Char('j') => 1,
+                    _ => 0,
+                };
+                if step != 0 {
+                    let state = self.member_links.get_mut();
+                    let hits: Vec<_> = state.hits.iter().filter(|hit| {
+                        hit.reader && matches!(hit.target, Target::TalkRun { run: id, .. } if id == run)
+                    }).collect();
+                    if let Some(index) = hits
+                        .iter()
+                        .position(|hit| Some(*hit) == state.focused.as_ref())
+                    {
+                        let next = index.saturating_add_signed(step).min(hits.len() - 1);
+                        state.focused = Some((*hits[next]).clone());
+                        return Some(Effect::None);
+                    }
+                }
+            }
             if let Some((run, action)) = run.zip(action)
                 && self
                     .member_links
