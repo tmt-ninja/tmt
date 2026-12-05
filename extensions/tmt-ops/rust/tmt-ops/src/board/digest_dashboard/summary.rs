@@ -635,8 +635,9 @@ fn status_row(frame: &mut Frame, app: &App, area: Rect) {
                 .trim_start()
                 .trim_start_matches(['●', '○'])
                 .trim();
+            // ● is only working (#7256): Digest on reads ✓ on.
             let mark = if global.enabled {
-                Mark::Running
+                Mark::Done
             } else {
                 Mark::Offline
             };

@@ -86,7 +86,7 @@ pub(super) fn send(core: &Core, task: Send) -> Completed {
         Err(error) => match error.code.as_str() {
             "FORM_DELIVERY_UNCERTAIN" | "SQUAD_CORE_UNAVAILABLE" => Outcome::Uncertain,
             _ => Outcome::Refused {
-                text: format!("✗ {}", super::notes::single_line(&error.message)),
+                text: format!("✕ {}", super::notes::single_line(&error.message)),
                 edit: error.code == "FORM_ANSWER_INVALID",
             },
         },

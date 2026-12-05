@@ -103,9 +103,9 @@ fn glyph_guard_rejects_unregistered_ambiguous_and_emoji_decorations_and_unspaced
         "▪\u{fe0f} worker",
         "↩\u{fe0f} reply",
         "◐0",
-        "◆✗",
+        "◆✕",
         "↻lead",
-        "tab✗ 1",
+        "tab✕ 1",
     ] {
         assert!(glyph_error(bad).is_some(), "negative control {bad:?}");
     }
@@ -117,7 +117,7 @@ fn glyph_guard_rejects_unregistered_ambiguous_and_emoji_decorations_and_unspaced
         "▪ worker",
         "↑ move ↓ · next… –",
         "Est. ctx avoided 1d: —",
-        "◆ 0 ✗ 1 ◐ 2 ● 3 ◌ 4",
+        "◆ 0 ✕ 1 ◐ 2 ● 3 ◌ 4",
         "2 other",
         "≡ Checklist · 3 links · 2 todo · 1 done",
         "▁▂▃▄▅▆▇█▒░ ■ Claude · ↩ reply",

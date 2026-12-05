@@ -198,9 +198,9 @@ impl Controller {
                 frame,
                 line(0),
                 if self.pending {
-                    "◌ Loading idle alert…"
+                    "⠋ Loading idle alert…"
                 } else {
-                    "✗ Unavailable · close and reopen to retry."
+                    "✕ Unavailable · close and reopen to retry."
                 },
                 Role::Muted,
             );
@@ -213,9 +213,9 @@ impl Controller {
                 frame,
                 areas.footer,
                 if available {
-                    "◌ Saving idle alert…"
+                    "⠋ Saving idle alert…"
                 } else {
-                    "◌ Loading…"
+                    "⠋ Loading…"
                 },
                 Role::Muted,
             );

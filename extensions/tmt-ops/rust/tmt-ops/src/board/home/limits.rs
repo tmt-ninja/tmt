@@ -76,7 +76,7 @@ pub(in crate::board) fn warning(figures: &Figures) -> String {
     };
     format!(
         " {} ~{}",
-        if figures.empties_soon() { "✗" } else { "!" },
+        if figures.empties_soon() { "✕" } else { "!" },
         reset(ms)
     )
 }

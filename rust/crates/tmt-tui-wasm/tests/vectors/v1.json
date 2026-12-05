@@ -1831,7 +1831,7 @@
             [
               1,
               {
-                "glyph": "✗",
+                "glyph": "✕",
                 "underlay": null,
                 "fg": "blocked",
                 "bg": null,

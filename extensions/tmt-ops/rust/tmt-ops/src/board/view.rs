@@ -67,7 +67,7 @@ pub(super) fn opening(frame: &mut Frame<'_>, look: crate::look::Look, tab: Optio
     strip::paint_left(
         frame.buffer_mut(),
         row(status_y),
-        ratatui::text::Line::styled(" ◌ Loading squads…", look.role(Role::Muted)),
+        ratatui::text::Line::styled(" ⠋ Loading squads…", look.role(Role::Muted)),
     );
     if area.height >= 4 {
         strip::paint_left(

@@ -129,7 +129,7 @@ step() {
   case "$1" in
     ok) mark='✓'; color=32 ;;
     warning) mark='!'; color=33 ;;
-    failed) mark='✗'; color=31 ;;
+    failed) mark='✕'; color=31 ;;
   esac
   if [ -t 1 ] && [ "${NO_COLOR+x}" != x ] && [ -z "${CI:-}" ]; then
     printf '\033[%sm%s\033[0m %s\n' "$color" "$mark" "$2"

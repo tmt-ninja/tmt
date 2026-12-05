@@ -66,10 +66,11 @@ pub(super) fn paint(frame: &mut Frame, app: &App, area: Rect, pane: Pane, title:
     let focused = app.focused() == pane;
     let ascii = matches!(app.glyphs, Glyphs::Ascii);
     let lines = glyphs(focused, ascii);
+    // Focus is the bright title line; ▸ only folds (#7256). ASCII keeps `>`, which has no
+    // heavier line to show focus with.
     let marker = match (focused, ascii) {
-        (false, _) => "",
-        (true, false) => "▸ ",
         (true, true) => "> ",
+        _ => "",
     };
     let hint = if focused && pane == Pane::Replies {
         " · Esc back"
@@ -172,10 +173,11 @@ pub(super) fn mark_focused_rule(
     if area.is_empty() || buffer[(area.x, area.y)].symbol() != "─" {
         return;
     }
+    // Focus is the heavier, brighter rule; ▸ only folds (#7256).
     let marker = if matches!(app.glyphs, Glyphs::Ascii) {
         ">"
     } else {
-        "▸"
+        "━"
     };
     for x in area.x..area.right() {
         let cell = &mut buffer[(x, area.y)];

@@ -240,7 +240,7 @@ During editing, match counts remain on the section rule; committing moves the
 count into the field. Search reveals matching children of visible squads temporarily;
 clearing expands only the selected occurrence's group when needed. Select a squad and use `H` Hide squad (or its Actions entry) to
 hide it from Agents. Hidden squads move into the last row of the list,
-`▸ Hidden · 1 squad · ✗ 1 blocked`, a group like Common pool: → or `h` unfolds it
+`▸ Hidden · 1 squad · ✕ 1 blocked`, a group like Common pool: → or `h` unfolds it
 for this session and lists the hidden squads one level in, ← or `h` folds it. While
 folded it shows blocked counts from hidden squads in their state colour; search
 finds their members under it. Select a hidden squad and

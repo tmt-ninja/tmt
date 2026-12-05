@@ -76,7 +76,7 @@ No aligned used/saved observations yet   | 0..37:Rgb(176, 176, 176)/Reset/Reset/
 ● working                                | 0..8:Rgb(176, 176, 176)/Reset/Reset/NONE;9..39:Rgb(216, 216, 216)/Reset/Reset/NONE;
                                          | 0..39:Rgb(216, 216, 216)/Reset/Reset/NONE;
 [mark-bold] hits=[]
-✗ attention                              | 0..0:Rgb(247, 118, 142)/Reset/Reset/BOLD;1..10:Rgb(176, 176, 176)/Reset/Reset/NONE;11..39:Rgb(216, 216, 216)/Reset/Reset/NONE;
+✕ attention                              | 0..0:Rgb(247, 118, 142)/Reset/Reset/BOLD;1..10:Rgb(176, 176, 176)/Reset/Reset/NONE;11..39:Rgb(216, 216, 216)/Reset/Reset/NONE;
                                          | 0..39:Rgb(216, 216, 216)/Reset/Reset/NONE;
 [mark-bold] hits=[]
 ◆ attention                              | 0..0:Rgb(255, 158, 100)/Reset/Reset/BOLD;1..10:Rgb(176, 176, 176)/Reset/Reset/NONE;11..39:Rgb(216, 216, 216)/Reset/Reset/NONE;
@@ -189,7 +189,7 @@ No aligned used/saved observations yet                       | 0..37:Rgb(176, 17
 ● working                                                    | 0..8:Rgb(176, 176, 176)/Reset/Reset/NONE;9..59:Rgb(216, 216, 216)/Reset/Reset/NONE;
                                                              | 0..59:Rgb(216, 216, 216)/Reset/Reset/NONE;
 [mark-bold] hits=[]
-✗ attention                                                  | 0..0:Rgb(247, 118, 142)/Reset/Reset/BOLD;1..10:Rgb(176, 176, 176)/Reset/Reset/NONE;11..59:Rgb(216, 216, 216)/Reset/Reset/NONE;
+✕ attention                                                  | 0..0:Rgb(247, 118, 142)/Reset/Reset/BOLD;1..10:Rgb(176, 176, 176)/Reset/Reset/NONE;11..59:Rgb(216, 216, 216)/Reset/Reset/NONE;
                                                              | 0..59:Rgb(216, 216, 216)/Reset/Reset/NONE;
 [mark-bold] hits=[]
 ◆ attention                                                  | 0..0:Rgb(255, 158, 100)/Reset/Reset/BOLD;1..10:Rgb(176, 176, 176)/Reset/Reset/NONE;11..59:Rgb(216, 216, 216)/Reset/Reset/NONE;
@@ -302,7 +302,7 @@ No aligned used/saved observations yet                                          
 ● working                                                                        | 0..8:Rgb(176, 176, 176)/Reset/Reset/NONE;9..79:Rgb(216, 216, 216)/Reset/Reset/NONE;
                                                                                  | 0..79:Rgb(216, 216, 216)/Reset/Reset/NONE;
 [mark-bold] hits=[]
-✗ attention                                                                      | 0..0:Rgb(247, 118, 142)/Reset/Reset/BOLD;1..10:Rgb(176, 176, 176)/Reset/Reset/NONE;11..79:Rgb(216, 216, 216)/Reset/Reset/NONE;
+✕ attention                                                                      | 0..0:Rgb(247, 118, 142)/Reset/Reset/BOLD;1..10:Rgb(176, 176, 176)/Reset/Reset/NONE;11..79:Rgb(216, 216, 216)/Reset/Reset/NONE;
                                                                                  | 0..79:Rgb(216, 216, 216)/Reset/Reset/NONE;
 [mark-bold] hits=[]
 ◆ attention                                                                      | 0..0:Rgb(255, 158, 100)/Reset/Reset/BOLD;1..10:Rgb(176, 176, 176)/Reset/Reset/NONE;11..79:Rgb(216, 216, 216)/Reset/Reset/NONE;
@@ -415,7 +415,7 @@ No aligned used/saved observations yet                                          
 ● working                                                                                                                | 0..8:Rgb(176, 176, 176)/Reset/Reset/NONE;9..119:Rgb(216, 216, 216)/Reset/Reset/NONE;
                                                                                                                          | 0..119:Rgb(216, 216, 216)/Reset/Reset/NONE;
 [mark-bold] hits=[]
-✗ attention                                                                                                              | 0..0:Rgb(247, 118, 142)/Reset/Reset/BOLD;1..10:Rgb(176, 176, 176)/Reset/Reset/NONE;11..119:Rgb(216, 216, 216)/Reset/Reset/NONE;
+✕ attention                                                                                                              | 0..0:Rgb(247, 118, 142)/Reset/Reset/BOLD;1..10:Rgb(176, 176, 176)/Reset/Reset/NONE;11..119:Rgb(216, 216, 216)/Reset/Reset/NONE;
                                                                                                                          | 0..119:Rgb(216, 216, 216)/Reset/Reset/NONE;
 [mark-bold] hits=[]
 ◆ attention                                                                                                              | 0..0:Rgb(255, 158, 100)/Reset/Reset/BOLD;1..10:Rgb(176, 176, 176)/Reset/Reset/NONE;11..119:Rgb(216, 216, 216)/Reset/Reset/NONE;
@@ -528,7 +528,7 @@ No aligned used/saved observations yet                                          
 ● working                                                                                                                                                        | 0..8:Rgb(176, 176, 176)/Reset/Reset/NONE;9..159:Rgb(216, 216, 216)/Reset/Reset/NONE;
                                                                                                                                                                  | 0..159:Rgb(216, 216, 216)/Reset/Reset/NONE;
 [mark-bold] hits=[]
-✗ attention                                                                                                                                                      | 0..0:Rgb(247, 118, 142)/Reset/Reset/BOLD;1..10:Rgb(176, 176, 176)/Reset/Reset/NONE;11..159:Rgb(216, 216, 216)/Reset/Reset/NONE;
+✕ attention                                                                                                                                                      | 0..0:Rgb(247, 118, 142)/Reset/Reset/BOLD;1..10:Rgb(176, 176, 176)/Reset/Reset/NONE;11..159:Rgb(216, 216, 216)/Reset/Reset/NONE;
                                                                                                                                                                  | 0..159:Rgb(216, 216, 216)/Reset/Reset/NONE;
 [mark-bold] hits=[]
 ◆ attention                                                                                                                                                      | 0..0:Rgb(255, 158, 100)/Reset/Reset/BOLD;1..10:Rgb(176, 176, 176)/Reset/Reset/NONE;11..159:Rgb(216, 216, 216)/Reset/Reset/NONE;
@@ -641,7 +641,7 @@ No aligned used/saved observations yet   | 0..37:Rgb(98, 98, 98)/Reset/Reset/NON
 ● working                                | 0..8:Rgb(98, 98, 98)/Reset/Reset/NONE;9..39:Rgb(23, 23, 23)/Reset/Reset/NONE;
                                          | 0..39:Rgb(23, 23, 23)/Reset/Reset/NONE;
 [mark-bold] hits=[]
-✗ attention                              | 0..0:Rgb(182, 44, 59)/Reset/Reset/BOLD;1..10:Rgb(98, 98, 98)/Reset/Reset/NONE;11..39:Rgb(23, 23, 23)/Reset/Reset/NONE;
+✕ attention                              | 0..0:Rgb(182, 44, 59)/Reset/Reset/BOLD;1..10:Rgb(98, 98, 98)/Reset/Reset/NONE;11..39:Rgb(23, 23, 23)/Reset/Reset/NONE;
                                          | 0..39:Rgb(23, 23, 23)/Reset/Reset/NONE;
 [mark-bold] hits=[]
 ◆ attention                              | 0..0:Rgb(150, 80, 39)/Reset/Reset/BOLD;1..10:Rgb(98, 98, 98)/Reset/Reset/NONE;11..39:Rgb(23, 23, 23)/Reset/Reset/NONE;
@@ -754,7 +754,7 @@ No aligned used/saved observations yet                       | 0..37:Rgb(98, 98,
 ● working                                                    | 0..8:Rgb(98, 98, 98)/Reset/Reset/NONE;9..59:Rgb(23, 23, 23)/Reset/Reset/NONE;
                                                              | 0..59:Rgb(23, 23, 23)/Reset/Reset/NONE;
 [mark-bold] hits=[]
-✗ attention                                                  | 0..0:Rgb(182, 44, 59)/Reset/Reset/BOLD;1..10:Rgb(98, 98, 98)/Reset/Reset/NONE;11..59:Rgb(23, 23, 23)/Reset/Reset/NONE;
+✕ attention                                                  | 0..0:Rgb(182, 44, 59)/Reset/Reset/BOLD;1..10:Rgb(98, 98, 98)/Reset/Reset/NONE;11..59:Rgb(23, 23, 23)/Reset/Reset/NONE;
                                                              | 0..59:Rgb(23, 23, 23)/Reset/Reset/NONE;
 [mark-bold] hits=[]
 ◆ attention                                                  | 0..0:Rgb(150, 80, 39)/Reset/Reset/BOLD;1..10:Rgb(98, 98, 98)/Reset/Reset/NONE;11..59:Rgb(23, 23, 23)/Reset/Reset/NONE;
@@ -867,7 +867,7 @@ No aligned used/saved observations yet                                          
 ● working                                                                        | 0..8:Rgb(98, 98, 98)/Reset/Reset/NONE;9..79:Rgb(23, 23, 23)/Reset/Reset/NONE;
                                                                                  | 0..79:Rgb(23, 23, 23)/Reset/Reset/NONE;
 [mark-bold] hits=[]
-✗ attention                                                                      | 0..0:Rgb(182, 44, 59)/Reset/Reset/BOLD;1..10:Rgb(98, 98, 98)/Reset/Reset/NONE;11..79:Rgb(23, 23, 23)/Reset/Reset/NONE;
+✕ attention                                                                      | 0..0:Rgb(182, 44, 59)/Reset/Reset/BOLD;1..10:Rgb(98, 98, 98)/Reset/Reset/NONE;11..79:Rgb(23, 23, 23)/Reset/Reset/NONE;
                                                                                  | 0..79:Rgb(23, 23, 23)/Reset/Reset/NONE;
 [mark-bold] hits=[]
 ◆ attention                                                                      | 0..0:Rgb(150, 80, 39)/Reset/Reset/BOLD;1..10:Rgb(98, 98, 98)/Reset/Reset/NONE;11..79:Rgb(23, 23, 23)/Reset/Reset/NONE;
@@ -980,7 +980,7 @@ No aligned used/saved observations yet                                          
 ● working                                                                                                                | 0..8:Rgb(98, 98, 98)/Reset/Reset/NONE;9..119:Rgb(23, 23, 23)/Reset/Reset/NONE;
                                                                                                                          | 0..119:Rgb(23, 23, 23)/Reset/Reset/NONE;
 [mark-bold] hits=[]
-✗ attention                                                                                                              | 0..0:Rgb(182, 44, 59)/Reset/Reset/BOLD;1..10:Rgb(98, 98, 98)/Reset/Reset/NONE;11..119:Rgb(23, 23, 23)/Reset/Reset/NONE;
+✕ attention                                                                                                              | 0..0:Rgb(182, 44, 59)/Reset/Reset/BOLD;1..10:Rgb(98, 98, 98)/Reset/Reset/NONE;11..119:Rgb(23, 23, 23)/Reset/Reset/NONE;
                                                                                                                          | 0..119:Rgb(23, 23, 23)/Reset/Reset/NONE;
 [mark-bold] hits=[]
 ◆ attention                                                                                                              | 0..0:Rgb(150, 80, 39)/Reset/Reset/BOLD;1..10:Rgb(98, 98, 98)/Reset/Reset/NONE;11..119:Rgb(23, 23, 23)/Reset/Reset/NONE;
@@ -1093,7 +1093,7 @@ No aligned used/saved observations yet                                          
 ● working                                                                                                                                                        | 0..8:Rgb(98, 98, 98)/Reset/Reset/NONE;9..159:Rgb(23, 23, 23)/Reset/Reset/NONE;
                                                                                                                                                                  | 0..159:Rgb(23, 23, 23)/Reset/Reset/NONE;
 [mark-bold] hits=[]
-✗ attention                                                                                                                                                      | 0..0:Rgb(182, 44, 59)/Reset/Reset/BOLD;1..10:Rgb(98, 98, 98)/Reset/Reset/NONE;11..159:Rgb(23, 23, 23)/Reset/Reset/NONE;
+✕ attention                                                                                                                                                      | 0..0:Rgb(182, 44, 59)/Reset/Reset/BOLD;1..10:Rgb(98, 98, 98)/Reset/Reset/NONE;11..159:Rgb(23, 23, 23)/Reset/Reset/NONE;
                                                                                                                                                                  | 0..159:Rgb(23, 23, 23)/Reset/Reset/NONE;
 [mark-bold] hits=[]
 ◆ attention                                                                                                                                                      | 0..0:Rgb(150, 80, 39)/Reset/Reset/BOLD;1..10:Rgb(98, 98, 98)/Reset/Reset/NONE;11..159:Rgb(23, 23, 23)/Reset/Reset/NONE;
@@ -1206,7 +1206,7 @@ No aligned used/saved observations yet   | 0..37:Gray/Reset/Reset/NONE;38..39:Re
 ● working                                | 0..8:Gray/Reset/Reset/NONE;9..39:Reset/Reset/Reset/NONE;
                                          | 0..39:Reset/Reset/Reset/NONE;
 [mark-bold] hits=[]
-✗ attention                              | 0..0:Red/Reset/Reset/BOLD;1..10:Gray/Reset/Reset/NONE;11..39:Reset/Reset/Reset/NONE;
+✕ attention                              | 0..0:Red/Reset/Reset/BOLD;1..10:Gray/Reset/Reset/NONE;11..39:Reset/Reset/Reset/NONE;
                                          | 0..39:Reset/Reset/Reset/NONE;
 [mark-bold] hits=[]
 ◆ attention                              | 0..0:Yellow/Reset/Reset/BOLD;1..10:Gray/Reset/Reset/NONE;11..39:Reset/Reset/Reset/NONE;
@@ -1319,7 +1319,7 @@ No aligned used/saved observations yet                       | 0..37:Gray/Reset/
 ● working                                                    | 0..8:Gray/Reset/Reset/NONE;9..59:Reset/Reset/Reset/NONE;
                                                              | 0..59:Reset/Reset/Reset/NONE;
 [mark-bold] hits=[]
-✗ attention                                                  | 0..0:Red/Reset/Reset/BOLD;1..10:Gray/Reset/Reset/NONE;11..59:Reset/Reset/Reset/NONE;
+✕ attention                                                  | 0..0:Red/Reset/Reset/BOLD;1..10:Gray/Reset/Reset/NONE;11..59:Reset/Reset/Reset/NONE;
                                                              | 0..59:Reset/Reset/Reset/NONE;
 [mark-bold] hits=[]
 ◆ attention                                                  | 0..0:Yellow/Reset/Reset/BOLD;1..10:Gray/Reset/Reset/NONE;11..59:Reset/Reset/Reset/NONE;
@@ -1432,7 +1432,7 @@ No aligned used/saved observations yet                                          
 ● working                                                                        | 0..8:Gray/Reset/Reset/NONE;9..79:Reset/Reset/Reset/NONE;
                                                                                  | 0..79:Reset/Reset/Reset/NONE;
 [mark-bold] hits=[]
-✗ attention                                                                      | 0..0:Red/Reset/Reset/BOLD;1..10:Gray/Reset/Reset/NONE;11..79:Reset/Reset/Reset/NONE;
+✕ attention                                                                      | 0..0:Red/Reset/Reset/BOLD;1..10:Gray/Reset/Reset/NONE;11..79:Reset/Reset/Reset/NONE;
                                                                                  | 0..79:Reset/Reset/Reset/NONE;
 [mark-bold] hits=[]
 ◆ attention                                                                      | 0..0:Yellow/Reset/Reset/BOLD;1..10:Gray/Reset/Reset/NONE;11..79:Reset/Reset/Reset/NONE;
@@ -1545,7 +1545,7 @@ No aligned used/saved observations yet                                          
 ● working                                                                                                                | 0..8:Gray/Reset/Reset/NONE;9..119:Reset/Reset/Reset/NONE;
                                                                                                                          | 0..119:Reset/Reset/Reset/NONE;
 [mark-bold] hits=[]
-✗ attention                                                                                                              | 0..0:Red/Reset/Reset/BOLD;1..10:Gray/Reset/Reset/NONE;11..119:Reset/Reset/Reset/NONE;
+✕ attention                                                                                                              | 0..0:Red/Reset/Reset/BOLD;1..10:Gray/Reset/Reset/NONE;11..119:Reset/Reset/Reset/NONE;
                                                                                                                          | 0..119:Reset/Reset/Reset/NONE;
 [mark-bold] hits=[]
 ◆ attention                                                                                                              | 0..0:Yellow/Reset/Reset/BOLD;1..10:Gray/Reset/Reset/NONE;11..119:Reset/Reset/Reset/NONE;
@@ -1658,7 +1658,7 @@ No aligned used/saved observations yet                                          
 ● working                                                                                                                                                        | 0..8:Gray/Reset/Reset/NONE;9..159:Reset/Reset/Reset/NONE;
                                                                                                                                                                  | 0..159:Reset/Reset/Reset/NONE;
 [mark-bold] hits=[]
-✗ attention                                                                                                                                                      | 0..0:Red/Reset/Reset/BOLD;1..10:Gray/Reset/Reset/NONE;11..159:Reset/Reset/Reset/NONE;
+✕ attention                                                                                                                                                      | 0..0:Red/Reset/Reset/BOLD;1..10:Gray/Reset/Reset/NONE;11..159:Reset/Reset/Reset/NONE;
                                                                                                                                                                  | 0..159:Reset/Reset/Reset/NONE;
 [mark-bold] hits=[]
 ◆ attention                                                                                                                                                      | 0..0:Yellow/Reset/Reset/BOLD;1..10:Gray/Reset/Reset/NONE;11..159:Reset/Reset/Reset/NONE;
@@ -1771,7 +1771,7 @@ No aligned used/saved observations yet   | 0..39:Reset/Reset/Reset/NONE;
 ● working                                | 0..39:Reset/Reset/Reset/NONE;
                                          | 0..39:Reset/Reset/Reset/NONE;
 [mark-bold] hits=[]
-✗ attention                              | 0..0:Reset/Reset/Reset/BOLD;1..39:Reset/Reset/Reset/NONE;
+✕ attention                              | 0..0:Reset/Reset/Reset/BOLD;1..39:Reset/Reset/Reset/NONE;
                                          | 0..39:Reset/Reset/Reset/NONE;
 [mark-bold] hits=[]
 ◆ attention                              | 0..0:Reset/Reset/Reset/BOLD;1..39:Reset/Reset/Reset/NONE;
@@ -1884,7 +1884,7 @@ No aligned used/saved observations yet                       | 0..59:Reset/Reset
 ● working                                                    | 0..59:Reset/Reset/Reset/NONE;
                                                              | 0..59:Reset/Reset/Reset/NONE;
 [mark-bold] hits=[]
-✗ attention                                                  | 0..0:Reset/Reset/Reset/BOLD;1..59:Reset/Reset/Reset/NONE;
+✕ attention                                                  | 0..0:Reset/Reset/Reset/BOLD;1..59:Reset/Reset/Reset/NONE;
                                                              | 0..59:Reset/Reset/Reset/NONE;
 [mark-bold] hits=[]
 ◆ attention                                                  | 0..0:Reset/Reset/Reset/BOLD;1..59:Reset/Reset/Reset/NONE;
@@ -1997,7 +1997,7 @@ No aligned used/saved observations yet                                          
 ● working                                                                        | 0..79:Reset/Reset/Reset/NONE;
                                                                                  | 0..79:Reset/Reset/Reset/NONE;
 [mark-bold] hits=[]
-✗ attention                                                                      | 0..0:Reset/Reset/Reset/BOLD;1..79:Reset/Reset/Reset/NONE;
+✕ attention                                                                      | 0..0:Reset/Reset/Reset/BOLD;1..79:Reset/Reset/Reset/NONE;
                                                                                  | 0..79:Reset/Reset/Reset/NONE;
 [mark-bold] hits=[]
 ◆ attention                                                                      | 0..0:Reset/Reset/Reset/BOLD;1..79:Reset/Reset/Reset/NONE;
@@ -2110,7 +2110,7 @@ No aligned used/saved observations yet                                          
 ● working                                                                                                                | 0..119:Reset/Reset/Reset/NONE;
                                                                                                                          | 0..119:Reset/Reset/Reset/NONE;
 [mark-bold] hits=[]
-✗ attention                                                                                                              | 0..0:Reset/Reset/Reset/BOLD;1..119:Reset/Reset/Reset/NONE;
+✕ attention                                                                                                              | 0..0:Reset/Reset/Reset/BOLD;1..119:Reset/Reset/Reset/NONE;
                                                                                                                          | 0..119:Reset/Reset/Reset/NONE;
 [mark-bold] hits=[]
 ◆ attention                                                                                                              | 0..0:Reset/Reset/Reset/BOLD;1..119:Reset/Reset/Reset/NONE;
@@ -2223,7 +2223,7 @@ No aligned used/saved observations yet                                          
 ● working                                                                                                                                                        | 0..159:Reset/Reset/Reset/NONE;
                                                                                                                                                                  | 0..159:Reset/Reset/Reset/NONE;
 [mark-bold] hits=[]
-✗ attention                                                                                                                                                      | 0..0:Reset/Reset/Reset/BOLD;1..159:Reset/Reset/Reset/NONE;
+✕ attention                                                                                                                                                      | 0..0:Reset/Reset/Reset/BOLD;1..159:Reset/Reset/Reset/NONE;
                                                                                                                                                                  | 0..159:Reset/Reset/Reset/NONE;
 [mark-bold] hits=[]
 ◆ attention                                                                                                                                                      | 0..0:Reset/Reset/Reset/BOLD;1..159:Reset/Reset/Reset/NONE;

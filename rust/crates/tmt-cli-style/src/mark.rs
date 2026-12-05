@@ -15,7 +15,7 @@ pub enum Mark {
     Resumable,
     /// `✓` done.
     Done,
-    /// `✗` failed or blocked.
+    /// `✕` failed or blocked.
     Failed,
     /// `!` warning.
     Warning,
@@ -52,7 +52,7 @@ impl Mark {
             Self::Idle => "◌",
             Self::Resumable => "↻",
             Self::Done => "✓",
-            Self::Failed => "✗",
+            Self::Failed => "✕",
             Self::Warning => "!",
             Self::Decision => "◆",
             Self::Review => "◐",
@@ -126,7 +126,7 @@ mod tests {
         assert_eq!(symbols.iter().collect::<BTreeSet<_>>().len(), symbols.len());
         assert_eq!(
             symbols,
-            ["●", "○", "◌", "↻", "✓", "✗", "!", "◆", "◐", "▪", "⚑"]
+            ["●", "○", "◌", "↻", "✓", "✕", "!", "◆", "◐", "▪", "⚑"]
         );
     }
 

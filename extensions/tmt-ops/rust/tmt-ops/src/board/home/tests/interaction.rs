@@ -371,7 +371,7 @@ fn flat_header_words_counts_and_missing_evidence_are_text_while_marks_keep_roles
         let fg = |role| look.role(role).fg.unwrap_or_default();
         let mut terminal = Terminal::new(TestBackend::new(160, 1)).unwrap();
         for (glyphs, marks) in [
-            (Glyphs::Unicode, ["●", "◌", "✗"]),
+            (Glyphs::Unicode, ["●", "◌", "✕"]),
             (Glyphs::Ascii, ["*", ".", "x"]),
         ] {
             let line = paint::summary(home, 160, look, glyphs);

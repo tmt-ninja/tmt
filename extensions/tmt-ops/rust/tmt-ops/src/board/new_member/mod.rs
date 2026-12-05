@@ -361,9 +361,9 @@ impl App {
         c.invalidate();
         let name = c.draft.text(model::Slot::Name).to_owned();
         let text = if name.is_empty() {
-            format!("◌ {running}. {reopen}")
+            format!("⠋ {running}. {reopen}")
         } else {
-            format!("◌ {running} · {name}. {reopen}")
+            format!("⠋ {running} · {name}. {reopen}")
         };
         self.say(&text)
     }

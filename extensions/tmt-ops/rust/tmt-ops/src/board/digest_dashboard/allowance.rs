@@ -253,7 +253,7 @@ fn tile_row(row: &Row, zone: &jiff::tz::TimeZone, ascii: bool) -> Vec<(ds::TextS
             (
                 format!(
                     "{} out {} · {early}",
-                    if ascii { "x" } else { "✗" },
+                    if ascii { "x" } else { "✕" },
                     clock(at, zone)
                 ),
                 Role::Blocked,
@@ -397,7 +397,7 @@ fn dated(at: u64, zone: &jiff::tz::TimeZone) -> String {
 fn outcome(value: Outcome, zone: &jiff::tz::TimeZone, ascii: bool) -> (String, Role) {
     match value {
         Outcome::RunsOut(at) => (
-            format!("{} {}", if ascii { "x" } else { "✗" }, dated(at, zone)),
+            format!("{} {}", if ascii { "x" } else { "✕" }, dated(at, zone)),
             Role::Waiting,
         ),
         Outcome::Lasts(micros) => (dollars(Some(micros.round() as u64)), Role::Text),

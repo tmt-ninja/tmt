@@ -55,7 +55,7 @@ impl Status {
 
     pub fn mark(self) -> &'static str {
         match self {
-            Self::Blocked => "✗",
+            Self::Blocked => "✕",
             Self::Stalled => "◷",
             Self::NeedsYou => "◆",
             Self::Working => "●",

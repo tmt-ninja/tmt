@@ -287,7 +287,7 @@ fn remove(paths: &ConfigPaths, name: &str) -> Result<Answer, Failure> {
     Ok((json!({"removed": name}), Human::Success(text)))
 }
 
-/// A driver's leading mark: `●` runs as approved, `✗` changed since its
+/// A driver's leading mark: `●` runs as approved, `✕` changed since its
 /// approval so it won't run, `○` gone.
 fn mark(state: registry::ApprovalState) -> Mark {
     match state {

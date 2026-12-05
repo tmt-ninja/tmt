@@ -112,7 +112,7 @@ fn the_first_admitted_frame_shows_board_chrome_without_live_data() {
         assert_eq!(
             lines
                 .iter()
-                .filter(|line| line.contains("◌ Loading squads…"))
+                .filter(|line| line.contains("⠋ Loading squads…"))
                 .count(),
             1,
             "one marked loading row"
@@ -139,7 +139,7 @@ fn the_first_admitted_frame_shows_board_chrome_without_live_data() {
         .unwrap();
     assert_eq!(
         buffer_text(terminal.backend().buffer()),
-        [" ◌ Loading squads…"]
+        [" ⠋ Loading squads…"]
     );
 }
 
@@ -1398,7 +1398,7 @@ fn applied_search_and_footer_notices_fit_whole_effective_hints() {
             let screen = draw(&app, width, 51);
             let footer = screen.last().unwrap();
             assert!(
-                footer.contains("✗ Could not show worker"),
+                footer.contains("✕ Could not show worker"),
                 "{tab:?}/{width}: {footer}"
             );
             assert!(
