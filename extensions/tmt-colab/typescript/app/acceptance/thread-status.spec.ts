@@ -1,4 +1,10 @@
-import { commentsClose, commentsRegion, openCard } from '../test/comments-region.js';
+import {
+  backToComments,
+  discussionThread,
+  commentsClose,
+  commentsRegion,
+  openCard,
+} from '../test/comments-region.js';
 import { pageAction, commentsAction } from '../test/page-actions.js';
 import { expect, test, type Page } from '@playwright/test';
 import { execFileSync } from 'node:child_process';
@@ -7,7 +13,15 @@ import path from 'node:path';
 import { ACTIVITY_READ_INTERVAL_MS } from '../src/ask-attempt.js';
 import { text } from '../src/strings.js';
 import { pairBrowser, startDoor } from './harness/browser.js';
-import { createPage, freePort, openChat, openPage, run, selectInRenderer } from './harness/ask.js';
+import {
+  composerText,
+  createPage,
+  freePort,
+  openChat,
+  openPage,
+  run,
+  selectInRenderer,
+} from './harness/ask.js';
 import { disposeActiveWorlds, withWorld } from './harness/with-world.js';
 
 async function comments(page: Page) {
@@ -30,10 +44,10 @@ async function annotate(page: Page, body: string, selector = '#quote') {
   await compose
     .getByRole('button', { name: /^(?:Send(?: · to .+)?|Comment)$/, exact: true })
     .click();
-  const window = compose.getByTestId('comment-thread');
+  const window = discussionThread(page);
   await expect(window).toBeVisible();
   const id = (await window.getAttribute('data-thread-id'))!;
-  await window.getByRole('button', { name: text.threadClose, exact: true }).click();
+  await backToComments(page).click();
   // The window goes and Comments stays open on its list (#7026); close it to return to the page.
   await expect(window).toBeHidden();
   await expect(commentsRegion(page)).toBeVisible();
@@ -302,7 +316,7 @@ test('a held annotation closes; a second one opens, keeps its text and sends, an
       await expect(input).toBeEnabled();
       await input.fill(body);
       if (await page.getByRole('listbox').isVisible()) await input.press('Escape');
-      await expect(input).toHaveText(body);
+      await expect.poll(() => composerText(input)).toBe(body);
     };
     const send = () =>
       compose.getByRole('button', { name: /^(?:Send(?: · to .+)?|Comment)$/, exact: true }).click();
@@ -320,7 +334,7 @@ test('a held annotation closes; a second one opens, keeps its text and sends, an
     // held dispatch keeps the core busy, so the agent directory cannot be read: it is a comment.
     await write('#quote2', 'Second comment, typed while the first is held.');
     await send();
-    await expect(compose.getByTestId('comment-thread')).toBeVisible();
+    await expect(discussionThread(page)).toBeVisible();
     await expect.poll(() => alpha.received().length).toBe(1);
     expect(beta.received()).toHaveLength(0);
     await page.keyboard.press('Escape');
@@ -388,8 +402,14 @@ test('Resolve all writes the fewest own updates that fit: 1, 10 and 50 open comm
       const opened = Date.now();
       const page = await openPage(door, author, created);
       for (let i = 0; i < count; i++) await annotate(page, `Comment ${i}.`, `#q${i}`);
+      // Plain comments can be admitted while the composer is still reading the agent directory.
+      // Wait for the first recorded read without changing the upper bound for the measured batch.
+      await expect
+        .poll(() => agentReads() - readsBefore, {
+          message: `agent directory reads for ${count} comments`,
+        })
+        .toBeGreaterThanOrEqual(1);
       const reads = agentReads() - readsBefore;
-      expect(reads, `agent directory reads for ${count} comments`).toBeGreaterThanOrEqual(1);
       expect(reads, `agent directory reads for ${count} comments`).toBeLessThanOrEqual(
         2 + Math.floor((Date.now() - opened) / ACTIVITY_READ_INTERVAL_MS),
       );

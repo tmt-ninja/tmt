@@ -1,3 +1,4 @@
+import { discussionThread } from '../test/comments-region.js';
 import { backToPageList, showAllPages } from '../test/home-list.js';
 import { commentsAction, pageAction } from '../test/page-actions.js';
 import { readFileSync } from 'node:fs';
@@ -1697,7 +1698,7 @@ for (const width of [1440, 390])
         });
         // Page rendering does not settle the mounted composer's separate directory read.
         // Exercise that ordering explicitly, then edit only after its ready presentation.
-        const hint = container.locator('.annotation-hint');
+        const hint = container.locator('.annotation-hint[role="status"]');
         await expect(hint).toHaveText(
           `${copy.recipientCommentOnly} · ${copy.messageAgentsChecking}`,
         );
@@ -1787,6 +1788,8 @@ for (const width of [1440, 390])
         await input.press('X');
         const edited = draft.slice(0, 5) + 'X' + draft.slice(selected ? 9 : 5);
         await expect(input).toHaveText(edited);
+        let sendInput = input;
+        let sendAction = action;
         if (surface === 'annotation') {
           const post = container.getByRole('button', {
             name: /^(?:Send(?: · to .+)?|Comment)$/,
@@ -1796,14 +1799,23 @@ for (const width of [1440, 390])
           const plain = edited.replace(' @Draft agent', '');
           await input.fill(plain);
           await post.click();
-          await expect(input).toHaveText('');
-          await expect(container.getByText(plain, { exact: true })).toBeVisible();
+          const thread = discussionThread(page);
+          await expect(container).toHaveCount(0);
+          await expect(thread.getByTestId('comment-entry').locator('.comment-body')).toHaveText(
+            plain,
+          );
           expect(f.sends).toBe(0);
-          await input.fill('@Draft agent Explicit Ask after verified recovery.');
+          sendInput = thread.getByRole('combobox', { name: 'Message', exact: true });
+          await expect(sendInput).toHaveText('');
+          await sendInput.fill('@Draft agent Explicit Ask after verified recovery.');
+          sendAction = thread.getByRole('button', {
+            name: /^(?:Send(?: · to .+)?|Comment)$/,
+            exact: true,
+          });
         }
-        await action.click();
+        await sendAction.click();
         await expect.poll(() => f.sends).toBe(1);
-        await expect(input).toHaveText('');
+        await expect(sendInput).toHaveText('');
         await expect(page.getByTestId('ask-reply')).toHaveText('Draft recovery reply');
         if (surface === 'Chat')
           await page

@@ -87,10 +87,10 @@ for (const width of [1440, 390])
           // The composer's field is the 13px reading size of the design system's field.
           await expect(window.locator('.rich-input-field')).toHaveCSS('font-size', '13px');
           await expect(window.locator('.rich-input-field')).toHaveCSS('line-height', '20.8px');
-          await expect(window.locator(body).first()).toHaveCSS('font-size', '14px');
+          await expect(window.locator(body).first()).toHaveCSS('font-size', chat ? '14px' : '13px');
           await expect(window.locator(`[data-turn-role="agent"] ${body}`)).toHaveCSS(
             'font-size',
-            '14px',
+            chat ? '14px' : '13px',
           );
           // The bordered chip is caption size; its text beside it stays at the message size.
           await expect(window.locator('.agent-chip[data-variant="chip"]')).toHaveCSS(
@@ -98,10 +98,14 @@ for (const width of [1440, 390])
             '11px',
           );
           await expect(window.locator(byline).first()).toHaveCSS('font-size', '11px');
-          await expect(window.locator(byline).first()).toHaveCSS('line-height', '16.5px');
+          // Discussion uses whole-pixel bylines so the composer stays fixed at scroll end.
+          await expect(window.locator(byline).first()).toHaveCSS(
+            'line-height',
+            chat ? '16.5px' : '17px',
+          );
           await expect(window.locator('.conversation-composer')).toHaveCSS(
             'padding',
-            '12px 16px 16px',
+            chat ? '12px 16px 16px' : '12px 0px 16px',
           );
           // Chat's field is the frame: 8px in from its 1px edge, the text on that inline padding.
           if (chat) {
@@ -109,12 +113,9 @@ for (const width of [1440, 390])
             await expect(window.locator('.rich-input-field')).toHaveCSS('padding-left', '0px');
             await expect(window.locator('.rich-input-field')).toHaveCSS('padding-right', '0px');
           }
-          if (surface === 'annotation') {
-            // The annotation window's heading row is the website's taller one.
-            await expect(window.locator('.conversation-window-bar')).toHaveCSS(
-              'padding',
-              '14px 16px',
-            );
+          if (!chat) {
+            await expect(window).toHaveAttribute('data-layout', 'discussion');
+            await expect(window.locator('.conversation-window-bar')).toHaveCount(0);
           }
           await page.evaluate(async () => {
             const fixture = '/test/conversation-scale-browser.tsx';

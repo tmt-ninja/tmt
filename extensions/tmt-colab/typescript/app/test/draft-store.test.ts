@@ -293,6 +293,16 @@ it('shows recovered chat and comment sends in their own surfaces without treatin
   expect(savedDrafts(drafts, [])).toEqual([]);
 });
 
+it('a selection’s draft returns to recovery only after its composer is closed', () => {
+  const quote = JSON.stringify({ exact: 'Selected quote', prefix: '', suffix: '' });
+  const drafts = new Map([[quote, { value: 'Retained text', edited: true }]]);
+  expect(savedDrafts(drafts, [], quote)).toEqual([]);
+  expect(drafts.get(quote)?.value).toBe('Retained text');
+  expect(savedDrafts(drafts, [])).toEqual([
+    { key: quote, quote: 'Selected quote', text: 'Retained text' },
+  ]);
+});
+
 it('encrypts drafts with a key kept apart from title hints and restores exact bytes', async () => {
   const body = 'Line one\nLine 🐈 <script>two</script>';
   const mention = {

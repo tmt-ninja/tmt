@@ -1,3 +1,4 @@
+import { discussionThread } from '../test/comments-region.js';
 import { pageAction } from '../test/page-actions.js';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
@@ -536,9 +537,15 @@ ${foreign}`;
     await popover
       .getByRole('button', { name: /^(?:Send(?: · to .+)?|Comment)$/, exact: true })
       .click();
-    await release(1, popover);
-    await expect(part(popover, 'user')).toHaveText('Release criteria');
-    await expect(part(popover, 'user')).toHaveAccessibleName('Jump to Release criteria');
+    await expect(popover).toHaveCount(0);
+    const discussion = discussionThread(page);
+    await release(1, discussion);
+    await expect(part(discussion, 'user')).toHaveText('Release criteria');
+    await expect(part(discussion, 'user')).toHaveAccessibleName('Jump to Release criteria');
+    await expect(heading).not.toHaveAttribute('data-arrived', '');
+    await part(discussion, 'agent').click();
+    await expect(heading).toHaveAttribute('data-arrived', '');
+    await expect(heading).toBeInViewport();
     const replies = () => agent.rows().filter((entry) => entry.event === 'replied');
     await until(() => replies().length === 2, 'both signed replies recorded');
     expect(replies().map((entry) => entry.body)).toEqual([body, body]);

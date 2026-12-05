@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync } from 'node:fs';
 
 const fixture = '/test/annotation-browser.tsx';
 async function run(page: Page, method: string, argument?: string) {
@@ -11,7 +11,7 @@ async function run(page: Page, method: string, argument?: string) {
 const before = process.env.COLAB_1804B_CAPTURE_PHASE === 'before';
 for (const width of [1440, 390])
   for (const theme of ['light', 'dark'] as const) {
-    test(`thread actions ${width}px ${theme}: status, tooltip and busy fences`, async ({
+    test(`discussion actions ${width}px ${theme}: quote, status and busy fences`, async ({
       page,
     }) => {
       await page.setViewportSize({ width, height: 900 });
@@ -20,173 +20,58 @@ for (const width of [1440, 390])
         document.documentElement.dataset.theme = theme;
       }, theme);
       await page.goto('/');
-      const window = page.getByTestId('comment-thread');
+      const thread = page.getByTestId('comment-thread');
+      const resolve = page.getByRole('button', { name: 'Resolve', exact: true });
+      const reopen = page.getByRole('button', { name: 'Reopen', exact: true });
       const capture = async (state: string) => {
-        await page.mouse.move(width - 1, 899);
         const directory = process.env.COLAB_1804B_CAPTURE_DIR;
         if (!directory) return;
         mkdirSync(directory, { recursive: true });
-        const name = `${width}-${theme}-${state}`;
-        await page.screenshot({ path: `${directory}/${name}.png` });
-        writeFileSync(
-          `${directory}/${name}.json`,
-          JSON.stringify(
-            await window.evaluate((node) => ({
-              title: node.querySelector('.thread-state')?.textContent,
-              header: node.querySelector('.thread-bar')?.getBoundingClientRect().toJSON(),
-              actions: node.querySelector('.thread-bar-actions')?.getBoundingClientRect().toJSON(),
-              quote: node.querySelector('.annotation-quote')?.getBoundingClientRect().toJSON(),
-              scrollTop: node.querySelector('.thread-messages')?.scrollTop,
-              focus: document.activeElement?.getAttribute('aria-label'),
-              buttons: Array.from(node.querySelectorAll('button')).map((button) => ({
-                label: button.getAttribute('aria-label') || button.textContent,
-                disabled: button.disabled,
-                busy: button.getAttribute('aria-busy'),
-                title: button.getAttribute('title'),
-                rect: button.getBoundingClientRect().toJSON(),
-              })),
-            })),
-            null,
-            2,
-          ),
-        );
+        await page.screenshot({ path: `${directory}/${width}-${theme}-discussion-${state}.png` });
       };
       for (const state of ['open', 'agent', 'person', 'disabled', 'chat', 'deleted']) {
         await run(page, 'mountWindow', `capture-${state}`);
-        await expect(window).toBeVisible();
-        const title = window.locator('.thread-state');
-        await expect(title).toContainText(
-          state === 'agent'
-            ? 'Resolved by Release coordination assistant'
-            : state === 'person'
-              ? 'Resolved by Browser'
-              : state === 'deleted'
-                ? 'Deleted thread'
-                : 'Open',
-        );
-        if (state === 'agent' || state === 'person') {
-          await expect(window.locator('.conversation-history')).toBeHidden();
-          await capture(`${state}-collapsed`);
-          await window.getByRole('button', { name: 'Show conversation', exact: true }).click();
-          await expect(window.locator('.conversation-history')).toBeVisible();
-        }
-        if (!before) {
-          const actions = window.locator('.thread-bar-actions');
-          const titleRect = (await title.boundingBox())!;
-          const actionRect = (await actions.boundingBox())!;
-          expect(titleRect.x + titleRect.width).toBeLessThanOrEqual(actionRect.x);
-          expect(
-            Math.abs(titleRect.y + titleRect.height / 2 - actionRect.y - actionRect.height / 2),
-          ).toBeLessThan(2);
-          await expect(actions.locator('button')).toHaveCount(
-            state === 'chat' || state === 'deleted' ? 1 : 2,
-          );
-          for (const button of await actions.locator('button').all())
-            await expect(button).toHaveClass(/tmt-ui-icon-action-control/);
-          expect(await actions.locator('button[title]').count()).toBe(0);
-          await expect(
-            window.getByRole('button', { name: 'Delete thread', exact: true }),
-          ).toHaveCount(0);
-          if (state !== 'deleted')
-            await expect(
-              page.getByRole('button', { name: /^(?:Send(?: · to .+)?|Comment)$/, exact: true }),
-            ).toHaveAttribute('data-variant', 'primary');
-        }
+        await expect(thread).toHaveAttribute('data-layout', 'discussion');
+        await expect(thread.locator('.conversation-history')).toBeVisible();
+        await expect(thread.locator('.resolved-summary')).toHaveCount(0);
         if (state === 'deleted') {
-          await expect(window).toContainText(
-            'Keep the conversation beside the selected page text.',
-          );
-          await expect(window.getByRole('combobox')).toHaveCount(0);
-          await expect(window.getByRole('button', { name: 'Resolve', exact: true })).toHaveCount(0);
-          await expect(window.getByRole('button', { name: 'Reopen', exact: true })).toHaveCount(0);
-          expect(await run(page, 'windowProof')).toEqual({ statusCalls: 0, closes: 0 });
+          await expect(thread.getByRole('combobox')).toHaveCount(0);
+          await expect(resolve).toHaveCount(0);
+          await expect(reopen).toHaveCount(0);
         } else if (state === 'disabled') {
+          await expect(resolve).toBeDisabled();
           await expect(
-            window.getByRole('button', { name: 'Message actions', exact: true }),
+            thread.getByRole('button', { name: 'Message actions', exact: true }),
           ).toBeDisabled();
-        } else {
-          await window.getByTestId('comment-entry').hover();
-          await window.getByRole('button', { name: 'Message actions', exact: true }).click();
-          await expect(window.getByRole('menuitem', { name: 'Delete', exact: true })).toBeVisible();
-          await page.keyboard.press('Escape');
-        }
-        await capture(state);
-        if (state === 'open') {
-          const history = window.locator('.thread-messages');
-          await history.evaluate((node) => {
-            node.scrollTop = 0;
-          });
-          await expect(window.locator('.thread-state')).toHaveAttribute(
-            'title',
-            'Frozen original quote',
-          );
-          // The window keeps the quote under its accent rule, as a new annotation's does, so it does
-          // not change height at the first send.
-          await expect(window.locator('blockquote')).toHaveCount(1);
-          await expect(window.locator('blockquote.annotation-quote')).toHaveText(
-            'Frozen original quote',
-          );
-          expect(await history.evaluate((node) => node.scrollTop)).toBe(0);
-          await capture('quote-top');
-        }
-        if (state === 'agent') {
-          const reopen = window.getByRole('button', { name: 'Reopen', exact: true });
+        } else if (state === 'agent' || state === 'person') {
+          await expect(reopen).toBeEnabled();
           await reopen.focus();
           await page.keyboard.press('Tab');
+          await expect(reopen).not.toBeFocused();
           await page.keyboard.press('Shift+Tab');
-          if (!before)
-            await expect(reopen.locator('..').locator('.tmt-ui-icon-action-tooltip')).toBeVisible();
-          await capture('focus-reopen');
+          await expect(reopen).toBeFocused();
+        } else if (state === 'open') {
+          await expect(resolve).toBeEnabled();
+          await expect(thread.locator('.discussion-quote')).toHaveText('Frozen original quote');
         }
-        if (state === 'disabled') {
-          await expect(window.getByRole('button', { name: 'Resolve', exact: true })).toBeDisabled();
-          await expect(
-            window.getByRole('button', { name: 'Delete thread', exact: true }),
-          ).toHaveCount(0);
+        if (state === 'deleted' || state === 'disabled')
           expect(await run(page, 'windowProof')).toEqual({ statusCalls: 0, closes: 0 });
-        }
+        await expect(
+          thread.getByRole('button', { name: 'Delete thread', exact: true }),
+        ).toHaveCount(0);
+        await capture(state);
       }
       await run(page, 'mountWindow', 'capture-open');
-      const input = page.getByRole('combobox', { name: 'Message', exact: true });
+      const input = thread.getByRole('combobox', { name: 'Message', exact: true });
       await input.fill('Reply draft with a retained caret.');
-      await capture('reply');
-      // Resolve is the labelled action; the window's one icon action is Close (#7026).
-      {
-        const label = 'Close thread';
-        const button = window.getByRole('button', { name: label, exact: true });
-        await button.focus();
-        await page.keyboard.press('Tab');
-        await page.keyboard.press('Shift+Tab');
-        await expect(button).toBeFocused();
-        if (!before) {
-          const tooltip = button.locator('..').locator('.tmt-ui-icon-action-tooltip');
-          await expect(tooltip).toBeVisible();
-          await expect(tooltip).toHaveText(label);
-          await page.keyboard.press('Escape');
-          await expect(tooltip).toBeHidden();
-          expect(await run(page, 'windowProof')).toEqual({ statusCalls: 0, closes: 0 });
-          await page.keyboard.press('Tab');
-          await page.keyboard.press('Shift+Tab');
-          await expect(tooltip).toBeVisible();
-        }
-        await capture('focus-close');
-      }
-      await window.getByRole('button', { name: 'Resolve', exact: true }).click();
-      await expect(window.getByRole('button', { name: 'Resolving…', exact: true })).toBeDisabled();
-      await expect(
-        window.getByRole('button', { name: 'Close thread', exact: true }),
-      ).toBeDisabled();
-      await expect(window.getByRole('button', { name: 'Delete thread', exact: true })).toHaveCount(
-        0,
-      );
-      if (!before)
-        await expect(
-          window.getByRole('button', { name: 'Resolving…', exact: true }),
-        ).toHaveAttribute('aria-busy', 'true');
-      await capture('busy');
+      await resolve.click();
+      const busy = page.getByRole('button', { name: 'Resolving…', exact: true });
+      await expect(busy).toBeDisabled();
+      await expect(busy).toHaveAttribute('aria-busy', 'true');
       expect(await run(page, 'windowProof')).toEqual({ statusCalls: 1, closes: 0 });
+      await capture('busy');
       await run(page, 'finishWindowStatus', 'failed');
-      await expect(window.getByRole('alert')).toBeVisible();
+      await expect(thread.getByRole('alert')).toBeVisible();
       await expect(input).toHaveText('Reply draft with a retained caret.', { useInnerText: true });
     });
     test(`thread submits ${width}px ${theme}: visible busy feedback and retained failed draft`, async ({

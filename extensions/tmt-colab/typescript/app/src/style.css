@@ -1277,8 +1277,7 @@ body:has(.needs-you-header-menu):not(:has(.tmt-ui-shell)) {
 
 /* Chat, existing threads and the first annotation share one presentation shell. */
 .conversation-window,
-.conversation-turn,
-.resolved-summary {
+.conversation-turn {
   --conversation-gap: var(--tmt-ui-command-gap);
   --conversation-inset: 16px;
 }
@@ -1646,9 +1645,6 @@ body:has(.needs-you-header-menu):not(:has(.tmt-ui-shell)) {
 .annotation-new[hidden] {
   display: none;
 }
-.annotation-reply-label {
-  display: none;
-}
 .comment-thread {
   background: var(--tmt-ui-surface-annotation-panel);
   border: 0;
@@ -1678,13 +1674,6 @@ body:has(.needs-you-header-menu):not(:has(.tmt-ui-shell)) {
 }
 .comment-thread .conversation-body {
   margin-top: calc(var(--conversation-gap) / 2);
-}
-.resolved-summary {
-  padding: 0 var(--conversation-inset) var(--conversation-inset);
-  color: var(--tmt-ui-color-secondary);
-}
-.resolved-summary p {
-  margin: 8px 0;
 }
 /* A state is a mark plus a word; the mark takes the state's role color, the word stays muted text. */
 .ask-state {
@@ -1853,8 +1842,10 @@ body:has(.needs-you-header-menu):not(:has(.tmt-ui-shell)) {
 /* The Discussion view: a quiet state line when there is something to say, the thread's title (its
    passage) and the turns. Resolve and the position stand in the panel's header. */
 .discussion-status {
-  min-height: 1.5em;
-  line-height: 1.5;
+  /* The reserved row is inside the Comments scroller. A fractional height here would
+     move the sticky composer at the rounded end of the scroll range. */
+  line-height: round(nearest, 1.5em, 1px);
+  min-height: 1lh;
   display: flex;
   align-items: center;
   gap: 8px;
@@ -1954,16 +1945,22 @@ button.discussion-quote:focus-visible {
 }
 /* The turns of the Discussion view: the name at 12px, the time at 11px quiet, the body at 13px, a
    mention as the composer's soft tag, and the delivery state one quiet 11px line. */
+/* Keep Discussion's line boxes on whole pixels. Its sticky composer reaches the thread's end
+   against an integer scroll range, so fractional line boxes can shift it at the boundary. */
+.comment-thread[data-layout='discussion'] .conversation-main .comment-byline {
+  line-height: round(nearest, calc(1em * var(--tmt-ui-host-field-line-height)), 1px);
+}
 .comment-thread[data-layout='discussion'] .conversation-main .conversation-author {
   font-size: 12px;
 }
 .comment-thread[data-layout='discussion'] .conversation-main .comment-byline time {
   color: var(--tmt-ui-color-secondary);
   font-size: 11px;
+  line-height: round(nearest, calc(1em * var(--tmt-ui-host-field-line-height)), 1px);
 }
 .comment-thread[data-layout='discussion'] .conversation-body {
   font-size: 13px;
-  line-height: 1.6;
+  line-height: round(nearest, 1.6em, 1px);
 }
 .comment-thread[data-layout='discussion'] .conversation-body .agent-chip[data-variant='chip'] {
   display: inline-flex;
@@ -1972,6 +1969,13 @@ button.discussion-quote:focus-visible {
 .comment-thread[data-layout='discussion'] .conversation-delivery,
 .comment-thread[data-layout='discussion'] .agent-activity {
   font-size: 11px;
+  line-height: round(nearest, calc(1em * var(--tmt-ui-host-field-line-height)), 1px);
+}
+.comment-thread[data-layout='discussion'] .discussion-quote > q {
+  line-height: round(nearest, 1.6em, 1px);
+}
+.comment-thread[data-layout='discussion'] .annotation-compose .annotation-hint {
+  line-height: round(nearest, 1.5em, 1px);
 }
 /* An agent's avatar is the spec's accent at 13% on the sheet (the leaf's selection fill is a shade off). */
 .comment-thread[data-layout='discussion'] .tmt-ui-avatar[data-kind='agent'] {

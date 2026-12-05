@@ -1,4 +1,5 @@
 import { text } from '../src/strings.js';
+import { discussionThread } from '../test/comments-region.js';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import { expect, test, type BrowserContext, type Page, type Response } from '@playwright/test';
@@ -455,23 +456,33 @@ test.describe('Ask agent real-binary acceptance (#1110)', () => {
             path: testInfo.outputPath(`reconnected-${surface}-${width}.png`),
             fullPage: true,
           });
+          let finalInput = input;
+          let finalAction = action;
           if (surface === 'annotation') {
             const post = container.getByRole('button', {
               name: /^(?:Send(?: · to .+)?|Comment)$/,
               exact: true,
             });
             await expect(post).toBeEnabled();
-            await input.fill(edited.replace(` @${s.recipient.name}`, ''));
+            const plain = edited.replace(` @${s.recipient.name}`, '');
+            await input.fill(plain);
             await post.click();
-            await expect(input).toHaveText('');
-            await expect(
-              container.getByText(edited.replace(` @${s.recipient.name}`, ''), { exact: true }),
-            ).toBeVisible();
+            const discussion = discussionThread(s.askerPage);
+            await expect(discussion).toHaveAttribute('data-layout', 'discussion');
+            await expect(discussion.getByTestId('comment-entry')).toHaveCount(1);
+            await expect(discussion.getByText(plain, { exact: true })).toBeVisible();
+            await expect(container).toHaveCount(0);
+            finalInput = discussion.getByRole('combobox', { name: 'Message', exact: true });
+            finalAction = discussion.getByRole('button', {
+              name: /^(?:Send(?: · to .+)?|Comment)$/,
+              exact: true,
+            });
+            await expect(finalInput).toHaveText('');
             expect(s.recipient.received()).toHaveLength(1);
             expect(dispatches(world)).toHaveLength(1);
-            await input.fill(`@${s.recipient.name} One new explicit Ask after recovery.`);
+            await finalInput.fill(`@${s.recipient.name} One new explicit Ask after recovery.`);
           }
-          await action.click();
+          await finalAction.click();
           await until(() => s.recipient.received().length === 2, 'one new explicit recipient wake');
           expect(s.recipient.received()).toHaveLength(2);
           expect(dispatches(world)).toHaveLength(2);
@@ -479,7 +490,7 @@ test.describe('Ask agent real-binary acceptance (#1110)', () => {
           expect(String(received.message)).toContain(
             surface === 'Chat' ? edited : 'One new explicit Ask after recovery.',
           );
-          await expect(input).toHaveText('');
+          await expect(finalInput).toHaveText('');
           s.askerPage.off('response', registered);
         });
       });

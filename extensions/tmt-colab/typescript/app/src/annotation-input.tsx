@@ -58,7 +58,11 @@ import {
   type ThreadView,
 } from './thread-records.js';
 
-import { sendCommentAsks, type MessageSendFailure } from './comment-send.js';
+import {
+  sendCommentAsks,
+  ThreadSendFailureContext,
+  type MessageSendFailure,
+} from './comment-send.js';
 export type { MessageSendFailure } from './comment-send.js';
 
 const sameKey = (a: { machine?: string; agent: string }, b: { machine?: string; agent: string }) =>
@@ -193,8 +197,17 @@ export function AnnotationInput({
   const [recipientSlot, setRecipientSlot] = useState<HTMLElement | null>(null);
   const initialized = useRef(initialEdit !== undefined || !!initialValue || !!creator);
   const [failures, setFailures] = useState<MessageSendFailure[]>([]);
+  const threadFailures = useContext(ThreadSendFailureContext);
+  const failureOwner = chat || onFailure ? null : threadFailures;
+  const visibleFailures = failureOwner
+    ? failureOwner.entries.filter(({ input }) => {
+        const ref = input.context.thread;
+        return thread !== undefined && ref.writer === thread.ref.writer && ref.id === thread.ref.id;
+      })
+    : failures;
   function recordFailure(failure: MessageSendFailure) {
     if (onFailure) onFailure(failure);
+    else if (failureOwner) failureOwner.record(failure);
     else setFailures((previous) => [...previous, failure]);
   }
   const [resetKey, setResetKey] = useState(0);
@@ -833,10 +846,15 @@ export function AnnotationInput({
           <div className="annotation-notice-slot">
             {sendFailureNotice}
             <CommentSendFailures
-              failures={failures}
+              failures={visibleFailures}
+              retry={failureOwner?.retry}
               binding={binding}
               blocked={blocked || busy || !!recorded}
-              settled={(failure, outcome) =>
+              settled={(failure, outcome) => {
+                if (failureOwner) {
+                  failureOwner.settle(failure, outcome);
+                  return;
+                }
                 setFailures((previous) =>
                   outcome.adopted === true
                     ? previous.filter((value) => value !== failure)
@@ -845,8 +863,8 @@ export function AnnotationInput({
                       : previous.map((value) =>
                           value === failure ? { ...value, uncertain: true } : value,
                         ),
-                )
-              }
+                );
+              }}
             />
             {recorded && (chat || !thread) && (
               <BrowserAction

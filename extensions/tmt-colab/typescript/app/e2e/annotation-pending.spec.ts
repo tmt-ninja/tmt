@@ -1,7 +1,13 @@
 import { expect, test, type Page } from '@playwright/test';
 import { capturePath } from './captures.js';
+import { pageAction } from '../test/page-actions.js';
 import { text } from '../src/strings.js';
-import { commentsClose, commentsRegion } from '../test/comments-region.js';
+import {
+  commentsClose,
+  commentsRegion,
+  discussionThread,
+  openCard,
+} from '../test/comments-region.js';
 
 // #5816: an annotation's send belongs to that annotation, so its window closes while the send
 // runs, another annotation opens beside it, and a failure after closing is never lost.
@@ -124,10 +130,13 @@ test('a sent annotation clears the page selection and its Annotate control (#672
       .locator('body')
       .evaluate((body) => body.ownerDocument.getSelection()?.toString() ?? '');
   await expect.poll(frameSelection).toBe('');
-  // The thread window stays open with its message; closing it leaves no Annotate behind.
-  await expect(dialog(page).getByText('Recorded, then the selection goes.')).toBeVisible();
-  await page.keyboard.press('Escape');
+  // The recorded discussion remains open; closing it leaves no Annotate behind.
+  await expect(
+    discussionThread(page).getByText('Recorded, then the selection goes.'),
+  ).toBeVisible();
   await expect(dialog(page)).toHaveCount(0);
+  await page.keyboard.press('Escape');
+  await expect(discussionThread(page)).toHaveCount(0);
   await expect(page.getByTestId('selection-ask')).toBeHidden();
   // A new selection still offers Annotate.
   await select(page, ...SECOND);
@@ -184,7 +193,7 @@ test('a send that fails after its window closed is said on the page; Open brings
   await expect.poll(() => paint(page, 'sending')).toBe(1);
   await captureUnsent(page, 'retry');
   await run(page, 'releaseReply');
-  await expect(dialog(page).getByTestId('comment-entry')).toHaveCount(1);
+  await expect(discussionThread(page).getByTestId('comment-entry')).toHaveCount(1);
   await expect.poll(async () => (await run(page, 'discussionProof')).length).toBe(1);
   await expect(page.locator('.page-unsent')).toHaveCount(0);
   await expect.poll(() => paint(page, 'sending')).toBe(0);
@@ -266,45 +275,50 @@ for (const recovery of ['Retry', 'clear and close'] as const)
     await run(page, 'mount', { attachments: true });
     await annotate(page, FIRST, 'Recorded opening comment.');
     await send(page).click();
-    await expect(dialog(page).getByTestId('comment-entry')).toHaveCount(1);
-    await expect(input(page)).toHaveText('', { useInnerText: true });
+    await expect(discussionThread(page).getByTestId('comment-entry')).toHaveCount(1);
+    const thread = discussionThread(page);
+    const reply = thread.getByRole('combobox', { name: 'Message', exact: true });
+    await expect(dialog(page)).toHaveCount(0);
+    await expect(reply).toHaveText('', { useInnerText: true });
     const body = 'Keep this failed reply and its file.';
-    await input(page).pressSequentially(body);
-    await dialog(page)
+    await reply.pressSequentially(body);
+    await thread
       .getByTestId('attachment-input')
       .setInputFiles([
         { name: 'reply.txt', mimeType: 'text/plain', buffer: Buffer.from('Retained reply file') },
       ]);
-    await expect(dialog(page).getByTestId('attachment-chip')).toHaveCount(1);
+    await expect(thread.getByTestId('attachment-chip')).toHaveCount(1);
     await run(page, 'holdReply');
     await run(page, 'failNextReply');
-    await send(page).click();
-    await expect(dialog(page).getByTestId('comment-echo')).toContainText(body);
-    await page.keyboard.press('Escape');
-    await expect(dialog(page)).toHaveCount(0);
+    await thread.getByRole('button', { name: /^(?:Send(?: · to .+)?|Comment)$/ }).click();
+    await expect(thread.getByTestId('comment-echo')).toContainText(body);
+    const close = commentsClose(page, 'discussion');
+    const reopen = async () => {
+      await (await pageAction(page.locator('#ask-page-fixture'), 'Comments')).click();
+      await openCard(page);
+    };
+    await close.click();
+    await expect(thread).toHaveCount(0);
     await run(page, 'releaseReply');
-    const notice = page.locator('.page-unsent').getByRole('listitem');
-    await expect(notice).toHaveCount(1);
     const frame = page.frameLocator('#ask-page-fixture iframe');
     await expect(frame.locator('[data-colab-thread]')).toHaveCount(1);
     await expect.poll(() => paint(page, 'sending')).toBe(0);
     await expect.poll(() => paint(page, 'failed')).toBe(0);
-    if (recovery === 'Retry') await captureUnsent(page, 'reply-notice');
-    await notice.getByRole('button', { name: 'Open', exact: true }).click();
-    const echo = dialog(page).getByTestId('comment-echo');
+    await reopen();
+    const echo = thread.getByTestId('comment-echo');
     await expect(echo).toHaveAttribute('data-echo', 'failed');
     await expect(echo).toContainText(body);
     await expect(echo).toContainText('reply.txt');
     // Send's automatic empty field must not discard the retained failure on another close.
-    await page.keyboard.press('Escape');
-    await expect(notice).toHaveCount(1);
-    await notice.getByRole('button', { name: 'Open', exact: true }).click();
+    await close.click();
+    await expect(thread).toHaveCount(0);
+    await reopen();
     await expect(echo).toHaveAttribute('data-echo', 'failed');
     await expect(echo).toContainText('reply.txt');
     if (recovery === 'Retry') {
       await captureUnsent(page, 'reply-recovered');
       await echo.getByRole('button', { name: 'Retry', exact: true }).click();
-      await expect(dialog(page).getByTestId('comment-entry')).toHaveCount(2);
+      await expect(thread.getByTestId('comment-entry')).toHaveCount(2);
       const threads = await run(page, 'discussionProof');
       expect(threads).toHaveLength(1);
       expect(threads[0].comments).toHaveLength(2);
@@ -314,18 +328,18 @@ for (const recovery of ['Retry', 'clear and close'] as const)
       expect(threads[0].comments[1].attachments).toEqual([
         expect.objectContaining({ filename: 'reply.txt' }),
       ]);
-      await expect(notice).toHaveCount(0);
+      await expect(page.locator('.page-unsent')).toHaveCount(0);
       await captureUnsent(page, 'reply-recorded');
-      await page.keyboard.press('Escape');
+      await close.click();
     } else {
       await echo.getByRole('button', { name: 'Edit', exact: true }).click();
-      await expect(input(page)).toHaveText(body, { useInnerText: true });
-      await expect(dialog(page).getByTestId('attachment-chip')).toHaveCount(1);
-      await input(page).press('ControlOrMeta+A');
-      await input(page).press('Backspace');
-      await expect(input(page)).toHaveText('', { useInnerText: true });
-      await page.keyboard.press('Escape');
-      await expect(notice).toHaveCount(0);
+      await expect(reply).toHaveText(body, { useInnerText: true });
+      await expect(thread.getByTestId('attachment-chip')).toHaveCount(1);
+      await reply.press('ControlOrMeta+A');
+      await reply.press('Backspace');
+      await expect(reply).toHaveText('', { useInnerText: true });
+      await close.click();
+      await expect(page.locator('.page-unsent')).toHaveCount(0);
       const threads = await run(page, 'discussionProof');
       expect(threads).toHaveLength(1);
       expect(threads[0].comments).toHaveLength(1);

@@ -16,7 +16,7 @@ import { disposeActiveWorlds, withWorld } from './harness/with-world.js';
 import { until } from './harness/process.js';
 import { OUTLINE_STRIP_WIDTH } from '../src/frame-geometry.js';
 import { text } from '../src/strings.js';
-import { commentsClose, commentsRegion } from '../test/comments-region.js';
+import { commentsClose, commentsRegion, discussionThread } from '../test/comments-region.js';
 import { topmostAtViewerCorner } from '../test/layer-order.js';
 import { capturePath } from '../e2e/captures.js';
 import { backToPageList, showAllPages } from '../test/home-list.js';
@@ -3326,20 +3326,35 @@ for (const width of [1440, 1280]) {
         page.getByRole('dialog', { name: 'Annotate selection' }),
         'Annotate the block',
       );
-      // Publishing a marker keeps the text measure and moves the next action below the marker.
+      // Escape puts the draft window away and restores focus to the block.
       const composer = page.getByRole('dialog', { name: 'Annotate selection' });
-      await composer.getByRole('combobox', { name: 'Message' }).fill('Gutter check');
+      const message = composer.getByRole('combobox', { name: 'Message' });
+      await message.fill('Gutter check');
+      if (width === 1440) {
+        await message.press('Escape');
+        await expect(composer).toHaveCount(0);
+        await expect(commentsRegion(page)).toBeVisible();
+        await expect(block).toBeFocused();
+        // Outside Selection mode the restored block owns its next Escape. Close the panel
+        // explicitly before exercising the gutter again; the keyboard-only case checks the ladder.
+        await commentsClose(page, 'discussion').click();
+        await expect(commentsRegion(page)).toHaveCount(0);
+        await page.mouse.move(origin.x, origin.y);
+        await action.click();
+        await expect(message).toHaveText('Gutter check');
+      }
+      // Publishing a marker keeps the text measure and moves the next action below the marker.
       await composer
         .getByRole('button', { name: /^(?:Send(?: · to .+)?|Comment)$/, exact: true })
         .click();
       const marker = block.getByRole('button', { name: 'Open comment 1' });
       await expect(marker).toBeAttached();
-      await page.keyboard.press('Escape');
       await expect(composer).toHaveCount(0);
-      // The first Escape closes the comment window. Close the pushing panel through its own action
-      // before comparing with the original closed-panel geometry.
-      await expect(commentsRegion(page)).toBeVisible();
-      await commentsClose(page, 'discussion').click();
+      await expect(discussionThread(page).getByTestId('comment-entry')).toContainText(
+        'Gutter check',
+      );
+      // The saved thread has already taken over from the selection. Escape closes its panel.
+      await page.keyboard.press('Escape');
       await expect(commentsRegion(page)).toHaveCount(0);
       await page.mouse.move(origin.x, origin.y);
       await expect(slot).toHaveCSS('opacity', '1');

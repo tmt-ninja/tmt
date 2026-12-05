@@ -3,7 +3,7 @@ import { expect, test, type Locator, type Page } from '@playwright/test';
 import { captureDirectory, capturePath } from './captures.js';
 import { readFrameStyle } from './frame-style.js';
 import { destination } from '../test/ask-fixtures.js';
-import { commentsClose, commentsRegion } from '../test/comments-region.js';
+import { commentsClose, commentsRegion, discussionThread } from '../test/comments-region.js';
 import {
   pageAction,
   showResolvedOn,
@@ -501,7 +501,9 @@ for (const width of [1440, 1024, 390])
 
 for (const width of [390, 1440])
   for (const theme of ['light', 'dark'] as const)
-    test(`a new annotation retains its send geometry at ${width} ${theme}`, async ({ page }) => {
+    test(`a new annotation keeps pending feedback and opens the confirmed discussion at ${width} ${theme}`, async ({
+      page,
+    }) => {
       await page.setViewportSize({ width, height: 900 });
       await page.emulateMedia({ colorScheme: theme });
       await page.goto('/');
@@ -527,19 +529,16 @@ for (const width of [390, 1440])
       await run(page, 'holdReply');
       await dialog.getByRole('button', { name: /^(?:Send(?: · to .+)?|Comment)$/ }).click();
       await expect(dialog.getByTestId('comment-echo')).toBeVisible();
-      const before = (await dialog.getByTestId('comment-echo').boundingBox())!;
-      const composer = (await dialog.locator('.annotation-compose').boundingBox())!;
+      const pending = dialog.getByTestId('comment-echo');
+      await expect(pending).toContainText('Keep this turn in place.');
+      await expect(dialog.locator('.annotation-compose')).toBeVisible();
       await page.screenshot({ path: capturePath(`send-annotation-pending-${width}-${theme}.png`) });
-      // Closing while pending is covered by the annotation lifecycle cases (#5816).
       await run(page, 'releaseReply');
-      await expect(dialog.getByTestId('comment-entry')).toBeVisible();
-      await expect(dialog.getByTestId('comment-echo')).toHaveCount(0);
+      const thread = discussionThread(page);
+      await expect(thread.getByTestId('comment-entry')).toHaveCount(1);
+      await expect(thread.getByTestId('comment-entry')).toContainText('Keep this turn in place.');
+      await expect(thread.getByRole('combobox', { name: 'Message', exact: true })).toBeVisible();
+      await expect(dialog).toHaveCount(0);
+      await expect(page.getByTestId('comment-echo')).toHaveCount(0);
       await page.screenshot({ path: capturePath(`send-annotation-settled-${width}-${theme}.png`) });
-      const after = (await dialog.getByTestId('comment-entry').boundingBox())!;
-      expect(after.y).toBeCloseTo(before.y, 0);
-      expect(after.height).toBeCloseTo(before.height, 0);
-      expect((await dialog.locator('.annotation-compose').boundingBox())!.y).toBeCloseTo(
-        composer.y,
-        0,
-      );
     });

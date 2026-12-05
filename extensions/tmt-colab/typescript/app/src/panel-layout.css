@@ -26,34 +26,24 @@
    so an arriving reply never moves it. The list shows under the window only while it is still an
    unsent new thread. */
 .discussion-region[data-panel='comments']:has(
-    > .discussion-annotation
-      > .annotation-new:not([hidden])
-      :is([data-testid='comment-thread'], [data-testid='comment-echo'])
+    > .discussion-annotation > .annotation-new:not([hidden]) [data-testid='comment-echo']
   ) {
   /* Not a scroller any more, so no scroll offset from the list it held can clip the window's top. */
   overflow: clip;
 }
 .discussion-region[data-panel='comments']:has(
-    > .discussion-annotation
-      > .annotation-new:not([hidden])
-      :is([data-testid='comment-thread'], [data-testid='comment-echo'])
+    > .discussion-annotation > .annotation-new:not([hidden]) [data-testid='comment-echo']
   )
   > :not(.discussion-annotation, .panel-notice) {
   display: none;
 }
-.discussion-annotation:has(
-  > .annotation-new:not([hidden]) :is([data-testid='comment-thread'], [data-testid='comment-echo'])
-) {
+.discussion-annotation:has(> .annotation-new:not([hidden]) [data-testid='comment-echo']) {
   flex: 1;
   max-height: none;
   padding-bottom: 0;
   border-bottom: 0;
 }
-.discussion-annotation:has(
-    > .annotation-new:not([hidden])
-      :is([data-testid='comment-thread'], [data-testid='comment-echo'])
-  )
-  > * {
+.discussion-annotation:has(> .annotation-new:not([hidden]) [data-testid='comment-echo']) > * {
   flex: 1;
   min-height: 0;
 }
@@ -92,6 +82,17 @@
    composer run the full width inside it. The list's cards also keep that inset from its ends (m3). */
 .discussion-region[data-panel='comments'] > .comments-panel {
   padding-inline: var(--tmt-ui-space-l);
+}
+.discussion-region[data-panel='comments'] > .comments-panel[data-view='discussion']:not([hidden]) {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  min-block-size: 100%;
+}
+.discussion-region[data-panel='comments']
+  > .comments-panel[data-view='discussion']
+  > .comment-thread {
+  flex-shrink: 0;
 }
 .discussion-region[data-panel='comments'] > .comments-panel[data-view='list'] {
   padding-block: var(--tmt-ui-space-l);

@@ -130,7 +130,6 @@ export function mount(surface: 'annotation' | 'chat') {
           ask={binding}
           asks={asks}
           title="Scale audit"
-          layout="panel"
           initialEdit={initialEdit}
           observationUnavailable
           blocked={false}
