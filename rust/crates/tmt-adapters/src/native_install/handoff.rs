@@ -330,7 +330,12 @@ pub fn install_version(
         }
         let target =
             tmt_core::native_install::native_target(std::env::consts::OS, std::env::consts::ARCH)
-                .ok_or_else(|| invalid("Unsupported native installer target."))?;
+                .ok_or_else(|| {
+                invalid(tmt_core::native_install::unsupported_platform_message(
+                    std::env::consts::OS,
+                    std::env::consts::ARCH,
+                ))
+            })?;
         if request.target != target {
             return Err(invalid("Installer handoff target mismatch."));
         }

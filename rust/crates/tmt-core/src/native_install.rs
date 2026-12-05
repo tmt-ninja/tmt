@@ -12,13 +12,27 @@ pub const OFFICIAL_REPOSITORY: &str = "tmt-ninja/tmt";
 /// valid until a stable release after the rename lets the acceptance be dropped (#5137).
 pub const PREVIOUS_REPOSITORY: &str = "pj-tmt/tmt";
 
+/// Intel Mac, built until 12-05 (#7273). Release indexes and PR catalogs published before then
+/// may still list it; readers check such an entry and never select it.
+pub const RETIRED_TARGET: &str = "x86_64-apple-darwin";
+
+/// The native artifact for this platform. Intel Mac has none since 12-05 (#7273); see
+/// [`unsupported_platform_message`].
 pub fn native_target(os: &str, architecture: &str) -> Option<&'static str> {
     match (os, architecture) {
         ("macos", "aarch64") => Some("aarch64-apple-darwin"),
-        ("macos", "x86_64") => Some("x86_64-apple-darwin"),
         ("linux", "aarch64") => Some("aarch64-unknown-linux-musl"),
         ("linux", "x86_64") => Some("x86_64-unknown-linux-musl"),
         _ => None,
+    }
+}
+
+/// What an install or upgrade on a platform without a native artifact says. It is
+/// refused before anything is fetched or changed.
+pub fn unsupported_platform_message(os: &str, architecture: &str) -> &'static str {
+    match (os, architecture) {
+        ("macos", "x86_64") => "Intel Mac (x86_64) is not supported. Nothing was changed.",
+        _ => "No native artifact is supported for this platform. Nothing was changed.",
     }
 }
 
