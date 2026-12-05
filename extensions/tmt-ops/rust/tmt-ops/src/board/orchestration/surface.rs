@@ -246,7 +246,7 @@ fn hold_reason(snapshot: &Snapshot, job: &JobRow) -> Option<String> {
 /// A job's state as its words and role: the one place these are chosen.
 fn job_state(snapshot: &Snapshot, job: &JobRow) -> (String, &'static str, Role) {
     match job.state {
-        JobState::Ready => ("● ready".into(), "● ready", Role::Working),
+        JobState::Ready => ("✓ ready".into(), "✓ ready", Role::Working),
         JobState::Held => (
             hold_reason(snapshot, job)
                 .map_or_else(|| "◆ held".to_owned(), |why| format!("◆ held · {why}")),
