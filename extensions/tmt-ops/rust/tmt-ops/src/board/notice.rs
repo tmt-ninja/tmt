@@ -72,7 +72,7 @@ fn chip_width(area: Rect, text: &str, clock: &Clock) -> u16 {
         half
     };
     let marker = if clock.failed { 2 } else { 0 };
-    (text.trim_start_matches("✗ ").width() + marker + 2).min(usize::from(limit)) as u16
+    (text.trim_start_matches("✕ ").width() + marker + 2).min(usize::from(limit)) as u16
 }
 
 /// Returns the remaining hint area; never adds a row or paints over its caller.
@@ -81,8 +81,8 @@ fn paint(buffer: &mut Buffer, area: Rect, text: &str, clock: &Clock, look: Look)
         return area;
     }
     let width = chip_width(area, text, clock);
-    let text = text.trim_start_matches("✗ ");
-    let marker = if clock.failed { "✗ " } else { "" };
+    let text = text.trim_start_matches("✕ ");
+    let marker = if clock.failed { "✕ " } else { "" };
     let chip = Rect::new(area.right() - width, area.y, width, 1);
     let fill = look.role(Role::Text).patch(look.role(Role::Track));
     strip::paint_left(
@@ -126,7 +126,7 @@ pub(super) fn paint_links(
         return hints;
     }
     let width = chip_width(area, text, clock);
-    let text = text.trim_start_matches("✗ ");
+    let text = text.trim_start_matches("✕ ");
     let marker = if clock.failed { 2 } else { 0 };
     let content = Rect::new(
         area.right() - width + 1 + marker as u16,
@@ -176,10 +176,10 @@ mod tests {
             app.set_notice(None, false);
             assert_eq!(app.shown_notice(), None);
             app.set_progress("Saving…".into());
-            app.set_notice(Some("✗ failed".into()), true);
+            app.set_notice(Some("✕ failed".into()), true);
             assert_eq!(
                 app.shown_notice(),
-                Some("✗ failed"),
+                Some("✕ failed"),
                 "a failure is immediate"
             );
         });
@@ -253,9 +253,9 @@ mod tests {
         let cells = (area.x..area.right())
             .map(|x| &buffer[(x, area.y)])
             .collect::<Vec<_>>();
-        assert_eq!(cells.iter().filter(|cell| cell.symbol() == "✗").count(), 1);
+        assert_eq!(cells.iter().filter(|cell| cell.symbol() == "✕").count(), 1);
         for cell in cells {
-            if cell.symbol() == "✗" {
+            if cell.symbol() == "✕" {
                 assert_eq!(cell.fg, look.role(Role::Blocked).fg.unwrap());
             } else if !cell.symbol().trim().is_empty() {
                 assert_eq!(cell.fg, look.role(Role::Text).fg.unwrap());

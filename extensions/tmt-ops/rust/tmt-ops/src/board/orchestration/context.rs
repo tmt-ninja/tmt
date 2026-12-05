@@ -276,7 +276,7 @@ fn agent_card(
     match effective.sending.value.as_str() {
         "leads" => sends.extend([
             (
-                format!("{} leads only", glyph.mark(Mark::Decision)),
+                format!("{} leads only", glyph.mark(Mark::Done)),
                 Role::Working,
                 true,
             ),
@@ -372,7 +372,7 @@ fn rule_card(
         });
     let (mark, now, role) = match (plan.enabled, active) {
         (false, _) => (Mark::Offline, "Off", Role::Muted),
-        (true, true) => (Mark::Running, "Active now", Role::Working),
+        (true, true) => (Mark::Done, "Active now", Role::Working),
         (true, false) => (Mark::Offline, "Not active now", Role::Muted),
     };
     let mut rows = vec![CardRow {

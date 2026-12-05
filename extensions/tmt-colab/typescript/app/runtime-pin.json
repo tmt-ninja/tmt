@@ -10,10 +10,10 @@
   "chunks": [
     {
       "name": "base",
-      "path": "assets/colab-runtime-base-a33b2d780c325989.js",
-      "sha256": "a33b2d780c3259894aceb783db82eb836c406aaa2c5e873814ea2d6cb39211df",
+      "path": "assets/colab-runtime-base-244c486d4e15712e.js",
+      "sha256": "244c486d4e15712ef715fa064f9b0c34e4b968d85653c6d251d0397a01e6534a",
       "length": 305220,
-      "gzip": 81660
+      "gzip": 81662
     },
     {
       "name": "react",
@@ -60,10 +60,10 @@
     {
       "name": "terminal-frame",
       "kind": "wasm",
-      "path": "assets/colab-runtime-terminal-0e13f286b9de2c44.wasm",
-      "sha256": "0e13f286b9de2c443fb822686f7699b6f432e32d47dd2e5e4d1e9d924f00b54f",
-      "length": 485678,
-      "gzip": 144147,
+      "path": "assets/colab-runtime-terminal-a6c09de9acd9bddd.wasm",
+      "sha256": "a6c09de9acd9bdddcffd67fa677339d0189bf4b901dcd7028983b7123c7cc353",
+      "length": 485581,
+      "gzip": 144194,
       "glue": {
         "sha256": "51bdfaaed1b6a47565545e9ff2ef2897ee21acfa0e08c8bf165262aeb9be7044",
         "length": 9454,
@@ -78,7 +78,7 @@
   },
   "binder": {
     "path": "assets/colab-standalone-binder.js",
-    "sha256": "c5403479ad51364f5cdfbb9f76087ce91982bfeeb49a0b88f78094aef51f3067",
+    "sha256": "757369f22de119a15dd277111157d75b1acc6226e2ad62a4444a9ad27e6363bc",
     "length": 93988
   }
 }

@@ -648,7 +648,7 @@ fn the_members_menu_lists_the_roster_with_dots_and_offers_the_next_member_needin
         .map(|line| line.trim_end().to_owned())
         .collect();
     let menu = menu.join("\n");
-    for row in ["› ✗ builder", "◌ planner", "◆ reviewer", "○ scribe"] {
+    for row in ["› ✕ builder", "◌ planner", "◆ reviewer", "○ scribe"] {
         assert!(menu.contains(row), "{row}:\n{menu}");
     }
     assert!(

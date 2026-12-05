@@ -103,9 +103,9 @@ fn glyph_guard_rejects_unregistered_ambiguous_and_emoji_decorations_and_unspaced
         "▪\u{fe0f} worker",
         "↩\u{fe0f} reply",
         "◐0",
-        "◆✗",
+        "◆✕",
         "↻lead",
-        "tab✗ 1",
+        "tab✕ 1",
     ] {
         assert!(glyph_error(bad).is_some(), "negative control {bad:?}");
     }
@@ -117,7 +117,7 @@ fn glyph_guard_rejects_unregistered_ambiguous_and_emoji_decorations_and_unspaced
         "▪ worker",
         "↑ move ↓ · next… –",
         "Est. ctx avoided 1d: —",
-        "◆ 0 ✗ 1 ◐ 2 ● 3 ◌ 4",
+        "◆ 0 ✕ 1 ◐ 2 ● 3 ◌ 4",
         "2 other",
         "≡ Checklist · 3 links · 2 todo · 1 done",
         "▁▂▃▄▅▆▇█▒░ ■ Claude · ↩ reply",
@@ -176,10 +176,17 @@ fn real_pane_titles_register_heavy_no_color_and_ascii_focus_cues() {
             title.starts_with(if ascii { "+= " } else { "┏━ " }),
             "{title}"
         );
+        // Focus is the heavy title line (#7256); ▸ marks only fold state. ASCII has no heavier
+        // line, so it keeps `>`.
         assert!(
-            title.contains(if ascii { "> Agents" } else { "▸ Agents" }),
+            title.starts_with(if ascii {
+                "+= > Agents"
+            } else {
+                "┏━ Agents"
+            }),
             "{title}"
         );
+        assert!(!title.contains('▸'), "{title}");
         assert_eq!(glyph_error(&title), None, "{title}");
     }
 }

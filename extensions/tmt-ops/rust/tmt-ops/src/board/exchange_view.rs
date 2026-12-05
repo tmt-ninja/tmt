@@ -202,7 +202,7 @@ mod tests {
                 assert_eq!(working.spans[2].style, look.role(Role::Working));
                 assert_eq!(working.spans[3].style, look.role(Role::Dim));
                 for (glyphs, done, failed) in
-                    [(Glyphs::Unicode, "✓", "✗"), (Glyphs::Ascii, "+", "x")]
+                    [(Glyphs::Unicode, "✓", "✕"), (Glyphs::Ascii, "+", "x")]
                 {
                     for (state, glyph, words, role) in [
                         (

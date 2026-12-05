@@ -413,7 +413,7 @@ fn remaining_bands_do_not_follow_forecast_urgency() {
         }
     }
     for (left, burn, glyph, warning_role) in [
-        (89.0, 10.0, "✗", Role::Blocked),
+        (89.0, 10.0, "✕", Role::Blocked),
         (14.0, 0.5, "!", Role::Waiting),
     ] {
         let sample = standing(
@@ -451,7 +451,7 @@ fn forecast_tail_requires_depletion_strictly_before_reset_at_every_width() {
             assert!(content.contains("40% left"));
             assert!(content.contains("reset 20h00m"));
             assert_eq!(
-                content.contains("! ~") || content.contains("✗ ~"),
+                content.contains("! ~") || content.contains("✕ ~"),
                 forecasts
             );
         }

@@ -300,7 +300,10 @@ impl<'a> History<'a> {
                 );
                 paint.original(&send.request, start);
                 if send.truncated {
-                    paint.caption("◌ input truncated · source not fully retained");
+                    paint.caption(&format!(
+                        "{} input truncated · source not fully retained",
+                        tmt_cli_style::mark::Mark::Warning.glyph(paint.glyphs)
+                    ));
                 }
                 if let Some(label) = &send.message_state {
                     paint.caption(&exchange_view::feedback_label(label, paint.glyphs));

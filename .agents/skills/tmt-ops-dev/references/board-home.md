@@ -510,8 +510,8 @@ context with `Overlay::from_menu`, which keeps a refresh from closing it, return
 `Squad settings: <squad>` and scrolls the `idle_alert` group into view once (`reveal_group`). A STATE suffix
 that does not fit its cell whole is dropped, never cut (`Label::fit`, `activity_spans`).
 
-Only ◆ and ✗ carry attention color; activity words and other marks remain neutral,
-and a member's secondary task state is muted unless it is `blocked` (✗, red). Agent working/idle
+Only ◆ and ✕ carry attention color; activity words and other marks remain neutral,
+and a member's secondary task state is muted unless it is `blocked` (✕, red). Agent working/idle
 counts tally core activity once per identity and count a stale read as unknown;
 Squad TEAM glyphs use the same observed activity label, never a task state or
 a pending request as a substitute for activity.

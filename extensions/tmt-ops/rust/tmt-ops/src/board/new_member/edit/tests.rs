@@ -743,7 +743,7 @@ fn reviewed_edit_scenes_keep_commands_errors_and_discard_visible_in_every_look()
                 text.contains("later ▾"),
                 "selector follows its value: {text}"
             );
-            assert!(text.contains("✗ After must be 5m–24h"), "{text}");
+            assert!(text.contains("✕ After must be 5m–24h"), "{text}");
             let words = text
                 .replace('│', " ")
                 .split_whitespace()

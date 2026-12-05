@@ -114,7 +114,7 @@ fn the_focused_pane_has_a_heavy_bright_frame_and_the_others_light_dim_lines() {
             }
             let title = (2..52).map(|x| buffer[(x, 1)].symbol()).collect::<String>();
             assert!(
-                title.contains(if ascii { "> Agents" } else { "▸ Agents" }),
+                title.contains(if ascii { "> Agents" } else { " Agents " }) && !title.contains("▸"),
                 "{title}"
             );
             let x = (2..52).find(|x| buffer[(*x, 1)].symbol() == "A").unwrap();
@@ -218,7 +218,7 @@ fn long_focused_titles_keep_the_back_hint_and_short_panes_keep_only_the_top_rule
     assert!(title.contains("· Esc back"), "{title}");
     assert_eq!(buffer[(2, 1)].symbol(), "┏");
     let short = (2..52).map(|x| buffer[(x, 9)].symbol()).collect::<String>();
-    assert!(short.starts_with("━━ ▸ "), "{short}");
+    assert!(short.starts_with("━━ long"), "{short}");
     assert_eq!(buffer[(2, 11)].symbol(), " ");
     assert_eq!(buffer[(3, 11)].symbol(), "k");
 }

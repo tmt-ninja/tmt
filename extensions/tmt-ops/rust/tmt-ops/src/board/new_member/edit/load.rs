@@ -133,7 +133,7 @@ fn failed(lines: &mut Vec<String>, step: &str, error: SquadError) {
     );
     lines.push(format!(
         "{} {} · {step}: {}",
-        if refused { "✗" } else { "?" },
+        if refused { "✕" } else { "?" },
         if refused { "Not applied" } else { "Unknown" },
         error.message
     ));

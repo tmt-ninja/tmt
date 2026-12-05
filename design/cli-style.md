@@ -133,15 +133,15 @@ The Squad board uses `muted` for inactive tabs, summaries, column headers,
 pane titles and footer hints; `dim` remains for borders, empty values, times,
 staleness and scroll marks. Focus uses `accent` and bold. Each squad tab and
 quick-switcher entry reserves a two-cell leading mark slot: `◆ ` for waiting,
-else `✗ ` for blocked, else two spaces. The dominant count follows the name;
-both states append blocked `✗n` (`◆ product 2 ✗1`). Only the leading mark
-and appended `✗n` use bold configured attention colors. Tab names and primary
+else `✕ ` for blocked, else two spaces. The dominant count follows the name;
+both states append blocked `✕n` (`◆ product 2 ✕1`). Only the leading mark
+and appended `✕n` use bold configured attention colors. Tab names and primary
 counts are bold when selected (in `text` on the selection background) or inactive muted; the switcher keeps its own
 selected-row style. Selection spans the whole tab, including the slot and all
 counts. Overflow counters retain their aggregate attention colors. The selected
 row uses the `selection` background. On it, `muted`, `dim`, `accent`, `link` and
 state-colored (`waiting`, `working`, `review`, `blocked`) words paint in `text`,
-keeping bold and underline; marks (`◆ ✗ ◐ ● ✓ ◌ !`) keep their color. Without a background color
+keeping bold and underline; marks (`◆ ✕ ◐ ● ✓ ◌ !`) keep their color. Without a background color
 (`terminal`, `mono`, 16 colors or `NO_COLOR`), selection uses reverse video
 with one common foreground across the grid row, including empty and wrapped
 cells and its age label. Per-cell colors and dim are dropped in that fallback;
@@ -151,7 +151,7 @@ pane tabs keep their foreground and width, adding the same selection background
 or reverse fallback.
 
 The Squad home tab uses an accent reverse block labelled `▚ tmt`, with separate
-◆/✗ counts inside; underline indicates the selected home. It reuses `accent`,
+◆/✕ counts inside; underline indicates the selected home. It reuses `accent`,
 `waiting` and `blocked` at the resolved depth, including `NO_COLOR`. Other tabs
 retain the mark-slot and selection rules above. A shared squad prefix is bold
 accent; its following dot and the separators after home, before groups and between
@@ -192,7 +192,7 @@ stays Unicode and `NO_COLOR` never changes glyphs. Each ASCII form is distinct:
 | `◐`        | `%`   | in review, waiting on someone else                                                        |
 | `▪`        | `$`   | a plain program, not an agent                                                             |
 | `⚑`        | `&`   | keep the reply to this message                                                            |
-| `✗`        | `x`   | failed or blocked                                                                         |
+| `✕`        | `x`   | failed or blocked                                                                         |
 | `!`        | `!`   | warning                                                                                   |
 | `?`        |       | a detected pane with no identity, dim (`tmt ls --detected` only)                          |
 | `◆`        | `#`   | waits on your decision                                                                    |
@@ -523,7 +523,7 @@ overlays above keep their own keys until they move onto it.
 | empty   | a short phrase in parentheses: `(no notes yet)`               | `muted`            |
 | loading | `⠋ loading` on the summary line, only after a moment          | `dim`              |
 | partial | the data plus one line saying what is missing and why         | `waiting` with `!` |
-| error   | `✗` and one sentence: what failed and what to do              | `blocked`          |
+| error   | `✕` and one sentence: what failed and what to do              | `blocked`          |
 | success | `✓` and a short confirmation, cleared on the next key         | `working`          |
 | caution | `!` and one sentence, such as a setting that now stays pinned | `waiting`          |
 
@@ -576,7 +576,7 @@ The full layout is designed for 80 columns and wider.
 | input value      | `text`, cursor `▏` | —                                  | `muted`           |
 | scroll position  | `muted`            | —                                  | —                 |
 
-Attention marks (`◆`, `✗`) keep their own roles in every state, including selection with a background. Without a background color, selection follows Themes: one common foreground in reverse video, with attention marks in bold.
+Attention marks (`◆`, `✕`) keep their own roles in every state, including selection with a background. Without a background color, selection follows Themes: one common foreground in reverse video, with attention marks in bold.
 
 ## Degradation
 

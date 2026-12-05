@@ -56,7 +56,7 @@ fn glyphs(focused: bool, ascii: bool) -> Lines {
 }
 
 /// Draws the pane's frame on all four sides and returns the area inside it. The focused pane has a
-/// heavy bright frame and a bold `▸` title; the others keep light dim lines and a secondary title.
+/// heavy bright frame and a bold title; the others keep light dim lines and a secondary title.
 pub(super) fn paint(frame: &mut Frame, app: &App, area: Rect, pane: Pane, title: &str) -> Rect {
     // Preserve navigation space on terminals that cannot afford a frame.
     if area.height < 3 || area.width < 3 {
@@ -66,10 +66,11 @@ pub(super) fn paint(frame: &mut Frame, app: &App, area: Rect, pane: Pane, title:
     let focused = app.focused() == pane;
     let ascii = matches!(app.glyphs, Glyphs::Ascii);
     let lines = glyphs(focused, ascii);
+    // Focus is the bright title line; ▸ only folds (#7256). ASCII keeps `>`, which has no
+    // heavier line to show focus with.
     let marker = match (focused, ascii) {
-        (false, _) => "",
-        (true, false) => "▸ ",
         (true, true) => "> ",
+        _ => "",
     };
     let hint = if focused && pane == Pane::Replies {
         " · Esc back"
@@ -155,7 +156,7 @@ pub(super) fn content_area(area: Rect) -> Rect {
 }
 
 /// The Agents tab has no boxed panes: its two columns are told apart by their control rules. The
-/// focused column's rule is heavy and bright and starts with a bold `▸`; the other keeps its light
+/// focused column's rule is heavy and bright and starts with a bold `━`; the other keeps its light
 /// dim line. Chips, search and titles keep their own styling.
 pub(super) fn mark_focused_rule(
     buffer: &mut Buffer,
@@ -172,10 +173,11 @@ pub(super) fn mark_focused_rule(
     if area.is_empty() || buffer[(area.x, area.y)].symbol() != "─" {
         return;
     }
+    // Focus is the heavier, brighter rule; ▸ only folds (#7256).
     let marker = if matches!(app.glyphs, Glyphs::Ascii) {
         ">"
     } else {
-        "▸"
+        "━"
     };
     for x in area.x..area.right() {
         let cell = &mut buffer[(x, area.y)];

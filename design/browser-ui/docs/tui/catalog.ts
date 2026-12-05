@@ -434,7 +434,7 @@ const recordedParts: RecordedComponent[] = [
     source: [widget('list'), board('workspace/render')],
     anatomy: sample('agents', [9, 14]),
     parts: [
-      { name: 'Focused pane cursor', row: 10, text: '▸' },
+      { name: 'Focused pane rule', row: 10, text: '━━ Squads' },
       { name: 'Selected member', row: 14, text: 'worker' },
     ],
     states: [
@@ -480,7 +480,7 @@ const recordedParts: RecordedComponent[] = [
     source: [widget('outline'), board('pane_chrome')],
     anatomy: sample('agents', [9, 11]),
     parts: [
-      { name: 'Focused rule', row: 10, text: '▸' },
+      { name: 'Focused rule', row: 10, text: '━━ Squads' },
       { name: 'Pane controls', row: 10, text: 'Squads' },
     ],
     states: [

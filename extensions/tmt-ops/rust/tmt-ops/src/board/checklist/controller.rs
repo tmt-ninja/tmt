@@ -186,7 +186,7 @@ impl App {
             let line = controller
                 .failure
                 .as_ref()
-                .map(|error| format!("✗ {}", error.message))
+                .map(|error| format!("✕ {}", error.message))
                 .or_else(|| controller.notice.clone());
             if let Some(line) = line {
                 self.set_notice(Some(format!("{line} · {CHECKLIST_REOPEN}")), false);
@@ -197,7 +197,7 @@ impl App {
 /// Room Checklist has no key of its own; it opens from Actions or the squad's checklist chip.
 const CHECKLIST_REOPEN: &str = "Checklist in Actions reopens it or its result.";
 const CHECKLIST_RUNNING: &str =
-    "◌ Updating the checklist. Checklist in Actions reopens it or its result.";
+    "⠋ Updating the checklist. Checklist in Actions reopens it or its result.";
 impl Controller {
     /// A submitted update whose result has not arrived.
     fn submitting(&self) -> bool {

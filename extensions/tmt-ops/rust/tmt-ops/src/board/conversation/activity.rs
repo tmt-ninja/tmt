@@ -117,7 +117,7 @@ impl Presentation {
             });
         }
         if facts.failed {
-            captions.push("✗ checklist activity unavailable");
+            captions.push("✕ checklist activity unavailable");
         }
         if facts.user.is_none() {
             captions.push("○ checklist activity unavailable · user identity unresolved");

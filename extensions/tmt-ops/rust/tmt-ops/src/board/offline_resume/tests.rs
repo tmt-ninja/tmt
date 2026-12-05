@@ -188,7 +188,7 @@ fn resume_all_keeps_a_result_per_row() {
     );
     let text = screen(&app, 120);
     assert!(text.contains("✓ Resumed"), "{text}");
-    assert!(text.contains("✗ no recorded folder for night-1"), "{text}");
+    assert!(text.contains("✕ no recorded folder for night-1"), "{text}");
     // The refused row is Core's answer: neither key starts it again.
     press(&mut app, KeyCode::Down);
     let text = screen(&app, 120);
@@ -221,7 +221,7 @@ fn a_long_refusal_wraps_whole_under_its_reason_at_60_columns() {
     );
     let words: String = text
         .lines()
-        .filter(|line| line.contains("✗") || line.starts_with("│              "))
+        .filter(|line| line.contains("✕") || line.starts_with("│              "))
         .flat_map(|line| {
             line.trim_matches(|c| c == '│' || c == ' ')
                 .split_whitespace()

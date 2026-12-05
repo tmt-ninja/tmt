@@ -131,7 +131,8 @@ fn paint_rules(frame: &mut Frame, app: &App, snapshot: &Snapshot, area: Rect) {
             let mark = match (plan.enabled, active, plan.ended(at)) {
                 (_, _, true) => "✓",
                 (false, _, _) => "off",
-                (true, true, _) => "●",
+                // ● is only working (#7256): a rule applying now reads ✓.
+                (true, true, _) => "✓",
                 (true, false, _) => "○",
             };
             let label = safe(&format!(
