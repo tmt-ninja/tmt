@@ -211,7 +211,7 @@ fn j_fills_the_board_with_the_member_under_one_header_and_ctrl_g_leads_back() {
         "▾ Session",
         "▾ Checklist",
         "Colab",
-        "ctrl-g  Board",
+        "^G  Board",
     ] {
         assert!(lines[0].contains(word), "{word}: {}", lines[0]);
     }
@@ -295,7 +295,7 @@ fn a_tiny_frame_names_its_limit_without_stale_program_geometry() {
     for (width, height, back_fits) in [(19, 4, false), (100, 1, true)] {
         let lines = draw(&app, width, height);
         assert!(lines[0].contains("Terminal too small"), "{lines:?}");
-        assert_eq!(lines[0].contains("ctrl-g  Board"), back_fits);
+        assert_eq!(lines[0].contains("^G  Board"), back_fits);
         assert_eq!(
             app.terminal.hit((width - 1, 0).into()),
             back_fits.then_some(FrameHit::Back)

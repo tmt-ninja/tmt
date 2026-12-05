@@ -25,7 +25,8 @@ fn a_rebound_checklist_key_shows_on_the_chip_and_help_without_a_redundant_footer
     app.focus = 0;
     let before = text(&app);
     assert!(
-        before.contains("^L  Checklist") && !before.contains("^L checklist"),
+        before.contains("^L  Checklist")
+            && !before.lines().last().unwrap().contains("^L checklist"),
         "{before}"
     );
     let scratch = crate::test_support::Scratch::new("rekey");

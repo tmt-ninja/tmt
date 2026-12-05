@@ -547,8 +547,8 @@ fn ctrl_l_is_checklist_on_a_member_and_n_still_creates_a_squad_on_a_squad_row() 
     );
     let screen = paint_wide(&app);
     assert!(
-        !screen.contains("^L checklist"),
-        "the visible tab owns this key hint"
+        !screen.lines().last().unwrap().contains("^L checklist"),
+        "the visible tab owns this key hint in the footer"
     );
     assert!(
         screen.contains(" ^L  Checklist"),

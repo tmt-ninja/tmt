@@ -1894,7 +1894,7 @@ mod tests {
             .workspace_keys(OpsKeyScope::Member, None, None)
             .unwrap()
             .bindings;
-        assert_eq!(member["r"].text, "rename");
+        assert_eq!(member["e"].text, "rename");
         assert_eq!(member["D"].text, "digest");
         assert_eq!(member["x"].text, "remove-member");
         assert_eq!(squad["w"].text, "workspace-snapshots");

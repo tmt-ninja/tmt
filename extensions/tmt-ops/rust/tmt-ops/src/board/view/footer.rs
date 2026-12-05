@@ -1207,7 +1207,7 @@ mod tests {
         );
         let pool = agents_hints(&selected(OpsTarget::Pool), 1000).unwrap();
         assert!(
-            pool.contains("  n new  m manage  N create squad  / search  ? help  q quit"),
+            pool.contains("  n new  e manage  N create squad  / search  ? help  q quit"),
             "{pool}"
         );
         for line in [agents_hints(&member, 1000).unwrap(), squad, pool] {

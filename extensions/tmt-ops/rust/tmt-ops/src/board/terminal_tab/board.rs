@@ -153,13 +153,16 @@ impl App {
             return key.clone();
         }
         let bindings = self.workspace_bindings();
-        let mut keys: Vec<_> = bindings
+        // The first bound key by its name, shown with its label (ctrl-g as ^G).
+        bindings
             .iter()
             .filter(|(_, action)| action.verb == Verb::Ui(OpsUiAction::MemberBack))
-            .map(|(key, _)| crate::board::view::footer::key_label(key).to_owned())
-            .collect();
-        keys.sort();
-        keys.into_iter().next().unwrap_or_else(|| "Ctrl-g".into())
+            .map(|(key, _)| key.as_str())
+            .min()
+            .map_or_else(
+                || "Ctrl-g".into(),
+                |key| crate::board::view::footer::key_label(key).to_owned(),
+            )
     }
 
     /// Every roster member by name, with the state its dot shows: waiting or blocked when its
