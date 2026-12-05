@@ -2,6 +2,7 @@ import { expect, test, type Frame, type Page } from '@playwright/test';
 import { readFileSync } from 'node:fs';
 import { mkdir } from 'node:fs/promises';
 import { spawnSync } from 'node:child_process';
+import { commentsRegion, discussionThread } from '../test/comments-region.js';
 import { showAllPages } from '../test/home-list.js';
 import { menuSearch, openShellMenu, shellPill } from '../test/shell-menu.js';
 import { annotationInput } from '../acceptance/harness/ask.js';
@@ -964,13 +965,14 @@ test.describe('the door serving the TMT app', () => {
       await input.fill('Anchored note');
       await input.press('Enter');
       await expect(view.locator('[data-colab-thread]')).toHaveCount(1);
-      // Escape puts the new thread's window away and the next one closes Comments (#7026), so the
-      // page leaves at rest, as a fresh open shows it: an open panel pushes the page from 1280 px.
-      const comments = page.locator('.tmt-side-panel');
+      // The saved annotation takes over in Discussion. Put the page at rest before the rail
+      // switch: an open Comments panel pushes the page from 1280 px.
+      await expect(page.getByRole('dialog', { name: 'Annotate selection' })).toHaveCount(0);
+      await expect(
+        discussionThread(page).getByTestId('comment-entry').locator('.comment-body'),
+      ).toHaveText('Anchored note');
       await page.keyboard.press('Escape');
-      await expect(comments).toBeVisible();
-      await page.keyboard.press('Escape');
-      await expect(comments).toBeHidden();
+      await expect(commentsRegion(page)).toHaveCount(0);
       const before = await sockets();
       const registered = await sessions();
       // The renderer is an opaque-origin frame: mark its own window from inside it.
