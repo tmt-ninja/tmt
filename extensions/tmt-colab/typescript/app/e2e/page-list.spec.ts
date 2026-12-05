@@ -2277,3 +2277,27 @@ test('a project prefix is a design-system field that names its rule (#6688)', as
     { action: 'prefix', name: 'Design', prefix: 'DSGN' },
   ]);
 });
+
+test('a row checkbox shows on hover or focus, and on every row once one is chosen', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await mount(page);
+  const opacity = (title: string) =>
+    selectRow(page, title).evaluate((node) => getComputedStyle(node).opacity);
+  // At rest the boxes keep their column but are not drawn (#7113).
+  await page.mouse.move(0, 0);
+  expect(await opacity('Gamma notes')).toBe('0');
+  await rows(page).filter({ hasText: 'Gamma notes' }).hover();
+  expect(await opacity('Gamma notes')).toBe('1');
+  expect(await opacity('Beta review')).toBe('0');
+  // Keyboard: the focused row shows its box, and Space chooses it.
+  await page.mouse.move(0, 0);
+  await rows(page).filter({ hasText: 'Beta review' }).focus();
+  expect(await opacity('Beta review')).toBe('1');
+  await page.keyboard.press(' ');
+  await expect(selectRow(page, 'Beta review')).toBeChecked();
+  await rows(page).filter({ hasText: 'Beta review' }).blur();
+  for (const title of ['Gamma notes', 'Beta review', 'Alpha plan'])
+    expect(await opacity(title)).toBe('1');
+});
