@@ -12,7 +12,6 @@ import type { Bundle } from '../../../../../design/systems/compiler.mjs';
 import { SaveNotApplied, SaveOutcomeUnknown, SaveRefused } from '../src/save.js';
 import {
   builtInDesign,
-  builtInLink,
   ensureBuiltInDiscussion,
   findBuiltInDiscussion,
 } from '../src/design-built-in.js';
@@ -1454,7 +1453,7 @@ describe('the built-in tmt GUI in Design (#6060)', () => {
       ['section', 'Patterns'],
     ]);
     expect(entry.tree.children[0]!.children.map((node) => [node.key, node.title])).toEqual([
-      ['', 'Introduction'],
+      ['', 'Overview'],
       ['principles', 'Principles'],
     ]);
     expect(page('principles')!.source).toContain('Red is rare');
@@ -1472,7 +1471,8 @@ describe('the built-in tmt GUI in Design (#6060)', () => {
     const source = page('components/button')!.source;
     expect(source).toContain('<meta name="tmt-ds" content="tmt-gui">');
     expect(source).toContain('<tmt-ui-component-docs page="components/button">');
-    expect(page('')!.source).toContain(`href="${builtInLink('components/button')}"`);
+    // The root is the overview, which Design draws itself (#7113).
+    expect(page('')).toBeUndefined();
     expect(pages.size).toBe(before);
     expect(open.edits).toBe(0);
     expect((await listDesignSystems(transport)).systems).toEqual([]);

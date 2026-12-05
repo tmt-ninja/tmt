@@ -1,6 +1,7 @@
 /** The `docs` page-runtime chunk: the docs pages Design draws (#6085). */
 import { createElement } from 'react';
 import { registerChunk } from '../register.js';
+import { docsPageTag } from '../../design-docs-tag.js';
 import { FoundationPage } from '@tmt/browser-ui/docs-foundations';
 import { PatternPage } from '@tmt/browser-ui/docs-patterns';
 import { DocsComponentPage, drawComponentScenesInline } from '@tmt/browser-ui/docs-components';
@@ -20,10 +21,8 @@ const byTag = new Map(
     list ?? [],
   ]),
 );
-/** `components/button` is the `button` component; `browser/avatar` is `browser-avatar`. */
 function pageExamples(page: string) {
-  const [section, slug] = page.split('/');
-  return byTag.get(section === 'browser' ? `browser-${slug}` : (slug ?? ''));
+  return byTag.get(docsPageTag(page));
 }
 
 /** A component page, its usage led by the page markup. */

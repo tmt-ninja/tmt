@@ -342,6 +342,97 @@ code {
   color: var(--tmt-ui-color-secondary);
   font-size: var(--tmt-ui-ref-size-3);
 }
+/* The Design overview's cards (#7113): a live preview over the name and the tag, and the whole card
+   is its name's link. The preview is a picture here; its page is where it is used. An example is
+   centred when it fits and drawn from its top and start when it does not, never a middle slice;
+   paint containment keeps a fixed or floating part of it inside its card. */
+.docs-overview-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 200px), 1fr));
+  gap: var(--tmt-ui-ref-space-3);
+}
+.docs-overview-card {
+  position: relative;
+  display: grid;
+  align-content: start;
+  gap: 2px;
+  padding: var(--tmt-ui-ref-space-3);
+  border: var(--tmt-ui-rule-width) solid var(--tmt-ui-surface-rule);
+  border-radius: var(--tmt-ui-radius-card);
+  background: var(--tmt-ui-surface-sheet);
+}
+.docs-overview-card:hover {
+  background: var(--tmt-ui-surface-hover);
+}
+.docs-overview-preview {
+  display: flex;
+  align-items: safe center;
+  justify-content: safe center;
+  block-size: 96px;
+  margin-block-end: var(--tmt-ui-ref-space-2);
+  overflow: hidden;
+  border-radius: var(--tmt-ui-radius-menu);
+  background: var(--tmt-ui-surface-paper);
+  pointer-events: none;
+  contain: layout paint;
+}
+/* An example lays out at a phone's column width and is drawn smaller, so a wide part (a block
+   document, a table) keeps its shape instead of wrapping a letter per line. The inset keeps an
+   example that starts at its very corner (a chart's caption) inside the preview's rounded clip:
+   8px drawn at 0.68 is 5.4px, past the 5.3px an 18px corner takes at 45 degrees. */
+.docs-overview-stage {
+  flex: none;
+  box-sizing: border-box;
+  inline-size: 300px;
+  padding: var(--tmt-ui-ref-space-2);
+  zoom: 0.68;
+}
+/* A token card draws its page small, from its top. A sample that draws nothing (a broken token
+   page) leaves the card its title and line, with no box. */
+.docs-overview-preview[data-sample] {
+  align-items: start;
+  justify-content: start;
+  box-sizing: border-box;
+  block-size: 120px;
+  padding: var(--tmt-ui-ref-space-2);
+}
+.docs-overview-preview[data-sample] > .docs-overview-stage {
+  inline-size: 520px;
+  padding: 0;
+  zoom: 0.4;
+}
+/* The canvas shows each preview's first example that draws something to see; a preview with none
+   (a broken token page, a part that draws only a lone control) leaves the card its title and line.
+   What is not shown is not drawn at all, so nothing in it can scroll the page. The choice measures
+   every example inside one task (`data-measuring` on the cards), between two frames, so no part
+   sees itself shown and redraws. */
+.docs-overview-cards:not([data-measuring])
+  .docs-overview-stage[data-chosen]
+  > .docs-overview-example:not([data-shown]),
+.docs-overview-cards:not([data-measuring]) .docs-overview-preview[data-empty] {
+  display: none;
+}
+.docs-overview-card > a {
+  color: var(--tmt-ui-color-text);
+  font-weight: 600;
+  text-decoration: none;
+}
+.docs-overview-card > a::after {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  content: '';
+}
+.docs-overview-card > a:focus-visible {
+  outline: none;
+}
+.docs-overview-card > a:focus-visible::after {
+  outline: var(--tmt-ui-focus-width) solid var(--tmt-ui-color-focus);
+}
+.docs-overview-card > span {
+  color: var(--tmt-ui-color-secondary);
+  font-size: var(--tmt-ui-ref-size-2);
+}
 .docs-principles {
   margin: 0;
   padding: 0;
