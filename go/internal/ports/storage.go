@@ -91,6 +91,9 @@ type BindingRepo interface {
 	ContinueAgySession(AgySessionContinuation) (bool, error)
 	ContinueClaudeSession(OwnedSessionContinuation) (bool, error)
 	ContinueCodexSession(OwnedSessionContinuation) (bool, error)
+	// AdoptInitialSession commits an independently proved provider's first
+	// session while the binding and all saved preferences still match.
+	AdoptInitialSession(InitialSessionAdoption) (bool, error)
 	RecordAgyStartRefusal(AgyStartRefusalObservation) (bool, error)
 	ObserveAgyPreInvocation(AgyPreInvocationObservation) (bool, error)
 	ObserveAgyToolActivity(AgyToolActivityObservation) (*uint64, error)
@@ -104,6 +107,17 @@ type BindingRepo interface {
 type DigestPromptObservation struct {
 	Expected        core.Binding
 	Owner, Runtime  core.ProcessIncarnation
+	ProviderSession string
+	ObservedAtMs    uint64
+}
+
+// InitialSessionAdoption carries an exact independent main-process proof
+// and the binding and preference fence read before the provider prompt.
+type InitialSessionAdoption struct {
+	Expected        core.Binding
+	Fence           core.ResumeFence
+	Runtime         core.ProcessIncarnation
+	Driver          core.DriverName
 	ProviderSession string
 	ObservedAtMs    uint64
 }

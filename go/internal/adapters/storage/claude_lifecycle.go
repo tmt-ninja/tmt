@@ -22,20 +22,26 @@ func (r bindingRows) ObserveClaudeLifecycle(event ports.ClaudeLifecycleObservati
 	if err != nil || !matchBinding(current, &event.Expected, false) {
 		return false, err
 	}
+	return r.replaceObservedSession(event.Expected.ID, old, next, event.ObservedAtMs)
+}
+
+// replaceObservedSession applies the verified session key to the exact
+// binding and closes any capture batch belonging to the previous key.
+func (r bindingRows) replaceObservedSession(binding core.BindingID, old, next core.BindingSessionState, observedAtMs uint64) (bool, error) {
 	ok, err := affectedOne(r.exec(`UPDATE bindings SET runtime_state=?, last_transition=?, runtime_pid=?,
 		runtime_start_identity=?, observed_provider_session_id=?
 		WHERE id=? AND runtime_state=? AND last_transition IS ? AND runtime_pid IS ? AND runtime_start_identity IS ?
 			AND observed_provider_session_id IS ?
 			AND EXISTS (SELECT 1 FROM identities i WHERE i.id = bindings.identity_id AND i.retired_at_ms IS NULL)`,
 		next.RuntimeState, *next.LastTransition, next.Runtime.PID, next.Runtime.StartIdentity, next.ProviderSessionID,
-		event.Expected.ID, old.RuntimeState, old.LastTransition, runtimePID(old.Runtime), runtimeStart(old.Runtime),
+		binding, old.RuntimeState, old.LastTransition, runtimePID(old.Runtime), runtimeStart(old.Runtime),
 		old.ProviderSessionID))
 	if err != nil || !ok {
 		return false, err
 	}
 	keyChanged := old.Runtime == nil || *old.Runtime != *next.Runtime || !sameOptionalString(old.ProviderSessionID, next.ProviderSessionID)
 	if next.RuntimeState != "running" || keyChanged {
-		if err := r.closeBindingCapture(event.Expected.ID, event.ObservedAtMs); err != nil {
+		if err := r.closeBindingCapture(binding, observedAtMs); err != nil {
 			return false, err
 		}
 	}

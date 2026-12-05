@@ -4,11 +4,156 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"reflect"
 	"testing"
 
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 )
+
+func TestAdoptInitialSessionPreservesNativePreferences(t *testing.T) {
+	parallelStorageFixture(t)
+	for _, tc := range []struct {
+		driver core.DriverName
+		mode   core.ResumeRuntimeMode
+	}{
+		{core.DriverClaude, "default"},
+		{core.DriverCodex, core.ResumeRuntimeEmbedded},
+	} {
+		t.Run(string(tc.driver), func(t *testing.T) {
+			for _, channel := range []*bool{nil, new(false), new(true)} {
+				store := bindingFixture(t)
+				binding := publishBindingFixture(t, store, reservationFixture(bindingID1, bindingOwnerID, "%1"))
+				if channel != nil {
+					editResumeFixture(t, store, `INSERT INTO identity_session_preferences
+						(identity_id,preferred_harness,channel) VALUES (?,'pi',?)`, binding.IdentityID, *channel)
+				}
+				expected := resumeFixtureSnapshot(t, store, binding.IdentityID)
+				event := initialSessionTestInput(expected, tc.driver)
+				// An independently proved process may be the pane process
+				// itself after the user execs the provider.
+				event.Runtime = core.ProcessIncarnation{PID: binding.PanePID, StartIdentity: *binding.PaneIncarnation}
+				writeBindingTest(t, store, func(tx ports.StoreTx) error {
+					ok, err := tx.Bindings().AdoptInitialSession(event)
+					requireBindingChange(t, ok, err, true)
+					return nil
+				})
+				got := resumeFixtureSnapshot(t, store, binding.IdentityID)
+				wantBinding := binding
+				wantBinding.Session = core.BindingSessionState{RuntimeState: "running", LastTransition: new("started"),
+					Runtime: &event.Runtime, ProviderSessionID: &event.ProviderSession}
+				wantSession := &core.ResumeSession{Driver: tc.driver, Mode: tc.mode, ProviderSession: event.ProviderSession,
+					Channel: expected.PreferredChannel}
+				if !matchBinding(got.PriorBinding, &wantBinding, false) ||
+					!reflect.DeepEqual(got.PreferredDriver, expected.PreferredDriver) ||
+					!reflect.DeepEqual(got.PreferredChannel, expected.PreferredChannel) ||
+					!reflect.DeepEqual(got.Selected, wantSession) {
+					t.Fatalf("admitted snapshot = %+v, binding = %+v, selected = %+v", got, got.PriorBinding, got.Selected)
+				}
+				var launches, retained int
+				if err := store.db.QueryRowContext(t.Context(), `SELECT (SELECT COUNT(*) FROM launch_observations),
+					(SELECT COUNT(*) FROM identity_resume_records)`).Scan(&launches, &retained); err != nil || launches != 0 || retained != 0 {
+					t.Fatalf("adoption created launch or retained rows: %d / %d (%v)", launches, retained, err)
+				}
+				cursor := roomFixtureCursor(t, store)
+				writeBindingTest(t, store, func(tx ports.StoreTx) error {
+					ok, err := tx.Bindings().AdoptInitialSession(event)
+					requireBindingChange(t, ok, err, false)
+					return nil
+				})
+				if roomFixtureCursor(t, store) != cursor {
+					t.Fatal("replayed adoption changed durable state")
+				}
+			}
+		})
+	}
+}
+
+func TestAdoptInitialSessionRefusesNondefaultAndDrift(t *testing.T) {
+	parallelStorageFixture(t)
+	const remembered = `INSERT INTO identity_session_preferences(identity_id,remembered_harness,runtime_mode,provider_session_id)
+		SELECT identity_id,'claude','default','session' FROM bindings`
+	const retained = `INSERT INTO identity_resume_records(identity_id,harness,runtime_mode,provider_session_id)
+		SELECT identity_id,'codex','embedded','earlier' FROM bindings`
+	const preference = `INSERT INTO identity_session_preferences(identity_id,preferred_harness,channel)
+		SELECT identity_id,'codex',0 FROM bindings`
+	for _, tc := range []struct {
+		name, before, after string
+		edit                func(*ports.InitialSessionAdoption)
+	}{
+		{name: "remembered", before: remembered},
+		{name: "retained", before: retained},
+		{name: "running", before: "UPDATE bindings SET runtime_state='running',last_transition='started',runtime_pid=120,runtime_start_identity='provider-start'"},
+		{name: "ended", before: "UPDATE bindings SET runtime_state='ended',last_transition='ended',runtime_pid=120,runtime_start_identity='provider-start'"},
+		{name: "owned", before: "UPDATE bindings SET runtime_pid=120,runtime_start_identity='provider-start',launch_owner_pid=121,launch_owner_start_identity='owner-start'"},
+		{name: "binding drift", after: "UPDATE bindings SET pane_incarnation='replaced'"},
+		{name: "preference drift", after: preference},
+		{name: "retained drift", after: retained},
+		{name: "unsupported provider", edit: func(p *ports.InitialSessionAdoption) { p.Driver = "pi" }},
+		{name: "incomplete process", edit: func(p *ports.InitialSessionAdoption) { p.Runtime.StartIdentity = "" }},
+		{name: "malformed session", edit: func(p *ports.InitialSessionAdoption) { p.ProviderSession = "invalid\nkey" }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			store := bindingFixture(t)
+			binding := publishBindingFixture(t, store, reservationFixture(bindingID1, bindingOwnerID, "%1"))
+			if tc.before != "" {
+				editResumeFixture(t, store, tc.before)
+			}
+			event := initialSessionTestInput(resumeFixtureSnapshot(t, store, binding.IdentityID), core.DriverClaude)
+			if tc.after != "" {
+				editResumeFixture(t, store, tc.after)
+			}
+			if tc.edit != nil {
+				tc.edit(&event)
+			}
+			before, cursor := resumeFixtureSnapshot(t, store, binding.IdentityID), roomFixtureCursor(t, store)
+			writeBindingTest(t, store, func(tx ports.StoreTx) error {
+				ok, err := tx.Bindings().AdoptInitialSession(event)
+				requireBindingChange(t, ok, err, false)
+				return nil
+			})
+			if got := resumeFixtureSnapshot(t, store, binding.IdentityID); !reflect.DeepEqual(got, before) ||
+				roomFixtureCursor(t, store) != cursor {
+				t.Fatalf("refused adoption changed durable state: %+v", got)
+			}
+		})
+	}
+}
+
+func TestAdoptInitialSessionRollsBackBindingIfPreferenceWriteDoesNotCommit(t *testing.T) {
+	store := bindingFixture(t)
+	binding := publishBindingFixture(t, store, reservationFixture(bindingID1, bindingOwnerID, "%1"))
+	editResumeFixture(t, store, `INSERT INTO capture_batches
+		(id,identity_id,binding_id,driver,session_id,runtime_pid,runtime_start,created_ms)
+		VALUES ('old-batch',?,?,'codex','old-session',100,'old-start',2400)`, binding.IdentityID, binding.ID)
+	editResumeFixture(t, store, `CREATE TRIGGER refuse_initial_preferences BEFORE INSERT ON identity_session_preferences
+		WHEN NEW.provider_session_id='session' BEGIN SELECT RAISE(IGNORE); END`)
+	before, cursor := resumeFixtureSnapshot(t, store, binding.IdentityID), roomFixtureCursor(t, store)
+	event := initialSessionTestInput(before, core.DriverCodex)
+	var changed bool
+	err := store.Write(t.Context(), func(tx ports.StoreTx) error {
+		var err error
+		changed, err = tx.Bindings().AdoptInitialSession(event)
+		return err
+	})
+	if err == nil || changed {
+		t.Fatalf("adoption with refused preference write = %t, %v", changed, err)
+	}
+	if got := resumeFixtureSnapshot(t, store, binding.IdentityID); !reflect.DeepEqual(got, before) ||
+		roomFixtureCursor(t, store) != cursor {
+		t.Fatalf("partial adoption committed: %+v", got)
+	}
+	var closed *uint64
+	if err := store.db.QueryRowContext(t.Context(), "SELECT closed_ms FROM capture_batches WHERE id='old-batch'").
+		Scan(&closed); err != nil || closed != nil {
+		t.Fatalf("refused preference write closed the old batch: %v (%v)", closed, err)
+	}
+}
+
+func initialSessionTestInput(snapshot *core.ResumeSnapshot, driver core.DriverName) ports.InitialSessionAdoption {
+	return ports.InitialSessionAdoption{Expected: *snapshot.PriorBinding, Fence: snapshot.Fence, Driver: driver,
+		Runtime: core.ProcessIncarnation{PID: 120, StartIdentity: "provider-start"}, ProviderSession: "session", ObservedAtMs: 2500}
+}
 
 func TestLaunchActivityStagesOnlyExistingUnexpiredMatchingIntent(t *testing.T) {
 	parallelStorageFixture(t)
