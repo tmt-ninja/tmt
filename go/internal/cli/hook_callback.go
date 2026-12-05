@@ -270,9 +270,21 @@ func (app application) dispatchHook(ctx context.Context, root home.Root, inv inv
 		return hookReport{}
 	}
 	if prompt {
-		if admitted, err := claude.AdmitDigestPrompt(ctx, body, capture, observer, store); err == nil && admitted {
+		observation, err := claude.ProveDigestPrompt(ctx, body, capture, observer)
+		if err != nil || observation == nil {
+			return hookReport{}
+		}
+		target := managedPromptTarget{capture.Binding, capture.Probe, core.DriverClaude, observation.ProviderSession}
+		text, admitted, err := commitManagedPrompt(ctx, store, target,
+			func() (string, error) { return renderManagedPrompt(ctx, root, target) },
+			func(repo ports.BindingRepo) (bool, error) { return repo.ObserveDigestPrompt(*observation) })
+		if err != nil {
+			return app.hookFailed("claude", body, false)
+		}
+		if admitted {
 			noteHookWorkspace(ctx, capture.Binding.Server)
 		}
+		return hookReport{context: text}
 	} else if ending {
 		// Native observe_bound_lifecycle_event: a refused or failed commit is
 		// Err; a committed end refreshes the badge and names its server.

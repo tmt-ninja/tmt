@@ -89,6 +89,23 @@ func run() error {
 			if err := report(fixture, step, out); err != nil {
 				return err
 			}
+		case "context-prompt", "context-foreign", "context-ended", "context-after-end":
+			event, key := "UserPromptSubmit", session
+			switch step {
+			case "context-foreign":
+				key = clearedSession
+			case "context-ended":
+				event = "SessionEnd"
+			}
+			status, output := probe(binary, map[string]any{
+				"hook_event_name": event, "session_id": key, "reason": "other", "prompt": "private prompt",
+			})
+			if status != 0 {
+				return fmt.Errorf("context fixture hook exited %d: %s", status, output)
+			}
+			if err := report(fixture, step, []byte(output)); err != nil {
+				return err
+			}
 		case "notice-current", "notice-legacy", "notice-repeat":
 			command := "__focus-hook"
 			if step == "notice-current" {

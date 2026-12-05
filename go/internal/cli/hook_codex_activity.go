@@ -17,8 +17,29 @@ func (app application) runCodexActivity(ctx context.Context, root home.Root, lau
 	if activityOnly && event.Kind != codex.HookTurnStarted && codex.HasSetupStopObserver() {
 		return hookReport{}
 	}
+	var text string
 	err := app.withCodexHookEvidence(ctx, root, launch, codex.LifecycleHook{Session: event.Session}, event.Kind == codex.HookTurnStarted, process.Runner{},
 		func(store ports.Store, evidence codexHookEvidence) error {
+			if event.Kind == codex.HookTurnStarted {
+				if !exactCodexActivitySession(evidence, event.Session) {
+					return nil
+				}
+				target := managedPromptTarget{evidence.expected, evidence.probe, core.DriverCodex, event.Session}
+				context, committed, err := commitManagedPrompt(ctx, store, target,
+					func() (string, error) { return renderManagedPrompt(ctx, root, target) },
+					func(repo ports.BindingRepo) (bool, error) {
+						return repo.ObserveCodexHook(ports.CodexHookObservation{
+							Expected: evidence.expected, Owner: evidence.owner, Runtime: evidence.main,
+							Session: event.Session, Turn: event.Turn, Model: event.Model, Kind: core.CodexHookTurnStarted,
+							Mode: evidence.mode, ObservedAtMs: evidence.observedAt,
+						})
+					})
+				if committed {
+					text = context
+					noteHookWorkspace(ctx, evidence.expected.Server)
+				}
+				return err
+			}
 			committed, err := app.commitCodexActivity(ctx, root, store, evidence, event, activityOnly)
 			// Native execute: an admitted main event, or a committed or
 			// duplicate turn capture, names its server.
@@ -31,7 +52,7 @@ func (app application) runCodexActivity(ctx context.Context, root home.Root, lau
 	if err != nil && event.Kind == codex.HookTurnStarted {
 		return codexHookReport{}
 	}
-	return hookReport{}
+	return hookReport{context: text}
 }
 
 func (app application) commitCodexActivity(ctx context.Context, root home.Root, store ports.Store, evidence codexHookEvidence,
@@ -39,19 +60,6 @@ func (app application) commitCodexActivity(ctx context.Context, root home.Root, 
 ) (bool, error) {
 	if !exactCodexActivitySession(evidence, event.Session) {
 		return false, nil
-	}
-	if event.Kind == codex.HookTurnStarted {
-		var observed bool
-		err := store.Write(ctx, func(tx ports.StoreTx) error {
-			var err error
-			observed, err = tx.Bindings().ObserveCodexHook(ports.CodexHookObservation{
-				Expected: evidence.expected, Owner: evidence.owner, Runtime: evidence.main,
-				Session: event.Session, Turn: event.Turn, Model: event.Model, Kind: core.CodexHookTurnStarted,
-				Mode: evidence.mode, ObservedAtMs: evidence.observedAt,
-			})
-			return err
-		})
-		return observed && err == nil, err
 	}
 	capture, ok := store.(ports.CaptureStore)
 	if !ok {

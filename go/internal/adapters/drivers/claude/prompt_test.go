@@ -39,7 +39,7 @@ func TestClaudePromptDecodesOnlySubmissions(t *testing.T) {
 	}
 }
 
-func TestClaudeDigestPromptUsesExactAdmissionAndLeavesStopSeparate(t *testing.T) {
+func TestClaudeDigestPromptProofUsesExactAdmissionAndLeavesStopSeparate(t *testing.T) {
 	const start = "ps-v1:Sat Jan 1 00:00:00 2000"
 	const later = "ps-v1:Sun Jan 2 00:00:00 2000"
 	owner := core.ProcessIncarnation{PID: 11, StartIdentity: start}
@@ -55,7 +55,7 @@ func TestClaudeDigestPromptUsesExactAdmissionAndLeavesStopSeparate(t *testing.T)
 		Panes: []core.PaneObservation{{ID: binding.PaneID, PID: binding.PanePID, Incarnation: new(start), Marker: &marker}}}
 	for _, tc := range []struct {
 		name, event, reportedPID, runtimeStart string
-		wantWrite, sessionMismatch             bool
+		wantProof, sessionMismatch             bool
 	}{
 		{"verified prompt", "UserPromptSubmit", "20", start, true, false},
 		{"blocked Stop is not a prompt", "Stop", "20", start, false, false},
@@ -74,22 +74,18 @@ func TestClaudeDigestPromptUsesExactAdmissionAndLeavesStopSeparate(t *testing.T)
 				capture.Binding.Session.ProviderSessionID = new("other-session")
 				observer = digestStopProbe{startupProbe: processes, err: errors.New("unexpected caller proof")}
 			}
-			store := &activityStore{repo: activityRepo{ok: true}}
 			body := []byte(strings.Replace(promptFixture, "UserPromptSubmit", tc.event, 1))
-			got, err := admitDigestPrompt(t.Context(), body, capture, observer, store, 40, tc.reportedPID, true)
-			if err != nil || got != tc.wantWrite {
-				t.Fatalf("prompt admission = %t, %v", got, err)
+			got, err := proveDigestPrompt(t.Context(), body, capture, observer, 40, tc.reportedPID, true)
+			if err != nil || (got != nil) != tc.wantProof {
+				t.Fatalf("prompt proof = %+v, %v", got, err)
 			}
-			if !tc.wantWrite {
-				if store.writes != 0 || len(store.repo.prompts) != 0 {
-					t.Fatalf("unverified event reached writer: %+v", store.repo.prompts)
-				}
+			if !tc.wantProof {
 				return
 			}
 			want := ports.DigestPromptObservation{Expected: binding, Owner: owner,
 				Runtime: child, ProviderSession: promptSession, ObservedAtMs: 123}
-			if store.writes != 1 || !reflect.DeepEqual(store.repo.prompts, []ports.DigestPromptObservation{want}) {
-				t.Fatalf("prompt transaction count %d and writes %+v, want one %+v", store.writes, store.repo.prompts, want)
+			if !reflect.DeepEqual(*got, want) {
+				t.Fatalf("prompt proof = %+v, want %+v", got, want)
 			}
 		})
 	}

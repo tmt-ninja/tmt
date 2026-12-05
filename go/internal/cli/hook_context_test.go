@@ -5,6 +5,7 @@ package cli
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -21,6 +22,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/home"
+	"github.com/tmt-ninja/tmt/go/internal/invoke"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 	"github.com/tmt-ninja/tmt/go/test/clitest"
 	"github.com/tmt-ninja/tmt/go/test/storagetest"
@@ -64,6 +66,231 @@ func TestEncodeHookEventContextKeepsSessionStartAndPromptWireBytes(t *testing.T)
 	if encodeHookEventContext("UserPromptSubmit", "") != "" ||
 		encodeHookEventContext("UserPromptSubmit", strings.Repeat("x", hookContextLimit+1)) != "" {
 		t.Fatal("encoded empty or oversized prompt context")
+	}
+}
+
+func TestManagedPromptCommitFencesRenderingAndPublication(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		drift       bool
+		commitDrift bool
+		decline     bool
+		wantWrites  int
+	}{
+		{name: "committed", wantWrites: 1},
+		{name: "extension changes preferences", drift: true},
+		{name: "preferences change at writer", commitDrift: true, wantWrites: 1},
+		{name: "writer declines", decline: true, wantWrites: 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			identity := core.Identity{ID: "member-id", Name: "Member", CanonicalName: "member"}
+			binding := core.Binding{ID: "binding", IdentityID: identity.ID, PaneID: "%1", PanePID: 20,
+				Server: core.ServerEvidence{Host: "tmux", ID: "server"}}
+			marker := binding.Marker(identity)
+			target := managedPromptTarget{binding: binding, driver: core.DriverCodex, session: "session",
+				probe: core.EndpointProbe{State: core.EndpointProbeLive, Server: binding.Server,
+					Panes: []core.PaneObservation{{ID: binding.PaneID, PID: binding.PanePID, Marker: &marker}}}}
+			store := &managedPromptFixture{current: core.ResumeSnapshot{Identity: identity, PriorBinding: &binding,
+				Selected: &core.ResumeSession{Driver: target.driver, ProviderSession: target.session},
+				Fence:    core.ResumeFence{Version: 2}}, driftAtWrite: tc.commitDrift}
+			apply := 0
+			output, committed, err := commitManagedPrompt(t.Context(), store, target, func() (string, error) {
+				if store.reads != 1 || store.writes != 0 {
+					t.Fatal("rendering must precede the recheck and write")
+				}
+				if tc.drift {
+					store.current.Fence.Digest[0]++
+				}
+				return "context", nil
+			}, func(ports.BindingRepo) (bool, error) {
+				apply++
+				return !tc.decline, nil
+			})
+			if store.writes != tc.wantWrites || (apply == 1) != (!tc.drift && !tc.commitDrift) {
+				t.Fatalf("writer entered %d and applied %d times", store.writes, apply)
+			}
+			if tc.drift || tc.commitDrift {
+				if !errors.Is(err, errManagedPromptContextChanged) || committed || output != "" {
+					t.Fatalf("invalidated prompt = %q, %v, %v", output, committed, err)
+				}
+			} else if err != nil || committed == tc.decline || (output != "") == tc.decline {
+				t.Fatalf("prompt = %q, %v, %v", output, committed, err)
+			}
+		})
+	}
+}
+
+type managedPromptFixture struct {
+	ports.Store
+	current      core.ResumeSnapshot
+	reads        int
+	writes       int
+	driftAtWrite bool
+}
+
+func (f *managedPromptFixture) Read(_ context.Context, fn func(ports.StoreTx) error) error {
+	f.reads++
+	return fn(managedPromptFixtureTx{fixture: f})
+}
+
+func (f *managedPromptFixture) Write(_ context.Context, fn func(ports.StoreTx) error) error {
+	f.writes++
+	if f.driftAtWrite {
+		f.current.Fence.Digest[0]++
+	}
+	return fn(managedPromptFixtureTx{fixture: f})
+}
+
+type managedPromptFixtureTx struct {
+	ports.StoreTx
+	fixture *managedPromptFixture
+}
+
+func (tx managedPromptFixtureTx) Bindings() ports.BindingRepo {
+	return managedPromptFixtureRepo{fixture: tx.fixture}
+}
+
+type managedPromptFixtureRepo struct {
+	ports.BindingRepo
+	fixture *managedPromptFixture
+}
+
+func (r managedPromptFixtureRepo) ReadResume(core.IdentityID) (*core.ResumeSnapshot, error) {
+	return new(r.fixture.current), nil
+}
+
+func TestManagedProviderPromptContextMatchesNative(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 90*time.Second)
+	defer cancel()
+	bin := t.TempDir()
+	launcher := filepath.Join(bin, flavor.Binary)
+	buildPrivateFixture(t, ctx, launcher, "../../cmd/tmt-go")
+	for _, tc := range []struct {
+		provider, pkg, ready, start, prompt, foreign, end, afterEnd, quit string
+	}{
+		{"claude", "fakeclaude", "ready", "startup", "context-prompt", "context-foreign", "context-ended", "context-after-end", "exit"},
+		{"codex", "fakeprovider", "provider-ready", "start", "turn-start@1", "turn-start@2", "end", "next-turn@1", "quit"},
+	} {
+		t.Run(tc.provider, func(t *testing.T) {
+			fake := filepath.Join(bin, tc.provider)
+			buildPrivateFixture(t, ctx, fake, "../../test/fixtures/"+tc.pkg)
+			type fixtureRuntime struct{ name, executable string }
+			runtimes := []fixtureRuntime{{"Go", launcher}}
+			if native := os.Getenv("TMT_GO_PARITY_NATIVE"); flavor.NativeCompatible && !flavor.Trial && native != "" {
+				if !filepath.IsAbs(native) {
+					t.Fatal("native prompt context oracle must be an absolute path")
+				}
+				runtimes = append(runtimes, fixtureRuntime{"Rust", native})
+			}
+			for _, rt := range runtimes {
+				t.Run(rt.name, func(t *testing.T) {
+					executable := rt.executable
+					server := tmuxtest.Start(t)
+					world := t.TempDir()
+					root := storagetest.Seed(t, filepath.Join(world, "state"))
+					providerHome := filepath.Join(world, "provider")
+					if err := os.Mkdir(providerHome, 0700); err != nil {
+						t.Fatal(err)
+					}
+					if tc.provider == "codex" {
+						installPrivateCodexStop(t, providerHome, executable)
+					}
+					path := world + ":" + bin + ":" + clitest.ToolPath
+					env := clitest.RequireEnvironment(t, append(tmuxtest.GuardEnv(), "HOME="+world, flavor.EnvHome+"="+root.Dir,
+						"PATH="+path, "TMT_EXECUTABLE="+executable, "TMT_FAKE_CLAUDE="+world,
+						"TMT_GO_CODEX_HOOK_FIXTURE="+world, "CLAUDE_CONFIG_DIR="+providerHome, "CODEX_HOME="+providerHome))
+					if err := invoke.CheckTmuxTestObservedSocket(server.Socket, env); err != nil {
+						t.Fatal(err)
+					}
+					extension := filepath.Join(world, "tmt-promptcontext")
+					if err := os.WriteFile(extension, []byte(`#!/bin/sh
+[ "$1/$2" = "__tmt-hooks/1" ] || exit 2
+case "$3" in
+  capabilities) printf 'TMT-HOOKS/1\ncontext_v1\n' ;;
+  context)
+    [ "$TMT_HOOK_DELIVERY" = 1 ] || exit 2
+    /bin/cat > "${0%/*}/prompt-context.input" || exit 2
+    printf 'context\n' >> "${0%/*}/prompt-context.calls" || exit 2
+    printf '%s\n' '{"summary":"line one\nline \"two\""}'
+    ;;
+  *) exit 2 ;;
+esac
+`), 0700); err != nil {
+						t.Fatal(err)
+					}
+					host, err := newTmuxClient()
+					if err != nil {
+						t.Fatal(err)
+					}
+					exitFile := filepath.Join(world, "exit")
+					pane, err := host.Launch(ctx, ports.LaunchSpec{Server: server.Socket, Session: "t", Window: "prompt", Dir: world,
+						Command: ports.ProcessSpec{Path: "/bin/sh", Args: []string{"-c",
+							`/bin/stty -echo && "$1" run --save Worker "$2"; printf '%s\n' "$?" > "$3.tmp" && /bin/mv "$3.tmp" "$3"; IFS= read -r keep`,
+							"fixture", executable, fake, exitFile}, Env: env}})
+					if err != nil {
+						t.Fatal(err)
+					}
+					t.Cleanup(func() { waitPrivateLaunchSettled(t, exitFile, root) })
+					send := func(stage string) {
+						server.Run("send-keys", "-t", pane.PaneID, "-l", stage)
+						server.Run("send-keys", "-t", pane.PaneID, "Enter")
+					}
+					defer send(tc.quit)
+					read := func(name string) string {
+						var data []byte
+						waitForPrivateFake(t, ctx, func() (bool, error) {
+							var err error
+							data, err = os.ReadFile(filepath.Join(world, name))
+							if os.IsNotExist(err) {
+								return false, nil
+							}
+							return err == nil, err
+						})
+						return string(data)
+					}
+					read(tc.ready)
+					waitForPrivateFake(t, ctx, func() (bool, error) { return claudeWorkerRunning(t, ctx, root), nil })
+					send(tc.start)
+					if got := read(tc.start); !strings.Contains(got, `"hookEventName":"SessionStart"`) {
+						t.Fatalf("managed startup = %q", got)
+					}
+					enable, err := clitest.RunSpec(ctx, ports.ProcessSpec{Path: executable,
+						Args: []string{"extension", "hooks", "enable", "promptcontext", "--json"},
+						Env:  env, Dir: world, Timeout: 5 * time.Second, MaxOut: 8192})
+					if err != nil || enable.ExitCode != 0 || enable.Truncated {
+						t.Fatalf("enable fake extension = %+v, %v", enable, err)
+					}
+					send(tc.prompt)
+					want := `{"hookSpecificOutput":{"hookEventName":"UserPromptSubmit","additionalContext":"Extension promptcontext (informational): \"line one\\nline \\\"two\\\"\"\n"}}`
+					if got := read(tc.prompt); got != want {
+						t.Fatalf("managed prompt = %q, want %q", got, want)
+					}
+					var input map[string]any
+					if got := read("prompt-context.input"); json.Unmarshal([]byte(got), &input) != nil ||
+						len(input) != 2 || input["version"] != float64(1) {
+						t.Fatalf("extension input = %q", got)
+					}
+					if id, ok := input["identityId"].(string); !ok || !core.IsCanonicalIdentityID(id) {
+						t.Fatalf("extension identity = %v", input["identityId"])
+					}
+					send(tc.foreign)
+					if got := read(tc.foreign); got != "" {
+						t.Fatalf("foreign prompt = %q", got)
+					}
+					send(tc.end)
+					if got := read(tc.end); got != "" {
+						t.Fatalf("end output = %q", got)
+					}
+					send(tc.afterEnd)
+					if got := read(tc.afterEnd); got != "" {
+						t.Fatalf("prompt after end = %q", got)
+					}
+					if got := read("prompt-context.calls"); got != "context\n" {
+						t.Fatalf("extension calls = %q, want one current prompt call", got)
+					}
+				})
+			}
+		})
 	}
 }
 

@@ -5,7 +5,6 @@ package claude
 import (
 	"context"
 	"encoding/json/v2"
-	"errors"
 	"os"
 	"strings"
 	"unicode"
@@ -33,39 +32,28 @@ func PromptSession(payload []byte) string {
 	return event.Session
 }
 
-// AdmitDigestPrompt submits the exact verified main prompt to the existing
-// continuation writer. Phase and remembered-session ownership stay in storage.
-func AdmitDigestPrompt(ctx context.Context, payload []byte, capture StartupCapture, observer runtime.Observer, store ports.Store) (bool, error) {
+// ProveDigestPrompt returns the exact managed prompt observation before any write.
+func ProveDigestPrompt(ctx context.Context, payload []byte, capture StartupCapture, observer runtime.Observer) (*ports.DigestPromptObservation, error) {
 	reportedPID, present := os.LookupEnv("CLAUDE_PID")
-	return admitDigestPrompt(ctx, payload, capture, observer, store, os.Getpid(), reportedPID, present)
+	return proveDigestPrompt(ctx, payload, capture, observer, os.Getpid(), reportedPID, present)
 }
 
-func admitDigestPrompt(ctx context.Context, payload []byte, capture StartupCapture, observer readinessObserver,
-	store ports.Store, hookPID int, reportedPID string, hasReportedPID bool,
-) (bool, error) {
+func proveDigestPrompt(ctx context.Context, payload []byte, capture StartupCapture, observer readinessObserver,
+	hookPID int, reportedPID string, hasReportedPID bool,
+) (*ports.DigestPromptObservation, error) {
 	session := PromptSession(payload)
 	if capture.ObservedAtMs == 0 || capture.ObservedAtMs > 9007199254740991 {
-		return false, nil
+		return nil, nil
 	}
 	main, err := proveAdmittedHook(ctx, session, capture, observer, hookPID, reportedPID, hasReportedPID)
 	if err != nil || main.PID == 0 {
-		return false, err
-	}
-	if store == nil {
-		return false, errors.New("Claude prompt requires a binding writer")
+		return nil, err
 	}
 	if err := ctx.Err(); err != nil {
-		return false, err
+		return nil, err
 	}
-	observation := ports.DigestPromptObservation{
+	return &ports.DigestPromptObservation{
 		Expected: capture.Binding, Owner: capture.Owner, Runtime: main,
 		ProviderSession: session, ObservedAtMs: capture.ObservedAtMs,
-	}
-	var accepted bool
-	err = store.Write(ctx, func(tx ports.StoreTx) error {
-		var err error
-		accepted, err = tx.Bindings().ObserveDigestPrompt(observation)
-		return err
-	})
-	return accepted && err == nil, err
+	}, nil
 }

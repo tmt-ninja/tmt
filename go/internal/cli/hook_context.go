@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json/jsontext"
 	json "encoding/json/v2"
+	"errors"
 	"fmt"
 	"os"
 	"reflect"
@@ -18,6 +19,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/output"
+	"github.com/tmt-ninja/tmt/go/internal/ports"
 )
 
 // hookContextLimit is native runtime/hook_protocol.rs CONTEXT_LIMIT.
@@ -80,6 +82,92 @@ func boundedPromptContext(snapshot core.CallerContextSnapshot, contributions []e
 		lines = lines[:len(lines)-1]
 	}
 	return incoming + strings.Join(lines, "") + shortened
+}
+
+var errManagedPromptContextChanged = errors.New("managed prompt context changed before commit")
+
+type managedPromptTarget struct {
+	binding core.Binding
+	probe   core.EndpointProbe
+	driver  core.DriverName
+	session string
+}
+
+func renderManagedPrompt(ctx context.Context, root home.Root, target managedPromptTarget) (string, error) {
+	snapshot, err := storage.ReadCallerContext(ctx, root, target.binding.EndpointKey(), hookNowMs())
+	if err != nil {
+		return "", err
+	}
+	if snapshot == nil || !reflect.DeepEqual(snapshot.Binding, target.binding) {
+		return "", errManagedPromptContextChanged
+	}
+	render, cancel := renderContext(ctx)
+	defer cancel()
+	contributions := exthooks.ContextContributions(render, root, process.Runner{}, snapshot.Identity.ID)
+	return boundedPromptContext(*snapshot, contributions), nil
+}
+
+// commitManagedPrompt holds no transaction while an extension runs. The
+// second snapshot and writer check both fence the exact binding and stored
+// preference rows, including retained sessions.
+func commitManagedPrompt(ctx context.Context, store ports.Store, target managedPromptTarget,
+	render func() (string, error), apply func(ports.BindingRepo) (bool, error),
+) (string, bool, error) {
+	read := func(repo ports.BindingRepo) (*core.ResumeSnapshot, error) {
+		current, err := repo.ReadResume(target.binding.IdentityID)
+		if err != nil || current == nil || current.PriorBinding == nil ||
+			!reflect.DeepEqual(*current.PriorBinding, target.binding) ||
+			current.Selected == nil || current.Selected.Driver != target.driver || current.Selected.ProviderSession != target.session {
+			return nil, err
+		}
+		if state, _ := core.EvaluateBinding(current.Identity, current.PriorBinding, target.probe); state != core.BindingActive {
+			return nil, nil
+		}
+		return current, nil
+	}
+	var before *core.ResumeSnapshot
+	if err := store.Read(ctx, func(tx ports.StoreTx) error {
+		var err error
+		before, err = read(tx.Bindings())
+		return err
+	}); err != nil || before == nil {
+		return "", false, err
+	}
+
+	text, err := render()
+	if err != nil {
+		return "", false, err
+	}
+	recheck := func(repo ports.BindingRepo) error {
+		current, err := read(repo)
+		if err != nil {
+			return err
+		}
+		if current == nil || current.Fence != before.Fence {
+			return errManagedPromptContextChanged
+		}
+		return ctx.Err()
+	}
+	if err := store.Read(ctx, func(tx ports.StoreTx) error { return recheck(tx.Bindings()) }); err != nil {
+		return "", false, err
+	}
+	var committed bool
+	err = hookCommit(ctx, store, func(tx ports.StoreTx) error {
+		repo := tx.Bindings()
+		if err := recheck(repo); err != nil {
+			return err
+		}
+		if !hookCommitAllowed(ctx) {
+			return errHookCommitBudget
+		}
+		var err error
+		committed, err = apply(repo)
+		return err
+	})
+	if err != nil || !committed {
+		return "", false, err
+	}
+	return encodeHookEventContext("UserPromptSubmit", text), true, nil
 }
 
 // verifiedContextText is native context_command::render_verified: the bound

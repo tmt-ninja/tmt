@@ -2896,8 +2896,10 @@ the job-style advisory wake in orch_job_wake.go; decide whether to keep it
   The shared bounded prompt renderer and event envelope map to native
   context_command/presentation.rs::bounded_prompt and
   runtime/hook_protocol.rs::encode_event_context. Agy uses the shared
-  renderer. Claude and Codex prompt wiring and independent first-prompt
-  admission remain open.
+  renderer. Managed Claude and Codex prompts use verified current sessions,
+  render before the turn commit, and recheck binding and preference rows
+  before and inside the existing writer. Independent first-prompt
+  admission and the SessionStart callback probe remain open.
   Landed: poc/go is 8219a1b3c0 (12-05 ~08:40 JST). It holds the CLI-30 batch
   2 API pairs; the Digest claim, flush and wake.step pairs, offline and
   live; the orch pairs and why producers and the live 'orch job send' pair,
