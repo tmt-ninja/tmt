@@ -197,8 +197,9 @@ test('native sharing and lifecycle verification preserve Ask, page recovery and 
     await expect(homeList(page)).toBeVisible();
     await page.getByRole('tab', { name: /^Archived/ }).click();
     const row = page.locator(`.page-list-table [role="row"][data-page-id="${first.pageId}"]`);
-    await expect(row).toContainText('Archived');
     await row.getByRole('button', { name: /^More for/ }).click();
+    // The stage is a fact in the row menu (#7113).
+    await expect(page.getByRole('menu').locator('.tmt-page-list-stage')).toHaveText('Archived');
     await page.getByRole('menuitem', { name: 'Manage…', exact: true }).click();
     dialog = page.locator('dialog.management-dialog');
     await expect(

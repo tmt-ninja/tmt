@@ -982,10 +982,11 @@ test('trusted home manages retention, archive and verified or awaiting deletion'
   await expect(row(pageId)).toHaveCount(0);
   await expect(row(other)).toBeVisible();
   await page.getByRole('tab', { name: /^Archived/ }).click();
-  await expect(row(pageId)).toContainText('Archived');
   await row(pageId)
     .getByRole('button', { name: /^More for/ })
     .click();
+  // The stage is a fact in the row menu (#7113).
+  await expect(page.getByRole('menu').locator('.tmt-page-list-stage')).toHaveText('Archived');
   await expect(page.getByRole('menu').locator('.retention-hint')).toHaveText('kept forever');
   await page.getByRole('menu').press('Escape');
   await expect(row(pageId).getByRole('link')).toHaveCount(1);
