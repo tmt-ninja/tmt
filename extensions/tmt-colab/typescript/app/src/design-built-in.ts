@@ -38,14 +38,9 @@ interface DocsNav {
 /** The shipped built-in system: its Design tree and each page's source by docs path. */
 export interface BuiltInDesign {
   entry: DesignSystemEntry;
-  /** A docs path's shipped source and title; '' is the system's introduction. */
+  /** A docs path's shipped source and title. The root ('') has none: it is the overview. */
   page(path: string): { title: string; source: string } | undefined;
 }
-
-const escape = (text: string) =>
-  text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
-/** A link a built-in page draws to another: Design routes `/p/<path>` within the tree. */
-export const builtInLink = (path: string) => `/p/${encodeURIComponent(path)}`;
 
 let loaded: Promise<BuiltInDesign> | undefined;
 /** The shipped tmt GUI, loaded once per app when Design first shows it. */
@@ -63,21 +58,8 @@ export function builtInDesign(): Promise<BuiltInDesign> {
         ...nav.pages,
       ].map((doc) => [doc.path, doc] as const),
     );
-    const intro = `<div class="tmt-design-docs"><article class="docs-article"><h1>${escape(system.name)}</h1>
-<p class="docs-lead">${escape(system.principles?.summary ?? '')}</p>
-${nav.sections
-  .map(
-    (section) =>
-      `<h2>${escape(section.title)}</h2><ul class="docs-list">${section.pages
-        .filter((doc) => doc.path)
-        .map((doc) => `<li><a href="${builtInLink(doc.path)}">${escape(doc.title)}</a></li>`)
-        .join('')}</ul>`,
-  )
-  .join('\n')}
-</article></div>`;
-    const byPath = new Map<string, { title: string; source: string }>([
-      ['', { title: 'Introduction', source: writePin(intro, BUILT_IN_SYSTEM) }],
-    ]);
+    // The system's root is its overview (#7113), which Design draws itself: no shipped page.
+    const byPath = new Map<string, { title: string; source: string }>();
     for (const section of nav.sections)
       for (const { path, title } of section.pages) {
         if (!path) continue;
@@ -97,7 +79,7 @@ ${nav.sections
         children: section.pages.map(({ path, title }) => ({
           id: path,
           key: path,
-          title,
+          title: path ? title : 'Overview',
           kind: 'page',
           children: [],
         })),

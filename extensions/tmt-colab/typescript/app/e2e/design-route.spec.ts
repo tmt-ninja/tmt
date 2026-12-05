@@ -122,16 +122,13 @@ async function docsMenu(page: Page) {
 }
 /** The reader frame of the open Design page. */
 const designFrame = (page: Page) => page.locator('.design-workspace iframe').first().contentFrame();
-/** The built-in tmt GUI, drawn from what the build ships (#6060). Open Button from the page tree. */
+/** The built-in tmt GUI, drawn from what the build ships (#6060). Open Button from the overview's
+ * Components cards (#7113): the system's root is its overview, and a page keeps the tree. */
 async function openGuiButton(page: Page) {
-  const tree = page.getByRole('navigation', { name: 'tmt GUI pages', exact: true });
-  const toggle = page.locator('.design-nav-toggle');
-  if (page.viewportSize()!.width <= 900) {
-    await expect(toggle).toBeVisible({ timeout: 60_000 });
-    await toggle.click();
-  }
-  await expect(tree).toBeVisible({ timeout: 60_000 });
-  await tree.getByRole('link', { name: /^Button/ }).click();
+  await expect(page.getByRole('tab', { name: 'Components', selected: true })).toBeVisible({
+    timeout: 60_000,
+  });
+  await designFrame(page).getByRole('link', { name: 'Button', exact: true }).click();
   await expect(page).toHaveURL(/\/ds\/gui\/components\/button$/);
   const frame = designFrame(page);
   await expect(frame.getByRole('heading', { name: 'Button', exact: true })).toBeVisible();
@@ -143,8 +140,19 @@ async function openGuiButton(page: Page) {
   await expect(workspace.locator('.colab-embedded-bar')).toHaveCount(0);
   await expect(workspace.locator('.page-header-actions')).toHaveCount(0);
   await expect(workspace.locator('.work-band')).toHaveCount(0);
-  // The header names the system; the tree, the docs nav, starts at Introduction (it may be collapsed).
-  await expect(page.locator('.design-page-tree a').first()).toHaveText('Introduction');
+  // The head row names the system; the tree, the docs nav, starts at the Overview (it may be
+  // collapsed), and the page sits under the Components tab.
+  await expect(page.locator('.design-system-title')).toHaveText('tmt GUI');
+  await expect(page.locator('.design-page-tree a').first()).toHaveText('Overview');
+  await expect(page.getByRole('tab', { name: 'Components', selected: true })).toBeVisible();
+}
+/** Opens a system's page from its overview (#7113): the system's root is the overview, whose tabs
+ * hold the cards, and an opened page keeps the tree. */
+async function openFromOverview(page: Page, tab: string, title: string) {
+  await page.getByRole('tab', { name: tab, exact: true }).click();
+  await expect(page.getByRole('tab', { name: tab, selected: true })).toBeVisible();
+  await designFrame(page).getByRole('link', { name: title, exact: true }).click();
+  await expect(page.locator('.design-user-system[data-overview]')).toHaveCount(0);
 }
 /** The built-in Brand page draws the product mark (the brand spec covers the viewer's
  * code docs). */
@@ -206,6 +214,197 @@ test('Design loads the TUI frame model only when a TUI page opens', async ({ pag
   await page.locator('.docs-nav a[href$="/ds/tui/roles"]').click();
   await expect(page.locator('tmt-tui-frame').first()).toContainText('worker');
   expect(modelRequests.some((path) => /\/model\.(?:ts|js)$/.test(path))).toBe(true);
+});
+
+test('a system opens at its overview: tabs keep their place in the address and a card opens its page (#7113)', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await open(page);
+  await expect(page).toHaveURL(/\/ds\/gui$/);
+  const tabs = page.getByRole('tablist', { name: 'tmt GUI sections', exact: true });
+  await expect(tabs.getByRole('tab', { name: 'Components', selected: true })).toBeVisible({
+    timeout: 60_000,
+  });
+  // Each component page is a card: its live first example over its name and tag.
+  const button = designFrame(page)
+    .locator('.docs-overview-card')
+    .filter({ has: designFrame(page).getByRole('link', { name: 'Button', exact: true }) });
+  await expect(button.getByText('tmt-ui-button', { exact: true })).toBeVisible();
+  // The preview is a picture (hidden from the accessibility tree); its page is where it is used.
+  await expect(
+    button.locator('.docs-overview-preview[aria-hidden="true"] button', { hasText: 'Send' }),
+  ).toBeVisible();
+  // A tall example shows from its top, never a slice from its middle.
+  const menus = designFrame(page)
+    .locator('.docs-overview-card')
+    .filter({ has: designFrame(page).getByRole('link', { name: 'Block menus', exact: true }) });
+  const menuBox = (await menus.locator('.docs-overview-preview').boundingBox())!;
+  const menuShown = (await menus.locator('.docs-overview-example[data-shown]').boundingBox())!;
+  // Its top is the stage's inset: 8px drawn at 0.68.
+  expect(menuShown.y - menuBox.y).toBeCloseTo(8 * 0.68, 1);
+  // A form control is content: Checkbox shows its box though its label is visually hidden. A
+  // component that draws nothing to see (a rule line) keeps its title and line.
+  const card = (name: string) =>
+    designFrame(page)
+      .locator('.docs-overview-card')
+      .filter({ has: designFrame(page).getByRole('link', { name, exact: true }) });
+  await expect(card('Checkbox').locator('.docs-overview-preview')).toBeVisible();
+  await expect(card('Separator').locator('.docs-overview-preview')).toBeHidden();
+  await expect(card('Separator').getByText('tmt-ui-separator', { exact: true })).toBeVisible();
+  // An example that starts at its corner stays inside the preview's rounded clip: the chart's
+  // caption starts past the 5.3px an 18px corner takes at 45 degrees.
+  const chart = card('Chart block');
+  const chartBox = (await chart.locator('.docs-overview-preview').boundingBox())!;
+  const caption = (await chart
+    .locator('.docs-overview-example[data-shown] .tmt-ui-chart-title')
+    .boundingBox())!;
+  const corner = 18 * (1 - Math.SQRT1_2);
+  expect(caption.x - chartBox.x).toBeGreaterThanOrEqual(corner);
+  expect(caption.y - chartBox.y).toBeGreaterThanOrEqual(corner);
+  // The choice settles once made, the chart's redraws included: no card changes its shown example
+  // or its empty mark over the next second.
+  const changes = await designFrame(page)
+    .locator('.docs-overview-cards')
+    .evaluate(
+      (cards) =>
+        new Promise<number>((resolve) => {
+          let count = 0;
+          const observer = new MutationObserver((records) => (count += records.length));
+          observer.observe(cards, {
+            subtree: true,
+            attributes: true,
+            attributeFilter: ['data-shown', 'data-chosen', 'data-empty'],
+          });
+          setTimeout(() => {
+            observer.disconnect();
+            resolve(count);
+          }, 1000);
+        }),
+    );
+  expect(changes).toBe(0);
+  // A preview is inert: its controls take no focus, so Tab goes from card link to card link.
+  const send = button.locator('.docs-overview-preview button', { hasText: 'Send' });
+  await expect(button.locator('.docs-overview-preview')).toHaveAttribute('inert', '');
+  await send.evaluate((node: HTMLElement) => node.focus());
+  await expect(send).not.toBeFocused();
+  // A modified click opens the card's page in a new tab and leaves the overview where it is.
+  const [opened] = await Promise.all([
+    page.waitForEvent('popup'),
+    designFrame(page)
+      .getByRole('link', { name: 'Button', exact: true })
+      .click({ modifiers: ['ControlOrMeta'] }),
+  ]);
+  await expect(opened).toHaveURL(/\/ds\/gui\/components\/button$/);
+  await opened.close();
+  await expect(page).toHaveURL(/\/ds\/gui$/);
+  // Only components are cards: a docs page with no tag of its own stays in the tree.
+  await expect(designFrame(page).getByRole('link', { name: 'Action', exact: true })).toHaveCount(0);
+  // The built-in system ships with TMT: nothing to publish.
+  await expect(page.getByRole('button', { name: /^Publish/ })).toHaveCount(0);
+  await expect(page.locator('.design-version-chip')).toHaveText(/^built-in · /);
+  // The tabs move by keyboard, and each keeps its place in the address.
+  await tabs.getByRole('tab', { name: 'Components' }).focus();
+  await page.keyboard.press('ArrowRight');
+  await expect(page).toHaveURL(/\/ds\/gui\?tab=tokens$/);
+  await expect(tabs.getByRole('tab', { name: 'Tokens', selected: true })).toBeFocused();
+  const colour = designFrame(page)
+    .locator('.docs-overview-card')
+    .filter({ has: designFrame(page).getByRole('link', { name: 'Colour', exact: true }) });
+  const sample = colour.locator('.docs-overview-preview');
+  await expect(sample).toBeVisible();
+  await page.keyboard.press('ArrowRight');
+  await expect(page).toHaveURL(/\?tab=principles$/);
+  // The Introduction's summary lives on Principles now.
+  const principles = page.getByRole('region', { name: 'Principles', exact: true });
+  await expect(principles).toContainText('Red is rare');
+  await expect(principles.getByRole('link', { name: 'Read the Principles page' })).toHaveAttribute(
+    'href',
+    /\/ds\/gui\/principles$/,
+  );
+  await page.keyboard.press('ArrowRight');
+  await expect(page).toHaveURL(/\?tab=versions$/);
+  await expect(page.getByRole('region', { name: 'Versions', exact: true })).toContainText(
+    'Ships with this TMT.',
+  );
+  // A token page that draws nothing (a broken user token page) leaves its card the title and
+  // line, with no box.
+  await tabs.getByRole('tab', { name: 'Tokens' }).click();
+  await expect(sample).toBeVisible();
+  await sample.evaluate((node) => {
+    for (const host of node.querySelectorAll('.docs-overview-example > *')) host.replaceChildren();
+  });
+  await expect(sample).toBeHidden();
+  await expect(colour.getByText('tokens/colour', { exact: true })).toBeVisible();
+  // A card opens its page under its tab, with the tree; Back returns to the same tab.
+  await designFrame(page).getByRole('link', { name: 'Type', exact: true }).click();
+  await expect(page).toHaveURL(/\/ds\/gui\/tokens\/type$/);
+  await expect(tabs.getByRole('tab', { name: 'Tokens', selected: true })).toBeVisible();
+  await expect(page.getByRole('navigation', { name: 'tmt GUI pages', exact: true })).toBeVisible();
+  await expect(designFrame(page).getByRole('heading', { name: 'Type', exact: true })).toBeVisible();
+  await page.goBack();
+  await expect(page).toHaveURL(/\/ds\/gui\?tab=tokens$/);
+  await expect(tabs.getByRole('tab', { name: 'Tokens', selected: true })).toBeVisible();
+  // From a page, a tab is the way back to the overview.
+  await page.goForward();
+  await tabs.getByRole('tab', { name: 'Components' }).click();
+  await expect(page).toHaveURL(/\/ds\/gui$/);
+  await expect(page.locator('.design-user-system[data-overview]')).toBeVisible();
+  // Its cards draw again, so no frame is still loading when the test ends.
+  await expect(designFrame(page).getByRole('link', { name: 'Button', exact: true })).toBeVisible();
+});
+
+test('a card low in the overview opens its page at the top, not where the overview was (#7113)', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await open(page);
+  const workspace = page.locator('.design-workspace');
+  // At rest the overview stays at its top while its parts draw: nothing in an example that isn't
+  // shown can scroll the page.
+  await workspace.evaluate((node) => {
+    const at = node as HTMLElement & { furthest?: number };
+    at.furthest = node.scrollTop;
+    node.addEventListener('scroll', () => (at.furthest = Math.max(at.furthest!, node.scrollTop)));
+  });
+  await expect(
+    designFrame(page).locator('.docs-overview-example[data-shown] .tmt-ui-chart-title'),
+  ).toBeVisible();
+  await page.evaluate(
+    () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))),
+  );
+  expect(
+    await workspace.evaluate((node) => (node as HTMLElement & { furthest?: number }).furthest),
+  ).toBe(0);
+  // Button is a few cards down: reaching it scrolls the workspace, which stays across pages.
+  await designFrame(page).getByRole('link', { name: 'Button', exact: true }).click();
+  await expect(page).toHaveURL(/\/ds\/gui\/components\/button$/);
+  await expect(
+    designFrame(page).getByRole('heading', { name: 'Button', exact: true }),
+  ).toBeVisible();
+  expect(await workspace.evaluate((node) => node.scrollTop)).toBe(0);
+  const bar = (await page.locator('.tmt-ui-shell-bar:visible').boundingBox())!;
+  expect((await page.locator('.design-system-head').boundingBox())!.y).toBe(bar.y + bar.height);
+});
+
+test('a space system publishes from its head row and lists its versions (#7113)', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await open(page);
+  await pickSystem(page, 'Acme');
+  await expect(page.locator('.design-system-title')).toHaveText('Acme');
+  const head = page.locator('.design-system-head');
+  await expect(head.getByRole('button', { name: /^Shown version: Draft$/ })).toBeVisible();
+  await page.getByRole('tab', { name: 'Versions', exact: true }).click();
+  const versions = page.getByRole('region', { name: 'Versions', exact: true });
+  const draft = versions.getByRole('listitem').first();
+  await expect(draft).toContainText('Draft');
+  await expect(draft).toContainText('The next Publish makes 0.1.1.');
+  await expect(draft).toHaveAttribute('aria-current', 'true');
+  await head.getByRole('button', { name: 'Publish 0.1.1', exact: true }).click();
+  await expect(head.getByRole('status')).toHaveText('Published 0.1.1.');
+  await expect(versions.getByRole('listitem').nth(1)).toContainText('Release 0.1.1');
 });
 
 test('tmt GUI draws the shipped pages and makes a discussion page only on the first Comment', async ({
@@ -316,6 +515,7 @@ for (const width of [1440, 390])
   test(`the Design nav scrolls on its own, apart from the page, at ${width}`, async ({ page }) => {
     await page.setViewportSize({ width, height: 700 });
     await open(page);
+    await openGuiButton(page);
     const tree = page.getByRole('navigation', { name: 'tmt GUI pages', exact: true });
     if (width === 390) await page.locator('.design-nav-toggle').click();
     await expect(tree).toBeVisible();
@@ -356,7 +556,7 @@ const docsNav = JSON.parse(
     new URL('../../../../../design/systems/tmt-gui/generated/nav.json', import.meta.url),
     'utf8',
   ),
-) as { sections: { title: string; pages: { title: string }[] }[] };
+) as { sections: { title: string; pages: { title: string; path: string }[] }[] };
 
 for (const width of [1440, 390])
   test(`the Design nav keeps the docs type and the title aligns with the shell inset, at ${width}`, async ({
@@ -380,7 +580,8 @@ for (const width of [1440, 390])
     expect(drawn).toEqual(
       docsNav.sections.map((section) => ({
         title: section.title,
-        pages: section.pages.map(({ title }) => ({ title })),
+        // The root reads Overview: it is the system's overview (#7113).
+        pages: section.pages.map(({ title, path }) => ({ title: path ? title : 'Overview' })),
       })),
     );
     await expect(tree.locator('.design-page-tree-tag')).toHaveCount(0);
@@ -434,27 +635,30 @@ for (const width of [1440, 390])
       await expect(tree).toBeVisible();
     }
     const workspace = await page.locator('.design-workspace').boundingBox();
+    const head = await page.locator('.design-system-head').boundingBox();
+    const tabs = await page.getByRole('tablist', { name: 'tmt GUI sections' }).boundingBox();
     const heading = await designFrame(page)
       .getByRole('heading', { name: 'Button', exact: true })
       .boundingBox();
     expect(workspace).not.toBeNull();
     expect(heading).not.toBeNull();
     expect(workspace!.y).toBe(0);
-    // The canvas is the pill's row (#7113): its title starts at the pill's top on a wide screen
-    // and right below the bar on a phone.
+    // The system's head row is the pill's row (#7113): it starts at the pill's top on a wide screen
+    // and right below the bar on a phone, beside the pill. The page's own title is under the tabs.
     const pill = await page.locator('.tmt-ui-shell-bar:visible .tmt-ui-shell-open').boundingBox();
     const bar = await page.locator('.tmt-ui-shell-bar:visible').boundingBox();
     expect((await page.locator('.tmt-ui-shell-main').boundingBox())!.y).toBe(0);
-    expect(heading!.y).toBe(width === 1440 ? pill!.y : bar!.y + bar!.height);
+    expect(head!.y).toBe(width === 1440 ? pill!.y : bar!.y + bar!.height);
+    if (width === 1440) expect(head!.x).toBeGreaterThanOrEqual(pill!.x + pill!.width + 8);
+    expect(heading!.y).toBeGreaterThan(tabs!.y + tabs!.height);
   });
 
 for (const width of [1440, 390]) {
   test(`block document uses its canvas width in Design at ${width}`, async ({ page }) => {
     await page.setViewportSize({ width, height: 844 });
     await open(page);
-    const tree = page.getByRole('navigation', { name: 'tmt GUI pages', exact: true });
-    if (width === 390) await page.locator('.design-nav-toggle').click();
-    await tree.locator('a[href$="/components/block-document"]').click();
+    await openFromOverview(page, 'Components', 'Block document');
+    await expect(page).toHaveURL(/\/ds\/gui\/components\/block-document$/);
     const frame = designFrame(page);
     const document = frame.locator('.docs-canvas-hero .tmt-block-doc').first();
     await expect(document).toBeVisible();
@@ -469,9 +673,13 @@ for (const width of [1440, 390]) {
 test('a Browser component page opens with a live chart example', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 1000 });
   await open(page);
-  const tree = page.getByRole('navigation', { name: 'tmt GUI pages', exact: true });
-  await expect(tree).toBeVisible({ timeout: 60_000 });
-  await tree.getByRole('link', { name: 'Chart', exact: true }).click();
+  // A Browser docs page has no tag of its own, so no card: it is in the tree.
+  await openGuiButton(page);
+  await page
+    .getByRole('navigation', { name: 'tmt GUI pages', exact: true })
+    .getByRole('link', { name: 'Chart', exact: true })
+    .click();
+  await expect(page).toHaveURL(/\/ds\/gui\/browser\/chart$/);
   const frame = designFrame(page);
   await expect(frame.getByRole('heading', { name: 'Chart', exact: true })).toBeVisible();
   await expect(frame.getByRole('img', { name: /Activity/ }).first()).toBeVisible();
@@ -520,16 +728,13 @@ for (const width of [1440, 390])
       await dialog.getByRole('button', { name: 'Create', exact: true }).click();
       await expect(dialog).toHaveCount(0);
       await expect.poll(() => systemNames(page)).toContain('Brio');
-      // A Design page is the Colab page in its reader frame, with Chat and the discussion (#5866).
+      // A new system opens at its overview (#7113): its name in the head row and a card per
+      // component, drawn with its own tags.
+      await expect(page.locator('.design-system-title')).toHaveText('Brio');
+      await expect(page.getByRole('tab', { name: 'Components', selected: true })).toBeVisible();
       await expect(
-        designFrame(page).getByRole('heading', { name: 'Brio', exact: true }),
+        designFrame(page).locator('.docs-overview-card').filter({ hasText: 'brio-button' }),
       ).toBeVisible();
-      await expect(
-        designFrame(page).getByRole('heading', { name: 'Components', exact: true }),
-      ).toBeVisible();
-      await expect(designFrame(page).getByRole('link', { name: /brio-button/ })).toBeVisible();
-      await expect(page.getByRole('button', { name: 'Chat', exact: true })).toBeVisible();
-      await expect(page.getByRole('button', { name: /^Comments/ })).toBeVisible();
       await openSystemMenu(page);
       const chosen = page.locator('.tmt-ui-rail-leading a[aria-current="page"]');
       await expect(chosen).toHaveText('Brio');
@@ -537,18 +742,18 @@ for (const width of [1440, 390])
       await page.keyboard.press('Escape');
       await capture(page, `design-user-home-${width}-${theme}.png`);
       await page.getByRole('button', { name: 'Publish 0.1.1', exact: true }).click();
-      await expect(page.locator('.design-document-header [role="status"]')).toContainText(
+      await expect(page.locator('.design-system-head [role="status"]')).toContainText(
         'Published 0.1.1.',
       );
       await expect(page.getByRole('button', { name: 'Publish 0.1.2', exact: true })).toHaveCount(0);
-      if (width === 390) await page.getByRole('button', { name: 'Pages', exact: true }).click();
-      await page
-        .getByRole('navigation', { name: 'Brio pages', exact: true })
-        .getByRole('link', { name: /^Colour/ })
-        .click();
+      await openFromOverview(page, 'Tokens', 'Colour');
+      await expect(page.getByRole('tab', { name: 'Tokens', selected: true })).toBeVisible();
       await expect(
         designFrame(page).getByRole('heading', { name: 'Colour', exact: true }),
       ).toBeVisible();
+      // A Design page is the Colab page in its reader frame, with Chat and the discussion (#5866).
+      await expect(page.getByRole('button', { name: 'Chat', exact: true })).toBeVisible();
+      await expect(page.getByRole('button', { name: /^Comments/ })).toBeVisible();
       await expect(designFrame(page).locator('.docs-swatch .docs-value').first()).toHaveText(
         /^#[0-9a-f]{6}/,
       );
@@ -739,7 +944,7 @@ test('read-only Design viewers can select a tree but cannot create or publish', 
       .getByRole('button', { name: 'New design system', exact: true }),
   ).toHaveCount(0);
   await pickSystem(page, 'Acme');
-  await expect(designFrame(page).getByRole('heading', { name: 'Acme', exact: true })).toBeVisible();
+  await expect(page.locator('.design-system-title')).toHaveText('Acme');
   await expect(page.getByRole('button', { name: /^Publish / })).toHaveCount(0);
 });
 
@@ -758,7 +963,7 @@ test('a refused Publish remains visible, keeps the version and supports an expli
   await page.getByRole('button', { name: 'Publish 0.1.1', exact: true }).click();
   await expect(page.getByRole('alert')).toContainText('Fixture upload refused');
   await expect(page.getByRole('button', { name: 'Publish 0.1.1', exact: true })).toBeDisabled();
-  await expect(page.locator('.design-document-header [role="status"]')).toHaveCount(0);
+  await expect(page.locator('.design-system-head [role="status"]')).toHaveCount(0);
   await page.evaluate(
     () =>
       ((
@@ -768,7 +973,7 @@ test('a refused Publish remains visible, keeps the version and supports an expli
   await page.getByRole('button', { name: 'Reload design systems', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Publish 0.1.1', exact: true })).toBeEnabled();
   await page.getByRole('button', { name: 'Publish 0.1.1', exact: true }).click();
-  await expect(page.locator('.design-document-header [role="status"]')).toContainText(
+  await expect(page.locator('.design-system-head [role="status"]')).toContainText(
     'Published 0.1.1.',
   );
   await expect(page.getByRole('button', { name: 'Publish 0.1.2', exact: true })).toHaveCount(0);
@@ -783,7 +988,7 @@ test('the Published notice sits in the header over the content, then goes away (
   await page.getByRole('button', { name: 'Publish 0.1.1', exact: true }).click();
   const notice = page.getByRole('status').filter({ hasText: 'Published 0.1.1.' });
   await expect(notice).toBeVisible();
-  await expect(page.locator('.design-document-header').getByRole('status')).toHaveText(
+  await expect(page.locator('.design-system-head').getByRole('status')).toHaveText(
     'Published 0.1.1.',
   );
   await expect(page.locator('.tmt-ui-topbar').getByRole('status')).toHaveCount(0);
@@ -792,7 +997,7 @@ test('the Published notice sits in the header over the content, then goes away (
   // The document header is the pill's row (#7113): it starts at the pill's top, beside the pill,
   // and the notice sits inside it.
   const pill = (await page.locator('.tmt-ui-shell-bar:visible .tmt-ui-shell-open').boundingBox())!;
-  const header = (await page.locator('.design-document-header').boundingBox())!;
+  const header = (await page.locator('.design-system-head').boundingBox())!;
   const note = (await notice.boundingBox())!;
   expect(header.y).toBe(pill.y);
   expect(note.x).toBeGreaterThanOrEqual(pill.x + pill.width + 8);
@@ -810,6 +1015,7 @@ test('a page titled by its own tag shows the tag once in the Design sidebar (#62
   await page.setViewportSize({ width: 1440, height: 900 });
   await open(page, true, base, true);
   await pickSystem(page, 'tmt-tui');
+  await openFromOverview(page, 'Components', 'Gauge');
   const tree = page.getByRole('navigation', { name: 'tmt-tui pages', exact: true });
   const mark = tree.getByRole('link', { name: /^tui-mark/ });
   await expect(mark).toBeVisible();
@@ -827,8 +1033,7 @@ test('a system with no CSS of its own still draws its docs pages in the Design d
   await page.setViewportSize({ width: 1440, height: 900 });
   await open(page, true, base, true);
   await pickSystem(page, 'tmt-tui');
-  const tree = page.getByRole('navigation', { name: 'tmt-tui pages', exact: true });
-  await tree.getByRole('link', { name: /^tui-mark/ }).click();
+  await openFromOverview(page, 'Components', 'tui-mark');
   const frame = designFrame(page);
   await expect(frame.getByRole('heading', { name: 'Terminal mark', exact: true })).toBeVisible();
   const canvas = frame.locator('.docs-canvas').first();
@@ -876,8 +1081,7 @@ test('a system with no CSS of its own still draws its docs pages in the Design d
   expect((await canvas.boundingBox())!.height).toBeLessThan(120);
   // The tmt GUI draws the same chrome, so one set of rules serves every system.
   await pickSystem(page, 'Acme');
-  const gui = page.getByRole('navigation', { name: 'Acme pages', exact: true });
-  await gui.getByRole('link', { name: /^Button/ }).click();
+  await openFromOverview(page, 'Components', 'Button');
   await expect(designFrame(page).locator('.docs-canvas').first()).toBeVisible();
   const reference = await designFrame(page)
     .locator('.docs-canvas')
@@ -900,11 +1104,9 @@ test('standalone Design keeps its docs, system cards and editing links on their 
   await expect(page).toHaveURL(/\/design\/ds\/gui$/);
   await openGuiButton(page);
   await pickSystem(page, 'Acme');
-  await expect(designFrame(page).getByRole('heading', { name: 'Acme', exact: true })).toBeVisible();
-  // A link in the system's home page to one of its pages stays in Design.
-  await designFrame(page)
-    .getByRole('link', { name: /acme-button/ })
-    .click();
+  await expect(page.locator('.design-system-title')).toHaveText('Acme');
+  // A card in the system's overview opens its page in Design.
+  await openFromOverview(page, 'Components', 'Button');
   await expect(page).toHaveURL(/\/design\/systems\/[0-9a-f-]+\/[0-9a-f-]+$/);
   await expect(
     designFrame(page).getByRole('heading', { name: 'Button', exact: true }),
@@ -941,9 +1143,7 @@ test('a click on a design-system example in selection mode quotes the whole exam
   await page.setViewportSize({ width: 1440, height: 1000 });
   await open(page);
   await pickSystem(page, 'Acme');
-  await designFrame(page)
-    .getByRole('link', { name: /acme-button/ })
-    .click();
+  await openFromOverview(page, 'Components', 'Button');
   const example = designFrame(page).locator('[data-ds-example="button:secondary"]');
   await expect(example.getByRole('button', { name: 'Draft', exact: true })).toBeVisible();
   // C in the page toggles selection mode, as on any Colab page.
@@ -1032,9 +1232,7 @@ test('an agent patch of an example re-renders the open Design page live', async 
   await page.setViewportSize({ width: 1440, height: 1000 });
   await open(page);
   await pickSystem(page, 'Acme');
-  await designFrame(page)
-    .getByRole('link', { name: /acme-button/ })
-    .click();
+  await openFromOverview(page, 'Components', 'Button');
   const example = designFrame(page).locator('[data-ds-example="button:secondary"]');
   await expect(example.getByRole('button', { name: 'Draft', exact: true })).not.toHaveAttribute(
     'data-variant',
@@ -1083,9 +1281,7 @@ test('a component edit shows at once on the draft, and the header can show a rel
   await page.setViewportSize({ width: 1440, height: 1000 });
   await open(page);
   await pickSystem(page, 'Acme');
-  await designFrame(page)
-    .getByRole('link', { name: /acme-button/ })
-    .click();
+  await openFromOverview(page, 'Components', 'Button');
   const button = designFrame(page)
     .locator('[data-ds-example="button:secondary"]')
     .getByRole('button', { name: 'Draft', exact: true });

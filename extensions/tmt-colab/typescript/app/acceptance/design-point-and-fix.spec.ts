@@ -131,8 +131,9 @@ test('an @agent comment on a design-system example becomes a live patch of that 
     await dialog.getByRole('button', { name: 'Create', exact: true }).click();
     await awaitCreation(dialog, 120_000);
     const created = Date.now();
+    // The system opens at its overview (#7113): its Button card opens the page.
     const frame = page.locator('.design-workspace iframe').first().contentFrame();
-    await frame.getByRole('link', { name: /brio-button/ }).click();
+    await frame.getByRole('link', { name: 'Button', exact: true }).click();
     const opened = Date.now();
     await expect(page).toHaveURL(/\/design\/systems\/[0-9a-f-]+\/[0-9a-f-]+$/);
     const pageId = page.url().split('/').pop()!;
@@ -424,8 +425,6 @@ test('hosted Colab, Digest and Design share the route content start, and a marke
     await expect(page).toHaveURL(/\/design\/systems\//, { timeout: 60_000 });
     const userSystem = new URL(page.url()).pathname;
 
-    const frame = page.locator('.design-workspace .canvas iframe');
-    const rendered = page.frameLocator('.design-workspace .canvas iframe');
     const routes = [
       {
         name: 'remote',
@@ -452,7 +451,10 @@ test('hosted Colab, Digest and Design share the route content start, and a marke
       {
         name: 'gui',
         path: '/design/ds/gui',
-        heading: rendered.getByRole('heading', { level: 1, name: 'tmt GUI', exact: true }),
+        // A system opens at its overview, whose head row is the pill's row (#7113).
+        heading: page.locator('.design-system-head').filter({
+          has: page.getByRole('heading', { level: 2, name: 'tmt GUI', exact: true }),
+        }),
       },
       {
         name: 'tui',
@@ -466,7 +468,9 @@ test('hosted Colab, Digest and Design share the route content start, and a marke
       {
         name: 'user',
         path: userSystem,
-        heading: rendered.getByRole('heading', { level: 1, name: 'Brio', exact: true }),
+        heading: page.locator('.design-system-head').filter({
+          has: page.getByRole('heading', { level: 2, name: 'Brio', exact: true }),
+        }),
       },
     ];
 
@@ -518,18 +522,13 @@ test('hosted Colab, Digest and Design share the route content start, and a marke
               `${headTop}px`,
             );
             const restY = pillRow
-              ? headTop +
-                // A phone draws a user system's 40px control row, then the 16px title inset.
-                (width === 390 && route.name === 'user' ? 56 : 0) +
-                (width === 390 && route.name === 'all-pages' ? 0.59375 : 0)
+              ? headTop + (width === 390 && route.name === 'all-pages' ? 0.59375 : 0)
               : barHeight + 16;
             if (pillRow && width === 1440) {
-              // Beside the pill, never under it; Design's page tree stays below the bar.
+              // Beside the pill, never under it. A system's overview has no page tree.
               expect(heading!.x).toBeGreaterThanOrEqual(pill!.x + pill!.width + 8);
               if (route.name === 'gui' || route.name === 'user')
-                expect((await page.locator('.design-page-tree').boundingBox())?.y).toBe(
-                  barHeight + 16,
-                );
+                await expect(page.locator('.design-page-tree')).toHaveCount(0);
             }
             if (heading?.y !== restY)
               console.log(
@@ -540,14 +539,16 @@ test('hosted Colab, Digest and Design share the route content start, and a marke
               // Keep the same reading widths as the original routes, with the Pages/Menu
               // affordance occupying only the top line.
               if (route.name === 'gui' || route.name === 'user') {
-                expect((await frame.boundingBox())?.width).toBe(390);
-                expect(heading?.width).toBe(330);
+                // The overview's column is the window less its 16px gutters.
+                expect((await page.locator('.design-system-main').boundingBox())?.width).toBe(390);
+                expect(heading?.width).toBe(358);
               } else if (route.name === 'tui') {
                 expect((await page.locator('.docs-article').boundingBox())?.width).toBe(358);
               }
             }
             if (route.name === 'user') {
-              const controls = page.locator('.design-document-header');
+              // A space system's version and actions sit in its head row, at the row's end.
+              const controls = page.locator('.design-system-head');
               await expect(
                 controls.getByRole('button', { name: /^Shown version: Draft$/ }),
               ).toBeVisible();
@@ -555,18 +556,13 @@ test('hosted Colab, Digest and Design share the route content start, and a marke
                 controls.getByRole('link', { name: 'Open in Colab', exact: true }),
               ).toBeVisible();
               await expect(controls.getByRole('button', { name: /^Publish / })).toBeVisible();
-              const actions = await controls.boundingBox();
-              const document = await frame.boundingBox();
+              const actions = await controls.locator('.design-header-actions').boundingBox();
               expect(actions).not.toBeNull();
-              expect(document).not.toBeNull();
-              if (width === 1440) {
-                expect(actions!.y).toBe(heading!.y);
-                expect(actions!.x).toBeGreaterThanOrEqual(document!.x + document!.width);
-              } else {
-                expect(actions!.y).toBe(barHeight);
-                expect(actions!.height).toBe(40);
-                expect(heading!.y - actions!.height).toBe(barHeight + 16);
-              }
+              expect(actions!.x + actions!.width).toBe(heading!.x + heading!.width);
+              expect(actions!.y).toBeGreaterThanOrEqual(heading!.y);
+              expect(actions!.y + actions!.height).toBeLessThanOrEqual(
+                heading!.y + heading!.height,
+              );
             }
             if (process.env.COLAB_CAPTURE_DIR) {
               await page.screenshot({
@@ -649,9 +645,7 @@ test('hosted routes scroll behind the floating pill without clipping or blocking
       {
         name: 'design-gui',
         path: '/design/ds/gui',
-        ready: page
-          .frameLocator('.design-workspace .canvas iframe')
-          .getByRole('heading', { level: 1, name: 'tmt GUI', exact: true }),
+        ready: page.getByRole('heading', { level: 2, name: 'tmt GUI', exact: true }),
         inner: '.design-workspace',
       },
       {

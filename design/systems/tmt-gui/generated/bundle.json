@@ -2005,7 +2005,7 @@
     }
    ],
    "css": "",
-   "code": "return ({ React, ui }) => ({ heading = '', product = 'TMT', caption }) =>\n  React.createElement(ui.BrowserHeader, { title: heading, productLabel: product, caption });\n"
+   "code": "// BrowserHeader names its caption by an explicit id; the component gives it one, so a header with a\n// caption draws instead of throwing (#7113: the Design overview draws its first example).\nreturn ({ React, ui }) => function Header({ heading = '', product = 'TMT', caption }) {\n  const captionId = React.useId();\n  return React.createElement(ui.BrowserHeader, {\n    title: heading,\n    productLabel: product,\n    caption,\n    captionId: caption === undefined ? undefined : captionId,\n  });\n};\n"
   },
   {
    "tag": "tmt-ui-notice",
@@ -3331,5 +3331,5 @@
    "code": "return ({ React, ui }) => function StatusLine({ items = '[]' }) {\n  let parsed;\n  try { parsed = JSON.parse(items); } catch { parsed = []; }\n  const safe = Array.isArray(parsed) ? parsed.filter((item) => item && ['working', 'waiting', 'review', 'blocked'].includes(item.tone) && typeof item.label === 'string').slice(0, 20) : [];\n  return React.createElement(ui.BrowserStatusLine, { items: safe });\n};\n"
   }
  ],
- "hash": "sha256-b41cdbe63e17246c84a52cda9c8ce989fd5cab6f85bcb4ef7d018b312c0a8879"
+ "hash": "sha256-b47a00f95be6d508b03cfb25a322395a46e834cf470412aa1128880ef4a64e0e"
 }

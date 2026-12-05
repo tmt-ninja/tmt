@@ -2966,7 +2966,7 @@
      ]
     }
    ],
-   "source": "export default ({ React, ui }) => ({ heading = '', product = 'TMT', caption }) =>\n  React.createElement(ui.BrowserHeader, { title: heading, productLabel: product, caption });\n",
+   "source": "// BrowserHeader names its caption by an explicit id; the component gives it one, so a header with a\n// caption draws instead of throwing (#7113: the Design overview draws its first example).\nexport default ({ React, ui }) => function Header({ heading = '', product = 'TMT', caption }) {\n  const captionId = React.useId();\n  return React.createElement(ui.BrowserHeader, {\n    title: heading,\n    productLabel: product,\n    caption,\n    captionId: caption === undefined ? undefined : captionId,\n  });\n};\n",
    "css": ""
   },
   {

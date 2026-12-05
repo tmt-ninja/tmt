@@ -3768,6 +3768,86 @@ code {
   color: var(--tmt-ui-color-secondary);
   font-size: var(--tmt-ui-ref-size-3);
 }
+
+.docs-overview-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 200px), 1fr));
+  gap: var(--tmt-ui-ref-space-3);
+}
+.docs-overview-card {
+  position: relative;
+  display: grid;
+  align-content: start;
+  gap: 2px;
+  padding: var(--tmt-ui-ref-space-3);
+  border: var(--tmt-ui-rule-width) solid var(--tmt-ui-surface-rule);
+  border-radius: var(--tmt-ui-radius-card);
+  background: var(--tmt-ui-surface-sheet);
+}
+.docs-overview-card:hover {
+  background: var(--tmt-ui-surface-hover);
+}
+.docs-overview-preview {
+  display: flex;
+  align-items: safe center;
+  justify-content: safe center;
+  block-size: 96px;
+  margin-block-end: var(--tmt-ui-ref-space-2);
+  overflow: hidden;
+  border-radius: var(--tmt-ui-radius-menu);
+  background: var(--tmt-ui-surface-paper);
+  pointer-events: none;
+  contain: layout paint;
+}
+
+.docs-overview-stage {
+  flex: none;
+  box-sizing: border-box;
+  inline-size: 300px;
+  padding: var(--tmt-ui-ref-space-2);
+  zoom: 0.68;
+}
+
+.docs-overview-preview[data-sample] {
+  align-items: start;
+  justify-content: start;
+  box-sizing: border-box;
+  block-size: 120px;
+  padding: var(--tmt-ui-ref-space-2);
+}
+.docs-overview-preview[data-sample] > .docs-overview-stage {
+  inline-size: 520px;
+  padding: 0;
+  zoom: 0.4;
+}
+
+.docs-overview-cards:not([data-measuring])
+  .docs-overview-stage[data-chosen]
+  > .docs-overview-example:not([data-shown]),
+.docs-overview-cards:not([data-measuring]) .docs-overview-preview[data-empty] {
+  display: none;
+}
+.docs-overview-card > a {
+  color: var(--tmt-ui-color-text);
+  font-weight: 600;
+  text-decoration: none;
+}
+.docs-overview-card > a::after {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  content: '';
+}
+.docs-overview-card > a:focus-visible {
+  outline: none;
+}
+.docs-overview-card > a:focus-visible::after {
+  outline: var(--tmt-ui-focus-width) solid var(--tmt-ui-color-focus);
+}
+.docs-overview-card > span {
+  color: var(--tmt-ui-color-secondary);
+  font-size: var(--tmt-ui-ref-size-2);
+}
 .docs-principles {
   margin: 0;
   padding: 0;
