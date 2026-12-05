@@ -1,15 +1,16 @@
 package cli
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
+	"encoding/json/jsontext"
+	json "encoding/json/v2"
 	"fmt"
 	"os"
 	"reflect"
 	"strconv"
 	"strings"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/exthooks"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
@@ -34,18 +35,51 @@ type hookSpecificOutput struct {
 // Codex and Pi use unchanged: SessionStart additionalContext, or nothing for
 // empty or oversized text.
 func encodeHookContext(text string) string {
+	return encodeHookEventContext("SessionStart", text)
+}
+
+func encodeHookEventContext(event, text string) string {
 	if text == "" || len(text) > hookContextLimit {
 		return ""
 	}
-	var out bytes.Buffer
-	encoder := json.NewEncoder(&out)
-	encoder.SetEscapeHTML(false)
-	if encoder.Encode(struct {
+	out, err := json.Marshal(struct {
 		HookSpecificOutput hookSpecificOutput `json:"hookSpecificOutput"`
-	}{hookSpecificOutput{HookEventName: "SessionStart", AdditionalContext: text}}) != nil {
+	}{hookSpecificOutput{HookEventName: event, AdditionalContext: text}}, jsontext.EscapeForJS(event == "SessionStart"))
+	if err != nil {
 		return ""
 	}
-	return strings.TrimSuffix(out.String(), "\n")
+	return string(out)
+}
+
+// boundedPromptContext mirrors native context_command::bounded_prompt.
+// Incoming attention precedes complete extension lines within the byte cap.
+func boundedPromptContext(snapshot core.CallerContextSnapshot, contributions []exthooks.ContextContribution) string {
+	var incoming string
+	if snapshot.Incoming != 0 {
+		hint := callerContextWork(snapshot.Identity.ID, "inbox", snapshot.Incoming)
+		incoming = fmt.Sprintf("Incoming X items: %d unacknowledged; pull with %s\n", hint.Count, hint.Inspect)
+	}
+	lines := make([]string, 0, len(contributions))
+	length := len(incoming)
+	for _, item := range contributions {
+		// Native serde JSON quotes the summary without escaping Unicode line separators.
+		summary, err := json.Marshal(item.Summary)
+		if err != nil {
+			continue
+		}
+		line := fmt.Sprintf("Extension %s (informational): %s\n", item.Extension, summary)
+		lines = append(lines, line)
+		length += len(line)
+	}
+	if length <= hookContextLimit {
+		return incoming + strings.Join(lines, "")
+	}
+	const shortened = "Context shortened to the output limit.\n"
+	for len(lines) != 0 && length+len(shortened) > hookContextLimit {
+		length -= len(lines[len(lines)-1])
+		lines = lines[:len(lines)-1]
+	}
+	return incoming + strings.Join(lines, "") + shortened
 }
 
 // verifiedContextText is native context_command::render_verified: the bound

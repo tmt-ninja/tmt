@@ -6,11 +6,9 @@ import (
 	"context"
 	json "encoding/json/v2"
 	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
-	"strings"
 	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/api"
@@ -1267,7 +1265,7 @@ func publishAgyPrompt(ctx context.Context, root home.Root, store ports.Store, ta
 	}
 	render, cancel := renderContext(ctx)
 	contributions := exthooks.ContextContributions(render, root, process.Runner{}, snapshot.Identity.ID)
-	text := agyPromptContext(*snapshot, contributions)
+	text := boundedPromptContext(*snapshot, contributions)
 	cancel()
 
 	// A consented extension can run during rendering. Re-read the exact
@@ -1310,33 +1308,4 @@ func commitAgyPrompt(ctx context.Context, root home.Root, store ports.Store, tar
 		noteHookWorkspace(ctx, target.Binding.Server)
 	}
 	return admitted, err
-}
-
-func agyPromptContext(snapshot core.CallerContextSnapshot, contributions []exthooks.ContextContribution) string {
-	var incoming string
-	if snapshot.Incoming != 0 {
-		hint := callerContextWork(snapshot.Identity.ID, "inbox", snapshot.Incoming)
-		incoming = fmt.Sprintf("Incoming X items: %d unacknowledged; pull with %s\n", hint.Count, hint.Inspect)
-	}
-	lines := make([]string, 0, len(contributions))
-	length := len(incoming)
-	for _, item := range contributions {
-		// Native serde JSON quotes the summary without escaping Unicode line separators.
-		summary, err := json.Marshal(item.Summary)
-		if err != nil {
-			continue
-		}
-		line := fmt.Sprintf("Extension %s (informational): %s\n", item.Extension, summary)
-		lines = append(lines, line)
-		length += len(line)
-	}
-	if length <= hookContextLimit {
-		return incoming + strings.Join(lines, "")
-	}
-	const shortened = "Context shortened to the output limit.\n"
-	for len(lines) != 0 && length+len(shortened) > hookContextLimit {
-		length -= len(lines[len(lines)-1])
-		lines = lines[:len(lines)-1]
-	}
-	return incoming + strings.Join(lines, "") + shortened
 }

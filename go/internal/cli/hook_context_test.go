@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/exthooks"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/tmux"
@@ -25,6 +26,46 @@ import (
 	"github.com/tmt-ninja/tmt/go/test/storagetest"
 	"github.com/tmt-ninja/tmt/go/test/tmuxtest"
 )
+
+func TestBoundedPromptContextPreservesIncomingAndDropsWholeLines(t *testing.T) {
+	if got := boundedPromptContext(core.CallerContextSnapshot{}, nil); got != "" {
+		t.Fatalf("empty prompt context = %q", got)
+	}
+	snapshot := core.CallerContextSnapshot{Identity: core.Identity{ID: "id'quote"}, Incoming: 2}
+	incoming := "Incoming X items: 2 unacknowledged; pull with " + flavor.Binary + " inbox --identity 'id'\\''quote' --json\n"
+	if got := boundedPromptContext(snapshot, nil); got != incoming {
+		t.Fatalf("attention-only prompt context = %q", got)
+	}
+	contributions := []exthooks.ContextContribution{
+		{Extension: "first", Summary: "keep"},
+	}
+	summary := strings.Repeat("🌐", 240)
+	for range 5 {
+		contributions = append(contributions, exthooks.ContextContribution{Extension: "tail", Summary: summary})
+	}
+	line := "Extension tail (informational): \"" + summary + "\"\n"
+	want := incoming + "Extension first (informational): \"keep\"\n" +
+		strings.Repeat(line, 3) + "Context shortened to the output limit.\n"
+	if got := boundedPromptContext(snapshot, contributions); got != want {
+		t.Fatalf("shortened prompt context differs from the expected %d bytes (got %d)", len(want), len(got))
+	}
+}
+
+func TestEncodeHookEventContextKeepsSessionStartAndPromptWireBytes(t *testing.T) {
+	const text = "line\nnext\u2028<&>"
+	const start = `{"hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":"line\nnext\u2028<&>"}}`
+	prompt := `{"hookSpecificOutput":{"hookEventName":"UserPromptSubmit","additionalContext":"line\nnext` + "\u2028" + `<&>"}}`
+	if got := encodeHookContext(text); got != start {
+		t.Fatalf("SessionStart envelope = %q", got)
+	}
+	if got := encodeHookEventContext("UserPromptSubmit", text); got != prompt {
+		t.Fatalf("UserPromptSubmit envelope = %q", got)
+	}
+	if encodeHookEventContext("UserPromptSubmit", "") != "" ||
+		encodeHookEventContext("UserPromptSubmit", strings.Repeat("x", hookContextLimit+1)) != "" {
+		t.Fatal("encoded empty or oversized prompt context")
+	}
+}
 
 // GO2-22: native hook_protocol::encode_context and
 // context_command::render_verified. A managed Claude SessionStart prints the

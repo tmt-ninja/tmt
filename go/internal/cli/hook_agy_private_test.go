@@ -467,7 +467,7 @@ func TestPrivateAgyStartupMatchesNative(t *testing.T) {
 
 func TestAgyPromptContextKeepsNativeExtensionQuotesAndBounds(t *testing.T) {
 	item := exthooks.ContextContribution{Extension: "fixture", Summary: "line\nnext\u2028<value>"}
-	contents := agyPromptContext(core.CallerContextSnapshot{}, []exthooks.ContextContribution{item})
+	contents := boundedPromptContext(core.CallerContextSnapshot{}, []exthooks.ContextContribution{item})
 	if contents != "Extension fixture (informational): \"line\\nnext\u2028<value>\"\n" {
 		t.Fatalf("native prompt context = %q", contents)
 	}
@@ -475,7 +475,7 @@ func TestAgyPromptContextKeepsNativeExtensionQuotesAndBounds(t *testing.T) {
 	for range 10 {
 		items = append(items, exthooks.ContextContribution{Extension: "fixture", Summary: strings.Repeat("世界", 100)})
 	}
-	contents = agyPromptContext(core.CallerContextSnapshot{}, items)
+	contents = boundedPromptContext(core.CallerContextSnapshot{}, items)
 	if !strings.HasSuffix(contents, "Context shortened to the output limit.\n") || len(contents) > hookContextLimit {
 		t.Fatalf("bounded prompt context has %d bytes", len(contents))
 	}

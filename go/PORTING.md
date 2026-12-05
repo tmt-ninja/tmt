@@ -2893,6 +2893,11 @@ the job-style advisory wake in orch_job_wake.go; decide whether to keep it
   context_command::render_prompt for a verified UserPromptSubmit (extension
   lines and incoming attention), and Go's SessionStart never ran the fixture
   extension (cause unsettled); routed to go-1's 11:00 list (CLI-29).
+  The shared bounded prompt renderer and event envelope map to native
+  context_command/presentation.rs::bounded_prompt and
+  runtime/hook_protocol.rs::encode_event_context. Agy uses the shared
+  renderer. Claude and Codex prompt wiring and independent first-prompt
+  admission remain open.
   Landed: poc/go is 8219a1b3c0 (12-05 ~08:40 JST). It holds the CLI-30 batch
   2 API pairs; the Digest claim, flush and wake.step pairs, offline and
   live; the orch pairs and why producers and the live 'orch job send' pair,
