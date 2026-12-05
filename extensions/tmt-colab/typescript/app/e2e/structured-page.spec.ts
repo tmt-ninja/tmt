@@ -4837,7 +4837,10 @@ for (const width of [1440, 390])
       // Any other source: never fetched, an honest not-found tile in the image's slot, no Retry.
       await expect(tile('外部圖片')).toHaveText('Image not shown on this page');
       await expect(tile('外部圖片').getByRole('button')).toHaveCount(0);
-      expect(await slot(tile('外部圖片'))).toBe(await slot(drawn.first()));
+      // The failed tile is a frame as tall as an image's frame (#7310).
+      expect(await slot(tile('外部圖片'))).toBe(
+        await slot(pics.locator('figure > button').first()),
+      );
       expect((await page.evaluate(() => window.imageReads)).sort()).toEqual([
         'a1b2c3d4-0000-4000-8000-000000000001',
         'b2c3d4e5-0000-4000-8000-000000000002',
@@ -4866,6 +4869,39 @@ for (const width of [1440, 390])
           getComputedStyle(node).fontWeight,
         ]),
       ).toEqual(['12px', '400']);
+      // Every image tile wears the mockup block's frame, its border, radius and edge, and holds its
+      // image as the mockup's well holds its stage: the same inset and surface. The caption sits
+      // below the frame (#7310).
+      const frame = (locator: import('@playwright/test').Locator) =>
+        locator.evaluate((node) => {
+          const style = getComputedStyle(node);
+          return [
+            style.borderTopWidth,
+            style.borderTopStyle,
+            style.borderTopColor,
+            style.borderBottomColor,
+            style.borderTopLeftRadius,
+          ];
+        });
+      const well = (locator: import('@playwright/test').Locator) =>
+        locator.evaluate((node) => {
+          const style = getComputedStyle(node);
+          return [style.paddingTop, style.paddingLeft, style.backgroundColor];
+        });
+      const mock = host.locator('[data-block-id="mock"]');
+      const mockup = await frame(mock.locator('.tmt-block-mockup'));
+      const inset = await well(mock.locator('.tmt-block-mockup-well'));
+      expect(mockup[0]).toBe('1px');
+      expect(inset[0]).toBe('16px');
+      for (const framed of [pics.locator('figure > button').first(), tile('外部圖片')]) {
+        expect(await frame(framed)).toEqual(mockup);
+        expect(await well(framed)).toEqual(inset);
+      }
+      const first = pics.locator('figure').first();
+      const shown = (await first.locator('> button').boundingBox())!;
+      expect((await first.locator('figcaption').boundingBox())!.y).toBeGreaterThanOrEqual(
+        shown.y + shown.height,
+      );
       await shot('grid');
       // A carousel with a failed read in the middle, and a file the page does not hold.
       await page.evaluate(
@@ -4895,9 +4931,9 @@ for (const width of [1440, 390])
       await expect(tile('讀不到的圖')).toContainText('× Failed to load');
       await expect(tile('不在這頁')).toHaveText('File not found');
       await expect(tile('不在這頁').getByRole('button')).toHaveCount(0);
-      // Each failed tile keeps the slot of the images beside it.
+      // Each failed tile keeps the slot of the images beside it: one frame height.
       await expect(pics.locator('img')).toHaveCount(2);
-      const height = await slot(pics.locator('img').first());
+      const height = await slot(pics.locator('figure > button').first());
       expect(await slot(tile('讀不到的圖'))).toBe(height);
       expect(await slot(tile('不在這頁'))).toBe(height);
       // Retry is the DS button at its small size, under the copy.

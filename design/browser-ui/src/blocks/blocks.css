@@ -1086,6 +1086,7 @@ a.tmt-block-mention:focus-visible {
   }
 }
 .tmt-block-images {
+  --tmt-block-image-height: 180px;
   display: flex;
   flex-direction: column;
   gap: var(--tmt-ui-space-s);
@@ -1133,25 +1134,20 @@ a.tmt-block-mention:focus-visible {
   margin: 0;
 }
 .tmt-block-images figure > button {
-  border: 0;
-  padding: 0;
-  background: transparent;
   cursor: pointer;
 }
 .tmt-block-images figure img,
 .tmt-block-image-placeholder {
   display: block;
-  height: 180px;
+  height: var(--tmt-block-image-height);
   max-width: 100%;
   object-fit: contain;
 }
-.tmt-block-images[data-size='s'] figure img,
-.tmt-block-images[data-size='s'] .tmt-block-image-placeholder {
-  height: 140px;
+.tmt-block-images[data-size='s'] {
+  --tmt-block-image-height: 140px;
 }
-.tmt-block-images[data-size='l'] figure img,
-.tmt-block-images[data-size='l'] .tmt-block-image-placeholder {
-  height: 240px;
+.tmt-block-images[data-size='l'] {
+  --tmt-block-image-height: 240px;
 }
 /* A tile with no image yet (loading, failed) is as tall as the row and 16:10 wide, as the spec's
    placeholders are. */
@@ -1171,15 +1167,28 @@ a.tmt-block-mention:focus-visible {
   padding: var(--tmt-ui-space-s);
   text-align: center;
 }
+/* A failed tile is its own frame: the image's height inside the frame's inset, as an image's frame
+   is (#7310). */
+.tmt-block-images figure > .tmt-block-image-failed {
+  box-sizing: content-box;
+}
 /* A grid tile fills its column, so an image and a failed tile share one slot. */
 .tmt-block-images[data-layout='grid'] figure > button {
   display: block;
+  box-sizing: border-box;
   width: 100%;
+}
+/* The frame fills the column; an image narrower than it sits in the middle. */
+.tmt-block-images[data-layout='grid'] figure > button > img {
+  margin-inline: auto;
 }
 .tmt-block-images[data-layout='grid'] .tmt-block-image-placeholder {
   width: 100%;
   height: auto;
   aspect-ratio: 4/3;
+}
+.tmt-block-images[data-layout='grid'] figure > .tmt-block-image-failed {
+  width: auto;
 }
 .tmt-block-image-controls,
 .tmt-block-image-viewer-controls,
@@ -1259,17 +1268,14 @@ a.tmt-block-mention:focus-visible {
   font-variant-numeric: tabular-nums;
 }
 @media (max-width: 760px) {
-  .tmt-block-images figure img,
-  .tmt-block-image-placeholder {
-    height: 120px;
+  .tmt-block-images {
+    --tmt-block-image-height: 120px;
   }
-  .tmt-block-images[data-size='s'] figure img,
-  .tmt-block-images[data-size='s'] .tmt-block-image-placeholder {
-    height: 96px;
+  .tmt-block-images[data-size='s'] {
+    --tmt-block-image-height: 96px;
   }
-  .tmt-block-images[data-size='l'] figure img,
-  .tmt-block-images[data-size='l'] .tmt-block-image-placeholder {
-    height: 160px;
+  .tmt-block-images[data-size='l'] {
+    --tmt-block-image-height: 160px;
   }
   .tmt-block-image-controls button {
     display: none;
@@ -1333,12 +1339,24 @@ a.tmt-block-mention:focus-visible {
     gap: var(--tmt-ui-space-xs);
   }
 }
-.tmt-block-mockup {
-  box-sizing: border-box;
+/* The mockup viewport's inset around its stage, which an image's frame keeps around its image. */
+.tmt-block-mockup,
+.tmt-block-mockup-full-viewport,
+.tmt-block-images {
+  --tmt-block-frame-inset: 16px;
+}
+/* The mockup block's frame, which every image tile wears too (#7310): an image, its loading tile
+   or its failed tile. The caption sits below, outside the frame. */
+.tmt-block-mockup,
+.tmt-block-images figure > button,
+.tmt-block-images figure > .tmt-block-image-failed {
   overflow: clip;
   border: var(--tmt-ui-rule-width) solid var(--tmt-ui-surface-rule);
   border-radius: var(--tmt-ui-radius-card);
   background: var(--tmt-ui-surface-sheet);
+}
+.tmt-block-mockup {
+  box-sizing: border-box;
 }
 /* Frame A (#7244): the toolbar is always there, above a rule; the full-screen control sits at its
    far end. */
@@ -1423,7 +1441,14 @@ a.tmt-block-mention:focus-visible {
   flex-direction: column;
   align-items: center;
   gap: 16px;
-  padding: 16px;
+}
+/* The viewport's well: its surface, inset around the stage. An image's frame holds its image the
+   same way, so the image keeps the mockup's edge against the frame (#7310). */
+.tmt-block-mockup-well,
+.tmt-block-mockup-full-viewport,
+.tmt-block-images figure > button,
+.tmt-block-images figure > .tmt-block-image-failed {
+  padding: var(--tmt-block-frame-inset);
   background: var(--tmt-ui-surface-hover);
 }
 :is(.tmt-block-mockup-well, .tmt-block-mockup-full-viewport)[data-arrangement='side'] {
@@ -1549,17 +1574,14 @@ a.tmt-block-mention:focus-visible {
   .tmt-block-question-choices {
     flex-direction: column;
   }
-  .tmt-block-images figure img,
-  .tmt-block-image-placeholder {
-    height: 120px;
+  .tmt-block-images {
+    --tmt-block-image-height: 120px;
   }
-  .tmt-block-images[data-size='s'] figure img,
-  .tmt-block-images[data-size='s'] .tmt-block-image-placeholder {
-    height: 96px;
+  .tmt-block-images[data-size='s'] {
+    --tmt-block-image-height: 96px;
   }
-  .tmt-block-images[data-size='l'] figure img,
-  .tmt-block-images[data-size='l'] .tmt-block-image-placeholder {
-    height: 160px;
+  .tmt-block-images[data-size='l'] {
+    --tmt-block-image-height: 160px;
   }
   .tmt-block-images[data-layout='grid'] figure img {
     height: auto;
