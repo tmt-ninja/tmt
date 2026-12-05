@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"net/url"
 	"os"
 	"path/filepath"
 	"sync"
@@ -14,6 +15,14 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
 	"github.com/tmt-ninja/tmt/go/internal/home"
 )
+
+// ReadOnlyOracleDSN gives private test readers the normal native SQLite
+// connection wait. Use the fixture's existing context deadline for queries.
+func ReadOnlyOracleDSN(database string) string {
+	dsn := url.URL{Scheme: "file", Path: database,
+		RawQuery: url.Values{"mode": {"ro"}, "_pragma": {"busy_timeout(5000)"}}.Encode()}
+	return dsn.String()
+}
 
 // Seed creates an empty, fully migrated home at an absent child of a private
 // temporary directory. Trial fixtures also receive the existing hook queue.
