@@ -246,7 +246,7 @@ describe('Intel workflow coverage', () => {
     }
   );
 
-  it('keeps weekly/manual real Intel public detection and upgrade, with a PR trigger only on itself', () => {
+  it('keeps weekly/manual real Intel raw runtime proof, with a PR trigger only on itself', () => {
     const workflow = read('.github/workflows/native-intel.yml');
     expect(workflow).toMatch(/schedule:\n {4}- cron: '[^']+'\n {2}workflow_dispatch:/);
     expect(workflow).toMatch(
@@ -257,28 +257,18 @@ describe('Intel workflow coverage', () => {
     expect(workflow).toContain('test "$(uname -m)" = x86_64');
     expect(workflow).toContain('cargo build --locked --release --target "$TARGET" -p tmt-cli');
     expect(workflow).toContain('node typescript/scripts/verify-native-runtime.mjs');
-    expect(workflow).toContain('node typescript/scripts/verify-public-install.mjs --product cli');
-    expect(workflow).toContain('releases/latest');
+    expect(workflow).not.toMatch(/verify-public-install|releases\/latest/);
     expect(workflow).toMatch(/^permissions:\n {2}contents: read$/m);
     expect(workflow).not.toMatch(/: write|gh release|release-publish|uses: .*native-release/);
-    const publicStep = workflow
-      .slice(workflow.indexOf('      - name: Prove public installer'))
-      .split(/\n  [a-z][a-z0-9-]*:\n/)[0];
-    expect(publicStep).toContain('GITHUB_TOKEN: ${{ github.token }}');
-    expect(publicStep).not.toMatch(/GH_TOKEN:|secrets\./);
     expect(workflow).not.toContain('infrastructure');
   });
 
   it('moves all ordinary Intel rows to arm64 with an x64 Node and a whole-step execution preference', () => {
-    for (const name of [
-      'ci.yml',
-      'native-release-prepare.yml',
-      'native-release-upgrade-prove.yml',
-    ]) {
+    for (const name of ['ci.yml', 'native-release-prepare.yml']) {
       const workflow = read(`.github/workflows/${name}`);
       expect(workflow, name).not.toContain('macos-15-intel');
       expect(workflow, name).toMatch(
-        /architecture: \$\{\{ matrix.target == 'x86_64-apple-darwin' && 'x64' \|\| '' \}\}/
+        /architecture: \$\{\{ (?:inputs.product == 'cli' && )?matrix.target == 'x86_64-apple-darwin' && 'x64' \|\| '' \}\}/
       );
       expect(workflow, name).toContain('scripts/run-native-verification.sh');
       expect(workflow, name).toContain('warm-xcrun');
@@ -314,23 +304,5 @@ describe('Intel workflow coverage', () => {
     );
     expect(acceptance).toContain('"$verification" "$TARGET"');
     expect(acceptance).toContain('release-upgrade.mjs" acceptance');
-  });
-
-  it('fails closed for candidate checkouts without Rosetta tooling and names the owner remedy', () => {
-    for (const name of ['native-release-prepare.yml', 'native-release-upgrade-prove.yml']) {
-      const workflow = read(`.github/workflows/${name}`);
-      const guard = workflow.indexOf('      - name: Require candidate Rosetta tooling');
-      expect(guard).toBeGreaterThan(0);
-      expect(guard).toBeLessThan(workflow.indexOf('      - name: Set up Node.js and pnpm', guard));
-      expect(workflow).toContain(
-        name === 'native-release-upgrade-prove.yml'
-          ? "if: ${{ matrix.target == 'x86_64-apple-darwin' && !inputs.current-tooling }}"
-          : "if: matrix.target == 'x86_64-apple-darwin'"
-      );
-      expect(workflow).toContain('if [ ! -x scripts/run-native-verification.sh ]; then');
-      expect(workflow).toContain(
-        "::error::candidate predates #547 Rosetta tooling; the owner reruns with native-release rerun=<tag>'\n            exit 1"
-      );
-    }
   });
 });

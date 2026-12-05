@@ -71,7 +71,7 @@ jobs:
     name: Build ${{ inputs.product }} (${{ matrix.target }})
     strategy:
       fail-fast: false
-      matrix: &native-targets
+      matrix:
         include:
           - target: aarch64-apple-darwin
             runner: macos-15
@@ -358,7 +358,15 @@ jobs:
     if: ${{ !cancelled() && needs.assemble.result == 'success' }}
     strategy:
       fail-fast: false
-      matrix: *native-targets
+      matrix:
+        # Keep the fourth archive in build while Intel installation is unsupported.
+        include:
+          - target: aarch64-apple-darwin
+            runner: macos-15
+          - target: aarch64-unknown-linux-musl
+            runner: ubuntu-24.04-arm
+          - target: x86_64-unknown-linux-musl
+            runner: ubuntu-24.04
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 10
     env:
@@ -378,38 +386,15 @@ jobs:
           persist-credentials: false
           ref: ${{ inputs.sha || github.sha }}
           path: release-source
-      - name: Require candidate Rosetta tooling
-        if: matrix.target == 'x86_64-apple-darwin'
-        run: |
-          if [ ! -x scripts/run-native-verification.sh ]; then
-            echo '::error::candidate predates #547 Rosetta tooling; the owner reruns with native-release rerun=<tag>'
-            exit 1
-          fi
       - name: Set up Node.js and pnpm
         uses: ./.github/actions/setup-tooling
-        with:
-          architecture: ${{ matrix.target == 'x86_64-apple-darwin' && 'x64' || '' }}
       - name: Install verification dependencies
         working-directory: release-source/typescript
-        env:
-          TARGET: ${{ matrix.target }}
-        run: |
-          if [ "$TARGET" = x86_64-apple-darwin ]; then
-            "$GITHUB_WORKSPACE/scripts/install-native-verification-dependencies.sh"
-          else
-            pnpm install --frozen-lockfile --ignore-scripts
-          fi
+        run: pnpm install --frozen-lockfile --ignore-scripts
       - name: Install trusted CLI verification dependencies
         if: inputs.product == 'cli'
         working-directory: typescript
-        env:
-          TARGET: ${{ matrix.target }}
-        run: |
-          if [ "$TARGET" = x86_64-apple-darwin ]; then
-            "$GITHUB_WORKSPACE/scripts/install-native-verification-dependencies.sh" --trusted-cli
-          else
-            pnpm --filter tmt --fail-if-no-match install --frozen-lockfile --ignore-scripts
-          fi
+        run: pnpm --filter tmt --fail-if-no-match install --frozen-lockfile --ignore-scripts
       - name: Install pinned Rust for version-only resolution
         run: sh "$GITHUB_WORKSPACE/scripts/retry-command.sh" 3 30 rustup toolchain install 1.97.0 --profile minimal
       - name: Inject the reviewed draft version and verify its source/lock contract

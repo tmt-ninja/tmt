@@ -143,7 +143,7 @@ cuts continue independently. The hourly minute-17 cut allocates both products
 automatically once a supporting CLI is published; retain its public-smoke
 acceptance before product publication. No manual dispatch is needed.
 
-Use the same four-host archive, installation, upgrade and public-smoke gates as
+Use the same four-target archive gate and three-host installation, upgrade and public-smoke gates as
 other extensions. The first release has no previous version to upgrade; later
 cuts use the newest lower published product version. Both remain prereleases
 with `latest=false`. Remote archives carry its executable and the three shared
@@ -329,7 +329,7 @@ publication remains newer than every published release of its product), `migrati
 `BREAKING CHANGE:` footer; outside the alpha channel the component's migration list, named in
 `.github/components.json`, also has no more entries than at the product's last published
 release, while an alpha publishes new entries and the gate's summary only reports them) and
-`upgrade` (four-host installation and real-archive acceptance, including CLI adapter
+`upgrade` (three-host installation and real-archive acceptance, including CLI adapter
 state migration under #575; the first release of a product has nothing to upgrade from). A failed gate does
 not make the draft a failed build. The draft gets `publication-held.json` (`tag`, `sha`,
 `gate`, `reason`, `runUrl`, `recordedAt`), and later runs list it as held and leave it alone.
@@ -412,7 +412,7 @@ tag. Persistent failures remain loud; publication itself is never repeated or ro
 (`.github/workflows/native-release-smoke.yml`, also run by hand with `product` and `tag`, for
 the newest published CLI/extension release or an exact published driver tag: CLI and
 extension acquisition uses current public entry points, while a driver uses its versioned
-archive URLs. A failed run reports on the issue like any other). On the four hosts of the upgrade proof, in an isolated home, state directory
+archive URLs. A failed run reports on the issue like any other). On the three hosts of the upgrade proof, in an isolated home, state directory
 and prefix, the highest CLI alpha goes through the public
 `releases/latest/download/install.sh`; an older independent cut uses its versioned
 installer: the installer names the tag's version, the installed `tmt`
@@ -443,9 +443,9 @@ The CLI latest-installer read retries only an older alpha than the highest just-
 tag, every 15 seconds until a 5-minute deadline (GitHub's latest pointer can lag publication by
 minutes, #1745), and the check's result reports the lag; lag past the deadline fails, while malformed versions and download errors fail immediately. A newer valid
 alpha selects the candidate's versioned installer for its exact installation proof. Install jobs have a 25-minute bound and
-read-only contents permissions; a separate issue writer reports failures with all four
+read-only contents permissions; a separate issue writer reports failures with all three
 host artifacts. Exhausted rate limits fail smoke; there is no deferred rate-limit retry
-workflow. Use PR-only four-host proof against published releases for tooling changes,
+workflow. Use PR-only three-host proof against published releases for tooling changes,
 never a publishing dispatch. Historical anonymous rate-limit issues remain visible
 to the release monitor and are not automatically closed.
 

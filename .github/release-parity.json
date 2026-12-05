@@ -148,7 +148,7 @@
           "name:Recheck version-only source after this stage",
           "uses:actions/upload-artifact@v4"
         ],
-        "sha256": "adaf4ab04ff762290c7b413c35959856242ff50afdeadfbec20dd38f32107c7a",
+        "sha256": "0f1cae1b4402d691d21714593895d4759538a5cc441dd932081affdfcc1cd3d5",
         "mainPush": [
           {
             "workflow": "release-rehearsal.yml",
@@ -200,7 +200,6 @@
         "steps": [
           "uses:actions/checkout@v4",
           "uses:actions/checkout@v4#2",
-          "name:Require candidate Rosetta tooling",
           "name:Set up Node.js and pnpm",
           "name:Install verification dependencies",
           "name:Install trusted CLI verification dependencies",
@@ -214,7 +213,7 @@
           "name:Capture the final CLI preparation report",
           "name:Retain the matching-host verification report"
         ],
-        "sha256": "4c2e2687a611f05d5b70b38e6fa90ac219cb4b5faf54b64ebc4d3bdb2f6d5d0b",
+        "sha256": "bb4fb7703f035e0a6a2ddae5560da83b5e022c5fc275c1589c3b7ca10556d886",
         "mainPush": [
           {
             "workflow": "release-rehearsal.yml",
@@ -348,7 +347,6 @@
         "steps": [
           "uses:actions/checkout@v4",
           "uses:actions/checkout@v4#2",
-          "name:Require candidate Rosetta tooling",
           "name:Set up Node.js and pnpm",
           "name:Install verification dependencies",
           "name:Install release-cut proof dependencies",
@@ -362,7 +360,7 @@
           "name:Recheck version-only source after runtime proof and adapter acceptance",
           "name:Keep the log of a failed proof"
         ],
-        "sha256": "8bda1fc2586eba9bbd56c5c4b6e7721c704e72660a64e6218f5afa01b48ee675",
+        "sha256": "2f0ecc89d1824e9a76a613fb7913c0205a1db8809cb5967fafe2e37b26d64582",
         "mainPush": [
           {
             "workflow": "release-rehearsal.yml",
@@ -408,7 +406,7 @@
           "name:Install from the public release",
           "name:Keep the host conclusion"
         ],
-        "sha256": "62c8a12fcb0e2a53f2e28b38bdc3ddb58960b700f7ee19369de861db112d9d4c",
+        "sha256": "0d443a95c8d3c885c2b26e3b2221b852f1b76be85566c3e6d979314a59cbc67d",
         "releaseOnly": "Public bootstrap and native acquisition validate the just-published immutable release through real public URLs; that candidate cannot be fetched publicly before publication."
       },
       "report": {
@@ -1206,6 +1204,42 @@
           },
           "coverage": "policy",
           "tests": ["typescript/test/tooling/release-upgrade.test.ts"]
+        }
+      ]
+    },
+    "7273": {
+      "release": {
+        "workflow": "native-release-prepare.yml",
+        "job": "verify",
+        "step": "name:Execute final archive and bootstrap with the matching target process"
+      },
+      "mainPush": [
+        {
+          "workflow": "release-rehearsal.yml",
+          "job": "prepare",
+          "selection": {
+            "kind": "ci-scope",
+            "output": "release_rehearsal",
+            "value": "true",
+            "source": "typescript/scripts/release-rehearsal.mjs"
+          },
+          "coverage": "runtime"
+        }
+      ],
+      "preMerge": [
+        {
+          "workflow": "ci.yml",
+          "job": "unit-tooling",
+          "selection": {
+            "kind": "ci-scope",
+            "output": "native_scope",
+            "value": "full"
+          },
+          "coverage": "policy",
+          "tests": [
+            "typescript/test/tooling/release-workflow.test.ts",
+            "typescript/test/tooling/intel-verification.test.ts"
+          ]
         }
       ]
     }
