@@ -434,8 +434,11 @@ fn a_clipped_talk_fence_displays_the_script_before_launch() {
     assert!(screen.contains("Review this script"), "{screen}");
 
     let id = app.standalone.run_id;
-    let Effect::Standalone(Task::Target(generation, member)) =
-        app.talk_run_action(id, super::TalkRunAction::Confirm)
+    assert!(
+        app.member_link_owns_enter(),
+        "the painted review owns Enter"
+    );
+    let Effect::Standalone(Task::Target(generation, member)) = press(&mut app, KeyCode::Enter)
     else {
         panic!("confirmation must resolve the original member");
     };

@@ -258,6 +258,15 @@ impl App {
         session.stale = true;
     }
 
+    pub(super) fn follow_talk_run_review(&mut self) {
+        let state = self.conversation.get_mut();
+        if let Some((key, _)) = &state.active_talk_run
+            && let Some(session) = state.sessions.get_mut(key)
+        {
+            session.set_follow(true);
+        }
+    }
+
     pub(super) fn remove_talk_run_review(&mut self, id: u64) {
         let mut state = self.conversation.borrow_mut();
         if let Some((key, _)) = state

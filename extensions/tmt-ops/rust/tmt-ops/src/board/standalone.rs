@@ -1668,7 +1668,7 @@ impl App {
                 id,
                 started_ms: crate::status::now_ms(),
                 visibility: RunVisibility::Public,
-                status: "Review this script before running".into(),
+                status: "Review this script".into(),
                 output: command.lines().map(str::to_owned).collect(),
                 command,
                 delivery: String::new(),
@@ -1676,6 +1676,8 @@ impl App {
                 expanded: true,
             },
         );
+        self.follow_talk_run_review();
+        self.focus_talk_run_control(id, TalkRunAction::Confirm);
         if discard {
             Effect::Standalone(Task::Discard)
         } else {

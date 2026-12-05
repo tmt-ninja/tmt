@@ -337,6 +337,7 @@ struct Cached {
 pub(super) struct State {
     hits: Vec<Hit>,
     focused: Option<Hit>,
+    pending_run_focus: Option<Target>,
     pressed: Option<(Hit, ratatui::layout::Position, bool)>,
     screen: Rect,
     hovered: Option<Hit>,
@@ -416,6 +417,7 @@ impl State {
     pub fn invalidate(&mut self) {
         self.hits.clear();
         self.focused = None;
+        self.pending_run_focus = None;
         self.pressed = None;
         self.hovered = None;
     }
@@ -427,6 +429,7 @@ impl State {
     }
 
     pub(super) fn finish_frame(&mut self) {
+        self.pending_run_focus = None;
         if self
             .focused
             .as_ref()
@@ -579,6 +582,10 @@ pub(super) fn paint_hits(
                     .filter(|_| matches!(link.target, Target::Url(_) | Target::TalkRun { .. }))
                     .cloned(),
             };
+            if hit.reader && state.pending_run_focus.as_ref() == Some(&hit.target) {
+                state.focused = Some(hit.clone());
+                state.pending_run_focus = None;
+            }
             let focused = state
                 .focused
                 .as_ref()
@@ -1164,6 +1171,15 @@ impl App {
                 .any(|hit| hit.reader == (self.focus == 1) && hit == focused)
         })
     }
+    pub(super) fn focus_talk_run_control(
+        &mut self,
+        run: u64,
+        action: super::standalone::TalkRunAction,
+    ) {
+        self.focus = 1;
+        self.member_links.get_mut().pending_run_focus = Some(Target::TalkRun { run, action });
+    }
+
     pub(super) fn member_link_key(&mut self, key: KeyEvent) -> Option<Effect> {
         if self.focus == 0
             && matches!(

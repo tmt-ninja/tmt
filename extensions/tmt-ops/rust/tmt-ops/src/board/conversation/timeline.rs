@@ -414,6 +414,118 @@ fn attribution(
     (!names.is_empty()).then(|| format!("from {}", names.join(", ")))
 }
 
+/// Lift the shared outline into the transcript's scrollable row stream.
+struct RunOutline {
+    top: Line<'static>,
+    bottom: Line<'static>,
+    edge: Span<'static>,
+    inner: usize,
+}
+
+impl RunOutline {
+    const LEFT: usize = 1;
+    const CONTENT_START: usize = Self::LEFT + 2;
+
+    fn new(paint: &Paint<'_>, title: &str, status: &str) -> Option<Self> {
+        use ratatui::{buffer::Buffer, layout::Rect};
+        use tmt_tui::components::{Outline, OutlineFrame};
+        let width = paint.width.saturating_sub(Self::LEFT + 1);
+        let inner = width.checked_sub(4)?;
+        if inner == 0 {
+            return None;
+        }
+        let fit = crate::board::view::fit;
+        let status = super::super::notes::single_line(status);
+        let status = fit(&status, inner / 2);
+        let border = paint.look.role(Role::Dim);
+        let area = Rect::new(0, 0, width as u16, 3);
+        let mut buffer = Buffer::empty(area);
+        Outline {
+            title: Line::raw(format!(" {} ", fit(title, inner.saturating_sub(
+                unicode_width::UnicodeWidthStr::width(status.as_str()) + 2,
+            )))),
+            title_style: paint.look.role(Role::Text),
+            border,
+        }
+        .paint_noted(
+            area,
+            &mut buffer,
+            OutlineFrame::Square,
+            Some(&Line::styled(
+                format!(" {status} "),
+                paint.look.role(Role::Muted),
+            )),
+            paint.glyphs == tmt_cli_style::Glyphs::Ascii,
+        );
+        let edge = Span::styled(buffer[(0, 1)].symbol().to_owned(), border);
+        let mut lines = crate::board::view::scene::lift(&buffer).into_iter();
+        let top = lines.next().expect("outline top");
+        let bottom = lines.nth(1).expect("outline bottom");
+        Some(Self {
+            top,
+            bottom,
+            edge,
+            inner,
+        })
+    }
+
+    fn line(
+        &self,
+        paint: &mut Paint<'_>,
+        line: Line<'static>,
+        links: Vec<crate::board::member_links::Link>,
+        chrome: bool,
+    ) {
+        let mut spans = vec![Span::raw(" ".repeat(Self::LEFT))];
+        spans.extend(line.spans);
+        paint.line(
+            Line::from(spans),
+            links,
+            None,
+            &note_source::Source::Unavailable,
+            None,
+        );
+        if chrome {
+            let row = paint.copy.rows.last_mut().expect("outline row");
+            row.chrome = true;
+            row.shown.clear();
+        }
+    }
+
+    fn body(
+        &self,
+        paint: &mut Paint<'_>,
+        line: Line<'static>,
+        links: Vec<crate::board::member_links::Link>,
+        fill: ratatui::style::Style,
+    ) {
+        let padding = self.inner.saturating_sub(line.width());
+        let mut spans = vec![self.edge.clone(), Span::raw(" ")];
+        spans.extend(line.spans);
+        spans.push(Span::styled(" ".repeat(padding), fill));
+        spans.push(Span::raw(" "));
+        spans.push(self.edge.clone());
+        self.line(paint, Line::from(spans), links, false);
+    }
+
+    fn actions(
+        &self,
+        paint: &mut Paint<'_>,
+        spans: &mut Vec<Span<'static>>,
+        links: &mut Vec<crate::board::member_links::Link>,
+    ) {
+        if !spans.is_empty() {
+            spans.pop();
+            self.body(
+                paint,
+                Line::from(std::mem::take(spans)),
+                std::mem::take(links),
+                Default::default(),
+            );
+        }
+    }
+}
+
 impl Session {
     pub(super) fn timeline_transcript(
         &self,
@@ -860,24 +972,44 @@ impl Session {
             false,
             format!("run {}", card.id),
         );
-        let first = card.command.lines().next().unwrap_or_default();
+        let first =
+            super::super::notes::single_line(card.command.lines().next().unwrap_or_default());
         let more = card.command.lines().count().saturating_sub(1);
         let title = if more > 0 {
             format!("{first}  +{more} lines")
         } else {
-            first.to_owned()
+            first
         };
-        paint.caption(&format!("{title} · {}", card.status));
-        if !card.delivery.is_empty() {
-            paint.caption(&card.delivery);
-        }
+        let Some(outline) = RunOutline::new(paint, &title, &card.status) else {
+            paint.caption(&format!("{title} · {}", card.status));
+            return;
+        };
+        outline.line(paint, outline.top.clone(), Vec::new(), true);
         let start = if card.expanded {
             0
         } else {
             card.output.len().saturating_sub(3)
         };
+        let output_style = paint
+            .look
+            .role(Role::Code)
+            .patch(paint.look.role(Role::Track));
         for line in &card.output[start..] {
-            paint.caption(line);
+            let line = super::super::notes::sanitize(line);
+            for line in markdown::wrap_styled(Line::styled(line, output_style), outline.inner) {
+                outline.body(paint, line, Vec::new(), output_style);
+            }
+        }
+        if !card.delivery.is_empty() {
+            let role = if card.delivery.starts_with("✓ ") {
+                Role::Working
+            } else {
+                Role::Muted
+            };
+            let delivery = Line::styled(card.delivery.clone(), paint.look.role(role));
+            for line in markdown::wrap_styled(delivery, outline.inner) {
+                outline.body(paint, line, Vec::new(), Default::default());
+            }
         }
         if !paint.read_only {
             let mut spans = Vec::new();
@@ -886,17 +1018,16 @@ impl Session {
             for action in &card.actions {
                 let hint = action.hint(card.expanded);
                 let width = unicode_width::UnicodeWidthStr::width(hint);
-                let room = paint.width.saturating_sub(exchange_view::BODY_INDENT);
-                if column + width > room && !spans.is_empty() {
-                    Self::timeline_run_actions(paint, &mut spans, &mut links);
+                if column + width > outline.inner && !spans.is_empty() {
+                    outline.actions(paint, &mut spans, &mut links);
                     column = 0;
                 }
-                if width > room {
+                if width > outline.inner {
                     continue;
                 }
                 spans.push(Span::styled(hint, paint.look.role(Role::Keycap)));
                 links.push(crate::board::member_links::Link {
-                    column: column + exchange_view::BODY_INDENT,
+                    column: column + RunOutline::CONTENT_START,
                     width,
                     target: crate::board::member_links::Target::TalkRun {
                         run: card.id,
@@ -908,25 +1039,9 @@ impl Session {
                 spans.push(Span::raw("  "));
                 column += width + 2;
             }
-            Self::timeline_run_actions(paint, &mut spans, &mut links);
+            outline.actions(paint, &mut spans, &mut links);
         }
-    }
-
-    fn timeline_run_actions(
-        paint: &mut Paint<'_>,
-        spans: &mut Vec<Span<'static>>,
-        links: &mut Vec<crate::board::member_links::Link>,
-    ) {
-        if !spans.is_empty() {
-            spans.pop();
-            paint.line(
-                exchange_view::body(Line::from(std::mem::take(spans)), paint.look),
-                std::mem::take(links),
-                None,
-                &note_source::Source::Unavailable,
-                None,
-            );
-        }
+        outline.line(paint, outline.bottom.clone(), Vec::new(), true);
     }
 
     fn input_time(&self, request: &str) -> Option<u64> {
