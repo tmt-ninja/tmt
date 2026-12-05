@@ -1,5 +1,11 @@
 import { headerHeight } from './tokens.js';
-import { commentsClose, commentsRegion, openCard, openPanel } from '../test/comments-region.js';
+import {
+  backToComments,
+  commentsClose,
+  commentsRegion,
+  openCard,
+  openPanel,
+} from '../test/comments-region.js';
 import { pageAction, chatAction } from '../test/page-actions.js';
 import { expect, test, type Page } from '@playwright/test';
 import { capturePath } from './captures.js';
@@ -2597,7 +2603,7 @@ test('a structured block opens the normal annotation and sends its quoted commen
     block: id(98),
     quote: { exact: 'Exact selected text', prefix: '', suffix: '' },
   });
-  await annotation.getByRole('button', { name: 'Close thread', exact: true }).click();
+  await backToComments(page).click();
   const marker = page.getByRole('button', { name: 'Open comment 1' });
   await expect(marker).toBeInViewport();
   const markerBox = (await marker.boundingBox())!;
@@ -2690,7 +2696,7 @@ for (const kind of ['duplicate', 'image', 'mockup'] as const)
     expect(thread.anchor.block).toBe(id(99));
     if (kind === 'duplicate') expect(thread.anchor.quote.exact).toBe('Exact selected text');
     else expect(thread.anchor.quote).toBeUndefined();
-    await annotation.getByRole('button', { name: 'Close thread', exact: true }).click();
+    await backToComments(page).click();
     await expect(chosen.getByRole('button', { name: 'Open comment 1' })).toBeVisible();
     const marker = (await chosen.getByRole('button', { name: 'Open comment 1' }).boundingBox())!;
     expect(marker.x + marker.width).toBeLessThanOrEqual(1440 - 8);

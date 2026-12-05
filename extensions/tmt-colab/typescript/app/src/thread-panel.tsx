@@ -5,7 +5,7 @@ import { compactRelativeTime } from './display-time.js';
 import type { ComposerConnectionPresentation } from './router.js';
 import { AttachmentDropPanel } from './attachment-drop.js';
 import type { CreatorTarget } from './creator-default.js';
-import { Check, CircleCheck, CircleDot, MessagesSquare, RotateCcw, X } from 'lucide-react';
+import { Check, MessagesSquare, RotateCcw, X } from 'lucide-react';
 import { createPortal } from 'react-dom';
 import {
   BrowserAction,
@@ -507,7 +507,6 @@ export type ThreadWindowProps = {
   anchor?: ThreadAnchor;
   /** A new annotation of a whole block, from Selection mode, rather than of text selected in it. */
   wholeBlock?: boolean;
-  layout?: 'panel' | 'discussion';
   attached: boolean;
   anchorsChecked: boolean;
   selection: QuoteSelector | null;
@@ -546,7 +545,6 @@ export function ThreadWindow({
   anchor: initialAnchor,
   wholeBlock,
   creationRecipient,
-  layout = 'panel',
   attached,
   anchorsChecked,
   selection,
@@ -573,19 +571,16 @@ export function ThreadWindow({
   const [busy, setBusy] = useState(false),
     [error, setError] = useState(false),
     [notNotified, setNotNotified] = useState<string[]>([]);
-  const [showResolved, setShowResolved] = useState(false);
   // A status change shows in the click frame; the verified record replaces it, or a failure undoes it.
   const [ownPending, setOwnPending] = useState<boolean>();
   const pendingResolved = onPendingResolved ? parentPending : ownPending;
   const setPendingResolved = onPendingResolved ?? setOwnPending;
   const [echoes, echoHost, held] = useMessageEcho(thread?.comments ?? [], asks);
   const shownResolved = pendingResolved ?? thread?.resolved;
-  useEffect(() => setShowResolved(false), [thread?.ref.writer, thread?.threadId, thread?.resolved]);
   useEffect(() => {
     if (pendingResolved === thread?.resolved) setPendingResolved(undefined);
   }, [pendingResolved, thread?.resolved, setPendingResolved]);
-  const discussion = layout === 'discussion';
-  const collapsed = !discussion && !!thread && !!shownResolved && !showResolved;
+  const discussion = !!thread;
   const owned = !!thread && isOwnDiscussionWriter(thread.ref.writer, binding?.deviceId);
   const anchor = thread ? thread.anchor : initialAnchor;
   const quote = anchorQuote(anchor);
@@ -686,42 +681,21 @@ export function ThreadWindow({
   // card has no title row (m3, #7089).
   // Unsent, a new thread's window in Comments is m3's card; from its first send (its echo) it is a
   // thread with its title row, so the echo and its record sit in one place (#7089).
-  const card = !thread && !echoes.length && layout === 'panel';
+  const card = !thread && !echoes.length;
   const newThreadTitle =
     anchor && 'block' in anchor && (wholeBlock || !anchor.quote)
       ? text.annotateBlock
       : text.annotateSelection;
   return (
-    <AttachmentDropPanel target="thread" active={!collapsed}>
+    <AttachmentDropPanel target="thread">
       <ConversationWindow
-        collapsed={collapsed}
         hideHeader={discussion || card}
         historyLabel={discussion ? text.discussion : card ? newThreadTitle : undefined}
-        summary={
-          <div className="resolved-summary">
-            <p>
-              {text.threadMessageCount(messageIds.length)} ·{' '}
-              {thread?.comments
-                .filter((comment) => !comment.deleted)
-                .reduce((count, comment) => count + (comment.attachments?.length ?? 0), 0) ??
-                0}{' '}
-              attachments
-            </p>
-            <BrowserAction
-              type="button"
-              variant="text"
-              label="Show conversation"
-              onActivate={(event) => {
-                if (event.isTrusted) setShowResolved(true);
-              }}
-            />
-          </div>
-        }
         notificationDestination={
           thread ? threadNotificationDestination(thread.ref.writer, thread.ref.id) : undefined
         }
         className="comment-thread"
-        data-layout={layout}
+        data-layout={discussion ? 'discussion' : 'panel'}
         data-testid={thread ? 'comment-thread' : 'annotation-window'}
         data-card={card || undefined}
         data-thread-id={thread?.threadId}
@@ -735,64 +709,17 @@ export function ThreadWindow({
                 ? 'attached'
                 : 'detached'
         }
-        title={
-          <span className="thread-state" title={anchorText}>
-            {number !== undefined && <span className="annotation-number">{number}</span>}
-            {thread && <span className="annotation-heading">{text.threadHeading}</span>}
-            {thread && (shownResolved ? <CircleCheck aria-hidden /> : <CircleDot aria-hidden />)}
-            <span>
-              {!thread
-                ? newThreadTitle
-                : thread.deleted
-                  ? text.threadDeleted
-                  : shownResolved
-                    ? pendingResolved
-                      ? text.threadResolving
-                      : resolvedLabel(status)
-                    : text.threadOpen}
-            </span>
-          </span>
-        }
+        title={newThreadTitle}
         actions={
-          <>
-            {tracked && thread && (
-              <span className="comment-status">
-                {attached ? text.commentAnchored : text.commentDetached}
-              </span>
-            )}
-
-            {!archived && thread && onStatusChange && status?.controllable && !thread.deleted && (
-              <BrowserIconAction
-                type="button"
-                variant="text"
-                disabled={blocked}
-                busy={busy}
-                label={
-                  pendingResolved !== undefined
-                    ? pendingResolved
-                      ? text.threadResolving
-                      : text.threadReopening
-                    : thread.resolved
-                      ? text.threadReopen
-                      : text.threadResolve
-                }
-                icon={thread.resolved ? <RotateCcw /> : <CircleCheck />}
-                onActivate={(event) => {
-                  if (event.isTrusted) changeStatus(!thread.resolved);
-                }}
-              />
-            )}
-            <BrowserIconAction
-              type="button"
-              variant="text"
-              label={thread ? text.threadClose : text.annotationClose}
-              icon={<X />}
-              busy={busy}
-              onActivate={(event) => {
-                if (event.isTrusted) close();
-              }}
-            />
-          </>
+          <BrowserIconAction
+            type="button"
+            variant="text"
+            label={text.annotationClose}
+            icon={<X />}
+            onActivate={(event) => {
+              if (event.isTrusted) close();
+            }}
+          />
         }
         notice={
           <>
@@ -832,7 +759,7 @@ export function ThreadWindow({
               </>
             )}
             {/* A selection's window in Comments quotes what it is about (#7026, m3). */}
-            {layout === 'panel' && anchor && quote && (
+            {!discussion && anchor && quote && (
               <blockquote className="annotation-quote" title={anchorText}>
                 <q>{anchorText}</q>
               </blockquote>
@@ -861,9 +788,7 @@ export function ThreadWindow({
               : thread &&
                 !thread.deleted &&
                 binding && (
-                  <ConversationPresentation
-                    value={layout === 'discussion' ? 'discussion' : 'thread'}
-                  >
+                  <ConversationPresentation value="discussion">
                     <AnnotationInput
                       connectionPresentation={connectionPresentation}
                       recoveryRequired={connectionPresentation?.phase === 'reconnecting'}
@@ -1122,7 +1047,6 @@ export function ThreadPanel({
         <ConversationPresentation value="discussion">
           <ThreadWindow
             key={id}
-            layout="discussion"
             connectionPresentation={connectionPresentation}
             archived={archived}
             creationRecipient={creationRecipient}

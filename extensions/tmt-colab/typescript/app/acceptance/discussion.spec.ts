@@ -1,4 +1,10 @@
-import { chatRegion, commentsClose, commentsRegion, openCard } from '../test/comments-region.js';
+import {
+  backToComments,
+  discussionThread,
+  chatRegion,
+  commentsClose,
+  commentsRegion,
+} from '../test/comments-region.js';
 import {
   pageAction,
   selectThread,
@@ -41,10 +47,8 @@ async function edit(found: Locator, body: string) {
 const cards = (page: Page) =>
   commentsRegion(page).getByTestId('comments-list').locator('.tmt-thread-card');
 async function comments(page: Page) {
-  // An open anchored window is put away first, so Comments shows its cards.
-  const anchored = page.getByRole('dialog', { name: 'Annotate selection' });
-  if (await anchored.isVisible())
-    await anchored.getByRole('button', { name: 'Close thread', exact: true }).click();
+  // A visible discussion returns to its cards through the shared Comments caption.
+  if (await backToComments(page).isVisible()) await backToComments(page).click();
   // The rail's Comments action precedes verified threads after reload. Its count is absent until
   // that projection is ready; do not toggle before it and lose the action.
   await expect(
@@ -75,8 +79,7 @@ async function uncovered(page: Page, target: Locator) {
   );
 }
 
-/** A selection's window, before and after its first send, is the Comments tab's new thread: nothing
- * is drawn over the page and Chat stays closed (#7026). */
+/** Before Send, the selection composer stays in Comments and Chat stays closed. */
 async function windowInComments(page: Page) {
   await expect(page.getByRole('dialog', { name: 'Annotate selection' })).toHaveCount(1);
   await expect(
@@ -149,7 +152,7 @@ test('a same-request annotation reply recovers from a visible transient read fai
       window.getByText(text.askObservationUnavailable, { exact: true }),
     ).toBeInViewport();
     expect(failedReads).toBeGreaterThan(0);
-    await windowInComments(page);
+    await expect(commentsRegion(page)).toBeVisible();
     const failureCaptures = process.env.COLAB_DISCUSSION_CAPTURE_DIR;
     if (failureCaptures) {
       mkdirSync(failureCaptures, { recursive: true });
@@ -375,12 +378,15 @@ test('paired writers retain anchored annotation conversations, direct exact send
     expect(agent.received()[0].message).toContain('[remote: discussion-author]\n');
     expect(agent.received()[0].message).toContain(opening);
     expect(agent.received()[0].message).toContain(quote!);
-    const t1 = first.getByTestId('comment-thread').first();
-    await windowInComments(first);
+    const t1 = discussionThread(first);
+    await expect(compose).toHaveCount(0);
+    await expect(t1).toBeVisible();
+    await expect(chatRegion(first)).toHaveCount(0);
+    const replyInput = t1.getByRole('combobox', { name: 'Message', exact: true });
     expect(
-      await input.evaluate(
+      await replyInput.evaluate(
         (node) =>
-          (window as unknown as { retainedAnnotationInput: Element }).retainedAnnotationInput ===
+          (window as unknown as { retainedAnnotationInput: Element }).retainedAnnotationInput !==
           node,
       ),
     ).toBe(true);
@@ -616,8 +622,8 @@ test('paired writers retain anchored annotation conversations, direct exact send
     await secondCompose
       .getByRole('button', { name: /^(?:Send(?: · to .+)?|Comment)$/, exact: true })
       .click();
-    await expect(secondCompose.getByTestId('comment-thread')).toContainText('A second discussion.');
-    await secondCompose.getByRole('button', { name: 'Close thread', exact: true }).click();
+    await expect(discussionThread(first)).toContainText('A second discussion.');
+    await backToComments(first).click();
     await comments(first);
     // Comments opens to its cards (#7089): one per thread.
     await expect(cards(first)).toHaveCount(2);
@@ -705,9 +711,9 @@ test('composer records plain annotations and replies without a recipient, then s
       .getByRole('button', { name: /^(?:Send(?: · to .+)?|Comment)$/, exact: true })
       .click();
     // A plain turn becomes the same window in Comments, without opening Chat or requesting an agent.
-    const thread = compose.getByTestId('comment-thread');
+    const thread = discussionThread(page);
     await expect(thread).toBeVisible();
-    await windowInComments(page);
+    await expect(commentsRegion(page)).toBeVisible();
     const original = thread
       .getByTestId('comment-entry')
       .filter({ hasText: 'Plain annotation without a recipient.' });
@@ -1038,9 +1044,9 @@ test('paired comment-only selection creates one durable comment without any Ask 
     await window
       .getByRole('button', { name: /^(?:Send(?: · to .+)?|Comment)$/, exact: true })
       .click();
-    await expect(window.getByTestId('comment-entry').locator('.comment-body')).toHaveText(
-      'A durable selected comment',
-    );
+    await expect(
+      discussionThread(page).getByTestId('comment-entry').locator('.comment-body'),
+    ).toHaveText('A durable selected comment');
     await page.reload();
     await comments(page);
     await selectDiscussion(page, 'Comment without talk.');
@@ -1533,11 +1539,9 @@ test('an interrupted reply returns to its original thread without sending', asyn
     await dialog
       .getByRole('button', { name: /^(?:Send(?: · to .+)?|Comment)$/, exact: true })
       .click();
-    await expect(dialog.getByTestId('comment-entry').filter({ hasText: first })).toHaveCount(1);
-    await page.keyboard.press('Escape');
-    await (await pageAction(page, 'Comments')).click();
-    // Comments opens to its cards (#7089); the thread's card opens it.
-    const panel = await openCard(page);
+    const panel = discussionThread(page);
+    await expect(panel.getByTestId('comment-entry').filter({ hasText: first })).toHaveCount(1);
+    await expect(dialog).toHaveCount(0);
     const body = 'An interrupted reply for this thread only';
     const reply = await inputFor(panel);
     await reply.fill(body);

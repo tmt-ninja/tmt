@@ -1,5 +1,11 @@
 import { pageAction } from '../test/page-actions.js';
-import { commentsClose, commentsRegion, openCard } from '../test/comments-region.js';
+import {
+  backToComments,
+  commentsClose,
+  commentsRegion,
+  discussionThread,
+  openCard,
+} from '../test/comments-region.js';
 import { expect, test, type Page } from '@playwright/test';
 import { text } from '../src/strings.js';
 import { destination } from '../test/ask-fixtures.js';
@@ -447,13 +453,19 @@ async function openAnnotation(page: Page) {
   return { dialog, input, page_ };
 }
 
-/** The anchored annotation dialog passes its own composer to the thread window. */
+/** An annotation hands off to the same reply composer that a Comments card opens. */
 async function openAnchoredThread(page: Page) {
   const { dialog, input, page_ } = await openAnnotation(page);
   await input.pressSequentially('The first comment.');
   await input.press('Enter');
-  await expect(dialog.getByTestId('comment-entry')).toHaveCount(1);
-  return { dialog, input, page_ };
+  await expect(dialog).toHaveCount(0);
+  const discussion = discussionThread(page);
+  await expect(discussion.getByTestId('comment-entry')).toHaveCount(1);
+  return {
+    discussion,
+    input: discussion.getByRole('combobox', { name: 'Message', exact: true }),
+    page_,
+  };
 }
 
 for (const width of [1440, 390])
@@ -491,65 +503,30 @@ for (const width of [1440, 390])
     expect(edit.x - (retry.x + retry.width)).toBeGreaterThanOrEqual(12);
   });
 
-test('anchored dialog: the first comment shows at once as the thread, and its record takes its place', async ({
+test('a first annotation echoes immediately and hands off its confirmed record to Comments', async ({
   page,
 }) => {
   const { dialog, input, page_ } = await openAnnotation(page);
   await input.pressSequentially('A first comment.');
-  const popover = page.getByRole('dialog', { name: 'Annotate selection' });
-  // Every change of the dialog's height from here on, with the step it came in.
-  await page.evaluate(() => {
-    const watch = window as unknown as { steps: { step: string; height: number }[]; step: string };
-    watch.steps = [];
-    watch.step = 'send';
-    const node = () =>
-      document.querySelector('[role="dialog"][aria-label="Annotate selection"]:not([hidden])');
-    let last = Math.round(node()!.getBoundingClientRect().height);
-    const tick = () => {
-      const height = Math.round(node()?.getBoundingClientRect().height ?? last);
-      if (Math.abs(height - last) > 1)
-        watch.steps.push({ step: watch.step, height: height - last });
-      last = height;
-      requestAnimationFrame(tick);
-    };
-    tick();
-  });
   await page_('holdReply');
   await input.press('Enter');
-  // The thread's layout stands in the frame the composer clears: the comment as an echo.
-  await expect(echo(page)).toHaveAttribute('data-echo', 'pending');
+  await expect(dialog.getByTestId('comment-echo')).toHaveAttribute('data-echo', 'pending');
   await expect(echo(page)).toContainText('A first comment.');
   await expect(input).toHaveText('', { useInnerText: true });
   await expect(page.getByText('Sending…')).toHaveCount(0);
-  const held = { echo: (await echo(page).boundingBox())!, dialog: (await popover.boundingBox())! };
-  await page.evaluate(() => {
-    (window as unknown as { step: string }).step = 'record';
-  });
+  await expect(discussionThread(page)).toHaveCount(0);
   await page_('releaseReply');
-  const entry = dialog.getByTestId('comment-entry');
-  await expect(entry).toHaveCount(1);
+  const thread = discussionThread(page);
+  await expect(thread.getByTestId('comment-entry')).toHaveCount(1);
+  await expect(thread.getByTestId('comment-entry')).toContainText('A first comment.');
+  await expect(dialog).toHaveCount(0);
   await expect(echo(page)).toHaveCount(0);
-  await page.waitForTimeout(400);
-  // The record stands where the echo did, and the dialog moved once: at Send, none after.
-  const after = (await entry.boundingBox())!;
-  expect(Math.abs(after.y - held.echo.y)).toBeLessThanOrEqual(1);
-  expect(Math.abs(after.height - held.echo.height)).toBeLessThanOrEqual(1);
-  const grown = (await popover.boundingBox())!;
-  expect(Math.abs(grown.height - held.dialog.height)).toBeLessThanOrEqual(1);
-  const steps = await page.evaluate(
-    () => (window as unknown as { steps: { step: string; height: number }[] }).steps,
-  );
-  expect(
-    steps.map(({ step }) => step),
-    JSON.stringify(steps),
-  ).toEqual(['send']);
-  expect(steps[0].height).toBeGreaterThan(0);
 });
 
 test('anchored dialog: a first comment that fails holds its draft with Retry and Edit', async ({
   page,
 }) => {
-  const { dialog, input, page_ } = await openAnnotation(page);
+  const { input, page_ } = await openAnnotation(page);
   await input.pressSequentially('Keep this first comment.');
   await page_('holdReply');
   await page_('failNextReply');
@@ -567,18 +544,18 @@ test('anchored dialog: a first comment that fails holds its draft with Retry and
   await expect(echo(page)).toHaveCount(0);
   await expect(input).toHaveText('Keep this first comment.', { useInnerText: true });
   await input.press('Enter');
-  await expect(dialog.getByTestId('comment-entry')).toHaveCount(1);
+  await expect(discussionThread(page).getByTestId('comment-entry')).toHaveCount(1);
   expect(await page_('discussionProof')).toHaveLength(1);
 });
 
 test('anchored dialog: Retry on a failed first comment records it once', async ({ page }) => {
-  const { dialog, input, page_ } = await openAnnotation(page);
+  const { input, page_ } = await openAnnotation(page);
   await input.pressSequentially('Retry this first comment.');
   await page_('failNextReply');
   await input.press('Enter');
   await expect(echo(page)).toHaveAttribute('data-echo', 'failed');
   await echo(page).getByRole('button', { name: 'Retry', exact: true }).click();
-  await expect(dialog.getByTestId('comment-entry')).toHaveCount(1);
+  await expect(discussionThread(page).getByTestId('comment-entry')).toHaveCount(1);
   await expect(echo(page)).toHaveCount(0);
   const threads = (await page_('discussionProof')) as { comments: unknown[] }[];
   expect(threads).toHaveLength(1);
@@ -588,7 +565,7 @@ test('anchored dialog: Retry on a failed first comment records it once', async (
 test('anchored dialog: a reply shows at once and its verified record takes its place', async ({
   page,
 }) => {
-  const { dialog, input, page_ } = await openAnchoredThread(page);
+  const { discussion: dialog, input, page_ } = await openAnchoredThread(page);
   await input.pressSequentially('A held reply.');
   await page_('holdReply');
   await input.press('Enter');
@@ -609,7 +586,7 @@ test('anchored dialog: a reply shows at once and its verified record takes its p
 test('anchored dialog: a refused reply becomes the failed row and Retry records it once', async ({
   page,
 }) => {
-  const { dialog, input, page_ } = await openAnchoredThread(page);
+  const { discussion: dialog, input, page_ } = await openAnchoredThread(page);
   await input.pressSequentially('A refused reply.');
   await page_('failNextReply');
   await input.press('Enter');
@@ -654,54 +631,35 @@ test('chat: a failed message survives closing and reopening Chat', async ({ page
   await expect(echo(page)).toHaveCount(0);
 });
 
-test('anchored dialog: a failed reply keeps its row while Comments restores its text draft', async ({
+test('an annotation’s discussion retains one failed reply and its Edit recovery across the Comments list', async ({
   page,
 }) => {
-  const { dialog, input, page_ } = await openAnchoredThread(page);
+  const { discussion, input, page_ } = await openAnchoredThread(page);
   await input.pressSequentially('Keep this unsent reply.');
   await page_('failNextReply');
   await input.press('Enter');
-  await expect(echo(page)).toHaveAttribute('data-echo', 'failed');
+  const failure = discussion.getByTestId('comment-echo');
+  await expect(failure).toHaveAttribute('data-echo', 'failed');
   await expect(input).toHaveText('', { useInnerText: true });
-  await page.getByRole('button', { name: 'Close thread', exact: true }).click();
-  await expect(dialog).toHaveCount(0);
-  // The window lived in Comments, which stays open once it goes (#7026), on the cards the window
-  // was opened over (#7089); the thread's card opens its view.
-  await expect(commentsRegion(page)).toBeVisible();
-  await openCard(page, 'The first comment.');
-
-  // #5850: Comments restores the text draft, while the original keyed composer retains the
-  // failed row (and any files). The row is hidden here, not destroyed or copied into Comments.
-  const reopened = commentsRegion(page);
-  const composer = reopened.getByRole('combobox', { name: 'Message', exact: true });
-  await expect(composer).toHaveText('Keep this unsent reply.', { useInnerText: true });
-  // The Discussion view shows the thread without the row; the window above it keeps the row, hidden.
-  const discussion = reopened.getByTestId('comments-panel');
-  await expect(discussion.getByTestId('comment-echo')).toHaveCount(0);
-  await expect(discussion.getByTestId('comment-entry')).toHaveCount(1);
+  await backToComments(page).click();
+  await expect(discussion).toHaveCount(0);
   await expect(echo(page)).toHaveCount(1);
-  await expect(echo(page)).toHaveAttribute('data-echo', 'failed');
   await expect(echo(page)).toBeHidden();
-  const notice = page.locator('.page-unsent').getByRole('listitem');
-  await expect(notice).toHaveCount(1);
-  await notice.getByRole('button', { name: 'Open', exact: true }).click();
-  await expect(dialog).toBeVisible();
-  await expect(echo(page)).toBeVisible();
-  await expect(echo(page)).toContainText('Keep this unsent reply.');
-  await expect(input).toHaveText('', { useInnerText: true });
-  await expect(dialog.getByTestId('comment-entry')).toHaveCount(1);
+  await openCard(page, 'The first comment.');
+  await expect(failure).toHaveCount(1);
+  await expect(failure).toContainText('Keep this unsent reply.');
+  await expect(failure.getByRole('button', { name: 'Retry', exact: true })).toBeVisible();
+  await expect(discussion.getByTestId('comment-entry')).toHaveCount(1);
+  await failure.getByRole('button', { name: 'Edit', exact: true }).click();
+  await expect(input).toHaveText('Keep this unsent reply.', { useInnerText: true });
+  await expect(failure).toHaveCount(0);
 });
 
 test('comments: a reply that fails after Comments closed mid-send still holds its draft', async ({
   page,
 }) => {
   const { page_ } = await openAnchoredThread(page);
-  await page.getByRole('button', { name: 'Close thread', exact: true }).click();
   const fixtureRoot = page.locator('#ask-page-fixture');
-  await (await pageAction(fixtureRoot, 'Comments')).click();
-  // Comments opens to its cards (#7089); the thread's card opens its view.
-  await openCard(page);
-
   const panel = commentsRegion(page);
   const input = panel.getByRole('combobox', { name: 'Message', exact: true });
   await input.pressSequentially('Closed while sending.');

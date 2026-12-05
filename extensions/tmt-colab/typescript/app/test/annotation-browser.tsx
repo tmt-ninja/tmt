@@ -652,45 +652,54 @@ export function mountWindow(mode = 'ready') {
   function WindowFixture() {
     const [current, setCurrent] = useState(thread);
     const [edit, setEdit] = useState({ value: 'Unsent draft' });
+    const [actions, setActions] = useState<HTMLDivElement | null>(null);
     return (
-      <ThreadWindow
-        thread={current}
-        attached
-        anchorsChecked
-        selection={null}
-        asks={[]}
-        title="Annotated page"
-        layout="panel"
-        blocked={mode === 'blocked' || mode === 'capture-disabled'}
-        close={() => {
-          closes++;
-        }}
-        initialEdit={capture ? edit : undefined}
-        composer={
-          capture ? undefined : (
-            <MessageComposer label="Window draft" edit={edit} onChange={setEdit} disabled={false} />
-          )
-        }
-        binding={binding}
-        status={{
-          ...projectThreadStatus(current, undefined, mode !== 'readonly'),
-          actor: mode === 'capture-agent' ? 'agent' : 'person',
-          actorName: mode === 'capture-agent' ? 'Release coordination assistant' : 'Browser',
-        }}
-        onStatusChange={async (resolved) => {
-          statusCalls++;
-          await new Promise<void>((resolve, reject) => {
-            finishStatus = (failed) => {
-              if (failed) reject(new Error('Unavailable'));
-              else {
-                setCurrent((previous) => ({ ...previous, resolved }));
-                resolve();
-              }
-            };
-          });
-          return { changed: true };
-        }}
-      />
+      <>
+        <div ref={setActions} className="discussion-header-slot" />
+        <ThreadWindow
+          headerSlot={actions}
+          thread={current}
+          attached
+          anchorsChecked
+          selection={null}
+          asks={[]}
+          title="Annotated page"
+          blocked={mode === 'blocked' || mode === 'capture-disabled'}
+          close={() => {
+            closes++;
+          }}
+          initialEdit={capture ? edit : undefined}
+          composer={
+            capture ? undefined : (
+              <MessageComposer
+                label="Window draft"
+                edit={edit}
+                onChange={setEdit}
+                disabled={false}
+              />
+            )
+          }
+          binding={binding}
+          status={{
+            ...projectThreadStatus(current, undefined, mode !== 'readonly'),
+            actor: mode === 'capture-agent' ? 'agent' : 'person',
+            actorName: mode === 'capture-agent' ? 'Release coordination assistant' : 'Browser',
+          }}
+          onStatusChange={async (resolved) => {
+            statusCalls++;
+            await new Promise<void>((resolve, reject) => {
+              finishStatus = (failed) => {
+                if (failed) reject(new Error('Unavailable'));
+                else {
+                  setCurrent((previous) => ({ ...previous, resolved }));
+                  resolve();
+                }
+              };
+            });
+            return { changed: true };
+          }}
+        />
+      </>
     );
   }
   root = createRoot(host);

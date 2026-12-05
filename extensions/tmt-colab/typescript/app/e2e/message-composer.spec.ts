@@ -1,3 +1,4 @@
+import { discussionThread } from '../test/comments-region.js';
 import { chatAction, pageAction } from '../test/page-actions.js';
 import { expect, test, type Page } from '@playwright/test';
 import { mkdirSync, writeFileSync } from 'node:fs';
@@ -484,27 +485,30 @@ for (const width of [1440, 390]) {
       await input.pressSequentially('A plain comment about the selected text.');
       await capture('annotation-comment');
       await input.press('Enter');
-      await expect(dialog.getByTestId('comment-entry')).toHaveCount(1);
-      await input.pressSequentially('A reply to the original comment.');
+      await expect(dialog).toHaveCount(0);
+      const discussion = discussionThread(page);
+      await expect(discussion.getByTestId('comment-entry')).toHaveCount(1);
+      const replyInput = discussion.getByRole('combobox', { name: 'Message', exact: true });
+      await replyInput.pressSequentially('A reply to the original comment.');
       await capture('reply-comment');
-      await input.press('End');
-      await input.pressSequentially(' @');
+      await replyInput.press('End');
+      await replyInput.pressSequentially(' @');
       await page.getByRole('option').filter({ hasText: '@Agent 1 ·' }).click();
       await capture('reply-agent');
       await run('pausePrepare');
-      await dialog
+      await discussion
         .getByRole('button', { name: /^(?:Send(?: · to .+)?|Comment)$/, exact: true })
         .click();
       // The pending reply shows as the sent message; the composer is cleared and stays editable.
       await expect(
-        dialog.locator('[data-testid="comment-echo"], [data-testid="comment-entry"]').last(),
+        discussion.locator('[data-testid="comment-echo"], [data-testid="comment-entry"]').last(),
       ).toContainText('A reply to the original comment.');
-      await expect(input).toHaveText('', { useInnerText: true });
-      await expect(input).toHaveAttribute('contenteditable', 'true');
+      await expect(replyInput).toHaveText('', { useInnerText: true });
+      await expect(replyInput).toHaveAttribute('contenteditable', 'true');
       await capture('reply-busy');
       await run('resumePrepare');
-      await expect(input).toHaveAttribute('contenteditable', 'true');
-      await dialog.getByRole('button', { name: 'Close thread', exact: true }).click();
+      await expect(replyInput).toHaveAttribute('contenteditable', 'true');
+      await page.getByRole('button', { name: 'Close (Esc)', exact: true }).click();
       const toggle = await pageAction(page.locator('#ask-page-fixture'), 'Chat');
       await toggle.click();
       const chat = page.getByTestId('chat-panel');

@@ -1277,8 +1277,7 @@ body:has(.needs-you-header-menu):not(:has(.tmt-ui-shell)) {
 
 /* Chat, existing threads and the first annotation share one presentation shell. */
 .conversation-window,
-.conversation-turn,
-.resolved-summary {
+.conversation-turn {
   --conversation-gap: var(--tmt-ui-command-gap);
   --conversation-inset: 16px;
 }
@@ -1646,9 +1645,6 @@ body:has(.needs-you-header-menu):not(:has(.tmt-ui-shell)) {
 .annotation-new[hidden] {
   display: none;
 }
-.annotation-reply-label {
-  display: none;
-}
 .comment-thread {
   background: var(--tmt-ui-surface-annotation-panel);
   border: 0;
@@ -1678,13 +1674,6 @@ body:has(.needs-you-header-menu):not(:has(.tmt-ui-shell)) {
 }
 .comment-thread .conversation-body {
   margin-top: calc(var(--conversation-gap) / 2);
-}
-.resolved-summary {
-  padding: 0 var(--conversation-inset) var(--conversation-inset);
-  color: var(--tmt-ui-color-secondary);
-}
-.resolved-summary p {
-  margin: 8px 0;
 }
 /* A state is a mark plus a word; the mark takes the state's role color, the word stays muted text. */
 .ask-state {

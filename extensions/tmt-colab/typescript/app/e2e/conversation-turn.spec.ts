@@ -3,7 +3,7 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { captureDirectory, capturePath } from './captures.js';
 import { text } from '../src/strings.js';
-import { commentsRegion } from '../test/comments-region.js';
+import { commentsRegion, discussionThread } from '../test/comments-region.js';
 const fixture = '/test/ask-page-browser.tsx';
 const captureDir = process.env.COLAB_TURN_CAPTURE_DIR ?? captureDirectory();
 const request = 'Explain <img src=x onerror=alert(1)> in this selection.\nKeep the exact text.';
@@ -799,13 +799,12 @@ test('status copy preserves every ledger outcome and explicit trusted tracking a
   expect((await run(page, 'proof')).sends).toEqual([]);
 });
 
-test('editable mention chips send only their original text; annotation keeps its composer instance', async ({
+test('editable mention chips keep their original text in the confirmed discussion', async ({
   page,
 }) => {
   await annotate(page);
   const window = page.getByRole('dialog', { name: 'Annotate selection' });
   const input = window.getByRole('combobox', { name: 'Message', exact: true });
-  const id = await input.getAttribute('id');
   await input.fill('@');
   await page.getByRole('option').first().click();
   await input.press('End');
@@ -818,10 +817,9 @@ test('editable mention chips send only their original text; annotation keeps its
   await input.press('Enter');
   // The double publishes the admitted Ask attribution separately, like the signed own stream.
   await run(page, 'windowReply');
-  // The selection's window stays at the top of Comments as its thread (#7026, m3).
-  const thread = window.getByTestId('comment-thread');
-  await expect(thread).toHaveAttribute('data-layout', 'panel');
-  await expect(input).toHaveAttribute('id', id!);
+  const thread = discussionThread(page);
+  await expect(thread).toHaveAttribute('data-layout', 'discussion');
+  await expect(window).toHaveCount(0);
   await expect(thread.locator('.comment-body')).toHaveText('Agent 1 Explain this. someone');
   const sent = thread.locator('.comment-body .agent-chip');
   await expect(sent).toHaveCount(2);
@@ -961,15 +959,11 @@ for (const width of [1440, 390])
       const input = page
         .getByRole('dialog', { name: 'Annotate selection' })
         .getByRole('combobox', { name: 'Message', exact: true });
-      const inputId = await input.getAttribute('id');
       await input.fill('A plain first turn.');
       await input.press('Enter');
-      // The selection's window turns into its thread in place, at the top of Comments (#7026).
-      const continued = page
-        .getByRole('dialog', { name: 'Annotate selection' })
-        .getByTestId('comment-thread');
+      const continued = discussionThread(page);
       await expect(continued.getByTestId('comment-entry')).toHaveCount(1);
-      await expect(input).toHaveAttribute('id', inputId!);
+      await expect(annotation).toHaveCount(0);
       const firstSend = await windowGeometry(continued);
       const region = await regionBox(page);
       const continuedStyles = await windowStyles(continued);
@@ -982,7 +976,6 @@ for (const width of [1440, 390])
         const style = getComputedStyle(node);
         return parseFloat(style.marginTop) + parseFloat(style.marginBottom);
       });
-      await expect(continued.locator('.annotation-reply-label')).toBeHidden();
 
       await annotate(page);
       const longQuote = 'This selected passage must scroll inside the annotation window. '
@@ -1065,7 +1058,7 @@ for (const width of [1440, 390])
 
 for (const width of [1440, 390])
   for (const theme of ['light', 'dark'] as const)
-    test(`a new thread keeps its place and editor in Comments on first Send at ${width} ${theme}`, async ({
+    test(`a new thread opens its canonical discussion on first Send at ${width} ${theme}`, async ({
       page,
     }) => {
       await page.setViewportSize({ width, height: 900 });
@@ -1107,8 +1100,10 @@ for (const width of [1440, 390])
       const input = dialog.getByRole('combobox', { name: 'Message', exact: true });
       await input.fill('First turn above the selection.');
       await input.press('Enter');
-      await expect(window.getByTestId('comment-entry')).toHaveCount(1);
-      const after = await windowGeometry(window);
+      const thread = discussionThread(page);
+      await expect(thread.getByTestId('comment-entry')).toHaveCount(1);
+      await expect(dialog).toHaveCount(0);
+      const after = await windowGeometry(thread);
       const region = await regionBox(page);
       const directory = process.env.COLAB_2134_CAPTURE_DIR;
       if (directory) {

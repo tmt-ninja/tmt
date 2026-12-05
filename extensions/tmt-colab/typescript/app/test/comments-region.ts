@@ -12,6 +12,17 @@ export function commentsRegion(page: Page): Locator {
   return page.locator(commentsSelector);
 }
 
+/** The canonical saved-thread view within the visible Comments tab. */
+export function discussionThread(page: Page): Locator {
+  return commentsRegion(page)
+    .locator('[data-testid="comments-panel"][data-view="discussion"]:not([hidden])')
+    .getByTestId('comment-thread');
+}
+
+export function backToComments(page: Page): Locator {
+  return commentsRegion(page).getByRole('button', { name: 'Back to comments', exact: true });
+}
+
 /** The Chat tab of the side panel while it shows. */
 export function chatRegion(page: Page): Locator {
   return page.locator(tab('chat'));

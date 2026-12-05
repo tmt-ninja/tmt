@@ -2,7 +2,13 @@ import { expect, test, type Page } from '@playwright/test';
 import { pairBrowser, startDoor } from './harness/browser.js';
 import { createPage, freePort, openPage, run, selectInRenderer } from './harness/ask.js';
 import { disposeActiveWorlds, withWorld } from './harness/with-world.js';
-import { chatRegion, commentsClose, commentsRegion } from '../test/comments-region.js';
+import {
+  backToComments,
+  discussionThread,
+  chatRegion,
+  commentsClose,
+  commentsRegion,
+} from '../test/comments-region.js';
 
 async function tap(page: Page, target: ReturnType<Page['locator']>) {
   // Wait for the control to stop moving: its position follows the selection asynchronously.
@@ -133,7 +139,7 @@ test('the annotation window closes by its × , Escape anywhere in it, an outside
     await page.getByTestId('selection-ask').click();
     await expect(popover).toBeVisible();
     await expect(input).toHaveText(`@${agent.name} Keep this draft.`, { useInnerText: true });
-    await expect(popover.getByText('Draft kept', { exact: true })).toBeVisible();
+    await expect(popover.getByText('Draft kept', { exact: true })).toHaveCount(0);
     await page.screenshot({ path: '/tmp/1713-native-1440-light-draft-kept.png' });
     await pressOutside(false);
     await expect(popover).toHaveCount(0);
@@ -150,7 +156,7 @@ test('the annotation window closes by its × , Escape anywhere in it, an outside
     // quote shows that window again, still sending and still fencing a second send.
     await selectInRenderer(page, '#quote');
     await page.getByTestId('selection-ask').click();
-    await expect(popover.getByText('Draft kept', { exact: true })).toBeVisible();
+    await expect(popover.getByText('Draft kept', { exact: true })).toHaveCount(0);
     // Agents are loaded once the list offers them; only then hold the send.
     await input.fill('@');
     await page
@@ -196,36 +202,38 @@ test('the annotation window closes by its × , Escape anywhere in it, an outside
     expect(agent.received()).toHaveLength(0);
     release();
     await expect.poll(() => agent.received().length).toBe(1);
-    await expect(popover).toBeVisible();
+    await expect(popover).toHaveCount(0);
+    const discussion = discussionThread(page);
+    const replyInput = discussion.getByRole('combobox', { name: 'Message', exact: true });
     await expect.poll(() => agent.rows().find((row) => row.event === 'replied')?.body).toBeTruthy();
     const reply = agent.rows().find((row) => row.event === 'replied')!.body as string;
-    await expect(popover.getByTestId('ask-reply')).toHaveText(reply);
-    // The thread stays the Comments tab's window; Chat stays closed.
+    await expect(discussion.getByTestId('ask-reply')).toHaveText(reply);
+    // The thread is in the canonical Comments discussion; Chat stays closed.
     await expect(
       commentsRegion(page).getByRole('dialog', { name: 'Annotate selection' }),
-    ).toHaveCount(1);
+    ).toHaveCount(0);
     await expect(chatRegion(page)).toHaveCount(0);
     // Sending clears the old body; the next fresh message is seeded with the same recipient.
-    await expect(input).toHaveText(`@${agent.name} `, { useInnerText: true });
-    await expect(input.locator('.agent-chip[data-variant="chip"]')).toHaveCount(1);
-    await expect(input.locator('.agent-chip-name')).toHaveText(`@${agent.name}`);
+    await expect(replyInput).toHaveText(`@${agent.name} `, { useInnerText: true });
+    await expect(replyInput.locator('.agent-chip[data-variant="chip"]')).toHaveCount(1);
+    await expect(replyInput.locator('.agent-chip-name')).toHaveText(`@${agent.name}`);
     // The recipient line's control names who is asked (m11, #7089).
-    await expect(popover.getByRole('button', { name: /^Who is asked/ })).toHaveText(agent.name);
-    await expect(input).not.toContainText('Hold this send.');
+    await expect(discussion.getByRole('button', { name: /^Who is asked/ })).toHaveText(agent.name);
+    await expect(replyInput).not.toContainText('Hold this send.');
     expect(agent.received()).toHaveLength(1);
     expect(world.coreCalls().filter((call) => call.operation === 'dispatch.create')).toHaveLength(
       1,
     );
-    await input.fill(`@${agent.name} Continue this annotation.`);
+    await replyInput.fill(`@${agent.name} Continue this annotation.`);
     expect(agent.received()).toHaveLength(1);
-    await input.press('Enter');
+    await replyInput.press('Enter');
     await expect.poll(() => agent.received().length).toBe(2);
-    await expect(popover.getByTestId('ask-reply')).toHaveCount(2);
+    await expect(discussion.getByTestId('ask-reply')).toHaveCount(2);
     expect(world.coreCalls().filter((call) => call.operation === 'dispatch.create')).toHaveLength(
       2,
     );
-    await popover.getByRole('button', { name: 'Close thread', exact: true }).click();
-    await expect(popover).toHaveCount(0);
+    await backToComments(page).click();
+    await expect(discussion).toHaveCount(0);
   });
 });
 

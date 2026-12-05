@@ -1,4 +1,10 @@
-import { commentsClose, commentsRegion, openCard } from '../test/comments-region.js';
+import {
+  backToComments,
+  discussionThread,
+  commentsClose,
+  commentsRegion,
+  openCard,
+} from '../test/comments-region.js';
 import { pageAction, commentsAction } from '../test/page-actions.js';
 import { expect, test, type Page } from '@playwright/test';
 import { execFileSync } from 'node:child_process';
@@ -30,10 +36,10 @@ async function annotate(page: Page, body: string, selector = '#quote') {
   await compose
     .getByRole('button', { name: /^(?:Send(?: · to .+)?|Comment)$/, exact: true })
     .click();
-  const window = compose.getByTestId('comment-thread');
+  const window = discussionThread(page);
   await expect(window).toBeVisible();
   const id = (await window.getAttribute('data-thread-id'))!;
-  await window.getByRole('button', { name: text.threadClose, exact: true }).click();
+  await backToComments(page).click();
   // The window goes and Comments stays open on its list (#7026); close it to return to the page.
   await expect(window).toBeHidden();
   await expect(commentsRegion(page)).toBeVisible();
@@ -320,7 +326,7 @@ test('a held annotation closes; a second one opens, keeps its text and sends, an
     // held dispatch keeps the core busy, so the agent directory cannot be read: it is a comment.
     await write('#quote2', 'Second comment, typed while the first is held.');
     await send();
-    await expect(compose.getByTestId('comment-thread')).toBeVisible();
+    await expect(discussionThread(page)).toBeVisible();
     await expect.poll(() => alpha.received().length).toBe(1);
     expect(beta.received()).toHaveLength(0);
     await page.keyboard.press('Escape');

@@ -470,7 +470,6 @@ export const text = {
   annotationTitle: 'Annotate',
   annotateSelection: 'Annotate the selection',
   annotateBlock: 'Annotate the block',
-  threadHeading: 'Thread',
   annotationClose: 'Close annotation',
   /** A new thread window's send (m3, #7089). */
   annotationComment: 'Comment',
@@ -664,7 +663,6 @@ export const text = {
   commentCancel: 'Cancel',
   commentFailed:
     'Could not save this change. Your draft is kept. Reconnect and review the latest discussion.',
-  commentAnchored: 'Attached',
   commentDetached: 'Detached',
   commentQuoteChanged: 'This text changed on the page; your note keeps the original quote.',
   commentBlockDeleted:
@@ -672,9 +670,7 @@ export const text = {
   commentReattach: 'Reattach to selection',
   commentReattachHint: 'Select text on the page to reattach this note.',
   commentConfirmReattach: 'Confirm reattach',
-  threadOpen: 'Open',
   threadResolved: 'Resolved',
-  threadDeleted: 'Deleted thread',
   threadResolve: 'Resolve',
   threadResolveAll: (count: number) => `Resolve all open (${count})`,
   threadResolveAllConfirm: (count: number) => `Resolve ${count} open comments?`,
@@ -685,10 +681,8 @@ export const text = {
   threadResolving: 'Resolving…',
   threadReopening: 'Reopening…',
   threadResolvedBy: (name: string) => `Resolved by ${name}`,
-  threadMessageCount: (count: number) => `${count} ${count === 1 ? 'message' : 'messages'}`,
   threadUnseen: 'New',
   threadNotNotified: 'Not notified:',
-  threadClose: 'Close thread',
   allComments: 'All comments',
   discussionReply: 'Reply',
   discussionPrevious: 'Previous',

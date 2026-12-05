@@ -80,10 +80,53 @@ for (const width of [1440, 390]) {
     await commentsClose(page, 'empty').click();
 
     await select(page);
-    await expect(composer.getByText('Draft kept', { exact: true })).toBeVisible();
+    await expect(composer.getByText('Draft kept', { exact: true })).toHaveCount(0);
     await expect(input).toHaveText(draft, { useInnerText: true });
     // Restoring neither prepares nor sends.
     expect((await call(page, 'proof')).sends).toEqual([]);
+  });
+}
+
+for (const colorScheme of ['light', 'dark'] as const) {
+  test(`a sent annotation opens the same Comments discussion at once in ${colorScheme}`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.emulateMedia({ colorScheme });
+    await page.goto('/');
+    await mount(page, 'session');
+    await select(page);
+    const annotation = page.getByRole('dialog', { name: 'Annotate selection' });
+    const input = await annotationInput(annotation, 'Agent 1');
+    const draft = 'A note that belongs in Discussion.';
+    await input.fill(draft);
+    await expect(annotation.getByText('Draft kept', { exact: true })).toHaveCount(0);
+    await expect(commentsRegion(page).getByTestId('saved-draft')).toHaveCount(0);
+    await input.press('Enter');
+    const region = commentsRegion(page);
+    const discussion = region.locator('[data-testid="comments-panel"][data-view="discussion"]');
+    const thread = discussion.getByTestId('comment-thread');
+    await expect(annotation).toHaveCount(0);
+    await expect(discussion).toBeVisible();
+    await expect(thread).toHaveAttribute('data-layout', 'discussion');
+    await expect(thread.getByTestId('comment-entry')).toHaveCount(1);
+    await expect(thread.getByTestId('comment-entry').locator('.comment-body')).toHaveText(draft);
+    const id = await thread.getAttribute('data-thread-id');
+    expect(id).toBeTruthy();
+    const reply = thread.getByRole('combobox', { name: 'Message' });
+    await reply.fill('A reply kept silently.');
+    await expect(region.getByTestId('saved-draft')).toHaveCount(0);
+    await expect(region.getByText('Draft kept', { exact: true })).toHaveCount(0);
+    await region.getByRole('button', { name: text.discussionBack, exact: true }).click();
+    await region.getByTestId('comments-list').locator('.tmt-thread-card').click();
+    await expect(thread).toHaveAttribute('data-thread-id', id!);
+    await expect(reply).toHaveText('A reply kept silently.', { useInnerText: true });
+    await commentsClose(page, 'discussion').click();
+    await panel(page, 'chat');
+    const chat = page.getByTestId('chat-panel');
+    await chat.getByRole('combobox', { name: 'Message' }).fill('A Chat draft kept silently.');
+    await expect(chat.getByText('Draft kept', { exact: true })).toHaveCount(0);
+    await expect(chat.getByTestId('saved-draft')).toHaveCount(0);
   });
 }
 
@@ -104,8 +147,8 @@ test('a press in the page content closes a saved annotation and keeps its draft;
   const frame = page.frameLocator('#ask-page-fixture iframe');
   await expect(frame.locator('#other')).toBeVisible();
   const window = page.getByRole('dialog', { name: 'Annotate selection' });
-  const close = window.getByRole('button', { name: 'Close thread', exact: true });
-  // A saved annotation: a selection's window whose first message is sent is its thread's window.
+  const discussion = commentsRegion(page).locator('[data-view="discussion"]');
+  // A successful first message hands off to the selected discussion.
   const saved = async (passage: string, message: string) => {
     await frame.locator(passage).evaluate((node) => {
       const range = node.ownerDocument.createRange();
@@ -118,8 +161,9 @@ test('a press in the page content closes a saved annotation and keeps its draft;
     const input = await annotationInput(window, 'Agent 1');
     await input.fill(`@Agent 1 ${message}`);
     await input.press('Enter');
-    await expect(close).toBeVisible();
-    return input;
+    await expect(window).toHaveCount(0);
+    await expect(discussion).toBeVisible();
+    return discussion.getByRole('combobox', { name: 'Message' });
   };
   // The passage nobody annotated, where the page shows it.
   const other = async () => {
@@ -136,7 +180,7 @@ test('a press in the page content closes a saved annotation and keeps its draft;
   await input.fill(draft);
   const point = await other();
   await page.mouse.click(point.x, point.y);
-  await expect(window).toHaveCount(0);
+  await expect(discussion).toBeHidden();
   // Its thread opens with the draft, and nothing was sent.
   const panel = commentsRegion(page);
   await panel.getByTestId('comments-list').locator('.tmt-thread-card').first().click();
@@ -161,8 +205,7 @@ test('a press in the page content closes a saved annotation and keeps its draft;
   await page.evaluate(
     () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
   );
-  await expect(window).toBeVisible();
-  await expect(close).toBeVisible();
+  await expect(discussion).toBeVisible();
   await expect(second).toHaveText(draft, { useInnerText: true });
   expect((await call(page, 'proof')).sends).toHaveLength(2);
 });
@@ -189,9 +232,12 @@ test('a content-click from another frame, with an extra key or an old render clo
   const input = await annotationInput(window, 'Agent 1');
   await input.fill('@Agent 1 First note');
   await input.press('Enter');
-  await expect(window.getByRole('button', { name: 'Close thread', exact: true })).toBeVisible();
+  const discussion = commentsRegion(page).locator('[data-view="discussion"]');
+  await expect(window).toHaveCount(0);
+  await expect(discussion).toBeVisible();
+  const reply = discussion.getByRole('combobox', { name: 'Message' });
   const draft = '@Agent 1 Kept through forged presses.';
-  await input.fill(draft);
+  await reply.fill(draft);
   const renderId = await page.evaluate(() =>
     (window as unknown as { renderIds: string[] }).renderIds.at(-1)!,
   );
@@ -222,11 +268,11 @@ test('a content-click from another frame, with an extra key or an old render clo
   await page.evaluate(
     () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
   );
-  await expect(window).toBeVisible();
-  await expect(input).toHaveText(draft, { useInnerText: true });
+  await expect(discussion).toBeVisible();
+  await expect(reply).toHaveText(draft, { useInnerText: true });
   // The exact message from the bound frame closes it.
   await post({ type: 'colab.render.content-click', renderId });
-  await expect(window).toHaveCount(0);
+  await expect(discussion).toBeHidden();
   expect((await call(page, 'proof')).sends).toHaveLength(1);
 });
 

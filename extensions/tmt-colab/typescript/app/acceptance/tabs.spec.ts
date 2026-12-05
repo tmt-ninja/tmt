@@ -1,4 +1,4 @@
-import { commentsRegion, openCard } from '../test/comments-region.js';
+import { backToComments, commentsRegion, openCard } from '../test/comments-region.js';
 import { pageAction, commentsAction } from '../test/page-actions.js';
 import { text } from '../src/strings.js';
 import { expect, test, type Page } from '@playwright/test';
@@ -158,9 +158,7 @@ test('three tabs on two pages sync edits and annotations, then all lose a revoke
     await expect(a.getByTestId('comment-thread')).toHaveCount(1);
     // C's own thread window may still be open from its send; closing it leaves Comments on the
     // cards (#7089), and the card opens the thread.
-    const anchored = c.getByRole('dialog', { name: 'Annotate selection' });
-    if (await anchored.isVisible())
-      await anchored.getByRole('button', { name: 'Close thread', exact: true }).click();
+    if (await backToComments(c).isVisible()) await backToComments(c).click();
     if (!(await commentsRegion(c).isVisible())) await (await pageAction(c, 'Comments')).click();
     await openCard(c);
     await expect(c.getByTestId('comment-thread')).toHaveCount(1);

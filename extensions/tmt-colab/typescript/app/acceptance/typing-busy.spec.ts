@@ -3,10 +3,9 @@
 // page and a 512 KiB page. Asserted: Chat handles every key (#6266), one React commit per key at
 // the median, and at most two long tasks. The per-key latency is recorded, not asserted. The
 // composer's final text must also match exactly, including while background work settles (#6267).
-import { commentsRegion } from '../test/comments-region.js';
+import { backToComments, discussionThread, commentsRegion } from '../test/comments-region.js';
 import { pageAction, commentsAction } from '../test/page-actions.js';
 import { expect, test, type Page } from '@playwright/test';
-import { text } from '../src/strings.js';
 import { pairBrowser, startDoor } from './harness/browser.js';
 import { createPage, freePort, openChat, openPage, selectInRenderer } from './harness/ask.js';
 import { disposeActiveWorlds, withWorld } from './harness/with-world.js';
@@ -67,9 +66,9 @@ async function annotate(page: Page, body: string, selector: string, held = false
     .getByRole('button', { name: /^(?:Send(?: · to .+)?|Comment)$/, exact: true })
     .click();
   if (held) return;
-  const window = compose.getByTestId('comment-thread');
+  const window = discussionThread(page);
   await expect(window).toBeVisible();
-  await window.getByRole('button', { name: text.threadClose, exact: true }).click();
+  await backToComments(page).click();
 }
 
 const quantile = (values: number[], q: number) =>

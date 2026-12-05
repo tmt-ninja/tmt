@@ -38,8 +38,6 @@ function scrollerOf(history: HTMLElement): HTMLElement {
 /** Owns history scrolling; callers retain placement, draft and action lifetimes. */
 export function ConversationWindow({
   title,
-  collapsed = false,
-  summary,
   hideHeader = false,
   historyLabel,
   caption,
@@ -58,8 +56,6 @@ export function ConversationWindow({
   ...attributes
 }: Omit<ComponentPropsWithoutRef<'section'>, 'title'> & {
   title: ReactNode;
-  collapsed?: boolean;
-  summary?: ReactNode;
   hideHeader?: boolean;
   historyLabel?: string;
   caption?: string;
@@ -69,7 +65,7 @@ export function ConversationWindow({
   historyClassName?: string;
   notice?: ReactNode;
   composer?: ReactNode;
-  /** After the composer, and shown while the history is collapsed. */
+  /** After the composer. */
   footer?: ReactNode;
   overlay?: ReactNode;
   notificationDestination?: string;
@@ -269,8 +265,7 @@ export function ConversationWindow({
           </header>
         )}
         {notice}
-        {collapsed && summary}
-        <div className="conversation-history" hidden={collapsed || !historyReady}>
+        <div className="conversation-history" hidden={!historyReady}>
           <div
             className={`conversation-messages ${historyClassName}`}
             ref={history}
@@ -303,11 +298,7 @@ export function ConversationWindow({
             )}
           </div>
         </div>
-        {composer && (
-          <div className="conversation-composer" hidden={collapsed}>
-            {composer}
-          </div>
-        )}
+        {composer && <div className="conversation-composer">{composer}</div>}
         {footer}
         {overlay}
       </section>

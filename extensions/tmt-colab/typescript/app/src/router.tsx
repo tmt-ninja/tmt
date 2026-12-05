@@ -168,16 +168,10 @@ import { ReplyNotificationObserver } from './reply-notifications.js';
 import { ReplyNotificationContext } from './reply-notification-context.js';
 import { AnchorGoneContext, ThreadPanel, ThreadWindow } from './thread-panel.js';
 import { ResolveAllThreads } from './resolve-all-threads.js';
-import { presentationOf } from './thread-status-presentation.js';
 import { isOpenThread, isStatusThread, openThreadCount } from './thread-status-view.js';
 import { cardOrder, listedThreads, threadKey, type ThreadFilter } from './comments-listing.js';
 import { useThreadFilter } from './use-thread-filter.js';
-import {
-  anchorQuote,
-  type DiscussionRef,
-  type QuoteSelector,
-  type ThreadAnchor,
-} from './thread-records.js';
+import { anchorQuote, type QuoteSelector, type ThreadAnchor } from './thread-records.js';
 import { Home, validateHomeSearch } from './home.js';
 import { WorkHome } from './work-home.js';
 import { validateWorkSearch } from './work-home-model.js';
@@ -2038,6 +2032,9 @@ function OpenPage({
     panels: {
       showNewThread,
       showThread,
+      showList,
+      commentsOpen: panel === 'comments',
+      activeDiscussion: panel === 'comments' && !listing ? (activeThread ?? undefined) : undefined,
     },
   });
   useEffect(() => {
@@ -2045,14 +2042,6 @@ function OpenPage({
     setSelectionMode(false);
     closeIf('agents', 'export');
   }, [archived, closeIf, setSelectionMode]);
-  const threadOf = (value: { thread?: DiscussionRef } | undefined) =>
-    value?.thread
-      ? view.threads?.find(
-          (thread) =>
-            thread.ref.writer === value.thread!.writer && thread.ref.id === value.thread!.id,
-        )
-      : undefined;
-  const annotationThread = threadOf(annotation);
   const numbers = useMemo(() => threadNumbers(view.threads ?? []), [view.threads]);
   // The Comments drawer shows one thread's Discussion view while a thread of this page is selected
   // and no selection's window leads it.
@@ -2435,7 +2424,7 @@ function OpenPage({
   }, [blockPage, annotating]);
   // The composer takes focus from the editor, which drops the selection; a decoration keeps the
   // quoted text marked while its window is open, as an HTML page's frame keeps its selection.
-  const quoting = !!annotation && !annotation.thread && blockPage;
+  const quoting = !!annotation && blockPage;
   useEffect(() => {
     const range = blockQuote.current;
     if (!quoting || !range || range.collapsed || typeof Highlight === 'undefined') return;
@@ -3111,14 +3100,8 @@ function OpenPage({
     quietThread,
     unsentHighlights,
   ]);
-  // The passage of the thread whose window or Discussion view is open takes the page's selected look; a window for a new
-  // quote or none leaves every passage at rest. The anchors are a dependency so that a thread opened
-  // as it is created is selected once the frame holds its passage.
-  const openThreadId = annotation?.thread
-    ? `${annotation.thread.writer}:${annotation.thread.id}`
-    : discussedThread
-      ? activeThread
-      : null;
+  // The selected Discussion marks its passage as soon as the renderer has the anchor.
+  const openThreadId = discussedThread ? activeThread : null;
   useEffect(() => {
     if (state !== 'ready') return;
     renderer.current?.select(openThreadId);
@@ -3169,7 +3152,7 @@ function OpenPage({
         ])
       : undefined,
     activate: (event) => {
-      if (panel || annotationRef.current?.thread || statusBusy.current) return false;
+      if (panel || statusBusy.current) return false;
       if (event.destination === 'Chat') {
         if (annotationRef.current) closeRef.current(false);
         openChat();
@@ -3390,7 +3373,6 @@ function OpenPage({
         suspended={
           notifications.activating ||
           panel !== null ||
-          !!annotation?.thread ||
           notifications.modalCount > 0 ||
           recoveryRequired ||
           quickSwitcher?.open === true
@@ -4310,7 +4292,6 @@ function OpenPage({
         annotationSlot &&
         annotations.map((item) => {
           const shown = item.key === annotation?.key;
-          const itemThread = shown ? annotationThread : threadOf(item);
           const annotationWindow = (
             <section
               key={item.key}
@@ -4340,23 +4321,14 @@ function OpenPage({
               <ThreadWindow
                 connectionPresentation={connectionPresentation}
                 archived={archived}
-                thread={itemThread}
-                number={
-                  itemThread
-                    ? numbers.get(`${itemThread.ref.writer}:${itemThread.threadId}`)
-                    : undefined
-                }
                 anchor={item.selector ?? undefined}
                 wholeBlock={
                   !!item.selector && wholeBlocks.current.has(JSON.stringify(item.selector))
                 }
-                layout="panel"
                 attached={
-                  view.pageType === 'blocks' && !item.thread
-                    ? !!item.selector && !!locateBlockAnchor(item.selector)
-                    : resolved.includes(
-                        item.thread ? `${item.thread.writer}:${item.thread.id}` : '',
-                      )
+                  view.pageType === 'blocks' &&
+                  !!item.selector &&
+                  !!locateBlockAnchor(item.selector)
                 }
                 anchorsChecked={anchorsChecked}
                 selection={anchorQuote(selector) ?? null}
@@ -4369,38 +4341,20 @@ function OpenPage({
                 }}
                 blocked={discussionBlocked}
                 observationUnavailable={view.askUnavailable}
-                status={
-                  itemThread
-                    ? presentationOf(view.threadPresentations, itemThread.ref)?.status
-                    : undefined
-                }
-                onStatusChange={
-                  itemThread && statusCoordinator
-                    ? (resolved) => statusCoordinator.change(itemThread, resolved)
-                    : undefined
-                }
-                onBusy={(busy) => {
-                  if (annotationRef.current?.key !== item.key) return;
-                  statusBusy.current = busy;
-                  setChangingStatus(busy);
-                }}
                 composer={
                   <>
-                    {item.restored !== undefined && <p className="annotation-hint">Draft kept</p>}
                     {draftsUnsaved && <p className="annotation-hint">{text.draftsNotSaved}</p>}
-                    {itemThread && <p className="annotation-reply-label">Reply</p>}
                     <AnnotationInput
                       connectionPresentation={connectionPresentation}
                       archived={archived}
                       creationRecipient={item.diagramReport ? diagramCreator : tidyCreator}
                       binding={pageBinding.ask}
                       discussion={pageBinding.discussion}
-                      anchor={itemThread ? itemThread.anchor : item.selector}
-                      thread={itemThread}
+                      anchor={item.selector}
                       asks={view.asks ?? []}
                       title={view.title || snapshot.title}
-                      blocked={discussionBlocked || changingStatus || !!itemThread?.deleted}
-                      recoveryRequired={recoveryRequired && !changingStatus && !itemThread?.deleted}
+                      blocked={discussionBlocked || changingStatus}
+                      recoveryRequired={recoveryRequired && !changingStatus}
                       initialEdit={item.restored}
                       diagramReport={item.diagramReport}
                       activation={
@@ -4416,7 +4370,7 @@ function OpenPage({
                       onBusy={(busy) => annotationSending(item.key, busy)}
                       onRecorded={() => annotationRecorded(item.key)}
                       cancel={() => closeAnnotation(true)}
-                      card={!itemThread}
+                      card
                       committed={(ref, nextDraft) => continueAnnotation(item.key, ref, nextDraft)}
                     />
                   </>
@@ -4713,7 +4667,13 @@ function OpenPage({
                           discussionPending
                             ? []
                             : [
-                                ...savedDrafts(drafts.current, view.threads),
+                                ...savedDrafts(
+                                  drafts.current,
+                                  view.threads,
+                                  annotation
+                                    ? annotationKey(annotation)
+                                    : (activeThread ?? undefined),
+                                ),
                                 ...unconfirmedDrafts(drafts.current, 'comment'),
                               ]
                         }
@@ -4852,10 +4812,7 @@ function OpenPage({
           ...notifications.context,
           headerBottom: () => toolbar.current?.getBoundingClientRect().bottom ?? 0,
           blockSurface:
-            notifications.modalCount ||
-            annotation?.thread ||
-            recoveryRequired ||
-            quickSwitcher?.open
+            notifications.modalCount || recoveryRequired || quickSwitcher?.open
               ? 'covered'
               : panel === 'comments'
                 ? 'comments'
