@@ -1220,6 +1220,9 @@ test('a served question group records three answers and asks each recipient once
     ]);
     for (const thread of before) expect(thread.comments).toHaveLength(1);
     await expect(group.getByTestId('ask-reply')).toHaveCount(2);
+    // A zero count below only means something once Q3's focused card exists (#6881). A failure
+    // here says focus or the card left Q3; one at the shared-ask line says its Ask record did.
+    await expect(current()).toHaveCount(1);
     await expect(current().getByTestId('ask-reply')).toHaveCount(0);
     // Admitted Ask projection does not promise recipient ordering. Pin both identities
     // and the shared count without treating their arrival order as a UI contract.
