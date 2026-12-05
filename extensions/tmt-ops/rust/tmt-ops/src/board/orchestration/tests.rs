@@ -629,6 +629,25 @@ fn the_behaviour_card_draws_a_selected_rule_and_esc_returns_to_the_agent() {
     }
 }
 
+/// Esc hands the card back only from the Rules page: with a rule still selected, Esc in the
+/// expanded matrix collapses it and keeps the matrix focused (#7253).
+#[test]
+fn esc_in_the_expanded_matrix_collapses_it_while_a_rule_stays_selected() {
+    use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+    let mut app = captures::case("orchestration-plans", crate::look::Look::default());
+    assert!(app.orchestration.selected_plan().is_some());
+    app.orchestration.section = super::Section::Matrix;
+    app.orchestration.matrix.expanded = true;
+    // The plan selection survives leaving the deck.
+    app.orchestration.deck = super::DeckPage::Rules;
+    app.key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+    assert!(
+        !app.orchestration.matrix.expanded,
+        "Esc collapses the matrix"
+    );
+    assert_eq!(app.orchestration.focus(), super::Section::Matrix);
+}
+
 /// A list row's selection: the first and second rows that start with these names differ.
 #[test]
 fn activity_keeps_selected_rules_visible_with_their_scopes_and_schedules() {

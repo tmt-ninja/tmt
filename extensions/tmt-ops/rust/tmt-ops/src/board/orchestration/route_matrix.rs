@@ -921,6 +921,7 @@ impl App {
         // Esc on a selected rule hands the behaviour card back to the selected agent (#7253).
         if key.code == KeyCode::Esc
             && key.modifiers == KeyModifiers::NONE
+            && self.orchestration.focus() == Section::Deck
             && self.orchestration.on_page(super::DeckPage::Rules)
             && self.orchestration.selected_plan().is_some()
         {
