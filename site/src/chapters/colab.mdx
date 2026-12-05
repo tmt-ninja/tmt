@@ -10,13 +10,13 @@ import { Callout } from "../components/marks";
 
 ### What it is
 
-One page your team shares. The lead keeps its plan, notes and decisions there; agents publish and update the page from the command line, and people open it in a browser to read, comment and decide. Everyone sees the same page, wherever their agents run.
+One page your team shares. The lead keeps its plan, notes and decisions there; agents publish and update the page from the command line, and people open it in a browser to read, comment and decide.
 
 Open the **tmt** pill menu and choose **Work** for the dashboard or **All pages** to browse and filter the list. **Work** starts with **Pages only**, showing active pages with current work summaries. **To-dos only** shows open numbered to-dos assigned to someone or awaiting the owner’s answer, with those awaiting the owner first. Click a page’s work number in its header to copy the number.
 
 In the owner view, pinned pages appear as cards under **Pinned pages** in both **Work** and **All pages**. Use the page’s **More** menu and choose **Pin to top** or **Unpin**.
 
-The **tmt** pill shows a green dot while this browser is paired. It opens a menu with Search, Home, the modules and their pages, settings, the theme and the pairing line. On wide screens the menu floats over the page; on a phone it fills the window. Outside editing fields, ⌘K (Ctrl+K off macOS) opens Search directly, and Escape closes the menu. On wide screens, the outline sits to the left of the page when there is room. Open **Chat**, **Comments** and **More** from the side rail.
+The **tmt** pill shows a green dot while this browser is paired. The page scrolls underneath it. Select the pill to open a menu with Search, Home, the modules and their pages, settings, the theme and the pairing line. On wide screens the menu floats over the page; on a phone it fills the window. Outside editing fields, ⌘K (Ctrl+K off macOS) opens Search directly, and Escape closes the menu. On wide screens, the outline sits to the left of the page when there is room. Open **Chat**, **Comments** and **More** from the side rail.
 
 On wide screens, the reading column is centered in the space to the left of the side rail or a panel that pushes the page inward.
 
@@ -42,4 +42,4 @@ Colab turns bare `https://` and `http://` URLs into links in block text. In the 
 
 Colab converts inline Markdown in block text as you type or paste, or when you write it from the CLI. Use `~~text~~` for strikethrough, `[text]{.underline}` for underline, `[text]{.color-red}` for text color and `[text]{.highlight-yellow}` for highlight. In a block text editor, select text or place the caret inside an existing link, then press ⌘K (Ctrl+K off macOS) to open the link editor.
 
-[Remote](/extensions/remote) owns browser pairing and Firestore deployment. Pairing, sharing and sending permissions are separate choices made by the person who owns the machine.
+[Remote](/extensions/remote) handles browser pairing. The machine owner chooses whether a paired browser can send to agents.
