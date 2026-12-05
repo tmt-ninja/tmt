@@ -84,6 +84,7 @@ type BindingRepo interface {
 	CanClosePane(expected core.Binding, observedAtMs uint64) (bool, error)
 	ObserveLaunchActivity(LaunchActivityObservation) (bool, error)
 	ObserveClaudeLifecycle(ClaudeLifecycleObservation) (bool, error)
+	ObserveIndependentClaudeStart(IndependentClaudeStart) (bool, error)
 	ObserveCodexHook(CodexHookObservation) (bool, error)
 	ReadAgyHookTarget(core.EndpointKey) (*AgyHookTarget, error)
 	ReadAgyRememberedStart(session string) (*core.ResumeSnapshot, error)
@@ -125,6 +126,15 @@ type InitialSessionAdoption struct {
 // ClaudeLifecycleObservation is native commit_session for a Claude lifecycle
 // proposal: Next replaces Expected's session columns only while the whole
 // binding is still Expected.
+type IndependentClaudeStart struct {
+	Expected        core.Binding
+	Fence           core.ResumeFence
+	Runtime         core.ProcessIncarnation
+	ProviderSession string
+	Model           *string
+	ObservedAtMs    uint64
+}
+
 type ClaudeLifecycleObservation struct {
 	Expected     core.Binding
 	Next         core.BindingSessionState

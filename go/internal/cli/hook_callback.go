@@ -237,6 +237,14 @@ func (app application) dispatchHook(ctx context.Context, root home.Root, inv inv
 	if !ok && prompt && !inv.has("activity-only") {
 		return app.runIndependentClaudePrompt(ctx, root, body, promptSession)
 	}
+	if !ok && decoded && !inv.has("activity-only") {
+		session, model := claude.IndependentStartup(body)
+		if session != "" || lifecycle.Transition == core.LaunchTransitionEnded {
+			if report, handled := app.runIndependentClaudeLifecycle(ctx, root, body, lifecycle, model); handled {
+				return report
+			}
+		}
+	}
 	if !ok && !inv.has("activity-only") && claude.IsStartupHook(body) {
 		context, failed := app.unboundStartContext(ctx, root, "claude", nil)
 		if failed {

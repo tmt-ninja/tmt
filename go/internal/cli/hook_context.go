@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/drivers/claude"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/exthooks"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/host"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
@@ -174,29 +175,32 @@ func commitManagedPrompt(ctx context.Context, store ports.Store, target managedP
 	return encodeHookEventContext("UserPromptSubmit", text), true, nil
 }
 
-// runIndependentClaudePrompt mirrors native observe_main_event for an
-// already-bound, independently started Claude in a verified tmux pane.
-func (app application) runIndependentClaudePrompt(ctx context.Context, root home.Root, body []byte, session string) output.Report {
+// withIndependentClaude observes one exact ownerless tmux caller and keeps
+// its bounded store open for the callback. The handled flag distinguishes a
+// matched binding with an unproved process from a caller with no such binding.
+func (app application) withIndependentClaude(ctx context.Context, root home.Root,
+	use func(ports.Store, *core.ResumeSnapshot, core.EndpointProbe, core.ProcessIncarnation, func() (*core.ResumeSnapshot, error)) output.Report,
+) (output.Report, bool) {
 	tmuxEnv, _ := app.caller.lookup("TMUX")
 	paneEnv, _ := app.caller.lookup("TMUX_PANE")
 	ptyPane, _ := app.caller.lookup("TMT_PTY_PANE")
 	ptySocket, _ := app.caller.lookup("TMT_PTY_SOCKET")
 	if tmuxEnv == "" || paneEnv == "" || ptyPane != "" || ptySocket != "" {
-		return hookReport{}
+		return hookReport{}, false
 	}
 	if name, unique := host.ReadExternalApprovals(root).HookCallerName(app.caller.lookup); !unique || name != "" {
-		return hookReport{}
+		return hookReport{}, false
 	}
 	claim, probe, failure, _ := app.caller.observeHookCaller(ctx)
 	if failure != nil || probe.State != core.EndpointProbeLive || probe.Server.Host != "tmux" ||
 		len(probe.Panes) != 1 || probe.Panes[0].ID != claim.pane.PaneID || probe.Panes[0].Marker == nil {
-		return hookReport{}
+		return hookReport{}, false
 	}
 	store := app.store
 	if store == nil {
 		current, err := openExistingHookStore(ctx, root)
 		if err != nil || current == nil {
-			return hookReport{}
+			return hookReport{}, false
 		}
 		defer current.Close()
 		store = current
@@ -223,13 +227,31 @@ func (app application) runIndependentClaudePrompt(ctx context.Context, root home
 	}
 	current, err := read()
 	if err != nil || current == nil {
-		return hookReport{}
+		return hookReport{}, false
 	}
 	main, err := (runtime.Observer{Process: process.Runner{}}).MainInPane(ctx, os.Getpid(), int(probe.Panes[0].PID), "claude")
 	if err != nil || !main.Valid() || !claudeHookPIDMatches(app.caller.lookup, main.PID) {
-		return hookReport{}
+		return hookReport{}, true
 	}
 	incarnation := core.ProcessIncarnation{PID: uint64(main.PID), StartIdentity: main.Start}
+	return use(store, current, probe, incarnation, read), true
+}
+
+// runIndependentClaudePrompt mirrors native observe_main_event for an
+// already-bound, independently started Claude in a verified tmux pane.
+func (app application) runIndependentClaudePrompt(ctx context.Context, root home.Root, body []byte, session string) output.Report {
+	report, _ := app.withIndependentClaude(ctx, root, func(store ports.Store, current *core.ResumeSnapshot,
+		probe core.EndpointProbe, incarnation core.ProcessIncarnation, read func() (*core.ResumeSnapshot, error),
+	) output.Report {
+		return app.commitIndependentClaudePrompt(ctx, root, body, session, store, current, probe, incarnation, read)
+	})
+	return report
+}
+
+func (app application) commitIndependentClaudePrompt(ctx context.Context, root home.Root, body []byte, session string,
+	store ports.Store, current *core.ResumeSnapshot, probe core.EndpointProbe, incarnation core.ProcessIncarnation,
+	read func() (*core.ResumeSnapshot, error),
+) output.Report {
 	initial := *current.PriorBinding
 	if initial.Session == (core.BindingSessionState{RuntimeState: "unknown"}) && current.Selected == nil {
 		event := ports.InitialSessionAdoption{Expected: initial, Fence: current.Fence, Runtime: incarnation,
@@ -242,6 +264,7 @@ func (app application) runIndependentClaudePrompt(ctx context.Context, root home
 		}); err != nil || !adopted {
 			return hookReport{}
 		}
+		var err error
 		current, err = read()
 		if err != nil || current == nil {
 			return hookReport{}
@@ -270,6 +293,62 @@ func (app application) runIndependentClaudePrompt(ctx context.Context, root home
 		noteHookWorkspace(ctx, binding.Server)
 	}
 	return hookReport{context: text}
+}
+
+func (app application) runIndependentClaudeLifecycle(ctx context.Context, root home.Root, body []byte,
+	lifecycle claude.Lifecycle, model *string,
+) (output.Report, bool) {
+	return app.withIndependentClaude(ctx, root, func(store ports.Store, current *core.ResumeSnapshot,
+		probe core.EndpointProbe, runtime core.ProcessIncarnation, _ func() (*core.ResumeSnapshot, error),
+	) output.Report {
+		binding := *current.PriorBinding
+		state := binding.Session
+		if state.PlainProgram != nil || state.Runtime == nil || *state.Runtime != runtime ||
+			state.ProviderSessionID == nil || *state.ProviderSessionID != lifecycle.Session {
+			return hookReport{}
+		}
+		next, proposed := claude.ProposeEnd(state, runtime, lifecycle)
+		if lifecycle.Starting {
+			selected := current.Selected
+			proposed = state.RuntimeState == "running" && selected != nil && selected.Driver == core.DriverClaude &&
+				selected.Mode == "default" && selected.ProviderSession == lifecycle.Session
+			next = state
+			next.LastTransition = new("started")
+			next.StartRefusal = nil
+		}
+		if !proposed {
+			return app.hookFailed("claude", body, false)
+		}
+		now := hookNowMs()
+		var committed bool
+		err := hookCommit(ctx, store, func(tx ports.StoreTx) error {
+			var err error
+			if lifecycle.Starting {
+				committed, err = tx.Bindings().ObserveIndependentClaudeStart(ports.IndependentClaudeStart{
+					Expected: binding, Fence: current.Fence, Runtime: runtime, ProviderSession: lifecycle.Session,
+					Model: model, ObservedAtMs: now,
+				})
+			} else {
+				committed, err = tx.Bindings().ObserveClaudeLifecycle(ports.ClaudeLifecycleObservation{
+					Expected: binding, Next: next, ObservedAtMs: now,
+				})
+			}
+			return err
+		})
+		if err != nil || !committed {
+			return app.hookFailed("claude", body, false)
+		}
+		var context string
+		if lifecycle.Starting {
+			text, available := hookStartContextTextWithSession(ctx, root, binding, lifecycle.Session, probe, false, &next)
+			if available {
+				context = encodeHookContext(text)
+			}
+		}
+		app.refreshHookPaneBadge(ctx, root, binding)
+		noteHookWorkspace(ctx, binding.Server)
+		return hookReport{context: context}
+	})
 }
 
 // Native Claude host evidence: a present CLAUDE_PID must name the proved main process.
