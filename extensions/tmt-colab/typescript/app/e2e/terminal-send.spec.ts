@@ -25,9 +25,21 @@ async function open(page: Page, owner = true, seed: Record<string, unknown> = {}
   return { id, chat };
 }
 const card = (scope: Locator) => scope.locator('.terminal-send');
-const allow = (scope: Locator) => scope.getByRole('button', { name: text.terminalSend.allow });
-const decline = (scope: Locator) => scope.getByRole('button', { name: text.terminalSend.decline });
+const allow = (scope: Locator) =>
+  scope.getByRole('button', { name: text.terminalSend.allow, exact: true });
+const decline = (scope: Locator) =>
+  scope.getByRole('button', { name: text.terminalSend.decline, exact: true });
 const needsYou = (page: Page) => page.locator('.needs-you-header-trigger');
+/** The dialog has finished sliding in before a capture. */
+const arrived = (node: Locator) =>
+  node.evaluate((element) =>
+    Promise.all(
+      element
+        .getAnimations({ subtree: true })
+        .filter((animation) => animation.effect?.getComputedTiming().iterations !== Infinity)
+        .map((animation) => animation.finished),
+    ),
+  );
 
 for (const theme of ['light', 'dark'] as const)
   for (const width of [1440, 390])
@@ -45,11 +57,14 @@ for (const theme of ['light', 'dark'] as const)
       await expect(allow(waiting)).toBeEnabled();
       await expect(decline(waiting)).toBeEnabled();
       await expect(needsYou(page)).toBeVisible();
-      await waiting.screenshot({
-        path: capturePath(`terminal-send-pending-${theme}-${width}.png`),
-      });
+      await waiting.scrollIntoViewIfNeeded();
+      await page.screenshot({ path: capturePath(`terminal-send-chat-${theme}-${width}.png`) });
       await needsYou(page).click();
       await expect(page.getByRole('menu').getByText(text.needsYouGroup('allow', 1))).toBeVisible();
+      await page.getByRole('menuitem', { name: /cargo test/ }).click();
+      const sheet = page.getByRole('dialog', { name: text.terminalSend.dialogTitle });
+      await expect(allow(sheet)).toBeVisible();
+      await arrived(sheet);
       await page.screenshot({ path: capturePath(`terminal-send-needs-you-${theme}-${width}.png`) });
     });
 
