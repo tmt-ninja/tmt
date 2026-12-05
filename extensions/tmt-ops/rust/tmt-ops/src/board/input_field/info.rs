@@ -13,7 +13,7 @@ pub(in crate::board) struct Info<'a> {
     pub name: &'a str,
     pub focused: bool,
     pub cut: bool,
-    pub shell: bool,
+    pub shell: Option<crate::board::composer::RunVisibility>,
     pub checklist: bool,
     pub keep_reply: bool,
     pub keep_reply_key: Option<String>,
@@ -63,9 +63,16 @@ impl Info<'_> {
                 look.role(text_role),
             ));
         }
-        if self.shell {
+        if let Some(visibility) = self.shell {
+            use crate::board::composer::RunVisibility;
+            let name = crate::board::notes::single_line(self.name);
+            let label = match (visibility, words) {
+                (RunVisibility::Public, true) => format!(" · ! run · {name} sees the result"),
+                (RunVisibility::Public, false) => format!(" · ! run for {name}"),
+                (RunVisibility::Private, _) => " · !! run · only you".into(),
+            };
             spans.push(Span::styled(
-                " · Run command",
+                label,
                 look.role(if self.focused {
                     Role::Waiting
                 } else {
@@ -123,15 +130,32 @@ impl Info<'_> {
                 Role::Muted,
             ));
         }
-        items.push((
-            crate::board::mentions::PRIMARY_TRIGGER.to_owned(),
-            if words {
-                " mention".to_owned()
-            } else {
-                String::new()
-            },
-            Role::Muted,
-        ));
+        if self.shell.is_some() {
+            items.push((
+                "⏎".into(),
+                if words { " run".into() } else { String::new() },
+                Role::Muted,
+            ));
+            items.push((
+                "⇧⏎".into(),
+                if words {
+                    " new line".into()
+                } else {
+                    String::new()
+                },
+                Role::Muted,
+            ));
+        } else {
+            items.push((
+                crate::board::mentions::PRIMARY_TRIGGER.to_owned(),
+                if words {
+                    " mention".to_owned()
+                } else {
+                    String::new()
+                },
+                Role::Muted,
+            ));
+        }
         if self.checklist {
             items.push((
                 "^L".to_owned(),
@@ -247,7 +271,7 @@ mod tests {
             name: "worker",
             focused: true,
             cut: false,
-            shell: false,
+            shell: None,
             checklist: true,
             keep_reply: false,
             keep_reply_key: Some("^K".into()),
@@ -394,7 +418,7 @@ mod tests {
             name: "worker",
             focused: true,
             cut: false,
-            shell: false,
+            shell: None,
             checklist: false,
             keep_reply: false,
             keep_reply_key: None,

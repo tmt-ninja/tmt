@@ -875,6 +875,7 @@ impl super::app::App {
                         usize::from(body_width),
                         INDENT,
                         look,
+                        false,
                     )
             {
                 strip_spans.insert(0, Span::raw(" ".repeat(INDENT)));

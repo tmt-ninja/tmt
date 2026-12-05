@@ -13,43 +13,64 @@ pub(super) mod paste;
 pub(super) use chat_quotes::{QuoteSource, normalized_quote};
 
 type DraftKey = (String, String);
-/// A leading bang in a member Talk draft preserves the command bytes.
-pub(super) fn shell_prefix(text: &str) -> Option<&str> {
-    let rest = text
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum RunVisibility {
+    Public,
+    Private,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub(super) struct ShellDraft<'a> {
+    pub visibility: RunVisibility,
+    pub command: &'a str,
+}
+
+/// Ignore blank lines and indentation before the marker. Keep the script after it intact.
+pub(super) fn shell_prefix(text: &str) -> Option<ShellDraft<'_>> {
+    let text = text.trim_start_matches([' ', '\t', '\n', '\r']);
+    let (visibility, rest) = if let Some(rest) = text
         .strip_prefix("!!")
         .or_else(|| text.strip_prefix("！！"))
-        .or_else(|| text.strip_prefix('!'))
-        .or_else(|| text.strip_prefix('！'))?;
-    Some(rest.strip_prefix(' ').unwrap_or(rest))
+    {
+        (RunVisibility::Private, rest)
+    } else {
+        (
+            RunVisibility::Public,
+            text.strip_prefix('!').or_else(|| text.strip_prefix('！'))?,
+        )
+    };
+    Some(ShellDraft {
+        visibility,
+        command: rest.strip_prefix(' ').unwrap_or(rest),
+    })
 }
-/// A Talk shell paste edits the underlying command, without adding a message fold.
+
+/// A Talk shell paste edits the script, without adding a message fold.
 pub(super) fn paste_shell(editor: &mut Editor, pasted: &str) -> Option<Result<(), &'static str>> {
     let draft = editor.as_str();
-    if shell_prefix(draft).is_none() && !(draft.is_empty() && shell_prefix(pasted).is_some()) {
+    let was_shell = shell_prefix(draft).is_some();
+    if !was_shell && !(draft.trim().is_empty() && shell_prefix(pasted).is_some()) {
         return None;
     }
-    let text = pasted
-        .strip_suffix("\r\n")
-        .or_else(|| pasted.strip_suffix('\n'))
-        .unwrap_or(pasted);
+    let text = pasted.replace("\r\n", "\n");
     let selection = editor.selection();
     let candidate = format!(
         "{}{text}{}",
         &draft[..selection.start],
         &draft[selection.end..]
     );
-    let command = shell_prefix(&candidate)?;
+    let command = shell_prefix(&candidate)?.command;
     if command.len() > tmt_pty_protocol::COMMAND_LIMIT {
         return Some(Err(
             "Pasted command exceeds 4,096 bytes; the draft is unchanged.",
         ));
     }
-    if !tmt_pty_protocol::valid_command(command) {
+    if tmt_pty_protocol::script(command).is_none() {
         return Some(Err(
-            "Paste one visible command line; the draft is unchanged.",
+            "Paste a script without hidden or control characters; the draft is unchanged.",
         ));
     }
-    let inserted = editor.insert(text, candidate.len());
+    let inserted = editor.insert(&text, candidate.len());
     debug_assert!(inserted, "the validated candidate bounds the edit");
     Some(Ok(()))
 }
@@ -173,9 +194,8 @@ impl App {
                 .input
                 .as_ref()
                 .is_none_or(|input| matches!(input.compose, Compose::Talk { .. }))
-                && projection
-                    .text
-                    .is_some_and(|text| shell_prefix(text.as_str()).is_some()),
+                .then(|| shell_prefix(projection.text?.as_str()).map(|shell| shell.visibility))
+                .flatten(),
             checklist: !self.modal_open()
                 && !self.bindings().contains_key("ctrl-l")
                 && self.conversation_checklist_key().is_some(),
@@ -396,6 +416,23 @@ impl App {
             input.keep_reply = text.keep_reply;
         }
     }
+    pub(super) fn remove_run_draft(&mut self, input: &Input) {
+        if let Some(key) = input.draft_key.as_ref()
+            && self.composer.drafts.get(key) == Some(&Draft::from_input(input))
+        {
+            self.composer.drafts.remove(key);
+        }
+    }
+
+    pub(super) fn restore_refused_run_draft(&mut self, input: &Input) {
+        if let Some(key) = input.draft_key.clone() {
+            self.composer
+                .drafts
+                .entry(key)
+                .or_insert_with(|| Draft::from_input(input));
+        }
+    }
+
     pub(super) fn sending_draft(&mut self, input: &Input) {
         self.composer.pending = input
             .draft_key

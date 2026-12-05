@@ -1448,7 +1448,7 @@ mod named_surface_tests {
                             .map(|row| row.iter().map(|cell| cell.symbol()).collect::<String>())
                             .collect();
                         let cells:Vec<_> = buffer.content.iter().map(|cell| serde_json::json!({"symbol":cell.symbol(),"fg":format!("{:?}",cell.fg),"bg":format!("{:?}",cell.bg),"modifier":format!("{:?}",cell.modifier)})).collect();
-                        let hits:Vec<_> = app.member_links.borrow().hits.iter().map(|hit|serde_json::json!({"x":hit.area.x,"y":hit.area.y,"width":hit.area.width,"height":hit.area.height,"identity":match &hit.target { Target::Member(id) | Target::Terminal(id) | Target::Work(id) | Target::Checklist(id) | Target::Url(id) | Target::File(id) => id, Target::Command(command) => &command.shown, Target::FenceCopy { .. } => "FenceCopy", Target::FenceRun { command, .. } => command },"reader":hit.reader})).collect();
+                        let hits:Vec<_> = app.member_links.borrow().hits.iter().map(|hit|serde_json::json!({"x":hit.area.x,"y":hit.area.y,"width":hit.area.width,"height":hit.area.height,"identity":match &hit.target { Target::Member(id) | Target::Terminal(id) | Target::Work(id) | Target::Checklist(id) | Target::Url(id) | Target::File(id) => id, Target::Command(command) => &command.shown, Target::FenceCopy { .. } => "FenceCopy", Target::FenceRun { command, .. } => command, Target::TalkRun { .. } => "TalkRun" },"reader":hit.reader})).collect();
                         frames.push(serde_json::json!({"scene":scene,"width":width,"height":36,"base":base,"depth":format!("{depth:?}"),"lines":lines,"cells":cells,"memberHits":hits}));
                     }
                 }
@@ -2001,7 +2001,7 @@ fn fence_copy_requires_a_same_cell_click_and_never_joins_selected_text() {
 }
 
 #[test]
-fn fence_buttons_use_reader_focus_copy_feedback_and_the_existing_run_form() {
+fn fence_buttons_use_reader_focus_copy_feedback_and_inline_run() {
     use crate::board::app::CopyFeedback;
     use std::time::{Duration, Instant};
     let mut app = capture_fence_case("talk-fence-copy", crate::look::Look::default(), 160, 36);
@@ -2040,14 +2040,58 @@ fn fence_buttons_use_reader_focus_copy_feedback_and_the_existing_run_form() {
         .collect();
     assert!(!text.contains("✓ copied"));
     app.key(key(KeyCode::Left));
-    app.key(key(KeyCode::Enter));
-    let form: String = draw_fence_case(&app, 160, 36)
-        .content
-        .iter()
-        .map(|cell| cell.symbol())
-        .collect();
-    assert!(
-        form.contains("Run command") && form.contains("make test"),
-        "{form}"
-    );
+    let effect = app.key(key(KeyCode::Enter));
+    assert!(matches!(
+        effect,
+        Effect::Standalone(super::super::standalone::Task::Target(..))
+    ));
+    assert!(!app.standalone.shown());
+}
+
+#[test]
+fn inline_run_keys_step_and_clamp_on_painted_controls_at_supported_widths() {
+    use crate::board::standalone::{TalkRunAction, scenes::capture_talk_run};
+    for width in [160, 100, 80, 60] {
+        let mut app = capture_talk_run("talk-run-result", crate::look::Look::default(), 100);
+        let mut terminal =
+            ratatui::Terminal::new(ratatui::backend::TestBackend::new(width, 36)).unwrap();
+        let mut draw = |app: &mut App| {
+            terminal
+                .draw(|frame| {
+                    crate::board::view::prepare(app, frame.area());
+                    crate::board::view::render(frame, app);
+                })
+                .unwrap();
+        };
+        draw(&mut app);
+        let hits: Vec<_> = app
+            .member_links
+            .borrow()
+            .hits
+            .iter()
+            .filter(|hit| hit.reader && matches!(hit.target, Target::TalkRun { .. }))
+            .cloned()
+            .collect();
+        assert!(hits.len() >= 3, "width {width}");
+        let first = hits.first().unwrap();
+        let last = hits.last().unwrap();
+        let Target::TalkRun {
+            run,
+            action: TalkRunAction::Output,
+        } = first.target
+        else {
+            panic!("full output is the first control");
+        };
+        app.focus_talk_run_control(run, TalkRunAction::Output);
+        draw(&mut app);
+        let key = |code| KeyEvent::new(code, KeyModifiers::NONE);
+        assert_eq!(app.member_link_key(key(KeyCode::Up)), Some(Effect::None));
+        assert_eq!(app.member_links.borrow().focused.as_ref(), Some(first));
+        for expected in hits.iter().skip(1) {
+            assert_eq!(app.member_link_key(key(KeyCode::Down)), Some(Effect::None));
+            assert_eq!(app.member_links.borrow().focused.as_ref(), Some(expected));
+        }
+        assert_eq!(app.member_link_key(key(KeyCode::Down)), Some(Effect::None));
+        assert_eq!(app.member_links.borrow().focused.as_ref(), Some(last));
+    }
 }

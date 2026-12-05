@@ -1219,7 +1219,10 @@ fn session(
             dirty = true;
         }
         // The footer names a waiting reload, so a new one repaints.
-        dirty |= app.standalone.tick(now);
+        if app.standalone.tick(now) {
+            app.sync_talk_run_card();
+            dirty = true;
+        }
         dirty |= app.expire_notice(now);
         dirty |= app.expire_fence_copy(now);
         dirty |= app.reload.poll(now);
@@ -2060,6 +2063,11 @@ fn session(
                     }
                     Ok(_) | Err(RecvTimeoutError::Timeout) => Effect::None,
                 };
+                let effect = if effect == Effect::None {
+                    app.dispatch_queued_run_result()
+                } else {
+                    effect
+                };
                 match effect {
                     Effect::Foreground(command) => {
                         app.foreground = Some(command);
@@ -2230,7 +2238,10 @@ fn session(
                             }
                         }
                     }
-                    Effect::Standalone(task) => io(lane::Job::Standalone(task)),
+                    Effect::Standalone(task) => {
+                        app.sync_talk_run_card();
+                        io(lane::Job::Standalone(task));
+                    }
                     Effect::Act(action) => {
                         let job = if let Some(ticket) = app.outgoing_ticket(&action) {
                             lane::Job::Send {

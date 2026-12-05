@@ -121,7 +121,7 @@ pub(in crate::board) fn paint(
 
 /// A buffer row as a line of spans: neighbouring cells of one style join, and the
 /// continuation cell of a wide grapheme is the grapheme's, not a space of its own.
-fn lift(buffer: &Buffer) -> Vec<Line<'static>> {
+pub(in crate::board) fn lift(buffer: &Buffer) -> Vec<Line<'static>> {
     let width = usize::from(buffer.area.width);
     if width == 0 {
         return vec![Line::default(); usize::from(buffer.area.height)];

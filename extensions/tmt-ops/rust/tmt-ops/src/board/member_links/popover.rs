@@ -308,7 +308,8 @@ impl App {
             | Target::Work(_)
             | Target::Checklist(_)
             | Target::FenceCopy { .. }
-            | Target::FenceRun { .. } => {
+            | Target::FenceRun { .. }
+            | Target::TalkRun { .. } => {
                 return Effect::None;
             }
         };
@@ -537,7 +538,8 @@ mod tests {
                 | Target::File(_)
                 | Target::Command(_)
                 | Target::FenceCopy { .. }
-                | Target::FenceRun { .. } => None,
+                | Target::FenceRun { .. }
+                | Target::TalkRun { .. } => None,
             })
             .collect()
     }

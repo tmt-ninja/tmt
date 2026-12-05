@@ -164,6 +164,10 @@ pub(super) struct Entry {
     sending_held: bool,
 }
 impl Entry {
+    pub(super) fn run(&self) -> Option<u64> {
+        self.ticket.run
+    }
+
     pub(super) fn pending(&self) -> bool {
         self.outcome.is_none()
     }
@@ -881,7 +885,11 @@ impl App {
         }
         let notice = completed.notice(self.glyphs);
         if let Some(run) = ticket.run {
-            self.standalone.result_sent(run, &notice);
+            let delivered = completed.outcome.as_ref().is_ok_and(|accepted| {
+                accepted.disposition == Disposition::Sent && accepted.warning.is_none()
+            });
+            self.standalone.result_sent(run, &notice, delivered);
+            self.sync_talk_run_card();
         } else {
             self.finish_draft(completed.accepted());
         }

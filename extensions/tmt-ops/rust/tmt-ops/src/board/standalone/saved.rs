@@ -558,7 +558,7 @@ impl App {
             .clone();
         if !matches!(
             key.code,
-            KeyCode::Enter | KeyCode::Char('r' | 's' | 'm' | 'x')
+            KeyCode::Enter | KeyCode::Char('r' | 't' | 'm' | 'x')
         ) {
             return None;
         }
@@ -589,6 +589,7 @@ impl App {
                     member: None,
                     observing: false,
                     talk: None,
+                    fence: false,
                     selected: 0,
                     history: None,
                 })));
@@ -599,7 +600,7 @@ impl App {
                     Effect::None
                 });
             }
-            KeyCode::Char('s') => SavedTask::Shell(row),
+            KeyCode::Char('t') => SavedTask::Shell(row),
             KeyCode::Char('x') => SavedTask::Remove(row, false),
             KeyCode::Char('m') => {
                 let Some(origin) = self

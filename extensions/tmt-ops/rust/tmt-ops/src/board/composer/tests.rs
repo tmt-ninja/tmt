@@ -29,18 +29,31 @@ fn close(app: &mut App) {
 
 #[test]
 fn shell_prefixes_preserve_the_command_for_every_alias() {
-    for (text, command) in [
-        ("! pwd", "pwd"),
-        ("!! pwd", "pwd"),
-        ("！ pwd", "pwd"),
-        ("！！ pwd", "pwd"),
-        ("!printf  hi ", "printf  hi "),
+    use RunVisibility::{Private, Public};
+    for (text, visibility, command) in [
+        ("! pwd", Public, "pwd"),
+        ("!! pwd", Private, "pwd"),
+        ("！ pwd", Public, "pwd"),
+        ("！！ pwd", Private, "pwd"),
+        ("!printf  hi ", Public, "printf  hi "),
+        (
+            "\n  \n  !! cd dir\n\tprintf ok\n",
+            Private,
+            "cd dir\n\tprintf ok\n",
+        ),
+        ("!", Public, ""),
     ] {
-        assert_eq!(shell_prefix(text), Some(command));
+        assert_eq!(
+            shell_prefix(text),
+            Some(ShellDraft {
+                visibility,
+                command
+            })
+        );
     }
     assert_eq!(shell_prefix("ordinary ! pwd"), None);
+    assert_eq!(shell_prefix("first line\n! pwd"), None);
     assert_eq!(shell_prefix(""), None);
-    assert_eq!(shell_prefix("!"), Some(""));
 }
 
 #[test]

@@ -120,6 +120,23 @@ pub(in crate::board) fn capture(scene: &str, look: crate::look::Look) -> App {
     app
 }
 
+fn draw_talk(app: &mut App, width: u16) -> String {
+    let mut screen = ratatui::Terminal::new(ratatui::backend::TestBackend::new(width, 36)).unwrap();
+    screen
+        .draw(|frame| {
+            crate::board::view::prepare(app, frame.area());
+            crate::board::view::render(frame, app);
+        })
+        .unwrap();
+    screen
+        .backend()
+        .buffer()
+        .content
+        .iter()
+        .map(|cell| cell.symbol())
+        .collect()
+}
+
 pub(in crate::board) fn capture_talk_run(state: &str, look: crate::look::Look, width: u16) -> App {
     let mut app = crate::board::app::workspace::tests::board();
     let view = app.view.as_mut().expect("fixture view");
@@ -159,6 +176,7 @@ pub(in crate::board) fn capture_talk_run(state: &str, look: crate::look::Look, w
     app.standalone.elapsed.set(12);
     app.standalone
         .progress(run, "/work/core-ops-spinner\n", false, false);
+    app.sync_talk_run_card();
     if state == "talk-run-running" {
         return app;
     }
@@ -175,24 +193,41 @@ pub(in crate::board) fn capture_talk_run(state: &str, look: crate::look::Look, w
             .collect::<String>()
             .into();
     }
-    app.standalone_completed(Completed::Run(run, Ok(finished)));
-    if state == "talk-run-long-scrolled" {
-        let mut screen =
-            ratatui::Terminal::new(ratatui::backend::TestBackend::new(width, 36)).unwrap();
-        screen
-            .draw(|frame| {
-                crate::board::view::prepare(&mut app, frame.area());
-                crate::board::view::render(frame, &app);
-            })
-            .unwrap();
-        press(&mut app, KeyCode::PageDown);
+    let effect = app.standalone_completed(Completed::Run(run, Ok(finished)));
+    if let Effect::Act(request @ Request::Chat { .. }) = effect {
+        let ticket = app.outgoing_ticket(&request);
+        let Request::Chat { name, .. } = request else {
+            unreachable!()
+        };
+        app.finished_send(crate::board::conversation::outgoing::Completed {
+            ticket,
+            outcome: Ok(crate::send::Accepted {
+                request: "run-scene-request".into(),
+                disposition: crate::send::Disposition::Sent,
+                message_state: None,
+                can_send_now: false,
+                working: false,
+                passthrough: true,
+                fallback: None,
+                warning: None,
+            }),
+            what: "Message".into(),
+            to: name,
+        });
     }
-    assert!(app.input.as_ref().unwrap().text.as_str().is_empty());
-    if state == "talk-run-closed" {
-        assert_eq!(
-            press(&mut app, KeyCode::Esc),
-            Effect::Standalone(Task::Discard)
-        );
+    assert!(app.input.is_none());
+    if matches!(state, "talk-run-long-scrolled" | "talk-run-closed") {
+        draw_talk(&mut app, width);
+        app.talk_run_action(run, super::TalkRunAction::Output);
+        if state == "talk-run-closed" {
+            app.talk_run_action(run, super::TalkRunAction::Output);
+        } else {
+            draw_talk(&mut app, width);
+            app.scroll_pane(
+                crate::config::Pane::Replies,
+                crate::board::scroll::Step::Pages(-1),
+            );
+        }
     }
     app
 }
@@ -208,7 +243,7 @@ pub(in crate::board) fn run_hits(app: &App) -> Value {
 }
 
 #[test]
-fn talk_shell_paste_keeps_paths_literal_and_refuses_multiline_commands() {
+fn talk_shell_paste_and_shift_enter_submit_one_script_without_folds() {
     let dir = crate::test_support::Scratch::new("talk-command-paste");
     let file = dir.join("command.sh");
     std::fs::write(&file, "#!/bin/sh\n").unwrap();
@@ -216,19 +251,25 @@ fn talk_shell_paste_keeps_paths_literal_and_refuses_multiline_commands() {
     let mut app = capture_talk_run("talk-run-marker", crate::look::Look::default(), 100);
     app.input.as_mut().unwrap().text = "！ ".into();
 
-    assert_eq!(app.paste(&format!("{path}\r\n")), Effect::None);
+    assert_eq!(app.paste(path), Effect::None);
+    assert_eq!(
+        app.input_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::SHIFT)),
+        Effect::None
+    );
+    assert_eq!(app.paste("printf ok\r\n\tprintf done\r\n"), Effect::None);
     let draft = app.input.as_ref().unwrap().text.clone();
     assert!(
         draft.folds().is_empty(),
         "a command path is not a file chip"
     );
-    assert_eq!(draft.as_str(), format!("！ {path}"));
+    let script = format!("{path}\nprintf ok\n\tprintf done\n");
+    assert_eq!(draft.as_str(), format!("！ {script}"));
 
-    app.paste("\necho another command\n");
+    app.paste("\x1b[31m");
     assert_eq!(app.input.as_ref().unwrap().text, draft);
     assert_eq!(
         app.notice.as_deref(),
-        Some("Paste one visible command line; the draft is unchanged.")
+        Some("Paste a script without hidden or control characters; the draft is unchanged.")
     );
     app.paste(&"x".repeat(tmt_pty_protocol::COMMAND_LIMIT));
     assert_eq!(app.input.as_ref().unwrap().text, draft);
@@ -248,20 +289,20 @@ fn talk_shell_paste_keeps_paths_literal_and_refuses_multiline_commands() {
     )) else {
         panic!("the command should run after resolving the member directory");
     };
-    assert_eq!(request["command"], path);
+    assert_eq!(request["command"], script);
 
     let mut app = capture_talk_run("talk-run-marker", crate::look::Look::default(), 160);
     app.input.as_mut().unwrap().text.clear();
     let long = format!("! echo {}", "x".repeat(520));
     assert_eq!(app.paste(&format!("{long}\n")), Effect::None);
     let editor = &app.input.as_ref().unwrap().text;
-    assert_eq!(editor.as_str(), long);
+    assert_eq!(editor.as_str(), format!("{long}\n"));
     assert!(editor.folds().is_empty());
 }
 
 #[test]
 fn talk_run_sends_exact_bounded_output_to_its_original_member() {
-    let mut app = capture_talk_run("talk-run-result", crate::look::Look::default(), 160);
+    let mut app = capture_talk_run("talk-run-result", crate::look::Look::default(), 100);
     let frozen = app
         .standalone
         .run_recipient
@@ -287,9 +328,10 @@ fn talk_run_sends_exact_bounded_output_to_its_original_member() {
     );
     let tight = result_message("pwd", result, 120).unwrap();
     assert!(tight.len() <= 120 && tight.contains("earlier lines omitted"));
+    app.focus_composer();
     app.input.as_mut().unwrap().text = "a different unsent draft".into();
     app.focus = 0;
-    let effect = press(&mut app, KeyCode::Char('s'));
+    let effect = app.send_run_result();
     let Effect::Act(request @ Request::Chat { .. }) = effect else {
         panic!("result is a normal Talk send");
     };
@@ -307,7 +349,7 @@ fn talk_run_sends_exact_bounded_output_to_its_original_member() {
     assert_eq!((sender, recipient), (&frozen.0, &frozen.1));
     assert_eq!(text, &expected);
     assert!(!keep_reply);
-    assert_eq!(press(&mut app, KeyCode::Char('s')), Effect::None);
+    assert_eq!(app.send_run_result(), Effect::None);
     let ticket = app
         .outgoing_ticket(&request)
         .expect("normal outgoing journal ticket");
@@ -335,7 +377,84 @@ fn talk_run_sends_exact_bounded_output_to_its_original_member() {
         app.input.as_ref().unwrap().text.as_str(),
         "a different unsent draft"
     );
-    assert_eq!(press(&mut app, KeyCode::Char('s')), Effect::None);
+    assert_eq!(app.send_run_result(), Effect::None);
+}
+
+#[test]
+fn public_talk_result_waits_for_the_send_lane_and_attempts_delivery_once() {
+    let mut app = capture_talk_run("talk-run-running", crate::look::Look::default(), 160);
+    let run = app.standalone.run_id;
+    let recipient = app
+        .standalone
+        .run_recipient
+        .as_ref()
+        .unwrap()
+        .draft
+        .draft_key
+        .clone()
+        .unwrap();
+    app.in_flight = 1;
+    assert_eq!(
+        app.standalone_completed(Completed::Run(run, Ok(result()))),
+        Effect::None
+    );
+    assert!(!app.has_outgoing(&recipient));
+    assert_eq!(app.dispatch_queued_run_result(), Effect::None);
+
+    app.in_flight = 0;
+    let Effect::Act(request @ Request::Chat { .. }) = app.dispatch_queued_run_result() else {
+        panic!("the public result must dispatch when the lane frees");
+    };
+    let Request::Chat {
+        sender,
+        recipient: to,
+        ..
+    } = &request
+    else {
+        unreachable!();
+    };
+    assert_eq!((sender, to), (&recipient.0, &recipient.1));
+    assert_eq!(app.outgoing_ticket(&request).unwrap().run, Some(run));
+    assert_eq!(app.dispatch_queued_run_result(), Effect::None);
+    assert_eq!(
+        app.standalone_completed(Completed::Run(run, Ok(result()))),
+        Effect::None
+    );
+}
+
+#[test]
+fn a_clipped_talk_fence_displays_the_script_before_launch() {
+    let mut app = crate::board::app::workspace::tests::board();
+    let command = "cd /work\n\tprintf 'second line'";
+    assert_eq!(app.open_talk_fence(command, true), Effect::None);
+    assert!(!app.standalone.running());
+    assert!(!app.standalone.shown());
+    let screen = draw_talk(&mut app, 100);
+    assert!(screen.contains("second line"), "{screen}");
+    assert!(screen.contains("Review this script"), "{screen}");
+
+    let id = app.standalone.run_id;
+    assert!(
+        app.member_link_owns_enter(),
+        "the painted review owns Enter"
+    );
+    let Effect::Standalone(Task::Target(generation, member)) = press(&mut app, KeyCode::Enter)
+    else {
+        panic!("confirmation must resolve the original member");
+    };
+    let Effect::Standalone(Task::Run(_, request)) = app.standalone_completed(Completed::Target(
+        generation,
+        member,
+        Ok(json!({"cwd":"/work", "bindingId":"fixture", "paneIncarnation":"fixture"})),
+    )) else {
+        panic!("confirmed fence must run exactly once after target lookup");
+    };
+    assert_eq!(request["command"], command);
+    assert_eq!(
+        app.talk_run_action(id, super::TalkRunAction::Confirm),
+        Effect::None
+    );
+    assert!(!app.standalone.shown());
 }
 
 #[test]
@@ -346,7 +465,7 @@ fn result_output_scrolls_by_visible_rows_and_keeps_the_chrome_fixed() {
         crossterm::event::{MouseEvent, MouseEventKind},
     };
 
-    let mut app = capture_talk_run("talk-run-failed-stderr", crate::look::Look::default(), 160);
+    let mut app = capture("run-command-result", crate::look::Look::default());
     let mut terminal = Terminal::new(TestBackend::new(100, 36)).unwrap();
     let mut paint = |app: &App| {
         terminal
@@ -665,7 +784,7 @@ fn run_window_result_reports_exit_and_duration_with_enter_to_keep_and_escape_to_
         "Keep in list",
         "Run again",
         "Edit",
-        "k keep · r run again · e edit · Esc close",
+        "K keep · r run again · e edit · Esc close",
     ] {
         assert!(text.contains(expected), "missing {expected:?}");
     }
@@ -710,22 +829,57 @@ fn run_result_hints_shorten_from_the_left_and_share_the_button_row() {
     assert!(!row(footer).contains("↑↓ scroll"));
     assert!(row(footer - 1).contains("lines · showing"));
 
-    let app = capture_talk_run("talk-run-failed-stderr", crate::look::Look::default(), 100);
-    screen
-        .draw(|frame| app.standalone.render(frame, &app, frame.area()))
-        .unwrap();
-    let hits = app.standalone.hits.borrow();
-    let buffer = screen.backend().buffer();
-    let footer: String = (0..100)
-        .map(|x| buffer[(x, hits.buttons[0].unwrap().y)].symbol())
-        .collect();
-    assert!(footer.contains("s send · Esc close"));
-    assert!(!footer.contains("e edit"));
-    let (x, y) = (hits.content.x, hits.content.y);
-    let track = app.look().role(tmt_cli_style::Role::Track).bg;
-    assert_eq!(buffer[(x, y)].symbol(), " ");
-    assert_eq!(Some(buffer[(x, y)].bg), track);
-    assert_eq!(buffer[(x + 1, y)].symbol(), "/");
+    for width in [160, 100, 80, 60] {
+        let mut app = capture_talk_run("talk-run-failed-stderr", crate::look::Look::default(), 100);
+        let text = draw_talk(&mut app, width);
+        assert!(!app.standalone.shown());
+        for hint in [
+            "only you",
+            "s send",
+            "K keep",
+            "full output",
+            "^L  Checklist",
+        ] {
+            assert!(text.contains(hint), "{width} columns: missing {hint}");
+        }
+        assert!(!text.contains("z open"), "{width}: {text}");
+        assert!(
+            text.contains("┌ ✗ pwd ─") || text.contains("┌ ✕ pwd ─"),
+            "{width}: {text}"
+        );
+        assert!(text.contains("exited 101 · 9s ┐"), "{width}: {text}");
+        assert_eq!(
+            app.key(KeyEvent::new(KeyCode::Char('l'), KeyModifiers::CONTROL)),
+            Effect::None
+        );
+        assert_eq!(app.right_tab, crate::board::shell::RightTab::Checklist);
+    }
+}
+
+#[test]
+fn saved_run_opens_a_shell_with_t_and_leaves_s_free() {
+    let mut app = capture("run-command-kept", crate::look::Look::default());
+    assert_eq!(
+        app.saved_row_key(KeyEvent::new(KeyCode::Char('s'), KeyModifiers::NONE)),
+        None
+    );
+    assert!(matches!(
+        app.saved_row_key(KeyEvent::new(KeyCode::Char('t'), KeyModifiers::NONE)),
+        Some(Effect::Standalone(Task::Saved(super::SavedTask::Shell(_))))
+    ));
+}
+
+#[test]
+fn standalone_result_uses_capital_k_for_keep() {
+    let mut app = capture("run-command-result", crate::look::Look::default());
+    assert_eq!(press(&mut app, KeyCode::Char('k')), Effect::None);
+    assert!(matches!(
+        app.standalone_event(&Event::Key(KeyEvent::new(
+            KeyCode::Char('K'),
+            KeyModifiers::SHIFT
+        ))),
+        Effect::Standalone(Task::Keep(_))
+    ));
 }
 
 #[test]
@@ -822,6 +976,8 @@ fn cancelled_talk_lookup_cannot_launch_a_new_draft_for_the_same_member() {
         panic!("Talk must resolve a member");
     };
     assert_eq!(press(&mut app, KeyCode::Esc), Effect::None);
+    assert!(app.input.is_none());
+    app.focus_composer();
     assert_eq!(app.input.as_ref().unwrap().text.as_str(), "!pwd");
     app.input.as_mut().unwrap().text = "！！ls".into();
     let Effect::Standalone(Task::Target(current, same_member)) = press(&mut app, KeyCode::Enter)
@@ -854,11 +1010,13 @@ fn cancelled_talk_lookup_cannot_launch_a_new_draft_for_the_same_member() {
             "The member's directory changed.",
         )),
     ));
+    assert!(!app.standalone.shown());
+    app.focus_composer();
     assert_eq!(app.input.as_ref().unwrap().text.as_str(), "！！ls");
 }
 
 #[test]
-fn closing_talk_run_restores_the_scrolled_transcript_without_pinning_output() {
+fn inline_talk_run_preserves_a_scrolled_transcript_without_pinning_output() {
     use crate::{
         board::{
             app::workspace::tests::{MEMBER, board},
@@ -897,7 +1055,7 @@ fn closing_talk_run_restores_the_scrolled_transcript_without_pinning_output() {
     let offset = app.scrolls.offset(Pane::Replies);
     assert!(offset > 0);
 
-    app.input.as_mut().unwrap().text = "!pwd".into();
+    app.input.as_mut().unwrap().text = "!!pwd".into();
     let Effect::Standalone(Task::Target(generation, member)) = press(&mut app, KeyCode::Enter)
     else {
         panic!("Talk resolves the member");
@@ -916,15 +1074,15 @@ fn closing_talk_run_restores_the_scrolled_transcript_without_pinning_output() {
     done["command"] = "pwd".into();
     done["stdout"] = "private output from the Run window".into();
     app.standalone_completed(Completed::Run(run, Ok(done)));
-    assert!(paint(&mut app).contains("private output from the Run window"));
-    let dismissed = press(&mut app, KeyCode::Esc);
-    assert_eq!(dismissed, Effect::Standalone(Task::Discard));
+    assert!(!app.standalone.shown());
     let after = paint(&mut app);
     assert_eq!(app.scrolls.offset(Pane::Replies), offset);
     assert!(!after.contains("private output from the Run window"));
     for line in (0..80).map(|n| format!("Retained paragraph {n:02}")) {
         assert_eq!(after.contains(&line), before.contains(&line), "{line}");
     }
+    app.scroll_pane(Pane::Replies, Step::Bottom);
+    assert!(paint(&mut app).contains("private output from the Run window"));
 }
 
 #[test]

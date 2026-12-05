@@ -238,6 +238,10 @@ pub(super) enum Target {
     Url(String),
     File(String),
     Command(commands::Command),
+    TalkRun {
+        run: u64,
+        action: super::standalone::TalkRunAction,
+    },
     FenceCopy {
         key: FenceKey,
         text: std::sync::Arc<str>,
@@ -245,12 +249,16 @@ pub(super) enum Target {
     FenceRun {
         key: FenceKey,
         command: String,
+        talk: bool,
     },
 }
 
 impl Target {
-    fn fence_button(&self) -> bool {
-        matches!(self, Self::FenceCopy { .. } | Self::FenceRun { .. })
+    fn inline_button(&self) -> bool {
+        matches!(
+            self,
+            Self::FenceCopy { .. } | Self::FenceRun { .. } | Self::TalkRun { .. }
+        )
     }
 }
 
@@ -329,6 +337,7 @@ struct Cached {
 pub(super) struct State {
     hits: Vec<Hit>,
     focused: Option<Hit>,
+    pending_run_focus: Option<Target>,
     pressed: Option<(Hit, ratatui::layout::Position, bool)>,
     screen: Rect,
     hovered: Option<Hit>,
@@ -408,6 +417,7 @@ impl State {
     pub fn invalidate(&mut self) {
         self.hits.clear();
         self.focused = None;
+        self.pending_run_focus = None;
         self.pressed = None;
         self.hovered = None;
     }
@@ -419,6 +429,7 @@ impl State {
     }
 
     pub(super) fn finish_frame(&mut self) {
+        self.pending_run_focus = None;
         if self
             .focused
             .as_ref()
@@ -568,9 +579,13 @@ pub(super) fn paint_hits(
                 occurrence: link.occurrence,
                 transcript: presentation
                     .transcript
-                    .filter(|_| matches!(link.target, Target::Url(_)))
+                    .filter(|_| matches!(link.target, Target::Url(_) | Target::TalkRun { .. }))
                     .cloned(),
             };
+            if hit.reader && state.pending_run_focus.as_ref() == Some(&hit.target) {
+                state.focused = Some(hit.clone());
+                state.pending_run_focus = None;
+            }
             let focused = state
                 .focused
                 .as_ref()
@@ -585,8 +600,8 @@ pub(super) fn paint_hits(
                 // Bind to the first painted fragment, the same one keyboard cycling uses.
                 state.focused = Some(hit.clone());
             }
-            if hit.target.fence_button() {
-                paint_fence_button(frame, app, &state, &hit, focused);
+            if hit.target.inline_button() {
+                paint_inline_button(frame, app, &state, &hit, focused);
                 state.hits.push(hit);
                 continue;
             }
@@ -627,7 +642,7 @@ pub(super) fn paint_hits(
     }
 }
 
-fn paint_fence_button(frame: &mut Frame, app: &App, state: &State, hit: &Hit, focused: bool) {
+fn paint_inline_button(frame: &mut Frame, app: &App, state: &State, hit: &Hit, focused: bool) {
     let look = app.look();
     let buffer = frame.buffer_mut();
     let copied = matches!(hit.target, Target::FenceCopy { key, .. }
@@ -728,6 +743,7 @@ impl App {
     ) -> Option<ratatui::text::Line<'static>> {
         use crate::{action::Verb, config::OpsKeyScope};
         if !self.workspace_strip_enabled()
+            || self.talk_run_reader()
             || self.workspace.selected.as_ref() != Some(target)
             || !matches!(target, OpsTarget::Member { .. })
         {
@@ -872,12 +888,28 @@ impl App {
 
     fn open_member_link(&mut self, hit: Hit) -> Effect {
         match &hit.target {
+            Target::TalkRun { run, action } => return self.talk_run_action(*run, *action),
             Target::FenceCopy { key, text } => {
                 return Effect::Act(super::app::Request::Copy {
                     text: text.to_string(),
                     program: self.view.as_ref().and_then(|view| view.clipboard.clone()),
                     feedback: super::app::CopyFeedback::Fence(*key),
                 });
+            }
+            Target::FenceRun {
+                command,
+                talk: true,
+                ..
+            } => {
+                use unicode_width::UnicodeWidthStr;
+                let room = usize::from(hit.surface.width)
+                    .saturating_sub(super::exchange_view::BODY_INDENT + 2);
+                let shown = usize::from(hit.surface.bottom().saturating_sub(hit.area.bottom()));
+                let clipped = command.lines().count() > shown
+                    || command
+                        .lines()
+                        .any(|line| line.contains('\t') || line.width() > room);
+                return self.open_talk_fence(command, clipped);
             }
             Target::FenceRun { command, .. } => {
                 let Some(target) = self
@@ -1040,7 +1072,7 @@ impl App {
                     .cloned();
                 self.member_links.borrow_mut().pressed = None;
                 let hit = hit?;
-                if hit.target.fence_button() {
+                if hit.target.inline_button() {
                     self.member_links.borrow_mut().pressed = Some((hit, point, false));
                     Some(Effect::None)
                 } else if hit.reader && self.rendered_selection_at(point) {
@@ -1054,11 +1086,11 @@ impl App {
             }
             MouseEventKind::Drag(MouseButton::Left) | MouseEventKind::Moved => {
                 if let Some((hit, start, dragged)) = &mut self.member_links.borrow_mut().pressed
-                    && (hit.target.fence_button()
+                    && (hit.target.inline_button()
                         || event.kind == MouseEventKind::Drag(MouseButton::Left))
                 {
                     *dragged |= point != *start
-                        || (hit.target.fence_button()
+                        || (hit.target.inline_button()
                             && event.kind == MouseEventKind::Drag(MouseButton::Left));
                 }
                 None
@@ -1067,7 +1099,7 @@ impl App {
                 let (mut hit, start, dragged) = self.member_links.borrow_mut().pressed.take()?;
                 if dragged
                     || !hit.area.contains(point)
-                    || (hit.target.fence_button() && start != point)
+                    || (hit.target.inline_button() && start != point)
                 {
                     return None;
                 }
@@ -1140,6 +1172,15 @@ impl App {
                 .any(|hit| hit.reader == (self.focus == 1) && hit == focused)
         })
     }
+    pub(super) fn focus_talk_run_control(
+        &mut self,
+        run: u64,
+        action: super::standalone::TalkRunAction,
+    ) {
+        self.focus = 1;
+        self.member_links.get_mut().pending_run_focus = Some(Target::TalkRun { run, action });
+    }
+
     pub(super) fn member_link_key(&mut self, key: KeyEvent) -> Option<Effect> {
         if self.focus == 0
             && matches!(
@@ -1170,6 +1211,69 @@ impl App {
             }
             self.member_links.borrow_mut().focused = Some(first);
             return Some(Effect::None);
+        }
+        if self.focus == 1 && self.input.is_none() {
+            use super::standalone::TalkRunAction;
+            use ratatui::crossterm::event::KeyModifiers;
+            let action = if matches!(key.code, KeyCode::Char('K'))
+                && matches!(key.modifiers, KeyModifiers::NONE | KeyModifiers::SHIFT)
+            {
+                Some(TalkRunAction::Keep)
+            } else if key.modifiers.is_empty() {
+                match key.code {
+                    KeyCode::Esc => Some(TalkRunAction::Stop),
+                    KeyCode::Char('r') => Some(TalkRunAction::Again),
+                    KeyCode::Char('e') => Some(TalkRunAction::Edit),
+                    KeyCode::Char('s') => Some(TalkRunAction::Send),
+                    KeyCode::Char('c') => Some(TalkRunAction::Copy),
+                    _ => None,
+                }
+            } else {
+                None
+            };
+            let run = {
+                let state = self.member_links.borrow();
+                state.focused.as_ref().and_then(|focused| {
+                    if !state.hits.contains(focused) {
+                        return None;
+                    }
+                    match focused.target {
+                        Target::TalkRun { run, .. } => Some(run),
+                        _ => None,
+                    }
+                })
+            };
+            if let Some(run) = run.filter(|_| key.modifiers.is_empty()) {
+                let step = match key.code {
+                    KeyCode::Up | KeyCode::Char('k') => -1,
+                    KeyCode::Down | KeyCode::Char('j') => 1,
+                    _ => 0,
+                };
+                if step != 0 {
+                    let state = self.member_links.get_mut();
+                    let hits: Vec<_> = state.hits.iter().filter(|hit| {
+                        hit.reader && matches!(hit.target, Target::TalkRun { run: id, .. } if id == run)
+                    }).collect();
+                    if let Some(index) = hits
+                        .iter()
+                        .position(|hit| Some(*hit) == state.focused.as_ref())
+                    {
+                        let next = index.saturating_add_signed(step).min(hits.len() - 1);
+                        state.focused = Some((*hits[next]).clone());
+                        return Some(Effect::None);
+                    }
+                }
+            }
+            if let Some((run, action)) = run.zip(action)
+                && self
+                    .member_links
+                    .borrow()
+                    .hits
+                    .iter()
+                    .any(|hit| hit.reader && hit.target == Target::TalkRun { run, action })
+            {
+                return Some(self.talk_run_action(run, action));
+            }
         }
         if !key.modifiers.is_empty()
             || super::app::event_name(key).is_none_or(|event| !self.reader_link_default_key(&event))

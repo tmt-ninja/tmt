@@ -1,6 +1,9 @@
 //! The board's Run command controller. Core owns execution, retained output and shells.
 
-use super::app::{App, Effect, Overlay, Request};
+use super::{
+    app::{App, Effect, Overlay, Request},
+    composer::{RunVisibility, shell_prefix},
+};
 
 mod saved;
 mod worker;
@@ -15,7 +18,7 @@ use saved::Moving;
 pub use saved::{SavedRow, SavedTask};
 use serde_json::{Value, json};
 use std::{cell::RefCell, time::Instant};
-use tmt_cli_style::Role;
+use tmt_cli_style::{Role, mark::Mark};
 use tmt_tui::components::{
     Button, Dialog, DialogHits, DialogInput, DialogKind, DialogState, Editor, FieldKind, Placement,
     strip,
@@ -70,6 +73,7 @@ struct Form {
     member: Option<(String, Option<String>, String)>,
     observing: bool,
     talk: Option<super::app::Input>,
+    fence: bool,
     history: Option<usize>,
 }
 
@@ -125,14 +129,61 @@ pub(super) struct Controller {
     target_generation: u64,
     run_draft: Option<super::app::Input>,
     run_recipient: Option<RunRecipient>,
+    fence_review: Option<(u64, super::app::Input, String)>,
     result_send: ResultSend,
+    result_delivered: bool,
     elapsed: std::cell::Cell<u64>,
     notice: Option<String>,
 }
 
 struct RunRecipient {
     draft: super::app::Input,
+    visibility: RunVisibility,
+    started_ms: u64,
     button: String,
+}
+
+/// A transcript projection of a command already admitted for this conversation.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct TalkRunCard {
+    pub id: u64,
+    pub started_ms: u64,
+    pub command: String,
+    pub visibility: RunVisibility,
+    pub status: String,
+    pub mark: Option<Mark>,
+    pub output: Vec<String>,
+    pub delivery: String,
+    pub actions: Vec<TalkRunAction>,
+    pub expanded: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) enum TalkRunAction {
+    Confirm,
+    Output,
+    Stop,
+    Again,
+    Edit,
+    Keep,
+    Send,
+    Copy,
+}
+
+impl TalkRunAction {
+    pub(super) fn hint(self, expanded: bool) -> &'static str {
+        match self {
+            Self::Confirm => "⏎ run",
+            Self::Output if expanded => "⏎ close output",
+            Self::Output => "⏎ full output",
+            Self::Stop => "Esc stop",
+            Self::Again => "r again",
+            Self::Edit => "e edit",
+            Self::Keep => "K keep",
+            Self::Send => "s send",
+            Self::Copy => "c copy",
+        }
+    }
 }
 
 #[derive(Clone)]
@@ -145,6 +196,7 @@ struct OutputLine {
 enum ResultSend {
     #[default]
     Ready,
+    Queued,
     Sending,
     Resolved,
 }
@@ -182,7 +234,7 @@ impl Controller {
             return false;
         };
         let seconds = now.saturating_duration_since(*started).as_secs();
-        self.shown && self.elapsed.replace(seconds) != seconds
+        (self.shown || self.run_recipient.is_some()) && self.elapsed.replace(seconds) != seconds
     }
 
     pub(super) fn invalidate(&self) {
@@ -215,11 +267,90 @@ impl Controller {
         Effect::None
     }
 
-    pub(super) fn result_sent(&mut self, run: u64, notice: &str) {
+    fn talk_card(&self) -> Option<((String, String), TalkRunCard)> {
+        let recipient = self.run_recipient.as_ref()?;
+        let route = recipient.draft.draft_key.clone()?;
+        let command = self.request.as_ref()?["command"].as_str()?.to_owned();
+        let (mark, status, output) = match self.page.as_ref()? {
+            Page::Running { stopping, .. } => (
+                Mark::Running,
+                if *stopping {
+                    "stopping…".into()
+                } else {
+                    format!("running {}s", self.elapsed.get())
+                },
+                self.live.iter().map(OutputLine::labelled).collect(),
+            ),
+            Page::Finished { result, .. } => {
+                let (mark, status) = result_status_parts(result);
+                (mark, status, output_lines(result))
+            }
+            Page::Refused(reason) => (Mark::Failed, reason.clone(), Vec::new()),
+            _ => return None,
+        };
+        let delivery = match self.result_send {
+            ResultSend::Ready if recipient.visibility == RunVisibility::Private => {
+                "Only you".into()
+            }
+            ResultSend::Ready if self.running() => {
+                let name = &recipient.draft.row_send.as_ref()?.name;
+                format!(
+                    "{} sees the result when it ends",
+                    super::notes::single_line(name)
+                )
+            }
+            ResultSend::Queued | ResultSend::Sending => "Sending result…".into(),
+            ResultSend::Resolved if self.result_delivered => {
+                let name = &recipient.draft.row_send.as_ref()?.name;
+                format!("✓ sent to {}", super::notes::single_line(name))
+            }
+            ResultSend::Resolved => self.notice.clone().unwrap_or_default(),
+            ResultSend::Ready => String::new(),
+        };
+        use TalkRunAction::*;
+        let actions = match self.page.as_ref()? {
+            Page::Running {
+                stopping: false, ..
+            } => vec![Output, Stop],
+            Page::Running { .. } => vec![Output],
+            Page::Finished { keeping: false, .. }
+                if !matches!(self.result_send, ResultSend::Queued | ResultSend::Sending) =>
+            {
+                let mut actions = vec![Output, Again, Edit, Keep];
+                if self.result_send == ResultSend::Ready
+                    && recipient.visibility == RunVisibility::Private
+                {
+                    actions.insert(1, Send);
+                }
+                actions
+            }
+            Page::Finished { .. } => vec![Output],
+            Page::Refused(_) => vec![Copy],
+            _ => return None,
+        };
+        Some((
+            route,
+            TalkRunCard {
+                id: self.run_id,
+                started_ms: recipient.started_ms,
+                command,
+                visibility: recipient.visibility,
+                status,
+                mark: Some(mark),
+                output,
+                delivery,
+                actions,
+                expanded: false,
+            },
+        ))
+    }
+
+    pub(super) fn result_sent(&mut self, run: u64, notice: &str, delivered: bool) {
         if self.run_id == run && self.result_send == ResultSend::Sending {
             // A worker error can represent an ambiguous delivery even without a receipt.
             // This result remains resolved so a second press cannot resend it.
             self.result_send = ResultSend::Resolved;
+            self.result_delivered = delivered;
             self.notice = Some(notice.into());
         }
     }
@@ -254,6 +385,7 @@ impl Controller {
             observing: member.is_some(),
             member,
             talk,
+            fence: false,
             history: None,
         })));
         effect
@@ -282,6 +414,7 @@ impl Controller {
             member: None,
             observing: false,
             talk: None,
+            fence: false,
             history: None,
         })));
         Effect::Standalone(Task::Discard)
@@ -312,7 +445,11 @@ impl Controller {
                 Effect::None
             }
             Some(Page::Finished { keeping: true, .. }) => Effect::None,
-            Some(Page::Finished { .. }) if self.result_send == ResultSend::Sending => Effect::None,
+            Some(Page::Finished { .. })
+                if matches!(self.result_send, ResultSend::Queued | ResultSend::Sending) =>
+            {
+                Effect::None
+            }
             _ => {
                 self.shown = false;
                 self.page = None;
@@ -328,6 +465,10 @@ impl Controller {
 
     fn run(&mut self, request: Value, command: String, cwd: String) -> Effect {
         self.result_send = ResultSend::Ready;
+        self.result_delivered = false;
+        if let Some(recipient) = &mut self.run_recipient {
+            recipient.started_ms = crate::status::now_ms();
+        }
         self.request = Some(request.clone());
         self.elapsed.set(0);
         self.show(Page::Running {
@@ -336,6 +477,9 @@ impl Controller {
             started: Instant::now(),
             stopping: false,
         });
+        if self.run_recipient.is_some() {
+            self.shown = false;
+        }
         self.run_id = self.run_id.wrapping_add(1);
         self.follow_output = true;
         Effect::Standalone(Task::Run(self.run_id, request))
@@ -412,7 +556,7 @@ impl Controller {
 
     fn choose(&mut self, index: usize) -> Effect {
         let index = if matches!(self.page, Some(Page::Finished { .. })) {
-            if self.result_send == ResultSend::Sending {
+            if matches!(self.result_send, ResultSend::Queued | ResultSend::Sending) {
                 return Effect::None;
             }
             match self.result_buttons().get(index) {
@@ -430,7 +574,12 @@ impl Controller {
                 let Some(target) = form.targets.get(form.selected) else {
                     return Effect::None;
                 };
-                if form.observing || !tmt_pty_protocol::valid_command(&command) {
+                let admitted = if form.talk.is_some() {
+                    tmt_pty_protocol::script(&command).is_some()
+                } else {
+                    tmt_pty_protocol::valid_command(&command)
+                };
+                if form.observing || !admitted {
                     return Effect::None;
                 }
                 let cwd = target.input["cwd"].as_str().unwrap_or_default().to_owned();
@@ -442,8 +591,9 @@ impl Controller {
                 self.history.retain(|previous| previous != &command);
                 self.history.insert(0, command.clone());
                 self.history.truncate(32);
-                self.run_draft = form.talk.take();
-                if let Some(draft) = &self.run_draft {
+                let talk = form.talk.take();
+                self.run_draft = if form.fence { None } else { talk.clone() };
+                if let Some(draft) = talk {
                     self.run_recipient = Some(RunRecipient {
                         button: format!(
                             "➤ Send to {}",
@@ -451,7 +601,11 @@ impl Controller {
                                 &draft.row_send.as_ref().expect("admitted Talk draft").name,
                             )
                         ),
-                        draft: draft.clone(),
+                        visibility: shell_prefix(draft.text.as_str())
+                            .expect("admitted Talk script")
+                            .visibility,
+                        started_ms: crate::status::now_ms(),
+                        draft,
                     });
                 } else if target.input["kind"] != "member"
                     || self
@@ -545,12 +699,15 @@ impl Controller {
             }
         }
         if let Event::Key(key) = event {
-            if key.modifiers.is_empty() && matches!(self.page, Some(Page::Finished { .. })) {
-                let button = match key.code {
-                    KeyCode::Char('s') => Some(ResultButton::Send),
-                    KeyCode::Char('k') => Some(ResultButton::Keep),
-                    KeyCode::Char('r') => Some(ResultButton::Again),
-                    KeyCode::Char('e') => Some(ResultButton::Edit),
+            if matches!(self.page, Some(Page::Finished { .. })) {
+                use ratatui::crossterm::event::KeyModifiers;
+                let button = match (key.code, key.modifiers) {
+                    (KeyCode::Char('K'), KeyModifiers::NONE | KeyModifiers::SHIFT) => {
+                        Some(ResultButton::Keep)
+                    }
+                    (KeyCode::Char('s'), KeyModifiers::NONE) => Some(ResultButton::Send),
+                    (KeyCode::Char('r'), KeyModifiers::NONE) => Some(ResultButton::Again),
+                    (KeyCode::Char('e'), KeyModifiers::NONE) => Some(ResultButton::Edit),
                     _ => None,
                 };
                 if let Some(button) = button {
@@ -563,8 +720,8 @@ impl Controller {
             }
             if self.output_page() && key.modifiers.is_empty() {
                 let scroll = match key.code {
-                    KeyCode::Up => Some(OutputScroll::Lines(-1)),
-                    KeyCode::Down => Some(OutputScroll::Lines(1)),
+                    KeyCode::Up | KeyCode::Char('k') => Some(OutputScroll::Lines(-1)),
+                    KeyCode::Down | KeyCode::Char('j') => Some(OutputScroll::Lines(1)),
                     KeyCode::PageUp => Some(OutputScroll::Page(-1)),
                     KeyCode::PageDown => Some(OutputScroll::Page(1)),
                     KeyCode::Home => Some(OutputScroll::Start),
@@ -656,7 +813,8 @@ impl Controller {
                 &[][..],
             ),
             Some(Page::Finished { result, keeping }) => {
-                let idle = !keeping && self.result_send != ResultSend::Sending;
+                let idle = !keeping
+                    && !matches!(self.result_send, ResultSend::Queued | ResultSend::Sending);
                 let buttons = self
                     .result_buttons()
                     .iter()
@@ -1063,14 +1221,14 @@ impl Controller {
 fn result_hints_that_fit(talk: bool, width: u16) -> Option<&'static str> {
     if talk {
         return [
-            "s send · k keep · r run again · e edit · Esc close",
+            "s send · K keep · r run again · e edit · Esc close",
             "s send · Esc close",
             "s send",
         ]
         .into_iter()
         .find(|hint| hint.width() <= usize::from(width));
     }
-    let mut hints = "k keep · r run again · e edit · Esc close";
+    let mut hints = "K keep · r run again · e edit · Esc close";
     while hints.width() > usize::from(width) {
         hints = hints.split_once(" · ")?.1;
     }
@@ -1115,17 +1273,22 @@ fn target_line(label: &str, cwd: &str) -> String {
 }
 
 fn result_status(result: &Value) -> String {
-    let mut status = if result["timedOut"] == true {
-        "✗ timed out".into()
+    let (mark, status) = result_status_parts(result);
+    format!("{} {status}", mark.symbol())
+}
+
+fn result_status_parts(result: &Value) -> (Mark, String) {
+    let (mark, mut status) = if result["timedOut"] == true {
+        (Mark::Failed, "timed out".into())
     } else if let Some(code) = result["exitCode"].as_i64() {
-        let mark = if code == 0 { "✓" } else { "✗" };
-        format!("{mark} exited {code}")
+        let mark = if code == 0 { Mark::Done } else { Mark::Failed };
+        (mark, format!("exited {code}"))
     } else if let Some(signal) = result["signal"].as_i64() {
-        format!("✗ ended by signal {signal}")
+        (Mark::Failed, format!("ended by signal {signal}"))
     } else if result["truncated"] == true {
-        "✗ output truncated".into()
+        (Mark::Failed, "output truncated".into())
     } else {
-        "✗ exit status unavailable".into()
+        (Mark::Failed, "exit status unavailable".into())
     };
     if let (Some(start), Some(end)) = (result["startedMs"].as_u64(), result["endedMs"].as_u64()) {
         status.push_str(&format!(" · {}s", end.saturating_sub(start) / 1000));
@@ -1133,7 +1296,7 @@ fn result_status(result: &Value) -> String {
     if result["truncated"] == true && !status.contains("truncated") {
         status.push_str(" · output truncated");
     }
-    status
+    (mark, status)
 }
 
 impl OutputLine {
@@ -1230,14 +1393,21 @@ impl App {
             Some(Page::Finished { keeping: true, .. }) => {
                 "The previous result is still being kept."
             }
-            Some(Page::Finished { .. }) if self.standalone.result_send == ResultSend::Sending => {
+            Some(Page::Finished { .. })
+                if matches!(
+                    self.standalone.result_send,
+                    ResultSend::Queued | ResultSend::Sending
+                ) =>
+            {
                 "The previous result is still being sent."
             }
             _ if self.standalone.pending => "A saved terminal action is still in progress.",
             Some(Page::Remove { .. }) => "Finish or cancel the saved terminal removal first.",
             _ => return false,
         };
-        if self.standalone.page.is_some() {
+        if self.standalone.run_recipient.is_some() {
+            self.say(notice);
+        } else if self.standalone.page.is_some() {
             self.standalone.shown = true;
             self.standalone.notice = Some(notice.into());
         } else {
@@ -1264,10 +1434,11 @@ impl App {
         if self.reveal_busy_run() {
             return Effect::None;
         }
-        if self.standalone.page.is_some() {
+        if self.standalone.page.is_some() && self.standalone.run_recipient.is_none() {
             self.standalone.shown = true;
             return Effect::None;
         }
+        let (discard, _) = self.replace_run_page();
         let member = match self.workspace_selected_member() {
             Some(super::workspace::OpsTarget::Member {
                 identity_id,
@@ -1282,7 +1453,13 @@ impl App {
             }
             _ => None,
         };
-        self.open_run_form(member, Editor::default(), None)
+        match self.open_run_form(member, Editor::default(), None) {
+            Effect::Standalone(Task::Target(generation, identity)) if discard => {
+                Effect::Standalone(Task::DiscardAndTarget(generation, identity))
+            }
+            Effect::None if discard => Effect::Standalone(Task::Discard),
+            effect => effect,
+        }
     }
 
     pub(super) fn standalone_event(&mut self, event: &Event) -> Effect {
@@ -1299,7 +1476,24 @@ impl App {
         }
     }
 
+    pub(super) fn dispatch_queued_run_result(&mut self) -> Effect {
+        if self.standalone.result_send != ResultSend::Queued || self.in_flight > 0 {
+            return Effect::None;
+        }
+        // Consume the intent before checking the frozen route. A failed
+        // revalidation is a visible refusal and cannot later dispatch.
+        self.standalone.result_send = ResultSend::Resolved;
+        self.dispatch_run_result()
+    }
+
     fn send_run_result(&mut self) -> Effect {
+        if self.standalone.result_send != ResultSend::Ready || self.in_flight > 0 {
+            return Effect::None;
+        }
+        self.dispatch_run_result()
+    }
+
+    fn dispatch_run_result(&mut self) -> Effect {
         let Some(Page::Finished {
             result,
             keeping: false,
@@ -1307,9 +1501,6 @@ impl App {
         else {
             return Effect::None;
         };
-        if self.standalone.result_send != ResultSend::Ready || self.in_flight > 0 {
-            return Effect::None;
-        }
         let Some(mut draft) = self
             .standalone
             .run_recipient
@@ -1318,11 +1509,9 @@ impl App {
         else {
             return Effect::None;
         };
-        let Some(send) = draft
-            .row_send
-            .as_ref()
-            .filter(|send| send.valid(self, &draft))
-        else {
+        let Some(send) = draft.row_send.as_ref().filter(|send| {
+            send.valid(self, &draft) && self.draft_identity(&draft) == draft.draft_key
+        }) else {
             return self.say("The original Talk member or sender changed; nothing sent.");
         };
         let Some((sender, recipient)) = draft.draft_key.clone() else {
@@ -1416,13 +1605,18 @@ impl App {
         command: Editor,
         talk: Option<super::app::Input>,
     ) -> Effect {
+        let inline = talk.is_some();
         let offline = member.as_ref().is_some_and(|(identity, _, _)| {
             self.workspace_snapshot()
                 .and_then(|snapshot| snapshot.roster.members.get(identity))
                 .is_some_and(|member| member.presence == Some(false))
         });
         self.standalone.run_recipient = None;
+        self.standalone.fence_review = None;
         let effect = self.standalone.open_form(member, command, talk);
+        if inline {
+            self.standalone.shown = false;
+        }
         if offline && let Effect::Standalone(Task::Target(generation, identity)) = effect {
             return self.standalone_completed(Completed::Target(
                 generation,
@@ -1449,7 +1643,175 @@ impl App {
         })
     }
 
+    pub(super) fn open_talk_fence(&mut self, command: &str, clipped: bool) -> Effect {
+        let Some(command) = tmt_pty_protocol::script(command) else {
+            return self.say("This script cannot be run. You can still copy it.");
+        };
+        if self.reveal_busy_run() {
+            return Effect::None;
+        }
+        let draft = self.conversation_target().and_then(|target| {
+            let squad = self.target_squad(&target)?;
+            let send = self.send_target(target, true)?;
+            let mut draft = super::app::Input {
+                draft_key: None,
+                row_send: Some(send.clone()),
+                inline_quotes: Default::default(),
+                keep_reply: false,
+                link: None,
+                prompt: String::new(),
+                text: Editor::from(format!("! {command}").as_str()),
+                compose: super::app::Compose::Talk { to: send.name },
+                squad,
+                hint: None,
+            };
+            draft.draft_key = self.draft_identity(&draft);
+            draft.draft_key.as_ref()?;
+            Some(draft)
+        });
+        let Some(draft) = draft else {
+            return self.say("Select a member before running this script.");
+        };
+        if !clipped {
+            return self.launch_talk_fence(&command, draft);
+        }
+        let route = draft.draft_key.clone().unwrap();
+        let (discard, _) = self.replace_run_page();
+        self.standalone.run_id = self.standalone.run_id.wrapping_add(1);
+        let id = self.standalone.run_id;
+        self.standalone.fence_review = Some((id, draft, command.clone()));
+        self.retain_talk_run(
+            route,
+            TalkRunCard {
+                id,
+                started_ms: crate::status::now_ms(),
+                visibility: RunVisibility::Public,
+                status: "Review this script".into(),
+                mark: None,
+                output: command.lines().map(str::to_owned).collect(),
+                command,
+                delivery: String::new(),
+                actions: vec![TalkRunAction::Confirm, TalkRunAction::Copy],
+                expanded: true,
+            },
+        );
+        self.follow_talk_run_review();
+        self.focus_talk_run_control(id, TalkRunAction::Confirm);
+        if discard {
+            Effect::Standalone(Task::Discard)
+        } else {
+            Effect::None
+        }
+    }
+
+    fn launch_talk_fence(&mut self, command: &str, draft: super::app::Input) -> Effect {
+        let effect = self.open_talk_run(command, draft);
+        if matches!(
+            effect,
+            Effect::Standalone(Task::Target(..) | Task::DiscardAndTarget(..))
+        ) && let Some(Page::Form(form)) = self.standalone.page.as_mut()
+        {
+            form.fence = true;
+        }
+        effect
+    }
+
+    pub(super) fn talk_run_action(&mut self, id: u64, action: TalkRunAction) -> Effect {
+        use TalkRunAction::*;
+        let Some(card) = self.talk_run_for_action(id, action) else {
+            return Effect::None;
+        };
+        if action == Copy {
+            return Effect::Act(Request::Copy {
+                text: card.command,
+                program: self.view.as_ref().and_then(|view| view.clipboard.clone()),
+                feedback: super::app::CopyFeedback::Selection,
+            });
+        }
+        if action == Output {
+            return Effect::None;
+        }
+        if action == Confirm {
+            let Some((_, draft, command)) = self
+                .standalone
+                .fence_review
+                .take()
+                .filter(|pending| pending.0 == id)
+            else {
+                return Effect::None;
+            };
+            self.remove_talk_run_review(id);
+            return self.launch_talk_fence(&command, draft);
+        }
+        if self.standalone.run_id != id || self.standalone.run_recipient.is_none() {
+            return Effect::None;
+        }
+        let effect = match action {
+            Stop => self.standalone.stop(),
+            Send => self.send_run_result(),
+            Again => self.standalone.choose(
+                self.standalone
+                    .result_buttons()
+                    .iter()
+                    .position(|button| *button == ResultButton::Again)
+                    .expect("finished run offers Again"),
+            ),
+            Keep => self.standalone.choose(
+                self.standalone
+                    .result_buttons()
+                    .iter()
+                    .position(|button| *button == ResultButton::Keep)
+                    .expect("finished run offers Keep"),
+            ),
+            Edit => {
+                let recipient = self.standalone.run_recipient.as_ref().unwrap();
+                let Some(send) = recipient
+                    .draft
+                    .row_send
+                    .clone()
+                    .filter(|send| send.valid(self, &recipient.draft))
+                else {
+                    return self.say("The original member is unavailable.");
+                };
+                let squad = recipient.draft.squad.clone();
+                let prefix = if recipient.visibility == RunVisibility::Public {
+                    "!"
+                } else {
+                    "!!"
+                };
+                let effect = self.compose_row(send, crate::action::Verb::Talk, squad);
+                if let Some(input) = self.input.as_mut() {
+                    if !input.text.is_empty() {
+                        return self.say(
+                            "Finish or clear your current draft before editing this command.",
+                        );
+                    }
+                    input.text = Editor::from(format!("{prefix} {}", card.command).as_str());
+                    self.remember_draft();
+                }
+                effect
+            }
+            Confirm | Output | Copy => unreachable!("handled by the card"),
+        };
+        self.sync_talk_run_card();
+        effect
+    }
+
+    pub(super) fn sync_talk_run_card(&mut self) {
+        if let Some((route, card)) = self.standalone.talk_card() {
+            self.retain_talk_run(route, card);
+        } else if self.standalone.fence_review.is_none() {
+            self.retire_talk_run_actions();
+        }
+    }
+
     pub(super) fn standalone_completed(&mut self, completed: Completed) -> Effect {
+        let effect = self.apply_standalone_completion(completed);
+        self.sync_talk_run_card();
+        effect
+    }
+
+    fn apply_standalone_completion(&mut self, completed: Completed) -> Effect {
         match completed {
             Completed::Target(generation, identity, result) => {
                 if generation != self.standalone.target_generation {
@@ -1474,9 +1836,27 @@ impl App {
                         form.targets.insert(0, Target { label, input });
                         form.selected = 0;
                         let talk = form.talk.clone();
+                        let editor_run = !form.fence;
                         if let Some(draft) = talk {
-                            if self.same_talk_run_draft(&draft) {
-                                return self.standalone.choose(0);
+                            let admitted = if !editor_run {
+                                draft.target() == self.conversation_target().as_ref()
+                                    && draft
+                                        .row_send
+                                        .as_ref()
+                                        .is_some_and(|send| send.valid(self, &draft))
+                            } else {
+                                self.same_talk_run_draft(&draft)
+                            };
+                            if admitted {
+                                let effect = self.standalone.choose(0);
+                                if editor_run && matches!(effect, Effect::Standalone(Task::Run(..)))
+                                {
+                                    self.remove_run_draft(&draft);
+                                    self.input = None;
+                                    self.focus = 1;
+                                    self.invalidate_frame_geometry();
+                                }
+                                return effect;
                             }
                             self.standalone.close();
                             return self.say(
@@ -1514,33 +1894,40 @@ impl App {
                     return Effect::None;
                 }
                 if let Some(draft) = self.standalone.run_draft.take()
-                    && result.is_ok()
-                    && self.same_talk_run_draft(&draft)
-                    && let Some(input) = self.input.as_mut()
+                    && result.is_err()
                 {
-                    input.text.clear();
-                    input.inline_quotes.clear();
-                    self.remember_draft();
+                    self.restore_refused_run_draft(&draft);
                 }
                 let was_shown = self.standalone.shown;
                 let legacy = self.standalone.notice.as_deref() == Some(LEGACY_OUTPUT);
                 match result {
-                    Ok(result) => self.standalone.show(Page::Finished {
-                        result,
-                        keeping: false,
-                    }),
+                    Ok(result) => {
+                        self.standalone.show(Page::Finished {
+                            result,
+                            keeping: false,
+                        });
+                        if self
+                            .standalone
+                            .run_recipient
+                            .as_ref()
+                            .is_some_and(|recipient| recipient.visibility == RunVisibility::Public)
+                        {
+                            self.standalone.result_send = ResultSend::Queued;
+                        }
+                    }
                     Err(error) => self.standalone.show(Page::Refused(error.message)),
                 }
                 if legacy {
                     self.standalone.notice = Some(LEGACY_OUTPUT.into());
                 }
                 self.standalone.shown = was_shown;
-                if !was_shown {
+                if !was_shown && self.standalone.run_recipient.is_none() {
                     self.set_notice(
                         Some("Command finished. Run command shows its result.".into()),
                         false,
                     );
                 }
+                return self.dispatch_queued_run_result();
             }
             Completed::Keep(result) => match result {
                 Ok(value) => {
