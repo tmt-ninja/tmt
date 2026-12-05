@@ -1029,7 +1029,7 @@ export function Home({ routeId }: { routeId: '/' | '/work/list' }) {
                         )}
                       />
                       <span aria-hidden="true">
-                        {progress.done}/{progress.total}
+                        {progress.done}/{progress.total} {t.progressCount[progress.kind]}
                       </span>
                     </span>
                   ),
