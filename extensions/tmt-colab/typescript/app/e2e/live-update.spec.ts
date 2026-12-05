@@ -483,23 +483,12 @@ for (const width of [1440, 390]) {
       );
       await page.screenshot({ path: `${captureDir}/window-${width}-${theme}-reply.png` });
       await input.fill('@Agent 1 Exact unsent draft retained on collapse.');
-      // The title row scrolls away with the page, and a scrolled title joins the pill (#7148): the
-      // bar's empty stretch after the pill is the click outside.
-      const bar = page.locator('.tmt-ui-topbar:visible');
-      const topBar = (await bar.boundingBox())!;
-      const pill = (await bar.locator('.tmt-ui-shell-open').boundingBox())!;
-      const outside = {
-        x: (pill.x + pill.width + topBar.x + topBar.width) / 2,
-        y: topBar.y + topBar.height / 2,
-      };
-      // Nothing there takes the click: no pill, link or control.
-      expect(
-        await page.evaluate(
-          ({ x, y }) => !!document.elementFromPoint(x, y)?.closest('button, a, [role="button"]'),
-          outside,
-        ),
-      ).toBe(false);
-      await page.mouse.click(outside.x, outside.y);
+      // Use a real parent-document outside click. The empty bar passes through to the frame.
+      await page.evaluate(() => window.scrollTo(0, 0));
+      await page
+        .locator('#ask-page-fixture .page-mobile-title')
+        .getByRole('heading', { name: 'Unrelated live title', exact: true })
+        .click();
       await expect(dialog).toHaveCount(0);
       // The associated marker opens the thread's Discussion view with its quote, draft and bound mention.
       const marker = page
