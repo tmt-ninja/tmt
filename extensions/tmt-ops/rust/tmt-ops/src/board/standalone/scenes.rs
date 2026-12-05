@@ -844,7 +844,7 @@ fn run_result_hints_shorten_from_the_left_and_share_the_button_row() {
         }
         assert!(!text.contains("z open"), "{width}: {text}");
         assert!(
-            text.contains("┌ ✗ pwd ─") || text.contains("┌ ✕ pwd ─"),
+            text.contains("┌ ✕ pwd ─"),
             "{width}: {text}"
         );
         assert!(text.contains("exited 101 · 9s ┐"), "{width}: {text}");

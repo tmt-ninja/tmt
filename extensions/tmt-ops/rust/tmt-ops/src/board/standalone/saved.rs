@@ -129,11 +129,11 @@ impl SavedRow {
             depth,
         );
         row.state = Some(if self.timed_out {
-            "✗ timed out".into()
+            "✕ timed out".into()
         } else if let Some(code) = self.exit_code {
-            format!("{} exit {code}", if code == 0 { "✓" } else { "✗" })
+            format!("{} exit {code}", if code == 0 { "✓" } else { "✕" })
         } else if let Some(signal) = self.signal {
-            format!("✗ signal {signal}")
+            format!("✕ signal {signal}")
         } else if self.truncated {
             "output truncated".into()
         } else {
