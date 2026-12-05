@@ -3,12 +3,14 @@ package cli
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -19,7 +21,9 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/adapters/tmux"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
+	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/invoke"
+	"github.com/tmt-ninja/tmt/go/internal/output"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 	"github.com/tmt-ninja/tmt/go/test/clitest"
 	"github.com/tmt-ninja/tmt/go/test/storagetest"
@@ -95,6 +99,7 @@ func TestDirectCheckExactPaneUsesSocketWithoutCallerPane(t *testing.T) {
 				}),
 			}
 			app := application{
+				store: callerTestStore{},
 				tmux: func() (tmux.Client, error) {
 					if !tc.wantCapture {
 						t.Fatal("invalid locator reached tmux client acquisition")
@@ -120,7 +125,7 @@ func TestDirectCheckExactPaneUsesSocketWithoutCallerPane(t *testing.T) {
 					return ports.Screen{Pane: pane, Text: "private capture"}, nil
 				}},
 			}
-			report := app.checkDirect(t.Context(), tc.target, 2)
+			report := app.checkDirect(t.Context(), home.Root{}, tc.target, 2, nil)
 			if tc.target == target && paneLocatorReads != 0 {
 				t.Fatalf("exact pane read TMUX_PANE %d times", paneLocatorReads)
 			}
@@ -197,7 +202,8 @@ func TestDirectCheckLookupErrorsMatchNativeFailure(t *testing.T) {
 				}),
 			}
 			app := application{
-				tmux: func() (tmux.Client, error) { return client, nil },
+				store: callerTestStore{},
+				tmux:  func() (tmux.Client, error) { return client, nil },
 				caller: callerSelector{lookup: func(key string) (string, bool) {
 					switch key {
 					case "TMUX":
@@ -216,7 +222,7 @@ func TestDirectCheckLookupErrorsMatchNativeFailure(t *testing.T) {
 					return ports.Screen{Pane: pane, Text: "private capture"}, nil
 				}},
 			}
-			report := app.checkDirect(t.Context(), target, 2)
+			report := app.checkDirect(t.Context(), home.Root{}, target, 2, nil)
 			var stdout, stderr bytes.Buffer
 			if status := publish(&stdout, &stderr, report, true); status != tc.status ||
 				stdout.String() != tc.json || stderr.Len() != 0 {
@@ -389,7 +395,7 @@ func TestDirectCheckReportsSpawnPermissionErrno(t *testing.T) {
 			return ports.Screen{}, nil
 		}},
 	}
-	report := app.checkDirect(t.Context(), pane, 2)
+	report := app.checkDirect(t.Context(), home.Root{}, pane, 2, nil)
 	var stdout, stderr bytes.Buffer
 	const want = `{"error":{"code":"RECONCILIATION_FAILED","message":"Could not execute tmux operation (EACCES)."}}` + "\n"
 	if status := publish(&stdout, &stderr, report, true); status != 1 || stdout.String() != want || stderr.Len() != 0 {
@@ -461,7 +467,7 @@ func TestDirectCheckReportsPermissionDeniedOnPrivateSocket(t *testing.T) {
 			return ports.Screen{}, nil
 		}},
 	}
-	report := app.checkDirect(t.Context(), target, 2)
+	report := app.checkDirect(t.Context(), home.Root{}, target, 2, nil)
 	const message = "TMT cannot access the tmux socket. An agent sandbox may be blocking it: rerun this same command with the provider's escalation, or allow the socket. No pane input occurred"
 	var stdout, stderr bytes.Buffer
 	if status := publish(&stdout, &stderr, report, true); status != 1 ||
@@ -557,18 +563,167 @@ func TestCheckExplicitLinesStillValidatesConfigBeforeStorage(t *testing.T) {
 	}
 }
 
-func TestOrdinaryCheckDeliversDueChecklistOnceBeforeCapture(t *testing.T) {
-	t.Run("go", func(t *testing.T) {
-		verifyOrdinaryCheckDigest(t, "")
-	})
-	if executable := os.Getenv("TMT_GO_PARITY_NATIVE"); flavor.NativeCompatible && executable != "" {
-		t.Run("native", func(t *testing.T) {
-			verifyOrdinaryCheckDigest(t, executable)
+func TestDirectCheckBoundSelectorMatchesNative(t *testing.T) {
+	launcher := cachedFixtureBuild(t.Context(), "../../cmd/tmt-go")
+	if launcher.err != nil {
+		t.Fatal(launcher.err)
+	}
+	for _, implementation := range []struct{ name, path string }{
+		{"Go", launcher.path}, {"Rust", os.Getenv("TMT_GO_PARITY_NATIVE")},
+	} {
+		t.Run(implementation.name, func(t *testing.T) {
+			native := implementation.name == "Rust"
+			if native && (implementation.path == "" || !flavor.NativeCompatible) {
+				t.Skip("nativecompat oracle not configured")
+			}
+			world, err := filepath.EvalSymlinks(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			root := storagetest.Seed(t, filepath.Join(world, "state"))
+			nativeRoot, goRoot := filepath.Join(world, "unused-native"), root.Dir
+			if flavor.NativeCompatible {
+				nativeRoot, goRoot = root.Dir, filepath.Join(world, "unused-go")
+			}
+			dir := filepath.Join(world, "bin")
+			if err := os.Mkdir(dir, 0700); err != nil {
+				t.Fatal(err)
+			}
+			path := dir + string(os.PathListSeparator) + clitest.ToolPath
+			selected, foreign := tmuxtest.Start(t), tmuxtest.Start(t)
+			newPane := func(server *tmuxtest.Server) string {
+				return strings.TrimSpace(server.Run("new-window", "-d", "-P", "-F", "#{pane_id}", "-t", "t:",
+					"/bin/sh", "-c", `printf 'bound-selector-fixture\n'; read -r ignored`))
+			}
+			collision, elsewhere := newPane(selected), newPane(foreign)
+			if collision != elsewhere {
+				t.Fatalf("fixture needs the same pane ID on both servers: %q, %q", collision, elsewhere)
+			}
+			bound, unbound := newPane(selected), newPane(selected)
+			run := func(executable string, server *tmuxtest.Server, caller string, args ...string) ports.Bounded {
+				t.Helper()
+				pid := strings.TrimSpace(server.Run("display-message", "-p", "-t", caller, "#{pid}"))
+				result, err := clitest.RunSpec(t.Context(), ports.ProcessSpec{
+					Path: executable, Args: args, Dir: world, Timeout: 8 * time.Second,
+					MaxOut: 16 << 10, MaxStderr: 4096, Env: []string{
+						"HOME=" + world, "XDG_CONFIG_HOME=" + filepath.Join(world, "config"),
+						"TMT_HOME=" + nativeRoot, "TMT_GO_HOME=" + goRoot, "PATH=" + path,
+						"TMUX=" + server.Socket + "," + pid + ",0", "TMUX_PANE=" + caller,
+					},
+				})
+				if err != nil || result.Truncated || result.ExitCode != 0 {
+					t.Fatalf("%v exit=%d stdout=%q stderr=%q (%v)", args, result.ExitCode, result.Stdout, result.Stderr, err)
+				}
+				return result
+			}
+			run(launcher.path, selected, bound, "add", bound, "Worker", "--save", "--json")
+			run(launcher.path, foreign, elsewhere, "add", elsewhere, "Foreign", "--save", "--json")
+			db, err := sql.Open("sqlite", "file:"+root.Database+"?mode=rw&_pragma=busy_timeout(5000)")
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer db.Close()
+			execSQL := func(query string) {
+				t.Helper()
+				if _, err := db.ExecContext(t.Context(), query); err != nil {
+					t.Fatal(err)
+				}
+			}
+			verified := func(name string) string {
+				t.Helper()
+				var value string
+				err := db.QueryRowContext(t.Context(), `SELECT COALESCE((
+					SELECT b.last_verified_at FROM identities i JOIN bindings b ON b.identity_id=i.id
+					WHERE i.canonical_name=? AND i.retired_at_ms IS NULL), 'detached')`, name).Scan(&value)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return value
+			}
+			indexed := strings.TrimSpace(selected.Run("display-message", "-p", "-t", bound, "#{window_index}.#{pane_index}"))
+			for _, tc := range []struct {
+				name, selector, pane       string
+				captureOnly, active, stale bool
+			}{
+				{name: "exact active", selector: bound, pane: bound, active: true},
+				{name: "indexed capture-only", selector: indexed, pane: bound, captureOnly: true, active: true},
+				{name: "unbound", selector: unbound, pane: unbound},
+				{name: "same pane ID on another server", selector: collision, pane: collision},
+				{name: "stale saved marker", selector: bound, pane: bound, stale: true},
+			} {
+				t.Run(tc.name, func(t *testing.T) {
+					execSQL("UPDATE bindings SET last_verified_at='2100'")
+					if tc.stale {
+						selected.Run("set-option", "-p", "-u", "-t", bound, tmux.AgentOption)
+					}
+					var screen string
+					waitForPrivateFake(t, t.Context(), func() (bool, error) {
+						screen = selected.Run("capture-pane", "-p", "-t", tc.pane, "-S", "-1")
+						return strings.Contains(screen, "bound-selector-fixture"), nil
+					})
+					args := []string{"check", tc.selector, "--lines=1", "--json"}
+					if tc.captureOnly {
+						args = append(args, "--capture-only")
+					}
+					got := run(implementation.path, selected, bound, args...)
+					want := checkReport{Target: tc.selector, Pane: tc.pane, Lines: 1, Output: screen}
+					if tc.active {
+						want.Identity = &output.TargetIdentity{Name: "Worker", CanonicalName: "worker"}
+					}
+					expected, err := json.Marshal(want)
+					if err != nil {
+						t.Fatal(err)
+					}
+					if !bytes.Equal(got.Stdout, append(expected, '\n')) || len(got.Stderr) != 0 {
+						t.Fatalf("capture=%q stderr=%q, want %q", got.Stdout, got.Stderr, expected)
+					}
+					if value := verified("worker"); tc.active {
+						if value == "2100" || value == "detached" {
+							t.Errorf("active binding was not touched: %s", value)
+						}
+					} else if tc.stale {
+						if value != "detached" {
+							t.Errorf("stale binding was not detached: %s", value)
+						}
+						var saved int
+						if err := db.QueryRowContext(t.Context(), "SELECT count(*) FROM identities WHERE canonical_name='worker' AND retired_at_ms IS NULL").Scan(&saved); err != nil || saved != 1 {
+							t.Errorf("stale binding lost the saved identity: %d (%v)", saved, err)
+						}
+					} else if value != "2100" {
+						t.Errorf("worker binding changed: %s", value)
+					}
+					if value := verified("foreign"); value != "2100" {
+						t.Errorf("foreign binding changed: %s", value)
+					}
+				})
+			}
 		})
 	}
 }
 
-func verifyOrdinaryCheckDigest(t *testing.T, native string) {
+func TestOrdinaryCheckDeliversDueChecklistOnceBeforeCapture(t *testing.T) {
+	t.Run("go", func(t *testing.T) {
+		verifyOrdinaryCheckDigest(t, "", false)
+	})
+	if executable := os.Getenv("TMT_GO_PARITY_NATIVE"); flavor.NativeCompatible && executable != "" {
+		t.Run("native", func(t *testing.T) {
+			verifyOrdinaryCheckDigest(t, executable, false)
+		})
+	}
+}
+
+func TestDirectCheckBoundSelectorDigestMatchesNative(t *testing.T) {
+	t.Run("go", func(t *testing.T) {
+		verifyOrdinaryCheckDigest(t, "", true)
+	})
+	if executable := os.Getenv("TMT_GO_PARITY_NATIVE"); flavor.NativeCompatible && executable != "" {
+		t.Run("native", func(t *testing.T) {
+			verifyOrdinaryCheckDigest(t, executable, true)
+		})
+	}
+}
+
+func verifyOrdinaryCheckDigest(t *testing.T, native string, direct bool) {
 	t.Helper()
 	server := tmuxtest.Start(t)
 	world := t.TempDir()
@@ -607,6 +762,9 @@ func verifyOrdinaryCheckDigest(t *testing.T, native string) {
 			cmd.Env = append(tmuxtest.GuardEnv(), "HOME="+world,
 				"XDG_CONFIG_HOME="+filepath.Join(world, "config"), "TMT_HOME="+root.Dir,
 				"PATH="+filepath.Dir(tmuxPath)+":/usr/bin:/bin")
+			if direct {
+				cmd.Env = append(cmd.Env, "TMUX="+server.Socket+","+serverPID+",0", "TMUX_PANE="+pane)
+			}
 			cmd.Dir, cmd.Stdout, cmd.Stderr = world, &stdout, &stderr
 			if err := clitest.Run(cmd); err != nil || stderr.Len() != 0 {
 				t.Fatalf("native %q: %v, stdout %s, stderr %s", args, err, &stdout, &stderr)
@@ -671,15 +829,32 @@ func verifyOrdinaryCheckDigest(t *testing.T, native string) {
 		}
 		return page
 	}
-	run("check", "Worker", "--capture-only")
+	target := "Worker"
+	if direct {
+		target = pane
+	}
+	captured := run("check", target, "--capture-only")
+	if direct {
+		want := map[string]any{"name": "Worker", "canonicalName": "worker"}
+		if identity := captured["identity"]; !reflect.DeepEqual(identity, want) {
+			t.Fatalf("capture-only identity = %v, want %v", identity, want)
+		}
+	}
 	before, err := os.ReadFile(received)
 	if err != nil || len(before) != 0 || len(history().Checklists) != 0 {
 		t.Fatalf("capture-only delivered input: %q %v", before, err)
 	}
-	for range 2 {
-		doc := run("check", "Worker")
-		if doc["pane"] != pane || doc["target"] != "Worker" || doc["output"] == nil {
+	for i := range 2 {
+		doc := run("check", target)
+		_, ok := doc["output"].(string)
+		if doc["pane"] != pane || doc["target"] != target || !ok {
 			t.Fatalf("ordinary check lost capture output: %v", doc)
+		}
+		if direct && i == 0 {
+			first := history()
+			if len(first.Checklists) != 1 || first.Checklists[0].Outcome != core.DigestStateDelivered {
+				t.Fatalf("first check did not complete delivery: %+v", first)
+			}
 		}
 	}
 	page := history()

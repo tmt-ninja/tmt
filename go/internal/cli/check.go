@@ -119,8 +119,15 @@ func (app application) check(ctx context.Context, root home.Root, inv invocation
 	if direct && strings.HasPrefix(core.TargetText(target), "pty_") {
 		return app.checkPTYTarget(ctx, root, target, lines)
 	}
+	// Native check_command.rs flushes the selected identity's idle Digest
+	// before capture, except for a capture-only read.
+	var flush *time.Duration
+	if !inv.has("capture-only") {
+		delay := timerSeconds(settings["pasteEnterDelayMs"].value.(float64) / 1000)
+		flush = &delay
+	}
 	if direct {
-		return app.checkDirect(ctx, target, lines)
+		return app.checkDirect(ctx, root, target, lines, flush)
 	}
 	if identity == nil {
 		return identityMissing(target)
@@ -129,13 +136,6 @@ func (app application) check(ctx context.Context, root home.Root, inv invocation
 		return inactiveCheckTarget(target)
 	}
 
-	// Native check_command.rs flushes the named identity's idle Digest
-	// before capture, except for a capture-only read.
-	var flush *time.Duration
-	if !inv.has("capture-only") {
-		delay := timerSeconds(settings["pasteEnterDelayMs"].value.(float64) / 1000)
-		flush = &delay
-	}
 	var pin *string
 	if pinned {
 		pin = &expected
@@ -348,7 +348,7 @@ func checkEndpointFailure() *output.Failure {
 	return &output.Failure{Code: "RECONCILIATION_FAILED", Message: "Could not verify the recipient's tmux endpoint.", Status: 1}
 }
 
-func (app application) checkDirect(ctx context.Context, target string, lines uint64) output.Report {
+func (app application) checkDirect(ctx context.Context, root home.Root, target string, lines uint64, flush *time.Duration) output.Report {
 	if app.tmux == nil || app.caller.lookup == nil {
 		return callerPaneMissing()
 	}
@@ -392,7 +392,66 @@ func (app application) checkDirect(ctx context.Context, target string, lines uin
 	if err != nil {
 		return &output.Failure{Code: "PANE_NOT_FOUND", Message: fmt.Sprintf("Pane target '%s' was not found.", target), Status: 3}
 	}
-	return app.captureCheck(ctx, target, pane, lines, nil)
+	observed, failure := app.readDirectCheckBinding(ctx, client, pane)
+	if failure != nil {
+		return failure
+	}
+	if observed.identity != nil {
+		if failure := app.flushBeforeCheck(ctx, root, *observed.identity, *observed.binding, pane, flush); failure != nil {
+			return failure
+		}
+	}
+	return app.captureCheck(ctx, target, pane, lines, observed.identity)
+}
+
+// readDirectCheckBinding freezes the pane's candidates before host observation.
+// The selected server ID from the scoped probe, never the pane ID alone,
+// chooses which record reconciliation may touch.
+func (app application) readDirectCheckBinding(ctx context.Context, client tmux.Client, pane ports.PaneRef) (bindingEntry, *output.Failure) {
+	var candidates []bindingEntry
+	err := app.store.Read(ctx, func(tx ports.StoreTx) error {
+		bindings, err := tx.Bindings().ListByPane("tmux", pane.PaneID)
+		if err != nil {
+			return err
+		}
+		for _, binding := range bindings {
+			identity, err := tx.Identities().FindByID(binding.IdentityID)
+			if err != nil {
+				return err
+			}
+			if identity != nil {
+				candidates = append(candidates, bindingEntry{identity: identity, binding: &binding})
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return bindingEntry{}, checkIdentityFailure(err)
+	}
+	if len(candidates) == 0 {
+		return bindingEntry{}, nil
+	}
+	probe, err := client.ProbeBinding(ctx, pane)
+	if err != nil {
+		return bindingEntry{}, checkEndpointFailure()
+	}
+	if probe.State != core.EndpointProbeLive {
+		return bindingEntry{}, nil
+	}
+	for _, candidate := range candidates {
+		if candidate.binding.Server.ID != probe.Server.ID {
+			continue
+		}
+		current, err := reconcileTargetEntry(ctx, app.store, candidate, probe)
+		if err != nil {
+			return bindingEntry{}, checkIdentityFailure(err)
+		}
+		if current.state == core.BindingActive && current.entry.binding != nil {
+			return current.entry, nil
+		}
+		break
+	}
+	return bindingEntry{}, nil
 }
 
 func directCheckTmuxExecFailure(errno string) *output.Failure {

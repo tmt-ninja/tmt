@@ -2003,7 +2003,14 @@ the job-style advisory wake in orch_job_wake.go; decide whether to keep it
   Indexed targets still require a complete locator, and a missing or
   malformed TMUX never falls back to the default socket.
   TestDirectCheckExactPaneUsesSocketWithoutCallerPane pins the target
-  lookup and capture; bound direct-pane identity projection stays open.
+  lookup and capture. Direct tmux selectors now read candidates for the
+  exact pane and transport before the live probe, then reconcile only the
+  row for the observed server ID. Active bindings supply the identity and
+  ordinary Digest flush; capture-only skips Digest. The selector cases,
+  active touch, stale saved detach and same pane ID across servers are
+  covered by `TestDirectCheckBoundSelectorMatchesNative` and
+  `TestDirectCheckBoundSelectorDigestMatchesNative`. Server ID initialization
+  and other snapshot failure diagnostics remain open.
   A direct tmux lookup deadline now reports the native exit 1 and
   `RECONCILIATION_FAILED` with `Could not execute tmux operation (ETIMEDOUT).`
   before capture. `TestDirectCheckLookupErrorsMatchNativeFailure` maps
