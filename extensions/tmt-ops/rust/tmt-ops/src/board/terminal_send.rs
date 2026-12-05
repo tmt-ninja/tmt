@@ -10,8 +10,10 @@ use std::collections::{BTreeMap, BTreeSet};
 #[cfg(test)]
 pub(super) mod scenes;
 
-/// How many of the person's newest requests one read covers.
-const HISTORY_LIMIT: u64 = 100;
+/// How many of this agent's newest answered requests to the person one read covers. Core
+/// accepts at most 50 (`HISTORY_MAX_LIMIT`); a larger limit is refused as invalid input, and
+/// the real-host send test in `tmt-cli` (`pty_host::terminal_send`) runs this exact query.
+const HISTORY_LIMIT: u64 = 50;
 /// How often an open thread rereads while one of its lines still waits.
 pub(super) const WAITING_REREAD_MS: u64 = 4_000;
 /// What the board names itself as when it answers.
