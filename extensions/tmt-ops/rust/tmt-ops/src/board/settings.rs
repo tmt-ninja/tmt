@@ -175,29 +175,38 @@ impl Provider {
         format!("provider:{}", self.provider)
     }
 
-    fn paint_row(&self, selected: Option<&str>, width: usize) -> Value {
+    fn command_lines(&self, width: usize) -> Vec<String> {
+        let command = crate::launch::line(&self.command.value);
+        let units = super::terminal_send::visible(&command);
+        super::terminal_send::hard_wrap(&units, width)
+            .into_iter()
+            .map(|line| line.into_iter().map(|unit| unit.text).collect())
+            .collect()
+    }
+
+    fn paint_row(&self, width: usize) -> Value {
         let id = self.row_id();
-        let cursor = if selected == Some(id.as_str()) {
-            "›"
-        } else {
-            ""
-        };
         let name = super::notes::single_line(&self.provider);
-        let argv = self
-            .command
-            .value
-            .iter()
-            .map(|arg| serde_json::to_string(arg).expect("command argument"))
-            .collect::<Vec<_>>()
-            .join(", ");
-        let command = super::notes::single_line(&format!("[{argv}]"));
         let wrap_entry = |text: &str, source: &'static str| {
             super::notes::wrap(text, width)
                 .into_iter()
                 .enumerate()
                 .map(move |(index, value)| (value, if index == 0 { source } else { "" }))
         };
-        let lines = wrap_entry(&command, self.command.source.label())
+        let lines = self
+            .command_lines(width)
+            .into_iter()
+            .enumerate()
+            .map(|(index, value)| {
+                (
+                    value,
+                    if index == 0 {
+                        self.command.source.label()
+                    } else {
+                        ""
+                    },
+                )
+            })
             .chain(self.env.iter().flat_map(|(name, entry)| {
                 wrap_entry(
                     &format!("{} · hidden", super::notes::single_line(name)),
@@ -206,8 +215,7 @@ impl Provider {
             }))
             .enumerate()
             .map(|(index, (value, source))| {
-                json!({"id":format!("line:{index}"), "cursor":cursor, "mark":"",
-                    "name":if index == 0 {name.as_str()} else {""},
+                json!({"id":format!("line:{index}"), "name":if index == 0 {name.as_str()} else {""},
                     "value":value, "source":source})
             })
             .collect::<Vec<_>>();
@@ -1252,7 +1260,7 @@ fn template(
         ""
     };
     let list_markup = format!(
-        r#"<tmt-row class="flex-col"><tmt-repeat each="row.lines" as="line"><tmt-row id-bind="line.id" class="grid grid-cols-[1_1_{key_width}_1fr_{source_width}] gap-x-1 shrink-0"><tmt-text bind="line.cursor"/><tmt-text id="mark" bind="line.mark"/><tmt-text id="name" bind="line.name" token="accent" class="truncate-middle"/><tmt-text id="value" bind="line.value" token="text" wrap="true"/><tmt-text bind="line.source" token="dim" class="truncate-middle"/></tmt-row></tmt-repeat><tmt-repeat each="row.provider_lines" as="line"><tmt-row id-bind="line.id" class="grid grid-cols-[1_10_1fr_8] gap-x-1 shrink-0"><tmt-text bind="line.cursor"/><tmt-text id="name" bind="line.name" token="accent"/><tmt-text id="value" bind="line.value" token="text" wrap="true"/><tmt-text bind="line.source" token="dim"/></tmt-row></tmt-repeat><tmt-repeat each="row.description" as="description"><tmt-row class="grid grid-cols-[1_1_{key_width}_1fr_{source_width}] gap-x-1 shrink-0"><tmt-text/><tmt-text/><tmt-text/><tmt-text bind="description.text" token="muted" wrap="true" class="col-span-2"/></tmt-row></tmt-repeat><tmt-repeat each="row.heading" as="heading"><tmt-text bind="heading.text" token="dim" class="shrink-0"/></tmt-repeat></tmt-row>"#
+        r#"<tmt-row class="flex-col"><tmt-repeat each="row.lines" as="line"><tmt-row id-bind="line.id" class="grid grid-cols-[1_1_{key_width}_1fr_{source_width}] gap-x-1 shrink-0"><tmt-text bind="line.cursor"/><tmt-text id="mark" bind="line.mark"/><tmt-text id="name" bind="line.name" token="accent" class="truncate-middle"/><tmt-text id="value" bind="line.value" token="text" wrap="true"/><tmt-text bind="line.source" token="dim" class="truncate-middle"/></tmt-row></tmt-repeat><tmt-repeat each="row.provider_lines" as="line"><tmt-row id-bind="line.id" class="grid grid-cols-[11_1fr_8] gap-x-1 shrink-0"><tmt-text id="name" bind="line.name" token="accent"/><tmt-text id="value" bind="line.value" token="text" wrap="true"/><tmt-text bind="line.source" token="dim"/></tmt-row></tmt-repeat><tmt-repeat each="row.description" as="description"><tmt-row class="grid grid-cols-[1_1_{key_width}_1fr_{source_width}] gap-x-1 shrink-0"><tmt-text/><tmt-text/><tmt-text/><tmt-text bind="description.text" token="muted" wrap="true" class="col-span-2"/></tmt-row></tmt-repeat><tmt-repeat each="row.heading" as="heading"><tmt-text bind="heading.text" token="dim" class="shrink-0"/></tmt-repeat></tmt-row>"#
     );
     // Groups are disabled rows; setting identity and selection remain owned by the list.
     let markup = format!(
@@ -1292,7 +1300,7 @@ fn template(
             ),
             (
                 "provider_lines".into(),
-                scalar_row(&["id", "cursor", "name", "value", "source"]),
+                scalar_row(&["id", "name", "value", "source"]),
             ),
             ("description".into(), scalar_row(&["text"])),
             ("heading".into(), scalar_row(&["text"])),
@@ -1448,9 +1456,12 @@ pub(super) fn render(frame: &mut Frame, overlay: &Overlay, look: Look, body: Rec
             "description":[], "heading":heading}),
         );
         if let ProviderSection::Ready(providers) = providers {
-            rows.extend(providers.providers.iter().map(|provider| {
-                provider.paint_row(selected.as_deref(), row_width.saturating_sub(22))
-            }));
+            rows.extend(
+                providers
+                    .providers
+                    .iter()
+                    .map(|provider| provider.paint_row(row_width.saturating_sub(21))),
+            );
         }
     }
     let mut previous = None;
@@ -2037,8 +2048,7 @@ pub(in crate::board) mod tests {
             for text in [
                 "Providers",
                 "providers.toml",
-                "agy",
-                "--model",
+                "agy --model 'name with spaces'",
                 "file",
                 "LIMIT",
                 "hidden",
@@ -2046,33 +2056,43 @@ pub(in crate::board) mod tests {
                 assert!(first.contains(text), "{width}: missing {text}\n{first}");
             }
             assert!(!first.contains("never-print-test-value"), "{first}");
+            let styles = |f: &Fixture| {
+                let buffer = settings_buffer(f, width);
+                let style_for = |name: &str| {
+                    buffer
+                        .content
+                        .chunks(usize::from(width))
+                        .find_map(|cells| {
+                            cells
+                                .windows(name.len())
+                                .find(|slice| {
+                                    slice
+                                        .iter()
+                                        .zip(name.bytes())
+                                        .all(|(cell, byte)| cell.symbol().as_bytes() == [byte])
+                                })
+                                .map(|slice| slice[0].style())
+                        })
+                        .expect("provider name is visible")
+                };
+                (style_for("agy"), style_for("codex"))
+            };
+            let (highlighted, plain) = styles(&f);
+            assert_ne!(highlighted, plain);
             assert!(
-                first
+                !first
                     .lines()
-                    .any(|line| line.contains('›') && line.contains("agy")),
+                    .filter(|line| line.contains("agy") || line.contains("codex"))
+                    .any(|line| line.contains('›')),
                 "{first}"
             );
             let _ = press(&mut f.app, KeyCode::Down);
-            let next = settings_screen(&f, width);
-            assert!(next.contains("detected"), "{next}");
-            assert!(
-                next.lines()
-                    .any(|line| line.contains('›') && line.contains("codex")),
-                "{next}"
-            );
+            assert!(settings_screen(&f, width).contains("detected"));
+            assert_eq!(styles(&f), (plain, highlighted));
             let _ = press(&mut f.app, KeyCode::Tab);
-            let tab = settings_screen(&f, width);
-            assert!(
-                tab.lines()
-                    .any(|line| line.contains('›') && line.contains("codex")),
-                "{tab}"
-            );
+            assert_eq!(styles(&f), (plain, highlighted));
             let _ = press(&mut f.app, KeyCode::Up);
-            assert!(
-                settings_screen(&f, width)
-                    .lines()
-                    .any(|line| line.contains('›') && line.contains("agy"))
-            );
+            assert_eq!(styles(&f), (highlighted, plain));
             assert_eq!(
                 press(&mut f.app, KeyCode::Enter),
                 crate::board::app::Effect::None
@@ -2083,22 +2103,35 @@ pub(in crate::board) mod tests {
     }
 
     #[test]
+    fn provider_command_uses_posix_quotes_and_keeps_every_character_across_wraps() {
+        let mut document = provider_document();
+        document["providers"][1]["command"]["value"] =
+            json!(["agy", "--model", "name  with spaces", "it's", "", "漢字"]);
+        let providers = Providers::decode(&document).unwrap();
+        let shown = providers.providers[0].command_lines(9);
+        assert!(shown.iter().all(|line| line.width() <= 9));
+        assert_eq!(
+            shown.concat(),
+            "agy --model 'name  with spaces' 'it'\\''s' '' '漢字'"
+        );
+    }
+
+    #[test]
     fn provider_command_that_exceeds_the_screen_can_be_read_with_page_down() {
         let mut f = fixture("provider-page", "");
         let mut document = provider_document();
-        document["providers"][1]["command"]["value"] =
-            json!(["agy", "a".repeat(1200), "command-tail"]);
+        document["providers"][1]["command"]["value"] = json!(["agy", "a".repeat(1200), "zz"]);
         let overlay = f.app.settings.as_mut().unwrap();
         overlay.begin_providers();
         assert!(overlay.finish_providers(Ok(Providers::decode(&document).unwrap())));
         select(&mut f, "provider:agy");
         let first = settings_screen(&f, 60);
-        assert!(!first.contains("command-tail"), "{first}");
+        assert!(!first.contains("zz"), "{first}");
         let mut visited_tail = false;
         for _ in 0..8 {
             let _ = press(&mut f.app, KeyCode::PageDown);
             let page = settings_screen(&f, 60);
-            if page.contains("command-tail") {
+            if page.contains("zz") {
                 visited_tail = true;
                 assert!(f.app.settings.as_ref().unwrap().provider_selected());
                 break;
@@ -2158,15 +2191,16 @@ pub(in crate::board) mod tests {
             );
         }
     }
-    fn settings_screen(f: &Fixture, width: u16) -> String {
+    fn settings_buffer(f: &Fixture, width: u16) -> ratatui::buffer::Buffer {
         let overlay = f.app.settings.as_ref().unwrap();
         let mut terminal = Terminal::new(TestBackend::new(width, 40)).unwrap();
         terminal
             .draw(|frame| render(frame, overlay, f.app.look(), frame.area()))
             .unwrap();
-        terminal
-            .backend()
-            .buffer()
+        terminal.backend().buffer().clone()
+    }
+    fn settings_screen(f: &Fixture, width: u16) -> String {
+        settings_buffer(f, width)
             .content
             .chunks(usize::from(width))
             .map(|cells| cells.iter().map(|cell| cell.symbol()).collect::<String>())
