@@ -2161,6 +2161,18 @@ test('a structured page draws CLI blocks and keeps typing and an agent edit of t
     await expect.poll(textNow, { timeout: 30_000 }).toBe(expected);
 
     // Keep a draft while the serve is down; a concurrent CLI edit must survive its recovery.
+    // The error view also probes the serve on its own and would bring the list back before a press
+    // could (#7294). Refuse only that probe (its fetch alone asks for redirect: 'error'), so the
+    // list can come back only through Try again and this case proves the button recovers.
+    await page.evaluate(() => {
+      const original = window.fetch;
+      const held = Object.assign(window, { heldMountProbes: 0, originalFetch: original });
+      window.fetch = (input, init) =>
+        String(input instanceof Request ? input.url : input).endsWith('/api/session') &&
+        init?.redirect === 'error'
+          ? (held.heldMountProbes++, Promise.reject(new TypeError('mount probe held')))
+          : original(input, init);
+    });
     await block.click();
     await block.locator('[contenteditable="true"]').press(textEnd);
     await restartColab(world, door, async () => {
@@ -2182,8 +2194,16 @@ test('a structured page draws CLI blocks and keeps typing and an agent edit of t
         '--json',
       ]);
     });
-    await page.getByRole('button', { name: 'Try again', exact: true }).click({ timeout: 30_000 });
+    await expect
+      .poll(() =>
+        page.evaluate(() => (window as unknown as { heldMountProbes: number }).heldMountProbes),
+      )
+      .toBeGreaterThan(0);
+    await page.getByRole('button', { name: 'Try again', exact: true }).click();
     await expect(page.getByRole('tab', { name: /^All, \d+\+?$/ })).toBeVisible({ timeout: 30_000 });
+    await page.evaluate(() => {
+      window.fetch = (window as unknown as { originalFetch: typeof fetch }).originalFetch;
+    });
     await showAllPages(page);
     await page.getByRole('link', { name: 'Structured', exact: true }).click();
     const restored = page.getByRole('status').filter({ hasText: 'Your unsaved text was restored' });
