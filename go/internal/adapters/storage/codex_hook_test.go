@@ -525,6 +525,60 @@ func TestCodexHookSharedLeaseKeepsForegroundAndThread(t *testing.T) {
 	}
 }
 
+func TestIndependentCodexLifecycleFencesStartAndClosesTheExactBatch(t *testing.T) {
+	parallelStorageFixture(t)
+	store := bindingFixture(t)
+	binding := publishBindingFixture(t, store, reservationFixture(bindingID1, bindingOwnerID, "%1"))
+	adoption := initialSessionTestInput(resumeFixtureSnapshot(t, store, binding.IdentityID), core.DriverCodex)
+	writeBindingTest(t, store, func(tx ports.StoreTx) error {
+		ok, err := tx.Bindings().AdoptInitialSession(adoption)
+		requireBindingChange(t, ok, err, true)
+		return nil
+	})
+	binding = *resumeFixtureSnapshot(t, store, binding.IdentityID).PriorBinding
+	observeCodexFixture(t, store, ports.CodexHookObservation{Expected: binding, Runtime: adoption.Runtime,
+		Session: adoption.ProviderSession, Mode: core.ResumeRuntimeEmbedded, Kind: core.CodexHookTurnStarted,
+		Turn: "exact-turn", ObservedAtMs: 2600}, true)
+	before := resumeFixtureSnapshot(t, store, binding.IdentityID)
+	event := ports.IndependentCodexLifecycle{Expected: *before.PriorBinding, Fence: before.Fence, Runtime: adoption.Runtime,
+		ProviderSession: adoption.ProviderSession, Transition: core.LaunchTransitionStarted, Model: new("codex-test"), ObservedAtMs: 2700}
+	observe := func(event ports.IndependentCodexLifecycle, want bool) {
+		writeBindingTest(t, store, func(tx ports.StoreTx) error {
+			ok, err := tx.Bindings().ObserveIndependentCodexLifecycle(event)
+			requireBindingChange(t, ok, err, want)
+			return nil
+		})
+	}
+	stale := event
+	stale.Fence.Digest[0]++
+	observe(stale, false)
+	if after := resumeFixtureSnapshot(t, store, binding.IdentityID); !reflect.DeepEqual(before, after) {
+		t.Fatal("stale startup changed the recorded binding or preferences")
+	}
+	observe(event, true)
+	started := resumeFixtureSnapshot(t, store, binding.IdentityID)
+	state := readDriverState(started.Selected.State)
+	if state == nil || state.activity != nil || started.PreferredDriver == nil || *started.PreferredDriver != core.DriverCodex ||
+		started.ResumeModel == nil || *started.ResumeModel != "codex-test" {
+		t.Fatalf("independent started state = %+v", started)
+	}
+	var closed *uint64
+	if err := store.db.QueryRowContext(t.Context(), "SELECT closed_ms FROM capture_batches WHERE provider_turn='exact-turn'").Scan(&closed); err != nil || closed != nil {
+		t.Fatalf("same-key startup closed the batch: %v (%v)", closed, err)
+	}
+	event.Expected, event.Transition, event.ObservedAtMs = *started.PriorBinding, core.LaunchTransitionEnded, 2800
+	observe(event, true)
+	ended := resumeFixtureSnapshot(t, store, binding.IdentityID)
+	if ended.PriorBinding.Session.RuntimeState != "unknown" || ended.PriorBinding.Session.LastTransition == nil ||
+		*ended.PriorBinding.Session.LastTransition != "ended" || !reflect.DeepEqual(ended.Selected, started.Selected) {
+		t.Fatalf("independent ended state = %+v", ended)
+	}
+	if err := store.db.QueryRowContext(t.Context(), "SELECT closed_ms FROM capture_batches WHERE provider_turn='exact-turn'").Scan(&closed); err != nil ||
+		closed == nil || *closed != event.ObservedAtMs {
+		t.Fatalf("same-key end failed to close the batch: %v (%v)", closed, err)
+	}
+}
+
 func TestIndependentCodexPromptWriterKeepsRepeatAndTurnlessReadOnly(t *testing.T) {
 	parallelStorageFixture(t)
 	store := bindingFixture(t)

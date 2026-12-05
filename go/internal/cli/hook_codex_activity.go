@@ -62,6 +62,49 @@ func (app application) runIndependentCodexPrompt(ctx context.Context, root home.
 	})
 }
 
+func (app application) runIndependentCodexLifecycle(ctx context.Context, root home.Root, event codex.LifecycleHook) (output.Report, bool) {
+	return app.withIndependentCodex(ctx, root, nil, func(store ports.Store, current *core.ResumeSnapshot,
+		probe core.EndpointProbe, incarnation core.ProcessIncarnation, _ func() (*core.ResumeSnapshot, error),
+	) output.Report {
+		binding := *current.PriorBinding
+		state := binding.Session
+		if state.PlainProgram != nil || state.Runtime == nil || *state.Runtime != incarnation ||
+			state.ProviderSessionID == nil || *state.ProviderSessionID != event.Session {
+			return hookReport{}
+		}
+		starting := event.Transition == codex.HookStarted
+		transition := core.LaunchTransition(event.Transition)
+		next, ok := state.ProposeCodex(incarnation, event.Session, transition, starting)
+		if !ok || starting && state.RuntimeState != "running" {
+			return codexHookReport{}
+		}
+		now := hookNowMs()
+		var committed bool
+		err := hookCommit(ctx, store, func(tx ports.StoreTx) error {
+			var err error
+			committed, err = tx.Bindings().ObserveIndependentCodexLifecycle(ports.IndependentCodexLifecycle{
+				Expected: binding, Fence: current.Fence, Runtime: incarnation, ProviderSession: event.Session,
+				Transition: transition, Model: event.Model, ObservedAtMs: now,
+			})
+			return err
+		})
+		if err != nil || !committed {
+			return codexHookReport{}
+		}
+		app.refreshHookPaneBadge(ctx, root, binding)
+		noteHookWorkspace(ctx, binding.Server)
+		if !starting {
+			return hookReport{}
+		}
+		next.StartRefusal = nil
+		text, available := hookStartContextTextWithSession(ctx, root, binding, event.Session, probe, false, &next)
+		if !available {
+			return codexHookReport{}
+		}
+		return hookReport{context: encodeHookContext(text)}
+	})
+}
+
 func (app application) runCodexActivity(ctx context.Context, root home.Root, launch *hookCoordinates,
 	event codex.ActivityHook, activityOnly bool,
 ) output.Report {

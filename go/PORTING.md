@@ -2938,7 +2938,12 @@ the job-style advisory wake in orch_job_wake.go; decide whether to keep it
   `withIndependentCodex`, `runIndependentCodexPrompt`,
   `drivers/codex/hook_payload.go::DecodeIndependentPrompt`,
   `storage/codex_hook.go::ObserveCodexHook` and `codex_activity.go::observeCodexTurnStart`.
-  Ownerless Codex same-key lifecycle and Stop are the next slices.
+  Same-key ownerless Codex SessionStart commits after_start before rehydration;
+  SessionEnd closes the exact batch and preserves the remembered key.
+  Codex lifecycle handoff above 6fac3c9b82: `hook_codex.go::runCodexLifecycle`,
+  `hook_codex_activity.go::runIndependentCodexLifecycle`, and
+  `storage/codex_hook.go::ObserveIndependentCodexLifecycle`.
+  Ownerless Codex ordinary Stop is the next slice.
   Landed: poc/go is 8219a1b3c0 (12-05 ~08:40 JST). It holds the CLI-30 batch
   2 API pairs; the Digest claim, flush and wake.step pairs, offline and
   live; the orch pairs and why producers and the live 'orch job send' pair,

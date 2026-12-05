@@ -571,6 +571,7 @@ IFS= read -r keep
 	first := event(2, session)
 	afterPrompt := independentContextRow(t, ctx, root.Database, named.ID, pane.PaneID)
 	mode := "default"
+	startIndex, wantCalls := 5, "context\ncontext\ncontext\n"
 	if provider == "codex" {
 		mode = "embedded"
 	}
@@ -616,14 +617,15 @@ IFS= read -r keep
 			FROM capture_batches WHERE identity_id=?`, named.ID).Scan(&rows); err != nil || rows != `[["fixture-turn",null]]` {
 			t.Fatalf("same-turn and turnless prompts changed batches: %s (%v)", rows, err)
 		}
-		return first
+		startIndex, wantCalls = 6, wantCalls+"context\n"
 	}
-	start := send(5, fmt.Sprintf(`{"hook_event_name":"SessionStart","source":"startup","session_id":%q,"model":"claude-test"}`, session))
+	model := provider + "-test"
+	start := send(startIndex, fmt.Sprintf(`{"hook_event_name":"SessionStart","source":"startup","session_id":%q,"model":%q}`, session, model))
 	if !strings.HasPrefix(start, `{"hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":"TMT identity: \"Prompt Reader\" (saved)\n`) ||
 		!strings.Contains(start, `Extension ctxfix (informational): \"private independent context\"\n`) {
 		t.Fatalf("same-key startup context = %q", start)
 	}
-	calls("context\ncontext\ncontext\n")
+	calls(wantCalls)
 	if got := independentContextRow(t, ctx, root.Database, named.ID, pane.PaneID); got != wantRow {
 		t.Fatalf("startup changed ownerless session coordinates: %+v", got)
 	}
@@ -640,10 +642,25 @@ IFS= read -r keep
 	}
 	var state map[string]json.RawMessage
 	if err := json.Unmarshal([]byte(document), &state); err != nil || version != 5 || len(state) != 2 ||
-		string(state["model"]) != `"claude-test"` || !strings.HasPrefix(string(state["observed"]), `{"model":"claude-test","observedAtMs":`) {
+		string(state["model"]) != strconv.Quote(model) ||
+		!strings.HasPrefix(string(state["observed"]), fmt.Sprintf(`{"model":%q,"observedAtMs":`, model)) {
 		t.Fatalf("ownerless after_start state = v%d %s (%v)", version, document, err)
 	}
-	endIndex, wantCalls := 6, "context\ncontext\ncontext\n"
+	endIndex := startIndex + 1
+	if provider == "codex" {
+		if got := event(7, session); got != want {
+			t.Fatalf("prompt after startup = %q, want %q", got, want)
+		}
+		run(env, "extension", "hooks", "disable", "ctxfix", "--json")
+		if got := event(8, session); got != "" {
+			t.Fatalf("disabled extension prompt = %q", got)
+		}
+		run(env, "extension", "hooks", "enable", "ctxfix", "--json")
+		if got := event(9, session); got != want {
+			t.Fatalf("re-enabled extension prompt = %q, want %q", got, want)
+		}
+		endIndex, wantCalls = 10, wantCalls+"context\ncontext\n"
+	}
 	if stopMode != "" {
 		checkIndependentClaudeStops(t, ctx, root, db, stopMode, session, want, send, event)
 		endIndex, wantCalls = 11, wantCalls+"context\n"

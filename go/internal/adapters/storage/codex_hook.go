@@ -10,6 +10,53 @@ import (
 
 const launchTransitionEnded core.LaunchTransition = "ended"
 
+// ObserveIndependentCodexLifecycle is native commit_session for the same
+// embedded key on an already admitted, ownerless tmux binding.
+func (r bindingRows) ObserveIndependentCodexLifecycle(event ports.IndependentCodexLifecycle) (bool, error) {
+	expected, runtime, session := event.Expected, event.Runtime, event.ProviderSession
+	state := expected.Session
+	starting := event.Transition == core.LaunchTransitionStarted
+	if expected.Server.Host != "tmux" || state.LaunchOwner != nil || state.PlainProgram != nil ||
+		state.Runtime == nil || *state.Runtime != runtime || state.ProviderSessionID == nil || *state.ProviderSessionID != session ||
+		!safeTime(event.ObservedAtMs) || !safeTime(runtime.PID) || !validStart(runtime.StartIdentity) || !validStart(session) ||
+		(starting && state.RuntimeState != "running") || (!starting && event.Transition != core.LaunchTransitionEnded) {
+		return false, nil
+	}
+	next, ok := state.ProposeCodex(runtime, session, event.Transition, starting)
+	if !ok {
+		return false, nil
+	}
+	if !starting {
+		current, err := r.FindByIdentity(expected.IdentityID)
+		if err != nil || !matchBinding(current, &expected, false) {
+			return false, err
+		}
+		return r.replaceObservedSession(expected.ID, state, next, event.ObservedAtMs)
+	}
+	current, err := r.ReadResume(expected.IdentityID)
+	if err != nil || current == nil || current.Fence != event.Fence || !matchBinding(current.PriorBinding, &expected, false) {
+		return false, err
+	}
+	selected := current.Selected
+	if selected == nil || selected.Driver != core.DriverCodex || selected.Mode != core.ResumeRuntimeEmbedded ||
+		selected.ProviderSession != session {
+		return false, nil
+	}
+	encoded, version, err := independentStartDocument(selected.State, event.Model, event.ObservedAtMs)
+	if err != nil {
+		return false, err
+	}
+	changed, err := r.replaceObservedSession(expected.ID, state, next, event.ObservedAtMs)
+	if err != nil || !changed {
+		return false, err
+	}
+	if _, err := r.exec("UPDATE bindings SET runtime_start_refusal=NULL WHERE id=?", expected.ID); err != nil {
+		return false, err
+	}
+	err = r.rememberDriverSession(expected.IdentityID, core.DriverCodex, string(core.ResumeRuntimeEmbedded), session, encoded, version)
+	return err == nil, err
+}
+
 func (r bindingRows) ObserveCodexHook(event ports.CodexHookObservation) (bool, error) {
 	shared := event.Mode == core.ResumeRuntimeShared
 	// CaptureStore owns terminal activities and their durable receipts.

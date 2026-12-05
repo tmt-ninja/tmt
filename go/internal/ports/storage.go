@@ -85,6 +85,7 @@ type BindingRepo interface {
 	ObserveLaunchActivity(LaunchActivityObservation) (bool, error)
 	ObserveClaudeLifecycle(ClaudeLifecycleObservation) (bool, error)
 	ObserveIndependentClaudeStart(IndependentClaudeStart) (bool, error)
+	ObserveIndependentCodexLifecycle(IndependentCodexLifecycle) (bool, error)
 	ReadCaptureSelectionFingerprint(core.BindingID) (string, error)
 	ObserveCodexHook(CodexHookObservation) (bool, error)
 	ReadAgyHookTarget(core.EndpointKey) (*AgyHookTarget, error)
@@ -134,6 +135,16 @@ type IndependentClaudeStart struct {
 	Fence           core.ResumeFence
 	Runtime         core.ProcessIncarnation
 	ProviderSession string
+	Model           *string
+	ObservedAtMs    uint64
+}
+
+type IndependentCodexLifecycle struct {
+	Expected        core.Binding
+	Fence           core.ResumeFence
+	Runtime         core.ProcessIncarnation
+	ProviderSession string
+	Transition      core.LaunchTransition
 	Model           *string
 	ObservedAtMs    uint64
 }
