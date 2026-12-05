@@ -2287,6 +2287,15 @@ fn reclaim_estimate_excludes_a_non_owner_stream_even_with_an_active_tail() {
 
 #[test]
 fn reclaim_estimate_includes_admitted_owner_stream_with_an_active_tail() {
+    assert_reclaims_local_owner_history(false);
+}
+
+#[test]
+fn reclaim_ignores_an_upgraded_stores_stale_publication_cursor() {
+    assert_reclaims_local_owner_history(true);
+}
+
+fn assert_reclaims_local_owner_history(previously_synced: bool) {
     let (mut f, _) = deleted_owner_history("current", false);
     let mut device = f.owner_device("30000000-0000-4000-8000-000000000093", 93);
     let (seq, head) = device.type_text(&mut f, "owner history");
@@ -2315,6 +2324,16 @@ fn reclaim_estimate_includes_admitted_owner_stream_with_an_active_tail() {
         )
         .unwrap();
     device.type_text(&mut f, " new owner tail");
+    let stale_cursor = format!("{:020}", seq - 1);
+    if previously_synced {
+        f.sql()
+            .execute(
+                "INSERT INTO cloud_publications VALUES (?1, '1', ?2, ?3, 'owner', ?4, ?4)",
+                rusqlite::params![PAGE, device.id, [42_u8; 32].as_slice(), stale_cursor],
+            )
+            .unwrap();
+        f.store = Store::open(&f.layout).unwrap();
+    }
     let mut decoder = f.decoder();
     let preview =
         tmt_colab::storage::reclaim(&mut f.store, &f.key, PAGE, &mut decoder, true).unwrap();
@@ -2326,6 +2345,18 @@ fn reclaim_estimate_includes_admitted_owner_stream_with_an_active_tail() {
         tmt_colab::storage::reclaim(&mut f.store, &f.key, PAGE, &mut decoder, false).unwrap();
     assert!(result.error.is_none());
     assert!(result.freed.history.unwrap() > 0);
+    assert_eq!(f.store.payload(scope, seq).unwrap(), None);
+    if previously_synced {
+        let retained: String = f
+            .sql()
+            .query_row(
+                "SELECT confirmed_seq FROM cloud_publications WHERE page=?1 AND epoch='1' AND stream=?2",
+                rusqlite::params![PAGE, device.id],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(retained, stale_cursor);
+    }
 }
 
 #[test]

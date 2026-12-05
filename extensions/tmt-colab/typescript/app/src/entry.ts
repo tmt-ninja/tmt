@@ -1,5 +1,4 @@
 import { generatedId, requireValue } from '@tmt/colab-client';
-import { isHostedOrigin } from './hosted-location.js';
 import { hintFragment, pageSearch, type PageHint } from './reading-link.js';
 import { validShellAnchor } from './shell.js';
 
@@ -24,14 +23,11 @@ export function designBase(path = location.pathname): '/design' | '/colab/design
     : '/colab/design';
 }
 
-/** Remote supplies the internal mount; public location carries only a display target. The hosted
- * static origin serves the same paths with no Remote mount, so it is never a public entry. Inside
- * the TMT app a paired Colab reads through its mount exactly as a public entry does. */
-export function publicEntry(path = location.pathname, origin = location.origin): boolean {
+/** Remote supplies the internal mount; the public location carries only the display target. */
+export function publicEntry(path = location.pathname): boolean {
   if (shellMount !== undefined) return shellMount !== null;
   return (
-    !isHostedOrigin(origin) &&
-    (path === '/colab' || path === '/colab/' || /^\/(?:p|read)\/[A-Za-z0-9_-]{4,64}$/.test(path))
+    path === '/colab' || path === '/colab/' || /^\/(?:p|read)\/[A-Za-z0-9_-]{4,64}$/.test(path)
   );
 }
 /** The URL the renderer frame and the bundled page runtime resolve against: the paired mount at a

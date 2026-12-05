@@ -100,16 +100,12 @@ describe('release rehearsal selection', () => {
     expect(select(changed)).toEqual(all);
   });
 
-  it.each([
-    'extensions/tmt-remote/typescript/remote-client/src/firebase-client.ts',
-    'extensions/tmt-remote/typescript/remote-client/vite.firebase.config.ts',
-    'extensions/tmt-remote/typescript/remote-client/firebase-build-pin.json',
-  ])('attributes the pinned hosted SDK input to both released consumers: %s', (changed) => {
+  it('attributes the shared direct Remote SDK to both released consumers', () => {
+    const changed = 'extensions/tmt-remote/typescript/remote-client/src/browser.ts';
     expect([...releasedComponentNamesOfPath(changed, map)].sort()).toEqual([
       'tmt-colab',
       'tmt-remote',
     ]);
-    // Frontend inputs keep their existing PR checks; they do not select release rehearsal alone.
     expect(select(changed)).toEqual([]);
   });
 

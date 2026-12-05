@@ -165,16 +165,6 @@ fn grammar() -> Command {
         outputs: OutputModes::Human,
         details: "Prints the canonical skill bytes without core discovery, storage access or a running server. Install through tmt extension install colab --skills; this command only reads the embedded instructions. An optional reference name prints its exact bundled bytes; tmt-design-system prints the companion skill for using design systems.",
     };
-    const HOSTING_BUNDLE: CommandSpec = CommandSpec {
-        name: "hosting-bundle",
-        summary: "Print the manifest of this release's hosted files",
-        examples: &[Example {
-            command: "tmt colab hosting-bundle --json",
-            note: "Read public file paths and integrity metadata for Remote deployment",
-        }],
-        outputs: OutputModes::Json,
-        details: "Returns absolute paths, lengths, digests, content types and CSP for the installed plain hosted tree (dev: dist-hosted). No asset bytes, copy, core discovery, app override, storage or network. An executable built without a hosted inventory returns COLAB_UNAVAILABLE.",
-    };
     const SERVE: CommandSpec = CommandSpec {
         name: "serve",
         summary: "Serve a local space in the background",
@@ -194,16 +184,6 @@ fn grammar() -> Command {
         ],
         outputs: OutputModes::HumanAndJson,
         details: "Human output starts in the background and returns once the space and the Remote door are ready; use tmt colab stop to end it.\n--foreground keeps the serve owned by this command until Ctrl-C or SIGTERM. Bare --json remains foreground; use --background --json to detach.\nRunning it again while it serves shows the running page and opens it per your settings; --json reports COLAB_ALREADY_SERVING.\nListens only on <data root>/colab/door.sock. Attaches to a running Remote door, or starts tmt remote serve itself, and prints the state and the next step (pairing for page access stays explicit: tmt remote pair; sending to agents requires tmt remote pair --talk or enabling sending in Remote settings).\nStopping closes the socket, its workers and tunnels, then stops a door it started; an attached door keeps running.",
-    };
-    const DEPLOY_DECLARATION: CommandSpec = CommandSpec {
-        name: "deploy-declaration",
-        summary: "Print Colab's Firestore backend declaration",
-        examples: &[Example {
-            command: "tmt colab deploy-declaration --json",
-            note: "Read the declaration and admission Rules compiled into this executable",
-        }],
-        outputs: OutputModes::Json,
-        details: "For tmt remote deploy firestore, which runs it through the installed tmt. One strict JSON object, a pure function of this executable: it reads no Colab state, network or provider and changes nothing.",
     };
     const STOP: CommandSpec = CommandSpec {
         name: "stop",
@@ -360,20 +340,6 @@ fn grammar() -> Command {
                             .map(|(name, _)| *name),
                     )),
             ))
-            .subcommand(
-                tmt_cli_style::command(&DEPLOY_DECLARATION)
-                    .hide(true)
-                    .arg(
-                        Arg::new("json")
-                            .long("json")
-                            .required(true)
-                            .action(ArgAction::SetTrue)
-                            .help("Output one JSON document"),
-                    ),
-            )
-            .subcommand(tmt_cli_style::command(&HOSTING_BUNDLE).arg(
-                Arg::new("json").long("json").action(ArgAction::SetTrue).help("Print the versioned bundle as JSON"),
-            ))
             .subcommand(tmt_cli_style::command(&STOP))
             .subcommand(open_args(
                 tmt_cli_style::command(&OPEN)
@@ -515,16 +481,6 @@ fn run(matches: &clap::ArgMatches) -> Result<()> {
     }
     if command == "template" {
         return cli_template::run(args);
-    }
-    if command == "deploy-declaration" {
-        return tmt_colab::deploy_declaration::run();
-    }
-    if command == "hosting-bundle" {
-        let mut output = tmt_cli_style::stream::stdout(true);
-        output.write_all(&tmt_colab::hosting::bundle()?)?;
-        output.write_all(b"\n")?;
-        output.flush()?;
-        return Ok(());
     }
     // Ordinary markup needs no core or local store. The checker resolves a space design pin
     // on demand; --page additionally needs the current attachment and question registry.

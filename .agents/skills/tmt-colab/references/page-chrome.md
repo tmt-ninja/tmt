@@ -213,7 +213,7 @@ and Reopen. Link editors see “Only the page owner can change this here”, nev
 owner's store. Both editors capture one verified revision and retain choices on refusal. Source keeps
 its own draft/save lifetime; metadata neither subscribes to keystrokes nor replaces its save owner. The
 shared-link reader keeps its existing Info surface: creator attribution and the same read-only registry
-rows, with no metadata write callback or owner-store CLI guidance. Native and hosted readers derive
+rows, with no metadata write callback or owner-store CLI guidance. Local readers derive
 those rows from their already-admitted own records; no extra read, pairing or Ask is introduced.
 
 Home keeps one vertical list viewport. Pins come first, then the stage tabs row, which ends with

@@ -160,45 +160,17 @@ impl Running {
         release: Option<Arc<tmt_colab::serve_release::ServeRelease>>,
         rekey_probe: Option<std::sync::mpsc::Sender<()>>,
     ) -> Self {
-        Self::start_all(
-            tunnels,
-            app,
-            release,
-            rekey_probe,
-            None,
-            Arc::default(),
-            false,
-        )
+        Self::start_all(tunnels, app, release, rekey_probe, Arc::default(), false)
     }
     /// The page is a page of blocks made by the create transition, as `page create --structured`.
     fn start_blocks() -> Self {
-        Self::start_all(
-            Tunnels::PRODUCT,
-            None,
-            None,
-            None,
-            None,
-            Arc::default(),
-            true,
-        )
-    }
-    fn start_with_cloud(tunnels: Tunnels, cloud: tmt_colab::cloud_sync::Config) -> Self {
-        Self::start_all(
-            tunnels,
-            None,
-            None,
-            None,
-            Some(cloud),
-            Arc::default(),
-            false,
-        )
+        Self::start_all(Tunnels::PRODUCT, None, None, None, Arc::default(), true)
     }
     fn start_all(
         tunnels: Tunnels,
         app: Option<tmt_colab::assets::App>,
         release: Option<Arc<tmt_colab::serve_release::ServeRelease>>,
         rekey_probe: Option<std::sync::mpsc::Sender<()>>,
-        cloud: Option<tmt_colab::cloud_sync::Config>,
         save_gate: SaveGate,
         blocks: bool,
     ) -> Self {
@@ -212,7 +184,6 @@ impl Running {
         let layout = Layout::open(&root).unwrap();
         let key = Keyring::open(&layout).unwrap();
         let space = key.space_id.clone();
-        let owner = key.owner_public();
         let store = Store::open(&layout).unwrap();
         if !blocks {
             store.create_page(PAGE).unwrap();
@@ -306,10 +277,6 @@ impl Running {
             .with_app(app);
         let socket = match release {
             Some(release) => socket.with_release(release),
-            None => socket,
-        };
-        let socket = match cloud {
-            Some(cloud) => socket.with_cloud_sync(&layout, owner, cloud).unwrap(),
             None => socket,
         };
         let socket = if observes_rekey {
@@ -1488,7 +1455,7 @@ fn the_first_object_channel_does_not_wait_for_local_history_maintenance() {
     let (entered, started) = std::sync::mpsc::channel();
     let (release, blocked) = std::sync::mpsc::channel();
     let gate = Arc::new(Mutex::new(Some((entered, blocked))));
-    let server = Running::start_all(Tunnels::PRODUCT, None, None, Some(probe), None, gate, false);
+    let server = Running::start_all(Tunnels::PRODUCT, None, None, Some(probe), gate, false);
     let started = started.recv_timeout(Duration::from_secs(10));
     let channel = started.is_ok().then(|| {
         negotiate(Instant::now() + Duration::from_secs(3), || {
@@ -6948,39 +6915,6 @@ fn an_owner_device_asks_for_usage_and_a_combine_and_a_public_reader_cannot() {
         );
     }
     assert_eq!(fs::read(layout.directory.join("space.db")).unwrap(), before);
-}
-
-#[test]
-fn the_serve_runs_cloud_sync_once_listening_asks_remote_once_and_joins_it_at_stop() {
-    use tmt_colab::cloud_sync::{ActivationFailure, Config, Refusal};
-    let activations = Arc::new(AtomicUsize::new(0));
-    let reports = Arc::new(Mutex::new(Vec::<String>::new()));
-    let (count, sink) = (Arc::clone(&activations), Arc::clone(&reports));
-    let server = Running::start_with_cloud(
-        Tunnels::PRODUCT,
-        Config {
-            activate: Arc::new(move |_| {
-                count.fetch_add(1, Ordering::SeqCst);
-                Err(ActivationFailure::Remote(Refusal {
-                    code: "REMOTE_STATE_UNAVAILABLE".into(),
-                    state: None,
-                }))
-            }),
-            report: Arc::new(move |line| sink.lock().unwrap().push(line.to_owned())),
-            declaration_digest: "b".repeat(64),
-        },
-    );
-    let deadline = Instant::now() + Duration::from_secs(10);
-    while activations.load(Ordering::SeqCst) == 0 {
-        assert!(Instant::now() < deadline, "Remote was never asked");
-        std::thread::sleep(Duration::from_millis(20));
-    }
-    // A refusal Remote will not change by itself is neither retried nor shown to a person.
-    std::thread::sleep(Duration::from_millis(500));
-    assert_eq!(activations.load(Ordering::SeqCst), 1);
-    assert!(reports.lock().unwrap().is_empty());
-    // Dropping the server stops the serve, which joins the worker before returning.
-    drop(server);
 }
 
 const REQUEST_LINK: &str = "20000000-0000-4000-8000-000000000001";

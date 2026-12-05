@@ -23,7 +23,6 @@
     "document-images.spec.ts": 35,
     "export.spec.ts": 10,
     "harness.spec.ts": 40,
-    "hosted-bundle.spec.ts": 5,
     "idle-tab.spec.ts": 156,
     "management.spec.ts": 47,
     "mention-send.spec.ts": 11,

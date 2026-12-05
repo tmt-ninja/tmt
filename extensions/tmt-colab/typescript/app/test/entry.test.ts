@@ -11,13 +11,10 @@ import { deriveSpaceId, encodeBinary } from '@tmt/colab-client';
 import { readerUrl, parseReaderFragment } from '../src/reader-link.js';
 afterEach(() => vi.unstubAllGlobals());
 it('accepts exactly the public display-entry grammar on a Remote door only', () => {
-  const door = 'https://door.test';
   for (const path of ['/colab', '/colab/', '/p/12345678', '/read/abcd-ef'])
-    expect(publicEntry(path, door)).toBe(true);
+    expect(publicEntry(path)).toBe(true);
   for (const path of ['/', '/p/abc', '/p/abcd/', '/read/abcd?seed=x', '/r/abcd', '/p/abcd/extra'])
-    expect(publicEntry(path, door)).toBe(false);
-  // The hosted static origin has no Remote mount to name.
-  expect(publicEntry('/read/abcd-ef', 'https://demo-colab-reader.web.app')).toBe(false);
+    expect(publicEntry(path)).toBe(false);
 });
 it('uses only the Remote-supplied same-origin canonical mount at public entries', () => {
   vi.stubGlobal('location', { pathname: '/p/12345678', origin: 'https://door.test' });

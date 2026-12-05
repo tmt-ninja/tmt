@@ -15,7 +15,6 @@ import { syncBuiltinESMExports } from 'node:module';
 
 vi.mock('../../scripts/colab-runtime-proof.mjs', () => ({
   verifyColabApp: vi.fn(),
-  verifyColabHosting: vi.fn(),
 }));
 import { runCli, withSandbox } from '../support/cli-process.js';
 

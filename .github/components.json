@@ -157,18 +157,6 @@
           "packageRoot": "extensions/tmt-colab/typescript/app",
           "releaseScript": "scripts/build-native-artifact.sh",
           "reason": "The canonical release script builds the app and pins this directory before Cargo generates immutable asset snapshots."
-        },
-        {
-          "includeSite": "extensions/tmt-colab/rust/tmt-colab/src/hosting.rs",
-          "expression": "concat!(env!(\"OUT_DIR\"), \"/colab_hosting.rs\")",
-          "generator": "extensions/tmt-colab/rust/tmt-colab/build/hosting.rs",
-          "generatorBlob": "acab2593599318de6351b8ae3e7e5e3fb6e8a236",
-          "buildScript": "extensions/tmt-colab/rust/tmt-colab/build.rs",
-          "variable": "TMT_COLAB_HOSTING_DIR",
-          "inputDirectory": "extensions/tmt-colab/typescript/app/dist-hosted",
-          "packageRoot": "extensions/tmt-colab/typescript/app",
-          "releaseScript": "scripts/build-native-artifact.sh",
-          "reason": "The canonical release script builds the pinned Remote Firebase client and hosted app, then pins this directory before Cargo records only portable hosted metadata; the plain tree ships beside the executable."
         }
       ],
       "release": true,
@@ -305,17 +293,13 @@
       ]
     },
     {
-      "id": "colab-protected-hosting",
+      "id": "colab-native-app-inputs",
       "consumers": ["native"],
-      "why": "Hosted-bundle build and entry/config inputs retain full native verification ahead of browser-only rules.",
+      "why": "Colab embedded app build and entry/config inputs retain full native verification ahead of browser-only rules.",
       "paths": [
         ".github/workflows/colab-browser.yml",
-        "extensions/tmt-remote/typescript/remote-client/firebase-build-pin.json",
-        "extensions/tmt-remote/typescript/remote-client/vite.firebase.config.ts",
-        "extensions/tmt-colab/rust/tmt-colab/build/hosting.rs",
         "extensions/tmt-colab/typescript/app/package.json",
         "extensions/tmt-colab/typescript/app/vite.config.ts",
-        "extensions/tmt-colab/typescript/app/acceptance/hosted-bundle.spec.ts",
         "extensions/tmt-colab/typescript/app/src/**-build.*",
         "extensions/tmt-colab/typescript/app/src/main.*",
         "extensions/tmt-colab/typescript/app/src/**-main.*",
@@ -326,7 +310,7 @@
     {
       "id": "colab-browser-only",
       "consumers": [],
-      "why": "Code quality always checks, tests and builds the app; existing Colab component and hosted-reader selectors retain their independent coverage. Required native jobs do not read these browser sources.",
+      "why": "Code quality always checks, tests and builds the app; the Colab component and native served selectors retain their independent coverage. Required native jobs do not read these browser sources.",
       "paths": [
         "extensions/tmt-colab/typescript/app/src/**.ts",
         "extensions/tmt-colab/typescript/app/src/**.tsx",

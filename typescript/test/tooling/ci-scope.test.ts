@@ -1280,27 +1280,26 @@ describe('component map', () => {
     return () => parseComponentMap(JSON.stringify(value));
   };
 
-  it('admits the canonical two-generator map and retains single-generator maps', () => {
+  it('pins the local Colab generated input', () => {
     expect(
       map.components
         .find((component) => component.name === 'tmt-colab')!
         .generatedInputs.map((entry) => entry.variable)
-    ).toEqual(['TMT_COLAB_APP_DIR', 'TMT_COLAB_HOSTING_DIR']);
-    const single = JSON.parse(mapText);
-    single.components['tmt-colab'].generatedInputs.pop();
-    expect(
-      parseComponentMap(JSON.stringify(single)).components.find(
-        (component) => component.name === 'tmt-colab'
-      )!.generatedInputs
-    ).toHaveLength(1);
+    ).toEqual(['TMT_COLAB_APP_DIR']);
   });
 
   it.each(['reversed', 'variable', 'generator', 'includeSite', 'third'])(
-    'rejects %s generated-input drift',
+    'rejects %s generated-input drift in a historical two-generator map',
     (drift) => {
       expect(
         invalid((value) => {
           const entries = value.components['tmt-colab'].generatedInputs;
+          entries.push({
+            ...entries[0],
+            variable: 'TMT_COLAB_HOSTING_DIR',
+            generator: 'extensions/tmt-colab/rust/tmt-colab/build/hosting.rs',
+            includeSite: 'extensions/tmt-colab/rust/tmt-colab/src/hosting.rs',
+          });
           if (drift === 'reversed') entries.reverse();
           else if (drift === 'third')
             entries.push({
@@ -2685,7 +2684,7 @@ describe('CI diff and command integration', () => {
     'extensions/tmt-colab/rust/tmt-colab/src/serve_release.rs',
     'extensions/tmt-colab/rust/tmt-colab/src/deploy_declaration.rs',
     'extensions/tmt-colab/rust/tmt-colab/tests/state.rs',
-    'extensions/tmt-remote/typescript/remote-client/src/firebase-client.ts',
+    'extensions/tmt-remote/typescript/remote-client/src/browser.ts',
     '.agents/skills/tmt-dev/references/development.md',
     'unknown/input',
   ])('does not select the Colab chrome spec for %s', (file) => {
