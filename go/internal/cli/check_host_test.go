@@ -128,6 +128,8 @@ esac
 		{"native", os.Getenv("TMT_GO_PARITY_NATIVE"), "TMT_HOME", "ended"},
 		{"go", launcher, flavor.EnvHome, "ownerless"},
 		{"native", os.Getenv("TMT_GO_PARITY_NATIVE"), "TMT_HOME", "ownerless"},
+		{"go", launcher, flavor.EnvHome, "saved"},
+		{"native", os.Getenv("TMT_GO_PARITY_NATIVE"), "TMT_HOME", "saved"},
 		{"go", launcher, flavor.EnvHome, "claude"},
 		{"native", os.Getenv("TMT_GO_PARITY_NATIVE"), "TMT_HOME", "claude"},
 		{"go", launcher, flavor.EnvHome, "codex"},
@@ -180,7 +182,7 @@ esac
 		if out := run("driver", "install", driver, "--yes", "--json"); !strings.HasPrefix(out, "status=0 ") {
 			t.Fatalf("%s driver install: %s", tc.flavor, out)
 		}
-		if tc.mode == "idle" || tc.mode == "ended" || tc.mode == "ownerless" {
+		if tc.mode == "idle" || tc.mode == "ended" || tc.mode == "ownerless" || tc.mode == "saved" {
 			verifyNamedNonTmuxIdleCheck(t, ctx, root, identityID, pane, server, tc.mode, func(captureOnly bool) {
 				args := []string{"check", "Worker", "--lines", "7", "--json"}
 				if captureOnly {
@@ -346,6 +348,7 @@ func seedHeldCheckDigest(t *testing.T, ctx context.Context, root home.Root, iden
 }
 
 const checkIdleSession = "fa124b44-ab37-4ba9-afde-3efab8eb32af"
+const checkCodexCapability = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
 
 func seedCheckIdleActivity(t *testing.T, ctx context.Context, db *sql.DB, identityID, driver string, child, owner runtime.Incarnation) {
 	t.Helper()
@@ -430,6 +433,11 @@ func verifyNamedNonTmuxIdleCheck(t *testing.T, ctx context.Context, root home.Ro
 		edit(`UPDATE bindings SET runtime_state='ended',last_transition='ended' WHERE identity_id=?`, identityID)
 	}
 
+	if mode == "saved" {
+		edit(`UPDATE identity_session_preferences SET stale_at_ms=?2,resume_pending_at_ms=?2 WHERE identity_id=?1`,
+			identityID, hookNowMs())
+	}
+
 	check(false)
 	check(false)
 	rows := history()
@@ -484,7 +492,7 @@ func verifyNamedExternalDigestChannel(t *testing.T, ctx context.Context, root ho
 		if err := os.MkdirAll(filepath.Join(directory, generation), 0700); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(filepath.Join(directory, generation, "capability"), []byte("fixture-capability"), 0600); err != nil {
+		if err := os.WriteFile(filepath.Join(directory, generation, "capability"), []byte(checkCodexCapability), 0600); err != nil {
 			t.Fatal(err)
 		}
 	} else {
@@ -529,6 +537,12 @@ func verifyNamedExternalDigestChannel(t *testing.T, ctx context.Context, root ho
 	if err != nil || len(page.Checklists) != 1 || page.Checklists[0].Outcome != want {
 		t.Fatalf("%s advisory history: %+v, %v", driver, page, err)
 	}
+	var confirmed *uint64
+	if err := db.QueryRowContext(ctx, "SELECT confirmed_at_ms FROM focus_checklists WHERE id=?", page.Checklists[0].ChecklistID).Scan(&confirmed); err != nil ||
+		(confirmed != nil) != (driver == "pi") {
+		t.Fatalf("%s advisory confirmation = %v, %v", driver, confirmed, err)
+	}
+
 	if data, err := os.ReadFile(trace); !os.IsNotExist(err) {
 		t.Fatalf("%s advisory fell back to host input: %q, %v", driver, data, err)
 	}
@@ -583,7 +597,7 @@ func startCheckCodexAdvisory(t *testing.T, ctx context.Context, frame chan<- str
 		t.Fatal(err)
 	}
 	server := &http.Server{ReadHeaderTimeout: time.Second, Handler: http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
-		if req.Header.Get("Authorization") != "Bearer fixture-capability" {
+		if req.Header.Get("Authorization") != "Bearer "+checkCodexCapability {
 			http.Error(w, "invalid fixture capability", http.StatusUnauthorized)
 			return
 		}

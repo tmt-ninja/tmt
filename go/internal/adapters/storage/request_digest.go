@@ -172,7 +172,9 @@ type digestRecipientState struct {
 type digestRecipient struct {
 	binding           *core.Binding
 	driver            *core.DriverName
+	rememberedDriver  *core.DriverName
 	rememberedSession *string
+	rawState          []byte
 	state             digestRecipientState
 	stateVersion      *uint16
 	currentUsage      bool
@@ -185,22 +187,21 @@ func digestRecipientEvidence(r records, id core.IdentityID) (digestRecipient, er
 	if err != nil {
 		return recipient, err
 	}
-	var raw []byte
 	err = r.one(`SELECT COALESCE(p.remembered_harness,p.preferred_harness,
 		(SELECT driver FROM launch_observations l JOIN bindings b ON b.id=l.binding_id
 		WHERE b.identity_id=?1 AND l.owner_pid=b.launch_owner_pid AND l.owner_start=b.launch_owner_start_identity)),
-		p.provider_session_id,p.driver_state,p.driver_state_version,p.remembered_harness IS NOT NULL AND p.stale_at_ms IS NULL AND p.resume_pending_at_ms IS NULL
+		p.remembered_harness,p.provider_session_id,p.driver_state,p.driver_state_version,p.remembered_harness IS NOT NULL AND p.stale_at_ms IS NULL AND p.resume_pending_at_ms IS NULL
 		FROM identities i LEFT JOIN identity_session_preferences p ON p.identity_id=i.id WHERE i.id=?1`, id).
-		Scan(&recipient.driver, &recipient.rememberedSession, &raw, &recipient.stateVersion, &recipient.currentUsage)
+		Scan(&recipient.driver, &recipient.rememberedDriver, &recipient.rememberedSession, &recipient.rawState, &recipient.stateVersion, &recipient.currentUsage)
 	if err != nil {
 		return recipient, err
 	}
-	if raw != nil && recipient.driver != nil && (*recipient.driver == "agy" || *recipient.driver == "pi") {
-		if recipient.stateVersion == nil || readDriverState(&core.ResumeDriverState{Version: *recipient.stateVersion, JSON: string(raw)}) == nil {
+	if recipient.rawState != nil && recipient.driver != nil && (*recipient.driver == "agy" || *recipient.driver == "pi") {
+		if recipient.stateVersion == nil || readDriverState(&core.ResumeDriverState{Version: *recipient.stateVersion, JSON: string(recipient.rawState)}) == nil {
 			return recipient, nil
 		}
 	}
-	if raw != nil && json.Unmarshal(raw, &recipient.state) != nil {
+	if recipient.rawState != nil && json.Unmarshal(recipient.rawState, &recipient.state) != nil {
 		recipient.state = digestRecipientState{}
 	}
 	return recipient, nil
