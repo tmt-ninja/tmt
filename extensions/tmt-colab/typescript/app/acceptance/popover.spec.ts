@@ -4,12 +4,7 @@ import { createPage, freePort, openPage, run, selectInRenderer } from './harness
 import { disposeActiveWorlds, withWorld } from './harness/with-world.js';
 import { chatRegion, commentsClose, commentsRegion } from '../test/comments-region.js';
 
-/** A real touch: CDP dispatches touch events, which the browser turns into touch pointer events. */
-async function tap(
-  page: Page,
-  target: ReturnType<Page['locator']>,
-  position?: { x: number; y: number },
-) {
+async function tap(page: Page, target: ReturnType<Page['locator']>) {
   // Wait for the control to stop moving: its position follows the selection asynchronously.
   let box = (await target.boundingBox())!;
   for (let settled = 0; settled < 3;) {
@@ -18,9 +13,12 @@ async function tap(
     settled = next.x === box.x && next.y === box.y ? settled + 1 : 0;
     box = next;
   }
-  const point = position
-    ? { x: box.x + position.x, y: box.y + position.y, id: 1 }
-    : { x: box.x + box.width / 2, y: box.y + box.height / 2, id: 1 };
+  await tapAt(page, box.x + box.width / 2, box.y + box.height / 2);
+}
+
+/** A real touch: CDP dispatches touch events, which the browser turns into touch pointer events. */
+async function tapAt(page: Page, x: number, y: number) {
+  const point = { x, y, id: 1 };
   const client = await page.context().newCDPSession(page);
   await client.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [point] });
   await client.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
@@ -42,6 +40,20 @@ test('the annotation window closes by its × , Escape anywhere in it, an outside
       '<style>body{margin:0;padding:24px;font:16px/1.6 sans-serif}</style><h1>Popover page</h1><p id="quote">A quote to annotate.</p><p id="other">Another sentence.</p>';
     const page = await openPage(door, browser, createPage(world, 'Popover page', html, agent.pane));
     const popover = page.getByRole('dialog', { name: 'Annotate selection' });
+    const pressOutside = async (touch: boolean) => {
+      const corner = await page.locator('.tmt-ui-topbar:visible').evaluate((header) => {
+        const box = header.getBoundingClientRect();
+        const x = box.x + 4;
+        const y = box.y + 4;
+        const hit = document.elementFromPoint(x, y);
+        const outsideInShell =
+          !!hit?.closest('.tmt-ui-shell') && !hit.closest('iframe, [role="dialog"], button, a');
+        return { x, y, outsideInShell };
+      });
+      expect(corner.outsideInShell).toBe(true);
+      if (touch) await tapAt(page, corner.x, corner.y);
+      else await page.mouse.click(corner.x, corner.y);
+    };
     // The window is the Comments tab's new thread (#7026); it is a thread once its send is recorded.
     const close = popover.getByRole('button', { name: 'Cancel', exact: true });
     const input = popover.getByRole('combobox', { name: 'Message' });
@@ -94,11 +106,8 @@ test('the annotation window closes by its × , Escape anywhere in it, an outside
 
         // A press outside the popover.
         await open(touch);
-        // The bar's corner is empty; its groups hold the title and the controls.
-        const bar = page.locator('.tmt-ui-topbar:visible');
-        const corner = { x: 4, y: 4 };
-        if (touch) await tap(page, bar, corner);
-        else await bar.click({ position: corner });
+        // The empty bar corner passes the press to the parent shell.
+        await pressOutside(touch);
         await expect(popover).toHaveCount(0);
         await uncover(touch);
 
@@ -126,7 +135,7 @@ test('the annotation window closes by its × , Escape anywhere in it, an outside
     await expect(input).toHaveText(`@${agent.name} Keep this draft.`, { useInnerText: true });
     await expect(popover.getByText('Draft kept', { exact: true })).toBeVisible();
     await page.screenshot({ path: '/tmp/1713-native-1440-light-draft-kept.png' });
-    await page.locator('.tmt-ui-topbar:visible').click({ position: { x: 4, y: 4 } });
+    await pressOutside(false);
     await expect(popover).toHaveCount(0);
     // A different selection gets its settled creator seed, never the earlier typed body.
     await selectInRenderer(page, '#other');
