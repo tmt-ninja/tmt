@@ -21,8 +21,17 @@ impl Renderer<'_> {
                 .commands
                 .get(self.next_command)
                 .filter(|reference| !reference.console && reference.range.start == range.start)
-                .filter(|reference| tmt_pty_protocol::valid_command(&reference.command.text))
-                .map(|reference| reference.command.text.clone());
+                .and_then(|reference| {
+                    if matches!(
+                        language.to_ascii_lowercase().as_str(),
+                        "sh" | "bash" | "shell" | "zsh"
+                    ) {
+                        tmt_pty_protocol::script(&reference.command.text)
+                    } else {
+                        tmt_pty_protocol::valid_command(&reference.command.text)
+                            .then(|| reference.command.text.clone())
+                    }
+                });
             self.fences.push((
                 self.blocks.len(),
                 Fence {

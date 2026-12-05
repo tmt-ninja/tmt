@@ -589,6 +589,7 @@ impl App {
                     member: None,
                     observing: false,
                     talk: None,
+                    fence: false,
                     selected: 0,
                     history: None,
                 })));

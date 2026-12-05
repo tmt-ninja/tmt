@@ -314,12 +314,16 @@ Only the user's explicit confirmation queues a bounded, one-shot
 the closure owner. An uncertain result leaves a check-the-terminal message and
 the board never replays it.
 
-A member's Talk composer recognizes `!`/`！` and `!!`/`！！` before normal
-message dispatch. The Shell marker uses the composer info row; the conversation
-session owns running and completed local results. A dedicated one-shot Core call
-keeps a long shell command out of both shared API lanes. One command per member can
-be in flight; a public result attaches once to the next Talk message, while a private
-result never enters message storage. Both are dropped with the board session.
+A member's Talk composer recognizes `!`/`！` and `!!`/`！！` on the first
+non-empty line. Shift+Enter and paste keep scripts editable. Core admits the whole
+script over the same dedicated command session used by standalone Run. The
+conversation shows the running tail and result inline. Public runs send their
+result once to the original member. Private runs show “only you” until the user
+chooses Send. The result card shows delivery only after confirmation. Keep uses
+the current command session and copy remains available for a refused script.
+Complete shell reply fences offer Run and Copy. A clipped fence opens the source
+in Talk for confirmation before launch. The standalone Run form outside Talk
+remains available.
 
 The tree keeps STATE, TOK 1h, `◷` and the lead marker; Digest/model/runtime belong
 in focus. Supplied savings keep their shared tokens/cost/percent choice: one

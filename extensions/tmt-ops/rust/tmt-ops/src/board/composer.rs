@@ -416,6 +416,14 @@ impl App {
             input.keep_reply = text.keep_reply;
         }
     }
+    pub(super) fn clear_completed_run_draft(&mut self, input: &Input) {
+        if let Some(key) = input.draft_key.as_ref()
+            && self.composer.drafts.get(key) == Some(&Draft::from_input(input))
+        {
+            self.composer.drafts.remove(key);
+        }
+    }
+
     pub(super) fn sending_draft(&mut self, input: &Input) {
         self.composer.pending = input
             .draft_key

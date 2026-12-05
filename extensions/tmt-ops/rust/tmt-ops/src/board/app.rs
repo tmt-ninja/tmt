@@ -4359,7 +4359,8 @@ impl App {
                 | super::member_links::Target::Work(_)
                 | super::member_links::Target::Checklist(_)
                 | super::member_links::Target::FenceCopy { .. }
-                | super::member_links::Target::FenceRun { .. } => Effect::None,
+                | super::member_links::Target::FenceRun { .. }
+                | super::member_links::Target::TalkRun { .. } => Effect::None,
             };
         }
         let Some(menu) = &mut self.menu else {

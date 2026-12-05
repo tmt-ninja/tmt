@@ -206,9 +206,13 @@ impl<'a> Paint<'a> {
     }
     fn fence_strip(&mut self, fence: markdown::Fence) {
         let width = self.width.saturating_sub(exchange_view::BODY_INDENT).max(1);
-        let Some((spans, links)) =
-            build_fence_strip(fence, width, exchange_view::BODY_INDENT, self.look)
-        else {
+        let Some((spans, links)) = build_fence_strip(
+            fence,
+            width,
+            exchange_view::BODY_INDENT,
+            self.look,
+            !self.read_only,
+        ) else {
             return;
         };
         self.line(
@@ -487,9 +491,13 @@ impl Session {
                 .map(|block| self.committed_time(block, page))
                 .collect::<Vec<_>>(),
         );
+        let mut runs = self.talk_runs.iter().peekable();
         for (index, block) in blocks.iter().enumerate() {
             let at = clocks[index].unwrap_or(u64::MAX);
             history.through(self, &mut paint, at, &painted_inputs);
+            while clocks[index].is_some() && runs.peek().is_some_and(|card| card.started_ms < at) {
+                self.timeline_run(&mut paint, runs.next().unwrap());
+            }
             history.boundary();
             paint.separate();
             paint.pane_start.get_or_insert(paint.lines.len());
@@ -529,6 +537,16 @@ impl Session {
                         painted_inputs.insert(input.request.as_str());
                         paint.inputs.push(input.request.clone());
                         paint.entries.push(entry.id.clone());
+                        if own
+                            && self.outgoing.iter().any(|send| {
+                                send.request() == Some(&input.request)
+                                    && self.talk_run_represents(send)
+                            })
+                        {
+                            previous_sender = None;
+                            previous_body = None;
+                            continue;
+                        }
                         let sender = if own {
                             context.reader.clone()
                         } else {
@@ -789,6 +807,9 @@ impl Session {
             }
         }
         history.finish(self, &mut paint);
+        for card in runs {
+            self.timeline_run(&mut paint, card);
+        }
         // Sends not yet observed in the committed stream keep immediate local
         // feedback. A timeline input with the same request ID owns that body.
         let requests = page
@@ -824,6 +845,90 @@ impl Session {
         }
         paint.finish()
     }
+    fn timeline_run(&self, paint: &mut Paint<'_>, card: &crate::board::standalone::TalkRunCard) {
+        use crate::board::composer::RunVisibility;
+        let visibility = match card.visibility {
+            RunVisibility::Public => "! run",
+            RunVisibility::Private => "!! run · only you",
+        };
+        let context = &self.transcript_context;
+        paint.separate();
+        paint.header(
+            exchange_view::Sender::You(&context.reader),
+            &context.name,
+            &entry_stamp(visibility, Some(card.started_ms)),
+            false,
+            format!("run {}", card.id),
+        );
+        let first = card.command.lines().next().unwrap_or_default();
+        let more = card.command.lines().count().saturating_sub(1);
+        let title = if more > 0 {
+            format!("{first}  +{more} lines")
+        } else {
+            first.to_owned()
+        };
+        paint.caption(&format!("{title} · {}", card.status));
+        if !card.delivery.is_empty() {
+            paint.caption(&card.delivery);
+        }
+        let start = if card.expanded {
+            0
+        } else {
+            card.output.len().saturating_sub(3)
+        };
+        for line in &card.output[start..] {
+            paint.caption(line);
+        }
+        if !paint.read_only {
+            let mut spans = Vec::new();
+            let mut links = Vec::new();
+            let mut column = 0;
+            for action in &card.actions {
+                let hint = action.hint(card.expanded);
+                let width = unicode_width::UnicodeWidthStr::width(hint);
+                let room = paint.width.saturating_sub(exchange_view::BODY_INDENT);
+                if column + width > room && !spans.is_empty() {
+                    Self::timeline_run_actions(paint, &mut spans, &mut links);
+                    column = 0;
+                }
+                if width > room {
+                    continue;
+                }
+                spans.push(Span::styled(hint, paint.look.role(Role::Keycap)));
+                links.push(crate::board::member_links::Link {
+                    column: column + exchange_view::BODY_INDENT,
+                    width,
+                    target: crate::board::member_links::Target::TalkRun {
+                        run: card.id,
+                        action: *action,
+                    },
+                    occurrence: 0,
+                    source: None,
+                });
+                spans.push(Span::raw("  "));
+                column += width + 2;
+            }
+            Self::timeline_run_actions(paint, &mut spans, &mut links);
+        }
+    }
+
+    fn timeline_run_actions(
+        paint: &mut Paint<'_>,
+        spans: &mut Vec<Span<'static>>,
+        links: &mut Vec<crate::board::member_links::Link>,
+    ) {
+        if !spans.is_empty() {
+            spans.pop();
+            paint.line(
+                exchange_view::body(Line::from(std::mem::take(spans)), paint.look),
+                std::mem::take(links),
+                None,
+                &note_source::Source::Unavailable,
+                None,
+            );
+        }
+    }
+
     fn input_time(&self, request: &str) -> Option<u64> {
         self.sent
             .iter()
@@ -881,7 +986,16 @@ impl Session {
             .then_some(crate::board::kept_replies::KeepReplyMark::Pending)
     }
 
+    fn talk_run_represents(&self, entry: &outgoing::Entry) -> bool {
+        entry
+            .run()
+            .is_some_and(|id| self.talk_runs.iter().any(|card| card.id == id))
+    }
+
     fn timeline_local(&self, paint: &mut Paint<'_>, entry: &outgoing::Entry) {
+        if self.talk_run_represents(entry) {
+            return;
+        }
         let context = &self.transcript_context;
         let mark = entry
             .request()
@@ -924,6 +1038,9 @@ impl Session {
         }
     }
     fn timeline_status(&self, paint: &mut Paint<'_>, entry: &outgoing::Entry) {
+        if self.talk_run_represents(entry) {
+            return;
+        }
         if !entry.has_core_state()
             && entry.request().is_some_and(|request| {
                 self.finals.iter().any(|reply| {
@@ -981,6 +1098,7 @@ pub(in crate::board) fn build_fence_strip(
     body_width: usize,
     column_offset: usize,
     look: Look,
+    talk: bool,
 ) -> Option<(Vec<Span<'static>>, Vec<crate::board::member_links::Link>)> {
     use crate::board::member_links::{FenceKey, Link, Target};
     use unicode_width::UnicodeWidthStr;
@@ -992,10 +1110,12 @@ pub(in crate::board) fn build_fence_strip(
     let keycap = code.patch(look.role(Role::Keycap));
     let copy = if body_width >= 8 { "  ⎘ copy" } else { "⎘" };
     let copy_width = copy.width();
-    let run = fence
-        .command
-        .filter(|_| body_width >= copy_width + "▶ Run…  ".width());
-    let run_width = run.as_ref().map_or(0, |_| "▶ Run…  ".width());
+    let run_label = if talk { "▶ Run" } else { "▶ Run…" };
+    let run = fence.command.filter(|command| {
+        body_width >= copy_width + run_label.width() + 2
+            && (talk || tmt_pty_protocol::valid_command(command))
+    });
+    let run_width = run.as_ref().map_or(0, |_| run_label.width() + 2);
     let left = body_width - copy_width - run_width;
     let language = if !fence.language.is_empty() && fence.language.width() + 1 < left {
         format!(" {}", fence.language)
@@ -1008,12 +1128,12 @@ pub(in crate::board) fn build_fence_strip(
     ];
     let mut links = Vec::new();
     if let Some(command) = run {
-        spans.push(Span::styled("▶ Run…", keycap));
+        spans.push(Span::styled(run_label, keycap));
         spans.push(Span::styled("  ", code));
         links.push(Link {
             column: column_offset + left,
-            width: "▶ Run…".width(),
-            target: Target::FenceRun { key, command },
+            width: run_label.width(),
+            target: Target::FenceRun { key, command, talk },
             occurrence: 0,
             source: None,
         });

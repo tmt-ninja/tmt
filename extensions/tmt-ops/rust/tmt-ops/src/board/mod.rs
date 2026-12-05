@@ -1219,7 +1219,10 @@ fn session(
             dirty = true;
         }
         // The footer names a waiting reload, so a new one repaints.
-        dirty |= app.standalone.tick(now);
+        if app.standalone.tick(now) {
+            app.sync_talk_run_card();
+            dirty = true;
+        }
         dirty |= app.expire_notice(now);
         dirty |= app.expire_fence_copy(now);
         dirty |= app.reload.poll(now);
@@ -2235,7 +2238,10 @@ fn session(
                             }
                         }
                     }
-                    Effect::Standalone(task) => io(lane::Job::Standalone(task)),
+                    Effect::Standalone(task) => {
+                        app.sync_talk_run_card();
+                        io(lane::Job::Standalone(task));
+                    }
                     Effect::Act(action) => {
                         let job = if let Some(ticket) = app.outgoing_ticket(&action) {
                             lane::Job::Send {

@@ -136,8 +136,11 @@ impl App {
         if !sources && !pane_pending {
             return Refresh::Current;
         }
-        if session.is_some_and(|session| session.rendered.is_some() || !session.outgoing.is_empty())
-        {
+        if session.is_some_and(|session| {
+            session.rendered.is_some()
+                || !session.outgoing.is_empty()
+                || !session.talk_runs.is_empty()
+        }) {
             // The per-refresh pane read is silent: only a source read marks held content.
             if sources {
                 Refresh::Retained
@@ -193,6 +196,7 @@ pub(super) struct State {
     pub(in crate::board) active: Option<ConversationKey>,
     sequence: u64,
     pending_send: Option<outgoing::Ticket>,
+    active_talk_run: Option<(ConversationKey, u64)>,
     pub header_hits: Vec<HeaderHit>,
     pub send_now_hit: Option<SendNowHit>,
     /// The Jump to latest button painted this frame (#5920); a click does what End does.
@@ -212,6 +216,80 @@ pub(super) struct State {
 }
 
 impl App {
+    pub(super) fn retire_talk_run_actions(&mut self) {
+        use super::standalone::TalkRunAction::{Copy, Output};
+        let mut state = self.conversation.borrow_mut();
+        if let Some((key, id)) = state.active_talk_run.take()
+            && let Some(session) = state.sessions.get_mut(&key)
+            && let Some(card) = session.talk_runs.iter_mut().find(|card| card.id == id)
+        {
+            card.actions
+                .retain(|action| matches!(action, Copy | Output));
+            session.stale = true;
+        }
+    }
+
+    pub(super) fn retain_talk_run(
+        &mut self,
+        (sender, member): (String, String),
+        mut card: super::standalone::TalkRunCard,
+    ) {
+        let key = (Some(sender), member);
+        let active = (key.clone(), card.id);
+        if self.conversation.borrow().active_talk_run.as_ref() != Some(&active) {
+            self.retire_talk_run_actions();
+        }
+        let mut state = self.conversation.borrow_mut();
+        state.active_talk_run = Some(active);
+        let session = state.sessions.entry(key).or_default();
+        if let Some(held) = session.talk_runs.iter_mut().find(|held| held.id == card.id) {
+            card.expanded = held.expanded;
+            if *held == card {
+                return;
+            }
+            *held = card;
+        } else {
+            const RETAINED_RUNS: usize = 16;
+            if session.talk_runs.len() == RETAINED_RUNS {
+                session.talk_runs.pop_front();
+            }
+            session.talk_runs.push_back(card);
+        }
+        session.stale = true;
+    }
+
+    pub(super) fn remove_talk_run_review(&mut self, id: u64) {
+        let mut state = self.conversation.borrow_mut();
+        if let Some((key, _)) = state
+            .active_talk_run
+            .take()
+            .filter(|(_, active)| *active == id)
+            && let Some(session) = state.sessions.get_mut(&key)
+        {
+            session.talk_runs.retain(|card| card.id != id);
+            session.stale = true;
+        }
+    }
+
+    pub(super) fn talk_run_for_action(
+        &mut self,
+        id: u64,
+        action: super::standalone::TalkRunAction,
+    ) -> Option<super::standalone::TalkRunCard> {
+        let mut state = self.conversation.borrow_mut();
+        let key = state.active.clone()?;
+        let session = state.sessions.get_mut(&key)?;
+        let card = session.talk_runs.iter_mut().find(|card| card.id == id)?;
+        if !card.actions.contains(&action) {
+            return None;
+        }
+        if action == super::standalone::TalkRunAction::Output {
+            card.expanded = !card.expanded;
+            session.stale = true;
+        }
+        Some(card.clone())
+    }
+
     pub(in crate::board) fn has_outgoing_keep_request(&self, request: &str) -> bool {
         self.conversation.borrow().sessions.values().any(|session| {
             session
@@ -285,6 +363,7 @@ struct Session {
     seen: Option<std::collections::BTreeSet<String>>,
     change: Change,
     outgoing: std::collections::VecDeque<outgoing::Entry>,
+    talk_runs: std::collections::VecDeque<super::standalone::TalkRunCard>,
     before_send: Option<Reply>,
     /// A question that arrived after the sends above it; it is shown below them
     /// and becomes the next send's lead-in.
@@ -330,6 +409,7 @@ impl Default for Session {
             seen: None,
             change: Change::Current,
             outgoing: Default::default(),
+            talk_runs: Default::default(),
             before_send: None,
             tail: None,
             pending_replies: Default::default(),
@@ -1649,7 +1729,9 @@ fn render_target(
     let body = paint_kept_replies(frame, app, body, &identity.1, look, interactive);
     // Acquisition stays held, but a local send/outcome must update that held session.
     // `prepare` clears stale, so repeat Retained paints reuse the same mapped text.
-    let rebuilt = (refresh == Refresh::Current || session.needs_outgoing_prepare())
+    let rebuilt = (refresh == Refresh::Current
+        || session.needs_outgoing_prepare()
+        || session.stale && !session.talk_runs.is_empty())
         && session.prepare_app(usize::from(body.width), look, app);
     let mapped = &session.rendered.as_ref().unwrap().mapped;
     let previous = app.scrolls.offset(Pane::Replies);

@@ -1448,7 +1448,7 @@ mod named_surface_tests {
                             .map(|row| row.iter().map(|cell| cell.symbol()).collect::<String>())
                             .collect();
                         let cells:Vec<_> = buffer.content.iter().map(|cell| serde_json::json!({"symbol":cell.symbol(),"fg":format!("{:?}",cell.fg),"bg":format!("{:?}",cell.bg),"modifier":format!("{:?}",cell.modifier)})).collect();
-                        let hits:Vec<_> = app.member_links.borrow().hits.iter().map(|hit|serde_json::json!({"x":hit.area.x,"y":hit.area.y,"width":hit.area.width,"height":hit.area.height,"identity":match &hit.target { Target::Member(id) | Target::Terminal(id) | Target::Work(id) | Target::Checklist(id) | Target::Url(id) | Target::File(id) => id, Target::Command(command) => &command.shown, Target::FenceCopy { .. } => "FenceCopy", Target::FenceRun { command, .. } => command },"reader":hit.reader})).collect();
+                        let hits:Vec<_> = app.member_links.borrow().hits.iter().map(|hit|serde_json::json!({"x":hit.area.x,"y":hit.area.y,"width":hit.area.width,"height":hit.area.height,"identity":match &hit.target { Target::Member(id) | Target::Terminal(id) | Target::Work(id) | Target::Checklist(id) | Target::Url(id) | Target::File(id) => id, Target::Command(command) => &command.shown, Target::FenceCopy { .. } => "FenceCopy", Target::FenceRun { command, .. } => command, Target::TalkRun { .. } => "TalkRun" },"reader":hit.reader})).collect();
                         frames.push(serde_json::json!({"scene":scene,"width":width,"height":36,"base":base,"depth":format!("{depth:?}"),"lines":lines,"cells":cells,"memberHits":hits}));
                     }
                 }
@@ -2001,7 +2001,7 @@ fn fence_copy_requires_a_same_cell_click_and_never_joins_selected_text() {
 }
 
 #[test]
-fn fence_buttons_use_reader_focus_copy_feedback_and_the_existing_run_form() {
+fn fence_buttons_use_reader_focus_copy_feedback_and_inline_run() {
     use crate::board::app::CopyFeedback;
     use std::time::{Duration, Instant};
     let mut app = capture_fence_case("talk-fence-copy", crate::look::Look::default(), 160, 36);
@@ -2040,14 +2040,10 @@ fn fence_buttons_use_reader_focus_copy_feedback_and_the_existing_run_form() {
         .collect();
     assert!(!text.contains("✓ copied"));
     app.key(key(KeyCode::Left));
-    app.key(key(KeyCode::Enter));
-    let form: String = draw_fence_case(&app, 160, 36)
-        .content
-        .iter()
-        .map(|cell| cell.symbol())
-        .collect();
-    assert!(
-        form.contains("Run command") && form.contains("make test"),
-        "{form}"
-    );
+    let effect = app.key(key(KeyCode::Enter));
+    assert!(matches!(
+        effect,
+        Effect::Standalone(super::super::standalone::Task::Target(..))
+    ));
+    assert!(!app.standalone.shown());
 }
