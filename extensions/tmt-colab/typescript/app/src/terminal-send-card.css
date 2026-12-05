@@ -1,3 +1,19 @@
+.terminal-send-chip {
+  display: inline-flex;
+  gap: var(--tmt-ui-space-xs);
+  color: var(--tmt-ui-color-secondary);
+  font-size: var(--tmt-ui-caption-size);
+}
+
+.terminal-send-chip > [aria-hidden] {
+  color: var(--tmt-ui-color-waiting);
+}
+
+.terminal-send-title {
+  margin: var(--tmt-ui-space-xs) 0 var(--tmt-ui-space-s);
+  font-weight: 600;
+}
+
 .terminal-send-note,
 .terminal-send-expiry,
 .terminal-send-when,

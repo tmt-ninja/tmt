@@ -1,4 +1,5 @@
-import { BrowserAction, BrowserCommand, BrowserNotice } from '@tmt/browser-ui/react';
+import { BrowserAction, BrowserCommand } from '@tmt/browser-ui/react';
+import { ConversationTurn } from './components/conversation-turn.js';
 import { useCallback, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import type { RemoteClient, TerminalSend } from './ask-remote.js';
 import { text } from './strings.js';
@@ -122,16 +123,19 @@ function clock(ms: number): string {
   return new Intl.DateTimeFormat(undefined, { timeStyle: 'short' }).format(new Date(ms));
 }
 
-/** One line an agent asked to type, in that agent's Chat conversation. Waiting, it asks the
- * person to Allow or Decline; settled, it says how it ended, where and when. */
+/** One line an agent asked to type. In Chat it is that agent's own bubble; in the Needs-you
+ * dialog (`plain`) the same content, the dialog being its only frame. Waiting, it asks the person
+ * to Allow or Decline; settled, it says how it ended, where and when. */
 export function TerminalSendCard({
   send,
   answer,
   now,
+  plain = false,
 }: {
   send: TerminalSend;
   answer(sendId: string, allow: boolean): Promise<void>;
   now: number;
+  plain?: boolean;
 }) {
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<string>();
@@ -154,56 +158,53 @@ export function TerminalSendCard({
       setBusy(false);
     }
   }
-  if (waiting)
-    return (
-      <div className="terminal-send" data-state="pending">
-        <BrowserNotice
-          tone="waiting"
-          variant="tinted"
-          announcement="none"
-          mark="◆"
-          stateLabel={text.terminalSend.waiting}
-          headingLevel="none"
-          title={text.terminalSend.title(send.sender, target(send))}
-          body={
-            <>
-              <BrowserCommand text={send.line} />
-              <p className="terminal-send-note">{text.terminalSend.note}</p>
-              {failure && (
-                <p className="terminal-send-failure" role="alert">
-                  {failure}
-                </p>
-              )}
-            </>
-          }
-          actions={
-            <div className="terminal-send-actions">
-              <BrowserAction
-                type="button"
-                variant="primary"
-                label={text.terminalSend.allow}
-                disabled={busy}
-                onActivate={(event) => {
-                  if (event.isTrusted) void choose(true);
-                }}
-              />
-              <BrowserAction
-                type="button"
-                variant="secondary"
-                label={text.terminalSend.decline}
-                disabled={busy}
-                onActivate={(event) => {
-                  if (event.isTrusted) void choose(false);
-                }}
-              />
-              <span className="terminal-send-expiry">
-                {text.terminalSend.expires(minutesLeft(send, now))}
-              </span>
-            </div>
-          }
-        />
+  if (waiting) {
+    const content = (
+      <div className="terminal-send" data-state="pending" data-plain={plain || undefined}>
+        <span className="terminal-send-chip">
+          <span aria-hidden="true">◆</span> {text.terminalSend.waiting}
+        </span>
+        <p className="terminal-send-title">{text.terminalSend.title(send.sender, target(send))}</p>
+        <BrowserCommand text={send.line} />
+        <p className="terminal-send-note">{text.terminalSend.note}</p>
+        {failure && (
+          <p className="terminal-send-failure" role="alert">
+            {failure}
+          </p>
+        )}
+        <div className="terminal-send-actions">
+          <BrowserAction
+            type="button"
+            variant="primary"
+            label={text.terminalSend.allow}
+            disabled={busy}
+            onActivate={(event) => {
+              if (event.isTrusted) void choose(true);
+            }}
+          />
+          <BrowserAction
+            type="button"
+            variant="secondary"
+            label={text.terminalSend.decline}
+            disabled={busy}
+            onActivate={(event) => {
+              if (event.isTrusted) void choose(false);
+            }}
+          />
+          <span className="terminal-send-expiry">
+            {text.terminalSend.expires(minutesLeft(send, now))}
+          </span>
+        </div>
       </div>
     );
+    return plain ? (
+      content
+    ) : (
+      <ConversationTurn role="agent" author={send.sender} at={send.createdAtMs}>
+        {content}
+      </ConversationTurn>
+    );
+  }
   const state = send.state === 'pending' ? 'expired' : send.state;
   const when = send.settledAtMs ?? send.expiresAtMs;
   return (
