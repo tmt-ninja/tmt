@@ -29,7 +29,7 @@ export function needsYouKey(
   ]);
 }
 export function needsYouTarget(item: NeedsYouCandidate): NeedsYouTarget {
-  requireValue(item.kind !== 'reading');
+  requireValue(item.kind !== 'reading' && item.kind !== 'allow');
   return {
     kind: item.kind,
     id: item.id,

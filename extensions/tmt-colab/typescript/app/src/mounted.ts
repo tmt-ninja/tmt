@@ -151,6 +151,9 @@ export async function mountedTransport(
         operation: (id) => owned(() => port.operation(id)),
         result: (id) => owned(() => port.result(id)),
         sendNow: (id) => owned(() => port.sendNow(id)),
+        terminalSendsOffered: () => owned(() => port.terminalSendsOffered!()),
+        terminalSends: () => owned(() => port.terminalSends!()),
+        answerTerminalSend: (id, allow) => owned(() => port.answerTerminalSend!(id, allow)),
       };
     } catch {
       // Old SDKs keep source usable while Ask remains unavailable.

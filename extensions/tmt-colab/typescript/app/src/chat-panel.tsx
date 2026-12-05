@@ -23,6 +23,7 @@ import { MessageEchoContext } from './message-echo.js';
 import { SendIdentityLine } from './send-identity-line.js';
 import { isChatThread, type ThreadView } from './thread-records.js';
 import { conversationAsks, type ThreadBinding } from './thread-store.js';
+import { TerminalSendCard, type TerminalSends } from './terminal-send-card.js';
 
 /** All chat history is page-visible; only this device's designated thread receives its next turn. */
 export function ChatPanel({
@@ -46,6 +47,7 @@ export function ChatPanel({
   unsaved = false,
   recovery,
   recovered,
+  terminalSends,
   close,
   escape = close,
 }: {
@@ -71,6 +73,8 @@ export function ChatPanel({
   unsaved?: boolean;
   recovery?: ReactNode;
   recovered?: ComposerRecovery;
+  /** The owner's waiting terminal lines (#7184); absent for every other session. */
+  terminalSends?: TerminalSends;
   close(): void;
   escape?(): void;
 }) {
@@ -84,6 +88,11 @@ export function ChatPanel({
     () => [...chats.flatMap((thread) => conversationAsks(thread, asks, true)), ...legacy],
     [chats, asks, legacy],
   );
+  // A line an agent asked to type shows once, in the Chat with that agent on this page.
+  const senderSends = useMemo(() => {
+    const agents = new Set(chatRecords.map((record) => record.agent));
+    return (terminalSends?.sends ?? []).filter((send) => agents.has(send.senderId));
+  }, [chatRecords, terminalSends]);
   type Placeholder = {
     name: string;
     at: number;
@@ -320,6 +329,14 @@ export function ChatPanel({
             inline
           />
         )}
+        {senderSends.map((send) => (
+          <TerminalSendCard
+            key={send.sendId}
+            send={send}
+            answer={terminalSends!.answer}
+            now={terminalSends!.now}
+          />
+        ))}
         <div className="chat-agent-tail">
           {[...placeholders.entries()]
             .sort(([, left], [, right]) => left.at - right.at)

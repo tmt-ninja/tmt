@@ -160,7 +160,7 @@ import { NewPageDialog } from './new-page-dialog.js';
 import { useQuickSwitcher } from './quick-switcher-context.js';
 import { NeedsYouHeader } from './needs-you-header.js';
 import { shareView } from './share-view.js';
-import { pendingNeedsYou, type NeedsYouCandidate } from './needs-you.js';
+import { pendingNeedsYou, type NeedsYouCandidate, allowCandidates } from './needs-you.js';
 import { needsYouTarget, readNeedsYouAcknowledgements } from './needs-you-acknowledgement.js';
 import { useReplyNotifications } from './use-reply-notifications.js';
 import { ReplyNotificationObserver } from './reply-notifications.js';
@@ -214,6 +214,7 @@ import {
 import { AgentStatusPanel } from './agent-status-panel.js';
 import { AgentPresentation, useAgentPresentation } from './agent-directory.js';
 import { ChatPanel } from './chat-panel.js';
+import { useTerminalSends } from './terminal-send-card.js';
 import { AttachmentDropPanel, AttachmentDropRegion } from './attachment-drop.js';
 import { FilesSurface } from './files-panel.js';
 import { MetadataDialogs } from './metadata-dialogs.js';
@@ -1529,6 +1530,7 @@ function OpenPage({
   ensureDiscussion?: () => Promise<void>;
 }) {
   const environment = usePageEnvironment();
+  const terminalSends = useTerminalSends(transport.orderAgents);
   // The renderer's thread handler outlives a render, so it reads the environment through a ref.
   const environmentRef = useRef(environment);
   environmentRef.current = environment;
@@ -3220,7 +3222,7 @@ function OpenPage({
     ...reviewLayer.navigation,
   ]);
   const needsYouItems: NeedsYouCandidate[] = pendingNeedsYou(
-    attentionVersions.items,
+    [...allowCandidates(terminalSends.sends, terminalSends.now), ...attentionVersions.items],
     view.questions !== undefined,
     attentionScope && attentionBinding
       ? readNeedsYouAcknowledgements(view.own ?? {}, attentionScope, attentionBinding.deviceId)
@@ -3446,6 +3448,7 @@ function OpenPage({
                   attentionVersions.ready
                 }
                 menuFocus={needsYouMenuFocus}
+                terminalSends={terminalSends}
                 href={(item) =>
                   routing.pageHref(
                     snapshot.id,
@@ -4541,6 +4544,7 @@ function OpenPage({
                         )}
                         {chatOpened && !discussionPending && (
                           <ChatPanel
+                            terminalSends={terminalSends}
                             connectionPresentation={connectionPresentation}
                             archived={archived}
                             creationRecipient={creatorTarget(view)}

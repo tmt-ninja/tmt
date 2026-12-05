@@ -26,6 +26,7 @@ import { useNotificationModalPresence } from './reply-notification-context.js';
 import { getTheme, subscribeTheme } from './theme.js';
 import { text } from './strings.js';
 import { openModifiedPage, plainPageClick } from './page-link.js';
+import { TerminalSendCard, type TerminalSends } from './terminal-send-card.js';
 
 /** The agents named on a row; a section or page that names none has an empty name to skip. */
 const agentNames = (item: NeedsYouCandidate) => item.agents.filter((name) => name.trim() !== '');
@@ -38,8 +39,11 @@ export function NeedsYouHeader({
   onPick,
   menuFocus,
   onClear,
+  terminalSends,
 }: {
   items: readonly NeedsYouCandidate[];
+  /** The owner's terminal sends (#7184): an `allow` row opens its card here, on any page. */
+  terminalSends?: TerminalSends;
   /** Keep the captured confirmation alive while source/owner projections refresh. */
   ready?: boolean;
   href(item: NeedsYouCandidate): string;
@@ -51,6 +55,10 @@ export function NeedsYouHeader({
 }) {
   const theme = useSyncExternalStore(subscribeTheme, getTheme, () => 'light' as const);
   const [open, setOpen] = useState(false);
+  /** The `allow` row whose card is open; it follows the shared state, settled or not. */
+  const [allowing, setAllowing] = useState<string>();
+  const allowed = terminalSends?.sends.find((send) => send.sendId === allowing);
+  const clearable = items.filter((item) => item.kind !== 'allow');
   const [clearItems, setClearItems] = useState<readonly NeedsYouCandidate[]>();
   const [clearing, setClearing] = useState(false);
   const [clearError, setClearError] = useState(false);
@@ -89,10 +97,12 @@ export function NeedsYouHeader({
     [menuFocus],
   );
   function choose(item: NeedsYouCandidate) {
-    pending.current = item.id;
     menuFocus.current = false;
     setOpen(false);
     report(false);
+    // A line to allow has no page target: its card opens here.
+    if (item.kind === 'allow') setAllowing(item.id);
+    else pending.current = item.id;
   }
   const empty = (
     <span
@@ -174,7 +184,7 @@ export function NeedsYouHeader({
                   }
                 }}
               >
-                {(['reading', 'answer', 'review'] as const).map((kind) => {
+                {(['allow', 'reading', 'answer', 'review'] as const).map((kind) => {
                   const rows = items.filter((item) => item.kind === kind);
                   if (!rows.length) return null;
                   const label = text.needsYouGroup(kind, rows.length);
@@ -274,10 +284,10 @@ export function NeedsYouHeader({
                     </Fragment>
                   );
                 })}
-                {onClear && (
+                {onClear && clearable.length > 0 && (
                   <DropdownMenuItem
                     onSelect={() => {
-                      setClearItems([...items]);
+                      setClearItems(clearable);
                       setClearError(false);
                       setOpen(false);
                     }}
@@ -292,6 +302,18 @@ export function NeedsYouHeader({
       ) : (
         empty
       )}
+      <BrowserDialog
+        open={allowing !== undefined && allowed !== undefined}
+        title={text.terminalSend.dialogTitle}
+        onDismiss={() => setAllowing(undefined)}
+        focusFallback={() =>
+          document.querySelector<HTMLElement>('.needs-you-header-empty, .needs-you-header-trigger')
+        }
+      >
+        {allowed && terminalSends && (
+          <TerminalSendCard send={allowed} answer={terminalSends.answer} now={terminalSends.now} />
+        )}
+      </BrowserDialog>
       <BrowserDialog
         open={clearItems !== undefined}
         title={text.needsYouClearTitle}
