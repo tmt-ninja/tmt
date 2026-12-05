@@ -37,7 +37,8 @@ for (const width of [1440, 390])
       await expect(first.locator('time')).toHaveText('1 hour ago');
       await expect(first.locator('time')).toHaveAttribute('datetime', '2026-10-08T23:00:00.000Z');
       await expect(first.locator('time')).toHaveAttribute('title', /2026/);
-      if (width > 760) await expect(first.locator('[data-role=access]')).toContainText('Shared');
+      // Access is a fact in the row menu at every width (#7113), checked below.
+      await expect(first.locator('[data-role=access]')).toHaveCount(0);
       // The shared grid uses roving row focus; keyboard movement and the menu retain focus.
       await first.focus();
       await page.keyboard.press('ArrowDown');
@@ -50,7 +51,7 @@ for (const width of [1440, 390])
       await actions.click();
       await expect(page.getByRole('menuitem', { name: 'Manage…' })).toBeVisible();
       await expect(page.getByRole('menu').locator('.retention-hint')).toBeVisible();
-      if (width <= 760) await expect(page.getByRole('menu')).toContainText('Access: Shared');
+      await expect(page.getByRole('menu')).toContainText('Access: Shared');
       await page.evaluate(() => {
         Object.defineProperty(navigator, 'clipboard', {
           configurable: true,

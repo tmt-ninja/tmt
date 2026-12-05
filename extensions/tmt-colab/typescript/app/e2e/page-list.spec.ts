@@ -396,22 +396,30 @@ test('a row shows the real creator and waiting count without a repeated comments
 }) => {
   await mount(page);
   const metadata = (title: string) => rows(page).filter({ hasText: title });
-  await expect(metadata('Alpha plan')).toContainText('Studio agent');
   await expect(rows(page).locator('.page-comments')).toHaveCount(0);
-  // Updated and Author are distinct cells at every width; compact rows keep the same values.
   await expect(metadata('Alpha plan').locator('time')).toHaveAttribute('dateTime', /T/);
-  await expect(metadata('Alpha plan').locator('[data-role=person]')).toHaveText('Studio agent');
-  // The dot accompanies the readable word; only the page with a proposal awaiting the owner has it.
-  await expect(app(page).locator('.tmt-page-list-stage[data-stage=needs]')).toHaveCount(1);
-  await expect(
-    rows(page).filter({ hasText: 'Alpha plan' }).locator('.tmt-page-list-stage[data-stage=needs]'),
-  ).toHaveText('Needs you · 1');
+  // Needs you is a column (#7113): only the page with a proposal awaiting the owner counts one,
+  // and the others show a dash.
+  await expect(app(page).locator('.tmt-page-list-waiting')).toHaveCount(1);
+  await expect(metadata('Alpha plan').locator('.tmt-page-list-waiting')).toHaveAccessibleName(
+    '1 waiting on you',
+  );
+  await expect(metadata('Beta review').locator('[data-role=status]')).toContainText('—');
+  // Stage and Author are facts in the row menu, not columns (#7113).
+  await expect(metadata('Alpha plan').locator('[data-role=person]')).toHaveCount(0);
+  await metadata('Alpha plan').getByRole('button', { name: 'More for Alpha plan' }).click();
+  await expect(page.getByRole('menu').getByText('Author: Studio agent')).toBeVisible();
+  await expect(page.getByRole('menu').locator('.tmt-page-list-stage[data-stage=needs]')).toHaveText(
+    'Needs you · 1',
+  );
+  await page.keyboard.press('Escape');
   // Its icon before the title, and its to-dos as one continuous bar and a count (#6997).
   await expect(metadata('Alpha plan').locator('.page-list-icon')).toHaveText('🚀');
   const todos = metadata('Alpha plan').locator('.page-list-todos');
   await expect(todos).toContainText('3/5');
   await expect(todos.getByRole('img', { name: '3 of 5 to-dos done' })).toHaveCount(1);
   await expect(metadata('Beta review').locator('.page-list-icon, .page-list-todos')).toHaveCount(0);
+  await expect(metadata('Beta review').locator('[data-role=text]')).toContainText('—');
   // A page the owner has not summarized yet shows what the list already knows, with no placeholder.
   const gamma = metadata('Gamma notes');
   await expect(gamma).not.toContainText('comment');
@@ -1061,9 +1069,9 @@ test('a reader gets search, filters and the scope, but no project writes or arch
   await mount(page, 'unmanaged');
   const readonlyRow = rows(page).filter({ hasText: 'Alpha plan' });
   await expect(readonlyRow.getByRole('checkbox', { name: 'Select Alpha plan' })).toBeDisabled();
-  await expect(readonlyRow).toContainText('Read-only');
   await expect(readonlyRow.getByRole('button', { name: /Archive Alpha plan/ })).toHaveCount(0);
   await readonlyRow.getByRole('button', { name: 'More for Alpha plan' }).click();
+  await expect(page.getByRole('menu').getByText('Access: Read-only')).toBeVisible();
   for (const action of ['Manage…', 'Projects…', 'Archive', 'Delete'])
     await expect(
       page.getByRole('menuitem', { name: `${action} — Read-only access` }),
@@ -2086,7 +2094,7 @@ test('viewer project tags keep filtering without a picker or empty labelled list
 
 for (const width of [1440, 390, 320])
   for (const theme of ['light', 'dark'] as const)
-    test(`a long creator is one ellipsized line and no taller row at ${width}px ${theme}`, async ({
+    test(`a long creator is a whole fact in the row menu at ${width}px ${theme}`, async ({
       page,
     }) => {
       await page.setViewportSize({ width, height: 900 });
@@ -2096,39 +2104,13 @@ for (const width of [1440, 390, 320])
         document.documentElement.dataset.theme = theme;
       }, theme);
       const long = rows(page).filter({ hasText: 'Long names' });
-      if (width < 760) {
-        await long.getByRole('button', { name: /^More for/ }).click();
-        await expect(page.getByText(`Author: ${'W'.repeat(120)}`)).toBeVisible();
-        await page.keyboard.press('Escape');
-        await insideViewport(page);
-        return;
-      }
-      const author = long.locator('[data-role=person] .tmt-data-table-text');
-      // The full label is the tooltip; the text on the row is one line, cut with an ellipsis.
-      await expect(author).toHaveAttribute('title', 'W'.repeat(120));
-      const shown = await author.evaluate((node) => {
-        const range = document.createRange();
-        range.selectNodeContents(node.firstChild!);
-        const style = getComputedStyle(node);
-        return {
-          // The text's own box is as tall as one line.
-          lines: Math.round(range.getBoundingClientRect().height / parseFloat(style.lineHeight)),
-          cut: node.scrollWidth > node.clientWidth,
-          ellipsis: style.textOverflow,
-          inside: node.getBoundingClientRect().right <= document.documentElement.clientWidth,
-        };
-      });
-      expect(shown).toEqual({ lines: 1, cut: true, ellipsis: 'ellipsis', inside: true });
+      // The creator is looked up for one page, so it is in the row menu at every width (#7113).
+      await expect(long.locator('[data-role=person]')).toHaveCount(0);
+      await long.getByRole('button', { name: /^More for/ }).click();
+      await expect(page.getByText(`Author: ${'W'.repeat(120)}`)).toBeVisible();
       await insideViewport(page);
-      // The label's length moves nothing: a label ten times shorter that still passes the cut is the
-      // same height, and so is an ordinary creator that fits whole.
-      const height = () => long.evaluate((node) => node.getBoundingClientRect().height);
-      const withLong = await height();
-      await author.evaluate((node) => (node.textContent = 'W'.repeat(40)));
-      expect(await height()).toBe(withLong);
-      await author.evaluate((node) => (node.textContent = 'Studio agent'));
-      expect(await height()).toBe(withLong);
       await page.screenshot({ path: await capturePath(`5144-author-${width}-${theme}.png`) });
+      await page.keyboard.press('Escape');
     });
 
 for (const width of [1440, 390, 320])

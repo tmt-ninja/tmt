@@ -170,12 +170,8 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.work-field-details + .page-list-subpages::before,
-.page-list-todos + .page-list-subpages::before {
+.work-field-details + .page-list-subpages::before {
   content: '\00a0·\00a0';
-}
-.page-list-todos:has(+ .page-list-subpages) {
-  margin-inline-end: 0;
 }
 
 .page-list-controls {
@@ -950,12 +946,11 @@
   font-size: 15px;
   line-height: 1;
 }
-/* Its to-dos (#6997): one continuous bar and the count. */
+/* Its to-dos (#6997): one continuous bar and the count, in the Progress column (#7113). */
 .page-list-todos {
   display: inline-flex;
   flex: none;
   align-items: center;
   gap: 6px;
-  margin-inline-end: var(--tmt-ui-space-s);
   font-variant-numeric: tabular-nums;
 }

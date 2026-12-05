@@ -1015,24 +1015,25 @@ export function Home({ routeId }: { routeId: '/' | '/work/list' }) {
                           : stage
                             ? { id: stage, label: t.stageNames[stage] }
                             : undefined,
-                  progress: (
+                  // The page's to-dos as one continuous bar (#6997), in its own column (#7113).
+                  progress: page.summary?.todoCount && (
+                    <span className="page-list-todos">
+                      <BrowserProgressBar
+                        size="s"
+                        share={page.summary.todoCount.done / page.summary.todoCount.total}
+                        label={t.todosDone(
+                          page.summary.todoCount.done,
+                          page.summary.todoCount.total,
+                        )}
+                      />
+                      <span aria-hidden="true">
+                        {page.summary.todoCount.done}/{page.summary.todoCount.total}
+                      </span>
+                    </span>
+                  ),
+                  waiting: page.summary?.needsYou,
+                  details: (
                     <>
-                      {/* The page's to-dos as one continuous bar (#6997). */}
-                      {page.summary?.todoCount && (
-                        <span className="page-list-todos">
-                          <BrowserProgressBar
-                            size="s"
-                            share={page.summary.todoCount.done / page.summary.todoCount.total}
-                            label={t.todosDone(
-                              page.summary.todoCount.done,
-                              page.summary.todoCount.total,
-                            )}
-                          />
-                          <span aria-hidden="true">
-                            {page.summary.todoCount.done}/{page.summary.todoCount.total}
-                          </span>
-                        </span>
-                      )}
                       <WorkFieldDetails fields={page.summary?.fields} />
                       {page.summary?.work && page.summary.work.total > 0 && (
                         <span className="page-list-subpages">
