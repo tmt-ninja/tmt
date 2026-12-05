@@ -37,18 +37,19 @@ impl Session {
         let shown = &self.terminal;
         let answering = shown.answering.as_deref() == Some(send.request.as_str());
         let refusal = shown.refusals.get(&send.request);
-        let (mark, status) = if answering {
-            (Mark::Running, "answering…".to_owned())
+        let (mark, heading) = if answering {
+            (Mark::Running, "Sending your answer")
         } else if refusal.is_some() {
-            (Mark::Failed, "not answered".to_owned())
+            (Mark::Failed, "Answer not delivered")
         } else {
-            (Mark::Decision, format!("expires in {minutes} min"))
+            (Mark::Decision, "Waiting for you")
         };
+        let status = format!("expires in {minutes} min");
         let title = format!(
             "{} wants to type one line into {place}",
             self.transcript_context.name
         );
-        let Some(outline) = RunOutline::new(paint, "Waiting for you", &status, Some(mark)) else {
+        let Some(outline) = RunOutline::new(paint, heading, &status, Some(mark)) else {
             paint.caption(&format!("{title} · {status}"));
             return;
         };
@@ -65,10 +66,12 @@ impl Session {
             .look
             .role(Role::Code)
             .patch(paint.look.role(Role::Track));
-        let rows = markdown::wrap_styled(
-            Line::styled(terminal_send::visible(&send.line), code),
-            outline.inner,
-        );
+        // The approved line breaks by character, never at a space it would drop.
+        let rows: Vec<Line<'static>> =
+            terminal_send::hard_wrap(&terminal_send::visible(&send.line), outline.inner)
+                .into_iter()
+                .map(|row| Line::from(Span::styled(row, code)))
+                .collect();
         let zoomed = shown.zoomed.contains(&send.request);
         let folded = rows.len() > FOLDED_ROWS && !zoomed;
         let hidden = rows.len().saturating_sub(FOLDED_ROWS);
@@ -81,8 +84,9 @@ impl Session {
         let note = if folded {
             Line::styled(
                 format!(
-                    "{} {hidden} more rows of this line · show all of it to answer",
-                    Mark::Warning.glyph(paint.glyphs)
+                    "{} {hidden} more {} of this line · show all of it to answer",
+                    Mark::Warning.glyph(paint.glyphs),
+                    if hidden == 1 { "row" } else { "rows" },
                 ),
                 paint.look.role(Role::Waiting),
             )
@@ -110,8 +114,9 @@ impl Session {
             let mut links = Vec::new();
             let mut column = 0;
             for action in actions {
-                let hint = action.hint(zoomed);
-                let width = unicode_width::UnicodeWidthStr::width(hint);
+                let (key, word) = action.hint(zoomed);
+                let cap = crate::board::keycap::span(key, false, paint.look);
+                let width = cap.width() + 1 + unicode_width::UnicodeWidthStr::width(word);
                 if column + width > outline.inner && !spans.is_empty() {
                     outline.actions(paint, &mut spans, &mut links);
                     column = 0;
@@ -119,7 +124,9 @@ impl Session {
                 if width > outline.inner {
                     continue;
                 }
-                spans.push(Span::styled(hint, paint.look.role(Role::Keycap)));
+                spans.push(cap);
+                spans.push(Span::raw(" "));
+                spans.push(Span::styled(word, paint.look.role(Role::Muted)));
                 links.push(crate::board::member_links::Link {
                     column: column + RunOutline::CONTENT_START,
                     width,

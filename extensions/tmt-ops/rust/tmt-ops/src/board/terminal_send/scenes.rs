@@ -194,7 +194,7 @@ mod tests {
             Effect::None,
             "one answer in flight"
         );
-        assert!(text(&app, 100).contains("answering…"));
+        assert!(text(&app, 100).contains("Sending your answer"));
         app.finished_terminal_send(
             REQUEST,
             Err(crate::core::SquadError::new(
@@ -207,7 +207,7 @@ mod tests {
             frame.contains("The terminal moved; nothing was typed."),
             "{frame}"
         );
-        assert!(frame.contains("a Allow  d Decline"), "{frame}");
+        assert!(frame.contains(" a  Allow   d  Decline"), "{frame}");
         assert!(app.terminal_sends.stale, "the next frame rereads the send");
     }
 
@@ -217,13 +217,13 @@ mod tests {
         assert_eq!(press(&mut app, KeyCode::Esc), Effect::None);
         assert!(!app.link_focused());
         assert!(app.terminal_sends.answering.is_none());
-        assert!(text(&app, 100).contains("a Allow  d Decline"));
+        assert!(text(&app, 100).contains(" a  Allow   d  Decline"));
     }
 
     #[test]
     fn a_folded_line_answers_only_after_z_shows_all_of_it() {
         let (mut app, frame) = focused("terminal-send-folded", Action::Zoom);
-        assert!(!frame.contains("a Allow"), "{frame}");
+        assert!(!frame.contains(" a  Allow"), "{frame}");
         assert_eq!(press(&mut app, KeyCode::Char('a')), Effect::None);
         assert!(
             app.terminal_sends.answering.is_none(),
@@ -231,9 +231,12 @@ mod tests {
         );
         assert_eq!(press(&mut app, KeyCode::Char('z')), Effect::None);
         let frame = text(&app, 100);
-        assert!(frame.contains("a Allow  d Decline  z fold line"), "{frame}");
+        assert!(
+            frame.contains(" a  Allow   d  Decline   z  fold line"),
+            "{frame}"
+        );
         assert!(frame.contains("0123456789abcdef"));
-        assert!(!frame.contains("more rows"), "{frame}");
+        assert!(!frame.contains("more row"), "{frame}");
         assert!(matches!(
             app.terminal_send_action(REQUEST, Action::Decline),
             Effect::Act(Request::TerminalSendAnswer { allow: false, .. })

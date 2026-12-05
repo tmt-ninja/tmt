@@ -287,12 +287,13 @@ pub(super) enum Action {
 }
 
 impl Action {
-    pub(super) fn hint(self, zoomed: bool) -> &'static str {
+    /// The key and its word, painted in the board's key convention.
+    pub(super) fn hint(self, zoomed: bool) -> (&'static str, &'static str) {
         match self {
-            Self::Allow => "a Allow",
-            Self::Decline => "d Decline",
-            Self::Zoom if zoomed => "z fold line",
-            Self::Zoom => "z show whole line",
+            Self::Allow => ("a", "Allow"),
+            Self::Decline => ("d", "Decline"),
+            Self::Zoom if zoomed => ("z", "fold line"),
+            Self::Zoom => ("z", "show whole line"),
         }
     }
 }
@@ -387,7 +388,15 @@ impl super::app::App {
 /// The line exactly as it would be typed, with every control character visible as text.
 pub(super) fn visible(line: &str) -> String {
     let mut out = String::with_capacity(line.len());
-    for c in line.chars() {
+    let body = line.trim_matches(' ');
+    let lead = line.len() - line.trim_start_matches(' ').len();
+    let trail = if body.is_empty() {
+        0
+    } else {
+        line.len() - line.trim_end_matches(' ').len()
+    };
+    out.push_str(&"␠".repeat(lead));
+    for c in body.chars() {
         match c {
             '\r' | '\n' => out.push('⏎'),
             '\t' => out.push('⇥'),
@@ -398,7 +407,26 @@ pub(super) fn visible(line: &str) -> String {
             c => out.push(c),
         }
     }
+    out.push_str(&"␠".repeat(trail));
     out
+}
+
+/// `text` cut into rows of at most `width` cells, by character: no character is dropped or
+/// moved at a row break, so a wrapped line reads back exactly as it is typed.
+pub(super) fn hard_wrap(text: &str, width: usize) -> Vec<String> {
+    use unicode_width::UnicodeWidthChar;
+    let mut rows = vec![String::new()];
+    let mut used = 0;
+    for c in text.chars() {
+        let cells = c.width().unwrap_or(0);
+        if used + cells > width.max(1) && used > 0 {
+            rows.push(String::new());
+            used = 0;
+        }
+        rows.last_mut().expect("a row").push(c);
+        used += cells;
+    }
+    rows
 }
 
 #[cfg(test)]
@@ -448,5 +476,8 @@ mod tests {
     #[test]
     fn control_characters_show_as_text() {
         assert_eq!(visible("a\tb\u{1b}[2J\r\u{85}"), "a⇥b\\x1b[2J⏎\\u{85}");
+        assert_eq!(visible("  ls -a "), "␠␠ls -a␠");
+        assert_eq!(hard_wrap("printf '%s' abc", 8), ["printf '", "%s' abc"]);
+        assert_eq!(hard_wrap("ab界c", 3), ["ab", "界c"]);
     }
 }
