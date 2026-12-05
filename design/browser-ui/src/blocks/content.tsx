@@ -306,7 +306,8 @@ export const calloutLabels: Record<CalloutTone, [mark: string, word: string]> = 
   working: ['●', 'Working'],
   waiting: ['◆', 'Waiting on you'],
   review: ['◇', 'In review'],
-  blocked: ['✗', 'Blocked'],
+  // tokens.json's mark for 'failed or blocked' (#7304).
+  blocked: ['✕', 'Blocked'],
 };
 
 export interface CalloutProps {

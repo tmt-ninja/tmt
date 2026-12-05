@@ -5,7 +5,7 @@ import { AskAgainAction } from './ask-again.js';
 import type { AskBinding } from './ask-panel.js';
 import type { MessageSendFailure } from './comment-send.js';
 import { NoticeLine } from './components/notice-line.js';
-import { text } from './strings.js';
+import { FAILED_MARK, text } from './strings.js';
 
 /** Retained pre-adoption/uncertain outcomes use the same explicit retry as annotations. */
 export function CommentSendFailures({
@@ -31,7 +31,7 @@ export function CommentSendFailures({
           key={`${failure.message}:${failure.recipient.machine}:${failure.recipient.agent}`}
         >
           <NoticeLine more={failure.uncertain ? text.askUncertain : undefined}>
-            {chat && !failure.uncertain && <span aria-hidden="true">✗ </span>}
+            {chat && !failure.uncertain && <span aria-hidden="true">{FAILED_MARK} </span>}
             <AgentChip name={failure.agent} /> ·{' '}
             {failure.uncertain ? text.askUnconfirmed : text.askNotDelivered}
           </NoticeLine>

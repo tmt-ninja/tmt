@@ -41,7 +41,7 @@ import {
   type MessageSendStage,
 } from './message-send-refusal.js';
 import { byteLength } from './closed.js';
-import { text } from './strings.js';
+import { FAILED_MARK, text } from './strings.js';
 import { CommentSendFailures } from './comment-send-failures.js';
 import { NoticeLine } from './components/notice-line.js';
 import { rememberEchoMessage } from './message-attachments.js';
@@ -709,7 +709,7 @@ export function AnnotationInput({
     >
       {!messageSendSaved(error.reference) && (
         <span className="annotation-send-mark" aria-hidden="true">
-          ✗{' '}
+          {FAILED_MARK}{' '}
         </span>
       )}
       {messageSendCopy(error.reference, decision.agents[0]?.agentName)}{' '}

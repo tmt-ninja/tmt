@@ -958,7 +958,7 @@
    "examples": [
     {
      "title": "Done, open and overdue",
-     "markup": "<tmt-ui-block-document><tmt-ui-block label=\"To-do\" kind=\"todo\"><tmt-ui-todo checked assignee=\"gui-3\" due=\"11-03\">Move the question card into the design system</tmt-ui-todo></tmt-ui-block><tmt-ui-block label=\"To-do\" kind=\"todo\"><tmt-ui-todo indent=\"1\" assignee=\"gui-2\" due=\"11-04\">Page-list view: filters, grouping and sub-page progress</tmt-ui-todo></tmt-ui-block><tmt-ui-block label=\"To-do\" kind=\"todo\"><tmt-ui-todo indent=\"2\" due=\"✗ Overdue 11-02\" overdue>Captures at 390 and 1440, light and dark</tmt-ui-todo></tmt-ui-block></tmt-ui-block-document>"
+     "markup": "<tmt-ui-block-document><tmt-ui-block label=\"To-do\" kind=\"todo\"><tmt-ui-todo checked assignee=\"gui-3\" due=\"11-03\">Move the question card into the design system</tmt-ui-todo></tmt-ui-block><tmt-ui-block label=\"To-do\" kind=\"todo\"><tmt-ui-todo indent=\"1\" assignee=\"gui-2\" due=\"11-04\">Page-list view: filters, grouping and sub-page progress</tmt-ui-todo></tmt-ui-block><tmt-ui-block label=\"To-do\" kind=\"todo\"><tmt-ui-todo indent=\"2\" due=\"✕ Overdue 11-02\" overdue>Captures at 390 and 1440, light and dark</tmt-ui-todo></tmt-ui-block></tmt-ui-block-document>"
     }
    ],
    "css": "",
@@ -3331,5 +3331,5 @@
    "code": "return ({ React, ui }) => function StatusLine({ items = '[]' }) {\n  let parsed;\n  try { parsed = JSON.parse(items); } catch { parsed = []; }\n  const safe = Array.isArray(parsed) ? parsed.filter((item) => item && ['working', 'waiting', 'review', 'blocked'].includes(item.tone) && typeof item.label === 'string').slice(0, 20) : [];\n  return React.createElement(ui.BrowserStatusLine, { items: safe });\n};\n"
   }
  ],
- "hash": "sha256-7ba1d5466a2ff1d9a9ae7c2e40011d272b8a4f28b1d0d6453b067228d895a960"
+ "hash": "sha256-b41cdbe63e17246c84a52cda9c8ce989fd5cab6f85bcb4ef7d018b312c0a8879"
 }

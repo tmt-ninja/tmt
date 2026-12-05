@@ -18,7 +18,7 @@ import type { RemoteAgent } from './ask-remote.js';
 import type { AskDestination } from './ask-intent.js';
 import type { AgentDirectoryObservation } from './live-ask.js';
 import type { SendIdentityNotice } from './send-identity-notice.js';
-import { text } from './strings.js';
+import { FAILED_MARK, text } from './strings.js';
 import { agentSentence } from './components/agent-chip.js';
 import { MarkdownText } from './components/markdown-text.js';
 import { ReplyText } from './components/reply-text.js';
@@ -319,7 +319,9 @@ export function AskPanel({
               record.state === 'dispatching'
             ) && (
               <span className="ask-state-mark" aria-hidden>
-                {chat && deliveryState.label === text.askNotDelivered ? '✗' : deliveryState.mark}
+                {chat && deliveryState.label === text.askNotDelivered
+                  ? FAILED_MARK
+                  : deliveryState.mark}
               </span>
             )}
             {record.state === 'accepted' && !record.resultUnavailable ? (

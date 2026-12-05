@@ -34,7 +34,7 @@ named below; explicitly labelled design targets remain unshipped.
    appears on demand is an overlay that never reflows the page.
 4. **Light actions.** Actions are light text buttons. A disabled action keeps its
    place and shows why. One primary (accent-filled) action per action group at most.
-5. **Mark plus word.** A state is a mark and a word (`◆ waiting`, `✗ failed`).
+5. **Mark plus word.** A state is a mark and a word (`◆ waiting`, `✕ failed`).
    Color is never the only signal.
 6. **Our controls only.** Use custom choices, toggles and icon help,
    without native selects, date pickers or confirm dialogs. A checkbox is the shared
@@ -199,7 +199,7 @@ handbook copy, **Local** / **Firebase** for kinds and **this machine** for the h
 
 - **Module menu:** inside the [Shell](#shell), Remote's module menu lists the
   remotes. Show the current origin's live state:
-  `● connected`, `◌ connecting`, `○ unreachable`, `✗ access ended` (revoked/expired).
+  `● connected`, `◌ connecting`, `○ unreachable`, `✕ access ended` (revoked/expired).
   Never show `not checked` in the chip. Compact width keeps the mark and a
   truncated name; tooltip and accessible name retain the full name and state
   (`Remote: studio, connected`). State words remain available; colour alone never
@@ -555,7 +555,7 @@ Basis: own.
   messages; day rules use admitted timestamps.
 - Center the empty title and teach `@` only where admitted. Keep the composer pinned at the
   bottom: the shared [message composer](#popover-composer) (field, toolbar and helper line).
-  Failed delivery uses `✗ Not delivered · Retry` with the existing recovery action.
+  Failed delivery uses `✕ Not delivered · Retry` with the existing recovery action.
 
 ### Popover composer
 
@@ -707,7 +707,7 @@ They share the text's left edge. Trusted Send starts staged uploads and stays bu
 The message composer has a visible `Attach` action.
 Dragging files over Chat or an annotation/thread window shows that panel's
 inset 2 px dashed frame, naming `⤓ Drop to attach to Chat` or `to this thread`.
-A refused batch shows `✗` and its reason and adds nothing. Crossing child
+A refused batch shows `✕` and its reason and adds nothing. Crossing child
 controls keeps the overlay; leave, Escape or drop clears it without moving
 focus. Drop alone never uploads or sends.
 

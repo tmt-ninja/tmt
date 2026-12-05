@@ -287,7 +287,7 @@ for (const surface of ['chat', 'thread'] as const)
         return data;
       });
       await panel.dispatchEvent('dragenter', { dataTransfer: rejected });
-      await expect(overlay).toHaveText('✗ Empty files cannot be attached.');
+      await expect(overlay).toHaveText('✕ Empty files cannot be attached.');
       if (captures)
         await page.screenshot({
           path: `${captures}/2554-overlay-refused-${surface}-${width}-${scheme}.png`,
@@ -309,7 +309,7 @@ for (const surface of ['chat', 'thread'] as const)
         '/test/ask-page-browser.tsx',
       );
       await panel.dispatchEvent('dragenter', { dataTransfer: drag });
-      await expect(overlay).toHaveText('✗ Attachments are unavailable here.');
+      await expect(overlay).toHaveText('✕ Attachments are unavailable here.');
       await panel.dispatchEvent('drop', { dataTransfer: drag });
       await expect(panel.getByTestId('attachment-chip')).toHaveCount(1);
       expect(await actions(page)).toEqual(before);
@@ -374,7 +374,7 @@ for (const surface of ['chat', 'thread'] as const)
     });
     await panel.dispatchEvent('dragenter', { dataTransfer: drag });
     await expect(panel.getByTestId('attachment-drop-overlay')).toHaveText(
-      '✗ Attachments are unavailable here.',
+      '✕ Attachments are unavailable here.',
     );
     await panel.dispatchEvent('drop', { dataTransfer: drag });
     await expect(panel.getByTestId('attachment-drop-overlay')).toHaveCount(0);

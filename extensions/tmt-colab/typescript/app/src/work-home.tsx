@@ -432,7 +432,7 @@ export function WorkHome() {
     <section className="work-home tmt-ui-page" data-work-home>
       <AppHeader workView="home" remote={{ deviceName: transport.backendName }} />
       <div className="work-home-body colab-catalog-column" data-shell-content-column="padded">
-        <div className="work-home-head">
+        <div className="work-home-head" data-shell-head-row>
           <h1 className="colab-catalog-title work-home-title">{t.title}</h1>
           <div className="work-home-projects" role="group" aria-label={t.projectFilter}>
             {[

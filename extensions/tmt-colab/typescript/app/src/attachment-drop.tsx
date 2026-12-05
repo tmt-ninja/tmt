@@ -14,7 +14,7 @@ import {
 } from 'react';
 import type { AttachmentDraft } from './attachment-draft.js';
 import { refuseFile } from './attachment-file.js';
-import { text } from './strings.js';
+import { FAILED_MARK, text } from './strings.js';
 import './attachment-drop.css';
 
 interface DropTarget {
@@ -172,7 +172,7 @@ export function AttachmentDropPanel({
       {feedback && (
         <p role="status" className="attachment-drop-feedback">
           <span className="attachment-drop-mark" aria-hidden="true">
-            ✗
+            {FAILED_MARK}
           </span>{' '}
           {feedback}
         </p>
@@ -188,7 +188,7 @@ export function AttachmentDropPanel({
               {(!available || overlay.refusal) && (
                 <>
                   <span className="attachment-drop-mark" aria-hidden="true">
-                    ✗
+                    {FAILED_MARK}
                   </span>{' '}
                 </>
               )}

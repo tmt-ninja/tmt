@@ -396,7 +396,7 @@ test.describe('Ask agent real-binary acceptance (#1110)', () => {
           await s.askerPage.evaluate(() => delete document.documentElement.dataset.theme);
           await input.press('Enter');
           await expect(container.getByRole('alert')).toHaveText(
-            `✗ ${text.messageNotSentAdmission} (ref S6)`,
+            `✕ ${text.messageNotSentAdmission} (ref S6)`,
           );
           // Capture the refusal in its real pane/thread context, including Send.
           for (const theme of ['light', 'dark']) {
@@ -445,7 +445,7 @@ test.describe('Ask agent real-binary acceptance (#1110)', () => {
           expect(dispatches(world)).toHaveLength(1);
           // Directory recovery does not erase the refused Send; the deliberate edit does.
           await expect(container.getByRole('alert')).toHaveText(
-            `✗ ${text.messageNotSentAdmission} (ref S6)`,
+            `✕ ${text.messageNotSentAdmission} (ref S6)`,
           );
           await input.press('X');
           await expect(container.getByRole('alert')).toHaveCount(0);

@@ -2539,7 +2539,7 @@ With a state the line is one symbol, Core's `reason.text` with its first letter 
 for a `batched` message with a remainder ` · in m:ss`, counted down by the page clock from the
 remainder at the read and never below `0:00`: `○` sent, `◌` batched, `✓` delivered, the working
 spinner for `working` (followed by the agent's elapsed `m:ss` when the activity observation has
-it), `?` unconfirmed, `✗` not sent. Only `✓` and the spinner use the working colour and `✗` the
+it), `?` unconfirmed, `✕` not sent. Only `✓` and the spinner use the working colour and `✕` the
 blocked colour; all text stays neutral. Colab's own states are not Core's and are unchanged:
 `dispatching`, `held` (waiting for approval on the machine, never `batched`), `uncertain` (the
 Remote send outcome is unknown) and the refused, failed, cancelled, expired and abandoned
@@ -4827,7 +4827,7 @@ Attach and recipient controls at the start of its row and a primary `Send` (the 
 `Posts as a comment.` appears only without a recipient. In Chat, a manually edited
 draft without the creator mention hides the creator-default toggle; a fresh default-only
 draft shows it again. The stored preference and send decision are unchanged. Failed delivery shows
-`✗ Not delivered` and the existing ask-again action labelled `Retry` on the message.
+`✕ Not delivered` and the existing ask-again action labelled `Retry` on the message.
 Chat shows pending agent delivery once, at the end of the conversation: one three-dot
 placeholder keyed by the machine and agent, including during the initial send and an
 approval hold. It updates in place through delivery and keeps the ordinary turn spacing.

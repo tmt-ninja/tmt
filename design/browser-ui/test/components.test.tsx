@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vite-plus/test';
+import { readFileSync } from 'node:fs';
 import { renderToStaticMarkup } from 'react-dom/server';
 import type { MouseEvent, ReactElement } from 'react';
 import type { BrowserIconActionProps } from '../src/react';
@@ -11,8 +12,22 @@ import {
   BrowserIconAction,
   BrowserToggle,
 } from '../src/react';
+import { calloutLabels } from '../src/blocks/content.js';
+
+/** tokens.json's one mark for "failed or blocked" (#7278, #7304). */
+const blockedMark = Object.entries(
+  (
+    JSON.parse(readFileSync(new URL('../../tokens/tokens.json', import.meta.url), 'utf8')) as {
+      mark: Record<string, string>;
+    }
+  ).mark,
+).find(([, meaning]) => meaning === 'failed or blocked')![0];
 
 describe('presentation contracts', () => {
+  it("draws a blocked state with the token's failed-or-blocked mark", () => {
+    expect(blockedMark).toBe('✕');
+    expect(calloutLabels.blocked[0]).toBe(blockedMark);
+  });
   it('keeps the full accessible action name when a host shortens its visible text', () => {
     const html = renderToStaticMarkup(
       <BrowserAction
@@ -119,7 +134,7 @@ describe('presentation contracts', () => {
       <BrowserNotice
         tone="blocked"
         announcement="none"
-        mark="✗"
+        mark={blockedMark}
         stateLabel="Blocked"
         title="Not saved"
         body="Original draft retained"
@@ -127,7 +142,7 @@ describe('presentation contracts', () => {
     );
     expect(html).toContain('data-tone="blocked"');
     expect(html).not.toContain('role=');
-    expect(html).toContain('aria-hidden="true">✗');
+    expect(html).toContain(`aria-hidden="true">${blockedMark}`);
     expect(html).toContain('Blocked');
     expect(
       renderToStaticMarkup(

@@ -204,7 +204,7 @@ export const partStates: Record<string, [string, ReactNode][]> = {
           Page-list view: filters, grouping and sub-page progress, sharing one part with the page
           list
         </TodoBlock>
-        <TodoBlock indent={2} assignee={tag('gui-2')} due="✗ Overdue 11-02" overdue>
+        <TodoBlock indent={2} assignee={tag('gui-2')} due="✕ Overdue 11-02" overdue>
           Captures at 390 and 1440, light and dark
         </TodoBlock>
         <TodoBlock due="◆ Waiting for review">Review the block shell</TodoBlock>

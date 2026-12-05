@@ -294,13 +294,24 @@ body:not(:has(.tmt-ui-shell)) {
 /* Overview shares one measure for the header controls and the connection cards. */
 .tmt-page.remote-overview-page,
 [data-remote-view='overview'] .tmt-page.remote-context {
-  width: min(100% - 32px, 880px);
+  /* The overview's measure, which its scroll-under gutter also reads (#7113). */
+  --remote-overview-max: 880px;
+  width: min(100% - 32px, var(--remote-overview-max));
 }
 .remote-overview-head {
   margin-bottom: var(--tmt-ui-space-m);
 }
 .remote-overview-head[hidden] {
   display: none;
+}
+/* In the shell, the overview's head is the pill's row (#7113): no lead above it, and its column's
+   start lets it clear the pill on a narrow wide screen. */
+.tmt-ui-shell[data-hosted-topbar] [data-remote-view='overview'] .tmt-page.remote-context {
+  --tmt-ui-scroll-under-gutter: max(
+    var(--tmt-ui-space-l),
+    calc((100vi - var(--remote-overview-max)) / 2)
+  );
+  margin-block-start: 0;
 }
 /* Place the pairing status card and guidance card side by side on wide screens (#7113, n7). */
 @media (min-width: 761px) {

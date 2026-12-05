@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { expect, it } from 'vite-plus/test';
 import {
   messageSendRefusal,
@@ -8,6 +9,17 @@ import {
 } from '../src/message-send-refusal.js';
 import { OwnAppendRefused, OwnRecordConflict } from '../src/own-publication.js';
 import { SessionEndedError, SessionEvictedError } from '../src/ask-remote.js';
+import { FAILED_MARK, text } from '../src/strings.js';
+
+it("marks every failed send, refusal and full page with the token's failed-or-blocked mark", () => {
+  const marks = (
+    JSON.parse(
+      readFileSync(new URL('../../../../../design/tokens/tokens.json', import.meta.url), 'utf8'),
+    ) as { mark: Record<string, string> }
+  ).mark;
+  expect(Object.keys(marks).find((mark) => marks[mark] === 'failed or blocked')).toBe(FAILED_MARK);
+  expect(text.pageSize.full(100).startsWith(`${FAILED_MARK} `)).toBe(true);
+});
 
 const ready: MessageSendGate = {
   sending: false,
@@ -72,7 +84,7 @@ for (const reference of ['S2', 'S13'] as const)
     expect(messageSendCopy(reference)).toBe(
       'Saved, but delivery to the agent is unconfirmed. Check the thread before sending again.',
     );
-    expect(messageSendCopy(reference)).not.toMatch(/✗|Not sent|try again/);
+    expect(messageSendCopy(reference)).not.toMatch(/✕|✗|Not sent|try again/);
   });
 it('keeps pre-publication failures distinct and empty submissions silent', () => {
   expect(messageSendSaved('S12')).toBe(false);

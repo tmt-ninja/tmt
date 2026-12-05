@@ -19,6 +19,32 @@ import { withWorld } from './harness/with-world.js';
  * creating" after 60 s with no step, and an alert names a refusal. This waits while the steps
  * advance, and fails at once in the dialog's own words on a stall or a refusal, never on a fixed
  * budget shorter than a slow runner's creation. */
+/** What sits above a title that is not at its rest position (#7293): each ancestor's top margin
+ * and padding, and the heights of its earlier visible siblings, so a CI log names the element. */
+function titleChain(title: Locator) {
+  return title.evaluate((node) => {
+    const chain: string[] = [];
+    for (
+      let at: Element | null = node;
+      at && !at.matches('.tmt-ui-shell-main');
+      at = at.parentElement
+    ) {
+      const style = getComputedStyle(at);
+      const earlier = [...(at.parentElement?.children ?? [])]
+        .slice(0, [...(at.parentElement?.children ?? [])].indexOf(at))
+        .filter((sibling) => sibling.getBoundingClientRect().height > 0)
+        .map(
+          (sibling) =>
+            `${sibling.tagName.toLowerCase()}.${sibling.className}=${sibling.getBoundingClientRect().height}`,
+        );
+      chain.push(
+        `${at.tagName.toLowerCase()}.${at.className} y=${at.getBoundingClientRect().y} mt=${style.marginTop} pt=${style.paddingTop}${earlier.length ? ` after [${earlier.join(', ')}]` : ''}`,
+      );
+    }
+    return chain.join(' < ');
+  });
+}
+
 async function awaitCreation(dialog: Locator, limit: number) {
   const started = Date.now();
   let step = '';
@@ -355,7 +381,7 @@ test('an @agent comment on a design-system example becomes a live patch of that 
   });
 });
 
-test('hosted Colab, Digest and Design share the route content and title start (#7220)', async () => {
+test('hosted Colab, Digest and Design share the route content start, and a marked head row sits in the pill row (#7220, #7113)', async () => {
   test.setTimeout(240_000);
   await withWorld(async (world) => {
     const door = await startDoor(world, await freePort());
@@ -401,6 +427,11 @@ test('hosted Colab, Digest and Design share the route content and title start (#
     const frame = page.locator('.design-workspace .canvas iframe');
     const rendered = page.frameLocator('.design-workspace .canvas iframe');
     const routes = [
+      {
+        name: 'remote',
+        path: '/remote/overview',
+        heading: page.getByRole('heading', { level: 2, name: 'Remote', exact: true }),
+      },
       { name: 'colab', path: colab.path, heading: page.locator('.page-mobile-title h1') },
       {
         name: 'all-pages',
@@ -441,8 +472,8 @@ test('hosted Colab, Digest and Design share the route content and title start (#
 
     for (const width of [1440, 390]) {
       await page.setViewportSize({ width, height: 900 });
-      const contentTop = width === 1440 ? 62 : 56;
-      const headingTop = width === 1440 ? 78 : 72;
+      const barHeight = width === 1440 ? 62 : 56;
+      const pillTop = width === 1440 ? 15 : 12;
       for (const theme of ['light', 'dark'] as const) {
         await page.emulateMedia({ colorScheme: theme, reducedMotion: 'reduce' });
         for (const route of routes) {
@@ -464,17 +495,40 @@ test('hosted Colab, Digest and Design share the route content and title start (#
             expect(await bar.evaluate((node) => getComputedStyle(node, '::after').content)).toBe(
               'none',
             );
-            const content = await page.locator('.tmt-ui-shell-main').boundingBox();
+            // The main area reserves no band (#7113): it starts under the bar, and its content
+            // starts at the head top. A route that marks its head row puts it in the pill's row
+            // on a wide screen and right below the pill on a phone; the others keep the bar's
+            // height and their own 16px lead until they adopt (#7305).
+            const pillRow = ['remote', 'all-pages', 'work', 'to-dos', 'gui', 'user'].includes(
+              route.name,
+            );
+            const headTop = pillRow && width === 1440 ? pillTop : barHeight;
+            const main = page.locator('.tmt-ui-shell-main');
+            const content = await main.boundingBox();
             const heading = await route.heading.boundingBox();
-            expect(content?.y).toBe(contentTop);
-            const restY =
-              route.name === 'work' || route.name === 'to-dos'
-                ? width === 1440
-                  ? 111
-                  : 104
-                : headingTop +
-                  (width === 390 && route.name === 'user' ? 40 : 0) +
-                  (width === 390 && route.name === 'all-pages' ? 0.59375 : 0);
+            const pill = await bar.locator('.tmt-ui-shell-open').boundingBox();
+            expect(content?.y).toBe(0);
+            expect(await main.evaluate((node) => getComputedStyle(node).paddingBlockStart)).toBe(
+              `${headTop}px`,
+            );
+            const restY = pillRow
+              ? headTop +
+                // A phone draws a user system's 40px control row, then the 16px title inset.
+                (width === 390 && route.name === 'user' ? 56 : 0) +
+                (width === 390 && route.name === 'all-pages' ? 0.59375 : 0)
+              : barHeight + 16;
+            if (pillRow && width === 1440) {
+              // Beside the pill, never under it; Design's page tree stays below the bar.
+              expect(heading!.x).toBeGreaterThanOrEqual(pill!.x + pill!.width + 8);
+              if (route.name === 'gui' || route.name === 'user')
+                expect((await page.locator('.design-page-tree').boundingBox())?.y).toBe(
+                  barHeight + 16,
+                );
+            }
+            if (heading?.y !== restY)
+              console.log(
+                `#7293 ${route.name} ${width} ${theme}: ${await titleChain(route.heading)}`,
+              );
             expect(heading?.y).toBe(restY);
             if (width === 390) {
               // Keep the same reading widths as the original routes, with the Pages/Menu
@@ -503,9 +557,9 @@ test('hosted Colab, Digest and Design share the route content and title start (#
                 expect(actions!.y).toBe(heading!.y);
                 expect(actions!.x).toBeGreaterThanOrEqual(document!.x + document!.width);
               } else {
-                expect(actions!.y).toBe(contentTop);
+                expect(actions!.y).toBe(barHeight);
                 expect(actions!.height).toBe(40);
-                expect(heading!.y - actions!.height).toBe(headingTop);
+                expect(heading!.y - actions!.height).toBe(barHeight + 16);
               }
             }
             if (process.env.COLAB_CAPTURE_DIR) {
@@ -654,7 +708,8 @@ test('hosted routes scroll behind the floating pill without clipping or blocking
             }
             await route.ready.evaluate(() => document.fonts.ready.then(() => undefined));
             await expect(pill).toBeVisible();
-            expect((await shellMain.boundingBox())?.y).toBe(width === 1440 ? 62 : 56);
+            // The main area starts under the bar and reserves no band of its own (#7113).
+            expect((await shellMain.boundingBox())?.y).toBe(0);
             const inner = 'inner' in route ? route.inner : undefined;
             if (inner) expect((await page.locator(inner).boundingBox())?.y).toBe(0);
             const capture = async (state: 'rest' | 'scrolled') => {

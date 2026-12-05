@@ -40,7 +40,7 @@ import {
   threadNumbers,
   type ThreadAnchor,
 } from './thread-records.js';
-import { text } from './strings.js';
+import { FAILED_MARK, text } from './strings.js';
 import {
   echoLanded,
   MessageEchoContext,
@@ -140,7 +140,7 @@ export function MessageEchoTurn({ echo, writer }: { echo: MessageEcho; writer?: 
           <span className="conversation-status" data-message-state="not_sent">
             <span role="alert" className="comment-echo-failure">
               <span className="annotation-send-mark" aria-hidden="true">
-                ✗{' '}
+                {FAILED_MARK}{' '}
               </span>
               {text.messageUnsent} {text.messageSendReference(echo.failure.reference)}
             </span>

@@ -8880,6 +8880,7 @@ async function remoteApp(shell, main, bar, settingsStyles, pages) {
 	const overviewHead = document.createElement("div");
 	overviewHead.id = "remote-overview-head";
 	overviewHead.className = "remote-overview-head";
+	overviewHead.setAttribute("data-shell-head-row", "");
 	const overviewTitle = document.createElement("h2");
 	overviewTitle.id = "remote-overview-title";
 	overviewTitle.className = "tmt-ui-page-title";
