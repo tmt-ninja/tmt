@@ -391,6 +391,8 @@ export async function mount(
     ticketReferences?: 'owner' | 'reader';
     /** A long structured page with headings for the outline. */
     structuredOutline?: boolean;
+    /** Its first heading, Overview, is a topic holding Details (#7243). */
+    outlineTopic?: boolean;
     /** Enable the owner’s keyboard block selection without allowing a fixture write. */
     selectOutlineBlocks?: boolean;
     /** Include a list row and a unique late quote for the shared comment-lane measurements. */
@@ -478,7 +480,12 @@ export async function mount(
                           type: 'heading',
                           parent: 'root',
                           pos: outlinePos(index, 0),
-                          props: index === 0 ? {} : { level: index === 1 ? 3 : 2 },
+                          props:
+                            index === 0
+                              ? options.outlineTopic
+                                ? { topic: true }
+                                : {}
+                              : { level: index === 1 ? 3 : 2 },
                           text: { s: title, marks: [] },
                         },
                       ] as const,

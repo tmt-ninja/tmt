@@ -242,6 +242,26 @@ const SPEC_PAGE: BlockRecord[] = (() => {
 
 /** Every chart kind with the data of the design mock (Colab 97e24647, #6746): no markup, only
  * props, and a meter written as its percent. */
+/** Topics (#7243): an unmarked H2 to mark, a topic with a sub-heading, and a plain H2 after it. */
+const TOPICS_PAGE: BlockRecord[] = [
+  { id: 'intro', type: 'paragraph', text: 'This quarter in one page.', props: {} },
+  { id: 'search', type: 'heading', text: 'Search revamp', props: { level: 2 } },
+  { id: 'find', type: 'todo', text: 'Ship the new index', props: {} },
+  { id: 'details', type: 'heading', text: 'Details', props: { level: 3 } },
+  { id: 'notes', type: 'paragraph', text: 'Ranking notes live here.', props: {} },
+  { id: 'billing', type: 'heading', text: 'Billing', props: { level: 2, topic: true } },
+  { id: 'invoice', type: 'todo', text: 'Send the invoices', props: { checked: true } },
+  { id: 'audit', type: 'paragraph', text: 'Audit the ledger.', props: {} },
+  { id: 'other', type: 'heading', text: 'Other work', props: { level: 2 } },
+  { id: 'outside', type: 'paragraph', text: 'Not in any topic.', props: {} },
+].map((block, index): BlockRecord => ({
+  ...block,
+  type: block.type as BlockRecord['type'],
+  parent: 'root',
+  pos: String.fromCharCode(66 + index),
+  deleted: false,
+}));
+
 const LISTS_PAGE = [
   { id: 'bullets', type: 'heading', text: 'Bulleted list', props: { level: 2 } },
   { id: 'scope', type: 'list', text: 'Plan the release', props: { style: 'bullet' } },
@@ -604,6 +624,7 @@ export function mount(
     | 'spec'
     | 'layout'
     | 'lists'
+    | 'topics'
     | 'charts'
     | 'diagrams'
     | 'unsupported-diagram'
@@ -639,15 +660,17 @@ export function mount(
         ? LAYOUT_PAGE
         : content === 'lists'
           ? LISTS_PAGE
-          : content === 'charts'
-            ? CHARTS_PAGE
-            : content === 'diagrams'
-              ? DIAGRAMS_PAGE
-              : content === 'unsupported-diagram'
-                ? DIAGRAMS_PAGE.filter((block) => block.id === 'other')
-                : content.startsWith('empty')
-                  ? []
-                  : start;
+          : content === 'topics'
+            ? TOPICS_PAGE
+            : content === 'charts'
+              ? CHARTS_PAGE
+              : content === 'diagrams'
+                ? DIAGRAMS_PAGE
+                : content === 'unsupported-diagram'
+                  ? DIAGRAMS_PAGE.filter((block) => block.id === 'other')
+                  : content.startsWith('empty')
+                    ? []
+                    : start;
   if (options.mockup) {
     const props = options.mockup;
     blocks = blocks.map((b) => (b.id === 'mock' ? { ...b, props } : b));
@@ -1240,6 +1263,8 @@ export function mount(
       mention,
       pickMention,
       hoverMention,
+      topicAsk,
+      answerTopic,
     } = useBlockEditing(
       view.records,
       sendStale,
@@ -1277,6 +1302,8 @@ export function mount(
           onChecked={check}
           authoring={authoring}
           onAuthor={author}
+          topicAsk={topicAsk}
+          onAnswerTopic={answerTopic}
           onQuestionEdit={questionEdit}
           {...(content === 'spec' && {
             mountMockup,

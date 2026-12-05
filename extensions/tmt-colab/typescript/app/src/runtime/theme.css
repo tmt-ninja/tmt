@@ -58,6 +58,7 @@
   --color-rail: var(--tmt-surface-rail);
   --color-sheet: var(--tmt-surface-sheet);
   --color-selection: var(--tmt-surface-selection);
+  --color-topic: var(--tmt-surface-topic);
   --color-hover: var(--tmt-surface-hover);
   --color-disabled: var(--tmt-surface-disabled);
   --color-rule: var(--tmt-surface-rule);
@@ -147,6 +148,7 @@
   --tmt-surface-rail: #faf9f6;
   --tmt-surface-sheet: #ffffff;
   --tmt-surface-selection: #f3f1ec;
+  --tmt-surface-topic: #f6f4ef;
   --tmt-surface-hover: #efece6;
   --tmt-surface-disabled: #f3f1ec;
   --tmt-surface-rule: #e6e2da;
@@ -219,6 +221,7 @@
   --tmt-surface-rail: #1a1917;
   --tmt-surface-sheet: #23221f;
   --tmt-surface-selection: #2a2926;
+  --tmt-surface-topic: #211f1d;
   --tmt-surface-hover: #2f2d29;
   --tmt-surface-disabled: #2a2926;
   --tmt-surface-rule: #36332e;

@@ -7,6 +7,7 @@ import { useMedia } from './use-media.js';
 import type { SectionSummary } from './bootstrap.js';
 import { sectionProgress, type OutlineSectionCount } from './section-view.js';
 import { centeredScrollTop, scrollEdgeFade } from './frame-geometry.js';
+import { topicMembers } from './topics.js';
 
 /** A page's visible headings (structured blocks or HTML), kept in the trusted parent; the page view
  * and the shared reader (#6470) render it. */
@@ -20,7 +21,9 @@ export function PageOutline({
   inlinePinFits = false,
   waiting = 0,
 }: {
-  headings: readonly { id: string; title: string; level: number }[];
+  /** `topic` marks a topic H2 (#7243): the strip groups it with its sub-headings, and its row
+   * sits on the topic tint with the Topic chip. */
+  headings: readonly { id: string; title: string; level: number; topic?: boolean }[];
   locate(id: string): { top(): number; scrollTo(keyboard: boolean): void } | undefined;
   compact?: boolean;
   /** The page's counted sections by heading ID (#6619): a mark and count beside each. A heading
@@ -352,7 +355,11 @@ export function PageOutline({
         data-more-bottom={listFade.moreBottom || undefined}
       >
         {headings.map((heading, index) => (
-          <li key={heading.id} data-level={heading.level}>
+          <li
+            key={heading.id}
+            data-level={heading.level}
+            data-topic={heading.topic ? '' : undefined}
+          >
             <button
               type="button"
               title={heading.title}
@@ -396,6 +403,7 @@ export function PageOutline({
             >
               <OutlineRow
                 title={heading.title}
+                topic={heading.topic}
                 section={bySection.get(heading.id)}
                 count={byCount.get(heading.id)}
               />
@@ -483,15 +491,26 @@ export function PageOutline({
             data-more-top={stripFade.moreTop || undefined}
             data-more-bottom={stripFade.moreBottom || undefined}
           >
-            {headings.map((heading, index) => (
-              <OutlineBar
-                key={heading.id}
-                level={heading.level}
-                section={bySection.get(heading.id)}
-                count={byCount.get(heading.id)}
-                current={index === current}
-              />
-            ))}
+            {/* A topic and its sub-headings form one tinted group (#7243). */}
+            {stripGroups(headings).map((group) => {
+              const bars = group.items.map(({ heading, index }) => (
+                <OutlineBar
+                  key={heading.id}
+                  level={heading.level}
+                  topic={heading.topic}
+                  section={bySection.get(heading.id)}
+                  count={byCount.get(heading.id)}
+                  current={index === current}
+                />
+              ));
+              return group.topic ? (
+                <span key={group.topic} className="page-outline-topic">
+                  {bars}
+                </span>
+              ) : (
+                bars
+              );
+            })}
           </span>
         </button>
         {open && (
@@ -622,22 +641,52 @@ function QuestionChip({ count }: { count: number }) {
   );
 }
 
+/** The strip's ticks in order, a topic's with its sub-headings' in one group (#7243). */
+function stripGroups<Heading extends { id: string; level: number; topic?: boolean }>(
+  headings: readonly Heading[],
+) {
+  const members = topicMembers(headings);
+  const groups: { topic?: string; items: { heading: Heading; index: number }[] }[] = [];
+  headings.forEach((heading, index) => {
+    const topic = members.get(heading.id);
+    const last = groups.at(-1);
+    if (last && topic && last.topic === topic) last.items.push({ heading, index });
+    else groups.push({ ...(topic && { topic }), items: [{ heading, index }] });
+  });
+  return groups;
+}
+
 /** One outline row: the title, the section's bar and its count; a plain heading has only its title
  * (#6953, continuous since #6997). Rows past the 64-section contract cap show their plain bar and
  * `done/total` count with no computed-state colour (#7108). */
 function OutlineRow({
   title,
+  topic,
   section,
   count,
 }: {
   title: string;
+  topic?: boolean;
   section?: SectionSummary;
   count?: OutlineSectionCount;
 }) {
+  // A topic's row carries the Topic chip before its title (#7243).
+  const chip = topic && (
+    <span className="page-outline-topic-chip tmt-ui-chip">
+      <span className="tmt-ui-chip-label">{text.topic.chip}</span>
+    </span>
+  );
   if (!section) {
-    if (!count || count.total === 0) return <span className="page-outline-title">{title}</span>;
+    if (!count || count.total === 0)
+      return (
+        <>
+          {chip}
+          <span className="page-outline-title">{title}</span>
+        </>
+      );
     return (
       <>
+        {chip}
         <span className="page-outline-title">{title}</span>
         <BrowserProgressBar size="s" share={count.done / count.total} />
         <span className="page-outline-section-count">
@@ -649,6 +698,7 @@ function OutlineRow({
   const view = sectionProgress(section);
   return (
     <>
+      {chip}
       <span className="page-outline-title">{title}</span>
       <QuestionChip count={view.questions} />
       {section.total > 0 && <BrowserProgressBar size="s" share={view.share} tone={view.tone} />}
@@ -668,11 +718,14 @@ function OutlineRow({
  * when it waits or is blocked; a plain heading is a thin rule. A level-3 heading's bar is shorter. */
 function OutlineBar({
   level,
+  topic,
   section,
   count,
   current,
 }: {
   level: number;
+  /** A topic H2's tick is thick and long (#7243). */
+  topic?: boolean;
   section?: SectionSummary;
   count?: OutlineSectionCount;
   current: boolean;
@@ -683,6 +736,7 @@ function OutlineBar({
     <span
       className="page-outline-bar"
       data-level={level}
+      data-topic={topic ? '' : undefined}
       data-plain={share === undefined ? '' : undefined}
       data-tone={view?.tone}
       data-current={current ? '' : undefined}

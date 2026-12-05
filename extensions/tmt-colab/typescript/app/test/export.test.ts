@@ -73,7 +73,7 @@ it('exports a page of blocks as blocks.json and a rendering derived from it', as
   expect(JSON.parse(new TextDecoder().decode(json))).toEqual(blocks);
   const html = await bytes(bundle.blob('page.html'));
   expect(new TextDecoder().decode(html)).toBe(
-    '<style>@layer tmt-starter{section{margin:0 0 16px}section>:last-child{margin-bottom:0}li.list-indent-gap{list-style:none}li.todo{list-style-type:"\\2610  "}li.done{list-style-type:"\\2611  "}}</style>\n<p>Ship &lt;it&gt; &amp; go</p>\n',
+    '<style>@layer tmt-starter{section{margin:0 0 16px}section>:last-child{margin-bottom:0}section[data-topic]{padding:12px 16px;border:1px solid var(--tmt-ui-surface-rule,#e6e2da);border-radius:12px;background:var(--tmt-ui-surface-topic,#f6f4ef)}h2[data-topic]::before{content:"Topic";display:inline-block;margin-inline-end:8px;padding:0 6px;border:1px solid var(--tmt-ui-surface-rule,#e6e2da);border-radius:6px;font-size:13px;font-weight:500;line-height:1.4;vertical-align:middle}li.list-indent-gap{list-style:none}li.todo{list-style-type:"\\2610  "}li.done{list-style-type:"\\2611  "}}</style>\n<p>Ship &lt;it&gt; &amp; go</p>\n',
   );
   const manifest = JSON.parse(new TextDecoder().decode(await bytes(bundle.blob('manifest.json'))));
   expect(manifest.pageType).toBe('blocks');

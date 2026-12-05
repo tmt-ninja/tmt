@@ -28,6 +28,7 @@ block carries what, and how much colour it uses. Commands, props and the Markdow
 | `quote` | A short passage from a review, decision or source | Your own summary of the passage |
 | `divider` | A break between distinct parts of a page | A line under every heading |
 | Toggle (`card` with `collapsible: true`) | Optional evidence or reproduction steps behind a clear title | The outcome, recommendation or next step |
+| Topic (`heading` level 2 with `topic: true`) | The page's big ticket, which the outline and page mark out | Every section, or a level 3 heading |
 | `question` | One decision, next to the context it needs | Several decisions in one block, or a question the page answers itself |
 | `todo` | Work that someone checks off. It drives the section's progress | Status words in a list |
 | `image` | Evidence: screenshots before and after, each with a caption that says what to look at | Decoration |

@@ -23,7 +23,14 @@ import {
   type KeyboardEvent,
   type ReactNode,
 } from 'react';
-import { BrowserAction, BrowserIconAction, BrowserNotice } from '@tmt/browser-ui/react';
+import {
+  BrowserAction,
+  BrowserDialog,
+  BrowserIconAction,
+  BrowserNotice,
+} from '@tmt/browser-ui/react';
+import { createPortal } from 'react-dom';
+import { isTopic, topicMembers } from './topics.js';
 import { MessageSquare, Plus, TriangleAlert } from 'lucide-react';
 import {
   Block,
@@ -138,10 +145,12 @@ const KIND: Partial<Record<BlockRecord['type'], BlockKind>> = {
   mockup: 'mockup',
 };
 
-/** What the page shows a block as, for assistive technology: its type and opening text. */
+/** What the page shows a block as, for assistive technology: its type and opening text. A topic
+ * says so (#7243), since its visible chip is hidden from the group's reading. */
 export function blockLabel(block: BlockRecord): string {
   const opening = (block.text ?? '').trim().slice(0, 40);
-  return opening ? `${block.type}: ${opening}` : block.type;
+  const kind = isTopic(block) ? 'topic' : block.type;
+  return opening ? `${kind}: ${opening}` : kind;
 }
 
 type RecoveryDraft = import('./block-drafts.js').BlockDraft;
@@ -264,6 +273,10 @@ export interface StructuredPageProps {
   onQuestionEdit?(id: string, edit: QuestionEdit): void;
   /** A question's editor opens, or closes (`undefined`). */
   onAuthor?(id: string | undefined): void;
+  /** The H2 whose topic mark waits on its confirm dialog (#7243). */
+  topicAsk?: string;
+  /** The topic dialog's answer: mark it, or leave it as it is. */
+  onAnswerTopic?(mark: boolean): void;
   /** A link in a block was activated (a click at rest, ⌘-click while typing): the page's trusted
    * open path decides, as for any page link. */
   onLink?(href: string, newTab: boolean): void;
@@ -378,6 +391,11 @@ interface FocusRestore {
 export function StructuredPage(props: StructuredPageProps) {
   const blockImages = useBlockImageSession(props.imageSource);
   const root = useRef<HTMLDivElement>(null);
+  // The page's topics, by their H2s (#7243).
+  const topics = props.tree
+    .children(PAGE_PARENT)
+    .filter(isTopic)
+    .map((block) => block.id);
   const anchor = props.anchorBlock;
   const jumpedToAnchor = useRef(false);
   useEffect(() => {
@@ -613,6 +631,7 @@ export function StructuredPage(props: StructuredPageProps) {
             failedText={props.failedFirstText}
           />
         )}
+        {topics.length > 0 && <TopicSurfaces topics={topics} />}
         <BlockImagesContext.Provider value={blockImages}>
           <Blocks {...props} parent={PAGE_PARENT} pointer={pointer} onAction={act} />
         </BlockImagesContext.Provider>
@@ -621,6 +640,12 @@ export function StructuredPage(props: StructuredPageProps) {
         )}
         {drag && <DragGhost drag={drag} tree={props.tree} root={root.current} />}
       </BlockDocument>
+      {props.topicAsk && (
+        <TopicConfirm
+          heading={props.tree.get(props.topicAsk)}
+          onAnswer={(mark) => props.onAnswerTopic?.(mark)}
+        />
+      )}
       {props.onAnnotateBlock && <div ref={setCommentTooltipHost} />}
       {props.onAttach && (
         <input
@@ -742,6 +767,17 @@ function Blocks({
   const scope = useId();
   const siblings = tree.children(parent);
   const itemId = (id: string) => `${scope}-list-item-${id}`;
+  // A topic and the blocks under it, up to the next H2, share one surface (#7243): on the page's
+  // own level only.
+  const topics =
+    parent === PAGE_PARENT
+      ? topicMembers(
+          siblings.map((block) => ({
+            id: block.id,
+            ...(block.type === 'heading' && { level: headingLevel(block), topic: isTopic(block) }),
+          })),
+        )
+      : undefined;
   const lists = new Map<string, string[]>();
   const indents = new Map<string, number>();
   let run: string[] | undefined;
@@ -779,6 +815,7 @@ function Blocks({
       })}
       data-block-file-failure={JSON.stringify(rest.uploads?.get(block.id)?.diagnostic)}
       data-deleted-draft={rest.drafts?.has(block.id) || undefined}
+      data-topic={topics?.get(block.id)}
       label={blockLabel(block)}
       kind={KIND[block.type]}
       level={block.type === 'heading' ? headingLevel(block) : undefined}
@@ -1252,7 +1289,7 @@ function ActionsPopover({
           })}
         {!list &&
           blockMenuActions(block, undefined, canComment, canCopy)
-            .filter((id) => !id.startsWith('progress-'))
+            .filter((id) => !id.startsWith('progress-') && !id.startsWith('topic-'))
             .map((id) => {
               // Turn into (#6742) opens its list in this menu; the rest are the catalog's actions.
               const action = actions.find((entry) => entry.id === id);
@@ -1288,10 +1325,11 @@ function ActionsPopover({
                 </BlockMenuItem>
               );
             })}
-        {/* A heading's section setting (#6619), after the block's own actions. */}
+        {/* An H2's topic mark (#7243) and a heading's section setting (#6619), after the block's own
+            actions. */}
         {!list &&
           blockMenuActions(block)
-            .filter((id) => id.startsWith('progress-'))
+            .filter((id) => id.startsWith('progress-') || id.startsWith('topic-'))
             .map((id) => (
               <BlockMenuItem
                 key={id}
@@ -1303,11 +1341,140 @@ function ActionsPopover({
                   onAction?.(id, block.id);
                 }}
               >
-                {id === 'progress-off' ? strings.sections.notProgress : strings.sections.automatic}
+                {
+                  {
+                    'progress-off': strings.sections.notProgress,
+                    'progress-auto': strings.sections.automatic,
+                    'topic-on': strings.topic.mark,
+                    'topic-off': strings.topic.unmark,
+                  }[id as 'progress-off' | 'progress-auto' | 'topic-on' | 'topic-off']
+                }
               </BlockMenuItem>
             ))}
       </BlockMenu>
     </div>
+  );
+}
+
+/** The surface under each topic (#7243): one rounded rect from the topic's H2 to the last block
+ * before the next H2, across the column. It sits in the document's own box, so it scrolls with the
+ * blocks, and is drawn behind them, so a block's own tints (selection, a drag) stay on top. It is
+ * measured from the blocks whenever one moves or resizes: a reorder, an edit, a card or toggle
+ * opening, an image or a font arriving. */
+function TopicSurfaces({ topics }: { topics: readonly string[] }) {
+  const layer = useRef<HTMLDivElement>(null);
+  const key = topics.join(' ');
+  useLayoutEffect(() => {
+    const surfaces = layer.current;
+    const body = surfaces?.parentElement;
+    if (!surfaces || !body) return;
+    const measure = () => {
+      const spans = new Map<string, { top: number; bottom: number }>();
+      for (const block of body.querySelectorAll<HTMLElement>(':scope > [data-topic]')) {
+        const id = block.dataset.topic!;
+        const top = block.offsetTop;
+        const bottom = top + block.offsetHeight;
+        const span = spans.get(id);
+        spans.set(
+          id,
+          span
+            ? { top: Math.min(span.top, top), bottom: Math.max(span.bottom, bottom) }
+            : { top, bottom },
+        );
+      }
+      // Each write only on a change: setting `hidden` again still records a mutation, which the
+      // observers below would answer with another pass, forever.
+      for (const surface of surfaces.children as HTMLCollectionOf<HTMLElement>) {
+        const span = spans.get(surface.dataset.topic!);
+        if (surface.hidden !== !span) surface.hidden = !span;
+        if (!span) continue;
+        const top = `${span.top - TOPIC_INSET}px`;
+        const height = `${span.bottom - span.top + 2 * TOPIC_INSET}px`;
+        if (surface.style.top !== top) surface.style.top = top;
+        if (surface.style.height !== height) surface.style.height = height;
+      }
+    };
+    // Each block's size, and the document's: a resize anywhere moves the blocks after it.
+    const sizes = new ResizeObserver(measure);
+    const watch = () => {
+      sizes.disconnect();
+      sizes.observe(body);
+      for (const child of body.children) if (child !== surfaces) sizes.observe(child);
+    };
+    // A block added, removed or moved, and a block joining or leaving a topic.
+    const order = new MutationObserver(() => {
+      watch();
+      measure();
+    });
+    order.observe(body, { childList: true });
+    const marks = new MutationObserver(measure);
+    marks.observe(body, { subtree: true, attributeFilter: ['data-topic', 'open', 'hidden'] });
+    document.fonts?.addEventListener('loadingdone', measure);
+    watch();
+    measure();
+    return () => {
+      sizes.disconnect();
+      order.disconnect();
+      marks.disconnect();
+      document.fonts?.removeEventListener('loadingdone', measure);
+    };
+  }, [key]);
+  return (
+    <div ref={layer} className="structured-topic-surfaces" aria-hidden="true">
+      {topics.map((id) => (
+        <div key={id} className="structured-topic-surface" data-topic={id} />
+      ))}
+    </div>
+  );
+}
+/** How far a topic's surface reaches past its first and last block. */
+const TOPIC_INSET = 12;
+
+/** Marking an H2 as a topic asks first (#7243); unmarking does not. */
+function TopicConfirm({
+  heading,
+  onAnswer,
+}: {
+  heading: BlockRecord | undefined;
+  onAnswer(mark: boolean): void;
+}) {
+  const cancel = useRef<HTMLSpanElement>(null);
+  const title = (heading?.text ?? '').trim().slice(0, 80);
+  return createPortal(
+    <BrowserDialog
+      open
+      presentation="confirm"
+      title={strings.topic.confirmTitle(title)}
+      initialFocus={() => cancel.current?.querySelector('button') ?? null}
+      // Cancel and Escape go back to the heading the menu was on.
+      focusFallback={() =>
+        heading
+          ? document.querySelector<HTMLElement>(`[data-block-id="${CSS.escape(heading.id)}"]`)
+          : null
+      }
+      onDismiss={() => onAnswer(false)}
+      actions={
+        <>
+          <span ref={cancel}>
+            <BrowserAction
+              type="button"
+              variant="secondary"
+              label={strings.commentCancel}
+              onActivate={() => onAnswer(false)}
+            />
+          </span>
+          <BrowserAction
+            type="button"
+            variant="primary"
+            label={strings.topic.confirm}
+            onActivate={() => onAnswer(true)}
+          />
+        </>
+      }
+    >
+      <p>{strings.topic.confirmBody}</p>
+    </BrowserDialog>,
+    document.body,
   );
 }
 
@@ -1926,15 +2093,31 @@ function Content({
         </HeadingBlock>
       );
       const section = rest.sections?.get(block.id);
-      if (!section) return heading;
-      const view = sectionProgress(section);
-      // The visible count is beside the heading and outside its editor.
+      const topic = isTopic(block);
+      if (!section && !topic) return heading;
+      const view = section && sectionProgress(section);
+      // The topic chip goes before the heading, the visible count after it; both outside its editor.
       return (
         <div className="structured-section-heading">
+          {topic && (
+            <span
+              className="structured-topic-chip tmt-ui-chip"
+              contentEditable={false}
+              aria-hidden="true"
+            >
+              <span className="tmt-ui-chip-label">{strings.topic.chip}</span>
+            </span>
+          )}
           {heading}
-          <span className="structured-section-count" contentEditable={false} data-tone={view.tone}>
-            {view.count}
-          </span>
+          {view && (
+            <span
+              className="structured-section-count"
+              contentEditable={false}
+              data-tone={view.tone}
+            >
+              {view.count}
+            </span>
+          )}
         </div>
       );
     }

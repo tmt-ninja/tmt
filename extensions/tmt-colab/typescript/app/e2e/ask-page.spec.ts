@@ -1745,6 +1745,176 @@ for (const width of [1440, 390])
     await expect(page.locator('.page-outline-bar')).toHaveCount(14);
   });
 
+// Topics (#7243): in the strip a topic and its sub-headings are one tinted group with a longer,
+// thicker topic tick; in the outline's list a topic row sits on the same tint with the Topic chip;
+// and the page draws the topic, up to the next H2, as one surface with the chip before its heading.
+for (const width of [1440, 390])
+  test(`a topic groups its headings in the outline and draws one surface on the page at ${width} (#7243)`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height: 900 });
+    await page.goto('/');
+    await page.mouse.move(width / 2, 450);
+    await run(page, 'mount', { structuredOutline: true, outlineTopic: true });
+    const stage = page.locator('.structured-page-stage');
+    const block = (name: string) =>
+      stage
+        .locator('[data-block-id]')
+        .filter({ has: page.getByRole('heading', { name, exact: true }) });
+    const colour = (locator: import('@playwright/test').Locator) =>
+      locator.evaluate((node) => getComputedStyle(node).backgroundColor);
+    // The page: the group says topic, the chip stands before the heading, and one surface runs from
+    // Overview's heading past the Details section and ends above Decisions.
+    await expect(stage.getByRole('group', { name: /^topic: Overview/ })).toHaveCount(1);
+    await expect(block('Overview').locator('.structured-topic-chip')).toHaveText('Topic');
+    await expect(block('Decisions').locator('.structured-topic-chip')).toHaveCount(0);
+    const surface = stage.locator('.structured-topic-surface');
+    await expect(surface).toHaveCount(1);
+    const area = (await surface.boundingBox())!;
+    const overview = (await block('Overview').boundingBox())!;
+    const details = (await stage
+      .locator('[data-block-id]', { hasText: /^Details section\./ })
+      .boundingBox())!;
+    const decisions = (await block('Decisions').boundingBox())!;
+    expect(area.y).toBeLessThan(overview.y);
+    expect(area.y + area.height).toBeGreaterThan(details.y + details.height);
+    expect(area.y + area.height).toBeLessThan(decisions.y);
+    const tint = await colour(surface);
+    expect(tint).not.toBe('rgba(0, 0, 0, 0)');
+    const outline = page.getByRole('navigation', { name: 'Page outline' });
+    if (width === 390) {
+      // The phone list: the topic row carries the chip on the topic tint; the others neither.
+      const phoneBar = outline.locator('.page-outline-toggle');
+      if ((await phoneBar.getAttribute('aria-expanded')) === 'false') await phoneBar.click();
+      const row = outline.getByRole('button', { name: /^Topic\s*Overview/ });
+      await expect(row.locator('.page-outline-topic-chip')).toHaveText('Topic');
+      expect(await colour(row)).toBe(tint);
+      await expect(
+        outline.getByRole('button', { name: /^Decisions/ }).locator('.page-outline-topic-chip'),
+      ).toHaveCount(0);
+      return;
+    }
+    // The strip: Overview's and Details' ticks share one tinted group; Decisions' stands alone.
+    const strip = outline.getByRole('button', { name: 'Outline', exact: true });
+    const group = strip.locator('.page-outline-topic');
+    await expect(group).toHaveCount(1);
+    await expect(group.locator('.page-outline-bar')).toHaveCount(2);
+    await expect(strip.locator('.page-outline-bar')).toHaveCount(3);
+    expect(await colour(group)).toBe(tint);
+    const topicTick = (await group.locator('.page-outline-bar[data-topic]').boundingBox())!;
+    const plainTick = (await strip.locator('.page-outline-bar').nth(2).boundingBox())!;
+    expect(topicTick.width).toBeGreaterThan(plainTick.width);
+    expect(topicTick.height).toBeGreaterThan(plainTick.height);
+    // The float: Overview's row carries the chip and, once another row is current, the tint.
+    await strip.hover();
+    const float = outline.locator('.page-outline-float');
+    await expect(float).toBeVisible();
+    await float.getByRole('button', { name: /^Details/ }).click();
+    await expect(float.getByRole('button', { name: /^Details/ })).toHaveAttribute(
+      'aria-current',
+      'location',
+    );
+    const row = float.getByRole('button', { name: /^Topic\s*Overview/ });
+    await expect(row.locator('.page-outline-topic-chip')).toHaveText('Topic');
+    expect(await colour(row)).toBe(tint);
+    const decisionsRow = float.getByRole('button', { name: /^Decisions/ });
+    await expect(decisionsRow.locator('.page-outline-topic-chip')).toHaveCount(0);
+    expect(await colour(decisionsRow)).toBe('rgba(0, 0, 0, 0)');
+  });
+
+// Visual review evidence for #7243: the topic surface, its chip and the outline, at both widths and
+// themes, beside the contrast of the tint with the paper under it. Captures only run with
+// COLAB_TOPIC_CAPTURES set.
+for (const width of [1440, 390])
+  for (const theme of ['light', 'dark'] as const)
+    test(`Topic captures ${width} ${theme} (#7243)`, async ({ page }) => {
+      test.skip(
+        !process.env.COLAB_TOPIC_CAPTURES,
+        'Set COLAB_TOPIC_CAPTURES for the visual review.',
+      );
+      await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
+      await page.addInitScript((value) => localStorage.setItem('tmt-ui-theme', value), theme);
+      await page.emulateMedia({ colorScheme: theme, reducedMotion: 'reduce' });
+      await page.goto('/');
+      await page.mouse.move(width / 2, 450);
+      await run(page, 'mount', { structuredOutline: true, outlineTopic: true });
+      const surface = page.locator('.structured-topic-surface');
+      await expect(surface).toHaveCount(1);
+      // The theme took before load: a dark capture has a dark page behind it.
+      const darkBody = await page.evaluate(() => {
+        const [r, g, b] = getComputedStyle(document.body)
+          .backgroundColor.match(/\d+/g)!
+          .map(Number);
+        return r! + g! + b! < 300;
+      });
+      expect(darkBody).toBe(theme === 'dark');
+      // The tint, the paper behind it and the selection over it, and their contrast ratios.
+      const contrast = await surface.evaluate((node) => {
+        const rgb = (colour: string) => colour.match(/\d+/g)!.slice(0, 3).map(Number);
+        const behind = (element: Element | null): string => {
+          for (let at = element; at; at = at.parentElement) {
+            const colour = getComputedStyle(at).backgroundColor;
+            if (colour !== 'rgba(0, 0, 0, 0)') return colour;
+          }
+          return getComputedStyle(document.body).backgroundColor;
+        };
+        const luminance = (colour: number[]) => {
+          const [r, g, b] = colour.map((value) => {
+            const c = value / 255;
+            return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+          });
+          return 0.2126 * r! + 0.7152 * g! + 0.0722 * b!;
+        };
+        const ratio = (a: number[], b: number[]) => {
+          const [hi, lo] = [luminance(a), luminance(b)].sort((x, y) => y - x);
+          return Math.round(((hi! + 0.05) / (lo! + 0.05)) * 1000) / 1000;
+        };
+        const tint = rgb(getComputedStyle(node).backgroundColor);
+        const paper = rgb(behind(node.parentElement));
+        const selection = rgb(
+          getComputedStyle(document.documentElement)
+            .getPropertyValue('--tmt-ui-surface-selection')
+            .trim()
+            .replace(/^#/, '')
+            .match(/../g)!
+            .map((hex) => parseInt(hex, 16))
+            .join(','),
+        );
+        return {
+          tint,
+          paper,
+          selection,
+          paperRatio: ratio(tint, paper),
+          selectionRatio: ratio(selection, tint),
+        };
+      });
+      test.info().annotations.push({
+        type: `contrast ${width} ${theme}`,
+        description: JSON.stringify(contrast),
+      });
+      console.log(`7243 contrast ${width} ${theme}: ${JSON.stringify(contrast)}`);
+      const outline = page.getByRole('navigation', { name: 'Page outline' });
+      if (width === 390) {
+        await page.screenshot({ path: capturePath(`7243-page-${width}-${theme}.png`) });
+        const phoneBar = outline.locator('.page-outline-toggle');
+        if ((await phoneBar.getAttribute('aria-expanded')) === 'false') await phoneBar.click();
+        await page.screenshot({ path: capturePath(`7243-outline-${width}-${theme}.png`) });
+        return;
+      }
+      await page.screenshot({ path: capturePath(`7243-page-${width}-${theme}.png`) });
+      // The end of the topic, where its surface meets the next H2.
+      await page
+        .locator('.structured-page-stage')
+        .getByRole('heading', { name: 'Decisions' })
+        .scrollIntoViewIfNeeded();
+      await page.evaluate(() => window.scrollBy(0, -innerHeight / 2));
+      await page.screenshot({ path: capturePath(`7243-page-end-${width}-${theme}.png`) });
+      await page.evaluate(() => window.scrollTo(0, 0));
+      await outline.getByRole('button', { name: 'Outline', exact: true }).hover();
+      await expect(outline.locator('.page-outline-float')).toBeVisible();
+      await page.screenshot({ path: capturePath(`7243-outline-${width}-${theme}.png`) });
+    });
+
 for (const width of [1440, 1280] as const)
   test(`pinned outline becomes an inline column at ${width} and falls back to strip when room shrinks (#7108)`, async ({
     page,

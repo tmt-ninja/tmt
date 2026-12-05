@@ -2821,6 +2821,30 @@ p.question-history,
 .structured-section-count[data-tone='blocked'] {
   color: var(--tmt-ui-color-blocked);
 }
+/* A topic (#7243): its H2 and every block under it, up to the next H2, share one rounded surface,
+   drawn behind the blocks, and the heading carries a Topic chip before its text. The surface layer
+   sits first in the document, so the first block keeps its flush top. */
+.tmt-block-doc-body > .structured-topic-surfaces:first-child + .tmt-block {
+  margin-top: 0;
+}
+.structured-topic-surfaces {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+.structured-topic-surface {
+  position: absolute;
+  inset-inline: calc(var(--tmt-block-gutter) - 12px) -12px;
+  box-sizing: border-box;
+  border: var(--tmt-ui-rule-width) solid var(--tmt-ui-surface-rule);
+  border-radius: var(--tmt-ui-radius-card);
+  background: var(--tmt-ui-surface-topic);
+}
+.structured-topic-chip {
+  flex: none;
+  align-self: center;
+  user-select: none;
+}
 
 .deleted-draft-notice {
   font-size: var(--tmt-ui-caption-size);

@@ -260,7 +260,9 @@ function render1(all: Json, id: string, block: Json, surface: Surface): string {
       return '<hr>\n';
     case 'heading': {
       const level = props.level === 3 ? 3 : 2;
-      return `<h${level}>${rich(block.text)}</h${level}>\n`;
+      // A topic, the page's big ticket, is an H2 (#7243).
+      const topic = level === 2 && props.topic === true ? ' data-topic' : '';
+      return `<h${level}${topic}>${rich(block.text)}</h${level}>\n`;
     }
     case 'table':
       return table(all, id, block);
@@ -395,11 +397,25 @@ function render1(all: Json, id: string, block: Json, surface: Surface): string {
   }
 }
 
+/** A level 2 heading, and whether it is a topic (#7243). */
+function h2(block: Json): boolean | undefined {
+  const props = (block.props ?? {}) as Json;
+  return block.type === 'heading' && props.level !== 3 ? props.topic === true : undefined;
+}
+
 function children(all: Json, parent: string, surface: Surface): string {
   const items = liveChildren(all, parent);
   let out = '';
+  // On the page's own level, a topic and everything up to the next H2 is one section (#7243).
+  let topic = false;
   let at = 0;
   while (at < items.length) {
+    const marked = parent === 'root' ? h2(items[at]![1]) : undefined;
+    if (marked !== undefined) {
+      if (topic) out += '</section>\n';
+      if (marked) out += '<section data-topic>\n';
+      topic = marked;
+    }
     if (isItem(items[at]![1])) {
       let end = at;
       while (end < items.length && isItem(items[end]![1])) end++;
@@ -410,13 +426,14 @@ function children(all: Json, parent: string, surface: Surface): string {
       at++;
     }
   }
+  if (topic) out += '</section>\n';
   return out;
 }
 
 /** The first line of a rendering: the starter layer's section rhythm, which also marks the page as
  * one that uses the design system, so Colab paints its plain elements with the editorial layer. */
 const STARTER =
-  '<style>@layer tmt-starter{section{margin:0 0 16px}section>:last-child{margin-bottom:0}li.list-indent-gap{list-style:none}li.todo{list-style-type:"\\2610  "}li.done{list-style-type:"\\2611  "}}</style>\n';
+  '<style>@layer tmt-starter{section{margin:0 0 16px}section>:last-child{margin-bottom:0}section[data-topic]{padding:12px 16px;border:1px solid var(--tmt-ui-surface-rule,#e6e2da);border-radius:12px;background:var(--tmt-ui-surface-topic,#f6f4ef)}h2[data-topic]::before{content:"Topic";display:inline-block;margin-inline-end:8px;padding:0 6px;border:1px solid var(--tmt-ui-surface-rule,#e6e2da);border-radius:6px;font-size:13px;font-weight:500;line-height:1.4;vertical-align:middle}li.list-indent-gap{list-style:none}li.todo{list-style-type:"\\2610  "}li.done{list-style-type:"\\2611  "}}</style>\n';
 
 /** The page's live blocks as HTML, each block-level fragment on its own line; nothing for a page
  * without live blocks. */

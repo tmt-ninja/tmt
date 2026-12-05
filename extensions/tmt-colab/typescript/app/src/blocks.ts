@@ -500,7 +500,8 @@ const SCHEMA: Record<string, Record<string, Prop>> = {
   paragraph: { tone: choice('default', 'muted') },
   // `done` is the retired hand mark (#6997): older pages may hold it, it counts for nothing, and the
   // serve refuses an op that writes it.
-  heading: { level: int(2, 3), progress: choice('done', 'off') },
+  // `topic` marks an H2 as a topic, the page's big ticket (#7243): an H2 only.
+  heading: { level: int(2, 3), progress: choice('done', 'off'), topic: bool },
   list: { style: choice('bullet', 'number'), indent },
   todo: {
     checked: bool,
@@ -634,6 +635,7 @@ export function validateProps(type: string, props: unknown) {
   // A mockup draws nothing without its markup, a work card nothing without its page, and a chart
   // nothing without its kind, title and data.
   if (type === 'mockup') requireValue(Object.hasOwn(map, 'markup'));
+  if (type === 'heading' && map.topic === true) requireValue((map.level ?? 2) === 2);
   if (type === 'work-bundle') requireValue(Object.hasOwn(map, 'page'));
   if (type === 'chart') chart(map);
 }

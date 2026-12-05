@@ -3180,7 +3180,7 @@ back with it on `restore`.
 | `paragraph`   | rich  | `tone` `default\|muted`                                                                                                                                        |
 | `quote`       | rich  | None. Drawn as a quoted passage.                                                                                                                               |
 | `divider`     | none  | None. Drawn as a horizontal rule.                                                                                                                              |
-| `heading`     | rich  | `level` 2 or 3, `progress` `off` (absent: its section counts automatically, #6619; a stored `done` counts nothing, #6997)                                      |
+| `heading`     | rich  | `level` 2 or 3, `progress` `off` (absent: its section counts automatically, #6619; a stored `done` counts nothing, #6997), `topic` (H2 only, #7243)            |
 | `list`        | rich  | `style` `bullet\|number`, `indent` 0-2                                                                                                                         |
 | `todo`        | rich  | `checked`, `assignee` (128 bytes), `due` (`YYYY-MM-DD`), `thread` (the comment thread whose Ask made it, #6474), `indent` 0-2                                  |
 | `table`       | none  | `label`, `columns` (at most 32 of `{id, name, width?, hideNarrow?}`; column IDs are stable), `header`, `density` `roomy\|compact`                              |
@@ -3542,6 +3542,23 @@ made it, so builds from before `retype` keep working with retyped blocks, races 
   as before;
 - a CLI of this build prepares its own update, so its `retype` lands on a page that an older serve
   holds, and that serve admits it like any other valid update.
+
+#### Topics (#7243)
+
+A topic is an H2 marked as the page's big ticket: `heading` prop `topic: true`. It is not a new
+type, so its ID, threads and section progress are unchanged. Only an H2 can be one: a write that
+leaves `topic: true` on a level-3 heading is refused (`COLAB_INPUT_INVALID`), and a retype to
+another type drops it with every other prop but `level`.
+
+In the browser, the heading's block menu marks an H2 ("Mark as topic", after a confirm dialog) and
+unmarks a topic with no dialog. Turn into H3 on a topic clears it in the same change. Each is one
+undoable step. A topic and every block after it, up to the next H2, draw as one tinted surface edged with a rule with
+a Topic chip before the heading's text and its progress after. In the outline strip, a topic and
+its sub-headings form one tinted group with a longer, thicker tick; in the outline menu, topic rows
+sit on the same tint with the chip and the progress. The export writes a topic and the blocks under it,
+up to the next H2, as one `<section data-topic>` that opens with `<h2 data-topic>`. Its starter layer
+draws the section tinted, rounded and edged with a rule, with a Topic chip before the heading, so the reader and an
+exported copy show the same surface as the page.
 
 #### Block text merge
 
@@ -7876,7 +7893,7 @@ also carries `pageType:"shell"`; ordinary HTML exports omit it. A [page of
 blocks](#structured-pages-6004) exports `blocks.json`, its canonical `blocks` value, first and then
 `page.html`, a deterministic rendering of its live blocks (deleted blocks left out, siblings in
 `(pos, id)` order, adjacent list items nested, every authored string escaped, a mockup's markup as
-stored); the manifest row of `page.html` carries `derivedFrom:"blocks.json"` and the manifest
+stored, a [topic](#topics-7243) and the blocks under it as one `<section data-topic>` that opens with `<h2 data-topic>`); the manifest row of `page.html` carries `derivedFrom:"blocks.json"` and the manifest
 `pageType:"blocks"`. The native `blocks::html` and the browser's `renderBlocks` produce the same
 bytes and run [`blocks-html-v1.json`](vectors/blocks-html-v1.json); the rendering passes the page
 check. A rendering starts with a `tmt-starter` layer `<style>` (the same marker a page's starter

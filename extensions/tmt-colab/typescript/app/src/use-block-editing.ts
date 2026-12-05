@@ -79,6 +79,7 @@ import {
   canSendAgain,
 } from './save.js';
 import { text as strings } from './strings.js';
+import { isTopic } from './topics.js';
 import {
   type MentionEntry,
   mentionEntries,
@@ -141,6 +142,8 @@ export const BLOCK_MENU_ACTIONS = ['move-up', 'move-down', 'duplicate', 'delete'
 /** A heading's section setting (#6619): not progress, or counted automatically. Progress is
  * counted from to-dos, never marked done by hand (#6997). */
 export const HEADING_MENU_ACTIONS = ['progress-off', 'progress-auto'] as const;
+/** An H2's topic mark (#7243): marking asks first; unmarking does not, since ⌘Z brings it back. */
+export const TOPIC_MENU_ACTIONS = ['topic-on', 'topic-off'] as const;
 /** What Turn into offers (#6742), in its list's order. */
 export const TURN_INTO: readonly TurnInto[] = [
   'paragraph',
@@ -155,6 +158,7 @@ export const TURN_INTO: readonly TurnInto[] = [
 export type BlockMenuAction =
   | (typeof BLOCK_MENU_ACTIONS)[number]
   | (typeof HEADING_MENU_ACTIONS)[number]
+  | (typeof TOPIC_MENU_ACTIONS)[number]
   | 'edit-question'
   | 'copy-link'
   | 'comment'
@@ -165,7 +169,8 @@ export type BlockMenuAction =
 const turnedAs = (block: { type: string; props: Record<string, unknown> }) =>
   block.type === 'heading' ? `heading-${block.props.level === 3 ? 3 : 2}` : block.type;
 /** The block menu's items for a block: a text block adds Turn into (#6742), a heading the section
- * settings it is not on. With `list` open, Turn into's own list: the way back, then the types. */
+ * settings it is not on, and an H2 its topic mark (#7243). With `list` open, Turn into's own list:
+ * the way back, then the types. */
 export function blockMenuActions(
   block?: { type: string; props: Record<string, unknown> },
   list?: 'turn-into',
@@ -194,7 +199,9 @@ export function blockMenuActions(
   ];
   if (block?.type !== 'heading') return actions;
   const current = block.props.progress === 'off' ? 'progress-off' : 'progress-auto';
-  return [...actions, ...HEADING_MENU_ACTIONS.filter((action) => action !== current)];
+  const topic: readonly BlockMenuAction[] =
+    block.props.level === 3 ? [] : [isTopic(block) ? 'topic-off' : 'topic-on'];
+  return [...actions, ...topic, ...HEADING_MENU_ACTIONS.filter((action) => action !== current)];
 }
 
 /** How long the status line after a delete stays. */
@@ -552,6 +559,8 @@ export function useBlockEditing(
   /** The question block whose editor is open (#6194): a new question from the insert menu, or
    * Enter on a selected one. */
   const [authoring, setAuthoring] = useState<string>();
+  /** The H2 whose topic mark waits on the confirm dialog (#7243). */
+  const [topicAsk, setTopicAsk] = useState<string>();
   const menuRef = useRef(menuAt);
   menuRef.current = menuAt;
   /** The @ the caret is in (#6203): its scalar offset in the block's text, what follows it, and the
@@ -2271,6 +2280,16 @@ export function useBlockEditing(
         return;
       }
       if (action === 'delete') return deleteIds([id]);
+      // Marking a topic asks first (#7243): the dialog's confirm sends the mark.
+      if (action === 'topic-on') {
+        setTopicAsk(id);
+        return;
+      }
+      if (action === 'topic-off') {
+        gesture([{ op: 'props', id, set: {}, unset: ['topic'] }]);
+        setSelection(selectBlock(id));
+        return;
+      }
       if (action.startsWith('progress-')) {
         const value = action.slice('progress-'.length);
         gesture([
@@ -2580,6 +2599,18 @@ export function useBlockEditing(
     check,
     authoring,
     author: setAuthoring,
+    topicAsk,
+    /** The confirm dialog's answer: mark the asked H2 as a topic, or leave it as it is. */
+    answerTopic: (mark: boolean) => {
+      const id = topicAsk;
+      setTopicAsk(undefined);
+      if (!id || !mark) return;
+      const block = treeRef.current.get(id);
+      if (!block || !treeRef.current.visible(id) || block.type !== 'heading' || isTopic(block))
+        return;
+      gesture([{ op: 'props', id, set: { topic: true }, unset: [] }]);
+      setSelection(selectBlock(id));
+    },
     questionEdit,
     typed,
     flush,

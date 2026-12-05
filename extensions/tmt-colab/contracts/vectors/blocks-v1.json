@@ -175,6 +175,50 @@
       }
     },
     {
+      "name": "a topic heading, an H2 by default or by level",
+      "blocks": {
+        "10000000-0000-4000-8000-000000000001": {
+          "type": "heading",
+          "parent": "root",
+          "pos": "V",
+          "props": {
+            "topic": true
+          },
+          "text": {
+            "s": "Topic",
+            "marks": []
+          }
+        },
+        "10000000-0000-4000-8000-000000000002": {
+          "type": "heading",
+          "parent": "root",
+          "pos": "W",
+          "props": {
+            "level": 2,
+            "topic": true,
+            "progress": "off"
+          },
+          "text": {
+            "s": "Another",
+            "marks": []
+          }
+        },
+        "10000000-0000-4000-8000-000000000003": {
+          "type": "heading",
+          "parent": "root",
+          "pos": "X",
+          "props": {
+            "level": 3,
+            "topic": false
+          },
+          "text": {
+            "s": "Not a topic",
+            "marks": []
+          }
+        }
+      }
+    },
+    {
       "name": "props at their edges",
       "blocks": {
         "10000000-0000-4000-8000-000000000001": {
@@ -1468,6 +1512,41 @@
           },
           "text": {
             "s": "",
+            "marks": []
+          }
+        }
+      }
+    },
+    {
+      "name": "a topic heading at level 3",
+      "blocks": {
+        "10000000-0000-4000-8000-000000000001": {
+          "type": "heading",
+          "parent": "root",
+          "pos": "V",
+          "props": {
+            "level": 3,
+            "topic": true
+          },
+          "text": {
+            "s": "t",
+            "marks": []
+          }
+        }
+      }
+    },
+    {
+      "name": "a topic that is not a boolean",
+      "blocks": {
+        "10000000-0000-4000-8000-000000000001": {
+          "type": "heading",
+          "parent": "root",
+          "pos": "V",
+          "props": {
+            "topic": "yes"
+          },
+          "text": {
+            "s": "t",
             "marks": []
           }
         }
