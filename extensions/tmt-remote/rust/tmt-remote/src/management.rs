@@ -13,8 +13,6 @@ use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-pub(crate) mod invitation_outcomes;
-pub mod invitation_requests;
 mod member_journal;
 
 type Result<T> = std::result::Result<T, RemoteError>;
@@ -389,26 +387,6 @@ impl Store {
         };
         Ok((rows, next))
     }
-    /// Adopts only a currently designated owner's signed invitation decision.
-    /// Calling this does not confirm a candidate or persist an offer secret.
-    pub fn adopt_invitation_confirmation(
-        &mut self,
-        grant: &Grant,
-        operation_id: &str,
-        intent: &[u8; 32],
-    ) -> Result<Option<Value>> {
-        if !canonical::is_core_id(operation_id) || grant.kind != "browser" {
-            return Err(invalid());
-        }
-        self.management_adopt(
-            grant,
-            operation_id,
-            "remote.invites.confirm",
-            intent,
-            now_ms()?,
-            Access::Legacy,
-        )
-    }
     fn management_adopt(
         &mut self,
         grant: &Grant,
@@ -650,13 +628,7 @@ impl Store {
 
 /// Called only after ordinary signed Session admission. Current browser kind/origin
 /// is checked even when the caller has all agent scopes.
-pub(crate) fn append(
-    permit: &MessagePermit,
-    devices: &crate::devices::Devices,
-    firestore: &dyn crate::readiness::FirestoreEvidenceSource,
-    member_observations: &dyn crate::members::observations::MemberObservationSource,
-    owner_invitations: &dyn invitation_requests::OwnerInvitationPort,
-) -> Result<Vec<u8>> {
+pub(crate) fn append(permit: &MessagePermit, devices: &crate::devices::Devices) -> Result<Vec<u8>> {
     if permit.message.payload.len() > crate::limits::MANAGEMENT_INPUT_BYTES {
         return Err(invalid());
     }
@@ -665,39 +637,25 @@ pub(crate) fn append(
     }
     let envelope = permit.message.envelope();
     let operation = envelope.operation;
-    if matches!(
-        operation,
-        "remote.invites.pending"
-            | "remote.invites.confirm"
-            | "remote.invites.create"
-            | "remote.invites.list"
-            | "remote.invites.cancel"
-    ) {
-        return invitation_requests::append(permit, owner_invitations);
-    }
     match operation {
         "remote.members.list" | "remote.members.machines" | "remote.members.summary" => {
-            return crate::members::reads::signed(permit, member_observations);
+            return crate::members::reads::signed(permit);
         }
         "remote.settings.show" => {
-            let include_firestore = permit.message.input == json!({"firestore":true});
-            if !include_firestore && permit.message.input != json!({}) {
+            if permit.message.input != json!({}) {
                 return Err(invalid());
             }
-            // The lock-free bounded record snapshot must not nest inside live/Store locks.
-            let evidence = include_firestore.then(|| firestore.evidence()).flatten();
-            let mut value=permit.with_store(|store| {
-                let root=store.data_root.clone();
-                let tx=store.authorized(&permit.grant,now_ms()?)?;
-                let allowed=writable(&tx,&permit.grant)?;
-                let loaded=settings::read_or_default(&root);
-                Ok(json!({"settings":settings_json(&loaded),"capabilities":{"settingsWrite":allowed,"devicesWrite":allowed},"readOnlyReason":if allowed {None}else{Some("local_cli_required")}}))
+            let value = permit.with_store(|store| {
+                let root = store.data_root.clone();
+                let tx = store.authorized(&permit.grant, now_ms()?)?;
+                let allowed = writable(&tx, &permit.grant)?;
+                let loaded = settings::read_or_default(&root);
+                Ok(json!({
+                    "settings": settings_json(&loaded),
+                    "capabilities": {"settingsWrite": allowed, "devicesWrite": allowed},
+                    "readOnlyReason": if allowed { None } else { Some("local_cli_required") },
+                }))
             })?;
-            if include_firestore {
-                value["firestoreLayers"] =
-                    crate::readiness::project(evidence.as_ref(), &crate::readiness::LAYERS);
-                value["firestoreBudget"] = crate::firestore_limits::member();
-            }
             // Revalidate after the snapshot and before disclosing the admitted view.
             permit.revalidate()?;
             return permit.response(&value);

@@ -13,7 +13,6 @@ COPY extensions/tmt-digest/contracts/ ../extensions/tmt-digest/contracts/
 COPY extensions/tmt-digest/pricing/ ../extensions/tmt-digest/pricing/
 COPY extensions/tmt-colab/rust/ ../extensions/tmt-colab/rust/
 COPY extensions/tmt-colab/contracts/ ../extensions/tmt-colab/contracts/
-COPY extensions/tmt-colab/firestore/ ../extensions/tmt-colab/firestore/
 COPY extensions/tmt-digest/skills/ ../extensions/tmt-digest/skills/
 COPY extensions/tmt-colab/skills/ ../extensions/tmt-colab/skills/
 COPY design/tokens/tokens.json ../design/tokens/tokens.json

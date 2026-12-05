@@ -5,7 +5,6 @@
 //! optional-limit eviction or idle expiry. Transport close starts a reattach grace;
 //! reopening an expired session is a silent
 //! signed `session.open` from the device key.
-mod cloud;
 use crate::{
     admission::{self, BindingAction, MessagePermit, MessageRefusal},
     canonical::{self, Envelope},
@@ -488,6 +487,36 @@ impl DoorSessions {
             SignedMessage::decode(bytes, payload_limit).ok_or(MessageRefusal::Unauthenticated)?;
         self.admit_message(action, request_origin, message)
     }
+    fn message_policy(
+        &self,
+        action: BindingAction,
+        grant: &Grant,
+        message: &SignedMessage,
+    ) -> Result<(), (&'static str, &'static str)> {
+        if !action.matches(message) {
+            return Err((
+                "REMOTE_INPUT_INVALID",
+                "Route and signed operation disagree.",
+            ));
+        }
+        let Some(scope) = admission::scope(message.envelope().operation) else {
+            return Err((
+                "REMOTE_INPUT_INVALID",
+                "Operation is not remotely callable.",
+            ));
+        };
+        if scope.is_some_and(|scope| !grant.permits_scope(scope)) {
+            return Err((
+                "REMOTE_SCOPE_DENIED",
+                if scope == Some("talk") {
+                    "talk"
+                } else {
+                    "Device scope does not admit this operation."
+                },
+            ));
+        }
+        Ok(())
+    }
     /// [`Self::admit`] for a message the caller already decoded within its payload limit.
     pub fn admit_message(
         self: &Arc<Self>,
@@ -623,7 +652,6 @@ impl DoorSessions {
             authority,
             sessions: Arc::clone(self),
             busy,
-            binding: admission::PermitBinding::Local,
         })
     }
     /// Hold the live-session and Store owners through the bounded durable fence.
@@ -1018,7 +1046,6 @@ impl DoorSessions {
         let mut store = self.store.lock().map_err(crate::store::database)?;
         store.cancel_invalid_holds(now)?;
         store.prune_sessions(&self.window_id, now)?;
-        store.cloud_prune_outgoing(now)?;
         Ok(())
     }
 }

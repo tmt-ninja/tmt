@@ -263,7 +263,7 @@ fn competing_associations_cannot_steal_the_same_machine() {
     );
 }
 #[test]
-fn member_policy_fans_out_fences_sessions_and_revoke_queues_routes() {
+fn member_policy_fans_out_fences_sessions_and_revokes_grants() {
     let mut f = Fixture::new();
     let a = f.grant("A", false);
     let b = f.grant("B", false);
@@ -290,13 +290,6 @@ fn member_policy_fans_out_fences_sessions_and_revoke_queues_routes() {
         let sid = uuid_v4().unwrap();
         f.store
             .start_session(&g, &sid, &uuid_v4().unwrap(), 21)
-            .unwrap();
-        f.store
-            .connection
-            .execute(
-                "INSERT INTO cloud_peer_routes VALUES('demo-members',?1,?1,1,0,0)",
-                [id],
-            )
             .unwrap();
     }
     let disabled = f
@@ -330,16 +323,6 @@ fn member_policy_fans_out_fences_sessions_and_revoke_queues_routes() {
         )
         .unwrap();
     assert!(revoked.member.revoked_at_ms.is_some());
-    let pending: i64 = f
-        .store
-        .connection
-        .query_row(
-            "SELECT count(*) FROM cloud_peer_routes WHERE revoked=1 AND pending=1",
-            [],
-            |r| r.get(0),
-        )
-        .unwrap();
-    assert_eq!(pending, 2);
     for id in [&a.client_id, &b.client_id] {
         assert!(f.store.grant(id).unwrap().unwrap().disabled);
     }
@@ -477,7 +460,11 @@ fn frozen_schema13_preserves_grants_receipts_designation_and_migrates_once() {
             |r| Ok((r.get(0)?, r.get(1)?)),
         )
         .unwrap();
-    assert_eq!(route, (true, true));
+    assert_eq!(
+        route,
+        (false, false),
+        "retired transport rows remain historical"
+    );
     f.reopen();
     assert_eq!(f.store.member_for_client(b).unwrap(), Some(revoked.member));
     assert!(f.store.grant(b).unwrap().unwrap().disabled);

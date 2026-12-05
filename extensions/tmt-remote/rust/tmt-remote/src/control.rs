@@ -5,10 +5,8 @@ use crate::{
     canonical,
     devices::Devices,
     error::RemoteError,
-    firestore_limits,
-    object_service::{NativeActivationInfo, ObjectReadiness},
+    object_service::ObjectReadiness,
     pairing::{End, Pairing, PairingEvent},
-    readiness::{self, FirestoreEvidenceSource, NotConfigured},
     state::Serving,
 };
 use nix::poll::{PollFd, PollFlags, poll};
@@ -36,12 +34,8 @@ use std::{
 
 pub const SOCKET: &str = "control.sock";
 /// Bound on one request line from a local client.
-const LINE_BYTES: usize = crate::limits::CLOUD_PAIR_CONTROL_BYTES;
+const LINE_BYTES: usize = 24 * 1024;
 const REQUEST_WAIT: Duration = Duration::from_secs(5);
-mod cloud_message;
-mod squads;
-pub use cloud_message::cloud_message;
-pub use squads::{squad_delivery, squad_list};
 
 /// Contention is not activity: allow brief observations to finish, under one caller bound.
 /// Callers preserve offer -> live -> Store ordering and retain their own busy checks.
@@ -123,27 +117,11 @@ pub struct Door {
     pub prefix: String,
 }
 /// The observational views `status` can add to ordinary discovery.
-#[derive(Clone)]
+#[derive(Clone, Default)]
 pub struct StatusViews {
     pub objects: ObjectReadiness,
     pub diagnostics: Arc<crate::diagnostics::Diagnostics>,
-    pub layers: Arc<dyn FirestoreEvidenceSource>,
     pub restart: Option<RestartView>,
-    /// Explicit internal native-carrier activation, separate from observations.
-    pub native: Option<Arc<dyn crate::object_service::NativeActivation>>,
-    pub cloud: Option<Arc<crate::cloud_pairing::service::Service>>,
-}
-impl Default for StatusViews {
-    fn default() -> Self {
-        Self {
-            objects: ObjectReadiness::default(),
-            diagnostics: Arc::default(),
-            layers: Arc::new(NotConfigured),
-            restart: None,
-            native: None,
-            cloud: None,
-        }
-    }
 }
 #[derive(Clone)]
 pub struct RestartView {
@@ -317,80 +295,14 @@ fn session(
 ) {
     let _ = stream.set_nonblocking(true);
     let mut buffer = Vec::new();
-    let Some(request) = read_line_bounded(
+    let Some(request) = read_line(
         &mut stream,
         &mut buffer,
         stop,
         Instant::now() + REQUEST_WAIT,
-        true,
     ) else {
         return;
     };
-    if matches!(
-        request["op"].as_str(),
-        Some("squads.list" | "squads.delivery")
-    ) {
-        let answer = squads::serve(&request, door.views.cloud.as_deref());
-        let _ = write_line(&mut stream, &answer);
-        return;
-    }
-    if request["op"] == "cloud.message" {
-        let answer = cloud_message::serve(&request, door.views.cloud.as_deref());
-        let _ = write_line(&mut stream, &answer);
-        return;
-    }
-    if matches!(request["op"].as_str(), Some("cloud.invite" | "cloud.join")) {
-        let result = (|| {
-            let cloud = door
-                .views
-                .cloud
-                .as_ref()
-                .ok_or_else(crate::cloud_command::upgrade)?;
-            match request["op"].as_str().unwrap() {
-                "cloud.invite" => {
-                    let mut awaiting = false;
-                    cloud.invite(request["remote"].as_str(), |event| {
-                        if event["event"] == "candidate" {
-                            awaiting = true;
-                        }
-                        write_line(&mut stream, &event).map_err(io_error)?;
-                        if !awaiting {
-                            return Ok(None);
-                        }
-                        let answer = poll_line(&mut stream, &mut buffer).map_err(io_error)?;
-                        Ok(answer.map(|answer| {
-                            awaiting = false;
-                            (answer["confirm"] == true, answer["talk"] == true)
-                        }))
-                    })
-                }
-                "cloud.join" => cloud.join(
-                    request["code"]
-                        .as_str()
-                        .ok_or_else(crate::operations::invalid)?,
-                    |event| {
-                        write_line(&mut stream, &event).map_err(io_error)?;
-                        if event["event"] != "reverse-permission" {
-                            return Ok(None);
-                        }
-                        let answer = read_line(
-                            &mut stream,
-                            &mut buffer,
-                            stop,
-                            Instant::now() + crate::pairing::Timing::CONTRACT.lifetime,
-                        )
-                        .ok_or_else(|| io_error("Join cancelled"))?;
-                        Ok(Some(answer["talk"] == true))
-                    },
-                ),
-                _ => Err(crate::operations::invalid()),
-            }
-        })();
-        if let Err(error) = result {
-            let _ = write_line(&mut stream, &error.json_value());
-        }
-        return;
-    }
     if request == json!({"op":"stop"}) {
         // Same flag as SIGTERM: foreground owns all cleanup and lease release.
         serve_stop.store(true, Ordering::Release);
@@ -465,9 +377,6 @@ fn session(
             let approval =
                 approval.ok_or_else(|| io_error("restart activity observation unavailable"))?;
             let deadline = Instant::now() + crate::limits::RESTART_IDLE_WAIT;
-            if door.views.cloud.as_ref().is_some_and(|cloud| !cloud.idle()) {
-                return Ok(json!({"stopping":false}));
-            }
             let stopped = pairing.while_idle(deadline, || {
                 approval.while_idle(deadline, || {
                     door.views.objects.while_idle(deadline, serve_stop, || {
@@ -518,36 +427,6 @@ fn session(
         return;
     }
     let answer = match request.get("op").and_then(Value::as_str) {
-        Some("sync.activate") => Some((|| {
-            let row = request.as_object().ok_or_else(crate::operations::invalid)?;
-            if row.len() != 3
-                || !row
-                    .keys()
-                    .all(|key| ["op", "extension", "version"].contains(&key.as_str()))
-            {
-                return Err(crate::operations::invalid());
-            }
-            let name = request["extension"]
-                .as_str()
-                .filter(|name| crate::canonical::extension_name(name))
-                .ok_or_else(crate::operations::invalid)?;
-            if request["version"] != json!(3) {
-                return Err(RemoteError::new(
-                    "REMOTE_CONTROL_UNSUPPORTED",
-                    "Unsupported native carrier version.",
-                ));
-            }
-            let native = door.views.native.as_ref().ok_or_else(|| {
-                RemoteError::new(
-                    "REMOTE_STATE_UNAVAILABLE",
-                    "Native sync activation is unavailable.",
-                )
-            })?;
-            let reply = native.activate_native(name, Instant::now() + REQUEST_WAIT)?;
-            Ok(
-                json!({"activated":true,"version":3,"generation":reply.generation,"project":reply.project}),
-            )
-        })()),
         Some("diagnostics") => Some((|| {
             let since_ms = request["sinceMs"]
                 .as_u64()
@@ -565,27 +444,11 @@ fn session(
             "running":true, "origin":door.door.origin, "path":door.door.prefix,
             "objectChannels":door.views.objects.snapshot(),
         }))),
-        Some("status") if request == json!({"op":"status","layers":true}) => Some(Ok(json!({
-            "running":true, "origin":door.door.origin, "path":door.door.prefix,
-            "firestoreLayers":readiness::project(door.views.layers.evidence().as_ref(), &readiness::LAYERS),
-        }))),
-        Some("status") if request == json!({"op":"status","budget":true}) => Some(Ok(json!({
-            "running":true, "origin":door.door.origin, "path":door.door.prefix,
-            "firestoreBudget":firestore_limits::member(),
-        }))),
         Some("status") if request == json!({"op":"status","machine":true}) => Some(Ok(json!({
             "running":true, "origin":door.door.origin, "path":door.door.prefix,
             "machineId":pairing.machine_id(),
         }))),
         Some("pair") => None,
-        Some("cloud.status") if request == json!({"op":"cloud.status"}) => Some(
-            door.views
-                .cloud
-                .as_ref()
-                .map_or(Ok(json!({"cleanupPending":false,"error":null})), |cloud| {
-                    cloud.status()
-                }),
-        ),
         Some("members.list" | "members.machines") => Some((|| {
             let mut input = request
                 .as_object()
@@ -596,16 +459,8 @@ fn session(
                 .and_then(|v| v.as_str().map(str::to_owned))
                 .ok_or_else(crate::operations::invalid)?;
             {
-                let empty = crate::members::observations::NoMemberObservations;
-                let source = door
-                    .views
-                    .cloud
-                    .as_deref()
-                    .map(|s| s as &dyn crate::members::observations::MemberObservationSource)
-                    .unwrap_or(&empty);
                 crate::members::reads::local(
                     devices,
-                    source,
                     &format!("remote.{op}"),
                     &Value::Object(input),
                 )
@@ -616,14 +471,7 @@ fn session(
                 request["input"].clone(),
             )
             .map_err(|_| crate::operations::invalid())?;
-            let empty = crate::members::observations::NoMemberObservations;
-            let source = door
-                .views
-                .cloud
-                .as_deref()
-                .map(|s| s as &dyn crate::members::observations::MemberObservationSource)
-                .unwrap_or(&empty);
-            crate::members::terminal::read(devices, source, &input)
+            crate::members::terminal::read(devices, &input)
         })(
         )),
         Some("members.mutate") if request.as_object().is_some_and(|r| r.len() == 2) => {
@@ -632,16 +480,7 @@ fn session(
                     crate::members::terminal::MemberTerminalMutation,
                 >(request["input"].clone())
                 .map_err(|_| crate::operations::invalid())?;
-                let answer = crate::members::terminal::mutate(devices, &input)?;
-                if matches!(
-                    input,
-                    crate::members::terminal::MemberTerminalMutation::Revoke { .. }
-                ) && answer["changed"] == true
-                    && let Some(cloud) = &door.views.cloud
-                {
-                    cloud.request_reconcile();
-                }
-                Ok(answer)
+                crate::members::terminal::mutate(devices, &input)
             })())
         }
         Some("members.machine.mutate") if request.as_object().is_some_and(|r| r.len() == 2) => {
@@ -650,20 +489,7 @@ fn session(
                     crate::members::terminal_machines::MemberMachineMutation,
                 >(request["input"].clone())
                 .map_err(|_| crate::operations::invalid())?;
-                let answer = crate::members::terminal_machines::mutate(
-                    devices,
-                    &input,
-                    Some(&door.door.origin),
-                )?;
-                if matches!(
-                    input,
-                    crate::members::terminal_machines::MemberMachineMutation::Remove { .. }
-                ) && answer["changed"] == true
-                    && let Some(cloud) = &door.views.cloud
-                {
-                    cloud.request_reconcile();
-                }
-                Ok(answer)
+                crate::members::terminal_machines::mutate(devices, &input, Some(&door.door.origin))
             })())
         }
         _ => Some(Err(RemoteError::new(
@@ -775,47 +601,9 @@ fn read_line(
     stop: &AtomicBool,
     deadline: Instant,
 ) -> Option<Value> {
-    read_line_bounded(stream, buffer, stop, deadline, false)
-}
-fn read_line_bounded(
-    stream: &mut UnixStream,
-    buffer: &mut Vec<u8>,
-    stop: &AtomicBool,
-    deadline: Instant,
-    messages: bool,
-) -> Option<Value> {
-    read_line_policy(
-        stream,
-        buffer,
-        stop,
-        deadline,
-        if messages {
-            LinePolicy::MessageRequest
-        } else {
-            LinePolicy::Ordinary
-        },
-    )
-}
-#[derive(Clone, Copy)]
-enum LinePolicy {
-    Ordinary,
-    MessageRequest,
-    SquadDirectory,
-}
-fn read_line_policy(
-    stream: &mut UnixStream,
-    buffer: &mut Vec<u8>,
-    stop: &AtomicBool,
-    deadline: Instant,
-    policy: LinePolicy,
-) -> Option<Value> {
     while Instant::now() < deadline && !stop.load(Ordering::Acquire) {
-        let before = buffer.len();
-        match poll_line_policy(stream, buffer, policy) {
+        match poll_line(stream, buffer) {
             Ok(Some(value)) => return Some(value),
-            // A directory can contain all 32 bounded summaries. Consume ready
-            // bytes immediately under the same deadline; only idle reads wait.
-            Ok(None) if matches!(policy, LinePolicy::SquadDirectory) && buffer.len() > before => {}
             Ok(None) => thread::sleep(Duration::from_millis(10)),
             Err(_) => return None,
         }
@@ -824,38 +612,11 @@ fn read_line_policy(
 }
 /// Nonblocking: a complete line, nothing yet, or an error for EOF/oversize.
 fn poll_line(stream: &mut UnixStream, buffer: &mut Vec<u8>) -> io::Result<Option<Value>> {
-    poll_line_bounded(stream, buffer, false)
-}
-fn poll_line_bounded(
-    stream: &mut UnixStream,
-    buffer: &mut Vec<u8>,
-    messages: bool,
-) -> io::Result<Option<Value>> {
-    poll_line_policy(
-        stream,
-        buffer,
-        if messages {
-            LinePolicy::MessageRequest
-        } else {
-            LinePolicy::Ordinary
-        },
-    )
-}
-fn poll_line_policy(
-    stream: &mut UnixStream,
-    buffer: &mut Vec<u8>,
-    policy: LinePolicy,
-) -> io::Result<Option<Value>> {
     let mut events = [PollFd::new(stream.as_fd(), PollFlags::POLLIN)];
     let ready = poll(&mut events, 0u16).map_err(io::Error::from)? > 0;
     if ready {
-        let mut chunk = [0; 8192];
-        let chunk = if matches!(policy, LinePolicy::SquadDirectory) {
-            &mut chunk[..]
-        } else {
-            &mut chunk[..1024]
-        };
-        match stream.read(chunk) {
+        let mut chunk = [0; 1024];
+        match stream.read(&mut chunk) {
             Ok(0) => return Err(io::ErrorKind::UnexpectedEof.into()),
             Ok(n) => buffer.extend_from_slice(&chunk[..n]),
             Err(e) if e.kind() == io::ErrorKind::WouldBlock => {}
@@ -865,25 +626,12 @@ fn poll_line_policy(
     if let Some(end) = buffer.iter().position(|b| *b == b'\n') {
         let line: Vec<u8> = buffer.drain(..=end).collect();
         let value = crate::wire::strict_json(&line[..end]).ok_or(io::ErrorKind::InvalidData)?;
-        let limit = match policy {
-            LinePolicy::MessageRequest if value["op"] == "cloud.message" => {
-                crate::limits::CLOUD_MESSAGE_CONTROL_BYTES
-            }
-            LinePolicy::SquadDirectory => crate::limits::SQUAD_DIRECTORY_CONTROL_BYTES,
-            _ => LINE_BYTES,
-        };
-        if end > limit {
+        if end > LINE_BYTES {
             return Err(io::ErrorKind::InvalidData.into());
         }
         return Ok(Some(value));
     }
-    if buffer.len()
-        > match policy {
-            LinePolicy::MessageRequest => crate::limits::CLOUD_MESSAGE_CONTROL_BYTES,
-            LinePolicy::SquadDirectory => crate::limits::SQUAD_DIRECTORY_CONTROL_BYTES,
-            LinePolicy::Ordinary => LINE_BYTES,
-        }
-    {
+    if buffer.len() > LINE_BYTES {
         return Err(io::ErrorKind::InvalidData.into());
     }
     Ok(None)
@@ -964,10 +712,6 @@ pub enum StatusProjection {
     Machine,
     /// Local object-channel readiness.
     Objects,
-    /// Layered Firestore readiness.
-    Layers,
-    /// The dated free-plan Firestore limits.
-    Budget,
 }
 /// Bounded read-only discovery. The live address comes from this run, never
 /// from remembered state. Malformed or silent peers cannot become stopped status.
@@ -1005,12 +749,6 @@ pub fn status_projection(
         StatusProjection::Objects => {
             request(remote_directory, &json!({"op":"status","objects":true}))
         }
-        StatusProjection::Layers => {
-            request(remote_directory, &json!({"op":"status","layers":true}))
-        }
-        StatusProjection::Budget => {
-            request(remote_directory, &json!({"op":"status","budget":true}))
-        }
     };
     let Some(answer) = response? else {
         return Ok(None);
@@ -1028,10 +766,6 @@ pub fn status_projection(
             .as_str()
             .is_some_and(|id| canonical::uuid(id).is_ok()),
         StatusProjection::Objects => ObjectReadiness::validate(&answer["objectChannels"]),
-        StatusProjection::Layers => {
-            readiness::validate(&answer["firestoreLayers"], &readiness::LAYERS)
-        }
-        StatusProjection::Budget => firestore_limits::validate(&answer["firestoreBudget"]),
     };
     if answer.as_object().is_none_or(|fields| {
         fields.len()
@@ -1145,16 +879,11 @@ fn request_with_deadline(
         until.unwrap_or_else(|| Instant::now() + REQUEST_WAIT),
     )
     .map_err(io_error)?;
-    let answer = read_line_policy(
+    let answer = read_line(
         &mut stream,
         &mut Vec::new(),
         &AtomicBool::new(false),
         until.unwrap_or_else(|| Instant::now() + REQUEST_WAIT),
-        if value["op"] == "squads.list" {
-            LinePolicy::SquadDirectory
-        } else {
-            LinePolicy::Ordinary
-        },
     )
     .ok_or_else(|| io_error("missing or invalid control reply; request may have been submitted"))?;
     if let Some(error) = answer.get("error") {
@@ -1216,78 +945,6 @@ fn connect_until(
     Ok(Some(stream))
 }
 
-/// Remote-internal invocation only; Colab reaches this owner through __activate,
-/// never by importing this type or deriving the private control address.
-pub enum ActivationFailure {
-    Deadline,
-    Refused(RemoteError),
-}
-pub fn activate_native_until(
-    remote_directory: &Path,
-    extension: &str,
-    deadline: Instant,
-) -> Result<NativeActivationInfo, ActivationFailure> {
-    if Instant::now() >= deadline {
-        return Err(ActivationFailure::Deadline);
-    }
-    let until = deadline.min(Instant::now() + REQUEST_WAIT);
-    let answer = request_with_deadline(
-        remote_directory,
-        &json!({"op":"sync.activate","extension":extension,"version":3}),
-        Some(until),
-    )
-    .map_err(|error| {
-        if error.code == "REMOTE_IO" && Instant::now() >= until {
-            ActivationFailure::Deadline
-        } else if error.code == UNSUPPORTED
-            || error.code == "REMOTE_INPUT_INVALID" && error.message == LEGACY_UNSUPPORTED_MESSAGE
-        {
-            ActivationFailure::Refused(outdated_serve())
-        } else {
-            ActivationFailure::Refused(error)
-        }
-    })?
-    .ok_or_else(|| ActivationFailure::Refused(not_running()))?;
-    let row = answer
-        .as_object()
-        .ok_or_else(|| ActivationFailure::Refused(io_error("invalid native activation reply")))?;
-    if answer["activated"] != json!(true) || answer["version"] != json!(3) {
-        return Err(ActivationFailure::Refused(io_error(
-            "invalid native activation reply",
-        )));
-    }
-    let generation = answer["generation"]
-        .as_str()
-        .filter(|value| canonical::uuid(value).is_ok())
-        .ok_or_else(|| {
-            ActivationFailure::Refused(io_error("invalid native activation generation"))
-        })?;
-    if row.len() == 3
-        && row
-            .keys()
-            .all(|key| ["activated", "version", "generation"].contains(&key.as_str()))
-    {
-        return Err(ActivationFailure::Refused(outdated_serve()));
-    }
-    if row.len() != 4
-        || !row
-            .keys()
-            .all(|key| ["activated", "version", "generation", "project"].contains(&key.as_str()))
-    {
-        return Err(ActivationFailure::Refused(io_error(
-            "invalid native activation reply",
-        )));
-    }
-    let project = answer["project"]
-        .as_str()
-        .filter(|value| crate::deploy_run::project_ok(value))
-        .ok_or_else(|| ActivationFailure::Refused(io_error("invalid native activation project")))?;
-    Ok(NativeActivationInfo {
-        generation: generation.to_owned(),
-        project: project.to_owned(),
-    })
-}
-
 /// Absence is a transport observation, distinct from a connected peer's
 /// error document (including a peer reporting REMOTE_NOT_RUNNING).
 fn request_connect_error<T>(error: io::Error) -> Result<Option<T>, RemoteError> {
@@ -1345,8 +1002,4 @@ fn terminal_mutation_request(
             error
         }
     })
-}
-/// Optional local-owner cloud status; older doors may refuse this projection.
-pub fn cloud_status(directory: &Path) -> Result<Option<Value>, RemoteError> {
-    request(directory, &json!({"op":"cloud.status"}))
 }

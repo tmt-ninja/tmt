@@ -221,20 +221,6 @@ export class MembersPage {
   }
 }
 
-/** Optional pending/unknown observations; no recorded work is not a cleanup success. */
-export function pendingMemberObservations(view: MemberRoster | undefined): string {
-  if (!view) return '';
-  const notices: string[] = [];
-  if (view.invitation?.state === 'current' && view.invitation.cleanup === 'unconfirmed')
-    notices.push('Invitation cleanup is unconfirmed.');
-  if (view.routes.state === 'unavailable') notices.push('Access update status is unavailable.');
-  if (view.routes.state === 'recorded') {
-    if (view.routes.publicationPending) notices.push('An access update is awaiting delivery.');
-    if (view.routes.removalPending) notices.push('An access removal is awaiting cleanup.');
-  }
-  return notices.join(' ');
-}
-
 /** Mount the People presentation around the retained member view and its original-outcome owner. */
 export function mountMembersPage(
   root: HTMLElement,
@@ -242,7 +228,6 @@ export function mountMembersPage(
   signal: AbortSignal,
   otherBusy: () => boolean,
   changed: () => void = () => {},
-  observations?: HTMLElement | null,
 ): { render: () => void; refresh: () => Promise<void>; heldBy: () => string } {
   const node = <K extends keyof HTMLElementTagNameMap>(tag: K, text = '') => {
     const value = document.createElement(tag);
@@ -678,10 +663,6 @@ export function mountMembersPage(
           .filter(Boolean)
           .join(' ');
     facts.hidden = !facts.textContent;
-    if (observations) {
-      observations.textContent = pendingMemberObservations(view);
-      observations.hidden = !observations.textContent;
-    }
     if (view && !draftsLoaded) {
       draftsLoaded = true;
       try {

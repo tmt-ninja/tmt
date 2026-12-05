@@ -1197,13 +1197,7 @@ test('a browser pairs, gets a door session and certifies only its own extension'
     'RefusalError',
     'RemoteRegistryError',
     'ReopenSessionError',
-    'bindSyncContext',
-    'budget',
     'certifyKey',
-    'firebaseRemote',
-    'invitationPage',
-    'invitations',
-    'invitePage',
     'landingPage',
     'management',
     'members',
@@ -1212,15 +1206,7 @@ test('a browser pairs, gets a door session and certifies only its own extension'
     'remoteRegistry',
     'reopenSession',
     'shellApp',
-    'syncDocumentPath',
     'transportUrl',
-    'validateSyncDiscovery',
-    'validateSyncDocument',
-    'validateSyncFields',
-    'validateSyncInterest',
-    'validateSyncMutation',
-    'validateSyncQuery',
-    'verifySealedObject',
   ]);
   expect(result.newRecordHasCache).toBe(false);
   expect(result.again.issuedAtMs).toBe(result.nextTime);
@@ -1276,7 +1262,6 @@ test('a browser pairs, gets a door session and certifies only its own extension'
   });
   // A sending grant and native mount context still confer no administration.
   expect(memberView.roster.administrator).toBe(false);
-  expect(memberView.roster.invitation).toBeNull();
   expect(memberView.roster.members).toHaveLength(1);
   expect(memberView.roster.members[0]).toMatchObject({ memberId: device.deviceId, role: 'user' });
   expect(memberView.machines.machines).toHaveLength(1);
@@ -2848,8 +2833,7 @@ test('settings draft preserves authority, exact values, drafts and unknown self-
   await page.keyboard.press('End');
   await expect(page.getByRole('option', { name: 'Custom', exact: true })).toBeFocused();
   await page.keyboard.press('Tab');
-  // This is the last enabled control on Settings; Tab leaves the document rather than
-  // entering the Firestore disclosure on the separate Service tab.
+  // This is the last enabled control on Settings; Tab leaves the document.
   expect(await page.evaluate(() => document.activeElement === document.body)).toBe(true);
   expect(await page.evaluate(() => document.hasFocus())).toBe(false);
   await expect(page.locator('#limit-mode')).toHaveAttribute('aria-expanded', 'false');
@@ -3576,531 +3560,6 @@ test('settings shared presentation keeps unavailable initialization read-only', 
   await context.close();
 });
 
-/** Exactly the UX-approved Firestore matrix: ten state shots and one focus shot. */
-async function captureFirestore(
-  page: Page,
-  state: string,
-  width: number,
-  theme: 'light' | 'dark',
-  evidence: string,
-): Promise<void> {
-  await page.emulateMedia({ colorScheme: theme });
-  await page.setViewportSize({ width, height: 900 });
-  if (width === 390 && (state === 'observable-enabled-fixture' || state === 'partial-record')) {
-    await page.locator('#firestore-budget').evaluate((element) => {
-      (element as HTMLDetailsElement).open = true;
-    });
-  }
-  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-  await settled(page);
-  const directory =
-    process.env.TMT_REMOTE_CAPTURE_DIR ??
-    (process.env.CI ? join(test.info().outputDir, 'service-captures') : undefined);
-  if (!directory) return;
-  await mkdir(directory, { recursive: true });
-  const path = join(directory, `firestore-${state}-${width}-${theme}.png`);
-  await page.evaluate(() => scrollTo(0, 0));
-  await page.screenshot({ path, fullPage: true });
-  await appendFile(
-    join(directory, 'index.jsonl'),
-    JSON.stringify({
-      state,
-      viewport: `${width}x900`,
-      theme,
-      path,
-      evidence,
-      lookAt:
-        'Read-only Service guidance; injected saved facts, unchecked version/plan/permissions and unavailable add-ons; dated budget is not usage',
-    }) + '\n',
-  );
-}
-test('Firestore settings show recorded prerequisites and the approved fixture capture matrix without effects', async () => {
-  pair = spawn(BINARY, ['pair', '--json'], { env });
-  const events = lines(pair);
-  const offer = await events.next();
-  const context = await browser.newContext();
-  const page = await context.newPage();
-  await page.goto(offer.link as string);
-  await page.fill('#name', 'Firestore browser');
-  await page.click('button[type="submit"]');
-  await expect(page.locator('#words')).toBeVisible();
-  await events.next();
-  pair.stdin.write('confirm\n');
-  expect((await events.next()).reason).toBe('paired');
-  await expect(page.locator('#status')).toContainText('This browser is paired.');
-  await exited(pair);
-  const observed: string[] = [];
-  page.on('request', (request) => {
-    if (request.method() === 'POST' && new URL(request.url()).pathname.endsWith('/append'))
-      observed.push(JSON.parse(request.postData()!).operation);
-  });
-  async function recorded(): Promise<{ firestoreLayers: unknown; firestoreBudget: unknown }> {
-    return {
-      firestoreLayers: JSON.parse(
-        execFileSync(BINARY, ['status', '--layers', '--json'], { env, encoding: 'utf8' }),
-      ).firestoreLayers,
-      firestoreBudget: JSON.parse(
-        execFileSync(BINARY, ['status', '--budget', '--json'], { env, encoding: 'utf8' }),
-      ).firestoreBudget,
-    };
-  }
-  // Hold the optional signed reply, not the base management reads or page assets.
-  const inventory = pairedMachines();
-  execFileSync(BINARY, ['members', 'designate', inventory[0]!.clientId, '--json'], { env });
-  const optional = routeBarrier();
-  const optionalJoined = routeBarrier();
-  const holdOptional = async (route: import('@playwright/test').Route) => {
-    const wire = route.request().postDataJSON();
-    const input = JSON.parse(Buffer.from(wire.payload, 'base64url').toString('utf8'));
-    if (wire.operation !== 'remote.settings.show' || input.firestore !== true) {
-      await route.continue();
-      return;
-    }
-    const response = await route.fetch();
-    optional.arrive();
-    try {
-      await optional.held;
-      await route.fulfill({ response });
-    } finally {
-      optionalJoined.arrive();
-    }
-  };
-  await page.route('**/append', holdOptional);
-  try {
-    await gotoSettings(page, { tab: 'service' });
-    await optional.reached;
-    await expect(page.locator('#access')).toHaveText('Current browser access confirmed.');
-    await expect(page.locator('#opening')).toBeEnabled();
-    await expect(page.locator('#refresh')).toBeEnabled();
-    await expect(page.locator('.device-summary')).toContainText('Firestore browser');
-    await expect(page.locator('#firestore-content')).toHaveText('Checking service status…');
-  } finally {
-    optional.release();
-    await optionalJoined.reached;
-    await page.unroute('**/append', holdOptional);
-  }
-  const failOptional = async (route: import('@playwright/test').Route) => {
-    const wire = route.request().postDataJSON();
-    const input = JSON.parse(Buffer.from(wire.payload, 'base64url').toString('utf8'));
-    if (wire.operation === 'remote.settings.show' && input.firestore === true) {
-      // Admit the read before losing its reply, preserving the signed sequence.
-      const response = await route.fetch();
-      await route.fulfill({ response, status: 502, body: 'optional fixture unavailable' });
-    } else await route.continue();
-  };
-  await expect(page.locator('#firestore-content')).toContainText('Firestore is not configured.');
-  await page.route('**/append', failOptional);
-  try {
-    await page.click('#refresh');
-    await expect(page.locator('#firestore-content')).toContainText(
-      'Service status could not be confirmed.',
-    );
-    await expect(page.locator('#access')).toHaveText('Current browser access confirmed.');
-    await expect(page.locator('#opening')).toBeEnabled();
-    await expect(page.locator('#refresh')).toBeEnabled();
-    await expect(page.locator('.device-summary')).toContainText('Firestore browser');
-  } finally {
-    await page.unroute('**/append', failOptional);
-  }
-  execFileSync(BINARY, ['members', 'undesignate', '--json'], { env });
-  await page.click('#refresh');
-  await expect(page.locator('#firestore-content')).toContainText('Firestore is not configured.');
-  expect((await recorded()).firestoreLayers).toEqual([]);
-  await captureFirestore(
-    page,
-    'not-configured',
-    1440,
-    'light',
-    'real binary; no deployment record',
-  );
-  await captureFirestore(page, 'not-configured', 390, 'light', 'real binary; no deployment record');
-
-  // Visual fixture only: the native signed/control matrix and SDK validator tests own policy proof.
-  // This injects the projection; real Complete-record guard policy is covered below.
-  const enabled = [
-    {
-      layer: 'sharing',
-      state: 'enabled',
-      prerequisites: ['project', 'sign-in', 'rules', 'indexes', 'plan-tier', 'quota'].map(
-        (item) => ({
-          item,
-          state: 'enabled',
-        }),
-      ),
-    },
-    {
-      layer: 'operations',
-      state: 'not-enabled',
-      prerequisites: [
-        { item: 'plan-tier', state: 'enabled' },
-        { item: 'support', state: 'not-enabled', reason: 'not-implemented' },
-      ],
-    },
-    {
-      layer: 'attachments',
-      state: 'not-enabled',
-      prerequisites: [
-        { item: 'support', state: 'not-enabled', reason: 'not-implemented' },
-        ...['project', 'rules', 'quota'].map((item) => ({ item, state: 'enabled' })),
-      ],
-    },
-  ];
-  await page.route('**/sdk/firestore-fixture.js', (route) =>
-    route.fulfill({
-      contentType: 'text/javascript',
-      body: `import * as sdk from '/sdk/remote-v1.js'; export * from '/sdk/remote-v1.js'; export function management(session) { const original=sdk.management(session); return {...original, settings:async(options)=>{const view=await original.settings(options);return options?{...view,firestoreLayers:${JSON.stringify(enabled)}}:view;}}; }`,
-    }),
-  );
-  const fixtureModule = async (route: import('@playwright/test').Route) => {
-    const response = await route.fetch();
-    await route.fulfill({
-      response,
-      body: (await response.text()).replaceAll('/sdk/remote-v1.js', '/sdk/firestore-fixture.js'),
-    });
-  };
-  await page.route('**/sdk/settings-v1.js', fixtureModule);
-  const settingsBrowser = inventory.find(
-    (row: { name: string }) => row.name === 'Firestore browser',
-  );
-  expect(settingsBrowser).toBeTruthy();
-  execFileSync(BINARY, ['members', 'designate', settingsBrowser!.clientId, '--json'], { env });
-  await gotoSettings(page, { tab: 'service' });
-  await expect(page.locator('#remote-designation')).toHaveText('This browser manages this Remote.');
-  await expect(page.locator('[data-layer="sharing"]')).toContainText('Enabled');
-  const serviceChecks = page.locator('[data-service-check]');
-  await expect(serviceChecks).toHaveCount(2);
-  for (const check of await serviceChecks.all()) {
-    await expect(check).toContainText('Not checked');
-    await expect(check.getByRole('button')).toHaveCount(1);
-  }
-  const preview = page.locator('[data-service-check="changes"]');
-  const printed =
-    "tmt remote deploy firestore --project='<project-id>' --region='<region>' --defaults --json";
-  await expect(preview.locator('code')).toHaveText(printed);
-  expect(printed).not.toContain('--authorize');
-  const beforeCopy = [...observed];
-  await page.evaluate(() => {
-    Object.defineProperty(navigator, 'clipboard', {
-      configurable: true,
-      value: {
-        writeText: async (text: string) => {
-          (window as unknown as { serviceCopied: string }).serviceCopied = text;
-        },
-      },
-    });
-  });
-  await preview.getByRole('button').click();
-  await expect(preview.getByRole('status')).toHaveText('Copied.');
-  expect(
-    await page.evaluate(() => (window as unknown as { serviceCopied: string }).serviceCopied),
-  ).toBe(printed);
-  await page.evaluate(() => {
-    Object.defineProperty(navigator, 'clipboard', {
-      configurable: true,
-      value: {
-        writeText: async () => {
-          throw new Error('clipboard-denied fixture');
-        },
-      },
-    });
-  });
-  await preview.getByRole('button').click();
-  await expect(preview.getByRole('status')).toHaveText(
-    'Copy failed. Select the command and copy it manually.',
-  );
-  expect(observed).toEqual(beforeCopy);
-  await expect(page.locator('[data-layer="attachments"]')).toContainText('separate consent');
-  await expect(page.locator('[data-layer="attachments"] button')).toHaveCount(0);
-  await expect(page.locator('#firestore-content')).toContainText('Cloudflare — Coming soon.');
-  // Settle the copy feedback before the review captures; no command or provider action runs.
-  await page.evaluate(() => {
-    Object.defineProperty(navigator, 'clipboard', {
-      configurable: true,
-      value: { writeText: async () => undefined },
-    });
-  });
-  await preview.getByRole('button').click();
-  await expect(preview.getByRole('status')).toHaveText('Copied.');
-  for (const width of [390, 1440])
-    for (const theme of ['light', 'dark'] as const)
-      await captureFirestore(
-        page,
-        'service-upgrade',
-        width,
-        theme,
-        'Real door and signed reads; test-only enabled projection; version/plan/permission remain unchecked and copy performs no request',
-      );
-
-  for (const layer of ['operations', 'attachments']) {
-    await expect(page.locator(`[data-layer="${layer}"]`)).toContainText(
-      'Not available in this release.',
-    );
-    expect(await page.locator(`[data-layer="${layer}"] li`).count()).toBe(0);
-    expect(await page.locator(`[data-layer="${layer}"] code`).count()).toBe(0);
-  }
-  await captureFirestore(
-    page,
-    'observable-enabled-fixture',
-    1440,
-    'light',
-    'all observable prerequisites enabled (fixture); support not implemented; served binary page with test-only SDK projection',
-  );
-  await captureFirestore(
-    page,
-    'observable-enabled-fixture',
-    390,
-    'light',
-    'same explicit visual fixture; published budget is real binary status --budget',
-  );
-  await captureFirestore(
-    page,
-    'observable-enabled-fixture',
-    1440,
-    'dark',
-    'same explicit visual fixture; no provider evidence',
-  );
-  await page.unroute('**/sdk/settings-v1.js', fixtureModule);
-  await page.unroute('**/sdk/firestore-fixture.js');
-
-  const partial = {
-    version: 1,
-    record: {
-      deploymentId: '3f2b8c1e-5d4a-4e7b-9c1d-2a6f8e0b4c11',
-      binding: null,
-      run: {
-        planDigest: 'a'.repeat(64),
-        account: 'fixture@example.test',
-        authorizedAtMs: 1,
-        state: 'partial',
-        rulesAttempted: true,
-        steps: [
-          { id: 'database', state: 'done' },
-          { id: 'sign-in:anonymous', state: 'unknown' },
-          { id: 'rules', state: 'unknown' },
-          { id: 'verify', state: 'pending' },
-        ],
-      },
-    },
-  };
-  const projectDirectory = join(root, 'state/remote/deployments/demo-remote-fixture');
-  await mkdir(projectDirectory, { recursive: true, mode: 0o700 });
-  const recordPath = join(projectDirectory, 'deploy.json');
-  await writeFile(recordPath, JSON.stringify(partial), { mode: 0o600 });
-  await gotoSettings(page, { tab: 'service' });
-  await expect(page.locator('[data-item="rules"]')).toContainText(
-    'Firestore rules are only partly deployed.',
-  );
-  await expect(page.locator('[data-item="sign-in"]')).toContainText('Not checked');
-  await expect(page.locator('[data-item="rules"] code')).toHaveText('tmt remote deploy firestore');
-  const actual = await recorded();
-  expect((actual.firestoreLayers as { state: string }[])[0]!.state).toBe('not-enabled');
-  await captureFirestore(
-    page,
-    'partial-record',
-    1440,
-    'light',
-    'real binary; private partial fixture record; signed read and status agree',
-  );
-  await captureFirestore(
-    page,
-    'partial-record',
-    390,
-    'light',
-    'same private record; budget expanded, no horizontal scroll',
-  );
-  await captureFirestore(
-    page,
-    'partial-record',
-    1440,
-    'dark',
-    'same private fixture record, not provider currentness',
-  );
-
-  const legacyComplete = {
-    ...partial,
-    record: {
-      ...partial.record,
-      binding: {
-        planDigest: partial.record.run.planDigest,
-        project: 'demo-remote-fixture',
-        completedAtMs: 2,
-      },
-      run: {
-        ...partial.record.run,
-        state: 'complete',
-        steps: partial.record.run.steps.map((step) => ({ ...step, state: 'done' })),
-      },
-    },
-  };
-  const legacyBytes = JSON.stringify(legacyComplete);
-  await writeFile(recordPath, legacyBytes, { mode: 0o600 });
-  await gotoSettings(page, { tab: 'service' });
-  const indexItem = page.locator('[data-item="indexes"]');
-  await expect(indexItem).toContainText('Firestore index readiness has not been checked.');
-  await expect(indexItem).toContainText('Run tmt remote deploy firestore.');
-  const legacyLayers = (await recorded()).firestoreLayers as {
-    prerequisites: { item: string; state: string }[];
-  }[];
-  expect(legacyLayers[0]!.prerequisites.find((item) => item.item === 'indexes')!.state).toBe(
-    'unknown',
-  );
-  expect(await readFile(recordPath, 'utf8')).toBe(legacyBytes);
-  await captureFirestore(
-    page,
-    'legacy-complete',
-    1440,
-    'light',
-    'legacy Complete without composite evidence; unknown index; record bytes unchanged',
-  );
-
-  const complete = structuredClone(legacyComplete);
-  complete.record.run.steps.splice(2, 0, {
-    id: `composite-index:log:${'b'.repeat(64)}`,
-    state: 'done',
-  });
-  const completeBytes = JSON.stringify(complete);
-  await writeFile(recordPath, completeBytes, { mode: 0o600 });
-  await gotoSettings(page, { tab: 'service' });
-  const sharing = page.locator('[data-layer="sharing"]');
-  await expect(sharing.locator('h3')).toContainText('Enabled');
-  await expect(sharing).toContainText(
-    "Each client stops itself before the free-plan limits. TMT does not check the project's remaining quota, so Firebase may still refuse requests.",
-  );
-  for (const item of ['plan-tier', 'quota'])
-    await expect(page.locator(`[data-item="${item}"]`)).toContainText('Enabled');
-  expect(await readFile(recordPath, 'utf8')).toBe(completeBytes);
-  expect(((await recorded()).firestoreLayers as { state: string }[])[0]!.state).toBe('enabled');
-  for (const width of [1440, 390]) {
-    for (const theme of ['light', 'dark'] as const)
-      await captureFirestore(
-        page,
-        'guarded-ready-record',
-        width,
-        theme,
-        'real binary + signed SDK; private Complete/index fixture; guarded requirement, no observed headroom',
-      );
-  }
-
-  for (const [state, mark, sentence, next] of [
-    ['done', 'Enabled', undefined, undefined],
-    [
-      'building',
-      'Building',
-      'Firestore indexes are still building.',
-      'Wait a few minutes, then run tmt remote deploy firestore.',
-    ],
-    [
-      'pending',
-      'Not checked',
-      'Firestore indexes have not been verified as ready.',
-      'Run tmt remote deploy firestore.',
-    ],
-    [
-      'unknown',
-      'Not checked',
-      'Firestore index readiness has not been checked.',
-      'Run tmt remote deploy firestore.',
-    ],
-  ] as const) {
-    const record = structuredClone(legacyComplete);
-    record.record.run.state = 'partial';
-    record.record.run.rulesAttempted = false;
-    record.record.run.steps.at(-1)!.state = 'pending';
-    record.record.run.steps.splice(2, 0, {
-      id: `composite-index:log:${'b'.repeat(64)}`,
-      state,
-    });
-    const bytes = JSON.stringify(record);
-    await writeFile(recordPath, bytes, { mode: 0o600 });
-    await gotoSettings(page, { tab: 'service' });
-    await expect(indexItem).toContainText('Firestore indexes:');
-    await expect(indexItem.locator('.tmt-ui-list-state')).toContainText(mark);
-    await expect(indexItem.locator('.tmt-ui-list-state [aria-hidden="true"]')).toHaveText(
-      state === 'done' ? '✓' : state === 'building' ? '◌' : '○',
-    );
-    await expect(indexItem.locator('.tmt-ui-list-state')).toHaveAttribute(
-      'data-tone',
-      state === 'done' ? 'working' : 'waiting',
-    );
-    if (sentence) {
-      await expect(indexItem).toContainText(sentence);
-      await expect(indexItem).toContainText(next!);
-    } else expect(await indexItem.locator('p').count()).toBe(0);
-    expect(await readFile(recordPath, 'utf8')).toBe(bytes);
-    await captureFirestore(
-      page,
-      `indexes-${state}`,
-      390,
-      'light',
-      'real binary and signed SDK; private recorded index fixture, not provider evidence',
-    );
-  }
-
-  await writeFile(recordPath, 'damaged fixture', { mode: 0o600 });
-  await gotoSettings(page, { tab: 'service' });
-  await expect(page.locator('[data-layer="sharing"]')).toContainText('Not checked');
-  expect((await recorded()).firestoreLayers).toEqual(
-    expect.arrayContaining([expect.objectContaining({ layer: 'sharing', state: 'unknown' })]),
-  );
-  expect(await page.locator('[data-layer="sharing"] li').count()).toBe(6);
-  for (const item of ['project', 'sign-in', 'rules', 'indexes'])
-    await expect(page.locator(`[data-item="${item}"]`)).toContainText('Not checked');
-  for (const item of ['plan-tier', 'quota'])
-    await expect(page.locator(`[data-item="${item}"]`)).toContainText('Enabled');
-  await captureFirestore(
-    page,
-    'unknown-record',
-    1440,
-    'light',
-    'damaged private record; all observable prerequisites not checked; support unchanged',
-  );
-  await captureFirestore(
-    page,
-    'unknown-record',
-    390,
-    'light',
-    'same damaged private record; no repair or provider call',
-  );
-  const details = page.locator('#firestore-budget');
-  await details.evaluate((element) => {
-    (element as HTMLDetailsElement).open = false;
-  });
-  const summary = details.locator('summary');
-  await summary.focus();
-  await expect(summary).toBeFocused();
-  await page.keyboard.press('Enter');
-  await expect(details).toHaveAttribute('open', '');
-  await captureFirestore(
-    page,
-    'keyboard-focus',
-    390,
-    'light',
-    'native Details summary focused and expanded by keyboard',
-  );
-  await expect(page.locator('#firestore-budget')).toContainText(
-    "Remote can't see your actual usage",
-  );
-  await expect(page.locator('#firestore-budget')).toContainText('70%');
-  await expect(page.locator('#firestore-budget')).toContainText('90%');
-  expect(observed).toEqual(expect.arrayContaining(['remote.settings.show', 'remote.devices.list']));
-  expect(
-    // A lost read reply invokes the SDK's scope-free sequence recovery read.
-    observed.every((op) =>
-      [
-        'session.open',
-        'capabilities',
-        'remote.settings.show',
-        'remote.devices.list',
-        'remote.members.summary',
-      ].includes(op),
-    ),
-    `Observed signed operations: ${JSON.stringify(observed)}`,
-  ).toBe(true);
-  // The damaged fixture is never repaired by inspection.
-  expect(await readFile(recordPath, 'utf8')).toBe('damaged fixture');
-  await context.close();
-});
-
 /** Three populated devices over the existing private native door; no page-state mock. */
 async function feedbackFixture(width: number, theme: 'light' | 'dark') {
   pair = spawn(BINARY, ['pair', '--json'], { env });
@@ -4503,8 +3962,7 @@ for (const [width, theme] of [
 ] as const) {
   test(`settings accessibility preserves refresh focus and quiet projections (${width}/${theme})`, async () => {
     const { context, page, clientId } = await feedbackFixture(width, theme);
-    await managementTab(page, 'service');
-    await expect(page.locator('#firestore-budget')).toBeVisible();
+    await managementTab(page, 'my-devices');
     await page.evaluate(() => {
       const state = window as typeof window & { a11yTrace?: string[] };
       state.a11yTrace = [];
@@ -4519,8 +3977,7 @@ for (const [width, theme] of [
       const joined = routeBarrier();
       const hold = async (route: import('@playwright/test').Route) => {
         const wire = route.request().postDataJSON();
-        const input = JSON.parse(Buffer.from(wire.payload, 'base64url').toString('utf8'));
-        if (wire.operation !== 'remote.settings.show' || input.firestore === true) {
+        if (wire.operation !== 'remote.settings.show') {
           await route.continue();
           return;
         }
@@ -4556,7 +4013,6 @@ for (const [width, theme] of [
       await expect(page.locator('#refresh')).toBeEnabled();
       await expect(page.locator(move ? '#focus-probe' : '#refresh')).toBeFocused();
       if (move) await page.locator('#focus-probe').evaluate((probe) => probe.remove());
-      await expect(page.locator('#firestore-budget')).toBeVisible();
     }
     await gatedRefresh(false);
     await gatedRefresh(true);
@@ -4573,22 +4029,13 @@ for (const [width, theme] of [
       page.getByRole('button', { name: 'Enable sending for Device 1', exact: true }),
     ).toBeEnabled();
     await expect(page.getByRole('button', { name: 'Remove Device 1', exact: true })).toBeEnabled();
-    await managementTab(page, 'service');
-    await page.locator('#firestore-budget summary').click();
     await managementTab(page, 'settings');
     await page.evaluate(() => {
-      const state = window as typeof window & { quiet?: { count: number; budget: Element } };
-      state.quiet = { count: 0, budget: document.querySelector('#firestore-budget')! };
+      const state = window as typeof window & { quiet?: { count: number } };
+      state.quiet = { count: 0 };
       new MutationObserver((records) => {
         state.quiet!.count += records.length;
       }).observe(document.querySelector('#access-announcement')!, {
-        childList: true,
-        characterData: true,
-        subtree: true,
-      });
-      new MutationObserver((records) => {
-        state.quiet!.count += records.length;
-      }).observe(document.querySelector('#firestore-content')!, {
         childList: true,
         characterData: true,
         subtree: true,
@@ -4599,21 +4046,16 @@ for (const [width, theme] of [
     await page.locator('#limit-custom').pressSequentially('123');
     await page.locator('#limit-custom').press('Tab');
     expect(
-      await page.evaluate(() => {
-        const state = window as typeof window & { quiet?: { count: number; budget: Element } };
-        return {
-          count: state.quiet!.count,
-          same: state.quiet!.budget === document.querySelector('#firestore-budget'),
-          open: document.querySelector<HTMLDetailsElement>('#firestore-budget')!.open,
-        };
-      }),
-    ).toEqual({ count: 0, same: true, open: true });
-    await managementTab(page, 'service');
+      await page.evaluate(
+        () => (window as typeof window & { quiet?: { count: number } }).quiet!.count,
+      ),
+    ).toBe(0);
+    await managementTab(page, 'my-devices');
     await page.locator('#refresh').focus();
     await captureState(
       page,
       'a11y-settings-refreshed',
-      'Refresh focus and admitted device action names; budget outside live region',
+      'Refresh focus, admitted device action names and quiet live regions',
       [width],
       [theme],
     );
@@ -4843,559 +4285,13 @@ async function withRegistryWorld(run: (world: RegistryWorld) => Promise<void>): 
 }
 
 async function rememberRemote(page: Page): Promise<void> {
-  await page.getByRole('button', { name: 'Join a Remote', exact: true }).click();
-  await page.getByRole('menuitem', { name: 'Remember a Remote', exact: true }).click();
+  await page.getByRole('button', { name: 'Remember a Remote', exact: true }).click();
 }
 async function remoteAction(page: Page, name: string, action: 'Rename' | 'Forget'): Promise<void> {
   await page.getByRole('button', { name: `Actions for ${name}`, exact: true }).click();
   await page.getByRole('menuitem', { name: action, exact: true }).click();
 }
 
-test('Join guide keeps the invitation in one disposable interaction and copies only native guidance', async () => {
-  await withRegistryWorld(async ({ page, network }) => {
-    const vector = JSON.parse(
-      await readFile(
-        fileURLToPath(
-          new URL(
-            '../../../rust/tmt-remote/tests/fixtures/invitations/invite-v2.json',
-            import.meta.url,
-          ),
-        ),
-        'utf8',
-      ),
-    );
-    const issued = Date.now();
-    vector.invite.context.issued_at_ms = issued;
-    vector.invite.context.expires_at_ms = issued + 600_000;
-    const token = Buffer.from(JSON.stringify(vector.invite)).toString('base64url');
-    await page.goto(`${origin}/remote/join#${token}`);
-    const guide = page.locator('#remote-join-guide');
-    await expect(guide).toBeVisible();
-    await expect(page).toHaveURL(`${origin}/remote/join`);
-    expect(JSON.stringify(network)).not.toContain(token);
-    expect(await page.content()).not.toContain(token);
-    const persisted = await page.evaluate(async () => {
-      const records: unknown[] = [
-        Object.entries(localStorage),
-        Object.entries(sessionStorage),
-        history.state,
-      ];
-      for (const { name } of await indexedDB.databases()) {
-        if (!name) continue;
-        const database = await new Promise<IDBDatabase>((resolve, reject) => {
-          const open = indexedDB.open(name);
-          open.onsuccess = () => resolve(open.result);
-          open.onerror = () => reject(open.error);
-        });
-        for (const store of database.objectStoreNames) {
-          const values = await new Promise<unknown[]>((resolve, reject) => {
-            const read = database.transaction(store).objectStore(store).getAll();
-            read.onsuccess = () => resolve(read.result);
-            read.onerror = () => reject(read.error);
-          });
-          records.push(values);
-        }
-        database.close();
-      }
-      return JSON.stringify(records);
-    });
-    expect(persisted).not.toContain(token);
-    await expect(page.locator('#remote-context')).toBeHidden();
-    const input = guide.getByLabel('Invitation link or code');
-    await expect(input).toHaveValue(token);
-    const captureDir = process.env.CI ? test.info().outputPath('join-guide-captures') : undefined;
-    if (captureDir) await mkdir(captureDir, { recursive: true });
-    const capture = async (name: string) => {
-      if (!captureDir) return;
-      for (const width of [390, 1440]) {
-        for (const colorScheme of ['light', 'dark'] as const) {
-          await page.setViewportSize({ width, height: 900 });
-          await page.emulateMedia({ colorScheme });
-          await settled(page);
-          await page.screenshot({ path: join(captureDir, `${name}-${width}-${colorScheme}.png`) });
-        }
-      }
-    };
-    await capture('invitation');
-    const writes: string[] = [];
-    page.on('request', (request) => {
-      if (request.method() === 'POST') writes.push(request.url());
-    });
-    await page.evaluate(() => {
-      let fail = true;
-      Object.defineProperty(navigator, 'clipboard', {
-        configurable: true,
-        value: {
-          writeText: async (value: string) => {
-            if (fail) {
-              fail = false;
-              throw new Error('denied');
-            }
-            (window as unknown as { copied: string }).copied = value;
-          },
-        },
-      });
-    });
-    await guide.getByRole('button', { name: 'Continue', exact: true }).click();
-    await expect(guide.getByText(/based on the link; not checked with the Remote/)).toBeVisible();
-    await expect(guide.locator('code').first()).not.toContainText(token);
-    await capture('terminal');
-    await guide.getByRole('button', { name: 'Copy join command' }).click();
-    await expect(guide.getByText(/Copy failed/)).toBeVisible();
-    await guide.getByRole('button', { name: 'Copy join command' }).click();
-    await expect(guide.getByText(/Command copied/)).toBeVisible();
-    expect(await page.evaluate(() => (window as unknown as { copied: string }).copied)).toBe(
-      `tmt remote join ${token}`,
-    );
-    await guide.getByRole('button', { name: 'Continue', exact: true }).click();
-    await expect(guide.getByText(/Sending starts off/)).toBeVisible();
-    await capture('sending');
-    expect(writes).toEqual([]);
-    await guide.getByRole('button', { name: 'Done', exact: true }).click();
-    await expect(page).toHaveURL(`${origin}/remote/`);
-    await page.goto(`${origin}/remote/join`);
-    await expect(
-      page.locator('#remote-join-guide').getByLabel('Invitation link or code'),
-    ).toHaveValue('');
-    await expect(page.locator('#remote-join-guide')).not.toContainText(token);
-    const again = page.locator('#remote-join-guide').getByLabel('Invitation link or code');
-    await again.fill('abcde');
-    await again.evaluate((field: HTMLInputElement) => field.setSelectionRange(2, 2));
-    await again.press('x');
-    await expect(again).toHaveValue('abxcde');
-    expect(await again.evaluate((field: HTMLInputElement) => field.selectionStart)).toBe(3);
-    await page.goto(`${origin}/remote/`);
-    await page.getByRole('button', { name: 'Join a Remote', exact: true }).click();
-    await page.getByRole('menuitem', { name: 'Join with an invitation', exact: true }).click();
-    await expect(page).toHaveURL(`${origin}/remote/join`);
-    await expect(
-      page.locator('#remote-join-guide').getByLabel('Invitation link or code'),
-    ).toHaveValue('');
-  });
-});
-
-test('Join guide clears a locally expired code and ignores a late clipboard result', async () => {
-  await withRegistryWorld(async ({ page }) => {
-    await page.clock.install();
-    const vector = JSON.parse(
-      await readFile(
-        fileURLToPath(
-          new URL(
-            '../../../rust/tmt-remote/tests/fixtures/invitations/invite-v2.json',
-            import.meta.url,
-          ),
-        ),
-        'utf8',
-      ),
-    );
-    const issued = await page.evaluate(() => Date.now());
-    vector.invite.context.issued_at_ms = issued;
-    vector.invite.context.expires_at_ms = issued + 3000;
-    const token = Buffer.from(JSON.stringify(vector.invite)).toString('base64url');
-    await page.goto(`${origin}/remote/join#${token}`);
-    const guide = page.locator('#remote-join-guide');
-    const input = guide.getByLabel('Invitation link or code');
-    await expect(input).toHaveValue(token);
-    await page.evaluate(() => {
-      Object.defineProperty(navigator, 'clipboard', {
-        configurable: true,
-        value: {
-          writeText: () =>
-            new Promise<void>((resolve) => {
-              (window as unknown as { finishCopy: () => void }).finishCopy = resolve;
-            }),
-        },
-      });
-    });
-    await guide.getByRole('button', { name: 'Continue', exact: true }).click();
-    const copy = guide.getByRole('button', { name: 'Copy join command' });
-    await copy.click();
-    await page.clock.fastForward(3001);
-    await expect(copy).toBeDisabled();
-    await expect(input).toHaveValue('');
-    await expect(guide.getByText(/reached its expiry/)).toBeVisible();
-    await page.evaluate(() => (window as unknown as { finishCopy: () => void }).finishCopy());
-    await expect(guide.getByText(/Command copied/)).toHaveCount(0);
-  });
-});
-
-test('Join guide clears an initial fragment that expires while its stylesheet is loading', async () => {
-  await withRegistryWorld(async ({ page }) => {
-    await page.clock.install();
-    const vector = JSON.parse(
-      await readFile(
-        fileURLToPath(
-          new URL(
-            '../../../rust/tmt-remote/tests/fixtures/invitations/invite-v2.json',
-            import.meta.url,
-          ),
-        ),
-        'utf8',
-      ),
-    );
-    const issued = await page.evaluate(() => Date.now());
-    vector.invite.context.issued_at_ms = issued;
-    vector.invite.context.expires_at_ms = issued + 3000;
-    const token = Buffer.from(JSON.stringify(vector.invite)).toString('base64url');
-    let release!: () => void;
-    let entered!: () => void;
-    const held = new Promise<void>((resolve) => {
-      release = resolve;
-    });
-    const requested = new Promise<void>((resolve) => {
-      entered = resolve;
-    });
-    await page.route('**/sdk/settings.css', async (route) => {
-      entered();
-      await held;
-      await route.continue();
-    });
-    const navigation = page.goto(`${origin}/remote/join#${token}`);
-    try {
-      await requested;
-      await expect.poll(() => page.evaluate(() => location.hash)).toBe('');
-      await page.clock.fastForward(3001);
-    } finally {
-      release();
-    }
-    await navigation;
-    const input = page.locator('#remote-join-guide').getByLabel('Invitation link or code');
-    await expect(input).toBeVisible();
-    await expect(input).toHaveValue('');
-    await expect(
-      page.locator('#remote-join-guide').getByText(/missing, invalid or expired/),
-    ).toBeVisible();
-    await expect(page.locator('#remote-join-guide')).not.toContainText(token);
-  });
-});
-
-test('Join guide explains an invalid direct link without retaining its code', async () => {
-  await withRegistryWorld(async ({ page, network }) => {
-    const token = 'SECRET_CANARY';
-    await page.goto(`${origin}/remote/join#${token}`);
-    const guide = page.locator('#remote-join-guide');
-    await expect(page).toHaveURL(`${origin}/remote/join`);
-    await expect(guide.getByLabel('Invitation link or code')).toHaveValue('');
-    await expect(guide.getByText(/missing, invalid or expired/)).toBeVisible();
-    await expect(guide).not.toContainText(token);
-    expect(JSON.stringify(network)).not.toContain(token);
-  });
-});
-
-test('Join guide replaces a private fragment while its stylesheet is loading', async () => {
-  await withRegistryWorld(async ({ page, network }) => {
-    const vector = JSON.parse(
-      await readFile(
-        fileURLToPath(
-          new URL(
-            '../../../rust/tmt-remote/tests/fixtures/invitations/invite-v2.json',
-            import.meta.url,
-          ),
-        ),
-        'utf8',
-      ),
-    );
-    const issued = Date.now();
-    vector.invite.context.issued_at_ms = issued;
-    vector.invite.context.expires_at_ms = issued + 600_000;
-    const first = Buffer.from(JSON.stringify(vector.invite)).toString('base64url');
-    vector.invite.code[0] ^= 1;
-    const second = Buffer.from(JSON.stringify(vector.invite)).toString('base64url');
-    let release!: () => void;
-    let entered!: () => void;
-    const held = new Promise<void>((resolve) => {
-      release = resolve;
-    });
-    const requested = new Promise<void>((resolve) => {
-      entered = resolve;
-    });
-    await page.route('**/sdk/settings.css', async (route) => {
-      entered();
-      await held;
-      await route.continue();
-    });
-    const navigation = page.goto(`${origin}/remote/join#${first}`);
-    try {
-      await requested;
-      await expect.poll(() => page.evaluate(() => location.hash)).toBe('');
-      await page.evaluate((value) => {
-        location.hash = value;
-      }, second);
-      await expect.poll(() => page.evaluate(() => location.hash)).toBe('');
-    } finally {
-      release();
-    }
-    await navigation;
-    const guide = page.locator('#remote-join-guide');
-    await expect(guide.getByLabel('Invitation link or code')).toHaveValue(second);
-    expect(JSON.stringify(network)).not.toContain(first);
-    expect(JSON.stringify(network)).not.toContain(second);
-    await expect(guide).not.toContainText(first);
-    await expect(guide).not.toContainText(second);
-  });
-});
-
-test('Create guide keeps prerequisites and completion unchecked and copies only catalog commands', async () => {
-  await withRegistryWorld(async ({ page, pairAt, identity, sdk }) => {
-    const posts: string[] = [];
-    page.on('request', (request) => {
-      if (request.method() === 'POST') posts.push(request.url());
-    });
-    await page.goto(`${origin}/remote/create`);
-    const guide = page.locator('#remote-create');
-    await expect(guide).toBeVisible();
-    await expect(page.getByRole('heading', { level: 1 })).toHaveText('Create a Remote');
-    await expect(page.locator('#remote-context')).toBeHidden();
-    await expect(guide.getByRole('radio', { name: /Cloudflare/ })).toBeDisabled();
-    await guide.getByRole('button', { name: 'Continue', exact: true }).click();
-    await expect(guide.locator('[data-create-step="3"]')).toBeVisible();
-    await expect(
-      guide.getByRole('button', { name: '2 Prepare · upcoming', exact: true }),
-    ).toBeDisabled();
-    await guide.getByRole('button', { name: 'Continue', exact: true }).click();
-    await expect(guide.locator('[data-create-step="4"]')).toContainText('No cloud account');
-    await guide.getByRole('button', { name: 'Continue', exact: true }).click();
-    await expect(guide.locator('[data-create-step="5"]')).toContainText('No cloud deployment');
-    expect(posts).toEqual([]);
-
-    await page.reload();
-    await guide.getByRole('radio', { name: /Firebase · Free Spark plan/ }).check();
-    await guide.getByRole('button', { name: 'Continue', exact: true }).click();
-    const prepare = guide.locator('[data-create-step="2"]');
-    await expect(prepare).toBeVisible();
-    await expect(guide.getByRole('button', { name: '1 Type · done', exact: true })).toHaveText(
-      '✓ 1 Type',
-    );
-    await expect(
-      guide.getByRole('button', { name: '2 Prepare · current', exact: true }),
-    ).toHaveAttribute('aria-current', 'step');
-    await expect(prepare.locator('.tmt-ui-command-feedback').first()).toBeEmpty();
-
-    await guide.getByRole('button', { name: /^2 Prepare/ }).focus();
-    await page.keyboard.press('Enter');
-    await expect(prepare.getByRole('heading')).toBeFocused();
-    await expect(prepare.getByRole('img', { name: 'Not checked', exact: true })).toHaveCount(4);
-    await expect(prepare.locator('code').first()).toHaveText('node --version');
-    await page.evaluate(() =>
-      Object.defineProperty(navigator, 'clipboard', {
-        configurable: true,
-        value: {
-          writeText: async (text: string) => {
-            (window as unknown as { guideCopied: string }).guideCopied = text;
-          },
-        },
-      }),
-    );
-    await prepare.getByRole('button', { name: 'Copy node --version', exact: true }).click();
-    expect(
-      await page.evaluate(() => (window as unknown as { guideCopied: string }).guideCopied),
-    ).toBe('node --version');
-    await expect(prepare.getByRole('status').first()).toHaveText('Copied.');
-    await page.evaluate(() =>
-      Object.defineProperty(navigator, 'clipboard', {
-        configurable: true,
-        value: {
-          writeText: async () => {
-            throw new Error('fixture clipboard refusal');
-          },
-        },
-      }),
-    );
-    await prepare.getByRole('button', { name: 'Copy node --version', exact: true }).click();
-    await expect(prepare.getByRole('status').first()).toContainText(
-      'Copy failed. Select the command',
-    );
-    await page.evaluate(() =>
-      Object.defineProperty(navigator, 'clipboard', {
-        configurable: true,
-        value: {
-          writeText: async (text: string) => {
-            (window as unknown as { guideCopied: string }).guideCopied = text;
-          },
-        },
-      }),
-    );
-    await prepare.getByRole('button', { name: 'Copy node --version', exact: true }).click();
-    await expect(prepare.getByRole('status').first()).toHaveText('Copied.');
-    await expect(prepare).not.toContainText('Copy failed.');
-    await expect(prepare.getByRole('img', { name: 'Not checked', exact: true })).toHaveCount(4);
-    const directory =
-      process.env.TMT_REMOTE_CREATE_CAPTURE_DIR ??
-      (process.env.CI ? test.info().outputPath('create-guide-captures') : undefined);
-    async function capture(state: string) {
-      for (const width of [390, 1440])
-        for (const theme of ['light', 'dark'] as const) {
-          await page.setViewportSize({ width, height: 900 });
-          await page.emulateMedia({ colorScheme: theme });
-          await settled(page);
-          expect(
-            await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth),
-          ).toBe(true);
-          const sizes = await page.evaluate(() => ({
-            title: parseFloat(getComputedStyle(document.querySelector('h1')!).fontSize),
-            step: parseFloat(
-              getComputedStyle(
-                document.querySelector('#remote-create .create-step-panel:not([hidden]) h2')!,
-              ).fontSize,
-            ),
-          }));
-          expect(sizes.title).toBeGreaterThan(sizes.step);
-          if (state === 'result') {
-            const row = await guide
-              .locator('.create-actions[data-step="5"] > button:visible')
-              .evaluateAll((buttons) =>
-                buttons.map((button) => {
-                  const box = button.getBoundingClientRect();
-                  return { top: box.top, height: box.height };
-                }),
-              );
-            expect(new Set(row.map((box) => box.top)).size).toBe(1);
-            expect(new Set(row.map((box) => box.height)).size).toBe(1);
-          }
-
-          const wrapping = await guide
-            .locator('.create-step-panel:not([hidden]) .tmt-ui-command-text')
-            .evaluateAll((codes) =>
-              codes.map((code) => ({
-                overflow: getComputedStyle(code).overflowX,
-                wrap: getComputedStyle(code).overflowWrap,
-                tokensStayWhole: Array.from(code.querySelectorAll('.create-command-token')).every(
-                  (token) => {
-                    const range = document.createRange();
-                    range.selectNodeContents(token);
-                    return range.getClientRects().length === 1;
-                  },
-                ),
-              })),
-            );
-          for (const command of wrapping) {
-            expect(command).toEqual({ overflow: 'auto', wrap: 'normal', tokensStayWhole: true });
-          }
-          if (width === 390 && state === 'prepare') {
-            const longToken = prepare.locator('code').filter({ hasText: 'npm install' });
-            expect(await longToken.evaluate((code) => code.scrollWidth > code.clientWidth)).toBe(
-              true,
-            );
-          }
-
-          if (directory) {
-            await mkdir(directory, { recursive: true });
-            await page.screenshot({
-              path: join(directory, `create-${state}-${width}-${theme}.png`),
-              fullPage: true,
-            });
-          }
-        }
-    }
-    await capture('prepare');
-    await guide.getByRole('button', { name: 'Continue', exact: true }).click();
-    const project = guide.getByRole('textbox', { name: /Firebase project ID/ });
-    const region = guide.getByRole('textbox', { name: /Database region/ });
-    await project.fill('demo;false');
-    await region.fill('asia-east1');
-    await guide.getByRole('button', { name: 'Continue', exact: true }).click();
-    await expect(guide.getByRole('alert')).toContainText('Enter a Firebase project ID');
-    await project.fill('demo-guide');
-    await project.evaluate((input) => {
-      (window as unknown as { guideProject: Element }).guideProject = input;
-    });
-    await guide.getByRole('button', { name: 'Continue', exact: true }).click();
-    const review = guide.locator('[data-create-step="4"]');
-    await expect(review.locator('code')).toHaveText([
-      "tmt remote deploy firestore --project='demo-guide' --region='asia-east1' --defaults --json",
-      "tmt remote deploy firestore --project='demo-guide' --region='asia-east1' --defaults",
-    ]);
-    await expect(review.getByRole('button', { name: 'Deploy', exact: true })).toHaveCount(0);
-    await review.getByRole('button', { name: /^Copy .*--json$/ }).click();
-    expect(
-      await page.evaluate(() => (window as unknown as { guideCopied: string }).guideCopied),
-    ).toBe(
-      "tmt remote deploy firestore --project='demo-guide' --region='asia-east1' --defaults --json",
-    );
-
-    await expect(review).toContainText('answer y/N there');
-    await guide.getByRole('button', { name: 'Back', exact: true }).click();
-    await expect(project).toHaveValue('demo-guide');
-    expect(
-      await project.evaluate(
-        (input) => (window as unknown as { guideProject: Element }).guideProject === input,
-      ),
-    ).toBe(true);
-    await expect(region).toHaveValue('asia-east1');
-    await guide.getByRole('button', { name: 'Continue', exact: true }).click();
-    await capture('review');
-    await guide.getByRole('button', { name: 'Continue', exact: true }).click();
-    await expect(guide.locator('[data-create-step="5"]')).toContainText(
-      'Deployment completion · Not checked',
-    );
-    await expect(guide.locator('[data-create-step="5"]')).toContainText(
-      'Service status could not be confirmed',
-    );
-    await expect(
-      guide.getByRole('button', { name: 'Recheck saved facts', exact: true }),
-    ).toBeDisabled();
-    await expect(guide.locator('.create-result-card')).toContainText(
-      'Pair this browser and confirm readable management access',
-    );
-    await expect(
-      guide.locator('.create-result-card').getByRole('button', { name: 'Recheck saved facts' }),
-    ).toBeDisabled();
-    await expect(guide.locator('.create-actions[data-step="5"] > button:visible')).toHaveText([
-      'Back',
-      'Open this Remote',
-      'Invite someone',
-    ]);
-    await expect(
-      guide.getByRole('button', { name: 'Invite someone', exact: true }),
-    ).toHaveAttribute('data-variant', 'primary');
-    await capture('result');
-    expect(posts).toEqual([]);
-
-    await pairAt(env, 'G4 guide browser');
-    const original = await identity();
-    await sdk('add', ['guide-name', `${origin}/`]);
-    await page.goto(`${origin}/remote/`);
-    await page.getByRole('link', { name: 'Create a Remote', exact: true }).click();
-    await expect(page).toHaveURL(`${origin}/remote/create`);
-    await guide.getByRole('button', { name: 'Continue', exact: true }).click();
-    await guide.getByRole('button', { name: 'Name in this browser', exact: true }).click();
-    const dialog = page.locator('dialog.tmt-ui-dialog');
-    await dialog.getByRole('textbox', { name: 'Remote name', exact: true }).fill('guide-renamed');
-    await dialog.getByRole('button', { name: 'Save', exact: true }).click();
-    await expect(dialog).toHaveCount(0);
-    await expect(guide).toContainText('Name in this browser: guide-renamed');
-    expect(await identity()).toEqual(original);
-    expect(
-      (await sdk<{ entries: { name: string }[] }>('list')).entries.map((entry) => entry.name),
-    ).toContain('guide-renamed');
-    await page.goto(`${origin}/remote/create`);
-    await expect(guide.getByRole('radio', { name: /This machine/ })).toBeChecked();
-    await expect(guide.locator('[data-create-step="1"]')).toBeVisible();
-    await guide.getByRole('radio', { name: /Firebase · Free Spark plan/ }).check();
-    await guide.getByRole('button', { name: 'Continue', exact: true }).click();
-    await guide.getByRole('button', { name: 'Continue', exact: true }).click();
-    await project.fill('demo-guide');
-    await region.fill('asia-east1');
-    await guide.getByRole('button', { name: 'Continue', exact: true }).click();
-    await guide.getByRole('button', { name: 'Continue', exact: true }).click();
-    const recheck = guide.getByRole('button', { name: 'Recheck saved facts', exact: true });
-    await expect(recheck).toBeEnabled();
-    await expect(guide.locator('#create-recheck-reason')).toBeHidden();
-    await expect(recheck).toHaveAttribute('data-variant', 'secondary');
-    for (const theme of ['light', 'dark'] as const) {
-      await page.emulateMedia({ colorScheme: theme });
-      await settled(page);
-      expect(await recheck.evaluate((button) => getComputedStyle(button).color)).toBe(
-        await guide
-          .getByRole('button', { name: 'Open this Remote', exact: true })
-          .evaluate((button) => getComputedStyle(button).color),
-      );
-    }
-    expect(await identity()).toEqual(original);
-  });
-});
-
-// B1 is Remote's registry consumer, not Colab routing or a foreign health probe.
 test('landing registry keeps two origins independent and confirms public-only handoffs', async () => {
   await withRegistryWorld(
     async ({ page, context, network, secondOrigin, secondEnv, pairAt, identity, sdk }) => {
@@ -5473,10 +4369,10 @@ test('landing registry keeps two origins independent and confirms public-only ha
       await page.keyboard.press('Escape');
       await expect(overflow).toBeFocused();
       await expect(
-        page.getByRole('link', { name: 'Create a Remote', exact: true }),
+        page.getByRole('button', { name: 'Remember a Remote', exact: true }),
       ).toHaveAttribute('data-variant', 'primary');
-      const create = page.getByRole('link', { name: 'Create a Remote', exact: true });
-      await expect(create.locator('svg[aria-hidden="true"] path')).toHaveAttribute(
+      const remember = page.getByRole('button', { name: 'Remember a Remote', exact: true });
+      await expect(remember.locator('svg[aria-hidden="true"] path')).toHaveAttribute(
         'd',
         'M12 5v14M5 12h14',
       );
@@ -5498,7 +4394,9 @@ test('landing registry keeps two origins independent and confirms public-only ha
       await expect(page.getByLabel('Remote name')).toBeFocused();
       await capture('add', 'Explicit public door address or remote link; no implicit sign-in.');
       await page.getByRole('button', { name: 'Cancel', exact: true }).click();
-      await expect(page.getByRole('button', { name: 'Join a Remote', exact: true })).toBeFocused();
+      await expect(
+        page.getByRole('button', { name: 'Remember a Remote', exact: true }),
+      ).toBeFocused();
       await rememberRemote(page);
       await page.getByLabel('Remote name').fill('spare');
       await page.getByLabel('Remote address or link').fill('http://127.0.0.1:9876/');
@@ -5506,7 +4404,9 @@ test('landing registry keeps two origins independent and confirms public-only ha
       await expect(page.getByRole('heading', { name: 'Add remote spare?' })).toBeVisible();
       await page.getByRole('button', { name: 'Add', exact: true }).click();
       await expect(page.locator('dialog.tmt-ui-dialog')).toHaveCount(0);
-      await expect(page.getByRole('button', { name: 'Join a Remote', exact: true })).toBeFocused();
+      await expect(
+        page.getByRole('button', { name: 'Remember a Remote', exact: true }),
+      ).toBeFocused();
       await expect(page.locator('[data-remote="spare"] .tmt-ui-list-state')).toHaveText(
         'Not checked',
       );
@@ -5592,7 +4492,9 @@ test('landing registry keeps two origins independent and confirms public-only ha
         .locator('dialog.tmt-ui-dialog')
         .getByRole('button', { name: 'Forget', exact: true })
         .click();
-      await expect(page.getByRole('button', { name: 'Join a Remote', exact: true })).toBeFocused();
+      await expect(
+        page.getByRole('button', { name: 'Remember a Remote', exact: true }),
+      ).toBeFocused();
       expect(await identity()).toEqual(second);
       // A's old fixed-key device record remains readable and unchanged after a B round trip.
       await page.goto(`${origin}/remote/`);
@@ -6433,8 +5335,8 @@ test('permanent pairing short-circuits manual offers and atomically removes the 
   await context.close();
 });
 
-test('Remote tab frame keeps unknown, Member locks and designated Admin separate', async () => {
-  await withRegistryWorld(async ({ page, context, pairAt, identity }) => {
+test('Remote tab frame keeps unknown, Member and designated Admin separate', async () => {
+  await withRegistryWorld(async ({ page, pairAt, identity }) => {
     await pairAt(env, 'G2 browser');
     const operations: string[] = [];
     page.on('request', (request) => {
@@ -6448,67 +5350,14 @@ test('Remote tab frame keeps unknown, Member locks and designated Admin separate
     const current = await identity();
     const tabs = remoteSections(page);
     await openRemoteSections(page);
-    await expect(tabs.getByRole('link')).toHaveCount(9);
-    for (const [label, reason] of [
-      [
-        'Invites',
-        'Only an admin can invite people to this Remote. Ask the person who manages this Remote.',
-      ],
-      [
-        'Service & upgrade',
-        "Only an admin can manage this Remote's service and upgrade steps. Ask the person who manages this Remote.",
-      ],
-    ] as const) {
-      const row = tabs.getByRole('link', { name: label, exact: true });
-      await expect(row).toHaveAccessibleDescription(reason);
-      await expect(
-        row.locator('.tmt-ui-module-menu-label + [data-menu-lock] > svg[aria-hidden="true"]'),
-      ).toBeVisible();
-      await expect(row).not.toHaveAttribute('aria-disabled');
-    }
-    await pickRemoteSection(page, 'Invites');
-    await expect(page).toHaveURL(`${origin}/remote/invites`);
-    await expect(page.locator('#remote-locked')).toContainText(
-      'Only an admin can invite people to this Remote.',
-    );
-    await expect(page.locator('#remote-invite')).toBeHidden();
+    await expect(tabs.getByRole('link')).toHaveCount(5);
     await pickRemoteSection(page, /^People(?: · \d+ (?:person|people))?$/);
     await expect(page).toHaveURL(`${origin}/remote/members`);
-    await expect(page.locator('#invitation-status')).toContainText(
-      'To confirm an invitation in a browser, use the owner browser',
-    );
-    // Only the connected owner browser reads or changes issued invitations.
-    expect(operations.filter((op) => op.startsWith('remote.invites.'))).toEqual([]);
-    await expect(page.locator('#invitation-confirm')).toBeDisabled();
-    await context.grantPermissions(['clipboard-read', 'clipboard-write']);
-    await pickRemoteSection(page, 'Service & upgrade');
-    await expect(page.locator('#remote-locked')).toContainText(
-      "Only an admin can manage this Remote's service and upgrade steps.",
-    );
-    await page
-      .getByRole('button', {
-        name: "Copy Please review this Remote's service and upgrade options with me.",
-        exact: true,
-      })
-      .click();
-    await expect
-      .poll(() => page.evaluate(() => navigator.clipboard.readText()))
-      .toBe("Please review this Remote's service and upgrade options with me.");
+    await expect(page.locator('#people-content')).toBeVisible();
+    await expect(tabs.locator('a[data-id="members"]')).toHaveAttribute('aria-current', 'page');
     const capture =
       process.env.TMT_REMOTE_TABS_CAPTURE_DIR ??
       (process.env.CI ? test.info().outputPath('remote-tabs-captures') : undefined);
-    await captureState(
-      page,
-      'remote-service-locked',
-      'Member sees the locked service tab and can copy a request without executing it.',
-      [1440, 390],
-      ['light', 'dark'],
-      undefined,
-      capture,
-    );
-    await page.goBack();
-    await expect(page).toHaveURL(`${origin}/remote/members`);
-    await expect(tabs.locator('a[data-id="members"]')).toHaveAttribute('aria-current', 'page');
     // The Member browser must never send the owner-only summary read.
     expect(operations).not.toContain('remote.members.summary');
     const clientId = (current.paired as { clientId: string }).clientId;
@@ -6517,10 +5366,7 @@ test('Remote tab frame keeps unknown, Member locks and designated Admin separate
     await expect(page.locator('#remote-designation')).toHaveText(
       'This browser manages this Remote.',
     );
-    await expect(page.locator('#remote-locked')).toBeHidden();
     await expect(tabs.locator('a[data-id="members"]')).toHaveAttribute('aria-current', 'page');
-    await expect(page.locator('#owner-invitation')).toBeVisible();
-    await expect(page.locator('#invitation-status')).toContainText('No current invitation');
     await expect(page.locator('#people-content')).toBeVisible();
     await expect(page.locator('#remote-section-identity')).toHaveText('This machine · Admin');
     await expect(tabs.locator('a[data-id="members"]')).toHaveAttribute(
@@ -6556,39 +5402,7 @@ test('Remote tab frame keeps unknown, Member locks and designated Admin separate
     await captureState(
       page,
       'remote-people-admin',
-      'People and the existing invitation presenter in the designated browser.',
-      [1440, 390],
-      ['light', 'dark'],
-      undefined,
-      capture,
-    );
-    await expect(page.locator('#remote-invite')).toBeVisible();
-    await pickRemoteSection(page, 'Invites');
-    await expect(page).toHaveURL(`${origin}/remote/invites`);
-    await expect(page.locator('#remote-locked')).toBeHidden();
-    await expect(page.getByText('No invitations in the last 7 days.')).toBeVisible();
-    await expect(page.locator('.remote-tab-content .tmt-ui-subheader p:visible')).toContainText(
-      'Invitations from the last 7 days',
-    );
-    await expect(page.locator('#remote-invite')).toBeVisible();
-    await expect(page.locator('#remote-invite > svg')).toHaveCount(1);
-    // Mock D: the tab is only the list; confirming stays on People, and so does the access block.
-    await expect(page.locator('#owner-invitation')).toBeHidden();
-    await expect(page.locator('#access-notice')).toBeHidden();
-    await expect(page.locator('.invites-list-footer')).toBeHidden();
-    await expect(page.getByRole('table', { name: 'Invitations' })).toBeHidden();
-    const lists = () => operations.filter((op) => op === 'remote.invites.list').length;
-    await expect.poll(lists).toBe(1);
-    // Each entry reads again; leaving and returning keeps the same Session.
-    await pickRemoteSection(page, 'Overview');
-    await pickRemoteSection(page, 'Invites');
-    await expect(page.getByText('No invitations in the last 7 days.')).toBeVisible();
-    await expect.poll(lists).toBe(2);
-    expect(operations).not.toContain('remote.invites.create');
-    await captureState(
-      page,
-      'remote-invites-admin',
-      'Invites in the designated browser with no invitations yet.',
+      'People in the designated browser.',
       [1440, 390],
       ['light', 'dark'],
       undefined,
@@ -6674,13 +5488,14 @@ test('Remote tab frame keeps unknown, Member locks and designated Admin separate
     await page.keyboard.press('End');
     await expect(settings).toBeFocused();
     await page.keyboard.press('ArrowUp');
-    await expect(tabs.getByRole('link', { name: 'Service & upgrade', exact: true })).toBeFocused();
+    await expect(tabs.getByRole('link', { name: 'My devices', exact: true })).toBeFocused();
     await page.keyboard.press('Enter');
-    await expect(page).toHaveURL(`${origin}/remote/service`);
+    await expect(page).toHaveURL(`${origin}/remote/my-devices`);
     await openRemoteSections(page);
-    await expect(
-      tabs.getByRole('link', { name: 'Service & upgrade', exact: true }),
-    ).toHaveAttribute('aria-current', 'page');
+    await expect(tabs.getByRole('link', { name: 'My devices', exact: true })).toHaveAttribute(
+      'aria-current',
+      'page',
+    );
   });
 });
 

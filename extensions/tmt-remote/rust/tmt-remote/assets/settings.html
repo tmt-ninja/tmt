@@ -29,50 +29,16 @@
           <p class="settings-intro">Names and addresses stay in this browser. Forgetting a row leaves access unchanged.</p>
         </div>
         <div class="remote-head-actions">
-          <span id="remote-join"></span>
-          <a class="tmt-ui-action" data-variant="primary" href="/remote/create" aria-label="Create a Remote"><span class="tmt-ui-action-label">Create</span></a>
         </div>
       </div>
-      <section id="remote-create" class="create-guide" data-view="create" hidden>
-        <p class="settings-intro">Choose a connection type, then follow the steps on this machine. Work stays in your terminal or provider console.</p>
-      </section>
-      <section id="remote-join-guide" class="create-guide join-guide" data-view="join" hidden></section>
       <section id="people" class="tmt-ui-section" data-view="members" aria-label="People">
         <div id="people-content">Checking people…</div>
-      </section>
-      <section id="invites" class="tmt-ui-section" data-view="invites" aria-label="Invites">
-        <div id="invites-content">Checking invitations…</div>
-      </section>
-      <button id="remote-invite" class="tmt-ui-action" data-variant="primary" type="button" hidden><span class="tmt-ui-action-label">Invite</span></button>
-      <section id="owner-invitation" class="sheet tmt-ui-notice" data-tone="neutral" data-view="members" aria-labelledby="invitation-heading">
-        <div class="sheet-body tmt-ui-notice-body">
-          <h2 id="invitation-heading" class="tmt-ui-section-heading">Confirm an invitation</h2>
-          <p>Start <code>tmt remote invite</code> on this machine, then share its private link or code. To confirm in a browser, use the owner browser set up on this machine.</p>
-          <p id="invitation-status" role="status">Check access to read the current invitation.</p>
-          <p id="people-observation" role="status" hidden></p>
-          <div id="invitation-candidate" hidden>
-            <h3 id="invitation-name"></h3>
-            <p id="invitation-words" class="entry-command"></p>
-            <p id="invitation-expires" class="entry-note"></p>
-            <fieldset class="tmt-ui-choices invitation-choices">
-              <legend class="tmt-ui-choices-legend">Your decision</legend>
-              <label class="tmt-ui-choice" for="invitation-compared"><input id="invitation-compared" class="tmt-ui-checkbox" type="checkbox"><span class="tmt-ui-choice-text">I compared these four words with the person joining; they match.</span></label>
-              <label class="tmt-ui-choice" for="invitation-sending"><input id="invitation-sending" class="tmt-ui-checkbox" type="checkbox"><span class="tmt-ui-choice-text"><span>Allow this member to send messages to your agents.</span><span class="tmt-ui-choice-description">Sending stays off unless you choose to allow it.</span></span></label>
-            </fieldset>
-            <div class="invitation-actions"><button id="invitation-confirm" class="tmt-ui-action" data-variant="primary" type="button" disabled>Confirm invitation</button><button id="invitation-decline" class="tmt-ui-action" type="button">Decline invitation</button></div>
-          </div>
-          <button id="invitation-refresh" class="tmt-ui-action" type="button" disabled>Check invitation</button>
-          <div id="invitation-original" hidden>
-            <p>Original decision: <code id="invitation-original-id"></code></p>
-            <button id="invitation-recover" class="tmt-ui-action" type="button">Check original outcome</button>
-          </div>
-        </div>
       </section>
       <section
         id="access-notice"
         class="tmt-ui-notice"
         data-tone="waiting"
-        data-view="members my-devices settings service"
+        data-view="members my-devices settings"
         aria-labelledby="access"
       >
         <p class="eyebrow tmt-ui-notice-eyebrow">Settings access</p>
@@ -118,7 +84,7 @@
           <span class="tmt-ui-action-label">Refresh values</span>
         </button>
       </section>
-      <div class="change-feedback" data-feedback="shared" data-view="members my-devices settings service remotes">
+      <div class="change-feedback" data-feedback="shared" data-view="members my-devices settings remotes">
         <p id="outcome" data-outcome-slot role="status" aria-live="polite" aria-atomic="true"></p>
         <p data-original hidden></p>
         <button class="tmt-ui-action" data-recover type="button" hidden>
@@ -330,20 +296,6 @@
               </div>
             </div>
           </form>
-        </div>
-      </section>
-      <section class="tmt-ui-section" data-divided data-view="service" aria-labelledby="firestore-title">
-        <div class="settings-section-body">
-          <h2 id="firestore-title" class="tmt-ui-section-heading" data-variant="title">Service &amp; upgrade</h2>
-          <p>Review this Remote’s service status. Make changes in this machine’s terminal or the provider console.</p>
-          <p
-            id="firestore-announcement"
-            class="tmt-ui-visually-hidden"
-            role="status"
-            aria-live="polite"
-            aria-atomic="true"
-          ></p>
-          <div id="firestore-content">Checking service status…</div>
         </div>
       </section>
       <section class="tmt-ui-section" data-divided data-view="my-devices" aria-labelledby="devices-title">

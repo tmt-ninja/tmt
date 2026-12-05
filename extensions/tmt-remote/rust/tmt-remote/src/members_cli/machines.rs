@@ -96,7 +96,7 @@ pub(super) fn run(
             control::members_machine_mutate(&root.join("remote"),&request)?.ok_or_else(||RemoteError::new("REMOTE_NOT_RUNNING","Remote stopped before the change. Read tmt remote members before running it again."))?
         }
         None => offline(&root, |devices| {
-            let selected = terminal::read(devices, &NoMemberObservations, &read)?;
+            let selected = terminal::read(devices, &read)?;
             terminal_machines::mutate(devices, &mutation(action, words, &selected)?, None)
         })?,
     };

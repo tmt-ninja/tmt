@@ -1,32 +1,20 @@
-mod activation_cli;
 mod members_cli;
-mod message_cli;
 mod open_cli;
-mod pairing_cli;
 mod serve;
-mod squads_cli;
-mod sync_cli;
-
-#[cfg(test)]
-#[path = "serve/test_isolation.rs"]
-mod test_isolation;
 
 use clap::{Arg, ArgAction, Command};
 use serde_json::json;
 use std::{
     io::{BufRead, BufReader, Write},
     process::ExitCode,
-    sync::{
-        Arc,
-        atomic::{AtomicBool, Ordering},
-    },
+    sync::atomic::{AtomicBool, Ordering},
 };
 use tmt_cli_style::{CommandSpec, Example, Interaction, Mode, OutputModes, Route};
 use tmt_remote::{
     control::{self, StatusProjection},
     core::CoreClient,
     error::RemoteError,
-    firestore_limits, open, readiness, settings,
+    open, settings,
     state::Layout,
     store::Store,
 };
@@ -60,16 +48,6 @@ const RESTART: CommandSpec = CommandSpec {
     outputs: OutputModes::HumanAndJson,
     details: "Foreground, legacy and busy services are left running. Uses the existing stop and startup bounds; never signals a discovered PID or retries an uncertain restart.",
 };
-const LINK: CommandSpec = CommandSpec {
-    name: "link",
-    summary: "Print a link to this remote's join guide",
-    examples: &[Example {
-        command: "tmt remote link --json",
-        note: "Read the public link without opening a browser",
-    }],
-    outputs: OutputModes::HumanAndJson,
-    details: "Share this link so someone can connect to this remote. It holds public connection details only and gives no access to shared pages or the project. Printing it opens no browser and changes nothing. The same link can be shared again.",
-};
 const STATUS: CommandSpec = CommandSpec {
     name: "status",
     summary: "Inspect the running door address without changing Remote state",
@@ -82,15 +60,11 @@ const STATUS: CommandSpec = CommandSpec {
             command: "tmt remote status --objects --json",
             note: "Observe Local object-channel readiness without starting a channel",
         },
-        Example {
-            command: "tmt remote status --layers",
-            note: "Show which Firestore layers are enabled and what is missing; empty until a Firestore deployment exists",
-        },
     ],
     outputs: OutputModes::HumanAndJson,
     details: "Read-only; does not start the door or pair a device. Live addresses come from serve.
 Stopped status reports only the remembered port, which is not a live address.
---machine adds the running owner's machine UUID. --machine and --objects each require --json. --budget shows the dated Firestore free-plan limits, not the project's real usage. --machine, --objects, --layers and --budget cannot be combined; an older running door may not support these optional projections.",
+--machine adds the running owner's machine UUID. --machine and --objects each require --json and cannot be combined; an older running door may not support these optional projections.",
 };
 const DIAGNOSTICS: CommandSpec = CommandSpec {
     name: "diagnostics",
@@ -164,16 +138,8 @@ fn grammar() -> Command {
         .version(env!("CARGO_PKG_VERSION"))
         .arg(tmt_cli_style::version_arg(ArgAction::Version))
         .subcommand_required(true)
-        .subcommand(activation_cli::command())
-        .subcommand(message_cli::command())
-        .subcommand(squads_cli::command(false))
-        .subcommand(squads_cli::command(true))
-        .subcommand(pairing_cli::command(false))
-        .subcommand(pairing_cli::command(true))
         .subcommand(open_cli::command(false))
         .subcommand(open_cli::command(true))
-        .arg(Arg::new("remote").long("remote").global(true).help("Remote name, owned project id, or local"))
-        .subcommand(sync_cli::command())
         .subcommand(members_cli::command())
         .subcommand(
             tmt_cli_style::command(&SERVE)
@@ -206,14 +172,6 @@ fn grammar() -> Command {
                         ),
                 ),
         )
-        .subcommand(tmt_cli_style::command(&tmt_cli_style::CommandSpec {
-            name: "deploy", summary: "Plan and authorize cloud sharing deployment", examples: &[Example { command: "tmt remote deploy firestore --help", note: "Inspect the Firestore deployment inputs and authorization" }],
-            outputs: OutputModes::Human, details: "Only Firestore sharing is supported. Deployment requires explicit exact-plan authorization.",
-        }).subcommand_required(true).subcommand(tmt_remote::deploy_cli::command()))
-        .subcommand(tmt_cli_style::command(&CommandSpec { name: "ls", summary: "List remotes", examples: &[Example { command: "tmt remote ls --json", note: "List names, projects and regions" }], outputs: OutputModes::HumanAndJson, details: "The default column marks only the configured default. This is not live provider status." }))
-        .subcommand(tmt_cli_style::command(&CommandSpec { name: "add", summary: "Remember a remote on this machine", examples: &[Example { command: "tmt remote add team '<remote-link>' --json", note: "Remember the remote as team" }], outputs: OutputModes::HumanAndJson, details: "Save the remote's public connection details under a name you choose. This does not sign in, grant page access or change the project." }).arg(Arg::new("name").required(true)).arg(Arg::new("url").required(true)))
-        .subcommand(tmt_cli_style::command(&CommandSpec { name: "rm", summary: "Remove only a remote reference", examples: &[Example { command: "tmt remote rm test --json", note: "Keep deploy history and cloud resources" }], outputs: OutputModes::HumanAndJson, details: "Removing the default leaves it pointing to a removed remote until you change default-remote." }).arg(Arg::new("name").required(true)))
-        .subcommand(tmt_cli_style::command(&LINK).arg(Arg::new("project").long("project").help("Project deployed from this machine")))
         .subcommand(
             tmt_cli_style::command(&DIAGNOSTICS).arg(
                 Arg::new("since")
@@ -224,7 +182,14 @@ fn grammar() -> Command {
             ),
         )
         .subcommand(tmt_cli_style::command(&STOP))
-        .subcommand(tmt_cli_style::command(&RESTART).arg(Arg::new("no-open").long("no-open").action(ArgAction::SetTrue).help("Keep browser opening suppressed")))
+        .subcommand(
+            tmt_cli_style::command(&RESTART).arg(
+                Arg::new("no-open")
+                    .long("no-open")
+                    .action(ArgAction::SetTrue)
+                    .help("Keep browser opening suppressed"),
+            ),
+        )
         .subcommand(
             tmt_cli_style::command(&STATUS)
                 .arg(
@@ -241,29 +206,23 @@ fn grammar() -> Command {
                         .requires("json")
                         .conflicts_with("machine")
                         .help("Include live Local object-channel readiness (requires --json)"),
-                )
-                .arg(
-                    Arg::new("layers")
-                        .long("layers")
-                        .action(ArgAction::SetTrue)
-                        .conflicts_with_all(["machine", "objects"])
-                        .help("Show which Firestore layers are enabled and what is missing"),
-                )
-                .arg(
-                    Arg::new("project").long("project").conflicts_with_all(["objects", "machine", "budget"]).help("Assert the selected Firebase project id"),
-                )
-                .arg(
-                    Arg::new("budget")
-                        .long("budget")
-                        .action(ArgAction::SetTrue)
-                        .conflicts_with_all(["machine", "objects", "layers"])
-                        .help("Show the dated Firestore free-plan limits (not real usage)"),
                 ),
         )
         .subcommand(
             tmt_cli_style::command(&PAIR)
-                .arg(Arg::new("name").long("name").value_name("text").help("Owner's final device name"))
-                .arg(Arg::new("expires").long("expires").value_name("duration|never").default_value("never").help("Grant lifetime, such as 1h or 7d; default never"))
+                .arg(
+                    Arg::new("name")
+                        .long("name")
+                        .value_name("text")
+                        .help("Owner's final device name"),
+                )
+                .arg(
+                    Arg::new("expires")
+                        .long("expires")
+                        .value_name("duration|never")
+                        .default_value("never")
+                        .help("Grant lifetime, such as 1h or 7d; default never"),
+                )
                 .arg(
                     Arg::new("talk")
                         .long("talk")
@@ -305,7 +264,7 @@ fn grammar() -> Command {
             tmt_cli_style::command(&SETTINGS)
                 .arg(
                     Arg::new("key")
-                        .value_parser(["open", "sessions-per-device", "default-remote", "remote-name"])
+                        .value_parser(["open", "sessions-per-device", "remote-name"])
                         .requires("value"),
                 )
                 .arg(Arg::new("value").requires("key")),
@@ -315,48 +274,8 @@ fn grammar() -> Command {
 }
 fn run(matches: &clap::ArgMatches) -> Result<(), RemoteError> {
     let (name, arguments) = matches.subcommand().expect("required subcommand");
-    let explicit = matches.get_one::<String>("remote").map(String::as_str);
-    if !(matches!(
-        name,
-        "link" | "deploy" | "sync" | "message" | "squads" | "delivery" | "invite" | "join"
-    ) || name == "status"
-        && !arguments.get_flag("objects")
-        && !arguments.get_flag("machine")
-        && !arguments.get_flag("budget"))
-        && explicit.is_some()
-    {
-        let root = discovery_root()?;
-        let layout = Layout::open(&root)?;
-        tmt_remote::remote_selector::local(&layout, explicit, name)?;
-    }
-    if name == "invite" || name == "join" {
-        return pairing_cli::run(arguments, name == "join", explicit);
-    }
-    if matches!(name, "squads" | "delivery") {
-        return squads_cli::run(arguments, name == "delivery", explicit);
-    }
-    if name == "message" {
-        return message_cli::run(explicit);
-    }
-    if matches!(name, "add" | "ls" | "rm") {
-        return remotes_command(name, arguments);
-    }
-    if name == "sync" {
-        let layout = Layout::open(&discovery_root()?)?;
-        return sync_cli::run(&layout, explicit, arguments);
-    }
     if matches!(name, "open" | "launch") {
         return open_cli::run(arguments, name == "launch");
-    }
-    if name == "link" {
-        return link_command(
-            arguments.get_flag("json"),
-            explicit,
-            arguments.get_one::<String>("project").map(String::as_str),
-        );
-    }
-    if name == "deploy" {
-        return deploy_firestore_command(arguments);
     }
     if matches!(name, "approve" | "cancel") {
         return approval_command(name, arguments);
@@ -402,19 +321,13 @@ fn run(matches: &clap::ArgMatches) -> Result<(), RemoteError> {
     if name == "status" {
         return status(
             arguments.get_flag("json"),
-            if arguments.get_flag("budget") {
-                StatusProjection::Budget
-            } else if arguments.get_flag("layers") {
-                StatusProjection::Layers
-            } else if arguments.get_flag("objects") {
+            if arguments.get_flag("objects") {
                 StatusProjection::Objects
             } else if arguments.get_flag("machine") {
                 StatusProjection::Machine
             } else {
                 StatusProjection::Ordinary
             },
-            explicit,
-            arguments.get_one::<String>("project").map(String::as_str),
         );
     }
     if name == "stop" {
@@ -430,271 +343,6 @@ fn run(matches: &clap::ArgMatches) -> Result<(), RemoteError> {
         return members_cli::run(arguments);
     }
     serve::run(arguments)
-}
-fn remotes_command(action: &str, words: &clap::ArgMatches) -> Result<(), RemoteError> {
-    let root = discovery_root()?;
-    let layout = Layout::open(&root)?;
-    let json_output = words.get_flag("json");
-    let mut output = tmt_cli_style::stream::stdout(json_output);
-    if action == "add" {
-        let entry = tmt_remote::remote_catalog::add(
-            &layout,
-            words.get_one::<String>("name").unwrap(),
-            words.get_one::<String>("url").unwrap(),
-        )?;
-        if json_output {
-            writeln!(output, "{}", json!({"added":true}))?;
-        } else {
-            let name = words.get_one::<String>("name").unwrap();
-            if let Some(project) = entry.project {
-                let region = tmt_remote::deploy_record::metadata(&layout, &project)?
-                    .and_then(|identity| identity["region"].as_str().map(str::to_owned));
-                writeln!(
-                    output,
-                    "Added remote '{name}' ({project}, {})",
-                    region.as_deref().unwrap_or("-")
-                )?;
-            } else {
-                writeln!(output, "Added remote '{name}' (local)")?;
-            }
-        }
-        return Ok(());
-    } else if action == "rm" {
-        tmt_remote::remote_catalog::remove(&layout, words.get_one::<String>("name").unwrap())?;
-        if json_output {
-            writeln!(
-                output,
-                "{}",
-                json!({"removed":true,"cloudResourcesChanged":false,"deployHistoryChanged":false})
-            )?;
-        } else {
-            writeln!(
-                output,
-                "Removed remote '{}'; its project and this machine's deploy records are untouched",
-                words.get_one::<String>("name").unwrap()
-            )?;
-        }
-        return Ok(());
-    }
-    let mut entries = tmt_remote::remote_catalog::read(&layout)?;
-    for project in tmt_remote::deploy_record::projects(&layout)? {
-        if !entries
-            .iter()
-            .any(|entry| entry.project.as_deref() == Some(&project))
-        {
-            entries.push(tmt_remote::remote_catalog::RemoteReference {
-                name: project.clone(),
-                kind: "firestore".into(),
-                url: String::new(),
-                project: Some(project),
-            });
-        }
-    }
-    entries.sort_by(|a, b| a.name.cmp(&b.name));
-    let settings = settings::read(&root)?;
-    let mut rows = vec![];
-    for entry in entries {
-        let region = entry
-            .project
-            .as_deref()
-            .map(|p| tmt_remote::deploy_record::metadata(&layout, p))
-            .transpose()?
-            .flatten()
-            .map(|m| m["region"].clone())
-            .unwrap_or(json!(null));
-        rows.push(json!({"name":entry.name,"kind":entry.kind,"project":entry.project,"region":region,"default":settings.default_remote() == Some(entry.name.as_str())}));
-    }
-    if json_output {
-        writeln!(output, "{}", json!({"version":1,"remotes":rows}))?;
-    } else {
-        if rows.is_empty() {
-            writeln!(
-                output,
-                "No remotes yet; add one with tmt remote add <name> <link>"
-            )?;
-        } else {
-            use tmt_cli_style::table::{Column, Table};
-            let mut table =
-                Table::new(&[Column::Name, Column::Detail, Column::Fixed, Column::Fixed]);
-            table.row(["REMOTE", "TARGET", "REGION", "DEFAULT"]);
-            for row in rows {
-                table.row([
-                    row["name"].as_str().unwrap(),
-                    row["project"].as_str().unwrap_or("local"),
-                    row["region"].as_str().unwrap_or("-"),
-                    if row["default"] == true {
-                        "default"
-                    } else {
-                        ""
-                    },
-                ]);
-            }
-            let terminal = output.terminal();
-            table.write(&mut output, terminal)?;
-        }
-    }
-    Ok(())
-}
-fn link_command(
-    json_output: bool,
-    explicit: Option<&str>,
-    selected_project: Option<&str>,
-) -> Result<(), RemoteError> {
-    let root = discovery_root()?;
-    let layout = Layout::existing(&root)?.ok_or_else(tmt_remote::remote_link::unavailable)?;
-    let project = tmt_remote::remote_selector::existing(&layout, explicit, selected_project)?
-        .ok_or_else(tmt_remote::remote_link::unavailable)?;
-    let record = tmt_remote::deploy_record::read_project(&layout, &project)?
-        .ok_or_else(tmt_remote::remote_link::unavailable)?;
-    let link = tmt_remote::remote_link::from_record(&record)?;
-    let mut output = tmt_cli_style::stream::stdout(json_output);
-    if json_output {
-        writeln!(output, "{}", tmt_remote::remote_link::publication(&record)?)?;
-    } else {
-        writeln!(output, "Remote link: {link}")?;
-    }
-    Ok(())
-}
-fn deploy_firestore_command(matches: &clap::ArgMatches) -> Result<(), RemoteError> {
-    use tmt_remote::{deploy_cli, deploy_discovery, deploy_firestore, deploy_tools};
-    let (_, matches) = matches.subcommand().expect("required backend");
-    // Grammar/authorization shape is checked before tool discovery or provider setup.
-    let mut args = deploy_cli::arguments(matches).map_err(|_| RemoteError::new("USAGE_ERROR", "Use --project, --region and --sign-in; --authorize needs the first 12 or more lowercase hex characters of the plan digest."))?;
-    let stop = Arc::new(AtomicBool::new(false));
-    let _signals = [signal_hook::consts::SIGINT, signal_hook::consts::SIGTERM]
-        .into_iter()
-        .map(|signal| signal_hook::flag::register(signal, stop.clone()))
-        .collect::<Result<Vec<_>, _>>()?;
-    let mut declarations = deploy_discovery::InstalledDeclarations::new(&stop).map_err(|_| {
-        RemoteError::new(
-            "REMOTE_DEPLOY_DECLARATION_UNAVAILABLE",
-            "Could not read what the installed extensions need from Firestore. Nothing changed in your Firebase project.",
-        )
-    })?;
-    let enabled: Vec<_> = tmt_remote::mount::EXTENSIONS
-        .iter()
-        .map(|e| e.name)
-        .collect();
-    let mut confirm = |preview: &tmt_remote::deploy_command::DeployCommandOutput| {
-        let mut output = tmt_cli_style::stream::stderr();
-        write!(output, "{}", preview.human)
-            .map_err(|e| deploy_cli::DeployCliError::Local(e.into()))?;
-        output
-            .flush()
-            .map_err(|e| deploy_cli::DeployCliError::Local(e.into()))?;
-        if preview.json["paidStorageConsent"] == true {
-            confirm_terminal(
-                &mut std::io::stdin(),
-                &mut output,
-                &stop,
-                tmt_remote::deploy_storage::PAID_PROMPT,
-            )
-        } else {
-            confirm_deploy(&mut std::io::stdin(), &mut output, &stop)
-        }
-        .map_err(|e| deploy_cli::DeployCliError::Local(e.into()))
-    };
-    let interaction = Interaction::detect(args.json);
-    let agent = std::env::var_os("TMT_AGENT").is_some_and(|value| !value.is_empty());
-    args.agent = agent;
-    let ci = std::env::var_os("CI").is_some();
-    let live = deploy_cli::progress::enabled(interaction, agent, ci);
-    let progress = deploy_cli::progress::Progress::stderr(live, stop.clone());
-    let reporter = progress.reporter();
-    let confirmation = deploy_cli::may_prompt(interaction, agent, ci)
-        .then_some(&mut confirm as &mut deploy_cli::PlanConfirmation<'_>);
-    let result = deploy_cli::execute_with_confirmation(
-        &args,
-        &mut declarations,
-        &enabled,
-        || {
-            let search = std::env::var_os("PATH").unwrap_or_default();
-            let tools =
-                deploy_tools::discover(&search).map_err(deploy_cli::DeployCliError::Tool)?;
-            deploy_firestore::DeployFirestore::at(tools.node, tools.package, &stop)
-                .map(|provider| {
-                    if live {
-                        provider.with_progress(move |plan, event| reporter.notify(plan, event))
-                    } else {
-                        // Preserve the pre-existing plain/JSON index-round output.
-                        provider.with_composite_progress(|elapsed, ceiling| {
-                            let mut output = tmt_cli_style::stream::stderr();
-                            let _ = writeln!(
-                                output,
-                                "{}",
-                                deploy_cli::composite_progress(elapsed, ceiling)
-                            );
-                        })
-                    }
-                })
-                .map_err(deploy_cli::DeployCliError::Setup)
-        },
-        || {
-            let root = CoreClient::discover()
-                .and_then(|core| core.storage_root(&stop))
-                .map_err(deploy_cli::DeployCliError::Local)?;
-            Layout::open(&root).map_err(deploy_cli::DeployCliError::Local)
-        },
-        || tmt_remote::pairing::now_ms().map_err(deploy_cli::DeployCliError::Local),
-        confirmation,
-    );
-    // Stop, join and clear before either the final result or any propagated error.
-    drop(progress);
-    let result = result.map_err(|error| match error {
-        deploy_cli::DeployCliError::Tool(deploy_tools::ToolDiscoveryError::FirebaseMissing) => RemoteError::new("REMOTE_DEPLOY_TOOL_MISSING", "Firebase CLI is not installed. Install it with: npm install -g firebase-tools@15.29.0"),
-        deploy_cli::DeployCliError::Tool(deploy_tools::ToolDiscoveryError::NodeMissing) => RemoteError::new("REMOTE_DEPLOY_NODE_MISSING", "Node.js could not be found for the installed Firebase CLI. Install Node.js, then try again."),
-        deploy_cli::DeployCliError::Tool(deploy_tools::ToolDiscoveryError::Unsupported) => RemoteError::new("REMOTE_DEPLOY_TOOL_UNSUPPORTED", &deploy_firestore::DeploySetupError::UnsupportedTool.to_string()),
-        deploy_cli::DeployCliError::Setup(error) => RemoteError::new("REMOTE_DEPLOY_SETUP_UNAVAILABLE", &error.to_string()),
-        deploy_cli::DeployCliError::Local(error) => error,
-        deploy_cli::DeployCliError::Discovery(_) => RemoteError::new("REMOTE_DEPLOY_DECLARATION_UNAVAILABLE", "Could not read what the installed extensions need from Firestore. Nothing changed in your Firebase project."),
-        deploy_cli::DeployCliError::Provider(error) => error.remote_error(),
-        deploy_cli::DeployCliError::Command(error, path) => deploy_cli::command_error(error, &path),
-        deploy_cli::DeployCliError::Usage => RemoteError::new("USAGE_ERROR", "Use --project, --region and --sign-in; --authorize needs the first 12 or more lowercase hex characters of the plan digest."),
-    })?;
-    let mut output = tmt_cli_style::stream::stdout(args.json);
-    if args.json {
-        writeln!(output, "{}", result.json)?;
-    } else {
-        write!(output, "{}", result.human)?;
-    }
-    Ok(())
-}
-/// One bounded line from the terminal; signals cancel the wait without a reader thread.
-fn confirm_deploy(
-    input: &mut (impl std::io::Read + std::os::fd::AsFd),
-    output: &mut impl Write,
-    stop: &AtomicBool,
-) -> std::io::Result<bool> {
-    confirm_terminal(input, output, stop, tmt_remote::deploy_cli::DEPLOY_PROMPT)
-}
-fn confirm_terminal(
-    input: &mut (impl std::io::Read + std::os::fd::AsFd),
-    output: &mut impl Write,
-    stop: &AtomicBool,
-    prompt: &str,
-) -> std::io::Result<bool> {
-    use nix::{
-        errno::Errno,
-        poll::{PollFd, PollFlags, poll},
-    };
-    write!(output, "{prompt} ")?;
-    output.flush()?;
-    loop {
-        if stop.load(Ordering::SeqCst) {
-            return Ok(false);
-        }
-        let mut descriptors = [PollFd::new(input.as_fd(), PollFlags::POLLIN)];
-        match poll(&mut descriptors, tmt_remote::limits::DEPLOY_CONFIRM_POLL_MS) {
-            Ok(0) | Err(Errno::EINTR) => continue,
-            Err(error) => return Err(std::io::Error::from_raw_os_error(error as i32)),
-            Ok(_) => {}
-        }
-        let mut bytes = [0; tmt_remote::limits::DEPLOY_CONFIRM_BYTES];
-        let count = input.read(&mut bytes)?;
-        return Ok(!stop.load(Ordering::SeqCst)
-            && count < bytes.len()
-            && tmt_remote::deploy_cli::confirmation_answer(&bytes[..count]));
-    }
 }
 fn diagnostics_window(value: &str) -> Result<u64, &'static str> {
     const ERROR: &str = "use a positive duration in s, m or h, up to 24h";
@@ -783,21 +431,11 @@ fn stop_command(json_output: bool) -> Result<(), RemoteError> {
 }
 /// Public discovery for local extensions. Only the control socket supplies
 /// live values; stopped reads hold the same lease as every database opener.
-fn status(
-    json_output: bool,
-    projection: StatusProjection,
-    explicit: Option<&str>,
-    selected_project: Option<&str>,
-) -> Result<(), RemoteError> {
+fn status(json_output: bool, projection: StatusProjection) -> Result<(), RemoteError> {
     let root = discovery_root()?;
-    let door_projection = if projection == StatusProjection::Layers {
-        StatusProjection::Ordinary
-    } else {
-        projection
-    };
-    let mut answer = match Layout::existing(&root)? {
+    let answer = match Layout::existing(&root)? {
         None => json!({"running":false,"lastPort":null}),
-        Some(layout) => match control::status_projection(&layout.directory, door_projection) {
+        Some(layout) => match control::status_projection(&layout.directory, projection) {
             Ok(Some(answer)) => answer,
             Ok(None) => {
                 let last_port = match layout.existing_serve_lock()? {
@@ -809,67 +447,6 @@ fn status(
             Err(error) => return Err(error),
         },
     };
-    if projection == StatusProjection::Ordinary
-        && answer["running"] == true
-        && let Ok(Some(cloud)) = control::cloud_status(&root.join("remote"))
-        && (cloud["cleanupPending"] == true || !cloud["error"].is_null())
-    {
-        answer["cloud"] = cloud;
-    }
-    let mut recorded_summary = None;
-    let sign_in = if projection == StatusProjection::Ordinary {
-        let layout = Layout::existing(&root)?;
-        Some(sync_cli::status(
-            layout.as_ref(),
-            explicit,
-            selected_project,
-        )?)
-    } else {
-        None
-    };
-    if let Some(sign_in) = &sign_in {
-        answer["signIn"] = sign_in.value.clone();
-        if let Some(notice) = sign_in.notice {
-            answer["notices"] = json!([notice]);
-        }
-    }
-    if projection == StatusProjection::Layers {
-        let layout = Layout::existing(&root)?;
-        let evidence = match layout {
-            None => None,
-            Some(layout) => {
-                let project =
-                    tmt_remote::remote_selector::existing(&layout, explicit, selected_project)?;
-                if let Some(project) = project {
-                    match tmt_remote::deploy_record::snapshot(&layout, &project) {
-                        Ok(Some(snapshot)) => {
-                            recorded_summary = Some(match snapshot.record.run.as_ref() {
-                                None => "Firestore setup has not started",
-                                Some(run)
-                                    if run.state != tmt_remote::deploy_run::RunState::Complete =>
-                                {
-                                    "Firestore setup is not finished"
-                                }
-                                Some(_) => "",
-                            });
-                            if let Some(identity) = snapshot.identity() {
-                                answer["firestoreDeployment"] = identity;
-                            }
-                            readiness::from_record(&snapshot.record)
-                        }
-                        Ok(None) => None,
-                        Err(error) if error.code == "REMOTE_SELECTOR_CONFLICT" => {
-                            return Err(error);
-                        }
-                        Err(_) => Some(readiness::FirestoreEvidence::unknown()),
-                    }
-                } else {
-                    None
-                }
-            }
-        };
-        answer["firestoreLayers"] = readiness::project(evidence.as_ref(), &readiness::LAYERS);
-    }
     let mut output = tmt_cli_style::stream::stdout(json_output);
     if json_output {
         writeln!(output, "{answer}")?;
@@ -883,62 +460,12 @@ fn status(
                 answer["origin"].as_str().unwrap(),
                 answer["path"].as_str().unwrap()
             )?;
-            if projection == StatusProjection::Budget {
-                for line in firestore_limits::human_lines(&answer["firestoreBudget"]) {
-                    writeln!(output, "{line}")?;
-                }
-            }
         } else {
             let detail = answer["lastPort"]
                 .as_u64()
                 .map(|port| format!("Remote is not running; last bound port {port}"))
                 .unwrap_or_else(|| "Remote is not running".into());
             tmt_cli_style::message::warning(&mut output, terminal, &detail, None)?;
-        }
-        if answer["cloud"]["cleanupPending"] == true {
-            writeln!(output, "Cloud cleanup is pending.")?;
-        }
-        if let Some(code) = answer["cloud"]["error"].as_str() {
-            writeln!(output, "Cloud transport: {code}")?;
-        }
-        if projection == StatusProjection::Layers {
-            if let Some(selected) = answer.get("firestoreDeployment") {
-                writeln!(
-                    output,
-                    "Recorded Firestore setup: {} ({})",
-                    selected["project"].as_str().unwrap(),
-                    selected["region"].as_str().unwrap()
-                )?;
-            }
-            if let Some(summary) = recorded_summary.filter(|summary| !summary.is_empty()) {
-                tmt_cli_style::message::warning(&mut output, terminal, summary, None)?;
-            }
-            let lines = readiness::human_lines(&answer["firestoreLayers"], &readiness::LAYERS);
-            for line in lines.into_iter().filter(|_| {
-                recorded_summary.is_none()
-                    || answer["firestoreLayers"]
-                        .as_array()
-                        .is_some_and(|rows| !rows.is_empty())
-            }) {
-                if line.enabled {
-                    tmt_cli_style::message::success(&mut output, terminal, &line.what)?;
-                } else {
-                    tmt_cli_style::message::warning(
-                        &mut output,
-                        terminal,
-                        &line.what,
-                        line.hint.as_deref(),
-                    )?;
-                }
-            }
-        }
-        if let Some(sign_in) = sign_in {
-            if let Some(line) = sign_in.line {
-                writeln!(output, "{line}")?;
-            }
-            if let Some(notice) = sign_in.notice {
-                writeln!(output, "{notice}")?;
-            }
         }
     }
     Ok(())
@@ -1326,13 +853,6 @@ fn settings_command(arguments: &clap::ArgMatches) -> Result<(), RemoteError> {
                 settings::set_open(&root, value == "on")?
             }
             Some("remote-name") => settings::set_remote_name(&root, value)?,
-            Some("default-remote") => {
-                let layout = Layout::open(&root)?;
-                if value != "local" {
-                    tmt_remote::remote_selector::validate_reference(&layout, value)?;
-                }
-                settings::set_default_remote(&root, value)?
-            }
             Some("sessions-per-device") => {
                 let limit = if value == "off" {
                     None
@@ -1366,8 +886,6 @@ fn settings_command(arguments: &clap::ArgMatches) -> Result<(), RemoteError> {
     if json_output {
         let mut value = loaded.json();
         value["remoteName"] = json!(loaded.remote_name());
-        value["defaultRemote"] = json!(loaded.default_remote().unwrap_or("local"));
-        value["defaultRemoteSource"] = json!(loaded.default_source());
         writeln!(output, "{}", value)?;
     } else {
         let terminal = output.terminal();
@@ -1379,18 +897,6 @@ fn settings_command(arguments: &clap::ArgMatches) -> Result<(), RemoteError> {
                 (
                     "remote-name",
                     loaded.remote_name().unwrap_or("not set").to_owned(),
-                ),
-                (
-                    "default-remote",
-                    format!(
-                        "{} ({})",
-                        if loaded.default_remote().unwrap_or("local") == "local" {
-                            "local"
-                        } else {
-                            loaded.default_remote().unwrap()
-                        },
-                        loaded.default_source()
-                    ),
                 ),
                 (
                     "open",
@@ -1450,9 +956,6 @@ fn main() -> ExitCode {
             };
         }
     };
-    if let Some(("__activate", arguments)) = matches.subcommand() {
-        return activation_cli::run(arguments);
-    }
     match run(&matches) {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
@@ -1576,214 +1079,6 @@ mod tests {
         let help = grammar().render_long_help().to_string();
         assert!(!help.contains("\n  devices "));
         assert!(help.contains("members"));
-    }
-
-    #[test]
-    fn service_copy_commands_round_trip_without_deployment_authorization() {
-        // The UI and this proof share product assets already present in isolated Rust builds.
-        let references: std::collections::BTreeMap<&str, &str> =
-            serde_json::from_str(include_str!("../assets/service-commands.json")).unwrap();
-        assert_eq!(
-            references.keys().copied().collect::<Vec<_>>(),
-            [
-                "deploy",
-                "firebaseInstall",
-                "firebaseLogin",
-                "firebaseVersion",
-                "join",
-                "nodeVersion",
-                "preview",
-                "status"
-            ]
-        );
-        let status = references["status"];
-        let preview = references["preview"];
-        for (printed, action) in [
-            (status, "status"),
-            (preview, "deploy"),
-            (references["deploy"], "deploy"),
-        ] {
-            let argv = tmt_cli_style::Example {
-                command: printed,
-                note: "Service copy-only reference",
-            }
-            .argv()
-            .unwrap();
-            assert_eq!(&argv[..2], ["tmt", "remote"]);
-            let parsed = grammar()
-                .try_get_matches_from(argv.into_iter().skip(1))
-                .unwrap();
-            let selected = parsed.subcommand_matches(action).unwrap();
-            if action == "status" {
-                assert!(selected.get_flag("layers"));
-                assert!(!selected.get_flag("machine"));
-                assert!(!selected.get_flag("objects"));
-            } else {
-                let selected = selected.subcommand_matches("firestore").unwrap();
-                let input = tmt_remote::deploy_cli::arguments(selected).unwrap();
-                assert_eq!(input.json, printed == preview);
-                assert!(input.defaults);
-                assert_eq!(input.authorize, None);
-                assert_eq!(input.project, "<project-id>");
-                assert_eq!(input.region, "<region>");
-                let concrete = printed
-                    .replace("<project-id>", "demo-guide")
-                    .replace("<region>", "asia-east1");
-                let argv = tmt_cli_style::ShownExample {
-                    command: concrete,
-                    note: "Guide input projection".into(),
-                }
-                .argv()
-                .unwrap();
-                let parsed = grammar()
-                    .try_get_matches_from(argv.into_iter().skip(1))
-                    .unwrap();
-                let input = tmt_remote::deploy_cli::arguments(
-                    parsed
-                        .subcommand_matches("deploy")
-                        .unwrap()
-                        .subcommand_matches("firestore")
-                        .unwrap(),
-                )
-                .unwrap();
-                assert!(tmt_remote::deploy_cli::inputs::validate_supplied(&input).is_ok());
-            }
-        }
-        let argv = tmt_cli_style::Example {
-            command: references["join"],
-            note: "Invitation terminal reference",
-        }
-        .argv()
-        .unwrap();
-        assert_eq!(argv, ["tmt", "remote", "join", "<code>"]);
-        let parsed = grammar()
-            .try_get_matches_from(argv.into_iter().skip(1))
-            .unwrap();
-        assert_eq!(
-            parsed
-                .subcommand_matches("join")
-                .unwrap()
-                .get_one::<String>("code")
-                .unwrap(),
-            "<code>"
-        );
-        // External tool references are argv-checked only, never launched by this proof.
-        let firebase_tools = format!(
-            "firebase-tools@{}",
-            tmt_remote::deploy_firestore::FIREBASE_TOOLS_VERSIONS[0]
-        );
-        for (key, expected) in [
-            ("nodeVersion", vec!["node", "--version"]),
-            ("firebaseVersion", vec!["firebase", "--version"]),
-            (
-                "firebaseInstall",
-                vec!["npm", "install", "-g", firebase_tools.as_str()],
-            ),
-            ("firebaseLogin", vec!["firebase", "login"]),
-        ] {
-            assert_eq!(
-                tmt_cli_style::Example {
-                    command: references[key],
-                    note: "External terminal reference"
-                }
-                .argv()
-                .unwrap(),
-                expected
-            );
-        }
-    }
-
-    #[test]
-    fn anonymous_connect_help_separates_reference_sign_in_and_browser_page_access() {
-        for (words, expected) in [
-            (
-                vec!["link"],
-                vec![
-                    "Print a link to this remote's join guide",
-                    "Read the public link without opening a browser",
-                    "Share this link so someone can connect to this remote. It holds public connection details only and gives no access to shared pages or the project. Printing it opens no browser and changes nothing. The same link can be shared again.",
-                ],
-            ),
-            (
-                vec!["add"],
-                vec![
-                    "Remember a remote on this machine",
-                    "tmt remote add team '<remote-link>' --json",
-                    "Remember the remote as team",
-                    "Save the remote's public connection details under a name you choose. This does not sign in, grant page access or change the project.",
-                ],
-            ),
-            (
-                vec!["sync"],
-                vec![
-                    "For a remote added with tmt remote add, page access for this machine is not available yet.",
-                    "To open a shared page in your browser, use the page link from its owner.",
-                ],
-            ),
-            (
-                vec!["sync", "sign-in"],
-                vec![
-                    "Sign this machine in to a remote",
-                    "Sign this machine in to the saved remote",
-                    "Use the selected remote's anonymous sign-in. No personal account is needed. An active sign-in is reused. After it ends, signing in creates a new identity. For a remote added with tmt remote add, page access for this machine is not available yet. To open a shared page in your browser, use the page link from its owner. If a sign-in is not confirmed, it is not retried automatically; run the command again.",
-                ],
-            ),
-        ] {
-            let mut command = grammar();
-            for word in &words {
-                command = command.find_subcommand(word).unwrap().clone();
-            }
-            let help = tmt_cli_style::help_text(&command, tmt_cli_style::Terminal::PLAIN)
-                .split_whitespace()
-                .collect::<Vec<_>>()
-                .join(" ");
-            for text in expected {
-                assert!(help.contains(text), "{words:?}: missing {text:?} in {help}");
-            }
-            assert!(!help.contains("pairing still grants access"));
-            assert!(!help.contains("owner must admit"));
-        }
-    }
-
-    #[test]
-    fn sync_commands_use_the_shipped_selector_and_have_no_browser_flags() {
-        for action in ["sign-in", "revoke"] {
-            let words = [
-                "tmt-remote",
-                "--remote",
-                "tenant",
-                "sync",
-                action,
-                "--project",
-                "demo-remote-1",
-                "--json",
-            ];
-            let matches = grammar().try_get_matches_from(words).unwrap();
-            assert_eq!(matches.get_one::<String>("remote").unwrap(), "tenant");
-            let action_matches = matches.subcommand().unwrap().1.subcommand().unwrap().1;
-            assert_eq!(
-                action_matches.get_one::<String>("project").unwrap(),
-                "demo-remote-1"
-            );
-            assert!(action_matches.get_flag("json"));
-            assert!(
-                grammar()
-                    .try_get_matches_from(["tmt-remote", "sync", action, "--no-open"])
-                    .is_err()
-            );
-        }
-        let mut command = grammar();
-        let mut help = Vec::new();
-        command
-            .find_subcommand_mut("sync")
-            .unwrap()
-            .find_subcommand_mut("sign-in")
-            .unwrap()
-            .write_long_help(&mut help)
-            .unwrap();
-        let help = String::from_utf8(help).unwrap();
-        assert!(help.contains("active sign-in is reused"));
-        assert!(help.contains("tmt remote members remove-machine"));
     }
 
     #[test]
@@ -1975,34 +1270,6 @@ mod tests {
             Outcome::Failed("exit 9".into()),
         ] {
             assert_eq!(open_row(&outcome), None);
-        }
-    }
-}
-
-#[cfg(test)]
-mod deploy_prompt_tests {
-    use super::*;
-    #[test]
-    fn scripted_terminal_yes_no_eof_and_cancellation_are_bounded() {
-        use std::os::unix::net::UnixStream;
-        for (answer, stop, expected) in [
-            (b"y\n".as_slice(), false, true),
-            (b"N\n", false, false),
-            (b"", false, false),
-            (b"yes\n", true, false),
-        ] {
-            let (mut input, mut writer) = UnixStream::pair().unwrap();
-            writer.write_all(answer).unwrap();
-            writer.shutdown(std::net::Shutdown::Write).unwrap();
-            let mut output = Vec::new();
-            assert_eq!(
-                confirm_deploy(&mut input, &mut output, &AtomicBool::new(stop)).unwrap(),
-                expected
-            );
-            assert_eq!(
-                String::from_utf8(output).unwrap(),
-                "Deploy these changes to your Firebase project? [y/N] "
-            );
         }
     }
 }

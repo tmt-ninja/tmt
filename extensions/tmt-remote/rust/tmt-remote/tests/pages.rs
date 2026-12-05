@@ -38,7 +38,7 @@ const FAST: Timing = Timing {
 };
 
 #[test]
-fn invitation_instructions_are_public_static_and_never_a_pairing_offer() {
+fn retired_invitation_paths_are_not_served() {
     let h = Harness::new(FAST);
     for path in [
         "/join",
@@ -46,25 +46,7 @@ fn invitation_instructions_are_public_static_and_never_a_pairing_offer() {
         "/sdk/invite-v1.js",
         "/sdk/invite.css",
     ] {
-        let reply = get(&h, path, "");
-        assert_eq!(reply.status, 200, "{path}");
-        assert_eq!(reply.header("cache-control"), Some("no-store"));
-        assert_eq!(reply.header("referrer-policy"), Some("no-referrer"));
-        assert_eq!(reply.header("x-content-type-options"), Some("nosniff"));
-        if path == "/join" {
-            assert!(reply.body.contains("history.replaceState"));
-            assert!(
-                reply
-                    .header("content-security-policy")
-                    .unwrap()
-                    .contains("connect-src 'none'")
-            );
-            assert!(!reply.body.contains("/sdk/shell.js"));
-        }
-        assert_eq!(
-            get(&h, path, "Origin: https://foreign.example\r\n").status,
-            403
-        );
+        assert_eq!(get(&h, path, "").status, 404, "{path}");
     }
     assert_eq!(h.grants(), 0);
     assert!(h.pairing.descriptor(&h.origin).is_none());
@@ -694,18 +676,7 @@ fn settings_page_and_product_script_reuse_the_same_door_policy_and_sdk() {
         "/remote/settings",
         include_str!("../assets/settings.html"),
     );
-    assert!(
-        page.body
-            .contains("Review this Remote’s service status. Make changes in this machine’s terminal or the provider console.")
-    );
-    assert!(page.body.contains("id=\"firestore-content\""));
     assert!(page.body.contains("id=\"access-announcement\""));
-    assert!(page.body.contains("id=\"firestore-announcement\""));
-    assert!(
-        !page
-            .body
-            .contains("id=\"firestore-content\" role=\"status\"")
-    );
     assert!(!page.body.contains("id=\"access\" role=\"status\""));
     for origin in ["shared", "open", "sessions-per-device"] {
         assert!(page.body.contains(&format!("data-feedback=\"{origin}\"")));
@@ -896,18 +867,13 @@ fn every_door_html_page_serves_the_shared_favicon_with_the_exact_data_only_polic
     let h = Harness::new(FAST);
     for (path, status) in [
         ("/", 200),
-        ("/join", 200),
         ("/remote/pair", 200),
         ("/remote/", 200),
-        ("/remote/create", 200),
-        ("/remote/join", 200),
         ("/settings", 200),
         ("/settings/", 200),
         ("/remote/overview", 200),
         ("/remote/members", 200),
-        ("/remote/invites", 200),
         ("/remote/my-devices", 200),
-        ("/remote/service", 200),
         ("/remote/settings", 200),
         ("/pair/", 404),
     ] {
@@ -1124,14 +1090,10 @@ fn remote_tabs_have_exact_public_admission_and_obsolete_views_have_no_redirects(
     let h = Harness::new(FAST);
     for path in [
         "/remote/",
-        "/remote/create",
-        "/remote/join",
         "/remote/overview",
         "/remote/members",
-        "/remote/invites",
         "/remote/my-devices",
         "/remote/settings",
-        "/remote/service",
     ] {
         assert_eq!(get(&h, path, "").status, 200, "{path}");
     }
@@ -1140,6 +1102,10 @@ fn remote_tabs_have_exact_public_admission_and_obsolete_views_have_no_redirects(
         "/remote/machine",
         "/remote/devices",
         "/remote/connect",
+        "/remote/create",
+        "/remote/join",
+        "/remote/invites",
+        "/remote/service",
         "/remote/no-such-tab",
         "/remote/overview/extra",
     ] {

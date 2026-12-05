@@ -36,8 +36,6 @@ use tmt_remote::{
 
 use tmt_remote::limits::{SERVE_RECORD_BYTES as FRAME_BYTES, SERVE_STARTUP as STARTUP};
 
-mod native_factory;
-
 fn startup_error() -> RemoteError {
     RemoteError::new(
         "REMOTE_STARTUP_UNCONFIRMED",
@@ -440,38 +438,7 @@ fn foreground_with(
     port: Option<u16>,
     json_output: bool,
     stop: &Arc<AtomicBool>,
-    handoff: Option<&mut Handoff>,
-) -> Result<(), RemoteError> {
-    let mut declarations =
-        tmt_remote::deploy_discovery::InstalledDeclarations::at(core.executable().to_owned(), stop)
-            .map_err(|_| {
-                RemoteError::new(
-                    "REMOTE_STATE_UNAVAILABLE",
-                    "Native declarations are unavailable.",
-                )
-            })?;
-    foreground_with_native(
-        core,
-        extensions,
-        port,
-        json_output,
-        stop,
-        handoff,
-        native_factory::NativeInputs {
-            source: &mut declarations,
-            ports: None,
-        },
-    )
-}
-
-fn foreground_with_native(
-    core: CoreClient,
-    extensions: &'static [Extension],
-    port: Option<u16>,
-    json_output: bool,
-    stop: &Arc<AtomicBool>,
     mut handoff: Option<&mut Handoff>,
-    native: native_factory::NativeInputs<'_>,
 ) -> Result<(), RemoteError> {
     let input_limit = core_limits(&core, stop)?;
     fence(stop)?;
@@ -518,37 +485,8 @@ fn foreground_with_native(
                 None
             }
         };
-        let cloud_ports = native.ports.clone();
-        let mut native = if let Some(objects) = &objects {
-            match native_factory::ProjectOwner::prepare(
-                objects,
-                &layout,
-                extensions,
-                native.source,
-                native.ports,
-            ) {
-                Ok(owner) => owner,
-                Err(error) => {
-                    object_warning(&format!("Native sync unavailable: {}", error.code));
-                    None
-                }
-            }
-        } else {
-            None
-        };
-        if let Some(notice) = native.as_ref().and_then(|owner| owner.permission_notice) {
-            object_warning(notice);
-        }
         fence(stop)?;
         let machine = store.machine()?;
-        let cloud_keys = Arc::new(tmt_remote::cloud_keys::CloudKeys::new(
-            layout.clone(),
-            machine.id.clone(),
-            machine_key.clone(),
-        ));
-        if let Err(error) = cloud_keys.maintain((system_clock())()) {
-            object_warning(&format!("Cloud encryption unavailable: {}", error.code));
-        }
         let requested = port;
         let remembered = store.remembered_port()?;
         let selected = requested.or(remembered).unwrap_or(0);
@@ -589,52 +527,14 @@ fn foreground_with_native(
             Arc::clone(&store),
             Some(Arc::clone(&sessions)),
         ));
-        let firestore: Arc<dyn tmt_remote::readiness::FirestoreEvidenceSource> = Arc::new(
-            tmt_remote::deploy_record::DeployRecordEvidence::new(&layout),
-        );
-        let member_observations =
-            Arc::new(tmt_remote::cloud_pairing::service::MemberObservationLink::default());
         let operations = Arc::new(
             Operations::new(core, Arc::clone(stop), input_limit)
-                .with_management(Arc::clone(&devices))
-                .with_member_observations(member_observations.clone())
-                .with_owner_invitations(member_observations.clone())
-                .with_firestore(Arc::clone(&firestore)),
+                .with_management(Arc::clone(&devices)),
         );
         let messages = Arc::new(
             MessageService::new(Arc::clone(&sessions), input_limit)
                 .with_operations(Arc::clone(&operations)),
         );
-        let projects = native
-            .as_ref()
-            .map(|owner| owner.projects.clone())
-            .unwrap_or_else(|| {
-                Arc::new(tmt_remote::native_sync::projects::Projects::new(
-                    layout.clone(),
-                    cloud_ports,
-                ))
-            });
-        let cloud = Arc::new(
-            tmt_remote::cloud_pairing::service::Service::new(
-                tmt_remote::cloud_pairing::service::Owner {
-                    layout: layout.clone(),
-                    store: store.clone(),
-                    key: machine_key,
-                    machine: machine.id.clone(),
-                    keys: cloud_keys.clone(),
-                    sessions: sessions.clone(),
-                    messages: messages.clone(),
-                    projects: projects.clone(),
-                    stop: stop.clone(),
-                },
-            )
-            .with_summary_reads(tmt_remote::reads::Reads::new(
-                executable.clone(),
-                Arc::clone(stop),
-            )),
-        );
-        member_observations.attach(&cloud)?;
-        let cloud_worker = cloud.worker()?;
         let routes = Routes::new(input_limit, machine.route_prefix.clone())?
             .with_pairing(Arc::clone(&pairing))
             .with_sessions(Arc::clone(&sessions))
@@ -669,14 +569,9 @@ fn foreground_with_native(
             control::StatusViews {
                 objects: readiness,
                 diagnostics: Arc::clone(&diagnostics),
-                layers: firestore,
-                cloud: Some(cloud.clone()),
                 restart: Some(control::RestartView {
                     background: handoff.is_some(),
                     registrations: control::registrations(extensions),
-                }),
-                native: reactivation.as_ref().map(|hook| {
-                    Arc::clone(hook) as Arc<dyn tmt_remote::object_service::NativeActivation>
                 }),
             },
         )?;
@@ -696,22 +591,19 @@ fn foreground_with_native(
         if let Some(objects) = &objects {
             mounts = objects.configure_mounts(mounts);
         }
-        let site = Arc::new(
-            Site::new(
-                routes,
-                Arc::new(mounts),
-                Some(
-                    Pages::new(
-                        &door.origin,
-                        machine.id.clone(),
-                        window_id.clone(),
-                        &machine.route_prefix,
-                    )
-                    .with_pairing(pairing),
-                ),
-            )
-            .with_cloud_keys(cloud_keys),
-        );
+        let site = Arc::new(Site::new(
+            routes,
+            Arc::new(mounts),
+            Some(
+                Pages::new(
+                    &door.origin,
+                    machine.id.clone(),
+                    window_id.clone(),
+                    &machine.route_prefix,
+                )
+                .with_pairing(pairing),
+            ),
+        ));
         fence(stop)?;
         let events = devices.start_events(Arc::clone(&site.mounts))?;
         fence(stop)?;
@@ -753,26 +645,15 @@ fn foreground_with_native(
         } else {
             door.run(stop, site as Arc<dyn Handler>)
         };
-        drop(cloud_worker);
         control.stop();
-        let cloud_finish = projects.stop();
-        let native_finish = if let Some(native) = native.take() {
-            // This fences native work, joins carrier/provider workers, then
-            // joins the minute tick and flushes before its writer/Serving end.
-            native.finish()
-        } else {
-            if let Some(objects) = &objects {
-                objects.shutdown();
-            }
-            Ok(())
-        };
-        drop(native);
-        cloud_finish?;
+        if let Some(objects) = &objects {
+            objects.shutdown();
+        }
         // Stopping cancels any pending pairing before state is released.
         approval.cancel_pending()?;
         drop(events);
         drop(objects);
-        native_finish.and(result)
+        result
     })();
     if let (Some(diagnostic), Err(error)) = (&mut diagnostic, &result) {
         record_failure(diagnostic, error);
@@ -785,11 +666,3 @@ fn foreground_with_native(
 #[cfg(test)]
 #[path = "serve/tests.rs"]
 mod object_tests;
-
-#[cfg(test)]
-#[path = "serve/native_factory_tests.rs"]
-mod native_factory_tests;
-
-#[cfg(test)]
-#[path = "serve/native_serve_tests.rs"]
-mod native_serve_tests;

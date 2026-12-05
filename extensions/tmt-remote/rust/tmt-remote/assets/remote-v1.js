@@ -1,2137 +1,3 @@
-//#region \0rolldown/runtime.js
-var __defProp = Object.defineProperty;
-var __exportAll = (all, no_symbols) => {
-	let target = {};
-	for (var name in all) __defProp(target, name, {
-		get: all[name],
-		enumerable: true
-	});
-	if (!no_symbols) __defProp(target, Symbol.toStringTag, { value: "Module" });
-	return target;
-};
-//#endregion
-//#region src/service-commands.ts
-/** Copy-only terminal references. Native grammar tests admit the same product catalog. */
-var serviceCommands = Object.freeze({
-	status: "tmt remote status --layers",
-	preview: "tmt remote deploy firestore --project='<project-id>' --region='<region>' --defaults --json",
-	deploy: "tmt remote deploy firestore --project='<project-id>' --region='<region>' --defaults",
-	nodeVersion: "node --version",
-	firebaseVersion: "firebase --version",
-	firebaseInstall: "npm install -g firebase-tools@15.29.0",
-	firebaseLogin: "firebase login",
-	join: "tmt remote join <code>"
-});
-//#endregion
-//#region src/invite-page.ts
-/** Instructions only. Parsing is not authentication; native join owns admission. */
-var MAX_BYTES = 12288;
-var MAX_INVITATION_INPUT = Math.ceil(MAX_BYTES * 4 / 3) + 2048;
-var UUID$5 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
-function valid$7(condition) {
-	if (!condition) throw new Error("This invitation cannot be read. Ask its owner for a new code.");
-}
-function object$3(value, keys) {
-	valid$7(value !== null && typeof value === "object" && !Array.isArray(value));
-	const row = value;
-	valid$7(Object.keys(row).length === keys.length && keys.every((key) => Object.hasOwn(row, key)));
-	return row;
-}
-function bytes(value, length) {
-	valid$7(Array.isArray(value) && value.length > 0 && value.length <= MAX_BYTES);
-	valid$7(length === void 0 || value.length === length);
-	valid$7(value.every((byte) => Number.isInteger(byte) && byte >= 0 && byte <= 255));
-	return new Uint8Array(value);
-}
-function hasControl(value) {
-	return Array.from(value).some((char) => {
-		const point = char.codePointAt(0);
-		return point < 32 || point >= 127 && point <= 159;
-	});
-}
-var utf8$2 = new TextDecoder("utf-8", { fatal: true });
-/** Reads the native v2 carrier unchanged, with no network or authority inference. */
-function decodeDetails(token, now) {
-	valid$7(token.length > 0 && token.length <= Math.ceil(MAX_BYTES * 4 / 3));
-	valid$7(/^[A-Za-z0-9_-]+$/.test(token));
-	const encoded = token.replace(/-/g, "+").replace(/_/g, "/");
-	const raw = atob(encoded);
-	valid$7(raw.length <= MAX_BYTES && btoa(raw).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "") === token);
-	const text = utf8$2.decode(Uint8Array.from(raw, (char) => char.charCodeAt(0)));
-	const value = JSON.parse(text);
-	valid$7(JSON.stringify(value) === text);
-	const invite = object$3(value, [
-		"version",
-		"context",
-		"publicConfig",
-		"machineName",
-		"code"
-	]);
-	valid$7(invite.version === 2);
-	bytes(invite.code, 16);
-	valid$7(typeof invite.machineName === "string" && invite.machineName.length > 0 && new TextEncoder().encode(invite.machineName).length <= 64 && !hasControl(invite.machineName) && invite.machineName.replace(/\uFEFF/g, "").trim().length > 0);
-	const context = object$3(invite.context, [
-		"binding",
-		"owner",
-		"owner_key",
-		"offer",
-		"nonce",
-		"issued_at_ms",
-		"expires_at_ms"
-	]);
-	valid$7(typeof context.owner === "string" && UUID$5.test(context.owner));
-	valid$7(typeof context.offer === "string" && UUID$5.test(context.offer));
-	bytes(context.owner_key, 32);
-	bytes(context.nonce, 16);
-	const issued = context.issued_at_ms;
-	const expiry = context.expires_at_ms;
-	valid$7(typeof issued === "number" && Number.isSafeInteger(issued) && issued >= 0);
-	valid$7(typeof expiry === "number" && Number.isSafeInteger(expiry) && expiry > issued && expiry - issued <= 6e5);
-	valid$7(issued <= now + 6e4 && now < expiry);
-	const binding = object$3(context.binding, [
-		"backend",
-		"reference",
-		"owner_principal"
-	]);
-	valid$7(binding.backend === "firestore");
-	const project = utf8$2.decode(bytes(binding.reference));
-	const principal = utf8$2.decode(bytes(binding.owner_principal));
-	valid$7(principal.length > 0 && new TextEncoder().encode(principal).length <= 128 && principal !== "." && principal !== ".." && !hasControl(principal) && !principal.includes("/"));
-	const config = invite.publicConfig;
-	valid$7(config !== null && typeof config === "object" && !Array.isArray(config));
-	valid$7(typeof project === "string" && /^[a-z][a-z0-9-]{4,28}[a-z0-9]$/.test(project) && config.projectId === project);
-	valid$7(typeof config.apiKey === "string" && /^[A-Za-z0-9_-]{1,256}$/.test(config.apiKey));
-	valid$7(typeof config.appId === "string" && /^1:[0-9]{1,32}:web:.+$/.test(config.appId));
-	valid$7(config.authDomain === void 0 || config.authDomain === `${project}.firebaseapp.com`);
-	return {
-		owner: context.owner,
-		offer: context.offer,
-		expiry
-	};
-}
-/** Public carrier facts only; these do not authenticate the inviter or grant access. */
-function invitationDetails(token, now = Date.now()) {
-	try {
-		return decodeDetails(token, now);
-	} catch {
-		throw new Error("This invitation cannot be read. Ask its owner for a new code.");
-	}
-}
-function invitationExpiry(token, now = Date.now()) {
-	try {
-		return invitationDetails(token, now).expiry;
-	} catch {
-		throw new Error("This invitation cannot be read. Ask its owner for a new code.");
-	}
-}
-/** Accept a native code or its hosted /join link without fetching or trusting the origin. */
-function invitationFromInput(input, now = Date.now()) {
-	try {
-		valid$7(input.length <= MAX_INVITATION_INPUT);
-		const value = input.trim();
-		let token = value;
-		if (value.includes("://")) {
-			const url = new URL(value);
-			valid$7((url.protocol === "https:" || url.protocol === "http:") && !url.username && !url.password && url.pathname === "/join" && !url.search && url.hash.length > 1);
-			token = url.hash.slice(1);
-		}
-		return {
-			token,
-			expiry: invitationExpiry(token, now)
-		};
-	} catch {
-		throw new Error("This invitation cannot be read. Ask its owner for a new code.");
-	}
-}
-/** Copy the validated native command; this never runs a command or reads the provider. */
-async function copyInvitation(token) {
-	invitationExpiry(token);
-	await navigator.clipboard.writeText(serviceCommands.join.replace("<code>", token));
-}
-/** Owns one memory-only interaction; the bootstrap erases the fragment first. */
-function invitePage(initialToken) {
-	const button = document.getElementById("invite-copy");
-	const status = document.getElementById("invite-status");
-	const feedback = document.getElementById("invite-feedback");
-	let token = initialToken;
-	initialToken = "";
-	let disposed = false;
-	let timer;
-	const clear = () => {
-		disposed = true;
-		token = "";
-		button.disabled = true;
-		feedback.textContent = "";
-		if (timer !== void 0) clearTimeout(timer);
-		button.removeEventListener("click", copy);
-	};
-	const copy = async () => {
-		if (disposed) return;
-		try {
-			await copyInvitation(token);
-			if (!disposed) feedback.textContent = "Command copied. Run it in your terminal.";
-		} catch {
-			if (!disposed) feedback.textContent = "Could not copy. Use the original code in your terminal, or ask your inviter for a new one.";
-		}
-	};
-	try {
-		const expiry = invitationExpiry(token);
-		status.textContent = "Copy the command to continue in your terminal. This page has not checked whether the invitation is still available.";
-		button.disabled = false;
-		button.addEventListener("click", copy);
-		timer = setTimeout(() => {
-			clear();
-			status.textContent = "This invitation has reached its expiry. Ask your inviter for a new one. This page cannot confirm cloud cleanup.";
-		}, Math.max(0, expiry - Date.now()));
-	} catch {
-		clear();
-		status.textContent = "This invitation is missing, invalid or expired. Use the original code in your terminal, or ask your inviter for a new one.";
-	}
-	return clear;
-}
-//#endregion
-//#region src/canonical-bytes.ts
-var encoder$2 = new TextEncoder();
-var UUID$4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
-var ADDON_ORIGIN = /^chrome-extension:\/\/[a-p]{32}$/;
-var DOOR_ORIGIN = /^http:\/\/127\.0\.0\.1:([1-9][0-9]{0,4})$/;
-var BASE32 = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
-function requireValue$1(condition, label) {
-	if (!condition) throw new Error(`Invalid ${label}.`);
-}
-function text$1(value) {
-	requireValue$1(typeof value === "string", "text");
-	for (let index = 0; index < value.length; index++) {
-		const unit = value.charCodeAt(index);
-		if (unit >= 55296 && unit <= 56319) {
-			const next = value.charCodeAt(++index);
-			requireValue$1(next >= 56320 && next <= 57343, "UTF-8 surrogate");
-		} else requireValue$1(unit < 56320 || unit > 57343, "UTF-8 surrogate");
-	}
-	return encoder$2.encode(value);
-}
-function count$2(value) {
-	requireValue$1(Number.isInteger(value) && value >= 0 && value <= 4294967295, "u32 length");
-	const result = /* @__PURE__ */ new Uint8Array(4);
-	new DataView(result.buffer).setUint32(0, value, false);
-	return result;
-}
-function concat(parts) {
-	const length = parts.reduce((sum, part) => sum + part.length, 0);
-	requireValue$1(Number.isSafeInteger(length), "combined length");
-	const result = new Uint8Array(length);
-	let offset = 0;
-	for (const part of parts) {
-		result.set(part, offset);
-		offset += part.length;
-	}
-	return result;
-}
-function lp(value) {
-	return concat([count$2(value.length), value]);
-}
-var lpText = (value) => lp(text$1(value));
-function uuid(value) {
-	requireValue$1(value.length === 36 && UUID$4.test(value), "UUIDv4");
-}
-function binary(value, length) {
-	requireValue$1(value instanceof Uint8Array && value.length === length, `binary length ${length}`);
-	return lp(value);
-}
-var addonOrigin = (value) => value.length === 51 && ADDON_ORIGIN.test(value);
-function doorOrigin(value) {
-	const port = DOOR_ORIGIN.exec(value)?.[1];
-	return port !== void 0 && Number(port) <= 65535;
-}
-function origin(value) {
-	requireValue$1(text$1(value).length <= 128 && (value === "cli" || addonOrigin(value) || doorOrigin(value)), "origin");
-}
-/** Hash the exact supplied payload bytes, without parsing or reserializing them. */
-async function envelopeSigningBytes(value) {
-	requireValue$1(value.version === 1 && value.profile === "local-v1", "envelope profile/version");
-	requireValue$1([
-		"request",
-		"response",
-		"control"
-	].includes(value.kind), "envelope kind");
-	for (const id of [
-		value.id,
-		value.machineId,
-		value.windowId,
-		value.clientId
-	]) uuid(id);
-	if (value.kind === "response") uuid(value.correlationId ?? "");
-	else requireValue$1(value.correlationId === null, "correlationId");
-	requireValue$1(typeof value.sequence === "string" && /^(0|[1-9][0-9]{0,19})$/.test(value.sequence), "sequence spelling");
-	requireValue$1(BigInt(value.sequence).toString() === value.sequence && BigInt(value.sequence) <= 18446744073709551615n, "sequence bound");
-	if (value.kind === "control") requireValue$1([
-		"session.open",
-		"subscribe",
-		"ack"
-	].includes(value.operation), "control operation");
-	if (value.kind === "control" && value.operation === "session.open") requireValue$1(value.sessionId === "new" && value.sequence === "0", "session.open");
-	else if (value.kind === "response" && value.operation === "session.open" && value.sessionId === "new") requireValue$1(value.sequence === "1", "rejected session.open");
-	else {
-		uuid(value.sessionId);
-		requireValue$1(value.sequence !== "0", "normal sequence");
-	}
-	requireValue$1(Number.isSafeInteger(value.timestampMs) && value.timestampMs >= 0, "timestampMs");
-	origin(value.origin);
-	requireValue$1(text$1(value.operation).length > 0, "operation");
-	requireValue$1(value.payload instanceof Uint8Array, "payload bytes");
-	const payload = new Uint8Array(value.payload);
-	const fields = [
-		"tmt-message-v1",
-		String(value.version),
-		value.profile,
-		value.kind,
-		value.id,
-		value.correlationId ?? "",
-		value.machineId,
-		value.windowId,
-		value.clientId,
-		value.sessionId,
-		value.sequence,
-		String(value.timestampMs),
-		value.origin,
-		value.operation
-	].map(lpText);
-	const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", payload));
-	return concat([...fields, lp(digest)]);
-}
-/** Encode a decoded enrollment candidate; no key validity, proof or authority is established. */
-function enrollmentSigningBytes(value) {
-	requireValue$1(value.profile === "local-v1", "enrollment profile");
-	for (const id of [
-		value.machineId,
-		value.windowId,
-		value.offerId
-	]) uuid(id);
-	origin(value.origin);
-	requireValue$1(value.kind === "addon" && addonOrigin(value.origin) || value.kind === "browser" && doorOrigin(value.origin) || value.kind === "cli" && value.origin === "cli", "kind/origin");
-	const name = text$1(value.name);
-	requireValue$1(name.length >= 1 && name.length <= 64 && value.name.trim().length > 0 && !Array.from(value.name).some((character) => {
-		const point = character.codePointAt(0);
-		return point <= 31 || point >= 127 && point <= 159;
-	}), "name");
-	return concat([
-		lpText("tmt-device-pair-v1"),
-		lpText(value.profile),
-		lpText(value.machineId),
-		lpText(value.windowId),
-		lpText(value.offerId),
-		binary(value.serverChallenge, 16),
-		binary(value.clientNonce, 16),
-		lpText(value.kind),
-		lpText(value.origin),
-		lp(name),
-		binary(value.publicKey, 32)
-	]);
-}
-/** Frame already canonical enrollment bytes and an already computed full MAC; do not compute it. */
-function enrollmentPossessionSigningBytes(enrollment, mac) {
-	requireValue$1(enrollment instanceof Uint8Array, "enrollment bytes");
-	return concat([
-		lpText("tmt-device-pair-possession-v1"),
-		lp(enrollment),
-		binary(mac, 32)
-	]);
-}
-/** Distinct from enrollment: a live device cancels an automatic offer, never enrolls. */
-function enrollmentCancellationSigningBytes(enrollment, mac) {
-	requireValue$1(enrollment instanceof Uint8Array, "enrollment bytes");
-	return concat([
-		lpText("tmt-device-pair-cancel-v1"),
-		lp(enrollment),
-		binary(mac, 32)
-	]);
-}
-var EXTENSION = /^[a-z][a-z0-9-]{0,31}$/;
-/** `tmt-ext-cert-v1` signing input: a device key certifies an extension key. */
-function extCertSigningBytes(value) {
-	requireValue$1(typeof value.extension === "string" && EXTENSION.test(value.extension), "extension");
-	requireValue$1(value.purpose === "sign" || value.purpose === "enc", "purpose");
-	requireValue$1(Number.isSafeInteger(value.issuedAtMs) && value.issuedAtMs >= 0, "certificate time");
-	return concat([
-		lpText("tmt-ext-cert-v1"),
-		lpText(value.extension),
-		lpText(value.purpose),
-		binary(value.publicKey, 32),
-		lpText(String(value.issuedAtMs))
-	]);
-}
-/** HMAC input for `K_response`, keyed by the pairing code. */
-function responseKeyInput(enrollment) {
-	requireValue$1(enrollment instanceof Uint8Array, "enrollment bytes");
-	return concat([lpText("tmt-device-pair-response-key-v1"), lp(enrollment)]);
-}
-/** HMAC input for `serverProof`, keyed by `K_response`, over the exact receipt bytes. */
-function serverProofInput(receipt) {
-	requireValue$1(receipt instanceof Uint8Array, "receipt bytes");
-	return concat([lpText("tmt-device-pair-response-v1"), lp(receipt)]);
-}
-/**
-* Decode a pairing code after removing ASCII spaces and hyphens only. Anything
-* else, a wrong length or nonzero unused bits refuses.
-*/
-function pairingCode(textValue) {
-	const symbols = textValue.replace(/[ -]/g, "");
-	requireValue$1(symbols.length === 26, "pairing code length");
-	const code = /* @__PURE__ */ new Uint8Array(16);
-	let buffer = 0;
-	let bits = 0;
-	let index = 0;
-	for (const symbol of symbols) {
-		const value = BASE32.indexOf(symbol);
-		requireValue$1(value >= 0, "pairing code alphabet");
-		buffer = (buffer << 5 | value) & 4095;
-		bits += 5;
-		if (bits >= 8) {
-			bits -= 8;
-			code[index++] = buffer >> bits & 255;
-		}
-	}
-	requireValue$1(index === 16 && (buffer & (1 << bits) - 1) === 0, "pairing code unused bits");
-	return code;
-}
-/**
-* Four 11-bit indexes into the pinned BIP-39 English list (bitcoin/bips
-* ce1862ac, SHA-256 2f5eed53…), from the first 44 bits of the key fingerprint.
-* Comparison text only, never a recovery mnemonic.
-*/
-async function fingerprintIndexes(publicKey) {
-	const input = new Uint8Array(concat([lpText("tmt-local-key-fingerprint-v1"), binary(publicKey, 32)]));
-	const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", input));
-	let bits = 0n;
-	for (const byte of digest.subarray(0, 6)) bits = bits << 8n | BigInt(byte);
-	bits >>= 4n;
-	const index = (shift) => Number(bits >> shift & 2047n);
-	return [
-		index(33n),
-		index(22n),
-		index(11n),
-		index(0n)
-	];
-}
-var BASE64URL = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
-/** Unpadded RFC 4648 base64url. */
-function base64url(bytes) {
-	requireValue$1(bytes instanceof Uint8Array, "base64url bytes");
-	let text = "";
-	for (let index = 0; index < bytes.length; index += 3) {
-		const chunk = bytes[index] << 16 | (bytes[index + 1] ?? 0) << 8 | (bytes[index + 2] ?? 0);
-		const symbols = Math.min(4, Math.ceil((bytes.length - index) * 8 / 6));
-		for (let symbol = 0; symbol < symbols; symbol++) text += BASE64URL[chunk >> 18 - 6 * symbol & 63];
-	}
-	return text;
-}
-/**
-* Decode exactly `length` bytes of strict base64url: no padding, no other
-* alphabet or whitespace, and zero unused bits, so each value has one spelling.
-*/
-function base64urlBytes(textValue, length) {
-	requireValue$1(typeof textValue === "string" && textValue.length % 4 !== 1, "base64url length");
-	const bytes = new Uint8Array(Math.floor(textValue.length * 6 / 8));
-	let buffer = 0;
-	let bits = 0;
-	let index = 0;
-	for (const symbol of textValue) {
-		const value = BASE64URL.indexOf(symbol);
-		requireValue$1(value >= 0, "base64url alphabet");
-		buffer = (buffer << 6 | value) & 16383;
-		bits += 6;
-		if (bits >= 8) {
-			bits -= 8;
-			bytes[index++] = buffer >> bits & 255;
-		}
-	}
-	requireValue$1((buffer & (1 << bits) - 1) === 0, "base64url unused bits");
-	requireValue$1(bytes.length === length, "base64url decoded length");
-	return bytes;
-}
-//#endregion
-//#region src/session-channel.ts
-var owned$1 = (bytes) => new Uint8Array(bytes);
-/** The imported verify key of each channel's private pinned machine-key copy, imported on first
-* use. Other callers' bytes are never cached, so this holds at most one key per live channel. */
-var channelKeys = /* @__PURE__ */ new WeakMap();
-var importVerify = (publicKey) => crypto.subtle.importKey("raw", owned$1(publicKey), "Ed25519", false, ["verify"]);
-function verifyKey(publicKey) {
-	const cached = channelKeys.get(publicKey);
-	if (cached === void 0) return importVerify(publicKey);
-	if (cached) return cached;
-	const imported = importVerify(publicKey);
-	channelKeys.set(publicKey, imported);
-	imported.catch(() => channelKeys.set(publicKey, null));
-	return imported;
-}
-async function verifyEd25519(publicKey, message, signature) {
-	const key = await verifyKey(publicKey);
-	return signature.length === 64 && crypto.subtle.verify("Ed25519", key, owned$1(signature), owned$1(message));
-}
-var channels = /* @__PURE__ */ new WeakMap();
-function registerChannel(session, paired, key, windowId, fetch) {
-	const machinePublicKey = new Uint8Array(paired.machinePublicKey);
-	channelKeys.set(machinePublicKey, null);
-	channels.set(session, {
-		paired: {
-			...paired,
-			machinePublicKey
-		},
-		key,
-		windowId,
-		sessionId: session.sessionId,
-		fetch,
-		clientSequence: 1n,
-		machineSequence: 1n,
-		tail: Promise.resolve(),
-		ended: false
-	});
-}
-var channelFor = (session) => channels.get(session);
-/** Authenticate exact bytes and correlation before the operation parses its payload. */
-async function verifyResponse(value, paired, expected) {
-	function valid(condition) {
-		if (!condition) throw new Error("Invalid machine response.");
-	}
-	valid(typeof value === "object" && value !== null && !Array.isArray(value));
-	const reply = value;
-	const text = (name) => {
-		const value = reply[name];
-		valid(typeof value === "string");
-		return value;
-	};
-	valid(reply.version === 1 && text("profile") === "local-v1" && text("kind") === "response" && text("correlationId") === expected.id && text("machineId") === paired.machineId && text("windowId") === expected.windowId && text("clientId") === paired.clientId && text("origin") === paired.origin && text("operation") === expected.operation && Number.isSafeInteger(reply.timestampMs));
-	const sessionId = text("sessionId");
-	valid(expected.sessionId === void 0 || sessionId === expected.sessionId);
-	const payloadText = text("payload");
-	const payload = base64urlBytes(payloadText, Math.floor(payloadText.length * 6 / 8));
-	const signed = await envelopeSigningBytes({
-		version: 1,
-		profile: "local-v1",
-		kind: "response",
-		id: text("id"),
-		correlationId: expected.id,
-		machineId: paired.machineId,
-		windowId: expected.windowId,
-		clientId: paired.clientId,
-		sessionId,
-		sequence: text("sequence"),
-		timestampMs: reply.timestampMs,
-		origin: paired.origin,
-		operation: expected.operation,
-		payload
-	});
-	const sequence = BigInt(text("sequence"));
-	valid(sequence > expected.after);
-	valid(await verifyEd25519(paired.machinePublicKey, signed, base64urlBytes(text("signature"), 64)));
-	return {
-		payload,
-		sequence,
-		sessionId
-	};
-}
-//#endregion
-//#region src/operations.ts
-/** Unknown outcome only; the caller retains its operation ID for read-only recovery. */
-var ClientError = class extends Error {
-	code;
-	operationId;
-	constructor(code, message, operationId) {
-		super(message);
-		this.code = code;
-		this.operationId = operationId;
-		this.name = "ClientError";
-	}
-};
-/** Known refusal; send/operation return pre-effect codes as state instead. */
-var RefusalError = class extends Error {
-	code;
-	retryAfterMs;
-	limit;
-	settingsUrl;
-	scope;
-	constructor(code, retryAfterMs, limit, settingsUrl, scope) {
-		super(`Remote operation refused: ${code}.`);
-		this.code = code;
-		this.retryAfterMs = retryAfterMs;
-		this.limit = limit;
-		this.settingsUrl = settingsUrl;
-		this.scope = scope;
-		this.name = "RefusalError";
-	}
-};
-var SequenceMismatch = class extends Error {};
-var PRE_EFFECT = /* @__PURE__ */ new Set([
-	"REMOTE_SCOPE_DENIED",
-	"REMOTE_INPUT_INVALID",
-	"REMOTE_RATE_LIMITED",
-	"REMOTE_INTENT_CONFLICT",
-	"REMOTE_CLOSED",
-	"REMOTE_SESSION_ENDED",
-	"REMOTE_SESSION_EVICTED"
-]);
-var MANAGEMENT_PRE_EFFECT = /* @__PURE__ */ new Set([
-	"REMOTE_SCOPE_DENIED",
-	"REMOTE_INPUT_INVALID",
-	"REMOTE_RATE_LIMITED",
-	"REMOTE_INTENT_CONFLICT",
-	"REMOTE_INPUT_TOO_LARGE",
-	"REMOTE_MANAGEMENT_READ_ONLY",
-	"REMOTE_DEVICE_REVOKED",
-	"REMOTE_DEVICE_NOT_FOUND",
-	"REMOTE_SETTINGS_UNAVAILABLE",
-	"REMOTE_MANAGEMENT_CAPACITY",
-	"REMOTE_DEVICE_LIST_CHANGED",
-	"REMOTE_DEVICE_REMOVAL_LIMIT",
-	"REMOTE_MEMBER_OWNER_REQUIRED",
-	"REMOTE_MEMBER_CONFLICT"
-]);
-var UUID$3 = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
-var V4$1 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
-var coreId = (value) => typeof value === "string" && UUID$3.test(value) && value !== "00000000-0000-0000-0000-000000000000";
-var requestId = (value) => typeof value === "string" && value.startsWith("req_") && coreId(value.slice(4));
-var utf8$1 = new TextEncoder();
-var strictUtf8$1 = new TextDecoder("utf-8", { fatal: true });
-var MAX_SEQUENCE = 18446744073709551615n;
-function valid$6(condition) {
-	if (!condition) throw new Error("Invalid operation response.");
-}
-function input$1(condition) {
-	if (!condition) throw new TypeError("Invalid Remote operation input.");
-}
-function record$1(value) {
-	valid$6(typeof value === "object" && value !== null && !Array.isArray(value));
-	return value;
-}
-function reason(value) {
-	if (value.reason === void 0) return {};
-	valid$6(typeof value.reason === "string" && utf8$1.encode(value.reason).length <= 256);
-	return { reason: value.reason };
-}
-/** One plain line of at most 256 bytes, sent with a `reason`: Core's sentence for its code. */
-function reasonText(value) {
-	if (value.reasonText === void 0) return {};
-	const text = value.reasonText;
-	valid$6(typeof text === "string" && value.reason !== void 0 && text.length > 0 && utf8$1.encode(text).length <= 256 && !/\p{Cc}/u.test(text));
-	return { reasonText: text };
-}
-var MESSAGE_STATES = [
-	"sent",
-	"batched",
-	"delivered",
-	"working",
-	"unconfirmed",
-	"not_sent",
-	"answered"
-];
-var timestamp$1 = (value) => value === null || typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
-/** Optional, and exact when present: a state that does not parse makes the whole reply unverifiable.
-* A well-formed state this SDK does not know is dropped and the rest of the reply kept, so a new
-* Core state needs an additive SDK release but never breaks result(). */
-function messageState(value) {
-	if (value.messageState === void 0) return {};
-	const state = record$1(value.messageState);
-	if (typeof state.state === "string" && !MESSAGE_STATES.includes(state.state)) return {};
-	valid$6(Object.keys(state).sort().join() === "canSendNow,latestMs,reason,remainingMs,state" && MESSAGE_STATES.includes(state.state) && typeof state.canSendNow === "boolean" && timestamp$1(state.latestMs) && timestamp$1(state.remainingMs));
-	const why = record$1(state.reason);
-	valid$6(Object.keys(why).sort().join() === "code,text" && typeof why.code === "string" && /^[a-z][a-z0-9_]{0,63}$/.test(why.code) && typeof why.text === "string" && utf8$1.encode(why.text).length <= 256);
-	return { messageState: {
-		state: state.state,
-		reason: {
-			code: why.code,
-			text: why.text
-		},
-		latestMs: state.latestMs,
-		remainingMs: state.remainingMs,
-		canSendNow: state.canSendNow
-	} };
-}
-var USER_NAME_REASONS = [
-	"USER_NAME_UNAVAILABLE",
-	"USER_NAME_INVALID",
-	"USER_NAME_TAKEN"
-];
-function text(value) {
-	return typeof value === "string" && value.length > 0 && utf8$1.encode(value).length <= 512;
-}
-/** Optional, and exact when present: a notice that does not parse makes the whole reply unverifiable. */
-function identity$1(value) {
-	if (value.identity === void 0) return {};
-	const notice = record$1(value.identity);
-	const keys = Object.keys(notice).sort().join();
-	if (notice.state === "anonymous") {
-		valid$6(keys === "message,reason,state" && USER_NAME_REASONS.includes(notice.reason));
-		valid$6(text(notice.message));
-		return { identity: {
-			state: "anonymous",
-			reason: notice.reason,
-			message: notice.message
-		} };
-	}
-	valid$6(notice.state === "person" && keys === "name,renamedFrom,state");
-	valid$6(text(notice.name) && text(notice.renamedFrom));
-	return { identity: {
-		state: "person",
-		name: notice.name,
-		renamedFrom: notice.renamedFrom
-	} };
-}
-function sendState(value, id) {
-	return {
-		...sendStateBase(value, id),
-		...identity$1(record$1(value))
-	};
-}
-function sendStateBase(value, id) {
-	const state = record$1(value);
-	valid$6(state.operationId === id);
-	switch (state.state) {
-		case "held": return {
-			state: "held",
-			operationId: id
-		};
-		case "accepted":
-			valid$6(requestId(state.requestId));
-			return {
-				state: "accepted",
-				operationId: id,
-				requestId: state.requestId
-			};
-		case "uncertain":
-			valid$6(state.requestId === void 0 || requestId(state.requestId));
-			return {
-				state: "uncertain",
-				operationId: id,
-				...state.requestId === void 0 ? {} : { requestId: state.requestId }
-			};
-		case "refused":
-		case "cancelled": return {
-			state: state.state,
-			operationId: id,
-			...reason(state)
-		};
-		default: throw new Error("Invalid send state.");
-	}
-}
-function resultState(value, id) {
-	const state = record$1(value);
-	valid$6(state.requestId === id);
-	const requestMessage = {};
-	if (Object.hasOwn(state, "requestMessage")) {
-		valid$6(state.requestMessage === null || typeof state.requestMessage === "string");
-		requestMessage.requestMessage = state.requestMessage;
-	}
-	switch (state.state) {
-		case "pending": return {
-			state: "pending",
-			requestId: id,
-			...messageState(state),
-			...requestMessage
-		};
-		case "replied":
-			valid$6(typeof state.message === "string");
-			return {
-				state: "replied",
-				requestId: id,
-				message: state.message,
-				...requestMessage
-			};
-		case "unavailable": return {
-			state: "unavailable",
-			requestId: id,
-			...reason(state),
-			...requestMessage
-		};
-		default: throw new Error("Invalid result state.");
-	}
-}
-var SEND_NOW_STATES = [
-	"sent",
-	"already",
-	"refused",
-	"unconfirmed",
-	"unavailable"
-];
-/** The reply to a send-now ask. The request ID must be the asked one; an unknown state is
-* `unconfirmed`, so a future state can never read as `sent`. */
-function sendNowState(value, id) {
-	const state = record$1(value);
-	valid$6(state.requestId === id);
-	return {
-		state: SEND_NOW_STATES.includes(state.state) ? state.state : "unconfirmed",
-		requestId: id,
-		...reason(state),
-		...reasonText(state),
-		...messageState(state)
-	};
-}
-function agents(value) {
-	const rows = record$1(value).identities;
-	valid$6(Array.isArray(rows));
-	return rows.map((value) => {
-		const row = record$1(value);
-		valid$6(coreId(row.id) && typeof row.name === "string" && (row.presence === "active" || row.presence === "offline" || row.presence === "unknown"));
-		const activity = row.activity;
-		const observedAtMs = row.observedAtMs;
-		return {
-			id: row.id,
-			name: row.name,
-			presence: row.presence,
-			...Object.hasOwn(row, "delivery") ? { delivery: row.delivery } : {},
-			...row.runningDriver === "claude" || row.runningDriver === "codex" ? { runningDriver: row.runningDriver } : {},
-			...activity !== null && typeof activity === "object" && !Array.isArray(activity) && "state" in activity && "sinceMs" in activity && (activity.state === "working" || activity.state === "idle" || activity.state === "unknown" || activity.state === "ended") && (activity.sinceMs === null || typeof activity.sinceMs === "number" && Number.isSafeInteger(activity.sinceMs) && activity.sinceMs >= 0) ? { activity: {
-				state: activity.state,
-				sinceMs: activity.sinceMs
-			} } : {},
-			...typeof observedAtMs === "number" && Number.isSafeInteger(observedAtMs) && observedAtMs >= 0 ? { observedAtMs } : {}
-		};
-	});
-}
-function remoteError(value, address) {
-	if (!Object.hasOwn(value, "error")) return void 0;
-	const error = record$1(value.error);
-	valid$6(typeof error.code === "string" && /^[A-Z][A-Z0-9_]{0,63}$/.test(error.code) && typeof error.message === "string");
-	const scope = error.scope;
-	valid$6(scope === void 0 || error.code === "REMOTE_SCOPE_DENIED" && scope === "talk");
-	const limit = error.limit;
-	valid$6(limit === void 0 || typeof limit === "number" && Number.isSafeInteger(limit) && limit > 0);
-	valid$6(!["REMOTE_SESSION_EVICTED", "REMOTE_SESSION_LIMIT"].includes(error.code) || limit !== void 0);
-	let settingsUrl;
-	if (error.settingsUrl !== void 0 && error.settingsUrl !== null) {
-		valid$6(typeof error.settingsUrl === "string" && error.settingsUrl.length > 0 && error.settingsUrl.length <= 2048);
-		const url = new URL(error.settingsUrl, address);
-		const door = new URL(address);
-		valid$6(url.origin === door.origin && !url.username && !url.password && ["http:", "https:"].includes(url.protocol));
-		settingsUrl = url.href;
-	}
-	const retry = error.retryAfterMs;
-	valid$6(retry === void 0 || typeof retry === "number" && Number.isSafeInteger(retry) && retry >= 0 && retry <= 6e4);
-	if (error.code === "REMOTE_REPLAY") return new SequenceMismatch();
-	valid$6(PRE_EFFECT.has(error.code) || [
-		"REMOTE_GRANT_CHANGED",
-		"REMOTE_SERVE_STOPPED",
-		"REMOTE_SESSION_LIMIT",
-		"REMOTE_INPUT_TOO_LARGE",
-		"REMOTE_STATE_UNAVAILABLE",
-		"REMOTE_CORE_UNAVAILABLE",
-		"REMOTE_MANAGEMENT_READ_ONLY",
-		"REMOTE_MANAGEMENT_UNAVAILABLE",
-		"REMOTE_INVITATION_BUSY",
-		"REMOTE_INVITATION_CAPACITY",
-		"REMOTE_INVITATION_UNAVAILABLE",
-		"REMOTE_INVITATION_INVALID",
-		"REMOTE_INVITATION_STOPPED",
-		"REMOTE_INVITATION_DECIDED",
-		"REMOTE_ALREADY_PAIRED",
-		"REMOTE_GRANT_EXPIRED",
-		"REMOTE_DEVICE_REVOKED",
-		"REMOTE_DEVICE_NOT_FOUND",
-		"REMOTE_SETTINGS_UNAVAILABLE",
-		"REMOTE_MANAGEMENT_CAPACITY",
-		"REMOTE_DEVICE_LIST_CHANGED",
-		"REMOTE_DEVICE_REMOVAL_LIMIT",
-		"REMOTE_MEMBER_OWNER_REQUIRED",
-		"REMOTE_MEMBER_CONFLICT"
-	].includes(error.code));
-	return new RefusalError(error.code, retry, limit, settingsUrl, scope);
-}
-function enqueue(channel, action) {
-	const pending = channel.tail.then(action);
-	channel.tail = pending.then(() => void 0, () => void 0);
-	return pending;
-}
-/** One attempt; an abandoned fetch can finish without touching live counters. */
-async function attempt(channel, timeoutMs, operation, id, payload, sequence, parse, mutationOutcome = false) {
-	const abort = new AbortController();
-	let timer;
-	let published = false;
-	let failure = "transport_failure";
-	try {
-		return await Promise.race([(async () => {
-			const envelope = {
-				version: 1,
-				profile: "local-v1",
-				kind: "request",
-				id,
-				correlationId: null,
-				machineId: channel.paired.machineId,
-				windowId: channel.windowId,
-				clientId: channel.paired.clientId,
-				sessionId: channel.sessionId,
-				sequence: sequence.toString(),
-				timestampMs: Date.now(),
-				origin: channel.paired.origin,
-				operation
-			};
-			const signature = await channel.key.sign(await envelopeSigningBytes({
-				...envelope,
-				payload
-			}));
-			if (abort.signal.aborted) throw new Error("Abandoned signing.");
-			published = true;
-			channel.clientSequence = sequence + 1n;
-			const send = channel.fetch;
-			const response = await send(`${channel.paired.address}/append`, {
-				method: "POST",
-				headers: { "Content-Type": "application/json" },
-				credentials: "omit",
-				signal: abort.signal,
-				body: JSON.stringify({
-					...envelope,
-					payload: base64url(payload),
-					signature: base64url(signature)
-				})
-			});
-			if (abort.signal.aborted) throw new Error("Abandoned response.");
-			if (response.status === 404) {
-				channel.ended = true;
-				if (mutationOutcome) throw new Error("Mutation acknowledgment is unconfirmed.");
-				throw new RefusalError("REMOTE_SESSION_ENDED");
-			}
-			if (response.status !== 200) throw new Error("Unconfirmed transport response.");
-			failure = "unverifiable_response";
-			const reply = await verifyResponse(await response.json(), channel.paired, {
-				id,
-				windowId: channel.windowId,
-				operation,
-				sessionId: channel.sessionId,
-				after: channel.machineSequence
-			});
-			if (abort.signal.aborted) throw new Error("Abandoned response.");
-			channel.machineSequence = reply.sequence;
-			const value = record$1(JSON.parse(strictUtf8$1.decode(reply.payload)));
-			const error = remoteError(value, channel.paired.address);
-			if (error) {
-				if (error instanceof RefusalError && [
-					"REMOTE_CLOSED",
-					"REMOTE_GRANT_CHANGED",
-					"REMOTE_SERVE_STOPPED",
-					"REMOTE_SESSION_ENDED",
-					"REMOTE_SESSION_EVICTED"
-				].includes(error.code)) channel.ended = true;
-				if (mutationOutcome && error instanceof RefusalError && !MANAGEMENT_PRE_EFFECT.has(error.code)) {
-					failure = "outcome_unconfirmed";
-					throw new Error("Signed failure does not establish the management outcome.");
-				}
-				throw error;
-			}
-			return parse(value);
-		})(), new Promise((_, reject) => {
-			timer = setTimeout(() => {
-				failure = "timeout";
-				abort.abort();
-				reject(/* @__PURE__ */ new Error("Timed out."));
-			}, timeoutMs);
-		})]);
-	} catch (error) {
-		if (error instanceof RefusalError || error instanceof SequenceMismatch) throw error;
-		if (!published) throw new TypeError("Remote operation could not be signed.");
-		throw new ClientError(failure, {
-			outcome_unconfirmed: "Remote management outcome is unconfirmed; observe the original operation.",
-			timeout: "Remote outcome is unknown after timeout; observe the original operation.",
-			transport_failure: "Remote transport outcome is unknown; observe the original operation.",
-			unverifiable_response: "Remote response could not be verified; observe the original operation.",
-			sequence_unavailable: "Remote sequence recovery failed; reopen before observing the original operation."
-		}[failure]);
-	} finally {
-		clearTimeout(timer);
-		abort.abort();
-	}
-}
-function parseCapabilities(value) {
-	const reply = record$1(value);
-	valid$6(reply.version === 1 && reply.profile === "local-v1" && reply.binding === "loopback-http");
-	valid$6(Array.isArray(reply.operations) && reply.operations.every((value) => typeof value === "string"));
-	record$1(reply.limits);
-	return reply.operations;
-}
-/** Scope-free reads synchronize the lane; the caller's operation is never a probe. */
-async function synchronize(channel, timeoutMs) {
-	const unresolved = channel.uncertainSequence;
-	if (unresolved === void 0) return;
-	const unavailable = () => new ClientError("sequence_unavailable", "Remote sequence recovery failed; reopen before observing the original operation.");
-	if (unresolved === "unavailable") throw unavailable();
-	const id = crypto.randomUUID();
-	const payload = utf8$1.encode("{}");
-	try {
-		try {
-			await attempt(channel, timeoutMs, "capabilities", id, payload, channel.clientSequence, parseCapabilities);
-		} catch (error) {
-			if (!(error instanceof SequenceMismatch)) throw error;
-			await attempt(channel, timeoutMs, "capabilities", id, payload, unresolved, parseCapabilities);
-		}
-		channel.uncertainSequence = void 0;
-	} catch (error) {
-		if (channel.ended) throw error;
-		channel.uncertainSequence = "unavailable";
-		throw unavailable();
-	}
-}
-async function invoke(channel, timeoutMs, operation, id, payload, parse, mutationOutcome = false) {
-	if (channel.ended || channel.clientSequence > MAX_SEQUENCE) throw new RefusalError("REMOTE_SESSION_ENDED");
-	await synchronize(channel, timeoutMs);
-	if (channel.clientSequence > MAX_SEQUENCE) throw new RefusalError("REMOTE_SESSION_ENDED");
-	const sequence = channel.clientSequence;
-	try {
-		return await attempt(channel, timeoutMs, operation, id, payload, sequence, parse, mutationOutcome);
-	} catch (error) {
-		if (error instanceof SequenceMismatch) {
-			channel.uncertainSequence = "unavailable";
-			throw new ClientError("sequence_unavailable", "Remote sequence recovery failed; reopen before observing the original operation.");
-		}
-		if (!channel.ended && !(error instanceof TypeError)) channel.uncertainSequence = sequence;
-		throw error;
-	}
-}
-/** Package-internal primitive shared by agent and Remote management helpers.
-* It retains the verified Session's serialized lane, signer and response correlation.
-*/
-function verifiedSessionRequest(session, options = {}) {
-	const found = channelFor(session);
-	if (!found) throw new TypeError("Use a verified openSession or reopenSession result.");
-	const channel = found;
-	const timeoutMs = options.timeoutMs ?? 4e4;
-	input$1(Number.isSafeInteger(timeoutMs) && timeoutMs > 0 && timeoutMs <= 2147483647);
-	return function call(operation, id, value, parse, mutationOutcome = false) {
-		const payload = utf8$1.encode(JSON.stringify(value));
-		return enqueue(channel, () => invoke(channel, timeoutMs, operation, id, payload, parse, mutationOutcome));
-	};
-}
-/**
-* Constructing this helper opens nothing. Reuse the owner's existing Session;
-* after unknown send outcomes, observe operation(originalId) in that session.
-* Recovery never dispatches, reopens, or automatically allocates a dispatch ID.
-*/
-function operations(session, options = {}) {
-	const call = verifiedSessionRequest(session, options);
-	return {
-		listAgents: () => call("agents.list", crypto.randomUUID(), {}, agents),
-		async send(value) {
-			const { operationId, agentId, message } = value;
-			input$1(typeof operationId === "string" && V4$1.test(operationId) && typeof message === "string" && strictUtf8$1.decode(utf8$1.encode(message)) === message && !("room" in value) && !("recipientIds" in value) && coreId(agentId));
-			const frozen = {
-				operationId,
-				recipientIds: [agentId],
-				message,
-				kind: "request"
-			};
-			try {
-				return await call("dispatch.create", operationId, {
-					version: 1,
-					operation: "dispatch.create",
-					originator: "anonymous",
-					input: frozen
-				}, (value) => sendState(value, operationId));
-			} catch (error) {
-				if (error instanceof RefusalError && PRE_EFFECT.has(error.code)) return {
-					state: "refused",
-					operationId,
-					reason: error.code,
-					...error.limit === void 0 ? {} : { limit: error.limit },
-					...error.settingsUrl === void 0 ? {} : { settingsUrl: error.settingsUrl },
-					...error.scope === "talk" ? { scope: error.scope } : {}
-				};
-				if (error instanceof ClientError) throw new ClientError(error.code, error.message, operationId);
-				throw error;
-			}
-		},
-		async operation(operationId) {
-			input$1(coreId(operationId));
-			try {
-				return await call("operation.show", crypto.randomUUID(), { operationId }, (value) => sendState(value, operationId));
-			} catch (error) {
-				if (error instanceof RefusalError && PRE_EFFECT.has(error.code)) return {
-					state: "refused",
-					operationId,
-					reason: error.code,
-					...error.limit === void 0 ? {} : { limit: error.limit },
-					...error.settingsUrl === void 0 ? {} : { settingsUrl: error.settingsUrl },
-					...error.scope === "talk" ? { scope: error.scope } : {}
-				};
-				if (error instanceof ClientError) throw new ClientError(error.code, error.message, operationId);
-				throw error;
-			}
-		},
-		async result(id) {
-			input$1(requestId(id));
-			return call("result", crypto.randomUUID(), { requestId: id }, (value) => resultState(value, id));
-		},
-		async sendNow(id) {
-			input$1(requestId(id));
-			return call("requests.sendNow", crypto.randomUUID(), {
-				version: 1,
-				operation: "requests.sendNow",
-				input: { requestId: id }
-			}, (value) => sendNowState(value, id));
-		}
-	};
-}
-//#endregion
-//#region src/management-mutation.ts
-/** Both management facades share the existing verified signing lane and never retry effects. */
-async function managementMutation(call, operation, value, decode) {
-	const { operationId } = value;
-	try {
-		return await call(operation, operationId, value, decode, true);
-	} catch (error) {
-		if (error instanceof ClientError) throw new ClientError(error.code, error.message, operationId);
-		if (error instanceof RefusalError) return {
-			state: "refused",
-			operationId,
-			reason: error.code
-		};
-		throw error;
-	}
-}
-//#endregion
-//#region src/management-codec.ts
-function valid$5(condition) {
-	if (!condition) throw new Error("Invalid management response.");
-}
-function input(condition) {
-	if (!condition) throw new TypeError("Invalid management input.");
-}
-function object$2(value) {
-	valid$5(typeof value === "object" && value !== null && !Array.isArray(value));
-	return value;
-}
-function exact(value, keys) {
-	valid$5(Object.keys(value).length === keys.length && keys.every((key) => Object.hasOwn(value, key)));
-}
-var integer = (value) => Number.isSafeInteger(value) && value >= 0;
-/** The signed member service accepts nonblank names of at most 64 UTF-8 bytes. */
-function memberName(value) {
-	return typeof value === "string" && value.trim().length > 0 && new TextEncoder().encode(value).length <= 64 && ![...value].some((character) => character.charCodeAt(0) < 32 || character.charCodeAt(0) === 127);
-}
-//#endregion
-//#region src/firestore.ts
-var deploy = "tmt remote deploy firestore";
-var firestoreReasons = {
-	project: {
-		"not-configured": ["No Firebase project is set up.", true],
-		"access-lost": ["tmt can no longer reach the Firebase project.", true],
-		"not-checked": ["The Firebase project has not been checked.", false]
-	},
-	"sign-in": {
-		"provider-disabled": ["Sign-in is not enabled for the project.", true],
-		"permission-missing": ["This account isn't allowed to turn on sign-in for the project.", false],
-		"not-checked": ["Sign-in has not been checked.", false]
-	},
-	rules: {
-		"not-deployed": ["Firestore rules are not deployed.", true],
-		"out-of-date": ["Firestore rules are out of date.", true],
-		partial: ["Firestore rules are only partly deployed.", true],
-		"not-checked": ["Firestore rules have not been checked.", false]
-	},
-	indexes: {
-		building: [
-			"Firestore indexes are still building.",
-			true,
-			"Wait a few minutes, then run tmt remote deploy firestore."
-		],
-		"not-ready": [
-			"Firestore indexes have not been verified as ready.",
-			true,
-			"Run tmt remote deploy firestore."
-		],
-		"not-checked": [
-			"Firestore index readiness has not been checked.",
-			true,
-			"Run tmt remote deploy firestore."
-		]
-	},
-	"plan-tier": {
-		"paid-plan-required": ["This needs a paid Firebase plan.", false],
-		"not-checked": ["The Firebase plan has not been checked.", false]
-	},
-	quota: {
-		"headroom-low": ["Today's free Firebase quota is almost used up.", false],
-		exhausted: ["Today's free Firebase quota is used up.", false],
-		"not-checked": ["The free Firebase quota has not been checked.", false]
-	},
-	support: { "not-implemented": ["This isn't available in this release yet.", false] }
-};
-var firestoreSpecs = [
-	["sharing", [
-		"project",
-		"sign-in",
-		"rules",
-		"indexes",
-		"plan-tier",
-		"quota"
-	]],
-	["operations", ["plan-tier", "support"]],
-	["attachments", [
-		"support",
-		"project",
-		"rules",
-		"quota"
-	]]
-];
-function requireValid(condition) {
-	if (!condition) throw new Error("Invalid Firestore readiness response.");
-}
-function object$1(value) {
-	requireValid(typeof value === "object" && value !== null && !Array.isArray(value));
-	return value;
-}
-function keys(row, expected) {
-	requireValid(Object.keys(row).length === expected.length && expected.every((key) => Object.hasOwn(row, key)));
-}
-function parseFirestoreLayers(value) {
-	requireValid(Array.isArray(value));
-	if (!value.length) return [];
-	requireValid(value.length === firestoreSpecs.length);
-	for (const [index, [layer, items]] of firestoreSpecs.entries()) {
-		const row = object$1(value[index]);
-		keys(row, [
-			"layer",
-			"state",
-			"prerequisites"
-		]);
-		requireValid(row.layer === layer && Array.isArray(row.prerequisites) && row.prerequisites.length === items.length);
-		const states = [];
-		for (const [i, item] of items.entries()) {
-			const entry = object$1(row.prerequisites[i]);
-			requireValid(entry.item === item && [
-				"enabled",
-				"not-enabled",
-				"unknown"
-			].includes(entry.state));
-			states.push(entry.state);
-			if (entry.state === "enabled") {
-				keys(entry, ["item", "state"]);
-				continue;
-			}
-			const reason = typeof entry.reason === "string" && Object.hasOwn(firestoreReasons[item], entry.reason) ? firestoreReasons[item][entry.reason] : void 0;
-			requireValid(reason && entry.state === "unknown" === (entry.reason === "not-checked"));
-			requireValid(entry.reason !== "paid-plan-required" || layer === "operations");
-			keys(entry, reason[1] ? [
-				"item",
-				"state",
-				"reason",
-				"next"
-			] : [
-				"item",
-				"state",
-				"reason"
-			]);
-			requireValid(entry.next === (reason[1] ? deploy : void 0));
-		}
-		const aggregate = states.includes("not-enabled") ? "not-enabled" : states.includes("unknown") ? "unknown" : "enabled";
-		requireValid(row.state === aggregate);
-	}
-	return value;
-}
-//#endregion
-//#region src/budget.ts
-var budget_exports = /* @__PURE__ */ __exportAll({
-	ACTIVE_SECONDS_PER_DAY: () => ACTIVE_SECONDS_PER_DAY,
-	BUDGET_EXHAUSTED: () => BUDGET_EXHAUSTED,
-	BudgetModel: () => BudgetModel,
-	BudgetModelError: () => BudgetModelError,
-	MAX_MEMBERS: () => MAX_MEMBERS,
-	READS_PER_DAY: () => READS_PER_DAY,
-	READ_LOOKUPS: () => 2,
-	REFUSE_PERCENT: () => 90,
-	WARN_PERCENT: () => 70,
-	WRITES_PER_DAY: () => WRITES_PER_DAY,
-	WRITE_LOOKUPS: () => 4,
-	classifyProviderExhausted: () => classifyProviderExhausted,
-	decide: () => decide,
-	exhaustedIsCurrent: () => exhaustedIsCurrent,
-	newUsage: () => newUsage,
-	pacificDay: () => pacificDay,
-	parsePublishedLimits: () => parsePublishedLimits,
-	publishedLimitRows: () => publishedLimitRows,
-	recordedUsage: () => recordedUsage,
-	usageAt: () => usageAt
-});
-/**
-* Free-plan (Spark) Firestore budget guard, the browser twin of the Rust `firestore_budget`
-* module (#2180). Pure arithmetic: no I/O and no clock (callers pass `nowMs`). Quotas are
-* project-wide, every client sees only its own traffic and Rules cannot read quotas, so the
-* guard works from what a client really has: the member count from the signed membership, the
-* page's parameters, its own persisted counter for today and these constants. It does not read
-* Google's counter, and the counter a client keeps is per browser and device, so other
-* devices' appends are invisible to it: `decide` is a local estimate and the provider's own
-* `resource-exhausted` answer is the backstop. Both implementations are tested against the
-* same independent vectors, so a change to either one fails until both agree; the dated
-* numbers and the derivation are in the Remote reference guide's free-plan table.
-*/
-/** Spark (no-cost) Firestore document reads per day. */
-var READS_PER_DAY = 5e4;
-/** Spark (no-cost) Firestore document writes per day. */
-var WRITES_PER_DAY = 2e4;
-/** Planning assumption for the minimum flush interval: this many active seconds per day. */
-var ACTIVE_SECONDS_PER_DAY = 7200;
-/** Largest member count the model accepts. */
-var MAX_MEMBERS = 1e4;
-/** The error code of a refusal made before any effect. */
-var BUDGET_EXHAUSTED = "REMOTE_BUDGET_EXHAUSTED";
-/**
-* `out_of_range`: no members, no writers, more writers than members, or too many members.
-* `free_plan_cannot_host`: the modeled share is too small for the guard to allow even one
-* append. A page like that is refused when the model is built, never as a pause that would end
-* at the next reset and begin again.
-*/
-var BudgetModelError = class extends Error {
-	code;
-	constructor(code) {
-		super(code === "out_of_range" ? "The page size is out of range." : "The free plan cannot host a page this size.");
-		this.code = code;
-		this.name = "BudgetModelError";
-	}
-};
-/** One shared page: `members` have it open (every one a listener), `writers` of them append. */
-var BudgetModel = class BudgetModel {
-	members;
-	writers;
-	constructor(members, writers) {
-		this.members = members;
-		this.writers = writers;
-	}
-	static create(members, writers) {
-		const whole = (value) => Number.isSafeInteger(value);
-		if (!(whole(members) && whole(writers) && members >= 1 && members <= 1e4 && writers >= 1 && writers <= members)) throw new BudgetModelError("out_of_range");
-		const model = new BudgetModel(members, writers);
-		if (model.refuseAt() === 0) throw new BudgetModelError("free_plan_cannot_host");
-		return model;
-	}
-	/** Reads one append costs the project, pessimistically: the writer's lookups, then each other listener's. */
-	readsPerAppend() {
-		return 4 + (this.members - 1) * 3;
-	}
-	/** Appends per day the free plan allows this page if it were the project's only traffic. */
-	dailyAppendLimit() {
-		return Math.min(Math.floor(READS_PER_DAY / this.readsPerAppend()), WRITES_PER_DAY);
-	}
-	/** One client's modeled share of the page's daily allowance. */
-	share() {
-		return Math.floor(this.dailyAppendLimit() / this.writers);
-	}
-	/** Appends after which the guard warns, and the count at which it refuses. */
-	warnAt() {
-		return Math.floor(this.share() * 70 / 100);
-	}
-	refuseAt() {
-		return Math.floor(this.share() * 90 / 100);
-	}
-	/** Shortest average interval between flushed updates, in milliseconds, that keeps the planning assumption. */
-	minFlushIntervalMs() {
-		const appends = Math.max(Math.floor(this.dailyAppendLimit() * 70 / 100), 1);
-		return Math.ceil(ACTIVE_SECONDS_PER_DAY * 1e3 / appends);
-	}
-	/** What the guard says about the next append, given how many this client sent today. */
-	assess(appendsToday) {
-		if (appendsToday >= this.refuseAt()) return "refuse";
-		if (appendsToday >= this.warnAt()) return "warn";
-		return "ok";
-	}
-};
-var DAY_MS = 864e5;
-var HOUR_MS = 36e5;
-var floorDiv = (value, divisor) => Math.floor(value / divisor);
-/** Days since 1970-01-01 of a proleptic Gregorian date. */
-function daysFromCivil(year, month, day) {
-	const y = month <= 2 ? year - 1 : year;
-	const era = floorDiv(y, 400);
-	const yoe = y - era * 400;
-	const doy = floorDiv(153 * ((month + 9) % 12) + 2, 5) + day - 1;
-	const doe = yoe * 365 + floorDiv(yoe, 4) - floorDiv(yoe, 100) + doy;
-	return era * 146097 + doe - 719468;
-}
-function civilYear(days) {
-	const z = days + 719468;
-	const era = floorDiv(z, 146097);
-	const doe = z - era * 146097;
-	const yoe = floorDiv(doe - floorDiv(doe, 1460) + floorDiv(doe, 36524) - floorDiv(doe, 146096), 365);
-	const mp = floorDiv(5 * (doe - (365 * yoe + floorDiv(yoe, 4) - floorDiv(yoe, 100))) + 2, 153);
-	const month = mp < 10 ? mp + 3 : mp - 9;
-	return yoe + era * 400 + (month <= 2 ? 1 : 0);
-}
-/** The n-th Sunday (1-based) of `month` in `year`, as a day number. */
-function nthSunday(year, month, n) {
-	const first = daysFromCivil(year, month, 1);
-	return first + (7 - ((first + 4) % 7 + 7) % 7) % 7 + (n - 1) * 7;
-}
-/** United States rule since 2007: daylight time from 02:00 local on the second Sunday of March to 02:00 local on the first Sunday of November. */
-function isDstLocal(localMs) {
-	const year = civilYear(floorDiv(localMs, DAY_MS));
-	const start = nthSunday(year, 3, 2) * DAY_MS + 2 * HOUR_MS;
-	const end = nthSunday(year, 11, 1) * DAY_MS + 2 * HOUR_MS;
-	return localMs >= start && localMs < end;
-}
-/** The Pacific UTC offset at a UTC instant: -8 h, or -7 h in daylight time. */
-function offsetMs(utcMs) {
-	const year = civilYear(floorDiv(utcMs - 8 * HOUR_MS, DAY_MS));
-	const start = nthSunday(year, 3, 2) * DAY_MS + 10 * HOUR_MS;
-	const end = nthSunday(year, 11, 1) * DAY_MS + 9 * HOUR_MS;
-	return utcMs >= start && utcMs < end ? -7 * HOUR_MS : -8 * HOUR_MS;
-}
-function pacificDay(nowMs) {
-	const day = floorDiv(nowMs + offsetMs(nowMs), DAY_MS);
-	const nextMidnightLocal = (day + 1) * DAY_MS;
-	return {
-		day,
-		resetAtMs: nextMidnightLocal - (isDstLocal(nextMidnightLocal) ? -7 * HOUR_MS : -8 * HOUR_MS)
-	};
-}
-function newUsage(nowMs) {
-	return {
-		day: pacificDay(nowMs).day,
-		appends: 0
-	};
-}
-/** The same usage if still the same Pacific day, else a fresh day. */
-function usageAt(usage, nowMs) {
-	return pacificDay(nowMs).day === usage.day ? usage : newUsage(nowMs);
-}
-/** Count one append sent. */
-function recordedUsage(usage, nowMs) {
-	const today = usageAt(usage, nowMs);
-	return {
-		...today,
-		appends: Math.min(today.appends + 1, Number.MAX_SAFE_INTEGER)
-	};
-}
-/** Judge the next append. Rolls the usage over to today first. */
-function decide(model, usage, nowMs) {
-	const today = usageAt(usage, nowMs);
-	const verdict = model.assess(today.appends);
-	if (verdict === "ok") return { decision: "allow" };
-	if (verdict === "warn") return { decision: "warn" };
-	const { resetAtMs } = pacificDay(nowMs);
-	return {
-		decision: "refuse",
-		resetAtMs,
-		retryAfterMs: Math.max(resetAtMs - nowMs, 0)
-	};
-}
-function classifyProviderExhausted(attempt, nowMs) {
-	const { day, resetAtMs } = pacificDay(nowMs);
-	const evidence = {
-		day,
-		resetAtMs
-	};
-	if (attempt.mutation) return {
-		outcome: { outcome: "unknown" },
-		evidence
-	};
-	return {
-		outcome: {
-			outcome: "refused",
-			resetAtMs,
-			retryAfterMs: Math.max(resetAtMs - nowMs, 0)
-		},
-		evidence
-	};
-}
-/** Still a statement about today's quota. */
-function exhaustedIsCurrent(evidence, nowMs) {
-	return nowMs < evidence.resetAtMs;
-}
-var publishedLimitRows = [
-	[
-		"readsPerDay",
-		"Document reads",
-		"day",
-		false
-	],
-	[
-		"writesPerDay",
-		"Document writes",
-		"day",
-		false
-	],
-	[
-		"deletesPerDay",
-		"Document deletes",
-		"day",
-		false
-	],
-	[
-		"storedBytes",
-		"Stored data",
-		"",
-		true
-	],
-	[
-		"egressBytesPerMonth",
-		"Data sent out",
-		"month",
-		true
-	],
-	[
-		"databases",
-		"Free databases per project",
-		"",
-		false
-	],
-	[
-		"compositeIndexes",
-		"Composite indexes",
-		"",
-		false
-	],
-	[
-		"singleFieldIndexConfigs",
-		"Single-field index configs",
-		"",
-		false
-	],
-	[
-		"documentBytes",
-		"Document size",
-		"",
-		true
-	],
-	[
-		"rulesLookupsPerRequest",
-		"Rules document lookups per request",
-		"",
-		false
-	]
-];
-function parsePublishedLimits(value) {
-	const object = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
-	const keys = (v, expected) => Object.keys(v).length === expected.length && expected.every((key) => Object.hasOwn(v, key));
-	if (!object(value) || !keys(value, [
-		"plan",
-		"readOn",
-		"resetsAt",
-		"limits",
-		"guard"
-	]) || value.plan !== "no-cost" || value.resetsAt !== "pacific-midnight" || typeof value.readOn !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value.readOn) || !object(value.limits) || !keys(value.limits, publishedLimitRows.map((row) => row[0])) || !Object.values(value.limits).every((n) => typeof n === "number" && Number.isSafeInteger(n) && n > 0) || !object(value.guard) || !keys(value.guard, ["warnPercent", "refusePercent"]) || !Number.isSafeInteger(value.guard.warnPercent) || !Number.isSafeInteger(value.guard.refusePercent) || !(value.guard.warnPercent > 0 && value.guard.warnPercent < value.guard.refusePercent && value.guard.refusePercent <= 100)) throw new Error("Invalid Firestore budget response.");
-	return value;
-}
-//#endregion
-//#region src/management.ts
-var UUID$2 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
-var decimal = (value) => typeof value === "string" && /^[1-9][0-9]{0,19}$/.test(value);
-function settings(value) {
-	const row = object$2(value);
-	exact(row, [
-		"open",
-		"source",
-		"sessionsPerDevice",
-		"sessionsPerDeviceSource",
-		"warning"
-	]);
-	valid$5(typeof row.open === "boolean" && ["default", "settings.json"].includes(row.source));
-	valid$5(row.sessionsPerDevice === null || decimal(row.sessionsPerDevice));
-	valid$5(["default", "settings.json"].includes(row.sessionsPerDeviceSource));
-	valid$5(row.warning === null || row.warning === "settings.json could not be read; defaults apply");
-	return row;
-}
-function device(value, activity = false) {
-	const row = object$2(value);
-	exact(row, [
-		"clientId",
-		"name",
-		"kind",
-		"issuedAtMs",
-		"expiresAtMs",
-		"revision",
-		"revoked",
-		"talkEnabled",
-		...activity ? [
-			"thisBrowser",
-			"liveSessionCount",
-			"lastActivityAtMs",
-			"lastUsedAtMs"
-		] : []
-	]);
-	valid$5(typeof row.clientId === "string" && UUID$2.test(row.clientId));
-	valid$5(typeof row.name === "string" && new TextEncoder().encode(row.name).length <= 64 && row.name.trim().length > 0 && ![...row.name].some((char) => char.charCodeAt(0) < 32 || char.charCodeAt(0) === 127));
-	valid$5([
-		"browser",
-		"addon",
-		"cli"
-	].includes(row.kind) && integer(row.issuedAtMs));
-	valid$5(row.expiresAtMs === null || integer(row.expiresAtMs));
-	valid$5(integer(row.revision) && row.revision > 0 && typeof row.revoked === "boolean" && typeof row.talkEnabled === "boolean");
-	if (activity) valid$5(typeof row.thisBrowser === "boolean" && integer(row.liveSessionCount) && (row.lastActivityAtMs === null || integer(row.lastActivityAtMs)) && (row.lastUsedAtMs === null || integer(row.lastUsedAtMs)));
-	return row;
-}
-var refusalCodes = /* @__PURE__ */ new Set([
-	"REMOTE_INVITATION_BUSY",
-	"REMOTE_INVITATION_CAPACITY",
-	"REMOTE_INVITATION_UNAVAILABLE",
-	"REMOTE_INVITATION_INVALID",
-	"REMOTE_INVITATION_STOPPED",
-	"REMOTE_INVITATION_DECIDED",
-	"REMOTE_ALREADY_PAIRED",
-	"REMOTE_SCOPE_DENIED",
-	"REMOTE_INPUT_INVALID",
-	"REMOTE_RATE_LIMITED",
-	"REMOTE_INTENT_CONFLICT",
-	"REMOTE_CLOSED",
-	"REMOTE_SESSION_ENDED",
-	"REMOTE_SESSION_EVICTED",
-	"REMOTE_INPUT_TOO_LARGE",
-	"REMOTE_STATE_UNAVAILABLE",
-	"REMOTE_MANAGEMENT_READ_ONLY",
-	"REMOTE_MANAGEMENT_UNAVAILABLE",
-	"REMOTE_DEVICE_REVOKED",
-	"REMOTE_DEVICE_NOT_FOUND",
-	"REMOTE_SETTINGS_UNAVAILABLE",
-	"REMOTE_MANAGEMENT_CAPACITY",
-	"REMOTE_DEVICE_LIST_CHANGED",
-	"REMOTE_DEVICE_REMOVAL_LIMIT",
-	"REMOTE_MEMBER_OWNER_REQUIRED",
-	"REMOTE_MEMBER_CONFLICT"
-]);
-function parseManagementOutcome(value, operationId) {
-	const row = object$2(value);
-	valid$5(row.operationId === operationId);
-	if (row.state === "committed") {
-		exact(row, [
-			"operationId",
-			"state",
-			"result",
-			"sessionEnded"
-		]);
-		valid$5(typeof row.sessionEnded === "boolean");
-		const result = object$2(row.result);
-		valid$5(Object.keys(result).length === 1);
-		if (Object.hasOwn(result, "settings")) settings(result.settings);
-		else if (Object.hasOwn(result, "removed")) valid$5(integer(result.removed) && result.removed <= 1e3 && row.sessionEnded === false);
-		else device(result.device);
-	} else {
-		exact(row, [
-			"operationId",
-			"state",
-			"reason"
-		]);
-		if (row.state === "unknown") valid$5(row.reason === "effect_outcome_unconfirmed");
-		else valid$5(row.state === "refused" && typeof row.reason === "string" && refusalCodes.has(row.reason));
-	}
-	return row;
-}
-/** Constructing this helper opens nothing. Unknown mutations are never resent.
-* After Session loss, explicitly reopen once and read operation(originalId).
-* Failed fresh admission changes access status; it cannot establish mutation outcome.
-*/
-function management(session, options = {}) {
-	const call = verifiedSessionRequest(session, options);
-	const clientId = channelFor(session).paired.clientId;
-	async function mutate(operation, value) {
-		const { operationId } = value;
-		input(UUID$2.test(operationId));
-		return managementMutation(call, operation, value, (reply) => {
-			const parsed = parseManagementOutcome(reply, operationId);
-			if (parsed.state === "committed") {
-				if (operation === "remote.settings.set") valid$5("settings" in parsed.result);
-				else if (operation === "remote.devices.remove-others") valid$5("removed" in parsed.result && parsed.sessionEnded === false);
-				else {
-					valid$5("device" in parsed.result && parsed.result.device.clientId === value.clientId);
-					if (operation === "remote.devices.rename") valid$5(parsed.result.device.name === value.name);
-					if (operation === "remote.devices.revoke") valid$5(parsed.result.device.revoked);
-					if (operation === "remote.devices.talk") valid$5(parsed.result.device.talkEnabled === value.enabled);
-				}
-			}
-			return parsed;
-		});
-	}
-	return {
-		clientId,
-		previewRemoveOthers: () => call("remote.devices.remove-others.preview", crypto.randomUUID(), {}, (value) => {
-			const row = object$2(value);
-			exact(row, ["count", "fingerprint"]);
-			valid$5(integer(row.count) && row.count <= 1e3 && typeof row.fingerprint === "string" && /^[0-9a-f]{64}$/.test(row.fingerprint));
-			return row;
-		}),
-		removeOthers: (change) => {
-			input(typeof change.fingerprint === "string" && /^[0-9a-f]{64}$/.test(change.fingerprint));
-			return mutate("remote.devices.remove-others", { ...change });
-		},
-		settings: ((options) => call("remote.settings.show", crypto.randomUUID(), options ?? {}, (value) => {
-			const row = object$2(value);
-			exact(row, [
-				"settings",
-				"capabilities",
-				"readOnlyReason",
-				...options ? ["firestoreLayers", "firestoreBudget"] : []
-			]);
-			if (options) {
-				parseFirestoreLayers(row.firestoreLayers);
-				parsePublishedLimits(row.firestoreBudget);
-			}
-			settings(row.settings);
-			const capabilities = object$2(row.capabilities);
-			exact(capabilities, ["settingsWrite", "devicesWrite"]);
-			valid$5(typeof capabilities.settingsWrite === "boolean" && typeof capabilities.devicesWrite === "boolean");
-			valid$5(row.readOnlyReason === null || row.readOnlyReason === "local_cli_required");
-			valid$5(capabilities.settingsWrite === capabilities.devicesWrite && capabilities.settingsWrite === (row.readOnlyReason === null));
-			return row;
-		})),
-		devices: (page) => {
-			input(Number.isInteger(page.limit) && page.limit >= 1 && page.limit <= 50 && (page.cursor === null || typeof page.cursor === "string" && /^[A-Za-z0-9_-]{98}$/.test(page.cursor)));
-			return call("remote.devices.list", crypto.randomUUID(), page, (value) => {
-				const row = object$2(value);
-				exact(row, ["devices", "nextCursor"]);
-				valid$5(Array.isArray(row.devices) && row.devices.length <= page.limit);
-				const ids = /* @__PURE__ */ new Set();
-				for (const entry of row.devices) {
-					const item = device(entry, true);
-					valid$5(!item.revoked && !ids.has(item.clientId));
-					ids.add(item.clientId);
-				}
-				valid$5(row.nextCursor === null || typeof row.nextCursor === "string" && /^[A-Za-z0-9_-]{98}$/.test(row.nextCursor));
-				return row;
-			});
-		},
-		set: (change) => {
-			input(change.setting === "open" && typeof change.value === "boolean" || change.setting === "sessions-per-device" && (change.value === null || decimal(change.value)));
-			return mutate("remote.settings.set", { ...change });
-		},
-		rename: (change) => {
-			input(UUID$2.test(change.clientId) && typeof change.name === "string" && change.name.trim().length > 0 && new TextEncoder().encode(change.name).length <= 64 && ![...change.name].some((char) => char.charCodeAt(0) < 32 || char.charCodeAt(0) === 127));
-			return mutate("remote.devices.rename", { ...change });
-		},
-		talk: (change) => {
-			input(UUID$2.test(change.clientId) && typeof change.enabled === "boolean");
-			return mutate("remote.devices.talk", { ...change });
-		},
-		revoke: (change) => {
-			input(UUID$2.test(change.clientId));
-			return mutate("remote.devices.revoke", { ...change });
-		},
-		operation: (operationId) => {
-			input(UUID$2.test(operationId));
-			return call("remote.management.operation", crypto.randomUUID(), { operationId }, (value) => parseManagementOutcome(value, operationId));
-		}
-	};
-}
-//#endregion
-//#region src/invitations.ts
-var UUID$1 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
-var id$1 = (value) => typeof value === "string" && UUID$1.test(value);
-var snapshot$1 = (value) => {
-	if (typeof value !== "string") return false;
-	try {
-		base64urlBytes(value, 32);
-		return true;
-	} catch {
-		return false;
-	}
-};
-function parsePendingInvitation(value) {
-	const row = object$2(value);
-	if (row.state === "none") exact(row, ["state"]);
-	else {
-		exact(row, [
-			"state",
-			"offerId",
-			"expiresAtMs",
-			"phase",
-			"localConfirmationKnown",
-			"cleanup",
-			"candidate"
-		]);
-		valid$5(row.state === "current" && id$1(row.offerId) && integer(row.expiresAtMs) && typeof row.localConfirmationKnown === "boolean");
-		valid$5([
-			"open",
-			"awaiting-owner",
-			"confirmed",
-			"refused",
-			"cancelled",
-			"expired",
-			"unconfirmed"
-		].includes(row.phase));
-		valid$5([
-			"not-requested",
-			"acknowledged",
-			"unconfirmed"
-		].includes(row.cleanup));
-		if (row.candidate !== null) {
-			const candidate = object$2(row.candidate);
-			exact(candidate, [
-				"clientId",
-				"name",
-				"words",
-				"snapshot"
-			]);
-			valid$5(row.phase === "awaiting-owner" && id$1(candidate.clientId) && snapshot$1(candidate.snapshot));
-			valid$5(typeof candidate.name === "string" && candidate.name.length > 0 && candidate.name.length <= 256 && Array.from(candidate.name).every((character) => character.charCodeAt(0) >= 32 && character.charCodeAt(0) !== 127));
-			valid$5(Array.isArray(candidate.words) && candidate.words.length === 4 && candidate.words.every((word) => typeof word === "string" && /^[a-z]+$/.test(word) && word.length <= 64));
-		}
-	}
-	return row;
-}
-function parseInvitationOutcome(value, operationId) {
-	const row = object$2(value);
-	if (row.state !== "committed") return parseManagementOutcome(value, operationId);
-	exact(row, [
-		"operationId",
-		"state",
-		"sessionEnded",
-		"result"
-	]);
-	valid$5(row.operationId === operationId && row.sessionEnded === false);
-	const result = object$2(row.result);
-	exact(result, ["invitation"]);
-	const invitation = object$2(result.invitation);
-	valid$5(id$1(invitation.offerId) && id$1(invitation.clientId));
-	if (invitation.state === "refused") exact(invitation, [
-		"offerId",
-		"clientId",
-		"state"
-	]);
-	else {
-		exact(invitation, [
-			"offerId",
-			"clientId",
-			"memberId",
-			"state",
-			"sendingEnabled"
-		]);
-		valid$5(invitation.state === "confirmed" && typeof invitation.memberId === "string" && invitation.memberId.length > 0 && invitation.memberId.length <= 128 && typeof invitation.sendingEnabled === "boolean");
-	}
-	return row;
-}
-function parseIssuedInvitationPage(value, remoteId) {
-	const page = object$2(value);
-	exact(page, [
-		"remoteId",
-		"invitations",
-		"nextCursor"
-	]);
-	valid$5(page.remoteId === remoteId && Array.isArray(page.invitations) && page.invitations.length <= 50);
-	valid$5(page.nextCursor === null || typeof page.nextCursor === "string" && /^[A-Za-z0-9_-]{1,128}$/.test(page.nextCursor));
-	const ids = /* @__PURE__ */ new Set();
-	for (const value of page.invitations) {
-		const row = object$2(value);
-		exact(row, [
-			"offerId",
-			"issuedAtMs",
-			"expiresAtMs",
-			"state",
-			"localConfirmationKnown",
-			"cleanup"
-		]);
-		valid$5(id$1(row.offerId) && !ids.has(row.offerId));
-		ids.add(row.offerId);
-		valid$5(integer(row.issuedAtMs) && integer(row.expiresAtMs) && row.expiresAtMs > row.issuedAtMs && row.expiresAtMs - row.issuedAtMs <= 6e5);
-		valid$5([
-			"open",
-			"awaiting-owner",
-			"confirmed",
-			"refused",
-			"cancelled",
-			"expired",
-			"unconfirmed",
-			"interrupted"
-		].includes(row.state));
-		valid$5(typeof row.localConfirmationKnown === "boolean" && [
-			"not-requested",
-			"acknowledged",
-			"unconfirmed"
-		].includes(row.cleanup));
-	}
-	return page;
-}
-function parseInvitationIssueOutcome(value, operationId, creatingRemote) {
-	const row = object$2(value);
-	if (row.state !== "committed") return parseManagementOutcome(value, operationId);
-	const secret = Object.hasOwn(row, "secret");
-	exact(row, [
-		"operationId",
-		"state",
-		"sessionEnded",
-		"result",
-		...secret ? ["secret"] : []
-	]);
-	valid$5(row.operationId === operationId && row.sessionEnded === false);
-	const result = object$2(row.result);
-	exact(result, ["invitation"]);
-	const invite = object$2(result.invitation);
-	valid$5(id$1(invite.offerId));
-	if (creatingRemote !== void 0) valid$5(invite.state === "created");
-	if (invite.state === "created") {
-		exact(invite, [
-			"offerId",
-			"state",
-			"expiresAtMs"
-		]);
-		valid$5(invite.offerId !== operationId && integer(invite.expiresAtMs));
-	} else {
-		exact(invite, [
-			"offerId",
-			"state",
-			"code"
-		]);
-		valid$5(invite.state === "cancelled" && invite.code === "REMOTE_INVITATION_CANCELLED" || invite.state === "not-active" && invite.code === "REMOTE_INVITATION_NOT_ACTIVE");
-	}
-	if (secret) {
-		valid$5(creatingRemote !== void 0 && invite.state === "created");
-		const part = object$2(row.secret);
-		exact(part, ["code", "link"]);
-		valid$5(typeof part.code === "string" && (part.link === null || typeof part.link === "string"));
-		const details = invitationDetails(part.code);
-		valid$5(details.owner === creatingRemote && details.offer === invite.offerId && details.expiry === invite.expiresAtMs);
-		if (part.link !== null) valid$5(invitationFromInput(part.link).token === part.code);
-	}
-	return row;
-}
-function parseOriginal(value, id) {
-	const row = object$2(value);
-	if (row.state === "committed" && [
-		"created",
-		"cancelled",
-		"not-active"
-	].includes(object$2(object$2(row.result).invitation).state)) return parseInvitationIssueOutcome(value, id);
-	return parseInvitationOutcome(value, id);
-}
-/** A presenter over the current offer. No admission, provider call or retry is created here. */
-function invitations(session, options = {}) {
-	const call = verifiedSessionRequest(session, options);
-	const remoteId = channelFor(session)?.paired.machineId;
-	valid$5(typeof remoteId === "string");
-	return {
-		create: (value) => {
-			input(Object.keys(value).length === 1 && Object.hasOwn(value, "operationId") && id$1(value.operationId));
-			const frozen = { ...value };
-			return managementMutation(call, "remote.invites.create", frozen, (reply) => parseInvitationIssueOutcome(reply, frozen.operationId, remoteId));
-		},
-		list: (value) => {
-			input(Object.keys(value).length === 1 && Object.hasOwn(value, "cursor") && (value.cursor === null || typeof value.cursor === "string" && /^[A-Za-z0-9_-]{1,128}$/.test(value.cursor)));
-			return call("remote.invites.list", crypto.randomUUID(), { ...value }, (reply) => parseIssuedInvitationPage(reply, remoteId));
-		},
-		cancel: (value) => {
-			input(Object.keys(value).length === 2 && Object.hasOwn(value, "operationId") && Object.hasOwn(value, "offerId") && id$1(value.operationId) && id$1(value.offerId));
-			const frozen = { ...value };
-			return managementMutation(call, "remote.invites.cancel", frozen, (reply) => {
-				const outcome = parseInvitationIssueOutcome(reply, frozen.operationId);
-				if (outcome.state === "committed") valid$5(outcome.result.invitation.offerId === frozen.offerId && outcome.result.invitation.state !== "created");
-				return outcome;
-			});
-		},
-		pending: () => call("remote.invites.pending", crypto.randomUUID(), {}, parsePendingInvitation),
-		decide: (value) => {
-			input(Object.keys(value).every((key) => [
-				"operationId",
-				"offerId",
-				"snapshot",
-				"matched",
-				"sending"
-			].includes(key)));
-			const frozen = {
-				...value,
-				sending: value.sending ?? false
-			};
-			input(id$1(frozen.operationId) && id$1(frozen.offerId) && frozen.operationId !== frozen.offerId && snapshot$1(frozen.snapshot));
-			input(typeof frozen.matched === "boolean" && typeof frozen.sending === "boolean" && (frozen.matched || !frozen.sending));
-			return managementMutation(call, "remote.invites.confirm", frozen, (value) => {
-				const outcome = parseInvitationOutcome(value, frozen.operationId);
-				if (outcome.state === "committed") {
-					const invitation = outcome.result.invitation;
-					valid$5(invitation.offerId === frozen.offerId && invitation.state === (frozen.matched ? "confirmed" : "refused"));
-					if (invitation.state === "confirmed") valid$5(invitation.sendingEnabled === frozen.sending);
-				}
-				return outcome;
-			});
-		},
-		operation: (operationId) => {
-			input(id$1(operationId));
-			return call("remote.management.operation", crypto.randomUUID(), { operationId }, (value) => parseOriginal(value, operationId));
-		}
-	};
-}
-//#endregion
-//#region src/invitation-page.ts
-/** One retained presenter. Only explicit decisions write; navigation never repeats one. */
-function invitationPage(root, lifetime, clientForSession = invitations, heldElsewhere = () => false, changed = () => {}) {
-	const get = (id) => root.querySelector(`#${id}`);
-	const status = get("invitation-status");
-	const refresh = get("invitation-refresh");
-	const form = get("invitation-candidate");
-	const compared = get("invitation-compared");
-	const sending = get("invitation-sending");
-	const confirm = get("invitation-confirm");
-	const decline = get("invitation-decline");
-	const original = get("invitation-original");
-	const originalId = get("invitation-original-id");
-	const recover = get("invitation-recover");
-	let client;
-	let generation = 0;
-	let busy = false;
-	let current;
-	let unresolved;
-	const here = () => !lifetime?.aborted && root.isConnected && ["/remote/members", "/remote/invites"].includes(location.pathname.replace(/\/$/, ""));
-	const controls = (notify = true) => {
-		const held = heldElsewhere();
-		refresh.disabled = busy || !client || held;
-		confirm.disabled = busy || !current || !!unresolved || !compared.checked || held;
-		decline.disabled = busy || !current || !!unresolved || held;
-		compared.disabled = busy || !!unresolved || held;
-		sending.disabled = busy || !!unresolved || held;
-		recover.disabled = busy || !client || held;
-		if (notify) changed();
-	};
-	const clear = () => {
-		current = void 0;
-		form.hidden = true;
-		for (const id of [
-			"invitation-name",
-			"invitation-words",
-			"invitation-expires"
-		]) get(id).textContent = "";
-		compared.checked = false;
-		sending.checked = false;
-		controls();
-	};
-	const uncertain = () => {
-		status.textContent = "The decision outcome is unconfirmed. Check the original outcome before making another decision. If access ended, check the connection on Overview first.";
-		original.hidden = false;
-		originalId.textContent = unresolved.operationId;
-		controls();
-	};
-	const showOutcome = (outcome) => {
-		if (outcome.state === "unknown") {
-			uncertain();
-			return;
-		}
-		if (outcome.state === "refused") status.textContent = outcome.reason === "REMOTE_INVITATION_DECIDED" ? "This invitation was already decided. Choose Check invitation to read the current outcome." : "This decision was refused. Choose Check invitation before deciding again.";
-		else {
-			const result = outcome.result.invitation;
-			if (!unresolved || !("clientId" in result) || result.offerId !== unresolved.offerId || result.clientId !== unresolved.clientId || result.state !== (unresolved.matched ? "confirmed" : "refused") || result.state === "confirmed" && result.sendingEnabled !== unresolved.sending) throw new Error("Mismatched invitation outcome.");
-			status.textContent = result.state === "confirmed" ? `Confirmed; sending ${result.sendingEnabled ? "on" : "off"}. The terminal will show this decision.` : "Invitation declined. No member was created by this decision.";
-		}
-		unresolved = void 0;
-		original.hidden = true;
-		clear();
-	};
-	const check = async () => {
-		if (!here() || !client || busy || heldElsewhere()) return;
-		if (unresolved) {
-			uncertain();
-			return;
-		}
-		const turn = ++generation;
-		busy = true;
-		clear();
-		status.textContent = "Checking the current invitation…";
-		controls();
-		try {
-			const value = await client.pending();
-			if (!here() || generation !== turn) return;
-			if (value.state === "none") status.textContent = "No current invitation. Start tmt remote invite on this machine to invite someone.";
-			else if (value.phase === "awaiting-owner" && value.candidate) {
-				current = {
-					offerId: value.offerId,
-					candidate: value.candidate
-				};
-				get("invitation-name").textContent = value.candidate.name;
-				get("invitation-words").textContent = value.candidate.words.join(" ");
-				get("invitation-expires").textContent = `Expires ${new Date(value.expiresAtMs).toLocaleTimeString(void 0, {
-					hour: "numeric",
-					minute: "2-digit"
-				})}.`;
-				status.textContent = "Compare these four words with the person joining. The terminal and this browser show the same candidate; the first decision wins.";
-				form.hidden = false;
-			} else if (value.localConfirmationKnown) status.textContent = value.phase === "confirmed" ? "This invitation is confirmed and its receipt was delivered." : "Confirmed locally; delivery of the original receipt is unconfirmed. Check members before sending another invite.";
-			else status.textContent = {
-				open: "Waiting for someone to join. Check again after they enter the code.",
-				refused: "This invitation was refused.",
-				cancelled: "This invitation was cancelled.",
-				expired: "This invitation expired.",
-				unconfirmed: "The invitation outcome is unconfirmed. Check member status before sending another invite."
-			}[value.phase] ?? "No candidate is available for confirmation.";
-		} catch (error) {
-			if (!here() || generation !== turn) return;
-			status.textContent = error instanceof RefusalError ? "This browser cannot read the invitation. Use the owner browser set up on this machine or confirm in the terminal." : "The current invitation could not be verified. Check access on Overview and try again.";
-		} finally {
-			busy = false;
-			if (here()) controls();
-		}
-	};
-	const decide = async (matched) => {
-		if (!here() || busy || !client || !current || unresolved || heldElsewhere() || matched && !compared.checked) return;
-		const turn = ++generation;
-		unresolved = {
-			operationId: crypto.randomUUID(),
-			offerId: current.offerId,
-			snapshot: current.candidate.snapshot,
-			clientId: current.candidate.clientId,
-			matched,
-			sending: matched && sending.checked
-		};
-		originalId.textContent = unresolved.operationId;
-		const input = {
-			operationId: unresolved.operationId,
-			offerId: unresolved.offerId,
-			snapshot: unresolved.snapshot,
-			matched: unresolved.matched,
-			sending: unresolved.sending
-		};
-		busy = true;
-		controls();
-		status.textContent = "Sending your decision…";
-		try {
-			const outcome = await client.decide(input);
-			if (here() && generation === turn) showOutcome(outcome);
-		} catch {
-			if (here() && generation === turn) uncertain();
-		} finally {
-			busy = false;
-			if (here()) controls();
-		}
-	};
-	refresh.addEventListener("click", () => {
-		check();
-	}, { signal: lifetime });
-	compared.addEventListener("change", () => controls(), { signal: lifetime });
-	confirm.addEventListener("click", () => {
-		decide(true);
-	}, { signal: lifetime });
-	decline.addEventListener("click", () => {
-		decide(false);
-	}, { signal: lifetime });
-	recover.addEventListener("click", () => {
-		if (!here() || busy || !client || !unresolved || heldElsewhere()) return;
-		const turn = ++generation;
-		busy = true;
-		controls();
-		client.operation(unresolved.operationId).then((outcome) => {
-			if (here() && generation === turn) showOutcome(outcome);
-		}).catch(() => {
-			if (here() && generation === turn) uncertain();
-		}).finally(() => {
-			busy = false;
-			if (here()) controls();
-		});
-	}, { signal: lifetime });
-	window.addEventListener("popstate", () => {
-		generation++;
-		clear();
-		if (here()) {
-			if (unresolved) uncertain();
-			else check();
-		}
-	}, { signal: lifetime });
-	lifetime?.addEventListener("abort", () => {
-		generation++;
-		clear();
-		client = void 0;
-	}, { once: true });
-	controls();
-	return Object.assign((session) => {
-		generation++;
-		client = session ? clientForSession(session) : void 0;
-		clear();
-		if (here()) {
-			if (unresolved) uncertain();
-			else check();
-		}
-	}, {
-		heldBy: () => busy ? "An invitation request is in progress." : unresolved ? "An invitation decision is unconfirmed. Check its original outcome first." : "",
-		update: () => controls(false)
-	});
-}
-//#endregion
 //#region src/remote-state.ts
 /** A display observation only; pairing and sending permissions never imply a role. */
 function remoteRole(role) {
@@ -2244,512 +110,6 @@ function pairingGuidance(state, authorityEnded) {
 	};
 }
 //#endregion
-//#region src/firebase-bootstrap.ts
-/** Hosted public configuration is a corruption-checked carrier, never an access grant. */
-var encoder$1 = new TextEncoder();
-var decoder$1 = new TextDecoder("utf-8", { fatal: true });
-var LINK_BYTES = 8192;
-var HOSTED_BOOTSTRAP_MS = 1e4;
-/** The origin's own public descriptor grants no space or operations authority. */
-async function originLink(origin, fetcher) {
-	const controller = new AbortController();
-	let timer;
-	try {
-		valid$4(/^https:\/\/[a-z0-9](?:[a-z0-9-]{0,28}[a-z0-9])?\.web\.app$/.test(origin));
-		const deadline = new Promise((_, reject) => {
-			timer = setTimeout(() => {
-				controller.abort();
-				reject(new RefusalError("REMOTE_INPUT_INVALID"));
-			}, HOSTED_BOOTSTRAP_MS);
-		});
-		return await Promise.race([deadline, (async () => {
-			const row = await readHostedConfig(origin, fetcher, controller.signal);
-			const config = parsePublicWebConfig({
-				apiKey: row.apiKey,
-				appId: row.appId,
-				authDomain: row.authDomain,
-				projectId: row.projectId
-			});
-			const site = new URL(origin).hostname.slice(0, -8);
-			const body = {
-				kind: "firestore",
-				publicWebConfig: config,
-				version: 1,
-				...site === config.projectId ? {} : { hostingSite: site }
-			};
-			const descriptor = canonical$1({
-				...body,
-				checksum: await checksum(body)
-			});
-			valid$4(!controller.signal.aborted);
-			return `${origin}/pair#${base64url(encoder$1.encode(descriptor))}`;
-		})()]);
-	} catch {
-		throw new RefusalError("REMOTE_INPUT_INVALID");
-	} finally {
-		clearTimeout(timer);
-		controller.abort();
-	}
-}
-function valid$4(condition) {
-	if (!condition) throw new RefusalError("REMOTE_INPUT_INVALID");
-}
-function object(value, keys) {
-	valid$4(typeof value === "object" && value !== null && !Array.isArray(value));
-	const record = value;
-	valid$4(Object.keys(record).sort().join(",") === [...keys].sort().join(","));
-	return record;
-}
-function parsePublicWebConfig(value) {
-	const r = object(value, [
-		"apiKey",
-		"appId",
-		"authDomain",
-		"projectId"
-	]);
-	valid$4(typeof r.projectId === "string" && /^[a-z][a-z0-9-]{4,28}[a-z0-9]$/.test(r.projectId));
-	valid$4(r.authDomain === `${r.projectId}.firebaseapp.com`);
-	for (const key of ["apiKey", "appId"]) valid$4(typeof r[key] === "string" && /^[\x20-\x7e]{1,256}$/.test(r[key]));
-	return Object.freeze(r);
-}
-function canonical$1(value) {
-	if (typeof value !== "object" || value === null) return JSON.stringify(value);
-	const r = value;
-	return `{${Object.keys(r).sort().map((k) => `${JSON.stringify(k)}:${canonical$1(r[k])}`).join(",")}}`;
-}
-async function checksum(value) {
-	return Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", encoder$1.encode(canonical$1(value)))), (b) => b.toString(16).padStart(2, "0")).join("");
-}
-async function verifyHostedLink(link, origin) {
-	try {
-		valid$4(typeof link === "string" && encoder$1.encode(link).length <= LINK_BYTES);
-		const url = new URL(link);
-		valid$4(url.origin === origin && url.protocol === "https:" && url.pathname === "/pair" && url.search === "" && url.username === "" && url.password === "");
-		const fragment = url.hash.slice(1);
-		valid$4(/^[A-Za-z0-9_-]+$/.test(fragment));
-		const bytes = Uint8Array.from(atob(fragment.replace(/-/g, "+").replace(/_/g, "/")), (c) => c.charCodeAt(0));
-		const text = decoder$1.decode(bytes);
-		const raw = JSON.parse(text);
-		const hasSite = typeof raw === "object" && raw !== null && Object.hasOwn(raw, "hostingSite");
-		const r = object(raw, [
-			"version",
-			"kind",
-			"publicWebConfig",
-			"checksum",
-			...hasSite ? ["hostingSite"] : []
-		]);
-		valid$4(r.version === 1 && r.kind === "firestore" && typeof r.checksum === "string" && /^[a-f0-9]{64}$/.test(r.checksum));
-		const publicConfig = parsePublicWebConfig(r.publicWebConfig);
-		let site = publicConfig.projectId;
-		if (hasSite) {
-			const selected = r.hostingSite;
-			valid$4(typeof selected === "string" && /^[a-z0-9](?:[a-z0-9-]{0,28}[a-z0-9])?$/.test(selected) && selected !== publicConfig.projectId);
-			site = selected;
-		}
-		valid$4(origin === `https://${site}.web.app`);
-		valid$4(await checksum({
-			kind: r.kind,
-			publicWebConfig: publicConfig,
-			version: r.version,
-			...hasSite ? { hostingSite: site } : {}
-		}) === r.checksum && text === canonical$1(r));
-		valid$4(link === `${origin}/pair#${base64url(bytes)}`);
-		return Object.freeze({
-			origin,
-			publicWebConfig: publicConfig,
-			...hasSite ? { hostingSite: site } : {}
-		});
-	} catch {
-		throw new RefusalError("REMOTE_INPUT_INVALID");
-	}
-}
-/** A bounded same-origin read cannot follow a redirect into another configuration source. */
-async function confirmHostedConfig(expected, origin, fetcher, signal) {
-	const r = await readHostedConfig(origin, fetcher, signal);
-	for (const key of [
-		"projectId",
-		"appId",
-		"authDomain"
-	]) if (r[key] !== expected[key]) throw new ClientError("unverifiable_response", "Hosted configuration does not match this remote link.");
-}
-/** One bounded response codec for origin-link construction and the unchanged connect check. */
-async function readHostedConfig(origin, fetcher, signal) {
-	const response = await fetcher(`${origin}/__/firebase/init.json`, {
-		signal,
-		redirect: "error",
-		credentials: "omit",
-		cache: "no-store"
-	});
-	if (!response.ok || response.url !== "" && response.url !== `${origin}/__/firebase/init.json`) throw new ClientError("unverifiable_response", "Hosted configuration could not be confirmed.");
-	const reader = response.body?.getReader();
-	if (!reader) throw new ClientError("unverifiable_response", "Hosted configuration could not be confirmed.");
-	let text = "";
-	let size = 0;
-	const streamDecoder = new TextDecoder("utf-8", { fatal: true });
-	try {
-		for (;;) {
-			const { done, value } = await reader.read();
-			if (signal.aborted) throw new ClientError("timeout", "Hosted configuration check timed out.");
-			if (done) break;
-			size += value.byteLength;
-			if (size > LINK_BYTES) throw new ClientError("unverifiable_response", "Hosted configuration exceeds its bound.");
-			text += streamDecoder.decode(value, { stream: true });
-		}
-		text += streamDecoder.decode();
-		const actual = JSON.parse(text);
-		if (typeof actual !== "object" || actual === null || Array.isArray(actual)) throw new Error("invalid");
-		return actual;
-	} finally {
-		await reader.cancel();
-		reader.releaseLock();
-	}
-}
-//#endregion
-//#region src/sealed-sync-mapping.ts
-/** Frozen resource field/query mapping. Names are release data, never a Colab-specific list. */
-var syncFieldName = (value) => /^[A-Za-z][A-Za-z0-9]{0,63}$/.test(value);
-function valid$3(condition) {
-	if (!condition) throw new RefusalError("REMOTE_INPUT_INVALID");
-}
-function row$2(value, keys) {
-	valid$3(typeof value === "object" && value !== null && !Array.isArray(value));
-	const r = value;
-	valid$3(Object.keys(r).sort().join(",") === keys.sort().join(","));
-	return r;
-}
-function parseSyncMapping(value) {
-	valid$3(typeof value === "object" && value !== null);
-	const r = row$2(value, [
-		"fields",
-		"spaceField",
-		"uidField",
-		"query",
-		...Object.hasOwn(value, "writeModes") ? ["writeModes"] : []
-	]);
-	if (r.writeModes !== void 0) valid$3(Array.isArray(r.writeModes) && r.writeModes.length > 0 && new Set(r.writeModes).size === r.writeModes.length && r.writeModes.every((m) => [
-		"create",
-		"put",
-		"delete"
-	].includes(m)));
-	valid$3(Array.isArray(r.fields) && r.fields.length > 0 && r.fields.length <= 64 && r.fields.every((f) => typeof f === "string" && syncFieldName(f)));
-	const fields = new Set(r.fields);
-	valid$3(fields.size === r.fields.length);
-	const declared = (v) => typeof v === "string" && fields.has(v);
-	valid$3(declared(r.spaceField) && (r.uidField === null || declared(r.uidField) && r.uidField !== r.spaceField));
-	let query = null;
-	if (r.query !== null) {
-		valid$3(typeof r.query === "object" && r.query !== null);
-		const q = row$2(r.query, [
-			"scopeFields",
-			"streamField",
-			"seqField",
-			"order",
-			...Object.hasOwn(r.query, "discovery") ? ["discovery"] : []
-		]);
-		valid$3(Array.isArray(q.scopeFields) && q.scopeFields.length > 0 && q.scopeFields.length <= 8 && q.scopeFields.every(declared));
-		const scope = new Set(q.scopeFields);
-		valid$3(scope.size === q.scopeFields.length);
-		valid$3(declared(q.streamField) && declared(q.seqField) && q.streamField !== q.seqField && q.streamField !== r.spaceField && q.streamField !== r.uidField && q.seqField !== r.uidField && q.order === "asc" && scope.has(r.spaceField) && scope.has(q.streamField) && !scope.has(q.seqField));
-		let discovery;
-		if (q.discovery !== void 0) {
-			const d = row$2(q.discovery, [
-				"name",
-				"scopeFields",
-				"seqEquals"
-			]);
-			valid$3(typeof d.name === "string" && syncFieldName(d.name) && d.name !== "stream" && Array.isArray(d.scopeFields) && d.scopeFields.every(declared) && new Set(d.scopeFields).size === d.scopeFields.length);
-			valid$3([...scope].filter((n) => n !== q.streamField).sort().join(",") === [...d.scopeFields].sort().join(","));
-			valid$3(d.seqEquals === null || typeof d.seqEquals === "string" && Number.isSafeInteger(Number(d.seqEquals)) && Number(d.seqEquals) >= 0 && String(Number(d.seqEquals)) === d.seqEquals);
-			discovery = Object.freeze({
-				name: d.name,
-				scopeFields: Object.freeze([...d.scopeFields]),
-				seqEquals: d.seqEquals
-			});
-		}
-		query = Object.freeze({
-			scopeFields: Object.freeze([...q.scopeFields]),
-			streamField: q.streamField,
-			seqField: q.seqField,
-			order: "asc",
-			...discovery ? { discovery } : {}
-		});
-	}
-	return Object.freeze({
-		fields: Object.freeze([...fields]),
-		...r.writeModes === void 0 ? {} : { writeModes: Object.freeze([...r.writeModes]) },
-		spaceField: r.spaceField,
-		uidField: r.uidField,
-		query
-	});
-}
-//#endregion
-//#region src/firebase-declaration.ts
-/** Release-supplied data, bound to its exact bytes; no extension-specific resource names. */
-var name$1 = /^[a-z][a-z0-9-]{0,31}$/;
-var field$2 = /^[A-Za-z][A-Za-z0-9]{0,63}$/;
-function require$1(condition) {
-	if (!condition) throw new RefusalError("REMOTE_INPUT_INVALID");
-}
-function members$1(value, keys) {
-	require$1(typeof value === "object" && value !== null && !Array.isArray(value));
-	const row = value;
-	require$1(Object.keys(row).sort().join(",") === keys.sort().join(","));
-	return row;
-}
-async function verifyHostedDeclaration(input) {
-	try {
-		require$1(typeof input.bytes === "string" && typeof input.digest === "string");
-		const bytes = new TextEncoder().encode(input.bytes);
-		require$1(bytes.length <= 65536 && /^[a-f0-9]{64}$/.test(input.digest));
-		require$1(Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", bytes)), (b) => b.toString(16).padStart(2, "0")).join("") === input.digest);
-		const value = JSON.parse(input.bytes);
-		require$1(typeof value === "object" && value !== null && !Array.isArray(value));
-		const row = value;
-		members$1(row, [
-			"version",
-			"extension",
-			"backend",
-			"resources",
-			"admission",
-			...Object.hasOwn(row, "hosting") ? ["hosting"] : []
-		]);
-		require$1(row.version === 1 && row.backend === "firestore" && typeof row.extension === "string" && name$1.test(row.extension));
-		require$1(Array.isArray(row.resources) && row.resources.length <= 64);
-		const names = /* @__PURE__ */ new Set();
-		for (const value of row.resources) {
-			require$1(typeof value === "object" && value !== null);
-			const r = members$1(value, [
-				"name",
-				"kind",
-				"path",
-				"limits",
-				"ttlField",
-				"indexes",
-				...Object.hasOwn(value, "sync") ? ["sync"] : []
-			]);
-			const sync = r.sync === void 0 ? void 0 : parseSyncMapping(r.sync);
-			require$1(!["log", "blob"].includes(String(r.kind)) || !sync?.writeModes?.includes("put"));
-			require$1(typeof r.name === "string" && name$1.test(r.name) && !names.has(r.name));
-			names.add(r.name);
-			require$1(typeof r.kind === "string" && [
-				"log",
-				"checkpoint",
-				"blob",
-				"awareness"
-			].includes(r.kind));
-			require$1(typeof r.path === "string");
-			const segments = r.path.split("/");
-			require$1(segments.length <= 8 && segments.every((s) => /^[a-z0-9_-]{1,64}$/.test(s)));
-			require$1(![
-				"x",
-				"append",
-				"subscribe",
-				"ack",
-				"pair"
-			].includes(segments[0]));
-			require$1(typeof r.limits === "object" && r.limits !== null);
-			const limits = members$1(r.limits, [
-				"maxObjectBytes",
-				"maxNamespaceBytes",
-				"maxEntries",
-				...Object.hasOwn(r.limits, "chunkBytes") ? ["chunkBytes"] : []
-			]);
-			require$1(Object.values(limits).every((n) => typeof n === "number" && Number.isSafeInteger(n) && n > 0));
-			require$1(Number(limits.maxObjectBytes) <= Number(limits.maxNamespaceBytes));
-			require$1(limits.chunkBytes === void 0 || Number(limits.chunkBytes) <= Number(limits.maxObjectBytes));
-			require$1(r.ttlField === null || typeof r.ttlField === "string" && field$2.test(r.ttlField));
-			require$1(Array.isArray(r.indexes) && r.indexes.length <= 64);
-			const indexes = /* @__PURE__ */ new Set();
-			for (const value of r.indexes) {
-				const index = members$1(value, ["field", "direction"]);
-				require$1(typeof index.field === "string" && field$2.test(index.field) && typeof index.direction === "string" && ["asc", "desc"].includes(index.direction));
-				const key = `${index.field}:${index.direction}`;
-				require$1(!indexes.has(key));
-				indexes.add(key);
-			}
-			require$1(r.kind !== "awareness" || r.ttlField === null && r.indexes.length === 0 && r.sync === void 0);
-		}
-		const admission = members$1(row.admission, [
-			"artifact",
-			"digest",
-			"entryPoint"
-		]);
-		require$1(typeof admission.artifact === "string" && admission.artifact.split("/").length <= 8 && admission.artifact.split("/").every((s) => /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(s)));
-		require$1(typeof admission.digest === "string" && /^[a-f0-9]{64}$/.test(admission.digest));
-		require$1(typeof admission.entryPoint === "string" && /^[A-Za-z_][A-Za-z0-9_]{0,63}$/.test(admission.entryPoint));
-	} catch {
-		throw new RefusalError("REMOTE_INPUT_INVALID");
-	}
-}
-//#endregion
-//#region src/sealed-sync-codec.ts
-function valid$2(condition) {
-	if (!condition) throw new RefusalError("REMOTE_INPUT_INVALID");
-}
-function timestamp(s) {
-	if (!/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{3}(?:\d{3})?)?Z$/.test(s) || s.startsWith("0000") || s.endsWith("000Z")) return false;
-	const base = s.slice(0, 19);
-	const date = /* @__PURE__ */ new Date(`${base}Z`);
-	return Number.isFinite(date.valueOf()) && date.toISOString().slice(0, 19) === base;
-}
-function field$1(value) {
-	if (typeof value !== "object" || value === null || Array.isArray(value) || Object.keys(value).length !== 1) return false;
-	const [kind, v] = Object.entries(value)[0];
-	switch (kind) {
-		case "stringValue": return typeof v === "string" && ![...v].some((c) => {
-			const n = c.codePointAt(0);
-			return n >= 55296 && n <= 57343;
-		});
-		case "integerValue": return typeof v === "string" && Number.isSafeInteger(Number(v)) && String(Number(v)) === v;
-		case "booleanValue": return typeof v === "boolean";
-		case "nullValue": return v === null;
-		case "timestampValue": return typeof v === "string" && timestamp(v);
-		case "bytesValue": try {
-			return typeof v === "string" && btoa(atob(v)) === v;
-		} catch {
-			return false;
-		}
-		default: return false;
-	}
-}
-function canonical(value) {
-	if (typeof value !== "object" || value === null || Array.isArray(value)) return JSON.stringify(value);
-	return `{${Object.entries(value).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0).map(([key, v]) => `${JSON.stringify(key)}:${canonical(v)}`).join(",")}}`;
-}
-function validateSyncFields(bytes) {
-	try {
-		const text = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
-		const row = JSON.parse(text);
-		valid$2(typeof row === "object" && row !== null && !Array.isArray(row) && canonical(row) === text);
-		const fields = row;
-		valid$2(Object.keys(fields).length <= 64 && Object.entries(fields).every(([key, v]) => syncFieldName(key) && field$1(v)));
-		return fields;
-	} catch {
-		throw new RefusalError("REMOTE_INPUT_INVALID");
-	}
-}
-function textIs(value, expected) {
-	return typeof value === "object" && value !== null && Object.keys(value).length === 1 && value.stringValue === expected;
-}
-async function validateSyncDocument(context, document, access) {
-	const resource = context.resources.find((r) => r.name === document.target.resource);
-	valid$2(resource !== void 0 && /^[A-Za-z0-9_+-]{1,256}$/.test(document.target.id) && document.bytes.length <= resource.maxObjectBytes);
-	const mapping = resource.sync;
-	if (!mapping) throw new RefusalError("REMOTE_STATE_UNAVAILABLE");
-	const bytes = new Uint8Array(document.bytes);
-	const expectedDigest = document.digest;
-	const row = validateSyncFields(bytes);
-	valid$2(Object.keys(row).length === mapping.fields.length && mapping.fields.every((key) => Object.hasOwn(row, key)));
-	if (mapping.query) {
-		const stream = row[mapping.query.streamField];
-		const sequence = row[mapping.query.seqField];
-		valid$2(typeof stream.stringValue === "string" && /^[A-Za-z0-9_+-]{1,128}$/.test(stream.stringValue) && typeof sequence.integerValue === "string" && Number(sequence.integerValue) > 0);
-	}
-	valid$2(Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", bytes)), (b) => b.toString(16).padStart(2, "0")).join("") === expectedDigest);
-	if (!textIs(row[mapping.spaceField], context.space) || access === "publish" && mapping.uidField !== null && !textIs(row[mapping.uidField], context.uid)) throw new RefusalError("REMOTE_SCOPE_DENIED");
-}
-function validateSyncQuery(context, query) {
-	const resource = context.resources.find((r) => r.name === query.resource);
-	valid$2(resource !== void 0);
-	const mapping = resource.sync;
-	const spec = mapping?.query;
-	if (!mapping || !spec) throw new RefusalError("REMOTE_STATE_UNAVAILABLE");
-	valid$2(Object.keys(query.scope).length === spec.scopeFields.length && spec.scopeFields.every((key) => Object.hasOwn(query.scope, key) && field$1(query.scope[key])) && /^[A-Za-z0-9_+-]{1,128}$/.test(query.stream));
-	if (!textIs(query.scope[mapping.spaceField], context.space) || !textIs(query.scope[spec.streamField], query.stream)) throw new RefusalError("REMOTE_SCOPE_DENIED");
-	valid$2(!query.cursor || query.cursor.stream === query.stream && Number.isSafeInteger(query.cursor.seq) && query.cursor.seq >= 0);
-}
-function validateSyncDiscovery(context, query) {
-	const resource = context.resources.find((r) => r.name === query.resource);
-	valid$2(resource !== void 0);
-	const mapping = resource.sync;
-	const discovery = mapping?.query?.discovery;
-	if (!mapping) throw new RefusalError("REMOTE_STATE_UNAVAILABLE");
-	if (!discovery) throw Object.assign(new RefusalError("REMOTE_STATE_UNAVAILABLE"), { state: "unsupported" });
-	valid$2(query.shape === discovery.name && (query.continuation === void 0 || /^[\x21-\x7e]{1,1024}$/.test(query.continuation)) && Object.keys(query.scope).length === discovery.scopeFields.length && discovery.scopeFields.every((key) => Object.hasOwn(query.scope, key) && field$1(query.scope[key])));
-	if (!textIs(query.scope[mapping.spaceField], context.space)) throw new RefusalError("REMOTE_SCOPE_DENIED");
-}
-async function validateSyncMutation(context, mutation) {
-	const target = mutation.mode === "delete" ? mutation.target : mutation.document.target;
-	valid$2(/^[A-Za-z0-9_+-]{1,256}$/.test(target.id));
-	const resource = context.resources.find((r) => r.name === target.resource);
-	valid$2(resource !== void 0);
-	const mapping = resource.sync;
-	if (!mapping || !(mapping.writeModes ?? ["create"]).includes(mutation.mode)) throw Object.assign(new RefusalError("REMOTE_STATE_UNAVAILABLE"), { state: "unsupported" });
-	if (mutation.mode !== "delete") await validateSyncDocument(context, mutation.document, "publish");
-}
-/** Page-scope registration, not a stream query or mandatory discovery shape. */
-function validateSyncInterest(context, interest) {
-	const resource = context.resources.find((r) => r.name === interest.resource);
-	valid$2(resource !== void 0);
-	const mapping = resource.sync;
-	const query = mapping?.query;
-	if (!mapping || !query) throw new RefusalError("REMOTE_STATE_UNAVAILABLE");
-	const fields = query.scopeFields.filter((key) => key !== query.streamField);
-	valid$2(Object.keys(interest.scope).length === fields.length && fields.every((key) => Object.hasOwn(interest.scope, key) && field$1(interest.scope[key])));
-	if (!textIs(interest.scope[mapping.spaceField], context.space)) throw new RefusalError("REMOTE_SCOPE_DENIED");
-}
-//#endregion
-//#region src/sealed-sync.ts
-/** Extension-scoped sealed-document ports and pure binding. No credential storage. */
-var identity = /^[A-Za-z0-9_+-]{1,128}$/;
-var documentId = /^[A-Za-z0-9_+-]{1,256}$/;
-function valid$1(condition) {
-	if (!condition) throw new RefusalError("REMOTE_INPUT_INVALID");
-}
-/** Caller supplies bootstrap-verified public config. This pure binding does not attest an origin. */
-async function bindSyncContext(config, declaration, space, auth) {
-	config = parsePublicWebConfig(config);
-	await verifyHostedDeclaration(declaration);
-	valid$1(identity.test(space) && identity.test(auth.identity.uid));
-	if (config.projectId !== auth.identity.projectId) throw new RefusalError("REMOTE_SCOPE_DENIED");
-	const row = JSON.parse(declaration.bytes);
-	for (const [i, resource] of row.resources.entries()) {
-		const segments = resource.path.split("/").length;
-		valid$1(segments <= 7 && segments % 2 === 1);
-		valid$1(!row.resources.slice(0, i).some((other) => resource.path === other.path || resource.path.startsWith(`${other.path}/`) || other.path.startsWith(`${resource.path}/`)));
-	}
-	const resources = row.resources.map((r) => Object.freeze({
-		name: r.name,
-		path: r.path,
-		maxObjectBytes: r.limits.maxObjectBytes,
-		...r.sync === void 0 ? {} : { sync: parseSyncMapping(r.sync) },
-		...r.limits.chunkBytes === void 0 ? {} : { chunkBytes: r.limits.chunkBytes }
-	}));
-	return Object.freeze({
-		config: Object.freeze({ ...config }),
-		extension: row.extension,
-		declarationDigest: declaration.digest,
-		space,
-		uid: auth.identity.uid,
-		resources: Object.freeze(resources),
-		auth
-	});
-}
-/** A document target cannot escape its declared collection or select an operations route. */
-function syncDocumentPath(context, target) {
-	const resource = context.resources.find((r) => r.name === target.resource);
-	valid$1(resource !== void 0 && documentId.test(target.id));
-	return `x/${context.extension}/${resource.path}/${target.id}`;
-}
-/** Pure complete-or-absent validation; never returns a truncated object. */
-async function verifySealedObject(original, manifest, chunks, maxObjectBytes) {
-	valid$1(documentId.test(original) && manifest.original === original);
-	valid$1(Number.isSafeInteger(maxObjectBytes) && maxObjectBytes > 0 && maxObjectBytes <= 16779264);
-	valid$1(Number.isSafeInteger(manifest.chunkBytes) && manifest.chunkBytes > 0 && manifest.chunkBytes <= maxObjectBytes);
-	valid$1(Number.isSafeInteger(manifest.bytes) && manifest.bytes >= 0 && manifest.bytes <= maxObjectBytes);
-	valid$1(Number.isSafeInteger(manifest.count) && manifest.count >= 0 && manifest.count <= 513 && manifest.count === Math.ceil(manifest.bytes / manifest.chunkBytes));
-	valid$1(chunks.length === manifest.count && /^[a-f0-9]{64}$/.test(manifest.digest));
-	const bytes = new Uint8Array(manifest.bytes);
-	let offset = 0;
-	for (let i = 0; i < chunks.length; i++) {
-		const chunk = chunks[i];
-		valid$1(chunk.byteLength === Math.min(manifest.chunkBytes, manifest.bytes - offset));
-		bytes.set(chunk, offset);
-		offset += chunk.byteLength;
-	}
-	valid$1(Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", bytes)), (b) => b.toString(16).padStart(2, "0")).join("") === manifest.digest);
-}
-//#endregion
 //#region src/browser-store.ts
 /** Private origin-local opener. Public registry APIs never expose the device record. */
 function request(open) {
@@ -2825,20 +185,6 @@ var REMOTE_ITEMS = [
 		page: "settings"
 	},
 	{
-		id: "create",
-		path: "/remote/create",
-		label: "Create a Remote",
-		title: "Create a Remote",
-		page: "settings"
-	},
-	{
-		id: "join",
-		path: "/remote/join",
-		label: "Join a Remote",
-		title: "Join a Remote",
-		page: "settings"
-	},
-	{
 		id: "overview",
 		path: "/remote/overview",
 		label: "Overview",
@@ -2853,27 +199,11 @@ var REMOTE_ITEMS = [
 		page: "settings"
 	},
 	{
-		id: "invites",
-		path: "/remote/invites",
-		label: "Invites",
-		title: "Invites",
-		page: "settings",
-		adminOnly: true
-	},
-	{
 		id: "my-devices",
 		path: "/remote/my-devices",
 		label: "My devices",
 		title: "My devices",
 		page: "settings"
-	},
-	{
-		id: "service",
-		path: "/remote/service",
-		label: "Service & upgrade",
-		title: "Service & upgrade",
-		page: "settings",
-		adminOnly: true
 	},
 	{
 		id: "settings",
@@ -2894,28 +224,6 @@ function remotePath(id) {
 /** Removed pre-launch paths have no alias or redirect. */
 function remoteItem(pathname) {
 	return REMOTE_ITEMS.find((item) => item.path === pathname || pathname === "/remote" && item.id === "remotes");
-}
-/** Display-only locking: signed management remains the authority for every effect. */
-function remoteTabAccess(item, role) {
-	if (!item.adminOnly || role === "owner") return {
-		locked: false,
-		reason: "",
-		request: ""
-	};
-	if (role !== "user") return {
-		locked: true,
-		reason: "Access is not confirmed. Check again before making changes.",
-		request: ""
-	};
-	return item.id === "invites" ? {
-		locked: true,
-		reason: "Only an admin can invite people to this Remote. Ask the person who manages this Remote.",
-		request: "Please invite a person to this Remote for me."
-	} : {
-		locked: true,
-		reason: "Only an admin can manage this Remote's service and upgrade steps. Ask the person who manages this Remote.",
-		request: "Please review this Remote's service and upgrade options with me."
-	};
 }
 //#endregion
 //#region ../../../../design/browser-ui/src/brand-mark-svg.ts
@@ -4363,7 +1671,7 @@ function icon(document, name) {
 	}
 	return svg;
 }
-function count$1(document, text) {
+function count$2(document, text) {
 	const badge = document.createElement("span");
 	badge.className = "tmt-ui-shell-count";
 	badge.textContent = text;
@@ -4711,9 +2019,9 @@ function mountShell(root, view, select, layerHost) {
 		if (badges.length || shown.length || item.actions?.length) {
 			const counts = document.createElement("span");
 			counts.className = "tmt-ui-shell-counts";
-			for (const badge of badges) counts.append(count$1(document, badge));
+			for (const badge of badges) counts.append(count$2(document, badge));
 			if (waiting) counts.append(attention(document));
-			if (total) counts.append(count$1(document, total.text));
+			if (total) counts.append(count$2(document, total.text));
 			anchor.append(counts);
 		}
 		if (item.leading || badges.length || shown.length) {
@@ -5292,16 +2600,13 @@ function remoteMenu(actions, shell = remoteShell()) {
 		const showing = remoteItem(location.pathname)?.id;
 		const recovery = view?.action;
 		const items = REMOTE_ITEMS.map((route) => {
-			const access = remoteTabAccess(route, projection?.current.role);
 			return {
 				id: route.id,
 				label: route.label,
 				href: href(route.id),
 				current: route.id === showing,
 				total: route.id === "remotes" ? projection?.rows.length : route.id === "members" ? people : void 0,
-				totalLabel: route.id === "members" && people ? `${people} ${people === 1 ? "person" : "people"}` : void 0,
-				locked: access.locked || void 0,
-				note: access.locked ? access.reason : void 0
+				totalLabel: route.id === "members" && people ? `${people} ${people === 1 ? "person" : "people"}` : void 0
 			};
 		});
 		shell.setMenu({
@@ -6009,6 +3314,266 @@ function createPageSubheader(options) {
 	return root;
 }
 //#endregion
+//#region src/canonical-bytes.ts
+var encoder$1 = new TextEncoder();
+var UUID$3 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+var ADDON_ORIGIN = /^chrome-extension:\/\/[a-p]{32}$/;
+var DOOR_ORIGIN = /^http:\/\/127\.0\.0\.1:([1-9][0-9]{0,4})$/;
+var BASE32 = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
+function requireValue$1(condition, label) {
+	if (!condition) throw new Error(`Invalid ${label}.`);
+}
+function text$1(value) {
+	requireValue$1(typeof value === "string", "text");
+	for (let index = 0; index < value.length; index++) {
+		const unit = value.charCodeAt(index);
+		if (unit >= 55296 && unit <= 56319) {
+			const next = value.charCodeAt(++index);
+			requireValue$1(next >= 56320 && next <= 57343, "UTF-8 surrogate");
+		} else requireValue$1(unit < 56320 || unit > 57343, "UTF-8 surrogate");
+	}
+	return encoder$1.encode(value);
+}
+function count$1(value) {
+	requireValue$1(Number.isInteger(value) && value >= 0 && value <= 4294967295, "u32 length");
+	const result = /* @__PURE__ */ new Uint8Array(4);
+	new DataView(result.buffer).setUint32(0, value, false);
+	return result;
+}
+function concat(parts) {
+	const length = parts.reduce((sum, part) => sum + part.length, 0);
+	requireValue$1(Number.isSafeInteger(length), "combined length");
+	const result = new Uint8Array(length);
+	let offset = 0;
+	for (const part of parts) {
+		result.set(part, offset);
+		offset += part.length;
+	}
+	return result;
+}
+function lp(value) {
+	return concat([count$1(value.length), value]);
+}
+var lpText = (value) => lp(text$1(value));
+function uuid(value) {
+	requireValue$1(value.length === 36 && UUID$3.test(value), "UUIDv4");
+}
+function binary(value, length) {
+	requireValue$1(value instanceof Uint8Array && value.length === length, `binary length ${length}`);
+	return lp(value);
+}
+var addonOrigin = (value) => value.length === 51 && ADDON_ORIGIN.test(value);
+function doorOrigin(value) {
+	const port = DOOR_ORIGIN.exec(value)?.[1];
+	return port !== void 0 && Number(port) <= 65535;
+}
+function origin(value) {
+	requireValue$1(text$1(value).length <= 128 && (value === "cli" || addonOrigin(value) || doorOrigin(value)), "origin");
+}
+/** Hash the exact supplied payload bytes, without parsing or reserializing them. */
+async function envelopeSigningBytes(value) {
+	requireValue$1(value.version === 1 && value.profile === "local-v1", "envelope profile/version");
+	requireValue$1([
+		"request",
+		"response",
+		"control"
+	].includes(value.kind), "envelope kind");
+	for (const id of [
+		value.id,
+		value.machineId,
+		value.windowId,
+		value.clientId
+	]) uuid(id);
+	if (value.kind === "response") uuid(value.correlationId ?? "");
+	else requireValue$1(value.correlationId === null, "correlationId");
+	requireValue$1(typeof value.sequence === "string" && /^(0|[1-9][0-9]{0,19})$/.test(value.sequence), "sequence spelling");
+	requireValue$1(BigInt(value.sequence).toString() === value.sequence && BigInt(value.sequence) <= 18446744073709551615n, "sequence bound");
+	if (value.kind === "control") requireValue$1([
+		"session.open",
+		"subscribe",
+		"ack"
+	].includes(value.operation), "control operation");
+	if (value.kind === "control" && value.operation === "session.open") requireValue$1(value.sessionId === "new" && value.sequence === "0", "session.open");
+	else if (value.kind === "response" && value.operation === "session.open" && value.sessionId === "new") requireValue$1(value.sequence === "1", "rejected session.open");
+	else {
+		uuid(value.sessionId);
+		requireValue$1(value.sequence !== "0", "normal sequence");
+	}
+	requireValue$1(Number.isSafeInteger(value.timestampMs) && value.timestampMs >= 0, "timestampMs");
+	origin(value.origin);
+	requireValue$1(text$1(value.operation).length > 0, "operation");
+	requireValue$1(value.payload instanceof Uint8Array, "payload bytes");
+	const payload = new Uint8Array(value.payload);
+	const fields = [
+		"tmt-message-v1",
+		String(value.version),
+		value.profile,
+		value.kind,
+		value.id,
+		value.correlationId ?? "",
+		value.machineId,
+		value.windowId,
+		value.clientId,
+		value.sessionId,
+		value.sequence,
+		String(value.timestampMs),
+		value.origin,
+		value.operation
+	].map(lpText);
+	const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", payload));
+	return concat([...fields, lp(digest)]);
+}
+/** Encode a decoded enrollment candidate; no key validity, proof or authority is established. */
+function enrollmentSigningBytes(value) {
+	requireValue$1(value.profile === "local-v1", "enrollment profile");
+	for (const id of [
+		value.machineId,
+		value.windowId,
+		value.offerId
+	]) uuid(id);
+	origin(value.origin);
+	requireValue$1(value.kind === "addon" && addonOrigin(value.origin) || value.kind === "browser" && doorOrigin(value.origin) || value.kind === "cli" && value.origin === "cli", "kind/origin");
+	const name = text$1(value.name);
+	requireValue$1(name.length >= 1 && name.length <= 64 && value.name.trim().length > 0 && !Array.from(value.name).some((character) => {
+		const point = character.codePointAt(0);
+		return point <= 31 || point >= 127 && point <= 159;
+	}), "name");
+	return concat([
+		lpText("tmt-device-pair-v1"),
+		lpText(value.profile),
+		lpText(value.machineId),
+		lpText(value.windowId),
+		lpText(value.offerId),
+		binary(value.serverChallenge, 16),
+		binary(value.clientNonce, 16),
+		lpText(value.kind),
+		lpText(value.origin),
+		lp(name),
+		binary(value.publicKey, 32)
+	]);
+}
+/** Frame already canonical enrollment bytes and an already computed full MAC; do not compute it. */
+function enrollmentPossessionSigningBytes(enrollment, mac) {
+	requireValue$1(enrollment instanceof Uint8Array, "enrollment bytes");
+	return concat([
+		lpText("tmt-device-pair-possession-v1"),
+		lp(enrollment),
+		binary(mac, 32)
+	]);
+}
+/** Distinct from enrollment: a live device cancels an automatic offer, never enrolls. */
+function enrollmentCancellationSigningBytes(enrollment, mac) {
+	requireValue$1(enrollment instanceof Uint8Array, "enrollment bytes");
+	return concat([
+		lpText("tmt-device-pair-cancel-v1"),
+		lp(enrollment),
+		binary(mac, 32)
+	]);
+}
+var EXTENSION = /^[a-z][a-z0-9-]{0,31}$/;
+/** `tmt-ext-cert-v1` signing input: a device key certifies an extension key. */
+function extCertSigningBytes(value) {
+	requireValue$1(typeof value.extension === "string" && EXTENSION.test(value.extension), "extension");
+	requireValue$1(value.purpose === "sign" || value.purpose === "enc", "purpose");
+	requireValue$1(Number.isSafeInteger(value.issuedAtMs) && value.issuedAtMs >= 0, "certificate time");
+	return concat([
+		lpText("tmt-ext-cert-v1"),
+		lpText(value.extension),
+		lpText(value.purpose),
+		binary(value.publicKey, 32),
+		lpText(String(value.issuedAtMs))
+	]);
+}
+/** HMAC input for `K_response`, keyed by the pairing code. */
+function responseKeyInput(enrollment) {
+	requireValue$1(enrollment instanceof Uint8Array, "enrollment bytes");
+	return concat([lpText("tmt-device-pair-response-key-v1"), lp(enrollment)]);
+}
+/** HMAC input for `serverProof`, keyed by `K_response`, over the exact receipt bytes. */
+function serverProofInput(receipt) {
+	requireValue$1(receipt instanceof Uint8Array, "receipt bytes");
+	return concat([lpText("tmt-device-pair-response-v1"), lp(receipt)]);
+}
+/**
+* Decode a pairing code after removing ASCII spaces and hyphens only. Anything
+* else, a wrong length or nonzero unused bits refuses.
+*/
+function pairingCode(textValue) {
+	const symbols = textValue.replace(/[ -]/g, "");
+	requireValue$1(symbols.length === 26, "pairing code length");
+	const code = /* @__PURE__ */ new Uint8Array(16);
+	let buffer = 0;
+	let bits = 0;
+	let index = 0;
+	for (const symbol of symbols) {
+		const value = BASE32.indexOf(symbol);
+		requireValue$1(value >= 0, "pairing code alphabet");
+		buffer = (buffer << 5 | value) & 4095;
+		bits += 5;
+		if (bits >= 8) {
+			bits -= 8;
+			code[index++] = buffer >> bits & 255;
+		}
+	}
+	requireValue$1(index === 16 && (buffer & (1 << bits) - 1) === 0, "pairing code unused bits");
+	return code;
+}
+/**
+* Four 11-bit indexes into the pinned BIP-39 English list (bitcoin/bips
+* ce1862ac, SHA-256 2f5eed53…), from the first 44 bits of the key fingerprint.
+* Comparison text only, never a recovery mnemonic.
+*/
+async function fingerprintIndexes(publicKey) {
+	const input = new Uint8Array(concat([lpText("tmt-local-key-fingerprint-v1"), binary(publicKey, 32)]));
+	const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", input));
+	let bits = 0n;
+	for (const byte of digest.subarray(0, 6)) bits = bits << 8n | BigInt(byte);
+	bits >>= 4n;
+	const index = (shift) => Number(bits >> shift & 2047n);
+	return [
+		index(33n),
+		index(22n),
+		index(11n),
+		index(0n)
+	];
+}
+var BASE64URL = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+/** Unpadded RFC 4648 base64url. */
+function base64url(bytes) {
+	requireValue$1(bytes instanceof Uint8Array, "base64url bytes");
+	let text = "";
+	for (let index = 0; index < bytes.length; index += 3) {
+		const chunk = bytes[index] << 16 | (bytes[index + 1] ?? 0) << 8 | (bytes[index + 2] ?? 0);
+		const symbols = Math.min(4, Math.ceil((bytes.length - index) * 8 / 6));
+		for (let symbol = 0; symbol < symbols; symbol++) text += BASE64URL[chunk >> 18 - 6 * symbol & 63];
+	}
+	return text;
+}
+/**
+* Decode exactly `length` bytes of strict base64url: no padding, no other
+* alphabet or whitespace, and zero unused bits, so each value has one spelling.
+*/
+function base64urlBytes(textValue, length) {
+	requireValue$1(typeof textValue === "string" && textValue.length % 4 !== 1, "base64url length");
+	const bytes = new Uint8Array(Math.floor(textValue.length * 6 / 8));
+	let buffer = 0;
+	let bits = 0;
+	let index = 0;
+	for (const symbol of textValue) {
+		const value = BASE64URL.indexOf(symbol);
+		requireValue$1(value >= 0, "base64url alphabet");
+		buffer = (buffer << 6 | value) & 16383;
+		bits += 6;
+		if (bits >= 8) {
+			bits -= 8;
+			bytes[index++] = buffer >> bits & 255;
+		}
+	}
+	requireValue$1((buffer & (1 << bits) - 1) === 0, "base64url unused bits");
+	requireValue$1(bytes.length === length, "base64url decoded length");
+	return bytes;
+}
+//#endregion
 //#region src/remote-registry.ts
 /** Public references only; keys, pairings, credentials, drafts and intents never enter a catalog. */
 /** One projection feeds the list and rail; this machine is first even without a saved alias. */
@@ -6020,8 +3585,6 @@ function registryView(catalog, observed) {
 		url: entry?.url ?? currentDoor(observed.pageUrl),
 		reference: entry,
 		thisMachine,
-		backend: entry?.kind === "firestore" ? "Firebase" : "Local",
-		project: entry?.project ?? null,
 		role: thisMachine ? observed.role : void 0,
 		roleLabel: remoteRole(thisMachine ? observed.role : void 0),
 		connection: remoteState(observed.state, thisMachine)
@@ -6047,42 +3610,31 @@ var empty = {
 	version: 1,
 	entries: []
 };
-function valid(condition, message = "The remote name or link is invalid") {
+function valid$2(condition, message = "The remote name or link is invalid") {
 	if (!condition) throw new RemoteRegistryError("REMOTE_SELECTOR_INVALID", message);
 }
 function fields(value, keys) {
-	valid(typeof value === "object" && value !== null && !Array.isArray(value));
+	valid$2(typeof value === "object" && value !== null && !Array.isArray(value));
 	const object = value;
-	valid(Object.keys(object).sort().join(",") === [...keys].sort().join(","));
+	valid$2(Object.keys(object).sort().join(",") === [...keys].sort().join(","));
 	return object;
 }
 function name(value) {
-	valid(typeof value === "string" && /^[a-z0-9-]{1,63}$/.test(value) && value !== "local");
+	valid$2(typeof value === "string" && /^[a-z0-9-]{1,63}$/.test(value) && value !== "local");
 }
 function target(entry) {
 	return new URL(entry.url).href;
 }
 async function reference(alias, address) {
 	name(alias);
-	valid(typeof address === "string" && address.length <= LIMIT);
+	valid$2(typeof address === "string" && address.length <= LIMIT);
 	let url;
 	try {
 		url = new URL(address);
 	} catch {
-		valid(false);
+		valid$2(false);
 	}
-	if (url.protocol === "https:" && url.hostname.endsWith(".web.app") && url.pathname === "/pair") {
-		const { publicWebConfig: config } = await verifyHostedLink(address, url.origin).catch(() => {
-			valid(false);
-		});
-		return {
-			name: alias,
-			kind: "firestore",
-			url: address,
-			project: config.projectId
-		};
-	}
-	valid(address.length <= 2048 && /^https?:\/\/[A-Za-z0-9.:-]+\/[A-Za-z0-9/_-]*$/.test(address) && address.endsWith("/") && !url.search && !url.hash && !url.username && !url.password);
+	valid$2(address.length <= 2048 && /^https?:\/\/[A-Za-z0-9.:-]+\/[A-Za-z0-9/_-]*$/.test(address) && address.endsWith("/") && !url.search && !url.hash && !url.username && !url.password);
 	return {
 		name: alias,
 		kind: "local",
@@ -6092,8 +3644,8 @@ async function reference(alias, address) {
 }
 async function parseCatalog(value) {
 	const row = fields(value, ["version", "entries"]);
-	valid(row.version === 1 && Array.isArray(row.entries));
-	valid(row.entries.length <= 16, "This browser can store at most 16 remotes. Remove one before adding another.");
+	valid$2(row.version === 1 && Array.isArray(row.entries));
+	valid$2(row.entries.length <= 16, "This browser can store at most 16 remotes. Remove one before adding another.");
 	const entries = [];
 	for (const raw of row.entries) {
 		const r = fields(raw, [
@@ -6103,51 +3655,51 @@ async function parseCatalog(value) {
 			"project"
 		]);
 		const entry = await reference(r.name, r.url);
-		valid(entry.kind === r.kind && entry.project === r.project);
-		valid(!entries.some((old) => old.name === entry.name || target(old) === target(entry)));
+		valid$2(entry.kind === r.kind && entry.project === r.project);
+		valid$2(!entries.some((old) => old.name === entry.name || target(old) === target(entry)));
 		entries.push(Object.freeze(entry));
 	}
 	const catalog = {
 		version: 1,
 		entries: Object.freeze(entries)
 	};
-	valid(encoder.encode(json(catalog)).length <= LIMIT, "The remote list is too large to store in this browser. Remove one before adding another.");
+	valid$2(encoder.encode(json(catalog)).length <= LIMIT, "The remote list is too large to store in this browser. Remove one before adding another.");
 	return Object.freeze(catalog);
 }
 function json(catalog) {
 	return JSON.stringify(catalog);
 }
 function decode$1(value) {
-	valid(/^[A-Za-z0-9_-]+$/.test(value));
+	valid$2(/^[A-Za-z0-9_-]+$/.test(value));
 	try {
 		const bytes = Uint8Array.from(atob(value.replace(/-/g, "+").replace(/_/g, "/")), (c) => c.charCodeAt(0));
-		valid(base64url(bytes) === value);
+		valid$2(base64url(bytes) === value);
 		return JSON.parse(decoder.decode(bytes));
 	} catch {
-		valid(false);
+		valid$2(false);
 	}
 }
 function hint(value) {
 	const r = fields(value, ["spaceId", "pageId"]);
-	valid(typeof r.spaceId === "string" && /^[a-z2-7]{32}$/.test(r.spaceId));
-	valid(typeof r.pageId === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(r.pageId));
+	valid$2(typeof r.spaceId === "string" && /^[a-z2-7]{32}$/.test(r.spaceId));
+	valid$2(typeof r.pageId === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(r.pageId));
 	return {
 		spaceId: r.spaceId,
 		pageId: r.pageId
 	};
 }
 async function parseHandoff(fragment) {
-	valid(fragment.startsWith("#") && encoder.encode(fragment).length <= LIMIT);
+	valid$2(fragment.startsWith("#") && encoder.encode(fragment).length <= LIMIT);
 	const params = new URLSearchParams(fragment.slice(1));
 	const keys = [...params.keys()];
-	valid(keys.length === new Set(keys).size && keys.every((key) => ["tmt-remotes", "tmt-page"].includes(key)));
+	valid$2(keys.length === new Set(keys).size && keys.every((key) => ["tmt-remotes", "tmt-page"].includes(key)));
 	const raw = params.get("tmt-remotes");
-	valid(raw !== null);
+	valid$2(raw !== null);
 	const catalog = await parseCatalog(decode$1(raw));
-	valid(base64url(encoder.encode(json(catalog))) === raw);
+	valid$2(base64url(encoder.encode(json(catalog))) === raw);
 	const page = params.get("tmt-page");
 	const checkedHint = page === null ? void 0 : hint(decode$1(page));
-	if (checkedHint) valid(base64url(encoder.encode(JSON.stringify(checkedHint))) === page);
+	if (checkedHint) valid$2(base64url(encoder.encode(JSON.stringify(checkedHint))) === page);
 	return {
 		catalog,
 		...checkedHint ? { hint: checkedHint } : {}
@@ -6155,12 +3707,11 @@ async function parseHandoff(fragment) {
 }
 async function buildHandoff(destination, value, page) {
 	const checked = await reference(destination.name, destination.url);
-	valid(checked.kind === destination.kind && checked.project === destination.project);
-	if (checked.kind === "firestore") return checked.url;
+	valid$2(checked.kind === destination.kind && checked.project === destination.project);
 	const catalog = await parseCatalog(value);
 	const params = new URLSearchParams({ "tmt-remotes": base64url(encoder.encode(json(catalog))) });
 	if (page !== void 0) params.set("tmt-page", base64url(encoder.encode(JSON.stringify(hint(page)))));
-	valid(encoder.encode(`#${params}`).length <= LIMIT, "The remote list is too large to send along when opening this remote. Remove an entry, then try again.");
+	valid$2(encoder.encode(`#${params}`).length <= LIMIT, "The remote list is too large to send along when opening this remote. Remove an entry, then try again.");
 	return `${new URL("/remote/overview", checked.url).href}#${params}`;
 }
 async function planImport(incoming, current) {
@@ -6199,7 +3750,7 @@ async function planImport(incoming, current) {
 }
 async function mergeImport(plan, choices) {
 	const checked = await planImport(plan.incoming, plan.current);
-	valid(choices.length === checked.rows.length);
+	valid$2(choices.length === checked.rows.length);
 	const entries = [...checked.current.entries];
 	for (const [index, row] of checked.rows.entries()) {
 		const alias = choices[index];
@@ -6219,9 +3770,33 @@ async function mergeImport(plan, choices) {
 async function snapshot() {
 	try {
 		const raw = await readRegistry();
-		valid(raw === void 0 || typeof raw === "string" && raw.length <= LIMIT && encoder.encode(raw).length <= LIMIT);
-		const catalog = raw === void 0 ? empty : await parseCatalog(JSON.parse(raw));
-		valid(raw === void 0 || raw === json(catalog));
+		valid$2(raw === void 0 || typeof raw === "string" && raw.length <= LIMIT && encoder.encode(raw).length <= LIMIT);
+		if (raw === void 0) return {
+			raw,
+			catalog: empty
+		};
+		const saved = fields(JSON.parse(raw), ["version", "entries"]);
+		valid$2(saved.version === 1 && Array.isArray(saved.entries) && saved.entries.length <= 16);
+		const entries = saved.entries.filter((entry) => {
+			return fields(entry, [
+				"name",
+				"kind",
+				"url",
+				"project"
+			]).kind !== "firestore";
+		});
+		valid$2(raw === JSON.stringify({
+			version: 1,
+			entries: saved.entries
+		}));
+		const catalog = await parseCatalog({
+			version: 1,
+			entries
+		});
+		valid$2(JSON.stringify({
+			version: 1,
+			entries
+		}) === json(catalog));
 		return {
 			raw,
 			catalog
@@ -6256,14 +3831,14 @@ var remoteRegistry = {
 			version: 1,
 			entries: [entry]
 		}, latest.catalog);
-		valid(plan.rows[0].status !== "duplicate", `Already added as ${plan.rows[0].existingName}`);
+		valid$2(plan.rows[0].status !== "duplicate", `Already added as ${plan.rows[0].existingName}`);
 		await remoteRegistry.confirmImport(plan, [alias]);
 	},
 	async rename(previous, alias) {
 		name(alias);
 		const latest = await snapshot();
-		valid(latest.catalog.entries.some((entry) => entry.name === previous));
-		valid(!latest.catalog.entries.some((entry) => entry.name === alias && entry.name !== previous), `You already have a remote named ${alias}`);
+		valid$2(latest.catalog.entries.some((entry) => entry.name === previous));
+		valid$2(!latest.catalog.entries.some((entry) => entry.name === alias && entry.name !== previous), `You already have a remote named ${alias}`);
 		const next = await parseCatalog({
 			version: 1,
 			entries: latest.catalog.entries.map((entry) => entry.name === previous ? {
@@ -6275,7 +3850,7 @@ var remoteRegistry = {
 	},
 	async remove(alias) {
 		const latest = await snapshot();
-		valid(latest.catalog.entries.some((entry) => entry.name === alias));
+		valid$2(latest.catalog.entries.some((entry) => entry.name === alias));
 		await commit(latest.raw, {
 			version: 1,
 			entries: latest.catalog.entries.filter((entry) => entry.name !== alias)
@@ -6288,24 +3863,24 @@ var remoteRegistry = {
 //#endregion
 //#region src/remote-registry-page.ts
 /** Remote pages' public-reference consumer. It never probes a foreign origin or shares a key. */
-function node$1(tag, text = "") {
+function node(tag, text = "") {
 	const result = document.createElement(tag);
 	result.textContent = text;
 	return result;
 }
 function paintConnection(state, connection) {
 	state.dataset.tone = connection.text === "Connected" ? "working" : connection.text === "Offline" ? "blocked" : "neutral";
-	const mark = node$1("span");
+	const mark = node("span");
 	mark.className = browserUiClasses.stateMark;
 	mark.dataset.shape = "dot";
 	mark.setAttribute("aria-hidden", "true");
-	const label = node$1("span", connection.text);
+	const label = node("span", connection.text);
 	label.className = browserUiClasses.chipLabel;
 	state.replaceChildren(mark, label);
 }
 function action(text, run, variant) {
-	const button = node$1("button");
-	const label = node$1("span", text);
+	const button = node("button");
+	const label = node("span", text);
 	label.className = browserUiClasses.actionLabel;
 	button.append(label);
 	if (variant) button.dataset.variant = variant;
@@ -6316,13 +3891,13 @@ function action(text, run, variant) {
 }
 var fieldCount = 0;
 function field(label, value) {
-	const wrapper = node$1("div");
+	const wrapper = node("div");
 	wrapper.className = browserUiClasses.field;
-	const input = node$1("input");
+	const input = node("input");
 	input.id = `remote-field-${++fieldCount}`;
 	input.className = browserUiClasses.fieldControl;
 	input.value = value;
-	const text = node$1("label", label);
+	const text = node("label", label);
 	text.className = browserUiClasses.fieldLabel;
 	text.htmlFor = input.id;
 	wrapper.append(text, input);
@@ -6330,9 +3905,6 @@ function field(label, value) {
 		label: wrapper,
 		input
 	};
-}
-function kindLabel(entry) {
-	return entry.kind === "local" ? "Local" : "Firebase";
 }
 function remoteRegistryPage(initialBlocked = () => "", shell) {
 	let heldBy = initialBlocked;
@@ -6386,16 +3958,11 @@ function remoteRegistryPage(initialBlocked = () => "", shell) {
 	const list = table.body;
 	list.id = "remote-list";
 	oldList.replaceWith(table.root);
-	const footer = node$1("p");
+	const footer = node("p");
 	footer.className = "remote-list-footer";
 	table.root.after(footer);
 	const head = document.getElementById("remote-head");
 	const actions = head.querySelector(".remote-head-actions");
-	const primary = actions.querySelector("a[data-variant=primary]");
-	if (primary) {
-		primary.prepend(createIcon("plus"));
-		actions.prepend(primary);
-	}
 	const subheader = createPageSubheader({
 		title: "My Remotes",
 		subtitle: "Names and addresses stay in this browser.",
@@ -6405,27 +3972,12 @@ function remoteRegistryPage(initialBlocked = () => "", shell) {
 	head.className = subheader.className;
 	const subtitle = head.querySelector(".tmt-ui-subheader-text p");
 	const status = document.getElementById("remote-status");
-	const joinHost = document.getElementById("remote-join");
-	const joinMenu = mountBrowserMenu(joinHost, {
-		label: "Join a Remote",
-		triggerText: "Join",
-		items: [{
-			key: "invite",
-			label: "Join with an invitation"
-		}, {
-			key: "address",
-			label: "Remember a Remote",
-			separated: true
-		}],
-		onSelect: (key) => {
-			if (key === "address") openAdd();
-			else (shell ?? remoteShell())?.navigate(new URL(remotePath("join"), location.href).href);
-		}
-	});
-	const join = joinHost.querySelector("button");
+	const join = action("Remember a Remote", () => openAdd());
+	join.dataset.variant = "primary";
+	join.prepend(createIcon("plus"));
+	actions.append(join);
 	let rowMenus = [];
 	(shell ?? remoteShell())?.signal.addEventListener("abort", () => {
-		joinMenu.dispose();
 		rowMenus.forEach((item) => item.dispose());
 	}, { once: true });
 	let observed = "Checking";
@@ -6465,21 +4017,21 @@ function remoteRegistryPage(initialBlocked = () => "", shell) {
 	};
 	const dialog = (title, opener) => {
 		currentDialog?.close();
-		const box = node$1("dialog");
+		const box = node("dialog");
 		box.className = browserUiClasses.dialog;
-		const header = node$1("header");
+		const header = node("header");
 		header.className = browserUiClasses.dialogHeader;
-		const heading = node$1("h2", title);
+		const heading = node("h2", title);
 		heading.id = "remote-dialog-heading";
 		header.append(heading);
 		box.setAttribute("aria-labelledby", heading.id);
-		const content = node$1("div");
+		const content = node("div");
 		content.className = browserUiClasses.dialogBody;
-		const body = node$1("div");
-		const message = node$1("p");
+		const body = node("div");
+		const message = node("p");
 		message.setAttribute("role", "status");
 		content.append(body, message);
-		const buttons = node$1("footer");
+		const buttons = node("footer");
 		buttons.className = browserUiClasses.dialogActions;
 		box.append(header, content, buttons);
 		document.body.append(box);
@@ -6521,25 +4073,25 @@ function remoteRegistryPage(initialBlocked = () => "", shell) {
 	};
 	const importView = (plan) => {
 		const view = dialog("Add these remotes to this browser?", join);
-		view.body.append(node$1("p", "Only names and addresses are copied. No keys, pairings or drafts."));
+		view.body.append(node("p", "Only names and addresses are copied. No keys, pairings or drafts."));
 		const choices = [];
 		for (const row of plan.rows) {
-			const item = node$1("section");
+			const item = node("section");
 			item.className = browserUiClasses.section;
-			const name = node$1("h3", row.entry.name);
+			const name = node("h3", row.entry.name);
 			name.className = browserUiClasses.sectionHeading;
 			name.dataset.variant = "title";
-			item.append(name, node$1("p", `${kindLabel(row.entry)} · ${row.entry.url}`));
+			item.append(name, node("p", row.entry.url));
 			if (row.status === "duplicate") {
-				item.append(node$1("p", `Already added as ${row.existingName}`));
+				item.append(node("p", `Already added as ${row.existingName}`));
 				choices.push(() => null);
 			} else if (row.status === "collision") {
-				item.append(node$1("p", `You already have a remote named ${row.entry.name}`));
+				item.append(node("p", `You already have a remote named ${row.entry.name}`));
 				const alias = field("Remote name", row.suggestedName);
-				const skip = node$1("input");
+				const skip = node("input");
 				skip.type = "checkbox";
 				skip.className = browserUiClasses.checkbox;
-				const skipLabel = node$1("label", "Skip");
+				const skipLabel = node("label", "Skip");
 				skipLabel.className = browserUiClasses.checkboxLabel;
 				skipLabel.prepend(skip);
 				item.append(alias.label, skipLabel);
@@ -6560,8 +4112,8 @@ function remoteRegistryPage(initialBlocked = () => "", shell) {
 		view.box.showModal();
 	};
 	const confirmAdd = (entry, opener) => {
-		const view = dialog(entry.kind === "firestore" ? `Add Firebase remote ${entry.project}?` : `Add remote ${entry.name}?`, opener);
-		view.body.append(node$1("p", entry.kind === "firestore" ? new URL(entry.url).host : entry.url));
+		const view = dialog(`Add remote ${entry.name}?`, opener);
+		view.body.append(node("p", entry.url));
 		view.buttons.append(action("Add", () => {
 			save(() => remoteRegistry.add(entry.name, entry.url), view);
 		}), action("Cancel", view.end));
@@ -6583,11 +4135,11 @@ function remoteRegistryPage(initialBlocked = () => "", shell) {
 	};
 	const remove = (entry, opener) => {
 		const view = dialog(`Forget ${entry.name} in this browser?`, opener);
-		view.body.append(node$1("p", "This only removes the entry here. It does not sign out or revoke access."));
+		view.body.append(node("p", "This only removes the entry here. It does not sign out or revoke access."));
 		view.buttons.append(action("Forget", () => {
 			save(() => remoteRegistry.remove(entry.name), view).then((saved) => {
 				if (!saved) return;
-				status.replaceChildren(node$1("span", `Forgot ${entry.name} in this browser. Access is unchanged. `), action("Undo", () => {
+				status.replaceChildren(node("span", `Forgot ${entry.name} in this browser. Access is unchanged. `), action("Undo", () => {
 					remoteRegistry.add(entry.name, entry.url).then(async () => {
 						await render();
 						status.textContent = `Restored ${entry.name}.`;
@@ -6607,7 +4159,7 @@ function remoteRegistryPage(initialBlocked = () => "", shell) {
 		const visibleSummary = observed === "Connected" && observedRole === "owner" ? summary : void 0;
 		summaryListeners.forEach((listener) => listener(visibleSummary));
 		if (subtitle) subtitle.textContent = `${projection.rows.length} ${projection.rows.length === 1 ? "remote" : "remotes"} · Names and addresses stay in this browser.`;
-		footer.replaceChildren(node$1("span", `${projection.rows.length} ${projection.rows.length === 1 ? "remote" : "remotes"} in this view`), node$1("span", "Saved in this browser · Forget leaves access unchanged"));
+		footer.replaceChildren(node("span", `${projection.rows.length} ${projection.rows.length === 1 ? "remote" : "remotes"} in this view`), node("span", "Saved in this browser · Forget leaves access unchanged"));
 		listeners.forEach((listener) => listener(projection));
 		const existing = [...list.children];
 		if (existing.length === projection.rows.length && existing.every((row, index) => {
@@ -6636,15 +4188,15 @@ function remoteRegistryPage(initialBlocked = () => "", shell) {
 		rowMenus.forEach((item) => item.dispose());
 		rowMenus = [];
 		list.replaceChildren(...projection.rows.map((entry) => {
-			const leading = node$1("div");
+			const leading = node("div");
 			leading.className = browserUiClasses.listLeading;
-			leading.append(createIcon(entry.backend === "Local" ? "terminal" : "box"));
-			const title = node$1("div");
+			leading.append(createIcon("terminal"));
+			const title = node("div");
 			title.className = browserUiClasses.listTitle;
 			title.dataset.phone = "name";
-			const label = node$1("span");
+			const label = node("span");
 			label.className = `${browserUiClasses.listLabel} remote-label`;
-			const open = node$1("a", entry.name);
+			const open = node("a", entry.name);
 			open.href = entry.thisMachine ? new URL(remotePath("overview"), location.href).href : entry.url;
 			open.dataset.action = "open";
 			open.setAttribute("role", "link");
@@ -6668,9 +4220,9 @@ function remoteRegistryPage(initialBlocked = () => "", shell) {
 			});
 			label.append(open);
 			const chip = (text) => {
-				const box = node$1("span");
+				const box = node("span");
 				box.className = browserUiClasses.chip;
-				const value = node$1("span", text);
+				const value = node("span", text);
 				value.className = browserUiClasses.chipLabel;
 				box.append(value);
 				return box;
@@ -6684,18 +4236,18 @@ function remoteRegistryPage(initialBlocked = () => "", shell) {
 			role.className += " remote-role";
 			role.dataset.role = "";
 			role.dataset.roleTone = entry.role === "owner" ? "selected" : entry.role === void 0 ? "muted" : "neutral";
-			const description = node$1("span", `${entry.backend}${entry.project ? ` · ${entry.project}` : ""} · ${entry.url}`);
+			const description = node("span", entry.url);
 			description.className = browserUiClasses.listDescription;
 			title.append(label, description);
-			const state = node$1("div");
+			const state = node("div");
 			state.className = `${browserUiClasses.listState} ${browserUiClasses.chip} remote-stage`;
 			paintConnection(state, entry.connection);
-			const actions = node$1("div");
+			const actions = node("div");
 			actions.className = browserUiClasses.listActions;
 			actions.dataset.phone = "menu";
 			if (entry.reference) {
 				const reference = entry.reference;
-				const destructive = node$1("span", "Forget");
+				const destructive = node("span", "Forget");
 				destructive.className = "remote-forget";
 				const rowMenu = mountBrowserMenu(actions, {
 					label: `Actions for ${entry.name}`,
@@ -6716,9 +4268,9 @@ function remoteRegistryPage(initialBlocked = () => "", shell) {
 				});
 				rowMenus.push(rowMenu);
 			}
-			const memberCount = node$1("span", entry.thisMachine && observedRole === "owner" && summary?.memberCount != null ? String(summary.memberCount) : "");
+			const memberCount = node("span", entry.thisMachine && observedRole === "owner" && summary?.memberCount != null ? String(summary.memberCount) : "");
 			memberCount.dataset.summary = "members";
-			const lastActive = node$1("span", entry.thisMachine && observedRole === "owner" && summary?.lastActiveAtMs != null ? new Date(summary.lastActiveAtMs).toLocaleString() : "");
+			const lastActive = node("span", entry.thisMachine && observedRole === "owner" && summary?.lastActiveAtMs != null ? new Date(summary.lastActiveAtMs).toLocaleString() : "");
 			lastActive.dataset.summary = "active";
 			const row = table.row([
 				leading,
@@ -6775,7 +4327,6 @@ function remoteRegistryPage(initialBlocked = () => "", shell) {
 	if (fragment && !["#remotes", "#add-remote"].includes(fragment)) receive(fragment);
 	window.addEventListener("hashchange", () => {
 		const value = location.hash;
-		if (location.pathname === remotePath("join")) return;
 		if (!value || ["#remotes", "#add-remote"].includes(value)) return;
 		history.replaceState(null, "", location.pathname + location.search);
 		receive(value);
@@ -7344,7 +4895,7 @@ var home_default = "<!doctype html>\n<html lang=\"en\" data-tmt-page=\"home\">\n
 var landing_default = "<!doctype html>\n<html lang=\"en\" data-tmt-page=\"landing\">\n  <head>\n    <meta charset=\"utf-8\" />\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\" />\n    <link rel=\"icon\" type=\"image/svg+xml\" href=\"data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIGNsYXNzPSJ0bXQtYnJhbmQtbWFyayIgdmlld0JveD0iMCAwIDk2IDk2IiBhcmlhLWhpZGRlbj0idHJ1ZSIgd2lkdGg9Ijk2IiBoZWlnaHQ9Ijk2Ij48cmVjdCBjbGFzcz0idG10LWJyYW5kLW1hcmstdGlsZSIgd2lkdGg9Ijk2IiBoZWlnaHQ9Ijk2IiByeD0iMjUuNiIgZmlsbD0iIzBhMGEwYSIvPjxzdmcgeD0iMTEuNSIgeT0iMTEuNSIgdmlld0JveD0iMCAwIDcyMCA3NjAiIHdpZHRoPSI3MyIgaGVpZ2h0PSI3MyI+PHBhdGggZmlsbD0iI2YyZWZlOSIgZmlsbC1ydWxlPSJldmVub2RkIiBkPSJNIDEwIDM1MSBDIDMzIDI0NSA4MiAxNDMgMTYwIDg5IEMgMjEzIDUyIDI3NSAxMiAzMTkgMTEgQyA0MDMgOSA1MzYgNzggNjIyIDIwNyBMIDQ1OSAxNDQgQyA1MTggMjE3IDU0OCAyODIgNTU4IDMyNSBDIDU3OCA0MTAgNTA0IDQ0MCAzOTYgNDc2IEMgMzAxIDUwNyAxODkgNTQzIDExOSA1NzMgQyAyMTcgNTcwIDMxNyA1MzEgNDE0IDQ5NyBDIDUwNSA0NjUgNjE2IDQyNSA3MTYgNDE2IEwgNjM5IDU1MiBDIDU1MCA1NTAgNDY4IDU3NCA0MTQgNjEyIEMgNTE4IDU4NSA2NDYgNjMxIDcxMSA3NDYgQyA2MTEgNjk0IDUwNiA2ODAgNDA0IDY5MCBDIDMwMCA3MDEgMTk4IDcxMyAxMTcgNjk3IEMgMzUgNjgyIDAgNjM4IDIwIDU3NiBDIDI3IDU0OSAzOCA1MjkgNjAgNTA2IEMgMTcgNDc4IC0xIDQ0NSA1IDQwNyBDIDYgMzg5IDggMzcwIDEwIDM1MSBaIE0gMTAwIDM0NSBDIDEwMCAyNzMgMTg2IDIzNCAyOTAgMjM0IEMgMzk0IDIzNCA0ODAgMjczIDQ4MCAzNDUgQyA0ODAgNDE3IDM5NCA0NTYgMjkwIDQ1NiBDIDE4NiA0NTYgMTAwIDQxNyAxMDAgMzQ1IFoiLz48cGF0aCBkPSJNIDIxOSAzMTIgTCAyODMgMzUzIEwgMjE5IDM5NCBNIDMxNCAzOTIgSCAzODIiIGZpbGw9Im5vbmUiIHN0cm9rZT0iI2YyZWZlOSIgc3Ryb2tlLXdpZHRoPSIyNyIgc3Ryb2tlLWxpbmVjYXA9InJvdW5kIiBzdHJva2UtbGluZWpvaW49InJvdW5kIi8+PC9zdmc+PC9zdmc+Cg==\" />\n    <title>Remote connection · TMT</title>\n    <link rel=\"stylesheet\" href=\"/sdk/pages.css\" />\n    <script type=\"module\" src=\"/sdk/landing.js\"><\/script>\n  </head>\n  <body>\n    <div class=\"tmt-ui-shell\">\n    <div class=\"tmt-ui-shell-content\">\n    <div class=\"tmt-ui-shell-bar\">\n    <header class=\"header tmt-ui-header\" aria-label=\"Remote · Remote connection\">\n      <h1 class=\"header-title tmt-ui-title\">Remote connection</h1>\n    </header>\n    </div>\n    <div class=\"tmt-ui-shell-main\">\n    <main class=\"tmt-page remote-overview-page\" data-shell-content-column>\n      <section\n        id=\"notice\"\n        class=\"sheet tmt-ui-notice\"\n        data-tone=\"waiting\"\n        data-view=\"overview\"\n        aria-labelledby=\"heading\"\n      >\n        <div class=\"sheet-body tmt-ui-notice-body\">\n          <div class=\"tmt-ui-notice-mark\">\n            <span id=\"mark\" class=\"state-mark\" aria-hidden=\"true\">◌</span\n            ><span id=\"state-label\">Checking</span>\n          </div>\n          <h2 id=\"heading\" class=\"tmt-ui-notice-heading\">Checking the connection…</h2>\n          <p id=\"status\" role=\"status\">Reading this browser's pairing.</p>\n          <button id=\"check\" class=\"tmt-ui-action\" type=\"button\" aria-describedby=\"status\" disabled>\n            Check again\n          </button>\n          <details class=\"tmt-ui-disclosure\" data-divided>\n            <summary>Details</summary>\n            <dl class=\"entry-status\">\n              <dt>Machine ID</dt>\n              <dd id=\"machine-id\">Not available</dd>\n              <dt>Last checked</dt>\n              <dd id=\"checked-time\">Not checked</dd>\n              <dt>Address</dt>\n              <dd id=\"protocol-address\">Not available</dd>\n              <dt>Fingerprint</dt>\n              <dd id=\"trust-pin\">Not available</dd>\n            </dl>\n            <p class=\"entry-note\">\n              Pairing gives this browser its own access. It does not make this browser a\n              settings administrator.\n            </p>\n          </details>\n        </div>\n      </section>\n      <div data-view=\"overview\"><section id=\"remote-guidance\" class=\"sheet tmt-ui-notice\" data-tone=\"neutral\" hidden>\n        <div class=\"sheet-body tmt-ui-notice-body\">\n          <h2 id=\"remote-guidance-heading\" class=\"tmt-ui-notice-heading\">Connect a browser</h2>\n          <p>Run commands on the machine that runs this Remote.</p>\n          <p id=\"remote-guide-members\" hidden>Check the saved member before changing access:\n            <span class=\"entry-command tmt-ui-command\"><code class=\"tmt-ui-command-text\">tmt remote members</code><button id=\"copy-guide-members\" class=\"tmt-ui-command-copy\" type=\"button\" aria-label=\"Copy tmt remote members\">Copy</button><span id=\"copy-feedback-guide-members\" class=\"tmt-ui-command-feedback\" role=\"status\"></span></span>\n          </p>\n          <p id=\"remote-guide-status\" hidden>Check whether Remote is running:\n            <span class=\"entry-command tmt-ui-command\"><code class=\"tmt-ui-command-text\">tmt remote status</code><button id=\"copy-guide-status\" class=\"tmt-ui-command-copy\" type=\"button\" aria-label=\"Copy tmt remote status\">Copy</button><span id=\"copy-feedback-guide-status\" class=\"tmt-ui-command-feedback\" role=\"status\"></span></span>\n          </p>\n          <div id=\"remote-guide-pair\" hidden>\n            <ol class=\"entry-steps\">\n              <li>Run <span class=\"entry-command tmt-ui-command\"><code class=\"tmt-ui-command-text\">tmt remote pair</code><button id=\"copy-guide-pair\" class=\"tmt-ui-command-copy\" type=\"button\" aria-label=\"Copy tmt remote pair\">Copy</button><span id=\"copy-feedback-guide-pair\" class=\"tmt-ui-command-feedback\" role=\"status\"></span></span></li>\n              <li>Open the link it prints in the browser you want to connect.</li>\n              <li>Name the browser and check the four words.</li><li>Confirm in the terminal.</li>\n            </ol>\n            <p id=\"pairing-note\" class=\"entry-note\">Pair links are private and work once.</p><p class=\"entry-note\">Pairing does not make a browser an admin.</p>\n          </div>\n        </div>\n      </section></div>\n    </main>\n    </div>\n    </div>\n    </div>\n  </body>\n</html>\n";
 //#endregion
 //#region ../../rust/tmt-remote/assets/settings.html?raw
-var settings_default = "<!doctype html>\n<html lang=\"en\" data-tmt-page=\"settings\">\n  <head>\n    <meta charset=\"utf-8\" />\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\" />\n    <link\n      rel=\"icon\"\n      type=\"image/svg+xml\"\n      href=\"data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIGNsYXNzPSJ0bXQtYnJhbmQtbWFyayIgdmlld0JveD0iMCAwIDk2IDk2IiBhcmlhLWhpZGRlbj0idHJ1ZSIgd2lkdGg9Ijk2IiBoZWlnaHQ9Ijk2Ij48cmVjdCBjbGFzcz0idG10LWJyYW5kLW1hcmstdGlsZSIgd2lkdGg9Ijk2IiBoZWlnaHQ9Ijk2IiByeD0iMjUuNiIgZmlsbD0iIzBhMGEwYSIvPjxzdmcgeD0iMTEuNSIgeT0iMTEuNSIgdmlld0JveD0iMCAwIDcyMCA3NjAiIHdpZHRoPSI3MyIgaGVpZ2h0PSI3MyI+PHBhdGggZmlsbD0iI2YyZWZlOSIgZmlsbC1ydWxlPSJldmVub2RkIiBkPSJNIDEwIDM1MSBDIDMzIDI0NSA4MiAxNDMgMTYwIDg5IEMgMjEzIDUyIDI3NSAxMiAzMTkgMTEgQyA0MDMgOSA1MzYgNzggNjIyIDIwNyBMIDQ1OSAxNDQgQyA1MTggMjE3IDU0OCAyODIgNTU4IDMyNSBDIDU3OCA0MTAgNTA0IDQ0MCAzOTYgNDc2IEMgMzAxIDUwNyAxODkgNTQzIDExOSA1NzMgQyAyMTcgNTcwIDMxNyA1MzEgNDE0IDQ5NyBDIDUwNSA0NjUgNjE2IDQyNSA3MTYgNDE2IEwgNjM5IDU1MiBDIDU1MCA1NTAgNDY4IDU3NCA0MTQgNjEyIEMgNTE4IDU4NSA2NDYgNjMxIDcxMSA3NDYgQyA2MTEgNjk0IDUwNiA2ODAgNDA0IDY5MCBDIDMwMCA3MDEgMTk4IDcxMyAxMTcgNjk3IEMgMzUgNjgyIDAgNjM4IDIwIDU3NiBDIDI3IDU0OSAzOCA1MjkgNjAgNTA2IEMgMTcgNDc4IC0xIDQ0NSA1IDQwNyBDIDYgMzg5IDggMzcwIDEwIDM1MSBaIE0gMTAwIDM0NSBDIDEwMCAyNzMgMTg2IDIzNCAyOTAgMjM0IEMgMzk0IDIzNCA0ODAgMjczIDQ4MCAzNDUgQyA0ODAgNDE3IDM5NCA0NTYgMjkwIDQ1NiBDIDE4NiA0NTYgMTAwIDQxNyAxMDAgMzQ1IFoiLz48cGF0aCBkPSJNIDIxOSAzMTIgTCAyODMgMzUzIEwgMjE5IDM5NCBNIDMxNCAzOTIgSCAzODIiIGZpbGw9Im5vbmUiIHN0cm9rZT0iI2YyZWZlOSIgc3Ryb2tlLXdpZHRoPSIyNyIgc3Ryb2tlLWxpbmVjYXA9InJvdW5kIiBzdHJva2UtbGluZWpvaW49InJvdW5kIi8+PC9zdmc+PC9zdmc+Cg==\"\n    />\n    <title>My Remotes · TMT</title>\n    <link rel=\"stylesheet\" href=\"/sdk/pages.css\" />\n    <link rel=\"stylesheet\" href=\"/sdk/settings.css\" />\n    <script type=\"module\" src=\"/sdk/settings-v1.js\"><\/script>\n  </head>\n  <body>\n    <div class=\"tmt-ui-shell\">\n    <div class=\"tmt-ui-shell-content\">\n    <div class=\"tmt-ui-shell-bar\">\n    <header class=\"header tmt-ui-header\" aria-label=\"Remote · My Remotes\">\n      <h1 class=\"header-title tmt-ui-title\">My Remotes</h1>\n    </header>\n    </div>\n    <div class=\"tmt-ui-shell-main\">\n    <main class=\"tmt-page settings-page\" data-shell-content-column=\"padded\">\n      <div id=\"remote-head\" class=\"remote-head\" data-view=\"remotes\">\n        <div class=\"remote-head-copy\">\n          <h2 class=\"settings-title\">My Remotes</h2>\n          <p class=\"settings-intro\">Names and addresses stay in this browser. Forgetting a row leaves access unchanged.</p>\n        </div>\n        <div class=\"remote-head-actions\">\n          <span id=\"remote-join\"></span>\n          <a class=\"tmt-ui-action\" data-variant=\"primary\" href=\"/remote/create\" aria-label=\"Create a Remote\"><span class=\"tmt-ui-action-label\">Create</span></a>\n        </div>\n      </div>\n      <section id=\"remote-create\" class=\"create-guide\" data-view=\"create\" hidden>\n        <p class=\"settings-intro\">Choose a connection type, then follow the steps on this machine. Work stays in your terminal or provider console.</p>\n      </section>\n      <section id=\"remote-join-guide\" class=\"create-guide join-guide\" data-view=\"join\" hidden></section>\n      <section id=\"people\" class=\"tmt-ui-section\" data-view=\"members\" aria-label=\"People\">\n        <div id=\"people-content\">Checking people…</div>\n      </section>\n      <section id=\"invites\" class=\"tmt-ui-section\" data-view=\"invites\" aria-label=\"Invites\">\n        <div id=\"invites-content\">Checking invitations…</div>\n      </section>\n      <button id=\"remote-invite\" class=\"tmt-ui-action\" data-variant=\"primary\" type=\"button\" hidden><span class=\"tmt-ui-action-label\">Invite</span></button>\n      <section id=\"owner-invitation\" class=\"sheet tmt-ui-notice\" data-tone=\"neutral\" data-view=\"members\" aria-labelledby=\"invitation-heading\">\n        <div class=\"sheet-body tmt-ui-notice-body\">\n          <h2 id=\"invitation-heading\" class=\"tmt-ui-section-heading\">Confirm an invitation</h2>\n          <p>Start <code>tmt remote invite</code> on this machine, then share its private link or code. To confirm in a browser, use the owner browser set up on this machine.</p>\n          <p id=\"invitation-status\" role=\"status\">Check access to read the current invitation.</p>\n          <p id=\"people-observation\" role=\"status\" hidden></p>\n          <div id=\"invitation-candidate\" hidden>\n            <h3 id=\"invitation-name\"></h3>\n            <p id=\"invitation-words\" class=\"entry-command\"></p>\n            <p id=\"invitation-expires\" class=\"entry-note\"></p>\n            <fieldset class=\"tmt-ui-choices invitation-choices\">\n              <legend class=\"tmt-ui-choices-legend\">Your decision</legend>\n              <label class=\"tmt-ui-choice\" for=\"invitation-compared\"><input id=\"invitation-compared\" class=\"tmt-ui-checkbox\" type=\"checkbox\"><span class=\"tmt-ui-choice-text\">I compared these four words with the person joining; they match.</span></label>\n              <label class=\"tmt-ui-choice\" for=\"invitation-sending\"><input id=\"invitation-sending\" class=\"tmt-ui-checkbox\" type=\"checkbox\"><span class=\"tmt-ui-choice-text\"><span>Allow this member to send messages to your agents.</span><span class=\"tmt-ui-choice-description\">Sending stays off unless you choose to allow it.</span></span></label>\n            </fieldset>\n            <div class=\"invitation-actions\"><button id=\"invitation-confirm\" class=\"tmt-ui-action\" data-variant=\"primary\" type=\"button\" disabled>Confirm invitation</button><button id=\"invitation-decline\" class=\"tmt-ui-action\" type=\"button\">Decline invitation</button></div>\n          </div>\n          <button id=\"invitation-refresh\" class=\"tmt-ui-action\" type=\"button\" disabled>Check invitation</button>\n          <div id=\"invitation-original\" hidden>\n            <p>Original decision: <code id=\"invitation-original-id\"></code></p>\n            <button id=\"invitation-recover\" class=\"tmt-ui-action\" type=\"button\">Check original outcome</button>\n          </div>\n        </div>\n      </section>\n      <section\n        id=\"access-notice\"\n        class=\"tmt-ui-notice\"\n        data-tone=\"waiting\"\n        data-view=\"members my-devices settings service\"\n        aria-labelledby=\"access\"\n      >\n        <p class=\"eyebrow tmt-ui-notice-eyebrow\">Settings access</p>\n        <div class=\"tmt-ui-notice-mark\">\n          <span aria-hidden=\"true\">◆</span>\n          <p id=\"access\">Checking current access…</p>\n          <p\n            id=\"access-announcement\"\n            class=\"tmt-ui-visually-hidden\"\n            role=\"status\"\n            aria-live=\"polite\"\n            aria-atomic=\"true\"\n          ></p>\n        </div>\n        <p id=\"read-only\">\n          Read-only in this browser. To remove devices here, run this on the machine:\n        </p>\n        <div id=\"designation-command\" class=\"tmt-ui-command\" hidden>\n          <code id=\"designation-code\" class=\"tmt-ui-code\"></code\n          ><button\n            id=\"copy-designation\"\n            class=\"tmt-ui-command-copy\"\n            type=\"button\"\n            aria-label=\"Copy command\"\n          >\n            Copy\n          </button>\n        </div>\n        <p id=\"designation-copy-feedback\" role=\"status\"></p>\n        <p class=\"settings-cli\">\n          <code class=\"tmt-ui-code\">tmt remote settings</code> ·\n          <code class=\"tmt-ui-code\">tmt remote members</code>\n        </p>\n        <p id=\"warning\" class=\"tmt-ui-field-error\" role=\"alert\" hidden></p>\n        <p id=\"controls-reason\">Checking current access before changes are available.</p>\n        <button\n          class=\"tmt-ui-action\"\n          aria-describedby=\"controls-reason\"\n          id=\"refresh\"\n          type=\"button\"\n          disabled\n        >\n          <span class=\"tmt-ui-action-label\">Refresh values</span>\n        </button>\n      </section>\n      <div class=\"change-feedback\" data-feedback=\"shared\" data-view=\"members my-devices settings service remotes\">\n        <p id=\"outcome\" data-outcome-slot role=\"status\" aria-live=\"polite\" aria-atomic=\"true\"></p>\n        <p data-original hidden></p>\n        <button class=\"tmt-ui-action\" data-recover type=\"button\" hidden>\n          <span class=\"tmt-ui-action-label\">Check the saved value</span>\n        </button>\n      </div>\n      <section id=\"remote-local-name\" class=\"tmt-ui-section\" data-divided data-view=\"settings\" aria-labelledby=\"local-name-heading\">\n        <div class=\"settings-section-body\"><div class=\"settings-summary\">\n          <h2 id=\"local-name-heading\" class=\"tmt-ui-section-heading\" data-variant=\"title\">Name in this browser</h2>\n          <p id=\"remote-local-name-value\">This machine</p><p>This name stays in this browser. It does not rename the Remote for anyone else.</p>\n        </div><div class=\"settings-fields\"><button id=\"remote-local-rename\" class=\"tmt-ui-action\" type=\"button\"><span class=\"tmt-ui-action-label\">Remember this Remote</span></button></div></div>\n      </section>\n      <section class=\"tmt-ui-section\" data-divided data-view=\"settings\" aria-labelledby=\"browser-name-heading\">\n        <div class=\"settings-summary\"><h2 id=\"browser-name-heading\" class=\"tmt-ui-section-heading\" data-variant=\"title\">This browser's device name</h2>\n          <p>This is the paired browser/device name, not a person's display name.</p></div>\n        <p id=\"current-browser-name-missing\">This browser is not reported on the current device page. Open My devices to check its paired devices.</p>\n        <div id=\"current-browser-name\"></div>\n      </section>\n      <section class=\"tmt-ui-section\" data-divided data-view=\"settings\" aria-labelledby=\"opening-title\">\n        <div class=\"settings-section-body\">\n          <div class=\"settings-summary\">\n            <h2 id=\"opening-title\" class=\"tmt-ui-section-heading\" data-variant=\"title\">\n              Browser opening\n            </h2>\n            <p id=\"opening-value\">Loading…</p>\n          </div>\n          <form class=\"settings-fields\" id=\"opening-form\" aria-describedby=\"read-only\">\n            <label id=\"opening-label\" class=\"tmt-ui-field-label\" for=\"opening\"\n              >Open a browser when pairing</label\n            >\n            <button\n              id=\"opening\"\n              class=\"tmt-ui-menu-trigger\" data-variant=\"select\"\n              type=\"button\"\n              aria-haspopup=\"listbox\"\n              aria-controls=\"opening-options\"\n              aria-expanded=\"false\"\n              aria-labelledby=\"opening-label opening-choice-value\"\n              value=\"on\"\n              disabled\n            >\n              <span id=\"opening-choice-value\" data-choice-value>Loading…</span\n              >\n            </button>\n            <div\n              id=\"opening-options\"\n              class=\"tmt-ui-menu-surface\"\n              popover=\"auto\"\n              role=\"listbox\"\n              aria-labelledby=\"opening-label\"\n            >\n              <button\n                class=\"tmt-ui-menu-item\"\n                type=\"button\"\n                role=\"option\"\n                data-value=\"on\"\n                aria-label=\"On\"\n                aria-selected=\"false\"\n                tabindex=\"-1\"\n                disabled\n              >\n                On\n              </button>\n              <button\n                class=\"tmt-ui-menu-item\"\n                type=\"button\"\n                role=\"option\"\n                data-value=\"off\"\n                aria-label=\"Off\"\n                aria-selected=\"false\"\n                tabindex=\"-1\"\n                disabled\n              >\n                Off\n              </button>\n            </div>\n            <div class=\"settings-actions\">\n              <button\n                class=\"tmt-ui-action\"\n                aria-describedby=\"controls-reason\"\n                type=\"submit\"\n                disabled\n              >\n                <span class=\"tmt-ui-action-label\">Save browser opening</span>\n              </button>\n\n              <p id=\"opening-unchanged\" class=\"tmt-ui-field-description\" hidden>\n                No changes to save.\n              </p>\n              <div class=\"change-feedback\" data-feedback=\"open\">\n                <p data-outcome-slot role=\"status\" aria-live=\"polite\" aria-atomic=\"true\"></p>\n                <p data-original hidden></p>\n                <button class=\"tmt-ui-action\" data-recover type=\"button\" hidden>\n                  <span class=\"tmt-ui-action-label\">Check the saved value</span>\n                </button>\n              </div>\n            </div>\n          </form>\n        </div>\n      </section>\n      <section class=\"tmt-ui-section\" data-divided data-view=\"settings\" aria-labelledby=\"limit-title\">\n        <div class=\"settings-section-body\">\n          <div class=\"settings-summary\">\n            <h2 id=\"limit-title\" class=\"tmt-ui-section-heading\" data-variant=\"title\">\n              Session limit per device\n            </h2>\n            <p id=\"limit-value\">Loading…</p>\n            <p id=\"limit-help\">\n              No limit by default. A limit can stop another tab from connecting; it does not remove\n              the browser's pairing.\n            </p>\n          </div>\n          <form class=\"settings-fields\" id=\"limit-form\" aria-describedby=\"limit-help read-only\">\n            <label id=\"limit-mode-label\" class=\"tmt-ui-field-label\" for=\"limit-mode\"\n              >Session limit</label\n            >\n            <button\n              id=\"limit-mode\"\n              class=\"tmt-ui-menu-trigger\" data-variant=\"select\"\n              type=\"button\"\n              aria-haspopup=\"listbox\"\n              aria-controls=\"limit-mode-options\"\n              aria-expanded=\"false\"\n              aria-labelledby=\"limit-mode-label limit-mode-choice-value\"\n              value=\"default\"\n              disabled\n            >\n              <span id=\"limit-mode-choice-value\" data-choice-value>Loading…</span\n              >\n            </button>\n            <div\n              id=\"limit-mode-options\"\n              class=\"tmt-ui-menu-surface\"\n              popover=\"auto\"\n              role=\"listbox\"\n              aria-labelledby=\"limit-mode-label\"\n            >\n              <button\n                class=\"tmt-ui-menu-item\"\n                type=\"button\"\n                role=\"option\"\n                data-value=\"default\"\n                aria-label=\"Default (off, not configured)\"\n                aria-selected=\"false\"\n                tabindex=\"-1\"\n                disabled\n              >\n                Default (off, not configured)\n              </button>\n              <button\n                class=\"tmt-ui-menu-item\"\n                type=\"button\"\n                role=\"option\"\n                data-value=\"off\"\n                aria-label=\"Off (unlimited)\"\n                aria-selected=\"false\"\n                tabindex=\"-1\"\n                disabled\n              >\n                Off (unlimited)\n              </button>\n              <button\n                class=\"tmt-ui-menu-item\"\n                type=\"button\"\n                role=\"option\"\n                data-value=\"custom\"\n                aria-label=\"Custom\"\n                aria-selected=\"false\"\n                tabindex=\"-1\"\n                disabled\n              >\n                Custom\n              </button>\n            </div>\n            <div class=\"tmt-ui-field\">\n              <label id=\"limit-custom-label\" class=\"tmt-ui-field-label\" for=\"limit-custom\"\n                >Positive integer</label\n              >\n              <input\n                id=\"limit-custom\"\n                class=\"tmt-ui-field-control\"\n                aria-labelledby=\"limit-custom-label\"\n                type=\"text\"\n                inputmode=\"numeric\"\n                pattern=\"[1-9][0-9]*\"\n                autocomplete=\"off\"\n                disabled\n              />\n            </div>\n            <div class=\"settings-actions\">\n              <button\n                class=\"tmt-ui-action\"\n                aria-describedby=\"controls-reason\"\n                type=\"submit\"\n                disabled\n              >\n                <span class=\"tmt-ui-action-label\">Save session limit</span>\n              </button>\n\n              <p id=\"limit-unchanged\" class=\"tmt-ui-field-description\" hidden>\n                No changes to save.\n              </p>\n              <div class=\"change-feedback\" data-feedback=\"sessions-per-device\">\n                <p data-outcome-slot role=\"status\" aria-live=\"polite\" aria-atomic=\"true\"></p>\n                <p data-original hidden></p>\n                <button class=\"tmt-ui-action\" data-recover type=\"button\" hidden>\n                  <span class=\"tmt-ui-action-label\">Check the saved value</span>\n                </button>\n              </div>\n            </div>\n          </form>\n        </div>\n      </section>\n      <section class=\"tmt-ui-section\" data-divided data-view=\"service\" aria-labelledby=\"firestore-title\">\n        <div class=\"settings-section-body\">\n          <h2 id=\"firestore-title\" class=\"tmt-ui-section-heading\" data-variant=\"title\">Service &amp; upgrade</h2>\n          <p>Review this Remote’s service status. Make changes in this machine’s terminal or the provider console.</p>\n          <p\n            id=\"firestore-announcement\"\n            class=\"tmt-ui-visually-hidden\"\n            role=\"status\"\n            aria-live=\"polite\"\n            aria-atomic=\"true\"\n          ></p>\n          <div id=\"firestore-content\">Checking service status…</div>\n        </div>\n      </section>\n      <section class=\"tmt-ui-section\" data-divided data-view=\"my-devices\" aria-labelledby=\"devices-title\">\n        <div class=\"settings-section-body\">\n          <h2 id=\"devices-title\" class=\"tmt-ui-section-heading\" data-variant=\"title\">Paired devices</h2>\n          <p>“This device” marks the pairing this browser uses. It does not give access to settings.</p>\n          <button\n            id=\"remove-others\"\n            class=\"tmt-ui-action\"\n            data-variant=\"destructive\"\n            type=\"button\"\n            disabled\n            aria-expanded=\"false\"\n            aria-controls=\"remove-others-confirmation\"\n          >\n            <span class=\"tmt-ui-action-label\">Remove the others</span>\n          </button>\n          <div id=\"remove-others-confirmation\" class=\"tmt-ui-notice\" hidden>\n            <p id=\"remove-others-consequence\" class=\"tmt-ui-notice-body\" role=\"status\"></p>\n            <div class=\"tmt-ui-notice-actions\">\n              <button id=\"cancel-remove-others\" class=\"tmt-ui-action\" type=\"button\">\n                <span class=\"tmt-ui-action-label\">Cancel</span>\n              </button>\n            </div>\n          </div>\n          <div id=\"devices\" class=\"tmt-ui-list\"></div>\n          <button\n            class=\"tmt-ui-action\"\n            aria-describedby=\"controls-reason\"\n            id=\"first\"\n            type=\"button\"\n            hidden\n          >\n            <span class=\"tmt-ui-action-label\">First devices</span>\n          </button>\n          <button\n            class=\"tmt-ui-action\"\n            aria-describedby=\"controls-reason\"\n            id=\"more\"\n            type=\"button\"\n            hidden\n          >\n            <span class=\"tmt-ui-action-label\">Next devices</span>\n          </button>\n        </div>\n      </section>\n      <section id=\"remotes\" class=\"tmt-ui-section\" data-view=\"remotes\" aria-labelledby=\"remote-heading\">\n        <h2 id=\"remote-heading\" class=\"tmt-ui-visually-hidden\">Remote list</h2>\n        <ul id=\"remote-list\" class=\"tmt-ui-list\"></ul>\n        <p id=\"remote-status\" role=\"status\"></p>\n      </section>\n    </main>\n    </div>\n    </div>\n    </div>\n  </body>\n</html>\n";
+var settings_default = "<!doctype html>\n<html lang=\"en\" data-tmt-page=\"settings\">\n  <head>\n    <meta charset=\"utf-8\" />\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\" />\n    <link\n      rel=\"icon\"\n      type=\"image/svg+xml\"\n      href=\"data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIGNsYXNzPSJ0bXQtYnJhbmQtbWFyayIgdmlld0JveD0iMCAwIDk2IDk2IiBhcmlhLWhpZGRlbj0idHJ1ZSIgd2lkdGg9Ijk2IiBoZWlnaHQ9Ijk2Ij48cmVjdCBjbGFzcz0idG10LWJyYW5kLW1hcmstdGlsZSIgd2lkdGg9Ijk2IiBoZWlnaHQ9Ijk2IiByeD0iMjUuNiIgZmlsbD0iIzBhMGEwYSIvPjxzdmcgeD0iMTEuNSIgeT0iMTEuNSIgdmlld0JveD0iMCAwIDcyMCA3NjAiIHdpZHRoPSI3MyIgaGVpZ2h0PSI3MyI+PHBhdGggZmlsbD0iI2YyZWZlOSIgZmlsbC1ydWxlPSJldmVub2RkIiBkPSJNIDEwIDM1MSBDIDMzIDI0NSA4MiAxNDMgMTYwIDg5IEMgMjEzIDUyIDI3NSAxMiAzMTkgMTEgQyA0MDMgOSA1MzYgNzggNjIyIDIwNyBMIDQ1OSAxNDQgQyA1MTggMjE3IDU0OCAyODIgNTU4IDMyNSBDIDU3OCA0MTAgNTA0IDQ0MCAzOTYgNDc2IEMgMzAxIDUwNyAxODkgNTQzIDExOSA1NzMgQyAyMTcgNTcwIDMxNyA1MzEgNDE0IDQ5NyBDIDUwNSA0NjUgNjE2IDQyNSA3MTYgNDE2IEwgNjM5IDU1MiBDIDU1MCA1NTAgNDY4IDU3NCA0MTQgNjEyIEMgNTE4IDU4NSA2NDYgNjMxIDcxMSA3NDYgQyA2MTEgNjk0IDUwNiA2ODAgNDA0IDY5MCBDIDMwMCA3MDEgMTk4IDcxMyAxMTcgNjk3IEMgMzUgNjgyIDAgNjM4IDIwIDU3NiBDIDI3IDU0OSAzOCA1MjkgNjAgNTA2IEMgMTcgNDc4IC0xIDQ0NSA1IDQwNyBDIDYgMzg5IDggMzcwIDEwIDM1MSBaIE0gMTAwIDM0NSBDIDEwMCAyNzMgMTg2IDIzNCAyOTAgMjM0IEMgMzk0IDIzNCA0ODAgMjczIDQ4MCAzNDUgQyA0ODAgNDE3IDM5NCA0NTYgMjkwIDQ1NiBDIDE4NiA0NTYgMTAwIDQxNyAxMDAgMzQ1IFoiLz48cGF0aCBkPSJNIDIxOSAzMTIgTCAyODMgMzUzIEwgMjE5IDM5NCBNIDMxNCAzOTIgSCAzODIiIGZpbGw9Im5vbmUiIHN0cm9rZT0iI2YyZWZlOSIgc3Ryb2tlLXdpZHRoPSIyNyIgc3Ryb2tlLWxpbmVjYXA9InJvdW5kIiBzdHJva2UtbGluZWpvaW49InJvdW5kIi8+PC9zdmc+PC9zdmc+Cg==\"\n    />\n    <title>My Remotes · TMT</title>\n    <link rel=\"stylesheet\" href=\"/sdk/pages.css\" />\n    <link rel=\"stylesheet\" href=\"/sdk/settings.css\" />\n    <script type=\"module\" src=\"/sdk/settings-v1.js\"><\/script>\n  </head>\n  <body>\n    <div class=\"tmt-ui-shell\">\n    <div class=\"tmt-ui-shell-content\">\n    <div class=\"tmt-ui-shell-bar\">\n    <header class=\"header tmt-ui-header\" aria-label=\"Remote · My Remotes\">\n      <h1 class=\"header-title tmt-ui-title\">My Remotes</h1>\n    </header>\n    </div>\n    <div class=\"tmt-ui-shell-main\">\n    <main class=\"tmt-page settings-page\" data-shell-content-column=\"padded\">\n      <div id=\"remote-head\" class=\"remote-head\" data-view=\"remotes\">\n        <div class=\"remote-head-copy\">\n          <h2 class=\"settings-title\">My Remotes</h2>\n          <p class=\"settings-intro\">Names and addresses stay in this browser. Forgetting a row leaves access unchanged.</p>\n        </div>\n        <div class=\"remote-head-actions\">\n        </div>\n      </div>\n      <section id=\"people\" class=\"tmt-ui-section\" data-view=\"members\" aria-label=\"People\">\n        <div id=\"people-content\">Checking people…</div>\n      </section>\n      <section\n        id=\"access-notice\"\n        class=\"tmt-ui-notice\"\n        data-tone=\"waiting\"\n        data-view=\"members my-devices settings\"\n        aria-labelledby=\"access\"\n      >\n        <p class=\"eyebrow tmt-ui-notice-eyebrow\">Settings access</p>\n        <div class=\"tmt-ui-notice-mark\">\n          <span aria-hidden=\"true\">◆</span>\n          <p id=\"access\">Checking current access…</p>\n          <p\n            id=\"access-announcement\"\n            class=\"tmt-ui-visually-hidden\"\n            role=\"status\"\n            aria-live=\"polite\"\n            aria-atomic=\"true\"\n          ></p>\n        </div>\n        <p id=\"read-only\">\n          Read-only in this browser. To remove devices here, run this on the machine:\n        </p>\n        <div id=\"designation-command\" class=\"tmt-ui-command\" hidden>\n          <code id=\"designation-code\" class=\"tmt-ui-code\"></code\n          ><button\n            id=\"copy-designation\"\n            class=\"tmt-ui-command-copy\"\n            type=\"button\"\n            aria-label=\"Copy command\"\n          >\n            Copy\n          </button>\n        </div>\n        <p id=\"designation-copy-feedback\" role=\"status\"></p>\n        <p class=\"settings-cli\">\n          <code class=\"tmt-ui-code\">tmt remote settings</code> ·\n          <code class=\"tmt-ui-code\">tmt remote members</code>\n        </p>\n        <p id=\"warning\" class=\"tmt-ui-field-error\" role=\"alert\" hidden></p>\n        <p id=\"controls-reason\">Checking current access before changes are available.</p>\n        <button\n          class=\"tmt-ui-action\"\n          aria-describedby=\"controls-reason\"\n          id=\"refresh\"\n          type=\"button\"\n          disabled\n        >\n          <span class=\"tmt-ui-action-label\">Refresh values</span>\n        </button>\n      </section>\n      <div class=\"change-feedback\" data-feedback=\"shared\" data-view=\"members my-devices settings remotes\">\n        <p id=\"outcome\" data-outcome-slot role=\"status\" aria-live=\"polite\" aria-atomic=\"true\"></p>\n        <p data-original hidden></p>\n        <button class=\"tmt-ui-action\" data-recover type=\"button\" hidden>\n          <span class=\"tmt-ui-action-label\">Check the saved value</span>\n        </button>\n      </div>\n      <section id=\"remote-local-name\" class=\"tmt-ui-section\" data-divided data-view=\"settings\" aria-labelledby=\"local-name-heading\">\n        <div class=\"settings-section-body\"><div class=\"settings-summary\">\n          <h2 id=\"local-name-heading\" class=\"tmt-ui-section-heading\" data-variant=\"title\">Name in this browser</h2>\n          <p id=\"remote-local-name-value\">This machine</p><p>This name stays in this browser. It does not rename the Remote for anyone else.</p>\n        </div><div class=\"settings-fields\"><button id=\"remote-local-rename\" class=\"tmt-ui-action\" type=\"button\"><span class=\"tmt-ui-action-label\">Remember this Remote</span></button></div></div>\n      </section>\n      <section class=\"tmt-ui-section\" data-divided data-view=\"settings\" aria-labelledby=\"browser-name-heading\">\n        <div class=\"settings-summary\"><h2 id=\"browser-name-heading\" class=\"tmt-ui-section-heading\" data-variant=\"title\">This browser's device name</h2>\n          <p>This is the paired browser/device name, not a person's display name.</p></div>\n        <p id=\"current-browser-name-missing\">This browser is not reported on the current device page. Open My devices to check its paired devices.</p>\n        <div id=\"current-browser-name\"></div>\n      </section>\n      <section class=\"tmt-ui-section\" data-divided data-view=\"settings\" aria-labelledby=\"opening-title\">\n        <div class=\"settings-section-body\">\n          <div class=\"settings-summary\">\n            <h2 id=\"opening-title\" class=\"tmt-ui-section-heading\" data-variant=\"title\">\n              Browser opening\n            </h2>\n            <p id=\"opening-value\">Loading…</p>\n          </div>\n          <form class=\"settings-fields\" id=\"opening-form\" aria-describedby=\"read-only\">\n            <label id=\"opening-label\" class=\"tmt-ui-field-label\" for=\"opening\"\n              >Open a browser when pairing</label\n            >\n            <button\n              id=\"opening\"\n              class=\"tmt-ui-menu-trigger\" data-variant=\"select\"\n              type=\"button\"\n              aria-haspopup=\"listbox\"\n              aria-controls=\"opening-options\"\n              aria-expanded=\"false\"\n              aria-labelledby=\"opening-label opening-choice-value\"\n              value=\"on\"\n              disabled\n            >\n              <span id=\"opening-choice-value\" data-choice-value>Loading…</span\n              >\n            </button>\n            <div\n              id=\"opening-options\"\n              class=\"tmt-ui-menu-surface\"\n              popover=\"auto\"\n              role=\"listbox\"\n              aria-labelledby=\"opening-label\"\n            >\n              <button\n                class=\"tmt-ui-menu-item\"\n                type=\"button\"\n                role=\"option\"\n                data-value=\"on\"\n                aria-label=\"On\"\n                aria-selected=\"false\"\n                tabindex=\"-1\"\n                disabled\n              >\n                On\n              </button>\n              <button\n                class=\"tmt-ui-menu-item\"\n                type=\"button\"\n                role=\"option\"\n                data-value=\"off\"\n                aria-label=\"Off\"\n                aria-selected=\"false\"\n                tabindex=\"-1\"\n                disabled\n              >\n                Off\n              </button>\n            </div>\n            <div class=\"settings-actions\">\n              <button\n                class=\"tmt-ui-action\"\n                aria-describedby=\"controls-reason\"\n                type=\"submit\"\n                disabled\n              >\n                <span class=\"tmt-ui-action-label\">Save browser opening</span>\n              </button>\n\n              <p id=\"opening-unchanged\" class=\"tmt-ui-field-description\" hidden>\n                No changes to save.\n              </p>\n              <div class=\"change-feedback\" data-feedback=\"open\">\n                <p data-outcome-slot role=\"status\" aria-live=\"polite\" aria-atomic=\"true\"></p>\n                <p data-original hidden></p>\n                <button class=\"tmt-ui-action\" data-recover type=\"button\" hidden>\n                  <span class=\"tmt-ui-action-label\">Check the saved value</span>\n                </button>\n              </div>\n            </div>\n          </form>\n        </div>\n      </section>\n      <section class=\"tmt-ui-section\" data-divided data-view=\"settings\" aria-labelledby=\"limit-title\">\n        <div class=\"settings-section-body\">\n          <div class=\"settings-summary\">\n            <h2 id=\"limit-title\" class=\"tmt-ui-section-heading\" data-variant=\"title\">\n              Session limit per device\n            </h2>\n            <p id=\"limit-value\">Loading…</p>\n            <p id=\"limit-help\">\n              No limit by default. A limit can stop another tab from connecting; it does not remove\n              the browser's pairing.\n            </p>\n          </div>\n          <form class=\"settings-fields\" id=\"limit-form\" aria-describedby=\"limit-help read-only\">\n            <label id=\"limit-mode-label\" class=\"tmt-ui-field-label\" for=\"limit-mode\"\n              >Session limit</label\n            >\n            <button\n              id=\"limit-mode\"\n              class=\"tmt-ui-menu-trigger\" data-variant=\"select\"\n              type=\"button\"\n              aria-haspopup=\"listbox\"\n              aria-controls=\"limit-mode-options\"\n              aria-expanded=\"false\"\n              aria-labelledby=\"limit-mode-label limit-mode-choice-value\"\n              value=\"default\"\n              disabled\n            >\n              <span id=\"limit-mode-choice-value\" data-choice-value>Loading…</span\n              >\n            </button>\n            <div\n              id=\"limit-mode-options\"\n              class=\"tmt-ui-menu-surface\"\n              popover=\"auto\"\n              role=\"listbox\"\n              aria-labelledby=\"limit-mode-label\"\n            >\n              <button\n                class=\"tmt-ui-menu-item\"\n                type=\"button\"\n                role=\"option\"\n                data-value=\"default\"\n                aria-label=\"Default (off, not configured)\"\n                aria-selected=\"false\"\n                tabindex=\"-1\"\n                disabled\n              >\n                Default (off, not configured)\n              </button>\n              <button\n                class=\"tmt-ui-menu-item\"\n                type=\"button\"\n                role=\"option\"\n                data-value=\"off\"\n                aria-label=\"Off (unlimited)\"\n                aria-selected=\"false\"\n                tabindex=\"-1\"\n                disabled\n              >\n                Off (unlimited)\n              </button>\n              <button\n                class=\"tmt-ui-menu-item\"\n                type=\"button\"\n                role=\"option\"\n                data-value=\"custom\"\n                aria-label=\"Custom\"\n                aria-selected=\"false\"\n                tabindex=\"-1\"\n                disabled\n              >\n                Custom\n              </button>\n            </div>\n            <div class=\"tmt-ui-field\">\n              <label id=\"limit-custom-label\" class=\"tmt-ui-field-label\" for=\"limit-custom\"\n                >Positive integer</label\n              >\n              <input\n                id=\"limit-custom\"\n                class=\"tmt-ui-field-control\"\n                aria-labelledby=\"limit-custom-label\"\n                type=\"text\"\n                inputmode=\"numeric\"\n                pattern=\"[1-9][0-9]*\"\n                autocomplete=\"off\"\n                disabled\n              />\n            </div>\n            <div class=\"settings-actions\">\n              <button\n                class=\"tmt-ui-action\"\n                aria-describedby=\"controls-reason\"\n                type=\"submit\"\n                disabled\n              >\n                <span class=\"tmt-ui-action-label\">Save session limit</span>\n              </button>\n\n              <p id=\"limit-unchanged\" class=\"tmt-ui-field-description\" hidden>\n                No changes to save.\n              </p>\n              <div class=\"change-feedback\" data-feedback=\"sessions-per-device\">\n                <p data-outcome-slot role=\"status\" aria-live=\"polite\" aria-atomic=\"true\"></p>\n                <p data-original hidden></p>\n                <button class=\"tmt-ui-action\" data-recover type=\"button\" hidden>\n                  <span class=\"tmt-ui-action-label\">Check the saved value</span>\n                </button>\n              </div>\n            </div>\n          </form>\n        </div>\n      </section>\n      <section class=\"tmt-ui-section\" data-divided data-view=\"my-devices\" aria-labelledby=\"devices-title\">\n        <div class=\"settings-section-body\">\n          <h2 id=\"devices-title\" class=\"tmt-ui-section-heading\" data-variant=\"title\">Paired devices</h2>\n          <p>“This device” marks the pairing this browser uses. It does not give access to settings.</p>\n          <button\n            id=\"remove-others\"\n            class=\"tmt-ui-action\"\n            data-variant=\"destructive\"\n            type=\"button\"\n            disabled\n            aria-expanded=\"false\"\n            aria-controls=\"remove-others-confirmation\"\n          >\n            <span class=\"tmt-ui-action-label\">Remove the others</span>\n          </button>\n          <div id=\"remove-others-confirmation\" class=\"tmt-ui-notice\" hidden>\n            <p id=\"remove-others-consequence\" class=\"tmt-ui-notice-body\" role=\"status\"></p>\n            <div class=\"tmt-ui-notice-actions\">\n              <button id=\"cancel-remove-others\" class=\"tmt-ui-action\" type=\"button\">\n                <span class=\"tmt-ui-action-label\">Cancel</span>\n              </button>\n            </div>\n          </div>\n          <div id=\"devices\" class=\"tmt-ui-list\"></div>\n          <button\n            class=\"tmt-ui-action\"\n            aria-describedby=\"controls-reason\"\n            id=\"first\"\n            type=\"button\"\n            hidden\n          >\n            <span class=\"tmt-ui-action-label\">First devices</span>\n          </button>\n          <button\n            class=\"tmt-ui-action\"\n            aria-describedby=\"controls-reason\"\n            id=\"more\"\n            type=\"button\"\n            hidden\n          >\n            <span class=\"tmt-ui-action-label\">Next devices</span>\n          </button>\n        </div>\n      </section>\n      <section id=\"remotes\" class=\"tmt-ui-section\" data-view=\"remotes\" aria-labelledby=\"remote-heading\">\n        <h2 id=\"remote-heading\" class=\"tmt-ui-visually-hidden\">Remote list</h2>\n        <ul id=\"remote-list\" class=\"tmt-ui-list\"></ul>\n        <p id=\"remote-status\" role=\"status\"></p>\n      </section>\n    </main>\n    </div>\n    </div>\n    </div>\n  </body>\n</html>\n";
 //#endregion
 //#region ../../rust/tmt-remote/assets/tmt-settings.html?raw
 var tmt_settings_default = "<!doctype html>\n<html lang=\"en\" data-tmt-page=\"tmt-settings\">\n  <head>\n    <meta charset=\"utf-8\" />\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\" />\n    <link rel=\"icon\" type=\"image/svg+xml\" href=\"data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIGNsYXNzPSJ0bXQtYnJhbmQtbWFyayIgdmlld0JveD0iMCAwIDk2IDk2IiBhcmlhLWhpZGRlbj0idHJ1ZSIgd2lkdGg9Ijk2IiBoZWlnaHQ9Ijk2Ij48cmVjdCBjbGFzcz0idG10LWJyYW5kLW1hcmstdGlsZSIgd2lkdGg9Ijk2IiBoZWlnaHQ9Ijk2IiByeD0iMjUuNiIgZmlsbD0iIzBhMGEwYSIvPjxzdmcgeD0iMTEuNSIgeT0iMTEuNSIgdmlld0JveD0iMCAwIDcyMCA3NjAiIHdpZHRoPSI3MyIgaGVpZ2h0PSI3MyI+PHBhdGggZmlsbD0iI2YyZWZlOSIgZmlsbC1ydWxlPSJldmVub2RkIiBkPSJNIDEwIDM1MSBDIDMzIDI0NSA4MiAxNDMgMTYwIDg5IEMgMjEzIDUyIDI3NSAxMiAzMTkgMTEgQyA0MDMgOSA1MzYgNzggNjIyIDIwNyBMIDQ1OSAxNDQgQyA1MTggMjE3IDU0OCAyODIgNTU4IDMyNSBDIDU3OCA0MTAgNTA0IDQ0MCAzOTYgNDc2IEMgMzAxIDUwNyAxODkgNTQzIDExOSA1NzMgQyAyMTcgNTcwIDMxNyA1MzEgNDE0IDQ5NyBDIDUwNSA0NjUgNjE2IDQyNSA3MTYgNDE2IEwgNjM5IDU1MiBDIDU1MCA1NTAgNDY4IDU3NCA0MTQgNjEyIEMgNTE4IDU4NSA2NDYgNjMxIDcxMSA3NDYgQyA2MTEgNjk0IDUwNiA2ODAgNDA0IDY5MCBDIDMwMCA3MDEgMTk4IDcxMyAxMTcgNjk3IEMgMzUgNjgyIDAgNjM4IDIwIDU3NiBDIDI3IDU0OSAzOCA1MjkgNjAgNTA2IEMgMTcgNDc4IC0xIDQ0NSA1IDQwNyBDIDYgMzg5IDggMzcwIDEwIDM1MSBaIE0gMTAwIDM0NSBDIDEwMCAyNzMgMTg2IDIzNCAyOTAgMjM0IEMgMzk0IDIzNCA0ODAgMjczIDQ4MCAzNDUgQyA0ODAgNDE3IDM5NCA0NTYgMjkwIDQ1NiBDIDE4NiA0NTYgMTAwIDQxNyAxMDAgMzQ1IFoiLz48cGF0aCBkPSJNIDIxOSAzMTIgTCAyODMgMzUzIEwgMjE5IDM5NCBNIDMxNCAzOTIgSCAzODIiIGZpbGw9Im5vbmUiIHN0cm9rZT0iI2YyZWZlOSIgc3Ryb2tlLXdpZHRoPSIyNyIgc3Ryb2tlLWxpbmVjYXA9InJvdW5kIiBzdHJva2UtbGluZWpvaW49InJvdW5kIi8+PC9zdmc+PC9zdmc+Cg==\" />\n    <title>TMT settings · TMT</title>\n    <link rel=\"stylesheet\" href=\"/sdk/pages.css\" />\n    <script type=\"module\" src=\"/sdk/shell.js\"><\/script>\n  </head>\n  <body>\n    <div class=\"tmt-ui-shell\">\n    <div class=\"tmt-ui-shell-content\">\n    <div class=\"tmt-ui-shell-main\">\n    <main id=\"tmt-settings-page\" class=\"tmt-page tmt-settings\" data-shell-content-column=\"padded\">\n      <p id=\"tmt-settings-note\" class=\"usage-note\" role=\"note\" hidden></p>\n      <section id=\"tmt-settings-section\" class=\"tmt-settings-section tmt-ui-section\" aria-live=\"polite\"></section>\n    </main>\n    </div>\n    </div>\n    </div>\n  </body>\n</html>\n";
@@ -8148,7 +5699,7 @@ function isCostReasonList(value) {
 	return Array.isArray(value) && value.every((reason) => typeof reason === "string" && /^[a-z_]{1,64}$/.test(reason));
 }
 function reportedQuote(row) {
-	const { usdMicros, lowerBound } = record(row.cost);
+	const { usdMicros, lowerBound } = record$1(row.cost);
 	return isCostReasonList(row.costUnavailable) && row.costUnavailable.length === 0 && safeCount(usdMicros) && typeof lowerBound === "boolean" ? {
 		usdMicros,
 		lowerBound
@@ -8156,7 +5707,7 @@ function reportedQuote(row) {
 }
 /** Read the seat total from Digest and preserve reasons even if the amount is unusable. */
 function seatQuote(value, pricing) {
-	const row = record(value);
+	const row = record$1(value);
 	const cost = reportedQuote(row);
 	if (cost && pricingVersion(pricing)) return {
 		cost,
@@ -8174,7 +5725,7 @@ function modelQuotes(doc) {
 	const rows = doc.usage.models;
 	if (!pricingVersion(doc.pricing) || !Array.isArray(rows)) return quotes;
 	for (const value of rows) {
-		const row = record(value);
+		const row = record$1(value);
 		const model = row.modelId;
 		if (typeof model !== "string" || !/^[A-Za-z0-9._-]{1,64}$/.test(model)) continue;
 		quotes.set(model, quotes.has(model) ? null : reportedQuote(row));
@@ -8292,16 +5843,16 @@ function createDigestSource() {
 var count = (value) => Number.isSafeInteger(value) && value >= 0 ? value : null;
 /** `measuredSaved` may be negative (Digest added wake-ups), so it is any safe whole number. */
 var whole = (value) => Number.isSafeInteger(value) ? value : null;
-var record = (value) => typeof value === "object" && value !== null && !Array.isArray(value) ? value : {};
+var record$1 = (value) => typeof value === "object" && value !== null && !Array.isArray(value) ? value : {};
 function savingsFigures(row) {
-	const actual = record(row.actual);
-	const delay = record(actual.delayMs);
+	const actual = record$1(row.actual);
+	const delay = record$1(actual.delayMs);
 	const median = count(delay.median);
 	const p90 = count(delay.p90);
 	const max = count(delay.max);
-	const cost = record(row.avoidedCost);
+	const cost = record$1(row.avoidedCost);
 	const text = (value) => typeof value === "string" ? value : null;
-	const rows = (value) => Array.isArray(value) ? value.map(record).filter((entry) => typeof entry.id === "string") : null;
+	const rows = (value) => Array.isArray(value) ? value.map(record$1).filter((entry) => typeof entry.id === "string") : null;
 	return {
 		messages: count(row.messages),
 		deliveries: count(actual.deliveries),
@@ -8348,20 +5899,20 @@ function savingsFromAnswer(range, answer) {
 		range,
 		unavailable: SAVINGS_REASONS[answer.state === "unavailable" ? answer.reason : answer.state] ?? SAVINGS_REASONS.unknown
 	};
-	const report = record(answer.payload.report);
+	const report = record$1(answer.payload.report);
 	if (answer.payload.since !== range || report.since !== range || !Array.isArray(report.members)) return {
 		range,
 		unavailable: SAVINGS_REASONS.unknown
 	};
-	const pricing = record(record(report.wakeMethod).pricing);
+	const pricing = record$1(record$1(report.wakeMethod).pricing);
 	return {
 		range,
 		document: {
 			since: range,
 			members: report.members.flatMap((entry) => {
-				const row = record(entry);
+				const row = record$1(entry);
 				if (typeof row.id !== "string") return [];
-				const coverage = row.coverage === null ? null : record(row.coverage);
+				const coverage = row.coverage === null ? null : record$1(row.coverage);
 				return [{
 					id: row.id,
 					name: typeof row.name === "string" ? row.name : null,
@@ -8369,7 +5920,7 @@ function savingsFromAnswer(range, answer) {
 					...savingsFigures(row)
 				}];
 			}),
-			total: savingsFigures(record(report.total)),
+			total: savingsFigures(record$1(report.total)),
 			pricing: pricing.basis === PRICING_BASIS && isPriceDate(pricing.version) && isPriceDate(pricing.asOf) && typeof pricing.origin === "string" ? {
 				version: pricing.version,
 				asOf: pricing.asOf,
@@ -10168,6 +7719,855 @@ function extraModuleLoad(answer, family, here) {
 	};
 }
 //#endregion
+//#region src/session-channel.ts
+var owned$1 = (bytes) => new Uint8Array(bytes);
+/** The imported verify key of each channel's private pinned machine-key copy, imported on first
+* use. Other callers' bytes are never cached, so this holds at most one key per live channel. */
+var channelKeys = /* @__PURE__ */ new WeakMap();
+var importVerify = (publicKey) => crypto.subtle.importKey("raw", owned$1(publicKey), "Ed25519", false, ["verify"]);
+function verifyKey(publicKey) {
+	const cached = channelKeys.get(publicKey);
+	if (cached === void 0) return importVerify(publicKey);
+	if (cached) return cached;
+	const imported = importVerify(publicKey);
+	channelKeys.set(publicKey, imported);
+	imported.catch(() => channelKeys.set(publicKey, null));
+	return imported;
+}
+async function verifyEd25519(publicKey, message, signature) {
+	const key = await verifyKey(publicKey);
+	return signature.length === 64 && crypto.subtle.verify("Ed25519", key, owned$1(signature), owned$1(message));
+}
+var channels = /* @__PURE__ */ new WeakMap();
+function registerChannel(session, paired, key, windowId, fetch) {
+	const machinePublicKey = new Uint8Array(paired.machinePublicKey);
+	channelKeys.set(machinePublicKey, null);
+	channels.set(session, {
+		paired: {
+			...paired,
+			machinePublicKey
+		},
+		key,
+		windowId,
+		sessionId: session.sessionId,
+		fetch,
+		clientSequence: 1n,
+		machineSequence: 1n,
+		tail: Promise.resolve(),
+		ended: false
+	});
+}
+var channelFor = (session) => channels.get(session);
+/** Authenticate exact bytes and correlation before the operation parses its payload. */
+async function verifyResponse(value, paired, expected) {
+	function valid(condition) {
+		if (!condition) throw new Error("Invalid machine response.");
+	}
+	valid(typeof value === "object" && value !== null && !Array.isArray(value));
+	const reply = value;
+	const text = (name) => {
+		const value = reply[name];
+		valid(typeof value === "string");
+		return value;
+	};
+	valid(reply.version === 1 && text("profile") === "local-v1" && text("kind") === "response" && text("correlationId") === expected.id && text("machineId") === paired.machineId && text("windowId") === expected.windowId && text("clientId") === paired.clientId && text("origin") === paired.origin && text("operation") === expected.operation && Number.isSafeInteger(reply.timestampMs));
+	const sessionId = text("sessionId");
+	valid(expected.sessionId === void 0 || sessionId === expected.sessionId);
+	const payloadText = text("payload");
+	const payload = base64urlBytes(payloadText, Math.floor(payloadText.length * 6 / 8));
+	const signed = await envelopeSigningBytes({
+		version: 1,
+		profile: "local-v1",
+		kind: "response",
+		id: text("id"),
+		correlationId: expected.id,
+		machineId: paired.machineId,
+		windowId: expected.windowId,
+		clientId: paired.clientId,
+		sessionId,
+		sequence: text("sequence"),
+		timestampMs: reply.timestampMs,
+		origin: paired.origin,
+		operation: expected.operation,
+		payload
+	});
+	const sequence = BigInt(text("sequence"));
+	valid(sequence > expected.after);
+	valid(await verifyEd25519(paired.machinePublicKey, signed, base64urlBytes(text("signature"), 64)));
+	return {
+		payload,
+		sequence,
+		sessionId
+	};
+}
+//#endregion
+//#region src/operations.ts
+/** Unknown outcome only; the caller retains its operation ID for read-only recovery. */
+var ClientError = class extends Error {
+	code;
+	operationId;
+	constructor(code, message, operationId) {
+		super(message);
+		this.code = code;
+		this.operationId = operationId;
+		this.name = "ClientError";
+	}
+};
+/** Known refusal; send/operation return pre-effect codes as state instead. */
+var RefusalError = class extends Error {
+	code;
+	retryAfterMs;
+	limit;
+	settingsUrl;
+	scope;
+	constructor(code, retryAfterMs, limit, settingsUrl, scope) {
+		super(`Remote operation refused: ${code}.`);
+		this.code = code;
+		this.retryAfterMs = retryAfterMs;
+		this.limit = limit;
+		this.settingsUrl = settingsUrl;
+		this.scope = scope;
+		this.name = "RefusalError";
+	}
+};
+var SequenceMismatch = class extends Error {};
+var PRE_EFFECT = /* @__PURE__ */ new Set([
+	"REMOTE_SCOPE_DENIED",
+	"REMOTE_INPUT_INVALID",
+	"REMOTE_RATE_LIMITED",
+	"REMOTE_INTENT_CONFLICT",
+	"REMOTE_CLOSED",
+	"REMOTE_SESSION_ENDED",
+	"REMOTE_SESSION_EVICTED"
+]);
+var MANAGEMENT_PRE_EFFECT = /* @__PURE__ */ new Set([
+	"REMOTE_SCOPE_DENIED",
+	"REMOTE_INPUT_INVALID",
+	"REMOTE_RATE_LIMITED",
+	"REMOTE_INTENT_CONFLICT",
+	"REMOTE_INPUT_TOO_LARGE",
+	"REMOTE_MANAGEMENT_READ_ONLY",
+	"REMOTE_DEVICE_REVOKED",
+	"REMOTE_DEVICE_NOT_FOUND",
+	"REMOTE_SETTINGS_UNAVAILABLE",
+	"REMOTE_MANAGEMENT_CAPACITY",
+	"REMOTE_DEVICE_LIST_CHANGED",
+	"REMOTE_DEVICE_REMOVAL_LIMIT",
+	"REMOTE_MEMBER_OWNER_REQUIRED",
+	"REMOTE_MEMBER_CONFLICT"
+]);
+var UUID$2 = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+var V4$1 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+var coreId = (value) => typeof value === "string" && UUID$2.test(value) && value !== "00000000-0000-0000-0000-000000000000";
+var requestId = (value) => typeof value === "string" && value.startsWith("req_") && coreId(value.slice(4));
+var utf8$1 = new TextEncoder();
+var strictUtf8$1 = new TextDecoder("utf-8", { fatal: true });
+var MAX_SEQUENCE = 18446744073709551615n;
+function valid$1(condition) {
+	if (!condition) throw new Error("Invalid operation response.");
+}
+function input$1(condition) {
+	if (!condition) throw new TypeError("Invalid Remote operation input.");
+}
+function record(value) {
+	valid$1(typeof value === "object" && value !== null && !Array.isArray(value));
+	return value;
+}
+function reason(value) {
+	if (value.reason === void 0) return {};
+	valid$1(typeof value.reason === "string" && utf8$1.encode(value.reason).length <= 256);
+	return { reason: value.reason };
+}
+/** One plain line of at most 256 bytes, sent with a `reason`: Core's sentence for its code. */
+function reasonText(value) {
+	if (value.reasonText === void 0) return {};
+	const text = value.reasonText;
+	valid$1(typeof text === "string" && value.reason !== void 0 && text.length > 0 && utf8$1.encode(text).length <= 256 && !/\p{Cc}/u.test(text));
+	return { reasonText: text };
+}
+var MESSAGE_STATES = [
+	"sent",
+	"batched",
+	"delivered",
+	"working",
+	"unconfirmed",
+	"not_sent",
+	"answered"
+];
+var timestamp = (value) => value === null || typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
+/** Optional, and exact when present: a state that does not parse makes the whole reply unverifiable.
+* A well-formed state this SDK does not know is dropped and the rest of the reply kept, so a new
+* Core state needs an additive SDK release but never breaks result(). */
+function messageState(value) {
+	if (value.messageState === void 0) return {};
+	const state = record(value.messageState);
+	if (typeof state.state === "string" && !MESSAGE_STATES.includes(state.state)) return {};
+	valid$1(Object.keys(state).sort().join() === "canSendNow,latestMs,reason,remainingMs,state" && MESSAGE_STATES.includes(state.state) && typeof state.canSendNow === "boolean" && timestamp(state.latestMs) && timestamp(state.remainingMs));
+	const why = record(state.reason);
+	valid$1(Object.keys(why).sort().join() === "code,text" && typeof why.code === "string" && /^[a-z][a-z0-9_]{0,63}$/.test(why.code) && typeof why.text === "string" && utf8$1.encode(why.text).length <= 256);
+	return { messageState: {
+		state: state.state,
+		reason: {
+			code: why.code,
+			text: why.text
+		},
+		latestMs: state.latestMs,
+		remainingMs: state.remainingMs,
+		canSendNow: state.canSendNow
+	} };
+}
+var USER_NAME_REASONS = [
+	"USER_NAME_UNAVAILABLE",
+	"USER_NAME_INVALID",
+	"USER_NAME_TAKEN"
+];
+function text(value) {
+	return typeof value === "string" && value.length > 0 && utf8$1.encode(value).length <= 512;
+}
+/** Optional, and exact when present: a notice that does not parse makes the whole reply unverifiable. */
+function identity(value) {
+	if (value.identity === void 0) return {};
+	const notice = record(value.identity);
+	const keys = Object.keys(notice).sort().join();
+	if (notice.state === "anonymous") {
+		valid$1(keys === "message,reason,state" && USER_NAME_REASONS.includes(notice.reason));
+		valid$1(text(notice.message));
+		return { identity: {
+			state: "anonymous",
+			reason: notice.reason,
+			message: notice.message
+		} };
+	}
+	valid$1(notice.state === "person" && keys === "name,renamedFrom,state");
+	valid$1(text(notice.name) && text(notice.renamedFrom));
+	return { identity: {
+		state: "person",
+		name: notice.name,
+		renamedFrom: notice.renamedFrom
+	} };
+}
+function sendState(value, id) {
+	return {
+		...sendStateBase(value, id),
+		...identity(record(value))
+	};
+}
+function sendStateBase(value, id) {
+	const state = record(value);
+	valid$1(state.operationId === id);
+	switch (state.state) {
+		case "held": return {
+			state: "held",
+			operationId: id
+		};
+		case "accepted":
+			valid$1(requestId(state.requestId));
+			return {
+				state: "accepted",
+				operationId: id,
+				requestId: state.requestId
+			};
+		case "uncertain":
+			valid$1(state.requestId === void 0 || requestId(state.requestId));
+			return {
+				state: "uncertain",
+				operationId: id,
+				...state.requestId === void 0 ? {} : { requestId: state.requestId }
+			};
+		case "refused":
+		case "cancelled": return {
+			state: state.state,
+			operationId: id,
+			...reason(state)
+		};
+		default: throw new Error("Invalid send state.");
+	}
+}
+function resultState(value, id) {
+	const state = record(value);
+	valid$1(state.requestId === id);
+	const requestMessage = {};
+	if (Object.hasOwn(state, "requestMessage")) {
+		valid$1(state.requestMessage === null || typeof state.requestMessage === "string");
+		requestMessage.requestMessage = state.requestMessage;
+	}
+	switch (state.state) {
+		case "pending": return {
+			state: "pending",
+			requestId: id,
+			...messageState(state),
+			...requestMessage
+		};
+		case "replied":
+			valid$1(typeof state.message === "string");
+			return {
+				state: "replied",
+				requestId: id,
+				message: state.message,
+				...requestMessage
+			};
+		case "unavailable": return {
+			state: "unavailable",
+			requestId: id,
+			...reason(state),
+			...requestMessage
+		};
+		default: throw new Error("Invalid result state.");
+	}
+}
+var SEND_NOW_STATES = [
+	"sent",
+	"already",
+	"refused",
+	"unconfirmed",
+	"unavailable"
+];
+/** The reply to a send-now ask. The request ID must be the asked one; an unknown state is
+* `unconfirmed`, so a future state can never read as `sent`. */
+function sendNowState(value, id) {
+	const state = record(value);
+	valid$1(state.requestId === id);
+	return {
+		state: SEND_NOW_STATES.includes(state.state) ? state.state : "unconfirmed",
+		requestId: id,
+		...reason(state),
+		...reasonText(state),
+		...messageState(state)
+	};
+}
+function agents(value) {
+	const rows = record(value).identities;
+	valid$1(Array.isArray(rows));
+	return rows.map((value) => {
+		const row = record(value);
+		valid$1(coreId(row.id) && typeof row.name === "string" && (row.presence === "active" || row.presence === "offline" || row.presence === "unknown"));
+		const activity = row.activity;
+		const observedAtMs = row.observedAtMs;
+		return {
+			id: row.id,
+			name: row.name,
+			presence: row.presence,
+			...Object.hasOwn(row, "delivery") ? { delivery: row.delivery } : {},
+			...row.runningDriver === "claude" || row.runningDriver === "codex" ? { runningDriver: row.runningDriver } : {},
+			...activity !== null && typeof activity === "object" && !Array.isArray(activity) && "state" in activity && "sinceMs" in activity && (activity.state === "working" || activity.state === "idle" || activity.state === "unknown" || activity.state === "ended") && (activity.sinceMs === null || typeof activity.sinceMs === "number" && Number.isSafeInteger(activity.sinceMs) && activity.sinceMs >= 0) ? { activity: {
+				state: activity.state,
+				sinceMs: activity.sinceMs
+			} } : {},
+			...typeof observedAtMs === "number" && Number.isSafeInteger(observedAtMs) && observedAtMs >= 0 ? { observedAtMs } : {}
+		};
+	});
+}
+function remoteError(value, address) {
+	if (!Object.hasOwn(value, "error")) return void 0;
+	const error = record(value.error);
+	valid$1(typeof error.code === "string" && /^[A-Z][A-Z0-9_]{0,63}$/.test(error.code) && typeof error.message === "string");
+	const scope = error.scope;
+	valid$1(scope === void 0 || error.code === "REMOTE_SCOPE_DENIED" && scope === "talk");
+	const limit = error.limit;
+	valid$1(limit === void 0 || typeof limit === "number" && Number.isSafeInteger(limit) && limit > 0);
+	valid$1(!["REMOTE_SESSION_EVICTED", "REMOTE_SESSION_LIMIT"].includes(error.code) || limit !== void 0);
+	let settingsUrl;
+	if (error.settingsUrl !== void 0 && error.settingsUrl !== null) {
+		valid$1(typeof error.settingsUrl === "string" && error.settingsUrl.length > 0 && error.settingsUrl.length <= 2048);
+		const url = new URL(error.settingsUrl, address);
+		const door = new URL(address);
+		valid$1(url.origin === door.origin && !url.username && !url.password && ["http:", "https:"].includes(url.protocol));
+		settingsUrl = url.href;
+	}
+	const retry = error.retryAfterMs;
+	valid$1(retry === void 0 || typeof retry === "number" && Number.isSafeInteger(retry) && retry >= 0 && retry <= 6e4);
+	if (error.code === "REMOTE_REPLAY") return new SequenceMismatch();
+	valid$1(PRE_EFFECT.has(error.code) || [
+		"REMOTE_GRANT_CHANGED",
+		"REMOTE_SERVE_STOPPED",
+		"REMOTE_SESSION_LIMIT",
+		"REMOTE_INPUT_TOO_LARGE",
+		"REMOTE_STATE_UNAVAILABLE",
+		"REMOTE_CORE_UNAVAILABLE",
+		"REMOTE_MANAGEMENT_READ_ONLY",
+		"REMOTE_MANAGEMENT_UNAVAILABLE",
+		"REMOTE_INVITATION_BUSY",
+		"REMOTE_INVITATION_CAPACITY",
+		"REMOTE_INVITATION_UNAVAILABLE",
+		"REMOTE_INVITATION_INVALID",
+		"REMOTE_INVITATION_STOPPED",
+		"REMOTE_INVITATION_DECIDED",
+		"REMOTE_ALREADY_PAIRED",
+		"REMOTE_GRANT_EXPIRED",
+		"REMOTE_DEVICE_REVOKED",
+		"REMOTE_DEVICE_NOT_FOUND",
+		"REMOTE_SETTINGS_UNAVAILABLE",
+		"REMOTE_MANAGEMENT_CAPACITY",
+		"REMOTE_DEVICE_LIST_CHANGED",
+		"REMOTE_DEVICE_REMOVAL_LIMIT",
+		"REMOTE_MEMBER_OWNER_REQUIRED",
+		"REMOTE_MEMBER_CONFLICT"
+	].includes(error.code));
+	return new RefusalError(error.code, retry, limit, settingsUrl, scope);
+}
+function enqueue(channel, action) {
+	const pending = channel.tail.then(action);
+	channel.tail = pending.then(() => void 0, () => void 0);
+	return pending;
+}
+/** One attempt; an abandoned fetch can finish without touching live counters. */
+async function attempt(channel, timeoutMs, operation, id, payload, sequence, parse, mutationOutcome = false) {
+	const abort = new AbortController();
+	let timer;
+	let published = false;
+	let failure = "transport_failure";
+	try {
+		return await Promise.race([(async () => {
+			const envelope = {
+				version: 1,
+				profile: "local-v1",
+				kind: "request",
+				id,
+				correlationId: null,
+				machineId: channel.paired.machineId,
+				windowId: channel.windowId,
+				clientId: channel.paired.clientId,
+				sessionId: channel.sessionId,
+				sequence: sequence.toString(),
+				timestampMs: Date.now(),
+				origin: channel.paired.origin,
+				operation
+			};
+			const signature = await channel.key.sign(await envelopeSigningBytes({
+				...envelope,
+				payload
+			}));
+			if (abort.signal.aborted) throw new Error("Abandoned signing.");
+			published = true;
+			channel.clientSequence = sequence + 1n;
+			const send = channel.fetch;
+			const response = await send(`${channel.paired.address}/append`, {
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				credentials: "omit",
+				signal: abort.signal,
+				body: JSON.stringify({
+					...envelope,
+					payload: base64url(payload),
+					signature: base64url(signature)
+				})
+			});
+			if (abort.signal.aborted) throw new Error("Abandoned response.");
+			if (response.status === 404) {
+				channel.ended = true;
+				if (mutationOutcome) throw new Error("Mutation acknowledgment is unconfirmed.");
+				throw new RefusalError("REMOTE_SESSION_ENDED");
+			}
+			if (response.status !== 200) throw new Error("Unconfirmed transport response.");
+			failure = "unverifiable_response";
+			const reply = await verifyResponse(await response.json(), channel.paired, {
+				id,
+				windowId: channel.windowId,
+				operation,
+				sessionId: channel.sessionId,
+				after: channel.machineSequence
+			});
+			if (abort.signal.aborted) throw new Error("Abandoned response.");
+			channel.machineSequence = reply.sequence;
+			const value = record(JSON.parse(strictUtf8$1.decode(reply.payload)));
+			const error = remoteError(value, channel.paired.address);
+			if (error) {
+				if (error instanceof RefusalError && [
+					"REMOTE_CLOSED",
+					"REMOTE_GRANT_CHANGED",
+					"REMOTE_SERVE_STOPPED",
+					"REMOTE_SESSION_ENDED",
+					"REMOTE_SESSION_EVICTED"
+				].includes(error.code)) channel.ended = true;
+				if (mutationOutcome && error instanceof RefusalError && !MANAGEMENT_PRE_EFFECT.has(error.code)) {
+					failure = "outcome_unconfirmed";
+					throw new Error("Signed failure does not establish the management outcome.");
+				}
+				throw error;
+			}
+			return parse(value);
+		})(), new Promise((_, reject) => {
+			timer = setTimeout(() => {
+				failure = "timeout";
+				abort.abort();
+				reject(/* @__PURE__ */ new Error("Timed out."));
+			}, timeoutMs);
+		})]);
+	} catch (error) {
+		if (error instanceof RefusalError || error instanceof SequenceMismatch) throw error;
+		if (!published) throw new TypeError("Remote operation could not be signed.");
+		throw new ClientError(failure, {
+			outcome_unconfirmed: "Remote management outcome is unconfirmed; observe the original operation.",
+			timeout: "Remote outcome is unknown after timeout; observe the original operation.",
+			transport_failure: "Remote transport outcome is unknown; observe the original operation.",
+			unverifiable_response: "Remote response could not be verified; observe the original operation.",
+			sequence_unavailable: "Remote sequence recovery failed; reopen before observing the original operation."
+		}[failure]);
+	} finally {
+		clearTimeout(timer);
+		abort.abort();
+	}
+}
+function parseCapabilities(value) {
+	const reply = record(value);
+	valid$1(reply.version === 1 && reply.profile === "local-v1" && reply.binding === "loopback-http");
+	valid$1(Array.isArray(reply.operations) && reply.operations.every((value) => typeof value === "string"));
+	record(reply.limits);
+	return reply.operations;
+}
+/** Scope-free reads synchronize the lane; the caller's operation is never a probe. */
+async function synchronize(channel, timeoutMs) {
+	const unresolved = channel.uncertainSequence;
+	if (unresolved === void 0) return;
+	const unavailable = () => new ClientError("sequence_unavailable", "Remote sequence recovery failed; reopen before observing the original operation.");
+	if (unresolved === "unavailable") throw unavailable();
+	const id = crypto.randomUUID();
+	const payload = utf8$1.encode("{}");
+	try {
+		try {
+			await attempt(channel, timeoutMs, "capabilities", id, payload, channel.clientSequence, parseCapabilities);
+		} catch (error) {
+			if (!(error instanceof SequenceMismatch)) throw error;
+			await attempt(channel, timeoutMs, "capabilities", id, payload, unresolved, parseCapabilities);
+		}
+		channel.uncertainSequence = void 0;
+	} catch (error) {
+		if (channel.ended) throw error;
+		channel.uncertainSequence = "unavailable";
+		throw unavailable();
+	}
+}
+async function invoke(channel, timeoutMs, operation, id, payload, parse, mutationOutcome = false) {
+	if (channel.ended || channel.clientSequence > MAX_SEQUENCE) throw new RefusalError("REMOTE_SESSION_ENDED");
+	await synchronize(channel, timeoutMs);
+	if (channel.clientSequence > MAX_SEQUENCE) throw new RefusalError("REMOTE_SESSION_ENDED");
+	const sequence = channel.clientSequence;
+	try {
+		return await attempt(channel, timeoutMs, operation, id, payload, sequence, parse, mutationOutcome);
+	} catch (error) {
+		if (error instanceof SequenceMismatch) {
+			channel.uncertainSequence = "unavailable";
+			throw new ClientError("sequence_unavailable", "Remote sequence recovery failed; reopen before observing the original operation.");
+		}
+		if (!channel.ended && !(error instanceof TypeError)) channel.uncertainSequence = sequence;
+		throw error;
+	}
+}
+/** Package-internal primitive shared by agent and Remote management helpers.
+* It retains the verified Session's serialized lane, signer and response correlation.
+*/
+function verifiedSessionRequest(session, options = {}) {
+	const found = channelFor(session);
+	if (!found) throw new TypeError("Use a verified openSession or reopenSession result.");
+	const channel = found;
+	const timeoutMs = options.timeoutMs ?? 4e4;
+	input$1(Number.isSafeInteger(timeoutMs) && timeoutMs > 0 && timeoutMs <= 2147483647);
+	return function call(operation, id, value, parse, mutationOutcome = false) {
+		const payload = utf8$1.encode(JSON.stringify(value));
+		return enqueue(channel, () => invoke(channel, timeoutMs, operation, id, payload, parse, mutationOutcome));
+	};
+}
+/**
+* Constructing this helper opens nothing. Reuse the owner's existing Session;
+* after unknown send outcomes, observe operation(originalId) in that session.
+* Recovery never dispatches, reopens, or automatically allocates a dispatch ID.
+*/
+function operations(session, options = {}) {
+	const call = verifiedSessionRequest(session, options);
+	return {
+		listAgents: () => call("agents.list", crypto.randomUUID(), {}, agents),
+		async send(value) {
+			const { operationId, agentId, message } = value;
+			input$1(typeof operationId === "string" && V4$1.test(operationId) && typeof message === "string" && strictUtf8$1.decode(utf8$1.encode(message)) === message && !("room" in value) && !("recipientIds" in value) && coreId(agentId));
+			const frozen = {
+				operationId,
+				recipientIds: [agentId],
+				message,
+				kind: "request"
+			};
+			try {
+				return await call("dispatch.create", operationId, {
+					version: 1,
+					operation: "dispatch.create",
+					originator: "anonymous",
+					input: frozen
+				}, (value) => sendState(value, operationId));
+			} catch (error) {
+				if (error instanceof RefusalError && PRE_EFFECT.has(error.code)) return {
+					state: "refused",
+					operationId,
+					reason: error.code,
+					...error.limit === void 0 ? {} : { limit: error.limit },
+					...error.settingsUrl === void 0 ? {} : { settingsUrl: error.settingsUrl },
+					...error.scope === "talk" ? { scope: error.scope } : {}
+				};
+				if (error instanceof ClientError) throw new ClientError(error.code, error.message, operationId);
+				throw error;
+			}
+		},
+		async operation(operationId) {
+			input$1(coreId(operationId));
+			try {
+				return await call("operation.show", crypto.randomUUID(), { operationId }, (value) => sendState(value, operationId));
+			} catch (error) {
+				if (error instanceof RefusalError && PRE_EFFECT.has(error.code)) return {
+					state: "refused",
+					operationId,
+					reason: error.code,
+					...error.limit === void 0 ? {} : { limit: error.limit },
+					...error.settingsUrl === void 0 ? {} : { settingsUrl: error.settingsUrl },
+					...error.scope === "talk" ? { scope: error.scope } : {}
+				};
+				if (error instanceof ClientError) throw new ClientError(error.code, error.message, operationId);
+				throw error;
+			}
+		},
+		async result(id) {
+			input$1(requestId(id));
+			return call("result", crypto.randomUUID(), { requestId: id }, (value) => resultState(value, id));
+		},
+		async sendNow(id) {
+			input$1(requestId(id));
+			return call("requests.sendNow", crypto.randomUUID(), {
+				version: 1,
+				operation: "requests.sendNow",
+				input: { requestId: id }
+			}, (value) => sendNowState(value, id));
+		}
+	};
+}
+//#endregion
+//#region src/management-mutation.ts
+/** Both management facades share the existing verified signing lane and never retry effects. */
+async function managementMutation(call, operation, value, decode) {
+	const { operationId } = value;
+	try {
+		return await call(operation, operationId, value, decode, true);
+	} catch (error) {
+		if (error instanceof ClientError) throw new ClientError(error.code, error.message, operationId);
+		if (error instanceof RefusalError) return {
+			state: "refused",
+			operationId,
+			reason: error.code
+		};
+		throw error;
+	}
+}
+//#endregion
+//#region src/management-codec.ts
+function valid(condition) {
+	if (!condition) throw new Error("Invalid management response.");
+}
+function input(condition) {
+	if (!condition) throw new TypeError("Invalid management input.");
+}
+function object(value) {
+	valid(typeof value === "object" && value !== null && !Array.isArray(value));
+	return value;
+}
+function exact(value, keys) {
+	valid(Object.keys(value).length === keys.length && keys.every((key) => Object.hasOwn(value, key)));
+}
+var integer = (value) => Number.isSafeInteger(value) && value >= 0;
+/** The signed member service accepts nonblank names of at most 64 UTF-8 bytes. */
+function memberName(value) {
+	return typeof value === "string" && value.trim().length > 0 && new TextEncoder().encode(value).length <= 64 && ![...value].some((character) => character.charCodeAt(0) < 32 || character.charCodeAt(0) === 127);
+}
+//#endregion
+//#region src/management.ts
+var UUID$1 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+var decimal = (value) => typeof value === "string" && /^[1-9][0-9]{0,19}$/.test(value);
+function settings(value) {
+	const row = object(value);
+	exact(row, [
+		"open",
+		"source",
+		"sessionsPerDevice",
+		"sessionsPerDeviceSource",
+		"warning"
+	]);
+	valid(typeof row.open === "boolean" && ["default", "settings.json"].includes(row.source));
+	valid(row.sessionsPerDevice === null || decimal(row.sessionsPerDevice));
+	valid(["default", "settings.json"].includes(row.sessionsPerDeviceSource));
+	valid(row.warning === null || row.warning === "settings.json could not be read; defaults apply");
+	return row;
+}
+function device(value, activity = false) {
+	const row = object(value);
+	exact(row, [
+		"clientId",
+		"name",
+		"kind",
+		"issuedAtMs",
+		"expiresAtMs",
+		"revision",
+		"revoked",
+		"talkEnabled",
+		...activity ? [
+			"thisBrowser",
+			"liveSessionCount",
+			"lastActivityAtMs",
+			"lastUsedAtMs"
+		] : []
+	]);
+	valid(typeof row.clientId === "string" && UUID$1.test(row.clientId));
+	valid(typeof row.name === "string" && new TextEncoder().encode(row.name).length <= 64 && row.name.trim().length > 0 && ![...row.name].some((char) => char.charCodeAt(0) < 32 || char.charCodeAt(0) === 127));
+	valid([
+		"browser",
+		"addon",
+		"cli"
+	].includes(row.kind) && integer(row.issuedAtMs));
+	valid(row.expiresAtMs === null || integer(row.expiresAtMs));
+	valid(integer(row.revision) && row.revision > 0 && typeof row.revoked === "boolean" && typeof row.talkEnabled === "boolean");
+	if (activity) valid(typeof row.thisBrowser === "boolean" && integer(row.liveSessionCount) && (row.lastActivityAtMs === null || integer(row.lastActivityAtMs)) && (row.lastUsedAtMs === null || integer(row.lastUsedAtMs)));
+	return row;
+}
+var refusalCodes = /* @__PURE__ */ new Set([
+	"REMOTE_INVITATION_BUSY",
+	"REMOTE_INVITATION_CAPACITY",
+	"REMOTE_INVITATION_UNAVAILABLE",
+	"REMOTE_INVITATION_INVALID",
+	"REMOTE_INVITATION_STOPPED",
+	"REMOTE_INVITATION_DECIDED",
+	"REMOTE_ALREADY_PAIRED",
+	"REMOTE_SCOPE_DENIED",
+	"REMOTE_INPUT_INVALID",
+	"REMOTE_RATE_LIMITED",
+	"REMOTE_INTENT_CONFLICT",
+	"REMOTE_CLOSED",
+	"REMOTE_SESSION_ENDED",
+	"REMOTE_SESSION_EVICTED",
+	"REMOTE_INPUT_TOO_LARGE",
+	"REMOTE_STATE_UNAVAILABLE",
+	"REMOTE_MANAGEMENT_READ_ONLY",
+	"REMOTE_MANAGEMENT_UNAVAILABLE",
+	"REMOTE_DEVICE_REVOKED",
+	"REMOTE_DEVICE_NOT_FOUND",
+	"REMOTE_SETTINGS_UNAVAILABLE",
+	"REMOTE_MANAGEMENT_CAPACITY",
+	"REMOTE_DEVICE_LIST_CHANGED",
+	"REMOTE_DEVICE_REMOVAL_LIMIT",
+	"REMOTE_MEMBER_OWNER_REQUIRED",
+	"REMOTE_MEMBER_CONFLICT"
+]);
+function parseManagementOutcome(value, operationId) {
+	const row = object(value);
+	valid(row.operationId === operationId);
+	if (row.state === "committed") {
+		exact(row, [
+			"operationId",
+			"state",
+			"result",
+			"sessionEnded"
+		]);
+		valid(typeof row.sessionEnded === "boolean");
+		const result = object(row.result);
+		valid(Object.keys(result).length === 1);
+		if (Object.hasOwn(result, "settings")) settings(result.settings);
+		else if (Object.hasOwn(result, "removed")) valid(integer(result.removed) && result.removed <= 1e3 && row.sessionEnded === false);
+		else device(result.device);
+	} else {
+		exact(row, [
+			"operationId",
+			"state",
+			"reason"
+		]);
+		if (row.state === "unknown") valid(row.reason === "effect_outcome_unconfirmed");
+		else valid(row.state === "refused" && typeof row.reason === "string" && refusalCodes.has(row.reason));
+	}
+	return row;
+}
+/** Constructing this helper opens nothing. Unknown mutations are never resent.
+* After Session loss, explicitly reopen once and read operation(originalId).
+* Failed fresh admission changes access status; it cannot establish mutation outcome.
+*/
+function management(session, options = {}) {
+	const call = verifiedSessionRequest(session, options);
+	const clientId = channelFor(session).paired.clientId;
+	async function mutate(operation, value) {
+		const { operationId } = value;
+		input(UUID$1.test(operationId));
+		return managementMutation(call, operation, value, (reply) => {
+			const parsed = parseManagementOutcome(reply, operationId);
+			if (parsed.state === "committed") {
+				if (operation === "remote.settings.set") valid("settings" in parsed.result);
+				else if (operation === "remote.devices.remove-others") valid("removed" in parsed.result && parsed.sessionEnded === false);
+				else {
+					valid("device" in parsed.result && parsed.result.device.clientId === value.clientId);
+					if (operation === "remote.devices.rename") valid(parsed.result.device.name === value.name);
+					if (operation === "remote.devices.revoke") valid(parsed.result.device.revoked);
+					if (operation === "remote.devices.talk") valid(parsed.result.device.talkEnabled === value.enabled);
+				}
+			}
+			return parsed;
+		});
+	}
+	return {
+		clientId,
+		previewRemoveOthers: () => call("remote.devices.remove-others.preview", crypto.randomUUID(), {}, (value) => {
+			const row = object(value);
+			exact(row, ["count", "fingerprint"]);
+			valid(integer(row.count) && row.count <= 1e3 && typeof row.fingerprint === "string" && /^[0-9a-f]{64}$/.test(row.fingerprint));
+			return row;
+		}),
+		removeOthers: (change) => {
+			input(typeof change.fingerprint === "string" && /^[0-9a-f]{64}$/.test(change.fingerprint));
+			return mutate("remote.devices.remove-others", { ...change });
+		},
+		settings: () => call("remote.settings.show", crypto.randomUUID(), {}, (value) => {
+			const row = object(value);
+			exact(row, [
+				"settings",
+				"capabilities",
+				"readOnlyReason"
+			]);
+			settings(row.settings);
+			const capabilities = object(row.capabilities);
+			exact(capabilities, ["settingsWrite", "devicesWrite"]);
+			valid(typeof capabilities.settingsWrite === "boolean" && typeof capabilities.devicesWrite === "boolean");
+			valid(row.readOnlyReason === null || row.readOnlyReason === "local_cli_required");
+			valid(capabilities.settingsWrite === capabilities.devicesWrite && capabilities.settingsWrite === (row.readOnlyReason === null));
+			return row;
+		}),
+		devices: (page) => {
+			input(Number.isInteger(page.limit) && page.limit >= 1 && page.limit <= 50 && (page.cursor === null || typeof page.cursor === "string" && /^[A-Za-z0-9_-]{98}$/.test(page.cursor)));
+			return call("remote.devices.list", crypto.randomUUID(), page, (value) => {
+				const row = object(value);
+				exact(row, ["devices", "nextCursor"]);
+				valid(Array.isArray(row.devices) && row.devices.length <= page.limit);
+				const ids = /* @__PURE__ */ new Set();
+				for (const entry of row.devices) {
+					const item = device(entry, true);
+					valid(!item.revoked && !ids.has(item.clientId));
+					ids.add(item.clientId);
+				}
+				valid(row.nextCursor === null || typeof row.nextCursor === "string" && /^[A-Za-z0-9_-]{98}$/.test(row.nextCursor));
+				return row;
+			});
+		},
+		set: (change) => {
+			input(change.setting === "open" && typeof change.value === "boolean" || change.setting === "sessions-per-device" && (change.value === null || decimal(change.value)));
+			return mutate("remote.settings.set", { ...change });
+		},
+		rename: (change) => {
+			input(UUID$1.test(change.clientId) && typeof change.name === "string" && change.name.trim().length > 0 && new TextEncoder().encode(change.name).length <= 64 && ![...change.name].some((char) => char.charCodeAt(0) < 32 || char.charCodeAt(0) === 127));
+			return mutate("remote.devices.rename", { ...change });
+		},
+		talk: (change) => {
+			input(UUID$1.test(change.clientId) && typeof change.enabled === "boolean");
+			return mutate("remote.devices.talk", { ...change });
+		},
+		revoke: (change) => {
+			input(UUID$1.test(change.clientId));
+			return mutate("remote.devices.revoke", { ...change });
+		},
+		operation: (operationId) => {
+			input(UUID$1.test(operationId));
+			return call("remote.management.operation", crypto.randomUUID(), { operationId }, (value) => parseManagementOutcome(value, operationId));
+		}
+	};
+}
+//#endregion
 //#region src/members.ts
 var V4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 var cursor = (v) => v === null || typeof v === "string" && /^[A-Za-z0-9_-]{54}$/.test(v);
@@ -10181,7 +8581,7 @@ function page(value) {
 	input(cursor(value.cursor) && integer(value.limit) && value.limit >= 1 && value.limit <= 50);
 }
 function person(value) {
-	const row = object$2(value);
+	const row = object(value);
 	exact(row, [
 		"remoteId",
 		"memberId",
@@ -10192,51 +8592,11 @@ function person(value) {
 		"createdAtMs",
 		"revokedAtMs"
 	]);
-	valid$5(typeof row.remoteId === "string" && V4.test(row.remoteId) && id(row.memberId) && ["owner", "user"].includes(row.role) && memberName(row.displayName) && typeof row.sendingEnabled === "boolean" && revision(row.revision) && integer(row.createdAtMs) && time(row.revokedAtMs));
-	return row;
-}
-function invitation(value) {
-	const row = object$2(value);
-	if (row.state === "unavailable" || row.state === "no-current-offer") exact(row, ["state"]);
-	else {
-		exact(row, [
-			"state",
-			"expiresAtMs",
-			"phase",
-			"localConfirmationKnown",
-			"cleanup"
-		]);
-		valid$5(row.state === "current" && time(row.expiresAtMs) && [
-			"open",
-			"awaiting-owner",
-			"confirmed",
-			"refused",
-			"cancelled",
-			"expired",
-			"unconfirmed"
-		].includes(row.phase) && typeof row.localConfirmationKnown === "boolean" && [
-			"not-requested",
-			"acknowledged",
-			"unconfirmed"
-		].includes(row.cleanup));
-	}
-	return row;
-}
-function routes$1(value) {
-	const row = object$2(value);
-	if (row.state === "unavailable" || row.state === "not-recorded") exact(row, ["state"]);
-	else {
-		exact(row, [
-			"state",
-			"publicationPending",
-			"removalPending"
-		]);
-		valid$5(row.state === "recorded" && typeof row.publicationPending === "boolean" && typeof row.removalPending === "boolean");
-	}
+	valid(typeof row.remoteId === "string" && V4.test(row.remoteId) && id(row.memberId) && ["owner", "user"].includes(row.role) && memberName(row.displayName) && typeof row.sendingEnabled === "boolean" && revision(row.revision) && integer(row.createdAtMs) && time(row.revokedAtMs));
 	return row;
 }
 function machine(value, caller) {
-	const row = object$2(value);
+	const row = object(value);
 	exact(row, [
 		"clientId",
 		"name",
@@ -10253,19 +8613,19 @@ function machine(value, caller) {
 		"liveSessionCount",
 		"lastActivityAtMs"
 	]);
-	valid$5(id(row.clientId) && memberName(row.name) && [
+	valid(id(row.clientId) && memberName(row.name) && [
 		"browser",
 		"addon",
 		"cli"
 	].includes(row.kind) && revision(row.revision) && typeof row.revoked === "boolean" && time(row.expiresAtMs) && typeof row.sendingScope === "boolean" && ["direct", "hold"].includes(row.delivery) && ["all", "restricted"].includes(row.recipientAccess) && typeof row.grantLive === "boolean" && time(row.lastUsedAtMs) && row.thisBrowser === (row.clientId === caller) && time(row.liveSessionCount) && time(row.lastActivityAtMs));
-	valid$5(!row.revoked || !row.grantLive);
-	valid$5(row.liveSessionCount === null || row.liveSessionCount === 0 ? row.lastActivityAtMs === null : integer(row.lastActivityAtMs));
+	valid(!row.revoked || !row.grantLive);
+	valid(row.liveSessionCount === null || row.liveSessionCount === 0 ? row.lastActivityAtMs === null : integer(row.lastActivityAtMs));
 	return row;
 }
 function original(value, operationId) {
-	const row = object$2(value);
+	const row = object(value);
 	if (row.state !== "committed") return parseManagementOutcome(value, operationId);
-	const result = object$2(row.result);
+	const result = object(row.result);
 	if (!Object.hasOwn(result, "member") && !Object.hasOwn(result, "remote")) return parseManagementOutcome(value, operationId);
 	exact(row, [
 		"operationId",
@@ -10273,15 +8633,15 @@ function original(value, operationId) {
 		"result",
 		"sessionEnded"
 	]);
-	valid$5(row.operationId === operationId && typeof row.sessionEnded === "boolean");
+	valid(row.operationId === operationId && typeof row.sessionEnded === "boolean");
 	if (Object.hasOwn(result, "member")) {
 		exact(result, ["member"]);
 		person(result.member);
 	} else {
 		exact(result, ["remote"]);
-		const remote = object$2(result.remote);
+		const remote = object(result.remote);
 		exact(remote, ["remoteId", "displayName"]);
-		valid$5(typeof remote.remoteId === "string" && V4.test(remote.remoteId) && memberName(remote.displayName) && row.sessionEnded === false);
+		valid(typeof remote.remoteId === "string" && V4.test(remote.remoteId) && memberName(remote.displayName) && row.sessionEnded === false);
 	}
 	return row;
 }
@@ -10297,12 +8657,12 @@ function members(session, options = {}) {
 		return managementMutation(call, operation, frozen, (value) => {
 			const parsed = original(value, frozen.operationId);
 			if (parsed.state === "committed") {
-				if (kind === "remote") valid$5("remote" in parsed.result && parsed.result.remote.remoteId === frozen.remoteId && parsed.result.remote.displayName === frozen.name);
+				if (kind === "remote") valid("remote" in parsed.result && parsed.result.remote.remoteId === frozen.remoteId && parsed.result.remote.displayName === frozen.name);
 				else {
-					valid$5("member" in parsed.result && "memberId" in frozen && parsed.result.member.remoteId === frozen.remoteId && parsed.result.member.memberId === frozen.memberId && parsed.result.member.revision >= frozen.memberRevision);
-					if (operation === "remote.members.rename") valid$5(parsed.result.member.displayName === frozen.name && parsed.sessionEnded === false);
-					if (operation === "remote.members.sending") valid$5(parsed.result.member.sendingEnabled === frozen.enabled);
-					if (operation === "remote.members.revoke") valid$5(parsed.result.member.revokedAtMs !== null && !parsed.result.member.sendingEnabled);
+					valid("member" in parsed.result && "memberId" in frozen && parsed.result.member.remoteId === frozen.remoteId && parsed.result.member.memberId === frozen.memberId && parsed.result.member.revision >= frozen.memberRevision);
+					if (operation === "remote.members.rename") valid(parsed.result.member.displayName === frozen.name && parsed.sessionEnded === false);
+					if (operation === "remote.members.sending") valid(parsed.result.member.sendingEnabled === frozen.enabled);
+					if (operation === "remote.members.revoke") valid(parsed.result.member.revokedAtMs !== null && !parsed.result.member.sendingEnabled);
 				}
 			}
 			return parsed;
@@ -10314,13 +8674,13 @@ function members(session, options = {}) {
 	return {
 		clientId,
 		summary: () => call("remote.members.summary", crypto.randomUUID(), {}, (value) => {
-			const row = object$2(value);
+			const row = object(value);
 			exact(row, [
 				"remoteId",
 				"memberCount",
 				"lastActiveAtMs"
 			]);
-			valid$5(row.remoteId === remoteId && time(row.memberCount) && time(row.lastActiveAtMs));
+			valid(row.remoteId === remoteId && time(row.memberCount) && time(row.lastActiveAtMs));
 			return row;
 		}),
 		list: (value) => {
@@ -10328,29 +8688,25 @@ function members(session, options = {}) {
 			page(value);
 			const frozen = { ...value };
 			return call("remote.members.list", crypto.randomUUID(), frozen, (value) => {
-				const row = object$2(value);
+				const row = object(value);
 				exact(row, [
 					"remoteId",
 					"administrator",
 					"displayName",
 					"members",
-					"nextCursor",
-					"invitation",
-					"routes"
+					"nextCursor"
 				]);
-				valid$5(row.remoteId === remoteId && typeof row.administrator === "boolean" && (row.displayName === null || memberName(row.displayName)) && Array.isArray(row.members) && row.members.length <= frozen.limit && cursor(row.nextCursor));
+				valid(row.remoteId === remoteId && typeof row.administrator === "boolean" && (row.displayName === null || memberName(row.displayName)) && Array.isArray(row.members) && row.members.length <= frozen.limit && cursor(row.nextCursor));
 				const seen = /* @__PURE__ */ new Set();
 				for (const entry of row.members) {
-					const observed = object$2(entry);
-					valid$5(Object.hasOwn(observed, "lastUsedAtMs") && time(observed.lastUsedAtMs));
+					const observed = object(entry);
+					valid(Object.hasOwn(observed, "lastUsedAtMs") && time(observed.lastUsedAtMs));
 					const { lastUsedAtMs: _lastUsedAtMs, ...base } = observed;
 					const member = person(base);
-					valid$5(member.remoteId === row.remoteId && !seen.has(member.memberId));
+					valid(member.remoteId === row.remoteId && !seen.has(member.memberId));
 					seen.add(member.memberId);
 				}
-				if (row.administrator) invitation(row.invitation);
-				else valid$5(row.members.length <= 1 && row.invitation === null);
-				routes$1(row.routes);
+				if (!row.administrator) valid(row.members.length <= 1);
 				return row;
 			});
 		},
@@ -10364,18 +8720,18 @@ function members(session, options = {}) {
 			input(id(value.memberId));
 			const frozen = { ...value };
 			return call("remote.members.machines", crypto.randomUUID(), frozen, (value) => {
-				const row = object$2(value);
+				const row = object(value);
 				exact(row, [
 					"remoteId",
 					"memberId",
 					"machines",
 					"nextCursor"
 				]);
-				valid$5(row.remoteId === remoteId && row.memberId === frozen.memberId && Array.isArray(row.machines) && row.machines.length <= frozen.limit && cursor(row.nextCursor));
+				valid(row.remoteId === remoteId && row.memberId === frozen.memberId && Array.isArray(row.machines) && row.machines.length <= frozen.limit && cursor(row.nextCursor));
 				const seen = /* @__PURE__ */ new Set();
 				for (const entry of row.machines) {
 					const item = machine(entry, clientId);
-					valid$5(!seen.has(item.clientId));
+					valid(!seen.has(item.clientId));
 					seen.add(item.clientId);
 				}
 				return row;
@@ -10429,8 +8785,8 @@ function members(session, options = {}) {
 			return call("remote.management.operation", crypto.randomUUID(), { operationId }, (value) => {
 				const parsed = original(value, operationId);
 				if (parsed.state === "committed") {
-					if ("member" in parsed.result) valid$5(parsed.result.member.remoteId === remoteId);
-					if ("remote" in parsed.result) valid$5(parsed.result.remote.remoteId === remoteId);
+					if ("member" in parsed.result) valid(parsed.result.member.remoteId === remoteId);
+					if ("remote" in parsed.result) valid(parsed.result.remote.remoteId === remoteId);
 				}
 				return parsed;
 			});
@@ -10438,316 +8794,11 @@ function members(session, options = {}) {
 	};
 }
 //#endregion
-//#region src/command-copy.ts
-/** A terminal reference with best-effort Copy and inline status; it never executes the command. */
-function commandCopy(text) {
-	const command = document.createElement("div");
-	command.className = browserUiClasses.command;
-	const code = document.createElement("code");
-	code.className = browserUiClasses.commandText;
-	code.textContent = text;
-	const copy = document.createElement("button");
-	copy.className = browserUiClasses.commandCopy;
-	copy.type = "button";
-	copy.setAttribute("aria-label", `Copy ${text}`);
-	copy.append(createIcon("copy"), "Copy");
-	const feedback = document.createElement("span");
-	feedback.className = browserUiClasses.commandFeedback;
-	feedback.setAttribute("role", "status");
-	copy.addEventListener("click", async () => {
-		try {
-			await navigator.clipboard.writeText(text);
-			feedback.textContent = "Copied.";
-		} catch {
-			feedback.textContent = "Copy failed. Select the command and copy it manually.";
-		}
-	});
-	command.append(code, copy, feedback);
-	return command;
-}
-//#endregion
-//#region src/join-page.ts
-/** In-app invitation guidance; native join remains the only ceremony owner. */
-function node(tag, text = "") {
-	const element = document.createElement(tag);
-	element.textContent = text;
-	return element;
-}
-/** One route-scoped private interaction. Navigation never certifies enrollment. */
-function joinPage(target, initial, navigateHome, initialInvalid = false) {
-	const lifetime = new AbortController();
-	const { signal } = lifetime;
-	let token = "";
-	let expires = 0;
-	let step = 0;
-	let furthest = 0;
-	let timer;
-	let generation = 0;
-	const names = [
-		"Invitation",
-		"Your terminal",
-		"Sending"
-	];
-	const chips = node("ol");
-	chips.className = "create-steps";
-	chips.setAttribute("aria-label", "Join guide progress");
-	chips.setAttribute("aria-description", "Done marks visited guide steps, not completed enrollment.");
-	const panels = names.map((name) => {
-		const panel = node("section");
-		panel.className = "create-step-panel";
-		panel.hidden = true;
-		const heading = node("h2", name);
-		heading.className = "create-step-heading";
-		panel.append(heading);
-		return panel;
-	});
-	const buttons = [];
-	const action = (label, run, primary = false) => {
-		const button = node("button");
-		button.type = "button";
-		button.className = browserUiClasses.action;
-		if (primary) button.dataset.variant = "primary";
-		const text = node("span", label);
-		text.className = browserUiClasses.actionLabel;
-		button.append(text);
-		button.addEventListener("click", run, { signal });
-		return button;
-	};
-	for (const [index, name] of names.entries()) {
-		const item = node("li");
-		const button = action(`${index + 1} ${name}`, () => show(index));
-		button.className = `${browserUiClasses.action} ${browserUiClasses.chip} create-step`;
-		item.append(button);
-		chips.append(item);
-		buttons.push(button);
-	}
-	const card = node("div");
-	card.className = browserUiClasses.card;
-	const label = node("label");
-	label.className = browserUiClasses.field;
-	const fieldName = node("span", "Invitation link or code");
-	fieldName.className = browserUiClasses.fieldLabel;
-	const input = node("input");
-	input.type = "password";
-	input.maxLength = MAX_INVITATION_INPUT;
-	input.autocomplete = "off";
-	input.spellcheck = false;
-	input.className = browserUiClasses.fieldControl;
-	input.value = initial;
-	initial = "";
-	const hint = node("span", "Paste the private link or code from your inviter.");
-	hint.className = browserUiClasses.fieldDescription;
-	label.append(fieldName, input, hint);
-	const error = node("p");
-	error.className = browserUiClasses.fieldError;
-	error.setAttribute("role", "status");
-	card.append(label, error, node("p", "Each invitation can be used once and expires. Ask your inviter for a fresh one if needed."));
-	card.lastElementChild.classList.add("join-note");
-	panels[0].append(card);
-	const terminalCard = node("div");
-	terminalCard.className = browserUiClasses.card;
-	terminalCard.append(node("p", "Copy this command and run it in this machine’s terminal."));
-	const command = node("div");
-	command.className = browserUiClasses.command;
-	const code = node("code");
-	code.className = browserUiClasses.commandText;
-	for (const word of [
-		"tmt",
-		"remote",
-		"join",
-		"[private code]"
-	]) {
-		if (code.childNodes.length) code.append(" ");
-		const span = node("span", word);
-		span.className = "create-command-token";
-		code.append(span);
-	}
-	const copy = node("button");
-	copy.type = "button";
-	copy.className = browserUiClasses.commandCopy;
-	copy.setAttribute("aria-label", "Copy join command");
-	copy.append(createIcon("copy"), "Copy");
-	const feedback = node("span");
-	feedback.className = browserUiClasses.commandFeedback;
-	feedback.setAttribute("role", "status");
-	command.append(code, copy, feedback);
-	const expiryLine = node("p");
-	const expired = node("p");
-	expired.setAttribute("role", "status");
-	terminalCard.append(command, expiryLine, expired, node("p", "Your terminal shows four words. Compare them with your inviter over a trusted conversation; your inviter confirms in their own terminal."));
-	panels[1].append(terminalCard);
-	const sendingCard = node("div");
-	sendingCard.className = browserUiClasses.card;
-	sendingCard.append(node("p", "Sending starts off. After confirming your invitation, your inviter can enable it for your member entry."), commandCopy("Please enable sending for my member entry after confirming this invitation."), node("p", "If the terminal says the invitation expired or was already used, ask your inviter for a fresh one."));
-	sendingCard.lastElementChild.classList.add("join-note");
-	panels[2].append(sendingCard);
-	const actions = node("div");
-	actions.className = `${browserUiClasses.actions} create-actions`;
-	const cancel = action("Cancel", () => {
-		clear();
-		navigateHome();
-	});
-	const back = action("Back", () => show(step - 1));
-	const next = action("Continue", () => {
-		if (step === 0) try {
-			const selected = invitationFromInput(input.value);
-			token = selected.token;
-			expires = selected.expiry;
-			error.textContent = "";
-			tick();
-		} catch {
-			clear();
-			error.textContent = "This invitation is missing, invalid or expired. Use the original code in your terminal, or ask your inviter for a new one.";
-			return;
-		}
-		if (step === 2) {
-			clear();
-			navigateHome();
-			return;
-		}
-		show(step + 1);
-	}, true);
-	actions.append(cancel, back, next);
-	target.replaceChildren(chips, ...panels, actions);
-	function clear(clearInput = true) {
-		generation++;
-		token = "";
-		expires = 0;
-		if (clearInput) input.value = "";
-		feedback.textContent = "";
-		copy.disabled = true;
-		if (timer !== void 0) clearTimeout(timer);
-		timer = void 0;
-	}
-	function tick() {
-		if (timer !== void 0) clearTimeout(timer);
-		if (!token || signal.aborted) return;
-		const remaining = Math.max(0, expires - Date.now());
-		if (remaining === 0) {
-			clear();
-			expiryLine.textContent = "";
-			expired.textContent = "This invitation has reached its expiry. Ask your inviter for a new one; this page cannot confirm cloud cleanup.";
-			return;
-		}
-		expired.textContent = "";
-		copy.disabled = false;
-		const seconds = Math.ceil(remaining / 1e3);
-		expiryLine.textContent = `Expires in ${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")} · based on the link; not checked with the Remote.`;
-		timer = setTimeout(tick, Math.min(1e3, remaining));
-	}
-	function armExpiry(value) {
-		try {
-			const selected = invitationFromInput(value);
-			token = selected.token;
-			expires = selected.expiry;
-			tick();
-			return true;
-		} catch {
-			return false;
-		}
-	}
-	function show(index) {
-		if (index < 0 || index > 2 || index > furthest + 1) return;
-		step = index;
-		furthest = Math.max(furthest, index);
-		for (const [i, panel] of panels.entries()) {
-			panel.hidden = i !== index;
-			const button = buttons[i];
-			button.disabled = i > furthest;
-			button.dataset.stepState = i === index ? "current" : i < furthest ? "done" : "upcoming";
-			if (i === index) button.setAttribute("aria-current", "step");
-			else button.removeAttribute("aria-current");
-			button.querySelector(`.${browserUiClasses.actionLabel}`).textContent = `${i < furthest ? "✓" : i + 1} ${names[i]}`;
-		}
-		back.hidden = index === 0;
-		next.querySelector(`.${browserUiClasses.actionLabel}`).textContent = index === 2 ? "Done" : "Continue";
-	}
-	input.addEventListener("input", () => {
-		clear(false);
-		error.textContent = "";
-		armExpiry(input.value);
-	}, { signal });
-	copy.addEventListener("click", () => {
-		if (!token || Date.now() >= expires) {
-			tick();
-			return;
-		}
-		const active = generation;
-		copyInvitation(token).then(() => {
-			if (!signal.aborted && generation === active) feedback.textContent = "Command copied. Run it in your terminal.";
-		}).catch(() => {
-			if (!signal.aborted && generation === active) feedback.textContent = "Copy failed. Use the original code in your terminal, or ask your inviter for a new one.";
-		});
-	}, { signal });
-	window.addEventListener("pagehide", () => {
-		clear();
-		lifetime.abort();
-	}, {
-		signal,
-		once: true
-	});
-	if (initialInvalid || input.value && !armExpiry(input.value)) {
-		clear();
-		error.textContent = "This invitation is missing, invalid or expired. Use the original code in your terminal, or ask your inviter for a new one.";
-	}
-	show(0);
-	return () => {
-		clear();
-		lifetime.abort();
-		target.replaceChildren();
-	};
-}
-//#endregion
 //#region src/remote-app.ts
 /** One mounted Remote model and persistent tab panels; paths are declared in remote-routes. */
 async function remoteApp(shell, main, bar, settingsStyles, pages) {
-	function takeJoinFragment() {
-		if (location.pathname !== "/remote/join" || !location.hash) return "";
-		const secret = location.hash.slice(1);
-		history.replaceState(null, "", location.pathname + location.search);
-		if (location.hash) throw new Error("Could not clear invitation fragment.");
-		return secret;
-	}
-	let initialInvitation = "";
-	let initialInvalid = false;
-	let initialTimer;
-	let unsafeFragment = false;
-	const clearInitial = () => {
-		initialInvitation = "";
-		initialInvalid = false;
-		if (initialTimer !== void 0) clearTimeout(initialTimer);
-		initialTimer = void 0;
-	};
-	const capturePending = () => {
-		if (location.pathname !== "/remote/join") {
-			clearInitial();
-			return;
-		}
-		if (!location.hash) return;
-		clearInitial();
-		try {
-			const selected = invitationFromInput(takeJoinFragment());
-			initialInvitation = selected.token;
-			initialTimer = setTimeout(() => {
-				initialInvitation = "";
-				initialInvalid = true;
-			}, Math.max(0, selected.expiry - Date.now()));
-		} catch {
-			clearInitial();
-			initialInvalid = true;
-			unsafeFragment = !!location.hash;
-		}
-	};
-	capturePending();
-	window.addEventListener("hashchange", capturePending, { signal: shell.signal });
-	window.addEventListener("popstate", capturePending, { signal: shell.signal });
-	shell.signal.addEventListener("abort", clearInitial, { once: true });
 	await settingsStyles();
 	if (shell.signal.aborted) return;
-	capturePending();
-	window.removeEventListener("hashchange", capturePending);
-	window.removeEventListener("popstate", capturePending);
-	if (unsafeFragment) return;
 	const models = [...main.querySelectorAll(":scope > [data-page]")];
 	const registry = remoteRegistryPage(void 0, shell);
 	const listActions = main.querySelector(".remote-head-actions");
@@ -10759,11 +8810,7 @@ async function remoteApp(shell, main, bar, settingsStyles, pages) {
 	let summarySession;
 	let summaryGeneration = 0;
 	let observeSession;
-	const sections = REMOTE_ITEMS.filter((item) => ![
-		"remotes",
-		"create",
-		"join"
-	].includes(item.id));
+	const sections = REMOTE_ITEMS.filter((item) => item.id !== "remotes");
 	const frame = document.createElement("div");
 	frame.id = "remote-context";
 	frame.className = `tmt-page remote-context`;
@@ -10791,28 +8838,17 @@ async function remoteApp(shell, main, bar, settingsStyles, pages) {
 	const panels = /* @__PURE__ */ new Map();
 	const globalPanel = document.createElement("div");
 	const subheaders = /* @__PURE__ */ new Map();
-	const invite = main.querySelector("#remote-invite");
-	const inviteSlots = /* @__PURE__ */ new Map();
 	for (const item of REMOTE_ITEMS) {
 		if (![
-			"create",
-			"join",
 			"members",
-			"invites",
 			"my-devices",
-			"service",
 			"settings"
 		].includes(item.id)) continue;
-		const slot = ["members", "invites"].includes(item.id) ? document.createElement("span") : void 0;
-		if (slot) inviteSlots.set(item.id, slot);
 		subheaders.set(item.id, createPageSubheader({
 			title: item.title,
-			...item.id === "members" ? { subtitle: "Sending is off until an admin enables it." } : {},
-			...item.id === "invites" ? { subtitle: "Invitations from the last 7 days · a code works once and expires" } : {},
-			...slot ? { actions: slot } : {}
+			...item.id === "members" ? { subtitle: "Sending is off until an admin enables it." } : {}
 		}));
 	}
-	document.getElementById("firestore-title")?.classList.add("tmt-ui-visually-hidden");
 	for (const item of sections) {
 		const panel = document.createElement("section");
 		panel.id = `remote-panel-${item.id}`;
@@ -10821,16 +8857,6 @@ async function remoteApp(shell, main, bar, settingsStyles, pages) {
 		panel.hidden = true;
 		panels.set(item.id, panel);
 	}
-	const locked = document.createElement("section");
-	locked.id = "remote-locked";
-	locked.className = "tmt-page";
-	locked.dataset.shellContentColumn = "";
-	const lockTitle = document.createElement("h2");
-	lockTitle.textContent = "Locked";
-	const lockReason = document.createElement("p");
-	const request = document.createElement("div");
-	locked.append(lockTitle, lockReason, request);
-	let requestText = "";
 	frame.append(overviewHead, contextIdentity, designation, needsYou);
 	main.prepend(frame, globalPanel, ...panels.values());
 	function layout() {
@@ -10842,14 +8868,9 @@ async function remoteApp(shell, main, bar, settingsStyles, pages) {
 		const renameLabel = document.querySelector("#remote-local-rename .tmt-ui-action-label");
 		if (renameLabel) renameLabel.textContent = observed?.current.reference ? "Rename in this browser" : "Remember this Remote";
 		const role = observed?.current.role;
-		const access = remoteTabAccess(shown, role);
 		needsYou.hidden = shown.id !== "overview" || reportedNeeds === void 0;
 		needsYou.textContent = reportedNeeds === void 0 ? "" : reportedNeeds === 0 ? "Nothing needs you." : `${reportedNeeds} ${reportedNeeds === 1 ? "item needs" : "items need"} your attention.`;
-		const global = [
-			"remotes",
-			"create",
-			"join"
-		].includes(shown.id);
+		const global = shown.id === "remotes";
 		frame.hidden = global;
 		overviewHead.hidden = shown.id !== "overview";
 		overviewSubtitle.textContent = `${observed?.current.name ?? "This machine"} · ${observed?.current.roleLabel ?? "Role unknown"}`;
@@ -10867,23 +8888,12 @@ async function remoteApp(shell, main, bar, settingsStyles, pages) {
 			peopleSubtitle.textContent = `${total == null ? "" : `${total} ${total === 1 ? "person" : "people"} · `}Sending is off until an admin enables it.`;
 		}
 		for (const [id, value] of subheaders) value.hidden = id !== shown.id;
-		const inviteSlot = inviteSlots.get(shown.id);
-		if (invite && inviteSlot && invite.parentElement !== inviteSlot) inviteSlot.append(invite);
 		if (header && header.parentElement !== panel) panel.prepend(header);
 		for (const model of models) {
 			if (model.parentElement !== panel) panel.append(model);
 			model.hidden = model.dataset.page !== shown.page;
 		}
 		for (const part of main.querySelectorAll("[data-view]")) part.hidden = !part.dataset.view.split(" ").includes(shown.id);
-		if (access.locked) {
-			if (locked.parentElement !== panel) panel.prepend(locked);
-			locked.hidden = false;
-			lockReason.textContent = access.reason;
-			if (requestText !== access.request) {
-				requestText = access.request;
-				request.replaceChildren(...requestText ? [commandCopy(requestText)] : []);
-			}
-		} else locked.hidden = true;
 	}
 	const localRename = document.getElementById("remote-local-rename");
 	localRename?.addEventListener("click", () => registry.renameCurrent(localRename), { signal: shell.signal });
@@ -10943,32 +8953,11 @@ async function remoteApp(shell, main, bar, settingsStyles, pages) {
 		}
 		return run;
 	}
-	let disposeJoin;
-	shell.signal.addEventListener("abort", () => disposeJoin?.(), { once: true });
 	async function show() {
 		const item = remoteItem(location.pathname);
 		if (!item) return;
 		const changed = shown !== item;
 		const first = !shown;
-		if (changed) {
-			disposeJoin?.();
-			disposeJoin = void 0;
-			if (item.id === "join") {
-				const target = main.querySelector("#remote-join-guide");
-				if (target) {
-					let secret = initialInvitation || takeJoinFragment();
-					let invalid = initialInvalid;
-					clearInitial();
-					if (secret) try {
-						invitationFromInput(secret);
-					} catch {
-						secret = "";
-						invalid = true;
-					}
-					disposeJoin = joinPage(target, secret, () => shell.navigate(new URL("/remote/", location.href).href), invalid);
-				}
-			} else clearInitial();
-		}
 		shown = item;
 		document.documentElement.dataset.tmtPage = item.page;
 		layout();
@@ -10977,17 +8966,38 @@ async function remoteApp(shell, main, bar, settingsStyles, pages) {
 		if (!shell.signal.aborted) await start("settings");
 	}
 	window.addEventListener("popstate", () => void show().catch(() => {}), { signal: shell.signal });
-	window.addEventListener("hashchange", () => {
-		if (location.pathname !== "/remote/join" || !location.hash) return;
-		const secret = takeJoinFragment();
-		disposeJoin?.();
-		const target = main.querySelector("#remote-join-guide");
-		if (target) disposeJoin = joinPage(target, secret, () => shell.navigate(new URL("/remote/", location.href).href));
-	}, { signal: shell.signal });
 	shell.signal.addEventListener("abort", () => {
 		delete main.dataset.remoteView;
 	}, { once: true });
 	await show();
+}
+//#endregion
+//#region src/command-copy.ts
+/** A terminal reference with best-effort Copy and inline status; it never executes the command. */
+function commandCopy(text) {
+	const command = document.createElement("div");
+	command.className = browserUiClasses.command;
+	const code = document.createElement("code");
+	code.className = browserUiClasses.commandText;
+	code.textContent = text;
+	const copy = document.createElement("button");
+	copy.className = browserUiClasses.commandCopy;
+	copy.type = "button";
+	copy.setAttribute("aria-label", `Copy ${text}`);
+	copy.append(createIcon("copy"), "Copy");
+	const feedback = document.createElement("span");
+	feedback.className = browserUiClasses.commandFeedback;
+	feedback.setAttribute("role", "status");
+	copy.addEventListener("click", async () => {
+		try {
+			await navigator.clipboard.writeText(text);
+			feedback.textContent = "Copied.";
+		} catch {
+			feedback.textContent = "Copy failed. Select the command and copy it manually.";
+		}
+	});
+	command.append(code, copy, feedback);
+	return command;
 }
 //#endregion
 //#region src/tmt-settings-copy.ts
@@ -12683,739 +10693,6 @@ function shellApp() {
 	window.addEventListener("hashchange", changed);
 	return started;
 }
-var unavailable$2 = () => ({ code: "REMOTE_STATE_UNAVAILABLE" });
-function syncCallLive(call) {
-	if (call.signal.aborted || !Number.isFinite(call.deadlineAtMs) || Date.now() >= call.deadlineAtMs) throw unavailable$2();
-}
-/** Bound every injected await even if a fake or provider ignores its AbortSignal. */
-async function syncWait(call, action) {
-	syncCallLive(call);
-	let timer;
-	let abort;
-	const end = new Promise((_, reject) => {
-		abort = () => reject(unavailable$2());
-		call.signal.addEventListener("abort", abort, { once: true });
-		timer = setTimeout(abort, Math.max(0, call.deadlineAtMs - Date.now()));
-	});
-	try {
-		return await Promise.race([action(), end]);
-	} finally {
-		clearTimeout(timer);
-		if (abort) call.signal.removeEventListener("abort", abort);
-	}
-}
-/** Keep caller guard failures in the frozen refusal vocabulary; never expose its exception text. */
-async function admitSync(guard, cost, call) {
-	try {
-		await syncWait(call, () => guard.admit(Object.freeze(cost)));
-	} catch (error) {
-		throw syncGuardFailure(error);
-	}
-}
-/** Preserve only the frozen guard refusal, never caller exception text. */
-function syncGuardFailure(error) {
-	if (typeof error === "object" && error !== null && "code" in error && error.code === "REMOTE_SCOPE_DENIED") return { code: "REMOTE_SCOPE_DENIED" };
-	if (typeof error === "object" && error !== null && "code" in error && error.code === "REMOTE_BUDGET_EXHAUSTED" && "resetAtMs" in error && typeof error.resetAtMs === "number" && Number.isFinite(error.resetAtMs) && error.resetAtMs >= 0 && "retryAfterMs" in error && typeof error.retryAfterMs === "number" && Number.isFinite(error.retryAfterMs) && error.retryAfterMs >= 0) return {
-		code: "REMOTE_BUDGET_EXHAUSTED",
-		resetAtMs: error.resetAtMs,
-		retryAfterMs: error.retryAfterMs
-	};
-	return unavailable$2();
-}
-/** The owner fence checks its uid/project/generation after every asynchronous boundary. */
-function syncHttp(context, guard, fetcher, live) {
-	const base = `https://firestore.googleapis.com/v1/projects/${context.config.projectId}/databases/(default)/documents`;
-	return async (operation, path, body, call, reads, mutation) => {
-		const check = () => {
-			live();
-			syncCallLive(call);
-		};
-		check();
-		if (body !== void 0 && new TextEncoder().encode(body).byteLength > 397312) throw { code: "REMOTE_INPUT_INVALID" };
-		await admitSync(guard, {
-			operation,
-			reads,
-			writes: operation === "commit" ? 1 : 0,
-			rulesLookupsPerDocument: operation === "commit" ? 4 : 3,
-			...mutation ? { mutation } : {}
-		}, call);
-		check();
-		const credential = await syncWait(call, () => context.auth.token(call));
-		check();
-		if ("state" in credential) throw credential;
-		if (credential.projectId !== context.config.projectId || credential.uid !== context.uid || credential.expiresAtMs <= Date.now() || !Number.isFinite(credential.expiresAtMs) || !/^[\x21-\x7e]{1,16384}$/.test(credential.token)) throw unavailable$2();
-		const controller = new AbortController();
-		const abort = () => controller.abort();
-		call.signal.addEventListener("abort", abort, { once: true });
-		const timer = setTimeout(abort, Math.max(0, call.deadlineAtMs - Date.now()));
-		let sent = false;
-		try {
-			check();
-			const url = operation === "read" ? `${base}/${path.split("/").map(encodeURIComponent).join("/")}` : `${base}${operation === "query" && path ? "/" + path.split("/").map(encodeURIComponent).join("/") : ""}:${operation === "query" ? "runQuery" : "commit"}`;
-			sent = true;
-			const response = await syncWait(call, () => fetcher(url, {
-				method: operation === "read" ? "GET" : "POST",
-				headers: {
-					Authorization: `Bearer ${credential.token}`,
-					"Content-Type": "application/json"
-				},
-				body,
-				signal: controller.signal,
-				redirect: "error",
-				credentials: "omit",
-				cache: "no-store"
-			}));
-			check();
-			if (controller.signal.aborted) throw unavailable$2();
-			const reader = response.body?.getReader();
-			if (!reader) throw unavailable$2();
-			const chunks = [];
-			let length = 0;
-			try {
-				for (;;) {
-					const chunk = await syncWait(call, () => reader.read());
-					check();
-					if (controller.signal.aborted) throw unavailable$2();
-					if (chunk.done) break;
-					length += chunk.value.byteLength;
-					if (length > 397312) throw unavailable$2();
-					chunks.push(chunk.value);
-				}
-			} finally {
-				reader.cancel().catch(() => {});
-				reader.releaseLock();
-			}
-			check();
-			const bytes = new Uint8Array(length);
-			let offset = 0;
-			for (const chunk of chunks) {
-				bytes.set(chunk, offset);
-				offset += chunk.byteLength;
-			}
-			const value = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
-			check();
-			return {
-				kind: "response",
-				status: response.status,
-				value
-			};
-		} catch {
-			if (operation === "commit" && sent) return { kind: "unknown" };
-			throw unavailable$2();
-		} finally {
-			clearTimeout(timer);
-			call.signal.removeEventListener("abort", abort);
-		}
-	};
-}
-//#endregion
-//#region src/firebase-sync-query.ts
-/** Finite stream/discovery REST pages. Only callers own logical delivery positions. */
-var unavailable$1 = () => ({ code: "REMOTE_STATE_UNAVAILABLE" });
-var invalid$1 = () => ({ code: "REMOTE_INPUT_INVALID" });
-function createSyncQuery(context, http, resource, document, status, live) {
-	const base = `projects/${context.config.projectId}/databases/(default)/documents/`;
-	let continuationKey;
-	const key = () => continuationKey ??= crypto.subtle.generateKey({
-		name: "HMAC",
-		hash: "SHA-256"
-	}, false, ["sign", "verify"]);
-	const encodeContinuation = async (binding, last, deadline) => {
-		const bytes = new TextEncoder().encode(JSON.stringify({
-			binding,
-			last,
-			deadline
-		}));
-		const signature = new Uint8Array(await crypto.subtle.sign("HMAC", await key(), bytes));
-		const token = `${base64url(bytes)}.${base64url(signature)}`;
-		if (token.length > 1024) throw unavailable$1();
-		return token;
-	};
-	const decodeContinuation = async (token, binding) => {
-		try {
-			const parts = token.split(".");
-			if (parts.length !== 2) throw invalid$1();
-			const size = Math.floor(parts[0].length * 6 / 8);
-			const bytes = base64urlBytes(parts[0], size);
-			if (!await crypto.subtle.verify("HMAC", await key(), new Uint8Array(base64urlBytes(parts[1], 32)), new Uint8Array(bytes))) throw invalid$1();
-			const row = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
-			if (row.binding !== binding || typeof row.deadline !== "number" || Date.now() >= row.deadline || typeof row.last !== "string") throw invalid$1();
-			live();
-			return row.last;
-		} catch {
-			throw invalid$1();
-		}
-	};
-	return async (request, call) => {
-		const q = structuredClone(request);
-		const ordinary = q.shape === "stream";
-		if (ordinary) validateSyncQuery(context, q.query);
-		else validateSyncDiscovery(context, q.query);
-		const r = resource(q.query.resource);
-		const mapping = r.sync.query;
-		const limit = Math.max(1, Math.min(256, Math.floor(397312 / (r.maxObjectBytes + 4096))));
-		const filters = Object.entries(q.query.scope).map(([fieldPath, value]) => ({ fieldFilter: {
-			field: { fieldPath },
-			op: "EQUAL",
-			value
-		} }));
-		if (ordinary) {
-			if (q.query.cursor) filters.push({ fieldFilter: {
-				field: { fieldPath: mapping.seqField },
-				op: "GREATER_THAN",
-				value: { integerValue: String(q.query.cursor.seq) }
-			} });
-		} else if (mapping.discovery.seqEquals !== null) filters.push({ fieldFilter: {
-			field: { fieldPath: mapping.seqField },
-			op: "EQUAL",
-			value: { integerValue: mapping.discovery.seqEquals }
-		} });
-		const segments = `x/${context.extension}/${r.path}`.split("/");
-		const collectionId = segments.pop();
-		const parent = segments.join("/");
-		const structuredQuery = {
-			from: [{ collectionId }],
-			where: { compositeFilter: {
-				op: "AND",
-				filters
-			} },
-			orderBy: [{
-				field: { fieldPath: ordinary ? mapping.seqField : "__name__" },
-				direction: "ASCENDING"
-			}],
-			limit
-		};
-		const bound = call;
-		const binding = JSON.stringify([
-			context.config.projectId,
-			context.declarationDigest,
-			context.space,
-			q.query.resource,
-			q.shape === "discovery" ? q.query.shape : "",
-			Object.entries(q.query.scope).sort(([a], [b]) => a < b ? -1 : 1)
-		]);
-		const queryBody = structuredQuery;
-		if (q.shape === "discovery" && q.query.continuation) {
-			const last = await syncWait(bound, () => decodeContinuation(q.query.continuation, binding));
-			if (!last.startsWith(`${base}${parent}/${collectionId}/`) || !/^[A-Za-z0-9_+-]{1,256}$/.test(last.slice(`${base}${parent}/${collectionId}/`.length))) throw invalid$1();
-			live();
-			syncCallLive(bound);
-			queryBody.startAt = {
-				values: [{ referenceValue: last }],
-				before: false
-			};
-		}
-		const response = await http("query", parent, JSON.stringify({ structuredQuery: queryBody }), bound, limit);
-		if (response.kind === "unknown" || response.status !== 200) {
-			if (response.kind !== "unknown") status(response.status);
-			throw unavailable$1();
-		}
-		if (!Array.isArray(response.value) || response.value.length > limit + 1) throw unavailable$1();
-		const documents = [];
-		for (const row of response.value) {
-			if (typeof row !== "object" || row === null || Object.keys(row).some((key) => ![
-				"document",
-				"readTime",
-				"skippedResults",
-				"transaction",
-				"done"
-			].includes(key))) throw unavailable$1();
-			if ("document" in row) documents.push(await document(row.document, r));
-		}
-		if (documents.length > limit) throw unavailable$1();
-		for (const d of documents) {
-			const fields = validateSyncFields(d.bytes);
-			if (!Object.entries(q.query.scope).every(([key, value]) => JSON.stringify(fields[key]) === JSON.stringify(value))) throw unavailable$1();
-		}
-		live();
-		syncCallLive(bound);
-		if (ordinary) {
-			let position = q.query.cursor?.seq ?? 0;
-			for (const d of documents) {
-				const fields = validateSyncFields(d.bytes);
-				const sequence = Number(fields[mapping.seqField].integerValue);
-				if (sequence !== position + 1) throw {
-					code: "REMOTE_STATE_UNAVAILABLE",
-					state: "catch-up-required"
-				};
-				position = sequence;
-			}
-			return {
-				shape: "stream",
-				page: {
-					documents,
-					...documents.length ? { cursor: {
-						stream: q.query.stream,
-						seq: position
-					} } : {}
-				}
-			};
-		}
-		let continuation;
-		if (documents.length === limit) {
-			const last = `${base}${syncDocumentPath(context, documents.at(-1).target)}`;
-			continuation = await syncWait(bound, () => encodeContinuation(binding, last, bound.deadlineAtMs));
-			live();
-			syncCallLive(bound);
-		}
-		return {
-			shape: "discovery",
-			page: {
-				documents,
-				...continuation ? { continuation } : {}
-			}
-		};
-	};
-}
-//#endregion
-//#region src/firebase-sealed-sync.ts
-/** Bound sealed-document owner. REST data and push hints share identity, never delivery progress. */
-var tab = {
-	writes: 0,
-	listeners: 0,
-	streams: /* @__PURE__ */ new Set()
-};
-var unavailable = () => ({ code: "REMOTE_STATE_UNAVAILABLE" });
-/** Identity fences retain only their typed scope verdict; private diagnostics never escape. */
-var ownerFailure = (error) => typeof error === "object" && error !== null && "code" in error && error.code === "REMOTE_SCOPE_DENIED" ? { code: "REMOTE_SCOPE_DENIED" } : unavailable();
-var invalid = () => ({ code: "REMOTE_INPUT_INVALID" });
-var canonicalFields = (value) => JSON.stringify(Object.fromEntries(Object.entries(value).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0)));
-var digest = async (bytes) => Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", new Uint8Array(bytes))), (b) => b.toString(16).padStart(2, "0")).join("");
-function createSealedSync(context, guard, fetcher, wake, ownerLive, page = { listeners: 0 }, onClose = () => {}) {
-	let closed = false;
-	const subscriptions = /* @__PURE__ */ new Set();
-	const calls = /* @__PURE__ */ new Set();
-	const live = () => {
-		ownerLive();
-		if (closed) throw unavailable();
-	};
-	const http = syncHttp(context, guard, fetcher, live);
-	const base = `projects/${context.config.projectId}/databases/(default)/documents/`;
-	const resource = (name) => {
-		const r = context.resources.find((r) => r.name === name);
-		if (!r) throw invalid();
-		return r;
-	};
-	const invoke = async (call, action) => {
-		live();
-		syncCallLive(call);
-		const controller = new AbortController();
-		const abort = () => controller.abort();
-		call.signal.addEventListener("abort", abort, { once: true });
-		calls.add(controller);
-		try {
-			return await action({
-				...call,
-				signal: controller.signal
-			});
-		} finally {
-			calls.delete(controller);
-			call.signal.removeEventListener("abort", abort);
-		}
-	};
-	const document = async (value, r) => {
-		if (typeof value !== "object" || value === null || !("name" in value) || !("fields" in value) || typeof value.name !== "string" || typeof value.fields !== "object" || value.fields === null || Array.isArray(value.fields)) throw unavailable();
-		const prefix = `${base}x/${context.extension}/${r.path}/`;
-		if (!value.name.startsWith(prefix)) throw unavailable();
-		const id = value.name.slice(prefix.length);
-		const bytes = new TextEncoder().encode(canonicalFields(value.fields));
-		const d = {
-			target: {
-				resource: r.name,
-				id
-			},
-			bytes,
-			digest: await digest(bytes)
-		};
-		live();
-		await validateSyncDocument(context, d, "read");
-		live();
-		return d;
-	};
-	const status = (code) => {
-		if (code === 401 || code === 403) throw { code: "REMOTE_SCOPE_DENIED" };
-		if (code === 429) {
-			const result = classifyProviderExhausted({ mutation: false }, Date.now()).outcome;
-			if (result.outcome === "refused") throw {
-				code: "REMOTE_BUDGET_EXHAUSTED",
-				resetAtMs: result.resetAtMs,
-				retryAfterMs: result.retryAfterMs
-			};
-		}
-		throw unavailable();
-	};
-	const runQuery = createSyncQuery(context, http, resource, document, status, live);
-	return Object.freeze({
-		context,
-		read(target, call) {
-			const path = syncDocumentPath(context, target);
-			const r = resource(target.resource);
-			if (!r.sync) throw unavailable();
-			return invoke(call, async (bound) => {
-				const response = await http("read", path, void 0, bound, 1);
-				if (response.kind === "unknown") throw unavailable();
-				if (response.status === 404) return void 0;
-				if (response.status !== 200) status(response.status);
-				const d = await document(response.value, r);
-				if (d.target.id !== target.id) throw unavailable();
-				syncCallLive(bound);
-				return d;
-			});
-		},
-		query(request, call) {
-			return invoke(call, (bound) => runQuery(request, bound));
-		},
-		async publish(mutation, call) {
-			const desired = mutation.mode === "delete" ? structuredClone(mutation) : {
-				mode: mutation.mode,
-				document: {
-					...mutation.document,
-					target: { ...mutation.document.target },
-					bytes: new Uint8Array(mutation.document.bytes)
-				}
-			};
-			await validateSyncMutation(context, desired);
-			live();
-			syncCallLive(call);
-			const target = desired.mode === "delete" ? desired.target : desired.document.target;
-			const r = resource(target.resource);
-			const fields = desired.mode === "delete" ? void 0 : validateSyncFields(desired.document.bytes);
-			const stream = fields && r.sync.query ? fields[r.sync.query.streamField].stringValue : target.id;
-			const streamKey = JSON.stringify([
-				context.config.projectId,
-				context.uid,
-				stream
-			]);
-			if (tab.streams.has(streamKey) || tab.writes >= 4) throw { code: "REMOTE_RATE_LIMITED" };
-			tab.streams.add(streamKey);
-			tab.writes++;
-			try {
-				const name = `${base}${syncDocumentPath(context, target)}`;
-				const write = desired.mode === "delete" ? { delete: name } : {
-					update: {
-						name,
-						fields
-					},
-					...desired.mode === "create" ? { currentDocument: { exists: false } } : {}
-				};
-				return await invoke(call, async (bound) => {
-					const response = await http("commit", "", JSON.stringify({ writes: [write] }), bound, 0, Object.freeze({
-						mode: desired.mode,
-						resource: target.resource,
-						target: target.id
-					}));
-					if (response.kind === "unknown") return response;
-					if (response.status === 403 && typeof response.value === "object" && response.value !== null && "error" in response.value && typeof response.value.error === "object" && response.value.error !== null && "code" in response.value.error && response.value.error.code === 403 && "status" in response.value.error && response.value.error.status === "PERMISSION_DENIED") throw { code: "REMOTE_SCOPE_DENIED" };
-					if (response.status === 409 && desired.mode === "create" && typeof response.value === "object" && response.value !== null && "error" in response.value && typeof response.value.error === "object" && response.value.error !== null && "status" in response.value.error && response.value.error.status === "ALREADY_EXISTS") {
-						const existing = await http("read", syncDocumentPath(context, target), void 0, bound, 1);
-						if (existing.kind === "unknown" || existing.status !== 200) return { kind: "unknown" };
-						const actual = await document(existing.value, r);
-						live();
-						syncCallLive(bound);
-						if (actual.digest === desired.document.digest) return { kind: "already-present" };
-						throw {
-							code: "REMOTE_STATE_UNAVAILABLE",
-							state: "conflict"
-						};
-					}
-					if (response.status === 200 && typeof response.value === "object" && response.value !== null && "writeResults" in response.value && Array.isArray(response.value.writeResults) && response.value.writeResults.length === 1 && "commitTime" in response.value && typeof response.value.commitTime === "string" && Number.isFinite(Date.parse(response.value.commitTime))) return { kind: "confirmed" };
-					return { kind: "unknown" };
-				});
-			} finally {
-				tab.streams.delete(streamKey);
-				tab.writes--;
-			}
-		},
-		async subscribe(interest, call) {
-			const boundInterest = structuredClone(interest);
-			validateSyncInterest(context, boundInterest);
-			if (new TextEncoder().encode(JSON.stringify(boundInterest.scope)).byteLength > 397312) throw invalid();
-			live();
-			syncCallLive(call);
-			if (page.listeners >= 3 || tab.listeners >= 12) throw { code: "REMOTE_RATE_LIMITED" };
-			let ended = false, dirty = false, failure;
-			let pending;
-			let stop;
-			const publish = () => {
-				if (ended || closed) return;
-				try {
-					live();
-				} catch (error) {
-					failure ??= ownerFailure(error);
-				}
-				if (pending) {
-					const p = pending;
-					pending = void 0;
-					if (failure) p.reject(failure);
-					else {
-						dirty = false;
-						p.resolve({ kind: "changed" });
-					}
-				}
-			};
-			const subscription = {
-				async next(nextCall) {
-					if (failure) throw failure;
-					if (ended || closed) throw unavailable();
-					try {
-						live();
-					} catch (error) {
-						throw ownerFailure(error);
-					}
-					if (nextCall.signal.aborted) throw {
-						code: "REMOTE_STATE_UNAVAILABLE",
-						state: "cancelled"
-					};
-					if (!Number.isFinite(nextCall.deadlineAtMs)) throw unavailable();
-					if (Date.now() >= nextCall.deadlineAtMs) throw {
-						code: "REMOTE_STATE_UNAVAILABLE",
-						state: "deadline"
-					};
-					if (pending) return Promise.reject({ code: "REMOTE_RATE_LIMITED" });
-					if (dirty) {
-						dirty = false;
-						return Promise.resolve({ kind: "changed" });
-					}
-					return new Promise((resolve, reject) => {
-						const controller = setTimeout(() => {
-							pending?.reject({
-								code: "REMOTE_STATE_UNAVAILABLE",
-								state: "deadline"
-							});
-							pending = void 0;
-						}, Math.max(0, nextCall.deadlineAtMs - Date.now()));
-						const abort = () => {
-							pending?.reject({
-								code: "REMOTE_STATE_UNAVAILABLE",
-								state: "cancelled"
-							});
-							pending = void 0;
-						};
-						nextCall.signal.addEventListener("abort", abort, { once: true });
-						const cleanup = () => {
-							clearTimeout(controller);
-							nextCall.signal.removeEventListener("abort", abort);
-						};
-						pending = {
-							resolve(change) {
-								cleanup();
-								resolve(change);
-							},
-							reject(error) {
-								cleanup();
-								reject(error);
-							}
-						};
-					});
-				},
-				close() {
-					if (ended) return;
-					ended = true;
-					stop?.();
-					subscriptions.delete(subscription);
-					tab.listeners--;
-					page.listeners--;
-					pending?.reject(failure ?? unavailable());
-					pending = void 0;
-				}
-			};
-			subscriptions.add(subscription);
-			tab.listeners++;
-			page.listeners++;
-			try {
-				await admitSync(guard, {
-					operation: "listen",
-					reads: null,
-					writes: 0,
-					rulesLookupsPerDocument: 3,
-					listener: {
-						initialTail: "all-matching-documents",
-						deliveries: "including-own-writes",
-						catchUp: "additional-rest-reads",
-						reconnects: "fresh-query-cost"
-					}
-				}, call);
-				live();
-				syncCallLive(call);
-				const credential = await syncWait(call, () => context.auth.token(call));
-				live();
-				syncCallLive(call);
-				if ("state" in credential) throw credential;
-				if (credential.projectId !== context.config.projectId || credential.uid !== context.uid || !Number.isFinite(credential.expiresAtMs) || credential.expiresAtMs <= Date.now()) throw unavailable();
-				stop = await syncWait(call, async () => {
-					const detach = await wake.listen(context, boundInterest, (documents) => {
-						if (ended || closed || failure) return;
-						const changed = () => {
-							if (ended || closed || failure) return;
-							dirty = true;
-							publish();
-						};
-						const refused = (error) => {
-							if (ended || closed) return;
-							failure = syncGuardFailure(error);
-							publish();
-							subscription.close();
-						};
-						if (!guard.received) return changed();
-						try {
-							if (typeof documents !== "number" || !Number.isSafeInteger(documents) || documents < 0) throw invalid();
-							guard.received(documents).then(changed, refused);
-						} catch (error) {
-							refused(error);
-						}
-					}, (error) => {
-						failure = error ?? unavailable();
-						publish();
-						subscription.close();
-					});
-					if (ended || closed || call.signal.aborted || Date.now() >= call.deadlineAtMs) {
-						detach();
-						throw failure ?? unavailable();
-					}
-					return detach;
-				});
-				live();
-				syncCallLive(call);
-				if (ended) throw failure ?? unavailable();
-				return subscription;
-			} catch (error) {
-				subscription.close();
-				throw error;
-			}
-		},
-		close() {
-			if (closed) return;
-			closed = true;
-			for (const controller of calls) controller.abort();
-			for (const s of subscriptions) s.close();
-			onClose();
-		}
-	});
-}
-//#endregion
-//#region src/firebase-auth.ts
-/** One hosted Auth owner; provider-native answers are not local machine-signed receipts. */
-var hostedPage = { listeners: 0 };
-function mapped(error) {
-	if (error instanceof ClientError || error instanceof RefusalError) return error;
-	const code = typeof error === "object" && error !== null && "code" in error ? error.code : void 0;
-	if (code === "remote/auth-pending") return new RefusalError("REMOTE_STATE_UNAVAILABLE");
-	if (code === "auth/operation-not-allowed") return new RefusalError("REMOTE_SCOPE_DENIED");
-	if (code === "auth/too-many-requests") return new RefusalError("REMOTE_RATE_LIMITED");
-	return new ClientError("transport_failure", "Firebase authentication could not be confirmed.");
-}
-async function bounded$1(action) {
-	const controller = new AbortController();
-	let timer;
-	const deadline = new Promise((_, reject) => {
-		timer = setTimeout(() => {
-			controller.abort();
-			reject(new ClientError("timeout", "Firebase authentication check timed out."));
-		}, HOSTED_BOOTSTRAP_MS);
-	});
-	try {
-		return await Promise.race([action(controller.signal), deadline]);
-	} finally {
-		clearTimeout(timer);
-	}
-}
-/** Ports are internal test edges; the browser entry supplies same-origin fetch and lazy import. */
-async function connectHosted(link, declaration, deps) {
-	let port;
-	let verifiedConfig;
-	const frozenDeclaration = { ...declaration };
-	try {
-		port = await bounded$1(async (signal) => {
-			await verifyHostedDeclaration(frozenDeclaration);
-			const { publicWebConfig: config } = await verifyHostedLink(link, deps.origin);
-			verifiedConfig = config;
-			await confirmHostedConfig(config, deps.origin, deps.fetch, signal);
-			if (signal.aborted) throw new ClientError("timeout", "Hosted bootstrap timed out.");
-			const module = await deps.load().catch(() => {
-				throw new RefusalError("REMOTE_STATE_UNAVAILABLE");
-			});
-			if (signal.aborted) throw new ClientError("timeout", "Hosted bootstrap timed out.");
-			const initialized = await module.initialize(config);
-			if (signal.aborted) {
-				await initialized.close();
-				throw new ClientError("timeout", "Hosted bootstrap timed out.");
-			}
-			return initialized;
-		});
-	} catch (error) {
-		throw mapped(error);
-	}
-	let closed = false;
-	let uid;
-	let generation = 0;
-	const syncOwners = /* @__PURE__ */ new Set();
-	let pending;
-	let closing;
-	const live = () => {
-		if (closed) throw new RefusalError("REMOTE_CLOSED");
-	};
-	return Object.freeze({
-		async sealedSync(space, guard) {
-			live();
-			if (!uid || !port.syncAuth || !port.wake) throw new RefusalError("REMOTE_STATE_UNAVAILABLE");
-			if (!guard || typeof guard.admit !== "function") throw new RefusalError("REMOTE_INPUT_INVALID");
-			const identity = uid, stamp = generation;
-			const fence = () => {
-				live();
-				if (stamp !== generation || uid !== identity) throw new RefusalError("REMOTE_STATE_UNAVAILABLE");
-				port.assertSyncIdentity?.(identity);
-			};
-			const context = await bindSyncContext(verifiedConfig, frozenDeclaration, space, port.syncAuth(identity));
-			fence();
-			const bound = createSealedSync(context, guard, deps.fetch, port.wake, fence, hostedPage, () => syncOwners.delete(bound));
-			syncOwners.add(bound);
-			return bound;
-		},
-		signInAnonymous() {
-			live();
-			if (!pending) pending = bounded$1(async (signal) => {
-				try {
-					const signedIn = await port.signInAnonymous();
-					live();
-					if (signal.aborted) throw new ClientError("timeout", "Firebase authentication check timed out.");
-					if (typeof signedIn !== "string" || signedIn.length === 0 || signedIn.length > 128) throw new ClientError("unverifiable_response", "Firebase identity could not be confirmed.");
-					uid = signedIn;
-					return signedIn;
-				} catch (error) {
-					throw mapped(error);
-				}
-			}).finally(() => {
-				pending = void 0;
-			});
-			return pending;
-		},
-		async signOut() {
-			live();
-			if (pending) throw new RefusalError("REMOTE_STATE_UNAVAILABLE");
-			generation++;
-			uid = void 0;
-			for (const owner of syncOwners) owner.close();
-			syncOwners.clear();
-			try {
-				await bounded$1(() => port.signOut());
-				live();
-			} catch (error) {
-				throw mapped(error);
-			}
-		},
-		close() {
-			closed = true;
-			generation++;
-			uid = void 0;
-			for (const owner of syncOwners) owner.close();
-			syncOwners.clear();
-			closing ??= port.close().catch((error) => {
-				throw mapped(error);
-			});
-			return closing;
-		}
-	});
-}
 //#endregion
 //#region src/session-reopen.ts
 var ReopenSessionError = class extends Error {
@@ -13833,25 +11110,6 @@ async function certify(key, value, issuedAtMs = Date.now()) {
 }
 //#endregion
 //#region src/browser.ts
-/** Explicit hosted bootstrap; ordinary local SDK imports never load Firebase. */
-var firebaseRemote = {
-	verifyLink(link) {
-		return verifyHostedLink(link, location.origin);
-	},
-	originLink() {
-		return originLink(location.origin, globalThis.fetch.bind(globalThis));
-	},
-	connect(link, declaration) {
-		return connectHosted(link, declaration, {
-			origin: location.origin,
-			fetch: globalThis.fetch.bind(globalThis),
-			load: () => import(
-				/* @vite-ignore */
-				"/sdk/remote-firebase-v1.js"
-)
-		});
-	}
-};
 /**
 * Browser entry of the device SDK, served by the door as `/sdk/remote-v1.js`.
 * On the pairing page it runs the ceremony; mounted extension pages import it
@@ -14555,4 +11813,4 @@ function transportUrl(session, value) {
 	return url.href;
 }
 //#endregion
-export { ClientError, RefusalError, RemoteRegistryError, ReopenSessionError, bindSyncContext, budget_exports as budget, certifyKey, firebaseRemote, invitationPage, invitations, invitePage, landingPage, management, members, operations, pairingPage, remoteRegistry, reopenSession, shellApp, syncDocumentPath, transportUrl, validateSyncDiscovery, validateSyncDocument, validateSyncFields, validateSyncInterest, validateSyncMutation, validateSyncQuery, verifySealedObject };
+export { ClientError, RefusalError, RemoteRegistryError, ReopenSessionError, certifyKey, landingPage, management, members, operations, pairingPage, remoteRegistry, reopenSession, shellApp, transportUrl };

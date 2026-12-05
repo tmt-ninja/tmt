@@ -50,17 +50,7 @@ function menuAt(pathname: string) {
   return { observe: remoteMenu({ refresh, recover }, shell), menus, recover, refresh };
 }
 
-const sectionIds = [
-  'remotes',
-  'create',
-  'join',
-  'overview',
-  'members',
-  'invites',
-  'my-devices',
-  'service',
-  'settings',
-];
+const sectionIds = ['remotes', 'overview', 'members', 'my-devices', 'settings'];
 
 it('shows the Remote sections first and marks the exact path current', () => {
   for (const id of sectionIds) {
@@ -71,12 +61,6 @@ it('shows the Remote sections first and marks the exact path current', () => {
     expect(group.label).toBe('This Remote');
     expect(group.items.map((item) => item.id)).toEqual(sectionIds);
     expect(group.items.filter((item) => item.current).map((item) => item.id)).toEqual([id]);
-    expect(group.items.find((item) => item.id === 'invites')).toMatchObject({
-      label: 'Invites',
-      locked: true,
-      note: 'Access is not confirmed. Check again before making changes.',
-      href: 'https://door.test/remote/invites',
-    });
     expect(menu.settings).toBeUndefined();
     expect(group.add).toBeUndefined();
   }
@@ -112,7 +96,7 @@ it('uses only the registry total and keeps recovery as an existing group command
   expect(refresh).not.toHaveBeenCalled();
 });
 
-it('preserves the admitted People count and owner-only route labels', () => {
+it('preserves the admitted People count', () => {
   const { observe, menus } = menuAt('/remote/members');
   observe(
     registryView(
@@ -129,9 +113,5 @@ it('preserves the admitted People count and owner-only route labels', () => {
     current: true,
     total: 1,
     totalLabel: '1 person',
-  });
-  expect(menus.at(-1)!.groups[0]!.items.find((item) => item.id === 'invites')).toMatchObject({
-    label: 'Invites',
-    note: undefined,
   });
 });

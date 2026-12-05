@@ -902,11 +902,14 @@ describe('CI area selection', () => {
     expect(ownerOf('rust/crates/tmt-extension-state-other/src/lib.rs')).toBe('cli');
   });
 
-  it('runs the full native workspace for Colab contract vectors that Remote mirrors', () => {
+  it('runs the full native workspace for Colab contract vectors consumed by Rust', () => {
     const vectors = [
-      'extensions/tmt-colab/contracts/vectors/deploy-declaration-v1.json',
-      'extensions/tmt-colab/contracts/vectors/deploy-declaration-v1.plan.json',
+      'extensions/tmt-colab/contracts/vectors/attachment-v1.json',
+      'extensions/tmt-colab/contracts/vectors/authority-v1.json',
     ];
+    for (const file of vectors) {
+      expect(existsSync(new URL(`../../../${file}`, import.meta.url)), file).toBe(true);
+    }
     for (const row of explainCiSelection(vectors)) {
       expect(row.owner).toBe('tmt-colab');
       expect(row.rule).toBe('unmapped');

@@ -31,8 +31,6 @@ async function ready() {
     displayName: null,
     members: [{ ...member, lastUsedAtMs: null as number | null }],
     nextCursor: null,
-    invitation: null,
-    routes: { state: 'unavailable' },
   };
   door.managementReply = (operation, value) =>
     operation === 'remote.members.list'
@@ -52,8 +50,7 @@ test('member roster retains opaque legacy identifiers and unknown observations',
   const view = await client.list({ cursor: null, limit: 50 });
   assert.equal(view.members[0]!.memberId, member.memberId);
   assert.equal(view.administrator, false);
-  assert.equal(view.invitation, null);
-  assert.deepEqual(view.routes, { state: 'unavailable' });
+  assert.equal(view.members[0]!.lastUsedAtMs, null);
 });
 test('member mutation freezes intent and shares the existing agent signing lane', async () => {
   const { door, client, session, member } = await ready();

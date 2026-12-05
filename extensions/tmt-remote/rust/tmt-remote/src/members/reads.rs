@@ -61,10 +61,7 @@ fn activity(view: &mut Machines, observed: Option<crate::session::DeviceActiviti
     }
     Ok(())
 }
-pub(crate) fn signed(
-    permit: &MessagePermit,
-    source: &dyn super::observations::MemberObservationSource,
-) -> Result<Vec<u8>> {
+pub(crate) fn signed(permit: &MessagePermit) -> Result<Vec<u8>> {
     let read = parse(permit.message.envelope().operation, &permit.message.input)?;
     let value = match read {
         MemberRead::Summary => {
@@ -77,17 +74,8 @@ pub(crate) fn signed(
             serde_json::to_value(view).map_err(crate::store::database)?
         }
         MemberRead::Roster(page) => {
-            let invitation = source.invitation();
             let view = permit.with_store(|store| {
-                let mut view =
-                    service::roster(store, Caller::Browser(&permit.grant), page, now_ms()?)?;
-                let scope =
-                    service::scope(&store.connection, Caller::Browser(&permit.grant), now_ms()?)?;
-                if view.administrator {
-                    view.invitation = Some(invitation);
-                }
-                view.routes = source.routes(store, scope.member.as_deref());
-                Ok(view)
+                service::roster(store, Caller::Browser(&permit.grant), page, now_ms()?)
             })?;
             permit.with_store(|store| {
                 service::validate_roster(store, Caller::Browser(&permit.grant), &view, now_ms()?)
@@ -125,24 +113,13 @@ pub(crate) fn signed(
     permit.response(&value)
 }
 /// Only the existing private local-owner control socket calls this adapter.
-pub fn local(
-    devices: &Devices,
-    source: &dyn super::observations::MemberObservationSource,
-    operation: &str,
-    input: &Value,
-) -> Result<Value> {
+pub fn local(devices: &Devices, operation: &str, input: &Value) -> Result<Value> {
     match parse(operation, input)? {
         // This summary belongs only to the signed owner-browser management interface.
         MemberRead::Summary => Err(service::invalid()),
         MemberRead::Roster(page) => {
-            let invitation = source.invitation();
-            let view = {
-                let store = devices.store()?;
-                let mut view = service::roster(&store, Caller::LocalOwner, page, now_ms()?)?;
-                view.invitation = Some(invitation);
-                view.routes = source.routes(&store, None);
-                view
-            };
+            let store = devices.store()?;
+            let view = service::roster(&store, Caller::LocalOwner, page, now_ms()?)?;
             serde_json::to_value(view).map_err(crate::store::database)
         }
         MemberRead::Machines { member, page } => {

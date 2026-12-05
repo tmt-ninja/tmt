@@ -63,8 +63,6 @@ pub struct Roster {
     pub remote_id: String,
     pub administrator: bool,
     pub display_name: Option<String>,
-    pub invitation: Option<super::observations::MemberInvitationView>,
-    pub routes: super::observations::MemberRouteView,
     pub members: Vec<PersonObservation>,
     pub next_cursor: Option<String>,
 }

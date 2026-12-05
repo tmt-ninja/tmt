@@ -369,7 +369,7 @@ pub(super) fn prepare(
         attempt_id,
         endpoint: match route {
             RequestRoute::Pane(endpoint) => Some(endpoint),
-            // This command selects a pane or an inbox above; a remote route has its own path.
+            // This command selects only a pane or inbox; remote routes can appear in history.
             RequestRoute::Inbox { .. } | RequestRoute::Remote { .. } => None,
         },
         payload,
