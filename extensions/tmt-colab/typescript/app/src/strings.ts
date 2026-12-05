@@ -727,7 +727,7 @@ export const text = {
       allowed: '⠋ Typing',
       typed: '✓ Allowed',
       denied: '✕ Declined',
-      expired: '◌ Expired',
+      expired: '○ Expired',
       failed: '✕ Not typed',
     },
     nothingTyped: 'nothing was typed',
