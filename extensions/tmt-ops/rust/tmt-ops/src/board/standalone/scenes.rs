@@ -843,10 +843,7 @@ fn run_result_hints_shorten_from_the_left_and_share_the_button_row() {
             assert!(text.contains(hint), "{width} columns: missing {hint}");
         }
         assert!(!text.contains("z open"), "{width}: {text}");
-        assert!(
-            text.contains("┌ ✕ pwd ─"),
-            "{width}: {text}"
-        );
+        assert!(text.contains("┌ ✕ pwd ─"), "{width}: {text}");
         assert!(text.contains("exited 101 · 9s ┐"), "{width}: {text}");
         assert_eq!(
             app.key(KeyEvent::new(KeyCode::Char('l'), KeyModifiers::CONTROL)),
