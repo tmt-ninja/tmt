@@ -250,13 +250,68 @@ fn any_refused_stop_allows_an_explicit_delete_but_never_replays_stop() {
             },
         });
         let screen = paint(&app, 100, 36);
-        assert!(screen.contains("Still running or unproven"));
+        assert!(screen.contains("Core could not confirm it stopped."));
         assert!(
             app.workspace_form.is_some(),
             "refused deletion keeps the identity's review"
         );
     }
 }
+#[test]
+fn refusal_hint_tracks_the_drawn_button_and_skips_a_missing_pane() {
+    for width in [160, 100, 80, 60] {
+        for jump in [true, false] {
+            let mut app = board();
+            let _commands = crate::runner::forbid_commands();
+            if jump {
+                app.references.agents.insert(
+                    MEMBER.into(),
+                    crate::board::inventory::Agent {
+                        parameters: json!({"pane":"%1"}),
+                        ..Default::default()
+                    },
+                );
+            } else {
+                app.references.agents.remove(MEMBER);
+            }
+            let request = begin(&mut app);
+            app.finished_close_member(Completed {
+                request,
+                outcome: Outcome::Refused {
+                    step: Step::Delete,
+                    error: fault("AGENT_RUNNING", None),
+                    pane_reason: None,
+                },
+            });
+            let screen = paint(&app, width, 40);
+            assert!(screen.contains("⏎ cancel"), "{width}: {screen}");
+            assert_eq!(screen.contains("Jump to pane"), jump, "{width}: {screen}");
+            assert_eq!(
+                screen.contains("Wait for it to stop"),
+                !jump,
+                "{width}: {screen}"
+            );
+            key(&mut app, KeyCode::Right);
+            key(&mut app, KeyCode::Tab);
+            assert!(paint(&app, width, 40).contains("⏎ cancel"));
+            key(&mut app, KeyCode::Left);
+            if jump {
+                assert!(paint(&app, width, 40).contains("⏎ jump to pane"));
+                key(&mut app, KeyCode::Left);
+            }
+            key(&mut app, KeyCode::Left);
+            assert!(paint(&app, width, 40).contains("⏎ delete identity"));
+            assert!(matches!(
+                key(&mut app, KeyCode::Enter),
+                Effect::Act(Action::WorkspaceOperation(Change::CloseMember(Request {
+                    mode: Mode::DeleteOnly,
+                    ..
+                })))
+            ));
+        }
+    }
+}
+
 #[test]
 fn failed_delete_does_not_ask_to_quit_an_already_stopped_agent() {
     let mut app = board();
@@ -337,7 +392,7 @@ fn refusal_captions_present_each_fact_and_next_step_once() {
             "AGENT_RUNNING",
             None,
             "The recorded agent is still running or unproven.",
-            "Still running or unproven · quit it in its pane, then Delete.",
+            "Core could not confirm it stopped.",
             "The recorded agent is still running",
         ),
         (
@@ -353,7 +408,7 @@ fn refusal_captions_present_each_fact_and_next_step_once() {
             "PROCESS_ERROR",
             Some(true),
             "The agent did not exit within three seconds.",
-            "A stop was requested · quit it in its pane, then Delete.",
+            "A stop was requested.",
             "the agent may still be running",
         ),
         (
@@ -684,7 +739,10 @@ fn refused_jump_uses_the_frozen_uuid_and_keeps_the_explicit_delete_review() {
             pane_reason: None,
         },
     });
-    assert!(paint(&app, 100, 36).contains("z jump"));
+    let screen = paint(&app, 100, 36);
+    assert!(screen.contains("Jump to pane") && screen.contains("⏎ cancel"));
+    assert_eq!(key(&mut app, KeyCode::Left), Effect::None);
+    assert!(paint(&app, 100, 36).contains("⏎ jump to pane"));
     assert_eq!(
         app.key(KeyEvent::new(KeyCode::Char('z'), KeyModifiers::ALT)),
         Effect::None

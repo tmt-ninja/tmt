@@ -366,7 +366,7 @@ fn delete_member_reviews_the_frozen_displayed_name() {
         assert!(text.contains("Delete worker"));
         assert!(text.contains("worker stops and leaves the board."));
         assert!(text.contains("Its conversation and notes are kept."));
-        assert!(text.contains("← ⏎ delete · Esc cancel"));
+        assert!(text.contains("⏎ cancel · ←→ choose"));
         assert!(!text.contains("Copy command"));
         assert!(!text.contains("tmt rm"));
     }
@@ -651,7 +651,16 @@ pub(in crate::board) fn crud_capture_case(scene: &str, look: crate::look::Look) 
                 squad_roster(&mut app, Some(&both), &[]);
             }
             app.workspace.selected = Some(OpsTarget::Squad(ROOM.into()));
-            app.delete_squad_begin();
+            let begin = app.delete_squad_begin();
+            if scene == "delete-squad-confirm"
+                && let Effect::Act(Request::DeleteSquadLeadPreview(room)) = begin
+            {
+                use crate::board::workspace::delete_squad::{LeadPreview, tests::lead_preview};
+                app.finished_delete_squad_lead_preview(LeadPreview {
+                    room,
+                    result: Ok(lead_preview()),
+                });
+            }
             if !matches!(scene, "delete-squad-confirm" | "delete-squad-empty") {
                 app.workspace_form.as_mut().unwrap().stage = Stage::Pending;
             }

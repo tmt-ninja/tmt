@@ -59,12 +59,12 @@ pub enum Operation {
         room: RoomTarget,
         name: String,
     },
-    /// Move every frozen member to Common pool, then retire the room. `lead` says the
-    /// squad had one, so the board offers the Core leads publication afterwards.
+    /// Move the reviewed members to Common pool, retire the room and optionally
+    /// publish the lead replacement the user saw in that same review.
     DeleteSquad {
         room: RoomTarget,
         members: Vec<String>,
-        lead: bool,
+        publication: Option<publish::Preview>,
     },
 }
 fn failed(mut document: Value, stage: &str, error: SquadError) -> Outcome {
@@ -174,7 +174,20 @@ pub fn apply(
                 config.layout(&destination.name)?,
             )
         }
-        Operation::DeleteSquad { room, members, .. } => delete_squad(core, &room, &members),
+        Operation::DeleteSquad {
+            room,
+            members,
+            publication,
+        } => {
+            let mut outcome = delete_squad(core, &room, &members)?;
+            if outcome.complete
+                && let Some(preview) = publication
+            {
+                let applied = publish::apply_after_delete(core, &preview);
+                outcome.document["coreLeads"] = applied.document["coreLeads"].clone();
+            }
+            Ok(outcome)
+        }
         Operation::RenameSquad { room, name } => {
             room.admit(core)?;
             rename_squad(
@@ -192,15 +205,124 @@ pub fn apply(
     }
 }
 
+pub(crate) fn delete_command(
+    core: &Core,
+    name: &str,
+    print: bool,
+    consent: crate::consent::Consent,
+    publish_consent: crate::consent::Consent,
+) -> Result<Outcome, SquadError> {
+    let squad = Squad::resolve(core, Some(name))?;
+    let roster = squad.roster_snapshot(core, false)?;
+    let room = deletion_target(&squad, &roster.room)?;
+    let lead = roster.members.iter().any(|member| member.is_lead());
+    let plan = json!({
+        "squad": name, "roomId": room.id, "revision": room.revision, "lead": lead,
+        "members": roster.members.iter()
+            .map(|member| json!({"id":member.id,"name":member.name}))
+            .collect::<Vec<_>>(),
+    });
+    if print {
+        return Ok(plan.into());
+    }
+    crate::consent::ask(consent, delete_text(&plan).trim_end(), "Delete this squad?")?;
+    let members = roster
+        .members
+        .into_iter()
+        .map(|member| member.id)
+        .collect::<Vec<_>>();
+    let mut outcome = delete_squad(core, &room, &members)?;
+    outcome.document["plan"] = plan;
+    Ok(if lead && outcome.complete {
+        publish::command(core, outcome, publish_consent)
+    } else {
+        outcome
+    })
+}
+
+pub(crate) fn delete_text(document: &Value) -> String {
+    let squad = document["squad"].as_str().unwrap_or_default();
+    let names = |rows: &Value| {
+        rows.as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|row| row["name"].as_str())
+            .map(tmt_cli_style::table::escape)
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    if let Some(members) = document.get("members") {
+        let members = names(members);
+        return if members.is_empty() {
+            format!("Delete squad {squad}. Its history is kept.\n")
+        } else {
+            format!(
+                "Delete squad {squad}. Move {members} to Common pool and keep them running. Room history is kept.\n"
+            )
+        };
+    }
+    let mut result = String::new();
+    let moved = names(&document["moved"]);
+    if !moved.is_empty() {
+        result.push_str(&format!("Moved {moved} to Common pool.\n"));
+    }
+    if document["closed"] == true {
+        result.push_str(&format!("Deleted squad {squad}. Room history is kept.\n"));
+    } else if let Some(error) = document["failed"]["error"]["message"].as_str() {
+        result.push_str(&format!(
+            "Deletion of {squad} was not confirmed. {}\n",
+            tmt_cli_style::table::escape(error)
+        ));
+    }
+    let publication = &document["coreLeads"];
+    if let Ok(preview) = publish::Preview::from_document(publication) {
+        result.push_str(&preview.text());
+        result.push('\n');
+    } else if let Some(message) = publish::message(publication) {
+        result.push_str(&format!("{message}\n"));
+    }
+    result
+}
+
+fn deletion_target(squad: &Squad, room: &Value) -> Result<RoomTarget, SquadError> {
+    let changed = || {
+        SquadError::new(
+            "ROOM_REVISION_CONFLICT",
+            "The squad changed. Review it again before deleting.",
+        )
+    };
+    let revision = room["revision"]
+        .as_u64()
+        .filter(|revision| *revision > 0)
+        .ok_or_else(changed)?;
+    if room["id"] != squad.room_id
+        || room["name"] != squad::room_name(&squad.name)
+        || room["retired"] != false
+    {
+        return Err(changed());
+    }
+    Ok(RoomTarget {
+        id: squad.room_id.clone(),
+        name: squad.name.clone(),
+        revision,
+    })
+}
+
 /// Members leave one by one through the ordinary remove; the first failure stops before
 /// the room is touched, so the squad stays. Only a fully emptied squad is retired.
 fn delete_squad(core: &Core, room: &RoomTarget, members: &[String]) -> Result<Outcome, SquadError> {
-    let squad = room.admit(core)?;
-    let mut current: Vec<_> = squad
-        .roster(core)?
-        .into_iter()
-        .map(|member| member.id)
-        .collect();
+    let squad = Squad {
+        name: room.name.clone(),
+        room_id: room.id.clone(),
+    };
+    let roster = squad.roster_snapshot(core, false)?;
+    if deletion_target(&squad, &roster.room)? != *room {
+        return Err(SquadError::new(
+            "ROOM_REVISION_CONFLICT",
+            "The squad changed. Review it again before deleting.",
+        ));
+    }
+    let mut current: Vec<_> = roster.members.into_iter().map(|member| member.id).collect();
     let mut frozen = members.to_vec();
     current.sort();
     frozen.sort();
@@ -234,7 +356,29 @@ fn delete_squad(core: &Core, room: &RoomTarget, members: &[String]) -> Result<Ou
             .expect("moved list")
             .push(removed.document["removed"].clone());
     }
-    if let Err(error) = core.json(&["room", "rm", &squad.room_id]) {
+    let retired = (|| {
+        let roster = squad.roster_snapshot(core, false)?;
+        let target = deletion_target(&squad, &roster.room)?;
+        if !roster.members.is_empty() {
+            return Err(SquadError::new(
+                "ROOM_REVISION_CONFLICT",
+                "The squad has new members. Review it again before deleting.",
+            ));
+        }
+        let result = core.api_write(
+            "rooms.retire",
+            json!({"roomId": target.id, "expectedRevision": target.revision}),
+            None,
+        )?;
+        if result["id"] != target.id || result["retired"] != true {
+            return Err(SquadError::new(
+                "SQUAD_CORE_UNAVAILABLE",
+                "Core did not confirm the room retirement.",
+            ));
+        }
+        Ok(())
+    })();
+    if let Err(error) = retired {
         return Ok(removal_failed(document, "room", &error));
     }
     document["closed"] = json!(true);

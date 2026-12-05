@@ -10,6 +10,7 @@ use crate::{
     core::SquadError,
     membership::{
         Outcome,
+        publish::Preview,
         workspace::{Operation, RoomTarget},
     },
 };
@@ -21,10 +22,17 @@ pub(crate) struct Frozen {
     pub room: RoomTarget,
     pub members: Vec<(String, String)>,
     pub lead: bool,
+    pub publication: Option<Result<Preview, SquadError>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct LeadPreview {
+    pub room: RoomTarget,
+    pub result: Result<Preview, SquadError>,
 }
 
 impl Frozen {
-    pub(super) fn review(&self, timers: Option<String>) -> Vec<String> {
+    pub(super) fn review(&self) -> Vec<String> {
         if self.members.is_empty() {
             return vec![format!(
                 "{} has no agents. Its room history is kept.",
@@ -36,17 +44,10 @@ impl Frozen {
             1 => "1 agent moves to Common pool and keeps running".to_owned(),
             count => format!("{count} agents move to Common pool and keep running"),
         };
-        let mut lines = vec![
+        vec![
             format!("{moves}: {}.", names.join(", ")),
-            if self.lead {
-                "The squad's lead setting is cleared. Its room history is kept."
-            } else {
-                "Its room history is kept."
-            }
-            .to_owned(),
-        ];
-        lines.extend(timers);
-        lines
+            "Room history is kept.".into(),
+        ]
     }
 
     fn name(&self, id: &str) -> String {
@@ -186,26 +187,12 @@ impl App {
         };
         let lead = squad.lead.is_some();
         let identities = snapshot.roster.members.clone();
-        let timer_impact = if self.cron.failure.is_none() {
-            self.cron.cron.as_ref().map(|cron| {
-                cron.jobs
-                    .iter()
-                    .filter(|job| {
-                        job.job.room_id == id
-                            && job.job.owner_id.as_ref().is_some_and(|owner| {
-                                members.iter().any(|(member, _)| member == owner)
-                            })
-                    })
-                    .count()
-            })
-        } else {
-            None
-        };
         let mut close = Close::new(self.view.as_ref().and_then(|view| view.me.clone()));
         close.squad = Some(Frozen {
             room: target.clone(),
             members: members.clone(),
             lead,
+            publication: None,
         });
         self.workspace_form = Some(Draft {
             kind: Kind::DeleteSquad,
@@ -215,12 +202,12 @@ impl App {
             identities,
             values: Vec::new(),
             operation: Some(Change::Membership(Operation::DeleteSquad {
-                room: target,
+                room: target.clone(),
                 members: members.into_iter().map(|(id, _)| id).collect(),
-                lead,
+                publication: None,
             })),
             shown: true,
-            timer_impact,
+            timer_impact: None,
             loses_lead: lead,
             scroll: Default::default(),
             controls: Cell::new([None; 3]),
@@ -230,10 +217,36 @@ impl App {
             fields_button: None,
             close: Some(close),
         });
-        Effect::None
+        if lead {
+            Effect::Act(Request::DeleteSquadLeadPreview(target))
+        } else {
+            Effect::None
+        }
     }
 
-    pub(in crate::board) fn delete_squad_submit(&mut self) -> Effect {
+    pub(in crate::board) fn finished_delete_squad_lead_preview(&mut self, preview: LeadPreview) {
+        let Some(draft) = self
+            .workspace_form
+            .as_mut()
+            .filter(|draft| draft.kind == Kind::DeleteSquad && draft.stage == Stage::Review)
+        else {
+            return;
+        };
+        let Some(squad) = draft
+            .close
+            .as_mut()
+            .and_then(|close| close.squad.as_mut())
+            .filter(|squad| squad.room == preview.room && squad.lead)
+        else {
+            return;
+        };
+        let cancel = if preview.result.is_ok() { 2 } else { 1 };
+        squad.publication = Some(preview.result);
+        draft.review.focus = tmt_tui::components::Focus::Buttons(cancel);
+        draft.invalidate();
+    }
+
+    pub(in crate::board) fn delete_squad_submit(&mut self, publish: bool) -> Effect {
         let viewer = self.view.as_ref().and_then(|view| view.me.clone());
         let Some(draft) = self.workspace_form.as_mut().filter(|draft| {
             draft.kind == Kind::DeleteSquad
@@ -241,24 +254,43 @@ impl App {
                 && draft
                     .close
                     .as_ref()
-                    .is_some_and(|close| close.delete_shown() && close.viewer == viewer)
+                    .is_some_and(|close| close.viewer == viewer)
         }) else {
             return Effect::None;
         };
-        let Some(operation) = draft.operation.clone() else {
+        let Some(Change::Membership(Operation::DeleteSquad { room, members, .. })) =
+            draft.operation.as_ref()
+        else {
             return Effect::None;
         };
+        let publication = if publish {
+            let Some(Ok(preview)) = draft
+                .close
+                .as_ref()
+                .and_then(|close| close.squad.as_ref())
+                .and_then(|squad| squad.publication.as_ref())
+            else {
+                return Effect::None;
+            };
+            Some(preview.clone())
+        } else {
+            None
+        };
+        let operation = Change::Membership(Operation::DeleteSquad {
+            room: room.clone(),
+            members: members.clone(),
+            publication,
+        });
         draft.stage = Stage::Pending;
         draft.invalidate();
         Effect::Act(Request::WorkspaceOperation(operation))
     }
 
-    /// The dialog closes on every result; the notice says who moved. A squad that had a lead
-    /// continues into the existing Core leads review instead.
+    /// Close the review on completion and keep the squad and publication outcomes distinct.
     pub(in crate::board) fn finished_delete_squad(&mut self, outcome: Result<Outcome, SquadError>) {
         let Some(draft) = self
             .workspace_form
-            .as_mut()
+            .as_ref()
             .filter(|draft| draft.kind == Kind::DeleteSquad && draft.stage == Stage::Pending)
         else {
             return;
@@ -266,51 +298,30 @@ impl App {
         let frozen = draft
             .close
             .as_ref()
-            .and_then(|close| close.squad.clone())
+            .and_then(|close| close.squad.as_ref())
             .expect("frozen squad");
-        let (message, failed) = frozen.notice(&outcome);
-        // The squad is gone: point at Common pool, where its agents now are.
-        if outcome
-            .as_ref()
-            .is_ok_and(|outcome| outcome.document["closed"] == true)
+        let (mut message, failed) = frozen.notice(&outcome);
+        let mut wide = false;
+        if let Ok(outcome) = &outcome
+            && outcome.document["closed"] == true
         {
             self.workspace.selected = Some(OpsTarget::Pool);
             self.workspace.pool_expanded = true;
-        }
-        let publication = outcome
-            .as_ref()
-            .ok()
-            .map(|outcome| &outcome.document["coreLeads"])
-            .filter(|publication| !publication.is_null())
-            .cloned();
-        match publication {
-            Some(publication) if publication["status"] == "preview" => {
-                if let Ok(preview) =
-                    crate::membership::publish::Preview::from_document(&publication)
-                {
-                    draft.close = None;
-                    draft.operation = Some(Change::PublishLeads(preview));
-                    draft.stage = Stage::Review;
-                    draft.review.focus = super::manage::review_cancel(false);
-                    draft.invalidate();
-                    *draft.scroll.borrow_mut() = Default::default();
-                    self.set_notice(Some(message), failed);
-                    return;
-                }
-                self.workspace_form = None;
+            if frozen.lead {
+                let leads = match outcome.document["coreLeads"]["status"].as_str() {
+                    Some("applied") => "leads published",
+                    Some("failed") => "leads not published",
+                    _ => "leads unchanged",
+                };
+                message = format!("✓ Deleted squad {} · {leads}", frozen.room.name);
+                wide = true;
             }
-            Some(publication) => {
-                self.workspace_form = None;
-                if let Some(published) = crate::membership::publish::message(&publication) {
-                    self.set_notice(Some(format!("{message} {published}")), failed);
-                    return;
-                }
-            }
-            None => self.workspace_form = None,
         }
+        self.workspace_form = None;
         self.set_notice(Some(message), failed);
+        self.notice_clock.wide = wide;
     }
 }
 
 #[cfg(test)]
-mod tests;
+pub(in crate::board) mod tests;

@@ -184,6 +184,14 @@ fn grammar() -> Command {
                 .arg(squad_option()),
         )
         .subcommand(
+            build(specs::DELETE_SQUAD)
+                .arg(operand("name", "Squad to delete"))
+                .arg(Arg::new("print").long("print").action(ArgAction::SetTrue)
+                    .conflicts_with("yes").help("Print the deletion plan without applying it"))
+                .arg(Arg::new("yes").long("yes").action(ArgAction::SetTrue)
+                    .help("Approve moving the agents and deleting the squad")),
+        )
+        .subcommand(
             build(specs::RENAME)
                 .arg(operand("old", "Current squad name"))
                 .arg(operand("new", "New squad name"))
@@ -734,6 +742,7 @@ fn human(command: &str, document: &Value, terminal: Terminal) -> String {
                 )
             })
             .collect(),
+        "delete" => membership::workspace::delete_text(document),
         "rename" if document["ownedStatus"] == "Applied" => done(
             terminal,
             &format!(
@@ -1028,6 +1037,15 @@ fn run(
     }
     if command == "me" {
         return me_command(&core, text("name"));
+    }
+    if command == "delete" {
+        return membership::workspace::delete_command(
+            &core,
+            text("name").expect("required squad name"),
+            matches.get_flag("print"),
+            Consent::new(matches.get_flag("yes"), interaction.prompt()),
+            Consent::new(false, interaction.prompt()),
+        );
     }
     if command == "rename" {
         let old = text("old").unwrap_or_default();
@@ -1388,8 +1406,8 @@ fn output_boundary(command: &str, action: Option<&str>) -> Option<OpsOutput> {
     use OpsOutput::*;
     Some(match (command, action) {
         (
-            "init" | "me" | "lead" | "add" | "rm" | "rename" | "set" | "ls" | "jump" | "back"
-            | "open" | "copy" | "digest" | "limits" | "ui",
+            "init" | "me" | "lead" | "add" | "rm" | "delete" | "rename" | "set" | "ls" | "jump"
+            | "back" | "open" | "copy" | "digest" | "limits" | "ui",
             None,
         )
         | ("digest", Some("suggest" | "suggestions"))
