@@ -326,7 +326,7 @@ fn cursor_uses_the_mark_id_gap_and_tracks_refresh_survivors_without_state_change
             let text = paint(&list, &refreshed, width, height).join("\n");
             if height >= 12 {
                 assert!(
-                    text.contains("●›c0"),
+                    text.contains("✓›c0"),
                     "nearest survivor owns the cue: {text}"
                 );
             }
