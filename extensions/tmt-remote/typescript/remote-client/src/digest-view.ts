@@ -120,6 +120,7 @@ export function ranking(rows: readonly RankRow[], kept = RANKING_KEPT): Ranking 
 }
 
 export interface Exchange {
+  total: number;
   participants: { id: string; label: string }[];
   value: (from: string, to: string) => number | null;
 }
@@ -157,7 +158,11 @@ export function exchange(doc: UsageDocument): Exchange | null {
     .sort(
       (a, b) => (sent.get(b.id) ?? 0) - (sent.get(a.id) ?? 0) || a.label.localeCompare(b.label),
     );
-  return { participants, value: (from, to) => pairs.get(`${from}>${to}`) ?? 0 };
+  return {
+    total: [...pairs.values()].reduce((sum, count) => sum + count, 0),
+    participants,
+    value: (from, to) => pairs.get(`${from}>${to}`) ?? 0,
+  };
 }
 
 /** A driver's name as Core reports it, capitalised: no provider is special-cased (#6751). */
@@ -469,6 +474,17 @@ export function providers(doc: UsageDocument, zone?: string): ProviderView[] {
       runway: history && !row.stale ? runway(history, doc.observedAtMs) : null,
     };
   });
+}
+
+/** Rank the same primary windows shown in the analysis, one per provider. */
+export function summaryProviders(groups: readonly ProviderGroup[]): ProviderView[] {
+  const primary = new Map<string, ProviderView>();
+  for (const group of groups) {
+    if (group.primary && !primary.has(group.source)) primary.set(group.source, group.primary);
+  }
+  return [...primary.values()].sort(
+    (a, b) => a.leftPercent - b.leftPercent || a.source.localeCompare(b.source),
+  );
 }
 
 export interface ProviderGroup {

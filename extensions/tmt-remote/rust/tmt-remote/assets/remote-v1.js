@@ -6026,11 +6026,13 @@ function exchange(doc) {
 		pairs.set(`${sender.id}>${recipient.id}`, (pairs.get(`${sender.id}>${recipient.id}`) ?? 0) + pair.count);
 		for (const id of [sender.id, recipient.id]) sent.set(id, (sent.get(id) ?? 0) + pair.count);
 	}
+	const participants = [...labels].map(([id, label]) => ({
+		id,
+		label
+	})).sort((a, b) => (sent.get(b.id) ?? 0) - (sent.get(a.id) ?? 0) || a.label.localeCompare(b.label));
 	return {
-		participants: [...labels].map(([id, label]) => ({
-			id,
-			label
-		})).sort((a, b) => (sent.get(b.id) ?? 0) - (sent.get(a.id) ?? 0) || a.label.localeCompare(b.label)),
+		total: [...pairs.values()].reduce((sum, count) => sum + count, 0),
+		participants,
 		value: (from, to) => pairs.get(`${from}>${to}`) ?? 0
 	};
 }
@@ -6208,6 +6210,12 @@ function providers(doc, zone) {
 			runway: history && !row.stale ? runway(history, doc.observedAtMs) : null
 		};
 	});
+}
+/** Rank the same primary windows shown in the analysis, one per provider. */
+function summaryProviders(groups) {
+	const primary = /* @__PURE__ */ new Map();
+	for (const group of groups) if (group.primary && !primary.has(group.source)) primary.set(group.source, group.primary);
+	return [...primary.values()].sort((a, b) => a.leftPercent - b.leftPercent || a.source.localeCompare(b.source));
 }
 /**
 * One group per provider the report knows (#6751 A), in the sources' order: its windows with the
@@ -6668,22 +6676,35 @@ function writeSeatOrder(value) {
 		localStorage.setItem(SEAT_ORDER_KEY, value);
 	} catch {}
 }
-/** A flat sheet with a sentence-case title and an optional right-hand slot in its head. */
-function card$1(id, title, body, options = {}) {
-	const node = el("section", options.className ? `${browserUiClasses.card} digest-card ${options.className}` : `${browserUiClasses.card} digest-card`);
+/** The heading and its controls label the section above its sheet. */
+function sectionHeading(title) {
+	const heading = el("h2", browserUiClasses.sectionHeading, title);
+	heading.dataset.variant = "title";
+	return heading;
+}
+function analysisSection(id, head, body) {
+	const node = el("section", browserUiClasses.section);
 	node.id = id;
-	node.setAttribute("aria-labelledby", `${id}-title`);
-	const heading = el("h2", browserUiClasses.cardTitle, title);
+	const heading = head.querySelector("h2");
 	heading.id = `${id}-title`;
-	const head = el("div", browserUiClasses.cardHead);
-	if (options.subtitle) {
-		const title = el("div", "digest-section-title");
-		title.append(heading, el("p", "digest-subtitle", options.subtitle));
-		head.append(title);
-	} else head.append(heading);
-	if (options.actions) head.append(options.actions);
-	node.append(head, ...body);
+	node.setAttribute("aria-labelledby", heading.id);
+	node.append(head, body);
 	return node;
+}
+function card$1(id, title, body, options = {}) {
+	const sheet = el("div", [
+		browserUiClasses.card,
+		"digest-card",
+		options.className
+	].filter(Boolean).join(" "));
+	sheet.append(...body);
+	const head = el("div", browserUiClasses.cardHead);
+	const label = el("div", "digest-section-title");
+	label.append(sectionHeading(title));
+	if (options.subtitle) label.append(el("p", "digest-subtitle", options.subtitle));
+	head.append(label);
+	if (options.actions) head.append(options.actions);
+	return analysisSection(id, head, sheet);
 }
 function table(head, rows) {
 	const node = el("table", browserUiClasses.table);
@@ -6850,7 +6871,57 @@ function providerFacts(group, nowMs) {
 	if (group.credits) facts.push(el("p", "usage-note digest-provider-credits", `${group.credits.balance === null ? "No credits" : `Credits: ${creditText(group.credits.balance)}`} · observed ${observedAgo(group.credits.observedAtMs, nowMs)}`));
 	return facts;
 }
-/** Coverage first (#6751 F): which seats the report cannot see, and why, above every number. */
+function summaryCards(report, groups) {
+	const group = el("dl", browserUiClasses.statusTiles);
+	group.id = "digest-summary";
+	group.setAttribute("aria-label", "Digest summary");
+	const doc = report.document;
+	const allowance = report.allowance;
+	const providers = summaryProviders(groups);
+	const unavailable = report.unavailable ?? "No usage observations in this range.";
+	const allowanceCard = (view) => {
+		const label = view ? `${view.provider} allowance` : "Allowance";
+		if (!view || !allowance) return tile(label, report.unavailable ?? report.allowanceUnavailable ?? "No weekly allowance observations have been reported.", { numeric: false });
+		const used = Math.round((100 - view.leftPercent) * 10) / 10;
+		const card = tile(label, `${used}% used`);
+		card.dataset.allowanceWindow = view.key;
+		const meter = el("div", browserUiClasses.meter);
+		meter.setAttribute("role", "meter");
+		meter.setAttribute("aria-label", label);
+		meter.setAttribute("aria-valuenow", String(used));
+		const fill = el("div", browserUiClasses.meterFill);
+		fill.style.setProperty("--tmt-ui-meter-fill", String(used));
+		meter.append(fill);
+		const track = el("dd", "digest-summary-meter");
+		track.append(meter);
+		card.append(track, el("dd", browserUiClasses.cardMeta, `${runwayText(view, allowance.observedAtMs)} Resets in ${resetsIn(view.resetsAtMs, allowance.observedAtMs)}.`));
+		return card;
+	};
+	const totals = {
+		input: 0,
+		output: 0,
+		cached: 0
+	};
+	for (const { totals: seat } of doc?.usage.seats ?? []) {
+		totals.input += seat.input;
+		totals.output += seat.output;
+		totals.cached += seat.cached;
+	}
+	const knownTokens = Boolean(doc?.usage.seats.length);
+	const tokens = tile("Tokens", knownTokens ? `${compactCount(tokensOf(totals))} in ${report.range}` : unavailable, { numeric: knownTokens });
+	const cached = cachedRatio(totals);
+	if (knownTokens && doc) {
+		const seen = coverage(doc);
+		const details = [...seen.partialSeats || seen.missingSeats ? ["Lower bound"] : [], ...cached === null ? [] : [`Cached ${cached}% of input`]];
+		if (details.length) tokens.append(el("dd", browserUiClasses.cardMeta, details.join(" · ")));
+	}
+	const flow = doc ? exchange(doc) : null;
+	const conversations = tile("Conversations", flow ? `${flow.total.toLocaleString("en-GB")} in ${report.range}` : report.unavailable ?? "No message observations in this range.", { numeric: Boolean(flow) });
+	if (flow) conversations.append(el("dd", browserUiClasses.cardMeta, "Talk and reply between seats"));
+	group.append(allowanceCard(providers[0]), providers[1] ? allowanceCard(providers[1]) : tokens, conversations);
+	return group;
+}
+/** Which seats the report cannot see, and why, before the detailed analysis. */
 function coverageNotice(doc) {
 	const seen = coverage(doc);
 	if (!seen.missingSeats && !seen.partialSeats && !seen.idle.length) return void 0;
@@ -6881,22 +6952,18 @@ function coverageNotice(doc) {
 	}
 	return node;
 }
-function allowanceRow(report, state) {
+function allowanceRow(report, state, providers) {
 	const doc = report.allowance;
 	const intro = el("div", "digest-allowance-intro");
-	intro.append(el("h2", browserUiClasses.cardTitle, "Allowance"), el("p", "digest-subtitle", "Latest known weekly windows. Independent of the usage range."));
-	const node = el("section", `${browserUiClasses.card} digest-card digest-allowance`);
-	node.id = "digest-allowance";
-	intro.querySelector("h2").id = "digest-allowance-title";
-	node.setAttribute("aria-labelledby", "digest-allowance-title");
+	intro.append(sectionHeading("Allowance"), el("p", "digest-subtitle", "Latest known weekly windows. Independent of the usage range."));
+	const node = el("div", `${browserUiClasses.card} digest-card digest-allowance`);
 	const groups = el("div", "digest-provider-groups");
 	groups.id = "digest-provider-groups";
 	groups.setAttribute("role", "region");
 	groups.setAttribute("aria-label", "Provider allowances");
-	const providers = providerGroups(doc);
 	if (!providers.length) {
-		node.append(intro, el("p", "usage-note", report.allowanceUnavailable ?? "No weekly allowance observations have been reported."));
-		return node;
+		node.append(el("p", "usage-note", report.allowanceUnavailable ?? "No weekly allowance observations have been reported."));
+		return analysisSection("digest-allowance", intro, node);
 	}
 	for (const group of providers) {
 		const host = el("div", "digest-provider-group");
@@ -6964,10 +7031,10 @@ function allowanceRow(report, state) {
 	});
 	controls.append(count, previous, next);
 	intro.append(controls);
-	node.append(intro, groups);
+	node.append(groups);
 	if (report.allowanceUnavailable) node.append(el("p", "usage-note", report.allowanceUnavailable));
 	else if (doc?.limits.some((limit) => !limit.provider)) node.append(el("p", "usage-note", "Some allowance windows have no reported provider. Upgrade TMT on your machine to identify them."));
-	return node;
+	return analysisSection("digest-allowance", intro, node);
 }
 /** Cost never decides membership or order: tokens are the primary evidence. */
 function providerUsageCard(doc) {
@@ -7477,6 +7544,33 @@ function fingerprint(report) {
 		}
 	});
 }
+/** Adopt the in-flow shell heading row, with the same range control in the phone action slot. */
+function mountDigestHeader(tabs, signal) {
+	const header = tabs.closest(".tmt-ui-shell")?.querySelector(".tmt-ui-topbar");
+	const actions = header?.querySelector(".tmt-ui-topbar-actions");
+	const head = tabs.closest(".digest-head");
+	const original = head?.querySelector(".tmt-ui-page-title");
+	const subtitle = head?.querySelector(".tmt-ui-page-subtitle");
+	const controls = tabs.closest(".digest-controls");
+	if (!header || !actions || !head || !original || !subtitle || !controls) return;
+	const heading = el("h1", browserUiClasses.pageTitle, original.textContent ?? "Digest");
+	heading.tabIndex = -1;
+	original.replaceWith(heading);
+	head.after(subtitle);
+	head.dataset.shellHeadRow = "";
+	header.querySelector(".tmt-ui-topbar-title h1.tmt-ui-visually-hidden")?.remove();
+	const compact = matchMedia("(max-width: 900px)");
+	const placeRange = () => {
+		const parent = compact.matches ? actions : head;
+		if (controls.parentElement === parent) return;
+		const focused = controls.contains(document.activeElement) ? document.activeElement : null;
+		parent.append(controls);
+		if (focused instanceof HTMLElement) focused.focus({ preventScroll: true });
+	};
+	placeRange();
+	compact.addEventListener("change", placeRange, { signal });
+	signal?.addEventListener("abort", () => controls.remove(), { once: true });
+}
 function digestPage(source = createDigestSource(), signal) {
 	const tabs = document.getElementById("usage-ranges");
 	const panel = document.getElementById("digest-sections");
@@ -7543,6 +7637,7 @@ function digestPage(source = createDigestSource(), signal) {
 		return button;
 	});
 	tabs.replaceChildren(...buttons);
+	mountDigestHeader(tabs, signal);
 	function paint(report, updateNotice = true) {
 		rememberView();
 		const focusId = panel.contains(document.activeElement) ? document.activeElement?.id : void 0;
@@ -7552,7 +7647,7 @@ function digestPage(source = createDigestSource(), signal) {
 		badgeLabel.textContent = "";
 		if (report.unavailable || !report.document) {
 			state.dispose.splice(0).forEach((dispose) => dispose());
-			panel.replaceChildren(seatsHead);
+			panel.replaceChildren(summaryCards(report, []), seatsHead);
 			if (focusId) document.getElementById(focusId)?.focus({ preventScroll: true });
 			return notAvailable(note, report.unavailable ?? "Usage is not available.");
 		}
@@ -7561,7 +7656,8 @@ function digestPage(source = createDigestSource(), signal) {
 		state.dispose.splice(0).forEach((dispose) => dispose());
 		const covered = coverageNotice(doc);
 		const saved = savingsCard(report);
-		panel.replaceChildren(...covered ? [covered] : [], allowanceRow(report, state), providerUsageCard(doc), tokensCard(doc, state, seatsHead), sharesCard(doc), trendCard(doc), exchangeCard(doc, state), ...saved ? [saved] : [], coverageCard());
+		const allowanceGroups = providerGroups(report.allowance);
+		panel.replaceChildren(summaryCards(report, allowanceGroups), ...covered ? [covered] : [], allowanceRow(report, state, allowanceGroups), providerUsageCard(doc), tokensCard(doc, state, seatsHead), sharesCard(doc), trendCard(doc), exchangeCard(doc, state), ...saved ? [saved] : [], coverageCard());
 		for (const detail of panel.querySelectorAll("details[id]")) detail.open = disclosures.get(detail.id) ?? false;
 		const scroll = document.getElementById("digest-exchange-scroll");
 		if (scroll) scroll.scrollLeft = matrixLeft;
