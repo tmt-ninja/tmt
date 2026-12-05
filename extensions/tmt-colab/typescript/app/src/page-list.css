@@ -711,6 +711,17 @@
       calc(-1 * var(--tmt-ui-ref-space-4));
     padding-inline: var(--tmt-ui-ref-space-4);
   }
+  /* Pill clearance already supplies the leading gap. Give the active filter chip the space
+     used by that inset and the decorative search glyph. */
+  .home[data-compact] .tmt-ui-shell-sticky-tools:has(.tmt-rich-input-chip[data-kind='project']) {
+    padding-inline-start: 0;
+  }
+  .home[data-compact]
+    .tmt-ui-shell-sticky-tools
+    .tmt-rich-input:has(.tmt-rich-input-chip[data-kind='project'])
+    .tmt-rich-input-leading {
+    display: none;
+  }
 }
 @media (max-width: 760px) {
   .home[data-compact] .page-list-search {
