@@ -637,6 +637,17 @@ bounded thread line naming the root, as defined in
 [Thread replies](extension-api.md#thread-replies). History and exchange documents expose
 the root as `parentRequestId`.
 
+### Terminal sends
+
+A line an agent asks to type into another member's terminal with `tmt terminal send` is an
+ordinary request from that agent to the configured person, carrying the line as
+`terminalSend` in history and `requests.show` ([Terminal sends](extension-api.md#terminal-sends)).
+Only the person's Allow or Deny through `terminalSends.answer` answers it: `tmt reply`,
+`tmt answer` and every other response submission are refused with
+`TERMINAL_SEND_ANSWER_REQUIRED` (exit 1), and nothing is recorded. Core records the final for
+Allow, Deny, a typing refusal and the 10-minute expiry, so the agent reads the outcome as its
+result.
+
 ### Passthrough
 
 `tmt talk <identity> <message> --passthrough` types a person's own message into the

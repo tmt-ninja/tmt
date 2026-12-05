@@ -74,7 +74,7 @@ pub use orchestration::{
     active_leads as orchestration_active_leads,
 };
 pub use provider_forms::StoredForm;
-pub use requests::PassthroughFacts;
+pub use requests::{NewTerminalSend, PassthroughFacts, TerminalSendError};
 use responses::CaptureFailure;
 pub use responses::{ResponseCapture, TurnCapture, TurnCaptureOutcome};
 pub use room::RoomStoreError;

@@ -1346,6 +1346,8 @@ mod member_terminals;
 mod paused;
 #[path = "pty_host/relaunch.rs"]
 mod relaunch;
+#[path = "pty_host/terminal_send.rs"]
+mod terminal_send;
 #[path = "pty_host/terminal_stream.rs"]
 mod terminal_stream;
 

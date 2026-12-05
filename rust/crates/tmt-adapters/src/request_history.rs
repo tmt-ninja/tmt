@@ -380,6 +380,20 @@ pub(crate) fn item_document<T>(
         "sender":{"kind":item.originator.as_str(),"identityId":item.originator.identity_id()},
         "kind":item.kind.as_str(),"origin":item.origin.as_str(),"urgent":item.delivery_policy.urgent,"digestKind":item.delivery_policy.kind.as_str(),"mode":item.delivery_policy.mode.as_str(),"preparedAtMs":item.prepared_at_ms,"delivery":item.delivery.as_str(),"messageState":message_state(&item.delivery_view),
         "recipientAcknowledged":item.recipient_acknowledged,"final":final_state});
+    // Only a terminal send has one: the line it asks to type, and where (#7184).
+    if let Some(send) = &item.terminal_send {
+        value["terminalSend"] = json!({
+            "terminalId": send.terminal_id, "memberId": send.member_identity_id,
+            "line": send.line, "state": send.state.as_str(),
+            "expiresAtMs": send.expires_at_ms, "settledAtMs": send.settled_at_ms,
+        });
+        if let Some(failure) = &send.failure {
+            value["terminalSend"]["failure"] = json!(failure);
+        }
+        if let Some(via) = &send.answered_via {
+            value["terminalSend"]["answeredVia"] = json!(via);
+        }
+    }
     // Only a passthrough has one: the turn output its typed text earned (#4336).
     if let Some(capture) = &item.capture {
         value["passthrough"] = json!({

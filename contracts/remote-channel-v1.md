@@ -1455,10 +1455,11 @@ applies its published public Core mapping after narrowing supported operations a
 | `dispatch.show`, `operation.show`                                                               | `talk`; only journal-owned operation IDs; core immutable receipt or remote held state.                                                                                                                                                                    |
 | `requests.show`, `result`                                                                       | `results.read`; any request the local `tmt result` can read, through the public API or `tmt result --json`.                                                                                                                                               |
 | `requests.sendNow`                                                                              | `talk`; the owner's own browser only, for a request this device sent ([Send now](#send-now)). Core runs `requests.sendNow` for the person.                                                                                                                |
+| `terminalSends.list`, `terminalSends.answer`                                                    | `talk`; the owner's own browser only ([Terminal sends](#terminal-sends)). Core runs the same operations; the answer names this device as where it was given.                                                                                               |
 | `references.resolve`, `rooms.roster`                                   | Unsupported in v1; later projections need explicit scoped admission.                                                                                                                                                                                      |
 | `notes.read`, `rooms.write`, `rooms.retire`                                                     | Unsupported in v1.                                                                                                                                                                                                                                        |
 | `identityHooks.*`, `skills.install`, `skills.remove`                                            | Never remotely callable; JSON consent cannot manufacture local lifecycle/install authority.                                                                                                                                                               |
-| Core message reply/answer, X acknowledgment, core/provider config, pair, run/resume, approvals, installation | Never remotely callable. Result/log ack does not reply or acknowledge core work.                                                                                                                                                                          |
+| Core message reply/answer, X acknowledgment, core/provider config, pair, run/resume, approvals, installation | Never remotely callable, except the person's terminal-send answer above. Result/log ack does not reply or acknowledge core work.                                                                                                                                                                          |
 | any other command, argv or shell                                                                | Never; there is no generic command endpoint.                                                                                                                                                                                                              |
 
 `agents.list`, `check`, `operation.show` and `result` are adapter helpers over ordinary public JSON
@@ -1669,6 +1670,21 @@ with a failure on this side, and `REMOTE_SCOPE_DENIED` has none. `state` is:
 
 No journal row is kept; a repeat is answered from Core's own state, and the audit row
 (`requests.sendNow`, the request as its resource) is written with the call's fence.
+
+### Terminal sends
+
+`terminalSends.list` `{}` and `terminalSends.answer` `{sendId, allow}` let the person answer a
+line an agent asked to type into a member's terminal from a paired phone or browser
+([Terminal sends](extension-api.md#terminal-sends)). Only the owner's own paired browser with the
+`talk` scope may call either; any other grant, an extension principal or a link holder gets
+`REMOTE_SCOPE_DENIED`, and Core is never asked. `capabilities` lists both only for that grant.
+Remote forwards the list unchanged. For an answer it adds `via`, this device's name, so the card
+shows where it was answered; an input with any other field is refused before Core is asked. Core
+answers each send once and rechecks its expiry, the terminal and the member that owns it before
+typing. A repeat, including a retry after an unknown outcome, is `TERMINAL_SEND_NOT_OPEN`; read the
+list or `requests.show` for what happened. No journal row is kept, and the audit row
+(`terminalSends.answer`, the send as its resource) is written with the call's fence.
+`terminal.command.run` and `forms.answer` stay unadmitted.
 
 ### Browser use and audit
 

@@ -184,6 +184,7 @@ function expectNativeSchema(
     { version: 100, name: 'retain person-marked reply intent and pins' },
     { version: 101, name: 'mark confirmation-only replies quiet' },
     { version: 102, name: 'record capture-only replies by their typed text' },
+    { version: 103, name: "hold lines agents ask to type into another member's terminal" },
   ];
   expect(migrated.migrations.slice(8)).toEqual(additions);
   expect(migrated.tables.map(({ name }) => name)).toEqual(
@@ -267,6 +268,7 @@ function expectNativeSchema(
       'wake_turns',
       'saved_terminals',
       'quiet_responses',
+      'terminal_sends',
     ].sort()
   );
   expect(table(migrated, 'office_avatar_catalog').rows).toEqual([

@@ -6,8 +6,8 @@ use clap::Command;
 pub(in crate::grammar) fn terminal() -> Command {
     storage(spec!(
         "terminal",
-        "List and read a member's extra terminals",
-        details = "Extra terminals are login shells a member or person opened under that member. Reading never types into them.",
+        "List, read and type into a member's extra terminals",
+        details = "Extra terminals are login shells a member or person opened under that member. Reading never types into them; send types one line, directly only for the owning member or the person.",
         [
             "List a member's terminals" => "tmt terminal ls worker",
             "Read one terminal's screen" => "tmt terminal read tmt/terminal/term_0123456789abcdef0123456789abcdef",
@@ -37,5 +37,17 @@ pub(in crate::grammar) fn terminal() -> Command {
             ]
         ))
         .arg(operand("terminal", true).help("tmt/terminal/<id> or the terminal id")),
+    )
+    .subcommand(
+        storage(spec!(
+            "send",
+            "Type one line, then Enter, into an extra terminal",
+            details = "The sender is the agent in the pane this runs from; there is no option to name another. The owning member and the person type directly. Any other agent's line waits up to 10 minutes for the person to Allow or Deny it, and the answer arrives as this request's result. One line a second per terminal; at most 3 lines wait on one terminal. No raw keys.",
+            [
+                "Ask to rerun a test in a member's terminal" => "tmt terminal send tmt/terminal/term_0123456789abcdef0123456789abcdef 'cargo test -p tmt-ops'",
+            ]
+        ))
+        .arg(operand("terminal", true).help("tmt/terminal/<id> or the terminal id"))
+        .arg(operand("line", true).help("One line of shell input, without newlines or tabs")),
     )
 }

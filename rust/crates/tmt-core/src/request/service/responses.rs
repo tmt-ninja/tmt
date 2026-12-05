@@ -304,6 +304,9 @@ pub(super) fn answer_refusal<E>(
     {
         return Ok(Some(ResponseRejection::NotRequired));
     }
+    if records.is_terminal_send(&attempt.request_id)? {
+        return Ok(Some(ResponseRejection::AllowOrDenyRequired));
+    }
     Ok(first_final_refusal(attempt, now))
 }
 
@@ -387,6 +390,27 @@ pub fn record_captured_final<E>(
         return Ok(CapturedReply::NotRecorded("too_large"));
     }
     if answer_refusal(records, &attempt, now)?.is_some() {
+        return Ok(CapturedReply::NotRecorded("closed"));
+    }
+    store_final(records, &attempt, body.to_owned(), now).map(|_| CapturedReply::Recorded)
+}
+
+/// The person's Allow or Deny, as the terminal send's final (#7184). It is the one answer the
+/// ordinary reply refusal leaves open; every other acceptance rule still applies. A request
+/// that already has a final, or no longer takes one, is reported as not recorded.
+pub fn record_terminal_send_final<E>(
+    records: &mut dyn RequestRecords<Error = E>,
+    request_id: &str,
+    body: &str,
+    now: u64,
+) -> Result<CapturedReply, RequestError<E>> {
+    if records.find_response(request_id)?.is_some() {
+        return Ok(CapturedReply::AlreadyAnswered);
+    }
+    let Some(attempt) = records.find_request(request_id)? else {
+        return Ok(CapturedReply::NotRecorded("closed"));
+    };
+    if first_final_refusal(&attempt, now).is_some() {
         return Ok(CapturedReply::NotRecorded("closed"));
     }
     store_final(records, &attempt, body.to_owned(), now).map(|_| CapturedReply::Recorded)
