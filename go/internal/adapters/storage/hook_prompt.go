@@ -7,12 +7,13 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/core"
 )
 
-// promptBoundary is the already-admitted uncorrelated first turn.
+// promptBoundary is the already-admitted first event of a turn.
 type promptBoundary struct {
 	binding core.Binding
 	driver  core.DriverName
 	runtime core.ProcessIncarnation
 	session string
+	turn    *string
 	now     uint64
 }
 
@@ -26,9 +27,9 @@ func beginPromptBatch(r records, boundary promptBoundary) (string, error) {
 		id, boundary.now); err != nil {
 		return "", err
 	}
-	if _, err := r.exec(`INSERT INTO capture_batches(id,identity_id,binding_id,driver,session_id,runtime_pid,runtime_start,created_ms)
-		VALUES(?,?,?,?,?,?,?,?)`, batch, id, boundary.binding.ID, boundary.driver, boundary.session, boundary.runtime.PID,
-		boundary.runtime.StartIdentity, boundary.now); err != nil {
+	if _, err := r.exec(`INSERT INTO capture_batches(id,identity_id,binding_id,driver,session_id,runtime_pid,runtime_start,provider_turn,created_ms)
+		VALUES(?,?,?,?,?,?,?,?,?)`, batch, id, boundary.binding.ID, boundary.driver, boundary.session, boundary.runtime.PID,
+		boundary.runtime.StartIdentity, boundary.turn, boundary.now); err != nil {
 		return "", err
 	}
 	return batch, pruneCaptureTimeline(r, id, boundary.now)
@@ -40,7 +41,7 @@ func recordPromptBoundary(r records, boundary promptBoundary, prompt *string, ke
 		return err
 	}
 	id, now := boundary.binding.IdentityID, boundary.now
-	bound, err := bindUncorrelatedPassthroughPrompt(r, id, boundary.session, *prompt, now)
+	bound, err := bindPassthroughPrompt(r, id, boundary.session, boundary.turn, *prompt, now)
 	if err != nil {
 		return err
 	}
@@ -72,20 +73,33 @@ func recordPromptBoundary(r records, boundary promptBoundary, prompt *string, ke
 	return nil
 }
 
-func bindUncorrelatedPassthroughPrompt(r records, id core.IdentityID, session, prompt string, now uint64) (bool, error) {
-	// A native new turn without a provider ID overtakes every earlier bound
-	// capture for this identity. Pending matches still bind FIFO.
-	if _, err := r.exec(`UPDATE request_passthrough SET state='no_answer',settled_at_ms=?2
-		WHERE state='bound' AND request_id IN
-			(SELECT request_id FROM request_attempts WHERE recipient_identity_id=?1)`, id, now); err != nil {
+func bindPassthroughPrompt(r records, id core.IdentityID, session string, turn *string, prompt string, now uint64) (bool, error) {
+	// Native release_unseen_ends first releases captures whose session or
+	// age rules out a matching end, then captures overtaken by this turn.
+	const recipient = "request_id IN (SELECT request_id FROM request_attempts WHERE recipient_identity_id=?1)"
+	if _, err := r.exec(`UPDATE request_passthrough SET state='no_answer',settled_at_ms=?3
+		WHERE state='bound' AND `+recipient+` AND (bound_session<>?2 OR bound_at_ms<?4)`,
+		id, session, now, now-min(now, core.DeliveryTurnWindowMs)); err != nil {
 		return false, err
+	}
+	if _, err := r.exec(`UPDATE request_passthrough SET state='no_answer',settled_at_ms=?3
+		WHERE state='bound' AND `+recipient+` AND bound_session=?2 AND (?4 IS NULL OR bound_turn IS NULL OR bound_turn<>?4)`,
+		id, session, now, turn); err != nil {
+		return false, err
+	}
+	if turn != nil {
+		var bound bool
+		if err := r.one(`SELECT EXISTS(SELECT 1 FROM request_passthrough
+			WHERE state IN ('bound','answered','no_answer') AND bound_session=? AND bound_turn=?)`, session, *turn).Scan(&bound); err != nil || bound {
+			return false, err
+		}
 	}
 	request, err := oldestMatchingPassthroughPrompt(r, id, prompt, now)
 	if err != nil || request == "" {
 		return false, err
 	}
-	return affectedOne(r.exec(`UPDATE request_passthrough SET state='bound',bound_session=?,bound_turn=NULL,bound_at_ms=?
-		WHERE request_id=? AND state='pending'`, session, now, request))
+	return affectedOne(r.exec(`UPDATE request_passthrough SET state='bound',bound_session=?,bound_turn=?,bound_at_ms=?
+		WHERE request_id=? AND state='pending'`, session, turn, now, request))
 }
 
 var promptNewlines = strings.NewReplacer("\r\n", "\n", "\r", "\n")

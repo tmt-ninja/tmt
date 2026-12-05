@@ -157,6 +157,21 @@ func renderManagedPrompt(ctx context.Context, root home.Root, target managedProm
 	return boundedPromptContext(*snapshot, contributions), nil
 }
 
+func renderPromptBoundary(ctx context.Context, root home.Root, store ports.Store, target managedPromptTarget,
+	prompt *string, keepOwner **core.IdentityID,
+) (string, error) {
+	text, err := renderManagedPrompt(ctx, root, target)
+	if err != nil || prompt == nil || !core.HasKeepPromptPrefix(*prompt) {
+		return text, err
+	}
+	if setting, err := configuredUserNameResolver(root)(); err == nil {
+		if person, err := api.ReadConfiguredPerson(ctx, store, setting); err == nil && person != nil {
+			*keepOwner = &person.ID
+		}
+	}
+	return text, nil
+}
+
 // commitManagedPrompt holds no transaction while an extension runs. The
 // second snapshot and writer check both fence the exact binding and stored
 // preference rows, including retained sessions.
@@ -316,15 +331,7 @@ func (app application) commitIndependentClaudePrompt(ctx context.Context, root h
 	event.Prompt = claude.PromptText(body)
 	text, committed, err := commitManagedPrompt(ctx, store, target,
 		func() (string, error) {
-			text, err := renderManagedPrompt(ctx, root, target)
-			if err == nil && event.Prompt != nil && core.HasKeepPromptPrefix(*event.Prompt) {
-				if setting, err := configuredUserNameResolver(root)(); err == nil {
-					if person, err := api.ReadConfiguredPerson(ctx, store, setting); err == nil && person != nil {
-						event.KeepOwner = &person.ID
-					}
-				}
-			}
-			return text, err
+			return renderPromptBoundary(ctx, root, store, target, event.Prompt, &event.KeepOwner)
 		},
 		func(repo ports.BindingRepo) (bool, error) { return repo.ObserveDigestPrompt(event) })
 	if err != nil {

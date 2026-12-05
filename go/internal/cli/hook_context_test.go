@@ -283,6 +283,11 @@ esac
 					if err != nil || enable.ExitCode != 0 || enable.Truncated {
 						t.Fatalf("enable fake extension = %+v, %v", enable, err)
 					}
+					promptText, firstTurn, nextTurn := "private prompt", "null", "null"
+					if tc.provider == "codex" {
+						promptText, firstTurn, nextTurn = "private ignored prompt", `"turn-one"`, `"turn-two"`
+					}
+					seedManagedPromptInputs(t, ctx, root, promptText)
 					send(tc.prompt)
 					want := `{"hookSpecificOutput":{"hookEventName":"UserPromptSubmit","additionalContext":"Extension promptcontext (informational): \"line one\\nline \\\"two\\\"\"\n"}}`
 					if got := read(tc.prompt); got != want {
@@ -296,6 +301,7 @@ esac
 					if id, ok := input["identityId"].(string); !ok || !core.IsCanonicalIdentityID(id) {
 						t.Fatalf("extension identity = %v", input["identityId"])
 					}
+					assertManagedPromptBatches(t, ctx, root, fmt.Sprintf(`[[[%s,0]],["bound","pending"],1]`, firstTurn))
 					send(tc.foreign)
 					if got := read(tc.foreign); got != "" {
 						t.Fatalf("foreign prompt = %q", got)
@@ -310,12 +316,60 @@ esac
 						t.Fatalf("prompt after end = %q, want %q", got, want)
 					}
 					assertManagedPromptRuntime(t, ctx, root, "running")
+					assertManagedPromptBatches(t, ctx, root, fmt.Sprintf(`[[[%s,1],[%s,0]],["bound","pending"],1]`,
+						firstTurn, nextTurn))
 					if got := read("prompt-context.calls"); got != "context\ncontext\n" {
 						t.Fatalf("extension calls = %q, want current and continued prompt calls", got)
 					}
 				})
 			}
 		})
+	}
+}
+
+func seedManagedPromptInputs(t *testing.T, ctx context.Context, root home.Root, prompt string) {
+	t.Helper()
+	dsn := url.URL{Scheme: "file", Path: root.Database, RawQuery: "mode=rw&_pragma=busy_timeout%28100%29"}
+	db, err := sql.Open("sqlite", dsn.String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	now := time.Now().UnixMilli()
+	for offset, id := range []string{"typed-bound", "typed-pending"} {
+		delivered := now - int64(2-offset)
+		if _, err := db.ExecContext(ctx, `INSERT INTO request_attempts(attempt_id,request_id,route_kind,recipient_identity_id,
+			wait_active,status,inject_preamble,cadence_reserved,prepared_at_ms,expires_at_ms,retention_expires_at_ms,
+			message_text,message_bytes,message_expires_at_ms,wake_state)
+			SELECT ?,?,'inbox',identity_id,0,'sent',0,0,?,?,?, ?,?,?,'sent' FROM bindings`,
+			"attempt-"+id, id, delivered, now+60_000, now+120_000, prompt, len(prompt), now+60_000); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := db.ExecContext(ctx, `INSERT INTO request_passthrough(request_id,delivered_at_ms,state)
+			VALUES (?,?,'pending')`, id, delivered); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func assertManagedPromptBatches(t *testing.T, ctx context.Context, root home.Root, want string) {
+	t.Helper()
+	dsn := url.URL{Scheme: "file", Path: root.Database, RawQuery: "mode=ro&_pragma=busy_timeout%28100%29"}
+	db, err := sql.Open("sqlite", dsn.String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	var got string
+	if err := db.QueryRowContext(ctx, `SELECT json_array(
+		json((SELECT json_group_array(json_array(provider_turn,closed_ms IS NOT NULL))
+			FROM (SELECT provider_turn,closed_ms FROM capture_batches ORDER BY created_ms))),
+		json((SELECT json_group_array(state) FROM (SELECT state FROM request_passthrough ORDER BY request_id))),
+		(SELECT count(*) FROM capture_entries e JOIN capture_batches b ON b.id=e.batch_id
+			JOIN request_passthrough p ON p.request_id=e.request_id
+			WHERE e.kind='input' AND p.request_id='typed-bound' AND p.bound_session=b.session_id
+			AND p.bound_turn IS b.provider_turn))`).Scan(&got); err != nil || got != want {
+		t.Fatalf("managed prompt batches = %s (%v), want %s", got, err, want)
 	}
 }
 

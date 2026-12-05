@@ -81,6 +81,7 @@ type ActivityHook struct {
 	Model       string
 	Interrupted bool
 	Final       *core.HookFinalText
+	Prompt      *string
 }
 
 // DecodeActivityHook requires Codex's exact turn identifier. A subagent
@@ -96,6 +97,7 @@ func DecodeActivityHook(input []byte) (ActivityHook, bool) {
 		AgentType    jsontext.Value `json:"agent_type"`
 		Model        jsontext.Value `json:"model"`
 		Answer       jsontext.Value `json:"last_assistant_message"`
+		Prompt       jsontext.Value `json:"prompt"`
 	}
 	if !decodeHookPayload(input, &wire) || !validHookSession(wire.Session) || !validHookSession(wire.Turn) {
 		return ActivityHook{}, false
@@ -109,6 +111,10 @@ func DecodeActivityHook(input []byte) (ActivityHook, bool) {
 	switch wire.Event {
 	case "UserPromptSubmit":
 		event.Kind = HookTurnStarted
+		var prompt string
+		if len(wire.Prompt) != 0 && json.Unmarshal(wire.Prompt, &prompt) == nil && prompt != "" {
+			event.Prompt = &prompt
+		}
 	case "Stop":
 		event.Kind = HookTurnEnded
 		if active == "true" {

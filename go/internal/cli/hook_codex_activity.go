@@ -33,15 +33,16 @@ func (app application) runCodexActivity(ctx context.Context, root home.Root, lau
 				if !exactCodexActivitySession(evidence, event.Session) {
 					return nil
 				}
+				observation := ports.CodexHookObservation{
+					Expected: evidence.expected, Owner: evidence.owner, Runtime: evidence.main,
+					Session: event.Session, Turn: event.Turn, Model: event.Model, Kind: core.CodexHookTurnStarted,
+					Mode: evidence.mode, ObservedAtMs: evidence.observedAt, Prompt: event.Prompt,
+				}
 				context, committed, err := commitManagedPrompt(ctx, store, target,
-					func() (string, error) { return renderManagedPrompt(ctx, root, target) },
-					func(repo ports.BindingRepo) (bool, error) {
-						return repo.ObserveCodexHook(ports.CodexHookObservation{
-							Expected: evidence.expected, Owner: evidence.owner, Runtime: evidence.main,
-							Session: event.Session, Turn: event.Turn, Model: event.Model, Kind: core.CodexHookTurnStarted,
-							Mode: evidence.mode, ObservedAtMs: evidence.observedAt,
-						})
-					})
+					func() (string, error) {
+						return renderPromptBoundary(ctx, root, store, target, observation.Prompt, &observation.KeepOwner)
+					},
+					func(repo ports.BindingRepo) (bool, error) { return repo.ObserveCodexHook(observation) })
 				if committed {
 					text = context
 					noteHookWorkspace(ctx, evidence.expected.Server)

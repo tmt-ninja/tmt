@@ -114,12 +114,8 @@ func (r bindingRows) ObserveDigestPrompt(p ports.DigestPromptObservation) (bool,
 	if err != nil || !changed {
 		return false, err
 	}
-	if independent {
-		err = recordPromptBoundary(r.records, promptBoundary{
-			binding: *current, driver: core.DriverClaude, runtime: p.Runtime, session: p.ProviderSession, now: p.ObservedAtMs,
-		}, p.Prompt, p.KeepOwner)
-	} else {
-		err = endDigestContinuation(r.records, current.IdentityID, p.ObservedAtMs)
-	}
+	err = recordPromptBoundary(r.records, promptBoundary{
+		binding: *current, driver: core.DriverClaude, runtime: p.Runtime, session: p.ProviderSession, now: p.ObservedAtMs,
+	}, p.Prompt, p.KeepOwner)
 	return err == nil, err
 }

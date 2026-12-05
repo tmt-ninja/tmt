@@ -2918,9 +2918,15 @@ the job-style advisory wake in orch_job_wake.go; decide whether to keep it
   exact ownerless binding and capture selection and uses the existing queue
   and definite-unavailability fallback. Independent Codex, initial adoption
   from SessionStart, replacement and other lifecycle transitions remain open.
-  Independent Claude opens the input batch with the admitted prompt in the
-  same transaction (native consumption_history.rs); managed Claude and Codex
-  prompt batches remain open.
+  Managed Claude and Codex prompt boundaries use the same transaction as
+  activity admission, as independent Claude already does (native
+  consumption_history.rs). A supplied prompt binds the oldest exact input,
+  including Codex's session and turn; an omitted prompt opens only the batch.
+  Codex handoff above 6fb8367bae: production functions changed are
+  drivers/codex/hook_payload.go::DecodeActivityHook,
+  cli/hook_codex_activity.go::runCodexActivity and
+  storage/codex_activity.go::bindingRows.observeCodexTurnStart. Resolve the
+  introducing SHA with `git log -1 --format=%H -S 'Codex handoff above 6fb8367bae' -- go/PORTING.md`.
   Ownerless Claude direct capture rechecks the recorded batch under the
   writer, including absence. A final requiring a new batch uses a fresh ID
   and its receipt keeps the recorded null coordinate, as in native

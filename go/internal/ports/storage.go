@@ -111,7 +111,7 @@ type DigestPromptObservation struct {
 	Owner, Runtime  core.ProcessIncarnation
 	ProviderSession string
 	ObservedAtMs    uint64
-	Prompt          *string // Independent prompt input, when supplied.
+	Prompt          *string // Prompt input, when supplied.
 	KeepOwner       *core.IdentityID
 }
 
@@ -173,6 +173,8 @@ type CodexHookObservation struct {
 	Kind                 core.CodexHookKind
 	Mode                 core.ResumeRuntimeMode
 	ObservedAtMs         uint64
+	Prompt               *string
+	KeepOwner            *core.IdentityID
 }
 
 // AgyHookTarget freezes the full binding and current and retained preferences

@@ -310,8 +310,11 @@ func (app application) dispatchHook(ctx context.Context, root home.Root, inv inv
 				return hookReport{}
 			}
 		}
+		observation.Prompt = claude.PromptText(body)
 		text, admitted, err := commitManagedPrompt(ctx, store, target,
-			func() (string, error) { return renderManagedPrompt(ctx, root, target) },
+			func() (string, error) {
+				return renderPromptBoundary(ctx, root, store, target, observation.Prompt, &observation.KeepOwner)
+			},
 			func(repo ports.BindingRepo) (bool, error) { return repo.ObserveDigestPrompt(*observation) })
 		if err != nil {
 			return app.hookFailed("claude", body, false)
