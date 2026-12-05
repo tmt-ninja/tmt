@@ -47,10 +47,42 @@ impl Preview {
     }
 
     pub(crate) fn deletion_lines(&self) -> Vec<String> {
-        self.describe(vec![
-            "Delete and publish replaces Core's leads with the remaining Ops squad leads.".into(),
-            "Delete alone keeps Core's leads as they are.".into(),
-        ])
+        let before = self.0["before"].as_array().expect("validated preview");
+        let after = self.0["after"].as_array().expect("validated preview");
+        let changed_names = |from: &[Value], against: &[Value]| {
+            let names: Vec<_> = from
+                .iter()
+                .filter(|row| {
+                    !against
+                        .iter()
+                        .any(|other| row["identityId"] == other["identityId"])
+                })
+                .map(|row| row["name"].as_str().unwrap_or("retired lead"))
+                .collect();
+            (names.join(", "), names.len())
+        };
+        let (removed, removed_count) = changed_names(before, after);
+        let (added, added_count) = changed_names(after, before);
+        let mut changes = Vec::new();
+        if removed_count > 0 {
+            let verb = if removed_count == 1 {
+                "leaves"
+            } else {
+                "leave"
+            };
+            let remaining = if after.is_empty() { " (none left)" } else { "" };
+            changes.push(format!("{removed} {verb} Core's leads{remaining}"));
+        }
+        if added_count > 0 {
+            let verb = if added_count == 1 { "joins" } else { "join" };
+            changes.push(format!("{added} {verb} Core's leads"));
+        }
+        let publish = if changes.is_empty() {
+            "Delete and publish: Core's leads stay as they are.".into()
+        } else {
+            format!("Delete and publish: {}.", changes.join(" and "))
+        };
+        vec![publish, "Delete: Core's leads stay as they are.".into()]
     }
 
     fn describe(&self, mut lines: Vec<String>) -> Vec<String> {

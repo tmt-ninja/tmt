@@ -32,7 +32,7 @@ pub(crate) struct LeadPreview {
 }
 
 impl Frozen {
-    pub(super) fn review(&self, timers: Option<String>) -> Vec<String> {
+    pub(super) fn review(&self) -> Vec<String> {
         if self.members.is_empty() {
             return vec![format!(
                 "{} has no agents. Its room history is kept.",
@@ -44,17 +44,10 @@ impl Frozen {
             1 => "1 agent moves to Common pool and keeps running".to_owned(),
             count => format!("{count} agents move to Common pool and keep running"),
         };
-        let mut lines = vec![
+        vec![
             format!("{moves}: {}.", names.join(", ")),
-            if self.lead {
-                "The squad's lead setting is cleared. Its room history is kept."
-            } else {
-                "Its room history is kept."
-            }
-            .to_owned(),
-        ];
-        lines.extend(timers);
-        lines
+            "Room history is kept.".into(),
+        ]
     }
 
     fn name(&self, id: &str) -> String {
@@ -194,21 +187,6 @@ impl App {
         };
         let lead = squad.lead.is_some();
         let identities = snapshot.roster.members.clone();
-        let timer_impact = if self.cron.failure.is_none() {
-            self.cron.cron.as_ref().map(|cron| {
-                cron.jobs
-                    .iter()
-                    .filter(|job| {
-                        job.job.room_id == id
-                            && job.job.owner_id.as_ref().is_some_and(|owner| {
-                                members.iter().any(|(member, _)| member == owner)
-                            })
-                    })
-                    .count()
-            })
-        } else {
-            None
-        };
         let mut close = Close::new(self.view.as_ref().and_then(|view| view.me.clone()));
         close.squad = Some(Frozen {
             room: target.clone(),
@@ -229,7 +207,7 @@ impl App {
                 publication: None,
             })),
             shown: true,
-            timer_impact,
+            timer_impact: None,
             loses_lead: lead,
             scroll: Default::default(),
             controls: Cell::new([None; 3]),
@@ -322,22 +300,26 @@ impl App {
             .as_ref()
             .and_then(|close| close.squad.as_ref())
             .expect("frozen squad");
-        let (mut message, mut failed) = frozen.notice(&outcome);
+        let (mut message, failed) = frozen.notice(&outcome);
+        let mut wide = false;
         if let Ok(outcome) = &outcome
             && outcome.document["closed"] == true
         {
             self.workspace.selected = Some(OpsTarget::Pool);
             self.workspace.pool_expanded = true;
             if frozen.lead {
-                (message, failed) = match outcome.document["coreLeads"]["status"].as_str() {
-                    Some("applied") => ("Squad deleted. Leads updated.".into(), false),
-                    Some("failed") => ("Squad deleted. Leads not updated.".into(), true),
-                    _ => ("Squad deleted. Leads unchanged.".into(), false),
+                let leads = match outcome.document["coreLeads"]["status"].as_str() {
+                    Some("applied") => "leads published",
+                    Some("failed") => "leads not published",
+                    _ => "leads unchanged",
                 };
+                message = format!("✓ Deleted squad {} · {leads}", frozen.room.name);
+                wide = true;
             }
         }
         self.workspace_form = None;
         self.set_notice(Some(message), failed);
+        self.notice_clock.wide = wide;
     }
 }
 

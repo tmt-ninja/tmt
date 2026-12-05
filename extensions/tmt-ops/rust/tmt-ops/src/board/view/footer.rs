@@ -861,7 +861,7 @@ pub(super) fn render(frame: &mut Frame, app: &App, footer: Rect, look: crate::lo
         .shown_notice()
         .filter(|_| app.error.is_none())
         .map_or(last_row, |text| {
-            crate::board::notice::paint_links(frame, app, last_row, text, app.notice_clock.failed)
+            crate::board::notice::paint_links(frame, app, last_row, text)
         });
     if app.right_tab == crate::board::shell::RightTab::Checklist
         && app.focused() == crate::config::Pane::Replies

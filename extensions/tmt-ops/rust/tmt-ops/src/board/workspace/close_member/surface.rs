@@ -88,7 +88,7 @@ fn text(draft: &Draft, jump: bool) -> Vec<(String, Role)> {
     let mut push = |text: String, role| rows.push((text, role));
     let squad = draft.close.as_ref().and_then(|close| close.squad.as_ref());
     if let Some(squad) = squad.filter(|_| draft.stage != Stage::Pending) {
-        for line in squad.review(draft.timer_outcome()) {
+        for line in squad.review() {
             push(line, Role::Text);
         }
         return rows;

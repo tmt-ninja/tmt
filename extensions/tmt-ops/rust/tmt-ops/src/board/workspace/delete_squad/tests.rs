@@ -45,7 +45,7 @@ fn x_on_a_squad_reviews_who_moves_and_delete_sends_the_frozen_squad() {
     let screen = paint(&app, 100, 36);
     assert!(screen.contains("Delete squad product"), "{screen}");
     assert!(screen.contains("1 agent moves to Common pool and keeps running: worker."));
-    assert!(screen.contains("Its room history is kept."));
+    assert!(screen.contains("Room history is kept."));
     assert!(!screen.contains("lead setting"), "no lead, no lead line");
     assert!(screen.contains("⏎ cancel · ←→ choose"));
     assert_eq!(
@@ -120,7 +120,12 @@ fn lead_publication_stays_in_the_same_review_and_requires_its_own_choice() {
             .squads[0]
             .lead = Some(MEMBER.into());
         app.workspace.selected = Some(OpsTarget::Squad(ROOM.into()));
-        for choice in [None, Some(false), Some(true)] {
+        for (choice, cancel) in [
+            (None, KeyCode::Enter),
+            (None, KeyCode::Esc),
+            (Some(false), KeyCode::Enter),
+            (Some(true), KeyCode::Enter),
+        ] {
             let Effect::Act(Request::DeleteSquadLeadPreview(room)) =
                 key(&mut app, KeyCode::Char('x'))
             else {
@@ -134,6 +139,18 @@ fn lead_publication_stays_in_the_same_review_and_requires_its_own_choice() {
             let screen = paint(&app, width, 40);
             assert!(screen.contains("Delete and publish"), "{width}: {screen}");
             assert!(screen.contains("⏎ cancel"), "{width}: {screen}");
+            assert!(
+                screen.contains("Room history is kept."),
+                "{width}: {screen}"
+            );
+            assert!(!screen.contains("Core revision"), "{width}: {screen}");
+            assert!(!screen.contains(MEMBER), "{width}: {screen}");
+            if width >= 80 {
+                assert!(
+                    screen.contains("worker leaves Core's leads"),
+                    "{width}: {screen}"
+                );
+            }
             key(&mut app, KeyCode::Tab);
             let screen = paint(&app, width, 40);
             assert!(
@@ -165,18 +182,18 @@ fn lead_publication_stays_in_the_same_review_and_requires_its_own_choice() {
                 assert_eq!(
                     notice,
                     if publish {
-                        "Squad deleted. Leads updated."
+                        "✓ Deleted squad product · leads published"
                     } else {
-                        "Squad deleted. Leads unchanged."
+                        "✓ Deleted squad product · leads unchanged"
                     }
                 );
                 assert!(paint(&app, width.max(80), 40).contains(notice));
                 app.workspace.selected = Some(OpsTarget::Squad(ROOM.into()));
             } else {
-                assert_eq!(key(&mut app, KeyCode::Enter), Effect::None);
+                assert_eq!(key(&mut app, cancel), Effect::None);
                 assert!(
                     app.workspace_form.is_none(),
-                    "Enter on Cancel closes at {width}"
+                    "{cancel:?} on Cancel closes at {width}"
                 );
             }
         }
@@ -186,7 +203,7 @@ fn lead_publication_stays_in_the_same_review_and_requires_its_own_choice() {
 #[test]
 fn an_empty_squad_says_so_and_common_pool_offers_no_delete() {
     assert_eq!(
-        frozen(&[]).review(None),
+        frozen(&[]).review(),
         ["product has no agents. Its room history is kept."]
     );
     let mut app = board();
