@@ -16,6 +16,79 @@ import (
 	"github.com/tmt-ninja/tmt/go/test/clitest"
 )
 
+func TestIndependentClaudeDirectCaptureFencesAbsentBatch(t *testing.T) {
+	parallelStorageFixture(t)
+	for _, drift := range []string{"none", "batch", "selection"} {
+		t.Run(drift, func(t *testing.T) {
+			ctx := t.Context()
+			store := bindingFixture(t)
+			binding := publishBindingFixture(t, store, reservationFixture(bindingID1, bindingOwnerID, "%1"))
+			adoption := initialSessionTestInput(resumeFixtureSnapshot(t, store, binding.IdentityID), core.DriverClaude)
+			writeBindingTest(t, store, func(tx ports.StoreTx) error {
+				ok, err := tx.Bindings().AdoptInitialSession(adoption)
+				requireBindingChange(t, ok, err, true)
+				return nil
+			})
+			binding = *resumeFixtureSnapshot(t, store, binding.IdentityID).PriorBinding
+			now := uint64(time.Now().UnixMilli())
+			prompt := ports.DigestPromptObservation{Expected: binding, Runtime: adoption.Runtime,
+				ProviderSession: adoption.ProviderSession, ObservedAtMs: now}
+			observe := func() {
+				writeBindingTest(t, store, func(tx ports.StoreTx) error {
+					ok, err := tx.Bindings().ObserveDigestPrompt(prompt)
+					requireBindingChange(t, ok, err, true)
+					return nil
+				})
+			}
+			observe()
+			// A pre-upgrade Working turn can have no current input batch.
+			editResumeFixture(t, store, "UPDATE capture_batches SET closed_ms=created_ms")
+			var fingerprint string
+			if err := store.Read(ctx, func(tx ports.StoreTx) error {
+				var err error
+				fingerprint, err = tx.Bindings().ReadCaptureSelectionFingerprint(binding.ID)
+				return err
+			}); err != nil {
+				t.Fatal(err)
+			}
+			p := ports.HookCapturePreparation{Expected: binding, Runtime: adoption.Runtime, Driver: core.DriverClaude,
+				ProviderSession: adoption.ProviderSession, CaptureSelectionFingerprint: fingerprint, ObservedAtMs: now + 2,
+				Final: &core.HookFinalText{Text: "answer", OriginalBytes: 6}}
+			event, err := store.PrepareHookCapture(ctx, p)
+			if err != nil || event == nil || !event.Capture.Provisional || event.Capture.Batch == nil {
+				t.Fatalf("provisional event = %+v (%v)", event, err)
+			}
+			switch drift {
+			case "batch":
+				prompt.ObservedAtMs++
+				observe()
+			case "selection":
+				editResumeFixture(t, store, "UPDATE identity_session_preferences SET preferred_harness='codex'")
+			}
+			wantOutcome, wantFinals := core.HookCaptureCommitted, 1
+			if drift != "none" {
+				wantOutcome, wantFinals = core.HookCaptureNotApplicable, 0
+			}
+			for range 2 {
+				receipt, err := store.CommitIndependentClaudeDirectCapture(ctx, *event, p)
+				if err != nil || receipt.Outcome != wantOutcome || receipt.BatchID != nil || receipt.EventID != event.ID {
+					t.Fatalf("direct receipt = %+v (%v), want %s with no recorded batch", receipt, err, wantOutcome)
+				}
+			}
+			var finals, provisionalRows, receipts int
+			if err := store.db.QueryRowContext(ctx, `SELECT
+				(SELECT count(*) FROM capture_entries e JOIN capture_batches b ON b.id=e.batch_id
+					JOIN recent_responses f ON f.sequence=e.response_sequence WHERE e.kind='final' AND f.text='answer'
+					AND b.driver='claude' AND b.binding_id=? AND b.closed_ms IS NULL),
+				(SELECT count(*) FROM capture_batches WHERE id=?),
+				(SELECT count(*) FROM hook_capture_receipts)`, binding.ID, event.Capture.Batch).Scan(&finals, &provisionalRows, &receipts); err != nil ||
+				finals != wantFinals || provisionalRows != 0 || receipts != 1 {
+				t.Fatalf("direct capture rows = %d finals, %d provisional batches, %d receipts (%v)", finals, provisionalRows, receipts, err)
+			}
+		})
+	}
+}
+
 func TestRecordUnpublishedCaptureMatchesNativeDisposition(t *testing.T) {
 	store, _, input := agyActiveCaptureFixture(t)
 	input.ObservedAtMs = uint64(time.Now().UnixMilli())

@@ -165,6 +165,34 @@ func (s *Storage) readCaptureSnapshot(ctx context.Context, read func(records) er
 }
 
 func prepareCaptureEvent(r records, p ports.HookCapturePreparation) (*core.HookCaptureEvent, error) {
+	capture, err := readCapturePreparation(r, p, false)
+	if err != nil || capture == nil {
+		return nil, err
+	}
+	if capture.Provisional {
+		batch, err := newStorageUUID()
+		if err != nil {
+			return nil, err
+		}
+		capture.Batch = &batch
+	}
+	id, err := newStorageUUID()
+	if err != nil {
+		return nil, err
+	}
+	followUp := p.FollowUp
+	if p.Interrupted && (p.Driver == piDriver || p.Driver == agyDriver) ||
+		!followUp.Usage || followUp.Transcript != nil && (!utf8.ValidString(*followUp.Transcript) || len(*followUp.Transcript) > 4096) {
+		followUp.Usage, followUp.Transcript = false, nil
+	}
+	event := core.HookCaptureEvent{Version: 1, ID: core.HookEventID(id), FollowUp: followUp, Capture: capture}
+	if !event.Valid() {
+		return nil, errors.New("invalid hook capture preparation")
+	}
+	return &event, nil
+}
+
+func readCapturePreparation(r records, p ports.HookCapturePreparation, direct bool) (*core.HookPendingCapture, error) {
 	pi, agy := p.Driver == piDriver, p.Driver == agyDriver
 	unowned := p.Owner == (core.ProcessIncarnation{})
 	independentClaude := p.Driver == core.DriverClaude && unowned && p.Expected.Server.Host == "tmux"
@@ -207,7 +235,6 @@ func prepareCaptureEvent(r records, p ports.HookCapturePreparation) (*core.HookC
 	}
 	if (pi || agy) && p.Interrupted {
 		p.Final = nil
-		p.FollowUp.Usage, p.FollowUp.Transcript = false, nil
 	}
 	var remembered, providerSession, mode *string
 	var document *string
@@ -230,39 +257,25 @@ func prepareCaptureEvent(r records, p ports.HookCapturePreparation) (*core.HookC
 	}
 	capture := core.HookPendingCapture{Identity: binding.IdentityID, Binding: binding.ID, Provider: string(p.Driver),
 		Session: p.ProviderSession, PID: p.Runtime.PID, Start: p.Runtime.StartIdentity, Turn: p.Turn}
-	batch, err := openCaptureBatch(r, &capture)
+	var batch *string
+	if direct {
+		batch, err = currentRememberedCaptureBatch(r, capture.Identity)
+	} else {
+		batch, err = openCaptureBatch(r, &capture)
+	}
 	if err != nil {
 		return nil, err
 	}
 	admitted := captureAdmission(activity, p, batch != nil)
 	provisional := batch == nil && admitted == core.HookCaptureCommitted
-	if provisional {
-		id, err := newStorageUUID()
-		if err != nil {
-			return nil, err
-		}
-		batch = &id
-	}
 	fingerprint, err := captureBindingFingerprint(r, binding.IdentityID)
 	if err != nil {
 		return nil, err
 	}
-	id, err := newStorageUUID()
-	if err != nil {
-		return nil, err
-	}
-	followUp := p.FollowUp
-	if !followUp.Usage || followUp.Transcript != nil && (!utf8.ValidString(*followUp.Transcript) || len(*followUp.Transcript) > 4096) {
-		followUp.Usage, followUp.Transcript = false, nil
-	}
 	capture.BindingFingerprint, capture.Batch, capture.Provisional = fingerprint, batch, provisional
 	capture.Model, capture.Continuation, capture.Interrupted = p.Model, p.Continuation, p.Interrupted
 	capture.Response, capture.NowMs, capture.Admitted = p.Final, p.ObservedAtMs, admitted
-	event := core.HookCaptureEvent{Version: 1, ID: core.HookEventID(id), FollowUp: followUp, Capture: &capture}
-	if !event.Valid() {
-		return nil, errors.New("invalid hook capture preparation")
-	}
-	return &event, nil
+	return &capture, nil
 }
 
 func captureAdmission(activity *launchActivity, p ports.HookCapturePreparation, hasBatch bool) core.HookCaptureOutcome {

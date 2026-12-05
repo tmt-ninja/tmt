@@ -2921,8 +2921,10 @@ the job-style advisory wake in orch_job_wake.go; decide whether to keep it
   Independent Claude opens the input batch with the admitted prompt in the
   same transaction (native consumption_history.rs); managed Claude and Codex
   prompt batches remain open.
-  Native direct capture with a provisional batch records the absent
-  pre-write batch on its receipt; Go records the prepared UUID.
+  Ownerless Claude direct capture rechecks the recorded batch under the
+  writer, including absence. A final requiring a new batch uses a fresh ID
+  and its receipt keeps the recorded null coordinate, as in native
+  responses/capture.rs::capture_turn_end.
   Landed: poc/go is 8219a1b3c0 (12-05 ~08:40 JST). It holds the CLI-30 batch
   2 API pairs; the Digest claim, flush and wake.step pairs, offline and
   live; the orch pairs and why producers and the live 'orch job send' pair,

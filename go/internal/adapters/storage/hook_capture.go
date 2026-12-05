@@ -116,6 +116,87 @@ func (s *Storage) CommitCapture(ctx context.Context, event core.HookCaptureEvent
 	return commitCapture(ctx, event, s.transact)
 }
 
+// CommitIndependentClaudeDirectCapture is native capture_turn_end for the
+// definitely unavailable queue path. The receipt names the batch observed
+// at preparation, even when this writer has to create a batch for the final.
+func (s *Storage) CommitIndependentClaudeDirectCapture(ctx context.Context, event core.HookCaptureEvent,
+	p ports.HookCapturePreparation,
+) (core.HookCaptureReceipt, error) {
+	c := event.Capture
+	if !event.Valid() || c == nil || p.Driver != core.DriverClaude || c.Provider != string(p.Driver) ||
+		p.Expected.Server.Host != "tmux" || p.Owner != (core.ProcessIncarnation{}) || p.Expected.Session.LaunchOwner != nil ||
+		c.Identity != p.Expected.IdentityID || c.Binding != p.Expected.ID || c.Session != p.ProviderSession ||
+		c.PID != p.Runtime.PID || c.Start != p.Runtime.StartIdentity || c.NowMs != p.ObservedAtMs {
+		return core.HookCaptureReceipt{}, errors.New("invalid independent Claude direct capture")
+	}
+	var receipt core.HookCaptureReceipt
+	err := s.transact(ctx, false, func(r records) error {
+		existing, err := readHookReceipt(r, event.ID)
+		if err != nil {
+			return err
+		}
+		if existing != nil {
+			receipt = *existing
+			return nil
+		}
+		recorded := *c
+		if recorded.Provisional {
+			recorded.Batch, recorded.Provisional = nil, false
+		}
+		now := uint64(time.Now().UnixMilli())
+		outcome, err := commitIndependentClaudeDirect(r, recorded, p, now)
+		if err != nil {
+			return err
+		}
+		receipt = core.HookCaptureReceipt{EventID: event.ID, IdentityID: &recorded.Identity, BatchID: recorded.Batch,
+			Outcome: outcome, CommittedAtMs: now}
+		return writeHookReceipt(r, receipt)
+	})
+	return receipt, err
+}
+
+func commitIndependentClaudeDirect(r records, recorded core.HookPendingCapture, p ports.HookCapturePreparation,
+	now uint64,
+) (core.HookCaptureOutcome, error) {
+	fresh, err := readCapturePreparation(r, p, true)
+	if err != nil {
+		return "", err
+	}
+	if fresh == nil || !equalOptionalText(recorded.Batch, fresh.Batch) {
+		recorded.Admitted = core.HookCaptureNotApplicable
+		if recorded.Response == nil {
+			return recorded.Admitted, nil
+		}
+		attributable, err := unpublishedCaptureAttributable(r, &recorded, now)
+		if err != nil || !attributable {
+			return recorded.Admitted, err
+		}
+		return recorded.Admitted, recordHookFailure(r, &recorded, true, false)
+	}
+	// Only the admission is recomputed. The provider payload is the exact
+	// text, model and transition the original event prepared.
+	recorded.Admitted = fresh.Admitted
+	duplicate, err := sameHookFinal(r, &recorded, now)
+	if err != nil {
+		return "", err
+	}
+	if recorded.Admitted != core.HookCaptureCommitted {
+		return recorded.Admitted, recordHookFailure(r, &recorded, true, duplicate)
+	}
+	if duplicate {
+		return core.HookCaptureDuplicate, nil
+	}
+	if recorded.Batch == nil {
+		id, err := beginPromptBatch(r, promptBoundary{binding: p.Expected, driver: p.Driver, runtime: p.Runtime,
+			session: recorded.Session, now: recorded.NowMs})
+		if err != nil {
+			return "", err
+		}
+		recorded.Batch = &id
+	}
+	return appendAdmittedHookFinal(r, &recorded, false, true, now)
+}
+
 // CommitCaptureWithin uses the Digest worker's remaining budget for Core
 // contention, then restores the opened connection's busy timeout. The caller
 // supplies a deadline that already excludes the completion reserve.
@@ -241,7 +322,12 @@ func commitHookFinal(r records, c *core.HookPendingCapture, usage bool, now uint
 	if duplicate && !c.Continuation {
 		return core.HookCaptureDuplicate, nil
 	}
+	return appendAdmittedHookFinal(r, c, usage, current, now)
+}
+
+func appendAdmittedHookFinal(r records, c *core.HookPendingCapture, usage, current bool, now uint64) (core.HookCaptureOutcome, error) {
 	var sequence uint64
+	var err error
 	if c.Response != nil && !c.Interrupted {
 		sequence, err = appendHookFinal(r, c)
 		if err != nil {

@@ -339,7 +339,7 @@ func TestIndependentClaudePromptContextMatchesNative(t *testing.T) {
 }
 
 func TestIndependentClaudeStopMatchesNative(t *testing.T) {
-	for _, mode := range []string{"queued", "missing-queue"} {
+	for _, mode := range []string{"queued", "missing-queue", "missing-queue-provisional"} {
 		t.Run(mode, func(t *testing.T) { checkIndependentClaudeContextPair(t, mode) })
 	}
 }
@@ -577,7 +577,7 @@ func checkIndependentClaudeStops(t *testing.T, ctx context.Context, root home.Ro
 	if _, err := os.Lstat(queuePath); err != nil {
 		t.Fatal(err)
 	}
-	if mode == "missing-queue" {
+	if mode != "queued" {
 		for _, suffix := range []string{"", "-wal", "-shm", "-journal"} {
 			if err := os.Remove(queuePath + suffix); err != nil && !os.IsNotExist(err) {
 				t.Fatal(err)
@@ -616,9 +616,25 @@ func checkIndependentClaudeStops(t *testing.T, ctx context.Context, root home.Ro
 	if got := prompt(7, session); got != promptContext {
 		t.Fatalf("prompt before final = %q", got)
 	}
+	committedBatchIsNull, batches := 0, 3
+	if mode == "missing-queue-provisional" {
+		// Simulate a Working turn captured by a build that did not open a
+		// batch at prompt admission. This fixture touches only its private DB.
+		dsn := url.URL{Scheme: "file", Path: root.Database, RawQuery: "mode=rw&_pragma=busy_timeout%28100%29"}
+		writer, err := sql.Open("sqlite", dsn.String())
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = writer.ExecContext(ctx, "UPDATE capture_batches SET closed_ms=created_ms WHERE closed_ms IS NULL")
+		closeErr := writer.Close()
+		if err != nil || closeErr != nil {
+			t.Fatalf("seed absent current batch: %v (%v)", err, closeErr)
+		}
+		committedBatchIsNull, batches = 1, 4
+	}
 	stop(8, session, "private final")
-	rows(`[3,[["committed",0],["no_admitted_start",0]],["private final"]]`)
-	const wantFinal = `[3,[["committed",0],["duplicate",0],["no_admitted_start",0]],["private final"]]`
+	rows(fmt.Sprintf(`[%d,[["committed",%d],["no_admitted_start",0]],["private final"]]`, batches, committedBatchIsNull))
+	wantFinal := fmt.Sprintf(`[%d,[["committed",%d],["duplicate",0],["no_admitted_start",0]],["private final"]]`, batches, committedBatchIsNull)
 	stop(9, session, "private final")
 	rows(wantFinal)
 	stop(10, "22222222-2222-4222-8222-222222222222", "private foreign final")
