@@ -131,12 +131,19 @@ fn stacked(mut layout: Layout, mut body: Rect, focus: orchestration::Section) ->
         .position(|section| *section == focused)
         .unwrap_or(0);
     let (before, after) = (&order[..at], &order[at + 1..]);
+    // A closed heading row is followed by a blank before the next rule, so rules never stack.
+    let gap_before = u16::from(!before.is_empty());
+    let gap_after = u16::from(!after.is_empty() && context > 0);
     let headings = u16::from(!before.is_empty()) + u16::from(!after.is_empty());
-    let open = body.height.saturating_sub(headings + context);
+    let open = body
+        .height
+        .saturating_sub(headings + gap_before + gap_after + context);
     let mut placed = Vec::new();
     closed_row(before, &mut body, &mut placed);
+    take_top(&mut body, gap_before);
     placed.push((focused, take_top(&mut body, open)));
     closed_row(after, &mut body, &mut placed);
+    take_top(&mut body, gap_after);
     layout.context = take_top(&mut body, context);
     for (section, rect) in placed {
         match section {
@@ -547,10 +554,14 @@ mod tests {
                     assert_eq!(closed.len(), 2, "{width} {focus:?}");
                     for other in &closed {
                         assert_eq!(other.height, 1, "{width} {focus:?}: heading only");
-                        assert_eq!(other.y, closed[0].y, "{width} {focus:?}: one closed row");
-                        assert!(other.y >= layout.context.bottom(), "{width} {focus:?}");
                     }
-                    assert!(layout.context.y >= open.bottom(), "{width} {focus:?}");
+                    // The approved order (#7256): Agents, matrix, Rules · Jobs · Owner, then the
+                    // card under all of them.
+                    assert!(layout.agents.y <= layout.matrix.y, "{width} {focus:?}");
+                    assert!(layout.matrix.y <= layout.deck.y, "{width} {focus:?}");
+                    for area in [layout.agents, layout.matrix, layout.deck] {
+                        assert!(layout.context.y >= area.bottom(), "{width} {focus:?}");
+                    }
                 }
             }
         }

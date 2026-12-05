@@ -643,7 +643,7 @@ fn workspace_presence_is_observed_separately_from_member_state_and_missing_data(
             snapshot.shell_counts = snapshot.roster.shell_counts();
             let row = painted_member_row(&app, 100, 24);
             assert!(
-                row.contains("worker") && row.contains(state.unwrap_or("?")),
+                row.contains("worker") && row.contains(state.unwrap_or("! unknown")),
                 "{row}"
             );
             let counts = &app.workspace_snapshot().unwrap().shell_counts;
@@ -5486,14 +5486,14 @@ fn counters_state_and_status_turn_stale_together() {
                 "{row} / {header}"
             );
         } else {
-            assert!(team.starts_with('?'), "{case}: {team}");
+            assert!(team.starts_with('!'), "{case}: {team}");
             assert_eq!(
                 (summary.working, summary.unknown_activity),
                 (0, 1),
                 "{case}"
             );
             assert!(
-                row.contains("? stale") && !row.contains("idle"),
+                row.contains("! stale") && !row.contains("idle"),
                 "{case}: {row}"
             );
             assert!(header.contains("stale"), "{case}: {header}");
@@ -5625,7 +5625,7 @@ fn team_glyphs_follow_core_activity_even_when_the_task_is_blocked() {
     let look = crate::look::Look::default();
     for (read, glyph, state) in [
         (Some(now), "●", "working"),
-        (now.checked_sub(Duration::from_secs(16)), "?", "stale"),
+        (now.checked_sub(Duration::from_secs(16)), "!", "stale"),
     ] {
         let mut app = disagreeing_board(false, look);
         app.view.as_mut().unwrap().refresh = Some(Duration::from_secs(5));
@@ -5967,9 +5967,9 @@ fn agents_group_glyphs_use_core_activity_and_room_attention_instead_of_task_stat
     for (phase, waiting, stale, glyph) in [
         (Phase::Working, false, false, '●'),
         (Phase::Idle, false, false, '◌'),
-        (Phase::Unknown, false, false, '?'),
+        (Phase::Unknown, false, false, '!'),
         (Phase::Working, true, false, '●'),
-        (Phase::Working, false, true, '?'),
+        (Phase::Working, false, true, '!'),
     ] {
         let mut app = disagreeing_board(waiting, crate::look::Look::default());
         let snapshot = &mut app.view.as_mut().unwrap().home.as_mut().unwrap().workspace;

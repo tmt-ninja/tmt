@@ -516,7 +516,7 @@ fn agents_list_uses_observed_state_and_keeps_task_and_next_in_squad_board() {
     use crate::board::activity::Phase;
 
     for (phase, manual_state, observed) in [
-        (Phase::Unknown, "Inspect quota", "?"),
+        (Phase::Unknown, "Inspect quota", "! unknown"),
         (Phase::Working, "Audit", "working"),
     ] {
         let mut app = seeded_agents_state(crate::look::Look::default(), phase, manual_state);

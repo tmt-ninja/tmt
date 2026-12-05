@@ -258,7 +258,7 @@ fn idle_unread_member_stays_bright_and_preserves_the_unread_mark() {
             look.role(Role::Text).fg.unwrap_or_default()
         );
         let mark = (name..frame.area.width)
-            .find(|&x| frame[(x, y)].symbol() == "●")
+            .find(|&x| frame[(x, y)].symbol() == "◆")
             .unwrap();
         assert_eq!(
             frame[(mark, y)].fg,

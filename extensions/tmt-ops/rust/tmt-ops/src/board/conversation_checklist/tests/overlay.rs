@@ -456,7 +456,7 @@ fn add_and_edit_forms_stay_inline_and_keep_drafts_on_escape() {
         assert_eq!(app.overlay(), None, "the form remains on the page");
         assert!(screen.contains("Todo · 2"), "{screen}");
         assert!(screen.contains("Title ›"), "{screen}");
-        assert!(screen.contains("○ item 2"), "{screen}");
+        assert!(screen.contains("□ item 2"), "{screen}");
         assert!(!screen.contains("┌ Checklist ·"), "{screen}");
         assert!(
             screen.contains("⏎ save") && screen.contains("Esc close"),
@@ -697,7 +697,7 @@ fn checklist_groups_todo_and_done_and_esc_returns_to_talk() {
     assert!(screen.contains("Todo · 2"), "{screen}");
     assert!(screen.contains("Done · 1"), "{screen}");
     assert!(
-        screen.contains("○ item 1") && screen.contains("○ item 2") && screen.contains("✓ item 3"),
+        screen.contains("□ item 1") && screen.contains("□ item 2") && screen.contains("✓ item 3"),
         "{screen}"
     );
     assert!(screen.contains("↗ example.com/a"), "{screen}");

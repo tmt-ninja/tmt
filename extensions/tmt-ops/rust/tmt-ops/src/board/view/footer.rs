@@ -1200,7 +1200,7 @@ mod tests {
         });
         assert_eq!(
             agents_hints(&member, 1000).unwrap(),
-            "↑↓←→ move  ⏎ talk  l label  n new  e rename  m move  x close  / search  ? help  q quit"
+            "↑↓←→ move  ⏎ talk  l label  n new  e rename  m move  x remove  / search  ? help  q quit"
         );
         let squad = agents_hints(&selected(OpsTarget::Squad(ROOM.into())), 1000).unwrap();
         assert!(

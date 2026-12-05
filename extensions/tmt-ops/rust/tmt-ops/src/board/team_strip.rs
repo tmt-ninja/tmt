@@ -179,7 +179,7 @@ mod unread_tests {
         ];
         let look = Look::default();
         let full = line(&members, Some("lead"), 15, look, Glyphs::Unicode, false).0;
-        assert_eq!(full.to_string(), "● 2+ unread ●");
+        assert_eq!(full.to_string(), "◆ 2+ unread ●");
         assert_eq!(full.spans[0].style, look.role(Role::Unread));
         for width in 0..15 {
             let fitted = line(&members, Some("lead"), width, look, Glyphs::Unicode, false).0;
