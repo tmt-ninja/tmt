@@ -1801,10 +1801,28 @@ for (const width of [1440, 390])
     await expect(group.locator('.page-outline-bar')).toHaveCount(2);
     await expect(strip.locator('.page-outline-bar')).toHaveCount(3);
     expect(await colour(group)).toBe(tint);
-    const topicTick = (await group.locator('.page-outline-bar[data-topic]').boundingBox())!;
-    const plainTick = (await strip.locator('.page-outline-bar').nth(2).boundingBox())!;
-    expect(topicTick.width).toBeGreaterThan(plainTick.width);
-    expect(topicTick.height).toBeGreaterThan(plainTick.height);
+    // What shows is what the ticks box does not clip (#7330): the whole group, and a topic tick
+    // longer and thicker than a plain one.
+    const shown = await strip.evaluate((node) => {
+      const clip = node.querySelector('.page-outline-strip-ticks')!.getBoundingClientRect();
+      const visible = (selector: string) => {
+        const box = node.querySelector(selector)!.getBoundingClientRect();
+        return {
+          width: Math.min(box.right, clip.right) - Math.max(box.left, clip.left),
+          height: box.height,
+          whole: box.left >= clip.left && box.right <= clip.right,
+        };
+      };
+      return {
+        group: visible('.page-outline-topic'),
+        topic: visible('.page-outline-bar[data-topic]'),
+        plain: visible('.page-outline-strip-ticks > .page-outline-bar'),
+      };
+    });
+    expect(shown.group.whole).toBe(true);
+    expect(shown.topic.whole).toBe(true);
+    expect(shown.topic.width).toBeGreaterThan(shown.plain.width);
+    expect(shown.topic.height).toBeGreaterThan(shown.plain.height);
     // The float: Overview's row carries the chip and, once another row is current, the tint.
     await strip.hover();
     const float = outline.locator('.page-outline-float');

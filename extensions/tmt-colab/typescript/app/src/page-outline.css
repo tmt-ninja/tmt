@@ -224,6 +224,12 @@
   scrollbar-width: none;
   padding: 0 1px var(--tmt-ui-space-s) 19px;
 }
+/* The ticks box clips at its edges, and a topic group (below) is wider than the strip's 20px of
+   ticks: with one, the box reaches 13px past the strip's end, so the group and its long tick show
+   whole (#7330). The reading track keeps 40px between the strip and the page's text. */
+.page-outline-strip-ticks:has(> .page-outline-topic) {
+  width: calc(100% + 13px);
+}
 .page-outline-strip-ticks::-webkit-scrollbar {
   display: none;
 }
