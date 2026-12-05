@@ -86,6 +86,57 @@ func (c Client) ProbeBinding(ctx context.Context, pane ports.PaneRef) (core.Endp
 	return probe, nil
 }
 
+// ProbeCheckBinding observes the resolved pane, initializing only a missing
+// server ID on that exact endpoint. Ordinary probes stay read-only.
+func (c Client) ProbeCheckBinding(ctx context.Context, pane ports.PaneRef) (core.EndpointProbe, error) {
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	probe, err := c.ProbeBinding(ctx, pane)
+	if err != nil || probe.State == core.EndpointProbeLive {
+		return probe, err
+	}
+
+	// -q suppresses an unset option. A set but empty value still has a
+	// newline and may not be replaced.
+	raw, err := c.run(ctx, pane.Server, 128, nil, "show-options", "-s", "-q", "-v", ServerIDOption)
+	if err != nil {
+		return core.EndpointProbe{}, err
+	}
+	if raw != "" {
+		return core.EndpointProbe{}, errDiscovery
+	}
+
+	seen, err := c.Discover(ctx, pane.Server, pane.PaneID)
+	if err != nil {
+		return core.EndpointProbe{}, err
+	}
+	if seen.Truncated || len(seen.Candidates) != 1 {
+		return core.EndpointProbe{}, errDiscovery
+	}
+	frozen := seen.Candidates[0]
+	if frozen.Pane != pane || frozen.Linked || frozen.Reason != "" {
+		return core.EndpointProbe{}, errDiscovery
+	}
+	id, err := c.ensureServerIDForPane(ctx, frozen, true)
+	if err != nil {
+		return core.EndpointProbe{}, err
+	}
+	frozen.Server.ID = id
+	probe, err = c.ProbeBinding(ctx, pane)
+	if err != nil {
+		return core.EndpointProbe{}, err
+	}
+	if probe.State != core.EndpointProbeLive || probe.Server != frozen.Server || len(probe.Panes) != 1 {
+		return core.EndpointProbe{}, errDiscovery
+	}
+	current := probe.Panes[0]
+	if current.ID != pane.PaneID || current.PID != frozen.Process.PID ||
+		current.Incarnation == nil || *current.Incarnation != frozen.Process.StartIdentity {
+		return core.EndpointProbe{}, errDiscovery
+	}
+	return probe, nil
+}
+
 // ProbeBindings observes one saved server's selected pane IDs without writing
 // metadata. A live result is a complete inventory only for those IDs.
 func (c Client) ProbeBindings(ctx context.Context, recorded core.ServerEvidence, paneIDs []string) (core.EndpointProbe, error) {

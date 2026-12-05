@@ -19,22 +19,26 @@ import (
 // EnsureServerID finds or initializes the Go server ID on an explicitly
 // selected socket. Read-only callers use ProbeBinding instead.
 func (c Client) EnsureServerID(ctx context.Context, socket string) (string, error) {
-	return c.ensureServerID(ctx, socket, nil)
+	return c.ensureServerID(ctx, socket, nil, false)
 }
 
 // EnsureServerIDForPane initializes identity only inside the observed server
 // and pane incarnation, with the native tmux start coordinates checked in
 // the same command as the conditional write.
 func (c Client) EnsureServerIDForPane(ctx context.Context, frozen PaneSnapshot) (string, error) {
+	return c.ensureServerIDForPane(ctx, frozen, false)
+}
+
+func (c Client) ensureServerIDForPane(ctx context.Context, frozen PaneSnapshot, allowConcurrent bool) (string, error) {
 	if frozen.Server.Host != "tmux" || frozen.Server.Socket != frozen.Pane.Server ||
 		frozen.Server.PID == 0 || frozen.Server.StartTime == "" ||
 		frozen.Process.PID == 0 || !validPane(frozen.Pane.PaneID) {
 		return "", errDiscovery
 	}
-	return c.ensureServerID(ctx, frozen.Pane.Server, &frozen)
+	return c.ensureServerID(ctx, frozen.Pane.Server, &frozen, allowConcurrent)
 }
 
-func (c Client) ensureServerID(ctx context.Context, socket string, frozen *PaneSnapshot) (string, error) {
+func (c Client) ensureServerID(ctx context.Context, socket string, frozen *PaneSnapshot, allowConcurrent bool) (string, error) {
 	read := func() (string, error) {
 		value, err := c.run(ctx, socket, 128, nil, "show-options", "-s", "-q", "-v", ServerIDOption)
 		return strings.TrimSuffix(value, "\n"), err
@@ -61,14 +65,23 @@ func (c Client) ensureServerID(ctx context.Context, socket string, frozen *PaneS
 				formatEqual("start_time", frozen.Server.StartTime))
 			set = []string{"if-shell", "-F", "-t", pane, condition, strings.Join(set, " "), "display-message -p TMT_GO_GUARD_CHANGED"}
 		}
-		if out, err := c.run(ctx, socket, 128, nil, set...); err != nil {
-			return "", err
+		out, writeErr := c.run(ctx, socket, 128, nil, set...)
+		if writeErr != nil {
+			// The guarded set-only-if-absent can lose a race. Only a
+			// completed tmux exit permits checking for the winning ID.
+			var exit *commandExit
+			if !allowConcurrent || !errors.As(writeErr, &exit) || exit.status < 1 || exit.status > 255 {
+				return "", writeErr
+			}
 		} else if strings.TrimSpace(out) == "TMT_GO_GUARD_CHANGED" {
 			return "", errDiscovery
 		}
 		id, err = read()
 		if err != nil {
 			return "", err
+		}
+		if writeErr != nil && !serverID(id) {
+			return "", writeErr
 		}
 	}
 	if !serverID(id) {

@@ -4,9 +4,11 @@ package tmux
 
 import (
 	"context"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -206,6 +208,70 @@ func TestPublishBindingKeepsNativeMetadataOnPrivateServer(t *testing.T) {
 	wrong, _ := client.ProbeBinding(t.Context(), ports.PaneRef{Server: pane.Server, PaneID: "%9999"})
 	if wrong.State != core.EndpointProbeUnknown {
 		t.Fatalf("missing exact pane proved a binding: %+v", wrong)
+	}
+}
+
+func TestEnsureServerIDForPaneReadsBackOnlyCompletedWrites(t *testing.T) {
+	pane := ports.PaneRef{Server: "/private-test/socket", PaneID: "%1"}
+	frozen := PaneSnapshot{
+		Pane:    pane,
+		Server:  core.ServerEvidence{Host: "tmux", Socket: pane.Server, PID: 101, StartTime: "1700000000"},
+		Process: core.ProcessIncarnation{PID: 102, StartIdentity: "pane-start"},
+	}
+	for _, tc := range []struct {
+		name, readback string
+		write          ports.Bounded
+		err            error
+		want           string
+		wantReads      int
+		existingCaller bool
+	}{
+		{name: "conditional write wins", readback: testServerID, want: testServerID, wantReads: 2},
+		{name: "completed concurrent winner", write: ports.Bounded{ExitCode: 1}, readback: testServerID, want: testServerID, wantReads: 2},
+		{name: "existing guarded caller keeps completed error", write: ports.Bounded{ExitCode: 1}, readback: testServerID, wantReads: 1, existingCaller: true},
+		{name: "completed error without a valid winner", write: ports.Bounded{ExitCode: 1}, readback: "invalid", wantReads: 2},
+		{name: "guard observes drift", write: ports.Bounded{Stdout: []byte("TMT_GO_GUARD_CHANGED\n")}, wantReads: 1},
+		{name: "cleanup unconfirmed", err: process.ErrChildCleanupUnconfirmed, wantReads: 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			reads, writes := 0, 0
+			client := Client{Path: "/fixture/tmux", Process: runFunc(func(_ context.Context, spec ports.ProcessSpec) (ports.Bounded, error) {
+				if len(spec.Args) < 4 || !slices.Equal(spec.Args[:3], []string{"-u", "-S", pane.Server}) {
+					t.Fatalf("operation left the explicit socket: %q", spec.Args)
+				}
+				switch spec.Args[3] {
+				case "show-options":
+					reads++
+					if reads == 1 {
+						return ports.Bounded{}, nil
+					}
+					return ports.Bounded{Stdout: []byte(tc.readback + "\n")}, nil
+				case "if-shell":
+					writes++
+					if len(spec.Args) != 10 || spec.Args[6] != pane.PaneID ||
+						!strings.HasPrefix(spec.Args[8], "set-option -s -o "+ServerIDOption+" ") {
+						t.Fatalf("publication lost its conditional pane or unset-only option: %q", spec.Args)
+					}
+					return tc.write, tc.err
+				default:
+					t.Fatalf("unexpected command: %q", spec.Args)
+					return ports.Bounded{}, nil
+				}
+			})}
+			ensure := client.EnsureServerIDForPane
+			if !tc.existingCaller {
+				ensure = func(ctx context.Context, pane PaneSnapshot) (string, error) {
+					return client.ensureServerIDForPane(ctx, pane, true)
+				}
+			}
+			id, err := ensure(t.Context(), frozen)
+			if id != tc.want || (err != nil) != (tc.want == "") || reads != tc.wantReads || writes != 1 {
+				t.Fatalf("ID=%q err=%v reads=%d writes=%d, want %q and %d reads", id, err, reads, writes, tc.want, tc.wantReads)
+			}
+			if tc.err != nil && !errors.Is(err, tc.err) {
+				t.Fatalf("lost underlying process error: %v", err)
+			}
+		})
 	}
 }
 

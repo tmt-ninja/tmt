@@ -428,15 +428,9 @@ func (app application) readDirectCheckBinding(ctx context.Context, client tmux.C
 	if err != nil {
 		return bindingEntry{}, checkIdentityFailure(err)
 	}
-	if len(candidates) == 0 {
-		return bindingEntry{}, nil
-	}
-	probe, err := client.ProbeBinding(ctx, pane)
+	probe, err := client.ProbeCheckBinding(ctx, pane)
 	if err != nil {
 		return bindingEntry{}, checkEndpointFailure()
-	}
-	if probe.State != core.EndpointProbeLive {
-		return bindingEntry{}, nil
 	}
 	for _, candidate := range candidates {
 		if candidate.binding.Server.ID != probe.Server.ID {
