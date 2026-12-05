@@ -2,14 +2,65 @@ package cli
 
 import (
 	"context"
+	"os"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/channel"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/drivers/codex"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/output"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 )
+
+func independentCodexLocatorsAbsent(lookup func(string) (string, bool)) bool {
+	_, nativeLaunch := lookup("TMT_LAUNCH_OBSERVATION")
+	_, isolatedLaunch := lookup("TMT_GO_HOOK_LAUNCH")
+	_, channelScope := channel.ReadCodexHookScope(lookup)
+	return !nativeLaunch && !isolatedLaunch && !channelScope
+}
+
+func (app application) withIndependentCodex(ctx context.Context, root home.Root, selection *string, use independentHookUse) (output.Report, bool) {
+	tmuxSocket, _ := app.caller.lookup("TMUX")
+	pane, _ := app.caller.lookup("TMUX_PANE")
+	if tmuxSocket == "" || pane == "" || !independentCodexLocatorsAbsent(app.caller.lookup) {
+		return hookReport{}, false
+	}
+	observed, err := (runtime.Observer{Process: process.Runner{}}).ObserveCodexDigestHost(ctx, os.Getpid())
+	if err != nil || observed.Kind != runtime.CodexDigestHostIndependent {
+		return hookReport{}, false
+	}
+	return app.withIndependentTmuxHook(ctx, root, "codex", selection, func(pid int) bool { return pid == observed.PID }, use)
+}
+
+func (app application) runIndependentCodexPrompt(ctx context.Context, root home.Root, prompt codex.ActivityHook) (output.Report, bool) {
+	return app.withIndependentCodex(ctx, root, nil, func(store ports.Store, current *core.ResumeSnapshot,
+		probe core.EndpointProbe, incarnation core.ProcessIncarnation, read func() (*core.ResumeSnapshot, error),
+	) output.Report {
+		current = admitIndependentHookKey(ctx, store, current, incarnation, core.DriverCodex, prompt.Session, read)
+		if current == nil {
+			return hookReport{}
+		}
+		binding := *current.PriorBinding
+		target := managedPromptTarget{binding: binding, probe: probe, driver: core.DriverCodex, session: prompt.Session}
+		event := ports.CodexHookObservation{Expected: binding, Runtime: incarnation, Session: prompt.Session,
+			Turn: prompt.Turn, Model: prompt.Model, Prompt: prompt.Prompt, Kind: core.CodexHookTurnStarted,
+			Mode: core.ResumeRuntimeEmbedded, ObservedAtMs: hookNowMs()}
+		text, published, err := commitManagedPrompt(ctx, store, target,
+			func() (string, error) {
+				return renderPromptBoundary(ctx, root, store, target, event.Prompt, &event.KeepOwner)
+			},
+			func(repo ports.BindingRepo) (bool, error) { return repo.ObserveCodexHook(event) })
+		if err != nil {
+			return codexHookReport{}
+		}
+		if published {
+			noteHookWorkspace(ctx, binding.Server)
+		}
+		return hookReport{context: text}
+	})
+}
 
 func (app application) runCodexActivity(ctx context.Context, root home.Root, launch *hookCoordinates,
 	event codex.ActivityHook, activityOnly bool,

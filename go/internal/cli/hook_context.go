@@ -238,11 +238,19 @@ func commitManagedPrompt(ctx context.Context, store ports.Store, target managedP
 	return encodeHookEventContext("UserPromptSubmit", text), true, nil
 }
 
-// withIndependentClaude observes one exact ownerless tmux caller and keeps
+type independentHookUse func(ports.Store, *core.ResumeSnapshot, core.EndpointProbe, core.ProcessIncarnation,
+	func() (*core.ResumeSnapshot, error)) output.Report
+
+func (app application) withIndependentClaude(ctx context.Context, root home.Root, selection *string, use independentHookUse) (output.Report, bool) {
+	return app.withIndependentTmuxHook(ctx, root, "claude", selection,
+		func(pid int) bool { return claudeHookPIDMatches(app.caller.lookup, pid) }, use)
+}
+
+// withIndependentTmuxHook observes one exact ownerless tmux caller and keeps
 // its bounded store open for the callback. The handled flag distinguishes a
 // matched binding with an unproved process from a caller with no such binding.
-func (app application) withIndependentClaude(ctx context.Context, root home.Root, selection *string,
-	use func(ports.Store, *core.ResumeSnapshot, core.EndpointProbe, core.ProcessIncarnation, func() (*core.ResumeSnapshot, error)) output.Report,
+func (app application) withIndependentTmuxHook(ctx context.Context, root home.Root, provider string, selection *string,
+	matchesPID func(int) bool, use independentHookUse,
 ) (output.Report, bool) {
 	tmuxEnv, _ := app.caller.lookup("TMUX")
 	paneEnv, _ := app.caller.lookup("TMUX_PANE")
@@ -298,8 +306,8 @@ func (app application) withIndependentClaude(ctx context.Context, root home.Root
 	if err != nil || current == nil {
 		return hookReport{}, false
 	}
-	main, err := (runtime.Observer{Process: process.Runner{}}).MainInPane(ctx, os.Getpid(), int(probe.Panes[0].PID), "claude")
-	if err != nil || !main.Valid() || !claudeHookPIDMatches(app.caller.lookup, main.PID) {
+	main, err := (runtime.Observer{Process: process.Runner{}}).MainInPane(ctx, os.Getpid(), int(probe.Panes[0].PID), provider)
+	if err != nil || !main.Valid() || !matchesPID(main.PID) {
 		return hookReport{}, true
 	}
 	incarnation := core.ProcessIncarnation{PID: uint64(main.PID), StartIdentity: main.Start}
@@ -321,7 +329,7 @@ func (app application) commitIndependentClaudePrompt(ctx context.Context, root h
 	store ports.Store, current *core.ResumeSnapshot, probe core.EndpointProbe, incarnation core.ProcessIncarnation,
 	read func() (*core.ResumeSnapshot, error),
 ) output.Report {
-	current = admitIndependentClaudeKey(ctx, store, current, incarnation, session, read)
+	current = admitIndependentHookKey(ctx, store, current, incarnation, core.DriverClaude, session, read)
 	if current == nil {
 		return hookReport{}
 	}
@@ -343,13 +351,13 @@ func (app application) commitIndependentClaudePrompt(ctx context.Context, root h
 	return hookReport{context: text}
 }
 
-func admitIndependentClaudeKey(ctx context.Context, store ports.Store, current *core.ResumeSnapshot,
-	incarnation core.ProcessIncarnation, session string, read func() (*core.ResumeSnapshot, error),
+func admitIndependentHookKey(ctx context.Context, store ports.Store, current *core.ResumeSnapshot,
+	incarnation core.ProcessIncarnation, driver core.DriverName, session string, read func() (*core.ResumeSnapshot, error),
 ) *core.ResumeSnapshot {
 	initial := *current.PriorBinding
 	if initial.Session == (core.BindingSessionState{RuntimeState: "unknown"}) && current.Selected == nil {
 		event := ports.InitialSessionAdoption{Expected: initial, Fence: current.Fence, Runtime: incarnation,
-			Driver: core.DriverClaude, ProviderSession: session, ObservedAtMs: hookNowMs()}
+			Driver: driver, ProviderSession: session, ObservedAtMs: hookNowMs()}
 		var adopted bool
 		if err := hookCommit(ctx, store, func(tx ports.StoreTx) error {
 			var err error

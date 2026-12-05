@@ -2931,6 +2931,14 @@ the job-style advisory wake in orch_job_wake.go; decide whether to keep it
   writer, including absence. A final requiring a new batch uses a fresh ID
   and its receipt keeps the recorded null coordinate, as in native
   responses/capture.rs::capture_turn_end.
+  Ownerless Codex prompt admission over 5a981a29c6 covers an exact independent
+  tmux caller, initial empty-key adoption, current-session rendering on a
+  repeat or turnless prompt, and one batch per admitted turn. Codex handoff:
+  `hook_callback.go::dispatchHook`, `hook_codex_activity.go::independentCodexLocatorsAbsent`,
+  `withIndependentCodex`, `runIndependentCodexPrompt`,
+  `drivers/codex/hook_payload.go::DecodeIndependentPrompt`,
+  `storage/codex_hook.go::ObserveCodexHook` and `codex_activity.go::observeCodexTurnStart`.
+  Ownerless Codex same-key lifecycle and Stop are the next slices.
   Landed: poc/go is 8219a1b3c0 (12-05 ~08:40 JST). It holds the CLI-30 batch
   2 API pairs; the Digest claim, flush and wake.step pairs, offline and
   live; the orch pairs and why producers and the live 'orch job send' pair,

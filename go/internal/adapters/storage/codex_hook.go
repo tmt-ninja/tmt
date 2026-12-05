@@ -14,9 +14,10 @@ func (r bindingRows) ObserveCodexHook(event ports.CodexHookObservation) (bool, e
 	shared := event.Mode == core.ResumeRuntimeShared
 	// CaptureStore owns terminal activities and their durable receipts.
 	turnStart := event.Kind == core.CodexHookTurnStarted
+	independent := turnStart && !shared && event.Owner == (core.ProcessIncarnation{})
 	if (event.Mode != core.ResumeRuntimeEmbedded && !shared) ||
-		(!codexLifecycleKind(event.Kind) && !turnStart) || (turnStart && !validStart(event.Turn)) ||
-		!safeTime(event.ObservedAtMs) || !safeTime(event.Owner.PID) || !validStart(event.Owner.StartIdentity) ||
+		(!codexLifecycleKind(event.Kind) && !turnStart) || (turnStart && !(independent && event.Turn == "") && !validStart(event.Turn)) ||
+		!safeTime(event.ObservedAtMs) || !independent && (!safeTime(event.Owner.PID) || !validStart(event.Owner.StartIdentity)) ||
 		!safeTime(event.Runtime.PID) || !validStart(event.Runtime.StartIdentity) || !validStart(event.Session) {
 		return false, nil
 	}
@@ -24,11 +25,17 @@ func (r bindingRows) ObserveCodexHook(event ports.CodexHookObservation) (bool, e
 	if err != nil || !matchBinding(binding, &event.Expected, false) || binding.Session.PlainProgram != nil {
 		return false, err
 	}
+	session := binding.Session
+	if independent {
+		if binding.Server.Host != "tmux" || session.LaunchOwner != nil || session.Runtime == nil || *session.Runtime != event.Runtime {
+			return false, nil
+		}
+		return r.observeCodexTurnStart(event, "")
+	}
 	launch, err := r.findLaunchIntent(ports.LaunchIntent{Expected: *binding, Owner: event.Owner})
 	if err != nil || launch == nil || launch.driver != core.DriverCodex || event.ObservedAtMs < launch.starts {
 		return false, err
 	}
-	session := binding.Session
 	switch launch.status {
 	case "intent", "pending":
 		if shared || turnStart || session.RuntimeState == "running" || session.Runtime != nil && *session.Runtime == event.Runtime ||

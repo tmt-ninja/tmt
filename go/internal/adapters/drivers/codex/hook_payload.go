@@ -84,6 +84,22 @@ type ActivityHook struct {
 	Prompt      *string
 }
 
+// DecodeIndependentPrompt follows native decode_prompt independently of
+// decode_activity: a valid session can ask for context without a turn ID.
+func DecodeIndependentPrompt(input []byte) (ActivityHook, bool) {
+	var wire struct {
+		Event   string `json:"hook_event_name"`
+		Session string `json:"session_id"`
+	}
+	if !decodeHookPayload(input, &wire) || wire.Event != "UserPromptSubmit" || !validHookSession(wire.Session) {
+		return ActivityHook{}, false
+	}
+	if event, ok := DecodeActivityHook(input); ok {
+		return event, true
+	}
+	return ActivityHook{Session: wire.Session, Kind: HookTurnStarted}, true
+}
+
 // DecodeActivityHook requires Codex's exact turn identifier. A subagent
 // interrupt cannot end the main turn, and subagent models are never learned.
 func DecodeActivityHook(input []byte) (ActivityHook, bool) {

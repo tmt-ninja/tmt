@@ -207,6 +207,13 @@ func (app application) dispatchHook(ctx context.Context, root home.Root, inv inv
 		return app.runPiHook(ctx, root, body, scope, inv.has("activity-only"))
 	}
 	if provider == "codex" {
+		if !ok && !inv.has("activity-only") {
+			if prompt, decoded := codex.DecodeIndependentPrompt(body); decoded {
+				if report, handled := app.runIndependentCodexPrompt(ctx, root, prompt); handled {
+					return report
+				}
+			}
+		}
 		var scope *hookCoordinates
 		if ok {
 			scope = &launch

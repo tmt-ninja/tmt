@@ -525,6 +525,32 @@ func TestCodexHookSharedLeaseKeepsForegroundAndThread(t *testing.T) {
 	}
 }
 
+func TestIndependentCodexPromptWriterKeepsRepeatAndTurnlessReadOnly(t *testing.T) {
+	parallelStorageFixture(t)
+	store := bindingFixture(t)
+	binding := publishBindingFixture(t, store, reservationFixture(bindingID1, bindingOwnerID, "%1"))
+	adoption := initialSessionTestInput(resumeFixtureSnapshot(t, store, binding.IdentityID), core.DriverCodex)
+	writeBindingTest(t, store, func(tx ports.StoreTx) error {
+		ok, err := tx.Bindings().AdoptInitialSession(adoption)
+		requireBindingChange(t, ok, err, true)
+		return nil
+	})
+	binding = *resumeFixtureSnapshot(t, store, binding.IdentityID).PriorBinding
+	event := ports.CodexHookObservation{Expected: binding, Runtime: adoption.Runtime, Session: adoption.ProviderSession,
+		Mode: core.ResumeRuntimeEmbedded, Kind: core.CodexHookTurnStarted, Turn: "turn", ObservedAtMs: 2600}
+	observeCodexFixture(t, store, event, true)
+	cursor := roomFixtureCursor(t, store)
+	event.ObservedAtMs++
+	observeCodexFixture(t, store, event, true)
+	event.Turn = ""
+	observeCodexFixture(t, store, event, true)
+	event.Session = "foreign"
+	observeCodexFixture(t, store, event, false)
+	if roomFixtureCursor(t, store) != cursor {
+		t.Fatal("repeat, turnless or foreign prompt changed durable state")
+	}
+}
+
 func TestCorrelatedPromptReleasesOvertakenCapturesAndDoesNotRebind(t *testing.T) {
 	parallelStorageFixture(t)
 	store := bindingFixture(t)
