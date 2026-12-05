@@ -196,6 +196,7 @@ impl App {
                 .is_none_or(|input| matches!(input.compose, Compose::Talk { .. }))
                 .then(|| shell_prefix(projection.text?.as_str()).map(|shell| shell.visibility))
                 .flatten(),
+            newline: self.newline_key(),
             checklist: !self.modal_open()
                 && self.ctrl_l_is_checklist()
                 && self.conversation_checklist_key().is_some(),
