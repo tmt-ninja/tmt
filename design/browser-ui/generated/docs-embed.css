@@ -1975,6 +1975,7 @@ a.tmt-block-mention:focus-visible {
   }
 }
 .tmt-block-images {
+  --tmt-block-image-height: 180px;
   display: flex;
   flex-direction: column;
   gap: var(--tmt-ui-space-s);
@@ -2022,25 +2023,20 @@ a.tmt-block-mention:focus-visible {
   margin: 0;
 }
 .tmt-block-images figure > button {
-  border: 0;
-  padding: 0;
-  background: transparent;
   cursor: pointer;
 }
 .tmt-block-images figure img,
 .tmt-block-image-placeholder {
   display: block;
-  height: 180px;
+  height: var(--tmt-block-image-height);
   max-width: 100%;
   object-fit: contain;
 }
-.tmt-block-images[data-size='s'] figure img,
-.tmt-block-images[data-size='s'] .tmt-block-image-placeholder {
-  height: 140px;
+.tmt-block-images[data-size='s'] {
+  --tmt-block-image-height: 140px;
 }
-.tmt-block-images[data-size='l'] figure img,
-.tmt-block-images[data-size='l'] .tmt-block-image-placeholder {
-  height: 240px;
+.tmt-block-images[data-size='l'] {
+  --tmt-block-image-height: 240px;
 }
 
 .tmt-block-image-placeholder {
@@ -2060,14 +2056,26 @@ a.tmt-block-mention:focus-visible {
   text-align: center;
 }
 
+.tmt-block-images figure > .tmt-block-image-failed {
+  box-sizing: content-box;
+}
+
 .tmt-block-images[data-layout='grid'] figure > button {
   display: block;
+  box-sizing: border-box;
   width: 100%;
+}
+
+.tmt-block-images[data-layout='grid'] figure > button > img {
+  margin-inline: auto;
 }
 .tmt-block-images[data-layout='grid'] .tmt-block-image-placeholder {
   width: 100%;
   height: auto;
   aspect-ratio: 4/3;
+}
+.tmt-block-images[data-layout='grid'] figure > .tmt-block-image-failed {
+  width: auto;
 }
 .tmt-block-image-controls,
 .tmt-block-image-viewer-controls,
@@ -2146,17 +2154,14 @@ a.tmt-block-mention:focus-visible {
   font-variant-numeric: tabular-nums;
 }
 @media (max-width: 760px) {
-  .tmt-block-images figure img,
-  .tmt-block-image-placeholder {
-    height: 120px;
+  .tmt-block-images {
+    --tmt-block-image-height: 120px;
   }
-  .tmt-block-images[data-size='s'] figure img,
-  .tmt-block-images[data-size='s'] .tmt-block-image-placeholder {
-    height: 96px;
+  .tmt-block-images[data-size='s'] {
+    --tmt-block-image-height: 96px;
   }
-  .tmt-block-images[data-size='l'] figure img,
-  .tmt-block-images[data-size='l'] .tmt-block-image-placeholder {
-    height: 160px;
+  .tmt-block-images[data-size='l'] {
+    --tmt-block-image-height: 160px;
   }
   .tmt-block-image-controls button {
     display: none;
@@ -2218,12 +2223,23 @@ a.tmt-block-mention:focus-visible {
     gap: var(--tmt-ui-space-xs);
   }
 }
-.tmt-block-mockup {
-  box-sizing: border-box;
+
+.tmt-block-mockup,
+.tmt-block-mockup-full-viewport,
+.tmt-block-images {
+  --tmt-block-frame-inset: 16px;
+}
+
+.tmt-block-mockup,
+.tmt-block-images figure > button,
+.tmt-block-images figure > .tmt-block-image-failed {
   overflow: clip;
   border: var(--tmt-ui-rule-width) solid var(--tmt-ui-surface-rule);
   border-radius: var(--tmt-ui-radius-card);
   background: var(--tmt-ui-surface-sheet);
+}
+.tmt-block-mockup {
+  box-sizing: border-box;
 }
 
 .tmt-block-mockup-toolbar {
@@ -2303,7 +2319,13 @@ a.tmt-block-mention:focus-visible {
   flex-direction: column;
   align-items: center;
   gap: 16px;
-  padding: 16px;
+}
+
+.tmt-block-mockup-well,
+.tmt-block-mockup-full-viewport,
+.tmt-block-images figure > button,
+.tmt-block-images figure > .tmt-block-image-failed {
+  padding: var(--tmt-block-frame-inset);
   background: var(--tmt-ui-surface-hover);
 }
 :is(.tmt-block-mockup-well, .tmt-block-mockup-full-viewport)[data-arrangement='side'] {
@@ -2423,17 +2445,14 @@ a.tmt-block-mention:focus-visible {
   .tmt-block-question-choices {
     flex-direction: column;
   }
-  .tmt-block-images figure img,
-  .tmt-block-image-placeholder {
-    height: 120px;
+  .tmt-block-images {
+    --tmt-block-image-height: 120px;
   }
-  .tmt-block-images[data-size='s'] figure img,
-  .tmt-block-images[data-size='s'] .tmt-block-image-placeholder {
-    height: 96px;
+  .tmt-block-images[data-size='s'] {
+    --tmt-block-image-height: 96px;
   }
-  .tmt-block-images[data-size='l'] figure img,
-  .tmt-block-images[data-size='l'] .tmt-block-image-placeholder {
-    height: 160px;
+  .tmt-block-images[data-size='l'] {
+    --tmt-block-image-height: 160px;
   }
   .tmt-block-images[data-layout='grid'] figure img {
     height: auto;
