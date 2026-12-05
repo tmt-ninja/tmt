@@ -588,6 +588,7 @@ fn record_identity_target_set_and_asset_descriptors_fail_before_assets() {
         "schema",
         "target missing",
         "target extra",
+        "retired target malformed",
         "name",
         "url",
         "size",
@@ -606,6 +607,10 @@ fn record_identity_target_set_and_asset_descriptors_fail_before_assets() {
                 v["archives"].as_object_mut().unwrap().remove(TARGET);
             }
             "target extra" => v["archives"]["unknown"] = json!({}),
+            "retired target malformed" => {
+                v["archives"][tmt_core::native_install::RETIRED_TARGET] =
+                    json!({"name":"other.tar.gz"});
+            }
             "name" => v["manifest"]["name"] = "other.json".into(),
             "url" => v["manifest"]["url"] = "https://api.github.com/asset".into(),
             "size" => v["manifest"]["size"] = 0.into(),
@@ -619,6 +624,42 @@ fn record_identity_target_set_and_asset_descriptors_fail_before_assets() {
         );
         assert_eq!(fixture.calls.len(), 2);
     }
+}
+
+#[test]
+fn an_index_from_before_the_intel_mac_drop_is_read_and_its_intel_archive_never_chosen() {
+    let mut fixture = Fixture::new(Product::Cli, "1.2.4");
+    let record = fixture.record();
+    fixture.change(&record, |v| {
+        // Releases published before 12-05 also list Intel Mac (#7273).
+        let mut intel = v["archives"][TARGET].clone();
+        let name = format!(
+            "{}-{}.tar.gz",
+            Product::Cli.package(),
+            tmt_core::native_install::RETIRED_TARGET
+        );
+        let url = intel["url"]
+            .as_str()
+            .unwrap()
+            .replace(TARGET, tmt_core::native_install::RETIRED_TARGET);
+        intel["name"] = name.into();
+        intel["url"] = url.into();
+        v["archives"][tmt_core::native_install::RETIRED_TARGET] = intel;
+    });
+    fixture.rebind();
+    let downloaded = fixture.run(Product::Cli, Channel::Stable, None).unwrap();
+    assert_eq!(
+        downloaded.archive_name,
+        format!("{}-{TARGET}.tar.gz", Product::Cli.package())
+    );
+    assert!(
+        !fixture
+            .calls
+            .iter()
+            .any(|url| url.contains(tmt_core::native_install::RETIRED_TARGET)),
+        "the Intel archive is never fetched: {:?}",
+        fixture.calls
+    );
 }
 
 #[test]

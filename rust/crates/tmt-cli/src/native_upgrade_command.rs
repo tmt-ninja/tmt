@@ -38,6 +38,12 @@ pub fn execute_with_schema_consent(
     allow_schema_ahead: bool,
     mode: OutputMode,
 ) -> io::Result<u8> {
+    // Before any warning, fetch or write: an Intel Mac has nothing to upgrade to (#7273).
+    if let Some(refusal) =
+        crate::native_install_command::platform_refusal("NATIVE_INSTALL_UNSUPPORTED")
+    {
+        return refusal.publish(mode);
+    }
     if allow_schema_ahead {
         writeln!(
             tmt_cli_style::stream::stderr(),

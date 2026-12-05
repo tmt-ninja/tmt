@@ -358,14 +358,13 @@ pub(crate) fn install_offered_at(
     progress: native_install::ProgressObserver<'_>,
 ) -> Result<(Value, Human), Failure> {
     if let (Some(prefix), Some(selected)) = (selected_prefix, selected_version) {
+        if let Some(refusal) =
+            crate::native_install_command::platform_refusal("EXTENSION_UNSUPPORTED")
+        {
+            return Err(refusal);
+        }
         let target = tmt_core::native_install::native_target(env::consts::OS, env::consts::ARCH)
-            .ok_or_else(|| {
-                Failure::new(
-                    "EXTENSION_UNSUPPORTED",
-                    "This platform has no native release.",
-                    1,
-                )
-            })?;
+            .expect("a platform with no refusal has a native target");
         let request = native_install::ReleaseInstallRequest {
             prefix,
             target,
