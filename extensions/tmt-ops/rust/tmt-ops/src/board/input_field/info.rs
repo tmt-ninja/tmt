@@ -1,6 +1,6 @@
 //! One presentation of acquired recipient counts and optional context usage.
 use super::*;
-use crate::board::{inventory::ContextUsage, unread::Count};
+use crate::board::{app::NewlineKey, inventory::ContextUsage, unread::Count};
 use ratatui::text::Span;
 use tmt_cli_style::{
     Glyphs,
@@ -14,6 +14,7 @@ pub(in crate::board) struct Info<'a> {
     pub focused: bool,
     pub cut: bool,
     pub shell: Option<crate::board::composer::RunVisibility>,
+    pub newline: NewlineKey,
     pub checklist: bool,
     pub keep_reply: bool,
     pub keep_reply_key: Option<String>,
@@ -137,7 +138,7 @@ impl Info<'_> {
                 Role::Muted,
             ));
             items.push((
-                "⇧⏎".into(),
+                self.newline.inline_label().into(),
                 if words {
                     " new line".into()
                 } else {
@@ -272,6 +273,7 @@ mod tests {
             focused: true,
             cut: false,
             shell: None,
+            newline: NewlineKey::Alt,
             checklist: true,
             keep_reply: false,
             keep_reply_key: Some("^K".into()),
@@ -411,6 +413,40 @@ mod tests {
     }
 
     #[test]
+    fn run_composer_shows_a_newline_key_the_terminal_supports() {
+        use crate::board::composer::RunVisibility;
+        for width in [160, 100, 80, 60] {
+            for (newline, expected, absent) in [
+                (NewlineKey::Alt, "Alt+Enter", "⇧⏎"),
+                (NewlineKey::Shift, "⇧⏎", "Alt+Enter"),
+            ] {
+                let info = Info {
+                    glyphs: Glyphs::Unicode,
+                    name: "worker",
+                    focused: true,
+                    cut: false,
+                    shell: Some(RunVisibility::Public),
+                    newline,
+                    checklist: true,
+                    keep_reply: false,
+                    keep_reply_key: None,
+                    unread: None,
+                    context: None,
+                };
+                let area = Rect::new(0, 0, width, 2);
+                let mut buffer = Buffer::empty(area);
+                info.paint(&mut buffer, area, Look::default(), false);
+                let row: String = buffer.content[usize::from(width)..]
+                    .iter()
+                    .map(|cell| cell.symbol())
+                    .collect();
+                assert!(row.contains(expected), "{width}: {row}");
+                assert!(!row.contains(absent), "{width}: {row}");
+            }
+        }
+    }
+
+    #[test]
     fn context_keeps_known_zero_and_omits_an_unknown_window_and_observation() {
         let look = Look::default();
         let mut info = Info {
@@ -419,6 +455,7 @@ mod tests {
             focused: true,
             cut: false,
             shell: None,
+            newline: NewlineKey::Alt,
             checklist: false,
             keep_reply: false,
             keep_reply_key: None,

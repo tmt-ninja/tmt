@@ -1239,6 +1239,14 @@ pub(in crate::board) enum NewlineKey {
 }
 
 impl NewlineKey {
+    /// The key shown on the inline Run composer.
+    pub(in crate::board) fn inline_label(self) -> &'static str {
+        match self {
+            Self::Shift => "⇧⏎",
+            Self::Alt => "Alt+Enter",
+        }
+    }
+
     /// The footer caption, in words.
     pub(in crate::board) fn hint(self) -> &'static str {
         match self {
