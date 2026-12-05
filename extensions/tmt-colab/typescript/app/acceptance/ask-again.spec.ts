@@ -35,13 +35,25 @@ for (const surface of ['chat', 'thread'])
       const created = createPage(
         world,
         'Ask one recipient again',
-        '<p id="quote">One original comment, two recipients.</p>',
+        '<p id="quote">One original comment, two recipients.</p><p id="sibling">A separate discussion.</p>',
         alpha.pane,
       );
       const browser = await pairBrowser(world, 'again-author', { talk: true });
       const page = await openPage(door, browser, created);
+      let siblingThread: string | null = null;
       if (surface === 'chat') await openChat(page);
       else {
+        await selectInRenderer(page, '#sibling');
+        await page.getByTestId('selection-ask').click();
+        const siblingDraft = page
+          .getByRole('dialog', { name: 'Annotate selection' })
+          .getByRole('combobox', { name: 'Message', exact: true });
+        await siblingDraft.fill('A separate discussion.');
+        await siblingDraft.press('Enter');
+        const sibling = discussionThread(page);
+        await expect(sibling.getByTestId('comment-entry')).toContainText('A separate discussion.');
+        siblingThread = await sibling.getAttribute('data-thread-id');
+        await backToComments(page).click();
         await selectInRenderer(page, '#quote');
         await page.getByTestId('selection-ask').click();
       }
@@ -110,7 +122,24 @@ for (const surface of ['chat', 'thread'])
         );
       }
       await captures(page, panel, surface, 'failure');
+      const previousRow = surface === 'thread' ? await again.elementHandle() : undefined;
+      if (surface === 'thread') world.armNextBarrier('after');
       await again.click();
+      if (surface === 'thread') {
+        try {
+          await world.barrierEntered();
+          await backToComments(page).click();
+          await selectThread(page, siblingThread);
+          await expect(discussionThread(page)).toHaveAttribute('data-thread-id', siblingThread!);
+          expect(await previousRow!.evaluate((button) => button.isConnected)).toBe(false);
+          await expect(discussionThread(page).getByTestId('recipient-failure')).toHaveCount(0);
+          await backToComments(page).click();
+          await selectThread(page, threadId);
+          await expect(again).toBeDisabled();
+        } finally {
+          world.releaseBarrier();
+        }
+      }
       try {
         await until(
           () => alpha.received().length === 1,
@@ -141,6 +170,7 @@ for (const surface of ['chat', 'thread'])
         throw new Error(`${(error as Error).message} · Ask again state ${state}`, { cause: error });
       }
       await expect(again).toHaveCount(0);
+      await expect(panel.getByTestId('recipient-failure')).toHaveCount(0);
       await expect(panel.getByTestId('ask-entry')).toHaveCount(2);
       const operations = await panel
         .getByTestId('ask-entry')

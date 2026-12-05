@@ -1023,6 +1023,7 @@ export function ThreadPanel({
       <aside
         className="comments-panel"
         aria-label={text.discussion}
+        tabIndex={-1}
         data-testid="comments-panel"
         data-view="discussion"
         data-thread-id={thread.threadId}

@@ -1,7 +1,7 @@
-import { useContext, useState, type ReactNode } from 'react';
+import { useContext, useRef, useState, type ReactNode } from 'react';
 import { AgentChip } from './components/agent-chip.js';
 import { ConversationPresentation } from './components/conversation-presentation.js';
-import { AskAgainAction } from './ask-again.js';
+import { AskAgainAction, type AskAgainRetry } from './ask-again.js';
 import type { AskBinding } from './ask-panel.js';
 import { ThreadSendFailureContext, type MessageSendFailure } from './comment-send.js';
 import { NoticeLine } from './components/notice-line.js';
@@ -20,12 +20,29 @@ function requestKey(failure: MessageSendFailure) {
 /** The open page owns failed thread deliveries while its composers come and go. */
 export function ThreadSendFailureProvider({ children }: { children: ReactNode }) {
   const [failures, setFailures] = useState<ReadonlyMap<string, MessageSendFailure>>(new Map());
+  const pending = useRef(new Set<string>());
+  const [, updatePending] = useState(0);
   return (
     <ThreadSendFailureContext
       value={{
         entries: [...failures.values()],
         record(failure) {
           setFailures((previous) => new Map(previous).set(requestKey(failure), failure));
+        },
+        retry(failure) {
+          const key = requestKey(failure);
+          return {
+            pending: pending.current.has(key),
+            begin() {
+              if (pending.current.has(key)) return false;
+              pending.current.add(key);
+              updatePending((version) => version + 1);
+              return true;
+            },
+            end() {
+              if (pending.current.delete(key)) updatePending((version) => version + 1);
+            },
+          };
         },
         settle(failure, { adopted }) {
           if (adopted === false) return;
@@ -50,11 +67,13 @@ export function CommentSendFailures({
   failures,
   binding,
   blocked,
+  retry,
   settled,
 }: {
   failures: readonly MessageSendFailure[];
   binding?: AskBinding;
   blocked: boolean;
+  retry?(failure: MessageSendFailure): AskAgainRetry;
   settled(failure: MessageSendFailure, result: { adopted?: boolean }): void;
 }) {
   const chat = useContext(ConversationPresentation) === 'chat';
@@ -81,6 +100,7 @@ export function CommentSendFailures({
               input={failure.input}
               recipient={failure.recipient}
               retryOf={null}
+              retry={retry?.(failure)}
               settled={(outcome) => settled(failure, outcome)}
             />
           )}

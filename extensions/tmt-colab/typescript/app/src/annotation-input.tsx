@@ -847,6 +847,7 @@ export function AnnotationInput({
             {sendFailureNotice}
             <CommentSendFailures
               failures={visibleFailures}
+              retry={failureOwner?.retry}
               binding={binding}
               blocked={blocked || busy || !!recorded}
               settled={(failure, outcome) => {

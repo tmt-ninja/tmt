@@ -1,5 +1,5 @@
 import { createContext } from 'react';
-import type { AskAgainInput } from './ask-again.js';
+import type { AskAgainInput, AskAgainRetry } from './ask-again.js';
 import type { AskBinding } from './ask-panel.js';
 import type { PreviewAttempt } from './ask-preview.js';
 import type { AgentDestination } from './live-ask.js';
@@ -16,6 +16,7 @@ export type MessageSendFailure = {
 export const ThreadSendFailureContext = createContext<{
   entries: readonly MessageSendFailure[];
   record(failure: MessageSendFailure): void;
+  retry(failure: MessageSendFailure): AskAgainRetry;
   settle(failure: MessageSendFailure, outcome: { adopted?: boolean }): void;
 } | null>(null);
 

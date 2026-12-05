@@ -2138,15 +2138,34 @@ function OpenPage({
     : undefined;
   const awaitingAnnotation = handoffSelected && !projectedHandoff;
   useEffect(() => {
-    if (annotationHandoff === undefined || awaitingAnnotation) return;
+    if (
+      annotationHandoff === undefined ||
+      (handoffSelected && discussionPending) ||
+      awaitingAnnotation
+    )
+      return;
     if (projectedHandoff && !projectedHandoff.deleted) {
       if (!listed.some((thread) => threadKey(thread) === annotationHandoff)) setThreadFilter('all');
       binding.current?.markThreadStatusSeen?.(projectedHandoff.ref);
+      // The old composer took focus with it. Do not move focus from a control the reader chose
+      // while publication was pending.
+      if (document.activeElement === document.body) {
+        const discussion = annotationSlot?.parentElement?.querySelector<HTMLElement>(
+          '.comments-panel[data-view="discussion"]:not([hidden])',
+        );
+        const reply = discussion?.querySelector<HTMLElement>(
+          '.conversation-composer .rich-input-field',
+        );
+        (reply ?? discussion)?.focus({ preventScroll: true });
+      }
     }
     setAnnotationHandoff(undefined);
   }, [
     annotationHandoff,
+    annotationSlot,
     awaitingAnnotation,
+    discussionPending,
+    handoffSelected,
     projectedHandoff,
     listed,
     setThreadFilter,
@@ -4910,7 +4929,9 @@ function OpenPage({
                   }
                 >
                   <ReplyBlockReferenceContext value={replyBlockScope}>
-                    <ThreadSendFailureProvider>{content}</ThreadSendFailureProvider>
+                    <ThreadSendFailureProvider key={snapshot.id}>
+                      {content}
+                    </ThreadSendFailureProvider>
                   </ReplyBlockReferenceContext>
                 </PendingMessageContext>
               )}

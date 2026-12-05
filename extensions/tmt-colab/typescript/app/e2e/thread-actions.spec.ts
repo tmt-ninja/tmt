@@ -46,11 +46,16 @@ for (const width of [1440, 390])
         } else if (state === 'agent' || state === 'person') {
           await expect(reopen).toBeEnabled();
           await reopen.focus();
+          await page.keyboard.press('Tab');
+          await expect(reopen).not.toBeFocused();
+          await page.keyboard.press('Shift+Tab');
           await expect(reopen).toBeFocused();
         } else if (state === 'open') {
           await expect(resolve).toBeEnabled();
           await expect(thread.locator('.discussion-quote')).toHaveText('Frozen original quote');
         }
+        if (state === 'deleted' || state === 'disabled')
+          expect(await run(page, 'windowProof')).toEqual({ statusCalls: 0, closes: 0 });
         await expect(
           thread.getByRole('button', { name: 'Delete thread', exact: true }),
         ).toHaveCount(0);

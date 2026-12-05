@@ -1125,6 +1125,7 @@ for (const width of [1440, 390])
       const thread = discussionThread(page);
       await expect(thread.getByTestId('comment-entry')).toHaveCount(1);
       await expect(dialog).toHaveCount(0);
+      await expect(thread.getByRole('combobox', { name: 'Message', exact: true })).toBeFocused();
       const after = await windowGeometry(thread);
       const region = await regionBox(page);
       const directory = process.env.COLAB_2134_CAPTURE_DIR;
