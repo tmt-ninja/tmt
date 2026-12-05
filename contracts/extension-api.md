@@ -167,6 +167,8 @@ remain independent of storage access.
 | `terminal.rename`        | `terminalId`, `name` (string or null)                                                                                                                                         | `terminalId`, `name`: the live extra terminal's cleaned display name or null (see [below](#terminals-under-a-member))                                                                                                                                                                  |
 | `terminal.read`          | `terminalId`                                                                                                                                                                  | `terminalId`, `cols`, `rows`, `cursor`, `text`: one live extra terminal's visible screen as plain text, read-only (see [below](#terminals-under-a-member))                                                                                                                             |
 | `terminal.close`         | `terminalId`, optional `force` (bool)                                                                                                                                         | `terminalId`, `closed`: closes one extra terminal (see [below](#terminals-under-a-member))                                                                                                                                                                                             |
+| `terminalSends.list`     | `{}`                                                                                                                                                                          | `sends`: the lines agents asked to type into another member's terminal that wait for the person or settled in the last 10 minutes, oldest first (see [below](#terminal-sends))                                                                                                         |
+| `terminalSends.answer`   | `sendId`, `allow` (bool), optional `via` (string)                                                                                                                             | The person's Allow or Deny for one waiting line, once; the settled send, or a refusal (see [below](#terminal-sends))                                                                                                                                                                   |
 | `forms.list`             | optional `identityId` (canonical UUID)                                                                                                                                        | `forms`: the open provider forms, oldest first (see [below](#provider-forms))                                                                                                                                                                                                          |
 | `forms.answer`           | `formId`, `answer`                                                                                                                                                            | Sends a client's answer to an open form as the provider's captured keys, once; `{formId, delivered}` or a refusal (see [below](#provider-forms))                                                                                                                                       |
 | `dispatch.show`          | `operationId`                                                                                                                                                                 | Immutable acceptance receipt                                                                                                                                                                                                                                                           |
@@ -768,6 +770,52 @@ also close all of the member's terminals at once within one 5 s bound. That clos
 advisory: the member action stands, and its answer adds `terminalsLeft`, the ids still
 running, only when some are. The stream on a terminal's `socket` is
 [terminal stream v1](terminal-stream-v1.md) with the member stream's access rules.
+
+### Terminal sends
+
+`tmt terminal send <tmt/terminal/id> <line>` types one line, then Enter, into a member's extra
+terminal (#7184). The sender is the identity bound to the pane the command runs from; there is no
+option or envelope field that names it, and without a bound pane the command refuses with
+`CALLER_IDENTITY_AMBIGUOUS`. The line is one nonblank line of the `terminal.run` script text with
+no LF, CR or TAB (`TERMINAL_SEND_INVALID`); there are no raw keys. Core asks the terminal's
+supervisor who owns it; an unknown or ended terminal is `TERMINAL_NOT_FOUND`.
+
+- The owning member and the configured person type directly through the owner's
+  `terminal.run` admission and its refusals: `{state: "typed", terminalId}`.
+- Any other sender's line is a request from the sender to the configured person, with text
+  naming the member, terminal and line. It answers
+  `{state: "pending", sendId, terminalId, expiresAtMs}`; `sendId` is that request's id. One sender sends at most one line a second to one
+  terminal (`TERMINAL_SEND_RATE`), and at most 3 lines wait on one terminal
+  (`TERMINAL_SEND_QUEUE_FULL`); a refusal stores nothing. With no configured person it is
+  `TERMINAL_SEND_NO_PERSON`.
+
+Only the person's Allow or Deny answers such a request. An ordinary `tmt reply`, `tmt answer` or
+response submission is refused with `TERMINAL_SEND_ANSWER_REQUIRED`. A line nobody answers within
+10 minutes expires. Core records the request's final for each outcome, so the sender reads it as an
+ordinary result: `Allowed: the line was typed into <member> › <terminal>.`, `Denied: nothing was
+typed.`, `Expired: nobody answered within 10 minutes; nothing was typed.`, or `Allowed, but nothing
+was typed into <member> › <terminal>: <CODE>.` when typing was refused.
+
+`terminalSends.list` `{}` first settles expired lines, then answers `{sends: [...]}` for every line
+still waiting and every line settled in the last 10 minutes, oldest first, so each open card can
+show how it ended. Each has `sendId`, `terminalId`, `memberId`, `member`, `senderId`, `sender`,
+`line`, `createdAtMs`, `expiresAtMs`, `state` (`pending`; `allowed` while it is typed; then
+`typed`, `denied`, `expired` or `failed`), `failure`, `answeredVia` and `settledAtMs` when known,
+and `terminal`, the terminal's name or `Terminal N` by its place among the member's live
+terminals, when its supervisor still answers as that member.
+
+`terminalSends.answer` `{sendId, allow, via?}` answers one pending, unexpired line once; any other
+is `TERMINAL_SEND_NOT_OPEN`. `via` is a label of at most 64 bytes for where the person answered
+(Remote sets its device name). Deny settles it at once. Allow rechecks that the terminal still runs
+under the member that owned it when the line was sent, then types it through that member's
+`terminal.run` admission; a refusal there (`TERMINAL_BUSY`, `TERMINAL_STALE`, `TERMINAL_NOT_FOUND`
+and the rest) settles it as `failed` with that code, and nothing was typed. The answer is the
+settled send, as in the list, with `state` `typed`, `denied` or `failed`, plus `failure`,
+`answeredVia` and `settledAtMs` when known. Core cannot tell which client calls it, as with
+`forms.answer`. Request history and `requests.show` carry the same line on the request as
+`terminalSend: {terminalId, memberId, line, state, expiresAtMs, settledAtMs, failure?,
+answeredVia?}`, where a pending line past its expiry reads `expired`. Changes advance
+`changes.cursor`.
 
 ### Provider forms
 

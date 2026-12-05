@@ -22,6 +22,7 @@ mod session_tests;
 mod shell;
 mod skills;
 mod terminal;
+pub mod terminal_send;
 mod timeline;
 mod user;
 pub use user::configured_person;
@@ -83,6 +84,8 @@ const OPS: &[&str] = &[
     "terminal.rename",
     "terminal.read",
     "terminal.close",
+    "terminalSends.list",
+    "terminalSends.answer",
     "terminal.command.target",
     "terminal.command.run",
     "terminal.command.keep",
@@ -298,6 +301,22 @@ pub enum Request {
         identity_id: String,
         terminal_id: String,
         command: String,
+    },
+    /// One line into a member's extra terminal (#7184). Built only by `tmt terminal send`
+    /// from its own caller evidence; no JSON operation decodes it.
+    TerminalSend {
+        sender_id: String,
+        terminal_id: String,
+        line: String,
+    },
+    /// The lines waiting for the person's Allow or Deny.
+    TerminalSendsList,
+    /// The person's Allow or Deny for one waiting line.
+    TerminalSendsAnswer {
+        send_id: String,
+        allow: bool,
+        /// Where the person answered: a short label the client gives (a Remote device's name).
+        via: Option<String>,
     },
     /// Opens an extra terminal under a member on any host (#6301).
     TerminalOpen {
@@ -582,6 +601,8 @@ pub fn decode(body: &str) -> Result<Request, Fault> {
         "terminal.close" => terminal::decode_close(input)?,
         "terminal.rename" => terminal::decode_rename(input)?,
         "terminal.read" => terminal::decode_read(input)?,
+        "terminalSends.list" => terminal_send::decode_list(input)?,
+        "terminalSends.answer" => terminal_send::decode_answer(input)?,
         "terminal.command.target"
         | "terminal.command.run"
         | "terminal.command.keep"
@@ -795,6 +816,7 @@ impl Session {
         let settings = if matches!(
             request,
             Request::Dispatch { .. }
+                | Request::TerminalSend { .. }
                 | Request::JobRun { .. }
                 | Request::SendNow { .. }
                 | Request::UserIdentity
@@ -866,6 +888,24 @@ impl Session {
                 terminal_id,
                 command,
             } => terminal::run(paths, storage, &identity_id, &terminal_id, &command),
+            Request::TerminalSend {
+                sender_id,
+                terminal_id,
+                line,
+            } => terminal_send::send(
+                paths,
+                storage,
+                settings.as_ref().expect("terminal send settings"),
+                &sender_id,
+                &terminal_id,
+                &line,
+            ),
+            Request::TerminalSendsList => terminal_send::list(paths, storage),
+            Request::TerminalSendsAnswer {
+                send_id,
+                allow,
+                via,
+            } => terminal_send::answer(paths, storage, &send_id, allow, via.as_deref()),
             Request::SavedTerminal(request) => shell::execute_saved(
                 paths,
                 storage,

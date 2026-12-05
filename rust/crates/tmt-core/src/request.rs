@@ -11,7 +11,11 @@ pub mod inbox;
 pub mod notification;
 pub mod passthrough;
 mod service;
-pub use service::{CapturedReply, RequestService, raise_attention, record_captured_final};
+pub mod terminal_send;
+pub use service::{
+    CapturedReply, RequestService, raise_attention, record_captured_final,
+    record_terminal_send_final,
+};
 
 use crate::endpoint::ServerEvidence;
 use std::{error::Error, fmt};
@@ -407,6 +411,20 @@ pub trait RequestRecords {
     }
     fn write_digest_policy(&mut self, policy: &digest::DigestPolicy) -> Result<(), Self::Error>;
     fn delivery_policy(&self, request_id: &str) -> Result<digest::DeliveryPolicy, Self::Error>;
+    /// Whether the request asks to type a line into a terminal (#7184). Only Allow or Deny,
+    /// through Core, answers such a request; an ordinary reply is refused.
+    fn is_terminal_send(&self, request_id: &str) -> Result<bool, Self::Error> {
+        let _ = request_id;
+        Ok(false)
+    }
+    /// The terminal send a request carries, as stored (#7184).
+    fn terminal_send(
+        &self,
+        request_id: &str,
+    ) -> Result<Option<terminal_send::TerminalSend>, Self::Error> {
+        let _ = request_id;
+        Ok(None)
+    }
     /// The turn-output capture of a passthrough, once its text is in the pane.
     fn passthrough_capture(
         &self,
@@ -887,6 +905,8 @@ pub enum ResponseRejection {
     StateInvalid,
     Conflict,
     Expired,
+    /// A terminal send is answered only with Allow or Deny (#7184).
+    AllowOrDenyRequired,
 }
 
 impl ResponseRejection {
@@ -903,6 +923,7 @@ impl ResponseRejection {
             Self::StateInvalid => "RESPONSE_STATE_INVALID",
             Self::Conflict => "RESPONSE_CONFLICT",
             Self::Expired => "RESPONSE_EXPIRED",
+            Self::AllowOrDenyRequired => "TERMINAL_SEND_ANSWER_REQUIRED",
         }
     }
 }

@@ -199,6 +199,8 @@ pub(crate) enum RemoteOperation {
     RequestsShow,
     RequestsSendNow,
     Result,
+    TerminalSendsList,
+    TerminalSendsAnswer,
 }
 impl RemoteOperation {
     const NAMES: &'static [(&'static str, Self)] = &[
@@ -233,6 +235,8 @@ impl RemoteOperation {
         ("requests.show", Self::RequestsShow),
         ("requests.sendNow", Self::RequestsSendNow),
         ("result", Self::Result),
+        ("terminalSends.list", Self::TerminalSendsList),
+        ("terminalSends.answer", Self::TerminalSendsAnswer),
     ];
     pub(crate) fn parse(name: &str) -> Option<Self> {
         Self::NAMES
@@ -271,6 +275,8 @@ impl RemoteOperation {
             Self::RequestsShow => OperationClass::Read,
             Self::RequestsSendNow => OperationClass::Effect,
             Self::Result => OperationClass::Read,
+            Self::TerminalSendsList => OperationClass::Read,
+            Self::TerminalSendsAnswer => OperationClass::Effect,
         }
     }
     fn scope(self) -> Option<&'static str> {
@@ -304,6 +310,10 @@ impl RemoteOperation {
             Self::RequestsShow => Some("results.read"),
             Self::RequestsSendNow => Some("talk"),
             Self::Result => Some("results.read"),
+            // The person's own answer to a line an agent asked to type (#7184): the owner's
+            // browser alone, which `Operations` checks before Core is asked anything.
+            Self::TerminalSendsList => Some("talk"),
+            Self::TerminalSendsAnswer => Some("talk"),
         }
     }
 }

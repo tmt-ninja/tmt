@@ -156,6 +156,23 @@ const oneLine = (value: unknown): value is string =>
   value.length > 0 &&
   !/\p{Cc}/u.test(value) &&
   new TextEncoder().encode(value).length <= 256;
+/** A line an agent asked to type into another member's terminal (#7184), as Remote verified it. */
+export interface TerminalSend {
+  sendId: string;
+  terminalId: string;
+  memberId: string;
+  member: string;
+  terminal?: string;
+  senderId: string;
+  sender: string;
+  line: string;
+  createdAtMs: number;
+  expiresAtMs: number;
+  state: 'pending' | 'allowed' | 'typed' | 'denied' | 'expired' | 'failed';
+  failure?: string;
+  answeredVia?: string;
+  settledAtMs?: number;
+}
 export interface RemoteContext {
   machineId: string;
   deviceId: string;
@@ -172,6 +189,12 @@ export interface RemoteClient {
   result(requestId: string): Promise<ResultState>;
   /** Asks Core, through Remote, to type a message of this device now. Never retried by Colab. */
   sendNow(requestId: string): Promise<SendNowReply>;
+  /** Whether Remote offers terminal sends to this grant: the owner's own browser alone. Asked once
+   * per session from `capabilities`, so no other session ever calls `terminalSends.*`. */
+  terminalSendsOffered?(): Promise<boolean>;
+  terminalSends?(): Promise<TerminalSend[]>;
+  /** Core answers each send once; a repeat is refused with `TERMINAL_SEND_NOT_OPEN`. */
+  answerTerminalSend?(sendId: string, allow: boolean): Promise<TerminalSend>;
 }
 /** The served Remote SDK owns credentials, sequence and response verification.
  * Colab consumes its public helper; it never signs raw Remote envelopes. */
@@ -189,6 +212,10 @@ export interface OperationsSdk {
       | { state: 'replied'; requestId?: string; message: string }
       | { state: 'unavailable'; requestId?: string; reason?: string }
     >;
+    /** Absent from an SDK older than Remote's terminal-send carriage (#7184): never offered. */
+    capabilities?(): Promise<readonly string[]>;
+    terminalSends?(): Promise<TerminalSend[]>;
+    answerTerminalSend?(sendId: string, allow: boolean): Promise<TerminalSend>;
     /** Absent from an SDK older than Remote's send-now carriage (#4378): the ask is `unavailable`. */
     sendNow?(requestId: string): Promise<{
       state: string;
@@ -321,6 +348,18 @@ export async function createRemoteClient(
       throw error;
     }
   };
+  // Remote decides who may answer: only a grant whose capabilities list terminal sends asks for them.
+  let offered: Promise<boolean> | undefined;
+  const offeredNow = () =>
+    typeof ops.capabilities === 'function' && typeof ops.terminalSends === 'function'
+      ? (offered ??= observe(() => ops.capabilities!()).then(
+          (operations) => operations.includes('terminalSends.list'),
+          () => {
+            offered = undefined;
+            return false;
+          },
+        ))
+      : Promise.resolve(false);
   return {
     context: async () => {
       if (knownEviction) throw knownEviction;
@@ -462,6 +501,21 @@ export async function createRemoteClient(
         ...(reasonText ? { reasonText } : {}),
         ...(messageState ? { messageState } : {}),
       };
+    },
+    terminalSendsOffered: offeredNow,
+    terminalSends: async () => {
+      if (!(await offeredNow())) return [];
+      const rows = await observe(() => ops.terminalSends!());
+      requireValue(Array.isArray(rows) && rows.length <= 256);
+      return rows.map((row) => structuredClone(row));
+    },
+    answerTerminalSend: async (sendId, allow) => {
+      requestId(sendId);
+      requireValue(typeof allow === 'boolean' && typeof ops.answerTerminalSend === 'function');
+      if (!(await offeredNow())) throw new ReadRefusedError('REMOTE_SCOPE_DENIED');
+      const settled = await observe(() => ops.answerTerminalSend!(sendId, allow));
+      requireValue(settled.sendId === sendId);
+      return structuredClone(settled);
     },
   };
 }

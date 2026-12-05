@@ -1,7 +1,8 @@
 //! `tmt terminal`: a member's extra terminals for agents, through the extension API's
 //! `terminal.*` operations. Core checks the member and asks each terminal's supervisor; this
-//! command only resolves the member's name and prints the answer. It never types into a
-//! terminal.
+//! command only resolves names and prints the answer. `send` names its sender from the
+//! caller's own pane, never from an option, and Core decides whether the line types now or
+//! waits for the person (#7184).
 
 use crate::{
     identity_context::{self, Selector},
@@ -46,6 +47,8 @@ pub(crate) enum Report {
         resource: serde_json::Value,
         text: String,
     },
+    /// `typed`, or `pending` with the send's request id.
+    Sent(serde_json::Value),
 }
 
 pub(crate) struct Listing {
@@ -141,7 +144,69 @@ pub(crate) fn run(operation: TerminalOperation) -> Result<Report, Failure> {
                 .to_owned();
             Ok(Report::Screen { resource, text })
         }
+        TerminalOperation::Send { terminal, line } => {
+            let terminal_id = terminal_id(&terminal).to_owned();
+            if !tmt_adapters::pty::terminal::is_terminal_id(&terminal_id) {
+                return Err(Failure::new(
+                    "USAGE_ERROR",
+                    format!("'{terminal}' is not a terminal reference; use tmt/terminal/<id>."),
+                    1,
+                ));
+            }
+            let line = api::terminal_send::line(&line).ok_or_else(|| {
+                Failure::new(
+                    "TERMINAL_SEND_INVALID",
+                    "Send one nonblank line of at most 4096 bytes, without newlines, tabs or control characters. Nothing was sent.",
+                    1,
+                )
+            })?;
+            let sender = caller(&paths)?;
+            let body = call(
+                &paths,
+                api::Request::TerminalSend {
+                    sender_id: sender,
+                    terminal_id,
+                    line,
+                },
+            )?;
+            Ok(Report::Sent(
+                serde_json::from_slice(&body).map_err(unreadable)?,
+            ))
+        }
     }
+}
+
+/// The verified caller's identity UUID. Without a pane bound to one identity there is no
+/// sender, and nothing is sent.
+fn caller(paths: &ConfigPaths) -> Result<String, Failure> {
+    let ambiguous = || {
+        Failure::new(
+            "CALLER_IDENTITY_AMBIGUOUS",
+            "Send from your own agent pane: this pane is not bound to one agent, so the sender is unknown. Nothing was sent.",
+            1,
+        )
+    };
+    let selector = match identity_context::required(None) {
+        Ok(selector @ Selector::Pane(_)) => selector,
+        Ok(_) => return Err(ambiguous()),
+        Err(failure) if failure.code == "IDENTITY_REQUIRED" => return Err(ambiguous()),
+        Err(failure) => return Err(failure),
+    };
+    let mut storage = Storage::open(&paths.database).map_err(|error| {
+        Failure::storage_access(
+            error,
+            &paths.global_dir,
+            "Nothing was sent.",
+            "STORAGE_UNAVAILABLE",
+            "Could not access identity storage.",
+        )
+    })?;
+    let pending = match identity_context::resolve(&mut storage, selector) {
+        Ok(identity) => Ok(identity.id),
+        Err(failure) if failure.code == "IDENTITY_REQUIRED" => Err(ambiguous()),
+        Err(failure) => Err(failure),
+    };
+    after_cleanup(pending, || storage.close())
 }
 
 /// What runs in the terminal now: the shell when idle, else its foreground program.
@@ -205,12 +270,26 @@ impl tmt_cli_style::Render for Report {
             Report::List(listing) => write_list(&mut out, terminal, listing),
             // Core already dropped control, bidi and hidden characters from the screen.
             Report::Screen { text, .. } => writeln!(out, "{text}"),
+            Report::Sent(resource) if resource["state"] == "typed" => {
+                writeln!(
+                    out,
+                    "Typed into {REFERENCE_PREFIX}{}.",
+                    resource["terminalId"].as_str().unwrap_or("")
+                )
+            }
+            Report::Sent(resource) => writeln!(
+                out,
+                "Waiting for the person to Allow or Deny (up to 10 minutes); the answer arrives as the result of request {}.",
+                resource["sendId"].as_str().unwrap_or("")
+            ),
         }
     }
 
     fn json(&self, out: &mut dyn Write) -> io::Result<()> {
         match self {
-            Report::List(Listing { resource, .. }) | Report::Screen { resource, .. } => {
+            Report::List(Listing { resource, .. })
+            | Report::Screen { resource, .. }
+            | Report::Sent(resource) => {
                 writeln!(out, "{resource}")
             }
         }

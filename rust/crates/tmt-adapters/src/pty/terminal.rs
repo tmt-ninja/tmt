@@ -760,6 +760,26 @@ pub(crate) fn read(paths: &ConfigPaths, id: &str) -> Result<ScreenText, ReadErro
     result
 }
 
+/// Who owns live terminal `id`, and its label: its name, else `Terminal N` by its place
+/// among the owner's live terminals, oldest first. `None` when no supervisor answers as it.
+pub(crate) fn owner(paths: &ConfigPaths, id: &str) -> Option<(String, String)> {
+    let pty = paths.pty_directory();
+    if !is_terminal_id(id) || super::validate(&pty, id).is_err() {
+        return None;
+    }
+    let answer = ask(&pty, id, Instant::now() + PER_SOCKET).ok()??;
+    let label = match answer.name {
+        Some(name) => name,
+        None => {
+            let place = list(paths, &answer.owner)
+                .iter()
+                .position(|terminal| terminal.id == id)?;
+            format!("Terminal {}", place + 1)
+        }
+    };
+    Some((answer.owner, label))
+}
+
 /// Closes terminal `id`: refused while busy unless `force`, then confirmed once its
 /// supervisor ended.
 pub fn close(paths: &ConfigPaths, id: &str, force: bool) -> Result<(), TerminalError> {

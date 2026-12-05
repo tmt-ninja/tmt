@@ -123,6 +123,11 @@ elif wire['operation']=='requests.sendNow':
         code,_,text=value.partition('|')
         print(json.dumps({'error':{'code':code,'message':text or 'refused by the fixture'}}));sys.exit(1)
     print(json.dumps({'status':value,'requestId':wire['input']['requestId'],'state':'delivered'}))
+elif wire['operation']=='terminalSends.list':
+    print(json.dumps({'sends':[]}))
+elif wire['operation']=='terminalSends.answer':
+    answer=wire['input']
+    print(json.dumps({'sendId':answer['sendId'],'state':'typed' if answer['allow'] else 'denied','answeredVia':answer['via']}))
 else: raise RuntimeError('unexpected operation')
 "#).unwrap();
         if let Some(executable) = executable {

@@ -491,6 +491,10 @@ const MIGRATIONS: &[Migration] = &[
         "record capture-only replies by their typed text",
         "schema/102.sql"
     ),
+    migration!(
+        "hold lines agents ask to type into another member's terminal",
+        "schema/103.sql"
+    ),
 ];
 
 pub(super) fn apply(connection: &mut Connection) -> Result<(), StorageError> {

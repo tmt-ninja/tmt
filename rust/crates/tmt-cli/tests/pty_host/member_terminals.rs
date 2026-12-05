@@ -6,7 +6,7 @@ use super::*;
 use std::io::{BufRead, BufReader, Write};
 use tmt_adapters::pty::protocol::{ClientMessage, ServerMessage};
 
-fn call(world: &World, operation: &str, input: Value) -> Value {
+pub(super) fn call(world: &World, operation: &str, input: Value) -> Value {
     let mut child = world
         .command(&["api"])
         .stdin(Stdio::piped())
@@ -74,7 +74,7 @@ fn no_terminal_socket(world: &World) -> bool {
         .all(|file| !file.file_name().to_string_lossy().starts_with("term_"))
 }
 
-fn open(world: &mut World, identity: &str) -> Value {
+pub(super) fn open(world: &mut World, identity: &str) -> Value {
     let opened = call(
         world,
         "terminal.open",

@@ -59,6 +59,26 @@ export type SendNowState = {
   reasonText?: string;
   messageState?: MessageState;
 };
+/** A line an agent asked to type into another member's terminal (#7184), as Core lists it. */
+export interface TerminalSend {
+  sendId: string;
+  terminalId: string;
+  memberId: string;
+  member: string;
+  /** The terminal's name or `Terminal N`, when its supervisor still answers as the member. */
+  terminal?: string;
+  senderId: string;
+  sender: string;
+  line: string;
+  createdAtMs: number;
+  expiresAtMs: number;
+  state: 'pending' | 'allowed' | 'typed' | 'denied' | 'expired' | 'failed';
+  /** Core's code when Allow typed nothing. */
+  failure?: string;
+  /** Where the person answered: the device name Remote passed. */
+  answeredVia?: string;
+  settledAtMs?: number;
+}
 export interface RemoteAgent {
   id: string;
   name: string;
@@ -73,6 +93,8 @@ export interface RemoteAgent {
   observedAtMs?: number;
 }
 export interface RemoteOperations {
+  /** The operations this grant may call: Remote lists owner-only ones for the owner's browser. */
+  capabilities(): Promise<readonly string[]>;
   listAgents(): Promise<RemoteAgent[]>;
   send(input: SendInput): Promise<SendState>;
   operation(operationId: string): Promise<SendState>;
@@ -81,6 +103,12 @@ export interface RemoteOperations {
    * (`REMOTE_SCOPE_DENIED`). A repeat is safe: a delivered message answers `already`. A thrown
    * ClientError means the outcome is unknown: read `result` before offering it again. */
   sendNow(requestId: string): Promise<SendNowState>;
+  /** The owner's own browser only; others get a RefusalError (`REMOTE_SCOPE_DENIED`). The lines
+   * that wait for the person, then those settled in the last 10 minutes, oldest first. */
+  terminalSends(): Promise<TerminalSend[]>;
+  /** The owner's own browser only. Core answers each send once: a repeat, including a retry after
+   * a thrown ClientError, is a RefusalError `TERMINAL_SEND_NOT_OPEN`; list again for the outcome. */
+  answerTerminalSend(sendId: string, allow: boolean): Promise<TerminalSend>;
 }
 export type ClientErrorCode =
   | 'transport_failure'
@@ -336,6 +364,54 @@ function sendNowState(value: unknown, id: string): SendNowState {
     ...reasonText(state),
     ...messageState(state),
   };
+}
+const TERMINAL_SEND_STATES = ['pending', 'allowed', 'typed', 'denied', 'expired', 'failed'];
+const TERMINAL_ID = /^term_[0-9a-f]{32}$/;
+const shortText = (value: unknown, bytes: number): value is string =>
+  typeof value === 'string' && value.length > 0 && utf8.encode(value).length <= bytes;
+const time = (value: unknown): value is number =>
+  typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
+/** One send exactly as Core lists or answers it; any field out of shape makes it unverifiable. */
+function terminalSend(value: unknown): TerminalSend {
+  const row = record(value);
+  valid(
+    requestId(row.sendId) &&
+      typeof row.terminalId === 'string' &&
+      TERMINAL_ID.test(row.terminalId) &&
+      coreId(row.memberId) &&
+      coreId(row.senderId) &&
+      shortText(row.member, 256) &&
+      shortText(row.sender, 256) &&
+      shortText(row.line, 4096) &&
+      time(row.createdAtMs) &&
+      time(row.expiresAtMs) &&
+      TERMINAL_SEND_STATES.includes(row.state as string) &&
+      (row.terminal === undefined || shortText(row.terminal, 256)) &&
+      (row.failure === undefined || shortText(row.failure, 64)) &&
+      (row.answeredVia === undefined || shortText(row.answeredVia, 64)) &&
+      (row.settledAtMs === undefined || time(row.settledAtMs)),
+  );
+  return {
+    sendId: row.sendId,
+    terminalId: row.terminalId,
+    memberId: row.memberId,
+    member: row.member,
+    ...(row.terminal === undefined ? {} : { terminal: row.terminal as string }),
+    senderId: row.senderId,
+    sender: row.sender,
+    line: row.line,
+    createdAtMs: row.createdAtMs,
+    expiresAtMs: row.expiresAtMs,
+    state: row.state as TerminalSend['state'],
+    ...(row.failure === undefined ? {} : { failure: row.failure as string }),
+    ...(row.answeredVia === undefined ? {} : { answeredVia: row.answeredVia as string }),
+    ...(row.settledAtMs === undefined ? {} : { settledAtMs: row.settledAtMs as number }),
+  };
+}
+function terminalSends(value: unknown): TerminalSend[] {
+  const rows = record(value).sends;
+  valid(Array.isArray(rows) && rows.length <= 256);
+  return rows.map(terminalSend);
 }
 function agents(value: unknown): RemoteAgent[] {
   const rows = record(value).identities;
@@ -784,6 +860,30 @@ export function operations(
         crypto.randomUUID(),
         { version: 1, operation: 'requests.sendNow', input: { requestId: id } },
         (value) => sendNowState(value, id),
+      );
+    },
+    async capabilities() {
+      return call('capabilities', crypto.randomUUID(), {}, parseCapabilities);
+    },
+    async terminalSends() {
+      return call(
+        'terminalSends.list',
+        crypto.randomUUID(),
+        { version: 1, operation: 'terminalSends.list', input: {} },
+        terminalSends,
+      );
+    },
+    async answerTerminalSend(sendId, allow) {
+      input(requestId(sendId) && typeof allow === 'boolean');
+      return call(
+        'terminalSends.answer',
+        crypto.randomUUID(),
+        { version: 1, operation: 'terminalSends.answer', input: { sendId, allow } },
+        (value) => {
+          const send = terminalSend(value);
+          valid(send.sendId === sendId);
+          return send;
+        },
       );
     },
   };

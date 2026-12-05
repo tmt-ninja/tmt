@@ -27,4 +27,5 @@ mod room_context;
 mod send_now;
 mod support;
 mod talk_limits;
+mod terminal_send;
 mod withdrawal;

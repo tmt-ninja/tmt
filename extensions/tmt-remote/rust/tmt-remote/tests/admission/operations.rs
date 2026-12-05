@@ -2399,3 +2399,162 @@ fn a_send_under_a_dropped_id_asks_core_first_and_never_resends() {
 
 #[path = "observation_fence.rs"]
 mod observation_fence;
+
+fn terminal_sends(
+    owner: &OwnerDoor,
+    operations: &Arc<Operations>,
+    session: &str,
+    sequence: usize,
+    operation: &str,
+    input: Value,
+) -> Value {
+    let payload = json!({"version":1,"operation":operation,"input":input});
+    append(
+        owner,
+        Arc::clone(operations),
+        &owner.wire(
+            session,
+            &sequence.to_string(),
+            operation,
+            payload.to_string().as_bytes(),
+        ),
+    )
+}
+
+#[test]
+fn only_the_owner_browser_lists_and_answers_terminal_sends_and_its_name_is_where() {
+    let send = format!("req_{}", uuid_v4().unwrap());
+    // A cli or addon device is never the person, even with every scope: Core is never asked.
+    for kind in ["cli", "addon"] {
+        let core = Core::new();
+        let (owner, session, _, operations) = sender(kind, &core);
+        let before = core.calls().len();
+        let capabilities = append(
+            &owner,
+            Arc::clone(&operations),
+            &owner.wire(&session, "2", "capabilities", b"{}"),
+        );
+        for operation in ["terminalSends.list", "terminalSends.answer"] {
+            assert!(
+                !capabilities["operations"]
+                    .as_array()
+                    .unwrap()
+                    .contains(&json!(operation)),
+                "{kind}: {capabilities}"
+            );
+        }
+        let listed = terminal_sends(
+            &owner,
+            &operations,
+            &session,
+            3,
+            "terminalSends.list",
+            json!({}),
+        );
+        assert_eq!(
+            listed["error"]["code"], "REMOTE_SCOPE_DENIED",
+            "{kind}: {listed}"
+        );
+        let answered = terminal_sends(
+            &owner,
+            &operations,
+            &session,
+            4,
+            "terminalSends.answer",
+            json!({"sendId": send, "allow": true}),
+        );
+        assert_eq!(
+            answered["error"]["code"], "REMOTE_SCOPE_DENIED",
+            "{kind}: {answered}"
+        );
+        assert_eq!(core.calls().len(), before, "{kind}: Core was not called");
+    }
+    // Without the `talk` scope neither is admitted, even on the owner's browser.
+    let core = Core::new();
+    let restricted = OwnerDoor::with_policy(vec!["results.read".into()], "direct");
+    let sid = restricted.open();
+    let denied = terminal_sends(
+        &restricted,
+        &core.operations(),
+        &sid,
+        1,
+        "terminalSends.list",
+        json!({}),
+    );
+    assert_eq!(denied["error"]["code"], "REMOTE_SCOPE_DENIED", "{denied}");
+    assert!(core.calls().is_empty());
+
+    // The owner's browser lists, and answers with its own name as where; a client field is refused.
+    let core = Core::new();
+    let (owner, session, _, operations) = sender("browser", &core);
+    let capabilities = append(
+        &owner,
+        Arc::clone(&operations),
+        &owner.wire(&session, "2", "capabilities", b"{}"),
+    );
+    for operation in ["terminalSends.list", "terminalSends.answer"] {
+        assert!(
+            capabilities["operations"]
+                .as_array()
+                .unwrap()
+                .contains(&json!(operation)),
+            "{capabilities}"
+        );
+    }
+    let listed = terminal_sends(
+        &owner,
+        &operations,
+        &session,
+        3,
+        "terminalSends.list",
+        json!({}),
+    );
+    assert_eq!(listed, json!({"sends": []}));
+    let before = core.calls().len();
+    let claimed = terminal_sends(
+        &owner,
+        &operations,
+        &session,
+        4,
+        "terminalSends.answer",
+        json!({"sendId": send, "allow": true, "via": "someone else"}),
+    );
+    assert!(claimed.get("error").is_some(), "{claimed}");
+    assert_eq!(
+        core.calls().len(),
+        before,
+        "a refused input asks Core nothing"
+    );
+    let answered = terminal_sends(
+        &owner,
+        &operations,
+        &session,
+        5,
+        "terminalSends.answer",
+        json!({"sendId": send, "allow": false}),
+    );
+    assert_eq!(answered["state"], "denied", "{answered}");
+    let call = core
+        .calls()
+        .into_iter()
+        .find(|call| call["operation"] == "terminalSends.answer")
+        .unwrap();
+    assert_eq!(
+        call["input"],
+        json!({"sendId": send, "allow": false, "via": owner.grant.name}),
+        "Core is told this device's name, never the client's"
+    );
+    let oracle =
+        rusqlite::Connection::open(owner._serving.layout().directory.join("remote.db")).unwrap();
+    let audited: i64 = oracle
+        .query_row(
+            "SELECT count(*) FROM audit WHERE operation='terminalSends.answer' AND client_id=?1 AND decision='dispatching' AND resources_json=?2",
+            [
+                owner.grant.client_id.as_str(),
+                json!([send.strip_prefix("req_").unwrap()]).to_string().as_str(),
+            ],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(audited, 1);
+}

@@ -8035,6 +8035,43 @@ function sendNowState(value, id) {
 		...messageState(state)
 	};
 }
+var TERMINAL_SEND_STATES = [
+	"pending",
+	"allowed",
+	"typed",
+	"denied",
+	"expired",
+	"failed"
+];
+var TERMINAL_ID = /^term_[0-9a-f]{32}$/;
+var shortText = (value, bytes) => typeof value === "string" && value.length > 0 && utf8$1.encode(value).length <= bytes;
+var time$1 = (value) => typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
+/** One send exactly as Core lists or answers it; any field out of shape makes it unverifiable. */
+function terminalSend(value) {
+	const row = record(value);
+	valid$1(requestId(row.sendId) && typeof row.terminalId === "string" && TERMINAL_ID.test(row.terminalId) && coreId(row.memberId) && coreId(row.senderId) && shortText(row.member, 256) && shortText(row.sender, 256) && shortText(row.line, 4096) && time$1(row.createdAtMs) && time$1(row.expiresAtMs) && TERMINAL_SEND_STATES.includes(row.state) && (row.terminal === void 0 || shortText(row.terminal, 256)) && (row.failure === void 0 || shortText(row.failure, 64)) && (row.answeredVia === void 0 || shortText(row.answeredVia, 64)) && (row.settledAtMs === void 0 || time$1(row.settledAtMs)));
+	return {
+		sendId: row.sendId,
+		terminalId: row.terminalId,
+		memberId: row.memberId,
+		member: row.member,
+		...row.terminal === void 0 ? {} : { terminal: row.terminal },
+		senderId: row.senderId,
+		sender: row.sender,
+		line: row.line,
+		createdAtMs: row.createdAtMs,
+		expiresAtMs: row.expiresAtMs,
+		state: row.state,
+		...row.failure === void 0 ? {} : { failure: row.failure },
+		...row.answeredVia === void 0 ? {} : { answeredVia: row.answeredVia },
+		...row.settledAtMs === void 0 ? {} : { settledAtMs: row.settledAtMs }
+	};
+}
+function terminalSends(value) {
+	const rows = record(value).sends;
+	valid$1(Array.isArray(rows) && rows.length <= 256);
+	return rows.map(terminalSend);
+}
 function agents(value) {
 	const rows = record(value).identities;
 	valid$1(Array.isArray(rows));
@@ -8333,6 +8370,31 @@ function operations(session, options = {}) {
 				operation: "requests.sendNow",
 				input: { requestId: id }
 			}, (value) => sendNowState(value, id));
+		},
+		async capabilities() {
+			return call("capabilities", crypto.randomUUID(), {}, parseCapabilities);
+		},
+		async terminalSends() {
+			return call("terminalSends.list", crypto.randomUUID(), {
+				version: 1,
+				operation: "terminalSends.list",
+				input: {}
+			}, terminalSends);
+		},
+		async answerTerminalSend(sendId, allow) {
+			input$1(requestId(sendId) && typeof allow === "boolean");
+			return call("terminalSends.answer", crypto.randomUUID(), {
+				version: 1,
+				operation: "terminalSends.answer",
+				input: {
+					sendId,
+					allow
+				}
+			}, (value) => {
+				const send = terminalSend(value);
+				valid$1(send.sendId === sendId);
+				return send;
+			});
 		}
 	};
 }

@@ -329,7 +329,11 @@ impl Operations {
                 "result",
             ];
             if permit.owner_browser() && permit.grant.permits_scope("talk") {
-                supported.push("requests.sendNow");
+                supported.extend([
+                    "requests.sendNow",
+                    "terminalSends.list",
+                    "terminalSends.answer",
+                ]);
             }
             if self.management.is_some() && permit.owner_browser() {
                 supported.extend([
@@ -353,6 +357,9 @@ impl Operations {
                 "operations":supported,"limits":{"inputBytes":self.input_limit,"outputBytes":crate::core::OUTPUT_LIMIT,
                     "callsPerDevicePerMinute":crate::budgets::CALLS,"newSendsPerDevicePerMinute":crate::budgets::SENDS,
                     "outstandingHeldPerDevice":crate::budgets::HELDS,"approvalsPerRecipientPerMinute":crate::budgets::APPROVALS}}));
+        }
+        if operation.starts_with("terminalSends.") {
+            return self.terminal_sends(permit);
         }
         if crate::admission::RemoteOperation::parse(operation).is_some_and(|operation| {
             matches!(
@@ -737,6 +744,52 @@ impl Operations {
         let reply = self.send_now_reply(&input.request_id, answer);
         permit.response(&reply)
     }
+    /// `terminalSends.list` and `terminalSends.answer` (#7184): the person's Allow or Deny for a
+    /// line an agent asked to type into a member's terminal. Refused here, with Core never
+    /// called, unless the grant is the owner's own browser. The answer carries this device's
+    /// name as where it was given, never a client's claim; Core answers each send once, so a
+    /// retry after an unknown outcome reads `TERMINAL_SEND_NOT_OPEN` and the list or the
+    /// request shows what happened. Its audit row commits with the call.
+    fn terminal_sends(&self, permit: &MessagePermit) -> Result<Vec<u8>, RemoteError> {
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase", deny_unknown_fields)]
+        struct Answer {
+            send_id: String,
+            allow: bool,
+        }
+        if !permit.owner_browser() {
+            return Err(RemoteError::new(
+                "REMOTE_SCOPE_DENIED",
+                "Allowing a terminal line is for the owner's own browser.",
+            ));
+        }
+        let operation = permit.message.envelope().operation;
+        let reply = if operation == "terminalSends.list" {
+            #[derive(Deserialize)]
+            #[serde(deny_unknown_fields)]
+            struct Empty {}
+            read_input::<Empty>(permit)?;
+            let ask = json!({"version":1,"operation":"terminalSends.list","input":{}});
+            self.api(ask.to_string().as_bytes())
+        } else {
+            let input: Answer = read_input(permit)?;
+            let reference = request_reference(&input.send_id)?;
+            let digest = crate::journal::intent(&permit.message)?;
+            let ask = json!({"version":1,"operation":"terminalSends.answer",
+                "input":{"sendId":input.send_id,"allow":input.allow,"via":permit.grant.name}});
+            permit.with_store(|store| {
+                store.terminal_send_answer(
+                    &permit.grant,
+                    permit.message.envelope().id,
+                    &reference,
+                    &digest,
+                    now_ms,
+                    || self.api(ask.to_string().as_bytes()),
+                )
+            })?
+        };
+        permit.response(&reply?)
+    }
     /// What the ask came to, from Core's own answers and never a guess: `sent` only when Core
     /// typed it; `refused` with Core's code when it typed nothing; `unconfirmed` when it may have
     /// typed it, which includes every failure on this side of the call (a timeout, an interruption,
@@ -908,6 +961,37 @@ impl Store {
                 operation: "requests.sendNow",
                 operation_id: None,
                 resources: &[request.to_owned()],
+                digest,
+                revision: grant.revision,
+                decision: "dispatching",
+                code: "",
+            },
+        )?;
+        let result = action();
+        tx.commit().map_err(database)?;
+        Ok(result)
+    }
+    /// The person's answer to a terminal send is ordered against revocation like send-now:
+    /// authority and the audit row commit with the bounded core call.
+    pub(crate) fn terminal_send_answer<T>(
+        &mut self,
+        grant: &Grant,
+        envelope: &str,
+        send: &str,
+        digest: &[u8],
+        clock: impl FnOnce() -> Result<u64, RemoteError>,
+        action: impl FnOnce() -> T,
+    ) -> Result<T, RemoteError> {
+        let (tx, now) = self.authorized_at(grant, clock)?;
+        audit::append(
+            &tx,
+            audit::AuditMetadata {
+                time: now,
+                client: &grant.client_id,
+                request: envelope,
+                operation: "terminalSends.answer",
+                operation_id: None,
+                resources: &[send.to_owned()],
                 digest,
                 revision: grant.revision,
                 decision: "dispatching",

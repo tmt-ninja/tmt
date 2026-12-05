@@ -16,6 +16,7 @@ mod notification;
 pub(super) mod passthrough;
 mod reply_batch;
 mod rows;
+mod terminal_sends;
 pub(super) mod turns;
 
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
@@ -28,6 +29,8 @@ use super::{
     Storage, StorageError, StorageErrorCode, errors::classify,
     identities::with_immediate_transaction,
 };
+
+pub use terminal_sends::{NewTerminalSend, TerminalSendError};
 
 /// What is stored about whether an identity's pane could take typed input: no probe.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -297,6 +300,15 @@ impl RequestRecords for RequestRows<'_> {
         id: &str,
     ) -> Result<Option<tmt_core::request::passthrough::PassthroughCapture>, Self::Error> {
         passthrough::capture(self.0, id)
+    }
+    fn is_terminal_send(&self, id: &str) -> Result<bool, Self::Error> {
+        RequestRows::is_terminal_send(self, id)
+    }
+    fn terminal_send(
+        &self,
+        id: &str,
+    ) -> Result<Option<tmt_core::request::terminal_send::TerminalSend>, Self::Error> {
+        terminal_sends::find(self.0, id)
     }
     fn running_turn(
         &self,

@@ -434,6 +434,8 @@ pub enum TerminalOperation {
     /// Read-only: one extra terminal's screen as text (`terminal.read`), by its
     /// `tmt/terminal/<id>` reference or bare id.
     Read { terminal: String },
+    /// Types one line into an extra terminal as the verified caller (`tmt terminal send`).
+    Send { terminal: String, line: String },
 }
 
 #[derive(Debug, Clone, PartialEq)]

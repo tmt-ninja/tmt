@@ -552,6 +552,10 @@ fn translate(path: &[&str], m: &ArgMatches) -> Result<Invocation, String> {
         ["terminal", "read"] => Invocation::Terminal(TerminalOperation::Read {
             terminal: required(m, "terminal"),
         }),
+        ["terminal", "send"] => Invocation::Terminal(TerminalOperation::Send {
+            terminal: required(m, "terminal"),
+            line: required(m, "line"),
+        }),
         ["room", "create"] => Invocation::Room(RoomOperation::Create(required(m, "name"))),
         ["room", "ls"] => Invocation::Room(RoomOperation::List),
         ["room", "show"] => Invocation::Room(RoomOperation::Show(required(m, "room"))),

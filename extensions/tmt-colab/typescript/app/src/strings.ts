@@ -713,6 +713,27 @@ export const text = {
   chatFinished: 'finished',
   chatActivityUnknown: 'activity unknown',
   chatAgentSending: 'Sending',
+  /** A line an agent asked to type into another member's terminal (#7184). */
+  terminalSend: {
+    waiting: 'Waiting for you',
+    title: (sender: string, target: string) => `${sender} wants to type one line into ${target}`,
+    terminal: 'a terminal',
+    note: 'Only this line is typed, then Enter.',
+    allow: 'Allow',
+    decline: 'Decline',
+    expires: (minutes: number) =>
+      minutes === 1 ? 'Expires in 1 minute' : `Expires in ${minutes} minutes`,
+    outcome: {
+      allowed: '⠋ Typing',
+      typed: '✓ Allowed',
+      denied: '✕ Declined',
+      expired: '○ Expired',
+      failed: '✕ Not typed',
+    },
+    nothingTyped: 'nothing was typed',
+    failed: 'The answer was not sent. Try again.',
+    unavailable: 'Answering is not available in this session.',
+  },
   agentTypingStatus: (name: string) => `${name} is working on a reply`,
   recoveryRequired: 'Reconnect to resume live updates.',
   reconnecting: 'Reconnecting…',

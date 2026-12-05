@@ -214,6 +214,7 @@ import {
 import { AgentStatusPanel } from './agent-status-panel.js';
 import { AgentPresentation, useAgentPresentation } from './agent-directory.js';
 import { ChatPanel } from './chat-panel.js';
+import { useTerminalSends } from './terminal-send-card.js';
 import { AttachmentDropPanel, AttachmentDropRegion } from './attachment-drop.js';
 import { FilesSurface } from './files-panel.js';
 import { MetadataDialogs } from './metadata-dialogs.js';
@@ -1529,6 +1530,7 @@ function OpenPage({
   ensureDiscussion?: () => Promise<void>;
 }) {
   const environment = usePageEnvironment();
+  const terminalSends = useTerminalSends(transport.orderAgents);
   // The renderer's thread handler outlives a render, so it reads the environment through a ref.
   const environmentRef = useRef(environment);
   environmentRef.current = environment;
@@ -4541,6 +4543,7 @@ function OpenPage({
                         )}
                         {chatOpened && !discussionPending && (
                           <ChatPanel
+                            terminalSends={terminalSends}
                             connectionPresentation={connectionPresentation}
                             archived={archived}
                             creationRecipient={creatorTarget(view)}
