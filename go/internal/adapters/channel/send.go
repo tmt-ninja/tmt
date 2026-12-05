@@ -50,6 +50,50 @@ type ClaudeDelivery struct {
 	Content  string
 }
 
+// EnrolledDriver selects the sole enrollment for an exact binding without
+// observing its processes or opening its socket. Unreadable records deny routing.
+func EnrolledDriver(root home.Root, binding core.BindingID) (core.DriverName, error) {
+	id := string(binding)
+	if !core.ValidUUID(id) {
+		return "", ErrRecoveryID
+	}
+	recorded := func(place enrollmentPlace) (bool, error) {
+		dir, record, err := readEnrollment(root, place, id)
+		if dir != nil {
+			defer dir.close()
+		}
+		return record != nil, err
+	}
+	codex := func() (bool, error) {
+		dir, record, err := readCodexEnrollment(root, id)
+		if dir != nil {
+			defer dir.close()
+		}
+		return record != nil, err
+	}
+	var selected core.DriverName
+	for _, check := range []struct {
+		driver core.DriverName
+		read   func() (bool, error)
+	}{
+		{core.DriverClaude, func() (bool, error) { return recorded(claudePlace(root)) }},
+		{core.DriverCodex, codex},
+		{"pi", func() (bool, error) { return recorded(piPlace(root)) }},
+	} {
+		present, err := check.read()
+		if err != nil {
+			return "", err
+		}
+		if present {
+			if selected != "" {
+				return "", &EvidenceError{Fault: ChannelMismatch}
+			}
+			selected = check.driver
+		}
+	}
+	return selected, nil
+}
+
 // SendClaude routes one already-claimed delivery through the exact binding's
 // channel. Unsupported permits only the separate pane-level paste guard; all
 // other outcomes forbid paste or a second channel attempt.

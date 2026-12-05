@@ -3,10 +3,15 @@
 package cli
 
 import (
+	"bufio"
 	"context"
+	"crypto/sha256"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -14,6 +19,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/coder/websocket"
+
+	"github.com/tmt-ninja/tmt/go/internal/adapters/channel"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
@@ -38,7 +46,13 @@ import (
 func TestExternalHostPaneReadsMatchNative(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
 	defer cancel()
-	world := t.TempDir()
+	// The private Unix channel socket must fit on both supported OSes.
+	t.Setenv("TMPDIR", "/tmp")
+	world, err := os.MkdirTemp("/tmp", "g1-check-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(world) })
 	launcher := filepath.Join(world, flavor.Binary)
 	buildPrivateFixture(t, ctx, launcher, "../../cmd/tmt-go")
 	sleeper := func() runtime.Incarnation {
@@ -104,20 +118,23 @@ esac
 	results := map[string]string{}
 	for _, tc := range []struct {
 		flavor, executable, rootKey string
-		managed                     bool
+		mode                        string
 	}{
-		{"go", launcher, flavor.EnvHome, false},
-		{"native", os.Getenv("TMT_GO_PARITY_NATIVE"), "TMT_HOME", false},
-		{"go", launcher, flavor.EnvHome, true},
-		{"native", os.Getenv("TMT_GO_PARITY_NATIVE"), "TMT_HOME", true},
+		{"go", launcher, flavor.EnvHome, "plain"},
+		{"native", os.Getenv("TMT_GO_PARITY_NATIVE"), "TMT_HOME", "plain"},
+		{"go", launcher, flavor.EnvHome, "idle"},
+		{"native", os.Getenv("TMT_GO_PARITY_NATIVE"), "TMT_HOME", "idle"},
+		{"go", launcher, flavor.EnvHome, "claude"},
+		{"native", os.Getenv("TMT_GO_PARITY_NATIVE"), "TMT_HOME", "claude"},
+		{"go", launcher, flavor.EnvHome, "codex"},
+		{"native", os.Getenv("TMT_GO_PARITY_NATIVE"), "TMT_HOME", "codex"},
+		{"go", launcher, flavor.EnvHome, "pi"},
+		{"native", os.Getenv("TMT_GO_PARITY_NATIVE"), "TMT_HOME", "pi"},
 	} {
 		if tc.executable == "" || (tc.flavor == "native" && !flavor.NativeCompatible) {
 			continue
 		}
-		private := filepath.Join(world, tc.flavor)
-		if tc.managed {
-			private += "-idle"
-		}
+		private := filepath.Join(world, tc.flavor+"-"+tc.mode)
 		home := filepath.Join(private, "home")
 		if err := os.MkdirAll(home, 0700); err != nil {
 			t.Fatal(err)
@@ -159,7 +176,7 @@ esac
 		if out := run("driver", "install", driver, "--yes", "--json"); !strings.HasPrefix(out, "status=0 ") {
 			t.Fatalf("%s driver install: %s", tc.flavor, out)
 		}
-		if tc.managed {
+		if tc.mode == "idle" {
 			verifyNamedNonTmuxIdleCheck(t, ctx, root, identityID, pane, server, func(captureOnly bool) {
 				args := []string{"check", "Worker", "--lines", "7", "--json"}
 				if captureOnly {
@@ -178,6 +195,14 @@ esac
 			})
 			continue
 		}
+		if tc.mode != "plain" {
+			verifyNamedExternalDigestChannel(t, ctx, root, core.Binding{
+				ID: bindingID, IdentityID: identityID, PaneID: paneID, PanePID: uint64(pane.PID),
+				Server: core.ServerEvidence{Host: "fixture", ID: serverID, Socket: socket, PID: uint64(server.PID), StartTime: server.Start},
+			}, pane, server, tc.mode, trace, run)
+			continue
+		}
+
 		var lines []string
 		for _, target := range []string{"Worker", "fx1", "fx2", "fx3", "fx9"} {
 			lines = append(lines, target+": "+run("check", target, "--lines", "7", "--capture-only", "--json"))
@@ -316,13 +341,11 @@ func seedHeldCheckDigest(t *testing.T, ctx context.Context, root home.Root, iden
 	return store, db
 }
 
-func verifyNamedNonTmuxIdleCheck(t *testing.T, ctx context.Context, root home.Root, identityID string,
-	child, owner runtime.Incarnation, check func(captureOnly bool), countInput func(string) (int, error),
-) {
+const checkIdleSession = "fa124b44-ab37-4ba9-afde-3efab8eb32af"
+
+func seedCheckIdleActivity(t *testing.T, ctx context.Context, db *sql.DB, identityID, driver string, child, owner runtime.Incarnation) {
 	t.Helper()
-	const message = "exact retained idle check prompt"
-	store, db := seedHeldCheckDigest(t, ctx, root, identityID, message)
-	const session = "fa124b44-ab37-4ba9-afde-3efab8eb32af"
+	const session = checkIdleSession
 	edit := func(query string, args ...any) {
 		t.Helper()
 		if _, err := db.ExecContext(ctx, query, args...); err != nil {
@@ -334,13 +357,28 @@ func verifyNamedNonTmuxIdleCheck(t *testing.T, ctx context.Context, root home.Ro
 		WHERE identity_id=?1`, identityID, session, child.PID, child.Start, owner.PID, owner.Start)
 	edit(`INSERT INTO identity_session_preferences
 		(identity_id,preferred_harness,remembered_harness,runtime_mode,provider_session_id,driver_state_version,driver_state)
-		VALUES (?1,'claude','claude','default',?2,3,json_object('activity',
+		VALUES (?1,'agy',?6,'default',?2,3,json_object('activity',
 			json_object('session',?2,'pid',?3,'start',?4,'state','idle','turn',NULL,'sinceMs',?5,'lastActivityMs',?5)))
 		ON CONFLICT(identity_id) DO UPDATE SET preferred_harness=excluded.preferred_harness,
 			remembered_harness=excluded.remembered_harness,runtime_mode=excluded.runtime_mode,
 			provider_session_id=excluded.provider_session_id,driver_state_version=excluded.driver_state_version,
 			driver_state=excluded.driver_state,stale_at_ms=NULL,resume_pending_at_ms=NULL`,
-		identityID, session, child.PID, child.Start, hookNowMs())
+		identityID, session, child.PID, child.Start, hookNowMs(), driver)
+}
+
+func verifyNamedNonTmuxIdleCheck(t *testing.T, ctx context.Context, root home.Root, identityID string,
+	child, owner runtime.Incarnation, check func(captureOnly bool), countInput func(string) (int, error),
+) {
+	t.Helper()
+	const message = "exact retained idle check prompt"
+	store, db := seedHeldCheckDigest(t, ctx, root, identityID, message)
+	seedCheckIdleActivity(t, ctx, db, identityID, "claude", child, owner)
+	edit := func(query string, args ...any) {
+		t.Helper()
+		if _, err := db.ExecContext(ctx, query, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
 	worker := core.IdentityID(identityID)
 	history := func() []core.DigestHistoryRecord {
 		t.Helper()
@@ -388,4 +426,181 @@ func verifyNamedNonTmuxIdleCheck(t *testing.T, ctx context.Context, root home.Ro
 		}
 		return count == 1, err
 	})
+}
+
+func verifyNamedExternalDigestChannel(t *testing.T, ctx context.Context, root home.Root, binding core.Binding,
+	child, owner runtime.Incarnation, driver, trace string, run func(...string) string,
+) {
+	t.Helper()
+	const message = "private idle advisory"
+	const generation = "b946d70f-9280-4e67-8d3e-234b761a5e0d"
+	store, db := seedHeldCheckDigest(t, ctx, root, string(binding.IdentityID), message)
+	self, err := (runtime.Observer{Process: process.Runner{}}).Observe(ctx, os.Getpid())
+	if err != nil || self.State != runtime.Alive {
+		t.Fatalf("observe fixture process: %+v, %v", self, err)
+	}
+	if driver == "pi" {
+		// Pi checks the Unix peer PID against the exact foreground.
+		child = self.Incarnation
+	}
+	seedCheckIdleActivity(t, ctx, db, string(binding.IdentityID), driver, child, owner)
+	processRow := func(key runtime.Incarnation) map[string]any {
+		return map[string]any{"pid": key.PID, "start": key.Start}
+	}
+	directory := channel.ClaudeDirectory(root)
+	enrollment := map[string]any{"version": 1, "bindingId": binding.ID, "generation": generation, "launchOwner": processRow(owner)}
+	frame := make(chan string, 1)
+	if driver == "codex" {
+		directory = filepath.Join(directory, "codex")
+		port := startCheckCodexAdvisory(t, ctx, frame)
+		enrollment["foreground"] = map[string]any{"state": "known", "process": processRow(child)}
+		enrollment["attribution"] = map[string]any{"identityId": binding.IdentityID, "host": binding.Server.Host, "serverId": binding.Server.ID,
+			"socketPath": binding.Server.Socket, "server": processRow(owner), "paneId": binding.PaneID, "panePid": binding.PanePID}
+		enrollment["ready"] = map[string]any{"server": processRow(self.Incarnation), "port": port, "thread": checkIdleSession}
+		if err := os.MkdirAll(filepath.Join(directory, generation), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(directory, generation, "capability"), []byte("fixture-capability"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	} else {
+		if driver == "pi" {
+			directory = filepath.Join(directory, "pi")
+			enrollment["foreground"] = processRow(child)
+			enrollment["claude"] = nil
+		} else {
+			enrollment["claude"] = processRow(child)
+		}
+		enrollment["identityId"] = binding.IdentityID
+		enrollment["pane"] = map[string]any{"host": binding.Server.Host, "serverId": binding.Server.ID, "socketPath": binding.Server.Socket,
+			"serverPid": binding.Server.PID, "serverStartTime": binding.Server.StartTime, "paneId": binding.PaneID, "panePid": binding.PanePID}
+		if err := os.MkdirAll(directory, 0700); err != nil {
+			t.Fatal(err)
+		}
+		startCheckUnixAdvisory(t, ctx, filepath.Join(directory, string(binding.ID)+".sock"), driver, generation, child.PID, frame)
+	}
+	raw, err := json.Marshal(enrollment)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(directory, string(binding.ID)+".json"), raw, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if out := run("check", "Worker", "--lines", "7", "--json"); !strings.HasPrefix(out, "status=0 ") {
+		t.Fatalf("%s advisory check: %s", driver, out)
+	}
+	select {
+	case text := <-frame:
+		if !strings.Contains(text, message) {
+			t.Fatalf("%s advisory bytes: %q", driver, text)
+		}
+	case <-ctx.Done():
+		t.Fatalf("%s advisory was not sent: %v", driver, ctx.Err())
+	}
+	page, err := store.ReadHistory(ctx, core.DigestChecklistQuery{IdentityID: binding.IdentityID, Limit: 10, NowMs: hookNowMs()})
+	want := core.DigestStateDelivered
+	if driver == "claude" {
+		want = core.DigestStateUncertain
+	}
+	if err != nil || len(page.Checklists) != 1 || page.Checklists[0].Outcome != want {
+		t.Fatalf("%s advisory history: %+v, %v", driver, page, err)
+	}
+	if data, err := os.ReadFile(trace); !os.IsNotExist(err) {
+		t.Fatalf("%s advisory fell back to host input: %q, %v", driver, data, err)
+	}
+}
+
+func startCheckUnixAdvisory(t *testing.T, ctx context.Context, socket, driver, generation string, pid int, frame chan<- string) {
+	t.Helper()
+	listener, err := net.Listen("unix", socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = listener.Close() })
+	go func() {
+		conn, err := listener.Accept()
+		if err != nil {
+			return
+		}
+		defer conn.Close()
+		deadline, _ := ctx.Deadline()
+		_ = conn.SetDeadline(deadline)
+		if driver == "pi" {
+			_, _ = fmt.Fprintf(conn, `{"version":1,"session":%q,"pid":%d}`+"\n", checkIdleSession, pid)
+		}
+		var sent struct {
+			Content, Generation, Session, Attempt string
+			Urgent                                bool
+			DeadlineMs                            uint64
+		}
+		line, err := bufio.NewReader(conn).ReadBytes('\n')
+		if err != nil || json.Unmarshal(line, &sent) != nil || sent.Generation != generation {
+			frame <- ""
+			return
+		}
+		if driver == "pi" {
+			if sent.Session != checkIdleSession || !core.ValidUUID(sent.Attempt) || sent.Urgent || sent.DeadlineMs == 0 {
+				frame <- ""
+				return
+			}
+			_, _ = fmt.Fprintf(conn, `{"outcome":"started","attempt":%q,"generation":%q,"session":%q,"sha256":"%x"}`+"\n",
+				sent.Attempt, generation, checkIdleSession, sha256.Sum256([]byte(sent.Content)))
+		} else {
+			_, _ = fmt.Fprintln(conn, `{"written":true}`)
+		}
+		frame <- sent.Content
+	}()
+}
+
+func startCheckCodexAdvisory(t *testing.T, ctx context.Context, frame chan<- string) int {
+	t.Helper()
+	listener, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := &http.Server{ReadHeaderTimeout: time.Second, Handler: http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		if req.Header.Get("Authorization") != "Bearer fixture-capability" {
+			http.Error(w, "invalid fixture capability", http.StatusUnauthorized)
+			return
+		}
+		socket, err := websocket.Accept(w, req, nil)
+		if err != nil {
+			return
+		}
+		defer socket.CloseNow()
+		read := func(method string) (json.RawMessage, map[string]json.RawMessage) {
+			var msg struct {
+				ID     json.RawMessage
+				Method string
+				Params map[string]json.RawMessage
+			}
+			_, body, err := socket.Read(ctx)
+			if err != nil || json.Unmarshal(body, &msg) != nil || msg.Method != method {
+				return nil, nil
+			}
+			return msg.ID, msg.Params
+		}
+		write := func(id json.RawMessage, result any) bool {
+			body, err := json.Marshal(map[string]any{"id": id, "result": result})
+			return err == nil && socket.Write(ctx, websocket.MessageText, body) == nil
+		}
+		id, _ := read("initialize")
+		if id == nil || !write(id, map[string]string{"userAgent": "fixture/0.160.0 (fixture)"}) {
+			frame <- ""
+			return
+		}
+		read("initialized")
+		id, params := read("thread/queue/add")
+		if id == nil || string(params["threadId"]) != fmt.Sprintf("%q", checkIdleSession) {
+			frame <- ""
+			return
+		}
+		write(id, map[string]any{"queuedSubmission": map[string]any{
+			"id": "provider-submission", "clientUserMessageId": params["clientUserMessageId"], "input": params["input"],
+		}})
+		frame <- string(params["input"])
+	})}
+	go func() { _ = server.Serve(listener) }()
+	t.Cleanup(func() { _ = server.Close() })
+	return listener.Addr().(*net.TCPAddr).Port
 }

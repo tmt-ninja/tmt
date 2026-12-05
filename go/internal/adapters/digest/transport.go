@@ -2,8 +2,10 @@ package digest
 
 import (
 	"context"
+	"reflect"
 	"time"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/channel"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/delivery"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/drivers"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/host"
@@ -50,7 +52,9 @@ func tmuxIdleProof(probeBinding func(context.Context, ports.PaneRef) (core.Endpo
 
 // NonTmuxLaunchGuard verifies the host's saved pane and live process starts
 // before the claim and again before the named check sends its checklist.
-func NonTmuxLaunchGuard(root home.Root, readLaunch func(context.Context, core.IdentityID) (*core.DigestLaunchFence, error), delay time.Duration) LaunchGuard {
+func NonTmuxLaunchGuard(root home.Root, identity core.Identity, readLaunch func(context.Context, core.IdentityID) (*core.DigestLaunchFence, error),
+	readTarget func(context.Context) (*core.ResumeSnapshot, error), build string, delay time.Duration,
+) LaunchGuard {
 	runner := process.Runner{}
 	probe := func(ctx context.Context, binding core.Binding) (core.EndpointProbe, error) {
 		if binding.Server.Host == "pty" {
@@ -63,7 +67,33 @@ func NonTmuxLaunchGuard(root home.Root, readLaunch func(context.Context, core.Id
 		prove:      nonTmuxIdleProof(probe, (runtime.Observer{Process: runner}).Observe),
 		send: func(ctx context.Context, launch core.DigestLaunchFence, text string, recheck idleRecheck) (ports.DeliveryOutcome, bool, error) {
 			binding := launch.Expected
-			identity := core.Identity{ID: binding.IdentityID}
+			current, err := readTarget(ctx)
+			if err != nil || !sameIdleTarget(current, identity, binding) {
+				return ports.DeliveryNotStarted, false, err
+			}
+			enrolled, err := channel.EnrolledDriver(root, binding.ID)
+			if err != nil {
+				return ports.DeliveryNotStarted, false, err
+			}
+			driver := enrolled
+			if driver == "" && current.PreferredDriver != nil {
+				driver = *current.PreferredDriver
+			}
+			current, err = readTarget(ctx)
+			if err != nil || !sameIdleTarget(current, identity, binding) {
+				return ports.DeliveryNotStarted, false, err
+			}
+			if driver == core.DriverClaude || driver == core.DriverCodex || driver == "pi" {
+				result := sendIdleAdvisory(ctx, root, runner, probe, identity, binding, driver, build, text)
+				outcome, started, fallback := idleAdvisoryOutcome(result)
+				if !fallback {
+					return outcome, started, nil
+				}
+				current, err = readTarget(ctx)
+				if err != nil || !sameIdleTarget(current, identity, binding) {
+					return ports.DeliveryNotStarted, false, err
+				}
+			}
 			if binding.Server.Host == "pty" {
 				outcome, err := pty.DeliverMember(ctx, root, identity, binding, text, delay)
 				return outcome, false, err
@@ -86,6 +116,67 @@ func NonTmuxLaunchGuard(root home.Root, readLaunch func(context.Context, core.Id
 			}
 			return outcome, false, err
 		},
+	}
+}
+
+func sameIdleTarget(current *core.ResumeSnapshot, identity core.Identity, binding core.Binding) bool {
+	return current != nil && current.Identity == identity && reflect.DeepEqual(current.PriorBinding, &binding)
+}
+
+func sendIdleAdvisory(ctx context.Context, root home.Root, runner ports.Process,
+	probe func(context.Context, core.Binding) (core.EndpointProbe, error), identity core.Identity, binding core.Binding,
+	driver core.DriverName, build, text string,
+) channel.PiSendResult {
+	var endpoint core.EndpointProbe
+	var err error
+	if binding.Server.Host == "pty" {
+		member, err := pty.ReadTerminalStateWithRunner(ctx, root, identity, binding, runner)
+		if err != nil || member.Paused || member.Ended != nil || member.Shell {
+			return channel.PiSendResult{}
+		}
+		endpoint = member.Probe
+	} else {
+		endpoint, err = probe(ctx, binding)
+		if err != nil {
+			return channel.PiSendResult{}
+		}
+	}
+	state, pane := core.EvaluateBinding(identity, &binding, endpoint)
+	if state != core.BindingActive || pane.Incarnation == nil || binding.PaneIncarnation == nil ||
+		*pane.Incarnation != *binding.PaneIncarnation {
+		return channel.PiSendResult{}
+	}
+	switch driver {
+	case core.DriverClaude:
+		return channel.PiSendResult{SendResult: channel.SendClaude(ctx, runner, channel.ClaudeDelivery{
+			Root: root, Identity: identity, Binding: binding, Probe: endpoint, Content: text,
+		})}
+	case core.DriverCodex:
+		return channel.PiSendResult{SendResult: channel.SendCodex(ctx, runner, channel.CodexDelivery{
+			Root: root, Identity: identity, Binding: binding, Probe: endpoint, Content: text, Build: build,
+		})}
+	default:
+		now := func() uint64 { return uint64(time.Now().UnixMilli()) }
+		deadline := now() + uint64(channel.PiReceiptWindow.Milliseconds())
+		return channel.SendPi(ctx, runner, channel.PiDelivery{
+			Root: root, Identity: identity, Binding: &binding, Content: text, NowMs: now,
+			Request: &channel.PiRequest{Attempt: wakeUUID(), DeadlineMs: &deadline},
+		})
+	}
+}
+
+// A native advisory's reported start is distinct from queue acceptance and
+// an unacknowledged write. Neither outcome grants permission to paste.
+func idleAdvisoryOutcome(result channel.PiSendResult) (outcome ports.DeliveryOutcome, started, fallback bool) {
+	switch result.Outcome {
+	case channel.SendUnsupported:
+		return ports.DeliveryNotStarted, false, true
+	case channel.SendQueued:
+		return ports.DeliveryDelivered, result.Started, false
+	case channel.SendUnacknowledged, channel.SendUncertain:
+		return ports.DeliveryUncertain, false, false
+	default:
+		return ports.DeliveryNotStarted, false, false
 	}
 }
 

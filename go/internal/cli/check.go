@@ -287,13 +287,21 @@ func (app application) flushCheckDigest(ctx context.Context, root home.Root, ide
 		}
 		guard = digest.TmuxLaunchGuard(root, client, store.DigestIdleBinding, delay)
 	} else {
-		guard = digest.NonTmuxLaunchGuard(root, func(ctx context.Context, id core.IdentityID) (*core.DigestLaunchFence, error) {
+		guard = digest.NonTmuxLaunchGuard(root, identity, func(ctx context.Context, id core.IdentityID) (*core.DigestLaunchFence, error) {
 			launch, err := store.DigestIdleBinding(ctx, id)
 			if err != nil || launch == nil || !reflect.DeepEqual(launch.Expected, binding) {
 				return nil, err
 			}
 			return launch, nil
-		}, delay)
+		}, func(ctx context.Context) (*core.ResumeSnapshot, error) {
+			var current *core.ResumeSnapshot
+			err := app.store.Read(ctx, func(tx ports.StoreTx) error {
+				var err error
+				current, err = tx.Bindings().ReadResume(id)
+				return err
+			})
+			return current, err
+		}, Version, delay)
 	}
 	target, err := guard.Prepare(ctx, id)
 	if err != nil || target == nil || !reflect.DeepEqual(target.Launch.Expected, binding) {
