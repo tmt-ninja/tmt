@@ -1045,6 +1045,13 @@ impl crate::runtime::lifecycle::RuntimeLifecycle for CodexLifecycle {
         )
     }
 
+    fn graceful_quit(&self) -> Option<crate::runtime::lifecycle::GracefulQuit> {
+        Some(crate::runtime::lifecycle::GracefulQuit {
+            command: "/quit",
+            escape: false,
+        })
+    }
+
     fn movable_process(
         &self,
         runner: &dyn crate::process::CommandRunner,

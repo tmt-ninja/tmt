@@ -887,14 +887,20 @@ UUID is `{outcome:"not-found", identityId}`. Neither writes anything on those
 outcomes. They are the operations behind `tmt stop` and `tmt rm` and share one
 implementation with them.
 
-**Stop.** `identity.stop` runs the verified stop: the agent is stopped only when it
-is a private main process proven by PID and start under a verified pane ownership,
-with one TERM, a 3 s allowance, no KILL and no retry. The binding and the remembered
-session stay, so `tmt resume` works afterwards; a stopped built-in member is no
-longer restored by default. Success, `{outcome, identityId, name}`, means the agent
-is proven not running:
+**Stop.** `identity.stop` stops only a private main process proven by PID and
+start under a verified pane binding. On tmux, the lifecycle driver's graceful
+quit is sent only after rechecking both the binding and the agent in the pane's
+foreground. Claude uses Escape, `/exit`, then Enter. Codex uses `/quit` and Enter.
+After up to 10 s to exit, Core rechecks ownership and sends one TERM if the
+agent is still running. After another 10 s, it rechecks again before sending one
+KILL to the same incarnation, then observes exit for up to 3 s. Without a safe
+quit input path (built-in PTY, third-party hosts or a driver without quit),
+Core starts at TERM. Failed proof refuses the action without retry. The binding
+and remembered session stay, so `tmt resume` works afterwards. A stopped
+built-in member is no longer restored by default. Success,
+`{outcome, identityId, name}`, means the agent is proven not running:
 
-- `stopped`: it was running and exited after the TERM.
+- `stopped`: it was running and its exit was confirmed.
 - `already-ended`: the recorded process had already ended; nothing was signalled.
 - `not-running`: the identity has no binding; nothing was signalled and `pane` is absent.
 
@@ -909,8 +915,9 @@ On every host, `close` also closes the member's
 [extra terminals](#terminals-under-a-member); `terminalsLeft` lists any still running.
 
 **Every `identity.stop` fault means the agent may still be running.** It uses the
-ordinary fault envelope plus `signalled` (bool): whether a TERM was, or may have
-been, sent. A stop fault never proves the agent ended, so a caller does not treat
+ordinary fault envelope plus `signalled` (bool): whether a TERM or KILL was, or may have
+been, sent. The message identifies the failed stop phase when an action or its
+exit observation fails. A stop fault never proves the agent ended, so a caller does not treat
 it as permission to delete; it may still call `identity.remove`, whose own check
 refuses `AGENT_RUNNING` while a recorded agent is alive or unproven (a hand-bound
 pane with no recorded agent removes).
@@ -941,11 +948,11 @@ calls, not one transaction: what keeps the guarantee is the remove's own recheck
 | stop         | `stopped`, `pane: kept` with `paneReason`                                                                                      | —             | not running       | remove; show the reason                                                                                    |
 | stop         | `already-ended` or `not-running`                                                                                               | —             | not running       | remove                                                                                                     |
 | stop, remove | `conflict` or `not-found`                                                                                                      | —             | unchanged         | refresh; nothing was written                                                                               |
-| stop         | `RUNTIME_CONFLICT`: shared server, nested runtime, the pane process, a suspended or unverifiable process, or ownership changed | false         | may run           | the person quits it in its pane                                                                            |
-| stop         | `IDENTITY_CONFLICT`: the binding or session changed before the TERM                                                            | false         | may run           | refresh                                                                                                    |
+| stop         | `RUNTIME_CONFLICT`: shared server, nested runtime, the pane process, a suspended or unverifiable process, or ownership changed | false or true | may run           | the person quits it in its pane                                                                            |
+| stop         | `IDENTITY_CONFLICT`: the binding or session changed before a stop action                                                       | false or true | may run           | refresh                                                                                                    |
 | stop         | `RESUME_UNAVAILABLE`: no recorded agent session                                                                                | false         | unproven          | remove may follow (its own check decides: a hand-bound pane removes); else the person quits it in its pane |
 | stop         | `RESUME_UNSUPPORTED`: driver not registered, or no private main foreground proof                                               | false         | may run           | the person quits it in its pane                                                                            |
-| stop         | `PROCESS_ERROR`: observation failed, or the TERM went out and it did not exit within 3 s                                       | false or true | may run           | the person quits it in its pane                                                                            |
+| stop         | `PROCESS_ERROR`: a stop action or its exit observation failed                                                                  | false or true | may run           | the person quits it in its pane                                                                            |
 | stop, remove | host or storage faults (`TMUX_PERMISSION_DENIED`, `RECONCILIATION_FAILED`, `API_UNAVAILABLE`)                                  | false         | unknown           | inspect, then retry                                                                                        |
 | remove       | `removed`, with `identityId` and `name`                                                                                        | —             | —                 | done                                                                                                       |
 | remove       | `AGENT_RUNNING`                                                                                                                | —             | alive or unproven | stop first                                                                                                 |

@@ -184,7 +184,18 @@ impl CallerSessionRefusal {
     }
 }
 
+/// Fixed provider input, sent only to a freshly verified foreground pane.
+pub struct GracefulQuit {
+    pub command: &'static str,
+    pub escape: bool,
+}
+
 pub trait RuntimeLifecycle {
+    /// The provider's bounded interactive quit, when it has one.
+    fn graceful_quit(&self) -> Option<GracefulQuit> {
+        None
+    }
+
     /// Conservative launch grammar: unknown arguments never prove an empty prompt.
     fn startup_input(&self, _command: &super::RuntimeCommand) -> bool {
         false

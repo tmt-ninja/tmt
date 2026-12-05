@@ -1,4 +1,4 @@
-//! `tmt stop` uses the move's verified stop with owned fake providers and a
+//! `tmt stop` exercises verified process control with owned fake providers and a
 //! private host driver; no test signals anything it did not start.
 use super::move_session::{remembered, start};
 use super::*;
@@ -58,18 +58,63 @@ fn stop_ends_only_the_recorded_agent_and_keeps_the_binding_and_session() {
 }
 
 #[test]
-fn stop_sends_one_term_and_refuses_an_agent_that_does_not_exit() {
+fn stop_waits_for_a_slow_agent_exit_before_remove() {
+    register();
+    let fixture = Fixture::new("stop-slow-term");
+    let steps = fixture.root.join("old-steps");
+    fs::create_dir_all(&steps).unwrap();
+    fs::write(steps.join("slow-term"), "").unwrap();
+    let (old, process) = start(&fixture, "claude", fixture.approve());
+    let before = remembered(&fixture);
+
+    let output = fixture
+        .command_in(None, &["stop", "worker"])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    assert_eq!(
+        String::from_utf8(output.stderr)
+            .unwrap()
+            .lines()
+            .collect::<Vec<_>>(),
+        ["Waiting for the agent to stop…"]
+    );
+    assert_eq!(process.seen(), Seen::Ended);
+    assert_eq!(fs::read_to_string(steps.join("terms")).unwrap(), "TERM\n");
+    assert_eq!(remembered(&fixture).entry, before.entry);
+    assert_eq!(remembered(&fixture).preferences, before.preferences);
+    assert!(fixture.requests("closed").is_empty());
+
+    let removed = fixture
+        .command_in(None, &["rm", "--force", "worker", "--json"])
+        .output()
+        .unwrap();
+    assert!(removed.status.success(), "{removed:?}");
+    drop(old);
+    assert_drivers_ended(&fixture);
+}
+
+#[test]
+fn stop_escalates_once_and_confirms_an_agent_that_ignores_term() {
     register();
     let fixture = Fixture::new("stop-ignores-term");
     fs::create_dir_all(fixture.root.join("old-steps")).unwrap();
     fs::write(fixture.root.join("old-steps/ignore-term"), "").unwrap();
     let (old, process) = start(&fixture, "claude", fixture.approve());
     let before = remembered(&fixture);
+
+    let removed = fixture
+        .command_in(None, &["rm", "--force", "worker", "--json"])
+        .output()
+        .unwrap();
+    assert_eq!(removed.status.code(), Some(5), "{removed:?}");
+    let document: Value = serde_json::from_slice(&removed.stdout).unwrap();
+    assert_eq!(document["error"]["code"], "AGENT_RUNNING");
+
     let output = stop(&fixture, "worker");
-    assert_eq!(output.status.code(), Some(1), "{output:?}");
-    let error = refusal(&output);
-    assert!(error.contains("Exit the old agent in its pane"), "{error}");
-    assert_eq!(process.seen(), Seen::Live);
+    assert!(output.stderr.is_empty(), "{output:?}");
+    assert_eq!(outcome(&output)["outcome"], "stopped");
+    assert_eq!(process.seen(), Seen::Ended);
     assert_eq!(
         fs::read_to_string(fixture.root.join("old-steps/terms")).unwrap(),
         "TERM\n"
@@ -78,7 +123,6 @@ fn stop_sends_one_term_and_refuses_an_agent_that_does_not_exit() {
     assert_eq!(after.entry, before.entry);
     assert_eq!(after.preferences, before.preferences);
     drop(old);
-    assert_eq!(process.seen(), Seen::Ended);
     assert_drivers_ended(&fixture);
 }
 
@@ -101,6 +145,18 @@ fn stop_refuses_a_shared_codex_server_without_a_signal_or_binding_change() {
     let before = remembered(&fixture);
     let output = stop(&fixture, "worker");
     assert_eq!(output.status.code(), Some(1), "{output:?}");
+    assert!(output.stderr.is_empty(), "{output:?}");
+    let document: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(document["error"]["code"], "RESUME_UNSUPPORTED");
+    let human = fixture
+        .command_in(None, &["stop", "worker"])
+        .output()
+        .unwrap();
+    assert_eq!(human.status.code(), Some(1), "{human:?}");
+    assert!(human.stdout.is_empty(), "{human:?}");
+    let stderr = String::from_utf8(human.stderr).unwrap();
+    assert!(stderr.contains("Stop verification phase"), "{stderr}");
+    assert!(!stderr.contains("Waiting for the agent"), "{stderr}");
     let error = refusal(&output);
     assert!(
         error.contains("shared/channel servers are not stopped"),

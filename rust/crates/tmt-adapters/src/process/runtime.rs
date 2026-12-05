@@ -84,25 +84,37 @@ pub struct RuntimeStop<'a, R> {
 
 impl<R: CommandRunner> RuntimeStop<'_, R> {
     pub fn wait(self) -> Result<(), StopRuntimeError> {
+        let deadline = self.deadline;
+        self.wait_until(deadline)
+    }
+
+    pub(crate) fn wait_until(self, deadline: Instant) -> Result<(), StopRuntimeError> {
         let Some(expected) = self.expected else {
             return Ok(());
         };
-        loop {
-            if Instant::now() >= self.deadline {
-                return Err(StopRuntimeError::TimedOut);
-            }
-            let observation = observe_runtime_process(self.runner, expected.pid(), self.deadline)
-                .map_err(StopRuntimeError::Command)?;
-            match observation.matches(&expected) {
-                RuntimeLiveness::Gone => return Ok(()),
-                RuntimeLiveness::Unknown => return Err(StopRuntimeError::Unverified),
-                RuntimeLiveness::Alive => (),
-            }
-            std::thread::sleep(
-                Duration::from_millis(25)
-                    .min(self.deadline.saturating_duration_since(Instant::now())),
-            );
+        wait_for_runtime_exit(self.runner, &expected, deadline)
+    }
+}
+
+pub(crate) fn wait_for_runtime_exit<R: CommandRunner>(
+    runner: &R,
+    expected: &ProcessIncarnation,
+    deadline: Instant,
+) -> Result<(), StopRuntimeError> {
+    loop {
+        if Instant::now() >= deadline {
+            return Err(StopRuntimeError::TimedOut);
         }
+        let observation = observe_runtime_process(runner, expected.pid(), deadline)
+            .map_err(StopRuntimeError::Command)?;
+        match observation.matches(expected) {
+            RuntimeLiveness::Gone => return Ok(()),
+            RuntimeLiveness::Unknown => return Err(StopRuntimeError::Unverified),
+            RuntimeLiveness::Alive => (),
+        }
+        std::thread::sleep(
+            Duration::from_millis(25).min(deadline.saturating_duration_since(Instant::now())),
+        );
     }
 }
 
@@ -114,6 +126,21 @@ pub fn request_runtime_stop<'a, R: CommandRunner>(
     runner: &'a R,
     expected: &ProcessIncarnation,
     deadline: Instant,
+) -> Result<RuntimeStop<'a, R>, StopRuntimeError> {
+    request_runtime_signal(runner, expected, deadline, StopSignal::Term)
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum StopSignal {
+    Term,
+    Kill,
+}
+
+pub(crate) fn request_runtime_signal<'a, R: CommandRunner>(
+    runner: &'a R,
+    expected: &ProcessIncarnation,
+    deadline: Instant,
+    signal: StopSignal,
 ) -> Result<RuntimeStop<'a, R>, StopRuntimeError> {
     if Instant::now() >= deadline {
         return Err(StopRuntimeError::TimedOut);
@@ -134,7 +161,14 @@ pub fn request_runtime_stop<'a, R: CommandRunner>(
     runner
         .execute(CommandRequest {
             program: OsStr::new("/bin/kill"),
-            args: &["-TERM".into(), expected.pid().to_string().into()],
+            args: &[
+                match signal {
+                    StopSignal::Term => "-TERM",
+                    StopSignal::Kill => "-KILL",
+                }
+                .into(),
+                expected.pid().to_string().into(),
+            ],
             input: &[],
             deadline,
             max_output_bytes: 1024,
@@ -938,68 +972,74 @@ mod tests {
         }
         let expected = ProcessIncarnation::new(42, "ps-v1:Sun Sep 27 10:00:00 2026").unwrap();
         let live = ProcessObservation::Live(expected.clone());
-        for (case, observations, fail, signal_count, success) in [
-            (
-                "exited",
-                vec![live.clone(), live.clone(), ProcessObservation::Gone],
-                false,
-                1,
-                true,
-            ),
-            (
-                "unknown-before",
-                vec![ProcessObservation::Unknown],
-                false,
-                0,
-                false,
-            ),
-            (
-                "stopped-before",
-                vec![ProcessObservation::Stopped(expected.clone())],
-                false,
-                0,
-                false,
-            ),
-            (
-                "reused-before",
-                vec![ProcessObservation::Live(
-                    ProcessIncarnation::new(42, "ps-v1:Sun Sep 27 10:00:01 2026").unwrap(),
-                )],
-                false,
-                0,
-                true,
-            ),
-            (
-                "gone-before",
-                vec![ProcessObservation::Gone],
-                false,
-                0,
-                true,
-            ),
-            (
-                "unknown-after",
-                vec![live.clone(), ProcessObservation::Unknown],
-                false,
-                1,
-                false,
-            ),
-            ("refused-signal", vec![live.clone()], true, 1, false),
-        ] {
-            let runner = StopRunner {
-                observations: RefCell::new(observations.into()),
-                signals: RefCell::new(vec![]),
-                fail,
-            };
-            let result =
-                request_runtime_stop(&runner, &expected, Instant::now() + Duration::from_secs(2))
-                    .and_then(RuntimeStop::wait);
-            assert_eq!(result.is_ok(), success, "{case}: {result:?}");
-            let signals = runner.signals.borrow();
-            assert_eq!(signals.len(), signal_count, "{case}");
-            for args in signals.iter() {
-                assert_eq!(args, &[OsString::from("-TERM"), OsString::from("42")]);
+        for (signal, argument) in [(StopSignal::Term, "-TERM"), (StopSignal::Kill, "-KILL")] {
+            for (case, observations, fail, signal_count, success) in [
+                (
+                    "exited",
+                    vec![live.clone(), live.clone(), ProcessObservation::Gone],
+                    false,
+                    1,
+                    true,
+                ),
+                (
+                    "unknown-before",
+                    vec![ProcessObservation::Unknown],
+                    false,
+                    0,
+                    false,
+                ),
+                (
+                    "stopped-before",
+                    vec![ProcessObservation::Stopped(expected.clone())],
+                    false,
+                    0,
+                    false,
+                ),
+                (
+                    "reused-before",
+                    vec![ProcessObservation::Live(
+                        ProcessIncarnation::new(42, "ps-v1:Sun Sep 27 10:00:01 2026").unwrap(),
+                    )],
+                    false,
+                    0,
+                    true,
+                ),
+                (
+                    "gone-before",
+                    vec![ProcessObservation::Gone],
+                    false,
+                    0,
+                    true,
+                ),
+                (
+                    "unknown-after",
+                    vec![live.clone(), ProcessObservation::Unknown],
+                    false,
+                    1,
+                    false,
+                ),
+                ("refused-signal", vec![live.clone()], true, 1, false),
+            ] {
+                let runner = StopRunner {
+                    observations: RefCell::new(observations.into()),
+                    signals: RefCell::new(vec![]),
+                    fail,
+                };
+                let result = request_runtime_signal(
+                    &runner,
+                    &expected,
+                    Instant::now() + Duration::from_secs(2),
+                    signal,
+                )
+                .and_then(RuntimeStop::wait);
+                assert_eq!(result.is_ok(), success, "{case}: {result:?}");
+                let signals = runner.signals.borrow();
+                assert_eq!(signals.len(), signal_count, "{case}");
+                for args in signals.iter() {
+                    assert_eq!(args, &[OsString::from(argument), OsString::from("42")]);
+                }
+                assert!(runner.observations.borrow().is_empty(), "{case}");
             }
-            assert!(runner.observations.borrow().is_empty(), "{case}");
         }
         let runner = StopRunner {
             observations: RefCell::new(VecDeque::new()),
