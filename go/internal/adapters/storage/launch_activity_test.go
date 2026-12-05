@@ -155,6 +155,58 @@ func initialSessionTestInput(snapshot *core.ResumeSnapshot, driver core.DriverNa
 		Runtime: core.ProcessIncarnation{PID: 120, StartIdentity: "provider-start"}, ProviderSession: "session", ObservedAtMs: 2500}
 }
 
+func TestIndependentClaudePromptWriterChecksOwnerAndDefaultMode(t *testing.T) {
+	parallelStorageFixture(t)
+	for _, tc := range []struct {
+		name, mutate string
+		session      string
+		want         bool
+	}{
+		{name: "exact independent session", session: "session", want: true},
+		{name: "foreign session", session: "other"},
+		{name: "other mode", session: "session", mutate: "UPDATE identity_session_preferences SET runtime_mode='embedded'"},
+		{name: "managed owner", session: "session", mutate: "UPDATE bindings SET launch_owner_pid=666,launch_owner_start_identity='owner'"},
+		{name: "other host", session: "session", mutate: "UPDATE bindings SET transport='pty'"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			store := bindingFixture(t)
+			binding := publishBindingFixture(t, store, reservationFixture(bindingID1, bindingOwnerID, "%1"))
+			adoption := initialSessionTestInput(resumeFixtureSnapshot(t, store, binding.IdentityID), core.DriverClaude)
+			writeBindingTest(t, store, func(tx ports.StoreTx) error {
+				ok, err := tx.Bindings().AdoptInitialSession(adoption)
+				requireBindingChange(t, ok, err, true)
+				return nil
+			})
+			if tc.mutate != "" {
+				editResumeFixture(t, store, tc.mutate)
+			}
+			before, cursor := resumeFixtureSnapshot(t, store, binding.IdentityID), roomFixtureCursor(t, store)
+			prompt := ports.DigestPromptObservation{Expected: *before.PriorBinding, Runtime: adoption.Runtime,
+				ProviderSession: tc.session, ObservedAtMs: 2600}
+			writeBindingTest(t, store, func(tx ports.StoreTx) error {
+				ok, err := tx.Bindings().ObserveDigestPrompt(prompt)
+				requireBindingChange(t, ok, err, tc.want)
+				return nil
+			})
+			after := resumeFixtureSnapshot(t, store, binding.IdentityID)
+			if !tc.want {
+				if !reflect.DeepEqual(after, before) || roomFixtureCursor(t, store) != cursor {
+					t.Fatalf("refused prompt changed durable state: %+v", after)
+				}
+				return
+			}
+			if !matchBinding(after.PriorBinding, before.PriorBinding, false) || after.Selected.State == nil {
+				t.Fatalf("admitted prompt changed the binding or lost activity: %+v", after)
+			}
+			_, activity, ok := loadActivityDocument(&after.Selected.State.JSON, &after.Selected.State.Version)
+			if !ok || activity == nil || activity.State != "working" || activity.Session != tc.session ||
+				activity.PID != adoption.Runtime.PID || activity.Start != adoption.Runtime.StartIdentity {
+				t.Fatalf("admitted prompt activity = %+v", activity)
+			}
+		})
+	}
+}
+
 func TestLaunchActivityStagesOnlyExistingUnexpiredMatchingIntent(t *testing.T) {
 	parallelStorageFixture(t)
 	store := bindingFixture(t)

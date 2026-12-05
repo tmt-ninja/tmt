@@ -2910,7 +2910,9 @@ the job-style advisory wake in orch_job_wake.go; decide whether to keep it
   CAS maps native provider_hook_command.rs::commit_initial_session to the
   default observed state plus empty remembered and retained sessions.
   It preserves the preferred driver and channel, with no launch owner or
-  intent. Independent caller and lifecycle wiring remain open.
+  intent. Independent already-bound tmux Claude prompts use the proved
+  main process and the same render fence, with no synthetic launch owner.
+  Independent Codex, startup, Stop and SessionEnd remain open.
   Landed: poc/go is 8219a1b3c0 (12-05 ~08:40 JST). It holds the CLI-30 batch
   2 API pairs; the Digest claim, flush and wake.step pairs, offline and
   live; the orch pairs and why producers and the live 'orch job send' pair,

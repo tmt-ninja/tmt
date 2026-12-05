@@ -234,6 +234,9 @@ func (app application) dispatchHook(ctx context.Context, root home.Root, inv inv
 		return app.hookFailed("claude", body, false)
 	}
 	ending := decoded && !lifecycle.Starting
+	if !ok && prompt && !inv.has("activity-only") {
+		return app.runIndependentClaudePrompt(ctx, root, body, promptSession)
+	}
 	if !ok && !inv.has("activity-only") && claude.IsStartupHook(body) {
 		context, failed := app.unboundStartContext(ctx, root, "claude", nil)
 		if failed {

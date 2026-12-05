@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/exthooks"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/host"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
@@ -167,6 +168,9 @@ func commitManagedPrompt(ctx context.Context, store ports.Store, target managedP
 			current.Selected == nil || current.Selected.Driver != target.driver || current.Selected.ProviderSession != target.session {
 			return nil, err
 		}
+		if target.driver == core.DriverClaude && target.binding.Session.LaunchOwner == nil && current.Selected.Mode != "default" {
+			return nil, nil
+		}
 		if state, _ := core.EvaluateBinding(current.Identity, current.PriorBinding, target.probe); state != core.BindingActive {
 			return nil, nil
 		}
@@ -215,6 +219,114 @@ func commitManagedPrompt(ctx context.Context, store ports.Store, target managedP
 		return "", false, err
 	}
 	return encodeHookEventContext("UserPromptSubmit", text), true, nil
+}
+
+// runIndependentClaudePrompt mirrors native observe_main_event for an
+// already-bound, independently started Claude in a verified tmux pane.
+func (app application) runIndependentClaudePrompt(ctx context.Context, root home.Root, body []byte, session string) output.Report {
+	tmuxEnv, _ := app.caller.lookup("TMUX")
+	paneEnv, _ := app.caller.lookup("TMUX_PANE")
+	ptyPane, _ := app.caller.lookup("TMT_PTY_PANE")
+	ptySocket, _ := app.caller.lookup("TMT_PTY_SOCKET")
+	if tmuxEnv == "" || paneEnv == "" || ptyPane != "" || ptySocket != "" {
+		return hookReport{}
+	}
+	if name, unique := host.ReadExternalApprovals(root).HookCallerName(app.caller.lookup); !unique || name != "" {
+		return hookReport{}
+	}
+	claim, probe, failure, _ := app.caller.observeHookCaller(ctx)
+	if failure != nil || probe.State != core.EndpointProbeLive || probe.Server.Host != "tmux" ||
+		len(probe.Panes) != 1 || probe.Panes[0].ID != claim.pane.PaneID || probe.Panes[0].Marker == nil {
+		return hookReport{}
+	}
+	store := app.store
+	if store == nil {
+		current, err := openExistingHookStore(ctx, root)
+		if err != nil || current == nil {
+			return hookReport{}
+		}
+		defer current.Close()
+		store = current
+	}
+	key := core.EndpointKey{Host: probe.Server.Host, ServerID: probe.Server.ID, PaneID: claim.pane.PaneID}
+	read := func() (*core.ResumeSnapshot, error) {
+		var snapshot *core.ResumeSnapshot
+		err := store.Read(ctx, func(tx ports.StoreTx) error {
+			repo := tx.Bindings()
+			binding, err := repo.FindByEndpoint(key)
+			if err != nil || binding == nil || binding.Session.LaunchOwner != nil {
+				return err
+			}
+			current, err := repo.ReadResume(binding.IdentityID)
+			if err != nil || current == nil || !reflect.DeepEqual(current.PriorBinding, binding) {
+				return err
+			}
+			if state, _ := core.EvaluateBinding(current.Identity, binding, probe); state == core.BindingActive {
+				snapshot = current
+			}
+			return nil
+		})
+		return snapshot, err
+	}
+	current, err := read()
+	if err != nil || current == nil {
+		return hookReport{}
+	}
+	main, err := (runtime.Observer{Process: process.Runner{}}).MainInPane(ctx, os.Getpid(), int(probe.Panes[0].PID), "claude")
+	if err != nil || !main.Valid() || !claudeHookPIDMatches(app.caller.lookup, main.PID) {
+		return hookReport{}
+	}
+	incarnation := core.ProcessIncarnation{PID: uint64(main.PID), StartIdentity: main.Start}
+	initial := *current.PriorBinding
+	if initial.Session == (core.BindingSessionState{RuntimeState: "unknown"}) && current.Selected == nil {
+		event := ports.InitialSessionAdoption{Expected: initial, Fence: current.Fence, Runtime: incarnation,
+			Driver: core.DriverClaude, ProviderSession: session, ObservedAtMs: hookNowMs()}
+		var adopted bool
+		if err := hookCommit(ctx, store, func(tx ports.StoreTx) error {
+			var err error
+			adopted, err = tx.Bindings().AdoptInitialSession(event)
+			return err
+		}); err != nil || !adopted {
+			return hookReport{}
+		}
+		current, err = read()
+		if err != nil || current == nil {
+			return hookReport{}
+		}
+		original := *current.PriorBinding
+		original.Session = initial.Session
+		if !reflect.DeepEqual(original, initial) {
+			return hookReport{}
+		}
+	}
+	binding := *current.PriorBinding
+	state := binding.Session
+	if state.RuntimeState != "running" || state.PlainProgram != nil || state.Runtime == nil ||
+		*state.Runtime != incarnation || state.ProviderSessionID == nil || *state.ProviderSessionID != session {
+		return hookReport{}
+	}
+	target := managedPromptTarget{binding: binding, probe: probe, driver: core.DriverClaude, session: session}
+	event := ports.DigestPromptObservation{Expected: binding, Runtime: incarnation, ProviderSession: session, ObservedAtMs: hookNowMs()}
+	text, committed, err := commitManagedPrompt(ctx, store, target,
+		func() (string, error) { return renderManagedPrompt(ctx, root, target) },
+		func(repo ports.BindingRepo) (bool, error) { return repo.ObserveDigestPrompt(event) })
+	if err != nil {
+		return app.hookFailed("claude", body, false)
+	}
+	if committed {
+		noteHookWorkspace(ctx, binding.Server)
+	}
+	return hookReport{context: text}
+}
+
+// Native Claude host evidence: a present CLAUDE_PID must name the proved main process.
+func claudeHookPIDMatches(lookup func(string) (string, bool), expected int) bool {
+	value, ok := lookup("CLAUDE_PID")
+	if !ok {
+		return true
+	}
+	pid, err := strconv.ParseUint(value, 10, 32)
+	return err == nil && pid != 0 && int(pid) == expected
 }
 
 // verifiedContextText is native context_command::render_verified: the bound
@@ -360,13 +472,8 @@ func (app application) unboundStartContext(ctx context.Context, root home.Root, 
 	if err != nil || !main.Valid() {
 		return "", true
 	}
-	// Native Claude host evidence: a present CLAUDE_PID must name that process.
-	if provider == "claude" {
-		if value, ok := app.caller.lookup("CLAUDE_PID"); ok {
-			if pid, err := strconv.ParseUint(value, 10, 32); err != nil || pid == 0 || int(pid) != main.PID {
-				return "", true
-			}
-		}
+	if provider == "claude" && !claudeHookPIDMatches(app.caller.lookup, main.PID) {
+		return "", true
 	}
 	key := core.EndpointKey{Host: probe.Server.Host, ServerID: probe.Server.ID, PaneID: claim.pane.PaneID}
 	snapshot, err := storage.ReadCallerContext(ctx, root, key, uint64(wallClock{}.NowMs()))

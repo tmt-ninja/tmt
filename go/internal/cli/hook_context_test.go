@@ -13,6 +13,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -331,6 +332,213 @@ func assertManagedPromptRuntime(t *testing.T, ctx context.Context, root home.Roo
 		state != want || transition != "ended" {
 		t.Fatalf("runtime after lifecycle callback = %q/%q (%v), want %s/ended", state, transition, err, want)
 	}
+}
+
+func TestIndependentClaudePromptContextMatchesNative(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 90*time.Second)
+	defer cancel()
+	bin := t.TempDir()
+	launcher := filepath.Join(bin, flavor.Binary)
+	buildPrivateFixture(t, ctx, launcher, "../../cmd/tmt-go")
+	type engine struct{ name, binary string }
+	engines := []engine{{"Go", launcher}}
+	if native := os.Getenv("TMT_GO_PARITY_NATIVE"); flavor.NativeCompatible && !flavor.Trial && native != "" {
+		if !filepath.IsAbs(native) {
+			t.Fatal("native prompt context oracle must be an absolute path")
+		}
+		engines = append(engines, engine{"Rust", native})
+	}
+	fake := filepath.Join(bin, "claude")
+	buildPrivateFixture(t, ctx, fake, "../../test/fixtures/fakehookcaller")
+	for _, rt := range engines {
+		t.Run(rt.name, func(t *testing.T) {
+			checkIndependentClaudePrompt(t, ctx, fake, rt.binary)
+		})
+	}
+}
+
+func checkIndependentClaudePrompt(t *testing.T, ctx context.Context, fake, launcher string) {
+	t.Helper()
+	world := t.TempDir()
+	root := storagetest.Seed(t, filepath.Join(world, "state"))
+	server := tmuxtest.Start(t)
+	env := clitest.RequireEnvironment(t, append(tmuxtest.GuardEnv(),
+		"HOME="+world, flavor.EnvHome+"="+root.Dir, "PATH="+world+":"+clitest.ToolPath,
+		"TMT_HOOK_CALLER_DIR="+world, "TMT_EXECUTABLE="+launcher))
+	if err := invoke.CheckTmuxTestObservedSocket(server.Socket, env); err != nil {
+		t.Fatal(err)
+	}
+	// The TypeScript scenario records its server with a different identity
+	// before starting the hand-run provider in a fresh unmarked pane.
+	ownerOptions := append([]string{"new-window", "-d", "-t", "=t:"}, clitest.PaneEnvironment(t, env)...)
+	nameOwner(t, ctx, server, ownerOptions, launcher, filepath.Join(world, "owner-named"))
+	trace := filepath.Join(world, "ctxfix-calls")
+	callback := filepath.Join(world, "tmt-ctxfix")
+	if err := os.WriteFile(callback, []byte(`#!/bin/sh
+case "$1/$2/$3" in
+  __tmt-hooks/1/capabilities) printf 'TMT-HOOKS/1\ncontext_v1\n' ;;
+  __tmt-hooks/1/context)
+    [ "$TMT_HOOK_DELIVERY" = 1 ] || exit 2
+    /bin/cat > "${0%/*}/ctxfix-input" || exit 2
+    printf 'context\n' >> "${0%/*}/ctxfix-calls" || exit 2
+    printf '%s\n' '{"summary":"private independent context"}'
+    ;;
+  *) exit 2 ;;
+esac
+`), 0700); err != nil {
+		t.Fatal(err)
+	}
+	run := func(environment []string, args ...string) string {
+		t.Helper()
+		result, err := clitest.RunSpec(ctx, ports.ProcessSpec{Path: launcher, Env: environment, Dir: world,
+			Args: args, Timeout: 5 * time.Second, MaxOut: 8192})
+		if err != nil || result.ExitCode != 0 || result.Truncated {
+			t.Fatalf("fixture %v failed: %+v (%v)", args, result, err)
+		}
+		return string(result.Stdout)
+	}
+	run(env, "extension", "hooks", "enable", "ctxfix", "--json")
+	consents, err := exthooks.List(root)
+	if err != nil || len(consents) != 1 || consents[0].Name != "ctxfix" ||
+		!consents[0].Verified(exthooks.ContextCapability) {
+		t.Fatalf("ctxfix consent is missing or unverified: %+v (%v)", consents, err)
+	}
+	host, err := newTmuxClient()
+	if err != nil {
+		t.Fatal(err)
+	}
+	pane, err := host.Launch(ctx, ports.LaunchSpec{Server: server.Socket, Session: "t", Window: "independent-context", Dir: world,
+		Command: ports.ProcessSpec{Path: "/bin/sh", Env: env, Args: []string{"-c", `
+unset TMT_HOOK_DELIVERY
+[ "${TMT_HOOK_DELIVERY+x}" != x ] || exit 91
+"$1"
+printf '%s\n' "$?" > "$2.tmp" && /bin/mv "$2.tmp" "$2"
+IFS= read -r keep
+`, "fixture", fake, filepath.Join(world, "caller-exit")}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	read := func(ctx context.Context, name string) string {
+		t.Helper()
+		var data []byte
+		waitForPrivateFake(t, ctx, func() (bool, error) {
+			var err error
+			data, err = os.ReadFile(filepath.Join(world, name))
+			if os.IsNotExist(err) {
+				return false, nil
+			}
+			return err == nil, err
+		})
+		return string(data)
+	}
+	t.Cleanup(func() {
+		publishFixtureFile(t, filepath.Join(world, "stop"), nil)
+		cleanup, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if status := read(cleanup, "caller-exit"); status != "0\n" {
+			t.Errorf("private provider exited %q", status)
+		}
+	})
+	pid, err := strconv.Atoi(read(ctx, "ready"))
+	if err != nil || pid <= 0 {
+		t.Fatalf("private provider PID = %d (%v)", pid, err)
+	}
+	serverPID := strings.TrimSpace(server.Run("display-message", "-p", "-t", pane.PaneID, "#{pid}"))
+	paneEnv := invoke.OverlayEnv(env, []string{"TMUX=" + server.Socket + "," + serverPID + ",0", "TMUX_PANE=" + pane.PaneID})
+	const session = "11111111-1111-4111-8111-111111111111"
+	event := func(index int, thread string) string {
+		t.Helper()
+		stage := fmt.Sprintf("event-%d", index)
+		publishFixtureFile(t, filepath.Join(world, stage), []byte(fmt.Sprintf(
+			`{"hook_event_name":"UserPromptSubmit","session_id":%q,"prompt":"private prompt"}`, thread)))
+		read(ctx, stage+".done")
+		out, stderr := read(ctx, stage+".out"), read(ctx, stage+".err")
+		t.Logf("%s stdout=%q stderr=%q", stage, out, stderr)
+		if stderr != "" {
+			t.Fatalf("%s diagnostic = %q", stage, stderr)
+		}
+		return out
+	}
+	calls := func(want string) {
+		t.Helper()
+		data, err := os.ReadFile(trace)
+		if want == "" && os.IsNotExist(err) {
+			return
+		}
+		if err != nil || string(data) != want {
+			t.Fatalf("ctxfix calls = %q (%v), want %q", data, err, want)
+		}
+	}
+	if got := event(1, session); got != "" {
+		t.Fatalf("unbound prompt = %q", got)
+	}
+	calls("")
+	var named struct{ ID core.IdentityID }
+	if raw := run(paneEnv, "name", "Prompt Reader", "-s", "--json"); json.Unmarshal([]byte(raw), &named) != nil ||
+		!core.IsCanonicalIdentityID(string(named.ID)) {
+		t.Fatalf("plain name report = %s", raw)
+	}
+	baseline := independentContextRow(t, ctx, root.Database, named.ID, pane.PaneID)
+	if baseline.state != "unknown" || baseline.runtime != 0 || baseline.owner != 0 ||
+		baseline.observed != "" || baseline.remembered != "" {
+		t.Fatalf("plain binding unexpectedly has a session: %+v", baseline)
+	}
+	first := event(2, session)
+	afterPrompt := independentContextRow(t, ctx, root.Database, named.ID, pane.PaneID)
+	wantRow := independentPromptRow{binding: baseline.binding, state: "running", transition: "started",
+		runtime: pid, start: afterPrompt.start, observed: session, remembered: session, driver: "claude", mode: "default"}
+	if wantRow.start == "" || afterPrompt != wantRow {
+		t.Fatalf("first prompt session = %+v, want %+v", afterPrompt, wantRow)
+	}
+	want := `{"hookSpecificOutput":{"hookEventName":"UserPromptSubmit","additionalContext":"Extension ctxfix (informational): \"private independent context\"\n"}}`
+	if first != want {
+		t.Fatalf("first prompt = %q, want %q", first, want)
+	}
+	calls("context\n")
+	if current := event(3, session); current != want {
+		t.Fatalf("current prompt = %q, want %q", current, want)
+	}
+	calls("context\ncontext\n")
+	var input map[string]any
+	if raw := read(ctx, "ctxfix-input"); json.Unmarshal([]byte(raw), &input) != nil || len(input) != 2 ||
+		input["identityId"] != string(named.ID) || input["version"] != float64(1) {
+		t.Fatalf("extension received unexpected input: %s", raw)
+	}
+	if got := event(4, "22222222-2222-4222-8222-222222222222"); got != "" {
+		t.Fatalf("foreign prompt = %q", got)
+	}
+	calls("context\ncontext\n")
+	if got := independentContextRow(t, ctx, root.Database, named.ID, pane.PaneID); got != wantRow {
+		t.Fatalf("current and foreign prompts changed admission: %+v", got)
+	}
+}
+
+type independentPromptRow struct {
+	binding, state, transition, start, observed, remembered, driver, mode string
+	runtime, owner                                                        int
+}
+
+func independentContextRow(t *testing.T, ctx context.Context, database string, identity core.IdentityID, pane string) independentPromptRow {
+	t.Helper()
+	dsn := url.URL{Scheme: "file", Path: database, RawQuery: "mode=ro&_pragma=busy_timeout%28100%29"}
+	db, err := sql.Open("sqlite", dsn.String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	var row independentPromptRow
+	err = db.QueryRowContext(ctx, `SELECT b.id,b.runtime_state,COALESCE(b.last_transition,''),
+		COALESCE(b.runtime_pid,0),COALESCE(b.launch_owner_pid,0),COALESCE(b.runtime_start_identity,''),
+		COALESCE(b.observed_provider_session_id,''),
+		COALESCE(p.provider_session_id,''),COALESCE(p.remembered_harness,''),COALESCE(p.runtime_mode,'')
+		FROM bindings b LEFT JOIN identity_session_preferences p ON p.identity_id=b.identity_id
+		WHERE b.identity_id=? AND b.pane_id=?`, identity, pane).Scan(
+		&row.binding, &row.state, &row.transition, &row.runtime, &row.owner, &row.start, &row.observed,
+		&row.remembered, &row.driver, &row.mode)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return row
 }
 
 // GO2-22: native hook_protocol::encode_context and
