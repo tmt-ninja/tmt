@@ -15,7 +15,8 @@ pub(super) struct Layout {
     /// The column divider between the agents and the right column, when two columns are drawn.
     pub divider: Rect,
     pub matrix: Rect,
-    /// Not focusable: says what the selection in the focused area is.
+    /// The behaviour card, not focusable: how the selected agent behaves, or what the selected
+    /// rule does.
     pub context: Rect,
     /// One page at a time: Rules, Jobs or the Digest owner.
     pub deck: Rect,
@@ -24,13 +25,13 @@ pub(super) struct Layout {
 /// The two-column layout starts here; narrower screens stack the areas.
 const TWO_COLUMNS: u16 = 120;
 /// From here the summary band and budgets move into a left column of `BANDS_COLUMN`; narrower
-/// two-column screens keep them across the top.
-const BANDS_IN_COLUMN: u16 = 200;
+/// two-column screens keep them across the top (#7253).
+const BANDS_IN_COLUMN: u16 = 180;
 /// The left column that holds the bands: they draw exactly as on a 100-column screen.
 const BANDS_COLUMN: u16 = 100;
-/// The context panel's rows (heading included): wide screens show the whole explanation.
+/// The fewest behaviour-card rows (heading included) the matrix leaves.
 fn context_rows(width: u16) -> u16 {
-    if width >= 200 { 5 } else { 4 }
+    if width >= BANDS_IN_COLUMN { 5 } else { 4 }
 }
 
 fn take_top(area: &mut Rect, height: u16) -> Rect {
@@ -41,8 +42,9 @@ fn take_top(area: &mut Rect, height: u16) -> Rect {
     top
 }
 
-/// The Activity areas of `area` with `focus` focused. The matrix gets its heading, column heads,
-/// one row per agent in view and the legend; the deck keeps the rest of the right column.
+/// The Activity areas of `area` with `focus` focused. The right column runs top to bottom: the
+/// matrix with its heading, column heads, one row per agent in view and the legend; the deck;
+/// and the behaviour card in the rest (#7253).
 pub(super) fn layout_for(
     app: &App,
     area: Rect,
@@ -96,17 +98,15 @@ pub(super) fn layout_for(
         columns.height,
     );
     let context = context_rows(columns.width);
-    // The deck keeps its heading and two rows, five while it is focused; the matrix scrolls
-    // and shrinks before it does.
-    let deck = if focus == Section::Deck { 6 } else { 3 };
+    // The deck keeps its heading and three rows, five while it is focused; the matrix scrolls
+    // and shrinks before it or the card do.
+    let deck = if focus == Section::Deck { 6 } else { 4 };
     let room = right.height.saturating_sub(context + 2 + deck);
     layout.matrix = take_top(&mut right, matrix_height.min(room.max(2)));
     take_top(&mut right, 1);
-    // Room the deck does not need for five rows lets the context explain more, up to seven.
-    let spare = right.height.saturating_sub(1 + 6).min(7);
-    layout.context = take_top(&mut right, context.max(spare));
+    layout.deck = take_top(&mut right, deck);
     take_top(&mut right, 1);
-    layout.deck = right;
+    layout.context = right;
     layout
 }
 
@@ -453,7 +453,7 @@ mod tests {
             "orchestration-roster",
             crate::look::Look::default(),
         );
-        for width in [80, 119, 120, 160, 199, 200, 250] {
+        for width in [80, 119, 120, 160, 179, 180, 188, 200, 250] {
             for focus in Section::ORDER {
                 let area = Rect::new(0, 2, width, 40);
                 let layout = layout_for(&app, area, focus, 3);
@@ -496,8 +496,8 @@ mod tests {
                         assert_eq!(layout.band.width, width, "{width}");
                         assert_eq!(layout.matrix.y, layout.agents.y, "{width}");
                     }
-                    assert!(layout.matrix.bottom() <= layout.context.y);
-                    assert!(layout.context.bottom() <= layout.deck.y);
+                    assert!(layout.matrix.bottom() < layout.deck.y);
+                    assert!(layout.deck.bottom() < layout.context.y);
                     assert!(layout.context.height >= context_rows(width), "{width}");
                 } else {
                     let open = match focus {

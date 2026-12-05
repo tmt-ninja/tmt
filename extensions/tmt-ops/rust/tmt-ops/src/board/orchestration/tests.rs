@@ -356,7 +356,7 @@ fn held_rendering_does_no_core_io_and_never_fabricates_jobs_or_routes() {
         .iter()
         .map(|c| c.symbol())
         .collect::<String>();
-    assert!(text.contains("batches of 30m"), "{text}");
+    assert!(text.contains("every 30m"), "{text}");
     // Jobs arrive with their own section; nothing stands in for them meanwhile.
     assert!(!text.contains("Jobs"), "{text}");
     assert!(!text.contains("0 jobs"));
@@ -592,23 +592,78 @@ fn find_in_row(buffer: &ratatui::buffer::Buffer, y: u16, needle: &str) -> Option
         .find(|w| w.iter().zip(&wanted).all(|((_, a), b)| a == b))
         .map(|w| w[0].0)
 }
+/// The behaviour card under the deck draws the selected rule, and Esc hands it back to the
+/// selected agent (#7253).
+#[test]
+fn the_behaviour_card_draws_a_selected_rule_and_esc_returns_to_the_agent() {
+    use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+    for (name, look) in crate::board::home::tests::oracle::looks() {
+        let mut app = captures::case("orchestration-plans", look);
+        let member = app.orchestration.snapshot().unwrap().document.members[0].clone();
+        app.orchestration.selected = Some(member.identity_id.clone());
+        let shown = lines_at(&app, 188, 40);
+        let at = |label: &str| {
+            shown
+                .iter()
+                .position(|line| line.contains(label))
+                .unwrap_or_else(|| panic!("{name}: missing {label}\n{}", shown.join("\n")))
+        };
+        // Matrix, then the deck, then the card.
+        assert!(at("Who can talk to whom") < at("Rules · Jobs"), "{name}");
+        let card = at("Shift B · Night · what this rule does");
+        assert!(at("Rules · Jobs") < card, "{name}");
+        for label in ["When      00 ", "Sets      ", "Affects   ", "Esc back to"] {
+            assert!(at(label) > card, "{name}: {label}");
+        }
+        let when = &shown[at("When      00 ")];
+        assert!(when.contains(" 24"), "{name}: {when}");
+        app.key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+        assert_eq!(app.orchestration.focus(), super::Section::Agents, "{name}");
+        let shown = lines_at(&app, 188, 40).join("\n");
+        let title = format!("{} · how it behaves now", member.name);
+        assert!(shown.contains(&title), "{name}\n{shown}");
+        for label in ["State     ", "Receives  ", "Sends     ", "Routines  "] {
+            assert!(shown.contains(label), "{name}: {label}\n{shown}");
+        }
+        assert!(!shown.contains("what this rule does"), "{name}\n{shown}");
+    }
+}
+
+/// Esc hands the card back only from the Rules page: with a rule still selected, Esc in the
+/// expanded matrix collapses it and keeps the matrix focused (#7253).
+#[test]
+fn esc_in_the_expanded_matrix_collapses_it_while_a_rule_stays_selected() {
+    use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+    let mut app = captures::case("orchestration-plans", crate::look::Look::default());
+    assert!(app.orchestration.selected_plan().is_some());
+    app.orchestration.section = super::Section::Matrix;
+    app.orchestration.matrix.expanded = true;
+    // The plan selection survives leaving the deck.
+    app.orchestration.deck = super::DeckPage::Rules;
+    app.key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+    assert!(
+        !app.orchestration.matrix.expanded,
+        "Esc collapses the matrix"
+    );
+    assert_eq!(app.orchestration.focus(), super::Section::Matrix);
+}
+
 /// A list row's selection: the first and second rows that start with these names differ.
 #[test]
 fn activity_keeps_selected_rules_visible_with_their_scopes_and_schedules() {
     for (name, look) in crate::board::home::tests::oracle::looks() {
         let app = captures::case("orchestration-plans", look);
         let buffer = paint(&app, 240, 50);
-        // The Rules rows are the last on screen; the context panel above names the rule too.
+        // The Rules rows come first; the behaviour card under them names the rule too (#7253).
         let row = |label| {
             (0..buffer.area.height)
-                .rev()
                 .find_map(|y| find_in_row(&buffer, y, label).map(|x| (x, y)))
                 .unwrap_or_else(|| panic!("{name}: missing {label}"))
         };
         let shown = lines_at(&app, 240, 50).join("\n");
         assert!(
             shown.contains("Shift B · Night · what this rule does"),
-            "{name}: the context explains the selected rule\n{shown}"
+            "{name}: the card explains the selected rule\n{shown}"
         );
         assert_ne!(
             buffer[row("Shift B · Night")].style(),
