@@ -140,7 +140,7 @@ test('Chat leaves only the failed message status and Retry sends the same draft 
   const failed = chat.getByTestId('comment-echo');
   await expect(failed).toHaveAttribute('data-echo', 'failed');
   await expect(failed.locator('.comment-body')).toHaveText('Agent 1 Keep the failed draft.');
-  await expect(failed.getByRole('alert')).toHaveText('✗ Not sent. (ref S12)');
+  await expect(failed.getByRole('alert')).toHaveText('✕ Not sent. (ref S12)');
   await expect(chat.locator('.tmt-chat-message-status')).toHaveCount(1);
   await expect(agentPlaceholder(chat)).toHaveCount(0);
   expect((await run(page, 'proof')).sends).toHaveLength(0);
@@ -465,8 +465,8 @@ for (const width of [1440, 390]) {
           await expect(check).toHaveCount(0);
           continue;
         }
-        await expect(status).toHaveText(state === 'failed' ? `✗${label}` : label);
-        if (state === 'failed') await expect(status.locator('.ask-state-mark')).toHaveText('✗');
+        await expect(status).toHaveText(state === 'failed' ? `✕${label}` : label);
+        if (state === 'failed') await expect(status.locator('.ask-state-mark')).toHaveText('✕');
         if (state === 'uncertain')
           await expect(chat.locator('.ask-supporting')).toHaveText(text.askUncertain);
         if (state !== 'waiting' && state !== 'held' && state !== 'uncertain') continue;
@@ -1295,7 +1295,7 @@ for (const [width, theme] of [
     await expect(panel.getByTestId('ask-state')).toHaveCount(0);
     await capture(page, panel, `chat-polish-messages-${width}-${theme}`);
     await run(page, 'chatPolish', 'failed');
-    await expect(panel.getByTestId('ask-state')).toContainText('✗Not delivered');
+    await expect(panel.getByTestId('ask-state')).toContainText('✕Not delivered');
     await expect(panel.getByRole('button', { name: text.chatRetry, exact: true })).toBeVisible();
     await capture(page, panel, `chat-polish-failed-${width}-${theme}`);
     const input = panel.getByRole('combobox', { name: 'Message', exact: true });
@@ -1411,7 +1411,7 @@ for (const surface of ['chat', 'thread'] as const)
         [
           core('not_sent', 'unreachable', 'not sent, the agent could not be reached'),
           'Not sent, the agent could not be reached',
-          '✗',
+          '✕',
         ],
       ] as const) {
         await run(page, 'conversationMessageState', { state });

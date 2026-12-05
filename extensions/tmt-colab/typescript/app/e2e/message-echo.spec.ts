@@ -225,10 +225,10 @@ for (const surface of ['reply', 'chat']) {
     expect(draft.mentions).toHaveLength(1);
     await input.press('Enter');
     await expect(echo(page)).toHaveAttribute('data-echo', 'failed');
-    // The row is the one place: one alert, '✗ Not sent.' with its reference.
+    // The row is the one place: one alert, '✕ Not sent.' with its reference.
     await expect(page.getByRole('alert')).toHaveCount(1);
     await expect(echo(page).getByRole('alert')).toHaveText(
-      `✗ ${text.messageUnsent} ${text.messageSendReference('S12')}`,
+      `✕ ${text.messageUnsent} ${text.messageSendReference('S12')}`,
     );
     await expect(echo(page).locator('.comment-echo-mark')).toHaveCount(0);
     // The composer stays empty and inert, not grey, and says why.

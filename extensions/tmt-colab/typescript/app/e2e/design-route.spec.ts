@@ -440,8 +440,12 @@ for (const width of [1440, 390])
     expect(workspace).not.toBeNull();
     expect(heading).not.toBeNull();
     expect(workspace!.y).toBe(0);
-    const content = await page.locator('.tmt-ui-shell-main').boundingBox();
-    expect(heading!.y).toBe(content!.y + 16);
+    // The canvas is the pill's row (#7113): its title starts at the pill's top on a wide screen
+    // and right below the bar on a phone.
+    const pill = await page.locator('.tmt-ui-shell-bar:visible .tmt-ui-shell-open').boundingBox();
+    const bar = await page.locator('.tmt-ui-shell-bar:visible').boundingBox();
+    expect((await page.locator('.tmt-ui-shell-main').boundingBox())!.y).toBe(0);
+    expect(heading!.y).toBe(width === 1440 ? pill!.y : bar!.y + bar!.height);
   });
 
 for (const width of [1440, 390]) {
@@ -785,9 +789,15 @@ test('the Published notice sits in the header over the content, then goes away (
   await expect(page.locator('.tmt-ui-topbar').getByRole('status')).toHaveCount(0);
   await expect(page.locator('h1')).toHaveCount(1);
   await expect(page.locator('.tmt-ui-topbar-navigation h1')).toHaveAccessibleName('Design');
-  const bar = (await page.locator('.tmt-ui-topbar').boundingBox())!;
+  // The document header is the pill's row (#7113): it starts at the pill's top, beside the pill,
+  // and the notice sits inside it.
+  const pill = (await page.locator('.tmt-ui-shell-bar:visible .tmt-ui-shell-open').boundingBox())!;
+  const header = (await page.locator('.design-document-header').boundingBox())!;
   const note = (await notice.boundingBox())!;
-  expect(note.y).toBeGreaterThanOrEqual(bar.y + bar.height);
+  expect(header.y).toBe(pill.y);
+  expect(note.x).toBeGreaterThanOrEqual(pill.x + pill.width + 8);
+  expect(note.y).toBeGreaterThanOrEqual(header.y);
+  expect(note.y + note.height).toBeLessThanOrEqual(header.y + header.height);
   expect(note.x + note.width).toBeLessThanOrEqual((page.viewportSize()?.width ?? 1440) - 16);
   // Like the page's other status lines it goes after a while; an unchanged draft stays published.
   await expect(notice).toHaveCount(0, { timeout: 12_000 });

@@ -1245,7 +1245,7 @@ export function Home({ routeId }: { routeId: '/' | '/work/list' }) {
       ref={section}
     >
       <AppHeader workView="list" remote={{ deviceName: transport.backendName }} />
-      <header className="colab-catalog-head">
+      <header className="colab-catalog-head" data-shell-head-row>
         <h2 className="colab-catalog-title">{listScope ?? t.allPages}</h2>
         <UiTheme theme={theme}>{listActions}</UiTheme>
       </header>

@@ -192,7 +192,7 @@ import { mountRenderer, MAX_RENDER_SOURCE_BYTES } from './renderer.js';
 import { framedLayout } from './page-layout.js';
 import type { RenderState, SelectionRect } from './renderer.js';
 import { localTime } from './expiry.js';
-import { text } from './strings.js';
+import { FAILED_MARK, text } from './strings.js';
 import {
   htmlOutlineStripFits,
   pinnedOutlineFits,
@@ -3121,7 +3121,9 @@ function OpenPage({
   const endedNotice = endedError && (
     <div className="drawer-recovery" role="status" data-tone={endedPresentation?.state}>
       <span className="drawer-recovery-state">
-        <span aria-hidden="true">{endedPresentation?.state === 'inactive' ? '○ ' : '✗ '}</span>
+        <span aria-hidden="true">
+          {endedPresentation?.state === 'inactive' ? '○ ' : `${FAILED_MARK} `}
+        </span>
         {text.blocked}
       </span>
       <EndedBody

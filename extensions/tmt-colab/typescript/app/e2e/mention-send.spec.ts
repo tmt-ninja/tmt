@@ -629,7 +629,7 @@ for (const surface of ['annotation', 'chat']) {
       await run(page, 'setWriteFailure', kind);
       await input.press('Enter');
       await expect(page.getByRole('alert')).toHaveText(
-        `✗ ${messageSendCopy(reference)} (ref ${reference})`,
+        `✕ ${messageSendCopy(reference)} (ref ${reference})`,
       );
       await expect(page.getByRole('alert')).toBeInViewport();
       await expect(input).toHaveText('@alpha Kept draft.', { useInnerText: true });
@@ -672,7 +672,7 @@ for (const surface of ['annotation', 'chat']) {
       };
     });
     await input.press('Enter');
-    await expect(page.getByRole('alert')).toHaveText(`✗ ${messageSendCopy('S9')} (ref S9)`);
+    await expect(page.getByRole('alert')).toHaveText(`✕ ${messageSendCopy('S9')} (ref S9)`);
     await expect(page.getByRole('alert')).not.toContainText('private capture detail');
     await expect(input).toHaveText('@alpha Kept draft.', { useInnerText: true });
     expect(await run(page, 'proof')).toMatchObject({ writes: 0, preparations: 0, sends: [] });
@@ -711,7 +711,7 @@ test('send refusal reference S6 announces recipient admission refusal', async ({
   const input = await mount(page, { directory: 'park' });
   await input.fill('@alpha Kept draft.');
   await input.press('Enter');
-  await expect(page.getByRole('alert')).toHaveText(`✗ ${messageSendCopy('S6')} (ref S6)`);
+  await expect(page.getByRole('alert')).toHaveText(`✕ ${messageSendCopy('S6')} (ref S6)`);
   await expect(input).toHaveText('@alpha Kept draft.', { useInnerText: true });
   expect(await run(page, 'proof')).toMatchObject({ writes: 0, preparations: 0, sends: [] });
 });
@@ -770,7 +770,7 @@ for (const surface of ['annotation', 'chat'])
       const before = await field();
       await input.press('Enter');
       const alert = page.getByRole('alert');
-      await expect(alert).toHaveText(`✗ ${messageSendCopy('S12')} (ref S12)`);
+      await expect(alert).toHaveText(`✕ ${messageSendCopy('S12')} (ref S12)`);
       await expect(alert).toBeInViewport();
       // The notice takes no room: the field stays exactly where it was.
       expect(await field()).toEqual(before);

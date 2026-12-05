@@ -28,6 +28,8 @@ const frameLimit =
   'A page’s scripts can open another address inside the page’s own frame, which can pass along what the page can read. Colab cannot fully prevent that.';
 
 const waitingOnPr = 'Waiting on a PR';
+/** tokens.json's one mark for 'failed or blocked' (#7278, #7304). */
+export const FAILED_MARK = '✕';
 
 export const text = {
   pageOutline: 'Page outline',
@@ -1229,7 +1231,7 @@ export const text = {
   saveNotApplied: 'The save did not reach the page, so nothing changed. Save again.',
   pageSize: {
     heading: 'Page size',
-    full: (percent: number) => `✗ Full · ${Math.min(percent, 100)}%`,
+    full: (percent: number) => `${FAILED_MARK} Full · ${Math.min(percent, 100)}%`,
     nearlyFull: (percent: number) => `◆ Nearly full · ${percent}%`,
     percentFull: (percent: number) => `${percent}% full`,
     changes: 'Changes',

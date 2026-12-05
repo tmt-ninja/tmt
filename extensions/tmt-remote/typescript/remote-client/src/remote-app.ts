@@ -47,6 +47,8 @@ export async function remoteApp(
   const overviewHead = document.createElement('div');
   overviewHead.id = 'remote-overview-head';
   overviewHead.className = 'remote-overview-head';
+  // The overview's head is the shell's pill row (#7113): the shell sets where it starts.
+  overviewHead.setAttribute('data-shell-head-row', '');
   const overviewTitle = document.createElement('h2');
   overviewTitle.id = 'remote-overview-title';
   overviewTitle.className = 'tmt-ui-page-title';

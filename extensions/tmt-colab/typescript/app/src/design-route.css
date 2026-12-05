@@ -17,8 +17,10 @@
 }
 .design-user-system {
   --design-document-control-row: 40px;
+  /* The page tree's column, which the canvas's scroll-under gutter also reads (#7113). */
+  --design-tree-width: 240px;
   display: grid;
-  grid-template-columns: 240px minmax(0, 1fr) auto;
+  grid-template-columns: var(--design-tree-width) minmax(0, 1fr) auto;
   align-items: start;
   box-sizing: border-box;
   min-height: 100%;
@@ -92,6 +94,22 @@
   grid-area: 1 / 2;
   min-width: 0;
 }
+/* In the shell, the canvas and its document controls are the pill's row (#7113). The page tree,
+   which sits under the pill, keeps its place below the bar; the canvas starts right of it. */
+.tmt-ui-shell[data-hosted-topbar] .design-user-system {
+  padding-block-start: 0;
+}
+.tmt-ui-shell[data-hosted-topbar] .design-user-system > .design-page {
+  --tmt-ui-scroll-under-gutter: var(--design-tree-width);
+}
+.tmt-ui-shell[data-hosted-topbar] .design-page-tree {
+  margin-block-start: calc(
+    var(--tmt-ui-shell-bar-height) - var(--tmt-ui-shell-head-top) + var(--tmt-ui-space-l)
+  );
+  max-height: calc(
+    100dvh - var(--tmt-ui-shell-bar-height) - var(--tmt-ui-shell-lead) - var(--tmt-ui-space-l)
+  );
+}
 .design-page-renderer {
   min-width: 0;
 }
@@ -160,6 +178,10 @@
     display: none;
   }
   /* The open Pages tree layers over the workspace without moving the title. */
+  .tmt-ui-shell[data-hosted-topbar] .design-page-tree {
+    margin-block-start: 0;
+    max-height: 60dvh;
+  }
   .design-page-tree {
     grid-area: 1 / 1 / auto / -1;
     z-index: 1;

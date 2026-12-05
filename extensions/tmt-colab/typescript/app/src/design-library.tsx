@@ -474,7 +474,7 @@ export function DesignLibrary({
                     />
                   </ul>
                 </nav>
-                <div className="design-page">
+                <div className="design-page" data-shell-head-row>
                   {page ? (
                     <ShownReleaseContext.Provider value={shownRelease}>
                       <DesignPage

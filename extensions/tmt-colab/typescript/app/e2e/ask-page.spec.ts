@@ -187,7 +187,7 @@ test('verified refusal reasons use actionable copy without exposing a resend', a
       .first()
       .locator('.ask-state[data-tone="problem"] .ask-state-mark');
     await expect(mark).toBeVisible();
-    await expect(mark).toHaveText('✗');
+    await expect(mark).toHaveText('✕');
     await expect(page.getByRole('button', { name: 'Abandon tracking' })).toHaveCount(0);
     await expect(page.getByRole('button', { name: 'Check again' })).toHaveCount(0);
     await expect(

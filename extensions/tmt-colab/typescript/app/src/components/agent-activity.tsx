@@ -12,7 +12,7 @@ import {
   type MessageStates,
   type ObservedMessageState,
 } from '../message-state.js';
-import { text } from '../strings.js';
+import { FAILED_MARK, text } from '../strings.js';
 import { AgentChip, AgentChipActivity } from './agent-chip.js';
 import { pageHidden, addVisibilityListener, removeVisibilityListener } from '../page-visibility.js';
 
@@ -189,7 +189,7 @@ const MARKS: Record<MessageStateName, ReactNode> = {
   delivered: '✓',
   working: '',
   unconfirmed: '?',
-  not_sent: '✗',
+  not_sent: FAILED_MARK,
 };
 
 /** ◌ is missing from most text fonts and falls back to a tiny, faint glyph; the icon set draws it

@@ -1161,7 +1161,7 @@ for (const surface of ['chat', 'thread'] as const)
           return data;
         });
         await panel.dispatchEvent('dragenter', { dataTransfer: refused });
-        await expect(overlay).toHaveText('✗ Empty files cannot be attached.');
+        await expect(overlay).toHaveText('✕ Empty files cannot be attached.');
         await capture('overlay-refused', width, theme);
         await panel.dispatchEvent('drop', { dataTransfer: refused });
         await expect(overlay).toHaveCount(0);

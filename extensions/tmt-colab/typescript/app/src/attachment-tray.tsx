@@ -2,7 +2,7 @@ import { BrowserAction, BrowserIconAction } from '@tmt/browser-ui/react';
 import { FileText, Image as ImageIcon, Paperclip, X } from 'lucide-react';
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import type { AttachmentDraft, Chip } from './attachment-draft.js';
-import { text } from './strings.js';
+import { FAILED_MARK, text } from './strings.js';
 import './attachment-tray.css';
 
 /** Inert metadata shared by pending chips and verified message attachments. */
@@ -210,7 +210,7 @@ export function PendingAttachments({
               )}
               <span className="attachment-pending-status">
                 <span className="attachment-state" role="status">
-                  {chip.state.kind === 'refused' ? '✗ ' : ''}
+                  {chip.state.kind === 'refused' ? `${FAILED_MARK} ` : ''}
                   {stateText(chip, false)}
                 </span>
                 {chip.state.kind === 'unknown' &&
