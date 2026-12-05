@@ -481,6 +481,19 @@ fn member_terminals_frames(styles: &mut Styles) -> Vec<Value> {
     )
 }
 
+/// A line an agent asked to type, in its Talk thread (#7184): waiting at every width, folded
+/// behind z, answering and refused at 100 columns, and every settled outcome.
+fn terminal_send_frames(styles: &mut Styles) -> Vec<Value> {
+    use crate::board::terminal_send::scenes;
+    scene_group(
+        styles,
+        scenes::SCENES,
+        |scene| grid(scenes::widths(scene), &[36]),
+        |scene, look, width, _| scenes::capture(scene, look, width),
+        |_, _| {},
+    )
+}
+
 fn standalone_command_frames(styles: &mut Styles) -> Vec<Value> {
     scene_group(
         styles,
@@ -2294,6 +2307,7 @@ macro_rules! oracle_groups {
         $group!(7, 24, terminal_mention_frames($styles));
         $group!(7, 24, two_column_frames($styles));
         $group!(7, 4, bands_in_column_188_frames($styles));
+        $group!(7, 36, terminal_send_frames($styles));
     };
 }
 

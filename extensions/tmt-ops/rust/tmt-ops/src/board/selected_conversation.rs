@@ -27,6 +27,8 @@ pub(super) struct Plan {
     pane: Option<recent_responses::AnswerRead>,
     held_timeline: Option<std::sync::Arc<recent_responses::Page>>,
     kept_supported: Option<bool>,
+    /// Read this thread's terminal sends (#7184); `None` when nothing is due.
+    terminal_sends: Option<Option<bool>>,
 }
 
 impl PartialEq for Plan {
@@ -38,6 +40,7 @@ impl PartialEq for Plan {
             && self.messages == other.messages
             && self.pane == other.pane
             && self.kept_supported == other.kept_supported
+            && self.terminal_sends == other.terminal_sends
             && match (&self.held_timeline, &other.held_timeline) {
                 (None, None) => true,
                 (Some(a), Some(b)) => std::sync::Arc::ptr_eq(a, b),
@@ -56,6 +59,9 @@ pub(super) struct Projection {
     /// Whether Core can keep an existing reply, read with `kept_supported`.
     kept_add: Option<bool>,
     kept: Option<Result<Vec<super::kept_replies::KeptReplySummary>, String>>,
+    /// Whether Core offers terminal sends, when this read asked, and the thread's sends.
+    terminal_supported: Option<bool>,
+    terminal_sends: Option<Result<Vec<super::terminal_send::Send>, String>>,
 }
 
 /// A published timeline owns its request-keyed bodies, including unavailable
@@ -122,6 +128,11 @@ impl Plan {
             kept_supported: None,
             kept_add: None,
             kept: None,
+            // A test Core offers no terminal sends unless the plan already knows it does.
+            terminal_supported: self
+                .terminal_sends
+                .and_then(|known| known.is_none().then_some(false)),
+            terminal_sends: (self.terminal_sends.flatten() == Some(true)).then(|| Ok(Vec::new())),
         }
     }
 
@@ -175,6 +186,23 @@ impl Plan {
             }
         } else {
             (None, None)
+        };
+        let (terminal_supported, terminal_sends) = match self.terminal_sends {
+            Some(known) if !cancellation.cancelled() => {
+                let supported = known.or_else(|| {
+                    core.api("capabilities", serde_json::json!({}))
+                        .ok()
+                        .map(|doc| {
+                            super::terminal_send::supported(
+                                doc["operations"].as_array().map_or(&[][..], Vec::as_slice),
+                            )
+                        })
+                });
+                let sends = (supported == Some(true))
+                    .then(|| super::terminal_send::read(core, &self.key.sender, &self.key.agent));
+                (known.is_none().then_some(supported).flatten(), sends)
+            }
+            _ => (None, None),
         };
         if let Some(timeline) = timeline {
             // The committed stream owns its inputs and replies, including an
@@ -248,6 +276,8 @@ impl Plan {
                 kept_supported,
                 kept_add,
                 kept,
+                terminal_supported,
+                terminal_sends,
             };
         }
         let mut documents = BTreeMap::new();
@@ -320,6 +350,8 @@ impl Plan {
             kept_supported,
             kept_add,
             kept,
+            terminal_supported,
+            terminal_sends,
         }
     }
 }
@@ -331,6 +363,7 @@ impl App {
         let finals = self.finals_read().is_some();
         let sent = finals || self.sent_read().is_some();
         let pane = self.pane_output_plan();
+        let terminal_sends = self.terminal_sends_due(&key.agent);
         let held_timeline =
             self.held_conversation_timeline(&(Some(key.sender.clone()), key.agent.clone()));
         let timeline = held_timeline
@@ -351,6 +384,7 @@ impl App {
         if !finals
             && !sent
             && pane.is_none()
+            && terminal_sends.is_none()
             && messages
                 .iter()
                 .all(|message| message.acquired || !needs_request_body(&message.key, timeline))
@@ -369,6 +403,7 @@ impl App {
             pane,
             held_timeline,
             kept_supported: self.kept_replies.supported,
+            terminal_sends,
         })
     }
 
@@ -389,6 +424,19 @@ impl App {
         }
         if let Some(result) = projection.finals {
             self.apply_finals(plan.key.clone(), result);
+        }
+        if let Some(supported) = projection.terminal_supported {
+            self.terminal_sends.supported = Some(supported);
+        }
+        match projection.terminal_sends {
+            Some(Ok(sends)) => {
+                self.terminal_sends
+                    .publish(&plan.key.agent, sends, crate::status::now_ms());
+            }
+            Some(Err(_)) => self
+                .terminal_sends
+                .failed(&plan.key.agent, crate::status::now_ms()),
+            None => {}
         }
         if let Some(result) = projection.sent {
             self.apply_sent(
@@ -480,6 +528,7 @@ mod tests {
             pane: None,
             held_timeline: None,
             kept_supported: None,
+            terminal_sends: None,
         };
         let (events, input) = mpsc::channel();
         let worker = super::super::refresh::Worker::spawn(Core::at(fake), false, events, None);
@@ -586,6 +635,7 @@ mod tests {
             pane: None,
             held_timeline: None,
             kept_supported: None,
+            terminal_sends: None,
             messages: vec![
                 message("same".into(), Kind::Reply, 1),
                 message("same".into(), Kind::Question, 2),
@@ -922,6 +972,7 @@ mod tests {
             pane: None,
             held_timeline: None,
             kept_supported: None,
+            terminal_sends: None,
             messages: vec![
                 message("old-first".into(), Kind::Question, 2),
                 message("old-second".into(), Kind::Question, 1),
@@ -1008,6 +1059,7 @@ mod tests {
             pane: None,
             held_timeline: None,
             kept_supported: None,
+            terminal_sends: None,
         };
         let p1 = first.read(&core, &mut SentTexts::default(), &Cancellation::default());
         assert_eq!(p1.kept_supported, Some(true));

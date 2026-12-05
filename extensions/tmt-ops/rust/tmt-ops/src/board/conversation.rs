@@ -424,6 +424,8 @@ struct Session {
     /// Why the last read failed, while the screen from an earlier read is still shown.
     screen_failed: Option<String>,
     screen_failures: u32,
+    /// The lines this agent asked the person to allow, as last shown (#7184).
+    terminal: super::terminal_send::Shown,
 }
 
 impl Default for Session {
@@ -459,6 +461,7 @@ impl Default for Session {
             screen_pin: true,
             screen_failed: None,
             screen_failures: 0,
+            terminal: Default::default(),
         }
     }
 }
@@ -620,6 +623,14 @@ impl Session {
             self.stale = true;
         }
         self.update(detail.reply);
+        let terminal = row["id"]
+            .as_str()
+            .map(|agent| app.terminal_sends_shown(agent))
+            .unwrap_or_default();
+        if self.terminal != terminal {
+            self.terminal = terminal;
+            self.stale = true;
+        }
         let projected = match target {
             RowTarget::Workspace(target) => app
                 .workspace_snapshot()

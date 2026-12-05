@@ -109,10 +109,11 @@ pub(in crate::board) fn render(frame: &mut Frame, app: &App, area: Rect, surface
         session.observe_context(app, &target, row);
     }
     let question = session.reply.as_ref().is_some_and(|reply| {
-        reply
-            .key
-            .as_ref()
-            .is_some_and(|key| key.kind == super::super::home_leads::Kind::Question)
+        reply.key.as_ref().is_some_and(|key| {
+            // A terminal send's card asks for its own answer (#7184).
+            key.kind == super::super::home_leads::Kind::Question
+                && session.terminal.send(&key.request).is_none()
+        })
     });
     // Derived from the settled time at paint: a held reply keeps its true age.
     let header = Rect { height: 0, ..area };
