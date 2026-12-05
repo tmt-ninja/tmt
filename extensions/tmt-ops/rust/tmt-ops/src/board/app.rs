@@ -4966,6 +4966,14 @@ impl App {
         {
             return self.open_notes_from_input();
         }
+        if self.workspace_strip_enabled()
+            && self.talk_run_reader()
+            && key.code == KeyCode::Char('l')
+            && key.modifiers == KeyModifiers::CONTROL
+            && !self.bindings().contains_key("ctrl-l")
+        {
+            return self.open_notes();
+        }
         if self.right_tab == super::shell::RightTab::Checklist
             && self.notes_overlay.is_some()
             && self.focused() == Pane::Replies

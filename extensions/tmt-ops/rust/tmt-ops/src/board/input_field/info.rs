@@ -65,10 +65,11 @@ impl Info<'_> {
         }
         if let Some(visibility) = self.shell {
             use crate::board::composer::RunVisibility;
+            let name = crate::board::notes::single_line(self.name);
             let label = match (visibility, words) {
-                (RunVisibility::Public, true) => " · ! run · member sees result",
-                (RunVisibility::Public, false) => " · ! run for member",
-                (RunVisibility::Private, _) => " · !! run · only you",
+                (RunVisibility::Public, true) => format!(" · ! run · {name} sees the result"),
+                (RunVisibility::Public, false) => format!(" · ! run for {name}"),
+                (RunVisibility::Private, _) => " · !! run · only you".into(),
             };
             spans.push(Span::styled(
                 label,

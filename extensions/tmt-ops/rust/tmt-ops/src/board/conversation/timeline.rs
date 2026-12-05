@@ -426,37 +426,58 @@ impl RunOutline {
     const LEFT: usize = 1;
     const CONTENT_START: usize = Self::LEFT + 2;
 
-    fn new(paint: &Paint<'_>, title: &str, status: &str) -> Option<Self> {
+    fn new(
+        paint: &Paint<'_>,
+        title: &str,
+        status: &str,
+        mark: Option<tmt_cli_style::mark::Mark>,
+    ) -> Option<Self> {
         use ratatui::{buffer::Buffer, layout::Rect};
+        use tmt_cli_style::{Glyphs, mark::Mark};
         use tmt_tui::components::{Outline, OutlineFrame};
+        use unicode_width::UnicodeWidthStr;
+
         let width = paint.width.saturating_sub(Self::LEFT + 1);
         let inner = width.checked_sub(4)?;
         if inner == 0 {
             return None;
         }
         let fit = crate::board::view::fit;
+        let ascii = paint.glyphs == Glyphs::Ascii;
+        let dash = if ascii { "-" } else { "─" };
         let status = super::super::notes::single_line(status);
-        let status = fit(&status, inner / 2);
+        let status = format!(" {} ", fit(&status, inner / 2));
+        let mut spans = vec![Span::raw(" ")];
+        if let Some(mark) = mark {
+            let glyph = if mark == Mark::Running && !ascii {
+                crate::board::view::feedback_glyph(0, true)
+            } else {
+                mark.glyph(paint.glyphs)
+            };
+            let role = match mark {
+                Mark::Done => Role::Working,
+                Mark::Failed => Role::Blocked,
+                _ => Role::Accent,
+            };
+            spans.push(Span::styled(format!("{glyph} "), paint.look.role(role)));
+        }
+        let text_space = (width - 2)
+            .saturating_sub(spans.iter().map(Span::width).sum::<usize>() + status.width() + 1);
+        spans.push(Span::raw(fit(title, text_space)));
+        spans.push(Span::raw(" "));
+        let fill = (width - 2)
+            .saturating_sub(spans.iter().map(Span::width).sum::<usize>() + status.width());
         let border = paint.look.role(Role::Dim);
+        spans.push(Span::styled(dash.repeat(fill), border));
+        spans.push(Span::styled(status, paint.look.role(Role::Muted)));
         let area = Rect::new(0, 0, width as u16, 3);
         let mut buffer = Buffer::empty(area);
         Outline {
-            title: Line::raw(format!(" {} ", fit(title, inner.saturating_sub(
-                unicode_width::UnicodeWidthStr::width(status.as_str()) + 2,
-            )))),
+            title: Line::from(spans),
             title_style: paint.look.role(Role::Text),
             border,
         }
-        .paint_noted(
-            area,
-            &mut buffer,
-            OutlineFrame::Square,
-            Some(&Line::styled(
-                format!(" {status} "),
-                paint.look.role(Role::Muted),
-            )),
-            paint.glyphs == tmt_cli_style::Glyphs::Ascii,
-        );
+        .paint_noted(area, &mut buffer, OutlineFrame::Square, None, ascii);
         let edge = Span::styled(buffer[(0, 1)].symbol().to_owned(), border);
         let mut lines = crate::board::view::scene::lift(&buffer).into_iter();
         let top = lines.next().expect("outline top");
@@ -980,7 +1001,7 @@ impl Session {
         } else {
             first
         };
-        let Some(outline) = RunOutline::new(paint, &title, &card.status) else {
+        let Some(outline) = RunOutline::new(paint, &title, &card.status, card.mark) else {
             paint.caption(&format!("{title} · {}", card.status));
             return;
         };

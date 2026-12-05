@@ -833,9 +833,26 @@ fn run_result_hints_shorten_from_the_left_and_share_the_button_row() {
         let mut app = capture_talk_run("talk-run-failed-stderr", crate::look::Look::default(), 100);
         let text = draw_talk(&mut app, width);
         assert!(!app.standalone.shown());
-        for hint in ["only you", "s send", "K keep", "full output"] {
+        for hint in [
+            "only you",
+            "s send",
+            "K keep",
+            "full output",
+            "^L  Checklist",
+        ] {
             assert!(text.contains(hint), "{width} columns: missing {hint}");
         }
+        assert!(!text.contains("z open"), "{width}: {text}");
+        assert!(
+            text.contains("┌ ✗ pwd ─") || text.contains("┌ ✕ pwd ─"),
+            "{width}: {text}"
+        );
+        assert!(text.contains("exited 101 · 9s ┐"), "{width}: {text}");
+        assert_eq!(
+            app.key(KeyEvent::new(KeyCode::Char('l'), KeyModifiers::CONTROL)),
+            Effect::None
+        );
+        assert_eq!(app.right_tab, crate::board::shell::RightTab::Checklist);
     }
 }
 

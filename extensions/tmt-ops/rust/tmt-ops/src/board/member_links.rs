@@ -743,6 +743,7 @@ impl App {
     ) -> Option<ratatui::text::Line<'static>> {
         use crate::{action::Verb, config::OpsKeyScope};
         if !self.workspace_strip_enabled()
+            || self.talk_run_reader()
             || self.workspace.selected.as_ref() != Some(target)
             || !matches!(target, OpsTarget::Member { .. })
         {

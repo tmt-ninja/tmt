@@ -18,7 +18,7 @@ use saved::Moving;
 pub use saved::{SavedRow, SavedTask};
 use serde_json::{Value, json};
 use std::{cell::RefCell, time::Instant};
-use tmt_cli_style::Role;
+use tmt_cli_style::{Role, mark::Mark};
 use tmt_tui::components::{
     Button, Dialog, DialogHits, DialogInput, DialogKind, DialogState, Editor, FieldKind, Placement,
     strip,
@@ -151,6 +151,7 @@ pub(super) struct TalkRunCard {
     pub command: String,
     pub visibility: RunVisibility,
     pub status: String,
+    pub mark: Option<Mark>,
     pub output: Vec<String>,
     pub delivery: String,
     pub actions: Vec<TalkRunAction>,
@@ -270,17 +271,21 @@ impl Controller {
         let recipient = self.run_recipient.as_ref()?;
         let route = recipient.draft.draft_key.clone()?;
         let command = self.request.as_ref()?["command"].as_str()?.to_owned();
-        let (status, output) = match self.page.as_ref()? {
+        let (mark, status, output) = match self.page.as_ref()? {
             Page::Running { stopping, .. } => (
+                Mark::Running,
                 if *stopping {
-                    "Stopping…".into()
+                    "stopping…".into()
                 } else {
-                    format!("Running {}s", self.elapsed.get())
+                    format!("running {}s", self.elapsed.get())
                 },
                 self.live.iter().map(OutputLine::labelled).collect(),
             ),
-            Page::Finished { result, .. } => (result_status(result), output_lines(result)),
-            Page::Refused(reason) => (reason.clone(), Vec::new()),
+            Page::Finished { result, .. } => {
+                let (mark, status) = result_status_parts(result);
+                (mark, status, output_lines(result))
+            }
+            Page::Refused(reason) => (Mark::Failed, reason.clone(), Vec::new()),
             _ => return None,
         };
         let delivery = match self.result_send {
@@ -331,6 +336,7 @@ impl Controller {
                 command,
                 visibility: recipient.visibility,
                 status,
+                mark: Some(mark),
                 output,
                 delivery,
                 actions,
@@ -1267,17 +1273,22 @@ fn target_line(label: &str, cwd: &str) -> String {
 }
 
 fn result_status(result: &Value) -> String {
-    let mut status = if result["timedOut"] == true {
-        "✗ timed out".into()
+    let (mark, status) = result_status_parts(result);
+    format!("{} {status}", mark.symbol())
+}
+
+fn result_status_parts(result: &Value) -> (Mark, String) {
+    let (mark, mut status) = if result["timedOut"] == true {
+        (Mark::Failed, "timed out".into())
     } else if let Some(code) = result["exitCode"].as_i64() {
-        let mark = if code == 0 { "✓" } else { "✗" };
-        format!("{mark} exited {code}")
+        let mark = if code == 0 { Mark::Done } else { Mark::Failed };
+        (mark, format!("exited {code}"))
     } else if let Some(signal) = result["signal"].as_i64() {
-        format!("✗ ended by signal {signal}")
+        (Mark::Failed, format!("ended by signal {signal}"))
     } else if result["truncated"] == true {
-        "✗ output truncated".into()
+        (Mark::Failed, "output truncated".into())
     } else {
-        "✗ exit status unavailable".into()
+        (Mark::Failed, "exit status unavailable".into())
     };
     if let (Some(start), Some(end)) = (result["startedMs"].as_u64(), result["endedMs"].as_u64()) {
         status.push_str(&format!(" · {}s", end.saturating_sub(start) / 1000));
@@ -1285,7 +1296,7 @@ fn result_status(result: &Value) -> String {
     if result["truncated"] == true && !status.contains("truncated") {
         status.push_str(" · output truncated");
     }
-    status
+    (mark, status)
 }
 
 impl OutputLine {
@@ -1676,6 +1687,7 @@ impl App {
                 started_ms: crate::status::now_ms(),
                 visibility: RunVisibility::Public,
                 status: "Review this script".into(),
+                mark: None,
                 output: command.lines().map(str::to_owned).collect(),
                 command,
                 delivery: String::new(),

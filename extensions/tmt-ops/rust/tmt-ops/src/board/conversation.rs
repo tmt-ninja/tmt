@@ -216,6 +216,26 @@ pub(super) struct State {
 }
 
 impl App {
+    pub(super) fn talk_run_reader(&self) -> bool {
+        if self.focused() != Pane::Replies || self.right_tab != super::shell::RightTab::Talk {
+            return false;
+        }
+        let Some(member) = self.conversation_target().and_then(|target| {
+            self.target_row(&target)?
+                .get("id")?
+                .as_str()
+                .map(str::to_owned)
+        }) else {
+            return false;
+        };
+        let sender = self.view.as_ref().and_then(|view| view.me_id.clone());
+        self.conversation
+            .borrow()
+            .sessions
+            .get(&(sender, member))
+            .is_some_and(|session| !session.talk_runs.is_empty())
+    }
+
     pub(super) fn retire_talk_run_actions(&mut self) {
         use super::standalone::TalkRunAction::{Copy, Output};
         let mut state = self.conversation.borrow_mut();
