@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/channel"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/home"
@@ -53,5 +54,28 @@ func TestDigestSendUsesLastBoundaryBindingCheck(t *testing.T) {
 	outcome, started, err = send(t.Context(), launch, text)
 	if err == nil || outcome != ports.DeliveryNotStarted || started || host.calls != 1 {
 		t.Fatalf("replaced binding reached tmux input: %v, %v, %v, calls %d", outcome, started, err, host.calls)
+	}
+}
+
+func TestIdleAdvisoryOutcomeNeverRepeatsAnAcceptedOrUncertainSend(t *testing.T) {
+	for _, tc := range []struct {
+		send              channel.SendOutcome
+		receipt           bool
+		outcome           ports.DeliveryOutcome
+		started, fallback bool
+	}{
+		{channel.SendUnsupported, false, ports.DeliveryNotStarted, false, true},
+		{channel.SendDenied, false, ports.DeliveryNotStarted, false, false},
+		{channel.SendUncertain, false, ports.DeliveryUncertain, false, false},
+		{channel.SendUnacknowledged, false, ports.DeliveryUncertain, false, false},
+		{channel.SendQueued, false, ports.DeliveryDelivered, false, false},
+		{channel.SendQueued, true, ports.DeliveryDelivered, true, false},
+	} {
+		outcome, started, fallback := idleAdvisoryOutcome(channel.PiSendResult{
+			SendResult: channel.SendResult{Outcome: tc.send}, Started: tc.receipt,
+		})
+		if outcome != tc.outcome || started != tc.started || fallback != tc.fallback {
+			t.Errorf("send %v (receipt %v): got %v, %v, %v", tc.send, tc.receipt, outcome, started, fallback)
+		}
 	}
 }
