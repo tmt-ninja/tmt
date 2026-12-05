@@ -61,7 +61,11 @@ Nothing below is on `poc/go` yet; each needs one green run in Phase 2.
   does not give the Go arm the `tmt-ops` companion. That is a lead `go.yml` fix, and it blocks every
   Ops suite on Go (TUI area). The next commits (55 resume consumer rows, the driver-switch 'foreign'
   pair) have not run.
-- Pending owner decision: GO1-11 wake-turn usage-row prune (Colab question, milestone E).
+- Decided (Ben, 2026-12-05): GO1-11 wake-turn usage-row prune follows native, merged build only.
+  When landing `go-1/check-combined`, change its PORTING line "pending Ben authorization" to this decision.
+- Decided (Ben, 2026-12-05): Ops `hotkeys install` and `rm` delegate as native in every build.
+- Pending owner decision: whether Go must match native tmux call counts in a large session
+  (`performance-baseline` and `large-session` e2e, not yet run on Go; Colab question, milestone E).
 
 ## Per-area parity lists
 
