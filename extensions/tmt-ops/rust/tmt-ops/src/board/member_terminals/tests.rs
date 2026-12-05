@@ -1004,7 +1004,7 @@ mod board {
                     assert!(rows.iter().any(|row| row.contains("click to type")));
                 } else {
                     assert!(
-                        title.starts_with("▸━ ") && title.contains("typing"),
+                        title.starts_with("━━ ") && title.contains("typing"),
                         "{base:?}: {title}"
                     );
                     assert!(

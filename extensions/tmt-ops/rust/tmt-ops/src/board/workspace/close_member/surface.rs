@@ -85,7 +85,7 @@ fn text(draft: &Draft) -> Vec<(String, Role)> {
         match result {
             Outcome::Changed { pane_reason } => {
                 push(
-                    format!("✗ {} changed or was removed; reopen to retry.", member.name),
+                    format!("✕ {} changed or was removed; reopen to retry.", member.name),
                     Role::Blocked,
                 );
                 push(
@@ -103,7 +103,7 @@ fn text(draft: &Draft) -> Vec<(String, Role)> {
             } => {
                 push(
                     format!(
-                        "✗ Could not {} {}",
+                        "✕ Could not {} {}",
                         if *step == Step::Stop {
                             "stop"
                         } else {

@@ -13,7 +13,7 @@ use ratatui::{
     layout::Rect,
     text::{Line, Span},
 };
-use tmt_cli_style::{Glyphs, Role};
+use tmt_cli_style::Role;
 use tmt_tui::components::{
     Button, Dialog, DialogKind, DialogState, Focus, KeyHint, Modal, Placement, footer as fit_hints,
     strip,
@@ -386,7 +386,6 @@ fn tree(
             .as_ref()
             .and_then(|view| view.home.as_ref())
             .is_some_and(|home| home.reduced_motion);
-    let spin_working_mark = !reduced && app.glyphs == Glyphs::Unicode;
     let inside = area;
     // The section rule yields before the table header, range and last target.
     let rule_height = u16::from(inside.height >= 4);
@@ -733,14 +732,13 @@ fn tree(
                     && let Some(first) = projection.primary.first_mut()
                     && first.role.0 != Role::Waiting
                 {
-                    if spin_working_mark {
-                        first.text = crate::board::view::feedback_glyph(now_ms, true).to_owned();
-                    }
-                    if spin_working_mark || label.at.is_some() {
+                    // A working row keeps its ● (#7256): ⠋ only marks an action in progress. The
+                    // clock still ages the turn.
+                    if label.at.is_some() {
                         app.frame_clocks.borrow_mut().push(
                             crate::board::view::ClockSurface::WorkingTurn {
                                 at: label.at.unwrap_or(now_ms),
-                                motion: spin_working_mark,
+                                motion: false,
                             },
                         );
                     }
@@ -1243,7 +1241,7 @@ fn hidden_group(
         spans.push((
             format!(
                 "{} {at_least}{} blocked",
-                if ascii { "x" } else { "✗" },
+                if ascii { "x" } else { "✕" },
                 counts.blocked
             ),
             look.role(Role::Blocked),

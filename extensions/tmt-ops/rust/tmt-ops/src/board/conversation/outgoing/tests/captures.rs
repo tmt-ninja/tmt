@@ -1232,7 +1232,7 @@ fn a_failed_send_stays_visible_in_place_with_its_own_error_and_ends_the_block() 
         assert_eq!(count_rows(&rows, "you → worker"), 3, "{shown}");
         let (broken, error, third) = (
             row_of(&rows, "broken message"),
-            row_of(&rows, "✗ not delivered"),
+            row_of(&rows, "✕ not delivered"),
             row_of(&rows, "third message"),
         );
         assert!(

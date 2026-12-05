@@ -52,6 +52,46 @@ follows the [Dialogs](../../../design/cli-style.md#dialogs) rule.
   the HOME oracle and a test that Esc and an outside press close it and that a
   draft survives reopen.
 
+## Board review checklist
+
+Ben's TUI principles (12-05, #7256). Check every board change against them. A
+departure needs the TUI lead's decision on the issue.
+
+1. Focus shows at a glance through one marker: the bright, heavier title line. Every
+   other area stays dim, and `▸`/`▾` mark only fold state.
+2. Each state has one symbol and one colour on every page:
+   - `●` green: working.
+   - `◌` dim: idle.
+   - `◷` orange: waits for a batch.
+   - `◆` orange: needs you.
+   - `✕` red: blocked or failed.
+   - `✓` green: done, allowed or on.
+   - `○` dim: off or none.
+   - `⠋`: only an action in progress.
+3. A key means the same thing in every area:
+   - Moving and navigating: `↑↓` (and `j`/`k`) move, `⏎` opens, `Esc` goes back one
+     level, `Tab` changes area, `/` filters, `?` helps.
+   - Acting on the selection: `x` removes and always confirms, `z` zooms, `e` edits or
+     renames, `r` does it now, `Space` turns on or off, `n` adds, `a` applies.
+   - Other single keys: `K` keeps, `v` shows the live screen, `t` opens a terminal,
+     `J` runs the host action.
+   - `^L` opens the checklist.
+   - Text fields being typed in use ctrl chords. Bindings a person customised stay.
+4. The footer lists only the 3–6 keys the focused area takes. It is generated from the
+   effective keymap, so it never disagrees with behaviour.
+5. Selection drives the detail beside it. With nothing selected, the detail still shows
+   something useful, not instructions.
+6. Read by shape and colour, not paragraphs: draw a strip, an arrow or a grid rather
+   than a sentence.
+7. Actions answer: a spinner while they run and one line when done. Only destructive
+   actions confirm.
+8. Areas keep fixed positions, with an explicit collapse at each width, and any area can
+   zoom to full screen.
+9. One accent colour, only for focus and selection. At most four other colours, each with
+   a fixed meaning, and one border style.
+10. Still readable on a light background, in 16 colours and without special fonts (the
+    ASCII glyphs).
+
 ## References
 
 - [references/pipeline-and-components.md](references/pipeline-and-components.md): admission, binding, geometry, paint and component rules.

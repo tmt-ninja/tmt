@@ -230,7 +230,7 @@ describe('guided tmt setup', { timeout: 60_000 }, () => {
       expect(refused.stdout).toMatch(/mod\s+~\/\.claude\/skills\/tmt-allowance/);
       expect(refused.stdout).toContain('✓  claude');
       expect(refused.stdout).toContain('!  gemini');
-      expect(refused.stdout).toContain('✗  agy');
+      expect(refused.stdout).toContain('✕  agy');
       expect(refused.stdout).toContain('~/.claude/settings.json');
       expect(refused.stdout).toContain('not found: pi · opencode · cursor-agent');
       expect(refused.stderr).toContain('nothing was changed');

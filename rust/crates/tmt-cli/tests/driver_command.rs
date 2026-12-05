@@ -234,7 +234,7 @@ fn ls_shows_a_changed_or_missing_driver_with_its_fix() {
     assert_eq!(lines[0], "HOST DRIVERS 2", "{human}");
     for (line, (mark, state, driver)) in lines[1..]
         .iter()
-        .zip([("✗", "changed", &changed), ("○", "missing", &missing)])
+        .zip([("✕", "changed", &changed), ("○", "missing", &missing)])
     {
         let canonical = fs::canonicalize(driver.parent().unwrap())
             .unwrap()

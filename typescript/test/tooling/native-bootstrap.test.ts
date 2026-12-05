@@ -643,7 +643,7 @@ describe('native curl bootstrap', () => {
       expect(run.result.stderr).toContain('native failure detail');
       expect(run.result.stderr).toContain('native stderr detail');
       expect(run.result.stderr).toContain(
-        '✗ Native installation did not finish cleanly; inspect the error above before retrying.'
+        '✕ Native installation did not finish cleanly; inspect the error above before retrying.'
       );
       expect(run.result.stderr).toContain(
         '! If the prefix contains an npm/pnpm/brew/manual command, choose another prefix or remove it with its original manager. This installer never overwrites that command.'

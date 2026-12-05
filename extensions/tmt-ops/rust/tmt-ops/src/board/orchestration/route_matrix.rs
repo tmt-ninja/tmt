@@ -305,7 +305,7 @@ pub(in crate::board) fn paint(frame: &mut Frame, app: &App, area: Rect, narrow: 
     let stale = state.failure.is_some() || state.unavailable;
     let Some(snapshot) = state.snapshot() else {
         let message = if stale {
-            "✗ Core unavailable · r retry"
+            "✕ Core unavailable · r retry"
         } else {
             "░ ░ ░ Loading routes…"
         };
@@ -322,7 +322,7 @@ pub(in crate::board) fn paint(frame: &mut Frame, app: &App, area: Rect, narrow: 
             frame,
             1,
             format!(
-                "✗ Routes unavailable · as of {} · r retry",
+                "✕ Routes unavailable · as of {} · r retry",
                 snapshot.clock(snapshot.document.observed_at_ms)
             ),
             Role::Blocked,

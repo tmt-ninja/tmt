@@ -143,10 +143,10 @@ fn a_failed_component_keeps_its_error_and_the_others_their_result() {
     assert_eq!(
         render(&shown),
         "  tmt     5.0.0-alpha.40 → 5.0.0-alpha.41  ✓ updated\n\
-         \x20 ops     0.1.0-alpha.88                   ✗ failed\n\
+         \x20 ops     0.1.0-alpha.88                   ✕ failed\n\
          \x20 remote  0.1.0-alpha.8 → 0.1.0-alpha.9    ✓ updated\n\
          error: ops: EXTENSION_UPGRADE_FAILED: refused\n\
-         ✗ 1 failed · updated 2 · skills refreshed\n\
+         ✕ 1 failed · updated 2 · skills refreshed\n\
          Next:\n\
          \x20 tmt upgrade --channel alpha --yes\n"
     );

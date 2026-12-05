@@ -72,7 +72,7 @@ mod tests {
         for (state, unicode, ascii) in [
             (Some("working"), "●", "*"),
             (Some("waiting"), "◆", "#"),
-            (Some("blocked"), "✗", "x"),
+            (Some("blocked"), "✕", "x"),
             (Some("review"), "◐", "%"),
             (Some("idle"), "◌", "."),
             (Some("offline"), "○", "o"),

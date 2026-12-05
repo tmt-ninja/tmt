@@ -164,7 +164,7 @@ fn mark(view: &JobView) -> (&'static str, Role) {
     match view.job.state() {
         "on" => ("●", Role::Working),
         "paused" => ("○", Role::Dim),
-        _ => ("✗", Role::Blocked),
+        _ => ("✕", Role::Blocked),
     }
 }
 

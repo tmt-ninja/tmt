@@ -114,7 +114,7 @@ fn the_focused_pane_has_a_heavy_bright_frame_and_the_others_light_dim_lines() {
             }
             let title = (2..52).map(|x| buffer[(x, 1)].symbol()).collect::<String>();
             assert!(
-                title.contains(if ascii { "> Agents" } else { "▸ Agents" }),
+                title.contains(if ascii { "> Agents" } else { " Agents " }) && !title.contains("▸"),
                 "{title}"
             );
             let x = (2..52).find(|x| buffer[(*x, 1)].symbol() == "A").unwrap();

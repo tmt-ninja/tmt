@@ -32,7 +32,7 @@ impl Controller {
         let session = self.source.as_ref().map_or("—", Source::session);
         vec![
             format!(
-                "◌ Switching · {name} to {} in {host} / {session}…",
+                "⠋ Switching · {name} to {} in {host} / {session}…",
                 self.fields[0]
             ),
             "Waiting for the same UUID to report the requested running tool.".into(),
@@ -42,7 +42,7 @@ impl Controller {
 
     fn lines(&self) -> Vec<String> {
         match &self.stage {
-            Stage::Form if self.loaded.is_none() => vec!["◌ Loading · host templates…".into()],
+            Stage::Form if self.loaded.is_none() => vec!["⠋ Loading · host templates…".into()],
             Stage::Form => self.form_lines(),
             Stage::Review => self.review.as_ref().map_or_else(Vec::new, Review::lines),
             Stage::Pending => self.pending_lines(),

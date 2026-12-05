@@ -2104,7 +2104,7 @@ pub(in crate::board) mod tests {
             let line: String = (area.x..area.right())
                 .map(|x| terminal.backend().buffer()[(x, area.y)].symbol())
                 .collect();
-            assert!(line.starts_with("✗ ops.toml"), "{line:?}");
+            assert!(line.starts_with("✕ ops.toml"), "{line:?}");
             assert!(!line.contains("/private/"));
         }
         let notice = SettingNotice {

@@ -126,7 +126,7 @@ fn a_row_shows_left_the_worst_projection_and_the_reset() {
             "Claude",
             "▰▰▰▱▱▱▱▱▱▱",
             "26%",
-            "✗",
+            "✕",
             "out",
             "Su",
             "04:40",
@@ -161,7 +161,7 @@ fn a_row_shows_left_the_worst_projection_and_the_reset() {
         assert!(!separator.modifier.contains(ratatui::style::Modifier::BOLD));
     }
     let outcome = &frame[((x + 6) as u16, y as u16)];
-    assert_eq!(outcome.symbol(), "✗");
+    assert_eq!(outcome.symbol(), "✕");
     assert_eq!(
         outcome.fg,
         app.look().role(tmt_cli_style::Role::Blocked).fg.unwrap()
@@ -210,7 +210,7 @@ fn only_a_window_that_runs_out_takes_the_attention_colour() {
         .map(|cell| cell.symbol())
         .collect::<String>()
     };
-    assert_eq!(coloured("Claude"), "▰▰▰✗outSu04:40·14hearly", "{rows:?}");
+    assert_eq!(coloured("Claude"), "▰▰▰✕outSu04:40·14hearly", "{rows:?}");
     assert_eq!(row_of(&rows, "Openai")[3..6], ["lasts", "past", "reset"]);
     assert_eq!(coloured("Openai"), "", "{rows:?}");
 }
@@ -406,7 +406,7 @@ fn row_running_out(at: &str, before_reset: &str) -> Vec<String> {
         "Claude",
         "▰▰▱▱▱▱▱▱▱▱",
         "20%",
-        "✗",
+        "✕",
         "out",
         day,
         time,
@@ -599,7 +599,7 @@ fn allowance_budget_rows_distinguish_missing_floors_and_exact_spend() {
     let tokens = heading.find("tokens").unwrap();
     let resets = heading.find("RESETS").unwrap();
     let budget = |name: &str| lines.iter().find(|row| row.contains(name)).unwrap();
-    assert!(budget("OpenAI budget").contains("✗ Oct 10 04:40"));
+    assert!(budget("OpenAI budget").contains("✕ Oct 10 04:40"));
     assert_eq!(budget("Google budget").matches("≤ $").count(), 2);
     assert!(budget("Anthropic budget").contains("—"));
     for name in ["OpenAI budget", "Google budget", "Anthropic budget"] {
@@ -614,7 +614,7 @@ fn allowance_budget_rows_distinguish_missing_floors_and_exact_spend() {
     }
     let narrow = rows(&buffer(&mut app, 80, 36)).join("\n");
     assert!(narrow.contains("OpenAI budget $20 left"));
-    assert!(narrow.contains("✗ Oct 10 04:40"));
+    assert!(narrow.contains("✕ Oct 10 04:40"));
     assert!(narrow.contains("Google budget ≤ $494 left · ≤ $0.95/h needed · —"));
     assert!(narrow.contains("Anthropic budget · spend unknown"));
     let details = super::super::allowance::budget_details(&app, NOW).join("\n");

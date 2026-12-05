@@ -780,7 +780,7 @@ fn esc_hides_a_running_update_and_the_status_line_follows_it_to_its_result() {
     assert_eq!(app.overlay(), None, "Esc hides the running update");
     assert_eq!(
         app.notice.as_deref(),
-        Some("◌ Updating the checklist. Checklist in Actions reopens it or its result.")
+        Some("⠋ Updating the checklist. Checklist in Actions reopens it or its result.")
     );
     app.finished_checklist(lane.complete(&f.core, task));
     let finished = app.notice.clone().unwrap_or_default();

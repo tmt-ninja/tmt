@@ -66,8 +66,8 @@ pub(super) fn paint(buffer: &mut Buffer, area: Rect, text: &str, failed: bool, l
     if area.width == 0 || area.height == 0 || text.is_empty() {
         return area;
     }
-    let text = text.trim_start_matches("✗ ");
-    let marker = if failed { "✗ " } else { "" };
+    let text = text.trim_start_matches("✕ ");
+    let marker = if failed { "✕ " } else { "" };
     let width = (text.width() + marker.width() + 2).min(usize::from(area.width.div_ceil(2))) as u16;
     let chip = Rect::new(area.right() - width, area.y, width, 1);
     let fill = look.role(Role::Text).patch(look.role(Role::Track));
@@ -111,7 +111,7 @@ pub(super) fn paint_links(
     if hints == area {
         return hints;
     }
-    let text = text.trim_start_matches("✗ ");
+    let text = text.trim_start_matches("✕ ");
     let marker = if failed { 2 } else { 0 };
     let width = (text.width() + marker + 2).min(usize::from(area.width.div_ceil(2))) as u16;
     let content = Rect::new(
@@ -162,10 +162,10 @@ mod tests {
             app.set_notice(None, false);
             assert_eq!(app.shown_notice(), None);
             app.set_progress("Saving…".into());
-            app.set_notice(Some("✗ failed".into()), true);
+            app.set_notice(Some("✕ failed".into()), true);
             assert_eq!(
                 app.shown_notice(),
-                Some("✗ failed"),
+                Some("✕ failed"),
                 "a failure is immediate"
             );
         });
@@ -221,9 +221,9 @@ mod tests {
         let cells = (area.x..area.right())
             .map(|x| &buffer[(x, area.y)])
             .collect::<Vec<_>>();
-        assert_eq!(cells.iter().filter(|cell| cell.symbol() == "✗").count(), 1);
+        assert_eq!(cells.iter().filter(|cell| cell.symbol() == "✕").count(), 1);
         for cell in cells {
-            if cell.symbol() == "✗" {
+            if cell.symbol() == "✕" {
                 assert_eq!(cell.fg, look.role(Role::Blocked).fg.unwrap());
             } else if !cell.symbol().trim().is_empty() {
                 assert_eq!(cell.fg, look.role(Role::Text).fg.unwrap());

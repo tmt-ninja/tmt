@@ -721,7 +721,7 @@ The header shows the member's name and state (`◌ connecting…` before the fir
 `▾ Members`, `▾ Session` and `▾ Checklist N` menus, Colab, and the back key on the right. The
 header and its menus answer the mouse; an open menu also takes ↑↓, ⏎, Esc and its rows' letters.
 Members lists the other roster members with the Agents tree's STATE dot (`state_cell::glyph`
-with `columns::activity_style`, ✗ in the Blocked role), then Back to board and `n` Next member
+with `columns::activity_style`, ✕ in the Blocked role), then Back to board and `n` Next member
 needing you (the first waiting or blocked member after the framed one); a member on another host
 closes the frame and selects its row. Checklist reads the framed member's list from the checklist
 service (the board reads that list while framed): open items with `☐`, a collapsed `Done N`, and

@@ -490,8 +490,8 @@ fn activity_role(state: &str) -> Role {
     }
 }
 
-/// The secondary task state is muted; only a blocked-type (`✗`) task is red.
-/// `◆` and `✗` are the board's only attention colours, so no authored task
+/// The secondary task state is muted; only a blocked-type (`✕`) task is red.
+/// `◆` and `✕` are the board's only attention colours, so no authored task
 /// colour applies here.
 fn task_role(row: &OpsTreeRow) -> Role {
     let task = row

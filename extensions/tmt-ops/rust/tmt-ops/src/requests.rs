@@ -475,7 +475,7 @@ mod tests {
             ("delivered", "✓"),
             ("working", "⠹"),
             ("unconfirmed", "?"),
-            ("not_sent", "✗"),
+            ("not_sent", "✕"),
         ] {
             let words = "Core changed this sentence, verbatim!";
             let item = json!({"messageState":{"state":state,"reason":{"text":words},"remainingMs":120_000}});

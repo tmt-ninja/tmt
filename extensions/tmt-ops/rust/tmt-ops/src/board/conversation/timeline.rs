@@ -448,7 +448,7 @@ impl Session {
             paint.notice("◆ answers are not captured for this agent: run tmt setup");
         }
         if self.pane_failure == Some(AnswerFailure::Older) {
-            paint.notice("✗ older answers unavailable · scroll up to retry");
+            paint.notice("✕ older answers unavailable · scroll up to retry");
         } else if context.enabled
             && (self.pane_failure.is_some()
                 || matches!(
@@ -784,7 +784,7 @@ impl Session {
                 }
                 committed::Block::Failure(index) => {
                     paint.entries.push(page.entries[*index].id.clone());
-                    paint.caption("✗ reply not captured · see the agent's pane")
+                    paint.caption("✕ reply not captured · see the agent's pane")
                 }
             }
         }

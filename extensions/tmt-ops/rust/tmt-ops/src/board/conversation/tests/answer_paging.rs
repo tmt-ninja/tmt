@@ -92,7 +92,7 @@ fn every_oracle_scene_shows_its_answer_state_at_all_capture_widths() {
             "answer-capture-disabled" | "answer-capture-disabled-empty" => {
                 "answers are not captured"
             }
-            "answer-page-failed" => "✗ older answers unavailable",
+            "answer-page-failed" => "✕ older answers unavailable",
             _ => "Retained answer 0",
         };
         assert!(text.contains(expected), "{scene} at {width}: {text}");
@@ -443,11 +443,11 @@ fn failed_older_page_keeps_answers_and_cursor_without_an_automatic_retry() {
                 .mapped
                 .lines
                 .iter()
-                .any(|line| line.to_string().contains("✗ older answers unavailable"))
+                .any(|line| line.to_string().contains("✕ older answers unavailable"))
         );
         assert_eq!(
             session.rendered.as_ref().unwrap().mapped.lines[0].to_string(),
-            " ✗ older answers unavailable · scroll up to retry"
+            " ✕ older answers unavailable · scroll up to retry"
         );
     }
     app.scroll_pane(Pane::Replies, Step::Top);

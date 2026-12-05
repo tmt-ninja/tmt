@@ -1080,7 +1080,7 @@ fn header_shows_core_activity_and_feedback_never_infers_it_from_task_state() {
             "task words do not prove provider progress: {screen}"
         );
         assert!(
-            !screen.contains("✗ worker") && !screen.contains("worker is working"),
+            !screen.contains("✕ worker") && !screen.contains("worker is working"),
             "the task never picks the feedback glyph or phase: {screen}"
         );
     }

@@ -206,7 +206,7 @@ fn the_chip_reads_pending_empty_counts_and_unavailable() {
     assert_eq!(chip(counts(1).as_ref()), "Checklist 1");
     assert_eq!(
         chip(Some(&Summary::Unavailable("no".into()))),
-        "✗ Checklist"
+        "✕ Checklist"
     );
 }
 
@@ -804,7 +804,7 @@ mod header {
         let mut app = board();
         let key = select_member(&mut app);
         answer(&mut app, &key, Err("no recorded user".into()));
-        assert!(screen(&app).contains("✗ Checklist"));
+        assert!(screen(&app).contains("✕ Checklist"));
 
         let mut app = board();
         let last = app.workspace_rows().len() - 1;

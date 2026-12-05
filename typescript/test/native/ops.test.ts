@@ -5664,7 +5664,7 @@ describe('large board responsiveness', () => {
           // Acceptance makes the row visible before Core settles its wake.
           // The board shows the unavailable recipient's outcome after settlement.
           await vi.waitFor(
-            () => expect(screen()).toContain('✗ not sent, the agent could not be reached'),
+            () => expect(screen()).toContain('✕ not sent, the agent could not be reached'),
             { timeout: 10_000, interval: 50 }
           );
           const delivered = await runCli(sandbox, ['api'], {
@@ -5677,7 +5677,7 @@ describe('large board responsiveness', () => {
           expect(delivered.status, delivered.stdout + delivered.stderr).toBe(0);
           const state = JSON.parse(delivered.stdout).messageState;
           expect(state.state).toBe('not_sent');
-          await vi.waitFor(() => expect(screen()).toContain(`✗ ${state.reason.text}`), {
+          await vi.waitFor(() => expect(screen()).toContain(`✕ ${state.reason.text}`), {
             timeout: 10_000,
             interval: 50,
           });

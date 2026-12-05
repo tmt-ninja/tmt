@@ -4147,9 +4147,9 @@ fn visibility_capture_matrix_keeps_shell_global_and_views_scoped() {
                         let (y, line) = lines
                             .iter()
                             .enumerate()
-                            .find(|(_, line)| line.contains("Hidden · 1 squad · ✗ 1 blocked"))
+                            .find(|(_, line)| line.contains("Hidden · 1 squad · ✕ 1 blocked"))
                             .unwrap_or_else(|| panic!("{width} {mode} {text}"));
-                        let x = line.chars().position(|c| c == '✗').unwrap() as u16;
+                        let x = line.chars().position(|c| c == '✕').unwrap() as u16;
                         assert_eq!(
                             buffer[(x, y as u16)].fg,
                             app.look()
@@ -4428,7 +4428,7 @@ fn hidden_group_reports_blocked_agents_only_while_folded() {
             .find(|line| line.contains("Hidden ·"))
             .unwrap_or_default()
     };
-    assert!(paint(&app).contains("▸ Hidden · 1 squad · ✗ 1 blocked"));
+    assert!(paint(&app).contains("▸ Hidden · 1 squad · ✕ 1 blocked"));
     app.workspace.visibility.reveal_hidden = true;
     let line = paint(&app);
     assert!(line.contains("▾ Hidden · 1 squad"));
@@ -5026,7 +5026,7 @@ fn committed_search_count_lives_in_filter_and_highlights_matching_name() {
         .find(|line| line.contains(&format!("/  {QUERY}")))
         .expect("shared search field");
     assert!(
-        filter.starts_with("▸━ "),
+        filter.starts_with("━━ "),
         "the controls sit on the section rule: {filter}"
     );
     assert!(
@@ -5647,7 +5647,7 @@ fn team_glyphs_follow_core_activity_even_when_the_task_is_blocked() {
             .find(|line| line.contains("▾ product"))
             .unwrap_or_else(|| panic!("{state}: {screen}"));
         assert!(team.contains(glyph), "{state}: {team}");
-        assert!(!team.contains('✗'), "{state}: {team}");
+        assert!(!team.contains('✕'), "{state}: {team}");
     }
 }
 

@@ -62,7 +62,7 @@ impl Controller {
             text.lines().map(str::to_owned).collect::<Vec<_>>()
         } else if self.stage == Stage::Launching {
             vec![
-                "◌ Saving the reviewed changes…".into(),
+                "⠋ Saving the reviewed changes…".into(),
                 "Closing this form keeps the operation running.".into(),
             ]
         } else {
@@ -78,9 +78,9 @@ impl Controller {
                                 p.lines(&l.display_executable)
                             }
                         })
-                        .unwrap_or_else(|e| vec![format!("✗ {e}")])
+                        .unwrap_or_else(|e| vec![format!("✕ {e}")])
                 })
-                .unwrap_or_else(|| vec!["◌ Loading edit settings…".into()])
+                .unwrap_or_else(|| vec!["⠋ Loading edit settings…".into()])
         };
         // The member forms share one width rule: the widest field value, note or button row.
         let wide = {

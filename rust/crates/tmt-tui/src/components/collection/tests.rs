@@ -38,7 +38,7 @@ fn schema() -> Schema {
 }
 fn data() -> Value {
     json!({"rows":[
-        {"id":"alpha","disabled":false,"mark":"✗","role":"blocked","text":"a long wrapped description with more text","path":"long/path/end"},
+        {"id":"alpha","disabled":false,"mark":"✕","role":"blocked","text":"a long wrapped description with more text","path":"long/path/end"},
         {"id":"beta","disabled":false,"mark":"!","role":"waiting","text":"second wrapped description has many words","path":"other/end"},
         {"id":"off","disabled":true,"mark":"*","role":"muted","text":"disabled row","path":"disabled"},
         {"id":"gamma","disabled":false,"mark":"✓","role":"working","text":"last row","path":"final"}
@@ -112,7 +112,7 @@ fn table_grid_wraps_under_fixed_gutter_and_selects_every_line_edge_to_edge() {
             assert_eq!(buffer[(x, y)].bg, Color::Blue);
         }
     }
-    assert_eq!(buffer[(frame.viewport.x, alpha.visible.y)].symbol(), "✗");
+    assert_eq!(buffer[(frame.viewport.x, alpha.visible.y)].symbol(), "✕");
     assert_eq!(
         buffer[(frame.viewport.x, alpha.visible.y + 1)].symbol(),
         " "
@@ -235,7 +235,7 @@ fn picker_has_fixed_query_footer_clipped_list_and_consumer_chosen_status_role() 
         .strip_suffix("</tmt-view>")
         .unwrap();
     let markup = format!(
-        r#"<tmt-view version="1"><tmt-picker id="chooser" title="Choose" placement="center"><tmt-text slot="query" bind="$.query" token="text" class="truncate"/>{list}<tmt-text slot="footer" bind="$.footer" token="muted"/><tmt-text slot="status" token="blocked">✗ unavailable</tmt-text></tmt-picker></tmt-view>"#
+        r#"<tmt-view version="1"><tmt-picker id="chooser" title="Choose" placement="center"><tmt-text slot="query" bind="$.query" token="text" class="truncate"/>{list}<tmt-text slot="footer" bind="$.footer" token="muted"/><tmt-text slot="status" token="blocked">✕ unavailable</tmt-text></tmt-picker></tmt-view>"#
     );
     let template = super::super::surface::compile(
         "picker.xml",
@@ -265,7 +265,7 @@ fn picker_has_fixed_query_footer_clipped_list_and_consumer_chosen_status_role() 
     assert!(frame.areas.outer.width <= 108 && frame.areas.outer.height <= 16);
     assert!(line(&buffer, frame.query, frame.query.y).starts_with("find▏"));
     assert!(line(&buffer, frame.areas.footer, frame.areas.footer.y).starts_with("↑↓ choose"));
-    assert!(line(&buffer, frame.areas.status, frame.areas.status.y).starts_with("✗ unavailable"));
+    assert!(line(&buffer, frame.areas.status, frame.areas.status.y).starts_with("✕ unavailable"));
     assert_eq!(
         buffer[(frame.areas.status.x, frame.areas.status.y)].fg,
         screen::style(&theme, Role::Blocked, Depth::TrueColor)
@@ -341,7 +341,7 @@ fn list_template_uses_same_scroll_and_opaque_modal_selection_seam() {
 fn oversized_selected_row_can_scroll_inside_it_without_repaint_snapping_back() {
     use ratatui::crossterm::event::{MouseEvent, MouseEventKind};
     let mut model = data();
-    model["rows"] = json!([{"id":"large","disabled":false,"mark":"✗","role":"blocked","text":"wrapped content ".repeat(30),"path":"end"}]);
+    model["rows"] = json!([{"id":"large","disabled":false,"mark":"✕","role":"blocked","text":"wrapped content ".repeat(30),"path":"end"}]);
     let surface = surface(&model);
     let mut state = ListState::default();
     let (_, first) = draw(&surface, &mut state, 28, 6, Depth::None);

@@ -39,7 +39,7 @@ belong in painters. Surface distinctions do not require invented token names.
 | Waits on the user | Small attention mark, ordinary body text                      | `◆` and the waiting state/request                              |
 | Working           | Small working mark                                            | `●` and reported state                                         |
 | Review/testing    | Small review mark                                             | `◐` and reported state                                         |
-| Blocked/failed    | Small failure mark and reason                                 | `✗` plus actionable explanation                                |
+| Blocked/failed    | Small failure mark and reason                                 | `✕` plus actionable explanation                                |
 | Idle              | Quiet state mark                                              | `◌` and reported idle state                                    |
 | Offline           | Muted observed presence/name                                  | `○` in presence-based CLI lists; `offline` in board state text |
 | Missing value     | Quiet explicit absence                                        | `–` or a named unavailable state, never fabricated zero        |
@@ -128,7 +128,7 @@ squad workspace and the selected target as Talk (conversation) or Measure (summa
 cells, soonest timers, Digest table, who talks to whom);
 Digest keeps the same exact identity context and Core policy controls, and shows an Allowance
 block under its summary: each sampled provider's weekly window with the even burn that lasts to the
-reset and what the last 3h, 6h, 1d, tokens and since-reset rates leave there, `✗ <weekday hh:mm>` where
+reset and what the last 3h, 6h, 1d, tokens and since-reset rates leave there, `✕ <weekday hh:mm>` where
 a rate empties the window first. A section
 label never creates membership or a send audience. Both use the selected
 squad's appearance.
@@ -201,7 +201,7 @@ selected squad addresses only its observed lead; an agent retains its exact
 membership. The existing owner still admits message, host and guarded effects.
 One scroll owner paints clipped rows and `↓ N more` when they overflow. The shared
 filter bar, section rule, team strip, state cell and key hints have one board owner
-for later Agents reuse. Only ◆ and ✗ carry attention color. Search interaction is
+for later Agents reuse. Only ◆ and ✕ carry attention color. Search interaction is
 separate from the idle field presentation. Details stays read-only.
 With nothing selected the default Timers key opens the explicit all-room context. An authored
 selected-scope `timers` action keeps its admission and refuses to widen a missing
@@ -253,7 +253,7 @@ working role above 40% remaining, waiting from 15% through 40%, and blocked belo
 15%; Text over neutral Track marks the unfilled part. NO_COLOR reverses fill and
 underlines track. Only depletion before reset adds reset time, positive measured
 pace `~N%/h` and eligible trend; insufficient/stale history omits the trend.
-Warning `! ~duration` becomes `✗ ~duration` at or within 12 hours, independently
+Warning `! ~duration` becomes `✕ ~duration` at or within 12 hours, independently
 of remaining-balance colour. Preserve the meter owner's bounded observation,
 coverage and disclosure contracts; paint/input acquire nothing.
 
