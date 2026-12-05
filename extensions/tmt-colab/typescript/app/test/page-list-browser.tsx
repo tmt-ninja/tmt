@@ -1002,7 +1002,7 @@ export async function mountPageList(
   if (!hosted) {
     root = createRoot(host);
     root.render(content);
-    return;
+    return router;
   }
 
   const mount = `${location.origin}/r/abcdefghijklmnop/x/colab/`;
@@ -1043,4 +1043,5 @@ export async function mountPageList(
     openSearch: () => {},
     remote: { kind: 'unconfirmed', href: '/remote/' },
   });
+  return router;
 }
