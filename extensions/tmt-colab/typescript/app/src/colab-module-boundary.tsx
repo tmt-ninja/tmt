@@ -16,6 +16,7 @@ function CrashView({ slot, error, retry }: { slot: ShellSlot; error: unknown; re
       <ColabHeader title={text.crashTitle} remoteMenu={false} remoteChip={false} />
       <main>
         <NoticeCard
+          view
           state="blocked"
           eyebrow={text.product}
           title={text.crashTitle}

@@ -36,10 +36,10 @@ async function mount(
     ? openBand(page)
     : page.locator('.page-bar-subpages:visible').getByRole('region', { name: 'Work on this page' });
 }
-/** The owner's work band is in the status details the bar's chip opens (#6652): a popover, or a
- * sheet up to 900px. */
+/** The owner's work band is in the status details its chip opens (#6652): a popover, or a sheet up
+ * to 900px. The chip is on the title's meta line, for HTML pages as for pages of blocks (#7305). */
 async function openBand(page: Page) {
-  await page.locator('.tmt-ui-topbar:visible .page-bar-status').click();
+  await page.locator('.page-mobile-title:visible .page-meta-state').click();
   return openBandShown(page);
 }
 async function openBandShown(page: Page) {
@@ -226,10 +226,10 @@ test('the bar status opens the details with the sub-page count, and Escape retur
   // Escape closes the details as a whole, open list and all.
   await page.keyboard.press('Escape');
   await expect(page.locator('.page-status-details')).toHaveCount(0);
-  const status = page.locator('.tmt-ui-topbar:visible .page-bar-status');
+  const status = page.locator('.page-mobile-title:visible .page-meta-state');
   await expect(status).toBeFocused();
   await expect(status).toHaveAttribute('aria-expanded', 'false');
-  // The next pointer action reaches the bar again.
+  // The next pointer action reaches the chip again.
   await status.click();
   await expand(await openBandShown(page));
 });
@@ -286,8 +286,8 @@ test('the owner renames the page in its title row, and from More (#6709)', async
     'Launch plan',
   );
   await expect(page).toHaveTitle(/^Launch plan · /);
-  await expect(page.locator('.colab-topbar-identity:visible')).toContainText('Launch plan');
-  await expect(page.locator('.colab-topbar-identity:visible .page-title-rename')).toHaveCount(0);
+  // At rest the bar holds only the pill: the page's own title row names it (#7305).
+  await expect(page.locator('.colab-topbar-identity:visible')).toHaveCount(0);
   expect((await calls(page)).filter((call) => call.action === 'page.title')).toEqual([
     { page: 'notes', action: 'page.title', body: { title: 'Launch plan' } },
   ]);

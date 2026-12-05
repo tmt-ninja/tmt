@@ -473,9 +473,13 @@ it('reports a failed read and stops painting once cleaned up', async () => {
   let release!: (settings: TmtSettings) => void;
   tmtSettingsPage(shell(), { read: () => new Promise((resolve) => (release = resolve)) });
   const waiting = [...section().children];
+  // The section strip sits in the page's head row, the shell's pill row (#7305).
   expect(waiting.map((child) => child.className)).toEqual([
-    'tmt-ui-tab-list tmt-settings-sections',
+    'tmt-settings-head',
     'tmt-page-loading',
+  ]);
+  expect(waiting[0]!.children.map((child) => child.className)).toEqual([
+    'tmt-ui-tab-list tmt-settings-sections',
   ]);
   expect(section().all((node) => node.tag === 'h1')).toEqual([]);
   expect(titles.at(-1)).toEqual(['', 'TMT settings', 'General']);

@@ -2153,6 +2153,7 @@ function remoteRegistryPage(initialBlocked = () => "", shell) {
 	});
 	head.replaceChildren(...subheader.childNodes);
 	head.className = subheader.className;
+	head.setAttribute("data-shell-head-row", "");
 	const subtitle = head.querySelector(".tmt-ui-subheader-text p");
 	const status = document.getElementById("remote-status");
 	const join = action("Remember a Remote", () => openAdd());

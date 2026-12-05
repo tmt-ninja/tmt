@@ -124,7 +124,14 @@ for (const width of [1440, 800, 390])
     const text = await textEdge(page, '.structured-page-stage [data-block-id="one"]');
     // No work row under the title any more (#6652): the blocks start right under it.
     await expect(page.locator('.page-mobile-title .work-band')).toHaveCount(0);
-    if (width > 900) expect(text).toBe(await textEdge(page, '.page-mobile-title h1'));
+    // The title starts with the blocks, unless the pill reaches past that start: then the head
+    // clears the pill and the body keeps the column (#7305). The pill's width follows its font.
+    if (width > 900) {
+      const pill = (await page.locator('.tmt-ui-shell-bar .tmt-ui-shell-open').boundingBox())!;
+      expect(await textEdge(page, '.page-mobile-title h1')).toBe(
+        Math.max(text, Math.round(pill.x + pill.width + 8)),
+      );
+    }
   });
 
 test('at 390px the handle sits at its block’s end, inside the window, as the design system says', async ({

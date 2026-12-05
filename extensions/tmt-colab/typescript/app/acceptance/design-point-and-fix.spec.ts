@@ -1,6 +1,8 @@
 // Point-and-fix on a design-system page (#5866): a person comments on an example with @agent, the
 // agent patches that example through the CLI, and the open Design page re-renders it live; Chat
 // works on the same page.
+import { writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { expect, test, type Locator, type WebSocket } from '@playwright/test';
 import { capturePath } from '../e2e/captures.js';
 import { pairBrowser, startDoor } from './harness/browser.js';
@@ -501,10 +503,11 @@ test('hosted Colab, Digest and Design share the route content start, and a marke
             );
             // The main area reserves no band (#7113): it starts under the bar, and its content
             // starts at the head top. A route that marks its head row puts it in the pill's row
-            // on a wide screen and right below the pill on a phone; the others keep the bar's
-            // height and their own 16px lead until they adopt (#7305).
+            // on a wide screen and right below the pill on a phone (a page's title row since
+            // #7305); the others keep the bar's height and their own 16px lead until they adopt.
             const pillRow = [
               'remote',
+              'colab',
               'all-pages',
               'work',
               'to-dos',
@@ -573,6 +576,195 @@ test('hosted Colab, Digest and Design share the route content start, and a marke
           });
         }
       }
+    }
+  });
+});
+
+test('every remaining hosted route puts its first row in the pill row, and a centred notice clears the pill (#7305)', async () => {
+  test.setTimeout(240_000);
+  await withWorld(async (world) => {
+    const door = await startDoor(world, await freePort());
+    const owner = await pairBrowser(world, 'head-row-routes');
+    const create = (title: string, extra: string[] = []) =>
+      JSON.parse(
+        run(world, world.binaries.colab, [
+          'page',
+          'create',
+          '--title',
+          title,
+          '--no-open',
+          '--json',
+          ...extra,
+        ]),
+      ) as { pageId: string; path: string };
+    const block = create('Block reference');
+    // A long title wraps in its head row instead of running under the page tools.
+    const long = create(
+      'A long page title that wraps onto a second line before it could run under the page tools',
+    );
+    const htmlFile = join(world.root, 'html-reference.html');
+    writeFileSync(htmlFile, '<p>An HTML page.</p>');
+    const html = create('HTML reference', [
+      '--html',
+      '--reason',
+      'An HTML page beside the block page in the head-row check',
+      '--layout',
+      'column',
+      '--file',
+      htmlFile,
+    ]);
+    // The Team dashboard draws its own head row, with its own column and gutter.
+    const dashboard = JSON.parse(
+      run(world, world.binaries.colab, [
+        'dashboard',
+        'create',
+        '--title',
+        'Team reference',
+        '--json',
+      ]),
+    ) as { pageId: string; path: string };
+    const page = await owner.context.newPage();
+    const go = (path: string) => page.goto(new URL(path, door.origin).href);
+    const title = page.locator('.page-mobile-title h1');
+    const heading = (name: string, level = 2) =>
+      page.getByRole('heading', { level, name, exact: true });
+    // A head's other lines: the page's meta line, or the machine and access lines of a Remote
+    // section. They share the head row's start.
+    // The meta line's first item's content: the line itself starts one hidden dot early (#7305).
+    const meta = page.locator(
+      '.page-mobile-title .page-meta-line > .page-meta-item:first-child > .page-meta-separator + *',
+    );
+    const identity = page.locator('#remote-section-identity');
+    const routes: {
+      name: string;
+      path: string;
+      first: Locator;
+      lines?: Locator;
+      /** The body under the head, which keeps the column's start. */
+      body?: Locator;
+    }[] = [
+      { name: 'block', path: block.path, first: title, lines: meta },
+      { name: 'long', path: long.path, first: title, lines: meta },
+      { name: 'html', path: html.path, first: title, lines: meta },
+      // The bar no longer names these pages, so their own title is the page's h1.
+      { name: 'settings', path: '/colab/settings', first: heading('Settings', 1) },
+      { name: 'templates', path: '/colab/templates', first: heading('Templates', 1) },
+      {
+        name: 'dashboard',
+        path: dashboard.path,
+        first: heading('Team reference', 1),
+        body: page.locator('.shell-page > :not([data-shell-head-row])').first(),
+      },
+      { name: 'my-remotes', path: '/remote/', first: heading('My Remotes') },
+      { name: 'members', path: '/remote/members', first: heading('People'), lines: identity },
+      {
+        name: 'my-devices',
+        path: '/remote/my-devices',
+        first: heading('My devices'),
+        lines: identity,
+      },
+      {
+        name: 'remote-settings',
+        path: '/remote/settings',
+        first: heading('Settings'),
+        lines: identity,
+      },
+      {
+        name: 'tmt-settings',
+        path: '/settings/',
+        first: page.getByRole('navigation', { name: 'TMT settings', exact: true }),
+      },
+    ];
+    for (const width of [1440, 901, 390]) {
+      await page.setViewportSize({ width, height: 900 });
+      const phone = width <= 900;
+      const barHeight = phone ? 56 : 62;
+      for (const route of routes)
+        await test.step(`${route.name} ${width}`, async () => {
+          await go(route.path);
+          await expect(route.first).toBeVisible({ timeout: 15_000 });
+          await route.first.evaluate(() => document.fonts.ready.then(() => undefined));
+          // The title block eases its start in as the page's columns settle: measure at rest.
+          await page.evaluate(() =>
+            Promise.all(
+              document
+                .getAnimations()
+                .filter((animation) => animation instanceof CSSTransition)
+                .map((animation) => animation.finished.catch(() => undefined)),
+            ).then(() => undefined),
+          );
+          const pill = (await page
+            .locator('.tmt-ui-shell-bar:visible .tmt-ui-shell-open')
+            .boundingBox())!;
+          const row = page.locator('[data-shell-head-row]:visible');
+          await expect(row).toHaveCount(1);
+          await expect(row).toContainText((await route.first.textContent())!.trim().slice(0, 12));
+          const box = (await row.boundingBox())!;
+          const first = (await route.first.boundingBox())!;
+          // The row is the page's first: in the pill's row on a wide screen, right under the bar on
+          // a phone, and its content clears the pill.
+          expect(box.y).toBe(phone ? barHeight : pill.y);
+          const start = await row.evaluate(
+            (node) =>
+              node.getBoundingClientRect().left +
+              parseFloat(getComputedStyle(node).paddingInlineStart),
+          );
+          if (!phone) {
+            expect(first.x).toBeGreaterThanOrEqual(pill.x + pill.width + 8);
+            // The row's own start clears the pill too (an icon tile leads the page's row).
+            expect(start, `${route.name} ${width} row start`).toBeGreaterThanOrEqual(
+              pill.x + pill.width + 8 - 0.5,
+            );
+          }
+          // Exactly clear of the pill: the head starts at the column's start, or just past the pill
+          // when the pill reaches further, while the body keeps the column. A route's gutter
+          // that is too wide puts the head under the pill; one too narrow pushes it past the mark.
+          if (route.body) {
+            const column = (await route.body.boundingBox())!.x;
+            const expected = phone ? column : Math.max(column, pill.x + pill.width + 8);
+            expect(
+              Math.abs(start - expected),
+              `${route.name} ${width}: head ${start} vs ${expected}`,
+            ).toBeLessThanOrEqual(1);
+          }
+          // The head's lines share one start, the row's content start.
+          if (route.lines) {
+            // Within a layout pixel: the two boxes round their subpixel starts apart.
+            const lineStart = (await route.lines.boundingBox())!.x;
+            expect(
+              Math.abs(lineStart - start),
+              `${route.name} ${width}: ${lineStart} vs ${start}`,
+            ).toBeLessThanOrEqual(1);
+          }
+          // The bar names nothing beside the pill: the page names itself in its row.
+          await expect(
+            page.locator('.tmt-ui-shell-bar:visible .tmt-ui-topbar-title-current:visible'),
+          ).toHaveCount(0);
+          if (route.name === 'long' && !phone) {
+            const tools = (await page
+              .getByRole('group', { name: 'Page tools', exact: true })
+              .boundingBox())!;
+            expect(first.height).toBeGreaterThan(60);
+            expect(first.x + first.width).toBeLessThanOrEqual(tools.x);
+          }
+        });
+      await test.step(`blocked ${width}`, async () => {
+        // A centred notice is not a page head: it says so, and clears the pill by centring.
+        await go('/colab/blocked');
+        const notice = page.locator('[data-shell-head-none]');
+        await expect(notice).toHaveCount(1);
+        await expect(page.locator('[data-shell-head-row]:visible')).toHaveCount(0);
+        const pill = (await page
+          .locator('.tmt-ui-shell-bar:visible .tmt-ui-shell-open')
+          .boundingBox())!;
+        const card = (await notice.locator('> .tmt-ui-notice').boundingBox())!;
+        // Centred in the page at the notice's measure, its top margin below the bar: 11vh within
+        // 44-104px on a wide screen, 48px on a phone.
+        expect(card.width).toBe(phone ? width - 40 : Math.min(680, width - 48));
+        expect(Math.abs(card.x - (width - card.width) / 2)).toBeLessThanOrEqual(0.5);
+        expect(card.y).toBe(barHeight + (phone ? 48 : Math.min(104, Math.max(44, 900 * 0.11))));
+        expect(card.y).toBeGreaterThan(pill.y + pill.height);
+      });
     }
   });
 });

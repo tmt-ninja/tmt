@@ -14,10 +14,13 @@ for (const theme of ['light', 'dark'] as const)
       await page.setViewportSize({ width, height: 992 });
       await page.emulateMedia({ colorScheme: theme });
       const app = await mount(page);
-      // The shared bar names the settings in its title slot; the content repeats no heading.
+      // The page names itself in its head row, the pill's row (#7305); the bar names nothing.
       await expect(app.locator('.tmt-ui-topbar')).toBeVisible();
       await expect(app.getByRole('heading', { level: 1 })).toHaveCount(1);
-      await expect(app.locator('.tmt-ui-topbar-title-current')).toHaveText('Settings');
+      await expect(
+        app.locator('[data-shell-head-row]').getByRole('heading', { level: 1, name: 'Settings' }),
+      ).toBeVisible();
+      await expect(app.locator('.tmt-ui-topbar-title-current')).toHaveCount(0);
       const panel = app.getByRole('region', { name: 'Reference defaults', exact: true });
       await expect(panel).toBeVisible();
       await expect(panel).toContainText('CLI managed');

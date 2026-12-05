@@ -9,10 +9,20 @@
 /* Keep one centered measure for the section strip and the section beneath it. */
 .tmt-page.tmt-settings.tmt-ui-page {
   --tmt-settings-inset: var(--tmt-ui-page-padding-inline);
+  --tmt-settings-max: 880px;
   width: 100%;
-  max-width: calc(880px + 2 * var(--tmt-settings-inset));
+  max-width: calc(var(--tmt-settings-max) + 2 * var(--tmt-settings-inset));
   margin-inline: auto;
   margin-block: 0;
+}
+/* In the shell, the section strip's row is the pill's row (#7305): no lead above it, and the
+   column's start lets it clear the pill. */
+.tmt-ui-shell[data-hosted-topbar] .tmt-page.tmt-settings.tmt-ui-page {
+  --tmt-ui-scroll-under-gutter: max(
+    var(--tmt-settings-inset),
+    calc((100vi - var(--tmt-settings-max)) / 2)
+  );
+  padding-block-start: 0;
 }
 @media (max-width: 760px) {
   .tmt-page.tmt-settings.tmt-ui-page {
@@ -402,10 +412,17 @@
   }
 }
 
+.tmt-settings-head {
+  display: flex;
+  /* The section starts its items (justify-items: start), which sizes a block box to its content.
+     The head row takes the column's width instead, so a strip wider than a phone scrolls its tabs
+     rather than widening the page. */
+  justify-self: stretch;
+  margin-block-end: var(--tmt-ui-space-m);
+}
 .tmt-settings-sections {
   width: fit-content;
   max-width: 100%;
-  margin-block-end: var(--tmt-ui-space-m);
 }
 
 .tmt-settings-sections .tmt-ui-tab {

@@ -50,12 +50,15 @@ export function ColabSettings({
   ];
   return (
     <section
-      className="home colab-settings"
+      className="home colab-settings colab-catalog-column"
       data-shell-content-column="padded"
       aria-label={t.title}
     >
-      <header className="colab-settings-hero">
-        <p>{t.subtitle}</p>
+      <header className="colab-catalog-head colab-settings-hero" data-shell-head-row>
+        <div>
+          <h1 className="colab-catalog-title">{t.section}</h1>
+          <p className="colab-catalog-subtitle">{t.subtitle}</p>
+        </div>
       </header>
       <BrowserTabs
         label={t.title}

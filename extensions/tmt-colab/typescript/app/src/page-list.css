@@ -4,6 +4,11 @@
   /* The column's measure, which a scroll-under gutter also reads (#7113). */
   --colab-catalog-max: 960px;
   --colab-catalog-gutter: var(--tmt-ui-ref-space-5);
+  /* The column's start in the window, from which a head row clears the pill (#7113, #7305). */
+  --tmt-ui-scroll-under-gutter: max(
+    var(--colab-catalog-gutter),
+    calc((100vi - var(--colab-catalog-max)) / 2)
+  );
   box-sizing: border-box;
   inline-size: 100%;
   max-inline-size: calc(var(--colab-catalog-max) + 2 * var(--colab-catalog-gutter));
@@ -76,10 +81,6 @@
    The existing reading column keeps the same inline measure. */
 .tmt-ui-shell .home[data-page-list][data-shell-scroll-under] {
   max-inline-size: none;
-  --tmt-ui-scroll-under-gutter: max(
-    var(--colab-catalog-gutter),
-    calc((100vi - var(--colab-catalog-max)) / 2)
-  );
   padding-inline: var(--tmt-ui-scroll-under-gutter);
 }
 .home[data-page-list] > .colab-catalog-head {

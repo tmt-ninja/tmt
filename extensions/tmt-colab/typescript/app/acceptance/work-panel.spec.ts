@@ -663,8 +663,9 @@ test('manual state persists, an empty page offers Add to the owner only, and sha
     const door = await startDoor(world);
     const browser = await pairBrowser(world, 'status-owner');
     const page = await openPage(door, browser, created);
-    // An empty page keeps its state in the bar and offers Add in the page menu (#6652).
-    const status = page.locator('.tmt-ui-topbar:visible .page-bar-status');
+    // An empty page keeps its state on the title's meta line (#7305) and offers Add in the page
+    // menu (#6652).
+    const status = page.locator('.page-mobile-title:visible .page-meta-state');
     await expect(status).toBeVisible();
     const details = await openDetails(page);
     await expect(details.locator('.work-toggle')).toHaveCount(0);

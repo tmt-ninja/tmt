@@ -82,7 +82,7 @@ export function PageBarSummary({
   details?(sheet: boolean, close: () => void): ReactNode;
   /** A viewer's sub-pages where the owner has the status chip (#6652): the band's own toggle. */
   subpages?: ReactNode;
-  /** Opens the page's project picker under the bar's labels (#6652). */
+  /** Opens the page's project picker under the labels, in the bar or on the meta line (#6652). */
   onLabels?(from: DOMRect): void;
   /** Whether the page shows its computed status (`showsComputedStatus`): no chip otherwise. */
   status: boolean;
@@ -131,6 +131,19 @@ export function PageBarSummary({
     menu.closest('dialog')?.close();
   };
   const inMeta = placement === 'meta';
+  // On the title's meta line each part carries the dot before it, so a wrapped line breaks before a
+  // dot, never after one, and the labels move to the next line as one unit (#7305).
+  const metaItem = (node: ReactNode) =>
+    inMeta ? (
+      <span className="page-meta-item">
+        <span className="page-meta-separator" aria-hidden="true">
+          ·
+        </span>
+        {node}
+      </span>
+    ) : (
+      node
+    );
   const viewerSubpages = !inMeta && !status && !sheet ? subpages : undefined;
   if (!status && !viewerSubpages && shown.length === 0) return null;
   const shownState = inMeta ? (
@@ -197,52 +210,68 @@ export function PageBarSummary({
         )}
       {viewerSubpages && <span className="page-bar-subpages">{viewerSubpages}</span>}
       {status &&
-        (details ? (
-          <UiTheme theme={theme}>
-            {sheet ? (
-              <Sheet open={open} onOpenChange={setOpen}>
-                <SheetTrigger asChild>{trigger}</SheetTrigger>
-                <SheetContent
-                  side="bottom"
-                  className="page-bar-sheet"
-                  onEscapeKeyDown={keepForMenu}
-                  onCloseAutoFocus={keepEditing}
-                >
-                  <SheetTitle className="tmt-ui-visually-hidden">{text.pageBar.details}</SheetTitle>
-                  {details(true, close)}
-                </SheetContent>
-              </Sheet>
-            ) : (
-              <Popover open={open} onOpenChange={setOpen}>
-                <PopoverTrigger asChild>{trigger}</PopoverTrigger>
-                <PopoverContent
-                  align="start"
-                  className="page-bar-details"
-                  onEscapeKeyDown={keepForMenu}
-                  onCloseAutoFocus={keepEditing}
-                >
-                  {details(false, close)}
-                </PopoverContent>
-              </Popover>
-            )}
-          </UiTheme>
-        ) : (
-          <span className={stateClass} title={label} data-state={state}>
-            {shownState}
-          </span>
-        ))}
-      {inMeta && status && progress && (
-        <>
-          <span aria-hidden="true">·</span>
+        metaItem(
+          details ? (
+            <UiTheme theme={theme}>
+              {sheet ? (
+                <Sheet open={open} onOpenChange={setOpen}>
+                  <SheetTrigger asChild>{trigger}</SheetTrigger>
+                  <SheetContent
+                    side="bottom"
+                    className="page-bar-sheet"
+                    onEscapeKeyDown={keepForMenu}
+                    onCloseAutoFocus={keepEditing}
+                  >
+                    <SheetTitle className="tmt-ui-visually-hidden">
+                      {text.pageBar.details}
+                    </SheetTitle>
+                    {details(true, close)}
+                  </SheetContent>
+                </Sheet>
+              ) : (
+                <Popover open={open} onOpenChange={setOpen}>
+                  <PopoverTrigger asChild>{trigger}</PopoverTrigger>
+                  <PopoverContent
+                    align="start"
+                    className="page-bar-details"
+                    onEscapeKeyDown={keepForMenu}
+                    onCloseAutoFocus={keepEditing}
+                  >
+                    {details(false, close)}
+                  </PopoverContent>
+                </Popover>
+              )}
+            </UiTheme>
+          ) : (
+            <span className={stateClass} title={label} data-state={state}>
+              {shownState}
+            </span>
+          ),
+        )}
+      {inMeta &&
+        status &&
+        progress &&
+        metaItem(
           <span className="page-meta-count">
             {progress.done}/{progress.total}
-          </span>
-        </>
-      )}
-      {inMeta && shown.length > 0 && (
-        <>
-          {status && <span aria-hidden="true">·</span>}
-          <span className="page-meta-labels" title={labels.join(', ')}>
+          </span>,
+        )}
+      {inMeta &&
+        shown.length > 0 &&
+        metaItem(
+          /* The labels open the project picker under them, as the bar's did (#6652, #7305). */
+          <Labels
+            className="page-meta-labels"
+            title={labels.join(', ')}
+            {...(onLabels
+              ? {
+                  type: 'button' as const,
+                  'aria-label': text.pageBar.editLabels(labels.join(', ')),
+                  onClick: (event: MouseEvent<HTMLElement>) =>
+                    onLabels(event.currentTarget.getBoundingClientRect()),
+                }
+              : {})}
+          >
             {shown.map((name) => (
               <span className={`page-meta-label ${ui.chip}`} key={name}>
                 <span className={ui.chipLabel}>#{name}</span>
@@ -256,9 +285,8 @@ export function PageBarSummary({
                 <span className={ui.chipLabel}>+{labels.length - shown.length}</span>
               </span>
             )}
-          </span>
-        </>
-      )}
+          </Labels>,
+        )}
       {!inMeta && shown.length > 0 && (
         <Labels
           className="page-bar-labels"

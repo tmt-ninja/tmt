@@ -67,9 +67,13 @@ async function open(
   await expect(page.frameLocator('#ask-page-fixture iframe').locator('#selected')).toBeVisible();
   return page.locator('#ask-page-fixture');
 }
-/** The bar's project labels: one button that opens the picker (#6652). */
-const labels = (page: Page) => page.locator('.tmt-ui-topbar:visible button.page-bar-labels');
-const labelNames = (page: Page) => labels(page).locator('.page-bar-label');
+/** The page's project labels on its title's meta line: one button that opens the picker (#6652),
+ * for an HTML page as for a page of blocks (#7305). */
+const labels = (page: Page) => page.locator('.page-mobile-title:visible button.page-meta-labels');
+const labelNames = (page: Page) => labels(page).locator('.page-meta-label');
+/** The meta line writes a project as a #tag; a count stays a count. */
+const tags = (names: readonly string[]) =>
+  names.map((name) => (name.startsWith('+') ? name : `#${name}`));
 /** The labels where they show; More → Projects… with no project and on a phone. */
 async function openPicker(page: Page) {
   if (await labels(page).isVisible()) await labels(page).click();
@@ -83,9 +87,9 @@ const noOverflow = (page: Page) =>
   page.evaluate(() => document.documentElement.scrollWidth <= innerWidth);
 
 for (const theme of ['light', 'dark'] as const) {
-  test(`the bar's project labels open the picker under them at 1440 ${theme}`, async ({ page }) => {
+  test(`the project labels open the picker under them at 1440 ${theme}`, async ({ page }) => {
     const header = await open(page, 1440, theme);
-    await expect(labelNames(page)).toHaveText(['alpha', 'beta']);
+    await expect(labelNames(page)).toHaveText(tags(['alpha', 'beta']));
     await expect(labels(page)).toHaveAccessibleName('Projects: alpha, beta. Edit projects');
     // No project chips under the title any more (#6652); the leaf anchor stays hidden.
     await expect(header.locator('.page-project-group')).toHaveCount(0);
@@ -115,7 +119,7 @@ for (const theme of ['light', 'dark'] as const) {
     expect(await noOverflow(page)).toBe(true);
     await openPicker(page);
     await page.getByRole('menuitemcheckbox', { name: 'gamma' }).click();
-    await expect(labelNames(page)).toHaveText(['gamma']);
+    await expect(labelNames(page)).toHaveText(tags(['gamma']));
     expect((await requests(page)).map((request) => request.projects)).toEqual([['gamma']]);
   });
 
@@ -129,7 +133,7 @@ for (const theme of ['light', 'dark'] as const) {
     await expect(mark).toContainText(text.pageList.failures.UNKNOWN);
     await expect(mark).toHaveAttribute('role', 'alert');
     // The labels are what the page holds: nothing was written.
-    await expect(labelNames(page)).toHaveText(['alpha', 'beta']);
+    await expect(labelNames(page)).toHaveText(tags(['alpha', 'beta']));
     expect(await requests(page)).toEqual([]);
     expect(await noOverflow(page)).toBe(true);
     await capture(page, `projects-failure-1440-${theme}.png`);
@@ -142,14 +146,14 @@ test('choosing a project writes the page set and updates the labels; unchecking 
   const header = await open(page);
   await openPicker(page);
   await page.getByRole('menuitemcheckbox', { name: 'gamma' }).click();
-  await expect(labelNames(page)).toHaveText(['alpha', 'beta', 'gamma']);
+  await expect(labelNames(page)).toHaveText(tags(['alpha', 'beta', 'gamma']));
   expect((await requests(page)).map((request) => request.projects)).toEqual([
     ['alpha', 'beta', 'gamma'],
   ]);
   await expect(header.locator('.page-header-projects-status')).toHaveText(text.pageList.saved);
   await openPicker(page);
   await page.getByRole('menuitemcheckbox', { name: 'alpha' }).click();
-  await expect(labelNames(page)).toHaveText(['beta', 'gamma']);
+  await expect(labelNames(page)).toHaveText(tags(['beta', 'gamma']));
   expect((await requests(page)).at(-1)!.projects).toEqual(['beta', 'gamma']);
 });
 
@@ -173,7 +177,7 @@ for (const current of [['alpha'], ['alpha', 'beta', 'gamma', 'delta']])
       `Projects: ${current.join(', ')}. Edit projects`,
     );
     await expect(labelNames(page)).toHaveText(
-      current.length === 1 ? current : [...current.slice(0, 3), '+1'],
+      tags(current.length === 1 ? current : [...current.slice(0, 3), '+1']),
     );
     for (const key of ['Enter', 'Space']) {
       await labels(page).focus();
@@ -217,8 +221,8 @@ for (const width of [1440, 390])
 test('a page in eight projects cannot take a ninth or a new one', async ({ page }) => {
   const eight = ['p1', 'p2', 'p3', 'p4', 'p5', 'p6', 'p7', 'p8'];
   await open(page, 1440, 'light', { current: eight, all: [...eight, 'p9'] });
-  // The bar names three labels after the page's status, the rest as a count (#6611).
-  await expect(labelNames(page)).toHaveText(['p1', 'p2', 'p3', '+5']);
+  // The meta line names three labels after the page's status, the rest as a count (#6611).
+  await expect(labelNames(page)).toHaveText(tags(['p1', 'p2', 'p3', '+5']));
   await expect(labelNames(page).last()).toHaveAccessibleName('5 more projects');
   await openPicker(page);
   await expect(page.getByRole('menuitemcheckbox', { name: 'p9' })).toBeDisabled();
@@ -234,13 +238,13 @@ test('New project… names a project and puts this page in it', async ({ page })
   await expect(dialog.getByRole('checkbox')).toBeChecked();
   await dialog.getByRole('button', { name: text.pageList.create, exact: true }).click();
   await expect(dialog).toBeHidden();
-  await expect(labelNames(page)).toHaveText(['alpha', 'beta', 'delta']);
+  await expect(labelNames(page)).toHaveText(tags(['alpha', 'beta', 'delta']));
   expect((await requests(page)).at(-1)!.projects).toEqual(['alpha', 'beta', 'delta']);
 });
 
 test('a page opened by a link reads the list once and then shows its labels', async ({ page }) => {
   await open(page, 1440, 'light', { deepLink: true });
-  await expect(labelNames(page)).toHaveText(['alpha', 'beta']);
+  await expect(labelNames(page)).toHaveText(tags(['alpha', 'beta']));
   expect(await reads(page)).toBe(1);
   await openPicker(page);
   // The picker opens at once on what is known, with this page's projects checked.
@@ -252,7 +256,7 @@ test('a page opened by a link in a strict tree still shows its labels, with no r
   page,
 }) => {
   await open(page, 1440, 'light', { deepLink: true, strict: true });
-  await expect(labelNames(page)).toHaveText(['alpha', 'beta']);
+  await expect(labelNames(page)).toHaveText(tags(['alpha', 'beta']));
   const { spaceHomeReads, spaceHomeRunning } = await proof(page);
   expect(spaceHomeReads).toBeLessThanOrEqual(2);
   expect(spaceHomeRunning).toBe(0);
@@ -271,7 +275,7 @@ test('arriving from the list shows the labels with no read, and the picker refre
   page,
 }) => {
   await open(page);
-  await expect(labelNames(page)).toHaveText(['alpha', 'beta']);
+  await expect(labelNames(page)).toHaveText(tags(['alpha', 'beta']));
   expect(await reads(page)).toBe(0);
   await openPicker(page);
   await expect.poll(() => reads(page)).toBe(1);

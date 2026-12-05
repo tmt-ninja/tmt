@@ -177,9 +177,10 @@ under the floating bar, and its content starts at `--tmt-ui-shell-head-top`. Tha
 height until a route marks its first row `data-shell-head-row` (#7113); the row then sits in the
 pill's row on a wide screen and right below the pill through 900px. It is the pill's height with its
 items centred, and its leading edge clears the pill like sticky tools, from the column start the
-route names in `--tmt-ui-scroll-under-gutter`. Routes with a viewport-sized scroller use
-`--tmt-ui-shell-content-height` for the space available below the head top. Hosted route margins
-stay inside the shared main box.
+route names in `--tmt-ui-scroll-under-gutter`. A view with no head row of its own, such as a
+centred notice, marks its root `data-shell-head-none` and keeps clear of the pill itself (#7305).
+Routes with a viewport-sized scroller use `--tmt-ui-shell-content-height` for the space available
+below the head top. Hosted route margins stay inside the shared main box.
 The shell and heading metrics follow the concept website: 232px rail, 45px module
 rows, 33px sub-items and a 45px brand mark. Body and display text use
 `Inter, -apple-system, system-ui, "Segoe UI", sans-serif`, without bundled fonts or

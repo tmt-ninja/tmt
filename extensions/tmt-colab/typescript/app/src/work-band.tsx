@@ -212,6 +212,12 @@ export interface PageMeta {
   status?: ReactNode;
 }
 
+const separator = (
+  <span className="page-meta-separator" aria-hidden="true">
+    ·
+  </span>
+);
+
 function PageMetaLine({ author, updatedAtMs, nowMs, status }: PageMeta) {
   const updated =
     updatedAtMs === undefined || updatedAtMs === null
@@ -225,21 +231,20 @@ function PageMetaLine({ author, updatedAtMs, nowMs, status }: PageMeta) {
   // restored scroll position stays where it was).
   return (
     <div className="page-meta-line">
+      {/* Every item carries the dot before it; the line clips the dot that starts a line (#7305). */}
       {author && (
-        <span className="page-meta-author">
-          <BrowserAvatar name={author} size="s" decorative />
-          {author}
+        <span className="page-meta-item">
+          {separator}
+          <span className="page-meta-author">
+            <BrowserAvatar name={author} size="s" decorative />
+            {author}
+          </span>
         </span>
       )}
-      {author && updated && (
-        <span className="page-meta-separator" aria-hidden="true">
-          ·
-        </span>
-      )}
-      {updated && <span>{updated}</span>}
-      {(author || updated) && status && (
-        <span className="page-meta-separator" aria-hidden="true">
-          ·
+      {updated && (
+        <span className="page-meta-item">
+          {separator}
+          <span>{updated}</span>
         </span>
       )}
       {status}
@@ -257,11 +262,14 @@ export function MobileWorkTitle({
   icon,
   onIcon,
   meta,
+  headRow,
   children,
 }: {
   title: string;
   workNumber?: string;
   onSize(height: number): void;
+  /** The title row is the route's head row: in the shell, the pill's row at rest (#7305). */
+  headRow?: boolean;
   /** The owner renames the page here (#6709). */
   rename?: TitleRename;
   notice?: ReactNode;
@@ -289,6 +297,7 @@ export function MobileWorkTitle({
     <div className="page-mobile-title" ref={element}>
       <div
         className="page-title-row"
+        data-shell-head-row={headRow ? '' : undefined}
         data-icon={icon || onIcon ? '' : undefined}
         data-number={workNumber ? '' : undefined}
       >

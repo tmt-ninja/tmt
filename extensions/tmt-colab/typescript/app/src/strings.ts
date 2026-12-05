@@ -1813,7 +1813,7 @@ export const text = {
   },
   colabSettings: {
     title: 'Colab settings',
-    /** The settings route's segment after the module in the bar's title. */
+    /** The settings route's heading, in its head row (#7305). */
     section: 'Settings',
     subtitle: 'Reference defaults and a clear path to your terminal.',
     shells: 'Dashboards',

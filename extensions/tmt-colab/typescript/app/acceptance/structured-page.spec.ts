@@ -380,7 +380,11 @@ test('Structured page chrome keeps the live count and title readable at desktop 
         }
         const heading = titleRow.locator('h1');
         const titleBox = (await heading.boundingBox())!;
-        const metaBox = (await meta.boundingBox())!;
+        // The meta line's text starts under the tile; the line itself starts one hidden dot early
+        // (#7305), so measure its first item's content.
+        const metaBox = (await meta
+          .locator(':scope > .page-meta-item:first-child > .page-meta-separator + *')
+          .boundingBox())!;
         const tile = (await titleRow.locator('.page-icon-tile').boundingBox())!;
         expect(Math.abs(tile.x - metaBox.x)).toBeLessThanOrEqual(1);
         expect(Math.abs(titleBox.x - tile.x - tile.width - 16)).toBeLessThanOrEqual(1);
@@ -683,9 +687,15 @@ test('the collapsed desktop board uses one centered column for all block types a
         near(box.right, content.right, `${type} right`);
         near(box.commentLeft, content.right + 4, `${type} comment lane start`);
       }
-      near(titleRow.left, content.left, 'title row start');
+      // The title is the page's head row, in the pill's row (#7305): it starts with the content,
+      // or just clear of the pill where the column starts beside it.
+      const pill = (await page
+        .locator('.tmt-ui-shell-bar:visible .tmt-ui-shell-open')
+        .boundingBox())!;
+      const titleStart = Math.max(content.left, pill.x + pill.width + 8);
+      near(titleRow.left, titleStart, 'title row start');
       near(titleRow.right, track.right, 'title row end');
-      near(tile.left, content.left, 'icon tile start');
+      near(tile.left, titleStart, 'icon tile start');
       near(tile.right - tile.left, 64, 'icon tile width');
       near(title.left, tile.right + 16, 'H1 start after the icon tile');
       near(title.right, track.right, 'H1 end');
@@ -1090,9 +1100,13 @@ test('an HTML page in a project has a bare bar, no project crumb and More on the
         await expectBare();
         const pillTitle = shellBar.locator('.tmt-ui-shell-pill-title');
         await expect(pillTitle).toHaveCount(0);
-        // At rest a phone's second bar row names the status and the #label under the title row.
+        // At rest the title's meta line names the #label, on a phone as on a desktop, as on a page
+        // of blocks (#7305): the bar holds no second row.
         const subrow = page.locator('.page-bar-subrow');
-        if (width === 390) await expect(subrow).toBeVisible();
+        await expect(subrow).toHaveCount(0);
+        await expect(page.locator('.page-mobile-title:visible .page-meta-labels')).toContainText(
+          '#Launch',
+        );
         if (process.env.COLAB_CAPTURE_DIR)
           await page.screenshot({ path: capturePath(`bare-bar-html-${width}-${colorScheme}.png`) });
         // A settled scroll, once the frame has grown to its content: a wheel's smooth scroll would
