@@ -52,7 +52,7 @@ pub(in crate::board) fn help_lists(app: &App, keys: &str) -> bool {
         .sections
         .iter()
         .flat_map(|section| &section.entries)
-        .any(|entry| entry.keys == keys)
+        .any(|entry| entry.keys == crate::board::view::footer::short_keys(keys))
 }
 
 pub(in crate::board) fn board() -> App {
@@ -1246,12 +1246,10 @@ fn startup_help_uses_workspace_bindings_and_keeps_complete_editor_guidance() {
         .unwrap();
     for (key, action) in app.bindings() {
         let expected = action.description();
-        assert!(
-            bindings
-                .entries
-                .iter()
-                .any(|entry| entry.keys == key && entry.description == expected)
-        );
+        assert!(bindings.entries.iter().any(|entry| {
+            entry.keys == crate::board::view::footer::short_keys(&key)
+                && entry.description == expected
+        }));
     }
     assert!(
         !help
