@@ -21,6 +21,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/adapters/tmux"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
+	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/invoke"
 	"github.com/tmt-ninja/tmt/go/internal/output"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
@@ -98,6 +99,7 @@ func TestDirectCheckExactPaneUsesSocketWithoutCallerPane(t *testing.T) {
 				}),
 			}
 			app := application{
+				store: callerTestStore{},
 				tmux: func() (tmux.Client, error) {
 					if !tc.wantCapture {
 						t.Fatal("invalid locator reached tmux client acquisition")
@@ -123,7 +125,7 @@ func TestDirectCheckExactPaneUsesSocketWithoutCallerPane(t *testing.T) {
 					return ports.Screen{Pane: pane, Text: "private capture"}, nil
 				}},
 			}
-			report := app.checkDirect(t.Context(), tc.target, 2)
+			report := app.checkDirect(t.Context(), home.Root{}, tc.target, 2, nil)
 			if tc.target == target && paneLocatorReads != 0 {
 				t.Fatalf("exact pane read TMUX_PANE %d times", paneLocatorReads)
 			}
@@ -200,7 +202,8 @@ func TestDirectCheckLookupErrorsMatchNativeFailure(t *testing.T) {
 				}),
 			}
 			app := application{
-				tmux: func() (tmux.Client, error) { return client, nil },
+				store: callerTestStore{},
+				tmux:  func() (tmux.Client, error) { return client, nil },
 				caller: callerSelector{lookup: func(key string) (string, bool) {
 					switch key {
 					case "TMUX":
@@ -219,7 +222,7 @@ func TestDirectCheckLookupErrorsMatchNativeFailure(t *testing.T) {
 					return ports.Screen{Pane: pane, Text: "private capture"}, nil
 				}},
 			}
-			report := app.checkDirect(t.Context(), target, 2)
+			report := app.checkDirect(t.Context(), home.Root{}, target, 2, nil)
 			var stdout, stderr bytes.Buffer
 			if status := publish(&stdout, &stderr, report, true); status != tc.status ||
 				stdout.String() != tc.json || stderr.Len() != 0 {
@@ -392,7 +395,7 @@ func TestDirectCheckReportsSpawnPermissionErrno(t *testing.T) {
 			return ports.Screen{}, nil
 		}},
 	}
-	report := app.checkDirect(t.Context(), pane, 2)
+	report := app.checkDirect(t.Context(), home.Root{}, pane, 2, nil)
 	var stdout, stderr bytes.Buffer
 	const want = `{"error":{"code":"RECONCILIATION_FAILED","message":"Could not execute tmux operation (EACCES)."}}` + "\n"
 	if status := publish(&stdout, &stderr, report, true); status != 1 || stdout.String() != want || stderr.Len() != 0 {
@@ -464,7 +467,7 @@ func TestDirectCheckReportsPermissionDeniedOnPrivateSocket(t *testing.T) {
 			return ports.Screen{}, nil
 		}},
 	}
-	report := app.checkDirect(t.Context(), target, 2)
+	report := app.checkDirect(t.Context(), home.Root{}, target, 2, nil)
 	const message = "TMT cannot access the tmux socket. An agent sandbox may be blocking it: rerun this same command with the provider's escalation, or allow the socket. No pane input occurred"
 	var stdout, stderr bytes.Buffer
 	if status := publish(&stdout, &stderr, report, true); status != 1 ||
@@ -560,9 +563,7 @@ func TestCheckExplicitLinesStillValidatesConfigBeforeStorage(t *testing.T) {
 	}
 }
 
-// This probe pins the known divergence until direct check resolves binding
-// presence. Keep the probe branch out of the landing stack.
-func TestDirectCheckBoundSelectorProbe(t *testing.T) {
+func TestDirectCheckBoundSelectorMatchesNative(t *testing.T) {
 	launcher := cachedFixtureBuild(t.Context(), "../../cmd/tmt-go")
 	if launcher.err != nil {
 		t.Fatal(launcher.err)
@@ -666,7 +667,7 @@ func TestDirectCheckBoundSelectorProbe(t *testing.T) {
 					}
 					got := run(implementation.path, selected, bound, args...)
 					want := checkReport{Target: tc.selector, Pane: tc.pane, Lines: 1, Output: screen}
-					if native && tc.active {
+					if tc.active {
 						want.Identity = &output.TargetIdentity{Name: "Worker", CanonicalName: "worker"}
 					}
 					expected, err := json.Marshal(want)
@@ -676,11 +677,11 @@ func TestDirectCheckBoundSelectorProbe(t *testing.T) {
 					if !bytes.Equal(got.Stdout, append(expected, '\n')) || len(got.Stderr) != 0 {
 						t.Fatalf("capture=%q stderr=%q, want %q", got.Stdout, got.Stderr, expected)
 					}
-					if value := verified("worker"); native && tc.active {
+					if value := verified("worker"); tc.active {
 						if value == "2100" || value == "detached" {
 							t.Errorf("active binding was not touched: %s", value)
 						}
-					} else if native && tc.stale {
+					} else if tc.stale {
 						if value != "detached" {
 							t.Errorf("stale binding was not detached: %s", value)
 						}
@@ -711,7 +712,7 @@ func TestOrdinaryCheckDeliversDueChecklistOnceBeforeCapture(t *testing.T) {
 	}
 }
 
-func TestDirectCheckBoundSelectorDigestProbe(t *testing.T) {
+func TestDirectCheckBoundSelectorDigestMatchesNative(t *testing.T) {
 	t.Run("go", func(t *testing.T) {
 		verifyOrdinaryCheckDigest(t, "", true)
 	})
@@ -834,14 +835,9 @@ func verifyOrdinaryCheckDigest(t *testing.T, native string, direct bool) {
 	}
 	captured := run("check", target, "--capture-only")
 	if direct {
-		identity := captured["identity"]
-		if native != "" {
-			want := map[string]any{"name": "Worker", "canonicalName": "worker"}
-			if !reflect.DeepEqual(identity, want) {
-				t.Fatalf("capture-only identity = %v, want %v", identity, want)
-			}
-		} else if identity != nil {
-			t.Fatalf("Go unexpectedly projected the direct identity: %v", identity)
+		want := map[string]any{"name": "Worker", "canonicalName": "worker"}
+		if identity := captured["identity"]; !reflect.DeepEqual(identity, want) {
+			t.Fatalf("capture-only identity = %v, want %v", identity, want)
 		}
 	}
 	before, err := os.ReadFile(received)
@@ -854,21 +850,14 @@ func verifyOrdinaryCheckDigest(t *testing.T, native string, direct bool) {
 		if doc["pane"] != pane || doc["target"] != target || !ok {
 			t.Fatalf("ordinary check lost capture output: %v", doc)
 		}
-		if direct && native != "" && i == 0 {
+		if direct && i == 0 {
 			first := history()
 			if len(first.Checklists) != 1 || first.Checklists[0].Outcome != core.DigestStateDelivered {
-				t.Fatalf("first native check did not complete delivery: %+v", first)
+				t.Fatalf("first check did not complete delivery: %+v", first)
 			}
 		}
 	}
 	page := history()
-	if direct && native == "" {
-		data, err := os.ReadFile(received)
-		if err != nil || len(data) != 0 || len(page.Checklists) != 0 {
-			t.Fatalf("Go unexpectedly delivered a direct checklist: %q %+v (%v)", data, page, err)
-		}
-		return
-	}
 	if len(page.Checklists) != 1 || page.Checklists[0].Summary != nil ||
 		page.Checklists[0].Outcome != core.DigestStateDelivered {
 		t.Fatalf("expected one delivered full checklist: %+v", page)
