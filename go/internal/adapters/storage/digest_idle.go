@@ -65,7 +65,8 @@ func endDigestContinuation(r records, id core.IdentityID, nowMs uint64) error {
 // ObserveDigestPrompt records a verified main-session Claude turn start and
 // confirms any open Digest continuation in the same writer.
 func (r bindingRows) ObserveDigestPrompt(p ports.DigestPromptObservation) (bool, error) {
-	if !safeTime(p.ObservedAtMs) || !safeTime(p.Owner.PID) || !validStart(p.Owner.StartIdentity) ||
+	independent := p.Owner == (core.ProcessIncarnation{})
+	if !safeTime(p.ObservedAtMs) || !independent && (!safeTime(p.Owner.PID) || !validStart(p.Owner.StartIdentity)) ||
 		!safeTime(p.Runtime.PID) || !validStart(p.Runtime.StartIdentity) || !validStart(p.ProviderSession) {
 		return false, nil
 	}
@@ -74,8 +75,9 @@ func (r bindingRows) ObserveDigestPrompt(p ports.DigestPromptObservation) (bool,
 		return false, err
 	}
 	session := current.Session
-	if session.RuntimeState != "running" || session.PlainProgram != nil ||
-		session.LaunchOwner == nil || *session.LaunchOwner != p.Owner ||
+	ownerMatches := independent && current.Server.Host == "tmux" && session.LaunchOwner == nil ||
+		!independent && session.LaunchOwner != nil && *session.LaunchOwner == p.Owner
+	if session.RuntimeState != "running" || session.PlainProgram != nil || !ownerMatches ||
 		session.Runtime == nil || *session.Runtime != p.Runtime ||
 		session.ProviderSessionID == nil || *session.ProviderSessionID != p.ProviderSession {
 		return false, nil
@@ -83,8 +85,8 @@ func (r bindingRows) ObserveDigestPrompt(p ports.DigestPromptObservation) (bool,
 	var old *string
 	var version *uint16
 	err = r.one(`SELECT driver_state,driver_state_version FROM identity_session_preferences
-		WHERE identity_id=? AND remembered_harness=? AND provider_session_id=?`,
-		current.IdentityID, core.DriverClaude, p.ProviderSession).Scan(&old, &version)
+		WHERE identity_id=? AND remembered_harness=? AND provider_session_id=? AND (? OR runtime_mode='default')`,
+		current.IdentityID, core.DriverClaude, p.ProviderSession, !independent).Scan(&old, &version)
 	if isNoRows(err) {
 		return false, nil
 	}

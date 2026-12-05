@@ -225,7 +225,8 @@ func (app application) dispatchHook(ctx context.Context, root home.Root, inv inv
 		app.observeClaudeStop(ctx, root, stop, scope, inv.has("activity-only"))
 		return hookReport{}
 	}
-	prompt := claude.PromptSession(body) != ""
+	promptSession := claude.PromptSession(body)
+	prompt := promptSession != ""
 	lifecycle, decoded := claude.DecodeLifecycle(body)
 	// Native observe: a payload no turn, prompt, activity or lifecycle decoder
 	// admits is Err. Activity events stay silent until CLI-29 ports them.
@@ -233,6 +234,9 @@ func (app application) dispatchHook(ctx context.Context, root home.Root, inv inv
 		return app.hookFailed("claude", body, false)
 	}
 	ending := decoded && !lifecycle.Starting
+	if !ok && prompt && !inv.has("activity-only") {
+		return app.runIndependentClaudePrompt(ctx, root, body, promptSession)
+	}
 	if !ok && !inv.has("activity-only") && claude.IsStartupHook(body) {
 		context, failed := app.unboundStartContext(ctx, root, "claude", nil)
 		if failed {
@@ -274,7 +278,8 @@ func (app application) dispatchHook(ctx context.Context, root home.Root, inv inv
 		if err != nil || observation == nil {
 			return hookReport{}
 		}
-		target := managedPromptTarget{capture.Binding, capture.Probe, core.DriverClaude, observation.ProviderSession}
+		target := managedPromptTarget{binding: capture.Binding, probe: capture.Probe, driver: core.DriverClaude,
+			session: observation.ProviderSession}
 		text, admitted, err := commitManagedPrompt(ctx, store, target,
 			func() (string, error) { return renderManagedPrompt(ctx, root, target) },
 			func(repo ports.BindingRepo) (bool, error) { return repo.ObserveDigestPrompt(*observation) })
