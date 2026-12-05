@@ -5,7 +5,7 @@ use crate::bounded_file::{self, FileReadError};
 use serde::Serialize;
 use std::{
     collections::BTreeMap,
-    ffi::{OsStr, OsString},
+    ffi::OsString,
     fmt,
     io::ErrorKind,
     ops::Range,
@@ -221,33 +221,35 @@ impl ProviderConfig {
         providers
     }
 
-    /// Apply defaults to an already selected new provider launch. Returns true
-    /// if file settings contributed to the effective invocation.
-    pub fn apply(
-        &self,
-        provider: &DriverDescriptor,
-        command: &mut RuntimeCommand,
-        environment: &mut Vec<(OsString, OsString)>,
-    ) -> bool {
-        let defaults = self.defaults(provider);
-        let mut from_file = !defaults.env.is_empty();
-        if matches!(defaults.command.source, Source::File) {
-            let mut words = defaults.command.value.into_iter();
-            let program = words.next().expect("command has an executable");
-            if Path::new(&command.executable).file_name() == Some(command.executable.as_os_str()) {
-                command.executable = program.into();
-                from_file = true;
-            }
-            if command.args.is_empty() && words.len() != 0 {
-                command.args = words.map(OsString::from).collect();
-                from_file = true;
-            }
+    /// Only a new run may take its executable or argv from the file.
+    pub fn apply_command(&self, provider: &DriverDescriptor, command: &mut RuntimeCommand) -> bool {
+        let Some(words) = self
+            .overrides
+            .get(provider.name)
+            .and_then(|entry| entry.command.as_ref())
+        else {
+            return false;
+        };
+        let mut from_file = false;
+        if Path::new(&command.executable).file_name() == Some(command.executable.as_os_str()) {
+            command.executable = words[0].as_str().into();
+            from_file = true;
         }
-        for (key, value) in defaults.env {
-            environment.retain(|(existing, _)| existing != OsStr::new(&key));
-            environment.push((key.into(), value.value.into()));
+        if command.args.is_empty() && words.len() > 1 {
+            command.args = words[1..].iter().map(OsString::from).collect();
+            from_file = true;
         }
         from_file
+    }
+
+    /// Child-only overrides for both a fresh provider and an admitted resume.
+    pub fn child_environment(&self, provider: &str) -> Vec<(OsString, OsString)> {
+        self.overrides
+            .get(provider)
+            .into_iter()
+            .flat_map(|entry| &entry.env)
+            .map(|(key, value)| (key.into(), value.into()))
+            .collect()
     }
 }
 

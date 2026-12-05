@@ -258,6 +258,7 @@ pub(super) fn run_bound(
         },
         &selected_preferences,
         preset.as_ref(),
+        provider_config,
     )?;
     // A fresh start keeps the old session's launcher: a wrapper may own the account.
     let replay = launch
@@ -332,14 +333,25 @@ pub(super) fn run_bound(
         .executable
         .to_str()
         .and_then(tmt_core::driver::descriptor::for_executable);
-    let file_settings = resume.is_none()
-        && provider.is_some_and(|provider| {
-            provider_config.apply(provider, &mut launch.command, &mut environment)
-        });
-    let file_env_changes_child = file_settings
-        && environment
-            .iter()
-            .any(|(key, value)| std::env::var_os(key).as_ref() != Some(value));
+    let file_command = resume.is_none()
+        && provider
+            .is_some_and(|provider| provider_config.apply_command(provider, &mut launch.command));
+    // A resumed wrapper retains the remembered provider even when its executable
+    // is unknown. A fresh switch uses the selected driver's command above.
+    let file_environment = claim
+        .as_ref()
+        .map(|harness| harness.as_str())
+        .or_else(|| provider.map(|driver| driver.name))
+        .map(|name| provider_config.child_environment(name))
+        .unwrap_or_default();
+    let file_settings = file_command || !file_environment.is_empty();
+    let file_env_changes_child = file_environment
+        .iter()
+        .any(|(key, value)| std::env::var_os(key).as_ref() != Some(value));
+    for (key, value) in file_environment {
+        environment.retain(|(existing, _)| existing != &key);
+        environment.push((key, value));
+    }
     let owner = observe_owner();
     if claim.is_some() && owner.is_none() {
         return Err(Failure::new(

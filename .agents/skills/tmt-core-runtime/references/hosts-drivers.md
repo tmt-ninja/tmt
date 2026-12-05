@@ -659,7 +659,7 @@ contract owns the shape and sources.
 
 ## Agent launch environment
 
-User-edited defaults for new launches and the read-only inspection surface are owned by
+User-edited launch defaults and the read-only inspection surface are owned by
 [Provider launch configuration](../../../../contracts/extension-api.md#provider-launch-configuration).
 
 The runtime lifecycle owns final foreground argv policy, after optional hooks and

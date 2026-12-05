@@ -567,3 +567,65 @@ fn provider_config_reaches_only_the_selected_child_and_invalid_input_refuses_spa
     assert!(!stderr.contains("do not echo"));
     assert!(!marker.exists());
 }
+
+#[test]
+fn exact_resume_uses_provider_file_env_and_keeps_the_driver_command() {
+    use tmt_core::binding::session::{
+        HarnessId, ProviderSessionId, RememberedSession, RuntimeMode,
+    };
+    use tmt_core::{binding::BindingRepository, identity::IdentityReader};
+
+    register();
+    let fixture = Fixture::new("provider-config-resume");
+    fixture.approve();
+    let bound = fixture.tmt_in(Some("f1"), &["name", "worker", "--save"]);
+    assert!(bound.status.success(), "{bound:?}");
+    let session = super::move_session::SESSION;
+    let mut storage = Storage::open(fixture.state().join("tmt.db")).unwrap();
+    let identity = storage.find_identity("worker").unwrap().unwrap();
+    storage
+        .with_binding_transaction::<_, tmt_adapters::storage::StorageError>(|records| {
+            let mut preferences = records.session_preferences(&identity.id)?;
+            let harness = HarnessId::new("agy").unwrap();
+            preferences.launched(&harness);
+            preferences.remembered = Some(RememberedSession {
+                harness,
+                mode: RuntimeMode::new("default").unwrap(),
+                provider_session: ProviderSessionId::new(session).unwrap(),
+                state: None,
+                stale_at_ms: None,
+                resume_pending_at_ms: None,
+            });
+            records.set_session_preferences(&identity.id, &preferences)
+        })
+        .unwrap();
+    storage.close().unwrap();
+
+    let bin = fixture.root.join("bin");
+    fs::create_dir(&bin).unwrap();
+    tmt_test_support::write_executable(
+        &bin.join("agy"),
+        b"#!/bin/sh\nprintf '%s\\n' \"$LIMIT\" \"$@\" > resume-child\n",
+        0o700,
+    )
+    .unwrap();
+    fs::write(
+        fixture.state().join("providers.toml"),
+        "[agy]\ncommand = ['/missing-provider-wrapper', '--fresh-only']\n[agy.env]\nLIMIT = '500000'\n",
+    )
+    .unwrap();
+    let output = fixture
+        .command_in(Some("f1"), &["resume", "--no-channel", "worker"])
+        .env("PATH", format!("{}:/usr/bin:/bin", bin.display()))
+        .env("LIMIT", "ambient")
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(
+        fs::read_to_string(fixture.root.join("resume-child")).unwrap(),
+        format!(
+            "500000\n--conversation\n{session}\n--add-dir\n{}\n",
+            fixture.state().display()
+        )
+    );
+}

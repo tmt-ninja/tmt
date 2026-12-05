@@ -1685,7 +1685,7 @@ a reader then offers free-form entry only.
 
 ## Provider launch configuration
 
-`providers.toml` is an optional, user-edited global file for new `tmt run` launches.
+`providers.toml` is an optional, user-edited global file for provider launches.
 It is read from `$TMT_HOME/providers.toml`, then `$XDG_CONFIG_HOME/tmt/providers.toml`,
 then `~/.config/tmt/providers.toml` according to the selected global directory.
 Squads and members share the file. A missing file leaves detected defaults in effect.
@@ -1714,15 +1714,17 @@ registered provider, an explicit executable path takes precedence over the confi
 executable. A nonempty argument tail on the command line replaces the configured
 argument tail as a unit. TMT's explicit model and effort options still go through
 the driver's existing settings handling. The selected provider's admission rules
-apply even when the configured command starts a wrapper. Arbitrary passthrough
-commands and resume or switch behavior keep their existing launch policy. File-sourced
-values are excluded from stored launch presets and TMT diagnostics.
+apply even when the configured command starts a wrapper. A configured command applies
+to a new `tmt run` only. Resume, restore and driver switch keep the executable and
+arguments selected by the existing launch policy and apply the selected provider's
+file env to the child. Arbitrary passthrough commands ignore file settings.
+File-sourced values are excluded from stored launch presets and TMT diagnostics.
 
 When file env would change the child environment, default channel mode uses the existing
 fenced plain launch fallback if a channel would otherwise be selected. An explicit
 `--channel` refuses with `CHANNEL_UNSUPPORTED` before the provider starts and names
-`providers.toml` as the cause. Command-only overrides still go through normal channel
-qualification.
+`providers.toml` as the cause. A resume with a remembered required channel follows
+the same refusal. Command-only overrides still go through normal channel qualification.
 
 `tmt providers show --json` is a local, read-only CLI surface. It opens no database,
 starts no provider, and returns global defaults before per-invocation arguments:
@@ -1748,7 +1750,7 @@ An unknown provider or key, malformed TOML, an invalid value or a read failure e
 with `PROVIDER_CONFIG_INVALID`. The error message includes the file path and a one-based
 line and column for parse or validation errors. Read errors without a source position
 include the path. The bad input is excluded from the error. Invalid input refuses a
-new `tmt run` before starting the member or provider.
+provider launch, including resume, before starting the member or provider.
 
 ## Dispatch readiness and input safety
 
