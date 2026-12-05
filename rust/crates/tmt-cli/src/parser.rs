@@ -736,6 +736,7 @@ fn translate(path: &[&str], m: &ArgMatches) -> Result<Invocation, String> {
             prefix: text(m, "prefix"),
             check: flag(m, "check"),
         }),
+        ["providers", "show"] => Invocation::ProvidersShow,
         ["config"] | ["config", "show"] => Invocation::Config(ConfigRequest::Show),
         ["config", "set"] => Invocation::Config(ConfigRequest::Set {
             key: required(m, "key"),

@@ -486,3 +486,84 @@ child.on('exit', (code, signal) => {{ if (signal) process.kill(process.pid,signa
         run.assert_owned_gone();
     }
 }
+
+#[test]
+fn provider_config_reaches_only_the_selected_child_and_invalid_input_refuses_spawn() {
+    register();
+    let fixture = Fixture::new("provider-config");
+    fixture.approve();
+    let wrapper = fixture.root.join("launch-wrapper");
+    let explicit = fixture.root.join("agy");
+    let marker = fixture.root.join("spawned");
+    for script in [&wrapper, &explicit] {
+        fs::write(
+            script,
+            "#!/bin/sh\nprintf '%s\\n' \"${0##*/}\" \"$LIMIT\" \"$KEEP\" \"${EMPTY-unset}\" \"$@\" > \"$MARKER\"\n",
+        ).unwrap();
+        fs::set_permissions(script, fs::Permissions::from_mode(0o700)).unwrap();
+    }
+    let config = fixture.state().join("providers.toml");
+    let configured = format!(
+        "[agy]\ncommand = [{}, 'two words', '', '--', '$literal']\n[agy.env]\nLIMIT = 'file'\nEMPTY = ''\n",
+        serde_json::to_string(wrapper.to_str().unwrap()).unwrap()
+    );
+    fs::write(&config, &configured).unwrap();
+    let run = |command: &[&str]| {
+        fixture
+            .command_in(Some("f1"), command)
+            .env("MARKER", &marker)
+            .env("LIMIT", "inherited")
+            .env("KEEP", "preserved")
+            .output()
+            .unwrap()
+    };
+
+    let output = run(&["run", "worker", "agy"]);
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(
+        fs::read_to_string(&marker).unwrap(),
+        format!(
+            "launch-wrapper\nfile\npreserved\n\ntwo words\n\n--add-dir\n{}\n--\n$literal\n",
+            fixture.state().display()
+        )
+    );
+    let output = run(&[
+        "run",
+        "worker",
+        explicit.to_str().unwrap(),
+        "--",
+        "only this",
+    ]);
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(
+        fs::read_to_string(&marker).unwrap(),
+        format!(
+            "agy\nfile\npreserved\n\n--add-dir\n{}\n--\nonly this\n",
+            fixture.state().display()
+        )
+    );
+    assert_eq!(fs::read_to_string(&config).unwrap(), configured);
+
+    fs::remove_file(&marker).unwrap();
+    let enabled = fixture.tmt(&["config", "set", "--global", "experimental.channel", "true"]);
+    assert!(enabled.status.success(), "{enabled:?}");
+    let blocked = run(&["run", "--channel", "worker", "agy"]);
+    assert_eq!(blocked.status.code(), Some(1), "{blocked:?}");
+    let error = String::from_utf8(blocked.stderr).unwrap();
+    assert!(
+        error.contains("Provider env from providers.toml"),
+        "{error}"
+    );
+    assert!(!marker.exists());
+
+    fs::write(&config, "[agy]\nunknown = 'do not echo'\n").unwrap();
+    let output = run(&["run", "worker", "agy"]);
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert!(
+        stderr.contains("providers.toml:2:1: unknown provider launch field"),
+        "{stderr}"
+    );
+    assert!(!stderr.contains("do not echo"));
+    assert!(!marker.exists());
+}

@@ -659,6 +659,9 @@ contract owns the shape and sources.
 
 ## Agent launch environment
 
+User-edited defaults for new launches and the read-only inspection surface are owned by
+[Provider launch configuration](../../../../contracts/extension-api.md#provider-launch-configuration).
+
 The runtime lifecycle owns final foreground argv policy, after optional hooks and
 channel composition, so plain fallbacks retain it. Managed Codex interactive launches
 use `--no-daemon`. Their `--add-dir` grant names only `ConfigPaths.global_dir`, including

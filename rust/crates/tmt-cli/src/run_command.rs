@@ -251,6 +251,12 @@ fn run_observed(
     .map_err(Failure::from)?
     .settings;
     channel::require_enabled(request.channel, settings.experimental_channel)?;
+    let provider_config = if request.resume.is_none() {
+        tmt_adapters::runtime::provider_config::ProviderConfig::read(&paths.global_dir)
+            .map_err(crate::provider_config_command::failure)?
+    } else {
+        Default::default()
+    };
     run::new_launch_settings_admitted(&request)?;
     let environment = CallerEnvironment::current();
     let host = crate::caller_context::host(&environment)?;
@@ -302,6 +308,7 @@ fn run_observed(
         &pane,
         request,
         &settings,
+        &provider_config,
         effect,
         || incarnation(std::process::id()),
     );
@@ -815,6 +822,7 @@ mod tests {
                         save: true,
                         channel: crate::invocation::ChannelMode::Disabled,
                     },
+                    &Default::default(),
                     &Default::default(),
                     &mut effect,
                     || None,

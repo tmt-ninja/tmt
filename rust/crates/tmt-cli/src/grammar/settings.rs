@@ -58,3 +58,17 @@ pub(in crate::grammar) fn config() -> Command {
         .arg(operand("key", false)),
     )
 }
+
+pub(in crate::grammar) fn providers() -> Command {
+    general(spec!(
+        "providers",
+        "Inspect provider launch configuration",
+        ["Show provider launch defaults and their sources" => "tmt providers show"]
+    ))
+    .subcommand_required(true)
+    .subcommand(general(spec!(
+        "show",
+        "Show effective global provider launch settings and their sources",
+        ["Show provider launch configuration as JSON" => "tmt providers show --json"]
+    )))
+}

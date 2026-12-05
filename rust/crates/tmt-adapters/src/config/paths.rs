@@ -36,6 +36,13 @@ pub struct ConfigPaths {
     pub database: PathBuf,
 }
 
+struct ResolvedEnvironment {
+    paths: ConfigPaths,
+    home: PathBuf,
+    explicit: Option<PathBuf>,
+    xdg: Option<PathBuf>,
+}
+
 impl ConfigPaths {
     /// Per-member built-in host sockets and startup diagnostics.
     pub fn pty_directory(&self) -> PathBuf {
@@ -120,6 +127,30 @@ impl ConfigPaths {
     pub fn discover_with_move_report(
         report: impl FnOnce(&Path, &Path),
     ) -> Result<Self, ConfigError> {
+        let ResolvedEnvironment {
+            mut paths,
+            home,
+            explicit,
+            xdg,
+        } = Self::resolved_environment()?;
+        super::rename::prepare(
+            &paths.global_dir,
+            &home,
+            explicit.as_deref(),
+            xdg.as_deref(),
+            report,
+        )?;
+        // The directory move may have brought the database with it.
+        paths.database = database_in(&paths.global_dir);
+        Ok(paths)
+    }
+
+    /// Resolve and check the configured paths without performing a data move.
+    pub fn discover_read_only() -> Result<Self, ConfigError> {
+        Self::resolved_environment().map(|resolved| resolved.paths)
+    }
+
+    fn resolved_environment() -> Result<ResolvedEnvironment, ConfigError> {
         #[cfg(any(test, feature = "test-isolation"))]
         let root = super::test_isolation::process_root()?;
         let cwd = env::current_dir().map_err(|error| ConfigError::internal(error.to_string()))?;
@@ -138,7 +169,7 @@ impl ConfigPaths {
         let boundary = None;
         #[cfg(any(test, feature = "test-isolation"))]
         let boundary = Some(root.as_path());
-        let mut paths =
+        let paths =
             Self::resolve_bounded(&cwd, &home, explicit.as_deref(), xdg.as_deref(), boundary);
         #[cfg(any(test, feature = "test-isolation"))]
         for path in [
@@ -149,16 +180,12 @@ impl ConfigPaths {
         ] {
             super::test_isolation::check_path(path, &root)?;
         }
-        super::rename::prepare(
-            &paths.global_dir,
-            &home,
-            explicit.as_deref(),
-            xdg.as_deref(),
-            report,
-        )?;
-        // The directory move may have brought the database with it.
-        paths.database = database_in(&paths.global_dir);
-        Ok(paths)
+        Ok(ResolvedEnvironment {
+            paths,
+            home,
+            explicit,
+            xdg,
+        })
     }
 
     /// Inputs are invocation-owned; tests need not mutate process-wide variables.
