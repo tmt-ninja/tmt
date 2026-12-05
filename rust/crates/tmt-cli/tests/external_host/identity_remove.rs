@@ -194,16 +194,26 @@ fn a_refused_stop_signals_nothing_and_the_running_identity_is_never_removed() {
 }
 
 #[test]
-fn a_stop_whose_term_is_ignored_reports_it_was_signalled() {
+fn a_stop_refused_before_kill_reports_that_term_was_sent() {
     register();
     let fixture = Fixture::new("api-stop-ignored");
     fs::create_dir_all(fixture.root.join("old-steps")).unwrap();
-    fs::write(fixture.root.join("old-steps/ignore-term"), "").unwrap();
+    fs::write(fixture.root.join("old-steps/lose-stop-proof"), "").unwrap();
     let (old, process) = start(&fixture, "claude", fixture.approve());
     let id = remembered(&fixture).entry.identity.id;
     let (code, refused) = stop(&fixture, &id, "worker", false);
     assert_eq!(code, Some(1), "{refused}");
-    assert_eq!(refused["error"]["code"], "PROCESS_ERROR");
+    assert_eq!(refused["error"]["code"], "RUNTIME_CONFLICT");
+    assert!(
+        refused["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("KILL phase")
+    );
+    assert_eq!(
+        fs::read_to_string(fixture.root.join("old-steps/terms")).unwrap(),
+        "TERM\n"
+    );
     assert_eq!(refused["error"]["signalled"], true);
     assert_eq!(process.seen(), Seen::Live);
     assert_eq!(

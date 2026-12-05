@@ -79,7 +79,7 @@ fn send_pastes_the_text_as_given_with_an_explicit_socket_owned_buffer_and_one_en
         FormKey::Escape,
     ];
     tmux.keys_with_wait(SOCKET, PANE, &keys, |gap| {
-        assert_eq!(gap, FORM_KEY_GAP);
+        assert_eq!(gap, KEY_INPUT_GAP);
         *gaps.borrow_mut() += 1;
     })
     .unwrap();

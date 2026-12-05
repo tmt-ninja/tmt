@@ -1,7 +1,7 @@
 //! Stop and remove one identity: the operations behind `tmt stop`, `tmt rm`,
 //! `identity.stop` and `identity.remove`. Callers keep only selection and output.
 
-use super::{Recheck, STOP_ALLOWANCE, StopRefusal, agent_ended, prove, request, stop_failed};
+use super::{STOP_ALLOWANCE, StopRefusal, agent_ended, explicit, prove};
 use crate::{
     config::ConfigPaths,
     host::{Host, HostError, Kept, PaneClose, external},
@@ -21,7 +21,7 @@ use tmt_core::{
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum StopOutcome {
-    /// The agent was running and exited after the one TERM.
+    /// The agent was running and its exit was confirmed.
     Stopped,
     /// The recorded agent process had already ended; nothing was signalled.
     AlreadyEnded,
@@ -102,6 +102,7 @@ pub fn stop_identity(
     paths: &ConfigPaths,
     identity: &Identity,
     close: bool,
+    waiting: impl FnOnce(),
 ) -> Result<Stopped, StopRefusal> {
     let captured = context(paths, identity)?;
     let Some(old) = captured.entry.binding.as_ref() else {
@@ -135,20 +136,10 @@ pub fn stop_identity(
         session,
         lifecycle,
         Instant::now() + STOP_ALLOWANCE,
-    )?;
+    )
+    .map_err(|error| explicit::at_phase(error, "verification", false))?;
     let outcome = if source.agent_alive() {
-        let runner = UnixCommandRunner;
-        request(
-            storage,
-            &host,
-            &runner,
-            &source,
-            lifecycle,
-            "The member's ownership changed before the stop.",
-            |_, _| Ok(Recheck::Holds),
-        )?
-        .wait()
-        .map_err(stop_failed)?;
+        explicit::stop(storage, &host, &source, lifecycle, waiting)?;
         StopOutcome::Stopped
     } else {
         StopOutcome::AlreadyEnded

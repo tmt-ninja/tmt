@@ -47,6 +47,7 @@ pub use crate::tmux::{
     ClientView, FocusError, Invoker, OperationOptions, PaneCosmetics, PaneRefresh,
 };
 pub(crate) use delivery::DeliveryCause;
+pub(crate) use delivery::KEY_INPUT_GAP;
 pub use delivery::{DeliveryError, DeliveryStage};
 pub use driver::{AgentNameRefusal, AgentNaming};
 pub use driver::{Kept, PaneClose, PaneSwap};

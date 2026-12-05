@@ -135,7 +135,7 @@ pub struct Fault {
 #[derive(Debug)]
 enum FaultDetail {
     MetadataConflicts(tmt_core::identity_metadata::MetadataConflicts),
-    /// For an `identity.stop` refusal: whether a TERM was, or may have been, sent.
+    /// For an `identity.stop` refusal: whether a TERM or KILL was, or may have been, sent.
     Signalled(bool),
     TerminalOpenId(String),
 }

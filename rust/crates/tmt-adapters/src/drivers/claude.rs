@@ -876,6 +876,13 @@ impl crate::runtime::lifecycle::RuntimeLifecycle for ClaudeLifecycle {
         )
     }
 
+    fn graceful_quit(&self) -> Option<crate::runtime::lifecycle::GracefulQuit> {
+        Some(crate::runtime::lifecycle::GracefulQuit {
+            command: "/exit",
+            escape: true,
+        })
+    }
+
     fn movable_process(
         &self,
         runner: &dyn crate::process::CommandRunner,

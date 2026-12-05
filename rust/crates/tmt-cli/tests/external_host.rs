@@ -2266,6 +2266,8 @@ impl SteppedProvider {
     fn script() -> &'static str {
         "echo $$ > \"$1/provider.pid\"
                  if [ -e \"$1/ignore-term\" ]; then trap 'printf \"TERM\\n\" >> \"$1/terms\"' TERM; fi
+                 if [ -e \"$1/lose-stop-proof\" ]; then trap 'printf \"TERM\\n\" >> \"$1/terms\"; touch \"$1/../driver/listing-fails\"' TERM; fi
+                 if [ -e \"$1/slow-term\" ]; then trap 'printf \"TERM\\n\" >> \"$1/terms\"; sleep 4; exit 0' TERM; fi
                  if [ -e \"$1/hang\" ]; then trap '' HUP
                    i=0; while [ $i -lt 600 ]; do sleep 0.05; i=$((i+1)); done; exit 0; fi
                  i=0; while :; do w=0

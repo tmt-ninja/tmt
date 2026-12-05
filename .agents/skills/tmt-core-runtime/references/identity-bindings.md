@@ -381,6 +381,13 @@ pane ([list detected panes](../../../../contracts/identity-status-v1.md#list-det
   skips it. The missing, unreadable and stale refusals name `tmt resume --new -- <name>`; `--new`
   skips the probe and the stale check. A stale refusal carries `error.reason: session_stale`. Read `error.reason` with
   `error.code`: a runtime refusal keeps its own reason vocabulary.
+- Explicit `tmt stop` and `identity.stop` share binding and private-main proof with
+  move. With tmux and a provider quit command, recheck the exact foreground
+  process before each quit key. Hosts without verified quit input start at TERM.
+  Wait for exit outside the writer. After a 10-second quit or TERM allowance,
+  recheck the binding and process before the next action. Send TERM and KILL at
+  most once each to the recorded incarnation. Only conclusive exit succeeds.
+  See the [stop contract](../../../../contracts/extension-api.md#verified-stop-and-identity-remove).
 - Explicit `resume <name> --move` preflights the exact session and caller destination before
   stopping anything. The lifecycle driver proves the captured process is its private main
   agent under the old pane; a pane process, nested agent or shared Codex server refuses.

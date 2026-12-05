@@ -1,6 +1,5 @@
-//! `tmt stop`: stop a bound member's agent with the verified stop that
-//! `resume --move` uses. The binding and the remembered session stay, so
-//! `tmt resume` works afterwards.
+//! `tmt stop`: stop a bound member's verified agent. The binding and remembered
+//! session stay, so `tmt resume` works afterwards.
 
 use crate::{
     binding_error::{refusal, stop_refusal},
@@ -49,7 +48,7 @@ pub struct Stopped {
     terminals_left: Vec<String>,
 }
 
-pub fn run(selector: &str, close: bool) -> Result<Stopped, Failure> {
+fn run(selector: &str, close: bool, waiting: impl FnOnce()) -> Result<Stopped, Failure> {
     let paths = ConfigPaths::discover().map_err(Failure::from)?;
     let mut storage = Storage::open(&paths.database).map_err(|error| {
         Failure::storage_access(
@@ -60,7 +59,7 @@ pub fn run(selector: &str, close: bool) -> Result<Stopped, Failure> {
             "Could not access member state.",
         )
     })?;
-    let stopped = stop(&mut storage, &paths, selector, close);
+    let stopped = stop(&mut storage, &paths, selector, close, waiting);
     if storage.close().is_err() {
         let mut stderr = tmt_cli_style::stream::stderr();
         let terminal = stderr.terminal();
@@ -79,6 +78,7 @@ fn stop(
     paths: &ConfigPaths,
     selector: &str,
     close: bool,
+    waiting: impl FnOnce(),
 ) -> Result<Stopped, Failure> {
     let identity = storage
         .resolve_identity(selector)
@@ -86,7 +86,7 @@ fn stop(
             Failure::new("IDENTITY_ERROR", "Could not access member state.", 1).caused_by(error)
         })?
         .ok_or_else(|| identity_missing(selector))?;
-    let stopped = stop_identity(storage, paths, &identity, close).map_err(stop_refusal)?;
+    let stopped = stop_identity(storage, paths, &identity, close, waiting).map_err(stop_refusal)?;
     // The CLI keeps its PANE_NOT_CLOSED exit for a pane left open.
     let pane = match stopped.pane {
         Some(PaneOutcome::Kept(kept)) => {
@@ -109,7 +109,15 @@ pub fn execute(
     close: bool,
     mode: crate::invocation::OutputMode,
 ) -> io::Result<u8> {
-    tmt_cli_style::CliOutput::new(mode.json).finish(run(&selector, close))
+    let result = run(&selector, close, || {
+        if !mode.json {
+            let _ = writeln!(
+                tmt_cli_style::stream::stderr(),
+                "Waiting for the agent to stop…"
+            );
+        }
+    });
+    tmt_cli_style::CliOutput::new(mode.json).finish(result)
 }
 
 impl tmt_cli_style::Render for Stopped {
