@@ -337,6 +337,58 @@ func (r bindingRows) adoptLateLaunchSession(observation ports.LaunchActivityObse
 	return err == nil, err
 }
 
+// AdoptInitialSession mirrors native commit_initial_session. The caller
+// supplies an independently proved process; the IMMEDIATE transaction
+// checks the unchanged default binding and empty remembered selection.
+func (r bindingRows) AdoptInitialSession(event ports.InitialSessionAdoption) (bool, error) {
+	var mode core.ResumeRuntimeMode
+	switch event.Driver {
+	case core.DriverClaude:
+		mode = "default"
+	case core.DriverCodex:
+		mode = core.ResumeRuntimeEmbedded
+	default:
+		return false, nil
+	}
+	expected := event.Expected
+	if expected.Session != (core.BindingSessionState{RuntimeState: "unknown"}) ||
+		!safeTime(event.ObservedAtMs) || !safeTime(event.Runtime.PID) ||
+		!validStart(event.Runtime.StartIdentity) || !validStart(event.ProviderSession) {
+		return false, nil
+	}
+	current, err := r.ReadResume(expected.IdentityID)
+	if err != nil || current == nil || !matchBinding(current.PriorBinding, &expected, false) ||
+		current.Fence != event.Fence || current.Selected != nil {
+		return false, err
+	}
+	var retained bool
+	err = r.one("SELECT EXISTS(SELECT 1 FROM identity_resume_records WHERE identity_id=?)",
+		expected.IdentityID).Scan(&retained)
+	if err != nil || retained {
+		return false, err
+	}
+	next := core.BindingSessionState{RuntimeState: "running", LastTransition: new("started"),
+		Runtime: &event.Runtime, ProviderSessionID: &event.ProviderSession}
+	ok, err := r.replaceObservedSession(expected.ID, expected.Session, next, event.ObservedAtMs)
+	if err != nil || !ok {
+		return false, err
+	}
+	ok, err = r.rememberInitialSession(expected.IdentityID, event.Driver, mode, event.ProviderSession)
+	return ok, requiredMutation(ok, err, "preferences changed during initial session adoption")
+}
+
+// rememberInitialSession preserves the existing preferred driver and
+// nullable channel when the first remembered key is admitted.
+func (r bindingRows) rememberInitialSession(id core.IdentityID, driver core.DriverName, mode core.ResumeRuntimeMode, session string) (bool, error) {
+	return affectedOne(r.exec(`INSERT INTO identity_session_preferences
+		(identity_id,remembered_harness,runtime_mode,provider_session_id)
+		VALUES (?,?,?,?)
+		ON CONFLICT(identity_id) DO UPDATE SET remembered_harness=excluded.remembered_harness,
+		runtime_mode=excluded.runtime_mode,provider_session_id=excluded.provider_session_id,
+		driver_state=NULL,driver_state_version=NULL,stale_at_ms=NULL,resume_pending_at_ms=NULL`,
+		id, driver, mode, session))
+}
+
 // ContinueClaudeSession applies a proved same-runtime continuation in the
 // caller's write transaction. The binding and all preferences are fenced.
 func (r bindingRows) ContinueClaudeSession(event ports.OwnedSessionContinuation) (bool, error) {

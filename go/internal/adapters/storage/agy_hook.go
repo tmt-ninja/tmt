@@ -243,13 +243,7 @@ func (r bindingRows) ObserveAgyStartup(event ports.AgyStartupObservation) (bool,
 	if event.InitialAdoption {
 		// Native commit_initial_session remembers coordinates while keeping
 		// the preferred driver and nullable channel of the empty selection.
-		ok, err := affectedOne(r.exec(`INSERT INTO identity_session_preferences
-			(identity_id,remembered_harness,runtime_mode,provider_session_id)
-			VALUES (?,'agy','default',?)
-			ON CONFLICT(identity_id) DO UPDATE SET remembered_harness=excluded.remembered_harness,
-			runtime_mode=excluded.runtime_mode,provider_session_id=excluded.provider_session_id,
-			driver_state=NULL,driver_state_version=NULL,stale_at_ms=NULL,resume_pending_at_ms=NULL`,
-			expected.IdentityID, event.Session))
+		ok, err := r.rememberInitialSession(expected.IdentityID, agyDriver, "default", event.Session)
 		return ok, requiredMutation(ok, err, "Antigravity preferences changed during initial adoption")
 	}
 	if selection != nil {

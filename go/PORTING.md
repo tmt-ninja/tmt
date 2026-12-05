@@ -2906,8 +2906,11 @@ the job-style advisory wake in orch_job_wake.go; decide whether to keep it
   runtime/hook_protocol.rs::encode_event_context. Agy uses the shared
   renderer. Managed Claude and Codex prompts use verified current sessions,
   render before the turn commit, and recheck binding and preference rows
-  before and inside the existing writer. Independent first-prompt
-  admission and the SessionStart callback probe remain open.
+  before and inside the existing writer. The dormant AdoptInitialSession
+  CAS maps native provider_hook_command.rs::commit_initial_session to the
+  default observed state plus empty remembered and retained sessions.
+  It preserves the preferred driver and channel, with no launch owner or
+  intent. Independent caller and lifecycle wiring remain open.
   Landed: poc/go is 8219a1b3c0 (12-05 ~08:40 JST). It holds the CLI-30 batch
   2 API pairs; the Digest claim, flush and wake.step pairs, offline and
   live; the orch pairs and why producers and the live 'orch job send' pair,
