@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test, type Locator } from '@playwright/test';
 import { capturePath } from './captures.js';
 import { openModuleNavigation } from '../test/home-list.js';
 
@@ -559,4 +559,83 @@ for (const width of [1440, 390])
       expect(await measure('.work-home-head')).toEqual(list);
       if (process.env.COLAB_CAPTURE_DIR)
         await page.screenshot({ path: capturePath(`work-pins-${width}-${theme}.png`) });
+    });
+
+// #7297: a chosen toggle's label stays readable on its own fill in every state, including under
+// the pointer, where the page's accent hover used to paint it in its fill: the view segments, and
+// the project chips, which share that ink fill.
+for (const width of [1440, 390])
+  for (const theme of ['light', 'dark'] as const)
+    test(`the Work view segments keep a readable label in every state at ${width} ${theme}`, async ({
+      page,
+    }) => {
+      await page.setViewportSize({ width, height: 900 });
+      await page.emulateMedia({ colorScheme: theme, reducedMotion: 'reduce' });
+      await page.goto('/');
+      await page.clock.setFixedTime(new Date('2026-10-09T00:00:00Z'));
+      await page.evaluate(async () => {
+        const path = '/test/page-list-browser.tsx';
+        await (await import(path)).mountPageList('work-home', '/colab/work');
+      });
+      const home = page.locator('#list-fixture');
+      const group = home.getByRole('group', { name: 'Work Home view', exact: true });
+      // The label's colour against the first opaque background behind it, as a WCAG ratio.
+      const ratio = (control: Locator) =>
+        control.evaluate((node) => {
+          const rgba = (value: string) => {
+            const parts = value.match(/[\d.]+/g)!.map(Number);
+            return [parts[0], parts[1], parts[2], parts[3] ?? 1];
+          };
+          let backdrop: Element | null = node;
+          while (backdrop && rgba(getComputedStyle(backdrop).backgroundColor)[3] === 0)
+            backdrop = backdrop.parentElement;
+          const luminance = (rgb: number[]) => {
+            const [r, g, b] = rgb.slice(0, 3).map((c) => {
+              const v = c / 255;
+              return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
+            });
+            return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+          };
+          const a = luminance(rgba(getComputedStyle(node).color));
+          const b = luminance(rgba(getComputedStyle(backdrop ?? document.body).backgroundColor));
+          return Math.round(((Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05)) * 100) / 100;
+        });
+      const contrast = (name: string) => ratio(group.getByRole('button', { name, exact: true }));
+      const ratios: Record<string, number> = {};
+      for (const [chosen, other] of [
+        ['Pages only', 'To-dos only'],
+        ['To-dos only', 'Pages only'],
+      ]) {
+        const segment = group.getByRole('button', { name: chosen, exact: true });
+        await segment.click();
+        await expect(segment).toHaveAttribute('aria-pressed', 'true');
+        await page.mouse.move(0, 0);
+        ratios[`${chosen} chosen, rest`] = await contrast(chosen);
+        ratios[`${other} not chosen, rest`] = await contrast(other);
+        await segment.hover();
+        ratios[`${chosen} chosen, hover`] = await contrast(chosen);
+        await page.mouse.down();
+        ratios[`${chosen} chosen, pressed`] = await contrast(chosen);
+        await page.mouse.up();
+        await expect(segment).toHaveAttribute('aria-pressed', 'true');
+        await group.getByRole('button', { name: other, exact: true }).hover();
+        ratios[`${other} not chosen, hover`] = await contrast(other);
+        await page.mouse.move(0, 0);
+        await page.keyboard.press('Shift');
+        await segment.focus();
+        expect(await segment.evaluate((node) => node.matches(':focus-visible'))).toBe(true);
+        ratios[`${chosen} chosen, focus-visible`] = await contrast(chosen);
+      }
+      // The chosen project chip, All, shares the segments' ink fill and the same hover.
+      const all = home
+        .getByRole('group', { name: 'Project', exact: true })
+        .getByRole('button', { name: /^All/ });
+      await expect(all).toHaveAttribute('aria-pressed', 'true');
+      await page.mouse.move(0, 0);
+      ratios['All project chosen, rest'] = await ratio(all);
+      await all.hover();
+      ratios['All project chosen, hover'] = await ratio(all);
+      // Body text on its surface: at least 4.5:1 for every control in every state.
+      for (const [state, ratio] of Object.entries(ratios))
+        expect(ratio, `${state} at ${width} ${theme}`).toBeGreaterThanOrEqual(4.5);
     });
