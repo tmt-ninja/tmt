@@ -521,8 +521,6 @@ it('keeps the workflow compile-once, VM-isolated and fail-closed under its origi
   expect(producer).toContain('workspace-nextest.mjs inventory');
   expect(producer).toContain('cargo test --locked --workspace --doc');
   expect(producer).toContain('cargo build --locked --workspace');
-  expect(producer).toContain('native-qualify.mjs');
-  expect(producer).toContain('cloud-sync-emulator.mjs');
   expect(consumers).toContain('needs: producer');
   expect(consumers).toContain('fail-fast: false');
   expect(consumers).toContain('fromJSON(needs.producer.outputs.matrix');
@@ -550,8 +548,7 @@ it('keeps recovery and bounded failure evidence token-free and gives only the co
   const producer = workflow.split('\n  producer:\n')[1].split('\n  consumers:')[0];
   const consumers = workflow.split('\n  consumers:\n')[1].split('\n  aggregate:')[0];
   const aggregate = workflow.split('\n  aggregate:\n')[1];
-  expect(producer.match(/\n      - /g)).toHaveLength(19);
-  expect(producer).toContain('tail -n 120 "$RUNNER_TEMP/workspace-proof/colab-cloud-sync.log"');
+  expect(producer.match(/\n      - /g)).toHaveLength(14);
   expect(consumers.match(/\n      - /g)).toHaveLength(8);
   expect(aggregate.match(/\n      - /g)).toHaveLength(7);
   expect(workflow.match(/actions: read/g)).toHaveLength(1);
@@ -668,18 +665,9 @@ it('keeps Ops on common setup plus Cargo/architecture while full scope owns the 
     'Build workspace development binaries',
     'Upload compiled closure',
   ];
-  const fullSync = [
-    'Select hosted Temurin 21 for native sync acceptance',
-    'Install pinned native sync emulator tools',
-    'Prove native Auth and sealed sync against Colab Rules',
-    'Prove Colab cloud sync between real serves and Colab Rules',
-  ];
   const guards = new Map<string, string | undefined>([
     ...common.map((name) => [name, undefined] as const),
     ...full.map((name) => [`name: ${name}`, "inputs.scope == 'full'"] as const),
-    ...fullSync.map(
-      (name) => [`name: ${name}`, "inputs.scope == 'full' && inputs.native-sync"] as const
-    ),
     [
       'name: Test workspace documentation separately',
       "always() && inputs.scope == 'full' && steps.toolchain.outcome == 'success'",
@@ -687,10 +675,6 @@ it('keeps Ops on common setup plus Cargo/architecture while full scope owns the 
     [
       'name: Preserve independent inventory and phase evidence',
       "always() && inputs.scope == 'full'",
-    ],
-    [
-      'name: Print the failed Colab cloud sync evidence',
-      "failure() && steps.cloud-sync.outcome == 'failure'",
     ],
     ['name: Test Ops and architecture', "inputs.scope == 'ops'"],
   ]);

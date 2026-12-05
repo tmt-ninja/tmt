@@ -51,7 +51,7 @@ it('runs the measured whole-file split without changing coverage or execution li
     new URL('../../../.github/workflows/colab-browser.yml', import.meta.url),
     'utf8'
   );
-  const app = workflow.split('\n  colab-app:\n')[1].split('\n  colab-hosted:\n')[0];
+  const app = workflow.split('\n  colab-app:\n')[1].split('\n  colab-served:\n')[0];
   const matrix = app
     .match(/shard: \[([\d, ]+)\]/)?.[1]
     .split(',')

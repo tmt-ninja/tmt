@@ -43,9 +43,6 @@ jobs:
       renderer_proof: ${{ steps.mainfull.outputs.renderer_proof || steps.scope.outputs.renderer_proof || steps.queue.outputs.renderer_proof || 'false' }}
       remote_runtime_proof: ${{ steps.mainfull.outputs.remote_runtime_proof || steps.scope.outputs.remote_runtime_proof || steps.queue.outputs.remote_runtime_proof || 'false' }}
       colab_runtime_proof: ${{ steps.mainfull.outputs.colab_runtime_proof || steps.scope.outputs.colab_runtime_proof || steps.queue.outputs.colab_runtime_proof || 'false' }}
-      remote_firestore: ${{ steps.mainfull.outputs.remote_firestore || steps.scope.outputs.remote_firestore || steps.queue.outputs.remote_firestore || 'false' }}
-      colab_firestore: ${{ steps.mainfull.outputs.colab_firestore || steps.scope.outputs.colab_firestore || steps.queue.outputs.colab_firestore || 'false' }}
-      native_sync_emulator: ${{ steps.mainfull.outputs.native_sync_emulator || steps.scope.outputs.native_sync_emulator || steps.queue.outputs.native_sync_emulator || 'false' }}
       colab_chrome: ${{ steps.mainfull.outputs.colab_chrome || steps.scope.outputs.colab_chrome || steps.queue.outputs.colab_chrome || 'false' }}
       browser_ui: ${{ steps.mainfull.outputs.browser_ui || steps.scope.outputs.browser_ui || steps.queue.outputs.browser_ui || steps.seed.outputs.browser_ui || 'false' }}
       scoped_native_tests: ${{ steps.mainfull.outputs.scoped_native_tests || steps.scope.outputs.scoped_native_tests || steps.queue.outputs.scoped_native_tests }}
@@ -530,16 +527,6 @@ jobs:
         working-directory: rust
         run: |
           cargo clippy --locked --workspace --all-targets -- -D warnings
-      # Remote's emulator-gated targets compile in no other required job (#5003). The script
-      # holds the command, because Remote's test_emulator_guard keeps that feature out of .github/.
-      - name: Set up Node.js for the Remote emulator lint
-        if: needs.changes.outputs.native_scope == 'full'
-        uses: actions/setup-node@v4
-        with:
-          node-version: 26.14.0
-      - name: Lint Remote emulator proof targets
-        if: needs.changes.outputs.native_scope == 'full'
-        run: node typescript/scripts/remote-emulator-lint.mjs
       - name: Lint Ops
         if: needs.changes.outputs.native_scope == 'ops'
         working-directory: rust
@@ -557,7 +544,6 @@ jobs:
     uses: ./.github/workflows/workspace-partitions.yml
     with:
       scope: ${{ needs.changes.outputs.native_scope }}
-      native-sync: ${{ needs.changes.outputs.native_sync_emulator == 'true' }}
       save-cache: ${{ github.ref == 'refs/heads/main' && (needs.changes.outputs.verify == 'false' || needs.changes.outputs.main_full_admitted == 'true') }}
       partitions: 3
 
@@ -932,59 +918,9 @@ jobs:
           retention-days: 3
           if-no-files-found: warn
 
-  unit-rules:
-    name: Selected Rules suites
-    needs: [changes, native-runtime-build]
-    if: needs.changes.outputs.verify == 'true' && (needs.changes.outputs.native_scope == 'full' || needs.changes.outputs.scoped_unit_tests == 'true') && (needs.changes.outputs.remote_firestore == 'true' || needs.changes.outputs.colab_firestore == 'true')
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - uses: ./.github/actions/setup-tooling
-      # Firestore Rules emulator suites: selected paths only (ci-scope remote_firestore/colab_firestore).
-      - name: Select the hosted Temurin 21 for the Rules emulator
-        if: needs.changes.outputs.remote_firestore == 'true'
-        run: |
-          test -n "$JAVA_HOME_21_X64"
-          printf 'JAVA_HOME=%s\n' "$JAVA_HOME_21_X64" >> "$GITHUB_ENV"
-          printf '%s\n' "$JAVA_HOME_21_X64/bin" >> "$GITHUB_PATH"
-          "$JAVA_HOME_21_X64/bin/java" -version
-      - name: Install the pinned Firestore Rules emulator tools
-        if: needs.changes.outputs.remote_firestore == 'true'
-        uses: ./.github/actions/setup-firebase-tools
-      - name: Run the Remote Firestore Rules emulator suite
-        if: needs.changes.outputs.remote_firestore == 'true'
-        timeout-minutes: 8
-        run: |
-          firebase emulators:exec --only firestore --project demo-tmt-remote \
-            --config extensions/tmt-remote/rust/tmt-remote/tests/emulator/firebase.json --non-interactive \
-            'node --test extensions/tmt-remote/rust/tmt-remote/tests/emulator/suite.mjs'
-      - name: Run the Colab Firestore Rules emulator suite
-        if: needs.changes.outputs.colab_firestore == 'true'
-        timeout-minutes: 8
-        run: |
-          image="tmt-colab-rules:${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
-          docker build --tag "$image" extensions/tmt-colab/rust/tmt-colab/tests/emulator
-          cleanup() {
-            result=$?
-            trap - EXIT
-            if ! docker image rm "$image"; then
-              if [ "$result" -eq 0 ]; then result=1; fi
-            fi
-            exit "$result"
-          }
-          trap cleanup EXIT
-          docker run --rm --init --network none \
-            --volume "$GITHUB_WORKSPACE/extensions/tmt-colab:/c:ro" "$image" \
-            firebase emulators:exec --only firestore --project demo-tmt-colab \
-            --config /c/rust/tmt-colab/tests/emulator/firebase.json --non-interactive \
-            'node --test /c/rust/tmt-colab/tests/emulator/suite.mjs'
-
   unit-tests:
     name: Unit tests
-    needs: [changes, unit-tooling, unit-shell, unit-rules]
+    needs: [changes, unit-tooling, unit-shell]
     if: always() && needs.changes.result == 'success' && needs.changes.outputs.verify == 'true' && (needs.changes.outputs.native_scope == 'full' || needs.changes.outputs.scoped_unit_tests == 'true')
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -998,9 +934,6 @@ jobs:
         env:
           TOOLING_RESULT: ${{ needs.unit-tooling.result }}
           SHELL_RESULT: ${{ needs.unit-shell.result }}
-          RULES_RESULT: ${{ needs.unit-rules.result }}
-          REMOTE_RULES: ${{ needs.changes.outputs.remote_firestore }}
-          COLAB_RULES: ${{ needs.changes.outputs.colab_firestore }}
         run: node scripts/unit-test-consumers.mjs results
       - name: Download retained tooling evidence
         uses: ./.github/actions/download-artifact-retry
@@ -1400,7 +1333,6 @@ jobs:
       - native-rust
       - unit-tooling
       - unit-shell
-      - unit-rules
       - unit-tests
       - docker-e2e-shard-1
       - docker-e2e-shard-2

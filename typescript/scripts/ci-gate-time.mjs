@@ -166,7 +166,11 @@ export function measureRun(run, required = REQUIRED_CONTEXTS) {
     .sort(byCompletion)
     .at(-1);
   if (!gate) return null;
-  const consumers = executed.filter((job) => Object.values(UNIT_CONSUMER_NAMES).includes(job.name));
+  // Include the retired worker only when reconstructing historical Unit tests spans.
+  const consumers = executed.filter(
+    (job) =>
+      Object.values(UNIT_CONSUMER_NAMES).includes(job.name) || job.name === 'Selected Rules suites'
+  );
   const unit = executed.find((job) => job.name === 'Unit tests');
   if (
     consumers.length &&
