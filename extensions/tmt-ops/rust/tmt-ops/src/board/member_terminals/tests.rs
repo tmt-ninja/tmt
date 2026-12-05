@@ -81,6 +81,27 @@ fn rows_are_numbered_in_order_seen_and_an_ended_one_stays_greyed_for_the_session
     assert_eq!(terminals.rows(MEMBER)[2].title(), "Terminal 4");
 }
 
+/// A row's state word comes from Core's list: busy runs a program, otherwise the shell is idle
+/// (#7189).
+#[test]
+fn a_terminal_reads_idle_running_or_ended_from_the_list() {
+    let mut terminals = automatic();
+    let states = |terminals: &Terminals| {
+        terminals
+            .rows(MEMBER)
+            .iter()
+            .map(Row::state)
+            .collect::<Vec<_>>()
+    };
+    terminals.finished(
+        listed(vec![terminal(1, 10, false), terminal(2, 20, true)]),
+        0,
+    );
+    assert_eq!(states(&terminals), ["idle", "running"]);
+    terminals.finished(listed(vec![terminal(2, 20, false)]), 1);
+    assert_eq!(states(&terminals), ["ended", "idle"]);
+}
+
 #[test]
 fn a_closed_or_unavailable_member_shows_no_terminals_and_is_not_asked_again_soon() {
     let mut terminals = automatic();

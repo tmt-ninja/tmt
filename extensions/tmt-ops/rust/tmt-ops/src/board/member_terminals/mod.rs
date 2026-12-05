@@ -45,6 +45,16 @@ impl Row {
             .clone()
             .unwrap_or_else(|| format!("Terminal {}", self.number))
     }
+
+    /// The state word shown for the terminal, from Core's list: a foreground program runs while
+    /// it is busy; an idle shell waits at its prompt (#7189).
+    pub(in crate::board) fn state(&self) -> &'static str {
+        match (self.ended, self.busy) {
+            (true, _) => "ended",
+            (false, true) => "running",
+            (false, false) => "idle",
+        }
+    }
 }
 
 /// One terminal as Core lists it.
