@@ -68,20 +68,6 @@ impl Close {
     pub fn invalidate(&self) {
         *self.hits.borrow_mut() = DialogHits::default();
     }
-    /// Delete was painted enabled in the last frame, so the person could read what it does.
-    pub(super) fn delete_shown(&self) -> bool {
-        self.painted
-            .borrow()
-            .iter()
-            .position(|act| *act == surface::Act::Delete)
-            .is_some_and(|index| {
-                self.hits
-                    .borrow()
-                    .buttons
-                    .get(index)
-                    .is_some_and(Option::is_some)
-            })
-    }
 }
 fn invalid() -> SquadError {
     SquadError::new(
@@ -257,12 +243,9 @@ impl App {
         draft.close.as_mut().unwrap().result = Some(completed.outcome);
         draft.review = super::manage::review_start(Kind::RemoveMember, false);
         // After a refusal Enter stays harmless: the cursor starts on Cancel.
-        if let Some(cancel) = surface::actions(draft)
-            .iter()
-            .position(|act| *act == surface::Act::Cancel)
-        {
-            draft.review.focus = tmt_tui::components::Focus::Buttons(cancel);
-        }
+        // When Jump is unavailable, paint and input put the out-of-range cursor on Cancel.
+        let cancel = surface::actions(draft, true, false).len().saturating_sub(1);
+        draft.review.focus = tmt_tui::components::Focus::Buttons(cancel);
         draft.invalidate();
         *draft.scroll.borrow_mut() = Default::default();
     }
@@ -288,6 +271,7 @@ impl App {
         let jump = matches!(event, Event::Key(key) if key.code == KeyCode::Char('z') && key.modifiers.is_empty())
             && jump_slot.is_some_and(|slot| buttons[slot].is_enabled());
         let draft = self.workspace_form.as_mut()?;
+        draft.review = surface::drawn_focus(draft.review, &acts, &buttons);
         let input = if jump {
             DialogInput::Choose(jump_slot?)
         } else {
@@ -311,7 +295,10 @@ impl App {
                 Some(Effect::Act(Action::Jump(id)))
             }
             (_, Some(surface::Act::DeleteIdentity)) => Some(self.close_member_submit(true)),
-            (_, Some(surface::Act::Delete)) if close_squad => Some(self.delete_squad_submit()),
+            (_, Some(surface::Act::DeleteAndPublish)) if close_squad => {
+                Some(self.delete_squad_submit(true))
+            }
+            (_, Some(surface::Act::Delete)) if close_squad => Some(self.delete_squad_submit(false)),
             (_, Some(surface::Act::Delete)) => Some(self.close_member_submit(false)),
             (DialogInput::Moved, _) => Some(Effect::None),
             _ => {

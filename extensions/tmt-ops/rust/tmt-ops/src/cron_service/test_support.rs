@@ -67,6 +67,13 @@ if a[0]=='api':
   out={'id':m['room'],'name':m['roomName'],'revision':m['roomRevision'],'retired':False,'memberIds':i['room']['memberIds']}
   if m.get('loseRoomWriteResponse'): save(m); print('interrupted'); sys.exit(0)
   if m.get('malformedRoomWriteResponse'): out={}
+ elif op=='rooms.retire':
+  assert q.get('originator')=='anonymous'
+  if m.get('roomRmFailure'): save(m); fail(m['roomRmFailure'])
+  if i['roomId']!=m['room'] or i['expectedRevision']!=m.get('roomRevision',1) or m.get('joinDuringRetire'):
+   save(m); fail('ROOM_REVISION_CONFLICT')
+  m['roomRetired']=True; m['roomRevision']=i['expectedRevision']+1
+  out={'id':m['room'],'name':m.get('roomName','squad-product'),'revision':m['roomRevision'],'retired':True,'memberIds':[]}
  elif op=='orchestration.read' and i.get('view')=='overview': out=m.get('orchestrationOverview',{'members':[]})
  elif op=='rooms.roster':
   if i['room']==m['room']:
@@ -165,7 +172,8 @@ elif a[0]=='room' and a[1]=='leave':
  if m.get('leaveFailure'): save(m); fail(m['leaveFailure'])
  id=a[a.index('--identity')+1]
  if m.get('leaveFailureFor')==id: save(m); fail('ROOM_BUSY')
- if id not in m['rosterWithout']: m['rosterWithout'].append(id)
+ if id not in m['rosterWithout']:
+  m['rosterWithout'].append(id); m['roomRevision']=m.get('roomRevision',1)+1
  save(m)
  if m.get('loseLeaveResponse'): print('interrupted'); sys.exit(0)
  print(json.dumps({}))

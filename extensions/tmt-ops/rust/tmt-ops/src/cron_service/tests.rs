@@ -575,7 +575,7 @@ fn delete_product(f: &Fixture) -> crate::membership::Outcome {
                 revision: 1,
             },
             members: vec![LEAD.into(), WORKER.into(), USER.into()],
-            lead: true,
+            publication: None,
         },
     )
     .unwrap()
@@ -606,13 +606,16 @@ fn deleting_a_squad_moves_every_agent_before_the_room_retires() {
     let outcome = delete_product(&f);
     assert!(outcome.complete);
     assert_eq!(outcome.document["closed"], true);
+    assert!(f.model()["calls"].as_array().unwrap().iter().any(|call| {
+        call["request"]["operation"] == "rooms.retire"
+            && call["request"]["input"] == json!({"roomId":ROOM,"expectedRevision":4})
+    }));
     assert_eq!(
         commands(&f),
         [
             format!("leave {LEAD}"),
             format!("leave {WORKER}"),
             format!("leave {USER}"),
-            format!("rm {ROOM}")
         ]
     );
     assert_eq!(
@@ -621,6 +624,62 @@ fn deleting_a_squad_moves_every_agent_before_the_room_retires() {
         "lead marker cleared"
     );
     assert_eq!(f.current_jobs().jobs()[0].state(), "paused");
+}
+
+#[test]
+fn delete_squad_preview_and_noninteractive_refusal_leave_members_untouched() {
+    use crate::consent::Consent;
+    let f = Fixture::new();
+    let delete = |print| {
+        crate::membership::workspace::delete_command(
+            &f.core,
+            "product",
+            print,
+            Consent::Unavailable,
+            Consent::Unavailable,
+        )
+    };
+    let preview = delete(true).unwrap();
+    assert_eq!(preview.document["roomId"], ROOM);
+    assert_eq!(preview.document["members"].as_array().unwrap().len(), 3);
+    assert_eq!(delete(false).unwrap_err().code, "SQUAD_CONSENT_REQUIRED");
+    assert!(commands(&f).is_empty());
+    assert!(f.model()["roomRetired"].is_null());
+}
+
+#[test]
+fn delete_command_retires_an_already_empty_squad_without_removing_anyone() {
+    use crate::consent::Consent;
+    let f = Fixture::new();
+    f.change_model(|model| model["rosterWithout"] = json!([LEAD, WORKER, USER]));
+    let outcome = crate::membership::workspace::delete_command(
+        &f.core,
+        "product",
+        false,
+        Consent::Given,
+        Consent::Unavailable,
+    )
+    .unwrap();
+    assert!(outcome.complete);
+    assert_eq!(outcome.document["closed"], true);
+    assert_eq!(outcome.document["moved"], json!([]));
+    assert!(commands(&f).is_empty());
+    assert_eq!(f.model()["roomRetired"], true);
+}
+
+#[test]
+fn delete_squad_never_retires_with_a_stale_final_revision() {
+    let f = Fixture::new();
+    f.change_model(|model| model["joinDuringRetire"] = json!(true));
+    let outcome = delete_product(&f);
+    assert!(!outcome.complete);
+    assert_eq!(outcome.document["closed"], false);
+    assert_eq!(
+        outcome.document["failed"]["error"]["code"],
+        "ROOM_REVISION_CONFLICT"
+    );
+    assert_eq!(outcome.document["moved"].as_array().unwrap().len(), 3);
+    assert!(f.model()["roomRetired"].is_null());
 }
 
 #[test]

@@ -540,6 +540,7 @@ pub(super) enum ActionOutcome {
         )>,
     ),
     Workspace(Box<Result<crate::membership::Outcome, crate::core::SquadError>>),
+    DeleteSquadLeadPreview(Box<workspace::delete_squad::LeadPreview>),
     RenameMember(Box<workspace::rename_member::Completed>),
     CloseMember(Box<workspace::close_member::Completed>),
     Message(String),
@@ -620,6 +621,14 @@ fn execute(core: &Core, request: Request) -> Result<ActionOutcome, String> {
                 cronboard::preview::run(*task, jiff::Timestamp::now().as_millisecond()),
             )));
         }
+        Request::DeleteSquadLeadPreview(room) => {
+            let result = room
+                .admit(core)
+                .and_then(|_| crate::membership::publish::preview_after_delete(core, &room.id));
+            return Ok(ActionOutcome::DeleteSquadLeadPreview(Box::new(
+                workspace::delete_squad::LeadPreview { room, result },
+            )));
+        }
         Request::WorkspaceOperation(change) => {
             return Ok(match change {
                 workspace::manage::Change::Membership(operation) => {
@@ -627,10 +636,6 @@ fn execute(core: &Core, request: Request) -> Result<ActionOutcome, String> {
                         &operation,
                         crate::membership::workspace::Operation::Lead { .. }
                             | crate::membership::workspace::Operation::Create { lead: Some(_), .. }
-                            | crate::membership::workspace::Operation::DeleteSquad {
-                                lead: true,
-                                ..
-                            }
                     );
                     ActionOutcome::Workspace(Box::new(Config::load(core).and_then(|mut config| {
                         let outcome =
@@ -1785,6 +1790,9 @@ fn session(
                             Ok(ActionOutcome::CronPreview(outcome)) => {
                                 let (task, result) = *outcome;
                                 app.cron_review_ready(task, result);
+                            }
+                            Ok(ActionOutcome::DeleteSquadLeadPreview(preview)) => {
+                                app.finished_delete_squad_lead_preview(*preview);
                             }
                             Ok(ActionOutcome::Workspace(outcome)) => {
                                 app.finished_workspace(*outcome)

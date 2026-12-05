@@ -263,6 +263,7 @@ pub enum Request {
         edit: crate::config::LabelEdit,
     },
     WorkspaceOperation(super::workspace::manage::Change),
+    DeleteSquadLeadPreview(crate::membership::workspace::RoomTarget),
     MemberPlacement(Box<super::workspace::placement::Save>),
     /// A cron job control, with its actor, job and viewed revision resolved.
     CronPreview(Box<super::cronboard::preview::Task>),
@@ -309,6 +310,7 @@ impl Request {
             Self::MemberLabel { .. } => "Saving label…",
             Self::LabelEdit { .. } => "Saving labels…",
             Self::WorkspaceOperation(_) => "Applying workspace operation…",
+            Self::DeleteSquadLeadPreview(_) => "Reviewing the leads update…",
             Self::MemberPlacement(_) => "Saving member placement…",
             Self::CronPreview(_) => "Reading the timer preview…",
             Self::Cron(_) => "Updating the job…",

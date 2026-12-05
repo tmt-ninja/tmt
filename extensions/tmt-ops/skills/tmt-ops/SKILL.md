@@ -108,6 +108,8 @@ tmt ops squad set <member> pending="approve the token rotation plan"
 tmt ops squad set <member> pending=               # clear it once answered
 tmt ops squad set <member> pr_link=https://github.com/acme/app/pull/412
 tmt ops squad rm <name>                           # leaves the squad; the agent keeps running
+tmt ops squad delete <squad> --print               # review who moves; makes no changes
+tmt ops squad delete <squad> --yes                 # move agents to Common pool and retire the room; keep history
 ```
 
 - `task` describes what the member is doing; `pending` describes what it waits

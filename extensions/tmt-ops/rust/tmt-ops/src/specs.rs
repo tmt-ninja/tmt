@@ -27,6 +27,13 @@ macro_rules! spec {
     };
 }
 
+pub const DELETE_SQUAD: &CommandSpec = spec!(
+    "delete", "Delete a squad and move its agents to Common pool",
+    details = "Agents keep running and room history is kept. Use --print to see who moves. Noninteractive deletion requires --yes.",
+    ["Review a squad deletion" => "tmt ops squad delete product --print",
+     "Delete the reviewed squad" => "tmt ops squad delete product --yes"]
+);
+
 pub const RENAME: &CommandSpec = spec!(
     "rename", "Rename a squad while retaining its room and history",
     details = "A partial result retains the renamed room and prints an explicit repair command; no automatic retry or room-name rollback.",
