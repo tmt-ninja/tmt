@@ -894,14 +894,17 @@ outcomes. They are the operations behind `tmt stop` and `tmt rm` and share one
 implementation with them.
 
 **Stop.** `identity.stop` stops only a private main process proven by PID and
-start under a verified pane binding. On tmux, the lifecycle driver's graceful
-quit is sent only after rechecking both the binding and the agent in the pane's
-foreground. Claude uses Escape, `/exit`, then Enter. Codex uses `/quit` and Enter.
+start under a verified pane binding. On tmux and the built-in host, the lifecycle
+driver's graceful quit is sent one key at a time, each only after rechecking the
+binding and the exact process. tmux then checks the agent leads the pane's
+foreground; on the built-in host the member's supervisor makes that check and
+types the key, and it types only Escape, Enter or a short slash command. Claude
+uses Escape, `/exit`, then Enter. Codex uses `/quit` and Enter.
 After up to 10 s to exit, Core rechecks ownership and sends one TERM if the
 agent is still running. After another 10 s, it rechecks again before sending one
 KILL to the same incarnation, then observes exit for up to 3 s. Without a safe
-quit input path (built-in PTY, third-party hosts or a driver without quit),
-Core starts at TERM. Failed proof refuses the action without retry. The binding
+quit input path (third-party hosts, a built-in supervisor from before this
+control, or a driver without quit), Core starts at TERM. Failed proof refuses the action without retry. The binding
 and remembered session stay, so `tmt resume` works afterwards. A stopped
 built-in member is no longer restored by default. Success,
 `{outcome, identityId, name}`, means the agent is proven not running:

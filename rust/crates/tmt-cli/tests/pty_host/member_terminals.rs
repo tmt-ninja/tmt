@@ -765,6 +765,55 @@ fn removing_a_member_or_losing_its_supervisor_ends_its_terminals() {
     assert!(world.clean());
 }
 
+fn stop_started_member(ignore_quit: bool) -> (World, Vec<String>) {
+    let mut world = World::new();
+    let provider = super::e2e::replying_provider(&mut world);
+    if ignore_quit {
+        fs::write(world.root.join("alpha.ignore-quit"), b"").unwrap();
+    }
+    let started = world.run(&[
+        "run",
+        "--no-channel",
+        "--save",
+        "alpha",
+        provider.to_str().unwrap(),
+    ]);
+    assert!(started.status.success(), "{started:?}");
+    record_provider_session(&world, None, super::e2e::SESSION);
+    world.remember();
+    let stopped = world.run(&["stop", "alpha"]);
+    assert!(stopped.status.success(), "{stopped:?}");
+    let lines = fs::read_to_string(world.root.join("alpha.lines"))
+        .unwrap_or_default()
+        .lines()
+        .map(str::to_owned)
+        .collect();
+    (world, lines)
+}
+
+#[test]
+fn stop_types_the_agents_own_quit_on_the_built_in_host() {
+    let (mut world, lines) = stop_started_member(false);
+    // Escape, /exit and Enter reached the agent as one typed line; it quit by itself.
+    assert_eq!(
+        lines.last().map(String::as_str),
+        Some("\u{1b}/exit"),
+        "{lines:?}"
+    );
+    assert!(world.clean());
+}
+
+#[test]
+fn stop_falls_back_to_term_when_the_agent_ignores_its_quit() {
+    let (mut world, lines) = stop_started_member(true);
+    assert_eq!(
+        lines.last().map(String::as_str),
+        Some("\u{1b}/exit"),
+        "{lines:?}"
+    );
+    assert!(world.clean());
+}
+
 #[test]
 fn stopping_a_member_with_close_closes_its_terminals() {
     let mut world = World::new();

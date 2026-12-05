@@ -1851,6 +1851,103 @@ fn an_extra_terminal_names_its_owner_and_says_when_a_program_holds_it() {
     close(&terminal.directory, &terminal.id);
 }
 
+fn incarnation(pid: u64) -> tmt_core::endpoint::ProcessIncarnation {
+    match crate::process::runtime::observe_runtime_process(
+        &crate::process::UnixCommandRunner,
+        pid,
+        Instant::now() + WAIT,
+    )
+    .unwrap()
+    {
+        crate::process::runtime::ProcessObservation::Live(process) => process,
+        other => panic!("process {pid} is not live: {other:?}"),
+    }
+}
+
+#[test]
+fn a_stop_key_is_typed_only_for_the_exact_foreground_process() {
+    use tmt_pty_protocol::{Control, ControlReply, FEATURE_STOP_KEYS, StopKey, StopKeyResult};
+    let member = Member::start(&["sh", "-c", "read l; echo got:[$l]"]);
+    let mut client = member.connect();
+    assert_eq!(
+        client.control(Control::Features, WAIT).unwrap(),
+        ControlReply::Features(FEATURE_STOP_KEYS)
+    );
+    let agent = incarnation(u64::from(member.pid));
+    let key =
+        |process: &tmt_core::endpoint::ProcessIncarnation, start: &str, key| Control::StopKey {
+            pid: process.pid(),
+            start: start.into(),
+            key,
+        };
+    // This test process is alive but outside the terminal's foreground group.
+    let outsider = incarnation(u64::from(std::process::id()));
+    assert_eq!(
+        client
+            .control(
+                key(
+                    &outsider,
+                    outsider.start_identity(),
+                    StopKey::Command("/no".into())
+                ),
+                WAIT
+            )
+            .unwrap(),
+        ControlReply::StopKeyed(StopKeyResult::NotForeground)
+    );
+    assert_eq!(
+        client
+            .control(
+                key(
+                    &agent,
+                    "ps-v1:not its start",
+                    StopKey::Command("/no".into())
+                ),
+                WAIT
+            )
+            .unwrap(),
+        ControlReply::StopKeyed(StopKeyResult::Replaced)
+    );
+    for typed in [StopKey::Command("/exit".into()), StopKey::Enter] {
+        assert_eq!(
+            client
+                .control(key(&agent, agent.start_identity(), typed), WAIT)
+                .unwrap(),
+            ControlReply::StopKeyed(StopKeyResult::Typed)
+        );
+    }
+    // Only the exact foreground process's keys arrived: nothing from the refusals.
+    collect(&mut client, says("got:[/exit]"));
+    collect(&mut client, exited(Exit::Code(0)));
+    member.finish().unwrap();
+}
+
+#[test]
+fn an_extra_terminal_types_no_stop_key() {
+    use tmt_pty_protocol::{Control, ControlReply, StopKey};
+    let terminal = start_terminal(&["/bin/sh", "-i"], alive());
+    let mut client = terminal.connect();
+    assert_eq!(
+        client.control(Control::Features, WAIT).unwrap(),
+        ControlReply::Features(0)
+    );
+    let shell = incarnation(u64::from(terminal.pid));
+    assert!(matches!(
+        client
+            .control(
+                Control::StopKey {
+                    pid: shell.pid(),
+                    start: shell.start_identity().into(),
+                    key: StopKey::Enter,
+                },
+                WAIT
+            )
+            .unwrap(),
+        ControlReply::Error(_)
+    ));
+    close(&terminal.directory, &terminal.id);
+}
+
 #[test]
 fn a_member_supervisor_is_not_a_terminal() {
     let member = Member::start(&["sh", "-c", "sleep 30"]);

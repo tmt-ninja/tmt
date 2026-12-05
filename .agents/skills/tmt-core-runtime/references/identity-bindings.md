@@ -382,8 +382,10 @@ pane ([list detected panes](../../../../contracts/identity-status-v1.md#list-det
   skips the probe and the stale check. A stale refusal carries `error.reason: session_stale`. Read `error.reason` with
   `error.code`: a runtime refusal keeps its own reason vocabulary.
 - Explicit `tmt stop` and `identity.stop` share binding and private-main proof with
-  move. With tmux and a provider quit command, recheck the exact foreground
-  process before each quit key. Hosts without verified quit input start at TERM.
+  move. With tmux or the built-in host and a provider quit command, recheck the
+  exact foreground process before each quit key (on the built-in host the
+  supervisor's `StopKey` control makes the foreground check and types the key).
+  Hosts without verified quit input start at TERM.
   Wait for exit outside the writer. After a 10-second quit or TERM allowance,
   recheck the binding and process before the next action. Send TERM and KILL at
   most once each to the recorded incarnation. Only conclusive exit succeeds.

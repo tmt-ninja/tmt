@@ -8,8 +8,9 @@
 mod control;
 mod output_sanitizer;
 pub use control::{
-    COMMAND_LIMIT, Control, ControlReply, NAME_LIMIT, RelaunchKind, TerminalRunResult,
-    display_name, script, staged, valid_command,
+    COMMAND_LIMIT, Control, ControlReply, FEATURE_STOP_KEYS, NAME_LIMIT, RelaunchKind,
+    STOP_COMMAND_LIMIT, StopKey, StopKeyResult, TerminalRunResult, display_name, script, staged,
+    stop_command, valid_command,
 };
 
 pub use output_sanitizer::{OutputSanitizer, sanitize_output};
@@ -244,7 +245,7 @@ impl Frame for ClientMessage {
 
     fn read(kind: u8, payload: &[u8]) -> Result<Self, ProtocolError> {
         match kind {
-            0x20..=0x32 => Control::read(kind, payload).map(Self::Control),
+            0x20..=0x34 => Control::read(kind, payload).map(Self::Control),
             HELLO => {
                 let [v0, v1] = payload else {
                     return Err(ProtocolError::Malformed("a hello is two bytes"));
