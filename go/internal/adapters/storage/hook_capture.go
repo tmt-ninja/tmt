@@ -116,18 +116,18 @@ func (s *Storage) CommitCapture(ctx context.Context, event core.HookCaptureEvent
 	return commitCapture(ctx, event, s.transact)
 }
 
-// CommitIndependentClaudeDirectCapture is native capture_turn_end for the
+// CommitIndependentDirectCapture is native capture_turn_end for the
 // definitely unavailable queue path. The receipt names the batch observed
 // at preparation, even when this writer has to create a batch for the final.
-func (s *Storage) CommitIndependentClaudeDirectCapture(ctx context.Context, event core.HookCaptureEvent,
+func (s *Storage) CommitIndependentDirectCapture(ctx context.Context, event core.HookCaptureEvent,
 	p ports.HookCapturePreparation,
 ) (core.HookCaptureReceipt, error) {
 	c := event.Capture
-	if !event.Valid() || c == nil || p.Driver != core.DriverClaude || c.Provider != string(p.Driver) ||
+	if !event.Valid() || c == nil || p.Driver != core.DriverClaude && p.Driver != core.DriverCodex || c.Provider != string(p.Driver) ||
 		p.Expected.Server.Host != "tmux" || p.Owner != (core.ProcessIncarnation{}) || p.Expected.Session.LaunchOwner != nil ||
 		c.Identity != p.Expected.IdentityID || c.Binding != p.Expected.ID || c.Session != p.ProviderSession ||
-		c.PID != p.Runtime.PID || c.Start != p.Runtime.StartIdentity || c.NowMs != p.ObservedAtMs {
-		return core.HookCaptureReceipt{}, errors.New("invalid independent Claude direct capture")
+		c.PID != p.Runtime.PID || c.Start != p.Runtime.StartIdentity || c.NowMs != p.ObservedAtMs || !equalOptionalText(c.Turn, p.Turn) {
+		return core.HookCaptureReceipt{}, errors.New("invalid independent direct capture")
 	}
 	var receipt core.HookCaptureReceipt
 	err := s.transact(ctx, false, func(r records) error {
@@ -144,7 +144,7 @@ func (s *Storage) CommitIndependentClaudeDirectCapture(ctx context.Context, even
 			recorded.Batch, recorded.Provisional = nil, false
 		}
 		now := uint64(time.Now().UnixMilli())
-		outcome, err := commitIndependentClaudeDirect(r, recorded, p, now)
+		outcome, err := commitIndependentDirect(r, recorded, p, now)
 		if err != nil {
 			return err
 		}
@@ -155,7 +155,7 @@ func (s *Storage) CommitIndependentClaudeDirectCapture(ctx context.Context, even
 	return receipt, err
 }
 
-func commitIndependentClaudeDirect(r records, recorded core.HookPendingCapture, p ports.HookCapturePreparation,
+func commitIndependentDirect(r records, recorded core.HookPendingCapture, p ports.HookCapturePreparation,
 	now uint64,
 ) (core.HookCaptureOutcome, error) {
 	fresh, err := readCapturePreparation(r, p, true)
@@ -188,7 +188,7 @@ func commitIndependentClaudeDirect(r records, recorded core.HookPendingCapture, 
 	}
 	if recorded.Batch == nil {
 		id, err := beginPromptBatch(r, promptBoundary{binding: p.Expected, driver: p.Driver, runtime: p.Runtime,
-			session: recorded.Session, now: recorded.NowMs})
+			session: recorded.Session, turn: recorded.Turn, now: recorded.NowMs})
 		if err != nil {
 			return "", err
 		}
@@ -300,6 +300,25 @@ func commitHookFinal(r records, c *core.HookPendingCapture, usage bool, now uint
 	}
 	if !batchExists {
 		if !c.Provisional {
+			// Native associates a refused stale-turn diagnostic with the
+			// currently recorded batch, even when its turn differs. This
+			// grants no authority to retain a final.
+			if current && c.Provider == string(core.DriverCodex) && c.Admitted == core.HookCaptureNoAdmittedStart {
+				var independent bool
+				err := r.one(`SELECT EXISTS(SELECT 1 FROM bindings
+					WHERE identity_id=? AND id=? AND transport='tmux' AND launch_owner_pid IS NULL)`,
+					c.Identity, c.Binding).Scan(&independent)
+				if err != nil {
+					return "", err
+				}
+				if independent {
+					attributable, err := unpublishedCaptureAttributable(r, c, now)
+					if err != nil || !attributable {
+						return c.Admitted, err
+					}
+					return c.Admitted, recordHookFailure(r, c, true, false)
+				}
+			}
 			return core.HookCaptureMissingBatch, nil
 		}
 		var closed *uint64

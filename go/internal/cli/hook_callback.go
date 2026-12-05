@@ -219,6 +219,10 @@ func (app application) dispatchHook(ctx context.Context, root home.Root, inv inv
 			scope = &launch
 		}
 		if activity, decoded := codex.DecodeActivityHook(body); decoded {
+			if scope == nil && !inv.has("activity-only") && activity.Kind != codex.HookTurnStarted &&
+				!activity.Interrupted && app.observeIndependentCodexStop(ctx, root, activity) {
+				return hookReport{}
+			}
 			return app.runCodexActivity(ctx, root, scope, activity, inv.has("activity-only"))
 		}
 		return app.runCodexLifecycle(ctx, root, body, scope)

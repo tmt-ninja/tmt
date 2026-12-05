@@ -267,14 +267,14 @@ func (app application) observeIndependentClaudeStop(ctx context.Context, root ho
 		if err != nil {
 			noteHookFailure(ctx)
 		} else if event != nil {
-			app.publishIndependentClaudeStop(ctx, root, preparation, *event)
+			app.publishIndependentStop(ctx, root, preparation, *event)
 		}
 		return hookReport{}
 	})
 	return handled
 }
 
-func (app application) publishIndependentClaudeStop(ctx context.Context, root home.Root,
+func (app application) publishIndependentStop(ctx context.Context, root home.Root,
 	preparation ports.HookCapturePreparation, event core.HookCaptureEvent,
 ) {
 	captured, err := settlePreparedProviderCapture(ctx, event, func(ctx context.Context, event core.HookCaptureEvent) (core.HookPublication, error) {
@@ -287,7 +287,7 @@ func (app application) publishIndependentClaudeStop(ctx context.Context, root ho
 		if writer == nil {
 			return core.HookCaptureReceipt{}, errors.New("direct capture writer unavailable")
 		}
-		receipt, err := writer.CommitIndependentClaudeDirectCapture(ctx, event, preparation)
+		receipt, err := writer.CommitIndependentDirectCapture(ctx, event, preparation)
 		closeErr := writer.Close()
 		if err == nil {
 			err = closeErr

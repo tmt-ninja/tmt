@@ -195,10 +195,11 @@ func prepareCaptureEvent(r records, p ports.HookCapturePreparation) (*core.HookC
 func readCapturePreparation(r records, p ports.HookCapturePreparation, direct bool) (*core.HookPendingCapture, error) {
 	pi, agy := p.Driver == piDriver, p.Driver == agyDriver
 	unowned := p.Owner == (core.ProcessIncarnation{})
-	independentClaude := p.Driver == core.DriverClaude && unowned && p.Expected.Server.Host == "tmux"
-	fenced := pi || agy || independentClaude
-	if fenced && (p.CaptureSelectionFingerprint == "" || p.Turn != nil) ||
-		independentClaude && (p.Interrupted || p.FollowUp.Usage || p.FollowUp.Learning != nil || p.FollowUp.Transcript != nil) ||
+	independent := (p.Driver == core.DriverClaude || p.Driver == core.DriverCodex) && unowned && p.Expected.Server.Host == "tmux"
+	fenced := pi || agy || independent
+	codex := independent && p.Driver == core.DriverCodex
+	if fenced && (p.CaptureSelectionFingerprint == "" || (p.Turn != nil) != codex) ||
+		independent && (p.Interrupted || p.FollowUp.Usage || p.FollowUp.Learning != nil || p.FollowUp.Transcript != nil) ||
 		pi && p.Continuation || agy && p.FollowUp.Learning != nil {
 		return nil, nil
 	}
@@ -214,7 +215,7 @@ func readCapturePreparation(r records, p ports.HookCapturePreparation, direct bo
 		session.ProviderSessionID == nil || *session.ProviderSessionID != p.ProviderSession {
 		return nil, nil
 	}
-	if independentClaude && (session.PlainProgram != nil || p.Runtime.PID == binding.PanePID &&
+	if independent && (session.PlainProgram != nil || p.Runtime.PID == binding.PanePID &&
 		(binding.PaneIncarnation == nil || *binding.PaneIncarnation != p.Runtime.StartIdentity)) {
 		return nil, nil
 	}
@@ -239,11 +240,15 @@ func readCapturePreparation(r records, p ports.HookCapturePreparation, direct bo
 	var remembered, providerSession, mode *string
 	var document *string
 	var version *uint16
+	requiredMode := "default"
+	if codex {
+		requiredMode = string(core.ResumeRuntimeEmbedded)
+	}
 	err = r.one(`SELECT remembered_harness,provider_session_id,runtime_mode,driver_state,driver_state_version
 		FROM identity_session_preferences WHERE identity_id=?`, binding.IdentityID).
 		Scan(&remembered, &providerSession, &mode, &document, &version)
 	if isNoRows(err) || err == nil && (remembered == nil || providerSession == nil ||
-		*remembered != string(p.Driver) || *providerSession != p.ProviderSession || fenced && (mode == nil || *mode != "default")) {
+		*remembered != string(p.Driver) || *providerSession != p.ProviderSession || fenced && (mode == nil || *mode != requiredMode)) {
 		return nil, nil
 	}
 	if err != nil {

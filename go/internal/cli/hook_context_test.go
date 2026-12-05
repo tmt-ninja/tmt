@@ -396,6 +396,12 @@ func TestIndependentCodexPromptContextMatchesNative(t *testing.T) {
 	checkIndependentContextPair(t, "codex", "")
 }
 
+func TestIndependentCodexStopMatchesNative(t *testing.T) {
+	for _, mode := range []string{"queued", "missing-queue"} {
+		t.Run(mode, func(t *testing.T) { checkIndependentContextPair(t, "codex", mode) })
+	}
+}
+
 func TestIndependentCodexLocatorsRefusePresentEmptyValues(t *testing.T) {
 	for _, key := range []string{"TMT_GO_HOOK_LAUNCH", "TMT_LAUNCH_OBSERVATION", "TMT_CODEX_CHANNEL_BINDING", "TMT_CODEX_CHANNEL_GENERATION"} {
 		for _, value := range []string{"", "incomplete"} {
@@ -651,17 +657,22 @@ IFS= read -r keep
 		if got := event(7, session); got != want {
 			t.Fatalf("prompt after startup = %q, want %q", got, want)
 		}
+		index := 8
+		if stopMode != "" {
+			checkIndependentCodexStops(t, ctx, root, db, stopMode, session, send)
+			index += 3
+		}
 		run(env, "extension", "hooks", "disable", "ctxfix", "--json")
-		if got := event(8, session); got != "" {
+		if got := event(index, session); got != "" {
 			t.Fatalf("disabled extension prompt = %q", got)
 		}
 		run(env, "extension", "hooks", "enable", "ctxfix", "--json")
-		if got := event(9, session); got != want {
+		if got := event(index+1, session); got != want {
 			t.Fatalf("re-enabled extension prompt = %q, want %q", got, want)
 		}
-		endIndex, wantCalls = 10, wantCalls+"context\ncontext\n"
+		endIndex, wantCalls = index+2, wantCalls+"context\ncontext\n"
 	}
-	if stopMode != "" {
+	if provider == "claude" && stopMode != "" {
 		checkIndependentClaudeStops(t, ctx, root, db, stopMode, session, want, send, event)
 		endIndex, wantCalls = 11, wantCalls+"context\n"
 	}
@@ -677,6 +688,50 @@ IFS= read -r keep
 	}
 	calls(wantCalls)
 	return strings.ReplaceAll(strings.ReplaceAll(start, world, "<home>"), string(named.ID), "<identity>")
+}
+
+func checkIndependentCodexStops(t *testing.T, ctx context.Context, root home.Root, db *sql.DB,
+	mode, session string, send func(int, string) string,
+) {
+	t.Helper()
+	queuePath := filepath.Join(root.Dir, "hook-writes.db")
+	if _, err := os.Lstat(queuePath); err != nil {
+		t.Fatal(err)
+	}
+	if mode == "missing-queue" {
+		for _, suffix := range []string{"", "-wal", "-shm", "-journal"} {
+			if err := os.Remove(queuePath + suffix); err != nil && !os.IsNotExist(err) {
+				t.Fatal(err)
+			}
+		}
+	}
+	for offset, stop := range []struct{ turn, final, want string }{
+		{"older-turn", "foreign answer", `[[],[["no_admitted_start",0]]]`},
+		{"fixture-turn", "exact Codex final", `[["exact Codex final"],[["committed",0],["no_admitted_start",0]]]`},
+		{"fixture-turn", "exact Codex final", `[["exact Codex final"],[["committed",0],["duplicate",0],["no_admitted_start",0]]]`},
+	} {
+		if got := send(8+offset, fmt.Sprintf(`{"hook_event_name":"Stop","session_id":%q,"turn_id":%q,"stop_hook_active":false,"last_assistant_message":%q}`,
+			session, stop.turn, stop.final)); got != "" {
+			t.Fatalf("ownerless Codex Stop output = %q", got)
+		}
+		if mode == "queued" {
+			waitPrivateHookCaptures(t, ctx, root)
+			waitForPrivateFake(t, ctx, func() (bool, error) {
+				logs, err := filepath.Glob(filepath.Join(root.Dir, "hook-flush-*.log"))
+				return len(logs) == 0, err
+			})
+		} else if _, err := os.Lstat(queuePath); !os.IsNotExist(err) {
+			t.Fatalf("direct Stop created a hook queue: %v", err)
+		}
+		var got string
+		if err := db.QueryRowContext(ctx, `SELECT json_array(
+			json((SELECT json_group_array(text) FROM recent_responses)),
+			json((SELECT json_group_array(json_array(outcome,batch_id IS NULL))
+				FROM (SELECT outcome,batch_id FROM hook_capture_receipts ORDER BY outcome))) )`).Scan(&got); err != nil ||
+			got != stop.want {
+			t.Fatalf("ownerless Codex capture rows = %s (%v), want %s", got, err, stop.want)
+		}
+	}
 }
 
 func checkIndependentClaudeStops(t *testing.T, ctx context.Context, root home.Root, db *sql.DB,

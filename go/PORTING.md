@@ -2943,7 +2943,13 @@ the job-style advisory wake in orch_job_wake.go; decide whether to keep it
   Codex lifecycle handoff above 6fac3c9b82: `hook_codex.go::runCodexLifecycle`,
   `hook_codex_activity.go::runIndependentCodexLifecycle`, and
   `storage/codex_hook.go::ObserveIndependentCodexLifecycle`.
-  Ownerless Codex ordinary Stop is the next slice.
+  Ownerless Codex ordinary Stop prepares only the embedded binding and
+  exact correlated turn. The stale-turn receipt records no_admitted_start
+  without retaining a final; definite queue unavailability uses the same
+  original-batch fence as Claude. Codex Stop handoff above 5b56c4ba8b:
+  `hook_callback.go::dispatchHook`, `hook_codex_activity.go::observeIndependentCodexStop`,
+  `hook_digest.go::publishIndependentStop`, `storage/hook_capture_prepare.go::readCapturePreparation`,
+  and `storage/hook_capture.go::CommitIndependentDirectCapture`, `commitIndependentDirect` and `commitHookFinal`.
   Landed: poc/go is 8219a1b3c0 (12-05 ~08:40 JST). It holds the CLI-30 batch
   2 API pairs; the Digest claim, flush and wake.step pairs, offline and
   live; the orch pairs and why producers and the live 'orch job send' pair,

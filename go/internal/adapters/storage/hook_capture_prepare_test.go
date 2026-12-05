@@ -70,7 +70,7 @@ func TestIndependentClaudeDirectCaptureFencesAbsentBatch(t *testing.T) {
 				wantOutcome, wantFinals = core.HookCaptureNotApplicable, 0
 			}
 			for range 2 {
-				receipt, err := store.CommitIndependentClaudeDirectCapture(ctx, *event, p)
+				receipt, err := store.CommitIndependentDirectCapture(ctx, *event, p)
 				if err != nil || receipt.Outcome != wantOutcome || receipt.BatchID != nil || receipt.EventID != event.ID {
 					t.Fatalf("direct receipt = %+v (%v), want %s with no recorded batch", receipt, err, wantOutcome)
 				}
@@ -86,6 +86,77 @@ func TestIndependentClaudeDirectCaptureFencesAbsentBatch(t *testing.T) {
 				t.Fatalf("direct capture rows = %d finals, %d provisional batches, %d receipts (%v)", finals, provisionalRows, receipts, err)
 			}
 		})
+	}
+}
+
+func TestIndependentCodexStopPreservesTheAdmittedTurn(t *testing.T) {
+	parallelStorageFixture(t)
+	store := bindingFixture(t)
+	ctx := t.Context()
+	binding := publishBindingFixture(t, store, reservationFixture(bindingID1, bindingOwnerID, "%1"))
+	adoption := initialSessionTestInput(resumeFixtureSnapshot(t, store, binding.IdentityID), core.DriverCodex)
+	writeBindingTest(t, store, func(tx ports.StoreTx) error {
+		ok, err := tx.Bindings().AdoptInitialSession(adoption)
+		requireBindingChange(t, ok, err, true)
+		return nil
+	})
+	binding = *resumeFixtureSnapshot(t, store, binding.IdentityID).PriorBinding
+	now := uint64(time.Now().UnixMilli())
+	observeCodexFixture(t, store, ports.CodexHookObservation{Expected: binding, Runtime: adoption.Runtime,
+		Session: adoption.ProviderSession, Mode: core.ResumeRuntimeEmbedded, Kind: core.CodexHookTurnStarted,
+		Turn: "exact-turn", ObservedAtMs: now}, true)
+	var selection string
+	if err := store.Read(ctx, func(tx ports.StoreTx) error {
+		var err error
+		selection, err = tx.Bindings().ReadCaptureSelectionFingerprint(binding.ID)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	p := ports.HookCapturePreparation{Expected: binding, Runtime: adoption.Runtime, Driver: core.DriverCodex,
+		ProviderSession: adoption.ProviderSession, CaptureSelectionFingerprint: selection, ObservedAtMs: now + 2,
+		Turn: new("older-turn"), Final: &core.HookFinalText{Text: "answer", OriginalBytes: 6}}
+	before := resumeFixtureSnapshot(t, store, binding.IdentityID)
+	stale, err := store.PrepareHookCapture(ctx, p)
+	if err != nil || stale == nil || stale.Capture.Batch == nil || stale.Capture.Admitted != core.HookCaptureNoAdmittedStart {
+		t.Fatalf("stale Stop event = %+v (%v)", stale, err)
+	}
+	for _, direct := range []bool{false, true} {
+		// Distinct receipts exercise both ingestion and direct commit.
+		event := *stale
+		if direct {
+			id, err := newStorageUUID()
+			if err != nil {
+				t.Fatal(err)
+			}
+			event.ID = core.HookEventID(id)
+		}
+		var receipt core.HookCaptureReceipt
+		if direct {
+			receipt, err = store.CommitIndependentDirectCapture(ctx, event, p)
+		} else {
+			receipt, err = store.CommitCapture(ctx, event)
+		}
+		if err != nil || receipt.Outcome != core.HookCaptureNoAdmittedStart || !equalOptionalText(receipt.BatchID, event.Capture.Batch) {
+			t.Fatalf("direct=%t stale receipt = %+v (%v)", direct, receipt, err)
+		}
+		after := resumeFixtureSnapshot(t, store, binding.IdentityID)
+		if after.Selected == nil || after.Selected.State == nil || *after.Selected.State != *before.Selected.State {
+			t.Fatal("stale Stop changed the admitted turn")
+		}
+	}
+	var finals int
+	if err := store.db.QueryRowContext(ctx, "SELECT count(*) FROM recent_responses").Scan(&finals); err != nil || finals != 0 {
+		t.Fatalf("stale Stop retained %d finals (%v)", finals, err)
+	}
+	p.Turn = new("exact-turn")
+	exact, err := store.PrepareHookCapture(ctx, p)
+	if err != nil || exact == nil || exact.Capture.Admitted != core.HookCaptureCommitted {
+		t.Fatalf("exact Stop event = %+v (%v)", exact, err)
+	}
+	receipt, err := store.CommitIndependentDirectCapture(ctx, *exact, p)
+	if err != nil || receipt.Outcome != core.HookCaptureCommitted || !equalOptionalText(receipt.BatchID, exact.Capture.Batch) {
+		t.Fatalf("exact direct receipt = %+v (%v)", receipt, err)
 	}
 }
 

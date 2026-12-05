@@ -105,6 +105,39 @@ func (app application) runIndependentCodexLifecycle(ctx context.Context, root ho
 	})
 }
 
+func (app application) observeIndependentCodexStop(ctx context.Context, root home.Root, stop codex.ActivityHook) bool {
+	var selection string
+	_, handled := app.withIndependentCodex(ctx, root, &selection, func(store ports.Store, current *core.ResumeSnapshot,
+		_ core.EndpointProbe, incarnation core.ProcessIncarnation, read func() (*core.ResumeSnapshot, error),
+	) output.Report {
+		capture, ok := store.(ports.CaptureStore)
+		if !ok {
+			return hookReport{}
+		}
+		current = admitIndependentHookKey(ctx, store, current, incarnation, core.DriverCodex, stop.Session, read)
+		if current == nil || !hookCommitAllowed(ctx) {
+			return hookReport{}
+		}
+		var model *string
+		if stop.Model != "" {
+			model = &stop.Model
+		}
+		preparation := ports.HookCapturePreparation{
+			Expected: *current.PriorBinding, Runtime: incarnation, Driver: core.DriverCodex, ProviderSession: stop.Session,
+			Turn: &stop.Turn, Model: model, Continuation: stop.Kind == codex.HookContinuationEnded,
+			Final: stop.Final, ObservedAtMs: hookNowMs(), CaptureSelectionFingerprint: selection,
+		}
+		event, err := capture.PrepareHookCapture(ctx, preparation)
+		if err != nil {
+			noteHookFailure(ctx)
+		} else if event != nil {
+			app.publishIndependentStop(ctx, root, preparation, *event)
+		}
+		return hookReport{}
+	})
+	return handled
+}
+
 func (app application) runCodexActivity(ctx context.Context, root home.Root, launch *hookCoordinates,
 	event codex.ActivityHook, activityOnly bool,
 ) output.Report {
