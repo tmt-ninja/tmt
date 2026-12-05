@@ -25,7 +25,7 @@ it('keeps app shell enhancements out of frame and export styles while styling au
   const scrollUnder = 'data-shell-scroll-under';
   const appOnly = shared.slice(shared.indexOf(start) + start.length, shared.indexOf(end));
   expect(appOnly).toContain(flatBar);
-  expect(appOnly).toContain(`.tmt-ui-shell [${scrollUnder}=inner]`);
+  expect(appOnly).toContain(`.tmt-ui-shell [${scrollUnder}]`);
   expect(appOnly).toContain('.tmt-ui-topbar[data-pill-title]');
   for (const css of [staticCss, pageUiStyle]) {
     expect(css).not.toContain(start);

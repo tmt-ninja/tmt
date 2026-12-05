@@ -654,34 +654,36 @@ export function mountShell(
     () => setOpen(false),
   );
   bar.after(menu);
-  // Only a host header without the shared bar reads the pill's width, so only then does the root
-  // carry it: a page under the shared bar needs no pill-width property. A hidden pill reserves nothing,
-  // and the stylesheet's 0px default stands.
-  const reserve = () => {
-    const width =
-      !root.hasAttribute('data-topbar') && bar.querySelector('.tmt-ui-header')
-        ? open.offsetWidth
-        : 0;
-    if (width > 0) root.style.setProperty('--tmt-ui-shell-open-width', `${width}px`);
-    else root.style.removeProperty('--tmt-ui-shell-open-width');
+  // Publish the physical bar and pill geometry once for all hosted route scrollers.
+  const measureChrome = () => {
+    const height = bar.offsetHeight;
+    const bounds = bar.getBoundingClientRect();
+    const pill = open.getBoundingClientRect();
+    const legacy = !root.hasAttribute('data-topbar') && bar.querySelector('.tmt-ui-header');
+    const rtl = getComputedStyle(bar).direction === 'rtl';
+    const metrics = {
+      '--tmt-ui-shell-bar-height': height || undefined,
+      '--tmt-ui-shell-open-width': legacy ? open.offsetWidth || undefined : undefined,
+      '--tmt-ui-shell-pill-top': pill.width ? pill.top - bounds.top : undefined,
+      '--tmt-ui-shell-pill-inline-end': pill.width
+        ? rtl
+          ? bounds.right - pill.left
+          : pill.right - bounds.left
+        : undefined,
+    };
+    for (const [name, value] of Object.entries(metrics)) {
+      if (value === undefined) root.style.removeProperty(name);
+      else root.style.setProperty(name, `${value}px`);
+    }
   };
-  const watchOpen = typeof ResizeObserver === 'function' ? new ResizeObserver(reserve) : undefined;
-  watchOpen?.observe(open);
-  const watchBar = new MutationObserver(reserve);
+  const watchChrome =
+    typeof ResizeObserver === 'function' ? new ResizeObserver(measureChrome) : undefined;
+  watchChrome?.observe(open);
+  watchChrome?.observe(bar, { box: 'border-box' });
+  const watchBar = new MutationObserver(measureChrome);
   watchBar.observe(bar, { childList: true });
   watchBar.observe(root, { attributes: true, attributeFilter: ['data-topbar'] });
-  reserve();
-
-  // Publish the bar's layout height for sticky descendants, including later route headers.
-  const publishBarHeight = () => {
-    const height = bar.offsetHeight;
-    if (height > 0) root.style.setProperty('--tmt-ui-shell-bar-height', `${height}px`);
-    else root.style.removeProperty('--tmt-ui-shell-bar-height');
-  };
-  const watchBarHeight =
-    typeof ResizeObserver === 'function' ? new ResizeObserver(publishBarHeight) : undefined;
-  watchBarHeight?.observe(bar, { box: 'border-box' });
-  publishBarHeight();
+  measureChrome();
 
   const isOpen = () => root.hasAttribute('data-nav-open');
   function setOpen(shown: boolean) {
@@ -1300,11 +1302,12 @@ export function mountShell(
       menuInteractions = [];
       announcement.remove();
       topBar.dispose();
-      watchOpen?.disconnect();
+      watchChrome?.disconnect();
       watchBar.disconnect();
-      watchBarHeight?.disconnect();
       root.style.removeProperty('--tmt-ui-shell-bar-height');
       root.style.removeProperty('--tmt-ui-shell-open-width');
+      root.style.removeProperty('--tmt-ui-shell-pill-top');
+      root.style.removeProperty('--tmt-ui-shell-pill-inline-end');
       document.removeEventListener('keydown', close);
       document.removeEventListener('pointerdown', outside);
       observeTheme.disconnect();

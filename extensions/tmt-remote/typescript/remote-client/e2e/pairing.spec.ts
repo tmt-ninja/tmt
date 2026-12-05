@@ -1733,8 +1733,8 @@ test('browser pages consume shared presentation in both schemes and fit desktop 
               opacity: style.opacity,
               overflow: document.documentElement.scrollWidth > innerWidth,
               // Playwright restores the input caret with an empty style attribute. Shells
-              // publish their measured bar height, and a host header also reserves pill width.
-              // Check every declaration against those two contracts.
+              // publish their measured bar and pill geometry. A legacy host header also reserves
+              // the pill's width. Every declaration must belong to that contract.
               inline: Array.from(
                 document.querySelectorAll('[style]:not([style=""]), style'),
               ).filter((node) => {
@@ -1742,10 +1742,22 @@ test('browser pages consume shared presentation in both schemes and fit desktop 
                 const bar = node.querySelector<HTMLElement>(
                   ':scope > .tmt-ui-shell-content > .tmt-ui-shell-bar',
                 );
+                const barBox = bar?.getBoundingClientRect();
+                const pillBox = bar?.querySelector('.tmt-ui-shell-open')?.getBoundingClientRect();
                 return Array.from(node.style).some((property) => {
                   const value = node.style.getPropertyValue(property).trim();
                   if (property === '--tmt-ui-shell-bar-height')
                     return !bar?.offsetHeight || value !== `${bar.offsetHeight}px`;
+                  if (property === '--tmt-ui-shell-pill-top')
+                    return !pillBox?.width || !barBox || value !== `${pillBox.top - barBox.top}px`;
+                  if (property === '--tmt-ui-shell-pill-inline-end') {
+                    if (!pillBox?.width || !bar || !barBox) return true;
+                    const end =
+                      getComputedStyle(bar).direction === 'rtl'
+                        ? barBox.right - pillBox.left
+                        : pillBox.right - barBox.left;
+                    return value !== `${end}px`;
+                  }
                   return (
                     property !== '--tmt-ui-shell-open-width' ||
                     node.hasAttribute('data-topbar') ||

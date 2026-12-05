@@ -343,7 +343,7 @@ it('passes machineName from the shell answer onto the rail model for the pill me
   expect(shellRail(undefined, { origin, href: `${origin}/` }).machineName).toBeUndefined();
 });
 
-it('publishes the shell bar height while it resizes and clears it on disposal', () => {
+it('publishes physical shell and pill geometry while it resizes and clears it on disposal', () => {
   const observers = new Map<Element, { resize: () => void; disconnect: () => void }>();
   vi.stubGlobal(
     'ResizeObserver',
@@ -364,21 +364,32 @@ it('publishes the shell bar height while it resizes and clears it on disposal', 
   root.append(content);
   let height = 0;
   Object.defineProperty(bar, 'offsetHeight', { get: () => height });
-  const property = '--tmt-ui-shell-bar-height';
+  const barHeight = '--tmt-ui-shell-bar-height';
+  const pillTop = '--tmt-ui-shell-pill-top';
+  const pillEnd = '--tmt-ui-shell-pill-inline-end';
   const shell = mountShell(root, { rail: { main: [], bottom: [] } });
+  const open = root.querySelector<HTMLElement>('.tmt-ui-shell-open')!;
+  bar.getBoundingClientRect = () => new DOMRect(28, 40, 390, height);
+  open.getBoundingClientRect = () => new DOMRect(44, 52, 112, 32);
   const observer = observers.get(bar)!;
   try {
-    expect(root.style.getPropertyValue(property)).toBe('');
+    expect(root.style.getPropertyValue(barHeight)).toBe('');
     height = 56;
     observer.resize();
-    expect(root.style.getPropertyValue(property)).toBe('56px');
+    expect(root.style.getPropertyValue(barHeight)).toBe('56px');
+    expect(root.style.getPropertyValue(pillTop)).toBe('12px');
+    expect(root.style.getPropertyValue(pillEnd)).toBe('128px');
     height = 80;
-    observer.resize();
-    expect(root.style.getPropertyValue(property)).toBe('80px');
+    open.getBoundingClientRect = () => new DOMRect(44, 64, 144, 32);
+    observers.get(open)!.resize();
+    expect(root.style.getPropertyValue(barHeight)).toBe('80px');
+    expect(root.style.getPropertyValue(pillTop)).toBe('24px');
+    expect(root.style.getPropertyValue(pillEnd)).toBe('160px');
   } finally {
     shell.dispose();
     vi.unstubAllGlobals();
   }
   expect(observer.disconnect).toHaveBeenCalledOnce();
-  expect(root.style.getPropertyValue(property)).toBe('');
+  for (const property of [barHeight, pillTop, pillEnd])
+    expect(root.style.getPropertyValue(property)).toBe('');
 });

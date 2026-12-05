@@ -605,13 +605,14 @@ test('hosted routes scroll behind the floating pill without clipping or blocking
             };
             await capture('rest');
 
+            const scroll = route.name === 'all-pages' ? 520 : 240;
             await shellMain.evaluate(
-              (main, { inner, catalog }) => {
+              (main, { inner, catalog, scroll }) => {
                 const scroller = inner ? main.querySelector(inner)! : document.scrollingElement!;
-                if (catalog && scroller.scrollHeight - scroller.clientHeight < 240) {
+                if (catalog && scroller.scrollHeight - scroller.clientHeight < scroll) {
                   throw new Error('The populated catalog must scroll without fixture padding');
                 }
-                if (scroller.scrollHeight - scroller.clientHeight < 240) {
+                if (scroller.scrollHeight - scroller.clientHeight < scroll) {
                   // Empty private routes still exercise their real scroller. Trailing room
                   // cannot be the hit target at the top of the viewport.
                   const tail = document.createElement('div');
@@ -619,9 +620,9 @@ test('hosted routes scroll behind the floating pill without clipping or blocking
                   tail.style.minBlockSize = '100vh';
                   (inner ? scroller : main).append(tail);
                 }
-                scroller.scrollTo(0, 240);
+                scroller.scrollTo(0, scroll);
               },
-              { inner, catalog: route.name === 'all-pages' },
+              { inner, catalog: route.name === 'all-pages', scroll },
             );
             const compact = page.locator('.page-list-controls');
             if (route.name === 'all-pages') {
@@ -633,6 +634,12 @@ test('hosted routes scroll behind the floating pill without clipping or blocking
               const search = await compact.locator('.page-list-search').boundingBox();
               const capsule = await pill.boundingBox();
               expect(search!.x).toBeGreaterThanOrEqual(capsule!.x + capsule!.width);
+              const paint = await compact.evaluate((row) => ({
+                row: getComputedStyle(row).backgroundColor,
+                paper: getComputedStyle(row.closest('.tmt-ui-shell')!).backgroundColor,
+              }));
+              expect(paint.row).toBe(paint.paper);
+              expect(paint.row).not.toBe('rgba(0, 0, 0, 0)');
             }
 
             await expect(bar).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
@@ -653,8 +660,21 @@ test('hosted routes scroll behind the floating pill without clipping or blocking
                   };
                 }, inner),
               )
-              .toEqual({ xInViewport: true, scroll: 240, hitsContent: true, shellHit: false });
+              .toEqual({ xInViewport: true, scroll, hitsContent: true, shellHit: false });
             await capture('scrolled');
+            if (route.name === 'colab') {
+              const title = pill.locator('.tmt-ui-shell-pill-title');
+              await expect(title).toHaveAttribute(
+                'title',
+                'A long Colab page heading that must leave room beside the pill',
+              );
+              await title.hover();
+              expect(await title.evaluate((node) => node.matches(':hover'))).toBe(true);
+              await title.click();
+              await expect(pill).toHaveAttribute('aria-expanded', 'true');
+              await page.keyboard.press('Escape');
+              await expect(pill).toHaveAttribute('aria-expanded', 'false');
+            }
           });
         }
       }

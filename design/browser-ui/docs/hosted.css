@@ -50,7 +50,7 @@
 }
 :root[data-chrome='hosted'] .docs {
   --docs-viewport: var(--tmt-ui-scroll-under-height, var(--tmt-ui-shell-content-height, 100dvh));
-  --docs-top: var(--tmt-ui-scroll-under-inset, 0px);
+  --docs-top: var(--tmt-ui-shell-bar-height, 0px);
 }
 :root[data-chrome='hosted'] .docs-main {
   padding-block-start: var(--tmt-ui-space-l);

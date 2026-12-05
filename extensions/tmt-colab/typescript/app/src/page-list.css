@@ -68,16 +68,17 @@
   overscroll-behavior: contain;
   /* Control height changes must not move the scroll offset across the observed boundary. */
   overflow-anchor: none;
-  padding-block: calc(var(--tmt-ui-scroll-under-inset, 0px) + var(--colab-list-top)) 120px;
+  padding-block: 0 120px;
 }
 /* Scroll the full shell width so the gutter also passes under the floating pill.
    The existing reading column keeps the same inline measure. */
 .tmt-ui-shell .home[data-page-list][data-shell-scroll-under] {
   max-inline-size: none;
-  padding-inline: max(var(--colab-catalog-gutter), calc((100% - 960px) / 2));
+  --tmt-ui-scroll-under-gutter: max(var(--colab-catalog-gutter), calc((100vi - 960px) / 2));
+  padding-inline: var(--tmt-ui-scroll-under-gutter);
 }
 .home[data-page-list] > .colab-catalog-head {
-  margin-block-end: var(--tmt-ui-space-m);
+  margin-block: var(--colab-list-top) var(--tmt-ui-space-m);
 }
 
 .page-stage-tabs {
@@ -628,7 +629,7 @@
 }
 .page-list-controls {
   position: sticky;
-  top: var(--tmt-ui-shell-pill-top, calc(-1 * var(--colab-list-top)));
+  top: 0;
   z-index: 3;
 }
 .page-list-compact-create {
@@ -642,21 +643,13 @@
   box-sizing: border-box;
   flex-wrap: nowrap;
   padding-block: var(--tmt-ui-space-s);
-  margin-inline: calc(-1 * var(--tmt-ui-ref-space-5));
+  margin-inline: var(--tmt-ui-sticky-tools-leading, calc(-1 * var(--tmt-ui-ref-space-5)))
+    calc(-1 * var(--tmt-ui-ref-space-5));
   padding-inline: var(--tmt-ui-ref-space-5);
   gap: var(--tmt-ui-space-s);
-  background: var(--colab-list-compact-paper, var(--tmt-ui-surface-paper));
-  border-bottom: var(--tmt-ui-rule-width) solid
-    var(--colab-list-compact-rule, var(--tmt-ui-surface-rule));
+  background: var(--tmt-ui-surface-paper);
+  border-bottom: var(--tmt-ui-rule-width) solid var(--tmt-ui-surface-rule);
   animation: page-list-compact-in var(--tmt-ui-motion-base) var(--tmt-ui-motion-ease-out);
-}
-.tmt-ui-shell .home[data-shell-scroll-under][data-compact] .page-list-controls {
-  --colab-list-compact-paper: transparent;
-  --colab-list-compact-rule: transparent;
-  padding-inline-start: max(
-    var(--colab-catalog-gutter),
-    calc(var(--colab-catalog-gutter) + var(--colab-list-pill-overlap, 0px) + var(--tmt-ui-space-s))
-  );
 }
 .home[data-compact] .page-list-search {
   flex: 1 1 0;
@@ -683,13 +676,14 @@
     border-bottom-color: transparent;
   }
   to {
-    background-color: var(--colab-list-compact-paper, var(--tmt-ui-surface-paper));
-    border-bottom-color: var(--colab-list-compact-rule, var(--tmt-ui-surface-rule));
+    background-color: var(--tmt-ui-surface-paper);
+    border-bottom-color: var(--tmt-ui-surface-rule);
   }
 }
 @media (max-width: 760px) {
   .home[data-compact] .page-list-controls {
-    margin-inline: calc(-1 * var(--tmt-ui-ref-space-4));
+    margin-inline: var(--tmt-ui-sticky-tools-leading, calc(-1 * var(--tmt-ui-ref-space-4)))
+      calc(-1 * var(--tmt-ui-ref-space-4));
     padding-inline: var(--tmt-ui-ref-space-4);
   }
 }

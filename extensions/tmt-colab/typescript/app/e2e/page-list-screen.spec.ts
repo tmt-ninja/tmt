@@ -618,7 +618,12 @@ for (const width of [1440, 390])
         const search = node.querySelector('.page-list-search')!.getBoundingClientRect();
         const action = node.querySelector('.page-list-compact-create')!.getBoundingClientRect();
         return {
-          top: box.top - root.getBoundingClientRect().top,
+          top: box.top,
+          expectedTop:
+            root
+              .closest('.tmt-ui-shell')
+              ?.querySelector('.tmt-ui-shell-open')
+              ?.getBoundingClientRect().top ?? root.getBoundingClientRect().top,
           height: box.height,
           searchTop: search.top,
           searchBottom: search.bottom,
@@ -627,7 +632,7 @@ for (const width of [1440, 390])
           overflow: root.scrollWidth > root.clientWidth,
         };
       });
-      expect(Math.abs(geometry.top)).toBeLessThan(1);
+      expect(geometry.top).toBe(geometry.expectedTop);
       expect(geometry.height).toBe(53);
       expect(geometry.searchTop).toBeLessThan(geometry.actionBottom);
       expect(geometry.actionTop).toBeLessThan(geometry.searchBottom);

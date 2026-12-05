@@ -901,16 +901,29 @@ nav.tmt-ui-rail .tmt-ui-rail-group-action:disabled {
   --tmt-ui-shell-content-height: calc(
     100dvh - var(--tmt-ui-shell-bar-height) - var(--tmt-ui-shell-lead)
   );
-  --tmt-ui-shell-pill-top: calc((var(--tmt-ui-header-height) - var(--tmt-ui-control-size)) / 2);
 }
-/* Inner scrollers can extend under the floating bar. Their padding preserves the first
-   content position at rest, and scrolls away with the document. */
-.tmt-ui-shell [data-shell-scroll-under='inner'] {
-  --tmt-ui-scroll-under-inset: var(--tmt-ui-shell-bar-height);
-  --tmt-ui-scroll-under-height: calc(
-    var(--tmt-ui-shell-content-height) + var(--tmt-ui-scroll-under-inset)
+/* Inner scrollers start under the floating bar. The in-flow lead keeps their rest position
+   without becoming part of the sticky scrollport inset. */
+.tmt-ui-shell [data-shell-scroll-under] {
+  --tmt-ui-scroll-under-height: calc(100dvh - var(--tmt-ui-shell-lead));
+  margin-block-start: calc(-1 * var(--tmt-ui-shell-bar-height));
+  scroll-padding-block-start: var(--tmt-ui-shell-bar-height);
+  &::before {
+    content: '';
+    display: block;
+    flex: none;
+    block-size: var(--tmt-ui-shell-bar-height);
+  }
+}
+.tmt-ui-shell [data-shell-scroll-under] .tmt-ui-shell-sticky-tools {
+  top: var(--tmt-ui-shell-pill-top, 0px);
+  --tmt-ui-sticky-tools-leading: max(
+    0px,
+    calc(
+      var(--tmt-ui-shell-pill-inline-end, 0px) + var(--tmt-ui-space-s) -
+        var(--tmt-ui-scroll-under-gutter, 0px)
+    )
   );
-  margin-block-start: calc(-1 * var(--tmt-ui-scroll-under-inset));
 }
 /* A route's first margin belongs inside its content box, even on a short page. */
 .tmt-ui-shell[data-hosted-topbar] .tmt-ui-shell-main {
@@ -922,20 +935,15 @@ nav.tmt-ui-rail .tmt-ui-rail-group-action:disabled {
   overflow-wrap: anywhere;
 }
 /* Content scrolls under the transparent bar and remains available for pointer input. */
-:is(
-  .tmt-ui-shell[data-hosted-topbar] .tmt-ui-shell-bar,
-  .tmt-ui-shell-bar[data-flat-topbar='flat']
-) {
+:is([data-hosted-topbar] .tmt-ui-shell-bar, .tmt-ui-shell-bar[data-flat-topbar='flat']) {
   background: transparent;
   pointer-events: none;
-}
-:is(.tmt-ui-shell[data-hosted-topbar] .tmt-ui-shell-bar, .tmt-ui-shell-bar[data-flat-topbar='flat'])
-  > .tmt-ui-topbar {
-  background: transparent;
-}
-:is(.tmt-ui-shell[data-hosted-topbar] .tmt-ui-shell-bar, .tmt-ui-shell-bar[data-flat-topbar='flat'])
-  :where(button, a[href], input, select, textarea, summary, [role='button'], [role='link']) {
-  pointer-events: auto;
+  & > .tmt-ui-topbar {
+    background: transparent;
+  }
+  & :where(.tmt-ui-shell-open, .tmt-ui-topbar-controls, .tmt-ui-actions) {
+    pointer-events: auto;
+  }
 }
 /* The shell-owned route identity elides before the pill fills the phone's bar. */
 .tmt-ui-topbar[data-pill-title] .tmt-ui-shell-open {
