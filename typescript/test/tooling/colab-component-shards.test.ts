@@ -137,7 +137,7 @@ it('discovers the same component spec files as tracked Playwright inputs, withou
   );
 });
 
-it('uses the smallest shard count predicted within twelve minutes including job overhead and model error', () => {
+it('uses the smallest shard count predicted within fifteen minutes including job overhead and model error', () => {
   const weights = loadComponentWeights();
   const wallSeconds = (count: number) =>
     Math.max(
@@ -145,9 +145,9 @@ it('uses the smallest shard count predicted within twelve minutes including job 
     ) +
     weights.jobOverheadSeconds +
     weights.modelErrorSeconds;
-  expect(wallSeconds(COMPONENT_SHARDS)).toBeLessThanOrEqual(12 * 60);
+  expect(wallSeconds(COMPONENT_SHARDS)).toBeLessThanOrEqual(15 * 60);
   for (let count = 1; count < COMPONENT_SHARDS; count++)
-    expect(wallSeconds(count)).toBeGreaterThan(12 * 60);
+    expect(wallSeconds(count)).toBeGreaterThan(15 * 60);
   expect(() => loadComponentWeights('{"defaultSeconds":1,"files":{}}')).toThrow(/overhead/);
   expect(() =>
     loadComponentWeights('{"defaultSeconds":1,"jobOverheadSeconds":58,"files":{}}')
