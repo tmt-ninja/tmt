@@ -143,7 +143,12 @@ impl Providers {
             });
         }
         providers.sort_by(|a, b| a.provider.cmp(&b.provider));
-        providers.dedup_by(|a, b| a.provider == b.provider);
+        if providers
+            .windows(2)
+            .any(|pair| pair[0].provider == pair[1].provider)
+        {
+            return None;
+        }
         Some(Self { providers })
     }
 }
@@ -178,9 +183,14 @@ impl Provider {
             ""
         };
         let name = super::notes::single_line(&self.provider);
-        let command = super::notes::single_line(
-            &serde_json::to_string(&self.command.value).expect("command argument array"),
-        );
+        let argv = self
+            .command
+            .value
+            .iter()
+            .map(|arg| serde_json::to_string(arg).expect("command argument"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let command = super::notes::single_line(&format!("[{argv}]"));
         let wrap_entry = |text: &str, source: &'static str| {
             super::notes::wrap(text, width)
                 .into_iter()
@@ -201,7 +211,8 @@ impl Provider {
                     "value":value, "source":source})
             })
             .collect::<Vec<_>>();
-        json!({"id":id, "disabled":false, "lines":lines, "description":[], "heading":[]})
+        json!({"id":id, "disabled":false, "lines":[], "provider_lines":lines,
+            "description":[], "heading":[]})
     }
 }
 
@@ -1241,7 +1252,7 @@ fn template(
         ""
     };
     let list_markup = format!(
-        r#"<tmt-row class="flex-col"><tmt-repeat each="row.lines" as="line"><tmt-row id-bind="line.id" class="grid grid-cols-[1_1_{key_width}_1fr_{source_width}] gap-x-1 shrink-0"><tmt-text bind="line.cursor"/><tmt-text id="mark" bind="line.mark"/><tmt-text id="name" bind="line.name" token="accent" class="truncate-middle"/><tmt-text id="value" bind="line.value" token="text" wrap="true"/><tmt-text bind="line.source" token="dim" class="truncate-middle"/></tmt-row></tmt-repeat><tmt-repeat each="row.description" as="description"><tmt-row class="grid grid-cols-[1_1_{key_width}_1fr_{source_width}] gap-x-1 shrink-0"><tmt-text/><tmt-text/><tmt-text/><tmt-text bind="description.text" token="muted" wrap="true" class="col-span-2"/></tmt-row></tmt-repeat><tmt-repeat each="row.heading" as="heading"><tmt-text bind="heading.text" token="dim" class="shrink-0"/></tmt-repeat></tmt-row>"#
+        r#"<tmt-row class="flex-col"><tmt-repeat each="row.lines" as="line"><tmt-row id-bind="line.id" class="grid grid-cols-[1_1_{key_width}_1fr_{source_width}] gap-x-1 shrink-0"><tmt-text bind="line.cursor"/><tmt-text id="mark" bind="line.mark"/><tmt-text id="name" bind="line.name" token="accent" class="truncate-middle"/><tmt-text id="value" bind="line.value" token="text" wrap="true"/><tmt-text bind="line.source" token="dim" class="truncate-middle"/></tmt-row></tmt-repeat><tmt-repeat each="row.provider_lines" as="line"><tmt-row id-bind="line.id" class="grid grid-cols-[1_10_1fr_8] gap-x-1 shrink-0"><tmt-text bind="line.cursor"/><tmt-text id="name" bind="line.name" token="accent"/><tmt-text id="value" bind="line.value" token="text" wrap="true"/><tmt-text bind="line.source" token="dim"/></tmt-row></tmt-repeat><tmt-repeat each="row.description" as="description"><tmt-row class="grid grid-cols-[1_1_{key_width}_1fr_{source_width}] gap-x-1 shrink-0"><tmt-text/><tmt-text/><tmt-text/><tmt-text bind="description.text" token="muted" wrap="true" class="col-span-2"/></tmt-row></tmt-repeat><tmt-repeat each="row.heading" as="heading"><tmt-text bind="heading.text" token="dim" class="shrink-0"/></tmt-repeat></tmt-row>"#
     );
     // Groups are disabled rows; setting identity and selection remain owned by the list.
     let markup = format!(
@@ -1278,6 +1289,10 @@ fn template(
             (
                 "lines".into(),
                 scalar_row(&["id", "cursor", "mark", "name", "value", "source"]),
+            ),
+            (
+                "provider_lines".into(),
+                scalar_row(&["id", "cursor", "name", "value", "source"]),
             ),
             ("description".into(), scalar_row(&["text"])),
             ("heading".into(), scalar_row(&["text"])),
@@ -1388,7 +1403,7 @@ pub(super) fn render(frame: &mut Frame, overlay: &Overlay, look: Look, body: Rec
     let mut grouped = false;
     for pick in &overlay.picks {
         if pick.id != "actions" && !grouped {
-            rows.push(json!({"id":format!("group:{PICK_GROUP}"),"disabled":true,"lines":[],"description":[],"heading":[{"text":if overlay.host_action.is_some() {format!("{} presets", crate::config::HOST_ACTION_KEY)} else {PICK_GROUP.to_owned()}}]}));
+            rows.push(json!({"id":format!("group:{PICK_GROUP}"),"disabled":true,"lines":[],"provider_lines":[],"description":[],"heading":[{"text":if overlay.host_action.is_some() {format!("{} presets", crate::config::HOST_ACTION_KEY)} else {PICK_GROUP.to_owned()}}]}));
             grouped = true;
         }
         let id = pick_row_id(pick);
@@ -1406,7 +1421,7 @@ pub(super) fn render(frame: &mut Frame, overlay: &Overlay, look: Look, body: Rec
         } else {
             ""
         };
-        rows.push(json!({"id":id, "disabled":false, "lines":[{"id":"line:0", "cursor":cursor, "mark":mark, "name":pick.name.to_owned(), "value":escape(&pick.value), "source":if overridden { "this squad · r reset" } else {pick.hint}}], "description":[], "heading":[]}));
+        rows.push(json!({"id":id, "disabled":false, "lines":[{"id":"line:0", "cursor":cursor, "mark":mark, "name":pick.name.to_owned(), "value":escape(&pick.value), "source":if overridden { "this squad · r reset" } else {pick.hint}}], "provider_lines":[], "description":[], "heading":[]}));
     }
     if let Some(providers) = &overlay.providers {
         let path = std::path::Path::new(&overlay.display_path).with_file_name("providers.toml");
@@ -1428,22 +1443,21 @@ pub(super) fn render(frame: &mut Frame, overlay: &Overlay, look: Look, body: Rec
             .flat_map(|text| super::notes::wrap(text, row_width))
             .map(|text| json!({"text":text}))
             .collect();
-        rows.push(json!({"id":PROVIDERS_GROUP, "disabled":true, "lines":[],
-            "description":[], "heading":heading}));
+        rows.push(
+            json!({"id":PROVIDERS_GROUP, "disabled":true, "lines":[], "provider_lines":[],
+            "description":[], "heading":heading}),
+        );
         if let ProviderSection::Ready(providers) = providers {
-            rows.extend(
-                providers
-                    .providers
-                    .iter()
-                    .map(|provider| provider.paint_row(selected.as_deref(), value_width)),
-            );
+            rows.extend(providers.providers.iter().map(|provider| {
+                provider.paint_row(selected.as_deref(), row_width.saturating_sub(22))
+            }));
         }
     }
     let mut previous = None;
     for entry in &overlay.settings.entries {
         let group = setting_name(&entry.key).0;
         if previous != Some(group) {
-            rows.push(json!({"id":format!("group:{group}"), "disabled":true, "lines":[], "description":[], "heading":[{"text":if overlay.host_action.is_some() {"Bindings"} else {group}}]}));
+            rows.push(json!({"id":format!("group:{group}"), "disabled":true, "lines":[], "provider_lines":[], "description":[], "heading":[{"text":if overlay.host_action.is_some() {"Bindings"} else {group}}]}));
             previous = Some(group);
         }
         let value = match &entry.value {
@@ -1470,7 +1484,7 @@ pub(super) fn render(frame: &mut Frame, overlay: &Overlay, look: Look, body: Rec
             entry.source.clone()
         };
         let lines: Vec<_> = value_lines(&escape(&value), value_width, entry.value.is_array() || entry.value.is_object()).into_iter().enumerate().map(|(index,value)| json!({"id":format!("line:{index}"), "cursor":if selected.as_deref() == Some(&entry.key) {"›"} else {""}, "mark":if index == 0 && overridden {"≠"} else {""}, "name":if index == 0 {name.as_str()} else {""}, "value":value, "source":if index == 0 {source.as_str()} else {""}})).collect();
-        rows.push(json!({"id":entry.key, "disabled":false, "lines":lines, "description":entry.description.as_ref().map(|text| vec![json!({"text":text})]).unwrap_or_default(), "heading":[]}));
+        rows.push(json!({"id":entry.key, "disabled":false, "lines":lines, "provider_lines":[], "description":entry.description.as_ref().map(|text| vec![json!({"text":text})]).unwrap_or_default(), "heading":[]}));
     }
     let key = ReferenceStyle {
         host_title: overlay
