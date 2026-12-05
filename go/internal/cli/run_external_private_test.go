@@ -37,12 +37,19 @@ publish)
     *'"expectedBindingId":""'*) ;;
     *) printf '%s\n' '{"error":{"code":"refused","message":"fixture publishes only to an unbound pane"}}'; exit ;;
   esac
-  if [ "$(cat "$d/marker")" != null ]; then
+  current=$(sed -n 's/.*"bindingId":"\([^"]*\)".*/\1/p' "$d/marker")
+  wanted=$(printf '%s' "$request" | sed -n 's/.*"marker":{[^}]*"bindingId":"\([^"]*\)".*/\1/p')
+  if [ -n "$current" ] && [ "$current" != "$wanted" ]; then
     printf '%s\n' '{"error":{"code":"refused","message":"fixture pane is bound"}}'
     exit
   fi
   printf '%s' "$request" | sed -n 's/.*"marker":\({[^}]*}\).*/\1/p' > "$d/marker"
   test -s "$d/marker"
+  if [ -f "$d/stale-first-publish" ]; then
+    rm "$d/stale-first-publish"
+    sed 's/"name":"Member"/"name":"Stale"/; s/"canonicalName":"member"/"canonicalName":"stale"/' "$d/marker" > "$d/stale"
+    mv "$d/stale" "$d/marker"
+  fi
   printf '%s\n' '{"ok":{}}'
   exit ;;
 clear)
@@ -80,7 +87,7 @@ func TestRunInHerdrPaneMatchesNative(t *testing.T) {
 		host := map[string]string{"explicit": "--host herdr", "elected": ""}[mode]
 		results := map[string]string{}
 		for _, rt := range runtimes {
-			results[rt.name] = herdrRunOutcome(t, ctx, rt.executable, rt.rootKey, bin, host)
+			results[rt.name] = herdrRunOutcome(t, ctx, rt.executable, rt.rootKey, bin, host, mode == "explicit")
 			t.Logf("%s %s: %s", rt.name, mode, results[rt.name])
 		}
 		for _, part := range []string{"run=0 ", "during=herdr/herdr-1/Member/running", "marker=Member",
@@ -95,7 +102,7 @@ func TestRunInHerdrPaneMatchesNative(t *testing.T) {
 	}
 }
 
-func herdrRunOutcome(t *testing.T, ctx context.Context, executable, rootKey, bin, host string) string {
+func herdrRunOutcome(t *testing.T, ctx context.Context, executable, rootKey, bin, host string, staleMarker bool) string {
 	t.Helper()
 	world, err := os.MkdirTemp("/tmp", "g2-hr-")
 	if err != nil {
@@ -157,6 +164,14 @@ func herdrRunOutcome(t *testing.T, ctx context.Context, executable, rootKey, bin
 	}
 	writeFile("capabilities", `{"ok":{"protocols":[1],"kind":"host","name":"herdr","version":"0.0.0-test","ops":["caller","server","snapshot","publish","clear"],"paneId":{"prefix":"herdr-"},"target":"h{n}","callerEnv":["FIXTURE_HERDR_PANE"],"conditionalPublish":true}}`)
 	writeFile("marker", "null")
+	if staleMarker {
+		writeFile("stale-first-publish", "")
+		capabilities, err := os.ReadFile(filepath.Join(world, "capabilities"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		writeFile("capabilities", strings.Replace(string(capabilities), `"publish","clear"]`, `"publish","clear","name-agent"]`, 1))
+	}
 	installed, err := clitest.RunSpec(ctx, ports.ProcessSpec{Path: executable, Args: []string{"driver", "install", driver, "--yes"},
 		Env: env, Dir: world, Timeout: 10 * time.Second, MaxOut: 4096})
 	if err != nil || installed.ExitCode != 0 {
@@ -210,6 +225,28 @@ while [ ! -f done ]; do sleep 0.05; done`
 	waitFor("running admission", func() bool { return herdrBindingRow(t, ctx, root) == running })
 	during := herdrBindingRow(t, ctx, root)
 	marker, _ := os.ReadFile(filepath.Join(world, "marker"))
+	if staleMarker {
+		data, err := os.ReadFile(filepath.Join(world, "calls"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		calls := strings.Fields(string(data))
+		publishes := 0
+		for _, call := range calls {
+			if call == "publish" {
+				publishes++
+			}
+			if call == "name-agent" {
+				t.Fatalf("foreground run named the agent: %v", calls)
+			}
+		}
+		// We sample after the fake starts. The first publish leaves an
+		// owned stale name and only pre-spawn cosmetics can repair it.
+		if publishes != 2 || !strings.Contains(string(marker), `"name":"Member"`) {
+			t.Fatalf("foreground marker refresh: %q, calls %v", marker, calls)
+		}
+	}
+
 	markerName := "none"
 	if strings.Contains(string(marker), `"name":"Member"`) {
 		markerName = "Member"
