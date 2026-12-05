@@ -497,6 +497,7 @@ fn build_defaults(scope: OpsKeyScope) -> Bindings {
             ("H", "hide-squad"),
             ("S", "show-squad"),
             ("x", "delete-squad"),
+            ("z", "zoom"),
         ]),
         OpsKeyScope::Member => entries.extend([
             ("e", "rename"),
@@ -519,7 +520,9 @@ fn build_defaults(scope: OpsKeyScope) -> Bindings {
             ("e", "terminal-rename"),
             ("x", "terminal-close"),
         ]),
-        OpsKeyScope::Pool => entries.extend([("e", "manage"), ("N", "create-squad")]),
+        OpsKeyScope::Pool => {
+            entries.extend([("e", "manage"), ("N", "create-squad"), ("z", "zoom")])
+        }
     }
     if matches!(
         scope,

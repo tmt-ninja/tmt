@@ -1152,11 +1152,12 @@ impl App {
     }
 
     /// z on Agents: the conversation full screen, or back (#7256).
-    fn zoom_talk(&mut self) -> Effect {
-        if !self.talk_zoomed && self.workspace_selected_member().is_none() {
-            return self.say("Select an agent to zoom its conversation.");
-        }
-        self.talk_zoomed = !self.talk_zoomed;
+    /// z: the focused area full screen, or back (#7256).
+    fn agents_zoom(&mut self) -> Effect {
+        self.agents_zoom = match self.agents_zoom {
+            Some(_) => None,
+            None => Some(self.focused()),
+        };
         self.invalidate_frame_geometry();
         self.restore_focus();
         Effect::None
@@ -1242,7 +1243,7 @@ impl App {
             TerminalNew | TerminalType | TerminalFullScreen | TerminalClose | TerminalRename => {
                 return self.terminal_action(action);
             }
-            Zoom => return self.zoom_talk(),
+            Zoom => return self.agents_zoom(),
             OrchestrationDay | OrchestrationWeek | OrchestrationMonth | OrchestrationPlans
             | OrchestrationNow | OrchestrationEarlier | OrchestrationLater | AllowOnce
             | FocusHour | EndFocus | ReleaseHeld | Why | OrchestrationSection | JobPause
@@ -1532,8 +1533,8 @@ impl App {
         {
             return effect;
         }
-        if self.talk_zoomed && key.code == KeyCode::Esc && key.modifiers.is_empty() {
-            return self.zoom_talk();
+        if self.agents_zoom.is_some() && key.code == KeyCode::Esc && key.modifiers.is_empty() {
+            return self.agents_zoom();
         }
         if let Some(action) = event_name(key).and_then(|name| self.bindings().remove(&name)) {
             if action.verb == Verb::Ui(OpsUiAction::KeepReply) {

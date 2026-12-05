@@ -571,7 +571,7 @@ fn names_that_are_not_stable_ids_never_reach_the_scene_identity() {
                 .map(|cell| cell.symbol())
                 .collect::<String>();
             assert!(
-                text.contains("● 1 online") && text.contains("Agents"),
+                text.contains("✓ 1 online") && text.contains("Agents"),
                 "{squad:?}/{width}"
             );
             assert!(!text.contains('\n') && !text.contains('\t'));

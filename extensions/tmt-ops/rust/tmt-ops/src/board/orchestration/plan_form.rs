@@ -147,7 +147,7 @@ impl Form {
             buttons.push(Button::secondary("Delete").enabled(!self.waiting));
         }
         Dialog {
-            title: if editing { "Edit plan" } else { "New plan" }.into(),
+            title: if editing { "Edit rule" } else { "New rule" }.into(),
             kind: DialogKind::Form,
             placement: Placement::Center,
             buttons,
@@ -246,12 +246,12 @@ impl Form {
     fn mutation(&self, remove: bool, members: &[Member]) -> Result<Value, &'static str> {
         let id = self.existing_id();
         if remove {
-            let id = id.ok_or("Select a plan to delete.")?;
+            let id = id.ok_or("Select a rule to delete.")?;
             return Ok(json!({"kind":"plan.rm","plan":id}));
         }
         let field = |index: usize| self.values[index].as_str().trim();
         if field(0).is_empty() {
-            return Err("Enter a plan name.");
+            return Err("Enter a rule name.");
         }
         let mut candidate = self.original.clone();
         candidate["name"] = field(0).into();
@@ -395,7 +395,7 @@ impl App {
     pub(in crate::board) fn activity_plan_open(&mut self, new: bool) -> Effect {
         let state = &mut self.orchestration;
         let Some(snapshot) = state.snapshot().filter(|snapshot| snapshot.writes) else {
-            return self.say("Plan changes are unavailable.");
+            return self.say("Rule changes are unavailable.");
         };
         let original = if new {
             None
@@ -407,7 +407,7 @@ impl App {
                     .iter()
                     .find(|plan| plan["id"] == selected.id)
             }) else {
-                return self.say("Select a plan to edit.");
+                return self.say("Select a rule to edit.");
             };
             Some(plan.clone())
         };
@@ -441,7 +441,7 @@ impl App {
             .snapshot()
             .filter(|snapshot| snapshot.writes)
         else {
-            return self.say("Plan changes are unavailable.");
+            return self.say("Rule changes are unavailable.");
         };
         let remove = choice == 2;
         let form = self.orchestration.form.as_ref().unwrap();
@@ -451,9 +451,9 @@ impl App {
                 Effect::Orchestration(Task {
                     step: Step::Preview {
                         title: if remove {
-                            "Delete plan?"
+                            "Delete rule?"
                         } else {
-                            "Review plan changes"
+                            "Review rule changes"
                         }
                         .into(),
                         mutation,
@@ -592,7 +592,7 @@ mod tests {
         assert_eq!(app.activity_plan_open(false), Effect::None);
         let form = app.orchestration.form.as_mut().unwrap();
         let dialog = form.dialog();
-        assert_eq!(dialog.title, "Edit plan");
+        assert_eq!(dialog.title, "Edit rule");
         assert_eq!(dialog.buttons[2].label, "Delete");
         assert_eq!(
             form.mutation(true, &[]).unwrap(),
@@ -613,7 +613,7 @@ mod tests {
 
         assert_eq!(app.activity_plan_open(true), Effect::None);
         let form = app.orchestration.form.as_ref().unwrap();
-        assert_eq!(form.dialog().title, "New plan");
+        assert_eq!(form.dialog().title, "New rule");
         assert!(form.values[0].as_str().is_empty());
     }
 

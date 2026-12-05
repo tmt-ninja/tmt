@@ -25,7 +25,8 @@ impl Attention {
         Line::styled(
             format!(
                 "{} {}{}",
-                if self.ascii { "+" } else { "●" },
+                // ● is for working only (#7256); online reads as on.
+                if self.ascii { "+" } else { "✓" },
                 self.online,
                 if words { " online" } else { "" },
             ),
@@ -312,7 +313,7 @@ mod tests {
             let text: String = buffer.content.iter().map(|cell| cell.symbol()).collect();
             assert!(text.contains("OPS / UI"), "{text}");
             assert!(
-                text.contains("● 28 online") && !text.contains("todo") && !text.contains("blocked"),
+                text.contains("✓ 28 online") && !text.contains("todo") && !text.contains("blocked"),
                 "{text}"
             );
             assert!(control.is_some(), "{text}");
@@ -497,6 +498,6 @@ mod tests {
             Look::default(),
         );
         let text: String = buffer.content.iter().map(|cell| cell.symbol()).collect();
-        assert!(text.ends_with("● ≥28 online"), "{text}");
+        assert!(text.ends_with("✓ ≥28 online"), "{text}");
     }
 }

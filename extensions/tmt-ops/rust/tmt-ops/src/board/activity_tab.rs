@@ -110,8 +110,9 @@ pub(super) fn layout_for(
     layout
 }
 
-/// The stacked areas under the bands: the focused area on top with the context under it when
-/// that still leaves it room.
+/// The stacked areas under the bands, in the approved order Agents, matrix, Rules·Jobs·Owner and
+/// the card last (#7256): the focused area opens in its place; closed neighbours share one
+/// heading row, side by side, so two rules never stack.
 fn stacked(mut layout: Layout, mut body: Rect, focus: orchestration::Section) -> Layout {
     use orchestration::Section;
     let focused = match focus {
@@ -123,16 +124,20 @@ fn stacked(mut layout: Layout, mut body: Rect, focus: orchestration::Section) ->
         8..12 => 3,
         _ => 0,
     };
-    // The focused area is on top with the context under it; the closed areas share one heading
-    // row at the bottom, side by side, so two rules never stack.
-    let closed: Vec<_> = [Section::Agents, Section::Matrix, Section::Deck]
-        .into_iter()
-        .filter(|section| *section != focused)
-        .collect();
-    let open = body.height.saturating_sub(1 + context);
-    let mut placed = vec![(focused, take_top(&mut body, open))];
+    // Runs of closed areas around the open one, in order.
+    let order = [Section::Agents, Section::Matrix, Section::Deck];
+    let at = order
+        .iter()
+        .position(|section| *section == focused)
+        .unwrap_or(0);
+    let (before, after) = (&order[..at], &order[at + 1..]);
+    let headings = u16::from(!before.is_empty()) + u16::from(!after.is_empty());
+    let open = body.height.saturating_sub(headings + context);
+    let mut placed = Vec::new();
+    closed_row(before, &mut body, &mut placed);
+    placed.push((focused, take_top(&mut body, open)));
+    closed_row(after, &mut body, &mut placed);
     layout.context = take_top(&mut body, context);
-    closed_row(&closed, &mut body, &mut placed);
     for (section, rect) in placed {
         match section {
             Section::Agents => layout.agents = rect,
@@ -573,7 +578,7 @@ mod tests {
                 crate::board::view::prepare(&mut app, area);
                 let text = screen(&app, width, height).concat();
                 let focus = app.orchestration.focus();
-                let deck = format!("▸{}", app.orchestration.deck.title());
+                let deck = app.orchestration.deck.title().to_owned();
                 let heading = match focus {
                     Section::Chart => " Used ",
                     Section::Agents => "Agents by TOK",

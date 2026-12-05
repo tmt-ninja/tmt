@@ -155,6 +155,22 @@ impl App {
         self.confirm_with(title, lines, action, false, choice)
     }
 
+    /// [`Self::confirm`] opening on its action, for a reviewed change the reader asked for, such
+    /// as Review rule changes: ⏎ applies and Esc cancels (#7256).
+    pub(super) fn confirm_reviewed(
+        &mut self,
+        title: String,
+        lines: Vec<String>,
+        action: String,
+        choice: Choice,
+    ) -> Effect {
+        let effect = self.confirm_with(title, lines, action, false, choice);
+        if let Some(confirm) = &mut self.confirm {
+            confirm.state.focus = Focus::Buttons(0);
+        }
+        effect
+    }
+
     /// [`Self::confirm`] for an action that destroys something, such as Delete timer.
     pub(super) fn confirm_destructive(
         &mut self,

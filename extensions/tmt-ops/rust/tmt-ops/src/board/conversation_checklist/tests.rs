@@ -664,7 +664,7 @@ mod header {
         let text = screen(&app);
         let header = text.lines().next().unwrap();
         assert!(
-            header.trim_end().ends_with("● 1 online") && !header.contains("todo"),
+            header.trim_end().ends_with("✓ 1 online") && !header.contains("todo"),
             "{header}"
         );
         let member = text
@@ -754,7 +754,7 @@ mod header {
         let text = screen(&app);
         let header = text.lines().next().unwrap();
         assert!(
-            header.trim_end().ends_with("● 1 online") && !header.contains("todo"),
+            header.trim_end().ends_with("✓ 1 online") && !header.contains("todo"),
             "{header}"
         );
         assert!(text.contains("Checklist 1"), "{text}");

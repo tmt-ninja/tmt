@@ -331,7 +331,11 @@ impl Controller {
                 }
                 Visual::Item(item, title, start_byte, first) => {
                     let current = selected.as_deref() == Some(item.id.as_str());
-                    let mark = if item.completed { "✓" } else { "○" };
+                    let mark = if item.completed {
+                        super::rows::DONE_MARK
+                    } else {
+                        super::rows::OPEN_MARK
+                    };
                     let prefix = if *first {
                         format!(" {} {mark} ", if current { "›" } else { " " })
                     } else {

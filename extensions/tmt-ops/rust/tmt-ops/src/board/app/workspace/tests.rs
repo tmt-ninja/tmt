@@ -3364,7 +3364,7 @@ fn overview_keeps_only_online_in_the_header_and_reports_incomplete_rosters() {
         app.shell.tab = OpsTab::Agents;
 
         let complete = paint(&app, 160, 36).join("\n");
-        assert!(complete.contains("● 150 online"), "{complete}");
+        assert!(complete.contains("✓ 150 online"), "{complete}");
         assert!(
             !complete.lines().next().unwrap().contains("blocked"),
             "{complete}"
@@ -3385,7 +3385,7 @@ fn overview_keeps_only_online_in_the_header_and_reports_incomplete_rosters() {
         app.overview_rows.borrow_mut().clear(); // A real roster receipt invalidates the same cache.
         let partial = paint(&app, 100, 36).join("\n");
         assert!(
-            partial.lines().next().unwrap().contains("● ≥150 online"),
+            partial.lines().next().unwrap().contains("✓ ≥150 online"),
             "{partial}"
         );
         assert!(!partial.contains("Nothing needs you"));
@@ -4513,7 +4513,7 @@ fn named_header_keeps_unknown_attention_before_the_long_layer_caption() {
     let app = capture_case("named-layer-long-partial", crate::look::Look::default());
     for width in [60, 100] {
         let line = paint(&app, width, 36)[0].clone();
-        assert!(line.ends_with("● ≥1 online"), "{line}");
+        assert!(line.ends_with("✓ ≥1 online"), "{line}");
         assert!(
             !line.contains("todo") && !line.contains("blocked"),
             "{line}"
@@ -5835,7 +5835,7 @@ fn unread_replies_replace_agents_activity_words_and_keep_authored_state_in_detai
         with_unread_replies(&mut app);
         for width in [160, 82, 60] {
             let tree = painted_member_row(&app, width, 36);
-            assert!(tree.contains("● 2 unread"), "{depth:?} {width}: {tree}");
+            assert!(tree.contains("◆ 2 unread"), "{depth:?} {width}: {tree}");
             assert!(!tree.contains("· blocked"), "{depth:?} {width}: {tree}");
             assert!(!tree.contains("working"), "{depth:?} {width}: {tree}");
         }
@@ -5851,7 +5851,7 @@ fn unread_replies_replace_agents_activity_words_and_keep_authored_state_in_detai
             .find_map(|(y, row)| {
                 let symbols: Vec<_> = row.iter().map(|cell| cell.symbol()).collect();
                 (0..row.len())
-                    .find(|x| symbols[*x..].concat().starts_with("● 2 unread"))
+                    .find(|x| symbols[*x..].concat().starts_with("◆ 2 unread"))
                     .map(|x| y * 160 + x)
             })
             .unwrap();
@@ -5869,7 +5869,7 @@ fn unread_replies_replace_agents_activity_words_and_keep_authored_state_in_detai
         }
         select_squad_lead_detail(&mut app);
         let detail = paint(&app, 160, 36).join("\n");
-        assert!(detail.contains("● 2 unread · blocked"), "{detail}");
+        assert!(detail.contains("◆ 2 unread · blocked"), "{detail}");
     }
 }
 
@@ -5913,9 +5913,9 @@ fn unread_replies_keep_repeated_authored_state_in_detail_only() {
         assert!(!tree.contains(&format!("· {word}")), "{word} tree: {tree}");
 
         with_unread_replies(&mut app);
-        let unread = format!("● 2 unread · {word}");
+        let unread = format!("◆ 2 unread · {word}");
         let tree = painted_member_row(&app, 160, 36);
-        assert!(tree.contains("● 2 unread"), "{word} tree: {tree}");
+        assert!(tree.contains("◆ 2 unread"), "{word} tree: {tree}");
         assert!(!tree.contains(&unread), "{word} tree: {tree}");
         select_squad_lead_detail(&mut app);
         let roster = paint(&app, 160, 44).join("\n");
@@ -5924,7 +5924,7 @@ fn unread_replies_keep_repeated_authored_state_in_detail_only() {
         app.workspace_reconcile();
         for width in [110, 80] {
             let tree = painted_member_row(&app, width, 36);
-            assert!(tree.contains("● 2 unread"), "{word} {width}: {tree}");
+            assert!(tree.contains("◆ 2 unread"), "{word} {width}: {tree}");
             assert!(!tree.contains(&unread), "{word} {width}: {tree}");
         }
     }

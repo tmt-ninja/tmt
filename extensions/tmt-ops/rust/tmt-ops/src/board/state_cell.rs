@@ -18,8 +18,9 @@ pub(in crate::board) fn member_mark(state: Option<&str>) -> Option<Mark> {
     Some(mark)
 }
 
+/// An unobserved state reads as uncertain: `!` with the word `unknown` (#7256).
 pub(in crate::board) fn glyph(state: Option<&str>, glyphs: Glyphs) -> &'static str {
-    member_mark(state).map_or("?", |mark| mark.glyph(glyphs))
+    member_mark(state).unwrap_or(Mark::Warning).glyph(glyphs)
 }
 pub(in crate::board) fn mark(state: Option<&str>, look: Look, glyphs: Glyphs) -> Span<'static> {
     Span::styled(
@@ -47,7 +48,8 @@ pub(in crate::board) fn unread_mark(
     look: Look,
     glyphs: Glyphs,
 ) -> Option<Span<'static>> {
-    (count.total > 0).then(|| Span::styled(Mark::Running.glyph(glyphs), look.role(Role::Unread)))
+    // ● is for working only; unread answers wait on the reader (#7256).
+    (count.total > 0).then(|| Span::styled(Mark::Decision.glyph(glyphs), look.role(Role::Unread)))
 }
 
 /// Shared unread override: colour belongs to the glyph alone.
@@ -78,7 +80,7 @@ mod tests {
             (Some("offline"), "○", "o"),
             (Some("ended"), "○", "o"),
             (Some("shell"), "▪", "$"),
-            (None, "?", "?"),
+            (None, "!", "!"),
         ] {
             assert_eq!(
                 mark(state, look, Glyphs::Unicode).content,
@@ -127,7 +129,7 @@ mod unread_tests {
             more: true,
         };
         let line = unread(count, look, Glyphs::Unicode).unwrap();
-        assert_eq!(line.to_string(), "● 2+ unread");
+        assert_eq!(line.to_string(), "◆ 2+ unread");
         assert_eq!(line.spans[0].style, look.role(Role::Unread));
         assert_eq!(line.spans[1].style, look.role(Role::Muted));
         assert!(
@@ -143,7 +145,7 @@ mod unread_tests {
         );
         look.depth = tmt_cli_style::Depth::None;
         let plain = unread(count, look, Glyphs::Unicode).unwrap();
-        assert_eq!(plain.to_string(), "● 2+ unread");
+        assert_eq!(plain.to_string(), "◆ 2+ unread");
         assert!(
             plain
                 .spans

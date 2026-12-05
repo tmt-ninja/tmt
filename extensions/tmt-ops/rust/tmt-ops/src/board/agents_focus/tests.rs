@@ -96,7 +96,7 @@ fn member_info_keeps_state_and_compacts_unread_driver_and_model_in_order() {
         assert_eq!(info.contains("gpt-6.2-astra"), model, "{width}: {info}");
         assert!(
             info.trim_end()
-                .ends_with(if words { "○ 0 unread" } else { "○ 0" })
+                .ends_with(if words { "0 unread" } else { "0" })
         );
     }
 }
@@ -133,7 +133,10 @@ fn sparse_and_overflowing_exchanges_keep_the_bottom_input_envelope() {
         })
         .unwrap();
     assert!(rows[tabs + 1].contains("worker  PRODUCT"), "{text}");
-    assert!(rows[tabs + 1].contains("○ 0 unread"), "{text}");
+    assert!(
+        rows[tabs + 1].contains("0 unread") && !rows[tabs + 1].contains("○ 0"),
+        "{text}"
+    );
     assert!(rows[tabs + 1].contains("tmux work:2.1"), "{text}");
     let composer = rows[usize::from(app.input_band.get().unwrap().bottom() - 1)];
     assert!(!composer.contains("unread"), "{composer}");

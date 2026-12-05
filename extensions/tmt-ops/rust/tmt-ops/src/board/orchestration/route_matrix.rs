@@ -1120,7 +1120,7 @@ impl App {
             None => deciding_plan(snapshot, from, to, digest_off(self)),
         };
         let Some(plan) = plan.map(str::to_owned) else {
-            return self.say("No editable plan decides this field.");
+            return self.say("No editable rule decides this field.");
         };
         self.orchestration.plan_selection = Some(plan);
         self.activity_plan_open(false)

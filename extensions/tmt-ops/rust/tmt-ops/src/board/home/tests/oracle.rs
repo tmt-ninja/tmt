@@ -1686,9 +1686,9 @@ fn activity_frames(styles: &mut Styles) -> Vec<Value> {
                         &["Who can talk to whom", "· this cell", "Esc back to"]
                     }
                     "activity-rule-selected" => {
-                        &["▸Rules · Jobs", "· what this rule does", "Sets      "]
+                        &["Rules · Jobs", "· what this rule does", "Sets      "]
                     }
-                    "activity-jobs" => &["Rules · ▸Jobs"],
+                    "activity-jobs" => &["Rules · Jobs"],
                     _ => &[],
                 };
                 let lines = captured["lines"].as_array().unwrap();

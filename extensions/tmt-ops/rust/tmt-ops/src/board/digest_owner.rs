@@ -118,7 +118,7 @@ pub(in crate::board) fn open_cards(app: &App) -> Vec<&Suggestion> {
     }
 }
 
-/// The Owner page status for the deck heading: `worker-3 ● online`, `offline`, `none`.
+/// The Owner page status for the deck heading: `worker-3 ✓ online`, `offline`, `none`.
 pub(in crate::board) fn status(app: &App) -> String {
     let held = document(app);
     let owner = held
@@ -136,7 +136,7 @@ pub(in crate::board) fn status(app: &App) -> String {
             format!(
                 "{} {}",
                 owner.name,
-                if online { "● online" } else { "offline" }
+                if online { "✓ online" } else { "offline" }
             )
         }
     }
@@ -192,7 +192,7 @@ pub(in crate::board) fn paint(frame: &mut Frame, app: &App, area: Rect) {
             frame,
             body.y + 1,
             Line::styled(
-                "Pick one: it reads usage, suggests plan changes here, and you apply them.",
+                "Pick one: it reads usage, suggests rule changes here, and you apply them.",
                 look.role(Role::Muted),
             ),
         );
@@ -606,7 +606,7 @@ impl App {
                 .unwrap_or_else(|| "the owner".into());
                 self.set_notice(
                     Some(format!(
-                        "Plan changed since this suggestion; ask {owner} again."
+                        "Rule changed since this suggestion; ask {owner} again."
                     )),
                     true,
                 );

@@ -45,17 +45,15 @@ pub(in crate::board) fn paint_deck(frame: &mut Frame, app: &App, area: Rect) {
     }
     let look = app.look();
     let snapshot = state.snapshot();
-    // Every page is named in the heading; ▸ marks the one shown.
-    let pages = state
+    // Every page is named in the heading; a highlight alone marks the one shown (#7256).
+    let titles = state
         .deck_pages()
         .into_iter()
-        .map(|page| {
-            if page == state.deck {
-                format!("▸{}", page.title())
-            } else {
-                page.title().to_owned()
-            }
-        })
+        .map(|page| (page == state.deck, page.title()))
+        .collect::<Vec<_>>();
+    let pages = titles
+        .iter()
+        .map(|(_, title)| *title)
         .collect::<Vec<_>>()
         .join(" · ");
     let note = match (state.deck, snapshot) {
@@ -75,6 +73,24 @@ pub(in crate::board) fn paint_deck(frame: &mut Frame, app: &App, area: Rect) {
         state.focus() == Section::Deck,
         look,
     );
+    // The shown page's name, after "── " and the names before it, where the rule kept it.
+    let mut x = area.x + 3;
+    for (shown, title) in &titles {
+        let width = title.width() as u16;
+        if *shown {
+            let end = (x + width).min(area.right());
+            let style = look
+                .role(Role::Accent)
+                .add_modifier(ratatui::style::Modifier::BOLD);
+            for column in x..end {
+                if let Some(cell) = frame.buffer_mut().cell_mut((column, area.y)) {
+                    cell.set_style(style);
+                }
+            }
+            break;
+        }
+        x += width + 3;
+    }
     let body = Rect::new(
         area.x,
         area.y + 1,
@@ -219,7 +235,7 @@ fn hold_reason(snapshot: &Snapshot, job: &JobRow) -> Option<String> {
     let hold = job.hold.as_ref()?;
     Some(match hold.kind.as_str() {
         "plan" => hold.plan_id.as_deref().map_or_else(
-            || "a plan".to_owned(),
+            || "a rule".to_owned(),
             |id| snapshot.document.plan_name(id).to_owned(),
         ),
         "focus" => format!("{} focus", job.owner_name.as_deref().unwrap_or("owner")),
