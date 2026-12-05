@@ -13,7 +13,7 @@ export function HeroTunnel() {
   return (
     <div
       className="hero-tunnel"
-      aria-label="Claude Code, Codex, Pi and Cursor exchange requests across terminals and machines"
+      aria-label="Claude Code, Codex, Pi and Cursor exchange requests across terminals"
     >
       <div className="tunnel-caption">DIFFERENT HARNESSES. YOUR OWN ENVIRONMENT.</div>
       <svg className="tunnel-path" viewBox="0 0 480 560" aria-hidden="true">
@@ -44,7 +44,7 @@ export function HeroTunnel() {
         </header>
         <div className="tunnel-environment">
           <span>tmux</span>
-          <span>remote devbox</span>
+          <span>local</span>
         </div>
         <div className="tunnel-terminal-body">
           <p className="tunnel-command">$ tmt this reviewer</p>
@@ -80,7 +80,7 @@ export function HeroTunnel() {
         </header>
         <div className="tunnel-environment">
           <span>terminal</span>
-          <span>another machine</span>
+          <span>local</span>
         </div>
         <div className="tunnel-terminal-body">
           <p>✓ Checks passed</p>
@@ -97,7 +97,7 @@ export function HeroTunnel() {
         </header>
         <div className="tunnel-environment">
           <span>iTerm</span>
-          <span>local laptop</span>
+          <span>local</span>
         </div>
         <div className="tunnel-terminal-body">
           <p className="tunnel-command">$ tmt talk reviewer …</p>
@@ -107,9 +107,7 @@ export function HeroTunnel() {
       </article>
       <div className="tunnel-footnote">
         <span>YOUR TERMINALS · YOUR CONTEXT</span>
-        <span className="tunnel-remote-note">
-          Illustrative exchange · remote via optional extension
-        </span>
+        <span className="tunnel-note">Illustrative exchange · one machine</span>
       </div>
     </div>
   );
