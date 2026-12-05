@@ -364,7 +364,7 @@ func checkIndependentClaudeContextPair(t *testing.T, stopMode string) {
 	contexts := make(map[string]string)
 	for _, rt := range engines {
 		t.Run(rt.name, func(t *testing.T) {
-			contexts[rt.name] = checkIndependentClaudePrompt(t, ctx, fake, rt.binary, stopMode, rt.name == "Rust")
+			contexts[rt.name] = checkIndependentClaudePrompt(t, ctx, fake, rt.binary, stopMode)
 		})
 	}
 	if native, ok := contexts["Rust"]; ok && contexts["Go"] != native {
@@ -372,7 +372,7 @@ func checkIndependentClaudeContextPair(t *testing.T, stopMode string) {
 	}
 }
 
-func checkIndependentClaudePrompt(t *testing.T, ctx context.Context, fake, launcher, stopMode string, native bool) string {
+func checkIndependentClaudePrompt(t *testing.T, ctx context.Context, fake, launcher, stopMode string) string {
 	t.Helper()
 	world := t.TempDir()
 	root := storagetest.Seed(t, filepath.Join(world, "state"))
@@ -552,7 +552,7 @@ IFS= read -r keep
 	}
 	endIndex, wantCalls := 6, "context\ncontext\ncontext\n"
 	if stopMode != "" {
-		checkIndependentClaudeStops(t, ctx, root, db, stopMode, session, want, native, send, event)
+		checkIndependentClaudeStops(t, ctx, root, db, stopMode, session, want, send, event)
 		endIndex, wantCalls = 11, wantCalls+"context\n"
 	}
 	if got := send(endIndex, fmt.Sprintf(`{"hook_event_name":"SessionEnd","reason":"other","session_id":%q}`, session)); got != "" {
@@ -570,7 +570,7 @@ IFS= read -r keep
 }
 
 func checkIndependentClaudeStops(t *testing.T, ctx context.Context, root home.Root, db *sql.DB,
-	mode, session, promptContext string, native bool, send, prompt func(int, string) string,
+	mode, session, promptContext string, send, prompt func(int, string) string,
 ) {
 	t.Helper()
 	queuePath := filepath.Join(root.Dir, "hook-writes.db")
@@ -611,22 +611,14 @@ func checkIndependentClaudeStops(t *testing.T, ctx context.Context, root home.Ro
 			t.Fatalf("capture rows = %s (%v), want %s", got, err, want)
 		}
 	}
-	// Native begins one input batch per prompt. Go currently begins its
-	// first batch at capture, so prior admissions and receipt coordinates
-	// differ even though the capture outcomes and retained final agree.
-	beforeFinalBatches, finalBatches, unadmittedBatchIsNull := 0, 1, 1
-	if native {
-		beforeFinalBatches, finalBatches, unadmittedBatchIsNull = 2, 3, 0
-	}
 	stop(6, session, "private unadmitted answer")
-	rows(fmt.Sprintf(`[%d,[["no_admitted_start",%d]],[]]`, beforeFinalBatches, unadmittedBatchIsNull))
+	rows(`[2,[["no_admitted_start",0]],[]]`)
 	if got := prompt(7, session); got != promptContext {
 		t.Fatalf("prompt before final = %q", got)
 	}
 	stop(8, session, "private final")
-	rows(fmt.Sprintf(`[%d,[["committed",0],["no_admitted_start",%d]],["private final"]]`, finalBatches, unadmittedBatchIsNull))
-	wantFinal := fmt.Sprintf(`[%d,[["committed",0],["duplicate",0],["no_admitted_start",%d]],["private final"]]`,
-		finalBatches, unadmittedBatchIsNull)
+	rows(`[3,[["committed",0],["no_admitted_start",0]],["private final"]]`)
+	const wantFinal = `[3,[["committed",0],["duplicate",0],["no_admitted_start",0]],["private final"]]`
 	stop(9, session, "private final")
 	rows(wantFinal)
 	stop(10, "22222222-2222-4222-8222-222222222222", "private foreign final")

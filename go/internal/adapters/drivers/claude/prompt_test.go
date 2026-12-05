@@ -39,6 +39,18 @@ func TestClaudePromptDecodesOnlySubmissions(t *testing.T) {
 	}
 }
 
+func TestClaudePromptTextUsesNativeOptionalField(t *testing.T) {
+	if got := PromptText([]byte(promptFixture)); got == nil || *got != "Fixture prompt" {
+		t.Fatalf("prompt text = %v", got)
+	}
+	for _, field := range []string{`null`, `""`, `42`, `{"text":"invalid"}`, "\"\xff\""} {
+		payload := []byte(strings.Replace(promptFixture, `"Fixture prompt"`, field, 1))
+		if got := PromptText(payload); got != nil {
+			t.Fatalf("malformed or empty input produced prompt text: %q", *got)
+		}
+	}
+}
+
 func TestClaudeDigestPromptProofUsesExactAdmissionAndLeavesStopSeparate(t *testing.T) {
 	const start = "ps-v1:Sat Jan 1 00:00:00 2000"
 	const later = "ps-v1:Sun Jan 2 00:00:00 2000"

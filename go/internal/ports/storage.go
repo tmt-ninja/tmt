@@ -111,6 +111,8 @@ type DigestPromptObservation struct {
 	Owner, Runtime  core.ProcessIncarnation
 	ProviderSession string
 	ObservedAtMs    uint64
+	Prompt          *string // Independent prompt input, when supplied.
+	KeepOwner       *core.IdentityID
 }
 
 // InitialSessionAdoption carries an exact independent main-process proof

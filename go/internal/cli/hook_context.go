@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/api"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/drivers/claude"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/exthooks"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/host"
@@ -312,8 +313,19 @@ func (app application) commitIndependentClaudePrompt(ctx context.Context, root h
 	binding := *current.PriorBinding
 	target := managedPromptTarget{binding: binding, probe: probe, driver: core.DriverClaude, session: session}
 	event := ports.DigestPromptObservation{Expected: binding, Runtime: incarnation, ProviderSession: session, ObservedAtMs: hookNowMs()}
+	event.Prompt = claude.PromptText(body)
 	text, committed, err := commitManagedPrompt(ctx, store, target,
-		func() (string, error) { return renderManagedPrompt(ctx, root, target) },
+		func() (string, error) {
+			text, err := renderManagedPrompt(ctx, root, target)
+			if err == nil && event.Prompt != nil && core.HasKeepPromptPrefix(*event.Prompt) {
+				if setting, err := configuredUserNameResolver(root)(); err == nil {
+					if person, err := api.ReadConfiguredPerson(ctx, store, setting); err == nil && person != nil {
+						event.KeepOwner = &person.ID
+					}
+				}
+			}
+			return text, err
+		},
 		func(repo ports.BindingRepo) (bool, error) { return repo.ObserveDigestPrompt(event) })
 	if err != nil {
 		return app.hookFailed("claude", body, false)

@@ -49,6 +49,22 @@ func PromptSession(payload []byte) string {
 	return event.Session
 }
 
+// PromptText is native hook_protocol::decode_prompt_text. Its absence
+// still allows a verified prompt to begin a batch without input text.
+func PromptText(payload []byte) *string {
+	if len(payload) > hookInputLimit || !utf8.Valid(payload) {
+		return nil
+	}
+	var event struct {
+		Name string  `json:"hook_event_name"`
+		Text *string `json:"prompt"`
+	}
+	if json.Unmarshal(payload, &event) != nil || event.Name != "UserPromptSubmit" || event.Text == nil || *event.Text == "" {
+		return nil
+	}
+	return event.Text
+}
+
 // ProveDigestPrompt returns the exact managed prompt observation before any write.
 func ProveDigestPrompt(ctx context.Context, payload []byte, capture StartupCapture, observer runtime.Observer) (*ports.DigestPromptObservation, error) {
 	reportedPID, present := os.LookupEnv("CLAUDE_PID")
