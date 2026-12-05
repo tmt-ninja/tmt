@@ -12,6 +12,9 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   migrate), `sqlite .backup` before the first write, the same busy timeout and
   IMMEDIATE writes as native, `@tmt.` option namespace, restore step on the
   Ben page; binary renamed `tmt` only at merge.
+- Out of scope (Ben, 2026-12-05 via PM): Firestore and the Remote relay paths
+  are not ported. Core and GUI remove them from native (#7263); any item that
+  only serves them is dropped, not tracked here.
 - [x] Unicode: Go width measurement and painting match Rust for the three Unicode 16
   emoji (U+1FAE9, U+1FAC6, U+1FA89). Name folding (stream-safe CGJ, final sigma)
   is GO1-01 and GO1-02.
