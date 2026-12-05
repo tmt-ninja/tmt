@@ -2012,6 +2012,7 @@ function OpenPage({
     closeAnnotation,
     closeRef,
     onSelection,
+    onContentClick,
     openThread,
     continueAnnotation,
   } = useAnnotations({
@@ -2672,6 +2673,7 @@ function OpenPage({
     handlers: {
       onTaskCheckbox: taskCheckbox.nominate,
       onSelection,
+      onContentClick,
       onAnnotate: annotate,
       onToggleSelectionMode: () => toggleSelectionMode.current(),
       onKey: (key) => {
