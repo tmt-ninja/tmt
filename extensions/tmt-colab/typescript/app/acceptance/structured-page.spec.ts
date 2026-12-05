@@ -4917,38 +4917,81 @@ test('the agent picked in the question editor receives the answer, and the creat
     });
     await debug.send('Debugger.enable');
     await debug.send('Debugger.setPauseOnExceptions', { state: 'all' });
-    // The write's frame is the first one after the click that is not the connection's steady
-    // 425-byte frame.
-    const written = Promise.race(
-      sockets.map((socket) =>
-        socket.waitForEvent('framesent', {
-          predicate: (frame) => String(frame.payload).length !== 425,
-        }),
-      ),
-    );
-    await page
-      .getByRole('listbox')
-      .getByRole('option', { name: `The page creator (${creator.name})`, exact: true })
-      .click();
-    await written;
-    release();
-    await expect
-      .poll(() => recipient(), { timeout: 30_000 })
-      .toBeUndefined()
-      .catch(async (error: unknown) => {
-        const shown = (await edit.innerText().catch(() => '')).replace(/\s+/g, ' ');
-        throw new Error(
-          [
-            error instanceof Error ? error.message : String(error),
-            `Editor: ${shown}`,
-            `Thrown at:\n${thrown.join('\n---\n') || '(none)'}`,
-            `Page console errors:\n${pageErrors.join('\n') || '(none)'}`,
-          ].join('\n'),
-        );
+    // Wait for the clear's own native reply before reading settled state in either surface.
+    const clears = new Map<string, Record<string, unknown>>();
+    const replies = new Map<string, Record<string, unknown>>();
+    function readFrame(payload: string | Buffer): Record<string, unknown> | undefined {
+      try {
+        const frame: unknown = JSON.parse(String(payload));
+        return typeof frame === 'object' && frame !== null && !Array.isArray(frame)
+          ? (frame as Record<string, unknown>)
+          : undefined;
+      } catch {
+        return undefined;
+      }
+    }
+    function observeClear(socket: import('@playwright/test').WebSocket) {
+      socket.on('framesent', ({ payload }) => {
+        const frame = readFrame(payload);
+        if (
+          frame?.type !== 'metadata' ||
+          frame.action !== 'question.agent' ||
+          typeof frame.operationId !== 'string'
+        )
+          return;
+        const body = frame.body as { id?: unknown } | undefined;
+        if (body?.id === question && Object.keys(body).length === 1)
+          clears.set(frame.operationId, frame);
       });
-    await debug.send('Debugger.setPauseOnExceptions', { state: 'none' });
-    await debug.detach();
-    await expect(pick).toHaveText(`The page creator (${creator.name})`);
+      socket.on('framereceived', ({ payload }) => {
+        const frame = readFrame(payload);
+        if (
+          frame?.type === 'metadataresult' &&
+          typeof frame.operationId === 'string' &&
+          clears.has(frame.operationId)
+        )
+          replies.set(frame.operationId, frame);
+      });
+    }
+    sockets.forEach(observeClear);
+    page.on('websocket', observeClear);
+    try {
+      await page
+        .getByRole('listbox')
+        .getByRole('option', { name: `The page creator (${creator.name})`, exact: true })
+        .click();
+      await expect.poll(() => clears.size, { timeout: 30_000 }).toBeGreaterThan(0);
+      release();
+      await expect
+        .poll(() => [...replies.values()].at(-1)?.state, { timeout: 30_000 })
+        .toBe('committed');
+      await expect(pick).toHaveText(`The page creator (${creator.name})`);
+      await expect(edit.locator('.question-recipient-error')).toHaveCount(0);
+      await expect.poll(() => recipient(), { timeout: 30_000 }).toBeUndefined();
+    } catch (error: unknown) {
+      const shown = (await edit.innerText().catch(() => '')).replace(/\s+/g, ' ');
+      const diagnostic = JSON.stringify({
+        requests: [...clears.values()],
+        replies: [...replies.values()],
+      });
+      await test.info().attach('question-agent-clear', {
+        body: diagnostic,
+        contentType: 'application/json',
+      });
+      throw new Error(
+        [
+          error instanceof Error ? error.message : String(error),
+          `Editor: ${shown}`,
+          `Correlated question.agent frames: ${diagnostic}`,
+          `Thrown at:\n${thrown.join('\n---\n') || '(none)'}`,
+          `Page console errors:\n${pageErrors.join('\n') || '(none)'}`,
+        ].join('\n'),
+      );
+    } finally {
+      release();
+      await debug.send('Debugger.setPauseOnExceptions', { state: 'none' });
+      await debug.detach();
+    }
     await page.close();
   });
 });
