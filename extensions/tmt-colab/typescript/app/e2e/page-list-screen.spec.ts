@@ -45,10 +45,12 @@ async function mount(
       const release = new Promise<void>((resolve) =>
         fixture.addEventListener('release-search', () => resolve(), { once: true }),
       );
+      let heldSearchCommits = 0;
       const unblock = router.history.block({
         enableBeforeUnload: false,
         blockerFn: async ({ nextLocation }) => {
           if (new URLSearchParams(nextLocation.search).get('q') !== 'e') return false;
+          fixture.setAttribute('data-search-commit-count', String(++heldSearchCommits));
           fixture.setAttribute(
             'data-search-navigation-held',
             fixture.getAttribute('data-filter-press') ?? 'before-press',
@@ -777,6 +779,49 @@ test('compact project condition preserves draft and focus across viewport change
   await page.keyboard.press('/');
   await expect(search).toBeFocused();
 });
+
+for (const { width, dismissal } of [
+  { width: 1440, dismissal: 'Escape' },
+  { width: 390, dismissal: 'outside press' },
+] as const) {
+  test(`closing the List Filter without a choice commits Search once at ${width} via ${dismissal}`, async ({
+    page,
+  }) => {
+    await mount(page, width, 'light', true);
+    const home = app(page).locator('[data-page-list]');
+    const search = home.getByRole('combobox', { name: 'Search pages' });
+    await search.fill('e');
+    await home.evaluate((node) => (node.scrollTop = 520));
+    await expect(home).toHaveAttribute('data-compact', '');
+    const before = page.url();
+    const entries = await page.evaluate(() => history.length);
+    const filter = home.getByRole('button', { name: 'Filter', exact: true });
+    await expect(search).toBeFocused();
+    await filter.click();
+    await expect(app(page)).toHaveAttribute('data-search-navigation-held', 'up');
+    const menu = page.getByRole('menu', { name: 'Filter', exact: true });
+    await expect(menu.getByRole('menuitemcheckbox', { name: 'blog', exact: true })).toBeVisible();
+    if (dismissal === 'Escape') {
+      await page.keyboard.press('Escape');
+    } else {
+      const box = await menu.boundingBox();
+      const y = page.viewportSize()!.height - 8;
+      expect(box!.y + box!.height).toBeLessThan(y);
+      await page.mouse.click(8, y);
+    }
+    await expect(menu).toBeHidden();
+    await expect(page).toHaveURL(before);
+    await expect(app(page)).toHaveAttribute('data-search-commit-count', '1');
+
+    await app(page).dispatchEvent('release-search');
+    await expect(page).toHaveURL(`${before}?q=e`);
+    await expect(search).toHaveText('e');
+    await expect(menu).toBeHidden();
+    expect(await page.evaluate(() => history.length)).toBe(entries + 1);
+    await page.goBack();
+    await expect(page).toHaveURL(before);
+  });
+}
 
 test('compact list keeps row keys, bulk selection, lazy drawing and pin changes with their owners', async ({
   page,
