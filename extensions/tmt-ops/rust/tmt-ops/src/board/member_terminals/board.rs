@@ -137,7 +137,7 @@ impl App {
                         title: terminal.title(),
                         depth: row.depth + 1,
                         lead: false,
-                        state: Some(if terminal.ended { "ended" } else { "running" }.into()),
+                        state: Some(terminal.state().into()),
                         presence: None,
                         usage: None,
                         activity: None,
