@@ -5837,7 +5837,10 @@ tmt-tui-frame,
   & > .tmt-ui-topbar {
     background: transparent;
   }
-  & :where(.tmt-ui-shell-open, .tmt-ui-topbar-controls, .tmt-ui-actions) {
+  & > :not(.tmt-ui-topbar),
+  &
+    :is(.tmt-ui-topbar, .tmt-ui-topbar-navigation, .tmt-ui-topbar-title)
+    > :not(.tmt-ui-topbar-navigation, .tmt-ui-topbar-title) {
     pointer-events: auto;
   }
 }

@@ -31,5 +31,4 @@
 .tmt-ui-shell-bar > .update-notice {
   position: static;
   order: 1;
-  pointer-events: auto;
 }

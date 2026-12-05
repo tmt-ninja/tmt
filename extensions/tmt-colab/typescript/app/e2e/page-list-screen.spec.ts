@@ -421,7 +421,12 @@ for (const width of [1440, 390])
       await mount(page, width, theme);
       const home = app(page).locator('[data-page-list]');
       await expect(home).toHaveClass(/tmt-ui-page/);
-      await expect(home).toHaveCSS('padding-left', width === 1440 ? '24px' : '16px');
+      expect((await home.boundingBox())!.width).toBe(width);
+      const gutter = width === 1440 ? 240 : 16;
+      await expect(home).toHaveCSS('padding-left', `${gutter}px`);
+      const column = (await home.locator('.colab-catalog-head').boundingBox())!;
+      expect(column.x).toBe(gutter);
+      expect(column.width).toBe(width - 2 * gutter);
       await expect(rows(page).first().locator('progress')).toHaveCount(0);
       await expect(rows(page).first().locator('.page-comments')).toHaveCount(0);
       const sort = app(page).getByRole('button', { name: 'Sort: Recently updated' });
