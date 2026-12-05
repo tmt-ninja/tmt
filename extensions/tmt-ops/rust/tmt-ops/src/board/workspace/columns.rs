@@ -653,9 +653,26 @@ pub(in crate::board) fn activity_projection(
         }
         (primary, task.map(|text| span(text, task_role(row))))
     };
-    let used = primary.iter().map(|part| part.text.width()).sum::<usize>()
-        + task.as_ref().map_or(0, |part| part.text.width());
-    let todo = todo_text(app, row, used, width).map(|text| span(text, Role::Muted));
+    let mut primary = primary;
+    let width_of = |primary: &[TextSpan], task: &Option<TextSpan>| {
+        primary.iter().map(|part| part.text.width()).sum::<usize>()
+            + task.as_ref().map_or(0, |part| part.text.width())
+    };
+    let mut todo = todo_text(app, row, width_of(&primary, &task), width);
+    // Unknown activity yields its word, never its `!`, to a todo count that would not fit
+    // beside it (#7256).
+    if todo.is_none()
+        && label.state == "unknown"
+        && primary.len() == 2
+        && primary[1].text.trim() == label.word()
+    {
+        let bare = primary[..1].to_vec();
+        if let Some(text) = todo_text(app, row, width_of(&bare, &task), width) {
+            primary = bare;
+            todo = Some(text);
+        }
+    }
+    let todo = todo.map(|text| span(text, Role::Muted));
     ActivityProjection {
         primary,
         task,
