@@ -1188,6 +1188,26 @@
           "tests": ["typescript/test/tooling/verify-public-install.test.ts"]
         }
       ]
+    },
+    "7241": {
+      "release": {
+        "workflow": "native-release-bundle.yml",
+        "job": "check",
+        "step": "id:declaration"
+      },
+      "preMerge": [
+        {
+          "workflow": "ci.yml",
+          "job": "unit-tooling",
+          "selection": {
+            "kind": "ci-scope",
+            "output": "native_scope",
+            "value": "full"
+          },
+          "coverage": "policy",
+          "tests": ["typescript/test/tooling/release-upgrade.test.ts"]
+        }
+      ]
     }
   }
 }
