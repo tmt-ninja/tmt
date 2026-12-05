@@ -124,6 +124,10 @@ esac
 		{"native", os.Getenv("TMT_GO_PARITY_NATIVE"), "TMT_HOME", "plain"},
 		{"go", launcher, flavor.EnvHome, "idle"},
 		{"native", os.Getenv("TMT_GO_PARITY_NATIVE"), "TMT_HOME", "idle"},
+		{"go", launcher, flavor.EnvHome, "ended"},
+		{"native", os.Getenv("TMT_GO_PARITY_NATIVE"), "TMT_HOME", "ended"},
+		{"go", launcher, flavor.EnvHome, "ownerless"},
+		{"native", os.Getenv("TMT_GO_PARITY_NATIVE"), "TMT_HOME", "ownerless"},
 		{"go", launcher, flavor.EnvHome, "claude"},
 		{"native", os.Getenv("TMT_GO_PARITY_NATIVE"), "TMT_HOME", "claude"},
 		{"go", launcher, flavor.EnvHome, "codex"},
@@ -176,8 +180,8 @@ esac
 		if out := run("driver", "install", driver, "--yes", "--json"); !strings.HasPrefix(out, "status=0 ") {
 			t.Fatalf("%s driver install: %s", tc.flavor, out)
 		}
-		if tc.mode == "idle" {
-			verifyNamedNonTmuxIdleCheck(t, ctx, root, identityID, pane, server, func(captureOnly bool) {
+		if tc.mode == "idle" || tc.mode == "ended" || tc.mode == "ownerless" {
+			verifyNamedNonTmuxIdleCheck(t, ctx, root, identityID, pane, server, tc.mode, func(captureOnly bool) {
 				args := []string{"check", "Worker", "--lines", "7", "--json"}
 				if captureOnly {
 					args = append(args, "--capture-only")
@@ -367,7 +371,7 @@ func seedCheckIdleActivity(t *testing.T, ctx context.Context, db *sql.DB, identi
 }
 
 func verifyNamedNonTmuxIdleCheck(t *testing.T, ctx context.Context, root home.Root, identityID string,
-	child, owner runtime.Incarnation, check func(captureOnly bool), countInput func(string) (int, error),
+	child, owner runtime.Incarnation, mode string, check func(captureOnly bool), countInput func(string) (int, error),
 ) {
 	t.Helper()
 	const message = "exact retained idle check prompt"
@@ -413,12 +417,32 @@ func verifyNamedNonTmuxIdleCheck(t *testing.T, ctx context.Context, root home.Ro
 	check(false)
 	held("owner drift")
 	edit(`UPDATE bindings SET launch_owner_start_identity=?2 WHERE identity_id=?1`, identityID, owner.Start)
+	if mode == "ownerless" {
+		edit(`UPDATE bindings SET launch_owner_pid=NULL,launch_owner_start_identity=NULL WHERE identity_id=?`, identityID)
+	} else if mode == "ended" {
+		// First make the runtime live but off the pane's ancestry, then
+		// restore the live pane runtime without editing the ended status.
+		seedCheckIdleActivity(t, ctx, db, identityID, "claude", owner, owner)
+		edit(`UPDATE bindings SET runtime_state='ended',last_transition='ended' WHERE identity_id=?`, identityID)
+		check(false)
+		held("live off-pane ended runtime")
+		seedCheckIdleActivity(t, ctx, db, identityID, "claude", child, owner)
+		edit(`UPDATE bindings SET runtime_state='ended',last_transition='ended' WHERE identity_id=?`, identityID)
+	}
+
 	check(false)
 	check(false)
 	rows := history()
 	if len(rows) != 1 || rows[0].Outcome != core.DigestStateDelivered || rows[0].Summary != nil {
 		t.Fatalf("named idle check must deliver exactly one full checklist: %+v", rows)
 	}
+	if mode == "ended" {
+		var saved string
+		if err := db.QueryRowContext(ctx, "SELECT runtime_state FROM bindings WHERE identity_id=?", identityID).Scan(&saved); err != nil || saved != "ended" {
+			t.Fatalf("idle delivery changed the ended row: %q, %v", saved, err)
+		}
+	}
+
 	waitForPrivateFake(t, ctx, func() (bool, error) {
 		count, err := countInput(message)
 		if count > 1 {

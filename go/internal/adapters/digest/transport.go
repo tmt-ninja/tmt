@@ -3,6 +3,7 @@ package digest
 import (
 	"context"
 	"reflect"
+	"slices"
 	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/channel"
@@ -36,7 +37,7 @@ func tmuxIdleProof(probeBinding func(context.Context, ports.PaneRef) (core.Endpo
 ) idleProof {
 	return func(ctx context.Context, launch core.DigestLaunchFence) (bool, error) {
 		binding := launch.Expected
-		if binding.Server.Host != "tmux" {
+		if binding.Server.Host != "tmux" || binding.Session.RuntimeState != "running" || binding.Session.LaunchOwner == nil {
 			return false, nil
 		}
 		probe, err := probeBinding(ctx, ports.PaneRef{Server: binding.Server.Socket, PaneID: binding.PaneID})
@@ -56,6 +57,7 @@ func NonTmuxLaunchGuard(root home.Root, identity core.Identity, readLaunch func(
 	readTarget func(context.Context) (*core.ResumeSnapshot, error), build string, delay time.Duration,
 ) LaunchGuard {
 	runner := process.Runner{}
+	observer := runtime.Observer{Process: runner}
 	probe := func(ctx context.Context, binding core.Binding) (core.EndpointProbe, error) {
 		if binding.Server.Host == "pty" {
 			return pty.SnapshotMember(ctx, root, binding)
@@ -64,7 +66,7 @@ func NonTmuxLaunchGuard(root home.Root, identity core.Identity, readLaunch func(
 	}
 	return LaunchGuard{
 		ReadLaunch: readLaunch,
-		prove:      nonTmuxIdleProof(probe, (runtime.Observer{Process: runner}).Observe),
+		prove:      nonTmuxIdleProof(probe, observer.Observe, observer.CallerAncestry),
 		send: func(ctx context.Context, launch core.DigestLaunchFence, text string, recheck idleRecheck) (ports.DeliveryOutcome, bool, error) {
 			binding := launch.Expected
 			current, err := readTarget(ctx)
@@ -183,7 +185,7 @@ func idleAdvisoryOutcome(result channel.PiSendResult) (outcome ports.DeliveryOut
 // Native host/driver.rs::status verifies the endpoint before binding_runtime.
 // A failed host or process observation cannot establish readiness.
 func nonTmuxIdleProof(probeBinding func(context.Context, core.Binding) (core.EndpointProbe, error),
-	observe func(context.Context, int) (runtime.Observation, error),
+	observe func(context.Context, int) (runtime.Observation, error), ancestry func(context.Context, int) ([]int, error),
 ) idleProof {
 	return func(ctx context.Context, launch core.DigestLaunchFence) (bool, error) {
 		binding := launch.Expected
@@ -198,17 +200,30 @@ func nonTmuxIdleProof(probeBinding func(context.Context, core.Binding) (core.End
 		if state != core.BindingActive {
 			return false, nil
 		}
-		for _, key := range []*core.ProcessIncarnation{binding.Session.Runtime, binding.Session.LaunchOwner} {
-			if key.PID > 1<<31-1 {
-				return false, nil
+		session := binding.Session
+		live := func(key core.ProcessIncarnation) bool {
+			if key.PID == 0 || key.PID > 1<<31-1 {
+				return false
 			}
 			expected := runtime.Incarnation{PID: int(key.PID), Start: key.StartIdentity}
 			actual, err := observe(ctx, expected.PID)
-			if err != nil || actual.Match(expected) != runtime.Alive {
+			return err == nil && actual.Match(expected) == runtime.Alive
+		}
+		if !live(*session.Runtime) {
+			return false, nil
+		}
+		if session.RuntimeState != "running" {
+			ended := session.RuntimeState == "ended" || (session.RuntimeState == "unknown" &&
+				session.LastTransition != nil && *session.LastTransition == "ended")
+			if !ended || binding.PanePID == 0 || binding.PanePID > 1<<31-1 {
+				return false, nil
+			}
+			chain, err := ancestry(ctx, int(session.Runtime.PID))
+			if err != nil || !slices.Contains(chain, int(binding.PanePID)) {
 				return false, nil
 			}
 		}
-		return true, nil
+		return session.LaunchOwner == nil || live(*session.LaunchOwner), nil
 	}
 }
 

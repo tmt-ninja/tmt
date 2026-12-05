@@ -23,7 +23,13 @@ func (s *Storage) Claim(ctx context.Context, q core.DigestClaim) (*core.DigestCh
 			return err
 		}
 		if q.Launch != nil {
-			if err := verifyDigestLaunch(r, q.IdentityID, *q.Launch); err != nil {
+			if q.Opportunity == core.DigestOpportunityIdle && q.Launch.Expected.Server.Host != "" &&
+				q.Launch.Expected.Server.Host != "tmux" {
+				err = verifyNonTmuxIdleLaunch(r, q.IdentityID, *q.Launch)
+			} else {
+				err = verifyDigestLaunch(r, q.IdentityID, *q.Launch)
+			}
+			if err != nil {
 				return err
 			}
 		}
@@ -117,6 +123,22 @@ func verifyDigestLaunch(r records, id core.IdentityID, fence core.DigestLaunchFe
 		return err
 	}
 	if !remembered {
+		return DigestLaunchRememberedChanged
+	}
+	return nil
+}
+
+// The non-tmux idle probe may prove a still-live runtime on an ended
+// row. Match the unchanged saved row here; proof never rewrites the runtime.
+func verifyNonTmuxIdleLaunch(r records, id core.IdentityID, expected core.DigestLaunchFence) error {
+	current, err := readDigestIdleBinding(r, id)
+	if err != nil {
+		return err
+	}
+	if current == nil || expected.Expected.IdentityID != id || !matchBinding(&current.Expected, &expected.Expected, false) {
+		return DigestLaunchBindingChanged
+	}
+	if current.Driver != expected.Driver || current.ProviderSession != expected.ProviderSession {
 		return DigestLaunchRememberedChanged
 	}
 	return nil

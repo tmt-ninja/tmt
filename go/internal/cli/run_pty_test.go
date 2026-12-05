@@ -2004,7 +2004,7 @@ func verifyPTYCheck(t *testing.T, ctx context.Context, supervisor *exec.Cmd, exe
 	}
 	verifyNamedNonTmuxIdleCheck(t, ctx, root, string(identity.ID),
 		runtime.Incarnation{PID: int(runtimeKey.PID), Start: runtimeKey.StartIdentity},
-		runtime.Incarnation{PID: int(ownerKey.PID), Start: ownerKey.StartIdentity},
+		runtime.Incarnation{PID: int(ownerKey.PID), Start: ownerKey.StartIdentity}, "idle",
 		func(captureOnly bool) {
 			args := []string{"check", "Member", "--lines", "3", "--json"}
 			if captureOnly {
