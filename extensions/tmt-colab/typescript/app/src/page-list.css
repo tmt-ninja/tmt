@@ -648,8 +648,33 @@
   padding-inline: var(--tmt-ui-ref-space-5);
   gap: var(--tmt-ui-space-s);
   background: var(--tmt-ui-surface-paper);
-  border-bottom: var(--tmt-ui-rule-width) solid var(--tmt-ui-surface-rule);
+  border-bottom: var(--tmt-ui-rule-width) solid
+    var(--colab-list-controls-rule, var(--tmt-ui-surface-rule));
   animation: page-list-compact-in var(--tmt-ui-motion-base) var(--tmt-ui-motion-ease-out);
+}
+/* The compact toolbar owns the List bar. Its paper covers the passing rows behind the
+   pill without widening the scrollport, and the rule follows the reading column. */
+.home[data-compact] .tmt-ui-shell-sticky-tools {
+  --colab-list-controls-rule: transparent;
+}
+.home[data-compact] .tmt-ui-shell-sticky-tools::before,
+.home[data-compact] .tmt-ui-shell-sticky-tools::after {
+  position: absolute;
+  content: '';
+  pointer-events: none;
+}
+.home[data-compact] .tmt-ui-shell-sticky-tools::before {
+  inset: calc(-1 * var(--tmt-ui-shell-pill-top, 0px)) 0 calc(-1 * var(--tmt-ui-rule-width));
+  z-index: -1;
+  background: var(--tmt-ui-surface-paper);
+  box-shadow: 0 0 0 100vmax var(--tmt-ui-surface-paper);
+  clip-path: inset(0 -100vmax);
+}
+.home[data-compact] .tmt-ui-shell-sticky-tools::after {
+  inset-block-end: calc(-1 * var(--tmt-ui-rule-width));
+  inset-inline: calc(-1 * var(--tmt-ui-sticky-tools-leading, 0px)) var(--colab-catalog-gutter);
+  block-size: var(--tmt-ui-rule-width);
+  background: var(--tmt-ui-surface-rule);
 }
 .home[data-compact] .page-list-search {
   flex: 1 1 0;
@@ -677,7 +702,7 @@
   }
   to {
     background-color: var(--tmt-ui-surface-paper);
-    border-bottom-color: var(--tmt-ui-surface-rule);
+    border-bottom-color: var(--colab-list-controls-rule, var(--tmt-ui-surface-rule));
   }
 }
 @media (max-width: 760px) {

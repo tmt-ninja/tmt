@@ -525,7 +525,22 @@ test('hosted routes scroll behind the floating pill without clipping or blocking
         })),
       ),
     );
-    for (let i = 1; i <= 28; i++) create(`Private catalog page ${i}`);
+    const catalogSize = 28;
+    for (let i = 1; i <= catalogSize; i++) {
+      const entry = create(`Private catalog page ${i}`);
+      run(world, world.binaries.colab, [
+        'block',
+        'insert',
+        entry.pageId,
+        '--type',
+        'todo',
+        '--text',
+        `Review the release checklist for page ${i}`,
+        '--props',
+        JSON.stringify({ assignee: 'Release reviewer' }),
+        '--json',
+      ]);
+    }
 
     const page = await owner.context.newPage();
     const shellMain = page.locator('.tmt-ui-shell-main');
@@ -591,6 +606,26 @@ test('hosted routes scroll behind the floating pill without clipping or blocking
               await mode.click();
               await expect(mode).toHaveAttribute('aria-pressed', 'true');
             }
+            const workRows =
+              route.name === 'work'
+                ? page.locator('.work-home-page-row').filter({ hasText: 'Private catalog page' })
+                : route.name === 'to-dos'
+                  ? page.locator('.work-home-todo')
+                  : undefined;
+            if (workRows) {
+              if (route.name === 'work') {
+                const expanded = page.locator(
+                  '.work-home-page-group .work-home-more[aria-expanded="false"]',
+                );
+                await expect(expanded).toHaveCount(1);
+                await expanded.click();
+                await expect(
+                  page.locator('.work-home-page-group .work-home-more[aria-expanded="true"]'),
+                ).toBeVisible();
+              }
+              await expect(workRows).toHaveCount(catalogSize);
+              await page.evaluate(() => window.scrollTo(0, 0));
+            }
             await route.ready.evaluate(() => document.fonts.ready.then(() => undefined));
             await expect(pill).toBeVisible();
             expect((await shellMain.boundingBox())?.y).toBe(width === 1440 ? 62 : 56);
@@ -605,12 +640,21 @@ test('hosted routes scroll behind the floating pill without clipping or blocking
             };
             await capture('rest');
 
-            const scroll = route.name === 'all-pages' ? 520 : 240;
+            const crossingRow = workRows?.nth(5);
+            const scroll = crossingRow
+              ? await crossingRow.evaluate((row) =>
+                  Math.round(row.getBoundingClientRect().top + window.scrollY - 8),
+                )
+              : route.name === 'all-pages'
+                ? 520
+                : 240;
             await shellMain.evaluate(
-              (main, { inner, catalog, scroll }) => {
+              (main, { inner, populated, scroll }) => {
                 const scroller = inner ? main.querySelector(inner)! : document.scrollingElement!;
-                if (catalog && scroller.scrollHeight - scroller.clientHeight < scroll) {
-                  throw new Error('The populated catalog must scroll without fixture padding');
+                if (populated && scroller.scrollHeight - scroller.clientHeight < scroll) {
+                  throw new Error(
+                    'Populated List, Work and To-dos must scroll without fixture padding',
+                  );
                 }
                 if (scroller.scrollHeight - scroller.clientHeight < scroll) {
                   // Empty private routes still exercise their real scroller. Trailing room
@@ -622,7 +666,7 @@ test('hosted routes scroll behind the floating pill without clipping or blocking
                 }
                 scroller.scrollTo(0, scroll);
               },
-              { inner, catalog: route.name === 'all-pages', scroll },
+              { inner, populated: route.name === 'all-pages' || !!crossingRow, scroll },
             );
             const compact = page.locator('.page-list-controls');
             if (route.name === 'all-pages') {
@@ -634,12 +678,39 @@ test('hosted routes scroll behind the floating pill without clipping or blocking
               const search = await compact.locator('.page-list-search').boundingBox();
               const capsule = await pill.boundingBox();
               expect(search!.x).toBeGreaterThanOrEqual(capsule!.x + capsule!.width);
-              const paint = await compact.evaluate((row) => ({
-                row: getComputedStyle(row).backgroundColor,
-                paper: getComputedStyle(row.closest('.tmt-ui-shell')!).backgroundColor,
-              }));
-              expect(paint.row).toBe(paint.paper);
-              expect(paint.row).not.toBe('rgba(0, 0, 0, 0)');
+              const paint = await compact.evaluate((row) => {
+                const box = row.getBoundingClientRect();
+                const paper = getComputedStyle(row, '::before');
+                const rule = getComputedStyle(row, '::after');
+                const catalog = row
+                  .closest('.home')!
+                  .querySelector('.colab-catalog-head')!
+                  .getBoundingClientRect();
+                return {
+                  paper: paper.backgroundColor,
+                  canvas: getComputedStyle(row.closest('.tmt-ui-shell')!).backgroundColor,
+                  top: box.top + Number.parseFloat(paper.top),
+                  ruleLeft: box.left + Number.parseFloat(rule.left),
+                  ruleRight: box.right - Number.parseFloat(rule.right),
+                  columnLeft: catalog.left,
+                  columnRight: catalog.right,
+                };
+              });
+              expect(paint.paper).toBe(paint.canvas);
+              expect(paint.paper).not.toBe('rgba(0, 0, 0, 0)');
+              expect(paint.top).toBe(0);
+              expect(paint.ruleLeft).toBe(paint.columnLeft);
+              expect(paint.ruleRight).toBe(paint.columnRight);
+            }
+            if (crossingRow) {
+              await expect
+                .poll(() =>
+                  crossingRow.evaluate((row) => {
+                    const { top, bottom } = row.getBoundingClientRect();
+                    return top < 20 && bottom > 20;
+                  }),
+                )
+                .toBe(true);
             }
 
             await expect(bar).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
