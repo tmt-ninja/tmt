@@ -184,16 +184,16 @@ struct RunInput {
 
 pub(super) fn decode_run(input: &[u8]) -> Result<Request, Fault> {
     let input: RunInput = serde_json::from_slice(input).map_err(|_| invalid())?;
-    if !tmt_core::dispatch::canonical_id(&input.identity_id)
-        || !terminal::is_terminal_id(&input.terminal_id)
-        || !tmt_pty_protocol::valid_command(&input.command)
-    {
+    let Some(command) = tmt_pty_protocol::script(&input.command).filter(|_| {
+        tmt_core::dispatch::canonical_id(&input.identity_id)
+            && terminal::is_terminal_id(&input.terminal_id)
+    }) else {
         return Err(invalid());
-    }
+    };
     Ok(Request::TerminalRun {
         identity_id: input.identity_id,
         terminal_id: input.terminal_id,
-        command: input.command,
+        command,
     })
 }
 
@@ -229,7 +229,7 @@ pub(super) fn run(
         ),
         RunError::Unsupported => Fault::new(
             "TERMINAL_RUN_UNSUPPORTED",
-            "This terminal cannot confirm command submission; nothing was submitted.",
+            "This terminal cannot confirm command submission or run a multi-line script; nothing was submitted.",
         ),
         RunError::Refused(TerminalRunResult::Busy) => Fault::new(
             "TERMINAL_BUSY",

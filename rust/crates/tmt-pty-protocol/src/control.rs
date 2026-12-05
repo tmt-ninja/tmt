@@ -46,6 +46,9 @@ const TERMINAL_FLAG: u8 = 0x08;
 const TERMINAL_DETAIL_FLAG: u8 = 0x10;
 const TERMINAL_RUN_FLAG: u8 = 0x20;
 const TERMINAL_RENAME_FLAG: u8 = 0x40;
+/// Bit 7: the terminal's shell runs a multi-line script as one unit (#7254). The byte is now
+/// full: a further capability needs a new reply, which older readers refuse.
+const TERMINAL_SCRIPT_FLAG: u8 = 0x80;
 /// Maximum bytes in a human-confirmed, single-line terminal command.
 pub const COMMAND_LIMIT: usize = 4096;
 
@@ -53,9 +56,30 @@ pub const COMMAND_LIMIT: usize = 4096;
 pub fn valid_command(command: &str) -> bool {
     !command.trim().is_empty()
         && command.len() <= COMMAND_LIMIT
-        && !command.chars().any(|c| {
-            c.is_control() || matches!(c, '\u{00ad}' | '\u{034f}' | '\u{061c}' | '\u{180e}' | '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{feff}' | '\u{fff9}'..='\u{fffb}')
-        })
+        && !command.chars().any(|c| c.is_control() || hidden(c))
+}
+
+/// A human-confirmed shell script: like [`valid_command`], but LF and TAB are allowed and
+/// CRLF becomes LF. Returns the normalized script that alone may run (#7254).
+pub fn script(command: &str) -> Option<String> {
+    let script = command.replace("\r\n", "\n");
+    (!script.trim().is_empty()
+        && script.len() <= COMMAND_LIMIT
+        && !script
+            .chars()
+            .any(|c| (c.is_control() && !matches!(c, '\n' | '\t')) || hidden(c)))
+    .then_some(script)
+}
+
+/// Whether a terminal must run this admitted script from a file rather than type it: a
+/// typed LF would submit early and a typed TAB would ask the shell to complete (#7254).
+pub fn staged(script: &str) -> bool {
+    script.contains(['\n', '\t'])
+}
+
+/// Format characters that hide or reorder what a confirmation shows.
+fn hidden(c: char) -> bool {
+    matches!(c, '\u{00ad}' | '\u{034f}' | '\u{061c}' | '\u{180e}' | '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{feff}' | '\u{fff9}'..='\u{fffb}')
 }
 /// A shell or program name is display text; this bounds it in bytes.
 pub const NAME_LIMIT: usize = 64;
@@ -191,8 +215,8 @@ pub enum ControlReply {
     /// The committed binding marker accompanying a managed-launch receipt.
     Launched(String),
     /// The answer to `Control::Capabilities` from a supervisor that has optional
-    /// controls beyond conditional publication. One flag byte; unknown bits are
-    /// ignored on read so later controls can add bits.
+    /// controls beyond conditional publication. One flag byte, every bit assigned since
+    /// #7254 (an older reader ignores the bits it does not know).
     Capabilities {
         resume: bool,
         relaunch: bool,
@@ -201,6 +225,7 @@ pub enum ControlReply {
         terminal_detail: bool,
         terminal_run: bool,
         terminal_rename: bool,
+        terminal_script: bool,
     },
     /// The answer to `Control::Terminal`: the identity UUID the terminal was
     /// opened for, when it started (Unix milliseconds), and whether the
@@ -394,7 +419,8 @@ impl Frame for Control {
                 let member_pid = u64::from_be_bytes(take(&mut bytes, 8)?.try_into().unwrap());
                 let member_start = nonempty(string(&mut bytes, OWNER_LIMIT)?)?;
                 let command = string(&mut bytes, COMMAND_LIMIT)?;
-                if member_pid == 0 || !valid_command(&command) {
+                // The wire carries only an already-normalized script.
+                if member_pid == 0 || script(&command).as_deref() != Some(command.as_str()) {
                     return Err(malformed());
                 }
                 Self::TerminalRun {
@@ -528,6 +554,7 @@ impl Frame for ControlReply {
                 terminal_detail,
                 terminal_run,
                 terminal_rename,
+                terminal_script,
             } => out.push(
                 [
                     (resume, RESUME_FLAG),
@@ -537,6 +564,7 @@ impl Frame for ControlReply {
                     (terminal_detail, TERMINAL_DETAIL_FLAG),
                     (terminal_run, TERMINAL_RUN_FLAG),
                     (terminal_rename, TERMINAL_RENAME_FLAG),
+                    (terminal_script, TERMINAL_SCRIPT_FLAG),
                 ]
                 .into_iter()
                 .filter(|(granted, _)| **granted)
@@ -647,6 +675,7 @@ impl Frame for ControlReply {
                     terminal_detail: flags & TERMINAL_DETAIL_FLAG != 0,
                     terminal_run: flags & TERMINAL_RUN_FLAG != 0,
                     terminal_rename: flags & TERMINAL_RENAME_FLAG != 0,
+                    terminal_script: flags & TERMINAL_SCRIPT_FLAG != 0,
                 }
             }
             TERMINAL_OWNER | TERMINAL_DETAILS | TERMINAL_NAMED_DETAILS => {

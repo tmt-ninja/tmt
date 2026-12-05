@@ -9,7 +9,7 @@ mod control;
 mod output_sanitizer;
 pub use control::{
     COMMAND_LIMIT, Control, ControlReply, NAME_LIMIT, RelaunchKind, TerminalRunResult,
-    display_name, valid_command,
+    display_name, script, staged, valid_command,
 };
 
 pub use output_sanitizer::{OutputSanitizer, sanitize_output};

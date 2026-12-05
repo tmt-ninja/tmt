@@ -535,8 +535,8 @@ live binding and refuses, as `tmt resume` does, so the second call is
 
 `shell.run` executes a user-submitted command once on this machine, in the current
 working directory of the exact live member. Input is `{identityId, command}`; the
-canonical member UUID is required. The command uses the same single-line, 4096-byte
-`valid_command` admission as `terminal.run`. The caller cannot supply a directory,
+canonical member UUID is required. The command uses the same script admission as
+`terminal.run` and runs as the single `-c` argument, after CRLF becomes LF. The caller cannot supply a directory,
 shell or argument vector. Core resolves the bound member and its current cwd from
 fresh local host evidence; stale, unknown, remote or unavailable evidence refuses
 before starting rather than falling back to another directory.
@@ -584,7 +584,7 @@ membership. A kept result owns its own terminal UUID.
 - `terminal.command.target {identityId}` observes the exact bound local member. The
   result is `{cwd, bindingId, paneIncarnation}`. Unknown or remote targets refuse.
   `terminal.command.run` takes `target` and, for Local or member targets, the exact
-  user-confirmed single-line `command`. A local target is `{kind:"local", cwd}` with an
+  user-confirmed `command` script (the `terminal.run` admission; one `-c` argument). A local target is `{kind:"local", cwd}` with an
   absolute, existing cwd. A member target is
   `{kind:"member", identityId, roomId?, cwd, bindingId, paneIncarnation}`.
   Core re-observes all member launch evidence before spawn and refuses drift. A rerun target
@@ -679,10 +679,16 @@ directory}` once the new supervisor names its owner. `terminalId` and `pane` are
 - `terminal.run` `{identityId, terminalId, command}` submits one human-confirmed command
   to an existing extra terminal's shell. It answers `{identityId, terminalId, submitted: true}`
   after the supervisor queues the exact command as paste plus Enter. This confirms submission,
-  not execution or exit. The command is nonblank UTF-8, at most 4096 bytes, one line with no
-  control, bidi or hidden formatting characters; violations are `API_INPUT_INVALID`.
-  Extensions show the entire command verbatim before offering Run; opening a mention is
-  read-only and choosing Run is the person's confirmation. Multi-line commands are Copy only.
+  not execution or exit. The command is a script: nonblank UTF-8, at most 4096 bytes after
+  CRLF becomes LF, where LF and TAB are the only control characters and no bidi or hidden
+  formatting characters appear; violations are `API_INPUT_INVALID`. Extensions show the entire
+  script, every line, verbatim before offering Run; opening a mention is read-only and choosing
+  Run is the person's confirmation. A command without LF or TAB is queued as typed. One with
+  either runs as one unit: the supervisor writes it to an owner-only file beside its socket and
+  queues one line that `eval`s the file's text after removing it, so no line or TAB reaches the
+  prompt as typed input and no variable is left in the shell. Only a supervisor whose shell is
+  POSIX-compatible offers this; any other, and an older supervisor, refuses such a script with
+  `TERMINAL_RUN_UNSUPPORTED` before anything is queued.
   The operation uses the shell's current directory; no cwd, argv or new process is supplied.
   Core checks the member's current binding, then the terminal supervisor compares its recorded
   identity and owner process PID/start against that launch and checks the shell is in the

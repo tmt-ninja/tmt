@@ -104,6 +104,7 @@ fn core_controls_round_trip_separately_from_attach_frames() {
             terminal_detail: false,
             terminal_run: false,
             terminal_rename: false,
+            terminal_script: false,
         },
         ControlReply::Capabilities {
             resume: false,
@@ -113,6 +114,7 @@ fn core_controls_round_trip_separately_from_attach_frames() {
             terminal_detail: false,
             terminal_run: false,
             terminal_rename: false,
+            terminal_script: false,
         },
         ControlReply::Capabilities {
             resume: true,
@@ -122,6 +124,7 @@ fn core_controls_round_trip_separately_from_attach_frames() {
             terminal_detail: false,
             terminal_run: false,
             terminal_rename: false,
+            terminal_script: false,
         },
         ControlReply::Capabilities {
             resume: false,
@@ -131,6 +134,7 @@ fn core_controls_round_trip_separately_from_attach_frames() {
             terminal_detail: false,
             terminal_run: false,
             terminal_rename: false,
+            terminal_script: false,
         },
         ControlReply::Terminal {
             owner: "11111111-1111-4111-8111-111111111111".into(),
@@ -275,7 +279,7 @@ fn a_state_without_the_paused_byte_decodes_as_not_paused() {
 }
 
 #[test]
-fn capability_flags_ignore_unknown_bits_and_need_exactly_one_byte() {
+fn capability_flags_read_every_bit_and_need_exactly_one_byte() {
     assert_eq!(
         ServerMessage::read(0xa5, &[0xff]).unwrap(),
         ServerMessage::Control(ControlReply::Capabilities {
@@ -286,6 +290,7 @@ fn capability_flags_ignore_unknown_bits_and_need_exactly_one_byte() {
             terminal_detail: true,
             terminal_run: true,
             terminal_rename: true,
+            terminal_script: true,
         })
     );
     assert_eq!(
@@ -298,6 +303,7 @@ fn capability_flags_ignore_unknown_bits_and_need_exactly_one_byte() {
             terminal_detail: false,
             terminal_run: false,
             terminal_rename: false,
+            terminal_script: true,
         })
     );
     // A supervisor from #5926 grants resume only: Core sends it no Relaunch or Close.
@@ -311,6 +317,7 @@ fn capability_flags_ignore_unknown_bits_and_need_exactly_one_byte() {
             terminal_detail: false,
             terminal_run: false,
             terminal_rename: false,
+            terminal_script: false,
         })
     );
     assert!(ServerMessage::read(0xa5, &[]).is_err());
@@ -535,13 +542,16 @@ fn a_terminal_detail_reply_is_strict_and_bounded() {
 }
 
 #[test]
-fn terminal_run_refuses_hidden_multiline_empty_and_oversized_commands() {
+fn terminal_run_refuses_hidden_empty_unnormalized_and_oversized_scripts() {
     for command in [
         "",
         "   ",
-        "echo a\necho b",
+        " \n\t\n",
         "echo a\r",
+        "echo a\recho b",
+        "echo a\r\necho b",
         "echo \u{1b}[0m",
+        "echo \0",
         "echo \u{202e}hidden",
     ] {
         assert!(!valid_command(command), "{command:?}");
@@ -555,6 +565,48 @@ fn terminal_run_refuses_hidden_multiline_empty_and_oversized_commands() {
     }
     assert!(!valid_command(&"x".repeat(COMMAND_LIMIT + 1)));
     assert!(valid_command(&"x".repeat(COMMAND_LIMIT)));
+    let frame = Control::TerminalRun {
+        owner: "owner".into(),
+        member_pid: 1,
+        member_start: "start".into(),
+        command: "cd /tmp\n\tpwd".into(),
+    };
+    assert_eq!(
+        ClientMessage::read(frame.kind(), &frame.encode()[5..]).unwrap(),
+        ClientMessage::Control(frame)
+    );
     assert!(ControlReply::read(0xa8, &[4]).is_err());
     assert!(ControlReply::read(0xa8, &[0, 0]).is_err());
+}
+
+#[test]
+fn a_script_keeps_lines_and_tabs_normalizes_crlf_and_refuses_the_rest() {
+    assert_eq!(
+        script("cd /tmp\r\n\tpwd\n").as_deref(),
+        Some("cd /tmp\n\tpwd\n")
+    );
+    assert!(
+        !valid_command("cd /tmp\npwd"),
+        "one-line uses stay one line"
+    );
+    assert!(staged("cd /tmp\npwd") && staged("printf\tx") && !staged("printf x"));
+    for refused in [
+        "",
+        " \n\t",
+        "a\rb",
+        "a\u{1b}b",
+        "a\u{0}b",
+        "a\u{7f}b",
+        "a\u{200b}b",
+        "a\u{2028}b",
+    ] {
+        assert_eq!(script(refused), None, "{refused:?}");
+    }
+    let at_cap = format!("{}\r\n", "x".repeat(COMMAND_LIMIT - 1));
+    assert_eq!(
+        script(&at_cap).map(|s| s.len()),
+        Some(COMMAND_LIMIT),
+        "cap after normalization"
+    );
+    assert_eq!(script(&"x".repeat(COMMAND_LIMIT + 1)), None);
 }

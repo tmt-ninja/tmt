@@ -356,15 +356,19 @@ pub(crate) fn run(
             RunError::Unavailable(error)
         }
     })?;
-    if !matches!(
-        client
-            .control(Control::Capabilities, PER_SOCKET)
-            .map_err(RunError::Unavailable)?,
-        ControlReply::Capabilities {
-            terminal_run: true,
-            ..
-        }
-    ) {
+    // Only a supervisor that says so runs a multi-line script as one unit; an older one or
+    // a non-POSIX shell is never sent one (#7254).
+    let ControlReply::Capabilities {
+        terminal_run: true,
+        terminal_script,
+        ..
+    } = client
+        .control(Control::Capabilities, PER_SOCKET)
+        .map_err(RunError::Unavailable)?
+    else {
+        return Err(RunError::Unsupported);
+    };
+    if tmt_pty_protocol::staged(command) && !terminal_script {
         return Err(RunError::Unsupported);
     }
     match client
