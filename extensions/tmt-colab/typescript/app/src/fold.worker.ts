@@ -237,6 +237,7 @@ function project(doc: Y.Doc, complete = true) {
         key !== 'shell' &&
         key !== 'work' &&
         key !== 'pageState' &&
+        key !== 'resources' &&
         key !== 'owner' &&
         key !== 'priority' &&
         key !== 'next' &&
@@ -267,6 +268,7 @@ function project(doc: Y.Doc, complete = true) {
     ...(meta.has('shell') ? { shell: meta.get('shell') } : {}),
     ...(meta.has('work') ? { work: meta.get('work') } : {}),
     ...(meta.has('pageState') ? { pageState: meta.get('pageState') } : {}),
+    ...(meta.has('resources') ? { resources: meta.get('resources') } : {}),
     ...(meta.has('owner') ? { owner: meta.get('owner') } : {}),
     ...(meta.has('priority') ? { priority: meta.get('priority') } : {}),
     ...(meta.has('next') ? { next: meta.get('next') } : {}),

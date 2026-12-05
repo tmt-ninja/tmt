@@ -100,6 +100,7 @@ fn descriptors_survive_real_decode_source_edits_checkpoints_and_baselines() {
         let view = || BaselineInput {
             page_state: None,
             icon: None,
+            resources: None,
             work_fields: None,
             converted_at: None,
             legacy_layout: None,
