@@ -637,6 +637,7 @@ fn the_public_wake_step_keeps_sleep_pending_then_uses_the_existing_host_send() {
 #[test]
 fn a_uuid_pinned_flush_defers_a_busy_summary_even_with_when_busy_then_delivers_at_idle() {
     let mut digest = DueDigest::start("digest-summary-pinned", live_owner(), false, false);
+    digest.fixture.stamp_driver_ops();
     let request = digest.hold_summary();
     digest.release_summary();
     ok(digest
@@ -666,7 +667,12 @@ fn a_uuid_pinned_flush_defers_a_busy_summary_even_with_when_busy_then_delivers_a
         "digest.checklist.flush",
         serde_json::json!({"identityId":digest.agent,"whenBusy":true}),
     );
-    assert_eq!(idle["state"], "delivered", "{idle:#}");
+    assert_eq!(
+        idle["state"],
+        "delivered",
+        "{idle:#}; {}",
+        digest.fixture.driver_ops()
+    );
     assert_eq!(idle["identityId"], digest.agent);
     let prompted = digest.fixture.requests("prompted");
     assert_eq!(prompted.len(), 1);
