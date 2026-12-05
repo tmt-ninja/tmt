@@ -164,16 +164,6 @@
   align-items: center;
   min-width: 0;
 }
-.page-list-subpages {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.work-field-details + .page-list-subpages::before {
-  content: '\00a0·\00a0';
-}
-
 .page-list-controls {
   display: flex;
   flex-wrap: nowrap;
