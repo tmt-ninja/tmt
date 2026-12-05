@@ -98,6 +98,7 @@ export function ghAssetDownloader(input: {
 export function ghCliAncestry(input: {
   repository: string;
   env?: NodeJS.ProcessEnv;
+  sleep?: (milliseconds: number) => void;
   spawn?: (
     command: string,
     args: string[],

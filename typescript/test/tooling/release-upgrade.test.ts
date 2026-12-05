@@ -1739,19 +1739,66 @@ describe('REST evidence for a published CLI tag', () => {
     expect(() => observe(published, registration)).toThrow('Unknown REST CLI ancestry');
     expect(calls).toBe(2);
   });
-  it.each(['tag', 'compare'])('refuses %s REST failure without a fallback', (phase) => {
-    let calls = 0;
+  it('retries a transient compare failure without resolving the tag again', () => {
+    const endpoints: string[] = [];
+    const sleep = vi.fn();
     const observe = ghCliAncestry({
       repository: 'fixture/repository',
-      spawn: () => {
-        calls += 1;
-        return phase === 'tag' || calls === 2
-          ? { status: 1, stdout: '' }
-          : { status: 0, stdout: JSON.stringify({ sha: driverSha }) };
+      sleep,
+      spawn: (_, args) => {
+        endpoints.push(args[1]);
+        if (endpoints.length === 1)
+          return { status: 0, stdout: JSON.stringify({ sha: driverSha }) };
+        if (endpoints.length === 2) return { status: 1, stdout: '', stderr: 'HTTP 503' };
+        return { status: 0, stdout: JSON.stringify(comparison('ahead')) };
       },
     });
-    expect(() => observe(published, registration)).toThrow('REST read failed');
-    expect(calls).toBe(phase === 'tag' ? 1 : 2);
+    expect(observe(published, registration)).toEqual({ sha: driverSha, status: 'ahead' });
+    const compare = `repos/fixture/repository/compare/${registration}...${driverSha}`;
+    expect(endpoints).toEqual([
+      'repos/fixture/repository/commits/v5.0.0-alpha.198',
+      compare,
+      compare,
+    ]);
+    expect(sleep.mock.calls).toEqual([[1000]]);
+  });
+  it.each(['tag', 'compare'])(
+    'exhausts %s REST retries and reports the endpoint and last stderr',
+    (phase) => {
+      const endpoint =
+        phase === 'tag' ? 'commits/v5.0.0-alpha.198' : `compare/${registration}...${driverSha}`;
+      let failures = 0;
+      const sleep = vi.fn();
+      const spawn = vi.fn((_: string, args: string[]) => {
+        if (args[1] === `repos/fixture/repository/${endpoint}`)
+          return { status: 1, stdout: '', stderr: `  HTTP 503 on attempt ${++failures}\n` };
+        return { status: 0, stdout: JSON.stringify({ sha: driverSha }) };
+      });
+      const observe = ghCliAncestry({ repository: 'fixture/repository', sleep, spawn });
+      expect(() => observe(published, registration)).toThrow(
+        new Error(`CLI ancestry REST read failed for ${endpoint} (1): HTTP 503 on attempt 3`)
+      );
+      expect(spawn).toHaveBeenCalledTimes(phase === 'tag' ? 3 : 4);
+      expect(failures).toBe(3);
+      expect(sleep.mock.calls).toEqual([[1000], [2000]]);
+    }
+  );
+  it('does not retry a successful gh read with invalid JSON or a caller budget refusal', () => {
+    const sleep = vi.fn();
+    const badJson = vi.fn(() => ({ status: 0, stdout: '{' }));
+    const refusal = vi.fn(() => {
+      throw new Error('Declaration ancestry REST budget exceeded.');
+    });
+    const opts = { repository: 'fixture/repository', sleep };
+    expect(() => ghCliAncestry({ ...opts, spawn: badJson })(published, registration)).toThrow(
+      SyntaxError
+    );
+    expect(() => ghCliAncestry({ ...opts, spawn: refusal })(published, registration)).toThrow(
+      'Declaration ancestry REST budget exceeded.'
+    );
+    expect(badJson).toHaveBeenCalledTimes(1);
+    expect(refusal).toHaveBeenCalledTimes(1);
+    expect(sleep).not.toHaveBeenCalled();
   });
   it.each(['main', [driverSha], null])(
     'refuses invalid tag commit %j and never asks compare',
@@ -1782,10 +1829,34 @@ describe('REST evidence for a published CLI tag', () => {
     expect(() => observe(published, 'main')).toThrow('registration SHA');
   });
   it('retains a subprocess error as unknown ancestry rather than using target_commitish', () => {
+    const spawnError = new Error('request unavailable');
     const observe = ghCliAncestry({
       repository: 'fixture/repository',
-      spawn: () => ({ error: new Error('request unavailable'), status: null, stdout: '' }),
+      sleep: () => {},
+      spawn: () => ({ error: spawnError, status: null, stdout: '' }),
     });
     expect(() => observe(published, registration)).toThrow('request unavailable');
+  });
+  it('maps #7241 to the frozen CLI selection step and the pre-merge retry cases', () => {
+    const read = (file: string) =>
+      readFileSync(new URL(`../../../${file}`, import.meta.url), 'utf8');
+    const manifest = JSON.parse(read('.github/release-parity.json'));
+    expect(manifest.incidents['7241']).toEqual({
+      release: { workflow: 'native-release-bundle.yml', job: 'check', step: 'id:declaration' },
+      preMerge: [
+        {
+          workflow: 'ci.yml',
+          job: 'unit-tooling',
+          selection: { kind: 'ci-scope', output: 'native_scope', value: 'full' },
+          coverage: 'policy',
+          tests: ['typescript/test/tooling/release-upgrade.test.ts'],
+        },
+      ],
+    });
+    expect(() => checkReleaseParity(manifest, { read })).not.toThrow();
+    delete manifest.incidents['7241'];
+    expect(() => checkReleaseParity(manifest, { read })).toThrow(
+      'release incidents: unmapped 7241'
+    );
   });
 });
