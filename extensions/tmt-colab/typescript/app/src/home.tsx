@@ -30,6 +30,7 @@ import {
   useRef,
   useState,
   useSyncExternalStore,
+  type FocusEvent,
 } from 'react';
 import {
   ProjectWriting,
@@ -465,6 +466,26 @@ export function Home({ routeId }: { routeId: '/' | '/work/list' }) {
       setResetKey((key) => key + 1);
     }
   }
+  function commitSearchDraft() {
+    if (!live || caughtUp) return;
+    // A token word left half typed is not applied as text.
+    const typed = searchFromEdit(edit);
+    apply(editFromSearch(live.projects, live.text, live.authors, typed.conditions));
+  }
+  function commitSearchOnToolbarExit(event: FocusEvent<HTMLElement>) {
+    const to = event.relatedTarget;
+    // A pointer press focuses the trigger before its click. Opening a toolbar menu commits
+    // only after it accepts that activation, so navigation cannot replace the pressed button.
+    if (
+      to instanceof Element &&
+      to.closest('.page-list-search-box, .page-list-filter-menu, .page-list-sort, [role="listbox"]')
+    )
+      return;
+    commitSearchDraft();
+  }
+  function commitSearchOnMenuOpen(open: boolean) {
+    if (open) commitSearchDraft();
+  }
   /** The route search of the projects and conditions. */
   function conditionSearch(projects: readonly string[], held: readonly Condition[]) {
     const has = (kind: Condition['kind']) => held.some((condition) => condition.kind === kind);
@@ -731,24 +752,7 @@ export function Home({ routeId }: { routeId: '/' | '/work/list' }) {
         stuck={compact}
         search={
           <div className="page-list-search">
-            <div
-              className="page-list-search-box"
-              onBlur={(event) => {
-                // Focus leaving the field and its suggestions applies the draft as Enter does.
-                const to = event.relatedTarget as Node | null;
-                if (
-                  to &&
-                  (event.currentTarget.contains(to) ||
-                    (to instanceof Element && to.closest('[role="listbox"]')))
-                )
-                  return;
-                // What the list shows already is what the address holds: nothing to apply.
-                if (!live || caughtUp) return;
-                // A token word left half typed is not applied as text.
-                const typed = searchFromEdit(edit);
-                apply(editFromSearch(live.projects, live.text, live.authors, typed.conditions));
-              }}
-            >
+            <div className="page-list-search-box" onBlur={commitSearchOnToolbarExit}>
               <SharedPageListSearch
                 placeholder="Search pages, or type project:"
                 edit={edit}
@@ -774,13 +778,14 @@ export function Home({ routeId }: { routeId: '/' | '/work/list' }) {
           </div>
         }
         filter={
-          <span className="page-list-filter-menu">
+          <span className="page-list-filter-menu" onBlur={commitSearchOnToolbarExit}>
             <ListFilter aria-hidden="true" />
             <BrowserMenu
               label={text.shortcuts.filter}
               triggerText={phone ? undefined : text.shortcuts.filter}
               icon={<ListFilter />}
               popupLayout="grouped"
+              onOpenChange={commitSearchOnMenuOpen}
               items={[
                 ...(['todo', 'in-progress', 'done'] as const).map((state, index) => ({
                   key: `state:${state}`,
@@ -835,12 +840,13 @@ export function Home({ routeId }: { routeId: '/' | '/work/list' }) {
           </span>
         }
         sort={
-          <span className="page-list-sort">
+          <span className="page-list-sort" onBlur={commitSearchOnToolbarExit}>
             <ArrowDownUp aria-hidden="true" />
             <BrowserMenu
               label={`${t.sort}: ${sortLabel}`}
               triggerText={phone ? undefined : t.sort}
               icon={<ArrowDownUp />}
+              onOpenChange={commitSearchOnMenuOpen}
               items={(['updated', 'title'] as const).map((key) => ({
                 key,
                 label: t.sortOptions[key],

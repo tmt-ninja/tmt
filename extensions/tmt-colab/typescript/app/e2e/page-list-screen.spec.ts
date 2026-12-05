@@ -2,16 +2,65 @@ import { expect, test, type Page } from '@playwright/test';
 import { capturePath } from './captures.js';
 
 /** Home is the one vertical viewport for the website hero, controls and lazy-drawn rows. */
-async function mount(page: Page, width: number, theme: 'light' | 'dark') {
+async function mount(
+  page: Page,
+  width: number,
+  theme: 'light' | 'dark',
+  holdSearchNavigation = false,
+) {
   await page.setViewportSize({ width, height: width < 480 ? 844 : 900 });
   await page.emulateMedia({ colorScheme: theme });
   await page.goto('/');
   await page.clock.setFixedTime(new Date('2026-10-09T00:00:00Z'));
-  await page.evaluate(async (theme) => {
-    document.documentElement.dataset.theme = theme;
-    const path = '/test/page-list-browser.tsx';
-    await (await import(path)).mountPageList('work');
-  }, theme);
+  await page.evaluate(
+    async ({ theme, holdSearchNavigation }) => {
+      document.documentElement.dataset.theme = theme;
+      const path = '/test/page-list-browser.tsx';
+      const router = (await (await import(path)).mountPageList('work')) as Awaited<
+        ReturnType<typeof import('../test/page-list-browser.js').mountPageList>
+      >;
+      if (!holdSearchNavigation) return;
+      const fixture = document.querySelector('#list-fixture')!;
+      fixture.addEventListener(
+        'pointerdown',
+        (event) => {
+          if (
+            event.target instanceof Element &&
+            event.target.closest('button[aria-label="Filter"]')
+          ) {
+            fixture.setAttribute('data-filter-press', 'down');
+          }
+        },
+        true,
+      );
+      fixture.addEventListener(
+        'pointerup',
+        () => {
+          if (fixture.getAttribute('data-filter-press') === 'down') {
+            fixture.setAttribute('data-filter-press', 'up');
+          }
+        },
+        true,
+      );
+      const release = new Promise<void>((resolve) =>
+        fixture.addEventListener('release-search', () => resolve(), { once: true }),
+      );
+      const unblock = router.history.block({
+        enableBeforeUnload: false,
+        blockerFn: async ({ nextLocation }) => {
+          if (new URLSearchParams(nextLocation.search).get('q') !== 'e') return false;
+          fixture.setAttribute(
+            'data-search-navigation-held',
+            fixture.getAttribute('data-filter-press') ?? 'before-press',
+          );
+          await release;
+          unblock();
+          return false;
+        },
+      });
+    },
+    { theme, holdSearchNavigation },
+  );
 }
 const app = (page: Page) => page.locator('#list-fixture');
 const rows = (page: Page) => app(page).locator('.page-list-table [data-page-id]');
@@ -683,15 +732,25 @@ for (const width of [1440, 390])
 test('compact project condition preserves draft and focus across viewport changes', async ({
   page,
 }) => {
-  await mount(page, 1440, 'light');
+  await mount(page, 1440, 'light', true);
   const home = app(page).locator('[data-page-list]');
   const search = home.getByRole('combobox', { name: 'Search pages' });
   // The list follows the typed text (#6688), so the text still matches enough pages to scroll.
   await search.fill('e');
   await home.evaluate((node) => (node.scrollTop = 520));
   await expect(home).toHaveAttribute('data-compact', '');
-  await home.getByRole('button', { name: 'Filter', exact: true }).click();
-  await page.getByRole('menuitemcheckbox', { name: 'blog', exact: true }).click();
+  const filter = home.getByRole('button', { name: 'Filter', exact: true });
+  await expect(search).toBeFocused();
+  await filter.click();
+  // The history blocker records the real press phase and holds the commit while the menu opens.
+  await expect(app(page)).toHaveAttribute('data-search-navigation-held', 'up');
+  const blog = page.getByRole('menuitemcheckbox', { name: 'blog', exact: true });
+  await expect(blog).toBeVisible();
+  expect(new URLSearchParams(new URL(page.url()).hash.split('?')[1]).has('q')).toBe(false);
+  await app(page).dispatchEvent('release-search');
+  await expect(page).toHaveURL(/\?q=e(?:&|$)/);
+  await expect(blog).toBeVisible();
+  await blog.click();
   await expect(home).not.toHaveAttribute('data-compact');
   await expect(app(page).locator('.colab-catalog-title')).toHaveText('blog');
   await expect(app(page).locator('.tmt-ui-topbar-title')).not.toContainText('blog');
