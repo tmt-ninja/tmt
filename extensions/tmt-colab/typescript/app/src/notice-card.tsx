@@ -53,6 +53,7 @@ export function NoticeCard({
   children,
   actions,
   testId,
+  view,
 }: {
   state: 'opening' | 'waiting' | 'inactive' | 'ended' | 'blocked';
   stateLabel?: string;
@@ -61,6 +62,9 @@ export function NoticeCard({
   children?: ReactNode;
   actions?: ReactNode;
   testId?: string;
+  /** The notice is the route's whole view. A centred card is not a page head, so the view has no
+   * head row and says so (`data-shell-head-none`); it keeps clear of the pill by centring (#7305). */
+  view?: boolean;
 }) {
   const waiting = state === 'opening' || state === 'waiting';
   const muted = state === 'inactive' || state === 'ended';
@@ -87,7 +91,7 @@ export function NoticeCard({
     />
   );
   return (
-    <div className="notice-card" data-testid={testId}>
+    <div className="notice-card" data-testid={testId} data-shell-head-none={view ? '' : undefined}>
       {notice}
     </div>
   );

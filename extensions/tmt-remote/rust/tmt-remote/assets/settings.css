@@ -193,6 +193,28 @@
 /* Remote context and section layout. */
 .remote-context { margin-bottom: var(--tmt-ui-space-m); }
 .remote-context > p { margin-bottom: var(--tmt-ui-space-m); }
+/* A section's title leads its context column, then who this machine is and what this browser may
+   do (#7305). In the shell the title is the pill's row, with no lead above it. The head's lines
+   share one start: the whole column starts clear of the pill, so the row needs no inset of its own. */
+.remote-context > .tmt-ui-subheader { margin: 0 0 var(--tmt-ui-space-m); }
+.tmt-ui-shell[data-hosted-topbar]
+  :is([data-remote-view='members'], [data-remote-view='my-devices'], [data-remote-view='settings'])
+  .tmt-page.remote-context {
+  --remote-head-clear: calc(
+    var(--tmt-ui-shell-head-row-clear) *
+      (var(--tmt-ui-shell-pill-inline-end, 0px) + var(--tmt-ui-space-s))
+  );
+  --tmt-ui-scroll-under-gutter: var(--remote-head-clear);
+  margin-block-start: 0;
+}
+/* Settings' centred column starts at max(16px, (100vi - its measure) / 2). */
+.tmt-ui-shell[data-hosted-topbar] [data-remote-view='settings'] .tmt-page.remote-context {
+  box-sizing: border-box;
+  padding-inline-start: max(
+    0px,
+    var(--remote-head-clear) - max(16px, (100vi - var(--remote-page-max)) / 2)
+  );
+}
 [data-remote-view='overview'] .remote-context {
   padding-inline: 0;
 }
@@ -224,7 +246,6 @@
 }
 
 /* Current-door headings and table footers follow the Colab page-list layout. */
-.remote-tab-content > .tmt-ui-subheader { width: min(100% - 32px, 820px); margin: 0 auto 24px; }
 .remote-list-footer, .people-list-footer { display: flex; justify-content: space-between; gap: 16px; margin: 16px 0 0; padding: 16px 0 0; border-top: 1px solid var(--tmt-ui-surface-rule); color: var(--tmt-ui-color-secondary); font-size: 10px; line-height: 14px; }
 .settings-page .people-person .tmt-ui-action[data-variant='ghost'] { white-space: nowrap; }
 
@@ -233,23 +254,28 @@
 [data-remote-view='members'] .settings-page,
 [data-remote-view='my-devices'] .settings-page,
 [data-remote-view='members'] .remote-context,
-[data-remote-view='my-devices'] .remote-context,
-[data-remote-view='members'] #remote-panel-members > .tmt-ui-subheader,
-[data-remote-view='my-devices'] #remote-panel-my-devices > .tmt-ui-subheader {
+[data-remote-view='my-devices'] .remote-context {
+  --remote-list-inset: var(--tmt-ui-page-padding-inline);
   box-sizing: border-box;
   width: 100%;
   max-width: none;
-  padding-inline: var(--tmt-ui-page-padding-inline);
+  padding-inline: var(--remote-list-inset);
+}
+.tmt-ui-shell[data-hosted-topbar] :is([data-remote-view='members'], [data-remote-view='my-devices']) .tmt-page.remote-context {
+  padding-inline-start: max(var(--remote-list-inset), var(--remote-head-clear));
+}
+.tmt-ui-shell[data-hosted-topbar] [data-remote-view='remotes'] .settings-page {
+  --tmt-ui-scroll-under-gutter: var(--tmt-ui-page-padding-inline);
+  margin-block-start: 0;
 }
 @media (max-width: 760px) {
   [data-remote-view='remotes'] .settings-page,
   [data-remote-view='members'] .settings-page,
   [data-remote-view='my-devices'] .settings-page,
   [data-remote-view='members'] .remote-context,
-  [data-remote-view='my-devices'] .remote-context,
-  [data-remote-view='members'] #remote-panel-members > .tmt-ui-subheader,
-  [data-remote-view='my-devices'] #remote-panel-my-devices > .tmt-ui-subheader {
-    padding-inline: var(--tmt-ui-page-compact-padding-inline);
+  [data-remote-view='my-devices'] .remote-context {
+    --remote-list-inset: var(--tmt-ui-page-compact-padding-inline);
+    padding-inline: var(--remote-list-inset);
   }
 }
 

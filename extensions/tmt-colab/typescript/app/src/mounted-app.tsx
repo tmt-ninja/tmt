@@ -66,6 +66,7 @@ export function MountedNotice({
       )}
       <main>
         <NoticeCard
+          view
           state={state === 'failed' ? 'blocked' : 'opening'}
           eyebrow="Paired space"
           title={title}

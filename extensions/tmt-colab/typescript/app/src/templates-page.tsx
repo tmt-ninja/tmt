@@ -69,9 +69,9 @@ export function TemplatesPage() {
       data-shell-content-column="padded"
       aria-label={t.title}
     >
-      <header className="colab-catalog-head">
+      <header className="colab-catalog-head" data-shell-head-row>
         <div>
-          <h2 className="colab-catalog-title">{t.title}</h2>
+          <h1 className="colab-catalog-title">{t.title}</h1>
           <p className="colab-catalog-subtitle">{t.intro}</p>
         </div>
         {management && (

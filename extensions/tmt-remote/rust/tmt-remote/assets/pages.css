@@ -69,7 +69,9 @@ body:not(:has(.tmt-ui-shell)) {
 /* Remote's page column. Its class and the element rules below stay scoped to it: a module route
    (Colab) shares this document and keeps its own layout and type. */
 .tmt-page {
-  width: min(100% - 32px, 820px);
+  /* The column's measure, which a head row's scroll-under gutter also reads (#7305). */
+  --remote-page-max: 820px;
+  width: min(100% - 32px, var(--remote-page-max));
 }
 .tmt-page {
   margin: 32px auto 64px;

@@ -71,13 +71,14 @@ export async function remoteApp(
   const subheaders = new Map<RemoteItem['id'], HTMLElement>();
   for (const item of REMOTE_ITEMS) {
     if (!['members', 'my-devices', 'settings'].includes(item.id)) continue;
-    subheaders.set(
-      item.id,
-      createPageSubheader({
-        title: item.title,
-        ...(item.id === 'members' ? { subtitle: 'Sending is off until an admin enables it.' } : {}),
-      }),
-    );
+    const subheader = createPageSubheader({
+      title: item.title,
+      ...(item.id === 'members' ? { subtitle: 'Sending is off until an admin enables it.' } : {}),
+    });
+    // A section's title is its head row, the shell's pill row (#7305); who this machine is and
+    // what this browser may do follow it, as on every other page.
+    subheader.setAttribute('data-shell-head-row', '');
+    subheaders.set(item.id, subheader);
   }
   for (const item of sections) {
     const panel = document.createElement('section');
@@ -87,7 +88,7 @@ export async function remoteApp(
     panel.hidden = true;
     panels.set(item.id, panel);
   }
-  frame.append(overviewHead, contextIdentity, designation, needsYou);
+  frame.append(overviewHead, ...subheaders.values(), contextIdentity, designation, needsYou);
   main.prepend(frame, globalPanel, ...panels.values());
 
   function layout(): void {
@@ -125,14 +126,12 @@ export async function remoteApp(
     for (const [id, section] of panels) section.hidden = id !== shown.id;
     globalPanel.hidden = !global;
     const panel = global ? globalPanel : panels.get(shown.id)!;
-    const header = subheaders.get(shown.id);
     const peopleSubtitle = subheaders.get('members')?.querySelector('p');
     if (peopleSubtitle) {
       const total = memberSummary?.memberCount;
       peopleSubtitle.textContent = `${total == null ? '' : `${total} ${total === 1 ? 'person' : 'people'} · `}Sending is off until an admin enables it.`;
     }
     for (const [id, value] of subheaders) value.hidden = id !== shown.id;
-    if (header && header.parentElement !== panel) panel.prepend(header);
     // Move the same retained models, never clone/restart their forms or original outcomes.
     for (const model of models) {
       if (model.parentElement !== panel) panel.append(model);

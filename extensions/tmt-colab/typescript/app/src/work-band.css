@@ -290,6 +290,7 @@ a.work-row-title:hover {
   position: relative;
   z-index: 2;
   padding: var(--tmt-ui-space-l) var(--tmt-ui-header-padding-inline);
+  padding-inline-start: max(var(--tmt-ui-header-padding-inline), var(--colab-title-clear, 0px));
 }
 @media (min-width: 641px) {
   .workspace:has(.structured-layout) > .page-mobile-title {
@@ -308,6 +309,20 @@ a.work-row-title:hover {
       var(--tmt-ui-header-padding-inline) + var(--colab-block-inset) + 34px + 40px
     );
   }
+}
+/* A page's title row is its head row (#7305): in the shell it sits in the pill's row at rest with no
+   lead above it. The whole title block (row, meta line and notices) starts clear of the pill, so the
+   row needs no inset of its own; its icon keeps its top at the chip's rather than centring. */
+.tmt-ui-shell[data-hosted-topbar] .page-mobile-title:has(> .page-title-row[data-shell-head-row]) {
+  --colab-title-clear: calc(
+    var(--tmt-ui-shell-head-row-clear) *
+      (var(--tmt-ui-shell-pill-inline-end, 0px) + var(--tmt-ui-space-s))
+  );
+  --tmt-ui-scroll-under-gutter: var(--colab-title-clear);
+  padding-block-start: 0;
+}
+.tmt-ui-shell[data-hosted-topbar] .page-mobile-title > .page-title-row[data-shell-head-row] {
+  align-items: normal;
 }
 .page-mobile-title h1 {
   margin: 0;
@@ -385,6 +400,11 @@ a.work-row-title:hover {
   text-decoration: none;
 }
 .page-meta-line {
+  /* Each item carries the dot before it, and the line starts one dot early and clips it there: a
+     dot shows only between two items on the same line, never at the start of one (#7305). The
+     clip leaves the other sides open, and 3px at the start, for focus rings. */
+  --page-meta-dot: 4px;
+  --page-meta-lead: calc(var(--page-meta-dot) + 6px);
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -392,9 +412,16 @@ a.work-row-title:hover {
   /* The small avatar's row, with or without the author. */
   min-height: 24px;
   margin: 0 0 var(--tmt-ui-space-s);
+  margin-inline-start: calc(-1 * var(--page-meta-lead));
+  clip-path: inset(-8px -8px -8px calc(var(--page-meta-lead) - 3px));
   color: var(--tmt-ui-color-secondary);
   font-size: 13px;
   line-height: 1.4;
+}
+.page-meta-separator {
+  flex: none;
+  inline-size: var(--page-meta-dot);
+  text-align: center;
 }
 .page-meta-author {
   display: inline-flex;
@@ -403,18 +430,33 @@ a.work-row-title:hover {
   color: var(--tmt-ui-color-text);
   font-weight: 500;
 }
+/* The status, count and labels are items of the meta line itself, so the line wraps between them
+   (#7305): a wrapped line breaks before an item's dot, never after one, and the labels button moves
+   to the next line as one unit. */
 .page-meta-summary {
+  display: contents;
+}
+.page-meta-item {
   display: inline-flex;
   min-inline-size: 0;
-  flex-wrap: wrap;
-  gap: var(--tmt-ui-space-xs) var(--tmt-ui-space-s);
-  align-items: baseline;
+  align-items: center;
+  gap: 6px;
 }
 .page-meta-labels {
   display: inline-flex;
   min-inline-size: 0;
   flex-wrap: wrap;
   gap: var(--tmt-ui-space-xs);
+}
+/* The labels open the project picker: a plain button around the same chips (#7305). */
+button.page-meta-labels {
+  padding: 0;
+  border: 0;
+  border-radius: var(--tmt-ui-radius-field);
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
 }
 button.page-meta-state {
   padding: 0;

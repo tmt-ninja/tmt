@@ -1043,12 +1043,39 @@ test.describe('the door serving the TMT app', () => {
         const inner = target.frameLocator('.colab-route iframe');
         await expect(inner.locator('[data-colab-thread]')).toHaveCount(1);
         await expect(inner.getByText('Inserted while away.')).toBeVisible();
+        // The frame places the marker after the text shows (#7337): read it once its box is drawn
+        // and holds still across two frames. A marker that is never placed still fails below.
+        const read = () =>
+          inner.locator('[data-colab-thread]').evaluate(
+            (node) =>
+              new Promise<{ x: number; y: number; placed: boolean }>((resolve) => {
+                const box = () => {
+                  const rect = node.getBoundingClientRect();
+                  return [rect.left + scrollX, rect.top + scrollY, rect.width, rect.height];
+                };
+                const first = box();
+                requestAnimationFrame(() =>
+                  requestAnimationFrame(() => {
+                    const [x, y, width, height] = box();
+                    resolve({
+                      x,
+                      y,
+                      placed:
+                        width > 0 &&
+                        height > 0 &&
+                        (x !== 0 || y !== 0) &&
+                        [x, y, width, height].every((value, index) => value === first[index]),
+                    });
+                  }),
+                );
+              }),
+          );
+        let marker = await read();
+        await expect
+          .poll(async () => (marker = await read()).placed, { timeout: 5_000 })
+          .toBe(true);
         const box = (await shown.boundingBox())!;
-        const marker = await inner.locator('[data-colab-thread]').evaluate((node) => {
-          const rect = node.getBoundingClientRect();
-          return { x: rect.left + scrollX, y: rect.top + scrollY };
-        });
-        return { width: box.width, height: box.height, ...marker };
+        return { width: box.width, height: box.height, x: marker.x, y: marker.y };
       };
       const fresh = await page.context().newPage();
       await fresh.goto(url);

@@ -16,8 +16,9 @@ async function openWorkBand(page: Page) {
     const path = '/test/work-page-browser.tsx';
     (await import(path)).mountWorkPage(true, 'tree');
   });
-  // The band is in the status details the bar's chip opens (#6652).
-  await page.locator('.tmt-ui-topbar:visible .page-bar-status').click();
+  // The band is in the status details its chip opens (#6652); the chip is on the title's meta line,
+  // as on a page of blocks (#7305).
+  await page.locator('.page-mobile-title:visible .page-meta-state').click();
   const band = page
     .locator('.page-status-details:visible')
     .getByRole('region', { name: 'Work on this page' });

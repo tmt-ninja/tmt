@@ -3970,6 +3970,7 @@ function remoteRegistryPage(initialBlocked = () => "", shell) {
 	});
 	head.replaceChildren(...subheader.childNodes);
 	head.className = subheader.className;
+	head.setAttribute("data-shell-head-row", "");
 	const subtitle = head.querySelector(".tmt-ui-subheader-text p");
 	const status = document.getElementById("remote-status");
 	const join = action("Remember a Remote", () => openAdd());
@@ -9003,10 +9004,12 @@ async function remoteApp(shell, main, bar, settingsStyles, pages) {
 			"my-devices",
 			"settings"
 		].includes(item.id)) continue;
-		subheaders.set(item.id, createPageSubheader({
+		const subheader = createPageSubheader({
 			title: item.title,
 			...item.id === "members" ? { subtitle: "Sending is off until an admin enables it." } : {}
-		}));
+		});
+		subheader.setAttribute("data-shell-head-row", "");
+		subheaders.set(item.id, subheader);
 	}
 	for (const item of sections) {
 		const panel = document.createElement("section");
@@ -9016,7 +9019,7 @@ async function remoteApp(shell, main, bar, settingsStyles, pages) {
 		panel.hidden = true;
 		panels.set(item.id, panel);
 	}
-	frame.append(overviewHead, contextIdentity, designation, needsYou);
+	frame.append(overviewHead, ...subheaders.values(), contextIdentity, designation, needsYou);
 	main.prepend(frame, globalPanel, ...panels.values());
 	function layout() {
 		if (!shown) return;
@@ -9040,14 +9043,12 @@ async function remoteApp(shell, main, bar, settingsStyles, pages) {
 		for (const [id, section] of panels) section.hidden = id !== shown.id;
 		globalPanel.hidden = !global;
 		const panel = global ? globalPanel : panels.get(shown.id);
-		const header = subheaders.get(shown.id);
 		const peopleSubtitle = subheaders.get("members")?.querySelector("p");
 		if (peopleSubtitle) {
 			const total = memberSummary?.memberCount;
 			peopleSubtitle.textContent = `${total == null ? "" : `${total} ${total === 1 ? "person" : "people"} · `}Sending is off until an admin enables it.`;
 		}
 		for (const [id, value] of subheaders) value.hidden = id !== shown.id;
-		if (header && header.parentElement !== panel) panel.prepend(header);
 		for (const model of models) {
 			if (model.parentElement !== panel) panel.append(model);
 			model.hidden = model.dataset.page !== shown.page;
@@ -9773,7 +9774,11 @@ function tmtSettingsPage(shell, source = settingsSource) {
 			if (item.id === section) link.setAttribute("aria-current", "page");
 			sections.append(link);
 		}
-		main.replaceChildren(sections, ...settings ? settingsSection(section, settings, links) : [pageLoading()]);
+		const head = document.createElement("div");
+		head.className = "tmt-settings-head";
+		head.setAttribute("data-shell-head-row", "");
+		head.append(sections);
+		main.replaceChildren(head, ...settings ? settingsSection(section, settings, links) : [pageLoading()]);
 	};
 	window.addEventListener("hashchange", paint, { signal: shell.signal });
 	shell.described((answer) => {

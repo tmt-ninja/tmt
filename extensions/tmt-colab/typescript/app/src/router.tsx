@@ -791,6 +791,7 @@ function PageOpenFailure({
   const retry = failure.kind === 'retry';
   return (
     <NoticeCard
+      view
       state="inactive"
       stateLabel={text.openFailedLabel}
       eyebrow={text.product}
@@ -894,6 +895,7 @@ const root = createRootRouteWithContext<AppContext>()({
             <PageOpenFailure failure={failure} onRetry={recovery.retry} trying={recovery.trying} />
           ) : (
             <NoticeCard
+              view
               state="blocked"
               eyebrow={text.product}
               title={text.error}
@@ -929,6 +931,7 @@ const root = createRootRouteWithContext<AppContext>()({
   notFoundComponent: () => (
     <>
       <NoticeCard
+        view
         state="blocked"
         eyebrow={text.product}
         title={text.error}
@@ -1161,6 +1164,7 @@ function ShortPageChoice() {
   const deleted = pages.length === 1 && pages[0].deleted;
   return (
     <NoticeCard
+      view
       state={deleted ? 'blocked' : 'waiting'}
       eyebrow={text.pages}
       title={deleted ? 'This page was deleted' : 'Choose a page'}
@@ -1289,6 +1293,8 @@ function Shell() {
           {/* The list names its own scope; a page draws its own header. */}
           {!isPage && !isWork && (
             <AppHeader
+              // Settings and Templates name themselves in their head row (#7305).
+              titleVisible={pathname !== '/settings' && pathname !== '/templates'}
               title={
                 pathname.startsWith('/short/')
                   ? text.openAPage
@@ -1967,6 +1973,10 @@ function OpenPage({
   const host = useRef<HTMLDivElement>(null);
   const structuredStage = useRef<HTMLDivElement>(null);
   const mountedBlockPage = !design && !embedded && view.pageType === 'blocks';
+  // A mounted page of either kind draws one page head (n1, #7305): its title row is the head row,
+  // the icon is the row's tile and the status sits on the meta line; the bar holds only the pill
+  // until the heading scrolls away.
+  const pageHead = !design && !embedded && view.pageType !== 'shell';
   const selectionLayer = useRef<HTMLDivElement>(null);
   /** The blocks Selection mode reaches by Tab, in page order. */
   const annotationBlocks = () => [
@@ -2878,14 +2888,12 @@ function OpenPage({
     const top = Math.round(toolbar.current?.getBoundingClientRect().bottom ?? 0);
     const observer = new IntersectionObserver(
       ([entry]) =>
-        setHeadingInView(
-          mountedBlockPage ? entry!.boundingClientRect.bottom > top : entry!.isIntersecting,
-        ),
+        setHeadingInView(pageHead ? entry!.boundingClientRect.bottom > top : entry!.isIntersecting),
       { rootMargin: `-${top}px 0px 0px 0px` },
     );
     observer.observe(heading);
     return () => observer.disconnect();
-  }, [snapshot.id, view.title, renaming, mountedBlockPage]);
+  }, [snapshot.id, view.title, renaming, pageHead]);
   // The page summary counts its to-dos from the visible block projection.
   const pageTodos = useMemo(
     () => (view.pageType === 'blocks' ? pageTodoCount(drawnBlocks ?? structuredBlocks) : undefined),
@@ -3401,7 +3409,7 @@ function OpenPage({
                   {text.templates.templateChip}
                 </span>
               )}
-              {(!mountedBlockPage || viewerSubpages) && (
+              {(!pageHead || viewerSubpages) && (
                 <PageBarSummary
                   facts={ownFacts}
                   todos={pageTodos}
@@ -3409,7 +3417,7 @@ function OpenPage({
                   subpages={
                     viewerSubpages ? workBand(false, undefined, { defaultOpen: false }) : undefined
                   }
-                  labels={mountedBlockPage ? [] : barLabels}
+                  labels={pageHead ? [] : barLabels}
                   details={workControls ? barDetails : undefined}
                   onLabels={openProjects}
                   away={scrolled}
@@ -3420,7 +3428,7 @@ function OpenPage({
           barRef={toolbar}
           page
           pageRoute
-          structuredPage={mountedBlockPage}
+          structuredPage={pageHead}
           pillAgent={
             ownerActivity
               ? { name: ownerName ?? text.pageAgent, state: ownerActivity.state }
@@ -3812,6 +3820,7 @@ function OpenPage({
                 ) : undefined
               }
               onSize={setWorkBandSize}
+              headRow={pageHead}
               rename={
                 canRename
                   ? { editing: renaming, onEditing: setRenaming, onSave: renamePage }
@@ -3823,7 +3832,7 @@ function OpenPage({
                 author: view.creator?.agent.name ?? view.originalAuthor,
                 updatedAtMs: view.workFacts?.lastActivityAtMs ?? snapshot.lastUpdateAtMs,
                 nowMs: view.workFacts?.asOfMs ?? Date.now(),
-                status: mountedBlockPage && (barStatus || barLabels.length > 0) && (
+                status: pageHead && (barStatus || barLabels.length > 0) && (
                   <PageBarSummary
                     placement="meta"
                     facts={ownFacts}
@@ -3831,6 +3840,7 @@ function OpenPage({
                     status={barStatus}
                     labels={barLabels}
                     details={barDetails}
+                    onLabels={openProjects}
                   />
                 ),
               }}
@@ -4866,11 +4876,14 @@ function OpenPage({
                   <AppHeader
                     page
                     title={view.title || snapshot.title}
+                    // The dashboard names itself in its head row (#7305).
+                    titleVisible={false}
                     remote={{ deviceName: transport.backendName }}
                   />
                   <main className="canvas">
                     {(view.shell || !endedError) && (
                       <ShellPage
+                        title={view.title || snapshot.title}
                         shell={view.shell}
                         embed={embedded ? undefined : (pageId) => <EmbeddedPage pageId={pageId} />}
                       />

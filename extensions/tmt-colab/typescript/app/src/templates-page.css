@@ -4,6 +4,10 @@
   min-width: 0;
   padding-block: var(--tmt-ui-space-l) 32px;
 }
+/* In the shell, the head row is the pill's row (#7305): no lead above it. */
+.tmt-ui-shell[data-hosted-topbar] .home.templates-page {
+  padding-block-start: 0;
+}
 .templates-note,
 .templates-gone {
   margin: 0;

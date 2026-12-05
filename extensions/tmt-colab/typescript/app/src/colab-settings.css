@@ -1,14 +1,14 @@
 /* Settings owns layout; shared Alert and Command keep their leaf presentation. */
+/* Settings sits in the catalog column with Templates and All pages (#7305). */
 .home.colab-settings {
-  max-width: none;
-  padding: 33px 36px 32px;
+  padding-block: var(--tmt-ui-space-l) 32px;
 }
 .colab-settings-hero {
   margin-bottom: 24px;
 }
-.colab-settings-hero p {
-  margin: 0;
-  color: var(--tmt-ui-color-secondary);
+/* In the shell, its head row is the pill's row: no lead above it. */
+.tmt-ui-shell[data-hosted-topbar] .home.colab-settings {
+  padding-block-start: 0;
 }
 .colab-settings-warning {
   color: var(--tmt-ui-color-waiting);

@@ -132,6 +132,8 @@ export function remoteRegistryPage(
   });
   head.replaceChildren(...subheader.childNodes);
   head.className = subheader.className;
+  // The list's title is its head row, the shell's pill row (#7305).
+  head.setAttribute('data-shell-head-row', '');
   const subtitle = head.querySelector<HTMLElement>('.tmt-ui-subheader-text p');
   const status = document.getElementById('remote-status')!;
   const join = action('Remember a Remote', () => openAdd());

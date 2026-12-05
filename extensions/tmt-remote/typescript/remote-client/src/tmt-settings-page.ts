@@ -308,8 +308,14 @@ export function tmtSettingsPage(shell: RemoteShell, source: SettingsSource = set
       if (item.id === section) link.setAttribute('aria-current', 'page');
       sections.append(link);
     }
+    // The section strip is the page's head row, the shell's pill row (#7305). The row wraps it, so
+    // the strip keeps its own inset when the row clears the pill.
+    const head = document.createElement('div');
+    head.className = 'tmt-settings-head';
+    head.setAttribute('data-shell-head-row', '');
+    head.append(sections);
     main.replaceChildren(
-      sections,
+      head,
       ...(settings ? settingsSection(section, settings, links) : [pageLoading()]),
     );
   };

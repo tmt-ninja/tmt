@@ -7,16 +7,10 @@
   padding-block: var(--tmt-ui-space-l) 64px;
   color: var(--tmt-ui-color-text);
 }
-/* In the shell, the head row is the pill's row (#7113): no lead above it, and its column's start
-   lets it clear the pill on a narrow wide screen. */
-.tmt-ui-shell[data-hosted-topbar] .work-home.tmt-ui-page {
-  padding-block-start: 0;
-}
+/* In the shell, the head row is the pill's row (#7113): no lead above it; the catalog column names
+   its start, from which the row clears the pill. */
+.tmt-ui-shell[data-hosted-topbar] .work-home.tmt-ui-page,
 .tmt-ui-shell[data-hosted-topbar] .work-home-body {
-  --tmt-ui-scroll-under-gutter: max(
-    var(--colab-catalog-gutter),
-    calc((100vi - var(--colab-catalog-max)) / 2)
-  );
   padding-block-start: 0;
 }
 .work-home-head {
