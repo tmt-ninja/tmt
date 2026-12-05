@@ -430,7 +430,12 @@ impl Controller {
                 let Some(target) = form.targets.get(form.selected) else {
                     return Effect::None;
                 };
-                if form.observing || !tmt_pty_protocol::valid_command(&command) {
+                let admitted = if form.talk.is_some() {
+                    tmt_pty_protocol::script(&command).is_some()
+                } else {
+                    tmt_pty_protocol::valid_command(&command)
+                };
+                if form.observing || !admitted {
                     return Effect::None;
                 }
                 let cwd = target.input["cwd"].as_str().unwrap_or_default().to_owned();

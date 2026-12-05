@@ -208,7 +208,7 @@ pub(in crate::board) fn run_hits(app: &App) -> Value {
 }
 
 #[test]
-fn talk_shell_paste_keeps_paths_literal_and_refuses_multiline_commands() {
+fn talk_shell_paste_and_shift_enter_submit_one_script_without_folds() {
     let dir = crate::test_support::Scratch::new("talk-command-paste");
     let file = dir.join("command.sh");
     std::fs::write(&file, "#!/bin/sh\n").unwrap();
@@ -216,19 +216,25 @@ fn talk_shell_paste_keeps_paths_literal_and_refuses_multiline_commands() {
     let mut app = capture_talk_run("talk-run-marker", crate::look::Look::default(), 100);
     app.input.as_mut().unwrap().text = "！ ".into();
 
-    assert_eq!(app.paste(&format!("{path}\r\n")), Effect::None);
+    assert_eq!(app.paste(path), Effect::None);
+    assert_eq!(
+        app.input_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::SHIFT)),
+        Effect::None
+    );
+    assert_eq!(app.paste("printf ok\r\n\tprintf done\r\n"), Effect::None);
     let draft = app.input.as_ref().unwrap().text.clone();
     assert!(
         draft.folds().is_empty(),
         "a command path is not a file chip"
     );
-    assert_eq!(draft.as_str(), format!("！ {path}"));
+    let script = format!("{path}\nprintf ok\n\tprintf done\n");
+    assert_eq!(draft.as_str(), format!("！ {script}"));
 
-    app.paste("\necho another command\n");
+    app.paste("\x1b[31m");
     assert_eq!(app.input.as_ref().unwrap().text, draft);
     assert_eq!(
         app.notice.as_deref(),
-        Some("Paste one visible command line; the draft is unchanged.")
+        Some("Paste a script without hidden or control characters; the draft is unchanged.")
     );
     app.paste(&"x".repeat(tmt_pty_protocol::COMMAND_LIMIT));
     assert_eq!(app.input.as_ref().unwrap().text, draft);
@@ -248,14 +254,14 @@ fn talk_shell_paste_keeps_paths_literal_and_refuses_multiline_commands() {
     )) else {
         panic!("the command should run after resolving the member directory");
     };
-    assert_eq!(request["command"], path);
+    assert_eq!(request["command"], script);
 
     let mut app = capture_talk_run("talk-run-marker", crate::look::Look::default(), 160);
     app.input.as_mut().unwrap().text.clear();
     let long = format!("! echo {}", "x".repeat(520));
     assert_eq!(app.paste(&format!("{long}\n")), Effect::None);
     let editor = &app.input.as_ref().unwrap().text;
-    assert_eq!(editor.as_str(), long);
+    assert_eq!(editor.as_str(), format!("{long}\n"));
     assert!(editor.folds().is_empty());
 }
 

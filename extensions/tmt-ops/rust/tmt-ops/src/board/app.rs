@@ -4062,7 +4062,7 @@ impl App {
             if !matches!(input.compose, Compose::Talk { .. }) {
                 return None;
             }
-            let command = super::composer::shell_prefix(input.text.as_str())?;
+            let command = super::composer::shell_prefix(input.text.as_str())?.command;
             Some((
                 command.to_owned(),
                 input.draft_key.clone(),
@@ -4074,11 +4074,14 @@ impl App {
             let Some(key) = key else {
                 return self.say("Select a member; nothing was run.");
             };
-            if !no_folds || !tmt_pty_protocol::valid_command(&command) {
+            let Some(command) = no_folds
+                .then(|| tmt_pty_protocol::script(&command))
+                .flatten()
+            else {
                 return self.say(
-                    "Enter one visible shell command of at most 4096 bytes; nothing was run.",
+                    "Enter a script of at most 4,096 bytes without attachments; nothing was run.",
                 );
-            }
+            };
             if self
                 .input
                 .as_ref()
