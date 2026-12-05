@@ -32,9 +32,6 @@ troubleshooting. Do not reset state or automatically restart after uncertain sta
 Serve owns the lease-bound `ObjectService`; [object-backends.md](object-backends.md#modules)
 owns startup/demand setup, degradation, single-flight budgets and shutdown. Only an admitted
 Colab Local declaration enables it; ordinary door discovery promises no object readiness.
-The [v3 carrier contract](../../../../contracts/remote-channel-v1.md#native-sealed-document-carrier) owns explicit
-internal activation, verified factory inputs and restart/re-activation. Native refusal preserves
-the existing Local channel and ordinary door; status/read/channel loss never activate it.
 
 ## Open a local page
 
