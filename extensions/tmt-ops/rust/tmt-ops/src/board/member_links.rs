@@ -242,6 +242,11 @@ pub(super) enum Target {
         run: u64,
         action: super::standalone::TalkRunAction,
     },
+    /// An Allow, Decline or whole-line control on a terminal send's card (#7184).
+    TerminalSend {
+        request: String,
+        action: super::terminal_send::Action,
+    },
     FenceCopy {
         key: FenceKey,
         text: std::sync::Arc<str>,
@@ -257,7 +262,10 @@ impl Target {
     fn inline_button(&self) -> bool {
         matches!(
             self,
-            Self::FenceCopy { .. } | Self::FenceRun { .. } | Self::TalkRun { .. }
+            Self::FenceCopy { .. }
+                | Self::FenceRun { .. }
+                | Self::TalkRun { .. }
+                | Self::TerminalSend { .. }
         )
     }
 }
@@ -892,6 +900,9 @@ impl App {
     fn open_member_link(&mut self, hit: Hit) -> Effect {
         match &hit.target {
             Target::TalkRun { run, action } => return self.talk_run_action(*run, *action),
+            Target::TerminalSend { request, action } => {
+                return self.terminal_send_action(&request.clone(), *action);
+            }
             Target::FenceCopy { key, text } => {
                 return Effect::Act(super::app::Request::Copy {
                     text: text.to_string(),
@@ -1175,6 +1186,45 @@ impl App {
                 .any(|hit| hit.reader == (self.focus == 1) && hit == focused)
         })
     }
+    /// The terminal send whose card control has reader focus (#7184).
+    pub(super) fn focused_terminal_send(&self) -> Option<String> {
+        let state = self.member_links.borrow();
+        let focused = state.focused.as_ref()?;
+        if !state.hits.contains(focused) {
+            return None;
+        }
+        match &focused.target {
+            Target::TerminalSend { request, .. } => Some(request.clone()),
+            _ => None,
+        }
+    }
+    #[cfg(test)]
+    pub(super) fn focus_terminal_send_control(
+        &mut self,
+        request: &str,
+        action: super::terminal_send::Action,
+    ) {
+        self.focus = 1;
+        self.member_links.get_mut().pending_run_focus = Some(Target::TerminalSend {
+            request: request.into(),
+            action,
+        });
+    }
+    #[cfg(test)]
+    pub(super) fn link_focused(&self) -> bool {
+        self.member_links.borrow().focused.is_some()
+    }
+    pub(super) fn leave_link_focus(&mut self) {
+        self.member_links.get_mut().focused = None;
+    }
+    /// Whether the last frame painted this control in the reader.
+    pub(super) fn link_painted(&self, target: &Target) -> bool {
+        self.member_links
+            .borrow()
+            .hits
+            .iter()
+            .any(|hit| hit.reader && &hit.target == target)
+    }
     pub(super) fn focus_talk_run_control(
         &mut self,
         run: u64,
@@ -1214,6 +1264,12 @@ impl App {
             }
             self.member_links.borrow_mut().focused = Some(first);
             return Some(Effect::None);
+        }
+        if self.focus == 1
+            && self.input.is_none()
+            && let Some(effect) = self.terminal_send_key(key)
+        {
+            return Some(effect);
         }
         if self.focus == 1 && self.input.is_none() {
             use super::standalone::TalkRunAction;

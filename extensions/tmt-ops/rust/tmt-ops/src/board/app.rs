@@ -246,6 +246,11 @@ pub enum Request {
         member_id: String,
         key: String,
     },
+    /// The person's Allow or Decline of a line an agent asked to type (#7184).
+    TerminalSendAnswer {
+        request: String,
+        allow: bool,
+    },
     Status(Box<super::status_update::Action>),
     /// Save this tab order to `[tabs] order` (tab keys, in order).
     WorkspacePreferences {
@@ -305,6 +310,8 @@ impl Request {
             Self::KeptShow { .. } => "Loading kept reply…",
             Self::KeptRemove { .. } => "Removing kept reply…",
             Self::KeptAdd { .. } => "Keeping reply…",
+            Self::TerminalSendAnswer { allow: true, .. } => "Allowing the line…",
+            Self::TerminalSendAnswer { .. } => "Declining the line…",
             Self::Status(_) => "Updating status…",
             Self::WorkspacePreferences { .. } => "Saving workspace preferences…",
             Self::MemberLabel { .. } => "Saving label…",
@@ -1010,6 +1017,8 @@ pub struct App {
     pub(super) cron: super::cronboard::State,
     pub(super) home_leads: super::home_leads::State,
     pub(in crate::board) kept_replies: super::kept_replies::KeptRepliesState,
+    /// The open Talk thread's terminal sends (#7184).
+    pub(in crate::board) terminal_sends: super::terminal_send::Sends,
     pub(super) unread: super::unread::publish::Session,
     /// What the configured label sources last supplied for member rows.
     pub(super) labels: crate::labels::Supplied,
@@ -4369,7 +4378,8 @@ impl App {
                 | super::member_links::Target::Checklist(_)
                 | super::member_links::Target::FenceCopy { .. }
                 | super::member_links::Target::FenceRun { .. }
-                | super::member_links::Target::TalkRun { .. } => Effect::None,
+                | super::member_links::Target::TalkRun { .. }
+                | super::member_links::Target::TerminalSend { .. } => Effect::None,
             };
         }
         let Some(menu) = &mut self.menu else {

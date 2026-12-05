@@ -201,6 +201,30 @@ fn the_owner_types_directly_and_another_agent_waits_for_allow_or_deny() {
         })
         .collect();
     assert_eq!(states, [("typed", "phone"), ("denied", "")], "{listed}");
+    // The board's Talk thread keeps settled sends from this exact sender-scoped query
+    // (tmt-ops `terminal_send::read`), so a real Core must accept and answer it.
+    let thread = call(
+        &world,
+        "requests.list",
+        serde_json::json!({
+            "view": "results", "originatorId": worker, "recipientId": person, "limit": 50,
+        }),
+    );
+    let settled: Vec<&str> = thread["items"]
+        .as_array()
+        .unwrap_or_else(|| panic!("{thread}"))
+        .iter()
+        .filter_map(|item| item["terminalSend"]["state"].as_str())
+        .collect();
+    assert_eq!(settled.len(), 2, "{thread}");
+    assert!(
+        settled.contains(&"typed") && settled.contains(&"denied"),
+        "{thread}"
+    );
+    // A waiting or just-settled send carries what the card needs to place it.
+    let open = &listed["sends"][0];
+    assert_eq!(open["senderId"], worker.as_str(), "{listed}");
+    assert!(open["createdAtMs"].as_u64().is_some(), "{listed}");
     // The allowed line ran exactly once.
     std::thread::sleep(Duration::from_millis(200));
     assert_eq!(fs::read_to_string(&allowed).unwrap(), "once");

@@ -6,6 +6,7 @@ use crate::board::{
 use std::{collections::HashSet, ops::Range};
 
 mod legacy;
+mod terminal_send;
 
 /// A known source clock is presentation only; it never orders committed entries.
 pub(super) fn entry_stamp(label: &str, at_ms: Option<u64>) -> String {

@@ -22,6 +22,8 @@ enum LegacyEntry<'a> {
         index: usize,
     },
     Checklist(&'a activity::Presentation, usize),
+    /// A line the agent asked the person to allow, at the time it asked (#7184).
+    TerminalSend(&'a crate::board::terminal_send::Send),
 }
 impl LegacyEntry<'_> {
     fn time(&self) -> u64 {
@@ -37,6 +39,7 @@ impl LegacyEntry<'_> {
             }
             Self::Recent { item, .. } => item.ended_ms,
             Self::Checklist(activity, index) => activity.rows[*index].at_ms,
+            Self::TerminalSend(send) => send.at_ms,
             Self::Capture { .. } => 0,
         }
     }
@@ -85,6 +88,9 @@ impl<'a> History<'a> {
             })
             .collect::<HashSet<_>>();
         let mut events = Vec::new();
+        for send in &session.terminal.sends {
+            events.push(LegacyEntry::TerminalSend(send));
+        }
         for send in session
             .restored_sends()
             .filter(|send| !inputs.contains(send.request.as_str()))
@@ -126,6 +132,13 @@ impl<'a> History<'a> {
                     .filter_map(|entry| entry.lead_in.as_ref()),
             )
         {
+            // A terminal send's request shows as its card, never as a plain question.
+            if reply.key.as_ref().is_some_and(|key| {
+                key.kind == home_leads::Kind::Question
+                    && session.terminal.send(&key.request).is_some()
+            }) {
+                continue;
+            }
             let linked = reply.key.as_ref().is_some_and(|key| match key.kind {
                 home_leads::Kind::Reply => replies.contains(key.request.as_str()),
                 home_leads::Kind::Question | home_leads::Kind::Asked => {
@@ -318,6 +331,7 @@ impl<'a> History<'a> {
                 }
             }
             LegacyEntry::Local(entry) => session.timeline_local(paint, entry),
+            LegacyEntry::TerminalSend(send) => session.timeline_terminal_send(paint, send),
             LegacyEntry::Capture { request, capture } => {
                 let Capture::Answered {
                     text,

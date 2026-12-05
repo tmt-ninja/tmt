@@ -50,6 +50,7 @@ mod offline_resume;
 mod provider_answer;
 mod standalone;
 mod switch_tool;
+mod terminal_send;
 mod tool_choices;
 pub(crate) use limits::history::document as limits_history;
 mod conversation_checklist;
@@ -569,6 +570,10 @@ pub(super) enum ActionOutcome {
         member_id: String,
         result: Result<kept_replies::KeptReplySummary, crate::core::SquadError>,
     },
+    TerminalSendAnswer {
+        request: String,
+        result: Result<serde_json::Value, crate::core::SquadError>,
+    },
     Status(Box<crate::membership::status_update::Outcome>),
     /// Core agreed that the person at the board may change a member's digest.
     Digest(Box<digest::Granted>),
@@ -833,6 +838,12 @@ fn execute(core: &Core, request: Request) -> Result<ActionOutcome, String> {
             return Ok(ActionOutcome::KeptAdd {
                 member_id,
                 result: kept_replies::add(core, &key),
+            });
+        }
+        Request::TerminalSendAnswer { request, allow } => {
+            return Ok(ActionOutcome::TerminalSendAnswer {
+                result: terminal_send::answer(core, &request, allow),
+                request,
             });
         }
         Request::MemberPlacement(save) => {
@@ -1837,6 +1848,9 @@ fn session(
                             }
                             Ok(ActionOutcome::KeptAdd { member_id, result }) => {
                                 app.finished_kept_add(&member_id, result);
+                            }
+                            Ok(ActionOutcome::TerminalSendAnswer { request, result }) => {
+                                app.finished_terminal_send(&request, result);
                             }
                             Ok(ActionOutcome::Digest(granted)) => app.open_digest(*granted),
                             Err(error) => app.finished(Err(error)),
