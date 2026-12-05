@@ -7,7 +7,8 @@ use tmt_core::{
     request::{
         CapturedReply, record_terminal_send_final,
         terminal_send::{
-            EXPIRY_MS, PENDING_LIMIT, SEND_INTERVAL_MS, TerminalSend, TerminalSendState, final_text,
+            EXPIRY_MS, PENDING_LIMIT, SEND_INTERVAL_MS, SETTLED_LISTED_MS, TerminalSend,
+            TerminalSendState, final_text,
         },
     },
 };
@@ -275,20 +276,22 @@ impl Storage {
         })
     }
 
-    /// The sends still waiting (pending, or allowed and being typed), oldest first, after
-    /// expiring those past their time.
-    pub fn open_terminal_sends(&mut self, now: u64) -> Result<Vec<TerminalSend>, StorageError> {
+    /// The sends still waiting (pending, or allowed and being typed), then those settled within
+    /// [`SETTLED_LISTED_MS`], oldest first, after expiring those past their time.
+    pub fn listed_terminal_sends(&mut self, now: u64) -> Result<Vec<TerminalSend>, StorageError> {
         with_immediate_transaction(self, "Terminal sends", |transaction| {
             let db: &Connection = transaction;
             expire(db, now)?;
             let mut statement = db
                 .prepare(&format!(
-                    "SELECT {COLUMNS} FROM terminal_sends WHERE state IN ('pending','allowed')
+                    "SELECT {COLUMNS} FROM terminal_sends
+                     WHERE state IN ('pending','allowed') OR settled_at_ms>=?1
                      ORDER BY created_at_ms,request_id"
                 ))
                 .map_err(|error| classify(error, "Prepare terminal sends"))?;
+            let floor = checked_i64(now.saturating_sub(SETTLED_LISTED_MS), "Terminal send floor")?;
             statement
-                .query_map([], row)
+                .query_map([floor], row)
                 .map_err(|error| classify(error, "Read terminal sends"))?
                 .collect::<rusqlite::Result<Vec<_>>>()
                 .map_err(|error| classify(error, "Read terminal sends"))

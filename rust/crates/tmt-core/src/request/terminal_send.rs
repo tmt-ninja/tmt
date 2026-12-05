@@ -9,6 +9,8 @@ pub const SEND_INTERVAL_MS: u64 = 1_000;
 pub const PENDING_LIMIT: u64 = 3;
 /// A line nobody answered within this long is not typed.
 pub const EXPIRY_MS: u64 = 10 * 60_000;
+/// A settled line stays listed this long, so every open card shows how it ended.
+pub const SETTLED_LISTED_MS: u64 = 10 * 60_000;
 
 /// Where a waiting line is. `allowed` is the short step between Allow and the typing result.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

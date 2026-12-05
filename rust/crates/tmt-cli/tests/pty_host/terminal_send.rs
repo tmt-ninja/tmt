@@ -187,12 +187,20 @@ fn the_owner_types_directly_and_another_agent_waits_for_allow_or_deny() {
         detail(&world, &send)["final"]["response"],
         "Denied: nothing was typed."
     );
-    assert!(
-        call(&world, "terminalSends.list", serde_json::json!({}))["sends"]
-            .as_array()
-            .unwrap()
-            .is_empty()
-    );
+    // Settled lines stay listed with how they ended, so every open card can show it.
+    let listed = call(&world, "terminalSends.list", serde_json::json!({}));
+    let states: Vec<(&str, &str)> = listed["sends"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|send| {
+            (
+                send["state"].as_str().unwrap(),
+                send["answeredVia"].as_str().unwrap_or(""),
+            )
+        })
+        .collect();
+    assert_eq!(states, [("typed", "phone"), ("denied", "")], "{listed}");
     // The allowed line ran exactly once.
     std::thread::sleep(Duration::from_millis(200));
     assert_eq!(fs::read_to_string(&allowed).unwrap(), "once");

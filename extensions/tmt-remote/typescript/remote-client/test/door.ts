@@ -169,6 +169,9 @@ export class Door {
   messageState?: unknown;
   /** What `requests.sendNow` answers; the request ID is filled in. */
   sendNowReply: Record<string, unknown> = { state: 'sent' };
+  /** What `terminalSends.list` answers, and the send `terminalSends.answer` settles. */
+  terminalSends: unknown[] = [];
+  terminalSendReply?: Record<string, unknown>;
   managementReply?: (operation: string, payload: Record<string, unknown>) => unknown;
   sendState = 'accepted';
   error?: {
@@ -293,6 +296,16 @@ export class Door {
             ...this.sendNowReply,
           };
           break;
+        case 'terminalSends.list':
+          assert.deepEqual(payload, { version: 1, operation: 'terminalSends.list', input: {} });
+          result = { sends: this.terminalSends };
+          break;
+        case 'terminalSends.answer': {
+          const answer = payload.input as Record<string, unknown>;
+          assert.deepEqual(Object.keys(answer), ['sendId', 'allow']);
+          result = this.terminalSendReply ?? {};
+          break;
+        }
         case 'agents.list':
           assert.deepEqual(payload, {});
           result = { identities: this.agents };

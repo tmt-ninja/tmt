@@ -196,7 +196,7 @@ fn document(
 /// `{sends}`: every line still waiting, oldest first. Expired lines settle first.
 pub(super) fn list(paths: &ConfigPaths, storage: &mut Storage) -> Result<Vec<u8>, Fault> {
     let sends = storage
-        .open_terminal_sends(wall_time_ms())
+        .listed_terminal_sends(wall_time_ms())
         .map_err(|_| Fault::unavailable())?;
     let documents = sends
         .iter()

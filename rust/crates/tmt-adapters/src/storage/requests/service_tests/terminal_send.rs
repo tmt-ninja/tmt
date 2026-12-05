@@ -9,7 +9,7 @@ use tmt_core::{
         Originator, RequestError, RequestKind, RequestOrigin, ResponseRejection, SubmitResponse,
         attention::FinalState,
         digest::DeliveryMode,
-        terminal_send::{EXPIRY_MS, TerminalSendState},
+        terminal_send::{EXPIRY_MS, SETTLED_LISTED_MS, TerminalSendState},
     },
 };
 
@@ -91,7 +91,7 @@ fn one_line_a_second_per_sender_and_three_waiting_per_terminal() {
         send(&mut w, TERMINAL, "make d", NOW_MS + 3_000),
         Err(TerminalSendError::QueueFull)
     ));
-    let open = w.f.storage.open_terminal_sends(NOW_MS + 3_000).unwrap();
+    let open = w.f.storage.listed_terminal_sends(NOW_MS + 3_000).unwrap();
     assert_eq!(open.len(), 4, "a refused send stores nothing");
     // An answered send frees its place.
     w.f.storage
@@ -188,9 +188,19 @@ fn deny_and_expiry_settle_once_with_a_final_and_nothing_typed() {
             .unwrap()
             .starts_with("Expired: nobody answered within 10 minutes")
     );
+    // A settled line stays listed for a while, so every open card shows how it ended; the
+    // denied one settled more than that long ago.
+    let listed = w.f.storage.listed_terminal_sends(expiry + 1).unwrap();
+    assert_eq!(
+        listed
+            .iter()
+            .map(|send| (send.request_id.as_str(), send.state))
+            .collect::<Vec<_>>(),
+        [(late.as_str(), TerminalSendState::Expired)]
+    );
     assert!(
         w.f.storage
-            .open_terminal_sends(expiry + 1)
+            .listed_terminal_sends(expiry + SETTLED_LISTED_MS + 1)
             .unwrap()
             .is_empty()
     );
@@ -213,7 +223,7 @@ fn allow_holds_the_send_until_the_typing_result_is_recorded() {
     // An allowed send is still open: it neither expires nor frees its place yet.
     assert_eq!(
         w.f.storage
-            .open_terminal_sends(NOW_MS + EXPIRY_MS + 1)
+            .listed_terminal_sends(NOW_MS + EXPIRY_MS + 1)
             .unwrap()
             .len(),
         1

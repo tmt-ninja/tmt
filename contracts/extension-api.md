@@ -167,7 +167,7 @@ remain independent of storage access.
 | `terminal.rename`        | `terminalId`, `name` (string or null)                                                                                                                                         | `terminalId`, `name`: the live extra terminal's cleaned display name or null (see [below](#terminals-under-a-member))                                                                                                                                                                  |
 | `terminal.read`          | `terminalId`                                                                                                                                                                  | `terminalId`, `cols`, `rows`, `cursor`, `text`: one live extra terminal's visible screen as plain text, read-only (see [below](#terminals-under-a-member))                                                                                                                             |
 | `terminal.close`         | `terminalId`, optional `force` (bool)                                                                                                                                         | `terminalId`, `closed`: closes one extra terminal (see [below](#terminals-under-a-member))                                                                                                                                                                                             |
-| `terminalSends.list` | `{}` | `sends`: the lines agents asked to type into another member's terminal that still wait for the person, oldest first (see [below](#terminal-sends)) |
+| `terminalSends.list` | `{}` | `sends`: the lines agents asked to type into another member's terminal that wait for the person or settled in the last 10 minutes, oldest first (see [below](#terminal-sends)) |
 | `terminalSends.answer` | `sendId`, `allow` (bool), optional `via` (string) | The person's Allow or Deny for one waiting line, once; the settled send, or a refusal (see [below](#terminal-sends)) |
 | `forms.list`             | optional `identityId` (canonical UUID)                                                                                                                                        | `forms`: the open provider forms, oldest first (see [below](#provider-forms))                                                                                                                                                                                                          |
 | `forms.answer`           | `formId`, `answer`                                                                                                                                                            | Sends a client's answer to an open form as the provider's captured keys, once; `{formId, delivered}` or a refusal (see [below](#provider-forms))                                                                                                                                       |
@@ -797,8 +797,10 @@ typed.`, `Expired: nobody answered within 10 minutes; nothing was typed.`, or `A
 was typed into <member> › <terminal>: <CODE>.` when typing was refused.
 
 `terminalSends.list` `{}` first settles expired lines, then answers `{sends: [...]}` for every line
-still waiting, oldest first. Each has `sendId`, `terminalId`, `memberId`, `member`, `senderId`,
-`sender`, `line`, `createdAtMs`, `expiresAtMs`, `state` (`pending`, or `allowed` while it is typed)
+still waiting and every line settled in the last 10 minutes, oldest first, so each open card can
+show how it ended. Each has `sendId`, `terminalId`, `memberId`, `member`, `senderId`, `sender`,
+`line`, `createdAtMs`, `expiresAtMs`, `state` (`pending`; `allowed` while it is typed; then
+`typed`, `denied`, `expired` or `failed`), `failure`, `answeredVia` and `settledAtMs` when known,
 and `terminal`, the terminal's name or `Terminal N` by its place among the member's live
 terminals, when its supervisor still answers as that member.
 

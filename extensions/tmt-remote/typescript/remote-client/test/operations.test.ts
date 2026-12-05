@@ -1136,3 +1136,41 @@ for (const code of ['REMOTE_GRANT_CHANGED', 'REMOTE_SERVE_STOPPED', 'REMOTE_GRAN
     assert.equal(door.opens, 1);
   });
 }
+
+test('terminal sends are listed and answered exactly as Core shapes them', async () => {
+  const { door, client } = await ready();
+  const send = {
+    sendId: request(),
+    terminalId: `term_${'a'.repeat(32)}`,
+    memberId: crypto.randomUUID(),
+    member: 'gui-4',
+    terminal: 'Terminal 1',
+    senderId: crypto.randomUUID(),
+    sender: 'worker',
+    line: 'cargo test -p tmt-ops',
+    createdAtMs: 1000,
+    expiresAtMs: 601000,
+    state: 'pending',
+  };
+  assert.ok((await client.capabilities()).length > 0);
+  door.terminalSends = [send];
+  assert.deepEqual(await client.terminalSends(), [send]);
+  const settled = { ...send, state: 'typed', answeredVia: 'phone', settledAtMs: 2000 };
+  door.terminalSendReply = settled;
+  assert.deepEqual(await client.answerTerminalSend(send.sendId, true), settled);
+  assert.deepEqual(
+    door.calls.map((call) => call.envelope.operation),
+    ['capabilities', 'terminalSends.list', 'terminalSends.answer'],
+  );
+  // An answer for another send, or a field out of shape, is unverifiable, never a partial send.
+  for (const bad of [
+    { ...settled, sendId: request() },
+    { ...settled, state: 'approved' },
+    { ...settled, terminalId: 'term_x' },
+    { ...settled, line: '' },
+  ]) {
+    door.terminalSendReply = bad;
+    await assert.rejects(client.answerTerminalSend(send.sendId, true));
+  }
+  await assert.rejects(client.answerTerminalSend('req_x', true), TypeError);
+});
