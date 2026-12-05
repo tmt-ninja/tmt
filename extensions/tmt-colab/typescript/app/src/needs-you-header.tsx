@@ -311,7 +311,12 @@ export function NeedsYouHeader({
         }
       >
         {allowed && terminalSends && (
-          <TerminalSendCard send={allowed} answer={terminalSends.answer} now={terminalSends.now} />
+          <TerminalSendCard
+            send={allowed}
+            answer={terminalSends.answer}
+            now={terminalSends.now}
+            plain
+          />
         )}
       </BrowserDialog>
       <BrowserDialog

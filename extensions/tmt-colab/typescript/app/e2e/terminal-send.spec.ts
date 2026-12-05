@@ -118,6 +118,8 @@ test('Needs you opens the same card, and its answer settles the Chat card too', 
   await page.getByRole('menuitem', { name: /cargo test/ }).click();
   const dialog = page.getByRole('dialog', { name: text.terminalSend.dialogTitle });
   await expect(allow(dialog)).toBeVisible();
+  // The dialog is the only frame: no second bubble, avatar or byline inside it.
+  await expect(dialog.locator('.conversation-turn')).toHaveCount(0);
   await dialog.screenshot({ path: capturePath('terminal-send-dialog.png') });
   await allow(dialog).click();
   await expect(card(dialog)).toHaveAttribute('data-state', 'typed');
