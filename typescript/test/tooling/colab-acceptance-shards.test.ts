@@ -64,14 +64,17 @@ describe('Colab acceptance shards', () => {
       const seconds = splitAcceptanceFiles(files, count, weights).map((shard) => shard.seconds);
       expect(Math.max(...seconds) / Math.min(...seconds), `count ${count}`).toBeLessThan(bound);
     }
+    expect(model.modelErrorSeconds).toBeGreaterThanOrEqual(0);
     const split = splitAcceptanceFiles(files, ACCEPTANCE_SHARDS, weights);
     for (const [index, shard] of split.entries()) {
       const cutoff = acceptanceDeadline(1, index + 1) / 1000 - 1;
-      const elapsed = model.setupSeconds + model.jobOverheadSeconds + shard.seconds;
+      const elapsed =
+        model.setupSeconds + model.jobOverheadSeconds + shard.seconds + model.modelErrorSeconds;
+      const slack = index === 0 ? 300 : 120;
       expect(
         cutoff - elapsed,
         `Shard ${index + 1}: refit the weights or add a shard`
-      ).toBeGreaterThanOrEqual(120);
+      ).toBeGreaterThanOrEqual(slack);
       expect(acceptanceShardFiles(index + 1, ACCEPTANCE_SHARDS)).toEqual(
         shard.files.map((file) => `acceptance/${file}`)
       );
