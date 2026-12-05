@@ -74,6 +74,137 @@ fn pick_row_id(pick: &Pick) -> String {
     format!("pick:{}", pick.id)
 }
 
+const PROVIDERS_GROUP: &str = "group:providers";
+
+#[derive(Debug)]
+enum ProviderSource {
+    Detected,
+    File,
+}
+
+impl ProviderSource {
+    fn decode(field: &Value) -> Option<Self> {
+        match field["source"].as_str()? {
+            "detected" => Some(Self::Detected),
+            "file" => Some(Self::File),
+            _ => None,
+        }
+    }
+
+    fn label(&self) -> &'static str {
+        match self {
+            Self::Detected => "detected",
+            Self::File => "file",
+        }
+    }
+}
+
+#[derive(Debug)]
+struct ProviderCommand {
+    value: Vec<String>,
+    source: ProviderSource,
+}
+
+#[derive(Debug)]
+struct Provider {
+    provider: String,
+    command: ProviderCommand,
+    env: BTreeMap<String, ProviderSource>,
+}
+
+#[derive(Debug)]
+pub(super) struct Providers {
+    providers: Vec<Provider>,
+}
+
+impl Providers {
+    fn decode(document: &Value) -> Option<Self> {
+        let mut providers = Vec::new();
+        for row in document["providers"].as_array()? {
+            let command = &row["command"];
+            let value = command["value"]
+                .as_array()?
+                .iter()
+                .map(|arg| arg.as_str().map(str::to_owned))
+                .collect::<Option<Vec<_>>>()?;
+            // Omit "value". Environment values do not cross the worker boundary.
+            let env = row["env"]
+                .as_object()?
+                .iter()
+                .map(|(name, field)| Some((name.clone(), ProviderSource::decode(field)?)))
+                .collect::<Option<BTreeMap<_, _>>>()?;
+            providers.push(Provider {
+                provider: row["provider"].as_str()?.to_owned(),
+                command: ProviderCommand {
+                    value,
+                    source: ProviderSource::decode(command)?,
+                },
+                env,
+            });
+        }
+        providers.sort_by(|a, b| a.provider.cmp(&b.provider));
+        providers.dedup_by(|a, b| a.provider == b.provider);
+        Some(Self { providers })
+    }
+}
+
+pub(super) fn read_providers(core: &crate::core::Core) -> Result<Providers, &'static str> {
+    let document = core.json(&["providers", "show"]).map_err(|error| {
+        if error.code == "PROVIDER_CONFIG_INVALID" {
+            "Could not read provider settings. Check providers.toml."
+        } else {
+            "Provider settings are unavailable."
+        }
+    })?;
+    Providers::decode(&document).ok_or("Could not read provider settings.")
+}
+
+enum ProviderSection {
+    Loading,
+    Ready(Providers),
+    Unavailable(&'static str),
+}
+
+impl Provider {
+    fn row_id(&self) -> String {
+        format!("provider:{}", self.provider)
+    }
+
+    fn paint_row(&self, selected: Option<&str>, width: usize) -> Value {
+        let id = self.row_id();
+        let cursor = if selected == Some(id.as_str()) {
+            "›"
+        } else {
+            ""
+        };
+        let name = super::notes::single_line(&self.provider);
+        let command = super::notes::single_line(
+            &serde_json::to_string(&self.command.value).expect("command argument array"),
+        );
+        let wrap_entry = |text: &str, source: &'static str| {
+            super::notes::wrap(text, width)
+                .into_iter()
+                .enumerate()
+                .map(move |(index, value)| (value, if index == 0 { source } else { "" }))
+        };
+        let lines = wrap_entry(&command, self.command.source.label())
+            .chain(self.env.iter().flat_map(|(name, entry)| {
+                wrap_entry(
+                    &format!("{} · hidden", super::notes::single_line(name)),
+                    entry.label(),
+                )
+            }))
+            .enumerate()
+            .map(|(index, (value, source))| {
+                json!({"id":format!("line:{index}"), "cursor":cursor, "mark":"",
+                    "name":if index == 0 {name.as_str()} else {""},
+                    "value":value, "source":source})
+            })
+            .collect::<Vec<_>>();
+        json!({"id":id, "disabled":false, "lines":lines, "description":[], "heading":[]})
+    }
+}
+
 struct SettingNotice {
     message: String,
     mark: Mark,
@@ -161,6 +292,7 @@ pub(super) struct Overlay {
     /// `keys.*` rows whose key is not the default; keys are global, so they are not squad overrides.
     rebound: BTreeSet<String>,
     host_action: Option<host_action::HostAction>,
+    providers: Option<ProviderSection>,
     /// Opened for one squad from the `?` panel's settings rows: a refresh does not close it
     /// for showing another tab.
     pub(in crate::board) from_menu: bool,
@@ -186,7 +318,7 @@ impl Overlay {
                     .map(|path| format!("~/{path}"))
             })
             .unwrap_or_else(|| settings.path.clone());
-        let rows = list_rows(&settings, &[]);
+        let rows = list_rows(&settings, &[], None);
         Self {
             settings,
             reference_template: RefCell::new(None),
@@ -207,6 +339,7 @@ impl Overlay {
             overrides: BTreeSet::new(),
             rebound: BTreeSet::new(),
             host_action: None,
+            providers: None,
             from_menu: false,
             reveal_idle: Cell::new(false),
             kept: BTreeMap::new(),
@@ -235,7 +368,7 @@ impl Overlay {
         // A fresh list: the menu opens on its first row, Actions….
         overlay.surface = RefCell::new(picker_surface::State::new(
             None,
-            list_rows(&overlay.settings, &overlay.picks),
+            list_rows(&overlay.settings, &overlay.picks, None),
             None,
         ));
         overlay.config = Some(config);
@@ -264,7 +397,7 @@ impl Overlay {
         );
         overlay.surface = RefCell::new(picker_surface::State::new(
             None,
-            list_rows(&overlay.settings, &overlay.picks),
+            list_rows(&overlay.settings, &overlay.picks, None),
             None,
         ));
         overlay.overrides = overlay
@@ -305,6 +438,73 @@ impl Overlay {
         if let Some(pick) = self.picks.iter_mut().find(|pick| pick.id == id) {
             pick.value = value;
         }
+    }
+
+    pub(super) fn begin_providers(&mut self) {
+        self.providers = Some(ProviderSection::Loading);
+        self.reconcile_rows();
+    }
+
+    pub(super) fn finish_providers(&mut self, result: Result<Providers, &'static str>) -> bool {
+        if !matches!(self.providers, Some(ProviderSection::Loading)) {
+            return false;
+        }
+        self.providers = Some(match result {
+            Ok(providers) => ProviderSection::Ready(providers),
+            Err(message) => ProviderSection::Unavailable(message),
+        });
+        self.reconcile_rows();
+        true
+    }
+
+    fn reconcile_rows(&mut self) {
+        self.surface.borrow_mut().reconcile(list_rows(
+            &self.settings,
+            &self.picks,
+            self.providers.as_ref(),
+        ));
+    }
+
+    fn provider_selected(&self) -> bool {
+        self.surface
+            .borrow()
+            .picker
+            .list
+            .selected()
+            .is_some_and(|id| id.starts_with("provider:"))
+    }
+
+    fn page_provider(&self, key: KeyEvent) -> bool {
+        if !self.provider_selected()
+            || !matches!(key.code, KeyCode::PageDown | KeyCode::PageUp)
+            || !key.modifiers.is_empty()
+        {
+            return false;
+        }
+        let mut state = self.surface.borrow_mut();
+        let Some(frame) = state.frame.as_ref().and_then(|map| map.list.as_ref()) else {
+            return false;
+        };
+        let selected = state.picker.list.selected();
+        let Some(row) = frame
+            .geometry
+            .iter()
+            .find(|row| Some(row.id.as_str()) == selected)
+        else {
+            return false;
+        };
+        let height = usize::from(frame.viewport.height);
+        let offset = state.picker.list.scroll.offset();
+        if frame.offset != offset
+            || match key.code {
+                KeyCode::PageDown => row.lines.end <= offset + height,
+                KeyCode::PageUp => row.lines.start >= offset,
+                _ => unreachable!(),
+            }
+        {
+            return false;
+        }
+        state.picker.list.scroll.input(&Event::Key(key))
     }
 
     fn selected_pick(&self) -> Option<&Pick> {
@@ -374,9 +574,7 @@ impl Overlay {
                 self.settings.entries[0].value.as_str().unwrap_or_default(),
             );
             group_entries(&mut self.settings);
-            self.surface
-                .borrow_mut()
-                .reconcile(list_rows(&self.settings, &self.picks));
+            self.reconcile_rows();
             return;
         }
         self.settings = config
@@ -418,9 +616,7 @@ impl Overlay {
         {
             self.set_pick("window", value);
         }
-        self.surface
-            .borrow_mut()
-            .reconcile(list_rows(&self.settings, &self.picks));
+        self.reconcile_rows();
     }
     pub fn reset(&mut self) -> bool {
         if !self.selected_override() {
@@ -684,6 +880,8 @@ impl Overlay {
                     Input::Preview
                 };
             }
+            KeyCode::PageUp | KeyCode::PageDown if self.page_provider(key) => return Input::None,
+            KeyCode::Enter if self.provider_selected() => return Input::None,
             KeyCode::Enter if self.config.is_some() => {
                 if let Some(entry) = self.selected_entry() {
                     if !entry.editable {
@@ -959,7 +1157,11 @@ fn value_lines(text: &str, width: usize, structured: bool) -> Vec<String> {
     lines
 }
 
-fn list_rows(settings: &BoardSettings, picks: &[Pick]) -> Vec<ListRow> {
+fn list_rows(
+    settings: &BoardSettings,
+    picks: &[Pick],
+    providers: Option<&ProviderSection>,
+) -> Vec<ListRow> {
     let mut rows = Vec::new();
     let mut grouped = false;
     for pick in picks {
@@ -974,6 +1176,18 @@ fn list_rows(settings: &BoardSettings, picks: &[Pick]) -> Vec<ListRow> {
             id: pick_row_id(pick),
             disabled: false,
         });
+    }
+    if let Some(providers) = providers {
+        rows.push(ListRow {
+            id: PROVIDERS_GROUP.into(),
+            disabled: true,
+        });
+        if let ProviderSection::Ready(providers) = providers {
+            rows.extend(providers.providers.iter().map(|provider| ListRow {
+                id: provider.row_id(),
+                disabled: false,
+            }));
+        }
     }
     let mut previous = None;
     for entry in &settings.entries {
@@ -1194,6 +1408,37 @@ pub(super) fn render(frame: &mut Frame, overlay: &Overlay, look: Look, body: Rec
         };
         rows.push(json!({"id":id, "disabled":false, "lines":[{"id":"line:0", "cursor":cursor, "mark":mark, "name":pick.name.to_owned(), "value":escape(&pick.value), "source":if overridden { "this squad · r reset" } else {pick.hint}}], "description":[], "heading":[]}));
     }
+    if let Some(providers) = &overlay.providers {
+        let path = std::path::Path::new(&overlay.display_path).with_file_name("providers.toml");
+        let hint = format!(
+            "Edit {}",
+            super::notes::single_line(&path.to_string_lossy())
+        );
+        let status = match providers {
+            ProviderSection::Loading => Some("Reading providers…"),
+            ProviderSection::Unavailable(message) => Some(*message),
+            ProviderSection::Ready(providers) if providers.providers.is_empty() => {
+                Some("No providers reported.")
+            }
+            ProviderSection::Ready(_) => None,
+        };
+        let heading: Vec<_> = ["Providers", hint.as_str()]
+            .into_iter()
+            .chain(status)
+            .flat_map(|text| super::notes::wrap(text, row_width))
+            .map(|text| json!({"text":text}))
+            .collect();
+        rows.push(json!({"id":PROVIDERS_GROUP, "disabled":true, "lines":[],
+            "description":[], "heading":heading}));
+        if let ProviderSection::Ready(providers) = providers {
+            rows.extend(
+                providers
+                    .providers
+                    .iter()
+                    .map(|provider| provider.paint_row(selected.as_deref(), value_width)),
+            );
+        }
+    }
     let mut previous = None;
     for entry in &overlay.settings.entries {
         let group = setting_name(&entry.key).0;
@@ -1275,6 +1520,8 @@ pub(super) fn render(frame: &mut Frame, overlay: &Overlay, look: Look, body: Rec
         } else {
             "↑↓ choose · Enter edit · Esc close"
         }
+    } else if overlay.provider_selected() {
+        "↑↓ select · PgUp/PgDn page · Esc close"
     } else {
         let space = if overlay.selected_toggle().is_some() {
             "Space on/off · "
@@ -1734,6 +1981,118 @@ pub(in crate::board) mod tests {
     fn press(app: &mut crate::board::app::App, code: KeyCode) -> crate::board::app::Effect {
         app.key(KeyEvent::new(code, KeyModifiers::NONE))
     }
+    fn provider_document() -> Value {
+        json!({"providers":[
+            {"provider":"codex","command":{"value":["codex"],"source":"detected"},"env":{
+                "CODEX_TOKEN":{"value":"never-print-test-value","source":"detected"}}},
+            {"provider":"agy","command":{"value":["agy","--model","name with spaces"],"source":"file"},"env":{
+                "LIMIT":{"value":"never-print-test-value","source":"file"}}}
+        ]})
+    }
+
+    pub(in crate::board) fn capture_providers(look: Look) -> crate::board::app::App {
+        let mut app = crate::board::app::workspace::tests::capture_case("agents", look);
+        let mut overlay = Overlay::new(BoardSettings {
+            path: "/fixture/ops.toml".into(),
+            context: None,
+            host: "tmux",
+            entries: Vec::new(),
+            notices: Vec::new(),
+        });
+        overlay.begin_providers();
+        assert!(overlay.finish_providers(Ok(Providers::decode(&provider_document()).unwrap())));
+        app.settings = Some(overlay);
+        app
+    }
+
+    #[test]
+    fn providers_are_read_only_and_keyboard_selection_stays_visible() {
+        for width in [160, 100, 80, 60] {
+            let mut f = fixture(&format!("providers-{width}"), "");
+            let overlay = f.app.settings.as_mut().unwrap();
+            overlay.display_path = "/fixture/ops.toml".into();
+            assert!(
+                !overlay.finish_providers(Ok(Providers::decode(&provider_document()).unwrap()))
+            );
+            overlay.begin_providers();
+            let providers = Providers::decode(&provider_document()).unwrap();
+            assert!(!format!("{providers:?}").contains("never-print-test-value"));
+            assert!(overlay.finish_providers(Ok(providers)));
+            select(&mut f, "provider:agy");
+            let first = settings_screen(&f, width);
+            for text in [
+                "Providers",
+                "providers.toml",
+                "agy",
+                "--model",
+                "file",
+                "LIMIT",
+                "hidden",
+            ] {
+                assert!(first.contains(text), "{width}: missing {text}\n{first}");
+            }
+            assert!(!first.contains("never-print-test-value"), "{first}");
+            assert!(
+                first
+                    .lines()
+                    .any(|line| line.contains('›') && line.contains("agy")),
+                "{first}"
+            );
+            let _ = press(&mut f.app, KeyCode::Down);
+            let next = settings_screen(&f, width);
+            assert!(next.contains("detected"), "{next}");
+            assert!(
+                next.lines()
+                    .any(|line| line.contains('›') && line.contains("codex")),
+                "{next}"
+            );
+            let _ = press(&mut f.app, KeyCode::Tab);
+            let tab = settings_screen(&f, width);
+            assert!(
+                tab.lines()
+                    .any(|line| line.contains('›') && line.contains("codex")),
+                "{tab}"
+            );
+            let _ = press(&mut f.app, KeyCode::Up);
+            assert!(
+                settings_screen(&f, width)
+                    .lines()
+                    .any(|line| line.contains('›') && line.contains("agy"))
+            );
+            assert_eq!(
+                press(&mut f.app, KeyCode::Enter),
+                crate::board::app::Effect::None
+            );
+            assert!(!f.app.settings.as_ref().unwrap().editing());
+            assert_eq!(std::fs::read_to_string(&f.path).unwrap(), f.original);
+        }
+    }
+
+    #[test]
+    fn provider_command_that_exceeds_the_screen_can_be_read_with_page_down() {
+        let mut f = fixture("provider-page", "");
+        let mut document = provider_document();
+        document["providers"][1]["command"]["value"] =
+            json!(["agy", "a".repeat(1200), "command-tail"]);
+        let overlay = f.app.settings.as_mut().unwrap();
+        overlay.begin_providers();
+        assert!(overlay.finish_providers(Ok(Providers::decode(&document).unwrap())));
+        select(&mut f, "provider:agy");
+        let first = settings_screen(&f, 60);
+        assert!(!first.contains("command-tail"), "{first}");
+        let mut visited_tail = false;
+        for _ in 0..8 {
+            let _ = press(&mut f.app, KeyCode::PageDown);
+            let page = settings_screen(&f, 60);
+            if page.contains("command-tail") {
+                visited_tail = true;
+                assert!(f.app.settings.as_ref().unwrap().provider_selected());
+                break;
+            }
+        }
+        assert!(visited_tail, "the rest of the command must stay reachable");
+    }
+
     fn cycle_window(f: &mut Fixture) {
         assert_eq!(
             press(&mut f.app, KeyCode::Enter),

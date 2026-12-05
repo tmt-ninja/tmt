@@ -746,6 +746,16 @@ fn settings_menu_frames(styles: &mut Styles) -> Vec<Value> {
     )
 }
 
+fn settings_providers_frames(styles: &mut Styles) -> Vec<Value> {
+    scene_group(
+        styles,
+        &["settings-providers"],
+        |_| grid(&[160, 100, 80, 60], &[36]),
+        |_, look, _, _| crate::board::settings::tests::capture_providers(look),
+        |_, _| {},
+    )
+}
+
 /// Measure, the right column's summary view: an agent, a squad and the Agents chip.
 #[inline(never)]
 fn measure_frames(styles: &mut Styles) -> Vec<Value> {
@@ -2308,6 +2318,7 @@ macro_rules! oracle_groups {
         $group!(7, 24, two_column_frames($styles));
         $group!(7, 4, bands_in_column_188_frames($styles));
         $group!(7, 36, terminal_send_frames($styles));
+        $group!(7, 16, settings_providers_frames($styles));
     };
 }
 

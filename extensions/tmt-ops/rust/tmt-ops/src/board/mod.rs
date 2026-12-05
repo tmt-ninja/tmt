@@ -310,6 +310,7 @@ pub(in crate::board) enum BoardEvent {
         config: Result<Config, String>,
         board_pane: Option<String>,
     },
+    ProvidersRead(Result<settings::Providers, &'static str>),
     TokenWindowSaved(Result<Config, String>),
     /// A quiet cache publication; it owns no user action or progress notice.
     ViewStatePublished,
@@ -379,6 +380,7 @@ impl BoardEvent {
             Self::Cron { .. } => "Cron",
             Self::Acted { .. } => "Acted",
             Self::Opened { .. } => "Opened",
+            Self::ProvidersRead(_) => "ProvidersRead",
             Self::TokenWindowSaved(_) => "TokenWindowSaved",
             Self::ViewStatePublished => "ViewStatePublished",
             Self::LocalUnreadPublished { .. } => "LocalUnreadPublished",
@@ -1884,7 +1886,13 @@ fn session(
                             (lane::Opening::Settings, Ok(config)) => app
                                 .open_settings(config)
                                 .map_err(|error| error.message)
-                                .map(|()| true),
+                                .map(|()| {
+                                    if let Some(settings) = &mut app.settings {
+                                        settings.begin_providers();
+                                        io(lane::Job::ReadProviders);
+                                    }
+                                    true
+                                }),
                             (lane::Opening::SquadSettings(squad), Ok(config)) => app
                                 .open_settings_in(config, Some(&squad))
                                 .map_err(|error| error.message)
@@ -1921,6 +1929,13 @@ fn session(
                             }
                             Err(error) => app.finished(Err(error)),
                         }
+                        Effect::None
+                    }
+                    Ok(BoardEvent::ProvidersRead(result)) => {
+                        dirty |= app
+                            .settings
+                            .as_mut()
+                            .is_some_and(|settings| settings.finish_providers(result));
                         Effect::None
                     }
                     Ok(BoardEvent::TokenWindowSaved(result)) => {
