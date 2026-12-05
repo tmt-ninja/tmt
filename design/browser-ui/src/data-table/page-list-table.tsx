@@ -94,7 +94,8 @@ const columns: DataTableColumn<PageListRow>[] = [
     header: 'Progress',
     role: 'text',
     min: 88,
-    max: 136,
+    // A bar and its count with the kind, "12/20 sub-pages", whole at desktop widths (#7113).
+    max: 184,
     fit: true,
     phone: 'meta',
     cell: (page) => page.progress ?? <NoValue label="No to-dos" />,

@@ -1505,6 +1505,8 @@ export const text = {
     /** A stage tab with no page while some pages have not reported their sub-pages yet. */
     readingDetails: 'Reading page details…',
     subpagesDone: (done: number, total: number) => `${done} of ${total} sub-pages done`,
+    /** The Progress column's count beside its bar (#7113): which kind it counts, in short. */
+    progressCount: { subpages: 'sub-pages', todos: 'to-dos' },
     todosDone: (done: number, total: number) => `${done} of ${total} to-dos done`,
     manageProjects: 'Manage projects',
     projects: 'Projects',

@@ -419,7 +419,7 @@ test('a row shows the real creator and waiting count without a repeated comments
   // Its icon before the title, and its to-dos as one continuous bar and a count (#6997).
   await expect(metadata('Alpha plan').locator('.page-list-icon')).toHaveText('🚀');
   const todos = metadata('Alpha plan').locator('.page-list-todos');
-  await expect(todos).toContainText('3/5');
+  await expect(todos).toContainText('3/5 to-dos');
   await expect(todos.getByRole('img', { name: '3 of 5 to-dos done' })).toHaveCount(1);
   await expect(metadata('Beta review').locator('.page-list-icon, .page-list-todos')).toHaveCount(0);
   await expect(metadata('Beta review').locator('[data-role=text]')).toContainText('—');
