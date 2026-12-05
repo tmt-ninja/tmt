@@ -70,7 +70,6 @@ export function LiveStructuredPage({
   pageViewSource,
   questionPage,
   mountMockup,
-  fillMockupPreview,
   diagramTellLabel,
   diagramTellBlocked,
   onTellDiagram,
@@ -108,7 +107,6 @@ export function LiveStructuredPage({
   questionPage?: QuestionPage;
   /** The router's sandboxed renderer for mockup blocks. */
   mountMockup?: MountMockup;
-  fillMockupPreview?: boolean;
   diagramTellLabel?: StructuredPageProps['diagramTellLabel'];
   diagramTellBlocked?: StructuredPageProps['diagramTellBlocked'];
   onTellDiagram?: StructuredPageProps['onTellDiagram'];
@@ -539,7 +537,6 @@ export function LiveStructuredPage({
       questionPage={questionPage}
       imageSource={imageSource}
       mountMockup={mountMockup}
-      fillMockupPreview={fillMockupPreview}
       diagramTellLabel={diagramTellLabel}
       diagramTellBlocked={diagramTellBlocked}
       onTellDiagram={onTellDiagram}

@@ -77,11 +77,33 @@ export function workBundleProps(block: BlockRecord): {
   };
 }
 
-/** The stage a mockup block asks for: its preset or custom width and a minimum height. */
-export function mockupStage(block: BlockRecord): { width: number; height: number } {
-  const preset = choice(block.props.preset, ['390', '1440', 'custom'] as const, '390');
-  const width = preset === 'custom' ? (integer(block.props.width, 1, 4000) ?? 390) : Number(preset);
-  return { width, height: integer(block.props.height, 0, 100_000) ?? 0 };
+/** How a mockup block opens (#7244): Auto unless its preset names a width, and in its theme. A
+ * stored `height` is legacy and never read: the stage takes its content's height. */
+export function mockupStage(block: BlockRecord): {
+  size: 'auto' | number;
+  theme?: 'light' | 'dark' | 'both';
+} {
+  const preset = choice(block.props.preset, ['auto', '390', '1440', 'custom'] as const, 'auto');
+  const size =
+    preset === 'auto'
+      ? 'auto'
+      : preset === 'custom'
+        ? (integer(block.props.width, 1, 4000) ?? 390)
+        : Number(preset);
+  const theme = choice(block.props.theme, ['light', 'dark', 'both', 'viewer'] as const, 'viewer');
+  return { size, ...(theme === 'viewer' ? {} : { theme }) };
+}
+
+/** Whether a mockup's markup follows the theme: built-in `tmt-gui` markup that reads a
+ * `--tmt-ui-*` token, or uses a `tmt-ui-` tag or class. Markup that paints only its own colours
+ * looks the same in Light and Dark, so the block draws it once (#7244). A space system's tag prefix
+ * and token names are known only to its bundle, which the frame resolves: its markup always offers
+ * the themes, as offering them where they change nothing costs less than withholding them. */
+export function mockupThemed(block: BlockRecord): boolean {
+  const system = typeof block.props.system === 'string' ? block.props.system : 'tmt-gui';
+  if (system !== 'tmt-gui') return true;
+  const markup = typeof block.props.markup === 'string' ? block.props.markup : '';
+  return /var\(\s*--tmt-ui-|<tmt-ui-|\bclass\s*=\s*["'](?:[^"']*\s)?tmt-ui-/i.test(markup);
 }
 
 /**

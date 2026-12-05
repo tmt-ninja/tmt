@@ -328,7 +328,7 @@
     "title": "Mockup block",
     "html": "<div class=\"tmt-design-docs\"><tmt-ui-component-docs page=\"components/mockup-block\"></tmt-ui-component-docs></div>",
     "path": "components/mockup-block",
-    "description": "A sized design-system stage with device widths and theme controls.",
+    "description": "A design-system mockup in its own frame: Auto at its content size, or a 390 or 1440 screen scaled to the column, in Light, Dark or Both.",
     "usage": "import { MockupBlock } from '@tmt/browser-ui/blocks';\nimport '@tmt/browser-ui/blocks.css';\n\n<MockupBlock system=\"tmt-gui\" version=\"follow\">…</MockupBlock>"
    },
    {

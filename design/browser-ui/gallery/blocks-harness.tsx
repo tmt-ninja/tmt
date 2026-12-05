@@ -1,6 +1,8 @@
 import { useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import {
+  Block,
+  BlockDocument,
   ConnectedWorkBundle,
   ImageBlock,
   MockupBlock,
@@ -101,22 +103,107 @@ export function mountMockup() {
   document.body.replaceChildren(host);
   host.style.width = '300px';
   createRoot(host).render(
-    <MockupBlock system="tmt-gui" version="0.1.0" height={400}>
+    <MockupBlock system="tmt-gui" version="0.1.0" size={390}>
       <button type="button">Inside stage</button>
     </MockupBlock>,
   );
 }
-/** A 1440 stage in a 300px block with its toolbar collapsed: read first, set on request. */
-export function mountCollapsedMockup() {
+/** What an Auto stage's root may be (#7244): a 200px card, a `width: 100%` root, and flex and grid
+ * roots whose children have no width of their own; `tall` is a 1440 screen's worth of content. */
+const framedContents = {
+  card: (
+    <div
+      data-probe=""
+      style={{ boxSizing: 'border-box', width: 200, height: 80, border: '1px solid' }}
+    >
+      A 200px card
+    </div>
+  ),
+  full: (
+    <div data-probe="" style={{ width: '100%', height: 80 }}>
+      A full-width root
+    </div>
+  ),
+  flex: (
+    <div data-probe="" style={{ display: 'flex', gap: 8 }}>
+      <div style={{ flex: 1, height: 40, background: 'currentColor' }} />
+      <div style={{ flex: 1, height: 40, background: 'currentColor' }} />
+    </div>
+  ),
+  grid: (
+    <div data-probe="" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
+      <div style={{ height: 40, background: 'currentColor' }} />
+      <div style={{ height: 40, background: 'currentColor' }} />
+    </div>
+  ),
+  wide: <div data-probe="" style={{ width: 700, height: 80, background: 'currentColor' }} />,
+  // An open dialog in the stage, bounded by the stage as a scoped design-system dialog is: it adds
+  // nothing to the content's height.
+  dialog: (
+    <>
+      <p style={{ margin: 0 }}>Behind the dialog.</p>
+      <div
+        role="dialog"
+        aria-label="Probe dialog"
+        data-probe=""
+        style={{
+          position: 'fixed',
+          inset: 0,
+          width: 200,
+          height: 'fit-content',
+          maxHeight: 'calc(100cqh - 32px)',
+          margin: 'auto',
+          overflow: 'auto',
+        }}
+      >
+        <div style={{ height: 300 }}>Dialog body</div>
+      </div>
+    </>
+  ),
+  // A sized design-system stage: a size container, whose content's width a measure cannot see.
+  scoped: (
+    <div data-probe="" data-tmt-ds-scope="" style={{ height: 80, display: 'flex', gap: 28 }}>
+      <div data-part="240" style={{ width: 240, background: 'currentColor' }} />
+      <div data-part="432" style={{ width: 432, background: 'currentColor' }} />
+    </div>
+  ),
+  tall: (
+    <div data-probe="" style={{ height: 900, background: 'var(--tmt-ui-surface-sheet)' }}>
+      <button type="button">Inside stage</button>
+    </div>
+  ),
+};
+/** A mockup between two paragraphs whose text column is `column` wide (#7244), opening at `size`
+ * and `theme`, drawing one of `framedContents`. */
+export function mountFramedMockup({
+  column = 720,
+  size,
+  theme,
+  content = 'card',
+}: {
+  column?: number;
+  size?: 'auto' | number;
+  theme?: 'light' | 'dark' | 'both';
+  content?: keyof typeof framedContents;
+}) {
   const host = document.createElement('main');
   document.body.replaceChildren(host);
-  host.style.width = '300px';
+  // The document's gutter sits left of the text column.
+  host.style.width = `${column + 56}px`;
   createRoot(host).render(
-    <MockupBlock system="tmt-gui" version="0.1.0" width={1440} toolbar="collapsed">
-      <button type="button" style={{ width: 1400 }}>
-        Inside stage
-      </button>
-    </MockupBlock>,
+    <BlockDocument>
+      <Block kind="text" label="Text block">
+        <p>Before the mockup.</p>
+      </Block>
+      <Block kind="mockup" label="Mockup block">
+        <MockupBlock system="tmt-gui" version="0.1.0" size={size} theme={theme}>
+          {framedContents[content]}
+        </MockupBlock>
+      </Block>
+      <Block kind="text" label="Text block">
+        <p>After the mockup.</p>
+      </Block>
+    </BlockDocument>,
   );
 }
 export function mountScopedImages() {
@@ -133,8 +220,11 @@ export function mountScopedImages() {
       >
         Outside
       </button>
-      <MockupBlock width={390} height={360}>
-        <ImageBlock images={[{ src: pixel, alt: 'First', caption: 'First image' }]} />
+      {/* A 390 by 360 phone stage: the stage takes its content's height (#7244). */}
+      <MockupBlock size={390}>
+        <div style={{ height: 360 }}>
+          <ImageBlock images={[{ src: pixel, alt: 'First', caption: 'First image' }]} />
+        </div>
       </MockupBlock>
     </>,
   );
@@ -289,13 +379,12 @@ export function mountConfigurableMockup() {
   function Fixture() {
     const [system, setSystem] = useState('tmt-gui');
     const [version, setVersion] = useState('follow');
-    const [setting, setSetting] = useState('390:viewer');
+    const [setting, setSetting] = useState('auto:viewer');
     return (
       <>
         <MockupBlock
           system={system}
           version={version}
-          height={240}
           systems={[
             { id: 'tmt-gui', name: 'tmt GUI', versions: ['0.1.0'] },
             { id: 'brio', name: 'Brio', versions: ['2.0.0'] },
@@ -305,7 +394,7 @@ export function mountConfigurableMockup() {
             setVersion('follow');
           }}
           onVersionChange={setVersion}
-          onSettingsChange={(next) => setSetting(`${next.width}:${next.theme}`)}
+          onSettingsChange={(next) => setSetting(`${next.size}:${next.theme ?? 'viewer'}`)}
         >
           <button>Stage part</button>
         </MockupBlock>

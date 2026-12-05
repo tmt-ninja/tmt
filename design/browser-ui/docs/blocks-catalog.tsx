@@ -173,9 +173,10 @@ export const blockComponents: ComponentDoc[] = [
   {
     slug: 'mockup-block',
     name: 'Mockup block',
-    description: 'A sized design-system stage with device widths and theme controls.',
+    description:
+      'A design-system mockup in its own frame: Auto at its content size, or a 390 or 1440 screen scaled to the column, in Light, Dark or Both.',
     preview: () => (
-      <MockupBlock height={240}>
+      <MockupBlock>
         <div style={{ padding: 'var(--tmt-ui-space-m)' }}>
           <p>◆ Needs you · Approve the release notes</p>
           <h3>Release 0.4.2</h3>
@@ -192,9 +193,20 @@ export const blockComponents: ComponentDoc[] = [
     usage: `${entry('MockupBlock')}<MockupBlock system="tmt-gui" version="follow">…</MockupBlock>`,
     variants: [
       [
-        'Toolbar collapsed, a 1440 stage',
+        'A 1440 screen, scaled to the column',
         () => (
-          <MockupBlock toolbar="collapsed" width={1440} height={160}>
+          <MockupBlock size={1440}>
+            <div style={{ padding: 'var(--tmt-ui-space-m)' }}>
+              <h3>Release 0.4.2</h3>
+              <p>2 checks</p>
+            </div>
+          </MockupBlock>
+        ),
+      ],
+      [
+        'Light and dark side by side',
+        () => (
+          <MockupBlock theme="both">
             <div style={{ padding: 'var(--tmt-ui-space-m)' }}>
               <h3>Release 0.4.2</h3>
               <p>2 checks</p>

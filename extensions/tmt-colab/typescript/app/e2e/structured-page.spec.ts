@@ -3233,30 +3233,37 @@ test('a mockup renders only in an opaque sandboxed frame, never in the page', as
   await expect.poll(async () => (await frame.boundingBox())!.height).toBeGreaterThan(40);
   expect((await frame.boundingBox())!.height).toBeLessThan(400);
   await expect(host.locator('[contenteditable="true"]')).toHaveCount(0);
-  // The stage's theme control paints the frame: Light and Dark are the stage's, Viewer the app's.
+  // The stage's theme control paints the frame: Light and Dark are the stage's; the pressed one
+  // pressed again follows the app (#7244).
   const html = mock.frameLocator('iframe').locator('html');
   await expect(html).toHaveAttribute('data-theme', 'light');
-  await mock.getByRole('button', { name: 'Mockup settings', exact: true }).click();
   const themes = mock.getByRole('group', { name: 'Theme' });
+  // The same frame takes the new theme: it is not drawn again.
+  await frame.evaluate((node) => (node.dataset.probe = 'first'));
   await themes.getByRole('button', { name: 'Dark' }).click();
   await expect(html).toHaveAttribute('data-theme', 'dark');
   await expect(html).toHaveAttribute('data-colab-scheme', 'dark');
+  await expect(mock.locator('iframe[data-probe="first"]')).toHaveCount(1);
   await themes.getByRole('button', { name: 'Light' }).click();
   await expect(html).toHaveAttribute('data-theme', 'light');
   await page.emulateMedia({ colorScheme: 'dark' });
   await expect(html).toHaveAttribute('data-theme', 'light');
-  await themes.getByRole('button', { name: 'Viewer' }).click();
+  await themes.getByRole('button', { name: 'Light' }).click();
+  await expect(themes.getByRole('button', { name: 'Light' })).toHaveAttribute(
+    'aria-pressed',
+    'false',
+  );
   await expect(html).toHaveAttribute('data-theme', 'dark');
-  // The sheet insets its content, as the DS stage does.
-  const sheet = await mock.locator('.tmt-block-mockup-frame').boundingBox();
+  // The frame fills its stage: the page inside draws to the stage's edges.
+  const sheet = await mock.locator('.tmt-block-mockup-stage').boundingBox();
   const inner = await frame.boundingBox();
-  expect(inner!.x - sheet!.x).toBeGreaterThanOrEqual(8);
-  expect(sheet!.y + sheet!.height - (inner!.y + inner!.height)).toBeGreaterThanOrEqual(8);
+  expect(inner!.x).toBeCloseTo(sheet!.x, 0);
+  expect(inner!.width).toBeCloseTo(sheet!.width, 0);
 });
 
 for (const width of [1440, 390])
   for (const theme of ['light', 'dark'] as const)
-    test(`a mockup lines up with the text, folds its settings, and opens at full size when scaled past reading at ${width} ${theme} (#6749)`, async ({
+    test(`a mockup is a card in line with the text, its toolbar always showing, and opens full screen at ${width} ${theme} (#7244)`, async ({
       page,
     }) => {
       await page.setViewportSize({ width, height: 900 });
@@ -3267,33 +3274,35 @@ for (const width of [1440, 390])
       const heading = (frame: import('@playwright/test').Locator) =>
         frame.frameLocator('iframe').getByRole('heading', { name: '手機上的區塊選單' });
       await expect(heading(mock)).toBeVisible();
-      // The preview's edges are the text column's, at any stage width.
+      // The card's edges are the text column's, at any stage width.
       const edges = async (locator: import('@playwright/test').Locator) => {
         const box = (await locator.boundingBox())!;
         return [Math.round(box.x), Math.round(box.x + box.width)];
       };
       const paragraph = host.locator('.tmt-block-doc-body > .tmt-block[data-kind="text"]').first();
       const column = await edges(paragraph);
+      // The card fills the block's content box, as the text does its own (8px block padding).
+      const card = mock.locator('.tmt-block-mockup');
+      const inset = (box: number[]) => [box[0]! + 8, box[1]! - 8];
       expect(await edges(mock)).toEqual(column);
-      // Read first: one settings control, and the toolbar under it on request.
-      const settings = mock.getByRole('button', { name: 'Mockup settings', exact: true });
-      const themes = mock.getByRole('group', { name: 'Theme' });
-      await expect(themes).toBeHidden();
-      // The control is a 24px target at least, with the design system's focus ring, and the
-      // keyboard reaches it before the stage's frame.
-      const target = (await settings.boundingBox())!;
-      expect(target.width).toBeGreaterThanOrEqual(24);
-      expect(target.height).toBeGreaterThanOrEqual(24);
-      await mock.locator('.tmt-block-mockup-viewport').evaluate((node) => {
+      expect(await edges(card)).toEqual(inset(column));
+      // The toolbar shows without asking; the keyboard reaches it before the stage's frame, with
+      // the design system's focus ring.
+      const toolbar = mock.getByRole('toolbar', { name: 'Mockup settings' });
+      await expect(toolbar).toBeVisible();
+      const open = toolbar.getByRole('button', { name: 'Full screen' });
+      await expect(open).toBeVisible();
+      await mock.locator('.tmt-block-mockup-well').evaluate((node) => {
         const stop = document.createElement('button');
         stop.dataset.probe = '';
         node.closest('[data-block-id]')!.before(stop);
         stop.focus();
       });
       await page.keyboard.press('Tab');
-      await expect(settings).toBeFocused();
+      const auto = toolbar.getByRole('button', { name: 'Auto' });
+      await expect(auto).toBeFocused();
       expect(
-        await settings.evaluate((node) => {
+        await auto.evaluate((node) => {
           const style = getComputedStyle(node);
           const ring = getComputedStyle(document.documentElement).getPropertyValue(
             '--tmt-ui-focus-width',
@@ -3319,28 +3328,27 @@ for (const width of [1440, 390])
         });
       };
       await shot('read');
-      await settings.click();
-      await expect(settings).toHaveAttribute('aria-expanded', 'true');
-      await expect(themes).toBeVisible();
-      // A 390 stage reads at its size, or nearly on a phone: no full-size view.
-      const open = mock.getByRole('button', { name: 'Open at full size' });
-      await expect(open).toHaveCount(0);
-      await mock.getByRole('button', { name: '1440' }).click();
-      expect(await edges(mock)).toEqual(column);
+      // 1440 scales to the column and keeps to it; its viewport is the scaled stage exactly.
+      await toolbar.getByRole('button', { name: '1440' }).click();
+      expect(await edges(card)).toEqual(inset(column));
+      await expect
+        .poll(() =>
+          mock.locator('.tmt-block-mockup-viewport').evaluate((viewport) => {
+            const frame = viewport.querySelector('iframe')!;
+            const scale = viewport.getBoundingClientRect().width / 1440;
+            return Math.abs(viewport.getBoundingClientRect().height - frame.offsetHeight * scale);
+          }),
+        )
+        .toBeLessThan(1);
       if (width === 1440) {
         // On a stage wider than the prose measure (the layout fixture's 1100px), the text keeps
-        // its measure and the preview keeps to it.
+        // its measure and the card keeps to it.
         await host.evaluate((node) => (node.style.maxWidth = '1100px'));
         await expect.poll(() => paragraph.evaluate((node) => node.clientWidth)).toBe(720);
-        expect(await edges(mock)).toEqual(await edges(paragraph));
+        expect(await edges(card)).toEqual(inset(await edges(paragraph)));
         await host.evaluate((node) => (node.style.maxWidth = '720px'));
       }
-      // 1440 in the column is scaled past reading: the full-size view draws it at its own width.
-      await expect(open).toBeVisible();
-      await shot('settings');
-      await settings.click();
-      await expect(themes).toBeHidden();
-      await expect(open).toBeVisible();
+      await shot('1440');
       await open.click();
       const view = page.getByRole('dialog', { name: 'tmt-gui mockup at full size' });
       await expect(heading(view)).toBeVisible();
@@ -3355,7 +3363,7 @@ for (const width of [1440, 390])
         .poll(() =>
           view.locator('.tmt-block-mockup-stage').evaluate((node) => {
             const frame = node.querySelector('iframe')!;
-            return frame.offsetHeight > 40 && node.clientHeight >= frame.offsetHeight;
+            return frame.offsetHeight > 40 && node.clientHeight === frame.offsetHeight;
           }),
         )
         .toBe(true);
@@ -3365,16 +3373,305 @@ for (const width of [1440, 390])
         await mock.locator('.tmt-block-mockup-viewport iframe').getAttribute('sandbox'),
       );
       expect(sandbox).not.toContain('allow-same-origin');
-      await expect(view.getByRole('button', { name: 'Close full-size view' })).toBeFocused();
+      await expect(view.getByRole('button', { name: 'Close full screen' })).toBeFocused();
       await shot('full', view);
       await page.keyboard.press('Escape');
       await expect(view).toHaveCount(0);
       await expect(open).toBeFocused();
-      // Closing removes the full-size frame: the block's is the page's only one.
+      // Closing removes the full-screen frame: the block's is the page's only one.
       await expect(page.locator('iframe')).toHaveCount(1);
       await expect(mock.locator('iframe')).toHaveCount(1);
       await expect(heading(mock)).toBeVisible();
     });
+
+/** The height inside a mockup's frame and of the stage that holds it. */
+async function mockupHeights(mock: import('@playwright/test').Locator) {
+  return mock.locator('.tmt-block-mockup-viewport').evaluate((viewport) => ({
+    viewport: Math.round(viewport.getBoundingClientRect().height),
+    frame: viewport.querySelector('iframe')!.offsetHeight,
+  }));
+}
+
+test('a stored mockup with no preset draws Auto: its markup at its natural size, centred, and no taller than it is (#7244)', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await servePageRuntime(page);
+  await page.goto('/');
+  await page.evaluate(async () => {
+    const path = '/test/structured-page-browser.tsx';
+    (await import(path)).mount('spec', {
+      // A legacy height the page no longer reads; a card, a full-width root and a flex row whose
+      // children have no width of their own.
+      mockup: {
+        height: 900,
+        markup:
+          '<style>body{margin:0}</style><div id="card" style="width:240px;height:60px">Card</div><div id="full" style="width:100%;height:20px">Full</div><div id="row" style="display:flex;gap:8px"><div style="flex:1;height:20px;background:#888"></div><div style="flex:1;height:20px;background:#888"></div></div>',
+      },
+    });
+  });
+  const mock = page.locator('[data-block-id="mock"]');
+  const frame = mock.frameLocator('iframe');
+  await expect(frame.locator('#card')).toBeVisible();
+  await expect(mock.getByRole('button', { name: 'Auto' })).toHaveAttribute('aria-pressed', 'true');
+  await expect(frame.locator('html')).toHaveAttribute('data-colab-mockup-fit', '');
+  // The frame marks the flex row, whose children have no width of their own, to take the whole
+  // width; the card keeps its own.
+  await expect(frame.locator('#row')).toHaveAttribute('data-colab-fill', '');
+  await expect(frame.locator('#card')).not.toHaveAttribute('data-colab-fill');
+  const laid = await frame.locator('body').evaluate((body) => {
+    const width = body.getBoundingClientRect().width;
+    const rect = (id: string) => body.querySelector(`#${id}`)!.getBoundingClientRect();
+    return {
+      card: [Math.round(rect('card').left), Math.round(width - rect('card').right)],
+      full: Math.round(rect('full').width) === Math.round(width),
+      row: Math.round(rect('row').width) === Math.round(width),
+    };
+  });
+  expect(Math.abs(laid.card[0]! - laid.card[1]!)).toBeLessThanOrEqual(1);
+  expect(laid.full).toBe(true);
+  expect(laid.row).toBe(true);
+  // As tall as the markup (60 + 20 + 20), not the stored 900.
+  await expect.poll(() => mockupHeights(mock)).toEqual({ viewport: 100, frame: 100 });
+});
+
+for (const [name, markup, widths] of [
+  [
+    'a root',
+    '<div id="wide" style="width:700px;height:80px;background:#888">Wide</div>',
+    { wide: 700 },
+  ],
+  // A size container hides its content's width from a min-content measure (board 50164c36).
+  [
+    'a design-system stage',
+    '<div id="wide" data-tmt-ds-scope style="height:80px;display:flex;gap:28px">' +
+      '<div id="side" style="width:240px;background:#888">Side</div>' +
+      '<div id="main" style="width:432px;background:#888">Main</div></div>',
+    { wide: 700, side: 240, main: 432 },
+  ],
+] as const)
+  test(`Auto scales ${name} wider than the column down to fit, whole, at 390 (#7244)`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await servePageRuntime(page);
+    await page.goto('/');
+    await page.evaluate(async (markup) => {
+      const path = '/test/structured-page-browser.tsx';
+      (await import(path)).mount('spec', {
+        mockup: { markup: `<style>body{margin:0}</style>${markup}` },
+      });
+    }, markup);
+    const mock = page.locator('[data-block-id="mock"]');
+    const frame = mock.frameLocator('iframe');
+    await expect(frame.locator('#wide')).toBeVisible();
+    // The stage lays the page out at its 700px and scales it to the well, aspect kept.
+    await expect(mock.getByLabel(/^Scaled \d+%$/)).toBeVisible();
+    const fit = await mock.locator('.tmt-block-mockup-well').evaluate((well) => {
+      const inner = well.getBoundingClientRect().width - 32;
+      const drawn = well.querySelector('iframe')!.getBoundingClientRect();
+      return { inner, width: drawn.width, height: drawn.height };
+    });
+    expect(fit.width).toBeCloseTo(fit.inner, 0);
+    expect(fit.height).toBeCloseTo((80 * fit.inner) / 700, 0);
+    // Inside the frame every part keeps its own width, and the whole root lies within the page:
+    // nothing is squeezed or clipped.
+    for (const [id, width] of Object.entries(widths))
+      expect(
+        await frame.locator(`#${id}`).evaluate((node) => (node as HTMLElement).offsetWidth),
+      ).toBe(width);
+    expect(
+      await frame.locator('#wide').evaluate((node) => {
+        const rect = node.getBoundingClientRect();
+        return rect.left >= 0 && rect.right <= document.documentElement.clientWidth;
+      }),
+    ).toBe(true);
+  });
+
+test('markup that paints its own colours draws once, with the themes off (#7244)', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await servePageRuntime(page);
+  await page.goto('/');
+  await page.evaluate(async () => {
+    const path = '/test/structured-page-browser.tsx';
+    (await import(path)).mount('spec', {
+      mockup: {
+        theme: 'both',
+        markup: '<main style="background:#fff;color:#222;padding:16px"><h2>Own colours</h2></main>',
+        // The page's own words, the toolbar's name and the reason included.
+        toolbarLabels: 'Fit,Day,Night,Pair,Expand,Collapse,Preview settings,Colours are fixed here',
+      },
+    });
+  });
+  const mock = page.locator('[data-block-id="mock"]');
+  await expect(
+    mock.frameLocator('iframe').getByRole('heading', { name: 'Own colours' }),
+  ).toBeVisible();
+  // A stored Both would only draw the same light page twice under a Dark caption.
+  await expect(mock.locator('iframe')).toHaveCount(1);
+  await expect(mock.locator('figcaption')).toHaveCount(0);
+  await expect(mock.getByRole('toolbar', { name: 'Preview settings' })).toBeVisible();
+  const themes = mock.getByRole('group', { name: 'Theme' });
+  await expect(themes).toHaveAttribute('title', 'Colours are fixed here');
+  // Off, yet reachable: the keyboard lands on each, and its description gives the reason.
+  for (const name of ['Day', 'Night', 'Pair']) {
+    const button = themes.getByRole('button', { name });
+    await expect(button).toBeDisabled();
+    await expect(button).toHaveAccessibleDescription('Colours are fixed here');
+    await button.focus();
+    await expect(button).toBeFocused();
+  }
+  // A pointer click on a disabled control: Playwright would wait for it to enable.
+  await themes.getByRole('button', { name: 'Night' }).dispatchEvent('click');
+  await expect(mock.locator('iframe')).toHaveCount(1);
+  await expect(themes.getByRole('button', { name: 'Night' })).toHaveAttribute(
+    'aria-pressed',
+    'false',
+  );
+});
+
+test('an open fixed dialog draws whole, at its own height (#7244)', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await servePageRuntime(page);
+  await page.goto('/');
+  await page.evaluate(async () => {
+    const path = '/test/structured-page-browser.tsx';
+    const lines = Array.from({ length: 10 }, (_, index) => `<p>Dialog line ${index + 1}</p>`);
+    (await import(path)).mount('spec', {
+      mockup: {
+        preset: '390',
+        markup: `<p>Behind the dialog.</p><dialog class="tmt-ui-dialog" open><div style="padding:16px">${lines.join('')}</div></dialog>`,
+      },
+    });
+  });
+  const mock = page.locator('[data-block-id="mock"]');
+  const frame = mock.frameLocator('iframe');
+  await expect(frame.getByText('Dialog line 1', { exact: true })).toBeVisible();
+  expect(
+    await frame.locator('dialog').evaluate((dialog) => getComputedStyle(dialog).position),
+  ).toBe('fixed');
+  // The page behind is one line, yet the frame grows to the dialog: every line shows, inside the
+  // dialog and inside the frame, and the dialog scrolls nothing away.
+  await expect
+    .poll(() =>
+      frame.locator('dialog').evaluate((dialog) => {
+        const rect = dialog.getBoundingClientRect();
+        const last = dialog.querySelector('p:last-child')!.getBoundingClientRect();
+        return (
+          rect.top >= 0 &&
+          rect.bottom <= innerHeight + 0.5 &&
+          last.bottom <= rect.bottom + 0.5 &&
+          dialog.scrollHeight <= dialog.clientHeight + 1 &&
+          innerHeight >= 300
+        );
+      }),
+    )
+    .toBe(true);
+});
+
+test('Auto keeps a page sized by the viewport at scale 1 (#7244)', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await servePageRuntime(page);
+  await page.goto('/');
+  await page.evaluate(async () => {
+    const path = '/test/structured-page-browser.tsx';
+    (await import(path)).mount('spec', {
+      mockup: {
+        // Body margins on top of a viewport-wide header: adding them to the fit width would widen
+        // the stage by them on every report.
+        markup:
+          '<style>body{margin:8px 12px}</style><header id="bar" style="width:100vw;height:40px;background:#888">Header</header>',
+      },
+    });
+  });
+  const mock = page.locator('[data-block-id="mock"]');
+  await expect(mock.frameLocator('iframe').locator('#bar')).toBeVisible();
+  // The first report carries the fit width with the height: once the frame is the header's height
+  // (plus the body's margins), its width has been applied too.
+  await expect
+    .poll(() => mock.locator('iframe').evaluate((frame) => frame.getBoundingClientRect().height))
+    .toBeGreaterThanOrEqual(40);
+  await expect(mock.getByLabel(/^Scaled \d+%$/)).toHaveCount(0);
+  // The stage is the column's width, unscaled: no width was added on top of the viewport's.
+  const fit = await mock.locator('.tmt-block-mockup-well').evaluate((well) => ({
+    inner: well.getBoundingClientRect().width - 32,
+    frame: well.querySelector('iframe')!.offsetWidth,
+  }));
+  expect(fit.frame).toBeCloseTo(fit.inner, 0);
+});
+
+test('a design-system stage with no height draws its content, and the frame names it (#7244)', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await servePageRuntime(page);
+  await page.goto('/');
+  await page.evaluate(async () => {
+    const path = '/test/structured-page-browser.tsx';
+    (await import(path)).mount('spec', {
+      mockup: {
+        preset: '390',
+        markup:
+          '<div id="stage" data-tmt-ds-scope style="width:320px"><p id="inside">Inside the stage</p><tmt-ui-button>Save</tmt-ui-button></div>',
+      },
+    });
+  });
+  const mock = page.locator('[data-block-id="mock"]');
+  const frame = mock.frameLocator('iframe');
+  await expect(frame.getByRole('button', { name: 'Save' })).toBeVisible();
+  await expect(frame.locator('#stage')).toHaveAttribute('data-colab-scope-fallback', '');
+  const stage = await frame.locator('#stage').evaluate((node) => ({
+    height: Math.round(node.getBoundingClientRect().height),
+    content: Math.round(node.scrollHeight),
+  }));
+  expect(stage.height).toBeGreaterThan(40);
+  expect(stage.height).toBe(stage.content);
+  await expect(frame.getByRole('status', { name: 'Design system check' })).toContainText(
+    '<div>: A data-tmt-ds-scope stage has no height of its own, so it draws nothing.',
+  );
+});
+
+test('an outline badge reads in a light stage and in a dark one (#7244)', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await servePageRuntime(page);
+  await page.goto('/');
+  await page.evaluate(async () => {
+    const path = '/test/structured-page-browser.tsx';
+    const stage = (theme: string) =>
+      `<div class="stage" data-tmt-ds-scope data-theme="${theme}" style="height:80px;padding:16px;background:var(--tmt-ui-surface-paper);color:var(--tmt-ui-color-text)"><tmt-ui-badge variant="outline">Draft</tmt-ui-badge></div>`;
+    (await import(path)).mount('spec', {
+      mockup: { preset: '390', markup: stage('light') + stage('dark') },
+    });
+  });
+  const frame = page.locator('[data-block-id="mock"]').frameLocator('iframe');
+  await expect(frame.locator('[data-slot="badge"]')).toHaveCount(2);
+  const contrast = await frame.locator('.stage').evaluateAll((stages) => {
+    const rgb = (color: string) =>
+      color
+        .match(/[\d.]+/g)!
+        .slice(0, 3)
+        .map(Number);
+    const luminance = (color: string) => {
+      const [r, g, b] = rgb(color).map((value) => {
+        const c = value / 255;
+        return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+      });
+      return 0.2126 * r! + 0.7152 * g! + 0.0722 * b!;
+    };
+    return stages.map((stage) => {
+      const badge = stage.querySelector('[data-slot="badge"]')!;
+      const [a, b] = [
+        luminance(getComputedStyle(badge).color),
+        luminance(getComputedStyle(stage).backgroundColor),
+      ].sort((x, y) => y - x);
+      return Math.round(((a! + 0.05) / (b! + 0.05)) * 10) / 10;
+    });
+  });
+  expect(contrast[0]).toBeGreaterThanOrEqual(4.5);
+  expect(contrast[1]).toBeGreaterThanOrEqual(4.5);
+});
 
 test('a mockup shows loading until its design system draws', async ({ page }) => {
   await servePageRuntime(page);
@@ -3689,28 +3986,6 @@ async function selectQuestionInFixture(page: import('@playwright/test').Page) {
   return { host, question };
 }
 
-test('Backspace stays in an empty mockup width field (#6966)', async ({ page }) => {
-  const { host } = await selectQuestionInFixture(page);
-  await page.keyboard.press('ArrowDown');
-  const mockup = host.locator('[data-block-id="mock"]');
-  await expect(mockup).toHaveAttribute('data-selected', '');
-  await mockup.getByRole('button', { name: 'Mockup settings', exact: true }).press('Enter');
-  await mockup.getByRole('button', { name: 'Custom', exact: true }).click();
-  const width = mockup.getByRole('spinbutton', { name: 'Stage width' });
-  await width.focus();
-  // The controlled input clamps empty values on change. Put the native field into the empty
-  // state without committing a resize so this exercises key ownership.
-  await width.evaluate((field: HTMLInputElement) => {
-    field.value = '';
-  });
-  await expect(width).toHaveValue('');
-  const before = await page.evaluate(() => window.sent);
-  await page.keyboard.press('Backspace');
-  await expect(width).toBeFocused();
-  await expect(mockup).toHaveAttribute('data-selected', '');
-  expect(await page.evaluate(() => window.sent)).toEqual(before);
-});
-
 test('Backspace keeps focus in the selected question’s Other answer (#6966)', async ({ page }) => {
   const { host, question } = await selectQuestionInFixture(page);
   const blockIds = () =>
@@ -3979,31 +4254,37 @@ for (const width of [1440, 390])
       // on its own, in view.
       await host.locator('[data-block-id="mock"]').scrollIntoViewIfNeeded();
       await page.mouse.move(0, 0);
-      // Each stage theme: Viewer (the app's), then the stage's own Light and Dark.
+      // Each stage theme: the viewer's (the app's), then the stage's own Light and Dark.
       const mock = host.locator('[data-block-id="mock"]');
-      await mock.getByRole('button', { name: 'Mockup settings', exact: true }).click();
       const toolbar = await mock.locator('.tmt-block-mockup-toolbar').boundingBox();
       const stage = await mock.locator('.tmt-block-mockup-viewport').boundingBox();
-      expect(stage!.y - (toolbar!.y + toolbar!.height)).toBe(8);
+      // The well's 16px inset under the toolbar's rule (#7244).
+      expect(Math.round(stage!.y - (toolbar!.y + toolbar!.height))).toBe(16);
       const html = mock.frameLocator('iframe').locator('html');
       for (const stage of ['Viewer', 'Light', 'Dark'] as const) {
-        await mock
-          .getByRole('group', { name: 'Theme' })
-          .getByRole('button', { name: stage })
-          .click();
+        if (stage !== 'Viewer')
+          await mock
+            .getByRole('group', { name: 'Theme' })
+            .getByRole('button', { name: stage })
+            .click();
         // The frame paints the theme once its page's scheme follows it.
         const painted = stage === 'Viewer' ? theme : stage.toLowerCase();
         await expect(html).toHaveAttribute('data-theme', painted);
         await expect(html).toHaveAttribute('data-colab-scheme', painted);
+        await expect
+          .poll(() => mock.locator('iframe').evaluate((node) => (node as HTMLElement).offsetHeight))
+          .toBeGreaterThan(40);
         await page.mouse.move(0, 0);
         await mock.screenshot({
           path: capturePath(`structured-${width}-${theme}-mockup-${stage.toLowerCase()}.png`),
         });
       }
+      // Dark pressed again follows the viewer once more.
       await mock
         .getByRole('group', { name: 'Theme' })
-        .getByRole('button', { name: 'Viewer' })
+        .getByRole('button', { name: 'Dark' })
         .click();
+      await expect(html).toHaveAttribute('data-theme', theme);
       await page.evaluate(() => scrollTo(0, 0));
       await expect(host.locator('[contenteditable="true"]')).toHaveCount(0);
       await page.screenshot({

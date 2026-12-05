@@ -415,6 +415,44 @@ describe('checkElements', () => {
       },
     ]);
   });
+  it('names a stage with no height and a token the release does not have (#7244)', async () => {
+    bundle = await buildBundle('tmt-gui', template.system, template.components, sha256Hex);
+    const page: { tag: string; attrs: Record<string, string>; text?: string }[] = [
+      { tag: 'div', attrs: { 'data-tmt-ds-scope': '', style: 'width:390px' } },
+      { tag: 'div', attrs: { 'data-tmt-ds-scope': '', style: 'width:390px;height:844px' } },
+      {
+        tag: 'div',
+        attrs: { style: 'color:var(--tmt-ui-color-txt);background:var(--tmt-ui-surface-raised)' },
+      },
+      { tag: 'style', attrs: {}, text: 'p{color:var(--tmt-ui-color-text)}' },
+    ];
+    const findings = checkElements(page, pin, bundle);
+    expect(findings).toEqual([
+      { code: 'ds-scope-unsized', tag: 'div', index: 0, system: 'tmt-gui' },
+      {
+        code: 'unknown-ds-token',
+        tag: 'div',
+        index: 2,
+        system: 'tmt-gui',
+        token: '--tmt-ui-color-txt',
+        near: '--tmt-ui-color-text',
+      },
+      {
+        code: 'unknown-ds-token',
+        tag: 'div',
+        index: 2,
+        system: 'tmt-gui',
+        token: '--tmt-ui-surface-raised',
+      },
+    ]);
+    expect(findings.map((finding) => findingText[finding.code](finding))).toEqual([
+      '<div>: A data-tmt-ds-scope stage has no height of its own, so it draws nothing. Give <div> a height in its style attribute, for example style="width:390px;height:844px", or remove data-tmt-ds-scope.',
+      '<div>: The pinned system has no token with this name. <div> uses --tmt-ui-color-txt. Did you mean --tmt-ui-color-text?',
+      '<div>: The pinned system has no token with this name. <div> uses --tmt-ui-surface-raised. Use a token listed by tmt colab design show tmt-gui.',
+    ]);
+    // A page with no pin is not checked for either.
+    expect(checkElements(page, null, null)).toEqual([]);
+  });
   it('renders each finding from the shared finding texts, with the value given and the values allowed (#6716)', async () => {
     bundle = await buildBundle('tmt-gui', template.system, template.components, sha256Hex);
     const file = JSON.parse(

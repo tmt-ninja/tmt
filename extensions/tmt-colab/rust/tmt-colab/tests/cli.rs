@@ -16763,10 +16763,32 @@ fn a_mockup_block_must_pass_the_page_check_offline_and_serving() {
             "--type",
             "mockup",
             "--props",
-            r#"{"markup":"<tmt-card title=\"A\"><p>Hi</p></tmt-card>"}"#,
+            r#"{"markup":"<tmt-ui-card heading=\"A\"><p>Hi</p></tmt-ui-card>"}"#,
             "--json",
         ]);
         assert!(ok.status.success(), "{ok:?}");
+        // The design-system checks run on the markup under the block's pin (#7244): a stage with
+        // no height and a token the system does not have are refused like any other finding.
+        for markup in [
+            r#"<div data-tmt-ds-scope style=\"width:390px\"><tmt-ui-button>Save</tmt-ui-button></div>"#,
+            r#"<div style=\"background:var(--tmt-ui-surface-raised,#fff)\">Hi</div>"#,
+        ] {
+            let props = format!(r#"{{"markup":"{markup}"}}"#);
+            let refused = run(&[
+                "block", "insert", page, "--type", "mockup", "--props", &props, "--json",
+            ]);
+            let value: Value = serde_json::from_slice(&refused.stdout).unwrap();
+            assert_eq!(value["error"]["code"], "COLAB_BLOCK_MARKUP", "{value}");
+        }
+        // The tokens a page may read are the ones `design show` lists, as the refusal's fix says.
+        let shown = run(&["design", "show", "tmt-gui", "--json"]);
+        let shown: Value = serde_json::from_slice(&shown.stdout).unwrap();
+        let tokens = shown["tokens"].as_array().unwrap();
+        assert!(tokens.contains(&json!("--tmt-ui-surface-paper")), "{shown}");
+        assert!(
+            !tokens.contains(&json!("--tmt-ui-surface-raised")),
+            "{shown}"
+        );
         let bad = run(&[
             "block",
             "insert",

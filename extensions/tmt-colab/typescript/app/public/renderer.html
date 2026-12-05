@@ -501,6 +501,7 @@
           withRuntime,
           taskCheckboxes,
           inlinePreview,
+          mockupFit,
         ) {
           let sourceDigest = renderId.split(':')[1];
           // Once this frame offers saved tasks, a temporary loss of admission pauses them.
@@ -528,6 +529,8 @@
           document.documentElement.dataset.theme = theme;
           // A block preview uses its stage width; pages reserve their marker lane.
           if (inlinePreview) document.documentElement.dataset.colabInlinePreview = '';
+          // A mockup's Auto stage lays the page out at its natural width, centred (#7244).
+          if (mockupFit) document.documentElement.dataset.colabMockupFit = '';
           const framed = layout === 'column' || layout === 'full';
           if (framed) document.documentElement.dataset.colabLayout = layout;
           const utf8 = new TextEncoder();
@@ -811,9 +814,110 @@
             }
             document.dispatchEvent(new Event('tmt-ui-viewport'));
           }
+          // In a mockup's Auto stage, a root that would collapse at its natural width takes the
+          // whole width instead: a flex, grid or table root (its children may have no width of
+          // their own), or one that measures nothing wide while it holds something. A root drawn
+          // as `display: contents` passes the check to its children (#7244).
+          function fillCollapsingRoots(container) {
+            for (const root of container.children) {
+              if (root.matches('script,style,template,noscript,link,meta')) continue;
+              const style = getComputedStyle(root);
+              if (style.display === 'contents') {
+                fillCollapsingRoots(root);
+                continue;
+              }
+              if (
+                (/^(flex|grid|table)$/.test(style.display) ||
+                  (root.getBoundingClientRect().width < 1 && root.childNodes.length > 0)) &&
+                !root.hasAttribute('data-colab-fill')
+              )
+                root.setAttribute('data-colab-fill', '');
+            }
+          }
+          // A design-system stage is a size container: one whose own style gives it no height
+          // draws nothing at all. It hugs its content instead; the page check names it (#7244).
+          function sizeScopes() {
+            for (const scope of document.querySelectorAll(
+              '[data-tmt-ds-scope]:not([data-colab-scope-fallback])',
+            ))
+              if (scope.getBoundingClientRect().height < 1 && scope.childElementCount > 0)
+                scope.setAttribute('data-colab-scope-fallback', '');
+          }
+          // The narrowest width a mockup's Auto page fits in without clipping, its margins included:
+          // the body's min-content width, read with the body laid out at it for a moment. The
+          // parent scales a stage narrower than this rather than clip the page (#7244).
+          // Content that fits the frame's width asks for no more than that width, margins or not:
+          // content sized by the viewport (100vw) measures whatever width it is given, and the
+          // margins on top would widen the stage on every report. Content that keeps outgrowing
+          // each wider frame stops after a few reports, like a page whose height does.
+          let fitWidth = 0,
+            fitGrowths = 0;
+          const FIT_GROWTH_LIMIT = 4;
+          function measureFitWidth() {
+            const body = document.body,
+              style = getComputedStyle(body),
+              room = document.documentElement.clientWidth;
+            body.setAttribute('data-colab-measure', '');
+            const content = body.offsetWidth;
+            body.removeAttribute('data-colab-measure');
+            const margins =
+              (parseFloat(style.marginLeft) || 0) + (parseFloat(style.marginRight) || 0);
+            const fit = Math.ceil(
+              content > room ? content + margins : Math.min(content + margins, room),
+            );
+            if (fit <= fitWidth) return fit;
+            if (fitGrowths >= FIT_GROWTH_LIMIT) return fitWidth;
+            fitGrowths++;
+            return fit;
+          }
+          // A mockup frame is as tall as its content, yet a fixed overlay (a dialog, a sheet, a
+          // toast), or an absolute one placed against the page, adds nothing to that content: an
+          // open dialog would collapse to the page behind it. While one shows, the frame keeps its
+          // height and grows by whatever an overlay has cut off: above or below the frame, or inside
+          // the overlay where its own height is capped by the frame's. An overlay that shows nothing
+          // (a scrim, an empty region) only covers, and a design-system stage holds its own
+          // overlays (#7244).
+          // Content that shows something: text, media or a control.
+          const shows = 'img,svg,canvas,video,iframe,input,button,select,textarea';
+          function overlayNeed() {
+            const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_ELEMENT, {
+              acceptNode: (node) =>
+                node.matches('[data-tmt-ds-scope],script,style,template,noscript')
+                  ? NodeFilter.FILTER_REJECT
+                  : NodeFilter.FILTER_ACCEPT,
+            });
+            let open = false,
+              clip = 0;
+            for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+              const style = getComputedStyle(node);
+              const placed =
+                style.position === 'fixed' ||
+                (style.position === 'absolute' && node.offsetParent === document.body);
+              if (!placed || style.display === 'none' || style.visibility === 'hidden') continue;
+              if (!node.textContent.trim() && !node.matches(shows) && !node.querySelector(shows))
+                continue;
+              const rect = node.getBoundingClientRect();
+              let capped = 0;
+              // A cap can reach 0 in a frame shorter than the overlay's margins: its content counts.
+              for (const inner of [node, ...node.querySelectorAll('*')])
+                if (inner.scrollHeight > inner.clientHeight + 1)
+                  capped = Math.max(capped, inner.scrollHeight - inner.clientHeight);
+              open = true;
+              clip = Math.max(
+                clip,
+                Math.max(0, -rect.top) + Math.max(0, rect.bottom - innerHeight) + capped,
+              );
+            }
+            return open ? innerHeight + clip : 0;
+          }
           function measureHeight() {
             heightTimer = undefined;
             if (stopped || !document.body) return;
+            if (mockupFit) fillCollapsingRoots(document.body);
+            sizeScopes();
+            const fit = mockupFit ? measureFitWidth() : 0,
+              fitChanged = fit !== fitWidth,
+              lift = inlinePreview ? overlayNeed() : 0;
             const body = document.body,
               root = document.documentElement,
               rect = body.getBoundingClientRect(),
@@ -830,12 +934,21 @@
             // only the floor, so shrinking to the body's reading would show them again and the height
             // would alternate for as long as the page is open: the height already holds the content
             // when the body still reads what it read then.
-            if (!overflow && reading === content && height) return;
+            if (!overflow && !lift && reading === content && height && !fitChanged) return;
             content = reading;
-            const next = Math.max(1, Math.ceil(Math.max(reading, overflow)));
-            if (next === height) return;
+            const next = Math.max(1, Math.ceil(Math.max(reading, overflow, lift)));
+            if (next === height && !fitChanged) return;
             height = next;
-            parent.postMessage({ type: 'colab.render.height', renderId, height }, '*');
+            fitWidth = fit;
+            parent.postMessage(
+              {
+                type: 'colab.render.height',
+                renderId,
+                height,
+                ...(mockupFit ? { width: fit } : {}),
+              },
+              '*',
+            );
           }
           // The scheme the author's page paints, for the parent's cards drawn over it (#4081): the
           // document's own canvas colour (the root's, else the body's) over the white frame canvas.
@@ -1160,7 +1273,7 @@
           // END GENERATED PAGE ICONS
           // BEGIN GENERATED PAGE FRAME
           const pageFrame =
-            '@layer colab-frame { html { --colab-lane: 28px !important; box-sizing: border-box !important; padding-inline-end: var(--colab-lane) !important; } html[data-colab-inline-preview] { --colab-lane: 0px !important; } html:is([data-colab-layout="column"], [data-colab-layout="full"]) { --colab-column: 1280px !important; --colab-gutter: 16px !important; margin-inline: 0 !important; padding-inline-start: 0 !important; border-inline: 0 !important; > body { display: flex !important; flex-direction: column !important; flex-wrap: nowrap !important; align-items: stretch !important; justify-content: flex-start !important; box-sizing: border-box !important; row-gap: 16px !important; column-gap: 0 !important; width: auto !important; min-width: 0 !important; max-width: none !important; margin-inline: 0 !important; padding-inline: 0 !important; border-inline: 0 !important; > :not( script, style, template, noscript, link, meta, [hidden], [data-colab-highlight], [data-colab-block-slot], [data-colab-chip-slot] ) { box-sizing: border-box !important; flex: none !important; align-self: center !important; width: min(var(--colab-column), 100% - 2 * var(--colab-gutter)) !important; min-width: 0 !important; max-width: none !important; margin: 0 !important; &[data-width="full"] { --colab-side: max(var(--colab-gutter), (100% - var(--colab-column)) / 2) !important; align-self: stretch !important; width: auto !important; margin-inline-end: calc(-1 * var(--colab-lane)) !important; padding-inline: var(--colab-side) calc(var(--colab-side) + var(--colab-lane)) !important; border-inline: 0 !important; } & ~ :not( script, style, template, noscript, link, meta, [hidden], [data-colab-highlight], [data-colab-block-slot], [data-colab-chip-slot] ) { &[data-gap="tight"] { margin-block-start: -8px !important; } &[data-gap="loose"] { margin-block-start: 24px !important; } } } > [data-colab-block-slot] { margin-block-start: -16px !important; } > [data-colab-rule] { margin-block-end: -10px !important; &[data-gap="tight"] { margin-block-end: -2px !important; } &[data-gap="loose"] { margin-block-end: -34px !important; } } } } [data-colab-rule] { display: block !important; margin: 0 0 6px !important; padding: 0 !important; border: 0 !important; background: none !important; pointer-events: none !important; user-select: none !important; > span { all: initial !important; display: inline-block !important; box-sizing: border-box !important; max-width: 100% !important; padding: 2px 8px !important; border-radius: var(--tmt-ui-radius-menu, 18px) !important; background: var(--colab-rule-surface) !important; color: var(--colab-rule-ink) !important; font: 500 11px/16px var(--tmt-ui-font-mono, ui-monospace, monospace) !important; overflow-wrap: anywhere !important; user-select: none !important; } } :root[data-tmt-ui-viewport] :is(.tmt-ui-dialog, [data-slot="dialog-overlay"], [data-slot="sheet-overlay"]):not( [data-tmt-ds-scope] * ), :root[data-tmt-ui-viewport] :is(.tmt-ui-dialog, .tmt-ui-drawer):not([data-tmt-ds-scope] *)::backdrop { inset: var(--tmt-ui-viewport-top) 0 calc(100% - var(--tmt-ui-viewport-top) - var(--tmt-ui-viewport-height)) !important; } :root[data-tmt-ui-viewport] .tmt-ui-dialog:not([data-tmt-ds-scope] *) { max-height: calc(var(--tmt-ui-viewport-height) - 2 * var(--tmt-ui-space-l)) !important; } :root[data-tmt-ui-viewport] .tmt-block-menu[data-placement="sheet"]:not([data-tmt-ds-scope] *) { max-height: calc(0.6 * var(--tmt-ui-viewport-height, 100vh)) !important; } :root[data-tmt-ui-viewport] .tmt-ui-shell:not([data-tmt-ds-scope] *) { min-height: var(--tmt-ui-viewport-height, 100vh) !important; } :root[data-tmt-ui-viewport] .tmt-ui-rail:not([data-tmt-ds-scope] *) { height: var(--tmt-ui-viewport-height, 100vh) !important; } :root[data-tmt-ui-viewport] .tmt-ui-drawer:not([data-tmt-ds-scope] *) { top: calc(var(--tmt-ui-viewport-top) + var(--tmt-ui-drawer-gutter)) !important; bottom: auto !important; height: calc(var(--tmt-ui-viewport-height) - 2 * var(--tmt-ui-drawer-gutter)) !important; } }';
+            '@layer colab-frame { html { --colab-lane: 28px !important; box-sizing: border-box !important; padding-inline-end: var(--colab-lane) !important; } html[data-colab-inline-preview] { --colab-lane: 0px !important; } html:is([data-colab-layout="column"], [data-colab-layout="full"]) { --colab-column: 1280px !important; --colab-gutter: 16px !important; margin-inline: 0 !important; padding-inline-start: 0 !important; border-inline: 0 !important; > body { display: flex !important; flex-direction: column !important; flex-wrap: nowrap !important; align-items: stretch !important; justify-content: flex-start !important; box-sizing: border-box !important; row-gap: 16px !important; column-gap: 0 !important; width: auto !important; min-width: 0 !important; max-width: none !important; margin-inline: 0 !important; padding-inline: 0 !important; border-inline: 0 !important; > :not( script, style, template, noscript, link, meta, [hidden], [data-colab-highlight], [data-colab-block-slot], [data-colab-chip-slot] ) { box-sizing: border-box !important; flex: none !important; align-self: center !important; width: min(var(--colab-column), 100% - 2 * var(--colab-gutter)) !important; min-width: 0 !important; max-width: none !important; margin: 0 !important; &[data-width="full"] { --colab-side: max(var(--colab-gutter), (100% - var(--colab-column)) / 2) !important; align-self: stretch !important; width: auto !important; margin-inline-end: calc(-1 * var(--colab-lane)) !important; padding-inline: var(--colab-side) calc(var(--colab-side) + var(--colab-lane)) !important; border-inline: 0 !important; } & ~ :not( script, style, template, noscript, link, meta, [hidden], [data-colab-highlight], [data-colab-block-slot], [data-colab-chip-slot] ) { &[data-gap="tight"] { margin-block-start: -8px !important; } &[data-gap="loose"] { margin-block-start: 24px !important; } } } > [data-colab-block-slot] { margin-block-start: -16px !important; } > [data-colab-rule] { margin-block-end: -10px !important; &[data-gap="tight"] { margin-block-end: -2px !important; } &[data-gap="loose"] { margin-block-end: -34px !important; } } } } html[data-colab-mockup-fit] > body { display: flex !important; flex-direction: column !important; align-items: safe center !important; > * { max-width: 100% !important; } } html[data-colab-mockup-fit] [data-colab-fill] { align-self: stretch !important; } html[data-colab-mockup-fit] > body[data-colab-measure] { width: min-content !important; > * { max-width: none !important; } [data-tmt-ds-scope] { container-type: normal !important; } } [data-colab-scope-fallback] { container-type: inline-size !important; } [data-colab-rule] { display: block !important; margin: 0 0 6px !important; padding: 0 !important; border: 0 !important; background: none !important; pointer-events: none !important; user-select: none !important; > span { all: initial !important; display: inline-block !important; box-sizing: border-box !important; max-width: 100% !important; padding: 2px 8px !important; border-radius: var(--tmt-ui-radius-menu, 18px) !important; background: var(--colab-rule-surface) !important; color: var(--colab-rule-ink) !important; font: 500 11px/16px var(--tmt-ui-font-mono, ui-monospace, monospace) !important; overflow-wrap: anywhere !important; user-select: none !important; } } :root[data-tmt-ui-viewport] :is(.tmt-ui-dialog, [data-slot="dialog-overlay"], [data-slot="sheet-overlay"]):not( [data-tmt-ds-scope] * ), :root[data-tmt-ui-viewport] :is(.tmt-ui-dialog, .tmt-ui-drawer):not([data-tmt-ds-scope] *)::backdrop { inset: var(--tmt-ui-viewport-top) 0 calc(100% - var(--tmt-ui-viewport-top) - var(--tmt-ui-viewport-height)) !important; } :root[data-tmt-ui-viewport] .tmt-ui-dialog:not([data-tmt-ds-scope] *) { max-height: calc(var(--tmt-ui-viewport-height) - 2 * var(--tmt-ui-space-l)) !important; } :root[data-tmt-ui-viewport] .tmt-block-menu[data-placement="sheet"]:not([data-tmt-ds-scope] *) { max-height: calc(0.6 * var(--tmt-ui-viewport-height, 100vh)) !important; } :root[data-tmt-ui-viewport] .tmt-ui-shell:not([data-tmt-ds-scope] *) { min-height: var(--tmt-ui-viewport-height, 100vh) !important; } :root[data-tmt-ui-viewport] .tmt-ui-rail:not([data-tmt-ds-scope] *) { height: var(--tmt-ui-viewport-height, 100vh) !important; } :root[data-tmt-ui-viewport] .tmt-ui-drawer:not([data-tmt-ds-scope] *) { top: calc(var(--tmt-ui-viewport-top) + var(--tmt-ui-drawer-gutter)) !important; bottom: auto !important; height: calc(var(--tmt-ui-viewport-height) - 2 * var(--tmt-ui-drawer-gutter)) !important; } }';
           // END GENERATED PAGE FRAME
           const accent = 'var(--tmt-ui-color-annotation-rule-selected)';
           const accentTint = (percent) => `color-mix(in srgb,${accent} ${percent}%,transparent)`;
@@ -3721,9 +3834,11 @@
                 (Object.hasOwn(value, 'runtime') ? 1 : 0) +
                 (Object.hasOwn(value, 'ds') ? 1 : 0) +
                 (Object.hasOwn(value, 'taskCheckboxes') ? 1 : 0) +
-                (Object.hasOwn(value, 'inlinePreview') ? 1 : 0) ||
+                (Object.hasOwn(value, 'inlinePreview') ? 1 : 0) +
+                (Object.hasOwn(value, 'mockupFit') ? 1 : 0) ||
             (Object.hasOwn(value, 'taskCheckboxes') && value.taskCheckboxes !== true) ||
             (Object.hasOwn(value, 'inlinePreview') && value.inlinePreview !== true) ||
+            (Object.hasOwn(value, 'mockupFit') && value.mockupFit !== true) ||
             (Object.hasOwn(value, 'layout') &&
               !['column', 'full', 'canvas', 'freeform'].includes(value.layout)) ||
             (Object.hasOwn(value, 'runtime') && !runtimeBundle(value.runtime)) ||
@@ -3762,6 +3877,7 @@
               !!value.runtime && !!value.ds,
               value.taskCheckboxes === true,
               value.inlinePreview === true,
+              value.mockupFit === true,
             );
           const acknowledgement =
             '<script>window.__colabRenderStart();delete window.__colabRenderStart;<\/script>';

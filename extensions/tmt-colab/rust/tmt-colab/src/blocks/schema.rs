@@ -403,15 +403,21 @@ pub const BLOCK_TYPES: [BlockTypeSpec; 17] = [
         props: &[
             PropSpec::opt("system", Prop::Text(64)),
             PropSpec::opt("lock", Prop::Text(64)),
-            PropSpec::opt_default("preset", Prop::Enum(&["390", "1440", "custom"]), "1440"),
+            PropSpec::opt_default(
+                "preset",
+                Prop::Enum(&["auto", "390", "1440", "custom"]),
+                "auto",
+            ),
             PropSpec::opt("width", Prop::Int(1, 4000)),
+            PropSpec::opt("theme", Prop::Enum(&["light", "dark", "both"])),
+            // Legacy (#7244): accepted so stored blocks stay valid; the page fits the content.
             PropSpec::opt("height", Prop::Int(0, 100_000)),
             PropSpec::opt("toolbarLabels", Prop::Text(512)),
             PropSpec::req("markup", Prop::Custom(markup, "string (<=64KiB markup)")),
         ],
         example: BlockExample {
             props: Some(
-                r#"{"system":"tmt-gui","preset":"1440","markup":"<tmt-card>Preview</tmt-card>"}"#,
+                r#"{"system":"tmt-gui","markup":"<tmt-ui-card heading=\"Preview\"></tmt-ui-card>"}"#,
             ),
             text: None,
         },

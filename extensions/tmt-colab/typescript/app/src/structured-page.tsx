@@ -78,7 +78,13 @@ import {
 } from './block-model.js';
 import { PageMenu } from './page-menu.js';
 import { indentOf, listNumber, type QuestionEdit } from './block-ops.js';
-import { mockupSource, mockupStage, pageViewSpec, workBundleProps } from './block-parts.js';
+import {
+  mockupSource,
+  mockupStage,
+  mockupThemed,
+  pageViewSpec,
+  workBundleProps,
+} from './block-parts.js';
 import {
   blockQuestion,
   QuestionEditor,
@@ -241,7 +247,6 @@ export interface StructuredPageProps {
   /** Renders a mockup's page source in the sandboxed render frame inside `host` (the router's
    * renderer, with HTML pages' admission); absent draws the mockup unavailable. */
   mountMockup?: MountMockup;
-  fillMockupPreview?: boolean;
   diagramTellLabel?: string;
   /** Why Tell waits, while the page's agent is busy (#7157). */
   diagramTellBlocked?: string;
@@ -1494,77 +1499,69 @@ export type MountMockup = (
   theme?: Theme,
   /** Called when the frame settles: drawn (its components or the design system's notice) or not. */
   onReady?: () => void,
-  inlinePreview?: boolean,
+  /** Lay the markup out at its natural width, centred (an Auto stage, #7244). */
+  fit?: boolean,
+  /** With `fit`: the narrowest width the markup fits in, each time it changes. */
+  onFitWidth?: (width: number) => void,
 ) => Promise<{ destroy(): void; setTheme(theme?: Theme): void }>;
 
 /**
- * How a block page draws a mockup's toolbar: the choice Ben's answer on Colab page ce0e285f makes
- * (#6749). `collapsed` folds it behind Mockup settings and offers a full-size view when the preview
- * is scaled down past reading; `open` keeps it showing. Either way the preview lines up with the
- * text column.
+ * A mockup block (#6005, #7244): DS `MockupBlock`'s frame around a sandboxed render frame per stage.
+ * The markup is untrusted page markup: it renders only in a frame, as an HTML page does, and never
+ * enters the parent's DOM. A frame paints one theme, so Both and the full-screen view each draw
+ * their own; a new source replaces them.
  */
-const MOCKUP_TOOLBAR: 'open' | 'collapsed' = 'collapsed';
-
-/**
- * A mockup block (#6005): DS `MockupBlock`'s stage around a sandboxed render frame. The markup is
- * untrusted page markup: it renders only in the frame, as an HTML page does, and never enters the
- * parent's DOM. A new source replaces the frame; the full-size view draws a frame of its own.
- */
-function MockupFrame({
-  block,
-  mount,
-  fillPreview,
-}: {
-  block: BlockRecord;
-  mount?: MountMockup;
-  fillPreview?: boolean;
-}) {
+function MockupFrame({ block, mount }: { block: BlockRecord; mount?: MountMockup }) {
   const source = mockupSource(block);
   const [failed, setFailed] = useState(false);
   // A new source, or a frame host that has come back, tries again.
   useEffect(() => setFailed(false), [source, mount]);
-  // The stage's theme control is this viewer's: the frame paints it, and Viewer follows the app.
-  const [theme, setTheme] = useState<Theme>();
+  // The toolbar's size is this viewer's: Auto lays the markup out in the frame at its natural width.
   const stage = mockupStage(block);
+  const [size, setSize] = useState(stage.size);
+  useEffect(() => setSize(stage.size), [stage.size]);
   return (
     <MockupBlock
       system={typeof block.props.system === 'string' ? block.props.system : 'tmt-gui'}
-      width={stage.width}
-      height={stage.height}
+      size={stage.size}
+      theme={stage.theme}
+      themed={mockupThemed(block)}
+      reportsFit
+      labels={typeof block.props.toolbarLabels === 'string' ? block.props.toolbarLabels : undefined}
       unavailable={!mount || failed}
-      toolbar={MOCKUP_TOOLBAR}
-      fillPreview={fillPreview}
-      onSettingsChange={(settings) =>
-        setTheme(settings.theme === 'viewer' ? undefined : settings.theme)
-      }
-      fullSize={mount && <MockupCanvas source={source} mount={mount} theme={theme} />}
+      onSettingsChange={(settings) => setSize(settings.size)}
     >
-      {mount && (
-        <MockupCanvas
-          source={source}
-          mount={mount}
-          theme={theme}
-          inlinePreview={fillPreview}
-          onFailed={() => setFailed(true)}
-        />
-      )}
+      {mount &&
+        (({ theme, full, fitWidth }) => (
+          <MockupCanvas
+            source={source}
+            mount={mount}
+            theme={theme}
+            fit={size === 'auto'}
+            onFitWidth={fitWidth}
+            onFailed={full ? undefined : () => setFailed(true)}
+          />
+        ))}
     </MockupBlock>
   );
 }
 
-/** One sandboxed frame drawing a mockup's markup, saying it is loading until the frame draws. */
+/** One sandboxed frame drawing a mockup's markup, saying it is loading until the frame draws. `fit`
+ * lays the markup out at its natural width, centred (Auto). */
 function MockupCanvas({
   source,
   mount,
   theme,
   onFailed,
-  inlinePreview,
+  fit,
+  onFitWidth,
 }: {
   source: string;
   mount: MountMockup;
   theme?: Theme;
   onFailed?: () => void;
-  inlinePreview?: boolean;
+  fit: boolean;
+  onFitWidth?: (width: number) => void;
 }) {
   // The stage may draw its content again (a new size, a theme): the frame follows the node it is in.
   const [node, setNode] = useState<HTMLDivElement | null>(null);
@@ -1574,6 +1571,8 @@ function MockupCanvas({
   themeRef.current = theme;
   const failedRef = useRef(onFailed);
   failedRef.current = onFailed;
+  const fitWidthRef = useRef(onFitWidth);
+  fitWidthRef.current = onFitWidth;
   const frame = useRef<Awaited<ReturnType<MountMockup>>>(undefined);
   useEffect(() => frame.current?.setTheme(theme), [theme]);
   useEffect(() => {
@@ -1583,7 +1582,12 @@ function MockupCanvas({
     const drawn = () => {
       if (!controller.signal.aborted) setReady(true);
     };
-    mount(node, source, controller.signal, themeRef.current, drawn, inlinePreview).then(
+    const fitWidth = (width: number) => {
+      if (!controller.signal.aborted) fitWidthRef.current?.(width);
+    };
+    // Out of Auto, the page lays out at the stage's width: nothing to fit.
+    if (!fit) fitWidthRef.current?.(0);
+    mount(node, source, controller.signal, themeRef.current, drawn, fit, fitWidth).then(
       (handle) => {
         if (controller.signal.aborted) handle.destroy();
         else {
@@ -1601,7 +1605,7 @@ function MockupCanvas({
       frame.current = undefined;
       node.replaceChildren();
     };
-  }, [node, mount, source, inlinePreview]);
+  }, [node, mount, source, fit]);
   return (
     <>
       {!ready && (
@@ -1609,12 +1613,7 @@ function MockupCanvas({
           Loading…
         </p>
       )}
-      <div
-        ref={setNode}
-        className="tmt-block-mockup-frame"
-        data-inline-preview={inlinePreview || undefined}
-        aria-busy={!ready || undefined}
-      />
+      <div ref={setNode} className="tmt-block-mockup-frame" aria-busy={!ready || undefined} />
     </>
   );
 }
@@ -2092,9 +2091,7 @@ function Content({
         <ReadOnlyQuestion block={block} />
       );
     case 'mockup':
-      return (
-        <MockupFrame block={block} mount={rest.mountMockup} fillPreview={rest.fillMockupPreview} />
-      );
+      return <MockupFrame block={block} mount={rest.mountMockup} />;
     case 'image':
       return (
         <StructuredImages

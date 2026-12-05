@@ -80,14 +80,19 @@ export interface Finding {
     | 'unknown-ds-release'
     | 'ds-prefix-mismatch'
     | 'unknown-ds-component'
-    | 'invalid-ds-prop';
+    | 'invalid-ds-prop'
+    | 'ds-scope-unsized'
+    | 'unknown-ds-token';
   tag: string;
   attribute?: string;
   index: number;
   /** The pinned system, as the fix names it (#6716). */
   system?: string;
-  /** An unknown tag: the one component within two edits, if exactly one is nearest. */
+  /** An unknown tag or token: the one component or token within two edits, if exactly one is
+   * nearest. */
   near?: string;
+  /** An unknown token: the `--tmt-ui-*` property as the page reads it. */
+  token?: string;
   /** An attribute: the value given, and the values allowed or that it is a boolean. */
   value?: string;
   allowed?: readonly string[];
@@ -118,8 +123,10 @@ export function buildBundle(
   components: ComponentDoc[],
   sha256Hex: (text: string) => Promise<string>
 ): Promise<Bundle>;
+/** Every `--tmt-ui-*` property a release's CSS defines or reads. */
+export function releaseTokens(bundle: Pick<Bundle, 'tokensCss' | 'components'>): Set<string>;
 export function checkElements(
-  elements: { tag: string; attrs: Record<string, string> }[],
+  elements: { tag: string; attrs: Record<string, string>; text?: string }[],
   pin: { system: string } | null,
   bundle: Bundle | null,
   pageElements?: readonly string[]

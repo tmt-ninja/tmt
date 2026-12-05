@@ -109,11 +109,11 @@ impl Releases for NoReleases {
 }
 
 /// A page's pin (`design-system.ts` `parsePin`): the system, and the release it locks, if any.
-struct Pin<'a> {
+pub(crate) struct Pin<'a> {
     system: &'a str,
     lock: Option<(&'a str, &'a str)>,
 }
-fn parse_pin(content: &str) -> Option<Pin<'_>> {
+pub(crate) fn parse_pin(content: &str) -> Option<Pin<'_>> {
     // JavaScript's `trim` also removes U+FEFF.
     let content = content.trim_matches(|c: char| c.is_whitespace() || c == '\u{feff}');
     let (system, lock) = match content.split_once('@') {

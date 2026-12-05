@@ -1623,10 +1623,17 @@ describe('the design-system page check on a Colab page (#6062)', () => {
       .default as unknown as Bundle;
     const vectors = (await import('../../../contracts/vectors/design-component-check-v1.json'))
       .default;
-    for (const { tag, attrs, codes } of vectors) {
+    for (const { tag, attrs, codes, ...rest } of vectors) {
+      const text = (rest as { text?: string }).text;
       expect(
         checkPageElements(
-          [{ tag, attrs: attrs as Record<string, string> }],
+          [
+            {
+              tag,
+              attrs: attrs as Record<string, string>,
+              ...(text === undefined ? {} : { text }),
+            },
+          ],
           { system: 'tmt-gui' },
           bundle,
         ).map((f) => f.code),

@@ -4,8 +4,9 @@
     "prop": "the attribute",
     "value": "the value given, as written",
     "allowed": "the values allowed, joined by \", \"",
-    "near": "the one component tag within two edits",
-    "system": "the pinned system's name"
+    "near": "the one component tag or token within two edits",
+    "system": "the pinned system's name",
+    "token": "the custom property used, as written"
   },
   "codes": {
     "ds-not-pinned": {
@@ -28,6 +29,19 @@
       "fix": {
         "near": "Did you mean <{near}>?",
         "list": "Replace <{tag}> with a tag listed by tmt colab design show {system}."
+      }
+    },
+    "ds-scope-unsized": {
+      "message": "A data-tmt-ds-scope stage has no height of its own, so it draws nothing.",
+      "fix": {
+        "list": "Give <{tag}> a height in its style attribute, for example style=\"width:390px;height:844px\", or remove data-tmt-ds-scope."
+      }
+    },
+    "unknown-ds-token": {
+      "message": "The pinned system has no token with this name.",
+      "fix": {
+        "near": "<{tag}> uses {token}. Did you mean {near}?",
+        "list": "<{tag}> uses {token}. Use a token listed by tmt colab design show {system}."
       }
     },
     "invalid-ds-prop": {
