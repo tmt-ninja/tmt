@@ -228,6 +228,8 @@ pub const BLOCK_TYPES: [BlockTypeSpec; 17] = [
             // automatic and `off` keeps it out of the count. `done`, the retired hand mark (#6997), is
             // still read from older pages but counts for nothing, and no op can write it.
             PropSpec::opt_default("progress", Prop::Enum(&["done", "off"]), "auto"),
+            // `topic` marks an H2 as a topic, the page's big ticket (#7243): an H2 only.
+            PropSpec::opt_default("topic", Prop::Bool, "false"),
         ],
         example: BlockExample {
             props: Some(r#"{"level":2}"#),
@@ -790,6 +792,10 @@ pub fn validate_props(block_type: &str, props: &Value) -> Result<()> {
     // nothing without its kind, title and data.
     match block_type {
         "mockup" => require(map.contains_key("markup")),
+        // A topic is an H2 (#7243).
+        "heading" if map.get("topic") == Some(&Value::Bool(true)) => {
+            require(map.get("level").is_none_or(|level| level == 2))
+        }
         "work-bundle" => require(map.contains_key("page")),
         "chart" => chart(map),
         _ => Ok(()),

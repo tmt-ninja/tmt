@@ -272,6 +272,7 @@
 --tmt-ui-surface-rail: #faf9f6;
 --tmt-ui-surface-sheet: #ffffff;
 --tmt-ui-surface-selection: #f3f1ec;
+--tmt-ui-surface-topic: #f6f4ef;
 --tmt-ui-surface-hover: #efece6;
 --tmt-ui-surface-disabled: #f3f1ec;
 --tmt-ui-surface-rule: #e6e2da;
@@ -349,6 +350,7 @@
 --tmt-ui-surface-rail: #1a1917;
 --tmt-ui-surface-sheet: #23221f;
 --tmt-ui-surface-selection: #2a2926;
+--tmt-ui-surface-topic: #211f1d;
 --tmt-ui-surface-hover: #2f2d29;
 --tmt-ui-surface-disabled: #2a2926;
 --tmt-ui-surface-rule: #36332e;
@@ -424,6 +426,7 @@
 --tmt-ui-surface-rail: #faf9f6;
 --tmt-ui-surface-sheet: #ffffff;
 --tmt-ui-surface-selection: #f3f1ec;
+--tmt-ui-surface-topic: #f6f4ef;
 --tmt-ui-surface-hover: #efece6;
 --tmt-ui-surface-disabled: #f3f1ec;
 --tmt-ui-surface-rule: #e6e2da;
@@ -498,6 +501,7 @@
 --tmt-ui-surface-rail: #1a1917;
 --tmt-ui-surface-sheet: #23221f;
 --tmt-ui-surface-selection: #2a2926;
+--tmt-ui-surface-topic: #211f1d;
 --tmt-ui-surface-hover: #2f2d29;
 --tmt-ui-surface-disabled: #2a2926;
 --tmt-ui-surface-rule: #36332e;

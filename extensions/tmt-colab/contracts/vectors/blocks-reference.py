@@ -69,6 +69,11 @@ ok("every type with its smallest value", {
     bid(16): block("quote", pos="k", text=rich("Quoted text", [{"from": 0, "to": 6, "mark": "bold"}])),
     bid(17): block("divider", pos="m"),
 })
+ok("a topic heading, an H2 by default or by level", {
+    bid(1): block("heading", props={"topic": True}, text=rich("Topic")),
+    bid(2): block("heading", pos="W", props={"level": 2, "topic": True, "progress": "off"}, text=rich("Another")),
+    bid(3): block("heading", pos="X", props={"level": 3, "topic": False}, text=rich("Not a topic")),
+})
 ok("props at their edges", {
     bid(1): block("heading", props={"level": 3, "progress": "done"}, text=rich("h")),
     bid(2): block("list", pos="W", props={"style": "number", "indent": 2}, text=rich("x")),
@@ -158,6 +163,8 @@ bad("a prop outside the type's schema", {bid(1): para(props={"colour": "red"})})
 bad("a prop of another type's schema", {bid(1): para(props={"level": 2})})
 bad("an enum prop outside its values", {bid(1): block("callout", props={"tone": "info"}, text=rich(""))})
 bad("an integer prop out of range", {bid(1): block("heading", props={"level": 4}, text=rich(""))})
+bad("a topic heading at level 3", {bid(1): block("heading", props={"level": 3, "topic": True}, text=rich("t"))})
+bad("a topic that is not a boolean", {bid(1): block("heading", props={"topic": "yes"}, text=rich("t"))})
 bad("a heading progress outside done and off", {bid(1): block("heading", props={"progress": "auto"}, text=rich(""))})
 bad("an integer prop that is a float", {bid(1): block("heading", props={"level": 2.5}, text=rich(""))})
 bad("an indent of three", {bid(1): block("list", props={"indent": 3}, text=rich(""))})

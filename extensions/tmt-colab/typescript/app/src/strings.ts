@@ -1003,6 +1003,16 @@ export const text = {
     notProgress: 'Not progress',
     automatic: 'Count automatically',
   },
+  /** An H2 marked as a topic, the page's big ticket (#7243). */
+  topic: {
+    chip: 'Topic',
+    mark: 'Mark as topic',
+    unmark: 'Remove topic',
+    confirmTitle: (title: string) => (title ? `Mark “${title}” as a topic?` : 'Mark as a topic?'),
+    confirmBody:
+      'The outline and its menu mark it out, and a Topic chip goes before its title. The to-dos under it count as before. You can remove it at any time.',
+    confirm: 'Mark as topic',
+  },
   workBand: {
     ignoreMatch: 'Ignore',
     ignoredMatch: 'Ignored',

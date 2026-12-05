@@ -304,7 +304,16 @@ export function retypeBlock(tree: BlockTree, id: string, into: TurnInto): BlockO
   const type = (into.startsWith('heading') ? 'heading' : into) as BlockType;
   const level = into === 'heading-3' ? 3 : into === 'heading-2' ? 2 : undefined;
   if (block.type === type && (level === undefined || block.props.level === level)) return [];
-  if (block.type === type) return [{ op: 'props', id, set: { level }, unset: [] }];
+  // A topic is an H2 (#7243): turning one into an H3 clears its mark in the same step.
+  if (block.type === type)
+    return [
+      {
+        op: 'props',
+        id,
+        set: { level },
+        unset: level === 3 && block.props.topic !== undefined ? ['topic'] : [],
+      },
+    ];
   // No props: the serve keeps those both types have as it holds them, so a change another writer
   // made to one meanwhile stays (#6742).
   return [{ op: 'retype', id, type, ...(level !== undefined && { level }) }];

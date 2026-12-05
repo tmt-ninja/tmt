@@ -45,7 +45,9 @@ import { readFile } from 'node:fs/promises';
 // an exported page's `data-color` and `data-highlight` from them: 135,876 -> 139,011 (+3,135), exact,
 // no headroom (GUI lead approval on #7218).
 // #7235: a table heading wraps only between words, 139,011 -> 139,053 (+42), exact.
-export const PAGE_UI_LIMIT = 139_053;
+// #7243: the topic surface token in both themes, which an exported page's topic section draws from:
+// 139,053 -> 139,145 (+92), exact, no headroom (GUI lead approval on #7243).
+export const PAGE_UI_LIMIT = 139_145;
 
 export async function buildPageUi() {
   // The author-facing part of the leaf is injected in the `tmt-ui` layer with the page host profile. The layer order is declared first, so the frame's own

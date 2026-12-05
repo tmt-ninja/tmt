@@ -14,6 +14,7 @@ import {
   pageTodoCount,
   sectionTotals,
 } from './section-view.js';
+import { isTopic } from './topics.js';
 import { MobileWorkTitle, renameOnOpen } from './work-band.js';
 import { useMedia } from './use-media.js';
 import { Sheet, SheetContent, SheetTitle, UiTheme } from '@tmt/browser-ui/ui';
@@ -2909,7 +2910,14 @@ function OpenPage({
     () =>
       structuredBlocks.flatMap((block) =>
         block.type === 'heading' && block.text?.trim()
-          ? [{ id: block.id, title: block.text.trim(), level: block.props.level === 3 ? 3 : 2 }]
+          ? [
+              {
+                id: block.id,
+                title: block.text.trim(),
+                level: block.props.level === 3 ? 3 : 2,
+                ...(isTopic(block) && { topic: true }),
+              },
+            ]
           : [],
       ),
     [structuredBlocks],

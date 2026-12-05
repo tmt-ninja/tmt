@@ -140,6 +140,12 @@ section cannot be marked done by hand. A question waits until someone answers it
 `block props PAGE HEADING --set progress=off` to exclude the section, or `--unset progress` to
 resume automatic tracking.
 
+Mark the page's big ticket as a topic with `block props PAGE HEADING --set topic=true` (`--unset
+topic` removes it). Only a level 2 heading can be one: the serve refuses `topic` on a level 3
+heading. A topic keeps its ID, comments and progress; the page draws it and everything up to the
+next level 2 heading as one tinted surface, and the outline marks it out. Mark only the tickets
+that lead the page, not every section.
+
 ## Regions
 
 Use a `card` with `props.variant: "section"`. Set the related blocks' `parent` to its ID.

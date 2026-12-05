@@ -15738,6 +15738,75 @@ fn invalid_heading_progress_names_the_value_and_clear_form() {
     pilot.call(&["block", "props", page, id, "--set", "progress=", "--json"]);
 }
 #[test]
+fn a_topic_is_an_h2_set_by_block_props_and_exports_as_one_section() {
+    let pilot = Pilot::new(None);
+    let created = pilot.call(&[
+        "page",
+        "create",
+        "--title",
+        "Plan",
+        "--structured",
+        "--no-open",
+        "--json",
+    ]);
+    let page = created["pageId"].as_str().unwrap();
+    let insert = |kind: &str, props: &str, text: &str| {
+        pilot.call(&[
+            "block", "insert", page, "--type", kind, "--props", props, "--text", text, "--json",
+        ])["blockIds"][0]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    let topic = insert("heading", r#"{"level":2}"#, "Search");
+    insert("paragraph", "{}", "Under it");
+    let detail = insert("heading", r#"{"level":3}"#, "Detail");
+    insert("heading", r#"{"level":2}"#, "Other");
+    pilot.call(&[
+        "block",
+        "props",
+        page,
+        &topic,
+        "--set",
+        "topic=true",
+        "--json",
+    ]);
+    let refused = |id: &str, set: &str| {
+        let output = pilot
+            .command()
+            .args(["block", "props", page, id, "--set", set, "--json"])
+            .output()
+            .unwrap();
+        assert!(!output.status.success(), "{set} on {id}");
+    };
+    // Only an H2 is a topic: neither marking an H3 nor turning the topic into one is admitted.
+    refused(&detail, "topic=true");
+    refused(&topic, "level=3");
+    let types = pilot.call(&["block", "types", "--json"]);
+    assert!(types.to_string().contains("\"topic\""));
+    let destination = pilot.root.join("export");
+    fs::create_dir(&destination).unwrap();
+    let exported = pilot.call(&[
+        "export",
+        page,
+        "--dir",
+        destination.to_str().unwrap(),
+        "--json",
+    ]);
+    let html = fs::read_to_string(
+        PathBuf::from(exported["directory"].as_str().unwrap()).join("page.html"),
+    )
+    .unwrap();
+    assert!(
+        html.contains(
+            "<section data-topic>\n<h2 data-topic>Search</h2>\n<p>Under it</p>\n<h3>Detail</h3>\n</section>\n<h2>Other</h2>\n"
+        ),
+        "{html}"
+    );
+    pilot.call(&["block", "props", page, &topic, "--unset", "topic", "--json"]);
+}
+
+#[test]
 fn block_retype_keeps_the_id_text_and_shared_props_and_refuses_other_types() {
     let pilot = Pilot::new(None);
     let page = pilot.call(&["page", "create", "--title", "Plan", "--no-open", "--json"]);
@@ -16534,7 +16603,7 @@ fn a_page_of_blocks_exports_blocks_json_and_rendered_html_offline_and_serving() 
         let directory = PathBuf::from(exported["directory"].as_str().unwrap());
         assert_eq!(
             fs::read_to_string(directory.join("page.html")).unwrap(),
-            "<style>@layer tmt-starter{section{margin:0 0 16px}section>:last-child{margin-bottom:0}li.list-indent-gap{list-style:none}li.todo{list-style-type:\"\\2610  \"}li.done{list-style-type:\"\\2611  \"}}</style>\n<h2>Roadmap</h2>\n<p>Ship &lt;it&gt; &amp; go</p>\n"
+            "<style>@layer tmt-starter{section{margin:0 0 16px}section>:last-child{margin-bottom:0}section[data-topic]{padding:12px 16px;border:1px solid var(--tmt-ui-surface-rule,#e6e2da);border-radius:12px;background:var(--tmt-ui-surface-topic,#f6f4ef)}h2[data-topic]::before{content:\"Topic\";display:inline-block;margin-inline-end:8px;padding:0 6px;border:1px solid var(--tmt-ui-surface-rule,#e6e2da);border-radius:6px;font-size:13px;font-weight:500;line-height:1.4;vertical-align:middle}li.list-indent-gap{list-style:none}li.todo{list-style-type:\"\\2610  \"}li.done{list-style-type:\"\\2611  \"}}</style>\n<h2>Roadmap</h2>\n<p>Ship &lt;it&gt; &amp; go</p>\n"
         );
         let blocks: Value =
             serde_json::from_slice(&fs::read(directory.join("blocks.json")).unwrap()).unwrap();

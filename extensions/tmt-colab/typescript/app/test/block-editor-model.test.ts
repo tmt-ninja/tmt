@@ -506,6 +506,15 @@ describe('Turn into (#6742)', () => {
     expect(retypeBlock(level2, 'p', 'heading-2')).toEqual([]);
     expect(() => retypeBlock(tree, 't', 'paragraph')).toThrow('Only a text block');
   });
+  it('turning a topic into an H3 clears its mark in the same step (#7243)', () => {
+    const topic = apply(page(), [
+      ...retypeBlock(new BlockTree(page()), 'p', 'heading-2'),
+      { op: 'props', id: 'p', set: { topic: true }, unset: [] },
+    ]);
+    const ops = retypeBlock(new BlockTree(topic), 'p', 'heading-3');
+    expect(ops).toEqual([{ op: 'props', id: 'p', set: { level: 3 }, unset: ['topic'] }]);
+    expect(new BlockTree(apply(topic, ops)).get('p')!.props).toEqual({ level: 3 });
+  });
   it('keeps a shared prop only with a value the new type allows', () => {
     // A callout's tone is not a paragraph's, nor a muted paragraph's a callout's: each turns
     // without it, as the serve does, instead of a batch the serve refuses.

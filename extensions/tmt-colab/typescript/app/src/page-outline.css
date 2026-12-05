@@ -301,6 +301,34 @@
   height: 2px;
   background: var(--tmt-ui-surface-rule);
 }
+/* A topic and its sub-headings (#7243): one tinted, rounded group. The topic's tick is thick and long;
+   its sub-headings' ticks are indented and thin. The group is not positioned, so a tick's offset
+   still centres the current one in a long strip. */
+.page-outline-topic {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  margin-inline-start: -6px;
+  padding: 6px;
+  border-radius: var(--tmt-ui-radius-field);
+  background: var(--tmt-ui-surface-topic);
+}
+.page-outline-topic > .page-outline-bar {
+  margin-block: 2px;
+}
+.page-outline-bar[data-topic] {
+  width: 28px;
+  height: 6px;
+}
+.page-outline-topic > .page-outline-bar:not([data-topic]) {
+  height: 3px;
+  margin-inline-start: 6px;
+}
+.page-outline-topic > .page-outline-bar[data-plain]:not([data-topic]) {
+  height: 2px;
+}
 .page-outline-bar[data-tone='blocked'] {
   background: var(--tmt-ui-color-blocked);
 }
@@ -388,6 +416,17 @@
   [data-level='3']
   button {
   padding-inline-start: calc(var(--page-outline-row-inset) + 14px);
+}
+/* A topic's row sits on the topic tint with its chip (#7243); the current row's tint still wins. */
+.page-outline-list [data-topic] > button {
+  background-color: var(--tmt-ui-surface-topic);
+  color: var(--tmt-ui-color-text);
+}
+.page-outline-list [data-topic] > button:hover {
+  background-color: var(--tmt-ui-surface-hover);
+}
+.page-outline-topic-chip {
+  flex: none;
 }
 :is(.page-outline[data-inline-pinned], .page-outline-float)
   .page-outline-list

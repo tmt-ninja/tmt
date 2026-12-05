@@ -248,7 +248,16 @@ fn block(out: &mut String, all: &Map<String, Value>, id: &str, block: &Value) {
         "divider" => out.push_str("<hr>\n"),
         "heading" => {
             let level = if props["level"] == 3 { 3 } else { 2 };
-            out.push_str(&format!("<h{level}>{}</h{level}>\n", rich(&block["text"])));
+            // A topic, the page's big ticket, is an H2 (#7243).
+            let topic = if level == 2 && props["topic"] == true {
+                " data-topic"
+            } else {
+                ""
+            };
+            out.push_str(&format!(
+                "<h{level}{topic}>{}</h{level}>\n",
+                rich(&block["text"])
+            ));
         }
         "table" => table(out, all, id, block),
         "card" => {
@@ -526,10 +535,27 @@ fn chart(out: &mut String, props: &Value) {
     out.push_str("</tbody></table></figure>\n");
 }
 
+/// A level 2 heading, and whether it is a topic (#7243).
+fn h2(block: &Value) -> Option<bool> {
+    (block["type"] == "heading" && block["props"]["level"] != 3)
+        .then(|| block["props"]["topic"] == true)
+}
+
 fn children(out: &mut String, all: &Map<String, Value>, parent: &str) {
     let items = live_children(all, parent);
+    // On the page's own level, a topic and everything up to the next H2 is one section (#7243).
+    let mut topic = false;
     let mut at = 0;
     while at < items.len() {
+        if let Some(marked) = h2(items[at].1).filter(|_| parent == "root") {
+            if topic {
+                out.push_str("</section>\n");
+            }
+            if marked {
+                out.push_str("<section data-topic>\n");
+            }
+            topic = marked;
+        }
         if is_item(items[at].1) {
             let end = items[at..]
                 .iter()
@@ -542,11 +568,14 @@ fn children(out: &mut String, all: &Map<String, Value>, parent: &str) {
             at += 1;
         }
     }
+    if topic {
+        out.push_str("</section>\n");
+    }
 }
 
 /// The first line of a rendering: the starter layer's section rhythm, which also marks the page as
 /// one that uses the design system, so Colab paints its plain elements with the editorial layer.
-const STARTER: &str = "<style>@layer tmt-starter{section{margin:0 0 16px}section>:last-child{margin-bottom:0}li.list-indent-gap{list-style:none}li.todo{list-style-type:\"\\2610  \"}li.done{list-style-type:\"\\2611  \"}}</style>\n";
+const STARTER: &str = "<style>@layer tmt-starter{section{margin:0 0 16px}section>:last-child{margin-bottom:0}section[data-topic]{padding:12px 16px;border:1px solid var(--tmt-ui-surface-rule,#e6e2da);border-radius:12px;background:var(--tmt-ui-surface-topic,#f6f4ef)}h2[data-topic]::before{content:\"Topic\";display:inline-block;margin-inline-end:8px;padding:0 6px;border:1px solid var(--tmt-ui-surface-rule,#e6e2da);border-radius:6px;font-size:13px;font-weight:500;line-height:1.4;vertical-align:middle}li.list-indent-gap{list-style:none}li.todo{list-style-type:\"\\2610  \"}li.done{list-style-type:\"\\2611  \"}}</style>\n";
 
 /// The page's live blocks as HTML, each block-level fragment on its own line; nothing for a page
 /// without live blocks.
@@ -705,6 +734,43 @@ mod tests {
                             Some(rich("Second", json!([]))),
                         ),
                     ),
+                ]),
+            ),
+            (
+                "a topic and what follows it up to the next H2 form one section (#7243)",
+                doc(vec![
+                    (
+                        1,
+                        block(
+                            "heading",
+                            root,
+                            "V",
+                            json!({"topic": true}),
+                            Some(rich("Search", json!([]))),
+                        ),
+                    ),
+                    (2, p("W", rich("Under the topic", json!([])))),
+                    (
+                        3,
+                        block(
+                            "heading",
+                            root,
+                            "X",
+                            json!({"level": 3}),
+                            Some(rich("Inside", json!([]))),
+                        ),
+                    ),
+                    (
+                        4,
+                        block(
+                            "heading",
+                            root,
+                            "Y",
+                            json!({}),
+                            Some(rich("Not a topic", json!([]))),
+                        ),
+                    ),
+                    (5, p("Z", rich("Outside", json!([])))),
                 ]),
             ),
             (

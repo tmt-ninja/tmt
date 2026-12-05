@@ -17,7 +17,8 @@ import { gzipSync } from 'node:zlib';
 // #7242: the shared floating bar passes pointer input through and lets inner routes scroll
 // underneath it. Long phone titles leave space beside the pill: 27,306 to 27,451, no headroom.
 // #7258: structural pointer hit areas for all laid-out bar children, 27,451 to 27,464.
-const approvedGzipBytes = 27_464;
+// #7243: the topic surface token in both themes, 27,464 to 27,482.
+const approvedGzipBytes = 27_482;
 /** #5794: the editorial layer is its own entry, loaded only by prose surfaces, so it has its own cap.
  * #5821: prose tables scroll under the compact width, 951 -> 999 bytes. Pending GUI approval with the
  * Linux CI measurement on its PR; no headroom. */
