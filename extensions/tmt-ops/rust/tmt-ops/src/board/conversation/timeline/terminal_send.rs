@@ -67,10 +67,11 @@ impl Session {
             .role(Role::Code)
             .patch(paint.look.role(Role::Track));
         // The approved line breaks by character, never at a space it would drop.
+        let substituted = code.patch(paint.look.role(Role::Waiting));
         let rows: Vec<Line<'static>> =
             terminal_send::hard_wrap(&terminal_send::visible(&send.line), outline.inner)
-                .into_iter()
-                .map(|row| Line::from(Span::styled(row, code)))
+                .iter()
+                .map(|row| units_line(row, code, substituted))
                 .collect();
         let zoomed = shown.zoomed.contains(&send.request);
         let folded = rows.len() > FOLDED_ROWS && !zoomed;
@@ -146,6 +147,34 @@ impl Session {
     }
 }
 
+/// A run of units: typed text in `code`, every stand-in in `substituted`, so a shown `⏎` or
+/// `\x1b` can never be mistaken for the same characters typed literally.
+fn units_line(
+    units: &[terminal_send::Unit],
+    code: ratatui::style::Style,
+    substituted: ratatui::style::Style,
+) -> Line<'static> {
+    let mut spans: Vec<Span<'static>> = Vec::new();
+    let mut run = String::new();
+    let mut marked = None;
+    for unit in units {
+        if marked.is_some_and(|marked| marked != unit.substituted) {
+            let style = if marked == Some(true) {
+                substituted
+            } else {
+                code
+            };
+            spans.push(Span::styled(std::mem::take(&mut run), style));
+        }
+        marked = Some(unit.substituted);
+        run.push_str(&unit.text);
+    }
+    if let Some(marked) = marked {
+        spans.push(Span::styled(run, if marked { substituted } else { code }));
+    }
+    Line::from(spans)
+}
+
 /// How a settled line ended, where, and who answered; an allowed one keeps what was typed.
 fn terminal_send_outcome(paint: &mut Paint<'_>, send: &Send, place: &str) {
     let glyph = |mark: Mark| mark.glyph(paint.glyphs);
@@ -174,10 +203,15 @@ fn terminal_send_outcome(paint: &mut Paint<'_>, send: &Send, place: &str) {
     }
     if matches!(send.state, State::Typed | State::Allowed) {
         spans.push(Span::styled(" · ", muted));
-        spans.push(Span::styled(
-            terminal_send::visible(&send.line),
-            paint.look.role(Role::Code),
-        ));
+        let code = paint.look.role(Role::Code);
+        spans.extend(
+            units_line(
+                &terminal_send::visible(&send.line),
+                code,
+                code.patch(paint.look.role(Role::Waiting)),
+            )
+            .spans,
+        );
     }
     for line in markdown::wrap_styled(
         Line::from(spans),

@@ -81,6 +81,25 @@ impl Send {
         })
     }
 
+    /// A send only Core's open listing knows yet: one still waiting, or just settled.
+    fn from_listed(listed: &Value) -> Option<Self> {
+        let mut send = Self {
+            request: listed["sendId"].as_str()?.to_owned(),
+            at_ms: listed["createdAtMs"].as_u64()?,
+            member_id: listed["memberId"].as_str()?.to_owned(),
+            member: None,
+            terminal: None,
+            line: listed["line"].as_str()?.to_owned(),
+            state: State::parse(listed["state"].as_str()?)?,
+            expires_at_ms: listed["expiresAtMs"].as_u64()?,
+            settled_at_ms: None,
+            failure: None,
+            via: None,
+        };
+        send.refresh(listed);
+        Some(send)
+    }
+
     /// Core's newer view of the same send: its live state and labels.
     fn refresh(&mut self, listed: &Value) {
         if let Some(state) = listed["state"].as_str().and_then(State::parse) {
@@ -102,37 +121,38 @@ pub(super) fn supported(operations: &[Value]) -> bool {
         .all(|name| operations.iter().any(|op| op.as_str() == Some(name)))
 }
 
-/// Every send `agent` asked `me` to allow that Core still retains, oldest first.
+/// Every send `agent` asked `me` to allow that Core still retains, oldest first. Settled
+/// ones come from this agent's own answered requests to me, so other agents' traffic never
+/// pushes them out; waiting ones, and every label, from Core's listing of open sends.
 pub(super) fn read(core: &Core, me: &str, agent: &str) -> Result<Vec<Send>, String> {
     let page = core
         .api(
             "requests.list",
-            json!({"recipientId": me, "limit": HISTORY_LIMIT}),
+            json!({"view": "results", "originatorId": agent, "recipientId": me, "limit": HISTORY_LIMIT}),
         )
         .map_err(|error| error.to_string())?;
     let mut sends: Vec<Send> = page["items"]
         .as_array()
         .into_iter()
         .flatten()
-        .filter(|item| item["sender"]["identityId"].as_str() == Some(agent))
         .filter_map(Send::from_history)
         .collect();
-    sends.sort_by(|a, b| (a.at_ms, &a.request).cmp(&(b.at_ms, &b.request)));
-    // Labels and a waiting line's live state come from Core's listing of open sends.
     let listed = core
         .api("terminalSends.list", json!({}))
         .map_err(|error| error.to_string())?;
-    let listed: BTreeMap<&str, &Value> = listed["sends"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(|send| Some((send["sendId"].as_str()?, send)))
-        .collect();
-    for send in &mut sends {
-        if let Some(listed) = listed.get(send.request.as_str()) {
-            send.refresh(listed);
+    for listed in listed["sends"].as_array().into_iter().flatten() {
+        if listed["senderId"].as_str() != Some(agent) {
+            continue;
+        }
+        let Some(request) = listed["sendId"].as_str() else {
+            continue;
+        };
+        match sends.iter_mut().find(|send| send.request == request) {
+            Some(send) => send.refresh(listed),
+            None => sends.extend(Send::from_listed(listed)),
         }
     }
+    sends.sort_by(|a, b| (a.at_ms, &a.request).cmp(&(b.at_ms, &b.request)));
     Ok(sends)
 }
 
@@ -385,48 +405,72 @@ impl super::app::App {
     }
 }
 
-/// The line exactly as it would be typed, with every control character visible as text.
-pub(super) fn visible(line: &str) -> String {
-    let mut out = String::with_capacity(line.len());
-    let body = line.trim_matches(' ');
+/// One shown unit of a line: a character as typed, or the visible stand-in for one that
+/// would otherwise be invisible or ambiguous (`substituted`), painted in its own style.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct Unit {
+    pub text: String,
+    pub substituted: bool,
+}
+
+/// Format characters that hide or reorder text: the set Core refuses in a line (#7184), so a
+/// line that reaches the board with one still shows it.
+fn hidden(c: char) -> bool {
+    matches!(c, '\u{00ad}' | '\u{034f}' | '\u{061c}' | '\u{180e}' | '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{feff}' | '\u{fff9}'..='\u{fffb}')
+}
+
+/// The line exactly as it would be typed: every control or hidden format character, and a
+/// leading or trailing space, shows as a distinct stand-in.
+pub(super) fn visible(line: &str) -> Vec<Unit> {
+    let shown = |text: String| Unit {
+        text,
+        substituted: true,
+    };
     let lead = line.len() - line.trim_start_matches(' ').len();
-    let trail = if body.is_empty() {
+    let trail = if line.trim_matches(' ').is_empty() {
         0
     } else {
         line.len() - line.trim_end_matches(' ').len()
     };
-    out.push_str(&"␠".repeat(lead));
-    for c in body.chars() {
-        match c {
-            '\r' | '\n' => out.push('⏎'),
-            '\t' => out.push('⇥'),
-            c if c.is_control() && u32::from(c) < 0x80 => {
-                out.push_str(&format!("\\x{:02x}", u32::from(c)));
-            }
-            c if c.is_control() => out.push_str(&c.escape_unicode().to_string()),
-            c => out.push(c),
-        }
-    }
-    out.push_str(&"␠".repeat(trail));
-    out
+    let count = line.chars().count();
+    line.chars()
+        .enumerate()
+        .map(|(index, c)| match c {
+            ' ' if index < lead || index >= count - trail => shown("␠".into()),
+            '\r' | '\n' => shown("⏎".into()),
+            '\t' => shown("⇥".into()),
+            c if c.is_control() && u32::from(c) < 0x80 => shown(format!("\\x{:02x}", u32::from(c))),
+            c if c.is_control() || hidden(c) => shown(c.escape_unicode().to_string()),
+            c => Unit {
+                text: c.into(),
+                substituted: false,
+            },
+        })
+        .collect()
 }
 
-/// `text` cut into rows of at most `width` cells, by character: no character is dropped or
-/// moved at a row break, so a wrapped line reads back exactly as it is typed.
-pub(super) fn hard_wrap(text: &str, width: usize) -> Vec<String> {
-    use unicode_width::UnicodeWidthChar;
-    let mut rows = vec![String::new()];
+/// The units cut into rows of at most `width` cells, never inside a unit: no character is
+/// dropped or moved at a row break, so a wrapped line reads back exactly as it is typed.
+pub(super) fn hard_wrap(units: &[Unit], width: usize) -> Vec<Vec<Unit>> {
+    use unicode_width::UnicodeWidthStr;
+    let mut rows = vec![Vec::new()];
     let mut used = 0;
-    for c in text.chars() {
-        let cells = c.width().unwrap_or(0);
+    for unit in units {
+        let cells = unit.text.width();
         if used + cells > width.max(1) && used > 0 {
-            rows.push(String::new());
+            rows.push(Vec::new());
             used = 0;
         }
-        rows.last_mut().expect("a row").push(c);
+        rows.last_mut().expect("a row").push(unit.clone());
         used += cells;
     }
     rows
+}
+
+/// What a row of units reads as, for tests.
+#[cfg(test)]
+pub(super) fn text(units: &[Unit]) -> String {
+    units.iter().map(|unit| unit.text.as_str()).collect()
 }
 
 #[cfg(test)]
@@ -475,9 +519,39 @@ mod tests {
 
     #[test]
     fn control_characters_show_as_text() {
-        assert_eq!(visible("a\tb\u{1b}[2J\r\u{85}"), "a⇥b\\x1b[2J⏎\\u{85}");
-        assert_eq!(visible("  ls -a "), "␠␠ls -a␠");
-        assert_eq!(hard_wrap("printf '%s' abc", 8), ["printf '", "%s' abc"]);
-        assert_eq!(hard_wrap("ab界c", 3), ["ab", "界c"]);
+        assert_eq!(
+            text(&visible("a\tb\u{1b}[2J\r\u{85}")),
+            "a⇥b\\x1b[2J⏎\\u{85}"
+        );
+        assert_eq!(text(&visible("  ls -a ")), "␠␠ls -a␠");
+        assert_eq!(
+            text(&visible("a\u{202e}b\u{200b}\u{feff}")),
+            "a\\u{202e}b\\u{200b}\\u{feff}"
+        );
+        let marked: Vec<bool> = visible(" a\u{2066}")
+            .iter()
+            .map(|unit| unit.substituted)
+            .collect();
+        assert_eq!(
+            marked,
+            [true, false, true],
+            "every stand-in is marked, the text is not"
+        );
+        let rows = hard_wrap(&visible("printf '%s' abc"), 8);
+        assert_eq!(
+            rows.iter().map(|row| text(row)).collect::<Vec<_>>(),
+            ["printf '", "%s' abc"]
+        );
+        let rows = hard_wrap(&visible("ab界c"), 3);
+        assert_eq!(
+            rows.iter().map(|row| text(row)).collect::<Vec<_>>(),
+            ["ab", "界c"]
+        );
+        let rows = hard_wrap(&visible("ab\u{1b}"), 4);
+        assert_eq!(
+            rows.iter().map(|row| text(row)).collect::<Vec<_>>(),
+            ["ab", "\\x1b"],
+            "a stand-in stays whole"
+        );
     }
 }

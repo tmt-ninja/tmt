@@ -75,7 +75,7 @@ pub(in crate::board) fn capture(scene: &str, look: crate::look::Look, width: u16
         vec![
             send(
                 "req_00000000-0000-4000-8000-000000000001",
-                "cargo test -p tmt-ops header::spinner",
+                "cargo test -p tmt-ops header::spinner ",
                 State::Typed,
                 900_000,
             ),
@@ -100,7 +100,7 @@ pub(in crate::board) fn capture(scene: &str, look: crate::look::Look, width: u16
         ]
     } else {
         let line = if scene == "terminal-send-folded" {
-            format!("printf '%s\\n' {}", "0123456789abcdef".repeat(40))
+            format!("printf '%s\\n' {} ", "0123456789abcdef".repeat(40))
         } else {
             "cargo test -p tmt-ops header::spinner".into()
         };
