@@ -98,7 +98,11 @@ for (const width of [1440, 390])
             '11px',
           );
           await expect(window.locator(byline).first()).toHaveCSS('font-size', '11px');
-          await expect(window.locator(byline).first()).toHaveCSS('line-height', '16.5px');
+          // Discussion uses whole-pixel bylines so the composer stays fixed at scroll end.
+          await expect(window.locator(byline).first()).toHaveCSS(
+            'line-height',
+            chat ? '16.5px' : '17px',
+          );
           await expect(window.locator('.conversation-composer')).toHaveCSS(
             'padding',
             chat ? '12px 16px 16px' : '12px 0px 16px',

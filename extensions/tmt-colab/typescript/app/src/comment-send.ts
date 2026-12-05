@@ -1,3 +1,4 @@
+import { createContext } from 'react';
 import type { AskAgainInput } from './ask-again.js';
 import type { AskBinding } from './ask-panel.js';
 import type { PreviewAttempt } from './ask-preview.js';
@@ -11,6 +12,12 @@ export type MessageSendFailure = {
   recipient: { machine: string; agent: string };
   input: AskAgainInput;
 };
+
+export const ThreadSendFailureContext = createContext<{
+  entries: readonly MessageSendFailure[];
+  record(failure: MessageSendFailure): void;
+  settle(failure: MessageSendFailure, outcome: { adopted?: boolean }): void;
+} | null>(null);
 
 /** An explicit trusted Send has already recorded this comment (or, with `batch`, these answer
  * comments, `origin` being the first) and frozen visible recipients. Each recipient gets one Ask.

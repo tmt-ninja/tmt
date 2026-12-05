@@ -1,11 +1,49 @@
-import { useContext } from 'react';
+import { useContext, useState, type ReactNode } from 'react';
 import { AgentChip } from './components/agent-chip.js';
 import { ConversationPresentation } from './components/conversation-presentation.js';
 import { AskAgainAction } from './ask-again.js';
 import type { AskBinding } from './ask-panel.js';
-import type { MessageSendFailure } from './comment-send.js';
+import { ThreadSendFailureContext, type MessageSendFailure } from './comment-send.js';
 import { NoticeLine } from './components/notice-line.js';
 import { FAILED_MARK, text } from './strings.js';
+
+function requestKey(failure: MessageSendFailure) {
+  const { message } = failure.input.context;
+  return JSON.stringify([
+    message.writer,
+    message.id,
+    failure.recipient.machine,
+    failure.recipient.agent,
+  ]);
+}
+
+/** The open page owns failed thread deliveries while its composers come and go. */
+export function ThreadSendFailureProvider({ children }: { children: ReactNode }) {
+  const [failures, setFailures] = useState<ReadonlyMap<string, MessageSendFailure>>(new Map());
+  return (
+    <ThreadSendFailureContext
+      value={{
+        entries: [...failures.values()],
+        record(failure) {
+          setFailures((previous) => new Map(previous).set(requestKey(failure), failure));
+        },
+        settle(failure, { adopted }) {
+          if (adopted === false) return;
+          const key = requestKey(failure);
+          setFailures((previous) => {
+            if (previous.get(key) !== failure) return previous;
+            const next = new Map(previous);
+            if (adopted === true) next.delete(key);
+            else next.set(key, { ...failure, uncertain: true });
+            return next;
+          });
+        },
+      }}
+    >
+      {children}
+    </ThreadSendFailureContext>
+  );
+}
 
 /** Retained pre-adoption/uncertain outcomes use the same explicit retry as annotations. */
 export function CommentSendFailures({

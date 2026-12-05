@@ -42,6 +42,7 @@ import { blockDraftClipboardText, restorable, type BlockDraftStore } from './blo
 import { blockTree } from './block-projection.js';
 import type { BlockRecord } from './block-model.js';
 import { blockLabel, ReplyBlockReferenceContext } from './reply-block-references.js';
+import { ThreadSendFailureProvider } from './comment-send-failures.js';
 import { AgentActivityProvider } from './components/agent-activity.js';
 import { RemoteAttention, RemotePresenceProvider } from './remote-header.js';
 import { PagePinNotice, PageProjects } from './page-projects.js';
@@ -4909,7 +4910,7 @@ function OpenPage({
                   }
                 >
                   <ReplyBlockReferenceContext value={replyBlockScope}>
-                    {content}
+                    <ThreadSendFailureProvider>{content}</ThreadSendFailureProvider>
                   </ReplyBlockReferenceContext>
                 </PendingMessageContext>
               )}
