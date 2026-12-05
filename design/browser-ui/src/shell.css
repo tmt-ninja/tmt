@@ -912,14 +912,6 @@ nav.tmt-ui-rail .tmt-ui-rail-group-action:disabled {
   );
   margin-block-start: calc(-1 * var(--tmt-ui-scroll-under-inset));
 }
-.tmt-ui-shell:has([data-shell-scroll-under]) .tmt-ui-shell-bar[data-flat-topbar] {
-  pointer-events: none;
-}
-.tmt-ui-shell:has([data-shell-scroll-under])
-  .tmt-ui-shell-bar[data-flat-topbar]
-  :is(button, a[href], input, select, textarea, [role='button'], [role='link']) {
-  pointer-events: auto;
-}
 /* A route's first margin belongs inside its content box, even on a short page. */
 .tmt-ui-shell[data-hosted-topbar] .tmt-ui-shell-main {
   display: flow-root;
@@ -929,22 +921,27 @@ nav.tmt-ui-rail .tmt-ui-rail-group-action:disabled {
   white-space: normal;
   overflow-wrap: anywhere;
 }
-/* The flat bar shares the page canvas, at rest and scrolled: content passes under the bare bar
-   area, and only the pill keeps its own fill. */
-.tmt-ui-shell[data-hosted-topbar] .tmt-ui-shell-bar,
-.tmt-ui-shell[data-hosted-topbar] .tmt-ui-shell-bar > .tmt-ui-topbar,
-.tmt-ui-shell-bar[data-flat-topbar='flat'],
-.tmt-ui-shell-bar[data-flat-topbar='flat'] > .tmt-ui-topbar {
+/* Content scrolls under the transparent bar and remains available for pointer input. */
+:is(
+  .tmt-ui-shell[data-hosted-topbar] .tmt-ui-shell-bar,
+  .tmt-ui-shell-bar[data-flat-topbar='flat']
+) {
+  background: transparent;
+  pointer-events: none;
+}
+:is(.tmt-ui-shell[data-hosted-topbar] .tmt-ui-shell-bar, .tmt-ui-shell-bar[data-flat-topbar='flat'])
+  > .tmt-ui-topbar {
   background: transparent;
 }
-.tmt-ui-shell-bar[data-flat-topbar]::after {
-  content: none;
+:is(.tmt-ui-shell[data-hosted-topbar] .tmt-ui-shell-bar, .tmt-ui-shell-bar[data-flat-topbar='flat'])
+  :where(button, a[href], input, select, textarea, summary, [role='button'], [role='link']) {
+  pointer-events: auto;
 }
-/* The shell-owned route identity is used only in mounted app chrome. */
+/* The shell-owned route identity elides before the pill fills the phone's bar. */
 .tmt-ui-topbar[data-pill-title] .tmt-ui-shell-open {
   flex: 0 1 auto;
   min-inline-size: 0;
-  max-inline-size: min(620px, 100%);
+  max-inline-size: min(620px, calc(100% - var(--tmt-ui-space-2xl)));
 }
 .tmt-ui-topbar[data-pill-title] .tmt-ui-shell-open > :not(.tmt-ui-shell-pill-identity) {
   flex-shrink: 0;

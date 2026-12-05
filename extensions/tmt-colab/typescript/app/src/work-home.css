@@ -1,15 +1,8 @@
-/* The List view scrolls within the viewport. */
-.colab-work-tabs[data-work-view='list'] {
-  height: calc(
-    100dvh - var(--colab-header-height) - var(--tmt-ui-shell-lead, 0px) -
-      var(--colab-footer-height, 0px)
-  );
-}
-.colab-work-tabs[data-work-view='list'] .home[data-page-list]:not([data-shell-scroll-under]) {
-  height: 100%;
-}
 /* Work home (#6474): the page's layout around the browser-ui Work home parts, as the spec's Work
    mockup lays it out. The parts own their own look. */
+.work-home.tmt-ui-page {
+  padding-inline: 0;
+}
 .work-home-body {
   padding-block: var(--tmt-ui-space-l) 64px;
   color: var(--tmt-ui-color-text);
@@ -18,7 +11,7 @@
   display: flex;
   flex-wrap: wrap;
   gap: 16px;
-  align-items: flex-start;
+  align-items: flex-end;
   justify-content: space-between;
 }
 .work-home-body .tmt-page-list-pins {

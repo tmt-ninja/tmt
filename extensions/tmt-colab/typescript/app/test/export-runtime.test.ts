@@ -21,13 +21,16 @@ it('keeps app shell enhancements out of frame and export styles while styling au
   // live in the app-only section and must never reach an authored frame or standalone export.
   const start = '/* App shell rules */';
   const end = '/* App shell end */';
-  const flatBar = '.tmt-ui-shell-bar[data-flat-topbar]';
+  const flatBar = '.tmt-ui-shell-bar[data-flat-topbar=flat]';
+  const scrollUnder = 'data-shell-scroll-under';
   const appOnly = shared.slice(shared.indexOf(start) + start.length, shared.indexOf(end));
   expect(appOnly).toContain(flatBar);
+  expect(appOnly).toContain(`.tmt-ui-shell [${scrollUnder}=inner]`);
   expect(appOnly).toContain('.tmt-ui-topbar[data-pill-title]');
   for (const css of [staticCss, pageUiStyle]) {
     expect(css).not.toContain(start);
     expect(css).not.toContain('data-flat-topbar');
+    expect(css).not.toContain(scrollUnder);
     expect(css).not.toContain('data-pill-title');
     for (const rule of [
       '.tmt-ui-shell-open',

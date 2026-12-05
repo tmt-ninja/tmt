@@ -8,7 +8,12 @@ import { ShortcutDialog } from './shortcut-dialogs.js';
 import type { Shortcut } from './shortcuts.js';
 import { rereadInPlace, useSummaryFill } from './home-fill.js';
 import { useHomeSpace, useSpaceTitle } from './home-space.js';
-import { BrowserMenu, BrowserProgressBar, type BrowserTab } from '@tmt/browser-ui/react';
+import {
+  BrowserMenu,
+  BrowserProgressBar,
+  useShellBar,
+  type BrowserTab,
+} from '@tmt/browser-ui/react';
 import { getRouteApi, useRouter } from '@tanstack/react-router';
 import {
   Archive,
@@ -288,6 +293,35 @@ export function Home({ routeId }: { routeId: '/' | '/work/list' }) {
   const filteredPages = filterPages(scoped, filter, sort);
   const pages = sortDirection === 'ascending' ? filteredPages : [...filteredPages].reverse();
   const section = useRef<HTMLElement>(null);
+  const shellBar = useShellBar();
+  useLayoutEffect(() => {
+    const root = section.current;
+    if (!root || !shellBar) return;
+    const list = root;
+    const resize = new ResizeObserver(measure);
+    resize.observe(list);
+    let pill: HTMLElement | null = null;
+    function measure() {
+      const next = shellBar?.querySelector<HTMLElement>('.tmt-ui-shell-open') ?? null;
+      if (next !== pill) {
+        if (pill) resize.unobserve(pill);
+        pill = next;
+        if (pill) resize.observe(pill);
+      }
+      const padding = Number.parseFloat(getComputedStyle(list).paddingInlineStart);
+      const rowLeft = list.getBoundingClientRect().left + padding;
+      const overlap = pill ? pill.getBoundingClientRect().right - rowLeft : 0;
+      list.style.setProperty('--colab-list-pill-overlap', `${overlap}px`);
+    }
+    const mutations = new MutationObserver(measure);
+    mutations.observe(shellBar, { childList: true, subtree: true });
+    measure();
+    return () => {
+      mutations.disconnect();
+      resize.disconnect();
+      root.style.removeProperty('--colab-list-pill-overlap');
+    };
+  }, [shellBar]);
   const listEnd = useRef<HTMLParagraphElement>(null);
   const controlsBoundary = useRef<HTMLDivElement>(null);
   const [compact, setCompact] = useState(false);
