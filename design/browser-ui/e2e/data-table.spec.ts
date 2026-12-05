@@ -243,3 +243,19 @@ test('at 390 a table with no actions or menu still has a menu for its menu colum
   await open(page, 1440, 'plain');
   await expect(page.getByRole('button', { name: /^More for / })).toHaveCount(0);
 });
+
+test('a menu-only column is a fact in the row menu at every width, never a grid column', async ({
+  page,
+}) => {
+  for (const width of [1440, 390]) {
+    // With no actions or menu of its own, the table still has a menu for the fact.
+    await open(page, width, 'plain&facts');
+    await expect(page.getByRole('columnheader', { name: 'Page ID' })).toHaveCount(0);
+    const row = rows(page).nth(1);
+    await row.getByRole('button', { name: /^More for / }).click();
+    await expect(
+      page.getByRole('menu').locator('.tmt-data-table-menu-fact', { hasText: 'Page ID:' }),
+    ).toHaveText(/^Page ID: \S+$/);
+    await page.keyboard.press('Escape');
+  }
+});
