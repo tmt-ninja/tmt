@@ -546,7 +546,7 @@ jobs:
     with:
       scope: ${{ needs.changes.outputs.native_scope }}
       save-cache: ${{ github.ref == 'refs/heads/main' && (needs.changes.outputs.verify == 'false' || needs.changes.outputs.main_full_admitted == 'true') }}
-      partitions: 3
+      partitions: ${{ needs.changes.outputs.native_scope == 'full' && 4 || 3 }}
 
   # Native process contracts runs as one fixture build and two test shards, so the
   # serial process suite is about half as long on the merge-group path. The shards

@@ -1,5 +1,5 @@
 {
-  "baseline": "Workspace child p90s: #3283 weekly report, 2026-10-19 (n=31-35), issuecomment-6257514274. PR gate median retains the #3284 K2 series (n=5); PR gate p90 retains 1095s. Other jobs and MG gate limits retain #3230. K=3 (#3284, 2026-11-01): partition 3 provisionally takes partition 2's limits until two weekly reports have K=3 samples. Native process shard p90s: #6219 REST gate-time measurement, 2026-11-11, newest 40 successful runs per PR/MG event; shard 1 n=31/36, shard 2 n=31/35. Replaces only the stale process aggregate row; other limits unchanged.",
+  "baseline": "Workspace child p90s: #3283 weekly report, 2026-10-19 (n=31-35), issuecomment-6257514274. PR gate median retains the #3284 K2 series (n=5); PR gate p90 retains 1095s. Other jobs and MG gate limits retain #3230. Historical K=3 (#3284, 2026-11-01): partition 3 inherited partition 2's limits. Full K=4 (#7096) retains the existing rows; add a partition 4 budget after hosted PR/MG samples. Native process shard p90s: #6219 REST gate-time measurement, 2026-11-11, newest 40 successful runs per PR/MG event; shard 1 n=31/36, shard 2 n=31/35. Replaces only the stale process aggregate row; other limits unchanged.",
   "gate": {
     "pull_request": { "median": 710, "p90": 1095 },
     "merge_group": { "median": 790, "p90": 911 }

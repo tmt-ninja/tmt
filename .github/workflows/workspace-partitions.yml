@@ -50,7 +50,7 @@ jobs:
           SCOPE: ${{ inputs.scope }}
           K: ${{ inputs.partitions }}
         run: |
-          node -e 'if (!["full","ops"].includes(process.env.SCOPE)) throw Error("unknown native scope"); const k=Number(process.env.K); if (![2,3].includes(k)) throw Error("partition count"); console.log("matrix="+JSON.stringify(Array.from({length:k},(_,i)=>i+1)));' >> "$GITHUB_OUTPUT"
+          node -e 'if (!["full","ops"].includes(process.env.SCOPE)) throw Error("unknown native scope"); const k=Number(process.env.K); if (!(process.env.SCOPE === "full" ? [2,3,4] : [2,3]).includes(k)) throw Error("partition count"); console.log("matrix="+JSON.stringify(Array.from({length:k},(_,i)=>i+1)));' >> "$GITHUB_OUTPUT"
       - name: Install pinned Rust toolchains
         id: toolchain
         run: sh scripts/install-ci-rust.sh 1.97.0 --profile minimal --component rustfmt,clippy
@@ -194,6 +194,7 @@ jobs:
         id: selection
         env:
           SCOPE: ${{ inputs.scope }}
+          EXPECTED_PARTITIONS: ${{ inputs.partitions }}
           PRODUCER_RESULT: ${{ needs.producer.result }}
           CONSUMERS_RESULT: ${{ needs.consumers.result }}
           PRODUCER_RECEIPT: ${{ needs.producer.outputs.receipt }}

@@ -309,7 +309,7 @@ Full scope calls `workspace-partitions.yml` under the workspace worker ID; Ops
 keeps Cargo/architecture verification. The producer retains independent Cargo/libtest
 discovery with a nonempty active Remote inventory, separate doctests and a development build. A package-only `cargo check --locked -p tmt-remote --tests` type-checks Remote
 without workspace feature unification. Required `partitions`
-(K) admits 2 or 3. Each Ubuntu consumer admits producer source/run/toolchain/archive digest
+(K) admits 2–4 for full scope and 2–3 for Ops. Each Ubuntu consumer admits producer source/run/toolchain/archive digest
 separately from execution attempt, proves its slice and records actual PASS identities.
 The always-run collector rejects missing/skipped/failed/overlapping/foreign results
 before native aggregation; counts never replace exact non-ignored case coverage.
@@ -328,7 +328,10 @@ closure IDs/digests. Schema 2 separates producer from actual execution attempt;
 result names contain both. Cargo-built runtime examples are archive inputs and
 consumers verify restored executable paths before testing.
 
-`ci.yml` runs K=3 partitions (#3284). Recovery admits K=2 or 3; collection selects each partition's latest actual success
+`ci.yml` uses four consumers for full scope (#7096). Ops retains its existing
+Cargo/architecture route without consumers. The trusted-main workspace result
+requires collection bound to the requested count. Recovery admits 2–4 partitions
+and selects each partition's latest actual success
 within three attempts of one producer generation. Newer failed/cancelled/incomplete executions refuse,
 never falling back. Attempt start time plus exact earlier-success fingerprint
 identifies copied retained jobs with new IDs. Ambiguous/unavailable metadata,
@@ -344,8 +347,8 @@ hashes with unchanged aggregate counts and exact-once proof. Failed-jobs recover
 is [qualified for unchanged-source K=2](https://github.com/pj-tmt/tmt/issues/3571#issuecomment-6250385665)
 within these bounds; missing/expired/ambiguous evidence or changed producer requires
 re-run all jobs. This grants no publication/workflow-dispatch authority.
-The four workspace job p90 budgets use the weekly report's 31–35 samples for both
-events; other MG limits stay unchanged.
+Existing workspace job budgets retain their measured rows during the transition.
+Record a budget for partition 4 after hosted PR and merge-group measurements.
 Infra reverts if those runs exceed the pre-rollout 886 s MG median wall or 13.9
 workspace runner-minutes, or show an unexplained equivalence failure.
 Budget provenance stays in the JSON below.

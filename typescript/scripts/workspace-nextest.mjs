@@ -165,10 +165,12 @@ function admittedCases(cases) {
   return cases;
 }
 
+const supportedPartitionCount = (count) => Number.isInteger(count) && count >= 2 && count <= 4;
+
 /** Preserve pinned nextest suite/test order after independently admitting every identity. */
 export function partitionCases(cases, index, total) {
   admittedCases(cases);
-  assert.ok(Number.isInteger(total) && total >= 2 && total <= 3, 'partition count');
+  assert.ok(supportedPartitionCount(total), 'partition count');
   assert.ok(Number.isInteger(index) && index >= 1 && index <= total, 'partition index');
   return cases
     .filter((test) => !test.ignored)
@@ -360,7 +362,7 @@ export function admitProducerReceipt(receipt, expectedRun, producerResult) {
   const c = attemptNumber(expectedRun.attempt);
   assert.ok(a <= c && c - a <= 2, 'producer generation attempt bound; rerun all jobs');
   admitMachineIdentity(proof.producerIdentity, { ...expectedRun, attempt: String(a) });
-  assert.ok(proof.partitions === 2 || proof.partitions === 3, 'receipt partition count');
+  assert.ok(supportedPartitionCount(proof.partitions), 'receipt partition count');
   digest(proof.manifestSha256);
   digest(proof.archive?.sha256);
   assert.ok(
@@ -476,8 +478,23 @@ export function createRecoveryReader(repository, execute = runPackedCommand, clo
 }
 
 /** Select actual executions, not the synthetic job IDs GitHub assigns retained successes. */
-export function planPartitionRecovery(receipt, collectorIdentity, states, read, workflowHead) {
+export function planPartitionRecovery(
+  receipt,
+  collectorIdentity,
+  states,
+  read,
+  workflowHead,
+  expectedPartitions
+) {
   admitProducerReceipt(receipt, collectorIdentity, states.producer);
+  if (expectedPartitions !== undefined) {
+    assert.ok(supportedPartitionCount(expectedPartitions), 'invalid requested partition count');
+    assert.equal(
+      receipt.proof.partitions,
+      expectedPartitions,
+      'producer receipt differs from requested partition count'
+    );
+  }
   assert.equal(states.consumers, 'success', 'workspace worker failed or skipped');
   const producer = receipt.proof.producerIdentity;
   const a = attemptNumber(producer.attempt);
@@ -548,7 +565,7 @@ export function planPartitionRecovery(receipt, collectorIdentity, states, read, 
       assert.equal(job.head_sha, workflowHead, 'foreign job source');
       assert.ok(typeof job.name === 'string', 'missing job label');
       const label =
-        /^(?:(.*) \/ )?(Compile workspace test closure|Execute partition ([1-3]))$/.exec(job.name);
+        /^(?:(.*) \/ )?(Compile workspace test closure|Execute partition ([1-4]))$/.exec(job.name);
       if (!label) {
         assert.ok(
           !job.name.includes('Execute partition') &&
@@ -1081,7 +1098,8 @@ if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.me
       collector,
       states,
       read,
-      process.env.WORKFLOW_HEAD_SHA
+      process.env.WORKFLOW_HEAD_SHA,
+      Number(process.env.EXPECTED_PARTITIONS)
     );
     writeJSON(path.join(directory, 'selection.json'), selection);
     assert.ok(process.env.GITHUB_OUTPUT, 'collector output port missing');
