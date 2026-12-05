@@ -697,7 +697,6 @@ describe('native curl bootstrap', () => {
     await withSandbox(async (sandbox) => {
       const targets = [
         'aarch64-apple-darwin',
-        'x86_64-apple-darwin',
         'aarch64-unknown-linux-musl',
         'x86_64-unknown-linux-musl',
       ];
@@ -730,6 +729,11 @@ describe('native curl bootstrap', () => {
       expect(run.result.status).toBe(0);
       expect(readFileSync(run.curlLog, 'utf8')).toContain(path.basename(host!.archive));
       expectCleanStage(run.stage);
+
+      const retired = await createFixture(sandbox, { target: 'x86_64-apple-darwin' });
+      await expect(
+        generateNativeBootstrap(retired.manifest, path.dirname(retired.archive))
+      ).rejects.toThrow('Unsupported bootstrap target');
 
       const incomplete = structuredClone(combined);
       delete incomplete.artifacts[path.basename(foreignArchive)];

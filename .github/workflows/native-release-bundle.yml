@@ -1,6 +1,6 @@
 name: Native release bundle
 
-# One pipeline for one product: build the four targets and verify installation on three, assemble the
+# One pipeline for one product: build and verify the three targets, assemble the
 # authoritative manifest, verify the final bundle on matching hosts and, for a draft
 # release, attach it, evaluate the publication gates, publish it and check the published
 # release. Called once per draft by `native-release.yml`, which owns the per-tag concurrency

@@ -43,17 +43,13 @@ function macOsTool(name, cwd, inspect = runPackedCommand) {
   return tool;
 }
 
-/** Inspect bytes, not process.arch: Rosetta can execute an accidental arm64 binary. */
+/** Inspect the executable bytes independently of the verification process architecture. */
 export function assertMacOsArchitecture(executable, target, options, inspect = runPackedCommand) {
   if (!target.endsWith('-apple-darwin')) return;
-  const expected = {
-    'x86_64-apple-darwin': 'x86_64',
-    'aarch64-apple-darwin': 'arm64',
-  }[target];
-  assert(expected, 'Unsupported macOS verification target');
+  assert.equal(target, 'aarch64-apple-darwin', 'Unsupported macOS verification target');
   const lipo = macOsTool('lipo', options.cwd, inspect);
   const actual = inspect(lipo, ['-archs', executable], options).trim();
-  assert.equal(actual, expected, `Executable must contain exactly ${expected}: ${executable}`);
+  assert.equal(actual, 'arm64', `Executable must contain exactly arm64: ${executable}`);
 }
 
 function verifyLinkage(executable, cwd, env, subject) {

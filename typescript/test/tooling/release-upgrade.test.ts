@@ -92,12 +92,7 @@ const prefixOf = (product: string) => (product === 'cli' ? 'tmt-cli' : `tmt-${pr
 const contents = new Map<number, string>();
 let nextId = 1;
 
-const TARGETS = [
-  'aarch64-apple-darwin',
-  'aarch64-unknown-linux-musl',
-  'x86_64-apple-darwin',
-  'x86_64-unknown-linux-musl',
-];
+const TARGETS = ['aarch64-apple-darwin', 'aarch64-unknown-linux-musl', 'x86_64-unknown-linux-musl'];
 
 function release(
   tag: string,
@@ -1527,10 +1522,10 @@ describe('failureCause and combineFailures', () => {
       combineFailures([
         { target: 'x86_64-unknown-linux-musl', log: ops },
         { target: 'aarch64-apple-darwin', log: ops },
-        { target: 'x86_64-apple-darwin', log: trace('Error: a downgrade was accepted') },
+        { target: 'aarch64-unknown-linux-musl', log: trace('Error: a downgrade was accepted') },
       ])
     ).toBe(
-      'no ops command (aarch64-apple-darwin, x86_64-unknown-linux-musl); a downgrade was accepted (x86_64-apple-darwin)'
+      'no ops command (aarch64-apple-darwin, x86_64-unknown-linux-musl); a downgrade was accepted (aarch64-unknown-linux-musl)'
     );
     const many = combineFailures(
       Array.from({ length: 8 }, (_, index) => ({
@@ -1624,7 +1619,7 @@ describe('release-upgrade.mjs', () => {
   it('names why the hosts failed from their logs, offline, and is empty when none failed', () => {
     const run = fakeGh([]);
     const logs = path.join(root, 'logs');
-    for (const target of ['aarch64-apple-darwin', 'x86_64-apple-darwin']) {
+    for (const target of ['aarch64-apple-darwin', 'aarch64-unknown-linux-musl']) {
       mkdirSync(path.join(logs, `upgrade-proof-log-${target}`), { recursive: true });
       writeFileSync(
         path.join(logs, `upgrade-proof-log-${target}`, 'upgrade-proof.log'),
@@ -1636,7 +1631,7 @@ describe('release-upgrade.mjs', () => {
     expect(failed.status).toBe(0);
     expect(failed.stderr).toContain('The upgrade proof failed: Native archive checksum mismatch');
     expect(run.output()).toBe(
-      'reason=Native archive checksum mismatch (aarch64-apple-darwin, x86_64-apple-darwin)\n'
+      'reason=Native archive checksum mismatch (aarch64-apple-darwin, aarch64-unknown-linux-musl)\n'
     );
     const none = run(['reason', '--directory', path.join(root, 'no-logs')]);
     expect(none.status).toBe(0);

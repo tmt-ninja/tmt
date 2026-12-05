@@ -10,12 +10,7 @@ const { assertDependencyNotices } = (await import(
 )) as { assertDependencyNotices(notices: string): void };
 
 const roots: string[] = [];
-const targets = [
-  'aarch64-apple-darwin',
-  'x86_64-apple-darwin',
-  'aarch64-unknown-linux-musl',
-  'x86_64-unknown-linux-musl',
-];
+const targets = ['aarch64-apple-darwin', 'aarch64-unknown-linux-musl', 'x86_64-unknown-linux-musl'];
 const products = ['cli', 'digest', 'ops', 'colab', 'remote', 'driver-herdr'];
 
 afterEach(() => {

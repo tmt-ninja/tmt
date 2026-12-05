@@ -82,10 +82,9 @@ The native build planner and host safety hook share a byte-oriented stdin reader
 `EAGAIN` on non-blocking pipes. EOF ends input; other descriptor errors propagate
 through each caller's existing error path. Planning uses the shared Node pin.
 
-The persistent `release-version-injection.yml` PR check proves CLI, Ops, Remote and Colab on
-four native hosts. Callers provide pinned Node through `setup-tooling`, selecting
-x64 for Intel verification. `.github/actions/inject-release-version` consumes that
-Node without reinstalling it or changing its architecture. The proof reuses the
+The persistent `release-version-injection.yml` check uses Linux on PRs and all three
+native hosts on main pushes and scheduled runs. Callers provide pinned Node through
+`setup-tooling`; the injection action uses that Node as provided. The proof reuses the
 action, fetches locked dependencies, captures the source/version contract, proves full locked
 metadata rejects a changed-version stale lock, updates only implied entries
 offline, then verifies the source, dist plan/build and extracted binary. Tagless
@@ -114,9 +113,8 @@ never maps tags through those parents.
 For authorized local proof, follow the shared-host build/disk rules and use one
 Cargo target. Build `tmt-release-tool` first; Node finds its `release-version`
 binary at that target's `debug/` (or default `rust/target/debug/`).
-The TOML helper uses the module's 60-second process bound to allow cold Rosetta
+The TOML helper uses the module's 60-second process bound to allow cold process
 startup; timeout, signal and nonzero-exit failures still fail the source gate.
-Include cold helper startup when rehearsing the Intel-host upgrade proof.
 Run
 `release-version-injection.mjs prepare <checkout> <snapshot-outside-checkout>
 <product> <tag>`; an empty tag selects the shared non-publishing preparation version. When
@@ -143,7 +141,7 @@ cuts continue independently. The hourly minute-17 cut allocates both products
 automatically once a supporting CLI is published; retain its public-smoke
 acceptance before product publication. No manual dispatch is needed.
 
-Use the same four-target archive gate and three-host installation, upgrade and public-smoke gates as
+Use the same three-host archive, installation, upgrade and public-smoke gates as
 other extensions. The first release has no previous version to upgrade; later
 cuts use the newest lower published product version. Both remain prereleases
 with `latest=false`. Remote archives carry its executable and the three shared

@@ -137,9 +137,9 @@ schedule run both macOS runtime builds and packed installs; each main push also 
 `release-rehearsal.yml` for the products it selects, in its own workflow so main verification
 never waits on macOS, whose prepare stages build, verify and upgrade-prove both Darwin targets; `release-version-injection.yml` runs its macOS hosts on main push and
 daily (PRs run Linux only); and every release's `native-release-prepare.yml` assembles and
-proves all four targets before any publish. A macOS-only break is found after merge and
+proves all three targets before any publish. A macOS-only break is found after merge and
 fixed forward. The [runtime smoke matrix](../../tmt-e2e/references/runtime-smoke-matrix.md)
-owns Rosetta wrapping, installed-byte architecture admission and advisory Intel coverage.
+owns installed-byte architecture admission.
 
 `Code quality` verifies the private browser leaf with frozen, lifecycle-script-free
 installation and nonempty filtered CSS-equality/type/lint/format/package checks.
@@ -239,8 +239,7 @@ CI disables dev debug info/incremental compilation; release profiles follow mani
 CI consumers and `colab-browser.yml` use [install-ci-rust.sh](../../../../scripts/install-ci-rust.sh)
 to retain the requested host toolchain before restore, preserving components,
 targets and manifest MSRV; runner-image extras are removed only on disposable Actions VMs.
-`native-intel.yml` retains Intel `runtime-${TARGET}` setup; the upgrade proof keeps
-its `RUSTUP_TOOLCHAIN` and source-scoped `CARGO_TARGET_DIR`. Pairing/project-release,
+The upgrade proof keeps its `RUSTUP_TOOLCHAIN` and source-scoped `CARGO_TARGET_DIR`. Pairing/project-release,
 bundle/prepare metadata and `release.yml` keep their own environment families,
 without CI dev-debug settings; release prepare/version injection use separate
 product/target keys. [Workflow definitions](../../../../.github/workflows) own these
@@ -403,7 +402,7 @@ condition. An entry may list both, or name a `releaseOnly` reason instead. The r
 rehearsal is mainPush coverage: it rehearses the products the push's `before..sha` diff
 selects. A push superseded while pending, or one whose selection missed an input, is
 rehearsed by the nightly all-products `release-rehearsal.yml`, and no release skips the
-four-target prepare proofs. Separate
+three-target prepare proofs. Separate
 selectors (such as
 `release-rehearsal.mjs`) name `selection.source`, which must emit the output.
 Always-selected verification uses `selection.kind: "always"` and the actual incident
