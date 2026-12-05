@@ -123,7 +123,7 @@ const recordedExamples: Omit<RecordedComponent, 'source'>[] = [
       { name: 'Column labels', row: 11, text: 'SQUAD / AGENT' },
       { name: 'Group', row: 13, text: 'product' },
       { name: 'Selected row', row: 14, text: 'worker' },
-      { name: 'Effective open shortcut', row: 14, text: 'z open' },
+      { name: 'Effective open shortcut', row: 14, text: 'J open' },
     ],
     states: [
       {
@@ -625,7 +625,7 @@ const recordedParts: RecordedComponent[] = [
     source: [widget('terminal'), board('terminal_tab/paint')],
     anatomy: sample('frame-live', [0, 7]),
     parts: [
-      { name: 'Header with the way back', row: 1, text: 'ctrl-g' },
+      { name: 'Header with the way back', row: 1, text: '^G' },
       { name: 'Captured prompt', row: 2, text: '$ cargo test' },
       { name: 'Captured output', row: 6, text: 'test a ... ok' },
     ],
