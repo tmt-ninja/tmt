@@ -106,7 +106,10 @@ const showAll = (page: Page) =>
 test('opening the page list shows owner activity for a page without a PR', async ({ page }) => {
   await mount(page, 'owner-activity');
   const row = rows(page).filter({ hasText: 'Owner activity page' });
-  await expect(row.getByText('In progress', { exact: true })).toBeVisible();
+  // The stage is a fact in the row menu (#7113).
+  await row.getByRole('button', { name: /^More for/ }).click();
+  await expect(page.getByRole('menu').locator('.tmt-page-list-stage')).toHaveText('In progress');
+  await page.keyboard.press('Escape');
   expect(await page.evaluate(() => window.__activityReads)).toBe(1);
 });
 
@@ -627,20 +630,23 @@ const operations = (page: Page) => page.evaluate(() => window.__pageOperations);
 const confirmDialog = (page: Page, name: string) => page.getByRole('dialog', { name });
 const status = (page: Page) => app(page).locator('.page-list-status');
 
-test('a page waiting on the viewer shows a dot in the waiting colour with the word and its count', async ({
+test('a page waiting on the viewer shows its count in Needs you, and the waiting dot with the word in its menu', async ({
   page,
 }) => {
   await mount(page);
-  const waiting = rows(page)
-    .filter({ hasText: 'Alpha plan' })
-    .locator('.tmt-page-list-stage[data-stage=needs]');
+  const alpha = rows(page).filter({ hasText: 'Alpha plan' });
+  await expect(alpha.locator('.tmt-page-list-waiting')).toHaveText('1');
+  // A row that waits is not otherwise marked: no rule, nothing that reads as a selection.
+  await expect(alpha).not.toHaveAttribute('data-needs-you');
+  await expect(
+    rows(page).filter({ hasText: 'Beta review' }).locator('.tmt-page-list-waiting'),
+  ).toHaveCount(0);
+  // Its stage, in the row menu (#7113), keeps the dot in the waiting colour, the word and the count.
+  await alpha.getByRole('button', { name: 'More for Alpha plan' }).click();
+  const waiting = page.getByRole('menu').locator('.tmt-page-list-stage[data-stage=needs]');
   await expect(waiting).toHaveText('Needs you · 1');
   await expect(waiting.locator('.tmt-page-list-stage-dot')).toBeVisible();
-  // A row that waits is not otherwise marked: no rule, nothing that reads as a selection.
-  await expect(rows(page).filter({ hasText: 'Alpha plan' })).not.toHaveAttribute('data-needs-you');
-  await expect(
-    rows(page).filter({ hasText: 'Beta review' }).locator('.tmt-page-list-stage[data-stage=needs]'),
-  ).toHaveCount(0);
+  await page.keyboard.press('Escape');
 });
 
 test('row actions show on hover and focus; a row opens in a new tab without leaving the list', async ({
