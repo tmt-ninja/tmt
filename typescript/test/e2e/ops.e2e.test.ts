@@ -828,8 +828,8 @@ exec ${quote(peer)} ${quote(fixture.executables.cli.executable)} ${quote(scenari
       ]);
       fixture.tmux(['send-keys', '-t', board, 'Enter']);
       await searchMember(fixture, board, 'worker');
-      await fixture.waitForCapture((screen) => screen.includes('r rename'), board);
-      fixture.tmux(['send-keys', '-t', board, 'r']);
+      await fixture.waitForCapture((screen) => screen.includes('e rename'), board);
+      fixture.tmux(['send-keys', '-t', board, 'e']);
       await fixture.waitForCapture(
         (screen) => screen.includes('Edit member · worker') && /More\s+current effort/.test(screen),
         board
@@ -1802,7 +1802,7 @@ exec ${quote(peer)} ${quote(fixture.executables.cli.executable)} ${quote(scenari
           ?.split('│')[0];
       const checklistTab = (screen: string) =>
         screen.match(
-          /\bT[ \t]+Talk[ \t]+M[ \t]+Measure[ \t]+C[ \t]+(Checklist(?: [0-9]+)?)[ \t]*$/m
+          /\bT[ \t]+Talk[ \t]+M[ \t]+Measure[ \t]+\^L[ \t]+(Checklist(?: [0-9]+)?)[ \t]*$/m
         )?.[1];
       await fixture.waitForCapture(
         (screen) => screen.includes('OPS / UI') && screen.includes('Scope: product'),
@@ -1823,7 +1823,7 @@ exec ${quote(peer)} ${quote(fixture.executables.cli.executable)} ${quote(scenari
           !screen.includes('1 todo · 0 done'),
         shell.pane
       );
-      fixture.tmux(['send-keys', '-t', shell.pane, 'C']);
+      fixture.tmux(['send-keys', '-t', shell.pane, 'C-l']);
       await fixture.waitForCapture(
         (screen) =>
           screen.includes('Todo · 1') &&
@@ -2722,7 +2722,7 @@ child.stdout.pipe(process.stdout);
 
       // l on the Talk pane shows the live screen.
       fixture.tmux(['send-keys', '-t', shell.pane, 'Tab']);
-      fixture.tmux(['send-keys', '-t', shell.pane, '-l', 'l']);
+      fixture.tmux(['send-keys', '-t', shell.pane, '-l', 'v']);
       await fixture.waitForCapture((current) => current.includes('Live screen'), shell.pane);
       await fixture.waitFor(
         () => screen().includes('red words plain'),
@@ -2745,7 +2745,7 @@ child.stdout.pipe(process.stdout);
       await fixture.waitFor(() => Number(tick()) > first, 10_000, `the screen moves:\n${screen()}`);
 
       // l again returns to the chat and the reads stop.
-      fixture.tmux(['send-keys', '-t', shell.pane, '-l', 'l']);
+      fixture.tmux(['send-keys', '-t', shell.pane, '-l', 'v']);
       await fixture.waitForCapture((current) => !current.includes('Live screen'), shell.pane);
       expect(screen()).not.toContain('red words');
       void member;
@@ -2788,7 +2788,7 @@ child.stdout.pipe(process.stdout);
       );
       fixture.tmux(['send-keys', '-t', shell.pane, 'Right', 'Down']);
       await fixture.waitForCapture((screen) => screen.includes('auth-fix'), shell.pane);
-      fixture.tmux(['send-keys', '-t', shell.pane, 'z']);
+      fixture.tmux(['send-keys', '-t', shell.pane, 'J']);
       await fixture.waitForCapture((screen) => screen.includes('BOARD_EXIT=0'), shell.pane);
       expect(clientPlace(fixture)).toBe(`crew/${member}`);
 
@@ -2804,7 +2804,7 @@ child.stdout.pipe(process.stdout);
       );
       fixture.tmux(['send-keys', '-t', shell.pane, 'Right', 'Down']);
       await fixture.waitForCapture((screen) => screen.includes('auth-fix'), shell.pane);
-      fixture.tmux(['send-keys', '-t', shell.pane, 'z']);
+      fixture.tmux(['send-keys', '-t', shell.pane, 'J']);
       await fixture.waitFor(() => clientPlace(fixture) === `crew/${member}`, 5_000, 'jumped');
       await new Promise((resolve) => setTimeout(resolve, 500));
       expect(fixture.capture(40, shell.pane)).toContain('auth-fix');

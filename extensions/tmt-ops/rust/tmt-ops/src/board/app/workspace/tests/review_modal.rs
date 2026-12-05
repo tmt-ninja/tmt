@@ -344,14 +344,14 @@ fn capture_fitted_management_reviews() {
 fn crud_keys_keep_create_uppercase_and_remove_distinct_from_leave() {
     let mut app = board();
     assert_eq!(app.bindings()["n"].text, "new-member");
-    assert_eq!(app.bindings()["C"].text, "member-checklist");
+    assert_eq!(app.bindings()["ctrl-l"].text, "member-checklist");
     assert!(!app.bindings().contains_key("N"));
     assert!(!app.bindings().contains_key("d"));
     assert_eq!(app.bindings()["x"].text, "remove-member");
     for target in [OpsTarget::Squad(ROOM.into()), OpsTarget::Pool] {
         app.workspace.selected = Some(target);
         assert_eq!(app.bindings()["N"].text, "create-squad");
-        assert!(!app.bindings().contains_key("C"));
+        assert!(!app.bindings().contains_key("ctrl-l"));
         assert_eq!(app.bindings()["n"].text, "new-member");
         assert!(!app.bindings().contains_key("d"));
     }
@@ -785,7 +785,7 @@ pub(in crate::board) fn crud_capture_case(scene: &str, look: crate::look::Look) 
 fn member_footer_uses_effective_crud_bindings_and_never_advertises_future_actions() {
     let mut app = board();
     let text = paint(&app, 150, 43).join("\n");
-    for hint in ["n new", "m move", "r rename", "x close"] {
+    for hint in ["n new", "m move", "e rename", "x close"] {
         assert!(text.contains(hint), "{hint}: {text}");
     }
     assert!(!text.contains("e edit"), "{text}");
@@ -869,10 +869,10 @@ fn edit_replaces_member_s_preserves_squad_s_and_opens_before_io() {
             "location": {"host": "tmux", "session": "work"}}]
     })));
     assert!(!app.bindings().contains_key("S"));
-    assert!(!app.bindings().contains_key("e"));
-    assert_eq!(app.bindings()["r"].text, "rename");
+    assert!(!app.bindings().contains_key("r"));
+    assert_eq!(app.bindings()["e"].text, "rename");
     let _no_commands = crate::runner::forbid_commands();
-    key(&mut app, KeyCode::Char('r'));
+    key(&mut app, KeyCode::Char('e'));
     let text = paint(&app, 150, 43).join("\n");
     assert!(text.contains("Edit member"));
     assert!(text.contains("Loading"));

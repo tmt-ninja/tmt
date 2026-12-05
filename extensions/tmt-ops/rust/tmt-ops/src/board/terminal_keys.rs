@@ -279,9 +279,9 @@ impl Form {
         let fields = self.fields();
         let intro = match (self.page, self.driver) {
             (Page::Instructions, _) => self.instructions.as_str(),
-            (Page::Jump, _) => "What should z do on an agent?",
+            (Page::Jump, _) => "What should J do on an agent?",
             (Page::Return, KeyDriver::Hosted) => {
-                "Press z to open an agent’s terminal. Use this key to come back."
+                "Press J to open an agent’s terminal. Use this key to come back."
             }
             (Page::Return, _) if self.return_picker() => {
                 "From an agent pane, how do you come back here?"

@@ -814,7 +814,7 @@ mod additional_tests {
             .get_mut(&crate::config::OpsKeyScope::Member)
             .unwrap()
             .insert(
-                "z".into(),
+                "J".into(),
                 crate::action::Action::parse("run recorder {id}").unwrap(),
             );
         app.driver = crate::config::KeyDriver::Hosted;
@@ -835,7 +835,7 @@ mod additional_tests {
             .get_mut(&crate::config::OpsKeyScope::Member)
             .unwrap()
             .insert(
-                "z".into(),
+                "J".into(),
                 crate::action::Action::parse("jump lead").unwrap(),
             );
         app.driver = crate::config::KeyDriver::Tmux;
@@ -870,12 +870,12 @@ mod visibility_tests {
         let action = crate::action::Action::parse("run recorder {id}").unwrap();
         snapshot.hosts.insert(
             "tmux".into(),
-            [(OpsKeyScope::Member, [("z".into(), action.clone())].into())].into(),
+            [(OpsKeyScope::Member, [("J".into(), action.clone())].into())].into(),
         );
         app.workspace_reconcile();
         assert!(!app.workspace_selection_visible());
         assert_eq!(
-            app.bindings()["z"].verb,
+            app.bindings()["J"].verb,
             crate::action::Verb::Jump,
             "hidden row supplies no implicit host override"
         );
@@ -1794,7 +1794,7 @@ fn selected_member_open_hint_uses_the_authored_jump_key_and_hides_when_unavailab
     let target = app.workspace.selected.clone().unwrap();
     assert_eq!(
         app.member_open_hint(&target).unwrap().to_string(),
-        " z open"
+        " J open"
     );
     let mut covered = configured_member("", row.clone());
     covered.menu = Some(Menu {
@@ -1810,14 +1810,14 @@ fn selected_member_open_hint_uses_the_authored_jump_key_and_hides_when_unavailab
         covered.member_open_hint(&target).is_none(),
         "a menu owns input, so the jump hint is hidden"
     );
-    let app = configured_member("[bind]\nv='jump'\nz='refresh'\n", row.clone());
+    let app = configured_member("[bind]\nv='jump'\nJ='refresh'\n", row.clone());
     assert_eq!(
         app.member_open_hint(&target).unwrap().to_string(),
         " v open"
     );
-    let app = configured_member("[bind]\nz='refresh'\n", row.clone());
+    let app = configured_member("[bind]\nJ='refresh'\n", row.clone());
     assert!(app.member_open_hint(&target).is_none());
-    let app = configured_member("[bind]\nv='jump lead'\nz='refresh'\n", row.clone());
+    let app = configured_member("[bind]\nv='jump lead'\nJ='refresh'\n", row.clone());
     assert!(
         app.member_open_hint(&target).is_none(),
         "a lead shortcut does not open the selected member"
@@ -1827,7 +1827,7 @@ fn selected_member_open_hint_uses_the_authored_jump_key_and_hides_when_unavailab
     let app = configured_member("", built_in);
     assert_eq!(
         app.member_open_hint(&target).unwrap().to_string(),
-        " z open"
+        " J open"
     );
     let mut offline = row;
     offline["presence"] = "offline".into();
@@ -1874,11 +1874,11 @@ fn an_open_hint_remains_visible_next_to_a_clipped_long_name() {
             .map(|row| row.iter().map(|cell| cell.symbol()).collect())
             .collect();
         let selected = lines.iter().find(|line| line.contains('└')).unwrap();
-        let (name, _) = selected.split_once(" z open ").expect(selected);
+        let (name, _) = selected.split_once(" J open ").expect(selected);
         assert!(name.trim_end().ends_with('…'), "{selected}");
         let row = lines.iter().position(|line| line == selected).unwrap();
         let cells = &terminal.backend().buffer().content[row * 160..(row + 1) * 160];
-        let key = cells.iter().position(|cell| cell.symbol() == "z").unwrap();
+        let key = cells.iter().position(|cell| cell.symbol() == "J").unwrap();
         for (offset, cell) in cells[key - 1..key + 6].iter().enumerate() {
             assert_open_hint_cell(cell, look, offset as u16);
         }

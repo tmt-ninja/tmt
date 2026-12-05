@@ -1106,6 +1106,8 @@ pub struct App {
     pub follow: bool,
     /// Opened as a tmux popup: a successful jump closes the board.
     pub popup: bool,
+    /// z on Agents: the conversation over the whole body until z or Esc (#7256).
+    pub(in crate::board) talk_zoomed: bool,
     /// Notices a replaced binary or a reload request; inert unless `run` starts it.
     pub(super) reload: super::reload::Watch,
     /// Set when the session ends to reload: the state the next process resumes.
@@ -2519,6 +2521,10 @@ impl App {
                 if !policy.side_shown() && !self.conversation_revealed() {
                     collapsed.insert(Pane::Replies);
                 }
+                if self.talk_zoomed {
+                    collapsed.insert(Pane::Rows);
+                    collapsed.remove(&Pane::Replies);
+                }
             }
             super::shell::OpsTab::Activity => {
                 let policy = self.digest_panels();
@@ -2960,7 +2966,7 @@ impl App {
             Verb::Talk | Verb::Reply if row["plainProgram"].is_string() => {
                 return self.jump_to_terminal(&row).unwrap_or_else(|| {
                     self.say(format!(
-                        "{} runs a plain program, not an AI agent; it has no chat. Use z to reach its terminal.",
+                        "{} runs a plain program, not an AI agent; it has no chat. Use J to reach its terminal.",
                         row["name"].as_str().unwrap_or("This member")
                     ))
                 });
@@ -3724,8 +3730,11 @@ impl App {
         entries.push(MenuEntry {
             chip: None,
             separator: false,
-            key: "z".into(),
-            label: "Change what z does on an agent".into(),
+            key: crate::config::HOST_ACTION_KEY.into(),
+            label: format!(
+                "Change what {} does on an agent",
+                crate::config::HOST_ACTION_KEY
+            ),
             choice: Choice::HostAction,
         });
         self.menu = Some(Menu {
@@ -4366,12 +4375,12 @@ impl App {
         let Some(menu) = &mut self.menu else {
             return Effect::None;
         };
-        let direct_jump = menu.anchor.is_some() && key.code == KeyCode::Char('z');
+        let direct_jump = menu.anchor.is_some() && key.code == KeyCode::Char('J');
         let chosen = match key.code {
-            KeyCode::Char('z') if direct_jump => menu
+            KeyCode::Char('J') if direct_jump => menu
                 .entries
                 .iter()
-                .find(|entry| entry.key == "z")
+                .find(|entry| entry.key == crate::config::HOST_ACTION_KEY)
                 .map(|entry| entry.choice.clone()),
             KeyCode::Esc | KeyCode::Char('q') => None,
             KeyCode::Up | KeyCode::Char('k') => {
@@ -4952,6 +4961,7 @@ impl App {
             && self
                 .composer_projection()
                 .is_some_and(|projection| projection.focused)
+            && !self.ctrl_l_is_checklist()
             && let Some(action) = self.bindings().remove("ctrl-l")
         {
             return self.perform(&action);
@@ -4960,6 +4970,7 @@ impl App {
             && key.code == KeyCode::Char('l')
             && key.modifiers == KeyModifiers::CONTROL
             && self.conversation_checklist_key().is_some()
+            && self.ctrl_l_is_checklist()
             && self
                 .composer_projection()
                 .is_some_and(|projection| projection.focused)
@@ -4970,7 +4981,7 @@ impl App {
             && self.talk_run_reader()
             && key.code == KeyCode::Char('l')
             && key.modifiers == KeyModifiers::CONTROL
-            && !self.bindings().contains_key("ctrl-l")
+            && self.ctrl_l_is_checklist()
         {
             return self.open_notes();
         }

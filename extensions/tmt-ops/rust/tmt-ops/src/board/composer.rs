@@ -197,7 +197,7 @@ impl App {
                 .then(|| shell_prefix(projection.text?.as_str()).map(|shell| shell.visibility))
                 .flatten(),
             checklist: !self.modal_open()
-                && !self.bindings().contains_key("ctrl-l")
+                && self.ctrl_l_is_checklist()
                 && self.conversation_checklist_key().is_some(),
             keep_reply: projection.keep_reply,
             keep_reply_key: if self.keep_reply_capable()

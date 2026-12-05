@@ -653,7 +653,9 @@ impl Overlay {
                         .settings
                         .entries
                         .iter()
-                        .find(|entry| entry.key == "bind.z")
+                        .find(|entry| {
+                            entry.key == format!("bind.{}", crate::config::HOST_ACTION_KEY)
+                        })
                         .and_then(|entry| entry.value.as_str())
                         .unwrap_or_default();
                     if let Some(line) =
@@ -661,8 +663,11 @@ impl Overlay {
                     {
                         self.edit_start = Some(line.clone());
                         self.edit_kept = false;
-                        self.editing = Some(("bind.z".into(), line.into()));
-                        self.begin_binding("z");
+                        self.editing = Some((
+                            format!("bind.{}", crate::config::HOST_ACTION_KEY),
+                            line.into(),
+                        ));
+                        self.begin_binding(crate::config::HOST_ACTION_KEY);
                         self.preview();
                         return Input::Preview;
                     }
@@ -1169,7 +1174,7 @@ pub(super) fn render(frame: &mut Frame, overlay: &Overlay, look: Look, body: Rec
     let mut grouped = false;
     for pick in &overlay.picks {
         if pick.id != "actions" && !grouped {
-            rows.push(json!({"id":format!("group:{PICK_GROUP}"),"disabled":true,"lines":[],"description":[],"heading":[{"text":if overlay.host_action.is_some() {"z presets"} else {PICK_GROUP}}]}));
+            rows.push(json!({"id":format!("group:{PICK_GROUP}"),"disabled":true,"lines":[],"description":[],"heading":[{"text":if overlay.host_action.is_some() {format!("{} presets", crate::config::HOST_ACTION_KEY)} else {PICK_GROUP.to_owned()}}]}));
             grouped = true;
         }
         let id = pick_row_id(pick);
@@ -1200,6 +1205,9 @@ pub(super) fn render(frame: &mut Frame, overlay: &Overlay, look: Look, body: Rec
             Value::Null if overlay.host_action.is_some() => "unassigned".into(),
             Value::Null => "unset".into(),
             Value::Array(items) if items.is_empty() => "none".into(),
+            Value::String(keys) if entry.key.starts_with("keys.") => {
+                super::view::footer::short_keys(keys)
+            }
             value => crate::settings::display(value),
         };
         let name = format!(

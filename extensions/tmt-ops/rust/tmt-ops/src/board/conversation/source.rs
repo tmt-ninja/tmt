@@ -585,7 +585,7 @@ impl App {
         }
         let state = self.conversation.borrow();
         if state.screen_mode {
-            return Some("l chat · ↑↓ scroll · Esc back");
+            return Some("v chat · ↑↓ scroll · Esc back");
         }
         if state.source_areas.is_empty() && state.response_area.is_none_or(|area| area.is_empty()) {
             return None;
@@ -597,12 +597,12 @@ impl App {
                 // The way to the live screen joins the guidance only when all of it fits.
                 const SELECT: &str = "select text to copy · Shift+arrows select · Esc back";
                 const WITH_SCREEN: &str =
-                    "select text to copy · Shift+arrows select · l live screen · Esc back";
+                    "select text to copy · Shift+arrows select · v live screen · Esc back";
                 // Keeping a recent reply joins before the live screen when Core can keep it.
                 const WITH_KEEP: &str =
                     "select text to copy · Shift+arrows select · K keep · Esc back";
                 const WITH_BOTH: &str =
-                    "select text to copy · Shift+arrows select · l live screen · K keep · Esc back";
+                    "select text to copy · Shift+arrows select · v live screen · K keep · Esc back";
                 let keep = self.keep_message_capable();
                 [(keep, WITH_BOTH), (keep, WITH_KEEP), (true, WITH_SCREEN)]
                     .into_iter()
@@ -674,11 +674,11 @@ impl App {
             self.conversation.borrow_mut().selection = None;
             return None;
         }
-        // `l` swaps the chat and the agent's live screen, unless the user bound `l`.
-        // (`v` is the factory `view-reply`.)
-        if event.code == KeyCode::Char('l')
+        // `v` swaps the chat and the agent's live screen, unless the user bound `v` (#7256: `l`
+        // is only the label key).
+        if event.code == KeyCode::Char('v')
             && event.modifiers.is_empty()
-            && !self.bindings().contains_key("l")
+            && !self.bindings().contains_key("v")
             && self.conversation_target().is_some()
         {
             return Some(self.toggle_screen());

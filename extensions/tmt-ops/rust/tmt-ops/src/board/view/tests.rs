@@ -394,7 +394,7 @@ fn footer_orders_hints_by_priority_and_always_keeps_quit_and_more() {
     let mut app = workspace_board();
     workspace_row(&mut app)["fields"] = json!({"link":"https://example.test/pr"});
     let full = hints(&app, usize::MAX);
-    let order = ["⏎ talk", "n new", "r rename", "down next", "up previous"];
+    let order = ["⏎ talk", "e rename", "n new", "down next", "up previous"];
     let at = |hint: &str| full.find(hint).unwrap_or_else(|| panic!("{hint}: {full}"));
     assert!(
         order.windows(2).all(|pair| at(pair[0]) < at(pair[1])),
@@ -625,7 +625,7 @@ L = "jump lead"
     );
     let help = help_lines(&app);
     assert!(help.iter().any(|line| line == "T  pick a theme"));
-    assert!(help.iter().any(|line| line == "z  focus the member's pane"));
+    assert!(help.iter().any(|line| line == "J  focus the member's pane"));
     assert!(!app.bindings().contains_key("L"));
     assert_eq!(
         app.bindings()["l"].verb,
@@ -655,9 +655,7 @@ z = "jump"
     );
     let rendered = draw(&app, 120, 30).join("\n");
     assert!(
-        rendered.contains("worker")
-            && rendered.contains("r rename")
-            && !rendered.contains("e edit"),
+        rendered.contains("worker") && !rendered.contains("e edit"),
         "{rendered}"
     );
     let summary = super::super::workspace::render::summary(&app, 120).to_string();
@@ -667,7 +665,6 @@ z = "jump"
     );
     assert!(!app.bindings().contains_key("e"));
     assert_eq!(app.bindings()["z"].verb, crate::action::Verb::Jump);
-    assert_eq!(app.bindings()["r"].text, "rename");
     let help = help_lines(&app).join("\n");
     assert!(
         help.contains("bind.e") && help.contains("'edit' is retired") && help.contains("rename"),
@@ -707,17 +704,17 @@ fn fit_truncates_by_display_width_and_selected_workspace_targets_scroll_into_vie
 }
 
 #[test]
-fn refresh_hint_and_help_render_exact_lowercase_ctrl_r() {
+fn refresh_hint_and_help_read_caret_r() {
     let mut app = workspace_board();
     let screen = draw(&app, 160, 12);
-    assert!(hints(&app, usize::MAX).contains("ctrl-r refresh"));
+    assert!(hints(&app, usize::MAX).contains("^R refresh"));
     assert!(!screen[11].contains("f5") && !screen[11].contains("F5"));
     app.help = true;
     let screen = help_lines(&app);
     assert!(
         screen
             .iter()
-            .any(|line| line == "ctrl-r  refresh the board now"),
+            .any(|line| line == "^R  refresh the board now"),
         "{screen:?}"
     );
     assert!(

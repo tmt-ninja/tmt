@@ -270,7 +270,7 @@ impl Controller {
                     strip::paint_left(
                         frame.buffer_mut(),
                         rect,
-                        Line::styled("   Nothing to do · a add", look.role(Role::Muted)),
+                        Line::styled("   Nothing to do · n add", look.role(Role::Muted)),
                     );
                 }
                 Visual::Kind => {

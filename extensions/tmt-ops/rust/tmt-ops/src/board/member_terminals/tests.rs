@@ -1008,7 +1008,7 @@ mod board {
                         "{base:?}: {title}"
                     );
                     assert!(
-                        footer.contains("ctrl-g") && footer.contains("drag to copy"),
+                        footer.contains("^G") && footer.contains("drag to copy"),
                         "{base:?}: {footer}"
                     );
                     assert!(
@@ -1021,7 +1021,7 @@ mod board {
                     );
                     assert_eq!(
                         rows.iter()
-                            .filter(|row| row.contains("ctrl-g back to list"))
+                            .filter(|row| row.contains("^G back to list"))
                             .count(),
                         1
                     );
@@ -1137,7 +1137,7 @@ mod board {
         select(&mut app, &member, 1);
         let hints = crate::board::view::footer::agents_hints;
         let connecting =
-            Some("t New terminal  z Full screen  e Rename  x Close  ctrl-g Back to list  ? Help");
+            Some("t New terminal  z Full screen  e Rename  x Close  ^G Back to list  ? Help");
         assert_eq!(hints(&app, 200).as_deref(), connecting);
 
         assert!(app.terminal_sync());
@@ -1147,7 +1147,7 @@ mod board {
         assert_eq!(
             hints(&app, 200).as_deref(),
             Some(
-                "t New terminal  ⏎ Type  z Full screen  e Rename  x Close  ctrl-g Back to list  ? Help"
+                "t New terminal  ⏎ Type  z Full screen  e Rename  x Close  ^G Back to list  ? Help"
             )
         );
 

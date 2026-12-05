@@ -3345,9 +3345,9 @@ mod tests {
                     events
                         .send(acted(false, true, Ok("Workspace preferences saved.")))
                         .unwrap();
-                    // A value row keeps the ? panel open; Esc closes it before the board's `z`.
+                    // A value row keeps the ? panel open; Esc closes it before the board's `J`.
                     events.send(key(KeyCode::Esc)).unwrap();
-                    events.send(key(KeyCode::Char('z'))).unwrap();
+                    events.send(key(KeyCode::Char('J'))).unwrap();
                 }
                 lane::Job::Jump {
                     member: identity, ..
@@ -3443,7 +3443,7 @@ mod tests {
                             board_pane: None,
                         })
                         .unwrap();
-                    for code in [KeyCode::Down, KeyCode::Enter, KeyCode::Char('z')] {
+                    for code in [KeyCode::Down, KeyCode::Enter, KeyCode::Char('J')] {
                         events.send(key(code)).unwrap();
                     }
                 }
@@ -3996,7 +3996,7 @@ print(json.dumps(out))
             let (events, input) = channel();
             let mut app = app::workspace::tests::board();
             app.popup = popup;
-            events.send(key(KeyCode::Char('z'))).unwrap();
+            events.send(key(KeyCode::Char('J'))).unwrap();
             let jumps = std::cell::Cell::new(0);
             let ended = session(
                 &mut app,

@@ -106,7 +106,7 @@ pub(in crate::board) fn reference_case(
             press(&mut app, KeyCode::Enter);
             type_text(&mut app, "Please take a look.");
             press_with(&mut app, KeyCode::Char('l'), KeyModifiers::CONTROL);
-            press(&mut app, KeyCode::Char('r'));
+            press(&mut app, KeyCode::Char('#'));
         }
         _ => panic!("unexpected checklist reference scene {scene}"),
     }
@@ -364,7 +364,7 @@ fn ctrl_l_is_not_advertised_or_consumed_without_a_checklist_target() {
 
 fn opened(items: Vec<ItemView>) -> (App, Key) {
     let (mut app, key) = read_with(items);
-    press(&mut app, KeyCode::Char('C'));
+    press_with(&mut app, KeyCode::Char('l'), KeyModifiers::CONTROL);
     assert!(app.notes_overlay.is_some(), "N opens the list");
     (app, key)
 }
@@ -446,7 +446,7 @@ fn paint_at(app: &App, width: u16) -> String {
 #[test]
 fn add_and_edit_forms_stay_inline_and_keep_drafts_on_escape() {
     for (key, word) in [
-        (KeyCode::Char('a'), "new words"),
+        (KeyCode::Char('n'), "new words"),
         (KeyCode::Char('e'), " edited"),
     ] {
         let (mut app, scope) = opened(vec![todo(1), todo(2)]);
@@ -521,7 +521,7 @@ fn an_empty_list_shows_zero_todo_and_done_counts() {
     assert!(!screen.contains("STATUS"), "{screen}");
     assert!(screen.contains("Todo · 0"), "{screen}");
     assert!(screen.contains("Done · 0"), "{screen}");
-    assert!(screen.contains("   Nothing to do · a add"), "{screen}");
+    assert!(screen.contains("   Nothing to do · n add"), "{screen}");
     let lines: Vec<_> = screen.lines().collect();
     let todo = lines
         .iter()
@@ -538,26 +538,26 @@ fn an_empty_list_shows_zero_todo_and_done_counts() {
 }
 
 #[test]
-fn c_is_checklist_on_a_member_and_n_still_creates_a_squad_on_a_squad_row() {
+fn ctrl_l_is_checklist_on_a_member_and_n_still_creates_a_squad_on_a_squad_row() {
     let (mut app, _) = read_with(vec![todo(1)]);
-    assert_eq!(app.bindings()["C"].text, "member-checklist");
+    assert_eq!(app.bindings()["ctrl-l"].text, "member-checklist");
     assert!(
         !app.bindings().contains_key("N"),
         "N no longer opens the list"
     );
     let screen = paint_wide(&app);
     assert!(
-        !screen.contains("C checklist"),
-        "the visible tab owns this key hint"
+        !screen.lines().last().unwrap().contains("^L checklist"),
+        "the visible tab owns this key hint in the footer"
     );
     assert!(
-        screen.contains(" C  Checklist"),
+        screen.contains(" ^L  Checklist"),
         "the chip shows its key as a keycap, as the tab labels do: {screen}"
     );
     app.select(0);
     assert_eq!(app.bindings()["N"].text, "create-squad");
-    assert!(!app.bindings().contains_key("C"));
-    assert!(!paint(&app).contains("C checklist"));
+    assert!(!app.bindings().contains_key("ctrl-l"));
+    assert!(!paint(&app).contains("^L checklist"));
 }
 
 #[test]
@@ -632,7 +632,7 @@ fn checklist_page_follows_selection_and_preserves_a_seeded_draft() {
 fn an_unread_page_does_not_follow_a_former_member_after_selection_changes() {
     let (mut app, _) = read_with(vec![]);
     app.notes = State::reading();
-    press(&mut app, KeyCode::Char('C'));
+    press_with(&mut app, KeyCode::Char('l'), KeyModifiers::CONTROL);
     assert!(paint(&app).contains("Reading the checklist…"));
     app.select(0);
     let screen = paint(&app);
@@ -708,7 +708,7 @@ fn checklist_groups_todo_and_done_and_esc_returns_to_talk() {
 #[test]
 fn a_adds_a_todo_or_a_link_and_the_cursor_follows_the_new_item() {
     let (mut app, key) = opened(vec![todo(1)]);
-    press(&mut app, KeyCode::Char('a'));
+    press(&mut app, KeyCode::Char('n'));
     type_text(&mut app, "write the plan");
     let (task, write) = write_of(press(&mut app, KeyCode::Enter));
     assert_eq!(
@@ -735,7 +735,7 @@ fn a_adds_a_todo_or_a_link_and_the_cursor_follows_the_new_item() {
         .map(str::to_owned);
     assert_eq!(selected.as_deref(), Some(id(2).as_str()));
 
-    press(&mut app, KeyCode::Char('a'));
+    press(&mut app, KeyCode::Char('n'));
     type_text(&mut app, "https://example.com/pr");
     let (_, write) = write_of(press(&mut app, KeyCode::Enter));
     assert_eq!(
@@ -753,7 +753,7 @@ fn a_adds_a_todo_or_a_link_and_the_cursor_follows_the_new_item() {
 #[test]
 fn a_link_in_the_second_field_titles_by_the_note() {
     let (mut app, _) = opened(vec![]);
-    press(&mut app, KeyCode::Char('a'));
+    press(&mut app, KeyCode::Char('n'));
     type_text(&mut app, "design review");
     press(&mut app, KeyCode::Down);
     type_text(&mut app, "https://example.com/d");
@@ -772,7 +772,7 @@ fn a_link_in_the_second_field_titles_by_the_note() {
 #[test]
 fn esc_keeps_a_typed_draft_and_the_list_reopens_on_it_while_an_empty_one_is_dropped() {
     let (mut app, key) = opened(vec![todo(1)]);
-    press(&mut app, KeyCode::Char('a'));
+    press(&mut app, KeyCode::Char('n'));
     type_text(&mut app, "half a thought");
     press(&mut app, KeyCode::Esc);
     assert!(app.notes_overlay.is_none());
@@ -781,7 +781,7 @@ fn esc_keeps_a_typed_draft_and_the_list_reopens_on_it_while_an_empty_one_is_drop
         "the draft outlives the overlay"
     );
 
-    press(&mut app, KeyCode::Char('C'));
+    press_with(&mut app, KeyCode::Char('l'), KeyModifiers::CONTROL);
     assert!(paint(&app).contains("half a thought"));
     press(&mut app, KeyCode::Char('!'));
     assert_eq!(app.notes.draft(&key).unwrap().text(0), "half a thought!");
@@ -798,7 +798,7 @@ fn esc_keeps_a_typed_draft_and_the_list_reopens_on_it_while_an_empty_one_is_drop
 #[test]
 fn an_empty_form_is_refused_in_one_line_and_nothing_is_written() {
     let (mut app, key) = opened(vec![]);
-    press(&mut app, KeyCode::Char('a'));
+    press(&mut app, KeyCode::Char('n'));
     assert_eq!(press(&mut app, KeyCode::Enter), Effect::None);
     assert!(paint(&app).contains("Type a note or a link first."));
     assert!(!app.notes.writing(&key));
@@ -865,11 +865,11 @@ fn e_edits_the_chosen_item_and_a_conflict_keeps_the_draft_on_the_new_version() {
 #[test]
 fn d_asks_before_deleting_and_esc_keeps_the_item() {
     let (mut app, _) = opened(vec![todo(1)]);
-    press(&mut app, KeyCode::Char('d'));
+    press(&mut app, KeyCode::Char('x'));
     assert!(paint(&app).contains("Delete “item 1”?"));
     assert_eq!(press(&mut app, KeyCode::Esc), Effect::None);
     assert!(app.notes_overlay.is_some(), "Esc only declined the delete");
-    press(&mut app, KeyCode::Char('d'));
+    press(&mut app, KeyCode::Char('x'));
     let (_, write) = write_of(press(&mut app, KeyCode::Enter));
     assert_eq!(
         write,
@@ -956,7 +956,7 @@ fn a_read_that_began_before_a_write_cannot_undo_it() {
 #[test]
 fn a_form_takes_digits_and_the_tab_keys_instead_of_switching_tabs() {
     let (mut app, key) = opened(vec![]);
-    press(&mut app, KeyCode::Char('a'));
+    press(&mut app, KeyCode::Char('n'));
     type_text(&mut app, "2 1 q ? , / n");
     assert!(app.notes_overlay.is_some(), "no key left the form");
     assert_eq!(app.notes.draft(&key).unwrap().text(0), "2 1 q ? , / n");
@@ -1064,7 +1064,7 @@ pub(in crate::board) fn list_case(scene: &str, look: crate::look::Look) -> App {
     }
     // A kept draft with text opened again: Title, Link, then Discard.
     if scene == "notes-form-reopened" {
-        press(&mut app, KeyCode::Char('a'));
+        press(&mut app, KeyCode::Char('n'));
         type_text(&mut app, "half a thought");
         press(&mut app, KeyCode::Esc);
         app.open_notes();
@@ -1542,7 +1542,7 @@ fn a_press_inside_the_sheet_keeps_the_list_open() {
 #[test]
 fn an_outside_press_keeps_the_unsent_form() {
     let (mut app, key) = opened(vec![todo(1)]);
-    press(&mut app, KeyCode::Char('a'));
+    press(&mut app, KeyCode::Char('n'));
     type_text(&mut app, "half typed");
     assert!(app.notes.draft(&key).is_some());
     paint(&app);
@@ -1558,7 +1558,7 @@ fn an_outside_press_keeps_the_unsent_form() {
 #[test]
 fn an_outside_press_during_delete_leaves_the_item_in_place() {
     let (mut app, key) = opened(vec![todo(1)]);
-    press(&mut app, KeyCode::Char('d'));
+    press(&mut app, KeyCode::Char('x'));
     paint(&app);
     let (x, y) = outside(&app);
     let effect = click_at(&mut app, x, y);
@@ -1579,7 +1579,7 @@ fn a_sheet_that_was_not_painted_never_dismisses() {
 #[test]
 fn an_outside_press_on_a_dialog_above_the_list_keeps_the_lists_unsent_form() {
     let (mut app, key) = opened(vec![todo(1)]);
-    press(&mut app, KeyCode::Char('a'));
+    press(&mut app, KeyCode::Char('n'));
     type_text(&mut app, "half typed");
     app.checklist = Some(crate::board::checklist::Controller::new(1, None));
     assert_eq!(app.overlay(), Some(crate::board::app::Overlay::Checklist));
@@ -1868,7 +1868,7 @@ fn a_web_link_inside_a_title_highlights_under_the_pointer_and_opens_on_a_press()
 #[test]
 fn esc_closes_the_checklist_page_and_keeps_an_unsent_form() {
     let (mut app, key) = opened(vec![todo(1)]);
-    press(&mut app, KeyCode::Char('a'));
+    press(&mut app, KeyCode::Char('n'));
     type_text(&mut app, "half typed");
     press(&mut app, KeyCode::Esc);
     assert!(app.notes_overlay.is_none());
@@ -1878,7 +1878,7 @@ fn esc_closes_the_checklist_page_and_keeps_an_unsent_form() {
 #[test]
 fn a_kept_draft_reopens_with_discard_reached_by_arrows() {
     let (mut app, key) = opened(vec![]);
-    press(&mut app, KeyCode::Char('a'));
+    press(&mut app, KeyCode::Char('n'));
     assert!(
         !paint(&app).contains("Discard"),
         "a fresh form has no Discard"
@@ -1906,7 +1906,7 @@ fn a_kept_draft_reopens_with_discard_reached_by_arrows() {
 #[test]
 fn reopen_keeps_the_focused_field_when_the_discard_line_appears() {
     let (mut app, key) = opened(vec![]);
-    press(&mut app, KeyCode::Char('a'));
+    press(&mut app, KeyCode::Char('n'));
     type_text(&mut app, "half");
     press(&mut app, KeyCode::Down);
     assert_eq!(app.notes.draft(&key).unwrap().field(), Some(1), "on Link");
@@ -1928,7 +1928,7 @@ fn reopen_keeps_the_focused_field_when_the_discard_line_appears() {
 }
 
 #[test]
-fn talk_completes_a_member_item_and_checklist_r_quotes_it() {
+fn talk_completes_a_member_item_and_checklist_hash_quotes_it() {
     let item = todo(1);
     let reference = format!("#item 1 ({})", item.item.id.short_in([&item.item.id]));
     let (mut app, _) = read_with(vec![item]);
@@ -1944,7 +1944,7 @@ fn talk_completes_a_member_item_and_checklist_r_quotes_it() {
     assert!(app.input.as_ref().unwrap().text.is_empty());
     type_text(&mut app, "draft");
     press_with(&mut app, KeyCode::Char('l'), KeyModifiers::CONTROL);
-    press(&mut app, KeyCode::Char('r'));
+    press(&mut app, KeyCode::Char('#'));
     assert!(app.notes_overlay.is_none());
     let text = app.input.as_ref().unwrap().text.as_str();
     assert!(

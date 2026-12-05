@@ -32,7 +32,7 @@ fn markup(title: &str, width: u16, form_only: bool) -> String {
         String::new()
     } else {
         format!(
-            r#"<tmt-list id="choices" bind="$.rows" empty="No items yet · a adds one"><tmt-row class="flex-col shrink-0"><tmt-row class="{lines}"><tmt-text bind="row.cursor"/><tmt-text bind="row.mark" token-bind="row.role"/><tmt-text id="{TITLE_HIT}" bind="row.title" token="text" wrap="true"/></tmt-row><tmt-row class="{lines}"><tmt-text/><tmt-text/><tmt-text id="{LINK_HIT}" bind="row.link" token-bind="row.link_role" wrap="true"/></tmt-row></tmt-row></tmt-list>"#
+            r#"<tmt-list id="choices" bind="$.rows" empty="No items yet · n adds one"><tmt-row class="flex-col shrink-0"><tmt-row class="{lines}"><tmt-text bind="row.cursor"/><tmt-text bind="row.mark" token-bind="row.role"/><tmt-text id="{TITLE_HIT}" bind="row.title" token="text" wrap="true"/></tmt-row><tmt-row class="{lines}"><tmt-text/><tmt-text/><tmt-text id="{LINK_HIT}" bind="row.link" token-bind="row.link_role" wrap="true"/></tmt-row></tmt-row></tmt-list>"#
         )
     };
     format!(
@@ -291,9 +291,9 @@ impl Controller {
             .iter()
             .any(|row| selected.as_deref() == Some(row.id.as_str()) && row.reference.is_some())
         {
-            "↑↓ choose · Enter open · a add · e edit · d delete · Shift+↑↓ move · Esc close"
+            "↑↓ choose · Enter open · n add · e edit · x delete · # reference · Shift+↑↓ move · Esc close"
         } else {
-            "↑↓ choose · a add · e edit · d delete · Shift+↑↓ move · Esc close"
+            "↑↓ choose · n add · e edit · x delete · Shift+↑↓ move · Esc close"
         };
         let data = json!({
             "rows": rows, "notes": form, "query": "", "status": status, "footer": footer,

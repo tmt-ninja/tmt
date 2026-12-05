@@ -1525,14 +1525,14 @@ fn render_target(
         header.push(Line::default());
     }
     let host_action = bindings
-        .get("z")
+        .get(crate::config::HOST_ACTION_KEY)
         .filter(|action| {
             matches!(
                 action.verb,
                 crate::action::Verb::Jump | crate::action::Verb::Run
             )
         })
-        .map(|action| ("z", action))
+        .map(|action| (crate::config::HOST_ACTION_KEY, action))
         .or_else(|| {
             bindings
                 .iter()

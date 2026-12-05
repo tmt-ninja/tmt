@@ -147,8 +147,8 @@ impl Framed {
         let mut app = reader();
         app.terminal = tab;
         app.focus = 0;
-        app.key(key(KeyCode::Char('z'), KeyModifiers::NONE));
-        assert!(app.framed(), "z opens the frame");
+        app.key(key(KeyCode::Char('J'), KeyModifiers::NONE));
+        assert!(app.framed(), "J opens the frame");
         located(&mut app, fake.address.clone(), MemberTerm::default());
         assert!(app.terminal_sync());
         let mut peer = fake.accept();
@@ -200,7 +200,7 @@ impl Framed {
 }
 
 #[test]
-fn z_fills_the_board_with_the_member_under_one_header_and_ctrl_g_leads_back() {
+fn j_fills_the_board_with_the_member_under_one_header_and_ctrl_g_leads_back() {
     let mut framed = Framed::new(b"hello from the agent");
     let lines = draw(&framed.app, WIDTH, HEIGHT);
     assert!(lines[0].starts_with("▌ "), "{}", lines[0]);
@@ -211,7 +211,7 @@ fn z_fills_the_board_with_the_member_under_one_header_and_ctrl_g_leads_back() {
         "▾ Session",
         "▾ Checklist",
         "Colab",
-        "ctrl-g  Board",
+        "^G  Board",
     ] {
         assert!(lines[0].contains(word), "{word}: {}", lines[0]);
     }
@@ -268,7 +268,7 @@ fn a_bound_back_key_replaces_ctrl_g_and_shows_on_the_header() {
     );
     app.terminal = tab().0;
     app.focus = 0;
-    app.key(key(KeyCode::Char('z'), KeyModifiers::NONE));
+    app.key(key(KeyCode::Char('J'), KeyModifiers::NONE));
     assert!(app.framed());
     assert!(text(&app).lines().next().unwrap().contains("alt-b  Board"));
     app.key(key(KeyCode::Char('b'), KeyModifiers::ALT));
@@ -295,7 +295,7 @@ fn a_tiny_frame_names_its_limit_without_stale_program_geometry() {
     for (width, height, back_fits) in [(19, 4, false), (100, 1, true)] {
         let lines = draw(&app, width, height);
         assert!(lines[0].contains("Terminal too small"), "{lines:?}");
-        assert_eq!(lines[0].contains("ctrl-g  Board"), back_fits);
+        assert_eq!(lines[0].contains("^G  Board"), back_fits);
         assert_eq!(
             app.terminal.hit((width - 1, 0).into()),
             back_fits.then_some(FrameHit::Back)

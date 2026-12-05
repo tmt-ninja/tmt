@@ -336,7 +336,7 @@ pub(in crate::board) fn paint(frame: &mut Frame, app: &App, area: Rect, narrow: 
         single(
             frame,
             2,
-            "No agents in this view · s switch squad".into(),
+            "No agents in this view · / switch squad".into(),
             Role::Muted,
         );
         return;
@@ -345,7 +345,7 @@ pub(in crate::board) fn paint(frame: &mut Frame, app: &App, area: Rect, narrow: 
         single(
             frame,
             2,
-            format!("Only {} · no routes · s switch squad", from.name),
+            format!("Only {} · no routes · / switch squad", from.name),
             Role::Muted,
         );
         return;
@@ -918,6 +918,14 @@ fn entry(key: String, label: String, choice: Choice) -> MenuEntry {
 
 impl App {
     pub(in crate::board) fn matrix_key(&mut self, key: KeyEvent) -> Option<Effect> {
+        if key.code == KeyCode::Esc
+            && key.modifiers == KeyModifiers::NONE
+            && self.orchestration.zoom.is_some()
+        {
+            self.orchestration.zoom = None;
+            self.invalidate_frame_geometry();
+            return Some(Effect::None);
+        }
         // Esc on a selected rule hands the behaviour card back to the selected agent (#7253).
         if key.code == KeyCode::Esc
             && key.modifiers == KeyModifiers::NONE
@@ -931,7 +939,8 @@ impl App {
             return None;
         }
         let control = match key.code {
-            KeyCode::Char('s') => Control::MatrixScope,
+            // / picks the squad, as it filters everywhere else (#7256).
+            KeyCode::Char('/') => Control::MatrixScope,
             KeyCode::Esc if self.orchestration.matrix.expanded => Control::MatrixExpand,
             // Esc hands the behaviour card back to the selected agent.
             KeyCode::Esc => Control::SelectSection(Section::Agents),
@@ -945,11 +954,27 @@ impl App {
             Ui::Fold | Ui::Expand | Ui::Previous | Ui::Next | Ui::First | Ui::Last => {
                 return Some(self.matrix_move(action));
             }
-            Ui::JobRun => Control::MatrixExpand,
             Ui::PlanOnly | Ui::OrchestrationEdit => Control::MatrixEdit,
             _ => return None,
         };
         Some(self.orchestration_control(control))
+    }
+
+    /// z: the focused Activity area full screen, or back; the matrix keeps its own expanded
+    /// view (#7256).
+    pub(super) fn activity_zoom(&mut self) -> Effect {
+        let focus = self.orchestration.focus();
+        if focus == Section::Matrix {
+            return self.matrix_expand();
+        }
+        let state = &mut self.orchestration;
+        state.zoom = if state.zoom == Some(focus) {
+            None
+        } else {
+            Some(focus)
+        };
+        self.invalidate_frame_geometry();
+        Effect::None
     }
 
     pub(super) fn matrix_expand(&mut self) -> Effect {

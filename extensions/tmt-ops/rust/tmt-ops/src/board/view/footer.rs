@@ -82,8 +82,27 @@ pub(in crate::board) fn key_label(event: &str) -> &str {
         "tab" => "Tab",
         "pageup" => "PgUp",
         "pagedown" => "PgDn",
-        other => other,
+        other => ctrl_label(other).unwrap_or(other),
     }
+}
+
+/// The short spelling of a control chord, the same in footers, Help and Settings (#7256).
+fn ctrl_label(event: &str) -> Option<&'static str> {
+    Some(match event {
+        "ctrl-l" => "^L",
+        "ctrl-k" => "^K",
+        "ctrl-g" => "^G",
+        "ctrl-r" => "^R",
+        _ => return None,
+    })
+}
+
+/// A list of keys as Help and Settings print it: control chords short, the rest as written.
+pub(in crate::board) fn short_keys(keys: &str) -> String {
+    keys.split(", ")
+        .map(|key| ctrl_label(key).unwrap_or(key))
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
 /// Whether the selected row allows the action. Board-level actions always do;
@@ -446,7 +465,7 @@ fn agents_legend(app: &App) -> Option<Hints> {
     let row: &[(Ui, &str, &str)] = if app.workspace_selected_member().is_some() {
         &[
             (Ui::NewMember, "n", "new"),
-            (Ui::Rename, "r", "rename"),
+            (Ui::Rename, "e", "rename"),
             (Ui::OrderMember, "m", "move"),
             (Ui::RemoveMember, "x", "close"),
             (Ui::MemberSession, "R", "resume"),
@@ -461,23 +480,23 @@ fn agents_legend(app: &App) -> Option<Hints> {
             {
                 &[
                     (Ui::NewMember, "n", "new"),
-                    (Ui::Rename, "r", "rename"),
-                    (Ui::Manage, "m", "manage"),
+                    (Ui::Rename, "e", "rename"),
+                    (Ui::Manage, "e", "manage"),
                     (Ui::CreateSquad, "N", "create squad"),
                     (Ui::ShowSquad, "S", ""),
                 ]
             }
             Some(OpsTarget::Squad(_)) => &[
                 (Ui::NewMember, "n", "new"),
-                (Ui::Rename, "r", "rename"),
-                (Ui::Manage, "m", "manage"),
+                (Ui::Rename, "e", "rename"),
+                (Ui::Manage, "e", "manage"),
                 (Ui::DeleteSquad, "x", "delete"),
                 (Ui::CreateSquad, "N", "create squad"),
                 (Ui::HideSquad, "H", ""),
             ],
             Some(OpsTarget::Pool) => &[
                 (Ui::NewMember, "n", "new"),
-                (Ui::Manage, "m", "manage"),
+                (Ui::Manage, "e", "manage"),
                 (Ui::CreateSquad, "N", "create squad"),
             ],
             _ => &[(Ui::NewMember, "n", "new")],
@@ -576,17 +595,17 @@ fn activity_pairs(app: &App, width: usize) -> Vec<Hint> {
         Section::Matrix => {
             moves.extend([
                 ("↑↓←→".into(), "cell".into()),
-                ("s".into(), "squad".into()),
+                ("/".into(), "squad".into()),
                 ("Esc".into(), "agent".into()),
             ]);
             actions.push((Ui::Why, "w", "why"));
             actions.push((
-                Ui::JobRun,
-                "x",
+                Ui::Zoom,
+                "z",
                 if state.matrix.expanded {
                     "close"
                 } else {
-                    "expand"
+                    "zoom"
                 },
             ));
             let (restricted, held) = crate::board::orchestration::route_matrix::actions(app);
@@ -629,8 +648,8 @@ fn activity_pairs(app: &App, width: usize) -> Vec<Hint> {
                 actions.push((Ui::PlanOnly, "enter", "show text"));
                 if job.key.is_some() {
                     actions.extend([
-                        (Ui::JobPause, "p", "pause/resume"),
-                        (Ui::JobRun, "x", "run"),
+                        (Ui::PlanToggle, "space", "pause/resume"),
+                        (Ui::ReleaseHeld, "r", "run"),
                         (Ui::OrchestrationEdit, "e", "edit"),
                     ]);
                 }
@@ -640,6 +659,15 @@ fn activity_pairs(app: &App, width: usize) -> Vec<Hint> {
     }
     if state.focus() == Section::Deck {
         actions.push((Ui::DeckNext, "]", "page"));
+    }
+    // z shows the focused area full screen; the matrix names its own above (#7256).
+    if state.focus() != Section::Matrix {
+        let word = if state.zoom.is_some() {
+            "close"
+        } else {
+            "zoom"
+        };
+        actions.push((Ui::Zoom, "z", word));
     }
     if state.focus() == Section::Agents
         && !bindings.contains_key("h")
@@ -1165,14 +1193,12 @@ mod tests {
         });
         assert_eq!(
             agents_hints(&member, 1000).unwrap(),
-            "↑↓←→ move  ⏎ talk  l label  n new  r rename  m move  x close  / search  ? help  q quit"
+            "↑↓←→ move  ⏎ talk  l label  n new  e rename  m move  x close  / search  ? help  q quit"
         );
         let squad = agents_hints(&selected(OpsTarget::Squad(ROOM.into())), 1000).unwrap();
         assert!(
             squad.starts_with("↑↓←→ move  ⏎ ")
-                && squad.contains(
-                    "  n new  r rename  m manage  x delete  N create squad  H Hide squad  "
-                )
+                && squad.contains("  n new  e manage  x delete  N create squad  H Hide squad  ")
                 && squad.ends_with("/ search  ? help  q quit"),
             "{squad}"
         );
@@ -1196,7 +1222,7 @@ mod tests {
         );
         let pool = agents_hints(&selected(OpsTarget::Pool), 1000).unwrap();
         assert!(
-            pool.contains("  n new  m manage  N create squad  / search  ? help  q quit"),
+            pool.contains("  n new  e manage  N create squad  / search  ? help  q quit"),
             "{pool}"
         );
         for line in [agents_hints(&member, 1000).unwrap(), squad, pool] {
@@ -1225,13 +1251,13 @@ mod tests {
             identity_id: MEMBER.into(),
         });
         let line = agents_hints(&app, 100).unwrap();
-        for hint in ["T talk", "M measure", "C checklist"] {
+        for hint in ["T talk", "M measure", "^L checklist"] {
             assert!(!line.contains(hint), "{line}");
         }
         for (key, verb) in [
             ("T", crate::action::OpsUiAction::PaneTalk),
             ("M", crate::action::OpsUiAction::PaneMeasure),
-            ("C", crate::action::OpsUiAction::MemberNotes),
+            ("ctrl-l", crate::action::OpsUiAction::MemberNotes),
         ] {
             assert_eq!(app.bindings()[key].verb, crate::action::Verb::Ui(verb));
         }

@@ -768,7 +768,7 @@ impl App {
             &keys,
             self.workspace_binding_sources_for(OpsKeyScope::Member),
             Verb::Jump,
-            "z",
+            crate::config::HOST_ACTION_KEY,
         )?;
         let key = super::view::footer::key_label(&key);
         Some(ratatui::text::Line::from(vec![
@@ -793,14 +793,17 @@ impl App {
             OpsKeyScope::Member,
             row["pane"]["location"]["host"].as_str(),
         );
-        let action = keys.get("z").ok_or("No z action configured")?;
-        crate::config::admit_workspace_action(action, "member mention z")
+        let key = crate::config::HOST_ACTION_KEY;
+        let action = keys
+            .get(key)
+            .ok_or_else(|| format!("No {key} action configured"))?;
+        crate::config::admit_workspace_action(action, &format!("member mention {key}"))
             .map_err(|error| error.message)?;
         if !matches!(
             action.verb,
             crate::action::Verb::Jump | crate::action::Verb::Run
         ) {
-            return Err("z is not a host action".into());
+            return Err(format!("{key} is not a host action"));
         }
         if action.verb == crate::action::Verb::Run {
             action.argv(row)?;
@@ -1013,7 +1016,7 @@ impl App {
             entries.push(MenuEntry {
                 chip: None,
                 separator: false,
-                key: "z".into(),
+                key: crate::config::HOST_ACTION_KEY.into(),
                 label: "Jump to host".into(),
                 choice: Choice::MemberLink {
                     target: target.clone(),
