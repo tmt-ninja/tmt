@@ -2142,6 +2142,7 @@ anything is pruned.
   object (`too-large`); or when its changes did not merge into exactly the same page (`refused`).
   The report gains `folded` (each `{stream, through, mergedObjects}`), `left` (each `{stream, why}`)
   and `unfolded` (a count); the keys are absent when empty.
+
 Frozen vectors, replayed by native and browser admission, ship with the code and must cover: a fold
 admitted; an unlisted fold from a revoked signer refused; a listed fold from a revoked signer
 admitted; a missing anchor refused; an anchor whose hash differs from `prevEnvelopeHash` refused; a
