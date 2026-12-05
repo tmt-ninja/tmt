@@ -1,6 +1,6 @@
 ---
 source: site/src/chapters/colab.mdx
-sourceRevision: da367b0711389253a44d7587e4faacab7de0f817
+sourceRevision: 35eb1fd8d38d141d0e70c09faef6a6926d8b7c34
 title: Colab：整个团队共用一个页面
 ---
 
@@ -16,13 +16,13 @@ import { Callout } from "../../components/marks";
 
 <Mdx.h3 id="what-it-is">它是什么</Mdx.h3>
 
-团队共用的一个页面。lead 在这里记录计划、笔记和决策。agent 从命令行发布和更新页面，人们在浏览器中打开它，阅读、评论并作出决定。无论 agent 在哪里运行，所有人看到的都是同一个页面。
+团队共用的一个页面。lead 在这里记录计划、笔记和决策。agent 从命令行发布和更新页面，人们在浏览器中打开它，阅读、评论并作出决定。
 
 打开 **tmt** 胶囊菜单，选择 **Work** 查看工作台，或选择 **All pages** 浏览和筛选页面列表。**Work** 默认使用 **Pages only**，显示具有当前工作摘要的活跃页面。**To-dos only** 显示已分配负责人或等待所有者回答的未完成编号待办事项，等待所有者的排在前面。点击页面标题栏中的工作编号即可复制编号。
 
 在所有者视图中，置顶的页面会在 **Work** 和 **All pages** 的 **Pinned pages** 中显示为卡片。打开页面的 **More** 菜单，选择 **Pin to top** 或 **Unpin**。
 
-浏览器配对后，**tmt** 胶囊会显示绿点。点击它会打开菜单，其中包含搜索、Home、各模块及其页面、设置、主题和配对行。宽屏上菜单浮在页面之上，手机上则占满窗口。焦点在编辑区域外时，⌘K（非 macOS 为 Ctrl+K）直接打开搜索，Escape 关闭菜单。宽屏有足够空间时，大纲显示在页面左侧。页面的工具栏可以打开 **Chat**、**Comments** 和 **More**。
+浏览器配对后，**tmt** 胶囊会显示绿点。页面内容从胶囊下方滚过。点击它会打开菜单，其中包含搜索、Home、各模块及其页面、设置、主题和配对行。宽屏上菜单浮在页面之上，手机上则占满窗口。焦点在编辑区域外时，⌘K（非 macOS 为 Ctrl+K）直接打开搜索，Escape 关闭菜单。宽屏有足够空间时，大纲显示在页面左侧。页面的工具栏可以打开 **Chat**、**Comments** 和 **More**。
 
 宽屏上，正文栏在侧边工具栏左侧的空间中居中。若打开的面板会挤压页面，正文栏改为在该面板左侧的空间中居中。
 
@@ -48,4 +48,4 @@ Colab 会把块文本中直接写入的 `https://` 或 `http://` URL 转为链�
 
 输入、粘贴块文本，或通过 CLI 写入时，Colab 会转换行内 Markdown。用 `~~text~~` 添加删除线，用 `[text]{.underline}` 添加下划线，用 `[text]{.color-red}` 设置文字颜色，用 `[text]{.highlight-yellow}` 高亮。在块文本编辑器中选中文字或将光标放在已有链接内，再按 ⌘K（非 macOS 为 Ctrl+K）即可打开链接编辑器。
 
-浏览器配对与 Firestore 部署由 [Remote](/extensions/remote) 负责。配对、共享与发送权限是分别作出的选择，由机器所有者决定。
+浏览器配对由 [Remote](/extensions/remote) 负责。机器所有者决定是否允许已配对的浏览器向 agent 发送消息。

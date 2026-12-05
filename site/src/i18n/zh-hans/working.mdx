@@ -1,6 +1,6 @@
 ---
 source: site/src/chapters/working.mdx
-sourceRevision: 7a3cf2117ee7aaded4f52bfcbe9d85da213d81a4
+sourceRevision: f722ba95a2c272c29d56ac06a1b2f993ffc24e7f
 title: 启动、发送、获取 reply
 ---
 
@@ -187,7 +187,7 @@ $ tmt setup codex --remove
 
 **Official extensions (bundled agent skills included)** 列表默认选中 Ops、Remote、Colab 和 Digest。用 ↑/↓ 移动、Space 选择、Enter 进入确认。Colab 依赖 Remote：选择 Colab 会同时选中 Remote，取消 Remote 也会取消 Colab。确认 **Apply all of this** 后应用计划。`tmt setup --yes` 不经询问接受默认选择；未经同意的非交互运行不会更改任何内容。
 
-setup 保留正常的已安装二进制程序，并从已验证的发布版本重试添加缺少的附带技能。它先安装 Remote，再安装 Colab。某项失败时，已完成的项目会保留，独立项目可继续；Remote 失败会阻止 Colab 设置。结果会指出需要处理的项目，并说明如何重新运行 setup。安装这些扩展不会配对浏览器，也不会批准部署。
+setup 保留正常的已安装二进制程序，并从已验证的发布版本重试添加缺少的附带技能。它先安装 Remote，再安装 Colab。某项失败时，已完成的项目会保留，独立项目可继续；Remote 失败会阻止 Colab 设置。结果会指出需要处理的项目，并说明如何重新运行 setup。安装这些扩展后，请另行配对浏览器。
 
 除 tmt 钩子外，现有设置逐字节保持原样。写入前先备份，钩子失败也不会阻塞 agent。备份放在设置文件旁的私有 `.tmt-setup-backups` 文件夹中，旧备份留在原处。tmt 绝不删除或移动它们。超过 32 份后，setup 仍会应用变更，但会警告并显示文件夹，方便你清理。`--no-usage` 关闭默认启用的[用量计数器](/drivers#usage-counters)。
 

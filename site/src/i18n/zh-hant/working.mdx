@@ -1,6 +1,6 @@
 ---
 source: site/src/chapters/working.mdx
-sourceRevision: 7a3cf2117ee7aaded4f52bfcbe9d85da213d81a4
+sourceRevision: f722ba95a2c272c29d56ac06a1b2f993ffc24e7f
 title: 啟動、傳送與取得回覆
 ---
 
@@ -195,7 +195,7 @@ $ tmt setup codex --remove
 
 **Official extensions (bundled agent skills included)** 清單預設選取 Ops、Remote、Colab 與 Digest。用 ↑/↓ 移動、Space 選取、Enter 進入確認。Colab 需要 Remote：選取 Colab 會一起選取 Remote，取消 Remote 也會取消 Colab。確認 **Apply all of this** 後套用計畫。`tmt setup --yes` 不經詢問接受預設選擇；未取得同意的非互動執行不會變更任何內容。
 
-setup 保留正常的已安裝執行檔，並從已驗證的發行版本重試加入缺少的附帶 skill。它先安裝 Remote，再安裝 Colab。某個項目失敗時，已完成項目會保留，獨立項目可繼續；Remote 失敗會阻止 Colab 設定。結果會指出需要處理的項目，並說明如何重新執行 setup。安裝這些擴充套件不會配對瀏覽器，也不會核准部署。
+setup 保留正常的已安裝執行檔，並從已驗證的發行版本重試加入缺少的附帶 skill。它先安裝 Remote，再安裝 Colab。某個項目失敗時，已完成項目會保留，獨立項目可繼續；Remote 失敗會阻止 Colab 設定。結果會指出需要處理的項目，並說明如何重新執行 setup。安裝這些擴充套件後，請另外配對瀏覽器。
 
 除了 tmt hook，既有設定會逐 byte 保持原樣，寫入前先備份，hook 失敗也不會阻擋 agent。備份放在設定檔旁的私有 `.tmt-setup-backups` 資料夾，舊備份保留原處。tmt 不會刪除或移動它們：超過 32 份時，setup 仍會套用變更，但會警告並顯示資料夾，讓你自行清理。`--no-usage` 關閉預設啟用的[用量計數](/drivers#usage-counters)。
 
