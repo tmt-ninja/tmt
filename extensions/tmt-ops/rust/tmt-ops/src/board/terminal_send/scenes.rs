@@ -212,6 +212,25 @@ mod tests {
     }
 
     #[test]
+    fn a_settled_line_shows_exactly_what_was_typed() {
+        let mut app = capture("terminal-send-settled", crate::look::Look::default(), 160);
+        // The fixture's typed line ends in one space on purpose: it shows as one ␠.
+        let frame = text(&app, 160);
+        assert_eq!(frame.matches('␠').count(), 1, "{frame}");
+        assert!(frame.contains("header::spinner␠"), "{frame}");
+        // The same line without the space shows no stand-in at all.
+        for send in &mut app.terminal_sends.sends {
+            send.line = send.line.trim_end().to_owned();
+        }
+        let frame = text(&app, 160);
+        assert!(!frame.contains('␠'), "{frame}");
+        assert!(
+            frame.contains("· cargo test -p tmt-ops header::spinner\n"),
+            "{frame}"
+        );
+    }
+
+    #[test]
     fn esc_only_leaves_the_card_and_the_line_still_waits() {
         let (mut app, _) = focused("terminal-send-pending", Action::Decline);
         assert_eq!(press(&mut app, KeyCode::Esc), Effect::None);
