@@ -610,3 +610,80 @@ fn a_script_keeps_lines_and_tabs_normalizes_crlf_and_refuses_the_rest() {
     );
     assert_eq!(script(&"x".repeat(COMMAND_LIMIT + 1)), None);
 }
+
+#[test]
+fn stop_keys_type_only_escape_enter_or_a_short_slash_command() {
+    for key in [
+        StopKey::Escape,
+        StopKey::Enter,
+        StopKey::Command("/exit".into()),
+        StopKey::Command("/quit".into()),
+    ] {
+        let frame = Control::StopKey {
+            pid: 7,
+            start: "start".into(),
+            key,
+        };
+        assert_eq!(
+            ClientMessage::read(frame.kind(), &frame.encode()[5..]).unwrap(),
+            ClientMessage::Control(frame)
+        );
+    }
+    assert!(stop_command(&format!(
+        "/{}",
+        "a".repeat(STOP_COMMAND_LIMIT - 1)
+    )));
+    for text in [
+        "",
+        "/",
+        "exit",
+        "/Exit",
+        "/exit now",
+        "/exit\n",
+        "/e-x",
+        "rm -rf /",
+        &format!("/{}", "a".repeat(STOP_COMMAND_LIMIT)),
+    ] {
+        assert!(!stop_command(text), "{text:?}");
+        let frame = Control::StopKey {
+            pid: 7,
+            start: "start".into(),
+            key: StopKey::Command(text.into()),
+        };
+        assert!(
+            ClientMessage::read(frame.kind(), &frame.encode()[5..]).is_err(),
+            "{text:?} must be refused at decode"
+        );
+    }
+    let no_pid = Control::StopKey {
+        pid: 0,
+        start: "start".into(),
+        key: StopKey::Enter,
+    };
+    assert!(ClientMessage::read(no_pid.kind(), &no_pid.encode()[5..]).is_err());
+    let mut bad_tag = Control::StopKey {
+        pid: 7,
+        start: "start".into(),
+        key: StopKey::Enter,
+    }
+    .encode();
+    *bad_tag.last_mut().unwrap() = 3;
+    assert!(ClientMessage::read(0x33, &bad_tag[5..]).is_err());
+}
+
+#[test]
+fn features_and_stop_key_replies_round_trip() {
+    round_trip(ClientMessage::Control(Control::Features));
+    for reply in [
+        ControlReply::Features(FEATURE_STOP_KEYS),
+        ControlReply::Features(u32::MAX),
+        ControlReply::StopKeyed(StopKeyResult::Typed),
+        ControlReply::StopKeyed(StopKeyResult::NotForeground),
+        ControlReply::StopKeyed(StopKeyResult::Replaced),
+        ControlReply::StopKeyed(StopKeyResult::Busy),
+    ] {
+        round_trip(ServerMessage::Control(reply));
+    }
+    assert!(ControlReply::read(0xaa, &[4]).is_err());
+    assert!(ControlReply::read(0xab, &[0, 0, 1]).is_err());
+}

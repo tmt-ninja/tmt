@@ -24,7 +24,7 @@ use nix::{
         termios::{SetArg, Termios, tcgetattr, tcsetattr},
         wait::{WaitPidFlag, WaitStatus, waitpid},
     },
-    unistd::{Pid, tcgetpgrp, ttyname},
+    unistd::{Pid, getpgid, tcgetpgrp, ttyname},
 };
 use std::num::NonZeroU16;
 use std::{
@@ -75,6 +75,8 @@ const HANGUP_GRACE: Duration = Duration::from_secs(2);
 const RELAUNCH_ADMISSION: Duration = Duration::from_secs(90);
 /// How often an extra terminal checks that its member still runs.
 const OWNER_CHECK: Duration = Duration::from_secs(1);
+/// The most a stop key waits to prove its process; the serve loop is paused meanwhile.
+const STOP_KEY_OBSERVATION: Duration = Duration::from_millis(500);
 
 /// Where and how to run one member.
 pub struct Launch {
@@ -728,8 +730,6 @@ impl Supervisor {
         )
     }
 
-    /// The foreground group when a program other than the terminal's own shell
-    /// holds it (#5991); `None` while the shell itself is in the foreground.
     /// Write a multi-line script to this terminal's private file and return the one line
     /// that runs it. `None` submits nothing: the shell cannot run scripts, or the file
     /// could not be created fresh (an earlier script not read yet counts as busy).
@@ -752,6 +752,51 @@ impl Supervisor {
         Some(script_line(path))
     }
 
+    /// Types one key of the agent's own quit (#7252) only while the exact process leads the
+    /// terminal's foreground group, the rule `process::terminal::foreground` applies to a tmux
+    /// pane. Anything uncertain refuses with nothing typed.
+    fn stop_key(&mut self, pid: u64, start: &str, key: &tmt_pty_protocol::StopKey) -> ControlReply {
+        use tmt_core::binding::session::RuntimeLiveness;
+        use tmt_pty_protocol::{StopKey, StopKeyResult};
+        if self.terminal.is_some() {
+            return ControlReply::Error("this supervisor serves a terminal, not a member".into());
+        }
+        if self.child.is_none() || self.closing || self.paused || !self.input.is_empty() {
+            return ControlReply::StopKeyed(StopKeyResult::Busy);
+        }
+        let exact = tmt_core::endpoint::ProcessIncarnation::new(pid, start)
+            .ok()
+            .is_some_and(|incarnation| {
+                crate::process::runtime::observe_runtime_process(
+                    &crate::process::UnixCommandRunner,
+                    pid,
+                    Instant::now() + STOP_KEY_OBSERVATION,
+                )
+                .is_ok_and(|seen| seen.matches(&incarnation) == RuntimeLiveness::Alive)
+            });
+        if !exact {
+            return ControlReply::StopKeyed(StopKeyResult::Replaced);
+        }
+        let leads = i32::try_from(pid)
+            .ok()
+            .and_then(|pid| getpgid(Some(Pid::from_raw(pid))).ok())
+            .is_some_and(|group| {
+                tcgetpgrp(self.master.as_fd()).is_ok_and(|foreground| foreground == group)
+            });
+        if !leads {
+            return ControlReply::StopKeyed(StopKeyResult::NotForeground);
+        }
+        // Typed, never pasted: the agent must read a slash command as typed input.
+        match key {
+            StopKey::Escape => self.input.push_back(0x1b),
+            StopKey::Enter => self.input.push_back(b'\r'),
+            StopKey::Command(text) => self.input.extend(text.as_bytes()),
+        }
+        ControlReply::StopKeyed(StopKeyResult::Typed)
+    }
+
+    /// The foreground group when a program other than the terminal's own shell
+    /// holds it (#5991); `None` while the shell itself is in the foreground.
     fn foreground_job(&self) -> Option<Pid> {
         let child = self.child.as_ref()?;
         tcgetpgrp(self.master.as_fd())
@@ -1176,6 +1221,12 @@ impl Supervisor {
                 }
                 ControlReply::Applied(matches)
             }
+            Control::Features => ControlReply::Features(if self.terminal.is_none() {
+                tmt_pty_protocol::FEATURE_STOP_KEYS
+            } else {
+                0
+            }),
+            Control::StopKey { pid, start, key } => self.stop_key(pid, &start, &key),
             Control::Capabilities => ControlReply::Capabilities {
                 resume: true,
                 relaunch: self.terminal.is_none(),

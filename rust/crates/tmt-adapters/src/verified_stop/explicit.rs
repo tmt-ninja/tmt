@@ -22,8 +22,11 @@ use std::{
     time::{Duration, Instant},
 };
 use tmt_core::{binding::session::RuntimeLiveness, host::HostKind, request::RequestEndpoint};
+use tmt_pty_protocol::{StopKey, StopKeyResult, stop_command};
 
 const GRACE: Duration = Duration::from_secs(10);
+/// How long the built-in host's stop-key feature probe may take.
+const STOP_KEY_PROBE: Duration = Duration::from_secs(1);
 const CHANGED: &str = "The member's ownership changed before the stop action.";
 
 pub(super) fn stop(
@@ -40,14 +43,17 @@ pub(super) fn stop(
             notify();
         }
     };
-    if source.old.server.host == HostKind::Tmux
-        && let Some(quit) = lifecycle.graceful_quit()
+    let endpoint = RequestEndpoint {
+        server: source.old.server.clone(),
+        pane_id: source.old.pane_id.clone(),
+        pane_pid: source.old.pane_pid,
+    };
+    // tmux proves the pane's foreground itself; the built-in host's supervisor proves it
+    // for each key (#7252). Other hosts, and an older supervisor, start at TERM.
+    let builtin = || host.stop_keys(&endpoint, Instant::now() + STOP_KEY_PROBE);
+    if let Some(quit) = lifecycle.graceful_quit()
+        && (source.old.server.host == HostKind::Tmux || (stop_command(quit.command) && builtin()))
     {
-        let endpoint = RequestEndpoint {
-            server: source.old.server.clone(),
-            pane_id: source.old.pane_id.clone(),
-            pane_pid: source.old.pane_pid,
-        };
         let keys = quit
             .escape
             .then_some(FormKey::Escape)
@@ -64,6 +70,11 @@ pub(super) fn stop(
                 CHANGED,
                 |_, _| Ok(Recheck::Holds),
                 |deadline| {
+                    if source.old.server.host != HostKind::Tmux {
+                        return builtin_key(
+                            host, &endpoint, &runner, source, lifecycle, &key, deadline,
+                        );
+                    }
                     let Some(tty) = host
                         .workspace_pane_tty(
                             &endpoint.server.socket_path,
@@ -154,6 +165,39 @@ fn exited(
         RuntimeLiveness::Gone => Ok(true),
         RuntimeLiveness::Alive => Ok(false),
         RuntimeLiveness::Unknown => Err(StopRefusal::process(StopRuntimeError::Unverified, false)),
+    }
+}
+
+/// One quit key on the built-in host, after the same exact-process recheck as tmux. The
+/// supervisor types it only while that process leads the terminal's foreground group.
+fn builtin_key(
+    host: &Host,
+    endpoint: &RequestEndpoint,
+    runner: &UnixCommandRunner,
+    source: &Source<'_>,
+    lifecycle: &dyn RuntimeLifecycle,
+    key: &FormKey,
+    deadline: Instant,
+) -> Result<bool, StopRefusal> {
+    if exited(runner, source, deadline)? {
+        return Ok(false);
+    }
+    verify_private_process(runner, source, lifecycle, deadline)?;
+    let key = match key {
+        FormKey::Escape => StopKey::Escape,
+        FormKey::Enter => StopKey::Enter,
+        FormKey::Text(text) => StopKey::Command(text.clone()),
+        FormKey::Down => return Err(foreground_changed()),
+    };
+    match host
+        .stop_key(endpoint, &source.key.incarnation, key, deadline)
+        .map_err(StopRefusal::host)?
+    {
+        StopKeyResult::Typed => Ok(true),
+        StopKeyResult::Replaced if exited(runner, source, deadline)? => Ok(false),
+        StopKeyResult::Replaced | StopKeyResult::NotForeground | StopKeyResult::Busy => {
+            Err(foreground_changed())
+        }
     }
 }
 
